@@ -241,10 +241,12 @@ pub(crate) fn tell(index: u32) {
     mark_slot(index as usize, STORE);
 }
 
-/// Whether slot `index` of the marked heap at `start` is told of and not taken yet.
+/// Whether slot `index` of the marked heap at `start` is told of and not taken yet: its mark and its chunk's, without which
+/// no submission looks at it ([`take`]).
 pub(crate) fn marked(start: u64, index: u32) -> bool {
     let adopted = ADOPTED.read().unwrap_or_else(|e| e.into_inner());
-    adopted.as_ref().filter(|a| a.start == start).and_then(|a| a.slots.get(index as usize)).is_some_and(|s| s.load(Acquire) != 0)
+    let index = index as usize;
+    adopted.as_ref().filter(|a| a.start == start && index < a.count).is_some_and(|a| a.slots[index].load(Acquire) != 0 && a.chunks[index / CHUNK].load(Acquire) != 0)
 }
 
 /// Maps of heaps that went, by slot count: never freed (a store of the

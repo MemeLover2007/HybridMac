@@ -153,6 +153,39 @@ const SEEN_UNTOLD: usize = 5;
 /// key of what it showed. The next submission judges them ([`judge`]).
 static SUSPECTS: Mutex<Vec<(u64, u32, u64, u64)>> = Mutex::new(Vec::new());
 
+/// With `WINMAC_SLOT_LATE`: the slots calls of ours are writing now, by the address of the first and of the one after the last.
+/// `Create*View` and `CopyDescriptors*` write the records and then make the slots themselves (`super::super::record`,
+/// `super::super::copy_simple`), and no mark tells of that. A draw of another thread may come between the two, the sooner the
+/// more slots one call copies: it finds a slot that is not made, and nothing is lost.
+static WRITING: Mutex<Vec<(u64, u64)>> = Mutex::new(Vec::new());
+
+/// Held by a call of ours from before it writes the records of some slots until it has made them.
+pub(crate) struct Writing(u64, u64);
+
+/// `len` bytes of records from `at` on are about to be written by a call of ours.
+#[inline]
+pub(crate) fn writing(at: u64, len: u64) -> Option<Writing> {
+    if late_set() == Late::Off {
+        return None;
+    }
+    WRITING.lock().unwrap_or_else(|e| e.into_inner()).push((at, at + len));
+    Some(Writing(at, at + len))
+}
+
+impl Drop for Writing {
+    fn drop(&mut self) {
+        let mut all = WRITING.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(k) = all.iter().position(|&(from, to)| (from, to) == (self.0, self.1)) {
+            all.swap_remove(k);
+        }
+    }
+}
+
+/// Whether a call of ours is writing the slot whose record is at `handle`, and makes it in a moment.
+fn written_now(handle: u64) -> bool {
+    WRITING.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|&(from, to)| (from..to).contains(&handle))
+}
+
 /// With `WINMAC_SLOT_LATE=1` and `close` a draw looks at one slot in this many it passes by, another one each frame.
 const LOOKED_AT: u32 = 256;
 
@@ -184,7 +217,10 @@ pub(crate) fn judge(twin: &MetalHeap, start: u64, step: u64) -> bool {
         if late.passes() {
             // (Of another record since: its own store tells.)
             let handle = start + u64::from(index) * step;
-            let same = heap == start && crate::host::source_region(handle as usize).1 && twin.not_made(index, handle).is_some_and(|(now, _)| now == wanted);
+            let same = heap == start
+                && !written_now(handle)
+                && crate::host::source_region(handle as usize).1
+                && twin.not_made(index, handle).is_some_and(|(now, _)| now == wanted);
             if !same {
                 continue;
             }
@@ -482,6 +518,7 @@ impl MetalHeap {
         SEEN[SEEN_ALL].fetch_add(1, Ordering::Relaxed);
         if let Some((wanted, found)) = self.not_made(index, handle)
             && !super::super::reports::marked(start, index)
+            && !written_now(handle)
         {
             SUSPECTS.lock().unwrap_or_else(|e| e.into_inner()).push((start, index, wanted, found));
         }
@@ -506,11 +543,15 @@ impl MetalHeap {
                 _ => match other() {
                     None | Some((_, FORGOTTEN_KEY)) => SEEN_TOLD,
                     Some(_) if marked() => SEEN_TOLD,
-                    // Our own functions write a record and then make its slot (`super::super::record`): one met between the
-                    // two is made in a moment.
-                    Some(_) if (0..256).any(|_| { std::hint::spin_loop(); other().is_none() }) => SEEN_BUSY,
+                    // A call of ours writes a record and then makes its slot ([`WRITING`]): one met between the two is made in a
+                    // moment. One whose call ended since we looked is made by now, or shows that it was written again.
+                    Some(_) if written_now(handle) => SEEN_BUSY,
                     Some((wanted, found)) => {
-                        SUSPECTS.lock().unwrap_or_else(|e| e.into_inner()).push((start, index, wanted, found));
+                        if other().is_none_or(|(now, _)| now != wanted) {
+                            SEEN[SEEN_BUSY].fetch_add(1, Ordering::Relaxed);
+                        } else {
+                            SUSPECTS.lock().unwrap_or_else(|e| e.into_inner()).push((start, index, wanted, found));
+                        }
                         return;
                     }
                 },
@@ -1029,6 +1070,12 @@ mod tests {
         w.write(8, &View::Constant(w.block + 8192, 256));
         let untold = SEEN[SEEN_UNTOLD].load(Ordering::Relaxed);
         assert!(!judge(&w.twin, w.heap, STEP) && !GAVE_UP.load(Ordering::Relaxed));
+        // 7, while a call of ours writes it: seen before the call began or during it, it is the call's.
+        w.twin.looked(w.heap, 7, at(7));
+        let call = writing(at(7), STEP);
+        w.twin.looked(w.heap, 7, at(7));
+        assert!(!judge(&w.twin, w.heap, STEP) && !GAVE_UP.load(Ordering::Relaxed));
+        drop(call);
         // 7: told of by nothing.
         w.twin.looked(w.heap, 7, at(7));
         assert_eq!((late(), late_set()), (Late::On, Late::On));
@@ -1062,12 +1109,25 @@ mod tests {
         super::super::super::reports::tests::store_marks(at(4));
         assert!(!judge(&w.twin, w.heap, STEP), "no look at the whole heap: the draws made them");
         assert_eq!(since(seen()), [3, 1, 0, 0, 1, 1], "all, told, forgotten, busy, told after, untold");
+        // A call of ours has written 7 and 8 and is about to make them: nothing is missed. Told of by nothing once it is over.
+        let call = writing(at(7), 2 * STEP);
+        for index in [6, 7, 8, 9] {
+            w.write(index, &View::Constant(w.block + 512, 256));
+            assert!(!w.twin.left(Late::Check, w.heap, index, at(index)));
+        }
+        drop(call);
+        assert!(!judge(&w.twin, w.heap, STEP) && WRITING.lock().unwrap().is_empty());
+        assert_eq!(since(seen()), [7, 1, 0, 2, 1, 3], "6 and 9 are beside the call's slots");
+        assert!(!w.twin.left(Late::Check, w.heap, 7, at(7)));
+        judge(&w.twin, w.heap, STEP);
+        assert_eq!(since(seen()), [8, 1, 0, 2, 1, 4]);
         // A slot that shows its record is no matter; with `=1` the draw passes by.
         w.twin.sync_ranges(&[(3, 6)], w.heap, STEP);
         assert!(!w.twin.left(Late::Check, w.heap, 5, at(5)) && w.twin.left(Late::On, w.heap, 5, at(5)));
         judge(&w.twin, w.heap, STEP);
         FORCED_LATE.set(None);
-        assert_eq!(since(seen())[1..], [1, 0, 0, 1, 1]);
+        assert_eq!(since(seen())[1..], [1, 0, 2, 1, 4]);
+        assert!(writing(at(7), STEP).is_none(), "off: nobody asks");
         // Another heap at the same place, of another size, is not told of.
         assert!(!super::super::super::reports::uses(w.heap, 63) && super::super::super::reports::uses(w.heap, 64));
     }

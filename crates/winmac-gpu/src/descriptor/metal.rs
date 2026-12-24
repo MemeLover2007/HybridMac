@@ -85,7 +85,7 @@ mod direct;
 mod rows;
 #[path = "run.rs"]
 pub(crate) mod run;
-pub(crate) use bulk::{Late, TAKING, closed, judge, late, late_set, on as bulk_on};
+pub(crate) use bulk::{Late, TAKING, closed, judge, late, late_set, on as bulk_on, writing};
 pub(super) use direct::ShapeTimed;
 pub(crate) use direct::StageTimed;
 #[cfg(feature = "slotprobe")]

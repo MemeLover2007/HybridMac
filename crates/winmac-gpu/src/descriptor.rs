@@ -268,6 +268,14 @@ fn heap_at(heaps: &[Registration], handle: u64) -> Option<usize> {
     found
 }
 
+/// Whether `handle` may lie in a shader-visible heap. Nearly every one lies in none: no draw looks at it, and nobody needs to
+/// know that a call of ours is writing it ([`metal::writing`], a list all threads share).
+#[cfg(windows)]
+#[inline]
+fn may_be_shown(handle: u64) -> bool {
+    !spans::on() || spans::HEAPS.may_hold(handle)
+}
+
 /// Makes the host descriptor for what the title wrote at `handle`, if it
 /// is in a shader-visible heap. Keeps `SHADER_HEAPS` locked for the duration
 /// so `Heap::drop` cannot free the heap concurrently.
@@ -331,6 +339,14 @@ pub(crate) fn sync_heaps() {
 /// ([`sync`]) finds what is told of after, and looks itself at what a closing list has not finished: it waits for none.
 #[cfg(windows)]
 pub(crate) fn sync_closing() {
+    // One list at a time: two would set the same mark in a slot told of again, and the end of the one would take the other's
+    // before the slot is made (`reports::made_early`). No waiting: what this one leaves is the next list's or the submission's.
+    static CLOSING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _closing = match CLOSING.try_lock() {
+        Ok(held) => held,
+        Err(std::sync::TryLockError::Poisoned(held)) => held.into_inner(),
+        Err(std::sync::TryLockError::WouldBlock) => return,
+    };
     let heaps = SHADER_HEAPS.read().unwrap_or_else(|e| e.into_inner());
     for &(start, _, at) in heaps.iter() {
         // SAFETY: registered heaps are live (removed when dropped).
@@ -1345,6 +1361,9 @@ fn record(handle: u64, view: View) {
     if handle == 0 {
         return;
     }
+    // mac (`WINMAC_SLOT_LATE`): until the slot is made (`mirror`), a draw that finds it as it was misses nothing.
+    #[cfg(windows)]
+    let _writing = may_be_shown(handle).then(|| metal::writing(handle, 16));
     record_as(handle, view, crate::mac_switches::view_inline());
 }
 
@@ -1748,6 +1767,8 @@ pub(crate) extern "system" fn copy_simple(_: This, count: u32, dst: u64, src: u6
     };
     let len = u64::from(count) * step;
     if dst != 0 && src != 0 {
+        #[cfg(windows)]
+        let _writing = may_be_shown(dst).then(|| metal::writing(dst, len)); // (as in `record`)
         // SAFETY: both ranges are descriptor slots the title owns.
         unsafe { std::ptr::copy(src as *const u8, dst as *mut u8, len as usize) };
         #[cfg(windows)]

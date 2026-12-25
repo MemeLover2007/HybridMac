@@ -553,8 +553,8 @@ class Lauf:
             w.merke(veraltet=(w.stand().get('veraltet') or 0)+sum(n in frueher and z.split('\t')[5] not in frueher[n] for n, z in liste.da.items()))
             (w.werk/'verbessert.alt.tsv').unlink()
         was = [z.split('\t')[2] for z in liste.da.values()]
-        self.w.merke(verbessert=sum(x.startswith(('full', 'careful')) for x in was), vorsichtig=sum(x.startswith('careful') for x in was),
-                     original_behalten=sum(x.startswith('kept') for x in was))
+        self.w.merke(verbessert=sum(x.startswith(('full', 'careful')) for x in was), adressen_behalten=sum(' addresses kept' in x for x in was),
+                     vorsichtig=sum(x.startswith('careful') for x in was), original_behalten=sum(x.startswith('kept') for x in was))
         return len(namen), len(namen)
 
     def native(self, k):
@@ -857,8 +857,9 @@ def status(l):
 def bericht(l):
     s = l.w.stand()
     teile = ['%s: %s, %s' % (t, zahl(x['fertig']), dauer(x['sekunden'])) for n, t in SCHRITTE for x in [l.schritt_stand(n)] if x.get('sekunden') and x.get('fertig')]
-    extra = ['improved %s of %s shader files (%s with the careful recipe, %s kept unchanged)' % tuple(map(zahl, (
-        s.get('verbessert', 0), l.schritt_stand('improve').get('gesamt', 0), s.get('vorsichtig', 0), s.get('original_behalten', 0))))] if s.get('verbessert') is not None else []
+    extra = ['improved %s of %s shader files (%s keep some of their addresses, %s took the careful recipe, %s kept unchanged)' % tuple(map(zahl, (
+        s.get('verbessert', 0), l.schritt_stand('improve').get('gesamt', 0), s.get('adressen_behalten', 0), s.get('vorsichtig', 0),
+        s.get('original_behalten', 0))))] if s.get('verbessert') is not None else []
     if s.get('ohne_schluessel'):
         extra.append('%s descriptions in the pack are left out: a shader is missing in it, or this version cannot name a state; the game builds those itself' % zahl(s['ohne_schluessel']))
     return teile, extra

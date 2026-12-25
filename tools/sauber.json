@@ -99,6 +99,10 @@
    "sum": "05018724417b",
    "why": "arithmetic tests of the shader workshop: they compare two ways to calculate a number"
   },
+  "tools/shader-werkstatt/pruefen/test_adresse.py": {
+   "sum": "d78fdeedc36d",
+   "why": "made-up programs of a few lines, put together by the test itself"
+  },
   "tools/einrichten/ersatz.py": {
    "sum": "69d357d07289",
    "why": "the pattern that finds a ray query in the source Setup gets from the original; no line of that source"

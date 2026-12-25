@@ -21,7 +21,7 @@ its own.
 | Reading the shader pack | lists the pipelines the pack in the chosen game folder describes; the folder is only read | yes |
 | Translating shaders | our translator turns every program into DXIL | after every program |
 | Converting for this graphics chip | Apple's Metal Shader Converter, from your own Game Porting Toolkit, turns them into Metal code | after 4,096 pipelines |
-| Improving shaders | our optimizers rewrite the Metal code so that it computes the same with less work; LLVM checks every file, and a file that fails any check keeps its original | after 200 files |
+| Improving shaders | our optimizers rewrite the Metal code so that it computes the same with less work. A rule that is not safe at one place of a program is left out there; LLVM checks every file, and a file that fails any check keeps its original | after 200 files |
 | Preparing pipelines | Metal compiles every pipeline for exactly this chip and macOS and writes an archive | after 2,048 pipelines |
 | Checking | loads every pipeline again; each one must come from the archive | yes |
 | Finishing | puts the finished store in place in one move; until then the previous one stays | |
@@ -106,6 +106,14 @@ One folder per graphics chip: pipelines of an M5 Pro are useless on an M5 Max, s
 Some rules rely on how the graphics chip treats zeros, tiny numbers and values that are no number. `beweis/beweis.m` checks exactly that on
 **your** chip first, with small calculations of its own and where possible for all 4,294,967,296 numbers there are. A rule that is not proven here
 is not used here. `rezepte.json` says which steps run for which kind of program.
+
+One rule changes how a program works out the address of a value in a buffer, so that neighbouring values are read together. For every value inside a
+buffer that is the same address. For a number like -1, with which programs mark "nothing here", it is not: the program would read somewhere else
+beside the buffer than before. So the rule stays away from every place where a program writes through such an address, and from every place whose number
+the program sets to -1, compares with -1 or asks for its sign, there or anywhere else (`optimierer/adrwache.py`). It may still change such a place when
+the difference cannot happen: the number can never be negative, or the program reads there only after it has ruled "nothing" out itself, or it is
+memory that threads of a group share, where Direct3D gives no meaning to a wrong address. One such place used to keep a whole program from the newer
+recipe. Now only the place is left out, and the rest of the program gets everything.
 
 ## What the workshop cannot do
 

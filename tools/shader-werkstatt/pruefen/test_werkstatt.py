@@ -1215,9 +1215,9 @@ class Einzelnes(unittest.TestCase):
     def test_was_llvm_schon_kennt_muss_es_nicht_noch_einmal_ansehen(self):
         import verbessern
         neu, gerufen = b'neu', []
-        kette = unittest.mock.Mock(art_von=lambda q: 'Compute', rezept_fuer=lambda r, b: r, modul=lambda q: [None]*4, wandle=lambda q, r, *w: (neu, dict(adr_fraglich=0)),
+        kette = unittest.mock.Mock(art_von=lambda q: 'Compute', rezept_fuer=lambda r, b: r, wandle=lambda q, r: (neu, dict(adr_fraglich=0)),
                                    formal=lambda b: gerufen.append(b) or 'LLVM: no')
-        with unittest.mock.patch.multiple(verbessern, kette=kette, huelle_ok=lambda b: None, adrwache=unittest.mock.Mock(), create=True):
+        with unittest.mock.patch.multiple(verbessern, kette=kette, huelle_ok=lambda b: None):
             self.assertEqual(verbessern.verbessere(b'alt', ('zeros', 'short', 'reciprocal'), [hashlib.sha256(neu).hexdigest()])[0], neu)
             self.assertEqual(gerufen, [])
             self.assertEqual(verbessern.verbessere(b'alt', ('zeros', 'short', 'reciprocal'), ['0'])[0], None)

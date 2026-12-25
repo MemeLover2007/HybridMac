@@ -3,8 +3,10 @@
 
 For every file: run the chain for its kind -> check the container and its checksum -> let LLVM check the bitcode.
 Whatever fails keeps the unchanged original. The untouched originals stay in werkstatt/original.
-  full      the newer chain.
-  careful   the older chain, for files where the newer one's address rule could matter (optimierer/adrwache.py)."""
+  full                      the newer chain. Its address rule leaves out every place where it could matter (optimierer/adrwache.py);
+                            "full, 3 addresses kept" says how many there were.
+  full without addresses    the same chain without that rule, if LLVM does not accept the first.
+  careful                   the older chain, if it does not accept the second either."""
 import hashlib
 import json
 import os
@@ -14,7 +16,6 @@ from pathlib import Path
 
 HIER = Path(__file__).resolve().parent
 sys.path.insert(0, str(HIER/'optimierer'))
-import adrwache                                                    # noqa: E402
 import irbau as ib                                                 # noqa: E402
 import kette                                                       # noqa: E402
 
@@ -56,20 +57,13 @@ def verbessere(q, beweise, geprueft=()):
         return None, 'kind not handled'
     if huelle_ok(q):
         return None, 'original not readable'
-    grund, gelesen, teile = 'no proven step', False, kette.modul(q)
-    wege = [('full', voll), ('careful', vorsichtig)]
-    try:
-        adrwache.pruefe(teile[3])                                  # erspart den meisten fraglichen Dateien den vergeblichen Umbau
-    except adrwache.Fraglich:
-        del wege[0]
-    for name, rezept in wege:
+    grund, gelesen = 'no proven step', False
+    ohne = ','.join(s for s in voll.split(',') if not s.startswith('adr+'))
+    for name, rezept in (('full', voll), ('full without addresses', ohne), ('careful', vorsichtig)):
         rezept = kette.rezept_fuer(rezept, beweise)
         for r, zusatz in ((rezept, ''), ('ordnung,'+rezept, ', reordered')) if rezept else ():   # manche Datei ist schon im Original falsch geordnet
-            eins, teile = teile, None                              # ein Umbau veraendert sie, der naechste liest neu
             try:
-                neu, _ = kette.wandle(q, r, eins)
-            except adrwache.Fraglich:
-                break                                              # weiter mit dem vorsichtigen Rezept
+                neu, z = kette.wandle(q, r)
             except Exception as e:                                 # ein Umbau darf nie die Werkstatt anhalten
                 grund, gelesen = '%s: %s' % (type(e).__name__, str(e)[:120]), True
                 continue
@@ -77,7 +71,7 @@ def verbessere(q, beweise, geprueft=()):
                 return None, 'nothing to improve'
             grund, gelesen = huelle_ok(neu) or (None if hashlib.sha256(neu).hexdigest() in geprueft else kette.formal(neu)), True
             if not grund:
-                return neu, name+zusatz
+                return neu, name+zusatz+(', %d addresses kept' % z['adr_fraglich'] if z['adr_fraglich'] else '')
     return None, ('kept: ' if gelesen else '')+grund.splitlines()[0][:160]
 
 

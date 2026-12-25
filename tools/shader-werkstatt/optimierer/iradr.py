@@ -18,10 +18,11 @@ def nur_adresse(m,N,v,t=0):
             if nur_adresse(m,N,e.wert,t+1): continue
         return False
     return True
-def schieben(m,Z):
+def schieben(m,Z,lassen=()):
     """(Byteadresse + 4*k) >> 2  ->  (Byteadresse >> 2) + k , mit Vorzeichen gerechnet (ashr, nsw, sext): dann sind Nachbarworte fuer den Uebersetzer Nachbarn.
     Gleich fuer JEDEN gueltigen Zugriff, also jede Endadresse A von 0 bis 2^31: Byteadresse = A-4k, auch wenn sie unter 0 liegt (z. B. Feld[i-1], Feld[i] bei i = 0), und floor((A-4k)/4)+k = floor(A/4).
-    Die erste Fassung schob ohne Vorzeichen; dort waere genau dieser Fall falsch gewesen."""
+    Die erste Fassung schob ohne Vorzeichen; dort waere genau dieser Fall falsch gewesen.
+    `lassen` = Umrechnungen, die bleiben, wie sie sind (adrwache)."""
     from irlocker import Ein
     V=collections.defaultdict(list);fertig={};N=nutzer(m)
     def zahl(typ,w):
@@ -40,6 +41,7 @@ def schieben(m,Z):
             K=m.konst[a.teile[1][1]][1]
             if not 0<K<1<<28 or K&((1<<s)-1): continue
             if any(q.code!=GEP for q in N[v]): Z['schieb_geteilt']+=1;continue
+            if v in lassen: Z['fraglich']+=1;continue
             if b.wert not in fertig:
                 def neu(code,teile,typ): q=Ein(code,teile,typ=typ);q.wert=len(m.wt);m.wt.append(('ein',typ));m.defs[q.wert]=q;V[id(b)].append(q);return q.wert
                 t=neu(BIN,[('t',a.teile[0][1]),('v',b.teile[1][1]),('x',9)],b.typ);fertig[b.wert]=neu(BIN,[('t',t),('v',zahl(b.typ,K>>s)),('x',0),('x',2)],b.typ)
@@ -48,9 +50,9 @@ def schieben(m,Z):
         R=[]
         for e in m.ein: R+=V.get(id(e),[]);R.append(e)
         m.ein=R
-def ohneueberlauf(m,was=('sext',)):
+def ohneueberlauf(m,was=('sext',),lassen=()):
     Z=collections.Counter()
-    if 'schieb' in was: schieben(m,Z)
+    if 'schieb' in was: schieben(m,Z,lassen)
     N=nutzer(m)
     for e in m.ein:
         if e.code!=GEP: continue

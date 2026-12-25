@@ -14,7 +14,8 @@ Rezept = Text wie "entkette,exakt4=2,need,konst=64" ; Reihenfolge wie angegeben,
   sprung=32  Compute: Abschnitte, die nur unter einer Bedingung gebraucht werden, hinter einen echten Sprung (irsprung)
   konst=64   Festwerte vorab lesen (irkonst2), Zahl der Worte
   marke      Compute: eine Lesung so kennzeichnen, dass Apples Uebersetzer in grossen Programmen weniger auslagert (irmarke)
-  adr+schieb=sext   Adressen so rechnen, dass Nachbarwerte zusammen gelesen werden (iradr). Nur fuer gueltige Adressen gleich, darum davor adrwache
+  adr+schieb=sext   Adressen so rechnen, dass Nachbarwerte zusammen gelesen werden (iradr). Nur fuer gueltige Adressen gleich, darum nur an den
+             Stellen, gegen die nichts spricht (adrwache): im Original nicht und nach den Schritten davor auch nicht
   teile      streng gerundetes 1/x als schnelle Naeherung mit einer Nachbesserung (irknapp). Gilt nur, wo beweis/ es auf DIESER Grafikkarte gezeigt hat
   knapp+null+eins=nan   kurze Formen fuer Nicht-Zahlen und winzige Zahlen (irknapp). Gilt ebenso nur mit bestandenem Beweis"""
 import collections
@@ -66,9 +67,11 @@ def exakt4(m, w, zus):
 
 
 def adresse(m, w, zus):
+    lassen = {}
     if 'schieb' in zus:
-        adrwache.pruefe(m)        # wirft adrwache.Fraglich
-    return iradr.ohneueberlauf(m, tuple([w or 'sext']+zus))
+        geprueft, lassen = m.vorher
+        lassen = {**adrwache.fragliche(m, geprueft), **lassen}
+    return iradr.ohneueberlauf(m, tuple([w or 'sext']+zus), lassen)
 
 
 def zahl(m, w, zus):
@@ -120,6 +123,7 @@ def modul(q):
 def wandle(q, rezept, teile=None):
     """Datei oder Bytes -> (neue Bytes, Zaehler je Schritt). `teile` = schon gelesenes Ergebnis von modul(q)."""
     kopf, bib, bc, m = teile or modul(q)
+    m.vorher = adrwache.geprueft(m), adrwache.fragliche(m)        # was am Original gegen eine Stelle spricht, gilt bis zum Schluss
     zaehler = collections.Counter()
     for s in rezept.split(','):
         n, _, w = s.partition('=')

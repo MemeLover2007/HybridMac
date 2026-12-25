@@ -278,7 +278,7 @@ pub(crate) fn log(frames: f64) {
             "metal slot late (WINMAC_SLOT_LATE={}): draws {} slots of buffer views by; {early:.0} told slots a frame looked at by {lists:.1} closing lists; \
              {looked:.0} a frame looked at by draws to be sure, {untold} since the last line that nothing told of (must be 0)",
             late_set().value(),
-            if late().passes() { "pass" } else { "NO LONGER pass" }
+            if GAVE_UP.load(Ordering::Relaxed) { "NO LONGER pass" } else { "pass" }
         );
     }
     match mode() {

@@ -33,8 +33,8 @@ def darf_lesen(lage, wahl):
         ordner.append(orte.fsr4)
     if wahl['raytracing'] == 'on':
         ordner.append(orte.ersatz)
-    eigene = [p for p in (orte.notizen, schattenliste(lage), orte.korrekturen) if p]
-    return ordner, [f.exe, orte.msc]+([orte.paket] if orte.paket_da() else [])+eigene
+    eigene = [p for p in (orte.gepackt(), orte.notizen, schattenliste(lage), orte.korrekturen) if p]
+    return ordner, [f.exe, orte.msc]+eigene
 
 
 def pfade_ok(lage, wahl):
@@ -77,7 +77,7 @@ def bauen(run, lage, wahl):
     probe = [f.so, f.exe, lage.orte.spiel_exe, lage.orte.msc]
     if wahl['fsr4'] == 'on':
         probe += sorted((lage.orte.fsr4/'build').glob('*/bindings.json'))[:1]
-    probe += [p for p in (lage.orte.paket if lage.orte.paket_da() else None, lage.orte.korrekturen) if p]
+    probe += [p for p in (lage.orte.gepackt(), lage.orte.korrekturen) if p]
     # Eine Datei, die gesperrt sein muss. Liegt das Repo ausserhalb der gesperrten Bereiche, nehmen wir die eigene pfade.json.
     verboten = next((p for p in (Path(__file__).resolve(), lage.orte.ordner/'pfade.json')
                      if any(p.is_relative_to(x) for x in ('/Users', '/Volumes', haus))), '/dev/null/nichts')

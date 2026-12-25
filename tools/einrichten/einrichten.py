@@ -1646,8 +1646,8 @@ class Setup:
         return bool(alt and neu and alt != neu)
 
     def rest_der_shader(self):
-        """Sagt es, wenn die fertigen Shader passen und die Werkstatt trotzdem etwas dazutun kann: Es fehlen nur die wenigen Programme mit Korrekturen und die
-        Raytracing-Programme, die Setup neu gebaut hat, oder sie macht manche jetzt schneller. Den Stand kennt allein sie."""
+        """Sagt es, wenn die fertigen Shader passen und die Werkstatt trotzdem etwas dazutun kann: Es fehlen nur die wenigen Programme mit Korrekturen, die
+        Raytracing-Programme, die Setup neu gebaut hat, oder die gepackte Datei, oder sie macht manche jetzt schneller. Den Stand kennt allein sie."""
         p = REPO/'tools/shader-werkstatt/werkstatt.py'
         if (self.m.pfade.get('hybrid') or {}).get('warmcache') and p.is_file():
             r = lauf(sys.executable, '-I', '-B', p, 'status', '--json', env=dict(os.environ, WINMAC_HYBRID_PFADE=str(self.heim/'pfade.json')), timeout=120)

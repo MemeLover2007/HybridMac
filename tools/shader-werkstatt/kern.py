@@ -5,6 +5,7 @@
 Alles, was hier entsteht (uebersetzte Shader, Pipelines, Listen), bleibt auf diesem Mac, ausserhalb des Repos:
    ~/Library/Application Support/WinMac-Hybrid/speicher/<Grafikkarte>/
        Warmcache/    das fertige Ergebnis, von hier nimmt es der Starter
+       code.pack     dieselben uebersetzten Programme in einer Datei, sie spart dem Spiel Arbeitsspeicher (packen.py)
        werkstatt/    Arbeitsordner: cache/, original/, listen, Protokolle, stand.json
 """
 import contextlib
@@ -170,6 +171,7 @@ class Werkstatt:
         self.kennung = re.sub(r'[^A-Za-z0-9_.-]', '-', self.geraet['architektur'])
         self.ordner = ausserhalb(Path(self.pfade.get('speicher') or self.heim/'speicher')/self.kennung)
         self.fertig = self.ordner/'Warmcache'
+        self.gepackt = self.ordner/'code.pack'
         self.werk = self.ordner/'werkstatt'
         self.cache = self.werk/'cache'
         self.original = self.werk/'original'

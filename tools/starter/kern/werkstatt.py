@@ -23,8 +23,8 @@ def _umgebung(orte):
 
 def stand(orte):
     """{ok, ready, total, done, small, faster, unread, running, text, seconds, steps}; ok = falsch heisst: Die Werkstatt kann hier nichts sagen, `text` sagt warum.
-    small: Es fehlt nur ein kleiner Teil; ready = 0 heisst dann, dass sie noch nicht weiss, wie viele es sind. faster: Was da ist, passt, sie kann manches davon
-    jetzt schneller machen. unread: Eine neue Fassung hat das Paket noch nicht gelesen und kennt vielleicht mehr."""
+    small: Gespielt werden kann, es fehlt nur ein kleiner Teil; ready = 0 heisst dann, dass sie noch nicht weiss, wie viele es sind. faster: Was da ist,
+    passt, sie kann manches davon jetzt schneller machen. unread: Eine neue Fassung hat das Paket noch nicht gelesen und kennt vielleicht mehr."""
     leer = dict(ok=False, ready=0, total=0, done=False, small=False, faster=False, unread=False, running=False, seconds=0, steps=[])
     if not DATEI.is_file():
         return dict(leer, text='The shader workshop is not part of this copy yet.')

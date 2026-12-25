@@ -125,11 +125,11 @@ def ohne_shader(s):
 
 def dazu(lage, angaben):
     """Was keine Einstellung ist und trotzdem Tempo bringt oder kostet: [Satz]. Verglichen wird mit dem, was jeder haben kann: Angaben zum Spiel und
-    Korrekturen von Setup, nichts Eigenes, alle Shader vorbereitet, und zwar von dieser Fassung."""
+    Korrekturen von Setup, nichts Eigenes, alle Shader vorbereitet und gepackt, und zwar von dieser Fassung."""
     s = werkstatt.stand(lage.orte)
     return [satz for satz, da in (('no title notes', not angaben['titel']), ('own title notes', angaben['titel'] and not lage.orte.geholte_notizen),
                                   ('no fixes for water and fog', not angaben['korrekturen']), ('own hand-written shaders', angaben['eigene_shader']),
-                                  ('own packed shader file', angaben['paket']), ('shaders from an earlier version', s['faster']),
+                                  ('no packed shader file', not angaben['paket']), ('shaders from an earlier version', s['faster']),
                                   ('the hang log, it costs '+umgebung.HANGLOG_KOSTET, angaben['hanglog']),
                                   ('the speed log, it costs '+umgebung.SPEEDLOG_KOSTET, angaben['speedlog']),
                                   ('"%s" on trial' % angaben['versuch'], angaben['versuch'])) if da]+ohne_shader(s)

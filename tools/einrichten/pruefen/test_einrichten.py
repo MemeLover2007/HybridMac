@@ -3100,7 +3100,7 @@ class Korrekturen(Ausgedacht):
                     e.Setup(e.Reden()).privat_anbieten()                                                   # nur die Datei, die Setup selbst macht: kein Grund zu fragen
 
     def test_nur_ein_kleiner_teil_fehlt(self):
-        """Nach dem Umschalten sagt Setup, wenn nur die Shader mit Korrekturen fehlen oder manche schneller gehen. Alles andere sagt weiter die Werkstatt selbst"""
+        """Nach dem Umschalten sagt Setup, wenn nur die Shader mit Korrekturen oder die gepackte Datei fehlen oder manche schneller gehen. Alles andere sagt weiter die Werkstatt selbst"""
         self.heim.mkdir(parents=True, exist_ok=True)
 
         def sage(aus, da=True):

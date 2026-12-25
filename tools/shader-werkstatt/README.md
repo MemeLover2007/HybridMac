@@ -25,12 +25,13 @@ its own.
 | Preparing pipelines | Metal compiles every pipeline for exactly this chip and macOS and writes an archive | after 2,048 pipelines |
 | Checking | loads every pipeline again; each one must come from the archive | yes |
 | Finishing | puts the finished store in place in one move; until then the previous one stays | |
+| Packing shaders | writes the translated programs once more, into one file beside the store | yes, it starts over |
 
 Ctrl+C stops at any time. The next call goes on where it stopped; only the block it was working on is done again. A finished step runs again
 only if something it depends on changed: the game's pack, our translator, Apple's converter, the optimizers, macOS or the chip.
-After a macOS update only the last three steps are needed.
+After a macOS update only the last four steps are needed.
 On an M3 or M4 the option **M3/M4 Experimental Shader Speedup** counts too: almost every shader is another one with it. Turning it on makes a second set, which takes as
-long as the first one and up to 6 GB more (calculated). Both sets stay side by side, so turning it off, or on again, needs no work.
+long as the first one and up to 7 GB more (calculated). Both sets stay side by side, so turning it off, or on again, needs no work.
 A new version of HybridMac reads the list of pipelines again, about 15 seconds, and makes only what is new in it. Until then `status` and the
 starter say that this version may know more.
 
@@ -58,6 +59,20 @@ Mac. One is in there, so `all` makes the list at the end, and another version of
 use it yet, and `all` does not make it: the graphics chip of some of these Macs hangs in the game, and nobody has played with the list there.
 `ueberlappung_chips.py` says so to both. If a later version turns the list on there, the next `all` makes it.
 
+**The packed file.** While the game runs, our program would keep every translated shader it has used in memory. `code.pack` holds the same bytes: it finds
+them there, uses the file and gives its own copy back. When memory gets tight, macOS can simply drop what it has read of a file; the memory of a program it
+has to compress or write to the disk. In one mission with our own test version such a file kept 395 MB out of the game's memory (measured on an M5 Pro
+with ray tracing). In three shorter drives with only what everybody has, the game used 375 to 416 MB of translated shaders (calculated from their logs).
+Nobody has measured the file the workshop makes in the game yet. Without ray tracing the game uses fewer shaders, how many was not measured. The file itself
+takes 1.1 GB on the disk, because it holds all shaders of the store and not only those of one drive. With both sets of **M3/M4 Experimental Shader Speedup** it is
+about 2 GB (calculated), the most our program reads.
+
+An entry is used only if every single byte is the same. So a pack that does not fit saves nothing, but it can never put a wrong shader into the game. The
+starter finds the file without a setting. A new store deletes the pack of the one before, and one that is only half written never gets the name. If nothing
+but this file is missing, for example because the store was finished before this step existed, `status` says so, and `all` makes only the file. It takes
+BLAKE3 from Homebrew's LLVM, which the optimizers use anyway. If that fails, or if less than 2 GB would stay free on
+the disk, a note says why, and everything else is ready all the same.
+
 ## How long it takes
 
 Measured on one MacBook Pro with M5 Pro (15 processor cores, 16 graphics cores, macOS 27.2.1), at low priority and with other work running
@@ -71,11 +86,14 @@ beside it:
 | Improving shaders | 6 min 45 s for 13,040 files |
 | Preparing pipelines | 9 min 20 s for 26,890 pipelines |
 | Checking, finishing | 1 min 20 s |
+| Packing shaders | 9 seconds for 23,605 programs, new since then |
 | Listing the programs the next work need not wait for | 39 seconds for 25,889 programs, new since then |
 
-Together about 27 minutes. The finished store takes about 4 GB, with the intermediate files about 6 GB. No other Mac was measured.
+Together about 27 minutes. The finished store takes about 4 GB, the packed file 1.1 GB more, and with the intermediate files it is about 7 GB. No other
+Mac was measured.
 Where everything is ready but the programs with fixes for water and fog, the rest took 1 min 24 s, measured once with nothing running beside it.
 For the ray tracing programs alone it was not measured yet.
+Where only the packed file is missing after an update, `all` took 28 s: 18 s to read the list again and 9 s to pack.
 
 The list had 26,903 pipelines then, now it has 31,161. A new setup should take about one and a half to two minutes longer for that (calculated). It
 should not need more space: pipelines that share a program now lie in one archive, which made a block of 2,048 pipelines 40 percent smaller (measured
@@ -93,6 +111,7 @@ steps that are left were measured once on the same Mac. A sample (`trial`) is to
 ```
 ~/Library/Application Support/WinMac-Hybrid/speicher/<graphics chip>/
     Warmcache/     the finished store; the starter copies it for each session
+    code.pack      the translated programs of the store in one file, which saves the game memory
     werkstatt/     intermediate files and logs; `werkstatt.py tidy` deletes what is not needed any more
     beweis.json    what was proven about the optimizers on this chip (`gleich.json`: about its compiler)
     overlap.txt    the list `werkstatt.py overlap` makes
@@ -179,8 +198,9 @@ With `--json` every line is one object: `{"v":1, "art":..., "text":...}`.
 | `paused` | stopped by the user, can continue | |
 | `error` | the reason in one sentence | |
 
-`status --json` prints one object: `gpu`, `laeuft`, `bereit`, `klein`, `schneller`, `ungelesen`, `fertig`, `gesamt`, `text`, `ordner`, `schritte`, and `rest_s`
-once the speeds are known. `klein` is true when only the programs with fixes are missing. `fertig` is null then until the shader pack has been read again.
+`status --json` prints one object: `gpu`, `laeuft`, `bereit`, `klein`, `schneller`, `ungelesen`, `ungepackt`, `fertig`, `gesamt`, `text`, `ordner`, `schritte`, and
+`rest_s` once the speeds are known. `klein` is true when only the programs with fixes are missing, or only the packed file; then `ungepackt` is true, too.
+With fixes missing `fertig` is null until the shader pack has been read again.
 `schneller` is true when everything is there and fits, but an earlier version with other optimizers made it. `hoechstens` beside `rest_s` says that it may take
 less: how many pipelines stay the same shows only after the files are improved. `ungelesen` is true until this version has read the pack: what is ready
 stays ready, but there may be more.
@@ -196,5 +216,6 @@ Exit codes: 0 finished, 1 error, 3 stopped. The workshop holds `werkstatt/sperre
 | `verbessern.py`, `rezepte.json`, `optimierer/` | the optimizers |
 | `ueberlappung.py` | which programs the next work need not wait for |
 | `ueberlappung_chips.py` | on which graphics chips the game uses that list |
+| `packen.py` | writes `code.pack` |
 | `beweisen.py`, `beweis/` | the checks on the graphics chip |
 | `pruefen/` | tests; they need no game, no Wine and no graphics card |

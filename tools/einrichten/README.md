@@ -109,6 +109,7 @@ einrichten.py remove 0123456789ab
 
 After a switch Setup says when the shaders have to be prepared again. That is the case only when the shader translator itself changed.
 If only the fixes for water and fog are new, or Setup built the ray tracing programs again, it is a small part: the few shaders that changed.
+A store without the packed file needs just that file.
 When the shaders you have still fit and the workshop can make some of them faster now, Setup says that, too. Until you let it, the game uses
 the ones you have.
 Setup refuses to work while the game or the shader workshop is running. In this repository

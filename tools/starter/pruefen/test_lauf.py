@@ -218,6 +218,34 @@ class Lauf(Basis):
         p.unlink()
         self.assertEqual(lesen(), ([], None))
 
+    def test_gepackte_shader_kommen_an(self):
+        """Die Werkstatt legt sie neben den vorgewaermten Speicher. Das Spiel bekommt sie ohne Einstellung und darf sie durch den Zaun lesen, nicht aendern.
+        Ein Eintrag in pfade.json geht vor. Etwas anderes unter dem Namen bekommt es nicht. Ohne sie laeuft es auch."""
+        daneben, daten = self.w/'hybrid/code.pack', json.loads(self.pfade.read_text())
+
+        def lesen():
+            self.neu_lesen()
+            code, zeilen, _ = self.starten('--log', 'on')
+            self.assertEqual(code, 0, zeilen)
+            env = json.loads(self.rufen('env', '--json', '--fitted')[1].splitlines()[-1])
+            with zipfile.ZipFile(next(x for x in zeilen if x['art'] == 'log')['log']['path']) as paket:
+                gelesen = [z for z in paket.read('game.log').decode().splitlines() if z.startswith('packed shaders')]
+            return gelesen, env.get('WINMAC_DXIL_PACK')
+        fuer_wine = lambda p: 'Z:'+str(p).replace('/', '\\')
+        self.assertEqual(lesen(), ([], None))
+        daneben.write_bytes(b'something else')
+        self.assertEqual(lesen(), ([], None))
+        daneben.write_bytes(b'DXILPK01')
+        daneben.chmod(0o400)
+        self.assertEqual(lesen(), (['packed shaders: read'], fuer_wine(daneben)))
+        self.assertEqual(daneben.read_bytes(), b'DXILPK01')
+        eigene = self.w/'privat.pack'
+        eigene.write_bytes(b'DXILPK01')
+        self.pfade.write_text(json.dumps(dict(daten, paket=str(eigene))))
+        self.assertEqual(lesen(), (['packed shaders: read'], fuer_wine(eigene)))
+        eigene.unlink()                                             # der Eintrag zeigt ins Leere: dann gilt wieder die daneben
+        self.assertEqual(lesen(), (['packed shaders: read'], fuer_wine(daneben)))
+
     def test_notizen_kommen_an(self):
         """Die Angaben zum Spiel, die Setup holt: Das Spiel darf sie durch den Zaun lesen, und mit ihnen laeuft FSR 4 auch bei Series X. Eine eigene titel.toml
         geht vor. Die Werkstatt bekommt dieselbe Umgebung"""
@@ -718,7 +746,7 @@ class Benchmark(Basis):
             self.assertIn(stueck, schritte)
         self.assertIn('Benchmark: 28.6 real frames per second on average, 28.6 in the median, over 4 minutes.', self.art(zeilen, 'note'))
         self.assertEqual((s['ended'], s['performance']['seconds'], s['benchmark_run']), ('benchmark finished', 240, dict(
-            profile='s', differs=['own title notes', 'no fixes for water and fog', 'not known whether the shaders are prepared'], save=benchmark.SUMME[:8],
+            profile='s', differs=['own title notes', 'no fixes for water and fog', 'no packed shader file', 'not known whether the shaders are prepared'], save=benchmark.SUMME[:8],
             finished=True, front_pct=None)))
         self.assertEqual((s['log']['benchmark']['builtin'], s['log']['benchmark']['reason']), ('Xbox Series S', ''))
         self.assertIn('\ndifferent on this Mac: own title notes, ', bericht.text(s, s['benchmark'], 'world'))

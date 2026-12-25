@@ -382,6 +382,10 @@ A new version can know more shaders than the one before. After an update click *
 adds what is new and keeps the rest. How long that takes depends on how much is new. You can also play first: then the game prepares what is missing on
 the way, and that can stutter.
 
+The same click makes the packed shaders, if this Mac does not have them yet: one file of 1.1 GB on the disk that keeps shaders out of the memory while
+you play. That should save about 400 MB on an M5 Pro with ray tracing (calculated, not measured in the game with this file yet). Making it takes about 10
+seconds there. The game runs without the file, too.
+
 Sometimes a new version can also make some of the shaders you have faster. Then the window says so, and how long it takes at most. That is up to you: until
 **Make native** has finished, the game uses the ones you have.
 

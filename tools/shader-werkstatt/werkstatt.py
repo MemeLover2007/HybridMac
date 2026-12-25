@@ -34,6 +34,7 @@ from pathlib import Path
 HIER = Path(__file__).resolve().parent
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(HIER))
+import packen                                                        # noqa: E402
 import ueberlappung                                                   # noqa: E402
 import ueberlappung_chips                                             # noqa: E402
 from gruende import Gruende                                           # noqa: E402
@@ -42,7 +43,7 @@ from kern import (Abbruch, Anzeige, METAL_ORDNER, Pause, STILLE, SYSENV, Werksta
 
 SCHRITTE = (('collect', 'Reading the shader pack'), ('translate', 'Translating shaders'), ('convert', 'Converting for this graphics chip'),
             ('improve', 'Improving shaders'), ('native', 'Native rewrites'), ('warm', 'Preparing pipelines'), ('check', 'Checking'),
-            ('publish', 'Finishing'))
+            ('publish', 'Finishing'), ('pack', 'Packing shaders'))
 NAME = dict(SCHRITTE)
 UMWANDELN_BLOCK, WAERMEN_BLOCK, PRUEFEN_BLOCK = 4096, 2048, 8192      # Pipelines je Aufruf; mehr als 8192 nimmt das Programm nicht
 AUSLASSEN_MAX = 20                                                    # so viele Pipelines duerfen das Programm zum Abbruch bringen, mehr ist ein Fehler
@@ -58,6 +59,11 @@ FERTIG = 'Shaders ready for this graphics chip.'
 FERTIG_NEU = FERTIG+' This version of HybridMac may know more of them than the one before. Click "Make native" once: it adds just these.'
 SCHNELLER = ('The shaders are ready. "Make native" can now make some of them faster, and adds any that only this version of HybridMac knows. '
              'The game uses the ones you have until then.')
+OHNE_PAKET = ('Your shaders are ready. One file of 1.1 GB is still missing: the same shaders packed together, which saves memory while you play. "Make native" '
+              'adds just this file. That takes about 10 seconds on an M5 Pro.')
+OHNE_PAKET_NEU = ('Your shaders are ready. This version of HybridMac can also pack them into one file of 1.1 GB, which saves memory while you play, and it may '
+                  'know more shaders than the one before. Click "Make native" once: it adds just what is missing. Without new shaders that takes about half '
+                  'a minute on an M5 Pro.')
 SCHLUESSEL = re.compile(r'[0-9a-f]{32}')
 PROGRAMM = re.compile(r'\b(?:compute|vertex|mesh|pixel) [0-9a-f]{16}\b')
 
@@ -208,6 +214,7 @@ class Lauf:
             k['convert'] = kurz(k['convert'], einzeln if self.varianten is None else self.varianten)
             k['improve'] = k['native'] = kurz(k['convert'], k['optik'])
             k['warm'] = k['check'] = k['publish'] = kurz(k['improve'], k['archiv'])
+        k['pack'] = kurz(k['publish'], packen.FASSUNG)                 # nur fuer die Zeiten: Ob das Paket da ist, sagt gepackt()
         return k
 
     def einzeln(self):
@@ -238,6 +245,8 @@ class Lauf:
         return (self.w.stand().get('schritte') or {}).get(name) or {}
 
     def erledigt(self, name):
+        if name == 'pack':                                             # haengt nur am fertigen Speicher, nicht daran, wie er zustande kam
+            return bool(self.probe) or self.gepackt(lies_json(self.w.fertig/'WERKSTATT.json', {}) or {})
         s = self.schritt_stand(name)
         return bool(s.get('kennung') == self.k[name] and s.get('ende')) and not (name == 'collect' and self.varianten is None)      # erst die neue Liste sagt, welche Pipelines Korrekturen haben
 
@@ -282,7 +291,7 @@ class Lauf:
         """Sekunden, wenn nur Pipelines mit Korrekturen fehlen: das Lesen des Pakets, je Schritt ein Anlauf und das Hinstellen, alles auf diesem Mac
         gemessen. Der Anlauf zaehlt dreifach: In einem langen Lauf liegt schon alles im Speicher, hier kommt es erst von der Platte (gemessen: 59 statt
         22 Sekunden). Auf die wenigen Pipelines selbst kommt es weniger an. Ohne Messungen None."""
-        t, feste = self.tempo(), ('collect',)*(self.varianten is None)+('publish',)
+        t, feste = self.tempo(), ('collect',)*(self.varianten is None)+('publish', 'pack')
         if any(n not in t for n in ('convert', 'improve', 'warm', 'check')):
             return None
         return (sum(self.schritt_stand(n).get('voll') or self.schritt_stand(n).get('sekunden') or 0 for n in feste)
@@ -356,7 +365,7 @@ class Lauf:
             t = p.with_suffix('.neu')
             t.write_text('# %s\n' % k+inhalt, encoding='utf-8')
             os.replace(t, p)
-        self.w.merke(programme=stufe['unique'], dateien=len(benutzt), pipelines=len(alle), im_paket=im_paket, ohne_schluessel=ohne, compute=sum(a == 'compute' for _, a in alle))
+        self.w.merke(programme=stufe['unique'], uebersetzer=stufe.get('ordner'), dateien=len(benutzt), pipelines=len(alle), im_paket=im_paket, ohne_schluessel=ohne, compute=sum(a == 'compute' for _, a in alle))
         return len(alle), len(alle)
 
     @staticmethod
@@ -364,6 +373,9 @@ class Lauf:
         m = re.match(r'STAGE END v=1 unique=(\d+) hits=(\d+) translated=(\d+) refused=(\d+)', z)
         if m:
             aus.update(zip(('unique', 'hits', 'translated', 'refused'), map(int, m.groups())))
+        m = re.match(r'cache  .*[\\/]([0-9a-f]{16}) \(\d+ MB\)$', z)       # der Ordner in shaders/, in dem genau dieser Uebersetzer nachsieht
+        if m:
+            aus['ordner'] = m[1]
 
     def alle_pipelines(self):
         return [z.split('\t')[0] for z in zeilen(self.liste) if not z.startswith('#')]
@@ -384,7 +396,7 @@ class Lauf:
                 self.stufen(z, stufe)
         uhr.aufruf()
         r, log = self.programm('translate', {'WINMAC_WARM_SHADERS': '0/64' if self.probe else 'all', 'WINMAC_WARM_LIST': '1'}, zeile, pipelines=False)
-        if r or not stufe:
+        if r or 'hits' not in stufe:
             raise self.fehler('translate', log, r)
         self.gemessen('translate', uhr, gesamt)
         fertig = stufe['hits']+stufe['translated']
@@ -644,12 +656,37 @@ class Lauf:
                                                 basis=basis, ohne=ohne, mit=sorted(x for x in da if '.' in x), pipelines=n,      # siehe passt()
                                                 gelernt=dazu, am=time.strftime('%Y-%m-%d %H:%M'), beweise=list(self.beweise()),
                                                 verbessert=s.get('verbessert'), auch=self.auch(neu, basis)))
+        w.gepackt.unlink(missing_ok=True)                              # gehoert zum alten Speicher; das neue macht der naechste Schritt
         if w.fertig.exists():
             os.replace(w.fertig, alt)
         os.replace(neu, w.fertig)
         shutil.rmtree(alt, ignore_errors=True)
         self.eintragen()
         return n, n
+
+    def pack(self, k):
+        """Alle uebersetzten Programme noch einmal in EINER Datei neben dem fertigen Speicher (packen.py). Sie spart dem Spiel nur Arbeitsspeicher: Geht
+        es hier nicht, ist trotzdem alles fertig. Erst wenn sie steht, nennt der Speicher sie; ein neuer Speicher (publish) beginnt ohne."""
+        w, n, gross = self.w, 0, 0
+        try:
+            ordner = sorted(p for p in (w.fertig/'shaders').iterdir() if p.is_dir())
+            ordner = [p for p in ordner if p.name == w.stand().get('uebersetzer')] or ordner      # nach denen eines frueheren Uebersetzers sieht niemand mehr
+            n, gross = packen.packen(ordner, w.gepackt, w.werk, lambda fertig, gesamt: self.a.fortschritt('pack', NAME['pack'], fertig, gesamt))
+        except (packen.Unmoeglich, OSError) as e:
+            self.a.sag('note', 'The packed shader file could not be made: %s. The shaders are ready all the same, the game only needs more memory without it.' % (
+                getattr(e, 'strerror', None) or e), schritt='pack')
+            if isinstance(e, (OSError, packen.Platz)):                 # etwa eine volle Platte: beim naechsten Mal noch einmal
+                return 0, 0
+        schreib_json(w.fertig/'WERKSTATT.json', dict(lies_json(w.fertig/'WERKSTATT.json', {}) or {}, gepackt=dict(v=packen.FASSUNG, programme=n, bytes=gross)))
+        return n, n
+
+    def gepackt(self, fertig):
+        """Hat der fertige Speicher sein Paket? `fertig`: sein WERKSTATT.json. 0 Byte = es geht auf diesem Mac nicht, dann fehlt auch nichts."""
+        d = fertig.get('gepackt') or {}
+        try:
+            return d.get('v') == packen.FASSUNG and (not d['bytes'] or self.w.gepackt.stat().st_size == d['bytes'])
+        except OSError:
+            return False
 
     def auch(self, neu, basis):
         """[Wofuer der Speicher bisher galt], wenn der neue noch alle seine Dateien hat. Wer "M3/M4 Experimental Shader Speedup" (M3 und M4) umstellt, findet so die Shader
@@ -827,7 +864,7 @@ def status(l):
     w, s = l.w, l.w.stand()
     laeuft = gesperrt(w.sperre) if w.sperre.exists() else False
     fertig_da, gesamt, text = lies_json(w.fertig/'WERKSTATT.json', {}) or {}, s.get('pipelines') or 0, ''
-    aus = dict(v=1, gpu=w.kennung, laeuft=laeuft, fertig=0, gesamt=gesamt, bereit=False, klein=False, schneller=False, ungelesen=False, text='', ordner=str(w.fertig),
+    aus = dict(v=1, gpu=w.kennung, laeuft=laeuft, fertig=0, gesamt=gesamt, bereit=False, klein=False, schneller=False, ungelesen=False, ungepackt=False, text='', ordner=str(w.fertig),
                schritte=[dict(id=n, name=t, fertig=x.get('fertig') or 0, gesamt=x.get('gesamt') or 0, sekunden=x.get('voll') or x.get('sekunden'), ende=x.get('ende'))      # voll: der letzte echte Durchgang
                          for n, t in SCHRITTE for x in [l.schritt_stand(n)] if n != 'native' or (HIER/'nativ.py').is_file()])
     try:
@@ -845,9 +882,12 @@ def status(l):
         aus['gesamt'] = gesamt-nein if gesamt else fertig_da.get('pipelines') or 0
         aus['fertig'] = (aus['gesamt'] if aktuell else min(aus['gesamt'], fertig_da.get('pipelines') or 0) if aus['schneller']
                          else None if aus['klein'] and (l.varianten is None or not im_bau) else warm)      # None: Wie viele es sind, sagt erst das Paket
-        aus['bereit'] = aktuell
-        if aktuell:
+        aus['ungepackt'] = aktuell and not l.gepackt(fertig_da)
+        aus['bereit'] = aktuell and not aus['ungepackt']
+        if aus['bereit']:
             text = FERTIG_NEU if aus['ungelesen'] else FERTIG
+        elif aktuell:                                                  # gespielt werden kann wie immer
+            aus['klein'], text = True, OHNE_PAKET_NEU if aus['ungelesen'] else OHNE_PAKET
         elif aus['klein']:
             text = (KLEIN_NEU if aus['ungelesen'] else KLEIN) % l.was_fehlt()
         elif aus['schneller']:
@@ -860,7 +900,8 @@ def status(l):
             text = 'Preparation is running.' if laeuft else 'Preparation was stopped and can continue.' if s.get('schritte') else 'Shaders are not prepared for this graphics chip yet.'
     aus['text'] = text
     if aus['klein']:                                                   # wie lange noch, aus den Messungen auf diesem Mac
-        rest = None if aus['ungelesen'] or not im_bau else l.rest_klein(len(offen))      # zuletzt der andere Satz (siehe auch()): Dann geht sie einmal alles durch
+        # zuletzt der andere Satz (siehe auch()): Dann geht sie einmal alles durch
+        rest = None if aus['ungelesen'] else l.schritt_stand('pack').get('voll') if aktuell else l.rest_klein(len(offen)) if im_bau else None
         if rest:
             aus['rest_s'] = round(rest)
     elif k and not aus['bereit'] and gesamt:
@@ -910,7 +951,8 @@ def main():
                 return 0
             if tun == 'tidy':
                 vorher = frei_gb(l.w.ordner)
-                if not status(l)['bereit']:
+                x = status(l)
+                if not x['bereit'] and not x['ungepackt']:             # die gepackte Datei entsteht aus dem fertigen Speicher
                     raise Abbruch('The shaders are not finished yet, so the intermediate files are still needed.')
                 for p in (l.w.original, l.w.logs, l.w.ordner/'probe'):
                     shutil.rmtree(p, ignore_errors=True)

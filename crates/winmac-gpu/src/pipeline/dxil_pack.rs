@@ -5,7 +5,8 @@
 use std::collections::HashMap;
 use std::ops::Range;
 
-const MAX_SIZE: usize = 1 << 30;
+// Every program of a whole shader pack once is about 1.1 GB. tools/shader-werkstatt/packen.py keeps to both.
+const MAX_SIZE: usize = 1 << 31;
 const MAX_ENTRIES: usize = 65536;
 const RECORD: usize = 48;
 type Index = HashMap<[u8; 32], Range<usize>>;
@@ -121,7 +122,7 @@ mod windows {
 
         fn bytes(&self) -> &[u8] {
             // SAFETY: the unmodified read-only file and the matching view are
-            // held for the lifetime of self, and size is at most 1 GiB.
+            // held for the lifetime of self, and size is at most MAX_SIZE.
             unsafe { std::slice::from_raw_parts(self.addr.Value.cast::<u8>(), self.size) }
         }
     }
@@ -221,6 +222,28 @@ mod tests {
         assert!(identical(&idx, &v, b"guest").is_none());
         v[64] ^= 1;
         assert!(identical(&idx, &v, b"ABCDE").is_none());
+    }
+    /// `tools/shader-werkstatt/packen.py` writes the pack of a Mac. Its own test makes this very file from a
+    /// small store and expects the same checksum, so writer and reader cannot drift apart unnoticed.
+    #[test]
+    fn the_workshop_writes_this_format() {
+        let mut v = [b"DXILPK01".as_slice(), &2u64.to_le_bytes()].concat();
+        for (code, off) in [(b"ABCDE", 112u64), (b"guest", 128)] {
+            v.extend(blake3::hash(code).as_bytes());
+            v.extend(off.to_le_bytes());
+            v.extend(5u64.to_le_bytes());
+        }
+        for code in [b"ABCDE", b"guest"] {
+            v.extend(code);
+            v.resize(v.len().next_multiple_of(16), 0);
+        }
+        assert_eq!(
+            blake3::hash(&v).to_hex().as_str(),
+            "bea54fda4523d04b3094ba0dd1ff06d3c470b92aa14562b01921c96ea49b9e2b"
+        );
+        let idx = parse(&v).unwrap();
+        assert_eq!(identical(&idx, &v, b"ABCDE"), Some(&v[112..117]));
+        assert_eq!(identical(&idx, &v, b"guest"), Some(&v[128..133]));
     }
     #[test]
     fn rejects_truncation_overflow_offset_gaps_and_trailing_bytes() {

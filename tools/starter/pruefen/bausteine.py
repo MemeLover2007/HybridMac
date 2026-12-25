@@ -47,6 +47,8 @@ for plan in "${WINMAC_FSR4_ROOT:-/nirgends}"/build/fsr412_*/bindings.json; do
 done
 k="${WINMAC_CODE_FIXES:-}"; k="${k#Z:}"; k="${k//\\//}"
 [ -z "$k" ] || { /bin/cat "$k" >/dev/null 2>&1 && echo "fixes: read" || echo "fixes: not readable"; }
+p="${WINMAC_DXIL_PACK:-}"; p="${p#Z:}"; p="${p//\\//}"
+[ -z "$p" ] || { /bin/cat "$p" >/dev/null 2>&1 && echo "packed shaders: read" || echo "packed shaders: not readable"; }
 t="${WINMAC_TITLE_PROFILE:-}"; t="${t#Z:}"; t="${t//\\//}"
 [ -z "$t" ] || /usr/bin/sed -n '/^title notes/p' "$t" 2>/dev/null || echo "title notes: not readable"
 c="$WINMAC_METAL_CACHE/metal-cache-v1-f1010"; mkdir -p "$c/ir" "$WINMAC_METAL_CACHE/pipelines"

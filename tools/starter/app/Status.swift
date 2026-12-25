@@ -151,7 +151,7 @@ struct Shaders: Decodable, Sendable {
     let ok, done, running: Bool
     let ready, total: Int
     let text: String
-    /// Everything is there but the few programs with fixes of their own. `ready` is 0 until the workshop has counted them.
+    /// Everything is there but a small part: the few programs with fixes of their own, or the packed file. `ready` is 0 until the workshop has counted them.
     let small: Bool?
     /// What is there fits this version, and the workshop can make some of it faster now.
     let faster: Bool?

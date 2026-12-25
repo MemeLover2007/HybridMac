@@ -31,9 +31,19 @@ import bitstrom                                                      # noqa: E40
 import gruende                                                       # noqa: E402
 import kern                                                          # noqa: E402
 import korrekturen                                                   # noqa: E402
+import packen                                                        # noqa: E402
 import ueberlappung                                                  # noqa: E402
 import ueberlappung_chips                                            # noqa: E402
 import werkstatt                                                     # noqa: E402
+
+GEPACKT = 703                                                         # verschiedene Programme in den 700 Dateien von schein_wine.py: 594 einzelne, aus 99 Paaren 99 und 10
+
+
+def gepackt(p):
+    """{BLAKE3: Bytes} aus einer gepackten Datei, so wie der Leser es nimmt (dxil_pack.rs)"""
+    b = p.read_bytes()
+    z = [struct.unpack_from('<32sQQ', b, 16+48*i) for i in range(struct.unpack_from('<Q', b, 8)[0])]
+    return {h: b[wo:wo+lang] for h, wo, lang in z}
 
 
 class Ablauf(unittest.TestCase):
@@ -275,7 +285,7 @@ class Ablauf(unittest.TestCase):
         self.assertEqual((code, z[-1]['art']), (0, 'done'), z[-3:])
         s = self.stand()
         self.assertEqual((s['bereit'], s['fertig'], s['gesamt']), (True, 90, 90))
-        self.assertEqual([x['id'] for x in s['schritte']], ['collect', 'translate', 'convert', 'improve', 'warm', 'check', 'publish'])
+        self.assertEqual([x['id'] for x in s['schritte']], ['collect', 'translate', 'convert', 'improve', 'warm', 'check', 'publish', 'pack'])
         self.assertTrue(all(x['sekunden'] is not None and x['ende'] for x in s['schritte']))
         w = self.speicher/'Warmcache'
         self.assertEqual(len(list(w.glob('shaders/*/*.dxil'))), 700)
@@ -287,6 +297,105 @@ class Ablauf(unittest.TestCase):
         self.assertEqual(json.loads((self.speicher/'werkstatt/stand.json').read_text())['dateien'], 30+60+20)      # die Programme, die in Pipelines vorkommen
         self.assertEqual(self.ruf('all')[0], 0)
         self.assertEqual(self.aufrufe(), [])
+
+    def hier(self, **statt):
+        """Wie ruf('all'), aber in diesem Prozess und mit ausgetauschten Teilen von packen.py"""
+        with unittest.mock.patch.dict(os.environ, self.env), unittest.mock.patch.object(sys, 'argv', ['werkstatt.py', 'all', '--json']), \
+                unittest.mock.patch.multiple(packen, **statt), contextlib.redirect_stdout(io.StringIO()) as aus:
+            code = werkstatt.main()
+        return code, [json.loads(z) for z in aus.getvalue().splitlines()]
+
+    def paket_fehlt(self, z=()):
+        """Nur das Paket fehlt: Es ist keines da, auch kein angefangenes, und das Fenster sagt genau das"""
+        self.assertEqual([p.name for p in self.speicher.rglob('code.pack*')], [], z)
+        s = self.stand()
+        self.assertEqual((self.lage(), s['ungepackt'], s['text']), ((False, True, 90, 90), True, werkstatt.OHNE_PAKET))
+
+    def test_gepackt_fuer_das_spiel(self):
+        """Neben dem fertigen Speicher liegt jedes seiner Programme noch einmal, jedes genau einmal und Byte fuer Byte so, wie das Spiel es im Speicher findet.
+        Dazu kommt, was fruehere Fahrten gelernt haben, aber nichts von einem frueheren Uebersetzer: Danach schlaegt niemand mehr nach."""
+        self.assertEqual(self.ruf('all')[0], 0)
+        p, w, summe = self.speicher/'code.pack', self.speicher/'Warmcache', packen.blake3()
+        self.assertEqual((packen.lesbar(p), p.stat().st_mode & 0o777), (GEPACKT, 0o400))
+        self.assertEqual(json.loads((w/'WERKSTATT.json').read_text())['gepackt'], dict(v=packen.FASSUNG, programme=GEPACKT, bytes=p.stat().st_size))
+
+        def im_speicher():
+            alle = [x.read_bytes() for x in w.glob('shaders/0123456789abcdef/*')]
+            return {summe(b[a:a+n]): b[a:a+n] for b in alle for _, a, n in packen.programme(b)}
+        self.assertEqual(gepackt(p), im_speicher())
+        gelernt, neu = self.o/('zustand/Gelernt.noindex/classic-f%d/shaders' % self.g['familie']), lambda b: b'VSH2'+struct.pack('<II', 7, len(b))+b
+        for ordner, b in (('0123456789abcdef', b'gelernt'), ('f'*16, b'von frueher')):
+            (gelernt/ordner).mkdir(parents=True)
+            (gelernt/ordner/'neu.dxil').write_bytes(neu(b))
+        self.assertEqual(self.ruf('warm')[0], 0)
+        self.assertTrue((w/'shaders'/('f'*16)/'neu.dxil').is_file())
+        self.assertEqual((packen.lesbar(p), gepackt(p)), (GEPACKT+1, im_speicher()))
+        self.assertIn(b'gelernt', gepackt(p).values())
+
+    def test_paket_wird_nachgereicht(self):
+        """Wer schon alles vorbereitet hat, bekommt nur das Paket dazu, ohne einen einzigen Aufruf unseres Programms. So steht es auch vorher im Fenster."""
+        self.assertEqual(self.ruf('all')[0], 0)
+        p, w = self.speicher/'code.pack', self.speicher/'Warmcache/WERKSTATT.json'
+        soll, archive = p.read_bytes(), sorted(x.name for x in (self.speicher/'Warmcache').rglob('*.metallib'))
+        self.aufrufe()
+
+        def frueher():                                                # so hinterliess es die Werkstatt, bevor es das Paket gab
+            p.unlink()
+            w.write_text(json.dumps({n: x for n, x in json.loads(w.read_text()).items() if n != 'gepackt'}))
+        for weg in (frueher, p.unlink, lambda: (p.chmod(0o600), p.write_bytes(soll[:-16]), p.chmod(0o400))):
+            weg()
+            self.assertEqual((self.lage(), self.stand()['text']), ((False, True, 90, 90), werkstatt.OHNE_PAKET))
+            self.assertEqual((self.ruf('all')[0], self.aufrufe(), self.lage(), p.read_bytes() == soll), (0, [], (True, False, 90, 90), True))
+        self.assertEqual(sorted(x.name for x in (self.speicher/'Warmcache').rglob('*.metallib')), archive)
+        war = p.stat().st_ino
+        self.assertEqual((self.ruf('all')[0], p.stat().st_ino), (0, war))      # ist es da, bleibt es dasselbe
+        self.assertEqual((self.hier(FASSUNG=packen.FASSUNG+1)[0], packen.lesbar(p)), (0, GEPACKT))
+        self.assertNotEqual(p.stat().st_ino, war)                      # eine neue Fassung von packen.py macht es noch einmal
+
+    def test_paket_nach_dem_update(self):
+        """So trifft das Update jeden, der schon alles vorbereitet hat: Die neue Fassung kennt vielleicht mehr Pipelines, und die gepackte Datei gibt es noch nicht. Es
+        bleibt alles gueltig, und ein Klick liest die Liste und packt, mehr nicht. Der Schalter, mit dem das Spiel die Datei bekommt, aendert daran nichts"""
+        self.assertEqual(self.ruf('all')[0], 0)
+        p, w, ab = self.speicher/'code.pack', self.speicher/'Warmcache/WERKSTATT.json', self.o/'schalter.json'
+        p.unlink()
+        w.write_text(json.dumps({n: x for n, x in json.loads(w.read_text()).items() if n != 'gepackt'}))
+        self.aufrufe()
+        self.bau('k1', 'c2')
+        s = self.stand()
+        self.assertEqual((s['bereit'], s['klein'], s['fertig'], s['gesamt'], s['ungelesen'], s['ungepackt'], s['text'], 'rest_s' in s),
+                         (False, True, 90, 90, True, True, werkstatt.OHNE_PAKET_NEU, False))
+        self.assertEqual((self.ruf('all')[0], self.aufrufe(), self.lage(), packen.lesbar(p)), (0, ['index', 'shaders 0/256'], (True, False, 90, 90), GEPACKT))
+        for paket in (kern.fensterpfad(p), kern.fensterpfad(self.o/'privat.pack'), None):
+            ab.write_text(json.dumps({**{n: x for n, x in json.loads(ab.read_text()).items() if n != 'WINMAC_DXIL_PACK'}, **({'WINMAC_DXIL_PACK': paket} if paket else {})}))
+            self.assertEqual((self.lage(), self.stand()['text'], self.ruf('all')[0], self.aufrufe()), ((True, False, 90, 90), werkstatt.FERTIG, 0, []), paket)
+
+    def test_paket_geht_nicht(self):
+        """Angehalten, Platte voll oder kein BLAKE3: Die Shader sind trotzdem fertig, und liegen bleibt weder ein halbes noch das Paket des vorigen Speichers"""
+        def bricht(fehler):
+            def f(*_):
+                raise fehler
+            return f
+        self.assertEqual(self.ruf('all')[0], 0)
+        self.korrigiert(c3=1)                                          # ein neuer Speicher, angehalten kurz vor dem Umbenennen
+        self.assertEqual((self.hier(lesbar=bricht(KeyboardInterrupt()))[0], self.lage()[0]), (3, False))
+        self.paket_fehlt()
+        code, z = self.hier(lesbar=bricht(OSError(28, 'No space left on device')))
+        self.assertEqual((code, z[-1]['art']), (0, 'done'))
+        self.assertIn('No space left on device', ' '.join(x['text'] for x in z if x['art'] == 'note'))
+        self.paket_fehlt(z)                                            # beim naechsten Mal noch einmal
+        with unittest.mock.patch.object(packen.shutil, 'disk_usage', lambda _: unittest.mock.Mock(free=10**9)), unittest.mock.patch.object(kern.Werkstatt, 'platz', lambda *_: None):
+            code, z = self.hier(FASSUNG=packen.FASSUNG)
+        self.assertEqual((code, z[-1]['art']), (0, 'done'))
+        self.assertIn('have to stay free', ' '.join(x['text'] for x in z if x['art'] == 'note'))
+        self.paket_fehlt(z)                                            # auch dann, sobald Platz ist
+        code, z = self.hier(lesbar=lambda p: 0)
+        self.assertIn('came out wrong', ' '.join(x['text'] for x in z if x['art'] == 'note'))
+        self.assertEqual((code, self.lage(), [p.name for p in self.speicher.rglob('code.pack*')]), (0, (True, False, 90, 90), []))      # geht hier nie: Dann fehlt auch nichts
+        self.korrigiert(c3=2)                                          # mit dem naechsten Speicher versucht sie es wieder
+        code, z = self.hier(blake3=bricht(packen.Unmoeglich('LLVM on this Mac does not offer BLAKE3')))
+        self.assertIn('does not offer BLAKE3. The shaders are ready all the same', ' '.join(x['text'] for x in z if x['art'] == 'note'))
+        self.korrigiert(c3=3)
+        self.assertEqual((code, self.ruf('all')[0], self.lage(), packen.lesbar(self.speicher/'code.pack')), (0, 0, (True, False, 90, 90), GEPACKT))
 
     def test_anhalten_und_weitermachen(self):
         self.schein(langsam=0.02)
@@ -703,11 +812,12 @@ class Ablauf(unittest.TestCase):
             self.assertEqual((um(wert), self.stand()['text']), ((True, False, 90, 90), werkstatt.FERTIG), wert)
         w = self.speicher/'Warmcache'
         self.assertEqual((len(list(w.glob('shaders/*/*.dxil'))), len(list(w.glob('metal-cache-v1-f*/ir/*.ir')))), (2*700, 2*90))
+        self.assertEqual(packen.lesbar(self.speicher/'code.pack'), 2*GEPACKT)      # die gepackte Datei hat beide, also hilft sie auch nach dem Umstellen
         self.korrigiert(c3=1)                                          # was dann noch fehlt, gilt fuer jeden Satz einzeln
         self.assertEqual((self.ruf('all')[0], self.lage(), um('0'), self.stand().get('rest_s')), (0, (True, False, 90, 90), (False, True, None, 90), None))
         self.korrigiert()
         self.assertEqual(um('0'), (True, False, 90, 90))
-        next((self.speicher/'werkstatt').rglob('shaders/*ohne-pruefung/*.dxil')).unlink()
+        next((self.speicher/'werkstatt').rglob('shaders/*/*ohne-pruefung.dxil')).unlink()
         um('1')
         self.assertEqual((self.ruf('all')[0], self.lage()[0], um('0')[0]), (0, True, False))
 
@@ -1025,7 +1135,8 @@ class Ablauf(unittest.TestCase):
         self.assertFalse(self.stand()['bereit'])                       # eine eigene zaehlt wie bisher
         (self.o/'schalter.json').write_text(json.dumps(s))
         (programme/('%016x.dxil' % 7)).write_bytes(erfunden(7, WAEHLT)[:200])
-        self.assertIn(', 1 could not be read.', self.ruf('overlap')[1][-1]['text'])
+        kaputt = lambda text: int(re.search(r', (\d+) could not be read\.', text)[1])      # die uebrigen von schein_wine.py sind keine echten Programme
+        self.assertEqual(kaputt(self.ruf('overlap')[1][-1]['text']), kaputt(z[-1]['text'])+1)
 
     def test_all_macht_die_liste_wenn_es_eine_angesehene_gibt(self):
         with unittest.mock.patch.dict(os.environ, self.env), unittest.mock.patch.object(ueberlappung, 'PROVEN', ('x',)):
@@ -1228,6 +1339,90 @@ class Ueberlappung(unittest.TestCase):
             self.assertEqual(ueberlappung.mapping(z % ('VSH2', ort)), ('0123456789abcdef', '0f/1a/2b'))
         self.assertIsNone(ueberlappung.mapping(z % ('VSL1', ort)))     # die zwei Programme einer Pipeline in einer Datei
         self.assertIsNone(ueberlappung.mapping('STAGE ITEM 0123456789abcdef pixel 1 1'))
+
+
+class Paket(unittest.TestCase):
+    """packen.py fuer sich: Es muss genau das schreiben, was unser Programm liest (crates/winmac-gpu/src/pipeline/dxil_pack.rs)"""
+
+    def setUp(self):
+        t = tempfile.TemporaryDirectory()
+        self.addCleanup(t.cleanup)
+        self.o = Path(t.name)
+        self.p = self.o/'code.pack'
+
+    @staticmethod
+    def eintrag(stufe, b):
+        return b'VSH2'+struct.pack('<II', stufe, len(b))+b+b'was sonst noch dazugehoert'
+
+    @staticmethod
+    def paar(mesh, pixel=None):
+        return b'VSL1'+struct.pack('<I', len(mesh))+mesh+(b'\1'+struct.pack('<I', len(pixel))+pixel if pixel else b'\0')
+
+    def packe(self, *dateien):
+        for i, b in enumerate(dateien):
+            (self.o/'shaders/ab').mkdir(parents=True, exist_ok=True)
+            (self.o/('shaders/ab/%03d' % i)).write_bytes(b)
+        return packen.packen([self.o/'shaders'], self.p, self.o)
+
+    def test_dasselbe_format_wie_im_leser(self):
+        """Dieselbe kleine Datei baut der Leser in seiner eigenen Pruefung von Hand (the_workshop_writes_this_format) und nimmt sie: gleiche Pruefsumme, gleiche Datei"""
+        mesh, rechnen = self.eintrag(6, b'guest'), self.eintrag(7, b'ABCDE')
+        self.assertEqual(self.packe(self.paar(mesh), rechnen, mesh), (2, 144))
+        self.assertEqual(packen.blake3()(self.p.read_bytes()).hex(), 'bea54fda4523d04b3094ba0dd1ff06d3c470b92aa14562b01921c96ea49b9e2b')
+        self.assertEqual((packen.lesbar(self.p), list(gepackt(self.p).values())), (2, [b'ABCDE', b'guest']))
+
+    def test_was_im_speicher_steht(self):
+        a, b = self.eintrag(6, b'mesh'), self.eintrag(5, b'pixel')
+        for datei, soll in ((self.eintrag(7, b'x'), [(7, b'x')]), (self.paar(a, b), [(6, b'mesh'), (5, b'pixel')]), (self.paar(a), [(6, b'mesh')]),
+                            (b'VSHEgeht nicht', []), (b'', []), (b'VSL1', []), (self.eintrag(7, b''), [])):
+            self.assertEqual([(s, datei[wo:wo+n]) for s, wo, n in packen.programme(datei)], soll, datei)
+            for ende in range(len(datei)):                             # abgeschnitten: hoechstens weniger, nie etwas anderes
+                self.assertLessEqual({(s, datei[wo:wo+n]) for s, wo, n in packen.programme(datei[:ende])}, set(soll))
+
+    def test_was_der_leser_nicht_nimmt(self):
+        self.packe(self.eintrag(7, b'ABCDE'))
+        gut = self.p.read_bytes()
+        self.assertEqual((len(gut), packen.lesbar(self.p)), (80, 1))
+        self.p.chmod(0o600)
+        falsch = [gut[:n] for n in range(80)]+[gut+b'\0']
+        falsch += [gut[:ab]+struct.pack('<Q', x)+gut[ab+8:] for ab, x in ((0, 0), (8, 0), (8, 65537), (48, 0), (48, 65), (48, 2**64-1), (56, 0), (56, 17), (56, 2**64-1))]
+        doppelt = gut[:8]+struct.pack('<Q', 2)+gut[16:48]+struct.pack('<QQ', 112, 5)+gut[16:48]+struct.pack('<QQ', 128, 5)+gut[64:]*2
+        for b in falsch+[doppelt]:
+            self.p.write_bytes(b)
+            self.assertEqual(packen.lesbar(self.p), 0, b)
+        self.assertEqual(packen.lesbar(self.o/'gibt es nicht'), 0)
+
+    def test_was_nicht_hineinpasst_bleibt_draussen(self):
+        """Mehr als den Leser gibt es nie. Die Rechenprogramme gehen vor, danach fehlt nur, was wirklich keinen Platz mehr hat"""
+        alle = [self.eintrag(5, b'%02d' % i*400) for i in range(5)]+[self.eintrag(7, b'rechnen'), self.eintrag(5, b'klein')]
+        with unittest.mock.patch.object(packen, 'HOECHSTENS', 2000):
+            n, gross = self.packe(*alle)
+            self.assertEqual((n, gross <= 2000, packen.lesbar(self.p)), (4, True, 4))
+        self.assertEqual([b[:7] for b in gepackt(self.p).values()], [b'rechnen', b'0000000', b'0101010', b'klein'])
+        with unittest.mock.patch.object(packen, 'PROGRAMME_MAX', 3):
+            self.assertEqual(self.packe(*alle)[0], 3)
+
+    def test_eine_fast_volle_platte(self):
+        """Die Datei macht die Platte nie voll: Bleibt daneben zu wenig frei, wird sie gar nicht erst angefangen, und die Meldung nennt beide Zahlen"""
+        frei = lambda b: unittest.mock.patch.object(packen.shutil, 'disk_usage', lambda _: unittest.mock.Mock(free=b))
+        with frei(packen.FREI_BLEIBT+79), self.assertRaisesRegex(packen.Platz, r'needs 0\.0 GB and 2 GB have to stay free, but only 2\.0 GB are'):
+            self.packe(self.eintrag(7, b'ABCDE'))
+        self.assertEqual([p.name for p in self.o.glob('code.pack*')], [])
+        with frei(packen.FREI_BLEIBT+80):
+            self.assertEqual(self.packe(self.eintrag(7, b'ABCDE')), (1, 80))
+
+    def test_ohne_schreibschutz_keine_datei(self):
+        """Etwa auf exFAT: Was sich dort noch aendern laesst, naehme der Leser nie, und dann belegt es auch keinen Platz"""
+        with unittest.mock.patch.object(packen.os, 'fchmod', lambda *_: None), self.assertRaisesRegex(packen.Unmoeglich, 'read-only'):
+            self.packe(self.eintrag(7, b'ABCDE'))
+        self.assertEqual([p.name for p in self.o.glob('code.pack*')], [])
+
+    def test_blake3_wird_erst_geprueft(self):
+        self.assertEqual(packen.blake3()(b'abc').hex(), '6437b3ac38465133ffb63b75273a8db548c558465d79db03fd359c6cd5bd9d85')
+        with unittest.mock.patch.object(packen, 'PROBE', ((b'', '00'*32),)), self.assertRaisesRegex(packen.Unmoeglich, 'wrong results'):
+            packen.blake3()
+        with unittest.mock.patch.object(packen.irbau, 'llvm', lambda: self.o/'bin'), self.assertRaisesRegex(packen.Unmoeglich, 'does not offer'):
+            packen.blake3()
 
 
 class Einzelnes(unittest.TestCase):

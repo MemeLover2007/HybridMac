@@ -189,8 +189,9 @@ def orte_eintragen(e, wahl, lage, lauf, bruecke):
         wege = messlauf.namen(lage.fsr4_gemessen(), wahl['output'] != '1080p')
         if wege:
             e['WINMAC_FSR4_WAYS'] = wege
-    if orte.paket_da():
-        e['WINMAC_DXIL_PACK'] = win(orte.paket)
+    gepackt = orte.gepackt()
+    if gepackt:
+        e['WINMAC_DXIL_PACK'] = win(gepackt)
     # Angaben zum Spiel, die nicht im Repo stehen (Adressen und Kennungen aus der eigenen Spielkopie): die eigenen, sonst die von Setup
     if orte.notizen:
         e['WINMAC_TITLE_PROFILE'] = win(orte.notizen)
@@ -488,7 +489,7 @@ def unterschiede(lage, angaben):
     if lage.orte.da and not angaben['eigene_shader']:
         saetze.append(ohne_eigene(lage))
     if lage.orte.da and not angaben['paket']:
-        saetze.append('Without the packed shader file of our test drives. That costs a little memory.')
+        saetze.append('The packed shader file is missing, so the game keeps a few hundred megabytes more in memory. "Make native" makes it.')
     if lage.orte.da and angaben['jeder_controller'] and lage.einmal('nur_dualsense', lage.orte.hybrid.nur_dualsense):
         saetze.append('With the choice "Controller" the version in use takes a DualSense only. For another one choose "Controller through Wine", or run Setup once.')
     return saetze

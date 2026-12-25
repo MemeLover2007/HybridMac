@@ -319,10 +319,15 @@ class Orte:
             return 'The replacement programs for ray tracing are incomplete (%d of %d).' % (len(voll), ERSATZ_STRAHLEN)
         return ''
 
-    def paket_da(self):
-        """Der fertige Block uebersetzter Shader dieses Macs. Spart nur Speicher, es geht auch ohne."""
-        try:
-            with open(self.paket, 'rb') as h:
-                return h.read(8) == b'DXILPK01'
-        except (OSError, TypeError):
-            return False
+    def gepackt(self):
+        """Die gepackten Shader: die Datei aus pfade.json, sonst die, welche die Shader-Werkstatt neben den vorgewaermten Speicher legt
+        (packen.py). None = keine. Sie spart nur Arbeitsspeicher, und unser Programm nimmt daraus nur, was Byte fuer Byte stimmt."""
+        w = self.hybrid.warmcache
+        for p in (self.paket, w and (w.parent/'code.pack').resolve()):
+            try:
+                with open(p, 'rb') as h:
+                    if h.read(8) == b'DXILPK01':
+                        return p
+            except (OSError, TypeError):
+                pass
+        return None

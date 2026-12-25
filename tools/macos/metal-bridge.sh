@@ -8007,6 +8007,18 @@ struct graphics_args {
     char err[256];
 };
 #include "wire-overlay.h"
+// Some parts of this layer are proven alone and together, but not beside every other switch. Is one of those on, the part stays off and says so.
+struct m4_other { const char *name; int from; };                     // from: the lowest value that counts, 1: anything but "0"
+static int m4_not_with(const char *part, int value, const struct m4_other *other)
+{
+    for (; other->name; other++) {
+        const char *e = getenv(other->name);
+        if (!e || !e[0] || (other->from > 1 ? atoi(e) < other->from : strcmp(e, "0") == 0)) continue;
+        fprintf(stderr, "winmac_metal: %s=%d stays off: not proven together with %s=%s\n", part, value, other->name, e);
+        return 1;
+    }
+    return 0;
+}
 static NTSTATUS make_graphics(void *p)
 {
     struct graphics_args *a = p;
@@ -11651,18 +11663,46 @@ static int so_schreibt(const u64 *w, u64 words, u64 i)
     }
     return 0;
 }
-// From behind a K_END_PASS: the place of the next K_PASS if nothing but barriers and picking lies before it, else 0.
-static u64 so_voraus(const u64 *w, u64 words, u64 i)
+// WINMAC_M4_OVERLAP_PLUS (default 0), on top of WINMAC_M4_SHADOW_OVERLAP, with its lists and its rule. Bit 1: a listed pass stays open too if nothing runs before the
+// next pass, or only our own clamp jobs (they read indirect arguments and write scratch). Bit 2: with no compute encoder in between, the geometry of the next pass waits for
+// the geometry of the open pass only (m4_fence_comp), its pixels for all of it; only if every target of the open pass is one of the next pass too, which writes depth.
+// Not behind a pass that has drawn nothing: that one closes as ever, so that no order hangs on the fence of empty stages. Nor where the command buffer is cut before the
+// next pass, for an answer of the second queue: a list refused behind the cut would leave the pass with nobody to report for it.
+static u64 sp_n_leer, sp_n_nur, sp_n_schnitt;
+static int sp_on(void) // under submit_lock
 {
-    int n = 0;
+    static int on = -1;
+    if (on < 0) {
+        const char *e = getenv("WINMAC_M4_OVERLAP_PLUS");
+        on = e && e[0] && so_on() ? atoi(e) & 3 : 0;
+        static const struct m4_other nicht[] = { { "WINMAC_M4_SHADOW_OVERLAP", 3 }, { "WINMAC_M4_MERGE_PASS", 1 }, { "WINMAC_M4_CLEAR_COMPUTE", 1 },
+            { "WINMAC_M4_PRESENT_DECOUPLE", 1 }, { "WINMAC_M4_TBDR_R2R", 1 }, { NULL, 0 } };
+        if (on && m4_not_with("WINMAC_M4_OVERLAP_PLUS", on, nicht)) on = 0;
+    }
+    return on;
+}
+// From behind a K_END_PASS: the place of the next K_PASS if nothing but barriers and picking lies before it, else 0. `zog`: the pass that ends has drawn something.
+static u64 so_voraus(const u64 *w, u64 words, u64 i, int zog)
+{
+    int n = 0, voll = 0, pix = 0, schnitt = kt_d.antwort & 2;           // schnitt: an answer is outstanding that commands behind here may read
     while (i < words) {
         const u64 k = w[i] & 0xffff, l = (w[i] >> 16) & 0xffff;
         uint32_t halt = 0;
         if (!l || i + l > words) return 0;
-        if (k == K_PASS) return n ? i : 0;
+        if (k == K_PASS) {
+            if (n) return i;
+            if (!zog || !(sp_on() & 1) || (pix && !voll)) return 0;     // behind barriers for pixels only the geometry does not wait for the pixels anyway
+            if (schnitt && nq_offen) { sp_n_schnitt++; return 0; }
+            sp_n_leer++;
+            return i;
+        }
         if (k == K_DISPATCH && l == 12) { if (so_auswahl(w[i + 1])) n++; else halt = (uint32_t)(m4_ph_get(w[i + 1]) >> 32) | 1; }
         else if (k == K_INDIRECT && l == 17 && w[i + 1] == 2) { if (so_auswahl(w[i + 9])) n++; else halt = (uint32_t)(m4_ph_get(w[i + 9]) >> 32) | 1; }
         else if (k != K_BARRIER) halt = (uint32_t)k;
+        else {
+            if (w[i] >> 32 & 1) pix = 1; else voll = 1;
+            if (kt_d.antwort && w[i] >> AW_ZEICHEN & 1) schnitt = 1;
+        }
         if (halt) { for (int j = 0; j < 8; j++) { if (so_halt[j] == halt) break; if (!so_halt[j]) { so_halt[j] = halt; break; } } return 0; }
         i += l;
     }
@@ -11674,6 +11714,7 @@ static void so_bericht(void)
     if (t - so_zuletzt < 10000000000ull) return;
     if (so_zuletzt) fprintf(stderr, "winmac_metal: shadow overlap: %llu shadow and %llu main passes left open (%llu of them joined as a whole), not: %llu fragment program, %llu stream, %llu no full wait, %llu targets | unknown programs %016llx %016llx %016llx %016llx | stopped at %x %x %x %x\n",
                             so_n_frei, so_n_bild, so_n_voll, so_n_pixel, so_n_strom, so_n_warte, so_n_ziel, so_fremd[0], so_fremd[1], so_fremd[2], so_fremd[3], so_halt[0], so_halt[1], so_halt[2], so_halt[3]);
+    if (so_zuletzt && sp_on()) fprintf(stderr, "winmac_metal: overlap plus %d: %llu passes left open with no picking behind them, %llu passes started their geometry with no compute before them, %llu closed for a cut\n", sp_on(), sp_n_leer, sp_n_nur, sp_n_schnitt);
     so_zuletzt = t;
 }
 
@@ -14262,7 +14303,7 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
         int m4_r_frag_only = 0;
         int m4_r_comp_synced = 0;
         int m4_need_comp_sync_render = 0;
-        int so_pass = 0, so_d16 = 0, so_next = 0, so_offen = 0, so_fi = 0, so_bild = 0, so_a16 = 0;
+        int so_pass = 0, so_d16 = 0, so_next = 0, so_offen = 0, so_fi = 0, so_bild = 0, so_a16 = 0, so_a_zog = 0;
         u64 so_bis = 0;
         const u64 *so_a = NULL, *so_ziel = NULL;
         int rect_expanded_next = 0;
@@ -16389,8 +16430,11 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
                     if (so_offen) {
                         // Pixels of the pass before are still open: wait with the own pixels if no program here can read its targets, else as a whole.
                         const int so_fest = so_gleich(so_a, o) && ((!so_a[40] && !so_a[44]) || so_schreibt(w, a->words, at));
-                        const int so_nur = so_offen == 2 && (so_fest || (so_on() >= 3 && so_a16 && so_d16));
+                        const int so_plus = so_offen == 1 && (sp_on() & 2) && so_a_zog;         // no compute encoder in between
+                        const int so_nur = (so_offen == 2 || so_plus) && (so_fest || (so_on() >= 3 && so_a16 && so_d16));
                         so_n_voll += !so_nur;
+                        // The geometry then waits for the geometry of the open pass, which reports the same fence as this pass will.
+                        if (so_plus && so_nur) { [re4 waitForFence:m4_fence_comp beforeEncoderStages:M4_RENDER_GEOM]; sp_n_nur++; }
                         [re4 waitForFence:m4_fence_r[so_fi] beforeEncoderStages:so_nur ? MTLStageFragment : M4_RENDER_ALL];
                         if ((m4_r_gen & 1) == so_fi) m4_r_gen ^= 1;
                         so_offen = 0;
@@ -16490,7 +16534,7 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
                 if (so_d16 || so_bild) {
                     if (!so_pass) so_n_pixel++;
                     else if (!m4_need_comp_sync_render || m4_deferred_bar) so_n_warte++;
-                    else if ((so_bis = so_voraus(w, a->words, at + len))) { so_next = 1; so_a = so_ziel; so_a16 = so_d16; if (so_d16) so_n_frei++; else so_n_bild++; }
+                    else if ((so_bis = so_voraus(w, a->words, at + len, pass_had_draw))) { so_next = 1; so_a = so_ziel; so_a16 = so_d16; so_a_zog = pass_had_draw; if (so_d16) so_n_frei++; else so_n_bild++; }
                     else so_n_strom++;
                     so_bericht();
                     so_d16 = so_bild = so_pass = 0;

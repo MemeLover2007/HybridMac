@@ -1772,14 +1772,51 @@ fn count_flags() -> bool {
 }
 static BUILD_COUNTS: [AtomicU64; 64] = [const { AtomicU64::new(0) }; 64];
 static TRI_COUNTS: [AtomicU64; 64] = [const { AtomicU64::new(0) }; 64];
+static OWN_FLOAT_COUNTS: [AtomicU64; 64] = [const { AtomicU64::new(0) }; 64];
+
+/// `WINMAC_METAL_RT_FAST_STATIC=1` (off unless set): a bottom level the title will not update (no ALLOW_UPDATE, 1) is
+/// built with Metal's hint to build quickly, whatever the title asked for. In a test on the card these builds took 22 to
+/// 48 % less of its time, the structures were as large as before, and the rays against them took 2 to 13 % longer.
+/// Not with float positions of the title's own ([`own_floats`]).
+fn fast_static_on() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| {
+        let on = crate::switch::on("WINMAC_METAL_RT_FAST_STATIC");
+        if on {
+            tracing::info!(
+                "WINMAC_METAL_RT_FAST_STATIC=1: bottom levels the title never updates are built with the hint to build quickly, \
+                 except those of its own float positions"
+            );
+        }
+        on
+    })
+}
 
 /// PreferFastBuild (2), Refit (1), PreferFastIntersection (16), MinimizeMemory (32).
 fn usage(flags: u32, top: bool) -> u64 {
+    usage_with(flags, top, fast_static_on())
+}
+
+/// Does Metal read R32G32B32_FLOAT positions (6) of one of these geometries as the title left them? Only they can hold a
+/// subnormal coordinate: a normalised or half one becomes zero or a normal float, and the decoded ones (16) are calculated
+/// on the card, which writes zero instead. In a test on the card (M5 Pro, macOS 27.2) one subnormal coordinate cost every
+/// third structure built quickly a part of its triangles, and one in fourteen of those built by default. Without any, none.
+fn own_floats<'a>(mut geometries: impl Iterator<Item = &'a crate::rt::Described>) -> bool {
+    geometries.any(|d| d.vertex_format == 6)
+}
+
+/// [`usage`] of a structure of these geometries. The size query, the build and the checks for reuse all ask here.
+fn usage_of<'a>(flags: u32, top: bool, geometries: impl Iterator<Item = &'a crate::rt::Described>) -> u64 {
+    if own_floats(geometries) { usage_with(flags, top, false) } else { usage(flags, top) }
+}
+
+fn usage_with(flags: u32, top: bool, fast_static: bool) -> u64 {
     let hint = static_usage(flags, top, intersection_mode());
     if hint != 0 {
         return hint;
     }
-    (if flags & 8 != 0 { 2 } else { 0 }) | u64::from(!top && flags & 1 != 0 && refit_on())
+    let quick = flags & 8 != 0 || (fast_static && !top && flags & 1 == 0);
+    (if quick { 2 } else { 0 }) | u64::from(!top && flags & 1 != 0 && refit_on())
 }
 
 thread_local! {
@@ -3797,7 +3834,7 @@ pub(crate) fn prebuild_sizes(top: bool, flags: u32, count: u32, described: &[cra
         // No triangle: the stand-in is named in its place; the title is told a small structure.
         return Some([256, 256, 256]);
     }
-    let u = usage(flags, top);
+    let u = usage_of(flags, top, described.iter());
     let tlas_cache_on = rt_v6_on() || small_tlas_skip_on();
     if top && size_reuse() && tlas_cache_on {
         let key_count = u64::from(count.max(1));
@@ -3951,7 +3988,7 @@ fn record_jobs_with_asks(
         } else {
             None
         };
-        let job_usage = usage(job.flags, job.top);
+        let job_usage = usage_of(job.flags, job.top, job.geometries.iter().map(|g| &g.described));
         let plan = if use_ib_cache && first_for_dest && !job.top && (job_usage & 1 != 0) {
             if let Some((ci, hits)) = prior.as_deref().and_then(|s| reusable_cached_ib(s, job, job_usage, interval)) {
                 IbPlan::Reused(ci, hits)
@@ -4084,7 +4121,7 @@ fn record_jobs_with_asks(
         .iter()
         .filter(|p| p.job.top || p.triangles > 0)
         .map(|p| {
-            let usage = usage(p.job.flags, p.job.top);
+            let usage = usage_of(p.job.flags, p.job.top, p.job.geometries.iter().map(|g| &g.described));
             let mut desc = RtDesc {
                 top: u64::from(p.job.top),
                 count: if p.job.top { p.job.instances.len().max(1) as u64 } else { p.words.len() as u64 },
@@ -4556,6 +4593,7 @@ fn record_jobs_with_asks(
                 let i = (job.flags & 63) as usize;
                 BUILD_COUNTS[i].fetch_add(1, Ordering::Relaxed);
                 TRI_COUNTS[i].fetch_add(triangles as u64, Ordering::Relaxed);
+                OWN_FLOAT_COUNTS[i].fetch_add(u64::from(own_floats(job.geometries.iter().map(|g| &g.described))), Ordering::Relaxed);
             }
             object.content_epoch.fetch_add(1, Ordering::Release);
             if refit {
@@ -6414,7 +6452,7 @@ pub(crate) fn tick() {
     if count_flags() {
         let flags: Vec<_> = (0..64).filter_map(|i| {
             let n = BUILD_COUNTS[i].load(Ordering::Relaxed);
-            (n > 0).then(|| (i, n, TRI_COUNTS[i].load(Ordering::Relaxed), usage(i as u32, false)))
+            (n > 0).then(|| (i, n, TRI_COUNTS[i].load(Ordering::Relaxed), usage(i as u32, false), OWN_FLOAT_COUNTS[i].load(Ordering::Relaxed)))
         }).collect();
         tracing::info!(?flags, "BLAS distribution");
     }
@@ -6988,6 +7026,44 @@ mod tests {
         assert_eq!(usage(8, true), 2);
         assert_eq!(usage(1 | 2 | 4 | 16, true), 0);
         assert_eq!(usage(1 | 8, false), 2, "a refit is asked for only under its switch");
+    }
+
+    #[test]
+    fn building_quickly_is_for_bottom_levels_that_are_never_updated() {
+        for flags in 0..=63 {
+            for top in [false, true] {
+                // (With WINMAC_METAL_RT_REFIT=1 one that allows updates asks for a refit, too.)
+                let refit = u64::from(!top && flags & 1 != 0 && refit_on());
+                let asked = if flags & 8 != 0 { 2 } else { 0 } | refit;
+                assert_eq!(usage_with(flags, top, false), asked, "{flags:#x}: without the switch, what the title asked for");
+                let more = !top && flags & 1 == 0;
+                assert_eq!(usage_with(flags, top, true), if more { 2 } else { asked }, "{flags:#x}, top {top}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_structure_of_the_titles_own_floats_is_never_built_quickly_by_the_switch() {
+        let with = |vertex_format| crate::rt::Described {
+            flags: 1,
+            index_format: 57,
+            vertex_format,
+            transform: 0,
+            indices: 3,
+            vertices: 3,
+            ib: 0x2000,
+            vb: 0x1000,
+            stride: 16,
+            swap: false,
+        };
+        let floats = [with(16), with(6)];
+        let others: Vec<_> = (0..=200).filter(|f| *f == 16 || attribute(*f).is_some()).filter(|f| *f != 6).map(with).collect();
+        assert!(own_floats(floats.iter()) && !own_floats(others.iter()) && !own_floats([].iter()));
+        assert_eq!(others.len(), 12, "a new format: can it hold a subnormal float?");
+        for flags in 0..=63 {
+            assert_eq!(usage_of(flags, false, floats.iter()), usage_with(flags, false, false));
+            assert_eq!(usage_of(flags, false, others.iter()), usage(flags, false));
+        }
     }
 
     #[test]

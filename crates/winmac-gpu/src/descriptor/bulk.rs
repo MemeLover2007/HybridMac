@@ -856,9 +856,27 @@ mod tests {
         for k in 0..64 {
             assert_eq!(other.peek(k), w.twin.peek(k), "slot {k}");
         }
+        // (Its view addresses too, which `peek` does not read.)
+        assert_eq!(other.bulk_checked(&[(0, 64)], w.heap, STEP), (41, 0));
         // SAFETY: inside the stride table; no other thread uses it.
         unsafe { *w.twin.strides.as_ref().expect("strides").at.cast::<u32>().add(23) ^= 1 };
         assert_eq!(w.twin.bulk_checked(&[(0, 64)], w.heap, STEP), (41, 1));
+    }
+
+    /// The one pass makes no typed view: a draw makes its slot itself, whatever `WINMAC_SLOT_LATE` says. A raw one it leaves to
+    /// the submission once its shape was looked at.
+    #[test]
+    fn a_typed_view_is_left_to_no_submission() {
+        let Some(w) = World::new("a_typed_view_is_left_to_no_submission") else { return };
+        let raw = w.raw(w.block + 0x1000);
+        let View::Placed(written, place, mut desc) = w.raw(w.block + 0x2000) else { unreachable!() };
+        (desc[0], desc[8]) = (41, 0);
+        for (slot, view) in [&raw, &View::Placed(written, place, desc), &View::Constant(w.block, 256)].into_iter().enumerate() {
+            w.write(slot as u32, view);
+        }
+        w.twin.bulk_ranges(&[(0, 3)], w.heap, STEP);
+        assert!((0..3).all(|slot| !w.twin.needs_mirror(slot, w.heap + u64::from(slot) * STEP)));
+        assert_eq!([0, 1, 2].map(|slot| w.twin.waits(w.heap + slot * STEP)), [true, false, true]);
     }
 
     /// A constant buffer view over two wraps is made from a span over them. A longer one from the same start, made since, is

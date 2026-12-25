@@ -3343,6 +3343,8 @@ static void hg_commit(id<MTLCommandBuffer> order, u64 value) { (void)value; [ord
 #endif
 
 static id<MTLComputePipelineState> rt_diag_pipeline_ex(int batch);
+static id<MTLComputePipelineState> rt_positions_pipeline_ex(int batch);
+static int rt_ecken_an(void);
 struct init_args { u64 abi, ok, completion, errors, gpu_ns, max_buffer, working_set, unified, max_samplers; char name[64]; char err[128]; };
 static NTSTATUS init(void *p)
 {
@@ -3386,6 +3388,7 @@ static NTSTATUS init(void *p)
                 if (e_d && e_d[0] && strcmp(e_d, "0") != 0) {
                     (void)rt_diag_pipeline_ex(0);
                 }
+                if (rt_ecken_an()) (void)rt_positions_pipeline_ex(0);
             }
         }
         if (!device || !queue || !event || !fence || !residency) {
@@ -10301,10 +10304,45 @@ static const char *const RT_POSITIONS_SOURCE =
     "    uint w = i < a.ilimit ? ib[i] : 0u;\n"
     "    return a.index_size == 2u ? (w >> ((b & 2u) * 8u)) & 0xFFFFu : w;\n"
     "}\n"
+    "#ifdef CORNERS\n"
+    "static inline bool broken(uint3 e) { return (e.x & 0x7FFFFFFFu) > 0x47C35000u || (e.y & 0x7FFFFFFFu) > 0x47C35000u || (e.z & 0x7FFFFFFFu) > 0x47C35000u; }\n"
+    "static void put(device uint *out, uint at, uint3 e0, uint3 e1, uint3 e2, Args a, uint t, device atomic_uint *seen) {\n"
+    "    bool k0 = broken(e0), k1 = broken(e1), k2 = broken(e2);\n"
+    "    if (k0 || k1 || k2) {\n"
+    "        uint3 k = k0 ? e0 : k1 ? e1 : e2;\n"
+    "        uint nr = atomic_fetch_add_explicit(&seen[0], 1u, memory_order_relaxed);\n"
+    "        atomic_fetch_add_explicit(&seen[1], (k0 ? 1u : 0u) + (k1 ? 1u : 0u) + (k2 ? 1u : 0u), memory_order_relaxed);\n"
+    "        if (k0 && k1 && k2) atomic_fetch_add_explicit(&seen[2], 1u, memory_order_relaxed);\n"
+    "        atomic_fetch_add_explicit(&seen[8u + min(a.format, 47u)], 1u, memory_order_relaxed);\n"
+    "        if (nr < 16u) {\n"
+    "            device atomic_uint *m = seen + 64u + 8u * nr;\n"
+    "            atomic_store_explicit(&m[0], (a.format & 255u) | (a.transform != 0u ? 256u : 0u), memory_order_relaxed);\n"
+    "            atomic_store_explicit(&m[1], t, memory_order_relaxed);\n"
+    "            atomic_store_explicit(&m[2], a.vertices, memory_order_relaxed);\n"
+    "            atomic_store_explicit(&m[3], k.x, memory_order_relaxed);\n"
+    "            atomic_store_explicit(&m[4], k.y, memory_order_relaxed);\n"
+    "            atomic_store_explicit(&m[5], k.z, memory_order_relaxed);\n"
+    "            atomic_store_explicit(&m[6], a.stride, memory_order_relaxed);\n"
+    "            atomic_store_explicit(&m[7], 1u, memory_order_relaxed);\n"
+    "        }\n"
+    "        uint3 g = !k0 ? e0 : !k1 ? e1 : !k2 ? e2 : uint3(0u, 0u, 0u);\n"
+    "        e0 = g; e1 = g; e2 = g;\n"
+    "    }\n"
+    "    out[at] = e0.x; out[at + 1u] = e0.y; out[at + 2u] = e0.z;\n"
+    "    out[at + 3u] = e1.x; out[at + 4u] = e1.y; out[at + 5u] = e1.z;\n"
+    "    out[at + 6u] = e2.x; out[at + 7u] = e2.y; out[at + 8u] = e2.z;\n"
+    "}\n"
+    "#endif\n"
     "kernel void rt_positions(const device uint *vb [[buffer(0)]], const device uint *ib [[buffer(1)]], const device float *tf [[buffer(2)]],\n"
+    "#ifdef CORNERS\n"
+    "                         device atomic_uint *seen [[buffer(5)]],\n"
+    "#endif\n"
     "                         device uint *out [[buffer(3)]], constant Args &a [[buffer(4)]], uint t [[thread_position_in_grid]]) {\n"
     "    if (t >= a.triangles) return;\n"
     "    uint at = (a.area + 36u * (a.first + t)) >> 2;\n"
+    "#ifdef CORNERS\n"
+    "    uint3 e[3];\n"
+    "#endif\n"
     "    for (uint c = 0u; c < 3u; c++) {\n"
     "        float3 p = vertex_at(vb, a, index_of(ib, a, 3u * t + c));\n"
     "        if (a.transform != 0u) {\n"
@@ -10314,12 +10352,21 @@ static const char *const RT_POSITIONS_SOURCE =
     "            q.z = dot(float3(tf[8], tf[9], tf[10]), p) + tf[11];\n"
     "            p = q;\n"
     "        }\n"
+    "#ifdef CORNERS\n"
+    "        e[c] = uint3(as_type<uint>(p.x), as_type<uint>(p.y), as_type<uint>(p.z));\n"
+    "    }\n"
+    "    put(out, at, e[0], e[1], e[2], a, t, seen);\n"
+    "#else\n"
     "        out[at + 3u * c] = as_type<uint>(p.x);\n"
     "        out[at + 3u * c + 1u] = as_type<uint>(p.y);\n"
     "        out[at + 3u * c + 2u] = as_type<uint>(p.z);\n"
     "    }\n"
+    "#endif\n"
     "}\n"
     "kernel void rt_tri_positions_batch(const device PosJob *jobs [[buffer(0)]], constant uint &n_jobs [[buffer(1)]],\n"
+    "#ifdef CORNERS\n"
+    "                                   device atomic_uint *seen [[buffer(2)]],\n"
+    "#endif\n"
     "                                   uint tg [[threadgroup_position_in_grid]], uint lane [[thread_index_in_threadgroup]]) {\n"
     "    if (n_jobs == 0u) return;\n"
     "    uint lo = 0u, hi = n_jobs - 1u;\n"
@@ -10333,6 +10380,9 @@ static const char *const RT_POSITIONS_SOURCE =
     "    device uint *out = (device uint *)j.out_gpu;\n"
     "    Args a = { j.triangles, j.first, j.area, j.format, j.stride, j.vertices, j.vbias, j.vlimit, j.index_size, j.ibias, j.ilimit, j.transform };\n"
     "    uint at = (a.area + 36u * (a.first + t)) >> 2;\n"
+    "#ifdef CORNERS\n"
+    "    uint3 e[3];\n"
+    "#endif\n"
     "    for (uint c = 0u; c < 3u; c++) {\n"
     "        float3 p = vertex_at(vb, a, index_of(ib, a, 3u * t + c));\n"
     "        if (a.transform != 0u) {\n"
@@ -10342,11 +10392,82 @@ static const char *const RT_POSITIONS_SOURCE =
     "            q.z = dot(float3(tf[8], tf[9], tf[10]), p) + tf[11];\n"
     "            p = q;\n"
     "        }\n"
+    "#ifdef CORNERS\n"
+    "        e[c] = uint3(as_type<uint>(p.x), as_type<uint>(p.y), as_type<uint>(p.z));\n"
+    "    }\n"
+    "    put(out, at, e[0], e[1], e[2], a, t, seen);\n"
+    "#else\n"
     "        out[at + 3u * c] = as_type<uint>(p.x);\n"
     "        out[at + 3u * c + 1u] = as_type<uint>(p.y);\n"
     "        out[at + 3u * c + 2u] = as_type<uint>(p.z);\n"
     "    }\n"
+    "#endif\n"
     "}\n";
+// WINMAC_M4_RT_ECKEN=1 (default 0): no broken corner reaches a structure. The kernels that write the bridge's copy of the positions (rt_positions,
+// rt_tri_positions_batch) are the last to touch the corners of every bottom level built from the copy, whatever the title's format, index and matrix were.
+// With the switch a corner that is no number, infinite or further than 100,000 from the object's own origin is replaced by a good corner of the same
+// triangle: all three become that one corner, so the triangle has no area and no ray hits it, after a build and after a refit, and it comes back whole
+// with the next refit that brings good corners (a corner written as no number instead could stay hidden, or be hit). Without a good corner all three are 0.
+// Good triangles keep every bit. Counted in a buffer the CPU reads: only a repaired triangle writes to it.
+// WINMAC_M4_RT_NIE=1 (default 0; on top of WINMAC_M4_RT_NEBEN): a refit of a structure nothing has built (its memory holds whatever lay there) is built in full from the copy instead,
+// or left out if there is no copy. In the order in which the commands are encoded, so the title's lists may arrive in any order.
+static id<MTLBuffer> rt_ecken_buf;                  // 0 triangles repaired, 1 broken corners, 2 triangles without a good corner, 3 unused; 8 + format: triangles; 64 + 8 * n: the first 16
+static int rt_ecken_an(void)
+{
+    static int on;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        const char *e = getenv("WINMAC_M4_RT_ECKEN");
+        if (!e || strcmp(e, "1")) return;
+        rt_ecken_buf = [device newBufferWithLength:1024 options:MTLResourceStorageModeShared | MTLResourceHazardTrackingModeUntracked];
+        if (!rt_ecken_buf) { fprintf(stderr, "winmac_metal: WINMAC_M4_RT_ECKEN=1: no memory for its counters, left off\n"); return; }
+        memset(rt_ecken_buf.contents, 0, rt_ecken_buf.length);
+        make_resident(rt_ecken_buf);
+        on = 1;
+        fprintf(stderr, "winmac_metal: WINMAC_M4_RT_ECKEN=1: broken corners of ray tracing triangles are repaired where the positions are copied\n");
+    });
+    return on;
+}
+static void rt_ecken_melde(void)                    // called where a top level is encoded; says what is new, at most once a second
+{
+    static uint32_t gesagt, notiz;
+    static u64 wann;
+    if (!rt_ecken_buf) return;
+    const volatile uint32_t *z = rt_ecken_buf.contents;
+    const uint32_t n = z[0];
+    if (n == gesagt) return;
+    const u64 t = now_ns();
+    if (wann && t - wann < 1000000000ull) return;
+    wann = t;
+    fprintf(stderr, "winmac_metal: ray structures' corners: %u triangles repaired since the start (+%u), %u broken corners, %u triangles without a good corner; by format:", n, n - gesagt, z[1], z[2]);
+    for (int f = 0; f < 48; f++) if (z[8 + f]) fprintf(stderr, " %d: %u", f, z[8 + f]);
+    fprintf(stderr, "\n");
+    gesagt = n;
+    for (; notiz < 16 && z[64 + 8 * notiz + 7]; notiz++) {
+        const volatile uint32_t *m = z + 64 + 8 * notiz;
+        fprintf(stderr, "winmac_metal: ray structures' corners: no. %u: format %u%s, stride %u, triangle %u of %u vertices, corner %08x %08x %08x\n",
+                notiz + 1, m[0] & 0xff, m[0] & 0x100 ? " with a matrix" : "", m[6], m[1], m[2], m[3], m[4], m[5]);
+    }
+}
+static int rt_nie_an(void)
+{
+    static int on = -1;
+    if (on < 0) {
+        const char *e = getenv("WINMAC_M4_RT_NIE");
+        on = e && !strcmp(e, "1");
+        if (on) fprintf(stderr, "winmac_metal: WINMAC_M4_RT_NIE=1: a refit of a structure that was never built is built in full\n");
+    }
+    return on;
+}
+static const char rt_gebaut_key = 0;                // associated object on a structure: built from the title's memory (nb_form is 0 then as well)
+static int rt_gebaut(u64 h) { return rt_nie_an() && objc_getAssociatedObject(OBJ(h), &rt_gebaut_key) != nil; }
+static void rt_gebaut_setze(u64 h) { if (rt_nie_an() && !rt_gebaut(h)) objc_setAssociatedObject(OBJ(h), &rt_gebaut_key, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC); }
+static u64 rt_nie_z[2];                             // refits of a structure nothing has built: built in full, left out (under submit_lock)
+static void rt_nie_sagen(int aus)
+{
+    const u64 n = ++rt_nie_z[aus];
+    if (n <= 20 || n % 1000 == 0) fprintf(stderr, "winmac_metal: a refit of a structure that was never built: %s (%llu so far)\n", aus ? "left out, there is no copy of its corners" : "built in full instead", n);
+}
 static id<MTLComputePipelineState> rt_positions_pipeline_ex(int batch)
 {
     static id<MTLComputePipelineState> made[2];
@@ -10355,6 +10476,7 @@ static id<MTLComputePipelineState> rt_positions_pipeline_ex(int batch)
         NSError *e = nil;
         MTLCompileOptions *opts = [MTLCompileOptions new];
         opts.mathMode = MTLMathModeSafe;
+        if (rt_ecken_an()) opts.preprocessorMacros = @{ @"CORNERS": @1 };
         id<MTLLibrary> l = [device newLibraryWithSource:[NSString stringWithUTF8String:RT_POSITIONS_SOURCE] options:opts error:&e];
         static const char *const names[2] = { "rt_positions", "rt_tri_positions_batch" };
         for (int i = 0; i < 2; i++) {
@@ -10749,6 +10871,7 @@ struct nb_lauf {                         // one submission
     int an, eigen, tops;                 // bottom levels from the copy (and strict); an encoder of its own as well; runs of top levels
     u64 pos_ab; int gebaut, tafel;       // place + 1 of the first K_RT_POSITIONS of the call; a build came after it; the table below is filled
     const u64 *g; u64 scratch;           // the next K_BUILD_BOTTOM: geometry words from the copy, scratch it needs
+    int voll;                            // WINMAC_M4_RT_NIE: it is a refit of a structure nothing has built: built in full
     int grund;                           // why a compute encoder waits: 0 ray program, 1 positions, 2 copy, 3 other, 4 strict
     int lauf, sn, rn; struct m4_blit_rng s[64], r[64]; // the run of top levels: ranges written and read by its copies and builds
 };
@@ -10959,8 +11082,10 @@ static int nb_unten(struct nb_lauf *l, const u64 *w, u64 at, u64 len, u64 scratc
 {
     const u64 *o = w + at + 1, n = o[3];
     if (len < 6 || !o[0] || !n || len != 6 + n * RT_GEOMETRY_WORDS || !scratch_len) return NB_MUSS;
-    const int auffr = (o[1] & 0x100) != 0;
+    int auffr = (o[1] & 0x100) != 0;
     const u64 form = nb_form(o[0]);
+    l->voll = 0;
+    if (auffr && !form && rt_nie_an() && !rt_gebaut(o[0])) { auffr = 0; l->voll = 1; }
     if (auffr && !form) { nb.z_alt++; return NB_MUSS; }
     if (l->pos_ab && !l->tafel) l->tafel = nb_sammle(l, w, at) > 0 ? 1 : -1;
     l->gebaut = 1;
@@ -10992,7 +11117,8 @@ static int nb_unten(struct nb_lauf *l, const u64 *w, u64 at, u64 len, u64 scratc
             da = s.accelerationStructureSize && s.accelerationStructureSize <= ((id<MTLAccelerationStructure>)OBJ(o[0])).size && ((braucht + 255) & ~255ull) <= scratch_len;
             if (da) nb_form_setze(o[0], s.refitScratchBufferSize + 1);
         }
-        if (!da) { nb_form_setze(o[0], 0); nb.z_alt++; return NB_MUSS; }
+        if (l->voll) { rt_nie_sagen(!da); if (!da) return NB_AUS; }
+        if (!da) { nb_form_setze(o[0], 0); rt_gebaut_setze(o[0]); nb.z_alt++; return NB_MUSS; }
         nb.z_neu++;
     }
     l->g = nb_worte; l->scratch = braucht;
@@ -11077,7 +11203,7 @@ static int nb_befehl(struct nb_lauf *l, const u64 *w, u64 words, u64 at, u64 k, 
         l->grund = 1;
         return neben && kt_frei(w, words, at) ? 0 : r;
     case K_RT_COPY:
-        if (len == 4 && o[0] && o[1]) nb_form_setze(o[0], nb_form(o[1]));
+        if (len == 4 && o[0] && o[1]) { nb_form_setze(o[0], nb_form(o[1])); if (rt_gebaut(o[1])) rt_gebaut_setze(o[0]); }
         return r | NB_BAU;
     case K_RT_SIZE:
         if (len != 4 || !o[1] || !l->eigen) return r;
@@ -11124,6 +11250,7 @@ static int nb_befehl(struct nb_lauf *l, const u64 *w, u64 words, u64 at, u64 k, 
 }
 static void nb_bericht(void)
 {
+    rt_ecken_melde();
     const u64 t = now_ns();
     if (t - nb.zuletzt < 10000000000ull) return;
     if (nb.zuletzt)
@@ -17402,7 +17529,7 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
                 if (m4_as_seen_n < 256) m4_as_seen[m4_as_seen_n++] = o[0];
                 MTL4PrimitiveAccelerationStructureDescriptor *bd = rt_bottom_m4(nb_g ? nb_g : o + 5, o[3], o[1], nb_g ? 0 : o[4], fast_submit);
                 MTL4BufferRange srange = MTL4BufferRangeMake((rt_scratch_gpu ? rt_scratch_gpu : rt_scratch.gpuAddress) + rt_at, rt_need);
-                if (o[1] & 0x100) {
+                if ((o[1] & 0x100) && !(nb_g && nb_l.voll)) {
                     if (rt_v6 || rt_refit_vtx)
                         [ce4 refitAccelerationStructure:OBJ(o[0]) descriptor:bd destination:nil scratchBuffer:srange options:MTLAccelerationStructureRefitOptionVertexData];
                     else
@@ -18004,6 +18131,7 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
                         M4_RESET_COMPUTE_CACHE(); m4_inval_arg_c();
                         [m4_arg_c setAddress:jga atIndex:0];
                         [m4_arg_c setAddress:nga atIndex:1];
+                        if (rt_ecken_buf) [m4_arg_c setAddress:rt_ecken_buf.gpuAddress atIndex:2];
                         [ce4 dispatchThreadgroups:MTLSizeMake(total_tgs, 1, 1) threadsPerThreadgroup:MTLSizeMake(64, 1, 1)];
                         if (rt_batch_v2 && !any_alias && m4_rtp_wn + (int)pn <= 256 && m4_rtp_rn + n_psrcs <= 512) {
                             for (uint32_t pi = 0; pi < pn; pi++) {
@@ -18069,6 +18197,7 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
                 [m4_arg_c setAddress:(g[9] ? (((id<MTLBuffer>)OBJ(g[9])).gpuAddress + g[10]) : (pvb.gpuAddress + pvat)) atIndex:2];
                 [m4_arg_c setAddress:ppool.gpuAddress + o[1] atIndex:3];
                 [m4_arg_c setAddress:pga atIndex:4];
+                if (rt_ecken_buf) [m4_arg_c setAddress:rt_ecken_buf.gpuAddress atIndex:5];
                 [ce4 dispatchThreadgroups:MTLSizeMake((ptriangles + 63) / 64, 1, 1) threadsPerThreadgroup:MTLSizeMake(64, 1, 1)];
                 if (rt_batch_v2 && !p_alias && (!join || m4_c_wave_kind == M4_WAVE_RT_PREP) &&
                     m4_rtp_wn + 1 <= 256 && m4_rtp_rn + p_nsrc <= 512) {
@@ -20057,6 +20186,7 @@ static NTSTATUS submit(void *p)
                 if (join) [compute setBufferOffset:o[1] atIndex:3];
                 else [compute setBuffer:ppool offset:o[1] atIndex:3];
                 [compute setBytes:&pa length:sizeof pa atIndex:4];
+                if (rt_ecken_buf) [compute setBuffer:rt_ecken_buf offset:0 atIndex:5];
                 [compute dispatchThreadgroups:MTLSizeMake((ptriangles + 63) / 64, 1, 1) threadsPerThreadgroup:MTLSizeMake(64, 1, 1)];
                 compute_dirty = 1;
                 break;

@@ -767,6 +767,10 @@ impl MetalHeap {
 }
 
 #[cfg(test)]
+#[path = "closing_tests.rs"]
+mod closing_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -1125,9 +1129,10 @@ mod tests {
         w.twin.sync_ranges(&[(3, 6)], w.heap, STEP);
         assert!(!w.twin.left(Late::Check, w.heap, 5, at(5)) && w.twin.left(Late::On, w.heap, 5, at(5)));
         judge(&w.twin, w.heap, STEP);
-        FORCED_LATE.set(None);
         assert_eq!(since(seen())[1..], [1, 0, 2, 1, 4]);
+        FORCED_LATE.set(Some(Late::Off));
         assert!(writing(at(7), STEP).is_none(), "off: nobody asks");
+        FORCED_LATE.set(None);
         // Another heap at the same place, of another size, is not told of.
         assert!(!super::super::super::reports::uses(w.heap, 63) && super::super::super::reports::uses(w.heap, 64));
     }

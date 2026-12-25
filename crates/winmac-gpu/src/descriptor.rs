@@ -339,6 +339,9 @@ pub(crate) fn sync_heaps() {
 /// ([`sync`]) finds what is told of after, and looks itself at what a closing list has not finished: it waits for none.
 #[cfg(windows)]
 pub(crate) fn sync_closing() {
+    // (A test with a heap of its own has the closing lists to itself too, as in `sync`.)
+    #[cfg(test)]
+    let _shared_sync = (!EXCLUSIVE_SYNC.get()).then(|| SYNC_ISOLATION.read().unwrap_or_else(|e| e.into_inner()));
     // One list at a time: two would set the same mark in a slot told of again, and the end of the one would take the other's
     // before the slot is made (`reports::made_early`). No waiting: what this one leaves is the next list's or the submission's.
     static CLOSING: std::sync::Mutex<()> = std::sync::Mutex::new(());
@@ -373,7 +376,12 @@ pub(crate) fn sync_closing() {
         }
         let ranges: Vec<(u32, u32)> = runs.iter().map(|&(first, n)| (first, first + n)).collect();
         twin.sync_ranges(&ranges, start, step);
-        reports::made_early(start, &runs, |index| !twin.needs_mirror(index, start + u64::from(index) * step));
+        reports::made_early(start, &runs, |index| {
+            let made = !twin.needs_mirror(index, start + u64::from(index) * step);
+            #[cfg(test)]
+            tests::seen_made(index);
+            made
+        });
         metal::closed(&runs);
     }
 }
@@ -2027,6 +2035,25 @@ pub(crate) mod tests {
             }
         });
         if let Some(work) = work {
+            work();
+        }
+    }
+
+    #[cfg(windows)]
+    thread_local! {
+        /// Work to run once on this thread in `sync_closing`, after the look whether a slot (its number) is made and before
+        /// the slot's mark goes.
+        static SEEN_MADE: std::cell::RefCell<Option<(u32, Box<dyn FnOnce()>)>> = const { std::cell::RefCell::new(None) };
+    }
+
+    #[cfg(windows)]
+    pub(crate) fn at_seen_made(slot: u32, work: Box<dyn FnOnce()>) {
+        SEEN_MADE.set(Some((slot, work)));
+    }
+
+    #[cfg(windows)]
+    pub(crate) fn seen_made(slot: u32) {
+        if let Some((_, work)) = SEEN_MADE.with(|hook| hook.borrow_mut().take_if(|(at, _)| *at == slot)) {
             work();
         }
     }

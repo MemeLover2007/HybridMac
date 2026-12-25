@@ -166,7 +166,7 @@ pub const STORE: u8 = 1;
 const COPY: u8 = 2;
 /// Set in a slot's byte, and the byte of its chunk then, while a list that closes makes the slot ([`early`]): the next
 /// store clears it.
-const MAKING: u8 = 4;
+pub(super) const MAKING: u8 = 4;
 
 /// Where the stores' cells are, for `descriptor_sites::apply`.
 pub fn marks_address() -> usize {
@@ -924,6 +924,18 @@ pub(crate) mod tests {
         }
     }
 
+    /// A patched store caught between its two marks: the slot's is set, its chunk's not yet.
+    pub(crate) fn store_marks_the_slot(slot: u32) {
+        // SAFETY: as in `mark_slot`; the caller's heap is the marked one and has the slot.
+        unsafe { (*MARKS.slots.load(Relaxed).add(slot as usize)).store(STORE, Release) };
+    }
+
+    /// The mark of slot `slot` of the marked heap.
+    pub(crate) fn mark_of(slot: u32) -> u8 {
+        let adopted = ADOPTED.read().unwrap_or_else(|e| e.into_inner());
+        adopted.as_ref().expect("a marked heap").slots[slot as usize].load(Acquire)
+    }
+
     /// Releases `ADOPTED` on scope exit (including panic) so a failing test
     /// cannot poison subsequent `reports` tests.
     struct AdoptedGuard(u64);
@@ -1090,10 +1102,13 @@ pub(crate) mod tests {
                 made[index].store(records[index].load(Acquire), Release);
             }
         };
+        // As `sync_closing` does: one list at a time, and the others go on.
+        let closing = Mutex::new(());
         std::thread::scope(|s| {
             for _ in 0..2 {
                 s.spawn(|| {
                     while !done.load(Relaxed) {
+                        let Ok(_closing) = closing.try_lock() else { continue };
                         let runs = early(start);
                         make(&runs);
                         made_early(start, &runs, |i| made[i as usize].load(Acquire) == records[i as usize].load(Acquire));

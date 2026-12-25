@@ -1,0 +1,414 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 bobaknabe (https://github.com/TheHandsomeShr3k). Additional terms: NOTICE
+//! mac: `WINMAC_SLOT_LATE=close` beside what goes on at the same time: other lists that close, submissions, the title's
+//! stores, calls of ours, a heap that goes. All of it through the functions a run calls. Needs the Metal bridge, no GPU.
+
+use std::sync::atomic::{AtomicBool, AtomicU32};
+use std::time::{Duration, Instant};
+
+use super::*;
+use crate::descriptor::reports::tests::{ONE, adopted, mark_of, store_marks, store_marks_the_slot};
+use crate::descriptor::reports::{MAKING, STORE};
+use crate::descriptor::tests::at_seen_made;
+use crate::descriptor::{
+    EXCLUSIVE_SYNC, HEAP_IIDS, HeapDesc, Placement, SHADER_VISIBLE, VIEWS_KIND, copy_simple, create_heap, exclusive_sync, heap, inline, may_be_shown, record, reports, spans,
+    sync_closing, sync_heaps,
+};
+use crate::object::This;
+
+const SLOTS: u32 = 1024;
+const STEP: u64 = 32;
+const NOBODY: This = std::ptr::null();
+
+/// Fresh title memory with a buffer of the title's over it; the tests' process keeps it.
+fn memory(len: usize) -> u64 {
+    // SAFETY: a fresh allocation of ours.
+    let at = unsafe { VirtualAlloc(std::ptr::null(), len, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE) } as u64;
+    assert_ne!(at, 0);
+    pages::name_buffer(at, len as u64);
+    at
+}
+
+/// The record of `view`.
+fn words(view: &View) -> [u32; 3] {
+    let [i, generation] = inline::words(view, true).expect("named whole");
+    [VIEW_TAG, i, generation]
+}
+
+/// Waits until `done`, 5 s at the most: whether it was.
+fn until(done: impl Fn() -> bool) -> bool {
+    let begin = Instant::now();
+    while !done() {
+        if begin.elapsed() > Duration::from_secs(5) {
+            return false;
+        }
+        std::thread::yield_now();
+    }
+    true
+}
+
+/// `f` as a thread of a run with `WINMAC_SLOT_LATE=close` runs it, in the test that has the closing lists and submissions to
+/// itself ([`World::alone`]).
+fn late<R>(f: impl FnOnce() -> R) -> R {
+    let before = (FORCED_LATE.replace(Some(Late::Close)), EXCLUSIVE_SYNC.replace(true));
+    let r = f();
+    FORCED_LATE.set(before.0);
+    EXCLUSIVE_SYNC.set(before.1);
+    r
+}
+
+fn release(heap: This) {
+    crate::object::slot::<extern "system" fn(This) -> u32>(heap, 0x10)(heap);
+}
+
+/// A view heap of the title's in its own memory, as its call makes it, and 64 KiB for its views to show.
+struct World {
+    heap: This,
+    start: u64,
+    block: u64,
+    twin: Arc<MetalHeap>,
+}
+
+// SAFETY: the title uses a heap from every thread.
+unsafe impl Sync for World {}
+
+impl World {
+    fn new(test: &str) -> Option<World> {
+        #[repr(C)]
+        struct Extended(HeapDesc, Placement);
+        let [start, block] = [SLOTS as usize * STEP as usize, 1 << 16].map(memory);
+        let desc = HeapDesc { kind: VIEWS_KIND, count: SLOTS, flags: SHADER_VISIBLE, nodes: 1 };
+        let desc = Extended(desc, Placement { address: start, size: u64::from(SLOTS) * STEP });
+        let mut this = NOBODY;
+        {
+            // (The first such heap is the marked one, whoever makes it: not beside a test that marks its own.)
+            let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+            assert_eq!(create_heap(NOBODY, &desc.0, &HEAP_IIDS[0], &mut this), crate::object::S_OK);
+            reports::let_go(start);
+        }
+        let Some(_) = heap(this).metal() else {
+            println!("SKIPPED {test}: no Metal bridge");
+            release(this);
+            return None;
+        };
+        let twin = heap(this).metal.get().cloned().flatten().expect("made just now");
+        crate::metal::memory::wrap(block as usize, 1 << 16);
+        Some(World { heap: this, start, block, twin })
+    }
+
+    /// Its heap is the marked one, and no other test's lists close and no other's submission runs meanwhile.
+    fn alone(&self) -> (impl Sized + use<>, impl Sized + use<>) {
+        (adopted(self.start, SLOTS), exclusive_sync())
+    }
+
+    fn at(&self, slot: u32) -> u64 {
+        self.start + u64::from(slot) * STEP
+    }
+
+    /// The view of 256 bytes number `k` of the block.
+    fn view(&self, k: u32) -> View {
+        View::Constant(self.block + 256 * u64::from(k), 256)
+    }
+
+    fn write(&self, slot: u32, view: u32) {
+        // SAFETY: inside the title heap.
+        unsafe { (self.at(slot) as *mut [u32; 3]).write_volatile(words(&self.view(view))) };
+    }
+
+    /// The title's store of view `view` into slot `slot`, and what it tells.
+    fn store(&self, slot: u32, view: u32) {
+        self.write(slot, view);
+        store_marks(self.at(slot));
+    }
+
+    /// Whether the GPU finds view `view` in slot `slot`, and the slot counts as made from its record.
+    fn shows(&self, slot: u32, view: u32) -> bool {
+        let gpu = crate::metal::memory::translate(self.block + 256 * u64::from(view), 256).expect("wrapped").gpu;
+        self.twin.peek(slot as usize).expect("a slot").0.gpu == gpu && !self.twin.needs_mirror(slot, self.at(slot))
+    }
+
+    /// Whoever makes a slot of the 256 around `slot` waits until this goes.
+    fn held_up(&self, slot: u32) -> std::sync::MutexGuard<'_, SlotMap> {
+        self.twin.slot_locks[slot as usize >> 8].lock().unwrap_or_else(|e| e.into_inner())
+    }
+}
+
+/// Two lists close at once, and the title stores into a slot again that the first has just seen made and is about to take the
+/// mark of. Were the second to set that mark once more, the first would take it for its own, and a submission would pass the
+/// slot by while the second still makes it.
+#[test]
+fn a_slot_stored_into_again_between_two_closing_lists_is_not_lost() {
+    static AGAIN: AtomicBool = AtomicBool::new(false);
+    static BACK: AtomicBool = AtomicBool::new(false);
+    let Some(w) = World::new("a_slot_stored_into_again_between_two_closing_lists_is_not_lost") else { return };
+    // (The hook's work outlives what it borrows as far as the compiler knows.)
+    let w: &'static World = Box::leak(Box::new(w));
+    let _alone = w.alone();
+    let [closed, submitted] = [const { AtomicBool::new(false) }; 2];
+    w.store(7, 1);
+    let shown = std::thread::scope(|s| {
+        s.spawn(|| {
+            until(|| AGAIN.load(Ordering::SeqCst));
+            late(sync_closing);
+            BACK.store(true, Ordering::SeqCst);
+        });
+        s.spawn(|| {
+            let held = std::rc::Rc::new(std::cell::RefCell::new(None));
+            let hold = held.clone();
+            at_seen_made(
+                7,
+                Box::new(move || {
+                    w.store(7, 2);
+                    *hold.borrow_mut() = Some(w.held_up(7));
+                    AGAIN.store(true, Ordering::SeqCst);
+                    // The second list is back, or on its way to the slot.
+                    until(|| BACK.load(Ordering::SeqCst) || mark_of(7) & MAKING != 0);
+                }),
+            );
+            late(sync_closing);
+            closed.store(true, Ordering::SeqCst);
+            // A submission that makes the slot has to wait for this thread; one that passes it by is through before.
+            let begin = Instant::now();
+            while !submitted.load(Ordering::SeqCst) && begin.elapsed() < Duration::from_millis(100) {
+                std::thread::yield_now();
+            }
+            drop(held.take());
+        });
+        until(|| closed.load(Ordering::SeqCst));
+        late(sync_heaps);
+        let shown = w.shows(7, 2);
+        submitted.store(true, Ordering::SeqCst);
+        shown
+    });
+    assert!(AGAIN.load(Ordering::SeqCst), "the first list has seen the slot made");
+    assert!(shown, "the submission went on with the slot as it was before the title's last store");
+    release(w.heap);
+}
+
+/// A list that closes while another makes slots does not wait for it and touches none: what was told of since is there for
+/// the next list, or the submission. A list closed again finds nothing to do.
+#[test]
+fn a_closing_list_waits_for_no_other() {
+    let Some(w) = World::new("a_closing_list_waits_for_no_other") else { return };
+    let _alone = w.alone();
+    // (A list looks for told slots from the heap's start on: once it is at 1000, it is past 7.)
+    w.store(1000, 1);
+    std::thread::scope(|s| {
+        let held = w.held_up(1000);
+        let first = s.spawn(|| late(sync_closing));
+        assert!(until(|| mark_of(1000) & MAKING != 0), "the first list is at the slot");
+        // Of other 256 slots: only the first list is in the second's way.
+        w.store(7, 2);
+        let second = s.spawn(|| late(sync_closing));
+        assert!(until(|| second.is_finished()), "the second list waits");
+        assert_eq!((mark_of(7), w.shows(7, 2)), (STORE, false));
+        assert!(!first.is_finished());
+        drop(held);
+    });
+    assert_eq!((mark_of(1000), w.shows(1000, 1)), (0, true));
+    late(sync_closing);
+    assert_eq!((mark_of(7), w.shows(7, 2)), (0, true));
+    let closed = CLOSED[0].load(Ordering::Relaxed);
+    late(sync_closing);
+    assert_eq!(CLOSED[0].load(Ordering::Relaxed), closed, "nothing was told of since");
+    release(w.heap);
+}
+
+/// A slot whose mark is set and its chunk's is not is one no submission finds. A draw that passed it by has it judged: were
+/// the slot's mark enough, the slot would stay as it was.
+#[test]
+fn a_slot_whose_chunk_has_no_mark_is_made_all_the_same() {
+    let Some(w) = World::new("a_slot_whose_chunk_has_no_mark_is_made_all_the_same") else { return };
+    let _alone = w.alone();
+    w.write(300, 3);
+    store_marks_the_slot(300);
+    let (shown, draws) = late(|| {
+        w.twin.looked(w.start, 300, w.at(300));
+        sync_heaps();
+        (w.shows(300, 3), super::late())
+    });
+    GAVE_UP.store(false, Ordering::Relaxed);
+    WHOLE_LOOKS.store(0, Ordering::Relaxed);
+    assert_eq!((shown, draws), (true, Late::Off), "the whole heap is looked at, and draws make their slots again");
+    release(w.heap);
+}
+
+/// A heap the title lets go of while a closing list makes its slots goes when the list is through, and its marks with it.
+#[test]
+fn a_heap_goes_after_the_list_that_makes_its_slots() {
+    let Some(w) = World::new("a_heap_goes_after_the_list_that_makes_its_slots") else { return };
+    let alone = w.alone();
+    for slot in [7, 200] {
+        w.store(slot, slot);
+    }
+    std::thread::scope(|s| {
+        let w = &w;
+        let held = w.held_up(7);
+        let closing = s.spawn(|| late(sync_closing));
+        assert!(until(|| mark_of(7) & MAKING != 0));
+        let going = s.spawn(move || release(w.heap));
+        std::thread::sleep(Duration::from_millis(50));
+        assert!(!closing.is_finished() && !going.is_finished());
+        drop(held);
+    });
+    // (The twin is the test's too.)
+    assert!([7, 200].iter().all(|&slot| w.shows(slot, slot)));
+    assert!(!reports::uses(w.start, SLOTS));
+    late(|| {
+        sync_closing();
+        sync_heaps();
+    });
+    drop(alone);
+    // Another heap of that size gets the same maps, with no mark in them.
+    let _next = adopted(w.start, SLOTS);
+    assert_eq!(reports::take(w.start), []);
+}
+
+/// `Create*View` and `CopyDescriptors*` into a heap that shaders see name the slots from before they write the records until
+/// the slots are made: a draw that comes between misses nothing. Elsewhere they name none.
+#[test]
+fn calls_of_ours_name_their_slots_until_they_are_made() {
+    let Some(w) = World::new("calls_of_ours_name_their_slots_until_they_are_made") else { return };
+    let _alone = w.alone();
+    // Three records of the title's in no heap.
+    let mut own = [[0u32; 8]; 3];
+    for (k, record) in (20..).zip(&mut own) {
+        record[..3].copy_from_slice(&words(&w.view(k)));
+    }
+    let from = own.as_ptr() as u64;
+    // (Lists all tests share: only what is of this heap.)
+    let named = || WRITING.lock().unwrap_or_else(|e| e.into_inner()).iter().filter(|&&(from, to)| from < w.at(SLOTS) && to > w.start).count();
+    let suspects = || SUSPECTS.lock().unwrap_or_else(|e| e.into_inner()).iter().filter(|s| s.0 == w.start).count();
+    let one = || record(w.at(9), w.view(10));
+    let three = || copy_simple(NOBODY, 3, w.at(40), from, VIEWS_KIND);
+    let calls: [(u32, u32, u32, &(dyn Fn() + Sync)); 2] = [(9, 1, 10, &one), (40, 3, 20, &three)];
+    for (first, n, view, call) in calls {
+        std::thread::scope(|s| {
+            let held = w.held_up(first);
+            let calling = s.spawn(|| late(call));
+            assert!(until(|| w.twin.needs_mirror(first + n - 1, w.at(first + n - 1))), "the records are written, and nothing is made");
+            assert!((first..first + n).all(|slot| written_now(w.at(slot))) && !written_now(w.at(first - 1)) && !written_now(w.at(first + n)));
+            late(|| (first..first + n).for_each(|slot| w.twin.looked(w.start, slot, w.at(slot))));
+            assert_eq!((calling.is_finished(), suspects()), (false, 0));
+            drop(held);
+        });
+        assert_eq!(named(), 0, "the call is over");
+        assert!((0..n).all(|k| w.shows(first + k, view + k)));
+    }
+    assert!(may_be_shown(w.at(0)) && may_be_shown(w.at(SLOTS - 1)));
+    assert_eq!(may_be_shown(from), !spans::on(), "in no heap");
+    release(w.heap);
+}
+
+/// The title stores, calls of ours write and copy, draws pass slots by, three lists close at a time and one submission comes
+/// after the other: what was written before a submission began is there after it. No draw finds a slot nobody told of.
+#[test]
+fn a_submission_leaves_no_slot_as_it_was_whoever_closes_meanwhile() {
+    let Some(w) = World::new("a_submission_leaves_no_slot_as_it_was_whoever_closes_meanwhile") else { return };
+    let _alone = w.alone();
+    fn next(seed: &mut u64, n: u32) -> u32 {
+        *seed = seed.wrapping_mul(0x5851_f42d_4c95_7f2d).wrapping_add(0x1405_7b7e_f767_814f);
+        (*seed >> 33) as u32 % n
+    }
+    (0..SLOTS).for_each(|slot| w.store(slot, slot % 200));
+    late(sync_heaps);
+    // Of each slot: its writes begun, those that ended, and the view last written.
+    let slots: Vec<[AtomicU32; 3]> = (0..SLOTS).map(|_| [const { AtomicU32::new(0) }; 3]).collect();
+    // Views `view` and the ones after it go into `n` slots from `first` on by `write`.
+    let written = |first: u32, n: u32, view: u32, write: &dyn Fn()| {
+        let of = |k: usize| slots[first as usize..(first + n) as usize].iter().map(move |slot| &slot[k]);
+        of(0).for_each(|begun| _ = begun.fetch_add(1, Ordering::SeqCst));
+        write();
+        of(2).zip(view..).for_each(|(last, view)| last.store(view, Ordering::SeqCst));
+        of(1).for_each(|ended| _ = ended.fetch_add(1, Ordering::SeqCst));
+    };
+    // Records of the title's in no heap: number `k` is of view `k`.
+    let own: Vec<[u32; 8]> = (0..250).map(|k| std::array::from_fn(|i| words(&w.view(k)).get(i).copied().unwrap_or(0))).collect();
+    // A draw comes after the stores it needs: no store is between its record and its mark while one looks.
+    let storing = std::sync::RwLock::new(());
+    let (done, untold) = (AtomicBool::new(false), SEEN[SEEN_UNTOLD].load(Ordering::Relaxed));
+    let going = || !done.load(Ordering::Relaxed);
+    let (submissions, looked_at, lost) = std::thread::scope(|s| {
+        // The title's stores: slots 0 to 511.
+        s.spawn(|| {
+            let mut seed = 3;
+            while going() {
+                let (first, n, view) = (next(&mut seed, 480), 1 + next(&mut seed, 32), next(&mut seed, 200));
+                let _storing = storing.write().unwrap();
+                written(first, n, view, &|| (0..n).for_each(|k| w.store(first + k, view + k)));
+            }
+        });
+        // Calls of ours: slots 512 to 1023.
+        s.spawn(|| {
+            late(|| {
+                let mut seed = 5;
+                while going() {
+                    let (first, n, view) = (512 + next(&mut seed, 480), 1 + next(&mut seed, 32), next(&mut seed, 200));
+                    if next(&mut seed, 2) == 0 {
+                        written(first, 1, view, &|| record(w.at(first), w.view(view)));
+                    } else {
+                        let from = &raw const own[view as usize] as u64;
+                        written(first, n, view, &|| copy_simple(NOBODY, n, w.at(first), from, VIEWS_KIND));
+                    }
+                }
+            });
+        });
+        for seed in [11, 12] {
+            let (w, storing, going) = (&w, &storing, &going);
+            s.spawn(move || {
+                late(|| {
+                    let mut seed = seed;
+                    while going() {
+                        let _storing = storing.read().unwrap();
+                        for _ in 0..64 {
+                            let slot = next(&mut seed, SLOTS);
+                            let late = super::late();
+                            assert_eq!(w.twin.left(late, w.start, slot, w.at(slot)), late.passes());
+                        }
+                    }
+                });
+            });
+        }
+        for _ in 0..3 {
+            s.spawn(|| {
+                late(|| {
+                    while going() {
+                        sync_closing();
+                    }
+                });
+            });
+        }
+        let (begin, mut submissions, mut looked_at, mut lost) = (Instant::now(), 0, 0, None);
+        while lost.is_none() && begin.elapsed() < Duration::from_millis(400) {
+            crate::frame::advance_for_test();
+            // Slots nobody writes now, by the number of their writes.
+            let before: Vec<Option<u32>> = slots
+                .iter()
+                .map(|[begun, ended, _]| Some(ended.load(Ordering::SeqCst)).filter(|&n| n != 0 && begun.load(Ordering::SeqCst) == n))
+                .collect();
+            late(sync_heaps);
+            submissions += 1;
+            for (slot, n) in (0..).zip(before) {
+                let [begun, _, last] = &slots[slot as usize];
+                let view = last.load(Ordering::SeqCst);
+                let shown = w.shows(slot, view);
+                // (One written again meanwhile says nothing.)
+                if Some(begun.load(Ordering::SeqCst)) == n {
+                    looked_at += 1;
+                    if !shown {
+                        lost.get_or_insert((submissions, slot, view));
+                    }
+                }
+            }
+        }
+        done.store(true, Ordering::Relaxed);
+        (submissions, looked_at, lost)
+    });
+    println!("{submissions} submissions, {looked_at} slots looked at after them");
+    let given_up = GAVE_UP.swap(false, Ordering::Relaxed);
+    WHOLE_LOOKS.store(0, Ordering::Relaxed);
+    assert_eq!(lost, None, "the submission, the slot and its view");
+    assert!(submissions > 10 && looked_at > 1000);
+    assert_eq!((given_up, SEEN[SEEN_UNTOLD].load(Ordering::Relaxed) - untold), (false, 0), "slots nothing told of");
+    release(w.heap);
+}

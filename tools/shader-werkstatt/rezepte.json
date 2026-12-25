@@ -4,8 +4,8 @@
   "full": {
     "Compute": "entkette,exakt4=2,need,zaun=1,zaun3=2,konst=64,sprung=32,adr+schieb=sext,teile,knapp+null+eins=nan",
     "Compute large": "entkette,exakt4+fminform=2,need,zaun=1,zaun3=2,konst=64,marke,sprung=32,adr+schieb=sext,teile,knapp+null+eins=nan",
-    "Fragment": "entkette,exakt4+fminform=2,need,konst=64,adr+schieb=sext,teile,knapp+null+eins=nan",
-    "Mesh": "entkette,exakt4+fminform=2,need,zahl=2,konst=64,adr+schieb=sext,teile,knapp+null+eins=nan",
+    "Fragment": "spur,entkette,exakt4+fminform=2,need,konst=64,adr+schieb=sext,teile,knapp+null+eins=nan,halb",
+    "Mesh": "entkette,exakt4+fminform=2,need,zahl=2,netz,konst=64,adr+schieb=sext,teile,knapp+null+eins=nan,fest=64",
     "Vertex": "entkette,exakt4+fminform=2,need,konst=64,adr+schieb=sext,teile,knapp+null+eins=nan"
   },
   "careful": {

@@ -30,7 +30,7 @@ import verbessern                                                  # noqa: E402
 from irlocker import BIN, BR, CALL, CAST, CMP, GEP, LOAD, PHI, RET, SEL, STORE, SWI                   # noqa: E402
 from irneed import UNR                                             # noqa: E402
 
-FULL = ('zeros', 'short', 'reciprocal')
+FULL = ('zeros', 'short', 'reciprocal', 'halves')
 FAR = 1 << 32                                                      # the original calculates with 32 bits: below the buffer is 4 GB above it
 
 
@@ -103,8 +103,8 @@ def signed(v, bits=32):
     return v-(1 << bits) if v >> (bits-1) & 1 else v
 
 
-STEP = {0: lambda a, b, n: a+b, 1: lambda a, b, n: a-b, 2: lambda a, b, n: a*b, 7: lambda a, b, n: a << (b & 31), 8: lambda a, b, n: a >> (b & 31),
-        9: lambda a, b, n: signed(a, n) >> (b & 31), 10: lambda a, b, n: a & b, 11: lambda a, b, n: a | b, 12: lambda a, b, n: a ^ b}
+STEP = {0: lambda a, b, n: a+b, 1: lambda a, b, n: a-b, 2: lambda a, b, n: a*b, 7: lambda a, b, n: a << (b & n-1), 8: lambda a, b, n: a >> (b & n-1),
+        9: lambda a, b, n: signed(a, n) >> (b & n-1), 10: lambda a, b, n: a & b, 11: lambda a, b, n: a | b, 12: lambda a, b, n: a ^ b}
 ASK = {32: lambda a, b: a == b, 33: lambda a, b: a != b, 34: lambda a, b: a > b, 35: lambda a, b: a >= b, 36: lambda a, b: a < b, 37: lambda a, b: a <= b}
 ASK.update({k+4: ASK[k] for k in (34, 35, 36, 37)})
 
@@ -493,10 +493,11 @@ class Ladder(unittest.TestCase):
             self.assertIn('adr+', ladder[0])
 
     def test_the_rule_is_the_last_step_that_looks_at_addresses(self):
-        """After it only short forms for numbers come: nothing that could rely on how an address is calculated."""
+        """After it only short forms for numbers come, nothing that could rely on how an address is calculated, and the step that reads some of them
+        earlier, at whatever address it finds (irfest)."""
         for kind, recipe in verbessern.REZEPTE['full'].items():
             steps = [s.split('=')[0].split('+')[0] for s in recipe.split(',')]
-            self.assertEqual(steps[steps.index('adr')+1:], ['teile', 'knapp'], kind)
+            self.assertEqual(steps[steps.index('adr')+1:], ['teile', 'knapp', *dict(Mesh=['fest'], Fragment=['halb']).get(kind, [])], kind)
 
 
 if __name__ == '__main__':

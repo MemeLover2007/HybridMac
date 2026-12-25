@@ -5,7 +5,7 @@ Aufbau einer .ir-Datei: 'RIMV', Version, JSON-Laenge, Bibliothekslaenge, Name, J
 Bitcode-Laenge (MDSZ), Pruefsumme (HASH = SHA-256 des Bitcodes), Lage der Reflexionsdaten (RLST) und eine Kennung (UUID).
 Es werden immer nur Dateien in eigenen Kopien geschrieben. Den Bitcode lesen und schreiben bitstrom.py und irlocker.py selbst. LLVM (llvm-dis, llvm-as) wird nur fuer Klartext und Pruefung gebraucht.
 """
-import glob,hashlib,os,re,struct,subprocess as sp
+import functools,glob,hashlib,os,re,struct,subprocess as sp
 ORT=None
 def llvm():
     """Ordner mit llvm-dis und llvm-as (Homebrew). WINMAC_LLVM_BIN geht vor. Geprueft mit LLVM 21 und 23."""
@@ -21,6 +21,7 @@ def lies(p):
 def teile(L):
     q=struct.unpack('<9Q',L[16:88]);return dict(zip('groesse flo fls puo pus pro prs bco bcs'.split(),q))
 def bitcode(L): k=teile(L);return L[k['bco']:k['bco']+k['bcs']]
+@functools.lru_cache(maxsize=1)      # mehrere Schritte fragen nacheinander nach demselben Programm
 def text(bc):
     r=sp.run([llvm()+'llvm-dis','-o','-','-'],input=bc,capture_output=True)
     if r.returncode: raise RuntimeError(r.stderr.decode()[:400])

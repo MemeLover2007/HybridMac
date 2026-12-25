@@ -6,6 +6,7 @@
               (beweis/soll.json holds what may occur, measured on an M5 Pro)
   short       must be equal for all 2^32 numbers
   reciprocal  must be equal to the CPU's correctly rounded 1/x for all 2^32 numbers
+  halves      must be equal for all 2^32 numbers
 
 A proof that is missing, fails or cannot run only means that the optimizer steps that need it are skipped on this Mac."""
 import json
@@ -16,6 +17,7 @@ from pathlib import Path
 HIER = Path(__file__).resolve().parent
 SYSENV = dict(PATH='/usr/bin:/bin:/usr/sbin:/sbin', LC_ALL='C')
 ARTEN = ('equal', 'zero sign', 'tiny', 'new NaN', 'NaN gone', 'other')
+BEWEISE = ('zeros', 'short', 'reciprocal', 'halves')
 
 
 def bauen(ordner):
@@ -45,14 +47,14 @@ def werte_zeros(aus, soll):
 
 
 def beweisen(ordner):
-    """({'zeros': bool, 'short': bool, 'reciprocal': bool}, {Name: Saetze})"""
+    """({Beweis: bool}, {Beweis: Saetze})"""
     erg, text = {}, {}
     try:
         p = bauen(ordner)
     except (OSError, sp.SubprocessError) as e:
-        return dict.fromkeys(('zeros', 'short', 'reciprocal'), False), {'build': [str(e)]}
+        return dict.fromkeys(BEWEISE, False), {'build': [str(e)]}
     soll = json.loads((HIER/'beweis/soll.json').read_text(encoding='utf-8'))
-    for was in ('zeros', 'short', 'reciprocal'):
+    for was in BEWEISE:
         try:
             aus = laufen(p, was)
             if was == 'zeros':

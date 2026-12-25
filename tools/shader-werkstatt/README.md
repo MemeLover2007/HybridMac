@@ -39,6 +39,7 @@ workshop can make some of them faster now, and how long that takes at most. It i
 come out different: what comes out as before was checked before, and its pipelines are still in the archive. If more than a third of the files are
 different, it begins a new archive, so that the store does not keep pipelines nobody asks for. The finished store changes only in the last step.
 If you have two sets because of **M3/M4 Experimental Shader Speedup**, the workshop makes only the one in use. The other has to be made again when you switch to it.
+A new rule can bring a new test for the graphics chip. Then all of these tests run once more first, 1 min 26 s on the Mac described below (measured).
 
 **Fixes for water and fog.** Setup can put a file with fixes for a few programs into your private folder
 ([../einrichten/README.md](../einrichten/README.md)). A program with a fix is another program: it gets files, pipelines and marks of its own, and
@@ -114,6 +115,18 @@ the program sets to -1, compares with -1 or asks for its sign, there or anywhere
 the difference cannot happen: the number can never be negative, or the program reads there only after it has ruled "nothing" out itself, or it is
 memory that threads of a group share, where Direct3D gives no meaning to a wrong address. One such place used to keep a whole program from the newer
 recipe. Now only the place is left out, and the rest of the program gets everything.
+
+Four rules are for programs that draw. Each one looks at a place first and leaves it alone where it cannot show that everything stays the same:
+
+- **The number of the first thread** (`irspur.py`). A console calculates some things once for a whole group of threads, and its programs ask for "the
+  number of the first thread" to do so. A Mac has to look for that thread and pass its number around. Where all threads that run together have the same
+  number anyway, the question goes.
+- **Empty triangles** (`irnetz.py`). A program that makes triangles gets a place for each of up to 128. Our translation first puts an empty triangle into
+  every place and the real one over it. Where each thread that counts is sure to write a real one, the empty one goes.
+- **Numbers that are the same for a whole drawing command** (`irfest.py`) are read once before it instead of by every thread again. Only in programs that
+  write to no buffer, and only where the first thread of every group reads the same address anyway.
+- **Numbers cut to 16 bits** (`irhalb.py`). No Mac can cut towards zero, so our translation does it in about 25 steps. The chip's own conversion and one
+  step back give the same number. `beweis.m` checks that for all 4,294,967,296 numbers on your chip.
 
 ## What the workshop cannot do
 

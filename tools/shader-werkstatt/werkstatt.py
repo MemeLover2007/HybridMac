@@ -261,7 +261,9 @@ class Lauf:
     def schaetzung(self, pipelines, fertig=None):
         """(Schritt, Sekunden) fuer das, was noch offen ist. Nur aus eigenen Messungen dieses Macs, sonst None."""
         t, s, fertig, aus = self.tempo(), self.w.stand(), fertig or {}, []
-        programme = s.get('programme') or 0
+        programme, b = s.get('programme') or 0, lies_json(self.w.ordner/'beweis.json', {}) or {}
+        if b.get('gilt') != self.beweis_gilt():                        # neue Rechenproben laufen einmal, vor allem anderen
+            aus.append(('improve', b.get('sekunden') or 120))
         for name, menge, block in (('translate', programme, 0), ('convert', pipelines, UMWANDELN_BLOCK), ('improve', s.get('dateien') or programme, 0),
                                    ('warm', pipelines, WAERMEN_BLOCK), ('check', pipelines, PRUEFEN_BLOCK)):
             offen = max(0, menge-fertig.get(name, 0))
@@ -464,8 +466,9 @@ class Lauf:
         return gut, gesamt
 
     def beweise(self):
+        from beweisen import BEWEISE
         b = lies_json(self.w.ordner/'beweis.json', {}) or {}
-        return tuple(n for n in ('zeros', 'short', 'reciprocal') if (b.get('ergebnis') or {}).get(n) is True) if b.get('gilt') == self.beweis_gilt() else ()
+        return tuple(n for n in BEWEISE if (b.get('ergebnis') or {}).get(n) is True) if b.get('gilt') == self.beweis_gilt() else ()
 
     def beweis_gilt(self):
         return kurz(self.w.kennung, self.w.geraet.get('build'), datei_kennung(HIER/'beweis/beweis.m'), datei_kennung(HIER/'beweis/soll.json'))
@@ -477,9 +480,10 @@ class Lauf:
             return
         self.a.sag('note', 'Checking on this graphics chip that the optimizers compute exactly the same results (about two minutes) ...', schritt='improve')
         from beweisen import beweisen
+        t0 = time.monotonic()
         erg, text = beweisen(self.w.werk)
-        schreib_json(p, dict(gilt=self.beweis_gilt(), ergebnis=erg, am=time.strftime('%Y-%m-%d %H:%M'), chip=self.w.geraet.get('chip'),
-                             macos=self.w.geraet.get('macos'), einzeln=text))
+        schreib_json(p, dict(gilt=self.beweis_gilt(), ergebnis=erg, am=time.strftime('%Y-%m-%d %H:%M'), sekunden=round(time.monotonic()-t0),
+                             chip=self.w.geraet.get('chip'), macos=self.w.geraet.get('macos'), einzeln=text))
         fehlt = [n for n, ok in erg.items() if not ok]
         self.a.sag('note', 'All checks passed on this graphics chip.' if not fehlt else
                    'Not proven on this graphics chip: %s. The steps that need it are left out here.' % ', '.join(fehlt), schritt='improve')

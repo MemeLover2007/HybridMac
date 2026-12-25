@@ -1,5 +1,5 @@
 {
-  "about": "What beweis.m has to show before an optimizer step may run. zeros: kinds of difference that are allowed per kernel (1 sign of a zero, 2 tiny number instead of zero, 4 NaN gone), as seen on an M5 Pro; the steps only rely on what is listed here. short and reciprocal: kernels that must not differ for any 32-bit number.",
+  "about": "What beweis.m has to show before an optimizer step may run. zeros: kinds of difference that are allowed per kernel (1 sign of a zero, 2 tiny number instead of zero, 4 NaN gone), as seen on an M5 Pro; the steps only rely on what is listed here. short, reciprocal and halves: kernels that must not differ for any 32-bit number.",
   "zeros": {
     "k_const": [],
     "k_constn": [],
@@ -88,5 +88,6 @@
     "w_uint": []
   },
   "short": ["nan_raw", "nan_result", "one_raw", "one_result", "tiny_abs", "tiny_ge", "tiny_gt", "tiny_le", "tiny_lt"],
-  "reciprocal": ["step", "strict"]
+  "reciprocal": ["step", "strict"],
+  "halves": ["cut"]
 }

@@ -13,6 +13,10 @@ Rezept = Text wie "entkette,exakt4=2,need,konst=64" ; Reihenfolge wie angegeben,
   ordnung    Berechnung vor die erste Benutzung ziehen, fuer Dateien, die schon im Original falsch geordnet sind (irordnung)
   sprung=32  Compute: Abschnitte, die nur unter einer Bedingung gebraucht werden, hinter einen echten Sprung (irsprung)
   konst=64   Festwerte vorab lesen (irkonst2), Zahl der Worte
+  netz       Mesh: das leere Dreieck, das die Uebersetzung zuerst in jeden Platz schreibt, weg, wo es sicher ueberschrieben wird (irnetz). Hinter zahl
+  fest=64    Mesh: Lesungen, die fuer den ganzen Zeichenbefehl gleich sind, vorab statt je Ecke (irfest), Zahl der Worte
+  spur       Fragment: "Wert der ersten Spur" weg, wo alle Spuren denselben Wert haben (irspur). Als erster Schritt
+  halb       Fragment: 32-Bit-Zahl zur Null auf 16 Bit abgeschnitten, mit der Umwandlung der Karte (irhalb). Gilt nur mit bestandenem Beweis
   marke      Compute: eine Lesung so kennzeichnen, dass Apples Uebersetzer in grossen Programmen weniger auslagert (irmarke)
   adr+schieb=sext   Adressen so rechnen, dass Nachbarwerte zusammen gelesen werden (iradr). Nur fuer gueltige Adressen gleich, darum nur an den
              Stellen, gegen die nichts spricht (adrwache): im Original nicht und nach den Schritten davor auch nicht
@@ -32,12 +36,16 @@ import irbau as ib                # noqa: E402
 import irentkette                 # noqa: E402
 import irexakt3 as x3             # noqa: E402
 import irexakt4 as x4             # noqa: E402
+import irfest                     # noqa: E402
+import irhalb                     # noqa: E402
 import irknapp                    # noqa: E402
 import irkonst2                   # noqa: E402
 import irmarke                    # noqa: E402
 import irneed                     # noqa: E402
+import irnetz                     # noqa: E402
 import irordnung                  # noqa: E402
 import irsprung                   # noqa: E402
+import irspur                     # noqa: E402
 import irzahl                     # noqa: E402
 import irzaun3                    # noqa: E402
 import zaun as irzaun             # noqa: E402
@@ -45,7 +53,7 @@ import zaun as irzaun             # noqa: E402
 COMPUTE = ('Compute', 'Kernel')
 # Diese Schritte stuetzen sich darauf, wie die Grafikkarte mit Nullen, winzigen Zahlen und Nicht-Zahlen rechnet. Sie laufen
 # nur, wenn beweis/ genau das auf der eigenen Grafikkarte gezeigt hat (Name des Beweises rechts).
-BEWEIS = {'entkette': 'zeros', 'exakt': 'zeros', 'exakt4': 'zeros', 'knapp': 'short', 'teile': 'reciprocal'}
+BEWEIS = {'entkette': 'zeros', 'exakt': 'zeros', 'exakt4': 'zeros', 'knapp': 'short', 'teile': 'reciprocal', 'halb': 'halves'}
 
 
 def exakt(m, w, zus):
@@ -93,6 +101,10 @@ SCHRITTE = {
     'zaun': lambda m, w, zus: irzaun.raeume(m, int(w or 1)) if m.art in COMPUTE else {},
     'zaun3': lambda m, w, zus: irzaun3.zaun3(m, int(w or 2)),
     'zahl': zahl,
+    'netz': lambda m, w, zus: irnetz.netz(m),
+    'fest': lambda m, w, zus: irfest.fest(m, m.bc, int(w or 64)) if m.art == 'Mesh' else {},
+    'spur': lambda m, w, zus: irspur.spur(m),
+    'halb': lambda m, w, zus: irhalb.halb(m) if m.art == 'Fragment' else {},
     'ordnung': lambda m, w, zus: irordnung.ordnung(m),
     'sprung': lambda m, w, zus: irsprung.sprung(m, int(w or 32), nur_schranken='alle' not in zus) if m.art in COMPUTE else {},
     'konst': lambda m, w, zus: irkonst2.umstellen(m, budget=int(w or 64)),
@@ -117,6 +129,7 @@ def modul(q):
     i = kopf.find(b'"ShaderType":"')
     m.art = kopf[i+14:i+34].split(b'"')[0].decode() if i >= 0 else '?'
     m.rollen = lambda: irzahl.rollen(bc)[0]
+    m.bc = bc
     return kopf, bib, bc, m
 
 

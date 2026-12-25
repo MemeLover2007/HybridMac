@@ -5,6 +5,7 @@
 //   beweis zeros        how each operation treats zero signs, tiny numbers and NaN (2 x 2^20 random triples per kernel)
 //   beweis short        the short forms of "is it NaN", "is it tiny", "tiny becomes zero", for all 2^32 numbers
 //   beweis reciprocal   the short form of 1/x against the CPU, for all 2^32 numbers
+//   beweis halves       a 32-bit number cut to 16 bits: with whole numbers against the chip's own conversion, for all 2^32 numbers
 //
 // Output: one JSON object per kernel. Every GPU job is short (it grows step by step, about 10 ms), with a pause after it;
 // a job above 200 ms or an error ends the program.
@@ -103,7 +104,8 @@ static void count(device atomic_uint *z, uint x, uint a, uint b, bool any_nan) {
     if (any_nan && na && nb) return;
     if (a != b && atomic_fetch_add_explicit(&z[0], 1, memory_order_relaxed) == 0) atomic_store_explicit(&z[1], x, memory_order_relaxed);
 }
-#define SHORT(name, A, C, any_nan) kernel void short_##name(device atomic_uint *z [[buffer(0)]], constant uint &base [[buffer(1)]], \
+#define SHORT(name, A, C, any_nan) EVERY(short_##name, A, C, any_nan)
+#define EVERY(name, A, C, any_nan) kernel void name(device atomic_uint *z [[buffer(0)]], constant uint &base [[buffer(1)]], \
         constant float *k [[buffer(2)]], uint i [[thread_position_in_grid]]) { \
     uint bits = base + i; float x = F(bits); uint top = uint(reinterpret_cast<ulong>(k) >> 56); \
     const float INFP = F(0x7f800000u | top), ONE = F(0x3f800000u | top); (void)INFP; (void)ONE; count(z, bits, A, C, any_nan); }
@@ -116,6 +118,23 @@ SHORT(tiny_le, uint(x <= -TINY), uint(x < 0.0f), false)
 SHORT(tiny_gt, uint(x > -TINY), uint(x >= 0.0f), false)
 SHORT(one_raw, fabs(x) < TINY ? (bits & 0x80000000u) : bits, B(x * ONE), true)
 SHORT(one_result, fabs(x * 1.5f) < TINY ? (B(x * 1.5f) & 0x80000000u) : B(x * 1.5f), B(x * 1.5f * ONE), false)
+
+// ---- halves: cut towards zero. Our translation does it with whole numbers; irhalb.py uses the chip's own conversion, which rounds to the nearest, and one step back ----
+static uint cut_whole(uint u) {
+    uint s = (u >> 16) & 0x8000u, a = u & 0x7fffffffu, e = a >> 23, m = (a & 0x7fffffu) | 0x800000u, k = 126 - e;
+    if (a > 0x7f800000u) return 0x7e00u;                     // for a NaN it only counts that it stays one
+    if (a == 0x7f800000u) return s | 0x7c00u;
+    if (e == 0) return s;
+    if (e >= 143) return s | 0x7bffu;
+    if (e >= 113) return s | ((e - 112) << 10) | ((m >> 13) & 0x3ffu);
+    return s | (k < 32 ? m >> k : 0u);
+}
+static uint cut_chip(float x, float one) {
+    half h = half(x * one);
+    ushort r = as_type<ushort>(h) - ushort(fabs(float(h)) > fabs(x));
+    return (r & 0x7fffu) > 0x7c00u ? 0x7e00u : uint(r);
+}
+EVERY(halves_cut, cut_whole(bits), cut_chip(x, ONE), false)
 
 // ---- reciprocal: results go to the CPU, which compares. Never the strict and the fast form in one kernel: the compiler would merge them ----
 #define RECIP(name, ...) kernel void reciprocal_##name(device uint *A [[buffer(0)]], constant uint &base [[buffer(1)]], \
@@ -162,7 +181,7 @@ static void run(id<MTLComputePipelineState> p, id<MTLBuffer> out, const void *ba
 int main(int argc, char **argv) {
     @autoreleasepool {
         NSString *what = argc > 1 ? @(argv[1]) : @"";
-        if (![@[ @"zeros", @"short", @"reciprocal" ] containsObject:what]) { fprintf(stderr, "beweis zeros|short|reciprocal\n"); return 2; }
+        if (![@[ @"zeros", @"short", @"reciprocal", @"halves" ] containsObject:what]) { fprintf(stderr, "beweis zeros|short|reciprocal|halves\n"); return 2; }
         dev = MTLCreateSystemDefaultDevice();
         NSError *err = nil;
         MTLCompileOptions *o = [MTLCompileOptions new];

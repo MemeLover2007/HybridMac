@@ -96,12 +96,16 @@
    "why": "drawing of thin wires, from the public WinMac v0.1.15"
   },
   "tools/shader-werkstatt/beweis/beweis.m": {
-   "sum": "05018724417b",
+   "sum": "05018724417b cf29612815fe",
    "why": "arithmetic tests of the shader workshop: they compare two ways to calculate a number"
   },
   "tools/shader-werkstatt/pruefen/test_adresse.py": {
    "sum": "d78fdeedc36d",
    "why": "made-up programs of a few lines, put together by the test itself"
+  },
+  "tools/shader-werkstatt/pruefen/test_zeichnen.py": {
+   "sum": "a81968e6ef0a",
+   "why": "made-up programs that draw nothing real, put together by the test itself"
   },
   "tools/einrichten/ersatz.py": {
    "sum": "69d357d07289",

@@ -71,7 +71,7 @@ class Ablauf(unittest.TestCase):
     def bewiesen(self):
         """Die Rechenproben brauchen die Grafikkarte; hier gelten sie als bestanden."""
         gilt = werkstatt.kurz(self.speicher.name, self.g.get('build'), werkstatt.datei_kennung(WERK/'beweis/beweis.m'), werkstatt.datei_kennung(WERK/'beweis/soll.json'))
-        kern.schreib_json(self.speicher/'beweis.json', dict(gilt=gilt, ergebnis=dict(zeros=True, short=True, reciprocal=True)))
+        kern.schreib_json(self.speicher/'beweis.json', dict(gilt=gilt, ergebnis=dict(zeros=True, short=True, reciprocal=True, halves=True)))
 
     def ruf(self, *worte):
         r = sp.run([sys.executable, '-I', '-B', '-S', str(WERK/'werkstatt.py'), *worte, '--json'], env=self.env, capture_output=True, text=True, timeout=120)
@@ -375,6 +375,11 @@ class Ablauf(unittest.TestCase):
         z = self.speicher/'tempo.json'
         z.write_text(json.dumps({n: dict(t, je_stueck=1) for n, t in json.loads(z.read_text()).items()}))      # sonst waere es weniger als eine Sekunde
         self.assertIn(' At most about ', sp.run([sys.executable, '-I', '-B', '-S', str(WERK/'werkstatt.py'), 'status'], env=self.env, capture_output=True, text=True).stdout)
+        rest = self.stand()['rest_s']
+        for dauerte, dazu in ((None, 120), (70, 70)):                # neue Rechenproben laufen vorher einmal auf der Grafikkarte
+            kern.schreib_json(self.speicher/'beweis.json', dict(gilt='', sekunden=dauerte))
+            self.assertEqual(self.stand()['rest_s'], rest+dazu)
+        self.bewiesen()
         self.bau('k1', 'c2')
         self.korrigiert(c3=1, g7=1)
         self.assertEqual(gilt(), (False, False, True, 90, 90, werkstatt.SCHNELLER))
@@ -1197,11 +1202,14 @@ class Einzelnes(unittest.TestCase):
                 kern.ausserhalb(Path(t)/'a/b')
 
     def test_unbewiesene_schritte_fallen_weg(self):
+        import beweisen
         import kette
-        rezepte = json.loads((WERK/'rezepte.json').read_text())
+        rezepte, soll = (json.loads((WERK/n).read_text()) for n in ('rezepte.json', 'beweis/soll.json'))
+        self.assertEqual(set(kette.BEWEIS.values()), set(beweisen.BEWEISE))
+        self.assertEqual(set(soll)-{'about'}, set(beweisen.BEWEISE))
         for name in ('full', 'careful'):
             for art, r in rezepte[name].items():
-                alles = kette.rezept_fuer(r, ('zeros', 'short', 'reciprocal'))
+                alles = kette.rezept_fuer(r, beweisen.BEWEISE)
                 self.assertEqual(alles, r, (name, art))
                 ohne = kette.rezept_fuer(r, ()) or ''
                 self.assertFalse(set(re.split(r'[,+]', ohne)) & set(kette.BEWEIS), (name, art))

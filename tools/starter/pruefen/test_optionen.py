@@ -1100,18 +1100,21 @@ class Werkstatt(unittest.TestCase):
             self.schalter('M1 16', 64, '--raytracing', 'on')
 
     def test_ihr_stand_im_fenster(self):
-        """Fehlt nur ein kleiner Teil, kommt das beim Fenster an, auch solange sie die Zahl noch nicht kennt. Aeltere Fassungen sagen nichts dazu"""
+        """Fehlt nur ein kleiner Teil oder geht manches jetzt schneller, kommt das beim Fenster an, auch solange sie die Zahl noch nicht kennt. Aeltere
+        Fassungen sagen nichts dazu"""
         with tempfile.TemporaryDirectory() as d:
             p, orte = Path(d)/'werkstatt.py', Orte(dict(hybrid=dict(exe='x')), Path(d))
-            for sie, soll in ((dict(bereit=False, klein=True, fertig=None, gesamt=90, text='Only a small part is missing.', rest_s=40), (True, 0, 90, False, True, False, 'Only a small part is missing. About 1 min of work left, measured on this Mac.')),
-                              (dict(bereit=False, klein=True, fertig=88, gesamt=90, text='x'), (True, 88, 90, False, True, False, 'x')), (dict(bereit=True, klein=False, fertig=90, gesamt=90, text='y'), (True, 90, 90, True, False, False, 'y')),
-                              (dict(bereit=True, klein=False, ungelesen=True, fertig=90, gesamt=90, text='w'), (True, 90, 90, True, False, True, 'w')),
-                              (dict(bereit=False, fertig=0, gesamt=90, text='z'), (True, 0, 90, False, False, False, 'z'))):
+            for sie, soll in ((dict(bereit=False, klein=True, fertig=None, gesamt=90, text='Only a small part is missing.', rest_s=40), (0, 90, False, True, False, False, 'Only a small part is missing. About 1 min of work left, measured on this Mac.')),
+                              (dict(bereit=False, klein=True, fertig=88, gesamt=90, text='x'), (88, 90, False, True, False, False, 'x')), (dict(bereit=True, klein=False, fertig=90, gesamt=90, text='y'), (90, 90, True, False, False, False, 'y')),
+                              (dict(bereit=True, klein=False, ungelesen=True, fertig=90, gesamt=90, text='w'), (90, 90, True, False, False, True, 'w')),
+                              (dict(bereit=False, schneller=True, ungelesen=True, fertig=90, gesamt=90, text='v', rest_s=800, hoechstens=True), (90, 90, False, False, True, True, 'v At most about 13 min of work left, measured on this Mac.')),
+                              (dict(bereit=False, fertig=0, gesamt=90, text='z'), (0, 90, False, False, False, False, 'z'))):
                 p.write_text('print(%r)' % json.dumps(sie))
                 with mock.patch.object(werkstatt, 'DATEI', p):
                     s = werkstatt.stand(orte)
-                self.assertEqual(tuple(s[n] for n in ('ok', 'ready', 'total', 'done', 'small', 'unread', 'text')), soll)
-            self.assertFalse(werkstatt.stand(Orte({}, Path(d)))['small'])
+                self.assertEqual((s['ok'], tuple(s[n] for n in ('ready', 'total', 'done', 'small', 'faster', 'unread', 'text'))), (True, soll))
+            s = werkstatt.stand(Orte({}, Path(d)))
+            self.assertEqual((s['small'], s['faster']), (False, False))
 
 
 class Umstieg(unittest.TestCase):

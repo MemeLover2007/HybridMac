@@ -152,10 +152,12 @@ struct Shaders: Decodable, Sendable {
     let text: String
     /// Everything is there but the few programs with fixes of their own. `ready` is 0 until the workshop has counted them.
     let small: Bool?
+    /// What is there fits this version, and the workshop can make some of it faster now.
+    let faster: Bool?
     /// A new version has not looked into the game's shader pack yet, and may know more of them.
     let unread: Bool?
 
-    var usable: Bool { done || small == true }
+    var usable: Bool { done || small == true || faster == true }
     /// A click on "Make native" is due. Not while it cannot work yet (`ok`), then `text` says why.
     var due: Bool { ok && (!done || unread == true) }
     /// What there is to say below the count, nothing when everything is ready

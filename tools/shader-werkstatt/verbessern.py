@@ -46,8 +46,9 @@ def huelle_ok(b):
     return None
 
 
-def verbessere(q, beweise):
-    """Bytes einer .ir-Datei -> (neue Bytes oder None, was geschah). None = Original behalten."""
+def verbessere(q, beweise, geprueft=()):
+    """Bytes einer .ir-Datei -> (neue Bytes oder None, was geschah). None = Original behalten. geprueft: Pruefsummen, die LLVM schon einmal bestanden haben;
+    kommt genau so eine Datei wieder heraus, muss es sie nicht noch einmal ansehen."""
     art = kette.art_von(q)
     gross = len(q) >= REZEPTE['large_from']
     voll, vorsichtig = (REZEPTE[k].get(art+' large' if gross and art+' large' in REZEPTE[k] else art) for k in ('full', 'careful'))
@@ -74,18 +75,18 @@ def verbessere(q, beweise):
                 continue
             if neu == q:
                 return None, 'nothing to improve'
-            grund, gelesen = huelle_ok(neu) or kette.formal(neu), True
+            grund, gelesen = huelle_ok(neu) or (None if hashlib.sha256(neu).hexdigest() in geprueft else kette.formal(neu)), True
             if not grund:
                 return neu, name+zusatz
     return None, ('kept: ' if gelesen else '')+grund.splitlines()[0][:160]
 
 
 def eine(a):
-    """(Name, Ordner Originale, Ordner fertig, Beweise) -> Zeile fuer die Liste. Schreibt das Ergebnis in einem Zug."""
-    name, original, ziel, beweise = a
+    """(Name, Ordner Originale, Ordner fertig, Beweise[, schon geprueft]) -> Zeile fuer die Liste. Schreibt das Ergebnis in einem Zug."""
+    name, original, ziel, beweise, *geprueft = a
     try:
         q = (Path(original)/name).read_bytes()
-        neu, was = verbessere(q, beweise)
+        neu, was = verbessere(q, beweise, *geprueft)
         b = q if neu is None else neu
         z = Path(ziel)/name
         if not z.is_file() or z.read_bytes() != b:

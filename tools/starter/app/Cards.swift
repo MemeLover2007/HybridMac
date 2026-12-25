@@ -251,7 +251,7 @@ struct ShaderCard: View {
             } else {
                 let shaders = starter.shaders, done = shaders?.done == true
                 if let shaders, shaders.total > 0 {
-                    Fact(kind: done ? .fine : .waiting, text: shaders.count).frame(minHeight: Look.Card.row)
+                    Fact(kind: done || shaders.faster == true ? .fine : .waiting, text: shaders.count).frame(minHeight: Look.Card.row)
                     // "All but a few" are not counted yet, and an empty bar would say the opposite.
                     if shaders.ready > 0 || shaders.small != true { bar(Double(done ? shaders.total : shaders.ready) / Double(shaders.total)) }
                 }

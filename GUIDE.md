@@ -372,6 +372,9 @@ A new version can know more shaders than the one before. After an update click *
 adds what is new and keeps the rest. How long that takes depends on how much is new. You can also play first: then the game prepares what is missing on
 the way, and that can stutter.
 
+Sometimes a new version can also make some of the shaders you have faster. Then the window says so, and how long it takes at most. That is up to you: until
+**Make native** has finished, the game uses the ones you have.
+
 **Go back to previous version** on the tab **This Mac** makes everything as it was before the last update: the program, the files of HybridMac and its
 window. Your settings, saves, shaders and your private folder stay. It works without a network, because the version before is still on your Mac. Quit and
 reopen HybridMac afterwards. If the shaders have to be prepared again, the window says so before you click. HybridMac does not offer you the update you

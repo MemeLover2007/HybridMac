@@ -3032,22 +3032,19 @@ class Korrekturen(Ausgedacht):
                     e.Setup(e.Reden()).privat_anbieten()                                                   # nur die Datei, die Setup selbst macht: kein Grund zu fragen
 
     def test_nur_ein_kleiner_teil_fehlt(self):
-        """Nach dem Umschalten sagt Setup, wenn nur die Shader mit Korrekturen fehlen. Alles andere sagt weiter die Werkstatt selbst"""
+        """Nach dem Umschalten sagt Setup, wenn nur die Shader mit Korrekturen fehlen oder manche schneller gehen. Alles andere sagt weiter die Werkstatt selbst"""
+        self.heim.mkdir(parents=True, exist_ok=True)
+
         def sage(aus, da=True):
-            e.shutil.rmtree(self.datei.parent, ignore_errors=True)
-            if da:
-                self.leg(self.text)
+            (self.heim/'pfade.json').write_text(json.dumps(dict(hybrid=dict(warmcache='x') if da else dict(exe='x'))))
             gerufen = []
             with mock.patch.object(e, 'lauf', lambda *a, **k: gerufen.append(a) or sp.CompletedProcess(a, 0, aus, '')), redirect_stdout(io.StringIO()) as h:
-                e.Setup(e.Reden(True)).kleiner_rest()
+                e.Setup(e.Reden(True)).rest_der_shader()
             return [(x['art'], x['id'], x['text']) for x in map(json.loads, h.getvalue().splitlines())], [Path(a[3]).name for a in gerufen]
-        klein = json.dumps(dict(v=1, art='status', text='Only a small part is missing.', klein=True))
-        self.assertEqual(sage(klein), ([('you', 'shaders', 'Only a small part is missing.')], ['werkstatt.py']))
-        self.assertEqual(sage(klein, da=False), ([], []))
-        for marke, soll in ((dict(v=2), []), (dict(v=2, basis=dict(kennung='x', dateien={})), ['werkstatt.py'])):      # auch ohne Korrekturen, wenn Setup die Raytracing-Programme neu gebaut hat
-            e.schreib_json(self.heim/'nur-lokal/ersatz'/e.GEBAUT, marke)
-            self.assertEqual(sage(klein, da=False)[1], soll)
-        e.shutil.rmtree(self.heim/'nur-lokal/ersatz')
+        for art in ('klein', 'schneller'):
+            z = json.dumps({'v': 1, 'art': 'status', 'text': 'There is something to do.', art: True})
+            self.assertEqual(sage(z), ([('you', 'shaders', 'There is something to do.')], ['werkstatt.py']))
+            self.assertEqual(sage(z, da=False), ([], []))              # ohne einen fertigen Speicher gibt es nichts zu ergaenzen
         for aus in (json.dumps(dict(v=1, text='x', klein=False)), json.dumps(dict(v=1, text='x')), '', 'kein JSON', '[1]'):
             self.assertEqual(sage(aus)[0], [], aus)
 
@@ -3056,7 +3053,7 @@ class Korrekturen(Ausgedacht):
         FSR4.eingerichtet(self)
         self.leg(self.text, self.heim/'dort/nur-lokal/korrekturen/korrekturen.txt', gebaut=True)
         for tun, worte, soll in (('run', (), True), ('build', (), False), ('switch', ('version1',), True), ('private', (str(self.heim/'dort'),), True), ('private', (), False)):
-            with mock.patch.object(e.Setup, 'kleiner_rest', lambda s: s.r.sag('you', 'Only a small part is missing.', id='shaders')):
+            with mock.patch.object(e.Setup, 'rest_der_shader', lambda s: s.r.sag('you', 'Only a small part is missing.', id='shaders')):
                 code, z, _ = self.setup(*worte, tun=tun)
             self.assertEqual((code, z[-1]['art'], [x.get('id') for x in z].count('shaders'), z[-2].get('id') == 'shaders' if len(z) > 1 else False), (0, 'done', int(soll), soll), (tun, worte, z))
 

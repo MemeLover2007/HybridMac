@@ -109,8 +109,8 @@ row at least 135 have 5 command buffers or more. The menu and the loading pictur
 
 From your settings it takes only version and controller. It does not read your save, and it changes neither. It keeps no newly built shaders, so the next
 one begins the same way. What this Mac cannot do is left out and named in the result. So is everything else that makes a difference: shaders that are not
-prepared yet, title notes and fixes that are missing, or ones of your own. There is no result if less than nine tenths of the 4 minutes were pictures of
-the world, because of a menu or a window in front of the game.
+prepared yet or come from an earlier version, title notes and fixes that are missing, or ones of your own. There is no result if less than nine tenths of
+the 4 minutes were pictures of the world, because of a menu or a window in front of the game.
 
 The ZIP file of a finished benchmark belongs into a public message: it has no `game.log` and no names of the other programs that were busy.
 

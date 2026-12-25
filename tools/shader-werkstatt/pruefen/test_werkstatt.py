@@ -89,10 +89,25 @@ class Ablauf(unittest.TestCase):
     def stand(self):
         return self.ruf('status')[1][0]
 
-    @staticmethod
-    def wie_frueher(d):
-        """WERKSTATT.json, wie die Werkstatt sie schrieb, bevor es Korrekturen einzelner Programme gab"""
-        return {n: x for n, x in d.items() if n not in ('basis', 'ohne', 'mit', 'auch')}
+    def wie_frueher(self):
+        """Der fertige Speicher, wie ihn die erste Fassung hinterliess: ohne die Liste der Programme, und die Optimierer gehoerten zur Kennung des Archivs"""
+        w, p = self.speicher/'werkstatt', self.speicher/'Warmcache/WERKSTATT.json'
+        with unittest.mock.patch.dict(os.environ, self.env):
+            k = werkstatt.Lauf(True).kennungen()
+        optik = 'die Optimierer von damals'
+        archiv = werkstatt.kurz(optik, self.g.get('build'), self.speicher.name)
+        improve, gewaermt = werkstatt.kurz(k['convert'], optik), werkstatt.kurz(k['translate'], archiv)
+        ende = werkstatt.kurz(improve, archiv)
+        for name, kopf in (('verbessert.tsv', optik), ('warm.fertig', gewaermt), ('check.fertig', ende)):
+            (w/name).write_text('\n'.join(['# '+kopf, *(w/name).read_text().splitlines()[1:]])+'\n')
+        (w/'programme.tsv').unlink()
+        s = json.loads((w/'stand.json').read_text())
+        s['archiv'] = archiv
+        s.pop('veraltet')
+        for name, kennung in (('improve', improve), ('native', improve), ('warm', ende), ('check', ende), ('publish', ende)):
+            s['schritte'][name]['kennung'] = kennung
+        (w/'stand.json').write_text(json.dumps(s))
+        p.write_text(json.dumps(dict({n: x for n, x in json.loads(p.read_text()).items() if n not in ('basis', 'ohne', 'mit', 'auch', 'grund', 'optik')}, kennung=ende)))
 
     def gemerkt(self):
         """(kennung, basis) des fertigen Speichers. Eine Version, die noch keine Korrekturen kennt, vergleicht nur die Kennung: Sie ist die ohne, sobald auch ohne alles da ist"""
@@ -145,14 +160,12 @@ class Ablauf(unittest.TestCase):
         self.assertEqual((self.lage(), self.ruf('all')[0], self.aufrufe()), ((True, False, 90, 90), 0, []))      # die Fassung davor ist auch noch da
 
     def test_korrekturen_nach_dem_update(self):
-        """Der Speicher ist von einer Fassung der Werkstatt, die noch keine Korrekturen kannte: Er gilt weiter. Wie viele Pipelines es sind, sagt erst das
-        Paket; bis dahin steht dort ehrlich, dass sie es nicht weiss"""
+        """Die Fassung davor kannte noch keine Korrekturen: Was sie gebaut hat, gilt weiter. Wie viele Pipelines es sind, sagt erst das Paket; bis dahin steht
+        dort ehrlich, dass sie es nicht weiss"""
         self.assertEqual(self.ruf('all')[0], 0)
         self.aufrufe()
         w = self.speicher/'werkstatt'
         (w/'programme.tsv').unlink()
-        p = self.speicher/'Warmcache/WERKSTATT.json'
-        p.write_text(json.dumps(self.wie_frueher(json.loads(p.read_text()))))
         self.assertEqual(self.lage(), (True, False, 90, 90))
         self.korrigiert(c3=1).write_text('kaputt')                     # eine Datei, die unser Programm nicht nimmt, aendert nichts, also fehlt auch nichts
         self.assertEqual(self.lage(), (True, False, 90, 90))
@@ -220,7 +233,7 @@ class Ablauf(unittest.TestCase):
         self.assertEqual(self.lage(), (False, True, 88, 90))
         s, w = self.speicher/'werkstatt/stand.json', self.speicher/'Warmcache/WERKSTATT.json'
         s.write_text(json.dumps(dict(json.loads(s.read_text()), archiv='altes macOS')))
-        w.write_text(json.dumps(dict(json.loads(w.read_text()), kennung='alt', basis='alt', build='alt')))
+        w.write_text(json.dumps(dict(json.loads(w.read_text()), kennung='alt', basis='alt', grund='alt', build='alt')))
         self.assertEqual((self.lage()[:2], self.stand()['text']), ((False, False), 'macOS was updated. The pipelines have to be prepared again.'))
         self.assertEqual((self.ruf('all')[0], self.aufrufe(), self.lage()), (0, ['convert 2', 'warm 90', 'warm 90'], (True, False, 90, 90)))
         self.korrigiert()
@@ -305,9 +318,9 @@ class Ablauf(unittest.TestCase):
             s['schritte'][n]['kennung'] = 'altes macOS'
         p.write_text(json.dumps(s))
         p = self.speicher/'Warmcache/WERKSTATT.json'
-        p.write_text(json.dumps(dict(self.wie_frueher(json.loads(p.read_text())), kennung='alt', build='alt')))
+        p.write_text(json.dumps(dict(json.loads(p.read_text()), kennung='alt', basis='alt', grund='alt', build='alt')))
         s = self.stand()
-        self.assertEqual((s['bereit'], s['text']), (False, 'macOS was updated. The pipelines have to be prepared again.'))
+        self.assertEqual((s['bereit'], s['schneller'], s['text']), (False, False, 'macOS was updated. The pipelines have to be prepared again.'))
         self.assertEqual(self.ruf('all')[0], 0)
         self.assertEqual(self.aufrufe(), ['warm 90', 'warm 90'])
 
@@ -344,6 +357,70 @@ class Ablauf(unittest.TestCase):
         self.assertFalse(self.stand()['bereit'])
         self.assertEqual(self.ruf('all')[0], 0)
         self.assertEqual(self.aufrufe()[0], 'index')
+
+    def archive(self):
+        return {p.name for p in self.speicher.glob('werkstatt/cache/metal-cache-v1-f*/*.metallib')}
+
+    def test_der_speicher_der_ersten_fassung_gilt_weiter(self):
+        """Er passt weiter zum Spiel, und das steht da, auch wie lange es hoechstens dauert. Gebaut wird nur, was anders herauskommt; die Archive bleiben, auch wenn
+        jemand mittendrin anhaelt. So lange liegt der fertige Speicher unveraendert da"""
+        self.assertEqual(self.ruf('all')[0], 0)
+        self.wie_frueher()
+        self.aufrufe()
+        warm = self.speicher/'Warmcache'
+        inhalt = lambda: {str(p.relative_to(warm)): p.read_bytes() for p in warm.rglob('*') if p.is_file() and p.name != 'WERKSTATT.json'}
+        alt, vorher, gilt = self.archive(), inhalt(), lambda: tuple(self.stand()[n] for n in ('bereit', 'klein', 'schneller', 'fertig', 'gesamt', 'text'))
+        self.assertEqual(gilt(), (False, False, True, 90, 90, werkstatt.SCHNELLER))
+        self.assertTrue(self.stand()['hoechstens'])
+        z = self.speicher/'tempo.json'
+        z.write_text(json.dumps({n: dict(t, je_stueck=1) for n, t in json.loads(z.read_text()).items()}))      # sonst waere es weniger als eine Sekunde
+        self.assertIn(' At most about ', sp.run([sys.executable, '-I', '-B', '-S', str(WERK/'werkstatt.py'), 'status'], env=self.env, capture_output=True, text=True).stdout)
+        self.bau('k1', 'c2')
+        self.korrigiert(c3=1, g7=1)
+        self.assertEqual(gilt(), (False, False, True, 90, 90, werkstatt.SCHNELLER))
+        with unittest.mock.patch.dict(os.environ, self.env), contextlib.redirect_stdout(io.StringIO()):
+            with unittest.mock.patch.object(werkstatt.Lauf, 'native', side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+                werkstatt.Lauf(True).los()
+        self.assertEqual((gilt(), self.aufrufe(), inhalt() == vorher), ((False, False, True, 90, 90, werkstatt.SCHNELLER), ['index', 'shaders 0/256', 'convert 2'], True))
+        self.assertEqual((self.ruf('all')[0], self.aufrufe()), (0, ['warm 90', 'warm 90']))
+        self.assertEqual((len(self.archive()-alt), alt-self.archive(), gilt()), (1, set(), (True, False, False, 90, 90, werkstatt.FERTIG)))
+        self.assertNotIn('hoechstens', self.stand())
+        self.bau('k2')                                                 # ein neuer Uebersetzer dagegen: Da passt nichts mehr
+        self.assertEqual(gilt()[:3], (False, False, False))
+
+    def test_andere_optimierer_bauen_nur_was_anders_ist(self):
+        """Was wieder genauso herauskommt, sieht LLVM kein zweites Mal an. Erst wenn mehr als ein Drittel anders ist, faengt das Archiv neu an"""
+        self.assertEqual(self.ruf('all')[0], 0)
+        self.aufrufe()
+        liste, stand, geprueft = self.speicher/'werkstatt/verbessert.tsv', self.speicher/'werkstatt/stand.json', []
+
+        def eine(a, anders):
+            q = (Path(a[1])/a[0]).read_bytes()
+            b = q+b' anders' if a[0] in anders else q
+            (Path(a[2])/a[0]).write_bytes(b)
+            geprueft.append(hashlib.sha256(b).hexdigest() not in a[4])
+            return dict(datei=a[0], art='x', was='full', alt=1, neu=1, sha=hashlib.sha256(b).hexdigest())
+
+        class Reihe:                                                   # ein Pool ohne eigene Prozesse: Sie saehen die Attrappe nicht
+            def __init__(self, *a, **k):
+                pass
+            imap_unordered = staticmethod(lambda f, x: map(f, x))
+            close = join = terminate = lambda self: None
+        namen = [z.split('\t')[0] for z in liste.read_text().splitlines()[1:]]
+        for kennung, anders, neue, summe, bleibt in (('A', 0, 0, 0, True), ('B', 20, 20, 20, True), ('C', 10, 10, 30, True), ('D', 14, 4, 0, False)):
+            import verbessern
+            geprueft.clear()
+            alt = self.archive()
+            with unittest.mock.patch.dict(os.environ, self.env), contextlib.redirect_stdout(io.StringIO()), \
+                    unittest.mock.patch.multiple(verbessern, optimierer_kennung=lambda: kennung, eine=lambda a: eine(a, namen[:anders])), \
+                    unittest.mock.patch.object(werkstatt.mp, 'get_context', lambda x: unittest.mock.Mock(Pool=Reihe)):
+                l = werkstatt.Lauf(True)
+                self.assertTrue(werkstatt.status(l)['schneller'])
+                l.los()
+                self.assertTrue(werkstatt.status(l)['bereit'])
+            s = json.loads(stand.read_text())
+            self.assertEqual((sum(geprueft), s['veraltet'], alt <= self.archive(), self.aufrufe()), (neue, summe, bleibt, ['warm 90', 'warm 90']), kennung)
+        self.assertFalse((self.speicher/'werkstatt/verbessert.alt.tsv').exists())
 
     def test_neue_fassung_liest_nur_die_liste_neu(self):
         """Jede Fassung koennte die Pipelines des Pakets anders beschreiben. Gebaut wird aber nur, was in ihrer Liste neu ist. Bis dahin sagt der Stand, dass ein
@@ -469,7 +546,7 @@ class Ablauf(unittest.TestCase):
             l = werkstatt.Lauf(True)                                   # derselbe Speicher, so wie ihn die erste Fassung hinterlassen haette
             k, p = l.kennungen(), l.w.fertig/'WERKSTATT.json'
             l.w.merke(schritte={n: dict(s, kennung=k[n]) for n, s in l.w.stand()['schritte'].items()})
-            kern.schreib_json(p, dict(self.wie_frueher(kern.lies_json(p)), kennung=k['publish']))
+            kern.schreib_json(p, dict(kern.lies_json(p), kennung=k['publish'], basis=l.basis['publish'], grund=k['grund']))
         self.aufrufe()
         self.assertEqual((self.stand()['bereit'], self.ruf('all')[0], self.aufrufe()), (True, 0, []))
         ds.write_text('z')                                             # jetzt aendert der Finder sie: einmal noch, danach nie wieder
@@ -569,11 +646,24 @@ class Ablauf(unittest.TestCase):
             l = werkstatt.Lauf(True)
             k, p = l.kennungen(), l.w.fertig/'WERKSTATT.json'
             l.w.merke(schritte={n: dict(s, kennung=k[n]) for n, s in l.w.stand()['schritte'].items()})
-            kern.schreib_json(p, dict(self.wie_frueher(kern.lies_json(p)), kennung=k['publish']))
+            kern.schreib_json(p, dict(kern.lies_json(p), kennung=k['publish'], basis=l.basis['publish'], grund=k['grund']))
         self.aufrufe()
         self.assertTrue(self.stand()['bereit'])
         self.satz(c1='a', c2='b')
         self.assertEqual(self.lage()[:2], (False, True))
+
+    def test_neue_optimierer_und_neue_raytracing_programme(self):
+        """Ein Update bringt beides zugleich, dazu eine Korrektur: Der Speicher von vorher passt weiter, und ein Durchgang holt alles"""
+        self.satz(c1='a', c2='a')
+        self.assertEqual(self.ruf('all')[0], 0)
+        self.wie_frueher()
+        self.satz(c1='b', c2='a')
+        self.korrigiert(c3=1)
+        s = self.stand()
+        self.assertEqual([s[n] for n in ('bereit', 'klein', 'schneller', 'text')], [False, False, True, werkstatt.SCHNELLER])
+        self.assertEqual((self.ruf('all')[0], self.lage()), (0, (True, False, 90, 90)))
+        self.satz(c1='b', c2='b')                                      # danach zaehlt wieder jedes Programm einzeln, auch im Text
+        self.assertEqual((self.lage()[:2], self.stand()['text']), ((False, True), werkstatt.KLEIN % werkstatt.EINZELN['raytracing']))
 
     def test_die_maus_zaehlt_nicht(self):
         """Der Schalter der Maus aendert keinen Shader: Was mit ihm auf 0 vorbereitet wurde, gilt mit 1 weiter und umgekehrt. Auch was eine Fassung
@@ -589,7 +679,7 @@ class Ablauf(unittest.TestCase):
             l = werkstatt.Lauf(True)                                   # derselbe Speicher, so wie ihn die Fassung vom 25.12.2026, 04:41 Uhr hinterlassen haette
             k, p = l.kennungen(), l.w.fertig/'WERKSTATT.json'
             l.w.merke(schritte={n: dict(s, kennung=k[n]) for n, s in l.w.stand()['schritte'].items()})
-            kern.schreib_json(p, dict(self.wie_frueher(kern.lies_json(p)), kennung=k['publish']))
+            kern.schreib_json(p, dict(kern.lies_json(p), kennung=k['publish'], basis=l.basis['publish'], grund=k['grund']))
         self.assertEqual((self.stand()['bereit'], self.ruf('all')[0], self.aufrufe()), (True, 0, []))
 
     def test_zwei_saetze_nebeneinander(self):
@@ -628,6 +718,32 @@ class Ablauf(unittest.TestCase):
             self.assertEqual((self.lage()[0], self.um(anfang)[0]), (False, True))
             for ordner in (w, self.speicher/'werkstatt'):              # fuer den zweiten Durchgang von vorn
                 shutil.rmtree(ordner)
+
+    def test_zwei_saetze_und_neue_optimierer(self):
+        """Beide Saetze passen weiter zum Spiel, bis einer neu gemacht ist. "improve" rechnet dann beide neu, gebaut wird nur der eine: Der andere fehlt wieder, und
+        das steht auch da"""
+        def um(wert):
+            p = self.o/'schalter.json'
+            p.write_text(json.dumps(dict(json.loads(p.read_text()), WINMAC_METAL_BOUNDS=wert)))
+            s = self.stand()
+            return s['bereit'], s['klein'], s['schneller'], s['fertig'], s['gesamt']
+        for wert in '10':
+            um(wert)
+            self.assertEqual(self.ruf('all')[0], 0)
+        w, p = self.speicher/'werkstatt', self.speicher/'Warmcache/WERKSTATT.json'
+        frueher = lambda x: dict(x, basis='damals'+x['grund'], kennung='damals'+x['grund'], optik='damals')
+        d, s = json.loads(p.read_text()), json.loads((w/'stand.json').read_text())
+        p.write_text(json.dumps(dict(frueher(d), auch=[frueher(x) for x in d['auch']])))
+        for n in ('improve', 'native', 'warm', 'check', 'publish'):
+            s['schritte'][n]['kennung'] = 'damals'
+        (w/'stand.json').write_text(json.dumps(s))
+        for n in ('verbessert.tsv', 'warm.fertig', 'check.fertig'):
+            (w/n).write_text('\n'.join(['# damals', *(w/n).read_text().splitlines()[1:]])+'\n')
+        for wert in '0101':
+            self.assertEqual((um(wert), self.stand()['text']), ((False, False, True, 90, 90), werkstatt.SCHNELLER), wert)
+        self.assertEqual((self.ruf('all')[0], um('1'), um('0')), (0, (True, False, False, 90, 90), (False, False, False, 0, 90)))
+        self.assertIn('changed. The shaders have to be prepared again.', self.stand()['text'])
+        self.assertEqual((self.ruf('all')[0], um('0'), um('1')), (0, *[(True, False, False, 90, 90)]*2))
 
     def test_was_nicht_geht_haelt_nichts_auf(self):
         self.schein(geht_nicht=[hashlib.md5(b'c3').hexdigest(), hashlib.md5(b'g7').hexdigest()])
@@ -1095,6 +1211,17 @@ class Einzelnes(unittest.TestCase):
         r = sp.run(['/usr/bin/nice', '-n', '20', sys.executable, '-I', '-B', '-c', 'import sys; sys.path[:0] = sys.argv[1:]; import werkstatt; werkstatt.still(); print("da")',
                     str(WERK/'optimierer'), str(WERK), str(REPO/'tools/einrichten')], capture_output=True, text=True)
         self.assertEqual((r.stdout, r.stderr), ('da\n', ''))
+
+    def test_was_llvm_schon_kennt_muss_es_nicht_noch_einmal_ansehen(self):
+        import verbessern
+        neu, gerufen = b'neu', []
+        kette = unittest.mock.Mock(art_von=lambda q: 'Compute', rezept_fuer=lambda r, b: r, modul=lambda q: [None]*4, wandle=lambda q, r, *w: (neu, dict(adr_fraglich=0)),
+                                   formal=lambda b: gerufen.append(b) or 'LLVM: no')
+        with unittest.mock.patch.multiple(verbessern, kette=kette, huelle_ok=lambda b: None, adrwache=unittest.mock.Mock(), create=True):
+            self.assertEqual(verbessern.verbessere(b'alt', ('zeros', 'short', 'reciprocal'), [hashlib.sha256(neu).hexdigest()])[0], neu)
+            self.assertEqual(gerufen, [])
+            self.assertEqual(verbessern.verbessere(b'alt', ('zeros', 'short', 'reciprocal'), ['0'])[0], None)
+            self.assertGreaterEqual(len(gerufen), 2)
 
     def test_nur_fahrtschalter_fallen_weg(self):
         for n in ('WINMAC_LOG', 'WINMAC_OFFSCREEN', 'WINMAC_METAL_CACHE', 'WINMAC_SHADER_HINWEIS', 'WINMAC_M4_NOTBREMSE', 'WINMAC_M4_WEITER', 'WINMAC_M4_ERHOLUNG', 'WINMAC_M4_ERHOLUNG_TEST',

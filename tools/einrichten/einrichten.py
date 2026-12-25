@@ -1625,15 +1625,15 @@ class Setup:
         neu, alt = (((lies_json(self.heim/'fassungen'/str(x)/'fassung.json', {}) or {}).get('shader_schluessel')) for x in (k, self.m.pfade.get('fassung')))
         return bool(alt and neu and alt != neu)
 
-    def kleiner_rest(self):
-        """Sagt es, wenn nur ein kleiner Teil der Shader fehlt: die Programme mit Korrekturen und die Raytracing-Programme, die Setup neu gebaut hat. Den
-        Stand kennt allein die Werkstatt."""
-        p, marke = REPO/'tools/shader-werkstatt/werkstatt.py', lies_json(self.heim/'nur-lokal/ersatz'/GEBAUT)
-        if (self.m.korrekturen_datei.is_file() or isinstance(marke, dict) and marke.get('basis')) and p.is_file():
+    def rest_der_shader(self):
+        """Sagt es, wenn die fertigen Shader passen und die Werkstatt trotzdem etwas dazutun kann: Es fehlen nur die wenigen Programme mit Korrekturen und die
+        Raytracing-Programme, die Setup neu gebaut hat, oder sie macht manche jetzt schneller. Den Stand kennt allein sie."""
+        p = REPO/'tools/shader-werkstatt/werkstatt.py'
+        if (self.m.pfade.get('hybrid') or {}).get('warmcache') and p.is_file():
             r = lauf(sys.executable, '-I', '-B', p, 'status', '--json', env=dict(os.environ, WINMAC_HYBRID_PFADE=str(self.heim/'pfade.json')), timeout=120)
             with contextlib.suppress(ValueError, IndexError, AttributeError):
                 z = json.loads(r.stdout.strip().splitlines()[-1])
-                if z.get('klein'):
+                if z.get('klein') or z.get('schneller'):
                     self.r.sag('you', z['text'], id='shaders')
 
     # -- Eintragen --
@@ -1906,7 +1906,7 @@ def tun(a, r, wahl):
             satz = s.privat_holen(a.id) if a.id else 'Your private folder %s.' % ('has: '+eigenes.namen(eigenes.teile(s.heim/'nur-lokal')) if eigenes.teile(s.heim/'nur-lokal') else 'is empty')
             dann, noetig = s.nachher()
         if a.id:
-            s.kleiner_rest()
+            s.rest_der_shader()
         r.sag('done', '%s %s' % (satz, dann) if a.id else satz, found=[eigenes.TEILE[x] for x in eigenes.teile(s.heim/'nur-lokal')], setup=noetig)
         return
     if a.tun in ('run', 'build', 'bauen', 'fsr4'):
@@ -1921,7 +1921,7 @@ def tun(a, r, wahl):
         if a.tun == 'run':
             k = s.bauen(nochmal=True)
             neu = s.umschalten(k)
-            s.kleiner_rest()
+            s.rest_der_shader()
             wine = (s.m.pfade.get('hybrid') or {}).get('wine')
             if wine and not wine_bau.andere_controller(Path(wine)):
                 r.sag('note', 'This Wine knows no controllers itself. Keep the choice "Controller", it does not need Wine for them.')
@@ -1932,7 +1932,7 @@ def tun(a, r, wahl):
             r.sag('done', 'Version %s is built and tested.%s' % (k, '' if k == s.m.pfade.get('fassung') else ' It is not in use yet.'), id=k, shaders_again=s.neue_shader(k))
         elif a.tun in ('switch', 'umschalten'):
             neu = s.umschalten(a.id)
-            s.kleiner_rest()
+            s.rest_der_shader()
             r.sag('done', 'Version %s is in use.%s' % (a.id, ' The shaders have to be prepared again.' if neu else ''), id=a.id, shaders_again=neu)
         else:
             s.entfernen(a.id)

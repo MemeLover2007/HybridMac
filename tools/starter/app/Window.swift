@@ -271,7 +271,7 @@ extension Starter {
     func news(on page: PageName) -> String {
         guard let status else { return "" }
         return switch page {
-        case .shaders where work != .shaders && shaders?.due == true: "Make native is needed"
+        case .shaders where work != .shaders && shaders?.due == true: shaders?.faster == true ? "Make native can make some shaders faster" : "Make native is needed"
         case .performance where !status.logs.unsaved.isEmpty: "The log of the last session is not saved"
         case .mac where work != .updating && (update?.state == "new" || status.updates?.unused != nil): "There is a new version"
         case .mac where work != .setup && needsSetup: "Setup is needed"

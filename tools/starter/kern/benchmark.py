@@ -116,22 +116,22 @@ def anders(art, wahl):
     return ['%s %s' % (o.NACH_ID[n].titel, o.zeigen(n, wahl[n])) for n in soll if n not in FREI and wahl[n] != soll[n]]
 
 
-def ohne_shader(orte):
-    """Sind noch nicht alle Shader vorbereitet, etwa nach einem neuen macOS, baut das Spiel sie waehrend des Benchmarks. Das gehoert zum Ergebnis."""
-    s = werkstatt.stand(orte)
-    if s['done'] or s['small']:
+def ohne_shader(s):
+    """Sind noch nicht alle Shader vorbereitet, etwa nach einem neuen macOS, baut das Spiel sie waehrend des Benchmarks. Das gehoert zum Ergebnis. s: werkstatt.stand()"""
+    if s['done'] or s['small'] or s['faster']:
         return []
     return ['Shaders %d of %d prepared' % (s['ready'], s['total']) if s['total'] else 'not known whether the shaders are prepared']
 
 
 def dazu(lage, angaben):
     """Was keine Einstellung ist und trotzdem Tempo bringt oder kostet: [Satz]. Verglichen wird mit dem, was jeder haben kann: Angaben zum Spiel und
-    Korrekturen von Setup, nichts Eigenes, alle Shader vorbereitet."""
+    Korrekturen von Setup, nichts Eigenes, alle Shader vorbereitet, und zwar von dieser Fassung."""
+    s = werkstatt.stand(lage.orte)
     return [satz for satz, da in (('no title notes', not angaben['titel']), ('own title notes', angaben['titel'] and not lage.orte.geholte_notizen),
                                   ('no fixes for water and fog', not angaben['korrekturen']), ('own hand-written shaders', angaben['eigene_shader']),
-                                  ('own packed shader file', angaben['paket']),
+                                  ('own packed shader file', angaben['paket']), ('shaders from an earlier version', s['faster']),
                                   ('most careful settings against hangs', angaben['vorsicht'] == 2),
-                                  ('the hang log, it costs '+umgebung.HANGLOG_KOSTET, angaben['hanglog'])) if da]+ohne_shader(lage.orte)
+                                  ('the hang log, it costs '+umgebung.HANGLOG_KOSTET, angaben['hanglog'])) if da]+ohne_shader(s)
 
 
 def anzeige(lage, eigener):

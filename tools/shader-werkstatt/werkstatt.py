@@ -56,6 +56,8 @@ KLEIN_NEU = 'Only what is new is missing: %s, and any that only this version of 
 EINZELN = dict(korrekturen='the few shaders that the fixes for water and fog change', raytracing='the ray tracing programs that Setup built again')      # was nur fuer sein Programm zaehlt
 FERTIG = 'Shaders ready for this graphics chip.'
 FERTIG_NEU = FERTIG+' This version of HybridMac may know more of them than the one before. Click "Make native" once: it adds just these.'
+SCHNELLER = ('The shaders are ready. "Make native" can now make some of them faster, and adds any that only this version of HybridMac knows. '
+             'The game uses the ones you have until then.')
 SCHLUESSEL = re.compile(r'[0-9a-f]{32}')
 PROGRAMM = re.compile(r'\b(?:compute|vertex|mesh|pixel) [0-9a-f]{16}\b')
 
@@ -193,8 +195,10 @@ class Lauf:
         k['collect'] = kurz(liste, bau.get('commit') or datei_kennung(exe))      # jede neue Fassung liest die Liste neu (15 s); bleibt sie gleich, ist der Rest noch gut
         k['umwandler'] = kurz(w.familie, datei_kennung(Path(msc).expanduser()) if msc else '')
         k['optik'] = kurz(k['umwandler'], optimierer_kennung(), sorted(self.beweise()))
-        k['archiv'] = kurz(k['optik'], w.geraet.get('build'), w.kennung)
-        k['umgewandelt'], k['gewaermt'] = kurz(k['translate'], k['umwandler']), kurz(k['translate'], k['archiv'])      # was je Pipeline erledigt ist, gilt auch bei einer anderen Liste
+        k['archiv'] = kurz(k['umwandler'], w.geraet.get('build'), w.kennung)      # ohne die Optimierer: Eine Pipeline, deren Dateien gleich bleiben, steht weiter darin
+        k['umgewandelt'] = kurz(k['translate'], k['umwandler'])        # was je Pipeline erledigt ist, gilt auch bei einer anderen Liste
+        k['grund'] = kurz(k['umgewandelt'], k['archiv'])               # dazu passt ein fertiger Speicher, gleich wie schnell seine Shader sind und wie viele er kennt
+        k['gewaermt'] = kurz(k['grund'], k['optik'])
         k['convert'] = kurz(k['umgewandelt'], self.alle_pipelines())
         k['improve'] = k['native'] = kurz(k['convert'], k['optik'])
         k['warm'] = k['check'] = k['publish'] = kurz(k['improve'], k['archiv'])
@@ -232,6 +236,10 @@ class Lauf:
 
     def schritt_stand(self, name):
         return (self.w.stand().get('schritte') or {}).get(name) or {}
+
+    def erledigt(self, name):
+        s = self.schritt_stand(name)
+        return bool(s.get('kennung') == self.k[name] and s.get('ende')) and not (name == 'collect' and self.varianten is None)      # erst die neue Liste sagt, welche Pipelines Korrekturen haben
 
     def merke(self, name, **neu):
         s = self.w.stand().get('schritte') or {}
@@ -476,23 +484,35 @@ class Lauf:
         self.a.sag('note', 'All checks passed on this graphics chip.' if not fehlt else
                    'Not proven on this graphics chip: %s. The steps that need it are left out here.' % ', '.join(fehlt), schritt='improve')
 
+    def frueher(self, k_liste):
+        """{Datei: Pruefsummen} aus den Listen mit anderen Optimierern. Was damals genauso herauskam, hat LLVM schon einmal geprueft; das ist der groesste
+        Teil der Arbeit. Die Liste bleibt neben der neuen liegen, bis die ganz fertig ist."""
+        liste, alt, aus = self.w.werk/'verbessert.tsv', self.w.werk/'verbessert.alt.tsv', {}
+        if len(zeilen(liste)) > 1 and Merkliste.kopf(liste) != k_liste:
+            with open(alt, 'a', encoding='utf-8') as h:
+                h.write('\n'.join(zeilen(liste)[1:])+'\n')
+        for t in (z.split('\t') for z in zeilen(alt)):
+            if len(t) > 5:
+                aus.setdefault(t[0], []).append(t[5])
+        return aus
+
     def improve(self, k):
         """Unsere Optimierer ueber jede umgewandelte Datei. Das unveraenderte Original bleibt in original/."""
         from verbessern import eine
-        w, k_liste = self.w, self.k['optik']
+        w, k_liste, liste = self.w, self.k['optik'], self.w.werk/'verbessert.tsv'
         w.original.mkdir(parents=True, exist_ok=True)
         for p in w.ir.glob('*.wird.*'):
             p.unlink()
         namen = sorted(p for p in os.listdir(w.ir) if p.endswith('.ir'))
         if not namen:
             raise Abbruch('There are no converted shaders to improve.')
-        verbesserte = {z.split('\t')[0] for z in zeilen(w.werk/'verbessert.tsv')[1:]}
+        verbesserte, frueher = {z.split('\t')[0] for z in zeilen(liste)[1:]}, self.frueher(k_liste)
         weg = [n for n in namen if n in verbesserte and not (w.original/n).exists()]
-        if weg and Merkliste.kopf(w.werk/'verbessert.tsv') != k_liste:  # "tidy" hat die Originale geloescht, jetzt werden sie wieder gebraucht
+        if weg and Merkliste.kopf(liste) != k_liste:                   # "tidy" hat die Originale geloescht, jetzt werden sie wieder gebraucht
             self.a.sag('note', 'The untouched originals were deleted. Converting %s programs again ...' % zahl(len(weg)), schritt='improve')
             for n in weg:
                 (w.ir/n).unlink()
-            (w.werk/'verbessert.tsv').unlink()
+            liste.unlink()
             (w.werk/'convert.fertig').unlink(missing_ok=True)
             self.convert(self.schritt_stand('convert')['kennung'])
             namen, verbesserte = sorted(p for p in os.listdir(w.ir) if p.endswith('.ir')), set()
@@ -502,7 +522,7 @@ class Lauf:
                 t.unlink(missing_ok=True)
                 datei_klonen(w.ir/n, t)
                 os.replace(t, w.original/n)
-        liste = Merkliste(w.werk/'verbessert.tsv', k_liste)
+        liste = Merkliste(liste, k_liste)
         offen = [n for n in namen if n not in liste.da]
         uhr, vorher, puffer, schlecht = Uhr(self.tempo().get('improve')), len(namen)-len(offen), [], 0
         beweise = self.beweise()
@@ -510,7 +530,7 @@ class Lauf:
             uhr.aufruf()
             pool = mp.get_context('spawn').Pool(self.faeden, initializer=still)
             try:
-                for i, x in enumerate(pool.imap_unordered(eine, [(n, str(w.original), str(w.ir), beweise) for n in offen]), 1):
+                for i, x in enumerate(pool.imap_unordered(eine, [(n, str(w.original), str(w.ir), beweise, frueher.get(n, ())) for n in offen]), 1):
                     if x.get('fehler'):
                         schlecht += 1
                         self.a.sag('note', '%s: %s' % (x['datei'][:12], x['was']), schritt='improve')
@@ -526,9 +546,12 @@ class Lauf:
             finally:
                 pool.terminate()
                 liste.dazu(puffer)
-            self.gemessen('improve', uhr, len(namen))
+            self.gemessen('improve', uhr, len(namen), sum(liste.da[n].split('\t')[5] not in frueher.get(n, ()) for n in offen if n in liste.da))
         if schlecht:
             raise Abbruch('%d files could not be written. Is the disk full?' % schlecht)
+        if frueher:
+            w.merke(veraltet=(w.stand().get('veraltet') or 0)+sum(n in frueher and z.split('\t')[5] not in frueher[n] for n, z in liste.da.items()))
+            (w.werk/'verbessert.alt.tsv').unlink()
         was = [z.split('\t')[2] for z in liste.da.values()]
         self.w.merke(verbessert=sum(x.startswith(('full', 'careful')) for x in was), vorsichtig=sum(x.startswith('careful') for x in was),
                      original_behalten=sum(x.startswith('kept') for x in was))
@@ -543,13 +566,16 @@ class Lauf:
         return umschreiben(self.w, self.a)
 
     def warm(self, k):
-        """Jede Pipeline einmal fuer genau diese Grafikkarte bauen, Rechenprogramme zuerst. Je Block entsteht eine Archivdatei."""
-        if self.w.stand().get('archiv') != self.k['archiv']:           # anderes macOS oder andere Optimierer: alte Archive passen nicht mehr
+        """Jede Pipeline einmal fuer genau diese Grafikkarte bauen, Rechenprogramme zuerst. Je Block entsteht eine Archivdatei. Mit anderen Optimierern
+        bleiben die Archive: Gesucht wird darin nach dem Inhalt, also wird nur gebaut, was anders ist. Was niemand mehr sucht, kostet nur Platz; ist es
+        mehr als ein Drittel, faengt das Archiv neu an."""
+        s = self.w.stand()
+        if s.get('archiv') != self.k['archiv'] or (s.get('veraltet') or 0)*3 > (self.schritt_stand('improve').get('gesamt') or 0):      # anderes macOS: Die alten Archive passen nicht mehr
             for p in self.w.archive.glob('*.metallib'):
                 p.unlink()
             for n in ('warm.fertig', 'check.fertig'):
                 (self.w.werk/n).unlink(missing_ok=True)
-            self.w.merke(archiv=self.k['archiv'])
+            self.w.merke(archiv=self.k['archiv'], veraltet=0)
         umgewandelt, alle = Merkliste(self.w.werk/'convert.fertig', self.k['umgewandelt']).da, self.alle_pipelines()
         gut, gesamt, _ = self.bloecke('warm', self.k['gewaermt'], WAERMEN_BLOCK, {'WINMAC_METAL_COMPILE_MAX': '1'},
                                       [x for x in alle if not umgewandelt.get(self.marke(x), '').endswith('\tno')])
@@ -597,6 +623,7 @@ class Lauf:
         s, basis, da = w.stand(), self.basis['publish'], self.geprueft()
         ohne = [x for x in self.alle_pipelines() if x not in da]
         schreib_json(neu/'WERKSTATT.json', dict(v=1, gpu=w.kennung, familie=w.familie, build=w.geraet.get('build'), kennung=k if ohne else basis,
+                                                grund=self.k['grund'], optik=self.k['optik'],
                                                 basis=basis, ohne=ohne, mit=sorted(x for x in da if '.' in x), pipelines=n,      # siehe passt()
                                                 gelernt=dazu, am=time.strftime('%Y-%m-%d %H:%M'), beweise=list(self.beweise()),
                                                 verbessert=s.get('verbessert'), auch=self.auch(neu, basis)))
@@ -609,9 +636,11 @@ class Lauf:
 
     def auch(self, neu, basis):
         """[Wofuer der Speicher bisher galt], wenn der neue noch alle seine Dateien hat. Wer "M3/M4 Experimental Shader Speedup" (M3 und M4) umstellt, findet so die Shader
-        von vorher sofort wieder: Beide Saetze liegen nebeneinander, und keine Datei des einen heisst wie eine des anderen."""
+        von vorher sofort wieder: Beide Saetze liegen nebeneinander, und keine Datei des einen heisst wie eine des anderen. Mit neuen Optimierern gilt das nicht mehr:
+        "improve" rechnet beide neu, gebaut wird nur der eine."""
         alt = lies_json(self.w.fertig/'WERKSTATT.json', {}) or {}
-        andere = [{f: x.get(f) for f in ('basis', 'kennung', 'ohne', 'mit')} for x in (alt, *(alt.get('auch') or ())) if gilt_fuer(x) not in (None, basis)]
+        andere = [{f: x.get(f) for f in ('basis', 'kennung', 'ohne', 'mit', 'grund', 'optik')} for x in (alt, *(alt.get('auch') or ()))
+                  if gilt_fuer(x) not in (None, basis) and x.get('grund') != self.k['grund'] and x.get('optik') == self.k['optik']]
         namen = lambda ordner: {p.relative_to(ordner) for p in ordner.rglob('*') if p.suffix in ('.dxil', '.ir', '.metallib')}
         return andere[:1] if andere and namen(self.w.fertig) <= namen(neu) else []
 
@@ -622,15 +651,37 @@ class Lauf:
         return erledigt('check', self.basis['check'], '\tyes') | erledigt('convert', self.k['umgewandelt'], '\tno') | erledigt('warm', self.k['gewaermt'], '\tno')
 
     def passt(self, fertig):
-        """(Hat der fertige Speicher alles? Fehlt ihm hoechstens, was die Korrekturen aendern?) `fertig`: sein WERKSTATT.json. `basis` sagt, wozu er ohne
-        Korrekturen gehoert, `ohne` nennt die Pipelines, die er nur mit einer hat, `mit` die, die er auch mit einer hat."""
-        fertig = next((x for x in (fertig, *(fertig.get('auch') or ())) if gilt_fuer(x) == self.basis['publish']), None)
+        """(Hat der fertige Speicher alles? Fehlt ihm hoechstens, was die Korrekturen aendern? Passt er weiter und haben ihn nur andere Optimierer gebaut?)
+        `fertig`: sein WERKSTATT.json. `basis` sagt, was er ohne Korrekturen hat, `ohne` nennt die Pipelines, die er nur mit einer hat, `mit` die, die er auch mit einer hat."""
+        saetze = (fertig, *(fertig.get('auch') or ()))
+        fertig = next((x for x in saetze if gilt_fuer(x) == self.basis['publish']), None)
         if fertig is None:
-            return False, False
+            return False, False, any(self.gehoert(x) and x.get('optik', self.optik_von_frueher()) != self.k['optik'] for x in saetze)
         v, ohne, mit = self.varianten, set(fertig.get('ohne') or ()), set(fertig.get('mit') or ())
         self.fehlt = [x for x in v or () if self.marke(x) not in mit]
         ganz = v is not None and ohne <= set(v) and not self.fehlt
-        return ganz, not ganz and set(self.offen()) <= ohne | set(v or ())
+        return ganz, not ganz and set(self.offen()) <= ohne | set(v or ()), False
+
+    def gehoert(self, fertig):
+        """Gehoert der fertige Speicher zu diesem Programm, diesem macOS und dieser Grafikkarte, gleich mit welchen Optimierern? Frueher stand das nur in der
+        Kennung, zusammen mit der Liste und den Optimierern von damals. Solange beide noch da sind, laesst es sich nachrechnen."""
+        if 'grund' in fertig:
+            return fertig['grund'] == self.k['grund']
+        return bool(fertig) and (fertig.get('basis') or fertig.get('kennung')) == kurz(kurz(self.basis['convert'], self.optik_von_frueher()), self.archiv_von_frueher())
+
+    def optik_von_frueher(self):
+        return Merkliste.kopf(self.w.werk/'verbessert.tsv')
+
+    def archiv_von_frueher(self):
+        return kurz(self.optik_von_frueher(), self.w.geraet.get('build'), self.w.kennung)
+
+    def von_frueher(self):
+        """Vor dem ersten Schritt: Was eine aeltere Fassung gebaut hat, gilt weiter. Bei ihr gehoerten die Optimierer noch zur Kennung des Archivs."""
+        fertig = lies_json(self.w.fertig/'WERKSTATT.json', {}) or {}
+        if 'grund' not in fertig and self.gehoert(fertig):
+            schreib_json(self.w.fertig/'WERKSTATT.json', dict(fertig, grund=self.k['grund'], optik=self.optik_von_frueher()))
+        if self.w.stand().get('archiv') == self.archiv_von_frueher():
+            self.w.merke(archiv=self.k['archiv'])
 
     def was_fehlt(self):
         """Der kleine Rest in Worten (EINZELN). Weiss sie noch nicht, welche Pipelines es sind, nennt sie alles, was in Frage kommt"""
@@ -675,12 +726,11 @@ class Lauf:
         self.beweis()
         w.fest = w.schalter()                                          # bis zum Ende dieselben: Stellt inzwischen jemand "M3/M4 Experimental Shader Speedup" um, mischten sich sonst zwei Saetze
         k, t0 = self.kennungen(), time.monotonic()
+        self.von_frueher()
         offen = bool(ab)
         for name, titel in SCHRITTE:
             s = self.schritt_stand(name)
-            erledigt = s.get('kennung') == k[name] and s.get('ende') and not (offen and (name == ab or name in ('check', 'publish')))
-            erledigt = erledigt and not (name == 'collect' and self.varianten is None)      # erst die neue Liste sagt, welche Pipelines Korrekturen haben
-            if erledigt:
+            if self.erledigt(name) and not (offen and (name == ab or name in ('check', 'publish'))):
                 continue
             self.schritt, t = name, time.monotonic()
             if name == ab:
@@ -760,7 +810,7 @@ def status(l):
     w, s = l.w, l.w.stand()
     laeuft = gesperrt(w.sperre) if w.sperre.exists() else False
     fertig_da, gesamt, text = lies_json(w.fertig/'WERKSTATT.json', {}) or {}, s.get('pipelines') or 0, ''
-    aus = dict(v=1, gpu=w.kennung, laeuft=laeuft, fertig=0, gesamt=gesamt, bereit=False, klein=False, ungelesen=False, text='', ordner=str(w.fertig),
+    aus = dict(v=1, gpu=w.kennung, laeuft=laeuft, fertig=0, gesamt=gesamt, bereit=False, klein=False, schneller=False, ungelesen=False, text='', ordner=str(w.fertig),
                schritte=[dict(id=n, name=t, fertig=x.get('fertig') or 0, gesamt=x.get('gesamt') or 0, sekunden=x.get('voll') or x.get('sekunden'), ende=x.get('ende'))      # voll: der letzte echte Durchgang
                          for n, t in SCHRITTE for x in [l.schritt_stand(n)] if n != 'native' or (HIER/'nativ.py').is_file()])
     try:
@@ -768,7 +818,7 @@ def status(l):
     except Abbruch as e:
         k, text = None, str(e)
     if k:
-        aktuell, aus['klein'] = l.passt(fertig_da)
+        aktuell, aus['klein'], aus['schneller'] = l.passt(fertig_da)
         liste = l.schritt_stand('collect')
         aus['ungelesen'] = liste.get('kennung') != k['collect'] or not liste.get('ende')      # eine neue Fassung kennt vielleicht mehr Pipelines, das sagt erst das Paket
         im_bau = Merkliste.kopf(w.werk/'warm.fertig') == k['gewaermt']      # was je Pipeline erledigt ist, zaehlt auch mit neuen Korrekturen und mit einer laengeren Liste
@@ -776,12 +826,15 @@ def status(l):
         nein, warm = (sum(z.endswith(e) and z.split('\t', 1)[0] in liste for z in zeilen(w.werk/n)[1:]) for n, e in (('convert.fertig', '\tno'), ('warm.fertig', '\tyes')))
         warm = warm if im_bau else 0
         aus['gesamt'] = gesamt-nein if gesamt else fertig_da.get('pipelines') or 0
-        aus['fertig'] = aus['gesamt'] if aktuell else None if aus['klein'] and (l.varianten is None or not im_bau) else warm      # None: Wie viele es sind, sagt erst das Paket
+        aus['fertig'] = (aus['gesamt'] if aktuell else min(aus['gesamt'], fertig_da.get('pipelines') or 0) if aus['schneller']
+                         else None if aus['klein'] and (l.varianten is None or not im_bau) else warm)      # None: Wie viele es sind, sagt erst das Paket
         aus['bereit'] = aktuell
         if aktuell:
             text = FERTIG_NEU if aus['ungelesen'] else FERTIG
         elif aus['klein']:
             text = (KLEIN_NEU if aus['ungelesen'] else KLEIN) % l.was_fehlt()
+        elif aus['schneller']:
+            text = SCHNELLER
         elif fertig_da and fertig_da.get('build') != w.geraet.get('build'):
             text = 'macOS was updated. The pipelines have to be prepared again.'
         elif fertig_da and not warm:
@@ -794,10 +847,10 @@ def status(l):
         if rest:
             aus['rest_s'] = round(rest)
     elif k and not aus['bereit'] and gesamt:
-        da = {n: 1 << 40 for n, _ in SCHRITTE if l.schritt_stand(n).get('kennung') == k[n] and l.schritt_stand(n).get('ende')}
-        rest = l.schaetzung(aus['gesamt'], dict(da, warm=max(da.get('warm', 0), aus['fertig'])))
+        da = {n: 1 << 40 for n, _ in SCHRITTE if l.erledigt(n)}
+        rest = l.schaetzung(aus['gesamt'], dict(da, warm=max(da.get('warm', 0), warm)))
         if rest:
-            aus['rest_s'] = round(sum(x for _, x in rest))
+            aus.update(rest_s=round(sum(x for _, x in rest)), hoechstens=aus['schneller'])      # wie viele Pipelines gleich bleiben, weiss erst "improve"
     return aus
 
 
@@ -826,7 +879,7 @@ def main():
             x = status(l)
             print(json.dumps(x, ensure_ascii=False) if args.json else '%s: %s\n%s of %s pipelines ready.%s\nFolder: %s' % (
                 l.w.geraet.get('chip'), x['text'], 'All but a few' if x['fertig'] is None else zahl(x['fertig']), zahl(x['gesamt']),
-                ' About %s of work left, measured on this Mac.' % dauer(x['rest_s']) if x.get('rest_s') else '', x['ordner']))
+                ' %s %s of work left, measured on this Mac.' % ('At most about' if x.get('hoechstens') else 'About', dauer(x['rest_s'])) if x.get('rest_s') else '', x['ordner']))
             return 0
         with allein(l.w):
             if tun == 'proof':

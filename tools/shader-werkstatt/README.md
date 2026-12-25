@@ -34,6 +34,12 @@ long as the first one and up to 6 GB more (calculated). Both sets stay side by s
 A new version of HybridMac reads the list of pipelines again, about 15 seconds, and makes only what is new in it. Until then `status` and the
 starter say that this version may know more.
 
+**When a new version has better optimizers**, the shaders you have still fit, and the game goes on using them. `status` and the starter say that the
+workshop can make some of them faster now, and how long that takes at most. It improves every file again, but builds only the pipelines whose files
+come out different: what comes out as before was checked before, and its pipelines are still in the archive. If more than a third of the files are
+different, it begins a new archive, so that the store does not keep pipelines nobody asks for. The finished store changes only in the last step.
+If you have two sets because of **M3/M4 Experimental Shader Speedup**, the workshop makes only the one in use. The other has to be made again when you switch to it.
+
 **Fixes for water and fog.** Setup can put a file with fixes for a few programs into your private folder
 ([../einrichten/README.md](../einrichten/README.md)). A program with a fix is another program: it gets files, pipelines and marks of its own, and
 those without the fix stay beside them. So on a Mac that is ready only these few are made, `status` says that a small part is missing, and
@@ -137,9 +143,11 @@ With `--json` every line is one object: `{"v":1, "art":..., "text":...}`.
 | `paused` | stopped by the user, can continue | |
 | `error` | the reason in one sentence | |
 
-`status --json` prints one object: `gpu`, `laeuft`, `bereit`, `klein`, `ungelesen`, `fertig`, `gesamt`, `text`, `ordner`, `schritte`, and `rest_s` once the
-speeds are known. `klein` is true when only the programs with fixes are missing. `fertig` is null then until the shader pack has been read again.
-`ungelesen` is true until this version has read the pack: what is ready stays ready, but there may be more.
+`status --json` prints one object: `gpu`, `laeuft`, `bereit`, `klein`, `schneller`, `ungelesen`, `fertig`, `gesamt`, `text`, `ordner`, `schritte`, and `rest_s`
+once the speeds are known. `klein` is true when only the programs with fixes are missing. `fertig` is null then until the shader pack has been read again.
+`schneller` is true when everything is there and fits, but an earlier version with other optimizers made it. `hoechstens` beside `rest_s` says that it may take
+less: how many pipelines stay the same shows only after the files are improved. `ungelesen` is true until this version has read the pack: what is ready
+stays ready, but there may be more.
 Exit codes: 0 finished, 1 error, 3 stopped. The workshop holds `werkstatt/sperre` and the starter's `starter.lock`, so it never runs next to the game.
 
 ## Files

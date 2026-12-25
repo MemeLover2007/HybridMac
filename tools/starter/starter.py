@@ -181,7 +181,7 @@ def starten(args):
             sagen('Benchmark, %s\n' % benchmark.ART[args.benchmark])
             for i, satz in enumerate(benchmark.schritte(app=False), 1):
                 sagen('  %d. %s' % (i, satz))
-        if wahl['prewarmed'] != 'on' or benchmark.ohne_shader(lage.orte):
+        if wahl['prewarmed'] != 'on' or benchmark.ohne_shader(benchmark.werkstatt.stand(lage.orte)):
             sagen('\n'+benchmark.OHNE_SHADER % './Start.command shaders all')
         if sys.stdin.isatty():
             input('\nPress Enter to start, Ctrl+C to leave. ')

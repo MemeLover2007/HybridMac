@@ -139,12 +139,14 @@ struct Click {
         starter.notice = nil
 
         // The shader card: a finished store needs no words, only a new version that may know more shaders says so
-        func shaders(ok: Bool = true, done: Bool, small: Bool = false, unread: Bool? = nil) throws -> Shaders {
-            let more = unread.map { ", \"unread\": \($0)" } ?? ""
+        func shaders(ok: Bool = true, done: Bool, small: Bool = false, faster: Bool? = nil, unread: Bool? = nil) throws -> Shaders {
+            let more = [("faster", faster), ("unread", unread)].compactMap { name, on in on.map { ", \"\(name)\": \($0)" } }.joined()
             return try JSONDecoder().decode(Shaders.self, from: Data("{\"ok\": \(ok), \"done\": \(done), \"small\": \(small)\(more), \"running\": false, \"ready\": 9, \"total\": 9, \"text\": \"t\"}".utf8))
         }
         let ready = try shaders(done: true, unread: false), new = try shaders(done: true, unread: true), part = try shaders(done: false, small: true, unread: true), old = try shaders(done: true)
         check("a new version says that one click may add shaders", [ready.hint, new.hint, part.hint, old.hint] == ["", "t", "t", ""] && [ready, new, part, old].allSatisfy(\.usable))
+        let faster = try shaders(done: false, faster: true, unread: true), missing = try shaders(done: false)
+        check("shaders that could be faster are good enough to play", faster.usable && faster.hint == "t" && !missing.usable)
 
         // Settings
         await starter.load()
@@ -176,14 +178,16 @@ struct Click {
             && strip(lacking, .updating) == [.working, .working, .working, .working, nil])
         check("while the game runs its messages", strip(fine, .playing(since: .now)) == Array(repeating: .last, count: 5))
         check("first of all a hang", strip(lacking.but(blocked: "Restart"), .setup) == Array(repeating: .blocked, count: 5))
-        let missing = try shaders(done: false), unknown = try shaders(ok: false, done: false)
+        let unknown = try shaders(ok: false, done: false)
         func dots(_ status: Status, _ work: Starter.Work = .none, shaders: Shaders? = nil, found: Bool = false) -> [PageName] {
             let one = Starter(status: status, shaders: shaders ?? missing, work: work, update: found ? Message(state: "new") : nil)
             return PageName.allCases.filter { !one.news(on: $0).isEmpty }
         }
         check("a dot is where there is something to do", dots(lacking) == [.shaders, .mac] && dots(fine, found: true) == [.shaders, .mac])
         check("and gone while it is being done", dots(fine, .shaders).isEmpty && dots(lacking, .setup) == [.shaders] && dots(fine, .updating, found: true) == [.shaders])
-        check("a click that may add shaders has one, wherever the window is open", [ready, new, part, old].map { dots(fine, shaders: $0) } == [[], [.shaders], [.shaders], []])
+        check("a click that may add shaders has one, wherever the window is open", [ready, new, part, old, faster].map { dots(fine, shaders: $0) } == [[], [.shaders], [.shaders], [], [.shaders]])
+        check("a dot says what a click does", [missing, faster].map { Starter(status: fine, shaders: $0).news(on: .shaders) } == ["Make native is needed", "Make native can make some shaders faster"])
+        check("the first steps do not come back for them", [missing, part, faster].map { StepsCard.needed(fine, $0) } == [true, false, false])
         check("before Setup only Setup has one", dots(lacking, shaders: unknown) == [.mac])
 
         // A save from somewhere else

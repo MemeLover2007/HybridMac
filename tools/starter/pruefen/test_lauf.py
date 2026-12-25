@@ -750,11 +750,14 @@ class Benchmark(Basis):
         self.assertIn('https://github.com/TheHandsomeShr3k/HybridMac/issues/new?title=Benchmark%20Series%20S%3A%2028.6%20FPS%20on%20M5%20Pro%2C%2024%20GB&body=', text)
 
     def test_shader_fehlen_noch(self):
-        """Etwa nach einem neuen macOS: Das Ergebnis ist dann zu niedrig, und das steht dabei. Weiss die Werkstatt nichts, steht auch das da."""
-        stand = dict(ok=True, done=False, small=False, ready=9, total=12)
-        for mehr, soll in (({}, ['Shaders 9 of 12 prepared']), (dict(done=True), []), (dict(small=True), []), (dict(ok=False, ready=0, total=0), ['not known whether the shaders are prepared'])):
+        """Etwa nach einem neuen macOS: Das Ergebnis ist dann zu niedrig, und das steht dabei. Weiss die Werkstatt nichts, steht auch das da. Koennte sie manche
+        schneller machen, fehlt keiner, vergleichbar ist das Ergebnis aber nicht ganz."""
+        stand, angaben = dict(ok=True, done=False, small=False, faster=False, ready=9, total=12), dict(titel=True, korrekturen=True, eigene_shader=False, paket=False, vorsicht=None)
+        for mehr, soll in (({}, ['Shaders 9 of 12 prepared']), (dict(done=True), []), (dict(small=True), []), (dict(ok=False, ready=0, total=0), ['not known whether the shaders are prepared']),
+                           (dict(faster=True, ready=12), ['shaders from an earlier version'])):
             with mock.patch.object(benchmark.werkstatt, 'stand', lambda orte: dict(stand, **mehr)):
-                self.assertEqual(benchmark.ohne_shader(self.lage.orte), soll)
+                self.assertEqual([x for x in benchmark.dazu(self.lage, angaben) if 'haders' in x], soll)
+        self.assertEqual(benchmark.ohne_shader(dict(stand, faster=True)), [])
 
     def test_war_das_spiel_vorn(self):
         """Gefragt wird nur, solange gezaehlt wird, und das Ergebnis sagt es, wenn etwas davor war."""

@@ -11,6 +11,8 @@ Nicht fraglich ist, was keinen Unterschied machen kann:
   nie negativ Die Zahl vor "+ K" liegt an jedem Zugriff fuer jede Eingabe zwischen 0 und 2^31. Dort rechnet die Regel immer gleich.
   geschuetzt  Gelesen wird nur, wo das Programm selbst schon ausgeschlossen hat, dass seine Zahl "nichts" ist: hinter einem Sprung, ueber eine
               Auswahl oder auf jedem Weg, der hierher fuehrt. Schreibstellen bleiben auch dann.
+Fuer beides zaehlt nur ein Weg, auf dem jemand ankommen kann. So wird eine Schleife ueber die Bits einer Maske frei: Unsere Uebersetzung setzt -1 ein,
+falls die Maske leer ist, aber dann ist die Schleife schon zu Ende.
 Im Zweifel fraglich. Fraglich ist kein Fehler im Programm. Ein einzelnes Bit, das ein Programm oben in einer Zahl ablegt (x >> 31), ist keine Pruefung.
 
 Entschieden wird je Umrechnung (der CAST vor der Zeigernummer), denn nur ihn schreibt die Regel um. Rechnet er fuer mehrere Zeiger
@@ -70,9 +72,9 @@ def zahl(m, v):
 
 
 def steht(a, art, b):
-    """a ? b mit festen 32-Bit-Zahlen"""
-    if art < 38:
-        a, b = a & 0xffffffff, b & 0xffffffff
+    """a ? b mit festen Zahlen gleicher Breite"""
+    if art < 38:                                         # ohne Vorzeichen ist eine negative Zahl groesser als jede andere
+        a, b = a & (1 << 64)-1, b & (1 << 64)-1
     return a == b if art == 32 else a != b if art == 33 else a > b if art in (34, 38) else a >= b if art in (35, 39) else a < b if art in (36, 40) else a <= b
 
 
@@ -264,13 +266,27 @@ class Wache:
         """Die Bedingungen als {(Wert, Art, Zahl oder ('v', Wert))}"""
         return {(a, art, zahl(w.m, b) if b in w.m.konst else ('v', b)) for c, wahr in lage for a, art, b in vergleich(w.m, c, wahr)}
 
+    def verschieden(w, v, saetze):
+        """a ^ b  und  a - b  sind nicht 0, wo a sicher nicht b ist. So nimmt eine Schleife ein Bit nach dem anderen aus ihrer Maske."""
+        e = w.m.d(v)
+        return e is not None and e.code == BIN and e.teile[2][1] in (1, 12) and (e.teile[0][1], 33, ('v', e.teile[1][1])) in saetze
+
     def nie(w, a, art, k):
-        """Steht der Wert a aus einem phi nie so zur Zahl k, weil es auf jedem Weg hierher ausgeschlossen ist?"""
+        """Steht der Wert a nie so zur Zahl k? Aus einem phi, wenn es auf jedem Weg hierher ausgeschlossen ist. Vom ersten Faden, wenn es dort ausgeschlossen
+        ist, wo er gefragt wird, denn er steht selbst da. Die Maske aller Faeden, die gerade rechnen, ist nie 0: Wer sie holt, steht selbst darin. Beim
+        Malen gilt das hier nicht, denn ob die Helfer dort mitzaehlen, ist nicht zu sehen."""
         if (a, art, k) not in w.sicher:
             w.sicher[a, art, k], e = False, w.m.d(a)     # im Kreis: nicht zu sagen
-            wege = w.wege(e) if e is not None and e.code == PHI and isinstance(k, int) else ()
-            w.sicher[a, art, k] = bool(wege) and all(
-                v == a or (zahl(w.m, v) is not None and not steht(zahl(w.m, v), art, k)) or (v, FALSCH[art], k) in w.saetze(l) or w.nie(v, art, k) for v, l in wege)
+            ruf, null, wege = w.m.ruf(e) or '' if e is not None and e.code == CALL else '', (art, k) == (32, 0), ()
+            if e is not None and e.code == PHI and isinstance(k, int):
+                wege = w.wege(e)
+            elif '_broadcast_first.' in ruf and isinstance(k, int):
+                wege = [(w.m.args(e)[0], w.f.wache[w.f.blk[id(e)]] or ())]
+            elif null and '.simd_ballot.' in ruf and w.m.art == 'Compute':
+                w.sicher[a, art, k] = bool(zahl(w.m, w.m.args(e)[0]))
+            if wege:
+                w.sicher[a, art, k] = all(v == a or (zahl(w.m, v) is not None and not steht(zahl(w.m, v), art, k)) or (v, FALSCH[art], k) in w.saetze(l)
+                                          or null and w.verschieden(v, w.saetze(l)) or w.nie(v, art, k) for v, l in wege)
         return w.sicher[a, art, k]
 
     def unmoeglich(w, lage):
@@ -371,11 +387,10 @@ class Wache:
         elif e.code == CAST and t[2][1] == 1:            # aus weniger Bits geweitet, ohne Vorzeichen
             q = m.typen[m.wt[t[0][1]][1]]
             return (0, (1 << q[1][0])-1) if q[0] == 7 and q[1][0] < 32 else None
-        elif e.code == SEL:
-            r = von(0, lage | w.folge(t[2][1], 1)), von(1, lage | w.folge(t[2][1], 0))
-            return min(x[0] for x in r), max(x[1] for x in r)
-        elif e.code == PHI:
-            r = [w.bereich(v, l, davor) for v, l in w.wege(e)]
+        elif e.code in (SEL, PHI):
+            r = [(t[0][1], lage | w.folge(t[2][1], 1)), (t[1][1], lage | w.folge(t[2][1], 0))] if e.code == SEL else w.wege(e)
+            r = [(w.bereich(v, l, davor), l) for v, l in r]
+            r = [x for x, l in r if x[0] >= 0 or not w.unmoeglich(l)]
             return (min(x[0] for x in r), max(x[1] for x in r)) if r else None
         elif e.code == CALL:
             f, a = m.ruf(e), m.args(e)

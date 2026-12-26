@@ -100,7 +100,7 @@
    "why": "arithmetic tests of the shader workshop: they compare two ways to calculate a number"
   },
   "tools/shader-werkstatt/pruefen/test_adresse.py": {
-   "sum": "d78fdeedc36d",
+   "sum": "d78fdeedc36d 5c47f33ebb92",
    "why": "made-up programs of a few lines, put together by the test itself"
   },
   "tools/shader-werkstatt/pruefen/test_zeichnen.py": {

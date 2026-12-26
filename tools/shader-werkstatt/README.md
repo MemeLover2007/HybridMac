@@ -113,8 +113,9 @@ buffer that is the same address. For a number like -1, with which programs mark 
 beside the buffer than before. So the rule stays away from every place where a program writes through such an address, and from every place whose number
 the program sets to -1, compares with -1 or asks for its sign, there or anywhere else (`optimierer/adrwache.py`). It may still change such a place when
 the difference cannot happen: the number can never be negative, or the program reads there only after it has ruled "nothing" out itself, or it is
-memory that threads of a group share, where Direct3D gives no meaning to a wrong address. One such place used to keep a whole program from the newer
-recipe. Now only the place is left out, and the rest of the program gets everything.
+memory that threads of a group share, where Direct3D gives no meaning to a wrong address. A loop over the bits of a mask is a common case: our
+translation puts in -1 for an empty mask, but then the loop has already ended. One such place used to keep a whole program from the newer recipe. Now
+only the place is left out, and the rest of the program gets everything.
 
 Four rules are for programs that draw. Each one looks at a place first and leaves it alone where it cannot show that everything stays the same:
 

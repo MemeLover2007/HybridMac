@@ -42,6 +42,8 @@ entry:
 declare i32 @air.atomic.global.add.u.i32(ptr addrspace(1), i32, i32, i32, i1)
 declare i32 @air.ctz.i32(i32, i1)
 declare i32 @air.simd_broadcast.u.i32(i32, i16)
+declare i32 @air.simd_broadcast_first.u.i32(i32)
+declare i32 @air.simd_ballot.i32(i1)
 declare i32 @air.simd_min.s.i32(i32)
 declare i32 @air.min.u.i32(i32, i32)
 declare i32 @llvm.smax.i32(i32, i32)
@@ -91,10 +93,10 @@ def bitcode(text):
     return ib.huelle(llvm('llvm-as', text.encode()))
 
 
-def module(text):
+def module(text, art='Compute'):
     bc = bitcode(text)
     m = irexakt3.Modul(bc)
-    m.art = 'Compute'
+    m.art = art
     m.vorher = adrwache.geprueft(m), adrwache.fragliche(m)
     return m, bc
 
@@ -109,8 +111,8 @@ ASK = {32: lambda a, b: a == b, 33: lambda a, b: a != b, 34: lambda a, b: a > b,
 ASK.update({k+4: ASK[k] for k in (34, 35, 36, 37)})
 
 
-def addresses(text, numbers, memory=lambda a: 7, most=4000):
-    """[(what, which buffer, address in bytes)] of every access in the order in which they happen, calculated from the finished bitcode with the given
+def addresses(text, numbers, memory=lambda a: 7, most=400):
+    """[(what, which buffer, address in bytes)] of the first accesses in the order in which they happen, calculated from the finished bitcode with the given
     inputs. OverflowError: an addition overflowed that promised not to."""
     m = parsed(text if isinstance(text, bytes) else bitcode(text))
     blocks, args = [[]], [i for i, t in enumerate(m.wt) if t[0] == 'arg']
@@ -126,8 +128,7 @@ def addresses(text, numbers, memory=lambda a: 7, most=4000):
         value.update({e.wert: next(get(e.teile[i][1]) for i in range(1, len(e.teile)-1, 2) if e.teile[i][0] == 's' and e.teile[i+1][1] == before)
                       for e in blocks[now] if e.code == PHI})
         for e in blocks[now]:
-            most -= 1
-            if not most:
+            if len(out) == most:                                   # counted in accesses, because the rule changes the number of steps
                 return out
             t, x = e.teile, None if e.code in (PHI, BR, RET, CALL) else [get(v) for v in e.werte()]
             if e.code == BIN:
@@ -162,12 +163,20 @@ def addresses(text, numbers, memory=lambda a: 7, most=4000):
                 now = x[0] if len(x) == 1 or get(e.werte()[0]) & 1 else x[1]
 
 
+def lowest(mask):
+    """firstbitlow, the way our translator writes it: -1 if there is no bit"""
+    return '''  %i0 = call i32 @air.ctz.i32(i32 {0}, i1 false)
+  %no = icmp eq i32 {0}, 0
+  %i = select i1 %no, i32 -1, i32 %i0
+'''.format(mask)
+
+
 def in_b(accesses):
     return [(what, a) for what, buffer, a in accesses if buffer == 'b']
 
 
-def after(text, guard=True):
-    m, bc = module(text)
+def after(text, guard=True, art='Compute'):
+    m, bc = module(text, art)
     if not guard:
         m.vorher = {}, {}
     with unittest.mock.patch.object(adrwache, 'fragliche', adrwache.fragliche if guard else lambda m, f=None: {}):
@@ -319,14 +328,47 @@ class Places(unittest.TestCase):
 
     def test_the_lowest_bit_of_a_mask(self):
         """while (mask) { i = firstbitlow(mask); mask &= mask-1; b[i]; }  Without the question whether there is a bit at all, i can be -1."""
-        body = '''  %i0 = call i32 @air.ctz.i32(i32 %w, i1 false)
-  %no = icmp eq i32 %w, 0
-  %i = select i1 %no, i32 -1, i32 %i0
-'''+read('v', '%i')+'  %w1 = add i32 %w, -1\n  %w2 = and i32 %w, %w1\n'
+        body = lowest('%w')+read('v', '%i')+'  %w1 = add i32 %w, -1\n  %w2 = and i32 %w, %w1\n'
         head = '  %some = icmp ne i32 %n, 0\n  br i1 %some, label %loop, label %end\nloop:\n  %w = phi i32 [ %n, %entry ], [ %w2, %loop ]\n'
         self.same(program(head+body+'  %go = icmp ne i32 %w2, 0\n  br i1 %go, label %loop, label %end\nend:\n'), changed=(1, 0))
         self.same(program(head.replace('br i1 %some, label %loop, label %end', 'br label %loop')+body+'  %go = icmp ne i32 %w2, 0\n  br i1 %go, label %loop, label %end\nend:\n'), changed=(0, 1))
         self.same(program(head+body+'  %go = icmp ugt i32 %w, 9\n  br i1 %go, label %loop, label %end\nend:\n'), changed=(0, 1))
+
+    def test_a_mask_loses_one_bit_after_the_other(self):
+        """while (mask) { w = WaveReadLaneFirst(mask); i = firstbitlow(w); mask = w ^ (1 << i); b[i]; }  The first thread stands in the loop itself, so its mask
+        is not empty either. LLVM asks  w != 1 << i  instead of  mask != 0.  Without the right question before the loop or at its end, i can be -1."""
+        first, ask = '  %w = call i32 @air.simd_broadcast_first.u.i32(i32 %mask)\n', '  %some = icmp ne i32 %n, 0\n  br i1 %some, label %loop, label %end\n'
+        for start, less, go, changed in (
+                (ask, 'xor i32 %w, %bit', 'ne i32 %w, %bit', (1, 0)), (ask, 'xor i32 %bit, %w', 'ne i32 %w, %bit', (1, 0)),
+                (ask, 'sub i32 %w, %bit', 'ne i32 %bit, %w', (1, 0)), (ask, 'xor i32 %w, %bit', 'ne i32 %rest, 0', (1, 0)),
+                (ask, 'xor i32 %w, %bit', 'ne i32 %w, %n', (0, 1)), (ask, 'xor i32 %w, %bit', 'ugt i32 %w, 9', (0, 1)),
+                (ask, 'or i32 %w, %bit', 'ne i32 %w, %bit', (0, 1)), (ask, 'xor i32 %w, %m', 'ne i32 %w, %bit', (0, 1)),
+                ('  br label %loop\n', 'xor i32 %w, %bit', 'ne i32 %w, %bit', (0, 1))):
+            for access, alone in ((read, False), (write, True)):   # with and without the first thread. Never negative is enough for a place that writes, too
+                t = start+'''loop:
+  %mask = phi i32 [ %n, %entry ], [ %rest, %loop ]
+  %round = phi i32 [ 0, %entry ], [ %next, %loop ]
+'''+first+lowest('%w')+access('v', '%i')+'''  %k = and i32 %i, 31
+  %bit = shl i32 1, %k
+  %rest = {}
+  %next = add i32 %round, 1
+  %go = icmp {}
+  %few = icmp ult i32 %next, 40
+  %on = and i1 %go, %few
+  br i1 %on, label %loop, label %end
+end:
+'''.format(less, go)
+                self.same(program(t.replace(first, '').replace('%w', '%mask') if alone else t), changed=changed)
+
+    def test_who_calculates_stands_in_the_mask_of_all_who_do(self):
+        """firstbitlow(WaveActiveBallot(true)) is never -1. Of those for whom something is true there may be none, and in a program that paints, this thread may be
+        a helper that does not count."""
+        for what, art, changed in (('true', 'Compute', (1, 0)), ('false', 'Compute', (0, 1)), ('%c', 'Compute', (0, 1)), ('true', 'Fragment', (0, 1))):
+            t = program('  %%w = call i32 @air.simd_ballot.i32(i1 %s)\n' % what+lowest('%w')+read('v', '%i')+show('%v'))
+            new, z = after(t, art=art)
+            self.assertEqual((z['schieb'], z['fraglich']), changed, (what, art))
+            for n in NUMBERS:
+                self.assertEqual(addresses(t, n), addresses(new, n), (what, art))
 
     def test_a_number_from_another_thread(self):
         """What this thread has asked says nothing about the number of another one, unless both stand behind the same question."""
@@ -335,6 +377,10 @@ class Places(unittest.TestCase):
             other = '  %%o = call i32 @air.simd_%s\n' % call
             for t, kept in ((ask+other, 0), (other+ask, 1)):
                 self.assertEqual(after(program(t+read('v', '%o')+'  br label %end\nend:\n'))[1]['fraglich'], kept, t)
+        ask = '  %some = icmp ne i32 %n, 0\n  br i1 %some, label %go, label %end\ngo:\n'
+        first = '  %o = call i32 @air.simd_broadcast_first.u.i32(i32 %n)\n'
+        for t, kept in ((ask+first, 0), (first+ask, 1)):
+            self.assertEqual(after(program(t+lowest('%o')+write('v', '%i')+'  br label %end\nend:\n'))[1]['fraglich'], kept, t)
 
     def test_programs_made_up_by_chance(self):
         for seed in range(40):
@@ -379,7 +425,8 @@ class Chance:
         elif w < .32:
             u, b = r.choice(z)
             v, a = s.say('add i32 %s, %s' % (v, u)), a | b
-        x = s.say('add i32 %s, %d' % (s.say(r.choice(('mul i32 %s, 16', 'shl i32 %s, 4')) % v), 4*k+16))
+        more = 16*r.randrange(3)                                   # from 16 on, -1 gives an address in the buffer again
+        x = s.say('add i32 %s, %d' % (s.say(r.choice(('mul i32 %s, 16', 'shl i32 %s, 4')) % v), 4*k+more))
         p = s.say('getelementptr inbounds i32, ptr addrspace(1) %%b, i64 %s' % s.say('%s i32 %s to i64' % (r.choice(('zext', 'sext')), s.say('lshr i32 %s, 2' % x))))
         if r.random() < .08:
             s.say('store i32 7, ptr addrspace(1) %s, align 4' % p, new=False)
@@ -430,7 +477,7 @@ class Chance:
                 s.say('br label %%e%d' % b, new=False)
             s.go('e%d' % b)
             z.append((s.say('phi i32 [ %s, %%%s ], [ %s, %%%s ]' % (ends[0][0], ends[0][2], ends[1][0], ends[1][2])), ends[0][1] | ends[1][1]))
-        else:                                                      # a loop, one number goes on into the next round
+        elif w < .92:                                              # a loop, one number goes on into the next round
             b, before, (a, x) = s.b, s.block, r.choice(z)
             s.say('br label %%k%d' % b, new=False)
             s.go('k%d' % b)
@@ -446,6 +493,22 @@ class Chance:
             s.say('br i1 %s, label %%k%d, label %%e%d' % (c, b, b), new=False)
             s.go('e%d' % b)
             z.append((v, x | y))
+        else:                                                      # a loop over the bits of a mask, often without the right question before it or at its end
+            b, before, a = s.b, s.block, r.choice(z)[0]
+            s.say('br i1 %s, label %%k%d, label %%e%d' % (s.say('icmp ne i32 %s, 0' % a), b, b) if r.random() < .8 else 'br label %%k%d' % b, new=False)
+            s.go('k%d' % b)
+            j, m, at = s.say('?'), s.say('?'), len(s.t)-2
+            f = s.say('call i32 @air.simd_broadcast_first.u.i32(i32 %s)' % m) if r.random() < .6 else m
+            i = s.say('select i1 %s, i32 -1, i32 %s' % (s.say('icmp eq i32 %s, 0' % f), s.say('call i32 @air.ctz.i32(i32 %s, i1 false)' % f)))
+            s.some([*z, (i, set()), (i, set()), (i, set())], r.randint(1, 3))
+            bit = s.say('shl i32 1, %s' % s.say('and i32 %s, 31' % i))
+            rest = s.say('%s i32 %s, %s' % (r.choice(('xor', 'xor', 'sub')), f, bit))
+            go = s.say('icmp ne i32 %s, %s' % r.choice(((f, bit), (bit, f), (f, bit), (rest, 0), (f, a), (rest, 1))))
+            go = s.say('and i1 %s, %s' % (go, s.say('icmp ult i32 %s, %d' % (s.say('add i32 %s, 1' % j), r.randint(2, 6)))))
+            s.t[at:at+2] = ['  %s = phi i32 [ 0, %%%s ], [ %%v%d, %%%s ]' % (j, before, s.n-2, s.block),
+                            '  %s = phi i32 [ %s, %%%s ], [ %s, %%%s ]' % (m, a, before, rest, s.block)]
+            s.say('br i1 %s, label %%k%d, label %%e%d' % (go, b, b), new=False)
+            s.go('e%d' % b)
         s.deep -= 1
 
 

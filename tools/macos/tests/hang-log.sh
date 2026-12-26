@@ -13,7 +13,9 @@ trap 'rm -f "$tmp/check.m" "$tmp/check"; rmdir "$tmp"' EXIT
 #import <Foundation/Foundation.h>
 #import <Metal/Metal.h>
 #include <assert.h>
+#include <math.h>
 #include <os/lock.h>
+#include <pthread.h>
 #include <stdatomic.h>
 #include <unistd.h>
 typedef unsigned long long u64;
@@ -60,7 +62,10 @@ static NSError *lost(long code) { return [NSError errorWithDomain:MTL4CommandQue
 static void fresh(void)
 {
     memset(zt_tab, 0, sizeof zt_tab);
+    for (int i = 0; i < ZT_ZEILEN; i++) zt_stand[i] = 0;
     memset(&zt, 0, sizeof zt);
+    zt_noch = 0;
+    zt_naht = 0;
     said[0] = 0;
     now += 100;
 }
@@ -91,8 +96,9 @@ static void orders(void)
     now = t + .530;
     zt_ende(bad, t + .5291, t + .5296, lost(1));
     SAYS("order of submission 41 (main queue, kind 4) ended with error 1: it began on the GPU 529.10 ms after it was handed over and ended 0.50 ms later; reported 0.40 ms after that");
-    SAYS("the order before it on this queue had ended 519.10 ms earlier; none of the orders below was running in the last 515.10 ms before it");
-    SAYS("told to wait for value 141 of the second queue: that has come, the value is 141 now; the order that reports it (submission 41) had ended 515.10 ms before this one began");
+    SAYS("the order before it on this queue (submission 41) ended 519.10 ms before it began\n");
+    SAYS("none of the orders below was running in the last 515.10 ms before it\n");
+    SAYS("told to wait for value 141 of the second queue: that has come, the value is 141 now; the order that reports it (submission 41) ended 515.10 ms before this one began");
     SAYS(" ---- for 515.10 ms none of these orders was running ----");
     SAYS("main            41  4  ERROR 1, waits for 141 of the second queue\n");
     SAYS("second          41  b  ok, reports 141, waits for 141 of the main queue\n");
@@ -102,6 +108,46 @@ static void orders(void)
     for (int i = 42; i < 50; i++) picture(i, t + .55 + (i - 42) * .040, 0);     // once more with what came behind it, and then no more
     assert(count("the last orders of all queues") == 1 && count("the same a few orders later") == 1);
     assert(strstr(said + before, "ERROR 1") && strstr(said + before, "main            43  i  ok"));
+
+    // The same, but not everything is known: a picture that is not finished may have run in that time. Orders behind the one that failed, and a block that still waits, may not.
+    for (int more = 0; more < 2; more++) {
+        fresh();
+        t = now;
+        for (int i = 1; i <= 10; i++, t += .040) picture(i, t, 0);
+        now = t;
+        if (more) zt_neu('p', 2, 10, (struct zt_warten){0}, 0);
+        zt_neu('b', 1, 11, (struct zt_warten){ 500, 0, 0 }, 500);                // the main queue has not come so far
+        bad = zt_neu('4', 0, 11, (struct zt_warten){0}, 0);
+        zt_neu('4', 0, 12, (struct zt_warten){0}, 0);
+        zt_neu('b', 1, 12, (struct zt_warten){ 100, 0, 0 }, 501);
+        ((Event *)nq_vor)->value = 100;
+        now = t + .530;
+        zt_ende(bad, t + .5291, t + .5296, lost(1));
+        if (more) {
+            SAYS("none of the finished orders was running in the last 538.10 ms before it; 1 whose times are not known may have been\n");
+            SAYS(" ---- for 538.10 ms none of the finished orders was running, 1 whose times are not known may have been ----\n");
+        } else {
+            SAYS("none of the orders below was running in the last 538.10 ms before it\n");
+            SAYS(" ---- for 538.10 ms none of these orders was running ----\n");
+        }
+        ((Event *)nq_vor)->value = 0;
+    }
+
+    // Side by side on one queue, and a block that failed and had not ended when the order that waited for it began. No time is ever negative.
+    fresh();
+    t = now;
+    const u64 first = zt_neu('i', 0, 1, (struct zt_warten){0}, 0), lone = zt_neu('b', 1, 1, (struct zt_warten){ 1, 0, 0 }, 77), after = zt_neu('4', 0, 1, (struct zt_warten){ 77, 0, 0 }, 0);
+    now = t + .1;
+    ((Event *)nq_nach)->value = 77;
+    zt_ende(first, t + .001, t + .020, nil);
+    zt_ende(lone, t + .002, t + .015, lost(1));
+    SAYS("order of submission 1 (second queue, kind b) ended with error 1");
+    SAYS("another order was running when it began\n");
+    zt_ende(after, t + .010, t + .030, lost(1));
+    SAYS("the order before it on this queue (submission 1) ended 10.00 ms after it had begun\n");
+    SAYS("the order that reports it (submission 1) ended with an error 5.00 ms after this one had begun\n");
+    SAYS_NOT(" -10.00 ms");
+    SAYS_NOT(" -5.00 ms");
 
     // Four of one blow, the value never came, and the GPU gave no times: a head for each, but one table before and one behind them.
     fresh();
@@ -143,8 +189,40 @@ static void orders(void)
     const u64 gone = zt_neu('4', 0, 1, (struct zt_warten){0}, 0);
     for (int i = 0; i < 200; i++) zt_neu('4', 0, 2, (struct zt_warten){0}, 0);
     zt_ende(gone, now, now + .01, lost(1));
-    SAYS("128 newer ones have taken its place");
+    SAYS("an order ended with an error, but it is not in the table any more\n");
     SAYS("and 116 more that are not finished");
+}
+// Three queues hand over and finish, a fourth thread reads the table all the while: it never shows half a line.
+static _Atomic int busy;
+static void *queue(void *arg)
+{
+    const int q = (int)(intptr_t)arg;
+    for (u64 i = 1; i <= 200000; i++) {
+        const u64 one = zt_neu("4bp"[q], q, i, (struct zt_warten){0}, i), two = zt_neu("4bp"[q], q, i, (struct zt_warten){0}, i);
+        zt_ende(one, (double)i, (double)(i + 1), nil);
+        zt_ende(two, (double)i, (double)(i + 1), nil);
+    }
+    atomic_fetch_sub(&busy, 1);
+    return NULL;
+}
+static void threads(void)
+{
+    static struct zt_bild b;
+    u64 lines = 0;
+    pthread_t th[3];
+    fresh();
+    atomic_store(&busy, 3);
+    for (int q = 0; q < 3; q++) pthread_create(&th[q], NULL, queue, (void *)(intptr_t)q);
+    while (atomic_load(&busy)) {
+        zt_abschreiben(&b);
+        for (int i = 0; i < b.n; i++, lines++) {
+            const struct zt_zeile *z = &b.z[i];
+            assert(z->nr && z->serie == z->meldet && z->art == "4bp"[z->schlange] && (z->offen || (z->von == (double)z->serie && z->bis == z->von + 1)));
+        }
+    }
+    for (int q = 0; q < 3; q++) pthread_join(th[q], NULL);
+    zt_abschreiben(&b);
+    assert(lines && b.n == ZT_ZEILEN && !said[0]);
 }
 
 // ---- the marks ----
@@ -263,6 +341,7 @@ int main(void)
     @autoreleasepool {
         nq_vor = (id)[Event new]; nq_nach = (id)[Event new]; m4_pres_done_event = (id)[Event new];
         orders();
+        threads();
         passes();
         programs();
         printf("ok\n");

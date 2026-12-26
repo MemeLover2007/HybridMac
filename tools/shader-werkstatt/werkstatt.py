@@ -514,11 +514,13 @@ class Lauf:
         weg = [n for n in namen if n in verbesserte and not (w.original/n).exists()]
         if weg and Merkliste.kopf(liste) != k_liste:                   # "tidy" hat die Originale geloescht, jetzt werden sie wieder gebraucht
             self.a.sag('note', 'The untouched originals were deleted. Converting %s programs again ...' % zahl(len(weg)), schritt='improve')
+            self.merke('convert', ende=None)                           # haelt hier jemand an, wandelt der naechste Lauf zuerst den Rest um
+            (w.werk/'convert.fertig').unlink(missing_ok=True)
             for n in weg:
                 (w.ir/n).unlink()
             liste.unlink()
-            (w.werk/'convert.fertig').unlink(missing_ok=True)
             self.convert(self.schritt_stand('convert')['kennung'])
+            self.merke('convert', ende=time.strftime('%Y-%m-%d %H:%M:%S'))
             namen, verbesserte = sorted(p for p in os.listdir(w.ir) if p.endswith('.ir')), set()
         for n in namen:                                                # Erst sichern, dann aendern: Was noch nicht gesichert ist, ist noch unveraendert
             if n not in verbesserte and not (w.original/n).exists():
@@ -601,7 +603,7 @@ class Lauf:
             raise Abbruch('The archive does not stay complete: every pass adds pipelines again. Please keep the logs in %s.' % self.w.logs)
         for z in zeilen(self.w.werk/'verbessert.tsv')[1:]:
             t = z.split('\t')
-            if hashlib.sha256((self.w.ir/t[0]).read_bytes()).hexdigest() != t[5]:
+            if t[5] and hashlib.sha256((self.w.ir/t[0]).read_bytes()).hexdigest() != t[5]:      # ohne: Den Aufbau kennen die Optimierer nicht, die Datei blieb, wie sie war
                 raise Abbruch('A finished shader changed on disk (%s). Please run "all" again after deleting the workshop folder.' % t[0][:12])
         return n, gesamt
 

@@ -958,6 +958,42 @@ class Ablauf(unittest.TestCase):
         self.assertEqual(self.aufrufe()[0], 'convert 90')
         self.assertEqual(len(list((self.speicher/'werkstatt/original').glob('*.ir'))), 90)
 
+    def test_aufraeumen_und_dann_mitten_im_umwandeln_anhalten(self):
+        """Nach dem Aufraeumen wird fuer neue Optimierer noch einmal umgewandelt. Wer das anhaelt, bekommt beim naechsten Mal den Rest: Sonst baute das Spiel
+        die fehlenden Dateien ohne unsere Optimierer"""
+        self.schein(zeichnen=4500)                                     # mehr als ein Block: Angehalten wird dazwischen
+        self.ruf('all')
+        self.assertEqual(self.ruf('tidy')[0], 0)
+        k = json.loads((self.speicher/'beweis.json').read_text())
+        k['ergebnis']['short'] = False
+        (self.speicher/'beweis.json').write_text(json.dumps(k))
+        p = sp.Popen([sys.executable, '-I', '-B', '-S', str(WERK/'werkstatt.py'), 'all', '--json'], env=self.env, stdout=sp.PIPE, stderr=sp.PIPE, text=True)
+        w, ziel = self.speicher/'werkstatt', time.monotonic()+30
+        ir = lambda: len(list(w.glob('cache/metal-cache-v1-f*/ir/*.ir')))
+        while p.poll() is None and time.monotonic() < ziel and ((w/'verbessert.tsv').exists() or ir() < 5):
+            time.sleep(0.01)
+        p.send_signal(signal.SIGTERM)
+        aus, fehler = p.communicate(timeout=30)
+        self.assertEqual((p.returncode, fehler), (3, ''), aus[-400:])
+        self.assertLess(ir(), 4530)
+        self.assertEqual(self.ruf('all')[0], 0)
+        self.assertEqual((ir(), len(list((w/'original').glob('*.ir')))), (4530, 4530))
+        self.assertTrue(self.stand()['bereit'])
+
+    def test_datei_die_die_optimierer_nicht_kennen(self):
+        """Sie bleibt, wie sie war, und steht ohne Pruefsumme in der Liste. Das ist kein Schaden auf der Platte"""
+        self.ruf('all')
+        p = self.speicher/'werkstatt/verbessert.tsv'
+        z = p.read_text().splitlines()
+        z[1] = z[1].split('\t')[0]+'\t\tkept: error: unknown\t\t\t'
+        p.write_text('\n'.join(z)+'\n')
+        p = self.speicher/'werkstatt/stand.json'
+        s = json.loads(p.read_text())
+        s['schritte']['check']['ende'] = None
+        p.write_text(json.dumps(s))
+        code, z = self.ruf('all')
+        self.assertEqual((code, self.stand()['bereit']), (0, True), z[-2:])
+
     def test_liste_zum_ueberlappen(self):
         """`overlap` schreibt, was die Regel unter den uebersetzten Programmen findet. Das Spiel bekommt die Liste erst, wenn jemand sie angesehen hat, und auch
         dann bleibt der fertige Speicher gueltig"""

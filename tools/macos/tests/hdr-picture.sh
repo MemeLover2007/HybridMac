@@ -332,7 +332,7 @@ int main(void) { @autoreleasepool {
     printf("  MetalFX in 10-bit PQ codes: %s\n", scaler ? "right" : "not to be had here, linear scaling instead");
 
     // Frame generation with it (`WINMAC_HDR_FG`). The codes in 16 bits are off by a quarter of a step at most, and what is shown from them has the light of the
-    // picture itself. A still picture and one made of it: the same light bit by bit, with the interface in one piece on the one and in two parts on the other.
+    // picture itself. A still picture and one made of it: the same light to the last bit, with the interface in one piece on the one and in two parts on the other.
     mfx_fg_enabled = 1;
     fence = [device newFence];
     CHECK(hdr_kept(steps) == LIGHT && hdr_kept(white8) == EIGHT, "10 bits are kept in 16, 8 bits as they are");
@@ -346,6 +346,7 @@ int main(void) { @autoreleasepool {
     [keep commit]; [keep waitUntilCompleted];
     CHECK(keep.status == MTLCommandBufferStatusCompleted, "%s", keep.error.localizedDescription.UTF8String ?: "?");
     double step = 0, off = 0;
+    int unlike = 0;     // one program draws the interface over a real picture, two over a made one: a point may come out one step of 16 bits apart
     for (int x = 0; x < 1024; x++) for (int y = 0; y < 3; y++) {
         read_light(kept[0], x, y, a);
         for (int i = 0; i < 3; i++) step = fmax(step, fabs(a[i] * 1023 - ((y == 1 && i == 1) || (y == 2 && i == 2) ? 0 : x)));
@@ -373,14 +374,15 @@ int main(void) { @autoreleasepool {
             read_light(real, x, y, a); read_light(made, x, y, b); read_light(before, x, y, c);
             const double most = fmax(fabs(c[0]), fmax(fabs(c[1]), fabs(c[2])));
             for (int i = 0; i < 3; i++) {
-                CHECK(a[i] == b[i], "look %d, filter %d, %d wide, at %d %d: real %.7f, made %.7f", look, f, w, x, y, a[i], b[i]);
+                CHECK(close_to(a[i], b[i], 0.001, 1e-7), "look %d, filter %d, %d wide, at %d %d: real %.7f, made %.7f", look, f, w, x, y, a[i], b[i]);
+                if (a[i] != b[i]) unlike++;
                 CHECK(close_to(a[i], c[i], 0, fmax(0.008 * most, 2e-4)), "look %d, filter %d, %d wide, at %d %d: from 16 bits %.7f, from 10 %.7f", look, f, w, x, y, a[i], c[i]);
                 if (most > 0.01) off = fmax(off, fabs(a[i] - c[i]) / most);
             }
         }
     }
     hdr_look = 0; mfx_fg_enabled = 0; settle();
-    printf("  with frame generation: codes right to %.2f of a step, real and made alike bit by bit, %.2f %% at most off the picture without it\n", step, off * 100);
+    printf("  with frame generation: codes right to %.2f of a step, real and made alike but for the last bit of %d values, %.2f %% at most off the picture without it\n", step, unlike, off * 100);
 
     // The layer, with no window around it: wide from the first picture in PQ, and after 120 without as it was, down to a colour space of its own.
     void (^turn)(void) = ^{ [[NSRunLoop mainRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.02]]; };

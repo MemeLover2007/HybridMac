@@ -167,6 +167,7 @@ class Alle(unittest.TestCase):
             satz = 'port 9.80 ms a picture; in_once -1.6 % (spread 0.4), out_tile +6.1 % (spread 0.5); in use: '
             self.assertEqual(bauen(gut), ('in_once', satz+'in_once, together 9.64 ms'))
             self.assertEqual(bauen(dict(gut, chosen=[], together=None, low_power=True)), (None, satz+"the port's own way; measured in Low Power Mode"))
+            self.assertEqual(bauen(dict(gut, chosen=[], together=None, ways={})), (None, "port 9.80 ms a picture; nothing to try with this runtime; in use: the port's own way"))
             self.assertEqual(bauen(dict(gut, chosen=['in_once', 'neu_2']))[0], 'in_once,neu_2')
             self.assertIn('out_tile +6.1 % (spread 0.5) other picture', bauen(dict(gut, ways=dict(wege, out_tile=dict(wege['out_tile'], same_pictures=False))))[1])
             for schlecht in (None, '', '{', '[]', 'null', dict(gut, v=2), dict(gut, chip='Apple M4'), dict(gut, runtime='andere'), dict(gut, chosen='in_once'), dict(gut, chosen=[1]),

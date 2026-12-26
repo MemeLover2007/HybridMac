@@ -1342,17 +1342,18 @@ class FSR4(Ausgedacht):
         o, alle = self.heim/'kopie', ['out_tile', 'in_tile', 'in_once', 'in_direct']
         o.mkdir()
 
-        def lauf(ohne=''):
+        def lauf(ohne='', mehr=()):
             stellen = {}
             for datei, alt, _ in (x for y in ways.edits('').values() for x in y):
                 if alt not in stellen.setdefault(datei, []) and alt != ohne:
                     stellen[datei].append(alt)
             for datei in (ways.RUNTIME, ways.SESSION):
                 (o/datei).write_text('\n'.join(stellen.get(datei, [])))
-            namen = ways.apply(o)
+            namen = ways.apply(o, mehr)
             self.assertIn('#define WINMAC_FSR4_KNOWN "%s"\n' % ','.join(namen), (o/'winmac_ways.h').read_text())
             return namen, ''.join((o/n).read_text() for n in (ways.RUNTIME, ways.SESSION))
         self.assertEqual(lauf()[0], alle)
+        self.assertEqual(lauf(mehr=['net7'])[0], alle+['net7'])       # so erfaehrt der Messlauf auch die Namen aus net.py
         for name, stellen in ways.edits('').items():
             namen, text = lauf(stellen[-1][1])
             self.assertEqual(namen, [n for n in alle if n != name and not (name == 'out_tile' and n == 'in_direct') and not (name == 'in_tile' and n == 'in_direct')], name)

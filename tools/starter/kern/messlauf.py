@@ -33,4 +33,4 @@ def satz(d):
         return ''
     einzeln = ', '.join('%s %+.1f %% (spread %.1f)%s' % (n, w['percent'], w['spread'], ' other picture' if w.get('same_pictures') is False else '') for n, w in sorted(d['ways'].items()))
     return 'port %.2f ms a picture; %s; in use: %s%s' % (
-        d['port_ms'], einzeln, ', '.join(d['chosen'])+', together %.2f ms' % d['together']['ms'] if d['chosen'] else 'the port\'s own way', '; measured in Low Power Mode' if d.get('low_power') is True else '')
+        d['port_ms'], einzeln or 'nothing to try with this runtime', ', '.join(d['chosen'])+', together %.2f ms' % d['together']['ms'] if d['chosen'] else 'the port\'s own way', '; measured in Low Power Mode' if d.get('low_power') is True else '')

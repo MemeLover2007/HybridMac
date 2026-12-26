@@ -56,32 +56,41 @@ WINMAC_BUILD_FSR4=1 sh tools/macos/metal-bridge.sh target/metal-fsr4 \
 
 ## Our own ways on the M1 to M4
 
-These chips compute FSR 4 on the port's SIMD path, about twice as long as the
-path of the M5. `ways.py` puts other forms of the steps around the neural
-network into the temporary copy. All of them compute the same numbers. Each has
-a name:
+These chips compute FSR 4 on the port's SIMD path, which takes about twice as
+long as the path of the M5. `net.py` and `ways.py` put other forms of its steps
+into the temporary copy. All of them compute the same numbers. Each has a name.
+The last column is the GPU time of the whole upscaler on an M5 Pro with
+`WINMAC_FSR4_BACKEND=simd`, 1280 x 720 to 1920 x 1080. Nobody has measured an
+M1, M2, M3 or M4 yet.
 
-| Name | What it does |
-| :-- | :-- |
-| `out_tile` | the last step reads the prepared color once a group, not nine times a pixel. The port has this and uses it on the M5 only |
-| `in_tile` | the same for the first network step |
-| `in_once` | one walk over the picture for the check of the color and the brightness of the tiles, where the port has three; no copy of color and depth |
-| `in_direct` | both tiled steps prepare the color while they load it, so there is no picture with the prepared color (14 MB at 720p) |
+| Name | What it does | M5 Pro |
+| :-- | :-- | --: |
+| `out_tile` | the last step reads the prepared color once a group, not nine times a pixel. The port has this and uses it on the M5 only | -5 % |
+| `in_tile` | the same for the first network step | 0 % |
+| `in_once` | one walk over the picture for the check of the color and the brightness of the tiles, where the port has three; no copy of color and depth | -2 % |
+| `in_direct` | both tiled steps prepare the color while they load it, so there is no picture with the prepared color (14 MB at 720p) | -6 % |
+| `netfp` | our own kernels for the network: they round in FP32 and have the power of two of each step in the weights. Compiled for M1 to M4 they are about a third shorter than those of the port | -2 % |
+| `net7` | `netfp`, and seven matrix products instead of eight wherever pairs of 8x8 blocks meet (Strassen's way) | -4 % |
+| `netds` | `netfp`, and step 4 is computed inside step 1. The tensor between them is not read again and one dispatch goes away | -2 % |
+| `netdirect` | `netfp` without threadgroup memory | -1 % |
 
-`WINMAC_FSR4_WAYS=in_once,in_direct` takes these two. Empty or unset is the
-port's own way, and so it is always on an M5, unless `WINMAC_FSR4_BACKEND=simd`
-is set. If a runtime has other source lines than `ways.py` knows, that name is
-missing and nothing else changes.
+`WINMAC_FSR4_WAYS=in_once,in_direct,net7` takes these three. Together a picture
+takes 1.97 ms instead of 2.25 ms on that M5 Pro, 12 % less. From 2560 x 1440 to
+3840 x 2160 it is 7.6 ms instead of 8.8 ms. Empty or unset is the port's own way, and so
+it is always on an M5, unless `WINMAC_FSR4_BACKEND=simd` is set. If a runtime has
+other source lines than these files know, the names are missing and nothing else
+changes. That is so with v3.2.
 
 Which names are faster differs from chip to chip: they use more registers or
 more memory of a group. So the Mac measures it. `tune.sh RESULT.json` builds the
-same adapter, computes a made-up scene from 1280 x 720 to 1920 x 1080, each name
-in turns with the port's own way, and takes about five seconds. A name is chosen
-if it is more than 1 % faster and more than twice the spread, on top of the
-names already chosen, and if 36 pictures are the same byte for byte. If something
-else disturbs the graphics chip, an unclear answer is measured again. Setup runs
-it after each build on chips before the M5. The starter then sets
-`WINMAC_FSR4_WAYS`, and each session log has a line `FSR 4 on this chip`.
+same adapter and computes a made-up scene from 1280 x 720 to 1920 x 1080, each
+name in turns with the port's own way. That takes a few seconds, 5 to 6 on the
+M5 Pro. A name is chosen if it is more than 1 % faster and more than twice the
+spread, on top of the names already chosen, and if 36 pictures are the same byte
+for byte. If something else disturbs the graphics chip, an unclear answer is
+measured again. Setup runs it after each build on chips before the M5. The
+starter then sets `WINMAC_FSR4_WAYS`, and each session log has a line `FSR 4 on
+this chip`.
 
 The comparison of the pictures is no formality. `in_tile` and `in_direct` do the
 arithmetic of the port in another program with fast math, and the compiler of a
@@ -90,8 +99,10 @@ bytes. With Metal's shader validation, which compiles differently, these two do
 not. A name that gives another picture is left out and marked in the result with
 `same_pictures: false`, and the next best one is taken, for example `out_tile`.
 
-On an M5 Pro with `WINMAC_FSR4_BACKEND=simd`, a picture took 2.25 ms before and
-2.07 ms with `in_once,in_direct`. The M1 to M4 have not been measured yet.
+The `net` names work with whole numbers, so they give the same bytes with every
+compiler. The adapter proves from the weights at hand that no sum leaves the 24
+bits FP32 holds exactly. If that fails, or a kernel does not compile, the port's
+own steps stay.
 
 ## Separate v4.8 installation
 
@@ -210,30 +221,6 @@ the temporal inputs. Verify depth, velocity, jitter and exposure at the scene
 resolve before adding any draw-specific dispatch. The wrapper only processes
 frames explicitly submitted by the bridge. Check for an encoded variant
 ending in `int8-mpp` and a successful command completion when testing a title.
-
-## Own kernels for the network before the M5
-
-`net_text.py` holds WinMac's own kernels for the five network steps of the
-SIMD path. They compute the same whole numbers, so the picture is the same bit for
-bit on every chip and with every compiler. `WINMAC_FSR4_WAYS` switches them on
-by name, separated by commas. Without it the port's own steps run, and with the
-tensor instructions of an M5 it does nothing.
-
-* `netfp` rounds in FP32 and has the power of two of each step in its weights.
-  On an M5 Pro with `WINMAC_FSR4_BACKEND=simd` the whole upscaler took 2 % less
-  GPU time, and the compiled programs for M1 to M4 are about a third shorter.
-* `net7` also takes seven matrix products instead of eight wherever pairs of
-  8x8 blocks meet (Strassen's way). 4 % less on the same M5 Pro.
-* `netds` also computes step 4 inside step 1. The tensor between them is not
-  read again and one dispatch goes away.
-* `netdirect` also works without threadgroup memory. It is slower than `netds`
-  on the M5 Pro. Whether an older chip likes it only that chip can say.
-
-The adapter proves from the weights at hand that no sum leaves the 24 bits FP32
-holds exactly. If that fails, or a kernel does not compile, the port's own
-steps stay. `net.py` puts all of it into the copy that `build.sh` makes, and
-leaves another version of the port as it is. Nobody has measured these kernels
-on an M1, M2, M3 or M4 yet.
 
 ## Test coverage
 

@@ -1,5 +1,5 @@
 #!/bin/sh
-# Which of our own ways through FSR 4 (ways.py) are faster on this chip? For the chips before the M5, about five seconds, without a window.
+# Which of our own ways through FSR 4 (ways.py, net.py) are faster on this chip? For the chips before the M5, a few seconds, without a window.
 #   sh tune.sh RESULT.json
 # Setup runs it once for every version it builds, and the starter hands the chosen names to the game as WINMAC_FSR4_WAYS. All ways compute the same picture.
 # On an M5 there is nothing to choose, and no file is written. WINMAC_FSR4_BACKEND=simd measures there all the same, to test this.

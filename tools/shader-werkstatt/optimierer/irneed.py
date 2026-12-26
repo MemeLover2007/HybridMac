@@ -7,7 +7,9 @@ Es aendert sich keine Zahl, die irgendwo ankommt. "Beobachtet" heisst: gespeiche
 Atomwert benutzt, oder in einen Befehl mit Wirkung auf andere Bahnen (Ableitung, simd, quad) gesteckt. Dort zaehlt nur, was der Block selbst garantiert.
 
 Verfahren: fuer jeden Wert die Menge der Bedingungen, die an JEDER Beobachtung gelten (groesster Fixpunkt, rueckwaerts). Bedingungen wandern ueber eine
-Schleifen- oder Verzweigungsgrenze (phi) nur mit, wenn ihre Berechnung den Block streng beherrscht: dann ist es dieselbe Ausfuehrung."""
+Schleifen- oder Verzweigungsgrenze (phi) nur mit, wenn ihre Berechnung den Block streng beherrscht: dann ist es dieselbe Ausfuehrung.
+
+Mit masken=True (Schritt "maske", irmaske.py) gilt dasselbe auch fuer UND/ODER auf Wahrheitswerten."""
 import sys,re,collections
 import irbau as ib
 from irexakt3 import Modul
@@ -109,8 +111,17 @@ class Fluss:
         S=f.wache[p];b=f.bed[p]
         if b and b[0] in f.ort: S=S|f.folge(b[0],1 if b[1]==k else 0)
         return S
-def bedarf(m,f):
+def masken_paare(m,f):
+    """je UND/ODER zweier berechneter Wahrheitswerte (Maske, der andere). Nur EINER der beiden darf vom anderen abhaengig werden, sonst koennten beide zugleich falsch sein: der frueher berechnete ist die Maske"""
+    platz={e.wert:i for i,e in enumerate(m.ein) if e.wert is not None};P={}
+    for e in m.ein:
+        if e.code==BIN and e.typ==m.i1 and e.teile[2][1] in(10,11):
+            a,b=e.teile[0][1],e.teile[1][1]
+            if a!=b and a in f.ort and b in f.ort: P[e.wert]=(a,b) if platz[a]<platz[b] else (b,a)
+    return P
+def bedarf(m,f,masken=False):
     """je Wert: Bedingungen, die an jeder Beobachtung gelten; None = wird nie beobachtet"""
+    P=masken_paare(m,f) if masken else {}
     ort=f.ort;D={v:None for v in ort};erreicht=set(f.rpo);N=collections.defaultdict(list)
     for e in m.ein:
         if f.blk[id(e)] not in erreicht: continue
@@ -138,6 +149,7 @@ def bedarf(m,f):
                     if c==v: Q.append(g)
                     if u.teile[0][1]==v: Q.append(g|f.folge(c,1))
                     if u.teile[1][1]==v: Q.append(g|f.folge(c,0))
+                elif u.wert in P and P[u.wert][1]==v: Q=[g|f.folge(P[u.wert][0],int(u.teile[2][1]==10))]     # Maske UND x: x zaehlt nur, wo die Maske gilt (ODER: wo sie nicht gilt)
                 else: Q=[g]
             else: Q=[f.wache[k]]
             for s in Q: neu=s if neu is None else neu&s
@@ -153,16 +165,25 @@ def bedarf(m,f):
                 for x in e.werte():
                     if x in ab and x not in drin: drin.add(x);st.append(ab[x])
     return D
-def need(m):
+def need(m,masken=False):
     Z=collections.Counter()
     if m.i1 is None: return Z
-    f=Fluss(m);D=bedarf(m,f);E={};er=set(f.rpo)
+    f=Fluss(m);D=bedarf(m,f,masken);E={};er=set(f.rpo)
     for e in m.ein:
+        if masken and e.code==BIN and e.typ==m.i1 and e.teile[2][1] in(10,11) and f.blk[id(e)] in er:
+            S=D[e.wert];a,b=e.teile[0][1],e.teile[1][1];w=int(e.teile[2][1]==10)
+            if S is None: continue
+            if (a,w) in S: E[e.wert]=b;Z['maske_weg']+=1                 # die Maske gilt ueberall, wo das Ergebnis zaehlt: es ist der andere Wert
+            elif (b,w) in S: E[e.wert]=a;Z['maske_weg']+=1
+            continue
         if e.code!=SEL or f.blk[id(e)] not in er: continue
         Z['auswahl']+=1;c=e.teile[2][1];S=D[e.wert]
         if S is None or c not in f.ort or m.wt[c][1]!=m.i1: continue
         if (c,1) in S: E[e.wert]=e.teile[0][1];Z['weg']+=1
         elif (c,0) in S: E[e.wert]=e.teile[1][1];Z['weg']+=1
+        elif masken and e.typ==m.i1:                                     # Auswahl(c, x, falsch) ist c UND x, Auswahl(c, wahr, x) ist c ODER x
+            x,y=e.teile[0][1],e.teile[1][1]
+            if f.fest(y)==0 and (x,1) in S or f.fest(x)==1 and (y,0) in S: E[e.wert]=c;Z['maske_weg']+=1
     if not E: return Z
     def ziel(v):
         while v in E: v=E[v]

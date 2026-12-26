@@ -12,6 +12,7 @@ Rezept = Text wie "entkette,exakt4=2,need,konst=64" ; Reihenfolge wie angegeben,
   zahl=2     Mesh: genaue Dreieckszahl statt 128 (irzahl)
   ordnung    Berechnung vor die erste Benutzung ziehen, fuer Dateien, die schon im Original falsch geordnet sind (irordnung)
   sprung=32  Compute: Abschnitte, die nur unter einer Bedingung gebraucht werden, hinter einen echten Sprung (irsprung)
+  maske      Compute: Masken, die schon gelten, nicht noch einmal hineinrechnen (irmaske). Hinter sprung
   konst=64   Festwerte vorab lesen (irkonst2), Zahl der Worte
   netz       Mesh: das leere Dreieck, das die Uebersetzung zuerst in jeden Platz schreibt, weg, wo es sicher ueberschrieben wird (irnetz). Hinter zahl
   fest=64    Mesh: Lesungen, die fuer den ganzen Zeichenbefehl gleich sind, vorab statt je Ecke (irfest), Zahl der Worte
@@ -44,6 +45,7 @@ import irknapp                    # noqa: E402
 import irlicht                    # noqa: E402
 import irkonst2                   # noqa: E402
 import irmarke                    # noqa: E402
+import irmaske                    # noqa: E402
 import irneed                     # noqa: E402
 import irnetz                     # noqa: E402
 import irordnung                  # noqa: E402
@@ -114,6 +116,7 @@ SCHRITTE = {
     'raute': lambda m, w, zus: irraute.raute(m),
     'sprung': lambda m, w, zus: irsprung.sprung(m, int(w or 32), nur_schranken='alle' not in zus) if m.art in COMPUTE else {},
     'konst': lambda m, w, zus: irkonst2.umstellen(m, budget=int(w or 64)),
+    'maske': lambda m, w, zus: irmaske.maske(m, int(w or 3)) if m.art in COMPUTE else {},
     'marke': lambda m, w, zus: irmarke.marke(m) if m.art in COMPUTE else {},
     'adr': adresse,
     'teile': lambda m, w, zus: irknapp.teile(m, int(w or 80)),

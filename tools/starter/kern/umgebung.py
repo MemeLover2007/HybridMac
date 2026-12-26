@@ -158,6 +158,16 @@ def weiter(f):
     return WEITER if not streng and f.bruecke and f.exe and kennt(f.so, 'WINMAC_M4_WEITER') and kennt(f.exe, 'WINMAC_M4_ERHOLUNG') else {}
 
 
+TABELLEN = ('WINMAC_SLOT_BULK', 'WINMAC_SLOT_LATE')
+EINE_LISTE = 'one closing list at a time'      # das sagt winmac.exe im Protokoll, seit dabei kein Platz mehr verloren geht (descriptor/bulk.rs)
+
+
+def tabellen_am_stueck(exe):
+    """Darf dieses Programm die Tabellen der Shader am Stueck schreiben (TABELLEN)? Das vorige nimmt die Schalter auch, laesst dabei aber zwei Listen zugleich
+    schliessen: Selten bleibt dann ein Platz der Tabelle, wie er war, und im Bild steht kurz etwas Falsches. Es schreibt sie weiter wie bisher."""
+    return not exe or not exe.is_file() or bool(kennt(exe, EINE_LISTE))
+
+
 def orte_eintragen(e, wahl, lage, lauf, bruecke):
     """Alles, was einen Ort auf diesem Mac nennt. Fehlt ein Ort, fehlt der Schalter."""
     orte, f = lage.orte, lage.orte.hybrid
@@ -167,6 +177,9 @@ def orte_eintragen(e, wahl, lage, lauf, bruecke):
         e.update(WINEDLLPATH=str(f.bruecke), WINMAC_METAL_DLL=win(f.dll))
     if f.exe:
         e['WINMAC_BIN'] = str(f.exe)
+    if not lage.einmal('tabellen', lambda: tabellen_am_stueck(f.exe)):
+        for n in TABELLEN:
+            e.pop(n, None)
     if orte.spiel:
         e['WINMAC_GAME_DIR'] = win(orte.spiel)
     if orte.msc:

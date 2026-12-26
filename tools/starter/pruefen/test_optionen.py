@@ -196,9 +196,9 @@ class Alle(unittest.TestCase):
     def test_die_umgebung_von_vorher_bleibt(self):
         """Wer nichts Neues waehlt, startet Zeichen fuer Zeichen mit denselben Schaltern wie vor den neuen Groessen und Bildraten: Aendert sich bei der Vorgabe auch
         nur einer, muss jeder Mac seine Shader noch einmal vorbereiten, und die alten Fahrten belegen nichts mehr. Ist eine andere Aenderung gewollt, gehoeren
-        hier die neuen Summen hin. Was seither dazukam, zaehlt fuer die Shader nicht und steht darum nicht in den Summen: ein Schalter ueberall, auf M1 bis M4 der
-        Platz hinter kleinen Texturen, auf M3 und M4 der andere Umgang mit den Zwischenspeichern der Karte. Die Summen der anderen Macs sind aus der letzten
-        Fassung, die "M3/M4 Experimental Shader Speedup" noch nicht kannte"""
+        hier die neuen Summen hin. Was seither dazukam, zaehlt fuer die Shader nicht und steht darum nicht in den Summen: der Schalter fuer die Controller, auf
+        M1 bis M4 der Platz hinter kleinen Texturen, auf M3 und M4 der andere Umgang mit den Zwischenspeichern der Karte, und was unten sonst mit Namen
+        herausgenommen wird. Die Summen der anderen Macs sind aus der letzten Fassung, die "M3/M4 Experimental Shader Speedup" noch nicht kannte"""
         spiel = dict(o.STANDARD, output='1440p', inner='game')
         for name, privat, wahl, soll in (('M5 Pro 24', True, 'standard', (374, 6098)),
                                          ('M5 Pro 24', True, 'max', (374, 39722)),
@@ -215,6 +215,7 @@ class Alle(unittest.TestCase):
                                          ('M1 16', True, 'basic', (349, 87584))):
             e = u.bauen(profile.anwenden(wahl, o.STANDARD) if isinstance(wahl, str) else wahl, mac(name, privat=privat))[0]
             self.assertEqual(e.pop('WINMAC_NATIVE_PADS'), 'any')
+            self.assertEqual([e.pop(n, None) for n in u.TABELLEN], ['1', 'close'], name)      # ueberall: wann die Tabellen der Shader geschrieben werden
             familie, gb = MACS[name][1], MACS[name][3]
             self.assertEqual(e.pop('WINMAC_METAL_ATOMIC_ROOM', None), None if familie >= M5 else platz(gb), name)
             self.assertEqual(e['WINMAC_M4_VIS_ALIAS'], '2' if familie == 1009 else '1', name)
@@ -837,6 +838,21 @@ class Werkstatt(unittest.TestCase):
                 self.assertEqual(u.bauen(dict(o.STANDARD, fsr4='off', inner='1280x720'), lage)[0]['WINMAC_METAL_SERIAL_COMPUTE'], soll, (programm, notiz))
         rust = (Path(u.__file__).resolve().parents[3]/'crates/winmac-gpu/src/pipeline/metal.rs').read_text(encoding='utf-8')
         self.assertIn(u.OHNE_ANGABEN, rust)      # heisst der Satz dort anders, bekaeme kein Programm mehr die 0
+
+    def test_tabellen_am_stueck_nur_mit_diesem_programm(self):
+        """Nach dem Update mit "Later" oder nach "Go back to previous version" laeuft ein aelteres winmac.exe unter diesem Starter. Es nimmt die zwei Schalter fuer
+        die Tabellen auch, kann damit aber einen Platz verlieren. Darum bekommt es sie nicht"""
+        with tempfile.TemporaryDirectory() as d:
+            exe = Path(d).resolve()/'winmac.exe'
+            lage = lambda: Lage(Orte(dict(hybrid=dict(exe=str(exe))), Path(d)), dict(geraet=geraet('M5 Pro 24'), optionen={}))
+            nimmt = lambda: [u.bauen(dict(o.STANDARD, fsr4='off', inner='1280x720'), lage())[0].get(n) for n in u.TABELLEN]
+            self.assertEqual(nimmt(), ['1', 'close'])       # noch keins da: das, was Setup gleich baut
+            for programm, soll in ((b'MZ WINMAC_SLOT_BULK WINMAC_SLOT_LATE ... made as lists close, the rest at the submission', [None, None]),
+                                   (b'MZ ... the rest at the submission ('+u.EINE_LISTE.encode()+b')', ['1', 'close'])):
+                exe.write_bytes(programm)
+                self.assertEqual(nimmt(), soll, programm)
+        rust = (Path(u.__file__).resolve().parents[3]/'crates/winmac-gpu/src/descriptor/bulk.rs').read_text(encoding='utf-8')
+        self.assertIn('the submission ('+u.EINE_LISTE+')', rust)      # heisst der Satz dort anders, bekaeme kein Programm mehr die Schalter
 
     def test_fertige_shader_gelten_nach_dem_update_weiter(self):
         """Die Shader-Werkstatt merkt sich, mit welchen Schaltern des Starters sie uebersetzt hat (kern.py, schalter_kennung). Kommt einer dazu oder aendert sich

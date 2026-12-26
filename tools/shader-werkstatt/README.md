@@ -94,7 +94,7 @@ steps that are left were measured once on the same Mac. A sample (`trial`) is to
 ~/Library/Application Support/WinMac-Hybrid/speicher/<graphics chip>/
     Warmcache/     the finished store; the starter copies it for each session
     werkstatt/     intermediate files and logs; `werkstatt.py tidy` deletes what is not needed any more
-    beweis.json    what was proven about the optimizers on this chip
+    beweis.json    what was proven about the optimizers on this chip (`gleich.json`: about its compiler)
     overlap.txt    the list `werkstatt.py overlap` makes
     tempo.json     measured speeds of this Mac
 ```
@@ -105,8 +105,9 @@ One folder per graphics chip: pipelines of an M5 Pro are useless on an M5 Max, s
 
 `optimierer/` rewrites the converted Metal code. Every rule was written once, for all programs: nothing in here knows a single shader.
 Some rules rely on how the graphics chip treats zeros, tiny numbers and values that are no number. `beweis/beweis.m` checks exactly that on
-**your** chip first, with small calculations of its own and where possible for all 4,294,967,296 numbers there are. A rule that is not proven here
-is not used here. `rezepte.json` says which steps run for which kind of program.
+**your** chip first, with small calculations of its own and where possible for all 4,294,967,296 numbers there are. One rule relies on two ways of
+reading a buffer being the same instruction: `beweis/gleich.m` builds small programs both ways on your Mac and compares the finished machine code. A
+rule that is not proven here is not used here. `rezepte.json` says which steps run for which kind of program.
 
 One rule changes how a program works out the address of a value in a buffer, so that neighbouring values are read together. For every value inside a
 buffer that is the same address. For a number like -1, with which programs mark "nothing here", it is not: the program would read somewhere else
@@ -117,6 +118,12 @@ be negative, or the program reads there only after it has ruled "nothing" out it
 gives no meaning to a wrong address. A loop over the bits of a mask is a common case: our translation puts in -1 for an empty mask, but then the loop
 has already ended. One such place used to keep a whole program from the newer recipe. Now only the place is left out, and the rest of the program gets
 everything.
+
+Buffers with a number format can hold whole numbers or numbers with a point. Only the description of the buffer says which, so our translation asks
+before every reading and has both ways in the program. The rule in `irraute.py` keeps one of them, where both read the same place and do nothing else.
+
+A program that calculates carries a mask along that says which threads work at the moment, and puts it into every comparison again. The rule in
+`irmaske.py` leaves it out where it holds already.
 
 Four rules are for programs that draw. Each one looks at a place first and leaves it alone where it cannot show that everything stays the same:
 

@@ -467,26 +467,36 @@ class Lauf:
 
     def beweise(self):
         from beweisen import BEWEISE
-        b = lies_json(self.w.ordner/'beweis.json', {}) or {}
-        return tuple(n for n in BEWEISE if (b.get('ergebnis') or {}).get(n) is True) if b.get('gilt') == self.beweis_gilt() else ()
+        da = {}
+        for name, gilt, _ in self.proben():
+            b = lies_json(self.w.ordner/name, {}) or {}
+            da.update((b.get('ergebnis') or {}) if b.get('gilt') == gilt else {})
+        return tuple(n for n in BEWEISE if da.get(n) is True)
 
     def beweis_gilt(self):
         return kurz(self.w.kennung, self.w.geraet.get('build'), datei_kennung(HIER/'beweis/beweis.m'), datei_kennung(HIER/'beweis/soll.json'))
 
+    def proben(self):
+        """(Datei, woran ihr Ergebnis haengt, Satz davor). Zwei Dateien: Kommt eine Probe dazu, muss die lange nicht noch einmal laufen."""
+        return (('beweis.json', self.beweis_gilt(), 'Checking on this graphics chip that the optimizers compute exactly the same results (about two minutes) ...'),
+                ('gleich.json', kurz(self.w.kennung, self.w.geraet.get('build'), datei_kennung(HIER/'beweis/gleich.m')), None))
+
     def beweis(self):
         """Gilt auf dieser Grafikkarte, worauf sich die Optimierer verlassen? Schritte ohne Beweis laufen hier nicht."""
-        p = self.w.ordner/'beweis.json'
-        if (lies_json(p, {}) or {}).get('gilt') == self.beweis_gilt():
-            return
-        self.a.sag('note', 'Checking on this graphics chip that the optimizers compute exactly the same results (about two minutes) ...', schritt='improve')
-        from beweisen import beweisen
-        t0 = time.monotonic()
-        erg, text = beweisen(self.w.werk)
-        schreib_json(p, dict(gilt=self.beweis_gilt(), ergebnis=erg, am=time.strftime('%Y-%m-%d %H:%M'), sekunden=round(time.monotonic()-t0),
-                             chip=self.w.geraet.get('chip'), macos=self.w.geraet.get('macos'), einzeln=text))
-        fehlt = [n for n, ok in erg.items() if not ok]
-        self.a.sag('note', 'All checks passed on this graphics chip.' if not fehlt else
-                   'Not proven on this graphics chip: %s. The steps that need it are left out here.' % ', '.join(fehlt), schritt='improve')
+        import beweisen
+        offen = [x for x in self.proben() if (lies_json(self.w.ordner/x[0], {}) or {}).get('gilt') != x[1]]
+        fehlt = []
+        for name, gilt, satz in offen:
+            if satz:
+                self.a.sag('note', satz, schritt='improve')
+            t0 = time.monotonic()
+            erg, text = (beweisen.beweisen if name == 'beweis.json' else beweisen.gleiche)(self.w.werk)
+            schreib_json(self.w.ordner/name, dict(gilt=gilt, ergebnis=erg, am=time.strftime('%Y-%m-%d %H:%M'), sekunden=round(time.monotonic()-t0),
+                                                  chip=self.w.geraet.get('chip'), macos=self.w.geraet.get('macos'), einzeln=text))
+            fehlt += [n for n, ok in erg.items() if not ok]
+        if fehlt or any(satz for _, _, satz in offen):
+            self.a.sag('note', 'All checks passed on this graphics chip.' if not fehlt else
+                       'Not proven on this graphics chip: %s. The steps that need it are left out here.' % ', '.join(fehlt), schritt='improve')
 
     def frueher(self, k_liste):
         """{Datei: Pruefsummen} aus den Listen mit anderen Optimierern. Was damals genauso herauskam, hat LLVM schon einmal geprueft; das ist der groesste

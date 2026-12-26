@@ -17,7 +17,8 @@ Rezept = Text wie "entkette,exakt4=2,need,konst=64" ; Reihenfolge wie angegeben,
   netz       Mesh: das leere Dreieck, das die Uebersetzung zuerst in jeden Platz schreibt, weg, wo es sicher ueberschrieben wird (irnetz). Hinter zahl
   fest=64    Mesh: Lesungen, die fuer den ganzen Zeichenbefehl gleich sind, vorab statt je Ecke (irfest), Zahl der Worte
   spur       Fragment: "Wert der ersten Spur" weg, wo alle Spuren denselben Wert haben (irspur). Als erster Schritt
-  raute      typisierte Pufferlesungen ohne die Frage, ob das Format ganzzahlig ist: beides ist derselbe Befehl (irraute). Als erster Schritt
+  raute      typisierte Pufferlesungen ohne die Frage, ob das Format ganzzahlig ist: beides ist derselbe Befehl (irraute). Als erster Schritt.
+             Gilt nur, wo beweis/gleich.m das auf DIESEM Mac gezeigt hat
   licht      Compute: Listen als Bitmaske, je Spur der eigene naechste Eintrag statt aller Eintraege der Gruppe (irlicht). Als erster Schritt
   halb       Fragment: 32-Bit-Zahl zur Null auf 16 Bit abgeschnitten, mit der Umwandlung der Karte (irhalb). Gilt nur mit bestandenem Beweis
   marke      Compute: eine Lesung so kennzeichnen, dass Apples Uebersetzer in grossen Programmen weniger auslagert (irmarke)
@@ -59,7 +60,7 @@ import zaun as irzaun             # noqa: E402
 COMPUTE = ('Compute', 'Kernel')
 # Diese Schritte stuetzen sich darauf, wie die Grafikkarte mit Nullen, winzigen Zahlen und Nicht-Zahlen rechnet. Sie laufen
 # nur, wenn beweis/ genau das auf der eigenen Grafikkarte gezeigt hat (Name des Beweises rechts).
-BEWEIS = {'entkette': 'zeros', 'exakt': 'zeros', 'exakt4': 'zeros', 'knapp': 'short', 'teile': 'reciprocal', 'halb': 'halves'}
+BEWEIS = {'raute': 'reads', 'entkette': 'zeros', 'exakt': 'zeros', 'exakt4': 'zeros', 'knapp': 'short', 'teile': 'reciprocal', 'halb': 'halves'}
 
 
 def exakt(m, w, zus):

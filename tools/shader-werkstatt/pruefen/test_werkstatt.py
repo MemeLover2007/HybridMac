@@ -72,6 +72,8 @@ class Ablauf(unittest.TestCase):
         """Die Rechenproben brauchen die Grafikkarte; hier gelten sie als bestanden."""
         gilt = werkstatt.kurz(self.speicher.name, self.g.get('build'), werkstatt.datei_kennung(WERK/'beweis/beweis.m'), werkstatt.datei_kennung(WERK/'beweis/soll.json'))
         kern.schreib_json(self.speicher/'beweis.json', dict(gilt=gilt, ergebnis=dict(zeros=True, short=True, reciprocal=True, halves=True)))
+        gilt = werkstatt.kurz(self.speicher.name, self.g.get('build'), werkstatt.datei_kennung(WERK/'beweis/gleich.m'))
+        kern.schreib_json(self.speicher/'gleich.json', dict(gilt=gilt, ergebnis=dict(reads=True)))
 
     def ruf(self, *worte):
         r = sp.run([sys.executable, '-I', '-B', '-S', str(WERK/'werkstatt.py'), *worte, '--json'], env=self.env, capture_output=True, text=True, timeout=120)
@@ -1242,13 +1244,29 @@ class Einzelnes(unittest.TestCase):
         import kette
         rezepte, soll = (json.loads((WERK/n).read_text()) for n in ('rezepte.json', 'beweis/soll.json'))
         self.assertEqual(set(kette.BEWEIS.values()), set(beweisen.BEWEISE))
-        self.assertEqual(set(soll)-{'about'}, set(beweisen.BEWEISE))
+        self.assertEqual(set(soll)-{'about'}, set(beweisen.RECHNEN))
         for name in ('full', 'careful'):
             for art, r in rezepte[name].items():
                 alles = kette.rezept_fuer(r, beweisen.BEWEISE)
                 self.assertEqual(alles, r, (name, art))
                 ohne = kette.rezept_fuer(r, ()) or ''
                 self.assertFalse(set(re.split(r'[,+]', ohne)) & set(kette.BEWEIS), (name, art))
+
+    def test_zwei_lesungen_ein_befehl(self):
+        """Hier wird nur gebaut, nichts laeuft auf der Grafikkarte. Programme, die wirklich anders sind, muessen auch anders herauskommen."""
+        import beweisen
+        with tempfile.TemporaryDirectory() as t:
+            erg, text = beweisen.gleiche(t)
+            if any('could not be built' in x for x in text['reads']):
+                self.skipTest('no clang')
+            self.assertEqual((erg, text), ({'reads': True}, {'reads': ['passed']}))
+            self.assertEqual(os.listdir(t), [])
+            echt = beweisen.maschinencode
+            for falsch in (lambda b: 0, lambda b: [*echt(b), b], lambda b: echt(b'')):          # alles gleich, alles anders, nichts zu lesen
+                with unittest.mock.patch.object(beweisen, 'maschinencode', falsch):
+                    self.assertEqual(beweisen.gleiche(t)[0], {'reads': False})
+            with unittest.mock.patch.object(beweisen, 'bauen', unittest.mock.Mock(side_effect=OSError('no clang'))):
+                self.assertEqual(beweisen.gleiche(t), ({'reads': False}, {'reads': ['no clang']}))
 
     def test_auch_mit_dem_niedrigsten_vorrang(self):
         """Dort lehnt macOS os.nice ab. Ein Rechenhelfer darf daran nicht sterben: Der Pool startete ihn sonst endlos neu, und die Werkstatt stand still."""

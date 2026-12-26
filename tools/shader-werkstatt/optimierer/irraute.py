@@ -9,6 +9,7 @@ Danach:  w = lies vier ganze Zahlen (Puffer, Stelle), ohne Sprung. Mehrere Lesun
 Beweis. Apples Uebersetzer macht aus beiden Lesungen denselben Befehl, Byte fuer Byte (kleine eigene Programme, gebaut fuer jede Karte von M1 bis M5: eine Komponente oder alle, feste und
 gerechnete Stellen, auch sicher ausserhalb, Schleifen, Tafeln von Puffern, beschreibbare Puffer). Welches Format der Puffer hat, was ausserhalb steht und womit fehlende Komponenten gefuellt
 werden (1 oder 1.0), entscheidet die Beschreibung des Puffers, und die ist in beiden Armen dieselbe. Schreiben ist NICHT derselbe Befehl; Schreibstellen bleiben, wie sie sind.
+Apple sichert den gleichen Befehl nirgends zu. Darum baut beweis/gleich.m auf jedem Mac solche Paare und vergleicht den Maschinencode; ist er nicht gleich, laeuft der Schritt dort nicht.
 
 Die Regel sieht sich jede Stelle an und nimmt sie nur, wenn
   - beide Arme nur von diesem einen Sprung erreicht werden und danach am selben Block weitergehen,

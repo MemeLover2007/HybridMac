@@ -37,9 +37,14 @@ fn words(view: &View) -> [u32; 3] {
 
 /// Waits until `done`, 5 s at the most: whether it was.
 fn until(done: impl Fn() -> bool) -> bool {
+    within(5_000, done)
+}
+
+/// Waits until `done`, `ms` milliseconds at the most: whether it was.
+fn within(ms: u64, done: impl Fn() -> bool) -> bool {
     let begin = Instant::now();
     while !done() {
-        if begin.elapsed() > Duration::from_secs(5) {
+        if begin.elapsed() > Duration::from_millis(ms) {
             return false;
         }
         std::thread::yield_now();
@@ -131,6 +136,20 @@ impl World {
     fn held_up(&self, slot: u32) -> std::sync::MutexGuard<'_, SlotMap> {
         self.twin.slot_locks[slot as usize >> 8].lock().unwrap_or_else(|e| e.into_inner())
     }
+
+    /// A submission takes the marks and makes slot `slot`; `meanwhile` runs when it has read the record, and the slot still
+    /// shows the one before.
+    fn makes(&self, slot: u32, meanwhile: impl FnOnce()) {
+        let _taking = TAKING.lock().unwrap_or_else(|e| e.into_inner());
+        assert_ne!(reports::take(self.start), []);
+        let _building = crate::metal::memory::BUILDING.read().unwrap_or_else(|e| e.into_inner());
+        let (mut held, key) = (self.held_up(slot), wanted(self.at(slot)));
+        meanwhile();
+        let (mut noted, mut drops) = (Vec::new(), Vec::<DeferredDrop>::new());
+        assert!(self.twin.write_direct(&mut held, slot, key, &mut noted, &mut drops, &mut direct::Batch::default()));
+        drop(held);
+        noted.into_iter().for_each(|(wrap, chunk)| self.twin.note_use_chunk(wrap, chunk));
+    }
 }
 
 /// Two lists close at once, and the title stores into a slot again that the first has just seen made and is about to take the
@@ -211,6 +230,43 @@ fn a_closing_list_waits_for_no_other() {
     let closed = CLOSED[0].load(Ordering::Relaxed);
     late(sync_closing);
     assert_eq!(CLOSED[0].load(Ordering::Relaxed), closed, "nothing was told of since");
+    release(w.heap);
+}
+
+/// While a submission makes a slot from what the title stored, the view it showed before is written back: until the submission
+/// is through, the slot counts as showing it. A call of ours, which no mark tells of, has to wait and make the slot again, and a
+/// list that closes after a store of the title's must not take the slot for made.
+#[test]
+fn a_view_written_back_into_a_slot_that_is_being_made_is_not_lost() {
+    let Some(w) = World::new("a_view_written_back_into_a_slot_that_is_being_made_is_not_lost") else { return };
+    let _alone = w.alone();
+    // A record of the title's in no heap.
+    let mut own = [0u32; 8];
+    own[..3].copy_from_slice(&words(&w.view(1)));
+    let from = own.as_ptr() as u64;
+    let call = || copy_simple(NOBODY, 1, w.at(7), from, VIEWS_KIND);
+    let list = || {
+        w.store(7, 1);
+        sync_closing();
+    };
+    let ways: [(&str, &(dyn Fn() + Sync)); 2] = [("a call of ours", &call), ("a store and a list that closes", &list)];
+    for (way, back) in ways {
+        w.store(7, 1);
+        late(sync_heaps);
+        assert!(w.shows(7, 1));
+        let first = wanted(w.at(7));
+        w.store(7, 2);
+        std::thread::scope(|s| {
+            w.makes(7, || {
+                let writing = s.spawn(|| late(back));
+                assert!(until(|| wanted(w.at(7)) == first), "it is written back");
+                // The other is through, or waits for the slot.
+                within(50, || writing.is_finished());
+            });
+        });
+        late(sync_heaps);
+        assert!(w.shows(7, 1), "{way}: the slot shows what it was made from meanwhile");
+    }
     release(w.heap);
 }
 
@@ -300,8 +356,9 @@ fn calls_of_ours_name_their_slots_until_they_are_made() {
     release(w.heap);
 }
 
-/// The title stores, calls of ours write and copy, draws pass slots by, three lists close at a time and one submission comes
-/// after the other: what was written before a submission began is there after it. No draw finds a slot nobody told of.
+/// The title stores, calls of ours write and copy, into some slots right after a store of the title's, draws pass slots by, three
+/// lists close at a time and one submission comes after the other: what was written before a submission began is there after it.
+/// No draw finds a slot nobody told of.
 #[test]
 fn a_submission_leaves_no_slot_as_it_was_whoever_closes_meanwhile() {
     let Some(w) = World::new("a_submission_leaves_no_slot_as_it_was_whoever_closes_meanwhile") else { return };
@@ -344,11 +401,20 @@ fn a_submission_leaves_no_slot_as_it_was_whoever_closes_meanwhile() {
                 let mut seed = 5;
                 while going() {
                     let (first, n, view) = (512 + next(&mut seed, 480), 1 + next(&mut seed, 32), next(&mut seed, 200));
-                    if next(&mut seed, 2) == 0 {
-                        written(first, 1, view, &|| record(w.at(first), w.view(view)));
-                    } else {
-                        let from = &raw const own[view as usize] as u64;
-                        written(first, n, view, &|| copy_simple(NOBODY, n, w.at(first), from, VIEWS_KIND));
+                    match next(&mut seed, 4) {
+                        0 => written(first, 1, view, &|| record(w.at(first), w.view(view))),
+                        1 => written(first, n, view, &|| copy_simple(NOBODY, n, w.at(first), &raw const own[view as usize] as u64, VIEWS_KIND)),
+                        // Slots 512 to 711 mostly show view 0 to 199: the title stores another, and the call writes that back.
+                        _ => {
+                            let home = view.min(200 - n);
+                            written(512 + home, n, home, &|| {
+                                {
+                                    let _storing = storing.write().unwrap();
+                                    (0..n).for_each(|k| w.store(512 + home + k, 200 + k));
+                                }
+                                copy_simple(NOBODY, n, w.at(512 + home), &raw const own[home as usize] as u64, VIEWS_KIND);
+                            });
+                        }
                     }
                 }
             });

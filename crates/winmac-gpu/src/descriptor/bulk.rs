@@ -82,7 +82,8 @@ pub(crate) fn late_set() -> Late {
             (Late::Off, _) => {}
             (_, Late::Off) => tracing::warn!("WINMAC_SLOT_LATE ignored: needs WINMAC_SLOT_DIRECT=1"),
             (_, Late::On) => tracing::info!("WINMAC_SLOT_LATE=1: heap slots of buffer views are made at the submission, not at the draw"),
-            (_, Late::Close) => tracing::info!("WINMAC_SLOT_LATE=close: heap slots of buffer views are made as lists close, the rest at the submission"),
+            // (By the words in brackets a starter knows this program. The one before takes the switch too, and may lose a slot.)
+            (_, Late::Close) => tracing::info!("WINMAC_SLOT_LATE=close: heap slots of buffer views are made as lists close, the rest at the submission (one closing list at a time)"),
             (_, Late::Check) => tracing::info!("WINMAC_SLOT_LATE=check: heap slots of buffer views made at the draw that nothing told of are counted"),
         }
         mode

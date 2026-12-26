@@ -1951,7 +1951,8 @@ impl MetalHeap {
                 reg_end = end as u64;
                 reg_ok = ok;
             }
-            if reg_ok {
+            // (Each draw looks at the slots of such a heap again.)
+            if reg_ok && self.needs_mirror(i, at) {
                 self.mirror(i, at);
             }
         }
@@ -2020,6 +2021,13 @@ impl MetalHeap {
         !((tag == VIEW_TAG && key != 0 && cur == key) || ((tag != VIEW_TAG || key == 0) && cur == 0))
     }
 
+    /// Whether a slot that shows its record needs no other look. Not with `WINMAC_SLOT_LATE`: a submission may be making it
+    /// from the record before, and no draw looks at it again. Whoever makes a slot holds its lock: the look is under that.
+    #[inline]
+    fn shown_is_made(&self) -> bool {
+        self.sampler || late_set() == Late::Off
+    }
+
     /// Mirrors a batch of changed `(index, handle)` slots, sorting by slot index
     /// so adjacent slots in the same stripe share one stripe lock, one `VIEWS`
     /// read lock, one `WrapCacheGuard`, and one sharded `USES` update.
@@ -2065,6 +2073,7 @@ impl MetalHeap {
         let _timed = SyncTimer::start(0);
         let reuse = scratch_on();
         let mut changed = if reuse { CHANGED.take() } else { Vec::new() };
+        let shown_is_made = self.shown_is_made();
         for &(first, last) in ranges {
             let end = last.min(self.count);
             for idx in first..end {
@@ -2073,7 +2082,7 @@ impl MetalHeap {
                 let [tag, i, generation] = unsafe { (handle as *const [u32; 3]).read_unaligned() };
                 let key = u64::from(generation) << 32 | u64::from(i);
                 let cur = self.keys[idx as usize].load(Ordering::Acquire);
-                if (tag == VIEW_TAG && key != 0 && cur == key) || ((tag != VIEW_TAG || key == 0) && cur == 0) {
+                if shown_is_made && ((tag == VIEW_TAG && key != 0 && cur == key) || ((tag != VIEW_TAG || key == 0) && cur == 0)) {
                     continue;
                 }
                 changed.push((idx, handle));
@@ -2946,14 +2955,10 @@ impl MetalHeap {
         if index >= self.count {
             return;
         }
-        // SAFETY: the caller passes a descriptor slot in title memory.
-        let [tag, i, generation] = unsafe { (handle as *const [u32; 3]).read_unaligned() };
-        let key = u64::from(generation) << 32 | u64::from(i);
-        let slot = &self.keys[index as usize];
-        let cur = slot.load(Ordering::Acquire);
-        if (tag == VIEW_TAG && key != 0 && cur == key) || ((tag != VIEW_TAG || key == 0) && cur == 0) {
+        if self.shown_is_made() && !self.needs_mirror(index, handle) {
             return;
         }
+        let slot = &self.keys[index as usize];
         let cache = view_cache_on();
         let frame = if cache { crate::frame::current() } else { 0 };
         let collecting = crate::metal::memory::is_collecting();

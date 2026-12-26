@@ -78,7 +78,7 @@ def verschieden(m,mitgeraet=True):
         c=e.code
         if c==PHI:
             Q=[(e.teile[i][1],e.teile[i+1][1]) for i in range(1,len(e.teile)-1,2) if e.teile[i][0]=='s'];W={v for v,_ in Q if v!=e.wert}
-            if any(anders(v,p) for v,p in Q if v!=e.wert): return True
+            if any(anders(v,p) or anders(v,b) for v,p in Q if v!=e.wert): return True      # b: auch ein phi, das einen Wert nur aus der Schleife hinaustraegt, benutzt ihn dahinter
             return b in J and len(W)>1
         if c==CALL:
             r=m.ruf(e);A=m.args(e)

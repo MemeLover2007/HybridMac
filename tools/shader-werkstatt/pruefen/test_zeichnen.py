@@ -377,6 +377,17 @@ class FirstThread(unittest.TestCase):
         self.rule(loop.format('%l', '', behind), 0, 1)
         self.rule(fetch('u', 'i64 3')+loop.format('%u', inside, behind), 2)
 
+    def test_a_number_that_a_phi_carries_out_of_a_loop(self):
+        """Optimizers like to write a phi behind a loop for every number that leaves it. There is only one way in, and still every thread brings its own."""
+        loop = '  br label %go\ngo:\n  %i = phi i32 [ 0, %entry ], [ %j, %more ]\n  %j = add i32 %i, 1\n  %c = icmp ult i32 %j, {0}\n  br i1 %c, label %more, label %end\n' \
+               'more:\n  %d = icmp ult i32 %j, {1}\n  br i1 %d, label %go, label %end\nend:\n  %x = phi i32 [ {2}, %go ], [ {2}, %more ]\n'+first('r', '%x')+show('%r')
+        single = '  br label %go\ngo:\n  %i = phi i32 [ 0, %entry ], [ %j, %go ]\n  %j = add i32 %i, 1\n  %c = icmp ult i32 %j, {0}\n  br i1 %c, label %go, label %end\nend:\n' \
+                 '  %x = phi i32 [ {1}, %go ]\n  %y = mul i32 %x, 3\n'+first('r', '%y')+show('%r')
+        for t, ways in ((loop, ('%l', '%k')), (single, ('%l',))):
+            self.rule(fetch('u', 'i64 3')+fetch('w', 'i64 5')+t.format(*ways, '%j'), 0, 1)
+            self.rule(fetch('u', 'i64 3')+fetch('w', 'i64 5')+t.format(*ways, '%u'), 1)                    # this one was there before the loop
+            self.rule(fetch('u', 'i64 3')+fetch('w', 'i64 5')+t.format(*('%u', '%w')[:len(ways)], '%j'), 1)          # all leave it together
+
     def test_programs_made_up_by_chance(self):
         changed = kept = 0
         for seed in range(40):
@@ -447,8 +458,9 @@ class Chance:
         c, on = s.say('icmp ule i32 %s, %s' % (j, limit)), s.r.choice(own)
         s.t[at:at+2] = ['  %s = phi i32 [ 0, %%%s ], [ %s, %%%s ]' % (i, before, j, s.block), '  %s = phi i32 [ %s, %%%s ], [ %s, %%%s ]' % (v, a, before, on, s.block)]
         s.say('br i1 %s, label %%k%d, label %%e%d' % (c, b, b), new=False)
+        last = s.block
         s.go('e%d' % b)
-        z += [j, v]
+        z += [j, s.say('phi i32 [ %s, %%%s ]' % (v, last))]        # one leaves it as it is, one through a phi
         s.deep -= 1
 
 

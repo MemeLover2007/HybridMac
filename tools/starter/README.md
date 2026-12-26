@@ -16,6 +16,7 @@ start goes through `starter.py`, so the terminal can do exactly the same. Until 
 ./Start.command shaders all                   # prepare the shaders for exactly this graphics chip
 ./Start.command saves list                    # your saves, and those of other ports on this Mac
 ./Start.command alias 1                       # only for testing a hang of the graphics chip: 0, 1, 2, or auto for what this Mac gets
+./Start.command hanglog on                    # if the graphics chip hangs now and then: the session log says where it stopped (or off)
 ./Start.command update check                  # look for changes; nothing is built or switched without "install"
 ./Start.command update auto off               # the window no longer looks for updates by itself (or on)
 ./Start.command setup                         # build what is missing here, for example the Hybrid
@@ -118,7 +119,7 @@ save (`WINMAC_CLOCK_START`), on every day and every Mac. With a `winmac.exe` of 
 
 ## Where things are
 
-`~/Library/Application Support/WinMac-Hybrid/`: `pfade.json` (written by Setup), `vis-alias` (only after `alias`), `vis-alias-dropout` (an empty file, only on an M3 or M4, once the graphics chip dropped out there or a session was cut off: the game then starts with `WINMAC_M4_VIS_ALIAS=0`), `vis-alias-dropout-2` (the same, once it happened with that value too: [more careful settings](../../docs/tuning.md) join in), `auswahl.json` (your settings), `tasten-gezeigt` (an empty file: the window
+`~/Library/Application Support/WinMac-Hybrid/`: `pfade.json` (written by Setup), `vis-alias` (only after `alias`), `hanglog` (an empty file, only after `hanglog on`), `vis-alias-dropout` (an empty file, only on an M3 or M4, once the graphics chip dropped out there or a session was cut off: the game then starts with `WINMAC_M4_VIS_ALIAS=0`), `vis-alias-dropout-2` (the same, once it happened with that value too: [more careful settings](../../docs/tuning.md) join in), `auswahl.json` (your settings), `tasten-gezeigt` (an empty file: the window
 has shown the keys on its own once), `controller-umgestellt` (an empty file: a choice **Xbox** of an earlier version has become **Controller**, or there was
 none), `m5-gefragt` (an empty file: on an M3 or M4 the window has asked about **M3/M4 Experimental Shader Speedup** once, or you turned it on yourself), `update.json` (the
 version before, when it last looked for an update, whether it may, which one you put off, and from which one you went back), `Saves/`, `Session Logs/`, `Sessions.noindex/` (the folder of

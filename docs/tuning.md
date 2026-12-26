@@ -276,6 +276,18 @@ leaves it alone. Each command holds from the next start on, also for the app, an
 Shaders stay valid, with both steps. The session log has a line a minute, `winmac_metal: barriers with ResourceAlias in 60 s`, with how many asked for it and how
 many did not. Its summary says which step the game ran with (`Precaution step 2 of 2`), and so does the report. If you report a hang, please send that log.
 
+**To help us find the place**, turn on the hang log before you play:
+
+```bash
+./Start.command hanglog on     # or off; without a word it says what holds
+```
+
+Every pass then gets a time mark at its begin and at its end. If the chip stops, `game.log` says in lines with `[winmac-hang]` in which pass, or that no pass had
+started, or that all had ended. This costs about 3 ms a frame (measured on an M5 Pro with earlier versions), so it is never on by itself, and the tab **This Mac**
+says so while it is on. A mark that is missing was not written, no more than that: a pass behind the one named may have begun too. Even without it the log has the
+last 20 orders of all queues with begin, end and what they waited for, and the last 128 programs of the order that failed. By hand:
+`WINMAC_M4_PASS_PROFILE=1` and `WINMAC_M4_PROF_LOG=0` (without the second one, sums are printed every five seconds).
+
 Without the launcher, the variable is not set and nothing asks for it. `WINMAC_M4_VIS_ALIAS_ALT=<seconds>:<beat>` is for measuring in one run: the value for that
 many seconds, then in turn with the value below it, `beat` seconds each. `tools/macos/tests/resource-alias.sh` checks `1`, `2` and `3` on this Mac without the game.
 
@@ -353,7 +365,7 @@ A value the option does not take is reported in the log and ignored. Keys from o
 | Skin or other surfaces in one flat colour, `BCPack requests fail` in the log | The BCPack tables did not load: unset `WINMAC_BCPACK_TABLES`, or check the file it names (section 6) |
 | Very slow first minutes | Shaders are being translated; watch the counter's `Shaders N left` |
 | Black window | `WINMAC_METAL_RETINA=0` |
-| On an M3 or M4 the picture stops for half a second and the game ends or goes black, `Metal 4 frame failed` in the log | `./Start.command alias`, section 5 |
+| On an M3 or M4 the picture stops for half a second and the game ends or goes black, `Metal 4 frame failed` in the log | `./Start.command alias`, section 5. `./Start.command hanglog on` helps us find the reason |
 | Runs slow down after hours of play | App Nap or the wire limit: see [SLOW-RUNS.md](SLOW-RUNS.md) |
 | A pad is not seen | [macos.md](macos.md), game controllers |
 

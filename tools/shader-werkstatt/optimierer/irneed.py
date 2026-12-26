@@ -111,17 +111,17 @@ class Fluss:
         S=f.wache[p];b=f.bed[p]
         if b and b[0] in f.ort: S=S|f.folge(b[0],1 if b[1]==k else 0)
         return S
-def masken_paare(m,f):
+def masken_paare(m):
     """je UND/ODER zweier berechneter Wahrheitswerte (Maske, der andere). Nur EINER der beiden darf vom anderen abhaengig werden, sonst koennten beide zugleich falsch sein: der frueher berechnete ist die Maske"""
     platz={e.wert:i for i,e in enumerate(m.ein) if e.wert is not None};P={}
     for e in m.ein:
         if e.code==BIN and e.typ==m.i1 and e.teile[2][1] in(10,11):
             a,b=e.teile[0][1],e.teile[1][1]
-            if a!=b and a in f.ort and b in f.ort: P[e.wert]=(a,b) if platz[a]<platz[b] else (b,a)
+            if a!=b and a in platz and b in platz: P[e.wert]=(a,b) if platz[a]<platz[b] else (b,a)
     return P
 def bedarf(m,f,masken=False):
     """je Wert: Bedingungen, die an jeder Beobachtung gelten; None = wird nie beobachtet"""
-    P=masken_paare(m,f) if masken else {}
+    P=masken_paare(m) if masken else {}
     ort=f.ort;D={v:None for v in ort};erreicht=set(f.rpo);N=collections.defaultdict(list)
     for e in m.ein:
         if f.blk[id(e)] not in erreicht: continue

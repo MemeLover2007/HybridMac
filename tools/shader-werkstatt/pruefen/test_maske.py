@@ -220,6 +220,27 @@ store i32 %v, ptr %o, align 4''')
         new = self.rule(t)
         self.assertEqual(count(new, b'= and i1', b'= or i1'), (0, 0))
 
+    def test_the_mask_stays_the_mask_when_the_other_side_stands_before_it(self):
+        """a goes out of b1, so b2 is asked right away. It stands before a, but it is not defined where the mask does not hold: a has to be asked first."""
+        t = program('''%c1 = icmp ugt i32 %l, 3
+br i1 %c1, label %work, label %meet
+work:
+%u0 = add i32 %k, 1
+br label %meet
+meet:
+%u = phi i32 [ %u0, %work ], [ undef, %entry ]
+%w = select i1 %c1, i32 %u, i32 9
+%b2 = icmp eq i32 %w, 2
+%c2 = icmp ult i32 %l, 100
+%a = and i1 %c1, %c2
+%b1 = and i1 %b2, %a
+%v1 = and i1 %a, %b1
+%v = zext i1 %v1 to i32
+store i32 %v, ptr %o, align 4''')
+        self.rule(t, weg=1, maske_weg=1, als_auswahl=1)
+        with unittest.mock.patch.object(irmaske, 'als_auswahl', asks_the_earlier):
+            self.assertIsNotNone(compare(bitcode(t), steps(t, 'maske=3', 'Compute')[0], 1))
+
     def test_nothing_to_do_changes_nothing(self):
         t = program('%c = icmp ugt i32 %l, 3\n%d = icmp ugt i32 %k, 3\n%e = and i1 %c, %d\n%v = zext i1 %e to i32\nstore i32 %v, ptr %o, align 4')
         new, z = steps(t, 'maske=3', 'Compute')
@@ -380,8 +401,8 @@ class Either:
     __hash__ = None
 
 
-def both_lean(m, f):
-    return {u: Either(*p) for u, p in real_pairs(m, f).items()}
+def both_lean(m):
+    return {u: Either(*p) for u, p in real_pairs(m).items()}
 
 
 def wrong_way(m, f, masks=False):
@@ -396,25 +417,26 @@ def wrong_way(m, f, masks=False):
         del f.folge
 
 
-def without_a_choice(m, Z, changed):
+def without_a_choice(m, Z, changed, side):
     pass
 
 
-def leans_on_the_later(m, Z, changed):
-    """The choice asks the side that was calculated later"""
-    real_equal(m, Z, changed)
+def asks_the_other(m, Z, changed, side):
+    """The choice asks x first and not the mask"""
+    real_equal(m, Z, changed, {v: 1-k for v, k in side.items()})
+
+
+def asks_the_earlier(m, Z, changed, side):
+    """The choice takes the side that stands first after the change for the mask"""
     nr = {e.wert: i for i, e in enumerate(m.ein) if e.wert is not None}
-    for e in m.ein:
-        if e.code == SEL and e.typ == m.i1 and e.teile[1][1] in m.konst and not m.konst[e.teile[1][1]][1] and nr.get(e.teile[0][1], -1) > nr.get(e.teile[2][1], 1 << 30):
-            a, z, b = e.teile[:3]
-            e.teile, e.neu = [('t', b[1]), z, ('t', a[1])], True
+    real_equal(m, Z, changed, {e.wert: int(nr.get(e.teile[0][1], 0) > nr.get(e.teile[1][1], 0)) for e in m.ein if e.wert in side})
 
 
 WRONG = {
     'both sides lean on each other': lambda: unittest.mock.patch.object(irneed, 'masken_paare', both_lean),
     'x counts where the mask does not hold': lambda: unittest.mock.patch.object(irneed, 'bedarf', wrong_way),
     'AND stays AND': lambda: unittest.mock.patch.object(irmaske, 'als_auswahl', without_a_choice),
-    'the later side is asked first': lambda: unittest.mock.patch.object(irmaske, 'als_auswahl', leans_on_the_later),
+    'x is asked first': lambda: unittest.mock.patch.object(irmaske, 'als_auswahl', asks_the_other),
 }
 
 

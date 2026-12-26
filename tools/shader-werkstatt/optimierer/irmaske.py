@@ -19,6 +19,7 @@ Programm Bit fuer Bit den alten Inhalt.
   - Was man von aussen sieht (Spruenge, Schreiben, Adressen, Rufe), hat nur Bedingungen, ohne die man dort gar nicht ankommt. Also gelten sie, und was man sieht, ist gleich.
 Eine Feinheit von LLVM: Ein UND reicht einen unbestimmten Wert auch dann weiter, wenn die andere Seite falsch ist, eine Auswahl nicht. Darum werden UND/ODER, in die eine Aenderung
 hineinreicht, danach als  Auswahl(Maske, x, falsch)  geschrieben. Alle anderen bleiben: Beide Formen rechnen dasselbe, aber wer alle umschreibt, macht einzelne Programme groesser.
+Welche Seite die Maske ist, steht vor dem Weglassen fest, darum gleich nach jeder Runde: Danach kann x auch vor der Maske stehen, und dann waere die Frage verkehrt herum gestellt.
 
 Hinter sprung, nicht davor: Der Schritt sprung darf nur nach Bedingungen springen, die ueberall bestimmt sind. Ohne ihre Masken waeren viele das nicht mehr, und es gaebe weniger Spruenge."""
 import collections
@@ -51,14 +52,15 @@ def gleich(m):
         m.ein=[e for e in m.ein if e.wert is None or e.wert not in N]
     return Z
 def maske(m,runden=3):
-    Z=gleich(m);vorher={id(e):list(e.teile) for e in m.ein}
+    Z=gleich(m)
     for _ in range(runden):
+        P=nd.masken_paare(m);vorher={id(e):list(e.teile) for e in m.ein};seite={e.wert:int(e.teile[0][1]!=P[e.wert][0]) for e in m.ein if e.wert in P}
         z=nd.need(m,masken=True);Z['weg']+=z['weg'];Z['maske_weg']+=z['maske_weg']
         if not z['weg']+z['maske_weg']: break
-    if Z['weg'] or Z['maske_weg']: als_auswahl(m,Z,{e.wert for e in m.ein if e.wert is not None and e.teile!=vorher[id(e)]})
+        als_auswahl(m,Z,{e.wert for e in m.ein if e.wert is not None and e.teile!=vorher[id(e)]},seite)
     return Z
-def als_auswahl(m,Z,anders):
-    """UND/ODER, die aus geaenderten Werten (anders) gerechnet sind, so schreiben, dass die spaeter berechnete Seite nur angesehen wird, wo die fruehere es zulaesst"""
+def als_auswahl(m,Z,anders,seite):
+    """UND/ODER, die aus geaenderten Werten (anders) gerechnet sind, so schreiben, dass x nur angesehen wird, wo die Maske es zulaesst. seite: wo in dieser Runde die Maske steht, 0 oder 1"""
     N=collections.defaultdict(list);st=list(anders);anders=set(anders)
     for e in m.ein:
         if e.wert is not None and (e.code==PHI or nd.rein(m,e)):
@@ -66,11 +68,9 @@ def als_auswahl(m,Z,anders):
     while st:
         for w in N[st.pop()]:
             if w not in anders: anders.add(w);st.append(w)
-    nr={e.wert:i for i,e in enumerate(m.ein) if e.wert is not None}
     for e in m.ein:
-        if e.code!=BIN or e.typ!=m.i1 or e.teile[2][1] not in(10,11) or e.wert not in anders: continue
-        a,b=e.teile[0][1],e.teile[1][1]
-        if a==b or a not in nr or b not in nr: continue
-        if nr[a]>nr[b]: a,b=b,a
+        if e.wert not in seite or e.wert not in anders: continue
+        a,b=e.teile[seite[e.wert]][1],e.teile[1-seite[e.wert]][1]
+        if a==b or b in m.konst: continue                                # wahr und falsch sind bestimmt
         e.teile=[('t',b),('v',bitkonst(m,0)),('t',a)] if e.teile[2][1]==10 else [('t',bitkonst(m,1)),('v',b),('t',a)]
         e.code=SEL;e.neu=True;Z['als_auswahl']+=1

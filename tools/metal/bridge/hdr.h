@@ -16,14 +16,19 @@ enum { HDR_TABLES = 8 };
 static _Atomic int hdr_told;                            // the title heard yes at least once: from then on frame generation stays off
 static _Atomic u64 hdr_room_now, hdr_room_possible;     // of the window's screen, in millionths of white; 0: not read yet
 static double hdr_white = 203.0, hdr_peak;              // nits of the Mac's white; what the title heard as the screen's brightest
+static _Atomic int hdr_p3 = 1;                          // the window's screen has the colours of Display P3, as every screen of a Mac's own
+static int hdr_look = -1;                               // `WINMAC_HDR_LOOK`, then what the settings menu says: 1 as the usual picture looks
 static id<MTLRenderPipelineState> hdr_programs[2][2][HDR_PROGRAMS];    // [linear light out][PQ in][which]
 static id<MTLBuffer> hdr_tables;
 static _Atomic int hdr_flying[HDR_TABLES];              // pictures on their way that read a table
+
+static int hdr_look_env(void) { const char *e = getenv("WINMAC_HDR_LOOK"); return e && strcmp(e, "1") == 0; }
 
 // The program of this picture in the place of the usual one. Without HDR that is the usual one.
 static id<MTLRenderPipelineState> hdr_or(id<MTLRenderPipelineState> usual, int which)
 {
     if (!hdr_now.on) return usual;
+    if (which == HDR_OVERLAY && hdr_now.wide && !hdr_now.overlay && hdr_look > 0) which = HDR_OVERLAY_CODES;
     return hdr_programs[hdr_now.wide][which == HDR_OVERLAY ? hdr_now.overlay : hdr_now.scene][which] ?: usual;
 }
 
@@ -58,10 +63,16 @@ static void hdr_screen_main(void)
     if (!screen) return;
     const double now = fmax(1.0, screen.maximumExtendedDynamicRangeColorComponentValue);
     const double possible = fmax(now, screen.maximumPotentialExtendedDynamicRangeColorComponentValue);
-    const u64 n = (u64)(now * 1e6), p = (u64)(possible * 1e6), before = atomic_exchange(&hdr_room_now, n), most = atomic_exchange(&hdr_room_possible, p);
+    const u64 p = (u64)(possible * 1e6), most = atomic_exchange(&hdr_room_possible, p);
+    atomic_store(&hdr_room_now, (u64)(now * 1e6));
+    atomic_store(&hdr_p3, [screen canRepresentDisplayGamut:NSDisplayGamutP3]);
+    // Against what the log said last: the screen's room comes in small steps, and none of them alone would be worth a line.
+    static double told;
     static int said;
-    if ((p != most || fabs((double)n / (double)(before ?: 1) - 1.0) > 0.1) && said++ < 40)
+    if ((p != most || fabs(now / fmax(told, 0.01) - 1.0) > 0.1) && said++ < 40) {
+        told = now;
         fprintf(stderr, "winmac_metal: HDR: the window's screen shows %.2f times white now, %.2f at most\n", now, possible);
+    }
 }
 
 static void hdr_screen_look(dispatch_semaphore_t done)
@@ -88,7 +99,7 @@ static id<MTLLibrary> hdr_library(NSError **e)
 
 static int hdr_make_programs(void)
 {
-    static const char *const names[HDR_PROGRAMS] = { "hdr_nearest", "hdr_linear", "hdr_shrink", "hdr_overlay", "hdr_hud", "hdr_panel", "hdr_notice" };
+    static const char *const names[HDR_PROGRAMS] = { "hdr_nearest", "hdr_linear", "hdr_shrink", "hdr_overlay", "hdr_hud", "hdr_panel", "hdr_notice", "hdr_overlay_codes" };
     NSError *e = nil;
     id<MTLLibrary> library = hdr_library(&e);
     for (int wide = 0; library && wide < 2; wide++) for (int pq = 0; pq < 2; pq++) for (int i = 0; i < HDR_PROGRAMS; i++) {
@@ -102,7 +113,7 @@ static int hdr_make_programs(void)
         d.vertexFunction = [library newFunctionWithName:i == HDR_HUD || i == HDR_PANEL ? @"fps_hud_vertex" : i == HDR_NOTICE ? @"hinweis_v" : @"present_vertex"];
         d.fragmentFunction = [library newFunctionWithName:@(names[i]) constantValues:v error:&e];
         d.colorAttachments[0].pixelFormat = wide ? MTLPixelFormatRGBA16Float : MTLPixelFormatBGRA8Unorm;
-        if (i >= HDR_OVERLAY && i != HDR_PANEL) {
+        if (i >= HDR_OVERLAY && i != HDR_PANEL && i != HDR_OVERLAY_CODES) {
             d.colorAttachments[0].blendingEnabled = YES;
             d.colorAttachments[0].sourceRGBBlendFactor = i == HDR_NOTICE ? MTLBlendFactorOne : MTLBlendFactorSourceAlpha;
             d.colorAttachments[0].destinationRGBBlendFactor = MTLBlendFactorOneMinusSourceAlpha;
@@ -113,7 +124,7 @@ static int hdr_make_programs(void)
         if (!hdr_programs[wide][pq][i]) library = nil;
     }
     if (!library) fprintf(stderr, "winmac_metal: HDR: no programs: %s\n", e.localizedDescription.UTF8String ?: "?");
-    hdr_tables = [device newBufferWithLength:HDR_TABLES * sizeof(struct hdr_row) * HDR_CODES options:MTLResourceStorageModeShared | MTLResourceHazardTrackingModeUntracked];
+    hdr_tables = [device newBufferWithLength:HDR_TABLES * sizeof(struct hdr_row) * HDR_ROWS options:MTLResourceStorageModeShared | MTLResourceHazardTrackingModeUntracked];
     return library && hdr_tables;
 }
 
@@ -209,7 +220,7 @@ static void hdr_layer_for(u64 marks)
 // This picture's programs and table, for a target of `format`. Without HDR nothing changes: hdr_now.on is 0.
 static void hdr_begin(u64 marks, id<MTLTexture> plane, id<MTLTexture> overlay, MTLPixelFormat format)
 {
-    static struct { double room, peak, white; } have;
+    static struct { double room, peak, white; int look, p3; } have;
     static double room;
     static u64 last, seen;
     hdr_now.wide = format == MTLPixelFormatRGBA16Float;
@@ -220,27 +231,30 @@ static void hdr_begin(u64 marks, id<MTLTexture> plane, id<MTLTexture> overlay, M
     const u64 now = now_ns();
     room = hdr_follow(room, (double)atomic_load(&hdr_room_now) * 1e-6, last ? (double)(now - last) * 1e-9 : 0.0);
     last = now;
-    if (room != have.room || hdr_peak != have.peak || hdr_white != have.white) {
+    if (hdr_look < 0) hdr_look = hdr_look_env();
+    const int p3 = atomic_load(&hdr_p3);
+    if (room != have.room || hdr_peak != have.peak || hdr_white != have.white || hdr_look != have.look || p3 != have.p3) {
         // Into a table that no picture on its way reads. If there were none, this one is drawn with the table before.
         for (int i = 1; i < HDR_TABLES; i++) {
             const int k = (hdr_now.table + i) % HDR_TABLES;
             if (atomic_load(&hdr_flying[k])) continue;
-            hdr_fill((struct hdr_row *)hdr_tables.contents + k * HDR_CODES, hdr_white, hdr_peak, room);
+            hdr_fill((struct hdr_row *)hdr_tables.contents + k * HDR_ROWS, hdr_white, hdr_peak, room, hdr_look, p3);
             hdr_now.table = k;
-            have.room = room; have.peak = hdr_peak; have.white = hdr_white;
+            have.room = room; have.peak = hdr_peak; have.white = hdr_white; have.look = hdr_look; have.p3 = p3;
             break;
         }
     }
-    const u64 what = 1 + (u64)hdr_now.wide + 2 * (marks & 3) + 8 * (plane.pixelFormat + 1024 * (overlay.pixelFormat + 1024 * (u64)plane.width));
+    const u64 what = 1 + (u64)hdr_now.wide + 2 * (marks & 3) + 8 * (plane.pixelFormat + 1024 * (overlay.pixelFormat + 1024 * ((u64)plane.width * 2 + (u64)hdr_look)));
     static int said;
     if (what != seen && said++ < 40)
-        fprintf(stderr, "winmac_metal: HDR: picture %lux%lu format %lu as %s, interface %lux%lu format %lu as %s, into %s, white %.0f nits, screen %.2f times white\n",
+        fprintf(stderr, "winmac_metal: HDR: picture %lux%lu format %lu as %s, interface %lux%lu format %lu as %s, into %s, white %.0f nits, screen %.2f times white, %s\n",
                 (unsigned long)plane.width, (unsigned long)plane.height, (unsigned long)plane.pixelFormat, hdr_now.scene ? "PQ" : "SDR",
                 (unsigned long)overlay.width, (unsigned long)overlay.height, (unsigned long)overlay.pixelFormat, hdr_now.overlay ? "PQ" : "SDR",
-                hdr_now.wide ? "linear light" : "8 bits", hdr_white, room);
+                hdr_now.wide ? "linear light" : "8 bits", hdr_white, room,
+                !hdr_look ? "dark tones and colours as the title means them" : p3 ? "dark tones and colours as in the usual picture" : "dark tones as in the usual picture");
     seen = what;
 }
-static NSUInteger hdr_table_at(void) { return (NSUInteger)hdr_now.table * sizeof(struct hdr_row) * HDR_CODES; }
+static NSUInteger hdr_table_at(void) { return (NSUInteger)hdr_now.table * sizeof(struct hdr_row) * HDR_ROWS; }
 
 // What the scaler of MetalFX writes: the plane's own codes. The program that shows them turns them into light.
 static MTLPixelFormat hdr_scaled(id<MTLTexture> plane, MTLPixelFormat target) { return hdr_now.on && plane ? plane.pixelFormat : target; }

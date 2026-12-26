@@ -4,7 +4,8 @@
 // PQ_IN: the plane holds PQ codes, not sRGB ones. SRGB_OUT: into an 8-bit sRGB picture, not into linear light.
 @"constant bool PQ_IN [[function_constant(0)]];\n"
 @"constant bool SRGB_OUT [[function_constant(1)]];\n"
-@"struct HdrTable { float4 row[1024]; };\n"
+@"struct HdrTable { float4 row[1024]; float4 look[3]; float4 plane[3]; float4 back[3]; };\n"
+@"float3 turn(constant float4 *by, float3 c) { return by[0].xyz * c.x + by[1].xyz * c.y + by[2].xyz * c.z; }\n"
 // BT.709 light as BT.2020 light (ITU-R BT.2087) and back, by columns.
 @"constant float3x3 WIDER = float3x3(float3(0.627403896, 0.069097289, 0.016391439), float3(0.329283038, 0.919540395, 0.088013308), float3(0.043313066, 0.011362316, 0.895595253));\n"
 @"constant float3x3 NARROWER = float3x3(float3(1.660491002, -0.124550475, -0.018150763), float3(-0.587641139, 1.132899897, -0.100578898), float3(-0.072849863, -0.008349422, 1.118729661));\n"
@@ -22,8 +23,8 @@
 @"    return light * (SRGB_OUT ? dim.z : dim.y);\n"
 @"}\n"
 @"float3 shown(float3 code, constant HdrTable &t) {\n"
-@"    float3 light = PQ_IN ? table_light(code, t) : WIDER * light_of(code);\n"
-@"    return SRGB_OUT ? code_of(saturate(NARROWER * light)) : light;\n"
+@"    if (SRGB_OUT) return code_of(saturate(NARROWER * (PQ_IN ? table_light(code, t) : WIDER * light_of(code))));\n"
+@"    return PQ_IN ? turn(t.look, table_light(code, t)) : turn(t.plane, light_of(code));\n"
 @"}\n"
 @"fragment float4 hdr_nearest(V v [[stage_in]], texture2d<float> plane [[texture(0)]], constant HdrTable &t [[buffer(0)]]) {\n"
 @"    return float4(shown(present_fragment(v, plane).rgb, t), 1);\n"
@@ -39,6 +40,15 @@ OVERLAY_SUM_OF("overlay_light", ", constant HdrTable &t", "shown(texel.rgb, t)")
 @"fragment float4 hdr_overlay(V v [[stage_in]], texture2d<float> plane [[texture(0)]], constant HdrTable &t [[buffer(0)]]) {\n"
 @"    float4 sum = overlay_light(plane, v.uv, t);\n"
 @"    return float4(sum.rgb / max(sum.a, 1e-5), sum.a);\n"
+@"}\n"
+// The interface as the usual picture has it (`WINMAC_HDR_LOOK`): its texels are added up and laid over the picture in their own codes, which go on
+// above white. So a dark panel that is half clear is as dark as there, and over a bright sky as well. Where it is empty the picture stays, bit by bit.
+@"float3 codes_on(float3 l) { return sign(l) * code_of(abs(l)); }\n"
+@"float3 light_on(float3 c) { return sign(c) * light_of(abs(c)); }\n"
+@"fragment float4 hdr_overlay_codes(V v [[stage_in]], float4 under [[color(0)]], texture2d<float> plane [[texture(0)]], constant HdrTable &t [[buffer(0)]]) {\n"
+@"    float4 sum = overlay_sum(plane, v.uv);\n"
+@"    if (sum.a <= 0.0) return under;\n"
+@"    return float4(turn(t.plane, light_on(codes_on(turn(t.back, under.rgb)) * (1.0 - sum.a) + sum.rgb)), 1);\n"
 @"}\n"
 // The bridge's own signs, drawn in sRGB values: their white is the Mac's white, whatever the picture behind them does.
 @"fragment float4 hdr_hud(V v [[stage_in]], constant FpsHud &h [[buffer(0)]]) {\n"

@@ -192,7 +192,7 @@ int main(void) { @autoreleasepool {
     for (int i = 0; i < 3; i++) CHECK(close_to(a[i], 1, 0.004, 0) && close_to(b[i], 1, 0.001, 0) && close_to(c[i], 1, 0.001, 0), "white: %f %f %f", a[i], b[i], c[i]);
     printf("  white: picture %.4f, interface %.4f, SDR picture %.4f of the Mac's white\n", a[0], b[0], c[0]);
 
-    // The interface over black and over a bright picture, half clear: the mean of the two lights, whatever the codes are.
+    // The interface over black and over a bright picture, half clear: the mean of the two lights, whatever the codes are (as the title means it, without `WINMAC_HDR_LOOK`).
     const uint32_t bright = (uint32_t)lround(hdr_code(812) * 1023);
     id<MTLTexture> bright10 = plane(TEN, 64, 64, ^uint32_t(NSUInteger x, NSUInteger y) { return ten(bright, bright, bright); });
     id<MTLTexture> half = plane(EIGHT, 128, 128, ^uint32_t(NSUInteger x, NSUInteger y) { return x < 64 ? eight(255, 255, 255, 128) : eight(99, 99, 99, 0); });
@@ -213,6 +213,43 @@ int main(void) { @autoreleasepool {
         read_light(sdr, x, y, a); read_light(over, x, y, b);
         for (int i = 0; i < 3; i++) CHECK(close_to(a[i], want[i], 0.003, 1e-4) && close_to(b[i], want[i], 0.003, 1e-4), "colour %d at %d %d: %f and %f, not %f", i, x, y, a[i], b[i], want[i]);
     }
+
+    // As the usual picture looks (`WINMAC_HDR_LOOK`): dark tones by the curve of sRGB, the colours of a plane as those of Display P3, and the interface
+    // laid over the picture in its own codes, over black, over a bright sky, and where it is empty not at all, bit by bit.
+    id<MTLTexture> bare = show(steps, nil, HDR_SCENE_PQ, LIGHT, 1024, 4, HDR_NEAREST, nil), through = show(steps, plane(EIGHT, 128, 128, ^uint32_t(NSUInteger x, NSUInteger y) { return eight(99, 99, 99, 0); }), HDR_SCENE_PQ, LIGHT, 1024, 4, HDR_NEAREST, nil);
+    hdr_look = 1; settle();
+    CHECK(hdr_or(overlay_pipeline, HDR_OVERLAY) == hdr_programs[1][0][HDR_OVERLAY_CODES], "the interface has its own program then");
+    id<MTLTexture> lifted = show(steps, nil, HDR_SCENE_PQ, LIGHT, 1024, 4, HDR_NEAREST, nil);
+    id<MTLTexture> empty = show(steps, plane(EIGHT, 128, 128, ^uint32_t(NSUInteger x, NSUInteger y) { return eight(99, 99, 99, 0); }), HDR_SCENE_PQ, LIGHT, 1024, 4, HDR_NEAREST, nil);
+    for (int x = 0; x < 1024; x++) {
+        const double nits = hdr_nits(x / 1023.0), want = hdr_fitted(nits, 1000, 203 * 16) / 203 * hdr_lift(nits);
+        read_light(lifted, x, 0, a); read_light(empty, x, 0, b); read_light(bare, x, 0, c);
+        for (int i = 0; i < 3; i++) {
+            CHECK(close_to(a[i], want, 0.004, 4e-6), "step %d, colour %d, as in the usual picture: %.6f, not %.6f", x, i, a[i], want);
+            CHECK(a[i] == b[i] && (nits < 203.5 || close_to(a[i], c[i], 0.002, 0)), "step %d under an empty interface: %.6f, not %.6f; without the look %.6f", x, b[i], a[i], c[i]);
+        }
+        read_light(through, x, 0, b);
+        CHECK(b[0] == c[0], "step %d under an empty interface, without the look: %.6f, not %.6f", x, b[0], c[0]);
+    }
+    read_light(show(black10, half, HDR_SCENE_PQ, LIGHT, 64, 64, HDR_NEAREST, nil), 9, 9, a);
+    read_light(show(bright10, half, HDR_SCENE_PQ, LIGHT, 64, 64, HDR_NEAREST, nil), 9, 9, b);
+    const double above = light709(part + code709(back) * (1 - part));
+    CHECK(close_to(a[0], light709(part), 0.004, 0) && close_to(b[0], above, 0.004, 0), "half-clear white in its own codes: %f, not %f; over a bright picture %f, not %f", a[0], light709(part), b[0], above);
+    id<MTLTexture> dark = plane(EIGHT, 128, 128, ^uint32_t(NSUInteger x, NSUInteger y) { return eight(0, 0, 0, 153); });
+    read_light(show(white10, dark, HDR_SCENE_PQ, LIGHT, 64, 64, HDR_NEAREST, nil), 9, 9, a);
+    CHECK(close_to(a[0], light709(0.4), 0.01, 0), "a dark panel over white: %f, not %f", a[0], light709(0.4));
+    printf("  the usual look: half-clear white over black %.4f of white, a dark panel over white %.4f, as without HDR\n", light709(part), a[0]);
+    sdr = show(colours, nil, 0, LIGHT, 64, 64, HDR_NEAREST, nil); over = show(black10, colours, HDR_SCENE_PQ, LIGHT, 64, 64, HDR_NEAREST, nil);
+    for (int y = 0; y < 64; y += 3) for (int x = 0; x < 64; x += 3) {
+        const double in[3] = { light709(x * 4 / 255.0), light709(y * 4 / 255.0), light709((x + y) * 2 / 255.0) };
+        const double p3[3][3] = { { 0.753833, 0.198597, 0.047570 }, { 0.045744, 0.941777, 0.012479 }, { -0.001210, 0.017602, 0.983609 } };
+        read_light(sdr, x, y, a); read_light(over, x, y, b);
+        for (int i = 0; i < 3; i++) {
+            const double want = p3[i][0] * in[0] + p3[i][1] * in[1] + p3[i][2] * in[2];
+            CHECK(close_to(a[i], want, 0.004, 1.5e-4) && close_to(b[i], want, 0.004, 1.5e-4), "colour %d at %d %d in the screen's own colours: %f and %f, not %f", i, x, y, a[i], b[i], want);
+        }
+    }
+    hdr_look = 0; settle();
 
     // The small 8-bit pictures of a picture in PQ: SDR, white where the picture is as bright as the title may draw.
     hdr_begin(HDR_SCENE_PQ, steps, nil, EIGHT);

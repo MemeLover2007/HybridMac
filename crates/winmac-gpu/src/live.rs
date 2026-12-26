@@ -21,9 +21,11 @@ pub enum Live {
     /// Optional input legend. 0 hides it, 1 follows the active pad, 2..=5 are keyboard layouts.
     /// 3 and 4 were options of frame generation that are always on now.
     InputGuide = 5,
+    /// HDR's dark tones and colours: 0 as the title means them, 1 as the usual picture looks here.
+    HdrLook = 6,
 }
 
-const OPTIONS: usize = 6;
+const OPTIONS: usize = 7;
 /// Nothing asked, or nothing answered yet.
 const NONE: u32 = u32::MAX;
 
@@ -50,7 +52,7 @@ impl Live {
     /// The value that means "as the environment says" to the bridge.
     const fn environment(self) -> u32 {
         match self {
-            Live::FrameCounter => 2,
+            Live::FrameCounter | Live::HdrLook => 2,
             Live::FrameGeneration | Live::PresentFilter => 3,
             Live::InputGuide => 0,
         }

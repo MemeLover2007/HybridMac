@@ -28,6 +28,9 @@ pub enum Target {
     FrameCounter,
     /// The title's own first-person view (`crate::first_person`): 0 off, 1 on.
     FirstPerson,
+    /// HDR's dark tones and colours (`winmac_gpu::live`): 0 as the title
+    /// means them, 1 as the picture without HDR looks.
+    HdrLook,
     /// One of the mouse and keyboard controls (`crate::modules::gameinput`, its
     /// `controls`; the Controls page).
     Control(Control),
@@ -125,6 +128,15 @@ pub const SETTINGS: &[Setting] = &[
         about: "The counter in the window's top left corner, all of it: the frame rate and frame time (with frame generation the made pictures next to it, marked FG), the Mac's CPU and the program's memory, and while shaders are being made, how many are left and done.",
         target: Target::FrameCounter,
         choices: SWITCH,
+        when: When::Now,
+    },
+    Setting {
+        key: "hdr_look",
+        page: Page::Picture,
+        label: "HDR: dark tones, colours",
+        about: "With HDR on: like the picture without HDR, only with brighter lights, or as the game sends them, which is darker and paler.",
+        target: Target::HdrLook,
+        choices: &[c("as sent", 0.0), c("like SDR", 1.0)],
         when: When::Now,
     },
     Setting {

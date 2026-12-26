@@ -3979,7 +3979,7 @@ static NTSTATUS make_layer(void *p)
 // an optional live FPS HUD pill (disable with WINMAC_METAL_FPS_OVERLAY=0).
 static id<MTLRenderPipelineState> present_pipeline, present_linear_pipeline, present_shrink_pipeline, overlay_pipeline, fps_hud_pipeline, panel_pipeline;
 // HDR output (WINMAC_HDR, tools/metal/bridge/hdr.h): what this picture needs, and its program in the place of a usual one. Under submit_lock.
-enum { HDR_NEAREST, HDR_LINEAR, HDR_SHRINK, HDR_OVERLAY, HDR_HUD, HDR_PANEL, HDR_NOTICE, HDR_PROGRAMS };
+enum { HDR_NEAREST, HDR_LINEAR, HDR_SHRINK, HDR_OVERLAY, HDR_HUD, HDR_PANEL, HDR_NOTICE, HDR_OVERLAY_CODES, HDR_PROGRAMS };
 static struct { int on, wide, scene, overlay, table; } hdr_now;
 static id<MTLRenderPipelineState> hdr_or(id<MTLRenderPipelineState> usual, int which);
 // The counter's rows: 0 the frame rate and time,
@@ -5776,6 +5776,12 @@ static NTSTATUS panel(void *p)
         } else if (a->op == 2 && a->slot == 5 && a->value < IG_COUNT) {
             ig_requested = (unsigned)a->value;
             a->ok = 1;
+        } else if (a->op == 2 && a->slot == 6) {
+            pthread_mutex_lock(&submit_lock);
+            hdr_look = a->value >= 2 ? hdr_look_env() : a->value != 0;
+            pthread_mutex_unlock(&submit_lock);
+            a->value = (u64)hdr_look;
+            a->ok = atomic_load(&hdr_told);
         } else if (a->op == 3) {
             a->ok = hdr_ask(&a->value);
         }

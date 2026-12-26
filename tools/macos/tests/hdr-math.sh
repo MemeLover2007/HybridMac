@@ -59,10 +59,11 @@ int main(void)
     // What the title hears.
     assert(hdr_peak_for(203, 16) == 1000 && hdr_peak_for(203, 2) == 406 && hdr_peak_for(100, 4) == 400);
     // The table: a row for every 10-bit code, and between two of them a straight line is off by less than a hundredth of a stop.
-    struct hdr_row t[HDR_CODES];
+    struct hdr_row t[HDR_ROWS];
+    assert(sizeof t % 256 == 0 && HDR_ROWS >= HDR_CODES + 9);
     for (int k = 0; k < 4; k++) {
         const double white = k == 3 ? 300 : 203, peak = k == 2 ? 406 : 1000, room = (double[]){ 1.2, 16, 1.5, 3 }[k];
-        hdr_fill(t, white, peak, room);
+        hdr_fill(t, white, peak, room, 0, 1);
         for (int i = 0; i < HDR_CODES; i++) {
             const double n = pq_light(i / 1023.0), some = fmax(n, 1e-9), top = white * room;
             assert(near(t[i].light, n / white, 1e-6));
@@ -75,6 +76,36 @@ int main(void)
         }
     }
     assert(t[0].light == 0 && t[0].now == 1);
+    // As the usual picture looks: a code of 8 bits means 203 nits times its power of 2.3, and here it has the light sRGB gives it. White and all above
+    // it stay, no step is darker than the one before, and between two steps nothing jumps, not even right above black.
+    for (int i = 1; i < 256; i++) {
+        const double c = i / 255.0, seen = c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4), meant = 203 * pow(c, 2.3);
+        assert(near(hdr_lift(meant) * meant, 203 * seen, 1e-9));
+    }
+    assert(hdr_lift(203) == 1 && hdr_lift(5000) == 1 && hdr_lift(0) == hdr_lift(4e-5) && near(hdr_lift(1), 2.011, 0.002) && near(hdr_lift(12.7), 1.168, 0.002) && near(hdr_lift(202.9), 1, 1e-3));
+    struct hdr_row u[HDR_ROWS];
+    hdr_fill(t, 203, 1000, 4, 0, 1);
+    hdr_fill(u, 203, 1000, 4, 1, 1);
+    for (int i = 0; i < HDR_CODES; i++) {
+        const double n = pq_light(i / 1023.0);
+        assert(u[i].now == t[i].now && u[i].sdr == t[i].sdr && near(u[i].light, t[i].light * hdr_lift(n), 1e-6) && (n < 203.5 || u[i].light == t[i].light));
+        assert(i == 0 ? u[i].light == 0 : u[i].light * u[i].now >= u[i - 1].light * u[i - 1].now * (1 - 1e-6f) && u[i].light - u[i - 1].light < (n < 1 ? 0.0002 : 0.012 * fmax(1, n / 100)));
+    }
+    assert(u[1].light * 203 < 0.02);        // the darkest step that is not black stays far below what can be seen
+    // The colours: every way there and back is the way back to the start, white stays white, and BT.709's red lands on that of Display P3.
+    for (int look = 0; look < 2; look++) for (int p3 = 0; p3 < 2; p3++) {
+        hdr_colours(t, look, p3);
+        const float (*m)[4] = (const float (*)[4])t;
+        for (int c = 0; c < 3; c++) for (int k = 0; k < 3; k++) {
+            double white = 0, back = 0, over = 0;
+            for (int j = 0; j < 3; j++) { white += m[3 + j][k]; back += m[6 + j][k] * m[3 + c][j]; }
+            // light of a plane, back to its numbers; and the title's red, green or blue of BT.709 in BT.2020 light, turned, is what a plane's is
+            static const double wide[3][3] = { { 0.627403896, 0.069097289, 0.016391439 }, { 0.329283038, 0.919540395, 0.088013308 }, { 0.043313066, 0.011362316, 0.895595253 } };
+            for (int j = 0; j < 3; j++) over += m[j][k] * wide[c][j];
+            assert(fabs(white - 1) < 2e-6 && fabs(back - (c == k)) < 2e-6 && fabs(over - m[3 + c][k]) < 2e-6);
+        }
+        assert(look && p3 ? fabs(m[3][0] - 0.753833) < 1e-5 : fabs(m[3][0] - 0.627404) < 1e-5 && m[0][0] == 1 && m[1][0] == 0);
+    }
     // The room above white follows the screen: at once the first time, then without a jump, and it arrives.
     assert(hdr_follow(0, 3.5, 0) == 3.5 && hdr_follow(1.2, 1.2, 5) == 1.2);
     double room = 1.2, seconds = 0;

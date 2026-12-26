@@ -147,6 +147,7 @@ fn ours(target: Target, value: Option<f64>) {
         Target::PresentFilter => live::ask(Live::PresentFilter, number),
         Target::FrameCounter => live::ask(Live::FrameCounter, number),
         Target::FirstPerson => crate::first_person::set(number.map_or_else(|| std::env::var("WINMAC_FIRST_PERSON").as_deref() == Ok("1"), |n| n != 0)),
+        Target::HdrLook => live::ask(Live::HdrLook, number),
         Target::Control(control) => crate::modules::gameinput::controls::set(control, value),
     }
 }
@@ -176,6 +177,12 @@ fn ours_status(target: Target) -> String {
         Target::FirstPerson if !crate::first_person::available() => "Not here: it needs the title notes that HybridMac's Setup can get.".to_owned(),
         Target::FirstPerson => if crate::first_person::on() { "On." } else { "Off." }.to_owned(),
         Target::FrameCounter => String::new(),
+        Target::HdrLook => match live::state(Live::HdrLook) {
+            _ if !winmac_gpu::hdr::told() => "HDR is off.".to_owned(),
+            Some((0, _)) => "As the game sends them.".to_owned(),
+            Some((_, _)) => "Like the picture without HDR.".to_owned(),
+            None => String::new(),
+        },
     }
 }
 

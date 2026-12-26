@@ -188,8 +188,9 @@ if len(apple10.findall(source)) != 2:
 source = apple10.sub(r"winmac_apple10(\1)", source)
 path.write_text(source)
 sys.path.insert(0, str(here))
-import ways     # our own ways through the same numbers for the chips before the M5, each behind a name
-ways.apply(out)
+import net      # our own kernels for the network on the chips before the M5, each behind a name
+import ways     # and our own ways around the network
+ways.apply(out, net.apply(out))
 PY
 [ "$check" = 0 ] || exit 0
 

@@ -211,6 +211,30 @@ resolve before adding any draw-specific dispatch. The wrapper only processes
 frames explicitly submitted by the bridge. Check for an encoded variant
 ending in `int8-mpp` and a successful command completion when testing a title.
 
+## Own kernels for the network before the M5
+
+`net_text.py` holds WinMac's own kernels for the five network steps of the
+SIMD path. They compute the same whole numbers, so the picture is the same bit for
+bit on every chip and with every compiler. `WINMAC_FSR4_WAYS` switches them on
+by name, separated by commas. Without it the port's own steps run, and with the
+tensor instructions of an M5 it does nothing.
+
+* `netfp` rounds in FP32 and has the power of two of each step in its weights.
+  On an M5 Pro with `WINMAC_FSR4_BACKEND=simd` the whole upscaler took 2 % less
+  GPU time, and the compiled programs for M1 to M4 are about a third shorter.
+* `net7` also takes seven matrix products instead of eight wherever pairs of
+  8x8 blocks meet (Strassen's way). 4 % less on the same M5 Pro.
+* `netds` also computes step 4 inside step 1. The tensor between them is not
+  read again and one dispatch goes away.
+* `netdirect` also works without threadgroup memory. It is slower than `netds`
+  on the M5 Pro. Whether an older chip likes it only that chip can say.
+
+The adapter proves from the weights at hand that no sum leaves the 24 bits FP32
+holds exactly. If that fails, or a kernel does not compile, the port's own
+steps stay. `net.py` puts all of it into the copy that `build.sh` makes, and
+leaves another version of the port as it is. Nobody has measured these kernels
+on an M1, M2, M3 or M4 yet.
+
 ## Test coverage
 
 On an Apple M5 Pro, the synthetic test produced six finite 1920×1080 outputs

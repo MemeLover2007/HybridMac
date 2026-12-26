@@ -49,8 +49,8 @@ def edits(text):
              '    for(const char *name:{"ae","ae_finalize","rcas"})')]}
 
 
-def apply(out):
-    """Changes the copy in the folder `out`. Returns the names of the ways that fit."""
+def apply(out, more=()):
+    """Changes the copy in the folder `out`. `more`: names that are in it already (net.py). Returns the names of the ways that fit, those included."""
     out = Path(out)
     files = {n: (out/n).read_text() for n in (RUNTIME, SESSION) if (out/n).is_file()}
     known = []
@@ -69,6 +69,7 @@ def apply(out):
         (out/n).write_text(t)
     (out/'ways.inc').write_text(ONCE)
     (out/'ways_direct.inc').write_text(DIRECT)
+    known += more
     shader = ''.join('static const char %s[] = R"msl(%s)msl";\n' % x for x in (('kWinmacMeterMetal', METER), ('kWinmacPrepareMetal', PREPARE)))
     (out/'winmac_ways.h').write_text('#define WINMAC_FSR4_KNOWN "%s"\n%s' % (','.join(known), shader))
     return known

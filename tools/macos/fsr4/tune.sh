@@ -315,5 +315,5 @@ PROBE
 runtime="$WINMAC_FSR4_ROOT/src/fsr41x/fsr411_runtime.h"
 [ -f "$runtime" ] || runtime="$WINMAC_FSR4_ROOT/src/fsr411_runtime.h"
 sum() { cat "$@" | /usr/bin/shasum -a 256 | cut -d ' ' -f 1; }
-"$tmp/probe" "$tmp/result.json" "$chip" "$(sum "$here/build.sh" "$here/ways.py" "$here/ways_text.py")" "$(sum "$runtime")"
+"$tmp/probe" "$tmp/result.json" "$chip" "$(sum "$here/build.sh" "$here/ways.py" "$here/ways_text.py" "$here/net.py" "$here/net_text.py")" "$(sum "$runtime")"
 mv -f "$tmp/result.json" "$1"

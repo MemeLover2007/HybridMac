@@ -71,6 +71,10 @@
    "sum": "eac3890bfb5c 4492d3784e50 b1bbde7d0da4",
    "why": "helper programs of the layer itself: the small notice, the overlay, clears, clamps, the present step, indices and positions for ray tracing"
   },
+  "tools/macos/fsr4/net_text.py": {
+   "sum": "8c6ee1c366c2",
+   "why": "our own kernels for the network of FSR 4: matrix products of whole numbers, rounding and the way of the values between them; no weights and no line of the port in it"
+  },
   "tools/macos/tests/resource-alias.sh": {
    "sum": "3bda704f2143",
    "why": "our own programs of the check of memory with two addresses: they write numbers and count the wrong ones"

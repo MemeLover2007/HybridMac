@@ -629,6 +629,9 @@ pub(crate) fn submission(words: &mut [u64], since: Option<u64>) {
     if !on() || words.is_empty() {
         return;
     }
+    // Who finds a mark set does not wait for the thread that has just set it, and that may still look for what clashes with it
+    // ([`set_new`]). It does so with the lock.
+    drop(twice());
     if since.is_some_and(|since| since != changed()) {
         widen(words);
         WIDENED.fetch_add(1, Ordering::Relaxed);
@@ -1062,6 +1065,26 @@ mod tests {
         assert_eq!(later[0], words[0] | Stream::START_WIDE);
         assert_eq!(later[1..], words[1..]);
         shown_once(900);
+    }
+
+    /// A mark another thread has just set, and still looks for what clashes with it, counts for a submission that found it set.
+    #[test]
+    fn a_submission_waits_for_marks_that_are_being_looked_at() {
+        let _one = alone();
+        let (since, looking) = (changed(), twice());
+        let words = std::thread::scope(|scope| {
+            let other = scope.spawn(|| {
+                FORCED.set(Some(true));
+                let mut words = [Stream::BARRIER_WORD | Stream::NEAR; 2];
+                submission(&mut words, Some(since));
+                words
+            });
+            std::thread::sleep(Duration::from_millis(50));
+            CHANGED.fetch_add(1, Ordering::SeqCst);
+            drop(looking);
+            other.join().unwrap()
+        });
+        assert_eq!(words[1], Stream::BARRIER_WORD);
     }
 
     #[test]

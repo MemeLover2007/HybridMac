@@ -2785,6 +2785,7 @@ mod tests {
             ("keys alone", ["", "1:Enter,9:Enter", ""], "rest A rest A rest"),
             ("gas held on the pad, a key beside it", ["0:on,1:C:2.5", "3:Enter", ""], "rest RT A+RT RT rest"),
             ("gas held for long, a key beside it, and the pad again", ["0:on,1:C:7,10:Enter", "5:Enter", ""], "rest RT A+RT RT rest A rest"),
+            ("gas held for long twice, a key beside it each time", ["0:on,1:C:5,7:C:5", "4.5:Enter,10.5:Enter", ""], "rest RT A+RT RT rest RT A+RT RT rest"),
             ("gas held for long, a click beside it", ["0:on,1:C:7,10:Enter", "", "5:C"], "rest RT rest A rest"),
             ("gas held for long, another controller comes", ["0:on,1:C:9,5:on:1,6:off:1,7:Enter", "", ""], "rest RT A+RT RT rest"),
             ("gas held for long, another controller is used", ["0:on,1:C:9,1:Enter:1,1.5:on:1,6:Enter", "", ""], "rest A+RT RT A+RT RT rest"),

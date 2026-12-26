@@ -14097,6 +14097,10 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
                 VA_ERLEDIGT(); \
             } \
         } while (0)
+        // For 3: this command and those behind it up to bis are taken in one piece, and only the first has been looked at. What the others say counts for all of it.
+#define VA_MEHRERE(bis) do { \
+            if (m4_alias == 3 && va_vorbei(w, at + len, (bis))) { VA_WEIT(); VA_ZUSATZ(); va_eigen = 1; } \
+        } while (0)
         // The barrier behind the start of a compute encoder.
 #define VA_ANFANG() do { \
             const MTL4VisibilityOptions _av = VA_VIS(va_c); \
@@ -16423,6 +16427,7 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
                             scan_at += sl;
                         }
                         if (sn >= 2) {
+                            VA_MEHRERE(last_at + last_len);
                             M4_COMPUTE;
                             M4_C_BARRIER(MTLStageDispatch);
                             M4_RESET_COMPUTE_CACHE();
@@ -16554,6 +16559,7 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
                                 id<MTLBuffer> sd_scr = sync_depth_scratch_buf(total_b, &cb_retain);
                                 if (sd_scr) {
                                     m4_ensure_resident(sd_scr);
+                                    VA_MEHRERE(last_at + last_len);
                                     M4_COMPUTE;
                                     M4_C_BARRIER(MTLStageBlit);
                                     for (int bi = 0; bi < sn; bi++) {
@@ -16899,6 +16905,7 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
                         MTLGPUAddress jga = m4_tlab_push(tlab, tlab_ptr, &tlab_used, tlab_cap, bjobs, bn * sizeof(bjobs[0]));
                         MTLGPUAddress nga = m4_tlab_push(tlab, tlab_ptr, &tlab_used, tlab_cap, &bn, sizeof(bn));
                         if (!jga || !nga) { ok = 0; break; }
+                        VA_MEHRERE(last_at + last_len);
                         M4_COMPUTE;
                         M4_FLUSH_PENDING_BAR();
                         int can_ov = rt_batch_v2 && !any_alias && m4_c_dirty == MTLStageDispatch &&
@@ -17343,6 +17350,7 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
                         MTLGPUAddress jga = m4_tlab_push(tlab, tlab_ptr, &tlab_used, tlab_cap, pjobs, pn * sizeof(pjobs[0]));
                         MTLGPUAddress nga = m4_tlab_push(tlab, tlab_ptr, &tlab_used, tlab_cap, &pn, sizeof(pn));
                         if (!jga || !nga) { ok = 0; break; }
+                        VA_MEHRERE(last_at + last_len);
                         M4_COMPUTE;
                         M4_FLUSH_PENDING_BAR();
                         int can_ov = rt_batch_v2 && !any_alias && m4_c_dirty == MTLStageDispatch &&
@@ -17483,6 +17491,7 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
 #undef VA_ANFANG
 #undef VA_ERLEDIGT
 #undef VA_ZUSATZ
+#undef VA_MEHRERE
 #undef VA_WEIT
 #undef VA_BLOCK
 #undef VA_GEWARTET

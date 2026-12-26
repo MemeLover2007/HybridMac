@@ -11438,6 +11438,26 @@ static int m4_prof_log(void)
     if (on < 0) { const char *e = getenv("WINMAC_M4_PROF_LOG"); on = !(e && e[0] == '0'); }
     return on;
 }
+// WINMAC_M4_PROF_TABLE (default 0), on top of WINMAC_M4_PASS_PROFILE=1: what every pass takes is added up and written every ten seconds in short lines that begin with GPUTIME, and the starter makes
+// a table of them that can be laid beside the one of another Mac. For someone whose Mac is slower than it should be: "./Start.command speedlog on" sets it, together with WINMAC_M4_PROF_LOG=0.
+// n > 1: in every nth picture each compute program gets an encoder of its own instead, as with WINMAC_M4_PASS_PROFILE=2, and such pictures are added up on their own: a pass can have some hundred
+// programs, and only this says which of them it is. Nothing runs side by side in such a picture, so it takes about twice as long. That is why n is large, and it is odd because a title does some of
+// its work in every 2nd, 4th or 8th picture. 1: passes only.
+static int pt_jedes(void)
+{
+    static int n = -1;
+    if (n < 0) { const char *e = getenv("WINMAC_M4_PROF_TABLE"); const int v = e && e[0] && m4_pass_profile_on() == 1 ? atoi(e) : 0; n = v > 0 ? v : 0; }
+    return n;
+}
+static int pt_fein;                                 // the submission being made is measured program by program (submit_lock)
+static u64 pt_bild;                                 // and the picture it belongs to
+static int pt_modus(int art)                        // how it is measured, as WINMAC_M4_PASS_PROFILE says it
+{
+    if (!pt_jedes()) return art;
+    pt_bild = atomic_load_explicit(&tm_bild, memory_order_relaxed);
+    pt_fein = pt_jedes() > 1 && pt_bild % (u64)pt_jedes() == 0;
+    return pt_fein ? 2 : 1;
+}
 
 // Always-on slow-CB flight recorder threshold (`WINMAC_M4_SLOW_CB_MS`, default 500 ms,
 // hard-clamped to [50, 500] ms with NaN/invalid-string guard so it can NEVER be disabled).
@@ -11980,6 +12000,7 @@ struct m4_prof_pass {
     uint8_t c_after;        // 0=none, 1..n=1-based index into m4_prof_targets[] of last target before segment
     uint8_t c_anchor_state; // 0=pre/open, 1=anchor_self, 2=post_anchor
     uint8_t _meas1_pad;
+    uint32_t ziele;         // a pass that draws: a checksum of the size and the kind of its targets (pt_ziele), 0 without WINMAC_M4_PROF_TABLE
     u64 orig_pipe_h;
     uint32_t c_ind_recs;
     uint32_t c_res_disp;
@@ -11998,6 +12019,7 @@ struct m4_prof_meas1 {
     uint8_t r_flags;
     uint8_t c_after;
     uint8_t c_anchor_state;
+    uint32_t ziele;
     u64 orig_pipe_h;
     uint32_t c_ind_recs;
     uint32_t c_res_disp;
@@ -12012,6 +12034,8 @@ struct m4_prof_slot {
     uint32_t n_pass;
     uint32_t ts_dropped;
     uint32_t pass_dropped;
+    int fein;                    // pt_fein and pt_bild of its submission
+    u64 bild;
     struct m4_prof_pass *passes; // lazily allocated per slot on first acquire (0 bytes when OFF)
 };
 
@@ -12166,8 +12190,8 @@ static int m4_prof_acquire(void) API_AVAILABLE(macos(26.0))
     if (m4_pass_profile_on() == 3 && m4_prof_n_targets < 0) m4_prof_init_targets();
     if (!m4_prof_log()) {
         static int gesagt;
-        if (!gesagt++) fprintf(stderr, "winmac_metal: WINMAC_M4_PASS_PROFILE=%d: every pass gets a time mark at its begin and its end, for the case that the GPU stops. That costs some time. The marks count %.3f million a second (the times in this log are made with 24)\n",
-                                 m4_pass_profile_on(), device.queryTimestampFrequency / 1e6);
+        if (!gesagt++) fprintf(stderr, "winmac_metal: WINMAC_M4_PASS_PROFILE=%d: every pass gets a time mark at its begin and its end, for the case that the GPU stops%s. That costs some time. The marks count %.3f million a second (the times in this log are made with 24)\n",
+                                 m4_pass_profile_on(), pt_jedes() ? " and for a table of what takes how long (WINMAC_M4_PROF_TABLE)" : "", device.queryTimestampFrequency / 1e6);
     } else if (!m4_prof_resolve_inited) {
         m4_prof_init_resolve();
         static int sizes_said = 0;
@@ -12217,6 +12241,8 @@ static int m4_prof_acquire(void) API_AVAILABLE(macos(26.0))
             m4_prof_slots[i].n_pass = 0;
             m4_prof_slots[i].ts_dropped = 0;
             m4_prof_slots[i].pass_dropped = 0;
+            m4_prof_slots[i].fein = pt_fein;
+            m4_prof_slots[i].bild = pt_bild;
             return i;
         }
     }
@@ -12281,6 +12307,7 @@ static inline void m4_prof_record_ex(int slot, uint8_t kind, int s_idx, int e_id
             p->c_after = m1->c_after;
             p->c_anchor_state = m1->c_anchor_state;
             p->_meas1_pad = 0;
+            p->ziele = m1->ziele;
             p->orig_pipe_h = m1->orig_pipe_h;
             p->c_ind_recs = m1->c_ind_recs;
             p->c_res_disp = m1->c_res_disp;
@@ -12290,7 +12317,7 @@ static inline void m4_prof_record_ex(int slot, uint8_t kind, int s_idx, int e_id
             p->ind_recs_no_off = 0; p->ind_recs_skip = 0; p->ind_recs_enc = 0;
             p->mesh_draws = 0; p->mesh_groups = 0;
             p->pipe_binds = 0; p->pipe_switches = 0;
-            p->r_flags = 0; p->c_after = 0; p->c_anchor_state = 0; p->_meas1_pad = 0;
+            p->r_flags = 0; p->c_after = 0; p->c_anchor_state = 0; p->_meas1_pad = 0; p->ziele = 0;
             p->orig_pipe_h = 0; p->c_ind_recs = 0;
             p->c_res_disp = 0; p->c_res_ind_disp = 0; p->c_res_ind_recs = 0;
         }
@@ -12424,6 +12451,94 @@ static void m4_marken_offen(int fach, u64 nr, u64 serie, int schlange) API_AVAIL
     free(pass);
 }
 
+// ---- begin tafel ----
+// The sums for WINMAC_M4_PROF_TABLE, see pt_jedes(): [0] the pictures measured pass by pass, [1] those measured program by program. Written once every ten seconds, all numbers decimal:
+//   GPUTIME w 1 FROM TO EVERY LOST UNMARKED      version 1; the time it covers in ns, on the clock of the GPUCLOCK lines; every how many pictures one is measured program by program; passes that got no
+//                                                marks, and orders that got none
+//   GPUTIME p|e PICTURES ORDERS US SPAN PASSES FULL ROWS     US: the time of the orders in us. SPAN, PASSES: from the first to the last mark of each order, and all its passes, in ticks of the marks (24 a
+//                                                us). FULL: passes there was no row left for
+//   GPUTIME + KIND:CHECKSUM:PROGRAMS:TIMES:TICKS ...         the rows of the line above. PROGRAMS: how many it had at most
+//   GPUTIME z                                    complete: a window without it was cut off
+// Nothing in them is a name. The kinds are d draw, c compute, s ray tracing structures, k copy, u upscaling; the checksum is one this library or winmac.exe made, 0 for a program of our own.
+#define PT_ZEILEN 4096
+struct pt_zeile { u64 wer, takte; uint32_t mal; uint16_t programme; uint8_t art, da; };
+static struct pt_summe { struct pt_zeile *z; u64 letztes, bilder, auftraege, us, spanne, takte, voll; int zeilen; } pt[2];
+static os_unfair_lock pt_lk = OS_UNFAIR_LOCK_INIT;
+static u64 pt_ab, pt_bis, pt_fehlen;                // this window in ns, and the passes in it that got no marks
+static _Atomic u64 pt_ohne;                         // orders without marks
+static u64 pt_misch(u64 x) { x ^= x >> 33; x *= 0xff51afd7ed558ccdull; x ^= x >> 33; x *= 0xc4ceb9fe1a85ec53ull; return x ^ x >> 33; }
+static uint32_t pt_ziele(u64 w, u64 h, uint32_t welche) { return (uint32_t)(pt_misch((w & 0xffff) << 32 | (h & 0xffff) << 16 | (welche & 0xffff)) >> 32) | 1; }
+// What a pass goes by: its first program. But which program is the first to draw depends on what is in the picture, so a pass that draws goes by its targets. Only a single draw of a few corners, an
+// effect over the whole of them, goes by its program too.
+static u64 pt_wer(const struct m4_prof_pass *p)
+{
+    if (p->kind == 4) return 0;
+    if (p->kind == 0 && (p->n_pipes != 1 || p->direct_draws != 1 || p->ind_draws || p->mesh_draws || p->direct_verts > 6)) return (u64)p->ziele << 32;
+    return m4_ph_get(p->pipe_h);
+}
+static void pt_dazu(struct pt_summe *s, uint8_t art, u64 wer, unsigned programme, u64 takte)
+{
+    s->takte += takte;
+    for (u64 i = pt_misch(wer ^ art), n = 0; n < PT_ZEILEN; i++, n++) {
+        struct pt_zeile *z = &s->z[i & (PT_ZEILEN - 1)];
+        if (!z->da) { *z = (struct pt_zeile){ .wer = wer, .art = art, .da = 1 }; s->zeilen++; }
+        else if (z->wer != wer || z->art != art) continue;
+        z->mal++;
+        z->takte += takte;
+        if (programme > z->programme) z->programme = (uint16_t)(programme > 65535 ? 65535 : programme);
+        return;
+    }
+    s->voll++;
+}
+static void pt_schreiben(void)                      // and begins again. pt_lk held
+{
+    static const char kurz[5] = { 'd', 'c', 's', 'k', 'u' };
+    hf_sag("GPUTIME w 1 %llu %llu %d %llu %llu\n", pt_ab, pt_bis, pt_jedes(), pt_fehlen, (u64)atomic_exchange(&pt_ohne, 0));
+    for (int f = 0; f < 2; f++) {
+        struct pt_summe *s = &pt[f];
+        char t[4000];
+        int k = 0;
+        if (!s->auftraege) continue;
+        hf_sag("GPUTIME %c %llu %llu %llu %llu %llu %llu %d\n", f ? 'e' : 'p', s->bilder, s->auftraege, s->us, s->spanne, s->takte, s->voll, s->zeilen);
+        for (int i = 0; i < PT_ZEILEN; i++) {
+            const struct pt_zeile *z = &s->z[i];
+            if (!z->da) continue;
+            k += snprintf(t + k, sizeof t - (size_t)k, " %c:%016llx:%u:%u:%llu", kurz[z->art < 5 ? z->art : 0], z->wer, z->programme, z->mal, z->takte);
+            if (k > (int)sizeof t - 80) { hf_sag("GPUTIME +%s\n", t); k = 0; }
+        }
+        if (k) hf_sag("GPUTIME +%s\n", t);
+        memset(s->z, 0, PT_ZEILEN * sizeof *s->z);
+        const u64 letztes = s->letztes;
+        *s = (struct pt_summe){ .z = s->z, .letztes = letztes };
+    }
+    hf_sag("GPUTIME z\n");
+}
+// An order that has ended well: its passes, its `n` marks, when it ran (s) and the picture it belongs to.
+static void pt_auftrag(const struct m4_prof_pass *pass, int passes, const u64 *ts, int n, int fehlen, double von, double bis, int fein, u64 bild)
+{
+    struct pt_summe *s = &pt[fein != 0];
+    u64 erste = 0, letzte = 0;
+    for (int i = 0; i < n; i++) if (ts[i] && ts[i] != ~0ull) { if (!erste) erste = ts[i]; letzte = ts[i]; }
+    os_unfair_lock_lock(&pt_lk);
+    if (!s->z && !(s->z = calloc(PT_ZEILEN, sizeof *s->z))) { os_unfair_lock_unlock(&pt_lk); return; }
+    if (pt_ab && bis * 1e9 >= (double)pt_ab + 10e9) { pt_schreiben(); pt_ab = 0; pt_bis = 0; pt_fehlen = 0; }
+    if (!pt_ab) pt_ab = (u64)(von * 1e9);
+    if (bis * 1e9 > (double)pt_bis) pt_bis = (u64)(bis * 1e9);
+    if (bild + 1 > s->letztes) { s->bilder++; s->letztes = bild + 1; }      // the orders of a picture end in turn, those of the next one behind them
+    s->auftraege++;
+    s->us += (u64)((bis - von) * 1e6);
+    if (letzte > erste) s->spanne += letzte - erste;
+    pt_fehlen += (u64)fehlen;
+    for (int i = 0; i < passes; i++) {
+        const struct m4_prof_pass *p = &pass[i];
+        const u64 a = p->s_idx < n ? ts[p->s_idx] : 0, b = p->e_idx < n ? ts[p->e_idx] : 0;
+        if (!a || !b || a == ~0ull || b == ~0ull) { pt_fehlen++; continue; }
+        pt_dazu(s, p->kind, pt_wer(p), (unsigned)p->n_pipes + p->pipes_overflow, b > a ? b - a : 0);
+    }
+    os_unfair_lock_unlock(&pt_lk);
+}
+// ---- end tafel ----
+
 // The marks go back: invalid, so that the next order in this place cannot be taken for finished because of them.
 static void m4_prof_frei(struct m4_prof_slot *s) API_AVAILABLE(macos(26.0))
 {
@@ -12448,6 +12563,12 @@ static void m4_prof_finish(int slot, u64 serial, int schlange, double cb_gpu_sta
         else m4_marken(s->passes, (int)s->n_pass, d.bytes, (int)n, (int)(s->ts_dropped + s->pass_dropped), serial, zt_schlange(schlange), cb_gpu_start_s, 0, nr >= 4);
         m4_prof_frei(s);
         return;
+    }
+    if (pt_jedes() && valid_time && s->heap && s->passes && s->n_pass) {
+        NSData *d = [s->heap resolveCounterRange:NSMakeRange(0, s->n_ts)];
+        if (d.length >= s->n_ts * sizeof(MTL4TimestampHeapEntry))
+            pt_auftrag(s->passes, (int)s->n_pass, d.bytes, (int)s->n_ts, (int)(s->ts_dropped + s->pass_dropped), cb_gpu_start_s, cb_gpu_end_s, s->fein, s->bild);
+        else atomic_fetch_add_explicit(&pt_ohne, 1, memory_order_relaxed);
     }
     if (!m4_prof_log() && cb_gpu_ms < m4_slow_cb_ms()) { m4_prof_frei(s); return; }
     if (s->heap && s->passes && s->n_ts >= 2 && s->n_pass > 0 && valid_time) {
@@ -13932,6 +14053,7 @@ static void m4_commit_cb(id<MTL4CommandAllocator> al, id<MTL4CommandBuffer> cb, 
             m4_prof_finish(prof_slot, teil_von, nq_block ? 1 : 0, (start > 0.0 && end > start) ? start : 0.0, (start > 0.0 && end > start) ? end : 0.0, is_err ? 1 : 0);
         } else if (m4_pass_profile_on() > 0) {
             atomic_fetch_add_explicit(&m4_prof_no_slot_cbs, 1, memory_order_relaxed);
+            atomic_fetch_add_explicit(&pt_ohne, 1, memory_order_relaxed);
             static _Atomic int ohne_n;
             if (is_err && atomic_fetch_add(&ohne_n, 1) < 16) hf_sag("[winmac-hang] order of submission %llu (%s queue): it got no time marks, %s\n", teil_von, zt_schlange(nq_block ? 1 : 0),
                                                                     prof_slot == -1 ? "all places for them were taken" : "Metal gave out no counter heap, or there was no memory for it");
@@ -14383,7 +14505,7 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
         int rt_scratch_slot = -1;
         u64 rt_scratch_used = 0;
         NSMutableArray *cb_retain = nil;
-        const int prof_mode = m4_pass_profile_on();
+        const int prof_mode = pt_modus(m4_pass_profile_on());
         int prof_slot = prof_mode ? m4_prof_acquire() : -1;
         int prof_c_s = -1, prof_r_s = -1;
         uint32_t prof_c_ops = 0, prof_r_ops = 0;
@@ -14402,6 +14524,7 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
         u64 prof_r_mesh_groups = 0;
         uint32_t prof_r_pipe_binds = 0, prof_r_pipe_switches = 0;
         uint8_t prof_r_flags = 0;
+        uint32_t prof_r_ziele = 0;
         u64 prof_c_orig_pipe = 0;
         uint8_t prof_c_anchor_seen = 0, prof_c_anchor_state = 0;
         uint8_t prof_c_last_tgt = 0, prof_c_after = 0;
@@ -14497,7 +14620,7 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
                         .ind_recs_enc = prof_r_ind_recs_enc, \
                         .mesh_draws = prof_r_mesh_draws, .mesh_groups = prof_r_mesh_groups, \
                         .pipe_binds = prof_r_pipe_binds, .pipe_switches = prof_r_pipe_switches, \
-                        .r_flags = prof_r_flags \
+                        .r_flags = prof_r_flags, .ziele = prof_r_ziele \
                     }; \
                     m4_prof_record_ex(prof_slot, 0, prof_r_s, _pe, pass_w, pass_h, prof_r_ops, prof_r_pipe, \
                                       prof_r_pipes, prof_r_npipes, prof_r_pipes_ovf, \
@@ -16375,6 +16498,7 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
                     prof_r_mesh_draws = 0; prof_r_mesh_groups = 0;
                     prof_r_pipe_binds = 0; prof_r_pipe_switches = 0;
                     prof_r_flags = 0;
+                    if (pt_jedes()) prof_r_ziele = pt_ziele(o[48], o[49], new_att_mask);
                 }
                 re4 = [m4_cb renderCommandEncoderWithDescriptor:pass];
                 if (!re4) { ok = 0; break; }

@@ -91,7 +91,9 @@ class Modul:
         elif c==INE: typwert();wert();typwert();typ=m._t(T[0])
         elif c==SHU: typwert();wert();typwert();k=m.typen[m._t(T[2])][1][0];q=m.typen[m._t(T[0])][1][1];typ=next((j for j,x in enumerate(m.typen) if x[0]==10 and x[1][:2]==[k,q]),m._t(T[0]))
         elif c==CMP: typwert();wert();rest();typ=m.i1 if m.typen[m._t(T[0])][0]!=10 else -1
-        elif c==SEL: typwert();wert();typwert();rest();typ=m._t(T[0])
+        elif c==SEL:
+            typwert();wert();typwert();rest();typ=m._t(T[0])
+            if typ==-2 and T[1][1]<len(m.wt): typ=m._t(T[1])                      # Adressrechnung ? : fester Zeiger. So prueft Apples Umwandler jedes Schreiben, und nur der feste nennt den Typ
         elif c==PHI:
             typ=o[0];T.append(('x',o[0]));i=1
             while i+1<len(o): r=o[i];r=-(r>>1) if r&1 else r>>1;T.append(('s',n-r));T.append(('x',o[i+1]));i+=2

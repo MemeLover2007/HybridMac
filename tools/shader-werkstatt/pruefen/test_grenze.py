@@ -19,8 +19,12 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.dont_write_bytecode = True
 sys.path[:0] = [str(HERE.parent), str(HERE.parent/'optimierer'), str(HERE)]
+import adrwache                                                    # noqa: E402
+import irexakt3                                                    # noqa: E402
 import irgrenze                                                    # noqa: E402
+import irmarke                                                     # noqa: E402
 import irsprung                                                    # noqa: E402
+import irzaun3                                                     # noqa: E402
 import kette                                                       # noqa: E402
 import werkstatt                                                   # noqa: E402
 from beweisen import BEWEISE                                       # noqa: E402
@@ -232,6 +236,17 @@ class Lengths(unittest.TestCase):
                 for p in (bitcode(t), new):
                     run = Buffers(p, [(5, 10, TABLE, OUT)], world(5, [0, 60]))
                     self.assertEqual(run.shows[0][0][1:], ((1024 if other != 'null' else 0)+(84 if '.m =' in place else 80), 5))
+
+    def test_every_step_sees_where_a_checked_write_goes(self):
+        """The converter calculates the address first and then chooses. An address calculation has no type of its own, so the fixed address has to tell it."""
+        for left in (True, False):
+            sides = ['ptr addrspace(1) %w.a', 'ptr addrspace(1) '+NOWHERE][::1 if left else -1]
+            t = program(entry('a', 1), enough('w', 'a', 40, 'more' if left else 'less')[0], '  %w.a = getelementptr inbounds i8, ptr addrspace(1) %a.b, i64 40\n', '  %w.p = select i1 %w.c, {}, {}\n'.format(*sides),
+                        '  store i32 %l, ptr addrspace(1) %w.p, align 4\n')
+            m = module(t)
+            write = next(e for e in m.ein if e.code == STORE)
+            self.assertEqual([look(m, write.teile[0][1]) for look in (irexakt3.raum, adrwache.raum, irmarke.raum, irzaun3._raum)], [1]*4)
+            self.rule(t, 0)
 
     def test_a_pointer_that_goes_on(self):
         two = entry('a', 1)+entry('b', 2)+pointer('x', 'a', 40)+pointer('y', 'b', 8, 'less')

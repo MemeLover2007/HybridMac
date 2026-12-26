@@ -48,6 +48,7 @@ declare i32 @air.simd_ballot.i32(i1)
 declare i32 @air.simd_min.s.i32(i32)
 declare i32 @air.min.u.i32(i32, i32)
 declare i32 @llvm.smax.i32(i32, i32)
+declare i32 @llvm.smin.i32(i32, i32)
 declare i32 @llvm.umax.i32(i32, i32)
 ''' % (body, end)
 
@@ -107,7 +108,8 @@ def signed(v, bits=32):
 
 
 STEP = {0: lambda a, b, n: a+b, 1: lambda a, b, n: a-b, 2: lambda a, b, n: a*b, 7: lambda a, b, n: a << (b & n-1), 8: lambda a, b, n: a >> (b & n-1),
-        9: lambda a, b, n: signed(a, n) >> (b & n-1), 10: lambda a, b, n: a & b, 11: lambda a, b, n: a | b, 12: lambda a, b, n: a ^ b}
+        9: lambda a, b, n: signed(a, n) >> (b & n-1), 10: lambda a, b, n: a & b, 11: lambda a, b, n: a | b, 12: lambda a, b, n: a ^ b,
+        3: lambda a, b, n: a//b, 5: lambda a, b, n: a % b}
 ASK = {32: lambda a, b: a == b, 33: lambda a, b: a != b, 34: lambda a, b: a > b, 35: lambda a, b: a >= b, 36: lambda a, b: a < b, 37: lambda a, b: a <= b}
 ASK.update({k+4: ASK[k] for k in (34, 35, 36, 37)})
 
@@ -160,7 +162,7 @@ def addresses(text, numbers, memory=lambda a: 7, most=400):
                 if 'atomic' in name:
                     out.append((STORE, *a[0]))
                 value[e.wert] = 7 if 'atomic' in name else min(a) if '.min.u' in name else max(a) if 'umax' in name else max(a, key=signed) if 'smax' in name \
-                    else a[0] if 'simd' in name else (a[0] & -a[0]).bit_length()-1 if a[0] else 32
+                    else min(a, key=signed) if 'smin' in name else a[0] if 'simd' in name else (a[0] & -a[0]).bit_length()-1 if a[0] else 32
             elif e.code == RET:
                 return out
             elif e.code == BR:
@@ -292,6 +294,27 @@ class Places(unittest.TestCase):
         self.same(program('  %i = and i32 %n, 1023\n  %j = sub i32 %i, 1\n'+write('v', '%j')), changed=(0, 1))
         self.same(program('  %i = and i32 %n, 1023\n  %j = sub i32 %i, 1\n  %k = call i32 @llvm.smax.i32(i32 %j, i32 0)\n'+write('v', '%k')), changed=(1, 0))
 
+    def test_a_number_that_is_called_never_negative_never_is(self):
+        """Every step with every mix of a number nobody knows, small ones and fixed ones, and every question about a number, before a jump and in a choice. A write
+        takes the new address only where the check says that its number is never negative, so all addresses have to stay the same for all inputs."""
+        two = ['%s i32 {0}, {1}' % s for s in ('add', 'sub', 'mul', 'and', 'or', 'xor')]+['select i1 %c, i32 {0}, i32 {1}']
+        two += ['call i32 @%s.i32(i32 {0}, i32 {1})' % s for s in ('llvm.smin', 'llvm.smax', 'air.min.u', 'llvm.umax')]
+        one = ['%s i32 {0}, %d' % x for x in (('shl', 1), ('shl', 20), ('lshr', 1), ('lshr', 4), ('ashr', 1), ('ashr', 4), ('udiv', 3), ('urem', 100))]
+        known, fixed = ('%n', '%low', '%few'), ('5', '-3', '1073741824')
+        steps = [s.format(a, b) for s in two for a in known+fixed for b in known+fixed if a in known or b in known]+[s.format(a) for s in one for a in known]
+        t = '  %low = and i32 %n, 1023\n  %few = lshr i32 %m, 27\n'
+        t += ''.join('  %%s%d = %s\n%s' % (i, s, write('v%d' % i, '%%s%d' % i)) for i, s in enumerate(steps))
+        self.assertGreater(self.same(program(t))['schieb'], 100)
+        t = ''
+        for i, (ask, k) in enumerate((ask, k) for ask in 'eq ne ugt uge ult ule sgt sge slt sle'.split() for k in (-5, 0, 7)):
+            t += '  %%q%d = icmp %s i32 %%n, %d\n' % (i, ask, k)
+            for side, (a, b) in dict(yes=('%n', 5), no=(5, '%n')).items():
+                x = '%d.%s' % (i, side)
+                t += '  %%c%s = select i1 %%q%d, i32 %s, i32 %s\n%s' % (x, i, a, b, write('w'+x, '%c'+x))
+                t += '  br i1 %%q%d, label %%%s, label %%%s\nin%s:\n' % (i, *(('in'+x, 'on'+x) if side == 'yes' else ('on'+x, 'in'+x)), x)
+                t += '%s  %%t%s = add i32 %%n, -3\n%s  br label %%on%s\non%s:\n' % (write('n'+x, '%n'), x, write('m'+x, '%t'+x), x, x)
+        self.assertGreater(self.same(program(t))['schieb'], 20)
+
     def test_a_counter_is_never_negative(self):
         """for (i = 0; i < 8; i++) b[i] = 7;  and the same with a limit nobody knows"""
         for limit, changed in (('icmp ult i32 %j, 8', (1, 0)), ('icmp ult i32 %j, %m', (0, 1))):
@@ -314,7 +337,8 @@ class Places(unittest.TestCase):
     def test_the_question_has_to_fit_the_mark(self):
         """-2 is another "nothing" than -1. Whoever asks for both has to exclude both."""
         for asks, changed in ((('ne i32 %n, -1',), (0, 1)), (('ne i32 %n, -2',), (0, 1)), (('ne i32 %n, -1', 'ne i32 %n, -2'), (1, 0)), (('sgt i32 %n, -1',), (1, 0)),
-                              (('ne i32 %n, 2147483647',), (0, 1)), (('ult i32 %n, 99',), (1, 0)), (('ult i32 %n, %m',), (0, 1)), (('slt i32 %n, 99',), (0, 1))):
+                              (('ne i32 %n, 2147483647',), (0, 1)), (('ult i32 %n, 99',), (1, 0)), (('ult i32 %n, %m',), (0, 1)), (('slt i32 %n, 99',), (0, 1)),
+                              (('ugt i32 %n, 5',), (0, 1)), (('uge i32 %n, 5',), (0, 1))):
             t = '  %e1 = icmp eq i32 %n, -1\n  %e2 = icmp eq i32 %n, -2\n  %e = or i1 %e1, %e2\n  %r = select i1 %e, i32 1, i32 2\n'+show('%r')
             for i, a in enumerate(asks):
                 t += '  %%a%d = icmp %s\n  br i1 %%a%d, label %%g%d, label %%end\ng%d:\n' % (i, a, i, i, i)
@@ -363,6 +387,7 @@ class Places(unittest.TestCase):
                 (ask, 'sub i32 %w, %bit', 'ne i32 %bit, %w', (1, 0)), (ask, 'xor i32 %w, %bit', 'ne i32 %rest, 0', (1, 0)),
                 (ask, 'xor i32 %w, %bit', 'ne i32 %w, %n', (0, 1)), (ask, 'xor i32 %w, %bit', 'ugt i32 %w, 9', (0, 1)),
                 (ask, 'or i32 %w, %bit', 'ne i32 %w, %bit', (0, 1)), (ask, 'xor i32 %w, %m', 'ne i32 %w, %bit', (0, 1)),
+                (ask, 'and i32 %w, %bit', 'ne i32 %w, %bit', (0, 1)), (ask, 'add i32 %w, %bit', 'ne i32 %w, %bit', (0, 1)),
                 ('  br label %loop\n', 'xor i32 %w, %bit', 'ne i32 %w, %bit', (0, 1))):
             for access, alone in ((read, False), (write, True)):   # with and without the first thread. Never negative is enough for a place that writes, too
                 t = start+'''loop:
@@ -379,6 +404,24 @@ class Places(unittest.TestCase):
 end:
 '''.format(less, go)
                 self.same(program(t.replace(first, '').replace('%w', '%mask') if alone else t), changed=changed)
+
+    def test_a_question_says_nothing_about_a_pointer_of_the_round_before(self):
+        self.same(program('''  br label %loop
+loop:
+  %i = phi i32 [ %n, %entry ], [ %m, %next ]
+  %old = phi ptr addrspace(1) [ %b, %entry ], [ %v.p, %next ]
+  %round = phi i32 [ 0, %entry ], [ %more, %next ]
+'''+place('v', '%i')+'''  %none = icmp eq i32 %i, -1
+  br i1 %none, label %next, label %go
+go:
+  %x = load i32, ptr addrspace(1) %old, align 4
+  br label %next
+next:
+  %more = add i32 %round, 1
+  %on = icmp ult i32 %more, 3
+  br i1 %on, label %loop, label %end
+end:
+'''), changed=(0, 1))
 
     def test_who_calculates_stands_in_the_mask_of_all_who_do(self):
         """firstbitlow(WaveActiveBallot(true)) is never -1. Of those for whom something is true there may be none, and in a program that paints, this thread may be

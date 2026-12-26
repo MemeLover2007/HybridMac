@@ -436,6 +436,10 @@ pub(crate) fn shown_once(id: u64) {
     let Some(t) = held.as_mut() else { return };
     for (first, own, rows) in t.of.remove(&id).unwrap_or_default() {
         for k in 0..rows {
+            // (What has its address next may be no title memory, and nobody marks that: the watch is not to ask about it.)
+            if let Some(row) = numbered(own + k) {
+                row.twice.store(0, Ordering::SeqCst);
+            }
             let root = t.under.remove(&(own + k)).unwrap_or(first + k);
             if let Some(left) = t.spans.get_mut(&root) {
                 left.retain(|&n| n != own + k);
@@ -1126,5 +1130,6 @@ mod tests {
         watch_arguments([span + 0x200].into_iter());
         assert!(!none() && clash(at(18), 1), "nothing is relied on any more");
         shown_once(901);
+        assert!(seen(span + 0x300) && seen(a), "whoever has the address now");
     }
 }

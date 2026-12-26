@@ -6475,6 +6475,9 @@ static NTSTATUS present(void *p)
         atomic_fetch_add(&m4_pres_draw_wait_ns, a->waited_ns);
         if (!drawable) {
             drawable_interp = nil;
+#ifdef WINMAC_HAVE_FSR4
+            atomic_fetch_add(&fsr4_presents, 1);     // the title made this picture all the same: FSR 4 goes on from it
+#endif
             a->cpu_ns = now_ns() - start;
             return 0;
         }

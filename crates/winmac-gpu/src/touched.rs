@@ -14,7 +14,9 @@
 //!   wires over the upscaled picture nine times each, has nothing left to do then and is not used.
 //! - [`Touched::Cells`], no colour target and a pixel program that writes memory: the draw again, moved to the four corners
 //!   of a cell. A straight edge then reaches each cell it touches. Such a program is asked more than once for a cell in any
-//!   case: with conservative rasterization, triangles that share an edge touch the same cells.
+//!   case: with conservative rasterization, triangles that share an edge touch the same cells. With no colour and no depth
+//!   target there is nothing but memory a pixel program could write ([`Asked::pixel`]), whatever is known of it: views of a
+//!   descriptor table are not.
 //!
 //! `WINMAC_CONSERVATIVE_RASTER=wires`, `cells` or `1` (both); unset or `0`: off.
 
@@ -46,8 +48,10 @@ pub(crate) struct Asked {
     pub(crate) blends: bool,
     /// Its stencil operations give the same when done twice.
     pub(crate) stencil_twice: bool,
-    /// One of its programs writes memory.
+    /// One of its programs is known to write memory.
     pub(crate) writes: bool,
+    /// It has a pixel program.
+    pub(crate) pixel: bool,
 }
 
 /// What of `a` is drawn again.
@@ -55,7 +59,7 @@ pub(crate) fn kind(a: Asked) -> Touched {
     if !a.triangles || a.blends || !a.stencil_twice {
         return Touched::No;
     }
-    match (a.writes, a.targets, a.depth) {
+    match (a.writes || a.pixel && a.targets == 0 && !a.depth, a.targets, a.depth) {
         (true, 0, _) => Touched::Cells,
         (false, _, true) => Touched::Thin,
         _ => Touched::No,
@@ -117,8 +121,8 @@ pub(crate) fn on(t: Touched) -> bool {
 mod tests {
     use super::*;
 
-    const WIRE: Asked = Asked { triangles: true, targets: 4, depth: true, blends: false, stencil_twice: true, writes: false };
-    const LIGHT: Asked = Asked { triangles: true, targets: 0, depth: false, blends: false, stencil_twice: true, writes: true };
+    const WIRE: Asked = Asked { triangles: true, targets: 4, depth: true, blends: false, stencil_twice: true, writes: false, pixel: true };
+    const LIGHT: Asked = Asked { triangles: true, targets: 0, depth: false, blends: false, stencil_twice: true, writes: true, pixel: true };
 
     #[test]
     fn wires_and_light_cells_are_told_apart() {
@@ -126,6 +130,11 @@ mod tests {
         assert_eq!(kind(Asked { targets: 0, ..WIRE }), Touched::Thin);
         assert_eq!(kind(LIGHT), Touched::Cells);
         assert_eq!(kind(Asked { depth: true, ..LIGHT }), Touched::Cells);
+        // The title's own: its lights write a view of a table, which its programs' notes do not say. A shadow map without a
+        // pixel program is a wire's, and with no target at all and no pixel program there is nothing to draw.
+        assert_eq!(kind(Asked { writes: false, ..LIGHT }), Touched::Cells);
+        assert_eq!(kind(Asked { targets: 0, pixel: false, ..WIRE }), Touched::Thin);
+        assert_eq!(kind(Asked { writes: false, pixel: false, ..LIGHT }), Touched::No);
     }
 
     #[test]

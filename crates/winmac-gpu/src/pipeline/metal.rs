@@ -164,8 +164,9 @@ fn scene_wire(g: &GraphicsState, blend: &D3D12_BLEND_DESC, stencil_on: bool) -> 
 }
 
 /// What a pipeline that asks for conservative rasterization draws; `None` for one that does not. `plain`: triangles as the
-/// title gives them, with no geometry program of ours. `writes`: one of its programs writes memory.
-fn touched_asked(g: &GraphicsState, plain: bool, writes: bool) -> Option<touched::Asked> {
+/// title gives them, with no geometry program of ours. `writes`: one of its programs is known to write memory. `pixel`: it
+/// has a pixel program.
+fn touched_asked(g: &GraphicsState, plain: bool, writes: bool, pixel: bool) -> Option<touched::Asked> {
     if g.rasterizer.ConservativeRaster.0 == 0 {
         return None;
     }
@@ -183,6 +184,7 @@ fn touched_asked(g: &GraphicsState, plain: bool, writes: bool) -> Option<touched
             .any(|i| blend.RenderTarget[if independent { i } else { 0 }].BlendEnable.as_bool()),
         stencil_twice: !d.StencilEnable.as_bool() || [&d.FrontFace, &d.BackFace].iter().all(|f| replay_safe_stencil(f)),
         writes,
+        pixel,
     })
 }
 
@@ -810,7 +812,8 @@ impl MetalPipeline {
         let writes = stages.iter().any(|(s, _)| {
             s.translated().is_none_or(|t| t.host.memory_writes || t.host.heap_writes || !t.host.root_uavs.is_empty())
         });
-        let asked = touched_asked(g, geometry.is_none() && rect_inputs.is_empty() && !rect_direct_vs, writes);
+        let pixel = stages.iter().any(|&(_, v)| v == Visibility::Pixel);
+        let asked = touched_asked(g, geometry.is_none() && rect_inputs.is_empty() && !rect_direct_vs, writes, pixel);
         let raster = Raster {
             scene_wire: raster.scene_wire && !writes,
             touched: asked.map_or(Touched::No, touched::kind),

@@ -12994,6 +12994,7 @@ static void m4_hoist_diag_note(uint16_t cmd, uint32_t bar_tag, u64 n_jobs, u64 p
 // Extended shader list from 24 to 128 (+ overflow counters + sync-free direct/indirect draw counts).
 #define M4_BB_MAX_CS_PIPES 128
 #define M4_BB_MAX_RS_PIPES 128
+#define M4_BB_LETZTE 128                            // a power of two
 struct m4_cb_blackbox {
     u64 words;
     uint32_t n_render, n_comp_enc, n_disp, n_ind_c, n_ind_d, n_ind_d_recs, n_draw_direct;
@@ -13006,6 +13007,9 @@ struct m4_cb_blackbox {
     u64 last_cs_pipe, last_rs_pipe;
     u64 cs_pipes[M4_BB_MAX_CS_PIPES];
     u64 rs_pipes[M4_BB_MAX_RS_PIPES];
+    // The lists above hold the first ones, each once. An order often stops far behind them, so here is every change of the pipeline too, the last M4_BB_LETZTE of them, in a ring.
+    uint32_t cs_wechsel, rs_wechsel;
+    u64 cs_letzte[M4_BB_LETZTE], rs_letzte[M4_BB_LETZTE];
     uint32_t gen;                                   // the number of this fill (m4_bb_schon), 0: none yet
 };
 static struct m4_cb_blackbox m4_cb_bb[64];
@@ -13038,6 +13042,7 @@ static inline int m4_bb_schon(struct m4_cb_blackbox *b, int art, u64 h, const u6
 static inline void m4_bb_note_cs(struct m4_cb_blackbox *b, u64 pipe_h)
 {
     if (!pipe_h) return;
+    if (b->last_cs_pipe != pipe_h) b->cs_letzte[b->cs_wechsel++ % M4_BB_LETZTE] = pipe_h;
     b->last_cs_pipe = pipe_h;
     if (b->n_cs_pipes > 0 && b->cs_pipes[b->n_cs_pipes - 1] == pipe_h) return;
     if (m4_bb_schon(b, 0, pipe_h, b->cs_pipes, b->n_cs_pipes, M4_BB_MAX_CS_PIPES)) return;
@@ -13048,6 +13053,7 @@ static inline void m4_bb_note_cs(struct m4_cb_blackbox *b, u64 pipe_h)
 static inline void m4_bb_note_rs(struct m4_cb_blackbox *b, u64 pipe_h)
 {
     if (!pipe_h) return;
+    if (b->last_rs_pipe != pipe_h) b->rs_letzte[b->rs_wechsel++ % M4_BB_LETZTE] = pipe_h;
     b->last_rs_pipe = pipe_h;
     if (b->n_rs_pipes > 0 && b->rs_pipes[b->n_rs_pipes - 1] == pipe_h) return;
     if (m4_bb_schon(b, 1, pipe_h, b->rs_pipes, b->n_rs_pipes, M4_BB_MAX_RS_PIPES)) return;
@@ -13057,7 +13063,33 @@ static inline void m4_bb_note_rs(struct m4_cb_blackbox *b, u64 pipe_h)
 
 static _Atomic u64 m4_bb_err_dumps = 0;
 
-static void m4_dump_slow_cb_blackbox(int bb_slot, u64 serial, int is_final, double gpu_ms,
+// Eight programs in a line, by their DXIL hash. One the title did not make has none: then the pipeline's handle. `wechsel`: `l` is a ring with so many entries made, else 0.
+static void m4_bb_liste(const char *was, const u64 *l, uint32_t n, uint32_t wechsel)
+{
+    const uint32_t ab = wechsel > n ? wechsel - n : 0;
+    char s[8 * 24 + 1];
+    for (uint32_t i = 0; i < n;) {
+        const uint32_t von = i;
+        int k = 0;
+        for (; i < n && i < von + 8; i++) {
+            const u64 p = l[wechsel ? (ab + i) % n : i], dx = m4_ph_get(p);
+            k += snprintf(s + k, sizeof s - (size_t)k, dx ? " %016llx" : " pipe:0x%llx", (unsigned long long)(dx ? dx : p));
+        }
+        fprintf(stderr, "  [%s %u-%u/%u]%s\n", was, ab + von + 1, ab + i, wechsel ? wechsel : n, s);
+    }
+}
+// What the box says of the last programs, for as many as fit. All of them are there if it was no more; then the first ones, each once, need not be said as well.
+static void m4_bb_programme(const struct m4_cb_blackbox *b)
+{
+    const uint32_t c = b->cs_wechsel < M4_BB_LETZTE ? b->cs_wechsel : M4_BB_LETZTE, r = b->rs_wechsel < M4_BB_LETZTE ? b->rs_wechsel : M4_BB_LETZTE;
+    if (b->cs_wechsel > c) m4_bb_liste("slow-cb-cs first ones, each once", b->cs_pipes, b->n_cs_pipes, 0);
+    m4_bb_liste("slow-cb-cs in order", b->cs_letzte, c, b->cs_wechsel);
+    if (b->rs_wechsel > r) m4_bb_liste("slow-cb-rs first ones, each once", b->rs_pipes, b->n_rs_pipes, 0);
+    m4_bb_liste("slow-cb-rs in order", b->rs_letzte, r, b->rs_wechsel);
+}
+
+// `teil_von`, `schlange`: the submission it belongs to and its queue. `serial` is 0 for a part of one.
+static void m4_dump_slow_cb_blackbox(int bb_slot, u64 serial, u64 teil_von, int schlange, int is_final, double gpu_ms,
                                      int prof_slot, int is_err, long err_code)
 {
     if (bb_slot < 0 || bb_slot >= 64) return;
@@ -13077,13 +13109,14 @@ static void m4_dump_slow_cb_blackbox(int bb_slot, u64 serial, int is_final, doub
                     "[winmac-m4-slow-cb] serial=%llu status=%s err_dump=#%llu(header-only,cap=16) prof=%s final=%d split=%u "
                     "gpu_ms=%.2f words=%llu done_serial=%llu inflight=%d "
                     "encs(render=%u,comp=%u) pipes(cs=%u,cs_ovf=%u,rs=%u,rs_ovf=%u) "
-                    "last_cs=0x%llx(dxil=%016llx) last_rs=0x%llx(dxil=%016llx)\n",
+                    "last_cs=0x%llx(dxil=%016llx) last_rs=0x%llx(dxil=%016llx) submission=%llu queue=%s\n",
                     (unsigned long long)serial, st_str, (unsigned long long)err_idx, prof_str, is_final, (unsigned)b->is_split,
                     gpu_ms, (unsigned long long)b->words, (unsigned long long)done_s, infl,
                     b->n_render, b->n_comp_enc,
                     (unsigned)b->n_cs_pipes, b->cs_pipes_overflow, (unsigned)b->n_rs_pipes, b->rs_pipes_overflow,
                     (unsigned long long)b->last_cs_pipe, (unsigned long long)m4_ph_get(b->last_cs_pipe),
-                    (unsigned long long)b->last_rs_pipe, (unsigned long long)m4_ph_get(b->last_rs_pipe));
+                    (unsigned long long)b->last_rs_pipe, (unsigned long long)m4_ph_get(b->last_rs_pipe),
+                    (unsigned long long)teil_von, zt_schlange(schlange));
             return;
         }
     }
@@ -13092,7 +13125,7 @@ static void m4_dump_slow_cb_blackbox(int bb_slot, u64 serial, int is_final, doub
             "pres(val=%llu,done=%llu,waited=%llu) "
             "encs(render=%u,comp=%u) ops(disp=%u,ind_c=%u,ind_d=%u,ind_d_recs=%u,dir_d=%u,dir_verts=%llu,blas=%u,tlas=%u,rt_dec=%u,rt_pos=%u,as_cp=%u,blit=%u) "
             "pipes(cs=%u,cs_ovf=%u,rs=%u,rs_ovf=%u) "
-            "last_cs=0x%llx(dxil=%016llx) last_rs=0x%llx(dxil=%016llx)\n",
+            "last_cs=0x%llx(dxil=%016llx) last_rs=0x%llx(dxil=%016llx) submission=%llu queue=%s\n",
             (unsigned long long)serial, st_str, prof_str, is_final, (unsigned)b->is_split, gpu_ms, (unsigned long long)b->words,
             (unsigned long long)done_s, infl,
             (unsigned long long)b->pres_val, (unsigned long long)b->pres_done_val, (unsigned long long)b->q4_pres_waited,
@@ -13101,19 +13134,9 @@ static void m4_dump_slow_cb_blackbox(int bb_slot, u64 serial, int is_final, doub
             b->n_blas, b->n_tlas, b->n_rt_dec, b->n_rt_pos, b->n_as_cp, b->n_blit,
             (unsigned)b->n_cs_pipes, b->cs_pipes_overflow, (unsigned)b->n_rs_pipes, b->rs_pipes_overflow,
             (unsigned long long)b->last_cs_pipe, (unsigned long long)m4_ph_get(b->last_cs_pipe),
-            (unsigned long long)b->last_rs_pipe, (unsigned long long)m4_ph_get(b->last_rs_pipe));
-    for (uint16_t i = 0; i < b->n_cs_pipes; i++) {
-        u64 ph = b->cs_pipes[i];
-        fprintf(stderr, "  [slow-cb-cs %u/%u] pipe=0x%llx dxil=%016llx\n",
-                (unsigned)(i + 1), (unsigned)b->n_cs_pipes,
-                (unsigned long long)ph, (unsigned long long)m4_ph_get(ph));
-    }
-    for (uint16_t i = 0; i < b->n_rs_pipes; i++) {
-        u64 ph = b->rs_pipes[i];
-        fprintf(stderr, "  [slow-cb-rs %u/%u] pipe=0x%llx dxil=%016llx\n",
-                (unsigned)(i + 1), (unsigned)b->n_rs_pipes,
-                (unsigned long long)ph, (unsigned long long)m4_ph_get(ph));
-    }
+            (unsigned long long)b->last_rs_pipe, (unsigned long long)m4_ph_get(b->last_rs_pipe),
+            (unsigned long long)teil_von, zt_schlange(schlange));
+    m4_bb_programme(b);
 }
 
 #define HF_SCHLUSS() zt_bremse()
@@ -13203,6 +13226,14 @@ static void hf_programme(const char *art, const u64 *l, int n, uint32_t mehr, in
     }
     if (n) hf_sag("winmac_metal: FLUG   %s, %d Programme%s:%s\n", art, n, mehr ? " (Liste voll)" : "", s);
 }
+// The last programs of a list, in their order.
+static void hf_letzte(const char *art, const u64 *ring, uint32_t wechsel, uint32_t most)
+{
+    u64 l[M4_BB_LETZTE];
+    const uint32_t n = wechsel < most ? wechsel : most;
+    for (uint32_t i = 0; i < n; i++) l[i] = ring[(wechsel - n + i) % M4_BB_LETZTE];
+    hf_programme(art, l, (int)n, 0, 1);
+}
 static const char *const hf_name[3] = { "Hauptschlange", "zweite Schlange (Strahlenbau)", "Anzeige-Schlange" };
 // The oldest open order of each queue: `o` has `n` of them, copied by the watcher.
 static void hf_flug(const struct hf_auftrag *o, int n, u64 t, int last, int alle)
@@ -13258,6 +13289,8 @@ static void hf_flug(const struct hf_auftrag *o, int n, u64 t, int last, int alle
         HF_MEHR(a->bb, a->ring, q);
         hf_programme("Rechnen", b->cs_pipes, b->n_cs_pipes, b->cs_pipes_overflow, alle);
         hf_programme("Zeichnen", b->rs_pipes, b->n_rs_pipes, b->rs_pipes_overflow, alle);
+        hf_letzte("Rechnen, die letzten in ihrer Reihenfolge", b->cs_letzte, b->cs_wechsel, alle ? M4_BB_LETZTE : 8);
+        hf_letzte("Zeichnen, die letzten in ihrer Reihenfolge", b->rs_letzte, b->rs_wechsel, alle ? M4_BB_LETZTE : 8);
     }
 }
 static void hf_zaehler(void)                         // every 5 s, only if there is something
@@ -13649,7 +13682,7 @@ static void m4_commit_cb(id<MTL4CommandAllocator> al, id<MTL4CommandBuffer> cb, 
             }
         } else if (gpu_word && timed) atomic_fetch_add(gpu_word, (u64)((end - start) * 1e9));
         if (is_slow && bb_slot >= 0) {
-            m4_dump_slow_cb_blackbox(bb_slot, serial, is_final, raw_ms, prof_slot, is_err ? 1 : 0, is_err ? (long)fb.error.code : 0L);
+            m4_dump_slow_cb_blackbox(bb_slot, serial, teil_von, nq_block ? 1 : 0, is_final, raw_ms, prof_slot, is_err ? 1 : 0, is_err ? (long)fb.error.code : 0L);
         }
         if (bb_slot >= 0) {
             m4_norm_cb_note(timed, is_slow, raw_ms, cb_rt_pos, cb_blas);

@@ -88,7 +88,7 @@ def kombinationen():
 
 
 # Wie die Bruecke aufzeichnet und Strahlen-Strukturen baut: aendert keinen Shader. Nicht auf M3 und M4 (umgebung.py, NOCH_NICHT_M3)
-KARTE = {'WINMAC_M4_OVERLAP_PLUS': '3'}
+KARTE = {'WINMAC_M4_OVERLAP_PLUS': '3', 'WINMAC_METAL_RT_FAST_STATIC': '1'}
 
 
 class Alle(unittest.TestCase):
@@ -222,7 +222,8 @@ class Alle(unittest.TestCase):
             self.assertEqual([e.pop(n, None) for n in u.TABELLEN], ['1', 'close'], name)      # ueberall: wann die Tabellen der Shader geschrieben werden
             familie, gb = MACS[name][1], MACS[name][3]
             self.assertEqual(e.pop('WINMAC_METAL_ATOMIC_ROOM', None), None if familie >= M5 else platz(gb), name)
-            self.assertEqual({n: e.pop(n) for n in KARTE if n in e}, {} if familie == 1009 else KARTE, name)
+            strahlen = e.get('WINMAC_METAL_RT') == 'only'             # ohne Raytracing steht keiner seiner Schalter da
+            self.assertEqual({n: e.pop(n) for n in KARTE if n in e}, {} if familie == 1009 else {n: w for n, w in KARTE.items() if strahlen or '_RT_' not in n}, name)
             self.assertEqual(e['WINMAC_M4_VIS_ALIAS'], '2' if familie == 1009 else '1', name)
             e['WINMAC_M4_VIS_ALIAS'] = '1'
             e = {n: 'Ort' if v[:2] == 'Z:' or v.startswith('/') else v for n, v in e.items() if n not in ('USER', 'LOGNAME')}

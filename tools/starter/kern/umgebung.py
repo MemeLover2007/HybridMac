@@ -263,7 +263,7 @@ def stufe_text(stufe, schalter):
 # Fuer jemanden, dessen Grafikkarte ab und zu stehen bleibt: Jeder Durchgang bekommt am Anfang und am Ende eine Zeitmarke, und nach einem Fehler steht im Protokoll, in
 # welchem die Karte stand. Das kostet Zeit, darum geht es nie von selbst an. Die Statistik dieses Zeitnehmers alle 5 s bleibt aus
 HANGLOG = {'WINMAC_M4_PASS_PROFILE': '1', 'WINMAC_M4_PROF_LOG': '0'}
-HANGLOG_KOSTET = 'about 3 ms a frame'       # gemessen auf einem M5 Pro mit frueheren Fassungen
+HANGLOG_KOSTET = 'roughly 3 ms a frame (estimated)'     # geschaetzt: So viel kosteten feinere Marken auf einem M5 Pro, in frueheren Fassungen. Diese hier hat noch niemand gemessen
 
 
 def hanglog_datei(orte):

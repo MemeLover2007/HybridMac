@@ -283,9 +283,10 @@ many did not. Its summary says which step the game ran with (`Precaution step 2 
 ```
 
 Every pass then gets a time mark at its begin and at its end. If the chip stops, `game.log` says in lines with `[winmac-hang]` in which pass, or that no pass had
-started, or that all had ended. This costs about 3 ms a frame (measured on an M5 Pro with earlier versions), so it is never on by itself, and the tab **This Mac**
-says so while it is on. A mark that is missing was not written, no more than that: a pass behind the one named may have begun too. Even without it the log has the
-last 20 orders of all queues with begin, end and what they waited for, and the last 128 programs of the order that failed. By hand:
+started, or that all had ended. This costs roughly 3 ms a frame, so it is never on by itself, and the tab **This Mac** says so while it is on. That number is an
+estimate: finer marks cost that much on an M5 Pro in earlier versions, these have not been measured yet. They also shift the timing a little, so a hang that stays
+away while the hang log is on is not proven gone. A mark that is missing was not written, no more than that: a pass behind the one named may have begun too. Even
+without it the log has the last 20 orders of all queues with begin, end and what they waited for, and the last 128 programs of the order that failed. By hand:
 `WINMAC_M4_PASS_PROFILE=1` and `WINMAC_M4_PROF_LOG=0` (without the second one, sums are printed every five seconds).
 
 Without the launcher, the variable is not set and nothing asks for it. `WINMAC_M4_VIS_ALIAS_ALT=<seconds>:<beat>` is for measuring in one run: the value for that

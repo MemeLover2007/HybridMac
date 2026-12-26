@@ -363,7 +363,7 @@ class Benchmark(MitLauf):
         for schalter, an in (({}, False), (dict(WINMAC_M4_PASS_PROFILE='0'), False), (umgebung.HANGLOG, True)):
             neu = dict(s, switches=dict(s['switches'], **schalter))
             self.assertEqual((re.findall('(?m)^Hang log   (.*)$', protokoll.als_text(neu)), re.findall('(?m)^hang log: (.*)$', bericht.text(neu, zahlen, 'world'))),
-                             (['on, it costs about 3 ms a frame']*an,)*2)
+                             (['on, it costs roughly 3 ms a frame (estimated)']*an,)*2)
 
     def test_strom_und_waerme(self):
         """Strom oder Akku, Energiemodus und Waermestufe am Anfang und am Ende. Ein Lauf von frueher hat nichts davon, und dann steht auch nichts da."""

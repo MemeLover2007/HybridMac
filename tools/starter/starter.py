@@ -280,6 +280,8 @@ def hanglog(args):
         datei.unlink(missing_ok=True)
     sagen(umgebung.hanglog_text(lage) or 'The hang log is off. "./Start.command hanglog on" turns it on: if the graphics chip stops, the session log then says where. '
           'It costs %s.' % umgebung.HANGLOG_KOSTET)
+    if args.value:
+        sagen('This counts from the next start of the game.')
     return 0
 
 

@@ -945,6 +945,9 @@ class Werkstatt(unittest.TestCase):
                         self.assertEqual((a['hanglog'], any('hang log' in s for s in benchmark.dazu(lage, a))), (e.get('WINMAC_M4_PASS_PROFILE') == '1',)*2)
                         return aus.getvalue(), e, fenster.aufbauen(lage, wahl)['mac']['hanglog']
                     (t0, e0, f0), (t1, e1, f1), (t2, e2, f2), (t3, e3, f3) = sagt(), sagt('on'), sagt(), sagt('off')
+                    ab = 'This counts from the next start of the game.\n'
+                    self.assertEqual([t.endswith(ab) for t in (t0, t1, t2, t3)], [False, True, False, True], name)
+                    t1, t3 = t1[:-len(ab)], t3[:-len(ab)]
                     self.assertEqual((list(e0.items()), t0, f0), (list(e3.items()), t3, f3), name)
                     self.assertEqual((f0, f1, t1, e1), ('', t1.strip(), t2, e2), name)
                     self.assertIn('hang log is off', t0)

@@ -397,6 +397,10 @@ end:
                                   (put.replace('%n', '%m')+put+get+read('v', '%o')+ask+end, (0, 1)), (put+get+'  %i = and i32 %o, 1023\n'+write('v', '%i')+ask+end, (1, 0))):
                 t = program(own+body)
                 self.same(t, only_real='%m' in t or changed[0], changed=changed)
+            # -1 that the program puts there itself, and any other number
+            for number, asks, changed in ((-1, '', (0, 1)), (7, '', (1, 0)), (-1, ask.replace('%n', '%o'), (1, 0)), (-1, ask, (0, 1))):
+                t = program(own+put.replace('%n', '%m')+put.replace('%n', str(number))+get+asks+read('v', '%o')+(end if asks else ''))
+                self.same(t, only_real=changed[0], changed=changed)
         t = put+get+read('v', '%o')+'  %none = icmp slt i32 %n, 0\n  %r = select i1 %none, i32 0, i32 %v\n'+show('%r')
         self.assertEqual([in_b(addresses(x, (-1, 0, 0))) for x in (program(own+t), after(program(own+t))[0], after(program(own+t), guard=False)[0])],
                          [[(LOAD, FAR-12)], [(LOAD, FAR-12)], [(LOAD, -12)]])

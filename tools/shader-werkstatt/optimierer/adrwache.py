@@ -83,6 +83,7 @@ def geprueft(m, frueher=None):
     """{Wert: {(Art, Zahl)}}: womit er verglichen wird, wo nach einer negativen Zahl oder dem Vorzeichen gefragt ist, und welche negativen Zahlen das
     Programm selbst fuer ihn einsetzt. Auch eine sehr grosse Zahl kann "nichts" heissen: 0x7fffffff mal 16 ist negativ. `frueher` kommt dazu."""
     g = collections.defaultdict(set, {v: set(x) for v, x in (frueher or {}).items()})
+    abgelegt = {(raum(m, e.teile[0][1]), zahl(m, e.teile[1][1])) for e in m.ein if e.code == STORE and (zahl(m, e.teile[1][1]) or 0) < 0}
     for e in m.ein:
         for x, art, y in vergleich(m, e.wert) if e.code == CMP else ():
             k = zahl(m, y)
@@ -93,6 +94,10 @@ def geprueft(m, frueher=None):
                 k = zahl(m, t[1]) if t[0] != 'x' else None
                 if k is not None and k < 0:
                     g[e.wert].add((0, k))
+        if e.code == LOAD and e.typ in m.i32 and abgelegt:      # oder es legt sie in den Speicher des Fadens oder der Gruppe und holt sie von dort
+            r = raum(m, e.teile[0][1])
+            for k in [k for wo, k in abgelegt if wo == r and r in (0, 3)]:
+                g[e.wert].add((0, k))
     return g
 
 

@@ -87,6 +87,10 @@ def kombinationen():
             yield wahl
 
 
+# Wie die Bruecke aufzeichnet und Strahlen-Strukturen baut: aendert keinen Shader. Nicht auf M3 und M4 (umgebung.py, NOCH_NICHT_M3)
+KARTE = {'WINMAC_M4_OVERLAP_PLUS': '3'}
+
+
 class Alle(unittest.TestCase):
     def test_jede_kombination(self):
         gesamt = {}
@@ -218,10 +222,29 @@ class Alle(unittest.TestCase):
             self.assertEqual([e.pop(n, None) for n in u.TABELLEN], ['1', 'close'], name)      # ueberall: wann die Tabellen der Shader geschrieben werden
             familie, gb = MACS[name][1], MACS[name][3]
             self.assertEqual(e.pop('WINMAC_METAL_ATOMIC_ROOM', None), None if familie >= M5 else platz(gb), name)
+            self.assertEqual({n: e.pop(n) for n in KARTE if n in e}, {} if familie == 1009 else KARTE, name)
             self.assertEqual(e['WINMAC_M4_VIS_ALIAS'], '2' if familie == 1009 else '1', name)
             e['WINMAC_M4_VIS_ALIAS'] = '1'
             e = {n: 'Ort' if v[:2] == 'Z:' or v.startswith('/') else v for n, v in e.items() if n not in ('USER', 'LOGNAME')}
             self.assertEqual((len(e), int(hashlib.sha256(json.dumps(e, sort_keys=True).encode()).hexdigest(), 16) % 99991), soll, (name, privat, wahl))
+
+    def test_schalter_der_karte(self):
+        """Jeder Mac bekommt sie, wo sie etwas tun: die fuer Raytracing nur mit Raytracing. M3 und M4 bekommen keinen, auch nicht nach Aussetzern der Karte und nicht mit
+        einer eigenen Liste der Programme"""
+        self.assertEqual(set(u.NOCH_NICHT_M3), set(KARTE))
+        for (name, (_, familie, _, _)), strahlen in itertools.product(MACS.items(), ('on', 'off')):
+            soll = {} if familie == M3 else {n: w for n, w in KARTE.items() if strahlen == 'on' or '_RT_' not in n}
+            with tempfile.TemporaryDirectory() as d:
+                (Path(d)/'nur-lokal').mkdir()
+                for n in ('titel.toml', 'schattenliste.txt'):
+                    (Path(d)/'nur-lokal'/n).touch()
+                lage = mac(name, ordner=d)
+                for stufe in (0, 1, 2):
+                    if stufe:
+                        u.alias_aussetzer(lage.orte, stufe).touch()
+                    e = u.bauen(dict(o.STANDARD, raytracing=strahlen, fsr4='off'), lage)[0]
+                    self.assertTrue(e['WINMAC_M4_SHADOW_LISTEN'])
+                    self.assertEqual({n: e[n] for n in KARTE if n in e}, soll, (name, strahlen, stufe))
 
     def test_m5_beschleunigungen(self):
         """Zu sehen nur auf M3 und M4, von sich aus aus, in keinem Profil. An aendert genau einen Schalter. Steht "an" in der Datei von einem anderen Mac, bleibt es

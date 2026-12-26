@@ -51,6 +51,8 @@ MIT_STRAHLEN = {'WINMAC_METAL_RT': 'only', 'WINMAC_RAY_SKIP': '0', 'WINMAC_AMBIE
 # Aus tools/macos/sets/16gb.txt. Alle acht liest unser Programm selbst (winmac-gpu, winmac-game), geprueft in test_belege.py.
 WENIG_SPEICHER = {'WINMAC_PATCH_MASKED': 'all', 'WINMAC_FAULT_TRACKING': '1', 'WINMAC_NO_HANG_WATCHDOG': '1', 'WINMAC_RAM_LOW': '0.15',
                   'WINMAC_RAM_FREE': '0.20', 'WINMAC_EVICT_HEAP_UAV': '1', 'WINMAC_SPILL_SHADERS': '1', 'WINMAC_KEPT_MIPS_MB': '320'}
+# Noch nicht auf M3 und M4: Dort haengt die Grafikkarte auf manchem Mac, und mit diesen Schaltern ist dort noch niemand gefahren
+NOCH_NICHT_M3 = ('WINMAC_M4_OVERLAP_PLUS',)
 FAMILIE_MAX = 1010      # weiter fragt die Bruecke nicht, auch nicht auf neueren Chips (metal-bridge.sh, gpu_family)
 
 
@@ -352,6 +354,8 @@ def bauen(wahl, lage, lauf=None):
             e['WINMAC_METAL_BOUNDS'] = '0' if wahl['m5_shaders'] == 'on' else '1'
             e.setdefault('WINMAC_METAL_ATOMIC_ROOM', platz_dahinter(lage.geraet.get('ram_gib')))
         if familie(lage) == 1009:
+            for n in NOCH_NICHT_M3:
+                e.pop(n, None)
             # M3 und M4 leeren die Zwischenspeicher der Karte nur noch, wo Speicher zwei Adressen haben kann. Auf M3 Max und M4 Max stand die Karte nach ein paar
             # Minuten still, auf dem M5 haben wir das nie gesehen. Dass es daran liegt, ist ein Verdacht und nicht bewiesen, darum bleiben alle anderen Chips bei 1
             e['WINMAC_M4_VIS_ALIAS'] = '0' if vorsicht in (1, 2) else '2'

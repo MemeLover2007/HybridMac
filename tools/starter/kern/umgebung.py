@@ -32,7 +32,7 @@ LOG_TAKT = ',winmac_gpu::frame=info'       # nur mit einer anderen Bildrate als 
 STILL = {'WINMAC_METAL_HITCH_MS': '500', 'WINMAC_M4_SLOW_CB_MS': '500', 'WINMAC_METAL_MEMLOG': '0', 'WINMAC_AUDIO_DIAG': '0'}
 MITTEL = {'WINMAC_METAL_HITCH_MS': '50', 'WINMAC_M4_SLOW_CB_MS': '100', 'WINMAC_METAL_MEMLOG': '1', 'WINMAC_AUDIO_DIAG': '1',
           'WINMAC_AUDIO_WATCH': '1', 'WINMAC_PIPELINE_WAITS': '40'}       # das letzte: welches Bild wie lange auf einen Shader wartete
-# WINMAC_METAL_GPU_TIMES und WINMAC_M4_PASS_PROFILE gehoeren in keine Stufe: das eine umgeht Metal 4, das andere stoert die Messung.
+# WINMAC_METAL_GPU_TIMES und WINMAC_M4_PASS_PROFILE gehoeren in keine Stufe: das eine umgeht Metal 4, das andere stoert die Messung (nur mit `hanglog on`).
 # FRAME_LEVELS schaltet ein vom Bildwechsel entkoppeltes Zeigen still ab (metal-bridge.sh), darum nur in High.
 STUFEN = {'off': STILL, 'low': dict(STILL, WINMAC_METAL_MEMLOG='1'), 'medium': MITTEL, 'high': dict(MITTEL, WINMAC_METAL_FRAME_LEVELS='1')}
 ANZEIGE = {'apple': ('1', '0'), 'bridge': ('0', '1'), 'off': ('0', '0')}      # MTL_HUD_ENABLED liest macOS selbst
@@ -260,6 +260,38 @@ def stufe_text(stufe, schalter):
     return '' if stufe is None else '%s: %s' % ('chosen by hand' if stufe == 'own' else 'step %d of 2' % stufe, ', '.join('%s=%s' % (n, schalter[n]) for n in namen if n in schalter))
 
 
+# Fuer jemanden, dessen Grafikkarte ab und zu stehen bleibt: Jeder Durchgang bekommt am Anfang und am Ende eine Zeitmarke, und nach einem Fehler steht im Protokoll, in
+# welchem die Karte stand. Das kostet Zeit, darum geht es nie von selbst an. Die Statistik dieses Zeitnehmers alle 5 s bleibt aus
+HANGLOG = {'WINMAC_M4_PASS_PROFILE': '1', 'WINMAC_M4_PROF_LOG': '0'}
+HANGLOG_KOSTET = 'about 3 ms a frame'       # gemessen auf einem M5 Pro mit frueheren Fassungen
+
+
+def hanglog_datei(orte):
+    """Gibt es sie, hat jemand `starter.py hanglog on` gesagt."""
+    return orte.ordner/'hanglog'
+
+
+def hanglog(lage):
+    """Was dafuer in die Umgebung kommt, {} = aus. Eine Bruecke, die WINMAC_M4_PROF_LOG nicht kennt, schriebe die Statistik mit: Dort bleibt es aus."""
+    f = lage.orte.hybrid
+    an = hanglog_datei(lage.orte).exists() and f.bruecke and lage.einmal('hanglog', lambda: kennt(f.so, 'WINMAC_M4_PROF_LOG'))
+    return dict(HANGLOG) if an else {}
+
+
+def hanglog_text(lage):
+    """Die eine Zeile im Fenster unter "This Mac" und bei `check`. '' = aus, dann steht nirgends etwas davon."""
+    if not hanglog_datei(lage.orte).exists():
+        return ''
+    if not hanglog(lage):
+        return 'The hang log is on, but the version in use cannot write it yet. Run Setup once.'
+    return 'The hang log is on: if the graphics chip stops, the session log says where. It costs %s. "./Start.command hanglog off" turns it off.' % HANGLOG_KOSTET
+
+
+def mit_hanglog(schalter):
+    """Ob eine Sitzung damit lief, aus ihren Schaltern. Fuer Protokoll und Bericht."""
+    return all(schalter.get(n) == w for n, w in HANGLOG.items())
+
+
 def bauen(wahl, lage, lauf=None):
     """(Umgebung, Angaben) fuer eine vollstaendige Wahl. Mit `lauf` (Ordner dieses Starts) ist sie startfertig."""
     wahl = o.fertig(wahl)
@@ -317,10 +349,11 @@ def bauen(wahl, lage, lauf=None):
     e.update(zwischenbilder(wahl))
     e.update(SCHUTZ)
     e.update(lage.einmal('weiter', lambda: weiter(lage.orte.hybrid)))
+    e.update(hanglog(lage))
     pruefen(e, konsole, wahl['frame_generation'] == 'on')
     return e, dict(konsole=konsole, fassung=wahl['version'], innen=gerechnet(e, konsole), ausgabe=o.AUSGABE[wahl['output']], ersatz=len(ersatz),
                    eigene_shader='WINMAC_NATIVE_MSL' in bruecke, paket='WINMAC_DXIL_PACK' in e, titel='WINMAC_TITLE_PROFILE' in e,
-                   korrekturen='WINMAC_CODE_FIXES' in e, jeder_controller='WINMAC_NATIVE_PADS' in e, vorsicht=vorsicht)
+                   korrekturen='WINMAC_CODE_FIXES' in e, jeder_controller='WINMAC_NATIVE_PADS' in e, vorsicht=vorsicht, hanglog=mit_hanglog(e))
 
 
 def pruefen(e, konsole, zwischenbilder_gewollt=False):

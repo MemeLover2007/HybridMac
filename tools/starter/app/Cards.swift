@@ -379,6 +379,7 @@ struct MacCard: View {
         Card(title: "This Mac") {
             Fact(kind: missing.isEmpty ? .fine : .note, text: parts.prefix(2).joined(separator: ", "), more: [parts.dropFirst(2).joined(separator: " · ")], middle: true)
                 .frame(minHeight: Look.Card.fact)
+            if let on = mac.hanglog, !on.isEmpty { Caption(on) }
             if missing.isEmpty {
                 Text(ready ? "Everything available" : "This chip can do everything").lines(.strong)
             } else {

@@ -21,7 +21,7 @@ from unittest import mock
 HIER = Path(__file__).resolve().parent
 sys.path[:0] = [str(HIER), str(HIER.parent)]
 from bausteine import GERAET, STARTER, mac_bauen, spiel_bauen          # noqa: E402
-from kern import bericht, lauf, nachher, nebenbei, optionen as o, privat, protokoll, rohlog      # noqa: E402
+from kern import bericht, lauf, nachher, nebenbei, optionen as o, privat, protokoll, rohlog, umgebung      # noqa: E402
 from kern.orte import Orte                                     # noqa: E402
 
 AUSWERTER = HIER.parents[1]/'logs/analyze.py'
@@ -356,6 +356,14 @@ class Benchmark(MitLauf):
             self.assertNotIn('winmac', t.lower())
         alt = dict(s, guard={n: x for n, x in s['guard'].items() if n != 'step'})
         self.assertEqual((s['guard']['step'], 'against hangs' in bericht.text(alt, zahlen, 'world'), 'Precaution' in protokoll.als_text(alt)), (None, False, False))
+
+    def test_mit_hanglog(self):
+        """Lief die Sitzung mit den Zeitmarken je Durchgang, steht es in der Zusammenfassung und im Bericht, denn das kostet Zeit. Sonst steht nichts davon"""
+        s, zahlen = protokoll.lesen(Path(protokoll.packen(self.lauf(bilder=9000), self.orte)['path']))[0], bericht.zaehlen([(i, int(i*4e7), 40., 39., 1., 0, 5, 0) for i in range(7200)])
+        for schalter, an in (({}, False), (dict(WINMAC_M4_PASS_PROFILE='0'), False), (umgebung.HANGLOG, True)):
+            neu = dict(s, switches=dict(s['switches'], **schalter))
+            self.assertEqual((re.findall('(?m)^Hang log   (.*)$', protokoll.als_text(neu)), re.findall('(?m)^hang log: (.*)$', bericht.text(neu, zahlen, 'world'))),
+                             (['on, it costs about 3 ms a frame']*an,)*2)
 
     def test_strom_und_waerme(self):
         """Strom oder Akku, Energiemodus und Waermestufe am Anfang und am Ende. Ein Lauf von frueher hat nichts davon, und dann steht auch nichts da."""

@@ -872,7 +872,8 @@ class Werkstatt(unittest.TestCase):
             self.assertEqual(len({json.dumps(kennung(dict(WINMAC_GPU='metal', WINMAC_M4_VIS_ALIAS=x)), sort_keys=True) for x in '0123'}), 1)
             # Und nichts von dem, was der Selbstschutz auf M3 und M4 dazustellt (umgebung.py, VORSICHTIG): jeder Schalter einzeln, und alles zusammen auf jedem dieser Macs
             grund = {**u.GRUND['grund'], **u.GRUND['umbauten'], **u.GRUND['strahlen']}
-            self.assertEqual(werkstatt.WIE_SONST, {n: grund[n] for n in u.VORSICHTIG})
+            self.assertEqual(werkstatt.WIE_SONST, {n: grund[n] for n in (*u.VORSICHTIG, 'WINMAC_M4_PASS_PROFILE')})
+            self.assertEqual(kennung(dict(WINMAC_GPU='metal', WINMAC_M4_PASS_PROFILE='0')), kennung(dict(WINMAC_GPU='metal', **u.HANGLOG)))      # auch nicht `hanglog on`
             for n, wert in u.VORSICHTIG.items():
                 self.assertEqual(kennung(dict(WINMAC_GPU='metal', **{n: wert})), kennung(dict(WINMAC_GPU='metal', **{n: grund[n]})), n)
                 self.assertNotIn(n, kennung(dict(WINMAC_GPU='metal')))        # ohne Raytracing fehlen sie, und so bleibt es
@@ -921,6 +922,36 @@ class Werkstatt(unittest.TestCase):
             self.assertFalse(u.alias_aussetzer(lage.orte).exists())
             with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
                 stelle('4')
+
+    def test_hanglog(self):
+        """Aus ist die Umgebung Zeichen fuer Zeichen wie ohne, und das Fenster sagt nichts dazu. An kommen genau zwei Schalter dazu, wenn die Bruecke sie kennt, und Fenster,
+        `check` und Benchmark sagen es."""
+        anders = lambda a, b: {n: b.get(n) for n in {*a, *b} if a.get(n) != b.get(n)}
+        for name, (_, familie, _, _) in MACS.items():
+            with tempfile.TemporaryDirectory() as d:
+                d = Path(d)
+                (d/'b/aarch64-unix').mkdir(parents=True)
+                wahl = dict(o.STANDARD, raytracing='off', fsr4='off')
+                for kann in (b'', b'WINMAC_M4_PROF_LOG'):
+                    lage = Lage(Orte(dict(hybrid=dict(bruecke=str(d/'b'))), d), dict(geraet=geraet(name), optionen={}))
+                    lage.orte.hybrid.so.parent.mkdir(parents=True, exist_ok=True)
+                    lage.orte.hybrid.so.write_bytes(b'x'+kann)
+
+                    def sagt(*wert):
+                        aus = io.StringIO()
+                        with mock.patch.object(starter.Lage, 'lesen', lambda *a, **k: lage), contextlib.redirect_stdout(aus):
+                            self.assertEqual(starter.main(['--pfade', str(d/'pfade.json'), 'hanglog', *wert]), 0)
+                        e, a = u.bauen(wahl, lage)
+                        self.assertEqual((a['hanglog'], any('hang log' in s for s in benchmark.dazu(lage, a))), (e.get('WINMAC_M4_PASS_PROFILE') == '1',)*2)
+                        return aus.getvalue(), e, fenster.aufbauen(lage, wahl)['mac']['hanglog']
+                    (t0, e0, f0), (t1, e1, f1), (t2, e2, f2), (t3, e3, f3) = sagt(), sagt('on'), sagt(), sagt('off')
+                    self.assertEqual((list(e0.items()), t0, f0), (list(e3.items()), t3, f3), name)
+                    self.assertEqual((f0, f1, t1, e1), ('', t1.strip(), t2, e2), name)
+                    self.assertIn('hang log is off', t0)
+                    self.assertEqual((anders(e0, e1), 'Run Setup' in t1, 'hanglog off' in t1), (u.HANGLOG, False, True) if kann else ({}, True, False), name)
+                    self.assertFalse(u.hanglog_datei(lage.orte).exists())
+                with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+                    sagt('maybe')
 
     def test_zweite_stufe(self):
         """Setzt die Karte eines M3 oder M4 auch ohne das Alias-Bit aus (wache.py, ohne_alias), aendert die zweite Datei genau die Schalter in VORSICHTIG. Jeder andere Chip

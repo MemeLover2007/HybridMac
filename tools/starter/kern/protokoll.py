@@ -350,6 +350,8 @@ def als_text(s):
     vorsicht = umgebung.stufe_text(s['guard'].get('step'), s['switches'])
     if vorsicht:
         z.append('Precaution '+vorsicht)
+    if umgebung.mit_hanglog(s['switches']):
+        z.append('Hang log   on, it costs '+umgebung.HANGLOG_KOSTET)
     z.append('')
     z += ['  %-20s %s' % (o.NACH_ID[n].titel, o.zeigen(n, v)) for n, v in s['settings'].items() if n in o.NACH_ID]
     if s['rendered'] and s['output']:

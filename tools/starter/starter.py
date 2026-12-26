@@ -17,6 +17,7 @@ Runs with Apple's own Python (/usr/bin/python3, 3.9 or newer), without extra pac
   starter.py fsr4 [FOLDER]             take over the FSR 4 runtime of a WinMac on this Mac, or of the folder you name, and build it in
   starter.py setup   [options]         build what is missing here, for example the Hybrid. Asks once, before it downloads anything
   starter.py alias   [0|1|2|3|auto]    for a test when the graphics chip hangs: how memory with two addresses is kept the same (docs/tuning.md)
+  starter.py hanglog [on|off]          for someone whose graphics chip hangs now and then: the session log says where it stopped (docs/tuning.md)
   starter.py env --json                only the switches of the game (for tools/shader-werkstatt)
 
 Without options the last settings count. --profile NAME takes one of the profiles in profiles.json."""
@@ -149,7 +150,7 @@ def pruefen(args):
         sagen('Private folder found: '+', '.join(lage.orte.eigenes()))
     sagen()
     tabelle(wahl, lage)
-    for satz in saetze+(umgebung.unterschiede(lage, angaben) if angaben else []):
+    for satz in saetze+(umgebung.unterschiede(lage, angaben)+[s for s in [umgebung.hanglog_text(lage)] if s] if angaben else []):
         sagen('\n'+satz)
     if args.env:
         sagen()
@@ -265,6 +266,20 @@ def alias_waehlen(args):
               'nobody knows yet if they help.' % ', '.join('%s=%s' % (n, e[n]) for n in umgebung.VORSICHTIG if n in e))
     if stufe in (1, 2):
         sagen('"./Start.command alias auto" goes back to the value for this Mac.')
+    return 0
+
+
+def hanglog(args):
+    """Für jemanden, dessen Grafikkarte ab und zu stehen bleibt: gilt ab dem nächsten Start, auch aus dem Fenster, bis `off`."""
+    lage = Lage.lesen(args.pfade)
+    datei = umgebung.hanglog_datei(lage.orte)
+    if args.value == 'on':
+        datei.parent.mkdir(parents=True, exist_ok=True)
+        datei.touch()
+    elif args.value:
+        datei.unlink(missing_ok=True)
+    sagen(umgebung.hanglog_text(lage) or 'The hang log is off. "./Start.command hanglog on" turns it on: if the graphics chip stops, the session log then says where. '
+          'It costs %s.' % umgebung.HANGLOG_KOSTET)
     return 0
 
 
@@ -423,6 +438,9 @@ def parser():
     q = u.add_parser('alias', help='for a test when the graphics chip hangs: 0 off, 1 everywhere, 2 only where it may be needed, 3 only where two addresses are used on the same bytes (for tests), auto what this Mac gets')
     q.add_argument('value', choices=(*umgebung.ALIAS, 'auto'), nargs='?')
     q.set_defaults(los=alias_waehlen)
+    q = u.add_parser('hanglog', help='for someone whose graphics chip hangs now and then: the session log says where it stopped. on, off, or nothing to see what holds')
+    q.add_argument('value', choices=('on', 'off'), nargs='?')
+    q.set_defaults(los=hanglog)
     q = u.add_parser('shaders', help='shaders for this graphics chip')
     q.add_argument('what', choices=('status', 'all', 'warm'))
     q.set_defaults(los=shader)

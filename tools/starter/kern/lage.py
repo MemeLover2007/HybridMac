@@ -10,7 +10,7 @@ import subprocess as sp
 import sys
 from pathlib import Path
 
-from . import optionen as o, original
+from . import messlauf, optionen as o, original
 from .orte import HOLEN, NOTIZEN, OHNE_LAUFZEIT
 from .profile import NEUESTE
 
@@ -119,6 +119,13 @@ class Lage:
     def fsr4_laenger(self):
         """Ein Satz, wenn FSR 4 auf diesem Chip den laengeren Weg geht, sonst ''. Verboten ist es dort nicht: Das entscheidet, wer spielt."""
         return VOR_M5 if self.familie and self.familie < M5 else ''
+
+    def fsr4_gemessen(self):
+        """Was Setup auf diesem Chip ueber die Wege durch FSR 4 gemessen hat (messlauf.py), {} = nichts, das hier gilt. Ab dem M5 gibt es nichts zu waehlen."""
+        exe, fsr4 = self.orte.hybrid.exe, self.orte.fsr4
+        if not self.familie or self.familie >= M5 or not exe or not fsr4:
+            return {}
+        return self.einmal('fsr4_gemessen', lambda: messlauf.lesen(exe.parent, self.chip, laufzeit.fassung(fsr4)))
 
     @property
     def notizen(self):

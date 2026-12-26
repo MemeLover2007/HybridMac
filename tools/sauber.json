@@ -79,6 +79,14 @@
    "sum": "819d30b82bea",
    "why": "a colour copy of the layer around the FSR 4 runtime (winmac_color), from the public WinMac v0.1.4 and later"
   },
+  "tools/macos/fsr4/tune.sh": {
+   "sum": "a9c0a571ecbb",
+   "why": "the made-up scene for the measurement of our own ways through FSR 4"
+  },
+  "tools/macos/fsr4/ways_text.py": {
+   "sum": "0e268238a923",
+   "why": "two programs of our own for the steps around the FSR 4 runtime: they check and prepare the color and take the brightness of the tiles"
+  },
   "tools/metal/bridge/fg-guard.h": {
    "sum": "d2c590a598b2",
    "why": "the guard of a made picture for frame generation, from the public WinMac, 667c877"

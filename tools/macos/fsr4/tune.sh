@@ -1,0 +1,319 @@
+#!/bin/sh
+# Which of our own ways through FSR 4 (ways.py) are faster on this chip? For the chips before the M5, about five seconds, without a window.
+#   sh tune.sh RESULT.json
+# Setup runs it once for every version it builds, and the starter hands the chosen names to the game as WINMAC_FSR4_WAYS. All ways compute the same picture.
+# On an M5 there is nothing to choose, and no file is written. WINMAC_FSR4_BACKEND=simd measures there all the same, to test this.
+set -eu
+[ "$#" -eq 1 ] || { echo 'Usage: sh tune.sh RESULT.json' >&2; exit 2; }
+here=$(cd "$(dirname "$0")" && pwd)
+chip=$(/usr/sbin/sysctl -n machdep.cpu.brand_string)
+case "$chip" in
+    'Apple M'[1-4]|'Apple M'[1-4]' '*) ;;
+    *) [ "${WINMAC_FSR4_BACKEND:-}" = simd ] || { echo "nothing to measure on this chip ($chip)"; exit 0; } ;;
+esac
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+export WINMAC_FSR4_ROOT="${WINMAC_FSR4_ROOT:-$HOME/Library/Application Support/fsr4-native-macos}" WINMAC_FSR4=412 WINMAC_BRIDGE_ARCH="${WINMAC_BRIDGE_ARCH:-arm64}"
+unset WINMAC_FSR4_WAYS
+sh "$here/build.sh" "$WINMAC_FSR4_ROOT" "$tmp/adapter.o"
+/usr/bin/clang++ -arch "$WINMAC_BRIDGE_ARCH" -std=c++17 -fobjc-arc -mmacosx-version-min=26.0 -O2 -Wall -Wextra -I"$tmp" -framework Foundation -framework Metal \
+    -framework MetalFX "$tmp/adapter.o" -x objective-c++ - -o "$tmp/probe" <<'PROBE'
+// Measures each of WinMac's own ways through FSR 4 against the port's own steps, on a small made-up scene.
+//   probe RESULT.json CHIP SUM_OF_THE_ADAPTER SUM_OF_THE_RUNTIME
+// One picture is one job for the graphics chip, 1280x720 to 1920x1080, in the formats and through the Metal 4 entry the game uses. A name is chosen when it is
+// clearly faster, on its own and on top of the others, and when the pictures are the same byte for byte.
+#include "winmac_fsr4.h"
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <cstdio>
+#include <map>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+namespace {
+constexpr int W = 1280, H = 720, OW = 1920, OH = 1080;
+constexpr double kTooLong = 40;      // ms a picture. Then this is no place to try things, and the port's own steps stay
+constexpr int kPictures = 36;        // two rounds of the jitter
+using Clock = std::chrono::steady_clock;
+
+void need(bool ok, const char *what) {
+    if (!ok) throw std::runtime_error(what);
+}
+
+const char *kScene = R"msl(
+#include <metal_stdlib>
+using namespace metal;
+struct Shot { float2 jitter; float time, cut; };
+kernel void scene(texture2d<float, access::write> color [[texture(0)]], texture2d<float, access::write> motion [[texture(1)]], device float *depth [[buffer(0)]],
+                  constant Shot &s [[buffer(1)]], uint2 p [[thread_position_in_grid]]) {
+    const float2 at = float2(p) + 0.5f + s.jitter, ball = at - float2(300 + 9 * s.time, 420 - 4 * s.time);
+    const float x = at.x + 3 * s.time;
+    const bool front = dot(ball, ball) < 150 * 150;
+    float a = front ? 3 + 3 * sin(ball.x * 0.35f) * cos(ball.y * 0.27f) : 0.4f + 0.3f * sin(x * 0.9f * s.cut) * sin(at.y * 0.07f * s.cut) + 0.2f * (fmod(x + 2 * at.y, 23.0f) < 2);
+    if (!front && fmod(x, 97.0f) < 1.2f) a = 14;                                                    // thin and bright, like a wire in the sun
+    float4 c = float4(a, a * 0.7f + 0.05f, a * (front ? 0.1f : 0.9f) * s.cut, 1);
+    if (all(p == uint2(77 + uint(s.time) * 3, 200))) c = float4(INFINITY, NAN, -INFINITY, 1);        // the adapter has to take these out
+    color.write(c, p);
+    motion.write(float4(front ? float2(-9, 4) : float2(-3, 0), 0, 0), p);
+    depth[p.y * 1280 + p.x] = front ? 0.6f : 0.1f + 0.0001f * p.y;
+}
+)msl";
+
+float halton(int i, int base) {
+    float f = 1, r = 0;
+    for (; i > 0; i /= base) r += (f /= base) * (i % base);
+    return r;
+}
+
+double median(std::vector<double> v) {
+    std::sort(v.begin(), v.end());
+    return v.empty() ? 0 : (v[(v.size() - 1) / 2] + v[v.size() / 2]) / 2;
+}
+// How far the values usually are from their middle, for an even spread the same as the standard deviation. Single slow pictures do not count.
+double spread(const std::vector<double> &v) {
+    std::vector<double> away;
+    for (double x : v) away.push_back(std::abs(x - median(v)));
+    return 1.4826 * median(away);
+}
+bool clearly_faster(const std::vector<double> &percent) {
+    return median(percent) < -1 && -median(percent) > 2 * spread(percent);
+}
+
+struct Bench {
+    id<MTLDevice> device = MTLCreateSystemDefaultDevice();
+    id<MTLCommandQueue> plain = [device newCommandQueue];                 // draws the scene and reads pictures back
+    id<MTL4CommandQueue> queue = [device newMTL4CommandQueue];
+    id<MTL4CommandAllocator> memory = [device newCommandAllocator];
+    id<MTL4CommandBuffer> commands = [device newCommandBuffer];
+    id<MTLComputePipelineState> draw;
+    id<MTLTexture> color, depth, motion, output;
+    id<MTLBuffer> flat, pixels;
+    float jx = 0, jy = 0, pre = 1;
+
+    id<MTLTexture> texture(MTLPixelFormat format, int w, int h, MTLTextureUsage usage) {
+        auto d = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:format width:w height:h mipmapped:NO];
+        d.storageMode = MTLStorageModePrivate;
+        d.usage = usage;
+        return [device newTextureWithDescriptor:d];
+    }
+    Bench() {
+        need(plain && queue && memory && commands, "no Metal 4 queue");
+        NSError *e = nil;
+        id<MTLLibrary> lib = [device newLibraryWithSource:[NSString stringWithUTF8String:kScene] options:nil error:&e];
+        draw = lib ? [device newComputePipelineStateWithFunction:[lib newFunctionWithName:@"scene"] error:&e] : nil;
+        const MTLTextureUsage both = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite;
+        color = texture(MTLPixelFormatRGBA16Float, W, H, both);
+        motion = texture(MTLPixelFormatRG16Float, W, H, both);
+        depth = texture(MTLPixelFormatDepth32Float_Stencil8, W, H, MTLTextureUsageShaderRead | MTLTextureUsageRenderTarget);
+        output = texture(MTLPixelFormatRGBA16Float, OW, OH, both);
+        flat = [device newBufferWithLength:W * H * 4 options:MTLResourceStorageModePrivate];
+        pixels = [device newBufferWithLength:size_t(OW) * OH * 8 options:MTLResourceStorageModeShared];
+        id<MTLResidencySet> set = [device newResidencySetWithDescriptor:[MTLResidencySetDescriptor new] error:&e];
+        need(draw && color && motion && depth && output && flat && pixels && set, "no scene");
+        for (id<MTLTexture> t : {color, motion, depth, output}) [set addAllocation:t];
+        [set commit];
+        [queue addResidencySet:set];
+    }
+    void finish(id<MTLCommandBuffer> cb) {
+        [cb commit];
+        [cb waitUntilCompleted];
+        need(cb.status == MTLCommandBufferStatusCompleted, "the scene failed");
+    }
+    bool cut(int n) const { return n == 0 || n == 23; }
+    void scene(int n) {
+        jx = halton(n % 18 + 1, 2) - 0.5f;
+        jy = halton(n % 18 + 1, 3) - 0.5f;
+        pre = 1 + 0.35f * std::sin(n * 0.7f);
+        const float shot[4] = {jx, jy, float(n), n < 23 ? 1.0f : 1.7f};
+        id<MTLCommandBuffer> cb = [plain commandBuffer];
+        id<MTLComputeCommandEncoder> c = [cb computeCommandEncoder];
+        [c setComputePipelineState:draw];
+        [c setTexture:color atIndex:0];
+        [c setTexture:motion atIndex:1];
+        [c setBuffer:flat offset:0 atIndex:0];
+        [c setBytes:shot length:sizeof shot atIndex:1];
+        [c dispatchThreads:MTLSizeMake(W, H, 1) threadsPerThreadgroup:MTLSizeMake(16, 16, 1)];
+        [c endEncoding];
+        id<MTLBlitCommandEncoder> b = [cb blitCommandEncoder];
+        [b copyFromBuffer:flat sourceOffset:0 sourceBytesPerRow:W * 4 sourceBytesPerImage:W * H * 4 sourceSize:MTLSizeMake(W, H, 1) toTexture:depth
+             destinationSlice:0 destinationLevel:0 destinationOrigin:MTLOriginMake(0, 0, 0) options:MTLBlitOptionDepthFromDepthStencil];
+        [b endEncoding];
+        finish(cb);
+    }
+    // One picture, the time of the graphics chip in ms. Each list of ways has its own history (winmac_fsr4_try).
+    double picture(const std::string &ways, bool reset) {
+        winmac_fsr4_try(ways.c_str());
+        WinMacFSR4Frame f = {};
+        f.owner = (__bridge const void *)device;
+        f.color = color; f.depth = depth; f.motion = motion; f.output = output;
+        f.inWidth = W; f.inHeight = H; f.outWidth = OW; f.outHeight = OH;
+        f.jitterX = jx; f.jitterY = jy; f.mvScaleX = f.mvScaleY = 1;
+        f.preExposure = pre;
+        f.reset = reset; f.depthReversed = 1; f.autoExposure = 1;
+        [memory reset];
+        [commands beginCommandBufferWithAllocator:memory];
+        const bool ok = winmac_fsr4_encode_frame_mtl4(commands, &f);
+        [commands endCommandBuffer];
+        need(ok, "FSR 4 did not take the picture");
+        __block double ms = -1;
+        dispatch_semaphore_t done = dispatch_semaphore_create(0);
+        MTL4CommitOptions *options = [MTL4CommitOptions new];
+        [options addFeedbackHandler:^(id<MTL4CommitFeedback> x) {
+            if (!x.error) ms = (x.GPUEndTime - x.GPUStartTime) * 1000;
+            dispatch_semaphore_signal(done);
+        }];
+        const id<MTL4CommandBuffer> list[] = {commands};
+        [queue commit:list count:1 options:options];
+        need(!dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, 10 * NSEC_PER_SEC)) && ms >= 0, "the graphics chip reported an error");
+        return ms;
+    }
+    const uint8_t *read() {
+        id<MTLCommandBuffer> cb = [plain commandBuffer];
+        id<MTLBlitCommandEncoder> b = [cb blitCommandEncoder];
+        [b copyFromTexture:output sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(0, 0, 0) sourceSize:MTLSizeMake(OW, OH, 1) toBuffer:pixels
+             destinationOffset:0 destinationBytesPerRow:OW * 8 destinationBytesPerImage:size_t(OW) * OH * 8];
+        [b endEncoding];
+        finish(cb);
+        return static_cast<const uint8_t *>(pixels.contents);
+    }
+};
+
+struct Result { std::vector<double> ms, percent; };      // percent: each round against the first list of the same round
+
+// In turns: every list has two pictures a round, and every other round goes the other way through the lists. The faster of the two counts: whatever else
+// uses the graphics chip at that moment can only make a picture slower.
+std::vector<Result> compare(Bench &b, const std::vector<std::string> &lists, int rounds, double seconds) {
+    std::vector<Result> r(lists.size());
+    const auto start = Clock::now();
+    for (int n = 0; n < rounds; ++n) {
+        if (n >= 6 && std::chrono::duration<double>(Clock::now() - start).count() > seconds) break;
+        std::vector<double> now(lists.size());
+        for (size_t k = 0; k < lists.size(); ++k) {
+            const size_t i = n & 1 ? lists.size() - 1 - k : k;
+            const double first = b.picture(lists[i], false), second = b.picture(lists[i], false);
+            now[i] = std::min(first, second);
+            need(now[i] < kTooLong, "a picture takes too long here");
+        }
+        for (size_t i = 0; i < lists.size(); ++i) {
+            r[i].ms.push_back(now[i]);
+            r[i].percent.push_back(100 * (now[i] / now[0] - 1));
+        }
+    }
+    return r;
+}
+
+// Is `more` clearly faster than `less`? Where something disturbs the measurement, the spread hides the answer, so that is measured again, three times at most.
+bool gains(Bench &b, const std::string &less, const std::string &more, Clock::time_point until, Result *result = nullptr) {
+    for (int n = 1;; ++n) {
+        const Result r = compare(b, {less, more}, 12, 0.5)[1];
+        if (result) *result = r;
+        if (clearly_faster(r.percent)) return true;
+        if (median(r.percent) >= -1 || n == 3 || Clock::now() > until) return false;
+    }
+}
+
+// Two rounds of the jitter, with movement, a cut, a changing exposure and pixels that are no numbers
+bool same_pictures(Bench &b, const std::string &ways) {
+    std::vector<uint8_t> want(size_t(OW) * OH * 8);
+    for (int n = 0; n < kPictures; ++n) @autoreleasepool {
+        b.scene(n);
+        b.picture("", b.cut(n));
+        memcpy(want.data(), b.read(), want.size());
+        b.picture(ways, b.cut(n));
+        if (memcmp(want.data(), b.read(), want.size())) return false;
+    }
+    return std::any_of(want.begin(), want.end(), [](uint8_t x) { return x != 0; });
+}
+
+NSString *text(const std::string &s) { return [NSString stringWithUTF8String:s.c_str()]; }
+NSNumber *rounded(double v) { return @(std::round(v * 1000) / 1000); }
+NSDictionary *numbers(const Result &r) {
+    return @{@"ms": rounded(median(r.ms)), @"percent": rounded(median(r.percent)), @"spread": rounded(spread(r.percent)), @"rounds": @(r.ms.size())};
+}
+
+void tune(char **argv) {
+    const auto start = Clock::now();
+    Bench b;
+    std::vector<std::string> lists = {""};
+    std::string known = winmac_fsr4_try("");
+    for (size_t at = 0; at < known.size();) {
+        const size_t end = std::min(known.find(',', at), known.size());
+        lists.push_back(known.substr(at, end - at));
+        at = end + 1;
+    }
+    b.scene(0);
+    for (const auto &w : lists) for (int n = 0; n < 3; ++n) @autoreleasepool {       // builds the passes, and wakes the graphics chip up
+        const double ms = b.picture(w, n == 0);
+        need(n == 0 || ms < kTooLong, "a picture takes too long here");
+    }
+    const auto built = Clock::now(), until = built + std::chrono::seconds(4);
+    const auto alone = compare(b, lists, 24, 2);
+    NSMutableDictionary *ways = [NSMutableDictionary new];
+    std::vector<size_t> order;
+    for (size_t i = 1; i < lists.size(); ++i) {
+        ways[text(lists[i])] = numbers(alone[i]);
+        if (median(alone[i].percent) < -1) order.push_back(i);
+    }
+    std::sort(order.begin(), order.end(), [&](size_t x, size_t y) { return median(alone[x].percent) < median(alone[y].percent); });
+    // The gains do not add up, and some names do the same work in two ways: each next one has to be faster on top of what is chosen already. At the end the
+    // pictures have to be the same. If they are not, a second try looks at every name before it takes it.
+    std::string chosen;
+    NSMutableArray *names = [NSMutableArray new];
+    for (bool careful : {false, true}) {
+        chosen.clear();
+        [names removeAllObjects];
+        for (size_t i : order) {
+            const std::string more = chosen.empty() ? lists[i] : chosen + "," + lists[i];
+            if (!gains(b, chosen, more, until)) continue;
+            if (careful && !same_pictures(b, more)) {
+                NSMutableDictionary *way = [ways[text(lists[i])] mutableCopy];
+                way[@"same_pictures"] = @NO;
+                ways[text(lists[i])] = way;
+                continue;
+            }
+            chosen = more;
+            [names addObject:text(lists[i])];
+        }
+        if (careful || chosen.empty() || same_pictures(b, chosen)) break;
+    }
+    NSMutableDictionary *result = [@{@"v": @1, @"chip": text(argv[2]), @"macos": NSProcessInfo.processInfo.operatingSystemVersionString, @"adapter": text(argv[3]), @"runtime": text(argv[4]),
+        @"port_ms": rounded(median(alone[0].ms)), @"ways": ways, @"low_power": @(bool(NSProcessInfo.processInfo.lowPowerModeEnabled))} mutableCopy];
+    if (!chosen.empty()) {
+        Result all;
+        if (!gains(b, "", chosen, until, &all)) [names removeAllObjects];
+        result[@"together"] = numbers(all);
+    }
+    result[@"chosen"] = names;
+    result[@"seconds"] = @[rounded(std::chrono::duration<double>(built - start).count()), rounded(std::chrono::duration<double>(Clock::now() - built).count())];
+    NSData *json = [NSJSONSerialization dataWithJSONObject:result options:NSJSONWritingPrettyPrinted | NSJSONWritingSortedKeys error:nil];
+    need([json writeToFile:text(argv[1]) atomically:YES], "the result could not be written");
+    fwrite(json.bytes, 1, json.length, stdout);
+    puts("");
+}
+} // namespace
+
+int main(int argc, char **argv) {
+    @autoreleasepool {
+        if (argc != 5) return 2;
+        @try {
+            try {
+                tune(argv);
+                return 0;
+            } catch (const std::exception &e) {
+                fprintf(stderr, "not measured: %s\n", e.what());
+            }
+        } @catch (NSException *e) {
+            fprintf(stderr, "not measured: %s\n", e.reason.UTF8String);
+        }
+        return 1;
+    }
+}
+PROBE
+/usr/bin/codesign --force --sign - "$tmp/probe"
+runtime="$WINMAC_FSR4_ROOT/src/fsr41x/fsr411_runtime.h"
+[ -f "$runtime" ] || runtime="$WINMAC_FSR4_ROOT/src/fsr411_runtime.h"
+sum() { cat "$@" | /usr/bin/shasum -a 256 | cut -d ' ' -f 1; }
+"$tmp/probe" "$tmp/result.json" "$chip" "$(sum "$here/build.sh" "$here/ways.py" "$here/ways_text.py")" "$(sum "$runtime")"
+mv -f "$tmp/result.json" "$1"

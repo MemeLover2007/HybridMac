@@ -11,7 +11,7 @@ import pwd
 import re
 from pathlib import Path
 
-from . import optionen as o
+from . import messlauf, optionen as o
 from .orte import kennt
 
 GRUND = json.loads((Path(__file__).resolve().parent/'grundschalter.json').read_text(encoding='utf-8'))
@@ -188,6 +188,8 @@ def orte_eintragen(e, wahl, lage, lauf, bruecke):
         e['WINMAC_MSC_LIB'] = str(orte.msc)
     if orte.fsr4 and wahl['fsr4'] == 'on':
         e['WINMAC_FSR4_ROOT'] = str(orte.fsr4)
+        if messlauf.namen(lage.fsr4_gemessen()):
+            e['WINMAC_FSR4_WAYS'] = messlauf.namen(lage.fsr4_gemessen())
     if orte.paket_da():
         e['WINMAC_DXIL_PACK'] = win(orte.paket)
     # Angaben zum Spiel, die nicht im Repo stehen (Adressen und Kennungen aus der eigenen Spielkopie): die eigenen, sonst die von Setup
@@ -404,7 +406,8 @@ def bauen(wahl, lage, lauf=None):
     pruefen(e, konsole, wahl['frame_generation'] == 'on')
     return e, dict(konsole=konsole, fassung=wahl['version'], innen=gerechnet(e, konsole), ausgabe=o.AUSGABE[wahl['output']], ersatz=len(ersatz),
                    eigene_shader='WINMAC_NATIVE_MSL' in bruecke, paket='WINMAC_DXIL_PACK' in e, titel='WINMAC_TITLE_PROFILE' in e,
-                   korrekturen='WINMAC_CODE_FIXES' in e, jeder_controller='WINMAC_NATIVE_PADS' in e, vorsicht=vorsicht, hanglog=mit_hanglog(e), speedlog=mit_speedlog(e))
+                   korrekturen='WINMAC_CODE_FIXES' in e, jeder_controller='WINMAC_NATIVE_PADS' in e, vorsicht=vorsicht, hanglog=mit_hanglog(e), speedlog=mit_speedlog(e),
+                   fsr4_gemessen=messlauf.satz(lage.fsr4_gemessen()) if wahl['fsr4'] == 'on' else '')
 
 
 def pruefen(e, konsole, zwischenbilder_gewollt=False):

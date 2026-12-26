@@ -315,7 +315,7 @@ def zusammenfassung(run, orte, d, notiz):
         mac=dict(chip=g.get('chip'), model=g.get('modell_kurz') or g.get('modell'), model_id=g.get('modell_id') or '', gpu_cores=g.get('gpu_kerne'), cpu_cores=g.get('cpu_kerne'),
                  memory_GB=g.get('ram_gib'), macos=g.get('macos'), build=g.get('build'), gpu_family=g.get('familie')),
         profile=profile.name(profile.profil_von(wahl)), settings={n: x for n, x in wahl.items() if o.gibt_es(n, g.get('familie'))}, rendered=p.get('innen') or angaben.get('innen'),
-        output=angaben.get('ausgabe'), upscaler=p.get('skalierer', ''), confirmed_by_log=end.get('belege') or {},
+        output=angaben.get('ausgabe'), upscaler=p.get('skalierer', ''), fsr4_measured=str(angaben.get('fsr4_gemessen') or ''), confirmed_by_log=end.get('belege') or {},
         performance=werte(strecke, ziel) if strecke else kennzahlen(d['bilder'], d['fuenfer'], ziel, d.get('schneller_ab')), benchmark=messung,
         benchmark_run=dict(bench, finished=bool(strecke), front_pct=(end.get('benchmark') or {}).get('vorn_pct')) if bench else {},
         gpu_errors=d['fehler'], left_out_MB=round(d['fehlt_MB'], 1), slowed_down=end.get('gebremst') or {},
@@ -362,6 +362,8 @@ def als_text(s):
     z += ['  %-20s %s' % (o.NACH_ID[n].titel, o.zeigen(n, v)) for n, v in s['settings'].items() if n in o.NACH_ID]
     if s['rendered'] and s['output']:
         z.append('  %-20s %d x %d, shown at %d x %d, upscaler %s' % ('Picture', *s['rendered'], *s['output'], s['upscaler'] or 'unknown'))
+    if s.get('fsr4_measured'):
+        z.append('  %-20s %s' % ('FSR 4 on this chip', s['fsr4_measured']))
     z.append('')
     if p.get('from_5s_averages'):
         z.append('Speed after loading: %.1f FPS on average (from its own 5-second lines)' % p['average_fps'])

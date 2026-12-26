@@ -20,7 +20,7 @@ from unittest import mock
 HIER = Path(__file__).resolve().parent
 sys.path[:0] = [str(HIER.parent), str(HIER.parents[1]/'einrichten')]
 import starter                                              # noqa: E402
-from kern import benchmark, fenster, lauf, optionen as o, profile, umgebung as u, umstieg, werkstatt, zaun      # noqa: E402
+from kern import benchmark, fenster, lauf, messlauf, optionen as o, profile, umgebung as u, umstieg, werkstatt, zaun      # noqa: E402
 from kern.lage import M3, M5, RAM_X, Lage                   # noqa: E402
 from kern.orte import AELTER, Fassung, Orte                 # noqa: E402
 
@@ -148,6 +148,35 @@ class Alle(unittest.TestCase):
         self.assertEqual(float(e['WINMAC_CROWD_DENSITY']), wahl['pedestrians'])
         self.assertEqual(e.get('WINMAC_METAL_BUDGET_GB'), {24: '12', 16: '7.2', 48: None}[lage.geraet['ram_gib']])
         self.assertEqual('WINMAC_SPILL_SHADERS' in e, lage.geraet['ram_gib'] < 20)
+
+    def test_gemessene_wege_durch_fsr4(self):
+        """Was Setup auf diesem Chip gemessen hat, geht als WINMAC_FSR4_WAYS an das Spiel. Fehlt es, ist es kaputt oder von woanders, rechnet FSR 4 wie bisher."""
+        wege = dict(in_once=dict(ms=9.6, percent=-1.6, spread=.4, rounds=24, same_pictures=True), out_tile=dict(ms=10.4, percent=6.1, spread=.5, rounds=24))
+        gut = dict(v=1, chip='Apple M4 Max', macos='27.2.1', runtime='passt', port_ms=9.8, ways=wege, chosen=['in_once'], together=dict(ms=9.64, percent=-1.6, spread=.3))
+        with tempfile.TemporaryDirectory() as t, mock.patch('laufzeit.fassung', lambda o: 'passt'):
+            datei = Path(t)/messlauf.DATEI
+
+            def bauen(inhalt, name='M4 Max 48', exe=Path(t)/'winmac.exe', **wahl):
+                datei.unlink(missing_ok=True)
+                if inhalt is not None:
+                    datei.write_text(inhalt if isinstance(inhalt, str) else json.dumps(inhalt))
+                lage = mac(name)
+                lage.orte.hybrid.exe = exe
+                e, a = u.bauen(dict(o.STANDARD, **dict(dict(fsr4='on'), **wahl)), lage)
+                return e.get('WINMAC_FSR4_WAYS'), a['fsr4_gemessen']
+            satz = 'port 9.80 ms a picture; in_once -1.6 % (spread 0.4), out_tile +6.1 % (spread 0.5); in use: '
+            self.assertEqual(bauen(gut), ('in_once', satz+'in_once, together 9.64 ms'))
+            self.assertEqual(bauen(dict(gut, chosen=[], together=None, low_power=True)), (None, satz+"the port's own way; measured in Low Power Mode"))
+            self.assertEqual(bauen(dict(gut, chosen=['in_once', 'neu_2']))[0], 'in_once,neu_2')
+            self.assertIn('out_tile +6.1 % (spread 0.5) other picture', bauen(dict(gut, ways=dict(wege, out_tile=dict(wege['out_tile'], same_pictures=False))))[1])
+            for schlecht in (None, '', '{', '[]', 'null', dict(gut, v=2), dict(gut, chip='Apple M4'), dict(gut, runtime='andere'), dict(gut, chosen='in_once'), dict(gut, chosen=[1]),
+                             dict(gut, chosen=['a b']), dict(gut, chosen=['a,b']), dict(gut, chosen=['A\n']), dict(gut, port_ms='schnell'), dict(gut, ways=[]), dict(gut, ways={'x': {}}),
+                             dict(gut, together=None), {n: x for n, x in gut.items() if n != 'chosen'}):
+                self.assertEqual(bauen(schlecht), (None, ''), schlecht)
+            self.assertEqual(bauen(gut, fsr4='off'), (None, ''))
+            self.assertEqual(bauen(gut, exe=None), (None, ''))
+            for name in ('M5 Pro 24', 'M6 Max 64', 'unknown'):        # ab dem M5 gibt es nichts zu waehlen
+                self.assertEqual(bauen(dict(gut, chip=MACS[name][0]), name), (None, ''), name)
 
     def test_tastatur_und_maus(self):
         """Beide gehen in jeder Wahl, auch neben einem Controller: Das Spiel sieht immer nur ein Pad. So ist ein Controller, der sich in der

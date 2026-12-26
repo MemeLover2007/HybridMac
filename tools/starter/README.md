@@ -132,6 +132,7 @@ a running game, removed afterwards), `fassungen/` (built versions), `original/` 
 | `kern/optionen.py` | every option, its values, where its switch is in the source, and whether it was tested |
 | `kern/umgebung.py`, `kern/grundschalter.json` | from your choice to the switches of the program |
 | `kern/lage.py`, `kern/profile.py` | what this Mac can do, and which profile suits it |
+| `kern/messlauf.py` | which of our own ways through FSR 4 Setup measured to be faster on this chip (M1 to M4) |
 | `kern/tasten.py` | the keys the window shows beside **Keyboard and mouse**. They have to agree with [GUIDE.md](../../GUIDE.md), `test_tasten.py` compares them |
 | `kern/umstieg.py` | once per Mac: from the choice **Xbox** of an earlier version to **Controller**, and the sentence about it |
 | `kern/popups.py` | the windows that open by themselves: which one, for which chip, and what is in it. What an update changed comes from `../update/changes.json` |

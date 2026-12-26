@@ -1334,6 +1334,69 @@ class FSR4(Ausgedacht):
         self.lauf()
         self.assertEqual((self.proben[-1], self.mit_fsr4), ('4.8', self.ziel.resolve()))
 
+    def test_die_wege_im_quelltext(self):
+        """Jeder unserer Wege kommt ganz in die Kopie der Laufzeit oder gar nicht. Sieht eine Zeile dort anders aus, fehlt nur dieser Name"""
+        sys.path.append(str(e.FSR4_MESSEN.parent))
+        self.addCleanup(sys.path.remove, str(e.FSR4_MESSEN.parent))
+        import ways
+        o, alle = self.heim/'kopie', ['out_tile', 'in_tile', 'in_once', 'in_direct']
+        o.mkdir()
+
+        def lauf(ohne=''):
+            stellen = {}
+            for datei, alt, _ in (x for y in ways.edits('').values() for x in y):
+                if alt not in stellen.setdefault(datei, []) and alt != ohne:
+                    stellen[datei].append(alt)
+            for datei in (ways.RUNTIME, ways.SESSION):
+                (o/datei).write_text('\n'.join(stellen.get(datei, [])))
+            namen = ways.apply(o)
+            self.assertIn('#define WINMAC_FSR4_KNOWN "%s"\n' % ','.join(namen), (o/'winmac_ways.h').read_text())
+            return namen, ''.join((o/n).read_text() for n in (ways.RUNTIME, ways.SESSION))
+        self.assertEqual(lauf()[0], alle)
+        for name, stellen in ways.edits('').items():
+            namen, text = lauf(stellen[-1][1])
+            self.assertEqual(namen, [n for n in alle if n != name and not (name == 'out_tile' and n == 'in_direct') and not (name == 'in_tile' and n == 'in_direct')], name)
+            self.assertNotIn(dict(in_once='winmac_once(', in_direct='winmac_direct(').get(name, 'winmac_way("%s")' % name), text)
+        (o/ways.SESSION).unlink()                                     # so sieht v3.2 aus: alles in einer Datei, die wir hier nicht kennen
+        (o/ways.RUNTIME).write_text('ganz anders')
+        self.assertEqual((ways.apply(o), (o/ways.RUNTIME).read_text(), (o/ways.SESSION).exists()), ([], 'ganz anders', False))
+
+    def test_die_wege_gemessen(self):
+        """Welche unserer Wege durch FSR 4 schneller sind, misst nur ein Mac vor dem M5. Was dabei schiefgeht, haelt den Bau nicht auf"""
+        wird = self.heim/'x.wird'
+        wird.mkdir()
+        datei, gerufen = wird/e.FSR4_WEGE, []
+
+        def rufe(s, cmd, env, was, grenze=None):
+            gerufen.append((cmd[1:], env.get('WINMAC_FSR4_BACKEND'), env['WINMAC_BRIDGE_ARCH'], was, grenze))
+            datei.write_text('halb')
+            if self.geht is not True:
+                raise self.geht
+        soll = lambda simd=None: [([e.FSR4_MESSEN, datei], simd, 'arm64', 'fsr4-ways', e.FSR4_PROBE_S)]
+        fam = lambda n: mock.patch.object(e.Mac, 'geraet', lambda s: dict(geraet=dict(familie=n)))
+        s = e.Setup(e.Reden(True))
+        self.assertTrue(e.FSR4_MESSEN.is_file())
+        with redirect_stdout(io.StringIO()), mock.patch.object(e.Setup, 'rufe', rufe), mock.patch.object(e.Setup, 'fsr4', lambda s: self.heim), mock.patch.dict(os.environ):
+            os.environ.pop('WINMAC_FSR4_BACKEND', None)
+            for familie, geht, mal, da in ((1010, True, 0, False), (1011, True, 0, False), (None, True, 0, False), (1007, True, 1, True), (1009, True, 1, True),
+                                           (1009, e.Abbruch('code 1'), 1, False), (1009, OSError('weg'), 1, False)):
+                self.geht = geht
+                gerufen.clear()
+                datei.unlink(missing_ok=True)
+                with fam(familie):
+                    s.fsr4_messen(wird)
+                self.assertEqual((gerufen, datei.exists()), (soll()*mal, da), (familie, geht))
+            os.environ['WINMAC_FSR4_BACKEND'] = 'simd'                # zum Pruefen auch auf einem M5
+            self.geht = True
+            gerufen.clear()
+            with fam(1010):
+                s.fsr4_messen(wird)
+            self.assertEqual(gerufen, soll('simd'))
+            with mock.patch.object(e.Setup, 'fsr4', lambda s: None), fam(1009):
+                gerufen.clear()
+                s.fsr4_messen(wird)
+            self.assertEqual(gerufen, [])
+
     def test_die_probe_haengt(self):
         """Antwortet die Grafikkarte nicht, gilt der Schritt nach der Grenze als gescheitert, und nichts davon laeuft weiter"""
         s = e.Setup(e.Reden(True))

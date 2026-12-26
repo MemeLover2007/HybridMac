@@ -54,6 +54,45 @@ WINMAC_BUILD_FSR4=1 sh tools/macos/metal-bridge.sh target/metal-fsr4 \
     "$(brew --prefix)/bin/x86_64-w64-mingw32-gcc"
 ```
 
+## Our own ways on the M1 to M4
+
+These chips compute FSR 4 on the port's SIMD path, about twice as long as the
+path of the M5. `ways.py` puts other forms of the steps around the neural
+network into the temporary copy. All of them compute the same numbers. Each has
+a name:
+
+| Name | What it does |
+| :-- | :-- |
+| `out_tile` | the last step reads the prepared color once a group, not nine times a pixel. The port has this and uses it on the M5 only |
+| `in_tile` | the same for the first network step |
+| `in_once` | one walk over the picture for the check of the color and the brightness of the tiles, where the port has three; no copy of color and depth |
+| `in_direct` | both tiled steps prepare the color while they load it, so there is no picture with the prepared color (14 MB at 720p) |
+
+`WINMAC_FSR4_WAYS=in_once,in_direct` takes these two. Empty or unset is the
+port's own way, and so it is always on an M5, unless `WINMAC_FSR4_BACKEND=simd`
+is set. If a runtime has other source lines than `ways.py` knows, that name is
+missing and nothing else changes.
+
+Which names are faster differs from chip to chip: they use more registers or
+more memory of a group. So the Mac measures it. `tune.sh RESULT.json` builds the
+same adapter, computes a made-up scene from 1280 x 720 to 1920 x 1080, each name
+in turns with the port's own way, and takes about five seconds. A name is chosen
+if it is more than 1 % faster and more than twice the spread, on top of the
+names already chosen, and if 36 pictures are the same byte for byte. If something
+else disturbs the graphics chip, an unclear answer is measured again. Setup runs
+it after each build on chips before the M5. The starter then sets
+`WINMAC_FSR4_WAYS`, and each session log has a line `FSR 4 on this chip`.
+
+The comparison of the pictures is no formality. `in_tile` and `in_direct` do the
+arithmetic of the port in another program with fast math, and the compiler of a
+chip may round it in another way there. On the M5 Pro all names give the same
+bytes. With Metal's shader validation, which compiles differently, these two do
+not. A name that gives another picture is left out and marked in the result with
+`same_pictures: false`, and the next best one is taken, for example `out_tile`.
+
+On an M5 Pro with `WINMAC_FSR4_BACKEND=simd`, a picture took 2.25 ms before and
+2.07 ms with `in_once,in_direct`. The M1 to M4 have not been measured yet.
+
 ## Separate v4.8 installation
 
 The launcher can pick a prepared v4.8 bridge for the Series X temporal

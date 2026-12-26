@@ -365,6 +365,16 @@ class Benchmark(MitLauf):
             self.assertEqual((re.findall('(?m)^Hang log   (.*)$', protokoll.als_text(neu)), re.findall('(?m)^hang log: (.*)$', bericht.text(neu, zahlen, 'world'))),
                              (['on, it costs roughly 3 ms a frame (estimated)']*an,)*2)
 
+    def test_fsr4_gemessen(self):
+        """Was Setup auf diesem Chip ueber die Wege durch FSR 4 gemessen hat, steht in jedem Log: So lernen wir die Zeiten der Chips, die wir nicht haben"""
+        s, zahlen = protokoll.lesen(Path(protokoll.packen(self.lauf(bilder=9000), self.orte)['path']))[0], bericht.zaehlen([(i, int(i*4e7), 40., 39., 1., 0, 5, 0) for i in range(7200)])
+        self.assertEqual(s['fsr4_measured'], '')
+        for satz in ('', 'port 9.80 ms a picture; in_once -1.6 % (spread 0.4); in use: in_once, together 9.64 ms'):
+            neu = dict(s, fsr4_measured=satz)
+            self.assertEqual((re.findall('(?m)^  FSR 4 on this chip +(.*)$', protokoll.als_text(neu)), re.findall('(?m)^fsr 4 on this chip, measured by Setup: (.*)$', bericht.text(neu, zahlen, 'world'))),
+                             ([satz]*bool(satz),)*2)
+        self.assertNotIn('FSR 4 on this chip', protokoll.als_text({n: x for n, x in s.items() if n != 'fsr4_measured'}))      # ein Log von frueher
+
     def test_strom_und_waerme(self):
         """Strom oder Akku, Energiemodus und Waermestufe am Anfang und am Ende. Ein Lauf von frueher hat nichts davon, und dann steht auch nichts da."""
         batt = "Now drawing from '%s Power'\n -InternalBattery-0 (id=1)\t%s%%; %s; 3:02 remaining present: true\n"

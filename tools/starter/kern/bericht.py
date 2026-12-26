@@ -229,6 +229,7 @@ def text(s, b, szene, notiz=''):
           'native_fps=%s median_fps=%s frame_ms=%s gpu_ms=%s | %d frames in %d s' % (b['average_fps'], b['median_fps'], b['median_ms'], b['gpu_ms'], b['frames'], b['seconds']),
           'slowest 1 %% of frames %s FPS | 95 %% within %s ms, 99 %% within %s ms, longest %s ms' % (b['slowest_1pct_fps'], b['p95_ms'], b['p99_ms'], b['worst_ms']),
           'graphics chip busy %s %%, limited by: %s' % (b['gpu_busy_pct'], b['limited_by']),
+          *['fsr 4 on this chip, measured by Setup: '+x for x in [s.get('fsr4_measured')] if x],
           *andere_grenze(w),        # erst hier: Wer den Text mit einem Programm liest, soll diese Zahl nicht fuer die Bildrate halten
           *[x[2]+', so this Mac may be faster than that' for x in [anschlag(b)] if x],
           'memory: peak_ram_gib=%s | swap up to %s GB | heat level of macOS at most %d (0 = normal)' % (k['peak_GB'], k['swap_GB'], s['thermal_max']),

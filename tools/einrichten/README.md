@@ -172,6 +172,10 @@ einrichten.py fsr4 "/path/to/folder"   # from this folder; what was there before
 graphics bridge is built with it. If the test fails, everything is finished without FSR 4; updates do not try that runtime again, `run` does.
 `fassung.json` names the runtime a version was built with, so another one means that the bridge is built again.
 
+On an M1 to M4 every build ends with a measurement of about five seconds, also without a window: which of our own ways through FSR 4 are faster on this
+chip ([tools/macos/fsr4](../macos/fsr4/README.md)). The result is `fsr4-ways.json` next to the program. If it fails, nothing is lost: FSR 4 then
+computes the port's own way.
+
 ## The fixes for water and fog
 
 Without them coloured specks can show at the edges of water. They are not ours: the original's author publishes them in one file, with the names of

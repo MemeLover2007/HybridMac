@@ -102,6 +102,8 @@ WARTET = 'ersatz.neu'                                                # neue Rayt
 HAKEN = '.githooks'
 FSR4_PROBE = REPO/'tools/macos/fsr4/smoke.sh'                         # rechnet sechs kleine Bilder auf der Grafikkarte, ohne Fenster
 FSR4_PROBE_S = 180                                                   # so lange darf sie dauern; hier waren es 10 Sekunden
+FSR4_MESSEN = REPO/'tools/macos/fsr4/tune.sh'                         # misst, welche unserer Wege durch FSR 4 auf diesem Chip schneller sind, etwa 5 Sekunden
+FSR4_WEGE = 'fsr4-ways.json'                                          # das Ergebnis, neben unserem Programm. Der Starter liest es (kern/messlauf.py)
 
 
 # Zeilen mit Haken im Fenster der App, und welcher Schritt zu welcher gehoert. Was hier nicht steht, ist das Bauen selbst ('version').
@@ -968,6 +970,20 @@ class Setup:
             shutil.rmtree(wird, ignore_errors=True)
         self.m.privat, self.fsr4_neu = nur_lokal(self.heim/'nur-lokal'), True
 
+    def fsr4_messen(self, wird):
+        """Nur auf Chips vor dem M5: Welche unserer Wege durch FSR 4 sind hier schneller? Gemessen wird mit genau dem Adapter dieser Fassung. Das Bild ist auf
+        jedem Weg dasselbe, darum haelt nichts, was hier schiefgeht, den Bau auf: Ohne Ergebnis rechnet FSR 4 wie bisher."""
+        simd = os.environ.get('WINMAC_FSR4_BACKEND') == 'simd'        # so laesst sich das auch auf einem M5 pruefen
+        if not self.fsr4() or not (simd or (self.m.geraet()['geraet'].get('familie') or 1010) < 1010):
+            return
+
+        def tun():
+            try:
+                self.rufe(['/bin/sh', FSR4_MESSEN, wird/FSR4_WEGE], self.umgebung(WINMAC_BRIDGE_ARCH='arm64', **(dict(WINMAC_FSR4_BACKEND='simd') if simd else {})), 'fsr4-ways', FSR4_PROBE_S)
+            except (Abbruch, OSError):                                # warum, steht in protokolle/fsr4-ways.log
+                (wird/FSR4_WEGE).unlink(missing_ok=True)
+        self.schritt('fsr4-ways', 'Measuring FSR 4 on this graphics chip', tun)
+
     def fsr4_suchen(self, nochmal):
         """Von selbst, in jedem Lauf und jedem Update. Klappt es nicht, wird alles ohne FSR 4 fertig, und erst ein neuer Setup-Lauf versucht es wieder."""
         if self.m.pfade.get('fsr4') and not self.m.fsr4_ort() and self.m.fsr4_geht and self.m.fsr4_ok(self.m.privat.get('fsr4')):
@@ -1612,6 +1628,7 @@ class Setup:
         grund = self.schritt('test-hybrid', 'Testing Hybrid without a game', lambda: wine_bau.antwortet(wine, self.profil(wine), self.heim, exe, bruecke))
         if grund:
             raise Abbruch('Hybrid starts, but WinMac does not answer in it (%s).' % grund)
+        self.fsr4_messen(wird)
         schreib_json(wird/'fassung.json', dict(v=1, commit=k, gebaut=time.strftime('%Y-%m-%d %H:%M'), shader_schluessel=shader_schluessel(exe, self.ziel),
                                                wine=dict(hybrid=wine.name), wine_aus=self.m.wine_aus(), fsr4=bool(self.fsr4()),
                                                fsr4_laufzeit=laufzeit.fassung(self.fsr4()) if self.fsr4() else None, eigene_shader=self.eigene_summe(),

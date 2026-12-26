@@ -26,7 +26,7 @@ fi
 # pikandchute crossover-v4.8 tag. All run the 4.1.2 INT8 Lite model.
 # Copy only verified sources. Insert the upstream encoder into WinMac's
 # existing fence chain and disallow running graph preparation subprocesses.
-python3 - "$root" "$tmp" <<'PY'
+python3 -B - "$root" "$tmp" "$(cd "$(dirname "$0")" && pwd)" <<'PY'
 import hashlib
 import os
 from pathlib import Path
@@ -34,7 +34,7 @@ import re
 import subprocess
 import sys
 
-root, out = map(Path, sys.argv[1:])
+root, out, here = map(Path, sys.argv[1:])
 check = sys.argv[2] == "--check"
 v5 = (root / "src/fsr41x/fsr411_runtime.h").is_file()
 
@@ -187,6 +187,9 @@ if len(apple10.findall(source)) != 2:
     sys.exit("WinMac FSR4 encountered an incompatible runtime layout")
 source = apple10.sub(r"winmac_apple10(\1)", source)
 path.write_text(source)
+sys.path.insert(0, str(here))
+import ways     # our own ways through the same numbers for the chips before the M5, each behind a name
+ways.apply(out)
 PY
 [ "$check" = 0 ] || exit 0
 
@@ -222,6 +225,8 @@ int winmac_fsr4_encode_frame_mtl4(id<MTL4CommandBuffer> cb, const WinMacFSR4Fram
 int winmac_fsr4_encode_mtl4(id<MTL4CommandBuffer> cb, id<MTLFXTemporalScaler> scaler, id<MTLFence> fence, uint64_t flags) API_AVAILABLE(macos(26.0));
 #endif
 void winmac_fsr4_invalidate(void);
+// For tune.sh: from now on these ways (a list of names, "" = the port's own steps). Each list keeps its own history. Returns the names there are.
+const char *winmac_fsr4_try(const char *ways);
 
 #ifdef __cplusplus
 }
@@ -232,14 +237,29 @@ HEADER
     -O2 -fvisibility=hidden -I"$tmp" -c -x objective-c++ - -o "$tmp/adapter.o" <<'SOURCE'
 #include "winmac_fsr4.h"
 #include "winmac_version.h"
+#include "winmac_ways.h"
+#include <algorithm>
 #include <cstdlib>
 #include <cstring>
+#include <map>
+#include <string>
 
 // The M5 has tensor instructions, the chips before it do not. There the port's SIMD path computes the same numbers and takes longer.
 // WINMAC_FSR4_BACKEND=simd takes that path on an M5 too, to test it. It is read once, a running game never changes the path.
 static bool winmac_apple10(id<MTLDevice> dev) {
     static const bool simd = [] { const char *e = getenv("WINMAC_FSR4_BACKEND"); return e && !strcmp(e, "simd"); }();
     return !simd && [dev supportsFamily:static_cast<MTLGPUFamily>(1010)];
+}
+
+// WINMAC_FSR4_WAYS=name,name: which of our own ways through the port's steps to take (ways.py). All of them compute the same picture, and which one is
+// faster only the chip itself can say: tune.sh asks it. Without the switch, and always where the tensor instructions compute, the port's own steps run.
+static std::string &winmac_ways() {
+    static std::string list = [] { const char *e = getenv("WINMAC_FSR4_WAYS"); return std::string(e ? e : ""); }();
+    return list;
+}
+static bool winmac_way(const char *name) {
+    static const bool before_m5 = !winmac_apple10(MTLCreateSystemDefaultDevice());
+    return before_m5 && ("," + winmac_ways() + ",").find("," + std::string(name) + ",") != std::string::npos;
 }
 
 #include "fsr411_runtime.h"
@@ -410,6 +430,7 @@ int encode_common(id cb, bool is_m4, const WinMacFSR4Frame &f) {
 #else
         fprintf(stderr, "winmac_fsr4: encoded %s (%s%s)\n", last.c_str(), s.view.backendLabel.c_str(), is_m4 ? "+mtl4" : "");
 #endif
+        if (!winmac_ways().empty()) fprintf(stderr, "winmac_fsr4: ways asked for: %s (here there are %s)\n", winmac_ways().c_str(), WINMAC_FSR4_KNOWN);
     }
     if (!is_m4) {
         [(id<MTLCommandBuffer>)cb addCompletedHandler:^(id<MTLCommandBuffer> done) {
@@ -460,6 +481,15 @@ int fill_from_scaler(WinMacFSR4Frame &f, id<MTLFXTemporalScaler> scaler, id<MTLF
 void winmac_fsr4_invalidate(void) {
     std::lock_guard<std::mutex> lock(gate);
     if (active) active->view.invalidate();
+}
+
+const char *winmac_fsr4_try(const char *ways) {
+    std::lock_guard<std::mutex> lock(gate);
+    static std::map<std::string, std::unique_ptr<State>> resting;
+    resting[winmac_ways()] = std::move(active);
+    winmac_ways() = ways;
+    active = std::move(resting[ways]);
+    return WINMAC_FSR4_KNOWN;
 }
 
 static int winmac_fsr4_dispatch(id cb, bool is_m4, const WinMacFSR4Frame *f) {

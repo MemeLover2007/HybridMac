@@ -119,6 +119,10 @@
    "sum": "103ca23afe33",
    "why": "made-up programs with a loop over a mask, put together by the test itself"
   },
+  "tools/shader-werkstatt/pruefen/test_raute.py": {
+   "sum": "22880583fbc2",
+   "why": "made-up programs that read a buffer in two ways, put together by the test itself"
+  },
   "tools/shader-werkstatt/pruefen/test_zeichnen.py": {
    "sum": "a81968e6ef0a",
    "why": "made-up programs that draw nothing real, put together by the test itself"

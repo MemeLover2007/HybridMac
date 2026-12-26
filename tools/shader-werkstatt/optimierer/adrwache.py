@@ -12,7 +12,7 @@ Nicht fraglich ist, was keinen Unterschied machen kann:
               ungueltig. Darauf kann sich kein Programm stuetzen. Bei Puffern kann es das: Daneben gelesen ist 0, daneben geschrieben ist nichts.
   nie negativ Die Zahl vor "+ K" liegt an jedem Zugriff fuer jede Eingabe zwischen 0 und 2^31. Dort rechnet die Regel immer gleich.
   geschuetzt  Gelesen wird nur, wo das Programm selbst schon ausgeschlossen hat, dass seine Zahl "nichts" ist: hinter einem Sprung, ueber eine
-              Auswahl oder auf jedem Weg, der hierher fuehrt. Schreibstellen bleiben auch dann.
+              Auswahl oder auf jedem Weg, der hierher fuehrt. Ist sie aus anderen gerechnet, gilt das auch fuer die. Schreibstellen bleiben auch dann.
 Fuer beides zaehlt nur ein Weg, auf dem jemand ankommen kann. So wird eine Schleife ueber die Bits einer Maske frei: Unsere Uebersetzung setzt -1 ein,
 falls die Maske leer ist, aber dann ist die Schleife schon zu Ende.
 Im Zweifel fraglich. Fraglich ist kein Fehler im Programm. Ein einzelnes Bit, das ein Programm oben in einer Zahl ablegt (x >> 31), ist keine Pruefung.
@@ -31,6 +31,7 @@ ZEIGER = (GEP, CAST, SEL, PHI)                       # daraus entsteht wieder ei
 WEITER = (BIN, CAST, SEL, PHI, EXE, INE, SHU, 58)    # daraus entsteht wieder eine Nummer, auch ueber Vektoren; 58 = freeze
 FADEN = ('simd_', 'quad_')                           # Rufe, deren Zahl von einem anderen Faden kommen kann
 WEITER_RUF = (*FADEN, 'min', 'max', 'clamp', 'extract_bits')
+GLEICH = ('_broadcast', '_shuffle', '_min', '_max')  # davon die, die genau die Zahl eines Fadens bringen
 KLEINSTE = re.compile(r'air\.(min|max)\.([us])\.i32|llvm\.([us])(min|max)\.i32')
 GEDREHT = {34: 36, 35: 37, 36: 34, 37: 35, 38: 40, 39: 41, 40: 38, 41: 39}                 # a ? b  heisst  b ? a
 FALSCH = {32: 33, 33: 32, 34: 37, 35: 36, 36: 35, 37: 34, 38: 41, 39: 40, 40: 39, 41: 38}   # stimmt a ? b nicht, stimmt das
@@ -309,9 +310,9 @@ class Wache:
     def geschuetzt(w, x, lage):
         """Steckt in x hier keine gepruefte Zahl, die noch "nichts" sein kann?"""
         w.geduld = GEDULD
-        offen, da = [(x, lage)], set()
+        offen, da = [(x, lage, False)], set()                # (Wert, Lage, ist ausgeschlossen, dass er selbst "nichts" ist?)
         while offen:
-            v, lage = q = offen.pop()
+            v, lage, selbst = q = offen.pop()
             if q in da or v in w.m.konst or v not in w.haengt:
                 continue
             da.add(q)
@@ -319,9 +320,13 @@ class Wache:
             marken, e = w.z.marken[w.z.von[v]] if v in w.z.von else (), w.m.d(v)
             if marken and None not in marken:            # alle Marken sind negativ
                 aus = w.ausgeschlossen(v, lage)
-                if 'V' in aus or marken <= aus or w.bereich(v, lage)[0] >= 0:
+                if 'V' in aus or w.bereich(v, lage)[0] >= 0:
                     continue
-            if e is None or None in marken or len(da) > GEDULD:
+                selbst = selbst or marken <= aus         # Ist er aus anderen gerechnet, kann eine von denen es noch sein: -1 mal 5 ist nicht -1
+            geholt = any(v in holt for _, holt in w.eigen)
+            if selbst and (e is None or e.code not in (SEL, PHI, BIN, CAST, CALL) and not geholt):
+                continue
+            if e is None or None in marken and not selbst or len(da) > GEDULD:
                 return False
             t, wege = e.teile, ()
             if e.code == SEL:
@@ -329,19 +334,20 @@ class Wache:
             elif e.code == PHI:
                 wege = w.wege(e)
             elif e.code == CALL and any(s in w.m.ruf(e) for s in FADEN):
-                offen += [(a, w.f.wache[w.f.blk[id(e)]]) for a in w.m.args(e)]       # was beim anderen Faden gilt, weiss nur die Stelle, an der beide stehen
-            elif not marken and any(v in holt for _, holt in w.eigen):               # dort kann alles liegen, was jemand hineingelegt hat, siehe ablage
-                offen += [(a, w.f.wache[w.f.blk[id(u)]]) for legt, holt in w.eigen if v in holt
+                gleich = selbst and any(s in w.m.ruf(e) for s in GLEICH)
+                offen += [(a, w.f.wache[w.f.blk[id(e)]], gleich) for a in w.m.args(e)]       # was beim anderen Faden gilt, weiss nur die Stelle, an der beide stehen
+            elif geholt and (selbst or not marken):      # dort kann alles liegen, was jemand hineingelegt hat, siehe ablage
+                offen += [(a, w.f.wache[w.f.blk[id(u)]], selbst and e.code == LOAD) for legt, holt in w.eigen if v in holt
                           for a in legt if a in w.haengt for u in legt[a] if w.f.blk[id(u)] in w.f.pos]
-            elif marken or e.code not in (BIN, CAST, CALL):
+            elif marken and not selbst or e.code not in (BIN, CAST, CALL):
                 return False
             else:
-                offen += [(a, lage) for a in (w.m.args(e) if e.code == CALL else e.werte())]
+                offen += [(a, lage, selbst and e.code == CAST) for a in (w.m.args(e) if e.code == CALL else e.werte())]
             for a, l in wege:
                 if not w.unmoeglich(l):
-                    if a in w.m.konst and (zahl(w.m, a) is None or zahl(w.m, a) < 0):
+                    if not selbst and a in w.m.konst and (zahl(w.m, a) is None or zahl(w.m, a) < 0):
                         return False                     # hier setzt das Programm selbst "nichts" ein
-                    offen.append((a, l))
+                    offen.append((a, l, selbst))
         return True
 
     # ---- "nie negativ"

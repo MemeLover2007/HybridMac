@@ -321,6 +321,21 @@ class Places(unittest.TestCase):
             _, z = after(program(t+read('v', '%n')+'  br label %end\nend:\n'))
             self.assertEqual((z['schieb'], z['fraglich']), changed, asks)
 
+    def test_a_number_calculated_from_nothing_is_not_always_minus_one(self):
+        """-1 * 5 is not -1: asking the product is not enough, the program has to rule "nothing" out for what it multiplied. That also holds for a copy of it."""
+        def ask(number, nr):
+            return '  %%no%d = icmp eq i32 %s, -1\n  br i1 %%no%d, label %%end, label %%go%d\ngo%d:\n' % (nr, number, nr, nr, nr)
+
+        end = '  br label %end\nend:\n  %q = icmp eq i32 %n, -1\n  %r = select i1 %q, i32 1, i32 2\n'+show('%r')
+        copies = ('  %i = select i1 %c, i32 %p, i32 7\n', '  %i = call i32 @air.simd_broadcast_first.u.i32(i32 %p)\n',
+                  '  store i32 %p, ptr addrspace(3) %g, align 4\n  %i = load i32, ptr addrspace(3) %g, align 4\n')
+        for step in ('mul', 'add', 'sub'):
+            for copy in ('', *copies):
+                i = '%i' if copy else '%p'
+                t = '  %%p = %s i32 %%n, %%m\n' % step+copy+ask(i, 1)+read('v', i)+end
+                for before, changed in (('', (0, 1)), (ask('%n', 2), (1, 0))):
+                    self.same(program(before+t), only_real=changed[0], changed=changed)
+
     def test_a_choice_can_take_the_mark_away(self):
         """Behind  n == -1 ? 0 : n  there is no -1 any more. The other way round it is there on purpose."""
         ask = '  %none = icmp eq i32 %n, -1\n'

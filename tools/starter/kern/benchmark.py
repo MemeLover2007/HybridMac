@@ -131,7 +131,8 @@ def dazu(lage, angaben):
                                   ('no fixes for water and fog', not angaben['korrekturen']), ('own hand-written shaders', angaben['eigene_shader']),
                                   ('own packed shader file', angaben['paket']), ('shaders from an earlier version', s['faster']),
                                   ('most careful settings against hangs', angaben['vorsicht'] == 2),
-                                  ('the hang log, it costs '+umgebung.HANGLOG_KOSTET, angaben['hanglog'])) if da]+ohne_shader(s)
+                                  ('the hang log, it costs '+umgebung.HANGLOG_KOSTET, angaben['hanglog']),
+                                  ('the speed log, it costs '+umgebung.SPEEDLOG_KOSTET, angaben['speedlog'])) if da]+ohne_shader(s)
 
 
 def anzeige(lage, eigener):

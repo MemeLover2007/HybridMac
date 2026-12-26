@@ -752,7 +752,7 @@ class Benchmark(Basis):
     def test_shader_fehlen_noch(self):
         """Etwa nach einem neuen macOS: Das Ergebnis ist dann zu niedrig, und das steht dabei. Weiss die Werkstatt nichts, steht auch das da. Koennte sie manche
         schneller machen, fehlt keiner, vergleichbar ist das Ergebnis aber nicht ganz."""
-        stand, angaben = dict(ok=True, done=False, small=False, faster=False, ready=9, total=12), dict(titel=True, korrekturen=True, eigene_shader=False, paket=False, vorsicht=None, hanglog=False)
+        stand, angaben = dict(ok=True, done=False, small=False, faster=False, ready=9, total=12), dict(titel=True, korrekturen=True, eigene_shader=False, paket=False, vorsicht=None, hanglog=False, speedlog=False)
         for mehr, soll in (({}, ['Shaders 9 of 12 prepared']), (dict(done=True), []), (dict(small=True), []), (dict(ok=False, ready=0, total=0), ['not known whether the shaders are prepared']),
                            (dict(faster=True, ready=12), ['shaders from an earlier version'])):
             with mock.patch.object(benchmark.werkstatt, 'stand', lambda orte: dict(stand, **mehr)):

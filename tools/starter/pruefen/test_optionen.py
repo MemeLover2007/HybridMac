@@ -914,6 +914,7 @@ class Werkstatt(unittest.TestCase):
             grund = {**u.GRUND['grund'], **u.GRUND['umbauten'], **u.GRUND['strahlen']}
             self.assertEqual(werkstatt.WIE_SONST, {n: grund[n] for n in (*u.VORSICHTIG, 'WINMAC_M4_PASS_PROFILE')})
             self.assertEqual(kennung(dict(WINMAC_GPU='metal', WINMAC_M4_PASS_PROFILE='0')), kennung(dict(WINMAC_GPU='metal', **u.HANGLOG)))      # auch nicht `hanglog on`
+            self.assertEqual(kennung(dict(WINMAC_GPU='metal', WINMAC_M4_PASS_PROFILE='0')), kennung(dict(WINMAC_GPU='metal', **u.SPEEDLOG)))     # und `speedlog on`
             for n, wert in u.VORSICHTIG.items():
                 self.assertEqual(kennung(dict(WINMAC_GPU='metal', **{n: wert})), kennung(dict(WINMAC_GPU='metal', **{n: grund[n]})), n)
                 self.assertNotIn(n, kennung(dict(WINMAC_GPU='metal')))        # ohne Raytracing fehlen sie, und so bleibt es
@@ -995,6 +996,53 @@ class Werkstatt(unittest.TestCase):
                     self.assertFalse(u.hanglog_datei(lage.orte).exists())
                 with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
                     sagt('maybe')
+
+    def test_speedlog(self):
+        """Wie hanglog, und beide zusammen: genau die Schalter von speedlog, keiner doppelt oder gegen den anderen, und die Kosten stehen nur einmal da. Der Selbstschutz bleibt,
+        wie er ist. Kennt die Bruecke nur hanglog, gilt nur das, und das Fenster sagt, was fehlt"""
+        self.assertEqual({n: u.SPEEDLOG.get(n) for n in u.HANGLOG}, u.HANGLOG)
+        for name, (_, familie, _, _) in MACS.items():
+            with tempfile.TemporaryDirectory() as d:
+                d = Path(d)
+                (d/'b/aarch64-unix').mkdir(parents=True)
+                wahl = dict(o.STANDARD, raytracing='off', fsr4='off')
+                for kann, neu, kennt_hang in ((b'', {}, False), (b'WINMAC_M4_PROF_LOG', {}, True), (b'WINMAC_M4_PROF_LOG WINMAC_M4_PROF_TABLE', u.SPEEDLOG, True)):
+                    lage = Lage(Orte(dict(hybrid=dict(bruecke=str(d/'b'))), d), dict(geraet=geraet(name), optionen={}))
+                    lage.orte.hybrid.so.parent.mkdir(parents=True, exist_ok=True)
+                    lage.orte.hybrid.so.write_bytes(b'x'+kann)
+
+                    def sagt(was, *wert):
+                        aus = io.StringIO()
+                        with mock.patch.object(starter.Lage, 'lesen', lambda *a, **k: lage), contextlib.redirect_stdout(aus):
+                            self.assertEqual(starter.main(['--pfade', str(d/'pfade.json'), was, *wert]), 0)
+                        e, a = u.bauen(wahl, lage)
+                        self.assertTrue(all(e[n] == w for n, w in u.SCHUTZ.items()))
+                        dazu = [s for s in benchmark.dazu(lage, a) if ' log, it costs' in s]
+                        return aus.getvalue(), e, fenster.aufbauen(lage, wahl)['mac']['hanglog'], dazu
+                    t0, e0, f0, b0 = sagt('speedlog')
+                    self.assertEqual((f0, b0, 'speed log is off' in t0), ('', [], True), name)
+                    t1, e1, f1, b1 = sagt('speedlog', 'on')
+                    self.assertEqual(({**e0, **neu}, 'Run Setup' in t1, 'speedlog off' in f1), (e1, not neu, bool(neu)), name)
+                    self.assertEqual(b1, ['the speed log, it costs '+u.SPEEDLOG_KOSTET]*bool(neu))
+                    # der Selbstschutz auf M3 und M4 kommt dazu, beides stoert sich nicht
+                    for n in (1, 2):
+                        u.alias_aussetzer(lage.orte, n).touch()
+                    vorsicht = u.bauen(wahl, lage)[0]
+                    self.assertEqual({n: vorsicht.get(n) for n in neu}, neu)
+                    self.assertEqual(vorsicht['WINMAC_M4_VIS_ALIAS'], '0' if familie == M3 else '1')
+                    for n in (1, 2):
+                        u.alias_aussetzer(lage.orte, n).unlink()
+                    t2, e2, f2, b2 = sagt('hanglog', 'on')
+                    self.assertEqual(e2, {**e0, **(u.HANGLOG if kennt_hang else {}), **neu}, name)
+                    self.assertEqual((b2, 'log is on' in f2, f2.count('It costs roughly')), ([(b1 or ['the hang log, it costs '+u.HANGLOG_KOSTET])[0]] if kennt_hang else [], True, int(kennt_hang)), f2)
+                    self.assertEqual((u.mit_hanglog(e2), u.mit_speedlog(e2)), (kennt_hang and not neu, bool(neu)))
+                    t3, e3, _, b3 = sagt('speedlog', 'off')
+                    self.assertEqual((e3, b3), ({**e0, **(u.HANGLOG if kennt_hang else {})}, ['the hang log, it costs '+u.HANGLOG_KOSTET]*kennt_hang), name)
+                    t4, e4, f4, b4 = sagt('hanglog', 'off')
+                    self.assertEqual((list(e4.items()), f4, b4), (list(e0.items()), '', []), name)
+                    self.assertFalse(u.speedlog_datei(lage.orte).exists())
+                with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+                    sagt('speedlog', 'maybe')
 
     def test_zweite_stufe(self):
         """Setzt die Karte eines M3 oder M4 auch ohne das Alias-Bit aus (wache.py, ohne_alias), aendert die zweite Datei genau die Schalter in VORSICHTIG. Jeder andere Chip

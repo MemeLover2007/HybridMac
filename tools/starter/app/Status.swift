@@ -26,7 +26,7 @@ enum Setting: Codable, Hashable, Sendable {
 
 struct Status: Decodable, Sendable {
     struct Missing: Decodable, Sendable, Hashable { let name, reason: String }
-    /// `hanglog`: a sentence while the log for hangs of the graphics chip is on. A core of an earlier version does not have it.
+    /// `hanglog`: a sentence while the log for hangs of the graphics chip or the speed log is on. A core of an earlier version does not have it.
     struct Mac: Decodable, Sendable { let line: String; let missing: [Missing]; var hanglog: String? }
     /// `own`: what the private folder of this Mac has in it.
     struct Setup: Decodable, Sendable { let done, possible: Bool; let own: String }

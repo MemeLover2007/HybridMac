@@ -32,7 +32,7 @@ LOG_TAKT = ',winmac_gpu::frame=info'       # nur mit einer anderen Bildrate als 
 STILL = {'WINMAC_METAL_HITCH_MS': '500', 'WINMAC_M4_SLOW_CB_MS': '500', 'WINMAC_METAL_MEMLOG': '0', 'WINMAC_AUDIO_DIAG': '0'}
 MITTEL = {'WINMAC_METAL_HITCH_MS': '50', 'WINMAC_M4_SLOW_CB_MS': '100', 'WINMAC_METAL_MEMLOG': '1', 'WINMAC_AUDIO_DIAG': '1',
           'WINMAC_AUDIO_WATCH': '1', 'WINMAC_PIPELINE_WAITS': '40'}       # das letzte: welches Bild wie lange auf einen Shader wartete
-# WINMAC_METAL_GPU_TIMES und WINMAC_M4_PASS_PROFILE gehoeren in keine Stufe: das eine umgeht Metal 4, das andere stoert die Messung (nur mit `hanglog on`).
+# WINMAC_METAL_GPU_TIMES und WINMAC_M4_PASS_PROFILE gehoeren in keine Stufe: das eine umgeht Metal 4, das andere stoert die Messung (nur mit `hanglog on` und `speedlog on`).
 # FRAME_LEVELS schaltet ein vom Bildwechsel entkoppeltes Zeigen still ab (metal-bridge.sh), darum nur in High.
 STUFEN = {'off': STILL, 'low': dict(STILL, WINMAC_METAL_MEMLOG='1'), 'medium': MITTEL, 'high': dict(MITTEL, WINMAC_METAL_FRAME_LEVELS='1')}
 ANZEIGE = {'apple': ('1', '0'), 'bridge': ('0', '1'), 'off': ('0', '0')}      # MTL_HUD_ENABLED liest macOS selbst
@@ -299,12 +299,45 @@ def hanglog_text(lage):
         return ''
     if not hanglog(lage):
         return 'The hang log is on, but the version in use cannot write it yet. Run Setup once.'
-    return 'The hang log is on: if the graphics chip stops, the session log says where. It costs %s. "./Start.command hanglog off" turns it off.' % HANGLOG_KOSTET
+    kosten = 'It costs nothing on top of the speed log' if speedlog(lage) else 'It costs '+HANGLOG_KOSTET
+    return 'The hang log is on: if the graphics chip stops, the session log says where. %s. "./Start.command hanglog off" turns it off.' % kosten
 
 
 def mit_hanglog(schalter):
-    """Ob eine Sitzung damit lief, aus ihren Schaltern. Fuer Protokoll und Bericht."""
-    return all(schalter.get(n) == w for n, w in HANGLOG.items())
+    """Ob eine Sitzung damit lief, aus ihren Schaltern. Fuer Protokoll und Bericht. Mit `speedlog on` nicht: Das setzt dieselben Zeitmarken und sagt es selbst."""
+    return all(schalter.get(n) == w for n, w in HANGLOG.items()) and not mit_speedlog(schalter)
+
+
+# Fuer jemanden, dessen Mac langsamer ist, als er sein sollte: Aus denselben Zeitmarken wird eine Tafel, was auf der Karte wie lange dauert (zeittafel.py). Jedes 31. Bild misst die
+# Bruecke Programm fuer Programm, dabei laeuft nichts nebeneinander. HANGLOG steckt ganz darin: Bleibt die Karte stehen, sagt das Protokoll auch hier, wo
+SPEEDLOG = dict(HANGLOG, WINMAC_M4_PROF_TABLE='31')
+SPEEDLOG_KOSTET = 'roughly 5 ms a frame (estimated)'     # geschaetzt: die 3 ms von oben, dazu ein 31. Teil der 44 ms, um die ein Bild auf einem M5 Pro laenger wird, wenn es Programm fuer Programm gemessen wird
+
+
+def speedlog_datei(orte):
+    """Gibt es sie, hat jemand `starter.py speedlog on` gesagt."""
+    return orte.ordner/'speedlog'
+
+
+def speedlog(lage):
+    """Was dafuer in die Umgebung kommt, {} = aus. Eine Bruecke, die WINMAC_M4_PROF_TABLE nicht kennt, schreibt keine Zeiten: Dort bleibt es aus."""
+    f = lage.orte.hybrid
+    an = speedlog_datei(lage.orte).exists() and f.bruecke and lage.einmal('speedlog', lambda: kennt(f.so, 'WINMAC_M4_PROF_TABLE'))
+    return dict(SPEEDLOG) if an else {}
+
+
+def speedlog_text(lage):
+    """Wie hanglog_text()."""
+    if not speedlog_datei(lage.orte).exists():
+        return ''
+    if not speedlog(lage):
+        return 'The speed log is on, but the version in use cannot write it yet. Run Setup once.'
+    return ('The speed log is on: the session log gets a table of what takes how long on the graphics chip. It costs %s, so the game is slower. '
+            '"./Start.command speedlog off" turns it off.' % SPEEDLOG_KOSTET)
+
+
+def mit_speedlog(schalter):
+    return schalter.get('WINMAC_M4_PROF_TABLE', '0') != '0'
 
 
 def bauen(wahl, lage, lauf=None):
@@ -367,10 +400,11 @@ def bauen(wahl, lage, lauf=None):
     e.update(SCHUTZ)
     e.update(lage.einmal('weiter', lambda: weiter(lage.orte.hybrid)))
     e.update(hanglog(lage))
+    e.update(speedlog(lage))
     pruefen(e, konsole, wahl['frame_generation'] == 'on')
     return e, dict(konsole=konsole, fassung=wahl['version'], innen=gerechnet(e, konsole), ausgabe=o.AUSGABE[wahl['output']], ersatz=len(ersatz),
                    eigene_shader='WINMAC_NATIVE_MSL' in bruecke, paket='WINMAC_DXIL_PACK' in e, titel='WINMAC_TITLE_PROFILE' in e,
-                   korrekturen='WINMAC_CODE_FIXES' in e, jeder_controller='WINMAC_NATIVE_PADS' in e, vorsicht=vorsicht, hanglog=mit_hanglog(e))
+                   korrekturen='WINMAC_CODE_FIXES' in e, jeder_controller='WINMAC_NATIVE_PADS' in e, vorsicht=vorsicht, hanglog=mit_hanglog(e), speedlog=mit_speedlog(e))
 
 
 def pruefen(e, konsole, zwischenbilder_gewollt=False):

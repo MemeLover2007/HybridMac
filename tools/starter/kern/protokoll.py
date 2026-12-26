@@ -2,7 +2,7 @@
 # SPDX-FileCopyrightText: 2026 bobaknabe (https://github.com/TheHandsomeShr3k). Additional terms: NOTICE
 """Session log: Aus dem Laufordner eines Starts wird eine einzige ZIP-Datei zum Ansehen und Weitergeben.
    summary.txt, summary.json, seconds.csv, frames.csv (ab Medium), threads.csv und buffers.csv (High), game.log, crash/
-Alles Persoenliche ist vorher ersetzt (privat.py). Verschickt wird nichts, ausser jemand klickt auf "Upload"."""
+Mit `speedlog on` dazu gpu-times.txt (zeittafel.py). Alles Persoenliche ist vorher ersetzt (privat.py). Verschickt wird nichts, ausser jemand klickt auf "Upload"."""
 import collections
 import csv
 import datetime as dt
@@ -16,7 +16,7 @@ import time
 import zipfile
 from pathlib import Path
 
-from . import bericht, optionen as o, original, privat, profile, rohlog, umgebung, wache
+from . import bericht, optionen as o, original, privat, profile, rohlog, umgebung, wache, zeittafel
 from .kopie import SYSENV, muss
 from .nachher import FARBE
 
@@ -113,7 +113,7 @@ def ursache(ms, gpu, hoch, neu, uebersetzt):
 def protokoll_lesen(quelle, ziel, sauber, grenze):
     """Ein Durchgang durch das Protokoll. Schreibt es gesaeubert und ohne die Messzeilen nach `ziel`; Rueckgabe: was drin stand.
     `grenze`: (Anfang, Ende) in Bytes, die vom Text bleiben, wenn er laenger ist."""
-    a, hitch, meldungen, ton = Auftraege(), {}, collections.Counter(), dict(missing=0, longest_gap_ms=0.)
+    a, zeiten, hitch, meldungen, ton = Auftraege(), zeittafel.Sammler(), {}, collections.Counter(), dict(missing=0, longest_gap_ms=0.)
     neu, uebersetzt, geraet, fuenfer, fehlt = 0, 0, 0., [], 0.
     text, laenge, schwanz, ausgelassen, ab = [], 0, collections.deque(), 0, None
     with quelle.open('rb') as h, ziel.open('w', encoding='utf-8') as aus:
@@ -123,8 +123,12 @@ def protokoll_lesen(quelle, ziel, sauber, grenze):
             if z.startswith(b'GPUCLOCK '):
                 a.zeile(z)
                 continue
+            if z.startswith(b'GPUTIME '):
+                zeiten.zeile(z)
+                continue
             if z.startswith(rohlog.LUECKEN):
                 a.luecke()
+                zeiten.luecke()
                 fehlt += float(z.split(b']', 1)[1].split()[0])
             if ab is None and b'frame interval raised' in z:
                 ab = max(a.erste, default=0)+1        # das erste Bild mit der anderen Grenze
@@ -172,7 +176,7 @@ def protokoll_lesen(quelle, ziel, sauber, grenze):
         for i in range(0, len(schwanz), 4096):
             schreiben(schwanz[i:i+4096])
     return dict(bilder=a.schluss(), letzte=list(a.letzte), hitch=hitch, meldungen=meldungen, ton=ton, geraet_GB=geraet, fuenfer=fuenfer, luecken=a.luecken, fehlt_MB=fehlt,
-                fehler=a.fehler, schneller_ab=ab)
+                fehler=a.fehler, schneller_ab=ab, zeiten=zeiten)
 
 
 def tafel(p):
@@ -352,6 +356,8 @@ def als_text(s):
         z.append('Precaution '+vorsicht)
     if umgebung.mit_hanglog(s['switches']):
         z.append('Hang log   on, it costs '+umgebung.HANGLOG_KOSTET)
+    if s.get('speed_log'):
+        z.append('Speed log  on, it costs %s; %s' % (umgebung.SPEEDLOG_KOSTET, zeittafel.verweis(s['speed_log'])))
     z.append('')
     z += ['  %-20s %s' % (o.NACH_ID[n].titel, o.zeigen(n, v)) for n, v in s['settings'].items() if n in o.NACH_ID]
     if s['rendered'] and s['output']:
@@ -421,8 +427,11 @@ def packen(run, orte, notiz=''):
         for grenze in ((10*2**20, 40*2**20), (3*2**20, 9*2**20), (2**20, 2*2**20)):
             d = protokoll_lesen(run/'Spiel.log', text, sauber, grenze)
             s = zusammenfassung(run, orte, d, sauber(notiz.strip()[:2000]))
+            tafel_text = zeittafel.anfuegen(s, d['zeiten'], d['bilder'])
             teile = {'summary.txt': als_text(s), 'summary.json': json.dumps(s, ensure_ascii=False, indent=1)+'\n',
                      'seconds.csv': tabelle(SEKUNDEN, sekunden(run, d['bilder'], anfang, d['luecken']))}
+            if tafel_text:
+                teile[zeittafel.DATEI] = tafel_text
             if mehr_als_low:
                 teile['frames.csv'] = tabelle(BILDER, ([b, round((t-anfang)/1e9, 3)]+[round(x, 2) for x in werte]+[menge, d['hitch'].get(b, ('', '', ''))[2], dazu]
                                                        for b, t, *werte, menge, dazu in d['bilder']))

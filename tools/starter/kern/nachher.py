@@ -153,7 +153,7 @@ def letzte_zeilen(protokoll, menge=6):
             zeilen = FARBE.sub(b'', h.read()).decode('utf-8', 'replace').splitlines()
     except OSError:
         return []
-    return [z[:240] for z in zeilen if z.strip() and not z.startswith('GPUCLOCK')][-menge:]
+    return [z[:240] for z in zeilen if z.strip() and not z.startswith(('GPUCLOCK', 'GPUTIME'))][-menge:]
 
 
 def nach_haenger(run, seit, grund, weg=False, last=haengt.auslastung, pause=1, blicke=8):

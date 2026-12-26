@@ -21,7 +21,7 @@ from unittest import mock
 HIER = Path(__file__).resolve().parent
 sys.path[:0] = [str(HIER), str(HIER.parent)]
 from bausteine import GERAET, STARTER, mac_bauen, spiel_bauen          # noqa: E402
-from kern import bericht, lauf, nachher, nebenbei, optionen as o, privat, protokoll, rohlog, umgebung      # noqa: E402
+from kern import bericht, lauf, nachher, nebenbei, optionen as o, privat, protokoll, rohlog, umgebung, zeittafel      # noqa: E402
 from kern.orte import Orte                                     # noqa: E402
 
 AUSWERTER = HIER.parents[1]/'logs/analyze.py'
@@ -611,6 +611,123 @@ class Benchmark(MitLauf):
         z = json.loads(r.stdout.strip().split('\n')[-1])
         self.assertEqual((r.returncode, z['name']), (0, 'hybridmac-benchmark-20261224-100000.txt'), r.stderr)
         self.assertIn('what: - nur das Menue', z['text'])
+
+
+def gputime(ab, reihe, einzeln=(), bilder=200, sekunden=10, mal=24000, spanne=.97, fehlen=0, ohne=0):
+    """Ein Fenster, wie die Bruecke es schreibt (metal-bridge.sh, "begin tafel"). ab: Sekunden; reihe, einzeln: (Art, Pruefsumme, Programme, mal je Bild, ms je Bild)."""
+    z = ['GPUTIME w 1 %d %d 31 %d %d' % (ab*1e9, (ab+sekunden)*1e9, fehlen, ohne)]
+    for was, n, zeilen in (('p', bilder, reihe), ('e', bilder//31, einzeln)):
+        if zeilen:
+            ms = sum(x[4] for x in zeilen)*n
+            z.append('GPUTIME %s %d %d %d %d %d 0 %d' % (was, n, 5*n, ms/spanne*1000, ms*mal, ms*mal, len(zeilen)))
+            z += ['GPUTIME +'+''.join(' %s:%016x:%d:%d:%d' % (a, wer, k, oft*n, x*n*mal) for a, wer, k, oft, x in zeilen[i:i+50]) for i in range(0, len(zeilen), 50)]
+    return '\n'.join(z+['GPUTIME z\n'])
+
+
+class Zeittafel(MitLauf):
+    """`speedlog on`: Aus den Zeilen der Bruecke wird eine Tafel im Paket (zeittafel.py). Wie die Bruecke rechnet, prueft tools/macos/tests/speed-log.sh."""
+    RECHNET, ZEICHNET, EFFEKT = 0xb077 << 48 | 1, 0x1234 << 48, 0xeffe << 48 | 1        # erfundene Pruefsummen
+    REIHE = [('c', RECHNET, 230, 1, 12.), ('d', ZEICHNET, 40, 3, 9.), ('d', EFFEKT, 1, 1, 1.), ('s', 0, 0, 1, 2.), ('k', 0, 0, 16, .5), ('u', 0, 1, 1, 1.5)]
+    EINZELN = [('c', (0xb077 << 48 | 1)+(i << 36), 1, 1, 20/(i+1)) for i in range(100)]+[('d', ZEICHNET, 40, 3, 9.)]
+
+    def paket(self, zeilen, bilder=6100, fest=True, schalter=umgebung.SPEEDLOG, name='20261224-100000-000001_Hybrid_1', **mehr):
+        run = self.lauf(bilder=bilder, menge=5, name=name, **mehr)
+        for datei, neu in (('Start.json', dict(benchmark=dict(profile='s', differs=[])) if fest else {}), ('env.json', schalter)):
+            (run/datei).write_text(json.dumps(dict(json.loads((run/datei).read_text()), **neu)))
+        with (run/'Spiel.log').open('a') as h:
+            h.write(zeilen)
+        a = protokoll.packen(run, self.orte)
+        with zipfile.ZipFile(a['path']) as z:
+            teile = {n: z.read(n).decode() for n in z.namelist()}
+        return a, json.loads(teile['summary.json']), teile
+
+    def test_eine_fahrt(self):
+        """Der Benchmark beginnt 60 s nach dem Laden (hier bei 1000 s) und dauert 240 s. Was davor und danach war, zaehlt nicht, und ein Ausreisser in einem Fenster auch nicht"""
+        anders = [(a, wer, k, oft, 9*ms) for a, wer, k, oft, ms in self.REIHE]
+        zeilen = ''.join(gputime(1000+s, anders if s < 60 or s > 290 or s == 110 else self.REIHE, self.EINZELN, fehlen=s == 120, ohne=2*(s == 130)) for s in range(0, 300, 10))
+        a, s, teile = self.paket(zeilen)
+        self.assertTrue(s['benchmark_run']['finished'])
+        self.assertNotIn('game.log', teile)
+        t = teile[zeittafel.DATEI]
+        self.assertEqual(s['speed_log'], dict(windows=24, passes_ms=26., covered_pct=57))
+        for satz in ('Measured  the 4 minutes of the benchmark: 24 windows of ten seconds, 4800 frames pass by pass, 144 program by program', 'macOS %s' % GERAET['macos'], str(GERAET['chip']),
+                     '%s GPU cores' % GERAET['gpu_kerne'], '1280x720 -> 1920x1080, FSR 4', 'The graphics chip is busy for 45.3 ms a frame. The passes below are 26.0 ms, 57 % of that',
+                     'By kind: draw 10.0, compute 12.0, ray tracing structures 2.0, copy 0.5, upscaling 1.5 ms.', 'Without a time: 1 passes and 2 orders.', 'from every 31st frame'):
+            self.assertIn(satz, t)
+        zeile = re.compile(r'(?m)^ *(\d+)  (.{22})  (\S+) +([\d.]+) +([\d.]+) % +([\d.]+) +(\S+)$')
+        eins, zwei = t.split('\n2. ')
+        acht = lambda wer: ('%016x' % wer)[:8]
+        self.assertEqual([(x[1].strip(), *x[2:]) for x in zeile.findall(eins)],
+                         [('compute', acht(self.RECHNET), '12.000', '46.2', '1.00', '230'), ('draw', acht(self.ZEICHNET), '9.000', '34.6', '3.00', '40'), ('ray tracing structures', '-', '2.000', '7.7', '1.00', '-'),
+                          ('upscaling', '-', '1.500', '5.8', '1.00', '1'), ('draw, one effect', acht(self.EFFEKT), '1.000', '3.8', '1.00', '1'), ('copy', '-', '0.500', '1.9', '16.00', '-')])
+        self.assertRegex(eins, r'the other 0 +0\.000 +0\.0 %\n +all passes +26\.000 +100\.0 %')
+        einzeln = zeile.findall(zwei)
+        self.assertEqual((len(einzeln), einzeln[0][1:4], einzeln[-1][0]), (40, ('compute               ', acht(self.RECHNET), '20.000'), '40'))     # hier zaehlt nur, was rechnet
+        rest, alle = (float(re.search(was+r' +([\d.]+)', zwei)[1]) for was in ('the other 60', 'all programs'))
+        self.assertAlmostEqual(alle, sum(20/i for i in range(1, 101)), 2)
+        self.assertAlmostEqual(rest, sum(20/i for i in range(41, 101)), 1)
+        # Der Verweis in Zusammenfassung und Bericht, mit dem Hinweis, dass die Bilder je Sekunde darunter leiden
+        self.assertIn('Speed log  on, it costs roughly 5 ms a frame (estimated); gpu-times.txt in the log file has the table\n', teile['summary.txt'])
+        text = bericht.machen(Path(a['path']), self.orte, '')['text']
+        self.assertIn('\nspeed log: on, it costs roughly 5 ms a frame (estimated), so this Mac is faster without it; gpu-times.txt in the log file has the table\n', text)
+        self.assertNotIn('ang log', text+teile['summary.txt'])
+        self.assertNotIn('winmac', text.lower())
+        self.auswerten(a['path'])
+        self.assertIn('Speed log  on', protokoll.notiz_dazu(Path(a['path']), self.orte, 'Es ruckelt')['summary'])       # auch nachdem jemand etwas dazuschrieb
+        with zipfile.ZipFile(a['path']) as z:
+            self.assertEqual(z.read(zeittafel.DATEI).decode(), t)
+
+    def test_nur_eigene_namen(self):
+        """In der Tafel steht unter den Zahlen kein Wort, das nicht von uns ist, und keine ganze Pruefsumme. Die Zeilen der Bruecke kommen in keine Datei des Pakets"""
+        zeilen = ''.join(gputime(1000+s, self.REIHE, self.EINZELN) for s in range(0, 300, 10))
+        _, s, teile = self.paket(zeilen, fest=False)
+        self.assertIn('game.log', teile)
+        self.assertFalse([n for n, x in teile.items() if 'GPUTIME' in x or '%016x' % self.RECHNET in x])
+        tafel = re.findall(r'(?m)^ *\d+  .*$', teile[zeittafel.DATEI])
+        self.assertEqual({w for z in tafel for w in re.findall(r'[A-Za-z]{2,}', re.sub(r'\b[0-9a-f]{8}\b', '', z))}, set(' '.join(zeittafel.ART.values()).split())|{'one', 'effect'})
+        self.assertIn('Measured  the session from 2 minutes after the world was loaded: ', teile[zeittafel.DATEI])
+        self.assertLess(len(teile[zeittafel.DATEI]), 10000)
+
+    def test_wenn_etwas_fehlt(self):
+        """Abgeschnitten, ohne Zeiten, zu kurz, von einer anderen Bruecke: Das Paket gibt es immer, und statt einer Tafel steht da, warum es keine gibt"""
+        eins, zwei = gputime(1100, self.REIHE), gputime(1110, self.EINZELN)
+        halb = zwei[:len(zwei)//2]
+        nr = iter(range(100))
+        def lauf(zeilen, schalter=umgebung.SPEEDLOG):
+            _, s, teile = self.paket(zeilen, schalter=schalter, stufe='low', name='20261224-1000%02d-000001_Hybrid_1' % next(nr))
+            self.assertEqual(zeittafel.DATEI in teile, 'windows' in s.get('speed_log', {}))
+            return s.get('speed_log')
+        self.assertEqual(lauf(eins+halb)['windows'], 1)                                          # das Spiel ging aus, waehrend sie schrieb
+        self.assertEqual(lauf(eins+halb+'\n%s 3.0 MB were left out here\n' % rohlog.LUECKE.decode()+zwei[len(zwei)//2:])['windows'], 1)
+        self.assertEqual(lauf(eins+halb+'\n'+gputime(1120, self.REIHE))['windows'], 2)                 # danach geht es weiter
+        self.assertEqual(lauf(eins+re.sub(r'(?m)^GPUTIME \+.*\n', '', zwei, count=1))['windows'], 1)      # eine Zeile fehlt darin
+        self.assertIn('wrote no times', lauf('')['why'])
+        self.assertIn('no ten seconds', lauf(halb+'\nGPUTIME z\n')['why'])
+        self.assertIn('no ten seconds', lauf(gputime(1010, self.REIHE))['why'])                    # vor dem Benchmark
+        self.assertIn('no ten seconds', lauf(eins.replace('GPUTIME w 1', 'GPUTIME w 2'))['why'])   # eine spaetere Fassung der Zeilen
+        self.assertIsNone(lauf(eins, umgebung.HANGLOG))
+        self.assertIsNone(lauf('', {}))
+
+    def test_wie_gerechnet_wird(self):
+        """Das Bild nach einem fein gemessenen traegt dessen Zeit und zaehlt nicht dafuer, wie lange die Karte beschaeftigt ist. Zaehlen die Marken eines Chips in einem anderen Takt,
+        rechnet die Tafel ihn aus und sagt es. Und von einer sehr langen Sitzung bleibt die letzte Stunde"""
+        bilder = [(i, int((1000+i*.05)*1e9), 50., 99. if (i-1) % 31 == 0 else 40., 0., 0, 5, 0) for i in range(1, 400)]
+        def rechnen(zeilen, bilder=bilder):
+            s = zeittafel.Sammler()
+            for z in zeilen.encode().splitlines(keepends=True):
+                s.zeile(z)
+            return zeittafel.rechnen(s, bilder)
+        t = rechnen(gputime(1000, self.REIHE))
+        self.assertEqual((t['voll_ms'], t['uhr'], round(t['summe_ms'], 6)), (40, 0, 26))
+        t = rechnen(gputime(1000, self.REIHE, mal=10**6, spanne=1.))
+        self.assertEqual((round(t['uhr']), round(t['summe_ms'], 1)), (1000, 26))
+        s, viele = zeittafel.Sammler(), [z.encode() for z in gputime(0, self.EINZELN).splitlines(keepends=True)]
+        for i in range(1200):
+            for z in viele:
+                s.zeile(z.replace(b'w 1 0 10000000000', b'w 1 %d %d' % (i*10**10, (i+1)*10**10)))
+        self.assertEqual((len(s.fenster), zeittafel.lesen(s.fenster[0])['ab'], zeittafel.lesen(s.fenster[-1])['bis']), (zeittafel.FENSTER, 840*10**10, 1200*10**10))
+        self.assertLess(sum(map(len, s.fenster)), 5*2**20)
+        self.assertEqual(rechnen(gputime(0, [('d', 5 << 32, 1, 1, 0.)]), [])['summe_ms'], 0)       # alles null: keine Teilung durch null
 
 
 class LangeSitzung(MitLauf):

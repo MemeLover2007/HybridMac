@@ -436,6 +436,20 @@ class Ablauf(unittest.TestCase):
             self.assertEqual(kennung(wert, notiz), frueher, (wert, notiz))
         self.assertEqual(kennung('0', eigen)['WINMAC_METAL_SERIAL_COMPUTE'], '0')
 
+    def test_wann_die_tabellen_geschrieben_werden_zaehlt_nicht(self):
+        """Wann und wie die Tabellen der Shader geschrieben werden, aendert keinen Shader. Was vorbereitet ist, gilt weiter, gleich wie der Starter diese zwei Schalter
+        stellt, und auch wenn er sie wieder weglaesst"""
+        def kennung(**dazu):
+            (self.o/'schalter.json').write_text(json.dumps(dict(WINMAC_GPU='metal', **dazu)))
+            with unittest.mock.patch.dict(os.environ, self.env):
+                return kern.Werkstatt().schalter_kennung()
+        ohne = kennung()
+        for n, werte in dict(WINMAC_SLOT_BULK=('0', '1', 'check'), WINMAC_SLOT_LATE=('0', 'close', 'check')).items():
+            for w in werte:
+                self.assertEqual(kennung(**{n: w}), ohne, (n, w))
+        for n in ('WINMAC_SLOT_DIRECT', 'WINMAC_SLOT_RUN'):      # die zaehlen seit jeher mit
+            self.assertNotEqual(kennung(**{n: '1'}), ohne, n)
+
     def test_versteckte_dateien_zaehlen_nicht(self):
         """Oeffnet jemand den Ordner der Raytracing-Programme im Finder, legt der eine .DS_Store dazu. In der ersten Fassung zaehlte sie mit: Was damals
         vorbereitet wurde, gilt weiter, solange sie so bleibt."""

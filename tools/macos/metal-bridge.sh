@@ -145,6 +145,28 @@ static int fsr4_requested(void)
     });
     return wanted;
 }
+// FSR 4 goes on from its last picture. Where it has to begin without one, the picture is rough for a moment. The log says how often and why, a line
+// every 5 s at most and 60 in all: menus, where the title makes pictures without it, are full of it. `ahead`: how many pictures the title has shown
+// since then, 1 as a rule; `made`: whether the last one was FSR 4's. Under submit_lock.
+static void fsr4_anew(int after_error, long long ahead, int made, int asked)
+{
+    static struct { int errors, without, twice, asked; long long most; } n;
+    static struct timespec last;
+    static int lines;
+    if (after_error) n.errors++;
+    else if (ahead < 1) n.twice++;
+    else if (ahead > 1 || !made) { n.without++; if (ahead - made > n.most) n.most = ahead - made; }
+    else if (asked) n.asked++;
+    else return;
+    struct timespec now;
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    if (lines >= 60 || (lines && now.tv_sec - last.tv_sec < 5)) return;
+    fprintf(stderr, "winmac_metal: FSR 4 began without its last picture: %d times after pictures without it (%lld in a row at most), %d times twice for one, %d times because the title asked for it, %d times after an error\n",
+            n.without, n.most, n.twice, n.asked, n.errors);
+    last = now;
+    lines++;
+    memset(&n, 0, sizeof n);
+}
 #endif
 static id<MTLResidencySet> residency;
 static os_unfair_lock residency_lock = OS_UNFAIR_LOCK_INIT;
@@ -15789,7 +15811,9 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
                                 m4_ensure_resident(motion_tex);
                                 m4_ensure_resident(out_tex);
                                 if (!auto_exp && exp_r16) m4_ensure_resident(exp_r16);
-                                if (atomic_exchange(&erh_fsr4_anew, 0) || !m4_prev_fsr4 || current != m4_prev_pres + 1) winmac_fsr4_invalidate();
+                                const int after_error = atomic_exchange(&erh_fsr4_anew, 0);
+                                if (after_error || !m4_prev_fsr4 || current != m4_prev_pres + 1) winmac_fsr4_invalidate();
+                                if (m4_prev_pres) fsr4_anew(after_error, (long long)current - (long long)m4_prev_pres, m4_prev_fsr4, reset || just_created);
                                 int _fsr_s = m4_prof_stamp(prof_slot, m4_cb);
                                 encoded_fsr4 = winmac_fsr4_encode_mtl4(m4_cb, mfx_temporal, use_qbar ? nil : m4_fence, uflags);
                                 if (encoded_fsr4) {
@@ -18952,6 +18976,7 @@ static NTSTATUS submit(void *p)
                             u64 current = atomic_load(&fsr4_presents);
                             if (try_fsr4) {
                                 if (!previous_fsr4 || current != previous + 1) winmac_fsr4_invalidate();
+                                if (previous) fsr4_anew(0, (long long)current - (long long)previous, previous_fsr4, reset || just_created);
                                 encoded_fsr4 = winmac_fsr4_encode(mfx_cb, mfx_temporal, uflags);
                                 if (encoded_fsr4 && atomic_fetch_add(&fsr4_encoded, 1) == 0)
                                     fprintf(stderr, "winmac_metal: first FSR 4 frame encoded %ux%u -> %ux%u\n", in_w, in_h, out_w, out_h);

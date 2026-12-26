@@ -30,6 +30,7 @@ import verbessern                                                  # noqa: E402
 from irlocker import BIN, BR, CALL, CAST, CMP, GEP, LOAD, PHI, RET, SEL, STORE, SWI                   # noqa: E402
 from irneed import UNR                                             # noqa: E402
 
+ALLOCA = 19
 FULL = ('zeros', 'short', 'reciprocal', 'halves')
 FAR = 1 << 32                                                      # the original calculates with 32 bits: below the buffer is 4 GB above it
 
@@ -123,7 +124,7 @@ def addresses(text, numbers, memory=lambda a: 7, most=400):
     bits = lambda v: m.typen[m.wt[v][1]][1][0] if m.typen[m.wt[v][1]][0] == 7 else 64
     value = dict(zip(args, (('b', 0), numbers[0] & FAR-1, numbers[1] & FAR-1, numbers[2] & 1, ('out', 0), ('g', 0))))
     get = lambda v: m.konst[v][1] & (1 << bits(v))-1 if v in m.konst else value[v]
-    out, now, before = [], 0, None
+    out, now, before, own = [], 0, None, {}                        # own = what the program has stored in memory of the thread or the group
     while True:
         value.update({e.wert: next(get(e.teile[i][1]) for i in range(1, len(e.teile)-1, 2) if e.teile[i][0] == 's' and e.teile[i+1][1] == before)
                       for e in blocks[now] if e.code == PHI})
@@ -146,10 +147,14 @@ def addresses(text, numbers, memory=lambda a: 7, most=400):
                 value[e.wert] = get(t[0][1]) if get(t[2][1]) & 1 else get(t[1][1])
             elif e.code == GEP:
                 value[e.wert] = x[0][0], x[0][1]+4*signed(x[1], 64)
+            elif e.code == ALLOCA:
+                value[e.wert] = 'own', 0
             elif e.code in (LOAD, STORE):
                 out.append((e.code, *x[0]))
                 if e.code == LOAD:
-                    value[e.wert] = memory(x[0][1]) & FAR-1
+                    value[e.wert] = own[x[0]] if x[0] in own else memory(x[0][1]) & FAR-1
+                elif x[0][0] in ('g', 'own'):
+                    own[x[0]] = x[1]
             elif e.code == CALL:
                 a, name = [get(v) for v in m.args(e)], m.ruf(e)
                 if 'atomic' in name:
@@ -382,6 +387,20 @@ end:
         for t, kept in ((ask+first, 0), (first+ask, 1)):
             self.assertEqual(after(program(t+lowest('%o')+write('v', '%i')+'  br label %end\nend:\n'))[1]['fraglich'], kept, t)
 
+    def test_a_number_that_went_through_own_memory(self):
+        """Our translator lets the two halves of a wide wave exchange numbers in group memory. Whatever a program puts there after asking about it may come out again,
+        also as the number of another thread: free only where everybody who puts one in has excluded -1."""
+        ask, end = '  %none = icmp eq i32 %n, -1\n  br i1 %none, label %end, label %go\ngo:\n', '  br label %end\nend:\n'
+        for own, space in (('', 'addrspace(3) %g'), ('  %s = alloca i32, align 4\n', '%s')):
+            put, get = ('  %s, align 4\n' % (x % space) for x in ('store i32 %%n, ptr %s', '%%o = load i32, ptr %s'))
+            for body, changed in ((ask+put+get+read('v', '%o')+end, (1, 0)), (put+ask+get+read('v', '%o')+end, (0, 1)), (put.replace('%n', '%m')+get+ask+read('v', '%o')+end, (1, 0)),
+                                  (put.replace('%n', '%m')+put+get+read('v', '%o')+ask+end, (0, 1)), (put+get+'  %i = and i32 %o, 1023\n'+write('v', '%i')+ask+end, (1, 0))):
+                t = program(own+body)
+                self.same(t, only_real='%m' in t or changed[0], changed=changed)
+        t = put+get+read('v', '%o')+'  %none = icmp slt i32 %n, 0\n  %r = select i1 %none, i32 0, i32 %v\n'+show('%r')
+        self.assertEqual([in_b(addresses(x, (-1, 0, 0))) for x in (program(own+t), after(program(own+t))[0], after(program(own+t), guard=False)[0])],
+                         [[(LOAD, FAR-12)], [(LOAD, FAR-12)], [(LOAD, -12)]])
+
     def test_programs_made_up_by_chance(self):
         for seed in range(40):
             with self.subTest(seed=seed):
@@ -425,6 +444,10 @@ class Chance:
         elif w < .32:
             u, b = r.choice(z)
             v, a = s.say('add i32 %s, %s' % (v, u)), a | b
+        elif w < .4:                                               # the number takes a detour through group memory, where others lie, too
+            p = s.say('getelementptr inbounds i32, ptr addrspace(3) %%g, i64 %d' % r.randrange(2))
+            s.say('store i32 %s, ptr addrspace(3) %s, align 4' % (v, p), new=False)
+            v = s.say('load i32, ptr addrspace(3) %s, align 4' % p)
         more = 16*r.randrange(3)                                   # from 16 on, -1 gives an address in the buffer again
         x = s.say('add i32 %s, %d' % (s.say(r.choice(('mul i32 %s, 16', 'shl i32 %s, 4')) % v), 4*k+more))
         p = s.say('getelementptr inbounds i32, ptr addrspace(1) %%b, i64 %s' % s.say('%s i32 %s to i64' % (r.choice(('zext', 'sext')), s.say('lshr i32 %s, 2' % x))))

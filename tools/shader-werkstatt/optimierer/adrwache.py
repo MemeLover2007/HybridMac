@@ -4,7 +4,8 @@ Die Regel ist nur fuer gueltige Adressen gleich. Rechnet ein Programm mit einer 
 der Zugriff mit und ohne Regel an verschiedenen falschen Stellen. Darum bleibt eine Stelle, wie sie ist, wenn das Programm
   schreibt    (ueber diese Adresse oder eine davon abgeleitete; alles, was nicht sicher nur liest, zaehlt als Schreiben), oder
   prueft      (die Adresse haengt an einer Zahl, die es irgendwo mit einer negativen Zahl oder auf ihr Vorzeichen vergleicht. Liest es dieselbe
-              Zahl noch einmal, oder dasselbe Feld eines anderen Elements aus demselben Puffer, zaehlt auch die).
+              Zahl noch einmal, oder dasselbe Feld eines anderen Elements aus demselben Puffer, zaehlt auch die. Legt es sie im Speicher des
+              Fadens oder der Gruppe ab, zaehlt alles, was es dort holt).
 Nicht fraglich ist, was keinen Unterschied machen kann:
   im Gruppenspeicher  Wer dort danebengreift, bekommt nach der Vorschrift von D3D etwas Beliebiges, und wer danebenschreibt, macht alles darin
               ungueltig. Darauf kann sich kein Programm stuetzen. Bei Puffern kann es das: Daneben gelesen ist 0, daneben geschrieben ist nichts.
@@ -22,7 +23,7 @@ import collections
 import re
 
 import bitstrom as bs
-from irlocker import BIN, CALL, CAST, CMP, EXE, GEP, INE, LOAD, PHI, SEL, SHU
+from irlocker import BIN, CALL, CAST, CMP, EXE, GEP, INE, LOAD, PHI, SEL, SHU, STORE
 from irneed import Fluss
 
 ZEIGER = (GEP, CAST, SEL, PHI)                       # daraus entsteht wieder ein Zeiger
@@ -224,8 +225,8 @@ class Zahlen:
 class Wache:
     """Was an einem Zugriff sicher gilt: `lage` = Menge von (Bedingung, 0 oder 1), siehe irneed.Fluss"""
 
-    def __init__(w, m, zahlen, haengt, nutzer):
-        w.m, w.z, w.haengt, w.nutzer, w.f, w.sicher = m, zahlen, haengt, nutzer, Fluss(m), {}
+    def __init__(w, m, zahlen, haengt, nutzer, eigen):
+        w.m, w.z, w.haengt, w.nutzer, w.eigen, w.f, w.sicher = m, zahlen, haengt, nutzer, eigen, Fluss(m), {}
 
     def lagen(w, e):
         """Die Lage an jedem Zugriff ueber den Zeiger e. Laeuft er durch ein phi, kann der Zugriff eine Runde spaeter sein: Dann zaehlt nur, was schon
@@ -318,6 +319,9 @@ class Wache:
                 wege = w.wege(e)
             elif e.code == CALL and any(s in w.m.ruf(e) for s in FADEN):
                 offen += [(a, w.f.wache[w.f.blk[id(e)]]) for a in w.m.args(e)]       # was beim anderen Faden gilt, weiss nur die Stelle, an der beide stehen
+            elif not marken and any(v in holt for _, holt in w.eigen):               # dort kann alles liegen, was jemand hineingelegt hat, siehe ablage
+                offen += [(a, w.f.wache[w.f.blk[id(u)]]) for legt, holt in w.eigen if v in holt
+                          for a in legt if a in w.haengt for u in legt[a] if w.f.blk[id(u)] in w.f.pos]
             elif marken or e.code not in (BIN, CAST, CALL):
                 return False
             else:
@@ -410,7 +414,7 @@ class Wache:
 
 
 def raum(m, v):
-    """Speicherbereich eines Zeigers: 1 = Puffer, 2 = nur lesbar, 3 = Gruppenspeicher. None = nicht zu sehen"""
+    """Speicherbereich eines Zeigers: 0 = Faden, 1 = Puffer, 2 = nur lesbar, 3 = Gruppenspeicher. None = nicht zu sehen"""
     while True:
         art, typ = m.wt[v]
         if art == 'global':
@@ -426,8 +430,23 @@ def raum(m, v):
             return x[1] if code == 8 else x[0] if code == 25 else None
         e = m.d(v)
         if e is None or e.code != GEP:
-            return None
+            return 0 if e is not None and e.code == 19 else None                # 19: eine Variable des Fadens
         v = e.werte()[0]
+
+
+def ablage(m):
+    """[({Zahl: [Befehl, ...]} hineingelegt, {Zahl, ...} geholt)] fuer den Speicher des Fadens und fuer den der Gruppe. Was herauskommt, kann jede Zahl sein, die
+    hineingelegt ist, auch die eines anderen Fadens: So tauscht unsere Uebersetzung Zahlen zwischen den beiden Haelften einer Welle aus. Wo genau, zaehlt nicht."""
+    aus = {r: (collections.defaultdict(list), set()) for r in (0, 3)}
+    for e in m.ein:
+        if e.code in (LOAD, STORE, CALL):
+            werte = m.args(e) if e.code == CALL else e.werte()
+            for r in {raum(m, v) for v in werte} & set(aus):
+                if e.wert is not None:
+                    aus[r][1].add(e.wert)
+                for v in werte if e.code != LOAD else ():
+                    aus[r][0][v].append(e)
+    return list(aus.values())
 
 
 def fragliche(m, frueher=None):
@@ -447,14 +466,15 @@ def fragliche(m, frueher=None):
     schreibt = huelle((v for v, us in nutzer.items() if any(u.code != LOAD and u.code not in ZEIGER and not ruf(u, 'load') for u in us)),
                       lambda v: m.d(v).werte() if m.d(v) is not None and m.d(v).code in ZEIGER else ())
     # vorwaerts von jeder geprueften Zahl zu allem, was daran haengt
-    zahlen = Zahlen(m, geprueft(m, frueher))
-    prueft = huelle(zahlen.von, lambda v: (u.wert for u in nutzer[v] if u.code in WEITER or ruf(u, *WEITER_RUF)))
+    zahlen, eigen = Zahlen(m, geprueft(m, frueher)), ablage(m)
+    prueft = huelle(zahlen.von, lambda v: [u.wert for u in nutzer[v] if u.code in WEITER or ruf(u, *WEITER_RUF)] +
+                    [x for legt, holt in eigen if v in legt for x in holt])
     wache, aus = None, {}
     for e, v in st:
         art = 'writes' if e.wert in schreibt else 'tests' if v in prueft else None
         if not art or aus.get(v) == 'writes':
             continue
-        wache = wache or Wache(m, zahlen, prueft, nutzer)
+        wache = wache or Wache(m, zahlen, prueft, nutzer, eigen)
         x = m.d(m.d(m.d(v).teile[0][1]).teile[0][1]).teile[0][1]
         lagen = wache.lagen(e)
         if not all(wache.nie_negativ(x, l) or art == 'tests' and wache.geschuetzt(x, l) for l in lagen):

@@ -41,6 +41,7 @@ NUR_FAHRT = re.compile(r'WINMAC_(OFFSCREEN\w*|PROBE_FINISH|KEYS|PAD_SCRIPT|HOST_
                        r'FENCE_SLEEP|OWN_EVENTS|METAL_LAZY_STEP_MB|VIEWED_ROLL|DRAW_LEAN|STREAM_ROOM|'      # weniger Arbeit fuer den Prozessor
                        r'SLOT_BULK|SLOT_LATE|'         # wann und wie die Tabellen der Shader geschrieben werden, nicht was darin steht
                        r'ECL_BARRIER|IND_ZEROS|RT_TF_SKIP|RT_COPY_SAFE|RT_TOP_SOUND|ONE_PAD|NATIVE_PADS|METAL_ATOMIC_ROOM|HDR\w*|'
+                       r'M4_OVERLAP_PLUS|METAL_RT_FAST_STATIC|'      # wie die Bruecke aufzeichnet und Strahlen-Strukturen baut
                        r'RENDER_AT|FRAME_HZ\w*|M4_PROF_LOG)')      # innere Groesse und Bildrate
 
 # Die Maus, die Zwischenbilder, die 4-KiB-Seiten und die Art der Schranken aendern keinen Shader. In den ersten Fassungen standen ihre Schalter fest auf 0, 0, 0,

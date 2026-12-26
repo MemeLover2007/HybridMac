@@ -20,6 +20,7 @@
 //! - at once, if the other device presses a button that this one holds: nobody does that, and it would not count;
 //! - at once, if the other device is a controller that came since: it is the one that went, in another slot;
 //! - else when the other device is still in use `HANGS` later.
+//!
 //! Anything new it says ends the doubt, also the trembling of a stick that the dead zone takes away (`raw`): what comes
 //! from a controller that is there. A slot that hangs is at rest until then. If something was pressed on it, the title
 //! looks at that rest first: the other device may press what hung.

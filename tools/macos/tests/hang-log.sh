@@ -261,7 +261,7 @@ static void passes(void)
     judge(0);                                           // no times from the GPU
     SAYS("in ms from the first mark; the last mark is at 24.000:");
     judge(began - 500);                                 // another clock
-    SAYS("in ms from the first mark;");
+    SAYS("in ms from the first mark (its clock is not that of the orders, so they may be wrong);");
     assert(count("no more than that") == 0);            // explained once
 
     marks(32);
@@ -299,13 +299,17 @@ static void passes(void)
     ts[23] = 0;
     judge(began);
     SAYS("2 of its 34 passes had begun and not ended, the first of them is pass 12 (compute, 12 programs,");
-    SAYS("some marks before the last one are missing, so this is not sure");
+    SAYS("; but 9 marks behind the first missing one are there, so this is not sure\n");
+    marks(30);                                          // and one that has none at all
+    ts[0] = ts[1] = 0;
+    judge(began);
+    SAYS(": 14 of its 34 passes had ended, 20 have no mark at their begin, the first of them is pass 1 (render 1280x720, program " P "0001); but 28 marks behind the first missing one are there, so this is not sure\n");
 
     marks(33);                                          // no room for all marks, and none at all
     said[0] = 0;
     m4_marken(pass, PASSES, ts, 20, 5, 0, "second", began, 0, 1);
     SAYS("order of submission 0 (second queue): stopped behind pass 10 of 34: 10 passes had ended");
-    SAYS("; 5 passes got no marks, there was no room\n");
+    SAYS("; 5 passes more got no marks, there was no room\n");
     said[0] = 0;
     m4_marken(pass, 0, NULL, 0, 0, 8, "second", began, 0, 0);
     SAYS("order of submission 8 (second queue): it has no pass with time marks\n");
@@ -313,7 +317,8 @@ static void passes(void)
     marks(65);                                          // the block of ray tracing structures, still open
     said[0] = 0;
     m4_marken(pass + 32, 1, ts, 66, 0, 9, "second", 0, 1, 1);
-    SAYS("order of submission 9 (second queue): not finished; so far: stopped in pass 1 of 1 (ray tracing structures): the mark at its begin is there, the one at its end is not");
+    SAYS("order of submission 9 (second queue): not finished, and read while the GPU had it, so there may be more marks. So far: in pass 1 of 1 (ray tracing structures): the mark at its begin is there, the one at its end is not");
+    SAYS_NOT("stopped");
 }
 
 // ---- the programs ----

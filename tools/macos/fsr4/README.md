@@ -84,13 +84,20 @@ changes. That is so with v3.2.
 Which names are faster differs from chip to chip: they use more registers or
 more memory of a group. So the Mac measures it. `tune.sh RESULT.json` builds the
 same adapter and computes a made-up scene from 1280 x 720 to 1920 x 1080, each
-name in turns with the port's own way. That takes a few seconds, 5 to 6 on the
+name in turns with the port's own way. That takes a few seconds, 6 to 7 on the
 M5 Pro. A name is chosen if it is more than 1 % faster and more than twice the
 spread, on top of the names already chosen, and if 36 pictures are the same byte
 for byte. If something else disturbs the graphics chip, an unclear answer is
 measured again. Setup runs it after each build on chips before the M5. The
 starter then sets `WINMAC_FSR4_WAYS`, and each session log has a line `FSR 4 on
 this chip`.
+
+At the end the choice is compared with the port once more from 2560 x 1440 to
+3840 x 2160. The port has other programs there, and its author saw the last step
+with tiles get slower in 4K on an M2 Max. If the choice is not faster there, or
+one of twelve pictures differs, the game gets it at 1080p only. Where the
+runtime has no 4K, or a picture would take more than 40 ms, this part is left
+out.
 
 The comparison of the pictures is no formality. `in_tile` and `in_direct` do the
 arithmetic of the port in another program with fast math, and the compiler of a

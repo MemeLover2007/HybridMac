@@ -226,7 +226,7 @@ int winmac_fsr4_encode_frame_mtl4(id<MTL4CommandBuffer> cb, const WinMacFSR4Fram
 int winmac_fsr4_encode_mtl4(id<MTL4CommandBuffer> cb, id<MTLFXTemporalScaler> scaler, id<MTLFence> fence, uint64_t flags) API_AVAILABLE(macos(26.0));
 #endif
 void winmac_fsr4_invalidate(void);
-// For tune.sh: from now on these ways (a list of names, "" = the port's own steps). Each list keeps its own history. Returns the names there are.
+// For tune.sh: from now on these ways (a list of names, "" = the port's own steps). Each list keeps its own history, NULL forgets them all. Returns the names there are.
 const char *winmac_fsr4_try(const char *ways);
 
 #ifdef __cplusplus
@@ -487,6 +487,11 @@ void winmac_fsr4_invalidate(void) {
 const char *winmac_fsr4_try(const char *ways) {
     std::lock_guard<std::mutex> lock(gate);
     static std::map<std::string, std::unique_ptr<State>> resting;
+    if (!ways) {
+        resting.clear();
+        active.reset();
+        return WINMAC_FSR4_KNOWN;
+    }
     resting[winmac_ways()] = std::move(active);
     winmac_ways() = ways;
     active = std::move(resting[ways]);

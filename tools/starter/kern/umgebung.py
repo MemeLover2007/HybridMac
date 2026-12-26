@@ -188,8 +188,9 @@ def orte_eintragen(e, wahl, lage, lauf, bruecke):
         e['WINMAC_MSC_LIB'] = str(orte.msc)
     if orte.fsr4 and wahl['fsr4'] == 'on':
         e['WINMAC_FSR4_ROOT'] = str(orte.fsr4)
-        if messlauf.namen(lage.fsr4_gemessen()):
-            e['WINMAC_FSR4_WAYS'] = messlauf.namen(lage.fsr4_gemessen())
+        wege = messlauf.namen(lage.fsr4_gemessen(), wahl['output'] != '1080p')
+        if wege:
+            e['WINMAC_FSR4_WAYS'] = wege
     if orte.paket_da():
         e['WINMAC_DXIL_PACK'] = win(orte.paket)
     # Angaben zum Spiel, die nicht im Repo stehen (Adressen und Kennungen aus der eigenen Spielkopie): die eigenen, sonst die von Setup

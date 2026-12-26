@@ -21,7 +21,7 @@ sh "$here/build.sh" "$WINMAC_FSR4_ROOT" "$tmp/adapter.o"
 // Measures each of WinMac's own ways through FSR 4 against the port's own steps, on a small made-up scene.
 //   probe RESULT.json CHIP SUM_OF_THE_ADAPTER SUM_OF_THE_RUNTIME
 // One picture is one job for the graphics chip, 1280x720 to 1920x1080, in the formats and through the Metal 4 entry the game uses. A name is chosen when it is
-// clearly faster, on its own and on top of the others, and when the pictures are the same byte for byte.
+// clearly faster, on its own and on top of the others, and when the pictures are the same byte for byte. The choice is then compared once more in 4K.
 #include "winmac_fsr4.h"
 #include <algorithm>
 #include <chrono>
@@ -33,13 +33,16 @@ sh "$here/build.sh" "$WINMAC_FSR4_ROOT" "$tmp/adapter.o"
 #include <vector>
 
 namespace {
-constexpr int W = 1280, H = 720, OW = 1920, OH = 1080;
 constexpr double kTooLong = 40;      // ms a picture. Then this is no place to try things, and the port's own steps stay
 constexpr int kPictures = 36;        // two rounds of the jitter
 using Clock = std::chrono::steady_clock;
 
 void need(bool ok, const char *what) {
     if (!ok) throw std::runtime_error(what);
+}
+struct NotHere : std::runtime_error { using std::runtime_error::runtime_error; };       // no fault, there is only nothing to compare at this size
+void possible(bool ok, const char *what) {
+    if (!ok) throw NotHere(what);
 }
 
 const char *kScene = R"msl(
@@ -57,7 +60,7 @@ kernel void scene(texture2d<float, access::write> color [[texture(0)]], texture2
     if (all(p == uint2(77 + uint(s.time) * 3, 200))) c = float4(INFINITY, NAN, -INFINITY, 1);        // the adapter has to take these out
     color.write(c, p);
     motion.write(float4(front ? float2(-9, 4) : float2(-3, 0), 0, 0), p);
-    depth[p.y * 1280 + p.x] = front ? 0.6f : 0.1f + 0.0001f * p.y;
+    depth[p.y * color.get_width() + p.x] = front ? 0.6f : 0.1f + 0.0001f * p.y;
 }
 )msl";
 
@@ -82,6 +85,7 @@ bool clearly_faster(const std::vector<double> &percent) {
 }
 
 struct Bench {
+    const int W, H, OW, OH;
     id<MTLDevice> device = MTLCreateSystemDefaultDevice();
     id<MTLCommandQueue> plain = [device newCommandQueue];                 // draws the scene and reads pictures back
     id<MTL4CommandQueue> queue = [device newMTL4CommandQueue];
@@ -98,7 +102,7 @@ struct Bench {
         d.usage = usage;
         return [device newTextureWithDescriptor:d];
     }
-    Bench() {
+    Bench(int w, int h, int ow, int oh) : W(w), H(h), OW(ow), OH(oh) {
         need(plain && queue && memory && commands, "no Metal 4 queue");
         NSError *e = nil;
         id<MTLLibrary> lib = [device newLibraryWithSource:[NSString stringWithUTF8String:kScene] options:nil error:&e];
@@ -108,7 +112,7 @@ struct Bench {
         motion = texture(MTLPixelFormatRG16Float, W, H, both);
         depth = texture(MTLPixelFormatDepth32Float_Stencil8, W, H, MTLTextureUsageShaderRead | MTLTextureUsageRenderTarget);
         output = texture(MTLPixelFormatRGBA16Float, OW, OH, both);
-        flat = [device newBufferWithLength:W * H * 4 options:MTLResourceStorageModePrivate];
+        flat = [device newBufferWithLength:size_t(W) * H * 4 options:MTLResourceStorageModePrivate];
         pixels = [device newBufferWithLength:size_t(OW) * OH * 8 options:MTLResourceStorageModeShared];
         id<MTLResidencySet> set = [device newResidencySetWithDescriptor:[MTLResidencySetDescriptor new] error:&e];
         need(draw && color && motion && depth && output && flat && pixels && set, "no scene");
@@ -156,7 +160,7 @@ struct Bench {
         [commands beginCommandBufferWithAllocator:memory];
         const bool ok = winmac_fsr4_encode_frame_mtl4(commands, &f);
         [commands endCommandBuffer];
-        need(ok, "FSR 4 did not take the picture");
+        possible(ok, "FSR 4 did not take the picture");
         __block double ms = -1;
         dispatch_semaphore_t done = dispatch_semaphore_create(0);
         MTL4CommitOptions *options = [MTL4CommitOptions new];
@@ -194,7 +198,7 @@ std::vector<Result> compare(Bench &b, const std::vector<std::string> &lists, int
             const size_t i = n & 1 ? lists.size() - 1 - k : k;
             const double first = b.picture(lists[i], false), second = b.picture(lists[i], false);
             now[i] = std::min(first, second);
-            need(now[i] < kTooLong, "a picture takes too long here");
+            possible(now[i] < kTooLong, "a picture takes too long here");
         }
         for (size_t i = 0; i < lists.size(); ++i) {
             r[i].ms.push_back(now[i]);
@@ -215,13 +219,14 @@ bool gains(Bench &b, const std::string &less, const std::string &more, Clock::ti
 }
 
 // Two rounds of the jitter, with movement, a cut, a changing exposure and pixels that are no numbers
-bool same_pictures(Bench &b, const std::string &ways) {
-    std::vector<uint8_t> want(size_t(OW) * OH * 8);
-    for (int n = 0; n < kPictures; ++n) @autoreleasepool {
+bool same_pictures(Bench &b, const std::string &ways, int first = 0, int pictures = kPictures) {
+    std::vector<uint8_t> want(size_t(b.OW) * b.OH * 8);
+    for (int n = first; n < first + pictures; ++n) @autoreleasepool {
+        const bool cut = n == first || b.cut(n);
         b.scene(n);
-        b.picture("", b.cut(n));
+        b.picture("", cut);
         memcpy(want.data(), b.read(), want.size());
-        b.picture(ways, b.cut(n));
+        b.picture(ways, cut);
         if (memcmp(want.data(), b.read(), want.size())) return false;
     }
     return std::any_of(want.begin(), want.end(), [](uint8_t x) { return x != 0; });
@@ -233,9 +238,33 @@ NSDictionary *numbers(const Result &r) {
     return @{@"ms": rounded(median(r.ms)), @"percent": rounded(median(r.percent)), @"spread": rounded(spread(r.percent)), @"rounds": @(r.ms.size())};
 }
 
+// Builds the passes of every list, and wakes the graphics chip up.
+void warm_up(Bench &b, const std::vector<std::string> &lists) {
+    b.scene(0);
+    for (const auto &w : lists) for (int n = 0; n < 3; ++n) @autoreleasepool {
+        const double ms = b.picture(w, n == 0);
+        possible(n == 0 || ms < kTooLong, "a picture takes too long here");
+    }
+}
+
+// The choice against the port from 2560x1440 to 3840x2160, where the port has other programs: the times, and twelve pictures with movement and a cut.
+// nil = the runtime has no 4K, or a picture takes too long there to try it.
+NSDictionary *in_4k(const std::string &chosen) {
+    winmac_fsr4_try(nullptr);            // gives the memory of all lists back first
+    try {
+        Bench b(2560, 1440, 3840, 2160);
+        warm_up(b, {"", chosen});
+        NSMutableDictionary *result = [numbers(compare(b, {"", chosen}, 12, 1)[1]) mutableCopy];
+        if (!same_pictures(b, chosen, 18, 12)) result[@"same_pictures"] = @NO;
+        return result;
+    } catch (const NotHere &) {
+        return nil;
+    }
+}
+
 void tune(char **argv) {
     const auto start = Clock::now();
-    Bench b;
+    Bench b(1280, 720, 1920, 1080);
     std::vector<std::string> lists = {""};
     std::string known = winmac_fsr4_try("");
     for (size_t at = 0; at < known.size();) {
@@ -243,11 +272,7 @@ void tune(char **argv) {
         lists.push_back(known.substr(at, end - at));
         at = end + 1;
     }
-    b.scene(0);
-    for (const auto &w : lists) for (int n = 0; n < 3; ++n) @autoreleasepool {       // builds the passes, and wakes the graphics chip up
-        const double ms = b.picture(w, n == 0);
-        need(n == 0 || ms < kTooLong, "a picture takes too long here");
-    }
+    warm_up(b, lists);
     const auto built = Clock::now(), until = built + std::chrono::seconds(4);
     const auto alone = compare(b, lists, 24, 2);
     NSMutableDictionary *ways = [NSMutableDictionary new];
@@ -284,6 +309,7 @@ void tune(char **argv) {
         Result all;
         if (!gains(b, "", chosen, until, &all)) [names removeAllObjects];
         result[@"together"] = numbers(all);
+        if (NSDictionary *large = names.count ? in_4k(chosen) : nil) result[@"in_4k"] = large;
     }
     result[@"chosen"] = names;
     result[@"seconds"] = @[rounded(std::chrono::duration<double>(built - start).count()), rounded(std::chrono::duration<double>(Clock::now() - built).count())];

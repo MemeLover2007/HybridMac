@@ -169,10 +169,17 @@ class Alle(unittest.TestCase):
             self.assertEqual(bauen(dict(gut, chosen=[], together=None, low_power=True)), (None, satz+"the port's own way; measured in Low Power Mode"))
             self.assertEqual(bauen(dict(gut, chosen=[], together=None, ways={})), (None, "port 9.80 ms a picture; nothing to try with this runtime; in use: the port's own way"))
             self.assertEqual(bauen(dict(gut, chosen=['in_once', 'neu_2']))[0], 'in_once,neu_2')
+            for mehr, dort, text in ((dict(percent=-3.2), 'in_once', ' (-3.2 % in 4K)'), (dict(percent=2.5), None, ' (+2.5 % in 4K, not used above 1080p)'),       # ueber 1080p zaehlt 4K
+                                     (dict(percent=-3.2, same_pictures=False), None, ' (-3.2 % in 4K, other picture, not used above 1080p)')):
+                d = dict(gut, in_4k=dict(mehr, ms=39., spread=.4))
+                self.assertEqual(bauen(d), ('in_once', satz+'in_once, together 9.64 ms'+text))
+                self.assertEqual(bauen(d, output='4k', inner='2560x1440')[0], dort)
+                self.assertEqual(bauen(d, output='1440p', inner='1920x1080')[0], dort)
+            self.assertEqual(bauen(gut, output='4k', inner='2560x1440')[0], 'in_once')
             self.assertIn('out_tile +6.1 % (spread 0.5) other picture', bauen(dict(gut, ways=dict(wege, out_tile=dict(wege['out_tile'], same_pictures=False))))[1])
             for schlecht in (None, '', '{', '[]', 'null', dict(gut, v=2), dict(gut, chip='Apple M4'), dict(gut, runtime='andere'), dict(gut, chosen='in_once'), dict(gut, chosen=[1]),
                              dict(gut, chosen=['a b']), dict(gut, chosen=['a,b']), dict(gut, chosen=['A\n']), dict(gut, port_ms='schnell'), dict(gut, ways=[]), dict(gut, ways={'x': {}}),
-                             dict(gut, together=None), {n: x for n, x in gut.items() if n != 'chosen'}):
+                             dict(gut, together=None), dict(gut, in_4k=None), dict(gut, in_4k={'percent': '-3'}), {n: x for n, x in gut.items() if n != 'chosen'}):
                 self.assertEqual(bauen(schlecht), (None, ''), schlecht)
             self.assertEqual(bauen(gut, fsr4='off'), (None, ''))
             self.assertEqual(bauen(gut, exe=None), (None, ''))

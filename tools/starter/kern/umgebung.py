@@ -356,9 +356,9 @@ def bauen(wahl, lage, lauf=None):
         if familie(lage) == 1009:
             for n in NOCH_NICHT_M3:
                 e.pop(n, None)
-            # M3 und M4 leeren die Zwischenspeicher der Karte nur noch, wo Speicher zwei Adressen haben kann. Auf M3 Max und M4 Max stand die Karte nach ein paar
-            # Minuten still, auf dem M5 haben wir das nie gesehen. Dass es daran liegt, ist ein Verdacht und nicht bewiesen, darum bleiben alle anderen Chips bei 1
-            e['WINMAC_M4_VIS_ALIAS'] = '0' if vorsicht in (1, 2) else '2'
+            # M3 und M4 leeren die Zwischenspeicher der Karte nur noch, wo dieselben Bytes ueber eine Adresse geschrieben und ueber die andere benutzt werden. Auf M3 Max
+            # und M4 Max stand die Karte nach ein paar Minuten still, auf dem M5 haben wir das nie gesehen. Dass es daran liegt, ist ein Verdacht und nicht bewiesen, darum bleiben alle anderen Chips bei 1
+            e['WINMAC_M4_VIS_ALIAS'] = '0' if vorsicht in (1, 2) else '3'
             if vorsicht == 2:
                 e.update({n: w for n, w in VORSICHTIG.items() if n in e})       # ohne Strahlen fehlen die ersten vier
     e['WINMAC_M4_VIS_ALIAS'] = alias_gewaehlt(lage.orte) or e['WINMAC_M4_VIS_ALIAS']

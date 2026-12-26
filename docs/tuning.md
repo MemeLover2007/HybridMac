@@ -226,10 +226,10 @@ that when a barrier asks for it (`MTL4VisibilityOptionResourceAlias`), and then 
 
 | Value | Which barriers ask for it |
 |---|---|
-| `0` | None. Parts of the picture, above all with ray tracing, may use old data. An M3 or M4 gets this once something went wrong with `2`, see below |
+| `0` | None. Parts of the picture, above all with ray tracing, may use old data. An M3 or M4 gets this once something went wrong with `3`, see below |
 | `1` | All of them. This is what every Mac had until now, and what M1, M2, M5 and newer chips still get |
-| `2` | Only those where memory with two addresses may be involved. Whatever is not known keeps it. M3 and M4 get this |
-| `3` | Only those where the same bytes are written through one address and used through the other. No Mac gets this by itself: it is new and for tests |
+| `2` | Only those where memory with two addresses may be involved. Whatever is not known keeps it. M3 and M4 had this for a short time |
+| `3` | Only those where the same bytes are written through one address and used through the other. M3 and M4 get this |
 
 No barrier is left out with `2` or `3`, and none is moved. Only the request is missing where it is not needed. `0` also takes away the barriers that the others add at
 the start of every pass.
@@ -241,13 +241,13 @@ for everything, up to 256 MB a buffer (`WINMAC_M4_VIS_ALIAS_HOME=<MB>` changes t
 the addresses the shaders can see. If one was never noted, all barriers ask from then on, as with `1`, and the log says so. The log has two more lines a minute for it, `metal
 barriers by use` and `metal memory with two GPU addresses`. It ran in small tests and in a computed model on an M5 Pro, **never on an M3 or an M4**.
 
-**Why M3 and M4 get `2`:** on an M3 Max and on an M4 Max the graphics chip stood still for about half a second after some minutes, and macOS ended the work in
+**Why M3 and M4 get `3`:** on an M3 Max and on an M4 Max the graphics chip stood still for about half a second after some minutes, and macOS ended the work in
 flight. Another project reported the same message on M3 and M4 chips, and no more of them with this request off, but two other settings had changed along with
-it. So the request is **suspected, not proven**. We have no M3 or M4 here: nobody has measured yet whether `2` helps there. On our M5 Pro we never had this
+it. So the request is **suspected, not proven**. We have no M3 or M4 here: nobody has measured yet whether `2` or `3` helps there. On our M5 Pro we never had this
 hang, not with `1` either.
 
-If your M3 or M4 still hangs with `2`, that does not clear the request yet, because part of the barriers keep it. So the launcher does the next step by itself: once
-the chip dropped out or hung with `2`, or a session with it was cut off, the game starts with `0` on that Mac, and a sentence says so. That is step 1.
+If your M3 or M4 still hangs with `3`, that does not clear the request yet, because a few of the barriers keep it. So the launcher does the next step by itself: once
+the chip dropped out or hung with `2` or `3`, or a session with it was cut off, the game starts with `0` on that Mac, and a sentence says so. That is step 1.
 
 **If it happens again with `0`**, the request alone is not the reason, or the session was cut off by something else, a power cut for example: the launcher cannot
 tell. Either way step 2 follows, again by itself and with a sentence: from the next start on the game also gets the most careful settings we have for these chips.

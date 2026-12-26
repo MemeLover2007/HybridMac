@@ -449,7 +449,7 @@ class Weiter(Basis):
         gewaehlt.write_text('2')
         self.assertEqual(lauf_mit(), ('2', [0], False))
         gewaehlt.unlink()
-        self.assertEqual(lauf_mit(), ('2', [1], True))
+        self.assertEqual(lauf_mit(), ('3', [1], True))
         self.assertEqual(lauf_mit(), ('0', [0], True))
 
     def test_die_zweite_stufe(self):
@@ -468,7 +468,7 @@ class Weiter(Basis):
                         [satz.count(x) for x in ('may be the reason', 'most careful settings', 'With ray tracing they cost some speed', 'share the session log', 'send us the session log')],
                         sorted(p.name for p in (self.w/'zustand').glob('vis-alias*'))))
         eins, zwei = 'vis-alias-dropout', 'vis-alias-dropout-2'
-        self.assertEqual(ist, [(0, '2', normal, 'step 0 of 2: WINMAC_M4_VIS_ALIAS=2', [1, 0, 0, 0, 1], [eins]),
+        self.assertEqual(ist, [(0, '3', normal, 'step 0 of 2: WINMAC_M4_VIS_ALIAS=3', [1, 0, 0, 0, 1], [eins]),
                                (1, '0', normal, 'step 1 of 2: WINMAC_M4_VIS_ALIAS=0', [0, 1, 1, 1, 0], [eins, zwei]),
                                (2, '0', umgebung.VORSICHTIG, 'step 2 of 2: WINMAC_M4_VIS_ALIAS=0', [0, 0, 0, 0, 1], [eins, zwei]),
                                (2, '0', umgebung.VORSICHTIG, 'step 2 of 2: WINMAC_M4_VIS_ALIAS=0', [0, 0, 0, 0, 1], [eins, zwei])])

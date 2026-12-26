@@ -332,8 +332,8 @@ def speedlog_text(lage):
         return ''
     if not speedlog(lage):
         return 'The speed log is on, but the version in use cannot write it yet. Run Setup once.'
-    return ('The speed log is on: the session log gets a table of what takes how long on the graphics chip. It costs %s, so the game is slower. '
-            '"./Start.command speedlog off" turns it off.' % SPEEDLOG_KOSTET)
+    return ('The speed log is on: the log file of the benchmark, or of a session with "Session log" on, gets a table of what takes how long on the graphics chip. '
+            'It costs %s, so the game is slower. "./Start.command speedlog off" turns it off.' % SPEEDLOG_KOSTET)
 
 
 def mit_speedlog(schalter):

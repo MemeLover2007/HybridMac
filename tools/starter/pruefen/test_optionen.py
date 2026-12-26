@@ -1022,7 +1022,7 @@ class Werkstatt(unittest.TestCase):
                     t0, e0, f0, b0 = sagt('speedlog')
                     self.assertEqual((f0, b0, 'speed log is off' in t0), ('', [], True), name)
                     t1, e1, f1, b1 = sagt('speedlog', 'on')
-                    self.assertEqual(({**e0, **neu}, 'Run Setup' in t1, 'speedlog off' in f1), (e1, not neu, bool(neu)), name)
+                    self.assertEqual(({**e0, **neu}, 'Run Setup' in t1, 'speedlog off' in f1, '"Session log" on' in f1), (e1, not neu, bool(neu), bool(neu)), name)
                     self.assertEqual(b1, ['the speed log, it costs '+u.SPEEDLOG_KOSTET]*bool(neu))
                     # der Selbstschutz auf M3 und M4 kommt dazu, beides stoert sich nicht
                     for n in (1, 2):

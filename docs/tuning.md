@@ -337,8 +337,8 @@ beside the one of another Mac. We have only an M5 Pro here, so a table from an M
 ./Start.command speedlog off
 ```
 
-Send the log of that benchmark as usual. `gpu-times.txt` in it is the table, ready made, there is nothing to work out. It has two parts of at most 40 rows, and what is
-not in them stands below as a sum:
+Send the log of that benchmark as usual. `gpu-times.txt` in it is the table, ready made, there is nothing to work out. A session of your own gets one too, if the
+**Session log** on the tab **Performance** is switched on. It has two parts of at most 40 rows, and what is not in them stands below as a sum:
 
 | Part | What it says |
 |---|---|

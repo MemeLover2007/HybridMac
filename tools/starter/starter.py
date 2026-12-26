@@ -293,8 +293,8 @@ def hanglog(args):
 
 def speedlog(args):
     """Für jemanden, dessen Mac langsamer ist, als er sein sollte."""
-    return umlegen(args, umgebung.speedlog_datei, umgebung.speedlog_text, 'The speed log is off. "./Start.command speedlog on" turns it on: the session log then gets a table of '
-                   'what takes how long on the graphics chip. It costs %s.' % umgebung.SPEEDLOG_KOSTET)
+    return umlegen(args, umgebung.speedlog_datei, umgebung.speedlog_text, 'The speed log is off. "./Start.command speedlog on" turns it on: the log file of the '
+                   'benchmark, or of a session with "Session log" on, then gets a table of what takes how long on the graphics chip. It costs %s.' % umgebung.SPEEDLOG_KOSTET)
 
 
 def shader(args):

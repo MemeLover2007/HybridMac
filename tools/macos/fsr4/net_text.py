@@ -113,7 +113,7 @@ inline bool winmac_net_fits(const Session &s) {
         if (id == 4) {
             const PassParams &one = s.native.at(1).parameters;
             if (nf != 16 || p.output.channels != 32 || !plain(4, 0) || !plain(5, 0) || std::memcmp(&p.input, &one.output, sizeof(Tensor))
-                || p.output.width * 2 != p.input.width || p.output.height * 2 != p.input.height) return false;
+                || p.output.width * 2 != p.input.width || p.output.height * 2 != p.input.height || !p.output.bankStride) return false;
             continue;
         }
         if (!it->second.winograd || nf != (id == 2 || id == 3 ? 32u : 16u) || p.input.strideX != 16 || !plain(0, 0) || !plain(1, kReluBeforeRound) || !rest(2) || !rest(3)) return false;

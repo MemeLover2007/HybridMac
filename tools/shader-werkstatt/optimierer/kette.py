@@ -16,6 +16,7 @@ Rezept = Text wie "entkette,exakt4=2,need,konst=64" ; Reihenfolge wie angegeben,
   netz       Mesh: das leere Dreieck, das die Uebersetzung zuerst in jeden Platz schreibt, weg, wo es sicher ueberschrieben wird (irnetz). Hinter zahl
   fest=64    Mesh: Lesungen, die fuer den ganzen Zeichenbefehl gleich sind, vorab statt je Ecke (irfest), Zahl der Worte
   spur       Fragment: "Wert der ersten Spur" weg, wo alle Spuren denselben Wert haben (irspur). Als erster Schritt
+  licht      Compute: Listen als Bitmaske, je Spur der eigene naechste Eintrag statt aller Eintraege der Gruppe (irlicht). Als erster Schritt
   halb       Fragment: 32-Bit-Zahl zur Null auf 16 Bit abgeschnitten, mit der Umwandlung der Karte (irhalb). Gilt nur mit bestandenem Beweis
   marke      Compute: eine Lesung so kennzeichnen, dass Apples Uebersetzer in grossen Programmen weniger auslagert (irmarke)
   adr+schieb=sext   Adressen so rechnen, dass Nachbarwerte zusammen gelesen werden (iradr). Nur fuer gueltige Adressen gleich, darum nur an den
@@ -39,6 +40,7 @@ import irexakt4 as x4             # noqa: E402
 import irfest                     # noqa: E402
 import irhalb                     # noqa: E402
 import irknapp                    # noqa: E402
+import irlicht                    # noqa: E402
 import irkonst2                   # noqa: E402
 import irmarke                    # noqa: E402
 import irneed                     # noqa: E402
@@ -105,6 +107,7 @@ SCHRITTE = {
     'fest': lambda m, w, zus: irfest.fest(m, m.bc, int(w or 64)) if m.art == 'Mesh' else {},
     'spur': lambda m, w, zus: irspur.spur(m),
     'halb': lambda m, w, zus: irhalb.halb(m) if m.art == 'Fragment' else {},
+    'licht': lambda m, w, zus: irlicht.licht(m),
     'ordnung': lambda m, w, zus: irordnung.ordnung(m),
     'sprung': lambda m, w, zus: irsprung.sprung(m, int(w or 32), nur_schranken='alle' not in zus) if m.art in COMPUTE else {},
     'konst': lambda m, w, zus: irkonst2.umstellen(m, budget=int(w or 64)),

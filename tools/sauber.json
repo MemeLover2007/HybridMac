@@ -115,6 +115,10 @@
    "sum": "d78fdeedc36d 5c47f33ebb92 b1b1e318a6ba a359e8492838",
    "why": "made-up programs of a few lines, put together by the test itself"
   },
+  "tools/shader-werkstatt/pruefen/test_licht.py": {
+   "sum": "103ca23afe33",
+   "why": "made-up programs with a loop over a mask, put together by the test itself"
+  },
   "tools/shader-werkstatt/pruefen/test_zeichnen.py": {
    "sum": "a81968e6ef0a",
    "why": "made-up programs that draw nothing real, put together by the test itself"

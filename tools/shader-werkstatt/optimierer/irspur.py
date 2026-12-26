@@ -60,8 +60,9 @@ def zusammen(f,s,anfang,i):
         if not h and km is None and not aus: break                                  # alle Wege sind hier wieder beisammen
         for z in f.nach[k]: kante(z,marke[k])
     return treff,aus
-def verschieden(m,mitgeraet=True):
-    """Menge der Werte, die in den zusammen laufenden Spuren (ohne Helfer) verschieden sein koennen; dazu Fluss, Schleifen und die Schleifen mit ungleichem Verlassen"""
+def verschieden(m,mitgeraet=True,nur_gelesen=lambda e:False):
+    """Menge der Werte, die in den zusammen laufenden Spuren (ohne Helfer) verschieden sein koennen; dazu Fluss, Schleifen und die Schleifen mit ungleichem Verlassen.
+    nur_gelesen(Lesung): Speicher, in den waehrend des Programms sicher niemand schreibt, auch wenn es sonst irgendwohin schreibt"""
     f=nd.Fluss(m);s=Schleifen(f);D=set();J=set();LA=set();fertig=set()
     schreibt=any(e.code in(59,46,45) or e.code==STORE and ip.raum(m,e.teile[0][1]) in(1,3,None) or e.code==CALL and any(x in m.ruf(e) for x in('write','atomic','fence')) for e in m.ein)
     for i,w in enumerate(m.wt):
@@ -89,7 +90,7 @@ def verschieden(m,mitgeraet=True):
             return True
         if c==LOAD:
             q=ip.raum(m,e.teile[0][1])
-            return not(q==2 or q==1 and mitgeraet and not schreibt) or anders(e.teile[0][1],b)
+            return not(q==2 or q==1 and mitgeraet and not schreibt or nur_gelesen(e)) or anders(e.teile[0][1],b)
         if c==SEL and e.teile[2][1] in helfer: return anders(e.teile[1][1],b)
         if c==GEP or nd.rein(m,e): return any(anders(v,b) for v in e.werte())
         return True

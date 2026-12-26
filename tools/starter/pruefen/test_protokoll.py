@@ -727,6 +727,7 @@ class Zeittafel(MitLauf):
                 s.zeile(z.replace(b'w 1 0 10000000000', b'w 1 %d %d' % (i*10**10, (i+1)*10**10)))
         self.assertEqual((len(s.fenster), zeittafel.lesen(s.fenster[0])['ab'], zeittafel.lesen(s.fenster[-1])['bis']), (zeittafel.FENSTER, 840*10**10, 1200*10**10))
         self.assertLess(sum(map(len, s.fenster)), 5*2**20)
+        self.assertEqual(zeittafel.rechnen(s, [(i, i*10**10, 0., 0., 0., 0, 5, 0) for i in range(1201)])['wo'], 'the last 60 minutes of the session')      # und das sagt sie auch
         self.assertEqual(rechnen(gputime(0, [('d', 5 << 32, 1, 1, 0.)]), [])['summe_ms'], 0)       # alles null: keine Teilung durch null
 
 

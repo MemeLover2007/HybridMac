@@ -20,12 +20,14 @@ class Sammler:
 
     def __init__(self):
         self.fenster, self.teil = collections.deque(maxlen=FENSTER), None
+        self.weg = 0            # so viele sind fuer neuere hinausgefallen
 
     def zeile(self, z):
         w = z.split(None, 2)
         if w[1:2] == [b'w']:
             self.teil = [z]
         elif self.teil is not None and w[1:2] == [b'z']:
+            self.weg += len(self.fenster) == self.fenster.maxlen
             self.fenster.append(b''.join(self.teil))
             self.teil = None
         elif self.teil is not None:
@@ -88,6 +90,8 @@ def rechnen(sammler, bilder, fest=False, zaehlt=()):
     f = [x for x in map(lesen, sammler.fenster) if x and x['ab'] >= von-RAND_NS and x['bis'] <= bis+RAND_NS]
     if not f:
         return {}
+    if sammler.weg and not zaehlt:
+        wo = 'the last %d minutes of the session' % round((f[-1]['bis']-f[0]['ab'])/6e10)
     teile = [x[t] for x in f for t in 'pe' if x[t]]
     us, spanne = sum(t['us'] for t in teile), sum(t['spanne'] for t in teile)
     passt = not us or not spanne or .5 <= spanne*1000/TAKTE/us <= 1.1        # von der ersten bis zur letzten Marke ist es fast der ganze Auftrag
@@ -163,8 +167,9 @@ def text(t, s):
         z.append('Without a time: %d passes and %d orders.' % (t['fehlen'], t['ohne']))
     if t['uhr']:
         z.append('Please note: the time marks of this chip seem to count %.2f a microsecond and not 24. The times are made with that.' % t['uhr'])
-    z += ['', 'Every number is the median of the windows. An id is a checksum made by HybridMac, "-" is work of its own or of no program.', '',
-          '1. Passes, as they run in the game. A pass goes by its first program, one that draws goes by the size and kind of its targets.',
+    z += ['', 'Every number is the median of the windows: what ran in less than half of them is only in "the other". An id is a checksum made by HybridMac,',
+          '"-" is work of its own or of no program.', '',
+          '1. Passes, as they run in the game. A pass goes by its first program, one that draws goes by the size and the number of its targets.',
           '   The programs of a pass run side by side, so only the whole pass has a time.', '', *liste(t['durchgaenge'], t['summe_ms'], 'all passes')]
     if t['programme']:
         z += ['', '2. Compute programs, each on its own, from every %s frame.' % wievielte(t['jedes']),

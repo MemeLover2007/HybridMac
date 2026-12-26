@@ -25,7 +25,9 @@ sys.dont_write_bytecode = True
 sys.path[:0] = [str(HERE.parent), str(HERE.parent/'optimierer'), str(HERE)]
 import irraute                                                     # noqa: E402
 import irsprung                                                    # noqa: E402
+import kette                                                       # noqa: E402
 import verbessern                                                  # noqa: E402
+from beweisen import BEWEISE                                       # noqa: E402
 from irlocker import CALL, CAST, EXE, EXV, PHI                     # noqa: E402
 from test_adresse import bitcode, llvm                             # noqa: E402
 from test_zeichnen import HERE_BUFFER, Chance, Run, memory, module, steps           # noqa: E402
@@ -280,8 +282,10 @@ class Readings(unittest.TestCase):
         self.assertEqual(left(new)[1], 0)
 
     def test_it_is_the_first_step_for_every_kind(self):
+        """Only the rule for the length checks of M3 and M4 stands before it. On every other chip that one is not in the recipe."""
         for kind, recipe in verbessern.REZEPTE['full'].items():
-            self.assertEqual(recipe.split(',')[0], 'raute', kind)
+            self.assertEqual(recipe.split(',')[:2], ['grenze', 'raute'], kind)
+            self.assertEqual(kette.rezept_fuer(recipe, BEWEISE).split(',')[0], 'raute', kind)
 
     def test_programs_made_up_by_chance(self):
         z = collections.Counter()

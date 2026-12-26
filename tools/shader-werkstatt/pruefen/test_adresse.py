@@ -31,7 +31,7 @@ from irlocker import BIN, BR, CALL, CAST, CMP, GEP, LOAD, PHI, RET, SEL, STORE, 
 from irneed import UNR                                             # noqa: E402
 
 ALLOCA = 19
-FULL = ('reads', 'zeros', 'short', 'reciprocal', 'halves')
+FULL = ('reads', 'zeros', 'short', 'reciprocal', 'halves', *kette.CHIP.values())                       # a chip that may run every step
 FAR = 1 << 32                                                      # the original calculates with 32 bits: below the buffer is 4 GB above it
 
 

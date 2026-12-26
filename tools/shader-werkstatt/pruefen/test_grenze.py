@@ -10,6 +10,7 @@ equal. With buffers that are too short only one thing may be different: a readin
 writes go to the same places as before, and a reading at a calculated distance behind the end still gives 0. Whatever is not exactly the known form has
 to keep its check, and a rule made wrong on purpose has to be noticed."""
 import collections
+import json
 import random
 import sys
 import unittest
@@ -265,8 +266,11 @@ class Lengths(unittest.TestCase):
         self.assertEqual([steps(t, r)[1]['worte'] for r in ('konst=64', 'grenze,konst=64')], [0, 1])
 
     def test_only_on_chips_that_have_the_checks(self):
-        for proven, recipe in ((BEWEISE, 'need'), ((*BEWEISE, 'apple9'), 'grenze,need')):
-            self.assertEqual(kette.rezept_fuer('grenze,need', proven), recipe)
+        recipes = json.loads((HERE.parent/'rezepte.json').read_text())
+        for recipe in (*recipes['full'].values(), *recipes['careful'].values()):
+            self.assertEqual(recipe.split(',')[0], 'grenze')
+            self.assertEqual(kette.rezept_fuer(recipe, BEWEISE), recipe[len('grenze,'):])
+            self.assertEqual(kette.rezept_fuer(recipe, (*BEWEISE, 'apple9')), recipe)
         run = unittest.mock.Mock(proben=lambda: ())
         for family in (1007, 1008, 1009, 1010):
             run.w.familie = family

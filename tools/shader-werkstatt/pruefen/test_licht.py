@@ -243,7 +243,7 @@ class Lists(unittest.TestCase):
 
     def test_it_comes_early_and_only_for_programs_that_calculate(self):
         for kind, recipe in verbessern.REZEPTE['full'].items():
-            self.assertEqual(recipe.split(',')[1] == 'licht', kind.startswith('Compute'), kind)
+            self.assertEqual(recipe.partition('raute,')[2].split(',')[0] == 'licht', kind.startswith('Compute'), kind)
 
     def test_programs_made_up_by_chance(self):
         z = collections.Counter()

@@ -56,6 +56,13 @@ def reading(name, how, buffer, place, parts=(0,), late=True, access=0):
     return t+'  %{0}.c = bitcast <4 x float> %{0}.v to <4 x i32>\n'.format(name)+''.join('  %{0}.{1} = extractelement <4 x i32> %{0}.c, i64 {2}\n'.format(name, i, p) for i, p in enumerate(parts))
 
 
+def read_write_read(name, place):
+    """The same place of a buffer before and after a thread wrote there: %pNAME.0 and %qNAME.0"""
+    return (reading('p'+name, 'whole', 'other', place, access=2)+reading('n'+name, 'whole', 'two', place)
+            + '  call void @air.write_texture_buffer_1d.s.v4i32(ptr addrspace(1) %other, i32 {1}, <4 x i32> %n{0}.v, i32 2)\n'.format(name, place)
+            + reading('q'+name, 'whole', 'other', place, access=2))
+
+
 def program(whole=None, real=None, n=1, change=(), before='', behind='', ask='icmp sgt i32 %fmt, -1'):
     """A reading in both ways, the way our translator and Apple's converter write it"""
     t = '''target triple = "air64-apple-macosx15.0.0"
@@ -79,10 +86,10 @@ meet:
 
 class Buffers(Run):
     """Knows readings from a buffer with a format. What is there, how many parts it has, what fills the others up and what is read beside the buffer
-    depends only on the buffer and the place, not on how the program reads: that is what the test with Apple's compiler shows."""
+    depends only on the buffer and the place, not on how the program reads: that is what the test with Apple's compiler shows. A thread finds what it wrote."""
 
     def __init__(s, *more, **kw):
-        s.places = collections.defaultdict(list)
+        s.places, s.wrote = collections.defaultdict(list), {}
         super().__init__(*more, **kw)
 
     def card(s, a, place):
@@ -100,10 +107,12 @@ class Buffers(Run):
             a = {t: [s.get(t, v) for v in s.m.args(e)] for t in group}
             for t in group:
                 s.places[t].append(tuple(a[t]))
-            return {t: (s.card(*a[t][:2]), 1) for t in group}
+            return {t: (s.wrote.get((t, *a[t][:2])) or s.card(*a[t][:2]), 1) for t in group}
         if name.startswith(('air.write_', 'air.fence_')):
             for t in group:
                 s.shows[t].append((name, *(s.get(t, v) for v in s.m.args(e))))
+                if name.startswith('air.write_'):
+                    s.wrote[(t, *s.shows[t][-1][1:3])] = s.shows[t][-1][3]
             return dict.fromkeys(group)
         return super().call(e, group)
 
@@ -202,6 +211,14 @@ class Readings(unittest.TestCase):
         real = reading('r', 'real', 'one', '%l', (1,)).replace('  %r.0 = bitcast float %r.0f to i32\n', '  %r.1f = fadd float %r.0f, 1.0\n  %r.0 = bitcast float %r.1f to i32\n')
         self.rule(program(whole, real), 0, 'andere Komponente')
 
+    def test_a_place_that_was_read_twice_before_is_not_the_same_place(self):
+        """Both ways read where a number from a buffer says. One way took that number before somebody wrote there, the other way after it."""
+        t = program(reading('w', 'whole', 'two', '%q.0', (1,)), reading('r', 'real', 'one', '%p.0', (1,)), before=read_write_read('', 7))
+        self.rule(t, 0, 'andere Stelle')
+        write = next(x for x in t.splitlines() if 'call void @air.write' in x)
+        self.rule(t.replace(write, '  call void @air.fence_texture_buffer_1d(ptr addrspace(1) %other)'), 0, 'andere Stelle')      # somebody else may have written
+        self.rule(t.replace('i32 %p.0', 'i32 %q.0'), 1)                                                                           # the same number for both
+
     def test_anything_else_in_a_way_keeps_both(self):
         for line in ('store i32 1, ptr %o, align 4', 'store i32 1, ptr addrspace(1) %out, align 4', 'call void @air.fence_texture_buffer_1d(ptr addrspace(1) %two)', '%y = load i32, ptr addrspace(1) %b, align 4',
                      'call void @air.write_texture_buffer_1d.s.v4i32(ptr addrspace(1) %two, i32 %l, <4 x i32> zeroinitializer, i32 1)', '%y = udiv i32 %l, %k'):
@@ -285,8 +302,11 @@ entry:
     def read(s, z):
         s.b += 1
         b, r, place, parts = s.b, s.r, s.r.choice(z), [s.r.randrange(4) for _ in range(s.r.randint(1, 3))]
-        two, other = parts[:], (r.randrange(1, 5) if r.random() < s.wild else 0)
-        there, buffer, extra = place, 'two', ''
+        two, other = parts[:], (r.randrange(1, 6) if r.random() < s.wild else 0)
+        if other == 5:
+            s.t += read_write_read(str(b), place).splitlines()
+            place = '%%p%d.0' % b
+        there, buffer, extra = place.replace('p', 'q'), 'two', ''
         if other == 1:
             there = r.choice(z)
         elif other == 2:
@@ -328,7 +348,7 @@ def by_chance(seed, wrong=None):
     return compare(bitcode(t), new, seed, 6), z
 
 
-real_shape, real_find = irraute.Formen.bilde, irraute.finde
+real_shape, real_find, real_start = irraute.Formen.bilde, irraute.finde, irraute.Formen.__init__
 
 
 def blind_for(what):
@@ -359,12 +379,30 @@ def other_way(m, count):
     return places, B, before
 
 
+class Everywhere(dict):
+    """Every reading stands in the ways of the same branch"""
+
+    def __init__(s, _):
+        pass
+
+    def __contains__(s, _):
+        return True
+
+    def __missing__(s, _):
+        return 0
+
+
+def shapes_of_older_readings(s, m, ways):
+    real_start(s, m, Everywhere(ways))
+
+
 WRONG = {
     'another buffer': blind_for(0),
     'another place': blind_for(1),
     'another part': blind_for('part'),
     'more than reading': lambda: unittest.mock.patch.object(irraute, 'finde', takes_all),
     'the first part for all': lambda: unittest.mock.patch.object(irraute, 'finde', other_way),
+    'an older reading': lambda: unittest.mock.patch.object(irraute.Formen, '__init__', shapes_of_older_readings),
 }
 
 # ---- Apple's compiler: is it really the same instruction?

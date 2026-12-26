@@ -15,6 +15,7 @@ Die Regel sieht sich jede Stelle an und nimmt sie nur, wenn
   - beide Arme nur von diesem einen Sprung erreicht werden und danach am selben Block weitergehen,
   - in den Armen nichts steht ausser Lesungen und Rechnungen ohne Wirkung,
   - beide Arme genau dieselben Stellen derselben Puffer lesen: gleiche Rechnung aus gleichen Werten, Griffe aus dem Konstantenspeicher eingeschlossen,
+    Lesungen von vorher aber nicht: zwischen zwei Lesungen derselben Stelle kann jemand geschrieben haben. Nur in den Armen selbst schreibt niemand,
   - jeder Wert, der aus den Armen herauskommt, in beiden dieselbe Komponente derselben Lesung ist, ohne weitere Rechnung ausser Umdeuten gleich breiter Zahlen.
 Sonst bleibt der Abzweig. Es kommt keine Lesung dazu, die nicht vorher auf jedem Weg stattfand, und keine faellt weg."""
 import collections
@@ -37,8 +38,8 @@ def ziele(e):
     if e.code==BR: return [t[1] for t in e.teile[:2] if t[0]=='x']
     return [t[1] for k,t in enumerate(e.teile) if k>=2 and k%2==0] if e.code==SWI else []
 class Formen:
-    """Zwei Werte mit derselben Form sind an derselben Stelle des Programms gleich, Bit fuer Bit"""
-    def __init__(s,m): s.m=m;s.merk={};s.nr={}
+    """Zwei Werte mit derselben Form sind an derselben Stelle des Programms gleich, Bit fuer Bit. arm: Lesung -> der Sprung, in dessen Armen sie steht"""
+    def __init__(s,m,arm): s.m=m;s.merk={};s.nr={};s.arm=arm
     def breite(s,t):
         """(Zahl der Komponenten) einer Kommazahl oder ganzen Zahl mit 32 Bit, sonst None"""
         m=s.m;q=m.typen[t] if t is not None and t>=0 else (0,)
@@ -54,7 +55,7 @@ class Formen:
         c=e.code;f=lambda x: s(x,n+1)
         if c==CALL:
             r=m.ruf(e)
-            if r in GANZ+KOMMA: return ('lies',)+tuple(f(x) for x in m.args(e))
+            if r in GANZ+KOMMA: return ('lies',)+tuple(f(x) for x in m.args(e))+(('x',s.arm[id(e)]),) if id(e) in s.arm else ('wert',v)
             if not nd.RUF.match(r): return ('wert',v)
         elif c==CAST:
             if e.teile[2][1]==11 and s.breite(e.typ) is not None and s.breite(e.typ)==s.breite(m._t(e.teile[0])): return ('gleich',f(e.teile[0][1]))
@@ -101,12 +102,14 @@ def sammle(m,F,arm):
     return (art.pop(),L) if len(art)==1 and G<=F.darin(L) else None
 def finde(m,Z):
     """[(Kopf, Arm mit ganzen Zahlen, Arm mit Kommazahlen, Block dahinter)]"""
-    B,nach,vor=bloecke(m);F=Formen(m);P=[]
+    B,nach,vor=bloecke(m);P=[];K=[]
     for i,b in enumerate(B):
         if b[-1].code!=BR or len(nach[i])!=2: continue
         x,y=nach[i]
         if x==y or vor[x]!=[i] or vor[y]!=[i] or len(nach[x])!=1 or nach[x]!=nach[y] or B[x][-1].code!=BR or B[y][-1].code!=BR or nach[x][0] in(i,x,y): continue
-        if not any(e.code==CALL and m.ruf(e) in KOMMA for e in B[x]+B[y]): continue
+        if any(e.code==CALL and m.ruf(e) in KOMMA for e in B[x]+B[y]): K.append((i,x,y))
+    F=Formen(m,{id(e):i for i,x,y in K for e in B[x]+B[y]})
+    for i,x,y in K:
         p,q=sammle(m,F,B[x]),sammle(m,F,B[y])
         if p is None or q is None: Z['nein: mehr als Lesen']+=1;continue
         if {p[0],q[0]}!={'ganz','komma'}: continue

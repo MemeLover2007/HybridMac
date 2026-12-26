@@ -128,7 +128,7 @@
    "why": "made-up programs with masks, put together by the test itself"
   },
   "tools/shader-werkstatt/pruefen/test_raute.py": {
-   "sum": "22880583fbc2",
+   "sum": "9029c20b835f",
    "why": "made-up programs that read a buffer in two ways, put together by the test itself"
   },
   "tools/shader-werkstatt/pruefen/test_zeichnen.py": {

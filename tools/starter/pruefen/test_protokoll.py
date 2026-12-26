@@ -652,7 +652,8 @@ class Zeittafel(MitLauf):
         self.assertEqual(s['speed_log'], dict(windows=24, passes_ms=26., covered_pct=57))
         for satz in ('Measured  the 4 minutes of the benchmark: 24 windows of ten seconds, 4800 frames pass by pass, 144 program by program', 'macOS %s' % GERAET['macos'], str(GERAET['chip']),
                      '%s GPU cores' % GERAET['gpu_kerne'], '1280x720 -> 1920x1080, FSR 4', 'The graphics chip is busy for 45.3 ms a frame. The passes below are 26.0 ms, 57 % of that',
-                     'By kind: draw 10.0, compute 12.0, ray tracing structures 2.0, copy 0.5, upscaling 1.5 ms.', 'Without a time: 1 passes and 2 orders.', 'from every 31st frame'):
+                     'By kind: draw 10.0, compute 12.0, ray tracing structures 2.0, copy 0.5, upscaling 1.5 ms.', 'Without a time: 1 passes and 2 orders.', 'from every 31st frame',
+                     'To compare compute with another Mac, take its sum above and part 2.'):
             self.assertIn(satz, t)
         zeile = re.compile(r'(?m)^ *(\d+)  (.{22})  (\S+) +([\d.]+) +([\d.]+) % +([\d.]+) +(\S+)$')
         eins, zwei = t.split('\n2. ')
@@ -719,6 +720,11 @@ class Zeittafel(MitLauf):
             return zeittafel.rechnen(s, bilder)
         t = rechnen(gputime(1000, self.REIHE))
         self.assertEqual((t['voll_ms'], t['uhr'], round(t['summe_ms'], 6)), (40, 0, 26))
+        # Dieselbe Arbeit, anders in Auftraege geschnitten: Die Zeilen sind andere, die Summe der Art und der zweite Teil sind dieselben
+        geschnitten = [('c', self.RECHNET, 100, 1, 5.), ('c', self.RECHNET+(1 << 40), 130, 1, 7.), *self.REIHE[1:]]
+        a, b = (rechnen(gputime(1000, reihe, self.EINZELN)) for reihe in (self.REIHE, geschnitten))
+        self.assertEqual([len(x['durchgaenge']) for x in (a, b)], [6, 7])
+        self.assertEqual(*((round(x['arten']['c'], 6), round(x['summe_ms'], 6), x['programme'], x['summe_einzeln_ms']) for x in (a, b)))
         t = rechnen(gputime(1000, self.REIHE, mal=10**6, spanne=1.))
         self.assertEqual((round(t['uhr']), round(t['summe_ms'], 1)), (1000, 26))
         s, viele = zeittafel.Sammler(), [z.encode() for z in gputime(0, self.EINZELN).splitlines(keepends=True)]

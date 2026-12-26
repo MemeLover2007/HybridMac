@@ -170,7 +170,8 @@ def text(t, s):
     z += ['', 'Every number is the median of the windows: what ran in less than half of them is only in "the other". An id is a checksum made by HybridMac,',
           '"-" is work of its own or of no program.', '',
           '1. Passes, as they run in the game. A pass goes by its first program, one that draws goes by the size and the number of its targets.',
-          '   The programs of a pass run side by side, so only the whole pass has a time.', '', *liste(t['durchgaenge'], t['summe_ms'], 'all passes')]
+          '   The programs of a pass run side by side, so only the whole pass has a time. Where one compute pass ends and the next begins depends on how busy',
+          '   the chip is. To compare compute with another Mac, take its sum above and part 2.', '', *liste(t['durchgaenge'], t['summe_ms'], 'all passes')]
     if t['programme']:
         z += ['', '2. Compute programs, each on its own, from every %s frame.' % wievielte(t['jedes']),
               '   Nothing runs side by side there, so together they take much longer than in the game. Compare a program with the same one on another Mac.', '',

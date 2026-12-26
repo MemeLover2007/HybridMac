@@ -685,7 +685,9 @@ class Ablauf(unittest.TestCase):
         self.aufrufe()
         self.schein(zeichnen=65, geht_nicht=[hashlib.md5(b'g%d' % n).hexdigest() for n in range(60, 65)], warum='the converter refused it (error 5)')
         self.bau('k1', 'c2')
-        self.assertEqual((self.ruf('all')[0], self.lage()), (0, (True, False, 90, 90)))
+        code, z = self.ruf('all')
+        self.assertEqual((code, self.lage()), (0, (True, False, 90, 90)))
+        self.assertEqual([x['text'] for x in z[:-1] if 'left out' in x['text']], ['5 pipelines do not work on this Mac and are left out. The program said: "the converter refused it (error 5)".'])
         self.assertEqual([x for x in self.aufrufe() if x.startswith('convert')], ['convert 5'])
         with unittest.mock.patch.object(werkstatt, 'WENIGE', 4), unittest.mock.patch.dict(os.environ, self.env), contextlib.redirect_stdout(io.StringIO()):
             self.schein(zeichnen=70, geht_nicht=self.ALLE)              # so viele auf einmal liegen nicht an den einzelnen
@@ -693,6 +695,16 @@ class Ablauf(unittest.TestCase):
             l.kennungen()
             with self.assertRaisesRegex(kern.Abbruch, 'did not take a single shader'):
                 l.bloecke('convert', l.k['umgewandelt'], 4096, {'WINMAC_METAL_IR_ONLY': '1'}, self.ALLE[5065:5070])
+
+    def test_beim_pruefen_faellt_nichts_weg(self):
+        """Was dort ankommt, ist gerade gebaut worden. Lehnt es alles ab, stimmt sonst etwas nicht: Es haelt an, und das naechste Mal prueft es noch einmal"""
+        self.assertEqual(self.ruf('all')[0], 0)
+        self.korrigiert(c3=1)
+        self.schein(pruefen_geht_nicht=True, warum='pipeline: Compiler encountered an internal error')
+        self.assertRegex(self.abbruch(), r'^Checking did not finish\. .* The program said: "pipeline: Compiler encountered an internal error"\.')
+        self.schein(pruefen_geht_nicht=False)
+        self.aufrufe()
+        self.assertEqual((self.ruf('all')[0], self.aufrufe(), self.lage()), (0, ['warm 1'], (True, False, 90, 90)))
 
     def test_ein_absturz_hat_seinen_eigenen_grund(self):
         """Einzelne Pipelines gehen auf keinem Mac. Bricht das Programm ab, steht nicht ihr Grund in der Meldung, sondern das Letzte, was es sagte"""

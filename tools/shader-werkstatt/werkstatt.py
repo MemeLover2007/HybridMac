@@ -403,8 +403,13 @@ class Lauf:
             r, log, nein, ende = self.block(name, teil, extra, uhr, len(schluessel), sum(map(len, stapel)), len(stapel))
             heil = ende.get('ok') == '1' and ende.get('pending') == '0'
             nichts = heil and len(nein) == len(teil)
-            if nein and (nichts and (len(teil) > WENIGE or not geht()) or Gruende(log).alle):      # was alle trifft, sagt nichts ueber die einzelne
+            # Was alle trifft, sagt nichts ueber die einzelne. Und was geprueft wird, ging gerade eben noch
+            if nein and (nichts and (name == 'check' or len(teil) > WENIGE or not geht()) or Gruende(log).alle):
                 raise self.fehler(name, log, r, nichts)
+            if nichts:
+                wort = Gruende(log).wortlaut().rstrip('.')
+                self.a.sag('note', ('One pipeline does not work on this Mac and is left out.' if len(teil) == 1 else '%d pipelines do not work on this Mac and are left out.' % len(teil))
+                           + (' The program said: "%s".' % wort)*bool(wort), schritt=name)
             if heil and r == 0 or nichts:
                 daneben, geaendert = 0, geaendert+int(ende.get('dirty', 0))
                 erledigt.dazu('%s\t%s' % (self.marke(x), 'no' if x in nein else 'yes') for x in teil)

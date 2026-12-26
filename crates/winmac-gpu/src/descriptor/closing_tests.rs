@@ -317,6 +317,27 @@ fn the_last_slots_of_a_heap_are_made_too() {
     release(w.heap);
 }
 
+/// The title writes something over a record that is no view: the slot shows nothing from then on, whoever makes it.
+#[test]
+fn a_slot_whose_record_is_no_view_any_more_shows_nothing() {
+    let Some(w) = World::new("a_slot_whose_record_is_no_view_any_more_shows_nothing") else { return };
+    let _alone = w.alone();
+    let ways: [(&str, fn()); 2] = [("a list that closes", sync_closing), ("a submission", sync_heaps)];
+    for (way, make) in ways {
+        (6..9).for_each(|slot| w.store(slot, slot));
+        late(make);
+        assert!((6..9).all(|slot| w.shows(slot, slot)), "{way}");
+        // SAFETY: inside the title heap.
+        unsafe { (w.at(7) as *mut [u32; 3]).write_volatile([0; 3]) };
+        store_marks(w.at(7));
+        late(make);
+        let (entry, stride) = w.twin.peek(7).expect("a slot");
+        assert_eq!((entry.gpu, stride, w.twin.needs_mirror(7, w.at(7)), mark_of(7)), (0, 0, false, 0), "{way}");
+        assert!(w.shows(6, 6) && w.shows(8, 8), "{way}: the slots beside it");
+    }
+    release(w.heap);
+}
+
 /// A slot whose mark is set and its chunk's is not is one no submission finds. A draw that passed it by has it judged: were
 /// the slot's mark enough, the slot would stay as it was.
 #[test]

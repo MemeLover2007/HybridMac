@@ -3,6 +3,8 @@
 diesem Mac aus der eigenen Spielkopie entstanden ist; hier steht kein Shader und keine Kennung eines Shaders.
 
 Rezept = Text wie "entkette,exakt4=2,need,konst=64" ; Reihenfolge wie angegeben, +WORT = Zusatz, =ZAHL = Wert.
+  grenze     Laengenpruefung vor Lesungen mit festem Abstand weg (irgrenze). Nur auf M3 und M4 (CHIP). Als allererster Schritt: Die anderen Regeln sind an Dateien
+             ohne Pruefung entstanden, und "konst" und "fest" finden hinter einer Pruefung nichts
   entkette   verschachtelte Minimum-Ketten der Uebersetzung aufloesen (irentkette)
   exakt4     Schutzformen der Uebersetzung durch gleichwertige kuerzere ersetzen (irexakt4), +fminform = zweite Schreibweise, Zahl = Durchgaenge
   exakt      dasselbe, aeltere und vorsichtigere Fassung (irexakt3)
@@ -41,6 +43,7 @@ import irentkette                 # noqa: E402
 import irexakt3 as x3             # noqa: E402
 import irexakt4 as x4             # noqa: E402
 import irfest                     # noqa: E402
+import irgrenze                   # noqa: E402
 import irhalb                     # noqa: E402
 import irknapp                    # noqa: E402
 import irlicht                    # noqa: E402
@@ -61,6 +64,9 @@ COMPUTE = ('Compute', 'Kernel')
 # Diese Schritte stuetzen sich darauf, wie die Grafikkarte mit Nullen, winzigen Zahlen und Nicht-Zahlen rechnet. Sie laufen
 # nur, wenn beweis/ genau das auf der eigenen Grafikkarte gezeigt hat (Name des Beweises rechts).
 BEWEIS = {'raute': 'reads', 'entkette': 'zeros', 'exakt': 'zeros', 'exakt4': 'zeros', 'knapp': 'short', 'teile': 'reciprocal', 'halb': 'halves'}
+
+# Diese Schritte sind nur fuer Chips, von denen die Werkstatt das hier Genannte weiss (werkstatt.py, beweise). Anderswo stehen sie nicht im Rezept.
+CHIP = {'grenze': 'apple9'}
 
 
 def exakt(m, w, zus):
@@ -101,6 +107,7 @@ def zahl(m, w, zus):
 
 
 SCHRITTE = {
+    'grenze': lambda m, w, zus: irgrenze.grenze(m),
     'entkette': lambda m, w, zus: irentkette.entkette(m),
     'exakt4': exakt4,
     'exakt': exakt,
@@ -167,6 +174,6 @@ def formal(b):
 
 
 def rezept_fuer(rezept, bewiesen=()):
-    """Das Rezept ohne die Schritte, deren Beweis auf dieser Grafikkarte fehlt."""
+    """Das Rezept ohne die Schritte, deren Beweis auf dieser Grafikkarte fehlt oder die nicht fuer diesen Chip sind."""
     name = lambda s: s.partition('=')[0].split('+')[0]
-    return ','.join(s for s in rezept.split(',') if BEWEIS.get(name(s)) in (None, *bewiesen))
+    return ','.join(s for s in rezept.split(',') if {**BEWEIS, **CHIP}.get(name(s)) in (None, *bewiesen))

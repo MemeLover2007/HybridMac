@@ -471,7 +471,8 @@ class Lauf:
         for name, gilt, _ in self.proben():
             b = lies_json(self.w.ordner/name, {}) or {}
             da.update((b.get('ergebnis') or {}) if b.get('gilt') == gilt else {})
-        return tuple(n for n in BEWEISE if da.get(n) is True)
+        # M3 und M4: Nur dort setzt Apples Umwandler Pruefungen, die ein Teil der Optimierer herausnehmen darf (optimierer/irgrenze.py). M1 und M2 behalten alle
+        return tuple(n for n in BEWEISE if da.get(n) is True)+(('apple9',) if self.w.familie == 1009 else ())
 
     def beweis_gilt(self):
         return kurz(self.w.kennung, self.w.geraet.get('build'), datei_kennung(HIER/'beweis/beweis.m'), datei_kennung(HIER/'beweis/soll.json'))

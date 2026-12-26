@@ -123,6 +123,10 @@
    "sum": "d78fdeedc36d 5c47f33ebb92 b1b1e318a6ba a359e8492838",
    "why": "made-up programs of a few lines, put together by the test itself"
   },
+  "tools/shader-werkstatt/pruefen/test_grenze.py": {
+   "sum": "0851ececd950",
+   "why": "made-up programs that ask for the length of a buffer, put together by the test itself"
+  },
   "tools/shader-werkstatt/pruefen/test_licht.py": {
    "sum": "fd4602021c3e",
    "why": "made-up programs with a loop over a mask, put together by the test itself"

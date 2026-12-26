@@ -125,6 +125,12 @@ before every reading and has both ways in the program. The rule in `irraute.py` 
 A program that calculates carries a mask along that says which threads work at the moment, and puts it into every comparison again. The rule in
 `irmaske.py` leaves it out where it holds already.
 
+One rule runs on M3 and M4 only (`irgrenze.py`). For these chips Apple's converter asks before every access to a plain buffer whether the buffer is long
+enough, and reads nothing at address 0 if it is not. For an M5 it never does that. All these questions fill the registers of large programs. The rule
+takes the question away where the program only reads and the distance is a number that stands in the program, at most 64 KB. Every calculated distance and
+everything that writes keeps its question. The difference: if a buffer is shorter than such a fixed distance, the program gets what lies behind it instead
+of nothing, as it always does on an M5. An M1 and M2 keep all questions, and so do shaders the game makes on its own while it runs.
+
 Four rules are for programs that draw. Each one looks at a place first and leaves it alone where it cannot show that everything stays the same:
 
 - **The number of the first thread** (`irspur.py`). A console calculates some things once for a whole group of threads, and its programs ask for "the

@@ -1247,10 +1247,10 @@ class Einzelnes(unittest.TestCase):
         self.assertEqual(set(soll)-{'about'}, set(beweisen.RECHNEN))
         for name in ('full', 'careful'):
             for art, r in rezepte[name].items():
-                alles = kette.rezept_fuer(r, beweisen.BEWEISE)
+                alles = kette.rezept_fuer(r, (*beweisen.BEWEISE, *kette.CHIP.values()))
                 self.assertEqual(alles, r, (name, art))
                 ohne = kette.rezept_fuer(r, ()) or ''
-                self.assertFalse(set(re.split(r'[,+]', ohne)) & set(kette.BEWEIS), (name, art))
+                self.assertFalse(set(re.split(r'[,+]', ohne)) & {*kette.BEWEIS, *kette.CHIP}, (name, art))
 
     def test_zwei_lesungen_ein_befehl(self):
         """Hier wird nur gebaut, nichts laeuft auf der Grafikkarte. Programme, die wirklich anders sind, muessen auch anders herauskommen."""

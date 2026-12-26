@@ -8,6 +8,7 @@ die alte Zahl und kaeme nie zum Ziel."""
 import sys,collections
 import irbau as ib,bitstrom as bs
 from irexakt import Modul
+from irexakt3 import raum
 from irlocker import Ein,schreibe,BIN,CAST,GEP,SEL,CMP,EXV,PHI,LOAD,STORE,CALL,BR,SWI,RET
 from irkonst import Typen,ZEIGER
 from irsprung import LES
@@ -91,7 +92,8 @@ def beschrieben(m,f):
         elif e.code==LOAD: a,n=platz(m,e.teile[0][1]);S.add((f(a),n-griff))
     return S
 def umstellen(m,budget=64,ab_tiefe=0):
-    Z=collections.Counter();U=collections.defaultdict(list);typ=m.typen;pos={id(e):i for i,e in enumerate(m.ein)}
+    """m.grenze: Schritt "grenze" (irgrenze) hat Pruefungen weggenommen. Dahinter wird oft geradewegs von einer Adressrechnung gelesen, deren Typ der Leser nicht kennt: dort zaehlt ihr Anfang."""
+    Z=collections.Counter();U=collections.defaultdict(list);typ=m.typen;direkt=getattr(m,'grenze',False);pos={id(e):i for i,e in enumerate(m.ein)}
     for e in m.ein:
         for v in e.werte(): U[v].append(e)
     as_=lambda t: typ[t][1][1] if t is not None and t>=0 and typ[t][0]==ZEIGER else None
@@ -109,7 +111,7 @@ def umstellen(m,budget=64,ab_tiefe=0):
             elif e.code==LOAD and as_(e.typ)==1 and as_(m.wt[e.teile[0][1]][1])==2: return e,K[::-1]
             else: return None
     for e in m.ein:
-        if e.code!=LOAD or typ[e.typ][0]==ZEIGER or as_(m.wt[e.teile[0][1]][1])!=1 or e.teile[-1]!=('x',0): continue
+        if e.code!=LOAD or typ[e.typ][0]==ZEIGER or (raum(m,e.teile[0][1]) if direkt else as_(m.wt[e.teile[0][1]][1]))!=1 or e.teile[-1]!=('x',0): continue
         k=kette(e.teile[0][1])
         if k is None: continue
         if tabu:

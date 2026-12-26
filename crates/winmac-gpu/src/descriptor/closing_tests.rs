@@ -428,6 +428,72 @@ fn calls_of_ours_name_their_slots_until_they_are_made() {
     release(w.heap);
 }
 
+/// With `WINMAC_M4_VIS_ALIAS=3` every address a slot gets is noted, all of the view and with what the view is for, whoever makes the slot
+/// and in whichever way (`crate::metal::given`). Bytes with two addresses that are written through one not noted would need no more than
+/// any others at a barrier.
+#[test]
+fn every_address_a_slot_gets_is_noted_whoever_makes_it() {
+    use crate::metal::given::{self, Use};
+    let _one = given::alone();
+    let Some(w) = World::new("every_address_a_slot_gets_is_noted_whoever_makes_it") else { return };
+    let _alone = w.alone();
+    // The bytes of the block have a second address, as under a span. Neither was given to anybody.
+    let (own, other) = (crate::metal::memory::translate(w.block, 1 << 16).expect("wrapped").gpu, 0xa01_0000_0000u64);
+    given::fresh(own, 1 << 16);
+    given::fresh(other, 1 << 16);
+    given::shown_twice(778, other, std::iter::once((own, 1 << 16)));
+    let raw = |at: u64, writes: bool| {
+        let (mut desc, at) = ([0u32; 16], w.block + at);
+        (desc[0], desc[1], desc[8], desc[10], desc[11]) = (39, 1, 1, at as u32, (at >> 32) as u32);
+        // (Its number of elements; a view that only reads says before what it shows of them.)
+        if writes { desc[4] = 0x300 / 4 } else { (desc[2], desc[6]) = (0x1688, 0x300 / 4) }
+        View::Placed(writes, [1, 0, 0, 0, 0x1_0000, 0, 1, 1 | 1 << 16, 0, 1, 0, 1, 0, 0], desc)
+    };
+    let store = |slot: u32, view: &View| {
+        // SAFETY: inside the title heap.
+        unsafe { (w.at(slot) as *mut [u32; 3]).write_volatile(words(view)) };
+        store_marks(w.at(slot));
+    };
+    let ways: [(&str, &dyn Fn(u32)); 6] = [
+        ("a list that closes", &|_| late(sync_closing)),
+        ("a submission", &|_| late(sync_heaps)),
+        ("a draw", &|first| late(|| w.twin.sync_indices(&mut [0, 1, 2].map(|k| (first + k, w.at(first + k)))))),
+        ("one pass", &|first| w.twin.bulk_ranges(&[(first, first + 3)], w.start, STEP)),
+        ("slot by slot", &|first| w.twin.sync_ranges_each(&[(first, first + 3)], w.start, STEP)),
+        ("a call of ours", &|first| (first..first + 3).for_each(|slot| w.twin.mirror(slot, w.at(slot)))),
+    ];
+    for (k, (way, make)) in (0u32..).zip(ways) {
+        let (first, base) = (8 * k, 0x2000 * u64::from(k));
+        let views = [
+            (base + 0x100, false, View::Constant(w.block + base + 0x100, 0x300)),
+            (base + 0x800, false, raw(base + 0x800, false)),
+            (base + 0x1000, true, raw(base + 0x1000, true)),
+        ];
+        (first..).zip(&views).for_each(|(slot, (_, _, view))| store(slot, view));
+        let before = given::changed();
+        make(first);
+        assert_eq!(given::changed(), before, "{way}: one address alone needs nothing");
+        for (slot, (at, writes, _)) in (first as usize..).zip(views) {
+            assert_eq!(w.twin.peek(slot).expect("a slot").0.gpu, own + at, "{way}: slot {slot}");
+            let noted = [at - 1, at, at + 0x100, at + 0x2ff, at + 0x300].map(|at| given::seen(own + at));
+            assert_eq!(noted, [false, true, true, true, false], "{way}: slot {slot}");
+            // Reading through the other address matters where the view writes, writing in any case.
+            given::mark(other + at + 0x2ff, 1, Use::View);
+            assert_eq!(given::clash(own + at + 0x200, 0x100), writes, "{way}: slot {slot}");
+            given::mark(other + at + 0x100, 1, Use::To);
+            assert!(given::clash(own + at + 0x100, 0x100) && !given::clash(own + at, 0x100), "{way}: slot {slot}");
+        }
+    }
+    // What a list said of its barriers does not count any more if a slot made as it closes brings the second address.
+    given::mark(other + 0xf000, 0x100, Use::ViewWrites);
+    let said = given::changed();
+    store(100, &View::Constant(w.block + 0xf000, 0x100));
+    late(sync_closing);
+    assert!(given::changed() != said && given::clash(own + 0xf000, 0x100));
+    given::shown_once(778);
+    release(w.heap);
+}
+
 /// The title stores, calls of ours write and copy, into some slots right after a store of the title's, draws pass slots by, three
 /// lists close at a time and one submission comes after the other: what was written before a submission began is there after it.
 /// No draw finds a slot nobody told of.

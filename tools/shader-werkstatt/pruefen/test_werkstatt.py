@@ -668,7 +668,7 @@ class Ablauf(unittest.TestCase):
         self.schein(geht_nicht=self.ALLE, warum='the converter refused it (error 5)')
         for _ in range(2):
             text = self.abbruch()
-            self.assertIn("Apple's shader converter did not take them.", text)
+            self.assertIn("Apple's shader converter did not take a single shader.", text)
             self.assertIn('The program said: "the converter refused it (error 5)".', text)
         self.assertEqual(self.aufrufe(), ['index', 'shaders 0/256', 'shaders all', 'convert 90', 'convert 90'])
         self.schein(warum='')                                          # ohne einen Grund im Protokoll wenigstens, was zu tun ist
@@ -691,8 +691,29 @@ class Ablauf(unittest.TestCase):
             self.schein(zeichnen=70, geht_nicht=self.ALLE)              # so viele auf einmal liegen nicht an den einzelnen
             l = werkstatt.Lauf(True)
             l.kennungen()
-            with self.assertRaisesRegex(kern.Abbruch, 'did not take them'):
+            with self.assertRaisesRegex(kern.Abbruch, 'did not take a single shader'):
                 l.bloecke('convert', l.k['umgewandelt'], 4096, {'WINMAC_METAL_IR_ONLY': '1'}, self.ALLE[5065:5070])
+
+    def test_ein_absturz_hat_seinen_eigenen_grund(self):
+        """Einzelne Pipelines gehen auf keinem Mac. Bricht das Programm ab, steht nicht ihr Grund in der Meldung, sondern das Letzte, was es sagte"""
+        p, nein = self.o/'x.log', 'metal: compute pipeline refused error=%s shaders=[compute 0]\n'
+        with unittest.mock.patch.dict(os.environ, self.env):
+            l = werkstatt.Lauf(True)
+        for text, abgelehnt, da, fehlt in ((nein % 'the converter refused it (error 5)'+'thread panicked\n', False, 'did not finish (code 9). Restart the Mac', 'refused it (error 5)". '),
+                                           (nein % 'the converter refused it (error 5)', True, 'did not take a single shader.', 'code 9'),
+                                           (nein % 'the converter refused it (error 5)'*3+'[archive-save] error mode=rebuild err=size 0 or rename\n', False, 'The program said: "size 0 or rename".', 'gptk'),
+                                           (nein % 'dlopen x: y'+'thread panicked\n', False, 'converter did not load.', 'code 9')):
+            p.write_text(text)
+            z = str(l.fehler('convert', p, 9, abgelehnt))
+            self.assertIn(da, z)
+            self.assertNotIn(fehlt, z)
+
+    def test_apples_umwandler_fehlt(self):
+        """Etwa weil jemand das Toolkit in den Papierkorb gelegt hat, wie es die Meldung sagt, und Setup noch nicht lief"""
+        p = self.o/'zustand/pfade.json'
+        p.write_text(json.dumps(dict(json.loads(p.read_text()), msc=str(self.o/'weg.dylib'))))
+        for text in (self.abbruch(), self.stand()['text']):
+            self.assertRegex(text, r"^Apple's shader converter is missing\. .* Run Setup")
 
     def test_gruende(self):
         """Was in einem Protokoll steht, und was die Meldung daraus macht"""

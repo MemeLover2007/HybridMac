@@ -180,6 +180,8 @@ class Lauf:
         _, exe, _, _ = w.pruefe_programm()
         paket, bau = w.paket(), lies_json(exe.parent/'fassung.json', {}) or {}
         msc = w.pfade.get('msc')
+        if msc and not Path(msc).expanduser().is_file():
+            raise Abbruch("Apple's shader converter is missing. It is a part of Apple's toolkit. Run Setup, it asks for the toolkit.")
         from verbessern import optimierer_kennung
         teile, war = (enden(paket), bau.get('shader_schluessel') or datei_kennung(exe)), self.schritt_stand('translate').get('kennung')
         schalter = w.schalter_kennung()
@@ -289,10 +291,11 @@ class Lauf:
             return ''
         return "Apple's toolkit on this Mac: %s." % v
 
-    def fehler(self, name, log, r):
+    def fehler(self, name, log, r, abgelehnt=False):
+        """`abgelehnt`: Es lief ordentlich zu Ende und nahm keine Pipeline. Nur dann sagt der Grund, den es bei einzelnen nennt, woran es lag"""
         if r == 124:
             return Abbruch('%s: the program said nothing for %s and was ended. Log: %s' % (NAME[name], dauer(STILLE), log))
-        g = Gruende(log)
+        g = Gruende(log, abgelehnt)
         if frei_gb(self.w.ordner) < 2:
             return Abbruch('%s did not finish. The disk is almost full. Make room on it and click "Make native" again. Log: %s' % (NAME[name], log))
         if g.zeile:
@@ -401,7 +404,7 @@ class Lauf:
             heil = ende.get('ok') == '1' and ende.get('pending') == '0'
             nichts = heil and len(nein) == len(teil)
             if nein and (nichts and (len(teil) > WENIGE or not geht()) or Gruende(log).alle):      # was alle trifft, sagt nichts ueber die einzelne
-                raise self.fehler(name, log, r)
+                raise self.fehler(name, log, r, nichts)
             if heil and r == 0 or nichts:
                 daneben, geaendert = 0, geaendert+int(ende.get('dirty', 0))
                 erledigt.dazu('%s\t%s' % (self.marke(x), 'no' if x in nein else 'yes') for x in teil)

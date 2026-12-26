@@ -11,15 +11,18 @@ trap 'rm -f "$tmp/check.m" "$tmp/check" "$tmp/lines"; rmdir "$tmp"' EXIT
     cat <<'OBJC'
 #import <Foundation/Foundation.h>
 #include <assert.h>
+#include <math.h>
 #include <os/lock.h>
 #include <pthread.h>
 #include <stdatomic.h>
 #include <unistd.h>
 typedef uint64_t u64;
 static _Atomic u64 tm_bild;
+static struct { int fein; } m4_prof_slots[2];
 static u64 m4_ph_get(u64 h) { return h && h < 9000 ? ((u64)0xabc << 52) + (h << 32) + 7 : 0; }   // the pipelines of this library's own programs have no hash
 OBJC
     sed -n '/^static int m4_pass_profile_on(void)/,/^}/p; /^static int pt_jedes(void)/,/^}/p; /^static int pt_fein;/,/^}/p' "$bridge"
+    sed -n '/^static double m4_slow_cb_ms(void)/,/^}/p; /^static double pt_langsam_ms(int slot)/p' "$bridge"
     sed -n '/^static void hf_sag(.*)  *\/\/ past/,/^}/p' "$bridge"
     sed -n '/^#define M4_PROF_PASS_MAX_PIPES/p; /^struct m4_prof_pass {/,/^};/p' "$bridge"
     sed -n '/^\/\/ ---- begin tafel/,/^\/\/ ---- end tafel/p' "$bridge"
@@ -100,6 +103,9 @@ int main(int count, char **what)
         done(o, 40 - 13.5);
     }
     assert(alone == 32);
+    // An order of a picture measured program by program is not slow for that alone, and one without marks has no place to look at
+    m4_prof_slots[1].fein = 1;
+    assert(pt_langsam_ms(-1) == 100 && pt_langsam_ms(0) == 100 && pt_langsam_ms(1) == 500);
     // Four threads that end orders at once: nothing is lost
     pthread_t t[4];
     memset(pt, 0, sizeof pt); pt_ab = 0;
@@ -119,7 +125,8 @@ clang -Wall -Wextra -Wno-unused-function -fobjc-arc -fsanitize=address,undefined
 test -z "$("$tmp/check" off 2>&1)"
 test -z "$(WINMAC_M4_PROF_TABLE=31 "$tmp/check" off 2>&1)"
 test -z "$(WINMAC_M4_PASS_PROFILE=2 WINMAC_M4_PROF_TABLE=31 "$tmp/check" off 2>&1)"
-WINMAC_M4_PASS_PROFILE=1 WINMAC_M4_PROF_TABLE=31 "$tmp/check" 2> "$tmp/lines" || { grep -v "^GPUTIME" "$tmp/lines"; exit 1; }
+test "$(grep -c 'm4_slow_cb_ms()' "$bridge")" = 2          # in pt_langsam_ms and the comment above it: whoever asks if an order was slow asks there
+WINMAC_M4_SLOW_CB_MS=100 WINMAC_M4_PASS_PROFILE=1 WINMAC_M4_PROF_TABLE=31 "$tmp/check" 2> "$tmp/lines" || { grep -v "^GPUTIME" "$tmp/lines"; exit 1; }
 
 /usr/bin/python3 -I -B - "$root/tools/starter" "$tmp/lines" <<'PY'
 import sys

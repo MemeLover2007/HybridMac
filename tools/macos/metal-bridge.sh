@@ -12040,6 +12040,9 @@ struct m4_prof_slot {
 };
 
 static struct m4_prof_slot m4_prof_slots[M4_PROF_SLOTS];
+// From how many ms on an order counts as slow. One that was measured program by program for WINMAC_M4_PROF_TABLE takes a few times as long because of that alone, and what is written about a slow one
+// is as long as the list of its programs. Such an order is only looked at from the longest limit on that m4_slow_cb_ms() has.
+static double pt_langsam_ms(int slot) { return slot >= 0 && m4_prof_slots[slot].fein ? 500 : m4_slow_cb_ms(); }
 static os_unfair_lock m4_prof_agg_lock = OS_UNFAIR_LOCK_INIT;
 static u64 m4_prof_cbs = 0;
 static u64 m4_prof_last_log_ns = 0;
@@ -12570,7 +12573,7 @@ static void m4_prof_finish(int slot, u64 serial, int schlange, double cb_gpu_sta
             pt_auftrag(s->passes, (int)s->n_pass, d.bytes, (int)s->n_ts, (int)(s->ts_dropped + s->pass_dropped), cb_gpu_start_s, cb_gpu_end_s, s->fein, s->bild);
         else atomic_fetch_add_explicit(&pt_ohne, 1, memory_order_relaxed);
     }
-    if (!m4_prof_log() && cb_gpu_ms < m4_slow_cb_ms()) { m4_prof_frei(s); return; }
+    if (!m4_prof_log() && cb_gpu_ms < pt_langsam_ms(slot)) { m4_prof_frei(s); return; }
     if (s->heap && s->passes && s->n_ts >= 2 && s->n_pass > 0 && valid_time) {
         NSData *data = [s->heap resolveCounterRange:NSMakeRange(0, s->n_ts)];
         if (data && data.length >= s->n_ts * sizeof(MTL4TimestampHeapEntry)) {
@@ -12626,7 +12629,7 @@ static void m4_prof_finish(int slot, u64 serial, int schlange, double cb_gpu_sta
                         if (fn_a > fb_t) gap_sum_ms += (double)(fn_a - fb_t) * tick_ms;
                     }
                 }
-                if (cb_gpu_ms >= m4_slow_cb_ms() && m4_pass_profile_on() >= 1) {
+                if (cb_gpu_ms >= pt_langsam_ms(slot) && m4_pass_profile_on() >= 1) {
                     static const char *fkname[5] = { "RENDER", "COMPUTE", "RT_AS", "BLIT", "FSR4" };
                     double outside_ms = cb_gpu_ms > 0.0 ? (cb_gpu_ms - span_ms) : 0.0;
                     double t_first_s = (double)t_first / 24000000.0;
@@ -14034,7 +14037,7 @@ static void m4_commit_cb(id<MTL4CommandAllocator> al, id<MTL4CommandBuffer> cb, 
         aw_ende(nq_block != 0, aw_nr, end);
         double raw_ms = (start > 0.0 && end > start && (end - start) < 60.0) ? (end - start) * 1000.0 : 0.0;
         BOOL timed = !is_err && raw_ms > 0.0;
-        BOOL is_slow = (is_err || (timed && raw_ms >= m4_slow_cb_ms()));
+        BOOL is_slow = (is_err || (timed && raw_ms >= pt_langsam_ms(prof_slot)));
         if (nq_block) {                             // runs beside the main queue: not part of its time
             if (timed) atomic_fetch_add(&nq_ns, (u64)((end - start) * 1e9));
             if (is_err) {                           // the main queue must not wait for ever

@@ -312,6 +312,9 @@ because a chip with time to spare also runs slower.
 
 In Terminal: `./Start.command start --benchmark x` (or `s`), and afterwards `./Start.command logs report`.
 
+Is your Mac much slower than others with the same chip? Then `./Start.command speedlog on` before the benchmark helps us most: the log file gets a table of
+what takes how long on your graphics chip. The game is a bit slower with it, so turn it `off` again afterwards. [What is in it](docs/tuning.md#what-takes-how-long-speedlog).
+
 ## Share how fast it runs
 
 A session of your own can be shared too, if the **Session log** on the tab **Performance** was switched on before. Play one kind of scene for at least

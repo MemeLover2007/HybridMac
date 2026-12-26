@@ -326,6 +326,34 @@ many seconds, then in turn with the value below it, `beat` seconds each. `tools/
 
 Shader cache: the first start, and the first start after an update that changes the translator, translates every shader again: 10 minutes or more at 1 to 15 fps, with things such as water missing until their shaders are done. Quit when the counter's `Shaders N left` reaches 0 and start again. `WINMAC_METAL_CACHE=<folder>` moves the cache; `WINMAC_METAL_NO_CACHE=1` bypasses it.
 
+### What takes how long (`speedlog`)
+
+Is your Mac slower than others with the same chip, or slower than you expect? The speed log says where the graphics chip spends its time, in a table that can be laid
+beside the one of another Mac. We have only an M5 Pro here, so a table from an M3 or M4 helps us most.
+
+```bash
+./Start.command speedlog on             # or off; without a word it says what holds
+./Start.command start --benchmark s     # as Series S, or x for Series X
+./Start.command speedlog off
+```
+
+Send the log of that benchmark as usual. `gpu-times.txt` in it is the table, ready made, there is nothing to work out. It has two parts of at most 40 rows, and what is
+not in them stands below as a sum:
+
+| Part | What it says |
+|---|---|
+| Passes | The chip works in passes, some hundred programs can run side by side in one. Each has a time mark at its begin and at its end. This is what a frame really takes. |
+| Compute programs | In every 31st frame each compute program gets a pass of its own. Only this says which program it is. Nothing runs side by side there, so together they take far longer than in the game: compare a program with the same one on another Mac, not with the first part. |
+
+Each number is the median over the four minutes. The rows are named by checksums HybridMac makes itself, and by their kind: draw, compute, ray tracing structures, copy,
+upscaling. No name from the game is in it. On top stand the chip, its cores, macOS, the version, the size of the picture, the upscaler, and how much of the time of the
+chip the passes cover.
+
+It costs roughly 5 ms a frame. That is an estimate, nobody has measured it on an M3 or M4. So the frames per second of such a benchmark are too low, and the result says so:
+switch it off again to play. It is never on by itself. It goes together with the hang log: both use the same time marks, and with both on they cost what the speed log costs
+alone. By hand: `WINMAC_M4_PASS_PROFILE=1`, `WINMAC_M4_PROF_LOG=0` and `WINMAC_M4_PROF_TABLE=31` (every how many frames one is measured program by program, `1`: none). Without the
+last one nothing is added up.
+
 ---
 
 ## 7. `settings.ini`

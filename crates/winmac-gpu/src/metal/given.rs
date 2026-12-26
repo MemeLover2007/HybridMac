@@ -786,16 +786,21 @@ pub(crate) fn gone_since() -> bool {
 pub(crate) fn alone() -> impl Drop {
     static ONE: Mutex<()> = Mutex::new(());
     struct Alone(#[expect(dead_code)] MutexGuard<'static, ()>);
+    fn clean() {
+        FORCED.set(None);
+        CLASHES.store(0, Ordering::SeqCst);
+        BROKEN.store(false, Ordering::SeqCst);
+        GONE.store(false, Ordering::SeqCst);
+        *twice() = None;
+    }
     impl Drop for Alone {
         fn drop(&mut self) {
-            FORCED.set(None);
-            CLASHES.store(0, Ordering::SeqCst);
-            BROKEN.store(false, Ordering::SeqCst);
-            GONE.store(false, Ordering::SeqCst);
-            *twice() = None;
+            clean();
         }
     }
     let one = Alone(ONE.lock().unwrap_or_else(|e| e.into_inner()));
+    // With the switch set, tests of other modules leave something behind.
+    clean();
     FORCED.set(Some(true));
     one
 }

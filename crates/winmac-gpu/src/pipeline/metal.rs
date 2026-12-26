@@ -18,8 +18,10 @@
 //! draw's buffers. Not yet: input layouts in rectangle lists; such
 //! pipelines are refused and counted ([`refused`]).
 
+use std::cell::Cell;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, Instant};
 
 use winmac_shader::emit::root::{Visibility, with_root_signature};
 use windows::Win32::Graphics::Direct3D12::*;
@@ -47,6 +49,31 @@ pub(crate) struct Raster {
     /// and depth, no blending, stencil off or only keep, zero or replace): overhead wires and rails, which
     /// `WINMAC_WIRE_OVERLAY` draws again after the upscale ([`scene_wire`]).
     pub(crate) scene_wire: bool,
+}
+
+/// What the making of a pipeline took: its programs (translated, or read from the cache), a mesh and a pixel program
+/// linked with each other, and Metal's own part (compiled, or found in the archives).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(super) struct Steps {
+    pub(super) programs: Duration,
+    pub(super) link: Duration,
+    pub(super) metal: Duration,
+}
+
+thread_local! {
+    /// Of the pipeline this worker makes.
+    static STEPS: Cell<Steps> = const { Cell::new(Steps { programs: Duration::ZERO, link: Duration::ZERO, metal: Duration::ZERO }) };
+}
+
+/// The steps of the pipeline this thread just made; the next one starts from zero.
+pub(super) fn take_steps() -> Steps {
+    STEPS.take()
+}
+
+fn step(set: impl FnOnce(&mut Steps)) {
+    let mut steps = STEPS.get();
+    set(&mut steps);
+    STEPS.set(steps);
 }
 
 /// A title pipeline on Metal.
@@ -538,9 +565,12 @@ impl MetalPipeline {
             v.extend(find("pixel").map(|ps| (ps.clone(), Visibility::Pixel)));
             v
         };
+        let begun = Instant::now();
         if stages.iter().any(|(s, _)| s.translated().is_none()) {
             return refuse(3, "a stage not translated", shaders);
         }
+        step(|s| s.programs = begun.elapsed());
+        let begun = Instant::now();
         // Mesh outputs over Metal's 32 KiB: translated again together with
         // the pixel shader, as the D3D12 path does.
         if let Some(ms) = mesh.filter(|_| super::link_mesh_outputs())
@@ -559,6 +589,7 @@ impl MetalPipeline {
             stages = vec![(ms, Visibility::Mesh)];
             stages.extend(ps.map(|ps| (ps, Visibility::Pixel)));
         }
+        step(|s| s.link = begun.elapsed());
         // `WINMAC_SHADER_REPLACE`: a named program's stage takes its replacement's
         // code, and the interface it binds through, in the translation's place: the layout, the
         // container below and the list's binds are all made from the stage as it is here.
@@ -609,7 +640,10 @@ impl MetalPipeline {
             let compute_samplers = vec![stage_samplers(Visibility::All)];
             dump_compute(&shaders[0].hash, &c, host[0].0);
             let cs_hash = u64::from_str_radix(&shaders[0].hash, 16).unwrap_or(0);
-            return match m.compute_pipeline_tagged(&c, cs_hash) {
+            let begun = Instant::now();
+            let pipeline = m.compute_pipeline_tagged(&c, cs_hash);
+            step(|s| s.metal = begun.elapsed());
+            return match pipeline {
                 Ok(p) => {
                     // With the bridge's GPU times: which program a pipeline it names is.
                     if names_handles() {
@@ -720,8 +754,10 @@ impl MetalPipeline {
             .last()
             .and_then(|s| u64::from_str_radix(&s.hash, 16).ok())
             .unwrap_or(0);
-        let started = std::time::Instant::now();
-        let pipeline = match m.render_pipeline_tagged(first, fragment, &targets, &inputs, r_hash) {
+        let started = Instant::now();
+        let pipeline = m.render_pipeline_tagged(first, fragment, &targets, &inputs, r_hash);
+        step(|s| s.metal = started.elapsed());
+        let pipeline = match pipeline {
             Ok(p) => p,
             Err(e) => {
                 tracing::warn!(error = %e, ?shaders, "metal: render pipeline refused");
@@ -813,6 +849,17 @@ fn count_made(kind: usize, p: MetalPipeline) -> MetalPipeline {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// What one pipeline took does not stand in the line of the next.
+    #[test]
+    fn the_steps_are_taken_once() {
+        take_steps();
+        step(|s| s.link = Duration::from_millis(3));
+        step(|s| s.metal = Duration::from_millis(5));
+        let steps = take_steps();
+        assert_eq!((steps.programs, steps.link, steps.metal), (Duration::ZERO, Duration::from_millis(3), Duration::from_millis(5)));
+        assert_eq!(take_steps(), Steps::default());
+    }
 
     #[test]
     fn d3d12_render_state_values_become_metals() {

@@ -60,6 +60,9 @@ pub(crate) struct Pending {
     /// whether a draw has used it yet.
     pub(crate) key: String,
     used: AtomicBool,
+    /// For `WINMAC_PIPELINE_WAITS`: when the title created it, and what making it took.
+    created: Instant,
+    took: OnceLock<(Duration, super::metal::Steps)>,
 }
 
 // SAFETY: D3D12 objects are free-threaded; the graphics state (whose input
@@ -101,6 +104,8 @@ impl Pending {
             metal: OnceLock::new(),
             skipped_shader,
             used: AtomicBool::new(false),
+            created: Instant::now(),
+            took: OnceLock::new(),
         }
     }
 
@@ -137,6 +142,7 @@ impl Pending {
                     made = made.is_some(),
                     "metal pipeline made"
                 );
+                let _ = self.took.set((started.elapsed(), super::metal::take_steps()));
                 let _ = self.metal.set(made);
                 return None;
             }
@@ -330,7 +336,9 @@ pub(crate) fn ready(p: &Arc<Pending>) -> Option<&HostPipeline> {
     }
     if p.made.get().is_none() {
         start(p, true);
-        wait(p, crate::frame::current());
+        let (frame, started) = (crate::frame::current(), Instant::now());
+        wait(p, frame);
+        say_wait(p, frame, started.elapsed());
         if p.made.get().is_none() {
             PENDING_SKIPS.fetch_add(1, Ordering::Relaxed);
             LEFT_OUT[usize::from(p.graphics.is_some())].fetch_add(1, Ordering::Relaxed);
@@ -408,6 +416,41 @@ pub(crate) fn early(p: &Arc<Pending>) {
         super::library::EARLY.fetch_add(1, Ordering::Relaxed);
         start(p, false);
     }
+}
+
+/// `WINMAC_PIPELINE_WAITS=<ms>` (diagnostics, unset: off): a line for every wait of a title thread for a pipeline
+/// that took at least so long, with what the time went into and how long before the title had created the pipeline.
+fn waits_said() -> Option<Duration> {
+    static LEAST: OnceLock<Option<Duration>> = OnceLock::new();
+    *LEAST.get_or_init(|| least(std::env::var("WINMAC_PIPELINE_WAITS").ok().as_deref()))
+}
+
+/// The shortest wait a value of the variable asks for; `None`, no line, for `0` and anything that is no number.
+fn least(value: Option<&str>) -> Option<Duration> {
+    let ms = value?.trim().parse::<u64>().ok()?;
+    (ms != 0).then(|| Duration::from_millis(ms))
+}
+
+fn say_wait(p: &Pending, frame: u64, waited: Duration) {
+    if waits_said().is_none_or(|least| waited < least) {
+        return;
+    }
+    let (all, steps) = p.took.get().copied().unwrap_or_default();
+    let ms = |d: Duration| (d.as_secs_f64() * 1e4).round() / 10.0;
+    tracing::info!(
+        frame,
+        waited_ms = ms(waited),
+        made = p.made.get().is_some(),
+        make_ms = ms(all),
+        programs_ms = ms(steps.programs),
+        link_ms = ms(steps.link),
+        metal_ms = ms(steps.metal),
+        created_s_ago = (p.created.elapsed().as_secs_f64() * 10.0).round() / 10.0,
+        screen = p.screen,
+        being_made = waiting(),
+        shaders = ?p.shaders,
+        "a title thread waited for a pipeline (WINMAC_PIPELINE_WAITS)"
+    );
 }
 
 /// Waits for `p` while frame `frame` has budget left.
@@ -629,6 +672,15 @@ mod tests {
         assert_eq!(live_budget(true, false, 500, true, BURST_QUEUE + 1, None), Duration::from_millis(COMPUTE_BURST_MS));
         assert_eq!(live_budget(true, true, 501, false, 1, None), Duration::from_millis(GRAPHICS_BURST_MS));
         assert_eq!(live_budget(true, false, 501, false, 1, None), Duration::from_millis(COMPUTE_BURST_MS));
+    }
+
+    /// `WINMAC_PIPELINE_WAITS`: no line unless a number above 0 asks for it.
+    #[test]
+    fn the_line_for_a_wait_is_off_unless_asked_for() {
+        for off in [None, Some(""), Some("0"), Some("-3"), Some("yes")] {
+            assert_eq!(least(off), None);
+        }
+        assert_eq!(least(Some(" 4 ")), Some(Duration::from_millis(4)));
     }
 
     /// An early start is queued once; a draw waiting for it puts it ahead,

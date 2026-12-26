@@ -2087,7 +2087,7 @@ static void zt_melden(u64 nr, double null, int ohne, int fehler)       // an ord
     }
     free(b);
 }
-// In the completion handler, behind everything that lets the game go on. `e`: nil if it went well.
+// In the completion handler, once the other queue may go on. `e`: nil if it went well.
 static void zt_ende(u64 nr, double von, double bis, NSError *e)
 {
     struct zt_zeile *const z = &zt_tab[nr % ZT_ZEILEN];
@@ -13316,8 +13316,8 @@ static void m4_dump_slow_cb_blackbox(int bb_slot, u64 serial, u64 teil_von, int 
 #define HF_BYTE 1
 // ---- begin haenger_waechter.inc.m (agenten/haenger/abhilfe/haenger.py) ----
 // One thread that looks four times a second (haenger_kopf.inc.m), and a second one that only counts, for the case that the first gets stuck itself. Nothing else of the bridge waits for them.
-// Another change of the bridge may join in by defining these before this part: HF_MEHR(bb, ring, queue) in the flight recorder, for the oldest order of each queue; HF_SCHLUSS() right before the
-// brake ends the process; HF_SCHLUSS_MS, the time that may take on top of the 2 s for the report. hf_sag(format, ...) is how they write.
+// Another change of the bridge may join in by defining these before this part: HF_MEHR(bb, ring, queue) in the flight recorder, for the oldest order `a` of each queue, last of all, for it may ask
+// Metal; HF_SCHLUSS() right behind the first line of the brake; HF_SCHLUSS_MS, the time that may take on top of the 2 s for the report. hf_sag(format, ...) is how they write.
 #ifndef HF_MEHR
 #define HF_MEHR(bb, ring, schlange) ((void)0)
 #endif
@@ -13458,11 +13458,14 @@ static void hf_flug(const struct hf_auftrag *o, int n, u64 t, int last, int alle
         if (!a || a->bb < 0 || a->bb > 63 || m4_cb_bb_ring - a->ring > 60) continue;
         const struct m4_cb_blackbox *b = &m4_cb_bb[a->bb];
         hf_sag("winmac_metal: FLUG %s, Abgabe %llu:\n", hf_name[q], (unsigned long long)a->serie);
-        HF_MEHR(a->bb, a->ring, q);
         hf_programme("Rechnen", b->cs_pipes, b->n_cs_pipes, b->cs_pipes_overflow, alle);
         hf_programme("Zeichnen", b->rs_pipes, b->n_rs_pipes, b->rs_pipes_overflow, alle);
         hf_letzte("Rechnen, die letzten in ihrer Reihenfolge", b->cs_letzte, b->cs_wechsel, alle ? M4_BB_LETZTE : 8);
         hf_letzte("Zeichnen, die letzten in ihrer Reihenfolge", b->rs_letzte, b->rs_wechsel, alle ? M4_BB_LETZTE : 8);
+    }
+    for (int q = 0; q < 3; q++) {
+        const struct hf_auftrag *a = alt[q];
+        if (a && a->bb >= 0 && a->bb < 64 && m4_cb_bb_ring - a->ring <= 60) HF_MEHR(a->bb, a->ring, q);
     }
 }
 static void hf_zaehler(void)                         // every 5 s, only if there is something
@@ -13504,9 +13507,9 @@ static void *hf_schluss(void *arg)
 }
 static int hf_aus(const struct hf_auftrag *o, int n, u64 t, int v)   // the report after the brake's first line
 {
-    hf_flug(o, n, t, v, 1);
-    hf_zaehler();
     HF_SCHLUSS();
+    hf_zaehler();
+    hf_flug(o, n, t, v, 1);
     hf_sag("WINMAC-NOTBREMSE: Ende.\n");
     return 1;
 }
@@ -13826,7 +13829,6 @@ static void m4_commit_cb(id<MTL4CommandAllocator> al, id<MTL4CommandBuffer> cb, 
         const BOOL is_err = fb.error != nil;
         const int verloren = is_err || erh_played(serial, hf_bau);
         hf_ende(hf_platz, !verloren);
-        zt_ende(zt_nr, start, end, is_err ? fb.error : nil);
         if (verloren) {
             hf_fehler(teil_von, fb.error);
             if (hf_bau && hf_weiter() && !atomic_exchange(&hf_ohne_strahlen, 1))
@@ -13854,6 +13856,7 @@ static void m4_commit_cb(id<MTL4CommandAllocator> al, id<MTL4CommandBuffer> cb, 
                 if (nq_nach.signaledValue < nq_wert) nq_nach.signaledValue = nq_wert;
             }
         } else if (gpu_word && timed) atomic_fetch_add(gpu_word, (u64)((end - start) * 1e9));
+        zt_ende(zt_nr, start, end, is_err ? fb.error : nil);
         if (is_slow && bb_slot >= 0) {
             m4_dump_slow_cb_blackbox(bb_slot, serial, teil_von, nq_block ? 1 : 0, is_final, raw_ms, prof_slot, is_err ? 1 : 0, is_err ? (long)fb.error.code : 0L);
         }
@@ -15623,9 +15626,9 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
                                     m4_cb_inflight_dec();
                                     const double von = done.GPUStartTime, bis = done.GPUEndTime;
                                     if (done.status == MTLCommandBufferStatusError) {
-                                        zt_ende(zt_nr, von, bis, done.error);
                                         if (error_word) atomic_fetch_add(error_word, 1);
                                         report_error(done, 0, nil);
+                                        zt_ende(zt_nr, von, bis, done.error);
                                     } else {
                                         zt_ende(zt_nr, von, bis, nil);
                                         if (gpu_word && done.status == MTLCommandBufferStatusCompleted && bis > von && (bis - von) < 60.0)
@@ -15780,9 +15783,9 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
                                 m4_cb_inflight_dec();
                                 const double von = done.GPUStartTime, bis = done.GPUEndTime;
                                 if (done.status == MTLCommandBufferStatusError) {
-                                    zt_ende(zt_nr, von, bis, done.error);
                                     if (error_word) atomic_fetch_add(error_word, 1);
                                     report_error(done, 0, nil);
+                                    zt_ende(zt_nr, von, bis, done.error);
                                 } else {
                                     zt_ende(zt_nr, von, bis, nil);
                                     if (gpu_word && done.status == MTLCommandBufferStatusCompleted && bis > von && (bis - von) < 60.0)

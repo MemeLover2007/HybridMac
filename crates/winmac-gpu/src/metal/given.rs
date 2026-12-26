@@ -7,7 +7,7 @@
 //! **Marks.** Every GPU address of title memory that leaves the layer (a buffer view, a root view, a command's buffer and
 //! offset) is noted first, with whether work reads or writes through it ([`mark`]): one bit for 256 bytes, by GPU address, so
 //! the buffer over some memory and each span over it have marks of their own. A mark stays as long as the Metal buffer. Where a
-//! length is not known, it runs to the end of the title's buffer.
+//! length is not known, it runs to the end of the title's buffer, and where none is known, of what holds the address.
 //!
 //! **Clash.** Bytes that one address was given for writing and another one for anything are marked as such, for all their
 //! addresses. A barrier needs the option if what it names has such bytes ([`clash`]), or if it is about everything and there are
@@ -17,6 +17,10 @@
 //! **New clashes** count [`changed`] up. What a submission says of its barriers holds for the count it was said at; if it is
 //! another one when all its addresses are known, the whole submission has the option everywhere ([`widen`]). Between two lists,
 //! and between two submissions, the title need not name what it wrote: there the option stays as long as any bytes clash.
+//!
+//! **Addresses that go.** A buffer over title memory, or a span, may go while the title goes on with what was written through
+//! it: from then on that has another address, and the marks of the old one are nobody's. If it was given for writing, the next
+//! batch of lists begins with the option ([`gone`]).
 //!
 //! **Computed addresses.** A program that finds title memory through the page table may reach any page of it, always through the
 //! wrap's own address. It has no marks: the library keeps the option before and after it ([`Stream::ANY_MEMORY`]).
@@ -32,49 +36,34 @@ use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
 
-/// Whether marks are kept: with `WINMAC_M4_VIS_ALIAS=3`, and with `=2`, where they only count what 3 would do.
+/// Whether marks are kept and barriers go by them: with `WINMAC_M4_VIS_ALIAS=3`; as 2 only with `WINMAC_ECL_BARRIER=1`
+/// ([`super::one_address::on`]), and not with the switch whose tags take the bits of a barrier's word that [`Stream::NEAR`]
+/// needs. With any other value nothing here runs, and every word is what it was without it.
 #[inline]
 pub(crate) fn on() -> bool {
-    level() >= 2
-}
-
-/// Whether barriers go by them.
-#[inline]
-pub(crate) fn rules() -> bool {
-    level() == 3
-}
-
-/// 0, 2 or 3. As 2 only with `WINMAC_ECL_BARRIER=1` ([`super::one_address::on`]), and not with the switch whose tags take the
-/// bits of a barrier's word that [`Stream::NEAR`] needs.
-#[inline]
-fn level() -> u8 {
     #[cfg(test)]
-    if let Some(level) = FORCED.get() {
-        return level;
+    if let Some(on) = FORCED.get() {
+        return on;
     }
-    static LEVEL: OnceLock<u8> = OnceLock::new();
-    *LEVEL.get_or_init(|| {
-        let asked = match std::env::var("WINMAC_M4_VIS_ALIAS").as_deref().map(str::trim) {
-            Ok("2") => 2,
-            Ok("3") => 3,
-            _ => return 0,
-        };
-        let on = super::one_address::on() && !crate::switch::on("WINMAC_M4_CLAMP_HOIST_DIAG");
-        if asked == 3 {
-            tracing::info!(
-                target: "winmac_gpu::metal",
-                on,
-                "WINMAC_M4_VIS_ALIAS=3: only barriers about bytes written through one GPU address and used through another have MTL4VisibilityOptionResourceAlias (needs WINMAC_ECL_BARRIER=1, not with WINMAC_M4_CLAMP_HOIST_DIAG=1)"
-            );
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| {
+        if std::env::var("WINMAC_M4_VIS_ALIAS").unwrap_or_default().trim() != "3" {
+            return false;
         }
-        if on { asked } else { 0 }
+        let on = super::one_address::on() && !crate::switch::on("WINMAC_M4_CLAMP_HOIST_DIAG");
+        tracing::info!(
+            target: "winmac_gpu::metal",
+            on,
+            "WINMAC_M4_VIS_ALIAS=3: only barriers about bytes written through one GPU address and used through another have MTL4VisibilityOptionResourceAlias (needs WINMAC_ECL_BARRIER=1, not with WINMAC_M4_CLAMP_HOIST_DIAG=1)"
+        );
+        on
     })
 }
 
 #[cfg(test)]
 thread_local! {
-    /// What [`level`] says on this thread.
-    pub(crate) static FORCED: std::cell::Cell<Option<u8>> = const { std::cell::Cell::new(None) };
+    /// What [`on`] says on this thread.
+    pub(crate) static FORCED: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
 }
 
 /// What an address is given for.
@@ -247,8 +236,12 @@ static CHANGED: AtomicU64 = AtomicU64::new(1);
 static CLASHES: AtomicU64 = AtomicU64::new(0);
 /// Nothing here is relied on any more ([`distrust`]).
 static BROKEN: AtomicBool = AtomicBool::new(false);
-/// Counts up when marks were taken away: what a thread knows to be marked is no longer.
-static WIPED: AtomicU64 = AtomicU64::new(1);
+/// Counts up before marks are taken away, and after it: what a thread knows to be marked is no longer; odd: under way.
+static WIPED: AtomicU64 = AtomicU64::new(0);
+/// Held while they are.
+static WIPING: Mutex<()> = Mutex::new(());
+/// Bytes were written through an address that is gone, and no batch of lists has begun since ([`gone`]).
+static GONE: AtomicBool = AtomicBool::new(false);
 
 fn twice() -> MutexGuard<'static, Option<Twice>> {
     TWICE.lock().unwrap_or_else(|e| e.into_inner())
@@ -315,6 +308,7 @@ fn mark_now(gpu: u64, len: u64, what: Use) {
 }
 
 fn mark_rows(gpu: u64, len: u64, what: Use) {
+    let wiped = WIPED.load(Ordering::SeqCst);
     let end = gpu.saturating_add(len);
     let needs = u32::from(what.reads()) | u32::from(what.writes()) << 1;
     let mut at = gpu;
@@ -328,7 +322,11 @@ fn mark_rows(gpu: u64, len: u64, what: Use) {
         let to = end.min((at / ROW + 1) * ROW);
         set(&chunk.rows[(at % CHUNK / ROW) as usize], at / ROW, lines(at, to), what);
         if to % BLOCK == 0 && to - gpu >= BLOCK {
-            block.fetch_or(needs, Ordering::AcqRel);
+            block.fetch_or(needs, Ordering::SeqCst);
+            // (A range may run on into a buffer that is being made: then its rows may be wiped by now.)
+            if wiped % 2 != 0 || WIPED.load(Ordering::SeqCst) != wiped {
+                block.store(0, Ordering::SeqCst);
+            }
         }
         at = to;
     }
@@ -371,6 +369,8 @@ pub(crate) fn fresh(gpu: u64, len: u64) {
     if gpu % ROW != 0 {
         return distrust("a buffer that does not begin on a page of the GPU's", gpu);
     }
+    let _wiping = WIPING.lock().unwrap_or_else(|e| e.into_inner());
+    WIPED.fetch_add(1, Ordering::SeqCst);
     for (at, _) in rows_of(gpu, len) {
         if let Some(chunk) = chunk(at) {
             let row = &chunk.rows[(at % CHUNK / ROW) as usize];
@@ -382,7 +382,17 @@ pub(crate) fn fresh(gpu: u64, len: u64) {
             chunk.full[(at % CHUNK / BLOCK) as usize].store(0, Ordering::SeqCst);
         }
     }
-    WIPED.fetch_add(1, Ordering::AcqRel);
+    WIPED.fetch_add(1, Ordering::SeqCst);
+}
+
+/// The Metal buffer over title memory at `[gpu, gpu + len)` is one no longer: neither its marks nor what clashes with them are
+/// asked about from here on, but what was written through it may still be read, through another address. If it was given for
+/// writing, the next batch of lists begins with the option ([`submission`]), behind all work that has the old address: this is
+/// called while no batch is built ([`super::memory::BUILDING`]).
+pub(crate) fn gone(gpu: u64, len: u64) {
+    if on() && rows_of(gpu, len).any(|(at, _)| row(at).is_some_and(|r| r.write.load(Ordering::SeqCst) != 0)) {
+        GONE.store(true, Ordering::SeqCst);
+    }
 }
 
 /// The span `id`, a new buffer at `gpu`, shows `pieces` (their GPU address and bytes, in order) a second time. Before anybody
@@ -525,7 +535,7 @@ static WATCHED: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
 /// Whether a submission's arguments are to be looked at: one every two seconds.
 pub(crate) fn watch_due() -> bool {
     static LAST: Mutex<Option<Instant>> = Mutex::new(None);
-    if !rules() {
+    if !on() {
         return false;
     }
     let Ok(mut last) = LAST.try_lock() else { return false };
@@ -612,21 +622,21 @@ pub(crate) fn widen(words: &mut [u64]) {
 /// What a batch of lists ends with: `words`, all of whose addresses are known now. `since`: [`changed`] before the first of
 /// what they say for `=3` was looked up; none: they say nothing.
 pub(crate) fn submission(words: &mut [u64], since: Option<u64>) {
-    if !rules() || words.is_empty() {
+    if !on() || words.is_empty() {
         return;
     }
     if since.is_some_and(|since| since != changed()) {
         widen(words);
         WIDENED.fetch_add(1, Ordering::Relaxed);
     }
-    if !none() {
+    if GONE.swap(false, Ordering::SeqCst) || !none() {
         words[0] |= Stream::START_WIDE;
     }
 }
 
 /// Before `words` go to the library as a submission.
 pub(crate) fn start(words: &mut [u64]) {
-    if rules()
+    if on()
         && let Some(first) = words.first_mut()
     {
         *first = *first & !Stream::START_NEAR | if none() { Stream::START_NEAR } else { 0 };
@@ -729,8 +739,7 @@ pub(crate) fn log() {
     let homes = super::memory::homes();
     tracing::info!(
         target: "winmac_gpu::metal",
-        "metal barriers by use (WINMAC_M4_VIS_ALIAS=3{}), as recorded: {with} of the title's are about bytes written through one GPU address and used through another, or may be:{needs}; {without} are not; this library's about everything: {ours} with, {ours_near} without; its commands on such bytes: {}; dispatches at computed addresses: {}; submissions with all as before because of a new clash: {}",
-        if rules() { "" } else { ", only counted" },
+        "metal barriers by use (WINMAC_M4_VIS_ALIAS=3), as recorded: {with} of the title's are about bytes written through one GPU address and used through another, or may be:{needs}; {without} are not; this library's about everything: {ours} with, {ours_near} without; its commands on such bytes: {}; dispatches at computed addresses: {}; submissions with all as before because of a new clash: {}",
         take(&OWN_CLASH),
         take(&ANYWHERE),
         take(&WIDENED),
@@ -759,6 +768,12 @@ pub(crate) fn log() {
     );
 }
 
+/// Whether anything went that was given for writing ([`gone`]), since it was last asked.
+#[cfg(test)]
+pub(crate) fn gone_since() -> bool {
+    GONE.swap(false, Ordering::SeqCst)
+}
+
 /// With 3 on this thread, one test at a time, and nothing known from another.
 #[cfg(test)]
 pub(crate) fn alone() -> impl Drop {
@@ -769,11 +784,12 @@ pub(crate) fn alone() -> impl Drop {
             FORCED.set(None);
             CLASHES.store(0, Ordering::SeqCst);
             BROKEN.store(false, Ordering::SeqCst);
+            GONE.store(false, Ordering::SeqCst);
             *twice() = None;
         }
     }
     let one = Alone(ONE.lock().unwrap_or_else(|e| e.into_inner()));
-    FORCED.set(Some(3));
+    FORCED.set(Some(true));
     one
 }
 
@@ -903,8 +919,12 @@ mod tests {
                         spans.push(Span { id: next, gpu, first, n, given: Vec::new() });
                     }
                     2 if spans.len() > 1 => {
-                        let gone = spans.swap_remove(1 + roll(spans.len() as u64 - 1) as usize);
-                        shown_once(gone.id);
+                        // (Its uses are not looked at any more: whoever waits for what it wrote is told so.)
+                        let old = spans.swap_remove(1 + roll(spans.len() as u64 - 1) as usize);
+                        gone_since();
+                        gone(old.gpu, old.n * LEN);
+                        assert_eq!(gone_since(), old.given.iter().any(|&(_, _, writes)| writes), "round {round}");
+                        shown_once(old.id);
                     }
                     _ => {
                         let which = roll(spans.len() as u64) as usize;
@@ -995,10 +1015,10 @@ mod tests {
             let since = changed();
             std::thread::scope(|scope| {
                 scope.spawn(|| {
-                    FORCED.set(Some(3));
+                    FORCED.set(Some(true));
                     mark(a + 0x4000, 0x4000, Use::ViewWrites);
                 });
-                FORCED.set(Some(3));
+                FORCED.set(Some(true));
                 shown_twice(500 + round, span, std::iter::once((a, 0x1_0000)));
                 mark(span + 0x4000, 0x100, Use::Counts);
             });
@@ -1038,6 +1058,55 @@ mod tests {
         assert_eq!(later[0], words[0] | Stream::START_WIDE);
         assert_eq!(later[1..], words[1..]);
         shown_once(900);
+    }
+
+    #[test]
+    fn what_was_written_through_an_address_that_is_gone_is_waited_for_once() {
+        let _one = alone();
+        let (a, span) = (at(22), at(23));
+        fresh(a, 2 * ROW);
+        fresh(span, 2 * ROW);
+        shown_twice(960, span, std::iter::once((a, 2 * ROW as usize)));
+        let near = Stream::BARRIER_WORD | Stream::NEAR;
+        let waits = || {
+            let mut words = [near, near];
+            submission(&mut words, Some(changed()));
+            assert_eq!((words[0] & !Stream::START_WIDE, words[1]), (near, near), "what it says of itself stands");
+            words[0] != near
+        };
+        // It was only read through, or the part that goes was not written.
+        mark(span, 2 * ROW, Use::View);
+        gone(span, 2 * ROW);
+        assert!(!waits());
+        mark(span + ROW + 0x300, 1, Use::To);
+        gone(span, ROW);
+        assert!(!waits());
+        gone(span, 2 * ROW);
+        shown_once(960);
+        // Nothing clashes, and no submission without a list is told.
+        submission(&mut [], None);
+        assert!(none() && waits() && !waits());
+    }
+
+    /// While marks are taken away, a range is marked, but not known as marked whole: its rows may be among them.
+    #[test]
+    fn a_range_marked_while_marks_go_is_looked_at_again() {
+        let _one = alone();
+        let a = at(24);
+        fresh(a, BLOCK);
+        let whole = || chunk(a).map_or(0, |c| c.full[0].load(Ordering::SeqCst));
+        {
+            let _wiping = WIPING.lock().unwrap_or_else(|e| e.into_inner());
+            WIPED.fetch_add(1, Ordering::SeqCst);
+            mark(a, BLOCK, Use::ViewWrites);
+            assert_eq!(whole(), 0);
+            WIPED.fetch_add(1, Ordering::SeqCst);
+            // The thread's own memory of it is of another count.
+            mark(a, BLOCK, Use::ViewWrites);
+            assert_eq!(whole(), 3, "read and written");
+        }
+        fresh(a, BLOCK);
+        assert_eq!(whole(), 0);
     }
 
     #[test]

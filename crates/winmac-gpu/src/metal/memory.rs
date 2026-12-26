@@ -1193,9 +1193,22 @@ pub(crate) fn mark_root_view(va: u64, gpu: u64, what: super::given::Use) {
     }
 }
 
-/// The GPU address of title memory a command names whose place was looked up before, for [`super::given`]: looked up again.
-pub(crate) fn given_at(va: u64, len: u64) -> u64 {
-    if super::given::on() { translate(va, len).map_or(0, |p| p.gpu) } else { 0 }
+/// Notes that a program is given `gpu`, the address of root view `va` itself, looked up for `len` bytes. A look-up of a MiB or
+/// more may be one that was cut short (the title's buffer is not known, or longer than the most that is looked up): a program
+/// that has the address may go on behind it.
+pub(crate) fn mark_root_address(va: u64, gpu: u64, len: u64, what: super::given::Use) {
+    if super::given::on() {
+        super::given::mark(gpu, if len >= 1 << 20 { len.max(reach(va)) } else { len }, what);
+    }
+}
+
+/// The Metal buffer of `w`, a wrap or a span, goes ([`super::given::gone`]).
+fn given_gone(w: &Wrap) {
+    if super::given::on()
+        && let Some(gpu) = w.current_gpu()
+    {
+        super::given::gone(gpu, w.len as u64);
+    }
 }
 
 /// What a span over the wraps in `[start, end)` shows, for [`super::given`]: the GPU address of each (0: not known), its bytes.
@@ -1523,7 +1536,7 @@ fn longest_home() -> usize {
 
 #[inline]
 fn homes_on() -> bool {
-    super::given::rules() && longest_home() != 0
+    super::given::on() && longest_home() != 0
 }
 
 /// Buffers of the title's with a span as their one address, and their bytes.
@@ -4140,6 +4153,7 @@ fn remove_ranges_in(map: &mut BTreeMap<usize, Wrap>, ranges: &[(usize, usize)]) 
                     removed.views.extend(crate::descriptor::metal::wrap_gone(w.wrap_id));
                     if w.owned {
                         super::one_address::shown_once(w.wrap_id);
+                        given_gone(&w);
                         super::given::shown_once(w.wrap_id);
                         gone_home(w.wrap_id);
                         removed.wraps.push(w);
@@ -4177,6 +4191,7 @@ fn remove_ranges_in(map: &mut BTreeMap<usize, Wrap>, ranges: &[(usize, usize)]) 
                 let w_wid = w.wrap_id;
                 if w.owned {
                     super::one_address::shown_once(w_wid);
+                    given_gone(&w);
                     removed.wraps.push(w);
                 }
                 if cold_reap_on() {
@@ -4711,10 +4726,18 @@ mod tests {
         given::mark(step + 0x9010, 0x10, given::Use::Counts);
         assert_eq!((clashes(long.0, long.1), clashes(short.0, short.1)), (given::why::CLASH, given::why::CLASH));
         assert_eq!((clashes(va(0x9200), 0x100), clashes(va(0x2_0000), 0x2_0000), clashes(va(0x3_0000), 0x2_0000)), (0, 0, given::why::UNKNOWN));
-        // A step goes, and the home with it.
+        // A step nobody wrote through goes, then one more, and the home with it: what was written through the home is waited for.
+        given::gone_since();
+        unwrap(base + (3 << 16), 1 << 16);
+        assert!(!given::gone_since());
         unwrap(base + (1 << 16), 1 << 16);
+        assert!(given::gone_since());
         assert_eq!(homes(), before);
         assert_eq!(one(0x9010, 0x10).gpu, step + 0x9010);
+        // So is what was written through the first step itself, once that goes.
+        given::mark(low.gpu, 0x10, given::Use::To);
+        unwrap(base, 1 << 16);
+        assert!(given::gone_since());
         crate::shadow::unregister(short_id, short.0);
         crate::shadow::unregister(long_id, long.0);
         unwrap(base, 4 << 16);

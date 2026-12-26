@@ -3768,7 +3768,7 @@ fn any_memory(p: &crate::pipeline::metal::MetalPipeline) -> u64 {
         return 0;
     }
     given::count_anywhere();
-    if given::rules() { crate::metal::Stream::ANY_MEMORY } else { 0 }
+    crate::metal::Stream::ANY_MEMORY
 }
 
 /// Whether a dispatch with title pipeline `pipeline` is held back, as the
@@ -4365,7 +4365,7 @@ fn record_barriers(this: This, count: u32, barriers: *const super::Barrier) {
         &[],
         &[],
         diag_tag,
-        (None, given::rules().then(given::changed).filter(|_| given::none())),
+        (None, given::on().then(given::changed).filter(|_| given::none())),
     );
 }
 
@@ -4442,7 +4442,7 @@ fn barrier_apply(
         }
         if need_barrier {
             let emit_frag = frag_only && syncs.is_empty() && tbdr_overlap_opt();
-            if global.is_none() && (narrow.is_some() || given::rules()) {
+            if global.is_none() && (narrow.is_some() || given::on()) {
                 r.current.stream.barrier_about(emit_frag, diag_tag, narrow.filter(|_| syncs.is_empty()), near);
             } else if diag_tag != 0 {
                 r.current.stream.barrier_with_diag(emit_frag, diag_tag);
@@ -5345,7 +5345,7 @@ fn record_barrier_groups(this: This, count: u32, groups: *const u8) {
                     // SAFETY: the groups just read.
                     let needs = unsafe { clashes(std::slice::from_raw_parts(groups.cast::<BarrierGroup>(), count as usize)) };
                     given::count(needs);
-                    needs == 0 && given::rules()
+                    needs == 0
                 });
                 let narrow = one_address::on().then(one_address::changed).filter(|_| {
                     // SAFETY: the groups just read.

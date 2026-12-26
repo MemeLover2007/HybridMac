@@ -2792,9 +2792,9 @@ fn record_copy_passes(
                 words,
             );
             let base = RT_BOTTOM_HEAD + RT_GEOMETRY * i;
-            for &(operand, va, bytes) in p.fixes.iter().filter(|f| (base..base + RT_GEOMETRY).contains(&f.0)) {
+            for &(operand, va, bytes, gpu) in p.fixes.iter().filter(|f| (base..base + RT_GEOMETRY).contains(&f.0)) {
                 let operand = RT_POSITIONS_HEAD + operand - base;
-                stream.fix_place_for(operand, operand + 1, va, bytes, super::memory::given_at(va, bytes), Use::Rays);
+                stream.fix_place_for(operand, operand + 1, va, bytes, gpu, Use::Rays);
             }
         }
         first += words[7];
@@ -3338,10 +3338,11 @@ fn decoded_positions(vertices: u32) -> u64 {
 }
 
 /// One decode pass of a call: from title memory at `va` (`len` bytes; `source` is where that
-/// is now, resolved again at submission) into `dest` (`(buffer, byte_offset)`).
+/// is now, at the GPU address `gpu`, resolved again at submission) into `dest` (`(buffer, byte_offset)`).
 struct Pass {
     pass: RtPass,
     source: (Handle, u64),
+    gpu: u64,
     dest: (Handle, u64),
     va: u64,
     len: u64,
@@ -3467,7 +3468,7 @@ fn check(dest: u64, index: usize, g: &Geometry) {
 
 /// One geometry as the library builds it, and the title addresses in it to resolve again at
 /// submission: (the operand of the buffer among the geometry's eleven, the address, the
-/// bytes). A geometry with no triangle keeps its place in the list (its index is its place)
+/// bytes, the GPU address it is at now). A geometry with no triangle keeps its place in the list (its index is its place)
 /// over the stand-in's vertices. Refused: a buffer no wrap holds whole, a place Metal's
 /// builder does not take (it asks a vertex offset and a stride on 4 bytes whatever the
 /// format, and an index offset on the index's size: found with the validation layer on this
@@ -3481,7 +3482,7 @@ fn place(
     transform: Option<(Handle, u64)>,
     mut decoded: Option<&mut Decoded>,
     fmt53: Format53Mode<'_>,
-) -> Result<(RtGeometry, Vec<(usize, u64, u64)>), Refusal> {
+) -> Result<(RtGeometry, Vec<(usize, u64, u64, u64)>), Refusal> {
     let d = &g.described;
     let opaque = u64::from(d.flags & 1 != 0);
     let triangles = g.triangles();
@@ -3520,7 +3521,7 @@ fn place(
         let at = out.at;
         out.at += decoded_positions(d.vertices);
         let dest = (out.buffer.handle, at);
-        out.passes.push(Pass { pass: RtPass::Positions, source: (source.handle, source.offset), dest, va: header, len, count: d.vertices, argument: d.stride as u32, most: 0 });
+        out.passes.push(Pass { pass: RtPass::Positions, source: (source.handle, source.offset), gpu: source.gpu, dest, va: header, len, count: d.vertices, argument: d.stride as u32, most: 0 });
         (out.buffer.handle, at, 12, FLOAT3, 12 * u64::from(d.vertices))
     } else if d.vertex_format == 6 && sanitize_float3_on() {
         let out = decoded.as_deref_mut().ok_or(Refusal::VertexFormat)?;
@@ -3534,6 +3535,7 @@ fn place(
         out.passes.push(Pass {
             pass: RtPass::Float3Positions,
             source: (source.handle, source.offset),
+            gpu: source.gpu,
             dest,
             va: d.vb,
             len: g.vertex_len,
@@ -3548,7 +3550,7 @@ fn place(
         if vertices.offset % 4 != 0 || d.stride % 4 != 0 {
             return Err(Refusal::Alignment);
         }
-        fixes.push((0, d.vb, g.vertex_len));
+        fixes.push((0, d.vb, g.vertex_len, vertices.gpu));
         (vertices.handle, vertices.offset, d.stride, format, g.vertex_len)
     };
     let (index, index_at, kind, index_bytes) = match d.index_format {
@@ -3582,6 +3584,7 @@ fn place(
                 passes.push(Pass {
                     pass: RtPass::Indices,
                     source: (packed.handle, packed.offset),
+                    gpu: packed.gpu,
                     dest: (buffer, out_at),
                     va: d.ib,
                     len: g.index_len,
@@ -3615,7 +3618,7 @@ fn place(
                 out.at += decoded_indices(triangles);
                 let dest = (out.buffer.handle, at);
                 // An index names one of the geometry's vertices: the pass keeps no other.
-                out.passes.push(Pass { pass: RtPass::Indices, source: (packed.handle, packed.offset), dest, va: d.ib, len: g.index_len, count: triangles, argument: u32::from(d.swap), most: d.vertices });
+                out.passes.push(Pass { pass: RtPass::Indices, source: (packed.handle, packed.offset), gpu: packed.gpu, dest, va: d.ib, len: g.index_len, count: triangles, argument: u32::from(d.swap), most: d.vertices });
                 (out.buffer.handle, at, 1, 6 * u64::from(triangles))
             }
         },
@@ -3654,6 +3657,7 @@ fn place(
                 out.passes.push(Pass {
                     pass,
                     source: (indices.handle, indices.offset),
+                    gpu: indices.gpu,
                     dest,
                     va: d.ib,
                     len: g.index_len,
@@ -3663,7 +3667,7 @@ fn place(
                 });
                 (out.buffer.handle, at, size / 2, index_bytes)
             } else {
-                fixes.push((4, d.ib, g.index_len));
+                fixes.push((4, d.ib, g.index_len, indices.gpu));
                 (indices.handle, indices.offset, size / 2, g.index_len)
             }
         }
@@ -3853,11 +3857,12 @@ fn refresh_due(dest: u64, previous: u32, interval: u32) -> bool {
     (u64::from(previous) + u64::from(phase) + 1) % u64::from(interval) == 0
 }
 
-/// A job placed: its geometries' words and their fix-ups, its triangles, and any refit cache state.
+/// A job placed: its geometries' words and their fix-ups ([`place`]'s, by their operand in the command), its triangles, and
+/// any refit cache state.
 struct Placed {
     job: Job,
     words: Vec<RtGeometry>,
-    fixes: Vec<(usize, u64, u64)>,
+    fixes: Vec<(usize, u64, u64, u64)>,
     triangles: u64,
     prior: Option<Arc<Built>>,
     cached_ib: Option<Arc<CachedIndices>>,
@@ -4033,7 +4038,7 @@ fn record_jobs_with_asks(
                     p.triangles += words[7];
                     p.words.push(words);
                     // The operand of the geometry's first word in the command.
-                    p.fixes.extend(fixes.into_iter().map(|(operand, at, len)| (RT_BOTTOM_HEAD + RT_GEOMETRY * i + operand, at, len)));
+                    p.fixes.extend(fixes.into_iter().map(|(operand, at, len, gpu)| (RT_BOTTOM_HEAD + RT_GEOMETRY * i + operand, at, len, gpu)));
                 }
                 Err(r) => {
                     refused = Some(r);
@@ -4153,7 +4158,7 @@ fn record_jobs_with_asks(
                     stream.rt_plain_indices32(p.source, p.dest, p.count, p.most, unmapped);
                 }
             }
-            stream.fix_place_for(1, 2, p.va, p.len, super::memory::given_at(p.va, p.len), Use::Rays);
+            stream.fix_place_for(1, 2, p.va, p.len, p.gpu, Use::Rays);
             match p.pass {
                 RtPass::Indices | RtPass::PlainIndices16 | RtPass::PlainIndices32 => count(C_DECODED, 1),
                 RtPass::Positions | RtPass::Float3Positions => {
@@ -4558,8 +4563,8 @@ fn record_jobs_with_asks(
             } else {
                 stream.build_bottom(object.handle, desc.usage, desc.scratch, unmapped, &words);
             }
-            for (operand, at, len) in fixes {
-                stream.fix_place_for(operand, operand + 1, at, len, super::memory::given_at(at, len), Use::Rays);
+            for (operand, at, len, gpu) in fixes {
+                stream.fix_place_for(operand, operand + 1, at, len, gpu, Use::Rays);
             }
             if super::memory::dual_va_diag_on() {
                 let kind = if refit { 2 } else { 1 };
@@ -5923,17 +5928,22 @@ fn emit_rt_diag_passes(
                 continue;
             }
             let d = &g.described;
+            // Where the geometry's words say the title's buffer among them is.
+            let found = |operand: usize| {
+                let operand = RT_BOTTOM_HEAD + RT_GEOMETRY * geom_idx + operand;
+                p.fixes.iter().find(|f| f.0 == operand).map_or(0, |f| f.3)
+            };
             // Raw VB: for quantized (fmt 16) or sanitized float3, audit the raw title vertex buffer directly.
             let (vb, vb_stride, vb_fmt, vb_fix) = if d.vertex_format == 16 {
                 let Some(header) = d.vb.checked_sub(crate::rt::HEADER) else { continue };
                 let len = crate::rt::HEADER + g.vertex_len;
                 let Some(src) = super::memory::translate(header, len).filter(|pl| pl.left as u64 >= len) else { continue };
-                ((src.handle, src.offset), d.stride as u32, 16u32, Some((header, len)))
+                ((src.handle, src.offset), d.stride as u32, 16u32, Some((header, len, src.gpu)))
             } else if d.vertex_format == 6 && sanitize_float3_on() {
                 let Some(src) = super::memory::translate(d.vb, g.vertex_len).filter(|pl| pl.left as u64 >= g.vertex_len) else { continue };
-                ((src.handle, src.offset), d.stride as u32, 30u32, Some((d.vb, g.vertex_len)))
+                ((src.handle, src.offset), d.stride as u32, 30u32, Some((d.vb, g.vertex_len, src.gpu)))
             } else {
-                ((words[0], words[1]), words[2] as u32, words[3] as u32, Some((d.vb, g.vertex_len)))
+                ((words[0], words[1]), words[2] as u32, words[3] as u32, Some((d.vb, g.vertex_len, found(0))))
             };
             let ib = (words[4], words[5]);
             let ib_kind = words[6] as u32;
@@ -5941,7 +5951,7 @@ fn emit_rt_diag_passes(
                 && d.index_format != 53
                 && !(clamp_plain_on() && matches!(d.index_format, 57 | 42))
             {
-                Some((d.ib, g.index_len))
+                Some((d.ib, g.index_len, found(4)))
             } else {
                 None
             };
@@ -5985,11 +5995,11 @@ fn emit_rt_diag_passes(
                 meta_flags,
                 unmapped,
             );
-            if let Some((va, len)) = vb_fix {
-                stream.fix_place_for(0, 1, va, len, super::memory::given_at(va, len), Use::Rays);
+            if let Some((va, len, gpu)) = vb_fix {
+                stream.fix_place_for(0, 1, va, len, gpu, Use::Rays);
             }
-            if let Some((va, len)) = ib_fix {
-                stream.fix_place_for(5, 6, va, len, super::memory::given_at(va, len), Use::Rays);
+            if let Some((va, len, gpu)) = ib_fix {
+                stream.fix_place_for(5, 6, va, len, gpu, Use::Rays);
             }
             emitted_any = true;
         }

@@ -372,7 +372,7 @@ impl Stream {
         self.last_barrier = matches!(kind, Kind::Barrier);
         self.last_op = self.words.len() + 1;
         let len = operands.len() as u64 + 1;
-        let near = if given::named(kind) && given::rules() { self.near(given::changed()) } else { 0 };
+        let near = if given::named(kind) && given::on() { self.near(given::changed()) } else { 0 };
         self.words.push(kind as u64 | len << 16 | near);
         self.words.extend_from_slice(operands);
         self.commands += 1;
@@ -389,7 +389,7 @@ impl Stream {
     #[inline]
     fn gives(&mut self, gpu: u64, len: u64, what: Use) {
         given::mark(gpu, len, what);
-        if given::rules()
+        if given::on()
             && let Some(head) = self.words.get_mut(self.last_op.wrapping_sub(1))
             && *head & Self::NEAR != 0
             && given::clash(gpu, len)
@@ -780,8 +780,8 @@ impl Stream {
     /// Emits a `Kind::Barrier` command with optional 28-bit diagnostic tag in bits `36..=63`
     /// (`WINMAC_M4_CLAMP_HOIST_DIAG=1`; `diag_tag == 0` produces bit-identical legacy words).
     pub(crate) fn barrier_with_diag(&mut self, frag_only: bool, diag_tag: u64) {
-        let near = given::rules().then(given::changed).filter(|_| given::none());
-        if given::rules() {
+        let near = given::on().then(given::changed).filter(|_| given::none());
+        if given::on() {
             given::count_ours(near.is_some());
         }
         self.barrier_about(frag_only, diag_tag, None, near);
@@ -794,8 +794,8 @@ impl Stream {
     pub(crate) fn barrier_about(&mut self, frag_only: bool, diag_tag: u64, narrow: Option<u64>, near: Option<u64>) {
         self.flush_epoch_dispatches();
         let had = if self.last_barrier { self.words.last().copied() } else { None };
-        let had_near = given::rules() && had.is_none_or(|w| w & Self::NEAR != 0);
-        if given::rules()
+        let had_near = given::on() && had.is_none_or(|w| w & Self::NEAR != 0);
+        if given::on()
             && had.is_some()
             && let Some(last) = self.words.last_mut()
         {
@@ -818,7 +818,7 @@ impl Stream {
 
     /// The word of a barrier between two lists: it is about everything. `since`: [`Self::near_since`] of what it is put into.
     pub(crate) fn border(since: &mut Option<u64>) -> u64 {
-        if !given::rules() {
+        if !given::on() {
             return Self::BARRIER_WORD;
         }
         let now = given::changed();
@@ -846,7 +846,7 @@ impl Stream {
 
     /// A barrier of this library's about work of its own, on textures and on buffers the title does not see.
     pub(crate) fn barrier_own(&mut self) {
-        let near = given::rules().then(given::changed);
+        let near = given::on().then(given::changed);
         self.barrier_about(false, 0, None, near);
     }
 
@@ -1475,7 +1475,7 @@ impl Stream {
             {
                 // SAFETY: inside the unit run the command kept (8 bytes at a root parameter's offset).
                 let gpu = unsafe { self.bytes.as_ptr().cast::<u8>().add(unit * 16 + byte).cast::<u64>().read_unaligned() };
-                given::mark(gpu, len, what);
+                super::memory::mark_root_address(va, gpu, len, what);
             }
             self.fixups.push(Fixup { va, len, fix, what });
         }
@@ -1525,6 +1525,7 @@ impl Stream {
                 match f.fix {
                     Fix::WrapOffset { .. } => {}
                     Fix::PairIndex { .. } => super::memory::mark_root_view(f.va, gpu, f.what),
+                    Fix::Bytes { .. } => super::memory::mark_root_address(f.va, gpu, f.len, f.what),
                     _ => given::mark(gpu, f.len, f.what),
                 }
             }
@@ -1562,7 +1563,7 @@ impl Stream {
             words[word] = base + at as u64 * 16;
         }
         // What was said for `WINMAC_M4_VIS_ALIAS=3` was said of the other places.
-        if given::rules() && !given::none() {
+        if given::on() && !given::none() {
             given::widen(&mut words);
         }
         Some((words, bytes))

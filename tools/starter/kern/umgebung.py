@@ -370,6 +370,8 @@ def bauen(wahl, lage, lauf=None):
         e.update(OHNE_STRAHLEN)
     speicher(e, lage.geraet.get('ram_gib'))
     bruecke = lage.einmal('zusatz', lambda: zusaetze(lage.orte))
+    if wahl['input_guide'] == 'on' and wahl['version'] == 'hybrid':
+        e['WINMAC_INPUT_GUIDE'] = '1'
     e.update(CONTROLLER[wahl['controller']], WINMAC_HOST_KEYS='1', WINMAC_MOUSE_PAD='1')     # neben dem Controller (WINMAC_ONE_PAD)
     if wahl['display'] != 'window':
         e['WINMAC_FULLSCREEN'] = '1'

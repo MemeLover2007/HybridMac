@@ -41,6 +41,7 @@ typedef struct {
     uint32_t flags, seq, ok;
 } Args;
 extern uint32_t wm_dualsense_call(void *p);
+extern int wm_guide_dualsense(void);
 NSString *const StandInCame = @"stand-in came";
 NSString *const StandInWent = @"stand-in went";
 
@@ -386,11 +387,16 @@ static Pad *playing(void)
 static BOOL same_object(void)
 {
     Pad *a = playing();
+    NEED(wm_guide_dualsense(), "missing DualSense legend");
     goes(a);
+    rest(80);
+    NEED(wm_guide_dualsense(), "the guide changed during the cable grace period");
     NEED(is_connected(NO, 1000), "the disconnect never showed");
+    NEED(!wm_guide_dualsense(), "stale DualSense legend");
     rest(300);
     comes(a);
-    return comes_back(a, 300);
+    NEED(comes_back(a, 300), why);
+    return wm_guide_dualsense() != 0;
 }
 static BOOL new_object(void)
 {
@@ -774,6 +780,7 @@ static BOOL another_brand(int kind)
     any = FOR_GOOD;
     NEED(comes_back(a, 1500), why);
     NEED(every_part(a), why);
+    NEED(!wm_guide_dualsense(), "a non-DualSense advertised DualSense prompts");
     if (kind == SHOCK) {
         a->in[14]->v = 1;
         NEED(says(2), "the touchpad is not View");
@@ -842,8 +849,10 @@ static BOOL dualsense_first(void)
     comes(c);
     NEED(within(300, ^BOOL { return left_x == 0.2f; }), "the DualSense does not go first");
     NEED(!within(500, ^BOOL { return left_x != 0.2f; }), "the DualSense does not stay");
+    NEED(wm_guide_dualsense(), "active DualSense, missing symbols");
     // The others are used in turn.
     NEED(comes_back(a, 600), why);
+    NEED(!wm_guide_dualsense(), "a nearby DualSense took the active Xbox legend");
     NEED(left_x == 0.1f, "the one that is used is not read");
     rest(1200);
     NEED(left_x == 0.1f, "the DualSense takes over from one that is in use");

@@ -1,0 +1,121 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Optional button legend. Only observe the original host slots and the current layout.
+//! The emulated single player, scripted input and stick movement do not identify a device.
+
+use super::{KeyState, pc_keymap_enabled};
+use winmac_gpu::live::{self, Live};
+
+#[derive(Default)]
+pub(super) struct Guide {
+    keyboard_only: bool,
+    pc: bool,
+    hidden: bool,
+    f9: bool,
+    last: u32,
+}
+
+impl Guide {
+    pub(super) fn from_env() -> Option<Self> {
+        (std::env::var("WINMAC_INPUT_GUIDE").as_deref() == Ok("1")).then(|| Self {
+            keyboard_only: std::env::var("WINMAC_HOST_PADS").as_deref() == Ok("0"),
+            pc: pc_keymap_enabled(),
+            ..Self::default()
+        })
+    }
+
+    pub(super) fn shortcut(&mut self, keys: &[KeyState], scripted: &[u8], menu: bool) {
+        const F9: u8 = 0x78;
+        let down = keys.iter().any(|k| k.virtual_key == F9) && !scripted.contains(&F9);
+        if down && !self.f9 && !menu {
+            self.hidden = !self.hidden;
+        }
+        self.f9 = down;
+    }
+
+    // Option 5 of the Metal bridge. The bridge knows whether the actual pad is a DualSense.
+    fn change(&mut self, pad: bool, menu: bool, classic: bool, driving: bool) -> Option<u32> {
+        let next = if self.hidden || menu {
+            0
+        } else if pad && !self.keyboard_only {
+            1
+        } else if self.pc {
+            2 + 2 * u32::from(classic) + u32::from(driving)
+        } else {
+            0
+        };
+        (next != self.last).then(|| {
+            self.last = next;
+            next
+        })
+    }
+
+    pub(super) fn send(&mut self, pad: bool, menu: bool, driving: bool) {
+        if let Some(value) = self.change(pad, menu, super::controls::classic_scheme(), driving) {
+            live::ask(Live::InputGuide, Some(value));
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use super::super::{A, B, X, Y, LEFT_SHOULDER, RIGHT_SHOULDER, Keymap, fallback_with};
+
+    #[test]
+    fn presentation_changes_only_at_boundaries() {
+        let mut g = Guide { pc: true, ..Guide::default() };
+        assert_eq!(g.change(false, false, false, false), Some(2));
+        for _ in 0..100_000 {
+            assert_eq!(g.change(false, false, false, false), None);
+        }
+        assert_eq!(g.change(true, false, false, false), Some(1));
+        assert_eq!(g.change(true, false, true, true), None);
+        assert_eq!(g.change(true, true, true, true), Some(0));
+        assert_eq!(g.change(true, false, true, true), Some(1));
+        assert_eq!(g.change(false, false, true, true), Some(5));
+        assert_eq!(g.change(false, false, true, false), Some(4));
+        assert_eq!(g.change(false, false, false, true), Some(3));
+        g.keyboard_only = true;
+        assert_eq!(g.change(true, false, false, true), None);
+        assert_eq!(g.change(true, false, false, false), Some(2));
+        g.pc = false;
+        assert_eq!(g.change(true, false, false, false), Some(0));
+    }
+
+    #[test]
+    fn f9_is_edge_triggered_and_ignores_scripts_and_the_menu() {
+        let mut g = Guide { pc: true, ..Guide::default() };
+        let key = [KeyState { virtual_key: 0x78, ..Default::default() }];
+        g.shortcut(&key, &[0x78], false);
+        assert!(!g.hidden);
+        g.shortcut(&key, &[], true);
+        g.shortcut(&key, &[], false);
+        assert!(!g.hidden);
+        g.shortcut(&[], &[], false);
+        g.shortcut(&key, &[], false);
+        g.shortcut(&key, &[], false);
+        assert!(g.hidden);
+        assert_eq!(g.change(true, false, false, false), None);
+        g.shortcut(&[], &[], false);
+        g.shortcut(&key, &[], false);
+        assert_eq!(g.change(true, false, false, false), Some(1));
+    }
+
+    #[test]
+    fn legend_keys_really_send_the_displayed_buttons() {
+        for (classic, driving, labels) in [
+            (false, false, [0x20, b'C', b'R', b'F', 9, b'Q', b'U', b'O']),
+            (false, true,  [0x20, b'C', b'R', b'F', 9, b'Q', b'S', b'W']),
+            (true,  false, [0xa0, b'R', 0x20, b'F', 9, b'Q', b'U', b'O']),
+            (true,  true,  [0x20, b'R', b'C', b'F', 9, b'Q', b'S', b'W']),
+        ] {
+            let press = |key| fallback_with(&[KeyState { virtual_key: key, ..Default::default() }],
+                                             Keymap::Pc { classic, driving });
+            for (index, expected) in [A, B, X, Y, LEFT_SHOULDER, RIGHT_SHOULDER].into_iter().enumerate() {
+                assert_eq!(press(labels[index]).buttons, expected);
+            }
+            assert_eq!(press(labels[6]).left_trigger, 1.0);
+            assert_eq!(press(labels[7]).right_trigger, 1.0);
+        }
+    }
+}

@@ -69,9 +69,9 @@ def werte(x):
 def kombinationen():
     """Alle Kombinationen der festen Werte. Die Regler wandern dabei ueber ihre Enden und die gefahrenen Werte. Zwischenbilder haengen nur am Bildweg:
     Mit ihnen genuegt je ein Controller, ein Bildschirm, eine Anzeige und eine Aufzeichnung. Ohne sie zaehlt der zweite Schalter nicht. Ebenso die Groessen
-    und Bildraten, die spaeter dazukamen: Alles mit allem waeren elfmal so viele. "M3/M4 Experimental Shader Speedup" und HDR aendern ueberall denselben einen Schalter und haben
-    ihre eigene Pruefung."""
-    haupt = [x for x in o.OPTIONEN if x.id not in REGLER and x.id not in ('m5_shaders', 'hdr')]
+    und Bildraten, die spaeter dazukamen: Alles mit allem waeren elfmal so viele. "M3/M4 Experimental Shader Speedup", HDR und die Tastenleiste aendern ueberall denselben einen
+    Schalter und haben ihre eigene Pruefung."""
+    haupt = [x for x in o.OPTIONEN if x.id not in REGLER and x.id not in ('m5_shaders', 'hdr', 'input_guide')]
     egal = ('controller', 'display', 'prewarmed', 'hud', 'log', 'log_level')
     erste = dict(output=('1080p', '1440p'), inner=('1280x720', '1472x828', 'game'), frame_rate=('30',))
     for spaeter, nur in ((False, erste), (True, {n: (o.STANDARD[n],) for n in egal})):
@@ -185,6 +185,16 @@ class Alle(unittest.TestCase):
             self.assertEqual(bauen(gut, exe=None), (None, ''))
             for name in ('M5 Pro 24', 'M6 Max 64', 'unknown'):        # ab dem M5 gibt es nichts zu waehlen
                 self.assertEqual(bauen(dict(gut, chip=MACS[name][0]), name), (None, ''), name)
+
+    def test_input_guide(self):
+        for controller in ('keyboard', 'dualsense', 'xbox'):
+            normal = dict(o.STANDARD, controller=controller)
+            with mock.patch.dict(os.environ, WINMAC_INPUT_GUIDE='1'):
+                baseline = u.bauen(normal, mac())[0]
+            self.assertNotIn('WINMAC_INPUT_GUIDE', baseline)
+            guided = u.bauen(dict(normal, input_guide='on'), mac())[0]
+            self.assertEqual(guided, dict(baseline, WINMAC_INPUT_GUIDE='1'))
+        self.assertFalse(o.gilt('input_guide', dict(o.STANDARD, version='original')))
 
     def test_tastatur_und_maus(self):
         """Beide gehen in jeder Wahl, auch neben einem Controller: Das Spiel sieht immer nur ein Pad. So ist ein Controller, der sich in der
@@ -942,8 +952,8 @@ class Werkstatt(unittest.TestCase):
             w.heim = Path(d)
             self.assertEqual(*(kennung(dict(WINMAC_GPU='metal', WINMAC_WATCH_SUBPAGES=x, WINMAC_X='1')) for x in '10'))
             self.assertNotEqual(*(kennung(dict(WINMAC_GPU='metal', WINMAC_WATCH_SUBPAGES='1', WINMAC_X=x)) for x in '10'))
-            # Groesse und Bildrate aendern keinen Shader. Waehlt sie jemand, gilt sein Speicher weiter.
-            neu = dict(WINMAC_RENDER_AT='1920x1080', WINMAC_FRAME_HZ='60', WINMAC_FRAME_HZ_NOW='1')
+            # Groesse, Bildrate und die Leiste mit den Tasten aendern keinen Shader. Waehlt sie jemand, gilt sein Speicher weiter.
+            neu = dict(WINMAC_RENDER_AT='1920x1080', WINMAC_FRAME_HZ='60', WINMAC_FRAME_HZ_NOW='1', WINMAC_INPUT_GUIDE='1')
             self.assertEqual(kennung(dict(WINMAC_GPU='metal', WINMAC_X='1')), kennung(dict(WINMAC_GPU='metal', WINMAC_X='1', **neu)))
             # Ebenso wenig, welche Schranken das Alias-Bit tragen: gleich, was der Chip bekommt oder jemand mit "alias" waehlt
             self.assertEqual(len({json.dumps(kennung(dict(WINMAC_GPU='metal', WINMAC_M4_VIS_ALIAS=x)), sort_keys=True) for x in '0123'}), 1)

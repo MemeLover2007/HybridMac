@@ -5109,7 +5109,8 @@ static id<MTLFXFrameInterpolator> mfx_get_frame_interpolator(
 //         0: MetalFX frame interpolation (0 off, 1 on, 2 as WINMAC_METALFX_FG says);
 //         1: the frame-rate counter (0 off, 1 on, 2 as WINMAC_METAL_FPS_OVERLAY says);
 //         2: the present filter (0 nearest, 1 linear, 2 MetalFX spatial, 3 as WINMAC_METAL_PRESENT_FILTER says);
-//         3: frame interpolation's mended motion vectors and real camera (0 off, 1 on, 2 as WINMAC_METALFX_FG_CLEAN says).
+//         3: frame interpolation's mended motion vectors and real camera (0 off, 1 on, 2 as WINMAC_METALFX_FG_CLEAN says);
+//         5: the button guide (input-guide.h; 0 off, 1 as the active controller is, 2 to 5 the keyboard's).
 #define PANELS 3
 static id<MTLTexture> panel_tex[PANELS];
 static u64 panel_place[PANELS], panel_inset[PANELS];
@@ -5465,6 +5466,44 @@ static hinweis_danach hinweis_flug(int w, hinweis_danach danach)
 // ---- hinweis.inc.m Ende ----
 
 #include "hdr.h"
+#include "input-guide.h"
+
+extern int wm_guide_dualsense(void);
+static unsigned ig_requested;  // Live option 5, serialized with presents
+
+static id<MTLRenderPipelineState> ig_pipeline(void)
+{
+    // Our pixels are always SDR, even if the title supplies a PQ overlay.
+    return hdr_now.wide ? hdr_programs[1][0][HDR_OVERLAY] : overlay_pipeline;
+}
+
+static id<MTLTexture> ig_for_frame(MTLViewport view)
+{
+    if (!ig_requested || view.width < 600 || view.height < 270 || !ig_pipeline()) return nil;
+    int index = ig_layout(ig_requested, ig_requested == IG_PAD && wm_guide_dualsense());
+    return ig_texture(device, index);
+}
+
+static void ig_draw3(id<MTLRenderCommandEncoder> encoder, MTLViewport view)
+{
+    id<MTLTexture> legend = ig_for_frame(view);
+    if (!legend) return;
+    [encoder setViewport:ig_place(view)];
+    [encoder setRenderPipelineState:ig_pipeline()];
+    [encoder setFragmentTexture:legend atIndex:0];
+    [encoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
+}
+
+#if defined(__MAC_26_0)
+static void ig_draw4(id<MTL4RenderCommandEncoder> encoder, id<MTL4ArgumentTable> bindings,
+                     MTLViewport view, id<MTLTexture> legend) API_AVAILABLE(macos(26.0))
+{
+    [encoder setViewport:ig_place(view)];
+    [encoder setRenderPipelineState:ig_pipeline()];
+    [bindings setTexture:legend.gpuResourceID atIndex:0];
+    [encoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
+}
+#endif
 
 static NTSTATUS panel(void *p)
 {
@@ -5517,6 +5556,9 @@ static NTSTATUS panel(void *p)
         } else if (a->op == 2 && a->slot == 3) {
             fg_clean_on = a->value >= 2 ? fg_clean_env() : a->value != 0;
             a->value = fg_clean_on;
+            a->ok = 1;
+        } else if (a->op == 2 && a->slot == 5 && a->value < IG_COUNT) {
+            ig_requested = (unsigned)a->value;
             a->ok = 1;
         } else if (a->op == 3) {
             a->ok = hdr_ask(&a->value);
@@ -6032,6 +6074,8 @@ static int m4_present_native_impl(id<MTLTexture> target, id<MTLTexture> plane, i
     }
     if (overlay) m4_ensure_resident(overlay);
 
+    id<MTLTexture> legend = ig_for_frame(viewport);
+    if (legend) m4_ensure_resident(legend);
     const int hin_w = hinweis_vor(viewport);     // the small notice; -1: none in this frame
 
     u64 cur_plane_id = plane ? plane.gpuResourceID._impl : 0;
@@ -6073,7 +6117,7 @@ static int m4_present_native_impl(id<MTLTexture> target, id<MTLTexture> plane, i
             (overlay.usage & MTLTextureUsageShaderRead) != 0) {
             ov_sparse_ok = 1;
         }
-        if (pipe && (!overlay || ov_sparse_ok) && hin_w < 0 && m4_present_direct_env() &&
+        if (pipe && (!overlay || ov_sparse_ok) && !legend && hin_w < 0 && m4_present_direct_env() &&
             !atomic_load(&fx_direct_failed) && !m4_use_queue_barrier() &&
             (!fit || (viewport.originX == 0.0 && viewport.originY == 0.0 &&
                       (NSUInteger)viewport.width == target.width && (NSUInteger)viewport.height == target.height)) &&
@@ -6196,6 +6240,7 @@ static int m4_present_native_impl(id<MTLTexture> target, id<MTLTexture> plane, i
                 [re drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
             }
         }
+        if (legend) ig_draw4(re, pres_arg_f, viewport, legend);
         if (hin_w >= 0) hinweis_male4(re, pres_arg_f, hin_w);
         if (!decoupled) {
             if (m4_use_queue_barrier()) {
@@ -6775,6 +6820,7 @@ static NTSTATUS present(void *p)
                                     [ienc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:6];
                                 }
                                 draw_panels(ienc, iviewport);
+                                if (ig_requested) ig_draw3(ienc, iviewport);
                                 hinweis_male3(ienc, iviewport);
                                 [ienc updateFence:fence afterStages:MTLRenderStageFragment];
                                 [ienc endEncoding];
@@ -6933,6 +6979,7 @@ static NTSTATUS present(void *p)
             [encoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:6];
         }
         draw_panels(encoder, viewport);
+        if (ig_requested) ig_draw3(encoder, viewport);
         hinweis_male3(encoder, viewport);
         [encoder updateFence:fence afterStages:MTLRenderStageFragment];
         [encoder endEncoding];

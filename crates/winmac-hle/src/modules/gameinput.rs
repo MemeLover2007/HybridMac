@@ -43,6 +43,8 @@ mod script;
 // macOS port: native DualSense via GameController + CoreHaptics (`WINMAC_DUALSENSE=1`).
 #[path = "gameinput_dualsense.rs"]
 mod dualsense;
+#[path = "gameinput_guide.rs"]
+mod guide;
 // macOS port: which way host pads take, native or XInput (`WINMAC_CONTROLLER`).
 #[path = "gameinput_controller.rs"]
 mod controller;
@@ -843,6 +845,7 @@ struct State {
     last_steer_us: u64,
     driving: Driving,
     notice: Notice,
+    guide: Option<guide::Guide>,
     /// The keyboard's player was told: with the first key how to begin, with the mouse how the pointer comes back, with
     /// the key for getting in how to drive.
     told: [bool; 3],
@@ -909,6 +912,7 @@ impl Hub {
                 last_steer_us: 0,
                 driving: Driving::default(),
                 notice: Notice::default(),
+                guide: guide::Guide::from_env(),
                 told: [false; 3],
                 menu_release: dualsense::MenuRelease::default(),
             }),
@@ -975,7 +979,15 @@ impl Hub {
         let events = {
             let mut state = self.state();
             state.menu_release.filter(taken, &mut pads, &mut keys, &mut mouse);
-            state.poll(&self.devices, self.one_pad, pads, keys, &script_keys, mouse, scripted)
+            if let Some(guide) = &mut state.guide {
+                guide.shortcut(&keys, &script_keys, taken);
+            }
+            let events = state.poll(&self.devices, self.one_pad, pads, keys, &script_keys, mouse, scripted);
+            let driving = state.driving.on;
+            if let Some(guide) = &mut state.guide {
+                guide.send(pads.iter().any(Option::is_some), taken, driving);
+            }
+            events
         };
         self.deliver(events);
     }

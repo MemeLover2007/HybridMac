@@ -76,6 +76,10 @@ OPTIONEN = (
             Beleg('WINMAC_PAD_RESCUE', PADWAHL, 'fn rescue_on'),
             Beleg('WINMAC_HOST_KEYS', PAD, 'WINMAC_HOST_KEYS'),
             Beleg('WINMAC_MOUSE_PAD', PAD, 'WINMAC_MOUSE_PAD'))),
+    Option('input_guide', 'Button guide', 'game', AN_AUS,
+           'Match eight Xbox prompts to your keyboard or the active DualSense. F9 hides or shows the guide. '
+           'Keyboard and mouse keeps the key labels even with a controller connected.',
+           (Beleg('WINMAC_INPUT_GUIDE', 'crates/winmac-hle/src/modules/gameinput_guide.rs', 'fn from_env'),)),
     Option('display', 'Screen', 'game',
            (Wert('gamemode', 'Full screen, Game Mode'), Wert('fullscreen', 'Full screen'), Wert('window', 'Window')),
            'macOS turns Game Mode on by itself when the game starts from an app, fills the screen and is in front. '
@@ -171,7 +175,7 @@ STILLE_ZWEITNAMEN = {'an': 'on', 'aus': 'off', '4K': '4k'}      # so ruft die Sh
 FRUEHER = {'classic': 'Classic'}                    # bis zum 25.12.2026 gab es eine zweite Fassung, alles unter Rosetta. Alte Logs nennen sie noch
 
 # So lief der Hybrid am 24.12.2026 ab 11:27. Dort lief auch die Aufzeichnung mit. Hier ist sie aus, wie bei jedem, der nur spielen will.
-STANDARD = dict(version='hybrid', console='x', controller='dualsense', display='gamemode', output='1080p', inner='1280x720',
+STANDARD = dict(version='hybrid', console='x', controller='dualsense', input_guide='off', display='gamemode', output='1080p', inner='1280x720',
                 fsr4='on', sharpness='game', frame_rate='30', frame_generation='off', frame_generation_cleanup='on', hdr='off', raytracing='on', draw_distance=0.7,
                 pedestrians=0.5, traffic=0.5, prewarmed='on', m5_shaders='off', hud='apple', log='off', log_level='medium')
 
@@ -324,7 +328,7 @@ def moeglich(name, wahl, lage=None):
 
 # Was von was abhaengt: zuerst die Fassung und die Konsole, dann die Ausgabe, dann die innere Groesse
 REIHE = ('version', 'console', 'output', 'inner', 'fsr4', 'frame_rate', 'frame_generation', 'frame_generation_cleanup', 'hdr', 'raytracing', 'sharpness', 'controller',
-         'display', 'prewarmed', 'm5_shaders', 'draw_distance', 'pedestrians', 'traffic', 'hud', 'log', 'log_level')
+         'input_guide', 'display', 'prewarmed', 'm5_shaders', 'draw_distance', 'pedestrians', 'traffic', 'hud', 'log', 'log_level')
 
 
 def angepasst(wahl, lage=None):
@@ -369,6 +373,8 @@ def probiert(wahl):
 
 def stand(name, wert, wahl, lage=None):
     """(tested | older | untested, Satz dazu) fuer diesen Wert in dieser Einstellung, mit `lage` auch auf diesem Mac."""
+    if (name, wert) == ('input_guide', 'on'):
+        return UNTESTED, 'Try F9 to hide the guide. The guide still needs a test in the game.'
     if name == 'version' and wert != 'original' and lage is not None and lage.ungeprueft():
         return UNTESTED, lage.ungeprueft()
     neues_wine = lage is not None and lage.orte.hybrid.eigenes_wine and not EIGENES_WINE_GEFAHREN

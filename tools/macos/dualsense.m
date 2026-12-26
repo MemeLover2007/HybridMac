@@ -199,6 +199,14 @@ static _Atomic u64    ds_any_ms = 0;            // when any controller was last 
 static _Atomic int    ds_every = 0;             // any controller will do, for good (DS_POLL_EVERY); neither: a DualSense alone
 static BOOL           ds_initialized = NO;
 
+// The active pad, including the existing grace period for Bluetooth <-> USB.
+// The presenter must never ask GameController or wait for the input queue.
+static _Atomic int ds_guide_ps;
+int wm_guide_dualsense(void)
+{
+    return atomic_load_explicit(&ds_guide_ps, memory_order_relaxed);
+}
+
 // Shared state guarded by ds_lock (Wine threads, ds_queue and the queue of the connection).
 static uint64_t      ds_connected = 0;
 static wm_ds_reading ds_latest;
@@ -736,6 +744,7 @@ static void ds_detach(const char *why, BOOL there)
 static void ds_attach(WinMacDSPad *p)
 {
     GCController *c = p->controller;
+    const BOOL is_ps = ds_is_dualsense(c);
     ds_current = p;
     ds_outputs = ds_outputs_open(c);
     ds_rests = NO;
@@ -746,12 +755,13 @@ static void ds_attach(WinMacDSPad *p)
 
     os_unfair_lock_lock(&ds_lock);
     ds_connected = 1;
+    atomic_store_explicit(&ds_guide_ps, is_ps, memory_order_relaxed);
     ds_light_dirty = ds_light_set;
     ds_motors_dirty = YES;
     ds_seq++;
     os_unfair_lock_unlock(&ds_lock);
 
-    if (ds_is_dualsense(c)) {
+    if (is_ps) {
         fprintf(stderr, "winmac_metal: native DualSense connected (%s%s)\n", c.vendorName.UTF8String ?: "DualSense",
                 ds_own_profile(c) ? "" : ", through its general profile");
     } else {
@@ -886,6 +896,7 @@ static void ds_tick(void)
         os_unfair_lock_lock(&ds_lock);
         if (ds_connected && now >= ds_gone_ms + DS_GRACE_MS) {
             ds_connected = 0;
+            atomic_store_explicit(&ds_guide_ps, 0, memory_order_relaxed);
             ds_wishes.low = ds_wishes.high = ds_wishes.lt = ds_wishes.rt = 0.0f;
             ds_motors_dirty = NO;
             ds_seq++;

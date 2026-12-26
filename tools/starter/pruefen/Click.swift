@@ -280,6 +280,13 @@ struct Click {
         await wait("without them it goes again") { starter.status?.choice["frame_generation"] == .name("off") && reason("hdr", "on").isEmpty }
         starter.set("log", to: .name("on"))
         await wait("the log is on") { starter.status?.choice["log"] == .name("on") }
+        check("the button guide starts off", starter.status?.choice["input_guide"] == .name("off"))
+        starter.set("input_guide", to: .name("on"))
+        await wait("the button guide stays outside the graphics profile") {
+            starter.status?.choice["input_guide"] == .name("on") && starter.status?.profile == "standard"
+        }
+        starter.set("input_guide", to: .name("off"))
+        await wait("the button guide is off again") { starter.status?.choice["input_guide"] == .name("off") }
 
         // The keys show themselves once: when the keyboard is chosen here. Not before the menu is gone, and without waiting for the core
         func turn(_ mode: RunLoop.Mode) { RunLoop.main.run(mode: mode, before: .now + 0.05) }

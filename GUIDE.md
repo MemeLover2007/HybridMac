@@ -215,6 +215,11 @@ leave it alone, choose **Keyboard and mouse** under **Controller**. **Click into
 buttons work. **F8** (fn+F8 on a MacBook) gives the pointer back. Option+Esc does so too, and it opens the pause menu. A trackpad works like a mouse.
 With a controller a click into the game hides the pointer as well, and F8 brings it back.
 
+**Button guide** adds a small strip at the bottom of the picture. It pairs the game's A, B, X, Y, LB, RB, LT and RT
+with the keys or the symbols on the active DualSense. Choose **Keyboard and mouse** to keep the key labels. With another
+controller the strip stays hidden. Press **F9** (fn+F9 on a MacBook) to hide or show it. G and the Classic setting change
+the labels with the bindings. The letters use US key positions. This option starts off and still needs an in-game test.
+
 When you choose **Keyboard and mouse** for the first time, HybridMac shows the most important keys. Later the question mark beside it shows them again.
 
 | Key | Button of a controller | What it does |

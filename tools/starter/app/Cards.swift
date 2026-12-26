@@ -94,6 +94,25 @@ struct ProfileCard: View {
     }
 }
 
+private struct GuideSwitch: View {
+    let option: Status.Option
+
+    var body: some View {
+        HStack(spacing: Look.Card.gap) {
+            ViewThatFits(in: .horizontal) {
+                Text(option.title).fixedSize()
+                Text("Guide").fixedSize()
+                Image(systemName: "gamecontroller")
+            }
+            .lettering(.label)
+            .foregroundStyle(option.applies ? .text : .field)
+            .accessibilityHidden(true)
+            OptionControl(option: option).fixedSize().disabled(!option.applies)
+        }
+        .help(option.text)
+    }
+}
+
 struct PlayCard: View {
     @Environment(Starter.self) private var starter
     let options: [Status.Option]
@@ -102,7 +121,14 @@ struct PlayCard: View {
 
     var body: some View {
         Card(title: "Play with") {
-            ForEach(options) { OptionRow(option: $0, note: $0.id == "controller" && !brief ? $0.text(of: starter.value($0)) : "") }
+            if let guide = options.first(where: { $0.id == "input_guide" }) {
+                Spacer(minLength: Look.Card.gap)
+                GuideSwitch(option: guide)
+            }
+        } content: {
+            ForEach(options.filter { $0.id != "input_guide" }) { option in
+                OptionRow(option: option, note: option.id == "controller" && !brief ? option.text(of: starter.value(option)) : "")
+            }
             if !fixed.isEmpty { Caption(fixed) }
         }
     }

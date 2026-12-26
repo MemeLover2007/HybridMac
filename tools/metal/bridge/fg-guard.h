@@ -7,7 +7,8 @@
 @"    float2 uv = float2((id << 1) & 2, id & 2);\n"
 @"    V v; v.position = float4(uv * float2(2, -2) + float2(-1, 1), 0, 1); v.uv = uv; return v;\n"
 @"}\n"
-@"static float3 fg_guarded(float3 m, float3 a, float3 b) {\n"
+// How far the made one is not to be believed, 0 to 1. The numbers are for codes of sRGB.
+@"static float fg_doubt(float3 m, float3 a, float3 b) {\n"
 @"    float3 center = (a + b) * 0.5f;\n"
 @"    float3 luma = float3(0.2126f, 0.7152f, 0.0722f);\n"
 @"    float change = dot(abs(a - b), luma);\n"
@@ -16,8 +17,9 @@
 @"    float reject = smoothstep(0.008f, 0.038f, abs(error) - 0.6f * change);\n"
 // A bright marking can cross this pixel entirely between the rendered pictures.
 @"    float highlight = smoothstep(0.81f, 0.94f, dot(m, luma)) * smoothstep(0.02f, 0.08f, error);\n"
-@"    return mix(m, center, agree * reject * (1.0f - highlight));\n"
+@"    return agree * reject * (1.0f - highlight);\n"
 @"}\n"
+@"static float3 fg_guarded(float3 m, float3 a, float3 b) { return mix(m, (a + b) * 0.5f, fg_doubt(m, a, b)); }\n"
 @"static float3 fg_at(texture2d<float> t, float2 uv, uint linear) {\n"
 @"    constexpr sampler bilinear(filter::linear, address::clamp_to_edge);\n"
 @"    constexpr sampler point(filter::nearest, address::clamp_to_edge);\n"
@@ -25,7 +27,7 @@
 @"}\n"
 // The picture the bridge shows, with `guard` through the guard. `displays`: `prev` and `curr` are the world alone, and what `whole`, the title's picture, has over `curr` comes back on top: little of it (a film
 // grain, the soft edge of a letter) is added, much of it (the map, an icon) is shown as it is.
-@"struct FgShow { uint linear; uint guard; uint displays; };\n"
+@"struct FgShow { uint linear; uint guard; uint displays; float white; };\n"
 @"fragment float4 fg_show_fragment(V v [[stage_in]], texture2d<float> mid [[texture(0)]],\n"
 @"    texture2d<float> prev [[texture(1)]], texture2d<float> curr [[texture(2)]],\n"
 @"    texture2d<float> whole [[texture(3)]], constant FgShow &s [[buffer(0)]]) {\n"
@@ -37,6 +39,20 @@
 @"        float3 over = w - b;\n"
 @"        float much = max(abs(over.r), max(abs(over.g), abs(over.b)));\n"
 @"        m = mix(saturate(m + over), w, smoothstep(0.05f, 0.15f, much));\n"
+@"    }\n"
+@"    return float4(m, 1);\n"
+@"}\n"
+// The same for pictures in PQ codes (`WINMAC_HDR_FG`), texel by texel into one of their size and in codes again. Their displays are never in them. `white`:
+// the PQ code of white. The square of a code over it is within 0.04 of the sRGB code of the same light, so the guard goes by the same numbers.
+@"static float3 fg_even(float3 c, float white) { c /= white; return c * c; }\n"
+@"fragment float4 fg_show_pq_fragment(V v [[stage_in]], texture2d<float> mid [[texture(0)]],\n"
+@"    texture2d<float> prev [[texture(1)]], texture2d<float> curr [[texture(2)]],\n"
+@"    constant FgShow &s [[buffer(0)]]) {\n"
+@"    uint2 at = uint2(v.position.xy);\n"
+@"    float3 m = mid.read(at).rgb;\n"
+@"    if (s.guard) {\n"
+@"        float3 a = prev.read(at).rgb, b = curr.read(at).rgb;\n"
+@"        m = mix(m, (a + b) * 0.5f, fg_doubt(fg_even(m, s.white), fg_even(a, s.white), fg_even(b, s.white)));\n"
 @"    }\n"
 @"    return float4(m, 1);\n"
 @"}\n"

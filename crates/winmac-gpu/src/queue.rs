@@ -946,6 +946,7 @@ extern "system" fn present(
             .and_then(crate::metal::texture::texture);
         // `WINMAC_HDR`: which of the two hold PQ codes.
         let marks = crate::hdr::planes(frame, plane_parameters.cast(), &found, shown);
+        crate::hdr::seen(marks, overlay.is_some());
         crate::metal::queue::present(frame, size, texture, overlay, marks);
     }
     #[cfg(all(windows, feature = "diagnostics"))]

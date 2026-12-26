@@ -106,6 +106,13 @@ int main(void)
         }
         assert(look && p3 ? fabs(m[3][0] - 0.753833) < 1e-5 : fabs(m[3][0] - 0.627404) < 1e-5 && m[0][0] == 1 && m[1][0] == 0);
     }
+    // With frame generation (hdr-fg.h) the codes are kept as numbers of 16 bits: each stays the nearest to its own 10-bit code, by far.
+    for (int i = 0; i < HDR_CODES; i++) assert(fabs((double)(__fp16)(i / 1023.0f) * 1023 - i) < 0.2505);
+    // And its guard (fg-guard.h) goes by the square of a code over white's: that is close to the code sRGB has for the same light, the code by itself is not.
+    for (int i = 1; i <= 100; i++) {
+        const double c = i / 100.0, p = hdr_code(203 * pow(c, 2.3)) / hdr_code(203);
+        assert(fabs(p * p - c) < 0.04 && (c < 0.1 || c > 0.6 || p - c > 0.15));
+    }
     // The room above white follows the screen: at once the first time, then without a jump, and it arrives.
     assert(hdr_follow(0, 3.5, 0) == 3.5 && hdr_follow(1.2, 1.2, 5) == 1.2);
     double room = 1.2, seconds = 0;

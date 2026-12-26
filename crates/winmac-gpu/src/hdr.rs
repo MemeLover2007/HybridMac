@@ -19,7 +19,7 @@
 //! The rules are plain std, so their tests run everywhere.
 
 use std::sync::OnceLock;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 /// The title was told yes. It stays so: a later no only means that it may go
 /// back to SDR, which its planes then show.
@@ -34,6 +34,46 @@ pub fn on() -> bool {
 /// Whether the title draws HDR as far as it was told.
 pub fn told() -> bool {
     TOLD.load(Ordering::Relaxed)
+}
+
+/// Whether frame generation goes with HDR (`WINMAC_HDR_FG`). The bridge reads
+/// the same switch (tools/metal/bridge/hdr-fg.h).
+pub fn with_frame_generation() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| crate::switch::on("WINMAC_HDR_FG"))
+}
+
+/// How many pictures in PQ came before the first interface of its own.
+static ALONE: AtomicU32 = AtomicU32::new(0);
+/// There was one.
+const NOT_ALONE: u32 = u32::MAX;
+/// From here on the title draws its interface into its picture. The bridge
+/// says so in the log after as many.
+const SURELY: u32 = 300;
+
+/// `count` after one more picture.
+fn alone_after(count: u32, marks: u64, interface: bool) -> u32 {
+    match count {
+        NOT_ALONE => NOT_ALONE,
+        _ if interface => NOT_ALONE,
+        n => (n + u32::from(marks & 1 != 0)).min(SURELY),
+    }
+}
+
+/// A present with these [`marks`], and whether an interface goes over it.
+#[cfg(windows)]
+pub(crate) fn seen(marks: u64, interface: bool) {
+    let before = ALONE.load(Ordering::Relaxed);
+    let after = alone_after(before, marks, interface);
+    if after != before {
+        ALONE.store(after, Ordering::Relaxed);
+    }
+}
+
+/// Whether the title draws its interface into its HDR picture. Then no
+/// pictures are made: marks and text would be computed along with the world.
+pub fn interface_in_picture() -> bool {
+    ALONE.load(Ordering::Relaxed) == SURELY
 }
 
 /// What the display shows, in nits, for a title that asks for HDR: the
@@ -255,9 +295,24 @@ mod tests {
     }
 
     #[test]
+    fn an_interface_is_in_the_picture_if_none_ever_came() {
+        let after = |presents: &[(u64, bool)]| presents.iter().fold(0, |n, &(marks, interface)| alone_after(n, marks, interface));
+        assert_eq!(after(&[(1, false); 299]), 299);
+        assert_eq!(after(&[(1, false); 1000]), SURELY);
+        // Films in SDR say nothing.
+        assert_eq!(after(&[(0, false); 1000]), 0);
+        // One is enough, early or late, and it stays so when it is away for a while.
+        assert_eq!(after(&[(0, true), (1, false)]), NOT_ALONE);
+        assert_eq!(alone_after(SURELY, 1, true), NOT_ALONE);
+        assert_eq!(alone_after(NOT_ALONE, 1, false), NOT_ALONE);
+    }
+
+    #[test]
     fn off_unless_asked_for() {
         assert_eq!(enable(), None);
         assert!(!told());
+        assert!(!with_frame_generation());
+        assert!(!interface_in_picture());
     }
 
     #[test]

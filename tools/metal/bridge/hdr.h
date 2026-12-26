@@ -5,7 +5,7 @@
 //   - the picture is fitted to what the screen of the game's window can show at this moment, with one table (hdr-math.h). macOS is asked
 //     to fit nothing itself.
 //   - a picture that still comes in 8 bits is shown as SDR in the same layer; 120 of them in a row, and the layer is as it was before.
-// Whatever is missing, the title hears no, and every picture is made as without the switch.
+// Whatever is missing, the title hears no, and every picture is made as without the switch. Frame generation goes with it only by a switch of its own (hdr-fg.h).
 // The bridge includes this once, behind its other drawing programs. Everything about a picture runs under submit_lock.
 #include "hdr-math.h"
 
@@ -13,7 +13,7 @@
 enum { HDR_SCENE_PQ = 1, HDR_OVERLAY_PQ = 2 };
 enum { HDR_TABLES = 8 };
 
-static _Atomic int hdr_told;                            // the title heard yes at least once: from then on frame generation stays off
+static _Atomic int hdr_told;                            // the title heard yes at least once: from then on frame generation stays off (but for hdr_fg)
 static _Atomic u64 hdr_room_now, hdr_room_possible;     // of the window's screen, in millionths of white; 0: not read yet
 static double hdr_white = 203.0, hdr_peak;              // nits of the Mac's white; what the title heard as the screen's brightest
 static _Atomic int hdr_p3 = 1;                          // the window's screen has the colours of Display P3, as every screen of a Mac's own
@@ -128,6 +128,8 @@ static int hdr_make_programs(void)
     return library && hdr_tables;
 }
 
+#include "hdr-fg.h"
+
 // ---- The title's question ------------------------------------------------------------------------------------------------
 // 1 and the peak in nits: the title may draw HDR. It asks more than once at its start, the first time before the window has its layer.
 static int hdr_ask(u64 *peak)
@@ -135,11 +137,13 @@ static int hdr_ask(u64 *peak)
     static dispatch_once_t once;
     static int ready;
     mfx_fg_init();
-    const int with_fg = mfx_fg_enabled;
-    if (!with_fg) dispatch_once(&once, ^{
+    if (!mfx_fg_enabled || hdr_fg_wanted()) dispatch_once(&once, ^{
         hdr_white = hdr_white_named(getenv("WINMAC_HDR_WHITE"));
         ready = hdr_make_programs();
+        hdr_fg = ready && hdr_fg_wanted() && hdr_fg_make();
+        if (hdr_fg) fprintf(stderr, "winmac_metal: HDR: frame generation goes with it\n");
     });
+    const int with_fg = mfx_fg_enabled && !hdr_fg;
     if (!with_fg && ready && !hdr_screen_forced()) {
         // The main thread answers at once, or it is busy with something long: then what it said before counts.
         static _Atomic int late;
@@ -257,7 +261,7 @@ static void hdr_begin(u64 marks, id<MTLTexture> plane, id<MTLTexture> overlay, M
 static NSUInteger hdr_table_at(void) { return (NSUInteger)hdr_now.table * sizeof(struct hdr_row) * HDR_ROWS; }
 
 // What the scaler of MetalFX writes: the plane's own codes. The program that shows them turns them into light.
-static MTLPixelFormat hdr_scaled(id<MTLTexture> plane, MTLPixelFormat target) { return hdr_now.on && plane ? plane.pixelFormat : target; }
+static MTLPixelFormat hdr_scaled(id<MTLTexture> plane, MTLPixelFormat target) { return hdr_now.on && plane ? hdr_kept(plane) : target; }
 // The program of the small 8-bit pictures (frame_levels).
 static id<MTLRenderPipelineState> hdr_small(id<MTLRenderPipelineState> usual) { return hdr_now.on && hdr_now.scene ? hdr_programs[0][1][HDR_LINEAR] : usual; }
 

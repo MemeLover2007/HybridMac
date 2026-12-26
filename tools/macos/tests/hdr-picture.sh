@@ -1,7 +1,8 @@
 #!/bin/sh
 # HDR output (WINMAC_HDR) on the graphics chip, with made-up pictures and no window: the programs of tools/metal/bridge/hdr.h, taken from the
 # bridge as they stand, against the same arithmetic on the processor. White, a half-clear edge of the interface, every step of a gradient
-# into the brightest, the way back to SDR, and that the bridge's own signs stay at the Mac's white. Each order takes well under a millisecond.
+# into the brightest, the way back to SDR, and that the bridge's own signs stay at the Mac's white. With frame generation (WINMAC_HDR_FG): a still
+# picture has the same light, bit by bit, whether it is shown as a real one or as a made one. Each order takes well under a millisecond.
 set -eu
 cd "$(dirname "$0")/../../.."
 tmp="$(mktemp -d "${TMPDIR:-/tmp}/winmac-hdr.XXXXXX")"
@@ -25,6 +26,8 @@ static void *metal_view;
 static pthread_mutex_t submit_lock = PTHREAD_MUTEX_INITIALIZER;
 static int mfx_fg_enabled;
 static void mfx_fg_init(void) { }
+static id<MTLFence> fence;
+static void fg_idle(int why, const char *text) { (void)why; fprintf(stderr, "%s\n", text); }
 static u64 now_ns(void) { return clock_gettime_nsec_np(CLOCK_UPTIME_RAW); }
 OBJC
     # The bridge's own programs, as they stand in it.
@@ -139,6 +142,8 @@ int main(void) { @autoreleasepool {
     setenv("WINMAC_HDR_SCREEN", "1.2:16", 1);
     mfx_fg_enabled = 1;
     CHECK(!hdr_ask(&peak) && !hdr_tables && !atomic_load(&hdr_told), "no with frame generation");
+    setenv("WINMAC_HDR_FG", "1", 1);
+    CHECK(hdr_ask(&peak) && peak == 1000 && hdr_fg, "yes with frame generation and its switch");
     mfx_fg_enabled = 0;
     CHECK(hdr_ask(&peak) && peak == 1000 && atomic_load(&hdr_told), "yes on a screen with room, up to %llu nits", peak);
     screen(1, 1.5);
@@ -325,6 +330,57 @@ int main(void) { @autoreleasepool {
         CHECK(cb.status == MTLCommandBufferStatusCompleted && close_to(a[0], back, 0.01, 0), "MetalFX: %f, not %f", a[0], back);
     }
     printf("  MetalFX in 10-bit PQ codes: %s\n", scaler ? "right" : "not to be had here, linear scaling instead");
+
+    // Frame generation with it (`WINMAC_HDR_FG`). The codes in 16 bits are off by a quarter of a step at most, and what is shown from them has the light of the
+    // picture itself. A still picture and one made of it: the same light bit by bit, with the interface in one piece on the one and in two parts on the other.
+    mfx_fg_enabled = 1;
+    fence = [device newFence];
+    CHECK(hdr_kept(steps) == LIGHT && hdr_kept(white8) == EIGHT, "10 bits are kept in 16, 8 bits as they are");
+    id<MTLTexture> kept[2] = { plane(LIGHT, 1024, 4, nil), plane(LIGHT, 1024, 4, nil) };
+    id<MTLCommandBuffer> keep = [queue commandBuffer];
+    hdr_keep_picture(keep, steps, kept[0]);
+    id<MTLBlitCommandEncoder> twice = [keep blitCommandEncoder];
+    [twice waitForFence:fence];
+    [twice copyFromTexture:kept[0] toTexture:kept[1]];
+    [twice endEncoding];
+    [keep commit]; [keep waitUntilCompleted];
+    CHECK(keep.status == MTLCommandBufferStatusCompleted, "%s", keep.error.localizedDescription.UTF8String ?: "?");
+    double step = 0, off = 0;
+    for (int x = 0; x < 1024; x++) for (int y = 0; y < 3; y++) {
+        read_light(kept[0], x, y, a);
+        for (int i = 0; i < 3; i++) step = fmax(step, fabs(a[i] * 1023 - ((y == 1 && i == 1) || (y == 2 && i == 2) ? 0 : x)));
+    }
+    CHECK(step < 0.26, "%f of a step", step);
+    id<MTLTexture> signs = plane(EIGHT, 2048, 8, ^uint32_t(NSUInteger x, NSUInteger y) { return x % 7 < 3 ? eight(99, 99, 99, 0) : eight((uint32_t)(x * 5) & 255, (uint32_t)(x * 3) & 255, (uint32_t)x & 255, (uint32_t)(x * 11) & 255); });
+    id<MTLBuffer> goes = [device newBufferWithLength:120 * 68 options:MTLResourceStorageModeShared];
+    memset(goes.contents, 0, goes.length);
+    const struct { float size[2], motion[2], view[2], side, part; uint32_t anew, bare; } ask = { .size = { 2048, 8 }, .view = { 1024, 4 }, .side = 2048 / 120.0f, .part = 0.5f };
+    const typeof(ask) *asked = &ask;
+    for (int look = 0; look < 2; look++) for (int f = HDR_NEAREST; f <= HDR_SHRINK; f++) for (int w = 1024; w <= 1536; w += 512) {
+        hdr_look = look; settle();
+        const int h = w / 256;
+        id<MTLTexture> real = show(kept[0], signs, HDR_SCENE_PQ, LIGHT, w, h, f, nil), before = show(steps, signs, HDR_SCENE_PQ, LIGHT, w, h, f, nil);
+        id<MTLTexture> made = show(kept[1], nil, HDR_SCENE_PQ, LIGHT, w, h, f, ^(id<MTLRenderCommandEncoder> e) {
+            CHECK(hdr_mark(HDR_REST), "no program for the interface of a made picture");
+            [e setRenderPipelineState:hdr_mark(HDR_REST)];
+            [e setFragmentTexture:signs atIndex:0];
+            [e setFragmentBuffer:goes offset:0 atIndex:0];
+            [e setFragmentBytes:asked length:sizeof *asked atIndex:1];
+            [e setFragmentBuffer:hdr_tables offset:hdr_table_at() atIndex:2];
+            [e drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
+        });
+        for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) {
+            read_light(real, x, y, a); read_light(made, x, y, b); read_light(before, x, y, c);
+            const double most = fmax(fabs(c[0]), fmax(fabs(c[1]), fabs(c[2])));
+            for (int i = 0; i < 3; i++) {
+                CHECK(a[i] == b[i], "look %d, filter %d, %d wide, at %d %d: real %.7f, made %.7f", look, f, w, x, y, a[i], b[i]);
+                CHECK(close_to(a[i], c[i], 0, fmax(0.008 * most, 2e-4)), "look %d, filter %d, %d wide, at %d %d: from 16 bits %.7f, from 10 %.7f", look, f, w, x, y, a[i], c[i]);
+                if (most > 0.01) off = fmax(off, fabs(a[i] - c[i]) / most);
+            }
+        }
+    }
+    hdr_look = 0; mfx_fg_enabled = 0; settle();
+    printf("  with frame generation: codes right to %.2f of a step, real and made alike bit by bit, %.2f %% at most off the picture without it\n", step, off * 100);
 
     // The layer, with no window around it: wide from the first picture in PQ, and after 120 without as it was, down to a colour space of its own.
     void (^turn)(void) = ^{ [[NSRunLoop mainRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.02]]; };

@@ -3982,6 +3982,9 @@ static id<MTLRenderPipelineState> present_pipeline, present_linear_pipeline, pre
 enum { HDR_NEAREST, HDR_LINEAR, HDR_SHRINK, HDR_OVERLAY, HDR_HUD, HDR_PANEL, HDR_NOTICE, HDR_OVERLAY_CODES, HDR_PROGRAMS };
 static struct { int on, wide, scene, overlay, table; } hdr_now;
 static id<MTLRenderPipelineState> hdr_or(id<MTLRenderPipelineState> usual, int which);
+// With frame generation as well (WINMAC_HDR_FG, tools/metal/bridge/hdr-fg.h): the format a picture is kept in, and what lays its interface over a made one.
+static MTLPixelFormat hdr_kept(id<MTLTexture> plane);
+static id<MTLRenderPipelineState> hdr_mark(int which);
 // The counter's rows: 0 the frame rate and time,
 // 1 the Mac's CPU and the program's memory, 2 and 3 the shader queue while pipelines are being made, with a bar under
 // them. 32 glyphs a row; a glyph's top bit marks it dim (labels, units), the next one marks it on a chip of its own
@@ -4576,26 +4579,27 @@ static int fx_direct_input(id<MTLTexture> plane, id<MTLTexture> scaled, id<MTLCo
 static id<MTLTexture> fx_prepare(id<MTLTexture> plane, MTLPixelFormat format, NSUInteger width, NSUInteger height)
 {
     if (fx_failed || plane.width > width || plane.height > height) return nil;
+    const MTLPixelFormat from = hdr_kept(plane);
     // Frame generation draws its guard into the input, so it has to be a render target then.
     if (fx_scaler && fx_iw == plane.width && fx_ih == plane.height && fx_ow == width && fx_oh == height &&
-        fx_ifmt == plane.pixelFormat && fx_ofmt == format && (!mfx_fg_enabled || (fx_in.usage & MTLTextureUsageRenderTarget)))
+        fx_ifmt == from && fx_ofmt == format && (!mfx_fg_enabled || (fx_in.usage & MTLTextureUsageRenderTarget)))
         return fx_out;
     fx_scaler = nil; fx_in = nil; fx_out = nil;
     if (![MTLFXSpatialScalerDescriptor supportsDevice:device]) { fx_failed = 1; fprintf(stderr, "winmac_metal: MetalFX spatial scaler not supported here\n"); return nil; }
     MTLFXSpatialScalerDescriptor *d = [MTLFXSpatialScalerDescriptor new];
     d.inputWidth = plane.width; d.inputHeight = plane.height;
     d.outputWidth = width; d.outputHeight = height;
-    d.colorTextureFormat = plane.pixelFormat; d.outputTextureFormat = format;
+    d.colorTextureFormat = from; d.outputTextureFormat = format;
     d.colorProcessingMode = MTLFXSpatialScalerColorProcessingModePerceptual;
     id<MTLFXSpatialScaler> s = [d newSpatialScalerWithDevice:device];
-    if (!s) { fx_failed = 1; fprintf(stderr, "winmac_metal: MetalFX spatial scaler refused %lux%lu format %lu -> %lux%lu format %lu\n", (unsigned long)plane.width, (unsigned long)plane.height, (unsigned long)plane.pixelFormat, (unsigned long)width, (unsigned long)height, (unsigned long)format); return nil; }
-    MTLTextureDescriptor *ti = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:plane.pixelFormat width:plane.width height:plane.height mipmapped:NO];
+    if (!s) { fx_failed = 1; fprintf(stderr, "winmac_metal: MetalFX spatial scaler refused %lux%lu format %lu -> %lux%lu format %lu\n", (unsigned long)plane.width, (unsigned long)plane.height, (unsigned long)from, (unsigned long)width, (unsigned long)height, (unsigned long)format); return nil; }
+    MTLTextureDescriptor *ti = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:from width:plane.width height:plane.height mipmapped:NO];
     ti.storageMode = MTLStorageModePrivate; ti.usage = s.colorTextureUsage | MTLTextureUsageShaderRead | (mfx_fg_enabled ? MTLTextureUsageRenderTarget : 0);
     MTLTextureDescriptor *to = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:format width:width height:height mipmapped:NO];
     to.storageMode = MTLStorageModePrivate; to.usage = s.outputTextureUsage | MTLTextureUsageShaderRead;
     fx_in = [device newTextureWithDescriptor:ti]; fx_out = [device newTextureWithDescriptor:to];
     if (!fx_in || !fx_out) { fx_failed = 1; fx_in = nil; fx_out = nil; return nil; }
-    fx_scaler = s; fx_iw = plane.width; fx_ih = plane.height; fx_ow = width; fx_oh = height; fx_ifmt = plane.pixelFormat; fx_ofmt = format;
+    fx_scaler = s; fx_iw = plane.width; fx_ih = plane.height; fx_ow = width; fx_oh = height; fx_ifmt = from; fx_ofmt = format;
     fprintf(stderr, "winmac_metal: MetalFX spatial scaler %lux%lu -> %lux%lu\n", (unsigned long)fx_iw, (unsigned long)fx_ih, (unsigned long)fx_ow, (unsigned long)fx_oh);
     return fx_out;
 }
@@ -4662,11 +4666,13 @@ static int fg_need_reset = 1;
 static u64 fg_interp_count;
 static id<MTLComputePipelineState> fg_snap_pso[2]; // 0 = depth2d, 1 = r32f
 static _Atomic int fg_snap_made; // 0 not asked for yet, 1 being made, 2 there, 3 not to be had
-static id<MTLFunction> fg_guard_fn[2]; // to draw a made picture: vertices, the picture; there when fg_snap_made is 2
+static id<MTLFunction> fg_guard_fn[3]; // to draw a made picture: vertices, the picture, the picture in PQ codes; there when fg_snap_made is 2
 static id<MTLComputePipelineState> fg_displays_pso; // likewise
 // The displays (map, icons, text) are no part of what is made: K_KEEP_WORLD copies the shown picture into fg_curr_color ahead of the first of them.
 static u64 fg_world_of;                // the texture whose world fg_curr_color holds, 0: none since the last present
-static int fg_prev_alone;              // fg_prev_color holds the world alone, not the whole picture
+static int fg_prev_alone;              // fg_prev_color holds the world alone, not the whole picture (bit 0), and PQ codes (bit 1)
+static id<MTLTexture> fg_ahead;        // with HDR: a made picture as it is shown, in codes, ahead of the program that turns them into light
+static u64 fg_ahead_w, fg_ahead_h, fg_ahead_fmt, fg_ahead_usage;
 static MTLTextureUsage fg_color_usage = MTLTextureUsageShaderRead; // of fg_prev_color and fg_curr_color: what all who read them need
 static id<MTLTexture> rs_depth[2], rs_motion, rs_out;     // the depth of this picture and of the one before take turns
 static u64 rs_depth_w[2], rs_depth_h[2], rs_depth_fmt[2], rs_depth_usage[2];
@@ -5171,6 +5177,7 @@ static id<MTLComputePipelineState> mfx_fg_snap_pipeline(int depth_is_r32f)
             }
             fg_guard_fn[0] = [lib newFunctionWithName:@"fg_guard_vertex"];
             fg_guard_fn[1] = [lib newFunctionWithName:@"fg_show_fragment"];
+            fg_guard_fn[2] = [lib newFunctionWithName:@"fg_show_pq_fragment"];
             id<MTLFunction> over = [lib newFunctionWithName:@"fg_displays"];
             fg_displays_pso = over ? [device newComputePipelineStateWithFunction:over error:&err] : nil;
             marks_programs(lib);
@@ -5186,19 +5193,20 @@ static id<MTLComputePipelineState> mfx_fg_snap_pipeline(int depth_is_r32f)
     return nil;
 }
 
-// What draws a made picture into a target of this format, called under submit_lock. Nil: not to be had, or not yet.
-static id<MTLRenderPipelineState> fg_program(MTLPixelFormat format)
+// What draws a made picture (`pq`: one in PQ codes) into a target of this format, called under submit_lock. Nil: not to be had, or not yet.
+static id<MTLRenderPipelineState> fg_program(int pq, MTLPixelFormat format)
 {
     static int count;
-    static struct { MTLPixelFormat format; __strong id<MTLRenderPipelineState> pso; } have[3];
-    if (atomic_load_explicit(&fg_snap_made, memory_order_acquire) != 2 || !fg_guard_fn[0] || !fg_guard_fn[1]) return nil;
-    for (int i = 0; i < count; i++) if (have[i].format == format) return have[i].pso;
-    if (count == 3) return nil;
+    static struct { int pq; MTLPixelFormat format; __strong id<MTLRenderPipelineState> pso; } have[6];
+    if (atomic_load_explicit(&fg_snap_made, memory_order_acquire) != 2 || !fg_guard_fn[0] || !fg_guard_fn[1 + pq]) return nil;
+    for (int i = 0; i < count; i++) if (have[i].pq == pq && have[i].format == format) return have[i].pso;
+    if (count == 6) return nil;
     MTLRenderPipelineDescriptor *d = [MTLRenderPipelineDescriptor new];
     d.vertexFunction = fg_guard_fn[0];
-    d.fragmentFunction = fg_guard_fn[1];
+    d.fragmentFunction = fg_guard_fn[1 + pq];
     d.colorAttachments[0].pixelFormat = format;
     NSError *e = nil;
+    have[count].pq = pq;
     have[count].format = format;
     have[count].pso = [device newRenderPipelineStateWithDescriptor:d error:&e];
     if (!have[count].pso) fprintf(stderr, "winmac_metal: frame generation's own drawing for format %lu: %s\n", (unsigned long)format, e.localizedDescription.UTF8String ?: "not to be had");
@@ -5211,7 +5219,7 @@ static int fg_guard(void)
     if (on < 0) { const char *e = getenv("WINMAC_METALFX_FG_GUARD"); on = !e || strcmp(e, "0") != 0; }
     return on;
 }
-struct fg_show { uint32_t linear, guard, displays; };
+struct fg_show { uint32_t linear, guard, displays; float white; };
 
 static id<MTLTexture> mfx_ensure_private_tex(
     __strong id<MTLTexture> *slot, u64 *sw, u64 *sh, u64 *sfmt, u64 *susage,
@@ -5761,7 +5769,7 @@ static NTSTATUS panel(void *p)
             mfx_fg_init();
             const int want = a->value >= 3 ? mfx_fg_env : (int)a->value;
             pthread_mutex_lock(&submit_lock);
-            fg_turn(atomic_load(&hdr_told) ? 0 : want & mfx_fg_ok);
+            fg_turn(atomic_load(&hdr_told) && !hdr_fg ? 0 : want & mfx_fg_ok);
             pthread_mutex_unlock(&submit_lock);
             a->value = mfx_fg_enabled;
             a->ok = mfx_fg_ok;
@@ -6890,43 +6898,51 @@ static NTSTATUS present(void *p)
             fg_snap_w = 0;
             fg_snap_h = 0;
             fg_world_of = 0;
-            if (has_snap && src && pipeline) {
+            // With HDR not every picture may have a made one ahead of it, and both have to be for the same layer: it changes while the title runs.
+            const int may = hdr_makes(a->overlay != 0);
+            if (drawable_interp && drawable_interp.texture.pixelFormat != target.pixelFormat) drawable_interp = nil;
+            if (has_snap && src && pipeline && may) {
 #if WINMAC_HAVE_MFX_FG
                 if (@available(macOS 26.0, *)) {
                     const NSUInteger out_w = src.width, out_h = src.height;
+                    const MTLPixelFormat fmt = hdr_kept(src);           // of the kept pictures and the made one: the title's, but for HDR
+                    const int recast = fmt != src.pixelFormat;
                     id<MTLFXFrameInterpolator> fg = nil;
                     int ready;
                     if (kind == 1) {
                         fg = mfx_get_frame_interpolator(
-                            src.pixelFormat, MTLPixelFormatR32Float, fg_motion_snap.pixelFormat,
-                            MTLPixelFormatInvalid, src.pixelFormat,
+                            fmt, MTLPixelFormatR32Float, fg_motion_snap.pixelFormat,
+                            MTLPixelFormatInvalid, fmt,
                             in_w, in_h, out_w, out_h);
                         ready = fg && (fg_depth_r32f.usage & fg.depthTextureUsage) == fg.depthTextureUsage
                             && (fg_motion_snap.usage & fg.motionTextureUsage) == fg.motionTextureUsage;
                         if (fg && !ready) fg_idle(9, "the snapshot textures lack a usage the interpolator needs");
-                    } else ready = rs_ready(src.pixelFormat, out_w, out_h, in_w, in_h);
-                    // Displays laid over need the bridge's own drawing, for the window and for the scaler in front of it.
-                    const int own = fg_program(target.pixelFormat) && (filter != 2 || fg_program(src.pixelFormat));
+                    } else ready = rs_ready(fmt, out_w, out_h, in_w, in_h);
+                    // Displays laid over need the bridge's own drawing, for the window and for the scaler in front of it. With HDR it is in codes always: the
+                    // program behind it turns them into light.
+                    const int pq = hdr_now.scene != 0;
+                    const int own = fg_program(pq, hdr_now.on ? fmt : target.pixelFormat) && (filter != 2 || fg_program(pq, fmt));
                     if (ready) {
                         fg_color_usage |= fg ? fg.colorTextureUsage : 0;
+                        if (recast) fg_color_usage |= MTLTextureUsageRenderTarget;
                         const MTLTextureUsage col_u = fg_color_usage;
                         // The world of this very picture, without the displays, was kept ahead of them (K_KEEP_WORLD).
                         const int kept = world_of && world_of == a->texture && fg_curr_color
-                            && fg_curr_w == (u64)out_w && fg_curr_h == (u64)out_h && fg_curr_fmt == (u64)src.pixelFormat
+                            && fg_curr_w == (u64)out_w && fg_curr_h == (u64)out_h && fg_curr_fmt == (u64)fmt
                             && (fg_curr_usage & (u64)col_u) == (u64)col_u;
                         const int apart = kept && own && atomic_load(&fg_over_on);
-                        // A picture nothing was drawn over is the world alone as it is.
-                        const int alone = apart || (!world_of && own && atomic_load(&fg_over_on));
+                        // A picture nothing was drawn over is the world alone as it is. And one in PQ codes is no history for one in the codes of sRGB.
+                        const int alone = (apart || (!world_of && own && atomic_load(&fg_over_on))) | hdr_now.scene << 1;
                         const int prev_matches = atomic_load_explicit(&fg_prev_ready, memory_order_acquire)
                             && fg_prev_color != nil && fg_prev_alone == alone
                             && fg_prev_w == (u64)out_w && fg_prev_h == (u64)out_h
-                            && fg_prev_fmt == (u64)src.pixelFormat
+                            && fg_prev_fmt == (u64)fmt
                             && (fg_prev_usage & (u64)col_u) == (u64)col_u;
                         if (!prev_matches || !drawable_interp) {
                             // The first of a history. Its world is kept already, or the whole picture is copied with the present below.
                             if (apart) fg_swap();
                             else if (mfx_ensure_private_tex(&fg_prev_color, &fg_prev_w, &fg_prev_h, &fg_prev_fmt, &fg_prev_usage,
-                                                            out_w, out_h, src.pixelFormat, col_u, fg_seed_old)) {
+                                                            out_w, out_h, fmt, col_u, fg_seed_old)) {
                                 fg_seed_dst = fg_prev_color;
                                 fg_seeded_this_frame = 1;
                             }
@@ -6939,13 +6955,13 @@ static NTSTATUS present(void *p)
                             NSMutableArray *fg_retain = [NSMutableArray new];
                             id<MTLTexture> cur_c = mfx_ensure_private_tex(
                                 &fg_curr_color, &fg_curr_w, &fg_curr_h, &fg_curr_fmt, &fg_curr_usage,
-                                out_w, out_h, src.pixelFormat, col_u, fg_retain);
+                                out_w, out_h, fmt, col_u, fg_retain);
                             id<MTLTexture> out_c = kind == 1 ? mfx_ensure_private_tex(
                                 &fg_interp_out, &fg_out_w, &fg_out_h, &fg_out_fmt, &fg_out_usage,
-                                out_w, out_h, src.pixelFormat, MTLTextureUsageShaderRead | MTLTextureUsageRenderTarget | fg.outputTextureUsage, fg_retain)
+                                out_w, out_h, fmt, MTLTextureUsageShaderRead | MTLTextureUsageRenderTarget | fg.outputTextureUsage, fg_retain)
                               : mfx_ensure_private_tex(
                                 &rs_out, &rs_out_w, &rs_out_h, &rs_out_fmt, &rs_out_usage,
-                                out_w, out_h, src.pixelFormat, MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite, fg_retain);
+                                out_w, out_h, fmt, MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite, fg_retain);
                             if (cur_c && out_c) {
                                 os_unfair_lock_lock(&residency_lock);
                                 drain_pending_residency();
@@ -6979,7 +6995,8 @@ static NTSTATUS present(void *p)
 #endif
                                 // Ahead of the copy: where the displays are not told apart yet, that writes over the kept world.
                                 if (kept) fg_look_over(cb_interp, src, cur_c);
-                                if (!apart) {
+                                if (!apart && recast) hdr_keep_picture(cb_interp, src, cur_c);
+                                else if (!apart) {
                                     id<MTLBlitCommandEncoder> fg_blit = [cb_interp blitCommandEncoder];
                                     [fg_blit waitForFence:fence];
                                     [fg_blit copyFromTexture:src sourceSlice:0 sourceLevel:0
@@ -7036,7 +7053,7 @@ static NTSTATUS present(void *p)
                                         mfx_said = 1;
                                         fprintf(stderr,
                                                 "winmac_metal: MetalFX Frame Generation active (world=%lux%lu fmt=%lu, mv/depth=%lux%lu, mv_scale=%.2f,%.2f, near=%.3f far=%.1f fov=%.1f dt=%.4f, drawable=%lux%lu)\n",
-                                                (unsigned long)out_w, (unsigned long)out_h, (unsigned long)src.pixelFormat,
+                                                (unsigned long)out_w, (unsigned long)out_h, (unsigned long)fmt,
                                                 (unsigned long)in_w, (unsigned long)in_h, mv_sx, mv_sy,
                                                 near_p, far_p, fov_d, dt,
                                                 (unsigned long)drawable_interp.texture.width, (unsigned long)drawable_interp.texture.height);
@@ -7051,12 +7068,13 @@ static NTSTATUS present(void *p)
                                     fg_count(cb_interp, 0, fg_retain);
                                     tm_alt(cb_interp, 'k', a->frame);
                                     hg_commit(cb_interp, fg_wait);
+                                    if (recast) present_src = cur_c;        // as below: every picture is shown from its copy
                                     fg_swap();
                                     fg_prev_alone = alone;
                                     drawable_interp = nil;
                                 } else {
                                 fg_interp_count++;
-                                const struct fg_show how = { .linear = filter == 1, .guard = kind == 1 && !fresh && fg_guard(), .displays = apart };
+                                const struct fg_show how = { .linear = filter == 1, .guard = kind == 1 && !fresh && fg_guard(), .displays = apart, .white = hdr_now.scene ? hdr_white_code() : 0.0f };
                                 id<MTLTexture> itarget = drawable_interp.texture;
                                 MTLRenderPassDescriptor *ipass = [MTLRenderPassDescriptor renderPassDescriptor];
                                 ipass.colorAttachments[0].texture = itarget;
@@ -7067,7 +7085,7 @@ static NTSTATUS present(void *p)
                                 // Scaled to the window as the real one is below (WinMac 778106b). Drawn at the nearest texel, every second
                                 // picture of a window larger than the title's picture was coarser than the one before it.
                                 id<MTLTexture> iscaled = filter == 2 && !present_1to1(out_c, iviewport)
-                                    ? fx_prepare(out_c, itarget.pixelFormat, (NSUInteger)iviewport.width, (NSUInteger)iviewport.height) : nil;
+                                    ? fx_prepare(out_c, hdr_scaled(out_c, itarget.pixelFormat), (NSUInteger)iviewport.width, (NSUInteger)iviewport.height) : nil;
                                 // The guard compares with the two rendered pictures and the displays come from the title's, so all of it belongs in
                                 // front of the scaler.
                                 void (^shown)(id<MTLRenderCommandEncoder>, id<MTLRenderPipelineState>, struct fg_show) =
@@ -7080,21 +7098,32 @@ static NTSTATUS present(void *p)
                                         [e setFragmentBytes:&as length:sizeof(as) atIndex:0];
                                     };
                                 id<MTLRenderPipelineState> special = how.guard || how.displays
-                                    ? fg_program(iscaled ? fx_in.pixelFormat : itarget.pixelFormat) : nil;
+                                    ? fg_program(pq, iscaled ? fx_in.pixelFormat : hdr_now.on ? fmt : itarget.pixelFormat) : nil;
+                                // What the scaler takes, or with HDR the program that turns codes into light.
+                                id<MTLTexture> one = out_c;
+                                id<MTLTexture> ahead = iscaled ? fx_in : special && hdr_now.on ? mfx_ensure_private_tex(
+                                    &fg_ahead, &fg_ahead_w, &fg_ahead_h, &fg_ahead_fmt, &fg_ahead_usage,
+                                    out_w, out_h, fmt, MTLTextureUsageShaderRead | MTLTextureUsageRenderTarget, fg_retain) : nil;
+                                if (special && ahead) {
+                                    MTLRenderPassDescriptor *gpass = [MTLRenderPassDescriptor renderPassDescriptor];
+                                    gpass.colorAttachments[0].texture = ahead;
+                                    gpass.colorAttachments[0].loadAction = MTLLoadActionDontCare;
+                                    gpass.colorAttachments[0].storeAction = MTLStoreActionStore;
+                                    id<MTLRenderCommandEncoder> genc = [cb_interp renderCommandEncoderWithDescriptor:gpass];
+                                    [genc waitForFence:fence beforeStages:MTLRenderStageFragment];
+                                    struct fg_show texels = how;
+                                    texels.linear = 0;
+                                    shown(genc, special, texels);
+                                    [genc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
+                                    if (!iscaled) [genc updateFence:fence afterStages:MTLRenderStageFragment];
+                                    [genc endEncoding];
+                                }
+                                if (!iscaled && hdr_now.on) {
+                                    one = ahead ?: one;
+                                    special = nil;
+                                }
                                 if (iscaled) {
-                                    if (special) {
-                                        MTLRenderPassDescriptor *gpass = [MTLRenderPassDescriptor renderPassDescriptor];
-                                        gpass.colorAttachments[0].texture = fx_in;
-                                        gpass.colorAttachments[0].loadAction = MTLLoadActionDontCare;
-                                        gpass.colorAttachments[0].storeAction = MTLStoreActionStore;
-                                        id<MTLRenderCommandEncoder> genc = [cb_interp renderCommandEncoderWithDescriptor:gpass];
-                                        [genc waitForFence:fence beforeStages:MTLRenderStageFragment];
-                                        struct fg_show texels = how;
-                                        texels.linear = 0;
-                                        shown(genc, special, texels);
-                                        [genc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
-                                        [genc endEncoding];
-                                    } else {
+                                    if (!special) {
                                         id<MTLBlitCommandEncoder> iblit = [cb_interp blitCommandEncoder];
                                         [iblit waitForFence:fence];
                                         [iblit copyFromTexture:out_c toTexture:fx_in];
@@ -7110,27 +7139,29 @@ static NTSTATUS present(void *p)
                                 id<MTLTexture> mk_motion = kind == 1 ? fg_motion_snap : rs_motion;
                                 const float mk_x = kind == 2 ? 1 : fg_mv_scale_custom ? fg_mv_sx : fg_snap_mv_sx, mk_y = kind == 2 ? 1 : fg_mv_scale_custom ? fg_mv_sy : fg_snap_mv_sy;
                                 if (mk_motion.width != in_w || mk_motion.height != in_h) mk_motion = nil;
-                                const int marks = a->overlay && overlay_pipeline && marks_find(cb_interp, OBJ(a->overlay), mk_motion, mk_x, mk_y, in_w, in_h, a->frame, fresh);
+                                const int marks = a->overlay && overlay_pipeline && !hdr_now.overlay && marks_find(cb_interp, OBJ(a->overlay), mk_motion, mk_x, mk_y, in_w, in_h, a->frame, fresh);
                                 id<MTLRenderCommandEncoder> ienc = [cb_interp renderCommandEncoderWithDescriptor:ipass];
                                 if (fit) set_picture_viewport(ienc, iviewport);
                                 [ienc waitForFence:fence beforeStages:marks ? MTLRenderStageVertex | MTLRenderStageFragment : MTLRenderStageFragment];
+                                // The same table as for the real one, and all that is drawn over it as there.
+                                if (hdr_now.on) for (NSUInteger at = 0; at <= 2; at += 2) [ienc setFragmentBuffer:hdr_tables offset:hdr_table_at() atIndex:at];
                                 if (special && !iscaled) shown(ienc, special, how);
                                 else {
-                                    [ienc setRenderPipelineState:(filter == 1 && present_linear_pipeline) ? present_linear_pipeline : pipeline];
-                                    [ienc setFragmentTexture:iscaled ?: out_c atIndex:0];
+                                    [ienc setRenderPipelineState:(filter == 1 && present_linear_pipeline) ? hdr_or(present_linear_pipeline, HDR_LINEAR) : pipeline];
+                                    [ienc setFragmentTexture:iscaled ?: one atIndex:0];
                                 }
                                 [ienc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
                                 if (a->overlay && overlay_pipeline) {
                                     atomic_store_explicit(&fg_layer, 1, memory_order_relaxed);
                                     if (!marks || !marks_draw(ienc, OBJ(a->overlay), itarget.pixelFormat)) {
-                                        [ienc setRenderPipelineState:overlay_pipeline];
+                                        [ienc setRenderPipelineState:hdr_or(overlay_pipeline, HDR_OVERLAY)];
                                         [ienc setFragmentTexture:OBJ(a->overlay) atIndex:0];
                                         [ienc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
                                     }
                                 }
                                 // The frame-rate overlay as the last real frame had it (its samples are the real frames').
                                 if (fps_overlay_enabled() && fps_hud_pipeline && fg_hud_saved) {
-                                    [ienc setRenderPipelineState:fps_hud_pipeline];
+                                    [ienc setRenderPipelineState:hdr_or(fps_hud_pipeline, HDR_HUD)];
                                     [ienc setVertexBytes:&fg_hud_last length:sizeof(fg_hud_last) atIndex:0];
                                     [ienc setFragmentBytes:&fg_hud_last length:sizeof(fg_hud_last) atIndex:0];
                                     [ienc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:6];
@@ -7140,6 +7171,10 @@ static NTSTATUS present(void *p)
                                 hinweis_male3(ienc, iviewport);
                                 [ienc updateFence:fence afterStages:MTLRenderStageFragment];
                                 [ienc endEncoding];
+                                if (hdr_now.on) {
+                                    const hdr_after over = hdr_flight(nil);
+                                    [cb_interp addCompletedHandler:^(id<MTLCommandBuffer> done) { WM_X86_ORDER over(0, 0, nil); }];
+                                }
 
                                 fg_count(cb_interp, 1, fg_retain);
                                 FGPair pair = { .planned = 0 };
@@ -7215,15 +7250,20 @@ static NTSTATUS present(void *p)
             drain_pending_residency();
             if (residency_dirty) { [residency commit]; if (keep_ms() || detach_on()) keep_resident(); residency_dirty = 0; }
             os_unfair_lock_unlock(&residency_lock);
-            id<MTLBlitCommandEncoder> sblit = [commands blitCommandEncoder];
-            [sblit waitForFence:fence];
-            [sblit copyFromTexture:present_src sourceSlice:0 sourceLevel:0
-                      sourceOrigin:MTLOriginMake(0, 0, 0)
-                        sourceSize:MTLSizeMake(present_src.width, present_src.height, 1)
-                         toTexture:fg_seed_dst destinationSlice:0 destinationLevel:0
-                 destinationOrigin:MTLOriginMake(0, 0, 0)];
-            [sblit updateFence:fence];
-            [sblit endEncoding];
+            if (fg_seed_dst.pixelFormat != present_src.pixelFormat) {       // HDR: and shown from there, as every one that has a made one ahead of it
+                hdr_keep_picture(commands, present_src, fg_seed_dst);
+                present_src = fg_seed_dst;
+            } else {
+                id<MTLBlitCommandEncoder> sblit = [commands blitCommandEncoder];
+                [sblit waitForFence:fence];
+                [sblit copyFromTexture:present_src sourceSlice:0 sourceLevel:0
+                          sourceOrigin:MTLOriginMake(0, 0, 0)
+                            sourceSize:MTLSizeMake(present_src.width, present_src.height, 1)
+                             toTexture:fg_seed_dst destinationSlice:0 destinationLevel:0
+                     destinationOrigin:MTLOriginMake(0, 0, 0)];
+                [sblit updateFence:fence];
+                [sblit endEncoding];
+            }
         }
         id<MTLTexture> plane = pipeline ? present_src : nil;
         const int same_size = plane && present_1to1(plane, viewport);
@@ -7241,10 +7281,13 @@ static NTSTATUS present(void *p)
                 fx_scaler.fence = fence;
                 fx_scaler.colorTexture = plane;
             } else {
-                id<MTLBlitCommandEncoder> blit = [commands blitCommandEncoder];
-                [blit waitForFence:fence];
-                [blit copyFromTexture:plane toTexture:fx_in];
-                [blit endEncoding];
+                if (fx_in.pixelFormat != plane.pixelFormat) hdr_keep_picture(commands, plane, fx_in);
+                else {
+                    id<MTLBlitCommandEncoder> blit = [commands blitCommandEncoder];
+                    [blit waitForFence:fence];
+                    [blit copyFromTexture:plane toTexture:fx_in];
+                    [blit endEncoding];
+                }
                 fx_scaler.colorTexture = fx_in;
             }
             fx_scaler.outputTexture = fx_out;
@@ -16016,6 +16059,7 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
                 if (!mfx_fg_enabled || fg_world_of || !o[0]) break;
                 __unsafe_unretained id<MTLTexture> kst = OBJ(o[0]);
                 if (!kst || kst.textureType != MTLTextureType2D || kst.sampleCount != 1) break;
+                if (hdr_kept(kst) != kst.pixelFormat) break;        // with HDR the displays are a picture of their own, and this copy cannot change the format
                 if (!cb_retain) cb_retain = [NSMutableArray new];
                 id<MTLTexture> kdt = mfx_ensure_private_tex(&fg_curr_color, &fg_curr_w, &fg_curr_h, &fg_curr_fmt, &fg_curr_usage,
                                                             kst.width, kst.height, kst.pixelFormat, fg_color_usage, cb_retain);

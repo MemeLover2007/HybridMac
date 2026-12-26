@@ -326,7 +326,8 @@ static id<MTLRenderPipelineState> marks_program(int which, MTLPixelFormat format
 // Lays the displays over a made picture, after marks_find. The encoder has to wait for `fence` before its vertices already. 0: not done, draw them as they are.
 static int marks_draw(id<MTLRenderCommandEncoder> e, id<MTLTexture> plane, MTLPixelFormat format)
 {
-    id<MTLRenderPipelineState> const rest = marks_program(0, format), one = marks_program(1, format);
+    // With HDR (hdr-fg.h) by programs of its own, which find its table at buffer 2.
+    id<MTLRenderPipelineState> const rest = hdr_now.on ? hdr_mark(0) : marks_program(0, format), one = hdr_now.on ? hdr_mark(1) : marks_program(1, format);
     if (!rest || !one) return 0;
     [e setFragmentTexture:plane atIndex:0];
     [e setFragmentBuffer:mk.goes offset:0 atIndex:0];

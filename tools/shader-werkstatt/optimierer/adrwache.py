@@ -5,7 +5,8 @@ der Zugriff mit und ohne Regel an verschiedenen falschen Stellen. Darum bleibt e
   schreibt    (ueber diese Adresse oder eine davon abgeleitete; alles, was nicht sicher nur liest, zaehlt als Schreiben), oder
   prueft      (die Adresse haengt an einer Zahl, die es irgendwo mit einer negativen Zahl oder auf ihr Vorzeichen vergleicht. Liest es dieselbe
               Zahl noch einmal, oder dasselbe Feld eines anderen Elements aus demselben Puffer, zaehlt auch die. Legt es sie im Speicher des
-              Fadens oder der Gruppe ab, zaehlt alles, was es dort holt).
+              Fadens oder der Gruppe ab, zaehlt alles, was es dort holt. Fragt es erst, was es von dort oder von einem anderen Faden geholt
+              hat, zaehlt auch die Zahl, die dorthin ging).
 Nicht fraglich ist, was keinen Unterschied machen kann:
   im Gruppenspeicher  Wer dort danebengreift, bekommt nach der Vorschrift von D3D etwas Beliebiges, und wer danebenschreibt, macht alles darin
               ungueltig. Darauf kann sich kein Programm stuetzen. Bei Puffern kann es das: Daneben gelesen ist 0, daneben geschrieben ist nichts.
@@ -148,9 +149,9 @@ class Zahlen:
     """Die geprueften Zahlen eines Programms und alles, was dieselbe Art von Zahl ist, in Gruppen: woraus ein Wert nur durch  + Zahl, * Zahl, Weiten,
     Auswahl oder phi entstanden ist, was gleich gerechnet oder noch einmal von derselben Adresse gelesen ist, und Lesungen desselben Felds: gleicher
     Puffer, gleicher Weg zur Nummer bis auf das Element. Je Gruppe die Marken: welche kleinen negativen Zahlen dort "nichts" heissen, "V" = jede
-    negative, None = nicht zu sagen."""
+    negative, None = nicht zu sagen. `eigen` = ablage(m)"""
 
-    def __init__(z, m, g):
+    def __init__(z, m, g, eigen):
         z.m, z.zu, z.von, z.marken = m, {}, {}, collections.defaultdict(set)
         nr, erste = {v: ('k', k, m.wt[v][1]) for v, k in m.konst.items()}, {}
         for e in m.ein:                                  # gleiche Nummer = gleich gerechnet
@@ -173,8 +174,13 @@ class Zahlen:
                 if d is None or d.code != CAST and not schritt(m, v):
                     break
                 v = d.teile[0][1]
-            if art and d is not None and d.code in (SEL, PHI):
-                offen += [(t[1], wer, k, art) for t in (d.teile[:2] if d.code == SEL else d.teile[1:]) if t[0] != 'x']
+            if art and d is not None:                    # Was hier gefragt ist, ist auch dort gefragt, woher die Zahl kommt
+                her = ()
+                if d.code in (SEL, PHI):
+                    her = [t[1] for t in (d.teile[:2] if d.code == SEL else d.teile[1:]) if t[0] != 'x']
+                elif d.code == CALL and any(s in (m.ruf(d) or '') for s in FADEN):
+                    her = [a for a in m.args(d) if m.wt[a][1] == d.typ]
+                offen += [(a, wer, k, art) for a in (*her, *(a for legt, holt in eigen if v in holt for a in legt if raum(m, a) is None))]
         for v, x in marken.items():
             z.marken[z.gruppe(z.namen(v)[0])] |= x
         z.von = {v: z.gruppe(n) for v in (*z.von, *(e.wert for e in m.ein if e.wert is not None)) if v not in m.konst for n in z.namen(v) if n in z.zu}
@@ -471,7 +477,8 @@ def fragliche(m, frueher=None):
     schreibt = huelle((v for v, us in nutzer.items() if any(u.code != LOAD and u.code not in ZEIGER and not ruf(u, 'load') for u in us)),
                       lambda v: m.d(v).werte() if m.d(v) is not None and m.d(v).code in ZEIGER else ())
     # vorwaerts von jeder geprueften Zahl zu allem, was daran haengt
-    zahlen, eigen = Zahlen(m, geprueft(m, frueher)), ablage(m)
+    eigen = ablage(m)
+    zahlen = Zahlen(m, geprueft(m, frueher), eigen)
     prueft = huelle(zahlen.von, lambda v: [u.wert for u in nutzer[v] if u.code in WEITER or ruf(u, *WEITER_RUF)] +
                     [x for legt, holt in eigen if v in legt for x in holt])
     wache, aus = None, {}

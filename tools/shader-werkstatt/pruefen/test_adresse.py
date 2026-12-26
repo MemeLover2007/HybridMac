@@ -405,6 +405,17 @@ end:
         self.assertEqual([in_b(addresses(x, (-1, 0, 0))) for x in (program(own+t), after(program(own+t))[0], after(program(own+t), guard=False)[0])],
                          [[(LOAD, FAR-12)], [(LOAD, FAR-12)], [(LOAD, -12)]])
 
+    def test_a_question_about_a_copy_is_one_about_the_number(self):
+        """A copy comes from another thread or out of the memory of the thread or the group. If it can be "nothing", so can the number that went there, and
+        whatever else the program asks about that number holds for the copy."""
+        ask, end = '  %none = icmp eq i32 %o, -1\n  br i1 %none, label %end, label %go\ngo:\n', '  br label %end\nend:\n'
+        sign = '  %low = icmp slt i32 %n, 0\n  %r = select i1 %low, i32 0, i32 %n\n'+show('%r')
+        copies = ['  %%o = call i32 @air.simd_%s\n' % call for call in ('broadcast.u.i32(i32 %n, i16 0)', 'min.s.i32(i32 %n)', 'broadcast_first.u.i32(i32 %n)')]
+        copies += ['%s  store i32 %%n, ptr %s, align 4\n  %%o = load i32, ptr %s, align 4\n' % x for x in (('  %s = alloca i32, align 4\n', '%s', '%s'), ('', *2*('addrspace(3) %g',)))]
+        for copy in copies:
+            for body, kept in ((copy+read('v', '%n')+ask+end, 1), (copy+ask+read('v', '%o')+end, 0), (copy+sign+ask+read('v', '%o')+end, 1), (copy+read('v', '%n'), 0)):
+                self.assertEqual(after(program(body))[1]['fraglich'], kept, body)
+
     def test_programs_made_up_by_chance(self):
         for seed in range(40):
             with self.subTest(seed=seed):

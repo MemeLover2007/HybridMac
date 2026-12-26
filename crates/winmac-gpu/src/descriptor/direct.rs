@@ -63,11 +63,13 @@ pub(super) struct Raw {
     pub(super) stride: u32,
     /// The stand-in for typed accesses.
     pub(super) stand: u64,
+    /// Whether it is an unordered view.
+    pub(super) unordered: bool,
 }
 
 /// [`Raw`] of a shape, or that it has none. Written once, the head last; racing writers write the same.
 struct Row {
-    /// Bits 0-1: 0 not looked at yet, [`DIRECT`], [`KEPT`], [`OTHER`]; bits 32-63: the stride.
+    /// Bits 0-1: 0 not looked at yet, [`DIRECT`], [`KEPT`], [`OTHER`]; bit 2: [`UNORDERED`]; bits 32-63: the stride.
     head: AtomicU64,
     /// Bits 0-31: the size; bits 32-63: the records.
     sizes: AtomicU64,
@@ -80,6 +82,8 @@ const DIRECT: u64 = 1;
 const KEPT: u64 = 2;
 /// No buffer view.
 const OTHER: u64 = 3;
+/// Beside [`DIRECT`]: an unordered view.
+const UNORDERED: u64 = 4;
 
 const ROWS: usize = 256;
 const BLOCKS: usize = super::super::inline::SHAPES / ROWS;
@@ -127,6 +131,7 @@ fn derive(unordered: bool, resource: &[u32; 14], desc: &[u32; 16]) -> Result<Raw
         records: records.unwrap_or(0),
         stride: super::super::host::view_stride(&view) | super::super::host::view_kind(&view),
         stand: stand_in(d[0]).unwrap_or(0),
+        unordered,
     })
 }
 
@@ -157,7 +162,7 @@ fn learn(shape: usize, i: u32, generation: u32) -> Result<Raw, u64> {
                 row.sizes.store(u64::from(r.records) << 32 | u64::from(r.size), Ordering::Relaxed);
                 row.off.store(r.off, Ordering::Relaxed);
                 row.stand.store(r.stand, Ordering::Relaxed);
-                u64::from(r.stride) << 32 | DIRECT
+                u64::from(r.stride) << 32 | DIRECT | if r.unordered { UNORDERED } else { 0 }
             }
             Err(kind) => *kind,
         };
@@ -179,6 +184,7 @@ pub(super) fn raw_of(shape: usize, i: u32, generation: u32) -> Result<Raw, u64> 
                     records: (sizes >> 32) as u32,
                     stride: (head >> 32) as u32,
                     stand: row.stand.load(Ordering::Relaxed),
+                    unordered: head & UNORDERED != 0,
                 });
             }
             0 => {}
@@ -578,6 +584,7 @@ impl MetalHeap {
                         }
                     };
                     pages::name_covered(va, u64::from(size));
+                    given::mark(gpu, u64::from(size), Use::Constants);
                     batch.n[CONSTANTS] += 1;
                     Put {
                         entry: Entry { gpu, view: stand, metadata: u64::from(size) },
@@ -611,6 +618,7 @@ impl MetalHeap {
                     }
                 };
                 pages::name_covered(va, u64::from(raw.size));
+                given::mark(gpu, u64::from(raw.size), Use::view(raw.unordered));
                 batch.n[PLACED] += 1;
                 Put {
                     entry: Entry { gpu, view: raw.stand, metadata: u64::from(raw.size) },

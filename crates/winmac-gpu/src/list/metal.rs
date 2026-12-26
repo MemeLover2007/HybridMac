@@ -34,6 +34,7 @@ use crate::hold::ValueWait;
 use crate::metal::answers::{self, Freed};
 use crate::metal::stream::{Attachment, RenderStage};
 use crate::metal::texture::{MetalTexture, PoolHeapSpan};
+use crate::metal::given::{self, Use};
 use crate::metal::one_address;
 use crate::metal::{Handle, Stream, format};
 use crate::object::This;
@@ -1325,7 +1326,7 @@ impl Recording {
         let first = first.min(slices - 1);
         self.use_depth_twin(t, crate::metal::texture::DEPTH, true);
         // The title orders a write of a compute shader's stage here, and this is a render pass's.
-        self.current.stream.barrier();
+        self.current.stream.barrier_own();
         self.emit_clear(
             PendingClear {
                 resource,
@@ -1342,7 +1343,7 @@ impl Recording {
             },
             "an unordered clear of a depth texture without a twin",
         );
-        self.current.stream.barrier();
+        self.current.stream.barrier_own();
         crate::metal::texture::CLEARED_WITHOUT_TWIN.fetch_add(1, Ordering::Relaxed);
         true
     }
@@ -1631,7 +1632,7 @@ impl Recording {
         self.emit_clear_batch(flushed, why);
         // Strictly order the flushed standalone clear pass ahead of subsequent
         // passes/dispatches (deduplicated by `Stream::barrier` if a barrier follows).
-        self.current.stream.barrier();
+        self.current.stream.barrier_own();
     }
 
     fn flush_clears_for(&mut self, resource: This) {
@@ -1716,7 +1717,7 @@ impl Recording {
         }
         if cleared_mips > 0 {
             self.current.keep.push(t.clone());
-            self.current.stream.barrier();
+            self.current.stream.barrier_own();
         }
         cleared_mips
     }
@@ -1899,14 +1900,14 @@ impl Recording {
         }
         self.drain_scope_state = 0;
         if !self.texback_targets.is_empty() {
-            self.current.stream.barrier();
+            self.current.stream.barrier_own();
             for target in self.texback_targets.drain(..) {
                 if let Some((back, tex)) = crate::texback::record_metal(&mut self.current.stream, target) {
                     self.current.texbacks.push(back);
                     self.current.keep.push(tex);
                 }
             }
-            self.current.stream.barrier();
+            self.current.stream.barrier_own();
         }
         self.wrap_cache = [None; 8];
         self.root_cache = [None; 16];
@@ -2237,7 +2238,7 @@ impl Recording {
                                 None
                             };
                             let value = match cached_place {
-                                Some(place) => self.root_view_value(u.dword, place),
+                                Some(place) => self.root_view_value(u.dword, root_addr.unwrap_or(0), place),
                                 None => self.user_value(compute, u.slot, u.root, u.dword),
                             };
                             if let Some(v) = values.get_mut(u.index as usize) {
@@ -2375,7 +2376,7 @@ impl Recording {
                     // lays them out after an odd count of constants.
                     out.resize(out.len().next_multiple_of(8), 0);
                     if let Some((va, len)) = fix {
-                        arg_fixes.push(ArgFix::Gpu { byte: out.len(), va, len });
+                        arg_fixes.push(ArgFix::Gpu { byte: out.len(), va, len, uav: matches!(param.kind, ParamKind::Uav) });
                     }
                     out.extend(gpu.to_le_bytes());
                 }
@@ -2557,11 +2558,15 @@ impl Recording {
         }
     }
 
-    fn root_view_value(&self, dword: u32, place: Option<crate::metal::memory::Place>) -> Option<u32> {
+    /// `address`: the root view, which is at `place`.
+    fn root_view_value(&self, dword: u32, address: u64, place: Option<crate::metal::memory::Place>) -> Option<u32> {
         if dword == winmac_shader::emit::ROOT_VIEW_OFFSET {
             return Some(place.map_or(0, |p| p.wrap_offset as u32));
         }
         let uav = u32::from(dword == winmac_shader::emit::ROOT_UAV_VIEW);
+        if let Some(p) = &place {
+            crate::metal::memory::mark_root_view(address, p.gpu, Use::root(uav != 0));
+        }
         Some(self.view_twin().and_then(|t| t.pair_index(place.and_then(|p| p.id))).map_or(0, |index| index + uav))
     }
 
@@ -2595,7 +2600,7 @@ impl Recording {
                     crate::metal::pages::name_holding(address, 1);
                 }
                 let place = (address != 0).then(|| self.translate_root_view_cached(address)).flatten();
-                return self.root_view_value(dword, place);
+                return self.root_view_value(dword, address, place);
             }
             (Some(Root::View(address)), RootType::Descriptor) if dword < 2 => {
                 // The shader reads title memory there through the page table:
@@ -2902,7 +2907,7 @@ impl Recording {
                 self.emit_clear_batch(rest, "another pass opens");
                 // Order flushed clears before the pass that follows them so TBDR overlap
                 // can never run a bindless reader concurrently with an unmatched clear pass.
-                self.current.stream.barrier();
+                self.current.stream.barrier_own();
             }
         }
         if colors.iter().all(|(a, _)| a.texture == 0) && depth.is_none() {
@@ -2965,6 +2970,10 @@ impl Recording {
     /// Metal staging buffers for a triangle-list draw of `rects * 6` vertices from 0.
     fn bind_draw_rects(&mut self, expand: Option<(u32, u32)>) -> Option<&'static crate::pipeline::metal::MetalPipeline> {
         let p = crate::pipeline::metal_pipeline(self.pipeline as This).filter(|p| !p.compute)?;
+        if given::on() && p.layout.stages.iter().any(|s| s.memory.is_some()) {
+            // None has so far.
+            given::distrust("a drawing program that finds memory through the page table", 0);
+        }
         // mac (`WINMAC_HAIR_ATOMIC64`): never set without it.
         if p.locks_alone != self.locks_alone {
             self.end_pass();
@@ -3082,7 +3091,7 @@ impl Recording {
             && (expand.is_some() || (self.pass_vb_valid & p.vertex_slots) != p.vertex_slots);
         if need_vb {
             let zeros = crate::metal::pages::zeros().unwrap_or(0);
-            let mut fixes = [(0usize, 0u64, 0u64); 16];
+            let mut fixes = [(0usize, 0u64, 0u64, 0u64); 16];
             let mut n_fixes = 0usize;
             let mut buffers = [(0u32, 0 as Handle, 0u64, 0u32); 16];
             let mut n_bufs = 0usize;
@@ -3100,7 +3109,7 @@ impl Recording {
                         .and_then(|v| Some((self.translate_cached(v.address, u64::from(v.size))?, v.stride)));
                     match (place, v) {
                         (Some((p, stride)), Some(v)) => {
-                            fixes[n_fixes] = (k, v.address, u64::from(v.size));
+                            fixes[n_fixes] = (k, v.address, u64::from(v.size), p.gpu);
                             n_fixes += 1;
                             (slot, p.handle, p.offset, stride)
                         }
@@ -3112,8 +3121,8 @@ impl Recording {
             let s = &mut self.current.stream;
             s.vertex_buffers(&buffers[..n_bufs]);
             // Per buffer k: its handle and offset, operands 2 + 4k and 3 + 4k.
-            for &(k, va, len) in &fixes[..n_fixes] {
-                s.fix_place(2 + 4 * k, 3 + 4 * k, va, len);
+            for &(k, va, len, gpu) in &fixes[..n_fixes] {
+                s.fix_place_for(2 + 4 * k, 3 + 4 * k, va, len, gpu, Use::Vertices);
             }
             if expand.is_some() {
                 self.pass_vb_valid &= !p.vertex_slots;
@@ -3714,14 +3723,14 @@ extern "system" fn draw_indexed(this: This, indices: u32, instances: u32, first:
                 Some(sizes) => {
                     let indices_at = crate::metal::stream::GeometryIndices { wide, address: place.gpu };
                     r.current.stream.draw_geometry(sizes, Some(indices_at), indices, instances, first, base, first_instance);
-                    r.current.stream.fix_gpu(1, address, u64::from(size));
+                    r.current.stream.fix_gpu(1, address, u64::from(size), Use::Indices);
                 }
                 None => {
                     let skip = u64::from(first) * if wide { 4 } else { 2 };
                     let offset = place.offset + skip;
                     let emit = |s: &mut crate::metal::Stream| {
                         s.draw_indexed(kind, indices, wide, (place.handle, offset), instances, base, first_instance);
-                        s.fix_place(3, 4, address + skip, u64::from(size).saturating_sub(skip).max(1));
+                        s.fix_place_for(3, 4, address + skip, u64::from(size).saturating_sub(skip).max(1), place.gpu + skip, Use::Indices);
                     };
                     emit(&mut r.current.stream);
                     r.capture_wire(p, &emit);
@@ -3750,6 +3759,16 @@ extern "system" fn dispatch_mesh(this: This, x: u32, y: u32, z: u32) {
 
 extern "system" fn dispatch_mesh_x(this: This, x: u32, _flags: u64, _indirect: u64, _payload: u64) {
     dispatch_mesh(this, x, 1, 1);
+}
+
+/// `WINMAC_M4_VIS_ALIAS=3`: [`crate::metal::Stream::ANY_MEMORY`] for a dispatch of `p`, if its program finds title memory
+/// through the page table.
+fn any_memory(p: &crate::pipeline::metal::MetalPipeline) -> u64 {
+    if !given::on() || p.layout.stages.iter().all(|s| s.memory.is_none()) {
+        return 0;
+    }
+    given::count_anywhere();
+    if given::rules() { crate::metal::Stream::ANY_MEMORY } else { 0 }
 }
 
 /// Whether a dispatch with title pipeline `pipeline` is held back, as the
@@ -3839,9 +3858,10 @@ pub(crate) fn structures(list: This, f: impl FnOnce(&mut Stream) -> Vec<crate::m
         if crate::mac_switches::drain_scope_diag() {
             r.drain_scope_state = 3;
         }
-        r.current.stream.barrier();
+        // (What the builds read of the title's memory they name themselves: `Stream::NEAR`.)
+        r.current.stream.barrier_own();
         let kept = f(&mut r.current.stream);
-        r.current.stream.barrier();
+        r.current.stream.barrier_own();
         r.current.structures.extend(kept);
     });
     true
@@ -3864,9 +3884,9 @@ pub(crate) fn spatial_upscale(list: This, src: This, dst: This, input: [u32; 2],
         r.flush_clears_for(dst);
         r.end_pass();
         r.fresh(&source);
-        r.current.stream.barrier();
+        r.current.stream.barrier_own();
         r.current.stream.spatial_upscale(source.handle, target.handle, input, output);
-        r.current.stream.barrier();
+        r.current.stream.barrier_own();
         target.gpu_wrote();
         r.current.keep.extend([source, target]);
         r.note_texback(dst);
@@ -3936,7 +3956,7 @@ pub(crate) fn temporal_upscale(list: This, desc: &crate::external::TemporalUpsca
         if let Some(ref m) = motion { r.fresh(m); }
         if let Some(ref e) = exposure { r.fresh(e); }
         if let Some(ref rx) = reactive { r.fresh(rx); }
-        r.current.stream.barrier();
+        r.current.stream.barrier_own();
         r.current.stream.temporal_upscale(
             color.handle,
             depth.as_ref().map_or(0, |t| t.handle),
@@ -3954,7 +3974,7 @@ pub(crate) fn temporal_upscale(list: This, desc: &crate::external::TemporalUpsca
             [desc.near_plane, desc.far_plane, desc.fov_deg, desc.delta_time],
             desc.flags,
         );
-        r.current.stream.barrier();
+        r.current.stream.barrier_own();
         // `WINMAC_WIRE_OVERLAY`: the wires kept so far are drawn over the output right after this upscale,
         // in submission order (`metal::queue`), so before any pass recorded after it in this list.
         let wire_replay = crate::metal::wire_overlay::on()
@@ -4077,9 +4097,10 @@ fn dispatch_with(this: This, asked: [u32; 3], flags: u32) {
             r.current.stream.barrier();
         }
         r.last_compute = crate::pipeline::metal::called(r.last_compute, now, wait);
+        let called = [p.threads[0], p.threads[1], p.threads[2] | any_memory(p)];
         if p.ordered_cs {
             // Ordered work must stay outside the optionally sorted early-compute epoch.
-            r.current.stream.dispatch(p.handle, p.threads, heaps, &args, groups);
+            r.current.stream.dispatch(p.handle, called, heaps, &args, groups);
         } else if early_mode >= 1 && p.no_auto_barrier {
             static EARLY_TAGGED: AtomicU64 = AtomicU64::new(0);
             let n = EARLY_TAGGED.fetch_add(1, Ordering::Relaxed) + 1;
@@ -4093,7 +4114,7 @@ fn dispatch_with(this: This, asked: [u32; 3], flags: u32) {
                     "WINMAC_M4_EARLY_COMPUTE_OPT: early-compute dispatch stats"
                 );
             }
-            r.current.stream.dispatch_early(p.handle, p.threads, heaps, &args, groups, true, early_mode >= 2);
+            r.current.stream.dispatch_early(p.handle, called, heaps, &args, groups, true, early_mode >= 2);
         } else if early_mode >= 1 && mid {
             static MID_TAGGED: AtomicU64 = AtomicU64::new(0);
             let n = MID_TAGGED.fetch_add(1, Ordering::Relaxed) + 1;
@@ -4106,9 +4127,9 @@ fn dispatch_with(this: This, asked: [u32; 3], flags: u32) {
                 );
             }
             // Strictly order-preserving (`sort_epoch = false`): elides synthetic bar_auto only.
-            r.current.stream.dispatch_early(p.handle, p.threads, heaps, &args, groups, true, false);
+            r.current.stream.dispatch_early(p.handle, called, heaps, &args, groups, true, false);
         } else {
-            r.current.stream.dispatch(p.handle, p.threads, heaps, &args, groups);
+            r.current.stream.dispatch(p.handle, called, heaps, &args, groups);
         }
         r.current.stream.fix_bytes(&arg_fixes);
         if p.ordered_cs {
@@ -4344,7 +4365,7 @@ fn record_barriers(this: This, count: u32, barriers: *const super::Barrier) {
         &[],
         &[],
         diag_tag,
-        None,
+        (None, given::rules().then(given::changed).filter(|_| given::none())),
     );
 }
 
@@ -4369,7 +4390,7 @@ fn barrier_apply(
     uav_discards: &[DiscardRange],
     clear_flush: &[This],
     diag_tag: u64,
-    narrow: Option<u64>,
+    (narrow, near): (Option<u64>, Option<u64>),
 ) {
     with_state(this, |r| {
         if let Some(why) = global {
@@ -4421,8 +4442,8 @@ fn barrier_apply(
         }
         if need_barrier {
             let emit_frag = frag_only && syncs.is_empty() && tbdr_overlap_opt();
-            if let Some(since) = narrow.filter(|_| syncs.is_empty() && global.is_none()) {
-                r.current.stream.barrier_narrow(emit_frag, diag_tag, since);
+            if global.is_none() && (narrow.is_some() || given::rules()) {
+                r.current.stream.barrier_about(emit_frag, diag_tag, narrow.filter(|_| syncs.is_empty()), near);
             } else if diag_tag != 0 {
                 r.current.stream.barrier_with_diag(emit_frag, diag_tag);
             } else if emit_frag {
@@ -5103,6 +5124,41 @@ unsafe fn analyze_barrier_groups_full(
     Ok(plan)
 }
 
+/// `WINMAC_M4_VIS_ALIAS=3`: what the barrier of a call needs `MTL4VisibilityOptionResourceAlias` for, as bits of
+/// [`given::why`]; 0: no bytes of the buffers it names were written through one GPU address and used through another. Textures
+/// never do: one has memory of its own, or its place in a heap of the layer's, where what lies at the same place has the same
+/// address.
+///
+/// # Safety
+/// As [`needs_alias`].
+unsafe fn clashes(groups: &[BarrierGroup]) -> u32 {
+    use given::why;
+    let mut needs = 0;
+    for g in groups.iter().filter(|g| g.count != 0) {
+        match g.kind {
+            GROUP_TEXTURE => continue,
+            GROUP_BUFFER if !g.records.is_null() && g.count <= RECORDS_READ => {}
+            _ => {
+                // A record about everything.
+                if !given::none() {
+                    needs |= why::GLOBAL;
+                }
+                continue;
+            }
+        }
+        for i in 0..g.count as usize {
+            // SAFETY: `g.count` records of this kind, the resource's pointer that far in each.
+            let resource = unsafe { g.records.add(i * BUFFER_RECORD.0 + BUFFER_RECORD.1).cast::<This>().read_unaligned() };
+            needs |= match crate::resource::buffer_bytes(resource) {
+                Some((at, bytes)) => given::buffer(at as u64, bytes),
+                None if given::none() => 0,
+                None => why::UNKNOWN,
+            };
+        }
+    }
+    needs
+}
+
 /// `WINMAC_M4_VIS_ALIAS=2`: what the barrier of a call needs `MTL4VisibilityOptionResourceAlias` for, as bits of
 /// [`one_address::why`]; 0: nothing, all it names has one GPU address.
 ///
@@ -5215,7 +5271,7 @@ fn record_barrier_groups(this: This, count: u32, groups: *const u8) {
             return;
         }
         if count > GROUPS_READ || groups.is_null() {
-            barrier_apply(this, Some("barrier group: not read"), true, &[], Vec::new(), false, false, false, &[], &[], &[], unread_diag, None);
+            barrier_apply(this, Some("barrier group: not read"), true, &[], Vec::new(), false, false, false, &[], &[], &[], unread_diag, (None, None));
             return;
         }
         // SAFETY: the title passes `count` valid `D3D12_BARRIER_GROUP` entries.
@@ -5230,7 +5286,7 @@ fn record_barrier_groups(this: This, count: u32, groups: *const u8) {
             )
         };
         match analyzed {
-            Err(why) => barrier_apply(this, Some(why), true, &[], Vec::new(), false, false, false, &[], &[], &[], unread_diag, None),
+            Err(why) => barrier_apply(this, Some(why), true, &[], Vec::new(), false, false, false, &[], &[], &[], unread_diag, (None, None)),
             Ok(plan) => {
                 GROUP_COUNTS[1].fetch_add(1, Ordering::Relaxed);
                 GROUP_COUNTS[2].fetch_add(plan.records[0], Ordering::Relaxed);
@@ -5259,7 +5315,7 @@ fn record_barrier_groups(this: This, count: u32, groups: *const u8) {
                                 if r.pending_clears.len() != before {
                                     // Order any flushed standalone clear pass ahead of subsequent
                                     // passes/dispatches (prevents TBDR_OVERLAP / TBDR_R2R race).
-                                    r.current.stream.barrier();
+                                    r.current.stream.barrier_own();
                                 }
                             }
                             for &d in &plan.discards {
@@ -5284,7 +5340,13 @@ fn record_barrier_groups(this: This, count: u32, groups: *const u8) {
                     return;
                 }
                 let global_why = plan.global.or_else(|| plan.clear_flush_all.then_some("barrier group: global"));
-                // Before the list is locked: it looks at the title's memory.
+                // Before the list is locked: both look at the title's memory.
+                let near = given::on().then(given::changed).filter(|_| {
+                    // SAFETY: the groups just read.
+                    let needs = unsafe { clashes(std::slice::from_raw_parts(groups.cast::<BarrierGroup>(), count as usize)) };
+                    given::count(needs);
+                    needs == 0 && given::rules()
+                });
                 let narrow = one_address::on().then(one_address::changed).filter(|_| {
                     // SAFETY: the groups just read.
                     let needs = unsafe {
@@ -5306,7 +5368,7 @@ fn record_barrier_groups(this: This, count: u32, groups: *const u8) {
                     &plan.uav_discards,
                     &plan.clear_flush,
                     plan.diag_tag,
-                    narrow,
+                    (narrow, near),
                 );
             }
         }
@@ -5324,7 +5386,7 @@ fn record_barrier_groups(this: This, count: u32, groups: *const u8) {
         ))
     };
     match read {
-        Err(why) => barrier_apply(this, Some(why), true, &[], Vec::new(), false, false, false, &[], &[], &[], unread_diag, None),
+        Err(why) => barrier_apply(this, Some(why), true, &[], Vec::new(), false, false, false, &[], &[], &[], unread_diag, (None, None)),
         Ok((textures, records)) => {
             GROUP_COUNTS[1].fetch_add(1, Ordering::Relaxed);
             GROUP_COUNTS[2].fetch_add(records[0], Ordering::Relaxed);
@@ -5334,7 +5396,7 @@ fn record_barrier_groups(this: This, count: u32, groups: *const u8) {
             // is open while one waits (a clear ends it): whatever reads the target runs the clear first, a
             // pass that opens, a dispatch, a copy, the segment's end. A barrier reads nothing, so a clear of
             // a texture it names goes on waiting.
-            barrier_apply(this, None, true, &textures, Vec::new(), true, true, false, &[], &[], &[], unread_diag, None);
+            barrier_apply(this, None, true, &textures, Vec::new(), true, true, false, &[], &[], &[], unread_diag, (None, None));
         }
     }
 }
@@ -5628,8 +5690,8 @@ extern "system" fn copy_memory(this: This, dst: u64, src: u64, len: u64, _flags:
         // synchronize via the bridge fence when switching to/from compute or render
         // encoders, so consecutive buffer copies coalesce into one blit encoder.
         r.current.stream.copy((from.handle, from.offset), (to.handle, to.offset), bytes);
-        r.current.stream.fix_place(0, 1, src, bytes);
-        r.current.stream.fix_place(2, 3, dst, bytes);
+        r.current.stream.fix_place_for(0, 1, src, bytes, from.gpu, Use::From);
+        r.current.stream.fix_place_for(2, 3, dst, bytes, to.gpu, Use::To);
         r.current.gpu_writes.push((dst as usize, bytes as usize));
         if bytes <= 8 && crate::metal::recovery::on() {
             r.current.small_copies.extend(crate::metal::recovery::Small::of(dst, src, bytes));
@@ -5672,19 +5734,19 @@ impl Recording {
         let len = u64::from(stride) * u64::from(max - 1) + [16, 20, 12, 12][kind];
         let address = |resource: This, offset: u64| crate::resource::buffer_bytes(resource).map(|(base, _)| base as u64 + offset);
         let records_va = address(records, offset).unwrap_or(0);
-        let Some(at) = (records_va != 0)
-            .then(|| self.translate_cached(records_va, len).filter(|p| p.left as u64 >= len).map(|p| (p.handle, p.offset)))
+        let Some((at, records_gpu)) = (records_va != 0)
+            .then(|| self.translate_cached(records_va, len).filter(|p| p.left as u64 >= len).map(|p| ((p.handle, p.offset), p.gpu)))
             .flatten()
         else {
             return why(2, "records outside wrap");
         };
         let count_va = (!count.is_null()).then(|| address(count, count_offset)).flatten();
-        let counted = match count.is_null() {
-            true => None,
+        let (counted, count_gpu) = match count.is_null() {
+            true => (None, 0),
             false => match count_va
-                .and_then(|va| self.translate_cached(va, 4).filter(|p| p.left >= 4).map(|p| (p.handle, p.offset)))
+                .and_then(|va| self.translate_cached(va, 4).filter(|p| p.left >= 4).map(|p| ((p.handle, p.offset), p.gpu)))
             {
-                Some(c) => Some(c),
+                Some((c, gpu)) => (Some(c), gpu),
                 None => return why(3, "count outside wrap"),
             },
         };
@@ -5706,15 +5768,15 @@ impl Recording {
         // the count (5 and 6).
         let fix_indirect = |s: &mut crate::metal::Stream| {
             if ind_zeros() {
-                s.fix_counts(1, 2, records_va, len);
+                s.fix_counts(1, 2, records_va, len, records_gpu);
                 if let Some(va) = count_va {
-                    s.fix_counts(5, 6, va, 4);
+                    s.fix_counts(5, 6, va, 4, count_gpu);
                 }
                 return;
             }
-            s.fix_place(1, 2, records_va, len);
+            s.fix_place_for(1, 2, records_va, len, records_gpu, Use::Counts);
             if let Some(va) = count_va {
-                s.fix_place(5, 6, va, 4);
+                s.fix_place_for(5, 6, va, 4, count_gpu, Use::Counts);
             }
         };
         let widest = crate::indirect::widest();
@@ -5797,6 +5859,7 @@ impl Recording {
                 threads[2] |= crate::metal::stream::Stream::DISPATCH_NO_AUTO_BARRIER;
             }
             self.last_compute = crate::pipeline::metal::called(self.last_compute, (p.handle, threads[2] != p.threads[2]), false);
+            threads[2] |= any_memory(p);
             let what = Indirect::Dispatch { pipeline: p.handle, threads, heaps, arguments: &arguments };
             self.current.stream.indirect(what, at, stride, max, counted, widest);
             fix_indirect(&mut self.current.stream);
@@ -5860,7 +5923,7 @@ impl Recording {
                 if idx_rects == 0 {
                     return true;
                 }
-                Some((place.handle, place.offset, wide, idx_rects, address, u64::from(size)))
+                Some((place.handle, place.offset, wide, idx_rects, address, u64::from(size), place.gpu))
             } else {
                 None
             };
@@ -5891,16 +5954,16 @@ impl Recording {
                 let avail = u64::from(v.size).min(place.left as u64);
                 let src_verts = (avail / u64::from(v.stride)).min(u64::from(u32::MAX)) as u32;
                 let max_rects = match rect_index {
-                    Some((_, _, _, idx_rects, _, _)) => idx_rects,
+                    Some((_, _, _, idx_rects, ..)) => idx_rects,
                     None => src_verts / 3,
                 };
                 if src_verts == 0 || max_rects == 0 {
                     continue;
                 }
-                expands.push((slot, place.handle, place.offset, v.stride, src_verts, max_rects, v.address, u64::from(v.size), elems));
+                expands.push((slot, place.handle, place.offset, v.stride, src_verts, max_rects, v.address, u64::from(v.size), place.gpu, elems));
             }
             if !expands.is_empty() {
-                for (slot, handle, offset, stride_v, src_verts, max_rects, va, vsize, elems) in expands {
+                for (slot, handle, offset, stride_v, src_verts, max_rects, va, vsize, gpu, elems) in expands {
                     self.current.stream.expand_rects_indirect(
                         slot,
                         handle,
@@ -5911,9 +5974,9 @@ impl Recording {
                         rect_index.map(|(h, o, w, ..)| (h, o, w)),
                         &elems,
                     );
-                    self.current.stream.fix_place(1, 2, va, vsize);
-                    if let Some((_, _, _, _, idx_va, idx_len)) = rect_index {
-                        self.current.stream.fix_place(6, 7, idx_va, idx_len);
+                    self.current.stream.fix_place_for(1, 2, va, vsize, gpu, Use::Vertices);
+                    if let Some((_, _, _, _, idx_va, idx_len, idx_gpu)) = rect_index {
+                        self.current.stream.fix_place_for(6, 7, idx_va, idx_len, idx_gpu, Use::Indices);
                     }
                 }
                 let what = match rect_index {
@@ -5922,8 +5985,8 @@ impl Recording {
                 };
                 self.current.stream.indirect(what, at, stride, max, counted, widest);
                 fix_indirect(&mut self.current.stream);
-                if let Some((_, _, _, _, idx_va, idx_len)) = rect_index {
-                    self.current.stream.fix_place(10, 11, idx_va, idx_len);
+                if let Some((_, _, _, _, idx_va, idx_len, idx_gpu)) = rect_index {
+                    self.current.stream.fix_place_for(10, 11, idx_va, idx_len, idx_gpu, Use::Indices);
                 }
                 return true;
             }
@@ -5964,11 +6027,11 @@ impl Recording {
             s.indirect(what, at, stride, max, counted, widest);
             fix_indirect(s);
             // An indexed one's index buffer: operands 10 and 11 (plain) or operand 12 (geometry GPU address).
-            if let Some((_, _, _, _, va, len)) = index {
+            if let Some((_, _, gpu, _, va, len)) = index {
                 if geometry.is_some() {
-                    s.fix_gpu(12, va, len);
+                    s.fix_gpu(12, va, len, Use::Indices);
                 } else {
-                    s.fix_place(10, 11, va, len);
+                    s.fix_place_for(10, 11, va, len, gpu, Use::Indices);
                 }
             }
         };
@@ -6173,11 +6236,11 @@ impl Recording {
                     self.end_pass();
                     self.fresh(&from);
                     let s = &mut self.current.stream;
-                    s.barrier();
+                    s.barrier_own();
                     s.download(from.handle, level, slice, origin, src_size, buf.handle, 0, row, image);
-                    s.barrier();
+                    s.barrier_own();
                     s.upload(buf.handle, 0, row, image, to.handle, to_level, to_slice, at, dst_size);
-                    s.barrier();
+                    s.barrier_own();
                     to.gpu_wrote();
                     self.current.keep.extend([from, to]);
                     self.current.temp_buffers.push(TempBuffer(buf.handle));
@@ -6205,11 +6268,11 @@ impl Recording {
                     self.use_depth_twin(&from, crate::metal::texture::DEPTH, false);
                     self.use_depth_twin(&to, crate::metal::texture::DEPTH, true);
                     let s = &mut self.current.stream;
-                    s.barrier();
+                    s.barrier_own();
                     s.download(from.handle, level, slice, origin, size, buf.handle, 0, row, image);
-                    s.barrier();
+                    s.barrier_own();
                     s.upload(buf.handle, 0, row, image, to.handle, to_level, to_slice, at, size);
-                    s.barrier();
+                    s.barrier_own();
                     to.gpu_wrote();
                     self.current.keep.extend([from, to]);
                     self.current.temp_buffers.push(TempBuffer(buf.handle));
@@ -6245,11 +6308,11 @@ impl Recording {
                 let do_bracket = bracket && !omit;
                 let s = &mut self.current.stream;
                 if do_bracket {
-                    s.barrier();
+                    s.barrier_own();
                 }
                 s.copy_texture((source, level, slice), origin, size, (to.handle, to_level, to_slice), at);
                 if do_bracket {
-                    s.barrier();
+                    s.barrier_own();
                 }
                 to.gpu_wrote();
                 if !self.pending_uav_discards.is_empty() {
@@ -6282,12 +6345,12 @@ impl Recording {
                     self.end_pass();
                     let s = &mut self.current.stream;
                     if !omit {
-                        s.barrier();
+                        s.barrier_own();
                     }
                     s.upload(place.handle, place.offset, pitch, image, to.handle, level, slice, at, size);
-                    s.fix_place(0, 1, base as u64 + offset, bytes);
+                    s.fix_place_for(0, 1, base as u64 + offset, bytes, place.gpu, Use::From);
                     if !omit {
-                        s.barrier();
+                        s.barrier_own();
                     }
                 } else {
                     let alloc = (bytes as usize).next_multiple_of(65536);
@@ -6297,11 +6360,11 @@ impl Recording {
                     self.end_pass();
                     let s = &mut self.current.stream;
                     if !omit {
-                        s.barrier();
+                        s.barrier_own();
                     }
                     s.upload(buf.handle, 0, pitch, image, to.handle, level, slice, at, size);
                     if !omit {
-                        s.barrier();
+                        s.barrier_own();
                     }
                     self.current.buffer_uploads.push(BufferUpload {
                         src_va: base as u64 + offset,
@@ -6341,13 +6404,13 @@ impl Recording {
                     self.fresh(&from);
                     let s = &mut self.current.stream;
                     if !omit {
-                        s.barrier();
+                        s.barrier_own();
                     }
                     s.download(from.handle, level, slice, origin, size, place.handle, place.offset, pitch, image);
-                    s.fix_place(9, 10, base as u64 + offset, bytes);
+                    s.fix_place_for(9, 10, base as u64 + offset, bytes, place.gpu, Use::To);
                     self.current.gpu_writes.push(((base as u64 + offset) as usize, bytes as usize));
                     if !omit {
-                        s.barrier();
+                        s.barrier_own();
                     }
                 } else {
                     let alloc = (bytes as usize).next_multiple_of(65536);
@@ -6358,11 +6421,11 @@ impl Recording {
                     self.fresh(&from);
                     let s = &mut self.current.stream;
                     if !omit {
-                        s.barrier();
+                        s.barrier_own();
                     }
                     s.download(from.handle, level, slice, origin, size, buf.handle, 0, pitch, image);
                     if !omit {
-                        s.barrier();
+                        s.barrier_own();
                     }
                     self.current.buffer_downloads.push(BufferDownload {
                         dst_va: base as u64 + offset,
@@ -6403,7 +6466,7 @@ impl Recording {
         let omit = m4_omit_tex_copy_bookends();
         self.end_pass();
         if !omit {
-            self.current.stream.barrier();
+            self.current.stream.barrier_own();
         }
         let mut all = true;
         for slice in 0..layers {
@@ -6413,7 +6476,7 @@ impl Recording {
             }
         }
         if !omit {
-            self.current.stream.barrier();
+            self.current.stream.barrier_own();
         }
         all
     }
@@ -6557,7 +6620,7 @@ fn clear_unordered(this: This, cpu: u64, values: *const [u32; 4], float: bool, c
             let uniform_byte = v0 == u32::from_ne_bytes([byte; 4]);
             if vals == [0; 4] || (channels == 1 && uniform_byte) {
                 r.current.stream.fill(place.handle, place.offset, avail, byte);
-                r.current.stream.fix_place(0, 1, va, avail);
+                r.current.stream.fix_place_for(0, 1, va, avail, place.gpu, Use::Clear);
             } else {
                 let dwords = (avail / 4) as u32;
                 if dwords > 0 {
@@ -6570,7 +6633,7 @@ fn clear_unordered(this: This, cpu: u64, values: *const [u32; 4], float: bool, c
                         0,
                         vals,
                     );
-                    r.current.stream.fix_place(1, 2, va, avail);
+                    r.current.stream.fix_place_for(1, 2, va, avail, place.gpu, Use::Clear);
                 }
             }
             r.current.gpu_writes.push((va as usize, avail as usize));

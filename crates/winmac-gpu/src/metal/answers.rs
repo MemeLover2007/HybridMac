@@ -144,7 +144,9 @@ fn mark(words: &mut Vec<u64>, at: usize) {
 
 /// The barrier between two batches the library gets as one: what the first one answered may be read in the second.
 pub(super) fn between() -> u64 {
-    Stream::BARRIER_WORD | if on() { Stream::BARRIER_FREES } else { 0 }
+    // (Asked as a submission is put together, when all its addresses are known: a clash found later is not about it.)
+    let near = if super::given::rules() && super::given::none() { Stream::NEAR } else { 0 };
+    Stream::BARRIER_WORD | near | if on() { Stream::BARRIER_FREES } else { 0 }
 }
 
 /// `D3D12_BARRIER_SYNC` stages in which no program of the title and no draw runs: `COPY`, `RESOLVE`,

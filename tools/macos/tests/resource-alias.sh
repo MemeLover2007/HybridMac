@@ -1,13 +1,14 @@
 #!/bin/sh
-# Memory with two GPU addresses must read the same through both, with WINMAC_M4_VIS_ALIAS=1 and =2. Needs a GPU with Metal 4, no game.
+# Memory with two GPU addresses must read the same through both, with WINMAC_M4_VIS_ALIAS=1, =2 and =3. Needs a GPU with Metal 4, no game.
 #
 # Builds the Objective-C source inside metal-bridge.sh with a main of its own, and hands command words to its real submit. One piece of memory has two Metal
-# buffers (two addresses), another has one. Programs write through one address and read through the other, in chains written down here and in random ones; the
-# words' barriers are marked as winmac.exe marks them: with bit 35 only where all that they name has one address. Every number read must be the one written last.
+# buffers (two addresses), another has one, a third has two of which one is used. Programs write through one address and read through the other, in chains written
+# down here and in random ones; the words' barriers are marked as winmac.exe marks them: with bit 35 only where all that they name has one address, with bit 36 only
+# where none of it is written through one and used through the other. Every number read must be the one written last.
 #
 #   resource-alias.sh [ROUNDS]      each chain so often (default 6), and 40 random ones a round
 #
-# The last run marks every barrier with bit 35, also where it is wrong. No barrier is missing there, they only lack the option: if that does not find old
+# Two more runs mark every barrier with bit 35 or 36, also where it is wrong. No barrier is missing there, they only lack the option: if they do not find old
 # numbers, the other runs prove nothing on this GPU.
 set -eu
 root="$(cd "$(dirname "$0")/../../.." && pwd)"
@@ -32,19 +33,19 @@ fragment void look(P p [[stage_in]], constant A &a [[buffer(2)]]) { uint i = uin
 vertex P vsee(uint i [[vertex_id]], constant A &a [[buffer(2)]]) { uint k = i / 3; if (a.p[k] != of(k, a.value)) atomic_fetch_add_explicit(a.found, 1, memory_order_relaxed); return { float4(-2, -2, 0, 1) }; }
 )MSL";
 struct args { u64 p, found; uint32_t value, count; };
-enum { BYTES = 1 << 20, SLOTS = 4096, NARROW = 35 };
-static id<MTLBuffer> twice[2], once, copied, found;     // the same pages twice; memory with one address; the library's copies go there; numbers that were old
+enum { BYTES = 1 << 20, SLOTS = 4096, NARROW = 35, NEAR = 36, ANY = 33, START = 38 };
+static id<MTLBuffer> twice[2], once, lone[2], copied, found;     // the same pages twice; memory with one address; the same pages twice, used through the first; the library's copies go there; numbers that were old
 static id<MTLTexture> target;
 static u64 p_put, p_see, p_look, p_vsee;
 static u64 words[1 << 15], n_words, serial_no;
 static struct args args[SLOTS];
-static uint32_t n_args, count, value[2], next_value = 1;       // value: what the memory with two addresses and that with one hold
+static uint32_t n_args, count, value[3], next_value = 1;       // value: what the memory with two addresses, that with one and the third hold
 static int all_narrow, in_pass;
 static _Atomic u64 completion, errors, gpu_ns;
 
 static u64 handle(id o) { return (u64)(uintptr_t)(__bridge void *)o; }
 static void word(u64 kind, u64 flags, int n, const u64 *o) { words[n_words++] = kind | (u64)(n + 1) << 16 | flags; for (int i = 0; i < n; i++) words[n_words++] = o[i]; }
-static void barrier(int narrow) { word(K_BARRIER, narrow || all_narrow ? 1ull << NARROW : 0, 0, NULL); }
+static void barrier(int narrow, int near) { word(K_BARRIER, (narrow || all_narrow ? 1ull << NARROW : 0) | (near || all_narrow ? 1ull << NEAR : 0), 0, NULL); }
 static struct args *arg(u64 at, uint32_t v)
 {
     struct args *a = &args[n_args];
@@ -52,7 +53,8 @@ static struct args *arg(u64 at, uint32_t v)
     n_args++;
     return a;
 }
-static void dispatch(u64 pipeline, id<MTLBuffer> b, uint32_t v) { word(K_DISPATCH, 0, 11, (u64[]){ pipeline, 0, 0, (u64)(uintptr_t)arg(b.gpuAddress, v), sizeof(struct args), count / 64, 1, 1, 64, 1, 1 }); }
+static void dispatch_any(u64 pipeline, id<MTLBuffer> b, uint32_t v, u64 any) { word(K_DISPATCH, 0, 11, (u64[]){ pipeline, 0, 0, (u64)(uintptr_t)arg(b.gpuAddress, v), sizeof(struct args), count / 64, 1, 1, 64, 1, 1 | any << ANY }); }
+static void dispatch(u64 pipeline, id<MTLBuffer> b, uint32_t v) { dispatch_any(pipeline, b, v, 0); }
 static void pass_begin(void)
 {
     u64 o[52] = { handle(target), 0, 0, 0, 0 };
@@ -72,6 +74,7 @@ static void draw(u64 pipeline, u64 stage, id<MTLBuffer> b, uint32_t v, u64 verti
 static void hand_in(void)
 {
     if (!n_words) return;
+    words[0] |= 1ull << START;                          // what the last submission left open is still open; every need is in the words
     struct submit_args s = { (u64)(uintptr_t)words, n_words, 0, 0, 0 };
     submit(&s);
     if (!s.ok) { printf("a submission was refused at word %llu\n", s.bad); exit(2); }
@@ -80,10 +83,12 @@ static void hand_in(void)
 }
 // Signs: a b write through the first or second address of the memory with two, A B read through it; s S write and read memory with one address; D pixels and V vertices read
 // through the second; W a barrier about the memory with two, N one about the other alone; | another encoder, # another submission, c C the library copies to and from it through the first
-// address, which the title's barriers say nothing about.
+// address, which the title's barriers say nothing about. x X write and read the third memory, M a barrier about it alone; k the library copies to memory with one address.
+// t T write and read the memory with two through its second address and find it by themselves (the page table): nobody has seen that address given out, and the barrier Y
+// about that memory says so.
 static void step(char z)
 {
-    if (in_pass && strchr("abABsS|#cC", z)) pass_end();
+    if (in_pass && strchr("abABsSxXtTk|#cC", z)) pass_end();
     if (!in_pass && strchr("DV", z)) pass_begin();
     switch (z) {
     case 'a': case 'b': value[0] = next_value++; dispatch(p_put, twice[z == 'b'], value[0]); break;
@@ -92,8 +97,14 @@ static void step(char z)
     case 'S': dispatch(p_see, once, value[1]); break;
     case 'D': draw(p_look, 1, twice[1], value[0], 3); break;
     case 'V': draw(p_vsee, 0, twice[1], value[0], 3 * (count < 4096 ? count : 4096)); break;
-    case 'W': barrier(0); break;
-    case 'N': barrier(1); break;
+    case 'x': value[2] = next_value++; dispatch(p_put, lone[0], value[2]); break;
+    case 'X': dispatch(p_see, lone[0], value[2]); break;
+    case 't': value[0] = next_value++; dispatch_any(p_put, twice[1], value[0], !all_narrow); break;
+    case 'T': dispatch_any(p_see, twice[1], value[0], !all_narrow); break;
+    case 'W': barrier(0, 0); break;
+    case 'N': barrier(1, 1); break;
+    case 'M': case 'Y': barrier(0, 1); break;
+    case 'k': word(K_COPY, 1ull << NEAR, 5, (u64[]){ handle(copied), 0, handle(once), 0, count * 4ull }); value[1] = 0; break;
     case '|': pass_begin(); pass_end(); break;
     case '#': hand_in(); break;
     case 'c': word(K_COPY, 0, 5, (u64[]){ handle(copied), 0, handle(twice[0]), 0, count * 4ull }); value[0] = 0; break;
@@ -122,26 +133,26 @@ static uint32_t dice(void) { static uint32_t x = 2463534242u; x ^= x << 13; x ^=
 // A chain a title could write: between two uses of some memory of which one writes there is a barrier that names it, anywhere between them.
 static void random_chain(char *z, int steps)
 {
-    int dirty[2] = { 1, 1 };                            // may something of it still be under way, or be written by the next
+    int dirty[3] = { 0, 0, 0 };                         // may something of it still be under way, or be written by the next
     char *const end = z + 6 * steps;
     *z++ = 'W';
-    dirty[0] = dirty[1] = 0;
     while (z < end - 6) {
-        const uint32_t w = dice() % 16;
-        const char op = "aabbABABssSSDVcC"[w];
-        const int one = op == 's' || op == 'S';
+        const uint32_t w = dice() % 24;
+        const char op = "aabbABABssSSDVcCxxXXtTkB"[w];
+        const int one = op == 's' || op == 'S' ? 1 : op == 'x' || op == 'X' ? 2 : 0;
         if (op == 'c' || op == 'C') {
             if (dice() % 3 == 0) *z++ = "N|#"[dice() % 3];
             *z++ = op;
-            dirty[0] = dirty[1] = 0;
+            dirty[0] = dirty[1] = dirty[2] = 0;
             continue;
         }
+        if (op == 'k') { *z++ = op; dirty[1] = 0; continue; }           // it waits for all work before it, and what comes next for it; that says nothing about two addresses
         // Before every use: the barrier that names the memory, and others about memory with one address around it.
         if (dirty[one]) {
             if (dice() % 3 == 0) *z++ = 'N';
             if (dice() % 5 == 0 && op != 'D' && op != 'V') *z++ = '|';
             if (dice() % 7 == 0) *z++ = '#';
-            *z++ = one ? 'N' : 'W';
+            *z++ = op == 't' || op == 'T' ? 'Y' : "WNM"[one];
             dirty[one] = 0;
             if (dice() % 4 == 0) *z++ = 'N';
         }
@@ -160,7 +171,9 @@ int main(int argc, char **argv)
     if (!i.ok || !metal4_active()) { printf("skipped: no Metal 4 here (%s)\n", i.err); return 77; }
     void *pages = mmap(NULL, BYTES, PROT_READ | PROT_WRITE, MAP_ANON | MAP_PRIVATE, -1, 0);
     const MTLResourceOptions how = MTLResourceStorageModeShared | MTLResourceHazardTrackingModeUntracked;
+    void *others = mmap(NULL, BYTES, PROT_READ | PROT_WRITE, MAP_ANON | MAP_PRIVATE, -1, 0);
     for (int k = 0; k < 2; k++) twice[k] = [device newBufferWithBytesNoCopy:pages length:BYTES options:how deallocator:nil];
+    for (int k = 0; k < 2; k++) lone[k] = [device newBufferWithBytesNoCopy:others length:BYTES options:how deallocator:nil];
     once = [device newBufferWithLength:BYTES options:how];
     copied = [device newBufferWithLength:BYTES options:how];
     found = [device newBufferWithLength:4 * SLOTS options:how];
@@ -183,7 +196,7 @@ int main(int argc, char **argv)
         if (k) p_vsee = p; else p_look = p;
     }
     if (!p_put || !p_see || !p_look || !p_vsee) { printf("cannot start: %s\n", e.localizedDescription.UTF8String); return 2; }
-    for (id<MTLAllocation> a in @[ twice[0], twice[1], once, copied, found, target ]) make_resident(a);
+    for (id<MTLAllocation> a in @[ twice[0], twice[1], once, lone[0], lone[1], copied, found, target ]) make_resident(a);
     // Each first reads through the other address, so that the old numbers are in the GPU's caches.
     static const char *const chains[] = {
         "WaWBWaWB", "WaWAWbWA",                         // written, a barrier that names it, read
@@ -198,6 +211,9 @@ int main(int argc, char **argv)
         "WaWDWaWDWaNWD", "WaWVWaWVWaNWV",               // read by pixels and vertices
         "WaWVWaNsW|sNVB", "WaWDWbWsN|sNDA",
         "sNSNsNSNsN|SNsN#S", "sNSNsN|NSNsNNS",             // memory with one address, only narrow ones
+        "xMXMxMXMxM|XMxM#X", "WaWBMxMXWaMxWMXB",           // memory with two of which one is used
+        "WaWBWaYT", "WaWBWaY|T", "WaWBWaY#T", "WaWAWtYA", "WaWAWtN|A", "WaWAWtN#A", "WaWDWtND", "WaWAWtNsN|sNA",       // addresses nobody gave out
+        "WaWBWaWkB", "WaWBWakWB", "WkSNsNkSN|kN#S", "WaWBWaW#kB", "WaWBWaWkNsN|kB",                  // copies that say they need nothing, among work that does
     };
     u64 wrong = 0, of = 0, bad_random = 0, random = 0;
     static const uint32_t sizes[] = { 4096 / 4, 65536 / 4, BYTES / 4 };
@@ -220,7 +236,7 @@ int main(int argc, char **argv)
         }
     }
     printf("chains with old numbers: %llu of %llu; random ones: %llu of %llu; longest job %.1f ms\n", wrong, of, bad_random, random, longest / 1e6);
-    for (int stufe = 1; stufe < 3; stufe++) {
+    for (int stufe = 1; stufe < 4; stufe++) {
         u64 ohne = 0, mit = 0;
         for (int k = 0; k < VA_STELLEN; k++) { ohne += va_n[stufe][k][0]; mit += va_n[stufe][k][1]; }
         if (ohne + mit) printf("barriers with the option %llu, without %llu\n", mit, ohne);
@@ -255,5 +271,7 @@ lauf() {        # what it is, the switch, its arguments
 runden=${1:-6}
 lauf "WINMAC_M4_VIS_ALIAS=1" 1 "$runden"
 lauf "WINMAC_M4_VIS_ALIAS=2" 2 "$runden"
+lauf "WINMAC_M4_VIS_ALIAS=3" 3 "$runden"
 lauf "WINMAC_M4_VIS_ALIAS=2 with wrong marks (must find old numbers)" 2 "$runden" narrow
+lauf "WINMAC_M4_VIS_ALIAS=3 with wrong marks (must find old numbers)" 3 "$runden" narrow
 echo "Metal resource alias tests passed"

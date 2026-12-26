@@ -10,6 +10,7 @@
 //! the area may grow while recording.
 
 use super::answers::{Freed, Note};
+use super::given::{self, Use};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 pub(crate) mod room;
@@ -265,7 +266,8 @@ fn note_counts(va: u64, to_zeros: bool) {
 /// One argument-buffer fixup collected while building a stage's arguments.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ArgFix {
-    Gpu { byte: usize, va: u64, len: u64 },
+    /// `uav`: the program may write there.
+    Gpu { byte: usize, va: u64, len: u64, uav: bool },
     PairIndex { byte: usize, va: u64, first: u32, uav: bool },
     WrapOffset { byte: usize, va: u64 },
 }
@@ -276,6 +278,8 @@ pub(crate) struct Fixup {
     pub(crate) va: u64,
     pub(crate) len: u64,
     pub(crate) fix: Fix,
+    /// What the address is given for.
+    pub(crate) what: Use,
 }
 
 /// Where a title address is, as [`Stream::resolved`] is told: its buffer, the offset in it, the offset in its wrap or
@@ -325,6 +329,8 @@ pub(crate) struct Stream {
     open_pass: Option<usize>,
     /// What [`super::one_address::changed`] said before the first of its barriers with [`Self::BARRIER_NARROW`] was looked up.
     narrow_since: Option<u64>,
+    /// What [`given::changed`] said before the first of its commands with [`Self::NEAR`] was looked up.
+    near_since: Option<u64>,
 }
 
 impl Stream {
@@ -350,14 +356,47 @@ impl Stream {
     /// safe to omit Metal 4's synthetic `cur_cpipe != o[0]` `bar_auto` between consecutive
     /// tagged dispatches. Never set when `WINMAC_M4_EARLY_COMPUTE_OPT == 0`.
     pub(crate) const DISPATCH_NO_AUTO_BARRIER: u64 = 1u64 << 32;
+    /// `WINMAC_M4_VIS_ALIAS=3`, on the header word of a barrier, or of a command of this library's: no bytes it is about were
+    /// given out through two GPU addresses, written through one of them ([`given`]). Never with the diagnostic metadata above.
+    pub(crate) const NEAR: u64 = 1u64 << 36;
+    /// `WINMAC_M4_VIS_ALIAS=3`, on the header word a batch of lists begins with: what ran before it may have written bytes that
+    /// are used through another address from here on.
+    pub(crate) const START_WIDE: u64 = 1u64 << 37;
+    /// `WINMAC_M4_VIS_ALIAS=3`, on the first word of a submission: no such bytes are known at all.
+    pub(crate) const START_NEAR: u64 = 1u64 << 38;
+    /// `WINMAC_M4_VIS_ALIAS=3`, beside [`Self::DISPATCH_NO_AUTO_BARRIER`] and in an indirect dispatch's place for it: the program
+    /// finds title memory through the page table, and may reach any of it.
+    pub(crate) const ANY_MEMORY: u64 = 1u64 << 33;
 
     fn push_raw(&mut self, kind: Kind, operands: &[u64]) {
         self.last_barrier = matches!(kind, Kind::Barrier);
         self.last_op = self.words.len() + 1;
         let len = operands.len() as u64 + 1;
-        self.words.push(kind as u64 | len << 16);
+        let near = if given::named(kind) && given::rules() { self.near(given::changed()) } else { 0 };
+        self.words.push(kind as u64 | len << 16 | near);
         self.words.extend_from_slice(operands);
         self.commands += 1;
+    }
+
+    /// [`Self::NEAR`], for something looked up after [`given::changed`] said `since`.
+    #[inline]
+    fn near(&mut self, since: u64) -> u64 {
+        self.near_since = Some(self.near_since.map_or(since, |s| s.min(since)));
+        Self::NEAR
+    }
+
+    /// The last command names `[gpu, gpu + len)`, which is given to it for `what`.
+    #[inline]
+    fn gives(&mut self, gpu: u64, len: u64, what: Use) {
+        given::mark(gpu, len, what);
+        if given::rules()
+            && let Some(head) = self.words.get_mut(self.last_op.wrapping_sub(1))
+            && *head & Self::NEAR != 0
+            && given::clash(gpu, len)
+        {
+            *head &= !Self::NEAR;
+            given::count_own_clash();
+        }
     }
 
     fn push(&mut self, kind: Kind, operands: &[u64]) {
@@ -741,7 +780,77 @@ impl Stream {
     /// Emits a `Kind::Barrier` command with optional 28-bit diagnostic tag in bits `36..=63`
     /// (`WINMAC_M4_CLAMP_HOIST_DIAG=1`; `diag_tag == 0` produces bit-identical legacy words).
     pub(crate) fn barrier_with_diag(&mut self, frag_only: bool, diag_tag: u64) {
+        let near = given::rules().then(given::changed).filter(|_| given::none());
+        if given::rules() {
+            given::count_ours(near.is_some());
+        }
+        self.barrier_about(frag_only, diag_tag, None, near);
+    }
+
+    /// [`Self::barrier_with_diag`] for a barrier of the title's that names what it is about. `narrow`: all of it has one GPU
+    /// address ([`Self::BARRIER_NARROW`]); `near`: none of it needs the option by [`given`] ([`Self::NEAR`]); each with what
+    /// [`super::one_address::changed`] or [`given::changed`] said before it was looked up. Two barriers that become one have a bit
+    /// only if both had it.
+    pub(crate) fn barrier_about(&mut self, frag_only: bool, diag_tag: u64, narrow: Option<u64>, near: Option<u64>) {
         self.flush_epoch_dispatches();
+        let had = if self.last_barrier { self.words.last().copied() } else { None };
+        let had_near = given::rules() && had.is_none_or(|w| w & Self::NEAR != 0);
+        if given::rules()
+            && had.is_some()
+            && let Some(last) = self.words.last_mut()
+        {
+            *last &= !Self::NEAR;
+        }
+        self.barrier_put(frag_only, diag_tag);
+        if let Some(since) = narrow.filter(|_| had.is_none_or(|w| w & Self::BARRIER_NARROW != 0))
+            && let Some(last) = self.words.last_mut()
+        {
+            *last |= Self::BARRIER_NARROW;
+            self.narrow_since = Some(self.narrow_since.map_or(since, |s| s.min(since)));
+        }
+        if let Some(since) = near.filter(|_| had_near) {
+            let near = self.near(since);
+            if let Some(last) = self.words.last_mut() {
+                *last |= near;
+            }
+        }
+    }
+
+    /// The word of a barrier between two lists: it is about everything. `since`: [`Self::near_since`] of what it is put into.
+    pub(crate) fn border(since: &mut Option<u64>) -> u64 {
+        if !given::rules() {
+            return Self::BARRIER_WORD;
+        }
+        let now = given::changed();
+        let near = given::none();
+        given::count_ours(near);
+        if !near {
+            return Self::BARRIER_WORD;
+        }
+        *since = Some(since.map_or(now, |s| s.min(now)));
+        Self::BARRIER_WORD | Self::NEAR
+    }
+
+    /// The GPU addresses of the title's memory in its argument bytes, or in `resolved` ([`Self::resolved`]) if they are there now.
+    pub(crate) fn addresses<'a>(&'a self, resolved: Option<&'a [u128]>) -> impl Iterator<Item = u64> + 'a {
+        let bytes = resolved.unwrap_or(&self.bytes);
+        self.fixups.iter().filter_map(move |f| match f.fix {
+            Fix::Bytes { unit, byte } => {
+                let at = unit * 16 + byte;
+                let half = |k: usize| u64::from((bytes[(at + 4 * k) / 16] >> ((at + 4 * k) % 16 * 8)) as u32);
+                Some(half(0) | half(1) << 32)
+            }
+            _ => None,
+        })
+    }
+
+    /// A barrier of this library's about work of its own, on textures and on buffers the title does not see.
+    pub(crate) fn barrier_own(&mut self) {
+        let near = given::rules().then(given::changed);
+        self.barrier_about(false, 0, None, near);
+    }
+
+    fn barrier_put(&mut self, frag_only: bool, diag_tag: u64) {
         let diag_bits = (diag_tag << Self::BARRIER_DIAG_SHIFT) & Self::BARRIER_DIAG_MASK;
         if self.last_barrier {
             if let Some(last) = self.words.last_mut() {
@@ -772,17 +881,15 @@ impl Stream {
         self.barrier_with_diag(false, 0);
     }
 
-    /// [`Self::barrier_with_diag`] for a barrier all of whose resources have one GPU address ([`Self::BARRIER_NARROW`]);
-    /// `since`: [`super::one_address::changed`], asked before they were looked up. Two barriers that become one have the bit
-    /// only if both had it.
+    /// [`Self::barrier_about`] for a barrier all of whose resources have one GPU address.
+    #[cfg(test)]
     pub(crate) fn barrier_narrow(&mut self, frag_only: bool, diag_tag: u64, since: u64) {
-        self.flush_epoch_dispatches();
-        let narrow = !self.last_barrier || self.words.last().is_some_and(|w| w & Self::BARRIER_NARROW != 0);
-        self.barrier_with_diag(frag_only, diag_tag);
-        if narrow && let Some(last) = self.words.last_mut() {
-            *last |= Self::BARRIER_NARROW;
-            self.narrow_since = Some(self.narrow_since.map_or(since, |s| s.min(since)));
-        }
+        self.barrier_about(frag_only, diag_tag, Some(since), None);
+    }
+
+    /// Since when what its commands say with [`Self::NEAR`] is known to be right; none: none says it.
+    pub(crate) fn near_since(&self) -> Option<u64> {
+        self.near_since
     }
 
     /// Since when its barriers with [`Self::BARRIER_NARROW`] are known to be right; none: it has none.
@@ -1069,6 +1176,7 @@ impl Stream {
         self.last_kept = other.last_kept + u;
         self.last_barrier = other.last_barrier;
         self.narrow_since = self.narrow_since.into_iter().chain(other.narrow_since).min();
+        self.near_since = self.near_since.into_iter().chain(other.near_since).min();
     }
 
     /// The last command writes an answer to title address `at` ([`super::answers`]).
@@ -1326,33 +1434,50 @@ impl Stream {
     }
 
     /// The last command's operands `handle` and `offset` (a buffer and an
-    /// offset in it) hold where title address `va` (`len` bytes) is.
-    pub(crate) fn fix_place(&mut self, handle: usize, offset: usize, va: u64, len: u64) {
+    /// offset in it) hold where title address `va` (`len` bytes) is: at the GPU address `gpu`, given for `what`.
+    pub(crate) fn fix_place_for(&mut self, handle: usize, offset: usize, va: u64, len: u64, gpu: u64, what: Use) {
+        self.gives(gpu, len, what);
         let fix = Fix::Place { handle: self.last_op + handle, offset: self.last_op + offset };
-        self.fixups.push(Fixup { va, len, fix });
+        self.fixups.push(Fixup { va, len, fix, what });
     }
 
-    /// [`Stream::fix_place`] for the counts of an indirect call ([`Fix::Counts`]).
-    pub(crate) fn fix_counts(&mut self, handle: usize, offset: usize, va: u64, len: u64) {
+    /// [`Stream::fix_place_for`] where neither matters.
+    #[cfg(test)]
+    pub(crate) fn fix_place(&mut self, handle: usize, offset: usize, va: u64, len: u64) {
+        self.fix_place_for(handle, offset, va, len, 0, Use::Any);
+    }
+
+    /// [`Stream::fix_place_for`] for the counts of an indirect call ([`Fix::Counts`]).
+    pub(crate) fn fix_counts(&mut self, handle: usize, offset: usize, va: u64, len: u64, gpu: u64) {
+        self.gives(gpu, len, Use::Counts);
         let fix = Fix::Counts { handle: self.last_op + handle, offset: self.last_op + offset };
-        self.fixups.push(Fixup { va, len, fix });
+        self.fixups.push(Fixup { va, len, fix, what: Use::Counts });
     }
 
     /// The last command's operand `operand` holds title address `va`'s GPU
     /// address.
-    pub(crate) fn fix_gpu(&mut self, operand: usize, va: u64, len: u64) {
-        self.fixups.push(Fixup { va, len, fix: Fix::Gpu { word: self.last_op + operand } });
+    pub(crate) fn fix_gpu(&mut self, operand: usize, va: u64, len: u64, what: Use) {
+        self.gives(self.words[self.last_op + operand], len, what);
+        self.fixups.push(Fixup { va, len, fix: Fix::Gpu { word: self.last_op + operand }, what });
     }
 
     fn fix_bytes_raw(&mut self, fixes: &[ArgFix]) {
         let unit = self.last_kept;
         for &f in fixes {
-            let (va, len, fix) = match f {
-                ArgFix::Gpu { byte, va, len } => (va, len, Fix::Bytes { unit, byte }),
-                ArgFix::PairIndex { byte, va, first, uav } => (va, 1, Fix::PairIndex { unit, byte, first, uav }),
-                ArgFix::WrapOffset { byte, va } => (va, 1, Fix::WrapOffset { unit, byte }),
+            let (va, len, fix, what) = match f {
+                ArgFix::Gpu { byte, va, len, uav } => (va, len, Fix::Bytes { unit, byte }, Use::root(uav)),
+                // (Whoever writes the index of a pair has the place in hand, and marks it.)
+                ArgFix::PairIndex { byte, va, first, uav } => (va, 1, Fix::PairIndex { unit, byte, first, uav }, Use::root(uav)),
+                ArgFix::WrapOffset { byte, va } => (va, 1, Fix::WrapOffset { unit, byte }, Use::Root),
             };
-            self.fixups.push(Fixup { va, len, fix });
+            if given::on()
+                && let Fix::Bytes { unit, byte } = fix
+            {
+                // SAFETY: inside the unit run the command kept (8 bytes at a root parameter's offset).
+                let gpu = unsafe { self.bytes.as_ptr().cast::<u8>().add(unit * 16 + byte).cast::<u64>().read_unaligned() };
+                given::mark(gpu, len, what);
+            }
+            self.fixups.push(Fixup { va, len, fix, what });
         }
     }
 
@@ -1395,6 +1520,15 @@ impl Stream {
                 }
             })
             .collect();
+        if given::on() {
+            for (f, &(.., gpu, _)) in self.fixups.iter().zip(&now) {
+                match f.fix {
+                    Fix::WrapOffset { .. } => {}
+                    Fix::PairIndex { .. } => super::memory::mark_root_view(f.va, gpu, f.what),
+                    _ => given::mark(gpu, f.len, f.what),
+                }
+            }
+        }
         let moved = self.fixups.iter().zip(&now).any(|(f, &place)| !self.names(f, place));
         if !moved {
             return None;
@@ -1426,6 +1560,10 @@ impl Stream {
         let base = bytes.as_ptr() as u64;
         for &(word, at) in &self.patches {
             words[word] = base + at as u64 * 16;
+        }
+        // What was said for `WINMAC_M4_VIS_ALIAS=3` was said of the other places.
+        if given::rules() && !given::none() {
+            given::widen(&mut words);
         }
         Some((words, bytes))
     }
@@ -1498,6 +1636,12 @@ impl Stream {
         for &(word, at) in &self.patches {
             self.words[word] = base + at as u64 * 16;
         }
+        // (A list is asked again as it is submitted, with all it is submitted with; a stream of uploads is not.)
+        if self.near_since.is_some_and(|since| since != given::changed()) {
+            given::widen(&mut self.words);
+            self.near_since = None;
+        }
+        given::start(&mut self.words);
         &self.words
     }
 }
@@ -1511,7 +1655,7 @@ mod tests {
         let mut wire = Stream::default();
         wire.args(RenderStage::Vertex, (3, 4), &[0; 16]);
         wire.fix_bytes(&[
-            ArgFix::Gpu { byte: 0, va: 0x3000, len: 8 },
+            ArgFix::Gpu { byte: 0, va: 0x3000, len: 8, uav: false },
             ArgFix::PairIndex { byte: 8, va: 0x4000, first: 100, uav: true },
             ArgFix::WrapOffset { byte: 12, va: 0x4000 },
         ]);
@@ -1595,7 +1739,7 @@ mod tests {
         let mut args = [0u8; 24];
         args[8..16].copy_from_slice(&0xaaaa_0000u64.to_le_bytes());
         s.dispatch(9, [64, 1, 1], (3, 4), &args, [1, 1, 1]);
-        s.fix_bytes(&[ArgFix::Gpu { byte: 8, va: 0x3000, len: 4 }]);
+        s.fix_bytes(&[ArgFix::Gpu { byte: 8, va: 0x3000, len: 4, uav: false }]);
         // Where they were recorded: nothing to patch.
         let same = |va: u64, _len: u64, _root: bool| match va {
             0x1000 => (7, 0x10, 0x10, 0, None),
@@ -1627,7 +1771,7 @@ mod tests {
         assert_ne!(scratch, zeros);
         let mut s = Stream::default();
         s.indirect(Indirect::Mesh { threads: [1; 3] }, (7, 0x40), 12, 4, Some((7, 0x80)), 16);
-        s.fix_counts(1, 2, 0x5040, 48);
+        s.fix_counts(1, 2, 0x5040, 48, 0);
         s.fix_place(5, 6, 0x5080, 4);
         let at = s.last_op;
         let read = |there: Resolved| {
@@ -1810,7 +1954,7 @@ mod tests {
         for (pipe, va, gx) in seq {
             let args = make_args(va);
             s.dispatch_early(pipe, [64, 1, 1], (1, 2), &args, [gx, 1, 1], true, true);
-            s.fix_bytes(&[ArgFix::Gpu { byte: 0, va, len: 8 }]);
+            s.fix_bytes(&[ArgFix::Gpu { byte: 0, va, len: 8, uav: false }]);
         }
         assert!(!s.is_empty());
         assert_eq!(s.commands(), 6);
@@ -1960,6 +2104,53 @@ mod tests {
         assert_eq!(all.narrow_since(), Some(7));
         let barriers: Vec<u64> = all.words().iter().step_by(7).map(|w| w & narrow).collect();
         assert_eq!(barriers, [narrow, 0, narrow]);
+    }
+
+    #[test]
+    fn a_barrier_and_the_librarys_work_say_when_nothing_clashes() {
+        let _one = given::alone();
+        let (word, near, narrow) = (Stream::BARRIER_WORD, Stream::NEAR, Stream::BARRIER_NARROW);
+        let head = |s: &Stream, at: usize| s.words()[at] & !(Stream::START_NEAR | 0xffff_ffff);
+        let since = given::changed();
+        // Two that become one; what is about everything has the bit while nothing clashes.
+        for (first, second, both) in [(Some(since), Some(since), near), (Some(since), None, 0), (None, Some(since), 0)] {
+            let mut s = Stream::default();
+            s.barrier_about(false, 0, Some(4), first);
+            s.barrier_about(false, 0, Some(5), second);
+            assert_eq!(s.words(), &[word | narrow | both]);
+            assert_eq!(s.near_since(), first);
+        }
+        let mut s = Stream::default();
+        s.barrier();
+        assert_eq!(s.words(), &[word | near]);
+        // Memory with two addresses, written through the one at 0x300 and read through the other.
+        let (a, span) = (0xa00_0000_0000u64, 0xa00_2000_0000u64);
+        given::fresh(a, 0x1_0000);
+        given::fresh(span, 0x1_0000);
+        given::shown_twice(777, span, std::iter::once((a, 0x1_0000)));
+        given::mark(a + 0x300, 0x100, Use::RootWrites);
+        let mut s = Stream::default();
+        s.copy((1, 0), (2, 0), 0x100);
+        s.fix_place_for(0, 1, 0x9000, 0x100, span + 0x200, Use::From);
+        s.fix_place_for(2, 3, 0xa000, 0x100, 0x77_0000, Use::To);
+        assert_eq!(head(&s, 0), near);
+        s.copy((1, 0), (2, 0), 0x100);
+        s.fix_place_for(0, 1, 0x9100, 0x100, span + 0x300, Use::From);
+        s.fix_place_for(2, 3, 0xa000, 0x100, 0x77_0000, Use::To);
+        assert_eq!((head(&s, 0), head(&s, 6)), (near, 0));
+        // From here on what is about everything has it no more, but this library's own work still has.
+        s.barrier();
+        s.spatial_upscale(3, 4, [1, 1], [2, 2]);
+        s.barrier_own();
+        let words = s.words();
+        assert_eq!((words[12], head(&s, 13), words[words.len() - 1]), (word, near, word | near));
+        // The clash came after the first copy was recorded: sealed, nothing is said any more.
+        let mut other = Stream::default();
+        other.barrier_own();
+        other.append(&s);
+        assert!(other.sealed().iter().all(|w| w & 0xffff != Kind::Copy as u64 || w & near == 0));
+        assert_eq!(other.sealed()[0], word);
+        given::shown_once(777);
     }
 
     #[test]

@@ -409,6 +409,7 @@ fn made_of(key: u64, stand: u64, held: &mut HeldPages, looked: &mut u64) -> Opti
                 return None;
             }
             let (gpu, wrap_id) = held.find(va, size, true, looked)?;
+            given::mark(gpu, u64::from(size), Use::Constants);
             Some(Made { gpu, view: stand, size, shown: 0, records: 0, stride: 4, wrap_id, va })
         }
         inline::PLACED => {
@@ -419,6 +420,7 @@ fn made_of(key: u64, stand: u64, held: &mut HeldPages, looked: &mut u64) -> Opti
             };
             let va = base + raw.off;
             let (gpu, wrap_id) = held.find(va, raw.size, false, looked)?;
+            given::mark(gpu, u64::from(raw.size), Use::view(raw.unordered));
             Some(Made { gpu, view: raw.stand, size: raw.size, shown: va & 0xffff_ffff_ffff, records: raw.records, stride: raw.stride, wrap_id, va })
         }
         _ => None,

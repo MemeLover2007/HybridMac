@@ -214,8 +214,8 @@ def ohne_eigene(lage):
             'again, then run Setup.' if passt_nicht else 'Your hand-written programs (nur-lokal/nativ) are not built in yet. Run Setup, it adds them.')
 
 
-ALIAS = ('0', '1', '2')      # was WINMAC_M4_VIS_ALIAS kann (metal-bridge.sh, m4_vis_alias_now; docs/tuning.md)
-MIT_BIT = ('2',)              # Werte fuer M3 und M4, mit denen ein Teil der Schranken das verdaechtige Bit noch traegt
+ALIAS = ('0', '1', '2', '3') # was WINMAC_M4_VIS_ALIAS kann (metal-bridge.sh, m4_vis_alias_now; docs/tuning.md)
+MIT_BIT = ('2', '3')         # Werte fuer M3 und M4, mit denen ein Teil der Schranken das verdaechtige Bit noch traegt
 # Setzt die Karte auf M3 und M4 auch ohne das Bit aus, kommt das dazu. Ob es hilft, weiss niemand. Die fuenf Werte sind auf einem M5 Pro so zusammen gefahren, auf M3 und M4 noch nie
 VORSICHTIG = {
     'WINMAC_M4_RT_QUEUE2': '0',         # eine Warteschlange: Auf einem M3 Max brach macOS einen Auftrag ab, der als erster auf die zweite wartet. So einen gibt es dann nicht

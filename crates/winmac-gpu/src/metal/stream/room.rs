@@ -115,7 +115,7 @@ pub(crate) mod tests {
     pub(crate) fn record(s: &mut Stream, draws: u64, arguments: usize) {
         for i in 0..draws {
             s.args(RenderStage::Vertex, (1, 2), &[i as u8; 256][..arguments]);
-            s.fix_bytes(&[ArgFix::Gpu { byte: 0, va: 0x1000 * i, len: 8 }, ArgFix::WrapOffset { byte: 8, va: 0x1000 * i }]);
+            s.fix_bytes(&[ArgFix::Gpu { byte: 0, va: 0x1000 * i, len: 8, uav: false }, ArgFix::WrapOffset { byte: 8, va: 0x1000 * i }]);
             s.draw_indexed(3, 6 + i as u32, false, (12, i), 1, 0, 0);
         }
     }

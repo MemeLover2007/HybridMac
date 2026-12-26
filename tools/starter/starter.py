@@ -16,7 +16,7 @@ Runs with Apple's own Python (/usr/bin/python3, 3.9 or newer), without extra pac
   starter.py private [FOLDER]          take over the private folder of another Mac, or say what yours has
   starter.py fsr4 [FOLDER]             take over the FSR 4 runtime of a WinMac on this Mac, or of the folder you name, and build it in
   starter.py setup   [options]         build what is missing here, for example the Hybrid. Asks once, before it downloads anything
-  starter.py alias   [0|1|2|auto]      for a test when the graphics chip hangs: how memory with two addresses is kept the same (docs/tuning.md)
+  starter.py alias   [0|1|2|3|auto]    for a test when the graphics chip hangs: how memory with two addresses is kept the same (docs/tuning.md)
   starter.py env --json                only the switches of the game (for tools/shader-werkstatt)
 
 Without options the last settings count. --profile NAME takes one of the profiles in profiles.json."""
@@ -420,8 +420,8 @@ def parser():
     q = u.add_parser('game', help='show or choose your copy of the game')
     q.add_argument('path', nargs='?')
     q.set_defaults(los=spiel_waehlen)
-    q = u.add_parser('alias', help='for a test when the graphics chip hangs: 0 off, 1 everywhere, 2 only where it is needed, auto what this Mac gets')
-    q.add_argument('value', choices=('0', '1', '2', 'auto'), nargs='?')
+    q = u.add_parser('alias', help='for a test when the graphics chip hangs: 0 off, 1 everywhere, 2 only where it may be needed, 3 only where two addresses are used on the same bytes (for tests), auto what this Mac gets')
+    q.add_argument('value', choices=(*umgebung.ALIAS, 'auto'), nargs='?')
     q.set_defaults(los=alias_waehlen)
     q = u.add_parser('shaders', help='shaders for this graphics chip')
     q.add_argument('what', choices=('status', 'all', 'warm'))

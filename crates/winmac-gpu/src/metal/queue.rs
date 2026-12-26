@@ -1300,6 +1300,9 @@ fn pump_with_prefix(s: &mut State, mut prefix: Option<SubmitJob>) -> u32 {
         let mut open = super::answers::Open::default();
         // `WINMAC_M4_VIS_ALIAS=2`: since when what is said of the barriers in `batch_words` is right.
         let mut narrow_since: Option<u64> = None;
+        // `WINMAC_M4_VIS_ALIAS=3`: the same of what its words say for that (`super::given`).
+        let mut near_since: Option<u64> = None;
+        let watched = super::given::watch_due();
         // Hold `BUILDING.read()` across `move_epoch` / address resolution AND
         // `enqueue_submit` so any concurrent `unwrap_deferred` (which takes
         // `BUILDING.write()` before sampling `pending_token()`) is guaranteed to
@@ -1315,9 +1318,10 @@ fn pump_with_prefix(s: &mut State, mut prefix: Option<SubmitJob>) -> u32 {
                 batch_words.push(super::answers::between());
             }
             if step_barrier(any_commands, &mut pending_barrier, need_barrier, has_commands) {
-                batch_words.push(super::Stream::BARRIER_WORD);
+                batch_words.push(super::Stream::border(&mut near_since));
             }
             let mut from = batch_words.len();
+            let mut from_kept = false;
             if has_commands {
                 // Depth/stencil textures with compute-writable twins: bring the side
                 // this segment's first use needs up to date in submission order.
@@ -1333,6 +1337,7 @@ fn pump_with_prefix(s: &mut State, mut prefix: Option<SubmitJob>) -> u32 {
                 }
                 if !prelude.is_empty() {
                     batch_words.extend_from_slice(prelude.sealed());
+                    near_since = near_since.into_iter().chain(prelude.near_since()).min();
                 }
                 // The title addresses it names, where they are mapped now;
                 // skip re-resolution when no active mapping changed since recording
@@ -1361,6 +1366,7 @@ fn pump_with_prefix(s: &mut State, mut prefix: Option<SubmitJob>) -> u32 {
                 if let Some((w, b)) = resolved {
                     batch_words.extend_from_slice(&w);
                     keep_bytes.push(b);
+                    from_kept = true;
                 } else {
                     batch_words.extend_from_slice(segment.stream.words());
                 }
@@ -1368,6 +1374,11 @@ fn pump_with_prefix(s: &mut State, mut prefix: Option<SubmitJob>) -> u32 {
             }
             open.place(&segment.stream, &mut batch_words, from, crate::list::metal::named_bytes);
             narrow_since = narrow_since.into_iter().chain(segment.stream.narrow_since()).min();
+            near_since = near_since.into_iter().chain(segment.stream.near_since()).min();
+            if watched {
+                let resolved = if from_kept { keep_bytes.last().map(|b| &b[..]) } else { None };
+                super::given::watch_arguments(segment.stream.addresses(resolved));
+            }
             // `WINMAC_WIRE_OVERLAY`: the wires kept so far, drawn over the output of the upscale this segment
             // ends with.
             if let Some(target) = segment.wire_replay
@@ -1380,13 +1391,14 @@ fn pump_with_prefix(s: &mut State, mut prefix: Option<SubmitJob>) -> u32 {
                 });
                 o.pins.extend_from(pins);
                 if any_commands {
-                    batch_words.push(super::Stream::BARRIER_WORD);
+                    batch_words.push(super::Stream::border(&mut near_since));
                 }
                 if let Some((w, b)) = resolved {
                     batch_words.extend_from_slice(&w);
                     keep_bytes.push(b);
                 } else {
                     batch_words.extend_from_slice(overlay.sealed());
+                    near_since = near_since.into_iter().chain(overlay.near_since()).min();
                     keep_bytes.push(overlay.into_bytes());
                 }
                 any_commands = true;
@@ -1399,6 +1411,7 @@ fn pump_with_prefix(s: &mut State, mut prefix: Option<SubmitJob>) -> u32 {
             super::one_address::widen(&mut batch_words);
             super::one_address::count_widened();
         }
+        super::given::submission(&mut batch_words, near_since);
         if !o.writes.is_empty() {
             let pid = record_pending(o.writes.clone(), Vec::new());
             o.pending_ids.push(pid);
@@ -2113,7 +2126,7 @@ fn workers() {
                 }
                 let busy_start = diag.then(std::time::Instant::now);
                 match job {
-                    SubmitJob::Batch { seq, words, keep_bytes, owed } => {
+                    SubmitJob::Batch { seq, mut words, keep_bytes, owed } => {
                         if words.is_empty() {
                             let (pay_now, last) = {
                                 let turn = PAYING.try_lock();
@@ -2137,6 +2150,7 @@ fn workers() {
                         } else {
                             super::recovery::before_submit(m, LAST_COMMITTED_SERIAL.load(Ordering::Relaxed));
                             let began = submit_trace::start();
+                            super::given::start(&mut words);
                             let res = m.submit_words(&words);
                             if began != 0 {
                                 let times = submit_trace::pair(submit_trace::now() - began, seq);

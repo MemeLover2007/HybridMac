@@ -35,6 +35,7 @@ use windows_sys::Win32::System::Memory::{MEM_COMMIT, MEM_RELEASE, MEM_RESERVE, P
 
 use super::{VIEW_TAG, View, view_at};
 use crate::metal::pages::{self, Ours, Table};
+use crate::metal::given::{self, Use};
 use crate::metal::{Handle, SamplerArgs};
 use crate::object::This;
 
@@ -436,6 +437,7 @@ fn try_const_direct(i: u32, generation: u32) -> Option<(u64, u64, ResolvedCached
         return None;
     }
     let (p, is_single, from_tls) = crate::metal::memory::translate_checked_source(va, size_u64)?;
+    given::mark(p.gpu, size_u64, Use::Constants);
     let view = stand_in_default();
     let resolved = build_const_direct(va, size_u64, p, is_single, view)?;
     Some((va, size_u64, resolved, from_tls))
@@ -3053,6 +3055,30 @@ pub(crate) fn own() -> Option<&'static MetalHeap> {
     OWN.get_or_init(|| MetalHeap::new(false, 0)).as_deref()
 }
 
+/// mac (`WINMAC_M4_VIS_ALIAS=3`): asks `fine` about the address of each buffer view in the live view heaps, until it says no;
+/// how many it asked about. A slot is made null, or shows another view, while this looks: either is one of the two.
+pub(crate) fn watch_entries(fine: &dyn Fn(u64) -> bool) -> u64 {
+    let live: Vec<Arc<MetalHeap>> = LIVE
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .as_ref()
+        .map_or_else(Vec::new, |live| live.values().filter_map(Weak::upgrade).collect());
+    let mut asked = 0;
+    for heap in live.iter().filter(|h| !h.sampler) {
+        for i in 0..heap.count as usize {
+            // SAFETY: the heap has `count` entries as long as it lives; an address is one aligned word.
+            let gpu = unsafe { (*std::ptr::addr_of!((*heap.entries.add(i)).gpu).cast::<AtomicU64>()).load(Ordering::Acquire) };
+            if gpu != 0 {
+                asked += 1;
+                if !fine(gpu) {
+                    return asked;
+                }
+            }
+        }
+    }
+    asked
+}
+
 /// Live heap twins by pinned `Arc::as_ptr` address (`Weak` so upgrading is
 /// memory-safe and a moved stack value can never be registered).
 static LIVE: Mutex<Option<HashMap<usize, Weak<MetalHeap>>>> = Mutex::new(None);
@@ -4323,6 +4349,7 @@ fn buffer_view(at: u64, len: u64, desc: Option<&[u32; 10]>, unordered: bool, met
     let place = crate::metal::memory::translate(at + offset, size);
     let entry = match place {
         Some(p) => {
+            given::mark(p.gpu, size, Use::view(unordered));
             meta.wrap_id = p.wrap_id;
             meta.wrap_handle = p.handle;
             meta.named = (at + offset, size);
@@ -5320,6 +5347,7 @@ fn buffer(address: u64, size: u64, meta: &mut SlotMeta) -> Entry {
     let view = stand_in(0).unwrap_or(0);
     match crate::metal::memory::translate(address, size) {
         Some(p) => {
+            given::mark(p.gpu, size, Use::Constants);
             meta.wrap_id = p.wrap_id;
             meta.wrap_handle = p.handle;
             meta.named = (address, size);

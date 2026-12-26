@@ -50,6 +50,7 @@ use std::sync::{Arc, Mutex, OnceLock, RwLock};
 use std::time::{Duration, Instant};
 
 use super::bridge::RtDesc;
+use super::given::Use;
 use super::stream::{RT_BOTTOM_HEAD, RT_GEOMETRY, RT_POSITIONS_HEAD, RT_REFIT, RtGeometry, RtPass};
 use super::{Handle, Metal, Stream};
 use crate::rt::{
@@ -2793,7 +2794,7 @@ fn record_copy_passes(
             let base = RT_BOTTOM_HEAD + RT_GEOMETRY * i;
             for &(operand, va, bytes) in p.fixes.iter().filter(|f| (base..base + RT_GEOMETRY).contains(&f.0)) {
                 let operand = RT_POSITIONS_HEAD + operand - base;
-                stream.fix_place(operand, operand + 1, va, bytes);
+                stream.fix_place_for(operand, operand + 1, va, bytes, super::memory::given_at(va, bytes), Use::Rays);
             }
         }
         first += words[7];
@@ -3752,7 +3753,7 @@ fn answer(stream: &mut Stream, asks: &[(u64, u64)], written: &mut Vec<u64>) -> V
     }
     for (slot, place, ask) in copies {
         stream.copy((sizes.buffer.handle(), slot), (place.handle, place.offset), 4);
-        stream.fix_place(2, 3, ask, 4);
+        stream.fix_place_for(2, 3, ask, 4, place.gpu, Use::To);
         stream.note_answer(ask);
         written.push(ask);
     }
@@ -4152,7 +4153,7 @@ fn record_jobs_with_asks(
                     stream.rt_plain_indices32(p.source, p.dest, p.count, p.most, unmapped);
                 }
             }
-            stream.fix_place(1, 2, p.va, p.len);
+            stream.fix_place_for(1, 2, p.va, p.len, super::memory::given_at(p.va, p.len), Use::Rays);
             match p.pass {
                 RtPass::Indices | RtPass::PlainIndices16 | RtPass::PlainIndices32 => count(C_DECODED, 1),
                 RtPass::Positions | RtPass::Float3Positions => {
@@ -4558,7 +4559,7 @@ fn record_jobs_with_asks(
                 stream.build_bottom(object.handle, desc.usage, desc.scratch, unmapped, &words);
             }
             for (operand, at, len) in fixes {
-                stream.fix_place(operand, operand + 1, at, len);
+                stream.fix_place_for(operand, operand + 1, at, len, super::memory::given_at(at, len), Use::Rays);
             }
             if super::memory::dual_va_diag_on() {
                 let kind = if refit { 2 } else { 1 };
@@ -5985,10 +5986,10 @@ fn emit_rt_diag_passes(
                 unmapped,
             );
             if let Some((va, len)) = vb_fix {
-                stream.fix_place(0, 1, va, len);
+                stream.fix_place_for(0, 1, va, len, super::memory::given_at(va, len), Use::Rays);
             }
             if let Some((va, len)) = ib_fix {
-                stream.fix_place(5, 6, va, len);
+                stream.fix_place_for(5, 6, va, len, super::memory::given_at(va, len), Use::Rays);
             }
             emitted_any = true;
         }

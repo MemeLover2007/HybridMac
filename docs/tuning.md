@@ -229,9 +229,17 @@ that when a barrier asks for it (`MTL4VisibilityOptionResourceAlias`), and then 
 | `0` | None. Parts of the picture, above all with ray tracing, may use old data. An M3 or M4 gets this once something went wrong with `2`, see below |
 | `1` | All of them. This is what every Mac had until now, and what M1, M2, M5 and newer chips still get |
 | `2` | Only those where memory with two addresses may be involved. Whatever is not known keeps it. M3 and M4 get this |
+| `3` | Only those where the same bytes are written through one address and used through the other. No Mac gets this by itself: it is new and for tests |
 
-No barrier is left out with `2`, and none is moved. Only the request is missing where it is not needed. `0` also takes away the barriers that `1` and `2` add at the
-start of every pass.
+No barrier is left out with `2` or `3`, and none is moved. Only the request is missing where it is not needed. `0` also takes away the barriers that the others add at
+the start of every pass.
+
+**What `3` does.** `2` asks at every barrier about memory that *has* two addresses, and that is most of them. `3` notes each address before a shader, a draw or a copy gets
+it, and whether it is there for reading or writing, for every 256 bytes. The request stays only where bytes were written through one address and used through the
+other, and around shaders that work out addresses by themselves. To have little of that, a buffer of the game that lies across two pieces of memory now gets one address
+for everything, up to 256 MB a buffer (`WINMAC_M4_VIS_ALIAS_HOME=<MB>` changes that, `0` turns it off). This can take some more memory. Every few seconds a check looks at
+the addresses the shaders can see. If one was never noted, all barriers ask from then on, as with `1`, and the log says so. The log has two more lines a minute for it, `metal
+barriers by use` and `metal memory with two GPU addresses`. It ran in small tests and in a computed model on an M5 Pro, **never on an M3 or an M4**.
 
 **Why M3 and M4 get `2`:** on an M3 Max and on an M4 Max the graphics chip stood still for about half a second after some minutes, and macOS ended the work in
 flight. Another project reported the same message on M3 and M4 chips, and no more of them with this request off, but two other settings had changed along with
@@ -260,7 +268,7 @@ anything.
 leaves it alone. Each command holds from the next start on, also for the app, and changes no file in this folder:
 
 ```bash
-./Start.command alias 0        # or 1, or 2
+./Start.command alias 0        # or 1, 2, 3
 ./Start.command alias          # says which value the next start uses, which step that is and why
 ./Start.command alias auto     # back to what this Mac gets
 ```
@@ -269,7 +277,7 @@ Shaders stay valid, with both steps. The session log has a line a minute, `winma
 many did not. Its summary says which step the game ran with (`Precaution step 2 of 2`), and so does the report. If you report a hang, please send that log.
 
 Without the launcher, the variable is not set and nothing asks for it. `WINMAC_M4_VIS_ALIAS_ALT=<seconds>:<beat>` is for measuring in one run: the value for that
-many seconds, then in turn with the value below it, `beat` seconds each. `tools/macos/tests/resource-alias.sh` checks `1` and `2` on this Mac without the game.
+many seconds, then in turn with the value below it, `beat` seconds each. `tools/macos/tests/resource-alias.sh` checks `1`, `2` and `3` on this Mac without the game.
 
 ## 6. Picture and speed
 

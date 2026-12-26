@@ -2695,6 +2695,11 @@ pub(crate) fn register(resource: usize, start: u64, len: u64) {
             .insert((start, resource), end);
     }
     lookup_changed();
+    drop(map);
+    #[cfg(windows)]
+    if crate::metal::on() {
+        crate::metal::memory::buffer_made(start, len);
+    }
 }
 
 /// The title released it; lists that still hold its copy keep it alive.
@@ -2710,6 +2715,7 @@ pub(crate) fn unregister(resource: usize, start: u64) {
         #[cfg(windows)]
         if crate::metal::on() {
             crate::metal::pages::buffer_released(start, entry.end - start);
+            crate::metal::memory::buffer_gone(start, entry.end - start);
         }
         if entry.shadow.is_some() {
             changed();

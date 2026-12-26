@@ -145,7 +145,7 @@ impl Recording {
                             Word::Srv => ROOT_SRV_VIEW,
                             _ => ROOT_UAV_VIEW,
                         };
-                        put4(out, at, self.root_view_value(dword, place).unwrap_or(0));
+                        put4(out, at, self.root_view_value(dword, address, place).unwrap_or(0));
                         if address != 0 {
                             let byte = at as usize;
                             if word == Word::Offset {
@@ -212,7 +212,7 @@ impl Recording {
             && !self.lean.probes(mode)
         {
             self.lean.kept += 1;
-            arg_fixes.push(ArgFix::Gpu { byte: at as usize, va: address, len });
+            arg_fixes.push(ArgFix::Gpu { byte: at as usize, va: address, len, uav: kind == ParamKind::Uav });
             return gpu;
         }
         let (gpu, found) = self.root_view_sought(hash, address, kind, at, arg_fixes);
@@ -255,7 +255,7 @@ impl Recording {
         let (fallback, cap): (u64, u64) = if kind == ParamKind::Cbv { (1 << 16, 1 << 16) } else { (1 << 20, 256 << 20) };
         let len = crate::shadow::buffer_holding(address, 1).map_or(fallback, |(start, len)| (start + len - address).clamp(4, cap));
         crate::metal::pages::name_covered(address, len);
-        arg_fixes.push(ArgFix::Gpu { byte: at as usize, va: address, len });
+        arg_fixes.push(ArgFix::Gpu { byte: at as usize, va: address, len, uav: kind == ParamKind::Uav });
         match self.translate_in_one(address, len) {
             Some((p, in_one)) => {
                 if (p.left as u64) < len {
@@ -604,7 +604,7 @@ mod tests {
                     let choice = rng.next();
                     let mut go = |r: &mut Recording, by_plan: bool, rng: &mut Rng| {
                         let slots = world.write(rng, &mut Rng(choice), t, &roots);
-                        let (mut out, mut fixes) = (vec![0xee; 7], vec![ArgFix::Gpu { byte: 1, va: 2, len: 3 }]);
+                        let (mut out, mut fixes) = (vec![0xee; 7], vec![ArgFix::Gpu { byte: 1, va: 2, len: 3, uav: false }]);
                         let (ok, pins) = way(by_plan, || crate::metal::memory::collecting(|| r.arguments_into(&p, k, compute, &mut out, &mut fixes)));
                         assert!(ok);
                         for &(index, at) in &slots {

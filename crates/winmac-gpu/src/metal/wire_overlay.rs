@@ -303,9 +303,9 @@ pub(crate) fn record(s: &mut Stream, m: &Metal, t: &Target, items: &[Item]) -> O
         }
     }
     s.end_pass();
-    s.barrier();
+    s.barrier_own();
     s.wire_resolve(cov.handle, t.dst, [ow, oh], cfg.gain, cfg.color);
-    s.barrier();
+    s.barrier_own();
     Some(draws)
 }
 

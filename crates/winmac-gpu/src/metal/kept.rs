@@ -63,6 +63,8 @@ struct Held {
     left: u64,
     wrap_id: u64,
     id: Option<u32>,
+    /// The answer for these addresses alone: others of the same wrap may have another ([`super::memory::Home`]).
+    part: bool,
 }
 
 const NOTHING: Held = Held {
@@ -77,6 +79,7 @@ const NOTHING: Held = Held {
     left: 0,
     wrap_id: 0,
     id: None,
+    part: false,
 };
 
 impl Held {
@@ -95,6 +98,7 @@ impl Held {
             left: p.left as u64 + back,
             wrap_id: p.wrap_id,
             id: p.id,
+            part: false,
         })
     }
 
@@ -151,14 +155,25 @@ fn with<R>(f: impl FnOnce(&mut Kept) -> R) -> R {
     })
 }
 
-/// The place of `[va, va + len)`, if one wrap kept at move epoch `epoch` holds all of it. Not pinned.
+/// The place of `[va, va + len)`, if one wrap kept at move epoch `epoch` holds all of it, and whether it is that of every
+/// address of the wrap. Not pinned.
 #[inline]
-pub(crate) fn wrap(va: u64, len: u64, epoch: u64) -> Option<Place> {
+pub(crate) fn wrap(va: u64, len: u64, epoch: u64) -> Option<(Place, bool)> {
     let end = va.checked_add(len.max(1))?;
     with(|k| {
         let row = &k.wraps[row_of(va)];
-        (row.epoch == epoch && va >= row.from && end <= row.to).then(|| row.at(va))
+        (row.epoch == epoch && va >= row.from && end <= row.to).then(|| (row.at(va), !row.part))
     })
+}
+
+/// [`keep_wrap`] for the addresses `[from, to)` alone, which hold `va`.
+pub(crate) fn keep_part(va: u64, p: &Place, (from, to): (u64, u64), epoch: u64) {
+    if p.handle == 0 || p.wrap_id == 0 {
+        return;
+    }
+    if let Some(held) = Held::of(epoch, va, p, from, to, (0, 0)) {
+        with(|k| k.wraps[row_of(va)] = Held { part: true, ..held });
+    }
 }
 
 /// Keeps that `va` is at `p`, in one wrap, as looked up after the move epoch was `epoch`.
@@ -231,12 +246,17 @@ mod tests {
         // Its row is the page's it was asked for.
         let page = (start + 0x1_2345) & !0xffff;
         for va in [page, page + 1, page + 0xffff] {
-            assert_eq!(wrap(va, 1, 5), Some(place(start, va, len)));
+            assert_eq!(wrap(va, 1, 5), Some((place(start, va, len), true)));
         }
-        assert_eq!(wrap(page, start + len - page, 5), Some(place(start, page, len)));
+        assert_eq!(wrap(page, start + len - page, 5), Some((place(start, page, len), true)));
         assert_eq!(wrap(page, start + len - page + 1, 5), None, "past its end");
         assert_eq!(wrap(page, 1, 6), None, "another epoch");
         assert_eq!(wrap(u64::MAX, 2, 5), None);
+        // Kept for some of its addresses, it answers for those, and says so.
+        let part = (page + 0x100, page + 0x200);
+        keep_part(page + 0x180, &place(start, page + 0x180, len), part, 5);
+        assert_eq!(wrap(page + 0x100, 0x100, 5), Some((place(start, page + 0x100, len), false)));
+        assert_eq!((wrap(page + 0xff, 1, 5), wrap(page + 0x1ff, 2, 5)), (None, None));
     }
 
     /// A root view's answer holds for its wrap and window alone; the span it names starts before the wrap.

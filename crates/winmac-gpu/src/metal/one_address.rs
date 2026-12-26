@@ -25,9 +25,11 @@ use std::time::{Duration, Instant};
 pub(crate) fn on() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| {
-        let asked = std::env::var("WINMAC_M4_VIS_ALIAS").is_ok_and(|v| v.trim() == "2");
+        // (With 3 too: a run may go back and forth between the two, `WINMAC_M4_VIS_ALIAS_ALT`.)
+        let value = std::env::var("WINMAC_M4_VIS_ALIAS").unwrap_or_default();
+        let asked = matches!(value.trim(), "2" | "3");
         let on = asked && crate::hold::borders();
-        if asked {
+        if value.trim() == "2" {
             tracing::info!(
                 target: "winmac_gpu::metal",
                 on,

@@ -15,6 +15,7 @@ pub(crate) mod gate;
 pub(crate) mod kept;
 pub(crate) mod memory;
 pub(crate) mod mipcard;
+pub(crate) mod given;
 pub(crate) mod one_address;
 pub(crate) mod pages;
 pub(crate) mod again;
@@ -1219,6 +1220,7 @@ impl Metal {
                 }
             }
             one_address::log();
+            given::log();
             if memory::lazy_residency() {
                 let [steps, used, used_bytes, bytes] = memory::lazy_counts();
                 tracing::info!(

@@ -574,6 +574,15 @@ static RESIDENT_BY_PAGES: Mutex<Option<std::collections::HashSet<Handle>>> = Mut
 static COLD_REAP_SKIPPED: Mutex<Option<std::collections::HashSet<u64>>> = Mutex::new(None);
 
 impl Wrap {
+    /// The GPU address of its first byte, if it has a buffer yet ([`Wrap::current_handle`]).
+    fn current_gpu(&self) -> Option<u64> {
+        match &self.backing {
+            Some(b) => b.peek().map(|w| w.gpu),
+            None => Some(self.gpu),
+        }
+        .filter(|&gpu| gpu != 0)
+    }
+
     /// Returns the currently materialized `MTLBuffer` handle (if any) without
     /// triggering on-demand materialization.
     #[inline]
@@ -1144,6 +1153,56 @@ pub(crate) fn second_address(va: u64, len: u64) -> u32 {
     why::UNKNOWN
 }
 
+/// mac (`WINMAC_M4_VIS_ALIAS=3`): what a barrier about the title memory `[va, va + len)` needs the option for, as bits of
+/// [`super::given::why`]. Asked of the wraps' own addresses: bytes that clash are marked so at all of theirs. A wrap whose
+/// buffer is not made yet was given to nobody.
+pub(crate) fn clashes(va: u64, len: u64) -> u32 {
+    use super::given::{clash, why};
+    let start = va as usize;
+    let Some(end) = start.checked_add(len as usize).filter(|_| va != 0 && len != 0) else { return why::UNKNOWN };
+    if super::given::none() {
+        return 0;
+    }
+    let map = WRAPS.read().unwrap_or_else(|e| e.into_inner());
+    let Some(mut at) = map.range(..=start).next_back().filter(|&(&at, w)| at + w.len > start).map(|(&at, _)| at) else {
+        return why::UNKNOWN;
+    };
+    while at < end {
+        let Some(w) = map.get(&at) else { return why::UNKNOWN };
+        let (from, to) = (start.max(at) - at, end.min(at + w.len) - at);
+        if w.current_gpu().is_some_and(|gpu| clash(gpu + from as u64, (to - from) as u64)) {
+            return why::CLASH;
+        }
+        at += w.len;
+    }
+    0
+}
+
+/// How many bytes a program that is given a root view of `va` may reach: to the end of the title's buffer, or of what holds it.
+fn reach(va: u64) -> u64 {
+    match crate::shadow::buffer_holding(va, 1) {
+        Some((start, len)) => start + len - va,
+        None => translate_root_view(va).map_or(1, |p| p.left as u64),
+    }
+}
+
+/// Notes that a program reads (or writes: `what`) root view `va` through a pair of the heap, at the GPU address `gpu`.
+pub(crate) fn mark_root_view(va: u64, gpu: u64, what: super::given::Use) {
+    if va != 0 && super::given::on() {
+        super::given::mark(gpu, reach(va), what);
+    }
+}
+
+/// The GPU address of title memory a command names whose place was looked up before, for [`super::given`]: looked up again.
+pub(crate) fn given_at(va: u64, len: u64) -> u64 {
+    if super::given::on() { translate(va, len).map_or(0, |p| p.gpu) } else { 0 }
+}
+
+/// What a span over the wraps in `[start, end)` shows, for [`super::given`]: the GPU address of each (0: not known), its bytes.
+fn pieces_given(map: &BTreeMap<usize, Wrap>, start: usize, end: usize) -> impl Iterator<Item = (u64, usize)> + '_ {
+    map.range(start..end).map(|(_, w)| (w.current_gpu().unwrap_or(0), w.len))
+}
+
 /// What a span over the wraps in `[start, end)` shows: of each its buffer, its place there and its bytes.
 fn pieces(map: &BTreeMap<usize, Wrap>, start: usize, end: usize) -> impl Iterator<Item = (Handle, usize, usize)> + '_ {
     map.range(start..end).map(|(_, w)| (w.current_handle().unwrap_or(0), w.base_offset, w.len))
@@ -1371,9 +1430,13 @@ pub(crate) fn translate_root_view(va: u64) -> Option<Place> {
         }
     };
     let first_end = first + w.len;
+    let at_home = if homes_on() { home(&map, va_u, 1, buf).map(|(p, _)| p) } else { None }
+        .filter(|p| p.id.is_some() && p.left >= hi_limit - va_u);
     // Fast path: this single wrap already reaches `hi_limit`, or no adjacent
     // wrap follows it. Use its existing wrap + page-table pair directly.
-    let found = if first_end >= hi_limit || !map.contains_key(&first_end) {
+    let found = if at_home.is_some() {
+        at_home
+    } else if first_end >= hi_limit || !map.contains_key(&first_end) {
         find(&map, va_u)
     } else {
         // Fast path for multi-wrap root views: if an existing span with a pair
@@ -1422,6 +1485,227 @@ pub(crate) fn translate_root_view(va: u64) -> Option<Place> {
         }
     }
     found
+}
+
+/// mac (`WINMAC_M4_VIS_ALIAS=3`): one GPU address for each of the title's buffers.
+///
+/// A large commit is wrapped in steps, each a Metal buffer. A buffer of the title's that runs over a step's edge has a span, and
+/// what of it was asked for decided which of the two addresses was given: a view of all of it got the span's, the counts of an
+/// indirect call in it, or its indices, the step's. So bytes written through the one were read through the other all the time,
+/// and [`super::given`] would keep the option at most barriers. Such a buffer has the span as its home: whatever lies in it is
+/// found there, whoever asks. Everything else in the same steps keeps the steps' addresses.
+///
+/// The spans are those there would be, but over the whole buffer from the start. What is found is the same memory in either
+/// case, and [`super::given`] looks at the addresses that were given, not at what was meant here.
+struct Home {
+    /// The title addresses that are found there: a buffer's.
+    from: usize,
+    to: usize,
+    /// The span's place in [`SPANS`] and its id; none while nothing of the buffer was asked for.
+    span: Option<((usize, usize), u64)>,
+}
+
+#[derive(Default)]
+struct Homes {
+    list: Vec<Home>,
+    /// The steps (by `wrap_id`) that hold a part of one: what one address of such a step gets says nothing about the next.
+    steps: std::collections::HashSet<u64>,
+}
+
+static HOMES: RwLock<Option<Homes>> = RwLock::new(None);
+
+/// `WINMAC_M4_VIS_ALIAS_HOME`, in MiB, 256 without it: a longer buffer has a home only if it is asked for as a whole, as every
+/// step under a span is wired. 0 leaves them out (they are there with `WINMAC_M4_VIS_ALIAS=3` alone).
+fn longest_home() -> usize {
+    static LONGEST: OnceLock<usize> = OnceLock::new();
+    *LONGEST.get_or_init(|| std::env::var("WINMAC_M4_VIS_ALIAS_HOME").ok().and_then(|v| v.trim().parse::<usize>().ok()).map_or(256, |mib| mib.min(4096)) << 20)
+}
+
+#[inline]
+fn homes_on() -> bool {
+    super::given::rules() && longest_home() != 0
+}
+
+/// Buffers of the title's with a span as their one address, and their bytes.
+pub(crate) fn homes() -> (usize, usize) {
+    let homes = HOMES.read().unwrap_or_else(|e| e.into_inner());
+    let all = homes.iter().flat_map(|h| &h.list).filter(|h| h.span.is_some());
+    all.fold((0, 0), |(n, bytes), h| (n + 1, bytes + h.to - h.from))
+}
+
+/// The steps `[from, to)` runs over, if they are several that follow each other, each a commit's own buffer: the first one's
+/// start and the last one's end.
+fn steps_under(map: &BTreeMap<usize, Wrap>, from: usize, to: usize) -> Option<(usize, usize)> {
+    let (&first, w) = map.range(..=from).next_back().filter(|&(&s, w)| from - s < w.len && w.owned)?;
+    let mut end = first + w.len;
+    if end >= to {
+        return None;
+    }
+    while end < to {
+        end += map.get(&end).filter(|w| w.owned)?.len;
+    }
+    Some((first, end))
+}
+
+/// Notes that whole steps are no answer for the steps in `[start, end)` any more.
+fn mind_steps(homes: &mut Homes, map: &BTreeMap<usize, Wrap>, start: usize, end: usize) {
+    homes.steps.extend(map.range(start..end).map(|(_, w)| w.wrap_id));
+}
+
+/// The title has a buffer `[start, start + len)`. If it runs over a step's edge, what is kept of its steps is asked again: the
+/// first lookup in it gives it its home.
+pub(crate) fn buffer_made(start: u64, len: u64) {
+    if !homes_on() || start == 0 || len == 0 || len > longest_home() as u64 {
+        return;
+    }
+    let (from, to) = (start as usize, start as usize + len as usize);
+    let map = WRAPS.read().unwrap_or_else(|e| e.into_inner());
+    let Some((first, end)) = steps_under(&map, from, to) else { return };
+    let mut homes = HOMES.write().unwrap_or_else(|e| e.into_inner());
+    let homes = homes.get_or_insert_with(Homes::default);
+    if homes.list.iter().any(|h| h.from <= from && to <= h.to) {
+        return;
+    }
+    homes.list.push(Home { from, to, span: None });
+    mind_steps(homes, &map, first, end);
+    MOVE_EPOCH.fetch_add(1, Ordering::AcqRel);
+}
+
+/// Steps were made for `[at, at + len)`: the title may have its buffers there already.
+fn steps_made(at: usize, len: usize) {
+    if !homes_on() {
+        return;
+    }
+    let edges: Vec<usize> = {
+        let map = WRAPS.read().unwrap_or_else(|e| e.into_inner());
+        map.range(at..=at + len).map(|(&start, _)| start).collect()
+    };
+    for edge in edges {
+        if let Some((start, len)) = crate::shadow::buffer_holding(edge as u64 - 1, 2) {
+            buffer_made(start, len);
+        }
+    }
+}
+
+/// The title's buffer at `start` is gone. A home with a span stays: whatever is there next is found in it too.
+pub(crate) fn buffer_gone(start: u64, len: u64) {
+    if !homes_on() {
+        return;
+    }
+    let its = |h: &Home| h.span.is_none() && (h.from, h.to) == (start as usize, start as usize + len as usize);
+    let known = HOMES.read().unwrap_or_else(|e| e.into_inner()).as_ref().is_some_and(|homes| homes.list.iter().any(its));
+    if known && let Some(homes) = HOMES.write().unwrap_or_else(|e| e.into_inner()).as_mut() {
+        homes.list.retain(|h| !its(h));
+    }
+}
+
+/// The span `id` is gone, and the homes it was.
+fn gone_home(id: u64) {
+    if !homes_on() {
+        return;
+    }
+    if let Some(homes) = HOMES.write().unwrap_or_else(|e| e.into_inner()).as_mut() {
+        homes.list.retain(|h| h.span.is_none_or(|(_, span)| span != id));
+    }
+}
+
+/// Where `va` is in the span at `key`.
+fn place_in_span(key: (usize, usize), va: usize) -> Option<Place> {
+    let spans = SPANS.read().unwrap_or_else(|e| e.into_inner());
+    let w = spans.get(&key)?;
+    let offset = va.checked_sub(key.0).filter(|&o| o < w.len)?;
+    Some(Place {
+        handle: w.handle,
+        offset: (w.base_offset + offset) as u64,
+        wrap_offset: offset as u64,
+        gpu: w.gpu + offset as u64,
+        left: w.len - offset,
+        id: w.id,
+        wrap_id: w.wrap_id,
+    })
+}
+
+/// Makes the span `p` (the place of `va` in it) the home of `[from, to)`, if it is a buffer of its own that holds all of it.
+/// Under `WRAPS`' lock (`map`).
+fn adopt(map: &BTreeMap<usize, Wrap>, from: usize, to: usize, va: usize, p: &Place) {
+    let start = va - p.wrap_offset as usize;
+    let key = (start, p.wrap_offset as usize + p.left);
+    if start > from || to > start + key.1 || steps_under(map, from, to).is_none() {
+        return;
+    }
+    let mut homes = HOMES.write().unwrap_or_else(|e| e.into_inner());
+    let homes = homes.get_or_insert_with(Homes::default);
+    if homes.list.iter().any(|h| h.span.is_some() && h.from <= from && to <= h.to) {
+        return;
+    }
+    {
+        let mut spans = SPANS.write().unwrap_or_else(|e| e.into_inner());
+        let Some(w) = spans.get_mut(&key).filter(|w| w.owned && w.wrap_id == p.wrap_id) else { return };
+        if w.id.is_none() {
+            w.id = super::pages::add_pair(w.gpu, w.len as u64);
+        }
+    }
+    homes.list.retain(|h| h.span.is_some() || (h.from, h.to) != (from, to));
+    homes.list.push(Home { from, to, span: Some((key, p.wrap_id)) });
+    mind_steps(homes, map, key.0, key.0 + key.1);
+    MOVE_EPOCH.fetch_add(1, Ordering::AcqRel);
+}
+
+/// Where the `len` bytes at `va`, of the title's buffer `buffer`, are, if the step that holds `va` does not say it alone: at
+/// the buffer's home (made, if it has none yet), or in the step, beside one. With the addresses the answer holds for. Under
+/// `WRAPS`' lock (`map`).
+fn home(map: &BTreeMap<usize, Wrap>, va: usize, len: usize, buffer: Option<(u64, u64)>) -> Option<(Place, (u64, u64))> {
+    let (&first, w) = map.range(..=va).next_back().filter(|&(&s, w)| va - s < w.len && w.owned)?;
+    let end = va.checked_add(len.max(1))?;
+    let (from, to) = match buffer {
+        Some((start, len)) if len <= longest_home() as u64 => (start as usize, (start + len) as usize),
+        _ => (va, end),
+    };
+    let crosses = from < first || to > first + w.len;
+    // Beside homes, the addresses up to the next one on either side have the same answer.
+    let (mut clear_from, mut clear_to) = (first, first + w.len);
+    // The buffer over an edge that is to have its home now: this one, or one it is a part of.
+    let mut meant = (crosses && buffer.is_some_and(|(_, len)| len <= longest_home() as u64)).then_some((from, to));
+    let known = {
+        let homes = HOMES.read().unwrap_or_else(|e| e.into_inner());
+        if !crosses && !homes.as_ref().is_some_and(|h| h.steps.contains(&w.wrap_id)) {
+            return None;
+        }
+        // The oldest: the answer stays the same when others come.
+        let mut oldest: Option<((usize, usize), u64)> = None;
+        for h in homes.as_ref().map_or(&[][..], |h| &h.list) {
+            if h.from <= from && to <= h.to {
+                match h.span {
+                    Some(span) if oldest.is_none_or(|(_, id)| span.1 < id) => oldest = Some(span),
+                    Some(_) => {}
+                    None => meant = meant.or(Some((h.from, h.to))),
+                }
+            } else if h.to <= from {
+                clear_from = clear_from.max(h.to);
+            } else if h.from >= to {
+                clear_to = clear_to.min(h.from);
+            } else {
+                // One that holds a part of it.
+                (clear_from, clear_to) = (from, to);
+            }
+        }
+        oldest
+    };
+    let found = match known {
+        Some((key, _)) => place_in_span(key, va),
+        None if let Some((start, end)) = meant => {
+            let (run_start, run_end) = steps_under(map, start, end)?;
+            let p = span_for_root_view(map, start, run_start, run_end, run_start)?;
+            adopt(map, start, end, start, &p);
+            place_in_span((start - p.wrap_offset as usize, p.wrap_offset as usize + p.left), va)
+        }
+        None if crosses => None,
+        None => {
+            let p = find(map, va)?;
+            return Some((p, (clear_from.min(from) as u64, clear_to.max(to) as u64)));
+        }
+    }?;
+    (found.left >= len).then_some((found, (from as u64, to as u64)))
 }
 
 enum RunPlan {
@@ -1698,6 +1982,7 @@ fn span_for_root_view(map: &BTreeMap<usize, Wrap>, va: usize, first: usize, run_
             let p = place_of(run_start, &wrap);
             if wrap.owned {
                 super::one_address::shown_twice(wrap.wrap_id, pieces(map, run_start, run_start + run_len));
+                super::given::shown_twice(wrap.wrap_id, wrap.gpu, pieces_given(map, run_start, run_start + run_len));
             }
             spans.insert((run_start, run_len), wrap);
             SPAN_EPOCH.fetch_add(1, Ordering::Release);
@@ -1923,7 +2208,7 @@ pub(crate) fn translate_held(va: u64, len: u64, pinned: super::Handle) -> Option
         }
         // mac (`WINMAC_FIND_KEPT`): the thread's wraps by page. The slot builders' lock is held: the epoch stands.
         if super::kept::on() {
-            return super::kept::wrap(va, len, move_epoch());
+            return super::kept::wrap(va, len, move_epoch()).filter(|&(_, whole)| whole).map(|(p, _)| p);
         }
         let end_need = va.checked_add(len.max(1))?;
         let limit = if persist_wrap_cache() { 16 } else { 8 };
@@ -2004,19 +2289,32 @@ pub(crate) fn translate_checked_source(va: u64, len: u64) -> Option<(Place, bool
     }
     // mac (`WINMAC_FIND_KEPT`): the thread's wraps by page instead; pinned, and only then known to be there still.
     let epoch = if keep { move_epoch() } else { 0 };
-    if keep && let Some(hit) = super::kept::wrap(va, len, epoch) {
+    if keep && let Some((hit, whole)) = super::kept::wrap(va, len, epoch) {
         collect(hit.handle);
         if move_epoch() == epoch {
-            return Some((hit, true, true));
+            return Some((hit, whole, true));
         }
     }
+    let buffer = if homes_on() { crate::shadow::buffer_holding(va, len) } else { None };
     let map = WRAPS.read().unwrap_or_else(|e| e.into_inner());
+    if homes_on()
+        && let Some((p, part)) = home(&map, va as usize, len as usize, buffer)
+    {
+        collect(p.handle);
+        if keep {
+            super::kept::keep_part(va, &p, part, epoch);
+        }
+        return Some((p, false, false));
+    }
     let place = find(&map, va as usize);
     let mut is_single = true;
     let found = match place {
         Some(p) if (p.left as u64) < len => match span(&map, va as usize, len as usize) {
             Some(span) => {
                 is_single = false;
+                if homes_on() {
+                    adopt(&map, va as usize, va as usize + len as usize, va as usize, &span);
+                }
                 Some(span)
             }
             None => {
@@ -2237,6 +2535,7 @@ fn span(map: &BTreeMap<usize, Wrap>, va: usize, len: usize) -> Option<Place> {
             SPAN_MAX.fetch_max(run_len as u64, Ordering::Relaxed);
             if wrap.owned {
                 super::one_address::shown_twice(wrap.wrap_id, pieces(map, first, first + run_len));
+                super::given::shown_twice(wrap.wrap_id, wrap.gpu, pieces_given(map, first, first + run_len));
             }
             spans.insert((first, run_len), wrap);
             SPAN_EPOCH.fetch_add(1, Ordering::Release);
@@ -2352,6 +2651,7 @@ pub(crate) fn wrap_slice(at: usize, len: usize, handle: Handle, base_offset: usi
         WRAPS_MADE[4][0].fetch_add(1, Ordering::Relaxed);
         WRAPS_MADE[4][1].fetch_add(len as u64, Ordering::Relaxed);
         super::one_address::placed(handle, base_offset, len);
+        super::given::placed(gpu, len as u64);
         drop(map);
         drop(_building);
         crate::descriptor::metal::wraps_arrived(at as u64, len as u64);
@@ -2590,6 +2890,10 @@ fn wrap_range(m: &super::Metal, at: usize, len: usize, who: usize, lazy: bool) {
                 if who == 1 {
                     // A view of pages the title may see elsewhere too, each view with a buffer of its own.
                     super::one_address::shown_twice(wrap_id, std::iter::once((w.handle, 0, len)));
+                    // (Which other views show the same pages is not known here. No title has had one so far.)
+                    if super::given::on() {
+                        super::given::distrust("a mapped view with a buffer of its own", w.gpu);
+                    }
                 }
                 map.insert(
                     at,
@@ -2626,6 +2930,7 @@ fn wrap_range(m: &super::Metal, at: usize, len: usize, who: usize, lazy: bool) {
         drop(map);
         drop(_building);
         if wrapped {
+            steps_made(at, len);
             crate::descriptor::metal::wraps_arrived(at as u64, len as u64);
         }
         return;
@@ -2721,6 +3026,7 @@ fn wrap_writable(m: &super::Metal, at: usize, len: usize, lazy: bool) -> Option<
     with_writable_pages(at, len, true, || {
         if lazy { m.wrap_deferred(at as *const u8, len) } else { m.wrap(at as *const u8, len) }
     })
+    .inspect(|made| super::given::fresh(made.gpu, len as u64))
 }
 
 /// Taken shared while a heap slot is built from title memory (the wrap
@@ -3834,6 +4140,8 @@ fn remove_ranges_in(map: &mut BTreeMap<usize, Wrap>, ranges: &[(usize, usize)]) 
                     removed.views.extend(crate::descriptor::metal::wrap_gone(w.wrap_id));
                     if w.owned {
                         super::one_address::shown_once(w.wrap_id);
+                        super::given::shown_once(w.wrap_id);
+                        gone_home(w.wrap_id);
                         removed.wraps.push(w);
                     }
                 }
@@ -4345,6 +4653,71 @@ mod tests {
         let gone = stream.first_gone(&words, &bytes, shown).expect("gone");
         assert_eq!((gone.0, gone.1, gone.2[0]), (buffer + skip, 0x8000, [place.handle, place.offset + skip]));
         unwrap(base + (1 << 16), 2 << 16);
+        // SAFETY: ours, no longer used.
+        unsafe { VirtualFree(base as *mut _, 0, MEM_RELEASE) };
+    }
+
+    /// `WINMAC_M4_VIS_ALIAS=3`: whatever is asked for of a buffer over a step's edge, and of one inside it, is at one address,
+    /// from the first question on; what lies beside it stays where it was.
+    #[test]
+    fn a_buffer_over_an_edge_has_one_address() {
+        let name = "a_buffer_over_an_edge_has_one_address";
+        if super::super::metal().is_none() {
+            println!("SKIPPED {name}: no Metal bridge");
+            return;
+        }
+        use super::super::given;
+        use windows_sys::Win32::System::Memory::{MEM_COMMIT, MEM_RELEASE, MEM_RESERVE, PAGE_READWRITE, VirtualAlloc, VirtualFree};
+        let _one = given::alone();
+        // SAFETY: four contiguous 64 KiB pages we wrap separately.
+        let base = unsafe { VirtualAlloc(std::ptr::null(), 4 << 16, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE) } as usize;
+        assert_ne!(base, 0);
+        for k in 0..4 {
+            wrap(base + (k << 16), 1 << 16);
+        }
+        let va = |at: u64| base as u64 + at;
+        let one = |at: u64, len: u64| {
+            let p = translate(va(at), len).expect("wrapped");
+            assert!(p.left as u64 >= len);
+            p
+        };
+        // Beside: at the start of the first step, and in the last one.
+        let (low, high) = (one(0x1000, 0x1000), one(0x3_4000, 0x100));
+        let before = homes();
+        // Over the first edge, and a smaller one inside it that is not over any.
+        let (long, short) = ((va(0x8000), 0x1_0000u64), (va(0x9000), 0x200u64));
+        let (long_id, short_id) = (0x7001_0000usize, 0x7002_0000usize);
+        crate::shadow::register(long_id, long.0, long.1);
+        buffer_made(long.0, long.1);
+        crate::shadow::register(short_id, short.0, short.1);
+        let first = one(0x9010, 0x10);
+        assert_eq!(homes(), (before.0 + 1, before.1 + 0x1_0000));
+        assert_ne!(first.handle, low.handle);
+        for (at, len) in [(0x8000, 0x1_0000), (0x8000, 4), (0xfff0, 0x20), (0x1_0000, 0x100), (0x1_7ffc, 4), (0x9000, 0x200)] {
+            for _ in 0..2 {
+                let p = one(at, len);
+                assert_eq!((p.handle, p.gpu), (first.handle, first.gpu + at - 0x9010), "{at:#x}");
+            }
+            let p = translate_root_view(va(at)).expect("a root view");
+            assert_eq!((p.handle, p.gpu, p.id.is_some()), (first.handle, first.gpu + at - 0x9010, true), "root {at:#x}");
+        }
+        assert_eq!((one(0x1000, 0x1000), one(0x3_4000, 0x100)), (low, high));
+        assert_eq!((one(0, 0x8000).handle, one(0x7ffc, 4).handle, one(0x1_8000, 0x8000).handle != first.handle), (low.handle, low.handle, true));
+        // Only what was given through both addresses clashes: nothing here, until somebody writes through the step.
+        given::mark(first.gpu, 0x10, given::Use::ViewWrites);
+        given::mark(one(0x9010, 0x10).gpu, 0x10, given::Use::Counts);
+        assert_eq!(clashes(long.0, long.1), 0);
+        let step = low.gpu - 0x1000;
+        given::mark(step + 0x9010, 0x10, given::Use::Counts);
+        assert_eq!((clashes(long.0, long.1), clashes(short.0, short.1)), (given::why::CLASH, given::why::CLASH));
+        assert_eq!((clashes(va(0x9200), 0x100), clashes(va(0x2_0000), 0x2_0000), clashes(va(0x3_0000), 0x2_0000)), (0, 0, given::why::UNKNOWN));
+        // A step goes, and the home with it.
+        unwrap(base + (1 << 16), 1 << 16);
+        assert_eq!(homes(), before);
+        assert_eq!(one(0x9010, 0x10).gpu, step + 0x9010);
+        crate::shadow::unregister(short_id, short.0);
+        crate::shadow::unregister(long_id, long.0);
+        unwrap(base, 4 << 16);
         // SAFETY: ours, no longer used.
         unsafe { VirtualFree(base as *mut _, 0, MEM_RELEASE) };
     }

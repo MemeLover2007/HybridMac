@@ -869,7 +869,7 @@ class Werkstatt(unittest.TestCase):
             neu = dict(WINMAC_RENDER_AT='1920x1080', WINMAC_FRAME_HZ='60', WINMAC_FRAME_HZ_NOW='1')
             self.assertEqual(kennung(dict(WINMAC_GPU='metal', WINMAC_X='1')), kennung(dict(WINMAC_GPU='metal', WINMAC_X='1', **neu)))
             # Ebenso wenig, welche Schranken das Alias-Bit tragen: gleich, was der Chip bekommt oder jemand mit "alias" waehlt
-            self.assertEqual(len({json.dumps(kennung(dict(WINMAC_GPU='metal', WINMAC_M4_VIS_ALIAS=x)), sort_keys=True) for x in '012'}), 1)
+            self.assertEqual(len({json.dumps(kennung(dict(WINMAC_GPU='metal', WINMAC_M4_VIS_ALIAS=x)), sort_keys=True) for x in '0123'}), 1)
             # Und nichts von dem, was der Selbstschutz auf M3 und M4 dazustellt (umgebung.py, VORSICHTIG): jeder Schalter einzeln, und alles zusammen auf jedem dieser Macs
             grund = {**u.GRUND['grund'], **u.GRUND['umbauten'], **u.GRUND['strahlen']}
             self.assertEqual(werkstatt.WIE_SONST, {n: grund[n] for n in u.VORSICHTIG})
@@ -902,7 +902,7 @@ class Werkstatt(unittest.TestCase):
                 e, a = u.bauen(wahl, lage)
                 return e['WINMAC_M4_VIS_ALIAS'], 'VIS_ALIAS=%s,' % e['WINMAC_M4_VIS_ALIAS'] in aus.getvalue(), 'you chose' in aus.getvalue(), any('alias auto' in s for s in u.unterschiede(lage, a))
             self.assertEqual(stelle(), ('2', True, False, False))
-            for wert in '012':
+            for wert in '0123':
                 self.assertEqual(stelle(wert), (wert, True, True, True))
                 self.assertEqual(stelle(), (wert, True, True, True))
             self.assertEqual(stelle('auto'), ('2', True, False, False))
@@ -920,7 +920,7 @@ class Werkstatt(unittest.TestCase):
             self.assertEqual(stelle('auto'), ('2', True, False, False))
             self.assertFalse(u.alias_aussetzer(lage.orte).exists())
             with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
-                stelle('3')
+                stelle('4')
 
     def test_zweite_stufe(self):
         """Setzt die Karte eines M3 oder M4 auch ohne das Alias-Bit aus (wache.py, ohne_alias), aendert die zweite Datei genau die Schalter in VORSICHTIG. Jeder andere Chip

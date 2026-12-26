@@ -167,6 +167,9 @@ pub mod mips;
 // mac: the settings menu's panel and what it changes while the title runs; plain std, so their tests run everywhere.
 pub mod live;
 pub mod overlay;
+// Pixels a triangle only touches, for pipelines that ask for them (`WINMAC_CONSERVATIVE_RASTER`); plain std as well.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub mod touched;
 
 /// mac, diagnostics (`WINMAC_METAL_HITCH_STACKS`): has `dump` called while
 /// a frame is overdue on the native Metal backend (`metal::watch_hitches`).

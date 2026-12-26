@@ -35,6 +35,7 @@ use super::targets::{Formats, Made, listed, packed, version};
 use crate::metal::format::{self, mtl};
 use crate::metal::stream::GeometrySizes;
 use crate::metal::{DepthArgs, Handle, Program, RenderTargets, VertexInput, blend_word};
+use crate::touched::{self, Touched};
 
 /// What a draw sets besides the pipeline: `MTLCullMode`, `MTLWinding`,
 /// `MTLTriangleFillMode`, depth bias, slope and clamp, `MTLDepthClipMode`.
@@ -49,6 +50,8 @@ pub(crate) struct Raster {
     /// and depth, no blending, stencil off or only keep, zero or replace): overhead wires and rails, which
     /// `WINMAC_WIRE_OVERLAY` draws again after the upscale ([`scene_wire`]).
     pub(crate) scene_wire: bool,
+    /// The title asks for every pixel its triangles touch: what of it is drawn again for that (`crate::touched`).
+    pub(crate) touched: Touched,
 }
 
 /// What the making of a pipeline took: its programs (translated, or read from the cache), a mesh and a pixel program
@@ -158,6 +161,29 @@ fn scene_wire(g: &GraphicsState, blend: &D3D12_BLEND_DESC, stencil_on: bool) -> 
         && (!stencil_on || [&d.FrontFace, &d.BackFace].iter().all(|f| replay_safe_stencil(f)))
         && (0..(g.targets.NumRenderTargets as usize).min(8))
             .all(|i| !blend.RenderTarget[if independent { i } else { 0 }].BlendEnable.as_bool())
+}
+
+/// What a pipeline that asks for conservative rasterization draws; `None` for one that does not. `plain`: triangles as the
+/// title gives them, with no geometry program of ours. `writes`: one of its programs writes memory.
+fn touched_asked(g: &GraphicsState, plain: bool, writes: bool) -> Option<touched::Asked> {
+    if g.rasterizer.ConservativeRaster.0 == 0 {
+        return None;
+    }
+    let blend = host_blend(&g.blend, &g.targets);
+    let independent = blend.IndependentBlendEnable.as_bool();
+    let d = &g.depth;
+    Some(touched::Asked {
+        triangles: plain
+            && matches!(g.topology.0, 0 | 3)
+            && g.rasterizer.FillMode != D3D12_FILL_MODE_WIREFRAME
+            && g.samples.Count <= 1,
+        targets: g.targets.NumRenderTargets,
+        depth: format::has_depth(format::pixel(g.depth_format.0 as u32)),
+        blends: (0..(g.targets.NumRenderTargets as usize).min(8))
+            .any(|i| blend.RenderTarget[if independent { i } else { 0 }].BlendEnable.as_bool()),
+        stencil_twice: !d.StencilEnable.as_bool() || [&d.FrontFace, &d.BackFace].iter().all(|f| replay_safe_stencil(f)),
+        writes,
+    })
 }
 
 /// An input layout as the bridge takes it, its slots, and per-vertex
@@ -341,6 +367,7 @@ fn graphics(g: &GraphicsState) -> Result<(RenderTargets, DepthArgs, bool, Raster
         bias: [r.DepthBias as f32, r.SlopeScaledDepthBias, r.DepthBiasClamp],
         clip: u64::from(!r.DepthClipEnable.as_bool()),
         scene_wire: scene_wire(g, &blend, stencil_on),
+        touched: Touched::No, // known with its programs, in `MetalPipeline::new`
     };
     Ok((t, depth, depth_on || stencil_on, raster))
 }
@@ -783,7 +810,27 @@ impl MetalPipeline {
         let writes = stages.iter().any(|(s, _)| {
             s.translated().is_none_or(|t| t.host.memory_writes || t.host.heap_writes || !t.host.root_uavs.is_empty())
         });
-        let raster = Raster { scene_wire: raster.scene_wire && !writes, ..raster };
+        let asked = touched_asked(g, geometry.is_none() && rect_inputs.is_empty() && !rect_direct_vs, writes);
+        let raster = Raster {
+            scene_wire: raster.scene_wire && !writes,
+            touched: asked.map_or(Touched::No, touched::kind),
+            ..raster
+        };
+        if let Some(asked) = asked {
+            let hash = |k: usize| stages.get(k).map_or("", |(s, _)| s.hash.as_str());
+            tracing::info!(
+                first = hash(0),
+                pixel = hash(1),
+                mesh = is_mesh,
+                drawn_again = ?raster.touched,
+                ?asked,
+                depth_format = g.depth_format.0,
+                depth_test = if g.depth.DepthEnable.as_bool() { g.depth.DepthFunc.0 } else { 0 },
+                depth_write = g.depth.DepthWriteMask == D3D12_DEPTH_WRITE_MASK_ALL,
+                cull = raster.cull,
+                "metal: a pipeline that asks for conservative rasterization"
+            );
+        }
         let overlay_src = (raster.scene_wire && wire_overlay_on() && geometry.is_none() && inputs.is_empty() && !rect_direct_vs)
             .then(|| Box::new(OverlaySrc { first: containers[0].clone(), mesh: is_mesh, topology: targets.topology }));
         if rect_direct_vs {

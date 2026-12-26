@@ -2965,6 +2965,32 @@ impl Recording {
         }));
     }
 
+    /// `WINMAC_CONSERVATIVE_RASTER`: after a draw of `p`, which `emit` recorded, the pixels its triangles only touch, where
+    /// the title asked for them (`crate::touched`). Off, or for a wire it cannot help, the wire is kept for
+    /// `WINMAC_WIRE_OVERLAY` ([`Recording::capture_wire`]). Call right after the draw.
+    #[inline]
+    fn draw_touched(&mut self, p: &'static crate::pipeline::metal::MetalPipeline, emit: &dyn Fn(&mut crate::metal::Stream)) {
+        use crate::touched::{CORNERS, Touched, on};
+        let r = p.raster;
+        if r.touched == Touched::No || !on(r.touched) {
+            return self.capture_wire(p, emit);
+        }
+        let s = &mut self.current.stream;
+        if r.touched == Touched::Thin {
+            // MTLTriangleFillModeLines. The next draw sets its own again.
+            s.raster(r.cull, r.winding, 1, r.bias, r.clip);
+            self.pass_raster = Some((r.cull, r.winding, 1, r.bias.map(f32::to_bits), r.clip));
+            emit(s);
+        } else if !self.viewports.is_empty() {
+            for (x, y) in CORNERS {
+                let moved: Vec<[f32; 6]> = self.viewports.iter().map(|v| [v[0] + x, v[1] + y, v[2], v[3], v[4], v[5]]).collect();
+                s.viewports(&moved);
+                emit(s);
+            }
+            self.pass_vp_dirty = true;
+        }
+    }
+
     /// Records the draw's state and arguments; when `expand` is `Some((rects, first))`,
     /// expands per-vertex input-layout rectangle buffers (`p.rect_inputs`) into shared
     /// Metal staging buffers for a triangle-list draw of `rects * 6` vertices from 0.
@@ -3680,7 +3706,7 @@ extern "system" fn draw(this: This, vertices: u32, instances: u32, first: u32, f
                 None => {
                     let emit = |s: &mut crate::metal::Stream| s.draw(kind, first, vertices, instances, first_instance);
                     emit(&mut r.current.stream);
-                    r.capture_wire(p, &emit);
+                    r.draw_touched(p, &emit);
                 }
             }
         }
@@ -3733,7 +3759,7 @@ extern "system" fn draw_indexed(this: This, indices: u32, instances: u32, first:
                         s.fix_place_for(3, 4, address + skip, u64::from(size).saturating_sub(skip).max(1), place.gpu + skip, Use::Indices);
                     };
                     emit(&mut r.current.stream);
-                    r.capture_wire(p, &emit);
+                    r.draw_touched(p, &emit);
                 }
             }
         }
@@ -3752,7 +3778,7 @@ extern "system" fn dispatch_mesh(this: This, x: u32, y: u32, z: u32) {
         if let Some(p) = r.bind_draw().filter(|p| p.mesh) {
             let emit = |s: &mut crate::metal::Stream| s.draw_mesh([x, y, z], p.threads);
             emit(&mut r.current.stream);
-            r.capture_wire(p, &emit);
+            r.draw_touched(p, &emit);
         }
     });
 }
@@ -6040,7 +6066,7 @@ impl Recording {
         };
         emit(&mut self.current.stream);
         if geometry.is_none() {
-            self.capture_wire(p, &emit);
+            self.draw_touched(p, &emit);
         }
         true
     }

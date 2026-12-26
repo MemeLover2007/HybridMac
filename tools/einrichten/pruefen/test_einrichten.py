@@ -1397,6 +1397,10 @@ class FSR4(Ausgedacht):
                 gerufen.clear()
                 s.fsr4_messen(wird)
             self.assertEqual(gerufen, [])
+            os.environ.pop('WINMAC_FSR4_BACKEND')
+            with mock.patch.object(e.Mac, 'geraet', side_effect=e.Abbruch('The device check failed')):      # auch das haelt den fertigen Bau nicht auf
+                s.fsr4_messen(wird)
+            self.assertEqual(gerufen, [])
 
     def test_die_probe_haengt(self):
         """Antwortet die Grafikkarte nicht, gilt der Schritt nach der Grenze als gescheitert, und nichts davon laeuft weiter"""

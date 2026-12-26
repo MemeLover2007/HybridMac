@@ -974,7 +974,10 @@ class Setup:
         """Nur auf Chips vor dem M5: Welche unserer Wege durch FSR 4 sind hier schneller? Gemessen wird mit genau dem Adapter dieser Fassung. Das Bild ist auf
         jedem Weg dasselbe, darum haelt nichts, was hier schiefgeht, den Bau auf: Ohne Ergebnis rechnet FSR 4 wie bisher."""
         simd = os.environ.get('WINMAC_FSR4_BACKEND') == 'simd'        # so laesst sich das auch auf einem M5 pruefen
-        if not self.fsr4() or not (simd or (self.m.geraet()['geraet'].get('familie') or 1010) < 1010):
+        try:
+            if not self.fsr4() or not (simd or (self.m.geraet()['geraet'].get('familie') or 1010) < 1010):
+                return
+        except Abbruch:                                               # der Chip laesst sich gerade nicht erfragen. Programm und Bruecke sind hier schon fertig gebaut
             return
 
         def tun():

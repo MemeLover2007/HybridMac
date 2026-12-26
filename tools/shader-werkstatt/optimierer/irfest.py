@@ -9,7 +9,9 @@ Bedingungen je Lesung:
   1. die Adresse haengt nur an Festwerten, Wurzelwerten und an Lesungen, fuer die dasselbe gilt (irklasse, Klasse 0)
   2. das Programm schreibt selbst in keinen Puffer (sonst bleibt die Datei unveraendert)
   3. Spur 0 jeder Gruppe kommt sicher an dieser Lesung vorbei: es wird also keine Adresse gelesen, die nicht ohnehin gelesen wird
-  4. hoechstens BUDGET Worte, haeufigste zuerst"""
+  4. hoechstens BUDGET Worte, haeufigste zuerst
+Auf M1 bis M4 steht vor der Lesung oft die Frage, ob der Puffer lang genug ist ("reicht ? Anfang : null"). Sie zieht mit um: Auch sie haengt dann nur an solchen Werten (Bedingung 1),
+und gelesen wird in beiden Faellen dieselbe Adresse wie vorher."""
 import collections
 import re
 
@@ -19,7 +21,7 @@ import irzahl as zl
 from irexakt3 import raum
 from irkonst import Typen,ZEIGER
 from irkonst2 import tiefen
-from irlocker import Ein,BIN,CAST,GEP,CMP,BR,LOAD,STORE,CALL
+from irlocker import Ein,BIN,CAST,GEP,SEL,CMP,BR,LOAD,STORE,CALL
 rollen=kl.rollen
 class Immer:
     """Bloecke, durch die Spur 0 jeder Gruppe (Mesh) bzw. jede Ecke (Vertex) bei JEDER Eingabe kommt"""
@@ -71,6 +73,7 @@ def fest(m,bc,budget=64):
     if not m.einfach: Z['bleibt']=1;return Z
     if any(e.code==STORE and raum(m,e.teile[0][1])==1 or e.code in(59,46) or e.code==CALL and re.search(r'air\.(write_|atomic|store)',m.ruf(e)) for e in m.ein): Z['schreibt']=1;return Z
     C=kl.Klasse(m,R);I=Immer(C,art=='mesh');typ=m.typen;as_=lambda t: typ[t][1][1] if t is not None and t>=0 and typ[t][0]==ZEIGER else None
+    null64=next((v for v,k in m.konst.items() if k==(7,0) and m.wt[v][1]>=0 and typ[m.wt[v][1]]==(7,[64])),None)
     def kette(v):
         K=[];var=False
         while 1:
@@ -78,6 +81,9 @@ def fest(m,bc,budget=64):
             if e is None: return None
             if e.code==CAST and e.teile[2][1]==11: K.append(e);v=e.teile[0][1]
             elif e.code==GEP: var|=any(t[1] not in m.konst for t in e.teile[3:] if t[0]!='x');K.append(e);v=e.teile[2][1]
+            elif e.code==SEL and null64 is not None and m.null(e.teile[0][1])!=m.null(e.teile[1][1]):
+                K.append(e);v=e.teile[m.null(e.teile[0][1])][1];q=m.d(v)
+                if q is None or q.code not in(CAST,LOAD): return None         # eine Adressrechnung nennt ihren Typ nicht
             elif e.code==LOAD and as_(e.typ)==1 and as_(m.wt[e.teile[0][1]][1])==2: return e,K[::-1],var
             else: return None
     tief,_=tiefen(m);G=collections.OrderedDict()
@@ -89,7 +95,7 @@ def fest(m,bc,budget=64):
         if not I(C.S.blk[id(e)]): Z['a_bedingt']+=1;continue
         k=kette(e.teile[0][1])
         if k is None: Z['a_ohne_kette']+=1;continue
-        G.setdefault((k[0].wert,tuple((g.code,tuple(t[1] for t in g.teile)) if g.code==GEP else (g.code,g.typ) for g in k[1]),e.typ) if len(k[1])<2 else (e.teile[0][1],),[]).append((e,k,tief[i]))
+        G.setdefault((k[0].wert,tuple((g.code,tuple(t[1] for t in g.teile)) if g.code in(GEP,SEL) else (g.code,g.typ) for g in k[1]),e.typ) if len(k[1])<2 else (e.teile[0][1],),[]).append((e,k,tief[i]))
     W=sorted(G.values(),key=lambda L:-sum(8**min(3,t) for _,_,t in L));T=Typen(m);VOR=collections.defaultdict(list);HINTER=collections.defaultdict(list);bas={};n=0
     for L in W:
         b=sum(max(1,(typ[e.typ][1][0] if typ[e.typ][0]==7 else 32)//32) for e,_,_ in L[:1])
@@ -102,6 +108,9 @@ def fest(m,bc,budget=64):
             v=bas[B.wert]
             for g in K:
                 if g.code==CAST: t=T.zeiger(typ[g.typ][1][0],2);v=neu(VOR[id(e)],CAST,[('t',v),('x',t),('x',11)],t).wert
+                elif g.code==SEL:                                     # die Pruefung bleibt, sie waehlt jetzt zwischen zwei Adressen im Konstantenspeicher
+                    t=m.wt[v][1];leer=neu(VOR[id(e)],CAST,[('t',null64),('x',t),('x',10)],t).wert;a,b=(leer,v) if m.null(g.teile[0][1]) else (v,leer)
+                    v=neu(VOR[id(e)],SEL,[('t',a),('v',b)]+g.teile[2:],t).wert
                 else: v=neu(VOR[id(e)],GEP,[x if i!=2 else ('t',v) for i,x in enumerate(g.teile)],-2).wert
             e.teile=[('t',v)]+e.teile[1:];e.neu=True;Z['lesungen']+=1
     Z['worte']=n

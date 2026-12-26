@@ -10,6 +10,7 @@ Every rule has a program it must change and programs it must leave alone. Then t
 that run together, and everything the threads show has to be equal. A rule made wrong on purpose has to be noticed."""
 import collections
 import random
+import re
 import struct
 import sys
 import unittest
@@ -655,11 +656,49 @@ class Triangles(unittest.TestCase):
                 gone, stay, early = gone+z['leer_weg'], stay+z['leer_bleibt'], early+z['lesungen']
         self.assertGreater(min(gone, stay, early), 15)
 
+    def test_a_reading_that_asks_for_the_length_first(self):
+        """On M1 to M4 Apple's converter puts "long enough ? buffer : nothing" in front of a reading. The question goes along with it."""
+        root = '  %r0 = getelementptr inbounds i32, ptr addrspace(2) %table, i64 40\n  %root = load i32, ptr addrspace(2) %r0, align 4\n  %ra = zext i32 %root to i64\n'
+        body = START+MINE+root+word('x', 'head', '%ra')+ASKED+corners('%i', '%x', '%i')+END
+        for turned in (False, True):
+            self.early(lengths(body, turned), 2)
+        self.early(lengths(body).replace('icmp ult i64 %ra,', 'icmp ult i64 %at,'), 1)    # the answer is another one for every thread
+        z, wrong = collections.Counter(), [0, 0]
+        for seed in range(40):
+            old = lengths(Mesh(seed).text, seed % 2)
+            new, c = steps(old, 'zahl=2,netz,fest=64')
+            self.assertIsNone(picture(bitcode(old), new, seed) or reads_early(bitcode(old), new, seed), seed)
+            z.update(c)
+            for i, (what, name, blind) in enumerate(((irfest.Immer, '__call__', lambda s, b: True), (irfest.kl.Klasse, 'k', lambda s, v: 0))):
+                with unittest.mock.patch.object(what, name, blind):
+                    new = steps(old, 'fest=64')[0]
+                wrong[i] += (picture(bitcode(old), new, seed) or reads_early(bitcode(old), new, seed)) is not None
+        self.assertGreater(min(z['lesungen'], *wrong), 3, (dict(z), wrong))
+
     def test_a_rule_that_reads_too_much_early_is_noticed(self):
         with unittest.mock.patch.object(irfest.Immer, '__call__', lambda s, b: True):
             self.assertTrue(any(mesh_by_chance(seed)[0] for seed in range(20)))
         with unittest.mock.patch.object(irfest.kl.Klasse, 'k', lambda s, v: 0):
             self.assertTrue(any(mesh_by_chance(seed)[0] for seed in range(20)))
+
+
+def lengths(text, turned=False):
+    """Every reading from a buffer asks first whether the buffer is long enough. The lengths are small numbers, so some readings end up at address 0."""
+    for i, b in enumerate(('head', 'list', 'more')):
+        text = text.replace('  %{0} = load ptr addrspace(1), ptr addrspace(2) %{0}.u, align 8\n'.format(b), '''  %{0} = load ptr addrspace(1), ptr addrspace(2) %{0}.u, align 8
+  %{0}.g = getelementptr inbounds i64, ptr addrspace(2) %table, i64 {1}
+  %{0}.l = load i64, ptr addrspace(2) %{0}.g, align 8
+  %{0}.m = lshr i64 %{0}.l, 40
+  %{0}.n = and i64 %{0}.m, 15
+'''.format(b, 70+3*i))
+    ask = r'''  %\1.c = icmp ult i64 \3, %\2.n
+  %\1.s = select i1 %\1.c, ptr addrspace(1) %\2, ptr addrspace(1) null
+'''
+    if turned:
+        ask = r'''  %\1.c = icmp uge i64 \3, %\2.n
+  %\1.s = select i1 %\1.c, ptr addrspace(1) null, ptr addrspace(1) %\2
+'''
+    return re.sub(r'  %(\S+) = getelementptr inbounds i32, ptr addrspace\(1\) %(head|list|more), i64 (\S+)\n', ask+r'  %\1 = getelementptr inbounds i32, ptr addrspace(1) %\1.s, i64 \3'+'\n', text)
 
 
 def reads_early(old, new, seed, runs=6):

@@ -15,8 +15,14 @@
 //! that, as a new one, however short it was (`Latch`).
 //!
 //! A slot can hang off its rest: its controller went and the host never said so. On the one pad that would stay
-//! pressed for good. When such a slot has said the same for `HANGS` and another device is used or comes, it is at rest
-//! until it says something else. The title looks at that rest first too: the other device may press what hung.
+//! pressed for good. But somebody who holds the gas down on a straight road says nothing new either, and may well press
+//! a key beside it. So a slot that has said the same for `HANGS` while another device is used is only doubted. It hangs
+//! - at once, if the other device presses a button that this one holds: nobody does that, and it would not count;
+//! - at once, if the other device is a controller that came since: it is the one that went, in another slot;
+//! - else when the other device is still in use `HANGS` later.
+//! Anything new it says ends the doubt, also the trembling of a stick that the dead zone takes away (`raw`): what comes
+//! from a controller that is there. A slot that hangs is at rest until then. If something was pressed on it, the title
+//! looks at that rest first: the other device may press what hung.
 
 use super::mac::LATCH_HOLD;
 use super::{PADS, PadState};
@@ -43,15 +49,23 @@ pub(super) enum Shown {
 #[derive(Clone, Copy, Debug, Default)]
 struct Slot {
     there: bool,
+    /// When its controller came (µs).
+    came: u64,
+    /// What it says, before the dead zone and after.
+    raw: PadState,
     pad: PadState,
-    /// When `pad` last changed (µs).
+    /// When that last changed (µs).
     changed: u64,
+    /// Since when (µs) another device is used beside it, though it has been still for long.
+    doubt: Option<u64>,
     hangs: bool,
 }
 
 #[derive(Debug, Default)]
 pub(super) struct OnePad {
     leaves: bool,
+    /// The slots before the dead zone, for the next [`OnePad::step`].
+    pub(super) raw: [Option<PadState>; PADS],
     slots: [Slot; PADS],
     /// What keyboard and mouse pressed at the last poll.
     typed: PadState,
@@ -80,22 +94,35 @@ impl OnePad {
             if there[slot] != s.there {
                 tracing::info!(slot, there = there[slot], "one pad: controller");
                 s.there = there[slot];
-                came = came.or(s.there.then_some(slot));
-            }
-            let pad = pads[slot].unwrap_or_default();
-            if pad != s.pad {
-                *s = Slot { pad, changed: now, hangs: false, ..*s };
-                if pad.pressed() {
-                    used = Some(Some(slot));
+                if s.there {
+                    s.came = now;
+                    came = came.or(Some(slot));
                 }
             }
+            let (raw, pad) = (self.raw[slot].unwrap_or_default(), pads[slot].unwrap_or_default());
+            if pad != s.pad && pad.pressed() {
+                used = Some(Some(slot));
+            }
+            if (raw, pad) != (s.raw, s.pad) {
+                *s = Slot { raw, pad, changed: now, doubt: None, hangs: false, ..*s };
+            }
         }
+        // The buttons the used device holds, and when it came: keyboard and mouse are always there.
+        let by = used.map(|u| u.map_or((typed.buttons, 0), |slot| (self.slots[slot].pad.buttons, self.slots[slot].came)));
         for (slot, s) in self.slots.iter_mut().enumerate() {
-            let another = used.is_some_and(|u| u != Some(slot)) || came.is_some_and(|c| c != slot);
-            if another && !s.hangs && s.pad != PadState::default() && now.saturating_sub(s.changed) >= HANGS {
+            let still = !s.hangs && s.pad != PadState::default() && now.saturating_sub(s.changed) >= HANGS;
+            let by = by.filter(|_| still && used != Some(Some(slot)));
+            if by.is_some() {
+                s.doubt = s.doubt.or(Some(now));
+            }
+            let instead = by.is_some_and(|(buttons, came)| buttons & s.pad.buttons != 0 || came > s.changed);
+            let goes_on = (by.is_some() || typed.pressed()) && s.doubt.is_some_and(|at| now.saturating_sub(at) >= HANGS);
+            if still && (instead || goes_on) {
                 tracing::info!(slot, "one pad: this controller stands still off its rest while another device is used; at rest until it moves");
                 s.hangs = true;
-                self.back = Some((now, None));
+                if s.pad.pressed() {
+                    self.back = Some((now, None));
+                }
             }
             if s.hangs {
                 pads[slot] = Some(PadState::default());

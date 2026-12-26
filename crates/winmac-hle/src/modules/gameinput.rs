@@ -1042,6 +1042,7 @@ impl State {
             }
             self.seen_input[slot].then_some(pad)
         });
+        self.mac.one_pad.raw = pads;
         self.mac.dead_zones(&mut pads);
         self.driving.pad(pads.iter().flatten().any(PadState::pressed));
         // The mouse counts where the keys do, not beside a pad that keeps them out.
@@ -2767,7 +2768,9 @@ mod tests {
             ("its slot hangs at rest", ["0:on,1:Enter,8:on:1,10:Enter", "", ""], "rest A rest A rest"),
             ("its slot hangs with A held", ["0:on,1:Enter:600,8:on:1,10:Enter", "", ""], "rest A rest A rest"),
             ("its slot hangs with A held, and Enter is tapped", ["0:on,1:Enter:600", "8:Enter:0.008", ""], "rest A rest A rest"),
-            ("its slot hangs with gas, keys go on", ["0:on,1:C:600", "10:Enter:1", ""], "rest RT rest A rest"),
+            ("its slot hangs with gas, keys go on", ["0:on,1:C:600", "10:Enter:1,14:Enter", ""], "rest RT A+RT RT rest A rest"),
+            ("its slot hangs with gas, a key stays down", ["0:on,1:C:600", "10:Enter:5", ""], "rest RT A+RT rest A rest"),
+            ("its slot hangs with gas, it is back in another", ["0:on,1:C:600,8:on:1,10:Enter", "", ""], "rest RT rest A rest"),
             // Another device meanwhile.
             ("Enter goes on", ["0:on,1:Enter,3:off", "8:Enter", ""], once),
             ("Enter, then the controller", ["0:on,1:Enter,3:off,12:on,14:Enter", "8:Enter", ""], "rest A rest gone rest A rest A rest"),
@@ -2781,11 +2784,42 @@ mod tests {
             ("it falls asleep beside somebody who types", ["0:on,1:Enter,6:off", "3:Enter,9:Enter", ""], "rest A rest A rest A rest"),
             ("keys alone", ["", "1:Enter,9:Enter", ""], "rest A rest A rest"),
             ("gas held on the pad, a key beside it", ["0:on,1:C:2.5", "3:Enter", ""], "rest RT A+RT RT rest"),
+            ("gas held for long, a key beside it, and the pad again", ["0:on,1:C:7,10:Enter", "5:Enter", ""], "rest RT A+RT RT rest A rest"),
+            ("gas held for long, a click beside it", ["0:on,1:C:7,10:Enter", "", "5:C"], "rest RT rest A rest"),
+            ("gas held for long, another controller comes", ["0:on,1:C:9,5:on:1,6:off:1,7:Enter", "", ""], "rest RT A+RT RT rest"),
+            ("gas held for long, another controller is used", ["0:on,1:C:9,1:Enter:1,1.5:on:1,6:Enter", "", ""], "rest A+RT RT A+RT RT rest"),
+            ("a slot that was doubted is taken again", ["0:on,1:C:5,7:off,9:on,11:Enter", "4.5:Enter", ""], "rest RT A+RT RT rest A rest"),
         ] {
             // 31 and 5 looks a second.
             for polls in [4, 25] {
                 assert_eq!(sees("leaves", polls, script), want, "{what}, a look every {polls} polls");
             }
+        }
+    }
+
+    /// A stick that trembles inside the dead zone comes from a controller that is there: The gas held on it stays, however
+    /// long somebody types beside it, and comes back to a slot that was taken for one that hangs.
+    #[test]
+    fn a_trembling_stick_is_a_sign_of_life() {
+        for trembles in [true, false] {
+            let gas = PadState { right_trigger: 1.0, ..Default::default() };
+            let mut one = onepad::OnePad::new(true);
+            let mut held = |seconds: std::ops::Range<u64>, trembles: bool| {
+                let mut all = true;
+                for poll in seconds.start * 125..seconds.end * 125 {
+                    let left_x = if trembles { 0.01 * (poll / 125 % 2) as f32 } else { 0.0 };
+                    one.raw = [Some(PadState { left_x, ..gas }), None, None, None];
+                    // A key every second.
+                    let typed = PadState { buttons: if poll % 125 < 9 { A } else { 0 }, ..Default::default() };
+                    let mut pads = [Some(gas), None, None, None];
+                    one.step(typed, [true, false, false, false], &mut pads, poll * 8_000);
+                    all &= pads[0] == Some(gas);
+                }
+                all
+            };
+            assert_eq!(held(1..60, trembles), trembles);
+            held(60..62, true);
+            assert!(held(62..64, true));
         }
     }
 

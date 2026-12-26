@@ -136,7 +136,8 @@ def modul(q):
 def wandle(q, rezept, teile=None):
     """Datei oder Bytes -> (neue Bytes, Zaehler je Schritt). `teile` = schon gelesenes Ergebnis von modul(q)."""
     kopf, bib, bc, m = teile or modul(q)
-    m.vorher = adrwache.geprueft(m), adrwache.fragliche(m)        # was am Original gegen eine Stelle spricht, gilt bis zum Schluss
+    if 'adr+schieb' in rezept:                                    # nur dafuer: Kaeme die Wache mit einem Programm nicht zurecht, kostet das diese Regel, nicht alle
+        m.vorher = adrwache.geprueft(m), adrwache.fragliche(m)    # was am Original gegen eine Stelle spricht, gilt bis zum Schluss
     zaehler = collections.Counter()
     for s in rezept.split(','):
         n, _, w = s.partition('=')

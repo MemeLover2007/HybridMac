@@ -555,6 +555,20 @@ class Ladder(unittest.TestCase):
             self.assertEqual(asked, [z+x for x in ladder for z in ('', 'ordnung,')][:refused+1])
             self.assertIn('adr+', ladder[0])
 
+    def test_a_program_the_check_cannot_cope_with_loses_only_the_address_rule(self):
+        """The check belongs to one rule. If it fails, the recipes without that rule still have their turn."""
+        def take_apart(q):
+            m = irexakt3.Modul(bc)
+            m.art = 'Compute'
+            return b'', b'', bc, m
+        bc = bitcode(program(read('v', '%n')+show('%v')))
+        for error, name in ((None, 'full'), (RecursionError, 'full without addresses')):
+            with unittest.mock.patch.multiple(kette, modul=take_apart, art_von=lambda q: 'Compute', formal=lambda b: None), \
+                    unittest.mock.patch.object(ib, 'setze', lambda head, library, new: new), unittest.mock.patch.object(verbessern, 'huelle_ok', lambda b: None), \
+                    unittest.mock.patch.object(adrwache, 'fragliche', side_effect=error, return_value={}):
+                new, what = verbessern.verbessere(b'old', FULL)
+            self.assertEqual((what, new is not None), (name, True))
+
     def test_the_rule_is_the_last_step_that_looks_at_addresses(self):
         """After it only short forms for numbers come, nothing that could rely on how an address is calculated, and the step that reads some of them
         earlier, at whatever address it finds (irfest)."""

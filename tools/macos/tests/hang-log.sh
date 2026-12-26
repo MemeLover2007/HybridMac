@@ -1,0 +1,277 @@
+#!/bin/sh
+# What the bridge says when an order of the GPU has failed (lines with [winmac-hang]): the table of the last orders of all queues, the last
+# programs, and what the time marks (WINMAC_M4_PASS_PROFILE=1) say about the pass it stopped in. The bridge's own text with made-up orders
+# and made-up marks. No GPU is asked for anything.
+set -eu
+root="$(cd "$(dirname "$0")/../../.." && pwd)"
+bridge="$root/tools/macos/metal-bridge.sh"
+tmp="$(mktemp -d "${TMPDIR:-/tmp}/winmac-hang-log.XXXXXX")"
+trap 'rm -f "$tmp/check.m" "$tmp/check"; rmdir "$tmp"' EXIT
+
+{
+    cat <<'OBJC'
+#import <Foundation/Foundation.h>
+#import <Metal/Metal.h>
+#include <assert.h>
+#include <os/lock.h>
+#include <stdatomic.h>
+#include <unistd.h>
+typedef unsigned long long u64;
+static double now = 1000;
+static double tl_now(void) { return now; }
+@interface Event : NSObject { @public u64 value; } @end
+@implementation Event - (uint64_t)signaledValue { return value; } @end
+static id<MTLSharedEvent> nq_vor, nq_nach, m4_pres_done_event;
+#define P "abc0" "0000" "0000"        // how the made-up programs begin, each with four more digits
+static u64 m4_ph_get(u64 h) { return h > 9000 ? 0 : ((u64)0xabc << 52) + h; }     // the pipelines of this library's own programs have no hash
+static char said[1 << 18];
+static ssize_t took(int fd, const void *p, size_t n)
+{
+    const size_t at = strlen(said);
+    assert(fd == 2 && at + n < sizeof said);
+    memcpy(said + at, p, n);
+    said[at + n] = 0;
+    return (ssize_t)n;
+}
+#define write took
+#define fprintf(where, ...) snprintf(said + strlen(said), sizeof said - strlen(said), __VA_ARGS__)
+static int m4_leicht_on(void) { return 0; }
+OBJC
+    sed -n '/^\/\/ ---- begin zeittafel/,/^\/\/ ---- end zeittafel/p' "$bridge"
+    sed -n '/^static void hf_sag(.*)  *\/\/ past/,/^}/p' "$bridge"
+    sed -n '/^#define M4_PROF_PASS_MAX_PIPES/p; /^struct m4_prof_pass {/,/^};/p' "$bridge"
+    sed -n '/^\/\/ ---- begin marken/,/^\/\/ ---- end marken/p' "$bridge"
+    sed -n '/^#define M4_BB_MAX_CS_PIPES/,/^static struct m4_cb_blackbox/p' "$bridge"
+    sed -n '/^static struct m4_bb_platz/p; /^static inline int m4_bb_schon/,/^}/p; /^static inline void m4_bb_note_[cr]s/,/^}/p' "$bridge"
+    sed -n '/^static void m4_bb_liste/,/^}/p; /^static void m4_bb_programme/,/^}/p' "$bridge"
+    cat <<'OBJC'
+#undef fprintf
+static int count(const char *what)
+{
+    int n = 0;
+    for (const char *p = said; (p = strstr(p, what)); p++) n++;
+    return n;
+}
+#define SAYS(what) do { if (!strstr(said, what)) { printf("line %d: \"%s\" is missing in\n%s", __LINE__, what, said); exit(1); } } while (0)
+#define SAYS_NOT(what) do { if (strstr(said, what)) { printf("line %d: \"%s\" should not be in\n%s", __LINE__, what, said); exit(1); } } while (0)
+
+// ---- the orders ----
+static NSError *lost(long code) { return [NSError errorWithDomain:MTL4CommandQueueErrorDomain code:code userInfo:nil]; }
+static void fresh(void)
+{
+    memset(zt_tab, 0, sizeof zt_tab);
+    memset(&zt, 0, sizeof zt);
+    said[0] = 0;
+    now += 100;
+}
+// A picture: a part, a block of the second queue, the last part, which waits for it, and the present. The last part stays open if `leave`; its number.
+static u64 picture(int n, double at, int leave)
+{
+    const u64 value = 100 + (u64)n;
+    now = at;
+    const u64 part = zt_neu('i', 0, (u64)n, (struct zt_warten){ value - 1, 0, 0 }, 0);
+    const u64 block = zt_neu('b', 1, (u64)n, (struct zt_warten){ value, 0, 0 }, value);
+    const u64 last = zt_neu('4', 0, (u64)n, (struct zt_warten){ value, 0, 0 }, 0);
+    zt_ende(part, at + .001, at + .010, nil);
+    zt_ende(block, at + .010, at + .014, nil);
+    ((Event *)nq_nach)->value = value;
+    if (leave) return last;
+    zt_ende(last, at + .012, at + .030, nil);
+    zt_ende(zt_neu('p', 2, (u64)n, (struct zt_warten){0}, 0), at + .030, at + .031, nil);
+    return last;
+}
+static void orders(void)
+{
+    // As on an M3 Max: the GPU stands still for half a second, and that time belongs to no order.
+    fresh();
+    double t = now;
+    for (int i = 1; i <= 40; i++, t += .040) picture(i, t, 0);
+    assert(!said[0]);                                   // nothing is said while all is well
+    u64 bad = picture(41, t, 1);
+    now = t + .530;
+    zt_ende(bad, t + .5291, t + .5296, lost(1));
+    SAYS("order of submission 41 (main queue, kind 4) ended with error 1: it began on the GPU 529.10 ms after it was handed over and ended 0.50 ms later; reported 0.40 ms after that");
+    SAYS("the order before it on this queue had ended 519.10 ms earlier; none of the orders below was running in the last 515.10 ms before it");
+    SAYS("told to wait for value 141 of the second queue: that has come, the value is 141 now; the order that reports it (submission 41) had ended 515.10 ms before this one began");
+    SAYS(" ---- for 515.10 ms none of these orders was running ----");
+    SAYS("main            41  4  ERROR 1, waits for 141 of the second queue\n");
+    SAYS("second          41  b  ok, reports 141, waits for 141 of the main queue\n");
+    SAYS("other           40  p  ok\n");
+    assert(count(" ok") + count("ERROR") == 20);
+    const size_t before = strlen(said);
+    for (int i = 42; i < 50; i++) picture(i, t + .55 + (i - 42) * .040, 0);     // once more with what came behind it, and then no more
+    assert(count("the last orders of all queues") == 1 && count("the same a few orders later") == 1);
+    assert(strstr(said + before, "ERROR 1") && strstr(said + before, "main            43  i  ok"));
+
+    // Four of one blow, the value never came, and the GPU gave no times: a head for each, but one table before and one behind them.
+    fresh();
+    t = now;
+    for (int i = 1; i <= 10; i++, t += .040) picture(i, t, 0);
+    ((Event *)m4_pres_done_event)->value = 6;
+    now = t;
+    u64 open[4];
+    for (int i = 0; i < 4; i++) open[i] = zt_neu('4', 0, 50 + (u64)i, (struct zt_warten){ 200, 7, i ? 0 : 9 }, 0);
+    const u64 block = zt_neu('b', 1, 50, (struct zt_warten){ 200, 0, 0 }, 200);
+    now = t + .3;
+    for (int i = 0; i < 4; i++) zt_ende(open[i], 0, 0, lost(i ? 2 : 0));
+    SAYS("order of submission 50 (main queue, kind 4) ended with error -1: the GPU gave no times for it; it was handed over 300.00 ms ago");
+    SAYS("wait for value 200 of the second queue: that has NOT come, the value is 110 now; the order that reports it (submission 50) is not finished");
+    SAYS("wait for present 7: that is NOT over");
+    SAYS("not finished, handed over      0.00  second          50  b  open, reports 200, waits for 200 of the main queue");
+    SAYS("ERROR -1, waits for 200 of the second queue, waits for present 7, waits for the Metal 3 queue (9)");
+    SAYS("the last orders of all queues, in ms from when the one that failed was handed over:");
+    assert(count("ended with error") == 4 && count("the last orders") == 1 && count("wait for value 200") == 1);        // the queue was told once
+    zt_ende(block, 0, 0, nil);
+
+    // The brake: no error at all, one order stays open.
+    fresh();
+    t = now;
+    for (int i = 1; i <= 10; i++, t += .040) picture(i, t, 0);
+    picture(11, t, 1);
+    now = t + 6;
+    zt_bremse();
+    SAYS("the last orders of all queues, in ms from now:");
+    SAYS("not finished, handed over  -6000.00  main            11  4  open, waits for 111 of the second queue");
+
+    // More errors than anyone reads.
+    fresh();
+    for (int i = 0; i < 400; i++) { now += .040; const u64 n = zt_neu('4', 0, (u64)i, (struct zt_warten){0}, 0); zt_ende(n, now, now + .01, lost(1)); }
+    assert(count("ended with error") == ZT_FEHLER + 16 && count("the last orders of all queues") == ZT_FEHLER && count("the same a few orders later") == ZT_FEHLER);
+
+    // Many open ones, and an order whose line has been used again.
+    fresh();
+    const u64 gone = zt_neu('4', 0, 1, (struct zt_warten){0}, 0);
+    for (int i = 0; i < 200; i++) zt_neu('4', 0, 2, (struct zt_warten){0}, 0);
+    zt_ende(gone, now, now + .01, lost(1));
+    SAYS("128 newer ones have taken its place");
+    SAYS("and 116 more that are not finished");
+}
+
+// ---- the marks ----
+enum { PASSES = 34 };
+static struct m4_prof_pass pass[PASSES];
+static u64 ts[2 * PASSES];
+static const double began = 2000.0;                     // s, the begin of the order
+static void marks(int upto)                             // each pass takes 1 ms, with 0.5 ms behind it. The marks from `upto` on were not written
+{
+    memset(pass, 0, sizeof pass);
+    said[0] = 0;
+    for (int i = 0; i < PASSES; i++) {
+        struct m4_prof_pass *p = &pass[i];
+        p->kind = i % 3 == 0 ? 0 : i == 32 ? 2 : 1;
+        p->s_idx = (uint16_t)(2 * i);
+        p->e_idx = (uint16_t)(2 * i + 1);
+        p->w = 1280; p->h = 720;
+        p->n_pipes = i == 32 ? 0 : (uint8_t)(i % 20 + 1);
+        for (int k = 0; k < p->n_pipes; k++) p->pipes[k] = (u64)(i * 100 + k + 1);
+        p->disp = 3; p->ind_disp = 4;
+        for (int e = 0; e < 2; e++) ts[2 * i + e] = 2 * i + e < upto ? (u64)((began + .002 + i * .0015 + e * .001) * 24e6 + .5) : 0;
+    }
+}
+static void judge(double start) { said[0] = 0; m4_marken(pass, PASSES, ts, 2 * PASSES, 0, 7, "main", start, 0, 0); }
+static void passes(void)
+{
+    marks(33);                                          // the begin of pass 17 is there, its end is not
+    judge(began);
+    SAYS("order of submission 7 (main queue): stopped in pass 17 of 34 (compute, 17 programs, the first " P "0641, the last " P "0651): the mark at its begin is there, the one at its end is not; the pass before had ended\n");
+    SAYS("One that is missing: it was not written, no more than that.");
+    SAYS("passes 11 to 20 of 34, in ms from the begin of the order; the last mark is at 26.000:");
+    SAYS("> pass 17: begin 26.000 end - | compute");
+    SAYS("  pass 16: begin 24.500 end 25.500 | render 1280x720");
+    SAYS("  pass 18: begin - end - ");
+    SAYS("dispatches 3 and 4 indirect");
+    judge(0);                                           // no times from the GPU
+    SAYS("in ms from the first mark; the last mark is at 24.000:");
+    judge(began - 500);                                 // another clock
+    SAYS("in ms from the first mark;");
+    assert(count("no more than that") == 0);            // explained once
+
+    marks(32);
+    judge(began);
+    SAYS("stopped behind pass 16 of 34: 16 passes had ended, and the mark at the begin of pass 17 (compute, 17 programs,");
+    marks(1);
+    judge(began);
+    SAYS("stopped in pass 1 of 34 (render 1280x720, program " P "0001): the mark at its begin is there, the one at its end is not\n");
+
+    pass[0].pipes[0] = 9999;                            // one of this library's own programs
+    judge(began);
+    SAYS("stopped in pass 1 of 34 (render 1280x720, program pipe:0x270f)");
+
+    marks(0);
+    judge(began);
+    SAYS("no pass had started, as far as its time marks go: none of the 68 was written. The first of its 34 passes is: render 1280x720, program " P "0001\n");
+    SAYS_NOT("passes 1 to");
+    for (int i = 0; i < 2 * PASSES; i++) ts[i] = ~0ull;                         // Metal's other word for "no value"
+    judge(began);
+    SAYS("no pass had started,");
+
+    marks(2 * PASSES);
+    judge(began);
+    SAYS("every pass had ended: all 34 have the mark at their end; the longest was pass ");
+    for (int i = 40; i < 2 * PASSES; i++) ts[i] += 12000000;                    // half a second between pass 20 and pass 21
+    judge(began);
+    SAYS("every pass had ended: all 34 have the mark at their end; the longest time was 500.50 ms between pass 20 and pass 21\n");
+    SAYS("> pass 20: ");
+    marks(2 * PASSES);
+    for (int i = 41; i < 2 * PASSES; i++) ts[i] += 12000000;                    // half a second in pass 21
+    judge(began);
+    SAYS("the longest was pass 21 (compute, program " P "07d1) with 501.00 ms\n");
+
+    marks(33);                                          // passes side by side: 12 has not ended, 13 to 16 have
+    ts[23] = 0;
+    judge(began);
+    SAYS("2 of its 34 passes had begun and not ended, the first of them is pass 12 (compute, 12 programs,");
+    SAYS("some marks before the last one are missing, so this is not sure");
+
+    marks(33);                                          // no room for all marks, and none at all
+    said[0] = 0;
+    m4_marken(pass, PASSES, ts, 20, 5, 0, "second", began, 0, 1);
+    SAYS("order of submission 0 (second queue): stopped behind pass 10 of 34: 10 passes had ended");
+    SAYS("; 5 passes got no marks, there was no room\n");
+    said[0] = 0;
+    m4_marken(pass, 0, NULL, 0, 0, 8, "second", began, 0, 0);
+    SAYS("order of submission 8 (second queue): it has no pass with time marks\n");
+
+    marks(65);                                          // the block of ray tracing structures, still open
+    said[0] = 0;
+    m4_marken(pass + 32, 1, ts, 66, 0, 9, "second", 0, 1, 1);
+    SAYS("order of submission 9 (second queue): not finished; so far: stopped in pass 1 of 1 (ray tracing structures): the mark at its begin is there, the one at its end is not");
+}
+
+// ---- the programs ----
+static void programs(void)
+{
+    static struct m4_cb_blackbox b;
+    said[0] = 0;
+    for (u64 i = 1; i <= 5; i++) m4_bb_note_cs(&b, i % 2 ? i : 9999);
+    m4_bb_programme(&b);
+    assert(!strcmp(said, "  [slow-cb-cs in order 1-5/5] " P "0001 pipe:0x270f " P "0003 pipe:0x270f " P "0005\n"));
+    memset(&b, 0, sizeof b);
+    said[0] = 0;
+    for (u64 i = 1; i <= 600; i++) { m4_bb_note_cs(&b, i); m4_bb_note_cs(&b, i); m4_bb_note_rs(&b, i <= 300 ? 1 + i % 3 : i); }
+    assert(b.n_cs_pipes == 128 && b.cs_pipes_overflow == 600 - 128 + 600 - 128 && b.cs_wechsel == 600 && b.n_rs_pipes == 128);
+    m4_bb_programme(&b);
+    SAYS("[slow-cb-cs first ones, each once 121-128/128] " P "0079");
+    SAYS("[slow-cb-cs in order 473-480/600] " P "01d9");
+    SAYS("[slow-cb-cs in order 593-600/600] " P "0251 " P "0252 " P "0253 " P "0254 " P "0255 " P "0256 " P "0257 " P "0258\n");
+    SAYS("[slow-cb-rs in order 593-600/600]");
+    assert(count("\n") == 4 * 16);
+}
+
+int main(void)
+{
+    @autoreleasepool {
+        nq_vor = (id)[Event new]; nq_nach = (id)[Event new]; m4_pres_done_event = (id)[Event new];
+        orders();
+        passes();
+        programs();
+        printf("ok\n");
+    }
+    return 0;
+}
+OBJC
+} > "$tmp/check.m"
+
+clang -Wall -Wno-unused-function -Wno-unused-variable -Wno-unguarded-availability-new -Wno-format -fobjc-arc -fsanitize=address,undefined -mmacosx-version-min=26.0 \
+    -framework Foundation -framework Metal "$tmp/check.m" -o "$tmp/check"
+"$tmp/check"

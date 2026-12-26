@@ -7465,7 +7465,13 @@ static int load_converter(char *err, size_t errlen)
         const char *path = getenv("WINMAC_MSC_LIB");
         void *h = path ? dlopen(path, RTLD_NOW | RTLD_LOCAL) : NULL;
         ok = h != NULL;
-        if (!h) snprintf(err, errlen, "dlopen %s: %s", path ? path : "(WINMAC_MSC_LIB unset)", dlerror());
+        if (!h) {
+            // `err` is short and holds the path twice before it comes to the reason: the log gets all of it, once.
+            static int said;
+            const char *why = path ? dlerror() : "WINMAC_MSC_LIB is not set";
+            if (!said++) fprintf(stderr, "winmac_metal: the shader converter did not load: %s\n", why ? why : "?");
+            snprintf(err, errlen, "dlopen %s: %s", path ? path : "(WINMAC_MSC_LIB unset)", why ? why : "?");
+        }
 #define SYM(field, name) if (ok && !(*(void **)&ir.field = dlsym(h, name))) { snprintf(err, errlen, "missing %s", name); ok = 0; }
         SYM(CompilerDestroy, "IRCompilerDestroy")
         SYM(ObjectCreateFromDXIL, "IRObjectCreateFromDXIL") SYM(CompileAndLink, "IRCompilerAllocCompileAndLink")

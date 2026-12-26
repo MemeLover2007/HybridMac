@@ -9,6 +9,7 @@ import hashlib
 import io
 import json
 import os
+import plistlib
 import re
 import shutil
 import signal
@@ -27,6 +28,7 @@ REPO = HIER.parents[2]
 sys.dont_write_bytecode = True
 sys.path[:0] = [str(WERK/'optimierer'), str(WERK), str(REPO/'tools/einrichten')]
 import bitstrom                                                      # noqa: E402
+import gruende                                                       # noqa: E402
 import kern                                                          # noqa: E402
 import korrekturen                                                   # noqa: E402
 import ueberlappung                                                  # noqa: E402
@@ -618,6 +620,101 @@ class Ablauf(unittest.TestCase):
         self.assertEqual(self.ruf('all')[0], 0)
         s = self.stand()
         self.assertEqual((s['bereit'], s['fertig'], s['gesamt']), (True, 88, 88))
+
+    ALLE = [hashlib.md5(('%s%d' % (a, n)).encode()).hexdigest() for a in 'cg' for n in range(5000)]
+    LANG = '%s/Library/Application Support/WinMac-Hybrid/apple/gptk/lib/external/D3DMetal.framework/Versions/A/Resources/libmetalirconverter.dylib' % Path.home()
+    # as macOS writes it (measured with a library whose signature is broken), and what is left of it in the short text of each pipeline
+    LADEN = "dlopen(%s, 0x0006): tried: '%s' (code signature invalid in <6A45> '%s' (errno=85) sliceOffset=0x0), '/Cryptexes/OS%s' (no such file)" % ((LANG,)*4)
+
+    def abbruch(self, was='all'):
+        """Der Satz, mit dem sie aufhoert"""
+        code, z = self.ruf(was)
+        self.assertEqual((code, z[-1]['art']), (1, 'error'), z[-2:])
+        self.assertFalse(any('archive not confirmed' in x['text'] for x in z))
+        return z[-1]['text']
+
+    def test_apples_umwandler_laedt_nicht(self):
+        """Es trifft jede Pipeline: ein Aufruf und nicht fuenfzehn, der wahre Grund steht da, und keine Pipeline gilt danach als eine, die hier nicht geht"""
+        msc = self.o/'gptk/Resources/libmetalirconverter.dylib'
+        msc.parent.mkdir(parents=True)
+        msc.write_bytes(b'x')
+        with open(msc.with_name('Info.plist'), 'wb') as h:
+            plistlib.dump(dict(CFBundleShortVersionString='4.0b3'), h)
+        p = self.o/'zustand/pfade.json'
+        p.write_text(json.dumps(dict(json.loads(p.read_text()), msc=str(msc))))
+        kaputt = dict(geht_nicht=self.ALLE, warum=('dlopen %s: %s' % (self.LANG, self.LADEN))[:255], vorweg='winmac_metal: the shader converter did not load: '+self.LADEN)
+        self.schein(zeichnen=4500, **kaputt)
+        text = self.abbruch()
+        self.assertEqual(self.aufrufe(), ['index', 'shaders 0/256', 'shaders all', 'convert 4096'])
+        for teil in ("Apple's shader converter did not load", 'Then run Setup.', 'The program said: "code signature invalid in', "Apple's toolkit on this Mac: 4.0b3.", 'convert.log'):
+            self.assertIn(teil, text)
+        self.assertEqual(len((self.speicher/'werkstatt/convert.fertig').read_text().splitlines()), 1)
+        self.schein(geht_nicht=[], warum='', vorweg='')
+        self.assertEqual((self.ruf('all')[0], self.aufrufe(), self.lage()), (0, ['convert 4096', 'convert 434']+['warm 2048', 'warm 2048', 'warm 434', 'warm 4530'], (True, False, 4530, 4530)))
+        self.schein(zeichnen=4503, **dict(kaputt, vorweg=''))          # ein Update bringt drei neue. Auch jetzt liegt es nicht an ihnen, und eine aeltere Bruecke sagt weniger
+        self.bau('k1', 'c2')
+        self.assertIn("Apple's shader converter did not load", self.abbruch())
+        self.schein(geht_nicht=[], warum='')
+        self.assertEqual((self.ruf('all')[0], self.lage()), (0, (True, False, 4533, 4533)))
+        self.aufrufe()
+        self.schein(zeichnen=4506, geht_nicht=[hashlib.md5(b'g4504').hexdigest()], warum=kaputt['warum'])      # zwei der neuen lagen noch im Speicher
+        self.bau('k1', 'c3')
+        self.assertIn("Apple's shader converter did not load", self.abbruch())
+        self.schein(geht_nicht=[])
+        self.assertEqual((self.ruf('all')[0], self.lage()), (0, (True, False, 4536, 4536)))
+
+    def test_nichts_geht(self):
+        """Der Umwandler laeuft, nimmt aber keine einzige: Auch das sagt sie sofort. Eine fruehere Fassung liess dabei gute Pipelines aus, die kommen wieder dazu"""
+        self.schein(geht_nicht=self.ALLE, warum='the converter refused it (error 5)')
+        for _ in range(2):
+            text = self.abbruch()
+            self.assertIn("Apple's shader converter did not take them.", text)
+            self.assertIn('The program said: "the converter refused it (error 5)".', text)
+        self.assertEqual(self.aufrufe(), ['index', 'shaders 0/256', 'shaders all', 'convert 90', 'convert 90'])
+        self.schein(warum='')                                          # ohne einen Grund im Protokoll wenigstens, was zu tun ist
+        code, z = self.ruf('all')
+        self.assertRegex(z[-1]['text'], r'did not finish \(code 1\)\. Restart the Mac .* Last lines: .*PREP END')
+        with open(self.speicher/'werkstatt/convert.fertig', 'a') as h:
+            h.write('%s\tno\n%s\tno\n' % (self.ALLE[0], self.ALLE[1]))
+        self.schein(geht_nicht=[])
+        self.assertEqual((self.ruf('all')[0], self.lage()), (0, (True, False, 90, 90)))
+
+    def test_wenige_neue_gehen_hier_nicht(self):
+        """Ein Update bringt ein paar neue Pipelines, und genau die lehnt der Umwandler ab: Das haelt nichts auf und wird nicht geteilt"""
+        self.assertEqual(self.ruf('all')[0], 0)
+        self.aufrufe()
+        self.schein(zeichnen=65, geht_nicht=[hashlib.md5(b'g%d' % n).hexdigest() for n in range(60, 65)], warum='the converter refused it (error 5)')
+        self.bau('k1', 'c2')
+        self.assertEqual((self.ruf('all')[0], self.lage()), (0, (True, False, 90, 90)))
+        self.assertEqual([x for x in self.aufrufe() if x.startswith('convert')], ['convert 5'])
+        with unittest.mock.patch.object(werkstatt, 'WENIGE', 4), unittest.mock.patch.dict(os.environ, self.env), contextlib.redirect_stdout(io.StringIO()):
+            self.schein(zeichnen=70, geht_nicht=self.ALLE)              # so viele auf einmal liegen nicht an den einzelnen
+            l = werkstatt.Lauf(True)
+            l.kennungen()
+            with self.assertRaisesRegex(kern.Abbruch, 'did not take them'):
+                l.bloecke('convert', l.k['umgewandelt'], 4096, {'WINMAC_METAL_IR_ONLY': '1'}, self.ALLE[5065:5070])
+
+    def test_gruende(self):
+        """Was in einem Protokoll steht, und was die Meldung daraus macht"""
+        p, vor = self.o/'x.log', '\x1b[2m2026-12-26T08:00:00Z\x1b[0m \x1b[31mERROR\x1b[0m \x1b[2mwinmac_gpu::metal\x1b[0m\x1b[2m:\x1b[0m '
+        nein = vor+'metal: compute pipeline refused \x1b[3merror\x1b[0m\x1b[2m=\x1b[0m%s \x1b[3mshaders\x1b[0m\x1b[2m=\x1b[0m[compute 0]\n'
+        for text, alle, satz in ((vor+'WINMAC_GPU=metal: no Metal backend: no Metal device, queue, event or residency set\n', True, 'HybridMac could not reach the graphics chip.'),
+                                 (vor+'WINMAC_GPU=metal: no Metal backend: Z:\\x\\winmac_metal.dll loaded without its unix library (status 0x1): is it\n', True, 'HybridMac could not reach the graphics chip.'),
+                                 (vor+'WINMAC_GPU=metal: no Metal backend: the library has ABI 4 and the caller 5: rebuild both\n', True, 'Two parts of HybridMac do not belong together.'),
+                                 (nein % 'missing IRCompilerCreate', True, "Apple's shader converter did not load. It is a part of Apple's toolkit, and every shader needs it."),
+                                 (nein % 'newLibraryWithData: This library is using language version 9.0' *3+nein % 'the converter refused it (error 1)', False, "macOS could not read what Apple's shader converter made."),
+                                 ('[archive-save] error mode=sidecar err=No space left on device\n', True, 'The disk is full.'),
+                                 (nein % 'pipeline: Compiler encountered an internal error', False, ''), ('PREP END v=1 made=0\n', False, '')):
+            p.write_text(text)
+            g = gruende.Gruende(p)
+            self.assertEqual((g.alle, g.satz), (alle, satz), text)
+            self.assertRegex(g.rat, r'\.$')
+        p.write_text(nein % ('dlopen %s/x: y' % Path.home()))
+        self.assertEqual(gruende.Gruende(p).wortlaut(), 'dlopen ~/x: y')
+        quelle = (REPO/'crates/winmac-gpu/src/pipeline/metal.rs').read_text()+(REPO/'tools/macos/metal-bridge.sh').read_text()+(REPO/'crates/winmac-gpu/src/metal/mod.rs').read_text()
+        for x in ('error = %e, ?shaders, "metal: compute pipeline refused"', 'error = %e, ?shaders, "metal: render pipeline refused"', 'the converter refused it (error %u)', '"dlopen %s: %s"',
+                  'winmac_metal: the shader converter did not load: %s', '"newLibraryWithData: %s"', '"missing %s"', 'no Metal backend: {e}', 'the library has ABI %d', 'no Metal device, queue'):
+            self.assertIn(x, quelle)                                   # die Zeilen, nach denen die Werkstatt sucht, schreibt unser Programm noch so
 
     def test_eine_boese_pipeline_haelt_nichts_auf(self):
         """Bricht das Programm an einer Pipeline ab, wird genau sie gefunden und ausgelassen"""

@@ -79,12 +79,16 @@ elif E.get('WINMAC_WARM_METAL') == 'part':
         p.write_text(json.dumps(dict(json.loads(p.read_text()), WINMAC_METAL_BOUNDS=S['umstellen'])))
     ordner, frisch = cache/('metal-cache-v1-f%d' % S['familie']), []
     ordner.mkdir(parents=True, exist_ok=True)
+    print(S.get('vorweg', ''), file=sys.stderr, flush=True)             # was es nur einmal sagt, etwa dass der Umwandler sich nicht laden liess
     da = {k for p in ordner.glob('*.metallib') for k in p.read_text().split()}
     for k in liste:
         time.sleep(S['langsam'])
         if k in S['absturz']:
             os._exit(9)
         if k in S['geht_nicht']:
+            if S.get('warum'):                                            # so schreibt unser Programm den Grund, mit seinen Farben
+                print('\x1b[2m2026-12-26T08:00:00.000000Z\x1b[0m \x1b[33m WARN\x1b[0m \x1b[2mwinmac_gpu::pipeline::metal\x1b[0m\x1b[2m:\x1b[0m metal: compute pipeline refused '
+                      '\x1b[3merror\x1b[0m\x1b[2m=\x1b[0m%s \x1b[3mshaders\x1b[0m\x1b[2m=\x1b[0m[compute %.16s]' % (S['warum'], k), file=sys.stderr, flush=True)
             print('PREP REFUSED '+k, flush=True)
             continue
         neu(ordner/('ir/%s.ir' % hashlib.sha256(ergebnis(k).encode()).hexdigest()), 'RIMV '+ergebnis(k)) if nur_ir else None
@@ -93,6 +97,9 @@ elif E.get('WINMAC_WARM_METAL') == 'part':
         print('PREP RESOLVED '+k, flush=True)
     if frisch:
         neu(ordner/('pipelines-delta-late-%d-%d.metallib' % (time.time_ns()//10**6, os.getpid())), '\n'.join(frisch))
-    print('PREP END v=1 made=%d failed=%d ok=1 dirty=%d pending=0' % (len(liste)-len(set(liste) & set(S['geht_nicht'])), len(set(liste) & set(S['geht_nicht'])), len(frisch)), flush=True)
+    nein = len(set(liste) & set(S['geht_nicht']))
+    print('      2  skipped: stages other than vertex, mesh and pixel\nPREP END v=1 made=%d failed=%d ok=1 dirty=%d pending=0' % (len(liste)-nein, nein, len(frisch)), flush=True)
+    if nein == len(liste):
+        sys.exit('Error: archive not confirmed')
 else:
     sys.exit('unbekannter Aufruf')

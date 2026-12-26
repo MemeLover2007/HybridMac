@@ -21,6 +21,7 @@ import hashlib
 import json
 import multiprocessing as mp
 import os
+import plistlib
 import random
 import re
 import shutil
@@ -35,6 +36,7 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, str(HIER))
 import ueberlappung                                                   # noqa: E402
 import ueberlappung_chips                                             # noqa: E402
+from gruende import Gruende                                           # noqa: E402
 from kern import (Abbruch, Anzeige, METAL_ORDNER, Pause, STILLE, SYSENV, Werkstatt, allein, datei_klonen, dauer, fensterpfad,  # noqa: E402
                   frei_gb, gesperrt, kerne, klon, lies_json, schreib_json, zahl)
 
@@ -44,6 +46,9 @@ SCHRITTE = (('collect', 'Reading the shader pack'), ('translate', 'Translating s
 NAME = dict(SCHRITTE)
 UMWANDELN_BLOCK, WAERMEN_BLOCK, PRUEFEN_BLOCK = 4096, 2048, 8192      # Pipelines je Aufruf; mehr als 8192 nimmt das Programm nicht
 AUSLASSEN_MAX = 20                                                    # so viele Pipelines duerfen das Programm zum Abbruch bringen, mehr ist ein Fehler
+# Lehnt das Programm einen ganzen Block ab, liegt es bis zu dieser Zahl an den Pipelines, darueber an etwas anderem. Einzelne gehen auf jedem Mac nicht, aber nie
+# viele hintereinander. So wenige sind nur offen, wenn ein Update oder eine Korrektur ein paar neue bringt; der erste Block eines Macs ist immer viel groesser.
+WENIGE = 256
 PLATZ_NEU, PLATZ_WEITER = 15, 8                                       # GB
 FENSTER = 45                                                          # Sekunden, aus denen die Restzeit gerechnet wird
 KLEIN = 'Only a small part is missing: %s. Everything else is ready. "Make native" does just this part.'
@@ -276,11 +281,25 @@ class Lauf:
         worte = ['translate', '--cache']+(['--pipelines'] if pipelines else [])+['--jobs', str(self.faeden), fensterpfad(self.w.paket())]
         return self.w.wine(name, worte, extra, zeile=zeile)
 
+    def toolkit(self):
+        """Welche Fassung von Apples Toolkit ist das? Der Umwandler liegt darin neben den Angaben dazu"""
+        try:
+            v = plistlib.loads((Path(self.w.pfade['msc']).expanduser().parent/'Info.plist').read_bytes())['CFBundleShortVersionString']
+        except Exception:                                              # fehlt etwas oder ist es kaputt, steht die Fassung eben nicht da
+            return ''
+        return "Apple's toolkit on this Mac: %s." % v
+
     def fehler(self, name, log, r):
         if r == 124:
             return Abbruch('%s: the program said nothing for %s and was ended. Log: %s' % (NAME[name], dauer(STILLE), log))
+        g = Gruende(log)
+        if frei_gb(self.w.ordner) < 2:
+            return Abbruch('%s did not finish. The disk is almost full. Make room on it and click "Make native" again. Log: %s' % (NAME[name], log))
+        if g.zeile:
+            return Abbruch(' '.join(filter(None, ('%s did not finish.' % NAME[name], g.satz, g.rat, 'The program said: "%s".' % g.wortlaut().rstrip('.'),
+                                                  self.toolkit(), 'Log: %s' % log))))
         ende = [z for z in Path(log).read_text(encoding='utf-8', errors='replace').splitlines() if z.strip()][-3:]
-        return Abbruch('%s did not finish (code %s). Last lines: %s  Log: %s' % (NAME[name], r, ' | '.join(z[:200] for z in ende), log))
+        return Abbruch('%s did not finish (code %s). %s Last lines: %s  Log: %s' % (NAME[name], r, g.rat, ' | '.join(z[:200] for z in ende), log))
 
     # ---- Schritte -------------------------------------------------------------------------------------------------
     def collect(self, k):
@@ -364,8 +383,13 @@ class Lauf:
 
     def bloecke(self, name, k, groesse, extra, schluessel):
         """Pipelines blockweise durch unser Programm. Ein Block zaehlt erst, wenn er ganz fertig und geschrieben ist. Bricht das Programm
-        in einem Block ab, wird er geteilt, bis die eine Pipeline gefunden ist, an der es liegt. Sie wird ausgelassen."""
-        erledigt = Merkliste(self.w.werk/(name+'.fertig'), k)
+        in einem Block ab, wird er geteilt, bis die eine Pipeline gefunden ist, an der es liegt. Sie wird ausgelassen. Lief es ordentlich zu
+        Ende und lehnte alles ab, hilft kein Teilen: Dann gehen diese wenigen hier nicht (WENIGE), oder es geht gar nichts, und das sagt die Meldung."""
+        p, geht = self.w.werk/(name+'.fertig'), lambda: any(z.endswith('\tyes') for z in erledigt.da.values())
+        erledigt = Merkliste(p, k)
+        if erledigt.da and not geht():                                 # Fassungen davor teilten auch dann und liessen dabei gute Pipelines aus
+            p.unlink()
+            erledigt = Merkliste(p, k)
         offen = [x for x in schluessel if self.marke(x) not in erledigt.da]
         stapel = [offen[i:i+groesse] for i in range(0, len(offen), groesse)]
         uhr, geaendert, daneben, ausgelassen = Uhr(self.tempo().get(name)), 0, 0, 0
@@ -374,7 +398,11 @@ class Lauf:
         while stapel:
             teil = stapel.pop(0)
             r, log, nein, ende = self.block(name, teil, extra, uhr, len(schluessel), sum(map(len, stapel)), len(stapel))
-            if r == 0 and ende.get('ok') == '1' and ende.get('pending') == '0':
+            heil = ende.get('ok') == '1' and ende.get('pending') == '0'
+            nichts = heil and len(nein) == len(teil)
+            if nein and (nichts and (len(teil) > WENIGE or not geht()) or Gruende(log).alle):      # was alle trifft, sagt nichts ueber die einzelne
+                raise self.fehler(name, log, r)
+            if heil and r == 0 or nichts:
                 daneben, geaendert = 0, geaendert+int(ende.get('dirty', 0))
                 erledigt.dazu('%s\t%s' % (self.marke(x), 'no' if x in nein else 'yes') for x in teil)
                 continue

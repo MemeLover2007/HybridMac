@@ -70,6 +70,7 @@ fn release(heap: This) {
 struct World {
     heap: This,
     start: u64,
+    count: u32,
     block: u64,
     twin: Arc<MetalHeap>,
 }
@@ -79,11 +80,16 @@ unsafe impl Sync for World {}
 
 impl World {
     fn new(test: &str) -> Option<World> {
+        World::of(test, SLOTS)
+    }
+
+    /// A world whose heap has `count` slots.
+    fn of(test: &str, count: u32) -> Option<World> {
         #[repr(C)]
         struct Extended(HeapDesc, Placement);
-        let [start, block] = [SLOTS as usize * STEP as usize, 1 << 16].map(memory);
-        let desc = HeapDesc { kind: VIEWS_KIND, count: SLOTS, flags: SHADER_VISIBLE, nodes: 1 };
-        let desc = Extended(desc, Placement { address: start, size: u64::from(SLOTS) * STEP });
+        let [start, block] = [count as usize * STEP as usize, 1 << 16].map(memory);
+        let desc = HeapDesc { kind: VIEWS_KIND, count, flags: SHADER_VISIBLE, nodes: 1 };
+        let desc = Extended(desc, Placement { address: start, size: u64::from(count) * STEP });
         let mut this = NOBODY;
         {
             // (The first such heap is the marked one, whoever makes it: not beside a test that marks its own.)
@@ -98,12 +104,12 @@ impl World {
         };
         let twin = heap(this).metal.get().cloned().flatten().expect("made just now");
         crate::metal::memory::wrap(block as usize, 1 << 16);
-        Some(World { heap: this, start, block, twin })
+        Some(World { heap: this, start, count, block, twin })
     }
 
     /// Its heap is the marked one, and no other test's lists close and no other's submission runs meanwhile.
     fn alone(&self) -> (impl Sized + use<>, impl Sized + use<>) {
-        (adopted(self.start, SLOTS), exclusive_sync())
+        (adopted(self.start, self.count), exclusive_sync())
     }
 
     fn at(&self, slot: u32) -> u64 {
@@ -266,6 +272,47 @@ fn a_view_written_back_into_a_slot_that_is_being_made_is_not_lost() {
         });
         late(sync_heaps);
         assert!(w.shows(7, 1), "{way}: the slot shows what it was made from meanwhile");
+    }
+    release(w.heap);
+}
+
+/// Memory that went and came again is another buffer, wherever the GPU has it. What a thread keeps of the buffers it found is
+/// of the one that went: a slot made from that would stay as it is when the new one goes too.
+#[test]
+fn memory_that_comes_again_is_another_buffer() {
+    let Some(w) = World::new("memory_that_comes_again_is_another_buffer") else { return };
+    let _alone = w.alone();
+    let goes = || crate::metal::memory::unwrap(w.block as usize, 1 << 16);
+    let null = |slot: usize| w.twin.peek(slot).expect("a slot").0.gpu == 0;
+    w.store(7, 1);
+    late(sync_heaps);
+    assert!(w.shows(7, 1));
+    goes();
+    assert!(null(7), "no buffer has the memory");
+    crate::metal::memory::wrap(w.block as usize, 1 << 16);
+    w.store(8, 2);
+    late(sync_heaps);
+    assert!(w.shows(7, 1) && w.shows(8, 2));
+    goes();
+    assert!(null(7) && null(8), "both were the new buffer's");
+    release(w.heap);
+}
+
+/// A heap need not end where 128 slots of marks or 64 of the one pass do: its last slots are made as the others are, by a list that
+/// closes and by a submission. A record of the title's right behind it is none of its slots.
+#[test]
+fn the_last_slots_of_a_heap_are_made_too() {
+    const COUNT: u32 = 1_000;
+    let Some(w) = World::of("the_last_slots_of_a_heap_are_made_too", COUNT) else { return };
+    let _alone = w.alone();
+    let ways: [(&str, fn(), u32); 2] = [("a list that closes", sync_closing, 0), ("a submission", sync_heaps, 100)];
+    for (way, make, view) in ways {
+        (930..COUNT + 1).for_each(|slot| w.store(slot, view + slot - 930));
+        late(make);
+        for slot in 930..COUNT {
+            assert!(w.shows(slot, view + slot - 930), "{way}: slot {slot}");
+            assert_eq!(mark_of(slot), 0, "{way}: slot {slot}");
+        }
     }
     release(w.heap);
 }

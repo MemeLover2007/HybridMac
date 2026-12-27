@@ -116,7 +116,7 @@
    "why": "arithmetic tests of the shader workshop: they compare two ways to calculate a number"
   },
   "tools/shader-werkstatt/beweis/gleich.m": {
-   "sum": "2fff507d2d1f",
+   "sum": "3de15a22884c 2fff507d2d1f",
    "why": "our own tiny programs that read a buffer in two ways, only built and compared"
   },
   "tools/shader-werkstatt/pruefen/test_adresse.py": {
@@ -128,7 +128,7 @@
    "why": "made-up programs that ask for the length of a buffer, put together by the test itself"
   },
   "tools/shader-werkstatt/pruefen/test_licht.py": {
-   "sum": "fd4602021c3e",
+   "sum": "103ca23afe33 fd4602021c3e",
    "why": "made-up programs with a loop over a mask, put together by the test itself"
   },
   "tools/shader-werkstatt/pruefen/test_maske.py": {
@@ -136,7 +136,7 @@
    "why": "made-up programs with masks, put together by the test itself"
   },
   "tools/shader-werkstatt/pruefen/test_raute.py": {
-   "sum": "9029c20b835f",
+   "sum": "22880583fbc2 9029c20b835f",
    "why": "made-up programs that read a buffer in two ways, put together by the test itself"
   },
   "tools/shader-werkstatt/pruefen/test_zeichnen.py": {

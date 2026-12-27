@@ -279,6 +279,18 @@ without it the log has the last 20 orders of all queues with begin, end and what
 Without the launcher, the variable is not set and nothing asks for it. `WINMAC_M4_VIS_ALIAS_ALT=<seconds>:<beat>` is for measuring in one run: the value for that
 many seconds, then in turn with the value below it, `beat` seconds each. `tools/macos/tests/resource-alias.sh` checks `1`, `2` and `3` on this Mac without the game.
 
+### How many groups a program has to calculate (`WINMAC_METAL_DIRECT_INDIRECT_COMPUTE`)
+
+Many programs of the game only find out on the graphics chip how much the next one has to do. They write it down, and the next one reads it there.
+
+| Value | When the next one reads it |
+|---|---|
+| `1` | In the same pass, behind a barrier. The chip may fetch it ahead of the barrier, and then it takes what the frame before had left there. Every Mac had this until now |
+| `2` | The pass is parted there first. Apple asks for this: such a number has to be finished by the time the pass that uses it begins. Every Mac gets this now |
+
+`2` only adds waiting. On an M5 Pro it cost nothing that could be told from noise: −0.04 ± 0.09 ms of the graphics chip a picture, switched every 16 pictures over six minutes.
+A number from the frame before can leave things out for one frame, or show them where they were. Whether it also plays a part in the dropouts on M3 and M4 is open.
+
 ## 6. Picture and speed
 
 | Variable | Default | Effect |

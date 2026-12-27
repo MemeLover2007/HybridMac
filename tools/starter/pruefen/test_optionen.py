@@ -139,6 +139,7 @@ class Alle(unittest.TestCase):
         self.assertEqual('WINMAC_FULLSCREEN' in e, wahl['display'] != 'window')
         self.assertEqual(e.get('WINMAC_METAL_BOUNDS'), '1' if lage.familie < M5 else None)
         self.assertEqual(e['WINMAC_M4_VIS_ALIAS'], '3' if lage.familie == M3 else '1')
+        self.assertEqual(e['WINMAC_METAL_DIRECT_INDIRECT_COMPUTE'], '2')
         self.assertEqual(e.get('WINMAC_METAL_ATOMIC_ROOM'), None if lage.familie >= M5 else platz(lage.geraet['ram_gib']))
         self.assertEqual(e.get('WINMAC_METAL_FRAME_LEVELS') == '1', wahl['log'] == 'on' and wahl['log_level'] == 'high')
         self.assertEqual(float(e['WINMAC_CROWD_DENSITY']), wahl['pedestrians'])
@@ -247,19 +248,19 @@ class Alle(unittest.TestCase):
         M1 bis M4 der Platz hinter kleinen Texturen, auf M3 und M4 der andere Umgang mit den Zwischenspeichern der Karte, und was unten sonst mit Namen
         herausgenommen wird. Die Summen der anderen Macs sind aus der letzten Fassung, die "M3/M4 Experimental Shader Speedup" noch nicht kannte"""
         spiel = dict(o.STANDARD, output='1440p', inner='game')
-        for name, privat, wahl, soll in (('M5 Pro 24', True, 'standard', (378, 79052)),
-                                         ('M5 Pro 24', True, 'max', (378, 18072)),
-                                         ('M5 Pro 24', True, 'compact', (380, 52485)),
-                                         ('M5 Pro 24', True, spiel, (378, 69831)),
-                                         ('M5 Pro 24', False, 'standard', (376, 93570)),
-                                         ('M5 Pro 24', False, 'compact', (378, 44979)),
-                                         ('M5 Pro 24', False, spiel, (376, 35065)),
-                                         ('M5 Max 64', True, 'max', (377, 24187)),
-                                         ('M4 Max 48', True, 'metalfx-max', (377, 57045)),
-                                         ('M4 16', True, 'metalfx', (385, 35112)),
-                                         ('M3 Pro 18', True, 'metalfx', (385, 36362)),
-                                         ('M2 Max 32', True, 'basic', (348, 56845)),
-                                         ('M1 16', True, 'basic', (353, 3094))):
+        for name, privat, wahl, soll in (('M5 Pro 24', True, 'standard', (378, 71271)),
+                                         ('M5 Pro 24', True, 'max', (378, 73128)),
+                                         ('M5 Pro 24', True, 'compact', (380, 85061)),
+                                         ('M5 Pro 24', True, spiel, (378, 66546)),
+                                         ('M5 Pro 24', False, 'standard', (376, 87564)),
+                                         ('M5 Pro 24', False, 'compact', (378, 41978)),
+                                         ('M5 Pro 24', False, spiel, (376, 13186)),
+                                         ('M5 Max 64', True, 'max', (377, 62544)),
+                                         ('M4 Max 48', True, 'metalfx-max', (377, 87409)),
+                                         ('M4 16', True, 'metalfx', (385, 80166)),
+                                         ('M3 Pro 18', True, 'metalfx', (385, 31586)),
+                                         ('M2 Max 32', True, 'basic', (348, 22768)),
+                                         ('M1 16', True, 'basic', (353, 18842))):
             e = u.bauen(profile.anwenden(wahl, o.STANDARD) if isinstance(wahl, str) else wahl, mac(name, privat=privat))[0]
             self.assertEqual(e.pop('WINMAC_NATIVE_PADS'), 'any')
             self.assertEqual([e.pop(n, None) for n in u.TABELLEN], ['1', 'close'], name)      # ueberall: wann die Tabellen der Shader geschrieben werden
@@ -932,7 +933,8 @@ class Werkstatt(unittest.TestCase):
             neu = dict(WINMAC_RENDER_AT='1920x1080', WINMAC_FRAME_HZ='60', WINMAC_FRAME_HZ_NOW='1', WINMAC_INPUT_GUIDE='1')
             self.assertEqual(kennung(dict(WINMAC_GPU='metal', WINMAC_X='1')), kennung(dict(WINMAC_GPU='metal', WINMAC_X='1', **neu)))
             # Ebenso wenig, welche Schranken das Alias-Bit tragen: gleich, was der Chip bekommt oder jemand mit "alias" waehlt
-            self.assertEqual(len({json.dumps(kennung(dict(WINMAC_GPU='metal', WINMAC_M4_VIS_ALIAS=x)), sort_keys=True) for x in '0123'}), 1)
+            for n in ('WINMAC_M4_VIS_ALIAS', 'WINMAC_METAL_DIRECT_INDIRECT_COMPUTE'):
+                self.assertEqual(len({json.dumps(kennung({'WINMAC_GPU': 'metal', n: x}), sort_keys=True) for x in '0123'}), 1, n)
             # Und nichts von dem, was Fassungen bis 2026-12-26-6 auf M3 und M4 nach zwei Aussetzern der Karte umstellten: Shader, die so vorbereitet wurden, gelten weiter
             grund = {**u.GRUND['grund'], **u.GRUND['umbauten'], **u.GRUND['strahlen']}
             frueher = dict(WINMAC_M4_RT_QUEUE2='0', WINMAC_M4_RT_NEBEN='0', WINMAC_M4_RT_TOPS='0', WINMAC_M4_RT_KETTE='0', WINMAC_METAL_BUF_HEAP_MB='64')

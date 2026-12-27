@@ -291,7 +291,7 @@ on **Performance**.
 | **Start prewarmed** | Starts with the shaders this Mac has already prepared. Leave it on. |
 | **M3/M4 Experimental Shader Speedup** | Recommended for M3 and M4, but tested only once so far: an M4 Max ran the whole benchmark with it, without an error of the graphics chip. Only there on these chips, and off until you turn it on. The window tells you about it once. Calculated, it brings about one frame per second. It leaves safety checks out of the shaders and turns on four speedups, as on an M5. The picture can be wrong, and the game can close. At worst the graphics chip hangs and the Mac has to be restarted; then HybridMac turns the setting off by itself. While you try it, set the **Session log** to **Medium** and take a screenshot (Shift-Command-3) of anything that looks wrong: the two together help to find the fault ("If something goes wrong" says how to share the log). Click **Make native** once after you turn it on: it prepares a second set of shaders beside the first, which takes about as long as the first time and up to 6 GB more. You can go back at any time, the first set stays ready. But when **Make native** makes shaders faster after an update, it does that only for the set in use. The other one has to be made again when you switch to it. Until 26 December 2026 its name was "M5 shader speedups". |
 | **Performance display** | macOS: Apple's Metal HUD. WinMac: the frame counter of the graphics bridge, which counts real frames and names generated ones separately. |
-| **Session log** | Records how a session ran, in one file. Nothing is sent by itself. |
+| **Session log** | On from the start, on **Medium**. It records how a session ran, in one file. After the game you can share it with one click, see "If something goes wrong". Nothing is sent by itself, and the file is deleted after 72 hours. If you had an earlier version, the log was off there: it is switched on once, and if you switch it off after that, it stays off. |
 | **Hang protection** | Closes the game if the graphics chip hangs, before the whole Mac freezes. Always on. If the chip only drops out for a moment and goes on working, the game goes on too. No setting changes by itself after that. If it happens often on your Mac, section 5 of [docs/tuning.md](docs/tuning.md) says what you can try. |
 
 ## Benchmark
@@ -303,9 +303,11 @@ with Series X and Series S with Series S.
 2. Click **Benchmark…** on the tab **Performance**, choose **Series X** or **Series S**, and click **Start benchmark**.
 3. Go on with the story in the game's start menu. Raul's mission is right next to you: go there and start it. Cutscenes can be skipped.
 4. Play on, without a break in the menu. The 4 minutes begin 1 minute after the world is loaded. Then the game closes by itself.
-5. The result opens. **Send to HybridMac…** opens a message in your browser, filled in, and shows the log file in Finder. Drag that file into the
-   message and send it. You need a GitHub account for that, it is free. Everyone can read both. They hold numbers and settings, and nothing of the game.
-   Later you find the result on the tab **Performance**, on the card **Session log**, in the list of logs.
+5. The result opens. **Share result…** opens two pages in your browser, both filled in: a message to HybridMac, and the form of
+   [MetalWatch VI](https://metalwatch-vi.github.io), which compares how fast such projects run on different Macs. You send each one yourself. At the end
+   of MetalWatch's form there are two boxes to tick. If you want only one of the two, close the other tab. You need a GitHub account for it, that is free.
+   Everyone can read both. They hold numbers and settings, and nothing of the game.
+   Later you find the result on the tab **Performance**, on the card **Session log**, in the list of logs. It is not deleted after 72 hours.
 
 The settings are always these: 1280 × 720 shown at 1920 × 1080 with FSR 4, ray tracing on, draw distance 70 %, pedestrians and traffic 50 %. What your
 Mac cannot do is left out, and the result says so. **Version** and **Controller** stay the way you chose them. Your own settings and your own save
@@ -318,21 +320,20 @@ because a chip with time to spare also runs slower.
 In Terminal: `./Start.command start --benchmark x` (or `s`), and afterwards `./Start.command logs report`.
 
 Is your Mac much slower than others with the same chip? Then `./Start.command speedlog on` before the benchmark helps us most: the log file gets a table of
-what takes how long on your graphics chip. The game is a bit slower with it, so turn it `off` again afterwards. [What is in it](docs/tuning.md#what-takes-how-long-speedlog).
+what takes how long on your graphics chip. Then please drag the file into the message too, **Show in Finder** finds it. The game is a bit slower with it, so turn it `off` again afterwards. [What is in it](docs/tuning.md#what-takes-how-long-speedlog).
 
 ## Share how fast it runs
 
-A session of your own can be shared too, if the **Session log** on the tab **Performance** was switched on before. Play one kind of scene for at least
+A session of your own can be shared too, as long as the **Session log** on the tab **Performance** is on. Play one kind of scene for at least
 5 minutes, without a break in the menu: the first 2 minutes after loading do not count. Then quit the game. In the window that comes, open
 **Share the frame rate** and choose the scene.
 
 | Button | What it does |
 |---|---|
-| **Send to HybridMac…** | Opens a message to this project in your browser, filled in. The text is enough, the log file stays with you. |
-| **Send to MetalWatch…** | Opens the form of [MetalWatch VI](https://metalwatch-vi.github.io) in your browser, filled in. That page compares how fast such projects run on different Macs. |
+| **Share result…** | Opens a message to this project and the form of MetalWatch in your browser, both filled in, as after the benchmark. The text is enough. If you like, drag the log file into the message to this project too. |
 | **Copy text**, **Save text…** | Only the text, for any other place |
 
-The page gets the text when it opens. Only you can send it there, with your GitHub account, and then everyone can read it. The text says how many real
+Each page gets the text when it opens. Only you can send it there, with your GitHub account, and then everyone can read it. The text says how many real
 frames per second there were, on average and in the median, the slowest ones, the course over time, the scene, your chip, memory and macOS, the settings
 and the exact version. Nothing is picked out: every frame of the measured time counts. Your name and the name of your Mac are not in it.
 
@@ -358,7 +359,7 @@ In Terminal: `./Start.command logs report --scene world` (or `water`, `street`, 
 | **Make native** stops and names Apple's shader converter | It is a part of Apple's toolkit. Restart the Mac and try again. If that does not help, get the toolkit once more: in the Finder choose **Go > Go to Folder**, enter `~/Library/Application Support/WinMac-Hybrid/apple`, and put the folder `gptk` in the Trash. Put the toolkit file in Downloads there too. Then click **Run Setup** on the tab **This Mac**: it asks for the newest toolkit. |
 | The game closes by itself and the window says the graphics chip hung or had an error | If the window says that the chip is free again, you can start the game again right away. If it asks for a restart, restart the Mac before you play again: the starter stays locked until then. |
 | The mouse does nothing in the game | Click into the picture once. **F8** (fn+F8 on a MacBook) gives the pointer back. |
-| The game is slow or has faults | On the tab **Performance** switch the session log on (**Low**, **Medium** or **High**), play, then **Save log**. The result is one file without names and private paths. Nothing is sent by itself. Everyone can read an issue on GitHub, so look into the file before you attach it to one. |
+| The game is slow, has faults or closes | After the game a window comes with the session log. Write in a few words what happened and click **Share log…**. A message to this project opens in your browser, filled in, and Finder shows the file: drag it into the message and send it. Only you can send it, with your GitHub account, and then everyone can read it. Names, addresses, serial numbers, private paths and the names of the game's files are replaced in it, **What's inside** shows the rest. You find the log later on the tab **Performance**, on the card **Session log**, for 72 hours. |
 | The game runs well and gets slower after some minutes, and the Mac is hot | macOS slows the chips down then. Most MacBook Pros with a Pro or Max chip have a High Power Mode, in which the fans may run faster: **System Settings > Battery > Energy Mode**, "On power adapter". [Apple says](https://support.apple.com/101613) which Macs have it. In two logs of an M4 Max without it the game went from 30 to about 25 frames a second after four minutes. How much the mode helps there, nobody has told us yet. |
 | It ran better before the last update | **Go back to previous version** on the tab **This Mac** makes everything as it was before (see "Updates"). |
 | You cannot find a button | The window has five tabs. The benchmark and the session log are on **Performance**, **Make native** is on **Shaders**, and **Run Setup**, **Private folder…** and the updates are on **This Mac**. |

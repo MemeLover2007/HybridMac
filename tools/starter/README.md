@@ -92,16 +92,28 @@ before slots were added. What you leave yourself for another save, your own prog
 
 ## Session log
 
-Off by default. Low, Medium and High record more and more; the starter says what each level costs. The result is one ZIP file. Names, paths,
-serial numbers, network and mail addresses are replaced before packing, and a second look refuses the file if something is left. Nothing is
-sent without your click. `tools/logs/analyze.py LOG.zip [OTHER.zip]` reads one log or compares two.
+On by default, on Medium. Low, Medium and High record more and more; the starter says what each level costs. The result is one ZIP file. Names, paths,
+serial numbers, network and mail addresses are replaced before packing, and a second look refuses the file if something is left. So are the names of the
+game's files and folders (`G:#.rpf`), its title number, and in a crash report of macOS whatever names this Mac or another program. How busy other programs
+were at the start is in it, but not what they are called. `tools/logs/analyze.py LOG.zip [OTHER.zip]` reads one log or compares two.
+
+Until 26 December 2026 the log was off by default, and every `auswahl.json` of that time says so. Once per Mac it is switched on, with a sentence about it.
+After that it stays the way you set it. The original WinMac keeps the setting it had.
+
+After a game the window shows the log, and on top of it what went wrong. **Share log…**, or `logs share [LOG] [--text="what happened"]`, fills in a message to
+this project: the title says what happened on which Mac, then come your words and the most important numbers. A link cannot attach a file, so the ZIP file
+has to be dragged into it. Nothing is sent by itself: the message opens in your browser, and only you can send it, with your GitHub account.
+
+A log is deleted 72 hours after its last change, and so is what is left of a session that did not end cleanly. The starter looks for them when the window
+asks for its state, before every start and after packing, but never while a game runs. The result of a finished benchmark stays, and so do logs an
+earlier version wrote. Of all of them together only the ten newest are kept.
 
 While you play, the raw log takes at most 200 MB (it grows by about 2.5 MB per minute). In a session of more than about 70 minutes its middle is
 left out, and the summary says so. After a clean end it is deleted.
 
 `logs report --scene world` turns a session log into a short text for comparing: real frames only, from 2 minutes after loading to the end. It is
 written the way the log analyzer of [MetalWatch VI](https://metalwatch-vi.github.io/bench/) reads it, and comes with two links, filled in: a message to
-this project and their form. The ZIP file itself is for you, or for an issue about a fault: its `game.log` names programs and files of the game.
+this project and their form. **Share result…** in the window opens both. Their form takes text only, and at its end there are two boxes to tick.
 
 ## Benchmark
 
@@ -114,8 +126,8 @@ one begins the same way. What this Mac cannot do is left out and named in the re
 prepared yet or come from an earlier version, title notes and fixes that are missing, or ones of your own. There is no result if less than nine tenths of
 the 4 minutes were pictures of the world, because of a menu or a window in front of the game.
 
-The ZIP file of a finished benchmark belongs into a public message: it has no `game.log` and no names of the other programs that were busy. After
-`speedlog on` it also has `gpu-times.txt`, [what takes how long on the graphics chip](../../docs/tuning.md): checksums and times, no names.
+The text of the message is enough. Whoever likes drags the ZIP file of a finished benchmark into it too: it has no `game.log`. After
+`speedlog on` the file is what counts, and the message asks for it: it also has `gpu-times.txt`, [what takes how long on the graphics chip](../../docs/tuning.md): checksums and times, no names.
 
 The game looks at how old a save is: 21 days after it was made it would begin in another place. So the benchmark sets the game's clock to one hour after the
 save (`WINMAC_CLOCK_START`), on every day and every Mac. With a `winmac.exe` of an older version, which does not know that switch, the save counts for 20 days.
@@ -124,7 +136,7 @@ save (`WINMAC_CLOCK_START`), on every day and every Mac. With a `winmac.exe` of 
 
 `~/Library/Application Support/WinMac-Hybrid/`: `pfade.json` (written by Setup), `vis-alias` (only after `alias`), `trial` (only after `trial`), `hanglog` and `speedlog` (empty files, only after `hanglog on` and `speedlog on`), `vis-alias-dropout` and `vis-alias-dropout-2` (left by versions up to 2026-12-26-6 on an M3 or M4; the next start removes them), `auswahl.json` (your settings), `tasten-gezeigt` (an empty file: the window
 has shown the keys on its own once), `controller-umgestellt` (an empty file: a choice **Xbox** of an earlier version has become **Controller**, or there was
-none), `m5-gefragt` (an empty file: on an M3 or M4 the window has asked about **M3/M4 Experimental Shader Speedup** once, or you turned it on yourself), `update.json` (the
+none), `log-umgestellt` (an empty file: the session log an earlier version had off has been switched on, or there was none to switch), `m5-gefragt` (an empty file: on an M3 or M4 the window has asked about **M3/M4 Experimental Shader Speedup** once, or you turned it on yourself), `update.json` (the
 version before, when it last looked for an update, whether it may, which one you put off, and from which one you went back), `Saves/`, `Session Logs/`, `Sessions.noindex/` (the folder of
 a running game, removed afterwards), `fassungen/` (built versions), `original/` (the original WinMac, if installed).
 
@@ -135,12 +147,12 @@ a running game, removed afterwards), `fassungen/` (built versions), `original/` 
 | `kern/lage.py`, `kern/profile.py` | what this Mac can do, and which profile suits it |
 | `kern/messlauf.py` | which of our own ways through FSR 4 Setup measured to be faster on this chip (M1 to M4) |
 | `kern/tasten.py` | the keys the window shows beside **Keyboard and mouse**. They have to agree with [GUIDE.md](../../GUIDE.md), `test_tasten.py` compares them |
-| `kern/umstieg.py` | once per Mac: from the choice **Xbox** of an earlier version to **Controller**, and the sentence about it |
+| `kern/umstieg.py` | once per Mac: from the choice **Xbox** of an earlier version to **Controller**, the session log from off to on, and the sentences about it |
 | `kern/popups.py` | the windows that open by themselves: which one, for which chip, and what is in it. What an update changed comes from `../update/changes.json` |
 | `kern/lauf.py`, `kern/wache.py`, `kern/haengt.py`, `kern/nachher.py` | start, guard, and the look at the graphics chip afterwards |
 | `kern/kopie.py`, `kern/staende.py`, `kern/einfuhr.py`, `kern/zaun.py` | copies, saves, saves from somewhere else, the fence around the game |
 | `kern/protokoll.py`, `kern/privat.py`, `kern/monitor.py`, `kern/takt.py`, `kern/rohlog.py` | session logs |
-| `kern/bericht.py` | from a session log to a text others can compare |
+| `kern/bericht.py` | from a session log to a text others can compare, and to a message that is filled in |
 | `kern/benchmark.py`, `benchmark/save.zip` | the built-in benchmark, and the one save it plays on |
 | `app/` | the window (SwiftUI). `build.sh` builds it, `applications.sh` puts it into Applications, `package.sh` packs it into a `.dmg` |
 | `app/Window.swift`, `app/Pages.swift`, `app/Cards.swift`, `app/Steps.swift` | the frame, the tabs **Game**, **Picture**, **Shaders**, **Performance** and **This Mac**, the cards on them, the first steps |

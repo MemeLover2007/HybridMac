@@ -29,7 +29,7 @@ OHNE_REDSTONE = 'Needs a file from AMD, which may not be part of this project. S
 DURCHGEFALLEN_REDSTONE = 'It did not pass its test on this graphics chip. "%s" tries it once more.'
 ALT_REDSTONE = 'The Redstone files on this Mac belong to another version. Run Setup once, it makes them anew without a download.'
 UMWANDLER = Path(__file__).resolve().parents[2]/'macos/redstone/convert.py'
-OHNE_LAUFZEIT = "Needs AMD's FSR 4 runtime from a WinMac or a folder: it may not be part of this project. Without it MetalFX is used."
+OHNE_LAUFZEIT = 'Not on this Mac yet. MetalFX is used.'      # eine Zeile auch in der schmalsten Karte. Wer es holt, sagt der Knopf darunter
 
 
 def kennt(datei, *namen):

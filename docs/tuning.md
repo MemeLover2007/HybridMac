@@ -289,7 +289,8 @@ Many programs of the game only find out on the graphics chip how much the next o
 | `2` | The pass is parted there first. Apple asks for this: such a number has to be finished by the time the pass that uses it begins. Every Mac gets this now |
 
 `2` only adds waiting. On an M5 Pro it cost nothing that could be told from noise: −0.04 ± 0.09 ms of the graphics chip a picture, switched every 16 pictures over six minutes.
-A number from the frame before can leave things out for one frame, or show them where they were. Whether it also plays a part in the dropouts on M3 and M4 is open.
+In a small test of ours on the same Mac `1` read all of 23,680 numbers right as well, so there `2` is a rule kept and no fault mended. A number from the frame before would
+leave things out for one frame, or show them where they were. Whether it plays a part in the dropouts on M3 and M4 is open.
 
 ## 6. Picture and speed
 

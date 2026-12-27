@@ -253,18 +253,22 @@ fn pc_buttons(classic: bool, driving: bool) -> impl Iterator<Item = (u8, u32)> {
 }
 
 /// mac: a pad's buttons and the PC layout's keys for them on foot, for the Controls page: the title's own hints only
-/// show the buttons. Empty without that layout.
+/// show the buttons, or one key of each. With the letters of this Mac's keyboard. Empty without that layout.
 pub(crate) fn button_keys() -> Vec<(&'static str, String)> {
-    if pc_keymap_enabled() { keys_of_buttons(controls::classic_scheme()) } else { Vec::new() }
+    if pc_keymap_enabled() { keys_of_buttons(controls::classic_scheme(), scan_code) } else { Vec::new() }
+}
+
+/// Where the key with this letter lies.
+fn scan_code(vk: u8) -> u32 {
+    #[cfg(windows)]
+    return host::key_state(vk).scan_code;
+    #[cfg(not(windows))]
+    KeyState { virtual_key: vk, ..Default::default() }.scan_code
 }
 
 /// mac: for the game's own hints drawn as keys (`apps/winmac` `prompts.rs`): a key for each button of the pad, with the
 /// letter that this Mac's keyboard has on it. Empty without the PC layout.
 pub fn prompt_keys() -> Vec<(&'static str, String)> {
-    #[cfg(windows)]
-    let scan_code = |vk| host::key_state(vk).scan_code;
-    #[cfg(not(windows))]
-    let scan_code = |_| 0;
     if pc_keymap_enabled() { keys_for_prompts(controls::classic_scheme(), scan_code) } else { Vec::new() }
 }
 
@@ -299,18 +303,24 @@ fn letter_there(us: u8, scan_code: impl Fn(u8) -> u32) -> Option<u8> {
     (b'A'..=b'Z').find(|&vk| us_key(&KeyState { scan_code: scan_code(vk), virtual_key: vk, ..Default::default() }) == us)
 }
 
-pub(crate) fn keys_of_buttons(classic: bool) -> Vec<(&'static str, String)> {
+pub(crate) fn keys_of_buttons(classic: bool, scan_code: impl Fn(u8) -> u32) -> Vec<(&'static str, String)> {
     const NAMES: [(u8, &str); 8] =
         [(0x1B, "Esc"), (0xA0, "Shift"), (0xA1, "Shift"), (0x20, "Space"), (0x0D, "Return"), (0xA2, "Control"), (0x08, "Delete"), (0x09, "Tab")];
+    // Where this keyboard has a sign, the place is named by the letter of a US one.
+    let letter = |us: u8| letter_there(us, &scan_code).map_or_else(|| format!("US {}", char::from(us)), |vk| char::from(vk).to_string());
     let keys = |button: u32| {
         let mut names: Vec<String> = Vec::new();
         for (vk, _) in pc_buttons(classic, false).filter(|k| k.1 == button) {
-            let name = NAMES.iter().find(|n| n.0 == vk).map_or_else(|| char::from(vk).to_string(), |n| n.1.to_owned());
+            let name = NAMES.iter().find(|n| n.0 == vk).map_or_else(|| letter(vk), |n| n.1.to_owned());
             if !names.contains(&name) {
                 names.push(name);
             }
         }
         names.join(", ")
+    };
+    let in_a_car = match [b'G', b'W', b'S'].map(|us| letter_there(us, &scan_code).map(char::from)) {
+        [Some(switch), Some(gas), Some(brake)] => format!("{switch}: {gas} gas, {brake} brake"),
+        _ => "US G: W gas, S brake".to_owned(),
     };
     vec![
         ("A", keys(A)),
@@ -322,11 +332,11 @@ pub(crate) fn keys_of_buttons(classic: bool) -> Vec<(&'static str, String)> {
         ("D-pad", "Arrow keys".to_owned()),
         ("LB", keys(LEFT_SHOULDER) + ", mouse wheel down"),
         ("RB", keys(RIGHT_SHOULDER) + ", mouse wheel up"),
-        ("LT", "Right mouse button, U".to_owned()),
-        ("RT", "Left mouse button, O".to_owned()),
+        ("LT", "Right mouse button, ".to_owned() + &letter(b'U')),
+        ("RT", "Left mouse button, ".to_owned() + &letter(b'O')),
         ("View", keys(VIEW)),
         ("Menu", keys(MENU)),
-        ("In a car", "G: W gas, S brake".to_owned()),
+        ("In a car", in_a_car),
     ]
 }
 
@@ -3756,6 +3766,15 @@ mod tests {
             assert_eq!([key(rows, "rb"), key(rows, "rs"), key(rows, "x"), key(rows, "a")].map(Option::unwrap), [rb, rs, x, "Space"]);
         }
         assert_eq!((key(&DVORAK, "rb"), key(&DVORAK, "x").as_deref(), key(&DVORAK, "b").as_deref()), (None, Some("P"), Some("J")));
+        // And so does the list on the Controls page.
+        let list = |rows| {
+            let all = keys_of_buttons(false, at(rows));
+            ["RS", "RB", "View", "In a car"].map(|button| all.iter().find(|k| k.0 == button).unwrap().1.clone())
+        };
+        assert_eq!(list(&US), ["Z, middle mouse button", "Q, mouse wheel up", "V, M", "G: W gas, S brake"]);
+        assert_eq!(list(&GERMAN), ["Y, middle mouse button", "Q, mouse wheel up", "V, M", "G: W gas, S brake"]);
+        assert_eq!(list(&FRENCH), ["W, middle mouse button", "A, mouse wheel up", "V, US M", "G: Z gas, S brake"]);
+        assert_eq!(list(&DVORAK), ["US Z, middle mouse button", "US Q, mouse wheel up", "K, M", "US G: W gas, S brake"]);
         for rows in [&US, &GERMAN, &FRENCH, &DVORAK] {
             for (word, name) in keys_for_prompts(false, at(rows)).into_iter().filter(|k| k.1.len() == 1) {
                 let vk = name.as_bytes()[0];
@@ -3768,12 +3787,12 @@ mod tests {
     /// The Controls page's list is the tables': the keys of a button, under either scheme, and every key once.
     #[test]
     fn the_list_of_keys_is_the_tables() {
-        let of = |classic, button| keys_of_buttons(classic).into_iter().find(|k| k.0 == button).unwrap().1;
+        let of = |classic, button| keys_of_buttons(classic, |_| 0).into_iter().find(|k| k.0 == button).unwrap().1;
         assert_eq!([of(false, "A"), of(true, "A")], ["Space, Return", "Shift, Return"]);
         assert_eq!([of(false, "LS"), of(true, "LS")], ["Shift", "Control, C"]);
         assert_eq!([of(false, "B"), of(false, "Y"), of(false, "View")], ["Control, C, Delete", "F, E", "V, M"]);
         for classic in [false, true] {
-            let all = keys_of_buttons(classic).into_iter().map(|k| k.1).collect::<Vec<_>>().join(", ");
+            let all = keys_of_buttons(classic, |_| 0).into_iter().map(|k| k.1).collect::<Vec<_>>().join(", ");
             for (vk, _) in PC_BUTTONS.iter().filter(|k| k.0.is_ascii_uppercase()) {
                 assert_eq!(all.split(", ").filter(|n| *n == char::from(*vk).to_string()).count(), 1, "{vk:#x} in {all}");
             }

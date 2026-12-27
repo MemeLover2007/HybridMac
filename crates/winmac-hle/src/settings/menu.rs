@@ -344,7 +344,7 @@ fn key_rows(keys: &[(&'static str, String)]) -> Vec<Vec<Span>> {
         return Vec::new();
     }
     let half = keys.len().div_ceil(2);
-    let mut rows = vec![Vec::new(), vec![span(LABEL_AT, "A controller's buttons and their keys, as on a US keyboard:", Tone::Dim)]];
+    let mut rows = vec![Vec::new(), vec![span(LABEL_AT, "A controller's buttons and their keys on this keyboard:", Tone::Dim)]];
     for n in 0..half {
         let mut spans = Vec::new();
         for (column, i) in [(LABEL_AT, n), (KEYS_AT, n + half)] {
@@ -658,8 +658,9 @@ mod page_tests {
     #[test]
     fn the_keys_fit_the_controls_page() {
         let options = super::super::SETTINGS.iter().filter(|s| s.page == Page::Controls).count();
-        for classic in [false, true] {
-            let keys = crate::modules::gameinput::keys_of_buttons(classic);
+        // The second keyboard has none of the letters where they are meant: that takes the most room.
+        for (classic, place) in [(false, 0), (true, 0), (false, 1), (true, 1)] {
+            let keys = crate::modules::gameinput::keys_of_buttons(classic, |_| place);
             let rows = key_rows(&keys);
             assert!(options + rows.len() <= VISIBLE, "{} rows", rows.len());
             assert_eq!(rows.iter().flatten().count(), 1 + 2 * keys.len());

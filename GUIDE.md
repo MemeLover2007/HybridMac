@@ -272,7 +272,7 @@ of the picture says so. Getting out with F brings the walking keys back, and so 
 and on foot W shoots: if you left the car in another way, press G. In a plane or helicopter leave the driving keys off, because there W and S move the
 nose.
 
-**F10** (fn+F10 on a MacBook) opens HybridMac's own menu in the game. Its page **Controls** shows which key is which button, and there you can change how
+**F10** (fn+F10 on a MacBook) opens HybridMac's own menu in the game. Its page **Controls** shows which key is which button, with the letters of your own keyboard, and there you can change how
 fast the mouse turns the camera. The game never turns faster than with a stick pushed all the way. If quick turns are too slow, raise the camera's speed
 in the game's own settings and lower the mouse's here. And if aiming feels uneven, switch **Pointer acceleration** off in macOS: System Settings,
 **Mouse**, **Advanced…**.

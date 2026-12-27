@@ -72,7 +72,6 @@ int main(int argc, char **argv)
         const char *way = nullptr;
         for (int i = 2; i < argc; i++) { if (!strcmp(argv[i], "--json")) as_json = true; else if (!strcmp(argv[i], "--way") && i + 1 < argc) way = argv[++i]; }
         unsetenv("WINMAC_REDSTONE_LINEAR");
-        unsetenv("WINMAC_REDSTONE_FIT");
         id<MTLDevice> device = MTLCreateSystemDefaultDevice();
         id<MTLCommandQueue> queue = [device newCommandQueue];
         if (!queue) end(false, 0, 0, 0, false, "no graphics chip");

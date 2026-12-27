@@ -205,9 +205,7 @@ inline void read_step(Reader &r, const Plan &p, Way &way, NSDictionary *s, const
         way.programs.push_back({ source, kernel, crew, step.any_width });
         return int(way.programs.size()) - 1;
     };
-    // The second network sees the picture's 270 rows as 270. AMD's own way, spread over 272, is there to compare.
-    const bool unfit = s[@"unfit"] && turned_off("WINMAC_REDSTONE_FIT");
-    step.run = program(r.word(unfit ? s[@"unfit"] : s[@"kernel"], me));
+    step.run = program(r.word(s[@"kernel"], me));
     if (s[@"jitter"]) step.jitter = program(r.word(s[@"jitter"], me));
     if ((s[@"groups"] != nil) + (s[@"grid"] != nil) + (s[@"indirect"] != nil) != 1) r.bad(here + ": not one size");
     if (s[@"groups"]) step.groups = r.size(s[@"groups"], me, 65536);

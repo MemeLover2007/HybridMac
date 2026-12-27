@@ -131,7 +131,7 @@ static NSString *steps(NSString *source)
  {"at":"2","source":"picture","kernel":"carry","groups":[8,4,1],"threads":[8,8,1],"bind":[["buffer",0,"camera"],["texture",0,"motion_before"],["texture",1,"splat"]]},
  {"at":"3","source":"NET","kernel":"layer_a","groups":[4,5,6],"threads":[32,1,1],"bind":[["buffer",0,"weights"],["buffer",1,"scratch"],["const",2,"sizes"]],"free":true},
  {"at":"4","source":"NET","kernel":"layer_b","groups":[1,2,3],"threads":[128,1,1],"bind":[["buffer",0,"weights",256],["buffer",1,"scratch"],["const",2,"sizes"]]},
- {"at":"5","source":"picture","kernel":"blend","unfit":"blend_unfit","groups":[240,135,1],"threads":[8,8,1],"bind":[["texture",0,"color_before"],["texture",1,"color"],["texture",7,"output"],["frame",1,"net"],["sampler",0,"color"]],"when":"first"},
+ {"at":"5","source":"picture","kernel":"blend","groups":[240,135,1],"threads":[8,8,1],"bind":[["texture",0,"color_before"],["texture",1,"color"],["texture",7,"output"],["frame",1,"net"],["sampler",0,"color"]],"when":"first"},
  {"at":"6","source":"picture","kernel":"own_begin","grid":[8,1,1],"threads":[8,1,1],"bind":[["buffer",0,"lists"]],"when":"history"},
  {"at":"7","source":"picture","kernel":"own_narrow","any_width":true,"grid":[60,34,1],"threads":[8,8,1],"bind":[["texture",9,"depth_before_full"]],"when":"history","free":true},
  {"at":"8","source":"picture","kernel":"own_end","indirect":["lists",12],"threads":[8,8,1],"bind":[["texture",7,"output"]],"when":"history"})"] stringByReplacingOccurrencesOfString:@"NET" withString:source];
@@ -146,7 +146,7 @@ static void make_folder(NSString *plan = nil)
     put(@"plan.json", words(plan ?: whole()));
     put(@"net.metal", words(@"<layer_a> <layer_b>"));
     put(@"deep.metal", words(@"<layer_a> <layer_b> <deep_check>"));
-    put(@"picture.metal", words(@"<dilate> <dilate_jitter> <carry> <blend> <blend_unfit> <own_begin> <own_narrow> <own_end>"));
+    put(@"picture.metal", words(@"<dilate> <dilate_jitter> <carry> <blend> <own_begin> <own_narrow> <own_end>"));
     put(@"net.bin", [NSMutableData dataWithLength:512]);
     put(@"deep.bin", [NSMutableData dataWithLength:512]);
     finish();
@@ -207,7 +207,7 @@ int main(int argc, char **argv)
     @autoreleasepool {
         (void)argc;
         folder = @(argv[1]);
-        unsetenv("WINMAC_REDSTONE_LINEAR"); unsetenv("WINMAC_REDSTONE_FIT");
+        unsetenv("WINMAC_REDSTONE_LINEAR");
 
         // The way each chip takes.
         make_folder();
@@ -303,9 +303,9 @@ int main(int argc, char **argv)
         { told.clear(); Commands *cb = [queue commandBuffer]; cb.status = MTLCommandBufferStatusCommitted; is(rs_encode(net, (id<MTLCommandBuffer>)cb, &in, &f, why, sizeof why) == -1 && told.empty(), "a command buffer that is on its way"); }
         go(1, "and it goes on as before");
         rs_close(net);
-        setenv("WINMAC_REDSTONE_LINEAR", "0", 1); setenv("WINMAC_REDSTONE_FIT", "0", 1);
+        setenv("WINMAC_REDSTONE_LINEAR", "0", 1);
         net = open(c); is(net, why); queue = [Queue new]; queue.device = c; in.depth_before = nil;
-        if (net) { go(0, "AMD's own ways"); has_all("[blend_unfit", "the picture spread over 272 rows"); has_not("linear", "the nearest color"); }
+        if (net) { go(0, "AMD's own way"); has_not("linear", "the nearest color"); }
         rs_close(net);
 
         // The camera's numbers: there and back again is nothing, and a step sideways moves what is near.

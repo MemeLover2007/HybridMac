@@ -107,7 +107,7 @@ fn sample_offsets(n: u32) -> Vec<(f32, f32)> {
 }
 
 /// Whether the coverage target keeps the wires' depth as well, for AMD Redstone: a last step of our own is asked for, its files are there
-/// (they may be switched on while the title runs), the output is the only one it makes pictures for, and nothing says otherwise.
+/// (they may be switched on while the title runs), the output is the only one there is such a step for, and nothing says otherwise.
 pub(crate) fn keeps_depth() -> bool {
     static KEEPS: OnceLock<bool> = OnceLock::new();
     *KEEPS.get_or_init(|| {

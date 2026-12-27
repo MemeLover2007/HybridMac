@@ -169,7 +169,7 @@ fn ours_status(target: Target) -> String {
                 "Off: with HDR it needs the displays as a picture of their own.".to_owned()
             }
             Some((1, true)) => "On, by MetalFX: needs the temporal upscaler, and shows while the world is drawn.".to_owned(),
-            Some((2, true)) => "On, by Redstone: 1280 x 720 to 1080p only, and shows while the world is drawn.".to_owned(),
+            Some((2, true)) => "On, by Redstone: 1080p, 1440p and 4K only, and shows while the world is drawn.".to_owned(),
             Some((_, true)) => "Off.".to_owned(),
             None => String::new(),
         },

@@ -169,6 +169,27 @@ static void orders(void)
     assert(count("ended with error") == 4 && count("the last orders") == 1 && count("wait for value 200") == 1);        // the queue was told once
     zt_ende(block, 0, 0, nil);
 
+    // As on an M1 Max: macOS stops an order, and the place for its end still holds what was there before. It was over when macOS said so, and no time in the log is longer than that.
+    for (int twice = 0; twice < 2; twice++) {
+        const double odd[] = { 0x5555555555555555p-0 / 1e9, 0 };
+        fresh();
+        t = now;
+        for (int i = 1; i <= 10; i++, t += .040) picture(i, t, 0);
+        bad = picture(11, t, 1);
+        now = t + .100;
+        zt_ende(bad, t + .015, odd[twice], lost(1));
+        SAYS("order of submission 11 (main queue, kind 4) ended with error 1: it began on the GPU 15.00 ms after it was handed over and was reported 85.00 ms later; the GPU did not say when it ended\n");
+        SAYS("        0.00      85.00      85.00  main            11  4  ERROR 1, its end is not known: reported then, waits for 111 of the second queue\n");
+        SAYS("the order before it on this queue (submission 11) ended 5.00 ms before it began\n");
+        picture(12, now, 0);
+        bad = zt_neu('4', 0, 13, (struct zt_warten){0}, 0);                     // and what comes behind it is not "running when it began" for ever
+        now += .050;
+        zt_ende(bad, now - .010, now - .001, lost(1));
+        SAYS("none of the orders below was running in the last 9.00 ms before it\n");
+        SAYS_NOT("6148");
+    }
+    assert(zt_ende_um(5, 6, 7) == 6 && zt_ende_um(5, 6, 5.9) == 6 && zt_ende_um(5, 0, 7) == 7 && zt_ende_um(5, 9, 7) == 7 && zt_ende_um(5, 0, 4) == 5 && zt_ende_um(0, 0, 7) == 0);
+
     // The brake: no error at all, one order stays open.
     fresh();
     t = now;
@@ -211,6 +232,7 @@ static void threads(void)
     u64 lines = 0;
     pthread_t th[3];
     fresh();
+    now = 1e6;                                          // their times are made of their numbers, and none is still to come
     atomic_store(&busy, 3);
     for (int q = 0; q < 3; q++) pthread_create(&th[q], NULL, queue, (void *)(intptr_t)q);
     while (atomic_load(&busy)) {

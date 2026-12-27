@@ -1956,7 +1956,7 @@ static id<MTLSharedEvent> m4_pres_done_event;
 // The kinds are those of the GPUCLOCK lines: 4 the last part of a submission, i a part before it, b a block of ray tracing structures, p a picture, g one that frame generation made; m is MetalFX.
 enum { ZT_ZEILEN = 128, ZT_ZEIGEN = 20, ZT_DANACH = 10, ZT_FEHLER = 4 };
 struct zt_warten { u64 naht, anzeige, alt; };       // a value of the other queue's event, a present, a value of the Metal 3 queue. 0: no new wait
-struct zt_zeile { u64 nr, serie, meldet; struct zt_warten w; double ab, von, bis; long fehler; int schlange, offen; char art; };
+struct zt_zeile { u64 nr, serie, meldet; struct zt_warten w; double ab, von, bis; long fehler; int schlange, offen, ohne_ende; char art; };
 struct zt_bild { struct zt_zeile z[ZT_ZEILEN]; int n, ohne; double null; };
 static struct zt_zeile zt_tab[ZT_ZEILEN];
 static _Atomic u64 zt_nr, zt_stand[ZT_ZEILEN];      // of each line: its number twice, and 1 more while the order is open. 0: never used, 1: somebody writes to it, and nobody else does
@@ -1966,6 +1966,9 @@ static os_unfair_lock zt_lock = OS_UNFAIR_LOCK_INIT;        // taken after an er
 static struct { double null; int ohne, gesagt, kurz; } zt;  // null, ohne: what the table counts from, and that it is the hand-over
 static void hf_sag(const char *form, ...) __attribute__((format(printf, 1, 2)));
 static const char *zt_schlange(int s) { return s == 0 ? "main" : s == 1 ? "second" : "other"; }
+// Metal has no end for an order that macOS had to stop: on an M1 Max the place for it still held 0x5555555555555555, as nanoseconds 195 years, and every table that took it for a time had the
+// GPU busy from then on. Such an order was over when macOS reported it, `jetzt`, at the latest. What the GPU's clock may be ahead of ours is far less than the second this allows.
+static double zt_ende_um(double von, double bis, double jetzt) { return von > 0 && (bis < von || bis > jetzt + 1) ? (jetzt > von ? jetzt : von) : bis; }
 // Right before the commit. `meldet`: the value a block reports when it ends. Returns the number for zt_ende().
 static int zt_nimm(_Atomic u64 *stand, u64 von)     // the line is ours if it still says `von`
 {
@@ -2045,8 +2048,8 @@ static void zt_tafel(struct zt_bild *b)
             hf_sag("[winmac-hang]    not finished, handed over %9.2f  %-6s %11llu  %c  open%s\n", (z->ab - b->null) * 1e3, zt_schlange(z->schlange), (unsigned long long)z->serie, z->art, dazu);
             continue;
         }
-        char wie[40] = "ok";
-        if (z->fehler) snprintf(wie, sizeof wie, "ERROR %ld", z->fehler);
+        char wie[80] = "ok";
+        if (z->fehler) snprintf(wie, sizeof wie, "ERROR %ld%s", z->fehler, z->ohne_ende ? ", its end is not known: reported then" : "");
         if (!zt_zeiten(z)) {
             if (zeigen) hf_sag("[winmac-hang]    no times from the GPU, handed over %.2f  %-6s %llu  %c  %s%s\n", (z->ab - b->null) * 1e3, zt_schlange(z->schlange), (unsigned long long)z->serie, z->art, wie, dazu);
             continue;
@@ -2077,7 +2080,10 @@ static void zt_kopf(const struct zt_bild *b, u64 nr, double jetzt)
         if (z->schlange == a->schlange && z->nr < a->nr && (!vor || z->nr > vor->nr)) vor = z;
         if (zt_zeiten(z) && z->von <= a->von && z->bis > bis) bis = z->bis;
     }
-    if (da) hf_sag("[winmac-hang] order of submission %llu (%s queue, kind %c) ended with error %ld: it began on the GPU %.2f ms after it was handed over and ended %.2f ms later; reported %.2f ms after that\n",
+    if (da && a->ohne_ende) hf_sag("[winmac-hang] order of submission %llu (%s queue, kind %c) ended with error %ld: it began on the GPU %.2f ms after it was handed over and was reported %.2f ms later; "
+                                   "the GPU did not say when it ended\n",
+                                   (unsigned long long)a->serie, zt_schlange(a->schlange), a->art, a->fehler, (a->von - a->ab) * 1e3, (a->bis - a->von) * 1e3);
+    else if (da) hf_sag("[winmac-hang] order of submission %llu (%s queue, kind %c) ended with error %ld: it began on the GPU %.2f ms after it was handed over and ended %.2f ms later; reported %.2f ms after that\n",
                    (unsigned long long)a->serie, zt_schlange(a->schlange), a->art, a->fehler, (a->von - a->ab) * 1e3, (a->bis - a->von) * 1e3, (jetzt - a->bis) * 1e3);
     else hf_sag("[winmac-hang] order of submission %llu (%s queue, kind %c) ended with error %ld: the GPU gave no times for it; it was handed over %.2f ms ago\n",
                 (unsigned long long)a->serie, zt_schlange(a->schlange), a->art, a->fehler, (jetzt - a->ab) * 1e3);
@@ -2131,13 +2137,15 @@ static void zt_ende(u64 nr, double von, double bis, NSError *e)
 {
     struct zt_zeile *const z = &zt_tab[nr % ZT_ZEILEN];
     _Atomic u64 *const stand = &zt_stand[nr % ZT_ZEILEN];
+    const double jetzt = tl_now();
     double ab = 0;
     if (zt_nimm(stand, 2 * nr + 1)) {                // else a newer one has its line
         ab = z->ab;
-        z->von = von; z->bis = bis; z->fehler = e ? (e.code ? (long)e.code : -1) : 0;
+        z->von = von; z->bis = zt_ende_um(von, bis, jetzt); z->fehler = e ? (e.code ? (long)e.code : -1) : 0;
+        z->ohne_ende = z->bis != bis;
         atomic_store_explicit(stand, 2 * nr, memory_order_release);
     }
-    if (e || atomic_load_explicit(&zt_noch, memory_order_relaxed)) zt_melden(nr, von > 0 ? von : ab > 0 ? ab : tl_now(), von <= 0, e != nil);
+    if (e || atomic_load_explicit(&zt_noch, memory_order_relaxed)) zt_melden(nr, von > 0 ? von : ab > 0 ? ab : jetzt, von <= 0, e != nil);
 }
 // The emergency brake ends the game: the last orders, also when none of them reported an error. Takes no lock.
 static void zt_bremse(void)
@@ -2156,6 +2164,7 @@ static void wk_report(char kind, u64 frame, double end, u64 seen);       // wake
 static void al_pair_over(char art, u64 count, double from, double to, int well);        // anti-lag-glue.h
 static void tm_zeit(char art, u64 bild, u64 abgabe, double von, double bis, u64 gesehen, int gut)
 {
+    bis = zt_ende_um(von, bis, gesehen / 1e9);
     wk_report(art, bild, bis, gesehen);
     if (art == 'g' || art == 'k' || art == 'p') al_pair_over(art, bild, von, bis, gut);
     fprintf(stderr, "GPUCLOCK %c %llu %llu %llu %llu %llu %d\n", art, (unsigned long long)bild, (unsigned long long)abgabe, (unsigned long long)(von * 1e9), (unsigned long long)(bis * 1e9), (unsigned long long)gesehen, gut);
@@ -14603,7 +14612,7 @@ static void m4_commit_cb(id<MTL4CommandAllocator> al, id<MTL4CommandBuffer> cb, 
         if (unres_rt && keep_rt) unresident(keep_rt);
         (void)keep_arr;
         m4_return_pair(al, cb);
-        const double start = fb.GPUStartTime, end = fb.GPUEndTime;
+        const double start = fb.GPUStartTime, end = zt_ende_um(start, fb.GPUEndTime, tl_now());
         const BOOL is_err = fb.error != nil;
         const int verloren = is_err || erh_played(serial, hf_bau);
         hf_ende(hf_platz, !verloren, end - start);
@@ -14634,7 +14643,7 @@ static void m4_commit_cb(id<MTL4CommandAllocator> al, id<MTL4CommandBuffer> cb, 
                 if (nq_nach.signaledValue < nq_wert) nq_nach.signaledValue = nq_wert;
             }
         } else if (gpu_word && timed) atomic_fetch_add(gpu_word, (u64)((end - start) * 1e9));
-        zt_ende(zt_nr, start, end, is_err ? fb.error : nil);
+        zt_ende(zt_nr, start, fb.GPUEndTime, is_err ? fb.error : nil);
         if (is_slow && bb_slot >= 0) {
             m4_dump_slow_cb_blackbox(bb_slot, serial, teil_von, nq_block ? 1 : 0, is_final, raw_ms, prof_slot, is_err ? 1 : 0, is_err ? (long)fb.error.code : 0L);
         }

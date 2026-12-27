@@ -11,7 +11,7 @@
 gleiche() does the same for beweis/gleich.m, which only builds programs and runs nothing:
 
   reads       a buffer with a number format, read as whole numbers and as numbers with a point: the finished machine code must be the same,
-              and other for programs that really do something else
+              and other for programs that really do something else. Every kind of program must have been compared
 
 A proof that is missing, fails or cannot run only means that the optimizer steps that need it are skipped on this Mac."""
 import json
@@ -26,6 +26,7 @@ SYSENV = dict(PATH='/usr/bin:/bin:/usr/sbin:/sbin', LC_ALL='C')
 ARTEN = ('equal', 'zero sign', 'tiny', 'new NaN', 'NaN gone', 'other')
 RECHNEN = ('zeros', 'short', 'reciprocal', 'halves')
 BEWEISE = (*RECHNEN, 'reads')
+ZEICHNEN = ('_corner', '_pixel', '_mesh')                          # so enden die Namen der Programme in gleich.m, die zeichnen
 
 
 def bauen(ordner, quelle='beweis'):
@@ -113,7 +114,7 @@ def gleiche(ordner):
             a, b = (maschinencode((ziel/(n+endung)).read_bytes()) for endung in ('.whole', '.point'))
             if (a == b) != n.startswith('same_'):
                 falsch.append('%s: %s' % (n, 'the same' if a == b else 'different'))
-        if {n.split('_')[0] for n in paare} != {'same', 'other'}:
+        if any({n.split('_')[0] for n in paare if n.endswith(art)} != {'same', 'other'} for art in ('', *ZEICHNEN)):
             falsch.append('missing')
     except (OSError, ValueError, KeyError, struct.error, sp.SubprocessError) as e:
         falsch = [str(e)[:300]]

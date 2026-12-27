@@ -106,8 +106,8 @@ One folder per graphics chip: pipelines of an M5 Pro are useless on an M5 Max, s
 `optimierer/` rewrites the converted Metal code. Every rule was written once, for all programs: nothing in here knows a single shader.
 Some rules rely on how the graphics chip treats zeros, tiny numbers and values that are no number. `beweis/beweis.m` checks exactly that on
 **your** chip first, with small calculations of its own and where possible for all 4,294,967,296 numbers there are. One rule relies on two ways of
-reading a buffer being the same instruction: `beweis/gleich.m` builds small programs both ways on your Mac and compares the finished machine code. A
-rule that is not proven here is not used here. `rezepte.json` says which steps run for which kind of program.
+reading a buffer being the same instruction: `beweis/gleich.m` builds small programs of every kind both ways on your Mac and compares the finished
+machine code. A rule that is not proven here is not used here. `rezepte.json` says which steps run for which kind of program.
 
 One rule changes how a program works out the address of a value in a buffer, so that neighbouring values are read together. For every value inside a
 buffer that is the same address. For a number like -1, with which programs mark "nothing here", it is not: the program would read somewhere else

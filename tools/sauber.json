@@ -112,7 +112,7 @@
    "why": "arithmetic tests of the shader workshop: they compare two ways to calculate a number"
   },
   "tools/shader-werkstatt/beweis/gleich.m": {
-   "sum": "3de15a22884c",
+   "sum": "2fff507d2d1f",
    "why": "our own tiny programs that read a buffer in two ways, only built and compared"
   },
   "tools/shader-werkstatt/pruefen/test_adresse.py": {

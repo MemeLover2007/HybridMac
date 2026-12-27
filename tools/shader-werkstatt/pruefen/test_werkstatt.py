@@ -1265,6 +1265,10 @@ class Einzelnes(unittest.TestCase):
             for falsch in (lambda b: 0, lambda b: [*echt(b), b], lambda b: echt(b'')):          # alles gleich, alles anders, nichts zu lesen
                 with unittest.mock.patch.object(beweisen, 'maschinencode', falsch):
                     self.assertEqual(beweisen.gleiche(t)[0], {'reads': False})
+            alle = beweisen.laufen
+            for art in beweisen.ZEICHNEN:                                    # eine Art fehlt: nichts bewiesen
+                with unittest.mock.patch.object(beweisen, 'laufen', lambda *w: [x for x in alle(*w) if not x['pair'].endswith(art)]):
+                    self.assertEqual(beweisen.gleiche(t), ({'reads': False}, {'reads': ['missing']}))
             with unittest.mock.patch.object(beweisen, 'bauen', unittest.mock.Mock(side_effect=OSError('no clang'))):
                 self.assertEqual(beweisen.gleiche(t), ({'reads': False}, {'reads': ['no clang']}))
 

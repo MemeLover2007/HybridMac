@@ -93,6 +93,8 @@ o = Path(wort('--to'))
 (o/'amd').mkdir(parents=True)
 model = Path(wort('--dll')).read_bytes()[5:15] if '--dll' in a else (Path(wort('--from'))/'amd/model.bin').read_bytes()
 (o/'amd/model.bin').write_bytes(model)
+alt = Path(wort('--from') or 'nichts')/'amd/LICENSE.txt'
+(o/'amd/LICENSE.txt').write_bytes(alt.read_bytes() if alt.is_file() else b'ein kurzer Satz')
 (o/'net.metal').write_text('made by '+stand)
 (o/'plan.json').write_text('{}')
 (o/'redstone.json').write_text(json.dumps(dict(v=1, made_by=stand, files={n: s(o/n) for n in ('amd/model.bin', 'net.metal', 'plan.json')}, tested={})))

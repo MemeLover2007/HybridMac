@@ -232,14 +232,13 @@ def umwandeln(quelle, ziel, eigener):
 
 
 def lizenz(vorrat, alt, ziel):
-    """AMDs Lizenztext kommt mit, aus dem Vorrat oder aus dem Ordner von vorher"""
+    """AMDs Lizenztext kommt mit, aus dem Vorrat oder aus dem Ordner von vorher. Der Umwandler legt sonst nur einen kurzen Satz von uns dazu hin."""
     p, vorher = Path(ziel)/'amd/LICENSE.txt', Path(alt or ziel)/'amd/LICENSE.txt'
-    if not p.is_file():
-        p.parent.mkdir(parents=True, exist_ok=True)
-        if vorrat and stuecke.da(vorrat, LIZENZ):
-            p.write_bytes(stuecke.lesen(vorrat, LIZENZ))
-        elif vorher.is_file():
-            shutil.copyfile(vorher, p)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    if vorrat and stuecke.da(vorrat, LIZENZ):
+        p.write_bytes(stuecke.lesen(vorrat, LIZENZ))
+    elif vorher.is_file() and vorher != p:
+        shutil.copyfile(vorher, p)
 
 
 def eintragen(o, ergebnis):

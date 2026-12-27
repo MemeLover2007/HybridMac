@@ -255,7 +255,11 @@ fn act_on(s: &mut State, act: u32) {
     } else if act & CONFIRM != 0 {
         match item {
             Item::Option(o) => s.menu.edit = Some(index(s.opts[o].wanted)),
-            Item::Quit => s.menu.asked = Some(0),
+            Item::Quit => {
+                s.menu.asked = Some(0);
+                // A stick that is still held must not walk to the second answer by itself: there it has to be pressed anew.
+                s.menu.repeat = None;
+            }
         }
     } else if act & BACK != 0 {
         close(s);
@@ -545,6 +549,32 @@ mod page_tests {
         assert_eq!((seen(&s).1.as_str(), s.menu.ending), ("Cancel", false));
         assert!(step(&mut s, DOWN) && step(&mut s, TOGGLE));
         assert_eq!((s.menu.open, s.menu.asked, s.menu.ending), (false, None, false));
+    }
+
+    /// Whoever still holds the stick that brought the cursor to Quit game stays on Cancel, however long: the second press of the button
+    /// changes nothing then either.
+    #[test]
+    fn a_direction_still_held_does_not_answer() {
+        for held in [UP, DOWN, LEFT, RIGHT] {
+            let mut s = fresh();
+            s.menu.page = PAGES.iter().position(|p| *p == Page::Game).unwrap();
+            s.menu.cursor[s.menu.page] = items(&s, s.menu.page).iter().position(|i| *i == Item::Quit).unwrap();
+            assert!(!press(&mut s, &[TOGGLE]));
+            s.menu.held = held;
+            s.menu.repeat = Some((held, Instant::now() + REPEAT_AFTER));
+            assert!(step(&mut s, held | CONFIRM));
+            assert_eq!(seen(&s).1, "Cancel");
+            for _ in 0..3 {
+                // As if the time were over until it repeats.
+                if let Some((_, at)) = &mut s.menu.repeat {
+                    *at = Instant::now();
+                }
+                assert!(step(&mut s, held));
+            }
+            assert_eq!(seen(&s).1, "Cancel", "{held:#x}");
+            assert!(step(&mut s, held | CONFIRM));
+            assert_eq!((s.menu.asked, s.menu.ending), (None, false));
+        }
     }
 
     /// Down and the button: the title ends, and from then on it and the menu get no input.

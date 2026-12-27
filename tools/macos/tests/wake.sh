@@ -19,6 +19,7 @@ typedef unsigned long long u64;
 static u64 now = 1000000000000ull;
 static u64 now_ns(void) { return now; }
 static id<MTLDevice> device;
+static id<MTLSharedEvent> m4_handoff_event, nq_vor, nq_nach;
 static struct { _Atomic u64 seit; u64 nr; int schlange; } hf_tab[128];
 static _Atomic u64 hf_fertig, hf_fertig_ns, hf_hoch[3];
 static int hf_an(void) { return 1; }
@@ -102,10 +103,10 @@ int main(void)
     order(1);
     assert(pass(100) == 1 && first == 50);
     assert(pass(100) == 2 && last == 70);           // 60 and 120 ms after the first
-    assert(pass(3800) == 6);
+    assert(pass(3800) == 9);
     assert(pass(10000) == 0 && !said[0]);
     done();                                         // one finishes: a line, and it may wake again
-    assert(pass(10) == 0 && strstr(said, "2 orders were open") && strstr(said, "9 wake-ups"));
+    assert(pass(10) == 0 && strstr(said, "2 orders were open") && strstr(said, "12 wake-ups"));
     assert(pass(90) == 1 && first == 40);
     done();
     assert(pass(5000) == 0);
@@ -135,10 +136,10 @@ int main(void)
     assert(lines == 7);                             // and one before
     said[0] = 0;
     order(0);
-    assert(pass(400) == 3);
+    assert(pass(400) == 4);
     done();
     pass(10);
-    assert(strstr(said, "3 wake-ups"));
+    assert(strstr(said, "4 wake-ups"));
     puts("ok: WINMAC_M4_WAKE");
     return 0;
 }

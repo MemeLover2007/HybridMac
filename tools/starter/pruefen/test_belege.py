@@ -81,9 +81,9 @@ class Belege(unittest.TestCase):
                 if not tief:
                     return text[ab:k+1]
         rumpf = lambda name: block(re.search(r'(?m)^static void %s\([^;{]*\)\s*\{' % name, text).start())
-        stumm, stellen = [], [*re.finditer(r'\[(\w*(?:cb\w*|commands)) commit\]|\[\w*queue commit:', text)]
+        stumm, stellen = [], [*re.finditer(r'\[(\w*(?:cb\w*|commands)) commit\]|\[\w*queue commit:|\bhg_commit\((?!id<)(\w+),', text)]
         for m in stellen:
-            name = m[1] or 'co'
+            name = m[1] or m[2] or 'co'
             neu = [h.start() for h in re.finditer(r'\b%s = \[(?:\w+ commandBuffer|MTL4CommitOptions new)|\b_pre_cb = commands' % name, text[:m.start()])]
             ab = neu[-1] if neu else 0          # ab hier gehoert alles zu genau diesem Auftrag
             sagt = ''.join(block(h.start()) for h in re.finditer(r'\[%s add(?:Completed|Feedback)Handler:' % name, text) if ab < h.start() < m.start())
@@ -173,7 +173,7 @@ class Belege(unittest.TestCase):
     def test_kleine_pruefungen_der_bruecke(self):
         """Mausrad, Fokus und Tasten nach dem Zurueckkommen, der Abstand der Zwischenbilder, was nach einem Fehler der Karte gilt und im Protokoll steht, die Rechnung fuer HDR, wohin
         unsere Kerne fuer das Netz von FSR 4 kommen und wann die Karte geweckt wird, ohne Fenster, Zeiger und Karte"""
-        for name in ('mouse-events', 'fg-spacing', 'gpu-error', 'hang-log', 'hdr-math', 'net-ways', 'wake'):
+        for name in ('mouse-events', 'fg-spacing', 'gpu-error', 'hang-log', 'hdr-math', 'net-ways', 'wake', 'handoff-gate'):
             r = sp.run(['/bin/sh', REPO/('tools/macos/tests/%s.sh' % name)], capture_output=True, text=True)
             self.assertEqual(r.returncode, 0, name+': '+r.stdout+r.stderr)
 

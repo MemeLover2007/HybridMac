@@ -251,19 +251,19 @@ class Alle(unittest.TestCase):
         M1 bis M4 der Platz hinter kleinen Texturen, auf M3 und M4 der andere Umgang mit den Zwischenspeichern der Karte, und was unten sonst mit Namen
         herausgenommen wird. Die Summen der anderen Macs sind aus der letzten Fassung, die "M3/M4 Experimental Shader Speedup" noch nicht kannte"""
         spiel = dict(o.STANDARD, output='1440p', inner='game')
-        for name, privat, wahl, soll in (('M5 Pro 24', True, 'standard', (377, 73483)),
-                                         ('M5 Pro 24', True, 'max', (377, 34536)),
-                                         ('M5 Pro 24', True, 'compact', (379, 99941)),
-                                         ('M5 Pro 24', True, spiel, (377, 10032)),
-                                         ('M5 Pro 24', False, 'standard', (375, 18070)),
-                                         ('M5 Pro 24', False, 'compact', (377, 52970)),
-                                         ('M5 Pro 24', False, spiel, (375, 50283)),
-                                         ('M5 Max 64', True, 'max', (376, 47193)),
-                                         ('M4 Max 48', True, 'metalfx-max', (376, 49266)),
-                                         ('M4 16', True, 'metalfx', (384, 33820)),
-                                         ('M3 Pro 18', True, 'metalfx', (384, 47549)),
-                                         ('M2 Max 32', True, 'basic', (347, 23594)),
-                                         ('M1 16', True, 'basic', (352, 75339))):
+        for name, privat, wahl, soll in (('M5 Pro 24', True, 'standard', (378, 79052)),
+                                         ('M5 Pro 24', True, 'max', (378, 18072)),
+                                         ('M5 Pro 24', True, 'compact', (380, 52485)),
+                                         ('M5 Pro 24', True, spiel, (378, 69831)),
+                                         ('M5 Pro 24', False, 'standard', (376, 93570)),
+                                         ('M5 Pro 24', False, 'compact', (378, 44979)),
+                                         ('M5 Pro 24', False, spiel, (376, 35065)),
+                                         ('M5 Max 64', True, 'max', (377, 24187)),
+                                         ('M4 Max 48', True, 'metalfx-max', (377, 57045)),
+                                         ('M4 16', True, 'metalfx', (385, 35112)),
+                                         ('M3 Pro 18', True, 'metalfx', (385, 36362)),
+                                         ('M2 Max 32', True, 'basic', (348, 56845)),
+                                         ('M1 16', True, 'basic', (353, 3094))):
             e = u.bauen(profile.anwenden(wahl, o.STANDARD) if isinstance(wahl, str) else wahl, mac(name, privat=privat))[0]
             self.assertEqual(e.pop('WINMAC_NATIVE_PADS'), 'any')
             self.assertEqual([e.pop(n, None) for n in u.TABELLEN], ['1', 'close'], name)      # ueberall: wann die Tabellen der Shader geschrieben werden

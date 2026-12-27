@@ -3337,6 +3337,9 @@ static void m4_finish_m3_handoff(id<MTLCommandBuffer> cb)
     m4_m3_waited = v;
     m4_need_wait_m3 = 1;
 }
+#include "handoff-gate.h"
+#else
+static void hg_commit(id<MTLCommandBuffer> order, u64 value) { (void)value; [order commit]; }
 #endif
 
 static id<MTLComputePipelineState> rt_diag_pipeline_ex(int batch);
@@ -6702,6 +6705,7 @@ static NTSTATUS present(void *p)
                                 float fov_d = (clean && isfinite(fg_snap_fov) && fg_snap_fov > 0.0f && fg_snap_fov < 180.0f) ? fg_snap_fov : 60.0f;
 
                                 id<MTLCommandBuffer> cb_interp = [queue commandBuffer];
+                                const u64 fg_wait = m4_present_wait;        // what it waits for on the GPU
 #if defined(__MAC_26_0)
                                 if (m4_present_wait) {
                                     [cb_interp encodeWaitForEvent:m4_handoff_event value:m4_present_wait];
@@ -6855,7 +6859,7 @@ static NTSTATUS present(void *p)
                                 if (spacing_slow) half_dt = wait;
                                 tm_alt(cb_interp, 'g', a->frame);
                                 [cb_interp presentDrawable:drawable_interp];
-                                [cb_interp commit];
+                                hg_commit(cb_interp, fg_wait);
                                 fg_note_shown();
 
                                 // Swap fg_prev_color <-> fg_curr_color for O(1) history handoff
@@ -6902,6 +6906,7 @@ static NTSTATUS present(void *p)
             }
         }
         id<MTLCommandBuffer> commands = [queue commandBuffer];
+        const u64 frame_wait = m4_present_wait;
 #if defined(__MAC_26_0)
         if (m4_present_wait) {
             [commands encodeWaitForEvent:m4_handoff_event value:m4_present_wait];
@@ -7016,7 +7021,7 @@ static NTSTATUS present(void *p)
 #if defined(__MAC_26_0)
         if (metal4_active()) m4_finish_m3_handoff(commands);
 #endif
-        [commands commit];
+        hg_commit(commands, frame_wait);
 #if defined(__MAC_26_0)
         atomic_fetch_add_explicit(&m4_prof_presents, 1, memory_order_relaxed);
 #endif
@@ -13726,9 +13731,10 @@ static void hf_flug(const struct hf_auftrag *o, int n, u64 t, int last, int alle
     if (vv) hf_sag("winmac_metal: FLUG Reihenfolge: die Hauptschlange hat %llu von %llu Stellen vor einem Strahlenbau gemeldet, der Strahlenbau %llu von %llu Enden\n",
                    (unsigned long long)gv, (unsigned long long)vv, (unsigned long long)gn, (unsigned long long)vn);
 #endif
-    if (m4_handoff_event) hf_sag("winmac_metal: FLUG Reihenfolge: zwischen Metal 4 und den alten Schlangen sind %llu von %llu Stellen gemeldet, %llu von %llu Bildern sind gezeigt\n",
+    if (m4_handoff_event) hf_sag("winmac_metal: FLUG Reihenfolge: zwischen Metal 4 und den alten Schlangen sind %llu von %llu Stellen gemeldet, %llu von %llu Bildern sind gezeigt, %llu Auftraege der alten Schlange noch nicht abgegeben\n",
                                  (unsigned long long)m4_handoff_event.signaledValue, (unsigned long long)__atomic_load_n(&m4_handoff_val, __ATOMIC_RELAXED),
-                                 (unsigned long long)(m4_pres_done_event ? m4_pres_done_event.signaledValue : 0), (unsigned long long)__atomic_load_n(&m4_pres_done_val, __ATOMIC_RELAXED));
+                                 (unsigned long long)(m4_pres_done_event ? m4_pres_done_event.signaledValue : 0), (unsigned long long)__atomic_load_n(&m4_pres_done_val, __ATOMIC_RELAXED),
+                                 (unsigned long long)(atomic_load(&hg_in) - atomic_load(&hg_out)));
     const u64 k = atomic_load(&hw_seit), g = atomic_load(&rw_seit), s = atomic_load(&rw_stand), w = hw_uhr();
     if (k) hf_sag("winmac_metal: FLUG Speicher: eine Anfrage laeuft seit %.1f ms: %llu Stueck, %.1f MiB, groesstes %.1f MiB (Puffer %llu, Bilder %llu, Halden %llu, Strukturen %llu)\n",
                   t > k ? (t - k) / 1e6 : 0.0, (unsigned long long)atomic_load(&hw_stueck), atomic_load(&hw_byte) / 1048576.0, atomic_load(&hw_gross) / 1048576.0,
@@ -15925,7 +15931,7 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
                                     }
                                 }];
                                 atomic_fetch_add(&cb_inflight, 1);
-                                [mfx_cb commit];
+                                hg_commit(mfx_cb, wait_v);
                             }
                             if (direct_dst) {
                                 did_mfx = 1;
@@ -16082,7 +16088,7 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
                                 }
                             }];
                             atomic_fetch_add(&cb_inflight, 1);
-                            [mfx_cb commit];
+                            hg_commit(mfx_cb, wait_v);
                             id<MTLComputePipelineState> fp = mfx_finish_pipeline(dst_rgb9e5 ? 1 : 0);
                             if (fp) {
                                 struct mfx_finish_args fa = { out_w, out_h, use_sharp, 0.0f };

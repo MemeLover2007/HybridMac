@@ -9,6 +9,11 @@
 //!
 //! Its page Game ends the title, the way closing its window does. It asks
 //! first, and the cursor starts on Cancel.
+//!
+//! It goes to the bridge twice, as words ([`hybrid`]) that the bridge draws
+//! in HybridMac's look, and as the classic panel for where that does not go.
+
+mod hybrid;
 
 use std::time::{Duration, Instant};
 
@@ -66,6 +71,8 @@ pub(super) struct Menu {
     asked: Option<usize>,
     /// Quitting was confirmed: the title is ending, and nothing here reads input any more.
     ending: bool,
+    /// How often the bridge had answered when this was last shown (`winmac_gpu::live::answers`).
+    answers: u32,
 }
 
 /// The answers to "Quit the game?", the harmless one first.
@@ -181,9 +188,10 @@ fn step(s: &mut State, held: u32) -> bool {
     }
     if act != 0 {
         act_on(s, act);
-        if s.menu.open {
-            show(s);
-        }
+    }
+    // What the bridge made of a change is known one picture later, and is shown then, not at the next key.
+    if s.menu.open && (act != 0 || s.menu.answers != winmac_gpu::live::answers()) {
+        show(s);
     }
     true
 }
@@ -338,13 +346,16 @@ fn when_text(when: When) -> (&'static str, Tone) {
     }
 }
 
+/// The line above the keys for a pad's buttons.
+const KEYS_TITLE: &str = "A controller's buttons and their keys on this keyboard:";
+
 /// The Controls page's free rows: the keys for a pad's buttons.
 fn key_rows(keys: &[(&'static str, String)]) -> Vec<Vec<Span>> {
     if keys.is_empty() {
         return Vec::new();
     }
     let half = keys.len().div_ceil(2);
-    let mut rows = vec![Vec::new(), vec![span(LABEL_AT, "A controller's buttons and their keys on this keyboard:", Tone::Dim)]];
+    let mut rows = vec![Vec::new(), vec![span(LABEL_AT, KEYS_TITLE, Tone::Dim)]];
     for n in 0..half {
         let mut spans = Vec::new();
         for (column, i) in [(LABEL_AT, n), (KEYS_AT, n + half)] {
@@ -372,9 +383,18 @@ fn question_rows(menu: &Menu) -> Vec<Row> {
     rows
 }
 
+/// The keys for a pad's buttons, on the page that shows them.
+fn keys(s: &State) -> Vec<(&'static str, String)> {
+    if PAGES[s.menu.page] == Page::Controls { crate::modules::gameinput::button_keys() } else { Vec::new() }
+}
+
 /// The menu as it stands is shown from the next present.
-fn show(s: &State) {
-    overlay::show(panel(s));
+fn show(s: &mut State) {
+    s.menu.answers = winmac_gpu::live::answers();
+    match hybrid::wanted().then(|| hybrid::message(s, &keys(s))).flatten() {
+        Some(words) => overlay::show_menu(panel(s), words),
+        None => overlay::show(panel(s)),
+    }
 }
 
 /// The panel for the menu as it stands. It has the same height whatever it shows.
@@ -402,8 +422,7 @@ fn panel(s: &State) -> Panel {
         ],
     ));
     rows.push(rule());
-    let keys = if PAGES[page] == Page::Controls { crate::modules::gameinput::button_keys() } else { Vec::new() };
-    let mut free = key_rows(&keys).into_iter();
+    let mut free = key_rows(&keys(s)).into_iter();
     let asking = s.menu.asked.is_some() || s.menu.ending;
     if asking {
         let mut question = question_rows(&s.menu);

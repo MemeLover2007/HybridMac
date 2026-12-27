@@ -37,6 +37,8 @@ The launchers press Enter on the first screens (20, 30 and 40 s in) so a start r
 
 Press **F10** (fn+F10 on a Mac keyboard), or a pad's **View and Menu buttons together**. Arrows or the d-pad move, Enter or A changes a value, Esc or B goes back, Tab or the shoulders change the page. While the menu is open the game gets no input.
 
+The menu looks like HybridMac's window, light or dark as macOS is, and is as large as the picture allows, from a small window to 4K. The Metal bridge draws it once for each change, over every picture shown and over the made ones of frame generation too, in SDR and in HDR. If it cannot, the plain text panel of earlier versions stands in. `WINMAC_HYBRID_MENU=0` always shows that one.
+
 Each change takes effect at once and is written at once to `settings.ini`. `default` leaves what the launcher sets. The menu holds WinMac's own options only; the title's own settings stay the title's.
 
 ### Picture page
@@ -344,6 +346,7 @@ the benchmark show what it costs, and say nothing about dropouts.
 | `WINMAC_FIDELITYFX_METALFX` | `temporal` | `spatial`, `bilinear`, or `0` for the title's own upscaler |
 | `WINMAC_METALFX_EXPOSURE` | `1` | The exposure MetalFX's temporal upscaler is told, 0.01 to 100. Lower keeps more of the light of small bright things in the dark, such as lit signs behind leaves, and steadier; `0.03` is worth a try at night. Costs nothing |
 | `WINMAC_METALFX_FG` | `0` | `1`: MetalFX frame generation. Off in this fork unless you ask for it |
+| `WINMAC_HYBRID_MENU` | `1` | How the F10 menu looks. `0`: the plain text panel of earlier versions |
 | `WINMAC_REDSTONE_FG` | `0` | `1`: frame generation by AMD Redstone, instead of MetalFX when both are asked for. Only with `WINMAC_REDSTONE_ROOT`, only with `WINMAC_FSR4=412`, and only at 1080p rendered at 1280×720 |
 | `WINMAC_REDSTONE_ROOT` | none | The folder that Setup makes from AMD's file (`redstone.json`, `plan.json` and what they name), as a full path. With it F10 can switch to Redstone while the title runs |
 | `WINMAC_REDSTONE_MATH` | `auto` | How Redstone computes. `auto`: with the neural cores of the M5 family where macOS and the files allow it, else the way for M3 and M4, or the one for M1 and M2. `strict`: without the neural cores. `portable`: the way for M1 and M2, on every chip. Both are for comparing. The log names the way behind `AMD Redstone 1280x720 -> 1920x1080 made in the background` |

@@ -38,6 +38,14 @@ static ANSWERED: [AtomicU32; OPTIONS] = [const { AtomicU32::new(NONE) }; OPTIONS
 /// The value given is not the one asked for.
 const REFUSED: u32 = 1 << 16;
 
+/// One more at every answer of the bridge: an open menu sees a new one without a look at every option.
+static ANSWERS: AtomicU32 = AtomicU32::new(0);
+
+/// How often the bridge has answered.
+pub fn answers() -> u32 {
+    ANSWERS.load(Ordering::Acquire)
+}
+
 impl Live {
     /// The value that means "as the environment says" to the bridge.
     const fn environment(self) -> u32 {
@@ -125,6 +133,7 @@ pub(crate) fn answered(slot: u64, asked: u64, value: u64, has: u64) {
     };
     let refused = if slot == Live::FrameGeneration as u64 && asked < 3 && asked != value { REFUSED } else { 0 };
     a.store((value as u32 & 0xFF) | (has as u32 & 0xFF) << 8 | refused, Ordering::Release);
+    ANSWERS.fetch_add(1, Ordering::Release);
     #[cfg(windows)]
     if slot == Live::FrameGeneration as u64 {
         crate::metal::world::turned(value != 0);

@@ -272,12 +272,14 @@ of the picture says so. Getting out with F brings the walking keys back, and so 
 and on foot W shoots: if you left the car in another way, press G. In a plane or helicopter leave the driving keys off, because there W and S move the
 nose.
 
-**F10** (fn+F10 on a MacBook) opens HybridMac's own menu in the game. Its page **Controls** shows which key is which button, with the letters of your own keyboard, and there you can change how
+**F10** (fn+F10 on a MacBook) opens HybridMac's own menu in the game. It looks like HybridMac's window, light or dark as your Mac is, and has three pages:
+**Picture**, **Controls** and **Game**. The arrow keys move and change the page, Enter chooses, Esc goes back, and the bottom line of the menu always says
+which keys do what. While it is open, the game gets no input. Its page **Controls** shows which key is which button, with the letters of your own keyboard, and there you can change how
 fast the mouse turns the camera. The game never turns faster than with a stick pushed all the way. If quick turns are too slow, raise the camera's speed
 in the game's own settings and lower the mouse's here. And if aiming feels uneven, switch **Pointer acceleration** off in macOS: System Settings,
 **Mouse**, **Advanced…**.
 
-**Quit game** is in the same menu, on its page **Game**: press F10, the left arrow, the up arrow and Enter. It asks you first, and the cursor starts on Cancel.
+**Quit game** is in the same menu, on its page **Game**: press F10, the left arrow, the up arrow and Enter. It asks you first, and the cursor starts on Cancel. To quit, go to **Quit game** with the right arrow and press Enter again.
 Save in the game before, because what you did since the last save may be lost. It ends the game the same way as closing its window. With a controller,
 View and Menu pressed together open and close the menu (on a DualSense the two small buttons beside the touchpad), the D-pad moves, A chooses and B goes back.
 

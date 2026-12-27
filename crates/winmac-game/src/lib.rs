@@ -13,6 +13,8 @@ pub mod pager;
 pub mod pipelines;
 // The sections of a title profile, as subsystems read them.
 pub mod profile;
+// The button pictures of the title in another look.
+pub mod prompts;
 pub mod sgd5;
 pub mod shaderpack;
 pub mod subrender;

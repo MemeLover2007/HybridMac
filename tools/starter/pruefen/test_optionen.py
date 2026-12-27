@@ -138,7 +138,7 @@ class Alle(unittest.TestCase):
         self.assertTrue(wahl['raytracing'] == 'off' or lage.familie >= M3)
         self.assertEqual('WINMAC_FULLSCREEN' in e, wahl['display'] != 'window')
         self.assertEqual(e.get('WINMAC_METAL_BOUNDS'), '1' if lage.familie < M5 else None)
-        self.assertEqual(e['WINMAC_M4_VIS_ALIAS'], '3' if lage.familie == M3 else '1')
+        self.assertEqual((e['WINMAC_M4_VIS_ALIAS'], e['WINMAC_DRAIN_BEFORE']), ('3', '4fb41636') if lage.familie == M3 else ('1', '4fb41636:cut'))
         self.assertEqual(e['WINMAC_METAL_DIRECT_INDIRECT_COMPUTE'], '2')
         self.assertEqual(e.get('WINMAC_METAL_ATOMIC_ROOM'), None if lage.familie >= M5 else platz(lage.geraet['ram_gib']))
         self.assertEqual(e.get('WINMAC_METAL_FRAME_LEVELS') == '1', wahl['log'] == 'on' and wahl['log_level'] == 'high')
@@ -245,8 +245,8 @@ class Alle(unittest.TestCase):
         """Wer nichts Neues waehlt, startet Zeichen fuer Zeichen mit denselben Schaltern wie vor den neuen Groessen und Bildraten: Aendert sich bei der Vorgabe auch
         nur einer, muss jeder Mac seine Shader noch einmal vorbereiten, und die alten Fahrten belegen nichts mehr. Ist eine andere Aenderung gewollt, gehoeren
         hier die neuen Summen hin. Was seither dazukam, zaehlt fuer die Shader nicht und steht darum nicht in den Summen: der Schalter fuer die Controller, auf
-        M1 bis M4 der Platz hinter kleinen Texturen, auf M3 und M4 der andere Umgang mit den Zwischenspeichern der Karte, und was unten sonst mit Namen
-        herausgenommen wird. Die Summen der anderen Macs sind aus der letzten Fassung, die "M3/M4 Experimental Shader Speedup" noch nicht kannte"""
+        M1 bis M4 der Platz hinter kleinen Texturen, auf M3 und M4 der andere Umgang mit den Zwischenspeichern der Karte und dass der Prozessor auf sie wartet,
+        und was unten sonst mit Namen herausgenommen wird. Die Summen der anderen Macs sind aus der letzten Fassung, die "M3/M4 Experimental Shader Speedup" noch nicht kannte"""
         spiel = dict(o.STANDARD, output='1440p', inner='game')
         for name, privat, wahl, soll in (('M5 Pro 24', True, 'standard', (378, 71271)),
                                          ('M5 Pro 24', True, 'max', (378, 73128)),
@@ -266,8 +266,8 @@ class Alle(unittest.TestCase):
             self.assertEqual([e.pop(n, None) for n in u.TABELLEN], ['1', 'close'], name)      # ueberall: wann die Tabellen der Shader geschrieben werden
             familie, gb = MACS[name][1], MACS[name][3]
             self.assertEqual(e.pop('WINMAC_METAL_ATOMIC_ROOM', None), None if familie >= M5 else platz(gb), name)
-            self.assertEqual(e['WINMAC_M4_VIS_ALIAS'], '3' if familie == 1009 else '1', name)
-            e['WINMAC_M4_VIS_ALIAS'] = '1'
+            self.assertEqual((e['WINMAC_M4_VIS_ALIAS'], e['WINMAC_DRAIN_BEFORE']), ('3', '4fb41636') if familie == 1009 else ('1', '4fb41636:cut'), name)
+            e.update(WINMAC_M4_VIS_ALIAS='1', WINMAC_DRAIN_BEFORE='4fb41636:cut')
             e = {n: 'Ort' if v[:2] == 'Z:' or v.startswith('/') else v for n, v in e.items() if n not in ('USER', 'LOGNAME')}
             self.assertEqual((len(e), int(hashlib.sha256(json.dumps(e, sort_keys=True).encode()).hexdigest(), 16) % 99991), soll, (name, privat, wahl))
 
@@ -946,8 +946,8 @@ class Werkstatt(unittest.TestCase):
                 self.assertEqual(kennung(dict(WINMAC_GPU='metal', **{n: wert})), kennung(dict(WINMAC_GPU='metal', **{n: grund[n]})), n)
                 self.assertNotIn(n, kennung(dict(WINMAC_GPU='metal')))        # ohne Raytracing fehlen sie, und so bleibt es
             # Auch nicht, was jemand mit "trial" ausprobiert
-            for n, wert, _, _ in u.VERSUCHE.values():
-                self.assertEqual(kennung(dict(WINMAC_GPU='metal', **{n: wert})), kennung(dict(WINMAC_GPU='metal', **{n: grund[n]})), n)
+            for schalter, *_ in u.VERSUCHE.values():
+                self.assertEqual(kennung(dict(WINMAC_GPU='metal', **schalter)), kennung(dict(WINMAC_GPU='metal', **{n: grund[n] for n in schalter})), schalter)
             # Und nicht, ob kaputte Ecken aus den Raytracing-Strukturen heraus bleiben
             self.assertEqual(kennung(dict(WINMAC_GPU='metal')), kennung(dict(WINMAC_GPU='metal', WINMAC_M4_RT_ECKEN='1', WINMAC_M4_RT_NIE='1')))
 
@@ -1067,11 +1067,12 @@ class Werkstatt(unittest.TestCase):
                     self.assertEqual((e, a['vorsicht']), (dict(normal, WINMAC_M4_VIS_ALIAS=wert), 'own'), (name, strahlen))
 
     def test_versuch(self):
-        """Mit "trial" stellt ein Tester auf jedem Mac genau einen Schalter um, der naechste Name ersetzt den vorigen, und "off" nimmt es zurueck. Dann ist die Umgebung wieder
-        Zeichen fuer Zeichen die alte, und weder das Fenster noch der Benchmark sagen etwas davon"""
-        grund = {**u.GRUND['grund'], **u.GRUND['strahlen']}
-        self.assertEqual({n: (grund[schalter], wert) for n, (schalter, wert, _, _) in u.VERSUCHE.items()}, {'wait': ('4fb41636:cut', '4fb41636'), 'wait-gpu': ('0', '1'), 'one-queue': ('1', '0')})
-        for name, strahlen in itertools.product(MACS, ('on', 'off')):
+        """M3 und M4 warten ab Werk im Prozessor, sonst niemand. Mit "trial" stellt ein Tester auf jedem Mac genau das um, was dabeisteht, der naechste Name ersetzt den vorigen,
+        und "off" nimmt es zurueck. Dann ist die Umgebung wieder Zeichen fuer Zeichen die alte, und weder das Fenster noch der Benchmark sagen etwas davon"""
+        weiter, warten = ({'WINMAC_DRAIN_BEFORE': w} for w in ('4fb41636:cut', '4fb41636'))
+        self.assertEqual({n: schalter for n, (schalter, _, _) in u.VERSUCHE.items()},
+                         {'wait': warten, 'no-wait': weiter, 'wait-gpu': dict(weiter, WINMAC_M4_K_DRAIN_EVENT='1'), 'one-queue': {'WINMAC_M4_RT_QUEUE2': '0'}})
+        for (name, (_, familie, _, _)), strahlen in itertools.product(MACS.items(), ('on', 'off')):
             with tempfile.TemporaryDirectory() as d:
                 lage, wahl = mac(name, ordner=d), dict(o.STANDARD, raytracing=strahlen, fsr4='off')
 
@@ -1082,16 +1083,19 @@ class Werkstatt(unittest.TestCase):
                     e, a = u.bauen(wahl, lage)
                     return list(e.items()), a['versuch'], [s for s in u.unterschiede(lage, a) if 'trial' in s], [s for s in benchmark.dazu(lage, a) if 'trial' in s], aus.getvalue()
                 *vorher, text = stelle()
-                self.assertEqual((vorher[1:], text.startswith('Nothing is on trial.\n'), [n+' ' in text for n in u.VERSUCHE]), (['', [], []], True, [True]*3), name)
-                for versuch, (schalter, wert, was, _) in u.VERSUCHE.items():
-                    wirkt = schalter in dict(vorher[0])
-                    self.assertEqual(wirkt, strahlen == 'on' or versuch != 'one-queue')
+                self.assertEqual((vorher[1:], text.startswith('Nothing is on trial.\n'), [n+' ' in text for n in u.VERSUCHE]), (['', [], []], True, [True]*4), name)
+                self.assertEqual([dict(vorher[0]).get(n) for n in ('WINMAC_DRAIN_BEFORE', 'WINMAC_M4_K_DRAIN_EVENT', 'WINMAC_M4_RT_QUEUE2')],
+                                 [(warten if familie == M3 else weiter)['WINMAC_DRAIN_BEFORE'], '0', '1' if strahlen == 'on' else None])
+                # Was ein Mac ohnehin hat und was es ohne Raytracing nicht gibt, aendert nichts, und der Satz sagt es
+                nichts = {'wait' if familie == M3 else 'no-wait': 'nothing, this Mac does that anyway', **({'one-queue': 'nothing while ray tracing is off'} if strahlen == 'off' else {})}
+                for versuch, (schalter, was, _) in u.VERSUCHE.items():
                     e, gilt, fenstersatz, benchmarksatz, text = stelle(versuch)
-                    self.assertEqual(dict(e), dict(vorher[0], **{schalter: wert} if wirkt else {}), (name, versuch))
-                    self.assertEqual((gilt, benchmarksatz), (versuch, ['"%s" on trial' % versuch]) if wirkt else ('', []))
-                    self.assertEqual([(was if wirkt else 'changes nothing while ray tracing is off') in s for s in fenstersatz], [True])
+                    self.assertEqual(dict(e), {**dict(vorher[0]), **(schalter if versuch not in nichts else {})}, (name, versuch))
+                    self.assertEqual((gilt, benchmarksatz), ('', []) if versuch in nichts else (versuch, ['"%s" on trial' % versuch]))
+                    self.assertEqual([nichts.get(versuch, was) in s for s in fenstersatz], [True])
                     self.assertEqual(text, fenstersatz[0]+'\nThis counts from the next start of the game.\n')
                     self.assertTrue(stelle()[-1].startswith(fenstersatz[0]+'\n\n'))
+                    self.assertEqual(u.versuch_text(gilt, dict(e)), '' if versuch in nichts else versuch+': '+', '.join(map('='.join, schalter.items())))
                 u.versuch_datei(lage.orte).write_text('something else')
                 self.assertEqual(list(stelle()[:4]), vorher)
                 stelle('wait')

@@ -323,14 +323,20 @@ def mit_speedlog(schalter):
     return schalter.get('WINMAC_M4_PROF_TABLE', '0') != '0'
 
 
-# Fuer jemanden, dessen Grafikkarte ab und zu aussetzt: `starter.py trial NAME` stellt ab dem naechsten Start genau diesen einen Schalter anders, bis `trial off`. Die Bruecke
-# konnte das alles schon vorher, die Arbeit der Karte bleibt in ihrer Reihenfolge, und kein Shader aendert sich. Ob eines davon hilft, weiss niemand: Auf unserem M5 Pro setzt
-# die Karte nicht aus. Warum gerade diese drei, steht in docs/tuning.md. Name: (Schalter, Wert, was dann anders ist, was es kostet, gemessen auf einem M5 Pro)
+# Zweimal je Bild, bevor ein Programm auf der Karte ausrechnet, was nicht zu sehen ist: Der Prozessor gibt ab, was er bis dahin hat, und rechnet gleich weiter. Oder er wartet,
+# bis die Karte damit fertig ist
+ABGEBEN = GRUND['grund']['WINMAC_DRAIN_BEFORE']
+WARTEN = ABGEBEN.partition(':')[0]
+# Fuer jemanden, dessen Grafikkarte ab und zu aussetzt: `starter.py trial NAME` stellt ab dem naechsten Start genau das hier anders, bis `trial off`. Die Bruecke konnte das
+# alles schon vorher, die Arbeit der Karte bleibt in ihrer Reihenfolge, und kein Shader aendert sich. Ob etwas davon hilft, weiss niemand: Auf unserem M5 Pro setzt die Karte
+# nicht aus. Warum gerade diese, steht in docs/tuning.md. Name: ({Schalter: Wert}, was dann anders ist, was es kostet, gemessen auf einem M5 Pro). Die Karte wartet nur dann
+# selbst, wenn der Prozessor es nicht tut, darum hat das zwei
 VERSUCHE = {
-    'wait': ('WINMAC_DRAIN_BEFORE', GRUND['grund']['WINMAC_DRAIN_BEFORE'].partition(':')[0],
-             'twice a frame the processor waits until the graphics chip has done everything it was given so far', 'about 1 ms a frame'),
-    'wait-gpu': ('WINMAC_M4_K_DRAIN_EVENT', '1', 'twice a frame the graphics chip itself waits until it has done everything it was given so far', 'nothing we could measure'),
-    'one-queue': ('WINMAC_M4_RT_QUEUE2', '0', 'the ray tracing structures are built in the same queue as the rest of the frame, not in a second one', 'about 0.9 ms a frame')}
+    'wait': ({'WINMAC_DRAIN_BEFORE': WARTEN}, 'twice a frame the processor waits until the graphics chip has done everything it was given so far', 'about 1 ms a frame'),
+    'no-wait': ({'WINMAC_DRAIN_BEFORE': ABGEBEN}, 'the processor does not wait for the graphics chip twice a frame', 'nothing, it saves about 1 ms a frame'),
+    'wait-gpu': ({'WINMAC_DRAIN_BEFORE': ABGEBEN, 'WINMAC_M4_K_DRAIN_EVENT': '1'},
+                 'twice a frame the graphics chip itself waits until it has done everything it was given so far, and not the processor', 'nothing we could measure'),
+    'one-queue': ({'WINMAC_M4_RT_QUEUE2': '0'}, 'the ray tracing structures are built in the same queue as the rest of the frame, not in a second one', 'about 0.9 ms a frame')}
 
 
 def versuch_datei(orte):
@@ -349,8 +355,7 @@ def versuch_gewaehlt(orte):
 
 def versuch_text(name, schalter):
     """Womit eine Sitzung lief, fuer Protokoll und Bericht: `versuch` aus ihren Angaben und ihre Schalter."""
-    n = VERSUCHE.get(name, ('',))[0]
-    return '%s: %s=%s' % (name, n, schalter.get(n, 'unknown')) if name else ''
+    return '%s: %s' % (name, ', '.join('%s=%s' % (n, schalter.get(n, 'unknown')) for n in VERSUCHE.get(name, ((),))[0]) or 'unknown') if name else ''
 
 
 def versuch_satz(lage, angaben):
@@ -358,7 +363,9 @@ def versuch_satz(lage, angaben):
     name = versuch_gewaehlt(lage.orte)
     if not name:
         return ''
-    was = VERSUCHE[name][2] if angaben['versuch'] else 'it changes nothing while ray tracing is off'
+    schalter, was, _ = VERSUCHE[name]
+    if not angaben['versuch']:
+        was = 'it changes nothing while ray tracing is off' if schalter.keys() <= GRUND['strahlen'].keys() else 'it changes nothing, this Mac does that anyway'
     return 'You are trying "%s" against dropouts of the graphics chip: %s. "./Start.command trial off" goes back to what this Mac gets.' % (name, was)
 
 
@@ -415,12 +422,13 @@ def bauen(wahl, lage, lauf=None):
             # und M4 Max stand die Karte nach ein paar Minuten still, auf dem M5 haben wir das nie gesehen. Dass es daran liegt, ist ein Verdacht und nicht bewiesen, darum
             # bleiben alle anderen Chips bei 1. Es bleibt auch nach einem Aussetzer dabei (alias_von_frueher)
             e['WINMAC_M4_VIS_ALIAS'] = '3'
+            # Und hier wartet der Prozessor. Auch das ist ein Verdacht: Im urspruenglichen Projekt war es in den laengsten Sitzungen ohne Aussetzer an, von denen jemand mit
+            # einem M3 oder M4 berichtete. Es laesst nichts weg und kostet auf einem M5 Pro rund 1 ms je Bild
+            e['WINMAC_DRAIN_BEFORE'] = WARTEN
     e['WINMAC_M4_VIS_ALIAS'] = eigener_wert or e['WINMAC_M4_VIS_ALIAS']
     versuch = versuch_gewaehlt(lage.orte)
-    if versuch and VERSUCHE[versuch][0] not in e:        # ohne Raytracing gibt es die zweite Schlange nicht
-        versuch = ''
-    if versuch:
-        e[VERSUCHE[versuch][0]] = VERSUCHE[versuch][1]
+    anders = {n: w for n, w in VERSUCHE.get(versuch, ({},))[0].items() if e.get(n, w) != w}       # ohne Raytracing gibt es die zweite Schlange nicht, und manches hat ein Mac ohnehin
+    e.update(anders)
     orte_eintragen(e, wahl, lage, lauf, bruecke)
     e.update(zwischenbilder(wahl))
     e.update(SCHUTZ)
@@ -430,7 +438,7 @@ def bauen(wahl, lage, lauf=None):
     pruefen(e, konsole, wahl['frame_generation'] == 'on')
     return e, dict(konsole=konsole, fassung=wahl['version'], innen=gerechnet(e, konsole), ausgabe=o.AUSGABE[wahl['output']], ersatz=len(ersatz),
                    eigene_shader='WINMAC_NATIVE_MSL' in bruecke, paket='WINMAC_DXIL_PACK' in e, titel='WINMAC_TITLE_PROFILE' in e,
-                   korrekturen='WINMAC_CODE_FIXES' in e, jeder_controller='WINMAC_NATIVE_PADS' in e, vorsicht='own' if eigener_wert else None, versuch=versuch, hanglog=mit_hanglog(e), speedlog=mit_speedlog(e),
+                   korrekturen='WINMAC_CODE_FIXES' in e, jeder_controller='WINMAC_NATIVE_PADS' in e, vorsicht='own' if eigener_wert else None, versuch=versuch if anders else '', hanglog=mit_hanglog(e), speedlog=mit_speedlog(e),
                    fsr4_gemessen=messlauf.satz(lage.fsr4_gemessen()) if wahl['fsr4'] == 'on' else '')
 
 

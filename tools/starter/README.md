@@ -16,7 +16,7 @@ start goes through `starter.py`, so the terminal can do exactly the same. Until 
 ./Start.command shaders all                   # prepare the shaders for exactly this graphics chip
 ./Start.command saves list                    # your saves, and those of other ports on this Mac
 ./Start.command alias 1                       # only for testing a hang of the graphics chip: 0, 1, 2, or auto for what this Mac gets
-./Start.command trial wait                    # only for testing when the graphics chip drops out now and then: wait, wait-gpu, one-queue, or off
+./Start.command trial wait                    # only for testing when the graphics chip drops out now and then: wait, no-wait, wait-gpu, one-queue, or off
 ./Start.command hanglog on                    # if the graphics chip hangs now and then: the session log says where it stopped (or off)
 ./Start.command speedlog on                   # if this Mac is slower than it should be: the session log gets a table of GPU times (or off)
 ./Start.command update check                  # look for changes; nothing is built or switched without "install"

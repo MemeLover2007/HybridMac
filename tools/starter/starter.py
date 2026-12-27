@@ -17,7 +17,7 @@ Runs with Apple's own Python (/usr/bin/python3, 3.9 or newer), without extra pac
   starter.py fsr4 [FOLDER]             take over the FSR 4 runtime of a WinMac on this Mac, or of the folder you name, and build it in
   starter.py setup   [options]         build what is missing here, for example the Hybrid. Asks once, before it downloads anything
   starter.py alias   [0|1|2|3|auto]    for a test when the graphics chip hangs: how memory with two addresses is kept the same (docs/tuning.md)
-  starter.py trial   [NAME|off]        for a test when the graphics chip drops out now and then: one switch different, until off (docs/tuning.md)
+  starter.py trial   [NAME|off]        for a test when the graphics chip drops out now and then: one thing different, until off (docs/tuning.md)
   starter.py hanglog [on|off]          for someone whose graphics chip hangs now and then: the session log says where it stopped (docs/tuning.md)
   starter.py speedlog [on|off]         for someone whose Mac is slower than it should be: the session log gets a table of what takes how long on the graphics chip
   starter.py env --json                only the switches of the game (for tools/shader-werkstatt)
@@ -304,8 +304,8 @@ def versuch_waehlen(args):
         sagen('This counts from the next start of the game.')
         return 0
     sagen('\nIf the graphics chip drops out now and then, you can try one of these. Nobody knows yet whether it helps.')
-    for name, (schalter, wert, was, kosten) in umgebung.VERSUCHE.items():
-        sagen('  ./Start.command trial %-10s %s. On an M5 Pro it costs %s. (%s=%s)' % (name, was[0].upper()+was[1:], kosten, schalter, wert))
+    for name, (schalter, was, kosten) in umgebung.VERSUCHE.items():
+        sagen('  ./Start.command trial %-10s %s. On an M5 Pro it costs %s. (%s)' % (name, was[0].upper()+was[1:], kosten, ' '.join('%s=%s' % x for x in schalter.items())))
     return 0
 
 
@@ -470,7 +470,7 @@ def parser():
     q = u.add_parser('speedlog', help='for someone whose Mac is slower than it should be: the session log gets a table of what takes how long on the graphics chip. on, off, or nothing to see what holds')
     q.add_argument('value', choices=('on', 'off'), nargs='?')
     q.set_defaults(los=speedlog)
-    q = u.add_parser('trial', help='for a test when the graphics chip drops out now and then: one switch different, until off. Without a name it says what holds and what there is')
+    q = u.add_parser('trial', help='for a test when the graphics chip drops out now and then: one thing different, until off. Without a name it says what holds and what there is')
     q.add_argument('value', choices=(*umgebung.VERSUCHE, 'off'), nargs='?')
     q.set_defaults(los=versuch_waehlen)
     q = u.add_parser('shaders', help='shaders for this graphics chip')

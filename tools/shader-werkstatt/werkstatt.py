@@ -479,7 +479,7 @@ class Lauf:
 
     def proben(self):
         """(Datei, woran ihr Ergebnis haengt, Satz davor). Zwei Dateien: Kommt eine Probe dazu, muss die lange nicht noch einmal laufen."""
-        return (('beweis.json', self.beweis_gilt(), 'Checking on this graphics chip that the optimizers compute exactly the same results (about two minutes) ...'),
+        return (('beweis.json', self.beweis_gilt(), 'Checking on this graphics chip that the optimizers compute exactly the same results (about two minutes on an M5 Pro, longer with fewer cores) ...'),
                 ('gleich.json', kurz(self.w.kennung, self.w.geraet.get('build'), datei_kennung(HIER/'beweis/gleich.m')), None))
 
     def beweis(self):

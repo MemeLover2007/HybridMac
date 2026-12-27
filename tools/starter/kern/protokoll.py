@@ -26,6 +26,7 @@ ZIP_MAX = 25*2**20
 MENGE = 10
 STUNDEN = 72            # so lange bleibt ein Log dieser oder einer spaeteren Fassung liegen (verfallen). Fuer alle anderen gilt nur MENGE
 NAME = re.compile(r'(?:hybridmac|winmac)-log-(\d{8}-\d{6})-[a-z]+-[a-z]+\.zip')      # vor dem 26.12.2026 hiessen sie winmac-log
+BERICHT = 'crash/'      # hier liegen im Paket die Absturzberichte von macOS
 LAUF = re.compile(r'\d{8}-\d{6}-\d{6}_[A-Za-z]+_\d+')
 RUCKELER_MS = 50
 HITCH = re.compile(rb'metal hitch: .*? frame=(\d+) ms=(\d+) guard_wait_ms=(\d+) submit_ms=(\d+) gpu_ms=(\d+) upload_ms=(\d+) '
@@ -116,6 +117,7 @@ def protokoll_lesen(quelle, ziel, sauber, grenze):
     """Ein Durchgang durch das Protokoll. Schreibt es gesaeubert und ohne die Messzeilen nach `ziel`; Rueckgabe: was drin stand.
     `grenze`: (Anfang, Ende) in Bytes, die vom Text bleiben, wenn er laenger ist."""
     a, zeiten, hitch, meldungen, ton = Auftraege(), zeittafel.Sammler(), {}, collections.Counter(), dict(missing=0, longest_gap_ms=0.)
+    kurz = {}       # Meldung ohne ihre Zahlen -> wie sie im Paket steht. Gesaeubert, bevor sie gekuerzt wird: Ein halber Pfad waere keiner mehr
     neu, uebersetzt, geraet, fuenfer, fehlt = 0, 0, 0., [], 0.
     text, laenge, schwanz, ausgelassen, ab = [], 0, collections.deque(), 0, None
     with quelle.open('rb') as h, ziel.open('w', encoding='utf-8') as aus:
@@ -157,7 +159,10 @@ def protokoll_lesen(quelle, ziel, sauber, grenze):
                     ton['longest_gap_ms'] = max(ton['longest_gap_ms'], float(m[2]))
             m = ZEIT.match(FARBE.sub(b'', z)) if b'WARN' in z or b'ERROR' in z else None
             if m:
-                meldungen[m[1].decode()+' '+ZAHL.sub('#', m[2].decode('utf-8', 'replace'))[:160]] += 1
+                n = m[1].decode(), ZAHL.sub('#', m[2].decode('utf-8', 'replace'))
+                if n not in kurz:
+                    kurz[n] = n[0]+' '+ZAHL.sub('#', sauber(m[2].decode('utf-8', 'replace')))[:160]
+                meldungen[kurz[n]] += 1
             if laenge < grenze[0]:
                 text.append(z)
                 laenge += len(z)
@@ -328,10 +333,15 @@ def zusammenfassung(run, orte, d, notiz):
         memory=dict(peak_GB=gross('peak_B'), swap_GB=gross('swap_B'), device_GB=d['geraet_GB'],
                     seconds_under_pressure=sum(z['pressure'] not in ('1', '-1') for z in ram)),
         thermal_max=max((int(z['thermal']) for z in ram), default=0), power=dict(start=start.get('strom') or {}, end=end.get('strom') or {}),
-        other_programs={k: v for k, v in (start.get('fremdlast') or {}).items() if k != 'programme' or not strecke},        # ihre Namen gehen niemanden etwas an
+        other_programs=ohne_namen(start.get('fremdlast')),
         guard=dict(confirmed=bool(p.get('schutz')), longest_gap_s=w.get('laengste_pause_s'), finished_buffers=w.get('auftraege'), dropouts_survived=w.get('weiter', 0), without_rays=bool(w.get('ohne_strahlen')), at_the_end=bool(w.get('zuletzt')),
                    step=angaben.get('vorsicht'), trial=angaben.get('versuch') or ''),
         messages=[dict(count=n, text=t) for t, n in d['meldungen'].most_common(40)], switches=schalter)
+
+
+def ohne_namen(fremdlast):
+    """Wie viel andere Programme beim Start rechneten. Wie sie heissen, geht niemanden etwas an."""
+    return {k: v for k, v in (fremdlast or {}).items() if k != 'programme'}
 
 
 def als_text(s):
@@ -447,15 +457,15 @@ def packen(run, orte, notiz=''):
                 teile['buffers.csv'] = tabelle('kind frame submit_s start_s end_s ok'.split(),
                                                ([a, b, *(round((x-anfang)/1e9, 5) for x in (g, an, aus)), ok] for a, b, g, an, aus, ok in d['letzte']))
             for p in absturzberichte(run, start, end):
-                teile['crash/'+re.sub(r'[^\w.-]', '_', p.name)] = p.read_text(encoding='utf-8', errors='replace')[:4*2**20]
+                teile[BERICHT+re.sub(r'[^\w.-]', '_', p.name)] = p.read_text(encoding='utf-8', errors='replace')[:4*2**20]
             for name in ('Wache.txt', 'Monitor.log'):
                 if (run/name).is_file() and (run/name).stat().st_size:
                     teile[{'Wache.txt': 'guard.txt', 'Monitor.log': 'wine.txt'}[name]] = (run/name).read_text(encoding='utf-8', errors='replace')[-2**20:]
-            teile = {sauber(n): sauber(t) for n, t in teile.items() if not n.endswith('.csv') or t.count('\n') > 1}     # leere Tafeln nicht
+            teile = {sauber(n): (sauber.absturz if n.startswith(BERICHT) else sauber)(t) for n, t in teile.items() if not n.endswith('.csv') or t.count('\n') > 1}     # leere Tafeln nicht
             with zipfile.ZipFile(tmp, 'w', zipfile.ZIP_DEFLATED, compresslevel=9) as z:
                 for name, inhalt in teile.items():
                     z.writestr(name, inhalt)
-                if not s['benchmark_run'].get('finished'):      # sonst kommt dieses Paket in eine oeffentliche Meldung: nichts darin nennt Programme oder Dateien des Spiels
+                if not s['benchmark_run'].get('finished'):      # sein Ergebnis braucht es nicht, und in der Meldung sieht jeder hinein
                     z.write(text, 'game.log')
             nachsehen(tmp, sauber)
             if tmp.stat().st_size <= ZIP_MAX:
@@ -470,12 +480,16 @@ def packen(run, orte, notiz=''):
     return angaben(ziel)
 
 
+def reste(zip_datei, sauber, nur=None):
+    """{Datei im Paket: was darin nicht stehen darf}. `nur`: bloss diese ansehen."""
+    with zipfile.ZipFile(zip_datei) as z:
+        return {n: r for n in z.namelist() if nur is None or n in nur for r in [sauber.reste(z.read(n).decode('utf-8', 'replace')+n)] if r}
+
+
 def nachsehen(zip_datei, sauber):
     """Zweiter Blick in die fertige Datei: Steht doch etwas Persoenliches darin, wird sie nicht angelegt."""
-    with zipfile.ZipFile(zip_datei) as z:
-        for name in z.namelist():
-            rest = sauber.reste(z.read(name).decode('utf-8', 'replace')+name)
-            muss(not rest, 'The log was not saved, because %s still contained private data (%s).' % (name, ', '.join(rest)))
+    for name, rest in reste(zip_datei, sauber).items():
+        muss(False, 'The log was not saved, because %s still contained private data (%s).' % (name, ', '.join(rest)))
 
 
 def faeden(run):
@@ -542,7 +556,7 @@ def angaben(p):
     except ValueError:
         tag = 'unknown day'
     return dict(path=str(p), name=p.name, day=tag, bytes=p.stat().st_size, seconds=lauf.get('seconds') or dauer_s(s), fps=lauf.get('average_fps'),
-                ended=s['ended'], version=s['version']['name'], level=s['level'], note=s['note'], summary=text,
+                ended=s['ended'], version=s['version']['name'], level=s['level'], note=s['note'], summary=text, hours=s.get('deleted_after_h') or 0,
                 files=[dict(name=n, bytes=b) for n, b in dateien],
                 benchmark=dict(reason=bericht.warum_nicht(s, [n for n, _ in dateien]), scenes=[dict(id=k, name=v) for k, v in bericht.SZENEN.items()],
                                builtin=bericht.KONSOLE.get((s.get('benchmark_run') or {}).get('profile'), ''), result=bericht.ergebnis(s.get('benchmark')),
@@ -558,19 +572,29 @@ def dauer_s(s):
 
 
 def notiz_dazu(p, orte, text):
-    """Schreibt "What happened?" oben in die Zusammenfassung. Der Rest der Datei bleibt, wie er ist."""
+    """Schreibt "What happened?" oben in die Zusammenfassung. Der Rest der Datei bleibt, wie er ist, ausser in einem Log einer frueheren Fassung: Darin standen
+    noch Dateien des Spiels und Namen anderer Programme, und die kommen hier heraus."""
     sauber = privat.Sauber(orte)
     s, _, _ = lesen(p)
-    s['note'] = sauber(text.strip()[:2000])
-    neu = p.with_name('.%s.%d' % (p.name, os.getpid()))
+    s.update(note=sauber(text.strip()[:2000]), other_programs=ohne_namen(s['other_programs']))
+    neue = 'summary.txt', 'summary.json'
+    nur = neue if 'deleted_after_h' in s else None      # was diese Fassung gepackt hat, ist schon nachgesehen: Das dauert bei einem langen Log Sekunden
+    neu, noch = p.with_name('.%s.%d' % (p.name, os.getpid())), {}
     try:
-        with zipfile.ZipFile(p) as alt, zipfile.ZipFile(neu, 'w', zipfile.ZIP_DEFLATED, compresslevel=9) as z:
-            z.writestr('summary.txt', als_text(s))
-            z.writestr('summary.json', json.dumps(s, ensure_ascii=False, indent=1)+'\n')
-            for i in alt.infolist():
-                if i.filename not in ('summary.txt', 'summary.json'):
-                    z.writestr(i, alt.read(i))
-        nachsehen(neu, sauber)
+        for _ in range(2):          # beim zweiten Mal mit dem, was der zweite Blick beim ersten fand
+            with zipfile.ZipFile(p) as alt, zipfile.ZipFile(neu, 'w', zipfile.ZIP_DEFLATED, compresslevel=9) as z:
+                for n, t in zip(neue, (als_text(s), json.dumps(s, ensure_ascii=False, indent=1)+'\n')):
+                    z.writestr(n, sauber(t))
+                for i in alt.infolist():
+                    if i.filename in noch or nur is None and i.filename.startswith(BERICHT):
+                        z.writestr(sauber(i.filename), (sauber.absturz if i.filename.startswith(BERICHT) else sauber)(alt.read(i).decode('utf-8', 'replace')), zipfile.ZIP_DEFLATED)
+                    elif i.filename not in neue:
+                        z.writestr(i, alt.read(i))
+            noch = reste(neu, sauber, nur)
+            if not noch:
+                break
+        if noch:
+            nachsehen(neu, sauber)
         os.replace(neu, p)
     finally:
         neu.unlink(missing_ok=True)
@@ -643,7 +667,8 @@ def hochladen(p, orte):
     muss(NAME.fullmatch(p.name) and p.is_file(), 'This is not a session log.')
     repo, grund = eigenes_repo()
     muss(repo, grund)
-    nachsehen(p, privat.Sauber(orte))
+    if reste(p, privat.Sauber(orte)):       # ein Log einer frueheren Fassung
+        notiz_dazu(p, orte, lesen(p)[0]['note'])
     if gh('release', 'view', 'logs', '--repo', repo).returncode:
         r = gh('release', 'create', 'logs', '--repo', repo, '--title', 'Session logs', '--notes', 'Session logs, uploaded by hand from the starter.', '--latest=false')
         muss(r.returncode == 0, 'The place for logs could not be created: '+r.stderr.strip()[:200])

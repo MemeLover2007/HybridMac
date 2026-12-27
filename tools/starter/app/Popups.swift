@@ -221,7 +221,7 @@ private struct Points: View {
 }
 
 /// As high as what is in it, but not higher than `height`: then what can give way gets smaller.
-private struct AtMost: Layout {
+struct AtMost: Layout {
     let height: CGFloat
 
     /// nil is as high as it likes. Its own height would not do for that: rounded to whole points it can be a little too low.

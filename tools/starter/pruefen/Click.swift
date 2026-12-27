@@ -28,7 +28,7 @@ extension Status {
 extension SessionLog {
     /// The same session, long enough for others to compare
     var long: SessionLog {
-        SessionLog(path: path, name: name, day: day, version: version, level: level, note: note, summary: summary, bytes: bytes, seconds: seconds, fps: fps, files: files,
+        SessionLog(path: path, name: name, day: day, version: version, level: level, note: note, summary: summary, bytes: bytes, seconds: seconds, hours: hours, fps: fps, files: files,
                    benchmark: Benchmark(reason: "", builtin: "", result: "", scenes: benchmark.scenes, numbers: nil))
     }
 }
@@ -319,7 +319,7 @@ struct Click {
         await wait("the game runs") { if case .playing = starter.work { true } else { false } }
         check("its messages are on every page", !starter.messages.isEmpty && PageName.allCases.allSatisfy { starter.topic(on: $0) == .last })
         await wait("the game ends") { !starter.busy }
-        check("a clean end only shows the log", starter.notice == nil && starter.openLog != nil)
+        check("a clean end only shows the log, and it is on from the start", starter.notice == nil && starter.openLog?.level == "medium" && starter.trouble == nil)
         let noted = await starter.note("It ran fine.", on: starter.openLog!)
         check("a note goes into the log", noted?.note == "It ran fine." && noted?.summary.contains("It ran fine.") == true)
         check("a short session says why it makes no benchmark", noted?.benchmark.reason.hasPrefix("Too short") == true && noted?.benchmark.scenes.count == 6)
@@ -327,7 +327,22 @@ struct Click {
         check("and it was not the built-in one", noted?.benchmark.builtin == "" && noted?.benchmark.result == "")
         check("and makes none", report == nil && starter.notice?.title == "The benchmark was not made" && starter.notice?.text.hasPrefix("Too short") == true)
         starter.notice = nil
-        starter.openLog = nil
+        let message = await starter.share("- It ran fine, really.", on: starter.openLog!)
+        check("a message about the log is filled in, and what was written stands in both", message?.issue.host() == "github.com" && message?.issue.path() == "/TheHandsomeShr3k/HybridMac/issues/new"
+            && message?.issue.query()?.contains("It%20ran%20fine%2C%20really.") == true && message?.log.note == "- It ran fine, really." && message?.title.hasPrefix("Log ") == true && message?.log.hours == 72)
+        // Return and Esc only close the sheet. Whatever is unfolded, it is never higher than the window under it. It is never shown for this
+        for (name, key, code) in [("Return", "\r", 36), ("Esc", "\u{1b}", 53)] as [(String, String, UInt16)] {
+            let log = message!.log, view = NSHostingView(rootView: LogSheet(log: log).environment(starter)), window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 560, height: 700), styleMask: .borderless, backing: .buffered, defer: false)
+            window.contentView = view
+            view.layoutSubtreeIfNeeded()
+            let press = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber, context: nil, characters: key,
+                                         charactersIgnoringModifiers: key, isARepeat: false, keyCode: code)!
+            starter.openLog = log
+            check("\(name) is for the sheet of a log", window.performKeyEquivalent(with: press))
+            await wait("\(name) closes it, and nothing was shared") { starter.openLog == nil && starter.notice == nil }
+            let high = [420.0, 572, 832].filter { NSHostingView(rootView: LogSheet(log: log, room: $0, inside: true, sharing: true).environment(starter)).fittingSize.height > $0 }
+            check("it is never higher than the window \(high)", high.isEmpty)
+        }
         check("the session is where the next start goes on", starter.status?.saves?.kind == "session")
         let asked = await sheet()
         check("whoever has played is asked first", asked.uses == [.play, .keep] && asked.use == .play && asked.meaning.hasSuffix("Your own progress is not lost: it moves to “Go back…”."))
@@ -365,7 +380,7 @@ struct Click {
         let result = starter.openLog?.benchmark
         check("the result is there at once", starter.notice == nil && result?.builtin == "Xbox Series S" && result?.result == "28.6 FPS on average, 28.6 in the median" && result?.reason == "")
         let sent = await starter.report("", "", on: starter.openLog!)
-        check("a message to HybridMac is filled in", sent?.issue.host() == "github.com" && sent?.issue.path() == "/TheHandsomeShr3k/HybridMac/issues/new" && sent?.text.contains("native_fps=28.57") == true)
+        check("a message to HybridMac and the form of MetalWatch are filled in", sent?.link.path() == "/metalwatch-vi/metalwatch-vi.github.io/issues/new" && sent?.issue.host() == "github.com" && sent?.issue.path() == "/TheHandsomeShr3k/HybridMac/issues/new" && sent?.text.contains("native_fps=28.57") == true)
         check("settings and save are the ones from before", starter.status?.choice == before.choice && starter.status?.saves?.kind == before.saves?.kind && starter.status?.saves?.earlier.count == before.saves?.earlier.count)
         starter.openLog = nil
 
@@ -378,19 +393,25 @@ struct Click {
         check("quitting is not an error", starter.notice == nil)
         starter.openLog = nil
 
+        // What went wrong stands on top of the log. Without a log it is said on its own
+        try script("absturz")
+        starter.play()
+        await wait("a crash is over") { !starter.busy && starter.openLog != nil }
+        check("it stands on top of the log and nowhere else", starter.notice == nil && starter.openLog != nil && starter.trouble?.title == "The game did not end normally" && starter.trouble?.text.contains("(code ") == true)
+        starter.openLog = nil
+        check("and is gone with it", starter.trouble == nil)
         starter.set("log", to: .name("off"))
         await wait("the log is off") { starter.status?.choice["log"] == .name("off") }
-        try script("absturz")
         starter.play()
         await wait("a crash is said") { !starter.busy && starter.notice != nil }
         check("its log can still be saved", starter.notice?.unsaved != nil && !starter.news(on: .performance).isEmpty)
         starter.saveLog(of: starter.notice!.unsaved!)
         await wait("and is saved") { starter.openLog != nil }
-        await wait("four logs are listed") { starter.status?.logs.list.count == 4 }
+        await wait("five logs are listed") { starter.status?.logs.list.count == 5 }
         check("the dot stays for the session the Mac went off in", !starter.news(on: .performance).isEmpty)
         starter.openLog = nil
         starter.saveLog(of: starter.status!.logs.unsaved)
-        await wait("its log is saved too") { starter.openLog != nil && starter.status?.logs.list.count == 5 }
+        await wait("its log is saved too") { starter.openLog != nil && starter.status?.logs.list.count == 6 }
         check("and the dot is gone", starter.news(on: .performance).isEmpty)
         // By now every menu of the window has something in it. The one for the scene is in the sheet of a log
         let pages = Lines.pages(starter) + [Lines(BenchmarkPart(log: noted!.long), starter)], wrongs = faults(starter.status!, pages)
@@ -446,9 +467,13 @@ struct Click {
         starter.notice = nil
 
         // A hang: nothing starts any more
+        starter.set("log", to: .name("on"))
+        await wait("the log is on again") { starter.status?.choice["log"] == .name("on") }
         try script("bremse")
         starter.play()
-        await wait("a hang is said") { !starter.busy && starter.notice?.title == "Please restart your Mac" }
+        await wait("a hang is said on top of its log") { !starter.busy && starter.openLog != nil && starter.trouble?.title == "Please restart your Mac" }
+        check("with the words about the restart, and nowhere else", starter.trouble?.text.contains("Please restart your Mac before you play again") == true && starter.notice == nil)
+        starter.openLog = nil
         check("the start stays locked", starter.status?.blocked.isEmpty == false && starter.obstacle == "Restart your Mac first." && PageName.allCases.allSatisfy { starter.topic(on: $0) == .blocked })
         try await everySize(starter.core!, others: others, check: check)
         starter.deleteLogs()
@@ -582,7 +607,7 @@ extension Click {
             let missing = (sizes + wide).flatMap { hidden(name, Starter(status: nil, shaders: nil, installer: installer), $0, .install) }
             check("installing, \(name): it fits into every window \(missing.prefix(4).joined(separator: ", "))", missing.isEmpty)
         }
-        let result = SessionLog(path: "/x.zip", name: "x", day: "26 Dec", version: "Hybrid", level: "Medium", note: "", summary: "", bytes: 9, seconds: 240, fps: 30, files: [], benchmark: .init(
+        let result = SessionLog(path: "/x.zip", name: "x", day: "26 Dec", version: "Hybrid", level: "Medium", note: "", summary: "", bytes: 9, seconds: 240, hours: 0, fps: 30, files: [], benchmark: .init(
             reason: "", builtin: "Series X", result: "30.0 FPS on average, 33.3 ms in the median, slowest 1 % 24.1 FPS", scenes: [],
             numbers: .init(text: "The graphics chip needs **29.3 ms** for a frame, and the next one is due after 33.3 ms. So it has 4.0 ms to spare.", chip: 29.3, next: 33.3, rows: Array(repeating: [30, 33.3, 88], count: 4))))
         let cut = (sizes + wide).flatMap { size in

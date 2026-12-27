@@ -51,8 +51,8 @@ struct BenchmarkSheet: View {
     }
 }
 
-/// After the game: what the log says, what is in it, and three ways to pass it on. Nothing is sent without a click. The log of a
-/// benchmark is a page of its own (Result.swift).
+/// After the game: what the log says, what is in it, and the ways to pass it on. Nothing is sent without a click, and a message about it only by the
+/// player. If something went wrong, that stands on top. The log of a benchmark is a page of its own (Result.swift).
 struct LogSheet: View {
     @Environment(Starter.self) private var starter
     @Held private var log: SessionLog
@@ -62,8 +62,12 @@ struct LogSheet: View {
     @Held private var working = false
     @Held private var sent: String?
 
+    private let room: CGFloat
+
+    /// `room`: how high the window under the sheet is. What does not fit rolls, and "Done" is always in sight.
     /// `inside`, `sharing`: what is unfolded from the beginning, for pictures of the sheet (pruefen/Picture.swift).
-    init(log: SessionLog, inside: Bool = false, sharing: Bool = false) {
+    init(log: SessionLog, room: CGFloat = .infinity, inside: Bool = false, sharing: Bool = false) {
+        self.room = room
         _log = State(initialValue: log)
         _note = State(initialValue: log.note)
         _inside = State(initialValue: inside)
@@ -81,30 +85,40 @@ struct LogSheet: View {
 
     private var asSheet: some View {
         Sheet(title: "Session log ready") {
+            let ring = 2 * Look.focusLine           // room for the ring around what the keyboard is on
+            AtMost(height: room - Seaside.Stage.sheet.height.pt - Look.Sheet.top - Look.Sheet.side) {
+                VStack(alignment: .leading, spacing: Look.Sheet.gap - ring) {
+                    ScrollView { parts.padding(.horizontal, Look.Sheet.side).padding(.vertical, ring) }
+                        .scrollBounceBehavior(.basedOnSize).padding(.horizontal, -Look.Sheet.side).padding(.top, -ring)
+                    HStack(spacing: Look.Sheet.between) {
+                        if let sent { Worked(sent) }
+                        Spacer(minLength: 0).overlay { if working { ProgressView() } }
+                        closing
+                    }
+                }
+            }
+        }
+    }
+
+    private var parts: some View {
+        VStack(alignment: .leading, spacing: Look.Sheet.gap) {
+            if let trouble = starter.trouble { WentWrong(trouble) }
             Text(log.line).fontWeight(.bold).monospacedDigit().padding(.top, -2.pt)
             field(above: Look.Field.roomy)
+            VStack(alignment: .leading, spacing: Look.Sheet.between) {
+                Flow { ways }.disabled(working)
+                Caption(about)
+            }
             VStack(alignment: .leading, spacing: 0) {
                 DisclosureGroup("What's inside", isExpanded: $inside) { Contents(log: log) }
                 DisclosureGroup("Share the frame rate", isExpanded: $sharing) { BenchmarkPart(log: log).padding(.leading, Look.Fold.inside).padding(.bottom, 6.pt) }
             }
-            replaced
-            if let sent { Worked(sent) }
-            HStack(spacing: Look.Sheet.between) {
-                ways
-                Spacer(minLength: 0).overlay { if working { ProgressView() } }
-                // One big button at a time: while the ways to share are in sight, it is the one that sends
-                Button("Done", action: done).buttonStyle(.push(sharing && log.benchmark.reason.isEmpty ? .normal : .main)).keyboardShortcut(.defaultAction)
-            }
-            .disabled(working)
         }
     }
 
     private var asPage: some View {
         ResultPage(log: log) {
-            Button("Done", action: done).buttonStyle(.push(.sky)).keyboardShortcut(.cancelAction).disabled(working)
-                .background {       // after a benchmark the big button is the one that sends it, but without a result there is none
-                    if log.benchmark.result.isEmpty { Button("Done", action: done).keyboardShortcut(.defaultAction).disabled(working).hidden() }
-                }
+            closing
         } session: {
             HStack(alignment: .top, spacing: Look.Sheet.side) {
                 field(above: Look.Field.above)
@@ -116,7 +130,7 @@ struct LogSheet: View {
             }
             HStack(spacing: 18.pt) {
                 DisclosureGroup("What's inside", isExpanded: $inside) {}.fixedSize()
-                replaced
+                Caption(log.benchmark.result.isEmpty ? about : Self.replaced)
             }
             .padding(.top, -Look.Card.gap / 2).padding(.bottom, inside ? 0 : -Look.Result.end / 2)     // there is room enough above and below its words
             if inside { Contents(log: log) }
@@ -124,13 +138,40 @@ struct LogSheet: View {
         }
     }
 
-    private func field(above: CGFloat) -> some View { Entry(title: "What happened? (optional)", text: $note, lines: 2...5, above: above) }
-    private var replaced: some View { Caption("Names, addresses, serial numbers and the place of your game are already replaced.") }
+    /// Return and Esc only close it, so that nobody shares by accident.
+    private var closing: some View {
+        Button("Done", action: done).buttonStyle(.push(.sky)).keyboardShortcut(.cancelAction).disabled(working)
+            .background { Button("Done", action: done).keyboardShortcut(.defaultAction).disabled(working).hidden() }
+    }
 
+    private func field(above: CGFloat) -> some View { Entry(title: "What happened? (optional)", text: $note, lines: 2...5, above: above) }
+
+    private static let replaced = "Names, addresses, serial numbers and the files of your game are already replaced."
+    private var about: String {
+        "“Share log…” opens a message in your browser, filled in, and shows the file in Finder: drag it into the message. Only you can send it, with your GitHub "
+            + "account, and then everyone can read it. \(Self.replaced)" + ((log.hours ?? 0) > 0 ? " The log is deleted after \(log.hours!) hours." : "")
+    }
+
+    /// The result of a finished benchmark has a button of its own. One big button at a time: while the frame rate can be shared, it is that one
     @ViewBuilder private var ways: some View {
-        ShareLink(item: log.url) { Text("Share…") }
+        if log.benchmark.builtin.isEmpty || log.benchmark.result.isEmpty {
+            Button("Share log…", action: share).buttonStyle(.push(sharing && log.benchmark.reason.isEmpty ? .normal : .main))
+        }
+        ShareLink(item: log.url) { Text("Mail, AirDrop…") }
         Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([log.url]) }
         if starter.uploads { Button("Upload to private repo", action: upload) }
+    }
+
+    /// The file to drag into the message, and the message in front of it
+    private func share() {
+        Task {
+            working = true
+            defer { working = false }
+            guard let message = await starter.share(note, on: log) else { return }
+            (log, note) = (message.log, message.log.note)
+            NSWorkspace.shared.activateFileViewerSelecting([log.url])
+            NSWorkspace.shared.open(message.issue)
+        }
     }
 
     private func done() { Task { if await saveNote() { starter.openLog = nil } } }
@@ -152,6 +193,24 @@ struct LogSheet: View {
             sent = await starter.upload(log)
             working = false
         }
+    }
+}
+
+/// What went wrong in the session a log is about, in the words of the core
+struct WentWrong: View {
+    let notice: Starter.Notice
+    init(_ notice: Starter.Notice) { self.notice = notice }
+
+    var body: some View {
+        HStack(alignment: .top, spacing: Look.Banner.gap) {
+            Sign(.trouble)
+            VStack(alignment: .leading, spacing: 3.pt) {
+                Text(notice.title).lines(.strong).accessibilityAddTraits(.isHeader)
+                Text(notice.text.together).lines(.plain).fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(.top, 3.pt)
+        }
+        .modifier(Strip())
     }
 }
 

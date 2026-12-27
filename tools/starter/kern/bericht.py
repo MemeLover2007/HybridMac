@@ -3,7 +3,7 @@
 """Benchmark: Aus einem Session log wird ein kurzer Text zum Vergleichen, mit echter Bildrate, Szene, Chip, RAM, Einstellungen und Commit.
 Er ist so geschrieben, wie ihn der Auswerter von MetalWatch VI liest (metalwatch-vi.github.io/bench), dazu kommt der Link zu dessen
 Formular und der zu einer Meldung bei uns, beide fertig ausgefuellt. Verschickt wird nichts: Sie gehen im Browser auf, absenden kann nur
-der Mensch davor. Gezaehlt wird jedes echte Bild, im eingebauten Benchmark (benchmark.py) genau 4 Minuten lang, sonst ab zwei Minuten nach
+der Mensch davor. Ebenso die Meldung zu irgendeinem Log (teilen). Gezaehlt wird jedes echte Bild, im eingebauten Benchmark (benchmark.py) genau 4 Minuten lang, sonst ab zwei Minuten nach
 dem Laden bis zum Ende. Ausgesucht wird nichts."""
 import csv
 import io
@@ -253,11 +253,17 @@ def text(s, b, szene, notiz=''):
                         'To repeat it: %s.' % nochmal])+'\n'
 
 
+def adresse(ort, felder):
+    """(Link zu einem Formular bei GitHub, in dem alles schon steht, nimmt GitHub ihn in dieser Laenge?)"""
+    url = ort+'?'+urllib.parse.urlencode(felder, quote_via=urllib.parse.quote)
+    return url, len(urllib.parse.quote(url, safe='')) <= LINK_MAX
+
+
 def ausgefuellt(ort, felder, feld, inhalt, rahmen='```text\n%s\n```'):
-    """Der Link zu einem Formular bei GitHub, in dem alles schon steht. Zu lang darf er nicht werden, dann bleibt der Verlauf weg."""
+    """Zu lang darf der Link nicht werden, dann bleibt der Verlauf weg."""
     for rest in (inhalt, inhalt.split('\n\n')[0]):
-        url = ort+'?'+urllib.parse.urlencode(dict(felder, **{feld: rahmen % rest.strip()}), quote_via=urllib.parse.quote)
-        if len(urllib.parse.quote(url, safe='')) <= LINK_MAX:
+        url, passt = adresse(ort, dict(felder, **{feld: rahmen % rest.strip()}))
+        if passt:
             break
     return url
 
@@ -304,3 +310,72 @@ def machen(p, orte, szene, notiz=''):
     inhalt = text(s, b, szene, notiz)
     return dict(text=inhalt, link=link(s, b, szene, inhalt), issue=meldung(s, b, inhalt, p.name), attach=bool(s.get('benchmark_run')), line=ergebnis(b),
                 name='hybridmac-benchmark-%s.txt' % p.name.split('-log-')[1][:15])
+
+
+# ---- Ein Log melden -----------------------------------------------------------------------------------------------------
+BITTE = '<!-- Please write here in a few words what happened. What did you do right before? -->'      # sieht nur, wer die Meldung schreibt
+
+
+def kurz_gesagt(s):
+    """Der Titel: was war, und auf welchem Mac."""
+    m, n, p = s['mac'], s['guard'].get('dropouts_survived') or 0, s['performance']
+    aussetzer = '%d dropout%s' % (n, 's'*(n != 1))
+    was = ('Graphics chip hung' if s['hang'] else
+           'Game closed by itself%s%s' % (' (code %s)' % s['exit_code'] if s['exit_code'] is not None else '', ', '+aussetzer if n else '') if s['ended'] == 'error' else
+           'Session was cut off' if s['exit_code'] is None and s['ended'] not in ('stopped by you', 'benchmark finished') else
+           aussetzer if n else 'Benchmark not finished' if (s.get('benchmark_run') or {}).get('finished') is False else
+           'Log: %.1f FPS' % p['average_fps'] if p.get('average_fps') else 'Log of a short session')
+    return '%s on %s, %s GB' % (was, (m['chip'] or 'unknown chip').replace('Apple ', ''), m['memory_GB'])
+
+
+def eckdaten(s):
+    """Was man als Erstes wissen will, eine Angabe je Zeile, das Wichtigste vorn: Wird der Link zu lang, faellt es von hinten weg."""
+    from .protokoll import dauer_s
+    m, w, p, st_, k, g = s['mac'], s['settings'], s['performance'], s['stutters'], s['memory'], s['guard']
+    anders = ['%s %s' % (o.NACH_ID[n].titel, o.zeigen(n, x)) for n, x in w.items() if n in o.NACH_ID and n != 'log' and x != o.STANDARD.get(n)]
+    n, dauer = g.get('dropouts_survived') or 0, dauer_s(s)
+    z = ['Mac        %s, %s GPU cores, %s GB, macOS %s%s (%s)' % (m['chip'], m['gpu_cores'], m['memory_GB'], m['macos'], ' '+m['build'] if m.get('build') else '', m['model'] or 'model unknown'),
+         'Version    %s%s' % (s['version']['name'], ', build '+s['version']['commit'] if s['version']['commit'] else ''),
+         'Ended      %s%s%s' % (s['ended'], '' if s['exit_code'] in (0, None) or s['ended'] == 'benchmark finished' else ' (code %s)' % s['exit_code'], ', after %d min' % (dauer//60) if dauer >= 60 else ''),
+         *['Hang       '+s['hang']]*bool(s['hang']),
+         *['Dropouts   %d of the graphics chip%s%s' % (n, ', the last one right before the game was quit' if g.get('at_the_end') else '',
+                                                      ', from one on without ray tracing' if g.get('without_rays') else '')]*bool(n),
+         *['GPU errors %d' % s['gpu_errors']]*bool(s.get('gpu_errors')),
+         'Settings   '+(', '.join(anders) or 'all as they come'),
+         *['Picture    %d x %d, shown at %d x %d, upscaler %s' % (*s['rendered'], *s['output'], s['upscaler'] or 'unknown')]*bool(s['rendered'] and s['output'])]
+    z += [n.ljust(11)+x for n, x in (('Precaution', umgebung.stufe_text(g.get('step'), s['switches'])), ('On trial', umgebung.versuch_text(g.get('trial'), s['switches']))) if x]
+    z += [n.ljust(11)+'on, it costs '+x for n, x in (('Hang log', umgebung.HANGLOG_KOSTET*umgebung.mit_hanglog(s['switches'])), ('Speed log', umgebung.SPEEDLOG_KOSTET*bool(s.get('speed_log')))) if x]
+    if p.get('average_fps'):
+        z.append('Speed      %.1f FPS on average%s' % (p['average_fps'], '' if p.get('from_5s_averages') else ', the slowest 1 %% at %.1f, half of all frames within %s ms, limited by: %s' % (
+            p['slowest_1pct_fps'], p['median_ms'], p['limited_by'])))
+    if s.get('slowed_down'):
+        z.append('Slowed     from minute %d on the graphics chip needed %.1f times as long for the same work' % (s['slowed_down']['ab_s']//60+1, s['slowed_down']['mal']))
+    if st_:
+        z.append('Stutters   %d over %d ms%s' % (st_['count'], st_['over_ms'], ' ('+', '.join('%s %d' % x for x in st_['by_cause'].items())+')' if st_['count'] else ''))
+    z += ['Memory     game up to %.1f GB, graphics chip up to %.1f GB, swap up to %.1f GB, %d s under pressure' % (k['peak_GB'], k['device_GB'], k['swap_GB'], k['seconds_under_pressure']),
+          'Heat       level %d at most (0 = normal)' % s['thermal_max'], *['Power      '+x for x in [strom_text(s)] if x]]
+    if s['messages']:
+        z += ['', 'Most frequent warnings and errors']+['%5d x %s' % (x['count'], x['text'][:120]) for x in s['messages'][:8]]
+    return z
+
+
+def teilen(p, orte, worte=None):
+    """Der Link zu einer fertig ausgefuellten Meldung bei uns, mit den Worten des Menschen, einer Bitte um die Datei (ein Link kann keine anhaengen) und den
+    Eckdaten. `worte`: was er gerade geschrieben hat, sonst das, was im Log schon steht. Es steht danach auch in der Datei. Absenden kann nur er."""
+    from .protokoll import angaben, lesen, notiz_dazu
+    s = lesen(p)[0]
+    worte = s['note'] if worte is None else worte.strip()
+    if worte != s['note'] or 'deleted_after_h' not in s:        # aus einem Log einer frueheren Fassung kommt dabei heraus, was heute nicht mehr darin stuende
+        notiz_dazu(p, orte, worte)
+        s = lesen(p)[0]
+    z, gesagt, titel = eckdaten(s), s['note'], kurz_gesagt(s)
+    while True:
+        inhalt = '**What happened?**\n%s\n\n**Please drag this file in here:** `%s`\n\n```text\n%s\n```\n' % (gesagt or BITTE, p.name, '\n'.join(z).strip())
+        url, passt = adresse(MELDUNG, dict(title=titel, body=inhalt))
+        if passt or not (len(z) > 3 or len(gesagt) > 100):
+            break
+        if len(z) > 3 and (len(z) > 12 or len(gesagt) < 600):       # zuerst die Meldungen, dann sehr lange Worte, dann der Rest
+            z.pop()
+        else:
+            gesagt = gesagt[:len(gesagt)*3//4].rstrip()+' …'
+    return dict(issue=url, title=titel, text=inhalt, log=angaben(p))

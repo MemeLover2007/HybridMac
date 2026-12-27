@@ -1,13 +1,16 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # SPDX-FileCopyrightText: 2026 bobaknabe (https://github.com/TheHandsomeShr3k). Additional terms: NOTICE
 """Was ein Protokoll nie verlassen darf: Name, Benutzerordner, Name und Nummern des Macs, Netz- und Mailadressen, GitHub-Name,
-Zugangsschluessel, der Ort des Spiels. Vor dem Packen wird es ersetzt und danach noch einmal gesucht (pruefen/test_protokoll.py)."""
+Zugangsschluessel, der Ort des Spiels. Und weil ein Klick das Log in eine oeffentliche Meldung bringt (bericht.teilen), auch nichts aus dem Spiel: keine Namen
+seiner Dateien und Ordner, keine Titelnummer. Vor dem Packen wird es ersetzt und danach noch einmal gesucht (pruefen/test_protokoll.py)."""
 import os
 import pwd
 import re
 import subprocess as sp
 import unicodedata
 from pathlib import Path
+
+from . import spiel
 
 SYSENV = dict(PATH='/usr/bin:/bin:/usr/sbin:/sbin', LC_ALL='C')
 REPO = Path(__file__).resolve().parents[3]
@@ -25,7 +28,37 @@ MUSTER = (
     (re.compile(r'(?i)("?(?:crashreporterkey|sleepwakeuuid|bootsessionuuid|deviceidentifierforvendor|incident(?:_id)?|bug_report_uuid|serial(?:number)?)"?'
                 r'\s*[:=]\s*"?)[\w-]{8,}'), r'\1<ID>'),
     (re.compile(r'(?i)((?:/|\\+)Users(?:/|\\+))(?!Shared\b|Public\b|crossover\b|<)[^/\\\s"\':;,)\]]+'), r'\1<USER>'),
-    (re.compile(r'(/Volumes/)(?!<)[^/\s"\':;,)\]]+'), r'\1<DISK>'))
+    (re.compile(r'(/Volumes/)(?!<)[^/\s"\':;,)\]]+'), r'\1<DISK>'),
+    # macOS nennt im Namen seines Berichts, welches Programm die Grafikkarte gerade benutzt hat
+    (re.compile(r'(gpuEvent-)(?!wine|winmac|_unknown_|other-)[^\n"/]*?-(?=\d{4}-\d\d-\d\d)', re.I), r'\1other-'))
+
+
+def _pfad(vorn, gleich, sonst=''):
+    """Zwei Muster: was hinter `vorn` von einem Pfad noch kommt. Steht `gleich` davor, bis zum naechsten Anfuehrungszeichen, sonst bis zum naechsten Leerzeichen (oder
+    weiter, wenn der Pfad erst danach mit einer Endung und einem Anfuehrungszeichen aufhoert). Davon bleiben nur # und die Endung: "G:#.txt"."""
+    weiter = r' (?=[^"=\n]*\.\w{1,8}\\*")'
+    return ((re.compile(vorn+gleich+r'[\\/]+(?![\\/<])[^"\n]*?(\.\w{1,8})?(\\*")'), r'\1#\2\3'),
+            (re.compile(vorn+sonst+r'[\\/]+(?![\\/<"])(?:[^\s"\'<>|,;:()\[\]]|'+weiter+r')+?(\.\w{1,8})?(?=[^\S ]|["\'<>|,;:()\[\]]|(?!'+weiter+r') |\\*"|\Z)'), r'\1#\2'))
+
+
+# Was aus dem Spiel kommt. Unser Programm zeigt ihm seine Ordner als eigene Laufwerke, darum gehoert dort alles ihm; C: ist Wine, Z: der Mac
+SPIEL = (
+    (re.compile(r'(?i)(winmac[\\/]+data[\\/]+)[0-9a-f]{8}(?![0-9a-z])'), r'\1<TITLE>'),
+    (re.compile(r'(?i)(0{8}-0000-0000-0000-)0000(?!0{8})[0-9a-f]{8}(?![0-9a-z])'), r'\1<TITLE>'),
+    (re.compile(r'(?im)^(title +)[0-9a-f]{8}(?![0-9a-z])'), r'\1<TITLE>'),
+    *_pfad('(:)', '(?<="[ABD-Y]:)', '(?:(?<=[^A-Za-z0-9][ABD-Y]:)|(?<=\\A[ABD-Y]:))'),
+    *(x for w in ('<GAME>', '/Volumes/<DISK>') for x in _pfad('(%s)' % w, '(?:(?<="%s)|(?<="Z:%s))' % (w, w))), *_pfad('(<TITLE>)', '(?!)'),
+    # Ein Name ohne Laufwerk davor
+    (re.compile(r'(\b(?:path|dir|container|blob|file)=\\*")(?![<~#"\\]|[A-Za-z]:|/(?:Volumes|Users)/<)[^"\n]+?(\.\w{1,8})?(\\*")'), r'\1#\2\3'),
+    (re.compile(r'(?m)^((?:title dll|bound) +)(?![<#])[^\s:]+?(\.\w{1,8})?(?=[\s:])'), r'\1#\2'))
+DATEI = re.compile(r'(?<![\w.~-])([\w~-][\w.~-]*)(\.\w{1,8})(?![\w~-])')
+# Diese Namen hat jedes Spiel fuer die Konsole, oder sie sind unsere: Sie stehen im Quelltext dieses Repos, und ohne sie versteht niemand ein Protokoll
+BEKANNT = {*spiel.KONSOLE, spiel.ANGABEN.lower(), 'game.log', 'summary.txt', 'summary.json', 'seconds.csv', 'frames.csv', 'threads.csv', 'buffers.csv', 'guard.txt', 'wine.txt'}
+# Ein Absturzbericht von macOS nennt ausserdem dieses Geraet, das Programm, aus dem der Starter kam, und ein paar Befehle des Programms
+ABSTURZ = ((re.compile(r'("(?:crashReporterKey|incident|incident_id|bootSessionUUID|sleepWakeUUID|logWritingSignature|rolloutId|experimentId|treatmentId|coalitionName|'
+                       r'responsibleProc|parentProc|beforePC|atPC)"\s*:\s*)"[^"]*"'), r'\1"-"'),
+           (re.compile(r'("factorPackIds"\s*:\s*)(?:\[[^\]]*\]|\{[^}]*\}|"[^"]*")'), r'\1"-"'),
+           (re.compile(r'("process_name"\s*:\s*)"(?!wine|winmac|<)[^"]*"', re.I), r'\1"other"'))
 PLATZHALTER = {w.lower() for _, ersatz in MUSTER for w in re.findall(r'<([A-Z]+)>', ersatz)}|{'mac', 'name', 'game', 'exe', 'github'}
 # So heissen das Konto und der Mac bei vielen. Das ist kein Name, und das Wort steht in jedem Protokoll bei den Angaben zum Geraet. Der Benutzerordner wird trotzdem ersetzt
 GERAET = re.compile(r'(?i)(?:apple[\W_]*)?i?mac[\W_]*(?:book)?[\W_]*(?:pro|air|mini|studio)?[\W_]*\d*[\W_]*(?:local)?')
@@ -91,6 +124,13 @@ class Sauber:
         worte = {unicodedata.normalize(f, w): k for k, liste in self.mac.items() for w in liste for f in ('NFC', 'NFD')
                  if w.lower() not in PLATZHALTER and not GERAET.fullmatch(w)}
         self.worte = [(wortmuster(w), worte[w]) for w in sorted(worte, key=len, reverse=True)]       # das laengste zuerst, sonst bliebe ein Stueck uebrig
+        self.dateien = set(namen(orte.spiel))-BEKANNT if orte is not None and orte.spiel else set()
+        nummer = spiel.angaben(orte.spiel) if orte is not None and orte.spiel else 0
+        self.spiel = ((re.compile(r'(?i)(?<![0-9a-z])(?:0x)?0*%08x(?![0-9a-z])' % nummer), '<TITLE>'),)*bool(nummer)+SPIEL
+
+    def fremd(self, m):
+        """Ist das eine Datei des Spiels? Sie liegt in seinem Ordner, oder es ist eines seiner Archive."""
+        return m[0].lower() in self.dateien or m[2].lower().endswith('pf')
 
     def __call__(self, text):
         for muster, ersatz in self.wege:
@@ -98,11 +138,28 @@ class Sauber:
         for muster, ersatz in MUSTER:
             text = muster.sub(ersatz, text)
         text = GITHUB.sub(lambda m: m[0] if m[2].lower() in OEFFENTLICH else m[1]+'<GITHUB>', text)
-        for muster, ersatz in self.worte:
+        for muster, ersatz in (*self.worte, *self.spiel):
             text = muster.sub(ersatz, text)
-        return text
+        return DATEI.sub(lambda m: '#'+m[2] if self.fremd(m) else m[0], text)
+
+    def absturz(self, text):
+        """Dasselbe fuer einen Absturzbericht von macOS (.ips). Darin steht \\/ fuer /."""
+        text = text.replace('\\/', '/')
+        for muster, ersatz in ABSTURZ:
+            text = muster.sub(ersatz, text)
+        return self(text)
 
     def reste(self, text):
         """Was doch noch drin waere. Leer = darf raus."""
-        funde = {k for m, k in self.worte+self.wege if m.search(text)}
-        return sorted(funde | {re.sub(r'\\\d', '', e) for m, e in MUSTER if m.search(text)})
+        funde = {k for m, k in self.worte+self.wege if m.search(text)} | {'<FILE>' for m in DATEI.finditer(text) if self.fremd(m)}
+        return sorted(funde | {re.sub(r'\\\d', '', e) for m, e in (*MUSTER, *self.spiel) if m.search(text)})
+
+
+def namen(ordner):
+    """Die Namen der Dateien im Ordner des Spiels, klein geschrieben. Ein Laufwerk, das nicht antwortet, hat eben keine."""
+    aus = []
+    for _, _, dateien in os.walk(ordner):
+        aus += [n.lower() for n in dateien if '.' in n]
+        if len(aus) > 20000:
+            break
+    return aus

@@ -11,7 +11,7 @@ Runs with Apple's own Python (/usr/bin/python3, 3.9 or newer), without extra pac
   starter.py shaders status|all|warm   shaders for exactly this graphics chip: progress, prepare all, only prewarm
   starter.py saves   list|original|restore ID|take      which save the next start uses, and which ones other ports on this Mac have
   starter.py saves   take [FILE OR FOLDER] [--play|--add]      copy a save from somewhere else; --play starts from it at once, --add only adds its slots
-  starter.py logs    list|show|pack|note|report|upload|delete
+  starter.py logs    list|show|pack|note|share|report|upload|delete      share: a message to HybridMac about a log, filled in. Only you can send it
   starter.py update  status|check|auto|install|switch|back|original
   starter.py private [FOLDER]          take over the private folder of another Mac, or say what yours has
   starter.py fsr4 [FOLDER]             take over the FSR 4 runtime of a WinMac on this Mac, or of the folder you name, and build it in
@@ -408,6 +408,11 @@ def logs(args):
                                                   'To HybridMac%s:\n%s\n\nTo MetalWatch, which compares how fast such projects run:\n%s' % (
                                                       z['text'], ' (drag the log file into it: %s)' % p if z['attach'] else '', z['issue'], z['link']))
             return 0
+        if args.what == 'share':
+            z = bericht.teilen(p, orte, args.text)
+            json_zeile(z) if args.json else sagen('%s\n\n%s\nThis link opens the message in your browser, filled in. Only you can send it, with your GitHub account, and then everyone can read it.\n'
+                                                  'Drag this file into it: %s\n\n%s' % (z['title'], z['text'], p, z['issue']))
+            return 0
         if args.what == 'upload':
             satz = protokoll.hochladen(p, orte)
             json_zeile(dict(ok=True, text=satz)) if args.json else sagen(satz)
@@ -489,9 +494,9 @@ def parser():
     wie.add_argument('--add', action='store_true', help='for take: only add its slots to your save, where a place is free')
     q.set_defaults(los=staende)
     q = u.add_parser('logs', help='session logs')
-    q.add_argument('what', choices=('list', 'show', 'pack', 'note', 'report', 'upload', 'can-upload', 'delete'), nargs='?', default='list')
+    q.add_argument('what', choices=('list', 'show', 'pack', 'note', 'share', 'report', 'upload', 'can-upload', 'delete'), nargs='?', default='list')
     q.add_argument('path', nargs='?', help='which log, otherwise the newest')
-    q.add_argument('--text', help='what happened (for note and pack), or what you did in the scene (for report)')
+    q.add_argument('--text', help='what happened (for note, share and pack), or what you did in the scene (for report)')
     q.add_argument('--scene', help='for report, a benchmark others can compare: world, water, street, cell, menu or replay')
     q.add_argument('--yes', action='store_true')
     q.set_defaults(los=logs)

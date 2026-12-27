@@ -7,18 +7,21 @@ import SwiftUI
 /// Where an open log is shown: the result of a benchmark covers the window, any other log comes as a sheet.
 struct OpenLog: ViewModifier {
     @Environment(Starter.self) private var starter
+    @Held private var room = CGFloat.infinity
 
     func body(content: Content) -> some View {
         let log = starter.openLog, page = log?.benchmark.builtin.isEmpty == false
         content
             .disabled(page).accessibilityHidden(page)
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { room = $0 }
             .overlay { if page, let log { LogSheet(log: log).id(log.id) } }
-            .sheet(item: Binding { page ? nil : log } set: { starter.openLog = $0 }) { LogSheet(log: $0) }
+            .sheet(item: Binding { page ? nil : log } set: { starter.openLog = $0 }) { LogSheet(log: $0, room: room) }
     }
 }
 
 /// `corner`: the button back to the window. `session`: what there is to say and to do about any log.
 struct ResultPage<Corner: View, Session: View>: View {
+    @Environment(Starter.self) private var starter
     @Environment(\.accessibilityReduceMotion) private var still
     @Held private var way = 0.0             // how much of its way the car has made. It rolls there once
     let log: SessionLog
@@ -65,6 +68,7 @@ struct ResultPage<Corner: View, Session: View>: View {
     }
 
     @ViewBuilder private var cards: some View {
+        if let trouble = starter.trouble { WentWrong(trouble) }
         if log.benchmark.reason.isEmpty {
             HStack(alignment: .top, spacing: Look.gap) {
                 if let numbers { Card(title: "One frame, one stretch of road") { Minutes(numbers: numbers) } }

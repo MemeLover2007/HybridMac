@@ -101,6 +101,43 @@ class Privat(unittest.TestCase):
         for t in DUERFEN:
             self.assertEqual(self.sauber(t), t)
 
+    def test_nichts_aus_dem_spiel(self):
+        """Das Log kommt in eine oeffentliche Meldung: keine Namen seiner Dateien und Ordner, keine Titelnummer. Alles hier ist erfunden. Gezeigt werden sie ihm als
+        eigene Laufwerke, in doppelten Strichen und im Paket noch einmal verdoppelt. Der Rest der Zeile bleibt"""
+        (self.exe.parent/'daten').mkdir()
+        (self.exe.parent/'daten/Strandkorb_2.Xyz').write_text('x')
+        s, daten = privat.Sauber(self.orte, mac=MAC, haus=HAUS), 'C:\\users\\crossover\\AppData\\Local\\winmac\\data\\'
+        for text, soll in (
+                (r'opened path="G:\\.\\strand\\korb a\\eimer b.xyz" n=1', 'opened path="G:#.xyz" n=1'), (r'\"opened path=\"G:\\\\.\\\\strand\\\\eimer.xyz\" n=1\"', r'\"opened path=\"G:#.xyz\" n=1\"'),
+                ('open D:/strand/eimer.xyz: not found', 'open D:#.xyz: not found'), ('G:\\strand', 'G:#'), ('drive=G root=Z:<GAME> ok', 'drive=G root=Z:<GAME> ok'),
+                ('Z:'+str(self.exe.parent).replace('/', '\\')+'\\strand\\eimer.xyz x', 'Z:<GAME>#.xyz x'), ('"'+str(self.exe.parent)+'/ein eimer/am strand.xyz" x', '"<GAME>#.xyz" x'),
+                (str(self.exe), '<GAME>/<GAME EXE>'), ('root='+daten+'0000BEEF/temp x', 'root='+daten+'<TITLE># x'), ('root='+daten+'1234ABCD\\x.ini', 'root='+daten+'<TITLE>#.ini'),
+                ('title          0000BEEF, storage', 'title          <TITLE>, storage'), ('title          1234ABCD, storage', 'title          <TITLE>, storage'),
+                ('/00000000-0000-0000-0000-00001234abcd/update"', '/00000000-0000-0000-0000-<TITLE>#"'), ('id=0x%s 0000BEEF' % '0000BEEF'.lower(), 'id=<TITLE> <TITLE>'),
+                ('path="strand/eimer.xyz"', 'path="#.xyz"'), ('container="Eimer 1" dir=\\"eimer\\"', 'container="#" dir=\\"#\\"'), ('read strandkorb_2.xyz twice', 'read #.xyz twice'),
+                ('eimer_01.zpf', '#.zpf'), ('title dll      eimer.neu.dll at 0x2c', 'title dll      #.dll at 0x2c'), ('bound          eimer.dll: 1 hle', 'bound          #.dll: 1 hle'),
+                ('gpuEvent-Mein Tagebuch-2026-01-01-1.ips', 'gpuEvent-other-2026-01-01-1.ips')):
+            self.assertEqual((s(text), s(s(text)), s.reste(s(text))), (soll, soll, []), text)
+            self.assertEqual(bool(s.reste(text)), text != soll, text)
+        for text in ('slices="28/2.1" path=""', 'bound          <GAME EXE>: 1 hle', 'C:\\windows\\system32\\kernel32.dll', 'MicrosoftGame.config', 'xgameruntime.dll', 'gpuEvent-wine-2026-01-01-1.ips',
+                     'file="Z:~\\\\Library\\\\a b.toml"', 'Speed 30: /x, D::a', 'hash=0123456789abcdef', 'title dll', '00000000-0000-0000-0000-000000000000'):
+            self.assertEqual((s(text), s.reste(text)), (text, []), text)
+
+    def test_absturzbericht(self):
+        """macOS schreibt \\/ fuer /, und es nennt das Geraet, das Programm, aus dem der Starter kam, und ein paar Befehle des Programms. Pruefsummen und Zahlen bleiben"""
+        text = json.dumps(dict(crashReporterKey='AB12', incident='CD34-56', bootSessionUUID='EF56', sleepWakeUUID='', coalitionName='org.beispiel.Tagebuch', responsibleProc='Tagebuch',
+                               parentProc='Tagebuch', procPath='/Users/'+'kkoeder/x/wine', instructionByteStream=dict(beforePC='QUJD', atPC='REVG'), uptime=120, logWritingSignature='ab'*20,
+                               trialInfo=dict(rollouts=[dict(rolloutId='5f00', deploymentId=1, factorPackIds={'A': 'b'})], experiments=[]), usedImages=[dict(uuid='99887766-aaaa-bbbb-cccc-ddddeeeeffff')]),
+                          indent=1).replace('/', '\\/')
+        t = self.sauber.absturz(text)
+        self.assertEqual(self.sauber.reste(t), [])
+        z = json.loads(t)
+        self.assertEqual({z[n] for n in ('crashReporterKey', 'incident', 'bootSessionUUID', 'sleepWakeUUID', 'coalitionName', 'responsibleProc', 'parentProc', 'logWritingSignature')}, {'-'})
+        self.assertEqual((z['instructionByteStream'], z['trialInfo']['rollouts'][0]), (dict(beforePC='-', atPC='-'), dict(rolloutId='-', deploymentId=1, factorPackIds='-')))
+        self.assertEqual((z['procPath'], z['uptime'], z['usedImages']), ('~/x/wine', 120, [dict(uuid='99887766-aaaa-bbbb-cccc-ddddeeeeffff')]))
+        for wer, soll in (('Tagebuch', 'other'), ('wine64', 'wine64'), ('<unknown>', '<unknown>')):
+            self.assertEqual(json.loads(self.sauber.absturz(json.dumps(dict(process_name=wer))))['process_name'], soll)
+
 
 class MitLauf(unittest.TestCase):
     """Ein nachgebauter Mac, dazu Laufordner nach Wunsch."""
@@ -152,6 +189,15 @@ class MitLauf(unittest.TestCase):
         (run/'Ende.json').write_text(json.dumps(dict(game_exit=code, exit_utc='2026-12-24T10:05:00+00:00', belege=dict(console=True),
                                                      protokoll=dict(schutz=True, innen=[1280, 720], skalierer='FSR 4'), wache=dict(laengste_pause_s=.2, auftraege=1))))
         return run
+
+    def zip_aendern(self, pfad, tun):
+        with zipfile.ZipFile(pfad) as z:
+            teile = {n: z.read(n) for n in z.namelist()}
+        s = json.loads(teile['summary.json'])
+        tun(s, teile)
+        with zipfile.ZipFile(pfad, 'w') as z:
+            for n, inhalt in dict(teile, **{'summary.json': json.dumps(s).encode()}).items():
+                z.writestr(n, inhalt)
 
     def auswerten(self, *worte):
         r = sp.run([sys.executable, '-I', '-B', str(AUSWERTER), *map(str, worte)], capture_output=True, text=True)
@@ -266,6 +312,51 @@ class Paket(MitLauf):
         self.assertGreater(protokoll.loeschen(self.orte), 0)
         self.assertEqual((protokoll.alle(self.orte), protokoll.unsere_laeufe(self.orte)), ([], []))
 
+    VERRAETER = b'Tagebuch', b'eimer', b'strand', b'0000BEEF', b'0000BEEF'.lower(), b'AB12-CD34'
+
+    def mit_spiel(self, **mehr):
+        """Ein Laufordner, in dem alles steht, was aus dem Spiel und von anderen Programmen kommen kann"""
+        run = self.lauf(**mehr)
+        with (run/'Spiel.log').open('a') as h:
+            h.write('title          0000BEEF, storage C:\\users\\crossover\\AppData\\Local\\winmac\\data\\0000BEEF/storage (2 MB)\n'
+                    '2026-12-24T10:00:02Z  WARN \x1b[2mfiles\x1b[0m: file not found path="G:\\\\'+'strand\\\\'*30+'eimer 7.xyz" left=1\n')
+        start = json.loads((run/'Start.json').read_text())
+        (run/'Start.json').write_text(json.dumps(dict(start, fremdlast=dict(summe_kerne=1.5, programme={'Mein Tagebuch': 1.4}))))
+        (run/'gpuEvent-Tagebuch-2026-12-24-1.ips').write_text(json.dumps(dict(process_name='Tagebuch', incident_id='AB12-CD34')))
+        return run
+
+    def test_nichts_aus_dem_spiel_im_paket(self):
+        """Gilt fuer jedes neue Log, denn ein Klick bringt es in eine oeffentliche Meldung. Der Auswerter liest es wie vorher"""
+        p = protokoll.packen(self.mit_spiel(), self.orte)['path']
+        with zipfile.ZipFile(p) as z:
+            alles, s, namen = b''.join(z.read(n)+n.encode() for n in z.namelist()), json.loads(z.read('summary.json')), z.namelist()
+        self.assertFalse([v for v in self.VERRAETER if v in alles])
+        self.assertIn('crash/gpuEvent-other-2026-12-24-1.ips', namen)
+        self.assertEqual(s['other_programs'], dict(summe_kerne=1.5))
+        # Erst gesaeubert, dann gekuerzt: Von einem langen Pfad bliebe sonst ein Stueck uebrig, das keiner mehr erkennt
+        self.assertIn(dict(count=1, text='WARN files: file not found path="G:#.xyz" left=#'), s['messages'])
+        self.assertIn('Other programs were busy at the start: 1.5 cores.', self.auswerten(p))
+
+    def test_log_einer_frueheren_fassung(self):
+        """Darin stehen noch Dateien des Spiels und Namen anderer Programme. Wer es teilt oder etwas dazuschreibt, bekommt sie heraus. Geloescht wird es darum trotzdem
+        nicht nach 72 Stunden"""
+        p, run = Path(protokoll.packen(self.lauf(), self.orte)['path']), self.mit_spiel(name='20261224-110000-000001_Hybrid_1')
+
+        def frueher(s, teile):
+            s.pop('deleted_after_h')
+            s['other_programs'] = dict(summe_kerne=1.5, programme={'Mein Tagebuch': 1.4})
+            s['messages'].append(dict(count=1, text='WARN files: file not found path="G:\\\\strand\\\\eimer'))
+            teile['game.log'] += (run/'Spiel.log').read_bytes().split(b'\n', 10**4)[-1][-3000:]
+            teile['crash/gpuEvent-Tagebuch-2026-12-24-1.ips'] = (run/'gpuEvent-Tagebuch-2026-12-24-1.ips').read_bytes()
+        for tun in (lambda: protokoll.notiz_dazu(p, self.orte, 'Neu.'), lambda: bericht.teilen(p, self.orte)):
+            self.zip_aendern(p, frueher)
+            tun()
+            with zipfile.ZipFile(p) as z:
+                alles, s = b''.join(z.read(n)+n.encode() for n in z.namelist()), json.loads(z.read('summary.json'))
+            self.assertEqual(([v for v in self.VERRAETER if v in alles], s['note'], 'deleted_after_h' in s, s['other_programs']), ([], 'Neu.', False, dict(summe_kerne=1.5)))
+            self.assertIn(b'crash/gpuEvent-other-', alles)
+            self.zip_aendern(p, lambda s, teile: (teile.pop('crash/gpuEvent-other-2026-12-24-1.ips'), s.update(deleted_after_h=72)))
+
     def test_nach_72_stunden_weg(self):
         """Ein Log geht 72 Stunden nach seiner letzten Aenderung, wenn es selbst sagt, dass es so entstand. Alle anderen bleiben, und das Ergebnis eines fertigen
         Benchmarks auch. Ebenso Laufordner, mit denen der Starter fertig ist. Nichts sonst, und nichts, waehrend ein Spiel laeuft"""
@@ -348,17 +439,69 @@ class Paket(MitLauf):
         self.assertTrue(fremd.is_dir())
 
 
+class Teilen(MitLauf):
+    """Ein Klick nach dem Spiel: eine Meldung bei uns, fertig ausgefuellt. Verschickt wird dabei nichts"""
+
+    def test_titel(self):
+        """Er sagt, was war, und auf welchem Mac"""
+        s = dict(mac=dict(chip='Apple M4 Max', memory_GB=36), guard=dict(dropouts_survived=0), hang='', ended='normal', exit_code=0, performance=dict(average_fps=29.84), benchmark_run={})
+        for mehr, soll in ((dict(), 'Log: 29.8 FPS'), (dict(performance={}), 'Log of a short session'), (dict(hang='kein Bild', ended='hang', exit_code=97), 'Graphics chip hung'),
+                           (dict(ended='error', exit_code=97), 'Game closed by itself (code 97)'), (dict(guard=dict(dropouts_survived=3)), '3 dropouts'),
+                           (dict(guard=dict(dropouts_survived=1), ended='stopped by you', exit_code=58), '1 dropout'), (dict(ended='stopped by you', exit_code=58), 'Log: 29.8 FPS'),
+                           (dict(ended='error', exit_code=5, guard=dict(dropouts_survived=2)), 'Game closed by itself (code 5), 2 dropouts'),
+                           (dict(ended='still running or lost', exit_code=None), 'Session was cut off'), (dict(benchmark_run=dict(finished=False)), 'Benchmark not finished')):
+            self.assertEqual(bericht.kurz_gesagt(dict(s, **mehr)), soll+' on M4 Max, 36 GB')
+
+    def test_eine_meldung_zu_jedem_log(self):
+        p = Path(protokoll.packen(self.lauf(bilder=9000, stufe='medium', traffic=1.5), self.orte)['path'])
+        vorher = p.read_bytes()
+        r = bericht.teilen(p, self.orte)
+        self.assertEqual((p.read_bytes(), r['log']['name']), (vorher, p.name))      # nichts Neues, also bleibt die Datei, wie sie ist
+        url = urllib.parse.urlsplit(r['issue'])
+        felder = dict(urllib.parse.parse_qsl(url.query))
+        self.assertEqual((url._replace(query='').geturl(), felder), (bericht.MELDUNG, dict(title=r['title'], body=r['text'])))
+        self.assertEqual(r['title'], 'Log: 19.9 FPS on M5 Pro, 24 GB')
+        self.assertTrue(felder['body'].startswith('**What happened?**\n<!-- '), felder['body'])
+        self.assertIn('**Please drag this file in here:** `%s`' % p.name, felder['body'])
+        for satz in ('Mac        Apple M5 Pro', 'Ended      normal', 'Settings   Traffic 150 %\n', 'Speed      19.9 FPS on average, the slowest 1 % at 12.5', 'Stutters   ', 'Memory     ', 'Heat       ',
+                     'Most frequent warnings and errors'):
+            self.assertIn(satz, felder['body'])
+        self.assertNotIn('Session log', felder['body'])     # dass es an war, sieht man
+        r = bericht.teilen(p, self.orte, ' Es ging aus, karla'+'@beispiel.org \n')
+        self.assertTrue(r['text'].startswith('**What happened?**\nEs ging aus, <EMAIL>\n\n**Please'), r['text'])
+        self.assertNotIn('<!--', r['text'])
+        self.assertIn('What happened: Es ging aus, <EMAIL>', r['log']['summary'])       # und es steht auch in der Datei
+        self.assertEqual(bericht.teilen(p, self.orte)['issue'], r['issue'])
+
+    def test_nie_zu_lang(self):
+        """GitHub nimmt nur Links bis zu einer Laenge. Was nicht passt, faellt von hinten weg: erst die Meldungen, das Wichtigste nie"""
+        p = Path(protokoll.packen(self.lauf(bilder=9000), self.orte)['path'])
+        self.zip_aendern(p, lambda s, teile: s.update(messages=[dict(count=9, text='%d "%s"' % (i, '/\\'*70)) for i in range(40)]))
+        kurz, lang = bericht.teilen(p, self.orte, 'Kurz.'), bericht.teilen(p, self.orte, 'Ä€ '*600)
+        for r in (kurz, lang):
+            self.assertLessEqual(len(urllib.parse.quote(r['issue'], safe='')), bericht.LINK_MAX)
+            for satz in ('**What happened?**', '`%s`' % p.name, 'Mac        ', 'Version    ', 'Ended      '):
+                self.assertIn(satz, r['text'])
+            self.assertTrue(r['text'].endswith('\n```\n'))
+        self.assertIn('Kurz.', kurz['text'])
+        self.assertIn('Heat ', kurz['text'])
+        self.assertGreater(lang['text'].count('Ä€'), 100)
+        self.assertEqual(lang['log']['note'].count('Ä€'), 600)      # in der Datei stehen alle
+
+    def test_im_terminal(self):
+        p = Path(protokoll.packen(self.lauf(bilder=400), self.orte)['path'])
+        rufen = lambda *w: sp.run([sys.executable, '-I', '-B', str(STARTER), '--pfade', str(self.pfade), 'logs', 'share', *w], capture_output=True, text=True)
+        r = rufen(str(p), '--text=-- kurz', '--json')
+        z = json.loads(r.stdout)
+        self.assertEqual((z['log']['note'], z['title']), ('-- kurz', 'Log of a short session on M5 Pro, 24 GB'))
+        t = rufen().stdout
+        for satz in (z['issue'], str(p), 'Only you can send it', 'Drag this file into it'):
+            self.assertIn(satz, t)
+        self.assertEqual(rufen('gibt-es-nicht.zip').returncode, 1)
+
+
 class Benchmark(MitLauf):
     """Der Text fuer andere: die Zahlen aller echten Bilder nach dem Aufwaermen, so geschrieben, wie der Auswerter von MetalWatch VI sie liest."""
-
-    def zip_aendern(self, pfad, tun):
-        with zipfile.ZipFile(pfad) as z:
-            teile = {n: z.read(n) for n in z.namelist()}
-        s = json.loads(teile['summary.json'])
-        tun(s, teile)
-        with zipfile.ZipFile(pfad, 'w') as z:
-            for n, inhalt in dict(teile, **{'summary.json': json.dumps(s).encode()}).items():
-                z.writestr(n, inhalt)
 
     def test_zahlen_und_schreibweise(self):
         run = self.lauf(bilder=9000, stufe='medium', mhz=(1600, 800))
@@ -581,7 +724,7 @@ class Benchmark(MitLauf):
 
     def test_oeffentlich_ohne_das_spiel(self):
         """Nach dem eingebauten Benchmark kommt das Paket in eine Meldung, die jeder lesen kann: ohne game.log, ohne die Namen anderer Programme. Wurde er
-        nicht fertig, ist es ein gewoehnliches Log. Zu einer eigenen Sitzung gehoert nur der Text."""
+        nicht fertig, ist es ein gewoehnliches Log, mit game.log. Zu einer eigenen Sitzung gehoert nur der Text."""
         def fahrt(name, bilder, fest):
             run = self.lauf(bilder=bilder, name=name, menge=5 if fest else 1)       # so viele sind es in der Welt
             start = json.loads((run/'Start.json').read_text())
@@ -606,7 +749,7 @@ class Benchmark(MitLauf):
         for name, bilder, fest in (('20261224-110000-000001_Hybrid_1', 400, True), ('20261224-120000-000001_Hybrid_1', 9000, False)):
             p, namen, s, alles = fahrt(name, bilder, fest)
             self.assertIn('game.log', namen)
-            self.assertIn(b'Tagebuch', alles)
+            self.assertNotIn(b'Tagebuch', alles)
             self.assertIsNone(protokoll.angaben(p)['benchmark']['numbers'])
         r = bericht.machen(p, self.orte, 'world')
         self.assertFalse(r['attach'])

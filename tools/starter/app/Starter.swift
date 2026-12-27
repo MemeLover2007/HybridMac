@@ -22,7 +22,8 @@ final class Starter {
     private(set) var checking = false
     private(set) var uploads = false                // may logs go to the own private repo?
     var page = PageName.game { didSet { showingKeys = false } }     // the open tab. It is not kept: the window opens with the game
-    var openLog: SessionLog?
+    var openLog: SessionLog? { didSet { if openLog == nil { trouble = nil } } }
+    private(set) var trouble: Notice?               // what went wrong in the session whose log is open. It stands on top of that log
     var notice: Notice?
     var importing: SaveImport?                      // the sheet "Import a save" is open
     var switchTo: Message?                          // a built version that waits for a yes
@@ -32,6 +33,8 @@ final class Starter {
     var replying = false                            // the core has not taken in the answer to one yet
     private(set) var reading = 0                    // so many answers of the core are on their way: whether the game runs is not known until then
     @ObservationIgnored var answered: [String: Date] = [:]
+    @ObservationIgnored private var waiting: Notice?        // what went wrong just now, as long as nobody knows whether there is a log
+    @ObservationIgnored private var said: Notice.ID?
 
     private var pending: [String: Setting] = [:]    // changed here, not yet confirmed by the core
     private var saving: Task<Void, Never>?
@@ -42,8 +45,8 @@ final class Starter {
     init(core: Core?, installer: Installer = Installer()) { (self.core, self.installer, drawn) = (core, installer, false) }
 
     /// For pictures of the window in every state (pruefen/Picture.swift).
-    init(status: Status?, shaders: Shaders?, work: Work = .none, messages: [Message] = [], progress: Message? = nil, update: Message? = nil, installer: Installer = Installer()) {
-        (core, self.installer, drawn) = (nil, installer, true)
+    init(status: Status?, shaders: Shaders?, work: Work = .none, messages: [Message] = [], progress: Message? = nil, update: Message? = nil, trouble: Notice? = nil, installer: Installer = Installer()) {
+        (core, self.installer, self.trouble, drawn) = (nil, installer, trouble, true)
         (self.status, self.shaders, self.work, self.messages, self.progress, self.update) = (status, shaders, work, messages, progress, update)
     }
 
@@ -187,15 +190,40 @@ final class Starter {
             await perform(.starting, .starter, ["start"] + more + ["--for-app"]) { [self] message in
                 switch message.art {
                 case "running": work = .playing(since: .now)
-                case "hang": notice = Notice(title: "Please restart your Mac", text: message.text ?? "")
-                case "end" where message.code != 0: notice = Notice(title: "The game did not end normally", text: message.text ?? "")
-                case "dropout": notice = Notice(title: "The graphics chip dropped out", text: message.text ?? "")
-                case "log":
-                    openLog = message.log ?? openLog
-                    if let offer = message.offer, notice != nil { notice?.unsaved = offer }
+                case "hang": wait(with: Notice(title: "Please restart your Mac", text: message.text ?? ""))
+                case "end" where message.code != 0: wait(with: Notice(title: "The game did not end normally", text: message.text ?? ""))
+                case "dropout": wait(with: Notice(title: "The graphics chip dropped out", text: message.text ?? ""))
+                case "log": finish(message)
                 default: break
                 }
             }
+            sayWhatWaits()
+            waiting = nil
+        }
+    }
+
+    /// What went wrong is said on top of the log and nowhere else. Until the log is there it waits, but not for long: packing one takes some seconds,
+    /// and nobody should miss that the Mac needs a restart. Without a log it is said when the session is over.
+    private func wait(with notice: Notice) {
+        waiting = notice
+        Task {
+            try? await Task.sleep(for: .seconds(20))
+            if waiting?.id == notice.id { sayWhatWaits() }
+        }
+    }
+
+    private func sayWhatWaits() {
+        if let waiting, waiting.id != said { (notice, said) = (waiting, waiting.id) }
+    }
+
+    /// The log of this session is there, or an offer to save one.
+    private func finish(_ message: Message) {
+        if let log = message.log {
+            if let waiting, notice?.id == waiting.id { notice = nil }
+            (trouble, waiting, openLog) = (waiting, nil, log)
+        } else {
+            waiting?.unsaved = message.offer
+            if notice?.id == waiting?.id { notice = waiting }
         }
     }
 
@@ -239,6 +267,17 @@ final class Starter {
     func note(_ text: String, on log: SessionLog) async -> SessionLog? {
         do { return try await core?.ask(["logs", "note", log.path, "--text", text, "--json"], as: SessionLog.self) } catch {
             show("The note was not saved", error)
+            return nil
+        }
+    }
+
+    /// `issue`: a message to HybridMac about a log, filled in. It is only opened, and only the player can send it.
+    struct Share: Decodable, Sendable { let issue: URL; let title: String; let log: SessionLog }
+
+    /// What the player has written goes into the message and into the log.
+    func share(_ text: String, on log: SessionLog) async -> Share? {
+        do { return try await core?.ask(["logs", "share", log.path, "--text=" + text, "--json"], as: Share.self) } catch {
+            show("The message was not made", error)
             return nil
         }
     }

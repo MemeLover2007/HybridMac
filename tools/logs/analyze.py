@@ -97,7 +97,7 @@ class Log:
             aus.append('%d blocks of sound were missing.' % s['audio']['missing'])
         neben = s['other_programs'].get('programme') or {}
         if s['other_programs'].get('summe_kerne', 0) > 1:
-            aus.append('Other programs were busy at the start: %s.' % ', '.join('%s (%.1f cores)' % x for x in neben.items()))
+            aus.append('Other programs were busy at the start: %s.' % (', '.join('%s (%.1f cores)' % x for x in neben.items()) or '%.1f cores' % s['other_programs']['summe_kerne']))
         return aus
 
     def kurz(self):

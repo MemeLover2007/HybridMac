@@ -125,6 +125,7 @@ struct SessionLog: Decodable, Sendable, Identifiable {
     }
     let path, name, day, version, level, note, summary: String
     let bytes, seconds: Int
+    let hours: Int?             // so long after its last change it is deleted, 0 if it is not
     let fps: Double?
     let files: [File]
     let benchmark: Benchmark

@@ -156,6 +156,29 @@ store i32 %c, ptr %o, align 4''')
         self.rule(t, gleich=0)
         self.rule(t.replace('  br i1 %m, label %yes', '  %d = mul i32 7, %k\n  br i1 %m, label %yes'), gleich=3)
 
+    def test_only_the_very_same_calculation_is_made_once(self):
+        for one, two, same in (('add i32 %l, %k', 'add i32 %k, %l', 1), ('mul i32 %l, %k', 'mul i32 %l, %k', 1), ('sub i32 %l, %k', 'sub i32 %l, %k', 1),
+                               ('sub i32 %l, %k', 'sub i32 %k, %l', 0), ('shl i32 %l, %k', 'shl i32 %k, %l', 0), ('add i32 %l, %k', 'add nsw i32 %l, %k', 0),
+                               ('add i32 %l, %k', 'or i32 %l, %k', 0), ('trunc i32 %l to i16', 'trunc i32 %l to i8', 0),
+                               ('sitofp i32 %l to float', 'uitofp i32 %l to float', 0), ('freeze i32 %l', 'freeze i32 %l', 0)):
+            t = program(MASKED.format('%v = select i1 %m, i32 %new, i32 %old')+'\n'
+                        + ''.join('%{0} = {1}\nstore {2} %{0}, ptr %o, align 4\n'.format(n, c, c.split(' to ')[1] if ' to ' in c else 'i32') for n, c in (('one', one), ('two', two))))
+            with self.subTest(one+' | '+two):
+                self.assertEqual(steps(t, 'maske=3', 'Compute')[1]['gleich'], same)
+
+    def test_reading_twice_is_not_a_calculation(self):
+        """Somebody may have written there in between: this thread, or another one behind a barrier. And volatile wants to be read each time."""
+        write = 'store i32 %l, ptr addrspace(1) %p, align 4\n'
+        t = program(MASKED.format('%c = and i1 %m, %x\n%v = select i1 %c, i32 %new, i32 %old')+'''
+%p = getelementptr inbounds i32, ptr addrspace(1) %b, i64 3
+%one = load i32, ptr addrspace(1) %p, align 4
+'''+write+'''%two = load i32, ptr addrspace(1) %p, align 4
+store i32 %one, ptr %o, align 4
+store i32 %two, ptr %o, align 4''')
+        for text in (t, t.replace('  '+write, ''), t.replace('  '+write, '').replace('= load i32', '= load volatile i32')):
+            new, z = steps(text, 'maske=3', 'Compute')
+            self.assertEqual((z['gleich'], z['maske_weg'], count(new, b' load ')), (0, 1, (2,)))
+
     def test_only_one_side_may_lean_on_the_other(self):
         """The mask p stands in both sides. It may go from one of them, not from both: then nobody would ask for it."""
         t = program('''%p = icmp ugt i32 %l, 3

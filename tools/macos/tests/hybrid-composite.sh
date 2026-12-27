@@ -41,12 +41,15 @@ static unsigned ig_requested;
 static void fg_turn(int kind) { (void)kind; }
 static int fps_overlay_env(void) { return 0; }
 static int present_filter_env(void) { return 0; }
+static int m4_present_direct_16_9_on(void) { return 0; }
 OBJC
     sed -n '/^static id<MTLRenderPipelineState> present_pipeline,/,/^    "}\\n";$/p
             /^static id<MTLRenderPipelineState> make_present_pipeline(void)$/,/^}$/p
             /^struct panel_args {/p
             /^struct hinweis_werte {/p
             /^static NSString \*const HI_PROGRAMM =$/,/^    @"}\\n";$/p
+            /^static BOOL picture_fit_enabled(void)$/,/^}$/p
+            /^static MTLViewport picture_viewport(/,/^}$/p
             /^static void set_picture_viewport(/,/^}$/p' "$bridge"
     cat <<'OBJC'
 #include "hdr.h"
@@ -199,6 +202,13 @@ static void check_entry(NSData *words)
     CHECK((s[640 * 180 + 320] & 0xFFFFFF) && !(s[0] & 0xFFFFFF) && !(s[640 * 360 - 1] & 0xFFFFFF), "a smaller picture has all of it");
     panel(&bad);
     CHECK(!bad.ok && [picture(W, H) isEqual:shown], "a refusal changes nothing");
+    // A window of another shape has the picture between two bars. The menu is the one for that picture, not one for the window made smaller.
+    for (int wide = 0; wide < 2; wide++) {
+        struct panel_args other = menu;
+        *(wide ? &other.width : &other.height) = wide ? 1720 : 800;
+        panel(&other);
+        CHECK(other.ok && [picture(W, H) isEqual:shown], "%llux%llu: drawn for the picture in it", other.width, other.height);
+    }
     // The classic panel in its place: opaque, in the middle, and only that.
     uint32_t colour[16 * 16];
     for (int i = 0; i < 16 * 16; i++) colour[i] = 0xFF102030;

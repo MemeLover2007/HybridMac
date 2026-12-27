@@ -284,6 +284,7 @@ many seconds, then in turn with the value below it, `beat` seconds each. `tools/
 | Variable | Default | Effect |
 |---|---|---|
 | `WINMAC_FIDELITYFX_METALFX` | `temporal` | `spatial`, `bilinear`, or `0` for the title's own upscaler |
+| `WINMAC_METALFX_EXPOSURE` | `1` | The exposure MetalFX's temporal upscaler is told, 0.01 to 100. Lower keeps more of the light of small bright things in the dark, such as lit signs behind leaves, and steadier; `0.03` is worth a try at night. Costs nothing |
 | `WINMAC_METALFX_FG` | `0` | `1`: MetalFX frame generation. Off in this fork unless you ask for it |
 | `WINMAC_METALFX_FG_CLEAN` | `1` | Motion-vector clean-up for frame generation; without that it does nothing |
 | `WINMAC_METALFX_FG_PRESERVE` | `1` | The clean-up mends only the motion vectors the title left out and keeps the valid ones as they are. `0`: it spreads the nearest surface's over its edges too, which drags the road along behind a car |

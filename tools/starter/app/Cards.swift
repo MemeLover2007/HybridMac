@@ -238,6 +238,7 @@ struct SwitchCard: View {
             OptionControl(option: option, saysWhy: true).disabled(!option.applies).fixedSize()
         } content: {
             Caption(fixed.isEmpty ? reason ?? text : fixed)
+            GetButton(option: option)
         }
         .help(option.text)
     }
@@ -252,6 +253,7 @@ struct ChoiceCard: View {
         Card(title: option.title) { Badge(option: option) } content: {
             OptionControl(option: option).fixedSize().frame(minHeight: Look.Card.row).disabled(!option.applies)
             Caption(fixed.isEmpty ? option.values.first { !$0.blocked.isEmpty }?.blocked ?? option.text : fixed)
+            GetButton(option: option)
         }
         .help(option.text)
     }

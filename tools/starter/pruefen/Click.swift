@@ -25,6 +25,17 @@ extension Status {
     }
 }
 
+extension Status {
+    /// The same Mac without AMD Redstone: its button stands under the option for the pictures in between
+    var withoutRedstone: Status {
+        but(options: options.map { option in
+            var other = option
+            other.get = option.id == "frame_generation" ? "Get AMD Redstone" : nil
+            return other
+        })
+    }
+}
+
 extension SessionLog {
     /// The same session, long enough for others to compare
     var long: SessionLog {
@@ -95,7 +106,8 @@ struct Click {
             // macOS ticks the chosen line itself. A picture in a line is a second tick: once the style for the tick boxes of the window put one there
             let twice = pages.flatMap(\.menus).filter { lines in lines.contains { $0.image != nil } || lines.count { $0.state == .on } > 1 }
             let way = status.choice["console"] == .name("s") && status.option("console")?.values.first { $0.id == "x" }?.blocked == ""
-            return silent.map { "\($0.name) is grey without a reason" } + twice.map { "a second tick in the menu \($0.map(\.title))" }
+            let unseen = status.options.compactMap(\.get).filter { !texts.contains($0) }
+            return silent.map { "\($0.name) is grey without a reason" } + unseen.map { "the button \($0) is not on the page" } + twice.map { "a second tick in the menu \($0.map(\.title))" }
                 + (texts.contains("Use Series X") == way ? [] : ["Use Series X is \(way ? "missing" : "there")"])
         }
         func script(_ text: String) throws { try text.write(to: game.deletingLastPathComponent().appending(path: "drehbuch"), atomically: true, encoding: .utf8) }
@@ -268,6 +280,7 @@ struct Click {
         check("then the button is gone, and there is something to choose", !Lines(PicturePage(), starter).texts.contains("Use Series X") && free("output").count == 3 && free("inner").count == 4)
         // The same on other Macs: with less memory, with an older chip, without the title notes
         let others = try String(contentsOf: URL(filePath: words[8]), encoding: .utf8).split(separator: "\n").map { try JSONDecoder().decode(Status.self, from: Data($0.utf8)) }
+        check("a button for Redstone alone is on the page", faults(starter.status!.withoutRedstone, Lines.pages(Starter(status: starter.status!.withoutRedstone, shaders: nil))).isEmpty)
         let bad = others.compactMap { other in faults(other, Lines.pages(Starter(status: other, shaders: nil))).first.map { "\(other.mac.line): \($0)" } }
         check("whatever is grey says why, on other Macs too \(others.count) \(bad.first ?? "")", others.count > 20 && bad.isEmpty)
         // HDR and frame generation belong to no profile, and generated frames switch HDR off, with the reason
@@ -453,9 +466,14 @@ struct Click {
         try await popups(starter, act: script, check: check) { await wait($0, until: $1) }
 
         // FSR 4: nothing to offer while its runtime is there; a click takes the one of WinMac, the other one asks for a folder first
-        check("no button without a reason", starter.status?.options.allSatisfy { $0.buttons.isEmpty } == true)
+        check("no button without a reason", starter.status?.options.allSatisfy { $0.buttons.isEmpty && ($0.get == nil || $0.id == "frame_generation") } == true)
         starter.addFSR4(asking: false)
         await wait("FSR 4 is taken over and built in") { !starter.busy && starter.notice?.title == "FSR 4" && starter.notice?.text == "FSR 4: --json" }
+        // The same from their makers: nothing is loaded before a yes
+        starter.getAMD()
+        await wait("AMD's files need a yes, with a question that has its own title and answers") { starter.question?.title == "Get FSR 4 and AMD Redstone?" && starter.question?.no == "Not now" }
+        starter.answer(true)
+        await wait("FSR 4 and Redstone are there") { !starter.busy && starter.notice?.title == "FSR 4 and Redstone" && starter.notice?.text == "FSR 4 and AMD Redstone are ready." }
         starter.notice = nil
 
         // Setup: the private folder of another Mac, and what is still missing
@@ -607,6 +625,7 @@ extension Click {
                 && status.option("frame_generation")!.values.allSatisfy(\.blocked.isEmpty))
         }
         check("that is an M1 and an M4 Max", slower.count == 2)
+        states.append(("Series X with frame generation, without Redstone", states[3].1.withoutRedstone))
         // An M3 or M4 has one more card on the page for the shaders, and a long one
         let chip = others.first { $0.option("m5_shaders") != nil }!
         states.append((chip.mac.line, chip.but(start: .init(ok: true, reason: ""), blocked: "")))

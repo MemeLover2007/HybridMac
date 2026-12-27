@@ -22,7 +22,7 @@ HIER = Path(__file__).resolve().parent
 sys.path[:0] = [str(HIER), str(HIER.parent)]
 from bausteine import GERAET, NAMEN, STARTER, bruecke_bauen, mac_bauen, original_bauen, redstone_legen, uebrig      # noqa: E402
 from kern import benchmark, bericht, fenster, haengt, kopie, lauf, nachher, optionen as o, umgebung, umstieg, wache, zaun     # noqa: E402
-from kern.lage import Lage, laufzeit                                                    # noqa: E402
+from kern.lage import Lage, laufzeit, redstone                                          # noqa: E402
 from kern.orte import AELTER, OHNE_REDSTONE, SCHUTZ, Orte                               # noqa: E402
 
 LAEUFT_SCHON = lauf.laeuft_schon
@@ -367,6 +367,27 @@ class Lauf(Basis):
             self.assertEqual((lage()[0][:42], lage()[1]), ('HybridMac does not know this version of th', ['Choose FSR 4 folder…']))
             bruecke_bauen(self.w/'hybrid'/'bruecke/aarch64-unix/winmac_metal.so')
             self.assertEqual(lage(), ('', []))                        # eingebaut ist eingebaut
+
+    def test_der_knopf_fuer_fsr4_und_redstone(self):
+        """Ein Knopf holt, was fehlt. Er steht bei FSR 4, solange das fehlt, sonst bei den Zwischenbildern, und wer beides hat, sieht ihn nirgends. In `buttons` steht er
+        nicht: Bei dem Fenster der Fassung davor holt jeder Knopf dort FSR 4 aus einem WinMac"""
+        def titel():
+            self.neu_lesen()
+            je = {x['id']: x['get'] for x in fenster.aufbauen(self.lage, self.wahl)['options']}
+            self.assertFalse({n for n, t in je.items() if t}-{'fsr4', 'frame_generation'})
+            return je['fsr4'], je['frame_generation']
+        def beide(umwandler):
+            with mock.patch.object(redstone, 'moeglich', lambda: umwandler):
+                return titel()
+        self.assertEqual((beide(True), beide(False)), ((None, 'Get AMD Redstone'), (None, None)))
+        with mock.patch.object(redstone, 'moeglich', lambda: True):
+            self.assertIsNone(self.lage.amd_knopf('frame_generation', dict(self.wahl, version='original')))
+        os.rename(self.w/'fsr4/build', self.w/'fsr4/weg')
+        self.assertEqual((beide(True), beide(False)), (('Get FSR 4 and Redstone', None), ('Get FSR 4', None)))
+        redstone_legen(self.w/'zustand')
+        self.assertEqual(beide(True), ('Get FSR 4', None))
+        os.rename(self.w/'fsr4/weg', self.w/'fsr4/build')
+        self.assertEqual(beide(True), (None, None))
 
     def test_eine_andere_laufzeit_in_der_bruecke(self):
         """Kam eine andere Fassung von FSR 4, und der Bau danach brach ab, passen Bruecke und Laufzeit nicht zusammen: Das Fenster sagt es und bietet den Bau an"""

@@ -548,11 +548,15 @@ struct OptionRow: View {
                 if !note.isEmpty { Caption(note) }
             }
             .frame(minWidth: Look.Card.words, idealWidth: Look.Card.words, maxWidth: .infinity, alignment: .leading).padding(.bottom, Look.Card.after)
-            let count = option.buttons.count + (option.instead == nil ? 0 : 1)
+            let others = option.buttons.count + (option.instead == nil ? 0 : 1), count = others + (option.get == nil ? 0 : 1)
             if count > 0 {
                 ViewThatFits(in: .horizontal) {
                     if count == 1 { HStack(spacing: Look.Card.beside) { words; remedies.fixedSize() } }
                     VStack(alignment: .leading, spacing: Look.Card.note) { words; HStack(spacing: Look.Card.gap) { remedies }.padding(.vertical, Look.Card.part) }
+                    if option.get != nil, others > 0 {              // the one button stays in sight, only the other ways go into a menu
+                        VStack(alignment: .leading, spacing: Look.Card.note) { words; HStack(spacing: Look.Card.gap) { GetButton(option: option); Menu("More") { ways } }.padding(.vertical, Look.Card.part) }
+                        VStack(alignment: .leading, spacing: Look.Card.note) { words; GetButton(option: option).padding(.top, Look.Card.part); Menu("More") { ways }.padding(.bottom, Look.Card.part) }
+                    }
                     VStack(alignment: .leading, spacing: Look.Card.note) { words; Menu("Add \(option.title)") { remedies }.padding(.vertical, Look.Card.part) }
                 }
             } else if !blocked.isEmpty || !note.isEmpty { words }
@@ -563,9 +567,22 @@ struct OptionRow: View {
 
     /// What can be done about a value that is not possible
     @ViewBuilder private var remedies: some View {
+        GetButton(option: option)
+        ways
+    }
+
+    @ViewBuilder private var ways: some View {
         ForEach(option.buttons) { remedy in Button(remedy.title) { starter.addFSR4(asking: remedy.folder) } }
         if let other = option.instead { Button(other.title) { starter.set(other.option, to: .name(other.value)) } }
     }
+}
+
+/// Gets FSR 4 and AMD Redstone from their makers, where the core names the button. It says what is missing.
+struct GetButton: View {
+    @Environment(Starter.self) private var starter
+    let option: Status.Option
+
+    var body: some View { if let get = option.get { Button(get) { starter.getAMD() } } }
 }
 
 /// The name of an option, "untested" if there is one, and at the right end the control. If that is too much for one line, "untested" goes below the

@@ -46,6 +46,8 @@ struct Status: Decodable, Sendable {
         let range: Span?
         let buttons: [Remedy]
         let instead: Instead?
+        /// The button that gets FSR 4 and AMD Redstone from their makers (getAMD in Starter.swift). A core of an earlier version does not have it.
+        var get: String?
     }
     struct Earlier: Decodable, Sendable, Identifiable { let id, label: String }
     /// The save of another port on this Mac that nobody has taken yet

@@ -41,6 +41,11 @@ if 'setup' in sys.argv:          # das echte Einrichten wuerde wirklich laden un
     ja = sys.stdin.readline().strip() == 'yes'
     print(json.dumps(dict(v=1, art='done' if ja else 'you', text='Setup finished.' if ja else 'Nothing was downloaded.')), flush=True)
     sys.exit(0 if ja else 4)
+if 'amd' in sys.argv:            # FSR 4 und Redstone von ihren Urhebern
+    print(json.dumps(dict(v=1, art='question', id='amd', title='Get FSR 4 and AMD Redstone?', text='...', yes='Download', no='Not now', posten=[dict(id='amd-fsr4', was='x', woher='y', mb=0.8)])), flush=True)
+    ja = sys.stdin.readline().strip() == 'yes'
+    print(json.dumps(dict(v=1, art='done', text='FSR 4 and AMD Redstone are ready.' if ja else 'Nothing was downloaded.', setup=False)), flush=True)
+    sys.exit(0)
 if 'fsr4' in sys.argv:           # dasselbe fuer FSR 4: der Bau der Bruecken
     print(json.dumps(dict(v=1, art='step', text='Testing FSR 4 on this graphics chip')), flush=True)
     print(json.dumps(dict(v=1, art='done', text='FSR 4: '+' '.join(sys.argv[sys.argv.index('fsr4')+1:]), setup=False)), flush=True)

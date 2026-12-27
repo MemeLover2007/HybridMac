@@ -17,6 +17,7 @@ from .profile import NEUESTE
 REPO = Path(__file__).resolve().parents[3]
 sys.path.append(str(REPO/'tools/einrichten'))
 import laufzeit                                             # noqa: E402
+import redstone                                             # noqa: E402
 GERAET = REPO/'tools/einrichten/geraet.py'
 SYSENV = dict(PATH='/usr/bin:/bin:/usr/sbin:/sbin', LC_ALL='C')
 M5 = 1010      # Apple10. FSR 4 rechnet hier mit den Tensor-Befehlen, davor auf einem laengeren Weg (tools/macos/fsr4/build.sh, winmac_apple10)
@@ -236,6 +237,18 @@ class Lage:
         if andere:
             return [dict(title='Use FSR 4 from WinMac', folder=False)]*bool(laufzeit.hier())+[dict(title='Choose FSR 4 folder…', folder=True)]
         return [dict(title='Build FSR 4 in', folder=False)]*bool(self.orte.da and fehlt)
+
+    def amd_knopf(self, name, wahl):
+        """Der Knopf, der FSR 4 und AMD Redstone von ihren Urhebern holt, None = hier keiner. Fehlt FSR 4, steht er dort und holt gleich beides. Fehlt nur
+        Redstone, steht er unter den Zwischenbildern. Wer beides hat, sieht ihn nirgends."""
+        if wahl['version'] == 'original' or name not in ('fsr4', 'frame_generation') or self._vom_chip('version', 'hybrid') or self._vom_chip('fsr4', 'on') or (
+                self.ohne_notizen('fsr4', 'on', wahl)):
+            return None
+        fsr4 = self._fsr4()[1]
+        ohne = redstone.moeglich() and bool(self._ohne_redstone())
+        if name == 'fsr4':
+            return ('Get FSR 4 and Redstone' if ohne else 'Get FSR 4') if fsr4 else None
+        return 'Get AMD Redstone' if ohne and not fsr4 else None
 
     def sperre(self, name, wert, wahl):
         if (name, wert) == ('version', 'original'):

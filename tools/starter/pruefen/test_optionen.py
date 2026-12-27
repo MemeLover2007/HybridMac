@@ -420,7 +420,7 @@ class Regeln(unittest.TestCase):
             for lage in (mac(name), mac(name, privat=False)):
                 for konsole, aus, innen in itertools.product('xs', o.AUSGABE, (*o.INNEN, 'game')):
                     wahl = o.angepasst(dict(o.STANDARD, console=konsole, output=aus, inner=innen), lage)[0]
-                    self.assertEqual(fenster.knoepfe(ausgabe, wahl, lage), dict(buttons=[], instead=knopf if konsole == 's' and gb >= RAM_X else None), (name, konsole, aus, innen))
+                    self.assertEqual(fenster.knoepfe(ausgabe, wahl, lage), dict(get=None, buttons=[], instead=knopf if konsole == 's' and gb >= RAM_X else None), (name, konsole, aus, innen))
         nur_s = dict(o.STANDARD, console='s')
         for wahl, lage in ((nur_s, mac(pruefung={'series_x': dict(geht='nein', grund='x')})), (dict(nur_s, version='original'), mac())):
             self.assertIsNone(fenster.knoepfe(ausgabe, wahl, lage)['instead'])

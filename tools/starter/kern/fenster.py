@@ -14,11 +14,12 @@ def zur_wahl(x, wahl, lage):
 
 
 def knoepfe(x, wahl, lage):
-    """Was das Fenster unter einer Option anbietet, die nicht geht. `buttons`: holt, was zu FSR 4 fehlt [{title, folder}]. `instead`: stellt eine andere
+    """Was das Fenster unter einer Option anbietet, die nicht geht. `get`: holt FSR 4 und AMD Redstone von ihren Urhebern, der Titel des Knopfes oder None.
+    `buttons`: holt, was zu FSR 4 fehlt, von diesem Mac [{title, folder}]. `instead`: stellt eine andere
     Option um, so wie ein Klick auf sie {title, option, value}: Mit Series S ist bei den Groessen nichts zu waehlen, und die Konsole steht auf einer anderen
-    Seite. Beides getrennt, denn nach einem Update fragt noch das alte Fenster diesen Kern, und fuer das holt jeder Knopf in `buttons` FSR 4."""
+    Seite. Alles getrennt, denn nach einem Update fragt noch das alte Fenster diesen Kern, und fuer das holt jeder Knopf in `buttons` FSR 4."""
     s = x.id == 'output' and (wahl['console'], wahl['version']) == ('s', 'hybrid') and not o.sperre('console', 'x', wahl, lage)
-    return dict(buttons=lage.fsr4_wege(wahl) if x.id == 'fsr4' else [], instead=dict(title='Use Series X', option='console', value='x') if s else None)
+    return dict(get=lage.amd_knopf(x.id, wahl), buttons=lage.fsr4_wege(wahl) if x.id == 'fsr4' else [], instead=dict(title='Use Series X', option='console', value='x') if s else None)
 
 
 def option(x, wahl, lage):

@@ -21,7 +21,11 @@ UEBER=re.compile(r'air\.(simd|quad|dfd|fwidth|shuffle|active)|air\.\w*(simd|quad
 _streng=n.rein
 def liest(m,e): return e.code==LOAD or (e.code==CALL and bool(LES.match(m.ruf(e))))
 def frei(m,e): return liest(m,e) or _streng(m,e)
-def bahnen(m,e): return e.code==CALL and bool(UEBER.search(m.ruf(e)))
+def bahnen(m,e):
+    """Befehl ueber mehrere Bahnen. Eine Schranke gehoert nie dazu, auch wenn sie so aehnlich heisst: Auf M1 und M2 setzt Apples Umwandler air.simdgroup.barrier um Zugriffe auf den
+    Gruppenspeicher. Sie ist eine Grenze wie jede andere, ueber die keine Lesung wandern darf."""
+    if e.code!=CALL: return False
+    r=m.ruf(e);return bool(UEBER.search(r)) and 'barrier' not in r
 def fluechtig(m,e): return e.code==LOAD and e.teile[-1]==('x',1)
 def kosten(m,e):
     if e.code==LOAD: return 6

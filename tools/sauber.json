@@ -107,6 +107,10 @@
    "sum": "68c10470a7db",
    "why": "drawing of thin wires, from the public WinMac v0.1.15"
   },
+  "tools/shader-werkstatt/pruefen/test_sprung.py": {
+   "sum": "30ddb72a39b1",
+   "why": "made-up programs that read a few numbers around a barrier, put together by the test itself"
+  },
   "tools/shader-werkstatt/pruefen/test_konst.py": {
    "sum": "504997ec8620",
    "why": "made-up programs that read a number and write to the same buffer, put together by the test itself"

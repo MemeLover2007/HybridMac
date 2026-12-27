@@ -32,6 +32,7 @@
 //! - `WINMAC_WIRE_OVERLAY_JITTER=1|-1|0`: takes the upscaler's jitter out of the replay (1), adds it
 //!   (-1) or leaves it (0).
 
+use std::ffi::OsStr;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
@@ -106,13 +107,18 @@ fn sample_offsets(n: u32) -> Vec<(f32, f32)> {
 }
 
 /// Whether the coverage target keeps the wires' depth as well, for AMD Redstone: its files are there (they may be switched on while the
-/// title runs) and nothing says otherwise.
+/// title runs), the output is the only one it makes pictures for, and nothing says otherwise.
 pub(crate) fn keeps_depth() -> bool {
     static KEEPS: OnceLock<bool> = OnceLock::new();
     *KEEPS.get_or_init(|| {
-        std::env::var_os("WINMAC_REDSTONE_ROOT").is_some_and(|root| !root.is_empty())
-            && std::env::var_os("WINMAC_WIRE_MOTION").is_none_or(|v| v != "0")
+        let [root, output, motion] = ["WINMAC_REDSTONE_ROOT", "WINMAC_OUTPUT", "WINMAC_WIRE_MOTION"].map(std::env::var_os);
+        keeps(root.as_deref(), output.as_deref(), motion.as_deref())
     })
+}
+
+/// [`keeps_depth`] by its three switches. At a larger output the depth would take 22 MB (1440p) or 50 MB (4K) for nothing.
+fn keeps(root: Option<&OsStr>, output: Option<&OsStr>, motion: Option<&OsStr>) -> bool {
+    root.is_some_and(|r| !r.is_empty()) && output.is_none_or(|o| o == "1920x1080") && motion.is_none_or(|m| m != "0")
 }
 
 /// The coverage target's format: coverage in red, with [`keeps_depth`] the nearest wire's reversed depth in alpha.
@@ -333,6 +339,16 @@ pub(crate) fn record(s: &mut Stream, m: &Metal, t: &Target, items: &[Item]) -> O
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn depth_is_kept_only_where_redstone_makes_pictures() {
+        let keeps = |root: &str, output: Option<&str>, motion: Option<&str>| {
+            super::keeps(Some(root.as_ref()), output.map(str::as_ref), motion.map(str::as_ref))
+        };
+        assert!(keeps("/a", None, None) && keeps("/a", Some("1920x1080"), Some("1")));
+        assert!(!keeps("/a", Some("2560x1440"), None) && !keeps("/a", Some("3840x2160"), None) && !keeps("/a", None, Some("0")));
+        assert!(!keeps("", None, None) && !super::keeps(None, None, None));
+    }
 
     #[test]
     fn sample_grids_are_centred_in_the_pixel() {

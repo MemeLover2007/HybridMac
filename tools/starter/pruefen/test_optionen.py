@@ -1258,8 +1258,8 @@ class Werkstatt(unittest.TestCase):
             w.heim = Path(d)
             self.assertEqual(*(kennung(dict(WINMAC_GPU='metal', WINMAC_WATCH_SUBPAGES=x, WINMAC_X='1')) for x in '10'))
             self.assertNotEqual(*(kennung(dict(WINMAC_GPU='metal', WINMAC_WATCH_SUBPAGES='1', WINMAC_X=x)) for x in '10'))
-            # Groesse, Bildrate und die Leiste mit den Tasten aendern keinen Shader. Waehlt sie jemand, gilt sein Speicher weiter.
-            neu = dict(WINMAC_RENDER_AT='1920x1080', WINMAC_FRAME_HZ='60', WINMAC_FRAME_HZ_NOW='1', WINMAC_INPUT_GUIDE='1')
+            # Groesse, Bildrate, die Leiste mit den Tasten und das Aussehen des Menues aendern keinen Shader. Waehlt sie jemand, gilt sein Speicher weiter.
+            neu = dict(WINMAC_RENDER_AT='1920x1080', WINMAC_FRAME_HZ='60', WINMAC_FRAME_HZ_NOW='1', WINMAC_INPUT_GUIDE='1', WINMAC_HYBRID_MENU='0')
             self.assertEqual(kennung(dict(WINMAC_GPU='metal', WINMAC_X='1')), kennung(dict(WINMAC_GPU='metal', WINMAC_X='1', **neu)))
             # Auch kein Wert von "Frame generation" und keine Datei von Redstone
             with tempfile.TemporaryDirectory() as ort:

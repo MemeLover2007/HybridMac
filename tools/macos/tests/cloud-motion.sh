@@ -47,6 +47,19 @@ int main(int argc, char **argv)
         assert(near(given, was_x / was_z * f - x, 0.01));
         assert(fabs(sky - given) > (far < 1000 ? 0.9 * f * go / far : 0.5));
     }
+    // What the log is told: nothing for three minutes, then in how many pictures there was something, and "none" only once until there is.
+    struct cloud_count count = { 0 };
+    char line[256] = "";
+    const uint64_t second = 1000000000ull;
+    uint64_t now = 5 * second;
+    for (int i = 0; i < 180; i++, now += second) assert(!cloud_told(&count, now, i % 3 == 0, line, sizeof line) && !line[0]);
+    assert(cloud_told(&count, now, 0, line, sizeof line) && strstr(line, "in 60 of the last 181 pictures") && !strstr(line, "not said again"));
+    for (int i = 0; i < 179; i++) assert(!cloud_told(&count, now += second, 0, line, sizeof line));
+    assert(cloud_told(&count, now += second, 0, line, sizeof line) && strstr(line, "in 0 of the last 180 pictures") && strstr(line, "not said again"));
+    for (int i = 0; i < 1000; i++) assert(!cloud_told(&count, now += second, 0, line, sizeof line));
+    int told = 0;
+    for (int i = 0; i < 360; i++) told += cloud_told(&count, now += second, 1, line, sizeof line);
+    assert(told == 2 && strstr(line, "in 180 of the last 180 pictures"));
     if (argc > 1) {
         FILE *to = fopen(argv[1], "w");
         assert(to && fputs(CLOUD_SOURCE, to) >= 0 && !fclose(to));

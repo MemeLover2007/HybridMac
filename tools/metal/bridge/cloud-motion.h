@@ -75,6 +75,23 @@ static const char *CLOUD_SOURCE =
     "LAY(cloud_lay, Deep, deep.read(p))\n"
     "LAY(cloud_lay_r32f, Deep32, deep.read(p).r)\n";
 
+// In how many pictures it did anything, for the log. Counts one that has been scaled up, `with`: the clouds' own motion is in it. 1: `line` is to be
+// said, every three minutes. While it is none at all that is said once, and then not again until there have been some.
+#define CLOUD_TELL 180000000000ull
+struct cloud_count { uint64_t since, pictures, with; int none_said; };
+static int cloud_told(struct cloud_count *c, uint64_t now, int with, char *line, size_t room)
+{
+    if (!c->since) c->since = now;
+    c->pictures++;
+    c->with += with != 0;
+    if (now - c->since < CLOUD_TELL) return 0;
+    const int say = c->with || !c->none_said;
+    if (say) snprintf(line, room, "WINMAC_CLOUD_MOTION: the clouds' own motion went to the upscaler in %llu of the last %llu pictures%s", (unsigned long long)c->with,
+                      (unsigned long long)c->pictures, c->with ? "" : ": it gets the title's motion as it is, and this is not said again until that changes");
+    *c = (struct cloud_count){ .since = now, .none_said = !c->with };
+    return say;
+}
+
 #ifdef __OBJC__
 // Below: under submit_lock, and in the order the title's work goes to the graphics chip.
 static id<MTLTexture> cloud_kept, cloud_laid;
@@ -135,6 +152,19 @@ static int cloud_now(void)
     if (on != was) fprintf(stderr, "winmac_metal: WINMAC_CLOUD_MOTION: from here on the upscaler gets %s\n", on ? "the clouds' own motion" : "the title's motion as it is");
     was = on;
     return on;
+}
+
+// A picture has been scaled up, with the clouds' own motion or without.
+static void cloud_picture(int with)
+{
+    static int asked = -1;
+    static struct cloud_count count;
+    char line[256];
+    if (asked < 0) {
+        const char *e = getenv("WINMAC_CLOUD_MOTION");
+        asked = e && *e && strcmp(e, "0") != 0;
+    }
+    if (asked && cloud_told(&count, now_ns(), with, line, sizeof line)) fprintf(stderr, "winmac_metal: %s\n", line);
 }
 
 // What the second kernel is told; 0 when the two pictures do not belong together, which is said once.

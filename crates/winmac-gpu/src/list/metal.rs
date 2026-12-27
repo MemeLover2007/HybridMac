@@ -3334,7 +3334,7 @@ impl Recording {
     /// picture before and the light they let through, both as that program has just read them, go to the library for this
     /// picture's upscale (`crate::cloud_motion`). Later in the picture their memory may be another texture's.
     fn cloud_motion(&mut self, p: &crate::pipeline::metal::MetalPipeline) {
-        use crate::cloud_motion::{NAME, holds_light, holds_motion, place};
+        use crate::cloud_motion::{holds_light, holds_motion, place, said};
         use crate::descriptor::View;
         use crate::metal::texture::kind;
         let Some(place) = place() else { return };
@@ -3355,13 +3355,10 @@ impl Recording {
             Some((t, view.handle, as_read))
         };
         let (motion, light) = (read(place.motion), read(place.light));
-        static SAID: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
-        let told = |of: &Option<(Arc<MetalTexture>, Handle, u64)>| of.as_ref().map(|(t, _, format)| (t.width, t.height, *format));
         let good = matches!((&motion, &light), (Some((m, _, mf)), Some((l, _, lf)))
             if holds_motion(*mf) && holds_light(*lf) && (m.width, m.height) == (l.width, l.height));
-        if SAID[usize::from(good)].fetch_add(1, Ordering::Relaxed) == 0 {
-            tracing::info!(motion = ?told(&motion), light = ?told(&light), good, "{NAME}: what the program reads there (width, height, format)");
-        }
+        let told = |of: &Option<(Arc<MetalTexture>, Handle, u64)>| of.as_ref().map(|(t, _, format)| (t.width, t.height, *format));
+        said(good, told(&motion), told(&light));
         if let (true, Some((m, m_view, _)), Some((l, l_view, _))) = (good, motion, light) {
             self.current.stream.cloud_motion(m_view, l_view);
             self.current.keep.extend([m, l]);

@@ -16209,6 +16209,7 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
                     if (!cb_retain) cb_retain = [NSMutableArray new];
                     [cb_retain addObject:color_view];
                 }
+                int cloud_in = 0;
                 if (cloud_lies && umode == 0 && depth_tex && motion_tex) {
                     // WINMAC_CLOUD_MOTION: the clouds of this picture over the title's motion, for all that follows here (cloud-motion.h).
                     struct cloud_args ca;
@@ -16238,10 +16239,12 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
                             m4_c_used |= MTLStageDispatch;
                             M4_C_BARRIER(MTLStageDispatch);
                             motion_tex = laid;
+                            cloud_in = 1;
                         }
                     }
                 }
                 cloud_lies = 0;
+                if (umode == 0) cloud_picture(cloud_in);
                 int did_mfx = 0;
                 if (umode == 0 && depth_tex && motion_tex && [MTLFXTemporalScalerDescriptor supportsDevice:device]
                     && mfx_temporal_allowed()) {

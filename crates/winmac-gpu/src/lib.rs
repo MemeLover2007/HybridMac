@@ -58,9 +58,12 @@ pub mod bvh;
 mod capture;
 #[cfg(any(windows, test))]
 mod caption;
-// mac: `WINMAC_CLOUD_MOTION=<program>:<root parameter>:<offset>:<offset>`, off by default.
+// mac: `WINMAC_CLOUD_MOTION=1`, off by default.
 #[cfg(any(windows, test))]
 mod cloud_motion;
+#[cfg(any(windows, test))]
+#[cfg_attr(not(windows), allow(dead_code))]
+mod cloud_program;
 #[cfg(any(windows, test))]
 mod census_fast;
 #[cfg(any(windows, test))]

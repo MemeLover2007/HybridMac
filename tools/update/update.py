@@ -667,14 +667,18 @@ def alter_satz(orte, repo, commit, genau=False):
 
 
 def shader_neu(orte, repo, ziel, satz):
-    """Muss nach dem Rueckweg jemand noch einmal "Make native" klicken? Ja, wenn die Fassungen anders uebersetzen, wenn der alte Satz fehlt, oder wenn die Shader mit
-    "M3/M4 Experimental Shader Speedup" vorbereitet sind und die Version davor diesen Schalter noch nicht hat"""
+    """Muss nach dem Rueckweg jemand noch einmal "Make native" klicken? Ja, wenn die Fassungen anders uebersetzen, wenn der alte Satz fehlt, wenn die Shader mit
+    "M3/M4 Experimental Shader Speedup" vorbereitet sind und die Version davor diesen Schalter noch nicht hat, oder wenn die Werkstatt sie vorbereitet hat, seit sie
+    `grund` dazuschreibt (werkstatt.py, von_frueher), und die der Version davor das nicht kennt: Die haelt sie dann fuer veraltet"""
     je, wahl = {x['id']: x['key'] for x in fassungen(orte)}, {}
+    kennt = lambda wort, datei: wort in git('cat-file', 'blob', ziel['commit']+':tools/'+datei, ort=repo, ok=(0, 128))
     with contextlib.suppress(OSError, ValueError):
         wahl = json.loads((orte.ordner/'auswahl.json').read_text(encoding='utf-8'))
-    if isinstance(wahl, dict) and wahl.get('m5_shaders') == 'on' and "'m5_shaders'" not in git(
-            'cat-file', 'blob', ziel['commit']+':tools/starter/kern/optionen.py', ort=repo, ok=(0, 128)):
+    if isinstance(wahl, dict) and wahl.get('m5_shaders') == 'on' and not kennt("'m5_shaders'", 'starter/kern/optionen.py'):
         return True
+    with contextlib.suppress(OSError, ValueError):
+        if any('"grund"' in p.read_text(encoding='utf-8') for p in orte.speicher.glob('*/Warmcache/WERKSTATT.json')) and not kennt("'grund'", 'shader-werkstatt/werkstatt.py'):
+            return True
     return satz == '' or bool(je.get(ziel['id']) and je.get(aktuelle(orte))) and je[ziel['id']] != je[aktuelle(orte)]
 
 

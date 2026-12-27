@@ -1190,6 +1190,21 @@ class Rueckweg(MitZweiUpdates):
         wahl.write_text('[')
         self.assertRegex(self.stand()['note'], 'shaders stay.$')
 
+    def test_shader_die_die_alte_werkstatt_fuer_veraltet_haelt(self):
+        """Seit sie `grund` zu den vorbereiteten Shadern schreibt, erkennt eine Werkstatt von davor sie nicht wieder und will alles noch einmal machen. Auch das steht vorher
+        da und nachher. Wer noch nicht "Make native" geklickt hat, hat den Vermerk nicht, und seine gelten weiter"""
+        mit, p = {'tools/shader-werkstatt/werkstatt.py': "k['grund']\n"}, self.w/'heim/speicher/karte/Warmcache/WERKSTATT.json'
+        self.zweites(**mit)
+        for vermerk, noch_einmal in (('{"kennung": "x"}', False), ('{', False), ('{"kennung": "x", "grund": "y"}', True)):
+            p.write_text(vermerk)
+            self.assertEqual('Click "Make native" afterwards' in self.stand()['note'], noch_einmal)
+        self.zurueck()
+        self.assertEqual((self.sagt[-1]['shaders_again'], 'Please click "Make native" once' in self.sagt[-1]['text']), (True, True))
+        for n in (3, 4):
+            self.neue_version(n, **mit)
+            self.assertEqual(update.einbauen(self.orte, repo=self.repo), 0)
+        self.assertRegex(self.stand()['note'], 'shaders stay.$')          # die davor kennt ihn
+
     def test_neue_geschichte_und_spaeter(self):
         """Auf GitHub ist die Geschichte neu geschrieben, und das Update kam nie in Benutzung ("Later"): Es geht zu der Version, die laeuft, und nicht noch eine weiter"""
         zwei = self.zweites(strahlen=False)

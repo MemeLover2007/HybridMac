@@ -16209,6 +16209,7 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
                     if (!cb_retain) cb_retain = [NSMutableArray new];
                     [cb_retain addObject:color_view];
                 }
+                __unsafe_unretained id<MTLTexture> title_motion = motion_tex;
                 int cloud_in = 0;
                 if (cloud_lies && umode == 0 && depth_tex && motion_tex) {
                     // WINMAC_CLOUD_MOTION: the clouds of this picture over the title's motion, for all that follows here (cloud-motion.h).
@@ -16464,6 +16465,8 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
                     }
                 }
                 mfx_fg_init();
+                // AMD Redstone finds the camera by depth and motion, and for the camera the clouds stand still at the far end: it gets the title's.
+                if (cloud_in && mfx_fg_enabled == 2) motion_tex = title_motion;
                 fg_snap_check(depth_tex, motion_tex, in_w, in_h);
                 if (mfx_fg_enabled && mfx_fg_ok && depth_tex && motion_tex
                     && depth_tex.width == motion_tex.width && depth_tex.height == motion_tex.height

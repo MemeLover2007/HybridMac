@@ -5,7 +5,7 @@
 // moves more than that. It is looked for in the wrong place, what has been gathered is thrown away, and the noise of the cloud stays.
 // A title that marches rays through its clouds knows better: for its own use it keeps, at half the size, where each point of the cloud was
 // in the picture before. K_CLOUD_MOTION copies that out behind the program that uses it (later in the same picture its memory is something
-// else's). K_TEMPORAL_UPSCALE lays it over the title's motion, in a picture of its own that only the upscaler and frame generation get. The
+// else's). K_TEMPORAL_UPSCALE lays it over the title's motion, in a picture of its own that only the upscaler and MetalFX frame generation get. The
 // title's own is never written, and a point no cloud hides keeps its motion as it is. Without that program in a picture nothing changes.
 
 // What decides, written once: these lines are part of the kernels below, and tools/macos/tests/cloud-motion.sh runs them on the processor.

@@ -44,8 +44,7 @@ Each change takes effect at once and is written at once to `settings.ini`. `defa
 | Option | Values | Notes |
 |---|---|---|
 | Upscaler (MetalFX) | temporal, spatial, bilinear | What stands in for the title's FidelityFX upscaler; temporal is the sharpest |
-| Frame generation | off, on | MetalFX frame interpolation, macOS 26 or newer. Off unless you turn it on. Shows one made picture between every two real ones; fast pans show streaks at the edges |
-| FG motion clean-up | off, on | Mended motion vectors for frame generation: less flicker behind fast-moving things |
+| Frame generation | off, metalfx, redstone | By Apple MetalFX (macOS 26 or newer) or AMD Redstone. Shows one made picture between every two real ones, at even gaps; fast pans show streaks at the edges |
 | Window scaling | nearest, linear, metalfx | How a picture smaller than the window is scaled to it. A larger one is averaged down, except with frame generation |
 | Frame-rate counter | off, on | The counter at the top: fps, frame time, CPU, memory, shader progress. With frame generation the fps stay the real ones, and the pictures made in addition stand next to them, marked `FG` |
 
@@ -343,11 +342,20 @@ the benchmark show what it costs, and say nothing about dropouts.
 | `WINMAC_FIDELITYFX_METALFX` | `temporal` | `spatial`, `bilinear`, or `0` for the title's own upscaler |
 | `WINMAC_METALFX_EXPOSURE` | `1` | The exposure MetalFX's temporal upscaler is told, 0.01 to 100. Lower keeps more of the light of small bright things in the dark, such as lit signs behind leaves, and steadier; `0.03` is worth a try at night. Costs nothing |
 | `WINMAC_METALFX_FG` | `0` | `1`: MetalFX frame generation. Off in this fork unless you ask for it |
+| `WINMAC_REDSTONE_FG` | `0` | `1`: frame generation by AMD Redstone, instead of MetalFX when both are asked for. Only with `WINMAC_REDSTONE_ROOT`, only with `WINMAC_FSR4=412`, and only at 1080p rendered at 1280×720 |
+| `WINMAC_REDSTONE_ROOT` | none | The folder that Setup makes from AMD's file (`redstone.json`, `plan.json` and what they name), as a full path. With it F10 can switch to Redstone while the title runs |
+| `WINMAC_REDSTONE_MATH` | `auto` | How Redstone computes. `auto`: with the neural cores of the M5 family where macOS and the files allow it, else the way for M3 and M4, or the one for M1 and M2. `strict`: without the neural cores. `portable`: the way for M1 and M2, on every chip. Both are for comparing. The log names the way behind `AMD Redstone 1280x720 -> 1920x1080 made in the background` |
+| `WINMAC_REDSTONE_LINEAR` | `1` | Redstone reads colors between the pixels. `0`: the nearest pixel, as in AMD's Vulkan version. Costs the same |
+| `WINMAC_REDSTONE_FIT` | `1` | Redstone's second network sees the 270 rows of its picture as 270. `0`: spread over 272, as in AMD's version, up to two rows off at the bottom. Costs the same |
+| `WINMAC_REDSTONE_CLEAN` | on | Redstone's last step is one of our own. It looks up with the full depth and motion what is covered or comes into view, and takes it from the picture that shows it. Closer to the real picture at edges, for more graphics time. `0`: AMD's own last step, for comparing |
+| `WINMAC_WIRE_MOTION` | on | With the folder for Redstone: its last step gets every pixel of the thin wires the bridge draws again at full size, so they stay whole in a made picture. `0`: off, for comparing |
 | `WINMAC_METALFX_FG_CLEAN` | `1` | Motion-vector clean-up for frame generation; without that it does nothing |
 | `WINMAC_METALFX_FG_PRESERVE` | `1` | The clean-up mends only the motion vectors the title left out and keeps the valid ones as they are. `0`: it spreads the nearest surface's over its edges too, which drags the road along behind a car |
-| `WINMAC_METALFX_FG_GUARD` | `1` | Where the two real pictures agree and the made one differs from both, their middle is shown. Keeps still things (signs, wires, the map) still; faint fine detail that moves can look softer in the made pictures for it. `0` shows them as MetalFX left them |
-| `WINMAC_METALFX_FG_SPACING` | on for the M5 family | Below about 22 real frames a second: the real picture waits half the time between two of them behind the made one, corrected with the times at which the window showed them. Above that, and with `0`, the wait is a third of it, 14 ms at most |
-| `WINMAC_METALFX_FG_SHOTS` | off | A folder. Of every 200th made picture, 12 at most, it gets four files in the size of the title's picture: the real one before, the made one with and without the guard, the real one after. For judging frame generation; costs time when it writes |
+| `WINMAC_METALFX_FG_GUARD` | `1` | Where the two real pictures agree and the one MetalFX made differs from both, their middle is shown. Keeps still things (signs, wires, the map) still; faint fine detail that moves can look softer in the made pictures for it. `0` shows them as MetalFX left them. Redstone's pictures do not need it |
+| `WINMAC_METALFX_FG_MARKS` | on | Where the title hands its displays over as a picture of their own (a Series S does), the marks that go with the world, an arrow over a head for one, are drawn half way on a made picture as well, instead of already where the next real picture has them: there they shake against what they mark. Only small ones that stand alone; the map, text and all that stands still are drawn as they are. Goes with `WINMAC_METALFX_FG_CLEAN`. `0`: off, for comparing |
+| `WINMAC_METALFX_FG_SPACING` | on for the M5 family | Only without `WINMAC_METALFX_FG_PACING`. Below about 22 real frames a second: the real picture waits half the time between two of them behind the made one, corrected with the times at which the window showed them. Above that, and with `0`, the wait is a third of it, 14 ms at most |
+| `WINMAC_METALFX_FG_PACING` | on | Every made and every real picture gets the time at which it is to show, half the time between two real ones apart, on the raster the screen really has: 8.3 ms in a window and 4.2 ms over the whole screen of a MacBook Pro. It follows the title at any frame rate and never holds it up. Where the screen has no room for two pictures, the made one is left out: with a title that is faster than half of what the screen shows (more than 30 a second at 60 Hz), and for the two seconds or so in which macOS takes long to show anything. The line `frame generation (5 s)` in the log says how well it went. Costs up to half the time between two real pictures of input delay. `0`: a made picture shows as soon as it is there, and the real one after a fixed wait, for comparing |
+| `WINMAC_METALFX_FG_DISPLAYS` | `1` | The map, the icons and the text of the title are kept out of the made pictures and laid over them unchanged. `0`: they are computed along with the world, as before. If they cannot be told from the world, the bridge takes the whole picture by itself, and the log says so |
 | `WINMAC_HDR` | off | `1`: HDR output with the native Metal backend. The title hears that the display shows HDR, up to 1000 nits or what the window's screen can do. Its picture comes in 10-bit PQ codes and goes to the window as linear light in 16 bits, fitted in one place to what the screen shows at that moment (ITU-R BT.2390); the interface, the counter and the notices are blended in light, with the white of macOS. Stays off with frame generation, and on a screen that shows less than twice its white. The log says `HDR:` and why |
 | `WINMAC_HDR_WHITE` | `203` | How many nits of the title are the white of macOS, 80 to 500. Lower makes the whole picture brighter. 203 is the reference white of ITU-R BT.2408 |
 | `WINMAC_HDR_SCREEN` | the window's screen | `<now>:<at most>`, for tests: a screen by how many times brighter than white it gets, such as `1.2:16`. macOS is not asked then |
@@ -438,11 +446,11 @@ mouse_speed = 1x
 ```
 
 With the native Metal launcher, an explicit `WINMAC_METALFX_FG=0` or `WINMAC_METALFX_FG=1` overrides `frame_generation`
-for that launch. `WINMAC_METALFX_FG_CLEAN` works the same way for `frame_generation_cleanup`. Omit either switch to use its
-saved setting. The starter of HybridMac always gives both, so its choice holds at every start. Launching leaves the file
-unchanged, and you can still change either option in F10 while you play.
+for that launch. Omit it to use the saved setting. The starter of HybridMac always gives it, so its choice holds at every start.
+Launching leaves the file unchanged, and you can still change the option in F10 while you play.
 
-A value the option does not take is reported in the log and ignored. Keys from older versions are left in the file and not used.
+A value the option does not take is reported in the log and ignored. Keys from older versions are left in the file and not used,
+such as `frame_generation_cleanup`: it is on without a setting now, and only its switch in section 6 turns it off, for comparing.
 
 ---
 

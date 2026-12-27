@@ -60,8 +60,10 @@ have a switch.
 On M1 to M4 with 24 GB of memory or more, some small textures have empty memory behind them, because an M4 was seen to write past their end.
 That costs several hundred MB and changes nothing in the picture (`WINMAC_METAL_ATOMIC_ROOM` in [docs/tuning.md](docs/tuning.md)).
 
-Frame generation is there too, and off until you choose it: MetalFX then makes one picture between every two real ones. The game gets no faster by it.
-In one test drive on an M5 Pro the screen showed 49 pictures per second instead of 27, and 25 of them were real. Fast pans showed streaks.
+Frame generation is there too: Apple MetalFX or AMD Redstone makes one picture between every two real ones. The game gets no faster by it. It is off until
+you choose it. Only on an M5 or newer that has the files for AMD Redstone, which Setup gets from AMD, a new HybridMac begins with Redstone, and you can
+turn it off. In one test drive with MetalFX on an M5 Pro the screen showed 49 pictures per second instead of 27, and 25 of them were real. Fast pans
+showed streaks.
 
 HDR is a switch on the tab **Picture**, off until you choose it. The game then draws for an HDR screen, and lamps, the sun and the sky can shine brighter
 than the white of macOS. Menus and signs over the picture keep the usual white, and the picture follows what your screen can show at the moment. It was checked in the

@@ -27,7 +27,7 @@ int redstone_ready(MTLPixelFormat format, uint64_t w, uint64_t h, uint64_t in_w,
 enum { REDSTONE_WIRES = 131072, REDSTONE_WIRES_BYTES = 16 + REDSTONE_WIRES * 8 };
 struct redstone_picture {
     __unsafe_unretained id<MTLTexture> now, before, depth, motion, out;
-    __unsafe_unretained id<MTLTexture> depth_before;   // the `depth` of the last call that did not return -1, nil: overwritten since
+    __unsafe_unretained id<MTLTexture> depth_before;   // the `depth` of the last call that did not return -1. Nil: overwritten since, or AMD's own last step is wanted
     __unsafe_unretained id<MTLFence> fence;      // waited for before all of it, updated behind it
     float fov;                                   // vertical, in degrees
     int reset;                                   // nothing before this one counts

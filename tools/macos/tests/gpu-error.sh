@@ -26,8 +26,8 @@ static id<MTLDevice> device;
 static id<MTLResidencySet> residency, m4_nursery_set;
 static NSMutableSet *m4_nursery_live;
 static os_unfair_lock residency_lock = OS_UNFAIR_LOCK_INIT, m4_nursery_lock = OS_UNFAIR_LOCK_INIT;
-static id<MTLSharedEvent> nq_vor, nq_nach;
-static u64 nq_vor_n, nq_nach_n;
+static id<MTLSharedEvent> nq_vor, nq_nach, m4_handoff_event, m4_pres_done_event;
+static u64 nq_vor_n, nq_nach_n, m4_handoff_val, m4_pres_done_val;
 static u64 m4_ph_get(u64 h) { return h; }
 static uint32_t m4_cb_bb_ring;
 static int hf_auslastung(void) { return load; }

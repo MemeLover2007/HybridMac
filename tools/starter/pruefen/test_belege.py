@@ -46,7 +46,7 @@ class Belege(unittest.TestCase):
 
     def test_jeder_gesetzte_schalter_steht_im_quelltext(self):
         """Ein Schalter, den niemand liest, waere eine leere Versprechung."""
-        text = lesen('apps', 'crates', endung='.rs')+lesen('tools/macos', 'tools/hybrid', 'tools/wine')
+        text = lesen('apps', 'crates', endung='.rs')+lesen('tools/macos', 'tools/metal/bridge', 'tools/hybrid', 'tools/wine')
         gesetzt = set()
         for familie, gb in ((1009, 16), (1010, 24)):
             lage = Lage(Orte({}, Path('/nirgends')), dict(geraet=dict(familie=familie, ram_gib=gb), optionen={}))
@@ -171,9 +171,9 @@ class Belege(unittest.TestCase):
                 self.assertEqual((r.returncode, r.stdout.strip()), (0, soll), (macos, eigene, r.stderr))
 
     def test_kleine_pruefungen_der_bruecke(self):
-        """Mausrad, Fokus und Tasten nach dem Zurueckkommen, der Abstand der Zwischenbilder, was nach einem Fehler der Karte gilt und im Protokoll steht, die Rechnung fuer HDR und wohin
-        unsere Kerne fuer das Netz von FSR 4 kommen, ohne Fenster, Zeiger und Karte"""
-        for name in ('mouse-events', 'fg-spacing', 'gpu-error', 'hang-log', 'hdr-math', 'net-ways'):
+        """Mausrad, Fokus und Tasten nach dem Zurueckkommen, der Abstand der Zwischenbilder, was nach einem Fehler der Karte gilt und im Protokoll steht, die Rechnung fuer HDR, wohin
+        unsere Kerne fuer das Netz von FSR 4 kommen und wann die Karte geweckt wird, ohne Fenster, Zeiger und Karte"""
+        for name in ('mouse-events', 'fg-spacing', 'gpu-error', 'hang-log', 'hdr-math', 'net-ways', 'wake'):
             r = sp.run(['/bin/sh', REPO/('tools/macos/tests/%s.sh' % name)], capture_output=True, text=True)
             self.assertEqual(r.returncode, 0, name+': '+r.stdout+r.stderr)
 

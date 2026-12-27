@@ -305,6 +305,7 @@ many seconds, then in turn with the value below it, `beat` seconds each. `tools/
 | `WINMAC_METAL_BUFFER_CACHE` | `1` | Keeps buffer view entries per recording thread while nothing moves; `0` off |
 | `WINMAC_METAL_SYNC_SCRATCH` | off | `1` reuses empty descriptor vectors on each recording thread, up to 640 KiB per thread |
 | `WINMAC_MIP_BANDS` | off | `1` splits large streamed 2D mip levels across the storage thread and up to three helpers. |
+| `WINMAC_M4_WAKE` | `50` | Milliseconds. On our Mac the picture stood still for four seconds, once in half an hour, while the graphics chip had nothing to do: its last work was done, but macOS had not said so. If work is open and none has finished for this long, the chip gets a tiny task of its own, so that macOS looks again. No task of the game's is touched. The session log says each time how long it took. `0`: off |
 | `WINMAC_WATER_FLOW` | `1` | The maps of pools and rivers go into the memory that the game's own code reads. It takes the current from them. With `0` it finds only zeros there, which it takes for a strong current, and swimmers and cars are dragged to one side |
 | `WINMAC_CROWD_DENSITY` | `0.5` | How much of the title's own crowd is about, 0 to 1.5 (`0.5` or `50%`). `1` is the title's own |
 | `WINMAC_TRAFFIC_DENSITY` | `0.5` | The same for vehicles, on the road and parked |

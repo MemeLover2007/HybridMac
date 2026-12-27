@@ -1329,6 +1329,7 @@ static void hw_gross_ende(int klein)
         fprintf(stderr, "winmac_metal: Speicher: die Antwort auf die Anfrage beider Listen brauchte %.0f ms, letzte Anfrage davor vor %.0f ms\n", d / 1e6, hw_g.pause / 1e6);
 }
 static void hf_start(void);
+static void wk_start(void) API_AVAILABLE(macos(26.0));
 // ---- end haenger_kopf.inc.m ----
 
 static int m4_nursery_env_on(void)
@@ -2135,8 +2136,10 @@ static void zt_bremse(void)
 // ---- end zeittafel ----
 // Testmission: GPU times of every command buffer, in the format of the measuring runs.
 static _Atomic u64 tm_bild;
+static void wk_report(char kind, u64 frame, double end, u64 seen);       // wake.h
 static void tm_zeit(char art, u64 bild, u64 abgabe, double von, double bis, u64 gesehen, int gut)
 {
+    wk_report(art, bild, bis, gesehen);
     fprintf(stderr, "GPUCLOCK %c %llu %llu %llu %llu %llu %d\n", art, (unsigned long long)bild, (unsigned long long)abgabe, (unsigned long long)(von * 1e9), (unsigned long long)(bis * 1e9), (unsigned long long)gesehen, gut);
 }
 // An order on the old Metal 3 queue, timed and watched like those of Metal 4: without it a picture that goes this way (the counter in the
@@ -3252,6 +3255,7 @@ static void metal4_init_impl(void) API_AVAILABLE(macos(26.0))
     m4_res_known = [NSHashTable weakObjectsHashTable];
     m4_enabled = 1;
     hf_start();
+    wk_start();
     fprintf(stderr, "winmac_metal: Metal 4 v3 unified bridge active (WINMAC_METAL4=1, rev=5.0, sync=%s, vis=%s, tbdr=%d, notice=%d, rt_mega=%d, blit_ov=%d, clamp_hoist=%d, merge_pass=%d, as_heaps=%d, as_spl=%d, dir169=%d, clr_c=%d, pack_opt=%d, pres_dec=%d, ov_sync=%d, pace=%d, early_c=%d, sh_band=%d, rt_v2=%d, blit_el=%d, rc_ht=%d, lazy_bar=%d, tbdr_r2r=%d, fast_sub=%d, tex_bov=%d, sub_qos=%d, rt_v6=%d, rt_vtx=%d, res=%s%s, fsr4=native, fx4=native)\n",
             m4_use_queue_barrier() ? "queue-barrier" : "m4-fence",
             m4_dispatch_vis() == MTL4VisibilityOptionNone ? "none" : "device",
@@ -13707,6 +13711,9 @@ static void hf_flug(const struct hf_auftrag *o, int n, u64 t, int last, int alle
     if (vv) hf_sag("winmac_metal: FLUG Reihenfolge: die Hauptschlange hat %llu von %llu Stellen vor einem Strahlenbau gemeldet, der Strahlenbau %llu von %llu Enden\n",
                    (unsigned long long)gv, (unsigned long long)vv, (unsigned long long)gn, (unsigned long long)vn);
 #endif
+    if (m4_handoff_event) hf_sag("winmac_metal: FLUG Reihenfolge: zwischen Metal 4 und den alten Schlangen sind %llu von %llu Stellen gemeldet, %llu von %llu Bildern sind gezeigt\n",
+                                 (unsigned long long)m4_handoff_event.signaledValue, (unsigned long long)__atomic_load_n(&m4_handoff_val, __ATOMIC_RELAXED),
+                                 (unsigned long long)(m4_pres_done_event ? m4_pres_done_event.signaledValue : 0), (unsigned long long)__atomic_load_n(&m4_pres_done_val, __ATOMIC_RELAXED));
     const u64 k = atomic_load(&hw_seit), g = atomic_load(&rw_seit), s = atomic_load(&rw_stand), w = hw_uhr();
     if (k) hf_sag("winmac_metal: FLUG Speicher: eine Anfrage laeuft seit %.1f ms: %llu Stueck, %.1f MiB, groesstes %.1f MiB (Puffer %llu, Bilder %llu, Halden %llu, Strukturen %llu)\n",
                   t > k ? (t - k) / 1e6 : 0.0, (unsigned long long)atomic_load(&hw_stueck), atomic_load(&hw_byte) / 1048576.0, atomic_load(&hw_gross) / 1048576.0,
@@ -13908,6 +13915,7 @@ static void hf_start(void)
     if (!pthread_create(&th, NULL, hf_waechter, NULL)) pthread_detach(th);
 }
 // ---- end haenger_waechter.inc.m ----
+#include "wake.h"
 
 // Lightweight 5-second normal-CB distribution:
 // Tracks normal completed CBs' gpu_ms, rt_pos, and blas (count, p50, p95, max + non-zero p50/p95)

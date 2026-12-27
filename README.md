@@ -65,6 +65,9 @@ you choose it. Only on an M5 or newer it turns itself on, once, as soon as Setup
 HDR on. You can turn it off. In one test drive with MetalFX on an M5 Pro the screen showed 49 pictures per second instead of 27, and 25 of them were real. Fast pans
 showed streaks.
 
+In the game, HybridMac's own menu (F10) can quit it. With the title notes that Setup can get, F7 switches to the first-person view that the game has of its
+own, and the game's hints show PlayStation's buttons or the keys of your keyboard instead of the Xbox buttons, whichever you play with.
+
 HDR is a switch on the tab **Picture**, off until you choose it. The game then draws for an HDR screen, and lamps, the sun and the sky can shine brighter
 than the white of macOS. Menus and signs over the picture keep the usual white, and the picture follows what your screen can show at the moment. It was checked in the
 game on one M5 Pro, but only in saved pictures: nobody has seen it on a screen yet. It does not go together with frame generation.

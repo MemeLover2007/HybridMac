@@ -398,10 +398,8 @@ def stand(name, wert, wahl, lage=None):
     """(tested | older | untested, Satz dazu) fuer diesen Wert in dieser Einstellung, mit `lage` auch auf diesem Mac."""
     if (name, wert) == ('input_guide', 'on'):
         return UNTESTED, 'Try F9 to hide the guide. The guide still needs a test in the game.'
-    if name == 'button_symbols' and (wert in ('playstation', 'keyboard') or wert == 'auto' and lage is not None and lage.knopfsymbole):
-        return UNTESTED, 'The new button symbols still need a test in the game.'
     if (name, wert) == ('first_person', 'on'):
-        return UNTESTED, 'Nobody has played with it in HybridMac yet.'
+        return UNTESTED, 'Tried in the game for some seconds only, on foot and in a car.'
     if name == 'version' and wert != 'original' and lage is not None and lage.ungeprueft():
         return UNTESTED, lage.ungeprueft()
     neues_wine = lage is not None and lage.orte.hybrid.eigenes_wine and not EIGENES_WINE_GEFAHREN

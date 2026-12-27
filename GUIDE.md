@@ -284,12 +284,14 @@ View and Menu pressed together open and close the menu (on a DualSense the two s
 **Button symbols** under **Game** in HybridMac's window says what the game's own hints show, in its menus and while you play. **Automatic** goes by what you
 play with when the game starts: the keys for keyboard and mouse, PlayStation's symbols for a DualSense or DualShock 4, otherwise the Xbox buttons the game
 has itself. With keys, the hints show one key for each button, and always the one on foot. The D-pad and the sticks stay as they are. It needs the title
-notes that Setup can get. Without them the game keeps its Xbox buttons. Nobody has played with it here yet.
+notes that Setup can get. Without them the game keeps its Xbox buttons. We have seen both in
+the game's menus on our M5 Pro.
 
 **First person** is the game's own view for it. Turn it on under **Game** in HybridMac's window, and in the game press **F7** (fn+F7 on a MacBook) to switch
 it, or both shoulder buttons with the D-pad down (L1, R1 and down on a DualSense). It is on the page **Game** of the menu too. Off again, you get the view back
-that you had. It needs the title notes that Setup can get, like FSR 4 with Series X, and is grey without them. Nobody has
-played with it here yet.
+that you had. It needs the title notes that Setup can get, like FSR 4 with Series X, and is grey without them. We tried it
+for some seconds only, on foot and in a car. On foot the picture goes black for a moment while it switches, and as long as the game leads the camera itself,
+as at the start beside the car, nothing changes.
 
 Down on the mouse wheel is towards you, whatever **Natural scrolling** says. On a trackpad a short swipe with two fingers is one press, a long one
 several. The buttons at the side of a mouse do nothing. And while you hold Command, macOS keeps its own shortcuts: with Space it opens Spotlight, with Tab

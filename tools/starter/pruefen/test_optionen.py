@@ -315,7 +315,7 @@ class Alle(unittest.TestCase):
                 with self.subTest(wert=wert, controller=controller, sony=sony), mock.patch.object(kern_lage, 'playstation_pad', lambda: sony):
                     lage, s = mac(ordner=d), dict(o.STANDARD, console='s', fsr4='off', controller=controller, button_symbols=wert)
                     self.assertEqual((o.sperre('button_symbols', wert, s, lage), u.bauen(s, lage)[0].get('WINMAC_PROMPTS')), ('', soll))
-                    self.assertEqual(o.stand('button_symbols', wert, s, lage)[0], o.TESTED if wert == 'xbox' else o.UNTESTED)
+                    self.assertEqual(o.stand('button_symbols', wert, s, lage)[0], o.TESTED)
         geraet = lambda hersteller, seite, art: dict(VendorID=hersteller, PrimaryUsagePage=seite, PrimaryUsage=art)
         for liste, soll in (([], False), ([geraet(0x54c, 1, 5)], True), ([geraet(0x45e, 1, 5)], False), ([geraet(0x54c, 12, 1)], False), ([geraet(0x45e, 1, 5), geraet(0x54c, 1, 4)], True), ([{}], False)):
             self.assertEqual(kern_lage.playstation_darin(liste), soll)
@@ -919,7 +919,7 @@ class Regeln(unittest.TestCase):
         for x in o.OPTIONEN:
             for w in werte(x):
                 wahl = o.angepasst(dict(o.STANDARD, **{x.id: w}))[0]
-                if wahl[x.id] == w and w != o.STANDARD[x.id] and (x.id, w) not in (('console', 's'), ('frame_generation', 'on'), ('frame_generation', 'redstone'), ('hud', 'off'), ('log_level', 'high'), ('button_symbols', 'xbox')):
+                if wahl[x.id] == w and w != o.STANDARD[x.id] and (x.id, w) not in (('console', 's'), ('frame_generation', 'on'), ('frame_generation', 'redstone'), ('hud', 'off'), ('log_level', 'high'), ('button_symbols', 'xbox'), ('button_symbols', 'playstation'), ('button_symbols', 'keyboard')):
                     stand, satz = o.stand(x.id, w, wahl)
                     self.assertNotEqual(stand, o.TESTED, (x.id, w))
                     self.assertTrue(satz.endswith('.'), (x.id, w))

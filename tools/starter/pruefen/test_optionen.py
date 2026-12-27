@@ -493,7 +493,7 @@ class Regeln(unittest.TestCase):
 
     def test_die_erste_wahl(self):
         """Solange nichts gespeichert ist, beginnt ein M5 oder neuer mit AMD Redstone, wenn die Dateien da sind und es mit seinem Profil geht. Alle anderen beginnen
-        ohne Zwischenbilder. Gespeichertes wird nie geaendert, und der Benchmark bleibt ohne"""
+        ohne Zwischenbilder. Gespeichert aendert sich nur ein "off" von frueher, und das einmal (RedstoneGehtAn). Der Benchmark bleibt ohne"""
         mit = {'M5 16', 'M5 24', 'M5 Pro 24'}               # die Max bekommen ein Profil mit 1440p, dort gibt es Redstone nicht
         for name, kennung in EMPFOHLEN.items():
             for dateien in (True, False):
@@ -502,9 +502,10 @@ class Regeln(unittest.TestCase):
                 self.assertEqual(erste, dict(profile.anwenden(kennung, o.STANDARD), frame_generation='redstone' if dateien and name in mit else 'off'), (name, dateien))
                 self.assertEqual((profile.profil_von(erste), o.angepasst(erste, lage)[0]['frame_generation']), (kennung, erste['frame_generation']), name)
                 self.assertEqual({benchmark.wunsch(art, erste)['frame_generation'] for art in benchmark.ART}, {'off'})
-                for art in ('off', 'on', 'redstone'):
-                    self.assertEqual(self.gelesen(lage, dict(o.STANDARD, frame_generation=art))['frame_generation'], art, name)
-                self.assertEqual(self.gelesen(lage, dict(console='s'))['frame_generation'], 'off')       # auch eine Datei, in der es noch nicht steht
+                aus = 'redstone' if dateien and lage.fuer_redstone else 'off'
+                for art, soll in (('off', aus), ('on', 'on'), ('redstone', 'redstone')):
+                    self.assertEqual(self.gelesen(lage, dict(o.STANDARD, frame_generation=art))['frame_generation'], soll, name)
+                self.assertEqual(self.gelesen(lage, dict(console='s'))['frame_generation'], aus)       # auch eine Datei, in der es noch nicht steht
         # Geht FSR 4 auf diesem M5 nicht, wird es auch nicht die erste Wahl
         self.assertEqual(self.gelesen(self.redstone_mac(pruefung=dict(fsr4=dict(geht='nein', grund='x'))))['frame_generation'], 'off')
 

@@ -61,16 +61,17 @@ On M1 to M4 with 24 GB of memory or more, some small textures have empty memory 
 That costs several hundred MB and changes nothing in the picture (`WINMAC_METAL_ATOMIC_ROOM` in [docs/tuning.md](docs/tuning.md)).
 
 Frame generation is there too: Apple MetalFX or AMD Redstone makes one picture between every two real ones. The game gets no faster by it. It is off until
-you choose it. Only on an M5 or newer it turns itself on, once, as soon as Setup has got AMD Redstone, unless you have set it yourself in this version or have
-HDR on. You can turn it off. In one test drive with MetalFX on an M5 Pro the screen showed 49 pictures per second instead of 27, and 25 of them were real. Fast pans
+you choose it. Only on an M5 or newer it turns itself on, once, as soon as Setup has got AMD Redstone, unless you have set it yourself in this
+version. You can turn it off. In one test drive with MetalFX on an M5 Pro the screen showed 49 pictures per second instead of 27, and 25 of them were real. Fast pans
 showed streaks.
 
 In the game, HybridMac's own menu (F10) can quit it. With the title notes that Setup can get, F7 switches to the first-person view that the game has of its
 own, and the game's hints show PlayStation's buttons or the keys of your keyboard instead of the Xbox buttons, whichever you play with.
 
-HDR is a switch on the tab **Picture**, off until you choose it. The game then draws for an HDR screen, and lamps, the sun and the sky can shine brighter
-than the white of macOS. Menus and signs over the picture keep the usual white, and the picture follows what your screen can show at the moment. It was checked in the
-game on one M5 Pro, but only in saved pictures: nobody has seen it on a screen yet. It does not go together with frame generation.
+HDR is on by itself where your screen can show it, as the built-in one of a MacBook Pro. The game then draws for an HDR screen, and lamps, the sun and the sky
+can shine brighter than the white of macOS. How bright they get you choose in the game itself, under Settings, Display, HDR calibration. Menus and signs over
+the picture keep the usual white, and the picture follows what your screen can show at the moment. It goes together with frame generation. A switch on the tab
+**Picture** turns it off. We looked at it for a few minutes only, on the screen of one M5 Pro.
 
 New on the tab **Picture**: with Series X a picture of up to 4K and the size the game renders at, native for 1080p and 1440p, and with both consoles a frame
 rate above the 30 the game asks for itself. Leave them alone, and everything stays as it was. So far they ran in short tests only, with nobody at the

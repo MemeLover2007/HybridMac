@@ -16,7 +16,7 @@ import subprocess as sp
 import threading
 import time
 
-from . import benchmark, bericht, kopie, nachher, nebenbei, optionen as o, original, profile, protokoll, rohlog, umgebung, wache, zaun
+from . import benchmark, bericht, kopie, nachher, nebenbei, optionen as o, original, profile, protokoll, rohlog, umgebung, umstieg, wache, zaun
 from .kopie import muss
 from .monitor import Monitor, uhr_ns
 from .orte import bauart
@@ -250,6 +250,8 @@ def spielen(run, lage, wahl, e, meta, cmd, server, w, end):
             if eigene:
                 try:
                     end['belege'], end['protokoll'] = nachher.belege(run/'Spiel.log', wahl)
+                    if end['protokoll'].get('hdr_gesagt'):
+                        umstieg.steht(umstieg.hdr_gesehen(orte))
                     end['bildrate'] = nachher.bildrate(run/'Spiel.log')
                     end['gebremst'] = nachher.gebremst(nachher.auftraege(run/'Spiel.log'))
                 except (OSError, ValueError) as ex:
@@ -312,7 +314,7 @@ def abschluss(run, wahl, end):
         if p.get('keine_zwischenbilder'):
             wache.sagen('Frame generation made no frame. The log says: '+p['keine_zwischenbilder'], 'note')
         if p.get('kein_hdr'):
-            wache.sagen('There was no HDR picture: %s. The game ran with its usual one.' % p['kein_hdr'], 'note')
+            wache.sagen('There was no HDR picture: %s.' % p['kein_hdr'], 'note')
         if p.get('zu_klein'):
             wache.sagen('Careful, the game rendered below 1280 × 720 (%d × %d).' % tuple(p['innen']), 'note')
         if p.get('metalfx_ohne_signatur'):

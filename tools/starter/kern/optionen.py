@@ -126,15 +126,23 @@ OPTIONEN = (
     Option('frame_generation', 'Frame generation', 'picture',
            (Wert('off', 'Off'), Wert('on', 'Apple MetalFX'), Wert('redstone', 'AMD Redstone')),        # 'on' ist MetalFX: So heisst es, seit es nur das gab
            'Adds a picture between every two real ones. That costs graphics time and a little input delay, the game gets no faster, and fast pans can show '
-           'streaks. The map and other displays stay as they are. F10 switches it.',
+           'streaks. F10 switches it.',
            (Beleg('WINMAC_METALFX_FG', BRUECKE, 'static void mfx_fg_init_once'),
             Beleg('WINMAC_METALFX_FG_EXPLICIT', 'crates/winmac-hle/src/settings.rs', 'fn launch_pick'),
             Beleg('WINMAC_METALFX_FG_CLEAN', BRUECKE, 'static int fg_clean(void)'),
             Beleg('WINMAC_REDSTONE_FG', 'tools/metal/bridge/redstone-glue.h', 'WINMAC_REDSTONE_FG'),
             Beleg('WINMAC_REDSTONE_ROOT', 'tools/metal/bridge/redstone-glue.h', 'WINMAC_REDSTONE_ROOT'))),
+    Option('frame_rate_shown', 'Limit with frame generation', 'picture',
+           (Wert('max', 'None'), *(Wert(n, n) for n in ('30', '40', '50', '60', '70', '80', '100', '120'))),
+           'The most frames per second with frame generation, real and generated ones together. Half of them are real. The frame rate still counts.',
+           (Beleg('WINMAC_FRAME_HZ_SHOWN', 'crates/winmac-gpu/src/frame.rs', 'fn shown() -> Option<Duration>'),
+            Beleg('', BRUECKE, 'getenv("WINMAC_FRAME_HZ_SHOWN")'))),
     Option('hdr', 'HDR', 'picture', AN_AUS,
-           'Brighter sun, sky and lamps on an HDR screen.',
+           'For HDR screens. Set it up in the game: Settings, Display, HDR.',
            (Beleg('WINMAC_HDR', 'crates/winmac-gpu/src/hdr.rs', 'crate::switch::on("WINMAC_HDR")'),
+            Beleg('WINMAC_HDR_FG', 'tools/metal/bridge/hdr-fg.h', 'WINMAC_HDR_FG'),
+            Beleg('WINMAC_HDR_LOOK', 'tools/metal/bridge/hdr.h', 'getenv("WINMAC_HDR_LOOK")'),
+            Beleg('WINMAC_HDR_HINT', 'crates/winmac-gpu/src/hdr.rs', 'crate::switch::on("WINMAC_HDR_HINT")'),
             Beleg('', 'tools/metal/bridge/hdr.h', 'static int hdr_ask'))),
     Option('raytracing', 'Ray tracing', 'picture', AN_AUS,
            'Real light and reflections, from M3 on.',
@@ -191,7 +199,7 @@ FRUEHERE_OPTIONEN = {'frame_generation_cleanup': Option('frame_generation_cleanu
 # So lief der Hybrid am 24.12.2026 ab 11:27, auch die Aufzeichnung lief dort mit. Bis zum 26.12.2026 war sie hier trotzdem aus. Jetzt ist sie an: Geht etwas
 # schief, gibt es das Log schon, und niemand muss den Fehler noch einmal herbeispielen. Wer eine Fassung von vorher hat, kommt einmal darauf (umstieg.py)
 STANDARD = dict(version='hybrid', console='x', controller='dualsense', input_guide='off', button_symbols='auto', first_person='off', display='gamemode', output='1080p', inner='1280x720',
-                fsr4='on', sharpness='game', frame_rate='30', frame_generation='off', hdr='off', raytracing='on', draw_distance=0.7, pedestrians=0.5,
+                fsr4='on', sharpness='game', frame_rate='30', frame_generation='off', frame_rate_shown='max', hdr='on', raytracing='on', draw_distance=0.7, pedestrians=0.5,
                 traffic=0.5, prewarmed='on', m5_shaders='off', hud='apple', log='on', log_level='medium')
 
 
@@ -241,7 +249,8 @@ def wert_lesen(name, wert):
 
 def gilt(id, wahl):
     """Wirkt diese Option bei dieser Wahl ueberhaupt? Das Original stellt fast alles selbst ein."""
-    return (wahl['version'] != 'original' or id in ('version', 'console', 'log', 'log_level')) and (id != 'log_level' or wahl['log'] == 'on')
+    return ((wahl['version'] != 'original' or id in ('version', 'console', 'log', 'log_level')) and (id != 'log_level' or wahl['log'] == 'on') and
+            (id != 'frame_rate_shown' or wahl['frame_generation'] != 'off'))
 
 
 def marke(name, wert, wahl, lage=None):
@@ -296,6 +305,16 @@ def neue_groesse(wahl):
     return wahl['inner'] != 'game' and (wahl['output'], wahl['inner']) not in (ALTES_PAAR_S if wahl['console'] == 's' else ALTE_PAARE)
 
 
+def echte_bilder(wahl):
+    """Wie viele Bilder je Sekunde das Spiel selbst hoechstens zeichnet, None = keine Grenze. Mit Zwischenbildern zaehlt auch die Grenze fuer beide zusammen: Die
+    Haelfte davon ist echt. Ein Log von frueher kennt nicht jede Einstellung."""
+    takt, beide = str(wahl.get('frame_rate', '30')), str(wahl.get('frame_rate_shown', 'max'))
+    grenzen = [int(takt)] if takt.isdigit() else []
+    if beide.isdigit() and wahl.get('frame_generation', 'off') != 'off':
+        grenzen.append(int(beide)//2)
+    return min(grenzen, default=None)
+
+
 # Zwischenbilder rechnet MetalFX aus Tiefe und Bewegung. Die gibt das Spiel nur einem Skalierer von uns (fidelityfx/spatial.rs)
 EIGENER_SKALIERER = 'Otherwise the game uses its own upscaler, and MetalFX gets no motion to work with.'
 
@@ -318,14 +337,21 @@ def sperre(name, wert, wahl, lage=None):
             return 'Not at 4K: it works on the finished picture, and that would take too long there.'
         if not s and (wahl['output'], wahl['inner']) == ('1440p', 'game'):
             return 'Not with the size the game chooses. ' + EIGENER_SKALIERER
-    if (name, wert) == ('hdr', 'on') and wahl['frame_generation'] != 'off' and not hier:
-        return 'Not together with frame generation.'
+    if name == 'frame_rate_shown' and wert != 'max' and wahl['frame_generation'] != 'off' and wahl['frame_rate'] != 'max' and not hier:
+        meist = 2*int(wahl['frame_rate'])          # zu jedem echten Bild eines dazu
+        return 'A frame rate of %s gives %d at most.' % (wahl['frame_rate'], meist) if int(wert) > meist else ''
     return hier
 
 
 def mitziehen(wunsch, klar, lage=None, vorher=None):
     """Der Wunsch, nachdem jemand `klar` selbst gewaehlt hat, `vorher` ist der davor. Wer die Ausgabe aendert, meint nicht die innere Groesse von vorher: Sie
-    wird zur Vorgabe der neuen Ausgabe. Wer nur dieselbe noch einmal nennt, behaelt seine."""
+    wird zur Vorgabe der neuen Ausgabe. Wer nur dieselbe noch einmal nennt, behaelt seine.
+
+    Gilt auf diesem Mac statt der gewuenschten Konsole die andere, dann mit ihrer eigenen Groesse (angepasst). Wer dort eine Groesse waehlt, meint sie fuer die, die
+    er sieht: Von da an ist das der Wunsch, sonst spraenge jede Groesse gleich wieder zurueck."""
+    if vorher and 'console' not in klar and {'output', 'inner'} & set(klar) and sperre('console', wunsch['console'], wunsch, lage):
+        hier = angepasst(vorher, lage)[0]
+        wunsch, vorher = (dict(w, **{n: hier[n] for n in ('console', 'output', 'inner') if w is vorher or n not in klar}) for w in (wunsch, vorher))
     if 'output' not in klar or 'inner' in klar:
         return wunsch
     frei = moeglich('inner', wunsch, lage)
@@ -346,7 +372,7 @@ def moeglich(name, wahl, lage=None):
 
 
 # Was von was abhaengt: zuerst die Fassung und die Konsole, dann die Ausgabe, dann die innere Groesse
-REIHE = ('version', 'console', 'output', 'inner', 'fsr4', 'frame_rate', 'frame_generation', 'hdr', 'raytracing', 'sharpness', 'controller', 'input_guide', 'button_symbols', 'first_person',
+REIHE = ('version', 'console', 'output', 'inner', 'fsr4', 'frame_rate', 'frame_generation', 'frame_rate_shown', 'hdr', 'raytracing', 'sharpness', 'controller', 'input_guide', 'button_symbols', 'first_person',
          'display', 'prewarmed', 'm5_shaders', 'draw_distance', 'pedestrians', 'traffic', 'hud', 'log', 'log_level')
 
 
@@ -426,7 +452,7 @@ def stand(name, wert, wahl, lage=None):
     if name == 'output' and wert == '1440p' or name == 'inner' and wert == '1472x828':
         return UNTESTED, '20 test runs on 22 and 23 Dec 2026 with an older build that ran through Rosetta, none with this one.'
     if name == 'inner' and wert == 'game':
-        return UNTESTED, 'Never run. The game probably uses its own upscaler then instead of FSR 4.'
+        return UNTESTED, probiert(dict(wahl, inner=wert)) if s else 'Never run. The game probably uses its own upscaler then instead of FSR 4.'
     if name == 'fsr4' and wert == 'on' and lage is not None and lage.fsr4_laenger():
         return UNTESTED, lage.fsr4_laenger()
     if name == 'fsr4' and wert == 'on' and not s and lage is not None and lage.orte.geholte_notizen and not GEHOLTE_NOTIZEN_GEFAHREN:
@@ -444,8 +470,12 @@ def stand(name, wert, wahl, lage=None):
         return UNTESTED, 'Nobody has played with it at this size yet.'
     if name == 'frame_generation' and wert != 'off' and wahl['frame_rate'] != '30':
         return UNTESTED, 'It was only driven with a frame rate of 30.'
+    if name == 'frame_rate_shown' and wert != 'max':
+        return UNTESTED, '%d of them are real%s. Never run in the game yet.' % (int(wert)//2, ', so the controls react more slowly'*(int(wert) <= 40))
+    if (name, wert) == ('hdr', 'on') and wahl['frame_generation'] != 'off':
+        return UNTESTED, 'Together with frame generation it was only checked in saved pictures so far.'
     if (name, wert) == ('hdr', 'on'):
-        return UNTESTED, 'Checked in the game on an M5 Pro, but only in saved pictures. Nobody has seen it on a screen yet.'
+        return UNTESTED, 'We looked at it for a few minutes only, on the screen of one M5 Pro.'
     if name == 'raytracing' and wert == 'off':
         return UNTESTED, ('Every run used ray tracing. Some shaders are only needed without it. If they are not prepared yet, the game '
                           'builds them while you play.')

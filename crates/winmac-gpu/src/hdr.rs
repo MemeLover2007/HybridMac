@@ -60,9 +60,40 @@ fn alone_after(count: u32, marks: u64, interface: bool) -> u32 {
     }
 }
 
+/// So many pictures of the world in PQ in a row, about 20 s, until the hint
+/// comes: the flight over the city while a save loads counts as well, and
+/// behind it the picture is black for a moment. One more: it came.
+const HINT_AFTER: u32 = 600;
+/// A picture of the world has thousands of draws, one of a menu or of loading
+/// a few hundred at most.
+const WORLD_DRAWS: u64 = 1000;
+static HINT: AtomicU32 = AtomicU32::new(0);
+
+/// `count` after one more picture with this many `draws`.
+fn hint_after(count: u32, pq: bool, draws: u64) -> u32 {
+    match count {
+        HINT_AFTER.. => count,
+        n if pq && draws >= WORLD_DRAWS => n + 1,
+        _ => 0,
+    }
+}
+
+/// True once, some seconds into the first world in HDR, if the launcher asks
+/// for it (`WINMAC_HDR_HINT=1`: until HDR was seen on this Mac): the time to
+/// say where the title keeps its own HDR settings.
+pub fn hint_due() -> bool {
+    static ASKED: OnceLock<bool> = OnceLock::new();
+    *ASKED.get_or_init(|| crate::switch::on("WINMAC_HDR_HINT"))
+        && HINT.compare_exchange(HINT_AFTER, HINT_AFTER + 1, Ordering::Relaxed, Ordering::Relaxed).is_ok()
+}
+
 /// A present with these [`marks`], and whether an interface goes over it.
 #[cfg(windows)]
 pub(crate) fn seen(marks: u64, interface: bool) {
+    HINT.store(
+        hint_after(HINT.load(Ordering::Relaxed), marks & 1 != 0, crate::queue::last_presented().1),
+        Ordering::Relaxed,
+    );
     let before = ALONE.load(Ordering::Relaxed);
     let after = alone_after(before, marks, interface);
     if after != before {
@@ -233,6 +264,21 @@ mod tests {
     /// Planes with a description that is not the one known.
     const DEEP: Said = (Some(24), None);
     const PLAIN: Said = (Some(28), None);
+
+    #[test]
+    fn the_hint_waits_for_some_seconds_of_the_world_in_hdr() {
+        let after = |pictures: &[(bool, u64)]| pictures.iter().fold(0, |n, &(pq, draws)| hint_after(n, pq, draws));
+        let world = [(true, 4000); HINT_AFTER as usize];
+        assert_eq!(after(&world), HINT_AFTER);
+        assert_eq!(after(&world[1..]), HINT_AFTER - 1);
+        // A menu, a loading screen or a picture without HDR begins anew.
+        for other in [(true, 200), (false, 4000)] {
+            assert_eq!(after(&[&world[1..], &[other]].concat()), 0);
+            // Once it is due it stays so, and it comes once.
+            assert_eq!(after(&[&world[..], &[other, (true, 4000)]].concat()), HINT_AFTER);
+            assert_eq!(hint_after(HINT_AFTER + 1, other.0, other.1), HINT_AFTER + 1);
+        }
+    }
 
     #[test]
     fn only_a_title_that_heard_yes_and_draws_in_10_bits_has_pq_planes() {

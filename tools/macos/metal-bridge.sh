@@ -4789,9 +4789,10 @@ static int fg_plan_two(u64 now)
     if (!fg_pacing() || !(least > 0.0005)) return -1;          // or a screen nobody knows
     static double limit = -1;
     if (limit < 0) {
-        const char *e = getenv("WINMAC_FRAME_HZ");
-        const double most = e && e[0] ? atof(e) : 30;
+        const char *e = getenv("WINMAC_FRAME_HZ"), *s = getenv("WINMAC_FRAME_HZ_SHOWN");
+        const double most = e && e[0] ? atof(e) : 30, shown = s ? atof(s) : 0;
         limit = most > 0 ? 1 / most : 0;        // "max": none
+        if (shown > 0) limit = fmax(limit, 2 / shown);          // real and made ones together: every other one is the title's
     }
     os_unfair_lock_lock(&spacing_lock);
     const int new = fg_plan.least != least || fg_plan.fine != fine;

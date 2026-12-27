@@ -409,6 +409,9 @@ impl Driving {
 
 const KEYS_ARE_THERE: &str = "F10 (fn+F10) shows which key is which button";
 
+/// mac: once, in the first world drawn in HDR (`winmac_gpu::hdr::hint_due`).
+const HDR_IS_ON: [&str; 2] = ["HDR is on", "How bright it gets you choose in the game: Pause, Settings, Display, HDR"];
+
 /// mac: lines at the top of the picture for a few seconds.
 #[derive(Default)]
 struct Notice {
@@ -1103,6 +1106,9 @@ impl State {
     ) -> Vec<Event> {
         let now = now();
         self.notice.step(now);
+        if self.notice.until == 0 && winmac_gpu::hdr::hint_due() {
+            self.notice.say(&HDR_IS_ON, now);
+        }
         let mut events = std::mem::take(&mut self.pending);
         let there = pads.map(|pad| pad.is_some());
         // A wireless receiver answers for a switched-off pad with an all-zero

@@ -120,15 +120,23 @@
    "why": "our own two passes for WINMAC_CLOUD_MOTION: the middle of nine points, and one motion laid over another"
   },
   "tools/metal/bridge/fg-guard.h": {
-   "sum": "d2c590a598b2 3dfbfa1ea840",
-   "why": "the guard of a made picture for frame generation, from the public WinMac, 667c877"
+   "sum": "d2c590a598b2 3dfbfa1ea840 eff2b51fca61",
+   "why": "the guard of a made picture for frame generation, from the public WinMac, 667c877; the part for HDR is our own"
   },
   "tools/metal/bridge/fg-marks.h": {
    "sum": "84950b253073",
    "why": "our own programs for frame generation: they find small marks that stand alone among the displays of a title and draw them half way on a made picture"
   },
+  "tools/metal/bridge/hdr-fg-programs.h": {
+   "sum": "1cdaacee51a2",
+   "why": "our own programs of HDR with frame generation: they keep the light of a picture for MetalFX or Redstone and draw the displays of a title over it"
+  },
+  "tools/metal/bridge/hdr-fg.h": {
+   "sum": "d47608fad528",
+   "why": "puts the programs of the present step, of the marks and of HDR with frame generation into one text; no program of its own"
+  },
   "tools/metal/bridge/hdr-programs.h": {
-   "sum": "86785809c9fc",
+   "sum": "4f760f061bbc",
    "why": "our own programs of HDR output: they turn the colours of the present step into light, by the formulas of public standards"
   },
   "tools/metal/bridge/hdr.h": {

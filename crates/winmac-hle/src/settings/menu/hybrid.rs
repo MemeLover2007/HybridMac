@@ -51,6 +51,7 @@ fn inherited(opt: &Opt) -> String {
         Target::FrameGeneration => now(Live::FrameGeneration),
         Target::PresentFilter => now(Live::PresentFilter),
         Target::FrameCounter => now(Live::FrameCounter),
+        Target::HdrLook => now(Live::HdrLook),
         Target::FirstPerson => Some(u32::from(crate::first_person::on())),
         Target::Upscaler | Target::Control(_) => None,
     };

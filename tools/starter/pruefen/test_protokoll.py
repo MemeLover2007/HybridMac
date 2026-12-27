@@ -448,7 +448,7 @@ class Paket(MitLauf):
     def test_ordner_der_ersten_fassung(self):
         """Nach einem Absturz und einem Update liegt noch ein Laufordner der Fassung davor da. Der Knopf und der naechste Start packen auch ihn.
         Was es damals nicht gab, gilt als Vorgabe."""
-        soll = {n: x for n, x in dict(o.STANDARD, log='on', log_level='high').items() if n != 'm5_shaders'}      # die Einstellung hat ein M5 nicht
+        soll = {n: x for n, x in dict(o.STANDARD, log='on', log_level='high', hdr='off').items() if n != 'm5_shaders'}      # die hat ein M5 nicht, und HDR war aus
         for packen in (lambda run: protokoll.packen(run, self.orte), lambda run: lauf.nachholen(self.orte)):
             run = self.lauf(bilder=400, code=5)
             start = json.loads((run/'Start.json').read_text())
@@ -831,7 +831,7 @@ class Benchmark(MitLauf):
             pfade.append(Path(a['path']))
             self.assertEqual(protokoll.lesen(pfade[-1])[0]['settings'].get('m5_shaders'), soll)
             self.assertEqual('M3/M4 Experimental Shader Speedup' in a['summary'], soll is not None)
-            self.assertEqual('prepared shaders, M3/M4 Experimental Shader Speedup on\n' in bericht.machen(pfade[-1], self.orte, 'world')['text'], wert == 'on')
+            self.assertEqual('prepared shaders, HDR on, M3/M4 Experimental Shader Speedup on\n' in bericht.machen(pfade[-1], self.orte, 'world')['text'], wert == 'on')
         self.zip_aendern(pfade[1], lambda s, teile: s['settings'].pop('m5_shaders'))
         self.assertRegex(self.auswerten(*pfade[1:]), r'm5_shaders +off -> on')
 

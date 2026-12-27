@@ -70,6 +70,31 @@ fn asked() -> Option<(Duration, bool)> {
     *ASKED.get_or_init(|| Some((asked_interval(std::env::var("WINMAC_FRAME_HZ").ok().as_deref())?, crate::switch::on("WINMAC_FRAME_HZ_NOW"))))
 }
 
+/// The interval a value of `WINMAC_FRAME_HZ_SHOWN` asks for: so many real and made pictures a second
+/// together. One is made between every two real ones, so the title draws half of them.
+fn shown_interval(hz: Option<&str>) -> Option<Duration> {
+    let hz = hz.map(str::trim)?.parse().ok()?;
+    Duration::from_secs(2).checked_div(hz).filter(|interval| !interval.is_zero())
+}
+
+/// `WINMAC_FRAME_HZ_SHOWN=<n>`: while frame generation is on, no more than `n` pictures a second, the
+/// real and the made ones together. It only holds the title back: what `WINMAC_FRAME_HZ` or the title
+/// itself allows still counts. Unset, there is no such limit.
+fn shown() -> Option<Duration> {
+    static SHOWN: std::sync::OnceLock<Option<Duration>> = std::sync::OnceLock::new();
+    *SHOWN.get_or_init(|| shown_interval(std::env::var("WINMAC_FRAME_HZ_SHOWN").ok().as_deref()))
+}
+
+/// `interval`, or the longer one that the limit of `shown` pictures needs while some are `made`.
+fn together(interval: Duration, shown: Option<Duration>, made: bool) -> Duration {
+    shown.filter(|_| made).map_or(interval, |least| interval.max(least))
+}
+
+/// Whether pictures are made between the title's, as the bridge last said.
+fn made() -> bool {
+    crate::live::state(crate::live::Live::FrameGeneration).is_some_and(|(kind, _)| kind != 0)
+}
+
 /// Whether `WINMAC_FRAME_HZ` asks for another rate.
 pub fn rate_asked() -> bool {
     asked().is_some()
@@ -165,21 +190,34 @@ impl World {
 
 static WORLD: Mutex<World> = Mutex::new(World { there: false, against: 0 });
 
-/// A frame with this many draws was presented: the clock's rate for the next ones (`WINMAC_FRAME_HZ`).
+/// A frame with this many draws was presented: the clock's rate for the next ones (`WINMAC_FRAME_HZ`,
+/// `WINMAC_FRAME_HZ_SHOWN`).
 /// `ready`: what is counted in frames after the start is over (`metal::memory`, the sweep of unused
 /// memory), so a faster clock cannot shorten it.
 #[cfg_attr(not(windows), allow(dead_code))]
 pub(crate) fn pace(draws: u64, ready: bool) {
-    if asked().is_none() {
+    if asked().is_none() && shown().is_none() {
         return;
     }
     let world = WORLD.lock().unwrap_or_else(|e| e.into_inner()).frame(draws) && ready;
     let mut clock = clock();
     let Some(c) = clock.as_mut() else { return };
-    let interval = interval_of(c.own, known(c.own), world);
+    let made = made();
+    let interval = together(interval_of(c.own, known(c.own), world), shown(), made);
     hold_least_step(interval < c.own);
+    if let Some(least) = shown().filter(|_| made) {
+        static SAID: std::sync::Once = std::sync::Once::new();
+        SAID.call_once(|| tracing::info!(?least, "real and made pictures together have a limit"));
+    }
     if interval != c.interval {
-        tracing::info!(?interval, own = ?c.own, draws, "frame interval {}", if interval < c.interval { "raised" } else { "the title's own again" });
+        let what = if interval == c.own {
+            "the title's own again"
+        } else if interval < c.interval {
+            "raised"
+        } else {
+            "longer, for the made pictures"
+        };
+        tracing::info!(?interval, own = ?c.own, draws, "frame interval {what}");
         *c = Clock { start: Instant::now(), interval, own: c.own, first: handed_out() };
     }
 }
@@ -208,7 +246,7 @@ pub(crate) extern "system" fn set_interval(
         0 => SIXTIETH,
         us => Duration::from_micros(u64::from(us)),
     };
-    let interval = interval_of(requested, known(requested), false);
+    let interval = together(interval_of(requested, known(requested), false), shown(), made());
     if interval != requested {
         tracing::info!(?interval, ?requested, "frame interval override");
     } else {
@@ -418,6 +456,26 @@ mod tests {
             (slow, false, true, slow),
         ] {
             assert_eq!(interval_of(own, Some((wish, now)), world), counts, "{wish:?} {now} {world}");
+        }
+    }
+
+    #[test]
+    fn real_and_made_pictures_share_a_limit_while_some_are_made() {
+        let us = Duration::from_micros;
+        let (title, sixty) = (us(33_333), us(16_667));
+        // 80 are 40 real ones and 40 made ones.
+        assert_eq!(shown_interval(Some(" 80 ")), Some(Duration::from_millis(25)));
+        assert_eq!(together(sixty, shown_interval(Some("80")), true), Duration::from_millis(25));
+        // No more than the title or the other limit allows.
+        assert_eq!(together(title, shown_interval(Some("80")), true), title);
+        // Less than the title's own rate counts too, for a slow Mac.
+        assert_eq!(together(title, shown_interval(Some("50")), true), Duration::from_millis(40));
+        assert_eq!(together(title, shown_interval(Some("30")), true).as_micros(), 66_666);
+        // Nothing made, or no limit: as before.
+        assert_eq!(together(sixty, shown_interval(Some("30")), false), sixty);
+        assert_eq!(together(sixty, None, true), sixty);
+        for no in [None, Some(""), Some("0"), Some("-60"), Some("max"), Some("60 Hz")] {
+            assert_eq!(shown_interval(no), None, "{no:?}");
         }
     }
 

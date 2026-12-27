@@ -59,7 +59,7 @@ def erste_wahl(lage):
 def auswahl_lesen(lage, klar=()):
     """Die zuletzt gewünschte Einstellung, beim ersten Mal die erste Wahl. `klar`: was jemand gerade selbst verlangt. Was dieser Mac gar nicht zeigt, zählt
     nicht: Die Datei kann von einem anderen kommen."""
-    lage.log_gewaehlt, lage.bilder_gewaehlt = 'log' in klar, 'frame_generation' in klar
+    lage.log_gewaehlt, lage.bilder_gewaehlt, lage.hdr_gewaehlt = 'log' in klar, 'frame_generation' in klar, 'hdr' in klar
     try:
         gemerkt = o.gemerkt(json.loads((lage.orte.ordner/'auswahl.json').read_text(encoding='utf-8')))
         wunsch = o.fertig({n: w for n, w in gemerkt.items() if o.gibt_es(n, lage.familie)})

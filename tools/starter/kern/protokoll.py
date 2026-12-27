@@ -300,7 +300,7 @@ def fassung_text(orte, name):
 
 def zusammenfassung(run, orte, d, notiz):
     start, end = (json.loads((run/n).read_text(encoding='utf-8')) if (run/n).is_file() else {} for n in ('Start.json', 'Ende.json'))
-    wahl = dict(o.STANDARD, **(start.get('wahl') or {}))        # der Ordner kann von einer Fassung sein, die noch nicht jede Option kannte
+    wahl = {**o.STANDARD, 'hdr': 'off', **(start.get('wahl') or {})}        # der Ordner kann von einer Fassung sein, die noch nicht jede Option kannte
     g, w = start.get('geraet') or {}, end.get('wache') or {}
     angaben, p = start.get('angaben') or {}, end.get('protokoll') or {}
     ram = tafel(run/'ram.tsv')

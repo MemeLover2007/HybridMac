@@ -8,6 +8,11 @@ riet fuer jeden anderen zu "Xbox", dem Weg ueber Wine. Heute nimmt der direkte W
 
 Und das Session log geht an. Frueher war es von sich aus aus, und "off" steht in jeder auswahl.json von damals, auch wenn es nie jemand gewaehlt hat.
 
+HDR geht ebenso an. Es wirkt nur auf einem Schirm, der es zeigen kann, sonst bleibt das Bild, wie es war.
+
+Wer "Series S" gewaehlt hat, behaelt deren Groesse: 1080p aus 1280 x 720. Eine andere konnte sie frueher nicht, gespeichert blieb aber, was vorher eingestellt war.
+Das kommt ohne einen Satz, denn es laeuft weiter wie bisher.
+
 Und wo wir AMD Redstone empfehlen, gehen die Zwischenbilder damit an, sobald Setup es geholt hat. Vorher ging es nicht, und "off" steht in jeder Auswahl, die bis
 dahin gespeichert wurde. Wer Apple MetalFX hat oder die Zwischenbilder mit dieser Fassung selbst einstellt, hat gewaehlt."""
 import os
@@ -18,6 +23,8 @@ SATZ = ('Your choice "Xbox" is now "Controller". It takes every controller that 
         'that is the old way.')
 LOG_AN = 'The session log is on from now on: after a game you can share with one click how it ran. Nothing is sent by itself.'
 SATZ_LOG = LOG_AN+' You can switch it off on the tab Performance.'
+SATZ_HDR = ('HDR is on from now on, if your screen can show it: brighter sun, sky and lamps. How bright they get you choose in the game, under Settings, Display, HDR calibration. '
+            'You can switch it off on the tab Picture.')
 SATZ_REDSTONE = ('Frame generation is on from now on, with AMD Redstone: it is ready, and we recommend it for your Mac. If you like it better without, choose "Off" or '
                  '"Apple MetalFX".')
 NUR_DUALSENSE = 'This version takes a DualSense only. For another one choose "Controller (backup)", or run Setup once.'
@@ -41,20 +48,35 @@ def log_merker(orte):
     return orte.ordner/'log-umgestellt'
 
 
+def hdr_merker(orte):
+    return orte.ordner/'hdr-umgestellt'
+
+
+def hdr_gesehen(orte):
+    """Steht da, sobald ein Spiel hier in HDR gelaufen ist (lauf.py). Bis dahin sagt es im Spiel ein Mal, wo man HDR einstellt."""
+    return orte.ordner/'hdr-gesehen'
+
+
+def groessen_merker(orte):
+    return orte.ordner/'groessen-umgestellt'
+
+
 def redstone_merker(orte):
     """Ebenso, sobald Redstone einmal so anging oder jemand die Zwischenbilder selbst einstellt. Solange beides nicht war, wartet der Umstieg."""
     return orte.ordner/'redstone-umgestellt'
 
 
 def redstone_kommt(lage, wunsch):
-    """Geht Redstone hier von selbst an, sobald es da ist? Nicht bei HDR: Beides zugleich geht nicht, und HDR hat jemand selbst gewaehlt."""
-    return lage.fuer_redstone and (wunsch['frame_generation'], wunsch['hdr']) == ('off', 'off') and not lage.bilder_gewaehlt and not redstone_merker(lage.orte).exists()
+    """Geht Redstone hier von selbst an, sobald es da ist?"""
+    return lage.fuer_redstone and wunsch['frame_generation'] == 'off' and not lage.bilder_gewaehlt and not redstone_merker(lage.orte).exists()
 
 
 def gelesen(lage, wunsch, klar=()):
     """Die gespeicherte Auswahl, so wie sie heute gilt. Geschrieben wird hier nichts, darum stehen die Saetze da, bis jemand startet oder etwas einstellt.
     `klar`: was jemand gerade selbst verlangt, das gilt sofort. Beim Original bleibt das Log, wie es war, und der Umstieg wartet, bis jemand den Hybrid nimmt."""
     darf = os.access(lage.orte.ordner, os.W_OK)
+    if wunsch['console'] == 's' and ('console' not in klar or klar['console'] == 's') and not groessen_merker(lage.orte).exists():
+        wunsch = dict(wunsch, output='1080p', inner=o.VORGABE_INNEN['1080p'])
     if 'controller' not in klar:
         lage.umgestellt = wunsch['controller'] == 'xbox' and not aelter(lage) and not merker(lage.orte).exists() and darf
     fassung = klar['version'] if 'version' in klar else wunsch['version']
@@ -62,7 +84,10 @@ def gelesen(lage, wunsch, klar=()):
     wunsch = dict(wunsch, **dict(controller='dualsense') if lage.umgestellt else {}, **dict(log='on') if lage.log_umgestellt else {})
     dann = dict(wunsch, **o.gemerkt(dict(klar)))        # was davon nicht geht, sagt gleich der, der danach fragt
     lage.redstone_umgestellt = darf and fassung != 'original' and redstone_kommt(lage, dann) and lage.redstone_empfohlen(o.angepasst(dann, lage)[0])
-    return dict(wunsch, frame_generation='redstone') if lage.redstone_umgestellt else wunsch
+    wunsch = dict(wunsch, frame_generation='redstone') if lage.redstone_umgestellt else wunsch
+    lage.hdr_umgestellt = (darf and fassung != 'original' and wunsch['hdr'] == 'off' and not lage.hdr_gewaehlt and not hdr_merker(lage.orte).exists() and
+                           not o.sperre('hdr', 'on', dict(wunsch, version=fassung), lage))       # ein aelteres Programm kann es noch nicht, dann wartet der Umstieg
+    return dict(wunsch, hdr='on') if lage.hdr_umgestellt else wunsch
 
 
 def festhalten(lage, wunsch):
@@ -70,8 +95,11 @@ def festhalten(lage, wunsch):
     der Umstieg bei jedem Start wieder, auch zu dem, der laengst selbst gewaehlt hat."""
     if not aelter(lage) and not steht(merker(lage.orte)) and lage.umgestellt:       # beim aelteren Programm ohne Merker: Der Umstieg kommt noch
         lage.umgestellt, wunsch = False, dict(wunsch, controller='xbox')
+    steht(groessen_merker(lage.orte))
     if (wunsch['version'] != 'original' or lage.log_gewaehlt) and not steht(log_merker(lage.orte)) and lage.log_umgestellt:
         lage.log_umgestellt, wunsch = False, dict(wunsch, log='off')
+    if (lage.hdr_umgestellt or lage.hdr_gewaehlt or wunsch['hdr'] == 'on') and not steht(hdr_merker(lage.orte)) and lage.hdr_umgestellt:
+        lage.hdr_umgestellt, wunsch = False, dict(wunsch, hdr='off')
     if (lage.redstone_umgestellt or lage.bilder_gewaehlt) and not steht(redstone_merker(lage.orte)) and lage.redstone_umgestellt:
         lage.redstone_umgestellt, wunsch = False, dict(wunsch, frame_generation='off')
     return wunsch
@@ -89,9 +117,10 @@ def satz(lage, wunsch, option):
     """Was zu dieser Option zu sagen ist, solange der Umstieg nicht gespeichert ist, '' = nichts. Im Fenster steht es bei ihr (fenster.py)."""
     return (SATZ if option == 'controller' and lage.umgestellt and wunsch['controller'] == 'dualsense' else
             SATZ_LOG if option == 'log' and lage.log_umgestellt and wunsch['log'] == 'on' else
+            SATZ_HDR if option == 'hdr' and lage.hdr_umgestellt and wunsch['hdr'] == 'on' else
             SATZ_REDSTONE if option == 'frame_generation' and lage.redstone_umgestellt and wunsch['frame_generation'] == 'redstone' else '')
 
 
 def saetze(lage, wunsch):
     """Im Terminal stehen sie bei den anderen."""
-    return [s for s in (satz(lage, wunsch, n) for n in ('controller', 'log', 'frame_generation')) if s]
+    return [s for s in (satz(lage, wunsch, n) for n in ('controller', 'log', 'frame_generation', 'hdr')) if s]

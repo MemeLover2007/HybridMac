@@ -137,10 +137,19 @@ class Belege(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             p = Path(d)/'Spiel.log'
             for inhalt, soll in ((ja, (True, '')), (nein % 'the screen did not answer'+ja, (True, '')), ('x\n', (False, 'the game kept its usual picture')),
-                                 (nein % 'the screen did not answer'+nein % 'the screen shows less than twice white', (False, 'the screen shows less than twice white'))):
+                                 (nein % 'its programs could not be made', (False, 'its programs could not be made')),
+                                 # Es ist von sich aus an: Ohne einen Schirm dafuer ist das gewohnte Bild kein Fehler, und niemand liest etwas davon
+                                 (nein % 'the screen did not answer', (None, None)), (nein % 'the screen shows less than twice white', (None, None))):
                 p.write_text(inhalt)
                 belegt, mehr = nachher.belege(p, an)
-                self.assertEqual((belegt['hdr'], mehr['kein_hdr']), soll, inhalt)
+                self.assertEqual((belegt.get('hdr'), mehr.get('kein_hdr')), soll, inhalt)
+                self.assertFalse(mehr['hdr_gesagt'])
+            for grund in ('the screen did not answer', 'the screen shows less than twice white'):
+                self.assertIn('"%s"' % grund, text)
+            quelle = (REPO/'crates/winmac-hle/src/modules/gameinput.rs').read_text(encoding='utf-8')
+            self.assertTrue('["HDR is on", ' in quelle and 'tracing::info!("notice: {}", lines.join(" / "))' in quelle)
+            p.write_text(ja+'2026-12-27T16:00:00Z  INFO winmac_hle::modules::gameinput: notice: HDR is on / How bright\n')
+            self.assertTrue(nachher.belege(p, an)[1]['hdr_gesagt'])
             belegt, mehr = nachher.belege(p, {n: w for n, w in o.STANDARD.items() if n != 'hdr'})
             self.assertFalse('hdr' in belegt or 'kein_hdr' in mehr)
 

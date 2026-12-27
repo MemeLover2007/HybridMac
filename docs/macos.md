@@ -499,6 +499,7 @@ The launcher's other native Metal memory defaults (`WINMAC_MIPS_ON_CARD`, `WINMA
 | `WINMAC_PRESENT_PLANE=<n>`, `WINMAC_PRESENT_COMPOSITE=1`, `WINMAC_PRESENT_MAX=<W>x<H>` | See "Presented planes". |
 | `WINMAC_RENDER_AT=<W>x<H>` | Off unless set. The size the title renders at as a Series S, or as a Series X with `WINMAC_SERIES_X_TEMPORAL=1`: 1280x720, 1472x828, 1664x936, 1920x1080 or 2560x1440, as far as it goes with `WINMAC_OUTPUT` (see [tuning.md](tuning.md)). Only short runs so far. |
 | `WINMAC_FRAME_HZ=40`, `=60`, `=max` | Off unless set. The most frames a second in the loaded world, in place of the 30 the title asks for. Menus keep the title's interval, and with `WINMAC_WRAP_COLD_REAP=1` so does about the first minute in the world. Only short runs so far, with `max` and standing still. |
+| `WINMAC_FRAME_HZ_SHOWN=<n>` | Off unless set. With frame generation: the most pictures a second, real and made ones together, so the title draws half of them. See [tuning.md](tuning.md). Not tried in the game yet. |
 | `WINMAC_FRAME_HZ_NOW=1` | Off. With `WINMAC_FRAME_HZ`: that rate counts from the first frame on, in menus and loading screens too. For tests. |
 
 ### Diagnostics of the picture

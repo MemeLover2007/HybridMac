@@ -253,6 +253,7 @@ int main(void) { @autoreleasepool {
     setenv("WINMAC_HDR_LOOK", "1", 1);
     u64 peak;
     CHECK(hdr_ask(&peak), "no HDR pipelines");
+    atomic_store(&hdr_p3, 0);       // `add_texel` has the numbers for a screen with the colours of BT.709, whatever this Mac's has
     check_overlay(menu, bitmap, 1, 0, HDR_SCENE_PQ);
     check_overlay(menu, bitmap, 1, 1, HDR_SCENE_PQ | HDR_OVERLAY_PQ);
     check_overlay(menu, bitmap, 0, 1, HDR_SCENE_PQ | HDR_OVERLAY_PQ);

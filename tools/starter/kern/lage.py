@@ -109,6 +109,7 @@ class Lage:
         self.familie = self.geraet.get('familie')
         self.umgestellt = False         # war die gespeicherte Auswahl noch "Xbox" und gilt jetzt als "Controller"? (umstieg.py)
         self.log_umgestellt = self.log_gewaehlt = False         # ebenso: war das Session log noch aus wie frueher? Oder sagt gerade jemand selbst, wie er es will?
+        self.hdr_umgestellt = self.hdr_gewaehlt = False         # und fuer HDR
         self.redstone_umgestellt = self.bilder_gewaehlt = False         # und fuer die Zwischenbilder, sobald AMD Redstone da ist
         self.merker = {}
 
@@ -129,7 +130,7 @@ class Lage:
             return 'Needs an M3 chip or newer.'
         if wert == 'on' and not o.gibt_es(name, self.familie):
             return 'An M5 always runs like this.' if (self.familie or 0) >= M5 else 'Only for M3 and M4.'
-        if name == 'console' and wert == 'x' and (self.geraet.get('ram_gib') or RAM_X) < RAM_X:
+        if (name, wert) in (('console', 'x'), ('output', '4k')) and (self.geraet.get('ram_gib') or RAM_X) < RAM_X:         # 4K auch nicht als Series S
             return 'Needs %d GB of memory.' % RAM_X
         x = self.pruefung.get(KENNUNG.get((name, wert)), {})
         return (x.get('grund') or 'Does not work on this Mac.') if x.get('geht') == 'nein' else ''
@@ -244,8 +245,10 @@ class Lage:
             return self.einmal('zwischenbilder', teile.hybrid.ohne_zwischenbilder)
         if (name, wert) == ('frame_generation', 'redstone'):
             return self.einmal('ohne_redstone', teile.hybrid.ohne_redstone)
+        if name == 'frame_rate_shown' and wert != 'max':
+            return self.einmal('bildgrenze', teile.hybrid.ohne_bildgrenze)
         if (name, wert) == ('hdr', 'on'):
-            return self.einmal('hdr', teile.hybrid.ohne_hdr)
+            return self.einmal('hdr', teile.hybrid.ohne_hdr) or (self.einmal('hdr_fg', teile.hybrid.ohne_hdr_fg) if wahl['frame_generation'] != 'off' else '')
         if (name, wert) == ('first_person', 'on'):
             return self.einmal('ohne_ichperspektive', teile.hybrid.ohne_ichperspektive)
         if name == 'button_symbols' and wert in ('playstation', 'keyboard'):

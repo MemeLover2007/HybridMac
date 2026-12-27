@@ -516,6 +516,7 @@ struct OptionRow: View {
     var note = ""
     var reasons = true      // why something is grey; without it the card says so
     var explained = false   // a question mark beside the name says what it does
+    var saysWhy = false     // its menu says it, see OptionControl
 
     /// Of a choice between sizes only what this Mac lacks: the rest follows from the other settings. A grey switch always says why, and so does
     /// a choice with nothing left to choose. Values that are grey for the same reason share a line.
@@ -544,7 +545,7 @@ struct OptionRow: View {
                         if explained { Explained(options: [option]) }
                     }
                     Badge(option: option)
-                    OptionControl(option: option).fixedSize()
+                    OptionControl(option: option, saysWhy: saysWhy).fixedSize()
                 }
                 if !option.values.isEmpty { Percent(option: option) }
             }

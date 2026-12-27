@@ -38,8 +38,7 @@ KONSOLE = {'x': 'Xbox Series X', 's': 'Xbox Series S'}
 def ziel(wahl):
     """Wie viele Bilder je Sekunde das Spiel hoechstens macht: 30, so viele verlangt es selbst, ausser im Starter ist eine andere Grenze gewaehlt. None = keine.
     Logs der Fassungen davor kennen die Einstellung nicht, und das Original hat sie nicht: Dort sind es immer 30."""
-    w = str(wahl.get('frame_rate', '30'))
-    return 30 if wahl.get('version') == 'original' else int(w) if w.isdigit() else None
+    return 30 if wahl.get('version') == 'original' else o.echte_bilder(wahl)
 
 
 def andere_grenze(wahl):
@@ -248,7 +247,7 @@ def text(s, b, szene, notiz=''):
     nochmal = stand+(', shaders prepared with "Make native", then Benchmark in the window or ./Start.command start --benchmark %s' % fest['profile'] if fest else
                      ', these settings, shaders prepared with "Make native", this scene for 5 minutes or more with the session log on')
     return '\n'.join(z+['', 'Measured: every real frame the graphics chip finished, %s, nothing picked out.%s' % (
-                            wann, ' Menus count too, and they always run at 30.' if andere_grenze(w) else ''),
+                            wann, ' Menus count too, and they always run at 30.' if (ziel(w) or 99) > 30 else ''),
                         'n, min, p5, p10, med and mean are windows of %d seconds. native_fps is frames by time, median_fps the median frame time.' % FENSTER_S,
                         'To repeat it: %s.' % nochmal])+'\n'
 

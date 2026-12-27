@@ -278,20 +278,31 @@ struct Click {
         check("a button for Redstone alone is on the page", faults(starter.status!.withoutRedstone, Lines.pages(Starter(status: starter.status!.withoutRedstone, shaders: nil))).isEmpty)
         let bad = others.compactMap { other in faults(other, Lines.pages(Starter(status: other, shaders: nil))).first.map { "\(other.mac.line): \($0)" } }
         check("whatever is grey says why, on other Macs too \(others.count) \(bad.first ?? "")", others.count > 20 && bad.isEmpty)
-        // HDR and frame generation belong to no profile, and generated frames switch HDR off, with the reason
+        // HDR and frame generation belong to no profile, and they go together
+        starter.set("hdr", to: .name("off"))
+        await wait("HDR is off, and it is still Standard") { starter.status?.choice["hdr"] == .name("off") && starter.status?.profile == "standard" }
         starter.set("hdr", to: .name("on"))
         await wait("HDR is on, and it is still Standard") { starter.status?.choice["hdr"] == .name("on") && starter.status?.profile == "standard" }
+        let limited = "Limit with frame generation"
+        check("without generated frames there is no limit for them", !Lines(PicturePage(), starter).texts.contains(limited))
         starter.set("frame_generation", to: .name("on"))
-        await wait("generated frames switch HDR off, and it is still Standard") {
-            starter.status?.choice["frame_generation"] == .name("on") && starter.status?.choice["hdr"] == .name("off") && starter.status?.profile == "standard"
+        await wait("generated frames leave HDR on, and it is still Standard") {
+            starter.status?.choice["frame_generation"] == .name("on") && starter.status?.choice["hdr"] == .name("on") && starter.status?.profile == "standard"
         }
-        check("its card says why", reason("hdr", "on").hasPrefix("Not together with frame generation"))
+        // Their limit has a line in the same card. More than twice the frame rate it cannot be
+        check("their limit is there \(free("frame_rate_shown"))", Lines(PicturePage(), starter).texts.contains(limited) && free("frame_rate_shown") == ["max", "30", "40", "50", "60"])
+        check("what is grey says why", reason("frame_rate_shown", "80") == "A frame rate of 30 gives 60 at most.")
+        starter.set("frame_rate_shown", to: .name("40"))
+        await wait("a limit of 40, and it is still Standard") { starter.status?.choice["frame_rate_shown"] == .name("40") && starter.status?.profile == "standard" }
+        check("it says how many of them are real", Lines(PicturePage(), starter).texts.contains { $0.hasPrefix("20 of them are real") })
+        starter.set("frame_rate_shown", to: .name("max"))
+        await wait("no extra limit again") { starter.status?.choice["frame_rate_shown"] == .name("max") }
         for profile in ["compact", "standard"] {
             starter.use(profile: profile)
             await wait("the profile \(profile) leaves them on") { starter.status?.profile == profile && starter.status?.choice["frame_generation"] == .name("on") }
         }
         starter.set("frame_generation", to: .name("off"))
-        await wait("without them it goes again") { starter.status?.choice["frame_generation"] == .name("off") && reason("hdr", "on").isEmpty }
+        await wait("without them HDR stays as well") { starter.status?.choice["frame_generation"] == .name("off") && reason("hdr", "on").isEmpty }
         // The files for AMD Redstone are not part of the project. Its line in the menu says so itself and names the way, and the text of the card stays what it is
         let lines = Lines(PicturePage(), starter).texts, needs = "Needs a file from AMD, which may not be part of this project. Setup gets it: \"Get AMD Redstone\"."
         check("the menu says what AMD Redstone needs", lines.contains("AMD Redstone: \(needs)") && lines.contains { $0.hasPrefix("Adds a picture between") } && !lines.contains(needs))

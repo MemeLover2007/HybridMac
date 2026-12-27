@@ -169,6 +169,13 @@ class Fassung:
         alt = self.exe and not kennt(self.exe, 'WINMAC_HDR') or self.bruecke and not kennt(self.so, 'WINMAC_HDR_SCREEN')
         return AELTER if alt else ''
 
+    def ohne_hdr_fg(self):
+        """HDR mit Zwischenbildern kann erst eine neuere Bruecke. Die davor liesse HDR weg."""
+        return '' if self.bruecke is None or kennt(self.so, 'WINMAC_HDR_FG') else AELTER
+
+    def ohne_bildgrenze(self):
+        return '' if self.exe is None or kennt(self.exe, 'WINMAC_FRAME_HZ_SHOWN') else AELTER
+
     def ohne_ichperspektive(self):
         return '' if self.exe is None or kennt(self.exe, 'WINMAC_FIRST_PERSON') else AELTER
 

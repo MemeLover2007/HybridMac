@@ -11,7 +11,7 @@ import pwd
 import re
 from pathlib import Path
 
-from . import messlauf, optionen as o
+from . import messlauf, optionen as o, umstieg
 from .orte import kennt
 
 GRUND = json.loads((Path(__file__).resolve().parent/'grundschalter.json').read_text(encoding='utf-8'))
@@ -440,8 +440,13 @@ def bauen(wahl, lage, lauf=None):
     if wahl['frame_rate'] != '30':          # 30 verlangt das Spiel selbst, dafuer gibt es keinen Schalter
         e['WINMAC_FRAME_HZ'] = wahl['frame_rate']
         e['WINMAC_LOG'] += LOG_TAKT
-    if wahl['hdr'] == 'on':                 # ohne das steht der Schalter gar nicht da: Die Umgebung bleibt, wie sie war
-        e['WINMAC_HDR'] = '1'
+    if wahl['frame_rate_shown'] != 'max':   # auch ohne Zwischenbilder: F10 kann sie im Spiel einschalten
+        e['WINMAC_FRAME_HZ_SHOWN'] = wahl['frame_rate_shown']
+        e['WINMAC_LOG'] += LOG_TAKT*(wahl['frame_rate'] == '30')
+    if wahl['hdr'] == 'on':                 # ohne das steht kein Schalter da: Die Umgebung bleibt, wie sie war. Auf einem Schirm ohne HDR laesst es die Bruecke weg
+        e.update(WINMAC_HDR='1', WINMAC_HDR_FG='1', WINMAC_HDR_LOOK='1')        # auch mit Zwischenbildern, und dunkle Toene wie im gewohnten Bild
+        if not umstieg.hdr_gesehen(lage.orte).exists():
+            e['WINMAC_HDR_HINT'] = '1'      # ein Mal sagt das Spiel selbst, wo man es einstellt
     e['WINMAC_SHADER_HINWEIS'] = '1'        # kleine Mitteilung, solange Shader gebaut werden, statt eines ganzen Bildschirms
     eigener_wert = alias_gewaehlt(lage.orte)
     if familie(lage):
@@ -488,7 +493,8 @@ def pruefen(e, konsole, gewollt='off'):
     innen, takt = e.get('WINMAC_RENDER_AT'), e.get('WINMAC_FRAME_HZ')
     muss(innen is None or o.INNEN.get(innen) == (b, h), 'The game cannot render at %s for this output.' % innen)
     muss(takt in (None, '40', '60', 'max'), 'There is no such frame rate: %s.' % takt)
-    muss('WINMAC_HDR' not in e or gewollt == 'off', 'Generated frames do not go with HDR.')
+    muss(e.get('WINMAC_FRAME_HZ_SHOWN', 'max') in [w.id for w in o.NACH_ID['frame_rate_shown'].werte], 'There is no such limit with frame generation.')
+    muss('WINMAC_HDR' not in e or gewollt == 'off' or e.get('WINMAC_HDR_FG') == '1', 'Generated frames do not go with HDR.')
     muss(gewollt != 'redstone' or (e.get('WINMAC_FSR4'), e['WINMAC_OUTPUT'], (b, h)) == ('412', '%dx%d' % o.AUSGABE[o.REDSTONE_GROESSE[0]], o.INNEN[o.REDSTONE_GROESSE[1]])
          and e.get('WINMAC_REDSTONE_ROOT', '').startswith('/'), 'AMD Redstone only goes with FSR 4 at 1080p, rendered at 1280 × 720.')
     fremd = sorted(k for k in e if k.startswith(('WINMAC_OFFSCREEN', 'WINMAC_CODEX_', 'WINMAC_LOCAL_REPLAY', 'DYLD_', 'MTL_CAPTURE',

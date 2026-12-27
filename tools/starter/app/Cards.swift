@@ -228,6 +228,7 @@ struct SwitchCard: View {
     @Environment(Starter.self) private var starter
     let option: Status.Option
     var fixed = ""
+    var more: Status.Option?        // belongs to it: a line of its own at the bottom, while it does something
 
     var body: some View {
         let reason = option.isFixed ? option.values.first { !$0.blocked.isEmpty }?.blocked : nil
@@ -245,6 +246,7 @@ struct SwitchCard: View {
         } content: {
             Caption(fixed.isEmpty ? reason ?? text : fixed)
             GetButton(option: option)
+            if let more, more.applies { OptionRow(option: more, note: more.remark, reasons: false, saysWhy: true) }
         }
         .help(option.text)
     }

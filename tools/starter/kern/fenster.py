@@ -106,7 +106,7 @@ def aufbauen(lage, wunsch, updates=None, neu=None):
         if any(hier[n] != p['settings'][n] for n in o.IM_PROFIL):
             return False, 'Parts missing, not tested'
         return (True, 'Tested') if o.stand('fsr4', hier['fsr4'], hier, lage)[0] == o.TESTED else (False, 'Not tested yet with the title notes from Setup')
-    saetze = [s for s in (umstieg.satz(lage, wahl, n) for n in ('log', 'frame_generation')) if s]+saetze       # bei der Option auch, aber auf einer anderen Seite
+    saetze = [s for s in (umstieg.satz(lage, wahl, n) for n in ('log', 'frame_generation', 'hdr')) if s]+saetze       # bei der Option auch, aber auf einer anderen Seite
     return dict(
         v=1, repo=str(REPO), mac=dict(line=lage.zeile(), missing=[dict(name=n, reason=s) for n, s in lage.fehlliste(wahl)],
                                       hanglog='' if fuer_original else ' '.join(x for x in (umgebung.hanglog_text(lage), umgebung.speedlog_text(lage)) if x)),

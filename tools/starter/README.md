@@ -40,8 +40,8 @@ comes as the signed package of its makers, checked before it is opened, and Appl
 
 All profiles and the rules for the recommendation are in `profiles.json`. **Standard** was tested most, on an M5 Pro with 24 GB. **Compact** ran there
 once, as the benchmark with Series S. Every other one is an estimate, and all but Standard say so. A setting that this Mac cannot do is grey, with the
-reason. So is one that an older `winmac.exe` does not know, after going back to the version before, and a size that does not go with the console or the
-output you chose. With Series S a button below **Output** changes to Series X, if this Mac can do that. Without title notes, yours or the ones Setup makes,
+reason. So is one that an older `winmac.exe` does not know, after going back to the version before, and a size that does not go with the
+output you chose. Series S has the same sizes as Series X, and 4K needs 24 GB of memory with both. Without title notes, yours or the ones Setup makes,
 the game uses its own upscaler with Series X: **Standard**, **Max** and **MetalFX Max** then run at 1080p, rendered at 1280 × 720, and their texts say so.
 Your choice is kept and counts in full as soon as the parts are there. A new profile needs only an entry in that file; `pruefen/test_optionen.py` then
 checks it on twelve simulated Macs, with the private folder, without it, and with the title notes from Setup.

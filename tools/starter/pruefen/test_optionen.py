@@ -88,9 +88,9 @@ def werte(x):
 def kombinationen():
     """Alle Kombinationen der festen Werte. Die Regler wandern dabei ueber ihre Enden und die gefahrenen Werte. Zwischenbilder haengen nur am Bildweg:
     Mit ihnen genuegt je ein Controller, ein Bildschirm, eine Anzeige und eine Aufzeichnung. Ebenso bei den Groessen und
-    Bildraten, die spaeter dazukamen: Alles mit allem waeren elfmal so viele. "M3/M4 Experimental Shader Speedup", HDR, die Tastenleiste, die Knopfsymbole und die Ichperspektive aendern
-    ueberall denselben einen Schalter und haben ihre eigene Pruefung."""
-    haupt = [x for x in o.OPTIONEN if x.id not in REGLER and x.id not in ('m5_shaders', 'hdr', 'input_guide', 'button_symbols', 'first_person')]
+    Bildraten, die spaeter dazukamen: Alles mit allem waeren elfmal so viele. "M3/M4 Experimental Shader Speedup", HDR, die Grenze mit Zwischenbildern, die Tastenleiste, die Knopfsymbole und die Ichperspektive
+    aendern ueberall dieselben Schalter und haben ihre eigene Pruefung."""
+    haupt = [x for x in o.OPTIONEN if x.id not in REGLER and x.id not in ('m5_shaders', 'hdr', 'frame_rate_shown', 'input_guide', 'button_symbols', 'first_person')]
     egal = ('controller', 'display', 'prewarmed', 'hud', 'log', 'log_level')
     erste = dict(output=('1080p', '1440p'), inner=('1280x720', '1472x828', 'game'), frame_rate=('30',))
     for spaeter, nur in ((False, erste), (True, {n: (o.STANDARD[n],) for n in egal})):
@@ -126,14 +126,14 @@ class Alle(unittest.TestCase):
         # Spaeter kamen dazu: mit Series X elf Bildwege (drei bei 1080p, vier bei 1440p, vier bei 4K) und 4K nach Wahl des Spiels, mit Series S dieselben und
         # 1440p in 1472x828, dazu drei Bildraten fuer jeden Weg, die alten eingeschlossen. Zwischenbilder nicht bei 4K, also bei 7 und 8 der neuen.
         # Ohne den privaten Ordner bleibt FSR 4 aus, und mit Series X gibt es nur 1080p und 1440p nach Wahl des Spiels, ohne Zwischenbilder; mit den
-        # Angaben zum Spiel, die Setup holt, sind es alle
+        # Angaben zum Spiel, die Setup holt, sind es alle. 4K braucht 24 GB Speicher, auf dem M1 mit 16 fehlen also die fuenf Wege dorthin
         rest, raten = 3*3*2*3*2*3, 3
 
         def zahl(alte, neue, alte_mit, neue_mit):
             """Bildwege einer Konsole, dann dieselben mit Zwischenbildern"""
             return alte*rest+alte_mit+neue+neue_mit+raten*(alte+neue+alte_mit+neue_mit)
         x, s = zahl(3, 11+1, 2, 7), zahl(2, 12+1, 2, 8)
-        self.assertEqual(gesamt, {'M5 Pro 24': (x+s)*2*2, 'M4 Max 48': (x+s)*2*2, 'M1 16': s*2, 'M5 Pro 24 alone': (zahl(2, 0, 0, 0)+s)*2,
+        self.assertEqual(gesamt, {'M5 Pro 24': (x+s)*2*2, 'M4 Max 48': (x+s)*2*2, 'M1 16': zahl(2, 12+1-5, 2, 8)*2, 'M5 Pro 24 alone': (zahl(2, 0, 0, 0)+s)*2,
                                   'M5 Pro 24 with notes from Setup': (x+s)*2*2})
 
     def pruefen(self, wahl, e, a, lage):
@@ -376,7 +376,7 @@ class Alle(unittest.TestCase):
         redstone = dict(an, WINMAC_METALFX_FG='0', WINMAC_REDSTONE_FG='1', WINMAC_REDSTONE_ROOT='/x')
         u.pruefen(redstone, 'series-x', 'redstone')
         for art, falsch in (('on', {}), ('off', {}), ('on', dict(WINMAC_METALFX_FG='1')), ('redstone', dict(WINMAC_METALFX_FG='1')),       # nie beide zugleich
-                            ('redstone', dict(WINMAC_REDSTONE_FG='0')), ('redstone', dict(WINMAC_REDSTONE_ROOT='')), ('redstone', dict(WINMAC_FSR4='0')), ('redstone', dict(WINMAC_HDR='1')),
+                            ('redstone', dict(WINMAC_REDSTONE_FG='0')), ('redstone', dict(WINMAC_REDSTONE_ROOT='')), ('redstone', dict(WINMAC_FSR4='0')), ('redstone', dict(WINMAC_HDR_FG='0')), ('redstone', dict(WINMAC_FRAME_HZ_SHOWN='90')),
                             ('redstone', dict(WINMAC_RENDER_AT='1920x1080')), ('redstone', dict(WINMAC_OUTPUT='2560x1440', WINMAC_RENDER_AT='1280x720'))):
             with self.assertRaises(ValueError, msg=(art, falsch)):
                 u.pruefen({**redstone, **falsch}, 'series-x', art)
@@ -405,6 +405,7 @@ class Alle(unittest.TestCase):
             self.assertEqual(e.pop('WINMAC_NATIVE_PADS'), 'any')
             self.assertEqual([e.pop(n, None) for n in u.TABELLEN], ['1', 'close'], name)      # ueberall: wann die Tabellen der Shader geschrieben werden
             self.assertEqual(e.pop('WINMAC_CLOUD_MOTION'), '1', name)       # ueberall: die Bewegung naher Wolken fuer den Hochrechner
+            self.assertEqual([e.pop('WINMAC_HDR'+n) for n in ('', '_FG', '_LOOK', '_HINT')], ['1']*4, name)       # ueberall: HDR, wo der Schirm es zeigt
             familie, gb = MACS[name][1], MACS[name][3]
             self.assertEqual(e.pop('WINMAC_METAL_ATOMIC_ROOM', None), None if familie >= M5 else platz(gb), name)
             self.assertEqual((e['WINMAC_M4_VIS_ALIAS'], e['WINMAC_DRAIN_BEFORE']), ('3', '4fb41636') if familie == 1009 else ('1', '4fb41636:cut'), name)
@@ -429,23 +430,24 @@ class Alle(unittest.TestCase):
         self.assertFalse([k for k, p in profile.PROFILE.items() if 'm5_shaders' in p['settings']])
 
     def test_hdr(self):
-        """Von sich aus aus und in keinem Profil, denn es haengt am Bildschirm. An kommt genau ein Schalter dazu, aus steht er gar nicht da. Mit Zwischenbildern geht
-        es nicht, und wer die danach einschaltet, erfaehrt den Grund. Ein aelteres Programm oder eine aeltere Bruecke wuerde den Schalter still uebergehen"""
+        """Von sich aus an und in keinem Profil, denn es haengt am Bildschirm: Zeigt der es nicht, laesst die Bruecke es weg. Aus steht kein Schalter davon da. Mit
+        Zwischenbildern geht es zugleich. Ein aelteres Programm oder eine aeltere Bruecke wuerde die Schalter still uebergehen"""
         lage = mac()
-        self.assertEqual((o.STANDARD['hdr'], [k for k, p in profile.PROFILE.items() if 'hdr' in p['settings']]), ('off', []))
-        an, grund = dict(o.STANDARD, hdr='on'), 'Not together with frame generation.'
-        self.assertEqual((o.fehler(an, lage), o.stand('hdr', 'on', an, lage)[0], profile.profil_von(an)), ([], o.UNTESTED, 'standard'))
-        for wahl in (o.STANDARD, profile.anwenden('compact', o.STANDARD), profile.anwenden('max', o.STANDARD)):
+        self.assertEqual((o.STANDARD['hdr'], [k for k, p in profile.PROFILE.items() if 'hdr' in p['settings']]), ('on', []))
+        an = {n: (None, '1') for n in ('WINMAC_HDR', 'WINMAC_HDR_FG', 'WINMAC_HDR_LOOK', 'WINMAC_HDR_HINT')}
+        for wahl in (o.STANDARD, profile.anwenden('compact', o.STANDARD), profile.anwenden('max', o.STANDARD), dict(o.STANDARD, frame_generation='on')):
+            self.assertEqual((o.fehler(wahl, lage), o.angepasst(wahl, lage), o.stand('hdr', 'on', wahl, lage)[0]), ([], (wahl, []), o.UNTESTED))
+            self.assertEqual(profile.profil_von(dict(wahl, hdr='off')), profile.profil_von(wahl))
             aus, ein = (u.bauen(dict(wahl, hdr=x), lage)[0] for x in ('off', 'on'))
-            self.assertEqual({n: (aus.get(n), ein.get(n)) for n in {*aus, *ein} if aus.get(n) != ein.get(n)}, {'WINMAC_HDR': (None, '1')})
-        beide = dict(an, frame_generation='on')
-        self.assertTrue(o.sperre('hdr', 'on', beide, lage).startswith(grund))
-        wahl, saetze = o.angepasst(beide, lage)
-        self.assertEqual((wahl['frame_generation'], wahl['hdr']), ('on', 'off'))
-        self.assertEqual(len(saetze), 1)
-        self.assertTrue(saetze[0].startswith('HDR: Off. '+grund), saetze)
-        with self.assertRaises(ValueError):
-            u.bauen(beide, lage)
+            self.assertEqual({n: (aus.get(n), ein.get(n)) for n in {*aus, *ein} if aus.get(n) != ein.get(n)}, an)
+        with self.assertRaises(ValueError):         # ohne den zweiten Schalter schloesse in der Bruecke das eine das andere aus
+            u.pruefen({n: w for n, w in ein.items() if n != 'WINMAC_HDR_FG'}, 'series-x', 'on')
+        # Der Benchmark bleibt, wie er war: Seine Zahlen sollen sich vergleichen lassen
+        self.assertEqual(benchmark.FEST['hdr'], 'off')
+        with tempfile.TemporaryDirectory() as d:        # den Hinweis im Spiel gibt es, bis es hier einmal in HDR lief
+            hier = mac(ordner=Path(d))
+            umstieg.hdr_gesehen(hier.orte).touch()
+            self.assertEqual([u.bauen(o.STANDARD, hier)[0].get(n) for n in ('WINMAC_HDR', 'WINMAC_HDR_HINT')], ['1', None])
         with tempfile.TemporaryDirectory() as d:
             exe, so = Path(d)/'winmac.exe', Path(d)/'bruecke/aarch64-unix/winmac_metal.so'
             so.parent.mkdir(parents=True)
@@ -453,7 +455,41 @@ class Alle(unittest.TestCase):
                 exe.write_bytes(programm)
                 so.write_bytes(bruecke)
                 self.assertEqual(Fassung(dict(exe=str(exe), bruecke=str(so.parents[1]))).ohne_hdr(), soll, (programm, bruecke))
-        self.assertEqual(Fassung({}).ohne_hdr(), '')
+            for programm, bruecke, ohne in ((b'..', b'WINMAC_HDR_SCREEN', (AELTER, AELTER)), (b'WINMAC_FRAME_HZ_SHOWN', b'WINMAC_HDR_FG', ('', ''))):
+                exe.write_bytes(programm)
+                so.write_bytes(bruecke)
+                f = Fassung(dict(exe=str(exe), bruecke=str(so.parents[1])))
+                self.assertEqual((f.ohne_bildgrenze(), f.ohne_hdr_fg()), ohne)
+        self.assertEqual([getattr(Fassung({}), n)() for n in ('ohne_hdr', 'ohne_hdr_fg', 'ohne_bildgrenze')], ['']*3)
+        # Zurueck in der Fassung davor: Ohne Zwischenbilder bleibt HDR, mit ihnen waere es dort ein Schalter ohne Wirkung
+        lage.merker['hdr_fg'] = AELTER
+        self.assertEqual([lage._von_den_teilen('hdr', 'on', dict(o.STANDARD, frame_generation=art)) for art in ('off', 'on')], ['', AELTER])
+
+    def test_grenze_mit_zwischenbildern(self):
+        """Echte und gemachte Bilder zusammen. Die Haelfte ist echt, also kann die Grenze nicht ueber dem Doppelten der Bildrate liegen. Zu sehen ist sie nur mit
+        Zwischenbildern, der Schalter steht aber immer da: F10 kann sie im Spiel einschalten"""
+        lage, x = mac(), o.NACH_ID['frame_rate_shown']
+        self.assertEqual((o.STANDARD['frame_rate_shown'], [w.id for w in x.werte]), ('max', ['max', '30', '40', '50', '60', '70', '80', '100', '120']))
+        self.assertFalse([k for k, p in profile.PROFILE.items() if 'frame_rate_shown' in p['settings']])
+        for art in ('off', 'on'):
+            for rate, frei in (('30', 4), ('40', 6), ('60', 8), ('max', 8)):
+                wahl = dict(o.STANDARD, frame_generation=art, frame_rate=rate)
+                self.assertEqual(o.gilt('frame_rate_shown', wahl), art == 'on')
+                self.assertEqual(o.moeglich('frame_rate_shown', wahl, lage), [w.id for w in x.werte][:9 if art == 'off' else frei+1], (art, rate))
+                for w in x.werte:
+                    ohne, mit = (u.bauen(dict(wahl, frame_rate_shown=n), lage)[0] for n in ('max', w.id)) if not o.sperre('frame_rate_shown', w.id, wahl, lage) else ({}, {})
+                    self.assertEqual({n for n in {*ohne, *mit} if ohne.get(n) != mit.get(n)}, {'WINMAC_FRAME_HZ_SHOWN', *['WINMAC_LOG']*(rate == '30')} if w.id != 'max' and mit else set())
+                    self.assertEqual(mit.get('WINMAC_FRAME_HZ_SHOWN'), w.id if w.id != 'max' and mit else None)
+                    self.assertLessEqual(mit.get('WINMAC_LOG', '').count('winmac_gpu::frame=info'), 1)
+        zu_viel = dict(o.STANDARD, frame_generation='on', frame_rate_shown='80')
+        self.assertEqual(o.angepasst(zu_viel, lage), (dict(zu_viel, frame_rate_shown='max'), ['Limit with frame generation: None. A frame rate of 30 gives 60 at most.']))
+        self.assertEqual(o.stand('frame_rate_shown', '80', zu_viel, lage), (o.UNTESTED, '40 of them are real. Never run in the game yet.'))
+        self.assertEqual(o.stand('frame_rate_shown', '30', zu_viel, lage)[1], '15 of them are real, so the controls react more slowly. Never run in the game yet.')
+        # So viele echte sind es dann hoechstens, auch in einem Log, das nicht jede Einstellung kennt
+        for rate, beide, art, echt in (('30', 'max', 'on', 30), ('60', '80', 'on', 40), ('60', '80', 'off', 60), ('max', '80', 'redstone', 40), ('max', 'max', 'on', None),
+                                       ('40', '30', 'on', 15), ('max', '80', 'off', None)):
+            self.assertEqual(o.echte_bilder(dict(frame_rate=rate, frame_rate_shown=beide, frame_generation=art)), echt, (rate, beide, art))
+        self.assertEqual((o.echte_bilder({}), o.echte_bilder(dict(frame_rate='60'))), (30, 60))
 
     def test_dieselben_groessen_wie_im_programm(self):
         """hooks.rs prueft das Paar noch einmal selbst. Nimmt es eines nicht, liefe das Spiel still in einer anderen Groesse als im Fenster steht"""
@@ -527,6 +563,28 @@ class Regeln(unittest.TestCase):
             for name in ('output', 'inner'):
                 self.assertEqual(*([(w['id'], w['blocked']) for w in z[name]['values']] for z in (x, s)), (aus, name))
             self.assertEqual(o.stand('inner', innen, dict(o.STANDARD, console='s', output=aus, inner=innen))[0], o.TESTED if aus == '1080p' else o.UNTESTED, aus)
+
+    def test_groessen_auf_einem_mac_der_nur_series_s_kann(self):
+        """Unter 24 GB gilt sie statt Series X, mit 1080p. Wer dort eine Groesse waehlt, bekommt sie, und sie bleibt. 4K braucht dort auch mit ihr mehr Speicher"""
+        lage, gross = mac('M4 16'), dict(o.STANDARD, output='1440p', inner='2560x1440')
+        self.assertEqual({n: o.angepasst(gross, lage)[0][n] for n in ('console', 'output', 'inner')}, dict(console='s', output='1080p', inner='1280x720'))
+        for klar, soll in ((dict(output='1440p'), ('s', '1440p', '1472x828')), (dict(inner='1920x1080'), ('s', '1080p', '1920x1080')), (dict(output='1440p', inner='1920x1080'), ('s', '1440p', '1920x1080')),
+                           (dict(output='1080p'), ('s', '1080p', '1280x720'))):
+            for vorher in (o.STANDARD, gross):
+                wunsch = o.mitziehen(dict(vorher, **klar), klar, lage, vorher)
+                wahl, saetze = o.angepasst(wunsch, lage)
+                self.assertEqual((tuple(wunsch[n] for n in ('console', 'output', 'inner')), {n: wahl[n] for n in klar}, saetze), (soll, klar, []), (klar, vorher['output']))
+        # Wer etwas anderes einstellt, dessen Wunsch bleibt fuer den Tag, an dem er einen groesseren Mac hat
+        self.assertEqual(o.mitziehen(dict(gross, hud='off'), dict(hud='off'), lage, gross), dict(gross, hud='off'))
+        self.assertEqual(o.mitziehen(dict(gross, output='1080p'), dict(output='1080p'), mac(), gross), dict(gross, output='1080p', inner='1280x720'))
+        for name, soll in (('M4 16', 'Needs 24 GB of memory.'), ('M3 Pro 18', 'Needs 24 GB of memory.'), ('M5 Pro 24', '')):
+            self.assertEqual({o.sperre('output', '4k', dict(o.STANDARD, console=k), mac(name)) for k in 'xs'}, {soll}, name)
+        self.assertEqual([o.sperre('output', '1440p', dict(o.STANDARD, console='s'), mac(name)) for name in ('M4 16', 'M5 Pro 24')], ['', ''])
+
+    def test_groesse_des_spiels_mit_series_s(self):
+        """Mit ihr ist die Groesse, die das Spiel selbst nimmt, nicht dieselbe Frage wie mit Series X: Dort fehlt nur die Fahrt"""
+        x, s = (o.stand('inner', 'game', dict(o.STANDARD, console=k, output='1440p', inner='game'))[1] for k in 'xs')
+        self.assertTrue(x.startswith('Never run.') and s == 'Nobody has run 1440p rendered at the size the game picks yet.', (x, s))
 
     def test_ein_mac_der_nur_series_s_kann_beginnt_mit_deren_groesse(self):
         """Sonst liefe ein kleiner Mac von sich aus in einer Groesse, die ein Profil fuer Series X meint"""
@@ -639,7 +697,7 @@ class Regeln(unittest.TestCase):
                 wahl = dict(o.STANDARD, console=konsole, frame_generation=art)
                 self.assertEqual(o.angepasst(wahl, voll), (wahl, []))
                 e = u.bauen(wahl, voll)[0]
-                self.assertEqual({n: w for n, w in e.items() if '_FG' in n or 'REDSTONE' in n},
+                self.assertEqual({n: w for n, w in e.items() if ('_FG' in n or 'REDSTONE' in n) and n != 'WINMAC_HDR_FG'},
                                  dict(WINMAC_METALFX_FG=metalfx, WINMAC_METALFX_FG_EXPLICIT='1', WINMAC_METALFX_FG_CLEAN='1', WINMAC_METALFX_FG_CLEAN_EXPLICIT='1',
                                       WINMAC_REDSTONE_FG=redstone, WINMAC_REDSTONE_ROOT=ort), art)
                 if redstone == '1':
@@ -691,9 +749,9 @@ class Regeln(unittest.TestCase):
             self.assertEqual(saetze, ['Frame generation: %s. %s' % (o.zeigen('frame_generation', statt), ist)] if statt else [])
             self.assertEqual(fenster.aufbauen(voll, wahl)['wish']['frame_generation'], 'redstone')
             u.bauen(neu, voll)
-        # HDR geht mit keinem der beiden
+        # HDR geht mit beiden
         for art in ('on', 'redstone'):
-            self.assertEqual(o.angepasst(dict(o.STANDARD, hdr='on', frame_generation=art), voll)[0], dict(o.STANDARD, frame_generation=art))
+            self.assertEqual(o.angepasst(dict(o.STANDARD, hdr='on', frame_generation=art), voll), (dict(o.STANDARD, hdr='on', frame_generation=art), []))
         # Kein Chip ist gesperrt. Was macOS oder MetalFX fehlt, sperrt nur das eigene Verfahren
         for name, (_, familie, _, gb) in MACS.items():
             lage = self.redstone_mac(name)
@@ -721,7 +779,7 @@ class Regeln(unittest.TestCase):
     def test_redstone_texte(self):
         """Gefahren wurde es mit beiden Konsolen, bei der Größe ab Werk. Dort steht kein Vorbehalt mehr"""
         x, lage = o.NACH_ID['frame_generation'], self.redstone_mac()
-        for teil in ('the game gets no faster', 'The map and other displays stay as they are.', 'F10 switches it.'):
+        for teil in ('the game gets no faster', 'F10 switches it.'):
             self.assertIn(teil, x.text)
         for konsole in ('s', 'x'):
             wahl = dict(o.STANDARD, console=konsole, frame_generation='redstone')
@@ -907,13 +965,13 @@ class Regeln(unittest.TestCase):
         self.assertEqual(o.sperre('console', 's', o.STANDARD, lage), '')
 
     def test_standard_ist_durchgehend_geprueft(self):
-        """"Standard" darf nirgends "untested" tragen. Jede Abweichung muss es ehrlich sagen."""
+        """"Standard" darf nirgends "untested" tragen, nur HDR: Das ist an, wo der Schirm es zeigt, und sagt es ehrlich. Ebenso jede Abweichung."""
         self.assertEqual([x.id for x in o.OPTIONEN if
-                          o.stand(x.id, o.STANDARD[x.id], o.STANDARD)[0] != o.TESTED], [])
+                          o.stand(x.id, o.STANDARD[x.id], o.STANDARD)[0] != o.TESTED], ['hdr'])
         for x in o.OPTIONEN:
             for w in werte(x):
                 wahl = o.angepasst(dict(o.STANDARD, **{x.id: w}))[0]
-                if wahl[x.id] == w and w != o.STANDARD[x.id] and (x.id, w) not in (('console', 's'), ('frame_generation', 'on'), ('frame_generation', 'redstone'), ('hud', 'off'), ('log_level', 'high'), ('button_symbols', 'xbox'), ('button_symbols', 'playstation'), ('button_symbols', 'keyboard')):
+                if wahl[x.id] == w and w != o.STANDARD[x.id] and (x.id, w) not in (('console', 's'), ('frame_generation', 'on'), ('frame_generation', 'redstone'), ('hud', 'off'), ('hdr', 'off'), ('log_level', 'high'), ('button_symbols', 'xbox'), ('button_symbols', 'playstation'), ('button_symbols', 'keyboard')):
                     stand, satz = o.stand(x.id, w, wahl)
                     self.assertNotEqual(stand, o.TESTED, (x.id, w))
                     self.assertTrue(satz.endswith('.'), (x.id, w))
@@ -1748,6 +1806,97 @@ class LogGehtAn(MitAuswahl):
             self.assertEqual(self.fenster(), soll)
 
 
+class GroesseBleibt(MitAuswahl):
+    """Series S konnte frueher nur 1080p aus 1280 x 720. In der Auswahl von damals steht oft noch die Groesse von davor. Sie gilt nicht auf einmal"""
+    def gespeichert(self, **mehr):
+        (self.d/'groessen-umgestellt').unlink(missing_ok=True)
+        self.auswahl.write_text(json.dumps(dict(o.STANDARD, **dict(dict(console='s', output='1440p', inner='2560x1440'), **mehr))))
+
+    def groesse(self, *worte):
+        z = json.loads(self.rufen('state', '--json', *worte))
+        if z['wish']['console'] == 's':
+            self.assertEqual([z['wish'][n] for n in ('output', 'inner')], [z['choice'][n] for n in ('output', 'inner')])
+        return z['wish']['output'], z['wish']['inner']
+
+    def test_einmal(self):
+        klein, gross = ('1080p', '1280x720'), ('1440p', '1472x828')
+        self.gespeichert()
+        self.assertEqual((self.groesse(), self.groesse(), self.groesse('--choice', '{"hud": "off"}', '--save'), self.groesse()), (klein,)*4)
+        self.assertEqual((self.groesse('--choice', '{"output": "1440p"}', '--save'), self.groesse()), (gross, gross))        # ab jetzt gilt, was jemand waehlt
+        self.gespeichert()
+        self.assertEqual((self.groesse('--choice', '{"output": "1440p"}', '--save'), self.groesse()), (gross, gross))        # auch gleich beim ersten Mal
+        self.gespeichert()
+        self.rufen('start')
+        self.assertEqual((self.gestartet['output'], self.gestartet['inner'], self.groesse()), (*klein, klein))
+        # Mit Series X stand da, was auch galt, und wer jetzt zu ihr wechselt, bekommt seine Groesse von damals
+        self.gespeichert(console='x')
+        self.assertEqual(self.groesse(), ('1440p', '2560x1440'))
+        self.gespeichert()
+        self.assertEqual((self.groesse('--choice', '{"console": "x"}', '--save'), self.groesse()), (('1440p', '2560x1440'),)*2)
+
+
+class HdrGehtAn(MitAuswahl):
+    """"off" steht in jeder Auswahl aus der Zeit, als HDR von sich aus aus war. Es geht einmal an, mit einem Satz dazu. Danach gilt die eigene Wahl"""
+    def setUp(self):
+        super().setUp()
+        self.merker = self.d/'hdr-umgestellt'
+        self.gespeichert()
+
+    def gespeichert(self, **mehr):
+        self.merker.unlink(missing_ok=True)
+        self.auswahl.write_text(json.dumps(dict(o.STANDARD, **dict(dict(hdr='off', hud='off'), **mehr))))
+
+    def fenster(self, *worte):
+        """(steht HDR auf on?, steht der Satz im Fenster?). Er steht dann zweimal da: unter der Option und vorn auf der ersten Seite"""
+        z = json.loads(self.rufen('state', '--json', *worte))
+        x = next(x for x in z['options'] if x['id'] == 'hdr')
+        da = next(w['text'] for w in x['values'] if w['id'] == x['value']) == umstieg.SATZ_HDR
+        self.assertEqual(z['notes'].count(umstieg.SATZ_HDR), da, worte)
+        return z['wish']['hdr'], da
+
+    def stand(self):
+        return json.loads(self.auswahl.read_text())['hdr'], self.merker.exists()
+
+    def test_von_sich_aus_an(self):
+        """Wer neu anfaengt, hat es an und liest nichts dazu"""
+        self.auswahl.unlink()
+        self.assertEqual(self.fenster(), ('on', False))
+        self.assertNotIn(umstieg.SATZ_HDR, self.rufen('start'))
+        self.assertEqual((self.gestartet['hdr'], self.stand()), ('on', ('on', True)))
+
+    def test_einmal(self):
+        for _ in range(2):          # wer nur nachsieht, schreibt nichts
+            self.assertEqual((self.fenster(), self.rufen('show').count(umstieg.SATZ_HDR), self.stand()), (('on', True), 1, ('off', False)))
+        self.assertEqual((self.fenster('--choice', '{"hud": "apple"}', '--save'), self.stand(), self.fenster()), (('on', True), ('on', True), ('on', False)))
+        # Wer es jetzt ausschaltet, bei dem bleibt es aus
+        self.assertEqual((self.fenster('--choice', '{"hdr": "off"}', '--save'), self.fenster(), self.stand()), (('off', False), ('off', False), ('off', True)))
+        self.assertNotIn(umstieg.SATZ_HDR, self.rufen('show')+self.rufen('start'))
+        self.assertEqual((self.gestartet['hdr'], self.stand()), ('off', ('off', True)))
+
+    def test_wer_es_selbst_sagt(self):
+        for worte, soll in ((('--hdr', 'off'), 'off'), (('--hdr', 'on'), 'on')):
+            self.gespeichert()
+            self.assertNotIn(umstieg.SATZ_HDR, self.rufen('start', *worte))
+            self.assertEqual((self.gestartet['hdr'], self.stand()), (soll, (soll, True)))
+
+    def test_es_wartet(self):
+        """Auf den Hybrid, auf ein Programm, das es kann, und bis der Merker sich schreiben laesst. Der Benchmark stellt nichts um"""
+        self.gespeichert(version='original')
+        self.assertEqual((self.fenster(), self.fenster('--choice', '{"hud": "apple"}', '--save'), self.stand()), (('off', False), ('off', False), ('off', False)))
+        self.assertEqual((self.fenster('--choice', '{"version": "hybrid"}', '--save'), self.stand()), (('on', True), ('on', True)))
+        self.gespeichert()
+        self.assertNotIn(umstieg.SATZ_HDR, self.rufen('start', '--benchmark', 'x', '--for-app'))
+        self.assertEqual((self.gestartet['hdr'], self.stand()), ('off', ('off', False)))
+        with mock.patch.object(Path, 'touch', side_effect=PermissionError(13, 'Permission denied')):
+            self.assertNotIn(umstieg.SATZ_HDR, self.rufen('start'))
+            self.assertEqual((self.gestartet['hdr'], self.stand()), ('off', ('off', False)))
+        exe = self.d/'winmac.exe'
+        self.angaben = dict(hybrid=dict(exe=str(exe)))
+        exe.write_bytes(b'MZ WINMAC_NATIVE_PADS')
+        self.assertNotIn(umstieg.SATZ_HDR, self.rufen('start'))
+        self.assertEqual((self.gestartet['hdr'], self.stand()), ('off', ('off', False)))
+
+
 class RedstoneGehtAn(MitAuswahl):
     """"off" steht in jeder Auswahl aus der Zeit, als es AMD Redstone hier noch nicht gab. Ab dem M5 geht es einmal an, sobald Setup es geholt hat, mit einem Satz
     dazu. Danach, und fuer jeden, der die Zwischenbilder selbst eingestellt hat, gilt die eigene Wahl"""
@@ -1816,13 +1965,13 @@ class RedstoneGehtAn(MitAuswahl):
         self.assertEqual((self.fenster('--choice', '{"output": "1440p"}', '--save'), self.stand()), (('off', False), ('off', False)))
 
     def test_hdr_bleibt(self):
-        """HDR und Zwischenbilder gehen nicht zusammen. Wer HDR an hat oder es im selben Zug anmacht, behaelt es, und der Wechsel wartet"""
+        """HDR und Zwischenbilder gehen zusammen: Keines haelt das andere auf"""
         redstone_ordner(self.d)
-        for vorher, worte in (('on', ()), ('on', ('--hud', 'apple')), ('off', ('--hdr', 'on'))):
+        for vorher, worte, soll in (('on', (), 'on'), ('on', ('--hdr', 'off'), 'off'), ('off', (), 'on'), ('off', ('--hdr', 'off'), 'off')):
             self.gespeichert(hdr=vorher)
-            self.assertNotIn(umstieg.SATZ_REDSTONE, self.rufen('start', *worte))
-            self.assertEqual((self.gestartet['hdr'], self.gestartet['frame_generation'], self.stand()), ('on', 'off', ('off', False)), worte)
-        self.assertEqual((self.fenster(), self.fenster('--choice', '{"hdr": "off"}', '--save'), self.stand()), (('off', False), ('redstone', True), ('redstone', True)))
+            (self.d/'hdr-umgestellt').unlink(missing_ok=True)
+            self.assertIn(umstieg.SATZ_REDSTONE, self.rufen('start', *worte))
+            self.assertEqual((self.gestartet['hdr'], self.gestartet['frame_generation'], self.stand()), (soll, 'redstone', ('redstone', True)), worte)
 
     def test_der_benchmark_merkt_sich_nichts(self):
         redstone_ordner(self.d)

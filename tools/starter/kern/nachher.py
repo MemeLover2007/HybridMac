@@ -107,16 +107,20 @@ def belege(protokoll, wahl):
                 mehr['innen'] = [b, h_]
                 mehr['zu_klein'] = b < o.KLEINSTES_BILD[0] or h_ < o.KLEINSTES_BILD[1]
                 ja['inner'] = not mehr['zu_klein'] if wahl['inner'] == 'game' else wahl['inner'] == '%dx%d' % (b, h_)
-            if wahl['frame_rate'] != '30':              # die Grenze steigt erst, wenn die Welt da ist (frame.rs)
+            if wahl['frame_rate'] != '30' and (o.echte_bilder(wahl) or 99) > 30:        # die Grenze steigt erst, wenn die Welt da ist (frame.rs)
                 ja['frame_rate'] = da(b'frame interval raised')
             if wahl['frame_generation'] != 'off':       # aus gewaehlt und mit F10 angeschaltet ist kein Fehler
                 ja['frame_generation'] = bool(ERZEUGT.search(m)) and (wahl['frame_generation'] == 'on' or da(REDSTONE))      # 'on' ist MetalFX
                 keines = KEINES.search(m)
                 mehr['keine_zwischenbilder'] = keines[1].decode('utf-8', 'replace').strip()[:200] if keines and not ja['frame_generation'] else ''
+                if wahl.get('frame_rate_shown', 'max') != 'max':
+                    ja['frame_rate_shown'] = da(b'real and made pictures together have a limit')
             if wahl.get('hdr') == 'on':                 # ein Protokoll einer frueheren Fassung kennt die Option nicht
-                ja['hdr'] = da(b'winmac_metal: HDR: the window takes linear light')
-                nein = KEIN_HDR.findall(m)
-                mehr['kein_hdr'] = '' if ja['hdr'] else nein[-1].decode('utf-8', 'replace').strip()[:200] if nein else 'the game kept its usual picture'
+                nein, an = KEIN_HDR.findall(m), da(b'winmac_metal: HDR: the window takes linear light')
+                if an or not nein or not nein[-1].startswith(b'the screen '):       # HDR ist von sich aus an. Zeigt es der Schirm nicht, ist das kein Fehler
+                    ja['hdr'] = an
+                    mehr['kein_hdr'] = '' if an else nein[-1].decode('utf-8', 'replace').strip()[:200] if nein else 'the game kept its usual picture'
+                mehr['hdr_gesagt'] = da(b'notice: HDR is on')
             mehr['metalfx_ohne_signatur'] = da(b'MetalFX temporal upscaling is off and spatial is used')
             strahlen = da(b'WINMAC_METAL_RT=only: Metal acceleration structures are built') and da(b'metal rt: builds: bottom ')
             ja['raytracing'] = strahlen if wahl['raytracing'] == 'on' else not strahlen

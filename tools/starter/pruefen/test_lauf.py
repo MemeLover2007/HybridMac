@@ -42,7 +42,7 @@ class Basis(unittest.TestCase):
         fremd.start()
         self.addCleanup(fremd.stop)
         self.neu_lesen()
-        self.wahl = dict(o.STANDARD, version=self.fassung, log='off')
+        self.wahl = dict(o.STANDARD, version=self.fassung, log='off', hdr='off')         # das nachgestellte Programm kennt HDR nicht
 
     def neu_lesen(self):
         self.lage = Lage(Orte.lesen(self.pfade), dict(geraet=GERAET, optionen={}))
@@ -930,7 +930,7 @@ class Benchmark(Basis):
         """Die Vorgabe steht hier noch einmal. Aenderte sonst jemand die beiden Profile, liessen sich neue Ergebnisse still nicht mehr mit den alten
         vergleichen."""
         fest = dict(output='1080p', inner='1280x720', fsr4='on', sharpness='game', raytracing='on', draw_distance=.7, pedestrians=.5, traffic=.5, prewarmed='on', log='on', log_level='medium',
-                    frame_rate='30')
+                    frame_rate='30', hdr='off')
         rate = o.Option('frame_rate', 'Frame rate', 'picture', tuple(o.Wert(x, x) for x in ('30', '40', '60', 'max')), '', ())
         for art in 'xs':
             for x in ('30', '40', '60', 'max'):

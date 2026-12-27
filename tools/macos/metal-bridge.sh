@@ -14759,7 +14759,7 @@ static void m4_commit_cb(id<MTL4CommandAllocator> al, id<MTL4CommandBuffer> cb, 
 //      every address it gives out, and for what (crates/winmac-gpu/src/metal/given.rs). Bit 36 in the word of a barrier or of this library's own work: nothing it
 //      names was. Everything without the bit has the option, before and after it, and so has a program that finds memory through the page table (bit 33 beside its
 //      threads). Bit 38 in the first word of a submission: no such bytes are known at all, the books go on from the last one; without it, and at a word with bit 37,
-//      the next barriers have the option. With the bits for 2 in the same words, a run may go back and forth between 3 and 2. Not tried on an M3 or an M4 yet.
+//      the next barriers have the option. With the bits for 2 in the same words, a run may go back and forth between 3 and 2. An M4 Max had dropouts with it all the same.
 // WINMAC_M4_VIS_ALIAS_ALT=SECONDS:BEAT, for measurements in one run: the value above for SECONDS, then in turn with the value below it, BEAT seconds each.
 enum { VA_RECHNEN, VA_RECHNEN_ANFANG, VA_ZEICHNEN, VA_ZEICHNEN_ANFANG, VA_STELLEN };
 static u64 va_n[4][VA_STELLEN][2], va_bilder[4], va_bild, va_zeit;      // sent without and with the option, by switch and place; frames. Under submit_lock.

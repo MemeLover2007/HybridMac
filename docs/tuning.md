@@ -262,7 +262,7 @@ other, and around shaders that work out addresses by themselves. To have little 
 for everything, up to 256 MB a buffer (`WINMAC_M4_VIS_ALIAS_HOME=<MB>` changes that, `0` turns it off). This can take some more memory. Every few seconds a check looks at
 the addresses the shaders can see. If one was never noted, all barriers ask from then on, as with `1`, and the log says so. The log has two more lines a minute for it, `metal
 barriers by use` and `metal memory with two GPU addresses`. On an M5 Pro it ran in small tests, in a computed model and for ten minutes in the game, taking turns with `2`:
-379 barriers a picture asked then, a third less than the 566 with `2` (counted). **It never ran on an M3 or an M4.**
+379 barriers a picture asked then, a third less than the 566 with `2` (counted). **On an M4 Max it did not end the dropouts** (below).
 
 **Why M3 and M4 get `3`:** on an M3 Max and on an M4 Max the graphics chip stood still for about half a second after some minutes, and macOS ended the work in
 flight. Another project reported the same message on M3 and M4 chips, and no more of them with this request off, but two other settings had changed along with
@@ -270,7 +270,10 @@ it. So the request is **suspected, not proven**. We have no M3 or M4 here: nobod
 hang, not with `1` either.
 
 One player sent us five session logs from an M4 Max with 36 GB: 3 dropouts in 15 minutes with `2`, and 26 in 77 minutes with `1`. The game went on after 26 of
-these 29. So `2` does not end them, and this is too little to say that it helps. Nobody has played with `3` on an M3 or M4 yet.
+these 29. So `2` does not end them, and this is too little to say that it helps.
+
+`3` does not end them either. An M4 Max with 40 cores had it, together with the wait of the processor (below), and lost five orders within nine seconds. A quarter of a minute
+later the chip stood still for good, and the game was ended. A player with an M3 Max of 40 cores wrote that the same version ended there after two to four minutes.
 
 **After a dropout nothing changes by itself.** Versions up to 2026-12-26-6 started the game with `0` from then on, and after a second dropout with more careful
 settings for ray tracing. With `0` the game got slower and slower on that M4 Max. If such a version left its mark on your Mac, the next start removes it and says so.
@@ -308,6 +311,7 @@ Many programs of the game only find out on the graphics chip how much the next o
 
 | Value | When the next one reads it |
 |---|---|
+| `0` | From a copy of ours, which a small program made of it before. It allows 65,535 groups in each direction and about a million together; whatever asks for more is cut or left out. Costs time, because each such copy parts the pass. Nobody gets this |
 | `1` | In the same pass, behind a barrier. The chip may fetch it ahead of the barrier, and then it takes what the frame before had left there. Every Mac had this until now |
 | `2` | The pass is parted there first. Apple asks for this: such a number has to be finished by the time the pass that uses it begins. Every Mac gets this now |
 

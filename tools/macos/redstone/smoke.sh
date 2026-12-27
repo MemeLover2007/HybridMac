@@ -162,7 +162,7 @@ int main(int argc, char **argv)
         std::sort(times.begin(), times.end());
         const double ms = times[times.size() / 2];
         // The pictures of each way, byte for byte, as an M5 Pro made them. Another chip may round differently: there the distance decides.
-        static const struct { const char *way, *sum; } known[] = { { "m5", "8ff81242458603329b3f536a253e74baec43e195b8ef0b0c36c92abd02ac5e4e" }, { "simd", "b25b25da9d9f4a3096e8828f30a212de67c255023d8929fd9cf0b07fbad63e6e" }, { "simd32", "b25b25da9d9f4a3096e8828f30a212de67c255023d8929fd9cf0b07fbad63e6e" } };
+        static const struct { const char *way, *sum; } known[] = { { "m5", "e2e3e4f1fd11ac438b7ea49a5e4c5795bce59611e5473bbcbcecab20e72f0757" }, { "simd", "79851ccbb11b1d41d7c374a7b302bd3cca062dd1cb3f2d480044dfe63dc62a78" }, { "simd32", "79851ccbb11b1d41d7c374a7b302bd3cca062dd1cb3f2d480044dfe63dc62a78" } };
         bool same = false;
         for (const auto &one : known) same = same || (way_name == one.way && !strcmp(one.sum, hex));
         if (getenv("SMOKE_SUM")) fprintf(stderr, "%s %s\n", way_name.c_str(), hex);

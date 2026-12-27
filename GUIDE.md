@@ -277,6 +277,10 @@ fast the mouse turns the camera. The game never turns faster than with a stick p
 in the game's own settings and lower the mouse's here. And if aiming feels uneven, switch **Pointer acceleration** off in macOS: System Settings,
 **Mouse**, **Advanced…**.
 
+**Quit game** is in the same menu, on its page **Game**: press F10, then the left arrow, then Enter. It asks you first, and the cursor starts on Cancel.
+Save in the game before, because what you did since the last save may be lost. It ends the game the same way as closing its window. With a controller,
+View and Menu pressed together open and close the menu (on a DualSense the two small buttons beside the touchpad), the D-pad moves, A chooses and B goes back.
+
 Down on the mouse wheel is towards you, whatever **Natural scrolling** says. On a trackpad a short swipe with two fingers is one press, a long one
 several. The buttons at the side of a mouse do nothing. And while you hold Command, macOS keeps its own shortcuts: with Space it opens Spotlight, with Tab
 it switches to another app. There the pointer is free, and back in the game the mouse moves the camera again if the pointer is over the picture. If it is

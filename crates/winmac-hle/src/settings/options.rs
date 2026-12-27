@@ -54,6 +54,8 @@ pub enum Page {
     Picture,
     /// Mouse and keyboard.
     Controls,
+    /// The game itself: the way out. It has no options yet, so the file has no section for it.
+    Game,
 }
 
 /// One value offered: its text in the file and the menu, and the number

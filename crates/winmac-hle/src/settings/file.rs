@@ -32,6 +32,7 @@ pub(super) fn section(page: Page) -> &'static str {
     match page {
         Page::Picture => "picture",
         Page::Controls => "controls",
+        Page::Game => "game",
     }
 }
 
@@ -152,11 +153,15 @@ pub(super) fn default_text() -> String {
 ; listed are reported in the log and ignored.
 ",
     );
-    for page in [Page::Picture, Page::Controls] {
+    for page in [Page::Picture, Page::Controls, Page::Game] {
+        if !SETTINGS.iter().any(|s| s.page == page) {
+            continue;
+        }
         out.push('\n');
         match page {
             Page::Picture => out.push_str("; Picture: the native Metal backend's options.\n"),
             Page::Controls => out.push_str("; Controls: mouse and keyboard.\n"),
+            Page::Game => out.push_str("; Game.\n"),
         }
         out.push_str(&format!("[{}]\n", section(page)));
         for s in SETTINGS.iter().filter(|s| s.page == page) {

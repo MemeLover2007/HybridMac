@@ -6,6 +6,9 @@
 //!
 //! mac: a pad's View and Menu buttons together toggle it too
 //! (`crate::modules::gameinput`).
+//!
+//! Its page Game ends the title, the way closing its window does. It asks
+//! first, and the cursor starts on Cancel.
 
 use std::time::{Duration, Instant};
 
@@ -59,16 +62,38 @@ pub(super) struct Menu {
     repeat: Option<(u32, Instant)>,
     /// A line for the next panel (a refused change).
     note: Option<String>,
+    /// While it asks whether to quit: the answer the cursor is on, of [`ANSWERS`].
+    asked: Option<usize>,
+    /// Quitting was confirmed: the title is ending, and nothing here reads input any more.
+    ending: bool,
+}
+
+/// The answers to "Quit the game?", the harmless one first.
+const ANSWERS: [&str; 2] = ["Cancel", "Quit game"];
+/// What it says above them.
+const QUESTION: [&str; 2] = ["Quit the game?", "Save in the game first. What you did since the last save may be lost."];
+
+/// What the way out does, below the list.
+const QUIT_ABOUT: &str = "Closes the game, the same as the close button of its window. It asks you first.";
+
+/// What the cursor of a page can stand on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Item {
+    /// An option, by its index into the state's.
+    Option(usize),
+    /// Ends the title, after a question.
+    Quit,
 }
 
 // Every per-page array is sized by this list (the cursor and the first row shown), so a page added here has its slots.
-const PAGES: [Page; 2] = [Page::Picture, Page::Controls];
+const PAGES: [Page; 3] = [Page::Picture, Page::Controls, Page::Game];
 
 /// A page's name in the menu's title row.
 fn page_name(page: Page) -> &'static str {
     match page {
         Page::Picture => "Picture",
         Page::Controls => "Controls",
+        Page::Game => "Game",
     }
 }
 
@@ -99,6 +124,12 @@ fn on_page(s: &State, page: usize) -> Vec<usize> {
         .collect()
 }
 
+/// Everything page `page` lists: its options, and on the page Game the way out below them.
+fn items(s: &State, page: usize) -> Vec<Item> {
+    let quit = (PAGES[page] == Page::Game).then_some(Item::Quit);
+    on_page(s, page).into_iter().map(Item::Option).chain(quit).collect()
+}
+
 /// Where `pick` stands in an option's picks: the default first.
 fn index(pick: Pick) -> usize {
     pick.map_or(0, |i| i + 1)
@@ -118,6 +149,9 @@ pub fn input(held: u32) -> bool {
 fn step(s: &mut State, held: u32) -> bool {
     let pressed = held & !s.menu.held;
     s.menu.held = held;
+    if s.menu.ending {
+        return true;
+    }
     if pressed & TOGGLE != 0 {
         if s.menu.open {
             close(s);
@@ -159,16 +193,44 @@ fn close(s: &mut State) {
     s.menu.edit = None;
     s.menu.repeat = None;
     s.menu.note = None;
+    s.menu.asked = None;
     overlay::hide();
 }
 
+/// One of [`ANSWERS`] is chosen or given. Not a ring, so that a held stick stays at its end.
+fn answer(s: &mut State, at: usize, act: u32) {
+    if act & BACK != 0 {
+        s.menu.asked = None;
+    } else if act & CONFIRM != 0 {
+        s.menu.asked = None;
+        if at != 0 {
+            s.menu.ending = true;
+            quit();
+        }
+    } else if act & (UP | LEFT) != 0 {
+        s.menu.asked = Some(at.saturating_sub(1));
+    } else if act & (DOWN | RIGHT) != 0 {
+        s.menu.asked = Some((at + 1).min(ANSWERS.len() - 1));
+    }
+}
+
+/// Ends the title as closing its window does: it is suspended first, as on the console. Returns at once.
+fn quit() {
+    println!("settings       menu: quit game");
+    #[cfg(all(windows, not(test)))]
+    crate::modules::lifecycle::end_title("quit from the menu", Box::new(|| {}));
+}
+
 fn act_on(s: &mut State, act: u32) {
+    if let Some(at) = s.menu.asked {
+        return answer(s, at, act);
+    }
     let page = s.menu.page;
-    let list = on_page(s, page);
+    let list = items(s, page);
     let at = s.menu.cursor[page].min(list.len().saturating_sub(1));
-    let Some(&o) = list.get(at) else { return };
+    let Some(&item) = list.get(at) else { return };
     s.menu.note = None;
-    if let Some(e) = s.menu.edit {
+    if let (Some(e), Item::Option(o)) = (s.menu.edit, item) {
         let n = s.opts[o].def.choices.len() + 1;
         if act & (UP | LEFT) != 0 {
             s.menu.edit = Some((e + n - 1) % n);
@@ -191,7 +253,10 @@ fn act_on(s: &mut State, act: u32) {
     } else if act & (RIGHT | NEXT_PAGE) != 0 {
         s.menu.page = (page + 1) % PAGES.len();
     } else if act & CONFIRM != 0 {
-        s.menu.edit = Some(index(s.opts[o].wanted));
+        match item {
+            Item::Option(o) => s.menu.edit = Some(index(s.opts[o].wanted)),
+            Item::Quit => s.menu.asked = Some(0),
+        }
     } else if act & BACK != 0 {
         close(s);
         return;
@@ -284,10 +349,30 @@ fn key_rows(keys: &[(&'static str, String)]) -> Vec<Vec<Span>> {
     rows
 }
 
-/// The panel for the menu as it stands, shown from the next present.
+/// The rows of the question before the title ends, and of the moment in which it does.
+fn question_rows(menu: &Menu) -> Vec<Row> {
+    if menu.ending {
+        return vec![row(Band::Plain, Vec::new()), row(Band::Plain, vec![span(LABEL_AT, "Closing the game.", Tone::Heading)])];
+    }
+    let mut rows = vec![row(Band::Plain, Vec::new())];
+    rows.extend(QUESTION.iter().zip([Tone::Heading, Tone::Text]).map(|(&text, tone)| row(Band::Plain, vec![span(LABEL_AT, text, tone)])));
+    rows.push(row(Band::Plain, Vec::new()));
+    rows.extend(ANSWERS.iter().enumerate().map(|(i, &text)| {
+        let (band, tone) = if menu.asked == Some(i) { (Band::Selected, Tone::Heading) } else { (Band::Plain, Tone::Text) };
+        row(band, vec![span(LABEL_AT, text, tone)])
+    }));
+    rows
+}
+
+/// The menu as it stands is shown from the next present.
 fn show(s: &State) {
+    overlay::show(panel(s));
+}
+
+/// The panel for the menu as it stands. It has the same height whatever it shows.
+fn panel(s: &State) -> Panel {
     let page = s.menu.page;
-    let list = on_page(s, page);
+    let list = items(s, page);
     let at = s.menu.cursor[page].min(list.len().saturating_sub(1));
     let top = s.menu.top[page];
     let mut rows = Vec::new();
@@ -299,6 +384,7 @@ fn show(s: &State) {
     let about_page = match PAGES[page] {
         Page::Picture => "The native Metal backend's picture; changes take effect at once.",
         Page::Controls => "Mouse and keyboard; changes take effect at once.",
+        Page::Game => "The game itself.",
     };
     rows.push(row(
         Band::Plain,
@@ -310,22 +396,31 @@ fn show(s: &State) {
     rows.push(rule());
     let keys = if PAGES[page] == Page::Controls { crate::modules::gameinput::button_keys() } else { Vec::new() };
     let mut free = key_rows(&keys).into_iter();
-    for slot in 0..VISIBLE {
-        let Some(&o) = list.get(top + slot) else {
+    let asking = s.menu.asked.is_some() || s.menu.ending;
+    if asking {
+        let mut question = question_rows(&s.menu);
+        question.resize(VISIBLE, row(Band::Plain, Vec::new()));
+        rows.append(&mut question);
+    }
+    for slot in 0..if asking { 0 } else { VISIBLE } {
+        let Some(&item) = list.get(top + slot) else {
             rows.push(row(Band::Plain, free.next().unwrap_or_default()));
             continue;
         };
-        let opt = &s.opts[o];
         let selected = top + slot == at;
         let label_tone = if selected { Tone::Heading } else { Tone::Text };
-        let mut spans = vec![span(LABEL_AT, opt.def.label, label_tone)];
-        let value = match s.menu.edit.filter(|_| selected) {
-            Some(e) => format!("< {} >", opt.text(pick(e))),
-            None => opt.text(opt.wanted),
+        let spans = match item {
+            Item::Option(o) => {
+                let opt = &s.opts[o];
+                let value = match s.menu.edit.filter(|_| selected) {
+                    Some(e) => format!("< {} >", opt.text(pick(e))),
+                    None => opt.text(opt.wanted),
+                };
+                let (w, t) = when_text(opt.def.when);
+                vec![span(LABEL_AT, opt.def.label, label_tone), span(VALUE_AT, value, Tone::Value), span(WHEN_AT, w, t)]
+            }
+            Item::Quit => vec![span(LABEL_AT, ANSWERS[1], label_tone)],
         };
-        spans.push(span(VALUE_AT, value, Tone::Value));
-        let (w, t) = when_text(opt.def.when);
-        spans.push(span(WHEN_AT, w, t));
         rows.push(row(
             if selected {
                 Band::Selected
@@ -336,8 +431,15 @@ fn show(s: &State) {
         ));
     }
     rows.push(rule());
-    let selected = list.get(at).map(|&o| &s.opts[o]);
-    let mut about = selected.map_or_else(Vec::new, |o| wrap(o.def.about, (COLUMNS - 2) as usize));
+    let selected = match list.get(at) {
+        Some(&Item::Option(o)) => Some(&s.opts[o]),
+        _ => None,
+    };
+    let mut about = match selected {
+        Some(o) => wrap(o.def.about, (COLUMNS - 2) as usize),
+        None if asking => Vec::new(),
+        None => wrap(QUIT_ABOUT, (COLUMNS - 2) as usize),
+    };
     about.resize(ABOUT_ROWS, String::new());
     for line in about.into_iter().take(ABOUT_ROWS) {
         rows.push(row(Band::Plain, vec![span(1, line, Tone::Text)]));
@@ -354,16 +456,19 @@ fn show(s: &State) {
     let line = s.menu.note.clone().unwrap_or(state_line);
     rows.push(row(Band::Plain, vec![span(1, line, Tone::Later)]));
     rows.push(rule());
-    let hints = if s.menu.edit.is_some() {
+    let hints = if s.menu.ending {
+        ""
+    } else if s.menu.asked.is_some() {
+        "Up/Down choose   A/Enter do it   B/Esc cancel"
+    } else if s.menu.edit.is_some() {
         "Left/Right choose   A/Enter set   B/Esc cancel"
+    } else if PAGES[page] == Page::Game {
+        "Up/Down move   Left/Right page   A/Enter choose   B/Esc close   F10 hide"
     } else {
         "Up/Down move   Left/Right page   A/Enter change   B/Esc close   F10 hide"
     };
     rows.push(row(Band::Plain, vec![span(1, hints, Tone::Dim)]));
-    overlay::show(Panel {
-        columns: COLUMNS,
-        rows,
-    });
+    Panel { columns: COLUMNS, rows }
 }
 
 #[cfg(test)]
@@ -401,6 +506,81 @@ mod page_tests {
             let shown: Vec<&str> = on_page(&s, 0).iter().map(|&i| s.opts[i].def.key).collect();
             assert_eq!(shown, all, "{}", s.opts[at].def.choices[choice].text);
         }
+    }
+
+    fn fresh() -> State {
+        let opts = SETTINGS.iter().map(|def| super::super::Opt { def, wanted: None }).collect();
+        State { path: Default::default(), file: file::File::parse(""), opts, menu: Menu::default(), drawn: true }
+    }
+
+    /// Presses and lets go of each, and says whether the title got any of it.
+    fn press(s: &mut State, all: &[u32]) -> bool {
+        all.iter().any(|&a| !step(s, a) || !step(s, 0))
+    }
+
+    /// All text of the panel, and the row under the cursor.
+    fn seen(s: &State) -> (String, String) {
+        let text = |r: &Row| r.spans.iter().map(|s| s.text.as_str()).collect::<Vec<_>>().join(" ");
+        let panel = panel(s);
+        let on: Vec<String> = panel.rows.iter().filter(|r| r.band == Band::Selected).map(text).collect();
+        assert!(on.len() <= 1, "{on:?}");
+        (panel.rows.iter().map(text).collect::<Vec<_>>().join("\n"), on.concat())
+    }
+
+    /// One page back from the first is the page Game, and its way out asks before it does anything.
+    #[test]
+    fn quitting_asks_first_and_starts_on_cancel() {
+        let mut s = fresh();
+        assert!(!press(&mut s, &[TOGGLE, LEFT]));
+        assert_eq!((PAGES[s.menu.page], seen(&s).1.as_str()), (Page::Game, "Quit game"));
+        assert!(!press(&mut s, &[CONFIRM]));
+        let (all, on) = seen(&s);
+        assert_eq!((on.as_str(), s.menu.ending), ("Cancel", false));
+        assert!(QUESTION.iter().all(|q| all.contains(q)) && all.contains("Quit game"));
+        // Pressing the same button again only cancels.
+        assert!(!press(&mut s, &[CONFIRM]));
+        assert_eq!((s.menu.asked, s.menu.ending, s.menu.open), (None, false, true));
+        // B and F10 leave the question without quitting, and it starts on Cancel again.
+        assert!(!press(&mut s, &[CONFIRM, DOWN, BACK, CONFIRM]));
+        assert_eq!((seen(&s).1.as_str(), s.menu.ending), ("Cancel", false));
+        assert!(step(&mut s, DOWN) && step(&mut s, TOGGLE));
+        assert_eq!((s.menu.open, s.menu.asked, s.menu.ending), (false, None, false));
+    }
+
+    /// Down and the button: the title ends, and from then on it and the menu get no input.
+    #[test]
+    fn quitting_goes_through_the_second_answer() {
+        for (to_quit, back) in [(DOWN, UP), (RIGHT, LEFT)] {
+            let mut s = fresh();
+            assert!(!press(&mut s, &[TOGGLE, PREV_PAGE, CONFIRM, to_quit, back]));
+            assert_eq!(seen(&s).1, "Cancel");
+            // The answers are no ring: held on, the cursor stays at the end.
+            assert!(!press(&mut s, &[to_quit, to_quit, to_quit]));
+            assert_eq!((seen(&s).1.as_str(), s.menu.ending), ("Quit game", false));
+            assert!(!press(&mut s, &[CONFIRM]));
+            assert!(s.menu.ending && seen(&s).0.contains("Closing the game."));
+            assert!(!press(&mut s, &[TOGGLE, BACK, CONFIRM, TOGGLE]));
+            assert!(s.menu.ending && s.menu.open);
+        }
+    }
+
+    /// The panel neither grows nor shrinks, and no line is cut off, on any page and in the question.
+    #[test]
+    fn the_panel_keeps_its_size() {
+        let mut s = fresh();
+        let mut heights = Vec::new();
+        for state in 0..PAGES.len() + 3 {
+            s.menu.page = state.min(PAGES.len() - 1);
+            s.menu.asked = (state == PAGES.len() || state == PAGES.len() + 1).then(|| state - PAGES.len());
+            s.menu.ending = state == PAGES.len() + 2;
+            let panel = panel(&s);
+            for span in panel.rows.iter().flat_map(|r| &r.spans) {
+                assert!(span.column as usize + span.text.len() <= COLUMNS as usize, "{}", span.text);
+            }
+            heights.push(panel.rows.len());
+        }
+        assert!(heights.windows(2).all(|h| h[0] == h[1]), "{heights:?}");
+        assert!(wrap(QUIT_ABOUT, (COLUMNS - 2) as usize).len() <= ABOUT_ROWS);
     }
 
     #[test]

@@ -45,6 +45,7 @@ struct Explained: View {
             .buttonStyle(Single(style: QuestionMark())).environment(\.isEnabled, true)         // while the game runs too, when everything around it is off
             .help(what).accessibilityLabel(what)
             .popover(isPresented: $showing, arrowEdge: .bottom) { ExplainedPanel(options: options, signs: signs).environment(\.isEnabled, true) }
+            .frame(height: Look.Keys.mark)          // what can be clicked is higher than a line, and must not push the lines of a card apart
     }
 }
 

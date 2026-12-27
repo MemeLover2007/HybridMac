@@ -17,6 +17,7 @@ INNEN = {'%dx%d' % p: p for p in ((1280, 720), (1472, 828), (1664, 936), (1920, 
 VORGABE_INNEN = {'1080p': '1280x720', '1440p': '1472x828', '4k': '1472x828'}      # solange niemand eine andere waehlt. Bei 4K die billigste
 REDSTONE_GROESSE = ('1080p', '1280x720')                      # nur dafuer gibt es bei AMD Redstone Gewichte und Shader
 ALTE_PAARE = {('1080p', '1280x720'), ('1440p', '1472x828')}      # laufen Schalter fuer Schalter wie in unseren Fahrten, alle anderen ueber WINMAC_RENDER_AT
+ALTES_PAAR_S = {('1080p', '1280x720')}     # dasselbe fuer Series S: Dort ist es die Groesse, die das Spiel selbst nimmt
 
 
 class Wert(NamedTuple):
@@ -60,12 +61,12 @@ OPTIONEN = (
            'frames are off.',
            (Beleg('', 'tools/starter/kern/orte.py', 'class Fassung'),)),
     Option('console', 'Console', 'game', (Wert('x', 'Series X'), Wert('s', 'Series S')),
-           'The console the game believes it runs on. Series S shows less detail, needs less memory and stops at 1080p.',
+           'The console the game believes it runs on. Series S shows less detail and needs less memory.',
            (Beleg('', 'apps/winmac/src/main.rs', 'console: Console'),
             Beleg('WINMAC_HUD_1080P', 'crates/winmac-loader/src/resolution.rs', 'pub fn hud_1080p_wanted'),
             Beleg('WINMAC_PRESENT_COMPOSITE', 'crates/winmac-gpu/src/queue.rs', 'WINMAC_PRESENT_COMPOSITE=1'))),
     Option('controller', 'Controller', 'game',
-           (Wert('dualsense', 'Controller', 'Best choice: DualSense, DualShock 4, Xbox and others. Only a DualSense is tested. Keyboard and mouse work too.'),
+           (Wert('dualsense', 'Controller', 'Best choice: DualSense, DualShock 4, Xbox and more. Only a DualSense is tested. Keys and mouse work too.'),
             Wert('xbox', 'Controller (backup)', 'Only if yours does not work with the first choice: it goes the long way through Wine. Keyboard and mouse work beside it.'),
             Wert('keyboard', 'Keyboard and mouse', 'Click into the game once, then the mouse moves the camera. In a car press G, '
                  'then W is gas and S brakes. The guide lists all keys.')),
@@ -292,7 +293,7 @@ def paar(aussen, innen):
 
 def neue_groesse(wahl):
     """Braucht dieses Paar aus Ausgabe und innerer Groesse den Schalter WINMAC_RENDER_AT?"""
-    return wahl['console'] == 'x' and wahl['inner'] != 'game' and (wahl['output'], wahl['inner']) not in ALTE_PAARE
+    return wahl['inner'] != 'game' and (wahl['output'], wahl['inner']) not in (ALTES_PAAR_S if wahl['console'] == 's' else ALTE_PAARE)
 
 
 # Zwischenbilder rechnet MetalFX aus Tiefe und Bewegung. Die gibt das Spiel nur einem Skalierer von uns (fidelityfx/spatial.rs)
@@ -302,11 +303,7 @@ EIGENER_SKALIERER = 'Otherwise the game uses its own upscaler, and MetalFX gets 
 def sperre(name, wert, wahl, lage=None):
     """Warum dieser Wert hier nicht geht, '' = er geht. `wahl` ist die uebrige Einstellung, `lage` der Mac (kern/lage.py)."""
     s, aus = wahl['console'] == 's', AUSGABE[wahl['output']]
-    if name == 'output' and wert != '1080p' and s:
-        return 'Series S stops at 1080p: the game has no room for more. Series X goes up to 4K.'
     if name == 'inner':
-        if s and wert != '1280x720':
-            return 'Series S always renders at 1280 × 720.'
         if wert == 'game' and wahl['output'] == '1080p':
             return 'At 1080p the game chooses 1280 × 720 anyway.'
         if wert != 'game' and not paar(aus, INNEN[wert]):
@@ -317,7 +314,7 @@ def sperre(name, wert, wahl, lage=None):
             return 'Only at %s, rendered at %s.' % (zeigen('output', REDSTONE_GROESSE[0]), zeigen('inner', REDSTONE_GROESSE[1]))
         if wert == 'redstone' and wahl['fsr4'] != 'on':
             return 'Only with FSR 4.'
-        if not s and wahl['output'] == '4k':
+        if wahl['output'] == '4k':
             return 'Not at 4K: it works on the finished picture, and that would take too long there.'
         if not s and (wahl['output'], wahl['inner']) == ('1440p', 'game'):
             return 'Not with the size the game chooses. ' + EIGENER_SKALIERER
@@ -363,6 +360,8 @@ def angepasst(wahl, lage=None):
         frei = [w for w in moeglich(name, wahl, lage) if w != 'original']      # auf das unveraenderte WinMac wechselt nur der Mensch
         if frei:
             alt, wahl[name] = wahl[name], ersatz(name, frei, wahl)
+            if (name, wahl[name]) == ('console', 's'):      # die Groessen waren fuer die andere gemeint und kosten auch hier Zeit
+                wahl.update(output='1080p', inner=VORGABE_INNEN['1080p'])
             if name != 'inner':      # ergibt sich aus der Ausgabe, das muss niemand gesagt bekommen
                 titel, neu = NACH_ID[name].titel, zeigen(name, wahl[name])      # beim Controller heissen beide gleich, dann sagt der Satz, was nicht geht
                 saetze.append('%s: %s. %s%s' % (titel, neu if neu != titel else 'not "%s"' % zeigen(name, alt), zeigen(name, alt)+': ' if name == 'version' else '', grund))
@@ -375,20 +374,21 @@ def fehler(wahl, lage=None):
             for g in [sperre(n, wahl[n], wahl, lage)] if g]
 
 
-# Bilder je Sekunde je Paar aus Ausgabe und innerer Groesse: kurze Fahrten am 25.12.2026 auf einem M5 Pro mit 16 GPU-Kernen, Series X, FSR 4, Strahlen, die
-# Figur stand still in der Stadt. Niemand hat dabei auf einen Schirm gesehen, die Bilder wurden danach angesehen
-PROBEN = {('1080p', '1472x828'): 29, ('1080p', '1920x1080'): 24, ('1440p', '1280x720'): 30, ('1440p', '2560x1440'): 17,
-          ('4k', '1472x828'): 24, ('4k', '1920x1080'): 20, ('4k', '2560x1440'): 15}
+# Bilder je Sekunde je Konsole und Paar aus Ausgabe und innerer Groesse: kurze Fahrten am 25.12.2026 (Series S am 27.12.) auf einem M5 Pro mit 16 GPU-Kernen,
+# FSR 4, Strahlen, die Figur stand still in der Stadt. Niemand hat dabei auf einen Schirm gesehen, die Bilder wurden danach angesehen
+PROBEN = dict(x={('1080p', '1472x828'): 29, ('1080p', '1920x1080'): 24, ('1440p', '1280x720'): 30, ('1440p', '2560x1440'): 17,
+                 ('4k', '1472x828'): 24, ('4k', '1920x1080'): 20, ('4k', '2560x1440'): 15},
+              s={('1440p', '1472x828'): 28, ('4k', '1472x828'): 25, ('4k', '2560x1440'): 13})
 
 
 def probe(wahl):
     """Wie viele Bilder je Sekunde es mit diesen Groessen waren, oder None, wo es keine solche Fahrt gab."""
-    return PROBEN.get((wahl['output'], wahl['inner'])) if (wahl['console'], wahl['fsr4'], wahl['raytracing']) == ('x', 'on', 'on') else None
+    return PROBEN[wahl['console']].get((wahl['output'], wahl['inner'])) if (wahl['fsr4'], wahl['raytracing']) == ('on', 'on') else None
 
 
 def probiert(wahl):
     bilder, zwei = probe(wahl), '%s rendered at %s' % (zeigen('output', wahl['output']), 'the size the game picks' if wahl['inner'] == 'game' else zeigen('inner', wahl['inner']))
-    if not bilder and wahl['console'] == 'x' and (wahl['output'], wahl['inner']) in PROBEN:
+    if not bilder and (wahl['output'], wahl['inner']) in PROBEN[wahl['console']]:
         return '%s ran only with FSR 4 and ray tracing so far.' % zwei
     return ('%s ran for about a minute only, standing still, with about %d frames per second on an M5 Pro.' % (zwei, bilder) if bilder else 'Nobody has run %s yet.' % zwei)
 
@@ -408,7 +408,7 @@ def stand(name, wert, wahl, lage=None):
     s = wahl['console'] == 's'
     if name == 'version' and wert == 'original':
         return UNTESTED, 'Runs as its author published it, only without generated frames. We have not tested it from this starter.'
-    if name == 'console' and wert == 's' or name == 'inner' and s and wert == '1280x720':
+    if name == 'console' and wert == 's' or name == 'inner' and s and (wahl['output'], wert) in ALTES_PAAR_S:
         return TESTED, ''
     ohne = lage is not None and not s and not lage.notizen        # dann nimmt das Spiel seinen eigenen Skalierer (lage.py, notizen)
     if name in ('output', 'inner'):

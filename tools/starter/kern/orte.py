@@ -175,9 +175,10 @@ class Fassung:
     def ohne_knopfsymbole(self):
         return '' if self.exe is None or kennt(self.exe, 'WINMAC_PROMPTS') else AELTER
 
-    def ohne_groessen(self):
-        """Ein aelteres Programm uebergeht einen Schalter, den es nicht kennt, ohne ein Wort. Dann stuende im Fenster eine Groesse, die es nicht gibt."""
-        return '' if self.exe is None or kennt(self.exe, 'WINMAC_RENDER_AT') else AELTER
+    def ohne_groessen(self, series_s=False):
+        """Ein aelteres Programm uebergeht einen Schalter, den es nicht kennt, ohne ein Wort. Dann stuende im Fenster eine Groesse, die es nicht gibt.
+        Mit Series S gibt es die Groessen etwas spaeter als mit Series X. Den Schalter kannte das Programm davor schon, den Satz dazu nicht."""
+        return '' if self.exe is None or kennt(self.exe, 'path as a Series S' if series_s else 'WINMAC_RENDER_AT') else AELTER
 
     def nur_dualsense(self):
         """Ein aelteres Programm nimmt mit der Wahl "Controller" allein einen DualSense, und ein anderer taete ohne ein Wort nichts."""

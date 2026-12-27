@@ -16,10 +16,8 @@ def zur_wahl(x, wahl, lage):
 def knoepfe(x, wahl, lage):
     """Was das Fenster unter einer Option anbietet, die nicht geht. `get`: holt FSR 4 und AMD Redstone von ihren Urhebern, der Titel des Knopfes oder None.
     `buttons`: holt, was zu FSR 4 fehlt, von diesem Mac [{title, folder}]. `instead`: stellt eine andere
-    Option um, so wie ein Klick auf sie {title, option, value}: Mit Series S ist bei den Groessen nichts zu waehlen, und die Konsole steht auf einer anderen
-    Seite. Alles getrennt, denn nach einem Update fragt noch das alte Fenster diesen Kern, und fuer das holt jeder Knopf in `buttons` FSR 4."""
-    s = x.id == 'output' and (wahl['console'], wahl['version']) == ('s', 'hybrid') and not o.sperre('console', 'x', wahl, lage)
-    return dict(get=lage.amd_knopf(x.id, wahl), buttons=lage.fsr4_wege(wahl) if x.id == 'fsr4' else [], instead=dict(title='Use Series X', option='console', value='x') if s else None)
+    Option um, so wie ein Klick auf sie {title, option, value}. Das braucht zur Zeit keine: Series S kann dieselben Groessen wie Series X. Alles getrennt, denn nach einem Update fragt noch das alte Fenster diesen Kern, und fuer das holt jeder Knopf in `buttons` FSR 4."""
+    return dict(get=lage.amd_knopf(x.id, wahl), buttons=lage.fsr4_wege(wahl) if x.id == 'fsr4' else [], instead=None)
 
 
 def option(x, wahl, lage):
@@ -31,7 +29,7 @@ def option(x, wahl, lage):
     if x.id == 'controller' and wahl['version'] != 'original' and umstieg.aelter(lage):
         statt = dict(dualsense=umstieg.NUR_DUALSENSE)
     r = x.regler
-    # `rule`: gesperrt nur wegen der uebrigen Einstellung (z. B. 1440p mit Series S), nicht wegen dieses Macs
+    # `rule`: gesperrt nur wegen der uebrigen Einstellung (z. B. eine innere Groesse ueber der Ausgabe), nicht wegen dieses Macs
     return dict(id=x.id, title=x.titel, card=x.karte, text=text, value=wert, shown=o.zeigen(x.id, wert), badge=o.marke(x.id, wert, wahl, lage), remark=satz,
                 applies=o.gilt(x.id, dict(wahl, log='on')),       # ob die Stufe zu sehen ist, entscheidet das Fenster ohne Wartezeit
                 values=[dict(id=w.id, name=o.wertname(x.id, w, wahl), text=statt.get(w.id, w.text), blocked=o.sperre(x.id, w.id, wahl, lage), rule=bool(o.sperre(x.id, w.id, wahl)))

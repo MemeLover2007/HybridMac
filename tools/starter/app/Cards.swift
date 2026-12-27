@@ -128,7 +128,7 @@ struct PlayCard: View {
             ForEach(above) { TitleSwitch(option: $0, symbol: Self.signs[$0.id] ?? "") }
             if !above.isEmpty { Explained(options: above, signs: Self.signs) }
         } content: {
-            VStack(alignment: .leading, spacing: brief ? Look.Card.gap / 2 : Look.Card.gap) {
+            VStack(alignment: .leading, spacing: brief ? Look.Card.gap / 4 : Look.Card.gap) {
                 ForEach(options.filter { Self.signs[$0.id] == nil }) { option in
                     OptionRow(option: option, note: option.id == "controller" && !brief ? option.text(of: starter.value(option)) : "",
                               reasons: option.id != "button_symbols", explained: ["controller", "button_symbols"].contains(option.id))

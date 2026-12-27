@@ -72,17 +72,16 @@ def schattenliste(lage):
 def bild(wahl):
     """Schalter fuer Konsole, Ausgabe und innere Groesse. Die Regeln stehen in hooks.rs, render_mode(). Nur ein Paar, das es frueher nicht gab, nennt seine
     Groesse selbst (WINMAC_RENDER_AT). "quality" steht dabei, damit es nicht unter zwei Drittel faellt, falls das Programm sie doch nicht nimmt."""
-    e = dict(WINMAC_OUTPUT='%dx%d' % o.AUSGABE[wahl['output']])
+    e, neu = dict(WINMAC_OUTPUT='%dx%d' % o.AUSGABE[wahl['output']]), o.neue_groesse(wahl)
     if wahl['console'] == 's':
         # Series S skaliert selbst: "quality" laesst die Groesse des Spiels (zwei Drittel), "balanced" waere kleiner als 1280x720
         e.update(WINMAC_SERIES_X_TEMPORAL='0', WINMAC_TEST_SERIES_X_1440='0', WINMAC_UPSCALER_MODE='quality',
                  WINMAC_HUD_1080P='0', WINMAC_PRESENT_PLANE='0', WINMAC_PRESENT_COMPOSITE='1')
     else:
-        neu = o.neue_groesse(wahl)
         e.update(WINMAC_SERIES_X_TEMPORAL='1', WINMAC_TEST_SERIES_X_1440=str(int(wahl['inner'] == '1472x828' and not neu)),
                  WINMAC_UPSCALER_MODE='quality' if wahl['inner'] == 'game' or neu else 'balanced', WINMAC_HUD_1080P='1')
-        if neu:
-            e['WINMAC_RENDER_AT'] = wahl['inner']
+    if neu:
+        e['WINMAC_RENDER_AT'] = wahl['inner']
     return e
 
 
@@ -102,10 +101,13 @@ def gerechnet(e, konsole):
     """Innere Groesse, nachgerechnet wie render_mode() in apps/winmac/src/hooks.rs, aus der fertigen Umgebung."""
     b, h = map(int, e['WINMAC_OUTPUT'].split('x'))
     art = e.get('WINMAC_UPSCALER_MODE', '').strip()
-    if e.get('WINMAC_SERIES_X_TEMPORAL') == '1' and konsole == 'series-x' and e.get('WINMAC_FIDELITYFX_METALFX') == 'temporal':
+    unser = e.get('WINMAC_FIDELITYFX_METALFX') == 'temporal'
+    x = unser and konsole == 'series-x' and e.get('WINMAC_SERIES_X_TEMPORAL') == '1'
+    if x or unser and konsole == 'series-s':
         innen = o.INNEN.get(e.get('WINMAC_RENDER_AT'))
         if innen and (b, h) in o.AUSGABE.values() and o.paar((b, h), innen):
             return innen
+    if x:
         if (b, h) == (1920, 1080):
             return 1280, 720        # ohne Notizen waehlt das Spiel seinen eigenen Skalierer, auch mit zwei Dritteln
         if (b, h) == (2560, 1440) and e.get('WINMAC_TEST_SERIES_X_1440') == '1' and art == 'balanced':

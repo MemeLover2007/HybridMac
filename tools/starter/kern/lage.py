@@ -233,8 +233,9 @@ class Lage:
         teile = self.orte
         if name == 'version':
             return self.einmal('version', teile.hybrid.fehlt)
-        if (name, wert) == ('output', '4k') or name == 'inner' and o.neue_groesse(dict(wahl, inner=wert)):
-            return self.einmal('groessen', teile.hybrid.ohne_groessen)
+        s = wahl['console'] == 's'
+        if name == 'output' and (wert == '4k' or s and wert != '1080p') or name == 'inner' and o.neue_groesse(dict(wahl, inner=wert)):
+            return self.einmal('groessen_s' if s else 'groessen', lambda: teile.hybrid.ohne_groessen(s))
         if (name, wert) == ('fsr4', 'on'):
             return self._fsr4()[0] or (self.einmal('fsr4_nur_1080', teile.fsr4_nur_1080) if wahl['output'] != '1080p' else '')
         if name == 'frame_rate' and wert != '30':

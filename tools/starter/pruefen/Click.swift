@@ -105,10 +105,8 @@ struct Click {
             let silent = values.filter { value in !value.blocked.isEmpty && !texts.contains { $0 == value.blocked || $0.contains(value.name) && $0.hasSuffix(": \(value.blocked)") } }
             // macOS ticks the chosen line itself. A picture in a line is a second tick: once the style for the tick boxes of the window put one there
             let twice = pages.flatMap(\.menus).filter { lines in lines.contains { $0.image != nil } || lines.count { $0.state == .on } > 1 }
-            let way = status.choice["console"] == .name("s") && status.option("console")?.values.first { $0.id == "x" }?.blocked == ""
             let unseen = status.options.compactMap(\.get).filter { !texts.contains($0) }
             return silent.map { "\($0.name) is grey without a reason" } + unseen.map { "the button \($0) is not on the page" } + twice.map { "a second tick in the menu \($0.map(\.title))" }
-                + (texts.contains("Use Series X") == way ? [] : ["Use Series X is \(way ? "missing" : "there")"])
         }
         func script(_ text: String) throws { try text.write(to: game.deletingLastPathComponent().appending(path: "drehbuch"), atomically: true, encoding: .utf8) }
 
@@ -267,17 +265,14 @@ struct Click {
         check("its card has room for all of them \(room)", room > 200 && room < 340 && page.sizeThatFits(in: CGSize(width: 390, height: CGFloat.infinity)).height > 100)
         starter.use(profile: "standard")
         await wait("Standard is 1080p, 1280 × 720 and 30 again") { starter.status?.profile == "standard" && starter.status?.choice["frame_rate"] == .name("30") && starter.status?.choice["inner"] == .name("1280x720") }
-        // Series S leaves no size to choose. The page says why, and has the way out: the console itself is on another page
+        // Series S has the same sizes to choose from as Series X
         func free(_ option: String) -> [String] { starter.status?.option(option)?.values.filter(\.blocked.isEmpty).map(\.id) ?? [] }
         starter.set("console", to: .name("s"))
-        await wait("with Series S there is one size of each") { free("output") == ["1080p"] && free("inner") == ["1280x720"] }
-        let picture = Lines(PicturePage(), starter), trouble = faults(starter.status!, Lines.pages(starter))
-        let why = [reason("output", "4k"), reason("inner", "1920x1080")], said = why.map { reason in picture.texts.count { $0.contains(reason) } }
-        check("the page says why, once for all of them \(said)", said == [1, 1] && why.allSatisfy { $0.hasPrefix("Series S ") })
-        check("and nothing is wrong with it \(trouble)", trouble.isEmpty)
-        picture.press("Use Series X")
-        await wait("one click is Series X, and all is as it was") { starter.status?.choice["console"] == .name("x") && starter.status?.profile == "standard" }
-        check("then the button is gone, and there is something to choose", !Lines(PicturePage(), starter).texts.contains("Use Series X") && free("output").count == 3 && free("inner").count == 4)
+        await wait("with Series S there are the same sizes") { starter.status?.choice["console"] == .name("s") && free("output").count == 3 && free("inner").count == 4 }
+        let trouble = faults(starter.status!, Lines.pages(starter))
+        check("and nothing is wrong with the page \(trouble)", trouble.isEmpty)
+        starter.set("console", to: .name("x"))
+        await wait("back to Series X, and all is as it was") { starter.status?.choice["console"] == .name("x") && starter.status?.profile == "standard" }
         // The same on other Macs: with less memory, with an older chip, without the title notes
         let others = try String(contentsOf: URL(filePath: words[8]), encoding: .utf8).split(separator: "\n").map { try JSONDecoder().decode(Status.self, from: Data($0.utf8)) }
         check("a button for Redstone alone is on the page", faults(starter.status!.withoutRedstone, Lines.pages(Starter(status: starter.status!.withoutRedstone, shaders: nil))).isEmpty)
@@ -309,8 +304,7 @@ struct Click {
         check("three question marks are on the page \(marks)", marks == 3)
         check("what the two signs stand for \(signs)", ["Button guide", "First person"].allSatisfy(signs.contains) && signs.contains { $0.hasPrefix("A small strip in the game") }
             && signs.contains { $0.contains("first-person view") })
-        check("which way for a controller is the best \(ways)", ways.contains { $0.hasPrefix("Best choice: ") } && ways.contains("Controller (backup)")
-            && ways.contains { $0.hasPrefix("Only if yours does not work") })
+        check("which way for a controller is the best \(ways)", ways.contains("Controller (backup)") && ways.contains { $0.hasPrefix("Only if yours does not work") })
         check("the button guide starts off", starter.status?.choice["input_guide"] == .name("off"))
         starter.set("input_guide", to: .name("on"))
         await wait("the button guide stays outside the graphics profile") {

@@ -233,7 +233,7 @@ leave it alone, choose **Keyboard and mouse** under **Controller**. **Click into
 buttons work. **F8** (fn+F8 on a MacBook) gives the pointer back. Option+Esc does so too, and it opens the pause menu. A trackpad works like a mouse.
 With a controller a click into the game hides the pointer as well, and F8 brings it back.
 
-**Button guide** adds a small strip at the bottom of the picture. It pairs the game's A, B, X, Y, LB, RB, LT and RT
+**Button guide** adds a small strip at the bottom of the picture. Its switch is under **Play with**, beside the small controller. It pairs the game's A, B, X, Y, LB, RB, LT and RT
 with the keys or the symbols on the active DualSense. Choose **Keyboard and mouse** to keep the key labels. With another
 controller the strip stays hidden. Press **F9** (fn+F9 on a MacBook) to hide or show it. G and the Classic setting change
 the labels with the bindings. The letters use US key positions. This option starts off and still needs an in-game test.
@@ -292,7 +292,7 @@ because their keys change places in a car. If you change **Control scheme in the
 that Setup can get. Without them the game keeps its Xbox buttons. Both kinds of symbols were in the game in short test drives on 27 Dec 2026. Nobody has
 played longer with them yet.
 
-**First person** is the game's own view for it. Turn it on under **Game** in HybridMac's window, and in the game press **F7** (fn+F7 on a MacBook) to switch
+**First person** is the game's own view for it. Turn it on in HybridMac's window, under **Play with** beside the eye, and in the game press **F7** (fn+F7 on a MacBook) to switch
 it, or both shoulder buttons with the D-pad down (L1, R1 and down on a DualSense). It is on the page **Game** of the menu too. Off again, you get the view back
 that you had. It needs the title notes that Setup can get, like FSR 4 with Series X, and is grey without them. We tried it
 for some seconds only, on foot and in a car. On foot the picture goes black for a moment while it switches, and as long as the game leads the camera itself,
@@ -313,11 +313,11 @@ on **Performance**.
 | Setting | What it does |
 |---|---|
 | **Version** | Only there once you have set up the unchanged WinMac of its author next to HybridMac, in Terminal with `tools/update/update.py original install`. **Hybrid** is HybridMac: Wine and the graphics bridge run natively, only the game and WinMac itself are translated. **Original** is the other one. |
-| **Console** | The console the game believes it runs on. Series X shows more detail. Series S needs less memory and stops at 1080p: the game has no room for more there. |
+| **Console** | The console the game believes it runs on. Series X shows more detail. Series S needs less memory. Both can have the same sizes. |
 | **Controller** | **Controller** takes a DualSense, a DualShock 4, an Xbox controller and every other one that macOS knows, directly from macOS. Only a DualSense is tested so far. That is the best choice. **Controller (backup)** takes the long way through Wine and is only for one that does not work with the first choice. Keyboard and mouse work beside both. **Keyboard and mouse** ignores controllers. |
 | **Screen** | Full screen with Game Mode, full screen without it, or a window. With the Wine that Setup builds, only the window goes without Game Mode. |
-| **Output** | The size of the finished picture: 1080p, or with Series X also 1440p and 4K. With Series S these two are grey, and on a Mac with 24 GB of memory or more the button **Use Series X** below them changes that. 4K is new and ran in short tests only. Only a 4K screen shows all of it. |
-| **Rendered at** | The size the game renders at before upscaling, from 1280 × 720 up to the size of the output, or the game's own choice. The size of the output itself is native: nothing is scaled up, and FSR 4 or MetalFX only smooths the edges. 2560 × 1440 is the most: with native 4K the game quits while it loads. More pixels show more, and every frame takes longer. 1080p begins with 1280 × 720, 1440p and 4K with 1472 × 828. Every other size is new and ran in short tests only, if at all; the window says so, and how many frames per second an M5 Pro made with it. What does not go with the output is grey, with the reason behind it. Series S always renders at 1280 × 720. Without the title notes Series X has only 1280 × 720 for 1080p and the game's own choice for 1440p. |
+| **Output** | The size of the finished picture: 1080p, 1440p or 4K. 4K is new, and with Series S so is 1440p. They ran in short tests only. Only a 4K screen shows all of 4K. |
+| **Rendered at** | The size the game renders at before upscaling, from 1280 × 720 up to the size of the output, or the game's own choice. The size of the output itself is native: nothing is scaled up, and FSR 4 or MetalFX only smooths the edges. 2560 × 1440 is the most: with native 4K the game quits while it loads. More pixels show more, and every frame takes longer. 1080p begins with 1280 × 720, 1440p and 4K with 1472 × 828. Every other size is new and ran in short tests only, if at all; the window says so, and how many frames per second an M5 Pro made with it. What does not go with the output is grey, with the reason behind it. Without the title notes Series X has only 1280 × 720 for 1080p and the game's own choice for 1440p. |
 | **FSR 4** | Upscaling with FSR 4. It needs AMD's model and the Metal port (see "FSR 4 and Redstone" above), and above 1080p a runtime that has the parts for it. It takes M1 to M4 longer than an M5. Without it MetalFX or the game itself scales the picture. |
 | **Sharpness** | Sharpening after upscaling. The game's own choice is the default. |
 | **Frame rate** | The game itself asks for 30 frames per second. You can raise that limit to 40 or 60, or switch it off. The game's own clock keeps its pace, but nobody has driven a car with more than 30 yet. A higher limit makes nothing faster: how many frames you get depends on your Mac, and you never see more than your screen shows. Menus stay at 30, and so does about the first minute in the world. 40 is only even on a 120 Hz screen. |

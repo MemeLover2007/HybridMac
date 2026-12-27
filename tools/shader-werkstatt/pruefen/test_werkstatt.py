@@ -590,6 +590,22 @@ class Ablauf(unittest.TestCase):
             else:
                 self.assertEqual(self.stand()['bereit'], bereit, inhalt)
 
+    def test_eigene_angaben_ohne_shader_zaehlen_nicht(self):
+        """Kommt in eine eigene titel.toml, was First Person und die Knopf-Symbole brauchen, gilt alles Vorbereitete weiter. Alles andere darin zaehlt wie immer"""
+        p = self.o/'a/titel.toml'
+        p.parent.mkdir()
+        (self.o/'schalter.json').write_text(json.dumps(dict(WINMAC_GPU='metal', WINMAC_TITLE_PROFILE=kern.fensterpfad(p))))
+        eigen = '[functions.other]\nrva = 1\n\n[addresses]\nplace = 2\n%s\n[groups]\nlist = [\n  "a",\n]\n'
+        dazu = ('\n[functions.choose_camera]\nrva = 3\nentry = [1]\n\n[functions.view_state]\nrva = 4\n\n[functions.assign_text]\nrva = 5\n\n'
+                '[first_person]\nnumber = 2\n\n[prompts]\nicons = { 4 = "a" }\n')
+        p.write_text(eigen % '')
+        self.assertEqual(kern.angaben(p), kern.inhalt(p))              # ohne sie die Kennung von immer
+        self.assertEqual(self.ruf('all')[0], 0)
+        for inhalt, bereit in ((eigen % 'movie_address = 6\n'+dazu, True), (eigen % ''+dazu, True), (eigen % 'other = 7\n'+dazu, False),
+                               ((eigen % '').replace('"a"', '"b"')+dazu, False), (eigen % ''+dazu+'\n[more]\nx = 1\n', False), (eigen % '', True)):
+            p.write_text(inhalt)
+            self.assertEqual(self.stand()['bereit'], bereit, inhalt)
+
     def test_notizen_von_setup_zaehlen_nicht(self):
         """Die Angaben zum Spiel, die Setup holt (einrichten/notizen.py), nennen keinen Shader. Kommen sie mit einem Update dazu oder aendern sie sich, bleibt alles
         Vorbereitete gueltig, und der Uebersetzer bekommt sie auch nicht zu sehen. Eine eigene titel.toml zaehlt wie immer"""

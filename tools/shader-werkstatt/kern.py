@@ -131,6 +131,19 @@ def inhalt(p, alle=False):
     return h.hexdigest()
 
 
+OHNE_SHADER = re.compile(rb'(?m)^\[(?:first_person|prompts|functions\.(?:choose_camera|view_state|assign_text))\]\n(?:(?!\[).*(?:\n|\Z))*|^movie_address = .*\n')
+
+
+def angaben(p):
+    """Kennung eigener Angaben zum Spiel (nur-lokal/titel.toml), wie inhalt(). Was First Person und die Knopf-Symbole brauchen, nennt keinen Shader und
+    zaehlt nicht: Kommt es in die Datei dazu, gelten die vorbereiteten Shader weiter"""
+    t = p.read_bytes()
+    ohne = OHNE_SHADER.sub(b'', t)
+    if ohne != t:
+        t = ohne.rstrip()+b'\n'
+    return hashlib.sha256(p.name.encode()+b'\0'+hashlib.sha256(t).digest()).hexdigest()
+
+
 def satz(o):
     """{Name: Pruefsumme} der Raytracing-Programme in diesem Ordner"""
     return {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in sorted(o.glob('*')) if p.suffix in SATZ and p.is_file()}
@@ -275,7 +288,8 @@ class Werkstatt:
             p = mac_pfad(v)
             if p.is_absolute() and p.exists():
                 b = satz_basis(p) if n == 'WINMAC_SHADER_REPLACE_DIR' else None
-                v = inhalt(p, alle) if not b else b.get('alle') or b['kennung'] if alle else b['kennung']
+                v = (angaben(p) if n == 'WINMAC_TITLE_PROFILE' and p.is_file() else inhalt(p, alle) if not b else
+                     b.get('alle') or b['kennung'] if alle else b['kennung'])
             aus[n] = v
         return aus
 

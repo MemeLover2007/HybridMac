@@ -21,7 +21,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Mutex, OnceLock};
 
-use winmac_game::prompts::{Control, Icons, Look, is_icon_movie, length, redraw};
+use winmac_game::prompts::{Control, Icons, Look, describe, is_icon_movie, length, redraw};
 
 /// The longest movie looked at (`length` has the same limit) and the shortest head of one.
 const LONGEST: usize = 1 << 20;
@@ -250,10 +250,14 @@ extern "system" fn movie_address(this: usize, out: *mut Text, request: *const Re
             // SAFETY: as above.
             unsafe {
                 SEEN.handed_over(at, &way.icons, |movie| {
-                    let copy = redraw(movie, &way.icons, &look(style).ok_or("the keyboard has no PC layout (WINMAC_KEYMAP=pc)")?)?;
                     if let Some(folder) = &way.dump {
                         let _ = std::fs::write(folder.join("symbols.gfx"), movie);
+                        let _ = std::fs::write(folder.join("symbols.txt"), describe(movie, &way.icons).join("\n"));
+                    }
+                    let copy = redraw(movie, &way.icons, &look(style).ok_or("the keyboard has no PC layout (WINMAC_KEYMAP=pc)")?)?;
+                    if let Some(folder) = &way.dump {
                         let _ = std::fs::write(folder.join("symbols-new.gfx"), &copy);
+                        let _ = std::fs::write(folder.join("symbols-new.txt"), describe(&copy, &way.icons).join("\n"));
                     }
                     Ok(copy)
                 });
@@ -395,6 +399,41 @@ mod tests {
             unsafe { seen.handed_over(at, &Icons(Vec::new()), |_| panic!("drawn")) };
             assert!(seen.copy_of(at).is_none() && seen.places().is_empty());
         }
+    }
+
+    /// The way through a made-up game: only a movie that loads the symbols gets another address, by the game's own function and under the name it asked for.
+    #[test]
+    fn only_who_loads_the_symbols_gets_the_copy() {
+        static ANSWER: Mutex<Text> = Mutex::new(Text(0));
+        static ASSIGNED: Mutex<Vec<String>> = Mutex::new(Vec::new());
+        fn text(words: &str) -> Text {
+            let mut block = vec![0u64; 2 + words.len() / 8 + 1];
+            let bytes = unsafe { std::slice::from_raw_parts_mut(block.as_mut_ptr().cast::<u8>(), block.len() * 8) };
+            bytes[TEXT_AT..TEXT_AT + words.len()].copy_from_slice(words.as_bytes());
+            Text(Box::leak(block.into_boxed_slice()).as_ptr().addr() | 1)
+        }
+        extern "system" fn address(this: usize, out: *mut Text, _: *const Request) -> usize {
+            unsafe { out.write(*ANSWER.lock().unwrap()) };
+            this + 1
+        }
+        extern "system" fn assign(_: *mut Text, words: *const std::ffi::c_char) -> usize {
+            ASSIGNED.lock().unwrap().push(unsafe { std::ffi::CStr::from_ptr(words) }.to_str().unwrap().to_owned());
+            0
+        }
+        assert!(WAY.set(Way { address, assign, icons: Icons(Vec::new()), style: Some(Style::PlayStation), dump: None }).is_ok());
+        let (symbols, other, copy) = (movie(1, 100), movie(2, 100), &*Box::leak(movie(9, 120).into_boxed_slice()));
+        assert!(SEEN.drawn.set(Drawn { original: symbols.clone(), copy }).is_ok());
+        let ask = |movie: &Vec<u8>, purpose: u32| {
+            *ANSWER.lock().unwrap() = text(&format!("memory:${:X},{},0:store", movie.as_ptr().addr(), movie.len()));
+            let (mut out, request) = (Text(0), Request { purpose, name: text("hints.gfx") });
+            assert_eq!(movie_address(41, &mut out, &request), 42);
+            std::mem::take(&mut *ASSIGNED.lock().unwrap())
+        };
+        assert!(ask(&symbols, LOADED_BY_A_MOVIE).is_empty(), "nobody has handed it over yet");
+        assert!(ask(&symbols, HANDED_OVER).is_empty() && ask(&symbols, 1).is_empty());
+        assert_eq!(ask(&symbols, LOADED_BY_A_MOVIE), [format!("memory:${:016X},120,0:winmac:hints.gfx", copy.as_ptr().addr())]);
+        assert!(ask(&other, HANDED_OVER).is_empty() && ask(&other, LOADED_BY_A_MOVIE).is_empty());
+        assert_eq!(symbols, movie(1, 100));
     }
 
     /// A place is given up when the game puts something else there or reads the same movie again elsewhere.

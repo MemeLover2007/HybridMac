@@ -76,7 +76,7 @@
    "why": "our own kernels for the network of FSR 4: matrix products of whole numbers, rounding and the way of the values between them; no weights and no line of the port in it"
   },
   "tools/macos/redstone/clean_text.py": {
-   "sum": "287139ac70fe",
+   "sum": "287139ac70fe 969d9a2a342f fd5e4b9fabbf",
    "why": "our own last step of a made picture: where a surface was and is to be seen, by its motion and depth"
   },
   "tools/macos/redstone/net_text.py": {
@@ -128,7 +128,7 @@
    "why": "our own programs for frame generation: they find small marks that stand alone among the displays of a title and draw them half way on a made picture"
   },
   "tools/metal/bridge/hdr-fg-programs.h": {
-   "sum": "1cdaacee51a2",
+   "sum": "1cdaacee51a2 f2fac0a2abd7",
    "why": "our own programs of HDR with frame generation: they keep the light of a picture for MetalFX or Redstone and draw the displays of a title over it"
   },
   "tools/metal/bridge/hdr-fg.h": {
@@ -136,7 +136,7 @@
    "why": "puts the programs of the present step, of the marks and of HDR with frame generation into one text; no program of its own"
   },
   "tools/metal/bridge/hdr-programs.h": {
-   "sum": "4f760f061bbc",
+   "sum": "4f760f061bbc 86785809c9fc",
    "why": "our own programs of HDR output: they turn the colours of the present step into light, by the formulas of public standards"
   },
   "tools/metal/bridge/hdr.h": {

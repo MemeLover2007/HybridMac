@@ -241,9 +241,9 @@ class Lists(unittest.TestCase):
         new, _ = steps(program(), 'licht', 'Compute')
         self.assertEqual(steps(new, 'licht', 'Compute')[1]['umgebaut'], 0)                # a second time there is nothing left to do
 
-    def test_it_is_not_in_a_recipe_yet(self):
-        """Nobody has measured it in the game."""
-        self.assertNotIn('licht', ','.join(r for k in ('full', 'careful') for r in verbessern.REZEPTE[k].values()))
+    def test_it_comes_early_and_only_for_programs_that_calculate(self):
+        for kind, recipe in verbessern.REZEPTE['full'].items():
+            self.assertEqual(recipe.split(',')[1] == 'licht', kind.startswith('Compute'), kind)
 
     def test_programs_made_up_by_chance(self):
         z = collections.Counter()

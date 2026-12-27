@@ -281,9 +281,9 @@ store i32 %v, ptr %o, align 4''')
         t = program(MASKED.format('%c = and i1 %m, %x\n%v = select i1 %c, i32 %new, i32 %old'))
         self.assertEqual(steps(t, 'need', 'Compute')[1]['maske_weg'], 0)
 
-    def test_it_is_not_in_a_recipe_yet(self):
-        """Nobody has measured it in the game."""
-        self.assertNotIn('maske', ','.join(r for k in ('full', 'careful') for r in verbessern.REZEPTE[k].values()))
+    def test_it_comes_right_behind_the_step_that_jumps(self):
+        for kind, recipe in verbessern.REZEPTE['full'].items():
+            self.assertEqual('sprung=32,maske=3,' in recipe, kind.startswith('Compute'), kind)
 
     def test_programs_made_up_by_chance(self):
         z = collections.Counter()

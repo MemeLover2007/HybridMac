@@ -279,9 +279,9 @@ class Readings(unittest.TestCase):
         new, z = self.rule(t, 6)
         self.assertEqual(left(new)[1], 0)
 
-    def test_it_is_not_in_a_recipe_yet(self):
-        """Nobody has measured it in the game."""
-        self.assertNotIn('raute', ','.join(r for k in ('full', 'careful') for r in verbessern.REZEPTE[k].values()))
+    def test_it_is_the_first_step_for_every_kind(self):
+        for kind, recipe in verbessern.REZEPTE['full'].items():
+            self.assertEqual(recipe.split(',')[0], 'raute', kind)
 
     def test_programs_made_up_by_chance(self):
         z = collections.Counter()

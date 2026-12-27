@@ -389,7 +389,7 @@ def als_text(s):
               '  %.1f FPS on average, the slowest 1 %% at %.1f FPS' % (p['average_fps'], p['slowest_1pct_fps']),
               '  half of all frames within %s ms, 95 %% within %s ms, 99 %% within %s ms, longest %s ms' % (p['median_ms'], p['p95_ms'], p['p99_ms'], p['worst_ms']),
               '  graphics chip busy %s %%, limited by: %s' % (p['gpu_busy_pct'], p['limited_by']),
-              *('  '+satz for satz in bericht.andere_grenze(s['settings'])), *('  '+satz for satz in bericht.andere_grenze(s['settings']) and [bericht.ANFANG])]
+              *('  '+satz for satz in bericht.andere_grenze(s['settings'])), *['  '+bericht.ANFANG]*((bericht.ziel(s['settings']) or 99) > 30)]
         if p.get('generated_fps'):
             z.append('  These are real frames. Frame generation showed %.1f more per second in between.' % p['generated_fps'])
     else:

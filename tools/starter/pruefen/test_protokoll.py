@@ -724,6 +724,29 @@ class Benchmark(MitLauf):
         self.assertIn('Runs at the 30 FPS limit.', self.auswerten(alt))
         self.assertEqual(bericht.machen(alt, self.orte, 'world')['line'], '30.0 FPS on average, 30.0 in the median, the limit of the game')
 
+    def test_die_grenze_mit_zwischenbildern(self):
+        """Echte und gemachte zusammen hoechstens 50, also 25 echte, auch in der ersten Minute. Ein Log von davor kennt die Einstellung nicht"""
+        run = self.lauf(bilder=9000, stufe='medium', menge=4, jedes=40., leer=.1, frame_rate='60', frame_generation='on', frame_rate_shown='50')
+        p = Path(protokoll.packen(run, self.orte)['path'])
+        text = protokoll.lesen(p)[1]
+        self.assertIn('  frame limit: 25 FPS, set in the starter; the game itself asks for 30\n', text)
+        self.assertNotIn(bericht.ANFANG, text)
+        self.assertEqual(json.loads(self.auswerten('--json', p))[0]['frame_limit'], 25)
+        for wahl, soll in ((dict(frame_generation='off'), 60), (dict(frame_rate='max'), 25), (dict(frame_rate='max', frame_rate_shown='max'), None), (dict(version='original'), 30)):
+            self.zip_aendern(p, lambda s, teile: s['settings'].update(dict(dict(frame_rate='60', frame_generation='on', frame_rate_shown='50', version='hybrid'), **wahl)))
+            self.assertEqual(json.loads(self.auswerten('--json', p))[0]['frame_limit'], soll, wahl)
+        neu = Path(protokoll.packen(self.lauf(bilder=9000, name='20261224-130001-000001_Hybrid_1'), self.orte)['path'])
+        self.zip_aendern(p, lambda s, teile: (s['settings'].update(version='hybrid', frame_rate='60'), s['settings'].pop('frame_rate_shown')))
+        self.assertNotIn('frame_rate_shown', self.auswerten(p, neu))
+
+    def test_hdr_steht_da_wie_es_war(self):
+        """HDR ist von sich aus an. Im Text fuer andere steht, ob der Schirm es auch zeigte"""
+        for nr, (wahl, belegt, soll) in enumerate((('on', dict(hdr=True), ', HDR on\n'), ('on', {}, ', HDR on but not shown\n'), ('off', {}, 'prepared shaders\n'))):
+            run = self.lauf(bilder=9000, name='20261224-14000%d-000001_Hybrid_1' % nr, hdr=wahl)
+            ende = json.loads((run/'Ende.json').read_text())
+            (run/'Ende.json').write_text(json.dumps(dict(ende, belege=dict(console=True, **belegt))))
+            self.assertIn(soll, bericht.machen(Path(protokoll.packen(run, self.orte)['path']), self.orte, 'world')['text'])
+
     def test_ab_wann_die_andere_grenze_galt(self):
         """Das steht im Log des Spiels, meist lange vor dem spaetesten Bild. Eine kurze Sitzung ohne Grenze, in der die Karte voll war, hing nicht an den 30"""
         for nr, (gehoben, grenze) in enumerate(((0, '30 FPS limit'), (2071, 'graphics chip'), (3200, '30 FPS limit'))):      # 3200: danach kamen zu wenige Bilder
@@ -831,7 +854,7 @@ class Benchmark(MitLauf):
             pfade.append(Path(a['path']))
             self.assertEqual(protokoll.lesen(pfade[-1])[0]['settings'].get('m5_shaders'), soll)
             self.assertEqual('M3/M4 Experimental Shader Speedup' in a['summary'], soll is not None)
-            self.assertEqual('prepared shaders, HDR on, M3/M4 Experimental Shader Speedup on\n' in bericht.machen(pfade[-1], self.orte, 'world')['text'], wert == 'on')
+            self.assertEqual('prepared shaders, HDR on but not shown, M3/M4 Experimental Shader Speedup on\n' in bericht.machen(pfade[-1], self.orte, 'world')['text'], wert == 'on')
         self.zip_aendern(pfade[1], lambda s, teile: s['settings'].pop('m5_shaders'))
         self.assertRegex(self.auswerten(*pfade[1:]), r'm5_shaders +off -> on')
 

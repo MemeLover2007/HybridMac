@@ -471,9 +471,10 @@ def stand(name, wert, wahl, lage=None):
     if name == 'frame_generation' and wert != 'off' and wahl['frame_rate'] != '30':
         return UNTESTED, 'It was only driven with a frame rate of 30.'
     if name == 'frame_rate_shown' and wert != 'max':
-        return UNTESTED, '%d of them are real%s. Never run in the game yet.' % (int(wert)//2, ', so the controls react more slowly'*(int(wert) <= 40))
-    if (name, wert) == ('hdr', 'on') and wahl['frame_generation'] != 'off':
-        return UNTESTED, 'Together with frame generation it was only checked in saved pictures so far.'
+        return UNTESTED, '%d of them are real%s.%s One short run with 40 so far.' % (
+            int(wert)//2, ', so the controls react more slowly'*(int(wert) <= 40), ' Above 60 only on a screen with more than 60 Hz.'*(int(wert) > 60))
+    if (name, wert) == ('hdr', 'on') and wahl['frame_generation'] == 'on':
+        return UNTESTED, 'Together with Apple MetalFX frame generation it was only checked in saved pictures so far.'
     if (name, wert) == ('hdr', 'on'):
         return UNTESTED, 'We looked at it for a few minutes only, on the screen of one M5 Pro.'
     if name == 'raytracing' and wert == 'off':

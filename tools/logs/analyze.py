@@ -39,6 +39,7 @@ class Log:
             raise ValueError('%s was written by another version (format %s, this tool knows %d).' % (datei, self.s.get('format'), FORMAT))
         self.s['settings'].setdefault('frame_rate', '30')       # Logs der Fassungen davor kennen die Einstellung nicht, da waren es immer 30
         self.s['settings'].setdefault('hdr', 'off')             # ebenso
+        self.s['settings'].setdefault('frame_rate_shown', 'max')
         if self.s['mac'].get('gpu_family') == 1009:             # ebenso, und nur M3 und M4 haben sie
             self.s['settings'].setdefault('m5_shaders', 'off')
 
@@ -47,9 +48,13 @@ class Log:
         return list(csv.DictReader(io.StringIO(z.read(name).decode('utf-8')))) if name in z.namelist() else []
 
     def ziel(self):
-        """Die eingestellte Grenze der Bildrate, None = keine. Das Original hat die Einstellung nicht, dort sind es immer 30."""
+        """Wie viele echte Bilder die Einstellungen hoechstens zulassen, None = keine Grenze. Das Original hat sie nicht, dort sind es immer 30. Von der Grenze fuer echte
+        und gemachte zusammen ist die Haelfte echt."""
         w = self.s['settings']
-        return 30 if w.get('version') == 'original' else int(w['frame_rate']) if str(w['frame_rate']).isdigit() else None
+        if w.get('version') == 'original':
+            return 30
+        beide = w['frame_rate_shown'] if w.get('frame_generation', 'off') != 'off' else 'max'
+        return min((int(g)//n for g, n in ((str(w['frame_rate']), 1), (str(beide), 2)) if g.isdigit()), default=None)
 
     def spiel(self):
         """Nur die Sekunden, in denen wirklich gespielt wurde: ab der ersten nach dem Laden bis zur letzten mit Bildern."""

@@ -173,6 +173,10 @@ class Fassung:
         """HDR mit Zwischenbildern kann erst eine neuere Bruecke. Die davor liesse HDR weg."""
         return '' if self.bruecke is None or kennt(self.so, 'WINMAC_HDR_FG') else AELTER
 
+    def ohne_hdr_look(self):
+        """Die Bruecke davor zeigt dunkle Stellen in HDR zu dunkel. Waehlen kann man es dort, von selbst geht es nicht an (umstieg.py)."""
+        return '' if self.bruecke is None or kennt(self.so, 'WINMAC_HDR_LOOK') else AELTER
+
     def ohne_bildgrenze(self):
         return '' if self.exe is None or kennt(self.exe, 'WINMAC_FRAME_HZ_SHOWN') else AELTER
 

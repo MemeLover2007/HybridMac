@@ -160,7 +160,7 @@ def uebersicht(lage, wahl, angaben, saetze, bench=None):
         wache.sagen('%s, %s, %d × %d → %d × %d, FSR 4 %s, ray tracing %s, draw distance %s, pedestrians %s, traffic %s%s%s%s' % (
             o.zeigen('version', wahl['version']), o.zeigen('console', wahl['console']), ib, ih, ab, ah, wahl['fsr4'], wahl['raytracing'],
             *(o.zeigen(n, wahl[n]) for n in ('draw_distance', 'pedestrians', 'traffic')),
-            '' if ziel == 30 else ', frame limit %d FPS' % ziel if ziel else ', no frame limit', ', HDR on'*(wahl['hdr'] == 'on'),
+            '' if ziel == 30 else ', frame limit %d FPS' % ziel if ziel else ', no frame limit', ', HDR if the screen can show it'*(wahl['hdr'] == 'on'),
             ', M3/M4 Experimental Shader Speedup on'*(wahl['m5_shaders'] == 'on')))
         wache.sagen('Hang protection is on. The screen and the Mac stay awake while the game runs.')
     for satz in saetze:

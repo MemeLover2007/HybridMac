@@ -37,7 +37,7 @@ from pathlib import Path
 HIER = Path(__file__).resolve().parent
 REPO = HIER.parents[1]
 sys.path.insert(0, str(REPO/'tools/starter'))
-from kern import lauf, original, wache, werkstatt             # noqa: E402
+from kern import lauf, original, umstieg, wache, werkstatt    # noqa: E402
 from kern.kopie import muss                                    # noqa: E402
 from kern.orte import ORDNER, SCHUTZ, Orte, bauart, kennt      # noqa: E402
 
@@ -827,6 +827,19 @@ def ungestoert():
             signal.signal(s, tun)
 
 
+def hdr_zurueck(orte, repo):
+    """Hat der Umstieg HDR eingeschaltet, und die Version davor kennt ihn noch nicht, ist es dort wieder aus: Sie zeigt dunkle Stellen in HDR zu dunkel, und "Go back"
+    macht alles, wie es war. Ohne den Merker kommt er beim naechsten Update wieder. Was jemand selbst gewaehlt hat, bleibt."""
+    merker, auswahl, damals = umstieg.hdr_merker(orte), orte.ordner/'auswahl.json', repo/'tools/starter/kern/umstieg.py'
+    with contextlib.suppress(OSError, ValueError, TypeError, AttributeError):
+        if merker.read_text(encoding='utf-8') != umstieg.VON_SELBST or damals.is_file() and merker.name in damals.read_text(encoding='utf-8'):
+            return
+        wahl = json.loads(auswahl.read_text(encoding='utf-8'))
+        if wahl.get('hdr') == 'on':
+            lauf.schreiben(auswahl, dict(wahl, hdr='off'))
+        merker.unlink()
+
+
 def umstellen(orte, repo):
     """Nach dem Zettel in ABLAGE. Geht dabei etwas schief, kommt alles wieder nach vorn, und die neuere Version bleibt ganz, wie sie war."""
     plan, zettel, fehler = offen(repo), repo/ABLAGE/'plan.json', (OSError, ValueError, RuntimeError, sp.SubprocessError)
@@ -842,6 +855,7 @@ def umstellen(orte, repo):
             festhalten(repo, orte.ordner)
             zettel.unlink()
             raise ValueError('Going back did not work, and everything is as it was before. '+wache.klartext(err)) from err
+        hdr_zurueck(orte, repo)
         festhalten(repo)
         zettel.unlink()
         shutil.rmtree(zettel.parent, ignore_errors=True)

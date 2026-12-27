@@ -219,7 +219,7 @@ def text(s, b, szene, notiz=''):
         z.append('what: '+notiz)
     z += ['ray tracing: '+strahlen,
           'settings: "%s", version %s, %s, %s%s%s' % (s['profile'], s['version']['name'], o.zeigen('display', w['display']).lower(), 'prepared shaders' if w['prewarmed'] == 'on' else 'empty shader cache',
-                                                      ', HDR on'*(w.get('hdr') == 'on'), ', M3/M4 Experimental Shader Speedup on'*(w.get('m5_shaders') == 'on')),
+                                                      '' if w.get('hdr') != 'on' else ', HDR on' if s['confirmed_by_log'].get('hdr') else ', HDR on but not shown', ', M3/M4 Experimental Shader Speedup on'*(w.get('m5_shaders') == 'on')),
           *['hang log: on, it costs '+umgebung.HANGLOG_KOSTET]*umgebung.mit_hanglog(s['switches']),
           *['speed log: on, it costs %s, so this Mac is faster without it; %s' % (umgebung.SPEEDLOG_KOSTET, x) for x in [zeittafel.verweis(s.get('speed_log'))] if x],
           *['precautions against hangs, '+re.sub('WINMAC_(M4_)?', '', x) for x in [umgebung.stufe_text(s['guard'].get('step'), s['switches'])] if x],

@@ -130,6 +130,9 @@ static int hdr_make_programs(void)
 
 #include "hdr-fg.h"
 
+// A screen that is made for HDR shows many times its white. For the others macOS says up to twice, and at full brightness there is nothing above white at all.
+#define HDR_LEAST 2.5
+
 // ---- The title's question ------------------------------------------------------------------------------------------------
 // 1 and the peak in nits: the title may draw HDR. It asks more than once at its start, the first time before the window has its layer.
 static int hdr_ask(u64 *peak)
@@ -157,7 +160,7 @@ static int hdr_ask(u64 *peak)
     }
     const double now = (double)atomic_load(&hdr_room_now) * 1e-6, possible = (double)atomic_load(&hdr_room_possible) * 1e-6;
     const char *no = with_fg ? "frame generation is on, which is made for 8-bit pictures" : !ready ? "its programs could not be made"
-        : possible <= 0.0 ? "the screen did not answer" : possible < 2.0 ? "the screen shows less than twice white" : NULL;
+        : possible <= 0.0 ? "the screen did not answer" : possible < HDR_LEAST ? "the screen shows less than two and a half times white" : NULL;
     pthread_mutex_lock(&submit_lock);
     if (!no) { hdr_peak = hdr_peak_for(hdr_white, possible); atomic_store(&hdr_told, 1); }
     pthread_mutex_unlock(&submit_lock);

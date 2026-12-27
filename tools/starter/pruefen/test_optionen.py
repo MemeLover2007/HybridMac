@@ -483,8 +483,8 @@ class Alle(unittest.TestCase):
                     self.assertLessEqual(mit.get('WINMAC_LOG', '').count('winmac_gpu::frame=info'), 1)
         zu_viel = dict(o.STANDARD, frame_generation='on', frame_rate_shown='80')
         self.assertEqual(o.angepasst(zu_viel, lage), (dict(zu_viel, frame_rate_shown='max'), ['Limit with frame generation: None. A frame rate of 30 gives 60 at most.']))
-        self.assertEqual(o.stand('frame_rate_shown', '80', zu_viel, lage), (o.UNTESTED, '40 of them are real. Never run in the game yet.'))
-        self.assertEqual(o.stand('frame_rate_shown', '30', zu_viel, lage)[1], '15 of them are real, so the controls react more slowly. Never run in the game yet.')
+        self.assertEqual(o.stand('frame_rate_shown', '80', zu_viel, lage), (o.UNTESTED, '40 of them are real. Above 60 only on a screen with more than 60 Hz. One short run with 40 so far.'))
+        self.assertEqual(o.stand('frame_rate_shown', '30', zu_viel, lage)[1], '15 of them are real, so the controls react more slowly. One short run with 40 so far.')
         # So viele echte sind es dann hoechstens, auch in einem Log, das nicht jede Einstellung kennt
         for rate, beide, art, echt in (('30', 'max', 'on', 30), ('60', '80', 'on', 40), ('60', '80', 'off', 60), ('max', '80', 'redstone', 40), ('max', 'max', 'on', None),
                                        ('40', '30', 'on', 15), ('max', '80', 'off', None)):
@@ -1887,7 +1887,7 @@ class HdrGehtAn(MitAuswahl):
         self.gespeichert()
         self.assertNotIn(umstieg.SATZ_HDR, self.rufen('start', '--benchmark', 'x', '--for-app'))
         self.assertEqual((self.gestartet['hdr'], self.stand()), ('off', ('off', False)))
-        with mock.patch.object(Path, 'touch', side_effect=PermissionError(13, 'Permission denied')):
+        with mock.patch.object(umstieg, 'steht', return_value=False):
             self.assertNotIn(umstieg.SATZ_HDR, self.rufen('start'))
             self.assertEqual((self.gestartet['hdr'], self.stand()), ('off', ('off', False)))
         exe = self.d/'winmac.exe'
@@ -1895,6 +1895,23 @@ class HdrGehtAn(MitAuswahl):
         exe.write_bytes(b'MZ WINMAC_NATIVE_PADS')
         self.assertNotIn(umstieg.SATZ_HDR, self.rufen('start'))
         self.assertEqual((self.gestartet['hdr'], self.stand()), ('off', ('off', False)))
+        # und auf eine Bruecke, die dunkle Stellen zeigt wie ohne HDR. Selbst einschalten kann man es davor schon
+        so = self.d/'bruecke/aarch64-unix/winmac_metal.so'
+        so.parent.mkdir(parents=True)
+        self.angaben['hybrid'].update(bruecke=str(so.parents[1]))
+        exe.write_bytes(b'MZ WINMAC_NATIVE_PADS WINMAC_HDR')
+        for namen, soll in ((b'WINMAC_HDR_SCREEN WINMAC_HDR_FG', ('off', False)), (b'WINMAC_HDR_SCREEN WINMAC_HDR_FG WINMAC_HDR_LOOK', ('on', True))):
+            so.write_bytes(namen)
+            self.assertEqual(self.fenster(), soll, namen)
+
+    def test_der_merker_weiss_wer_es_war(self):
+        """Der Umstieg oder ein Mensch: Danach richtet sich "Go back" (update.py, hdr_zurueck)"""
+        self.rufen('start')
+        self.assertEqual((self.stand(), self.merker.read_text()), (('on', True), umstieg.VON_SELBST))
+        self.rufen('start', '--hud', 'apple')           # etwas anderes gewaehlt
+        self.assertEqual((self.stand(), self.merker.read_text()), (('on', True), umstieg.VON_SELBST))
+        self.rufen('start', '--hdr', 'on')
+        self.assertEqual((self.stand(), self.merker.read_text()), (('on', True), ''))
 
 
 class RedstoneGehtAn(MitAuswahl):

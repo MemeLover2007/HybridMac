@@ -48,7 +48,11 @@ def log_merker(orte):
     return orte.ordner/'log-umgestellt'
 
 
+VON_SELBST = 'on by itself\n'
+
+
 def hdr_merker(orte):
+    """Ebenso. Darin steht VON_SELBST, solange der Umstieg es war und niemand seither selbst gewaehlt hat: "Go back" schaltet es dann wieder aus (update.py)"""
     return orte.ordner/'hdr-umgestellt'
 
 
@@ -86,7 +90,8 @@ def gelesen(lage, wunsch, klar=()):
     lage.redstone_umgestellt = darf and fassung != 'original' and redstone_kommt(lage, dann) and lage.redstone_empfohlen(o.angepasst(dann, lage)[0])
     wunsch = dict(wunsch, frame_generation='redstone') if lage.redstone_umgestellt else wunsch
     lage.hdr_umgestellt = (darf and fassung != 'original' and wunsch['hdr'] == 'off' and not lage.hdr_gewaehlt and not hdr_merker(lage.orte).exists() and
-                           not o.sperre('hdr', 'on', dict(wunsch, version=fassung), lage))       # ein aelteres Programm kann es noch nicht, dann wartet der Umstieg
+                           not o.sperre('hdr', 'on', dict(wunsch, version=fassung), lage) and         # ein aelteres Programm kann es noch nicht, dann wartet der Umstieg
+                           not lage.einmal('hdr_dunkel', lage.orte.hybrid.ohne_hdr_look))             # oder es zeigt dunkle Stellen noch zu dunkel
     return dict(wunsch, hdr='on') if lage.hdr_umgestellt else wunsch
 
 
@@ -98,16 +103,17 @@ def festhalten(lage, wunsch):
     steht(groessen_merker(lage.orte))
     if (wunsch['version'] != 'original' or lage.log_gewaehlt) and not steht(log_merker(lage.orte)) and lage.log_umgestellt:
         lage.log_umgestellt, wunsch = False, dict(wunsch, log='off')
-    if (lage.hdr_umgestellt or lage.hdr_gewaehlt or wunsch['hdr'] == 'on') and not steht(hdr_merker(lage.orte)) and lage.hdr_umgestellt:
+    wer = VON_SELBST if lage.hdr_umgestellt else '' if lage.hdr_gewaehlt else None
+    if (wer is not None or wunsch['hdr'] == 'on') and not steht(hdr_merker(lage.orte), wer) and lage.hdr_umgestellt:
         lage.hdr_umgestellt, wunsch = False, dict(wunsch, hdr='off')
     if (lage.redstone_umgestellt or lage.bilder_gewaehlt) and not steht(redstone_merker(lage.orte)) and lage.redstone_umgestellt:
         lage.redstone_umgestellt, wunsch = False, dict(wunsch, frame_generation='off')
     return wunsch
 
 
-def steht(datei):
+def steht(datei, inhalt=None):
     try:
-        datei.touch()
+        datei.touch() if inhalt is None else datei.write_text(inhalt, encoding='utf-8')
         return True
     except OSError:
         return False

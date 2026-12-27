@@ -30,7 +30,7 @@ sys.path[:0] = [str(HIER), str(HIER.parent), str(HIER.parents[1]/'update')]
 import starter                                             # noqa: E402
 import update                                              # noqa: E402
 from bausteine import bruecke_bauen, mac_bauen             # noqa: E402
-from kern import lauf, original                            # noqa: E402
+from kern import lauf, original, umstieg                   # noqa: E402
 from kern.orte import SCHUTZ, Orte                         # noqa: E402
 
 # Spielt tools/einrichten/einrichten.py mit denselben Befehlen und Antworten. "baustoff" im Repo sagt, was beim Bau passiert.
@@ -1007,6 +1007,33 @@ class Rueckweg(MitZweiUpdates):
         self.satz('neu')
         self.assertEqual(self.alles(), neu)
         self.assertEqual(self.zurueck(), self.alt)                          # und noch einmal
+
+    def test_hdr_vom_umstieg(self):
+        """Hat der Umstieg HDR eingeschaltet, nimmt "Go back" es wieder mit, und beim naechsten Update kommt er wieder. Eine eigene Wahl bleibt, und ebenso das, was die
+        Version davor schon selbst so hielt"""
+        auswahl, merker, damals = self.w/'heim/auswahl.json', self.w/'heim/hdr-umgestellt', self.repo/'tools/starter/kern/umstieg.py'
+
+        def setzen(inhalt, wahl='on'):
+            auswahl.write_text(json.dumps(dict(console='s', hdr=wahl)))
+            merker.write_text(inhalt)
+        stand = lambda: (json.loads(auswahl.read_text()), merker.exists())
+        self.zweites()
+        setzen(umstieg.VON_SELBST)
+        self.zurueck()
+        self.assertEqual(stand(), (dict(console='s', hdr='off'), False))
+        damals.parent.mkdir(parents=True, exist_ok=True)
+        for inhalt, wahl, text, soll in (('', 'on', None, ('on', True)), (umstieg.VON_SELBST, 'on', 'hdr-umgestellt', ('on', True)), (umstieg.VON_SELBST, 'on', 'log-umgestellt', ('off', False)),
+                                         (umstieg.VON_SELBST, 'off', None, ('off', False))):
+            setzen(inhalt, wahl)
+            damals.unlink(missing_ok=True) if text is None else damals.write_text(text)
+            update.hdr_zurueck(self.orte, self.repo)
+            self.assertEqual(stand(), (dict(console='s', hdr=soll[0]), soll[1]), (inhalt, wahl, text))
+        self.assertFalse(merker.exists())
+        update.hdr_zurueck(self.orte, self.repo)            # ohne Merker ist nichts zu tun
+        auswahl.write_text('kaputt')
+        merker.write_text(umstieg.VON_SELBST)
+        update.hdr_zurueck(self.orte, self.repo)
+        self.assertEqual(auswahl.read_text(), 'kaputt')
 
     def test_vorher_geht_etwas_schief(self):
         """Solange noch nichts umgestellt ist, aendert sich nichts, auch wenn jemand auf Stop drueckt. Beim Umstellen selbst zaehlt das nicht mehr"""

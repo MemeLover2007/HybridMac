@@ -73,8 +73,8 @@ can shine brighter than the white of macOS. How bright they get you choose in th
 the picture keep the usual white, and the picture follows what your screen can show at the moment. It goes together with frame generation. A switch on the tab
 **Picture** turns it off. We looked at it for a few minutes only, on the screen of one M5 Pro.
 
-New on the tab **Picture**: with Series X a picture of up to 4K and the size the game renders at, native for 1080p and 1440p, and with both consoles a frame
-rate above the 30 the game asks for itself. Leave them alone, and everything stays as it was. So far they ran in short tests only, with nobody at the
+New on the tab **Picture**, with both consoles: a picture of up to 4K (4K from 24 GB of memory on), the size the game renders at, native for 1080p and 1440p, and
+a frame rate above the 30 the game asks for itself. Leave them alone, and everything stays as it was. So far they ran in short tests only, with nobody at the
 controls, and the limits of 40 and 60 not at all. More pixels cost time: on an M5 Pro native 1080p and 4K rendered at 1472 × 828 both gave about 24
 frames per second, 4K rendered at 1080p about 20, and native 1440p about 17.
 

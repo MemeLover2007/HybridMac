@@ -61,9 +61,9 @@ On M1 to M4 with 24 GB of memory or more, some small textures have empty memory 
 That costs several hundred MB and changes nothing in the picture (`WINMAC_METAL_ATOMIC_ROOM` in [docs/tuning.md](docs/tuning.md)).
 
 Frame generation is there too: Apple MetalFX or AMD Redstone makes one picture between every two real ones. The game gets no faster by it. It is off until
-you choose it. Only on an M5 or newer it turns itself on, once, as soon as Setup has got AMD Redstone, unless you have set it yourself in this
-version. You can turn it off. In one test drive with MetalFX on an M5 Pro the screen showed 49 pictures per second instead of 27, and 25 of them were real. Fast pans
-showed streaks.
+you choose it. Only on an M5 or newer, at 1080p rendered at 1280 × 720, it turns itself on, once, as soon as Setup has got AMD Redstone, unless you have
+set it yourself in this version. You can turn it off. In one test drive with MetalFX on an M5 Pro the screen showed 49 pictures per second instead of
+27, and 25 of them were real. Fast pans showed streaks.
 
 In the game, HybridMac's own menu (F10) can quit it. With the title notes that Setup can get, F7 switches to the first-person view that the game has of its
 own, and the game's hints show PlayStation's buttons or the keys of your keyboard instead of the Xbox buttons, whichever you play with.

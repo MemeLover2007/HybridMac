@@ -219,7 +219,7 @@ extension Click {
             points: ["FSR 4 is not on this Mac yet, and the same click gets it: it makes a sharp large picture out of a small one.",
                      "Setup says what it loads, from whom and how big it is, and asks first.", "When it is ready, choose it on the tab Picture under Frame generation.",
                      "The game itself gets no faster. Each made picture costs graphics time and a little input delay.",
-                     "It works at 1080p, made from 1280 × 720. F10 switches it in the game."],
+                     "It works at 1080p, 1440p and 4K. So far it was only played at 1080p, rendered at 1280 × 720. F10 switches it in the game."],
             advice: .init(level: "no", text: "Made for the M5. For each made picture this chip takes about 12 ms longer than with MetalFX (estimated)."),
             buttons: [.init(id: "get", title: "Get FSR 4 and Redstone", main: true, go: "amd"), .init(id: "no", title: "Not now")])
         for yes in [true, false] {

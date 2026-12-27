@@ -15,7 +15,8 @@ EIGENES_WINE_GEFAHREN = False    # ist das ARM64-Wine, das Setup selbst baut, im
 AUSGABE = {'1080p': (1920, 1080), '1440p': (2560, 1440), '4k': (3840, 2160)}
 INNEN = {'%dx%d' % p: p for p in ((1280, 720), (1472, 828), (1664, 936), (1920, 1080), (2560, 1440))}      # dieselbe Liste wie in hooks.rs, render_at
 VORGABE_INNEN = {'1080p': '1280x720', '1440p': '1472x828', '4k': '1472x828'}      # solange niemand eine andere waehlt. Bei 4K die billigste
-REDSTONE_GROESSE = ('1080p', '1280x720')                      # nur dafuer gibt es bei AMD Redstone Gewichte und Shader
+REDSTONE_GEFAHREN = ('1080p', '1280x720')     # nur so lief AMD Redstone im Spiel, darum empfehlen wir es nur dort. Rechnen kann es jede Ausgabe aus jeder Groesse, die hier steht
+REDSTONE_ZEIT = {'1080p': '2.0', '1440p': '3.2', '4k': '6.5'}      # ms je gemachtem Bild, gemessen am 28.12.2026 auf einem M5 Pro mit gemalten Bildern, ohne Spiel
 ALTE_PAARE = {('1080p', '1280x720'), ('1440p', '1472x828')}      # laufen Schalter fuer Schalter wie in unseren Fahrten, alle anderen ueber WINMAC_RENDER_AT
 ALTES_PAAR_S = {('1080p', '1280x720')}     # dasselbe fuer Series S: Dort ist es die Groesse, die das Spiel selbst nimmt
 
@@ -321,8 +322,8 @@ def echte_bilder(wahl):
     return min(grenzen, default=None)
 
 
-# Zwischenbilder rechnet MetalFX aus Tiefe und Bewegung. Die gibt das Spiel nur einem Skalierer von uns (fidelityfx/spatial.rs)
-EIGENER_SKALIERER = 'Otherwise the game uses its own upscaler, and MetalFX gets no motion to work with.'
+# Zwischenbilder entstehen aus Tiefe und Bewegung. Die gibt das Spiel nur einem Skalierer von uns (fidelityfx/spatial.rs)
+EIGENER_SKALIERER = 'Otherwise the game uses its own upscaler, and frame generation gets no motion to work with.'
 
 
 def sperre(name, wert, wahl, lage=None):
@@ -335,13 +336,11 @@ def sperre(name, wert, wahl, lage=None):
             return 'Larger than the output.' if INNEN[wert] > aus else 'Too small for 4K.'
     hier = lage.sperre(name, wert, wahl) if lage else ''
     if name == 'frame_generation' and wert != 'off' and not hier:
-        if wert == 'redstone' and (wahl['output'], wahl['inner']) != REDSTONE_GROESSE:
-            return 'Only at %s, rendered at %s.' % (zeigen('output', REDSTONE_GROESSE[0]), zeigen('inner', REDSTONE_GROESSE[1]))
         if wert == 'redstone' and wahl['fsr4'] != 'on':
             return 'Only with FSR 4.'
-        if wahl['output'] == '4k':
+        if wert == 'on' and wahl['output'] == '4k':
             return 'Not at 4K: it works on the finished picture, and that would take too long there.'
-        if not s and (wahl['output'], wahl['inner']) == ('1440p', 'game'):
+        if not s and wahl['output'] != '1080p' and wahl['inner'] == 'game':
             return 'Not with the size the game chooses. ' + EIGENER_SKALIERER
     if name == 'frame_rate_shown' and wert != 'max' and wahl['frame_generation'] != 'off' and wahl['frame_rate'] != 'max' and not hier:
         meist = 2*int(wahl['frame_rate'])          # zu jedem echten Bild eines dazu
@@ -425,6 +424,9 @@ def probiert(wahl):
     return ('%s ran for about a minute only, standing still, with about %d frames per second on an M5 Pro.' % (zwei, bilder) if bilder else 'Nobody has run %s yet.' % zwei)
 
 
+NIE_SO_GESPIELT = 'Nobody has played with it at this size yet.'
+
+
 def stand(name, wert, wahl, lage=None):
     """(tested | older | untested, Satz dazu) fuer diesen Wert in dieser Einstellung, mit `lage` auch auf diesem Mac."""
     if (name, wert) == ('input_guide', 'on'):
@@ -470,10 +472,15 @@ def stand(name, wert, wahl, lage=None):
         return UNTESTED, "It does nothing here: it sharpens after FSR 4 and MetalFX, and the game uses its own upscaler."
     if name == 'sharpness' and wert != 'game':
         return UNTESTED, 'The switch is in the source, nobody has used it yet.'
-    if (name, wert) == ('frame_generation', 'redstone') and lage is not None and lage.redstone_laenger():
-        return UNTESTED, lage.redstone_laenger()
+    if (name, wert) == ('frame_generation', 'redstone'):
+        laenger = lage.redstone_laenger(wahl['output']) if lage is not None else ''
+        neu = '' if (wahl['output'], wahl['inner']) == REDSTONE_GEFAHREN else NIE_SO_GESPIELT
+        if neu and not laenger and wahl['output'] != '1080p':
+            neu += ' On an M5 Pro each made picture takes the graphics chip %s ms here, and %s ms at 1080p.' % (REDSTONE_ZEIT[wahl['output']], REDSTONE_ZEIT['1080p'])
+        if laenger or neu:
+            return UNTESTED, ' '.join(x for x in (laenger, neu) if x)
     if name == 'frame_generation' and wert != 'off' and neue_groesse(wahl):
-        return UNTESTED, 'Nobody has played with it at this size yet.'
+        return UNTESTED, NIE_SO_GESPIELT
     if name == 'frame_generation' and wert != 'off' and wahl['frame_rate'] != '30':
         return UNTESTED, 'It was only driven with a frame rate of 30.'
     if name == 'frame_rate_shown' and wert != 'max':

@@ -400,9 +400,12 @@ class Alle(unittest.TestCase):
         u.pruefen(redstone, 'series-x', 'redstone')
         for art, falsch in (('on', {}), ('off', {}), ('on', dict(WINMAC_METALFX_FG='1')), ('redstone', dict(WINMAC_METALFX_FG='1')),       # nie beide zugleich
                             ('redstone', dict(WINMAC_REDSTONE_FG='0')), ('redstone', dict(WINMAC_REDSTONE_ROOT='')), ('redstone', dict(WINMAC_FSR4='0')), ('redstone', dict(WINMAC_HDR_FG='0')), ('redstone', dict(WINMAC_FRAME_HZ_SHOWN='90')),
-                            ('redstone', dict(WINMAC_RENDER_AT='1920x1080')), ('redstone', dict(WINMAC_OUTPUT='2560x1440', WINMAC_RENDER_AT='1280x720'))):
+                            ('redstone', dict(WINMAC_OUTPUT='1920x1088')), ('redstone', dict(WINMAC_OUTPUT='3840x2160', WINMAC_RENDER_AT='1280x720'))):
             with self.assertRaises(ValueError, msg=(art, falsch)):
                 u.pruefen({**redstone, **falsch}, 'series-x', art)
+        for aus, innen in itertools.product(o.AUSGABE.values(), o.INNEN):       # Redstone geht mit jedem Paar, das es hier gibt
+            if o.paar(aus, o.INNEN[innen]):
+                u.pruefen(dict(redstone, WINMAC_OUTPUT='%dx%d' % aus, WINMAC_RENDER_AT=innen), 'series-x', 'redstone')
 
     def test_die_umgebung_von_vorher_bleibt(self):
         """Wer nichts Neues waehlt, startet Zeichen fuer Zeichen mit denselben Schaltern wie vor den neuen Groessen und Bildraten: Aendert sich bei der Vorgabe auch
@@ -670,7 +673,7 @@ class Regeln(unittest.TestCase):
     def test_die_erste_wahl(self):
         """Solange nichts gespeichert ist, beginnt ein M5 oder neuer mit AMD Redstone, wenn die Dateien da sind und es mit seinem Profil geht. Alle anderen beginnen
         ohne Zwischenbilder. Gespeichert aendert sich nur ein "off" von frueher, und das einmal (RedstoneGehtAn). Der Benchmark bleibt ohne"""
-        mit = {'M5 16', 'M5 24', 'M5 Pro 24'}               # die Max bekommen ein Profil mit 1440p, dort gibt es Redstone nicht
+        mit = {'M5 16', 'M5 24', 'M5 Pro 24'}               # die Max bekommen ein Profil mit 1440p: Dort geht Redstone, gespielt hat es so aber noch niemand
         for name, kennung in EMPFOHLEN.items():
             for dateien in (True, False):
                 lage = self.redstone_mac(name, dateien)
@@ -686,7 +689,7 @@ class Regeln(unittest.TestCase):
         self.assertEqual(self.gelesen(self.redstone_mac(pruefung=dict(fsr4=dict(geht='nein', grund='x'))))['frame_generation'], 'off')
 
     def test_empfehlung_im_fenster(self):
-        """Ein kurzer Satz im Text der Karte, auf einem M5 oder neuer und nur, wo Redstone mit der Einstellung geht. Gesperrt wird dadurch nichts, und davor steht er nie"""
+        """Ein kurzer Satz im Text der Karte, auf einem M5 oder neuer und nur bei der Groesse, mit der Redstone gespielt wurde. Gesperrt wird dadurch nichts, und davor steht er nie"""
         def text(lage, **mehr):
             return next(x for x in fenster.aufbauen(lage, dict(o.STANDARD, **mehr))['options'] if x['id'] == 'frame_generation')['text']
         immer = o.NACH_ID['frame_generation'].text
@@ -696,7 +699,7 @@ class Regeln(unittest.TestCase):
             self.assertEqual({text(lage, frame_generation=art, **wahl) for art in ('off', 'on', 'redstone')}, {soll}, name)
             self.assertEqual(text(self.redstone_mac(name, False), **wahl), immer, name)
         voll = self.redstone_mac()
-        for anders in (dict(fsr4='off'), dict(output='1440p', inner='1472x828')):
+        for anders in (dict(fsr4='off'), dict(output='1440p', inner='1472x828'), dict(output='4k', inner='1472x828'), dict(inner='1920x1080')):
             self.assertEqual(text(voll, **anders), immer, anders)
         self.assertEqual([voll.redstone_empfohlen(dict(o.STANDARD, version=x)) for x in ('hybrid', 'original')], [True, False])       # das Original hat keine
 
@@ -762,10 +765,12 @@ class Regeln(unittest.TestCase):
     def test_redstone_sperren(self):
         """Wo es nicht geht, steht ein kurzer Grund dabei, und statt Redstone gilt MetalFX, wenn das geht, sonst nichts. Der Wunsch bleibt gemerkt"""
         voll = self.redstone_mac()
-        groesse, fsr = 'Only at 1080p, rendered at 1280 × 720.', 'Only with FSR 4.'
-        for mehr, grund, statt in ((dict(), '', None), (dict(console='s'), '', None), (dict(output='1440p', inner='1472x828'), groesse, 'on'), (dict(output='1440p', inner='1280x720'), groesse, 'on'),
-                                   (dict(output='1440p', inner='game'), groesse, 'off'), (dict(output='4k', inner='1920x1080'), groesse, 'off'), (dict(inner='1920x1080'), groesse, 'on'),
-                                   (dict(fsr4='off'), fsr, 'on'), (dict(console='s', fsr4='off'), fsr, 'on'), (dict(frame_rate='60'), '', None), (dict(frame_rate='max', fsr4='off'), fsr, 'on')):
+        spiel, fsr = 'Not with the size the game chooses.', 'Only with FSR 4.'
+        for mehr, grund, statt in ((dict(), '', None), (dict(console='s'), '', None), (dict(output='1440p', inner='game'), spiel, 'off'), (dict(output='4k', inner='game'), spiel, 'off'),
+                                   (dict(console='s', output='1440p', inner='game'), '', None), (dict(console='s', output='4k', inner='game'), '', None),
+                                   (dict(fsr4='off'), fsr, 'on'), (dict(console='s', fsr4='off'), fsr, 'on'), (dict(frame_rate='60'), '', None), (dict(frame_rate='max', fsr4='off'), fsr, 'on'),
+                                   (dict(output='1440p', inner='1472x828', fsr4='off'), fsr, 'on'), (dict(output='4k', inner='1472x828', fsr4='off'), fsr, 'off'),
+                                   *((dict(console=k, output=a, inner=i), '', None) for k in 'xs' for a in o.AUSGABE for i in o.INNEN if o.paar(o.AUSGABE[a], o.INNEN[i]))):
             wahl = dict(o.STANDARD, frame_generation='redstone', **mehr)
             ist = o.sperre('frame_generation', 'redstone', wahl, voll)
             self.assertTrue(ist.startswith(grund) and bool(ist) == bool(grund), (mehr, ist))
@@ -810,6 +815,12 @@ class Regeln(unittest.TestCase):
             wahl = dict(o.STANDARD, console=konsole, frame_generation='redstone')
             z = next(y for y in fenster.aufbauen(lage, wahl)['options'] if y['id'] == x.id)
             self.assertEqual((o.stand(x.id, 'redstone', wahl)[0], z['badge'], z['remark']), (o.TESTED, '', ''))
+            # Bei jeder anderen Groesse steht da, dass sie noch niemand gespielt hat, und ueber 1080p, wie lange ein Bild auf einem M5 Pro braucht
+            for aus, innen, zeit in (('1080p', '1920x1080', ''), ('1440p', '1472x828', ' 3.2 ms here, and 2.0 ms at 1080p.'), ('1440p', '2560x1440', ' 3.2 ms here, and 2.0 ms at 1080p.'),
+                                     ('4k', '1472x828', ' 6.5 ms here, and 2.0 ms at 1080p.')):
+                z = next(y for y in fenster.aufbauen(lage, dict(wahl, output=aus, inner=innen))['options'] if y['id'] == x.id)
+                self.assertEqual((z['value'], z['badge']), ('redstone', 'untested'))
+                self.assertTrue(z['remark'].startswith('Nobody has played with it at this size yet.') and z['remark'].endswith(zeit or 'yet.'), z['remark'])
 
     def test_zwischenbilder_gehoeren_zu_keinem_profil(self):
         """Wer sie an-, aus- oder umstellt, faehrt weiter "Standard". Und wer das Profil wechselt, behaelt sie"""
@@ -833,7 +844,13 @@ class Regeln(unittest.TestCase):
                 else:
                     self.assertNotIn('Redstone', z['remark'])
         for chip, familie, ms in (('Apple M1', 1007, 12), ('Apple M1 Ultra', 1007, 4), ('Apple M2 Pro', 1008, 5), ('Apple M3', 1009, 8), ('Apple M4 Max', 1009, 2), ('Apple M4', 1009, 6), ('?', 1008, 9)):
-            self.assertIn(' %d ms ' % ms, Lage(Orte({}, Path('/nirgends')), dict(geraet=dict(chip=chip, familie=familie), optionen={})).redstone_laenger(), chip)
+            lage = Lage(Orte({}, Path('/nirgends')), dict(geraet=dict(chip=chip, familie=familie), optionen={}))
+            self.assertIn(' %d ms ' % ms, lage.redstone_laenger(), chip)
+            for aus, name, mal in (('1440p', '1440p', '1.6'), ('4k', '4K', '3.6')):          # die Schaetzung gilt fuer 1080p, der Faktor ist gemessen
+                self.assertEqual(lage.redstone_laenger(aus), 'Made for the M5. At 1080p this chip takes about %d ms longer for each made picture than with MetalFX (estimated). '
+                                 'At %s one takes about %s times as long as at 1080p.' % (ms, name, mal))
+                self.assertEqual(o.stand('frame_generation', 'redstone', dict(o.STANDARD, output=aus, inner='1472x828'), lage),
+                                 (o.UNTESTED, lage.redstone_laenger(aus)+' Nobody has played with it at this size yet.'))
 
     def test_welche_groessen_zusammen_gehen(self):
         """Nie groesser als die Ausgabe, je Seite weniger als dreifach vergroessert, die Wahl des Spiels nur ueber 1080p"""

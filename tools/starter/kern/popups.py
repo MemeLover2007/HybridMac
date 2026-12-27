@@ -41,7 +41,7 @@ def redstone(lage, wunsch):
                         'When it is ready, HybridMac uses it from the next start on.' if umstieg.redstone_kommt(lage, wunsch) else
                         'When it is ready, choose it on the tab Picture under Frame generation.',
                         'The game itself gets no faster. Each made picture costs graphics time and a little input delay.',
-                        'It works at 1080p, made from 1280 × 720. F10 switches it in the game.'],
+                        'It works at 1080p, 1440p and 4K. So far it was only played at 1080p, rendered at 1280 × 720. F10 switches it in the game.'],
                 buttons=[knopf('get', titel, 'amd', main=True), knopf('no', 'Not now')])
 
 

@@ -26,6 +26,9 @@ VOR_M5 = ('Never run on a chip before the M5. These chips compute it in another 
           'If the game gets slower, choose Off.')
 REDSTONE_VOR_M5 = 'Made for the M5. For each made picture this chip takes about %d ms longer than with MetalFX (estimated).'
 REDSTONE_MEHR = {1: (4, 6, 12), 2: (3, 5, 9), 3: (3, 5, 8), 4: (2, 3, 6)}      # M1 bis M4 mit Max, Pro und ohne beides: geschaetzt aus der Zahl der Kerne, nicht gemessen
+REDSTONE_GROESSER = ('Made for the M5. At 1080p this chip takes about %d ms longer for each made picture than with MetalFX (estimated). At %s one takes about %s times as long '
+                     'as at 1080p.')
+REDSTONE_MAL = {'1440p': '1.6', '4k': '3.6'}      # gemessen am 28.12.2026, beide Wege fuer M1 bis M4 auf einem M5 Pro: 7.2 und 16.0 ms gegen 4.45, 7.3 und 16.2 gegen 4.5
 M3 = 1009      # Apple9, Strahlen in Hardware
 RAM_X = 24     # GB, kleiner ist die Series X nie gelaufen
 FAMILIE = {1: 1007, 2: 1008, 3: 1009, 4: 1009, 5: 1010}     # nur Ersatz, wenn die Geraetepruefung fehlt
@@ -146,21 +149,23 @@ class Lage:
             return {}
         return self.einmal('fsr4_gemessen', lambda: messlauf.lesen(exe.parent, self.chip, laufzeit.fassung(fsr4)))
 
-    def redstone_laenger(self):
+    def redstone_laenger(self, ausgabe='1080p'):
         """Dasselbe fuer AMDs Zwischenbilder: Sie gehen ab dem M1, aber nur der M5 rechnet sie mit den Tensor-Befehlen"""
         if not self.familie or self.familie >= M5:
             return ''
         m = re.search(r'M([1-4])(?: (Max|Ultra|Pro))?', self.chip)
         mehr = REDSTONE_MEHR[int(m[1]) if m else {1007: 1, 1008: 2}.get(self.familie, 3)]
-        return REDSTONE_VOR_M5 % mehr[2 if not m or not m[2] else 1 if m[2] == 'Pro' else 0]
+        ms = mehr[2 if not m or not m[2] else 1 if m[2] == 'Pro' else 0]
+        return REDSTONE_GROESSER % (ms, o.zeigen('output', ausgabe), REDSTONE_MAL[ausgabe]) if ausgabe in REDSTONE_MAL else REDSTONE_VOR_M5 % ms
 
     @property
     def fuer_redstone(self):
         return (self.familie or 0) >= M5
 
     def redstone_empfohlen(self, wahl):
-        """Ab dem M5 empfehlen wir AMDs Zwischenbilder, wo sie mit dieser Einstellung gehen: im Text der Option und als erste Wahl (starter.py)"""
-        return self.fuer_redstone and o.gilt('frame_generation', wahl) and not o.sperre('frame_generation', 'redstone', wahl, self)
+        """Ab dem M5 empfehlen wir AMDs Zwischenbilder, wo sie mit dieser Einstellung gehen und so schon gespielt wurden: im Text der Option und als erste Wahl (starter.py)"""
+        return (self.fuer_redstone and o.gilt('frame_generation', wahl) and (wahl['output'], wahl['inner']) == o.REDSTONE_GEFAHREN and
+                not o.sperre('frame_generation', 'redstone', wahl, self))
 
     @property
     def notizen(self):

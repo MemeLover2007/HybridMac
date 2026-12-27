@@ -498,8 +498,9 @@ def pruefen(e, konsole, gewollt='off'):
     muss(takt in (None, '40', '60', 'max'), 'There is no such frame rate: %s.' % takt)
     muss(e.get('WINMAC_FRAME_HZ_SHOWN', 'max') in [w.id for w in o.NACH_ID['frame_rate_shown'].werte], 'There is no such limit with frame generation.')
     muss('WINMAC_HDR' not in e or gewollt == 'off' or e.get('WINMAC_HDR_FG') == '1', 'Generated frames do not go with HDR.')
-    muss(gewollt != 'redstone' or (e.get('WINMAC_FSR4'), e['WINMAC_OUTPUT'], (b, h)) == ('412', '%dx%d' % o.AUSGABE[o.REDSTONE_GROESSE[0]], o.INNEN[o.REDSTONE_GROESSE[1]])
-         and e.get('WINMAC_REDSTONE_ROOT', '').startswith('/'), 'AMD Redstone only goes with FSR 4 at 1080p, rendered at 1280 × 720.')
+    aus = tuple(map(int, e['WINMAC_OUTPUT'].split('x')))
+    muss(gewollt != 'redstone' or e.get('WINMAC_FSR4') == '412' and aus in o.AUSGABE.values() and o.paar(aus, (b, h)) and
+         e.get('WINMAC_REDSTONE_ROOT', '').startswith('/'), 'AMD Redstone only goes with FSR 4, and at 1080p, 1440p or 4K.')
     fremd = sorted(k for k in e if k.startswith(('WINMAC_OFFSCREEN', 'WINMAC_CODEX_', 'WINMAC_LOCAL_REPLAY', 'DYLD_', 'MTL_CAPTURE',
                                                  'METAL_CAPTURE')) or k in ('WINMAC_KEYS', 'WINMAC_PAD_SCRIPT', 'WINMAC_M4_PROF_TARGETS'))
     muss(not fremd, 'A capture or replay mode is switched on: '+', '.join(fremd))

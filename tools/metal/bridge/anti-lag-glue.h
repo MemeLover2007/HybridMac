@@ -43,7 +43,8 @@ static int al_ahead[AL_LOOKS];                      // the number of a picture l
 static unsigned al_aheads;
 static unsigned al_presents_nr[AL_RING];            // which picture the present was that tm_bild counted
 static struct al_sum { int n, shown, made_n, held_n; double held, lead, lost, done, real, made, most; } al_sums[2];
-static double al_told;
+static double al_told;                              // when the log had its last line of this, and how many it had
+static int al_lines;
 static unsigned al_presented;                       // the last picture whose present came in
 static unsigned al_nr;                              // the picture whose parts come in now: the submitting thread's, like the two below
 static double al_begun, al_handed;                  // of the submission at work: when the bridge took it up, and when the title had handed it over
@@ -63,6 +64,7 @@ static int al_turn(int menu)
         memset(al_sums, 0, sizeof al_sums);
         al_look_n = al_aheads = al_presented = al_nr = 0;
         al_told = 0;
+        al_lines = 0;
     }
     os_unfair_lock_unlock(&al_lock);
     return now;
@@ -238,7 +240,8 @@ static void al_shown(u64 frame, int real, double time)     // when the window re
         if (p->shown_made > t->origin) { s->made += p->shown_made - t->origin; s->made_n++; }
     }
     if (!al_told) al_told = time;
-    if (time - al_told > (al_mode() == 3 ? 2 * AL_TURN : 5)) {
+    if (time - al_told > (al_mode() == 3 ? 2 * AL_TURN : al_lines ? 30 : 5)) {      // the first one soon: it says that it works
+        al_lines++;
         for (int i = 0; i < 2; i++) {
             const struct al_sum *s = &al_sums[i];
             if (!s->n || !s->shown) continue;

@@ -283,7 +283,7 @@ struct Click {
         await wait("HDR is off, and it is still Standard") { starter.status?.choice["hdr"] == .name("off") && starter.status?.profile == "standard" }
         starter.set("hdr", to: .name("on"))
         await wait("HDR is on, and it is still Standard") { starter.status?.choice["hdr"] == .name("on") && starter.status?.profile == "standard" }
-        let limited = "Limit with frame generation"
+        let limited = "Limit"         // of the generated pictures: in their card it needs no longer name
         check("without generated frames there is no limit for them", !Lines(PicturePage(), starter).texts.contains(limited))
         starter.set("frame_generation", to: .name("on"))
         await wait("generated frames leave HDR on, and it is still Standard") {
@@ -309,13 +309,15 @@ struct Click {
         check("nobody recommends it there", !lines.contains { $0.contains("Recommended") })
         starter.set("log", to: .name("on"))
         await wait("the log is on") { starter.status?.choice["log"] == .name("on") }
-        // Three switches have only a sign on the page. The question mark beside them says what they are, another one which way for a controller is the best
+        // Two switches have only a sign on the page. The question mark beside them says what they are, another one which way for a controller is the best
         func told(_ ids: String...) -> [String] { Lines(ExplainedPanel(options: starter.status!.options.filter { ids.contains($0.id) }, signs: PlayCard.signs), starter).texts }
-        let signs = told("anti_lag", "input_guide", "first_person"), ways = told("controller"), marks = Lines(GamePage(), starter).texts.filter { $0 == "?" }.count
+        let signs = told("input_guide", "first_person"), ways = told("controller"), marks = Lines(GamePage(), starter).texts.filter { $0 == "?" }.count
         check("three question marks are on the page \(marks)", marks == 3)
-        check("what the three signs stand for \(signs)", ["Anti-lag", "Button guide", "First person"].allSatisfy(signs.contains) && signs.contains { $0.hasPrefix("A small strip in the game") }
-            && signs.contains { $0.contains("first-person view") } && signs.contains { $0.contains("as late as it can") })
-        check("anti-lag starts off", starter.status?.choice["anti_lag"] == .name("off"))
+        check("what the two signs stand for \(signs)", ["Button guide", "First person"].allSatisfy(signs.contains) && signs.contains { $0.hasPrefix("A small strip in the game") }
+            && signs.contains { $0.contains("first-person view") })
+        // Anti-lag is on by itself. Its switch is a line in the card of the generated pictures, whether there are any or not
+        check("anti-lag starts on, and says to leave it so", starter.status?.choice["anti_lag"] == .name("on") && starter.status?.option("frame_generation") != nil
+            && Lines(PicturePage(), starter).texts.contains("Anti-lag") && told("anti_lag").contains { $0.contains("Leave it on.") })
         check("which way for a controller is the best \(ways)", ways.contains("Controller (backup)") && ways.contains { $0.hasPrefix("Only if yours does not work") })
         check("the button guide starts off", starter.status?.choice["input_guide"] == .name("off"))
         starter.set("input_guide", to: .name("on"))

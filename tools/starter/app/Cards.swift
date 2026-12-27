@@ -114,7 +114,7 @@ struct PlayCard: View {
     let fixed: String
     let brief: Bool         // beside the original WinMac the page has one more card, and no room for the sentences about the controller and the symbols, so its lines are closer together
 
-    static let signs = ["anti_lag": "stopwatch", "input_guide": "gamecontroller", "first_person": "eye"]
+    static let signs = ["input_guide": "gamecontroller", "first_person": "eye"]
     /// Why first person or a look of the symbols is grey, once for both: mostly they lack the same
     private var lacking: [String] {
         options.filter { $0.applies && ["button_symbols", "first_person"].contains($0.id) }.flatMap(\.values).map(\.blocked)
@@ -228,7 +228,8 @@ struct SwitchCard: View {
     @Environment(Starter.self) private var starter
     let option: Status.Option
     var fixed = ""
-    var more: Status.Option?        // belongs to it: a line of its own at the bottom, while it does something
+    var more: Status.Option?        // belongs to it: at the end of the last line, while it does something
+    var small: Status.Option?       // a switch that begins this line, whatever the option above says
 
     var body: some View {
         let reason = option.isFixed ? option.values.first { !$0.blocked.isEmpty }?.blocked : nil
@@ -246,9 +247,35 @@ struct SwitchCard: View {
         } content: {
             Caption(fixed.isEmpty ? reason ?? text : fixed)
             GetButton(option: option)
-            if let more, more.applies { OptionRow(option: more, note: more.remark, reasons: false, saysWhy: true) }
+            LastLine(small: small.flatMap { $0.applies ? $0 : nil }, more: more.flatMap { $0.applies ? $0 : nil })
         }
         .help(option.text)
+    }
+}
+
+/// Anti-lag and the limit of the generated pictures. The page has no room for a line each, and in this card the limit needs only half of its name.
+private struct LastLine: View {
+    let small, more: Status.Option?
+
+    var body: some View {
+        if small != nil || more != nil {
+            HStack(spacing: Look.Card.gap) {
+                if let small {
+                    Text(small.title).lettering(.label).foregroundStyle(.text)
+                    Explained(options: [small])
+                    OptionControl(option: small).fixedSize()
+                }
+                Spacer(minLength: Look.Card.beside)
+                if let more {
+                    Text("Limit").lettering(.label).foregroundStyle(.text).help(more.text)
+                    OptionControl(option: more, saysWhy: true).fixedSize()
+                }
+            }
+            .lineLimit(1)
+            .frame(minHeight: Look.Card.row)
+            ForEach(small?.values.filter { !$0.blocked.isEmpty } ?? []) { Caption($0.blocked) }
+            if let more, !more.remark.isEmpty { Caption(more.remark) }
+        }
     }
 }
 

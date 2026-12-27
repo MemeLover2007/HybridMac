@@ -231,12 +231,12 @@ class Alle(unittest.TestCase):
         self.assertFalse(o.gilt('input_guide', dict(o.STANDARD, version='original')))
 
     def test_anti_lag(self):
-        """Ab Werk aus und kein Teil eines Profils. An aendert genau einen Schalter, und keiner zaehlt fuer die Shader. Auch "aus" steht in der Umgebung, sonst gaelte
-        eine alte Wahl aus F10. Ein aelteres Programm und eine aeltere Bruecke kennen es nicht"""
-        an = dict(o.STANDARD, anti_lag='on')
-        self.assertEqual((o.STANDARD['anti_lag'], profile.profil_von(an), [k for k, p in profile.PROFILE.items() if 'anti_lag' in p['settings']]), ('off', 'standard', []))
-        self.assertEqual((o.sperre('anti_lag', 'on', an, mac()), o.stand('anti_lag', 'on', an, mac())[0]), ('', o.UNTESTED))
-        aus, ein = u.bauen(o.STANDARD, mac())[0], u.bauen(an, mac())[0]
+        """Ab Werk an, mit und ohne Zwischenbilder, und kein Teil eines Profils. Aus aendert genau einen Schalter, und keiner zaehlt fuer die Shader. Auch "aus" steht in der
+        Umgebung, sonst gaelte eine alte Wahl aus F10. Ein aelteres Programm und eine aeltere Bruecke kennen es nicht"""
+        an, ohne = dict(o.STANDARD), dict(o.STANDARD, anti_lag='off')
+        self.assertEqual((o.STANDARD['anti_lag'], profile.profil_von(ohne), [k for k, p in profile.PROFILE.items() if 'anti_lag' in p['settings']]), ('on', 'standard', []))
+        self.assertTrue(all(o.gilt('anti_lag', dict(an, frame_generation=art)) and not o.sperre('anti_lag', 'on', dict(an, frame_generation=art), mac()) for art in ('off', 'on', 'redstone')))
+        aus, ein = u.bauen(ohne, mac())[0], u.bauen(an, mac())[0]
         self.assertEqual({n: (aus.get(n), ein.get(n)) for n in {*aus, *ein} if aus.get(n) != ein.get(n)}, {'WINMAC_ANTI_LAG': ('0', '1')})
         self.assertEqual((aus['WINMAC_ANTI_LAG_EXPLICIT'], ein['WINMAC_ANTI_LAG_EXPLICIT']), ('1', '1'))
         spec = importlib.util.spec_from_file_location('werkstatt_kern', HIER.parents[2]/'tools/shader-werkstatt/kern.py')
@@ -427,7 +427,7 @@ class Alle(unittest.TestCase):
             e = u.bauen(profile.anwenden(wahl, o.STANDARD) if isinstance(wahl, str) else wahl, mac(name, privat=privat))[0]
             self.assertEqual(e.pop('WINMAC_NATIVE_PADS'), 'any')
             self.assertEqual([e.pop(n, None) for n in u.TABELLEN], ['1', 'close'], name)      # ueberall: wann die Tabellen der Shader geschrieben werden
-            self.assertEqual([e.pop('WINMAC_ANTI_LAG'+n) for n in ('', '_EXPLICIT')], ['0', '1'], name)      # ueberall: Anti-lag, ab Werk aus
+            self.assertEqual([e.pop('WINMAC_ANTI_LAG'+n) for n in ('', '_EXPLICIT')], ['1', '1'], name)      # ueberall: Anti-lag, ab Werk an
             self.assertEqual({n: e.pop(n) for n in [*e] if n.startswith('WINMAC_TON_')}, u.GRUND['ton'], name)       # ueberall: der Ton
             self.assertEqual(e.pop('WINMAC_CLOUD_MOTION'), '1', name)       # ueberall: die Bewegung naher Wolken fuer den Hochrechner
             self.assertEqual([e.pop('WINMAC_HDR'+n) for n in ('', '_FG', '_LOOK', '_HINT')], ['1']*4, name)       # ueberall: HDR, wo der Schirm es zeigt
@@ -996,7 +996,7 @@ class Regeln(unittest.TestCase):
         for x in o.OPTIONEN:
             for w in werte(x):
                 wahl = o.angepasst(dict(o.STANDARD, **{x.id: w}))[0]
-                if wahl[x.id] == w and w != o.STANDARD[x.id] and (x.id, w) not in (('console', 's'), ('frame_generation', 'on'), ('frame_generation', 'redstone'), ('hud', 'off'), ('hdr', 'off'), ('log_level', 'high'), ('button_symbols', 'xbox'), ('button_symbols', 'playstation'), ('button_symbols', 'keyboard')):
+                if wahl[x.id] == w and w != o.STANDARD[x.id] and (x.id, w) not in (('console', 's'), ('anti_lag', 'off'), ('frame_generation', 'on'), ('frame_generation', 'redstone'), ('hud', 'off'), ('hdr', 'off'), ('log_level', 'high'), ('button_symbols', 'xbox'), ('button_symbols', 'playstation'), ('button_symbols', 'keyboard')):
                     stand, satz = o.stand(x.id, w, wahl)
                     self.assertNotEqual(stand, o.TESTED, (x.id, w))
                     self.assertTrue(satz.endswith('.'), (x.id, w))

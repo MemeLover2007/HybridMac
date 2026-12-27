@@ -182,7 +182,7 @@ The title asks for a frame every 33.3 ms. `WINMAC_FRAME_HZ=40`, `60` or `max` le
 
 The title works out a picture in three steps, and each hands on to the next: it looks at the controller and works out the world, it records the picture, and it hands it over and waits for its clock. Whatever is slowest, the graphics chip or the limit of the frame rate, makes all steps before it fill up, so that a press of a button stands in line behind two finished pictures.
 
-`WINMAC_ANTI_LAG=1` holds the title right before it looks, for as long as the picture would only lie around later. How long that is the bridge works out for every picture from what the graphics chip did with the last ones (`tools/metal/bridge/anti-lag.h`). It is nothing for a title that is itself what everything waits for. While it is on, the controllers are also read at that moment instead of every 8 ms.
+`WINMAC_ANTI_LAG=1` holds the title right before it looks, for as long as the picture would only lie around later. How long that is the bridge works out for every picture from what the graphics chip did with the last ones (`tools/metal/bridge/anti-lag.h`). It is nothing for a title that is itself what everything waits for. While it is on, the controllers are also read at that moment instead of every 8 ms. The window sets it to 1; its switch is in the card **Frame generation**, and F10 has one too.
 
 Measured on an M5 Pro with AMD Redstone, 1280 × 720 to 1080p, the character standing still, from a push of the stick to the first real picture that shows it, about 110 pushes each:
 
@@ -192,6 +192,8 @@ Measured on an M5 Pro with AMD Redstone, 1280 × 720 to 1080p, the character sta
 | 60 (the graphics chip is the limit) | 125 ms | 92 ms | 32.4 and 31.9 |
 
 The made picture ahead of it, which shows half of the movement, comes about 16 ms sooner.
+
+On a drive through the city without generated pictures it was 97 ms without and 82 ms with it, from the title's look at the controller to the picture on the screen, with 26.3 and 26.4 pictures per second. At a steady 30 it was up to 50 ms less; where the processor was the limit there was no difference, for then nothing stands in line.
 
 ### Replacement shaders
 

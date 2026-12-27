@@ -404,6 +404,7 @@ class Alle(unittest.TestCase):
             e = u.bauen(profile.anwenden(wahl, o.STANDARD) if isinstance(wahl, str) else wahl, mac(name, privat=privat))[0]
             self.assertEqual(e.pop('WINMAC_NATIVE_PADS'), 'any')
             self.assertEqual([e.pop(n, None) for n in u.TABELLEN], ['1', 'close'], name)      # ueberall: wann die Tabellen der Shader geschrieben werden
+            self.assertEqual(e.pop('WINMAC_CLOUD_MOTION'), '1', name)       # ueberall: die Bewegung naher Wolken fuer den Hochrechner
             familie, gb = MACS[name][1], MACS[name][3]
             self.assertEqual(e.pop('WINMAC_METAL_ATOMIC_ROOM', None), None if familie >= M5 else platz(gb), name)
             self.assertEqual((e['WINMAC_M4_VIS_ALIAS'], e['WINMAC_DRAIN_BEFORE']), ('3', '4fb41636') if familie == 1009 else ('1', '4fb41636:cut'), name)

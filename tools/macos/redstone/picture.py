@@ -242,6 +242,11 @@ def splat(t):
     t.change(r'int2 (_\d+) = int2\((\(float2\(0\.5\) \+ float2\(_\d+\)\) \+ \(_\d+ \* _\d+\))\);', r'hit.to = \2; int2 \1 = int2(hit.to);')
     t.change(r'rw_splatted\.write\(as_type<uint2>\((.*)\)\.xyyy, uint2\(uint2\(_\d+\)\)\);', r'hit.word = \1;')
     t.change(r'texture2d<uint, access::write> rw_splatted \[\[texture\(2\)\]\], ', '')
+    # Der Wert ist fuer alle vier Punkte derselbe: einmal gerechnet, ohne die Fragen dazwischen. Ob ein Punkt im Bild liegt, fragt SPLAT.
+    t.change(r'for \(int (_\d+) = 0; \1 < 2; \1\+\+\)', r'const int \1 = 0;', 2)
+    t.change(r'if \(all\((_\d+) < CsAMDSplatting64Constants\.dstSize\)\)', '')
+    # Bild und Ziel sind gleich gross: der naechste Punkt ist der eigene.
+    t.change(r'(r_input_flow|r_depth)\.sample\(g_sampler_nearest, _\d+, level\(0\.0\)\)', r'\1.read(gl_GlobalInvocationID.xy)', 2)
     function(t, 'splat', 'thread rs_splat_hit &hit')
 
 

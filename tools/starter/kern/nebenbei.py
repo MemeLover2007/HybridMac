@@ -49,6 +49,12 @@ def strom():
     return {n: x for n, x in e.items() if x is not None}
 
 
+def mehr_kuehlung(s):
+    """Wurde der Mac am Netzteil heiss, und hat er einen Energiemodus, in dem die Luefter schneller laufen duerfen, der aus ist? `s`: strom() gleich nach dem Spiel.
+    Welche Macs ihn haben, sagt macOS selbst. In zwei Protokollen eines M4 Max ohne ihn fiel der Takt des Prozessors nach vier Minuten von 3,5 auf 2,1 GHz."""
+    return bool(s.get('heat') and s.get('source') == 'power adapter' and s.get('mode') == 'automatic' and re.search(r'\bhighpowermode\b', ausgabe('/usr/bin/pmset', '-g', 'cap', zeit=4)))
+
+
 def programme():
     """CPU-Zeit in Sekunden je laufendem Programm {(pid, Name): s}"""
     p = {}

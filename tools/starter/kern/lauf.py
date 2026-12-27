@@ -224,6 +224,7 @@ def spielen(run, lage, wahl, e, meta, cmd, server, w, end):
                 with contextlib.suppress(sp.TimeoutExpired):
                     end['game_exit'] = job.wait(10)
             end.update(exit_utc=jetzt(), exit_monotonic_ns=uhr_ns(), strom=nebenbei.strom())
+            end['mehr_kuehlung'] = nebenbei.mehr_kuehlung(end['strom'])
             if mon is not None:
                 end['ram_ok'] = mon.halt()
             if job is not None and job.poll() is not None:
@@ -299,6 +300,9 @@ def abschluss(run, wahl, end):
             wache.sagen('From minute %d on the graphics chip needed %.1f times as long for the same work. macOS slows it down when the Mac gets hot, in Low Power '
                         'Mode, and on some Macs in Game Mode.%s' % (t['ab_s']//60+1, t['mal'], ' To play without Game Mode, choose Screen: Window.'*(wahl['display'] == 'gamemode')),
                         'note')
+        if end.get('mehr_kuehlung'):
+            wache.sagen('Your Mac is hot, and macOS slows its chips down then. This Mac has a High Power Mode, in which the fans may run faster. You find it in '
+                        'System Settings > Battery > Energy Mode, "On power adapter" (on a Mac without a battery the page is called Energy).', 'note')
         ja, p = end.get('belege') or {}, end.get('protokoll') or {}
         fehlt = [o.NACH_ID[n].titel for n, ok in ja.items() if not ok]
         if fehlt:

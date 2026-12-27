@@ -409,6 +409,19 @@ class Benchmark(MitLauf):
             neu = dict(s, power=power)
             self.assertEqual((re.findall('(?m)^Power: (.*)$', protokoll.als_text(neu)), re.findall('(?m)^power: (.*)$', bericht.text(neu, zahlen, 'world'))), ([soll],)*2)
         self.assertNotIn('Power: ', protokoll.als_text({n: x for n, x in s.items() if n != 'power'}))
+        # Der Hinweis auf den Energiemodus mit schnelleren Lueftern: nur nach einem Spiel, das den Mac am Netzteil warm machte, und nur wo es ihn gibt und er aus ist
+        warm, gibt = dict(source='power adapter', mode='automatic', heat=1), 'Capabilities for AC Power:\n lowpowermode\n highpowermode\n'
+        def hinweis(s, cap=gibt):
+            with mock.patch.object(nebenbei, 'ausgabe', lambda *b, zeit=8: cap):
+                return nebenbei.mehr_kuehlung(s)
+        self.assertIs(hinweis(warm), True)
+        for s, cap in ((dict(warm, heat=0), gibt), (dict(warm, mode='high power'), gibt), (dict(warm, mode='low power'), gibt), (dict(warm, source='battery'), gibt), (warm, ' lowpowermode\n'), (warm, ''), ({}, gibt)):
+            self.assertIs(hinweis(s, cap), False, (s, cap))
+        for an in (True, False, None):
+            gesagt = []
+            with mock.patch.object(lauf.wache, 'sagen', lambda t, *_, **__: gesagt.append(t)):
+                lauf.abschluss(run, dict(version='hybrid', display='window'), dict(wache=dict(bilder=9), mehr_kuehlung=an))
+            self.assertEqual(sum('High Power Mode' in t for t in gesagt), 1 if an else 0, gesagt)
 
     def test_eine_andere_grenze(self):
         """Erkannt wird nur die eingestellte. Ohne Grenze gibt es keine des Spiels mehr, dafuer die des Bildschirms, bei 60 oder 120 und nur, wenn die Karte Zeit hat."""

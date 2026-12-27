@@ -21,7 +21,7 @@ from unittest import mock
 HIER = Path(__file__).resolve().parent
 sys.path[:0] = [str(HIER.parent), str(HIER.parents[1]/'einrichten')]
 import starter                                              # noqa: E402
-from kern import benchmark, fenster, lauf, messlauf, optionen as o, profile, umgebung as u, umstieg, werkstatt, zaun      # noqa: E402
+from kern import benchmark, fenster, kopie, lauf, messlauf, optionen as o, profile, umgebung as u, umstieg, werkstatt, zaun      # noqa: E402
 from kern.lage import M3, M5, RAM_X, Lage                   # noqa: E402
 from kern.orte import AELTER, Fassung, Orte                 # noqa: E402
 
@@ -151,6 +151,23 @@ class Alle(unittest.TestCase):
         self.assertEqual(float(e['WINMAC_CROWD_DENSITY']), wahl['pedestrians'])
         self.assertEqual(e.get('WINMAC_METAL_BUDGET_GB'), {24: '12', 16: '7.2', 48: None}[lage.geraet['ram_gib']])
         self.assertEqual('WINMAC_SPILL_SHADERS' in e, lage.geraet['ram_gib'] < 20)
+
+    def test_programme_auf_der_platte(self):
+        """Unter 32 GB haelt unser Programm auf der Platte, was das Spiel uebergibt und nicht zeichnet. Ein aelteres, das dafuer jedes Mal alles neu schreibt,
+        tut es nur dort, wo es das immer tat. Die Shader-Werkstatt sieht den Schalter nur auf diesen kleinen Macs, wie bisher"""
+        with tempfile.TemporaryDirectory() as t:
+            neu, alt = Path(t)/'neu.exe', Path(t)/'alt.exe'
+            neu.write_bytes(b'x programs.idx x')
+            alt.write_bytes(b'x')
+            for exe, soll in ((neu, ('M1 16', 'M5 Pro 24')), (alt, ('M1 16',)), (Path(t)/'nichts', ('M1 16',)), (None, ('M1 16',))):
+                for name in ('M1 16', 'M5 Pro 24', 'M4 Max 48'):
+                    lage = mac(name)
+                    lage.orte.hybrid.exe = exe
+                    self.assertEqual(u.bauen(o.STANDARD, lage)[0].get('WINMAC_SPILL_SHADERS'), '1' if name in soll else None, (exe, name))
+        rust = (Path(u.__file__).resolve().parents[3]/'crates/winmac-gpu/src/pipeline/containers.rs').read_text(encoding='utf-8')
+        for name in kopie.PROGRAMME:
+            self.assertIn('"%s"' % Path(name).name, rust)            # heissen sie dort anders, hebt der Starter sie nicht auf
+        self.assertEqual(Path(kopie.PROGRAMME[1]).name, u.PROGRAMME_DATEI)
 
     def test_gemessene_wege_durch_fsr4(self):
         """Was Setup auf diesem Chip gemessen hat, geht als WINMAC_FSR4_WAYS an das Spiel. Fehlt es, ist es kaputt oder von woanders, rechnet FSR 4 wie bisher."""
@@ -961,6 +978,9 @@ class Werkstatt(unittest.TestCase):
             # Auch nicht, was jemand mit "trial" ausprobiert
             for schalter, *_ in u.VERSUCHE.values():
                 self.assertEqual(kennung(dict(WINMAC_GPU='metal', **schalter)), kennung(dict(WINMAC_GPU='metal', **{n: grund[n] for n in schalter})), schalter)
+            # Auch nicht, dass ein Mac mit 24 GB die Programme des Spiels auf der Platte haelt. Unter 20 GB zaehlte der Schalter immer schon, dort bleibt er
+            self.assertEqual(kennung(dict(WINMAC_GPU='metal')), kennung(dict(WINMAC_GPU='metal', WINMAC_SPILL_SHADERS='1')))
+            self.assertIn('WINMAC_SPILL_SHADERS', kennung(dict(WINMAC_GPU='metal', **u.WENIG_SPEICHER)))
             # Und nicht, ob kaputte Ecken aus den Raytracing-Strukturen heraus bleiben
             self.assertEqual(kennung(dict(WINMAC_GPU='metal')), kennung(dict(WINMAC_GPU='metal', WINMAC_M4_RT_ECKEN='1', WINMAC_M4_RT_NIE='1')))
 

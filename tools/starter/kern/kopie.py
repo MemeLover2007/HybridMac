@@ -97,6 +97,45 @@ def gelernt_ordner(orte, familie):
     return orte.ordner/'Gelernt.noindex'/('hybrid-f%s' % familie)
 
 
+PROGRAMME = 'shader-containers/programs.bin', 'shader-containers/programs.idx'      # so heissen sie im Speicher (pipeline/containers.rs), der Inhalt zuerst
+
+
+def programme_ort(orte):
+    """Die Programme des Spiels, die unser Programm bis zum ersten Gebrauch auf der Platte haelt (WINMAC_SPILL_SHADERS). Sie haengen nur am Spiel, nicht an
+    der Grafikkarte, und der Ordner kann jederzeit geloescht werden: Dann schreibt das Spiel sie beim naechsten Start noch einmal."""
+    return orte.ordner/'Gelernt.noindex/programs'
+
+
+def programme_dazu(speicher, orte):
+    """Vor dem Start kommen sie als Klon in den Speicher dieses Laufs. Das kostet keinen Platz, und geschrieben wird nur noch, was neu ist."""
+    hier = programme_ort(orte)
+    if hier.is_symlink() or not all((hier/Path(n).name).is_file() for n in PROGRAMME):
+        return False
+    (speicher/PROGRAMME[0]).parent.mkdir(mode=0o700, exist_ok=True)
+    for n in PROGRAMME:
+        datei_klonen(hier/Path(n).name, speicher/n)
+    return True
+
+
+def programme_aufheben(speicher, orte):
+    """Nach dem Spiel, auch nach einem Absturz: Unser Programm glaubt der Datei nichts, was es nicht selbst nachgesehen hat, und eine halbe letzte Zeile
+    laesst es weg. Der Inhalt kommt zuerst an seinen Platz: Ein Verzeichnis, das weniger nennt als da ist, passt, umgekehrt nicht. Zurueck: aufgehoben?"""
+    hier = programme_ort(orte)
+    if hier.is_symlink() or not all((speicher/n).is_file() and not (speicher/n).is_symlink() for n in PROGRAMME):
+        return False
+    gleich = lambda a, b: b.is_file() and a.stat().st_size == b.stat().st_size and a.read_bytes() == b.read_bytes()
+    if gleich(speicher/PROGRAMME[1], hier/Path(PROGRAMME[1]).name) and (hier/Path(PROGRAMME[0]).name).is_file():
+        return False                                        # nichts dazugekommen
+    hier.mkdir(parents=True, mode=0o700, exist_ok=True)
+    for n in PROGRAMME:
+        ziel = hier/Path(n).name
+        tmp = ziel.with_name(ziel.name+'.neu')
+        tmp.unlink(missing_ok=True)
+        datei_klonen(speicher/n, tmp)
+        tmp.replace(ziel)
+    return True
+
+
 def liste_lesen(p):
     """Die Pipelines, die das Spiel schon beim Laden vorbereitet, die zuletzt gebrauchten vorn."""
     if p.is_symlink() or not p.is_file():

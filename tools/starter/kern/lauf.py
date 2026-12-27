@@ -382,6 +382,10 @@ def aufheben(run, orte, wahl, meta, end):
             wache.sagen('The session log could not be saved: %s The raw files stay here: %s' % (wache.klartext(err), run), 'note')
     if end.get('rest_laeuft'):
         return gepackt
+    try:
+        kopie.programme_aufheben(run/'Spielkopie/cache', orte)
+    except OSError as err:
+        wache.sagen('The game programs on disk were not kept, the next start writes them again: '+wache.klartext(err), 'note')
     if gepackt or gut and wahl['log'] == 'off':
         wegwerfen(orte, run)
     else:
@@ -487,6 +491,9 @@ def starten(lage, wahl, saetze=(), melden=False, bench=None):
             neben = nebenbei.Fremdlast()
             if eigene:
                 meta['kopie'] = bereiten(run, lage, wahl, bench)
+                if e.get('WINMAC_SPILL_SHADERS') == '1':
+                    with contextlib.suppress(OSError):          # ohne sie schreibt das Spiel sie noch einmal
+                        kopie.programme_dazu(run/'Spielkopie/cache', orte)
                 args = zaun.bauen(run, lage, wahl)
                 f = orte.hybrid
                 cmd, server, w = args+umgebung.befehl(wahl, orte, angaben['konsole']), args+[str(f.server)], run/'Spielkopie'

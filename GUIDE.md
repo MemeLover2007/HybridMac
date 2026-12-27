@@ -386,6 +386,9 @@ The same click makes the packed shaders, if this Mac does not have them yet: one
 you play. That should save about 400 MB on an M5 Pro with ray tracing (calculated, not measured in the game with this file yet). Making it takes about 10
 seconds there. The game runs without the file, too.
 
+On a Mac with less than 32 GB of memory the first start also writes about 0.7 GB of the game's own shader programs into a file that later starts use again.
+That should save about 0.5 GB of memory (an estimate, not measured yet).
+
 Sometimes a new version can also make some of the shaders you have faster. Then the window says so, and how long it takes at most. That is up to you: until
 **Make native** has finished, the game uses the ones you have.
 

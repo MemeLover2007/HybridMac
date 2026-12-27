@@ -128,6 +128,17 @@ def speicher(e, gb):
             e['WINMAC_METAL_RT_POSITIONS_MB'] = '256'       # so gross wie im Original (rays.sh)
 
 
+PROGRAMME_DATEI = 'programs.idx'      # so heisst das Verzeichnis der einen Datei, in die ein neues winmac.exe sie schreibt (pipeline/containers.rs)
+
+
+def programme_auf_platte(gb, exe):
+    """Das Spiel uebergibt gleich zu Beginn Zehntausende Programme und zeichnet nur mit einem Teil davon. Unter 32 GB haelt unser Programm sie bis zum ersten
+    Gebrauch in einer Datei statt im Arbeitsspeicher (rund 0,5 GB weniger, vermutet). Eines zurueckzuholen dauert 0,02 bis 0,2 ms (gemessen auf einem M5 Pro).
+    Der Starter hebt die Datei auf (kopie.py, programme_aufheben), so wird sie nur einmal geschrieben. Ein aelteres Programm legte dafuer bei jedem Start
+    Tausende kleiner Dateien an: Mit ihm bleibt es dabei, dass nur Macs unter 20 GB es tun."""
+    return bool(gb and gb < 32 and exe and exe.is_file() and kennt(exe, PROGRAMME_DATEI))
+
+
 def platz_dahinter(gb):
     """Leerer Speicher hinter Texturen mit 8 und 16 Bit je Punkt, in die Shader schreiben (metal/room.rs): Bis M4 kann die Karte dort hinter das Ende
     schreiben. '2' nimmt die Zwillinge der Schatten- und Tiefenbilder dazu und kostet mit ihnen rund 0,7 GB (gemessen), darum nur, wo es auch sonst keine
@@ -396,6 +407,8 @@ def bauen(wahl, lage, lauf=None):
     else:
         e.update(OHNE_STRAHLEN)
     speicher(e, lage.geraet.get('ram_gib'))
+    if lage.einmal('programme', lambda: programme_auf_platte(lage.geraet.get('ram_gib'), lage.orte.hybrid.exe)):
+        e['WINMAC_SPILL_SHADERS'] = '1'
     bruecke = lage.einmal('zusatz', lambda: zusaetze(lage.orte))
     if wahl['input_guide'] == 'on' and wahl['version'] == 'hybrid':
         e['WINMAC_INPUT_GUIDE'] = '1'

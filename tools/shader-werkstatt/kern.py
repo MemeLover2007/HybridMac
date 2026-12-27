@@ -254,6 +254,8 @@ class Werkstatt:
             del alle['WINMAC_TITLE_PROFILE']      # von Setup geholt (einrichten/notizen.py), nennt keinen Shader. Mit ihr in der Kennung muesste jeder Mac alle noch einmal vorbereiten
         if alle.get('WINMAC_M4_SHADOW_LISTEN') and mac_pfad(str(alle['WINMAC_M4_SHADOW_LISTEN'])) == self.ordner/'overlap.txt':
             del alle['WINMAC_M4_SHADOW_LISTEN']      # hier entstanden (ueberlappung.py), aendert auch keinen
+        if 'WINMAC_RAM_LOW' not in alle:
+            alle.pop('WINMAC_SPILL_SHADERS', None)      # mit 20 bis 31 GB kam er spaeter dazu, nur fuer das Spiel. Er aendert keinen Shader, und wo er immer schon zaehlte, zaehlt er weiter
         return {k: str(v) for k, v in alle.items()
                 if (k.startswith('WINMAC_') and not NUR_FAHRT.fullmatch(k)) or k in ('RAYS', 'RAYS_PLUS')}
 

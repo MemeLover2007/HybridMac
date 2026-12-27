@@ -79,6 +79,11 @@ The FSR 4 runtime names the place of its weights with a full path. The starter c
    command of the starter makes every error end the game and lock the starter.
 4. After the game your progress is kept as a copy, with the last ten sessions to go back to. Your original save is never changed.
 
+The game passes tens of thousands of shader programs at the start and draws with only some of them. On a Mac with less than 32 GB of memory our program
+keeps them in one file on the disk until they are needed (`WINMAC_SPILL_SHADERS`), and the starter keeps that file for the next start, in
+`Gelernt.noindex/programs/`. So it is written once: about 0.7 GB, never more than 1.6 GB. It should save about 0.5 GB of memory. That is an estimate, nobody has
+measured it in the game yet. You can delete the folder at any time, then the next start writes the file again.
+
 A save from somewhere else comes in with **Import save…** or `./Start.command saves take "/path/to/it"`: from a folder at any height, a ZIP file, or one of
 the three files of a slot. `./Start.command saves list` shows what other ports have on this Mac. For that it looks only at the places those ports describe,
 and at folders in your home folder and its Applications, never in Desktop, Documents or Downloads: macOS would ask for permission there.
@@ -138,7 +143,7 @@ save (`WINMAC_CLOCK_START`), on every day and every Mac. With a `winmac.exe` of 
 has shown the keys on its own once), `controller-umgestellt` (an empty file: a choice **Xbox** of an earlier version has become **Controller**, or there was
 none), `log-umgestellt` (an empty file: the session log an earlier version had off has been switched on, or there was none to switch), `m5-gefragt` (an empty file: on an M3 or M4 the window has asked about **M3/M4 Experimental Shader Speedup** once, or you turned it on yourself), `update.json` (the
 version before, when it last looked for an update, whether it may, which one you put off, and from which one you went back), `Saves/`, `Session Logs/`, `Sessions.noindex/` (the folder of
-a running game, removed afterwards), `fassungen/` (built versions), `original/` (the original WinMac, if installed).
+a running game, removed afterwards), `Gelernt.noindex/` (shaders the game built while you played, and its programs on the disk; can be deleted), `fassungen/` (built versions), `original/` (the original WinMac, if installed).
 
 | File | What it does |
 |---|---|

@@ -246,6 +246,24 @@ class Lauf(Basis):
         eigene.unlink()                                             # der Eintrag zeigt ins Leere: dann gilt wieder die daneben
         self.assertEqual(lesen(), (['packed shaders: read'], fuer_wine(daneben)))
 
+    def test_programme_bleiben_auf_der_platte(self):
+        """Ein Mac mit 24 GB: Was unser Programm in einem Lauf auf die Platte legt, findet es beim naechsten Start vor, auch nach einem Absturz. Ein aelteres
+        winmac.exe bekommt den Schalter dort nicht, und dann entsteht auch nichts"""
+        hier = kopie.programme_ort(self.lage.orte)
+
+        def spielen(**mehr):
+            self.neu_lesen()
+            code, zeilen, _ = self.starten('--log', 'on', **mehr)
+            with zipfile.ZipFile(next(x for x in zeilen if x['art'] == 'log')['log']['path']) as paket:
+                text = paket.read('game.log').decode()
+            self.assertNotIn('ZAUN OFFEN', text)
+            return code, [z.split(':')[1] for z in text.splitlines() if z.startswith('programsthere:')], hier.exists() and (hier/'programs.idx').read_text().count('x')
+        self.assertEqual(spielen(), (0, [], False))
+        (self.w/'hybrid/probe.exe').write_text('exe programs.idx')
+        self.assertEqual(spielen(), (0, ['0'], 1))
+        self.assertEqual(spielen(art='absturz'), (5, ['1'], 2))
+        self.assertEqual(spielen(), (0, ['2'], 3))
+
     def test_notizen_kommen_an(self):
         """Die Angaben zum Spiel, die Setup holt: Das Spiel darf sie durch den Zaun lesen, und mit ihnen laeuft FSR 4 auch bei Series X. Eine eigene titel.toml
         geht vor. Die Werkstatt bekommt dieselbe Umgebung"""
@@ -1020,6 +1038,56 @@ class Gelernt(unittest.TestCase):
         (self.lauf/kopie.LISTE).unlink()
         self.assertEqual(kopie.lernen(self.lauf, self.warm, self.gelernt), (0, ''))
         self.assertEqual(self.lesen(self.gelernt/'early-pipelines.txt'), [9, 0, 1, 2])
+
+
+class Programme(unittest.TestCase):
+    """Die Programme, die das Spiel uebergibt, in der einen Datei auf der Platte: Sie ueberleben den Lauf, und geschrieben wird nur, was dazukommt"""
+    def setUp(self):
+        t = tempfile.TemporaryDirectory()
+        self.addCleanup(t.cleanup)
+        self.w = Path(t.name).resolve()
+        self.orte, self.hier = mock.Mock(ordner=self.w), self.w/'Gelernt.noindex/programs'
+
+    def lauf(self, dazu, idx=None):
+        """Ein Lauf: Was war schon da, und was schreibt das Spiel dahinter? Rueckgabe: (kam mit, aufgehoben)"""
+        c = self.w/'cache'
+        shutil.rmtree(c, ignore_errors=True)
+        c.mkdir()
+        kam = kopie.programme_dazu(c, self.orte)
+        (c/'shader-containers').mkdir(exist_ok=True)
+        for n in kopie.PROGRAMME:
+            with (c/n).open('ab') as h:
+                h.write(dazu)
+        if idx is not None:
+            (c/kopie.PROGRAMME[1]).write_bytes(idx)
+        return kam, kopie.programme_aufheben(c, self.orte)
+
+    def lesen(self):
+        return [(self.hier/n).read_bytes() for n in ('programs.bin', 'programs.idx')]
+
+    def test_nur_was_neu_ist(self):
+        self.assertEqual((self.lauf(b'eins '), self.lesen()), ((False, True), [b'eins ']*2))
+        nr = (self.hier/'programs.bin').stat().st_ino
+        self.assertEqual((self.lauf(b''), (self.hier/'programs.bin').stat().st_ino), ((True, False), nr))      # nichts dazu: nichts angefasst
+        self.assertEqual((self.lauf(b'zwei '), self.lesen()), ((True, True), [b'eins zwei ']*2))
+        self.assertEqual(sorted(p.name for p in self.hier.iterdir()), ['programs.bin', 'programs.idx'])
+
+    def test_faellt_weg_was_nicht_ganz_da_ist(self):
+        self.lauf(b'eins ')
+        for n in ('programs.bin', 'programs.idx'):
+            (self.hier/n).unlink()
+            self.assertEqual((self.lauf(b'neu '), self.lesen()), ((False, True), [b'neu ']*2))
+        self.assertEqual((self.lauf(b'', idx=b'kurz'), self.lesen()[1]), ((True, True), b'kurz'))      # der Rechner ging mitten im Schreiben aus: Unser Programm sieht selbst nach
+        c = self.w/'cache'
+        shutil.rmtree(c)
+        c.mkdir()
+        self.assertFalse(kopie.programme_aufheben(c, self.orte))       # der Schalter war aus
+
+    def test_ein_verweis_wird_nie_benutzt(self):
+        (self.w/'fremd').mkdir()
+        self.hier.parent.mkdir()
+        self.hier.symlink_to(self.w/'fremd')
+        self.assertEqual((self.lauf(b'x'), list((self.w/'fremd').iterdir())), ((False, False), []))
 
 
 class Hybrid(Basis):

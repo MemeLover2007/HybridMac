@@ -259,6 +259,10 @@ mod nmt_pages;
 // their line; plain std, so its tests run everywhere.
 mod prep_cut;
 mod mac_switches;
+// mac (`WINMAC_HALVES_LDS_ORDER`): the console's order for group memory, in
+// the programs that have an exact one.
+#[cfg(any(windows, test))]
+mod group_order;
 // mac (`WINMAC_HAIR_ATOMIC64`): 64-bit minima and maxima on images by the
 // GPU's own texture atomics, not by our locks.
 #[cfg(any(windows, test))]

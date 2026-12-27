@@ -908,6 +908,14 @@ class Werkstatt(unittest.TestCase):
         rust = (Path(u.__file__).resolve().parents[3]/'crates/winmac-gpu/src/descriptor/bulk.rs').read_text(encoding='utf-8')
         self.assertIn('the submission ('+u.EINE_LISTE+')', rust)      # heisst der Satz dort anders, bekaeme kein Programm mehr die Schalter
 
+    def test_der_speicher_der_shader_behaelt_seinen_namen(self):
+        """Der Ordner mit den uebersetzten Shadern heisst nach dem Text von shader_cache.rs, die Liste der fertigen Pipelines gilt fuer den von host.rs und library.rs.
+        Aendert sich darin ein einziges Wort, auch nur in einem Kommentar, bereitet jeder Mac nach dem Update alle Shader noch einmal vor. Fast alles laesst sich
+        anderswo tun, zum Beispiel in pipeline.rs, wo der Shader geholt wird"""
+        ordner = Path(u.__file__).resolve().parents[3]/'crates/winmac-gpu/src'
+        soll = {'shader_cache.rs': 60423, 'pipeline/host.rs': 57011, 'pipeline/library.rs': 90884}
+        self.assertEqual({n: int(hashlib.sha256((ordner/n).read_bytes()).hexdigest(), 16) % 99991 for n in soll}, soll)
+
     def test_fertige_shader_gelten_nach_dem_update_weiter(self):
         """Die Shader-Werkstatt merkt sich, mit welchen Schaltern des Starters sie uebersetzt hat (kern.py, schalter_kennung). Kommt einer dazu oder aendert sich
         einer, muss nach dem Update jeder Mac alle Shader noch einmal vorbereiten: 23 Minuten auf einem M5 Pro, auf einem M1 weit mehr. Wird dieser Test rot und

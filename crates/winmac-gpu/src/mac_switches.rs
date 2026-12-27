@@ -87,7 +87,8 @@ fn quick(value: Option<&str>, default: bool) -> [bool; 2] {
 /// (`winmac_shader::emit::Options::lds_order`,
 /// "Shared LDS"): only with `WINMAC_HALVES_LDS_ORDER=1`. Exact where it
 /// applies; a program it cannot order stays refused, or runs unsynced with
-/// `WINMAC_HALVES_SHARED_LDS=1`.
+/// `WINMAC_HALVES_SHARED_LDS=1`. Without it only the programs it changes
+/// have it, each under its own key (`crate::group_order`), unless it is `0`.
 pub(crate) fn lds_order() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| {

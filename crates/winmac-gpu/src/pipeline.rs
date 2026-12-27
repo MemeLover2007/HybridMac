@@ -745,6 +745,8 @@ fn translate(
         Some(options) => crate::shader_cache::host_shader_with(container, options),
         None => crate::shader_cache::host_shader(container),
     };
+    // mac (`WINMAC_HALVES_LDS_ORDER`): the few with an exact order for group memory get it.
+    let done = if stage == "compute" { crate::group_order::translation(container, options, done) } else { done };
     // mac (`WINMAC_HAIR_ATOMIC64`): one that comes out with locks and needs none, without them.
     let (host, cached) = crate::hair_atomic::translation(container, options, done);
     crate::corrections::said(|| blake3::hash(container).to_hex()[..16].to_owned());

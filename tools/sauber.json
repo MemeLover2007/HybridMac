@@ -115,6 +115,10 @@
    "sum": "0ae3e7401007",
    "why": "made-up lines in the place of two steps, for the check of wide.py"
   },
+  "tools/metal/bridge/cloud-motion.h": {
+   "sum": "1f59506dd7fa",
+   "why": "our own two passes for WINMAC_CLOUD_MOTION: the middle of nine points, and one motion laid over another"
+  },
   "tools/metal/bridge/fg-guard.h": {
    "sum": "d2c590a598b2 3dfbfa1ea840",
    "why": "the guard of a made picture for frame generation, from the public WinMac, 667c877"

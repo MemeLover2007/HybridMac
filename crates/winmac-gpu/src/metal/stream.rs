@@ -108,6 +108,8 @@ pub(crate) enum Kind {
     WireResolve = 45,
     /// Frame generation keeps this picture as it is, ahead of the displays drawn on it (`crate::metal::world`).
     KeepWorld = 46,
+    /// `WINMAC_CLOUD_MOTION`: keeps where the title's clouds were for the upscale that follows ([`Stream::cloud_motion`]).
+    CloudMotion = 47,
 }
 
 /// The pass of [`Stream::rt_decode`].
@@ -1151,6 +1153,13 @@ impl Stream {
         );
     }
 
+    /// `WINMAC_CLOUD_MOTION`: `motion` holds where each point of the title's clouds was in the picture before (parts of the
+    /// picture across and down, distance) and `light` what they let through, both at half the size of the picture. They are
+    /// copied here, for the next [`Stream::temporal_upscale`]. Outside a render pass.
+    pub(crate) fn cloud_motion(&mut self, motion: Handle, light: Handle) {
+        self.push(Kind::CloudMotion, &[motion, light]);
+    }
+
     /// `other`'s commands after this stream's, with its argument bytes and title-address fixups.
     pub(crate) fn append(&mut self, other: &Stream) {
         debug_assert!(other.epoch_dispatches.is_empty());
@@ -1715,6 +1724,15 @@ mod tests {
         assert_eq!(&w[w.len()-8..], &[45|(7u64 << 16), 22, 33, 2560|(1440u64 << 32),
             pair(0.85, 0.0), pair(0.05, 0.05), pair(0.05, 0.0), Stream::BARRIER_WORD]);
         assert_eq!(bytes.len(), 4);
+    }
+
+    /// The library reads the kind, three words and two textures (`K_CLOUD_MOTION`).
+    #[test]
+    fn the_clouds_go_to_the_library_as_two_textures() {
+        let mut stream = Stream::default();
+        stream.cloud_motion(77, 88);
+        stream.barrier();
+        assert_eq!(stream.words(), [47 | (3u64 << 16), 77, 88, Stream::BARRIER_WORD]);
     }
 
     #[test]

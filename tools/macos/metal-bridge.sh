@@ -124,7 +124,7 @@ static void wm_x86_order(void)
 #endif
 
 // Raised whenever an entry, an argument struct or a stream command changes.
-#define ABI 3503
+#define ABI 3504
 
 static id<MTLDevice> device;
 static id<MTLCommandQueue> queue;
@@ -8385,6 +8385,7 @@ struct graphics_args {
     char err[256];
 };
 #include "wire-overlay.h"
+#include "cloud-motion.h"
 static NTSTATUS make_graphics(void *p)
 {
     struct graphics_args *a = p;
@@ -8701,6 +8702,7 @@ enum {
                          // geometry's 13 words as the build has them (rt_bottom): its triangles' positions into the copy
     K_WIRE_RESOLVE = 45, // WINMAC_WIRE_OVERLAY (wire-overlay.h)
     K_KEEP_WORLD = 46, // texture: frame generation keeps the shown picture ahead of the first of the title's displays on it (metal/world.rs)
+    K_CLOUD_MOTION = 47, // WINMAC_CLOUD_MOTION (cloud-motion.h): where the title's clouds were, the light they let through (textures, at half the size)
     K_DRAIN = 42,    // WINMAC_DRAIN_BEFORE: commit the command buffer here; 1: and wait until the GPU has run it
  // slot, src_buf, src_off, stride, max_rects, elems_len, elems...
 };
@@ -11614,7 +11616,7 @@ static int kt_orte_dazu(const u64 *w, u64 ab, u64 bis)
 // Bit 32: one of the pool's buffers a copy of this stretch writes?
 static inline int kt_im_becken(u64 h) { return (kt_d.an & 32) && kt_null(&kt_b, h, 0) != ~0ull; }
 // Only a texture each way and buffers of its own.
-static inline int kt_nur_bilder(u64 k) { return k == K_KEEP_WORLD || k == K_SYNC_DEPTH || k == K_AMBIENT || k == K_SPATIAL_UPSCALE || k == K_TEMPORAL_UPSCALE || k == K_WIRE_RESOLVE; }
+static inline int kt_nur_bilder(u64 k) { return k == K_KEEP_WORLD || k == K_SYNC_DEPTH || k == K_AMBIENT || k == K_SPATIAL_UPSCALE || k == K_TEMPORAL_UPSCALE || k == K_WIRE_RESOLVE || k == K_CLOUD_MOTION; }
 // Looks ahead from the first build at `at` over the commands of this and the following calls:
 //   builds, clones, sizes, top levels with the copies before them, barriers: passed over. They stay in their order.
 //   copies of positions, decode passes (bit 1): a piece to encode now, ahead of all builds passed over. A build reads its own call's places of the pool, a
@@ -13695,6 +13697,7 @@ static const char *m4_hoist_cmd_name(uint16_t cmd)
     case K_RT_DIAG: return "K_RT_DIAG";
     case K_WIRE_RESOLVE: return "K_WIRE_RESOLVE";
     case K_KEEP_WORLD: return "K_KEEP_WORLD";
+    case K_CLOUD_MOTION: return "K_CLOUD_MOTION";
     case K_DRAIN: return "K_DRAIN";
     default: return "K_OTHER";
     }
@@ -15402,7 +15405,7 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
             } else if (k == K_SPATIAL_UPSCALE || k == K_SYNC_DEPTH || k == K_WIRE_RESOLVE) {
                 tlab_bytes += 48;
             } else if (k == K_TEMPORAL_UPSCALE) {
-                tlab_bytes += 192;
+                tlab_bytes += 192 + 48;                                  // the last for cloud-motion.h
             } else if (k == K_AMBIENT && l == 10) {
                 tlab_bytes += (w[i + 9] + 15ull) & ~15ull;
             }
@@ -16026,6 +16029,31 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
                 fg_world_of = o[0];
                 break;
             }
+            case K_CLOUD_MOTION: {
+                // WINMAC_CLOUD_MOTION (cloud-motion.h): what the title's clouds know of where they were, kept for this picture's upscale.
+                if (len != 3) { ok = 0; break; }
+                id<MTLTexture> cloud_mv = o[0] ? OBJ(o[0]) : nil, cloud_light = o[1] ? OBJ(o[1]) : nil;
+                if (!cloud_mv || !cloud_light || cloud_mv.width != cloud_light.width || cloud_mv.height != cloud_light.height || !cloud_ready()) break;
+                if (!cb_retain) cb_retain = [NSMutableArray new];
+                id<MTLTexture> kept = cloud_texture(&cloud_kept, cloud_mv.width, cloud_mv.height, MTLPixelFormatRGBA16Float, MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite, cb_retain);
+                if (!kept) break;
+                M4_PROF3_SPLIT_NON_TARGET();
+                m4_ensure_resident(kept);
+                M4_COMPUTE;
+                M4_C_BARRIER(MTLStageDispatch);
+                [ce4 setComputePipelineState:cloud_pso[CLOUD_KEEP]];
+                M4_RESET_COMPUTE_CACHE(); m4_inval_arg_c();
+                [m4_arg_c setTexture:cloud_mv.gpuResourceID atIndex:0];
+                [m4_arg_c setTexture:cloud_light.gpuResourceID atIndex:1];
+                [m4_arg_c setTexture:kept.gpuResourceID atIndex:2];
+                [ce4 dispatchThreadgroups:MTLSizeMake((kept.width + 7) / 8, (kept.height + 7) / 8, 1) threadsPerThreadgroup:MTLSizeMake(8, 8, 1)];
+                if (prof_slot >= 0) { prof_c_ops++; prof_c_other++; }
+                m4_c_dirty |= MTLStageDispatch;
+                m4_c_used |= MTLStageDispatch;
+                M4_C_BARRIER(MTLStageDispatch);
+                cloud_lies = now_ns();
+                break;
+            }
             case K_WIRE_RESOLVE: {
                 // WINMAC_WIRE_OVERLAY (wire-overlay.h): darkens the upscaled output by the wire coverage.
                 if (len != 7) { ok = 0; break; }
@@ -16181,6 +16209,39 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
                     if (!cb_retain) cb_retain = [NSMutableArray new];
                     [cb_retain addObject:color_view];
                 }
+                if (cloud_lies && umode == 0 && depth_tex && motion_tex) {
+                    // WINMAC_CLOUD_MOTION: the clouds of this picture over the title's motion, for all that follows here (cloud-motion.h).
+                    struct cloud_args ca;
+                    const int depth_r32f = depth_tex.pixelFormat == MTLPixelFormatR32Float;
+                    if (now_ns() - cloud_lies < CLOUD_AGE && (depth_r32f || mfx_is_depth_format(depth_tex.pixelFormat))
+                        && cloud_fit(&ca, depth_tex, motion_tex, in_w, in_h, mvx, mvy, cam_near, (uflags & 0x8ull) != 0, (uflags & 0x2ull) != 0) && cloud_now()) {
+                        if (!cb_retain) cb_retain = [NSMutableArray new];
+                        // Whatever the title's may be used for this one may be too: MetalFX looks at that.
+                        id<MTLTexture> laid = cloud_texture(&cloud_laid, motion_tex.width, motion_tex.height, motion_tex.pixelFormat,
+                                                            motion_tex.usage | MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite, cb_retain);
+                        MTLGPUAddress cga = laid ? m4_tlab_push(tlab, tlab_ptr, &tlab_used, tlab_cap, &ca, sizeof(ca)) : 0;
+                        if (cga) {
+                            m4_ensure_resident(laid);
+                            m4_ensure_resident(cloud_kept);
+                            M4_COMPUTE;
+                            M4_C_BARRIER(MTLStageDispatch);
+                            [ce4 setComputePipelineState:cloud_pso[depth_r32f ? CLOUD_LAY_R32F : CLOUD_LAY]];
+                            M4_RESET_COMPUTE_CACHE(); m4_inval_arg_c();
+                            [m4_arg_c setTexture:motion_tex.gpuResourceID atIndex:0];
+                            [m4_arg_c setTexture:depth_tex.gpuResourceID atIndex:1];
+                            [m4_arg_c setTexture:cloud_kept.gpuResourceID atIndex:2];
+                            [m4_arg_c setTexture:laid.gpuResourceID atIndex:3];
+                            [m4_arg_c setAddress:cga atIndex:0];
+                            [ce4 dispatchThreadgroups:MTLSizeMake((in_w + 7) / 8, (in_h + 7) / 8, 1) threadsPerThreadgroup:MTLSizeMake(8, 8, 1)];
+                            if (prof_slot >= 0) { prof_c_ops++; prof_c_other++; }
+                            m4_c_dirty |= MTLStageDispatch;
+                            m4_c_used |= MTLStageDispatch;
+                            M4_C_BARRIER(MTLStageDispatch);
+                            motion_tex = laid;
+                        }
+                    }
+                }
+                cloud_lies = 0;
                 int did_mfx = 0;
                 if (umode == 0 && depth_tex && motion_tex && [MTLFXTemporalScalerDescriptor supportsDevice:device]
                     && mfx_temporal_allowed()) {
@@ -19259,6 +19320,7 @@ static NTSTATUS submit(void *p)
             case K_KEEP_WORLD:                                       // only the Metal 4 path keeps it
                 if (len != 2) ok = 0;
                 break;
+            case K_CLOUD_MOTION: break;                                 // on this older way the upscaler gets the title's motion as it is
             case K_WIRE_RESOLVE: {
                 if (len != 7) { ok = 0; break; }
                 COMPUTE

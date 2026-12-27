@@ -3329,6 +3329,44 @@ impl Recording {
         );
         self.current.keep.push(t);
     }
+
+    /// `WINMAC_CLOUD_MOTION`: right behind the program that lays the title's clouds over the picture, where they were in the
+    /// picture before and the light they let through, both as that program has just read them, go to the library for this
+    /// picture's upscale (`crate::cloud_motion`). Later in the picture their memory may be another texture's.
+    fn cloud_motion(&mut self, p: &crate::pipeline::metal::MetalPipeline) {
+        use crate::cloud_motion::{NAME, holds_light, holds_motion, place};
+        use crate::descriptor::View;
+        use crate::metal::texture::kind;
+        let Some(place) = place() else { return };
+        let Some((shader, _)) = p.stages.first() else { return };
+        if !shader.hash.starts_with(&place.program) {
+            return;
+        }
+        // The first level of the 2D texture its table holds there, in the format the title reads it in.
+        let read = |offset: u32| -> Option<(Arc<MetalTexture>, Handle, u64)> {
+            let Some(Root::Table(table)) = self.roots[1].get(usize::from(place.slot)) else { return None };
+            let pin = crate::descriptor::view(table + u64::from(offset) * 4)?;
+            let placed = crate::descriptor::host::placed_texture(&pin);
+            let &View::Shader(resource, words) = placed.as_ref().unwrap_or(&pin) else { return None };
+            let t = (resource != 0).then(|| crate::metal::texture::texture(resource as This)).flatten()?;
+            let asked = words.map_or(0, |w| format::pixel(crate::resource::pc_format(w[0])));
+            let as_read = if asked == format::mtl::INVALID { t.format } else { asked };
+            let view = (t.kind == kind::TWO).then(|| t.view((as_read, kind::TWO, 0, 1, 0, 1, 0))).flatten()?;
+            Some((t, view.handle, as_read))
+        };
+        let (motion, light) = (read(place.motion), read(place.light));
+        static SAID: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
+        let told = |of: &Option<(Arc<MetalTexture>, Handle, u64)>| of.as_ref().map(|(t, _, format)| (t.width, t.height, *format));
+        let good = matches!((&motion, &light), (Some((m, _, mf)), Some((l, _, lf)))
+            if holds_motion(*mf) && holds_light(*lf) && (m.width, m.height) == (l.width, l.height));
+        if SAID[usize::from(good)].fetch_add(1, Ordering::Relaxed) == 0 {
+            tracing::info!(motion = ?told(&motion), light = ?told(&light), good, "{NAME}: what the program reads there (width, height, format)");
+        }
+        if let (true, Some((m, m_view, _)), Some((l, l_view, _))) = (good, motion, light) {
+            self.current.stream.cloud_motion(m_view, l_view);
+            self.current.keep.extend([m, l]);
+        }
+    }
 }
 
 /// A render-target or depth record's attachment: its texture (or a view in
@@ -4196,6 +4234,7 @@ fn dispatch_with(this: This, asked: [u32; 3], flags: u32) {
         r.arg_fixes = arg_fixes;
         r.ambient(p);
         r.alpha_light(p);
+        r.cloud_motion(p);
     });
 }
 
@@ -5928,6 +5967,7 @@ impl Recording {
             self.arg_fixes = arg_fixes;
             self.ambient(p);
             self.alpha_light(p);
+            self.cloud_motion(p);
             return true;
         }
         // Direct 1-stage VS+PS RECTANGLE_LIST indirect draws (`WINMAC_RECT_DIRECT_VS=1`, R14):

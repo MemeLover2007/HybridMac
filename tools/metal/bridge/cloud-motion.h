@@ -1,0 +1,154 @@
+// `WINMAC_CLOUD_MOTION` (crates/winmac-gpu/src/cloud_motion.rs): clouds near the camera tell the upscaler where they were.
+//
+// An upscaler gathers a picture over time, and finds each point of it in the last one by the title's motion picture. For the sky that
+// holds nothing but the turn of the camera: whatever has no wall behind it counts as endlessly far away. A cloud the camera flies past
+// moves more than that. It is looked for in the wrong place, what has been gathered is thrown away, and the noise of the cloud stays.
+// A title that marches rays through its clouds knows better: for its own use it keeps, at half the size, where each point of the cloud was
+// in the picture before. K_CLOUD_MOTION copies that out behind the program that uses it (later in the same picture its memory is something
+// else's). K_TEMPORAL_UPSCALE lays it over the title's motion, in a picture of its own that only the upscaler and frame generation get. The
+// title's own is never written, and a point no cloud hides keeps its motion as it is. Without that program in a picture nothing changes.
+
+// What decides, written once: these lines are part of the kernels below, and tools/macos/tests/cloud-motion.sh runs them on the processor.
+#define CLOUD_MATH \
+    /* How much of what lies behind is hidden, 0 to 1, from the light the cloud lets through. */ \
+    static float cloud_hides(float r, float g, float b) \
+    { \
+        const float through = fmax(r, fmax(g, b)); \
+        return through >= 0.0f && through < 1.0f ? 1.0f - through : 0.0f; \
+    } \
+    /* How far a point is, from its depth where 1 is near and 0 endlessly far; 0: only sky is there. */ \
+    static float cloud_wall(float depth, float near_z) { return depth > 0.0f ? near_z / depth : 0.0f; } \
+    /* The cloud's part in the motion of a point. Sky has nothing in it to smear: from half hidden on, all of it from nine tenths. */ \
+    /* A wall that still shows through keeps its own motion until next to nothing of it is left, and one the cloud touches always. */ \
+    static float cloud_part(float hides, float cloud, float wall) \
+    { \
+        const float from = wall > 0.0f ? 0.90f : 0.50f, all = wall > 0.0f ? 0.98f : 0.90f; \
+        if (!(cloud > 0.0f) || (wall > 0.0f && !(wall > 1.25f * cloud))) return 0.0f; \
+        const float x = fmin(fmax((hides - from) / (all - from), 0.0f), 1.0f); \
+        return x * x * (3.0f - 2.0f * x); \
+    }
+
+#define CLOUD_TEXT2(...) #__VA_ARGS__
+#define CLOUD_TEXT(...) CLOUD_TEXT2(__VA_ARGS__)
+struct cloud_args { uint32_t w, h, kept_w, kept_h; float scale_x, scale_y, near_z, pad; };
+
+static const char *CLOUD_SOURCE =
+    "#include <metal_stdlib>\n"
+    "using namespace metal;\n"
+    CLOUD_TEXT(CLOUD_MATH) "\n"
+    "struct Args { uint2 size; uint2 kept; float2 scale; float near_z; float pad; };\n"
+    // The cloud's own picture is as noisy as the cloud: the middle of nine points, each as much as it hides.
+    "kernel void cloud_keep(texture2d<float, access::read> motion [[texture(0)]], texture2d<float, access::read> light [[texture(1)]],\n"
+    "                       texture2d<float, access::write> kept [[texture(2)]], uint2 p [[thread_position_in_grid]])\n"
+    "{\n"
+    "    const int2 size = int2(kept.get_width(), kept.get_height());\n"
+    "    if (any(int2(p) >= size)) return;\n"
+    "    float4 sum = 0.0f;\n"
+    "    float points = 0.0f;\n"
+    "    for (int i = 0; i < 9; i++) {\n"
+    "        const int2 q = int2(p) + int2(i % 3, i / 3) - 1;\n"
+    "        if (any(q < 0) || any(q >= size)) continue;\n"
+    "        points += 1.0f;\n"
+    "        const float4 m = motion.read(uint2(q));\n"
+    "        const float3 t = light.read(uint2(q)).rgb;\n"
+    "        const float hides = cloud_hides(t.r, t.g, t.b);\n"
+    "        if (hides > 0.0f && m.z > 0.0f && all(isfinite(m.xyz))) sum += float4(m.xyz, 1.0f) * hides;\n"
+    "    }\n"
+    "    kept.write(sum.w > 0.0f ? float4(sum.xyz / sum.w, sum.w / points) : float4(0.0f), p);\n"
+    "}\n"
+    "static float4 laid(float4 own, float depth, float4 cloud, constant Args &a)\n"
+    "{\n"
+    "    const float part = cloud_part(cloud.w, cloud.z, cloud_wall(depth, a.near_z));\n"
+    "    return part > 0.0f ? float4(mix(own.xy, cloud.xy * a.scale, part), own.zw) : own;\n"
+    "}\n"
+    "typedef depth2d<float, access::read> Deep;\n"
+    "typedef texture2d<float, access::read> Deep32;\n"
+    "#define LAY(NAME, DEEP, VALUE) \\\n"
+    "kernel void NAME(texture2d<float, access::read> own [[texture(0)]], DEEP deep [[texture(1)]], \\\n"
+    "                 texture2d<float, access::read> kept [[texture(2)]], texture2d<float, access::write> to [[texture(3)]], \\\n"
+    "                 constant Args &a [[buffer(0)]], uint2 p [[thread_position_in_grid]]) \\\n"
+    "{ \\\n"
+    "    if (any(p >= a.size)) return; \\\n"
+    "    to.write(laid(own.read(p), VALUE, kept.read(min(p / 2u, a.kept - 1u)), a), p); \\\n"
+    "}\n"
+    "LAY(cloud_lay, Deep, deep.read(p))\n"
+    "LAY(cloud_lay_r32f, Deep32, deep.read(p).r)\n";
+
+#ifdef __OBJC__
+// Below: under submit_lock, and in the order the title's work goes to the graphics chip.
+static id<MTLTexture> cloud_kept, cloud_laid;
+static u64 cloud_lies;                          // when cloud_kept got the clouds of the picture in work; 0: they have been used
+enum { CLOUD_AGE = 100000000 };                 // nanoseconds: what is older is from a picture nobody scaled up
+
+// Made beside the game, as frame generation's: 0 until then, and when they were refused (said).
+enum { CLOUD_KEEP, CLOUD_LAY, CLOUD_LAY_R32F, CLOUD_KERNELS };
+static id<MTLComputePipelineState> cloud_pso[CLOUD_KERNELS];
+static int cloud_ready(void)
+{
+    static _Atomic int made;                    // 1: on the way, 2: there
+    const int now = atomic_load_explicit(&made, memory_order_acquire);
+    if (now || !device) return now == 2;
+    atomic_store(&made, 1);
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{ WM_X86_ORDER
+        NSError *e = nil;
+        id<MTLLibrary> lib = [device newLibraryWithSource:@(CLOUD_SOURCE) options:nil error:&e];
+        NSString *names[CLOUD_KERNELS] = { @"cloud_keep", @"cloud_lay", @"cloud_lay_r32f" };
+        for (int i = 0; i < CLOUD_KERNELS; i++) {
+            id<MTLFunction> f = [lib newFunctionWithName:names[i]];
+            cloud_pso[i] = f ? [device newComputePipelineStateWithFunction:f error:&e] : nil;
+            if (!cloud_pso[i]) {
+                fprintf(stderr, "winmac_metal: WINMAC_CLOUD_MOTION: no kernel (%s), the upscaler gets the title's motion\n", e.localizedDescription.UTF8String ?: "?");
+                return;
+            }
+        }
+        atomic_store_explicit(&made, 2, memory_order_release);
+    });
+    return 0;
+}
+
+static id<MTLTexture> cloud_texture(__strong id<MTLTexture> *slot, NSUInteger w, NSUInteger h, MTLPixelFormat format, MTLTextureUsage usage, NSMutableArray *retain)
+{
+    if (*slot && (*slot).width == w && (*slot).height == h && (*slot).pixelFormat == format && ((*slot).usage & usage) == usage) return *slot;
+    if (*slot) unresident_later(*slot, retain);
+    MTLTextureDescriptor *d = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:format width:w height:h mipmapped:NO];
+    d.storageMode = MTLStorageModePrivate;
+    d.hazardTrackingMode = MTLHazardTrackingModeUntracked;
+    d.usage = usage;
+    *slot = [device newTextureWithDescriptor:d];
+    if (*slot) make_resident(*slot);
+    return *slot;
+}
+
+// WINMAC_CLOUD_MOTION_BEAT=SECONDS, for one flight that shows both: so long with it, then so long without, in turn. The log says when.
+static int cloud_now(void)
+{
+    static long beat = -1;
+    static u64 from;
+    static int was = -1;
+    if (beat < 0) {
+        const char *e = getenv("WINMAC_CLOUD_MOTION_BEAT");
+        beat = e && atol(e) > 0 ? atol(e) : 0;
+        from = now_ns();
+    }
+    const int on = !beat || (now_ns() - from) / 1000000000ull / (u64)beat % 2 == 0;
+    if (on != was) fprintf(stderr, "winmac_metal: WINMAC_CLOUD_MOTION: from here on the upscaler gets %s\n", on ? "the clouds' own motion" : "the title's motion as it is");
+    was = on;
+    return on;
+}
+
+// What the second kernel is told; 0 when the two pictures do not belong together, which is said once.
+static int cloud_fit(struct cloud_args *a, id<MTLTexture> depth, id<MTLTexture> motion, uint32_t w, uint32_t h, float scale_x, float scale_y, float near_z, int reversed,
+                     int at_output_size)
+{
+    const int fits = !at_output_size && cloud_kept.width == (w + 1) / 2 && cloud_kept.height == (h + 1) / 2 && depth.width >= w && depth.height >= h && motion.width >= w && motion.height >= h
+                     && reversed && near_z > 0.0f;
+    static int said;
+    if (!fits && !said++)
+        fprintf(stderr, "winmac_metal: WINMAC_CLOUD_MOTION: left alone, clouds %lux%lu do not fit %ux%u (depth %lux%lu, near %g, reversed %d)\n", (unsigned long)cloud_kept.width,
+                (unsigned long)cloud_kept.height, w, h, (unsigned long)depth.width, (unsigned long)depth.height, (double)near_z, reversed);
+    // The clouds' motion is in parts of the picture, the title's in points once its own factor is on it.
+    *a = (struct cloud_args){ w, h, (uint32_t)cloud_kept.width, (uint32_t)cloud_kept.height, (float)w / (isfinite(scale_x) && scale_x != 0.0f ? scale_x : 1.0f),
+                              (float)h / (isfinite(scale_y) && scale_y != 0.0f ? scale_y : 1.0f), near_z, 0.0f };
+    return fits;
+}
+#endif

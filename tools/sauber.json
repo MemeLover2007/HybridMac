@@ -107,6 +107,10 @@
    "sum": "68c10470a7db",
    "why": "drawing of thin wires, from the public WinMac v0.1.15"
   },
+  "tools/shader-werkstatt/pruefen/test_konst.py": {
+   "sum": "504997ec8620",
+   "why": "made-up programs that read a number and write to the same buffer, put together by the test itself"
+  },
   "tools/shader-werkstatt/beweis/beweis.m": {
    "sum": "05018724417b cf29612815fe",
    "why": "arithmetic tests of the shader workshop: they compare two ways to calculate a number"

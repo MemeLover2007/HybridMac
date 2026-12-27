@@ -173,10 +173,9 @@ class Belege(unittest.TestCase):
                 self.assertEqual((r.returncode, r.stdout.strip()), (0, soll), (macos, eigene, r.stderr))
 
     def test_kleine_pruefungen_der_bruecke(self):
-        """Mausrad, Fokus und Tasten nach dem Zurueckkommen, der Abstand der Zwischenbilder, was nach einem Fehler der Karte gilt und im Protokoll steht, die Rechnung fuer HDR, wohin
-        unsere Kerne fuer das Netz von FSR 4 und seine schnelleren Schritte kommen, wann die Karte geweckt wird und wie AMDs Zwischenbilder aus ihrem Ordner gelesen werden,
-        ohne Fenster, Zeiger und Karte"""
-        for name in ('mouse-events', 'fg-spacing', 'gpu-error', 'hang-log', 'hdr-math', 'net-ways', 'wide-post', 'wake', 'handoff-gate', 'redstone-net'):
+        """Mausrad, Fokus und Tasten nach dem Zurueckkommen, die Abstaende der Zwischenbilder, was nach einem Fehler der Karte gilt und im Protokoll steht, die Rechnung fuer HDR, wohin
+        unsere Kerne fuer das Netz von FSR 4 und seine schnelleren Schritte kommen, wann die Karte geweckt wird und wie AMDs Zwischenbilder aus ihrem Ordner gelesen werden, ohne Fenster, Zeiger und Karte"""
+        for name in ('mouse-events', 'fg-spacing', 'gpu-error', 'hang-log', 'hdr-math', 'net-ways', 'wide-post', 'wake', 'handoff-gate', 'redstone-net', 'fg-pacing'):
             r = sp.run(['/bin/sh', REPO/('tools/macos/tests/%s.sh' % name)], capture_output=True, text=True)
             self.assertEqual(r.returncode, 0, name+': '+r.stdout+r.stderr)
 

@@ -3469,6 +3469,25 @@ static CGFloat window_scale(void)
 }
 
 static BOOL picture_fit_enabled(void);
+// In which steps the window's screen changes its picture, and how soon it can do it again (ns; 0 steps: an Adaptive-Sync screen, or not known yet).
+static _Atomic u64 screen_step_ns, screen_least_ns;
+
+// On the main thread: those two of the window's screen. Asks to hear when it is another, or shows more or fewer pictures a second.
+static void screen_steps_main(void)
+{
+    static int listening;
+    if (!listening) {
+        listening = 1;
+        for (NSNotificationName name in @[ NSApplicationDidChangeScreenParametersNotification, NSWindowDidChangeScreenNotification ])
+            [[NSNotificationCenter defaultCenter] addObserverForName:name object:nil queue:[NSOperationQueue mainQueue]
+                                                          usingBlock:^(NSNotification *n) { WM_X86_ORDER (void)n; screen_steps_main(); }];
+    }
+    NSView *view = (__bridge NSView *)metal_view;
+    NSScreen *screen = ([view isKindOfClass:[NSView class]] ? view.window.screen : nil) ?: NSScreen.mainScreen;
+    if (!screen) return;
+    atomic_store(&screen_step_ns, (u64)llround(fmax(0, screen.displayUpdateGranularity) * 1e9));
+    atomic_store(&screen_least_ns, (u64)llround(fmax(0, screen.minimumRefreshInterval) * 1e9));
+}
 
 // The layer's size in pixels from its bounds and its window's scale (must run on the main thread).
 static CGSize fit_layer_main(void)
@@ -3478,6 +3497,7 @@ static CGSize fit_layer_main(void)
     // never starves behind an in-flight present on 120 Hz ProMotion displays.
     if (layer.maximumDrawableCount < 3)
         layer.maximumDrawableCount = 3;
+    screen_steps_main();
     CGSize points = layer.bounds.size;
     CGFloat scale = window_scale();
     if (layer.contentsScale != scale) layer.contentsScale = scale;
@@ -4743,19 +4763,72 @@ static int spacing_wanted(int was, double dt)
     spacing_hold.rest = 10;
     return 0;
 }
+// WINMAC_METALFX_FG_PACING (on unless 0, for comparing): every made and every real picture gets the time at which it is to
+// show, so that the gaps are even whatever the title takes. Where there is no room for two, for a moment or for good, the made one is left out.
+#include "fg-pacing.h"
+static FGPlan fg_plan;                          // under spacing_lock
+static int fg_pacing(void)
+{
+    static int on = -1;
+    if (on < 0) { const char *e = getenv("WINMAC_METALFX_FG_PACING"); on = !e || strcmp(e, "0") != 0; }
+    return on;
+}
+// Ahead of asking the window for its pictures. 1: for a made one too. 0: for the real one alone. -1: nothing is planned.
+static int fg_plan_two(u64 now)
+{
+    const double least = atomic_load(&screen_least_ns) * 1e-9, fine = atomic_load(&screen_step_ns) * 1e-9;
+    if (!fg_pacing() || !(least > 0.0005)) return -1;          // or a screen nobody knows
+    static double limit = -1;
+    if (limit < 0) {
+        const char *e = getenv("WINMAC_FRAME_HZ");
+        const double most = e && e[0] ? atof(e) : 30;
+        limit = most > 0 ? 1 / most : 0;        // "max": none
+    }
+    os_unfair_lock_lock(&spacing_lock);
+    const int new = fg_plan.least != least || fg_plan.fine != fine;
+    if (new) fg_plan = (FGPlan){ .least = least, .fine = fine, .limit = limit, .nr = fg_plan.nr };
+    const int two = plan_two(&fg_plan, now * 1e-9);
+    os_unfair_lock_unlock(&spacing_lock);
+    if (new) fprintf(stderr, "winmac_metal: frame generation: even gaps, planned for a screen that shows a picture for %.2f ms at least, in steps of %.2f ms\n", least * 1e3, fine * 1e3);
+    return two;
+}
+static int fg_plan_pair(FGPair *pair, u64 called, u64 held, int alone, int fresh)
+{
+    os_unfair_lock_lock(&spacing_lock);
+    const int planned = plan_pair(&fg_plan, pair, called * 1e-9, held * 1e-9, alone, fresh);
+    os_unfair_lock_unlock(&spacing_lock);
+    return planned;
+}
 // What the window really showed, every 5 s: the only place where it can be seen whether made pictures are spread evenly.
 static struct {
     u64 since; int made, lost, before_n, after_n, both_n; double before, after, uneven, real; int costs; double cost;
+    int alone, planned, off_n, clock_n, by_chip, idle; double way, held, off, clock;            // with even gaps: see fg_tell_plan
 } fg_told;               // under spacing_lock
 // On how much of the picture the title's displays are (fg_displays), and whether they are told from the world there: from ten pictures in a row on that
 // look like it, until thirty in a row do not (a title that blends its world itself).
 static struct { int seen, good, bad; float share; } fg_over;           // under spacing_lock
 static _Atomic int fg_layer;           // the title hands its displays over as a picture of their own (a Series S does): nothing is made of that one
 static _Atomic int fg_over_on;
-static void fg_tell(double made, double real)
+// How well the plan went: how far both were from the times planned, and from where the title's clock wants them; how long the title waited for the
+// window's pictures, and how long the window took to show one; whether the graphics chip's pace was gone by, and how often that had nothing left to do.
+static void fg_tell_plan(const FGPair *p)
+{
+    fg_told.held += p->held;
+    fg_told.idle += plan_idle(p);
+    fg_told.by_chip += p->planned && p->by_chip;
+    fg_told.way += (p->alone ? p->shown_real : p->shown_made) - p->ready;
+    if (p->alone) { fg_told.alone++; return; }
+    if (p->planned) { fg_told.planned++; fg_told.off += fabs(p->shown_made - p->made) + fabs(p->shown_real - p->real); }
+    if (p->before > 0 && p->clock > 0 && p->clock < 0.25 && p->shown_made - p->before < 0.25) {
+        fg_told.clock += fabs(p->shown_made - p->before - p->clock * 0.5) + fabs(p->shown_real - p->shown_made - p->clock * 0.5);
+        fg_told.clock_n++;
+    }
+}
+static void fg_tell(double made, double real, int alone)
 {
     const u64 now = now_ns();
     if (!fg_told.since) fg_told.since = now;
+    if (alone) { fg_told.real = real; goto told; }
     fg_told.made++;
     if (made <= 0 || real <= 0) fg_told.lost++;
     else {
@@ -4767,8 +4840,9 @@ static void fg_tell(double made, double real)
         }
     }
     fg_told.real = real;
+told:
     if (now - fg_told.since < 5000000000ull) return;
-    char more[300];
+    char more[600];
     int n = 0;
     more[0] = 0;
     if (fg_told.costs) n += snprintf(more + n, sizeof more - n, "; %.2f ms", fg_told.cost / fg_told.costs);         // what it cost the graphics chip
@@ -4776,6 +4850,15 @@ static void fg_tell(double made, double real)
     if (fg_over.seen) n += snprintf(more + n, sizeof more - n, "; displays on %.0f %% of it%s", fg_over.share * 100, atomic_load(&fg_over_on) ? "" : ", not told apart");
     else if (atomic_exchange(&fg_layer, 0)) n += snprintf(more + n, sizeof more - n, "; the displays are a layer of their own");
     fg_over.seen = 0;
+    const int followed = fg_told.off_n + fg_told.alone;
+    if (followed) {
+        n += snprintf(more + n, sizeof more - n, "; planned: %d of %d, off by %.1f ms, by %.1f ms from the title's clock, which takes %.1f ms and waited %.1f ms, on screen %.1f ms after it was done",
+                      fg_told.planned, fg_told.off_n, fg_told.planned ? fg_told.off * 5e2 / fg_told.planned : 0.0, fg_told.clock_n ? fg_told.clock * 5e2 / fg_told.clock_n : 0.0,
+                      fg_plan.took * 1e3, fg_told.held * 1e3 / followed, fg_told.way * 1e3 / followed);
+        n += snprintf(more + n, sizeof more - n, "; %d by the chip's pace of %.1f ms, which waited for the window %d times", fg_told.by_chip, fg_plan.pair * 1e3, fg_told.idle);
+        if (fg_told.alone) n += snprintf(more + n, sizeof more - n, "; %d real ones alone%s", fg_told.alone, fg_plan.tight ? ", the title is too fast for two" : "");
+        if (fg_plan.coarse > 0) n += snprintf(more + n, sizeof more - n, "; whole steps");
+    }
     fprintf(stderr, "winmac_metal: frame generation (5 s): %d made, on screen %.1f ms after a real picture and %.1f ms before the next (uneven by %.1f ms), %d not shown%s\n",
             fg_told.made, fg_told.before_n ? fg_told.before * 1e3 / fg_told.before_n : 0.0, fg_told.after_n ? fg_told.after * 1e3 / fg_told.after_n : 0.0,
             fg_told.both_n ? fg_told.uneven * 1e3 / fg_told.both_n : 0.0, fg_told.lost, more);
@@ -4784,28 +4867,44 @@ static void fg_tell(double made, double real)
     fg_told.since = now;
     fg_told.real = last;
 }
-// Notes when the two are shown. `steer`: the wait to ask for, corrected by it; else 0. The handlers may come in any order, and neither
-// keeps a drawable.
-static double fg_pair(id<MTLDrawable> made, id<MTLDrawable> real, u64 frame, double dt, int steer, int reset)
+// Notes when a made picture (nil: there is none) and the real one after it are shown. `steer`: the wait to ask for, corrected by it; else 0. `plan`: what
+// they were planned for, or nothing; `cb` then says when they were done.
+// The handlers may come in any order, and none keeps a drawable.
+static double fg_pair(id<MTLCommandBuffer> cb, id<MTLDrawable> made, id<MTLDrawable> real, u64 frame, double dt, int steer, int reset, const FGPair *plan)
 {
     const double target = fmin(0.030, fmax(0.004, dt * 0.5));
     os_unfair_lock_lock(&spacing_lock);
     const double wait = steer ? spacing_delay(&spacing, target, reset) : 0.0;
     const u64 epoch = spacing.epoch;
     os_unfair_lock_unlock(&spacing_lock);
-    __block double first = 0, second = 0;
-    __block int here = 0;
-    void (^shown)(double, int) = ^(double time, int is_real) {
+    const int planned = plan != NULL, alone = !made;
+    __block FGPair pair = planned ? *plan : (FGPair){ .planned = 0 };
+    __block int missing = 1 + !alone + planned;
+    void (^here)(int, double) = ^(int which, double time) {
         os_unfair_lock_lock(&spacing_lock);
-        if (is_real) second = time; else first = time;
-        if (++here == 2) {
-            if (steer && first > 0 && second > 0) spacing_sample(&spacing, epoch, frame, target, first, second);
-            fg_tell(first, second);
+        if (which == 0) pair.shown_made = time;
+        else if (which == 1) pair.shown_real = time;
+        else if ((pair.ready = time) > 0) plan_done(&fg_plan, &pair);
+        if (--missing == 0) {
+            const double early = pair.shown_made, late = pair.shown_real;
+            if (steer && early > 0 && late > 0) spacing_sample(&spacing, epoch, frame, target, early, late);
+            if (planned && pair.ready > 0 && late > 0 && (alone || early > 0)) {
+                pair.before = fg_plan.seen;
+                plan_shown(&fg_plan, &pair);
+                if (!alone) fg_told.off_n++;
+                fg_tell_plan(&pair);
+            }
+            fg_tell(early, late, alone);
         }
         os_unfair_lock_unlock(&spacing_lock);
     };
-    [made addPresentedHandler:^(id<MTLDrawable> d) { WM_X86_ORDER shown(d.presentedTime, 0); }];
-    [real addPresentedHandler:^(id<MTLDrawable> d) { WM_X86_ORDER shown(d.presentedTime, 1); }];
+    if (made) [made addPresentedHandler:^(id<MTLDrawable> d) { WM_X86_ORDER here(0, d.presentedTime); }];
+    [real addPresentedHandler:^(id<MTLDrawable> d) { WM_X86_ORDER here(1, d.presentedTime); }];
+    if (planned) [cb addCompletedHandler:^(id<MTLCommandBuffer> done) { WM_X86_ORDER
+        const double begun = done.GPUStartTime;
+        pair.begun = begun > 0 ? begun : pair.given;
+        here(2, done.status == MTLCommandBufferStatusCompleted ? done.GPUEndTime : 0);
+    }];
     return wait;
 }
 
@@ -6662,7 +6761,8 @@ static NTSTATUS present(void *p)
         int want_fg = (mfx_fg_enabled && mfx_fg_ok && a->texture
                        && atomic_load_explicit(&fg_snap_valid, memory_order_acquire)
                        && atomic_load_explicit(&fg_prev_ready, memory_order_acquire));
-        id<CAMetalDrawable> drawable_interp = want_fg ? [layer nextDrawable] : nil;
+        const int fg_two = want_fg ? fg_plan_two(asked) : -1;       // 1 a made one too, 0 the real one alone, -1 not planned
+        id<CAMetalDrawable> drawable_interp = want_fg && fg_two ? [layer nextDrawable] : nil;
         id<CAMetalDrawable> drawable = [layer nextDrawable];
         a->waited_ns = now_ns() - asked;
         atomic_fetch_add(&m4_pres_draw_wait_ns, a->waited_ns);
@@ -6709,7 +6809,7 @@ static NTSTATUS present(void *p)
         id<MTLTexture> present_src = src;
         int fg_seeded_this_frame = 0;
         int fg_paced_real = 0;
-        double fg_pace_dt = 0.0;
+        double fg_pace_dt = 0.0, fg_real_at = 0;
         id<MTLTexture> fg_seed_dst = nil;
         NSMutableArray *fg_seed_old = [NSMutableArray new];     // what it was before: Metal 4 may still be writing it
 #if defined(__MAC_26_0)
@@ -7000,12 +7100,22 @@ static NTSTATUS present(void *p)
                                 [ienc endEncoding];
 
                                 fg_count(cb_interp, 1, fg_retain);
-                                const int was_slow = spacing_slow;
-                                spacing_slow = spacing_wanted(was_slow && !fresh, fg_ema_dt);
-                                const double wait = fg_pair(drawable_interp, drawable, a->frame, fg_ema_dt, spacing_slow, fresh || !was_slow);
-                                if (spacing_slow) half_dt = wait;
+                                FGPair pair = { .planned = 0 };
+                                if (fg_two > 0) {
+                                    spacing_slow = 0;
+                                    if (fg_plan_pair(&pair, asked, a->waited_ns, 0, fresh)) fg_real_at = plan_ask(&pair, pair.real);
+                                    else half_dt = atomic_load(&screen_least_ns) * 0.7e-9;         // at once, and the real one right behind it
+                                    pair.given = now_ns() * 1e-9;
+                                    fg_pair(cb_interp, drawable_interp, drawable, a->frame, fg_ema_dt, 0, 0, &pair);
+                                } else {
+                                    const int was_slow = spacing_slow;
+                                    spacing_slow = spacing_wanted(was_slow && !fresh, fg_ema_dt);
+                                    const double wait = fg_pair(cb_interp, drawable_interp, drawable, a->frame, fg_ema_dt, spacing_slow, fresh || !was_slow, NULL);
+                                    if (spacing_slow) half_dt = wait;
+                                }
                                 tm_alt(cb_interp, 'g', a->frame);
-                                [cb_interp presentDrawable:drawable_interp];
+                                if (pair.planned) [cb_interp presentDrawable:drawable_interp atTime:plan_ask(&pair, pair.made)];
+                                else [cb_interp presentDrawable:drawable_interp];
                                 hg_commit(cb_interp, fg_wait);
                                 fg_note_shown();
 
@@ -7158,9 +7268,16 @@ static NTSTATUS present(void *p)
         pres_gezeigt(drawable);
         atomic_fetch_add(&hf_bild, 1);
         tm_alt(commands, 'p', a->frame);
+        if (!fg_two) {                          // the made one was left out: what the window does now says when to go on with it
+            FGPair pair = { .planned = 0 };
+            fg_plan_pair(&pair, asked, a->waited_ns, 1, 0);
+            pair.given = now_ns() * 1e-9;
+            fg_pair(commands, nil, drawable, a->frame, fg_ema_dt, 0, 0, &pair);
+        }
         // With a frame made in between, the real one follows it by half a frame's time.
         if (!fg_paced_real) spacing_slow = 0;
-        if (fg_paced_real) [commands presentDrawable:drawable afterMinimumDuration:fg_pace_dt];
+        if (fg_real_at > 0) [commands presentDrawable:drawable atTime:fg_real_at];
+        else if (fg_paced_real) [commands presentDrawable:drawable afterMinimumDuration:fg_pace_dt];
         else [commands presentDrawable:drawable];
 #if defined(__MAC_26_0)
         if (metal4_active()) m4_finish_m3_handoff(commands);

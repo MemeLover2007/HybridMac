@@ -1,0 +1,183 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Even gaps between made and real pictures (tools/metal/bridge/fg-pacing.h): titles of 10 to 80 pictures a second on screens of several kinds, worked out
+# without one.
+set -eu
+cd "$(dirname "$0")/../../.."
+check=$(mktemp "${TMPDIR:-/tmp}/winmac-pacing.XXXXXX")
+trap 'rm -f "$check"' EXIT
+clang -std=c11 -O1 -Wall -Werror -x c -o "$check" - <<'C'
+#include <stdio.h>
+#include <stdlib.h>
+#include "tools/metal/bridge/fg-pacing.h"
+
+// `step`, `least`: what macOS says of a screen. What it does: it changes at multiples of `real` (0: at any time), a picture shows `way` after it is done at
+// the soonest, and is given back `back` before the one after it shows. `later`: a time asked for comes one whole picture later (in a window).
+typedef struct { const char *name; double step, least, real, way, back; int later; } Screen;
+static const Screen whole = { "MacBook Pro, whole screen", 1 / 240.0, 1 / 120.0, 1 / 240.0, .0038, -.0004, 0 };
+static const Screen window = { "MacBook Pro, window", 1 / 240.0, 1 / 120.0, 1 / 120.0, .0168, .0165, 1 };
+static const Screen slow = { "", 1 / 240.0, 1 / 120.0, 1 / 120.0, .0232, -.0004, 0 };           // that one, whole, for two seconds at times
+static const Screen sixty = { "60 Hz, whole screen", 1 / 60.0, 1 / 60.0, 1 / 60.0, .0045, -.0004, 0 };
+static const Screen sixty_window = { "60 Hz, window", 1 / 60.0, 1 / 60.0, 1 / 60.0, .0335, .0330, 1 };
+static const Screen saving = { "MacBook Pro that saves power", 1 / 240.0, 1 / 120.0, 1 / 60.0, .0045, -.0004, 0 };      // macOS says what it could do
+static const Screen any = { "Adaptive-Sync up to 144 Hz", 0, 1 / 144.0, 0, .0038, -.0004, 0 };
+
+static double at(double from, Screen s) { return s.real > 0 ? ceil(from / s.real - 1e-6) * s.real : from; }
+static unsigned seed;
+static double noise(void)               // -1 to 1, mostly near 0
+{
+    double sum = 0;
+    for (int i = 0; i < 4; i++) { seed = seed * 1664525u + 1013904223u; sum += (seed >> 8) / 16777216.0 - .5; }
+    return sum / 2;
+}
+enum { REAL_ONLY, AT_ONCE, HALVES, PLANNED };   // no made pictures; both at once; both wait for half the time between two real ones; this rule
+typedef struct { double rate, off, alone, delay; } Result;      // pictures a second, ms from the title's clock, share of real ones by themselves, ms from done to the screen
+
+// 0: the title hands over a picture some 17 ms before the graphics chip is done with it. Else the chip is at its limit: the title hands over the next one so
+// long after the last call came back, and the chip has work ahead of it all the time.
+static double busy;
+static int deaf;                        // the rule does not hear when the chip is done
+
+// `took`: what the title needs for a picture, `then`: every other 45 pictures. `every`: the screen is slow for two seconds of so many. `miss`: it misses one of so many.
+static Result run(double took, double then, double limit, Screen screen, int rule, double every, int miss)
+{
+    enum { ALL = 1200, FROM = 60 };
+    static double shown[2 * ALL + 2], call[ALL];
+    static struct { FGPair pair; } way[ALL];
+    FGPlan plan = { .least = screen.least, .fine = screen.step, .limit = limit };
+    double done = 1, returned = 1, real = 0, mean = took, began = 0, ended = 0, off = 0, delay = 0;
+    int count = 0, alone = 0, told = 0, known = 0, gaps = 0;
+    const double make = busy > 0 ? .0043 : .0015;               // the least from having the window's pictures until the chip is done
+    seed = 7;
+    for (int i = 0; i < ALL; i++) {
+        const double own = fmax((i / 45 % 2 ? then : took) * (1 + .03 * noise()), limit), ready = fmax(done, returned + .001) + own;
+        const double called = call[i] = busy > 0 ? returned + .0016 + busy * (1 + .5 * noise()) : fmax(returned + .002, ready - fmin(.017, own * .6) + .0012 * noise());
+        const Screen s = every > 0 && fmod(called, every) < 2 ? slow : screen;
+        for (; known < i && way[known].pair.ready + .0005 < called; known++) if (!deaf) plan_done(&plan, &way[known].pair);
+        for (; told < i && way[told].pair.shown_real + .0005 < called; told++) plan_shown(&plan, &way[told].pair);
+        const int two = rule == REAL_ONLY ? 0 : rule != PLANNED || plan_two(&plan, called);
+        // Three pictures to go round: all but one, or all but two, have to be back.
+        const int needed = count - (two ? 1 : 2);
+        returned = needed >= 0 ? fmax(called, shown[needed] - s.back) : called;
+        for (; known < i && way[known].pair.ready + .0005 < returned; known++) if (!deaf) plan_done(&plan, &way[known].pair);
+        done = fmax(ready, returned + make);
+        if (i) mean = .85 * mean + .15 * (called - call[i - 1]);
+        const double first = at(fmax(done + s.way, real + s.least - 1e-4), s);
+        FGPair *p = &way[i].pair;
+        *p = (FGPair){ .planned = 0 };
+        const int planned = rule == PLANNED && plan_pair(&plan, p, called, returned - called, !two, !i);
+        const double half = rule == HALVES ? mean * .5 - .0005 : 0, late = s.later ? s.least : 0;
+        double made = planned ? fmax(first, at(plan_ask(p, p->made), s) + late) : at(fmax(first, real + half), s);
+        if (miss && i % miss == 0) made += s.least;
+        double second = at(made + s.least - 1e-4, s);
+        if (planned) second = fmax(second, at(plan_ask(p, p->real), s) + late);
+        else if (rule == HALVES) second = fmax(second, at(made + half, s));
+        if (!two) second = made;
+        if (i > FROM) {
+            const double clock = (busy > 0 ? fmax(took, busy + .0016) : call[i - 1] - call[i - 2]) * .5;
+            if (two) { off += fabs(made - real - clock) + fabs(second - made - clock); gaps += 2; }
+            else alone++;
+            delay += second - done;
+        }
+        p->given = returned + .0005;
+        p->begun = fmax(p->given, done - make + .0005);
+        p->ready = done;
+        p->shown_made = two ? made : 0;
+        p->shown_real = real = second;
+        if (two) shown[count++] = made;
+        shown[count++] = second;
+        if (i == FROM) began = done;
+        ended = done;
+    }
+    return (Result){ (ALL - 1 - FROM) / (ended - began), gaps ? off / gaps * 1e3 : 0, (double)alone / (ALL - 1 - FROM), delay / (ALL - 1 - FROM) * 1e3 };
+}
+static int bad;
+static void check(int good, const char *what, const char *screen, double rate, Result r, Result other)
+{
+    if (good) return;
+    printf("%s, %.0f a second: %s (%.1f a second, %.2f ms off, %.0f %% alone; compared with %.1f, %.2f ms)\n", screen, rate, what, r.rate, r.off, r.alone * 100, other.rate, other.off);
+    bad = 1;
+}
+
+int main(void)
+{
+    static const double rates[] = { 10, 12, 15, 17, 20, 24, 27, 30, 40, 50, 60 };
+    enum { SCREENS = 6 };
+    const Screen screens[SCREENS] = { whole, window, sixty, sixty_window, saving, any };
+    double later[SCREENS] = { 0 };
+    int seen[SCREENS] = { 0 };
+    for (int s = 0; s < SCREENS; s++) for (int i = 0; i < 11; i++) for (int capped = 0; capped < 2; capped++) {
+        const double took = 1 / rates[i], limit = !capped ? 0 : rates[i] > 40 ? 1 / 60.0 : rates[i] > 30 ? 1 / 40.0 : 1 / 30.0;
+        const Result alone = run(took, took, limit, screens[s], REAL_ONLY, 0, 0), once = run(took, took, limit, screens[s], AT_ONCE, 0, 0), r = run(took, took, limit, screens[s], PLANNED, 0, 0);
+        const double least = fmax(screens[s].least, screens[s].real);
+        const int room = 2 * least <= took * 1.005;          // the screen can show two for each
+        check(r.rate > alone.rate * .98, "it holds the title up", screens[s].name, rates[i], r, alone);
+        // Where macOS promises more than the screen does, some may be missing.
+        check(room ? r.alone < (least > screens[s].least * 1.5 ? .35 : .04) : r.alone > .9, room ? "made pictures are missing" : "made pictures without room for them", screens[s].name, rates[i], r, alone);
+        if (!room) continue;
+        check(r.off < once.off + .7, "less even than at once", screens[s].name, rates[i], r, once);
+        later[s] += r.delay - alone.delay - took * 5e2;         // half of the time between two real ones is what a picture between them costs
+        seen[s]++;
+    }
+    for (int s = 0; s < SCREENS; s++) if (later[s] / seen[s] > fmax(screens[s].least, screens[s].real) * 7e2) {
+        printf("%s: the pictures show %.1f ms later than they need to\n", screens[s].name, later[s] / seen[s]);
+        bad = 1;
+    }
+    // Faster than the screen has room for: also one of 120.
+    const Result fast = run(1 / 80.0, 1 / 80.0, 0, whole, PLANNED, 0, 0);
+    check(fast.rate > 78 && fast.alone > .9, "it holds the title up", whole.name, 80, fast, fast);
+
+    // In steps of 4.2 ms the gaps are even at any rate a title may have. At once they were not.
+    for (int i = 0; i < 8; i++) {
+        const double took = 1 / rates[i];
+        const Result r = run(took, took, 1 / 30.0, whole, PLANNED, 0, 0), once = run(took, took, 1 / 30.0, whole, AT_ONCE, 0, 0);
+        check(r.off < 2.6, "uneven", whole.name, rates[i], r, once);
+        // A picture the screen misses now and then upsets nothing.
+        const Result m = run(took, took, 1 / 30.0, whole, PLANNED, 0, 80);
+        check(m.off < 3.2 && m.alone < .02 && m.rate > r.rate * .985, "a missed picture upsets it", whole.name, rates[i], m, r);
+    }
+    // From 34 to 17 pictures a second and back.
+    const Result jump = run(1 / 34.0, 1 / 17.0, 1 / 60.0, whole, PLANNED, 0, 0), free = run(1 / 34.0, 1 / 17.0, 1 / 60.0, whole, REAL_ONLY, 0, 0);
+    check(jump.rate > free.rate * .97 && jump.off < 4 && jump.alone < .02, "it does not follow", whole.name, 34, jump, free);
+
+    // While the screen is slow the made ones are left out. Without that the title is held up; and afterwards they are back.
+    for (int i = 5; i < 11; i++) {
+        const double took = 1 / rates[i], limit = rates[i] > 40 ? 1 / 60.0 : rates[i] > 30 ? 1 / 40.0 : 1 / 30.0;
+        const Result r = run(took, took, limit, whole, PLANNED, 8, 0), once = run(took, took, limit, whole, AT_ONCE, 8, 0), alone = run(took, took, limit, whole, REAL_ONLY, 8, 0);
+        check(r.rate > alone.rate * .95 && (rates[i] < 30 || r.rate > once.rate * 1.02), "it holds the title up while the screen is slow", whole.name, rates[i], r, once);
+        check(r.alone < .4, "the made pictures do not come back", whole.name, rates[i], r, once);
+    }
+    // With the graphics chip at its limit the title's calls say little, and the chip's own pace is gone by: even there too, and not a picture a second is lost.
+    // Half of that is gone where the rule does not hear of it.
+    for (int i = 2; i < 7; i++) {
+        const double took = 1 / rates[i];
+        busy = .0085;
+        const Result r = run(took, took, 1 / 30.0, whole, PLANNED, 0, 0), once = run(took, took, 1 / 30.0, whole, AT_ONCE, 0, 0), w = run(took, took, 1 / 30.0, window, PLANNED, 0, 0),
+                     single = run(took, took, 1 / 30.0, window, AT_ONCE, 0, 0), alone = run(took, took, 1 / 30.0, window, REAL_ONLY, 0, 0);
+        deaf = 1;
+        const Result before = run(took, took, 1 / 30.0, whole, PLANNED, 0, 0);
+        deaf = 0;
+        busy = 0;
+        check(r.rate > once.rate * .995 && r.alone == 0, "it holds up a title that keeps the graphics chip busy", whole.name, rates[i], r, once);
+        check(w.rate > alone.rate * .985 && w.alone == 0, "it holds up a title that keeps the graphics chip busy", window.name, rates[i], w, alone);
+        check(r.off < 2.4 && r.off < once.off * .6, "uneven with the graphics chip busy", whole.name, rates[i], r, once);
+        check(w.off < 4.8, "uneven with the graphics chip busy", window.name, rates[i], w, single);
+        check(before.off > r.off * 1.4, "the stand-in does not see what the chip's pace is good for", whole.name, rates[i], before, r);
+    }
+    // A fast graphics chip and a title whose own work takes the time: whatever it waits for the window is lost.
+    for (int i = 7; i < 11; i++) for (int s = 0; s < 2; s++) for (int share = 5; share < 10; share += 2) {
+        const double took = 1 / rates[i];
+        busy = took - .0016;
+        const Result r = run(took * share * .1, took * share * .1, 0, screens[s], PLANNED, 0, 0), once = run(took * share * .1, took * share * .1, 0, screens[s], AT_ONCE, 0, 0);
+        busy = 0;
+        check(r.rate > once.rate * (s ? .975 : .985), "it holds up a title with much to do", screens[s].name, rates[i], r, once);
+        check(r.off < once.off + .4, "less even than at once", screens[s].name, rates[i], r, once);
+    }
+    // This stand-in sees what was measured in a window with a rule that lets both wait for half the time: 28 pictures a second become 20.
+    const Result halves = run(1 / 28.0, 1 / 28.0, 1 / 30.0, window, HALVES, 0, 0), planned = run(1 / 28.0, 1 / 28.0, 1 / 30.0, window, PLANNED, 0, 0);
+    check(halves.rate < 22 && planned.rate > 27.3, "the stand-in does not see a title that is held up", window.name, 28, halves, planned);
+    return bad;
+}
+C
+"$check"
+echo 'Even pacing checks passed'

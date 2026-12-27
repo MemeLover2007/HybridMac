@@ -272,8 +272,9 @@ impl Shader {
         })
     }
 
-    /// Makes sure the container is in memory for its translation, if there is still one to make.
-    fn bring_back(&self) -> Result<(), Lost> {
+    /// The container, in memory if there is still a translation to make, and locked: whoever moves
+    /// containers to disk leaves it alone as long as the caller holds on to it.
+    fn bring_back(&self) -> Result<std::sync::MutexGuard<'_, Vec<u8>>, Lost> {
         let mut container = self.container.lock().unwrap_or_else(|e| e.into_inner());
         if self.translated.get().is_none()
             && container.is_empty()
@@ -281,7 +282,7 @@ impl Shader {
         {
             *container = self.read_back(store, full)?;
         }
-        Ok(())
+        Ok(container)
     }
 
     /// The title passes the same container again after one was lost on disk: this one may be it.
@@ -522,15 +523,17 @@ impl Shader {
     /// The translation, made on first use (or taken from the cache); a
     /// shader that does not translate is logged once.
     pub(crate) fn translated(&self) -> Option<&Translated> {
-        // Not a word about the shader itself: the next one who asks tries again.
-        if self.translated.get().is_none() && self.bring_back().is_err() {
-            return None;
+        if let Some(done) = self.translated.get() {
+            return done.as_ref();
         }
+        // An error is not a word about the shader itself: the next one who asks tries again. Held until
+        // the translation is noted: let go before it, the container could move to disk in between, and
+        // an empty one counts as a shader that does not translate for the rest of the run.
+        let mut container = self.bring_back().ok()?;
         self.translated
             .get_or_init(|| {
                 let (started, cpu) = (std::time::Instant::now(), thread_cpu());
                 let (done, cached) = {
-                    let mut container = self.container.lock().unwrap_or_else(|e| e.into_inner());
                     let _ = winmac_shader::emit::code_table_loads();
                     let _ = winmac_shader::emit::halves_order_sites();
                     let options = self.active_translation_options(&container);
@@ -2778,7 +2781,9 @@ mod tests {
         let bytes: Vec<u8> = (0..5000u32).map(|i| (i * 31) as u8).collect();
         let s = Shader::new("pixel", &bytes);
         {
-            let _busy = s.container.lock().unwrap();
+            // What `translated` holds until the translation is noted.
+            let held = s.bring_back().ok().unwrap();
+            assert_eq!(*held, bytes);
             assert_eq!(s.spill_to(&store), None);
         }
         assert_eq!(s.spill_to(&store), Some(containers::Kept::Written));

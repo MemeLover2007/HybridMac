@@ -1708,7 +1708,7 @@ static inline int m4_stats_on(void)
     return !m4_fast_stats_on() || ct_on();
 }
 static _Atomic u64 m4_bmeta_hit_n, m4_buf_unzeroed_n, m4_rt_tlas_dir_n, m4_rt_tlas_blit_ov_n;
-struct m4_bmeta_slot { _Atomic u64 h; u64 gpu; u64 len; };
+struct m4_bmeta_slot { _Atomic u64 h; u64 gpu; u64 len; const uint8_t *cpu; };
 static struct m4_bmeta_slot m4_bmeta[4096];
 static inline size_t m4_bmeta_idx(u64 h) { return (size_t)(((h >> 4) * 11400714819323198485ull) >> 52); }
 static inline void m4_bmeta_drop(u64 h)
@@ -1732,13 +1732,17 @@ static inline u64 m4_bmeta_lookup(u64 h, u64 *out_len)
     __unsafe_unretained id<MTLBuffer> b = OBJ(h);
     u64 g = b ? (u64)b.gpuAddress : 0;
     u64 l = b ? (u64)b.length : 0;
+    const uint8_t *c = b && b.storageMode != MTLStorageModePrivate ? b.contents : NULL;
     atomic_store_explicit(&m4_bmeta[idx].h, 0ull, memory_order_release);
     m4_bmeta[idx].gpu = g;
     m4_bmeta[idx].len = l;
+    m4_bmeta[idx].cpu = c;
     atomic_store_explicit(&m4_bmeta[idx].h, h, memory_order_release);
     if (out_len) *out_len = l;
     return g;
 }
+// Where the processor sees the bytes of the buffer that m4_bmeta_lookup() was just asked for. NULL: nowhere. Under submit_lock.
+static inline const uint8_t *m4_bmeta_cpu(u64 h) { return m4_bmeta[m4_bmeta_idx(h)].cpu; }
 
 // 0: the device, its queue, the completion event and the residency set,
 // made once. `completion` and `errors` are PE words this library writes.
@@ -14088,7 +14092,8 @@ static void m4_dump_slow_cb_blackbox(int bb_slot, u64 serial, u64 teil_von, int 
     m4_bb_programme(b);
 }
 
-#define HF_MEHR(bb, ring, schlange) m4_marken_offen(m4_cb_bb[bb].marken - 1, a->nr, a->serie, schlange)
+#include "group-counts.h"
+#define HF_MEHR(bb, ring, schlange) do { gc_say(bb, a->serie, zt_schlange(schlange)); m4_marken_offen(m4_cb_bb[bb].marken - 1, a->nr, a->serie, schlange); } while (0)
 #define HF_SCHLUSS() zt_bremse()
 #define HF_ZWEITE 1
 #define HF_BYTE 1
@@ -14647,6 +14652,7 @@ static void m4_commit_cb(id<MTL4CommandAllocator> al, id<MTL4CommandBuffer> cb, 
         if (is_slow && bb_slot >= 0) {
             m4_dump_slow_cb_blackbox(bb_slot, serial, teil_von, nq_block ? 1 : 0, is_final, raw_ms, prof_slot, is_err ? 1 : 0, is_err ? (long)fb.error.code : 0L);
         }
+        if (verloren && raw_ms > .01) gc_say(bb_slot, teil_von, zt_schlange(nq_block ? 1 : 0));
         if (bb_slot >= 0) {
             m4_norm_cb_note(timed, is_slow, raw_ms, cb_rt_pos, cb_blas);
         }
@@ -15134,6 +15140,7 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
         if (prof_mode) memset(prof_hcache, 0, sizeof(prof_hcache));
         u64 prof_cache_hits = 0, prof_cache_misses = 0;
         struct m4_cb_blackbox bb = { .words = a->words };
+        gc_open.n = gc_open.all = 0;
 
 #define M4_RESET_COMPUTE_CACHE() do { cur_cpipe = 0; m4_c_last_no_auto = 0; } while (0)
 #define M4_RESET_RENDER_CACHE() do { cur_rpipe = 0; cur_rdstate = ~0ull; cur_has_raster = 0; cur_has_blend = 0; cur_has_sref = 0; cur_has_vp = 0; cur_has_sc = 0; } while (0)
@@ -15423,7 +15430,7 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
             [m4_cb endCommandBuffer]; \
             int _bb_s = (int)((m4_cb_bb_ring++) & 63u); \
             bb.pres_val = m4_pres_val; bb.pres_done_val = m4_pres_done_val; bb.q4_pres_waited = m4_q4_pres_waited; \
-            m4_cb_bb[_bb_s] = bb; \
+            m4_cb_bb[_bb_s] = bb; gc_close(_bb_s); \
             memset(&bb, 0, sizeof(bb)); bb.words = a->words; bb.is_split = 1; \
             m4_commit_cb(m4_al, m4_cb, 0, 0, cb_had_fsr4, scratch, tlab, rt_scratch, 0, cb_retain, prof_slot, _bb_s); \
             if (m4_cb_split_diag_on()) atomic_fetch_add(&m4_cb_split_mfx_n, 1); \
@@ -15446,7 +15453,7 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
             [m4_cb endCommandBuffer]; \
             const int _nq_bb = (int)((m4_cb_bb_ring++) & 63u); \
             bb.pres_val = m4_pres_val; bb.pres_done_val = m4_pres_done_val; bb.q4_pres_waited = m4_q4_pres_waited; \
-            m4_cb_bb[_nq_bb] = bb; \
+            m4_cb_bb[_nq_bb] = bb; gc_close(_nq_bb); \
             memset(&bb, 0, sizeof(bb)); bb.words = a->words; bb.is_split = 1; \
             if (block) nq_block_ab(m4_al, m4_cb, scratch, tlab, rt_scratch, cb_retain, prof_slot, _nq_bb); \
             else m4_commit_cb(m4_al, m4_cb, 0, 0, cb_had_fsr4, scratch, tlab, rt_scratch, 0, cb_retain, prof_slot, _nq_bb); \
@@ -15902,6 +15909,8 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
                     }
                     if (direct) {
                         MTLGPUAddress ia = m4_bmeta_lookup(o[1], NULL) + o[2];
+                        const uint8_t *const here = m4_bmeta_cpu(o[1]);
+                        gc_note(here ? here + o[2] : NULL, ia, o[8], o[7]);
                         [ce4 dispatchThreadgroupsWithIndirectBuffer:ia threadsPerThreadgroup:MTLSizeMake(o[13], o[14], ind_tz)];
                     } else {
                         MTLGPUAddress sbase = scratch_gpu ? scratch_gpu : scratch.gpuAddress;
@@ -18508,6 +18517,7 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
                 int drain_bb_slot = (int)((m4_cb_bb_ring++) & 63u);
                 bb.pres_val = m4_pres_val; bb.pres_done_val = m4_pres_done_val; bb.q4_pres_waited = m4_q4_pres_waited;
                 m4_cb_bb[drain_bb_slot] = bb;
+                gc_close(drain_bb_slot);
                 memset(&bb, 0, sizeof(bb)); bb.words = a->words; bb.is_split = 1;
                 m4_commit_cb(m4_al, m4_cb, 0, 0, cb_had_fsr4, scratch, tlab, rt_scratch, 0, cb_retain, prof_slot, drain_bb_slot);
                 if (m4_cb_split_diag_on()) {
@@ -18835,6 +18845,7 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
         int final_bb_slot = (int)((m4_cb_bb_ring++) & 63u);
         bb.pres_val = m4_pres_val; bb.pres_done_val = m4_pres_done_val; bb.q4_pres_waited = m4_q4_pres_waited;
         m4_cb_bb[final_bb_slot] = bb;
+        gc_close(final_bb_slot);
         m4_commit_cb(m4_al, m4_cb, serial, 1, cb_had_fsr4, scratch, tlab, rt_scratch, rt_scratch_standalone, cb_retain, prof_slot, final_bb_slot);
         if (m4_cb_split_diag_on()) atomic_fetch_add(&m4_cb_split_final_n, 1);
         pthread_mutex_unlock(&submit_lock);

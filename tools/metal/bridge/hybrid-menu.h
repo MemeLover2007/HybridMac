@@ -265,6 +265,11 @@ static void hm_symbol(CGContextRef c, NSString *key, CGFloat x, CGFloat y, unsig
         hm_segment(c, 9, -3, 9, -9);
         hm_segment(c, 9, -9, 3, -9);
         hm_segment(c, -3, 3, 3, -3);
+    } else if ([key isEqual:@"anti_lag"]) {
+        CGContextAddArc(c, 0, 1.5, 8, 0, 2 * M_PI, 0);
+        CGContextStrokePath(c);
+        hm_segment(c, 0, 1.5, 3.5, -2);
+        hm_segment(c, -2.5, -10, 2.5, -10);
     } else if ([key isEqual:@"present_filter"]) {
         hm_round(c, -10, -8, 20, 16, 3);
         hm_segment(c, -10, -3, 10, -3);

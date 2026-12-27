@@ -178,6 +178,21 @@ The title asks for a frame every 33.3 ms. `WINMAC_FRAME_HZ=40`, `60` or `max` le
 
 `WINMAC_FRAME_HZ_SHOWN=<n>` is a second limit, for the real and the made pictures of frame generation together. One is made between every two real ones, so the title draws half of them: 80 holds it to 40. It counts only while frame generation is on, also when the F10 menu turns it on, and only with the world on the screen: menus and loading get no pictures in between and keep their rate. It only holds back: what `WINMAC_FRAME_HZ` or the title itself allows still counts. Below 60 the title draws fewer than its own 30. At 30 the title takes 15 steps a second, and 1/15 s is its longest one: with fewer real pictures than that its clock falls behind. The log says `real and made pictures together have a limit` once it counts. In the window it is **Limit with frame generation**. Not tried in the game yet.
 
+### Input lag (`WINMAC_ANTI_LAG`)
+
+The title works out a picture in three steps, and each hands on to the next: it looks at the controller and works out the world, it records the picture, and it hands it over and waits for its clock. Whatever is slowest, the graphics chip or the limit of the frame rate, makes all steps before it fill up, so that a press of a button stands in line behind two finished pictures.
+
+`WINMAC_ANTI_LAG=1` holds the title right before it looks, for as long as the picture would only lie around later. How long that is the bridge works out for every picture from what the graphics chip did with the last ones (`tools/metal/bridge/anti-lag.h`). It is nothing for a title that is itself what everything waits for. While it is on, the controllers are also read at that moment instead of every 8 ms.
+
+Measured on an M5 Pro with AMD Redstone, 1280 × 720 to 1080p, the character standing still, from a push of the stick to the first real picture that shows it, about 110 pushes each:
+
+| Limit | Off | On | Real frames per second |
+|---|---|---|---|
+| 30 | 141 ms | 96 ms | 30.0 and 30.0 |
+| 60 (the graphics chip is the limit) | 125 ms | 92 ms | 32.4 and 31.9 |
+
+The made picture ahead of it, which shows half of the movement, comes about 16 ms sooner.
+
 ### Replacement shaders
 
 **After adding replacement shaders, build WinMac again.** Shader sources (`<hash>.<stage>.hlsl`) put in `shaders/replace` are compiled only when WinMac is built, into `target/shader-replace`. Run `tools/macos/winmac.sh --version`, then start the game. A folder of compiled replacements (`.dxil` with their `.views` files) named by `WINMAC_SHADER_REPLACE_DIR` needs no build; give it as a `Z:\...` path, and name the programs to replace with `WINMAC_SHADER_REPLACE=<hash>,<hash>,...` (the launcher lists them by itself only from `shaders/replace`).

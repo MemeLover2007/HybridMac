@@ -23,9 +23,11 @@ pub enum Live {
     InputGuide = 5,
     /// HDR's dark tones and colours: 0 as the title means them, 1 as the usual picture looks here.
     HdrLook = 6,
+    /// Anti-lag ([`crate::anti_lag`]): 0 off, 1 on.
+    AntiLag = 7,
 }
 
-const OPTIONS: usize = 7;
+const OPTIONS: usize = 8;
 /// Nothing asked, or nothing answered yet.
 const NONE: u32 = u32::MAX;
 
@@ -52,7 +54,7 @@ impl Live {
     /// The value that means "as the environment says" to the bridge.
     const fn environment(self) -> u32 {
         match self {
-            Live::FrameCounter | Live::HdrLook => 2,
+            Live::FrameCounter | Live::HdrLook | Live::AntiLag => 2,
             Live::FrameGeneration | Live::PresentFilter => 3,
             Live::InputGuide => 0,
         }
@@ -136,6 +138,9 @@ pub(crate) fn answered(slot: u64, asked: u64, value: u64, has: u64) {
     let refused = if slot == Live::FrameGeneration as u64 && asked < 3 && asked != value { REFUSED } else { 0 };
     a.store((value as u32 & 0xFF) | (has as u32 & 0xFF) << 8 | refused, Ordering::Release);
     ANSWERS.fetch_add(1, Ordering::Release);
+    if slot == Live::AntiLag as u64 {
+        crate::anti_lag::turned(value != 0);
+    }
     #[cfg(windows)]
     if slot == Live::FrameGeneration as u64 {
         crate::metal::world::turned(value != 0);

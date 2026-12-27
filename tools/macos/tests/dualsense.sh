@@ -820,6 +820,20 @@ static BOOL parts_missing(void)
     NEED(comes_back(a, 300), why);
     return every_part(a);
 }
+static BOOL read_now(void)
+{
+    // Asked for what it says now (WINMAC_INPUT_FRESH) the title does not get what the last tick saw.
+    Pad *p = playing();
+    for (int i = 0; i < 60; i++) {
+        const int down = !(i & 1);
+        p->in[2]->v = down;
+        Args a = { .flags = (uint32_t)any | 1u << 2 };
+        wm_dualsense_call(&a);
+        NEED(((a.buttons & 4) != 0) == down, "what it got was old");
+        rest(i % 9);
+    }
+    return comes_back(p, 300);
+}
 static BOOL another_brand_hangs(void)
 {
     // Its rumble is asked for and never answered.
@@ -1262,6 +1276,7 @@ static const struct { const char *name; BOOL (*run)(void); const char *text; BOO
     FROM_OFF(xbox, "the same with an Xbox controller")
     FROM_OFF(unknown_brand, "the same with one of no known kind")
     CASE(parts_missing, "a controller without rumble, light, View and stick buttons")
+    CASE(read_now, "asked for what the controller says now")
     CASE(another_brand_hangs, "the rumble of an Xbox controller is never answered")
     CASE(dualsense_first, "Xbox, DualSense and DualShock 4 at once")
     CASE(never_at_rest, "a throttle that trembles at its end beside a DualSense")

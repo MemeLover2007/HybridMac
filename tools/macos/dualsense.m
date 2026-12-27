@@ -79,6 +79,7 @@ enum {
 enum {
     DS_POLL_ANY   = 1u << 0,    // of op 0
     DS_POLL_EVERY = 1u << 1,
+    DS_POLL_NOW   = 1u << 2,
     DS_CFG_LIGHT  = 1u << 0,    // of op 3
     DS_CFG_RESIST = 1u << 1,
 };
@@ -1036,6 +1037,22 @@ static void ds_shutdown(void)
     dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, DS_SHUTDOWN_MS * NSEC_PER_MSEC));
 }
 
+// The title is about to look (WINMAC_INPUT_FRESH): the one that is read is read now and not with the next tick. That takes some hundredths of a
+// millisecond; should the queue be busy for longer, what the last tick saw has to do.
+static void ds_read_now(void)
+{
+    os_unfair_lock_lock(&ds_lock);
+    const BOOL there = ds_connected;
+    os_unfair_lock_unlock(&ds_lock);
+    if (!there) return;
+    dispatch_semaphore_t done = dispatch_semaphore_create(0);
+    dispatch_async(ds_queue, ^{
+        @autoreleasepool { ds_tick(); }
+        dispatch_semaphore_signal(done);
+    });
+    dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_MSEC));
+}
+
 NTSTATUS wm_dualsense_call(void *p)
 {
     wm_dualsense_args *a = (wm_dualsense_args *)p;
@@ -1059,6 +1076,7 @@ NTSTATUS wm_dualsense_call(void *p)
     case DS_OP_POLL:
         if (a->flags & DS_POLL_ANY) atomic_store_explicit(&ds_any_ms, ds_clock_ms(), memory_order_relaxed);
         if (a->flags & DS_POLL_EVERY) atomic_store_explicit(&ds_every, 1, memory_order_relaxed);
+        if (a->flags & DS_POLL_NOW) ds_read_now();
         os_unfair_lock_lock(&ds_lock);
         a->connected     = ds_connected;
         a->buttons       = ds_latest.buttons;

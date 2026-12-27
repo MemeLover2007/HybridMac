@@ -44,7 +44,7 @@ use std::time::{Duration, Instant};
 #[cfg(all(test, winmac_dxc_metal))]
 use bridge::RegionArgs;
 use bridge::{
-    Bridge, Call, InitArgs, LayerArgs, NewBufferArgs, PanelArgs, PipelineArgs, PresentArgs, ReleaseArgs, SubmitArgs,
+    AntiLagArgs, Bridge, Call, InitArgs, LayerArgs, NewBufferArgs, PanelArgs, PipelineArgs, PresentArgs, ReleaseArgs, SubmitArgs,
     WaitArgs, ResidentArgs, WrapArgs,
 };
 pub(crate) use bridge::{DepthArgs, SamplerArgs, TextureArgs, VertexInput, ViewArgs, blend_word};
@@ -87,6 +87,22 @@ pub(crate) fn metal() -> Option<&'static Metal> {
             }
         })
         .as_ref()
+}
+
+/// What the title's own threads tell the bridge for [`crate::anti_lag`]; returns once the title may go on.
+pub(crate) fn anti_lag(told: crate::anti_lag::Told) {
+    use crate::anti_lag::Told;
+    let Some(metal) = metal() else { return };
+    let ns = |d: Duration| d.as_nanos() as u64;
+    let mut a = match told {
+        Told::Begins { picture, ago } => AntiLagArgs { what: 0, picture, ago: ns(ago), ..Default::default() },
+        Told::Presents { picture, ago, tick, slack } => {
+            AntiLagArgs { what: 1, picture, ago: ns(ago), tick: tick.unwrap_or(0), apart: tick.is_some().into(), slack: ns(slack) }
+        }
+        Told::Looks { picture, tick, apart } => AntiLagArgs { what: 2, picture, tick, apart: ns(apart), ..Default::default() },
+    };
+    // SAFETY: the entry's struct.
+    unsafe { metal.bridge.call(Call::AntiLag, &mut a) };
 }
 
 /// Words the library writes: the last serial the GPU finished, and how many
@@ -569,9 +585,9 @@ impl Metal {
     }
 
     /// [`Metal::submit`] of a stream sealed already ([`Stream::sealed`]),
-    /// which nothing recorded into since.
-    pub(crate) fn submit_words(&self, words: &[u64]) -> Result<u64, u64> {
-        let mut a = SubmitArgs { stream: words.as_ptr() as u64, words: words.len() as u64, ..Default::default() };
+    /// which nothing recorded into since and which stood in line for `waited` ns.
+    pub(crate) fn submit_words(&self, words: &[u64], waited: u64) -> Result<u64, u64> {
+        let mut a = SubmitArgs { stream: words.as_ptr() as u64, words: words.len() as u64, waited, ..Default::default() };
         // SAFETY: the entry's struct; the words and the argument bytes they
         // point at outlive the call.
         let began = Instant::now();

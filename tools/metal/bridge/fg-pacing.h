@@ -18,6 +18,9 @@
 // it would cost up to a picture a second (measured). What the screen has room for is not asked but tried, for a Mac that saves power shows less than macOS
 // says.
 //
+// With anti-lag nobody has to guess: what the chip has done of a picture when its pair is planned tells when it will be done with the rest, to 0.7 ms
+// (measured). A pause it made because the title was late is then not taken for its pace.
+//
 // What the screen of a MacBook Pro does (measured): in a window it changes every 8.3 ms, and a picture shows 17 ms after it is done at the soonest. Over
 // the whole screen it takes steps of 4.2 ms, and a picture shows after 4 ms; after 8 where it is to follow 12.5 ms after one that itself came 8.3 ms after
 // the one before. But there, for some two seconds after the window has filled the screen, again after fifteen seconds and perhaps at other times, it takes
@@ -53,6 +56,7 @@ typedef struct {
     double pair, pairs[6]; unsigned chip_n;     // what the chip takes from one pair to the next, and the last six of them
     double need;                // from having the window's pictures until the chip is done, with nothing else in its way
     double miss_call, miss_chip; int by_chip;   // by how much the two guesses were wrong lately, and whether the chip's pace is the better one
+    double sure, sure_took;     // told ahead of plan_pair by who knows better (anti-lag.h): when the chip will be done with this pair, and what it takes from one to the next. 0: nobody
 } FGPlan;
 typedef struct {
     double called, held, ready; // the call, how long it waited for the window's pictures, and when the graphics chip was done
@@ -164,8 +168,10 @@ static int plan_pair(FGPlan *s, FGPair *p, double called, double held, int alone
     p->guess_call = called + fmax(s->done, held + 0.002);
     const unsigned on = p->nr - s->chip_nr;                                 // so many pairs after the last one known to be done
     p->guess_chip = s->chip_n > 1 && on < 6 ? fmax(s->chip + on * s->pair, called + held + s->need) : 0;
-    const int chip = p->by_chip = s->by_chip && p->guess_chip;
-    const double took = chip ? s->pair : s->took, *last = chip ? s->pairs : s->last;
+    const int sure = s->sure > 0;
+    if (sure) p->guess_chip = fmax(s->sure, called + held + s->need);
+    const int chip = p->by_chip = sure || (s->by_chip && p->guess_chip);
+    const double took = sure ? s->sure_took : chip ? s->pair : s->took, *last = chip ? s->pairs : s->last;
     const unsigned n = chip ? s->chip_n : s->n;
     double low = took;
     for (unsigned i = 0; i < 6 && i < n; i++) low = fmin(low, last[i]);
@@ -178,10 +184,10 @@ static int plan_pair(FGPlan *s, FGPair *p, double called, double held, int alone
     const double half = fmax(s->least, fmin(took * 0.5, low - room)), most = fmax(0, low - half - room);
     const double soonest = (chip ? p->guess_chip : p->guess_call) + s->way;
     double due = s->due ? s->due + took : soonest;
-    const double slack = due - soonest, want = chip ? fmin(0.5 * most, fmax(step, 0.004)) : fmin(most, fmax(step, 0.002));
+    const double slack = due - soonest, want = sure ? fmin(0.5 * most, 0.003) : chip ? fmin(0.5 * most, fmax(step, 0.004)) : fmin(most, fmax(step, 0.002));
     if (slack < 0) due = soonest;
     else if (slack > most) due = soonest + most;
-    else due -= 0.25 * (slack - want);
+    else due -= (sure ? 0.5 : 0.25) * (slack - want);
     p->made = plan_slot(s, due, step);
     if (s->seen && p->made < soonest - 0.1 * step) { p->made += step; due = p->made; s->off = 0; }      // it would come too late for that one
     s->due = due;

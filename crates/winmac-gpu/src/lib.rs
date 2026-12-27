@@ -21,6 +21,7 @@
 mod ab;
 #[cfg(windows)]
 mod ambient;
+pub mod anti_lag;
 #[cfg(windows)]
 mod ambient_estimate;
 // Plain std, so its tests run everywhere.
@@ -452,10 +453,27 @@ pub enum MetalPads {
     Any = 2,
 }
 
+/// `WINMAC_INPUT_FRESH=1`: the controllers are read when the title is about to look, and not only every 8 ms: what it sees
+/// is then about 8 ms younger with a controller that macOS reads (worked out: two clocks of 8 ms, one behind the other),
+/// 4 with others (measured: 4.5). Not set: while anti-lag is on.
+#[cfg(windows)]
+pub fn input_fresh() -> bool {
+    static SAID: std::sync::OnceLock<Option<bool>> = std::sync::OnceLock::new();
+    let said = SAID.get_or_init(|| match std::env::var("WINMAC_INPUT_FRESH").as_deref() {
+        Ok("1") => Some(true),
+        Ok("0") => Some(false),
+        _ => None,
+    });
+    said.unwrap_or_else(anti_lag::on)
+}
+
 #[cfg(windows)]
 pub fn metal_dualsense_poll(pads: MetalPads) -> Option<MetalDualSense> {
+    /// `DS_POLL_NOW`: what the controller says now, and not what it said at the last tick of the bridge's timer.
+    const NOW: u32 = 1 << 2;
     let m = metal::made()?;
-    let mut a = metal::bridge::DualSenseArgs { op: 0, flags: pads as u32, ..Default::default() };
+    let flags = pads as u32 | if input_fresh() { NOW } else { 0 };
+    let mut a = metal::bridge::DualSenseArgs { op: 0, flags, ..Default::default() };
     if !m.dualsense(&mut a) {
         return None;
     }

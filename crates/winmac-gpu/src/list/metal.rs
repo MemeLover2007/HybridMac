@@ -560,6 +560,8 @@ pub(crate) struct Recording {
     last_compute: (Handle, bool),
     /// `WINMAC_SUBMIT_TRACE=1`: when the title closed the list (0: not traced).
     closed: u64,
+    /// The same for `WINMAC_ANTI_LAG`, and which thread did.
+    recorded: crate::anti_lag::Closed,
 }
 
 impl Recording {
@@ -638,6 +640,15 @@ pub(crate) fn closed_at(this: This) -> u64 {
     let list = unsafe { &*this.cast::<List>() };
     let r = list.metal.lock().unwrap_or_else(|e| e.into_inner());
     r.as_ref().map_or(0, |r| r.closed)
+}
+
+/// When the title closed the list and by which thread, for [`crate::anti_lag`]; `None` where it is handed over again
+/// without having been recorded anew.
+pub(crate) fn newly_recorded(this: This) -> crate::anti_lag::Closed {
+    // SAFETY: the queue passes lists the title submits.
+    let list = unsafe { &*this.cast::<List>() };
+    let mut r = list.metal.lock().unwrap_or_else(|e| e.into_inner());
+    r.as_mut().and_then(|r| r.recorded.take())
 }
 
 /// `WINMAC_RAGE_SYNC_CLEAR_OPT=1` (off by default): two changes of the draw stream that lose nothing: (1) console
@@ -3492,6 +3503,7 @@ extern "system" fn close(this: This) -> crate::object::HRESULT {
     with_state(this, |r| {
         r.close_with(uploads);
         r.closed = crate::metal::submit_trace::start();
+        r.recorded = crate::anti_lag::closes();
     });
     crate::object::S_OK
 }

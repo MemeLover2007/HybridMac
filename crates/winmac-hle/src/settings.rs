@@ -26,6 +26,7 @@ fn launch_pick(target: Target, saved: Pick, explicit: impl Fn(&str) -> bool) -> 
     match target {
         Target::FrameGeneration if explicit("WINMAC_METALFX_FG_EXPLICIT") => None,
         Target::FirstPerson if explicit("WINMAC_FIRST_PERSON_EXPLICIT") => None,
+        Target::AntiLag if explicit("WINMAC_ANTI_LAG_EXPLICIT") => None,
         _ => saved,
     }
 }
@@ -39,6 +40,7 @@ fn explicit_frame_options_override_only_their_own_saved_choice() {
         assert_eq!(launch_pick(FrameCounter, saved, |_| true), saved);
         assert_eq!(launch_pick(Target::FirstPerson, saved, |key| key == "WINMAC_FIRST_PERSON_EXPLICIT"), None);
         assert_eq!(launch_pick(Target::FirstPerson, saved, |key| key == "WINMAC_METALFX_FG_EXPLICIT"), saved);
+        assert_eq!(launch_pick(Target::AntiLag, saved, |key| key == "WINMAC_ANTI_LAG_EXPLICIT"), None);
         assert_eq!(launch_pick(FrameGeneration, saved, |_| false), saved);
     }
 }
@@ -148,6 +150,7 @@ fn ours(target: Target, value: Option<f64>) {
         Target::FrameCounter => live::ask(Live::FrameCounter, number),
         Target::FirstPerson => crate::first_person::set(number.map_or_else(|| std::env::var("WINMAC_FIRST_PERSON").as_deref() == Ok("1"), |n| n != 0)),
         Target::HdrLook => live::ask(Live::HdrLook, number),
+        Target::AntiLag => live::ask(Live::AntiLag, number),
         Target::Control(control) => crate::modules::gameinput::controls::set(control, value),
     }
 }
@@ -180,6 +183,11 @@ fn ours_status(target: Target) -> String {
         Target::FirstPerson if !crate::first_person::available() => "Not here: it needs the title notes that HybridMac's Setup can get.".to_owned(),
         Target::FirstPerson => if crate::first_person::on() { "On." } else { "Off." }.to_owned(),
         Target::FrameCounter => String::new(),
+        Target::AntiLag => match live::state(Live::AntiLag) {
+            Some((0, _)) => "Off.".to_owned(),
+            Some((_, _)) => "On, while the world is drawn.".to_owned(),
+            None => String::new(),
+        },
         Target::HdrLook => match live::state(Live::HdrLook) {
             _ if !winmac_gpu::hdr::told() => "HDR is off.".to_owned(),
             Some((0, _)) => "As the game sends them.".to_owned(),

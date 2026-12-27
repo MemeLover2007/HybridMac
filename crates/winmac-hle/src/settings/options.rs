@@ -31,6 +31,8 @@ pub enum Target {
     /// HDR's dark tones and colours (`winmac_gpu::live`): 0 as the title
     /// means them, 1 as the picture without HDR looks.
     HdrLook,
+    /// Anti-lag (`winmac_gpu::live`): 0 off, 1 on.
+    AntiLag,
     /// One of the mouse and keyboard controls (`crate::modules::gameinput`, its
     /// `controls`; the Controls page).
     Control(Control),
@@ -110,6 +112,15 @@ pub const SETTINGS: &[Setting] = &[
         about: "A picture made between every two real ones: smoother, not faster. Costs graphics time and a little input delay; fast pans can show streaks.",
         target: Target::FrameGeneration,
         choices: MADE_BY,
+        when: When::Now,
+    },
+    Setting {
+        key: "anti_lag",
+        page: Page::Picture,
+        label: "Anti-lag",
+        about: "The game reads the controller or the keys as late as it can without the graphics chip having to wait: what you press is on the screen sooner.",
+        target: Target::AntiLag,
+        choices: SWITCH,
         when: When::Now,
     },
     Setting {

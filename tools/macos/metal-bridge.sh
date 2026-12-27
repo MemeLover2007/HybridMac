@@ -124,7 +124,7 @@ static void wm_x86_order(void)
 #endif
 
 // Raised whenever an entry, an argument struct or a stream command changes.
-#define ABI 3504
+#define ABI 3505
 
 static id<MTLDevice> device;
 static id<MTLCommandQueue> queue;
@@ -2142,9 +2142,11 @@ static void zt_bremse(void)
 // Testmission: GPU times of every command buffer, in the format of the measuring runs.
 static _Atomic u64 tm_bild;
 static void wk_report(char kind, u64 frame, double end, u64 seen);       // wake.h
+static void al_pair_over(char art, u64 count, double from, double to, int well);        // anti-lag-glue.h
 static void tm_zeit(char art, u64 bild, u64 abgabe, double von, double bis, u64 gesehen, int gut)
 {
     wk_report(art, bild, bis, gesehen);
+    if (art == 'g' || art == 'k' || art == 'p') al_pair_over(art, bild, von, bis, gut);
     fprintf(stderr, "GPUCLOCK %c %llu %llu %llu %llu %llu %d\n", art, (unsigned long long)bild, (unsigned long long)abgabe, (unsigned long long)(von * 1e9), (unsigned long long)(bis * 1e9), (unsigned long long)gesehen, gut);
 }
 // An order on the old Metal 3 queue, timed and watched like those of Metal 4: without it a picture that goes this way (the counter in the
@@ -4811,13 +4813,29 @@ static int fg_plan_two(u64 now)
     if (new) fprintf(stderr, "winmac_metal: frame generation: even gaps, planned for a screen that shows a picture for %.2f ms at least, in steps of %.2f ms\n", least * 1e3, fine * 1e3);
     return two;
 }
-static int fg_plan_pair(FGPair *pair, u64 called, u64 held, int alone, int fresh)
+static double al_forecast(u64 frame, u64 now, double *took);        // anti-lag-glue.h
+static void al_shown(u64 frame, int real, double time);
+static int fg_plan_pair(FGPair *pair, u64 frame, u64 called, u64 held, int alone, int fresh)
 {
+    double took = 0;
+    const double sure = alone ? 0 : al_forecast(frame, called + held, &took);
     os_unfair_lock_lock(&spacing_lock);
+    fg_plan.sure = sure;
+    fg_plan.sure_took = took;
     const int planned = plan_pair(&fg_plan, pair, called * 1e-9, held * 1e-9, alone, fresh);
     os_unfair_lock_unlock(&spacing_lock);
     return planned;
 }
+static void al_sleep(double seconds)
+{
+    static mach_timebase_info_data_t base;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ mach_timebase_info(&base); });
+    mach_wait_until(mach_absolute_time() + (u64)(seconds * 1e9 * base.denom / base.numer));
+}
+// WINMAC_ANTI_LAG: the title looks at the controller later. And with what is known for it the times above are planned better.
+#include "anti-lag.h"
+#include "anti-lag-glue.h"
 // What the window really showed, every 5 s: the only place where it can be seen whether made pictures are spread evenly.
 static struct {
     u64 since; int made, lost, before_n, after_n, both_n; double before, after, uneven, real; int costs; double cost;
@@ -4919,7 +4937,7 @@ static double fg_pair(id<MTLCommandBuffer> cb, id<MTLDrawable> made, id<MTLDrawa
         }
         os_unfair_lock_unlock(&spacing_lock);
     };
-    if (made) [made addPresentedHandler:^(id<MTLDrawable> d) { WM_X86_ORDER here(0, d.presentedTime); }];
+    if (made) [made addPresentedHandler:^(id<MTLDrawable> d) { WM_X86_ORDER al_shown(frame, 0, d.presentedTime); here(0, d.presentedTime); }];
     [real addPresentedHandler:^(id<MTLDrawable> d) { WM_X86_ORDER here(1, d.presentedTime); }];
     if (planned) [cb addCompletedHandler:^(id<MTLCommandBuffer> done) { WM_X86_ORDER
         const double begun = done.GPUStartTime;
@@ -5802,6 +5820,9 @@ static NTSTATUS panel(void *p)
             pthread_mutex_unlock(&submit_lock);
             a->value = (u64)hdr_look;
             a->ok = atomic_load(&hdr_told);
+        } else if (a->op == 2 && a->slot == 7) {
+            a->value = al_turn(a->value >= 2 ? -1 : (int)a->value) != 0;
+            a->ok = 1;
         } else if (a->op == 3) {
             a->ok = hdr_ask(&a->value);
         }
@@ -6227,13 +6248,14 @@ static id<MTLComputePipelineState> overlay_sparse_rw_pipeline(void)
 }
 
 // When the window really showed a picture of the title: the recorder's file and the 5 s histogram. Not for a picture made in between.
-static void pres_gezeigt(id<CAMetalDrawable> drawable)
+static void pres_gezeigt(id<CAMetalDrawable> drawable, u64 frame)
 {
     static dispatch_once_t ocPointOnce;
     dispatch_once(&ocPointOnce, ^{ ocOpenPoints(); });
     const uint64_t ocPointSeq = ocSubmitPoint();
     [drawable addPresentedHandler:^(id<MTLDrawable> d) { WM_X86_ORDER
         double pt = d.presentedTime;
+        al_shown(frame, 1, pt);
         ocPutPoint(ocPointSeq, pt);
         if (pt > 0.0) {
             static os_unfair_lock ph_lock = OS_UNFAIR_LOCK_INIT;
@@ -6562,13 +6584,14 @@ static int m4_present_native_impl(id<MTLTexture> target, id<MTLTexture> plane, i
         [m4_queue waitForEvent:m4_handoff_event value:m4_handoff_val];
         m4_need_wait_m3 = 0;
     }
-    if (drawable) pres_gezeigt(drawable);
+    if (drawable) pres_gezeigt(drawable, frame_num);
     atomic_fetch_add(&hf_bild, 1);
     const int hf_platz = hf_neu('p', decoupled ? 2 : 0, frame_num, -1, 0, 0);
     const u64 zt_nr = zt_neu('p', decoupled ? 2 : 0, frame_num, (struct zt_warten){0}, 0);
     const double pres_commit_t = tl_now();
     MTL4CommitOptions *co = [MTL4CommitOptions new];
     const u64 tm_n = atomic_load_explicit(&tm_bild, memory_order_relaxed), tm_ab = now_ns();
+    al_sends(frame_num, 1);
     [co addFeedbackHandler:^(id<MTL4CommitFeedback> fb) { WM_X86_ORDER
         const double zt_von = fb.GPUStartTime, zt_bis = fb.GPUEndTime;
         NSError *const zt_fehler = fb.error;
@@ -6794,7 +6817,7 @@ static int rs_make(id<MTLCommandBuffer> cb, id<MTLTexture> now, id<MTLTexture> b
 }
 static NTSTATUS present(void *p)
 {
-    atomic_fetch_add_explicit(&tm_bild, 1, memory_order_relaxed);
+    al_presents(atomic_fetch_add_explicit(&tm_bild, 1, memory_order_relaxed) + 1, ((struct present_args *)p)->frame);
 #if defined(__MAC_26_0)
     if (metal4_active()) m4_pin_submit_qos();
 #endif
@@ -6818,8 +6841,10 @@ static NTSTATUS present(void *p)
         id<CAMetalDrawable> drawable_interp = want_fg && fg_two ? [layer nextDrawable] : nil;
         id<CAMetalDrawable> drawable = [layer nextDrawable];
         a->waited_ns = now_ns() - asked;
+        al_got(a->frame, asked, asked + a->waited_ns);
         atomic_fetch_add(&m4_pres_draw_wait_ns, a->waited_ns);
         if (!drawable) {
+            al_drop(a->frame);
             drawable_interp = nil;
 #ifdef WINMAC_HAVE_FSR4
             atomic_fetch_add(&fsr4_presents, 1);     // the title made this picture all the same: FSR 4 goes on from it
@@ -7077,6 +7102,7 @@ static NTSTATUS present(void *p)
                                 if (!made) {
                                     // Nothing to show between the last picture and this one. What was encoded goes its way: this picture begins the history.
                                     fg_count(cb_interp, 0, fg_retain);
+                                    al_sends(a->frame, 0);
                                     tm_alt(cb_interp, 'k', a->frame);
                                     hg_commit(cb_interp, fg_wait);
                                     if (recast) present_src = cur_c;        // as below: every picture is shown from its copy
@@ -7191,7 +7217,7 @@ static NTSTATUS present(void *p)
                                 FGPair pair = { .planned = 0 };
                                 if (fg_two > 0) {
                                     spacing_slow = 0;
-                                    if (fg_plan_pair(&pair, asked, a->waited_ns, 0, fresh)) fg_real_at = plan_ask(&pair, pair.real);
+                                    if (fg_plan_pair(&pair, a->frame, asked, a->waited_ns, 0, fresh)) fg_real_at = plan_ask(&pair, pair.real);
                                     else half_dt = atomic_load(&screen_least_ns) * 0.7e-9;         // at once, and the real one right behind it
                                     pair.given = now_ns() * 1e-9;
                                     fg_pair(cb_interp, drawable_interp, drawable, a->frame, fg_ema_dt, 0, 0, &pair);
@@ -7201,6 +7227,7 @@ static NTSTATUS present(void *p)
                                     const double wait = fg_pair(cb_interp, drawable_interp, drawable, a->frame, fg_ema_dt, spacing_slow, fresh || !was_slow, NULL);
                                     if (spacing_slow) half_dt = wait;
                                 }
+                                al_sends(a->frame, 0);
                                 tm_alt(cb_interp, 'g', a->frame);
                                 if (pair.planned) [cb_interp presentDrawable:drawable_interp atTime:plan_ask(&pair, pair.made)];
                                 else [cb_interp presentDrawable:drawable_interp];
@@ -7361,12 +7388,13 @@ static NTSTATUS present(void *p)
             const int gut = done.status != MTLCommandBufferStatusError;
             pres_fertig(gut ? done.GPUStartTime : 0, gut ? done.GPUEndTime : 0);
         }];
-        pres_gezeigt(drawable);
+        pres_gezeigt(drawable, a->frame);
         atomic_fetch_add(&hf_bild, 1);
+        al_sends(a->frame, 1);
         tm_alt(commands, 'p', a->frame);
         if (!fg_two) {                          // the made one was left out: what the window does now says when to go on with it
             FGPair pair = { .planned = 0 };
-            fg_plan_pair(&pair, asked, a->waited_ns, 1, 0);
+            fg_plan_pair(&pair, a->frame, asked, a->waited_ns, 1, 0);
             pair.given = now_ns() * 1e-9;
             fg_pair(commands, nil, drawable, a->frame, fg_ema_dt, 0, 0, &pair);
         }
@@ -10856,7 +10884,7 @@ static id<MTLComputePipelineState> rt_positions_batch_pipeline(void)
 // 7: encodes one stream into one command buffer and commits it. `serial`
 // gets the number the completion word reaches when the GPU has finished it.
 // `bad` names the word where decoding stopped, when it did.
-struct submit_args { u64 stream, words, ok, serial, bad; };
+struct submit_args { u64 stream, words, ok, serial, bad, waited; };        // waited: how long it stood in line, in ns
 static id<MTLCounterSet> gt_set;
 // WINMAC_METAL_GPU_TIMES=1: GPU timestamps at the start and end of every
 // compute and render encoder, summed per kind and printed every 5 s with the
@@ -14550,9 +14578,11 @@ static void m4_commit_cb(id<MTL4CommandAllocator> al, id<MTL4CommandBuffer> cb, 
     const u64 zt_nr = zt_neu(nq_block ? 'b' : is_final ? '4' : 'i', nq_block ? 1 : 0, teil_von, zt_w, nq_block ? nq_wert : 0);
     // Fresh MTL4CommitOptions per commit (matches D3DMetal 4.0b4 MPLCommandQueueMTL4::CommitSubmission).
     const u64 tm_n = atomic_load_explicit(&tm_bild, memory_order_relaxed), tm_ab = now_ns();
+    const u64 al_which = nq_block ? 0 : al_part();                      // a block runs beside the main queue: where that waits for it, it shows there
     MTL4CommitOptions *co = [MTL4CommitOptions new];
     [co addFeedbackHandler:^(id<MTL4CommitFeedback> fb) { WM_X86_ORDER
         tm_zeit(is_final ? '4' : 'i', tm_n, tm_ab, fb.GPUStartTime, fb.GPUEndTime, now_ns(), !fb.error);
+        al_part_over(al_which, fb.GPUStartTime, fb.GPUEndTime, !fb.error);
         m4_cb_inflight_dec();
         atomic_store(&cb_last_done_ns, now_ns());
         (void)keep_scratch;
@@ -18802,6 +18832,7 @@ static NTSTATUS submit_metal4(struct submit_args *a)
 static NTSTATUS submit(void *p)
 {
     struct submit_args *a = p;
+    al_takes(a->waited);
 #if defined(__MAC_26_0)
     if (metal4_active()) {
         if (!gt_enabled()) return submit_metal4(a);
@@ -22121,6 +22152,7 @@ WM_ENTRY(poll_mouse)
 WM_ENTRY(wm_dualsense_call)
 WM_ENTRY(archive_flush_entry)
 WM_ENTRY(inflate_entry)
+WM_ENTRY(anti_lag)
 __attribute__((visibility("default"))) const void *__wine_unix_call_funcs[] = {
     init_ct_fp,
     nop_ct_fp,
@@ -22149,6 +22181,7 @@ __attribute__((visibility("default"))) const void *__wine_unix_call_funcs[] = {
     wm_dualsense_call_fp,
     archive_flush_entry_fp,
     inflate_entry_fp,
+    anti_lag_fp,
 };
 #else
 __attribute__((visibility("default"))) const void *__wine_unix_call_funcs[] = {
@@ -22179,6 +22212,7 @@ __attribute__((visibility("default"))) const void *__wine_unix_call_funcs[] = {
     wm_dualsense_call,
     archive_flush_entry,
     inflate_entry,
+    anti_lag,
 };
 #endif
 OBJC

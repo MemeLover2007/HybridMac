@@ -20,7 +20,7 @@ use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress
 /// The library's version of the entries, structs and stream commands;
 /// raised with any change (tools/macos/metal-bridge.sh has the same).
 // Local B.3d wire prototype. Incompatible with stock 35 and upstream 38.
-pub(crate) const ABI: u64 = 3504;
+pub(crate) const ABI: u64 = 3505;
 /// `GraphicsArgs::kind` flag: the bridge's wire coverage fragment program in place of the title's
 /// (`WINMAC_WIRE_OVERLAY`, tools/metal/bridge/wire-overlay.h); not cached in binary archives.
 #[cfg_attr(not(windows), allow(dead_code))]
@@ -59,6 +59,20 @@ pub(crate) enum Call {
     DualSense = 24,
     ArchiveFlush = 25,
     Inflate = 26,
+    AntiLag = 27,
+}
+
+/// `anti_lag`'s (index 27, [`crate::anti_lag::Told`]), all times in ns. `tick`: until the clock's tick, below 0 once it is
+/// over. `apart` 0: there is none.
+#[repr(C)]
+#[derive(Default, Clone, Copy, Debug)]
+pub(crate) struct AntiLagArgs {
+    pub(crate) what: u64,
+    pub(crate) picture: u64,
+    pub(crate) ago: u64,
+    pub(crate) tick: i64,
+    pub(crate) apart: u64,
+    pub(crate) slack: u64,
 }
 
 /// `inflate_entry`'s (ABI 34, index 26, Weg A Schritt 4a): zlib inflate via macOS system libz.
@@ -506,6 +520,8 @@ pub(crate) struct SubmitArgs {
     pub(crate) ok: u64,
     pub(crate) serial: u64,
     pub(crate) bad: u64,
+    /// For how long it stood in line, in ns ([`crate::anti_lag`]).
+    pub(crate) waited: u64,
 }
 
 #[repr(C)]

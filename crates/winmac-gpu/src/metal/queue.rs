@@ -187,6 +187,11 @@ fn diag_now_ns() -> u64 {
     EPOCH.get_or_init(std::time::Instant::now).elapsed().as_nanos() as u64
 }
 
+/// For how long a job that joined the queue at `joined` has stood in it, in ns; 0 where nobody noted that.
+fn stood(joined: u64) -> u64 {
+    if joined == 0 { 0 } else { diag_now_ns().saturating_sub(joined) }
+}
+
 struct SubmitDiag {
     enq_jobs: AtomicU64,
     enq_nonempty: AtomicU64,
@@ -1025,7 +1030,7 @@ fn trace_queued(job: &SubmitJob) {
 fn enqueue_submit(mut job: SubmitJob) {
     workers();
     let diag = submit_diag_on();
-    let enq_ns = if diag { diag_now_ns() } else { 0 };
+    let enq_ns = if diag || crate::anti_lag::on() { diag_now_ns() } else { 0 };
     let mut q = SUBMIT.lock().unwrap_or_else(|e| e.into_inner());
     if diag && !q.is_empty() {
         SUBMIT_DIAG.enq_nonempty.fetch_add(1, Ordering::Relaxed);
@@ -1048,7 +1053,7 @@ fn enqueue_submits(jobs: Vec<SubmitJob>) {
     }
     workers();
     let diag = submit_diag_on();
-    let enq_ns = if diag { diag_now_ns() } else { 0 };
+    let enq_ns = if diag || crate::anti_lag::on() { diag_now_ns() } else { 0 };
     let pushed = jobs.len() as u64;
     let mut q = SUBMIT.lock().unwrap_or_else(|e| e.into_inner());
     if diag && !q.is_empty() {
@@ -1098,7 +1103,7 @@ fn flush_submits_tagged(caller: FlushCaller) {
     let pdiag = present_wait_diag_on();
     let sdiag = submit_diag_on();
     let t0 = pdiag.then(std::time::Instant::now);
-    let enq_ns = if sdiag { diag_now_ns() } else { 0 };
+    let enq_ns = if sdiag || crate::anti_lag::on() { diag_now_ns() } else { 0 };
     let pair = Arc::new((Mutex::new(false), Condvar::new()));
     let qdepth_before = {
         let mut q = SUBMIT.lock().unwrap_or_else(|e| e.into_inner());
@@ -1624,6 +1629,9 @@ fn hold_lists(s: &mut State, queue: This, lists: &[This]) -> u64 {
 /// `ExecuteCommandLists` on queue `queue`: the lists' segments, held in
 /// order behind their waits, then what may run.
 pub(crate) fn execute(queue: This, lists: &[This]) {
+    if crate::anti_lag::on() {
+        crate::anti_lag::hands_over(lists.iter().map(|&l| crate::list::metal::newly_recorded(l)));
+    }
     crate::thread_class::enter(crate::thread_class::Group::Queue);
     workers();
     if !exec_diag_on() {
@@ -1901,6 +1909,8 @@ fn workers() {
                 let diag = submit_diag_on();
                 let free = submit_trace::start();
                 let taken;
+                // When the latest of the jobs taken together joined the queue.
+                let mut joined;
                 let job = {
                     let mut q = SUBMIT.lock().unwrap_or_else(|e| e.into_inner());
                     if q.is_empty() {
@@ -1916,6 +1926,7 @@ fn workers() {
                         }
                     }
                     let first_q = q.pop_front().unwrap();
+                    joined = first_q.enq_ns;
                     taken = submit_trace::start();
                     if diag {
                         let rem = q.len() as u64;
@@ -1968,6 +1979,7 @@ fn workers() {
                                 if matches!(q.front().map(|x| &x.job), Some(SubmitJob::Batch { words, .. }) if !words.is_empty()) =>
                             {
                                 let next_q = q.pop_front().unwrap();
+                                joined = next_q.enq_ns;
                                 if diag {
                                     SUBMIT_DIAG.coalesced_uploads.fetch_add(1, Ordering::Relaxed);
                                     SUBMIT_DIAG.pop_jobs.fetch_add(1, Ordering::Relaxed);
@@ -1988,6 +2000,7 @@ fn workers() {
                                         if !next.is_empty() && summe + next.len() <= merge_limit
                                 ) {
                                     let extra_q = q.pop_front().unwrap();
+                                    joined = extra_q.enq_ns;
                                     if diag {
                                         SUBMIT_DIAG.coalesced_batches.fetch_add(1, Ordering::Relaxed);
                                         SUBMIT_DIAG.pop_jobs.fetch_add(1, Ordering::Relaxed);
@@ -2017,6 +2030,7 @@ fn workers() {
                                         if !next.is_empty() && summe + next.len() <= merge_limit
                                 ) {
                                     let extra_q = q.pop_front().unwrap();
+                                    joined = extra_q.enq_ns;
                                     if diag {
                                         SUBMIT_DIAG.coalesced_batches.fetch_add(1, Ordering::Relaxed);
                                         SUBMIT_DIAG.pop_jobs.fetch_add(1, Ordering::Relaxed);
@@ -2053,6 +2067,7 @@ fn workers() {
                                 if matches!(q.front().map(|x| &x.job), Some(SubmitJob::Batch { words, .. }) if !words.is_empty()) =>
                             {
                                 let next_q = q.pop_front().unwrap();
+                                joined = next_q.enq_ns;
                                 if diag {
                                     SUBMIT_DIAG.coalesced_uploads.fetch_add(1, Ordering::Relaxed);
                                     SUBMIT_DIAG.pop_jobs.fetch_add(1, Ordering::Relaxed);
@@ -2084,6 +2099,7 @@ fn workers() {
                                     if !next.is_empty() && words.len() + next.len() <= merge_limit
                             ) {
                                 let next_q = q.pop_front().unwrap();
+                                joined = next_q.enq_ns;
                                 if diag {
                                     SUBMIT_DIAG.coalesced_batches.fetch_add(1, Ordering::Relaxed);
                                     SUBMIT_DIAG.pop_jobs.fetch_add(1, Ordering::Relaxed);
@@ -2151,7 +2167,7 @@ fn workers() {
                             super::recovery::before_submit(m, LAST_COMMITTED_SERIAL.load(Ordering::Relaxed));
                             let began = submit_trace::start();
                             super::given::start(&mut words);
-                            let res = m.submit_words(&words);
+                            let res = m.submit_words(&words, stood(joined));
                             if began != 0 {
                                 let times = submit_trace::pair(submit_trace::now() - began, seq);
                                 submit_trace::note(began, Stage::Submitted, 0, res.unwrap_or(0), times);
@@ -2193,7 +2209,7 @@ fn workers() {
                     SubmitJob::Uploads { seq, mut stream, staging } => {
                         super::recovery::before_submit(m, LAST_COMMITTED_SERIAL.load(Ordering::Relaxed));
                         let began = submit_trace::start();
-                        let res = m.submit(&mut stream);
+                        let res = m.submit_words(stream.sealed(), stood(joined));
                         if began != 0 {
                             let times = submit_trace::pair(submit_trace::now() - began, seq);
                             submit_trace::note(began, Stage::Submitted, 1, res.unwrap_or(0), times);

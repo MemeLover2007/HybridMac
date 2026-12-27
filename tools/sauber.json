@@ -120,7 +120,7 @@
    "why": "made-up programs of a few lines, put together by the test itself"
   },
   "tools/shader-werkstatt/pruefen/test_licht.py": {
-   "sum": "103ca23afe33",
+   "sum": "fd4602021c3e",
    "why": "made-up programs with a loop over a mask, put together by the test itself"
   },
   "tools/shader-werkstatt/pruefen/test_maske.py": {

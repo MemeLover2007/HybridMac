@@ -30,6 +30,7 @@ CALLS = '''declare i32 @air.simd_or.u.i32(i32)
 declare i32 @air.simd_broadcast_first.u.i32(i32)
 declare i32 @air.simd_shuffle.u.i32(i32, i16)
 declare i32 @air.ctz.i32(i32, i1)
+declare i32 @air.atomic.global.add.u.i32(ptr addrspace(1), i32, i32, i32, i1)
 declare { <4 x float>, i8 } @air.sample_texture_2d.v4f32(ptr addrspace(1), ptr addrspace(2), <2 x float>, i1, <2 x i32>, i1, float, float, i32)
 '''
 FIRST = '  %{0} = call i32 @air.simd_broadcast_first.u.i32(i32 {1})\n'
@@ -187,6 +188,7 @@ class Lists(unittest.TestCase):
         # a buffer counts as long as the program does not write through the same pointer
         self.rule(program(behind='  store i32 1, ptr addrspace(1) %out, align 4\n'), 1)
         self.rule(program(behind='  store i32 1, ptr addrspace(1) %b, align 4\n'), 0, 'erste Spur: Wert nicht ueberall gleich')
+        self.rule(program(behind='  %y = call i32 @air.atomic.global.add.u.i32(ptr addrspace(1) %b, i32 1, i32 0, i32 2, i1 true)\n'), 0, 'erste Spur: Wert nicht ueberall gleich')
         self.rule(program(BODY.replace(FIRST.format('f', '%a'), '  %f = add i32 %a, 0\n'), behind='  store i32 1, ptr addrspace(1) %b, align 4\n'), 1)         # nobody asks
 
     def test_the_same_handle_read_twice_is_the_same_buffer(self):
@@ -207,6 +209,19 @@ class Lists(unittest.TestCase):
         early = [('%last = icmp eq i32 %all, %bit', '%full = icmp ugt i32 %s2, 1000\n  %empty = icmp eq i32 %all, %bit\n  %last = or i1 %full, %empty')]
         self.rule(program(change=early), 0, 'Ende haengt an etwas anderem')
         self.rule(program(change=[('%turn1 = add i32 %turn, 1', '%look = add i32 %s2, 1\n  %turn1 = add i32 %turn, 1')]), 0, 'Zustand hinter dem Koerper benutzt')
+
+    def test_a_loop_that_only_looks_similar(self):
+        """Each of these would come out wrong if the rule did not look at this one detail."""
+        self.rule(program(change=[('%not = icmp eq i32 %hit, 0', '%not = icmp eq i32 %hit, 4')]), 0, 'Kopf fragt nichts')
+        self.rule(program(change=[('%hit = and i32 %bit, %mine', '%hit = or i32 %bit, %mine')]), 0, 'Kopf fragt keine Maske')
+        self.rule(program(change=[('%hit = and i32 %bit, %mine', '%now = xor i32 %mine, %turn\n  %hit = and i32 %bit, %now')]), 0, 'eigene Maske nicht fest')
+        self.rule(program(change=[('pre:\n  br label %head', 'pre:\n  %way = icmp eq i32 %k, 1\n  br i1 %way, label %head, label %pre2\npre2:\n  br label %head'), ('[ 0, %pre ]', '[ 0, %pre ], [ 0, %pre2 ]'),
+                                  ('[ 1, %pre ]', '[ 1, %pre ], [ 2, %pre2 ]'), ('[ %rest0, %pre ]', '[ %rest0, %pre ], [ %u, %pre2 ]')]), 0, 'mehrere Wege in den Kopf')
+        self.rule(program(change=[('br i1 %last, label %end, label %latch', 'br i1 %last, label %latch, label %end')]), 0, 'Ende anders als erwartet')      # one round only
+        self.rule(program(change=[('[ %s, %head ]', '[ %s, %head ], [ 7, %latch ]'), ('br i1 %more, label %head, label %stop', 'br i1 %more, label %head, label %meet')]), 0, 'Koerper nicht geschlossen')
+        write = '  store i32 %turn, ptr addrspace(1) %b, align 4\n'                    # the work of the next round would read it
+        self.rule(program(change=[('  %turn1 = add i32 %turn, 1\n', '  %turn1 = add i32 %turn, 1\n'+write)]), 0, 'Arbeit hinter dem Koerper')
+        self.rule(program(change=[('  %hit = and', write+'  %hit = and')]), 0, 'Arbeit im Kopf')
 
     def test_a_mask_that_does_not_hold_every_own_entry(self):
         """rest does not have to be the sum of all masks. What it leaves out nobody gets, before and after."""

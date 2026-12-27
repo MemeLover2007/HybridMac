@@ -246,8 +246,8 @@ flight. Another project reported the same message on M3 and M4 chips, and no mor
 it. So the request is **suspected, not proven**. We have no M3 or M4 here: nobody has measured yet whether `2` or `3` helps there. On our M5 Pro we never had this
 hang, not with `1` either.
 
-One player sent us four session logs from an M4 Max with 36 GB: 3 dropouts in 15 minutes with `2`, and 23 in 51 minutes with `1`. The game went on after 23 of
-these 26. So `2` does not end them, and this is too little to say that it helps. Nobody has played with `3` on an M3 or M4 yet.
+One player sent us five session logs from an M4 Max with 36 GB: 3 dropouts in 15 minutes with `2`, and 26 in 77 minutes with `1`. The game went on after 26 of
+these 29. So `2` does not end them, and this is too little to say that it helps. Nobody has played with `3` on an M3 or M4 yet.
 
 **After a dropout nothing changes by itself.** Versions up to 2026-12-26-6 started the game with `0` from then on, and after a second dropout with more careful
 settings for ray tracing. With `0` the game got slower and slower on that M4 Max. If such a version left its mark on your Mac, the next start removes it and says so.

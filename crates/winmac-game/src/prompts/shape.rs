@@ -302,27 +302,33 @@ pub struct Outline {
     pub fill: usize,
 }
 
+/// The opposite of [`Bits`]: what does not fill a byte yet waits in `rest`.
+#[derive(Default)]
 struct Pen {
     bytes: Vec<u8>,
-    free: u32,
+    rest: u64,
+    /// How many bits wait, fewer than eight.
+    waiting: u32,
 }
 
 impl Pen {
+    /// The lowest `count` bits of a number, 32 at most.
     fn put(&mut self, value: u32, count: u32) {
-        for bit in (0..count).rev() {
-            if self.free == 0 {
-                self.bytes.push(0);
-                self.free = 8;
-            }
-            self.free -= 1;
-            if let Some(last) = self.bytes.last_mut() {
-                *last |= u8::from(value >> bit & 1 == 1) << self.free;
-            }
+        self.rest = self.rest << count | u64::from(value) & ((1 << count) - 1);
+        self.waiting += count;
+        while self.waiting >= 8 {
+            self.waiting -= 8;
+            self.bytes.push((self.rest >> self.waiting & 0xFF) as u8);
         }
     }
 
     fn put_signed(&mut self, value: i32, count: u32) {
         self.put(value.cast_unsigned(), count);
+    }
+
+    /// Zeros up to the next whole byte.
+    fn align(&mut self) {
+        self.put(0, self.waiting.next_multiple_of(8) - self.waiting);
     }
 }
 
@@ -339,7 +345,7 @@ pub fn write(id: u16, fills: &[Colour], outlines: &[Outline], right: bool) -> Op
         return None;
     }
     let all = || outlines.iter().flat_map(|o| &o.corners);
-    if all().any(|&(x, y)| x.abs() >= FAR || y.abs() >= FAR) {
+    if all().any(|&(x, y)| !(-FAR..FAR).contains(&x) || !(-FAR..FAR).contains(&y)) {
         return None;
     }
     let bounds = [
@@ -348,13 +354,13 @@ pub fn write(id: u16, fills: &[Colour], outlines: &[Outline], right: bool) -> Op
         all().map(|p| p.1).min().unwrap_or(0),
         all().map(|p| p.1).max().unwrap_or(0),
     ];
-    let mut pen = Pen { bytes: id.to_le_bytes().to_vec(), free: 0 };
+    let mut pen = Pen { bytes: id.to_le_bytes().to_vec(), ..Pen::default() };
     let n = width(&bounds);
     pen.put(n, 5);
     for value in bounds {
         pen.put_signed(value, n);
     }
-    pen.free = 0;
+    pen.align();
     pen.bytes.push(u8::try_from(fills.len()).ok()?);
     for colour in fills {
         pen.bytes.push(0);
@@ -395,5 +401,6 @@ pub fn write(id: u16, fills: &[Colour], outlines: &[Outline], right: bool) -> Op
         }
     }
     pen.put(0, 6);
+    pen.align();
     Some(pen.bytes)
 }

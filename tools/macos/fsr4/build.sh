@@ -188,8 +188,10 @@ if len(apple10.findall(source)) != 2:
 source = apple10.sub(r"winmac_apple10(\1)", source)
 path.write_text(source)
 sys.path.insert(0, str(here))
+import wide     # the wide last step where FSR 4 finds the exposure itself, as this title has it
 import net      # our own kernels for the network on the chips before the M5, each behind a name
 import ways     # and our own ways around the network
+wide.apply(out)
 ways.apply(out, net.apply(out))
 PY
 [ "$check" = 0 ] || exit 0

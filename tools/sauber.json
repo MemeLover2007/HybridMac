@@ -91,6 +91,14 @@
    "sum": "0e268238a923",
    "why": "two programs of our own for the steps around the FSR 4 runtime: they check and prepare the color and take the brightness of the tiles"
   },
+  "tools/macos/fsr4/wide.py": {
+   "sum": "f41823121a3b",
+   "why": "our own text for the wide last step of FSR 4 on the M5: the matrix product, which lane takes which pixel and the check of that; the rest of the step and its numbers are read on the player's Mac"
+  },
+  "tools/macos/tests/wide-post.sh": {
+   "sum": "0ae3e7401007",
+   "why": "made-up lines in the place of two steps, for the check of wide.py"
+  },
   "tools/metal/bridge/fg-guard.h": {
    "sum": "d2c590a598b2",
    "why": "the guard of a made picture for frame generation, from the public WinMac, 667c877"

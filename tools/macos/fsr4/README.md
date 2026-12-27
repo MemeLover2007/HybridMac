@@ -111,6 +111,17 @@ compiler. The adapter proves from the weights at hand that no sum leaves the 24
 bits FP32 holds exactly. If that fails, or a kernel does not compile, the port's
 own steps stay.
 
+## The port straight from its author
+
+Setup can also load the port itself (tools/einrichten). Its release crossover-v4.8
+has two faster steps only for titles that hand over an exposure. This title leaves
+the exposure to FSR 4. `wide.py` makes both steps for it from the texts the release
+does hold: the wide last step of the M5, and the first step that `in_direct` needs on
+the chips before. On an M5 Pro a picture from 1280 x 720 to 1920 x 1080 takes 1.06 ms
+with them instead of 1.17 ms, and it is the same byte for byte. Every text it reads
+and every one it writes has a fixed checksum. If one is another, the release computes
+as it came. Nothing that was loaded is run for this: `wide.py` only reads it.
+
 ## Separate v4.8 installation
 
 The launcher can pick a prepared v4.8 bridge for the Series X temporal

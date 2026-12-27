@@ -128,7 +128,7 @@ converts it for Metal, computes a few test pictures without a window and deletes
 finished is used; click again, and it goes on where it stopped. After an update Setup makes the converted files again by itself, without a download.
 
 **Redstone is made for the M5.** The chips before it compute the same network in another way. On one M5 Pro that way took about twice as long for each picture in
-between, 4.8 instead of 2.4 ms. Nobody has measured an M1 to M4 yet, and they take longer than that.
+between, 4.5 instead of 2.1 ms in a small test without the game. Nobody has measured an M1 to M4 yet, and they take longer than that.
 
 If there is a WinMac on this Mac that has FSR 4, there is nothing to do for FSR 4: Setup and every update copy it from there, test it on your graphics
 chip in a few seconds and build it in. WinMac itself is not changed, and you can delete it later. Only a folder in another place that you once gave Setup with `--fsr4` stays in use without a copy: run

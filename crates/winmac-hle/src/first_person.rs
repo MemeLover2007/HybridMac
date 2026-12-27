@@ -20,21 +20,23 @@ static ON: AtomicBool = AtomicBool::new(false);
 static OWED: AtomicBool = AtomicBool::new(false);
 static HELD: Mutex<Held> = Mutex::new(Held(None));
 
-/// The view whose number was changed (by its address, which is only compared) and the number the title had there.
-struct Held(Option<(usize, u32)>);
+/// The number the title's view had before it was changed, as long as it is owed.
+struct Held(Option<u32>);
 
 impl Held {
-    /// The number to write into the view at `at`, which has `now`, if it is to change.
-    fn settle(&mut self, on: bool, first: u32, at: usize, now: u32) -> Option<u32> {
-        // What was kept of another view is nothing to this one.
-        let kept = self.0.take().filter(|&(view, _)| view == at);
+    /// The number to write into the view, which has `now`, if it is to change.
+    fn settle(&mut self, on: bool, first: u32, now: u32) -> Option<u32> {
         if on {
-            // Whatever the title has chosen meanwhile is what it gets back.
-            self.0 = if now == first { kept } else { Some((at, now)) };
+            // Whatever the title has chosen meanwhile is what it gets back. Where first person is there already, the number is
+            // ours, also in a view the title has made anew out of the one before: what is owed stays owed, or nobody could
+            // leave first person again.
+            if now != first {
+                self.0 = Some(now);
+            }
             (now != first).then_some(first)
         } else {
             // Not over a choice the title has made since.
-            kept.map(|(_, number)| number).filter(|_| now == first)
+            self.0.take().filter(|_| now == first)
         }
     }
 }
@@ -80,20 +82,24 @@ pub unsafe fn choosing(first: u32, view: impl FnOnce() -> *mut u32) {
     }
     let mut held = HELD.lock().unwrap_or_else(|e| e.into_inner());
     // SAFETY: by contract.
-    if let Some(new) = held.settle(on(), first, number.addr(), unsafe { number.read_unaligned() }) {
+    if let Some(new) = held.settle(on(), first, unsafe { number.read_unaligned() }) {
         // SAFETY: by contract.
         unsafe { number.write_unaligned(new) };
     }
     OWED.store(held.0.is_some(), Ordering::Release);
 }
 
+/// Held by every test that switches it: they run at the same time.
+#[cfg(test)]
+pub(crate) static TESTED: Mutex<()> = Mutex::new(());
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     /// A made-up view: the title's own numbers are 0 to 3, first person is 7.
-    fn after(held: &mut Held, on: bool, at: usize, number: &mut u32) -> u32 {
-        if let Some(new) = held.settle(on, 7, at, *number) {
+    fn after(held: &mut Held, on: bool, number: &mut u32) -> u32 {
+        if let Some(new) = held.settle(on, 7, *number) {
             *number = new;
         }
         *number
@@ -102,34 +108,50 @@ mod tests {
     #[test]
     fn the_titles_view_comes_back() {
         let (mut held, mut number) = (Held(None), 1);
-        assert_eq!(after(&mut held, false, 0x10, &mut number), 1);
-        assert_eq!(after(&mut held, true, 0x10, &mut number), 7);
+        assert_eq!(after(&mut held, false, &mut number), 1);
+        assert_eq!(after(&mut held, true, &mut number), 7);
         // Its own number is not taken for the title's at the second look.
-        assert_eq!(after(&mut held, true, 0x10, &mut number), 7);
+        assert_eq!(after(&mut held, true, &mut number), 7);
         // The title chooses another view meanwhile: first person stays, and that one comes back.
         number = 3;
-        assert_eq!(after(&mut held, true, 0x10, &mut number), 7);
-        assert_eq!(after(&mut held, false, 0x10, &mut number), 3);
+        assert_eq!(after(&mut held, true, &mut number), 7);
+        assert_eq!(after(&mut held, false, &mut number), 3);
         assert!(held.0.is_none());
-        assert_eq!(after(&mut held, false, 0x10, &mut number), 3);
+        assert_eq!(after(&mut held, false, &mut number), 3);
+    }
+
+    /// The title makes its view anew, after a scene or a death say, and takes the number over from the one before.
+    #[test]
+    fn the_titles_view_comes_back_in_a_new_view_too() {
+        for seen_in_between in [true, false] {
+            let (mut held, mut old) = (Held(None), 1);
+            assert_eq!(after(&mut held, true, &mut old), 7);
+            let mut new = old;
+            if seen_in_between {
+                assert_eq!(after(&mut held, true, &mut new), 7);
+            }
+            assert_eq!(after(&mut held, false, &mut new), 1);
+            assert!(held.0.is_none());
+        }
     }
 
     #[test]
-    fn nothing_is_written_over_a_later_choice_or_into_another_view() {
+    fn nothing_is_written_over_a_later_choice() {
         // The title chose again between the last look and the switch.
         let (mut held, mut number) = (Held(None), 1);
-        after(&mut held, true, 0x10, &mut number);
+        after(&mut held, true, &mut number);
         number = 2;
-        assert_eq!(after(&mut held, false, 0x10, &mut number), 2);
-        // Another view took the first one's place: it had 7 of its own and keeps it.
-        let (mut held, mut number, mut other) = (Held(None), 1, 7);
-        after(&mut held, true, 0x10, &mut number);
-        assert_eq!(after(&mut held, false, 0x20, &mut other), 7);
+        assert_eq!(after(&mut held, false, &mut number), 2);
         assert!(held.0.is_none());
+        // Its own first person, chosen while nothing was owed, stays its own.
+        number = 7;
+        assert_eq!(after(&mut held, false, &mut number), 7);
+        assert_eq!((after(&mut held, true, &mut number), after(&mut held, false, &mut number)), (7, 7));
     }
 
     #[test]
     fn the_view_is_asked_only_while_there_is_something_to_do() {
+        let _alone = TESTED.lock().unwrap_or_else(|e| e.into_inner());
         let mut number = 1u32;
         let at: *mut u32 = &mut number;
         let asked = |on: bool| {

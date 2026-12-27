@@ -12,7 +12,7 @@
 
 use std::time::{Duration, Instant};
 
-use super::options::{Page, When};
+use super::options::{Page, Target, When};
 use winmac_gpu::overlay::{self, Band, Panel, Row, Span, Tone};
 
 use super::{Pick, State, file, save, state};
@@ -281,6 +281,10 @@ fn act_on(s: &mut State, act: u32) {
 fn change(s: &mut State, o: usize, to: Pick) {
     let opt = &mut s.opts[o];
     if opt.wanted == to {
+        // F7 and a controller switch first person past the menu: chosen once more, the same choice holds again.
+        if opt.def.target == Target::FirstPerson {
+            super::ours(opt.def.target, opt.written());
+        }
         return;
     }
     let (was, def) = (opt.text(opt.wanted), opt.def);
@@ -575,6 +579,22 @@ mod page_tests {
             assert!(step(&mut s, held | CONFIRM));
             assert_eq!((s.menu.asked, s.menu.ending), (None, false));
         }
+    }
+
+    /// F7 has switched it meanwhile: the choice the menu already shows counts all the same.
+    #[test]
+    fn the_same_choice_of_first_person_holds_again() {
+        let _alone = crate::first_person::TESTED.lock().unwrap_or_else(|e| e.into_inner());
+        let mut s = fresh();
+        let o = s.opts.iter().position(|o| o.def.target == Target::FirstPerson).unwrap();
+        for on in [false, true] {
+            let to = SETTINGS.iter().find(|d| d.target == Target::FirstPerson).unwrap().choices.iter().position(|c| (c.value != 0.0) == on);
+            s.opts[o].wanted = to;
+            crate::first_person::set(!on);
+            change(&mut s, o, to);
+            assert_eq!(crate::first_person::on(), on);
+        }
+        crate::first_person::set(false);
     }
 
     /// Down and the button: the title ends, and from then on it and the menu get no input.

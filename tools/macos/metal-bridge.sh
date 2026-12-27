@@ -4681,6 +4681,15 @@ static u64 rs_depth_no[2], rs_depth_count, rs_depth_used;     // which picture e
 static id<MTLBuffer> rs_wires;         // the whole wires of a picture (wire-overlay.h), and which picture's: written with its upscale, read at its present
 static u64 rs_wires_no;
 static uint32_t rs_wires_size[2];      // of the picture they are on
+// WINMAC_REDSTONE_CLEAN=1: a last step of our own, which looks up what is covered, in place of AMD's. Not good enough yet: at speed it leaves hard edges behind the car
+// that is followed.
+static int rs_own(void)
+{
+    static _Atomic int own = -1;
+    int is = atomic_load_explicit(&own, memory_order_relaxed);
+    if (is < 0) { const char *e = getenv("WINMAC_REDSTONE_CLEAN"); is = e && strcmp(e, "1") == 0; atomic_store_explicit(&own, is, memory_order_relaxed); }
+    return is;
+}
 static u64 rs_motion_w, rs_motion_h, rs_motion_fmt, rs_motion_usage;
 static u64 rs_out_w, rs_out_h, rs_out_fmt, rs_out_usage;
 
@@ -6756,8 +6765,7 @@ static int rs_ready(MTLPixelFormat format, NSUInteger w, NSUInteger h, NSUIntege
 // 1: rs_out has the picture between `before` and `now`, 0: `now` begins a history, -1: nothing was encoded.
 static int rs_make(id<MTLCommandBuffer> cb, id<MTLTexture> now, id<MTLTexture> before, int fresh)
 {
-    static int own = -1;                         // Redstone's last step is one of our own, which looks up what is covered. WINMAC_REDSTONE_CLEAN=0: AMD's, for comparing
-    if (own < 0) { const char *e = getenv("WINMAC_REDSTONE_CLEAN"); own = !e || strcmp(e, "0") != 0; }
+    const int own = rs_own();
     id<MTLTexture> depth = rs_depth[rs_turn], old = own && !fresh && rs_depth_no[!rs_turn] == rs_depth_used ? rs_depth[!rs_turn] : nil;
     struct redstone_picture r = { .now = now, .before = before, .depth = depth, .depth_before = old, .motion = rs_motion, .out = rs_out,
                                   .fence = fence, .fov = fg_snap_fov, .reset = fresh };
@@ -16111,7 +16119,7 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
                 id<MTLTexture> cov_tex = o[0] ? OBJ(o[0]) : nil;
                 id<MTLTexture> dst_tex = o[1] ? OBJ(o[1]) : nil;
                 int listed = 0;
-                // AMD Redstone's depth and motion were taken from the upscale just ahead of this: it gets every pixel of a wire as well.
+                // AMD Redstone's depth and motion were taken from the upscale just ahead of this: the last step of our own gets every pixel of a wire as well.
                 if (cov_tex.pixelFormat == MTLPixelFormatRGBA16Float && fg_snap_depth_rev && atomic_load_explicit(&fg_snap_valid, memory_order_acquire) == 2) {
                     if (!rs_wires) rs_wires = [device newBufferWithLength:REDSTONE_WIRES_BYTES options:MTLResourceStorageModePrivate | MTLResourceHazardTrackingModeUntracked];
                     listed = rs_wires != nil && wire_program(WIRES_BEGIN) != nil;

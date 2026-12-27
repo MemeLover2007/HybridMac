@@ -15,13 +15,13 @@
 //! sub-pixel wire against bright sky stays a smooth, anti-aliased line once the title tone-maps.
 //!
 //! AMD Redstone makes its pictures in between from depth and motion at render size, where such a wire is there only in places: it comes
-//! out in pieces. With Redstone's files there the coverage target keeps in its alpha how near each wire is, and the resolve hands the
-//! whole wires on to it ([`keeps_depth`]).
+//! out in pieces. With Redstone's files there and a last step of our own in it (`WINMAC_REDSTONE_CLEAN=1`; AMD's hardly gains by them) the
+//! coverage target keeps in its alpha how near each wire is, and the resolve hands the whole wires on to it ([`keeps_depth`]).
 //!
 //! Adapted from earlier GPL-3.0-or-later projects (see NOTICE).
 //!
 //! Switches (read once):
-//! - `WINMAC_WIRE_MOTION=0`: AMD Redstone does not get the whole wires.
+//! - `WINMAC_WIRE_MOTION=0`: AMD Redstone does not get the whole wires with a last step of our own either.
 //! - `WINMAC_WIRE_OVERLAY=1`: on (off by default; unset or `0`: off).
 //! - `WINMAC_WIRE_OVERLAY_COLOR=r,g,b` (or one value): linear colour wires darken toward (0.05).
 //! - `WINMAC_WIRE_OVERLAY_SAMPLES=1|4|9`: draws per wire at sub-pixel offsets (9, a 3x3 grid).
@@ -106,19 +106,23 @@ fn sample_offsets(n: u32) -> Vec<(f32, f32)> {
     (0..grid * grid).map(|i| (first + (i % grid) as f32 * step, first + (i / grid) as f32 * step)).collect()
 }
 
-/// Whether the coverage target keeps the wires' depth as well, for AMD Redstone: its files are there (they may be switched on while the
-/// title runs), the output is the only one it makes pictures for, and nothing says otherwise.
+/// Whether the coverage target keeps the wires' depth as well, for AMD Redstone: a last step of our own is asked for, its files are there
+/// (they may be switched on while the title runs), the output is the only one it makes pictures for, and nothing says otherwise.
 pub(crate) fn keeps_depth() -> bool {
     static KEEPS: OnceLock<bool> = OnceLock::new();
     *KEEPS.get_or_init(|| {
-        let [root, output, motion] = ["WINMAC_REDSTONE_ROOT", "WINMAC_OUTPUT", "WINMAC_WIRE_MOTION"].map(std::env::var_os);
-        keeps(root.as_deref(), output.as_deref(), motion.as_deref())
+        let [own, root, output, motion] =
+            ["WINMAC_REDSTONE_CLEAN", "WINMAC_REDSTONE_ROOT", "WINMAC_OUTPUT", "WINMAC_WIRE_MOTION"].map(std::env::var_os);
+        keeps(own.as_deref(), root.as_deref(), output.as_deref(), motion.as_deref())
     })
 }
 
-/// [`keeps_depth`] by its three switches. At a larger output the depth would take 22 MB (1440p) or 50 MB (4K) for nothing.
-fn keeps(root: Option<&OsStr>, output: Option<&OsStr>, motion: Option<&OsStr>) -> bool {
-    root.is_some_and(|r| !r.is_empty()) && output.is_none_or(|o| o == "1920x1080") && motion.is_none_or(|m| m != "0")
+/// [`keeps_depth`] by its four switches. At a larger output the depth would take 22 MB (1440p) or 50 MB (4K) for nothing.
+fn keeps(own: Option<&OsStr>, root: Option<&OsStr>, output: Option<&OsStr>, motion: Option<&OsStr>) -> bool {
+    own.is_some_and(|o| o == "1")
+        && root.is_some_and(|r| !r.is_empty())
+        && output.is_none_or(|o| o == "1920x1080")
+        && motion.is_none_or(|m| m != "0")
 }
 
 /// The coverage target's format: coverage in red, with [`keeps_depth`] the nearest wire's reversed depth in alpha.
@@ -341,13 +345,15 @@ mod tests {
     use super::*;
 
     #[test]
-    fn depth_is_kept_only_where_redstone_makes_pictures() {
+    fn depth_is_kept_only_where_redstone_makes_pictures_with_our_last_step() {
         let keeps = |root: &str, output: Option<&str>, motion: Option<&str>| {
-            super::keeps(Some(root.as_ref()), output.map(str::as_ref), motion.map(str::as_ref))
+            super::keeps(Some("1".as_ref()), Some(root.as_ref()), output.map(str::as_ref), motion.map(str::as_ref))
         };
         assert!(keeps("/a", None, None) && keeps("/a", Some("1920x1080"), Some("1")));
         assert!(!keeps("/a", Some("2560x1440"), None) && !keeps("/a", Some("3840x2160"), None) && !keeps("/a", None, Some("0")));
-        assert!(!keeps("", None, None) && !super::keeps(None, None, None));
+        assert!(!keeps("", None, None) && !super::keeps(Some("1".as_ref()), None, None, None));
+        // AMD's own last step, as it is without a word: no depth is kept for it
+        assert!(!super::keeps(None, Some("/a".as_ref()), None, None) && !super::keeps(Some("0".as_ref()), Some("/a".as_ref()), None, None));
     }
 
     #[test]

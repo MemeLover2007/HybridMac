@@ -344,7 +344,7 @@ fn key_rows(keys: &[(&'static str, String)]) -> Vec<Vec<Span>> {
         return Vec::new();
     }
     let half = keys.len().div_ceil(2);
-    let mut rows = vec![Vec::new(), vec![span(LABEL_AT, "The game shows a controller's buttons. Their keys, as on a US keyboard:", Tone::Dim)]];
+    let mut rows = vec![Vec::new(), vec![span(LABEL_AT, "A controller's buttons and their keys, as on a US keyboard:", Tone::Dim)]];
     for n in 0..half {
         let mut spans = Vec::new();
         for (column, i) in [(LABEL_AT, n), (KEYS_AT, n + half)] {

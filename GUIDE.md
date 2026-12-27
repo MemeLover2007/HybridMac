@@ -261,7 +261,7 @@ When you choose **Keyboard and mouse** for the first time, HybridMac shows the m
 The letters stand for the places on a US keyboard. On a French keyboard you walk with Z Q S D, which are in the same places. On a German one look behind
 is the key with Y on it.
 
-The game only knows controllers, so its hints show the buttons in the middle column. The right column is for the game's own control scheme **Default**,
+The game only knows controllers, so its hints show the buttons in the middle column, unless **Button symbols** (below) puts keys there. The right column is for the game's own control scheme **Default**,
 which it starts with. Did you choose **Classic** in the game (Pause, Settings, Control Scheme)? Then set **Control scheme in the game** to `classic` on
 the Controls page of HybridMac's menu (**F10**), and Shift, Space, Control, C and R do the same as before: on foot at once, in a car when you have
 pressed **G** (below). There is no such setting for Left-Handed.
@@ -283,9 +283,12 @@ View and Menu pressed together open and close the menu (on a DualSense the two s
 
 **Button symbols** under **Game** in HybridMac's window says what the game's own hints show, in its menus and while you play. **Automatic** goes by what you
 play with when the game starts: the keys for keyboard and mouse, PlayStation's symbols for a DualSense or DualShock 4, otherwise the Xbox buttons the game
-has itself. With keys, the hints show one key for each button, and always the one on foot. The D-pad and the sticks stay as they are. It needs the title
-notes that Setup can get. Without them the game keeps its Xbox buttons. We have seen both in
-the game's menus on our M5 Pro.
+has itself. The symbols then stay until you end the game, also when you change between a controller and the keyboard. With keys, the hints show one key for
+each button, with the letter that your own keyboard has on it, and only a key that does the same on foot and with the driving keys. For the triggers that is
+**U** and **O**, because the mouse buttons change in a car. The D-pad and the sticks stay as they are. With `classic` so do X and the left stick pressed,
+because their keys change places in a car. If you change **Control scheme in the game**, the hints follow at the next start. All of this needs the title notes
+that Setup can get. Without them the game keeps its Xbox buttons. Both kinds of symbols were in the game in short test drives on 27 Dec 2026. Nobody has
+played longer with them yet.
 
 **First person** is the game's own view for it. Turn it on under **Game** in HybridMac's window, and in the game press **F7** (fn+F7 on a MacBook) to switch
 it, or both shoulder buttons with the D-pad down (L1, R1 and down on a DualSense). It is on the page **Game** of the menu too. Off again, you get the view back

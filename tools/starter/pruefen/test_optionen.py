@@ -1723,6 +1723,15 @@ class RedstoneGehtAn(MitAuswahl):
         self.gespeichert()
         self.assertEqual((self.fenster('--choice', '{"output": "1440p"}', '--save'), self.stand()), (('off', False), ('off', False)))
 
+    def test_hdr_bleibt(self):
+        """HDR und Zwischenbilder gehen nicht zusammen. Wer HDR an hat oder es im selben Zug anmacht, behaelt es, und der Wechsel wartet"""
+        redstone_ordner(self.d)
+        for vorher, worte in (('on', ()), ('on', ('--hud', 'apple')), ('off', ('--hdr', 'on'))):
+            self.gespeichert(hdr=vorher)
+            self.assertNotIn(umstieg.SATZ_REDSTONE, self.rufen('start', *worte))
+            self.assertEqual((self.gestartet['hdr'], self.gestartet['frame_generation'], self.stand()), ('on', 'off', ('off', False)), worte)
+        self.assertEqual((self.fenster(), self.fenster('--choice', '{"hdr": "off"}', '--save'), self.stand()), (('off', False), ('redstone', True), ('redstone', True)))
+
     def test_der_benchmark_merkt_sich_nichts(self):
         redstone_ordner(self.d)
         self.assertNotIn(json.dumps(umstieg.SATZ_REDSTONE), self.rufen('start', '--benchmark', 'x', '--for-app'))

@@ -47,8 +47,8 @@ def redstone_merker(orte):
 
 
 def redstone_kommt(lage, wunsch):
-    """Geht Redstone hier von selbst an, sobald es da ist?"""
-    return lage.fuer_redstone and wunsch['frame_generation'] == 'off' and not lage.bilder_gewaehlt and not redstone_merker(lage.orte).exists()
+    """Geht Redstone hier von selbst an, sobald es da ist? Nicht bei HDR: Beides zugleich geht nicht, und HDR hat jemand selbst gewaehlt."""
+    return lage.fuer_redstone and (wunsch['frame_generation'], wunsch['hdr']) == ('off', 'off') and not lage.bilder_gewaehlt and not redstone_merker(lage.orte).exists()
 
 
 def gelesen(lage, wunsch, klar=()):
@@ -60,8 +60,8 @@ def gelesen(lage, wunsch, klar=()):
     fassung = klar['version'] if 'version' in klar else wunsch['version']
     lage.log_umgestellt = wunsch['log'] == 'off' and not lage.log_gewaehlt and fassung != 'original' and not log_merker(lage.orte).exists() and darf
     wunsch = dict(wunsch, **dict(controller='dualsense') if lage.umgestellt else {}, **dict(log='on') if lage.log_umgestellt else {})
-    lage.redstone_umgestellt = darf and fassung != 'original' and redstone_kommt(lage, wunsch) and (
-        lage.redstone_empfohlen(o.angepasst(dict(wunsch, **{n: o.wert_lesen(n, w) for n, w in klar.items()} if klar else {}), lage)[0]))
+    dann = dict(wunsch, **o.gemerkt(dict(klar)))        # was davon nicht geht, sagt gleich der, der danach fragt
+    lage.redstone_umgestellt = darf and fassung != 'original' and redstone_kommt(lage, dann) and lage.redstone_empfohlen(o.angepasst(dann, lage)[0])
     return dict(wunsch, frame_generation='redstone') if lage.redstone_umgestellt else wunsch
 
 

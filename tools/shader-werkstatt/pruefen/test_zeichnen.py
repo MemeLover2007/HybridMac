@@ -657,12 +657,12 @@ class Triangles(unittest.TestCase):
         self.assertGreater(min(gone, stay, early), 15)
 
     def test_a_reading_that_asks_for_the_length_first(self):
-        """On M1 to M4 Apple's converter puts "long enough ? buffer : nothing" in front of a reading. On M3 and M4 the question goes along with it."""
+        """On M1 to M4 Apple's converter puts "long enough ? buffer : nothing" in front of a reading. Behind the step "grenze" the question goes along with it."""
         root = '  %r0 = getelementptr inbounds i32, ptr addrspace(2) %table, i64 40\n  %root = load i32, ptr addrspace(2) %r0, align 4\n  %ra = zext i32 %root to i64\n'
         body = START+MINE+root+word('x', 'head', '%ra')+ASKED+corners('%i', '%x', '%i')+END
         for turned in (False, True):
             self.early(lengths(body, turned), 2, 'grenze,fest=64')
-            self.early(lengths(body, turned), 0)                   # an M1 or M2: the step before it is not in the recipe, and the reading stays where it is
+            self.early(lengths(body, turned), 0)                   # without the step before it the reading stays where it is
         self.early(lengths(body).replace('icmp ult i64 %ra,', 'icmp ult i64 %at,'), 1, 'grenze,fest=64')       # the answer is another one for every thread
         z, wrong = collections.Counter(), [0, 0]
         for seed in range(40):

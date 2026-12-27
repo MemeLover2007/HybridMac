@@ -282,7 +282,7 @@ class Readings(unittest.TestCase):
         self.assertEqual(left(new)[1], 0)
 
     def test_it_is_the_first_step_for_every_kind(self):
-        """Only the rule for the length checks of M3 and M4 stands before it. On every other chip that one is not in the recipe."""
+        """Only the rule for the length checks of M1 to M4 stands before it. On an M5 that one is not in the recipe."""
         for kind, recipe in verbessern.REZEPTE['full'].items():
             self.assertEqual(recipe.split(',')[:2], ['grenze', 'raute'], kind)
             self.assertEqual(kette.rezept_fuer(recipe, BEWEISE).split(',')[0], 'raute', kind)

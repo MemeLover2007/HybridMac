@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
 # SPDX-FileCopyrightText: 2026 bobaknabe (https://github.com/TheHandsomeShr3k). Additional terms: NOTICE
-"""Tests for the rule for the length checks of M3 and M4 (optimierer/irgrenze.py). All programs are written by hand for these tests or made up by chance.
+"""Tests for the rule for the length checks of M1 to M4 (optimierer/irgrenze.py). All programs are written by hand for these tests or made up by chance.
 
   /usr/bin/python3 -I -B tools/shader-werkstatt/pruefen/test_grenze.py [--chance NUMBER [FIRST]]
 
@@ -270,11 +270,11 @@ class Lengths(unittest.TestCase):
         for recipe in (*recipes['full'].values(), *recipes['careful'].values()):
             self.assertEqual(recipe.split(',')[0], 'grenze')
             self.assertEqual(kette.rezept_fuer(recipe, BEWEISE), recipe[len('grenze,'):])
-            self.assertEqual(kette.rezept_fuer(recipe, (*BEWEISE, 'apple9')), recipe)
+            self.assertEqual(kette.rezept_fuer(recipe, (*BEWEISE, 'checks')), recipe)
         run = unittest.mock.Mock(proben=lambda: ())
         for family in (1007, 1008, 1009, 1010):
             run.w.familie = family
-            self.assertEqual(werkstatt.Lauf.beweise(run), ('apple9',) if family == 1009 else ())
+            self.assertEqual(werkstatt.Lauf.beweise(run), ('checks',) if family < 1010 else ())
 
     def test_programs_made_up_by_chance(self):
         z = collections.Counter()

@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""irgrenze.py: Laengenpruefungen, die Apples Umwandler vor Lesungen mit festem Abstand setzt. Nur M3 und M4 (kette.py, CHIP); alle Programmarten.
+"""irgrenze.py: Laengenpruefungen, die Apples Umwandler vor Lesungen mit festem Abstand setzt. Nur M1 bis M4 (kette.py, CHIP); alle Programmarten.
 
 Woher: Fuer M1 bis M4 laesst die Bruecke Apples Umwandler vor jeden Zugriff auf einen rohen oder strukturierten Puffer eine Pruefung bauen, fuer den M5 nie:
     reicht = Laenge des Puffers > fester Abstand          (oder: gerechneter Abstand < Laenge)
@@ -87,7 +87,7 @@ def pruefungen(m):
 def grenze(m):
     Z=collections.Counter();P=pruefungen(m)
     if not P: return Z
-    m.geprueft=True                                                # hier stehen Pruefungen, und das Rezept ist fuer M3 oder M4: "fest" (irfest) nimmt sie mit
+    m.geprueft=True                                                # hier stehen Pruefungen, und das Rezept ist fuer M1 bis M4: "fest" (irfest) nimmt sie mit
     U=collections.defaultdict(list)
     for e in m.ein:
         for v in dict.fromkeys(e.werte()): U[v].append(e)

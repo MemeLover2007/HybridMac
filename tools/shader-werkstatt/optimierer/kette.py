@@ -3,7 +3,7 @@
 diesem Mac aus der eigenen Spielkopie entstanden ist; hier steht kein Shader und keine Kennung eines Shaders.
 
 Rezept = Text wie "entkette,exakt4=2,need,konst=64" ; Reihenfolge wie angegeben, +WORT = Zusatz, =ZAHL = Wert.
-  grenze     Laengenpruefung vor Lesungen mit festem Abstand weg (irgrenze). Nur auf M3 und M4 (CHIP). Als allererster Schritt: Die anderen Regeln sind an Dateien
+  grenze     Laengenpruefung vor Lesungen mit festem Abstand weg (irgrenze). Nur auf M1 bis M4 (CHIP). Als allererster Schritt: Die anderen Regeln sind an Dateien
              ohne Pruefung entstanden, und "konst" und "fest" finden hinter einer Pruefung nichts
   entkette   verschachtelte Minimum-Ketten der Uebersetzung aufloesen (irentkette)
   exakt4     Schutzformen der Uebersetzung durch gleichwertige kuerzere ersetzen (irexakt4), +fminform = zweite Schreibweise, Zahl = Durchgaenge
@@ -66,7 +66,7 @@ COMPUTE = ('Compute', 'Kernel')
 BEWEIS = {'raute': 'reads', 'entkette': 'zeros', 'exakt': 'zeros', 'exakt4': 'zeros', 'knapp': 'short', 'teile': 'reciprocal', 'halb': 'halves'}
 
 # Diese Schritte sind nur fuer Chips, von denen die Werkstatt das hier Genannte weiss (werkstatt.py, beweise). Anderswo stehen sie nicht im Rezept.
-CHIP = {'grenze': 'apple9'}
+CHIP = {'grenze': 'checks'}
 
 
 def exakt(m, w, zus):

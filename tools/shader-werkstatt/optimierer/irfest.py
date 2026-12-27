@@ -10,8 +10,8 @@ Bedingungen je Lesung:
   2. das Programm schreibt selbst in keinen Puffer (sonst bleibt die Datei unveraendert)
   3. Spur 0 jeder Gruppe kommt sicher an dieser Lesung vorbei: es wird also keine Adresse gelesen, die nicht ohnehin gelesen wird
   4. hoechstens BUDGET Worte, haeufigste zuerst
-Auf M1 bis M4 steht vor der Lesung oft die Frage, ob der Puffer lang genug ist ("reicht ? Anfang : null"). Hinter dem Schritt "grenze", also auf M3 und M4, zieht sie mit um: Auch sie haengt
-dann nur an solchen Werten (Bedingung 1), und gelesen wird in beiden Faellen dieselbe Adresse wie vorher. Auf M1 und M2 bleibt eine solche Lesung, wo sie ist; dort hat das niemand gemessen."""
+Auf M1 bis M4 steht vor der Lesung oft die Frage, ob der Puffer lang genug ist ("reicht ? Anfang : null"). Hinter dem Schritt "grenze" zieht sie mit um: Auch sie haengt
+dann nur an solchen Werten (Bedingung 1), und gelesen wird in beiden Faellen dieselbe Adresse wie vorher."""
 import collections
 import re
 

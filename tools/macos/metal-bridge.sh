@@ -17982,9 +17982,12 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
                     nq_haupt_wartet();
                     u64 dv = ++m4_drain_val;
                     [m4_queue signalEvent:m4_drain_event value:dv];
-                    [m4_drain_event waitUntilSignaledValue:dv timeoutMS:5000];
+                    static int spaet;
+                    if (!hg_reached(m4_drain_event, dv, 5000000000ull) && spaet++ < 8)
+                        fprintf(stderr, "winmac_metal: WINMAC_DRAIN_BEFORE: the GPU was not through after 5 s (the event is at %llu, it waits for %llu): the work goes on all the same\n",
+                                (unsigned long long)m4_drain_event.signaledValue, (unsigned long long)dv);
                     if (m4_pres_done_event && m4_q4_pres_waited < m4_pres_done_val) {
-                        [m4_pres_done_event waitUntilSignaledValue:m4_pres_done_val timeoutMS:5000];
+                        hg_reached(m4_pres_done_event, m4_pres_done_val, 5000000000ull);
                         m4_q4_pres_waited = m4_pres_done_val;
                     }
                     m4_pres_inflight_ov = 0;

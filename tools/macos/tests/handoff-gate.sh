@@ -129,6 +129,18 @@ int main(int argc, char **argv)
     atomic_store(&reached, 9);
     settle(9);
     assert(at_time[8] - then < 50000000ull);
+    {   // The processor's own wait (WINMAC_DRAIN_BEFORE without ":cut") goes the same way: over at once if the event is there, at its limit without it, and soon after it although nobody wakes it
+        then = now_ns();
+        assert(hg_reached(m4_handoff_event, 9, 5000000000ull) && now_ns() - then < 20000000ull);
+        then = now_ns();
+        assert(!hg_reached(m4_handoff_event, 10, 40000000ull) && now_ns() - then >= 40000000ull && now_ns() - then < 200000000ull);
+        pthread_t frame;
+        then = now_ns();
+        pthread_create(&frame, NULL, later, (void *)(uintptr_t)10);
+        assert(hg_reached(m4_handoff_event, 10, 5000000000ull) && now_ns() - then < 200000000ull);
+        pthread_join(frame, NULL);
+        atomic_store(&reached, 9);
+    }
     atomic_store(&deaf, 0);
 
     then = now_ns();                                // the event never comes: after half a second the order goes all the same, and the next one gets its own half second

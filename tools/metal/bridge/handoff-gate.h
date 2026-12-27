@@ -24,12 +24,12 @@ static _Atomic u64 hg_in, hg_out;                    // orders held back since t
 static _Atomic u64 hg_late;                          // of them without the event, after HG_LIMIT
 static dispatch_semaphore_t hg_there;
 
-// Whether `event` comes as far as `value` within HG_LIMIT. Many short waits, and after each the event is read: should macOS forget to wake this thread, that costs two milliseconds.
-static int hg_reached(id<MTLSharedEvent> event, u64 value)
+// Whether `event` comes as far as `value` within `limit` ns. Many short waits, and after each the event is read: should macOS forget to wake this thread, that costs two milliseconds.
+static int hg_reached(id<MTLSharedEvent> event, u64 value, u64 limit)
 {
     const u64 from = now_ns();
     while (event.signaledValue < value) {
-        if (now_ns() - from > HG_LIMIT) return 0;
+        if (now_ns() - from > limit) return 0;
         [event waitUntilSignaledValue:value timeoutMS:2];
     }
     return 1;
@@ -55,7 +55,7 @@ static void *hg_thread(void *arg)
         dispatch_semaphore_wait(hg_there, DISPATCH_TIME_FOREVER);
         @autoreleasepool {
             const u64 at = atomic_load(&hg_out), from = now_ns();
-            const int came = hg_reached(m4_handoff_event, hg_value[at % HG_ROOM]);
+            const int came = hg_reached(m4_handoff_event, hg_value[at % HG_ROOM], HG_LIMIT);
             id<MTLCommandBuffer> order = hg_order[at % HG_ROOM];
             hg_order[at % HG_ROOM] = nil;
             [order commit];

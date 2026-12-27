@@ -15,7 +15,7 @@ Rezept = Text wie "entkette,exakt4=2,need,konst=64" ; Reihenfolge wie angegeben,
   ordnung    Berechnung vor die erste Benutzung ziehen, fuer Dateien, die schon im Original falsch geordnet sind (irordnung)
   sprung=32  Compute: Abschnitte, die nur unter einer Bedingung gebraucht werden, hinter einen echten Sprung (irsprung)
   maske      Compute: Masken, die schon gelten, nicht noch einmal hineinrechnen (irmaske). Hinter sprung
-  konst=64   Festwerte vorab lesen (irkonst2), Zahl der Worte
+  konst=64   Festwerte vorab lesen (irkonst2), Zahl der Worte. Nie aus Puffern, in die das Programm selbst schreibt
   netz       Mesh: das leere Dreieck, das die Uebersetzung zuerst in jeden Platz schreibt, weg, wo es sicher ueberschrieben wird (irnetz). Hinter zahl
   fest=64    Mesh: Lesungen, die fuer den ganzen Zeichenbefehl gleich sind, vorab statt je Ecke (irfest), Zahl der Worte
   spur       Fragment: "Wert der ersten Spur" weg, wo alle Spuren denselben Wert haben (irspur). Als erster Schritt

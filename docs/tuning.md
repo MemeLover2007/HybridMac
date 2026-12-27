@@ -239,7 +239,8 @@ it, and whether it is there for reading or writing, for every 256 bytes. The req
 other, and around shaders that work out addresses by themselves. To have little of that, a buffer of the game that lies across two pieces of memory now gets one address
 for everything, up to 256 MB a buffer (`WINMAC_M4_VIS_ALIAS_HOME=<MB>` changes that, `0` turns it off). This can take some more memory. Every few seconds a check looks at
 the addresses the shaders can see. If one was never noted, all barriers ask from then on, as with `1`, and the log says so. The log has two more lines a minute for it, `metal
-barriers by use` and `metal memory with two GPU addresses`. It ran in small tests and in a computed model on an M5 Pro, **never on an M3 or an M4**.
+barriers by use` and `metal memory with two GPU addresses`. On an M5 Pro it ran in small tests, in a computed model and for ten minutes in the game, taking turns with `2`:
+379 barriers a picture asked then, a third less than the 566 with `2` (counted). **It never ran on an M3 or an M4.**
 
 **Why M3 and M4 get `3`:** on an M3 Max and on an M4 Max the graphics chip stood still for about half a second after some minutes, and macOS ended the work in
 flight. Another project reported the same message on M3 and M4 chips, and no more of them with this request off, but two other settings had changed along with

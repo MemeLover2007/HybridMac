@@ -461,7 +461,7 @@ def parser():
     q = u.add_parser('game', help='show or choose your copy of the game')
     q.add_argument('path', nargs='?')
     q.set_defaults(los=spiel_waehlen)
-    q = u.add_parser('alias', help='for a test when the graphics chip hangs: 0 off, 1 everywhere, 2 only where it may be needed, 3 only where two addresses are used on the same bytes (for tests), auto what this Mac gets')
+    q = u.add_parser('alias', help='for a test when the graphics chip hangs: 0 off, 1 everywhere, 2 only where it may be needed, 3 only where two addresses are used on the same bytes, auto what this Mac gets')
     q.add_argument('value', choices=(*umgebung.ALIAS, 'auto'), nargs='?')
     q.set_defaults(los=alias_waehlen)
     q = u.add_parser('hanglog', help='for someone whose graphics chip hangs now and then: the session log says where it stopped. on, off, or nothing to see what holds')

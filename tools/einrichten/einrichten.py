@@ -1168,7 +1168,7 @@ class Setup:
         """Die Laufzeit aus dem WinMac `dort`, sonst von ihren Urhebern. Danach derselbe Weg: Kopie, Probe auf der Karte, umbenennen"""
         if not dort:
             self.amd_laden('fsr4-load', "Loading FSR 4 from AMD and the port's author", fsr4_netz.alle())
-            dort = fsr4_netz.stellen(self.geladen, self.geladen/'fsr4')
+            dort = fsr4_netz.stellen(self.geladen, self.geladen/'fsr4', lambda text: self.r.sag('note', text))
             if not laufzeit.kennt(dort) or not laufzeit.ganz(dort):
                 raise Abbruch('The loaded files do not fit together. They are not used.')
         self.fsr4_nehmen(dort)

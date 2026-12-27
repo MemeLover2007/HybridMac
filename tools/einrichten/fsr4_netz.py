@@ -9,11 +9,15 @@ Bei uns liegt davon nichts, hier stehen nur Namen, Orte, Groessen und Pruefsumme
 Jede Datei hat hier ihre feste Pruefsumme. Dieselben Fassungen kennt tools/macos/fsr4/build.sh."""
 import json
 import shutil
+import sys
 from pathlib import Path
 
 import stuecke
-from laufzeit import MODELL
+from laufzeit import BAU, MODELL
 from stuecke import Stueck
+
+sys.path.append(str(BAU.parent))
+import wide                                                          # noqa: E402
 
 REPO, COMMIT, MARKE = 'mfxswitch/omniscale', 'ac59c6b119623d1a5e5bdc110ba26979230fb785', 'crossover-v4.8'      # hiess frueher pikandchute/fsr4-native-macos; GitHub leitet um
 QUELLE = 'https://raw.githubusercontent.com/%s/%s/' % (REPO, COMMIT)
@@ -120,12 +124,13 @@ def alle():
 def holen(vorrat, ziel, sag=lambda text: None):
     """Laedt alles und legt es so nach `ziel`, wie der Port es ablegt. Rueckgabe: geladene Byte"""
     n = stuecke.holen(alle(), vorrat, sag)
-    stellen(vorrat, ziel)
+    stellen(vorrat, ziel, sag)
     return n
 
 
-def stellen(vorrat, ziel):
-    """Der Ordner der Laufzeit aus den Stuecken im Vorrat. Die Beschreibungen der Rechenschritte nennen das Modell mit festem Ort."""
+def stellen(vorrat, ziel, sag=lambda text: None):
+    """Der Ordner der Laufzeit aus den Stuecken im Vorrat. Die Beschreibungen der Rechenschritte nennen das Modell mit festem Ort. Zuletzt macht wide.py die zwei
+    schnelleren Schritte dazu, die in der Ausgabe fuer dieses Spiel fehlen. Geht das nicht, rechnet FSR 4 so, wie es kam."""
     ziel, da = Path(ziel), {s.sha256: s for s in alle()}
     shutil.rmtree(ziel, ignore_errors=True)
     modell = ziel/'build'/MODELL/GEWICHTE[0]
@@ -144,4 +149,6 @@ def stellen(vorrat, ziel):
     for n, wo, _, _, _, s in SCHRITTE:
         for x in wo:
             dazu(ziel/'build'/ORDNER[int(x)]/n, s)
+    if not wide.make(ziel):
+        sag('The two faster steps of FSR 4 could not be made. It computes the way its author published it, a little slower.')
     return ziel

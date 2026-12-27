@@ -50,6 +50,13 @@ class DieTafeln(unittest.TestCase):
         self.assertIn('%s  %s' % (da[simd], simd), text)
         self.assertIn(fsr4_netz.GEWICHTE[2], (laufzeit.BAU.with_name('README.md')).read_text(encoding='utf-8'))
 
+    def test_wide_py_findet_was_es_liest(self):
+        """Es macht die zwei schnelleren Schritte aus drei Texten dieser Ausgabe, mit genau diesen Summen"""
+        nr = str(fsr4_netz.ORDNER.index(fsr4_netz.wide.GRAPH))
+        da = {n: s for n, wo, _, _, _, s in fsr4_netz.SCHRITTE if nr in wo}
+        self.assertEqual({n: da.get(n) for n in fsr4_netz.wide.READ}, fsr4_netz.wide.READ)
+        self.assertFalse(set(fsr4_netz.wide.WRITTEN) & set(da))
+
     def test_fuer_jede_groesse_ist_alles_dabei(self):
         for nr, o in enumerate(fsr4_netz.ORDNER):
             namen = [n for n, wo, *_ in fsr4_netz.SCHRITTE if str(nr) in wo]
@@ -204,6 +211,22 @@ class VonAmd(Ausgedacht):
         code, z, fragen = self.lauf()                                 # noch einmal: nichts zu tun
         self.assertEqual((code, fragen, self.netz.gefragt, self.proben), (0, [], [], []), z)
         self.assertIn('are there already', z[-1]['text'])
+
+    def test_die_schnelleren_schritte(self):
+        """wide.py bekommt den fertigen Ordner, vor der Probe auf der Karte. Kann es sie nicht machen, steht das da, und FSR 4 kommt trotzdem"""
+        satz, dort = 'The two faster steps of FSR 4 could not be made.', []
+
+        def make(o):
+            self.assertEqual((self.proben, laufzeit.ganz(o)), ([], True))
+            dort.append(o)
+            return gut
+        for gut in (True, False):
+            with mock.patch.object(fsr4_netz.wide, 'make', make):
+                code, z, _ = self.lauf()
+            self.assertEqual((code, dort, laufzeit.ganz(self.fsr4)), (0, [self.heim/'geladen/fsr4'], True), z)
+            self.assertEqual([x['art'] for x in z if x.get('text', '').startswith(satz)], ['note']*(not gut))
+            dort.clear()
+            e.shutil.rmtree(self.fsr4)
 
     def test_nein_laedt_nichts(self):
         for antwort in ('no\n', ''):

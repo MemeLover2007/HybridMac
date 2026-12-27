@@ -184,8 +184,9 @@ from where, how big and under which licence. Without a yes nothing is loaded.
 `geladen`, and the next run goes on there. Nothing that was loaded is ever run, except SPIRV-Cross, which is compiled here from its source.
 
 `fsr4_netz.py` puts the FSR 4 files together the way the port keeps them. From there it goes the same way as a runtime from a WinMac, see the next
-section. Compared with WinMac's own copy the weights and tables are the same byte for byte. Two things differ: the steps are Metal text, which macOS
-compiles on this Mac the first time, and the wide last step WinMac's copy has for an M5 is not in the release. The picture is made by the port's normal steps then.
+section. Compared with WinMac's own copy the weights and tables are the same byte for byte. The steps are Metal text, which macOS compiles on this Mac the
+first time. Two faster steps are not in the release for this title; [wide.py](../macos/fsr4/wide.py) makes them from texts that are. If it cannot, Setup says so,
+and FSR 4 computes the way its author published it.
 
 `redstone.py` gives AMD's file to `tools/macos/redstone/convert.py`, which writes `redstone.wird`. `tools/macos/redstone/smoke.sh` computes a few small pictures
 on the graphics chip, without a window. Only then the folder gets its name, and AMD's file is deleted. `redstone.json` names the checksums of all

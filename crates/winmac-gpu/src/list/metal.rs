@@ -522,6 +522,8 @@ pub(crate) struct Recording {
     last_pass_stores: Vec<PassStoreRecord>,
     /// The open pass holds draws whose programs keep locks others go without (`crate::hair_atomic`).
     locks_alone: bool,
+    /// The shown picture this list has told the bridge to keep ([`Recording::keep_world`]; 0: none yet).
+    world_kept: usize,
     /// The open pass's colour targets, for the pipelines that draw into it (`crate::pipeline::targets`).
     pass_targets: crate::pipeline::targets::Bound,
     /// Render state already emitted in the open pass (reset when a pass opens/ends).
@@ -2618,6 +2620,29 @@ impl Recording {
         })
     }
 
+    /// Frame generation makes its pictures of the world alone: ahead of this list's first blended draw on the
+    /// picture the window shows, the bridge is told to keep it as it is (`crate::metal::world`).
+    fn keep_world(&mut self) {
+        let Some(resource) = self.colors.first().copied().flatten().map(|r| r.resource) else {
+            return;
+        };
+        if self.world_kept == resource as usize || !crate::metal::world::shown(resource as usize) {
+            return;
+        }
+        let Some(t) = crate::metal::texture::texture(resource) else {
+            return;
+        };
+        self.world_kept = resource as usize;
+        self.flush_clears_for(resource);
+        self.end_pass();
+        self.last_pass_stores.clear();
+        // The title knows nothing of this copy: behind all that drew the picture, ahead of all that draws on it.
+        self.current.stream.barrier();
+        self.current.stream.keep_world(t.handle);
+        self.current.stream.barrier();
+        self.current.keep.push(t);
+    }
+
     /// Opens the render pass the targets need, unless it is open.
     #[inline]
     fn pass(&mut self) -> bool {
@@ -3034,6 +3059,9 @@ impl Recording {
             return None;
         }
         self.apply_pending_twin_uses();
+        if p.raster.blends && crate::metal::world::on() {
+            self.keep_world();
+        }
         if !self.pass() {
             self.stage_args = stages;
             return None;

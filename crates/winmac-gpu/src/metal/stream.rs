@@ -106,6 +106,8 @@ pub(crate) enum Kind {
     Drain = 42,
     /// `WINMAC_WIRE_OVERLAY`: darkens an upscaled output by a wire coverage target ([`Stream::wire_resolve`]).
     WireResolve = 45,
+    /// Frame generation keeps this picture as it is, ahead of the displays drawn on it (`crate::metal::world`).
+    KeepWorld = 46,
 }
 
 /// The pass of [`Stream::rt_decode`].
@@ -1125,6 +1127,11 @@ impl Stream {
     /// Commits the command buffer here ([`Kind::Drain`]); `wait`: and waits for the GPU to run it.
     pub(crate) fn drain(&mut self, wait: bool) {
         self.push(Kind::Drain, &[u64::from(wait)]);
+    }
+
+    /// Frame generation keeps `picture` as the commands before left it ([`Kind::KeepWorld`]). Outside a render pass.
+    pub(crate) fn keep_world(&mut self, picture: Handle) {
+        self.push(Kind::KeepWorld, &[picture]);
     }
 
     /// `WINMAC_WIRE_OVERLAY`: darkens `dst` (an upscaler's output, float or RGB9E5 packed in R32Uint)

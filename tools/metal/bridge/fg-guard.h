@@ -1,19 +1,13 @@
-// The guard of a made picture (`WINMAC_METALFX_FG_GUARD`): where the two rendered pictures agree and the made one differs from both, their
-// middle is shown. Only the lines of a string: tools/macos/metal-bridge.sh takes them into the program it makes for frame generation.
-// After WinMac 667c877 (the same licence, see NOTICE). `linear`: the window is filled with linear sampling.
+// How a made picture is drawn. Only the lines of a string: tools/macos/metal-bridge.sh takes them into the program it makes for frame generation.
+// `linear`: the window is filled with linear sampling.
+// The guard (`WINMAC_METALFX_FG_GUARD`): where the two rendered pictures agree and the made one differs from both, their middle is shown.
+// After WinMac 667c877 (the same licence, see NOTICE).
 @"struct V { float4 position [[position]]; float2 uv; };\n"
 @"vertex V fg_guard_vertex(uint id [[vertex_id]]) {\n"
 @"    float2 uv = float2((id << 1) & 2, id & 2);\n"
 @"    V v; v.position = float4(uv * float2(2, -2) + float2(-1, 1), 0, 1); v.uv = uv; return v;\n"
 @"}\n"
-@"fragment float4 fg_guard_fragment(V v [[stage_in]], texture2d<float> mid [[texture(0)]],\n"
-@"    texture2d<float> prev [[texture(1)]], texture2d<float> curr [[texture(2)]],\n"
-@"    constant uint &linear [[buffer(0)]]) {\n"
-@"    constexpr sampler bilinear(filter::linear, address::clamp_to_edge);\n"
-@"    constexpr sampler point(filter::nearest, address::clamp_to_edge);\n"
-@"    float3 m = linear ? mid.sample(bilinear, v.uv).rgb : mid.sample(point, v.uv).rgb;\n"
-@"    float3 a = linear ? prev.sample(bilinear, v.uv).rgb : prev.sample(point, v.uv).rgb;\n"
-@"    float3 b = linear ? curr.sample(bilinear, v.uv).rgb : curr.sample(point, v.uv).rgb;\n"
+@"static float3 fg_guarded(float3 m, float3 a, float3 b) {\n"
 @"    float3 center = (a + b) * 0.5f;\n"
 @"    float3 luma = float3(0.2126f, 0.7152f, 0.0722f);\n"
 @"    float change = dot(abs(a - b), luma);\n"
@@ -22,5 +16,34 @@
 @"    float reject = smoothstep(0.008f, 0.038f, abs(error) - 0.6f * change);\n"
 // A bright marking can cross this pixel entirely between the rendered pictures.
 @"    float highlight = smoothstep(0.81f, 0.94f, dot(m, luma)) * smoothstep(0.02f, 0.08f, error);\n"
-@"    return float4(mix(m, center, agree * reject * (1.0f - highlight)), 1);\n"
+@"    return mix(m, center, agree * reject * (1.0f - highlight));\n"
+@"}\n"
+@"static float3 fg_at(texture2d<float> t, float2 uv, uint linear) {\n"
+@"    constexpr sampler bilinear(filter::linear, address::clamp_to_edge);\n"
+@"    constexpr sampler point(filter::nearest, address::clamp_to_edge);\n"
+@"    return linear ? t.sample(bilinear, uv, level(0)).rgb : t.sample(point, uv, level(0)).rgb;\n"
+@"}\n"
+// The picture the bridge shows, with `guard` through the guard. `displays`: `prev` and `curr` are the world alone, and what `whole`, the title's picture, has over `curr` comes back on top: little of it (a film
+// grain, the soft edge of a letter) is added, much of it (the map, an icon) is shown as it is.
+@"struct FgShow { uint linear; uint guard; uint displays; };\n"
+@"fragment float4 fg_show_fragment(V v [[stage_in]], texture2d<float> mid [[texture(0)]],\n"
+@"    texture2d<float> prev [[texture(1)]], texture2d<float> curr [[texture(2)]],\n"
+@"    texture2d<float> whole [[texture(3)]], constant FgShow &s [[buffer(0)]]) {\n"
+@"    float3 m = fg_at(mid, v.uv, s.linear);\n"
+@"    float3 b = fg_at(curr, v.uv, s.linear);\n"
+@"    if (s.guard) m = fg_guarded(m, fg_at(prev, v.uv, s.linear), b);\n"
+@"    if (s.displays) {\n"
+@"        float3 w = fg_at(whole, v.uv, s.linear);\n"
+@"        float3 over = w - b;\n"
+@"        float much = max(abs(over.r), max(abs(over.g), abs(over.b)));\n"
+@"        m = mix(saturate(m + over), w, smoothstep(0.05f, 0.15f, much));\n"
+@"    }\n"
+@"    return float4(m, 1);\n"
+@"}\n"
+// On how much of the picture there is something over the world: counted at 64 x 36 places.
+@"kernel void fg_displays(texture2d<float, access::read> whole [[texture(0)]], texture2d<float, access::read> world [[texture(1)]],\n"
+@"    device atomic_uint &n [[buffer(0)]], uint2 at [[thread_position_in_grid]], uint2 grid [[threads_per_grid]]) {\n"
+@"    uint2 p = (at * 2 + 1) * uint2(whole.get_width(), whole.get_height()) / (grid * 2);\n"
+@"    float3 d = abs(whole.read(p).rgb - world.read(p).rgb);\n"
+@"    if (max(d.r, max(d.g, d.b)) > 0.05f) atomic_fetch_add_explicit(&n, 1u, memory_order_relaxed);\n"
 @"}\n"

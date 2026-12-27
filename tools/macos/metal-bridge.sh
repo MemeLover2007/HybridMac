@@ -4642,7 +4642,12 @@ static int fg_need_reset = 1;
 static u64 fg_interp_count;
 static id<MTLComputePipelineState> fg_snap_pso[2]; // 0 = depth2d, 1 = r32f
 static _Atomic int fg_snap_made; // 0 not asked for yet, 1 being made, 2 there, 3 not to be had
-static id<MTLFunction> fg_guard_fn[2]; // the guard's vertex and fragment program, there when fg_snap_made is 2
+static id<MTLFunction> fg_guard_fn[2]; // to draw a made picture: vertices, the picture; there when fg_snap_made is 2
+static id<MTLComputePipelineState> fg_displays_pso; // likewise
+// The displays (map, icons, text) are no part of what is made: K_KEEP_WORLD copies the shown picture into fg_curr_color ahead of the first of them.
+static u64 fg_world_of;                // the texture whose world fg_curr_color holds, 0: none since the last present
+static int fg_prev_alone;              // fg_prev_color holds the world alone, not the whole picture
+static MTLTextureUsage fg_color_usage = MTLTextureUsageShaderRead; // of fg_prev_color and fg_curr_color: what all who read them need
 static id<MTLTexture> rs_depth[2], rs_motion, rs_out;     // the depth of this picture and of the one before take turns
 static u64 rs_depth_w[2], rs_depth_h[2], rs_depth_fmt[2], rs_depth_usage[2];
 static int rs_turn;                    // which of the two is this picture's
@@ -4742,6 +4747,11 @@ static int spacing_wanted(int was, double dt)
 static struct {
     u64 since; int made, lost, before_n, after_n, both_n; double before, after, uneven, real; int costs; double cost;
 } fg_told;               // under spacing_lock
+// On how much of the picture the title's displays are (fg_displays), and whether they are told from the world there: from ten pictures in a row on that
+// look like it, until thirty in a row do not (a title that blends its world itself).
+static struct { int seen, good, bad; float share; } fg_over;           // under spacing_lock
+static _Atomic int fg_layer;           // the title hands its displays over as a picture of their own (a Series S does): nothing is made of that one
+static _Atomic int fg_over_on;
 static void fg_tell(double made, double real)
 {
     const u64 now = now_ns();
@@ -4763,6 +4773,9 @@ static void fg_tell(double made, double real)
     more[0] = 0;
     if (fg_told.costs) n += snprintf(more + n, sizeof more - n, "; %.2f ms", fg_told.cost / fg_told.costs);         // what it cost the graphics chip
     if (mfx_fg_enabled == 2) n += snprintf(more + n, sizeof more - n, "; the camera fits %.0f %%", redstone_camera_share() * 100);
+    if (fg_over.seen) n += snprintf(more + n, sizeof more - n, "; displays on %.0f %% of it%s", fg_over.share * 100, atomic_load(&fg_over_on) ? "" : ", not told apart");
+    else if (atomic_exchange(&fg_layer, 0)) n += snprintf(more + n, sizeof more - n, "; the displays are a layer of their own");
+    fg_over.seen = 0;
     fprintf(stderr, "winmac_metal: frame generation (5 s): %d made, on screen %.1f ms after a real picture and %.1f ms before the next (uneven by %.1f ms), %d not shown%s\n",
             fg_told.made, fg_told.before_n ? fg_told.before * 1e3 / fg_told.before_n : 0.0, fg_told.after_n ? fg_told.after * 1e3 / fg_told.after_n : 0.0,
             fg_told.both_n ? fg_told.uneven * 1e3 / fg_told.both_n : 0.0, fg_told.lost, more);
@@ -4819,6 +4832,47 @@ static void fg_count(id<MTLCommandBuffer> cb, int made, NSMutableArray *keep)
         }
     }];
 }
+// Looks at 64 x 36 places how much of `whole` is not `world`, on the graphics chip, and draws its conclusion a few pictures later.
+static void fg_look_over(id<MTLCommandBuffer> cb, id<MTLTexture> whole, id<MTLTexture> world)
+{
+    enum { PLACES = 16 };
+    static id<MTLBuffer> counts;
+    static unsigned turn;
+    if (!fg_displays_pso) return;
+    if (!counts) {
+        counts = [device newBufferWithLength:PLACES * sizeof(uint32_t) options:MTLResourceStorageModeShared | MTLResourceHazardTrackingModeUntracked];
+        if (!counts) return;
+        make_resident(counts);
+    }
+    const unsigned at = turn++ % PLACES;
+    ((uint32_t *)counts.contents)[at] = 0;
+    id<MTLComputeCommandEncoder> e = [cb computeCommandEncoder];
+    [e waitForFence:fence];
+    [e setComputePipelineState:fg_displays_pso];
+    [e setTexture:whole atIndex:0];
+    [e setTexture:world atIndex:1];
+    [e setBuffer:counts offset:at * sizeof(uint32_t) atIndex:0];
+    [e dispatchThreads:MTLSizeMake(64, 36, 1) threadsPerThreadgroup:MTLSizeMake(8, 4, 1)];
+    [e updateFence:fence];
+    [e endEncoding];
+    [cb addCompletedHandler:^(id<MTLCommandBuffer> done) { WM_X86_ORDER
+        if (done.status != MTLCommandBufferStatusCompleted) return;
+        const float share = (float)((const uint32_t *)counts.contents)[at] / (64.0f * 36.0f);
+        int now = -1;
+        os_unfair_lock_lock(&spacing_lock);
+        fg_over.share = share;
+        fg_over.seen++;
+        if (share < 0.5f) { fg_over.bad = 0; if (++fg_over.good == 10) now = 1; }
+        else { fg_over.good = 0; if (++fg_over.bad == 30) now = 0; }
+        os_unfair_lock_unlock(&spacing_lock);
+        if (now < 0 || atomic_exchange(&fg_over_on, now) == now) return;
+        static _Atomic int said;
+        if (atomic_fetch_add(&said, 1) < 8)
+            fprintf(stderr, "winmac_metal: frame generation %s (they are on %.0f %% of the picture)\n",
+                    now ? "leaves the title's displays out of the made pictures and lays them over as they are" : "takes the picture as a whole: the displays cannot be told from the world", share * 100);
+    }];
+}
+
 // The kept picture becomes the one before the next.
 static void fg_swap(void)
 {
@@ -4839,6 +4893,7 @@ static void fg_turn(int kind)
     atomic_store_explicit(&fg_snap_valid, 0, memory_order_release);
     atomic_store_explicit(&fg_prev_ready, 0, memory_order_release);
     fg_need_reset = 1;
+    fg_world_of = 0;
     os_unfair_lock_lock(&spacing_lock);
     memset(&fg_told, 0, sizeof fg_told);
     os_unfair_lock_unlock(&spacing_lock);
@@ -5005,7 +5060,9 @@ static id<MTLComputePipelineState> mfx_fg_snap_pipeline(int depth_is_r32f)
                 fg_snap_pso[i] = fn ? [device newComputePipelineStateWithFunction:fn error:&err] : nil;
             }
             fg_guard_fn[0] = [lib newFunctionWithName:@"fg_guard_vertex"];
-            fg_guard_fn[1] = [lib newFunctionWithName:@"fg_guard_fragment"];
+            fg_guard_fn[1] = [lib newFunctionWithName:@"fg_show_fragment"];
+            id<MTLFunction> over = [lib newFunctionWithName:@"fg_displays"];
+            fg_displays_pso = over ? [device newComputePipelineStateWithFunction:over error:&err] : nil;
             const int ok = fg_snap_pso[0] && fg_snap_pso[1];
             if (ok) fprintf(stderr, "winmac_metal: frame generation's own programs made in the background in %.0f ms\n", (double)(now_ns() - began) / 1e6);
             else {
@@ -5018,13 +5075,12 @@ static id<MTLComputePipelineState> mfx_fg_snap_pipeline(int depth_is_r32f)
     return nil;
 }
 
-// The guard for a target of this format, called under submit_lock. Nil: the made picture is drawn as it came.
-static id<MTLRenderPipelineState> fg_guard_pipeline(MTLPixelFormat format)
+// What draws a made picture into a target of this format, called under submit_lock. Nil: not to be had, or not yet.
+static id<MTLRenderPipelineState> fg_program(MTLPixelFormat format)
 {
-    static int on = -1, count;
+    static int count;
     static struct { MTLPixelFormat format; __strong id<MTLRenderPipelineState> pso; } have[3];
-    if (on < 0) { const char *e = getenv("WINMAC_METALFX_FG_GUARD"); on = !e || strcmp(e, "0") != 0; }
-    if (!on || atomic_load_explicit(&fg_snap_made, memory_order_acquire) != 2 || !fg_guard_fn[0] || !fg_guard_fn[1]) return nil;
+    if (atomic_load_explicit(&fg_snap_made, memory_order_acquire) != 2 || !fg_guard_fn[0] || !fg_guard_fn[1]) return nil;
     for (int i = 0; i < count; i++) if (have[i].format == format) return have[i].pso;
     if (count == 3) return nil;
     MTLRenderPipelineDescriptor *d = [MTLRenderPipelineDescriptor new];
@@ -5034,10 +5090,17 @@ static id<MTLRenderPipelineState> fg_guard_pipeline(MTLPixelFormat format)
     NSError *e = nil;
     have[count].format = format;
     have[count].pso = [device newRenderPipelineStateWithDescriptor:d error:&e];
-    fprintf(stderr, "winmac_metal: frame generation's guard for format %lu: %s\n", (unsigned long)format,
-            have[count].pso ? "on" : e.localizedDescription.UTF8String ?: "not to be had");
+    if (!have[count].pso) fprintf(stderr, "winmac_metal: frame generation's own drawing for format %lu: %s\n", (unsigned long)format, e.localizedDescription.UTF8String ?: "not to be had");
     return have[count++].pso;
 }
+// Whether the guard mends MetalFX's pictures (fg-guard.h): unless WINMAC_METALFX_FG_GUARD=0. Redstone's are shown as they are.
+static int fg_guard(void)
+{
+    static int on = -1;
+    if (on < 0) { const char *e = getenv("WINMAC_METALFX_FG_GUARD"); on = !e || strcmp(e, "0") != 0; }
+    return on;
+}
+struct fg_show { uint32_t linear, guard, displays; };
 
 static id<MTLTexture> mfx_ensure_private_tex(
     __strong id<MTLTexture> *slot, u64 *sw, u64 *sh, u64 *sfmt, u64 *susage,
@@ -6608,6 +6671,10 @@ static NTSTATUS present(void *p)
 #ifdef WINMAC_HAVE_FSR4
             atomic_fetch_add(&fsr4_presents, 1);     // the title made this picture all the same: FSR 4 goes on from it
 #endif
+            // The world kept of this picture is not the next one's.
+            pthread_mutex_lock(&submit_lock);
+            fg_world_of = 0;
+            pthread_mutex_unlock(&submit_lock);
             a->cpu_ns = now_ns() - start;
             return 0;
         }
@@ -6685,8 +6752,10 @@ static NTSTATUS present(void *p)
             const int kind = mfx_fg_enabled;                     // 1 MetalFX, 2 AMD Redstone
             const int has_snap = atomic_exchange_explicit(&fg_snap_valid, 0, memory_order_acq_rel) == kind;
             const NSUInteger in_w = fg_snap_w, in_h = fg_snap_h;
+            const u64 world_of = fg_world_of;
             fg_snap_w = 0;
             fg_snap_h = 0;
+            fg_world_of = 0;
             if (has_snap && src && pipeline) {
 #if WINMAC_HAVE_MFX_FG
                 if (@available(macOS 26.0, *)) {
@@ -6702,20 +6771,32 @@ static NTSTATUS present(void *p)
                             && (fg_motion_snap.usage & fg.motionTextureUsage) == fg.motionTextureUsage;
                         if (fg && !ready) fg_idle(9, "the snapshot textures lack a usage the interpolator needs");
                     } else ready = rs_ready(src.pixelFormat, out_w, out_h, in_w, in_h);
+                    // Displays laid over need the bridge's own drawing, for the window and for the scaler in front of it.
+                    const int own = fg_program(target.pixelFormat) && (filter != 2 || fg_program(src.pixelFormat));
                     if (ready) {
-                        const MTLTextureUsage col_u = MTLTextureUsageShaderRead | (fg ? fg.colorTextureUsage : 0);
+                        fg_color_usage |= fg ? fg.colorTextureUsage : 0;
+                        const MTLTextureUsage col_u = fg_color_usage;
+                        // The world of this very picture, without the displays, was kept ahead of them (K_KEEP_WORLD).
+                        const int kept = world_of && world_of == a->texture && fg_curr_color
+                            && fg_curr_w == (u64)out_w && fg_curr_h == (u64)out_h && fg_curr_fmt == (u64)src.pixelFormat
+                            && (fg_curr_usage & (u64)col_u) == (u64)col_u;
+                        const int apart = kept && own && atomic_load(&fg_over_on);
+                        // A picture nothing was drawn over is the world alone as it is.
+                        const int alone = apart || (!world_of && own && atomic_load(&fg_over_on));
                         const int prev_matches = atomic_load_explicit(&fg_prev_ready, memory_order_acquire)
-                            && fg_prev_color != nil
+                            && fg_prev_color != nil && fg_prev_alone == alone
                             && fg_prev_w == (u64)out_w && fg_prev_h == (u64)out_h
                             && fg_prev_fmt == (u64)src.pixelFormat
                             && (fg_prev_usage & (u64)col_u) == (u64)col_u;
                         if (!prev_matches || !drawable_interp) {
-                            // The first of a history: it is copied with the present below.
-                            if (mfx_ensure_private_tex(&fg_prev_color, &fg_prev_w, &fg_prev_h, &fg_prev_fmt, &fg_prev_usage,
-                                                       out_w, out_h, src.pixelFormat, col_u, fg_seed_old)) {
+                            // The first of a history. Its world is kept already, or the whole picture is copied with the present below.
+                            if (apart) fg_swap();
+                            else if (mfx_ensure_private_tex(&fg_prev_color, &fg_prev_w, &fg_prev_h, &fg_prev_fmt, &fg_prev_usage,
+                                                            out_w, out_h, src.pixelFormat, col_u, fg_seed_old)) {
                                 fg_seed_dst = fg_prev_color;
                                 fg_seeded_this_frame = 1;
                             }
+                            fg_prev_alone = alone;
                             atomic_store_explicit(&fg_prev_ready, fg_prev_color != nil, memory_order_release);
                             fg_need_reset = 1;
                             fg_prev_time_ns = now_ns();
@@ -6762,14 +6843,18 @@ static NTSTATUS present(void *p)
                                     m4_present_wait = 0;
                                 }
 #endif
-                                id<MTLBlitCommandEncoder> fg_blit = [cb_interp blitCommandEncoder];
-                                [fg_blit waitForFence:fence];
-                                [fg_blit copyFromTexture:src sourceSlice:0 sourceLevel:0
-                                            sourceOrigin:MTLOriginMake(0, 0, 0) sourceSize:MTLSizeMake(out_w, out_h, 1)
-                                               toTexture:cur_c destinationSlice:0 destinationLevel:0
-                                       destinationOrigin:MTLOriginMake(0, 0, 0)];
-                                [fg_blit updateFence:fence];
-                                [fg_blit endEncoding];
+                                // Ahead of the copy: where the displays are not told apart yet, that writes over the kept world.
+                                if (kept) fg_look_over(cb_interp, src, cur_c);
+                                if (!apart) {
+                                    id<MTLBlitCommandEncoder> fg_blit = [cb_interp blitCommandEncoder];
+                                    [fg_blit waitForFence:fence];
+                                    [fg_blit copyFromTexture:src sourceSlice:0 sourceLevel:0
+                                                sourceOrigin:MTLOriginMake(0, 0, 0) sourceSize:MTLSizeMake(out_w, out_h, 1)
+                                                   toTexture:cur_c destinationSlice:0 destinationLevel:0
+                                           destinationOrigin:MTLOriginMake(0, 0, 0)];
+                                    [fg_blit updateFence:fence];
+                                    [fg_blit endEncoding];
+                                }
                                 int made = 1;
                                 if (kind == 1) {
                                     int clean = fg_clean();
@@ -6833,9 +6918,11 @@ static NTSTATUS present(void *p)
                                     tm_alt(cb_interp, 'k', a->frame);
                                     hg_commit(cb_interp, fg_wait);
                                     fg_swap();
+                                    fg_prev_alone = alone;
                                     drawable_interp = nil;
                                 } else {
                                 fg_interp_count++;
+                                const struct fg_show how = { .linear = filter == 1, .guard = kind == 1 && !fresh && fg_guard(), .displays = apart };
                                 id<MTLTexture> itarget = drawable_interp.texture;
                                 MTLRenderPassDescriptor *ipass = [MTLRenderPassDescriptor renderPassDescriptor];
                                 ipass.colorAttachments[0].texture = itarget;
@@ -6847,26 +6934,30 @@ static NTSTATUS present(void *p)
                                 // picture of a window larger than the title's picture was coarser than the one before it.
                                 id<MTLTexture> iscaled = filter == 2 && !present_1to1(out_c, iviewport)
                                     ? fx_prepare(out_c, itarget.pixelFormat, (NSUInteger)iviewport.width, (NSUInteger)iviewport.height) : nil;
-                                // The guard compares with the two rendered pictures, so it belongs in front of the scaler.
-                                void (^guarded)(id<MTLRenderCommandEncoder>, id<MTLRenderPipelineState>, uint32_t) =
-                                    ^(id<MTLRenderCommandEncoder> e, id<MTLRenderPipelineState> pso, uint32_t linear) {
+                                // The guard compares with the two rendered pictures and the displays come from the title's, so all of it belongs in
+                                // front of the scaler.
+                                void (^shown)(id<MTLRenderCommandEncoder>, id<MTLRenderPipelineState>, struct fg_show) =
+                                    ^(id<MTLRenderCommandEncoder> e, id<MTLRenderPipelineState> pso, struct fg_show as) {
                                         [e setRenderPipelineState:pso];
                                         [e setFragmentTexture:out_c atIndex:0];
                                         [e setFragmentTexture:fg_prev_color atIndex:1];
                                         [e setFragmentTexture:cur_c atIndex:2];
-                                        [e setFragmentBytes:&linear length:sizeof(linear) atIndex:0];
+                                        [e setFragmentTexture:src atIndex:3];
+                                        [e setFragmentBytes:&as length:sizeof(as) atIndex:0];
                                     };
-                                id<MTLRenderPipelineState> guard = nil;
-                                if (kind == 1 && !fresh) guard = fg_guard_pipeline(iscaled ? fx_in.pixelFormat : itarget.pixelFormat);
+                                id<MTLRenderPipelineState> special = how.guard || how.displays
+                                    ? fg_program(iscaled ? fx_in.pixelFormat : itarget.pixelFormat) : nil;
                                 if (iscaled) {
-                                    if (guard) {
+                                    if (special) {
                                         MTLRenderPassDescriptor *gpass = [MTLRenderPassDescriptor renderPassDescriptor];
                                         gpass.colorAttachments[0].texture = fx_in;
                                         gpass.colorAttachments[0].loadAction = MTLLoadActionDontCare;
                                         gpass.colorAttachments[0].storeAction = MTLStoreActionStore;
                                         id<MTLRenderCommandEncoder> genc = [cb_interp renderCommandEncoderWithDescriptor:gpass];
                                         [genc waitForFence:fence beforeStages:MTLRenderStageFragment];
-                                        guarded(genc, guard, 0);
+                                        struct fg_show texels = how;
+                                        texels.linear = 0;
+                                        shown(genc, special, texels);
                                         [genc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
                                         [genc endEncoding];
                                     } else {
@@ -6883,13 +6974,14 @@ static NTSTATUS present(void *p)
                                 id<MTLRenderCommandEncoder> ienc = [cb_interp renderCommandEncoderWithDescriptor:ipass];
                                 if (fit) set_picture_viewport(ienc, iviewport);
                                 [ienc waitForFence:fence beforeStages:MTLRenderStageFragment];
-                                if (guard && !iscaled) guarded(ienc, guard, filter == 1);
+                                if (special && !iscaled) shown(ienc, special, how);
                                 else {
                                     [ienc setRenderPipelineState:(filter == 1 && present_linear_pipeline) ? present_linear_pipeline : pipeline];
                                     [ienc setFragmentTexture:iscaled ?: out_c atIndex:0];
                                 }
                                 [ienc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
                                 if (a->overlay && overlay_pipeline) {
+                                    atomic_store_explicit(&fg_layer, 1, memory_order_relaxed);
                                     [ienc setRenderPipelineState:overlay_pipeline];
                                     [ienc setFragmentTexture:OBJ(a->overlay) atIndex:0];
                                     [ienc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
@@ -6917,9 +7009,11 @@ static NTSTATUS present(void *p)
                                 hg_commit(cb_interp, fg_wait);
                                 fg_note_shown();
 
-                                // The kept picture is the one before the next, without another copy, and it is also presented as the paced real frame.
-                                present_src = cur_c;
+                                // The kept picture is the one before the next, without another copy, and where it is the whole picture it is also
+                                // presented as the paced real frame.
+                                if (!apart) present_src = cur_c;
                                 fg_swap();
+                                fg_prev_alone = alone;
 
                                 fg_paced_real = 1;
                                 fg_pace_dt = half_dt;
@@ -6940,7 +7034,7 @@ static NTSTATUS present(void *p)
                     drawable_interp = nil;
                 }
 #else
-                (void)in_w; (void)in_h;
+                (void)in_w; (void)in_h; (void)world_of;
                 drawable_interp = nil;
 #endif
             } else {
@@ -8453,6 +8547,7 @@ enum {
                          // in the copy, its vertices, the buffer unmapped title memory resolves to (0: none), then the
                          // geometry's 13 words as the build has them (rt_bottom): its triangles' positions into the copy
     K_WIRE_RESOLVE = 45, // WINMAC_WIRE_OVERLAY (wire-overlay.h)
+    K_KEEP_WORLD = 46, // texture: frame generation keeps the shown picture ahead of the first of the title's displays on it (metal/world.rs)
     K_DRAIN = 42,    // WINMAC_DRAIN_BEFORE: commit the command buffer here; 1: and wait until the GPU has run it
  // slot, src_buf, src_off, stride, max_rects, elems_len, elems...
 };
@@ -11366,7 +11461,7 @@ static int kt_orte_dazu(const u64 *w, u64 ab, u64 bis)
 // Bit 32: one of the pool's buffers a copy of this stretch writes?
 static inline int kt_im_becken(u64 h) { return (kt_d.an & 32) && kt_null(&kt_b, h, 0) != ~0ull; }
 // Only a texture each way and buffers of its own.
-static inline int kt_nur_bilder(u64 k) { return k == K_SYNC_DEPTH || k == K_AMBIENT || k == K_SPATIAL_UPSCALE || k == K_TEMPORAL_UPSCALE || k == K_WIRE_RESOLVE; }
+static inline int kt_nur_bilder(u64 k) { return k == K_KEEP_WORLD || k == K_SYNC_DEPTH || k == K_AMBIENT || k == K_SPATIAL_UPSCALE || k == K_TEMPORAL_UPSCALE || k == K_WIRE_RESOLVE; }
 // Looks ahead from the first build at `at` over the commands of this and the following calls:
 //   builds, clones, sizes, top levels with the copies before them, barriers: passed over. They stay in their order.
 //   copies of positions, decode passes (bit 1): a piece to encode now, ahead of all builds passed over. A build reads its own call's places of the pool, a
@@ -13446,6 +13541,7 @@ static const char *m4_hoist_cmd_name(uint16_t cmd)
     case K_RT_SIZE: return "K_RT_SIZE";
     case K_RT_DIAG: return "K_RT_DIAG";
     case K_WIRE_RESOLVE: return "K_WIRE_RESOLVE";
+    case K_KEEP_WORLD: return "K_KEEP_WORLD";
     case K_DRAIN: return "K_DRAIN";
     default: return "K_OTHER";
     }
@@ -15749,6 +15845,32 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
                         m4_r_comp_synced = 0;
                     }
                 }
+                break;
+            }
+            case K_KEEP_WORLD: {
+                // Frame generation: the picture as it is now becomes the one its pictures are made of. The recorder has put a barrier on either side
+                // (crates/winmac-gpu/src/list/metal.rs). Only the first of a picture: later ones have some of the displays on them.
+                if (len != 2) { ok = 0; break; }
+                if (!mfx_fg_enabled || fg_world_of || !o[0]) break;
+                __unsafe_unretained id<MTLTexture> kst = OBJ(o[0]);
+                if (!kst || kst.textureType != MTLTextureType2D || kst.sampleCount != 1) break;
+                if (!cb_retain) cb_retain = [NSMutableArray new];
+                id<MTLTexture> kdt = mfx_ensure_private_tex(&fg_curr_color, &fg_curr_w, &fg_curr_h, &fg_curr_fmt, &fg_curr_usage,
+                                                            kst.width, kst.height, kst.pixelFormat, fg_color_usage, cb_retain);
+                if (!kdt) break;
+                m4_ensure_resident(kdt);
+                M4_PROF3_SPLIT_NON_TARGET();
+                M4_COMPUTE;
+                M4_FLUSH_PENDING_BAR();
+                M4_C_BARRIER(MTLStageBlit);
+                [ce4 copyFromTexture:kst sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(0, 0, 0)
+                          sourceSize:MTLSizeMake(kst.width, kst.height, 1) toTexture:kdt destinationSlice:0
+                    destinationLevel:0 destinationOrigin:MTLOriginMake(0, 0, 0)];
+                m4_c_dirty |= MTLStageBlit;
+                m4_c_used |= MTLStageBlit;
+                bb.n_blit++;
+                if (prof_slot >= 0) { prof_c_ops++; prof_c_blit++; }
+                fg_world_of = o[0];
                 break;
             }
             case K_WIRE_RESOLVE: {
@@ -18959,6 +19081,9 @@ static NTSTATUS submit(void *p)
                     render_dirty = 0;
                 }
                 END_BLIT
+                break;
+            case K_KEEP_WORLD:                                       // only the Metal 4 path keeps it
+                if (len != 2) ok = 0;
                 break;
             case K_WIRE_RESOLVE: {
                 if (len != 7) { ok = 0; break; }

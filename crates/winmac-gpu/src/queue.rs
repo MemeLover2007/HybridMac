@@ -937,6 +937,7 @@ extern "system" fn present(
         let size = plane(shown)
             .and_then(crate::resource::texture_kind)
             .map(|(w, h, _)| (w as u32, h));
+        crate::metal::world::presented(plane(shown).map_or(0, |p| p as usize));
         let texture = plane(shown).and_then(crate::metal::texture::texture);
         let overlay = (found.len() == 2 && crate::composite::wanted())
             .then(|| plane(1 - shown))

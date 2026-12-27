@@ -100,7 +100,7 @@
    "why": "made-up lines in the place of two steps, for the check of wide.py"
   },
   "tools/metal/bridge/fg-guard.h": {
-   "sum": "d2c590a598b2",
+   "sum": "d2c590a598b2 3dfbfa1ea840",
    "why": "the guard of a made picture for frame generation, from the public WinMac, 667c877"
   },
   "tools/metal/bridge/hdr-programs.h": {

@@ -56,6 +56,15 @@ pub fn ask(option: Live, value: Option<u32>) {
     PENDING.store(true, Ordering::Release);
 }
 
+/// Asks for what the environment says, unless something else is asked already.
+#[cfg(any(windows, test))]
+pub(crate) fn ask_environment(option: Live) {
+    let asked = &ASKED[option as usize];
+    if asked.compare_exchange(NONE, option.environment(), Ordering::AcqRel, Ordering::Relaxed).is_ok() {
+        PENDING.store(true, Ordering::Release);
+    }
+}
+
 /// What the bridge last said `option` is, and whether this Mac has it;
 /// `None` before the first present after something was asked of it.
 pub fn state(option: Live) -> Option<(u32, bool)> {
@@ -116,6 +125,10 @@ pub(crate) fn answered(slot: u64, asked: u64, value: u64, has: u64) {
     };
     let refused = if slot == Live::FrameGeneration as u64 && asked < 3 && asked != value { REFUSED } else { 0 };
     a.store((value as u32 & 0xFF) | (has as u32 & 0xFF) << 8 | refused, Ordering::Release);
+    #[cfg(windows)]
+    if slot == Live::FrameGeneration as u64 {
+        crate::metal::world::turned(value != 0);
+    }
 }
 
 #[cfg(test)]
@@ -148,5 +161,11 @@ mod tests {
         assert!(!refused(Live::FrameGeneration));
         assert_eq!(state(Live::PresentFilter), Some((1, false)));
         assert_eq!(state(Live::FrameCounter), None);
+        // The question at the start gives way to what the settings asked for.
+        ask(Live::FrameGeneration, Some(2));
+        ask_environment(Live::FrameGeneration);
+        assert_eq!(take(), vec![(0, 2)]);
+        ask_environment(Live::FrameGeneration);
+        assert_eq!(take(), vec![(0, 3)]);
     }
 }

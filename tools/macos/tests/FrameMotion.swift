@@ -1,6 +1,6 @@
 // Run from the repository root with swift tools/macos/tests/FrameMotion.swift. Needs a graphics chip, but no game.
 // After WinMac v0.1.15 (667c877; the same licence, see NOTICE), cut down to what this fork has: which motion vectors frame generation
-// gets, and what the guard makes of a made picture. Compiles the Metal source as it stands in the bridge.
+// gets, and what the guard and the displays make of a made picture. Compiles the Metal source as it stands in the bridge.
 import Foundation
 import Metal
 
@@ -64,28 +64,31 @@ print("Motion vectors for frame generation: ok")
 // The made picture and the real ones before and after it. Columns: an echo, real motion, a bright marking, what stands still.
 let state = MTLRenderPipelineDescriptor()
 state.vertexFunction = library.makeFunction(name: "fg_guard_vertex")
-state.fragmentFunction = library.makeFunction(name: "fg_guard_fragment")
+state.fragmentFunction = library.makeFunction(name: "fg_show_fragment")
 state.colorAttachments[0].pixelFormat = .bgra8Unorm
 let guardState = try d.makeRenderPipelineState(descriptor: state)
-let planes = (0...3).map { _ in texture(.bgra8Unorm, [.shaderRead, .renderTarget]) }
+let planes = (0...4).map { _ in texture(.bgra8Unorm, [.shaderRead, .renderTarget]) }
 let values: [[UInt8]] = [[175, 130, 250, 42], [90, 10, 80, 42], [94, 240, 85, 42]]
 for (i, row) in values.enumerated() {
   planes[i].replace(region: region, mipmapLevel: 0, withBytes: (0..<64).map { row[($0 / 4) % 4] }, bytesPerRow: 16)
 }
-for var linear: UInt32 in [0, 1] {
+// With displays the title's whole picture is the later one with something laid over it: a letter in the last column, in the others a little grain.
+let whole: [UInt8] = [96, 242, 87, 200]
+planes[4].replace(region: region, mipmapLevel: 0, withBytes: (0..<64).map { whole[($0 / 4) % 4] }, bytesPerRow: 16)
+for (linear, displays, soll) in [(0, 0, [92, 130, 250, 42]), (1, 0, [92, 130, 250, 42]), (0, 1, [94, 132, 252, 200]), (1, 1, [94, 132, 252, 200])] as [(UInt32, UInt32, [UInt8])] {
   run { cb in
     let pass = MTLRenderPassDescriptor()
     pass.colorAttachments[0].texture = planes[3]
     pass.colorAttachments[0].storeAction = .store
     let enc = cb.makeRenderCommandEncoder(descriptor: pass)!
     enc.setRenderPipelineState(guardState)
-    for i in 0..<3 { enc.setFragmentTexture(planes[i], index: i) }
-    enc.setFragmentBytes(&linear, length: 4, index: 0)
+    for (slot, i) in [0, 1, 2, 4].enumerated() { enc.setFragmentTexture(planes[i], index: slot) }
+    enc.setFragmentBytes([linear, 1, displays], length: 12, index: 0)
     enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
     enc.endEncoding()
   }
   var out = [UInt8](repeating: 0, count: 64)
   planes[3].getBytes(&out, bytesPerRow: 16, from: region, mipmapLevel: 0)
-  precondition([out[0], out[4], out[8], out[12]] == [92, 130, 250, 42], "guard: \(out[0...15])")
+  precondition([out[0], out[4], out[8], out[12]] == soll, "guard, linear \(linear), displays \(displays): \(out[0...15])")
 }
-print("Guard of the made picture: ok")
+print("Guard and displays of the made picture: ok")

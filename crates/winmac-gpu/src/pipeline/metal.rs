@@ -52,6 +52,8 @@ pub(crate) struct Raster {
     pub(crate) scene_wire: bool,
     /// The title asks for every pixel its triangles touch: what of it is drawn again for that (`crate::touched`).
     pub(crate) touched: Touched,
+    /// Its first colour target blends with what it held: a title draws its displays that way (`crate::metal::world`).
+    pub(crate) blends: bool,
 }
 
 /// What the making of a pipeline took: its programs (translated, or read from the cache), a mesh and a pixel program
@@ -370,6 +372,7 @@ fn graphics(g: &GraphicsState) -> Result<(RenderTargets, DepthArgs, bool, Raster
         clip: u64::from(!r.DepthClipEnable.as_bool()),
         scene_wire: scene_wire(g, &blend, stencil_on),
         touched: Touched::No, // known with its programs, in `MetalPipeline::new`
+        blends: g.targets.NumRenderTargets > 0 && blend.RenderTarget[0].BlendEnable.as_bool(),
     };
     Ok((t, depth, depth_on || stencil_on, raster))
 }

@@ -30,17 +30,21 @@ so="$out/$unix/winmac_metal.so"
 dll="$out/x86_64-windows/winmac_metal.dll"
 
 # The optional native FSR 4 adapter targets macOS 26. The standard build
-# does not require the SDK, a model or the C++ runtime.
+# does not require the SDK or a model.
 set -- -mmacosx-version-min=15.0
 if [ "${WINMAC_BUILD_FSR4:-0}" = 1 ]; then
     fsr_src="$(cd "$(dirname "$0")" && pwd)/fsr4"
     fsr_dir="$out/fsr4"
     mkdir -p "$fsr_dir"
     sh "$fsr_src/build.sh" "${WINMAC_FSR4_ROOT:-$HOME/Library/Application Support/fsr4-native-macos}" "$fsr_dir/winmac_fsr4.o"
-    set -- -mmacosx-version-min=26.0 -DWINMAC_HAVE_FSR4=1 -I"$fsr_dir" -x none "$fsr_dir/winmac_fsr4.o" -lc++
+    set -- -mmacosx-version-min=26.0 -DWINMAC_HAVE_FSR4=1 -I"$fsr_dir" -x none "$fsr_dir/winmac_fsr4.o"
 fi
 
 wire_src="$(cd "$(dirname "$0")/../metal/bridge" && pwd)"
+# AMD's frame generation beside Apple's (redstone.h). Nothing of AMD's is built in: it reads the folder that Setup makes on each Mac.
+/usr/bin/clang++ -arch "$arch" $arch_flags -std=c++20 -mmacosx-version-min=15.0 -O2 -g -fobjc-arc -fvisibility=hidden -Wall \
+    -I"$wire_src" -x objective-c++ -c "$wire_src/redstone-glue.h" -o "$out/redstone-$arch.o"
+set -- "$@" -x none "$out/redstone-$arch.o" -lc++
 dualsense_src="$(cd "$(dirname "$0")" && pwd)/dualsense.m"
 /usr/bin/clang -arch "$arch" $arch_flags "$@" -O2 -g -fobjc-arc -fvisibility=hidden \
     -I"$wire_src" -Wall -Wno-unused-function -dynamiclib -install_name @rpath/winmac_metal.so -o "$so" \

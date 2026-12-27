@@ -178,6 +178,11 @@ class Belege(unittest.TestCase):
             r = sp.run(['/bin/sh', REPO/('tools/macos/tests/%s.sh' % name)], capture_output=True, text=True)
             self.assertEqual(r.returncode, 0, name+': '+r.stdout+r.stderr)
 
+    def test_kamera_der_zwischenbilder(self):
+        """AMDs Zwischenbilder brauchen die Bewegung der Kamera, und das Spiel sagt sie nicht: Die Bruecke findet sie in erfundenen Strassen mit Verkehr, ohne Karte"""
+        r = sp.run(['/bin/sh', REPO/'tools/metal/redstone/camera-test.sh'], capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stdout+r.stderr)
+
     def test_ersetzte_texturen_bleiben_bis_zum_letzten_auftrag(self):
         """Metal 4 erreicht nur Speicher, der in den Listen steht. Aeltere Auftraege koennen die alte Textur noch benutzen."""
         text = (REPO/'tools/macos/metal-bridge.sh').read_text(encoding='utf-8')

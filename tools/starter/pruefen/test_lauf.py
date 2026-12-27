@@ -136,6 +136,17 @@ class Lauf(Basis):
         self.assertEqual(json.loads(self.rufen('state', '--json')[1].splitlines()[-1])['logs']['list'], [])
         self.assertFalse(zweites.exists())
 
+    def test_im_terminal_nur_mit_log(self):
+        """Wie man es teilt, steht nach dem Spiel nur da, wenn es eines gibt. Sonst naehme der Befehl das Log einer Sitzung davor"""
+        ordner = self.w/'zustand/Session Logs'
+        self.drehbuch('gut')
+        for da in (True, False):
+            code, text = self.rufen('start', '--version', self.fassung, '--log', 'on')
+            self.assertEqual((code, 'logs share' in text, 'could not be saved' in text), (0, da, not da), text)
+            if da:
+                shutil.rmtree(ordner)
+                ordner.write_text('im Weg')
+
     def test_privater_ordner_vom_anderen_mac(self):
         """Nur nach nur-lokal kopiert, kein Schalter, kein Eintrag. Die Plaene von FSR 4 nennen noch die Orte des anderen Macs."""
         nur, daten = self.w/'zustand/nur-lokal', json.loads(self.pfade.read_text())

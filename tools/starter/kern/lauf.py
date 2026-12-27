@@ -361,7 +361,7 @@ def wegwerfen(orte, ordner):
 
 
 def aufheben(run, orte, wahl, meta, end):
-    """Nach dem Spiel: Spielstand übernehmen, Log packen, Kopien wegräumen. Läuft auch nach, wenn der Mac mitten im Spiel ausging."""
+    """Nach dem Spiel: Spielstand übernehmen, Log packen, Kopien wegräumen. Läuft auch nach, wenn der Mac mitten im Spiel ausging. Rückgabe: Gibt es ein Log?"""
     profil = run/'Spielkopie/prefix'
     if wahl['version'] != 'original' and profil.is_dir() and not meta.get('benchmark'):
         try:
@@ -370,7 +370,7 @@ def aufheben(run, orte, wahl, meta, end):
                 wache.sagen(satz, 'note')
         except (OSError, ValueError, sp.SubprocessError) as err:        # dann bleibt die Kopie liegen, nichts geht verloren
             wache.sagen('Your progress could not be saved: %s The session folder stays: %s' % (wache.klartext(err), run), 'note')
-            return
+            return False
     gut, gepackt = sauber_zu_ende(end) and not ueberstanden(end), False      # nach einem Aussetzer bleibt das Protokoll zum Schicken da
     if wahl['log'] == 'on':
         wache.sagen('Packing the session log …', 'step')
@@ -381,7 +381,7 @@ def aufheben(run, orte, wahl, meta, end):
         except Exception as err:        # auch ein Fehler von uns: Sonst scheitert an diesem Ordner jeder weitere Start
             wache.sagen('The session log could not be saved: %s The raw files stay here: %s' % (wache.klartext(err), run), 'note')
     if end.get('rest_laeuft'):
-        return
+        return gepackt
     if gepackt or gut and wahl['log'] == 'off':
         wegwerfen(orte, run)
     else:
@@ -391,6 +391,7 @@ def aufheben(run, orte, wahl, meta, end):
             wache.sagen('%s You can still save its log%s.' % (
                 'The graphics chip dropped out in this session%s.' % (', and the game went on'*(not end['wache'].get('zuletzt'))) if ueberstanden(end) else 'This session did not end cleanly.',
                 '' if wache.FUER_APP else ': starter.py logs pack'), 'log', offer=str(run))
+    return gepackt
 
 
 def aufraeumen(orte, drin=False):
@@ -508,11 +509,11 @@ def starten(lage, wahl, saetze=(), melden=False, bench=None):
                 wache.schlusswort(run, end)
             else:
                 wegwerfen(orte, run)        # das Spiel lief hier nie, die Kopien braucht niemand
-        aufheben(run, orte, wahl, meta, end)
+        gepackt = aufheben(run, orte, wahl, meta, end)
         aufraeumen(orte, drin=True)
-        if (end.get('benchmark') or {}).get('fertig') and not melden:
+        if (end.get('benchmark') or {}).get('fertig') and gepackt and not melden:
             wache.sagen('The result, and a message that is filled in: ./Start.command logs report')
-        elif wahl['log'] == 'on' and not melden:
+        elif gepackt and not melden:
             wache.sagen('To share it with us, in a message that is filled in: ./Start.command logs share --text="what happened"')
     code = end.get('game_exit')
     if (end.get('benchmark') or {}).get('fertig') and sauber_zu_ende(end):

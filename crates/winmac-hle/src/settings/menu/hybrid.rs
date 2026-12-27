@@ -165,10 +165,11 @@ mod tests {
     /// Every page has all of its options and nothing else, with the names of the classic panel, wherever the cursor is.
     #[test]
     fn every_page_says_what_the_classic_panel_says() {
-        for (page, classic) in (0..PAGES.len()).flat_map(|p| [(p, false), (p, true)]) {
+        // The keyboard of place 1 has none of the letters where they are meant: its names for the keys are the longest.
+        for (page, classic, place) in (0..PAGES.len()).flat_map(|p| [(p, false, 0), (p, true, 0), (p, false, 1), (p, true, 1)]) {
             let mut s = fresh();
             s.menu.page = page;
-            let keys = if PAGES[page] == Page::Controls { crate::modules::gameinput::keys_of_buttons(classic, |_| 0) } else { Vec::new() };
+            let keys = if PAGES[page] == Page::Controls { crate::modules::gameinput::keys_of_buttons(classic, |_| place) } else { Vec::new() };
             for at in 0..items(&s, page).len() {
                 s.menu.cursor[page] = at;
                 let f = fields(&s, &keys);
@@ -182,7 +183,7 @@ mod tests {
                 assert!(!f[6].is_empty());
                 let seen: String = super::super::panel(&s).rows.iter().flat_map(|r| &r.spans).map(|s| s.text.clone() + "\n").collect();
                 assert!(names.iter().all(|n| seen.contains(n.as_str())), "{names:?}");
-                keep(&format!("{page}-{at}-{}", if classic { "classic" } else { "default" }), &s, &keys);
+                keep(&format!("{page}-{at}-{}-{place}", if classic { "classic" } else { "default" }), &s, &keys);
             }
         }
     }

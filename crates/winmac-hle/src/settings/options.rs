@@ -4,7 +4,7 @@
 //! says, which the launcher sets (`WINMAC_FIDELITYFX_METALFX`,
 //! `WINMAC_METALFX_FG`, `WINMAC_REDSTONE_FG`,
 //! `WINMAC_METAL_PRESENT_FILTER`, `WINMAC_METAL_FPS_OVERLAY`,
-//! `WINMAC_MOUSE_SENS`). None of them is a setting of the title's.
+//! `WINMAC_MOUSE_SENS`, `WINMAC_FIRST_PERSON`). None of them is a setting of the title's.
 //!
 //! Frame generation is off in this fork until someone turns it on: here,
 //! or in the starter, whose choice holds at every start.
@@ -26,6 +26,8 @@ pub enum Target {
     /// The frame-rate counter in the window's corner (`winmac_gpu::live`):
     /// 0 off, 1 on.
     FrameCounter,
+    /// The title's own first-person view (`crate::first_person`): 0 off, 1 on.
+    FirstPerson,
     /// One of the mouse and keyboard controls (`crate::modules::gameinput`, its
     /// `controls`; the Controls page).
     Control(Control),
@@ -54,7 +56,7 @@ pub enum Page {
     Picture,
     /// Mouse and keyboard.
     Controls,
-    /// The game itself: the way out. It has no options yet, so the file has no section for it.
+    /// The game itself, and the way out.
     Game,
 }
 
@@ -141,6 +143,15 @@ pub const SETTINGS: &[Setting] = &[
         about: "Match it to the game's own: Pause, Settings, Control Scheme. If Shift does not run, it does not match.",
         target: Target::Control(Control::Scheme),
         choices: &[c("classic", 1.0)],
+        when: When::Now,
+    },
+    Setting {
+        key: "first_person",
+        page: Page::Game,
+        label: "First person",
+        about: "The game's own first-person view. F7 switches it too, and on a controller both shoulder buttons with the D-pad down.",
+        target: Target::FirstPerson,
+        choices: SWITCH,
         when: When::Now,
     },
 ];

@@ -4,7 +4,9 @@
 //! densities and the draw distance (`winmac_hle::population`): the table is
 //! `winmac_game::hooks`. For the Series X profile's temporal upscaler
 //! (`WINMAC_SERIES_X_TEMPORAL`): the profile's `[series_x_temporal]` alone
-//! (`crate::tables::series_x_temporal`). The detours are the loader's.
+//! (`crate::tables::series_x_temporal`). For first person
+//! (`winmac_hle::first_person`): the profile's `[first_person]` alone. The
+//! detours are the loader's.
 
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -403,6 +405,114 @@ pub fn render_mode(base: usize, hash: &str) {
     let group = [("render size", &FFX_SIZE, scaled_size as *const () as usize, &RENDER_SIZE)];
     if group_matches(base, &group) && RENDER_SCALE.set(RenderScale::Percent(percent)).is_ok() && place_group(base, &group) {
         tracing::info!("WINMAC_UPSCALER_MODE={mode}: using {percent}% render scale on the FidelityFX path");
+    }
+}
+
+/// The title's choice of camera as it was, and what the profile says of its view.
+static CHOOSE_CAMERA: AtomicUsize = AtomicUsize::new(0);
+static VIEW: OnceLock<View> = OnceLock::new();
+
+struct View {
+    /// The title's function that gives the state of the view.
+    state: usize,
+    number_at: usize,
+    number: u32,
+}
+
+/// In front of the title's choice of camera. Nobody here knows what that function takes, so everything a call may
+/// change is kept: the title's function then finds every argument where its caller left it, on the stack too.
+#[unsafe(naked)]
+extern "system" fn choose_camera() {
+    core::arch::naked_asm!(
+        // Seven registers and the return address are 64 bytes: the stack is aligned for the call again.
+        "push rax",
+        "push rcx",
+        "push rdx",
+        "push r8",
+        "push r9",
+        "push r10",
+        "push r11",
+        "sub rsp, 0x80", // 32 bytes for the callee, then six registers of 16
+        "movups [rsp + 0x20], xmm0",
+        "movups [rsp + 0x30], xmm1",
+        "movups [rsp + 0x40], xmm2",
+        "movups [rsp + 0x50], xmm3",
+        "movups [rsp + 0x60], xmm4",
+        "movups [rsp + 0x70], xmm5",
+        "call {before}",
+        "movups xmm0, [rsp + 0x20]",
+        "movups xmm1, [rsp + 0x30]",
+        "movups xmm2, [rsp + 0x40]",
+        "movups xmm3, [rsp + 0x50]",
+        "movups xmm4, [rsp + 0x60]",
+        "movups xmm5, [rsp + 0x70]",
+        "add rsp, 0x80",
+        "pop r11",
+        "pop r10",
+        "pop r9",
+        "pop r8",
+        "pop rdx",
+        "pop rcx",
+        "pop rax",
+        "jmp qword ptr [rip + {title}]",
+        before = sym before_choosing,
+        title = sym CHOOSE_CAMERA,
+    )
+}
+
+extern "system" fn before_choosing() {
+    let Some(v) = VIEW.get() else { return };
+    // SAFETY: called on the thread on which the title is about to ask the same function for the same state, which then
+    // is null or alive. The profile is this build's (its BLAKE3) and says where in it the number is.
+    unsafe {
+        winmac_hle::first_person::choosing(v.number, || {
+            let state = std::mem::transmute::<usize, extern "system" fn() -> usize>(v.state)();
+            if state == 0 { std::ptr::null_mut() } else { (state + v.number_at) as *mut u32 }
+        });
+    }
+}
+
+/// First person (`winmac_hle::first_person`): the title's choice of camera in the image at `base` passes by the layer
+/// from now on. The places are the title profile's (`[first_person]`): without them nothing is placed. Call before the
+/// title runs.
+pub fn first_person(base: usize) {
+    let asked = std::env::var("WINMAC_FIRST_PERSON").as_deref() == Ok("1");
+    let t = match crate::tables::first_person(None) {
+        Some(Ok(t)) => t,
+        Some(Err(why)) => return println!("first person   not there: {why}"),
+        None if asked => return println!("first person   WINMAC_FIRST_PERSON=1 left out: no [first_person] in a title profile"),
+        None => return,
+    };
+    let group = [("the choice of camera", &t.choose, choose_camera as *const () as usize, &CHOOSE_CAMERA)];
+    if !group_matches(base, &group) || VIEW.set(View { state: base + t.view, number_at: t.number_at, number: t.number }).is_err() {
+        return println!("first person   not there: the title's code is not the one the profile names");
+    }
+    if place_group(base, &group) {
+        winmac_hle::first_person::placed();
+        println!("first person   {} (F7, the menu, or both shoulders and the d-pad down)", if winmac_hle::first_person::on() { "on" } else { "off" });
+    }
+}
+
+/// The detour passes everything on, and the view is changed before the title chooses. A made-up title: its function
+/// takes six arguments, two of them on the stack and one a float.
+#[test]
+fn the_choice_of_camera_keeps_its_arguments() {
+    static STATE: [AtomicUsize; 4] = [const { AtomicUsize::new(0) }; 4];
+    extern "system" fn state() -> usize {
+        STATE.as_ptr() as usize
+    }
+    extern "system" fn choose(a: u64, b: f64, c: u64, d: u64, e: u64, f: u64) -> u64 {
+        assert_eq!((a, b, c, d, e, f), (1, 2.5, 3, 4, 5, 6));
+        STATE[2].load(Ordering::Acquire) as u32 as u64
+    }
+    CHOOSE_CAMERA.store(choose as *const () as usize, Ordering::Release);
+    assert!(VIEW.set(View { state: state as *const () as usize, number_at: 16, number: 7 }).is_ok());
+    STATE[2].store(3, Ordering::Release);
+    // SAFETY: the detour has the signature of the function behind it.
+    let call: extern "system" fn(u64, f64, u64, u64, u64, u64) -> u64 = unsafe { std::mem::transmute(choose_camera as *const ()) };
+    for (on, number) in [(false, 3), (true, 7), (true, 7), (false, 3)] {
+        winmac_hle::first_person::set(on);
+        assert_eq!(call(1, 2.5, 3, 4, 5, 6), number);
     }
 }
 

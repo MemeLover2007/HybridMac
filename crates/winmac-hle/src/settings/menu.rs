@@ -384,7 +384,7 @@ fn panel(s: &State) -> Panel {
     let about_page = match PAGES[page] {
         Page::Picture => "The native Metal backend's picture; changes take effect at once.",
         Page::Controls => "Mouse and keyboard; changes take effect at once.",
-        Page::Game => "The game itself.",
+        Page::Game => "The game itself; changes take effect at once.",
     };
     rows.push(row(
         Band::Plain,
@@ -531,7 +531,7 @@ mod page_tests {
     #[test]
     fn quitting_asks_first_and_starts_on_cancel() {
         let mut s = fresh();
-        assert!(!press(&mut s, &[TOGGLE, LEFT]));
+        assert!(!press(&mut s, &[TOGGLE, LEFT, UP]));
         assert_eq!((PAGES[s.menu.page], seen(&s).1.as_str()), (Page::Game, "Quit game"));
         assert!(!press(&mut s, &[CONFIRM]));
         let (all, on) = seen(&s);
@@ -552,7 +552,7 @@ mod page_tests {
     fn quitting_goes_through_the_second_answer() {
         for (to_quit, back) in [(DOWN, UP), (RIGHT, LEFT)] {
             let mut s = fresh();
-            assert!(!press(&mut s, &[TOGGLE, PREV_PAGE, CONFIRM, to_quit, back]));
+            assert!(!press(&mut s, &[TOGGLE, PREV_PAGE, UP, CONFIRM, to_quit, back]));
             assert_eq!(seen(&s).1, "Cancel");
             // The answers are no ring: held on, the cursor stays at the end.
             assert!(!press(&mut s, &[to_quit, to_quit, to_quit]));
@@ -581,6 +581,9 @@ mod page_tests {
         }
         assert!(heights.windows(2).all(|h| h[0] == h[1]), "{heights:?}");
         assert!(wrap(QUIT_ABOUT, (COLUMNS - 2) as usize).len() <= ABOUT_ROWS);
+        for o in SETTINGS.iter().filter(|o| o.page == Page::Game) {
+            assert!(wrap(o.about, (COLUMNS - 2) as usize).len() <= ABOUT_ROWS, "{}", o.key);
+        }
     }
 
     #[test]

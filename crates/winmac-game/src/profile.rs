@@ -458,6 +458,18 @@ pub struct SeriesXTemporal {
     pub to: u32,
 }
 
+/// `[first_person]` (`WINMAC_FIRST_PERSON`, `apps/winmac` `hooks.rs`): the title's choice of camera.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FirstPerson {
+    /// The function that chooses (detoured, with its entry) and the one that gives the state of the view and takes nothing.
+    pub choose: String,
+    pub view: String,
+    /// Where in that state the view's number is, and the number of the title's own first person.
+    pub number_at: usize,
+    pub number: u32,
+}
+
 /// `[console_sync]` (`WINMAC_RAGE_SYNC_CLEAR_OPT`, `WINMAC_METAL_ENHANCED_BARRIER_OPT`): the flags of the console's
 /// pipeline syncs that only renew caches Apple GPUs keep whole by themselves.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]

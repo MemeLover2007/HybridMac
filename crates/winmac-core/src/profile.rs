@@ -80,6 +80,7 @@ pub const SECTIONS: &[&str] = &[
     "compute",
     "console_sync",
     "descriptor_sites",
+    "first_person",
     "map_budget",
     "mips",
     "pager",

@@ -45,6 +45,8 @@ mod script;
 mod dualsense;
 #[path = "gameinput_guide.rs"]
 mod guide;
+#[path = "gameinput_view.rs"]
+mod view;
 // macOS port: which way host pads take, native or XInput (`WINMAC_CONTROLLER`).
 #[path = "gameinput_controller.rs"]
 mod controller;
@@ -65,6 +67,8 @@ fn virtual_key(name: &str) -> Option<u8> {
         "Right" => 0x27,
         // The settings menu's key (`crate::settings`), for a scripted run.
         "F10" => 0x79,
+        // First person (`crate::first_person`), for one too.
+        "F7" => 0x76,
         k if k.len() == 1 && k.as_bytes()[0].is_ascii_alphanumeric() => k.as_bytes()[0].to_ascii_uppercase(),
         _ => return None,
     })
@@ -851,6 +855,7 @@ struct State {
     told: [bool; 3],
     /// Per-device post-F10 menu release guard.
     menu_release: dualsense::MenuRelease,
+    view: view::ViewKeys,
 }
 
 pub struct Hub {
@@ -915,6 +920,7 @@ impl Hub {
                 guide: guide::Guide::from_env(),
                 told: [false; 3],
                 menu_release: dualsense::MenuRelease::default(),
+                view: view::ViewKeys::default(),
             }),
             returned: Condvar::new(),
         }));
@@ -979,6 +985,12 @@ impl Hub {
         let events = {
             let mut state = self.state();
             state.menu_release.filter(taken, &mut pads, &mut keys, &mut mouse);
+            // Where the title's choice of camera is not known, the chord stays the title's.
+            if crate::first_person::available() {
+                for _ in 0..state.view.filter(taken, &mut pads, &keys) {
+                    crate::first_person::toggle();
+                }
+            }
             if let Some(guide) = &mut state.guide {
                 guide.shortcut(&keys, &script_keys, taken);
             }

@@ -703,6 +703,40 @@ pub fn series_x_temporal(profile: Option<&Profile>) -> Option<Result<Temporal, S
     })
 }
 
+/// The title's choice of camera, from the profile's `[first_person]`.
+#[derive(Debug, Clone, Copy)]
+pub struct FirstPerson {
+    /// The function that chooses, and the one that gives the state of the view.
+    pub choose: winmac_game::hooks::Function,
+    pub view: usize,
+    /// Where in that state the view's number is, and the one of first person.
+    pub number_at: usize,
+    pub number: u32,
+}
+
+/// The title's choice of camera (`crate::hooks::first_person`). Called once, before the title runs: its entry is kept for
+/// the run.
+pub fn first_person(profile: Option<&Profile>) -> Option<Result<FirstPerson, String>> {
+    from_profile(profile, "first_person", |p| {
+        let s = match p.section::<sec::FirstPerson>("first_person")? {
+            Ok(s) => s,
+            Err(e) => return Some(Err(e)),
+        };
+        Some((|| {
+            if !(8..0x1000).contains(&s.number_at) || s.number_at % 4 != 0 {
+                return Err(format!("number_at = {:#x} is no place of a number in the view's state", s.number_at));
+            }
+            let f = entry(p, &s.choose)?;
+            Ok(FirstPerson {
+                choose: winmac_game::hooks::Function { rva: f.rva, entry: kept_slice(f.entry), rip_relative: kept_slice(f.rip_relative) },
+                view: called(p, &s.view)?,
+                number_at: s.number_at,
+                number: s.number,
+            })
+        })())
+    })
+}
+
 /// A patch site: its offset, the bytes there, the bytes put there.
 pub type PatchSite = (u32, Vec<u8>, Vec<u8>);
 
@@ -853,6 +887,39 @@ arena = "arena"
     /// A profile that lives as long as the run, as the installed one does.
     fn kept(text: &str) -> &'static Profile {
         Box::leak(Box::new(Profile::parse(text, Path::new("profile.toml")).unwrap()))
+    }
+
+    /// A made-up title's choice of camera. Without the section, or with something missing, there is none.
+    #[test]
+    fn first_person_is_only_what_the_profile_says() {
+        let text = r#"
+format = 1
+[image]
+unverified = true
+[functions]
+choose_camera = { rva = 0x18000, entry = [0x51, 0x52, 0x53, 0x54, 0x55, 0x56], rip_relative = [2] }
+view_state = { rva = 0x19000 }
+[first_person]
+choose = "choose_camera"
+view = "view_state"
+number_at = 0x3c
+number = 7
+"#;
+        let t = first_person(Some(kept(text))).unwrap().unwrap();
+        assert_eq!((t.choose.rva, t.choose.entry, t.choose.rip_relative), (0x18000, &[0x51, 0x52, 0x53, 0x54, 0x55, 0x56][..], &[2][..]));
+        assert_eq!((t.view, t.number_at, t.number), (0x19000, 0x3c, 7));
+        assert!(first_person(Some(kept("format = 1\n[image]\nunverified = true\n"))).is_none());
+        for (was, now) in [
+            ("choose = \"choose_camera\"", "choose = \"view_state\""),
+            ("view = \"view_state\"", "view = \"other\""),
+            ("number_at = 0x3c", "number_at = 0x3d"),
+            ("number_at = 0x3c", "number_at = 0"),
+            ("number_at = 0x3c", "number_at = 0x1000"),
+            ("number = 7", "number = 7\nmore = 1"),
+        ] {
+            assert!(text.contains(was));
+            assert!(first_person(Some(kept(&text.replace(was, now)))).unwrap().is_err(), "{now}");
+        }
     }
 
     /// The built-in pager table written as a profile (invented names for

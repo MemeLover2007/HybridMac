@@ -161,7 +161,7 @@ pub(super) fn default_text() -> String {
         match page {
             Page::Picture => out.push_str("; Picture: the native Metal backend's options.\n"),
             Page::Controls => out.push_str("; Controls: mouse and keyboard.\n"),
-            Page::Game => out.push_str("; Game.\n"),
+            Page::Game => out.push_str("; Game: the title's own view.\n"),
         }
         out.push_str(&format!("[{}]\n", section(page)));
         for s in SETTINGS.iter().filter(|s| s.page == page) {

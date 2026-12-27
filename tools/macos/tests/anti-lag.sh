@@ -211,6 +211,17 @@ int main(void)
     compare("clock 30, chip 30 ms, turned on by the menu", (Title){ .016, .009, 1 / 30., .026, .0044, .1, 0 }, .045, .064, .002);
     is(al_turn(-1) == 3, "and what the environment says holds again");
 
+    // After a gap everything known is forgotten, and the lines of the log count no picture with what an older one has left behind
+    compare("clock 30, chip 30 ms, before a gap", (Title){ .016, .009, 1 / 30., .026, .0044, .1, 0 }, .045, .064, .002);
+    memset(al_ring, 0, sizeof al_ring);
+    memset(al_sums, 0, sizeof al_sums);
+    const unsigned had = al_state.needs, nr = al_state.nr + 1;
+    const double from = al_state.from + .25;
+    al_ring[nr % AL_RING] = (struct al_picture){ .f = { .nr = nr, .from = from, .to = from + .004, .parts = 1 }, .closed = 1 };
+    al_titles[nr % AL_RING] = (struct al_title){ .nr = nr, .asked = from - .06, .origin = from - .05, .ready = from - .03, .settled = 1 };
+    al_settle();
+    is(had && !al_state.needs && al_state.nr == nr && !al_sums[0].n && !al_sums[1].n, "a picture after a gap is not counted");
+
     // Nothing is held before enough is known, after a gap, or with a picture that is not whole
     ALState s;
     memset(&s, 0, sizeof s);
@@ -218,17 +229,15 @@ int main(void)
     for (unsigned k = 1; k <= 60; k++) {
         ALFrame p = { .nr = k, .asked = k * .035 - .05, .origin = k * .035 - .05, .ready = k * .035 - .03, .called = k * .035 - .001, .got = k * .035 - .001, .sent = k * .035 - .0005, .from = k * .035, .made = k * .035 + .003, .to = k * .035 + .004, .parts = 1,
                       .part = { { k * .035 - .035, k * .035 - .035, k * .035 - .0345, k * .035 - .030, k * .035 - .0001 } } };
-        al_done(&s, &p);
+        is(al_done(&s, &p) == (k > 1), "every picture but the first teaches something");
     }
     is(al_knows(&s), "sixty pictures are enough");
     is(al_hold(&s, 67, 61 * .035, NULL, 0) == 0, "too far ahead of what is known");
     const unsigned needs = s.needs;
     ALFrame p = { .nr = 61, .from = 61 * .035, .to = 61 * .035 + .004, .lost = 1 };
-    al_done(&s, &p);
-    is(s.needs == needs && s.nr == 61, "nothing is learned of a picture that is not whole");
+    is(!al_done(&s, &p) && s.needs == needs && s.nr == 61, "nothing is learned of a picture that is not whole");
     p = (ALFrame){ .nr = 75, .from = 75 * .035, .to = 75 * .035 + .004 };
-    al_done(&s, &p);
-    is(!al_knows(&s) && al_hold(&s, 76, 75 * .035 + .001, NULL, 0) == 0, "after a gap it learns anew");
+    is(!al_done(&s, &p) && !al_knows(&s) && al_hold(&s, 76, 75 * .035 + .001, NULL, 0) == 0, "after a gap it learns anew");
     if (bad) return 1;
     puts("Anti-lag checks passed");
     return 0;

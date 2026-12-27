@@ -109,17 +109,17 @@ static double al_needs(const ALState *s)
 }
 static double al_pace(const ALState *s) { return al_sorted(s->pace, AL_PACES, AL_PACES / 2); }
 
-// The chip is done with a picture. They come in order.
-static void al_done(ALState *s, const ALFrame *f)
+// The chip is done with a picture. They come in order. Returns whether anything was learned from it: if not, `did`, `lost` and the like are still an older one's.
+static int al_done(ALState *s, const ALFrame *f)
 {
-    if (s->nr && f->nr <= s->nr) return;
+    if (s->nr && f->nr <= s->nr) return 0;
     const double before = s->to, pace = f->from - s->from, lead = f->from - f->origin;
     const int next = s->nr && f->nr == s->nr + 1 && pace > 0 && pace < 0.2;      // else something else lay between them: loading, a menu, a hitch
     s->nr = f->nr;
     s->from = f->from;
     s->to = f->to;
-    if (!next) { s->needs = s->works = s->paces = 0; return; }       // it learns anew
-    if (f->lost || !f->parts || !(f->origin > 0 && lead > 0 && lead < 0.4)) return;
+    if (!next) { s->needs = s->works = s->paces = 0; return 0; }     // it learns anew
+    if (f->lost || !f->parts || !(f->origin > 0 && lead > 0 && lead < 0.4)) return 0;
     s->pace[s->paces++ % AL_PACES] = pace;
     const double room = al_room(f, before) + fmax(0, f->slack - 0.0002);
     s->did = al_work(f, before);
@@ -140,13 +140,14 @@ static void al_done(ALState *s, const ALFrame *f)
     // Not held, two pictures would have lain there, and the chip would have gone on with them.
     s->loose = f->origin - f->asked > 0.0003 ? 0 : s->loose + 1;
     s->cost = s->loose < 4 ? s->lost : 0;
-    if (!al_knows(s)) return;
+    if (!al_knows(s)) return 1;
     if (!s->tried++) s->reserve = 0.002;        // to begin with
-    if (s->idle) return;
+    if (s->idle) return 1;
     // A hitch of the title's own counts as far as a reserve can help with it. (With one of 30 ms in every 40 pictures it was 20 ms: worked out.)
     s->reserve += AL_GAIN * (fmin(s->cost, 0.15 * al_pace(s)) - AL_SHARE * al_pace(s));
     // Below 0 where they hardly differ, or where the chip is ready later than forecast. More than the title has by itself is no use.
     s->reserve = fmax(-0.2 * al_pace(s), fmin(s->reserve, fmax(0, al_sorted(s->alone, AL_PACES, AL_PACES * 3 / 4) - al_needs(s)) + 0.004));
+    return 1;
 }
 
 // When the chip will be done with the title's work for picture `f`, the next it has to do, if there is `work` of it: from what it has done already.

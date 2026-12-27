@@ -180,11 +180,9 @@ static void al_settle(void)                         // hands on what the chip is
         const struct al_title *t = &al_titles[p->f.nr % AL_RING];
         if (t->nr == p->f.nr && t->ready > 0) { p->f.asked = t->asked; p->f.origin = t->origin; p->f.slack = t->slack; p->f.flip = t->flip; p->f.ready = t->ready; }
         else p->f.lost = 1;
-        const unsigned needs = al_state.needs;
         const double before = al_state.to;
         al_state.idle = !t->side;
-        al_done(&al_state, &p->f);
-        if (al_state.needs == needs) continue;
+        if (!al_done(&al_state, &p->f)) continue;
         p->room = al_room(&p->f, before);
         p->lost = al_state.lost;
         p->cost = al_state.cost;

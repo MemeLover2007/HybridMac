@@ -113,7 +113,7 @@ def last():
     own('rs_clean_near', {'grid': [60, 34, 1]}, EIGHT, game+[(12, 'clean_near')], [])
     own('rs_clean_spread', {'grid': [60, 34, 1]}, EIGHT, [(12, 'clean_near'), (13, 'clean_nearest')], [])
     own('rs_clean_sort', {'grid': [240, 135, 1]}, EIGHT, [(0, 'color_before'), (1, 'color'), (4, 'splat_before'), (5, 'splat_now')]+game, [lists, tiles, camera, hard])
-    own('rs_clean_calm', {'indirect': ['clean_lists', 0]}, EIGHT, [(0, 'color_before'), (1, 'color'), (5, 'splat_now'), (7, 'output')]+game, [lists, tiles, hard])
+    own('rs_clean_calm', {'indirect': ['clean_lists', 0]}, EIGHT, [(0, 'color_before'), (1, 'color'), (5, 'splat_now'), (7, 'output')]+game, [lists, tiles, camera, hard])
     own('rs_clean_other', {'indirect': ['clean_lists', 12]}, EIGHT, seen+[(7, 'output'), (8, 'depth'), (9, 'depth_before_full'), (10, 'motion'), (13, 'clean_nearest')],
         [('buffer', 0, 'scratch'), camera, hard], 'color')
     return out

@@ -16,6 +16,7 @@ constant constexpr uint WAYS = 6;
 struct Hard { uint at; uint ways; uint m[WAYS]; };        // ways: how many | how many of them it was not found out for how near they are << 16
 constant constexpr uint LIT = 1u << 31;                   // in ways: all of it moves as one, but the light is another in the two pictures: waves, leaves in the sun
 constant constexpr uint RUSH = 1u << 30;                  // in ways: the camera turns so fast that nobody can look at anything here, and the network's picture is as good as ours
+                                                          // or all of it is out of one of the pictures, see `ours`
 constant constexpr float SLOW = 24, FAST = 64;            // render pixels from picture to picture: above SLOW a tile hardly ever turns out to be LIT, above FAST it is RUSH
 
 namespace {
@@ -26,13 +27,31 @@ constant constexpr float2 SHOWN = float2(1920, 1080);
 constant constexpr int2 LAST = int2(639, 359);            // of the motion fields in the middle
 
 constant constexpr uint NOTHING = 0x7bff7bff;            // in a motion field: nothing landed here
-constant constexpr float SAME = 0.06f;                    // colors this far apart are not the same place in the same light
+// With HDR the pictures hold PQ codes (RS_PQ, redstone-net.h). The same two lights are closer together there than in the codes of sRGB, for which the numbers are.
+#ifdef RS_PQ
+constant constexpr float CODES = 0.42f;
+#else
+constant constexpr float CODES = 1;
+#endif
+constant constexpr float SAME = 0.06f * CODES;            // colors this far apart are not the same place in the same light
+constant constexpr float STILL = 0.06f;                   // and what stays where it is on the screen by less than this is one shadow or lamp, in either codes
 constant constexpr float NEARER = 0.2f;                   // so much nearer is something else in front
+constant constexpr float RIM = 24;                        // render pixels, see `ours`
 
 inline float most(float2 a) { return max(a.x, a.y); }
 inline float most(float3 a) { return max(a.x, max(a.y, a.z)); }
 inline float most(float4 a) { return max(max(a.x, a.y), max(a.z, a.w)); }
 inline bool inside(float2 x) { return all(x >= 0) && all(x <= R); }
+
+// How far a surface that is at P in the middle and moves by m stays away from the border in both pictures, less than 0: it is out of one of them.
+inline float away(float2 P, float2 m) {
+    const float2 off = 0.5f * R - abs(P - 0.5f * R) - 0.5f * abs(m);
+    return min(off.x, off.y);
+}
+inline float rim(float2 m) { return clamp(0.5f * most(abs(m)), 0.25f, RIM); }
+// How much this step counts there, the rest is the network's. What is out of one picture has only the other one, which games draw darker toward the border: next to
+// the mean of the two a box would show. And on the road behind a car that is followed neither has it: before, the car was in front, and now it is out.
+inline float ours(float2 P, float2 m) { return smoothstep(0.0f, rim(m), away(P, m)); }
 
 // Motion from this picture to the one before, by what lands at texel `at` in the middle.
 inline bool motion_at(texture2d<uint> field, int2 at, float sign, thread float2 &m) {
@@ -69,6 +88,13 @@ inline float3 carried(float2 x, float z, constant float *T) {
     return float3((q.xy - n) * float2(0.5f, -0.5f) * R, q.z);
 }
 
+// How near it is in the middle, for what is at P there, moves by m and is as near as z now: what moves like the world by the camera is halfway, anything else as near as
+// now. The road comes toward the camera by more than a meter from one picture to the next at speed: now it is nearer than the car that hides it in the middle.
+inline float halfway(float2 P, float2 m, float z, constant float *to_before) {
+    const float3 back = carried(P - 0.5f * m, z, to_before);
+    return all(abs(back.xy - m) < 1 + 0.05f * abs(m)) && back.z > 0 ? 2 * z * back.z / (z + back.z) : z;
+}
+
 // Along a surface seen at a slant the motion changes, near the edge of something close that goes by fast by more than the place does. The motion
 // found at one place then leads past the right one. Where that finds nothing nearer to it, less far is tried.
 inline void settle(texture2d<float> depth, texture2d<float> motion, float2 P, thread float2 &by, thread Seen &s, int rounds) {
@@ -80,6 +106,16 @@ inline void settle(texture2d<float> depth, texture2d<float> motion, float2 P, th
     }
 }
 
+// Whether t hides s at P in the middle. front: how near s is there, once it was asked for, and then what is in front.
+inline bool hides(Seen t, Seen s, float2 P, thread float &front, constant float *to_before) {
+    if (!s.there) return true;
+    if (front < 0) front = halfway(P, s.m, s.z, to_before);
+    const float z = halfway(P, t.m, t.z, to_before);
+    if (z <= front) return false;
+    front = z;
+    return true;
+}
+
 enum Where : uint { UNKNOWN, NOW, BEFORE, BOTH };       // two bits: seen now, seen before
 struct Found { float2 m; float z; Where where; };
 inline float alike(float2 m) { return 0.35f + 0.03f * most(abs(m)); }
@@ -88,6 +124,7 @@ inline Found find(texture2d<float> depth, texture2d<float> depth_before, texture
                   constant float *to_now, constant float *to_before, float2 P) {
     Seen s = { -1, 0, false, false, 1e9f }, maybe = s;
     float2 by = 0, maybe_by = 0;
+    float front = -1;
     const float2 own = motion.read(uint2(P)).xy;          // something small may not be among the tile's
     bool more = true;
     const uint ways = min(tile.ways & 0xFFFF, WAYS), open = tile.ways >> 16 & 0x3FFF;
@@ -102,14 +139,14 @@ inline Found find(texture2d<float> depth, texture2d<float> depth_before, texture
             continue;
         }
         done = i >= open;
-        if (!(s.there && s.z >= t.z)) { s = t; by = m; }
+        if (hides(t, s, P, front, to_before)) { s = t; by = m; }
     }
     if (more) {
         const Seen t = look(depth, motion, P - 0.5f * own, own);
-        if (t.there && !(s.there && s.z >= t.z)) { s = t; by = own; }
+        if (t.there && hides(t, s, P, front, to_before)) { s = t; by = own; }
     }
     // Something nearer that moves nearly so: between what comes to the left of P and what comes to the right of it there is no gap when both are of one surface.
-    if (maybe.off < 1e8f && !(s.there && s.z >= maybe.z)) {
+    if (maybe.off < 1e8f && hides(maybe, s, P, front, to_before)) {
         settle(depth, motion, P, maybe_by, maybe, 4);
         if (maybe.off <= 1 + 0.02f * most(abs(maybe.m))) { s = maybe; s.there = true; by = maybe_by; }
     }
@@ -137,7 +174,7 @@ inline Found find(texture2d<float> depth, texture2d<float> depth_before, texture
         was = P - 0.5f * go.xy;
     }
     const float2 is = P + 0.5f * go.xy;
-    if (steady && inside(was) && (!inside(is) || most(depth.gather(soft, is / R)) > go.z * (1 + 0.25f * NEARER))) f = { -go.xy, go.z, BEFORE };
+    if (steady && inside(was) && inside(is) && most(depth.gather(soft, is / R)) > go.z * (1 + 0.25f * NEARER)) f = { -go.xy, go.z, BEFORE };
     return f;
 }
 
@@ -154,7 +191,7 @@ inline float3 crisp(texture2d<float> t, float2 uv) {
 }
 } // namespace
 
-constant constexpr float THIN = 0.12f;
+constant constexpr float THIN = 0.12f * CODES;
 // Darkest and brightest green of two by two of the twelve by twelve pixels around uv; which: of the ring two pixels wide around the inner eight by eight.
 inline float2 ring(texture2d<float> t, float2 uv, uint which) {
     const uint2 at = which < 12 ? uint2(which % 6, which / 6 * 5) : uint2((which - 12) / 4 * 5, (which - 12) % 4 + 1);
@@ -168,7 +205,7 @@ struct Lists { atomic_uint calm; uint calm_yz[2]; atomic_uint other; uint other_
 static_assert(sizeof(Lists) == 32, "two indirect dispatches");
 
 // The motions in the middle around texel q: what is in front comes first, before it those not found where they should be, as a wire hardly is.
-inline Hard ways_at(texture2d<uint> field, texture2d<float> depth, texture2d<float> motion, int2 q, uint at) {
+inline Hard ways_at(texture2d<uint> field, texture2d<float> depth, texture2d<float> motion, constant float *to_before, int2 q, uint at) {
     Hard h = { at, 0, { 0, 0, 0, 0, 0, 0 } };
     float2 have[WAYS];
     float z[WAYS];
@@ -182,10 +219,11 @@ inline Hard ways_at(texture2d<uint> field, texture2d<float> depth, texture2d<flo
         bool old = false;
         for (uint j = 0; j < (h.ways & 0xFFFF); j++) old = old || most(abs(have[j] - m)) < alike(m);
         if (old) continue;
-        const Seen s = look(depth, motion, float2(q + o) * 2 + 1 - 0.5f * m, m);
+        const float2 P = float2(q + o) * 2 + 1;
+        const Seen s = look(depth, motion, P - 0.5f * m, m);
         uint to = h.ways++ & 0xFFFF;
         have[to] = m;
-        const float mine = s.there ? s.z : 100.0f;
+        const float mine = s.there ? halfway(P, s.m, s.z, to_before) : 100.0f;
         h.ways += s.there ? 0 : 1 << 16;
         for (; to > 0 && z[to - 1] < mine; to--) { z[to] = z[to - 1]; h.m[to] = h.m[to - 1]; }
         z[to] = mine;
@@ -212,8 +250,8 @@ kernel void rs_clean_sort(texture2d<float> before [[texture(0)]], texture2d<floa
     bool in_row[5] = { false, false, false, false, false };
     int known = 0;
     float nearest = 100, slowest = 1e9f;
-    bool calm = true;
-    for (int y = 0; y < 5 && (calm || (turns && slowest > FAST)); y++) {
+    bool calm = true, out = true;                         // out: whatever is here leaves the screen, or comes from beyond it
+    for (int y = 0; y < 5 && (calm || out || (turns && slowest > FAST)); y++) {
         float2 left = 0;
         bool in_left = false;
         for (int x = 0; x < 5; x++) {
@@ -223,6 +261,7 @@ kernel void rs_clean_sort(texture2d<float> before [[texture(0)]], texture2d<floa
             if (in_a && in_b) calm = calm && most(abs(a - b)) < jump;
             const float2 v = in_b ? b : a;
             if (in) slowest = min(slowest, most(abs(v)));
+            if (in) out = out && away(middle, v) < -4;
             if (in && in_left) calm = calm && most(abs(v - left)) < jump;
             if (in && in_row[x]) calm = calm && most(abs(v - row[x])) < jump;
             if (in) { row[x] = v; left = v; }
@@ -233,7 +272,9 @@ kernel void rs_clean_sort(texture2d<float> before [[texture(0)]], texture2d<floa
             if (in && off < nearest) { nearest = off; m = v; }
         }
     }
-    const float2 reach = 0.5f * abs(m) + 5;
+    // Nothing landed here: behind a car that is followed, where the road was hidden before and is out now.
+    if (known == 0) out = away(middle, motion.read(uint2(middle)).xy) < -4;
+    const float2 reach = 0.5f * abs(m) + 5 + rim(m);
     calm = calm && known >= 36 && all(middle > reach) && all(middle < R - reach);
     const bool one = calm && most(abs(m)) < SLOW;
     // A shadow that moved makes the whole place brighter or darker, a pattern not quite in line does both.
@@ -250,9 +291,9 @@ kernel void rs_clean_sort(texture2d<float> before [[texture(0)]], texture2d<floa
     const uint at = g.x | g.y << 16;
     if (calm) { tiles[atomic_fetch_add_explicit(&lists.calm, 1, memory_order_relaxed)] = Tile{ at, as_type<uint>(half2(m)) }; return; }
     // The edge of a car that is followed stays where it is on the screen while the road rushes by: one slow place about is enough, and the tile is looked at as ever.
-    const bool rush = turns && slowest > FAST && known > 0;
+    const bool rush = out || (turns && slowest > FAST && known > 0);
     Hard h = { at, rush ? RUSH : 1 | LIT, { as_type<uint>(half2(m)), 0, 0, 0, 0, 0 } };
-    if (!one && !rush) h = ways_at(splat1, depth, motion, q, at);
+    if (!one && !rush) h = ways_at(splat1, depth, motion, camera + 36, q, at);
     rough[atomic_fetch_add_explicit(&lists.other, 1, memory_order_relaxed)] = h;
 }
 
@@ -281,7 +322,7 @@ kernel void rs_clean_spread(texture2d<float> from [[texture(12)]], texture2d<flo
 
 // Most of every picture: the mean of the two, each where the surface was or is.
 kernel void rs_clean_calm(texture2d<float> before [[texture(0)]], texture2d<float> now [[texture(1)]], texture2d<uint> splat1 [[texture(5)]], texture2d<float, access::write> output [[texture(7)]],
-    texture2d<float> depth [[texture(8)]], texture2d<float> motion [[texture(10)]], device Lists &lists [[buffer(20)]], const device Tile *tiles [[buffer(21)]], device Hard *rough [[buffer(23)]],
+    texture2d<float> depth [[texture(8)]], texture2d<float> motion [[texture(10)]], device Lists &lists [[buffer(20)]], const device Tile *tiles [[buffer(21)]], constant float *camera [[buffer(22)]], device Hard *rough [[buffer(23)]],
     uint2 group [[threadgroup_position_in_grid]], uint2 local [[thread_position_in_threadgroup]], uint index [[thread_index_in_threadgroup]],
     uint simd [[simdgroup_index_in_threadgroup]], uint simds [[simdgroups_per_threadgroup]], uint lane [[thread_index_in_simdgroup]])
 {
@@ -312,7 +353,7 @@ kernel void rs_clean_calm(texture2d<float> before [[texture(0)]], texture2d<floa
     float4 out = in;
     for (uint i = 0; i < simds; i++) out = wider(out, outer[i]);
     if (in.x > out.z - THIN && in.z > out.x - THIN && in.y < out.w + THIN && in.w < out.y + THIN) return;
-    const Hard h = ways_at(splat1, depth, motion, int2(center * R * 0.5f), tile.at);
+    const Hard h = ways_at(splat1, depth, motion, camera + 36, int2(center * R * 0.5f), tile.at);
     rough[atomic_fetch_add_explicit(&lists.other, 1, memory_order_relaxed)] = h;
 }
 
@@ -363,7 +404,8 @@ kernel void rs_clean_other(RS_PICTURES, device uint *scratch [[buffer(0)]], text
         c0 = before.sample(hard, uv + half_way, level(0)).rgb;
         c1 = now.sample(hard, uv - half_way, level(0)).rgb;
     }
-    const float3 network = simd_any(change > 0) ? rs_network(scratch, RS_GIVEN, p) : 0.5f * (c0 + c1);
+    const float mine_counts = s.where == UNKNOWN ? 0.0f : ours(uv * R, s.m);
+    const float3 network = simd_any(change > 0 || mine_counts < 1) ? rs_network(scratch, RS_GIVEN, p) : 0.5f * (c0 + c1);
     float3 out = network;
     if (s.where == BOTH) out = clamp(mix(0.5f * (c0 + c1), network, change), min(c0, c1) - SAME, max(c0, c1) + SAME);
     else if (s.where != UNKNOWN) {
@@ -389,10 +431,11 @@ kernel void rs_clean_other(RS_PICTURES, device uint *scratch [[buffer(0)]], text
         }
         // The network knows nothing of what was hidden, but it does see how bright it is here. Two pictures that are dark in one place by chance are no light:
         // what makes a surface five times as bright or as dark is not taken for it.
-        const float sure = 1 - smoothstep(0.6f * SAME, 1.2f * SAME, least);
+        const float sure = 1 - smoothstep(0.6f * STILL, 1.2f * STILL, least);
         const float a = most(abs(network - c)), b = most(abs(network - light)), times = (most(light) + 0.03f) / (most(c) + 0.03f);
-        out = mix(c, light, sure * smoothstep(0.2f, 0.4f, min(times, 1 / times)) * smoothstep(0.7f, 0.9f, a / (a + b + 1e-4f)) * smoothstep(0.5f, 1.0f, a / SAME));
+        out = mix(c, light, sure * smoothstep(0.2f, 0.4f, min(times, 1 / times)) * smoothstep(0.7f, 0.9f, a / (a + b + 1e-4f)) * smoothstep(0.5f, 1.0f, a / STILL));
     }
+    out = mix(network, out, mine_counts);
     // Which picture and which motion is answered pixel by pixel. An edge or a wire runs on from one pixel to the next. Where pixels are alone with their answer, in
     // leaves or where all is a blur, what they take is grain, and another grain in every picture. There the network's picture is the calmer one, and a pixel
     // beside one that answers differently is no brighter and no darker than its neighbors. Those are of the SIMD group; at its border the one inside counts twice.

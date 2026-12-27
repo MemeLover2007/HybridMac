@@ -474,6 +474,7 @@ inline bool compile(RSNet &net, const Folder &folder, id<MTLComputePipelineState
         if (parts.count(p.source)) continue;
         const std::string name = p.source;
         const Source source = net.plan.sources[name];
+        const bool pq = net.format == MTLPixelFormatRGBA16Float;     // the only pictures of 16 bits: the PQ codes of HDR (hdr-fg.h)
         if (!speaks(source)) { why = text("this macOS does not know Metal %u.%u", source.major, source.minor); return false; }
         NSData *data = folder.get(source.file, why);
         NSString *words = data ? [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding] : nil;
@@ -484,6 +485,7 @@ inline bool compile(RSNet &net, const Folder &folder, id<MTLComputePipelineState
                 MTLCompileOptions *options = [MTLCompileOptions new];
                 options.languageVersion = MTLLanguageVersion((source.major << 16) + source.minor);
                 options.mathMode = MTLMathModeSafe;
+                if (pq) options.preprocessorMacros = @{ @"RS_PQ": @1 };
                 options.mathFloatingPointFunctions = source.fast ? MTLMathFloatingPointFunctionsFast : MTLMathFloatingPointFunctionsPrecise;
                 NSError *error = nil;
                 id<MTLLibrary> library = [device newLibraryWithSource:words options:options error:&error];

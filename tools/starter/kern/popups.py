@@ -20,7 +20,7 @@ def alle(lage, wunsch, neu):
 
 def gefragt(orte):
     """Eine leere Datei neben auswahl.json und nicht darin, aus demselben Grund wie in tasten.py. Sie entsteht mit der Antwort auf das Fenster, oder wenn jemand
-    die Option selbst einschaltet: Nach einem Haenger schaltet die Wache sie wieder aus, und dann soll hier niemand dafuer werben."""
+    die Option selbst einschaltet: Nach manchem Haenger schaltet die Wache sie wieder aus, und dann soll hier niemand dafuer werben."""
     return orte.ordner/'m5-gefragt'
 
 
@@ -34,7 +34,7 @@ def m5_shaders(lage, wunsch):
                      'We know of only one Mac that ran it so far, an M4 Max, so please watch the picture.',
                 points=['Play with the session log on Medium while you try it. "Turn it on" sets that too.',
                         'If the picture looks wrong, take a screenshot and share it together with the log.',
-                        'If the graphics chip hangs, you have to restart the Mac, and the setting turns itself off.',
+                        'If the graphics chip hangs so that you have to restart the Mac, the setting turns itself off.',
                         'It needs a second set of shaders: up to 6 GB, and about as long as the first time.'],
                 buttons=[knopf('on', 'Turn it on', 'shaders', main=True), knopf('no', 'Not now')])
 

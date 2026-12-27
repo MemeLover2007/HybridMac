@@ -1,4 +1,9 @@
 {"v": 1, "updates": [
+ {"id": "2026-12-27",
+  "changes": [
+   {"text": "M3 and M4: after a dropout the game no longer gets slower and slower.", "chips": ["M3", "M4"]},
+   {"text": "M3 and M4: a dropout no longer turns the Experimental Shader Speedup off.", "chips": ["M3", "M4"]}],
+  "recommended": {"chips": ["M3", "M4"], "why": "After a dropout the game could fall to 8 FPS. Now it keeps its speed."}},
  {"id": "2026-12-26-6",
   "changes": [
    {"text": "\"Go back\" now makes everything as it was before an update.", "chips": "all"},

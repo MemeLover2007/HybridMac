@@ -277,8 +277,8 @@ class Alle(unittest.TestCase):
             self.assertEqual((len(e), int(hashlib.sha256(json.dumps(e, sort_keys=True).encode()).hexdigest(), 16) % 99991), soll, (name, privat, wahl))
 
     def test_schalter_der_karte(self):
-        """Jeder Mac bekommt sie, wo sie etwas tun: die fuer Raytracing nur mit Raytracing. M3 und M4 bekommen keinen, auch nicht nach Aussetzern der Karte und nicht mit
-        einer eigenen Liste der Programme"""
+        """Jeder Mac bekommt sie, wo sie etwas tun: die fuer Raytracing nur mit Raytracing. M3 und M4 bekommen keinen, auch nicht mit einer eigenen Liste
+        der Programme"""
         self.assertEqual(set(u.NOCH_NICHT_M3), set(KARTE))
         for (name, (_, familie, _, _)), strahlen in itertools.product(MACS.items(), ('on', 'off')):
             soll = {} if familie == M3 else {n: w for n, w in KARTE.items() if strahlen == 'on' or '_RT_' not in n}
@@ -287,12 +287,9 @@ class Alle(unittest.TestCase):
                 for n in ('titel.toml', 'schattenliste.txt'):
                     (Path(d)/'nur-lokal'/n).touch()
                 lage = mac(name, ordner=d)
-                for stufe in (0, 1, 2):
-                    if stufe:
-                        u.alias_aussetzer(lage.orte, stufe).touch()
-                    e = u.bauen(dict(o.STANDARD, raytracing=strahlen, fsr4='off'), lage)[0]
-                    self.assertTrue(e['WINMAC_M4_SHADOW_LISTEN'])
-                    self.assertEqual({n: e[n] for n in KARTE if n in e}, soll, (name, strahlen, stufe))
+                e = u.bauen(dict(o.STANDARD, raytracing=strahlen, fsr4='off'), lage)[0]
+                self.assertTrue(e['WINMAC_M4_SHADOW_LISTEN'])
+                self.assertEqual({n: e[n] for n in KARTE if n in e}, soll, (name, strahlen))
 
     def test_m5_beschleunigungen(self):
         """Zu sehen nur auf M3 und M4, von sich aus aus, in keinem Profil. An aendert genau einen Schalter. Steht "an" in der Datei von einem anderen Mac, bleibt es
@@ -957,25 +954,16 @@ class Werkstatt(unittest.TestCase):
             self.assertEqual(kennung(dict(WINMAC_GPU='metal', WINMAC_X='1')), kennung(dict(WINMAC_GPU='metal', WINMAC_X='1', **neu)))
             # Ebenso wenig, welche Schranken das Alias-Bit tragen: gleich, was der Chip bekommt oder jemand mit "alias" waehlt
             self.assertEqual(len({json.dumps(kennung(dict(WINMAC_GPU='metal', WINMAC_M4_VIS_ALIAS=x)), sort_keys=True) for x in '0123'}), 1)
-            # Und nichts von dem, was der Selbstschutz auf M3 und M4 dazustellt (umgebung.py, VORSICHTIG): jeder Schalter einzeln, und alles zusammen auf jedem dieser Macs
+            # Und nichts von dem, was Fassungen bis 2026-12-26-6 auf M3 und M4 nach zwei Aussetzern der Karte umstellten: Shader, die so vorbereitet wurden, gelten weiter
             grund = {**u.GRUND['grund'], **u.GRUND['umbauten'], **u.GRUND['strahlen']}
-            self.assertEqual(werkstatt.WIE_SONST, {n: grund[n] for n in (*u.VORSICHTIG, 'WINMAC_M4_PASS_PROFILE')})
+            frueher = dict(WINMAC_M4_RT_QUEUE2='0', WINMAC_M4_RT_NEBEN='0', WINMAC_M4_RT_TOPS='0', WINMAC_M4_RT_KETTE='0', WINMAC_METAL_BUF_HEAP_MB='64')
+            self.assertEqual({n: werkstatt.WIE_SONST[n] for n in frueher}, {n: grund[n] for n in frueher})
+            self.assertEqual({*werkstatt.WIE_SONST} - {*frueher}, {'WINMAC_M4_PASS_PROFILE'})
             self.assertEqual(kennung(dict(WINMAC_GPU='metal', WINMAC_M4_PASS_PROFILE='0')), kennung(dict(WINMAC_GPU='metal', **u.HANGLOG)))      # auch nicht `hanglog on`
             self.assertEqual(kennung(dict(WINMAC_GPU='metal', WINMAC_M4_PASS_PROFILE='0')), kennung(dict(WINMAC_GPU='metal', **u.SPEEDLOG)))     # und `speedlog on`
-            for n, wert in u.VORSICHTIG.items():
+            for n, wert in frueher.items():
                 self.assertEqual(kennung(dict(WINMAC_GPU='metal', **{n: wert})), kennung(dict(WINMAC_GPU='metal', **{n: grund[n]})), n)
                 self.assertNotIn(n, kennung(dict(WINMAC_GPU='metal')))        # ohne Raytracing fehlen sie, und so bleibt es
-            for name, strahlen in itertools.product(('M3 Pro 18', 'M4 16', 'M4 Max 48'), ('on', 'off')):
-                ist = []
-                for stufe in (0, 1, 2):
-                    with tempfile.TemporaryDirectory() as ort:
-                        lage = mac(name, ordner=ort)
-                        for n in range(1, stufe+1):
-                            u.alias_aussetzer(lage.orte, n).touch()
-                        e = u.bauen(dict(o.STANDARD, raytracing=strahlen, fsr4='off'), lage)[0]
-                    ist.append((kennung(e), {n: e.get(n) for n in u.VORSICHTIG}))
-                self.assertEqual((ist[1], ist[2][0]), (ist[0], ist[0][0]), (name, strahlen))
-                self.assertNotEqual(ist[2][1], ist[0][1])
 
     def test_alias(self):
         """Nur M3 und M4 bekommen die 3. Mit "alias" stellt ein Tester um, ohne eine Datei im Repo zu aendern; der naechste Start gilt, "auto" nimmt es zurueck."""
@@ -998,16 +986,12 @@ class Werkstatt(unittest.TestCase):
             self.assertEqual(stelle('auto'), ('3', True, False, False))
             u.alias_datei(lage.orte).write_text('7')
             self.assertEqual(stelle(), ('3', True, False, False))
-            # Nach einem Aussetzer der Karte (wache.py, ohne_alias) gilt hier 0, eine eigene Wahl geht vor, "auto" nimmt beides zurueck. Ein M5 sieht nicht hin
-            u.alias_aussetzer(lage.orte).write_text('x')
-            self.assertEqual(stelle(), ('0', True, False, True))
-            self.assertEqual(stelle('1'), ('1', True, True, True))
-            m5 = Lage(lage.orte, dict(geraet=geraet('M5 Pro 24'), optionen={}))
-            u.alias_datei(lage.orte).unlink()
-            self.assertEqual((u.bauen(wahl, m5)[0]['WINMAC_M4_VIS_ALIAS'], u.alias_stufe(m5)), ('1', None))
-            self.assertEqual(stelle(), ('0', True, False, True))
+            # Was fruehere Fassungen nach einem Aussetzer der Karte hinlegten, zaehlt nicht mehr (lauf.py raeumt es weg)
+            for datei in u.alias_von_frueher(lage.orte):
+                datei.write_text('x')
+            self.assertEqual((stelle(), u.bauen(wahl, lage)[1]['vorsicht']), (('3', True, False, False), None))
+            self.assertEqual((stelle('1'), u.bauen(wahl, lage)[1]['vorsicht']), (('1', True, True, True), 'own'))
             self.assertEqual(stelle('auto'), ('3', True, False, False))
-            self.assertFalse(u.alias_aussetzer(lage.orte).exists())
             with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
                 stelle('4')
 
@@ -1045,8 +1029,8 @@ class Werkstatt(unittest.TestCase):
                     sagt('maybe')
 
     def test_speedlog(self):
-        """Wie hanglog, und beide zusammen: genau die Schalter von speedlog, keiner doppelt oder gegen den anderen, und die Kosten stehen nur einmal da. Der Selbstschutz bleibt,
-        wie er ist. Kennt die Bruecke nur hanglog, gilt nur das, und das Fenster sagt, was fehlt"""
+        """Wie hanglog, und beide zusammen: genau die Schalter von speedlog, keiner doppelt oder gegen den anderen, und die Kosten stehen nur einmal da.
+        Kennt die Bruecke nur hanglog, gilt nur das, und das Fenster sagt, was fehlt"""
         self.assertEqual({n: u.SPEEDLOG.get(n) for n in u.HANGLOG}, u.HANGLOG)
         for name, (_, familie, _, _) in MACS.items():
             with tempfile.TemporaryDirectory() as d:
@@ -1071,14 +1055,6 @@ class Werkstatt(unittest.TestCase):
                     t1, e1, f1, b1 = sagt('speedlog', 'on')
                     self.assertEqual(({**e0, **neu}, 'Run Setup' in t1, 'speedlog off' in f1, '"Session log" on' in f1), (e1, not neu, bool(neu), bool(neu)), name)
                     self.assertEqual(b1, ['the speed log, it costs '+u.SPEEDLOG_KOSTET]*bool(neu))
-                    # der Selbstschutz auf M3 und M4 kommt dazu, beides stoert sich nicht
-                    for n in (1, 2):
-                        u.alias_aussetzer(lage.orte, n).touch()
-                    vorsicht = u.bauen(wahl, lage)[0]
-                    self.assertEqual({n: vorsicht.get(n) for n in neu}, neu)
-                    self.assertEqual(vorsicht['WINMAC_M4_VIS_ALIAS'], '0' if familie == M3 else '1')
-                    for n in (1, 2):
-                        u.alias_aussetzer(lage.orte, n).unlink()
                     t2, e2, f2, b2 = sagt('hanglog', 'on')
                     self.assertEqual(e2, {**e0, **(u.HANGLOG if kennt_hang else {}), **neu}, name)
                     self.assertEqual((b2, 'log is on' in f2, f2.count('It costs roughly')), ([(b1 or ['the hang log, it costs '+u.HANGLOG_KOSTET])[0]] if kennt_hang else [], True, int(kennt_hang)), f2)
@@ -1091,52 +1067,18 @@ class Werkstatt(unittest.TestCase):
                 with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
                     sagt('speedlog', 'maybe')
 
-    def test_zweite_stufe(self):
-        """Setzt die Karte eines M3 oder M4 auch ohne das Alias-Bit aus (wache.py, ohne_alias), aendert die zweite Datei genau die Schalter in VORSICHTIG. Jeder andere Chip
-        startet Zeichen fuer Zeichen wie vorher, auch wenn beide Dateien da sind. Eine eigene Wahl geht vor, "auto" nimmt beide Stufen zurueck, und "alias" sagt alles dazu"""
-        self.assertEqual(u.VORSICHTIG, dict(WINMAC_M4_RT_QUEUE2='0', WINMAC_M4_RT_NEBEN='0', WINMAC_M4_RT_TOPS='0', WINMAC_M4_RT_KETTE='0', WINMAC_METAL_BUF_HEAP_MB='64'))
+    def test_eigener_wert(self):
+        """Selbst gewaehlt aendert "alias" auf jedem Mac nur diesen einen Schalter"""
         for (name, (_, familie, _, _)), strahlen in itertools.product(MACS.items(), ('on', 'off')):
             wahl = dict(o.STANDARD, raytracing=strahlen, fsr4='off')
             with tempfile.TemporaryDirectory() as d:
-                lage, ist = mac(name, ordner=d), []
-                gefragt = lambda: ist.append(u.bauen(wahl, lage)) or ist[-1][1]['vorsicht']
-                self.assertEqual(gefragt(), 0 if familie == M3 else None, name)
-                u.alias_aussetzer(lage.orte).touch()
-                self.assertEqual(gefragt(), 1 if familie == M3 else None, name)
-                u.alias_aussetzer(lage.orte, 2).touch()
-                self.assertEqual(gefragt(), 2 if familie == M3 else None, name)
-                e0, e1, e2 = (e for e, _ in ist)
-                anders = lambda a, b: {n: (a.get(n), b.get(n)) for n in {*a, *b} if a.get(n) != b.get(n)}
-                soll = {n: (e0[n], w) for n, w in u.VORSICHTIG.items() if strahlen == 'on' or n == 'WINMAC_METAL_BUF_HEAP_MB'}
-                self.assertEqual((anders(e0, e1), anders(e1, e2)), (dict(WINMAC_M4_VIS_ALIAS=('3', '0')), soll) if familie == M3 else ({}, {}), (name, strahlen))
-                self.assertEqual(('most careful settings against hangs' in benchmark.dazu(lage, ist[2][1]), 'most careful settings. With ray tracing they cost' in str(u.unterschiede(lage, ist[2][1]))), (familie == M3,)*2)
-                self.assertNotIn('most careful', str((benchmark.dazu(lage, ist[1][1]), u.unterschiede(lage, ist[1][1]))))
-                for wert in u.ALIAS:                    # selbst gewaehlt: nur dieser Schalter, nichts von den Stufen
+                lage = mac(name, ordner=d)
+                normal, angaben = u.bauen(wahl, lage)
+                self.assertIsNone(angaben['vorsicht'])
+                for wert in u.ALIAS:
                     u.alias_datei(lage.orte).write_text(wert)
                     e, a = u.bauen(wahl, lage)
-                    self.assertEqual((anders(dict(e0, WINMAC_M4_VIS_ALIAS=wert), e), a['vorsicht']), ({}, 'own'), (name, wert))
-        with tempfile.TemporaryDirectory() as d:
-            lage = mac('M3 Pro 18', ordner=d)
-
-            def sagt(*wert):
-                aus = io.StringIO()
-                with mock.patch.object(starter.Lage, 'lesen', lambda *a, **k: lage), contextlib.redirect_stdout(aus):
-                    self.assertEqual(starter.main(['--pfade', d+'/pfade.json', 'alias', *wert]), 0)
-                return aus.getvalue()
-            self.assertNotIn('step', sagt())
-            u.alias_aussetzer(lage.orte).touch()
-            for stueck in ('VIS_ALIAS=0, because the graphics chip dropped out', 'step 1 of 2', 'alias auto'):
-                self.assertIn(stueck, sagt())
-            self.assertNotIn('QUEUE2', sagt())
-            u.alias_aussetzer(lage.orte, 2).touch()
-            self.assertEqual(lage.ungeprueft() and u.bauen(o.STANDARD, lage)[1]['vorsicht'], 2)
-            for stueck in ('VIS_ALIAS=0, because the graphics chip dropped out', 'step 2 of 2: It happened with step 1 too', 'WINMAC_METAL_BUF_HEAP_MB=64', 'With ray tracing they cost some speed', 'alias auto'):
-                self.assertIn(stueck, sagt())
-            self.assertEqual(('step' in sagt('2'), 'as you chose' in sagt()), (False, True))
-            self.assertIn('VIS_ALIAS=3, the value for this Mac', sagt('auto'))
-            self.assertEqual(list(Path(d).glob('vis-alias*')), [])
-            u.alias_aussetzer(lage.orte, 2).touch()     # so laesst es eine Fassung zurueck, die nur die erste Datei kennt: Auch ihr "auto" gilt
-            self.assertIn('VIS_ALIAS=3, the value for this Mac', sagt())
+                    self.assertEqual((e, a['vorsicht']), (dict(normal, WINMAC_M4_VIS_ALIAS=wert), 'own'), (name, strahlen))
 
     def test_platz_hinter_kleinen_texturen(self):
         """Nur bis M4, unter 24 GB gar nicht, und an fertigen Shadern vorbei: Mit und ohne den Schalter ist die Kennung der Werkstatt dieselbe. M5 und

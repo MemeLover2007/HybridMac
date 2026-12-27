@@ -233,14 +233,6 @@ def ohne_eigene(lage):
 
 
 ALIAS = ('0', '1', '2', '3') # was WINMAC_M4_VIS_ALIAS kann (metal-bridge.sh, m4_vis_alias_now; docs/tuning.md)
-MIT_BIT = ('2', '3')         # Werte fuer M3 und M4, mit denen ein Teil der Schranken das verdaechtige Bit noch traegt
-# Setzt die Karte auf M3 und M4 auch ohne das Bit aus, kommt das dazu. Ob es hilft, weiss niemand. Die fuenf Werte sind auf einem M5 Pro so zusammen gefahren, auf M3 und M4 noch nie
-VORSICHTIG = {
-    'WINMAC_M4_RT_QUEUE2': '0',         # eine Warteschlange: Auf einem M3 Max brach macOS einen Auftrag ab, der als erster auf die zweite wartet. So einen gibt es dann nicht
-    'WINMAC_M4_RT_NEBEN': '0',          # die Karte baut die Raytracing-Strukturen allein und zeichnet nicht daneben, wie im Original
-    'WINMAC_M4_RT_TOPS': '0',           # zwischen zwei Bauten steht wieder jede Schranke, wie im Original
-    'WINMAC_M4_RT_KETTE': '0',          # wirkt ohne die ersten beiden nicht und fuehrte nur Listen
-    'WINMAC_METAL_BUF_HEAP_MB': '64'}   # so gross waren die Haufen fuer Puffer in allen Fahrten mit den vier darueber. Leer blieben im Mittel 0,22 GB, mit 32 sind es 0,16 (gemessen)
 
 
 def alias_datei(orte):
@@ -256,26 +248,16 @@ def alias_gewaehlt(orte):
     return wert if wert in ALIAS else None
 
 
-def alias_aussetzer(orte, stufe=1):
-    """Gibt es sie, hat die Karte mit dem Wert fuer M3 und M4 schon ausgesetzt, oder der Mac ging im Spiel aus (wache.py, ohne_alias). Dann gilt dort 0, bis
-    `starter.py alias auto`. Die zweite Datei: Es geschah auch mit 0, und VORSICHTIG kommt dazu."""
-    return orte.ordner/('vis-alias-dropout'+'-2'*(stufe == 2))
-
-
-def aussetzer_stufe(orte):
-    """Die zweite Datei zaehlt nur neben der ersten: Eine Fassung, die sie noch nicht kennt, laesst sie bei `alias auto` liegen."""
-    return 0 if not alias_aussetzer(orte).exists() else 2 if alias_aussetzer(orte, 2).exists() else 1
-
-
-def alias_stufe(lage):
-    """Womit ein M3 oder M4 startet: 0 = der Wert fuer den Chip, 1 = ohne das Bit, 2 = dazu VORSICHTIG. 'own' = selbst gewaehlt, das geht immer vor. None = ein anderer Chip."""
-    return 'own' if alias_gewaehlt(lage.orte) else aussetzer_stufe(lage.orte) if familie(lage) == 1009 else None
+def alias_von_frueher(orte):
+    """Fassungen bis 2026-12-26-6 legten sie auf einem M3 oder M4 an, sobald die Karte ausgesetzt hatte, und starteten dort mit WINMAC_M4_VIS_ALIAS=0, beim zweiten Mal
+    mit noch vorsichtigeren Werten. Auf einem M4 Max fiel das Spiel mit der 0 in einer Minute von 25 auf 8 Bilder je Sekunde. Heute stellt nach einem Aussetzer niemand
+    mehr etwas um, und beim naechsten Start kommen diese Dateien weg (lauf.py): Sonst faenge eine fruehere Fassung, zu der jemand zurueckgeht, wieder damit an."""
+    return [orte.ordner/('vis-alias-dropout'+n) for n in ('', '-2')]
 
 
 def stufe_text(stufe, schalter):
-    """Fuer Protokoll und Bericht, damit man sofort sieht, womit gefahren wurde. '' = ein anderer Chip oder ein Log von frueher"""
-    namen = 'WINMAC_M4_VIS_ALIAS', *(VORSICHTIG if stufe == 2 else ())
-    return '' if stufe is None else '%s: %s' % ('chosen by hand' if stufe == 'own' else 'step %d of 2' % stufe, ', '.join('%s=%s' % (n, schalter[n]) for n in namen if n in schalter))
+    """Fuer Protokoll und Bericht: 'own' = der Wert ist selbst gewaehlt. Eine Zahl steht nur in Sitzungen von Fassungen bis 2026-12-26-6 (alias_von_frueher). '' = nichts davon"""
+    return '' if stufe is None else '%s: WINMAC_M4_VIS_ALIAS=%s' % ('chosen by hand' if stufe == 'own' else 'step %d of 2' % stufe, schalter.get('WINMAC_M4_VIS_ALIAS', 'unknown'))
 
 
 # Fuer jemanden, dessen Grafikkarte ab und zu stehen bleibt: Jeder Durchgang bekommt am Anfang und am Ende eine Zeitmarke, und nach einem Fehler steht im Protokoll, in
@@ -385,7 +367,7 @@ def bauen(wahl, lage, lauf=None):
     if wahl['hdr'] == 'on':                 # ohne das steht der Schalter gar nicht da: Die Umgebung bleibt, wie sie war
         e['WINMAC_HDR'] = '1'
     e['WINMAC_SHADER_HINWEIS'] = '1'        # kleine Mitteilung, solange Shader gebaut werden, statt eines ganzen Bildschirms
-    vorsicht = alias_stufe(lage)
+    eigener_wert = alias_gewaehlt(lage.orte)
     if familie(lage):
         e['WINMAC_METAL_GPU_FAMILY'] = str(familie(lage))
         if familie(lage) < 1010:            # Apple 7 bis 9 behalten die Grenzpruefung in den Shadern. Auf M3 und M4 darf man sie herausnehmen
@@ -395,11 +377,10 @@ def bauen(wahl, lage, lauf=None):
             for n in NOCH_NICHT_M3:
                 e.pop(n, None)
             # M3 und M4 leeren die Zwischenspeicher der Karte nur noch, wo dieselben Bytes ueber eine Adresse geschrieben und ueber die andere benutzt werden. Auf M3 Max
-            # und M4 Max stand die Karte nach ein paar Minuten still, auf dem M5 haben wir das nie gesehen. Dass es daran liegt, ist ein Verdacht und nicht bewiesen, darum bleiben alle anderen Chips bei 1
-            e['WINMAC_M4_VIS_ALIAS'] = '0' if vorsicht in (1, 2) else '3'
-            if vorsicht == 2:
-                e.update({n: w for n, w in VORSICHTIG.items() if n in e})       # ohne Strahlen fehlen die ersten vier
-    e['WINMAC_M4_VIS_ALIAS'] = alias_gewaehlt(lage.orte) or e['WINMAC_M4_VIS_ALIAS']
+            # und M4 Max stand die Karte nach ein paar Minuten still, auf dem M5 haben wir das nie gesehen. Dass es daran liegt, ist ein Verdacht und nicht bewiesen, darum
+            # bleiben alle anderen Chips bei 1. Es bleibt auch nach einem Aussetzer dabei (alias_von_frueher)
+            e['WINMAC_M4_VIS_ALIAS'] = '3'
+    e['WINMAC_M4_VIS_ALIAS'] = eigener_wert or e['WINMAC_M4_VIS_ALIAS']
     orte_eintragen(e, wahl, lage, lauf, bruecke)
     e.update(zwischenbilder(wahl))
     e.update(SCHUTZ)
@@ -409,7 +390,7 @@ def bauen(wahl, lage, lauf=None):
     pruefen(e, konsole, wahl['frame_generation'] == 'on')
     return e, dict(konsole=konsole, fassung=wahl['version'], innen=gerechnet(e, konsole), ausgabe=o.AUSGABE[wahl['output']], ersatz=len(ersatz),
                    eigene_shader='WINMAC_NATIVE_MSL' in bruecke, paket='WINMAC_DXIL_PACK' in e, titel='WINMAC_TITLE_PROFILE' in e,
-                   korrekturen='WINMAC_CODE_FIXES' in e, jeder_controller='WINMAC_NATIVE_PADS' in e, vorsicht=vorsicht, hanglog=mit_hanglog(e), speedlog=mit_speedlog(e),
+                   korrekturen='WINMAC_CODE_FIXES' in e, jeder_controller='WINMAC_NATIVE_PADS' in e, vorsicht='own' if eigener_wert else None, hanglog=mit_hanglog(e), speedlog=mit_speedlog(e),
                    fsr4_gemessen=messlauf.satz(lage.fsr4_gemessen()) if wahl['fsr4'] == 'on' else '')
 
 
@@ -445,10 +426,6 @@ def unterschiede(lage, angaben):
     saetze = [lage.ungeprueft()] if lage.ungeprueft() else []
     if angaben['vorsicht'] == 'own':
         saetze.append('You have set WINMAC_M4_VIS_ALIAS to %s yourself. "./Start.command alias auto" goes back to what this Mac gets.' % alias_gewaehlt(lage.orte))
-    elif angaben['vorsicht']:
-        saetze.append('The graphics chip dropped out on this Mac before, or a session was cut off, so the game now starts with WINMAC_M4_VIS_ALIAS=0%s. Parts of '
-                      'the picture may flicker. "./Start.command alias auto" goes back.' % (
-                          ' and, because it happened again, with our most careful settings. With ray tracing they cost some speed' if angaben['vorsicht'] == 2 else ''))
     x = angaben['konsole'] == 'series-x'
     if lage.orte.da and not angaben['titel']:
         saetze.append('Without title notes (numbers from the game, not part of this project) '+(

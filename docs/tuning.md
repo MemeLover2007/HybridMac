@@ -226,7 +226,7 @@ that when a barrier asks for it (`MTL4VisibilityOptionResourceAlias`), and then 
 
 | Value | Which barriers ask for it |
 |---|---|
-| `0` | None. Parts of the picture, above all with ray tracing, may use old data. An M3 or M4 gets this once something went wrong with `3`, see below |
+| `0` | None. Parts of the picture, above all with ray tracing, may use old data, and on an M4 Max the game fell from 25 to 8 FPS within a minute. Only for tests |
 | `1` | All of them. This is what every Mac had until now, and what M1, M2, M5 and newer chips still get |
 | `2` | Only those where memory with two addresses may be involved. Whatever is not known keeps it. M3 and M4 had this for a short time |
 | `3` | Only those where the same bytes are written through one address and used through the other. M3 and M4 get this |
@@ -246,35 +246,22 @@ flight. Another project reported the same message on M3 and M4 chips, and no mor
 it. So the request is **suspected, not proven**. We have no M3 or M4 here: nobody has measured yet whether `2` or `3` helps there. On our M5 Pro we never had this
 hang, not with `1` either.
 
-If your M3 or M4 still hangs with `3`, that does not clear the request yet, because a few of the barriers keep it. So the launcher does the next step by itself: once
-the chip dropped out or hung with `2` or `3`, or a session with it was cut off, the game starts with `0` on that Mac, and a sentence says so. That is step 1.
+One player sent us four session logs from an M4 Max with 36 GB: 3 dropouts in 15 minutes with `2`, and 23 in 51 minutes with `1`. The game went on after 23 of
+these 26. So `2` does not end them, and this is too little to say that it helps. Nobody has played with `3` on an M3 or M4 yet.
 
-**If it happens again with `0`**, the request alone is not the reason, or the session was cut off by something else, a power cut for example: the launcher cannot
-tell. Either way step 2 follows, again by itself and with a sentence: from the next start on the game also gets the most careful settings we have for these chips.
-**Nobody knows yet if they help**: no M3 or M4 has run with them.
+**After a dropout nothing changes by itself.** Versions up to 2026-12-26-6 started the game with `0` from then on, and after a second dropout with more careful
+settings for ray tracing. With `0` the game got slower and slower on that M4 Max. If such a version left its mark on your Mac, the next start removes it and says so.
 
-| Step 2 also sets | Why | Cost on an M5 Pro |
-|---|---|---|
-| `WINMAC_M4_RT_QUEUE2=0` | One command queue. On an M3 Max the first work that macOS ended was the part that waits for the second one | 0.7 to 1.2 ms a frame, measured |
-| `WINMAC_M4_RT_NEBEN=0`, `WINMAC_M4_RT_TOPS=0` | The chip builds the ray tracing structures alone, with nothing drawn beside them and every barrier in place, as in the original | 0.1 to 0.2 ms, measured |
-| `WINMAC_M4_RT_KETTE=0` | Without the ones above it has nothing left to do | about 0.4 ms, measured with an earlier value |
-| `WINMAC_METAL_BUF_HEAP_MB=64` | Heaps of this size for buffers, not 32 MB: all our sessions with the four settings above had them | about 0.06 GB more memory that stays empty, measured |
-
-Together that is 1.2 to 1.8 ms a frame (calculated, not measured in one session). These five ran together in 69 sessions of earlier versions on our M5 Pro, with `1`
-and never with `0`. In one of them the chip had an error, after a measuring tool had halted the game for two seconds. Without ray tracing only the last one changes
-anything.
-
-`alias auto` takes back both steps. To compare, you can also choose a value yourself: that always goes first, sets only this one variable, and the launcher then
-leaves it alone. Each command holds from the next start on, also for the app, and changes no file in this folder:
+To compare, you can choose a value yourself. It sets only this one variable, holds from the next start on, also for the app, and changes no file in this folder:
 
 ```bash
 ./Start.command alias 0        # or 1, 2, 3
-./Start.command alias          # says which value the next start uses, which step that is and why
+./Start.command alias          # says which value the next start uses
 ./Start.command alias auto     # back to what this Mac gets
 ```
 
-Shaders stay valid, with both steps. The session log has a line a minute, `winmac_metal: barriers with ResourceAlias in 60 s`, with how many asked for it and how
-many did not. Its summary says which step the game ran with (`Precaution step 2 of 2`), and so does the report. If you report a hang, please send that log.
+Shaders stay valid. The session log has a line a minute, `winmac_metal: barriers with ResourceAlias in 60 s`, with how many asked for it and how many did not. Its
+summary and the report say when the value was chosen by hand. If you report a hang, please send that log.
 
 **To help us find the place**, turn on the hang log before you play:
 
@@ -394,7 +381,7 @@ A value the option does not take is reported in the log and ignored. Keys from o
 | Skin or other surfaces in one flat colour, `BCPack requests fail` in the log | The BCPack tables did not load: unset `WINMAC_BCPACK_TABLES`, or check the file it names (section 6) |
 | Very slow first minutes | Shaders are being translated; watch the counter's `Shaders N left` |
 | Black window | `WINMAC_METAL_RETINA=0` |
-| On an M3 or M4 the picture stops for half a second and the game ends or goes black, `Metal 4 frame failed` in the log | `./Start.command alias`, section 5. `./Start.command hanglog on` helps us find the reason |
+| On an M3 or M4 the picture stops for half a second and the game ends or goes black, `Metal 4 frame failed` in the log | Mostly the game goes on by itself. If it happens often, please send us the session log. `./Start.command hanglog on` helps us find the reason. More: section 5 |
 | Runs slow down after hours of play | App Nap or the wire limit: see [SLOW-RUNS.md](SLOW-RUNS.md) |
 | A pad is not seen | [macos.md](macos.md), game controllers |
 

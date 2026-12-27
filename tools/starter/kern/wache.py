@@ -6,8 +6,8 @@
   - 10 s lang kein fertiger Auftrag bei voller Karte (haengt.py),
   - ein Bericht von macOS über einen Fehler der Karte (gpuEvent-*).
 Dann wird das Spiel beendet, und bis zum nächsten Mac-Start startet hier nichts mehr. War "M3/M4 Experimental Shader Speedup" an, ist es
-danach aus. Kommt nur kein Bild (Laden, Fenster verdeckt) oder ist die Lage unklar, sagt die Wache höchstens Bescheid und
-beendet nichts.
+danach aus, wenn das Spiel damit nicht einmal zehn Minuten lief oder der Mac neu starten muss (zurueck). Kommt nur kein Bild (Laden,
+Fenster verdeckt) oder ist die Lage unklar, sagt die Wache höchstens Bescheid und beendet nichts.
 Kann die Brücke selbst urteilen (WINMAC_M4_WEITER, sie sagt es am Anfang im Protokoll), ist ein Fehler allein noch kein Hänger:
 Sie sieht nach, ob die Karte danach weiterarbeitet, und sagt es oder beendet das Spiel. Neu starten muss man den Mac dann nur, wenn
 die Karte danach nicht frei wird oder vom Spiel etwas übrig bleibt (nachher.py)."""
@@ -43,6 +43,7 @@ FLUG = re.compile(rb'winmac_metal: FLUG seit [\d.]+ s kein Auftrag fertig, \d+ o
 # Benchmarks. Nur bericht.welt zählt noch Bilder, und der Benchmark läuft immer mit 30.
 GELADEN = 1500
 OHNE_BILD = 20      # gesunde Pausen dauern bis 15,4 s
+FRUEH = 600         # s nach dem Start, mit dem Laden: Hängt die Karte schon so bald, kommt man mit "M3/M4 Experimental Shader Speedup" nicht zum Spielen
 FUER_APP = False    # die App bekommt jede Meldung als JSON-Zeile
 
 
@@ -117,7 +118,9 @@ def merken(orte, lauf, grund, allen=True):
 
 def zurueck(orte, run):
     """Lief das Spiel hier mit "M3/M4 Experimental Shader Speedup"? Dann wird es ausgeschaltet, und zurück kommt der Satz dazu, zum Anhängen. '' = nein.
-    Einmal je Lauf: Wer es danach wieder einschaltet, will es so."""
+    Einmal je Lauf: Wer es danach wieder einschaltet, will es so. Gefragt wird nur nach einem Hänger bald nach dem Start (FRUEH), nach einem, der einen Neustart des Macs
+    braucht, und wenn der ganze Mac ausging. Ein Aussetzer, den das Spiel übersteht, und ein Hänger nach längerem Spiel ändern nichts: Auf einem M4 Max gab es beides
+    genauso oft ohne die Option."""
     erledigt = run/'m5_aus'
     try:
         if erledigt.exists() or json.loads((run/'env.json').read_text(encoding='utf-8')).get('WINMAC_METAL_BOUNDS') != '0':     # nur damit nennt umgebung.py die 0
@@ -131,32 +134,6 @@ def zurueck(orte, run):
     except (OSError, ValueError, TypeError):
         return satz+'Please turn it off.'
     return satz+'It is off again now.'
-
-
-def ohne_alias(orte, run):
-    """Lief das Spiel hier mit dem Wert für M3 und M4 (umgebung.py, MIT_BIT)? Damit tragen die Schranken, die es brauchen können, das verdächtige Bit noch
-    (docs/tuning.md). Von jetzt an beginnt es ganz ohne. Lief es schon ohne, kommen die vorsichtigsten Einstellungen dazu (VORSICHTIG). Zurück kommt der Satz
-    dazu, zum Anhängen, '' = nichts davon. Eine eigene Wahl mit `alias` bleibt. Einmal je Lauf, wie oben: Wer danach `alias auto` sagt, will es so."""
-    erledigt = run/'alias_aus'
-    try:
-        e, stufe = json.loads((run/'env.json').read_text(encoding='utf-8')), umgebung.aussetzer_stufe(orte)+1
-        if (e.get('WINMAC_M4_VIS_ALIAS') not in {1: umgebung.MIT_BIT, 2: ('0',)}.get(stufe, ()) or e.get('WINMAC_METAL_GPU_FAMILY') != '1009' or erledigt.exists()
-                or umgebung.alias_gewaehlt(orte)):
-            return ''
-        if stufe == 1:
-            umgebung.alias_aussetzer(orte, 2).unlink(missing_ok=True)       # von frueher (umgebung.aussetzer_stufe): Sonst waere das gleich die zweite Stufe
-        with umgebung.alias_aussetzer(orte, stufe).open('w') as h, contextlib.suppress(OSError):       # leer: Das geht oft noch, wenn die Platte voll ist. Sonst: urteil
-            fcntl.fcntl(h.fileno(), fcntl.F_FULLFSYNC)      # der Mac kann im nächsten Augenblick stehen. Bei einer leeren Datei tut fsync nichts
-    except (OSError, ValueError, AttributeError):
-        return ''
-    with contextlib.suppress(OSError):
-        erledigt.touch()
-    if stufe == 2:
-        return (' The game had already started without the setting we suspect, and it still happened. So from now on it also starts with our most careful settings for an M3 or M4. '
-                'With ray tracing they cost some speed (one of them took 0.7 to 1.2 ms a frame on an M5 Pro), and nobody knows yet if they help. Please share the session log, '
-                'it helps to find the reason. "./Start.command alias auto" goes back.')
-    return (' From now on the game starts without a setting that may be the reason on an M3 or M4. Parts of the picture may flicker then. '
-            '"./Start.command alias auto" brings the setting back.')
 
 
 def sichern(run):
@@ -335,7 +312,6 @@ class Wache(threading.Thread):
         """Mitten im Spiel steht das nur im Protokoll und im Terminal, gesagt wird es danach (schlusswort)"""
         self.offen, self.weiter = None, zahl
         self.merk(zeile.decode('utf-8', 'replace').strip()[:300])
-        self.zurueck = self.zurueck or zurueck(self.orte, self.ordner)+ohne_alias(self.orte, self.ordner)       # dieses Spiel läuft damit weiter, das nächste ohne
         sagen('The graphics chip dropped out for a moment. It went on working, so the game goes on.', 'note')
 
     def spiel_vorn(self):
@@ -385,7 +361,7 @@ class Wache(threading.Thread):
             self.merk('the guard failed: %r' % err)
 
     def festhalten(self):
-        """Merkdatei und "M3/M4 Experimental Shader Speedup" aus, einmal je Lauf. Ein Fehler dabei darf das Beenden nicht aufhalten."""
+        """Die Merkdatei, und bald nach dem Start auch "M3/M4 Experimental Shader Speedup" aus, einmal je Lauf. Ein Fehler dabei darf das Beenden nicht aufhalten."""
         if self.gemerkt:
             return
         self.gemerkt = True
@@ -394,7 +370,8 @@ class Wache(threading.Thread):
             merken(self.orte, self.ordner.name, self.haenger, not self.nachsicht)      # mit Nachsicht entscheidet nachher.py, ob es dabei bleibt
         except OSError as err:
             self.merk('the restart note could not be written: %r' % err)
-        self.zurueck = self.zurueck or zurueck(self.orte, self.ordner)+ohne_alias(self.orte, self.ordner)
+        if time.time()-self.seit < FRUEH:
+            self.zurueck = zurueck(self.orte, self.ordner)
 
     def eingreifen(self):
         selbst = bool(self.regel.bremse)
@@ -448,8 +425,6 @@ class Wache(threading.Thread):
             self.haenger = 'macOS reports a graphics error: '+', '.join(berichte)
         if self.haenger:
             self.festhalten()
-        if self.haenger or self.weiter:         # war die Platte im Spiel ganz voll, ist jetzt vielleicht wieder Platz. '' = es ist schon geschehen
-            self.zurueck += ohne_alias(self.orte, self.ordner)
         self.merk('ended with code %s: %d frames, %d finished command buffers, longest gap between two frames %.1f s' % (
             code, self.bilder, self.regel.n, self.pause))
         self.buch.close()
@@ -460,13 +435,12 @@ class Wache(threading.Thread):
 
 def ausgesetzt(end):
     """Was man nach einem Spiel wissen soll, in dem die Karte ausgesetzt hat und es weiterging. Der Benchmark hat einen eigenen Spielstand"""
-    n, zurueck = end['wache']['weiter'], end['wache'].get('zurueck', '')
+    n = end['wache']['weiter']
     danach = (', %sright before the game ended. The chip is free again, so you can start the game again right away.' % ('the last time ' if n > 1 else '')
               if end['wache'].get('zuletzt') else ', and the game went on by itself.')
-    return 'It dropped out %s in this session%s%s%s%s%s' % (
+    return 'It dropped out %s in this session%s%s%s\n\nIf this happens often, please send us the session log. It helps to find the reason.' % (
         'once' if n == 1 else '%d times' % n, danach, '' if 'benchmark' in end else ' Your progress is saved.',
-        ' Since then it ran without ray tracing. The next start brings it back.' if end['wache'].get('ohne_strahlen') else '', zurueck,
-        '' if 'share the session log' in zurueck else '\n\nIf this happens often, please send us the session log. It helps to find the reason.')
+        ' Since then it ran without ray tracing. The next start brings it back.' if end['wache'].get('ohne_strahlen') else '')
 
 
 def schlusswort(run, end):
@@ -486,7 +460,7 @@ def schlusswort(run, end):
             sagen('\n'+was+wache.get('zurueck', '')+'\n\nThe chip is free again, so you can start the game again right away. If this happens again, restart your Mac '
                   'first. Your original save is safe.', 'end', code=code or 1)
     elif code not in (0, None) and not end.get('abbruch'):
-        aus = ', but it had dropped out before that.'+wache.get('zurueck', '') if wache.get('weiter') else '.'
+        aus = ', but it had dropped out before that.' if wache.get('weiter') else '.'
         sagen('\nThe game did not end normally (code %s). According to its log the graphics chip did not hang%s You can start the game '
               'again right away.' % (code, aus), 'end', code=code)
     else:

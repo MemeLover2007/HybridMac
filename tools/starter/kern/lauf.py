@@ -272,6 +272,7 @@ def spielen(run, lage, wahl, e, meta, cmd, server, w, end):
                     schreiben(run/'Ende.json', dict(end))
             elif w_.nachsicht:
                 wache.merken(orte, run.name, haenger)       # erst jetzt steht fest, dass es auch die anderen Pakete angeht
+                end['wache']['zurueck'] = end['wache'].get('zurueck') or wache.zurueck(orte, run)
     return end
 
 
@@ -390,9 +391,15 @@ def aufheben(run, orte, wahl, meta, end):
 def nachholen(orte):
     """Was frühere Läufe liegen ließen, weil der Mac ausging oder der Starter beendet wurde: Spielstand retten, dann aufräumen.
     Läufe mit Fehler ohne Log bleiben, aber nur die drei neuesten. Rückgabe: Ging der Mac mit "M3/M4 Experimental Shader Speedup" aus? Dann kam
-    die Wache nicht mehr dazu, es auszuschalten, und es geschieht hier. Ebenso das Alias-Bit auf M3 und M4 (wache.py, ohne_alias): umgebung.py sieht
-    selbst danach, so gilt es schon für diesen Start."""
+    die Wache nicht mehr dazu, es auszuschalten, und es geschieht hier. Und was frühere Fassungen auf M3 und M4 umstellten, kommt weg."""
     ausgeschaltet = False
+    frueher = [p for p in umgebung.alias_von_frueher(orte) if p.exists()]
+    for p in frueher:
+        with contextlib.suppress(OSError):
+            p.unlink()
+    if frueher and not umgebung.alias_gewaehlt(orte):
+        wache.sagen('After a dropout of the graphics chip an earlier version had changed a setting on this Mac (WINMAC_M4_VIS_ALIAS=0). '
+                    'With it the game could get slower and slower. It is back to the usual value now.', 'note')
     for alt in orte.laeufe.glob('.alt-*') if orte.laeufe.is_dir() else ():
         shutil.rmtree(alt, ignore_errors=True)
     laeufe = protokoll.unsere_laeufe(orte)
@@ -412,9 +419,9 @@ def nachholen(orte):
             if not end:
                 if i == 0:
                     wache.sagen('Your last session was cut off. Checking what can be saved …', 'step')
-                m5, alias = wache.zurueck(orte, run), wache.ohne_alias(orte, run)
-                ausgeschaltet = ausgeschaltet or bool(m5)
-                for satz in filter(None, (m5, alias)):
+                satz = wache.zurueck(orte, run)
+                if satz:
+                    ausgeschaltet = True
                     wache.sagen(satz.strip(), 'note')
             if i:       # nur der neueste Lauf kann noch den neuesten Spielstand haben
                 (run/'fertig').touch()

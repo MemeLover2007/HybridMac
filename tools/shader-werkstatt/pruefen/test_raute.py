@@ -211,6 +211,31 @@ class Readings(unittest.TestCase):
         real = reading('r', 'real', 'one', '%l', (1,)).replace('  %r.0 = bitcast float %r.0f to i32\n', '  %r.1f = fadd float %r.0f, 1.0\n  %r.0 = bitcast float %r.1f to i32\n')
         self.rule(program(whole, real), 0, 'andere Komponente')
 
+        both = [reading(n, how, b, '%l', (1, 2), late=late) for n, how, b, late in (('w', 'whole', 'two', True), ('r', 'real', 'one', True))]
+        both[0] = both[0].replace('%w.0 =', '%w.2 =')+'  %w.0 = add i32 %w.2, %w.1\n'
+        both[1] = both[1].replace('  %r.0 = bitcast float %r.0f to i32\n', '')+'  %r.2f = fadd float %r.0f, %r.1f\n  %r.0 = bitcast float %r.2f to i32\n'
+        self.rule(program(*both), 0, 'andere Komponente')
+
+    def test_turning_a_number_into_another_kind_is_a_calculation(self):
+        """1.0 as a whole number is 1 or 1065353216: only the second one has the same bits."""
+        real = reading('r', 'real', 'one', '%l', (1,))
+        self.rule(program(real=real), 1)
+        for how in ('fptosi', 'fptoui'):
+            self.rule(program(real=real.replace('%r.0 = bitcast float', '%r.0 = '+how+' float')), 0, 'andere Komponente')
+
+    def test_ways_that_somebody_else_uses_too(self):
+        """Another branch leads into one way, or the two ways do not go on at the same place."""
+        skip = '  %skip = icmp eq i32 %k, 1\n  br i1 %skip, label {}, label %asked\nasked:\n'
+        for way in ('%real', '%whole'):
+            self.assertEqual(self.rule(program(before=skip.format(way)), 0)[1], {})
+        t = program(change=[('  br label %meet\nwhole:', '  br label %apart\nwhole:'), ('meet:\n', 'apart:\n  store i32 %r.0, ptr %o, align 4\n  br label %meet\nmeet:\n'), ('[ %r.0, %real ]', '[ %r.0, %apart ]')])
+        self.assertEqual(self.rule(t, 0)[1], {})
+
+    def test_a_volatile_question_stays(self):
+        """Nobody needs the word with the format any more, but whoever wrote volatile wants it read."""
+        new, _ = self.rule(program(change=[('%fmt = load i32', '%fmt = load volatile i32')]), 1)
+        self.assertEqual(llvm('llvm-dis', new).count(b'load volatile i32'), 1)
+
     def test_a_place_that_was_read_twice_before_is_not_the_same_place(self):
         """Both ways read where a number from a buffer says. One way took that number before somebody wrote there, the other way after it."""
         t = program(reading('w', 'whole', 'two', '%q.0', (1,)), reading('r', 'real', 'one', '%p.0', (1,)), before=read_write_read('', 7))

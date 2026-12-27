@@ -194,7 +194,7 @@ class Lauf(Basis):
         (nur/'fsr4/build/modell/gewichte.bin').write_text('andere')
         self.assertIn('weights that are not on this Mac', grund())
         (nur/'fsr4/src').rmdir()
-        self.assertIn("Needs AMD's FSR 4 runtime", grund())
+        self.assertIn('Not on this Mac yet', grund())
 
     def test_korrekturen_kommen_an(self):
         """Die Korrekturen fuer Wasser und Nebel: Setup legt sie in den privaten Ordner. Das Spiel bekommt sie und darf sie durch den Zaun lesen, auch wenn der

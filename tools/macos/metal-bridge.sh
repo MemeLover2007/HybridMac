@@ -65,6 +65,7 @@ dualsense_src="$(cd "$(dirname "$0")" && pwd)/dualsense.m"
 #ifdef WINMAC_HAVE_FSR4
 #include "winmac_fsr4.h"
 #endif
+#include "redstone.h"
 #if __has_include(<MetalFX/MTLFXFrameInterpolator.h>)
 #define WINMAC_HAVE_MFX_FG 1
 #else
@@ -123,7 +124,7 @@ static void wm_x86_order(void)
 #endif
 
 // Raised whenever an entry, an argument struct or a stream command changes.
-#define ABI 3501
+#define ABI 3502
 
 static id<MTLDevice> device;
 static id<MTLCommandQueue> queue;
@@ -2148,7 +2149,7 @@ static void tm_zeit(char art, u64 bild, u64 abgabe, double von, double bis, u64 
 }
 // An order on the old Metal 3 queue, timed and watched like those of Metal 4: without it a picture that goes this way (the counter in the
 // picture, the settings menu, frame generation) was missing in every frame rate, and the emergency brake did not hear of its errors.
-// `art` p: a picture of the title, g: one that frame generation made between two of them. Called right before the commit.
+// `art` p: a picture of the title, g: one that frame generation made between two of them, k: what was done for one that was then not made. Called right before the commit.
 static void tm_alt(id<MTLCommandBuffer> cb, char art, u64 serie)
 {
     const int platz = hf_neu(art, 2, serie, -1, 0, 0);
@@ -4587,8 +4588,10 @@ static id<MTLTexture> fx_prepare(id<MTLTexture> plane, MTLPixelFormat format, NS
 // intermediate frame with `MTLFXFrameInterpolator`, composites the crisp UI
 // overlay onto both frames independently, and paces the real frame via
 // non-blocking `presentDrawable:afterMinimumDuration:`.
+// The two kinds: 1 MetalFX's, 2 AMD Redstone's (redstone.h). `mfx_fg_ok` has them as bits, which there are on this Mac. `mfx_fg_enabled` is the one that
+// makes the pictures, 0: none.
 static int mfx_fg_ok;
-// The environment asks for it, whether or not this Mac has it (the settings menu's "default", entry 18).
+// What the environment asks for, whether or not this Mac has it (the settings menu's "default", entry 18).
 static int mfx_fg_env;
 static int mfx_fg_mtl4_ok;
 static int fg_mv_scale_custom;
@@ -4640,6 +4643,12 @@ static u64 fg_interp_count;
 static id<MTLComputePipelineState> fg_snap_pso[2]; // 0 = depth2d, 1 = r32f
 static _Atomic int fg_snap_made; // 0 not asked for yet, 1 being made, 2 there, 3 not to be had
 static id<MTLFunction> fg_guard_fn[2]; // the guard's vertex and fragment program, there when fg_snap_made is 2
+static id<MTLTexture> rs_depth[2], rs_motion, rs_out;     // the depth of this picture and of the one before take turns
+static u64 rs_depth_w[2], rs_depth_h[2], rs_depth_fmt[2], rs_depth_usage[2];
+static int rs_turn;                    // which of the two is this picture's
+static u64 rs_depth_no[2], rs_depth_count, rs_depth_used;     // which picture each is of; `used`: the one of the last picture given to Redstone
+static u64 rs_motion_w, rs_motion_h, rs_motion_fmt, rs_motion_usage;
+static u64 rs_out_w, rs_out_h, rs_out_fmt, rs_out_usage;
 
 static int mfx_is_depth_format(MTLPixelFormat f)
 {
@@ -4663,7 +4672,6 @@ static void mfx_fg_init_once(void)
     if (fg && fg[0] && strcmp(fg, "0") != 0 && strcasecmp(fg, "false") != 0 && strcasecmp(fg, "off") != 0) {
         mfx_fg_env = 1;
         if (mfx_fg_ok) {
-            mfx_fg_enabled = 1;
             const char *mvs = getenv("WINMAC_METALFX_FG_MV_SCALE");
             if (mvs && mvs[0]) {
                 float sx = 0.0f, sy = 0.0f;
@@ -4680,6 +4688,14 @@ static void mfx_fg_init_once(void)
             fprintf(stderr, "winmac_metal: frame generation makes no frame: it needs macOS 26 and a graphics chip MetalFX offers it for\n");
         }
     }
+    char why[256] = "";
+    if (redstone_there(device, why, sizeof why)) mfx_fg_ok |= 2;
+    if (redstone_asked()) {
+        mfx_fg_env = 2;                          // of the two asked for at once, this one
+        if (mfx_fg_ok & 2) fprintf(stderr, "winmac_metal: AMD Redstone frame generation enabled\n");
+        else fprintf(stderr, "winmac_metal: frame generation makes no frame: %s\n", why);
+    }
+    mfx_fg_enabled = mfx_fg_env & mfx_fg_ok;
 }
 
 // Read once, at the first present or temporal upscale.
@@ -4723,7 +4739,9 @@ static int spacing_wanted(int was, double dt)
     return 0;
 }
 // What the window really showed, every 5 s: the only place where it can be seen whether made pictures are spread evenly.
-static struct { u64 since; int made, lost, before_n, after_n; double before, after, real; } fg_told;   // under spacing_lock
+static struct {
+    u64 since; int made, lost, before_n, after_n, both_n; double before, after, uneven, real; int costs; double cost;
+} fg_told;               // under spacing_lock
 static void fg_tell(double made, double real)
 {
     const u64 now = now_ns();
@@ -4732,12 +4750,22 @@ static void fg_tell(double made, double real)
     if (made <= 0 || real <= 0) fg_told.lost++;
     else {
         if (real > made && real - made < 0.25) { fg_told.after += real - made; fg_told.after_n++; }
-        if (fg_told.real > 0 && made > fg_told.real && made - fg_told.real < 0.25) { fg_told.before += made - fg_told.real; fg_told.before_n++; }
+        if (fg_told.real > 0 && made > fg_told.real && made - fg_told.real < 0.25) {
+            fg_told.before += made - fg_told.real;
+            fg_told.before_n++;
+            if (real > made && real - made < 0.25) { fg_told.uneven += fabs((real - made) - (made - fg_told.real)); fg_told.both_n++; }
+        }
     }
     fg_told.real = real;
     if (now - fg_told.since < 5000000000ull) return;
-    fprintf(stderr, "winmac_metal: frame generation (5 s): %d made, on screen %.1f ms after a real picture and %.1f ms before the next, %d not shown\n",
-            fg_told.made, fg_told.before_n ? fg_told.before * 1e3 / fg_told.before_n : 0.0, fg_told.after_n ? fg_told.after * 1e3 / fg_told.after_n : 0.0, fg_told.lost);
+    char more[300];
+    int n = 0;
+    more[0] = 0;
+    if (fg_told.costs) n += snprintf(more + n, sizeof more - n, "; %.2f ms", fg_told.cost / fg_told.costs);         // what it cost the graphics chip
+    if (mfx_fg_enabled == 2) n += snprintf(more + n, sizeof more - n, "; the camera fits %.0f %%", redstone_camera_share() * 100);
+    fprintf(stderr, "winmac_metal: frame generation (5 s): %d made, on screen %.1f ms after a real picture and %.1f ms before the next (uneven by %.1f ms), %d not shown%s\n",
+            fg_told.made, fg_told.before_n ? fg_told.before * 1e3 / fg_told.before_n : 0.0, fg_told.after_n ? fg_told.after * 1e3 / fg_told.after_n : 0.0,
+            fg_told.both_n ? fg_told.uneven * 1e3 / fg_told.both_n : 0.0, fg_told.lost, more);
     const double last = fg_told.real;
     memset(&fg_told, 0, sizeof fg_told);
     fg_told.since = now;
@@ -4768,49 +4796,54 @@ static double fg_pair(id<MTLDrawable> made, id<MTLDrawable> real, u64 frame, dou
     return wait;
 }
 
-// WINMAC_METALFX_FG_SHOTS=<folder>: of every 200th made picture, 12 at most, files are written there in the size of the title's picture:
-// fg-<frame>-1-before.ppm, -2-made.ppm (as it is drawn), -3-after.ppm and, when the guard drew it, -2-raw.ppm (as MetalFX left it). On the
-// screen a made picture is gone too soon to be judged. `draw` sets the pipeline and the texture for the picture with this place in `name`.
-static void fg_shot(id<MTLCommandBuffer> cb, u64 frame, NSUInteger w, NSUInteger h, MTLPixelFormat format, int raw, void (^draw)(id<MTLRenderCommandEncoder>, int))
+// A command buffer of frame generation's: its errors, and with `made` the time it took. `keep` lives as long as it does.
+static void fg_count(id<MTLCommandBuffer> cb, int made, NSMutableArray *keep)
 {
-    static const char *const name[4] = { "1-before", "2-made", "3-after", "2-raw" };
-    static const char *dir = (const char *)1;
-    static int count;
-    if (dir == (const char *)1) dir = getenv("WINMAC_METALFX_FG_SHOTS");
-    if (!dir || dir[0] != '/' || fg_interp_count % 200 != 100 || count >= 12 || format != MTLPixelFormatBGRA8Unorm) return;
-    count++;
-    MTLTextureDescriptor *d = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:format width:w height:h mipmapped:NO];
-    d.usage = MTLTextureUsageRenderTarget;
-    d.storageMode = MTLStorageModeShared;
-    for (int i = 0; i < (raw ? 4 : 3); i++) {
-        id<MTLTexture> t = [device newTextureWithDescriptor:d];
-        if (!t) return;
-        MTLRenderPassDescriptor *pass = [MTLRenderPassDescriptor renderPassDescriptor];
-        pass.colorAttachments[0].texture = t;
-        pass.colorAttachments[0].loadAction = MTLLoadActionDontCare;
-        pass.colorAttachments[0].storeAction = MTLStoreActionStore;
-        id<MTLRenderCommandEncoder> e = [cb renderCommandEncoderWithDescriptor:pass];
-        [e waitForFence:fence beforeStages:MTLRenderStageFragment];
-        draw(e, i);
-        [e drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
-        [e updateFence:fence afterStages:MTLRenderStageFragment];
-        [e endEncoding];
-        NSString *path = [NSString stringWithFormat:@"%s/fg-%llu-%s.ppm", dir, (unsigned long long)frame, name[i]];
-        [cb addCompletedHandler:^(id<MTLCommandBuffer> done) { WM_X86_ORDER
-            if (done.status != MTLCommandBufferStatusCompleted) return;
-            dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{ WM_X86_ORDER
-                NSMutableData *px = [NSMutableData dataWithLength:w * h * 4];
-                uint8_t *p = px.mutableBytes;
-                [t getBytes:p bytesPerRow:w * 4 fromRegion:MTLRegionMake2D(0, 0, w, h) mipmapLevel:0];
-                for (NSUInteger k = 0; k < w * h; k++) { const uint8_t b = p[k * 4], g = p[k * 4 + 1], r = p[k * 4 + 2]; p[k * 3] = r; p[k * 3 + 1] = g; p[k * 3 + 2] = b; }
-                NSMutableData *file = [[[NSString stringWithFormat:@"P6 %lu %lu 255\n", (unsigned long)w, (unsigned long)h] dataUsingEncoding:NSASCIIStringEncoding] mutableCopy];
-                [file appendBytes:p length:w * h * 3];
-                [file writeToFile:path atomically:YES];
-            });
-        }];
-    }
+    [cb addCompletedHandler:^(id<MTLCommandBuffer> done) { WM_X86_ORDER
+        (void)keep;
+        if (done.status == MTLCommandBufferStatusError) {
+            if (error_word) atomic_fetch_add(error_word, 1);
+            atomic_store(&erh_fg_anew, 1);           // what it leaves is no history to go on from
+            static _Atomic u64 fgsaid;
+            if (atomic_fetch_add(&fgsaid, 1) < 4)
+                fprintf(stderr, "winmac_metal: fg interp command buffer failed: code %ld, %s\n",
+                        (long)done.error.code, done.error.localizedDescription.UTF8String ?: "?");
+        } else if (done.status == MTLCommandBufferStatusCompleted && done.GPUEndTime > done.GPUStartTime && done.GPUEndTime - done.GPUStartTime < 60.0) {
+            const double took = done.GPUEndTime - done.GPUStartTime;
+            if (gpu_word) atomic_fetch_add(gpu_word, (u64)(took * 1e9));
+            if (!made) return;
+            os_unfair_lock_lock(&spacing_lock);
+            fg_told.costs++;
+            fg_told.cost += took * 1e3;
+            os_unfair_lock_unlock(&spacing_lock);
+        }
+    }];
+}
+// The kept picture becomes the one before the next.
+static void fg_swap(void)
+{
+    id<MTLTexture> t = fg_prev_color; fg_prev_color = fg_curr_color; fg_curr_color = t;
+    u64 u;
+    u = fg_prev_w; fg_prev_w = fg_curr_w; fg_curr_w = u;
+    u = fg_prev_h; fg_prev_h = fg_curr_h; fg_curr_h = u;
+    u = fg_prev_fmt; fg_prev_fmt = fg_curr_fmt; fg_curr_fmt = u;
+    u = fg_prev_usage; fg_prev_usage = fg_curr_usage; fg_curr_usage = u;
 }
 
+// From now on `kind` makes the pictures (0: none are made). Under submit_lock: a history starts over, and what this picture has kept is not used.
+static void fg_turn(int kind)
+{
+    static const char *const name[3] = { "off", "by MetalFX", "by AMD Redstone" };
+    if (kind == mfx_fg_enabled) return;
+    mfx_fg_enabled = kind;
+    atomic_store_explicit(&fg_snap_valid, 0, memory_order_release);
+    atomic_store_explicit(&fg_prev_ready, 0, memory_order_release);
+    fg_need_reset = 1;
+    os_unfair_lock_lock(&spacing_lock);
+    memset(&fg_told, 0, sizeof fg_told);
+    os_unfair_lock_unlock(&spacing_lock);
+    fprintf(stderr, "winmac_metal: frame generation %s (the settings)\n", name[kind]);
+}
 // Why frame generation makes no frame, said once for each reason (after WinMac 47ee61d). The starter says it after the game.
 static void fg_idle(unsigned reason, const char *why)
 {
@@ -4834,20 +4867,14 @@ static void fg_snap_check(id<MTLTexture> depth, id<MTLTexture> motion, NSUIntege
 
 struct fg_snap_args { uint32_t w, h; float mv_sx, mv_sy; uint32_t depth_rev, clean; };
 
-// WINMAC_METALFX_FG_CLEAN (a switch so that the two can be compared; the settings menu changes it while the title
-// runs, entry 18): frame interpolation gets the motion
+// WINMAC_METALFX_FG_CLEAN (on unless 0, for comparing): frame interpolation gets the motion
 // vectors mended by the pass below and the title's own camera planes, field of view and frame time. Off, it gets the
 // motion vectors as the title wrote them and the fixed camera it had before (near 0.1, far 1000, 60 degrees).
-static int fg_clean_env(void)
-{
-    const char *e = getenv("WINMAC_METALFX_FG_CLEAN");
-    return e && e[0] && strcmp(e, "0") != 0;
-}
-static int fg_clean_on = -1;
 static int fg_clean(void)
 {
-    if (fg_clean_on < 0) fg_clean_on = fg_clean_env();
-    return fg_clean_on;
+    static int on = -1;
+    if (on < 0) { const char *e = getenv("WINMAC_METALFX_FG_CLEAN"); on = !e || strcmp(e, "0") != 0; }
+    return on;
 }
 
 // What the snapshot does with the motion vectors: 0 nothing, 2 mends the ones the title left out and keeps every valid one as it
@@ -5051,7 +5078,7 @@ static id<MTLFXFrameInterpolator> mfx_get_frame_interpolator(
     MTLPixelFormat ui_fmt, MTLPixelFormat output_fmt,
     NSUInteger in_w, NSUInteger in_h, NSUInteger out_w, NSUInteger out_h)
 {
-    if (!mfx_fg_ok || !in_w || !in_h || !out_w || !out_h) return nil;
+    if (!(mfx_fg_ok & 1) || !in_w || !in_h || !out_w || !out_h) return nil;
     int victim = 0, making = 0;
     u64 oldest = ~0ull;
     for (int i = 0; i < MFX_FG_CACHE_CAP; i++) {
@@ -5120,10 +5147,9 @@ static id<MTLFXFrameInterpolator> mfx_get_frame_interpolator(
 //         middle, 1 the top left corner, 2 the middle of the top), `inset` pixels in from the edges there.
 //   op 1: place `slot` shows nothing.
 //   op 2: option `slot` becomes `value`; `value` returns what it is now and `ok` whether this Mac has it.
-//         0: MetalFX frame interpolation (0 off, 1 on, 2 as WINMAC_METALFX_FG says);
+//         0: frame generation (0 off, 1 MetalFX, 2 AMD Redstone, 3 as the environment says); `ok` has the bits of those there are;
 //         1: the frame-rate counter (0 off, 1 on, 2 as WINMAC_METAL_FPS_OVERLAY says);
 //         2: the present filter (0 nearest, 1 linear, 2 MetalFX spatial, 3 as WINMAC_METAL_PRESENT_FILTER says);
-//         3: frame interpolation's mended motion vectors and real camera (0 off, 1 on, 2 as WINMAC_METALFX_FG_CLEAN says);
 //         5: the button guide (input-guide.h; 0 off, 1 as the active controller is, 2 to 5 the keyboard's).
 #define PANELS 3
 static id<MTLTexture> panel_tex[PANELS];
@@ -5545,17 +5571,9 @@ static NTSTATUS panel(void *p)
             a->ok = 1;
         } else if (a->op == 2 && a->slot == 0) {
             mfx_fg_init();
-            int want = a->value == 2 ? mfx_fg_env : a->value != 0;
+            const int want = a->value >= 3 ? mfx_fg_env : (int)a->value;
             pthread_mutex_lock(&submit_lock);
-            int was = mfx_fg_enabled;
-            mfx_fg_enabled = want && mfx_fg_ok && !atomic_load(&hdr_told);
-            if (was != mfx_fg_enabled) {
-                // A history starts over; turned off, the snapshots of the frame in hand are not used.
-                atomic_store_explicit(&fg_snap_valid, 0, memory_order_release);
-                atomic_store_explicit(&fg_prev_ready, 0, memory_order_release);
-                fg_need_reset = 1;
-                fprintf(stderr, "winmac_metal: MetalFX frame interpolation %s (the settings)\n", mfx_fg_enabled ? "on" : "off");
-            }
+            fg_turn(atomic_load(&hdr_told) ? 0 : want & mfx_fg_ok);
             pthread_mutex_unlock(&submit_lock);
             a->value = mfx_fg_enabled;
             a->ok = mfx_fg_ok;
@@ -5566,10 +5584,6 @@ static NTSTATUS panel(void *p)
         } else if (a->op == 2 && a->slot == 2) {
             present_filter_mode = a->value >= 3 ? present_filter_env() : (int)a->value;
             a->value = present_filter_mode;
-            a->ok = 1;
-        } else if (a->op == 2 && a->slot == 3) {
-            fg_clean_on = a->value >= 2 ? fg_clean_env() : a->value != 0;
-            a->value = fg_clean_on;
             a->ok = 1;
         } else if (a->op == 2 && a->slot == 5 && a->value < IG_COUNT) {
             ig_requested = (unsigned)a->value;
@@ -6528,6 +6542,41 @@ struct present_args { u64 frame, refit, texture, overlay, ok, width, height, cpu
 #if defined(__MAC_26_0)
 static _Atomic u64 m4_prof_presents = 0;
 #endif
+// Whether AMD Redstone can make pictures of this format and size: it is made in the background the first time.
+static int rs_ready(MTLPixelFormat format, NSUInteger w, NSUInteger h, NSUInteger in_w, NSUInteger in_h)
+{
+    char why[256] = "";
+    const int r = redstone_ready(format, w, h, in_w, in_h, why, sizeof why);
+    if (r < 0) fg_idle(12, why);
+    return r > 0;
+}
+// 1: rs_out has the picture between `before` and `now`, 0: `now` begins a history, -1: nothing was encoded.
+static int rs_make(id<MTLCommandBuffer> cb, id<MTLTexture> now, id<MTLTexture> before, int fresh)
+{
+    static int own = -1;                         // Redstone's last step is one of our own, which looks up what is covered. WINMAC_REDSTONE_CLEAN=0: AMD's, for comparing
+    if (own < 0) { const char *e = getenv("WINMAC_REDSTONE_CLEAN"); own = !e || strcmp(e, "0") != 0; }
+    id<MTLTexture> depth = rs_depth[rs_turn], old = own && !fresh && rs_depth_no[!rs_turn] == rs_depth_used ? rs_depth[!rs_turn] : nil;
+    struct redstone_picture r = { .now = now, .before = before, .depth = depth, .depth_before = old, .motion = rs_motion, .out = rs_out,
+                                  .fence = fence, .fov = fg_snap_fov, .reset = fresh };
+    r.take = redstone_take_args((uint32_t)depth.width, (uint32_t)depth.height, 1, 1, fg_snap_near, fg_snap_far, fg_snap_depth_rev);
+    char why[256] = "";
+    const int made = redstone_make(cb, &r, why, sizeof why);
+    if (made < 0) fg_idle(13, why);
+    else rs_depth_used = rs_depth_no[rs_turn];
+    static int first = 1;
+    if (made > 0 && first) {
+        first = 0;
+        const unsigned w = (unsigned)now.width, h = (unsigned)now.height, dw = (unsigned)depth.width, dh = (unsigned)depth.height;
+        const unsigned long format = (unsigned long)now.pixelFormat;
+        const float near_plane = fg_snap_near, far_plane = fg_snap_far, fov = fg_snap_fov;
+        [cb addCompletedHandler:^(id<MTLCommandBuffer> done) { WM_X86_ORDER
+            if (done.status == MTLCommandBufferStatusCompleted)
+                fprintf(stderr, "winmac_metal: first Redstone picture made: %ux%u format %lu from %ux%u, near=%.3f far=%.1f fov=%.1f (%s), the camera fits %.0f %%\n",
+                        w, h, format, dw, dh, near_plane, far_plane, fov, redstone_way(), redstone_camera_share() * 100);
+        }];
+    }
+    return made;
+}
 static NTSTATUS present(void *p)
 {
     atomic_fetch_add_explicit(&tm_bild, 1, memory_order_relaxed);
@@ -6595,6 +6644,7 @@ static NTSTATUS present(void *p)
         int fg_paced_real = 0;
         double fg_pace_dt = 0.0;
         id<MTLTexture> fg_seed_dst = nil;
+        NSMutableArray *fg_seed_old = [NSMutableArray new];     // what it was before: Metal 4 may still be writing it
 #if defined(__MAC_26_0)
         // Fast path: native Metal 4 present on `m4_queue` (including native `MTL4FXSpatialScaler`
         // when `filter == 2`, achieving 0 cross-queue MTLSharedEvent handoffs/frame!).
@@ -6632,52 +6682,55 @@ static NTSTATUS present(void *p)
         if (metal4_active()) m4_present_wait = m4_prepare_m3_handoff();
 #endif
         if (__builtin_expect(mfx_fg_enabled && mfx_fg_ok, 0)) {
-            int has_snap = atomic_exchange_explicit(&fg_snap_valid, 0, memory_order_acq_rel);
-            NSUInteger snap_w = fg_snap_w, snap_h = fg_snap_h;
+            const int kind = mfx_fg_enabled;                     // 1 MetalFX, 2 AMD Redstone
+            const int has_snap = atomic_exchange_explicit(&fg_snap_valid, 0, memory_order_acq_rel) == kind;
+            const NSUInteger in_w = fg_snap_w, in_h = fg_snap_h;
             fg_snap_w = 0;
             fg_snap_h = 0;
-            if (has_snap && src && pipeline && fg_depth_r32f && fg_motion_snap) {
+            if (has_snap && src && pipeline) {
 #if WINMAC_HAVE_MFX_FG
                 if (@available(macOS 26.0, *)) {
-                    NSUInteger in_w = snap_w, in_h = snap_h;
-                    NSUInteger out_w = src.width, out_h = src.height;
-                    id<MTLFXFrameInterpolator> fg = mfx_get_frame_interpolator(
-                        src.pixelFormat, MTLPixelFormatR32Float, fg_motion_snap.pixelFormat,
-                        MTLPixelFormatInvalid, src.pixelFormat,
-                        in_w, in_h, out_w, out_h);
-                    if (fg
-                        && (fg_depth_r32f.usage & fg.depthTextureUsage) == fg.depthTextureUsage
-                        && (fg_motion_snap.usage & fg.motionTextureUsage) == fg.motionTextureUsage) {
-                        MTLTextureUsage col_u = MTLTextureUsageShaderRead | fg.colorTextureUsage;
-                        MTLTextureUsage out_u = MTLTextureUsageShaderRead | MTLTextureUsageRenderTarget | fg.outputTextureUsage;
-                        int prev_matches = atomic_load_explicit(&fg_prev_ready, memory_order_acquire)
+                    const NSUInteger out_w = src.width, out_h = src.height;
+                    id<MTLFXFrameInterpolator> fg = nil;
+                    int ready;
+                    if (kind == 1) {
+                        fg = mfx_get_frame_interpolator(
+                            src.pixelFormat, MTLPixelFormatR32Float, fg_motion_snap.pixelFormat,
+                            MTLPixelFormatInvalid, src.pixelFormat,
+                            in_w, in_h, out_w, out_h);
+                        ready = fg && (fg_depth_r32f.usage & fg.depthTextureUsage) == fg.depthTextureUsage
+                            && (fg_motion_snap.usage & fg.motionTextureUsage) == fg.motionTextureUsage;
+                        if (fg && !ready) fg_idle(9, "the snapshot textures lack a usage the interpolator needs");
+                    } else ready = rs_ready(src.pixelFormat, out_w, out_h, in_w, in_h);
+                    if (ready) {
+                        const MTLTextureUsage col_u = MTLTextureUsageShaderRead | (fg ? fg.colorTextureUsage : 0);
+                        const int prev_matches = atomic_load_explicit(&fg_prev_ready, memory_order_acquire)
                             && fg_prev_color != nil
                             && fg_prev_w == (u64)out_w && fg_prev_h == (u64)out_h
                             && fg_prev_fmt == (u64)src.pixelFormat
                             && (fg_prev_usage & (u64)col_u) == (u64)col_u;
                         if (!prev_matches || !drawable_interp) {
-                            id<MTLTexture> seed = mfx_ensure_private_tex(
-                                &fg_prev_color, &fg_prev_w, &fg_prev_h, &fg_prev_fmt, &fg_prev_usage,
-                                out_w, out_h, src.pixelFormat, col_u, nil);
-                            if (seed) {
-                                fg_seed_dst = seed;
+                            // The first of a history: it is copied with the present below.
+                            if (mfx_ensure_private_tex(&fg_prev_color, &fg_prev_w, &fg_prev_h, &fg_prev_fmt, &fg_prev_usage,
+                                                       out_w, out_h, src.pixelFormat, col_u, fg_seed_old)) {
+                                fg_seed_dst = fg_prev_color;
                                 fg_seeded_this_frame = 1;
-                                atomic_store_explicit(&fg_prev_ready, 1, memory_order_release);
-                                fg_need_reset = 1;
-                                fg_prev_time_ns = now_ns();
-                            } else {
-                                atomic_store_explicit(&fg_prev_ready, 0, memory_order_release);
-                                fg_need_reset = 1;
                             }
+                            atomic_store_explicit(&fg_prev_ready, fg_prev_color != nil, memory_order_release);
+                            fg_need_reset = 1;
+                            fg_prev_time_ns = now_ns();
                             drawable_interp = nil;
                         } else {
                             NSMutableArray *fg_retain = [NSMutableArray new];
                             id<MTLTexture> cur_c = mfx_ensure_private_tex(
                                 &fg_curr_color, &fg_curr_w, &fg_curr_h, &fg_curr_fmt, &fg_curr_usage,
                                 out_w, out_h, src.pixelFormat, col_u, fg_retain);
-                            id<MTLTexture> out_c = mfx_ensure_private_tex(
+                            id<MTLTexture> out_c = kind == 1 ? mfx_ensure_private_tex(
                                 &fg_interp_out, &fg_out_w, &fg_out_h, &fg_out_fmt, &fg_out_usage,
-                                out_w, out_h, src.pixelFormat, out_u, fg_retain);
+                                out_w, out_h, src.pixelFormat, MTLTextureUsageShaderRead | MTLTextureUsageRenderTarget | fg.outputTextureUsage, fg_retain)
+                              : mfx_ensure_private_tex(
+                                &rs_out, &rs_out_w, &rs_out_h, &rs_out_fmt, &rs_out_usage,
+                                out_w, out_h, src.pixelFormat, MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite, fg_retain);
                             if (cur_c && out_c) {
                                 os_unfair_lock_lock(&residency_lock);
                                 drain_pending_residency();
@@ -6695,21 +6748,11 @@ static NTSTATUS present(void *p)
                                     double clamped_e = elapsed_s < 0.008 ? 0.008 : (elapsed_s > 0.125 ? 0.125 : elapsed_s);
                                     fg_ema_dt = 0.85 * fg_ema_dt + 0.15 * clamped_e;
                                 }
-                                int clean = fg_clean();
-                                float dt = (clean && fg_snap_dt > 0.0f && isfinite(fg_snap_dt)) ? fg_snap_dt : (float)elapsed_s;
-                                if (dt < 0.004f) dt = 0.004f;
-                                if (dt > 0.25f) dt = 0.25f;
                                 double half_dt = fg_ema_dt * 0.35;
                                 if (half_dt < 0.004) half_dt = 0.004;
                                 if (half_dt > 0.014) half_dt = 0.014;
-
-                                // MTLFXFrameInterpolator expects motionVectorScale in inputWidth x inputHeight
-                                // pixel units and internally scales to outputWidth x outputHeight.
-                                float mv_sx = fg_mv_scale_custom ? fg_mv_sx : fg_snap_mv_sx;
-                                float mv_sy = fg_mv_scale_custom ? fg_mv_sy : fg_snap_mv_sy;
-                                float near_p = (clean && isfinite(fg_snap_near) && fg_snap_near > 0.0f) ? fg_snap_near : 0.1f;
-                                float far_p = (clean && isfinite(fg_snap_far) && fg_snap_far > near_p) ? fg_snap_far : 1000.0f;
-                                float fov_d = (clean && isfinite(fg_snap_fov) && fg_snap_fov > 0.0f && fg_snap_fov < 180.0f) ? fg_snap_fov : 60.0f;
+                                const int fresh = atomic_exchange(&erh_fg_anew, 0) || fg_need_reset || fg_snap_reset;
+                                fg_need_reset = 0;
 
                                 id<MTLCommandBuffer> cb_interp = [queue commandBuffer];
                                 const u64 fg_wait = m4_present_wait;        // what it waits for on the GPU
@@ -6727,48 +6770,72 @@ static NTSTATUS present(void *p)
                                        destinationOrigin:MTLOriginMake(0, 0, 0)];
                                 [fg_blit updateFence:fence];
                                 [fg_blit endEncoding];
-
-                                fg.colorTexture = cur_c;
-                                fg.prevColorTexture = fg_prev_color;
-                                fg.depthTexture = fg_depth_r32f;
-                                fg.motionTexture = fg_motion_snap;
-                                fg.uiTexture = nil;
-                                fg.uiTextureComposited = NO;
-                                fg.outputTexture = out_c;
-                                fg.motionVectorScaleX = mv_sx;
-                                fg.motionVectorScaleY = mv_sy;
-                                // `src` at present() has already been de-jittered by K_TEMPORAL_UPSCALE
-                                // (MTLFXTemporalScaler), so pass 0 jitter to MTLFXFrameInterpolator.
-                                fg.jitterOffsetX = 0.0f;
-                                fg.jitterOffsetY = 0.0f;
-                                fg.deltaTime = dt;
-                                fg.nearPlane = near_p;
-                                fg.farPlane = far_p;
-                                fg.fieldOfView = fov_d;
-                                fg.aspectRatio = (float)out_w / (float)out_h;
-                                const int fresh = atomic_exchange(&erh_fg_anew, 0) || fg_need_reset || fg_snap_reset;
-                                fg.shouldResetHistory = fresh ? YES : NO;
-                                fg.depthReversed = fg_snap_depth_rev ? YES : NO;
-                                fg.fence = fence;
-                                [fg encodeToCommandBuffer:cb_interp];
-                                fg.colorTexture = nil;
-                                fg.prevColorTexture = nil;
-                                fg.depthTexture = nil;
-                                fg.motionTexture = nil;
-                                fg.uiTexture = nil;
-                                fg.outputTexture = nil;
-                                fg_need_reset = 0;
-
-                                u64 fg_seq = ++fg_interp_count;
-                                if (fg_seq == 1) {
-                                    fprintf(stderr,
-                                            "winmac_metal: MetalFX Frame Generation active (world=%lux%lu fmt=%lu, mv/depth=%lux%lu, mv_scale=%.2f,%.2f, near=%.3f far=%.1f fov=%.1f dt=%.4f, drawable=%lux%lu)\n",
-                                            (unsigned long)out_w, (unsigned long)out_h, (unsigned long)src.pixelFormat,
-                                            (unsigned long)in_w, (unsigned long)in_h, mv_sx, mv_sy,
-                                            near_p, far_p, fov_d, dt,
-                                            (unsigned long)drawable_interp.texture.width, (unsigned long)drawable_interp.texture.height);
+                                int made = 1;
+                                if (kind == 1) {
+                                    int clean = fg_clean();
+                                    float dt = (clean && fg_snap_dt > 0.0f && isfinite(fg_snap_dt)) ? fg_snap_dt : (float)elapsed_s;
+                                    if (dt < 0.004f) dt = 0.004f;
+                                    if (dt > 0.25f) dt = 0.25f;
+                                    // MTLFXFrameInterpolator expects motionVectorScale in inputWidth x inputHeight
+                                    // pixel units and internally scales to outputWidth x outputHeight.
+                                    float mv_sx = fg_mv_scale_custom ? fg_mv_sx : fg_snap_mv_sx;
+                                    float mv_sy = fg_mv_scale_custom ? fg_mv_sy : fg_snap_mv_sy;
+                                    float near_p = (clean && isfinite(fg_snap_near) && fg_snap_near > 0.0f) ? fg_snap_near : 0.1f;
+                                    float far_p = (clean && isfinite(fg_snap_far) && fg_snap_far > near_p) ? fg_snap_far : 1000.0f;
+                                    float fov_d = (clean && isfinite(fg_snap_fov) && fg_snap_fov > 0.0f && fg_snap_fov < 180.0f) ? fg_snap_fov : 60.0f;
+                                    fg.colorTexture = cur_c;
+                                    fg.prevColorTexture = fg_prev_color;
+                                    fg.depthTexture = fg_depth_r32f;
+                                    fg.motionTexture = fg_motion_snap;
+                                    fg.uiTexture = nil;
+                                    fg.uiTextureComposited = NO;
+                                    fg.outputTexture = out_c;
+                                    fg.motionVectorScaleX = mv_sx;
+                                    fg.motionVectorScaleY = mv_sy;
+                                    // `src` at present() has already been de-jittered by K_TEMPORAL_UPSCALE
+                                    // (MTLFXTemporalScaler), so pass 0 jitter to MTLFXFrameInterpolator.
+                                    fg.jitterOffsetX = 0.0f;
+                                    fg.jitterOffsetY = 0.0f;
+                                    fg.deltaTime = dt;
+                                    fg.nearPlane = near_p;
+                                    fg.farPlane = far_p;
+                                    fg.fieldOfView = fov_d;
+                                    fg.aspectRatio = (float)out_w / (float)out_h;
+                                    fg.shouldResetHistory = fresh ? YES : NO;
+                                    fg.depthReversed = fg_snap_depth_rev ? YES : NO;
+                                    fg.fence = fence;
+                                    [fg encodeToCommandBuffer:cb_interp];
+                                    fg.colorTexture = nil;
+                                    fg.prevColorTexture = nil;
+                                    fg.depthTexture = nil;
+                                    fg.motionTexture = nil;
+                                    fg.uiTexture = nil;
+                                    fg.outputTexture = nil;
+                                    [fg_retain addObject:fg];
+                                    static int mfx_said;
+                                    if (!mfx_said) {
+                                        mfx_said = 1;
+                                        fprintf(stderr,
+                                                "winmac_metal: MetalFX Frame Generation active (world=%lux%lu fmt=%lu, mv/depth=%lux%lu, mv_scale=%.2f,%.2f, near=%.3f far=%.1f fov=%.1f dt=%.4f, drawable=%lux%lu)\n",
+                                                (unsigned long)out_w, (unsigned long)out_h, (unsigned long)src.pixelFormat,
+                                                (unsigned long)in_w, (unsigned long)in_h, mv_sx, mv_sy,
+                                                near_p, far_p, fov_d, dt,
+                                                (unsigned long)drawable_interp.texture.width, (unsigned long)drawable_interp.texture.height);
+                                    }
+                                } else {
+                                    const int r = rs_make(cb_interp, cur_c, fg_prev_color, fresh);
+                                    made = r > 0;
+                                    if (r < 0) fg_need_reset = 1;        // it does not have this picture
                                 }
-
+                                if (!made) {
+                                    // Nothing to show between the last picture and this one. What was encoded goes its way: this picture begins the history.
+                                    fg_count(cb_interp, 0, fg_retain);
+                                    tm_alt(cb_interp, 'k', a->frame);
+                                    hg_commit(cb_interp, fg_wait);
+                                    fg_swap();
+                                    drawable_interp = nil;
+                                } else {
+                                fg_interp_count++;
                                 id<MTLTexture> itarget = drawable_interp.texture;
                                 MTLRenderPassDescriptor *ipass = [MTLRenderPassDescriptor renderPassDescriptor];
                                 ipass.colorAttachments[0].texture = itarget;
@@ -6790,7 +6857,7 @@ static NTSTATUS present(void *p)
                                         [e setFragmentBytes:&linear length:sizeof(linear) atIndex:0];
                                     };
                                 id<MTLRenderPipelineState> guard = nil;
-                                if (!fresh) guard = fg_guard_pipeline(iscaled ? fx_in.pixelFormat : itarget.pixelFormat);
+                                if (kind == 1 && !fresh) guard = fg_guard_pipeline(iscaled ? fx_in.pixelFormat : itarget.pixelFormat);
                                 if (iscaled) {
                                     if (guard) {
                                         MTLRenderPassDescriptor *gpass = [MTLRenderPassDescriptor renderPassDescriptor];
@@ -6840,26 +6907,7 @@ static NTSTATUS present(void *p)
                                 [ienc updateFence:fence afterStages:MTLRenderStageFragment];
                                 [ienc endEncoding];
 
-                                [fg_retain addObject:fg];
-                                [cb_interp addCompletedHandler:^(id<MTLCommandBuffer> done) { WM_X86_ORDER
-                                    (void)fg_retain;
-                                    if (done.status == MTLCommandBufferStatusError) {
-                                        if (error_word) atomic_fetch_add(error_word, 1);
-                                        static _Atomic u64 fgsaid;
-                                        if (atomic_fetch_add(&fgsaid, 1) < 4)
-                                            fprintf(stderr, "winmac_metal: fg interp command buffer failed: code %ld, %s\n",
-                                                    (long)done.error.code, done.error.localizedDescription.UTF8String ?: "?");
-                                    } else if (gpu_word && done.status == MTLCommandBufferStatusCompleted
-                                               && done.GPUEndTime > done.GPUStartTime && (done.GPUEndTime - done.GPUStartTime) < 60.0) {
-                                        u64 cb_ns = (u64)((done.GPUEndTime - done.GPUStartTime) * 1e9);
-                                        atomic_fetch_add(gpu_word, cb_ns);
-                                    }
-                                }];
-                                fg_shot(cb_interp, a->frame, out_w, out_h, itarget.pixelFormat, guard != nil, ^(id<MTLRenderCommandEncoder> e, int which) {
-                                    if (which == 1 && guard) { guarded(e, guard, 0); return; }
-                                    [e setRenderPipelineState:pipeline];
-                                    [e setFragmentTexture:which == 0 ? fg_prev_color : which == 2 ? cur_c : out_c atIndex:0];
-                                });
+                                fg_count(cb_interp, 1, fg_retain);
                                 const int was_slow = spacing_slow;
                                 spacing_slow = spacing_wanted(was_slow && !fresh, fg_ema_dt);
                                 const double wait = fg_pair(drawable_interp, drawable, a->frame, fg_ema_dt, spacing_slow, fresh || !was_slow);
@@ -6869,19 +6917,14 @@ static NTSTATUS present(void *p)
                                 hg_commit(cb_interp, fg_wait);
                                 fg_note_shown();
 
-                                // Swap fg_prev_color <-> fg_curr_color for O(1) history handoff
-                                // and present the already-copied `cur_c` as the paced real frame.
+                                // The kept picture is the one before the next, without another copy, and it is also presented as the paced real frame.
                                 present_src = cur_c;
-                                id<MTLTexture> tmp_t = fg_prev_color; fg_prev_color = fg_curr_color; fg_curr_color = tmp_t;
-                                u64 tmp_u;
-                                tmp_u = fg_prev_w; fg_prev_w = fg_curr_w; fg_curr_w = tmp_u;
-                                tmp_u = fg_prev_h; fg_prev_h = fg_curr_h; fg_curr_h = tmp_u;
-                                tmp_u = fg_prev_fmt; fg_prev_fmt = fg_curr_fmt; fg_curr_fmt = tmp_u;
-                                tmp_u = fg_prev_usage; fg_prev_usage = fg_curr_usage; fg_curr_usage = tmp_u;
+                                fg_swap();
 
                                 fg_paced_real = 1;
                                 fg_pace_dt = half_dt;
                                 drawable_interp = nil;
+                                }
                             } else {
                                 drawable_interp = nil;
                             }
@@ -6889,7 +6932,6 @@ static NTSTATUS present(void *p)
                     } else {
                         // It is still being made, or was refused. The next made picture then starts a history of its own: the last kept one
                         // is older than the motion says. And no drawable is asked for that nothing would fill.
-                        if (fg) fg_idle(9, "the snapshot textures lack a usage the interpolator needs");
                         atomic_store_explicit(&fg_prev_ready, 0, memory_order_release);
                         fg_need_reset = 1;
                         drawable_interp = nil;
@@ -6898,7 +6940,7 @@ static NTSTATUS present(void *p)
                     drawable_interp = nil;
                 }
 #else
-                (void)snap_w; (void)snap_h;
+                (void)in_w; (void)in_h;
                 drawable_interp = nil;
 #endif
             } else {
@@ -6914,6 +6956,7 @@ static NTSTATUS present(void *p)
         }
         id<MTLCommandBuffer> commands = [queue commandBuffer];
         const u64 frame_wait = m4_present_wait;
+        if (fg_seed_old.count) [commands addCompletedHandler:^(id<MTLCommandBuffer> done) { WM_X86_ORDER (void)done; (void)fg_seed_old; }];
 #if defined(__MAC_26_0)
         if (m4_present_wait) {
             [commands encodeWaitForEvent:m4_handoff_event value:m4_present_wait];
@@ -15110,7 +15153,7 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
             } else if (k == K_SPATIAL_UPSCALE || k == K_SYNC_DEPTH || k == K_WIRE_RESOLVE) {
                 tlab_bytes += 48;
             } else if (k == K_TEMPORAL_UPSCALE) {
-                tlab_bytes += 128;
+                tlab_bytes += 192;
             } else if (k == K_AMBIENT && l == 10) {
                 tlab_bytes += (w[i + 9] + 15ull) & ~15ull;
             }
@@ -16073,53 +16116,70 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
                     int snap_active = atomic_load_explicit(&fg_snap_valid, memory_order_acquire);
                     if (depth_ok && sw >= 64 && sh >= 64
                         && (!snap_active || (u64)sw * (u64)sh >= (u64)fg_snap_w * (u64)fg_snap_h)) {
-                        id<MTLComputePipelineState> spso = mfx_fg_snap_pipeline(depth_is_r32f);
-                        if (spso) {
-                            if (!cb_retain) cb_retain = [NSMutableArray new];
-                            id<MTLTexture> snap_d = mfx_ensure_private_tex(
+                        const int kind = mfx_fg_enabled;
+                        // What draws a made picture is made with this one, so it is asked for with either kind.
+                        id<MTLComputePipelineState> take = mfx_fg_snap_pipeline(depth_is_r32f);
+                        id<MTLTexture> depth_snap = nil, motion_snap = nil;
+                        if (take && !cb_retain) cb_retain = [NSMutableArray new];
+                        if (take && kind == 1) {
+                            depth_snap = mfx_ensure_private_tex(
                                 &fg_depth_r32f, &fg_depth_w, &fg_depth_h, &fg_depth_fmt, &fg_depth_usage,
                                 sw, sh, MTLPixelFormatR32Float,
                                 MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite, cb_retain);
-                            id<MTLTexture> snap_m = mfx_ensure_private_tex(
+                            motion_snap = mfx_ensure_private_tex(
                                 &fg_motion_snap, &fg_mv_w, &fg_mv_h, &fg_mv_fmt, &fg_mv_usage,
                                 sw, sh, motion_tex.pixelFormat,
                                 MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite, cb_retain);
-                            if (snap_d && snap_m) {
-                                m4_ensure_resident(snap_d);
-                                m4_ensure_resident(snap_m);
-                                float smv_sx = (isfinite(mvx) ? mvx : 1.0f) * env_mv_sign_x;
-                                float smv_sy = (isfinite(mvy) ? mvy : 1.0f) * env_mv_sign_y;
-                                struct fg_snap_args sa = {
-                                    (uint32_t)sw, (uint32_t)sh,
-                                    fg_mv_scale_custom ? fg_mv_sx : smv_sx,
-                                    fg_mv_scale_custom ? fg_mv_sy : smv_sy,
-                                    (uflags & 0x8ull) != 0 ? 1u : 0u,
-                                    fg_snap_clean(),
-                                };
-                                MTLGPUAddress sga = m4_tlab_push(tlab, tlab_ptr, &tlab_used, tlab_cap, &sa, sizeof(sa));
-                                if (!sga) { ok = 0; break; }
-                                M4_COMPUTE;
-                                M4_C_BARRIER(MTLStageDispatch);
-                                [ce4 setComputePipelineState:spso];
-                                M4_RESET_COMPUTE_CACHE(); m4_inval_arg_c();
-                                [m4_arg_c setTexture:depth_tex.gpuResourceID atIndex:0];
-                                [m4_arg_c setTexture:motion_tex.gpuResourceID atIndex:1];
-                                [m4_arg_c setTexture:snap_d.gpuResourceID atIndex:2];
-                                [m4_arg_c setTexture:snap_m.gpuResourceID atIndex:3];
-                                [m4_arg_c setAddress:sga atIndex:0];
-                                [ce4 dispatchThreadgroups:MTLSizeMake((sw + 15) / 16, (sh + 15) / 16, 1)
-                                    threadsPerThreadgroup:MTLSizeMake(16, 16, 1)];
-                                if (prof_slot >= 0) { prof_c_ops++; prof_c_other++; }
-                                m4_c_dirty |= MTLStageDispatch;
-                                m4_c_used |= MTLStageDispatch;
-                                fg_snap_w = sw; fg_snap_h = sh;
-                                fg_snap_mv_sx = smv_sx; fg_snap_mv_sy = smv_sy;
-                                fg_snap_near = cam_near; fg_snap_far = cam_far;
-                                fg_snap_fov = cam_fov; fg_snap_dt = cam_dt;
-                                fg_snap_depth_rev = (uflags & 0x8ull) != 0 ? 1 : 0;
-                                fg_snap_reset = reset ? 1 : 0;
-                                atomic_store_explicit(&fg_snap_valid, 1, memory_order_release);
+                        } else if (take && (take = redstone_take_program(depth_is_r32f))) {
+                            // AMD Redstone wants both in units of its own.
+                            const int turn = rs_turn = !rs_turn;
+                            rs_depth_no[turn] = ++rs_depth_count;
+                            depth_snap = mfx_ensure_private_tex(
+                                &rs_depth[turn], &rs_depth_w[turn], &rs_depth_h[turn], &rs_depth_fmt[turn], &rs_depth_usage[turn],
+                                sw, sh, MTLPixelFormatR32Float,
+                                MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite, cb_retain);
+                            motion_snap = mfx_ensure_private_tex(
+                                &rs_motion, &rs_motion_w, &rs_motion_h, &rs_motion_fmt, &rs_motion_usage,
+                                sw, sh, MTLPixelFormatRG16Float,
+                                MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite, cb_retain);
+                        }
+                        if (depth_snap && motion_snap) {
+                            float smv_sx = (isfinite(mvx) ? mvx : 1.0f) * env_mv_sign_x;
+                            float smv_sy = (isfinite(mvy) ? mvy : 1.0f) * env_mv_sign_y;
+                            const float take_sx = fg_mv_scale_custom ? fg_mv_sx : smv_sx, take_sy = fg_mv_scale_custom ? fg_mv_sy : smv_sy;
+                            const uint32_t depth_rev = (uflags & 0x8ull) != 0 ? 1u : 0u;
+                            MTLGPUAddress sga;
+                            if (kind == 1) {
+                                struct fg_snap_args sa = { (uint32_t)sw, (uint32_t)sh, take_sx, take_sy, depth_rev, fg_snap_clean() };
+                                sga = m4_tlab_push(tlab, tlab_ptr, &tlab_used, tlab_cap, &sa, sizeof(sa));
+                            } else {
+                                struct redstone_take ra = redstone_take_args((uint32_t)sw, (uint32_t)sh, take_sx, take_sy, cam_near, cam_far, (int)depth_rev);
+                                sga = m4_tlab_push(tlab, tlab_ptr, &tlab_used, tlab_cap, &ra, sizeof(ra));
                             }
+                            if (!sga) { ok = 0; break; }
+                            m4_ensure_resident(depth_snap);
+                            m4_ensure_resident(motion_snap);
+                            M4_COMPUTE;
+                            M4_C_BARRIER(MTLStageDispatch);
+                            [ce4 setComputePipelineState:take];
+                            M4_RESET_COMPUTE_CACHE(); m4_inval_arg_c();
+                            [m4_arg_c setTexture:depth_tex.gpuResourceID atIndex:0];
+                            [m4_arg_c setTexture:motion_tex.gpuResourceID atIndex:1];
+                            [m4_arg_c setTexture:depth_snap.gpuResourceID atIndex:2];
+                            [m4_arg_c setTexture:motion_snap.gpuResourceID atIndex:3];
+                            [m4_arg_c setAddress:sga atIndex:0];
+                            [ce4 dispatchThreadgroups:MTLSizeMake((sw + 15) / 16, (sh + 15) / 16, 1)
+                                threadsPerThreadgroup:MTLSizeMake(16, 16, 1)];
+                            if (prof_slot >= 0) { prof_c_ops++; prof_c_other++; }
+                            m4_c_dirty |= MTLStageDispatch;
+                            m4_c_used |= MTLStageDispatch;
+                            fg_snap_w = sw; fg_snap_h = sh;
+                            fg_snap_mv_sx = smv_sx; fg_snap_mv_sy = smv_sy;
+                            fg_snap_near = cam_near; fg_snap_far = cam_far;
+                            fg_snap_fov = cam_fov; fg_snap_dt = cam_dt;
+                            fg_snap_depth_rev = (int)depth_rev;
+                            fg_snap_reset = reset ? 1 : 0;
+                            atomic_store_explicit(&fg_snap_valid, kind, memory_order_release);
                         }
                     }
                 }
@@ -19202,7 +19262,8 @@ static NTSTATUS submit(void *p)
                 // transient textures. Crop to active `in_w x in_h` so dynamic resolution
                 // stays aligned with `colorTexture`, zeroing non-finite / out-of-bounds
                 // sentinel MVs (e.g. -10000.0). Keep the largest viewport snapshot per frame.
-                if (mfx_fg_enabled && mfx_fg_ok && depth_tex && motion_tex
+                if (mfx_fg_enabled == 2) fg_idle(11, "AMD Redstone needs the Metal 4 path, and this start goes the older way");
+                if (mfx_fg_enabled == 1 && mfx_fg_ok && depth_tex && motion_tex
                     && depth_tex.width == motion_tex.width && depth_tex.height == motion_tex.height
                     && (depth_tex.usage & MTLTextureUsageShaderRead) != 0
                     && (motion_tex.usage & MTLTextureUsageShaderRead) != 0) {

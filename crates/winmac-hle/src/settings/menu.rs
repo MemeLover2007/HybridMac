@@ -368,6 +368,7 @@ fn show(s: &State) {
 
 #[cfg(test)]
 mod page_tests {
+    use super::super::SETTINGS;
     use super::*;
 
     /// What frame generation costs is said on the panel itself, not cut off.
@@ -386,6 +387,20 @@ mod page_tests {
         let mut s = State { path: Default::default(), file: file::File::parse(""), opts, menu: Menu::default(), drawn: true };
         let taken = [TOGGLE, 0, DOWN, TOGGLE, DOWN, 0].map(|held| step(&mut s, held));
         assert_eq!(taken, [true, true, true, true, false, false]);
+    }
+
+    /// Whatever kind of frame generation is chosen, every option of the page is there and none moves.
+    #[test]
+    fn the_page_stays_the_same_with_every_kind_of_frame_generation() {
+        let opts = super::super::SETTINGS.iter().map(|def| super::super::Opt { def, wanted: None }).collect();
+        let mut s = State { path: Default::default(), file: file::File::parse(""), opts, menu: Menu::default(), drawn: true };
+        let at = s.opts.iter().position(|o| o.def.key == "frame_generation").unwrap();
+        let all: Vec<&str> = SETTINGS.iter().filter(|s| s.page == Page::Picture).map(|s| s.key).collect();
+        for choice in 0..s.opts[at].def.choices.len() {
+            s.opts[at].wanted = Some(choice);
+            let shown: Vec<&str> = on_page(&s, 0).iter().map(|&i| s.opts[i].def.key).collect();
+            assert_eq!(shown, all, "{}", s.opts[at].def.choices[choice].text);
+        }
     }
 
     #[test]

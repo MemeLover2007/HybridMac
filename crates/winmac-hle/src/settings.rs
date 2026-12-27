@@ -25,24 +25,35 @@ type Pick = Option<usize>;
 fn launch_pick(target: Target, saved: Pick, explicit: impl Fn(&str) -> bool) -> Pick {
     match target {
         Target::FrameGeneration if explicit("WINMAC_METALFX_FG_EXPLICIT") => None,
-        Target::FrameGenerationClean if explicit("WINMAC_METALFX_FG_CLEAN_EXPLICIT") => None,
         _ => saved,
     }
 }
 
 #[test]
 fn explicit_frame_options_override_only_their_own_saved_choice() {
-    use Target::{FrameCounter, FrameGeneration, FrameGenerationClean};
-    let fg = |key: &str| key == "WINMAC_METALFX_FG_EXPLICIT";
-    let clean = |key: &str| key == "WINMAC_METALFX_FG_CLEAN_EXPLICIT";
+    use Target::{FrameCounter, FrameGeneration};
     for saved in [None, Some(0), Some(1)] {
-        assert_eq!(launch_pick(FrameGeneration, saved, fg), None);
-        assert_eq!(launch_pick(FrameGeneration, saved, clean), saved);
-        assert_eq!(launch_pick(FrameGenerationClean, saved, clean), None);
-        assert_eq!(launch_pick(FrameGenerationClean, saved, fg), saved);
+        assert_eq!(launch_pick(FrameGeneration, saved, |key| key == "WINMAC_METALFX_FG_EXPLICIT"), None);
+        assert_eq!(launch_pick(FrameGeneration, saved, |key| key == "WINMAC_METALFX_FG_CLEAN_EXPLICIT"), saved);
         assert_eq!(launch_pick(FrameCounter, saved, |_| true), saved);
         assert_eq!(launch_pick(FrameGeneration, saved, |_| false), saved);
     }
+}
+
+/// Files of older versions: frame generation was a switch, and it had an option that is gone. Its line stays.
+#[test]
+fn an_older_file_still_holds() {
+    let fg = SETTINGS.iter().find(|s| s.key == "frame_generation").unwrap();
+    for (old, now) in [("on", "metalfx"), ("On", "metalfx"), ("redstone", "redstone"), ("off", "off")] {
+        assert_eq!(parse(fg, old).flatten().map(|i| fg.choices[i].text), Some(now), "{old}");
+    }
+    assert_eq!((parse(fg, "default"), parse(fg, "both")), (Some(None), None));
+    let gone = "frame_generation_cleanup = off\n";
+    let mut file = file::File::parse(&format!("[picture]\nframe_generation = on\n{gone}"));
+    assert_eq!(file.strays().count(), 0);
+    assert_eq!(file.entries().filter(|e| SETTINGS.iter().any(|s| s.key == e.key)).count(), 1);
+    file.set(fg.key, "metalfx", fg.page);
+    assert_eq!(file.text(), format!("[picture]\nframe_generation = metalfx\n{gone}"));
 }
 
 struct Opt {
@@ -86,6 +97,8 @@ fn parse(s: &Setting, value: &str) -> Option<Pick> {
     if value.eq_ignore_ascii_case("default") {
         return Some(None);
     }
+    // Files written before there was a second kind of frame generation.
+    let value = if s.key == "frame_generation" && value.eq_ignore_ascii_case("on") { "metalfx" } else { value };
     if let Some(i) = s.choices.iter().position(|c| c.text.eq_ignore_ascii_case(value)) {
         return Some(Some(i));
     }
@@ -128,7 +141,6 @@ fn ours(target: Target, value: Option<f64>) {
     match target {
         Target::Upscaler => UPSCALER.store(number.unwrap_or(AS_ENVIRONMENT), Ordering::Relaxed),
         Target::FrameGeneration => live::ask(Live::FrameGeneration, number),
-        Target::FrameGenerationClean => live::ask(Live::FrameGenerationClean, number),
         Target::PresentFilter => live::ask(Live::PresentFilter, number),
         Target::FrameCounter => live::ask(Live::FrameCounter, number),
         Target::Control(control) => crate::modules::gameinput::controls::set(control, value),
@@ -144,13 +156,10 @@ fn ours_status(target: Target) -> String {
         Target::FrameGeneration => match live::state(Live::FrameGeneration) {
             Some((_, true)) if winmac_gpu::hdr::told() => "Off: HDR is on, and made pictures have 8 bits only.".to_owned(),
             Some((_, false)) => "Not on this Mac: needs macOS 26 and a graphics chip MetalFX offers it for.".to_owned(),
-            Some((1, true)) => "On: needs the temporal upscaler, and shows while the world is drawn.".to_owned(),
+            Some((0, true)) if live::refused(Live::FrameGeneration) => "Off: not here yet. HybridMac's window gets Redstone for you, on the page Picture.".to_owned(),
+            Some((1, true)) => "On, by MetalFX: needs the temporal upscaler, and shows while the world is drawn.".to_owned(),
+            Some((2, true)) => "On, by Redstone: 1280 x 720 to 1080p only, and shows while the world is drawn.".to_owned(),
             Some((_, true)) => "Off.".to_owned(),
-            None => String::new(),
-        },
-        Target::FrameGenerationClean => match live::state(Live::FrameGenerationClean) {
-            Some((1, _)) => "On.".to_owned(),
-            Some(_) => "Off: the title's motion vectors as they are, and a fixed camera.".to_owned(),
             None => String::new(),
         },
         Target::PresentFilter => match live::state(Live::PresentFilter) {

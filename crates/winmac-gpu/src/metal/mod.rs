@@ -815,7 +815,7 @@ impl Metal {
             let mut args = PanelArgs { op: 2, slot, value, ..Default::default() };
             // SAFETY: the entry's struct.
             unsafe { self.bridge.call(Call::Panel, &mut args) };
-            crate::live::answered(slot, args.value, args.ok != 0);
+            crate::live::answered(slot, value, args.value, args.ok);
         }
         for change in crate::overlay::mac::changes(size.0 as u32, size.1 as u32) {
             let mut args = match &change.picture {

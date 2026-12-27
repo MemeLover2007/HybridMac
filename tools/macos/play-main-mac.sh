@@ -216,8 +216,8 @@ if [ "${WINMAC_GPU:-}" = metal ]; then
   d WINMAC_METAL_TARGET_EVICT 1
   # Frame interpolation gets mended motion vectors (placeholder vectors filled from the nearest-depth neighbour, moving
   # edges widened by a pixel) and the title's own camera (near 0.15, far 10000, 38 degrees) in place of a fixed 0.1,
-  # 1000 and 60. "FG motion clean-up" in the settings menu toggles it in play; without frame interpolation it does nothing.
-  # 0 turns it off. As above, only a switch the caller gave holds over settings.ini.
+  # 1000 and 60. Always on, the settings menu does not ask; without frame interpolation it does nothing. 0 turns it off, for
+  # comparing. A winmac.exe from before 27 December 2026 still had a setting for it: only a switch the caller gave holds over that.
   export WINMAC_METALFX_FG_CLEAN_EXPLICIT="${WINMAC_METALFX_FG_CLEAN:+1}"
   d WINMAC_METALFX_FG_CLEAN 1
   # A block of title memory is guarded and opened under the lock of its 4 MiB stripe instead of one guard lock held across

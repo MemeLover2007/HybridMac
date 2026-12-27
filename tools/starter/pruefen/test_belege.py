@@ -87,7 +87,8 @@ class Belege(unittest.TestCase):
             neu = [h.start() for h in re.finditer(r'\b%s = \[(?:\w+ commandBuffer|MTL4CommitOptions new)|\b_pre_cb = commands' % name, text[:m.start()])]
             ab = neu[-1] if neu else 0          # ab hier gehoert alles zu genau diesem Auftrag
             sagt = ''.join(block(h.start()) for h in re.finditer(r'\[%s add(?:Completed|Feedback)Handler:' % name, text) if ab < h.start() < m.start())
-            sagt += rumpf('tm_alt') if re.search(r'\btm_alt\(%s,' % name, text[ab:m.start()]) else ''
+            for helfer in ('tm_alt', 'fg_count'):       # die beiden haengen den Melder selbst an
+                sagt += rumpf(helfer) if re.search(r'\b%s\(%s,' % (helfer, name), text[ab:m.start()]) else ''
             if 'report_error(' not in sagt and 'failed: code' not in sagt and 'hf_fehler(' not in sagt:
                 stumm.append('line %d: %s' % (text.count('\n', 0, m.start())+1, m[0]))
         self.assertEqual(stumm, [])
@@ -144,12 +145,13 @@ class Belege(unittest.TestCase):
             self.assertFalse('hdr' in belegt or 'kein_hdr' in mehr)
 
     def test_zwischenbilder_nur_auf_wunsch(self):
-        """Das Menue im Spiel (F10) bietet beide Schalter an, aber von sich aus sind Zwischenbilder ueberall aus: im Startskript, in der Bruecke und im Starter.
+        """Das Menue im Spiel (F10) bietet die Schalter an, aber von sich aus sind Zwischenbilder ueberall aus: im Startskript, in der Bruecke und im Starter.
         Die Tests in options.rs und settings.rs laufen nur unter Wine (tools/macos/test-wine.sh), dieser jedes Mal."""
         text = (REPO/'crates/winmac-hle/src/settings/options.rs').read_text(encoding='utf-8')
         menue = text[text.index('pub const SETTINGS'):text.index('#[cfg(test)]')]
-        for schluessel in ('frame_counter', 'frame_generation', 'frame_generation_cleanup'):
-            self.assertIn('key: "%s"' % schluessel, menue)
+        self.assertEqual(re.findall(r'key: "(frame_\w+)"', menue), ['frame_generation', 'frame_counter'])
+        arten = re.search(r'const MADE_BY: .*?= &\[(.*?)\];', text)[1]
+        self.assertEqual(re.findall(r'c\("(.*?)", (\d)\.0\)', arten), [('off', '0'), ('metalfx', '1'), ('redstone', '2')])
         self.assertIn('not faster', menue)
         self.assertNotRegex(menue, r'(?i)double|twice the')
         start = (REPO/'tools/macos/play-main-mac.sh').read_text(encoding='utf-8')

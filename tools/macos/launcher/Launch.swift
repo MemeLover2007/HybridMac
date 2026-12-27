@@ -12,7 +12,7 @@ struct Option: Identifiable {
         case "WINMAC_UPSCALER_MODE": "Balanced (58%)"
         case "WINMAC_OUTPUT": "Game default"
         case "RAYS": "Automatic"
-        case "WINMAC_KEYS", "WINMAC_METALFX_FG_CLEAN": "On (default)"
+        case "WINMAC_KEYS": "On (default)"
         case "WINMAC_METALFX_FG": "Off (default)"
         default: "Default"
         }
@@ -42,7 +42,6 @@ let display = [
     upscaler,
     renderQuality,
     Option("METALFX_FG", "Frame generation", "1:On|0:Off", "One made picture between every two real ones: it looks smoother, the game gets no faster. Costs GPU time and a little input delay, and fast pans can show streaks. Requires macOS 26 and a temporal upscaler."),
-    Option("METALFX_FG_CLEAN", "FG motion clean-up", "1:On|0:Off", "Mended motion vectors for frame generation, for less flicker around moving things."),
     Option("METAL_ASPECT_16_9", "Aspect ratio", "0:Stretch to fill", "Fit keeps the picture in proportion with black bars where needed. Stretch fills the window or fullscreen display."),
     Option("METAL_PRESENT_FILTER", "Scaling filter", "nearest:Nearest|linear:Linear|metalfx:MetalFX"),
     Option("METAL_RETINA", "Retina resolution", "1:On|0:Off", "Try Off if the window stays black."),
@@ -166,7 +165,6 @@ struct Settings: Codable {
             || (!wantsFSR && (values[upscaler.id] ?? "temporal") != "temporal") {
             options.removeAll { $0.id.hasPrefix("WINMAC_METALFX_FG") }
         }
-        if values["WINMAC_METALFX_FG"] != "1" { options.removeAll { $0.id == "WINMAC_METALFX_FG_CLEAN" } }
         if fixedTemporalSize { options.removeAll { $0.id == renderQuality.id } }
         return options
     }

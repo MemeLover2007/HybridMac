@@ -2,7 +2,7 @@
 //! offer (`crate::settings`): the native Metal backend's picture options
 //! and mouse and keyboard. Each left at default is as its environment variable
 //! says, which the launcher sets (`WINMAC_FIDELITYFX_METALFX`,
-//! `WINMAC_METALFX_FG`, `WINMAC_METALFX_FG_CLEAN`,
+//! `WINMAC_METALFX_FG`, `WINMAC_REDSTONE_FG`,
 //! `WINMAC_METAL_PRESENT_FILTER`, `WINMAC_METAL_FPS_OVERLAY`,
 //! `WINMAC_MOUSE_SENS`). None of them is a setting of the title's.
 //!
@@ -16,12 +16,10 @@ pub enum Target {
     /// Metal backend (`crate::modules::fidelityfx`): 0 MetalFX temporal,
     /// 1 MetalFX spatial, 2 bilinear.
     Upscaler,
-    /// MetalFX frame interpolation at the present (`winmac_gpu::live`):
-    /// 0 off, 1 a picture made between every two of the title's.
+    /// A picture made between every two of the title's, at the present
+    /// (`winmac_gpu::live`): 0 off, 1 by Apple's MetalFX, 2 by AMD's
+    /// Redstone.
     FrameGeneration,
-    /// Frame interpolation's motion vectors mended (`winmac_gpu::live`):
-    /// 0 off, 1 on.
-    FrameGenerationClean,
     /// How the title's output is scaled to the window (`winmac_gpu::live`):
     /// 0 nearest, 1 linear, 2 MetalFX spatial.
     PresentFilter,
@@ -85,6 +83,7 @@ const fn c(text: &'static str, value: f64) -> Choice {
 }
 
 const SWITCH: &[Choice] = &[c("off", 0.0), c("on", 1.0)];
+const MADE_BY: &[Choice] = &[c("off", 0.0), c("metalfx", 1.0), c("redstone", 2.0)];
 
 /// Every option, in the file's and the menu's order.
 pub const SETTINGS: &[Setting] = &[
@@ -101,18 +100,9 @@ pub const SETTINGS: &[Setting] = &[
         key: "frame_generation",
         page: Page::Picture,
         label: "Frame generation",
-        about: "One made picture between every two real ones: smoother, not faster. Costs graphics time and a little input delay; fast pans can show streaks.",
+        about: "A picture made between every two real ones: smoother, not faster. Costs graphics time and a little input delay; fast pans can show streaks.",
         target: Target::FrameGeneration,
-        choices: SWITCH,
-        when: When::Now,
-    },
-    Setting {
-        key: "frame_generation_cleanup",
-        page: Page::Picture,
-        label: "FG motion clean-up",
-        about: "Only with frame generation: mended motion vectors and the title's real camera, for less flicker around moving things.",
-        target: Target::FrameGenerationClean,
-        choices: SWITCH,
+        choices: MADE_BY,
         when: When::Now,
     },
     Setting {
@@ -157,16 +147,17 @@ pub const SETTINGS: &[Setting] = &[
 mod tests {
     use super::*;
 
-    /// The two lines are there, each a plain switch, and the text says
-    /// what they cost and promises no higher frame rate.
+    /// One line with its three choices, and the text says what it costs
+    /// and promises no higher frame rate.
     #[test]
     fn frame_generation_says_what_it_does_and_costs() {
-        let find = |key| SETTINGS.iter().find(|s| s.key == key).unwrap();
-        let (fg, clean) = (find("frame_generation"), find("frame_generation_cleanup"));
-        assert_eq!((fg.target, clean.target), (Target::FrameGeneration, Target::FrameGenerationClean));
-        for s in [fg, clean] {
-            assert_eq!(s.choices, SWITCH);
-            assert_eq!(s.page, Page::Picture);
+        let mut lines = SETTINGS.iter().filter(|s| s.key.starts_with("frame_generation"));
+        let fg = lines.next().unwrap();
+        assert!(lines.next().is_none(), "nothing else is asked about it");
+        assert_eq!((fg.key, fg.target, fg.page), ("frame_generation", Target::FrameGeneration, Page::Picture));
+        assert_eq!(fg.choices.iter().map(|c| c.text).collect::<Vec<_>>(), ["off", "metalfx", "redstone"]);
+        for (i, c) in fg.choices.iter().enumerate() {
+            assert_eq!(c.value, i as f64, "{}: the bridge's own number", c.text);
         }
         for word in ["not faster", "graphics time", "input delay", "streaks"] {
             assert!(fg.about.contains(word), "{word}");

@@ -119,7 +119,7 @@ OPTIONEN = (
             Beleg('WINMAC_METALFX_FG_EXPLICIT', 'crates/winmac-hle/src/settings.rs', 'fn launch_pick'))),
     Option('frame_generation_cleanup', 'FG motion clean-up', 'picture', AN_AUS,
            'Less flicker around moving things.',
-           (Beleg('WINMAC_METALFX_FG_CLEAN', BRUECKE, 'static int fg_clean_env'),)),
+           (Beleg('WINMAC_METALFX_FG_CLEAN', BRUECKE, 'static int fg_clean(void)'),)),
     Option('hdr', 'HDR', 'picture', AN_AUS,
            'Brighter sun, sky and lamps on an HDR screen.',
            (Beleg('WINMAC_HDR', 'crates/winmac-gpu/src/hdr.rs', 'crate::switch::on("WINMAC_HDR")'),

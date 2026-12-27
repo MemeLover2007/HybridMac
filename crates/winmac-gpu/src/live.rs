@@ -1,5 +1,5 @@
 //! mac: what the settings menu (`winmac_hle::settings`) changes on the
-//! native Metal backend while the title runs: MetalFX frame interpolation,
+//! native Metal backend while the title runs: frame generation,
 //! the present filter and the frame-rate counter, each read once from the
 //! environment by the bridge until now. Asked for from any thread; the
 //! presenting thread gives what is asked to the bridge ahead of its next
@@ -12,16 +12,14 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 /// One of the bridge's options, by its number there.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Live {
-    /// MetalFX frame interpolation: 0 off, 1 on.
+    /// Frame generation: 0 off, 1 Apple's MetalFX, 2 AMD's Redstone.
     FrameGeneration = 0,
     /// The frame-rate counter: 0 off, 1 on.
     FrameCounter = 1,
     /// The present filter: 0 nearest, 1 linear, 2 MetalFX spatial.
     PresentFilter = 2,
-    /// Frame interpolation's mended motion vectors and real camera: 0 off, 1 on.
-    FrameGenerationClean = 3,
     /// Optional input legend. 0 hides it, 1 follows the active pad, 2..=5 are keyboard layouts.
-    /// 4 is kept for the gaps between made and real pictures.
+    /// 3 and 4 were options of frame generation that are always on now.
     InputGuide = 5,
 }
 
@@ -33,16 +31,19 @@ const NONE: u32 = u32::MAX;
 static ASKED: [AtomicU32; OPTIONS] = [const { AtomicU32::new(NONE) }; OPTIONS];
 /// The one thing a present reads while nothing is asked.
 static PENDING: AtomicBool = AtomicBool::new(false);
-/// What the bridge last answered: the value in the low byte, and 0x100
-/// when this Mac has the option.
+/// What the bridge last answered: the value in the low byte, the next byte
+/// 0 when this Mac does not have the option (frame generation: which kinds
+/// it has, as bits), and [`REFUSED`].
 static ANSWERED: [AtomicU32; OPTIONS] = [const { AtomicU32::new(NONE) }; OPTIONS];
+/// The value given is not the one asked for.
+const REFUSED: u32 = 1 << 16;
 
 impl Live {
     /// The value that means "as the environment says" to the bridge.
     const fn environment(self) -> u32 {
         match self {
-            Live::FrameGeneration | Live::FrameCounter | Live::FrameGenerationClean => 2,
-            Live::PresentFilter => 3,
+            Live::FrameCounter => 2,
+            Live::FrameGeneration | Live::PresentFilter => 3,
             Live::InputGuide => 0,
         }
     }
@@ -60,7 +61,15 @@ pub fn ask(option: Live, value: Option<u32>) {
 pub fn state(option: Live) -> Option<(u32, bool)> {
     match ANSWERED[option as usize].load(Ordering::Acquire) {
         NONE => None,
-        v => Some((v & 0xFF, v & 0x100 != 0)),
+        v => Some((v & 0xFF, v & 0xFF00 != 0)),
+    }
+}
+
+/// Whether the bridge gave `option` another value than the one last asked for.
+pub fn refused(option: Live) -> bool {
+    match ANSWERED[option as usize].load(Ordering::Acquire) {
+        NONE => false,
+        v => v & REFUSED != 0,
     }
 }
 
@@ -100,11 +109,13 @@ pub(crate) fn take() -> Vec<(u64, u64)> {
         .collect()
 }
 
-/// The bridge's answer for option `slot`.
-pub(crate) fn answered(slot: u64, value: u64, ok: bool) {
-    if let Some(a) = ANSWERED.get(slot as usize) {
-        a.store((value as u32 & 0xFF) | if ok { 0x100 } else { 0 }, Ordering::Release);
-    }
+/// The bridge's answer for option `slot`, asked to be `asked`.
+pub(crate) fn answered(slot: u64, asked: u64, value: u64, has: u64) {
+    let Some(a) = ANSWERED.get(slot as usize) else {
+        return;
+    };
+    let refused = if slot == Live::FrameGeneration as u64 && asked < 3 && asked != value { REFUSED } else { 0 };
+    a.store((value as u32 & 0xFF) | (has as u32 & 0xFF) << 8 | refused, Ordering::Release);
 }
 
 #[cfg(test)]
@@ -117,16 +128,24 @@ mod tests {
         assert!(!pending());
         ask(Live::FrameGeneration, Some(1));
         ask(Live::PresentFilter, None);
-        ask(Live::FrameGeneration, Some(0));
+        ask(Live::FrameGeneration, None);
         assert!(pending());
-        assert_eq!(take(), vec![(0, 0), (2, 3)]);
+        assert_eq!(take(), vec![(0, 3), (2, 3)]);
         assert!(!pending());
         assert!(take().is_empty());
         assert_eq!(state(Live::FrameGeneration), None);
-        answered(0, 1, true);
-        answered(2, 1, false);
-        answered(9, 1, true);
+        answered(0, 3, 1, 1);
+        answered(2, 3, 1, 0);
+        answered(9, 1, 1, 1);
         assert_eq!(state(Live::FrameGeneration), Some((1, true)));
+        assert!(!refused(Live::FrameGeneration), "what the environment says is never refused");
+        // Redstone, on a Mac without its files.
+        answered(0, 2, 0, 1);
+        assert_eq!(state(Live::FrameGeneration), Some((0, true)));
+        assert!(refused(Live::FrameGeneration));
+        answered(0, 2, 2, 3);
+        assert_eq!(state(Live::FrameGeneration), Some((2, true)));
+        assert!(!refused(Live::FrameGeneration));
         assert_eq!(state(Live::PresentFilter), Some((1, false)));
         assert_eq!(state(Live::FrameCounter), None);
     }

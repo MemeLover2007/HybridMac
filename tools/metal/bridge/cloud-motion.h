@@ -9,11 +9,12 @@
 // title's own is never written, and a point no cloud hides keeps its motion as it is. Without that program in a picture nothing changes.
 
 // What decides, written once: these lines are part of the kernels below, and tools/macos/tests/cloud-motion.sh runs them on the processor.
+// The names of fmax and fmin stand in brackets: where <tgmath.h> has been read they are macros, and would end up in the kernels as that.
 #define CLOUD_MATH \
     /* How much of what lies behind is hidden, 0 to 1, from the light the cloud lets through. */ \
     static float cloud_hides(float r, float g, float b) \
     { \
-        const float through = fmax(r, fmax(g, b)); \
+        const float through = (fmax)(r, (fmax)(g, b)); \
         return through >= 0.0f && through < 1.0f ? 1.0f - through : 0.0f; \
     } \
     /* How far a point is, from its depth where 1 is near and 0 endlessly far; 0: only sky is there. */ \
@@ -24,7 +25,7 @@
     { \
         const float from = wall > 0.0f ? 0.90f : 0.50f, all = wall > 0.0f ? 0.98f : 0.90f; \
         if (!(cloud > 0.0f) || (wall > 0.0f && !(wall > 1.25f * cloud))) return 0.0f; \
-        const float x = fmin(fmax((hides - from) / (all - from), 0.0f), 1.0f); \
+        const float x = (fmin)((fmax)((hides - from) / (all - from), 0.0f), 1.0f); \
         return x * x * (3.0f - 2.0f * x); \
     }
 

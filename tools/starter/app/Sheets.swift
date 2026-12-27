@@ -249,14 +249,10 @@ struct BenchmarkPart: View {
                     Entry(title: "What did you do there? (optional)", text: $what)
                 }
                 Flow {
-                    Button("Send to HybridMac…") {
-                        make { report in
-                            if report.attach { NSWorkspace.shared.activateFileViewerSelecting([log.url]) }      // the file to drag into the message
-                            NSWorkspace.shared.open(report.issue)
-                        }
+                    Button("Share result…") {
+                        make { report in for page in [report.issue, report.link] { NSWorkspace.shared.open(page) } }       // the last one is in front
                     }
                     .buttonStyle(.push(.main))
-                    Button("Send to MetalWatch…") { make { NSWorkspace.shared.open($0.link) } }
                     Button("Copy text") {
                         make { report in
                             NSPasteboard.general.clearContents()
@@ -268,10 +264,9 @@ struct BenchmarkPart: View {
                     if let done { Worked(done).frame(minHeight: Push.Kind.normal.height.pt) }
                 }
                 .disabled(log.benchmark.builtin.isEmpty && scene.isEmpty)
-                Caption("“Send to HybridMac…” opens a message in your browser, filled in"
-                    + (log.benchmark.builtin.isEmpty ? ". " : ", and shows the log file in Finder: drag it into the message. ")
-                    + "MetalWatch compares how fast such projects run, on metalwatch-vi.github.io. Only you can send either one, with your GitHub "
-                    + "account, and then everyone can read it. There are no names in it.")
+                Caption("“Share result…” opens two pages in your browser, both filled in: a message to HybridMac, and the form of MetalWatch, which compares how "
+                    + "fast such projects run. You send each one yourself, with your GitHub account, and then everyone can read it. MetalWatch asks for two ticks at "
+                    + "the end of its form. If you want only one of them, close the other tab. There are no names in it.")
             } else {
                 Caption(log.benchmark.reason)
             }

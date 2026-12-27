@@ -405,8 +405,8 @@ def logs(args):
         if args.what == 'report':
             z = bericht.machen(p, orte, args.scene or '', args.text or '')
             json_zeile(z) if args.json else sagen('%s\nBoth links open a page in your browser, filled in with this text. Only you can send it there, and then everyone can read it.\n\n'
-                                                  'To HybridMac%s:\n%s\n\nTo MetalWatch, which compares how fast such projects run:\n%s' % (
-                                                      z['text'], ' (drag the log file into it: %s)' % p if z['attach'] else '', z['issue'], z['link']))
+                                                  'To HybridMac%s:\n%s\n\nTo MetalWatch, which compares how fast such projects run (tick the two boxes at the end):\n%s' % (
+                                                      z['text'], ' (please drag the log file into it: %s)' % p if z['attach'] else '', z['issue'], z['link']))
             return 0
         if args.what == 'share':
             z = bericht.teilen(p, orte, args.text)

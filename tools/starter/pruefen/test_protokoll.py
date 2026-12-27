@@ -722,9 +722,14 @@ class Benchmark(MitLauf):
             return 'It gets slower over time' in self.auswerten(p)
         self.assertEqual([ende(*x) for x in ((30., 13., '60'), (30., 13., 'max'), (30., 97., '60'), (45., 97., 'max'), (30., 13., '30'))], [False, False, True, True, True])
 
+    def bitte(self, r, p):
+        """Steht in unserer Meldung die Bitte um diese Datei, (sichtbar fuer alle, nur fuer den, der sie schreibt)?"""
+        t = dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(r['issue']).query))['body'].split('```')[0]
+        return '**Please drag this file in here:** `%s`' % p.name in t, t.startswith('<!-- ') and 'drag this file in here too: %s.' % p.name in t and t.strip().endswith('-->')
+
     def test_oeffentlich_ohne_das_spiel(self):
         """Nach dem eingebauten Benchmark kommt das Paket in eine Meldung, die jeder lesen kann: ohne game.log, ohne die Namen anderer Programme. Wurde er
-        nicht fertig, ist es ein gewoehnliches Log, mit game.log. Zu einer eigenen Sitzung gehoert nur der Text."""
+        nicht fertig, ist es ein gewoehnliches Log, mit game.log. Zu beiden reicht der Text, und wer mag, zieht die Datei dazu hinein."""
         def fahrt(name, bilder, fest):
             run = self.lauf(bilder=bilder, name=name, menge=5 if fest else 1)       # so viele sind es in der Welt
             start = json.loads((run/'Start.json').read_text())
@@ -740,8 +745,13 @@ class Benchmark(MitLauf):
         z = protokoll.angaben(p)['benchmark']['numbers']            # die Strasse und die Tabelle im Fenster
         self.assertEqual((z['chip'], z['next'], len(z['rows']), z['rows'][0]), (45.0, 50.0, 4, [19.9, 50.0, 90]))
         r = bericht.machen(p, self.orte, '')
-        self.assertTrue(r['attach'])
-        self.assertIn('Please drag this file in here', urllib.parse.unquote(r['issue']))
+        self.assertEqual((r['attach'], *self.bitte(r, p)), (False, False, True))
+        self.assertNotIn(p.name, r['link'])                         # MetalWatch will nur Text
+        self.zip_aendern(p, lambda s, teile: s.update(speed_log={'x': 1}))      # nach "speedlog on" ist die Datei das Wichtigste
+        with mock.patch.object(bericht.zeittafel, 'verweis', lambda x: ''):
+            r = bericht.machen(p, self.orte, '')
+        self.assertEqual((r['attach'], *self.bitte(r, p)), (True, True, False))
+        self.zip_aendern(p, lambda s, teile: s.pop('speed_log'))
         self.assertIn('To repeat it: this commit (its save works until 14 Jan 2027), shaders prepared', r['text'])
         self.zip_aendern(p, lambda s, teile: s['switches'].update(WINMAC_CLOCK_START='1'))      # die Uhr im Spiel steht fest: Er laeuft nie ab
         self.assertIn('To repeat it: this commit, shaders prepared', bericht.machen(p, self.orte, '')['text'])
@@ -752,8 +762,9 @@ class Benchmark(MitLauf):
             self.assertNotIn(b'Tagebuch', alles)
             self.assertIsNone(protokoll.angaben(p)['benchmark']['numbers'])
         r = bericht.machen(p, self.orte, 'world')
-        self.assertFalse(r['attach'])
-        self.assertNotIn('drag', urllib.parse.unquote(r['issue']))
+        self.assertEqual((r['attach'], *self.bitte(r, p)), (False, False, True))
+        self.zip_aendern(p, lambda s, teile: s.pop('deleted_after_h'))          # in dem einer frueheren Fassung stehen noch Dateien des Spiels: Es bleibt hier
+        self.assertEqual(self.bitte(bericht.machen(p, self.orte, 'world'), p), (False, False))
 
     def test_eigene_aenderungen_am_quelltext(self):
         """Sie haengen am Commit, und der Text verschweigt sie nicht: Mit dem Commit allein bekaeme niemand dieselben Zahlen."""

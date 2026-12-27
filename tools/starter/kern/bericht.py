@@ -269,12 +269,15 @@ def ausgefuellt(ort, felder, feld, inhalt, rahmen='```text\n%s\n```'):
 
 
 def meldung(s, b, inhalt, datei):
-    """Eine Meldung bei uns. Nach dem eingebauten Benchmark gehoert sein Log dazu, und das muss der Mensch hineinziehen: Ein Link kann keine Datei
-    anhaengen. Das Log einer eigenen Sitzung bleibt hier, darin stehen Programme und Dateien des Spiels."""
+    """Eine Meldung bei uns. Das Log dazu kann nur der Mensch hineinziehen, denn ein Link kann keine Datei anhaengen. Der Text reicht auch, darum steht die Bitte in
+    einem Kommentar, den nur er sieht. Nach "speedlog on" ist die Datei das Wichtigste, dann steht sie da, wo jeder sie sieht. Das Log einer eigenen Sitzung aus einer
+    frueheren Fassung bleibt hier: Darin stehen noch Programme und Dateien des Spiels."""
     m, fest = s['mac'], s.get('benchmark_run')
     was = 'Benchmark '+KONSOLE[fest['profile']].replace('Xbox ', '') if fest else 'Speed'
     titel = '%s: %.1f FPS on %s, %s GB' % (was, b['average_fps'], m['chip'].replace('Apple ', ''), m['memory_GB'])
-    return ausgefuellt(MELDUNG, dict(title=titel), 'body', inhalt, ('**Please drag this file in here:** `'+datei+'`\n\n' if fest else '')+'```text\n%s\n```\n')
+    bitte = ('**Please drag this file in here:** `%s`\nIt says what takes how long on this graphics chip. “Show in Finder” in HybridMac finds it.\n\n' if s.get('speed_log') else
+             '<!-- The text is enough. If you like, drag this file in here too: %s. “Show in Finder” in HybridMac finds it. -->\n\n') % datei
+    return ausgefuellt(MELDUNG, dict(title=titel), 'body', inhalt, (bitte if fest or 'deleted_after_h' in s else '')+'```text\n%s\n```\n')
 
 
 def link(s, b, szene, inhalt):
@@ -308,7 +311,7 @@ def machen(p, orte, szene, notiz=''):
     rest = sauber.reste(notiz)
     muss(not rest, 'The note still contains private data (%s).' % ', '.join(rest))
     inhalt = text(s, b, szene, notiz)
-    return dict(text=inhalt, link=link(s, b, szene, inhalt), issue=meldung(s, b, inhalt, p.name), attach=bool(s.get('benchmark_run')), line=ergebnis(b),
+    return dict(text=inhalt, link=link(s, b, szene, inhalt), issue=meldung(s, b, inhalt, p.name), attach=bool(s.get('speed_log')), line=ergebnis(b),
                 name='hybridmac-benchmark-%s.txt' % p.name.split('-log-')[1][:15])
 
 

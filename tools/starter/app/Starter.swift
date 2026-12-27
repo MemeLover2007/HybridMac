@@ -282,10 +282,10 @@ final class Starter {
         }
     }
 
-    struct Report: Decodable, Sendable { let text, name, line: String; let link, issue: URL; let attach: Bool }
+    struct Report: Decodable, Sendable { let text, name, line: String; let link, issue: URL }
 
     /// The speed of a session in a few lines that others can compare. `issue` is a message to HybridMac and `link` MetalWatch's form, both
-    /// filled in with them. Nothing is sent. `attach`: the log belongs into the message, as after the built-in benchmark.
+    /// filled in with them. Nothing is sent.
     func report(_ scene: String, _ what: String, on log: SessionLog) async -> Report? {
         do { return try await core?.ask(["logs", "report", log.path, "--scene", scene, "--text=" + what, "--json"], as: Report.self) } catch {
             show("The benchmark was not made", error)

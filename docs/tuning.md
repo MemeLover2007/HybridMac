@@ -318,6 +318,18 @@ many seconds, then in turn with the value below it, `beat` seconds each. `tools/
 
 Shader cache: the first start, and the first start after an update that changes the translator, translates every shader again: 10 minutes or more at 1 to 15 fps, with things such as water missing until their shaders are done. Quit when the counter's `Shaders N left` reaches 0 and start again. `WINMAC_METAL_CACHE=<folder>` moves the cache; `WINMAC_METAL_NO_CACHE=1` bypasses it.
 
+### Measured by turns
+
+One drive of about six minutes on an M5 Pro took each of these out and put it back every 16 pictures, so both sides saw the same road. A minus is time that was saved, `±` is how
+far off the number can be. Nobody has driven with them on an M1 to M4 yet.
+
+| Variable | The launcher sets | What it does | A picture, measured |
+|---|---|---|---|
+| `WINMAC_SLOT_BULK`, `WINMAC_SLOT_LATE` | `1` and `close` | The tables of buffer views are written in one piece when a list closes, not by every draw. `BULK` alone gains nothing | −2.1 ± 0.9 ms of processor time, over all cores (two drives) |
+| none: "Make native" | | The newer recipe for the shaders. It needs one more "Make native" after the update; until then the shaders you have go on | compute −0.75 ± 0.09 ms, drawing −0.20 ± 0.09 ms of the graphics chip |
+
+Two more switches were measured the same way. They gained nothing, so they are not in here.
+
 ### What takes how long (`speedlog`)
 
 Is your Mac slower than others with the same chip, or slower than you expect? The speed log says where the graphics chip spends its time, in a table that can be laid

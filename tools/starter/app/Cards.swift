@@ -216,33 +216,31 @@ struct WorldCard: View {
     }
 }
 
-/// An option with a card of its own: the switch stands beside the title, and below it what it does, or why it is not possible.
-struct SwitchCard<More: View>: View {
+/// An option with a card of its own: the switch, or the menu where it has more to choose than on and off, stands beside the title, and below it what
+/// it does, or why it is not possible.
+struct SwitchCard: View {
+    @Environment(Starter.self) private var starter
     let option: Status.Option
     var fixed = ""
-    @ViewBuilder let more: More
 
     var body: some View {
-        let reason = option.values.first { !$0.blocked.isEmpty }?.blocked
+        let reason = option.isFixed ? option.values.first { !$0.blocked.isEmpty }?.blocked : nil
+        // Beside a menu there is no room for "untested" either, so the text says it in full
+        let text = option.text + (option.isSwitch || option.remark.isEmpty ? "" : " " + option.remark)
         Card(title: option.title) {
             // A long title leaves no room for "untested" in a narrow card. Half of the word would help nobody, and the text below says it too
             ViewThatFits(in: .horizontal) {
-                Badge(option: option).fixedSize()
+                if option.isSwitch { Badge(option: option).fixedSize() }
                 Color.clear.frame(width: 0, height: 0)
             }
             .layoutPriority(1)
             Spacer(minLength: Look.Card.gap)
-            OptionControl(option: option).disabled(!option.applies).fixedSize()
+            OptionControl(option: option, saysWhy: true).disabled(!option.applies).fixedSize()
         } content: {
-            Caption(fixed.isEmpty ? reason ?? option.text : fixed)
-            more
+            Caption(fixed.isEmpty ? reason ?? text : fixed)
         }
         .help(option.text)
     }
-}
-
-extension SwitchCard where More == EmptyView {
-    init(option: Status.Option, fixed: String = "") { self.init(option: option, fixed: fixed) { EmptyView() } }
 }
 
 /// The same for a choice of several values. Beside the title there is no room for them, so they stand below it.

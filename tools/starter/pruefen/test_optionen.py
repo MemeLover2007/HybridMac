@@ -12,6 +12,7 @@ import itertools
 import json
 import os
 import re
+import shutil
 import sys
 import tempfile
 import unittest
@@ -19,12 +20,15 @@ from pathlib import Path
 from unittest import mock
 
 HIER = Path(__file__).resolve().parent
-sys.path[:0] = [str(HIER.parent), str(HIER.parents[1]/'einrichten')]
+sys.path[:0] = [str(HIER), str(HIER.parent), str(HIER.parents[1]/'einrichten')]
 import starter                                              # noqa: E402
+from bausteine import redstone_legen                        # noqa: E402
 from kern import benchmark, fenster, kopie, lauf, messlauf, optionen as o, profile, umgebung as u, umstieg, werkstatt, zaun      # noqa: E402
 from kern.lage import M3, M5, RAM_X, Lage                   # noqa: E402
-from kern.orte import AELTER, Fassung, Orte                 # noqa: E402
+from kern.orte import AELTER, ALT_REDSTONE, DURCHGEFALLEN_REDSTONE, Fassung, Orte      # noqa: E402
+from kern.orte import OHNE_REDSTONE as SATZ             # noqa: E402
 
+OHNE_REDSTONE = SATZ % 'Get FSR 4 and Redstone'             # in diesen Ordnern ist auch FSR 4 nicht fertig
 REGLER = {'draw_distance': (0.2, 0.7, 1.0, 1.5), 'pedestrians': (0.0, 0.5, 1.5), 'traffic': (0.0, 1.0, 1.5), 'sharpness': (0, 50, 100)}
 # Chip, GPU-Familie, Klasse, GB
 MACS = {'M1 16': ('Apple M1', 1007, 'base', 16), 'M2 Max 32': ('Apple M2 Max', 1008, 'max', 32), 'M3 Pro 18': ('Apple M3 Pro', 1009, 'pro', 18),
@@ -68,23 +72,31 @@ def mac(name='M5 Pro 24', pruefung=None, privat=True, ordner=None):
     return Lage(Orte({}, Path(ordner or (PRIVATES.name if privat else '/nirgends'))), dict(geraet=geraet(name), optionen=pruefung or {}))
 
 
+def redstone_ordner(d):
+    """Ein Zustandsordner mit Angaben zum Spiel, einer Laufzeit fuer FSR 4 und dem Ordner fuer AMDs Zwischenbilder"""
+    for teil in ('fsr4/src', 'fsr4/build'):
+        (d/'nur-lokal'/teil).mkdir(parents=True)
+    (d/'nur-lokal/titel.toml').touch()
+    redstone_legen(d)
+    return d
+
+
 def werte(x):
     return [w.id for w in x.werte]+list(REGLER.get(x.id, ()))
 
 
 def kombinationen():
     """Alle Kombinationen der festen Werte. Die Regler wandern dabei ueber ihre Enden und die gefahrenen Werte. Zwischenbilder haengen nur am Bildweg:
-    Mit ihnen genuegt je ein Controller, ein Bildschirm, eine Anzeige und eine Aufzeichnung. Ohne sie zaehlt der zweite Schalter nicht. Ebenso die Groessen
-    und Bildraten, die spaeter dazukamen: Alles mit allem waeren elfmal so viele. "M3/M4 Experimental Shader Speedup", HDR und die Tastenleiste aendern ueberall denselben einen
-    Schalter und haben ihre eigene Pruefung."""
+    Mit ihnen genuegt je ein Controller, ein Bildschirm, eine Anzeige und eine Aufzeichnung. Ebenso bei den Groessen und
+    Bildraten, die spaeter dazukamen: Alles mit allem waeren elfmal so viele. "M3/M4 Experimental Shader Speedup", HDR und die Tastenleiste aendern
+    ueberall denselben einen Schalter und haben ihre eigene Pruefung."""
     haupt = [x for x in o.OPTIONEN if x.id not in REGLER and x.id not in ('m5_shaders', 'hdr', 'input_guide')]
     egal = ('controller', 'display', 'prewarmed', 'hud', 'log', 'log_level')
     erste = dict(output=('1080p', '1440p'), inner=('1280x720', '1472x828', 'game'), frame_rate=('30',))
     for spaeter, nur in ((False, erste), (True, {n: (o.STANDARD[n],) for n in egal})):
         for i, kombi in enumerate(itertools.product(*(('hybrid',) if x.id == 'version' else nur.get(x.id) or werte(x) for x in haupt))):
             wahl = dict(o.STANDARD, **{x.id: w for x, w in zip(haupt, kombi)})
-            an = wahl['frame_generation'] == 'on'
-            if an and any(wahl[n] != o.STANDARD[n] for n in egal) or not an and wahl['frame_generation_cleanup'] == 'off':
+            if wahl['frame_generation'] == 'on' and any(wahl[n] != o.STANDARD[n] for n in egal):
                 continue
             if spaeter != (o.neue_groesse(wahl) or wahl['output'] == '4k' or wahl['frame_rate'] != '30'):
                 continue
@@ -111,14 +123,14 @@ class Alle(unittest.TestCase):
         # 4 Bildwege (X 1080p, X 1440p in 1472x828, X 1440p nach Wahl des Spiels, S 1080p) mal 3 Controller, 3 Bildschirme,
         # 2 vorgewaermt, 3 Anzeigen, 2 Log, 3 Stufen; mal FSR 4 an/aus und Strahlen an/aus; M1 mit 16 GB nur Series S ohne Strahlen.
         # Ohne den privaten Ordner bleiben drei Bildwege, ohne 1472x828 und ohne FSR 4; mit den Angaben zum Spiel, die Setup holt, sind es alle.
-        # Dazu die mit Zwischenbildern, mit und ohne Bewegungspflege; nicht, wo das Spiel selbst hochrechnet (1440p nach seiner Wahl, Series X
+        # Dazu die mit Zwischenbildern; nicht, wo das Spiel selbst hochrechnet (1440p nach seiner Wahl, Series X
         # ohne den Ordner)
         # Spaeter kamen dazu: mit Series X elf Bildwege (drei bei 1080p, vier bei 1440p, vier bei 4K) und 4K nach Wahl des Spiels, dazu drei Bildraten fuer
-        # jeden Weg, die alten eingeschlossen. Zwischenbilder nur mit 30 und nicht bei 4K, also bei sieben der neuen. Ohne den Ordner bleiben die Bildraten
-        rest, mit = 3*3*2*3*2*3, 2
+        # jeden Weg, die alten eingeschlossen. Zwischenbilder nicht bei 4K, also bei sieben der neuen, und mit jeder Bildrate. Ohne den Ordner bleiben die Bildraten
+        rest, mit = 3*3*2*3*2*3, 1
         neue, raten = 11+1, 3
-        voll = 4*rest+3*mit+neue+raten*(4+neue)+7*mit
-        self.assertEqual(gesamt, {'M5 Pro 24': voll*2*2, 'M4 Max 48': voll*2*2, 'M1 16': (rest+mit+raten)*2, 'M5 Pro 24 alone': (3*rest+mit+3*raten)*2,
+        voll = 4*rest+3*mit+neue+raten*(4+neue)+7*mit+raten*(3+7)*mit
+        self.assertEqual(gesamt, {'M5 Pro 24': voll*2*2, 'M4 Max 48': voll*2*2, 'M1 16': (rest+mit+raten*(1+mit))*2, 'M5 Pro 24 alone': (3*rest+mit+raten*(3+mit))*2,
                                   'M5 Pro 24 with notes from Setup': voll*2*2})
 
     def pruefen(self, wahl, e, a, lage):
@@ -126,8 +138,8 @@ class Alle(unittest.TestCase):
         self.assertTrue(b >= 1280 and h >= 720, (wahl, a))
         self.assertEqual((e['WINMAC_M4_RESID_WARTEN'], e['WINMAC_M4_FLUG'], e['WINMAC_M4_NOTBREMSE']), ('5', '1', '6'))
         self.assertEqual(e['WINMAC_SHADER_HINWEIS'], '1')
-        self.assertEqual((e['WINMAC_METALFX_FG'], e['WINMAC_METALFX_FG_CLEAN']), tuple(str(int(wahl[n] == 'on')) for n in ('frame_generation', 'frame_generation_cleanup')))
-        self.assertEqual((e['WINMAC_METALFX_FG_EXPLICIT'], e['WINMAC_METALFX_FG_CLEAN_EXPLICIT']), ('1', '1'))      # die Wahl hier vor settings.ini
+        self.assertEqual([e['WINMAC_METALFX_FG'+n] for n in ('', '_CLEAN')], [str(int(wahl['frame_generation'] == 'on')), '1'])      # der zweite immer
+        self.assertEqual([e['WINMAC_METALFX_FG%s_EXPLICIT' % n] for n in ('', '_CLEAN')], ['1']*2)      # die Wahl hier vor settings.ini
         self.assertEqual((e['LANG'], [n for n in e if n.startswith('LC_')]), ('C', []))      # die Sprache des Macs, Zahlen mit Punkt
         for nie in ('WINMAC_M4_PASS_PROFILE', 'WINMAC_METAL_GPU_TIMES'):
             self.assertEqual(e.get(nie, '0'), '0')
@@ -258,11 +270,17 @@ class Alle(unittest.TestCase):
             with self.assertRaises(ValueError, msg=falsch):
                 u.pruefen({**gut, **falsch}, 'series-x')
         with self.assertRaises(ValueError):         # und umgekehrt: gewaehlt, aber nicht an
-            u.pruefen(gut, 'series-x', True)
+            u.pruefen(gut, 'series-x', 'on')
         an = u.bauen(dict(o.STANDARD, frame_generation='on'), mac())[0]
-        u.pruefen(an, 'series-x', True)
-        with self.assertRaises(ValueError):
-            u.pruefen(dict(an, WINMAC_FRAME_HZ='60'), 'series-x', True)
+        u.pruefen(an, 'series-x', 'on')
+        u.pruefen(dict(an, WINMAC_FRAME_HZ='60'), 'series-x', 'on')
+        redstone = dict(an, WINMAC_METALFX_FG='0', WINMAC_REDSTONE_FG='1', WINMAC_REDSTONE_ROOT='/x')
+        u.pruefen(redstone, 'series-x', 'redstone')
+        for art, falsch in (('on', {}), ('off', {}), ('on', dict(WINMAC_METALFX_FG='1')), ('redstone', dict(WINMAC_METALFX_FG='1')),       # nie beide zugleich
+                            ('redstone', dict(WINMAC_REDSTONE_FG='0')), ('redstone', dict(WINMAC_REDSTONE_ROOT='')), ('redstone', dict(WINMAC_FSR4='0')), ('redstone', dict(WINMAC_HDR='1')),
+                            ('redstone', dict(WINMAC_RENDER_AT='1920x1080')), ('redstone', dict(WINMAC_OUTPUT='2560x1440', WINMAC_RENDER_AT='1280x720'))):
+            with self.assertRaises(ValueError, msg=(art, falsch)):
+                u.pruefen({**redstone, **falsch}, 'series-x', art)
 
     def test_die_umgebung_von_vorher_bleibt(self):
         """Wer nichts Neues waehlt, startet Zeichen fuer Zeichen mit denselben Schaltern wie vor den neuen Groessen und Bildraten: Aendert sich bei der Vorgabe auch
@@ -424,10 +442,10 @@ class Regeln(unittest.TestCase):
             self.assertIn(wort, leitfaden['Output'])
 
     def test_zwischenbilder(self):
-        """Von sich aus aus, in jedem Profil. An gehen sie nur, wo MetalFX sie anbietet und einer unserer Skalierer Tiefe und Bewegung bekommt. Sonst ist der
-        Schalter grau, mit dem Grund. Der zweite ist nur zu bedienen, wenn der erste an ist."""
-        self.assertEqual((o.STANDARD['frame_generation'], o.STANDARD['frame_generation_cleanup']), ('off', 'on'))
-        self.assertEqual({p['settings']['frame_generation'] for p in profile.PROFILE.values()}, {'off'})
+        """In keinem Profil, und ohne die Dateien fuer Redstone von sich aus aus. An gehen sie nur, wo MetalFX sie anbietet und einer unserer Skalierer Tiefe und
+        Bewegung bekommt. Sonst ist der Wert grau, mit dem Grund. Zu waehlen ist nur das Verfahren, was es sauberer macht, ist keine Option."""
+        self.assertEqual((o.STANDARD['frame_generation'], [k for k, p in profile.PROFILE.items() if 'frame_generation' in p['settings']]), ('off', []))
+        self.assertEqual([x.id for x in o.OPTIONEN if x.id.startswith('frame_generation')], ['frame_generation'])
         an, voll, allein = dict(o.STANDARD, frame_generation='on'), mac(), mac(privat=False)
         grund = lambda wahl, lage: o.sperre('frame_generation', 'on', wahl, lage)
         self.assertEqual([grund(dict(o.STANDARD, fsr4=x), voll) for x in ('on', 'off')], ['', ''])
@@ -439,23 +457,206 @@ class Regeln(unittest.TestCase):
         self.assertEqual([grund(dict(gross, inner=x), voll) for x in o.INNEN], ['']*len(o.INNEN))
         self.assertTrue(grund(dict(o.STANDARD, output='4k', inner='1920x1080'), voll).startswith('Not at 4K'))
         for rate in ('40', '60', 'max'):
-            self.assertTrue(grund(dict(o.STANDARD, frame_rate=rate), voll).startswith('Only with a frame rate of 30'))
-            self.assertEqual(o.angepasst(dict(an, frame_rate=rate), voll)[0], dict(o.STANDARD, frame_rate=rate))        # die Bildrate bleibt, die Zwischenbilder gehen aus
+            self.assertEqual(grund(dict(o.STANDARD, frame_rate=rate), voll), '')        # seit die Bruecke Zwischenbilder weglaesst, fuer die kein Platz ist
+            self.assertEqual(o.angepasst(dict(an, frame_rate=rate), voll)[0], dict(an, frame_rate=rate))
+            self.assertEqual(o.stand('frame_generation', 'on', dict(an, frame_rate=rate), voll), (o.UNTESTED, 'It was only driven with a frame rate of 30.'))
+        self.assertEqual(o.stand('frame_generation', 'on', an, voll), (o.TESTED, ''))
         self.assertIn('needs the title notes', grund(dict(gross, inner='game'), allein))        # der Weg, der hier wirklich hilft
         alt = mac(pruefung={'frame_generation': dict(geht='nein', grund='Needs macOS 26.')})
         self.assertEqual((grund(o.STANDARD, alt), o.angepasst(an, alt)[0]['frame_generation']), ('Needs macOS 26.', 'off'))
         self.assertIn(('Frame generation', 'Needs macOS 26.'), alt.fehlliste())
         for wahl, lage in ((an, voll), (o.STANDARD, voll), (an, alt), (dict(gross, inner='game', frame_generation='on'), voll)):
             z = {x['id']: x for x in fenster.aufbauen(lage, wahl)['options']}
-            fg, pflege = z['frame_generation'], z['frame_generation_cleanup']
-            self.assertEqual((fg['card'], pflege['card'], fg['applies']), ('picture', 'picture', True))
-            self.assertEqual((fg['value'], pflege['applies']), ('on', True) if wahl is an and lage is voll else ('off', False))
+            fg = z['frame_generation']
+            self.assertEqual((fg['card'], fg['applies']), ('picture', True))
+            self.assertEqual(fg['value'], 'on' if wahl is an and lage is voll else 'off')
             self.assertEqual(next(w for w in fg['values'] if w['id'] == 'on')['blocked'], grund(wahl, lage))
-        for x in ('frame_generation', 'frame_generation_cleanup'):
-            self.assertNotRegex(o.NACH_ID[x].text, r'(?i)double|twice|faster fps|more fps|boost')
+        self.assertNotRegex(o.NACH_ID['frame_generation'].text, r'(?i)double|twice|faster fps|more fps|boost')
         self.assertIn('the game gets no faster', o.NACH_ID['frame_generation'].text)
-        # Gefahren ist es bisher nur mit Series X.
-        self.assertEqual([o.stand('frame_generation', 'on', dict(an, **x))[0] for x in ({}, dict(console='s'))], [o.TESTED, o.UNTESTED])
+        # Gefahren ist es mit beiden, aber nur mit 30 Bildern je Sekunde.
+        self.assertEqual([o.stand('frame_generation', 'on', dict(an, **x))[0] for x in ({}, dict(console='s'), dict(frame_rate='60'))], [o.TESTED, o.TESTED, o.UNTESTED])
+
+    def redstone_mac(self, name='M5 Pro 24', dateien=True, **mehr):
+        """Ein Mac mit dem privaten Ordner und, mit `dateien`, denen fuer AMDs Zwischenbilder"""
+        t = tempfile.TemporaryDirectory()
+        self.addCleanup(t.cleanup)
+        d = redstone_ordner(Path(t.name).resolve())
+        if not dateien:
+            shutil.rmtree(d/'nur-lokal/redstone')
+        return mac(name, ordner=d, **mehr)
+
+    def gelesen(self, lage, gemerkt=None):
+        """Die Wahl, mit der Fenster und Terminal beginnen. `gemerkt`: was in auswahl.json steht, None = es gibt sie noch nicht"""
+        datei = lage.orte.ordner/'auswahl.json'
+        datei.unlink(missing_ok=True) if gemerkt is None else datei.write_text(json.dumps(gemerkt))
+        return starter.auswahl_lesen(lage)
+
+    def test_die_erste_wahl(self):
+        """Solange nichts gespeichert ist, beginnt ein M5 oder neuer mit AMD Redstone, wenn die Dateien da sind und es mit seinem Profil geht. Alle anderen beginnen
+        ohne Zwischenbilder. Gespeichertes wird nie geaendert, und der Benchmark bleibt ohne"""
+        mit = {'M5 16', 'M5 24', 'M5 Pro 24'}               # die Max bekommen ein Profil mit 1440p, dort gibt es Redstone nicht
+        for name, kennung in EMPFOHLEN.items():
+            for dateien in (True, False):
+                lage = self.redstone_mac(name, dateien)
+                erste = self.gelesen(lage)
+                self.assertEqual(erste, dict(profile.anwenden(kennung, o.STANDARD), frame_generation='redstone' if dateien and name in mit else 'off'), (name, dateien))
+                self.assertEqual((profile.profil_von(erste), o.angepasst(erste, lage)[0]['frame_generation']), (kennung, erste['frame_generation']), name)
+                self.assertEqual({benchmark.wunsch(art, erste)['frame_generation'] for art in benchmark.ART}, {'off'})
+                for art in ('off', 'on', 'redstone'):
+                    self.assertEqual(self.gelesen(lage, dict(o.STANDARD, frame_generation=art))['frame_generation'], art, name)
+                self.assertEqual(self.gelesen(lage, dict(console='s'))['frame_generation'], 'off')       # auch eine Datei, in der es noch nicht steht
+        # Geht FSR 4 auf diesem M5 nicht, wird es auch nicht die erste Wahl
+        self.assertEqual(self.gelesen(self.redstone_mac(pruefung=dict(fsr4=dict(geht='nein', grund='x'))))['frame_generation'], 'off')
+
+    def test_empfehlung_im_fenster(self):
+        """Ein kurzer Satz im Text der Karte, auf einem M5 oder neuer und nur, wo Redstone mit der Einstellung geht. Gesperrt wird dadurch nichts, und davor steht er nie"""
+        def text(lage, **mehr):
+            return next(x for x in fenster.aufbauen(lage, dict(o.STANDARD, **mehr))['options'] if x['id'] == 'frame_generation')['text']
+        immer = o.NACH_ID['frame_generation'].text
+        for name, (chip, familie, _, gb) in MACS.items():
+            lage, wahl = self.redstone_mac(name), dict(console='x' if gb >= RAM_X else 's', raytracing='off')
+            soll = immer+' Recommended for your %s: AMD Redstone.' % chip.replace('Apple ', '') if (familie or 0) >= M5 else immer
+            self.assertEqual({text(lage, frame_generation=art, **wahl) for art in ('off', 'on', 'redstone')}, {soll}, name)
+            self.assertEqual(text(self.redstone_mac(name, False), **wahl), immer, name)
+        voll = self.redstone_mac()
+        for anders in (dict(fsr4='off'), dict(output='1440p', inner='1472x828')):
+            self.assertEqual(text(voll, **anders), immer, anders)
+        self.assertEqual([voll.redstone_empfohlen(dict(o.STANDARD, version=x)) for x in ('hybrid', 'original')], [True, False])       # das Original hat keine
+
+    def test_was_frueher_zu_waehlen_war(self):
+        """Der Schalter fuer die Bewegungspflege ist weg, sie ist immer an. Wer ihn aus hatte, behaelt alles andere. Fuer ein altes Protokoll hat er weiter seinen Namen"""
+        eigenes, voll = dict(o.STANDARD, console='s', draw_distance=0.6, log='on', frame_generation='on'), self.redstone_mac()
+        alt = dict(eigenes, frame_generation_cleanup='off')
+        self.assertEqual(self.gelesen(voll, alt), eigenes)
+        with self.assertRaises(ValueError):
+            o.fertig(dict(frame_generation_cleanup='on'))
+        self.assertEqual((o.zeilen(alt)[-1], len(o.zeilen(dict(alt, kommt_erst_noch='on')))), (('FG motion clean-up', 'Off'), len(alt)))
+        self.assertEqual([o.zeigen('version', x) for x in ('classic', 'x')], ['Classic', 'x'])
+
+    def test_redstone_werte_und_schalter(self):
+        """Drei Werte. Ein gemerktes "on" von frueher bleibt MetalFX. Jeder Wert stellt genau die Schalter, die mit der Bruecke ausgemacht sind, und nur wenn der Ordner da
+        ist, gibt es die beiden von Redstone: Sonst ist die Umgebung Zeichen fuer Zeichen die von vorher"""
+        self.assertEqual([(w.id, w.name) for w in o.NACH_ID['frame_generation'].werte], [('off', 'Off'), ('on', 'Apple MetalFX'), ('redstone', 'AMD Redstone')])
+        self.assertEqual([o.gemerkt({'frame_generation': x}) for x in ('on', 'off', 'an')], [dict(frame_generation='on'), dict(frame_generation='off'), dict(frame_generation='on')])
+        voll, leer = self.redstone_mac(), self.redstone_mac(dateien=False)
+        ort = str(voll.orte.ordner/'nur-lokal/redstone')
+        for konsole in 'xs':
+            for art, metalfx, redstone in (('off', '0', '0'), ('on', '1', '0'), ('redstone', '0', '1')):
+                wahl = dict(o.STANDARD, console=konsole, frame_generation=art)
+                self.assertEqual(o.angepasst(wahl, voll), (wahl, []))
+                e = u.bauen(wahl, voll)[0]
+                self.assertEqual({n: w for n, w in e.items() if '_FG' in n or 'REDSTONE' in n},
+                                 dict(WINMAC_METALFX_FG=metalfx, WINMAC_METALFX_FG_EXPLICIT='1', WINMAC_METALFX_FG_CLEAN='1', WINMAC_METALFX_FG_CLEAN_EXPLICIT='1',
+                                      WINMAC_REDSTONE_FG=redstone, WINMAC_REDSTONE_ROOT=ort), art)
+                if redstone == '1':
+                    with self.assertRaises(ValueError):
+                        u.bauen(wahl, leer)
+                    continue
+                ohne = u.bauen(wahl, leer)[0]
+                ort_weg = lambda e: {n: w.replace('\\', '/').replace(str(voll.orte.ordner), 'X').replace(str(leer.orte.ordner), 'X') for n, w in e.items()}
+                self.assertEqual({n: w for n, w in ort_weg(e).items() if ort_weg(ohne).get(n) != w}, {'WINMAC_REDSTONE_FG': '0', 'WINMAC_REDSTONE_ROOT': 'X/nur-lokal/redstone'})
+                self.assertFalse(set(ohne)-set(e))
+
+    def test_redstone_ordner(self):
+        """Der Ordner zaehlt nur ganz, mit der Probe auf der Karte und von dieser Fassung gemacht. Sonst steht der Weg dabei: Setup, mit dem Namen seines Knopfs"""
+        voll = self.redstone_mac()
+        d, marke = voll.orte.ordner/'nur-lokal/redstone', json.loads((voll.orte.ordner/'nur-lokal/redstone/redstone.json').read_text())
+
+        def grund(fassung=None, **anders):
+            (d/'redstone.json').write_text(json.dumps(dict(marke, **anders)))
+            with mock.patch('kern.orte.umwandler_fassung', return_value=fassung):
+                lage = Lage(voll.orte, dict(geraet=voll.geraet, optionen={}))
+                satz = o.sperre('frame_generation', 'redstone', o.STANDARD, lage)
+                self.assertEqual(lage.redstone, None if satz else d)
+            return satz
+        self.assertEqual([grund(), grund(marke['made_by']), grund(tested=dict(ms=1))], ['']*3)      # ohne den Umwandler gibt es nichts zu vergleichen
+        self.assertEqual([grund('anders'), grund(''), grund('anders', tested=dict(ok=False))], [ALT_REDSTONE]*3)
+        self.assertEqual(grund(marke['made_by'], tested=dict(ok=False, why='x')), DURCHGEFALLEN_REDSTONE % 'Get FSR 4 and Redstone')
+        for falsch in (dict(v=2), dict(tested={}), dict(tested=None), dict(files={}), dict(files=[]), dict(files=dict(fehlt='x')), dict(made_by=None, v=None)):
+            self.assertEqual(grund(marke['made_by'], **falsch), OHNE_REDSTONE, falsch)
+        self.assertEqual(grund(), '')
+        (d/'plan.json').write_text('')
+        self.assertEqual(grund(), OHNE_REDSTONE)
+        (d/'redstone.json').write_text('{')
+        self.assertEqual(o.sperre('frame_generation', 'redstone', o.STANDARD, Lage(voll.orte, dict(geraet=voll.geraet, optionen={}))), OHNE_REDSTONE)
+        with mock.patch.object(Lage, '_fsr4', lambda self: ('', False)):          # FSR 4 ist da: Dann heisst der Knopf anders
+            self.assertEqual(o.sperre('frame_generation', 'redstone', o.STANDARD, mac()), SATZ % 'Get AMD Redstone')
+
+    def test_redstone_sperren(self):
+        """Wo es nicht geht, steht ein kurzer Grund dabei, und statt Redstone gilt MetalFX, wenn das geht, sonst nichts. Der Wunsch bleibt gemerkt"""
+        voll = self.redstone_mac()
+        groesse, fsr = 'Only at 1080p, rendered at 1280 × 720.', 'Only with FSR 4.'
+        for mehr, grund, statt in ((dict(), '', None), (dict(console='s'), '', None), (dict(output='1440p', inner='1472x828'), groesse, 'on'), (dict(output='1440p', inner='1280x720'), groesse, 'on'),
+                                   (dict(output='1440p', inner='game'), groesse, 'off'), (dict(output='4k', inner='1920x1080'), groesse, 'off'), (dict(inner='1920x1080'), groesse, 'on'),
+                                   (dict(fsr4='off'), fsr, 'on'), (dict(console='s', fsr4='off'), fsr, 'on'), (dict(frame_rate='60'), '', None), (dict(frame_rate='max', fsr4='off'), fsr, 'on')):
+            wahl = dict(o.STANDARD, frame_generation='redstone', **mehr)
+            ist = o.sperre('frame_generation', 'redstone', wahl, voll)
+            self.assertTrue(ist.startswith(grund) and bool(ist) == bool(grund), (mehr, ist))
+            neu, saetze = o.angepasst(wahl, voll)
+            self.assertEqual(neu, dict(wahl, frame_generation=statt or 'redstone'), mehr)
+            self.assertEqual(saetze, ['Frame generation: %s. %s' % (o.zeigen('frame_generation', statt), ist)] if statt else [])
+            self.assertEqual(fenster.aufbauen(voll, wahl)['wish']['frame_generation'], 'redstone')
+            u.bauen(neu, voll)
+        # HDR geht mit keinem der beiden
+        for art in ('on', 'redstone'):
+            self.assertEqual(o.angepasst(dict(o.STANDARD, hdr='on', frame_generation=art), voll)[0], dict(o.STANDARD, frame_generation=art))
+        # Kein Chip ist gesperrt. Was macOS oder MetalFX fehlt, sperrt nur das eigene Verfahren
+        for name, (_, familie, _, gb) in MACS.items():
+            lage = self.redstone_mac(name)
+            wahl = dict(o.STANDARD, console='x' if gb >= RAM_X else 's', raytracing='off')
+            self.assertEqual([o.sperre('frame_generation', x, wahl, lage) for x in ('redstone', 'on')], ['']*2, name)
+            wahl['frame_generation'] = 'redstone'               # es geht auf jedem Chip ab dem M1 und startet dort auch
+            self.assertEqual(o.angepasst(wahl, lage), (wahl, []), name)
+            self.assertEqual(u.bauen(wahl, lage)[0]['WINMAC_REDSTONE_FG'], '1', name)
+        kein = lambda **x: self.redstone_mac(pruefung={n: dict(geht='nein', grund=g) for n, g in x.items()})
+        self.assertEqual([o.sperre('frame_generation', x, o.STANDARD, kein(frame_generation='No MetalFX.')) for x in ('on', 'redstone')], ['No MetalFX.', ''])
+        self.assertEqual(o.angepasst(dict(o.STANDARD, frame_generation='on'), kein(frame_generation='No MetalFX.'))[0]['frame_generation'], 'off')      # nie von selbst auf Redstone
+
+    def test_redstone_ohne_die_dateien(self):
+        """So sieht es fast jeder: ein grauer Wert mit dem Grund daneben, sonst wie immer. Bei "This Mac" steht nichts davon, denn es fehlt niemandem"""
+        lage = mac()
+        self.assertEqual([o.sperre('frame_generation', x, o.STANDARD, lage) for x in ('off', 'on', 'redstone')], ['', '', OHNE_REDSTONE])
+        z = fenster.aufbauen(lage, dict(o.STANDARD, frame_generation='redstone'))
+        x = next(x for x in z['options'] if x['id'] == 'frame_generation')
+        self.assertEqual((x['value'], [(w['blocked'], w['rule']) for w in x['values']]), ('on', [('', False)]*2+[(OHNE_REDSTONE, False)]))
+        self.assertIn('Not everything you chose is possible here yet: Frame generation (AMD Redstone). The reason is next to each.', z['notes'])
+        self.assertNotIn('Redstone', str(z['mac']))
+        # Ohne Angaben zum Spiel fehlt bei Series X noch mehr. Dann steht zuerst da, was sonst niemand holen kann
+        self.assertEqual(o.sperre('frame_generation', 'redstone', o.STANDARD, mac(privat=False)), OHNE_REDSTONE)
+
+    def test_redstone_texte(self):
+        """Kein Versprechen: mit der Series S wurde es gefahren, mit der Series X noch nicht, und das steht dabei"""
+        x, lage = o.NACH_ID['frame_generation'], self.redstone_mac()
+        for teil in ('the game gets no faster', 'The map and other displays stay as they are.', 'F10 switches it.'):
+            self.assertIn(teil, x.text)
+        for konsole, soll in (('s', (o.TESTED, '', '')), ('x', (o.UNTESTED, 'untested', 'It was only driven with Series S.'))):
+            wahl = dict(o.STANDARD, console=konsole, frame_generation='redstone')
+            z = next(y for y in fenster.aufbauen(lage, wahl)['options'] if y['id'] == x.id)
+            self.assertEqual((o.stand(x.id, 'redstone', wahl)[0], z['badge'], z['remark']), soll)
+
+    def test_zwischenbilder_gehoeren_zu_keinem_profil(self):
+        """Wer sie an-, aus- oder umstellt, faehrt weiter "Standard". Und wer das Profil wechselt, behaelt sie"""
+        lage = self.redstone_mac()
+        for kennung, art in itertools.product(profile.PROFILE, ('off', 'on', 'redstone')):
+            wahl = profile.anwenden(kennung, dict(o.STANDARD, frame_generation=art))
+            self.assertEqual((profile.profil_von(wahl), wahl['frame_generation'], fenster.aufbauen(lage, wahl)['profile']), (kennung, art, kennung))
+
+    def test_redstone_hinweis_vor_dem_m5(self):
+        """Auf M1 bis M4 steht dabei, dass es dort laenger dauert, auf der M5-Familie und danach nicht. Er sperrt nichts, und MetalFX hat ihn nie"""
+        for name, (_, familie, _, gb) in MACS.items():
+            lage, vor = self.redstone_mac(name), bool(familie and familie < M5)
+            hinweis = lage.redstone_laenger()
+            self.assertEqual(hinweis.startswith('Made for the M5. For each made picture this chip takes about ') and hinweis.endswith(' ms longer than with MetalFX (estimated).'), vor, name)
+            for art in ('on', 'redstone'):
+                wahl = dict(o.STANDARD, console='x' if gb >= RAM_X else 's', raytracing='off', frame_generation=art)
+                z = next(y for y in fenster.aufbauen(lage, wahl)['options'] if y['id'] == 'frame_generation')
+                self.assertEqual((z['value'], [w['blocked'] for w in z['values']]), (art, ['']*3), name)
+                if art == 'redstone':
+                    self.assertEqual((z['badge'], z['remark']), ('untested', hinweis) if vor else ('', '') if wahl['console'] == 's' else ('untested', 'It was only driven with Series S.'), name)
+                else:
+                    self.assertNotIn('Redstone', z['remark'])
+        for chip, familie, ms in (('Apple M1', 1007, 12), ('Apple M1 Ultra', 1007, 4), ('Apple M2 Pro', 1008, 5), ('Apple M3', 1009, 8), ('Apple M4 Max', 1009, 2), ('Apple M4', 1009, 6), ('?', 1008, 9)):
+            self.assertIn(' %d ms ' % ms, Lage(Orte({}, Path('/nirgends')), dict(geraet=dict(chip=chip, familie=familie), optionen={})).redstone_laenger(), chip)
 
     def test_welche_groessen_zusammen_gehen(self):
         """Nie groesser als die Ausgabe, je Seite weniger als dreifach vergroessert, die Wahl des Spiels nur ueber 1080p. Series S kennt nur eine Groesse"""
@@ -962,6 +1163,17 @@ class Werkstatt(unittest.TestCase):
             # Groesse, Bildrate und die Leiste mit den Tasten aendern keinen Shader. Waehlt sie jemand, gilt sein Speicher weiter.
             neu = dict(WINMAC_RENDER_AT='1920x1080', WINMAC_FRAME_HZ='60', WINMAC_FRAME_HZ_NOW='1', WINMAC_INPUT_GUIDE='1')
             self.assertEqual(kennung(dict(WINMAC_GPU='metal', WINMAC_X='1')), kennung(dict(WINMAC_GPU='metal', WINMAC_X='1', **neu)))
+            # Auch kein Wert von "Frame generation" und keine Datei von Redstone
+            with tempfile.TemporaryDirectory() as ort:
+                ort, ist = Path(ort).resolve(), []
+                (ort/'nur-lokal').mkdir()
+                (ort/'nur-lokal/titel.toml').touch()
+                for teil in ('fsr4/src', 'fsr4/build'):
+                    (ort/'nur-lokal'/teil).mkdir(parents=True)
+                for arten in (('off', 'on'), ('off', 'on', 'redstone')):
+                    ist += [json.dumps(kennung(u.bauen(dict(o.STANDARD, frame_generation=art), mac(ordner=ort))[0]), sort_keys=True) for art in arten]
+                    redstone_legen(ort)
+            self.assertEqual((len(ist), len(set(ist)), 'REDSTONE' in ist[-1]), (5, 1, False))
             # Ebenso wenig, welche Schranken das Alias-Bit tragen: gleich, was der Chip bekommt oder jemand mit "alias" waehlt
             for n in ('WINMAC_M4_VIS_ALIAS', 'WINMAC_METAL_DIRECT_INDIRECT_COMPUTE'):
                 self.assertEqual(len({json.dumps(kennung({'WINMAC_GPU': 'metal', n: x}), sort_keys=True) for x in '0123'}), 1, n)

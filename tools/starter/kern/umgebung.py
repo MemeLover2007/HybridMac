@@ -86,11 +86,16 @@ def bild(wahl):
     return e
 
 
-def zwischenbilder(wahl):
-    """Beide Schalter stehen immer da, dazu, dass sie so gewollt sind (_EXPLICIT): Dann gilt die Wahl im Fenster vor einer alten Zeile in
-    settings.ini (settings.rs, launch_pick). F10 im Spiel geht trotzdem, bis zum naechsten Start."""
-    e = dict(WINMAC_METALFX_FG=str(int(wahl['frame_generation'] == 'on')), WINMAC_METALFX_FG_CLEAN=str(int(wahl['frame_generation_cleanup'] == 'on')))
-    return dict(e, **{k+'_EXPLICIT': '1' for k in e})
+def zwischenbilder(wahl, lage):
+    """Die Schalter von MetalFX stehen immer da, dazu, dass sie so gewollt sind (_EXPLICIT): Dann gilt die Wahl im Fenster vor einer alten Zeile in settings.ini (settings.rs,
+    launch_pick; nach dem zweiten fragt nur noch ein winmac.exe von frueher). F10 im Spiel geht trotzdem, bis zum naechsten Start. Dafuer nennt der Starter auch den Ordner von
+    Redstone immer, wenn es ihn gibt. Zu waehlen ist nur das Verfahren. Was es sauberer macht, ist in der Bruecke immer an."""
+    art = wahl['frame_generation']
+    e = dict(WINMAC_METALFX_FG=str(int(art == 'on')), WINMAC_METALFX_FG_CLEAN='1')
+    e.update({k+'_EXPLICIT': '1' for k in e})
+    if lage.redstone:
+        e.update(WINMAC_REDSTONE_FG=str(int(art == 'redstone')), WINMAC_REDSTONE_ROOT=str(lage.redstone))
+    return e
 
 
 def gerechnet(e, konsole):
@@ -444,34 +449,35 @@ def bauen(wahl, lage, lauf=None):
     anders = {n: w for n, w in VERSUCHE.get(versuch, ({},))[0].items() if e.get(n, w) != w}       # ohne Raytracing gibt es die zweite Schlange nicht, und manches hat ein Mac ohnehin
     e.update(anders)
     orte_eintragen(e, wahl, lage, lauf, bruecke)
-    e.update(zwischenbilder(wahl))
+    e.update(zwischenbilder(wahl, lage))
     e.update(SCHUTZ)
     e.update(lage.einmal('weiter', lambda: weiter(lage.orte.hybrid)))
     e.update(hanglog(lage))
     e.update(speedlog(lage))
-    pruefen(e, konsole, wahl['frame_generation'] == 'on')
+    pruefen(e, konsole, wahl['frame_generation'])
     return e, dict(konsole=konsole, fassung=wahl['version'], innen=gerechnet(e, konsole), ausgabe=o.AUSGABE[wahl['output']], ersatz=len(ersatz),
                    eigene_shader='WINMAC_NATIVE_MSL' in bruecke, paket='WINMAC_DXIL_PACK' in e, titel='WINMAC_TITLE_PROFILE' in e,
                    korrekturen='WINMAC_CODE_FIXES' in e, jeder_controller='WINMAC_NATIVE_PADS' in e, vorsicht='own' if eigener_wert else None, versuch=versuch if anders else '', hanglog=mit_hanglog(e), speedlog=mit_speedlog(e),
                    fsr4_gemessen=messlauf.satz(lage.fsr4_gemessen()) if wahl['fsr4'] == 'on' else '')
 
 
-def pruefen(e, konsole, zwischenbilder_gewollt=False):
-    """Letzte Pruefung vor dem Start, unabhaengig davon, wie die Umgebung entstanden ist."""
+def pruefen(e, konsole, gewollt='off'):
+    """Letzte Pruefung vor dem Start, unabhaengig davon, wie die Umgebung entstanden ist. `gewollt`: welche Zwischenbilder gewaehlt sind"""
     def muss(ok, was):
         if not ok:
             raise ValueError(was)
     muss(all(isinstance(k, str) and isinstance(v, str) and '\0' not in v for k, v in e.items()), 'The environment is not valid.')
     muss(all(e.get(k) == v for k, v in SCHUTZ.items()), 'The hang protection is not on.')
-    muss(e.get('WINMAC_METALFX_FG') == str(int(zwischenbilder_gewollt)) and e.get('WINMAC_METALFX_FG_EXPLICIT') == '1',
-         'Generated frames are not switched the way you chose.')
+    muss(e.get('WINMAC_METALFX_FG') == str(int(gewollt == 'on')) and e.get('WINMAC_METALFX_FG_EXPLICIT') == '1' and
+         e.get('WINMAC_REDSTONE_FG', '0') == str(int(gewollt == 'redstone')), 'Generated frames are not switched the way you chose.')
     b, h = gerechnet(e, konsole)
     muss(b >= o.KLEINSTES_BILD[0] and h >= o.KLEINSTES_BILD[1], 'The game would render below 1280 × 720 (%d × %d).' % (b, h))
     innen, takt = e.get('WINMAC_RENDER_AT'), e.get('WINMAC_FRAME_HZ')
     muss(innen is None or o.INNEN.get(innen) == (b, h), 'The game cannot render at %s for this output.' % innen)
     muss(takt in (None, '40', '60', 'max'), 'There is no such frame rate: %s.' % takt)
-    muss(takt is None or not zwischenbilder_gewollt, 'Generated frames only go with a frame rate of 30.')
-    muss('WINMAC_HDR' not in e or not zwischenbilder_gewollt, 'Generated frames do not go with HDR.')
+    muss('WINMAC_HDR' not in e or gewollt == 'off', 'Generated frames do not go with HDR.')
+    muss(gewollt != 'redstone' or (e.get('WINMAC_FSR4'), e['WINMAC_OUTPUT'], (b, h)) == ('412', '%dx%d' % o.AUSGABE[o.REDSTONE_GROESSE[0]], o.INNEN[o.REDSTONE_GROESSE[1]])
+         and e.get('WINMAC_REDSTONE_ROOT', '').startswith('/'), 'AMD Redstone only goes with FSR 4 at 1080p, rendered at 1280 × 720.')
     fremd = sorted(k for k in e if k.startswith(('WINMAC_OFFSCREEN', 'WINMAC_CODEX_', 'WINMAC_LOCAL_REPLAY', 'DYLD_', 'MTL_CAPTURE',
                                                  'METAL_CAPTURE')) or k in ('WINMAC_KEYS', 'WINMAC_PAD_SCRIPT', 'WINMAC_M4_PROF_TARGETS'))
     muss(not fremd, 'A capture or replay mode is switched on: '+', '.join(fremd))

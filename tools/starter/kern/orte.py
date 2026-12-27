@@ -4,6 +4,7 @@
    ~/Library/Application Support/WinMac-Hybrid/pfade.json
 Hier wird nur gelesen und geprueft. Der Ordner der Datei ist auch der Ablageort fuer Auswahl, Spielstaende, Sperre und Merkdatei."""
 import hashlib
+import importlib.util
 import json
 import mmap
 import os
@@ -24,6 +25,10 @@ FRUEHER = 'klassisch'     # so hiess in pfade.json die Fassung, die bis zum 25.1
 PRIVAT = {'titel': 'title notes', 'ersatz': 'ray tracing programs', 'fsr4': 'FSR 4 runtime'}
 NOTIZEN, HOLEN = 'title notes', ' Run Setup and allow the download.'      # steht auf einer Seite mehrmals, also kurz. Was sie sind, sagt der Text zu FSR 4
 AELTER = 'The version in use does not know this yet. Run Setup once.'      # nach "Go back to previous version", oder solange Setup noch nicht wieder lief
+OHNE_REDSTONE = 'Needs a file from AMD, which may not be part of this project. Setup gets it: "%s".'      # so heisst der Knopf von Setup, siehe lage.py
+DURCHGEFALLEN_REDSTONE = 'It did not pass its test on this graphics chip. "%s" tries it once more.'
+ALT_REDSTONE = 'The Redstone files on this Mac belong to another version. Run Setup once, it makes them anew without a download.'
+UMWANDLER = Path(__file__).resolve().parents[2]/'macos/redstone/convert.py'
 OHNE_LAUFZEIT = "Needs AMD's FSR 4 runtime from a WinMac or a folder: it may not be part of this project. Without it MetalFX is used."
 
 
@@ -34,6 +39,32 @@ def kennt(datei, *namen):
             return {n for n in namen if m.find(n.encode()) >= 0}
     except (OSError, ValueError):
         return set()
+
+
+def umwandler_fassung():
+    """Die Pruefsumme, mit der convert.py seinen Ordner zeichnet, ohne dafuer noch ein Python zu starten: Das Fenster fragt oft. None = diesen Umwandler gibt es nicht."""
+    if not UMWANDLER.is_file():
+        return None
+    try:
+        art = importlib.util.spec_from_file_location('redstone_convert', UMWANDLER)
+        m = importlib.util.module_from_spec(art)
+        art.loader.exec_module(m)
+        return m.made_by()
+    except Exception:       # was auch immer darin nicht geht: Dann passt kein Ordner zu ihm
+        return ''
+
+
+def redstone_stand(ordner):
+    """'gut', 'alt' (eine andere Fassung hat ihn gemacht), 'durchgefallen' (bei der Probe auf der Karte) oder 'fehlt': der Ordner, den Setup aus AMDs Datei macht
+    (tools/macos/redstone/convert.py). Er zaehlt erst mit der Probe und wenn jede Datei da ist. Ihre Pruefsummen vergleicht Setup."""
+    try:
+        d = json.loads((ordner/'redstone.json').read_text(encoding='utf-8'))
+        probe, dateien = d['tested'], d['files']
+        if d['v'] != 1 or not probe or not dateien or not all((ordner/n).stat().st_size for n in dateien):
+            return 'fehlt'
+        return 'alt' if umwandler_fassung() not in (None, d['made_by']) else 'durchgefallen' if probe.get('ok') is False else 'gut'
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return 'fehlt'
 
 
 def bauart(datei):
@@ -128,6 +159,10 @@ class Fassung:
     def ohne_zwischenbilder(self):
         """In einer frueheren Version, zu der jemand zurueckgeht, laufen sie noch an der Notbremse vorbei."""
         return '' if self.bruecke is None or kennt(self.so, 'frame generation makes no frame') else 'The version in use does not have it yet.'
+
+    def ohne_redstone(self):
+        """Eine Bruecke von frueher, zu der jemand zurueckgeht, uebergeht den Schalter fuer AMDs Zwischenbilder ohne ein Wort."""
+        return '' if self.bruecke is None or kennt(self.so, 'WINMAC_REDSTONE_FG') else AELTER
 
     def ohne_hdr(self):
         """Dazu gehoeren unser Programm und die Bruecke. Kennt es eines der beiden nicht, bliebe das Bild ohne ein Wort, wie es war."""

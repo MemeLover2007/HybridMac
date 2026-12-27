@@ -33,6 +33,8 @@ def darf_lesen(lage, wahl):
         ordner.append(orte.fsr4)
     if wahl['raytracing'] == 'on':
         ordner.append(orte.ersatz)
+    if lage.redstone:           # auch ohne die Wahl: F10 schaltet im Spiel um
+        ordner.append(lage.redstone)
     eigene = [p for p in (orte.gepackt(), orte.notizen, schattenliste(lage), orte.korrekturen) if p]
     return ordner, [f.exe, orte.msc]+eigene
 
@@ -77,6 +79,8 @@ def bauen(run, lage, wahl):
     probe = [f.so, f.exe, lage.orte.spiel_exe, lage.orte.msc]
     if wahl['fsr4'] == 'on':
         probe += sorted((lage.orte.fsr4/'build').glob('*/bindings.json'))[:1]
+    if lage.redstone:
+        probe.append(lage.redstone/'redstone.json')
     probe += [p for p in (lage.orte.gepackt(), lage.orte.korrekturen) if p]
     # Eine Datei, die gesperrt sein muss. Liegt das Repo ausserhalb der gesperrten Bereiche, nehmen wir die eigene pfade.json.
     verboten = next((p for p in (Path(__file__).resolve(), lage.orte.ordner/'pfade.json')

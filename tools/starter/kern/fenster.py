@@ -23,13 +23,15 @@ def knoepfe(x, wahl, lage):
 
 def option(x, wahl, lage):
     wert = wahl[x.id]
-    satz = o.stand(x.id, wert, wahl, lage)[1]
+    satz, text = o.stand(x.id, wert, wahl, lage)[1], x.text
+    if x.id == 'frame_generation' and lage.redstone_empfohlen(wahl):
+        text += ' Recommended for your %s: %s.' % (popups.heisst(lage), o.zeigen(x.id, 'redstone'))
     statt = {wert: umstieg.LOG_AN if x.id == 'log' else s for s in [umstieg.satz(lage, wahl, x.id)] if s}      # beim Log steht der Schalter schon daneben
     if x.id == 'controller' and wahl['version'] != 'original' and umstieg.aelter(lage):
         statt = dict(dualsense=umstieg.NUR_DUALSENSE)
     r = x.regler
     # `rule`: gesperrt nur wegen der uebrigen Einstellung (z. B. 1440p mit Series S), nicht wegen dieses Macs
-    return dict(id=x.id, title=x.titel, card=x.karte, text=x.text, value=wert, shown=o.zeigen(x.id, wert), badge=o.marke(x.id, wert, wahl, lage), remark=satz,
+    return dict(id=x.id, title=x.titel, card=x.karte, text=text, value=wert, shown=o.zeigen(x.id, wert), badge=o.marke(x.id, wert, wahl, lage), remark=satz,
                 applies=o.gilt(x.id, dict(wahl, log='on')),       # ob die Stufe zu sehen ist, entscheidet das Fenster ohne Wartezeit
                 values=[dict(id=w.id, name=o.wertname(x.id, w, wahl), text=statt.get(w.id, w.text), blocked=o.sperre(x.id, w.id, wahl, lage), rule=bool(o.sperre(x.id, w.id, wahl)))
                         for w in zur_wahl(x, wahl, lage)],
@@ -82,6 +84,8 @@ def aufbauen(lage, wunsch, updates=None, neu=None):
     if daneben:
         def heisst(x):          # "60" oder "No limit" allein sagte niemandem etwas
             wert = o.zeigen(x.id, wunsch[x.id])
+            if x.id == 'frame_generation' and wunsch[x.id] != 'on':
+                return '%s (%s)' % (x.titel, wert)
             return x.titel if wunsch[x.id] == 'on' else wert if x.id != 'frame_rate' else 'no frame limit' if wunsch[x.id] == 'max' else 'Frame rate '+wert
         saetze = ['Not everything you chose is possible here yet: %s. The reason is next to each.' % ', '.join(map(heisst, daneben))]+[
             s for s in saetze if not s.startswith(tuple(x.titel+': ' for x in daneben))]

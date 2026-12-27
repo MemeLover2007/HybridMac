@@ -388,17 +388,18 @@ struct PopUp: View {
     let selected: String
     var kind = Push.Kind.normal
     var short: String?
+    var saysWhy = false                     // every grey line has its reason: around this menu there is no row that would give it
     let choose: (String) -> Void
 
     var body: some View {
-        let chosen = values.first { $0.id == selected }?.name ?? ""
+        let chosen = values.first { $0.id == selected }?.name ?? "", grey = values.filter { !$0.blocked.isEmpty }
         // A grey line of a menu has no help, so it says itself why. The row around it does so for what this Mac lacks, and once for all of them where
         // nothing is left to choose.
-        let alone = values.filter(\.blocked.isEmpty).count < 2 && values.allSatisfy { $0.rule || $0.blocked.isEmpty }
+        let alone = grey.count > values.count - 2 && (saysWhy ? Set(grey.map(\.blocked)).count == 1 : grey.allSatisfy(\.rule))
         Menu(short ?? chosen) {
             Picker(title, selection: Binding { selected } set: { choose($0) }) {
                 ForEach(values) { value in
-                    Text(!alone && value.rule && !value.blocked.isEmpty ? "\(value.name): \(value.blocked)" : value.name).tag(value.id).selectionDisabled(!value.blocked.isEmpty)
+                    Text(!alone && (value.rule || saysWhy) && !value.blocked.isEmpty ? "\(value.name): \(value.blocked)" : value.name).tag(value.id).selectionDisabled(!value.blocked.isEmpty)
                 }
             }
             .pickerStyle(.inline).labelsHidden()
@@ -609,6 +610,7 @@ struct Badge: View {
 struct OptionControl: View {
     @Environment(Starter.self) private var starter
     let option: Status.Option
+    var saysWhy = false                     // see PopUp. A choice of several values is a menu then, however short: only its lines can say it
 
     var body: some View {
         let value = starter.value(option)
@@ -624,8 +626,8 @@ struct OptionControl: View {
             Toggle(option.title, isOn: Binding { value.name == "on" } set: { starter.set(option.id, to: .name($0 ? "on" : "off")) })
                 .toggleStyle(Switch())
                 .disabled(!reason.isEmpty).accessibilityHint(reason)
-        } else if option.values.map(\.name.count).reduce(0, +) > 28 {
-            PopUp(title: option.title, values: option.values, selected: value.name) { starter.set(option.id, to: .name($0)) }.keysHelp(option)
+        } else if saysWhy || option.values.map(\.name.count).reduce(0, +) > 28 {
+            PopUp(title: option.title, values: option.values, selected: value.name, saysWhy: saysWhy) { starter.set(option.id, to: .name($0)) }.keysHelp(option)
         } else {
             Segments(title: option.title, values: option.values, selected: value.name) { starter.set(option.id, to: .name($0)) }
         }

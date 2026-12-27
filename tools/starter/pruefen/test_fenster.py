@@ -16,13 +16,13 @@ from pathlib import Path
 
 HIER = Path(__file__).resolve().parent
 sys.path[:0] = [str(HIER), str(HIER.parent)]
-from bausteine import STARTER, mac_bauen, platz_bauen, programm_bauen, uebrig      # noqa: E402
+from bausteine import STARTER, mac_bauen, platz_bauen, programm_bauen, redstone_legen, uebrig      # noqa: E402
 from kern import fenster                                                         # noqa: E402
 from kern.lauf import WIR                                                        # noqa: E402
 from kern.optionen import AUSGABE, STANDARD                                      # noqa: E402
 from kern.orte import Orte                                                       # noqa: E402
 from kern.spiel import spielstand_ort                                            # noqa: E402
-from test_optionen import MACS, mac                                              # noqa: E402
+from test_optionen import MACS, mac, redstone_ordner                             # noqa: E402
 
 # Das Drehbuch von ClickPopups.swift: welche Fenster der Kern zeigen will, und was er gehoert hat
 BUCH = '''import json, os, subprocess, sys, time
@@ -104,10 +104,14 @@ elif was == ['back']:
 
 def andere_macs():
     """Was das Fenster auf den Macs aus test_optionen.py bekommt, mit beiden Konsolen und jeder Ausgabe, mit und ohne privaten Ordner. Was dieselben Optionen
-    zeigt, nur einmal"""
+    zeigt, nur einmal. Dazu ein M1 und ein M4 Max mit AMDs Zwischenbildern: Dort steht der Hinweis dabei, dass es laenger dauert"""
     alle = (fenster.aufbauen(mac(name, privat=privat), dict(STANDARD, console=konsole, output=ausgabe))
             for name, privat, konsole, ausgabe in itertools.product(MACS, (True, False), 'xs', AUSGABE))
-    return {json.dumps(z['options']): json.dumps(z) for z in alle}.values()
+    with tempfile.TemporaryDirectory() as d:
+        ort = redstone_ordner(Path(d).resolve())
+        mit = [fenster.aufbauen(mac(name, ordner=ort), dict(STANDARD, console=konsole, frame_generation='redstone', raytracing='off' if konsole == 's' else 'on'))
+               for name, konsole in (('M1 16', 's'), ('M4 Max 48', 'x'))]
+        return list({json.dumps(z['options']): json.dumps(z) for z in (*alle, *mit)}.values())
 
 
 class Quellen(unittest.TestCase):
@@ -199,7 +203,7 @@ class Fenster(unittest.TestCase):
             (run/'Spiel.log').write_text('cut off\n')
             sp.run(['/usr/bin/ditto', '-c', '-k', '--sequesterRsrc', '--keepParent', w/'Größe é', w/'Chapter 2.zip'], check=True)      # so packt der Finder
             (w/'macs.jsonl').write_text('\n'.join(andere_macs()))
-            r = sp.run([str(w/'Click'), str(w/'repo'), str(pfade), str(spiel), str(w/'falsch.exe'), str(w/'Andere Macs'), str(w/'heim/WinMac'), str(w/'Chapter 2.zip'), str(w/'macs.jsonl')],
+            r = sp.run([str(w/'Click'), str(w/'repo'), str(pfade), str(spiel), str(w/'falsch.exe'), str(w/'Andere Macs'), str(w/'heim/WinMac'), str(w/'Chapter 2.zip'), str(w/'macs.jsonl'), str(redstone_legen(w/'mit redstone'))],
                        capture_output=True, text=True, timeout=600, env=dict(os.environ, HOME=str(w/'heim')))
             self.assertEqual(r.returncode, 0, r.stdout[-3000:]+r.stderr[-2000:])
             self.assertIn('everything works', r.stdout)

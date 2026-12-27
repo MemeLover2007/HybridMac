@@ -375,7 +375,7 @@ def als_text(s):
     if versuch:
         z.append('On trial   '+versuch)
     z.append('')
-    z += ['  %-20s %s' % (o.NACH_ID[n].titel, o.zeigen(n, v)) for n, v in s['settings'].items() if n in o.NACH_ID]
+    z += ['  %-20s %s' % x for x in o.zeilen(s['settings'])]
     if s['rendered'] and s['output']:
         z.append('  %-20s %d x %d, shown at %d x %d, upscaler %s' % ('Picture', *s['rendered'], *s['output'], s['upscaler'] or 'unknown'))
     if s.get('fsr4_measured'):

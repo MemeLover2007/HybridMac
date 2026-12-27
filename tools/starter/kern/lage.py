@@ -11,7 +11,7 @@ import sys
 from pathlib import Path
 
 from . import messlauf, optionen as o, original
-from .orte import HOLEN, NOTIZEN, OHNE_LAUFZEIT
+from .orte import ALT_REDSTONE, DURCHGEFALLEN_REDSTONE, HOLEN, NOTIZEN, OHNE_LAUFZEIT, OHNE_REDSTONE, redstone_stand
 from .profile import NEUESTE
 
 REPO = Path(__file__).resolve().parents[3]
@@ -22,6 +22,8 @@ SYSENV = dict(PATH='/usr/bin:/bin:/usr/sbin:/sbin', LC_ALL='C')
 M5 = 1010      # Apple10. FSR 4 rechnet hier mit den Tensor-Befehlen, davor auf einem laengeren Weg (tools/macos/fsr4/build.sh, winmac_apple10)
 VOR_M5 = ('Never run on a chip before the M5. These chips compute it in another way, and that takes the graphics chip longer than on an M5. '
           'If the game gets slower, choose Off.')
+REDSTONE_VOR_M5 = 'Made for the M5. For each made picture this chip takes about %d ms longer than with MetalFX (estimated).'
+REDSTONE_MEHR = {1: (4, 6, 12), 2: (3, 5, 9), 3: (3, 5, 8), 4: (2, 3, 6)}      # M1 bis M4 mit Max, Pro und ohne beides: geschaetzt aus der Zahl der Kerne, nicht gemessen
 M3 = 1009      # Apple9, Strahlen in Hardware
 RAM_X = 24     # GB, kleiner ist die Series X nie gelaufen
 FAMILIE = {1: 1007, 2: 1008, 3: 1009, 4: 1009, 5: 1010}     # nur Ersatz, wenn die Geraetepruefung fehlt
@@ -108,7 +110,7 @@ class Lage:
 
     def _vom_chip(self, name, wert):
         """Was der Chip nicht kann. Unabhaengig davon, ob schon eingerichtet ist."""
-        if self.familie and name == 'raytracing' and wert == 'on' and self.familie < M3:
+        if (name, wert) == ('raytracing', 'on') and self.familie and self.familie < M3:
             return 'Needs an M3 chip or newer.'
         if wert == 'on' and not o.gibt_es(name, self.familie):
             return 'An M5 always runs like this.' if (self.familie or 0) >= M5 else 'Only for M3 and M4.'
@@ -128,6 +130,18 @@ class Lage:
             return {}
         return self.einmal('fsr4_gemessen', lambda: messlauf.lesen(exe.parent, self.chip, laufzeit.fassung(fsr4)))
 
+    def redstone_laenger(self):
+        """Dasselbe fuer AMDs Zwischenbilder: Sie gehen ab dem M1, aber nur der M5 rechnet sie mit den Tensor-Befehlen"""
+        if not self.familie or self.familie >= M5:
+            return ''
+        m = re.search(r'M([1-4])(?: (Max|Ultra|Pro))?', self.chip)
+        mehr = REDSTONE_MEHR[int(m[1]) if m else {1007: 1, 1008: 2}.get(self.familie, 3)]
+        return REDSTONE_VOR_M5 % mehr[2 if not m or not m[2] else 1 if m[2] == 'Pro' else 0]
+
+    def redstone_empfohlen(self, wahl):
+        """Ab dem M5 empfehlen wir AMDs Zwischenbilder, wo sie mit dieser Einstellung gehen: im Text der Option und als erste Wahl (starter.py)"""
+        return (self.familie or 0) >= M5 and o.gilt('frame_generation', wahl) and not o.sperre('frame_generation', 'redstone', wahl, self)
+
     @property
     def notizen(self):
         """Sind die Angaben zum Spiel da, eigene oder die von Setup? Ohne sie behaelt es als Series X seinen eigenen Skalierer und seine eigene
@@ -139,7 +153,7 @@ class Lage:
         will, etwa ein Profil aus 1472x828, faellt darum auf 1080p. Wer 1440p selbst anklickt, bekommt es (optionen.mitziehen)."""
         if self.notizen or wahl['console'] != 'x':
             return ''
-        if (name, wert) in (('fsr4', 'on'), ('frame_generation', 'on')):
+        if (name, wert) in (('fsr4', 'on'), ('frame_generation', 'on'), ('frame_generation', 'redstone')):
             return 'With Series X this needs the %s.%s' % (NOTIZEN, HOLEN)
         if (name, wert) == ('output', '4k') or name == 'inner' and wert != 'game' and (wahl['output'], wert) != ('1080p', '1280x720'):
             return 'Needs the %s.%s' % (NOTIZEN, HOLEN)
@@ -148,8 +162,25 @@ class Lage:
             return '1440p rendered at %s needs the %s.%s' % (o.zeigen('inner', wahl['inner']), NOTIZEN, HOLEN)
         return ''
 
+    @property
+    def redstone(self):
+        """Der Ordner, aus dem die Bruecke AMDs Zwischenbilder rechnet. None = er fehlt oder passt nicht, oder die benutzte Bruecke kennt ihn nicht"""
+        return self._redstone_ordner().resolve() if not self._ohne_redstone() and not self.einmal('ohne_redstone', self.orte.hybrid.ohne_redstone) else None
+
+    def _redstone_ordner(self):
+        return self.orte.ordner/'nur-lokal/redstone'
+
+    def _ohne_redstone(self):
+        """Warum der Ordner nicht zaehlt, '' = er zaehlt. Fehlt auch FSR 4, holt Setup mit einem Knopf gleich beides."""
+        stand = self.einmal('redstone_stand', lambda: redstone_stand(self._redstone_ordner()))
+        if stand in ('gut', 'alt'):
+            return ALT_REDSTONE if stand == 'alt' else ''
+        return (DURCHGEFALLEN_REDSTONE if stand == 'durchgefallen' else OHNE_REDSTONE) % ('Get FSR 4 and Redstone' if self._fsr4()[1] else 'Get AMD Redstone')
+
     def _ohne_ordner(self, name, wert, wahl):
-        """Angaben zum Spiel und die Laufzeit fuer FSR 4. Ob es sie hier geben wird, weiss erst das Einrichten, darum gilt es auch schon vorher."""
+        """Angaben zum Spiel, die Laufzeit fuer FSR 4 und die Dateien fuer Redstone. Ob es sie hier geben wird, weiss erst das Einrichten, darum gilt es auch schon vorher."""
+        if (name, wert) == ('frame_generation', 'redstone') and self._ohne_redstone():
+            return self._ohne_redstone()
         return self.ohne_notizen(name, wert, wahl) or (OHNE_LAUFZEIT if (name, wert) == ('fsr4', 'on') and self.orte.fsr4 is None else '')
 
     def _von_den_teilen(self, name, wert, wahl):
@@ -165,6 +196,8 @@ class Lage:
             return self.einmal('bildrate', teile.hybrid.ohne_bildrate)
         if (name, wert) == ('frame_generation', 'on'):
             return self.einmal('zwischenbilder', teile.hybrid.ohne_zwischenbilder)
+        if (name, wert) == ('frame_generation', 'redstone'):
+            return self.einmal('ohne_redstone', teile.hybrid.ohne_redstone)
         if (name, wert) == ('hdr', 'on'):
             return self.einmal('hdr', teile.hybrid.ohne_hdr)
         if (name, wert) == ('raytracing', 'on'):

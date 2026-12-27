@@ -144,6 +144,13 @@ class Belege(unittest.TestCase):
             belegt, mehr = nachher.belege(p, {n: w for n, w in o.STANDARD.items() if n != 'hdr'})
             self.assertFalse('hdr' in belegt or 'kein_hdr' in mehr)
 
+    def test_redstone_in_der_bruecke(self):
+        """Die Bruecke kennt AMDs Zwischenbilder immer, unter den Namen, die der Starter benutzt, und fragt erst im Spiel, ob der Ordner da ist. Sie sagt mit den Worten, die
+        der Starter nach dem Spiel sucht, dass das erste fertig ist"""
+        text = lesen('tools/macos', endung='metal-bridge.sh')+lesen('tools/metal/bridge')
+        self.assertEqual([n for n in ('"WINMAC_REDSTONE_FG"', '"WINMAC_REDSTONE_ROOT"', '"'+nachher.REDSTONE.decode()) if n not in text], [])
+        self.assertNotRegex(text, r'#if(def)? \(?WINMAC_HAVE_REDSTONE|libRedstone')
+
     def test_zwischenbilder_nur_auf_wunsch(self):
         """Das Menue im Spiel (F10) bietet die Schalter an, aber von sich aus sind Zwischenbilder ueberall aus: im Startskript, in der Bruecke und im Starter.
         Die Tests in options.rs und settings.rs laufen nur unter Wine (tools/macos/test-wine.sh), dieser jedes Mal."""

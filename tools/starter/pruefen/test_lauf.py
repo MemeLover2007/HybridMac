@@ -20,10 +20,10 @@ from unittest import mock
 
 HIER = Path(__file__).resolve().parent
 sys.path[:0] = [str(HIER), str(HIER.parent)]
-from bausteine import GERAET, NAMEN, STARTER, bruecke_bauen, mac_bauen, original_bauen, uebrig      # noqa: E402
+from bausteine import GERAET, NAMEN, STARTER, bruecke_bauen, mac_bauen, original_bauen, redstone_legen, uebrig      # noqa: E402
 from kern import benchmark, bericht, fenster, haengt, kopie, lauf, nachher, optionen as o, umgebung, umstieg, wache, zaun     # noqa: E402
 from kern.lage import Lage, laufzeit                                                    # noqa: E402
-from kern.orte import SCHUTZ, Orte                                                      # noqa: E402
+from kern.orte import AELTER, OHNE_REDSTONE, SCHUTZ, Orte                               # noqa: E402
 
 LAEUFT_SCHON = lauf.laeuft_schon
 
@@ -302,6 +302,31 @@ class Lauf(Basis):
         self.assertNotIn('does not have it yet', grund())
         bruecke_bauen(so, namen=(*SCHUTZ, 'WINMAC_FSR4_ROOT'))
         self.assertEqual(grund(), 'The version in use does not have it yet.')
+
+    def test_redstone(self):
+        """AMDs Zwischenbilder: gesperrt, bis Setup ihren Ordner gemacht hat, mit dem Grund. Dann darf das Spiel genau ihn durch den Zaun lesen, auch wenn sie aus sind,
+        denn F10 schaltet im Spiel um. Vorher steht kein Schalter davon da"""
+        so, daten = self.w/'hybrid'/'bruecke/aarch64-unix/winmac_metal.so', lambda *worte: json.loads(self.rufen('env', '--json', '--frame-generation', 'off', *worte)[1].splitlines()[-1])
+        grund = lambda w='redstone': (self.neu_lesen(), self.lage.sperre('frame_generation', w, self.wahl))[1]
+        schalter = lambda *worte: {n: w for n, w in daten(*worte).items() if 'REDSTONE' in n}
+        erste = lambda: json.loads(self.rufen('state', '--json')[1].splitlines()[-1])
+        self.assertEqual((grund(), grund('on'), schalter(), erste()['wish']['frame_generation']), (OHNE_REDSTONE % 'Get AMD Redstone', '', {}, 'off'))
+        ohne = daten()
+        ort = redstone_legen(self.w/'zustand')
+        self.assertEqual([grund(w) for w in ('on', 'redstone')], ['']*2)
+        z = erste()                                 # noch ist nichts gespeichert: Auf einem M5 beginnt es damit, und es ist trotzdem "Standard"
+        self.assertEqual((z['wish']['frame_generation'], z['choice']['frame_generation'], z['profile'], (self.w/'zustand/auswahl.json').exists()), ('redstone', 'redstone', 'standard', False))
+        self.assertEqual(daten(), dict(ohne, WINMAC_REDSTONE_FG='0', WINMAC_REDSTONE_ROOT=str(ort)))
+        for wahl, fg, zeilen_soll in (('off', '0', ['redstone: read']), ('redstone', '1', ['redstone: read', 'winmac_metal: first Redstone intermediate completed on GPU'])):
+            code, zeilen, _ = self.starten('--frame-generation', wahl, '--log', 'on')
+            self.assertEqual(code, 0, zeilen)
+            with zipfile.ZipFile(next(x for x in zeilen if x['art'] == 'log')['log']['path']) as paket:
+                log, s = paket.read('game.log').decode(), json.loads(paket.read('summary.json'))
+            self.assertEqual(([z for z in log.splitlines() if 'edstone' in z], 'ZAUN OFFEN' in log), (zeilen_soll, False))
+            self.assertEqual((s['settings']['frame_generation'], s['confirmed_by_log'].get('frame_generation')), (wahl, True if fg == '1' else None))
+            self.assertEqual(erste()['wish']['frame_generation'], wahl)         # jetzt ist es gespeichert, und dabei bleibt es
+        bruecke_bauen(so, namen=[n for n in NAMEN if 'REDSTONE' not in n])       # eine Bruecke von vorher
+        self.assertEqual((grund(), grund('on'), daten()), (AELTER, '', ohne))
 
     def test_protokolle_loeschen_nimmt_nichts_weg(self):
         """Waehrend gespielt wird, geht es nicht. Und was ein abgerissener Lauf noch hat, wird vorher gerettet"""

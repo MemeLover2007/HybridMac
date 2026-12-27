@@ -284,6 +284,20 @@ class Paket(MitLauf):
             h.write('GPUCLOCK g 2 1 1 1 1 1\n')
         ja, mehr = nachher.belege(p, an)
         self.assertEqual((ja['frame_generation'], mehr['keine_zwischenbilder']), (True, ''))
+        # Mit Redstone genuegt irgendein Zwischenbild nicht: Die Bruecke sagt es, wenn das erste von dort kam
+        self.assertEqual(nachher.belege(p, dict(o.STANDARD, frame_generation='redstone'))[0]['frame_generation'], False)
+        with p.open('ab') as h:
+            h.write(nachher.REDSTONE+b'intermediate completed on GPU\n')
+        ja, mehr = nachher.belege(p, dict(o.STANDARD, frame_generation='redstone'))
+        self.assertEqual((ja['frame_generation'], mehr['keine_zwischenbilder']), (True, ''))
+
+    def test_was_es_nicht_mehr_gibt(self):
+        """Ein Log von vor dem 27.12.2026 nennt einen Schalter der Zwischenbilder, den es nicht mehr gibt. Es geht weiter auf und nennt ihn, auch nach einer neuen Notiz"""
+        a = protokoll.packen(self.lauf(frame_generation='on', frame_generation_cleanup='off'), self.orte)
+        for z in (a, protokoll.notiz_dazu(Path(a['path']), self.orte, 'neu'), protokoll.angaben(Path(a['path']))):
+            zeilen = dict(re.findall(r'(?m)^  (F\S.*?) {2,}(\S.*)$', z['summary']))
+            self.assertEqual([zeilen.get(n) for n in ('Frame generation', 'FG motion clean-up')], ['Apple MetalFX', 'Off'])
+            self.assertIn('Profile    Standard\n', z['summary'])
 
     def test_belege_fuer_den_controller(self):
         """Der direkte Weg nimmt inzwischen jeden Controller und heisst darum im Protokoll nicht mehr "the native DualSense". Aeltere Protokolle gelten weiter"""
@@ -840,8 +854,9 @@ class Benchmark(MitLauf):
         kurz = protokoll.packen(self.lauf(bilder=6000), self.orte)
         self.assertIn('Too short', kurz['benchmark']['reason'])
         mit = protokoll.packen(self.lauf(bilder=9000, name='20261224-110000-000001_Hybrid_1'), self.orte)
-        self.zip_aendern(mit['path'], lambda s, teile: s['settings'].update(frame_generation='on'))
-        self.assertIn('Frame generation was on', protokoll.angaben(Path(mit['path']))['benchmark']['reason'])
+        for art in ('on', 'redstone'):
+            self.zip_aendern(mit['path'], lambda s, teile: s['settings'].update(frame_generation=art))
+            self.assertIn('Frame generation was on', protokoll.angaben(Path(mit['path']))['benchmark']['reason'])
         for a, szene in ((kurz, 'world'), (mit, 'world')):
             with self.assertRaises(ValueError):
                 bericht.machen(Path(a['path']), self.orte, szene)

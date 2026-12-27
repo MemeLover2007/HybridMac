@@ -53,6 +53,9 @@ s="$WINMAC_METAL_CACHE/shader-containers"
 [ -z "${WINMAC_SPILL_SHADERS:-}" ] || { mkdir -p "$s"; echo "programs there: $(/usr/bin/wc -l < "$s/programs.idx" 2>/dev/null || echo 0)" | tr -d ' '; echo x >> "$s/programs.bin"; echo x >> "$s/programs.idx"; }
 t="${WINMAC_TITLE_PROFILE:-}"; t="${t#Z:}"; t="${t//\\//}"
 [ -z "$t" ] || /usr/bin/sed -n '/^title notes/p' "$t" 2>/dev/null || echo "title notes: not readable"
+r="${WINMAC_REDSTONE_ROOT:-}"
+[ -z "$r" ] || { /bin/cat "$r/plan.json" "$r/amd/model.bin" >/dev/null 2>&1 && echo "redstone: read" || echo "redstone: not readable"; /bin/cat "$r/../daneben" >/dev/null 2>&1 && echo "ZAUN OFFEN: Lesen"; }
+[ "${WINMAC_REDSTONE_FG:-0}" = 0 ] || { echo "winmac_metal: first Redstone intermediate completed on GPU"; echo "GPUCLOCK g 1 1 2 3 4 1"; }
 c="$WINMAC_METAL_CACHE/metal-cache-v1-f1010"; mkdir -p "$c/ir" "$WINMAC_METAL_CACHE/pipelines"
 echo neu > "$c/pipelines-delta-late-1-2.metallib"; echo neu > "$c/ir/neues"
 l="$WINMAC_METAL_CACHE/pipelines/early-pipelines.txt"; { printf '%032d\n' 7; cat "$l" 2>/dev/null; } > "$l.neu"; mv "$l.neu" "$l"
@@ -115,7 +118,7 @@ def programm_bauen(ziel, laedt=('d3d12_xs.dll', 'kernel32.dll'), dll=False, masc
     ziel.write_bytes((b'MZ'.ljust(0x3c, b'\0')+struct.pack('<I', 0x40)+kopf+wahl.ljust(240, b'\0')+abschnitt).ljust(0x400, b'\0')+inhalt)
 
 
-NAMEN = *SCHUTZ, 'WINMAC_FSR4_ROOT', 'frame generation makes no frame', 'WINMAC_HDR_SCREEN'
+NAMEN = *SCHUTZ, 'WINMAC_FSR4_ROOT', 'frame generation makes no frame', 'WINMAC_HDR_SCREEN', 'WINMAC_REDSTONE_FG'
 
 
 def bruecke_bauen(ziel, prozessor='arm64', namen=NAMEN):
@@ -201,6 +204,18 @@ def mac_bauen(w, eintrag='hybrid'):
     bruecke_bauen(w/'msc.dylib', 'arm64 x86_64')
     (w/'zustand/pfade.json').write_text(json.dumps(pfade))
     return w/'zustand/pfade.json'
+
+
+def redstone_legen(zustand):
+    """Der Ordner, den Setup aus AMDs Datei fuer Zwischenbilder macht, mit Dateien ohne Inhalt, und daneben eine, die das Spiel nichts angeht. Rueckgabe: der Ordner"""
+    from kern.orte import umwandler_fassung
+    o = zustand/'nur-lokal/redstone'
+    for n in ('plan.json', 'net-m5.metal', 'net-simd.metal', 'amd/model.bin', '../daneben'):
+        (o/n).parent.mkdir(parents=True, exist_ok=True)
+        (o/n).write_text('x')
+    marke = dict(v=1, made_by=umwandler_fassung() or 'x', files={n: 'x' for n in ('plan.json', 'net-m5.metal', 'net-simd.metal', 'amd/model.bin')}, tested=dict(ok=True))
+    (o/'redstone.json').write_text(json.dumps(marke))
+    return o
 
 
 def uebrig(w):

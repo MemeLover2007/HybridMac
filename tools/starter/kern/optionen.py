@@ -15,6 +15,7 @@ EIGENES_WINE_GEFAHREN = False    # ist das ARM64-Wine, das Setup selbst baut, im
 AUSGABE = {'1080p': (1920, 1080), '1440p': (2560, 1440), '4k': (3840, 2160)}
 INNEN = {'%dx%d' % p: p for p in ((1280, 720), (1472, 828), (1664, 936), (1920, 1080), (2560, 1440))}      # dieselbe Liste wie in hooks.rs, render_at
 VORGABE_INNEN = {'1080p': '1280x720', '1440p': '1472x828', '4k': '1472x828'}      # solange niemand eine andere waehlt. Bei 4K die billigste
+REDSTONE_GROESSE = ('1080p', '1280x720')                      # nur dafuer gibt es bei AMD Redstone Gewichte und Shader
 ALTE_PAARE = {('1080p', '1280x720'), ('1440p', '1472x828')}      # laufen Schalter fuer Schalter wie in unseren Fahrten, alle anderen ueber WINMAC_RENDER_AT
 
 
@@ -113,13 +114,15 @@ OPTIONEN = (
            'The game asks for 30. A higher limit makes nothing faster, that depends on your Mac. Menus and the first minute in the world stay at 30. 40 is '
            'only even at 120 Hz.',
            (Beleg('WINMAC_FRAME_HZ', 'crates/winmac-gpu/src/frame.rs', 'WINMAC_FRAME_HZ'),)),
-    Option('frame_generation', 'Frame generation', 'picture', AN_AUS,
-           'Adds a picture between every two real ones. That costs graphics time, the game gets no faster, and fast pans can show streaks. F10 switches it.',
+    Option('frame_generation', 'Frame generation', 'picture',
+           (Wert('off', 'Off'), Wert('on', 'Apple MetalFX'), Wert('redstone', 'AMD Redstone')),        # 'on' ist MetalFX: So heisst es, seit es nur das gab
+           'Adds a picture between every two real ones. That costs graphics time and a little input delay, the game gets no faster, and fast pans can show '
+           'streaks. The map and other displays stay as they are. F10 switches it.',
            (Beleg('WINMAC_METALFX_FG', BRUECKE, 'static void mfx_fg_init_once'),
-            Beleg('WINMAC_METALFX_FG_EXPLICIT', 'crates/winmac-hle/src/settings.rs', 'fn launch_pick'))),
-    Option('frame_generation_cleanup', 'FG motion clean-up', 'picture', AN_AUS,
-           'Less flicker around moving things.',
-           (Beleg('WINMAC_METALFX_FG_CLEAN', BRUECKE, 'static int fg_clean(void)'),)),
+            Beleg('WINMAC_METALFX_FG_EXPLICIT', 'crates/winmac-hle/src/settings.rs', 'fn launch_pick'),
+            Beleg('WINMAC_METALFX_FG_CLEAN', BRUECKE, 'static int fg_clean(void)'),
+            Beleg('WINMAC_REDSTONE_FG', 'tools/metal/bridge/redstone-glue.h', 'WINMAC_REDSTONE_FG'),
+            Beleg('WINMAC_REDSTONE_ROOT', 'tools/metal/bridge/redstone-glue.h', 'WINMAC_REDSTONE_ROOT'))),
     Option('hdr', 'HDR', 'picture', AN_AUS,
            'Brighter sun, sky and lamps on an HDR screen.',
            (Beleg('WINMAC_HDR', 'crates/winmac-gpu/src/hdr.rs', 'crate::switch::on("WINMAC_HDR")'),
@@ -168,17 +171,19 @@ OPTIONEN = (
             Beleg('WINMAC_AUDIO_WATCH', 'crates/winmac-hle/src/modules/audio_watch.rs', 'WINMAC_AUDIO_WATCH'))),
 )
 NACH_ID = {o.id: o for o in OPTIONEN}
-# Nur das hier macht ein Profil aus. Fassung, Controller, Anzeige und Aufzeichnung sind Sache des Menschen und des Macs:
+# Nur das hier macht ein Profil aus. Fassung, Controller, Anzeige, Zwischenbilder und Aufzeichnung sind Sache des Menschen und des Macs:
 # Wer einen anderen Controller nimmt, faehrt immer noch "Standard".
-IM_PROFIL = ('console', 'output', 'inner', 'fsr4', 'sharpness', 'frame_rate', 'frame_generation', 'raytracing', 'draw_distance', 'pedestrians', 'traffic')
+IM_PROFIL = ('console', 'output', 'inner', 'fsr4', 'sharpness', 'frame_rate', 'raytracing', 'draw_distance', 'pedestrians', 'traffic')
 STILLE_ZWEITNAMEN = {'an': 'on', 'aus': 'off', '4K': '4k'}      # so ruft die Shader-Werkstatt den Starter noch auf, und so schreibt man 4K
-FRUEHER = {'classic': 'Classic'}                    # bis zum 25.12.2026 gab es eine zweite Fassung, alles unter Rosetta. Alte Logs nennen sie noch
+# Was es nicht mehr gibt und alte Logs noch nennen: eine zweite Fassung, alles unter Rosetta (bis zum 25.12.2026), und einen Schalter der Zwischenbilder, der jetzt immer an ist
+FRUEHER = {('version', 'classic'): 'Classic'}
+FRUEHERE_OPTIONEN = {'frame_generation_cleanup': Option('frame_generation_cleanup', 'FG motion clean-up', 'picture', AN_AUS, '', ())}
 
 # So lief der Hybrid am 24.12.2026 ab 11:27, auch die Aufzeichnung lief dort mit. Bis zum 26.12.2026 war sie hier trotzdem aus. Jetzt ist sie an: Geht etwas
 # schief, gibt es das Log schon, und niemand muss den Fehler noch einmal herbeispielen. Wer eine Fassung von vorher hat, kommt einmal darauf (umstieg.py)
 STANDARD = dict(version='hybrid', console='x', controller='dualsense', input_guide='off', display='gamemode', output='1080p', inner='1280x720',
-                fsr4='on', sharpness='game', frame_rate='30', frame_generation='off', frame_generation_cleanup='on', hdr='off', raytracing='on', draw_distance=0.7,
-                pedestrians=0.5, traffic=0.5, prewarmed='on', m5_shaders='off', hud='apple', log='on', log_level='medium')
+                fsr4='on', sharpness='game', frame_rate='30', frame_generation='off', hdr='off', raytracing='on', draw_distance=0.7, pedestrians=0.5,
+                traffic=0.5, prewarmed='on', m5_shaders='off', hud='apple', log='on', log_level='medium')
 
 
 def fertig(wahl, grund=STANDARD):
@@ -192,8 +197,8 @@ def fertig(wahl, grund=STANDARD):
 
 
 def gemerkt(z):
-    """Eine Einstellung, die diese oder eine andere Fassung aufgeschrieben hat. Eine Option oder ein Wert, den es hier nicht gibt (von einer neueren, oder die
-    Fassung "Classic" von frueher), kostet nur sich selbst: Dort gilt STANDARD. Sonst waere die ganze Einstellung weg."""
+    """Eine Einstellung, die diese oder eine andere Fassung aufgeschrieben hat. Eine Option oder ein Wert, den es hier nicht gibt (von einer neueren, oder FRUEHER
+    und FRUEHERE_OPTIONEN), kostet nur sich selbst: Dort gilt STANDARD. Sonst waere die ganze Einstellung weg."""
     aus = {}
     for name, wert in z.items():
         if name in NACH_ID:
@@ -227,8 +232,7 @@ def wert_lesen(name, wert):
 
 def gilt(id, wahl):
     """Wirkt diese Option bei dieser Wahl ueberhaupt? Das Original stellt fast alles selbst ein."""
-    return (wahl['version'] != 'original' or id in ('version', 'console', 'log', 'log_level')) and (
-        id != 'log_level' or wahl['log'] == 'on') and (id != 'frame_generation_cleanup' or wahl['frame_generation'] == 'on')
+    return (wahl['version'] != 'original' or id in ('version', 'console', 'log', 'log_level')) and (id != 'log_level' or wahl['log'] == 'on')
 
 
 def marke(name, wert, wahl, lage=None):
@@ -247,13 +251,18 @@ def gibt_es(id, familie):
 
 def zeigen(name, wert):
     """Wert so, wie ihn die Oberflaeche und das Terminal schreiben."""
-    o = NACH_ID[name]
+    o = NACH_ID.get(name) or FRUEHERE_OPTIONEN[name]
     for w in o.werte:
         if w.id == wert:
             return w.name
-    if name == 'version':
-        return FRUEHER.get(wert, str(wert))
+    if not o.regler:
+        return FRUEHER.get((name, wert), str(wert))
     return '%d %%' % round(wert if o.regler.bis > 2 else wert * 100)
+
+
+def zeilen(wahl):
+    """[(Titel, Wert)] fuer das Protokoll. Eines von frueher nennt auch, was es nicht mehr gibt."""
+    return [(x.titel, zeigen(n, w)) for n, w in wahl.items() for x in [NACH_ID.get(n) or FRUEHERE_OPTIONEN.get(n)] if x]
 
 
 def wertname(name, w, wahl):
@@ -295,14 +304,16 @@ def sperre(name, wert, wahl, lage=None):
         if wert != 'game' and not paar(aus, INNEN[wert]):
             return 'Larger than the output.' if INNEN[wert] > aus else 'Too small for 4K.'
     hier = lage.sperre(name, wert, wahl) if lage else ''
-    if (name, wert) == ('frame_generation', 'on') and not hier:
+    if name == 'frame_generation' and wert != 'off' and not hier:
+        if wert == 'redstone' and (wahl['output'], wahl['inner']) != REDSTONE_GROESSE:
+            return 'Only at %s, rendered at %s.' % (zeigen('output', REDSTONE_GROESSE[0]), zeigen('inner', REDSTONE_GROESSE[1]))
+        if wert == 'redstone' and wahl['fsr4'] != 'on':
+            return 'Only with FSR 4.'
         if not s and wahl['output'] == '4k':
             return 'Not at 4K: it works on the finished picture, and that would take too long there.'
         if not s and (wahl['output'], wahl['inner']) == ('1440p', 'game'):
             return 'Not with the size the game chooses. ' + EIGENER_SKALIERER
-        if wahl['frame_rate'] != '30':
-            return 'Only with a frame rate of 30: a higher limit needs the same graphics time for real frames.'
-    if (name, wert, wahl['frame_generation']) == ('hdr', 'on', 'on') and not hier:
+    if (name, wert) == ('hdr', 'on') and wahl['frame_generation'] != 'off' and not hier:
         return 'Not together with frame generation.'
     return hier
 
@@ -319,7 +330,9 @@ def mitziehen(wunsch, klar, lage=None, vorher=None):
 
 
 def ersatz(name, frei, wahl):
-    """Welcher der freien Werte statt eines gesperrten gilt: der erste, bei der inneren Groesse die Vorgabe zur Ausgabe"""
+    """Welcher der freien Werte statt eines gesperrten gilt: der erste, bei der inneren Groesse die Vorgabe zur Ausgabe, statt AMDs Zwischenbildern die von MetalFX"""
+    if name == 'frame_generation' and 'on' in frei:
+        return 'on'
     return VORGABE_INNEN[wahl['output']] if name == 'inner' and VORGABE_INNEN[wahl['output']] in frei else frei[0]
 
 
@@ -328,8 +341,8 @@ def moeglich(name, wahl, lage=None):
 
 
 # Was von was abhaengt: zuerst die Fassung und die Konsole, dann die Ausgabe, dann die innere Groesse
-REIHE = ('version', 'console', 'output', 'inner', 'fsr4', 'frame_rate', 'frame_generation', 'frame_generation_cleanup', 'hdr', 'raytracing', 'sharpness', 'controller',
-         'input_guide', 'display', 'prewarmed', 'm5_shaders', 'draw_distance', 'pedestrians', 'traffic', 'hud', 'log', 'log_level')
+REIHE = ('version', 'console', 'output', 'inner', 'fsr4', 'frame_rate', 'frame_generation', 'hdr', 'raytracing', 'sharpness', 'controller', 'input_guide',
+         'display', 'prewarmed', 'm5_shaders', 'draw_distance', 'pedestrians', 'traffic', 'hud', 'log', 'log_level')
 
 
 def angepasst(wahl, lage=None):
@@ -415,12 +428,14 @@ def stand(name, wert, wahl, lage=None):
         return UNTESTED, "It does nothing here: it sharpens after FSR 4 and MetalFX, and the game uses its own upscaler."
     if name == 'sharpness' and wert != 'game':
         return UNTESTED, 'The switch is in the source, nobody has used it yet.'
-    if (name, wert) == ('frame_generation', 'on') and s:
-        return UNTESTED, 'It was only driven with Series X.'
-    if (name, wert) == ('frame_generation', 'on') and neue_groesse(wahl):
+    if (name, wert) == ('frame_generation', 'redstone') and lage is not None and lage.redstone_laenger():
+        return UNTESTED, lage.redstone_laenger()
+    if (name, wert) == ('frame_generation', 'redstone') and not s:
+        return UNTESTED, 'It was only driven with Series S.'
+    if name == 'frame_generation' and wert != 'off' and neue_groesse(wahl):
         return UNTESTED, 'Nobody has played with it at this size yet.'
-    if (name, wert) == ('frame_generation_cleanup', 'off'):
-        return UNTESTED, 'Nobody has turned it off yet.'
+    if name == 'frame_generation' and wert != 'off' and wahl['frame_rate'] != '30':
+        return UNTESTED, 'It was only driven with a frame rate of 30.'
     if (name, wert) == ('hdr', 'on'):
         return UNTESTED, 'Checked in the game on an M5 Pro, but only in saved pictures. Nobody has seen it on a screen yet.'
     if name == 'raytracing' and wert == 'off':

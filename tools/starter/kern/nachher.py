@@ -14,6 +14,7 @@ FARBE = re.compile(rb'\x1b\[[0-9;]*m')
 FERTIG = re.compile(rb'(?m)^(?:GPUCLOCK p \d+ \d+ \d+ (\d+) |'+b'|'.join(map(re.escape, rohlog.LUECKEN))+rb')')
 ERZEUGT = re.compile(rb'(?m)^GPUCLOCK g ')      # Zwischenbilder (Frame generation), nie Teil der Bildrate
 KEIN_HDR = re.compile(rb'(?m)^winmac_metal: HDR: off, (.+)$')
+REDSTONE = b'winmac_metal: first Redstone '       # so beginnt die Zeile der Bruecke, wenn das erste Zwischenbild von AMDs Verfahren fertig ist
 KEINES = re.compile(rb'(?m)^winmac_metal: frame generation makes no frame: (.+)$')
 AUFTRAG = re.compile(rb'(?m)^GPUCLOCK (\w) \d+ \d+ (\d+) (\d+) \d+ 1$')
 FENSTER, VORRAT = 10*10**9, 256
@@ -108,8 +109,8 @@ def belege(protokoll, wahl):
                 ja['inner'] = not mehr['zu_klein'] if wahl['inner'] == 'game' else wahl['inner'] == '%dx%d' % (b, h_)
             if wahl['frame_rate'] != '30':              # die Grenze steigt erst, wenn die Welt da ist (frame.rs)
                 ja['frame_rate'] = da(b'frame interval raised')
-            if wahl['frame_generation'] == 'on':        # aus gewaehlt und mit F10 angeschaltet ist kein Fehler
-                ja['frame_generation'] = bool(ERZEUGT.search(m))
+            if wahl['frame_generation'] != 'off':       # aus gewaehlt und mit F10 angeschaltet ist kein Fehler
+                ja['frame_generation'] = bool(ERZEUGT.search(m)) and (wahl['frame_generation'] == 'on' or da(REDSTONE))      # 'on' ist MetalFX
                 keines = KEINES.search(m)
                 mehr['keine_zwischenbilder'] = keines[1].decode('utf-8', 'replace').strip()[:200] if keines and not ja['frame_generation'] else ''
             if wahl.get('hdr') == 'on':                 # ein Protokoll einer frueheren Fassung kennt die Option nicht

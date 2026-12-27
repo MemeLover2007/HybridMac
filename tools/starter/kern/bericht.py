@@ -170,7 +170,7 @@ def warum_nicht(s, namen=()):
     """Warum aus diesem Log kein Benchmark wird, '' = es geht."""
     if s.get('benchmark_run') and not s['benchmark_run']['finished']:
         return 'The benchmark was not finished, so there is no result. It ends by itself, %d minutes after the world is loaded, and a long time in a menu or out of sight does not count.' % ((WEG_S+MESSEN_S)//60)
-    if s['settings'].get('frame_generation') == 'on' or s['performance'].get('generated_frames'):
+    if s['settings'].get('frame_generation', 'off') != 'off' or s['performance'].get('generated_frames'):
         return 'Frame generation was on in this session. A benchmark counts only real frames: switch it off and play once more.'
     if s['performance'].get('from_5s_averages'):
         return 'This session has no line per frame. The original WinMac writes none, and before macOS 26 nobody does.'

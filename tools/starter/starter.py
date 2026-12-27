@@ -49,15 +49,21 @@ def json_zeile(wert):
     sagen(json.dumps(wert, ensure_ascii=False, separators=(',', ':')))
 
 
+def erste_wahl(lage):
+    """Solange nichts gespeichert ist: das Profil, das zu diesem Mac passt, und AMD Redstone, wo wir es empfehlen und es damit geht."""
+    wunsch = profile.anwenden(profile.empfehlung(lage.geraet)[0], o.STANDARD)
+    return dict(wunsch, frame_generation='redstone') if lage.redstone_empfohlen(o.angepasst(wunsch, lage)[0]) else wunsch
+
+
 def auswahl_lesen(lage, klar=()):
-    """Die zuletzt gewünschte Einstellung. Beim ersten Mal das Profil, das zu diesem Mac passt. `klar`: was jemand gerade selbst verlangt. Was dieser Mac gar
-    nicht zeigt, zählt nicht: Die Datei kann von einem anderen kommen."""
+    """Die zuletzt gewünschte Einstellung, beim ersten Mal die erste Wahl. `klar`: was jemand gerade selbst verlangt. Was dieser Mac gar nicht zeigt, zählt
+    nicht: Die Datei kann von einem anderen kommen."""
     lage.log_gewaehlt = 'log' in klar
     try:
         gemerkt = o.gemerkt(json.loads((lage.orte.ordner/'auswahl.json').read_text(encoding='utf-8')))
         wunsch = o.fertig({n: w for n, w in gemerkt.items() if o.gibt_es(n, lage.familie)})
     except (OSError, ValueError, TypeError, AttributeError):
-        return profile.anwenden(profile.empfehlung(lage.geraet)[0], o.STANDARD)
+        return erste_wahl(lage)
     return umstieg.gelesen(lage, wunsch, klar)
 
 

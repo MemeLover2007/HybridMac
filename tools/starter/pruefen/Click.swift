@@ -248,7 +248,7 @@ struct Click {
         for rate in ["40", "60", "max"] {
             starter.set("frame_rate", to: .name(rate))
             await wait("a frame rate of \(rate)") { starter.status?.choice["frame_rate"] == .name(rate) }
-            check("then no generated frames", reason("frame_generation", "on").hasPrefix("Only with a frame rate of 30"))
+            check("generated frames go with it", reason("frame_generation", "on").isEmpty)
         }
         let sizes = starter.status!, page = NSHostingController(rootView: ChoiceCard(option: sizes.option("frame_rate")!, fixed: "").environment(starter))
         let room = NSHostingController(rootView: OptionControl(option: sizes.option("frame_rate")!).fixedSize().environment(starter)).sizeThatFits(in: CGSize(width: 1000, height: 100)).width
@@ -270,14 +270,24 @@ struct Click {
         let others = try String(contentsOf: URL(filePath: words[8]), encoding: .utf8).split(separator: "\n").map { try JSONDecoder().decode(Status.self, from: Data($0.utf8)) }
         let bad = others.compactMap { other in faults(other, Lines.pages(Starter(status: other, shaders: nil))).first.map { "\(other.mac.line): \($0)" } }
         check("whatever is grey says why, on other Macs too \(others.count) \(bad.first ?? "")", others.count > 20 && bad.isEmpty)
-        // HDR belongs to no profile, and generated frames switch it off, with the reason
+        // HDR and frame generation belong to no profile, and generated frames switch HDR off, with the reason
         starter.set("hdr", to: .name("on"))
         await wait("HDR is on, and it is still Standard") { starter.status?.choice["hdr"] == .name("on") && starter.status?.profile == "standard" }
         starter.set("frame_generation", to: .name("on"))
-        await wait("generated frames switch HDR off") { starter.status?.choice["frame_generation"] == .name("on") && starter.status?.choice["hdr"] == .name("off") }
+        await wait("generated frames switch HDR off, and it is still Standard") {
+            starter.status?.choice["frame_generation"] == .name("on") && starter.status?.choice["hdr"] == .name("off") && starter.status?.profile == "standard"
+        }
         check("its card says why", reason("hdr", "on").hasPrefix("Not together with frame generation"))
-        starter.use(profile: "standard")
+        for profile in ["compact", "standard"] {
+            starter.use(profile: profile)
+            await wait("the profile \(profile) leaves them on") { starter.status?.profile == profile && starter.status?.choice["frame_generation"] == .name("on") }
+        }
+        starter.set("frame_generation", to: .name("off"))
         await wait("without them it goes again") { starter.status?.choice["frame_generation"] == .name("off") && reason("hdr", "on").isEmpty }
+        // The files for AMD Redstone are not part of the project. Its line in the menu says so itself and names the way, and the text of the card stays what it is
+        let lines = Lines(PicturePage(), starter).texts, needs = "Needs a file from AMD, which may not be part of this project. Setup gets it: \"Get AMD Redstone\"."
+        check("the menu says what AMD Redstone needs", lines.contains("AMD Redstone: \(needs)") && lines.contains { $0.hasPrefix("Adds a picture between") } && !lines.contains(needs))
+        check("nobody recommends it there", !lines.contains { $0.contains("Recommended") })
         starter.set("log", to: .name("on"))
         await wait("the log is on") { starter.status?.choice["log"] == .name("on") }
         check("the button guide starts off", starter.status?.choice["input_guide"] == .name("off"))
@@ -417,7 +427,7 @@ struct Click {
         // By now every menu of the window has something in it. The one for the scene is in the sheet of a log
         let pages = Lines.pages(starter) + [Lines(BenchmarkPart(log: noted!.long), starter)], wrongs = faults(starter.status!, pages)
         let ticked = Set(pages.flatMap(\.menus).joined().filter { $0.state == .on }.map(\.title))
-        check("the menus tick what is chosen \(ticked.sorted())", ticked == ["Standard", "Keyboard and mouse", "Full screen, Game Mode", "1280 × 720", "Choose where you played"])
+        check("the menus tick what is chosen \(ticked.sorted())", ticked == ["Standard", "Keyboard and mouse", "Full screen, Game Mode", "1280 × 720", "Off", "Choose where you played"])
         check("only once, and nothing else is wrong \(wrongs)", wrongs.isEmpty && Set(pages.flatMap(\.texts)).isSuperset(of: ["Go back…", "To your original save", "Delete logs…", "Share result…", "Copy text"]))
         (starter.openLog, starter.notice) = (nil, nil)
 
@@ -566,7 +576,7 @@ extension Click {
             try JSONSerialization.data(withJSONObject: parts).write(to: fewer)
             return Core(repo: core.repo, paths: fewer.path)
         }
-        let bare = try less("fsr4"), empty = try less("titel"), frames = "\"frame_generation\": \"on\", \"frame_generation_cleanup\": \"on\""
+        let bare = try less("fsr4"), empty = try less("titel"), frames = "\"frame_generation\": \"on\""
         var states: [(String, Status)] = []
         for (name, core, choice) in [("Series X", core, ""), ("Series S", core, "\"console\": \"s\""), ("keyboard", core, "\"controller\": \"keyboard\", \"log\": \"on\""),
                                      ("1440p with frame generation", core, "\"output\": \"1440p\", \"inner\": \"1472x828\", " + frames), ("Series S with frame generation", core, "\"console\": \"s\", " + frames),
@@ -574,6 +584,29 @@ extension Click {
                                      ("Series X without title notes", empty, ""), ("Series X without title notes, with frame generation", empty, frames)] {
             states.append((name, try await core.ask(["state", "--json", "--choice", "{\(choice)}"], as: Status.self).but(start: .init(ok: true, reason: ""), blocked: "")))
         }
+        // AMD Redstone, on an M5 that has its files. There it is recommended, and the first choice. Below the menu there is nothing more to choose
+        let home = URL(filePath: core.paths!).deletingLastPathComponent().appending(path: "with redstone"), files = home.appending(path: "nur-lokal/redstone")
+        try FileManager.default.createDirectory(at: files.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try FileManager.default.copyItem(at: URL(filePath: CommandLine.arguments[9]), to: files)
+        try FileManager.default.copyItem(at: URL(filePath: core.paths!), to: home.appending(path: "pfade.json"))
+        let full = Core(repo: core.repo, paths: home.appending(path: "pfade.json").path), fresh = try await full.ask(["state", "--json"], as: Status.self)
+        check("a new HybridMac begins with it, as Standard", fresh.choice["frame_generation"] == .name("redstone") && fresh.profile == "standard")
+        for (name, title, choice) in [("redstone", "AMD Redstone", ""), ("redstone", "AMD Redstone", "\"console\": \"s\", "), ("on", "Apple MetalFX", "")] {
+            let status = try await full.ask(["state", "--json", "--choice", "{\(choice)\"frame_generation\": \"\(name)\"}"], as: Status.self)
+            let page = Lines(PicturePage(), Starter(status: status, shaders: nil)), untested = page.texts.contains { $0.hasSuffix("It was only driven with Series S.") }
+            check("\(title): the menu ticks it, and the card recommends AMD Redstone", page.menus.joined().filter { $0.state == .on }.map(\.title).contains(title)
+                && page.texts.contains { $0.contains(" Recommended for your M5 Pro: AMD Redstone.") } && !page.texts.contains { $0.hasPrefix("FG ") }
+                && untested == (name == "redstone" && choice.isEmpty) && status.option("frame_generation")!.values.allSatisfy(\.blocked.isEmpty))
+            states.append(("\(title) with\(choice.isEmpty ? " Series X" : " Series S")", status.but(start: .init(ok: true, reason: ""), blocked: "")))
+        }
+        // On a chip before the M5 the card says more, and no value is grey for it
+        let hint = " ms longer than with MetalFX (estimated)."
+        let slower = others.filter { $0.choice["frame_generation"] == .name("redstone") }
+        for status in slower {
+            check("\(status.mac.line): the card says that \(status.option("frame_generation")!.shown) takes longer here", Lines(PicturePage(), Starter(status: status, shaders: nil)).texts.contains { $0.hasSuffix(hint) && !$0.contains("Recommended") }
+                && status.option("frame_generation")!.values.allSatisfy(\.blocked.isEmpty))
+        }
+        check("that is an M1 and an M4 Max", slower.count == 2)
         // An M3 or M4 has one more card on the page for the shaders, and a long one
         let chip = others.first { $0.option("m5_shaders") != nil }!
         states.append((chip.mac.line, chip.but(start: .init(ok: true, reason: ""), blocked: "")))
@@ -655,6 +688,8 @@ extension Click {
         }
         let missing = least.values.flatMap { size in [4, 6].flatMap { hidden(.picture, states[$0].1, due, size) } + hidden(.game, states[1].1, due, size) + hidden(.performance, states[2].1, due, size) }
         check("and into \(least.count) more, each just high enough for its kind \(missing.prefix(6).joined(separator: ", "))", missing.isEmpty)
+        let longer = (slower + [fresh]).map { $0.but(start: .init(ok: true, reason: ""), blocked: "") }.flatMap { status in (sizes + least.values).flatMap { hidden(.picture, status, due, $0) } }
+        check("so does the page Picture with the longer text about AMD Redstone \(longer.prefix(6).joined(separator: ", "))", longer.isEmpty)
 
         // The two pages without tabs, also in wide windows that are not high
         let wide = [(1240, 640), (1400, 700), (1500, 690), (1500, 710), (1700, 620)].map { CGSize(width: $0, height: $1) }, ready = Installer.Step.allCases.filter { ![.setup, .app].contains($0) }

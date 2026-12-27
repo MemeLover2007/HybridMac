@@ -103,6 +103,10 @@
    "sum": "d2c590a598b2 3dfbfa1ea840",
    "why": "the guard of a made picture for frame generation, from the public WinMac, 667c877"
   },
+  "tools/metal/bridge/fg-marks.h": {
+   "sum": "84950b253073",
+   "why": "our own programs for frame generation: they find small marks that stand alone among the displays of a title and draw them half way on a made picture"
+  },
   "tools/metal/bridge/hdr-programs.h": {
    "sum": "86785809c9fc",
    "why": "our own programs of HDR output: they turn the colours of the present step into light, by the formulas of public standards"

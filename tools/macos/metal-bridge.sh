@@ -4827,6 +4827,7 @@ static void fg_tell_plan(const FGPair *p)
         fg_told.clock_n++;
     }
 }
+static int marks_tell(char *to, size_t room, int pictures);
 static void fg_tell(double made, double real, int alone)
 {
     const u64 now = now_ns();
@@ -4853,6 +4854,7 @@ told:
     if (fg_over.seen) n += snprintf(more + n, sizeof more - n, "; displays on %.0f %% of it%s", fg_over.share * 100, atomic_load(&fg_over_on) ? "" : ", not told apart");
     else if (atomic_exchange(&fg_layer, 0)) n += snprintf(more + n, sizeof more - n, "; the displays are a layer of their own");
     fg_over.seen = 0;
+    n += marks_tell(more + n, sizeof more - n, fg_told.made);
     const int followed = fg_told.off_n + fg_told.alone;
     if (followed) {
         n += snprintf(more + n, sizeof more - n, "; planned: %d of %d, off by %.1f ms, by %.1f ms from the title's clock, which takes %.1f ms and waited %.1f ms, on screen %.1f ms after it was done",
@@ -5044,6 +5046,8 @@ static uint32_t fg_snap_clean(void)
     return !fg_clean() ? 0u : keep ? 2u : 1u;
 }
 
+#include "fg-marks.h"
+
 // Gated by `clean`, the switch above. There is no explicit interpolate command; only the interpolation at the
 // present.
 // Combined single-pass compute pipeline for MetalFX Frame Interpolation:
@@ -5151,6 +5155,10 @@ static id<MTLComputePipelineState> mfx_fg_snap_pipeline(int depth_is_r32f)
         @"    dst_m.write(best_m, gid);\n"
         @"}\n"
 #include "fg-guard.h"
+        OVERLAY_SUM
+#define FG_MARKS_LINES
+#include "fg-marks.h"
+#undef FG_MARKS_LINES
         ;
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{ WM_X86_ORDER
         @autoreleasepool {
@@ -5165,6 +5173,7 @@ static id<MTLComputePipelineState> mfx_fg_snap_pipeline(int depth_is_r32f)
             fg_guard_fn[1] = [lib newFunctionWithName:@"fg_show_fragment"];
             id<MTLFunction> over = [lib newFunctionWithName:@"fg_displays"];
             fg_displays_pso = over ? [device newComputePipelineStateWithFunction:over error:&err] : nil;
+            marks_programs(lib);
             const int ok = fg_snap_pso[0] && fg_snap_pso[1];
             if (ok) fprintf(stderr, "winmac_metal: frame generation's own programs made in the background in %.0f ms\n", (double)(now_ns() - began) / 1e6);
             else {
@@ -7076,9 +7085,15 @@ static NTSTATUS present(void *p)
                                     fx_scaler.inputContentWidth = fx_iw; fx_scaler.inputContentHeight = fx_ih;
                                     [fx_scaler encodeToCommandBuffer:cb_interp];
                                 }
+                                // What of the title's own displays goes with the world is half way as well (fg-marks.h).
+                                // The motion is the one kept for whoever makes the pictures: MetalFX's in the title's units, AMD Redstone's in points already.
+                                id<MTLTexture> mk_motion = kind == 1 ? fg_motion_snap : rs_motion;
+                                const float mk_x = kind == 2 ? 1 : fg_mv_scale_custom ? fg_mv_sx : fg_snap_mv_sx, mk_y = kind == 2 ? 1 : fg_mv_scale_custom ? fg_mv_sy : fg_snap_mv_sy;
+                                if (mk_motion.width != in_w || mk_motion.height != in_h) mk_motion = nil;
+                                const int marks = a->overlay && overlay_pipeline && marks_find(cb_interp, OBJ(a->overlay), mk_motion, mk_x, mk_y, in_w, in_h, a->frame, fresh);
                                 id<MTLRenderCommandEncoder> ienc = [cb_interp renderCommandEncoderWithDescriptor:ipass];
                                 if (fit) set_picture_viewport(ienc, iviewport);
-                                [ienc waitForFence:fence beforeStages:MTLRenderStageFragment];
+                                [ienc waitForFence:fence beforeStages:marks ? MTLRenderStageVertex | MTLRenderStageFragment : MTLRenderStageFragment];
                                 if (special && !iscaled) shown(ienc, special, how);
                                 else {
                                     [ienc setRenderPipelineState:(filter == 1 && present_linear_pipeline) ? present_linear_pipeline : pipeline];
@@ -7087,9 +7102,11 @@ static NTSTATUS present(void *p)
                                 [ienc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
                                 if (a->overlay && overlay_pipeline) {
                                     atomic_store_explicit(&fg_layer, 1, memory_order_relaxed);
-                                    [ienc setRenderPipelineState:overlay_pipeline];
-                                    [ienc setFragmentTexture:OBJ(a->overlay) atIndex:0];
-                                    [ienc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
+                                    if (!marks || !marks_draw(ienc, OBJ(a->overlay), itarget.pixelFormat)) {
+                                        [ienc setRenderPipelineState:overlay_pipeline];
+                                        [ienc setFragmentTexture:OBJ(a->overlay) atIndex:0];
+                                        [ienc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
+                                    }
                                 }
                                 // The frame-rate overlay as the last real frame had it (its samples are the real frames').
                                 if (fps_overlay_enabled() && fps_hud_pipeline && fg_hud_saved) {

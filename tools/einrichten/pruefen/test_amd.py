@@ -5,11 +5,15 @@
 und Proben sind Attrappen: Nichts kommt von draussen, nichts geht an die Grafikkarte.
 
   /usr/bin/python3 -I -B tools/einrichten/pruefen/test_amd.py"""
+import contextlib
 import json
 import os
 import re
+import signal
 import sys
 import tempfile
+import threading
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -320,6 +324,32 @@ class VonAmd(Ausgedacht):
             code, z, _ = self.lauf()
         self.assertEqual((code, self.redstone.exists(), (self.heim/'werkzeug/spirv-cross').exists()), (1, False, False), z)
         self.assertRegex(z[-1]['text'], r'spirv-cross could not be built: wort\.cpp:1:\d+: error')
+
+    def test_stop_mitten_im_bau(self):
+        """Der Knopf Stop. Hier wartet der Uebersetzer auf eine Datei, die nie kommt, und trotzdem ist gleich Schluss, auch fuer den Prozess, den clang startet"""
+        nie, angehalten, warte = self.w/'nie.hpp', [], threading.Event().wait      # time.sleep schlaeft in diesen Pruefungen nicht (test_stuecke.py)
+        os.mkfifo(nie)
+        haengt = b'#include "%s"' % os.fsencode(nie)
+        self.netz.leg('/khronos/wort.cpp', haengt)
+        laeuft = lambda: [z for z in e.sp.run(['/bin/ps', '-axo', 'command='], capture_output=True, text=True).stdout.splitlines() if 'spirv-cross.bau/wort.cpp' in z and str(self.heim) in z]
+
+        def stop():
+            while not laeuft():
+                warte(0.1)
+            warte(1)
+            angehalten.append(time.monotonic())
+            os.kill(os.getpid(), signal.SIGINT)
+            warte(5)
+            with contextlib.suppress(OSError):                        # damit die Pruefung auch dann endet, wenn er weiter wartet
+                os.close(os.open(nie, os.O_WRONLY | os.O_NONBLOCK))
+        faden = threading.Thread(target=stop)
+        faden.start()
+        with mock.patch.dict(redstone.KHRONOS_DATEIEN, {'wort.cpp': (len(haengt), summe(haengt))}):
+            code, z, _ = self.lauf()
+        dauer, noch = time.monotonic()-angehalten[0], laeuft()
+        faden.join()
+        self.assertEqual((code, z[-1]['art'], noch, self.redstone.exists()), (3, 'paused', [], False), z)
+        self.assertLess(dauer, 4)
 
     def test_nach_dem_update_von_selbst(self):
         """Passt der Ordner nicht zur Fassung, entsteht er ohne Frage und ohne Netz neu. Klappt das nicht, laeuft alles andere, und AMDs Teile bleiben da"""

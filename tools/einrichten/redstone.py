@@ -14,6 +14,7 @@ import json
 import os
 import re
 import shutil
+import signal
 import subprocess as sp
 import sys
 import time
@@ -185,7 +186,7 @@ def uebersetzer_bauen(vorrat, eigener, protokoll, kerne=None):
 
     def bauen(n):
         """Haelt jemand Setup an, soll nicht erst die laengste Datei zu Ende uebersetzt werden (unten, laufende)"""
-        p = sp.Popen([*cc, '-c', str(bau/n), '-o', str(bau/(n+'.o'))], stdin=sp.DEVNULL, stdout=sp.DEVNULL, stderr=sp.PIPE, text=True, errors='replace', env=umwelt)
+        p = sp.Popen([*cc, '-c', str(bau/n), '-o', str(bau/(n+'.o'))], stdin=sp.DEVNULL, stdout=sp.DEVNULL, stderr=sp.PIPE, text=True, errors='replace', env=umwelt, start_new_session=True)
         laufende.append(p)
         fehler = p.communicate()[1]
         return sp.CompletedProcess(p.args, p.returncode, '', fehler)
@@ -200,8 +201,10 @@ def uebersetzer_bauen(vorrat, eigener, protokoll, kerne=None):
                 fertig = list(pool.map(bauen, quellen))
             except BaseException:
                 pool.shutdown(wait=False, cancel_futures=True)
-                for p in laufende:
-                    p.kill()
+                for p in laufende:                                    # die Arbeit macht nicht clang selbst, sondern ein Prozess, den es startet
+                    if p.poll() is None:
+                        with contextlib.suppress(OSError):
+                            os.killpg(p.pid, signal.SIGKILL)
                 raise
         r = next((r for r in fertig if r.returncode), None) or lauf([*cc, *(bau/(n+'.o') for n in quellen), '-o', bau/'fertig'], 300, env=umwelt)
         Path(protokoll).parent.mkdir(parents=True, exist_ok=True)

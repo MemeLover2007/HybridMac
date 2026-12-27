@@ -78,9 +78,6 @@ pub enum Look {
 }
 
 const FACES: [Control; 4] = [Control::A, Control::B, Control::X, Control::Y];
-/// Of all pictures the notes name, so many must be there, in quarters.
-const QUARTERS: usize = 3;
-
 /// The sprite of each picture that the notes name.
 fn sprites(movie: &Movie, icons: &Icons) -> Option<HashMap<u32, u16>> {
     let mut found = HashMap::new();
@@ -101,11 +98,11 @@ fn sprites(movie: &Movie, icons: &Icons) -> Option<HashMap<u32, u16>> {
 /// A picture's button, its number in the notes, and its sprite's number in the movie.
 type Named = (Control, u32, u16);
 
-/// The movie read as the one with the button pictures.
+/// The movie read as the one with the button pictures: at least half of those the notes name, and all four face buttons.
 fn pictures<'a>(movie: &'a [u8], icons: &Icons) -> Option<(Movie<'a>, Vec<Named>)> {
     let movie = Movie::read(movie)?;
     let found = sprites(&movie, icons)?;
-    if found.is_empty() || found.len() * 4 < icons.0.len() * QUARTERS {
+    if found.is_empty() || found.len() * 2 < icons.0.len() {
         return None;
     }
     let list: Vec<_> =

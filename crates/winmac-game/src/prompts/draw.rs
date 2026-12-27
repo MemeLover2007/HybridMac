@@ -392,9 +392,13 @@ pub(super) fn playstation(control: Control, wide: f64) -> Option<Picture> {
     }
 }
 
+/// Half a cap's height, and how round its corners are: they stay inside the ring that the title puts around a button that
+/// has to be held.
+const TALL: f64 = 0.45;
+const ROUND: f64 = 0.165;
+
 /// A key cap with the key's name on it. `None` when the name is empty or has a sign that is not drawn here.
 pub(super) fn key(name: &str, wide: f64) -> Option<Picture> {
-    const TALL: f64 = 0.47;
     /// The middle of the upper face: a key's front is seen a little from above.
     const FACE: Point = [0.0, -0.045];
     let line = |points: &[Point]| stroke(points, 0.055).collect::<Vec<_>>();
@@ -476,12 +480,16 @@ fn mouse(button: f64) -> Picture {
 }
 
 fn cap(half: f64) -> Ink {
-    Ink::of(vec![slab([0.0; 2], [half, 0.47], 0.15)])
+    Ink::of(vec![slab([0.0; 2], [half, TALL], ROUND)])
 }
 
 /// What of the cap is seen below its upper face, a little in from the cap's edge.
 fn lip(half: f64) -> Ink {
-    Ink { add: vec![slab([0.0; 2], [half - 0.035, 0.435], 0.12)], cut: vec![slab([0.0, -0.05], [half - 0.035, 0.385], 0.12)] }
+    const IN: f64 = 0.033;
+    Ink {
+        add: vec![slab([0.0; 2], [half - IN, TALL - IN], ROUND - IN)],
+        cut: vec![slab([0.0, -0.05], [half - IN, TALL - IN - 0.05], ROUND - IN)],
+    }
 }
 
 /// The plain disc of a face button.

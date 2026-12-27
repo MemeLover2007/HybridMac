@@ -310,7 +310,7 @@ fn every_letter_and_every_named_key_has_a_drawing_that_stays_on_its_cap() {
         assert!(sign[0] > cap[0] + 40 && sign[1] > cap[1] + 40, "{name} {sign:?} {cap:?}");
         assert!(sign[2] < cap[2] - 40 && sign[3] < cap[3] - 40, "{name} {sign:?} {cap:?}");
         // Above the key's front, so the two never meet.
-        assert!(name.ends_with("mouse") || sign[3] < 330, "{name} {sign:?}");
+        assert!(name.ends_with("mouse") || sign[3] < 315, "{name} {sign:?}");
     }
     assert!(draw::key("", 1.0).is_none());
     assert!(draw::key(" ", 1.0).is_none());

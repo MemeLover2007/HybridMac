@@ -254,19 +254,19 @@ class Alle(unittest.TestCase):
         M1 bis M4 der Platz hinter kleinen Texturen, auf M3 und M4 der andere Umgang mit den Zwischenspeichern der Karte und dass der Prozessor auf sie wartet,
         und was unten sonst mit Namen herausgenommen wird. Die Summen der anderen Macs sind aus der letzten Fassung, die "M3/M4 Experimental Shader Speedup" noch nicht kannte"""
         spiel = dict(o.STANDARD, output='1440p', inner='game')
-        for name, privat, wahl, soll in (('M5 Pro 24', True, 'standard', (378, 71271)),
-                                         ('M5 Pro 24', True, 'max', (378, 73128)),
-                                         ('M5 Pro 24', True, 'compact', (380, 85061)),
-                                         ('M5 Pro 24', True, spiel, (378, 66546)),
-                                         ('M5 Pro 24', False, 'standard', (376, 87564)),
-                                         ('M5 Pro 24', False, 'compact', (378, 41978)),
-                                         ('M5 Pro 24', False, spiel, (376, 13186)),
-                                         ('M5 Max 64', True, 'max', (377, 62544)),
-                                         ('M4 Max 48', True, 'metalfx-max', (377, 87409)),
-                                         ('M4 16', True, 'metalfx', (385, 80166)),
-                                         ('M3 Pro 18', True, 'metalfx', (385, 31586)),
-                                         ('M2 Max 32', True, 'basic', (348, 22768)),
-                                         ('M1 16', True, 'basic', (353, 18842))):
+        for name, privat, wahl, soll in (('M5 Pro 24', True, 'standard', (380, 70655)),
+                                         ('M5 Pro 24', True, 'max', (380, 38610)),
+                                         ('M5 Pro 24', True, 'compact', (382, 58156)),
+                                         ('M5 Pro 24', True, spiel, (380, 30575)),
+                                         ('M5 Pro 24', False, 'standard', (378, 47792)),
+                                         ('M5 Pro 24', False, 'compact', (380, 82271)),
+                                         ('M5 Pro 24', False, spiel, (378, 76501)),
+                                         ('M5 Max 64', True, 'max', (379, 87083)),
+                                         ('M4 Max 48', True, 'metalfx-max', (379, 1596)),
+                                         ('M4 16', True, 'metalfx', (387, 81351)),
+                                         ('M3 Pro 18', True, 'metalfx', (387, 74748)),
+                                         ('M2 Max 32', True, 'basic', (350, 24691)),
+                                         ('M1 16', True, 'basic', (355, 3798))):
             e = u.bauen(profile.anwenden(wahl, o.STANDARD) if isinstance(wahl, str) else wahl, mac(name, privat=privat))[0]
             self.assertEqual(e.pop('WINMAC_NATIVE_PADS'), 'any')
             self.assertEqual([e.pop(n, None) for n in u.TABELLEN], ['1', 'close'], name)      # ueberall: wann die Tabellen der Shader geschrieben werden
@@ -597,14 +597,13 @@ class Regeln(unittest.TestCase):
         self.assertEqual(o.sperre('console', 's', o.STANDARD, lage), '')
 
     def test_standard_ist_durchgehend_geprueft(self):
-        """"Standard" darf nirgends "untested" tragen, ausser dass sie bisher immer mit Aufzeichnung lief. Jede Abweichung muss es ehrlich sagen."""
-        self.assertEqual([x.id for x in o.OPTIONEN if x.id not in ('log', 'log_level') and
+        """"Standard" darf nirgends "untested" tragen. Jede Abweichung muss es ehrlich sagen."""
+        self.assertEqual([x.id for x in o.OPTIONEN if
                           o.stand(x.id, o.STANDARD[x.id], o.STANDARD)[0] != o.TESTED], [])
         for x in o.OPTIONEN:
             for w in werte(x):
                 wahl = o.angepasst(dict(o.STANDARD, **{x.id: w}))[0]
-                if wahl[x.id] == w and w != o.STANDARD[x.id] and (x.id, w) not in (('console', 's'), ('frame_generation', 'on'), ('hud', 'off'), ('log', 'on'),
-                                                                                   ('log_level', 'high')):
+                if wahl[x.id] == w and w != o.STANDARD[x.id] and (x.id, w) not in (('console', 's'), ('frame_generation', 'on'), ('hud', 'off'), ('log_level', 'high')):
                     stand, satz = o.stand(x.id, w, wahl)
                     self.assertNotEqual(stand, o.TESTED, (x.id, w))
                     self.assertTrue(satz.endswith('.'), (x.id, w))
@@ -1195,17 +1194,13 @@ class Werkstatt(unittest.TestCase):
             self.assertEqual((s['small'], s['faster']), (False, False))
 
 
-class Umstieg(unittest.TestCase):
-    """Wer frueher "Xbox" gewaehlt hat, kommt einmal auf "Controller" und liest dazu einen Satz (kern/umstieg.py)"""
+class MitAuswahl(unittest.TestCase):
+    """Eine gespeicherte Auswahl und der Starter darauf"""
     def setUp(self):
         ort = tempfile.TemporaryDirectory()
         self.addCleanup(ort.cleanup)
         self.d = Path(ort.name)
-        self.auswahl, self.merker, self.angaben = self.d/'auswahl.json', self.d/'controller-umgestellt', {}
-        self.gespeichert('xbox')
-
-    def gespeichert(self, controller):
-        self.auswahl.write_text(json.dumps(dict(o.STANDARD, controller=controller, hud='off')))
+        self.auswahl, self.angaben = self.d/'auswahl.json', {}
 
     def rufen(self, *worte):
         """Ein Aufruf des Starters, jeder mit frischem Blick auf den Mac. Das Spiel startet nie, `gestartet` ist die Wahl, mit der es losginge"""
@@ -1219,6 +1214,17 @@ class Umstieg(unittest.TestCase):
                 contextlib.redirect_stdout(io.StringIO()) as aus:
             starter.main(list(worte))
         return aus.getvalue()
+
+
+class Umstieg(MitAuswahl):
+    """Wer frueher "Xbox" gewaehlt hat, kommt einmal auf "Controller" und liest dazu einen Satz (kern/umstieg.py)"""
+    def setUp(self):
+        super().setUp()
+        self.merker = self.d/'controller-umgestellt'
+        self.gespeichert('xbox')
+
+    def gespeichert(self, controller):
+        self.auswahl.write_text(json.dumps(dict(o.STANDARD, controller=controller, hud='off')))
 
     def fenster(self, *worte):
         """(gewaehlter Controller, steht der Satz im Fenster?). Er steht genau einmal da, unter der Option"""
@@ -1314,6 +1320,107 @@ class Umstieg(unittest.TestCase):
             self.rufen('start')
         self.assertEqual((self.gestartet, self.stand()), (None, ('xbox', False)))
         self.assertEqual(self.fenster(), ('dualsense', True))
+
+
+class LogGehtAn(MitAuswahl):
+    """Frueher war das Session log von sich aus aus, und "off" steht in jeder Auswahl von damals. Einmal je Mac geht es an, mit einem Satz dazu. Danach gilt, was der
+    Mensch waehlt"""
+    def setUp(self):
+        super().setUp()
+        self.merker = self.d/'log-umgestellt'
+        self.gespeichert()
+
+    def gespeichert(self, **mehr):
+        self.merker.unlink(missing_ok=True)
+        self.auswahl.write_text(json.dumps(dict(o.STANDARD, **dict(dict(log='off', hud='off'), **mehr))))
+
+    def fenster(self, *worte):
+        """(steht das Log auf on?, steht der Satz im Fenster?). Er steht dann zweimal da: unter der Option und vorn auf der ersten Seite"""
+        z = json.loads(self.rufen('state', '--json', *worte))
+        x = next(x for x in z['options'] if x['id'] == 'log')
+        da = next(w['text'] for w in x['values'] if w['id'] == x['value']) == umstieg.LOG_AN
+        self.assertEqual(z['notes'].count(umstieg.SATZ_LOG), da, worte)
+        self.assertEqual((z['choice']['log'], z['wish']['log']), (x['value'],)*2)
+        return x['value'], da
+
+    def stand(self):
+        return json.loads(self.auswahl.read_text())['log'], self.merker.exists()
+
+    def test_von_sich_aus_an(self):
+        """Wer neu anfaengt, hat es an, auf Medium, und liest nichts dazu"""
+        self.assertEqual((o.STANDARD['log'], o.STANDARD['log_level']), ('on', 'medium'))
+        self.auswahl.unlink()
+        self.assertEqual(self.fenster(), ('on', False))
+        self.assertNotIn(umstieg.SATZ_LOG, self.rufen('start'))
+        self.assertEqual((self.gestartet['log'], self.gestartet['log_level'], self.stand()), ('on', 'medium', ('on', True)))
+
+    def test_einmal(self):
+        for _ in range(2):          # wer nur nachsieht, schreibt nichts
+            self.assertEqual(self.fenster(), ('on', True))
+            for tun in ('show', 'check'):
+                self.assertEqual(self.rufen(tun).count(umstieg.SATZ_LOG), 1, tun)
+        self.assertEqual((self.stand(), sorted(p.name for p in self.d.iterdir())), (('off', False), ['auswahl.json']))
+        self.assertEqual((self.fenster('--choice', '{"hud": "apple"}', '--save'), self.stand(), self.fenster()), (('on', True), ('on', True), ('on', False)))
+        # Wer es jetzt ausschaltet, bei dem bleibt es aus
+        self.assertEqual((self.fenster('--choice', '{"log": "off"}', '--save'), self.fenster(), self.stand()), (('off', False), ('off', False), ('off', True)))
+        self.assertNotIn(umstieg.SATZ_LOG, self.rufen('show')+self.rufen('start'))
+        self.assertEqual((self.gestartet['log'], self.stand()), ('off', ('off', True)))
+
+    def test_mit_dem_start(self):
+        self.assertEqual(self.rufen('start', '--for-app').count(umstieg.SATZ_LOG), 1)
+        self.assertEqual((self.gestartet['log'], self.gestartet['hud'], self.stand()), ('on', 'off', ('on', True)))
+        self.assertNotIn(umstieg.SATZ_LOG, self.rufen('start', '--for-app'))
+
+    def test_wer_es_selbst_sagt(self):
+        """Gilt sofort, auch bevor der Satz einmal da war. Und die Antwort auf das Fenster fuer M3 und M4 ist auch eine"""
+        for worte, soll in ((('--log', 'off'), 'off'), (('--log', 'on'), 'on')):
+            self.gespeichert()
+            self.assertNotIn(umstieg.SATZ_LOG, self.rufen('start', *worte))
+            self.assertEqual((self.gestartet['log'], self.stand()), (soll, (soll, True)))
+        self.gespeichert()
+        self.assertEqual((self.fenster('--choice', '{"log": "off"}', '--save'), self.fenster(), self.stand()), (('off', False), ('off', False), ('off', True)))
+
+    def test_der_benchmark_merkt_sich_nichts(self):
+        """Er schreibt sein Log immer, also sagt er auch nichts dazu"""
+        self.assertNotIn(umstieg.SATZ_LOG, self.rufen('start', '--benchmark', 'x', '--for-app'))
+        self.assertEqual((self.gestartet['log'], self.stand(), self.fenster()), ('on', ('off', False), ('on', True)))
+
+    def test_das_original_behaelt_seines(self):
+        """Solange das Original gewaehlt ist, bleibt das Log aus, und der Umstieg wartet auf den Hybrid. Wer es dort selbst ausschaltet, hat gewaehlt"""
+        self.gespeichert(version='original')
+        lesen = lambda *w: (json.loads(self.rufen('state', '--json', *w))['wish']['log'], *self.stand())
+        self.assertEqual((lesen(), lesen('--choice', '{"hud": "apple"}', '--save'), lesen()), (('off', 'off', False),)*3)
+        self.assertEqual(lesen('--choice', '{"version": "hybrid"}', '--save'), ('on', 'on', True))
+        for worte, soll in (('{"version": "original"}', 'off'), ('{"log": "off"}', 'off')):
+            self.gespeichert(version='original' if 'log' in worte else 'hybrid')
+            self.assertEqual(lesen('--choice', worte, '--save'), (soll, soll, 'log' in worte))
+        self.assertEqual(lesen('--choice', '{"version": "hybrid"}', '--save'), ('off', 'off', True))
+
+    def test_auch_mit_dem_aelteren_programm(self):
+        """Nach "Later" oder "Go back" startet dieser Starter das Programm von vorher. Der Umstieg vom Controller wartet dann, das Log nicht: Das kann es auch"""
+        exe = self.d/'winmac.exe'
+        self.angaben = dict(hybrid=dict(exe=str(exe)))
+        exe.write_bytes(b'MZ WINMAC_CONTROLLER')
+        self.gespeichert(controller='xbox')
+        self.assertEqual((self.rufen('start').count(umstieg.SATZ_LOG), self.gestartet['log'], self.gestartet['controller'], self.stand()), (1, 'on', 'xbox', ('on', True)))
+        self.assertFalse((self.d/'controller-umgestellt').exists())
+        # Zurueck in der Fassung davor schaltet es jemand aus. Kommt er wieder, bleibt es aus
+        self.auswahl.write_text(json.dumps(dict(json.loads(self.auswahl.read_text()), log='off')))
+        self.assertEqual(self.fenster(), ('off', False))
+
+    def test_wenn_etwas_nicht_geht(self):
+        """Laesst sich der Merker nicht schreiben, bleibt es aus, sonst ginge es bei jedem Start wieder an. Und bricht das Speichern ab, ist er nicht verbraucht"""
+        with mock.patch.object(Path, 'touch', side_effect=PermissionError(13, 'Permission denied')):
+            for _ in range(2):
+                self.assertNotIn(umstieg.SATZ_LOG, self.rufen('start'))
+                self.assertEqual((self.gestartet['log'], self.stand()), ('off', ('off', False)))
+        with mock.patch.object(Path, 'write_text', side_effect=OSError(28, 'No space left on device')), self.assertRaises(OSError):
+            self.rufen('start')
+        self.assertEqual((self.gestartet, self.stand(), self.fenster()), (None, ('off', False), ('on', True)))
+        self.addCleanup(self.d.chmod, 0o700)
+        for rechte, soll in ((0o500, ('off', False)), (0o700, ('on', True))):
+            self.d.chmod(rechte)
+            self.assertEqual(self.fenster(), soll)
 
 
 @unittest.skipUnless(os.environ.get('WINMAC_HYBRID_PFADE'), 'nur mit WINMAC_HYBRID_PFADE=.../pfade.json')

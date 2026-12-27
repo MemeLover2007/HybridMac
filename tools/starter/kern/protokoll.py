@@ -11,6 +11,7 @@ import json
 import os
 import re
 import shutil
+import stat
 import subprocess as sp
 import time
 import zipfile
@@ -23,6 +24,7 @@ from .nachher import FARBE
 FORMAT = 1
 ZIP_MAX = 25*2**20
 MENGE = 10
+STUNDEN = 72            # so lange bleibt ein Log dieser oder einer spaeteren Fassung liegen (verfallen). Fuer alle anderen gilt nur MENGE
 NAME = re.compile(r'(?:hybridmac|winmac)-log-(\d{8}-\d{6})-[a-z]+-[a-z]+\.zip')      # vor dem 26.12.2026 hiessen sie winmac-log
 LAUF = re.compile(r'\d{8}-\d{6}-\d{6}_[A-Za-z]+_\d+')
 RUCKELER_MS = 50
@@ -309,7 +311,7 @@ def zusammenfassung(run, orte, d, notiz):
     ziel = 30 if (end.get('belege') or {}).get('frame_rate') is False else bericht.ziel(wahl)       # eine Grenze, die nie stieg, hat nichts gebremst
     messung = bericht.zaehlen(strecke, takte(run), ziel) if strecke else {} if bench else bericht.messen(d['bilder'], takte(run), ziel)
     return dict(
-        format=FORMAT, app='HybridMac', note=notiz, level=wahl['log_level'] if wahl['log'] == 'on' else 'off',
+        format=FORMAT, app='HybridMac', deleted_after_h=None if strecke else STUNDEN, note=notiz, level=wahl['log_level'] if wahl['log'] == 'on' else 'off',
         version=fassung_text(orte, wahl['version']), started_utc=start.get('start_utc', ''), ended_utc=end.get('exit_utc', ''),
         ended=wie, exit_code=code, hang=w.get('haenger') or '',
         mac=dict(chip=g.get('chip'), model=g.get('modell_kurz') or g.get('modell'), model_id=g.get('modell_id') or '', gpu_cores=g.get('gpu_kerne'), cpu_cores=g.get('cpu_kerne'),
@@ -499,6 +501,32 @@ def alle(orte):
     """Die gespeicherten Logs, neuester zuerst."""
     d = orte.ordner/'Session Logs'
     return sorted((p for p in d.glob('*-log-*.zip') if NAME.fullmatch(p.name)), key=lambda p: (wann(p), p.name), reverse=True) if d.is_dir() else []
+
+
+def verfallen(orte):
+    """(Logs, Laufordner), die geloescht werden sollen, weil sich seit STUNDEN nichts mehr an ihnen geaendert hat. Logs nur, wenn sie es selbst sagen
+    (deleted_after_h): Was eine fruehere Fassung schrieb und das Ergebnis eines fertigen Benchmarks bleiben. Nur, was hier selbst entstand, und nie ein Link."""
+    um = time.time()-STUNDEN*3600
+
+    def alt(p):
+        s = p.lstat()
+        return stat.S_ISREG(s.st_mode) and s.st_mtime < um
+
+    def sagt(p, n):
+        """Steht dieses Feld in der Zusammenfassung? Was sich nicht lesen laesst, bleibt."""
+        try:
+            with zipfile.ZipFile(p) as z:
+                return json.loads(z.read('summary.json')).get(n)
+        except Exception:
+            return None
+
+    def ergebnis(run):
+        try:
+            return (json.loads((run/'Ende.json').read_text(encoding='utf-8')).get('benchmark') or {}).get('fertig')
+        except (OSError, ValueError):
+            return False
+    return ([p for p in ([] if (orte.ordner/'Session Logs').is_symlink() else alle(orte)) if alt(p) and sagt(p, 'deleted_after_h')],
+            [r for r in unsere_laeufe(orte) if (r/'fertig').exists() and alt(r/'fertig') and not ergebnis(r)])
 
 
 def lesen(p):

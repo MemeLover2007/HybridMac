@@ -156,7 +156,7 @@ OPTIONEN = (
            (Beleg('', 'tools/starter/kern/umgebung.py', 'MTL_HUD_ENABLED'),
             Beleg('WINMAC_METAL_FPS_OVERLAY', BRUECKE, 'WINMAC_METAL_FPS_OVERLAY'))),
     Option('log', 'Session log', 'log', AN_AUS,
-           'Records how a session ran. After the game you get one ZIP file to look at or to share. Nothing is sent by itself.',
+           'Records how a session ran. After the game you get one ZIP file to look at, or to share with one click. Nothing is sent by itself. It is deleted after 72 hours.',
            (Beleg('', 'tools/starter/kern/protokoll.py', 'def packen'),)),
     Option('log_level', 'Level', 'log',
            (Wert('low', 'Low', 'Settings, errors, FPS and memory once a second. No measurable cost expected.'),
@@ -174,10 +174,11 @@ IM_PROFIL = ('console', 'output', 'inner', 'fsr4', 'sharpness', 'frame_rate', 'f
 STILLE_ZWEITNAMEN = {'an': 'on', 'aus': 'off', '4K': '4k'}      # so ruft die Shader-Werkstatt den Starter noch auf, und so schreibt man 4K
 FRUEHER = {'classic': 'Classic'}                    # bis zum 25.12.2026 gab es eine zweite Fassung, alles unter Rosetta. Alte Logs nennen sie noch
 
-# So lief der Hybrid am 24.12.2026 ab 11:27. Dort lief auch die Aufzeichnung mit. Hier ist sie aus, wie bei jedem, der nur spielen will.
+# So lief der Hybrid am 24.12.2026 ab 11:27, auch die Aufzeichnung lief dort mit. Bis zum 26.12.2026 war sie hier trotzdem aus. Jetzt ist sie an: Geht etwas
+# schief, gibt es das Log schon, und niemand muss den Fehler noch einmal herbeispielen. Wer eine Fassung von vorher hat, kommt einmal darauf (umstieg.py)
 STANDARD = dict(version='hybrid', console='x', controller='dualsense', input_guide='off', display='gamemode', output='1080p', inner='1280x720',
                 fsr4='on', sharpness='game', frame_rate='30', frame_generation='off', frame_generation_cleanup='on', hdr='off', raytracing='on', draw_distance=0.7,
-                pedestrians=0.5, traffic=0.5, prewarmed='on', m5_shaders='off', hud='apple', log='off', log_level='medium')
+                pedestrians=0.5, traffic=0.5, prewarmed='on', m5_shaders='off', hud='apple', log='on', log_level='medium')
 
 
 def fertig(wahl, grund=STANDARD):

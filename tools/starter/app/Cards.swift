@@ -366,9 +366,11 @@ struct LogCard: View {
             OptionControl(option: log)
         } content: {
             if starter.value(log).name == "on" {
+                let news = log.text(of: starter.value(log))         // only once per Mac: that it is on now
                 ForEach(options) { OptionRow(option: $0, note: $0.text(of: starter.value($0))) }
+                Caption(news.isEmpty ? "After a game you can share the log with one click. It is deleted after 72 hours." : news)
             } else {
-                Caption("Records how a session ran, as one ZIP file to look at or to share. Nothing is sent by itself.")
+                Caption("Records how a session ran, as one ZIP file to look at, or to share with one click. Nothing is sent by itself. It is deleted after 72 hours.")
             }
             Badge(option: log)                      // a whole sentence, too long to stand beside the title
             if !logs.unsaved.isEmpty || !logs.list.isEmpty {

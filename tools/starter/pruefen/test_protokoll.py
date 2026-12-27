@@ -5,6 +5,7 @@ Auswerter liest sie.   /usr/bin/python3 -I -B test_protokoll.py"""
 import csv
 import io
 import json
+import os
 import random
 import re
 import shutil
@@ -264,6 +265,63 @@ class Paket(MitLauf):
         alt.unlink()
         self.assertGreater(protokoll.loeschen(self.orte), 0)
         self.assertEqual((protokoll.alle(self.orte), protokoll.unsere_laeufe(self.orte)), ([], []))
+
+    def test_nach_72_stunden_weg(self):
+        """Ein Log geht 72 Stunden nach seiner letzten Aenderung, wenn es selbst sagt, dass es so entstand. Alle anderen bleiben, und das Ergebnis eines fertigen
+        Benchmarks auch. Ebenso Laufordner, mit denen der Starter fertig ist. Nichts sonst, und nichts, waehrend ein Spiel laeuft"""
+        stunde, um = 3600, time.time()
+        fremdes = mock.patch.object(lauf, 'laeuft_schon', lambda namen: False)      # ein probe.exe einer anderen Pruefung geht diese nichts an
+        fremdes.start()
+        self.addCleanup(fremdes.stop)
+        self.assertEqual(protokoll.STUNDEN, 72)
+
+        def alt(p, stunden):
+            os.utime(p, (um-stunden*stunde,)*2, follow_symlinks=False)
+            return Path(p)
+
+        def log(nr, stunden, **mehr):
+            """Ein Log mit diesen Feldern, wie es eine andere Fassung geschrieben haette. None = das Feld fehlt"""
+            ziel = self.orte.ordner/'Session Logs'/('hybridmac-log-20261225-1000%02d-hybrid-medium.zip' % nr)
+            with zipfile.ZipFile(ziel, 'w') as z:
+                z.writestr('summary.json', json.dumps({n: w for n, w in dict(dict(format=1, deleted_after_h=72), **mehr).items() if w is not None}))
+                z.writestr('summary.txt', 'x')
+            return alt(ziel, stunden)
+        echt = Path(protokoll.packen(self.lauf(bilder=400), self.orte)['path'])
+        with zipfile.ZipFile(echt) as z:
+            self.assertEqual(json.loads(z.read('summary.json'))['deleted_after_h'], 72)
+        self.assertEqual(protokoll.verfallen(self.orte), ([], []))
+        jung, frueher, ergebnis, ab = log(1, 71.9), log(2, 999, deleted_after_h=None), log(3, 999, deleted_after_h=None, benchmark_run=dict(finished=True)), log(4, 72.1)
+        kaputt = echt.with_name('hybridmac-log-20261225-100005-hybrid-medium.zip')
+        kaputt.write_bytes(b'PK kein ZIP')
+        fremd, link, ziel = echt.with_name('mein-log-von-damals.zip'), echt.with_name('hybridmac-log-20261225-100006-hybrid-medium.zip'), self.w/'woanders.zip'
+        fremd.write_bytes(ab.read_bytes())
+        ziel.write_bytes(ab.read_bytes())
+        link.symlink_to(ziel)
+        fertig, offen, bench, neu = (self.lauf(bilder=5, name='2026122%d-100000-000001_Hybrid_1' % i) for i in range(5, 9))
+        for r in (fertig, bench, neu):
+            (r/'fertig').touch()
+        ende = json.loads((bench/'Ende.json').read_text())
+        (bench/'Ende.json').write_text(json.dumps(dict(ende, benchmark=dict(fertig=True))))
+        for p in (kaputt, fremd, link, ziel, fertig/'fertig', bench/'fertig', offen/'Ende.json', echt):
+            alt(p, 100)
+        bleibt = {jung, frueher, ergebnis, kaputt, fremd, link, ziel, offen, bench, neu}
+        self.assertEqual((set(protokoll.verfallen(self.orte)[0]), protokoll.verfallen(self.orte)[1]), ({ab, echt}, [fertig]))
+        with lauf.allein(self.orte):            # ein Spiel laeuft: nichts geschieht, und niemand hoert davon
+            lauf.aufraeumen(self.orte)
+        self.assertTrue(all(p.exists() for p in {*bleibt, ab, echt, fertig}))
+        with mock.patch.object(Path, 'unlink', side_effect=PermissionError(1, 'Operation not permitted')):
+            lauf.aufraeumen(self.orte)          # ein Fehler dabei stoert niemanden
+        self.assertTrue(ab.exists())
+        # Wer noch etwas dazuschreibt, hat das Log weitere 72 Stunden
+        protokoll.notiz_dazu(echt, self.orte, 'It got slow.')
+        lauf.aufraeumen(self.orte)
+        self.assertEqual(({p for p in {*bleibt, echt} if not p.exists()}, ab.exists(), fertig.exists()), (set(), False, False))
+        # Zeigt der Ordner selbst woandershin, gehoert nichts darin uns
+        logs = echt.parent
+        logs.rename(self.w/'verschoben')
+        logs.symlink_to(self.w/'verschoben')
+        alt(self.w/'verschoben'/echt.name, 100)
+        self.assertEqual(protokoll.verfallen(self.orte)[0], [])
 
     def test_ordner_der_ersten_fassung(self):
         """Nach einem Absturz und einem Update liegt noch ein Laufordner der Fassung davor da. Der Knopf und der naechste Start packen auch ihn.

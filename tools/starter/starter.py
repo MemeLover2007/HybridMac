@@ -52,23 +52,24 @@ def json_zeile(wert):
 def auswahl_lesen(lage, klar=()):
     """Die zuletzt gewünschte Einstellung. Beim ersten Mal das Profil, das zu diesem Mac passt. `klar`: was jemand gerade selbst verlangt. Was dieser Mac gar
     nicht zeigt, zählt nicht: Die Datei kann von einem anderen kommen."""
+    lage.log_gewaehlt = 'log' in klar
     try:
         gemerkt = o.gemerkt(json.loads((lage.orte.ordner/'auswahl.json').read_text(encoding='utf-8')))
         wunsch = o.fertig({n: w for n, w in gemerkt.items() if o.gibt_es(n, lage.familie)})
     except (OSError, ValueError, TypeError, AttributeError):
         return profile.anwenden(profile.empfehlung(lage.geraet)[0], o.STANDARD)
-    return wunsch if 'controller' in klar else umstieg.gelesen(lage, wunsch)
+    return umstieg.gelesen(lage, wunsch, klar)
 
 
 def auswahl_merken(lage, wunsch):
-    """Gibt zurück, was jetzt gespeichert ist: Lässt sich der Umstieg von "Xbox" (umstieg.py) nicht festhalten, ist es weiter das."""
+    """Gibt zurück, was jetzt gespeichert ist: Lässt sich ein Umstieg (umstieg.py) nicht festhalten, ist es weiter der alte Wert."""
     ordner = lage.orte.ordner
     ordner.mkdir(parents=True, exist_ok=True)
     tmp = ordner/('auswahl.json.%d' % os.getpid())
     schreiben = lambda w: tmp.write_text(json.dumps(w, ensure_ascii=False, indent=1), encoding='utf-8')
     schreiben(wunsch)           # zuerst: Ist die Platte voll, bricht es hier ab, und der Merker bleibt weg
-    if not umstieg.festhalten(lage):
-        wunsch = dict(wunsch, controller='xbox')
+    vorher, wunsch = wunsch, umstieg.festhalten(lage, wunsch)
+    if wunsch != vorher:
         schreiben(wunsch)
     os.replace(tmp, ordner/'auswahl.json')
     if wunsch['m5_shaders'] == 'on':
@@ -178,6 +179,7 @@ def starten(args):
     if args.profile or args.version == 'original' or any(getattr(args, n, None) is not None for n in o.NACH_ID if n not in benchmark.FREI):
         raise ValueError('The benchmark always uses its own settings. Only --controller can be added.')
     _, wahl, saetze = wuenschen(args, lage, grund=benchmark.wunsch(args.benchmark, auswahl_lesen(lage)))      # nichts davon wird gemerkt
+    saetze = [s for s in saetze if s != umstieg.SATZ_LOG]       # hier läuft es immer mit
     if not args.for_app:        # im Fenster steht beides vor dem Start
         if sys.stdin.isatty():
             sagen('Benchmark, %s\n' % benchmark.ART[args.benchmark])
@@ -193,9 +195,10 @@ def starten(args):
 def umgebung_zeigen(args):
     """Für andere Werkzeuge: genau die Schalter, mit denen das Spiel hier startet. Grundlage ist das Profil "Standard", nicht die
     letzte Wahl, damit das Ergebnis immer gleich ist. Nur "M3/M4 Experimental Shader Speedup" kommt aus der letzten Wahl, denn davon hängt
-    fast jeder Shader ab. Was dieser Mac nicht kann, ist schon heraus: Dafür soll die Werkstatt auch keine Shader vorbereiten."""
+    fast jeder Shader ab. Was dieser Mac nicht kann, ist schon heraus: Dafür soll die Werkstatt auch keine Shader vorbereiten. Das Session log ist hier
+    aus wie immer: Es ändert keinen Shader, und so bekommt die Werkstatt dieselben Schalter wie vorher."""
     lage = Lage.lesen(args.pfade)
-    grund = dict(o.STANDARD, m5_shaders=auswahl_lesen(lage)['m5_shaders'])
+    grund = dict(o.STANDARD, log='off', m5_shaders=auswahl_lesen(lage)['m5_shaders'])
     e = umgebung.bauen(wuenschen(args, lage, grund=grund)[1], lage)[0]
     if args.json:
         json_zeile(e)
@@ -207,7 +210,7 @@ def umgebung_zeigen(args):
 
 def lage_zeigen(args):
     """Alles, was die App auf einen Blick braucht, als eine JSON-Zeile. Mit --popup hat jemand auf eines der Fenster aus kern/popups.py geantwortet."""
-    from kern import fenster, tasten
+    from kern import fenster, lauf, tasten
     sys.path.insert(0, str(UPDATE.parent))
     import update
     lage, knopf = Lage.lesen(args.pfade), popups.STELLT_EIN.get((args.popup, args.button), {})
@@ -222,6 +225,7 @@ def lage_zeigen(args):
             tasten.gezeigt(lage.orte).touch()
     if args.popup == 'm5_shaders':
         popups.gefragt(lage.orte).touch()
+    lauf.aufraeumen(lage.orte)          # Logs, deren 72 Stunden um sind
     if args.popup == 'update':          # auch bei "Update now": Bricht es ab, soll das Fenster nicht gleich wieder dastehen
         update.spaeter(lage.orte)
     json_zeile(fenster.aufbauen(lage, wunsch, update.stand(lage.orte), update.wartet(lage.orte)))
@@ -390,8 +394,9 @@ def logs(args):
         if not offen:
             raise ValueError('There is no session left whose log could be saved.')
         z = protokoll.packen(offen[0], orte, args.text or '')
-        from kern.lauf import wegwerfen
-        wegwerfen(orte, offen[0])
+        from kern import lauf
+        lauf.wegwerfen(orte, offen[0])
+        lauf.aufraeumen(orte)
     else:
         # Nur Dateien aus dem eigenen Ordner, gleich wie der Pfad geschrieben ist
         p = next((x for x in alle if not args.path or x.name == Path(args.path).name), None)

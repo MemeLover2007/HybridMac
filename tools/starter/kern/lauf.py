@@ -393,6 +393,21 @@ def aufheben(run, orte, wahl, meta, end):
                 '' if wache.FUER_APP else ': starter.py logs pack'), 'log', offer=str(run))
 
 
+def aufraeumen(orte, drin=False):
+    """Löscht, was seine 72 Stunden hinter sich hat (protokoll.verfallen), und nie während ein Spiel läuft. `drin`: Dieser Starter hält die Sperre schon. Geht etwas
+    schief, bleibt es liegen bis zum nächsten Mal: Weder das Fenster noch ein Start darf daran scheitern."""
+    try:
+        if any(protokoll.verfallen(orte)):
+            with contextlib.nullcontext() if drin else allein(orte):
+                logs, laeufe = protokoll.verfallen(orte)        # noch einmal: Vielleicht hat gerade jemand etwas dazugeschrieben
+                for p in logs:
+                    p.unlink()
+                for run in laeufe:
+                    wegwerfen(orte, run)
+    except Exception:       # auch ein Fehler von uns, wie beim Packen
+        pass
+
+
 def nachholen(orte):
     """Was frühere Läufe liegen ließen, weil der Mac ausging oder der Starter beendet wurde: Spielstand retten, dann aufräumen.
     Läufe mit Fehler ohne Log bleiben, aber nur die drei neuesten. Rückgabe: Ging der Mac mit "M3/M4 Experimental Shader Speedup" aus? Dann kam
@@ -453,6 +468,7 @@ def starten(lage, wahl, saetze=(), melden=False, bench=None):
     with allein(orte):
         if nachholen(orte):
             wahl = dict(wahl, m5_shaders='off')         # gleich für diesen Start
+        aufraeumen(orte, drin=True)
         vorbedingungen(lage, wahl, bench)
         run = orte.laeufe/('%s_%s_%d' % (dt.datetime.now().strftime('%Y%m%d-%H%M%S-%f'), o.zeigen('version', wahl['version']), os.getpid()))
         e, angaben = umgebung.bauen(wahl, lage, run) if eigene else (original.umgebung(orte, wahl), {})
@@ -493,6 +509,7 @@ def starten(lage, wahl, saetze=(), melden=False, bench=None):
             else:
                 wegwerfen(orte, run)        # das Spiel lief hier nie, die Kopien braucht niemand
         aufheben(run, orte, wahl, meta, end)
+        aufraeumen(orte, drin=True)
         if (end.get('benchmark') or {}).get('fertig') and not melden:
             wache.sagen('The result, and a message that is filled in: ./Start.command logs report')
     code = end.get('game_exit')

@@ -42,7 +42,7 @@ class Basis(unittest.TestCase):
         fremd.start()
         self.addCleanup(fremd.stop)
         self.neu_lesen()
-        self.wahl = dict(o.STANDARD, version=self.fassung)
+        self.wahl = dict(o.STANDARD, version=self.fassung, log='off')
 
     def neu_lesen(self):
         self.lage = Lage(Orte.lesen(self.pfade), dict(geraet=GERAET, optionen={}))
@@ -58,8 +58,11 @@ class Basis(unittest.TestCase):
         return sorted(p for p in o_.glob('2*_*')) if o_.is_dir() else []
 
     def starten(self, *mehr, art='gut', nach=None):
-        """Startet den echten Starter als eigenes Programm. Rueckgabe: (Code, Meldungen, Laufordner oder None)"""
+        """Startet den echten Starter als eigenes Programm. Rueckgabe: (Code, Meldungen, Laufordner oder None). Ohne Log, solange `mehr` nichts anderes sagt: Mit
+        einem ist der Laufordner danach weg"""
         self.drehbuch(art)
+        if not {'--log', '--benchmark'}.intersection(mehr):
+            mehr = (*mehr, '--log', 'off')
         p = sp.Popen(self.befehl('start', '--profile', 'standard', '--version', self.fassung, '--for-app', *mehr), stdout=sp.PIPE,
                      stderr=sp.STDOUT, text=True, start_new_session=True)
         if nach:
@@ -118,6 +121,20 @@ class Lauf(Basis):
         self.assertEqual((code, run), (0, None), zeilen)
         self.assertFalse(self.art(zeilen, 'log'))
         self.assertFalse((self.w/'zustand/Session Logs').exists())
+
+    def test_logs_gehen_nach_72_stunden(self):
+        """Vor jedem Start, nach dem Packen, und wenn das Fenster nachsieht"""
+        ordner, frueher = self.w/'zustand/Session Logs', time.time()-73*3600
+        self.assertEqual(self.starten('--log', 'on')[0], 0)
+        erstes = next(ordner.iterdir())
+        os.utime(erstes, (frueher, frueher))
+        self.assertEqual(self.starten('--log', 'on')[0], 0)
+        self.assertFalse(erstes.exists())
+        zweites = next(ordner.iterdir())
+        self.assertEqual(len(json.loads(self.rufen('state', '--json')[1].splitlines()[-1])['logs']['list']), 1)
+        os.utime(zweites, (frueher, frueher))
+        self.assertEqual(json.loads(self.rufen('state', '--json')[1].splitlines()[-1])['logs']['list'], [])
+        self.assertFalse(zweites.exists())
 
     def test_privater_ordner_vom_anderen_mac(self):
         """Nur nach nur-lokal kopiert, kein Schalter, kein Eintrag. Die Plaene von FSR 4 nennen noch die Orte des anderen Macs."""

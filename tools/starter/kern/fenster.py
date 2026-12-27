@@ -24,7 +24,7 @@ def knoepfe(x, wahl, lage):
 def option(x, wahl, lage):
     wert = wahl[x.id]
     satz = o.stand(x.id, wert, wahl, lage)[1]
-    statt = {wert: s for s in umstieg.saetze(lage, wahl) if x.id == 'controller'}
+    statt = {wert: umstieg.LOG_AN if x.id == 'log' else s for s in [umstieg.satz(lage, wahl, x.id)] if s}      # beim Log steht der Schalter schon daneben
     if x.id == 'controller' and wahl['version'] != 'original' and umstieg.aelter(lage):
         statt = dict(dualsense=umstieg.NUR_DUALSENSE)
     r = x.regler
@@ -103,6 +103,7 @@ def aufbauen(lage, wunsch, updates=None, neu=None):
         if any(hier[n] != p['settings'][n] for n in o.IM_PROFIL):
             return False, 'Parts missing, not tested'
         return (True, 'Tested') if o.stand('fsr4', hier['fsr4'], hier, lage)[0] == o.TESTED else (False, 'Not tested yet with the title notes from Setup')
+    saetze = [s for s in [umstieg.satz(lage, wahl, 'log')] if s]+saetze       # bei der Option steht er auch, aber die ist auf einer anderen Seite
     return dict(
         v=1, repo=str(REPO), mac=dict(line=lage.zeile(), missing=[dict(name=n, reason=s) for n, s in lage.fehlliste(wahl)],
                                       hanglog='' if fuer_original else ' '.join(x for x in (umgebung.hanglog_text(lage), umgebung.speedlog_text(lage)) if x)),

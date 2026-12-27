@@ -92,6 +92,7 @@ class Lage:
         self.chip = str(self.geraet.get('chip') or 'unknown chip')
         self.familie = self.geraet.get('familie')
         self.umgestellt = False         # war die gespeicherte Auswahl noch "Xbox" und gilt jetzt als "Controller"? (umstieg.py)
+        self.log_umgestellt = self.log_gewaehlt = False         # ebenso: war das Session log noch aus wie frueher? Oder sagt gerade jemand selbst, wie er es will?
         self.merker = {}
 
     @classmethod

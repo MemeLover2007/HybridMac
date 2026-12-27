@@ -328,7 +328,7 @@ def zusammenfassung(run, orte, d, notiz):
         thermal_max=max((int(z['thermal']) for z in ram), default=0), power=dict(start=start.get('strom') or {}, end=end.get('strom') or {}),
         other_programs={k: v for k, v in (start.get('fremdlast') or {}).items() if k != 'programme' or not strecke},        # ihre Namen gehen niemanden etwas an
         guard=dict(confirmed=bool(p.get('schutz')), longest_gap_s=w.get('laengste_pause_s'), finished_buffers=w.get('auftraege'), dropouts_survived=w.get('weiter', 0), without_rays=bool(w.get('ohne_strahlen')), at_the_end=bool(w.get('zuletzt')),
-                   step=angaben.get('vorsicht')),
+                   step=angaben.get('vorsicht'), trial=angaben.get('versuch') or ''),
         messages=[dict(count=n, text=t) for t, n in d['meldungen'].most_common(40)], switches=schalter)
 
 
@@ -358,6 +358,9 @@ def als_text(s):
         z.append('Hang log   on, it costs '+umgebung.HANGLOG_KOSTET)
     if s.get('speed_log'):
         z.append('Speed log  on, it costs %s; %s' % (umgebung.SPEEDLOG_KOSTET, zeittafel.verweis(s['speed_log'])))
+    versuch = umgebung.versuch_text(s['guard'].get('trial'), s['switches'])
+    if versuch:
+        z.append('On trial   '+versuch)
     z.append('')
     z += ['  %-20s %s' % (o.NACH_ID[n].titel, o.zeigen(n, v)) for n, v in s['settings'].items() if n in o.NACH_ID]
     if s['rendered'] and s['output']:

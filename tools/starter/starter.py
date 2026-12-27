@@ -17,6 +17,7 @@ Runs with Apple's own Python (/usr/bin/python3, 3.9 or newer), without extra pac
   starter.py fsr4 [FOLDER]             take over the FSR 4 runtime of a WinMac on this Mac, or of the folder you name, and build it in
   starter.py setup   [options]         build what is missing here, for example the Hybrid. Asks once, before it downloads anything
   starter.py alias   [0|1|2|3|auto]    for a test when the graphics chip hangs: how memory with two addresses is kept the same (docs/tuning.md)
+  starter.py trial   [NAME|off]        for a test when the graphics chip drops out now and then: one switch different, until off (docs/tuning.md)
   starter.py hanglog [on|off]          for someone whose graphics chip hangs now and then: the session log says where it stopped (docs/tuning.md)
   starter.py speedlog [on|off]         for someone whose Mac is slower than it should be: the session log gets a table of what takes how long on the graphics chip
   starter.py env --json                only the switches of the game (for tools/shader-werkstatt)
@@ -289,6 +290,25 @@ def speedlog(args):
                    'benchmark, or of a session with "Session log" on, then gets a table of what takes how long on the graphics chip. It costs %s.' % umgebung.SPEEDLOG_KOSTET)
 
 
+def versuch_waehlen(args):
+    """Für jemanden, dessen Grafikkarte ab und zu aussetzt: gilt ab dem nächsten Start, auch aus dem Fenster, bis `off`."""
+    lage = Lage.lesen(args.pfade)
+    datei = umgebung.versuch_datei(lage.orte)
+    if args.value == 'off':
+        datei.unlink(missing_ok=True)
+    elif args.value:
+        datei.parent.mkdir(parents=True, exist_ok=True)
+        datei.write_text(args.value+'\n', encoding='utf-8')
+    sagen(umgebung.versuch_satz(lage, umgebung.bauen(auswahl_lesen(lage), lage)[1]) or 'Nothing is on trial.')
+    if args.value:
+        sagen('This counts from the next start of the game.')
+        return 0
+    sagen('\nIf the graphics chip drops out now and then, you can try one of these. Nobody knows yet whether it helps.')
+    for name, (schalter, wert, was, kosten) in umgebung.VERSUCHE.items():
+        sagen('  ./Start.command trial %-10s %s. On an M5 Pro it costs %s. (%s=%s)' % (name, was[0].upper()+was[1:], kosten, schalter, wert))
+    return 0
+
+
 def shader(args):
     from kern import werkstatt
     orte = Orte.lesen(args.pfade)
@@ -450,6 +470,9 @@ def parser():
     q = u.add_parser('speedlog', help='for someone whose Mac is slower than it should be: the session log gets a table of what takes how long on the graphics chip. on, off, or nothing to see what holds')
     q.add_argument('value', choices=('on', 'off'), nargs='?')
     q.set_defaults(los=speedlog)
+    q = u.add_parser('trial', help='for a test when the graphics chip drops out now and then: one switch different, until off. Without a name it says what holds and what there is')
+    q.add_argument('value', choices=(*umgebung.VERSUCHE, 'off'), nargs='?')
+    q.set_defaults(los=versuch_waehlen)
     q = u.add_parser('shaders', help='shaders for this graphics chip')
     q.add_argument('what', choices=('status', 'all', 'warm'))
     q.set_defaults(los=shader)

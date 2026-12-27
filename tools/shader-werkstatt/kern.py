@@ -49,10 +49,10 @@ NUR_FAHRT = re.compile(r'WINMAC_(OFFSCREEN\w*|PROBE_FINISH|KEYS|PAD_SCRIPT|HOST_
 WIE_FRUEHER = {'WINMAC_MOUSE_PAD': '0', 'WINMAC_METALFX_FG': '0', 'WINMAC_METALFX_FG_CLEAN': '0', 'WINMAC_WATCH_SUBPAGES': '1',
                'WINMAC_M4_VIS_ALIAS': '1', 'WINMAC_METAL_DIRECT_INDIRECT_COMPUTE': '1'}
 # Ebenso wenig, wo und in welcher Folge die Karte die Raytracing-Strukturen baut und wie gross die Haufen fuer Puffer sind. Auf M3 und M4 stellten Fassungen bis
-# 2026-12-26-6 das nach zwei Aussetzern der Karte um. Und der letzte misst nur (`hanglog on` und `speedlog on`). Hier nur, wo es den Schalter gibt: Ohne Raytracing fehlen
-# die ersten vier, und so zaehlten sie auch
+# 2026-12-26-6 das nach zwei Aussetzern der Karte um, und "./Start.command trial" stellt den ersten oder einen der letzten zwei um: ob vor der Objektauswahl der Prozessor
+# oder die Karte wartet. Und einer misst nur (`hanglog on` und `speedlog on`). Hier nur, wo es den Schalter gibt: Ohne Raytracing fehlen die ersten vier, und so zaehlten sie auch
 WIE_SONST = {'WINMAC_M4_RT_QUEUE2': '1', 'WINMAC_M4_RT_NEBEN': '1', 'WINMAC_M4_RT_TOPS': '1', 'WINMAC_M4_RT_KETTE': '59', 'WINMAC_METAL_BUF_HEAP_MB': '32',
-             'WINMAC_M4_PASS_PROFILE': '0'}
+             'WINMAC_M4_PASS_PROFILE': '0', 'WINMAC_DRAIN_BEFORE': '4fb41636:cut', 'WINMAC_M4_K_DRAIN_EVENT': '0'}
 
 
 STILLE = 900         # Sekunden: Sagt unser Programm so lange nichts, haengt es und wird beendet

@@ -224,6 +224,7 @@ def text(s, b, szene, notiz=''):
           *['hang log: on, it costs '+umgebung.HANGLOG_KOSTET]*umgebung.mit_hanglog(s['switches']),
           *['speed log: on, it costs %s, so this Mac is faster without it; %s' % (umgebung.SPEEDLOG_KOSTET, x) for x in [zeittafel.verweis(s.get('speed_log'))] if x],
           *['precautions against hangs, '+re.sub('WINMAC_(M4_)?', '', x) for x in [umgebung.stufe_text(s['guard'].get('step'), s['switches'])] if x],
+          *['on trial against dropouts, '+re.sub('WINMAC_(M4_)?', '', x) for x in [umgebung.versuch_text(s['guard'].get('trial'), s['switches'])] if x],
           'duration=%dm n=%d min=%s p5=%s p10=%s med=%s mean=%s >=20:%d%% >=25:%d%% >=30:%d%%' % (
               MESSEN_S//60 if fest else b['seconds']//60, f['n'], f['min'], f['p5'], f['p10'], f['median'], f['mean'], f['from_20_pct'], f['from_25_pct'], f['from_30_pct']),
           'native_fps=%s median_fps=%s frame_ms=%s gpu_ms=%s | %d frames in %d s' % (b['average_fps'], b['median_fps'], b['median_ms'], b['gpu_ms'], b['frames'], b['seconds']),

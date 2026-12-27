@@ -292,6 +292,32 @@ Many programs of the game only find out on the graphics chip how much the next o
 In a small test of ours on the same Mac `1` read all of 23,680 numbers right as well, so there `2` is a rule kept and no fault mended. A number from the frame before would
 leave things out for one frame, or show them where they were. Whether it plays a part in the dropouts on M3 and M4 is open.
 
+### Three things to try when the graphics chip drops out (`trial`)
+
+On some Macs with an M3 or M4 the picture stands still for half a second now and then, and the game goes on. The session log counts that as a dropout. Nobody knows the
+cause, and our M5 Pro does not do it. If yours does and you want to help, `trial` changes exactly one switch, so that you and we can see whether it matters. Begin with
+`wait`:
+
+```bash
+./Start.command trial wait       # or wait-gpu, or one-queue
+./Start.command trial            # says what holds, and what there is to try
+./Start.command trial off        # back to what this Mac gets
+```
+
+| Name | The switch | What it does | Why this one | What it costs on an M5 Pro |
+|---|---|---|---|---|
+| `wait` | `WINMAC_DRAIN_BEFORE` without `:cut` | Twice a frame, before the chip works out what is out of sight, the processor waits until the chip has done all it was given so far. Otherwise it only hands that over and goes on | The original WinMac has it as `WINMAC_WAIT_FOR_CULL=1`. It was on in the longest sessions without a dropout that people with an M3 or M4 reported there. Other switches were different too, so that may be chance | 0.97 ± 0.12 ms from one frame to the next, about 3 % |
+| `wait-gpu` | `WINMAC_M4_K_DRAIN_EVENT=1` | The same wait, but on the chip: it begins nothing new in the main queue before it is through with what it had there. The processor goes on | If `wait` helps, this may do as well, for nothing. In the original project it was not enough by itself: with it on, an M4 Max still dropped out | Nothing we could measure |
+| `one-queue` | `WINMAC_M4_RT_QUEUE2=0` | The ray tracing structures are built in the same queue of the chip as the rest of the frame. Otherwise a second queue builds them, and the two wait for each other | Another project had hangs on an M3 Ultra with two busy queues, and none with one. We do not expect much from it: in the dropouts we have looked at, only work of the main queue was lost | 0.85 ± 0.09 ms of the chip a frame |
+
+It holds from the next start on, also for the app, and changes no file in this folder. A new name takes the place of the one before. Shaders stay valid, and whatever has to
+wait for something still waits for it. The summary of the session log, the report and the benchmark say when something was on trial.
+
+**How long is long enough?** That depends on how often it happened before, so play 20 minutes without `trial` first, then 20 minutes with it, in the same part of the city and
+with the same settings. The line `Dropouts` in the summary of the session log has the number. Where it happened every three minutes, 10 minutes without one are still chance one
+time in 20, 15 minutes one time in 100, 20 minutes one time in 400. One dropout during the trial is enough to know that this switch alone does not end them. The four minutes of
+the benchmark show what it costs, and say nothing about dropouts.
+
 ## 6. Picture and speed
 
 | Variable | Default | Effect |
@@ -411,7 +437,7 @@ A value the option does not take is reported in the log and ignored. Keys from o
 | Skin or other surfaces in one flat colour, `BCPack requests fail` in the log | The BCPack tables did not load: unset `WINMAC_BCPACK_TABLES`, or check the file it names (section 6) |
 | Very slow first minutes | Shaders are being translated; watch the counter's `Shaders N left` |
 | Black window | `WINMAC_METAL_RETINA=0` |
-| On an M3 or M4 the picture stops for half a second and the game ends or goes black, `Metal 4 frame failed` in the log | Mostly the game goes on by itself. If it happens often, please send us the session log. `./Start.command hanglog on` helps us find the reason. More: section 5 |
+| On an M3 or M4 the picture stops for half a second and the game ends or goes black, `Metal 4 frame failed` in the log | Mostly the game goes on by itself. If it happens often, please send us the session log. `./Start.command hanglog on` helps us find the reason. More, and three things to try: section 5 |
 | Runs slow down after hours of play | App Nap or the wire limit: see [SLOW-RUNS.md](SLOW-RUNS.md) |
 | A pad is not seen | [macos.md](macos.md), game controllers |
 

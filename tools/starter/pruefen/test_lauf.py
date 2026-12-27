@@ -463,6 +463,19 @@ class Weiter(Basis):
         gewaehlt.write_text('0')
         self.assertEqual(start(), ('0', 0, []))
 
+    def test_versuch_gilt_im_spiel(self):
+        """Was "trial" sagt, kommt beim Spiel an, und das Protokoll der Sitzung nennt es. Danach und nach "off" ist es wieder wie vorher"""
+        ist = []
+        for wort in ((), ('wait',), ('off',)):
+            if wort:
+                self.assertEqual(self.rufen('trial', *wort)[0], 0)
+            code, zeilen, run = self.starten(art='weiter')         # danach bleibt der Ordner der Sitzung liegen, bis das Protokoll gepackt ist
+            self.assertEqual(code, 0, zeilen)
+            e = json.loads((run/'env.json').read_text())
+            text = json.loads(self.rufen('logs', 'pack', '--json')[1])['summary']
+            ist.append((e['WINMAC_DRAIN_BEFORE'], [z for z in text.split('\n') if z.startswith('On trial')]))
+        self.assertEqual(ist, [('4fb41636:cut', []), ('4fb41636', ['On trial   wait: WINMAC_DRAIN_BEFORE=4fb41636']), ('4fb41636:cut', [])])
+
     def test_ohne_strahlen_geht_es_auch_weiter(self):
         """Der zweite Fehler traf Auftraege, die Strahlenstrukturen bauten: zwei Aussetzer, und danach steht da, dass die Strahlen seitdem fehlten"""
         code, zeilen, run = self.starten(art='strahlen')

@@ -1,15 +1,15 @@
 {"v": 1, "updates": [
  {"id": "2026-12-27",
   "changes": [
-   {"text": "Click Make native once: faster shaders, and nine faulty ones repaired.", "chips": "all"},
+   {"text": "Click Make native once: faster shaders, and on an M5 nine repaired ones.", "chips": "all"},
    {"text": "M3 and M4: after a dropout the game no longer gets slower and slower.", "chips": ["M3", "M4"]},
    {"text": "M3 and M4 now wait twice a frame: maybe fewer dropouts. Tell us.", "chips": ["M3", "M4"]},
-   {"text": "FSR 4 is faster on the M1 to M4: your Mac picks its best steps itself.", "chips": ["M1", "M2", "M3", "M4"]},
+   {"text": "FSR 4 may be faster on the M1 to M4: your Mac picks its best steps.", "chips": ["M1", "M2", "M3", "M4"]},
    {"text": "New: a strip that shows which key is which button. Under Play with.", "chips": "all"},
    {"text": "Pools and rivers: the game now gets the water's real current.", "chips": "all"},
    {"text": "Freezes of four seconds: their likely cause is gone. Tell us if not.", "chips": "all"},
    {"text": "Lamps at night: no dark squares that come and go. Tell us if not.", "chips": "all"}],
-  "recommended": {"chips": "all", "why": "Faster shaders, most of all on M3 and M4, and four things that players told us about are mended."}},
+  "recommended": {"chips": "all", "why": "Faster shaders, probably most on M3 and M4, and four faults that players told us about should be gone."}},
  {"id": "2026-12-26-6",
   "changes": [
    {"text": "\"Go back\" now makes everything as it was before an update.", "chips": "all"},

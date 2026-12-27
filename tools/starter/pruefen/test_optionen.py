@@ -655,14 +655,14 @@ class Regeln(unittest.TestCase):
         self.assertEqual(o.sperre('frame_generation', 'redstone', o.STANDARD, mac(privat=False)), OHNE_REDSTONE)
 
     def test_redstone_texte(self):
-        """Kein Versprechen: mit der Series S wurde es gefahren, mit der Series X noch nicht, und das steht dabei"""
+        """Gefahren wurde es mit beiden Konsolen, bei der Größe ab Werk. Dort steht kein Vorbehalt mehr"""
         x, lage = o.NACH_ID['frame_generation'], self.redstone_mac()
         for teil in ('the game gets no faster', 'The map and other displays stay as they are.', 'F10 switches it.'):
             self.assertIn(teil, x.text)
-        for konsole, soll in (('s', (o.TESTED, '', '')), ('x', (o.UNTESTED, 'untested', 'It was only driven with Series S.'))):
+        for konsole in ('s', 'x'):
             wahl = dict(o.STANDARD, console=konsole, frame_generation='redstone')
             z = next(y for y in fenster.aufbauen(lage, wahl)['options'] if y['id'] == x.id)
-            self.assertEqual((o.stand(x.id, 'redstone', wahl)[0], z['badge'], z['remark']), soll)
+            self.assertEqual((o.stand(x.id, 'redstone', wahl)[0], z['badge'], z['remark']), (o.TESTED, '', ''))
 
     def test_zwischenbilder_gehoeren_zu_keinem_profil(self):
         """Wer sie an-, aus- oder umstellt, faehrt weiter "Standard". Und wer das Profil wechselt, behaelt sie"""
@@ -682,7 +682,7 @@ class Regeln(unittest.TestCase):
                 z = next(y for y in fenster.aufbauen(lage, wahl)['options'] if y['id'] == 'frame_generation')
                 self.assertEqual((z['value'], [w['blocked'] for w in z['values']]), (art, ['']*3), name)
                 if art == 'redstone':
-                    self.assertEqual((z['badge'], z['remark']), ('untested', hinweis) if vor else ('', '') if wahl['console'] == 's' else ('untested', 'It was only driven with Series S.'), name)
+                    self.assertEqual((z['badge'], z['remark']), ('untested', hinweis) if vor else ('', ''), name)
                 else:
                     self.assertNotIn('Redstone', z['remark'])
         for chip, familie, ms in (('Apple M1', 1007, 12), ('Apple M1 Ultra', 1007, 4), ('Apple M2 Pro', 1008, 5), ('Apple M3', 1009, 8), ('Apple M4 Max', 1009, 2), ('Apple M4', 1009, 6), ('?', 1008, 9)):
@@ -851,7 +851,7 @@ class Regeln(unittest.TestCase):
         for x in o.OPTIONEN:
             for w in werte(x):
                 wahl = o.angepasst(dict(o.STANDARD, **{x.id: w}))[0]
-                if wahl[x.id] == w and w != o.STANDARD[x.id] and (x.id, w) not in (('console', 's'), ('frame_generation', 'on'), ('hud', 'off'), ('log_level', 'high')):
+                if wahl[x.id] == w and w != o.STANDARD[x.id] and (x.id, w) not in (('console', 's'), ('frame_generation', 'on'), ('frame_generation', 'redstone'), ('hud', 'off'), ('log_level', 'high')):
                     stand, satz = o.stand(x.id, w, wahl)
                     self.assertNotEqual(stand, o.TESTED, (x.id, w))
                     self.assertTrue(satz.endswith('.'), (x.id, w))

@@ -436,8 +436,6 @@ def stand(name, wert, wahl, lage=None):
         return UNTESTED, 'The switch is in the source, nobody has used it yet.'
     if (name, wert) == ('frame_generation', 'redstone') and lage is not None and lage.redstone_laenger():
         return UNTESTED, lage.redstone_laenger()
-    if (name, wert) == ('frame_generation', 'redstone') and not s:
-        return UNTESTED, 'It was only driven with Series S.'
     if name == 'frame_generation' and wert != 'off' and neue_groesse(wahl):
         return UNTESTED, 'Nobody has played with it at this size yet.'
     if name == 'frame_generation' and wert != 'off' and wahl['frame_rate'] != '30':

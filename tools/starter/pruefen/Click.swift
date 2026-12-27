@@ -611,10 +611,10 @@ extension Click {
         check("a new HybridMac begins with it, as Standard", fresh.choice["frame_generation"] == .name("redstone") && fresh.profile == "standard")
         for (name, title, choice) in [("redstone", "AMD Redstone", ""), ("redstone", "AMD Redstone", "\"console\": \"s\", "), ("on", "Apple MetalFX", "")] {
             let status = try await full.ask(["state", "--json", "--choice", "{\(choice)\"frame_generation\": \"\(name)\"}"], as: Status.self)
-            let page = Lines(PicturePage(), Starter(status: status, shaders: nil)), untested = page.texts.contains { $0.hasSuffix("It was only driven with Series S.") }
+            let page = Lines(PicturePage(), Starter(status: status, shaders: nil))
             check("\(title): the menu ticks it, and the card recommends AMD Redstone", page.menus.joined().filter { $0.state == .on }.map(\.title).contains(title)
                 && page.texts.contains { $0.contains(" Recommended for your M5 Pro: AMD Redstone.") } && !page.texts.contains { $0.hasPrefix("FG ") }
-                && untested == (name == "redstone" && choice.isEmpty) && status.option("frame_generation")!.values.allSatisfy(\.blocked.isEmpty))
+                && !page.texts.contains { $0.contains("only driven with Series") } && status.option("frame_generation")!.values.allSatisfy(\.blocked.isEmpty))
             states.append(("\(title) with\(choice.isEmpty ? " Series X" : " Series S")", status.but(start: .init(ok: true, reason: ""), blocked: "")))
         }
         // On a chip before the M5 the card says more, and no value is grey for it

@@ -248,6 +248,11 @@ fn normalize_camera(
     (near, far, fov_deg, dt_s)
 }
 
+/// For the log: format, width and height of a mask the title gives, or none.
+fn given(mask: &Resource) -> Option<[u32; 3]> {
+    (!mask.resource.is_null()).then(|| [mask.description[1], mask.description[2], mask.description[3]])
+}
+
 extern "C" fn ffxDispatch(context: *mut *mut c_void, desc: *mut Header) -> u32 {
     if context.is_null() || desc.is_null() { return PARAMETER; }
     // SAFETY: The application passes an active context and a dispatch descriptor.
@@ -305,7 +310,8 @@ extern "C" fn ffxDispatch(context: *mut *mut c_void, desc: *mut Header) -> u32 {
             once!(warn, ?input, ?output, "MetalFX upscaling rejected the resources");
             return PARAMETER;
         }
-        once!(info, ?m, ?input, ?output, "Metal upscaling recorded");
+        // The scaler gets the first mask. The second, for what one can see through, goes nowhere yet: does a title have one at all?
+        once!(info, ?m, ?input, ?output, reactive = ?given(&d.resources[4]), see_through = ?given(&d.resources[5]), "Metal upscaling recorded");
     }
     OK
 }
@@ -320,7 +326,15 @@ pub(super) fn module() -> HleModule {
 
 #[cfg(test)]
 mod tests {
-    use super::{UpscaleMode, jitter_offset, jitter_phases, mode_for, normalize_camera, selected_for};
+    use super::{Resource, UpscaleMode, given, jitter_offset, jitter_phases, mode_for, normalize_camera, selected_for};
+
+    #[test]
+    fn the_log_says_which_masks_the_title_gives() {
+        let mut mask = Resource { resource: std::ptr::null_mut(), description: [2, 61, 1280, 720, 1, 1, 0, 0], state: 0 };
+        assert_eq!(given(&mask), None);
+        mask.resource = std::ptr::dangling_mut::<u8>().cast();
+        assert_eq!(given(&mask), Some([61, 1280, 720]));
+    }
 
     #[test]
     fn the_metalfx_stand_in_is_asked_for_by_name_on_metal() {

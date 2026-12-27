@@ -4672,6 +4672,9 @@ static id<MTLTexture> rs_depth[2], rs_motion, rs_out;     // the depth of this p
 static u64 rs_depth_w[2], rs_depth_h[2], rs_depth_fmt[2], rs_depth_usage[2];
 static int rs_turn;                    // which of the two is this picture's
 static u64 rs_depth_no[2], rs_depth_count, rs_depth_used;     // which picture each is of; `used`: the one of the last picture given to Redstone
+static id<MTLBuffer> rs_wires;         // the whole wires of a picture (wire-overlay.h), and which picture's: written with its upscale, read at its present
+static u64 rs_wires_no;
+static uint32_t rs_wires_size[2];      // of the picture they are on
 static u64 rs_motion_w, rs_motion_h, rs_motion_fmt, rs_motion_usage;
 static u64 rs_out_w, rs_out_h, rs_out_fmt, rs_out_usage;
 
@@ -6720,6 +6723,8 @@ static int rs_make(id<MTLCommandBuffer> cb, id<MTLTexture> now, id<MTLTexture> b
     id<MTLTexture> depth = rs_depth[rs_turn], old = own && !fresh && rs_depth_no[!rs_turn] == rs_depth_used ? rs_depth[!rs_turn] : nil;
     struct redstone_picture r = { .now = now, .before = before, .depth = depth, .depth_before = old, .motion = rs_motion, .out = rs_out,
                                   .fence = fence, .fov = fg_snap_fov, .reset = fresh };
+    // Whole wires only with the last step of our own: AMD's goes by motion at half and by weights at three eighths of the size and hardly gains by them.
+    if (own && rs_wires && rs_wires_no == rs_depth_no[rs_turn] && rs_wires_size[0] == now.width && rs_wires_size[1] == now.height) r.wires = rs_wires;
     r.take = redstone_take_args((uint32_t)depth.width, (uint32_t)depth.height, 1, 1, fg_snap_near, fg_snap_far, fg_snap_depth_rev);
     char why[256] = "";
     const int made = redstone_make(cb, &r, why, sizeof why);
@@ -15995,7 +16000,13 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
                 if (len != 7) { ok = 0; break; }
                 id<MTLTexture> cov_tex = o[0] ? OBJ(o[0]) : nil;
                 id<MTLTexture> dst_tex = o[1] ? OBJ(o[1]) : nil;
-                id<MTLComputePipelineState> wp_pipe = dst_tex ? wire_resolve_pipeline(dst_tex.pixelFormat == MTLPixelFormatR32Uint) : nil;
+                int listed = 0;
+                // AMD Redstone's depth and motion were taken from the upscale just ahead of this: it gets every pixel of a wire as well.
+                if (cov_tex.pixelFormat == MTLPixelFormatRGBA16Float && fg_snap_depth_rev && atomic_load_explicit(&fg_snap_valid, memory_order_acquire) == 2) {
+                    if (!rs_wires) rs_wires = [device newBufferWithLength:REDSTONE_WIRES_BYTES options:MTLResourceStorageModePrivate | MTLResourceHazardTrackingModeUntracked];
+                    listed = rs_wires != nil && wire_program(WIRES_BEGIN) != nil;
+                }
+                id<MTLComputePipelineState> wp_pipe = dst_tex ? wire_resolve_pipeline(dst_tex.pixelFormat == MTLPixelFormatR32Uint, listed) : nil;
                 if (!cov_tex || !wp_pipe) break;
                 struct wire_resolve_params wp = {
                     { (uint32_t)(o[2] & 0xffffffffull), (uint32_t)(o[2] >> 32) },
@@ -16006,11 +16017,26 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
                 if (!sga) { ok = 0; break; }
                 M4_COMPUTE;
                 M4_C_BARRIER(MTLStageDispatch);
+                if (listed) {
+                    m4_ensure_resident(rs_wires);
+                    [ce4 setComputePipelineState:wire_program(WIRES_BEGIN)];
+                    M4_RESET_COMPUTE_CACHE(); m4_inval_arg_c();
+                    [m4_arg_c setAddress:rs_wires.gpuAddress atIndex:1];
+                    [ce4 dispatchThreadgroups:MTLSizeMake(1, 1, 1) threadsPerThreadgroup:MTLSizeMake(4, 1, 1)];
+                    if (prof_slot >= 0) { prof_c_ops++; prof_c_other++; }
+                    m4_c_dirty |= MTLStageDispatch;
+                    m4_c_used |= MTLStageDispatch;
+                    M4_C_BARRIER(MTLStageDispatch);
+                    rs_wires_no = rs_depth_no[rs_turn];
+                    rs_wires_size[0] = wp.size[0];
+                    rs_wires_size[1] = wp.size[1];
+                }
                 [ce4 setComputePipelineState:wp_pipe];
                 M4_RESET_COMPUTE_CACHE(); m4_inval_arg_c();
                 [m4_arg_c setTexture:cov_tex.gpuResourceID atIndex:0];
                 [m4_arg_c setTexture:dst_tex.gpuResourceID atIndex:1];
                 [m4_arg_c setAddress:sga atIndex:0];
+                if (listed) [m4_arg_c setAddress:rs_wires.gpuAddress atIndex:1];
                 [ce4 dispatchThreadgroups:MTLSizeMake((wp.size[0] + 7) / 8, (wp.size[1] + 7) / 8, 1)
                     threadsPerThreadgroup:MTLSizeMake(8, 8, 1)];
                 if (prof_slot >= 0) { prof_c_ops++; prof_c_other++; }

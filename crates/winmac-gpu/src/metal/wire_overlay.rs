@@ -14,9 +14,14 @@
 //! darkens the upscaled colour toward the wire colour by that coverage, in a tone-mapped space, so a
 //! sub-pixel wire against bright sky stays a smooth, anti-aliased line once the title tone-maps.
 //!
+//! AMD Redstone makes its pictures in between from depth and motion at render size, where such a wire is there only in places: it comes
+//! out in pieces. With Redstone's files there the coverage target keeps in its alpha how near each wire is, and the resolve hands the
+//! whole wires on to it ([`keeps_depth`]).
+//!
 //! Adapted from earlier GPL-3.0-or-later projects (see NOTICE).
 //!
 //! Switches (read once):
+//! - `WINMAC_WIRE_MOTION=0`: AMD Redstone does not get the whole wires.
 //! - `WINMAC_WIRE_OVERLAY=1`: on (off by default; unset or `0`: off).
 //! - `WINMAC_WIRE_OVERLAY_COLOR=r,g,b` (or one value): linear colour wires darken toward (0.05).
 //! - `WINMAC_WIRE_OVERLAY_SAMPLES=1|4|9`: draws per wire at sub-pixel offsets (9, a 3x3 grid).
@@ -98,6 +103,22 @@ fn sample_offsets(n: u32) -> Vec<(f32, f32)> {
     let step = 1.0 / grid as f32;
     let first = -0.5 + step / 2.0;
     (0..grid * grid).map(|i| (first + (i % grid) as f32 * step, first + (i / grid) as f32 * step)).collect()
+}
+
+/// Whether the coverage target keeps the wires' depth as well, for AMD Redstone: its files are there (they may be switched on while the
+/// title runs) and nothing says otherwise.
+pub(crate) fn keeps_depth() -> bool {
+    static KEEPS: OnceLock<bool> = OnceLock::new();
+    *KEEPS.get_or_init(|| {
+        std::env::var_os("WINMAC_REDSTONE_ROOT").is_some_and(|root| !root.is_empty())
+            && std::env::var_os("WINMAC_WIRE_MOTION").is_none_or(|v| v != "0")
+    })
+}
+
+/// The coverage target's format: coverage in red, with [`keeps_depth`] the nearest wire's reversed depth in alpha.
+pub(crate) fn format() -> u64 {
+    use super::format::mtl;
+    if keeps_depth() { mtl::RGBA16_FLOAT } else { mtl::R16_FLOAT }
 }
 
 /// Whether `WINMAC_WIRE_OVERLAY` is on for this run.
@@ -191,7 +212,7 @@ fn coverage(m: &Metal, w: u32, h: u32) -> Option<Object> {
     }
     let made = m.texture(TextureArgs {
         kind: 2, // MTLTextureType2D
-        format: super::format::mtl::R16_FLOAT,
+        format: format(),
         width: u64::from(w),
         height: u64::from(h),
         depth: 1,

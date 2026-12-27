@@ -6,7 +6,8 @@
 // around the pixel, at `(position - offset) * scale`; reversed when flags bit 0, else forward with k an
 // absolute bias) and writes a coverage weight, faded with view distance near / z when fade > 0. Its
 // arguments are the fragment root arguments (buffer 2). K_WIRE_RESOLVE then darkens the upscaled output by
-// the coverage.
+// the coverage. A target with an alpha keeps the wire's depth there (the caller blends for the nearest), and the
+// resolve can list every pixel of a wire with it: AMD Redstone gets the whole wires that way (redstone.h).
 
 #define WIRE_OVERLAY (1ull << 34)
 
@@ -31,7 +32,7 @@ static const char *WIRE_OVERLAY_SOURCE =
     "    if (rev ? (z * a.k < nearest) : (z > nearest + a.k)) discard_fragment();\n"
     "    float w = a.weight;\n"
     "    if (a.fade > 0.0f && z > 0.0f) w *= saturate((a.fade - a.near_z / z) / (0.5f * a.fade));\n"
-    "    return half4(half(w), 0.0h, 0.0h, 0.0h);\n"
+    "    return half4(half(w), 0.0h, 0.0h, half(z));\n"
     "}\n";
 
 static id<MTLFunction> wire_overlay_fragment(char *err, size_t errlen)
@@ -52,7 +53,7 @@ static id<MTLFunction> wire_overlay_fragment(char *err, size_t errlen)
 }
 
 // The overlay's render pipeline: `first` (a vertex program, or a mesh program when `mesh`) with the coverage
-// fragment program, one R16Float target with additive blending (the caller's colors[0] and blend[0]), no
+// fragment program, one target (the caller's colors[0] and blend[0]: R16Float, or RGBA16Float to keep the depth), no
 // depth. Built directly, never through binary archives or the Metal 4 compiler.
 static id<MTLRenderPipelineState> wire_overlay_pipeline(id<MTLFunction> first, int mesh, u64 topology,
                                                         const u64 threads[3], u64 color, u64 blend,
@@ -103,9 +104,20 @@ static id<MTLRenderPipelineState> wire_overlay_pipeline(id<MTLFunction> first, i
 // K_WIRE_RESOLVE: darkens the output toward the wire colour by the coverage, blending in tone-mapped
 // (Reinhard, v / (1 + v)) space so sub-pixel edges against bright linear HDR sky stay smooth after the
 // title's tone mapping. The output is float, or RGB9E5 packed in R32Uint (MetalFX's).
+// What the resolve lists (redstone.h, REDSTONE_WIRES of them): the size of an indirect call of 64 threads each, how many there
+// are, then x | y << 16 in pixels of the output and the title's depth of each. What does not fit is left out.
 static const char *WIRE_RESOLVE_SOURCE =
     "#include <metal_stdlib>\n"
     "using namespace metal;\n"
+    "struct Wires { atomic_uint groups; uint one[2]; atomic_uint count; uint2 at[131072]; };\n"
+    "static_assert(sizeof(Wires) == 16 + 131072 * 8, \"as redstone.h says\");\n"
+    "kernel void wires_begin(device uint *head [[buffer(1)]], uint i [[thread_position_in_grid]]) { head[i] = i == 1u || i == 2u ? 1u : 0u; }\n"
+    "static inline void list_wire(device Wires &wires, uint2 p, float z) {\n"
+    "    uint n = atomic_fetch_add_explicit(&wires.count, 1u, memory_order_relaxed);\n"
+    "    if (n >= 131072u) return;\n"
+    "    wires.at[n] = uint2(p.x | p.y << 16u, as_type<uint>(z));\n"
+    "    atomic_fetch_max_explicit(&wires.groups, n / 64u + 1u, memory_order_relaxed);\n"
+    "}\n"
     "struct P { uint2 size; float gain; float pad; float4 color; };\n"
     "static inline float3 blend_wire(float3 v, float3 target, float c) {\n"
     "    float3 d = min(v, target);\n"
@@ -141,6 +153,18 @@ static const char *WIRE_RESOLVE_SOURCE =
     "    v.rgb = blend_wire(v.rgb, a.color.rgb, c);\n"
     "    dst.write(v, p);\n"
     "}\n"
+    "kernel void wire_resolve_listed(texture2d<half, access::read> cov [[texture(0)]],\n"
+    "    texture2d<float, access::read_write> dst [[texture(1)]], constant P &a [[buffer(0)]],\n"
+    "    device Wires &wires [[buffer(1)]], uint2 p [[thread_position_in_grid]]) {\n"
+    "    if (any(p >= a.size)) return;\n"
+    "    half4 wire = cov.read(p);\n"
+    "    float c = saturate(float(wire.r) * a.gain);\n"
+    "    if (c <= 0.0f) return;\n"
+    "    list_wire(wires, p, float(wire.a));\n"
+    "    float4 v = dst.read(p);\n"
+    "    v.rgb = blend_wire(v.rgb, a.color.rgb, c);\n"
+    "    dst.write(v, p);\n"
+    "}\n"
     "kernel void wire_resolve_rgb9e5(texture2d<half, access::read> cov [[texture(0)]],\n"
     "    texture2d<uint, access::read_write> dst [[texture(1)]], constant P &a [[buffer(0)]],\n"
     "    uint2 p [[thread_position_in_grid]]) {\n"
@@ -150,28 +174,44 @@ static const char *WIRE_RESOLVE_SOURCE =
     "    float3 v = unpack_rgb9e5(dst.read(p).r);\n"
     "    v = blend_wire(v, a.color.rgb, c);\n"
     "    dst.write(uint4(pack_rgb9e5(v), 0u, 0u, 0u), p);\n"
+    "}\n"
+    "kernel void wire_resolve_rgb9e5_listed(texture2d<half, access::read> cov [[texture(0)]],\n"
+    "    texture2d<uint, access::read_write> dst [[texture(1)]], constant P &a [[buffer(0)]],\n"
+    "    device Wires &wires [[buffer(1)]], uint2 p [[thread_position_in_grid]]) {\n"
+    "    if (any(p >= a.size)) return;\n"
+    "    half4 wire = cov.read(p);\n"
+    "    float c = saturate(float(wire.r) * a.gain);\n"
+    "    if (c <= 0.0f) return;\n"
+    "    list_wire(wires, p, float(wire.a));\n"
+    "    float3 v = unpack_rgb9e5(dst.read(p).r);\n"
+    "    v = blend_wire(v, a.color.rgb, c);\n"
+    "    dst.write(uint4(pack_rgb9e5(v), 0u, 0u, 0u), p);\n"
     "}\n";
 
 static float wire_f32(u64 bits) { uint32_t b = (uint32_t)bits; float f; memcpy(&f, &b, 4); return f; }
 
 struct wire_resolve_params { uint32_t size[2]; float gain, pad; float color[4]; };
 
-static id<MTLComputePipelineState> wire_resolve_pipeline(int packed)
+// `packed`: the output is RGB9E5. `listed`: every pixel of a wire goes on the list at buffer 1 as well, which WIRES_BEGIN has emptied.
+enum { WIRES_BEGIN = 4 };
+static id<MTLComputePipelineState> wire_program(int which);
+static id<MTLComputePipelineState> wire_resolve_pipeline(int packed, int listed) { return wire_program((packed ? 1 : 0) | (listed ? 2 : 0)); }
+static id<MTLComputePipelineState> wire_program(int which)
 {
-    static id<MTLComputePipelineState> pipelines[2];
+    static id<MTLComputePipelineState> pipelines[5];
     static dispatch_once_t once;
     dispatch_once(&once, ^{
         NSError *e = nil;
         id<MTLLibrary> lib = [device newLibraryWithSource:@(WIRE_RESOLVE_SOURCE) options:nil error:&e];
-        NSString *names[2] = { @"wire_resolve", @"wire_resolve_rgb9e5" };
-        for (int i = 0; i < 2; i++) {
+        NSString *names[5] = { @"wire_resolve", @"wire_resolve_rgb9e5", @"wire_resolve_listed", @"wire_resolve_rgb9e5_listed", @"wires_begin" };
+        for (int i = 0; i < 5; i++) {
             id<MTLFunction> f = [lib newFunctionWithName:names[i]];
             if (f) pipelines[i] = [device newComputePipelineStateWithFunction:f error:&e];
             if (!pipelines[i]) fprintf(stderr, "winmac_metal: wire overlay resolve (%s): %s\n",
                 names[i].UTF8String, e.localizedDescription.UTF8String ?: "?");
         }
     });
-    return pipelines[packed ? 1 : 0];
+    return pipelines[which];
 }
 
 // K_WIRE_RESOLVE's operands `o`: coverage texture, output texture, width | height << 32, gain | 0, red | green,
@@ -179,7 +219,7 @@ static id<MTLComputePipelineState> wire_resolve_pipeline(int packed)
 static int wire_resolve(id<MTLComputeCommandEncoder> compute, id<MTLTexture> cov, id<MTLTexture> dst, const u64 *o)
 {
     if (!cov || !dst) return 0;
-    id<MTLComputePipelineState> pipeline = wire_resolve_pipeline(dst.pixelFormat == MTLPixelFormatR32Uint);
+    id<MTLComputePipelineState> pipeline = wire_resolve_pipeline(dst.pixelFormat == MTLPixelFormatR32Uint, 0);
     if (!pipeline) return 0;
     struct wire_resolve_params wp = {
         { (uint32_t)(o[2] & 0xffffffffull), (uint32_t)(o[2] >> 32) },

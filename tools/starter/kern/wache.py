@@ -136,9 +136,9 @@ def zurueck(orte, run):
     return satz+'It is off again now.'
 
 
-def sichern(run):
+def sichern(run, namen=('Spiel.log', 'Wache.txt', 'Monitor.log', 'ram.tsv', 'Ende.json')):
     """Protokoll wirklich auf die Platte schreiben, falls der Mac hart ausgeschaltet werden muss."""
-    for name in ('Spiel.log', 'Wache.txt', 'Monitor.log', 'ram.tsv', 'Ende.json'):
+    for name in namen:
         try:
             with (run/name).open('rb') as h:
                 fcntl.fcntl(h.fileno(), fcntl.F_FULLFSYNC)

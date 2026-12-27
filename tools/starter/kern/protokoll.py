@@ -4,6 +4,7 @@
    summary.txt, summary.json, seconds.csv, frames.csv (ab Medium), threads.csv und buffers.csv (High), game.log, crash/
 Mit `speedlog on` dazu gpu-times.txt (zeittafel.py). Alles Persoenliche ist vorher ersetzt (privat.py). Verschickt wird nichts, ausser jemand klickt auf "Upload"."""
 import collections
+import contextlib
 import csv
 import datetime as dt
 import io
@@ -471,6 +472,7 @@ def packen(run, orte, notiz=''):
             if tmp.stat().st_size <= ZIP_MAX:
                 break
         muss(tmp.stat().st_size <= ZIP_MAX, 'The log is too big to pack.')
+        wache.sichern(ordner, [tmp.name])       # gleich kommt der Laufordner weg, und nach einem Haenger schaltet vielleicht jemand den Mac hart aus
         os.replace(tmp, ziel)
     finally:
         tmp.unlink(missing_ok=True)
@@ -518,6 +520,16 @@ def alle(orte):
     """Die gespeicherten Logs, neuester zuerst."""
     d = orte.ordner/'Session Logs'
     return sorted((p for p in d.glob('*-log-*.zip') if NAME.fullmatch(p.name)), key=lambda p: (wann(p), p.name), reverse=True) if d.is_dir() else []
+
+
+def lesbare(orte):
+    """Die Angaben zu allen Logs, neuester zuerst. Ging der Mac aus, waehrend eines geschrieben wurde, ist es vielleicht halb, und ein anderer Starter kann gerade eines
+    geloescht haben. Dann fehlt es hier, und das Fenster geht trotzdem auf."""
+    aus = []
+    for p in alle(orte):
+        with contextlib.suppress(Exception):
+            aus.append(angaben(p))
+    return aus
 
 
 def sagt(p, n):

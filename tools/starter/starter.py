@@ -372,7 +372,7 @@ def logs(args):
         json_zeile(dict(ok=bool(repo), repo=repo, reason=grund))
         return 0 if repo else 1
     if args.what == 'list':
-        z = [protokoll.angaben(p) for p in alle]
+        z = protokoll.lesbare(orte)
         if args.json:
             json_zeile(z)
         else:

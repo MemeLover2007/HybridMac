@@ -90,7 +90,7 @@ def aufbauen(lage, wunsch, updates=None, neu=None):
         saetze += umgebung.unterschiede(lage, umgebung.bauen(wahl, lage)[1]) if orte.da else [s for s in [lage.ungeprueft()] if s]
     grund = spiel.pruefen(orte.spiel_exe)
     fehlt = lage.start_fehlt(wahl)
-    logs = [protokoll.angaben(p) for p in protokoll.alle(orte)]
+    logs = protokoll.lesbare(orte)
     offen = [str(r) for r in protokoll.unsere_laeufe(orte) if (r/'fertig').exists()][:1]
     dieses, gesperrt, laeuft = profile.profil_von(wunsch), wache.gesperrt(orte), lauf.belegt(orte)
 

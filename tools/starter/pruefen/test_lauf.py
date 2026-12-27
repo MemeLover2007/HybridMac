@@ -136,6 +136,20 @@ class Lauf(Basis):
         self.assertEqual(json.loads(self.rufen('state', '--json')[1].splitlines()[-1])['logs']['list'], [])
         self.assertFalse(zweites.exists())
 
+    def test_ein_halbes_log_haelt_nichts_auf(self):
+        """Geht der Mac aus, waehrend eines geschrieben wird, ist es vielleicht leer oder halb. Das Fenster zeigt dann die anderen, und gespielt wird auch"""
+        ordner = self.w/'zustand/Session Logs'
+        self.assertEqual(self.starten('--log', 'on')[0], 0)
+        ganz = next(ordner.iterdir())
+        for nr, inhalt in enumerate((b'', ganz.read_bytes()[:300], b'kein ZIP')):
+            (ordner/('hybridmac-log-20261224-10000%d-hybrid-medium.zip' % nr)).write_bytes(inhalt)
+        (ordner/'hybridmac-log-20261224-100003-hybrid-medium.zip').symlink_to(self.w/'nirgends')
+        for worte, liste in ((('state', '--json'), lambda z: z['logs']['list']), (('logs', 'list', '--json'), lambda z: z)):
+            code, text = self.rufen(*worte)
+            self.assertEqual((code, [x['name'] for x in liste(json.loads(text.splitlines()[-1]))]), (0, [ganz.name]), text)
+        code, zeilen, _ = self.starten('--log', 'on')
+        self.assertEqual((code, len(self.art(zeilen, 'log')), len(list(ordner.iterdir()))), (0, 1, 6), zeilen)
+
     def test_im_terminal_nur_mit_log(self):
         """Wie man es teilt, steht nach dem Spiel nur da, wenn es eines gibt. Sonst naehme der Befehl das Log einer Sitzung davor"""
         ordner = self.w/'zustand/Session Logs'

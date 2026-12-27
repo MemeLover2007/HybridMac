@@ -1,18 +1,19 @@
 // The title's marks on a made picture. A title may hand its displays over as a picture of their own (a Series S does), and the bridge lays it over the
 // world. A made picture stands half way between two real ones, but only the next real one's displays are there. An arrow over a head was then already
 // where the head will be, on every second picture: it shook against what it marks. So the marks that go with the world are drawn half way as well.
-// What stands still, and what is part of something large (the map, a line of text, a menu), is drawn as it is.
+// What stands still, what only changes, and what is part of something large (the map, a menu), is drawn as it is.
 // Included twice by tools/macos/metal-bridge.sh: with FG_MARKS_LINES as the lines of the program it makes for frame generation, then as code.
 #ifdef FG_MARKS_LINES
 // The plane is looked at in tiles, 120 across and up to 68 down. A mark is what stands alone: tiles that touch each other and nothing else, less than 12
-// across and down. Reading all of a 4K plane is what this costs, so most of it is only glanced at.
-@"constant int MK_ACROSS = 120, MK_DOWN = 68, MK_MOST = 64, MK_WIDE = 12, MK_PIECES = 128;\n"
+// down and less than 32 across. That wide, for a mark is also a button with some words beside it, at the thing it belongs to. Reading all of a 4K plane is
+// what this costs, so most of it is only glanced at.
+@"constant int MK_ACROSS = 120, MK_DOWN = 68, MK_MOST = 64, MK_WIDE = 32, MK_HIGH = 12, MK_PIECES = 128;\n"
 // `size`: the plane's; `motion`: its pixels for one of the motion's; `view`: the size of the motion's picture; `side`: a tile's; `part`: how far back a mark
 // goes, of the way it came; `anew`: the picture before is not known.
 @"struct MkAsk { float2 size, motion, view; float side, part; uint anew, bare; };\n"
-@"struct MkTile { float mass, x, y, xx, yy, r, g, b; };\n"
-// `rows`: which of its tiles are the mark's, from the left.
-@"struct MkMark { float x, y, xx, yy, mass, r, g, b, dx, dy; int left, top, wide, high; ushort rows[12]; };\n"
+@"struct MkTile { float mass, x, y, xx, yy, r, g, b, left, top, right, bottom; };\n"
+// `x`, `y`: its middle; `x0` to `y1`: where it ends, in pixels; `rows`: which of its tiles are the mark's, from the left.
+@"struct MkMark { float x, y, xx, yy, mass, r, g, b, x0, y0, x1, y1, dx, dy; int left, top, wide, high; uint rows[12]; };\n"
 @"struct MkMarks { uint count; MkMark at[64]; };\n"
 @"struct MkGo { float left, top, right, bottom, dx, dy; uint id; };\n"
 @"struct MkGoing { uint corners, count, first, base; MkGo at[64]; };\n"
@@ -54,57 +55,41 @@
 @"    }\n"
 @"    if (most > 0.02f) atomic_fetch_or_explicit(&bits[y * 4 + (x >> 5)], 1u << uint(x & 31), memory_order_relaxed);\n"
 @"}\n"
-// The 25 tiles from 12 to the left of `x` in row `y`, the first in the lowest bit.
-@"static uint mk_row(device const uint *bits, int x, int y) {\n"
-@"    if (y < 0 || y >= MK_DOWN) return 0u;\n"
-@"    int from = x - 12, w = from >> 5, by = from & 31;\n"
-@"    uint low = w < 0 ? 0u : bits[y * 4 + w], high = w >= 3 ? 0u : bits[y * 4 + w + 1];\n"
-@"    return (by == 0 ? low : low >> uint(by) | high << uint(32 - by)) & 0x1ffffffu;\n"
+// The 63 tiles from 31 to the left of `x` in row `y`, the first in the lowest bit.
+@"static ulong mk_row(device const uint *bits, int x, int y) {\n"
+@"    if (y < 0 || y >= MK_DOWN) return 0ul;\n"
+@"    int from = x - 31, w = from >> 5, by = from & 31;\n"
+@"    ulong low = w < 0 ? 0ul : ulong(bits[y * 4 + w]), mid = w > 2 ? 0ul : ulong(bits[y * 4 + w + 1]), high = w > 1 ? 0ul : ulong(bits[y * 4 + w + 2]);\n"
+@"    ulong row = low | mid << 32;\n"
+@"    return (by == 0 ? row : row >> uint(by) | high << uint(64 - by)) & 0x7ffffffffffffffful;\n"
 @"}\n"
-@"static uint mk_beside(uint r) { return r | r << 1 | r >> 1; }\n"
-// Whether all of `mark` is within twelve steps of the ones of it that `edge` has. One that is hollow and winds further stays whole where it is.
-@"static bool mk_near(thread const uint *mark, thread const uint *edge) {\n"
-@"    uint has[13], was[13];\n"
-@"    for (int r = 0; r < 13; r++) has[r] = edge[r];\n"
-@"    for (int turn = 0; turn < MK_WIDE; turn++) {\n"
-@"        for (int r = 0; r < 13; r++) was[r] = has[r];\n"
-@"        for (int r = 1; r < 12; r++) has[r] = mk_beside(was[r - 1] | was[r] | was[r + 1]) & mark[r];\n"
-@"    }\n"
-@"    uint missing = 0;\n"
-@"    for (int r = 1; r < 12; r++) missing |= mark[r] ^ has[r];\n"
-@"    return missing == 0u;\n"
-@"}\n"
+@"static ulong mk_beside(ulong r) { return r | r << 1 | r >> 1; }\n"
 // 3: the marks. The first tile of a mark's first row looks for the others, from the row above it to the twelfth.
 @"kernel void mk_marks(device MkMarks &now [[buffer(3)]], device const uint *bits [[buffer(5)]], uint2 at [[thread_position_in_grid]]) {\n"
 @"    int x = int(at.x), y = int(at.y);\n"
 @"    if ((bits[y * 4 + (x >> 5)] >> uint(x & 31) & 1u) == 0u) return;\n"
-@"    uint there[13], mark[13];\n"
+@"    ulong there[13], mark[13];\n"
 @"    there[0] = mk_row(bits, x, y - 1); there[1] = mk_row(bits, x, y);\n"
-@"    if ((there[0] & 0x3800u) != 0u || (there[1] & 0x800u) != 0u) return;\n"
+@"    if ((there[0] & 7ul << 30) != 0ul || (there[1] & 1ul << 30) != 0ul) return;\n"
 @"    for (int r = 2; r < 13; r++) there[r] = mk_row(bits, x, y + r - 1);\n"
-@"    for (int r = 0; r < 13; r++) mark[r] = 0;\n"
-@"    mark[1] = 0x1000u;\n"
-@"    uint all = 0, more = 1;\n"
-@"    for (int turn = 0; turn < 64 && more != 0u; turn++) {\n"
-@"        more = 0; all = 0;\n"
-@"        for (int r = 1; r < 13; r++) { uint had = mark[r]; mark[r] = had | (mk_beside(had | mark[r - 1]) & there[r]); more |= mark[r] ^ had; }\n"
-@"        for (int r = 11; r >= 0; r--) { uint had = mark[r]; mark[r] = had | (mk_beside(had | mark[r + 1]) & there[r]); more |= mark[r] ^ had; }\n"
+@"    for (int r = 0; r < 13; r++) mark[r] = 0ul;\n"
+@"    mark[1] = 1ul << 31;\n"
+@"    ulong all = 0ul, more = 1ul;\n"
+@"    for (int turn = 0; turn < 64 && more != 0ul; turn++) {\n"
+@"        more = 0ul; all = 0ul;\n"
+@"        for (int r = 1; r < 13; r++) { ulong had = mark[r]; mark[r] = had | (mk_beside(had | mark[r - 1]) & there[r]); more |= mark[r] ^ had; }\n"
+@"        for (int r = 11; r >= 0; r--) { ulong had = mark[r]; mark[r] = had | (mk_beside(had | mark[r + 1]) & there[r]); more |= mark[r] ^ had; }\n"
 @"        for (int r = 0; r < 13; r++) all |= mark[r];\n"
-@"        if (mark[0] != 0u || mark[12] != 0u || (all & 0x1000001u) != 0u) return;\n"
+@"        if (mark[0] != 0ul || mark[12] != 0ul || (all & (1ul << 62 | 1ul)) != 0ul) return;\n"
 @"    }\n"
-@"    int first = int(ctz(all)), wide = 32 - int(clz(all)) - first, high = 0, tiles = 0;\n"
-@"    if (more != 0u || wide >= MK_WIDE || int(ctz(mark[1])) != 12) return;\n"
-@"    for (int r = 1; r < 12; r++) { if (mark[r] != 0u) high = r; tiles += int(popcount(mark[r])); }\n"
-@"    if (tiles > MK_WIDE + 1) for (int side = 0; side < 4; side++) {\n"
-@"        uint edge[13];\n"
-@"        for (int r = 0; r < 13; r++) edge[r] = side == 0 ? mark[r] & 1u << uint(first) : side == 1 ? mark[r] & 1u << uint(first + wide - 1) : r == (side == 2 ? 1 : high) ? mark[r] : 0u;\n"
-@"        if (!mk_near(mark, edge)) return;\n"
-@"    }\n"
+@"    int first = int(ctz(all)), wide = 64 - int(clz(all)) - first, high = 0;\n"
+@"    if (more != 0ul || wide >= MK_WIDE || int(ctz(mark[1])) != 31) return;\n"
+@"    for (int r = 1; r < 12; r++) if (mark[r] != 0ul) high = r;\n"
 @"    uint n = atomic_fetch_add_explicit((device atomic_uint *)&now.count, 1u, memory_order_relaxed);\n"
 @"    if (n >= uint(MK_MOST)) return;\n"
 @"    device MkMark &m = now.at[n];\n"
-@"    m.left = x - 12 + first; m.top = y; m.wide = wide; m.high = high; m.dx = 0; m.dy = 0;\n"
-@"    for (int r = 0; r < 12; r++) m.rows[r] = ushort(r < 11 ? mark[r + 1] >> uint(first) : 0u);\n"
+@"    m.left = x - 31 + first; m.top = y; m.wide = wide; m.high = high; m.dx = 0; m.dy = 0;\n"
+@"    for (int r = 0; r < MK_HIGH; r++) m.rows[r] = r < 11 ? uint(mark[r + 1] >> uint(first)) : 0u;\n"
 @"}\n"
 // 4: how much there is in each mark, where, and of what colour. A group for each, a thread for each tile.
 @"kernel void mk_sums(texture2d<float> plane [[texture(0)]], constant MkAsk &a [[buffer(0)]], device MkMarks &now [[buffer(3)]],\n"
@@ -115,12 +100,12 @@
 @"    device MkMark &m = now.at[which];\n"
 @"    int wide = m.wide, tiles = wide * m.high;\n"
 @"    float2 corner = float2(float(m.left), float(m.top)) * a.side;\n"
-@"    MkTile sum = { 0, 0, 0, 0, 0, 0, 0, 0 };\n"
+@"    MkTile sum = { 0, 0, 0, 0, 0, 0, 0, 0, 1e6f, 1e6f, -1e6f, -1e6f };\n"
 @"    for (int i = int(me); i < tiles; i += int(all)) {\n"
 @"        int h = i % wide, v = i / wide;\n"
-@"        if ((uint(m.rows[v]) >> uint(h) & 1u) == 0u) continue;\n"
+@"        if ((m.rows[v] >> uint(h) & 1u) == 0u) continue;\n"
 @"        float2 off = float2(float(h), float(v)) * a.side;\n"
-@"        MkTile t = { 0, 0, 0, 0, 0, 0, 0, 0 };\n"
+@"        MkTile t = { 0, 0, 0, 0, 0, 0, 0, 0, 1e6f, 1e6f, -1e6f, -1e6f };\n"
 @"        for (float y = 1; y < a.side; y += 2) for (float first = 1; first < a.side; first += 32) {\n"
 @"            float4 c[16];\n"
 @"            for (int k = 0; k < 16; k++) c[k] = plane.sample(s, corner + off + float2(first + float(k) * 2, y));\n"
@@ -128,11 +113,14 @@
 @"                float x = first + float(k) * 2, w = x < a.side ? c[k].a : 0.0f;\n"
 @"                t.mass += w; t.x += w * x; t.y += w * y; t.xx += w * x * x; t.yy += w * y * y;\n"
 @"                t.r += w * c[k].r; t.g += w * c[k].g; t.b += w * c[k].b;\n"
+// A look takes in two pixels across and down. What it is short of, is taken to be missing on the outside, so an edge is told to parts of a pixel.
+@"                if (w > 0.02f) { t.left = min(t.left, x - 2 * w); t.top = min(t.top, y - 2 * w); t.right = max(t.right, x + 2 * w); t.bottom = max(t.bottom, y + 2 * w); }\n"
 @"            }\n"
 @"        }\n"
 @"        sum.mass += t.mass; sum.x += t.mass * off.x + t.x; sum.y += t.mass * off.y + t.y;\n"
 @"        sum.xx += t.mass * off.x * off.x + 2 * off.x * t.x + t.xx; sum.yy += t.mass * off.y * off.y + 2 * off.y * t.y + t.yy;\n"
 @"        sum.r += t.r; sum.g += t.g; sum.b += t.b;\n"
+@"        sum.left = min(sum.left, off.x + t.left); sum.top = min(sum.top, off.y + t.top); sum.right = max(sum.right, off.x + t.right); sum.bottom = max(sum.bottom, off.y + t.bottom);\n"
 @"    }\n"
 @"    part[me] = sum;\n"
 @"    threadgroup_barrier(mem_flags::mem_threadgroup);\n"
@@ -140,16 +128,24 @@
 @"    for (int i = 1; i < min(int(all), tiles); i++) {\n"
 @"        MkTile t = part[i];\n"
 @"        sum.mass += t.mass; sum.x += t.x; sum.y += t.y; sum.xx += t.xx; sum.yy += t.yy; sum.r += t.r; sum.g += t.g; sum.b += t.b;\n"
+@"        sum.left = min(sum.left, t.left); sum.top = min(sum.top, t.top); sum.right = max(sum.right, t.right); sum.bottom = max(sum.bottom, t.bottom);\n"
 @"    }\n"
 @"    float x = sum.x / sum.mass, y = sum.y / sum.mass;\n"
 @"    m.xx = max(sum.xx / sum.mass - x * x, 0.0f); m.yy = max(sum.yy / sum.mass - y * y, 0.0f);\n"
 @"    m.x = x + corner.x; m.y = y + corner.y; m.mass = sum.mass;\n"
 @"    m.r = sum.r / sum.mass; m.g = sum.g / sum.mass; m.b = sum.b / sum.mass;\n"
+@"    m.x0 = corner.x + sum.left + 1; m.y0 = corner.y + sum.top + 1; m.x1 = corner.x + sum.right - 1; m.y1 = corner.y + sum.bottom - 1;\n"
 @"}\n"
-// 5: which mark of the picture before each one was, and how far it came. It looks the same, and it moved as it did before or as the world does there.
+// 5: which mark of the picture before each one was, and how far it came. It looks the same, and it moved as it did before or as the world does there. One that
+// comes or goes has the same form and colour, and more or less of it.
 @"static bool mk_same(MkMark p, MkMark q) {\n"
-@"    return abs(p.mass - q.mass) <= 0.12f * max(p.mass, q.mass) && abs(p.xx - q.xx) <= 0.15f * max(p.xx, q.xx) + 2.0f\n"
-@"        && abs(p.yy - q.yy) <= 0.15f * max(p.yy, q.yy) + 2.0f && abs(p.r - q.r) + abs(p.g - q.g) + abs(p.b - q.b) < 0.12f;\n"
+@"    float most = max(p.mass, q.mass), less = most - min(p.mass, q.mass), x = abs(p.xx - q.xx) - 2.0f, y = abs(p.yy - q.yy) - 2.0f, wide = max(p.xx, q.xx), high = max(p.yy, q.yy);\n"
+@"    float c = abs(p.r - q.r) + abs(p.g - q.g) + abs(p.b - q.b);\n"
+@"    return x <= 0.15f * wide && y <= 0.15f * high && c < 0.12f && (less <= 0.12f * most || (less <= 0.6f * most && x <= 0.03f * wide && y <= 0.03f * high && c < 0.04f));\n"
+@"}\n"
+// Whether it moved as a whole: both ends went the way its middle did. A number that counts and a line that is being written stand still at one end.
+@"static bool mk_whole(float middle, float one, float other) {\n"
+@"    return abs(middle) < 1.0f || min(one * sign(middle), other * sign(middle)) > 0.25f * abs(middle);\n"
 @"}\n"
 @"static float mk_odd(float2 d, float2 last, thread const float2 *world) {\n"
 @"    float o = length(d - last);\n"
@@ -186,6 +182,7 @@
 @"    MkMark q = before.at[with];\n"
 @"    float2 d = at - float2(q.x, q.y);\n"
 @"    float far = length(d);\n"
+@"    if (!mk_whole(d.x, m.x0 - q.x0, m.x1 - q.x1) || !mk_whole(d.y, m.y0 - q.y0, m.y1 - q.y1)) return;\n"
 // Two it could be, or one that fits another better: it stays where it is.
 @"    bool told_apart = next >= best * 1.5f + 4.0f;\n"
 @"    for (int k = 0; k < n && told_apart; k++) if (k != i && mk_same(now.at[k], q)) told_apart = mk_odd(float2(now.at[k].x - q.x, now.at[k].y - q.y), float2(q.dx, q.dy), world) >= best;\n"
@@ -196,7 +193,7 @@
 @"    atomic_fetch_add_explicit(&told[1], 1u, memory_order_relaxed);\n"
 @"    for (int v = 0; v < m.high; v++) for (int h = 0; h < m.wide; h++) {\n"
 @"        int k = (m.top + v) * MK_ACROSS + m.left + h;\n"
-@"        if ((uint(m.rows[v]) >> uint(h) & 1u) != 0u) goes[k] = uchar(i + 1);\n"
+@"        if ((m.rows[v] >> uint(h) & 1u) != 0u) goes[k] = uchar(i + 1);\n"
 @"    }\n"
 @"    uint k = atomic_fetch_add_explicit((device atomic_uint *)&going.count, 1u, memory_order_relaxed);\n"
 @"    MkGo g = { float(m.left) * a.side, float(m.top) * a.side, float(m.left + m.wide) * a.side, float(m.top + m.high) * a.side, d.x, d.y, uint(i + 1) };\n"
@@ -267,7 +264,7 @@ static int marks_find(id<MTLCommandBuffer> cb, id<MTLTexture> plane, id<MTLTextu
         mk.going = [device newBufferWithLength:16 + MK_MOST * 28 options:own];
         mk.bits = [device newBufferWithLength:MK_DOWN * 16 options:own];
         mk.told = [device newBufferWithLength:16 options:both];
-        for (int i = 0; i < 2; i++) mk.marks[i] = [device newBufferWithLength:4 + MK_MOST * 80 options:own];
+        for (int i = 0; i < 2; i++) mk.marks[i] = [device newBufferWithLength:4 + MK_MOST * 120 options:own];
         if (!mk.hint || !mk.goes || !mk.going || !mk.bits || !mk.told || !mk.marks[0] || !mk.marks[1]) { mk.refused = 1; return 0; }
         make_resident(mk.hint); make_resident(mk.goes); make_resident(mk.going); make_resident(mk.bits); make_resident(mk.told); make_resident(mk.marks[0]); make_resident(mk.marks[1]);
         memset(mk.told.contents, 0, 16);

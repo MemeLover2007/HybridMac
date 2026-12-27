@@ -4,7 +4,8 @@
    {"text": "M3 and M4: after a dropout the game no longer gets slower and slower.", "chips": ["M3", "M4"]},
    {"text": "M3 and M4: a dropout no longer turns the Experimental Shader Speedup off.", "chips": ["M3", "M4"]},
    {"text": "Pools and rivers should no longer drag you or your car to one side.", "chips": "all"},
-   {"text": "The picture should no longer stand still for some four seconds now and then.", "chips": "all"}],
+   {"text": "The picture should no longer stand still for some four seconds now and then.", "chips": "all"},
+   {"text": "Lamps at night should no longer leave dark squares that come and go.", "chips": "all"}],
   "recommended": {"chips": ["M3", "M4"], "why": "After a dropout the game could fall to 8 FPS. Now it keeps its speed."}},
  {"id": "2026-12-26-6",
   "changes": [

@@ -77,9 +77,9 @@ fn shown_interval(hz: Option<&str>) -> Option<Duration> {
     Duration::from_secs(2).checked_div(hz).filter(|interval| !interval.is_zero())
 }
 
-/// `WINMAC_FRAME_HZ_SHOWN=<n>`: while frame generation is on, no more than `n` pictures a second, the
-/// real and the made ones together. It only holds the title back: what `WINMAC_FRAME_HZ` or the title
-/// itself allows still counts. Unset, there is no such limit.
+/// `WINMAC_FRAME_HZ_SHOWN=<n>`: while frame generation is on and the world on the screen, no more than
+/// `n` pictures a second, the real and the made ones together. It only holds the title back: what
+/// `WINMAC_FRAME_HZ` or the title itself allows still counts. Unset, there is no such limit.
 fn shown() -> Option<Duration> {
     static SHOWN: std::sync::OnceLock<Option<Duration>> = std::sync::OnceLock::new();
     *SHOWN.get_or_init(|| shown_interval(std::env::var("WINMAC_FRAME_HZ_SHOWN").ok().as_deref()))
@@ -94,6 +94,10 @@ fn together(interval: Duration, shown: Option<Duration>, made: bool) -> Duration
 fn made() -> bool {
     crate::live::state(crate::live::Live::FrameGeneration).is_some_and(|(kind, _)| kind != 0)
 }
+
+/// Whether the limit of [`shown`] counts, as [`pace`] last found: with pictures [`made`], and only with
+/// the world on the screen. A menu or loading gets none in between and would run at half its rate.
+static SHARED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// Whether `WINMAC_FRAME_HZ` asks for another rate.
 pub fn rate_asked() -> bool {
@@ -199,11 +203,12 @@ pub(crate) fn pace(draws: u64, ready: bool) {
     if asked().is_none() && shown().is_none() {
         return;
     }
-    let world = WORLD.lock().unwrap_or_else(|e| e.into_inner()).frame(draws) && ready;
+    let world = WORLD.lock().unwrap_or_else(|e| e.into_inner()).frame(draws);
     let mut clock = clock();
     let Some(c) = clock.as_mut() else { return };
-    let made = made();
-    let interval = together(interval_of(c.own, known(c.own), world), shown(), made);
+    let made = made() && world;
+    SHARED.store(made, Ordering::Relaxed);
+    let interval = together(interval_of(c.own, known(c.own), world && ready), shown(), made);
     hold_least_step(interval < c.own);
     if let Some(least) = shown().filter(|_| made) {
         static SAID: std::sync::Once = std::sync::Once::new();
@@ -246,7 +251,7 @@ pub(crate) extern "system" fn set_interval(
         0 => SIXTIETH,
         us => Duration::from_micros(u64::from(us)),
     };
-    let interval = together(interval_of(requested, known(requested), false), shown(), made());
+    let interval = together(interval_of(requested, known(requested), false), shown(), SHARED.load(Ordering::Relaxed));
     if interval != requested {
         tracing::info!(?interval, ?requested, "frame interval override");
     } else {

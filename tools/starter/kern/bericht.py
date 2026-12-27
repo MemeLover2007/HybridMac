@@ -362,6 +362,11 @@ def eckdaten(s):
     return z
 
 
+def woertlich(text):
+    """Worte eines Menschen fuer eine Meldung. Ein < ohne den Strich davor verschluckte dort alles, was danach kommt, und ``` am Anfang einer Zeile oeffnete einen Block."""
+    return re.sub(r'(?m)^(\s*)(?=```|~~~)', r'\1\\', text).replace('<', '\\<')
+
+
 def teilen(p, orte, worte=None):
     """Der Link zu einer fertig ausgefuellten Meldung bei uns, mit den Worten des Menschen, einer Bitte um die Datei (ein Link kann keine anhaengen) und den
     Eckdaten. `worte`: was er gerade geschrieben hat, sonst das, was im Log schon steht. Es steht danach auch in der Datei. Absenden kann nur er."""
@@ -371,7 +376,7 @@ def teilen(p, orte, worte=None):
     if worte != s['note'] or 'deleted_after_h' not in s:        # aus einem Log einer frueheren Fassung kommt dabei heraus, was heute nicht mehr darin stuende
         notiz_dazu(p, orte, worte)
         s = lesen(p)[0]
-    z, gesagt, titel = eckdaten(s), s['note'], kurz_gesagt(s)
+    z, gesagt, titel = eckdaten(s), woertlich(s['note']), kurz_gesagt(s)
     while True:
         inhalt = '**What happened?**\n%s\n\n**Please drag this file in here:** `%s`\n\n```text\n%s\n```\n' % (gesagt or BITTE, p.name, '\n'.join(z).strip())
         url, passt = adresse(MELDUNG, dict(title=titel, body=inhalt))

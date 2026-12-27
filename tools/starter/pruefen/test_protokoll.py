@@ -480,17 +480,21 @@ class Teilen(MitLauf):
             self.assertIn(satz, felder['body'])
         self.assertNotIn('Session log', felder['body'])     # dass es an war, sieht man
         r = bericht.teilen(p, self.orte, ' Es ging aus, karla'+'@beispiel.org \n')
-        self.assertTrue(r['text'].startswith('**What happened?**\nEs ging aus, <EMAIL>\n\n**Please'), r['text'])
+        self.assertTrue(r['text'].startswith('**What happened?**\nEs ging aus, \\<EMAIL>\n\n**Please'), r['text'])
         self.assertNotIn('<!--', r['text'])
         self.assertIn('What happened: Es ging aus, <EMAIL>', r['log']['summary'])       # und es steht auch in der Datei
         self.assertEqual(bericht.teilen(p, self.orte)['issue'], r['issue'])
+        # Was er schreibt, versteckt und oeffnet nichts: Die Bitte um die Datei und der eine Block mit den Zahlen bleiben, wie sie sind
+        text = bericht.teilen(p, self.orte, 'Bild weg <!-- so\n```\n  ~~~~ und `x`')['text']
+        self.assertTrue(text.startswith('**What happened?**\nBild weg \\<!-- so\n\\```\n  \\~~~~ und `x`\n\n**Please'), text)
+        self.assertEqual([x for x in text.splitlines() if re.match(r'\s*(```|~~~)|<', x)], ['```text', '```'])
 
     def test_nie_zu_lang(self):
         """GitHub nimmt nur Links bis zu einer Laenge. Was nicht passt, faellt von hinten weg: erst die Meldungen, das Wichtigste nie"""
         p = Path(protokoll.packen(self.lauf(bilder=9000), self.orte)['path'])
         self.zip_aendern(p, lambda s, teile: s.update(messages=[dict(count=9, text='%d "%s"' % (i, '/\\'*70)) for i in range(40)]))
         kurz, lang = bericht.teilen(p, self.orte, 'Kurz.'), bericht.teilen(p, self.orte, 'Ä€ '*600)
-        for r in (kurz, lang):
+        for r in (kurz, lang, *(bericht.teilen(p, self.orte, x*(2000//len(x))) for x in ('\U0001f3ae', '\n```\n', '<!--', '\\/\n'))):
             self.assertLessEqual(len(urllib.parse.quote(r['issue'], safe='')), bericht.LINK_MAX)
             for satz in ('**What happened?**', '`%s`' % p.name, 'Mac        ', 'Version    ', 'Ended      '):
                 self.assertIn(satz, r['text'])

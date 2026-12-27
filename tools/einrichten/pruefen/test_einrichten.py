@@ -3264,6 +3264,20 @@ class Notizen(Ausgedacht):
         self.netz = dict(self.dort)
         self.assertEqual((self.lauf()[1:], self.geladen, list(self.heim.rglob('*.before-*'))), (([], True), 1, []))
 
+    def test_genannt_wird_nur_was_noch_kommt(self):
+        """Wer die Angaben von einer frueheren Fassung hat, hat auch deren drei Dateien noch. Geladen werden die zwei neuen, und nur sie stehen mit ihrer Groesse im
+        Schritt und in dem Satz danach"""
+        for p in [*self.dort][:3]:
+            q = self.heim/'nur-lokal/original'/p
+            q.parent.mkdir(parents=True, exist_ok=True)
+            q.write_bytes(self.dort[p])
+        z, fragen, da = self.lauf()
+        self.assertEqual((fragen, da, self.geladen), ([], True, 2), z)
+        gross = e.groesse(sum(len(self.dort[p]) for p in [*self.dort][3:]))
+        self.assertEqual([x['text'] for x in z if x.get('schritt') == 'notes' and x['art'] == 'step' or x.get('id') == 'loaded'],
+                         ['Adding the title notes for Series X: 2 files of the original WinMac %s (hooks.rs, firstperson.rs, %s), from its author on GitHub' % (notizen.MARKE, gross),
+                          'Loaded with this update, from the author of the original WinMac on GitHub: hooks.rs, firstperson.rs (%s).' % gross], z)
+
     def test_andere_fassung_des_spiels(self):
         """Nennt unser Programm keine Fassung des Spiels oder kommt etwas anderes heraus, gibt es keine Notiz, sondern einen Satz"""
         with tempfile.TemporaryDirectory() as o:

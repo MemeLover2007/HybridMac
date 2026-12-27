@@ -1472,6 +1472,10 @@ class Setup:
         """Wo die Dateien dafuer schon auf diesem Mac liegen, None fuer jede, die fehlt"""
         return [next((o/p for o in self.original_orte() if summe(o/p) == s), None) for p, _, s in KLEIN[n][0].quellen()]
 
+    def klein_offen(self, n):
+        """Die Dateien, die dafuer noch zu laden sind: Von einer frueheren Fassung liegen oft schon welche hier"""
+        return [x for da, x in zip(self.klein_da(n), KLEIN[n][0].quellen()) if not da]
+
     def klein_lage(self, nochmal):
         """{Schluessel: was zu tun ist}: None (nichts), 'machen' (alles liegt hier), 'laden' oder 'fragen'. Beim Update fragt niemand noch einmal: Wer
         damals Nein gesagt hat, bekommt es nicht; wer Ja gesagt hat, dem holt es die Dateien und sagt, was es holt."""
@@ -1494,7 +1498,7 @@ class Setup:
     def klein_machen(self, n, laden):
         """Die Dateien holen, wenn noetig, und daraus die Datei fuer unser Programm schreiben (korrekturen.py, notizen.py)"""
         modul, name, _, trost, alt = KLEIN[n]
-        ziel, dateien = self.heim/'nur-lokal'/modul.ORDNER/modul.DATEI, modul.quellen()
+        ziel, dateien, offen = self.heim/'nur-lokal'/modul.ORDNER/modul.DATEI, modul.quellen(), self.klein_offen(n)
 
         def tun():
             q = [da or self.original_laden(*x, modul.MARKE, n) for da, x in zip(self.klein_da(n), dateien)]
@@ -1504,7 +1508,7 @@ class Setup:
             schreib_json(ziel.with_name(GEBAUT), dict(v=1, sha256=modul.ERGEBNIS))
         try:
             self.schritt(n, 'Adding the %s%s' % (name, ': %s of the original WinMac %s (%s, %s), from its author on GitHub' % (
-                'one file' if len(dateien) == 1 else '%d files' % len(dateien), modul.MARKE, ', '.join(Path(p).name for p, _, _ in dateien), groesse(sum(b for _, b, _ in dateien))) if laden else ' of the original WinMac'), tun)
+                'one file' if len(offen) == 1 else '%d files' % len(offen), modul.MARKE, ', '.join(Path(p).name for p, _, _ in offen), groesse(sum(b for _, b, _ in offen))) if laden else ' of the original WinMac'), tun)
             return True
         except BrokenPipeError:                                       # Fenster oder update.py ist weg, niemand hoert mehr zu
             raise
@@ -2069,8 +2073,9 @@ class Setup:
             k = self.fassung()
         neu = []
         for n, x in klein.items():
-            if x and self.klein_machen(n, x == 'laden') and x == 'laden':      # ohne sie geht alles weiter wie vorher
-                neu += KLEIN[n][0].quellen()
+            offen = self.klein_offen(n) if x == 'laden' else []
+            if x and self.klein_machen(n, x == 'laden'):              # ohne sie geht alles weiter wie vorher
+                neu += offen
         if neu and not nochmal:                                       # update.py zeigt einen Schritt nur, solange er laeuft. Dieser Satz bleibt stehen
             self.r.sag('you', 'Loaded with this update, from the author of the original WinMac on GitHub: %s (%s).' % (', '.join(Path(p).name for p, _, _ in neu), groesse(sum(b for _, b, _ in neu))), id='loaded')
         if strahlen:

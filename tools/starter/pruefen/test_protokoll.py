@@ -855,9 +855,10 @@ class Benchmark(MitLauf):
         """Der Link fuellt jedes Feld aus und bleibt kurz genug fuer GitHub, auch nach Stunden und mit einer Notiz voller Bildchen."""
         p, stand = Path(protokoll.packen(self.lauf(bilder=9000), self.orte)['path']), 'abc'*4
         self.zip_aendern(p, lambda s, teile: s['version'].update(commit=stand))
-        for notiz, ganz in (('', True), ('\u6d77'*200, False)):
+        for notiz, ganz in (('', True), ('\u6d77'*200, False), ('\U0001f3ae'*200, False)):
             r = bericht.machen(p, self.orte, 'street', notiz)
-            self.assertLessEqual(len(urllib.parse.quote(r['link'], safe='')), 6845)      # so lang war die laengste Adresse, die GitHubs Anmeldeseite noch nahm
+            for wo in ('link', 'issue'):
+                self.assertLessEqual(len(urllib.parse.quote(r[wo], safe='')), 6845)      # so lang war die laengste Adresse, die GitHubs Anmeldeseite noch nahm
             teile = urllib.parse.urlsplit(r['link'])
             f = {k: v[0] for k, v in urllib.parse.parse_qs(teile.query, strict_parsing=True).items()}
             self.assertEqual((teile.netloc, teile.path), ('github.com', '/metalwatch-vi/metalwatch-vi.github.io/issues/new'))

@@ -260,8 +260,9 @@ def adresse(ort, felder):
 
 
 def ausgefuellt(ort, felder, feld, inhalt, rahmen='```text\n%s\n```'):
-    """Zu lang darf der Link nicht werden, dann bleibt der Verlauf weg."""
-    for rest in (inhalt, inhalt.split('\n\n')[0]):
+    """Zu lang darf der Link nicht werden, dann bleibt der Verlauf weg, und zuletzt die Notiz (200 Bildchen sind 4000 Zeichen)."""
+    kurz = inhalt.split('\n\n')[0]
+    for rest in (inhalt, kurz, re.sub(r'\nwhat: .*', '', kurz)):
         url, passt = adresse(ort, dict(felder, **{feld: rahmen % rest.strip()}))
         if passt:
             break

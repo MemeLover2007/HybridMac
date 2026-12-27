@@ -1224,7 +1224,7 @@ class Setup:
         try:
             self.rufe(['/bin/sh', redstone.PROBE, o, '--json'], self.umgebung(), 'redstone-test', REDSTONE_PROBE_S)
         except Abbruch as e:
-            raise Abbruch('AMD Redstone does not compute as expected on this graphics chip: %s' % antwort()['why'], log) if antwort().get('why') else e from e
+            raise Abbruch('It does not compute as expected on this graphics chip: %s' % antwort()['why'], log) if antwort().get('why') else e from e
         d = antwort()
         if d.get('ok') is not True:
             raise Abbruch('The test of AMD Redstone gave no result. See %s' % log, log)
@@ -1254,7 +1254,7 @@ class Setup:
         except redstone.AndererUebersetzer:
             self.r.sag('note', 'AMD Redstone has to be made again for this version, and the right SPIRV-Cross for that is missing. Get it with "Get AMD Redstone" or ./Start.command amd. Until then MetalFX makes the pictures in between.', id='redstone')
         except (Abbruch, redstone.Fehler, OSError, ValueError) as e:
-            self.r.sag('note', 'AMD Redstone is not ready, everything else is. %s Until then MetalFX makes the pictures in between.' % als_satz(e), id='redstone')
+            self.r.sag('note', 'AMD Redstone is not ready, everything else is. %s Until then MetalFX makes the pictures in between.' % (als_satz(e).rstrip('.')+'.'), id='redstone')
 
     # -- Vorbedingungen und Downloads (jeder mit Frage) --
     def geeignet(self):

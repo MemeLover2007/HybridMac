@@ -54,7 +54,7 @@ def da(vorrat, s):
 def lesen(vorrat, s):
     d = ort(vorrat, s).read_bytes()
     if summe(d) != s.sha256:
-        raise Fehler('The loaded %s was changed afterwards. It is not used.' % s.name)
+        raise Fehler('%s was changed afterwards. It is not used.' % s.name)
     return d
 
 
@@ -91,7 +91,7 @@ def holen(stuecke, vorrat, sag=lambda text: None):
             if not schlecht:
                 break
             if not nochmal:                                          # beim ersten Mal kann es ein altes halbes Stueck sein, das nicht mehr passt
-                raise Fehler('The loaded %s is not the expected file (wrong checksum). It is not used.' % schlecht.name)
+                raise Fehler('%s is not the expected file (wrong checksum). It is not used.' % schlecht.name)
     return geladen
 
 

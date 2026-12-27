@@ -246,6 +246,17 @@
    "sha256": "74006805958857b6b866003e2dc829917341315d2900d0375bad0b41066e9679",
    "ours": true,
    "why": "The original's file of this name names a program of the game. Ours is an older one that does not; Setup makes title notes from theirs."
+  },
+  {
+   "path": "crates/winmac-game/src/hooks.rs",
+   "sha256": "3e63b8ba3623b40b0825f8e33b303ff8e591dade69d01fe6393fc16f756ca42e",
+   "ours": true,
+   "why": "The original's file of this name has the place where the game chooses its camera. Ours is an older one without it; Setup makes title notes from theirs."
+  },
+  {
+   "path": "crates/winmac-hle/src/firstperson.rs",
+   "sha256": "a4cefcd20b691d9bd79996c1c67ce0c069b2c7dca261b77ecc6c429789b8fe52",
+   "why": "It names a number of the game. Setup makes title notes from it on every Mac (tools/einrichten/notizen.py)."
   }
  ],
  "words": [

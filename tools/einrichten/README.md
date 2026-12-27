@@ -28,7 +28,7 @@ anything is loaded, and Setup asks again only for something that was not on it. 
 | The few files of the original WinMac that the build needs but this repository does not contain (reasons in `NOTICE`, names and checksums in `original.json`) | its author's GitHub page | about 0.2 MB |
 | The source of the 72 ray tracing programs of the original WinMac | its author's GitHub page, checked with the Git checksum in `ersatz.py`; `strahlen.py` puts a guard around every ray before they are compiled | about 6 MB |
 | One file of the original WinMac v0.1.15 with its fixes for the water and fog of the game | its author's GitHub page, checked with the checksum in `korrekturen.py` | 16 KB |
-| Three files of the original WinMac v0.1.15 with the places in the game that Series X needs for FSR 4 and MetalFX, and with the program after which the game forgets a barrier | its author's GitHub page, checked with the checksums in `notizen.py` | 72 KB |
+| Five files of the original WinMac v0.1.15 with the places in the game that Series X needs for FSR 4 and MetalFX, with the program after which the game forgets a barrier, and with the place where it chooses its camera, for first person | its author's GitHub page, checked with the checksums in `notizen.py` | 93 KB |
 | The source code of Wine 11.23 | dl.winehq.org, checksum in `wine_bau.py` | 47 MB |
 | A small signed start program for that Wine | the release of MetalSharp Wine 16.0 on GitHub, checksums and signature in `lader.py` | about 7 MB |
 
@@ -241,6 +241,9 @@ forgets a barrier. Whoever knows it can let the graphics chip wait only where th
 direct step with another program has to wait as well (`direct`). At the sea, on an M5 Pro with Series X and without FSR 4, the graphics chip needed
 30.1 instead of 31.6 ms per frame.
 Setup only reads this script and never runs it.
+
+Two more are for first person, with every console. `hooks.rs` says where the game chooses its camera and where the number of the view stands, and
+`firstperson.rs` which number is the game's own first person. Setup takes only these out of them; the rest of `hooks.rs` is not used.
 
 They belong to the same question as the ray tracing programs, and updates handle them like the fixes for water and fog. `notizen.py` checks the loaded
 files, reads the numbers in them, makes `nur-lokal/notizen/titel.toml` and checks that, too. If one thing is not as expected, nothing is written. A

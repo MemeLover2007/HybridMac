@@ -5724,6 +5724,8 @@ static void ig_draw3(id<MTLRenderCommandEncoder> encoder, MTLViewport view)
 {
     id<MTLTexture> legend = ig_for_frame(view);
     if (!legend) return;
+    // The frame counter and the marks of a made picture use the slot of HDR's table: it is bound anew, as for the F10 menu.
+    if (hdr_now.wide) [encoder setFragmentBuffer:hdr_tables offset:hdr_table_at() atIndex:0];
     [encoder setViewport:ig_place(view)];
     [encoder setRenderPipelineState:ig_pipeline()];
     [encoder setFragmentTexture:legend atIndex:0];

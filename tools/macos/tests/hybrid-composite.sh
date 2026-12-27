@@ -1,7 +1,8 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-3.0-or-later
 # The F10 menu over a picture, on the graphics chip and without a window: what the bridge lays over it is compared texel by texel with the
-# menu as the processor drew it, in SDR and in HDR, at its own size and made smaller. Then the bridge's own entry for panels: the menu
+# menu as the processor drew it, in SDR and in HDR, at its own size and made smaller. The button guide looks the same with the frame counter
+# and without. Then the bridge's own entry for panels: the menu
 # comes, words it does not know leave the picture as it was, the classic panel takes its place, and it goes. The programs and the entry are
 # taken from the bridge as they stand, as in hdr-picture.sh. Each order takes well under a millisecond.
 set -eu
@@ -33,11 +34,9 @@ static u64 now_ns(void) { return clock_gettime_nsec_np(CLOCK_UPTIME_RAW); }
 // What the entry for panels sets besides.
 typedef int NTSTATUS;
 #define PANELS 3
-enum { IG_COUNT = 6 };
 static id<MTLTexture> panel_tex[PANELS], rt_view_tex;
 static u64 panel_place[PANELS], panel_inset[PANELS];
 static int panels_shown, mfx_fg_env, mfx_fg_ok, fps_overlay_on, present_filter_mode;
-static unsigned ig_requested;
 static void fg_turn(int kind) { (void)kind; }
 static int fps_overlay_env(void) { return 0; }
 static int present_filter_env(void) { return 0; }
@@ -53,9 +52,15 @@ OBJC
             /^static void set_picture_viewport(/,/^}$/p' "$bridge"
     cat <<'OBJC'
 #include "hdr.h"
+#include "input-guide.h"
 #include "hybrid-overlay.h"
+int wm_guide_dualsense(void) { return 0; }
 OBJC
-    sed -n '/^static NTSTATUS panel(void \*p)$/,/^}$/p
+    sed -n '/^static unsigned ig_requested;/p
+            /^static id<MTLRenderPipelineState> ig_pipeline(void)$/,/^}$/p
+            /^static id<MTLTexture> ig_for_frame(/,/^}$/p
+            /^static void ig_draw3(/,/^}$/p
+            /^static NTSTATUS panel(void \*p)$/,/^}$/p
             /^static void draw_panels(/,/^}$/p' "$bridge"
     cat <<'OBJC'
 _Static_assert(sizeof(struct panel_args) == 80, "PanelArgs ABI");
@@ -182,6 +187,47 @@ static NSData *picture(int w, int h)
     return out;
 }
 
+// The button guide over a plain picture, as it comes after the frame counter, which leaves its own words in the slot of HDR's table, or alone.
+static NSData *guided(MTLPixelFormat format, u64 marks, int counter)
+{
+    enum { W = 1280, H = 720 };
+    MTLTextureDescriptor *d = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:format width:W height:H mipmapped:NO];
+    d.storageMode = MTLStorageModeShared;
+    d.usage = MTLTextureUsageRenderTarget;
+    id<MTLTexture> target = [device newTextureWithDescriptor:d];
+    MTLRenderPassDescriptor *pass = [MTLRenderPassDescriptor renderPassDescriptor];
+    pass.colorAttachments[0].texture = target;
+    pass.colorAttachments[0].loadAction = MTLLoadActionClear;
+    pass.colorAttachments[0].clearColor = MTLClearColorMake(.25, .375, .5, 1);
+    hdr_begin(marks, nil, nil, format);
+    id<MTLCommandBuffer> cb = [queue commandBuffer];
+    id<MTLRenderCommandEncoder> e = [cb renderCommandEncoderWithDescriptor:pass];
+    if (hdr_now.on) [e setFragmentBuffer:hdr_tables offset:hdr_table_at() atIndex:0];
+    struct fps_hud_uniform u = { .rect = { 0, 0, 3, 3 }, .inv_target = { 1.f / W, 1.f / H } };
+    if (counter) [e setFragmentBytes:&u length:sizeof u atIndex:0];
+    ig_draw3(e, (MTLViewport){ 0, 0, W, H, 0, 1 });
+    [e endEncoding];
+    [cb commit];
+    [cb waitUntilCompleted];
+    CHECK(cb.status == MTLCommandBufferStatusCompleted, "%s", cb.error.localizedDescription.UTF8String ?: "?");
+    const NSUInteger pitch = W * (format == MTLPixelFormatRGBA16Float ? 8 : 4);
+    NSMutableData *out = [NSMutableData dataWithLength:pitch * H];
+    [target getBytes:out.mutableBytes bytesPerRow:pitch fromRegion:MTLRegionMake2D(0, 0, W, H) mipmapLevel:0];
+    return out;
+}
+
+static void check_guide(MTLPixelFormat format, u64 marks)
+{
+    ig_requested = 0;
+    NSData *const plain = guided(format, marks, 0);
+    ig_requested = IG_KEYS;
+    for (int i = 0; i < 500 && !ig_texture(device, IG_KEYS); i++) usleep(10000);
+    NSData *const alone = guided(format, marks, 0);
+    CHECK(![alone isEqual:plain], "the button guide shows");
+    CHECK([guided(format, marks, 1) isEqual:alone], "the button guide looks the same after the frame counter");
+    ig_requested = 0;
+}
+
 static void check_entry(NSData *words)
 {
     enum { W = 1280, H = 720 };
@@ -248,6 +294,7 @@ int main(void) { @autoreleasepool {
     }
     CHECK(!p[3] && edges && p[n * (menu.height / 2) + 4 * (menu.width / 2) + 3] == 255, "mask");
     check_overlay(menu, bitmap, 0, 0, 0);
+    check_guide(MTLPixelFormatBGRA8Unorm, 0);
     setenv("WINMAC_HDR_SCREEN", "4:4", 1);
     setenv("WINMAC_HDR_FG", "0", 1);
     setenv("WINMAC_HDR_LOOK", "1", 1);
@@ -257,9 +304,10 @@ int main(void) { @autoreleasepool {
     check_overlay(menu, bitmap, 1, 0, HDR_SCENE_PQ);
     check_overlay(menu, bitmap, 1, 1, HDR_SCENE_PQ | HDR_OVERLAY_PQ);
     check_overlay(menu, bitmap, 0, 1, HDR_SCENE_PQ | HDR_OVERLAY_PQ);
+    check_guide(MTLPixelFormatRGBA16Float, HDR_SCENE_PQ);
     CGContextRelease(bitmap);
     check_entry(data);
-    printf("F10 menu on %s: SDR, HDR, %zu half-clear texels, made smaller, borders, viewport, coming and going OK\n",
+    printf("F10 menu on %s: SDR, HDR, %zu half-clear texels, made smaller, borders, viewport, button guide, coming and going OK\n",
            device.name.UTF8String, edges);
 } return 0; }
 OBJC

@@ -96,6 +96,10 @@ class Privat(unittest.TestCase):
             t = self.sauber(form)
             self.assertIn('<GAME', t)
             self.assertNotIn('spiel', t.lower())
+        # Ein Umlaut im Ordner: Der Finder zerlegt ihn, Wine schreibt ihn in einem Stueck
+        for hier, dort in (('u\u0308', '\xfc'), ('\xfc', 'u\u0308')):
+            s = privat.Sauber(Orte(dict(spiel=HAUS+'/D%snen' % hier, spiel_exe='eimer.exe'), self.orte.ordner), mac=MAC, haus=HAUS)
+            self.assertEqual(s('path=Z:'+HAUS.replace('/', '\\')+'\\D%snen\\eimer.exe n=1' % dort), 'path=Z:<GAME>\\<GAME EXE> n=1')
 
     def test_harmloses_bleibt(self):
         for t in DUERFEN:
@@ -116,11 +120,19 @@ class Privat(unittest.TestCase):
                 ('/00000000-0000-0000-0000-00001234abcd/update"', '/00000000-0000-0000-0000-<TITLE>#"'), ('id=0x%s 0000BEEF' % '0000BEEF'.lower(), 'id=<TITLE> <TITLE>'),
                 ('path="strand/eimer.xyz"', 'path="#.xyz"'), ('container="Eimer 1" dir=\\"eimer\\"', 'container="#" dir=\\"#\\"'), ('read strandkorb_2.xyz twice', 'read #.xyz twice'),
                 ('eimer_01.zpf', '#.zpf'), ('title dll      eimer.neu.dll at 0x2c', 'title dll      #.dll at 0x2c'), ('bound          eimer.dll: 1 hle', 'bound          #.dll: 1 hle'),
-                ('gpuEvent-Mein Tagebuch-2026-01-01-1.ips', 'gpuEvent-other-2026-01-01-1.ips')):
+                ('gpuEvent-Mein Tagebuch-2026-01-01-1.ips', 'gpuEvent-other-2026-01-01-1.ips'), (r'path="g:\\strand\\eimer.xyz" n=1', 'path="g:#.xyz" n=1'), ('open d:/strand/eimer.xyz', 'open d:#.xyz'),
+                ('capacity=1 name="eimerGeraet" iid="43"', 'capacity=1 name="#" iid="43"'), ('exe="eimer.exe" args="-strand 1"', 'exe="#.exe" args="#"'), ('relaunched pid=1 args=["run", "-strand"]', 'relaunched pid=1 args=[#]'),
+                ('a title DLL failed dll="eimer.dll" error=x', 'a title DLL failed dll="#.dll" error=x'), ('offline url="https://strand.example/eimer?id=1"', 'offline url="https://#"'),
+                ('lookup blocked destination=karlas-alter-mac.firma.example', 'lookup blocked destination=<HOST>'), ('connect blocked destination=strand.example:443', 'connect blocked destination=<HOST>'),
+                ('10:00Z  INFO title: no common:/strand/eimer (3), see x:\\korb\\b.xyz or eimer.xyz', '10:00Z  INFO title: no # (3), see x:#.xyz or #.xyz'), ('  title said: eimer.xyz is missing', '  title said: #.xyz is missing'),
+                (r'dir="C:\x\winmac\data\1234ABCD\eimer am strand (1)\korb.xyz" n=1', r'dir="C:\x\winmac\data\<TITLE>#.xyz" n=1'),
+                (r'a="b" dir=C:\winmac\data\1234ABCD\eimer c="d"', r'a="b" dir=C:\winmac\data\<TITLE># c="d"'),
+                # Eine Bibliothek neben dem Spiel nennt das Protokoll zuerst selbst. Ihr Name verschwindet auch dann, wenn die Platte mit dem Spiel gerade nicht da ist
+                ('title dll      muschel.dll at 0x2c\n  #0  muschel.dll+0x12', 'title dll      #.dll at 0x2c\n  #0  #.dll+0x12')):
             self.assertEqual((s(text), s(s(text)), s.reste(s(text))), (soll, soll, []), text)
             self.assertEqual(bool(s.reste(text)), text != soll, text)
         for text in ('slices="28/2.1" path=""', 'bound          <GAME EXE>: 1 hle', 'C:\\windows\\system32\\kernel32.dll', 'MicrosoftGame.config', 'xgameruntime.dll', 'gpuEvent-wine-2026-01-01-1.ips',
-                     'file="Z:~\\\\Library\\\\a b.toml"', 'Speed 30: /x, D::a', 'hash=0123456789abcdef', 'title dll', '00000000-0000-0000-0000-000000000000'):
+                     'file="Z:~\\\\Library\\\\a b.toml"', 'Speed 30: /x, D::a', 'blocked destination=any', 'url="https://a.xboxlive.com/x"', '10:00Z  INFO title: error 3 (1.5 of 2.0 s)', 'iid="cd66"', 'hash=0123456789abcdef', 'title dll', '00000000-0000-0000-0000-000000000000'):
             self.assertEqual((s(text), s.reste(text)), (text, []), text)
 
     def test_absturzbericht(self):

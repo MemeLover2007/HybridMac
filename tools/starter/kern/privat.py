@@ -30,7 +30,9 @@ MUSTER = (
     (re.compile(r'(?i)((?:/|\\+)Users(?:/|\\+))(?!Shared\b|Public\b|crossover\b|<)[^/\\\s"\':;,)\]]+'), r'\1<USER>'),
     (re.compile(r'(/Volumes/)(?!<)[^/\s"\':;,)\]]+'), r'\1<DISK>'),
     # macOS nennt im Namen seines Berichts, welches Programm die Grafikkarte gerade benutzt hat
-    (re.compile(r'(gpuEvent-)(?!wine|winmac|_unknown_|other-)[^\n"/]*?-(?=\d{4}-\d\d-\d\d)', re.I), r'\1other-'))
+    (re.compile(r'(gpuEvent-)(?!wine|winmac|_unknown_|other-)[^\n"/]*?-(?=\d{4}-\d\d-\d\d)', re.I), r'\1other-'),
+    # Wen das Spiel im Netz sucht: Server, und in jedem Log diesen Mac, so wie er dort heisst. Das kann ein alter Name sein oder der einer Firma
+    (re.compile(r'(\b(?:blocked|loopback) destination=)(?!<|any\b|WPAD/PAC)[^\s"]+'), r'\1<HOST>'))
 
 
 def _pfad(vorn, gleich, sonst=''):
@@ -46,12 +48,18 @@ SPIEL = (
     (re.compile(r'(?i)(winmac[\\/]+data[\\/]+)[0-9a-f]{8}(?![0-9a-z])'), r'\1<TITLE>'),
     (re.compile(r'(?i)(0{8}-0000-0000-0000-)0000(?!0{8})[0-9a-f]{8}(?![0-9a-z])'), r'\1<TITLE>'),
     (re.compile(r'(?im)^(title +)[0-9a-f]{8}(?![0-9a-z])'), r'\1<TITLE>'),
-    *_pfad('(:)', '(?<="[ABD-Y]:)', '(?:(?<=[^A-Za-z0-9][ABD-Y]:)|(?<=\\A[ABD-Y]:))'),
-    *(x for w in ('<GAME>', '/Volumes/<DISK>') for x in _pfad('(%s)' % w, '(?:(?<="%s)|(?<="Z:%s))' % (w, w))), *_pfad('(<TITLE>)', '(?!)'),
-    # Ein Name ohne Laufwerk davor
-    (re.compile(r'(\b(?:path|dir|container|blob|file)=\\*")(?![<~#"\\]|[A-Za-z]:|/(?:Volumes|Users)/<)[^"\n]+?(\.\w{1,8})?(\\*")'), r'\1#\2\3'),
+    *_pfad('(:)', '(?<="[ABD-Yabd-y]:)', '(?:(?<=[^A-Za-z0-9][ABD-Yabd-y]:)|(?<=\\A[ABD-Yabd-y]:))'),
+    *(x for w in ('<GAME>', '/Volumes/<DISK>') for x in _pfad('(%s)' % w, '(?:(?<="%s)|(?<="Z:%s))' % (w, w))),
+    (re.compile(r'("(?:\w:|[\\/~<])[^"\n]*?<TITLE>)[\\/]+(?![\\/<])[^"\n]*?(\.\w{1,8})?(\\*")'), r'\1#\2\3'), *_pfad('(<TITLE>)', '(?!)'),
+    # Ein Name ohne Laufwerk davor, und was das Spiel sonst selbst benennt
+    (re.compile(r'(\b(?:path|dir|container|blob|file|name|id|uri|exe|args|a title DLL failed dll)=\\*")(?![<~#"\\]|[A-Za-z]:|/(?:Volumes|Users)/<)[^"\n]+?(\.\w{1,8})?(\\*")'), r'\1#\2\3'),
+    (re.compile(r'(\burl=\\*"\w+://)(?!#|[\w.-]+\.xboxlive\.com/)[^"\n]+'), r'\1#'), (re.compile(r'(\brelaunched .*?\bargs=\[)(?!#)[^\n]+(?=\])'), r'\1#'),
     (re.compile(r'(?m)^((?:title dll|bound) +)(?![<#])[^\s:]+?(\.\w{1,8})?(?=[\s:])'), r'\1#\2'))
 DATEI = re.compile(r'(?<![\w.~-])([\w~-][\w.~-]*)(\.\w{1,8})(?![\w~-])')
+EIGENE = re.compile(r'(?m)^(?:title dll|bound) +([^\s:<#]+\.\w{1,8})(?=[\s:])')     # die Bibliotheken neben dem Spiel, auch wenn seine Platte nicht mehr da ist
+# Was das Spiel selbst sagt. Die Worte bleiben, sie nennen vielleicht den Fehler. Alles darin, was nach Datei oder Ordner aussieht, nicht
+GESAGT = re.compile(r'(?m)^(\S+Z +[A-Z]+ title: |  title said: )(.+)')
+ORT = re.compile(r'[^\s"\'(),;<>#]*[\\/][^\s"\'(),;]*|(?<![\w.~#-])[\w~-][\w.~-]*(?=\.[A-Za-z]\w{0,7}(?![\w~-]))')
 # Diese Namen hat jedes Spiel fuer die Konsole, oder sie sind unsere: Sie stehen im Quelltext dieses Repos, und ohne sie versteht niemand ein Protokoll
 BEKANNT = {*spiel.KONSOLE, spiel.ANGABEN.lower(), 'game.log', 'summary.txt', 'summary.json', 'seconds.csv', 'frames.csv', 'threads.csv', 'buffers.csv', 'guard.txt', 'wine.txt'}
 # Ein Absturzbericht von macOS nennt ausserdem dieses Geraet, das Programm, aus dem der Starter kam, und ein paar Befehle des Programms
@@ -116,9 +124,9 @@ class Sauber:
         if orte is not None and orte.spiel:
             wege += [(str(orte.spiel), '<GAME>')]+([(orte.exe_name, '<GAME EXE>')] if orte.exe_name else [])
         wege += [(haus, '~')]+[('/Volumes/'+n, '/Volumes/<DISK>') for n in platten]
-        # Ein Pfad steht im Protokoll wie auf dem Mac, wie unter Windows und mit doppelten Strichen
+        # Ein Pfad steht im Protokoll wie auf dem Mac, wie unter Windows und mit doppelten Strichen, und seine Umlaute in einem Stueck oder zerlegt
         self.wege = []
-        for p, ersatz in wege:
+        for p, ersatz in dict.fromkeys((unicodedata.normalize(f, p), e) for p, e in wege for f in ('NFC', 'NFD')):
             for form in dict.fromkeys((p, p.replace('/', '\\'), p.replace('/', '\\\\'), p.replace(' ', '%20'))):
                 self.wege.append((re.compile(re.escape(form)+r'(?![\w-])', re.I), ersatz))
         worte = {unicodedata.normalize(f, w): k for k, liste in self.mac.items() for w in liste for f in ('NFC', 'NFD')
@@ -138,8 +146,10 @@ class Sauber:
         for muster, ersatz in MUSTER:
             text = muster.sub(ersatz, text)
         text = GITHUB.sub(lambda m: m[0] if m[2].lower() in OEFFENTLICH else m[1]+'<GITHUB>', text)
+        self.dateien.update({m[1].lower() for m in EIGENE.finditer(text)}-BEKANNT)
         for muster, ersatz in (*self.worte, *self.spiel):
             text = muster.sub(ersatz, text)
+        text = GESAGT.sub(gesagt, text)
         return DATEI.sub(lambda m: '#'+m[2] if self.fremd(m) else m[0], text)
 
     def absturz(self, text):
@@ -152,7 +162,12 @@ class Sauber:
     def reste(self, text):
         """Was doch noch drin waere. Leer = darf raus."""
         funde = {k for m, k in self.worte+self.wege if m.search(text)} | {'<FILE>' for m in DATEI.finditer(text) if self.fremd(m)}
+        funde |= {'<FILE>' for m in GESAGT.finditer(text) if gesagt(m) != m[0]}
         return sorted(funde | {re.sub(r'\\\d', '', e) for m, e in (*MUSTER, *self.spiel) if m.search(text)})
+
+
+def gesagt(m):
+    return m[1]+ORT.sub('#', m[2])
 
 
 def namen(ordner):

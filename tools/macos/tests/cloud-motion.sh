@@ -29,6 +29,11 @@ int main(int argc, char **argv)
     // Before a wall: only when next to nothing of the wall is left, and never where the cloud reaches it or lies behind it.
     assert(cloud_part(0.9f, 100, 1000) == 0 && near(cloud_part(0.94f, 100, 1000), 0.5, 1e-4) && cloud_part(0.99f, 100, 1000) == 1);
     assert(cloud_part(1, 100, 100) == 0 && cloud_part(1, 100, 124) == 0 && cloud_part(1, 100, 126) == 1 && cloud_part(1, 100, 5) == 0);
+    // Clouds of three sixteenths of the picture, with their height rounded up, of a half and of all of it. Not those of a square view, nor any larger or far smaller.
+    assert(cloud_shape(240, 136, 1280, 720) && cloud_shape(276, 156, 1472, 828) && cloud_shape(480, 270, 2560, 1440) && cloud_shape(480, 272, 2560, 1440));
+    assert(cloud_shape(640, 360, 1280, 720) && cloud_shape(1280, 720, 1280, 720) && cloud_shape(240, 135, 1280, 720));
+    assert(!cloud_shape(256, 256, 1280, 720) && !cloud_shape(240, 160, 1280, 720) && !cloud_shape(240, 126, 1280, 720) && !cloud_shape(260, 136, 1280, 720));
+    assert(!cloud_shape(0, 0, 1280, 720) && !cloud_shape(1920, 1080, 1280, 720) && !cloud_shape(64, 36, 1280, 720));
     // It never jumps: a little more cloud is a little more of its motion, up to all of it.
     for (int wall = 0; wall <= 1000; wall += 1000) for (float last = 0, h = 0; h <= 1; h += 0.001f) {
         const float part = cloud_part(h, 100, (float)wall);

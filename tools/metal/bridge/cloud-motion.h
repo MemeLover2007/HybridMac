@@ -3,10 +3,11 @@
 // An upscaler gathers a picture over time, and finds each point of it in the last one by the title's motion picture. For the sky that
 // holds nothing but the turn of the camera: whatever has no wall behind it counts as endlessly far away. A cloud the camera flies past
 // moves more than that. It is looked for in the wrong place, what has been gathered is thrown away, and the noise of the cloud stays.
-// A title that marches rays through its clouds knows better: for its own use it keeps, at half the size, where each point of the cloud was
-// in the picture before. K_CLOUD_MOTION copies that out behind the program that uses it (later in the same picture its memory is something
-// else's). K_TEMPORAL_UPSCALE lays it over the title's motion, in a picture of its own that only the upscaler and MetalFX frame generation get. The
-// title's own is never written, and a point no cloud hides keeps its motion as it is. Without that program in a picture nothing changes.
+// A title that marches rays through its clouds knows better: for its own use it keeps, in a picture smaller than the one it shows, where each
+// point of the cloud was in the picture before. K_CLOUD_MOTION copies that out behind the program that uses it (later in the same picture its
+// memory is something else's). K_TEMPORAL_UPSCALE lays it over the title's motion, in a picture of its own that only the upscaler and MetalFX
+// frame generation get. The title's own is never written, and a point no cloud hides keeps its motion as it is. Without that program in a
+// picture nothing changes.
 
 // What decides, written once: these lines are part of the kernels below, and tools/macos/tests/cloud-motion.sh runs them on the processor.
 // The names of fmax and fmin stand in brackets: where <tgmath.h> has been read they are macros, and would end up in the kernels as that.
@@ -57,6 +58,18 @@ static const char *CLOUD_SOURCE =
     "    }\n"
     "    kept.write(sum.w > 0.0f ? float4(sum.xyz / sum.w, sum.w / points) : float4(0.0f), p);\n"
     "}\n"
+    // The clouds at a point of the larger picture: between the four next to it, each as much as it hides, so that none without a cloud slows them down.
+    "static float4 around(texture2d<float, access::read> kept, uint2 p, constant Args &a)\n"
+    "{\n"
+    "    const float2 at = (float2(p) + 0.5f) * float2(a.kept) / float2(a.size) - 0.5f, low = floor(at), part = at - low;\n"
+    "    float4 sum = 0.0f;\n"
+    "    for (int i = 0; i < 4; i++) {\n"
+    "        const int2 to = int2(i % 2, i / 2);\n"
+    "        const float4 c = kept.read(uint2(clamp(int2(low) + to, int2(0), int2(a.kept) - 1)));\n"
+    "        sum += float4(c.xyz, 1.0f) * c.w * (to.x ? part.x : 1.0f - part.x) * (to.y ? part.y : 1.0f - part.y);\n"
+    "    }\n"
+    "    return sum.w > 0.0f ? float4(sum.xyz / sum.w, sum.w) : float4(0.0f);\n"
+    "}\n"
     "static float4 laid(float4 own, float depth, float4 cloud, constant Args &a)\n"
     "{\n"
     "    const float part = cloud_part(cloud.w, cloud.z, cloud_wall(depth, a.near_z));\n"
@@ -70,10 +83,17 @@ static const char *CLOUD_SOURCE =
     "                 constant Args &a [[buffer(0)]], uint2 p [[thread_position_in_grid]]) \\\n"
     "{ \\\n"
     "    if (any(p >= a.size)) return; \\\n"
-    "    to.write(laid(own.read(p), VALUE, kept.read(min(p / 2u, a.kept - 1u)), a), p); \\\n"
+    "    to.write(laid(own.read(p), VALUE, around(kept, p, a), a), p); \\\n"
     "}\n"
     "LAY(cloud_lay, Deep, deep.read(p))\n"
     "LAY(cloud_lay_r32f, Deep32, deep.read(p).r)\n";
+
+// Whether clouds of kw by kh points belong to a picture of w by h: of the same shape, as far as a title that rounds its sizes up to whole tiles of
+// eight leaves it, not larger, and not a small view of something else. How much smaller they are is the title's choice.
+static int cloud_shape(uint64_t kw, uint64_t kh, uint64_t w, uint64_t h)
+{
+    return kw && kh && kw <= w && kh <= h && 16 * kw >= w && 16 * kh >= h && kw * h < kh * w + 8 * h && kh * w < kw * h + 8 * w;
+}
 
 // In how many pictures it did anything, for the log. Counts one that has been scaled up, `with`: the clouds' own motion is in it. 1: `line` is to be
 // said, every three minutes. While it is none at all that is said once, and then not again until there have been some.
@@ -171,7 +191,7 @@ static void cloud_picture(int with)
 static int cloud_fit(struct cloud_args *a, id<MTLTexture> depth, id<MTLTexture> motion, uint32_t w, uint32_t h, float scale_x, float scale_y, float near_z, int reversed,
                      int at_output_size)
 {
-    const int fits = !at_output_size && cloud_kept.width == (w + 1) / 2 && cloud_kept.height == (h + 1) / 2 && depth.width >= w && depth.height >= h && motion.width >= w && motion.height >= h
+    const int fits = !at_output_size && cloud_shape(cloud_kept.width, cloud_kept.height, w, h) && depth.width >= w && depth.height >= h && motion.width >= w && motion.height >= h
                      && reversed && near_z > 0.0f;
     static int said;
     if (!fits && !said++)

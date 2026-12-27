@@ -2,7 +2,7 @@
 //!
 //! A title's motion picture takes the sky for endlessly far away, clouds included, so an upscaler that gathers pictures
 //! over time cannot follow a cloud the camera flies past, and the noise of the cloud comes through. A title that marches
-//! rays through its clouds at half the size may keep, for its own use, where each point of them was in the picture before.
+//! rays through its clouds in a smaller picture may keep, for its own use, where each point of them was in the picture before.
 //!
 //! The program that lays such clouds over the picture is looked for among those the title passes, by what it does
 //! (`crate::cloud_program`), each time a program is translated or its translation is read. Exactly one must fit. With none,

@@ -1,7 +1,7 @@
 //! mac (`WINMAC_CLOUD_MOTION=1`): the title's program that lays its clouds over the picture, known by what it does.
 //!
 //! Nothing here names a program or a place in a table: each player's Mac looks through the programs its own title passes.
-//! Looked for is a program that takes clouds drawn at half the size, asks each point where it was in the picture before,
+//! Looked for is a program that takes clouds drawn smaller than the picture, asks each point where it was in the picture before,
 //! and mixes the two. Told in our own words, such a program
 //!
 //! 1. runs in groups of 8 by 8 points and holds 2 KB for each group: the points of a tile with a border around them;

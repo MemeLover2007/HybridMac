@@ -11,7 +11,7 @@ from layout import BORDERS, DISPLAY, FLOW, LAYERS, LIFTS, MIDDLE, RENDER
 EIGHT = [8, 8, 1]
 TEXTURES = {'motion_now': ('RG16Float', MIDDLE), 'motion_before': ('RG16Float', MIDDLE), 'depth_now': ('R32Float', MIDDLE), 'depth_before': ('R32Float', MIDDLE),
             'motion_back': ('RG16Float', MIDDLE), 'splat_now': ('RG32Uint', MIDDLE), 'splat_before': ('RG32Uint', MIDDLE), 'flow_before': ('RG16Float', FLOW),
-            'flow_now': ('RG16Float', FLOW), 'clean_near': ('RGBA16Float', (60, 34)), 'clean_nearest': ('RGBA16Float', (60, 34))}
+            'flow_now': ('RG16Float', FLOW)}
 
 
 def bind(textures=(), buffers=(), sampler=None):
@@ -110,11 +110,9 @@ def last():
         wide = {} if kernel == 'rs_clean_other' else {'any_width': True}
         out.append(dict({'at': 'clean', 'source': 'clean', 'kernel': kernel, 'threads': threads, 'when': 'history', 'bind': bind(textures, buffers, sampler)}, **how, **wide))
     own('rs_clean_begin', {'grid': [8, 1, 1]}, [8, 1, 1], [], [('buffer', 0, 'clean_lists')])
-    own('rs_clean_near', {'grid': [60, 34, 1]}, EIGHT, game+[(12, 'clean_near')], [])
-    own('rs_clean_spread', {'grid': [60, 34, 1]}, EIGHT, [(12, 'clean_near'), (13, 'clean_nearest')], [])
     own('rs_clean_sort', {'grid': [240, 135, 1]}, EIGHT, [(0, 'color_before'), (1, 'color'), (4, 'splat_before'), (5, 'splat_now')]+game, [lists, tiles, camera, hard])
     own('rs_clean_calm', {'indirect': ['clean_lists', 0]}, EIGHT, [(0, 'color_before'), (1, 'color'), (5, 'splat_now'), (7, 'output')]+game, [lists, tiles, camera, hard])
-    own('rs_clean_other', {'indirect': ['clean_lists', 12]}, EIGHT, seen+[(7, 'output'), (8, 'depth'), (9, 'depth_before_full'), (10, 'motion'), (13, 'clean_nearest')],
+    own('rs_clean_other', {'indirect': ['clean_lists', 12]}, EIGHT, seen+[(7, 'output'), (8, 'depth'), (9, 'depth_before_full'), (10, 'motion')],
         [('buffer', 0, 'scratch'), camera, hard], 'color')
     return out
 

@@ -211,7 +211,7 @@ class Plan(unittest.TestCase):
         outside = {'color', 'color_before', 'depth', 'depth_before_full', 'motion', 'output'}
         self.assertEqual(set(p['ways']), {'m5', 'simd', 'simd32'})
         for way, w in p['ways'].items():
-            self.assertEqual([s['when'] for s in w['steps'] if s['source'] == 'clean'], ['history']*6)
+            self.assertEqual([s['when'] for s in w['steps'] if s['source'] == 'clean'], ['history']*4)
             for s in w['steps']:
                 self.assertIn(s['source'], texts)
                 if not s['source'].startswith('net'):               # deren Namen setzt der Praeprozessor zusammen: test_kernels

@@ -297,29 +297,6 @@ kernel void rs_clean_sort(texture2d<float> before [[texture(0)]], texture2d<floa
     rough[atomic_fetch_add_explicit(&lists.other, 1, memory_order_relaxed)] = h;
 }
 
-// Every 32x32 pixels: the nearest thing there and how it moves. It may be what throws the shadow beside it.
-kernel void rs_clean_near(texture2d<float> depth [[texture(8)]], texture2d<float> motion [[texture(10)]], texture2d<float, access::write> nearest [[texture(12)]], uint2 at [[thread_position_in_grid]])
-{
-    float3 best = float3(-1, 0, 0);
-    for (int i = 0; i < 64; i++) {
-        const uint2 a = min(uint2((float2(at) * 32 + float2(i % 8, i / 8) * 4 + 2) / 1.5f), uint2(1279, 719));
-        const float z = depth.read(a).x;
-        if (z > best.x) best = float3(z, motion.read(a).xy);
-    }
-    nearest.write(float4(best, 0), at);
-}
-
-// The nearest of the five by five around each.
-kernel void rs_clean_spread(texture2d<float> from [[texture(12)]], texture2d<float, access::write> to [[texture(13)]], uint2 at [[thread_position_in_grid]])
-{
-    float3 best = float3(-1, 0, 0);
-    for (int i = 0; i < 25; i++) {
-        const float3 a = from.read(uint2(clamp(int2(at) + int2(i % 5 - 2, i / 5 - 2), int2(0), int2(59, 33)))).xyz;
-        if (a.x > best.x) best = a;
-    }
-    to.write(float4(best, 0), at);
-}
-
 // Most of every picture: the mean of the two, each where the surface was or is.
 kernel void rs_clean_calm(texture2d<float> before [[texture(0)]], texture2d<float> now [[texture(1)]], texture2d<uint> splat1 [[texture(5)]], texture2d<float, access::write> output [[texture(7)]],
     texture2d<float> depth [[texture(8)]], texture2d<float> motion [[texture(10)]], device Lists &lists [[buffer(20)]], const device Tile *tiles [[buffer(21)]], constant float *camera [[buffer(22)]], device Hard *rough [[buffer(23)]],
@@ -373,8 +350,7 @@ inline bool only_light(texture2d<float> depth, texture2d<float> depth_before, te
 
 // Everything else: edges, what is covered or uncovered, light that moves.
 kernel void rs_clean_other(RS_PICTURES, device uint *scratch [[buffer(0)]], texture2d<float, access::write> output [[texture(7)]],
-    texture2d<float> depth [[texture(8)]], texture2d<float> depth_before [[texture(9)]], texture2d<float> motion [[texture(10)]], texture2d<float> nearest [[texture(13)]],
-    const device Hard *rough [[buffer(23)]], constant float *camera [[buffer(22)]],
+    texture2d<float> depth [[texture(8)]], texture2d<float> depth_before [[texture(9)]], texture2d<float> motion [[texture(10)]], const device Hard *rough [[buffer(23)]], constant float *camera [[buffer(22)]],
     uint2 group [[threadgroup_position_in_grid]], uint simd [[simdgroup_index_in_threadgroup]], uint lane [[thread_index_in_simdgroup]])
 {
     const device Hard &tile = rough[group.x];
@@ -410,15 +386,20 @@ kernel void rs_clean_other(RS_PICTURES, device uint *scratch [[buffer(0)]], text
     if (s.where == BOTH) out = clamp(mix(0.5f * (c0 + c1), network, change), min(c0, c1) - SAME, max(c0, c1) + SAME);
     else if (s.where != UNKNOWN) {
         const float3 c = s.where == NOW ? c1 : c0;
-        // Light goes its own way: it stays where it is on the screen, or goes with the nearest thing about, which may throw the shadow.
-        const float3 thing = nearest.read(p / 32).xyz;
-        const float2 ways[2] = { float2(0), thing.x > s.z * 1.02f ? thing.yz : float2(0) };
+        // Nothing else says whether the light on it is still the same. Behind a car that is followed the road comes out of the car's shadow, and the shadow goes along
+        // with the car: out of the later picture there would be sun in the middle of the shadow. So it only counts where the network's picture is about the same, or
+        // where all around has this light in both pictures. Light stays where it is on the screen, or goes with the thing that hides this place in the other picture
+        // and may throw the shadow. Where neither says so, the network's picture stays: it knows little of what was hidden, but it does see how bright it is here.
+        const float2 other = uv * R + (s.where == NOW ? 0.5f : -0.5f) * s.m;
+        float2 thing = motion.read(uint2(clamp(other, float2(0), R - 1))).xy;
+        for (int i = 0; i < 2 && s.where == NOW; i++) thing = motion.read(uint2(clamp(other - thing, float2(0), R - 1))).xy;    // motion is there for the later picture only
+        const float2 ways[2] = { float2(0), thing };
         const float2 e = 2.0f / SHOWN;
         const float2 taps[3] = { float2(0), float2(e.x, 0.5f * e.y), float2(-0.5f * e.x, -e.y) };
         float least = 1;
         float3 light = 0;
         for (int i = 0; i < 2; i++) {
-            if (most(abs(ways[i] - s.m)) < 0.7f || (i == 1 && most(abs(ways[1])) < 0.35f)) continue;
+            if (most(abs(ways[i] - s.m)) < 0.7f || (i == 1 && most(abs(thing)) < 0.35f)) continue;
             const float2 way = 0.5f * ways[i] / R;
             float cost = 0;
             float3 mean = 0;
@@ -429,11 +410,9 @@ kernel void rs_clean_other(RS_PICTURES, device uint *scratch [[buffer(0)]], text
             }
             if (cost < least) { least = cost; light = mean; }
         }
-        // The network knows nothing of what was hidden, but it does see how bright it is here. Two pictures that are dark in one place by chance are no light:
-        // what makes a surface five times as bright or as dark is not taken for it.
         const float sure = 1 - smoothstep(0.6f * STILL, 1.2f * STILL, least);
-        const float a = most(abs(network - c)), b = most(abs(network - light)), times = (most(light) + 0.03f) / (most(c) + 0.03f);
-        out = mix(c, light, sure * smoothstep(0.2f, 0.4f, min(times, 1 / times)) * smoothstep(0.7f, 0.9f, a / (a + b + 1e-4f)) * smoothstep(0.5f, 1.0f, a / STILL));
+        const float2 same = 1 - smoothstep(1.5f * SAME, 3 * SAME, float2(most(abs(network - c)), most(abs(light - c))));
+        out = mix(network, c, max(same.x, sure * same.y));
     }
     out = mix(network, out, mine_counts);
     // Which picture and which motion is answered pixel by pixel. An edge or a wire runs on from one pixel to the next. Where pixels are alone with their answer, in

@@ -42,6 +42,7 @@ NUR_FAHRT = re.compile(r'WINMAC_(OFFSCREEN\w*|PROBE_FINISH|KEYS|PAD_SCRIPT|HOST_
                        r'SLOT_BULK|SLOT_LATE|'         # wann und wie die Tabellen der Shader geschrieben werden, nicht was darin steht
                        r'ECL_BARRIER|IND_ZEROS|RT_TF_SKIP|RT_COPY_SAFE|RT_TOP_SOUND|ONE_PAD|NATIVE_PADS|INPUT_GUIDE|METAL_ATOMIC_ROOM|HDR\w*|'
                        r'RENDER_AT|FRAME_HZ\w*|M4_PROF_LOG|M4_PROF_TABLE|CONSERVATIVE_RASTER|'      # innere Groesse, Bildrate, und was noch einmal gezeichnet wird
+                       r'M4_RT_ECKEN|M4_RT_NIE|'       # was von kaputten Ecken in die Raytracing-Strukturen kommt: eigene Programme der Bruecke, die hier nicht vorbereitet werden
                        r'WATER_FLOW|M4_WAKE|M4_HANDOFF_GATE)')       # was der Prozessor vom Wasser liest, der Weckruf fuer die Karte, wann ein Bild zu ihr geht
 
 # Die Maus, die Zwischenbilder, die 4-KiB-Seiten und die Art der Schranken aendern keinen Shader. In den ersten Fassungen standen ihre Schalter fest auf 0, 0, 0,

@@ -948,6 +948,8 @@ class Werkstatt(unittest.TestCase):
             # Auch nicht, was jemand mit "trial" ausprobiert
             for n, wert, _, _ in u.VERSUCHE.values():
                 self.assertEqual(kennung(dict(WINMAC_GPU='metal', **{n: wert})), kennung(dict(WINMAC_GPU='metal', **{n: grund[n]})), n)
+            # Und nicht, ob kaputte Ecken aus den Raytracing-Strukturen heraus bleiben
+            self.assertEqual(kennung(dict(WINMAC_GPU='metal')), kennung(dict(WINMAC_GPU='metal', WINMAC_M4_RT_ECKEN='1', WINMAC_M4_RT_NIE='1')))
 
     def test_alias(self):
         """Nur M3 und M4 bekommen die 3. Mit "alias" stellt ein Tester um, ohne eine Datei im Repo zu aendern; der naechste Start gilt, "auto" nimmt es zurueck."""

@@ -132,7 +132,7 @@ struct LogSheet: View {
                 DisclosureGroup("What's inside", isExpanded: $inside) {}.fixedSize()
                 Caption(log.benchmark.result.isEmpty ? about : Self.replaced)
             }
-            .padding(.top, -Look.Card.gap / 2).padding(.bottom, inside ? 0 : -Look.Result.end / 2)     // there is room enough above and below its words
+            .padding(.top, -Look.Card.gap / 2).padding(.bottom, inside || log.benchmark.result.isEmpty ? 0 : -Look.Result.end / 2)     // there is room enough above and below its words, if they are one line
             if inside { Contents(log: log) }
             if let sent { Worked(sent) }
         }

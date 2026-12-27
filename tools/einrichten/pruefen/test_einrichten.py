@@ -809,7 +809,7 @@ class EineFrage(Ausgedacht):
 
     def test_volle_platte(self):
         """Eine kleine Datei laesst sich nicht schreiben: ein Satz dazu, alles andere wird fertig. Hoert niemand mehr zu, ist Schluss"""
-        for n, (modul, name, _, trost) in e.KLEIN.items():
+        for n, (modul, name, _, trost, _) in e.KLEIN.items():
             for fehler, satz in ((OSError(28, 'No space left on device', str(Path.home()/'x.txt')), 'No space left on device (~/x.txt)'), (PermissionError(13, 'Permission denied'), 'Permission denied')):
                 def machen(*_):
                     raise fehler
@@ -3248,6 +3248,21 @@ class Notizen(Ausgedacht):
             self.assertEqual(self.zeile('notes')['stand'], 'optional')
         self.netz = {p: self.dort[p] for p in andere}
         self.assertEqual((self.lauf()[1:], self.geladen, list(self.heim.rglob('*.before-*'))), (([], True), len(andere), []))
+
+    def test_alte_bleiben_ohne_netz(self):
+        """Wer schon welche von einer frueheren Fassung hat, behaelt sie, wenn die neuen nicht zu holen sind, und das Spiel nimmt sie weiter. Der Satz sagt genau
+        das, und nicht, dass sie fehlen und das Spiel jetzt seinen eigenen Skalierer nimmt"""
+        self.datei.parent.mkdir(parents=True)
+        self.datei.write_text('alt')
+        e.schreib_json(self.datei.with_name(e.GEBAUT), dict(v=1, sha256=e.summe(self.datei)))
+        letzte = [*self.dort][-1]
+        for self.netz, grund in (({}, 'GitHub could not be reached.'), (dict(self.dort, **{letzte: self.dort[letzte][:9]}), 'The loaded firstperson.rs is not the expected file (wrong checksum). It is not used.')):
+            z, fragen, neu = self.lauf()
+            self.assertEqual((fragen, neu, self.datei.read_text()), ([], False, 'alt'), z)
+            self.assertEqual([x['text'] for x in z if x['art'] == 'you'],
+                             ['The title notes for Series X could not be renewed. %s The ones you have go on working, without first person. The next update or Setup tries again.' % grund], z)
+        self.netz = dict(self.dort)
+        self.assertEqual((self.lauf()[1:], self.geladen, list(self.heim.rglob('*.before-*'))), (([], True), 1, []))
 
     def test_andere_fassung_des_spiels(self):
         """Nennt unser Programm keine Fassung des Spiels oder kommt etwas anderes heraus, gibt es keine Notiz, sondern einen Satz"""

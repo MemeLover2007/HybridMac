@@ -429,11 +429,11 @@ def shader_schluessel(exe, ziel):
 
 
 # ---- Was ist da? --------------------------------------------------------------------------------------------------------
-# Dateien fuer unser Programm, die Setup hier aus kleinen Dateien des Originals macht: (Modul, Name, was ohne sie ist, dasselbe als Trost). Der
-# Schluessel steht so auch in einrichten.json, mit der Antwort
-KLEIN = {'fixes': (korrekturen, 'fixes for water and fog', 'coloured specks can show at the edges of water', 'The game runs without them, as before.'),
+# Dateien fuer unser Programm, die Setup hier aus kleinen Dateien des Originals macht: (Modul, Name, was ohne sie ist, dasselbe als Trost, was denen
+# von einer frueheren Fassung fehlt). Der Schluessel steht so auch in einrichten.json, mit der Antwort
+KLEIN = {'fixes': (korrekturen, 'fixes for water and fog', 'coloured specks can show at the edges of water', 'The game runs without them, as before.', ''),
          'notes': (notizen, 'title notes for Series X', 'the game uses its own upscaler with Series X, not FSR 4 or MetalFX, every frame takes 1 to 2 ms longer, and there is no first person',
-                   'With Series X the game uses its own upscaler, as before.')}
+                   'With Series X the game uses its own upscaler, as before.', ', without first person')}
 PRIVAT = {'titel': ('title', 'title notes'), 'ersatz': ('replacements', 'ray tracing programs'), 'fsr4': ('fsr4', 'FSR 4 runtime')}      # Feld in pfade.json: (Schalter, Name)
 
 
@@ -1493,7 +1493,7 @@ class Setup:
 
     def klein_machen(self, n, laden):
         """Die Dateien holen, wenn noetig, und daraus die Datei fuer unser Programm schreiben (korrekturen.py, notizen.py)"""
-        modul, name, _, trost = KLEIN[n]
+        modul, name, _, trost, alt = KLEIN[n]
         ziel, dateien = self.heim/'nur-lokal'/modul.ORDNER/modul.DATEI, modul.quellen()
 
         def tun():
@@ -1510,7 +1510,9 @@ class Setup:
             raise
         except (Abbruch, korrekturen.Fehler, OSError) as e:
             netz = re.search(r'\(code (?:5|6|7|16|28|35|52|55|56)\)', str(e))      # so meldet das Ladeprogramm, dass niemand antwortet
-            self.r.sag('you', 'The %s are missing for now. %s %s The next update or Setup tries again.' % (name, 'GitHub could not be reached.' if netz else als_satz(e), trost), id=n)
+            da = ziel.is_file()                                       # die von einer frueheren Fassung: Das Spiel nimmt sie weiter
+            self.r.sag('you', 'The %s %s. %s %s The next update or Setup tries again.' % (
+                name, 'could not be renewed' if da else 'are missing for now', 'GitHub could not be reached.' if netz else als_satz(e), 'The ones you have go on working%s.' % alt if da else trost), id=n)
 
     def strahlen_bauen(self, quelle):
         """Quelltext holen, wenn noetig, und mit dem Shader-Uebersetzer aus Apples Toolkit hier uebersetzen"""

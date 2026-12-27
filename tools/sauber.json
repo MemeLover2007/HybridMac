@@ -75,6 +75,22 @@
    "sum": "8c6ee1c366c2",
    "why": "our own kernels for the network of FSR 4: matrix products of whole numbers, rounding and the way of the values between them; no weights and no line of the port in it"
   },
+  "tools/macos/redstone/clean_text.py": {
+   "sum": "fd5e4b9fabbf",
+   "why": "our own last step of a made picture: where a surface was and is to be seen, by its motion and depth"
+  },
+  "tools/macos/redstone/net_text.py": {
+   "sum": "0f452ed1a0fa",
+   "why": "our own kernels for the layers of the network of AMD's frame generation: matrix products, rounding and the zeros around a field; no weights and no line of AMD's programs in it"
+  },
+  "tools/macos/redstone/picture.py": {
+   "sum": "03d685c840d4",
+   "why": "no program: the line at which it cuts the head off the text of spirv-cross"
+  },
+  "tools/macos/redstone/picture_text.py": {
+   "sum": "d258b4b6094d",
+   "why": "our own programs around AMD's picture programs, which are made on the player's Mac: which point keeps the nearest thing, the means of four neighbors, reads that stay inside a picture"
+  },
   "tools/macos/tests/resource-alias.sh": {
    "sum": "3bda704f2143",
    "why": "our own programs of the check of memory with two addresses: they write numbers and count the wrong ones"
@@ -379,6 +395,12 @@
    "words": ["Copyright 2026 the WinMac Hybrid project"],
    "in": "tools/macos/patches-arm64/85-game-controllers.patch",
    "why": "our own line, in the two files the patch adds to Wine (LGPL-2.1-or-later)"
+  },
+  {
+   "rule": "copyright",
+   "words": ["Copyright (C) Advanced Micro Devices, Inc."],
+   "in": "tools/macos/redstone/amd.py",
+   "why": "AMD's notice, which this file puts next to what it takes out of AMD's file on the player's Mac"
   },
   {
    "rule": "email",

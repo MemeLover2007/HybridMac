@@ -57,6 +57,7 @@ static struct hf_stand s;
 static int open_orders[128];
 static int orders, on;                              // how many are open; whether WINMAC_M4_WEITER is
 static int all_fail;                                // whatever the GPU gets ends in an error
+static int refuse;                                  // macOS runs nothing more: what is handed over comes back at once, with an error and without having run
 
 static NSError *metal4(long code) { return [NSError errorWithDomain:MTL4CommandQueueErrorDomain code:code userInfo:nil]; }
 static NSError *metal3(long code) { return [NSError errorWithDomain:MTLCommandBufferErrorDomain code:code userInfo:nil]; }
@@ -73,8 +74,8 @@ static void done(NSError *lost)
     assert(orders);
     const int place = open_orders[0];
     const u64 serial = hf_tab[place].serie;
-    if (all_fail) lost = metal4(1);
-    hf_ende(place, !lost);
+    if (all_fail || refuse) lost = metal4(1);
+    hf_ende(place, !lost, refuse ? 0 : .004);
     if (lost) hf_fehler(serial, lost);
     memmove(open_orders, open_orders + 1, sizeof *open_orders * (size_t)--orders);
 }
@@ -88,7 +89,7 @@ static double play(double seconds, int gpu)
         now += 10000000;
         if (gpu > 0) {
             for (int i = 0; i < (step % 4 ? 4 : 5); i++) order('4', 0, 0);
-            while (orders > 20) done(nil);
+            while (orders > (refuse ? 0 : 20)) done(nil);
         } else if (gpu < 0 && orders) done(nil);
         if (now % 250000000 == 0 && hf_blick(&s, now, now, hf_auslastung)) return (now - from) / 1e9;
     }
@@ -98,10 +99,10 @@ static double play(double seconds, int gpu)
 static void begin(void)
 {
     memset(hf_tab, 0, sizeof hf_tab);
-    hf_nr = hf_fertig = hf_fehler_n = hf_fehler_bis = hf_fehler_ns = hf_fehler_serie = hf_gut = hf_gut_ns = 0;
+    hf_nr = hf_fertig = hf_fehler_n = hf_fehler_bis = hf_fehler_ns = hf_fehler_serie = hf_fehler_ab = hf_abgewiesen = hf_gut = hf_gut_ns = 0;
     hf_hoch[0] = hf_hoch[1] = hf_hoch[2] = 0;
     hf_sicher = hf_fehler_zu = 0;
-    orders = all_fail = 0;
+    orders = all_fail = refuse = 0;
     shown = ~0ull;
     said[0] = 0;
     now += 1000000000;
@@ -167,6 +168,7 @@ static int lives(int after)
 #define TOO_MANY "there are too many within a minute"
 #define SILENT "nothing it got after the error has finished for seconds"
 #define CLOSED "macOS lets this process do nothing more on the GPU"
+#define REFUSED "macOS gives back everything this process hands over and runs none of it"
 
 int main(void)
 {
@@ -185,6 +187,17 @@ int main(void)
         hf_fehler(7, nil);
         t = play(120, 1);
         if (on) goes_on(t, 1); else ended(t, 1, 1.25, "");
+
+        // As on an M1 Max: two orders fail one after the other, and from then on macOS runs nothing more of the queue. Every order comes back at once, so none is open when the guard looks. That is
+        // not going on, and nobody has to look at a frozen picture for ten seconds.
+        begin();
+        done(metal4(1));
+        t = play(.2, 1);
+        assert(!t);
+        done(metal4(1));
+        refuse = 1;
+        ended(play(60, 1), .75, 1.25, REFUSED);
+        assert(!strstr(said, "the GPU goes on"));
 
         // Every other rule is only there with the switch.
         if (on) {
@@ -242,6 +255,45 @@ int main(void)
             for (int i = 0; i < 30; i++) order('4', 0, 0);
             while (orders > 20) done(nil);
             ended(play(60, 0), 6, 6.25, SILENT);
+
+            // Nothing runs any more, with two pictures a second, as the M1 Max had them then.
+            begin();
+            done(metal4(1));
+            refuse = 1;
+            from = now;
+            for (t = 0; !t && now < from + 60000000000ull;) {
+                for (int i = 0; i < 16; i++) order('4', 0, 0);
+                while (orders) done(nil);
+                t = play(.5, 0);
+            }
+            ended(t ? (now - from) / 1e9 : 0, 1, 1.75, REFUSED);
+            assert(!strstr(said, "the GPU goes on"));
+
+            // What was on its way falls with the one that failed, or macOS refuses for half a second: then it works again.
+            for (int half = 0; half < 2; half++) {
+                begin();
+                done(metal4(1));
+                refuse = 1;
+                while (orders) done(nil);
+                t = half ? play(.5, 1) : 0;
+                assert(!t);
+                refuse = 0;
+                goes_on(play(60, 1), 1);
+            }
+
+            // A few come back like that, and then nothing is handed over. Whether it goes on shows with the next ones.
+            for (int better = 0; better < 2; better++) {
+                begin();
+                while (orders > 1) done(nil);
+                done(metal4(1));
+                refuse = 1;
+                for (int i = 0; i < 5; i++) { order('4', 0, 0); done(nil); }
+                t = play(20, -1);
+                assert(!t && !strstr(said, "WEITER"));
+                refuse = !better;
+                t = play(20, 1);
+                if (better) goes_on(t, 1); else ended(t, 0, .5, REFUSED);
+            }
 
             // macOS closes the queue: the numbers differ between Metal 4 and Metal 3, where 2 is a mere timeout and 3 a page fault.
             NSError *const closed[] = { metal4(2), metal4(5), metal3(4), metal3(7), metal3(11) }, *const mere[] = { metal4(3), metal4(6), metal3(1), metal3(2), metal3(3), metal3(8) };

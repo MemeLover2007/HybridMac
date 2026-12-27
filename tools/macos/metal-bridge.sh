@@ -1067,7 +1067,8 @@ static void res_kick(void);
 //     The same 1 s after the first error the GPU reports: runs after one were broken (17 December), and S19-01 hung 43 s after its own.
 // WINMAC_M4_WEITER=<errors a minute, 1 to 20>, only with the brake: an error alone no longer ends the process. As long as the GPU finishes orders it got after the error, the game goes on
 //     (hf_urteil). It ends as above if none of those finishes for six seconds, if there are more errors a minute than that (all within two seconds are one), and if macOS has closed the queue for
-//     good. In five of the six runs with an error in them the GPU had finished at least 39 such orders a second later, in S19-01 none.
+//     good: it says so, or it gives back 24 orders in a row without having run them. In five of the six runs with an error in them the GPU had finished at least 39 such orders a second later,
+//     in S19-01 none.
 //     If the lost order built ray tracing structures, rays hit nothing for the rest of the session (hf_ohne_strahlen): half a structure may be left, and the only run that went on with one stood
 //     still 36 s later.
 // WINMAC_M4_RESID_FEST=1: a small set (the bridge's own buffers, among them the scratch of the ray tracing structures; their heaps; the positions' pool) is attached to the queues themselves.
@@ -1261,18 +1262,27 @@ static int hf_neu(char art, int schlange, u64 serie, int bb, uint32_t ring, u64 
     return -1;                                      // 128 open: not watched
 }
 static _Atomic u64 hf_gut, hf_gut_ns;               // the highest number of the main queue that finished without an error, and when
-static void hf_ende(int platz, int gut)
+// The GPU has reported an error: bit 4 asks for the memory again, and the emergency brake counts from the first one on.
+static _Atomic u64 hf_fehler_ns, hf_fehler_serie;
+static _Atomic long hf_fehler_code;
+// Orders of the main queue that came back with an error and had not run, one after the other. Only those handed over after the first error was reported (hf_fehler_ab) count: what was on its way by
+// then may fall with it. On an M1 Max macOS had stopped two orders within a fifth of a second. From then on it ran nothing more of this queue: 981 orders in ten seconds, each with the code of a
+// timeout and after 0.00 ms. An order of the older queue beside it had still run after the second one.
+static _Atomic u64 hf_fehler_ab, hf_abgewiesen;
+static void hf_ende(int platz, int gut, double lief)        // lief: for so many seconds the GPU had it
 {
     if (platz < 0) return;
-    hw_hoch(&hf_hoch[hf_tab[platz].schlange], hf_tab[platz].nr);
-    if (gut && !hf_tab[platz].schlange) { hw_hoch(&hf_gut, hf_tab[platz].nr); atomic_store(&hf_gut_ns, now_ns()); }
+    const u64 nr = hf_tab[platz].nr;
+    hw_hoch(&hf_hoch[hf_tab[platz].schlange], nr);
+    if (!hf_tab[platz].schlange) {
+        if (gut) { hw_hoch(&hf_gut, nr); atomic_store(&hf_gut_ns, now_ns()); }
+        if (gut || lief > 1e-5) atomic_store(&hf_abgewiesen, 0);
+        else if (atomic_load(&hf_fehler_ns) && nr > atomic_load(&hf_fehler_ab)) atomic_fetch_add(&hf_abgewiesen, 1);
+    }
     atomic_store_explicit(&hf_tab[platz].seit, 0, memory_order_release);
     atomic_store(&hf_fertig_ns, now_ns());
     atomic_fetch_add(&hf_fertig, 1);
 }
-// The GPU has reported an error: bit 4 asks for the memory again, and the emergency brake counts from the first one on.
-static _Atomic u64 hf_fehler_ns, hf_fehler_serie;
-static _Atomic long hf_fehler_code;
 // For WINMAC_M4_WEITER: how many there were, the last number given out when the latest one came, and whether macOS has closed the queue for good.
 static _Atomic u64 hf_fehler_n, hf_fehler_bis;
 static _Atomic int hf_fehler_zu;
@@ -1286,6 +1296,7 @@ static void hf_fehler(u64 serie, NSError *e)        // e: nil for one that is on
     if ([e.domain isEqualToString:MTLCommandBufferErrorDomain] ? code == 4 || code == 7 || code == 11 : code == 2 || code == 4 || code == 5) atomic_store(&hf_fehler_zu, 1);
     u64 leer = 0;
     if (atomic_compare_exchange_strong(&hf_fehler_ns, &leer, 1)) {
+        atomic_store(&hf_fehler_ab, atomic_load(&hf_nr));
         atomic_store_explicit(&hf_fehler_serie, serie, memory_order_relaxed);
         atomic_store_explicit(&hf_fehler_code, code, memory_order_relaxed);
         atomic_store_explicit(&hf_fehler_ns, now_ns(), memory_order_release);
@@ -2162,7 +2173,7 @@ static void tm_alt(id<MTLCommandBuffer> cb, char art, u64 serie)
         const double von = done.GPUStartTime, bis = done.GPUEndTime;
         NSError *const fehler = gut ? nil : done.error;
         tm_zeit(art, bild, abgabe, von, bis, now_ns(), gut);
-        hf_ende(platz, gut);
+        hf_ende(platz, gut, bis - von);
         if (!gut) hf_fehler(serie, fehler);
         zt_ende(zt_nr, von, bis, fehler);
     }];
@@ -6598,7 +6609,7 @@ static int m4_present_native_impl(id<MTLTexture> target, id<MTLTexture> plane, i
         tm_zeit('p', tm_n, tm_ab, zt_von, zt_bis, now_ns(), !zt_fehler);
         m4_return_pair(al, cb);
         const double pres_hdl_t = tl_now();
-        hf_ende(hf_platz, !zt_fehler);
+        hf_ende(hf_platz, !zt_fehler, zt_bis - zt_von);
         if (zt_fehler) hf_fehler(frame_num, zt_fehler);
         zt_ende(zt_nr, zt_von, zt_bis, zt_fehler);
         const double pres_gpu_ms = (!fb.error && fb.GPUStartTime > 0 && fb.GPUEndTime > fb.GPUStartTime && (fb.GPUEndTime - fb.GPUStartTime) < 60.0)
@@ -14308,12 +14319,14 @@ static int hf_urteil(struct hf_stand *s, u64 t, struct hf_auftrag *o, int n, con
     if (!f->ab) return 0;
     if (atomic_load(&hf_fehler_zu)) f->ende = "macOS lets this process do nothing more on the GPU";
     if (t < f->ab + sek) return 0;                   // one second for the handlers' own lines, as ever
+    const u64 abgewiesen = atomic_load(&hf_abgewiesen);
+    if (abgewiesen >= HF_NEUE) f->ende = "macOS gives back everything this process hands over and runs none of it";
     if (f->ende) return 1;
     // Since when has nothing finished that the GPU got after the error? Time in which it had nothing to do or the process stood still does not count.
     const u64 gut = atomic_load(&hf_gut), gut_ns = atomic_load(&hf_gut_ns);
     u64 ab = f->ab > s->basis ? f->ab : s->basis;
     if (gut > f->bis && gut_ns > ab) ab = gut_ns;
-    if (gut >= f->bis + HF_NEUE || (!a && t >= ab + 2 * sek)) {
+    if (gut >= f->bis + HF_NEUE || (!a && !abgewiesen && t >= ab + 2 * sek)) {
         hf_sag("winmac_metal: WEITER: the GPU goes on after an error (submission %llu, code %ld, %llu lost; number %d of this session): %.1f s later it is %llu orders further%s\n",
                (unsigned long long)f->serie, f->code, (unsigned long long)f->zahl, s->fehler, (t - f->ab) / 1e9, (unsigned long long)(gut > f->bis ? gut - f->bis : 0),
                a ? "" : " and has nothing left to do");
@@ -14593,7 +14606,7 @@ static void m4_commit_cb(id<MTL4CommandAllocator> al, id<MTL4CommandBuffer> cb, 
         const double start = fb.GPUStartTime, end = fb.GPUEndTime;
         const BOOL is_err = fb.error != nil;
         const int verloren = is_err || erh_played(serial, hf_bau);
-        hf_ende(hf_platz, !verloren);
+        hf_ende(hf_platz, !verloren, end - start);
         if (verloren) {
             hf_fehler(teil_von, fb.error);
             if (hf_bau && hf_weiter() && !atomic_exchange(&hf_ohne_strahlen, 1))

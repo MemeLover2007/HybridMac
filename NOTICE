@@ -187,7 +187,9 @@ has a licence of its own:
   programs from its author (https://github.com/mfxswitch/omniscale, release
   crossover-v4.8, MIT licence); the first and the last step of that port come
   out of AMD's driver for Windows. Setup asks before it downloads them, or copies
-  the runtime a WinMac on the same Mac already has, or the folder its user names;
+  the runtime a WinMac on the same Mac already has, or the folder its user names.
+  What is here are our own changes to the port (tools/macos/fsr4), with the few
+  lines and names of it that they look for, and check sums;
 - AMD's ML Frame Generation 4.0.2 ("Redstone"), out of one file of the
   FidelityFX SDK 2.4.0 (https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK,
   MIT licence):

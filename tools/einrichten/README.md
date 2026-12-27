@@ -169,8 +169,8 @@ other places and go before this one.
 einrichten.py amd      # gets what is missing of the two; the button in the window does the same
 ```
 
-This repository has neither AMD's files nor the Metal port of FSR 4, only names, places, sizes and SHA-256 checksums. `amd` asks one question with what,
-from where, how big and under which licence. Without a yes nothing is loaded.
+This repository has neither AMD's files nor the Metal port of FSR 4, only names, places, sizes and SHA-256 checksums, and the few lines of the port that
+our changes to it look for. `amd` asks one question with what, from where, how big and under which licence. Without a yes nothing is loaded.
 
 | What | Where from | Loaded |
 |---|---|---|

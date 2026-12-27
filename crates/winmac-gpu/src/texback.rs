@@ -52,8 +52,7 @@
 //! pool everything is pulled into the same corner. Two of them are drawn by
 //! passes, into the layout the GPU has for its targets (`SW_64KB_R_X`):
 //! with the switch such a picture is tiled as well
-//! (`Layout::tile_render`), which also brings the 256x256 height map of a
-//! river to the processor. A map without any current is only cleared, so a
+//! (`Layout::tile_render`). A map without any current is only cleared, so a
 //! clear notes its target as a draw does. What lies in the title's alias
 //! pool is left out, as below.
 //!

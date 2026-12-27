@@ -7679,7 +7679,7 @@ mod tests {
     }
 
     /// `WINMAC_WATER_FLOW`: a map that is cleared and never drawn into is in title memory once its list has run, in the
-    /// layout the console's GPU has for it. A river's height map takes the same way.
+    /// layout the console's GPU has for it.
     #[test]
     fn a_map_that_is_only_cleared_is_in_title_memory() {
         let name = "a_map_that_is_only_cleared_is_in_title_memory";

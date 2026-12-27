@@ -657,21 +657,22 @@ class Triangles(unittest.TestCase):
         self.assertGreater(min(gone, stay, early), 15)
 
     def test_a_reading_that_asks_for_the_length_first(self):
-        """On M1 to M4 Apple's converter puts "long enough ? buffer : nothing" in front of a reading. The question goes along with it."""
+        """On M1 to M4 Apple's converter puts "long enough ? buffer : nothing" in front of a reading. On M3 and M4 the question goes along with it."""
         root = '  %r0 = getelementptr inbounds i32, ptr addrspace(2) %table, i64 40\n  %root = load i32, ptr addrspace(2) %r0, align 4\n  %ra = zext i32 %root to i64\n'
         body = START+MINE+root+word('x', 'head', '%ra')+ASKED+corners('%i', '%x', '%i')+END
         for turned in (False, True):
-            self.early(lengths(body, turned), 2)
-        self.early(lengths(body).replace('icmp ult i64 %ra,', 'icmp ult i64 %at,'), 1)    # the answer is another one for every thread
+            self.early(lengths(body, turned), 2, 'grenze,fest=64')
+            self.early(lengths(body, turned), 0)                   # an M1 or M2: the step before it is not in the recipe, and the reading stays where it is
+        self.early(lengths(body).replace('icmp ult i64 %ra,', 'icmp ult i64 %at,'), 1, 'grenze,fest=64')       # the answer is another one for every thread
         z, wrong = collections.Counter(), [0, 0]
         for seed in range(40):
             old = lengths(Mesh(seed).text, seed % 2)
-            new, c = steps(old, 'zahl=2,netz,fest=64')
+            new, c = steps(old, 'grenze,zahl=2,netz,fest=64')
             self.assertIsNone(picture(bitcode(old), new, seed) or reads_early(bitcode(old), new, seed), seed)
             z.update(c)
             for i, (what, name, blind) in enumerate(((irfest.Immer, '__call__', lambda s, b: True), (irfest.kl.Klasse, 'k', lambda s, v: 0))):
                 with unittest.mock.patch.object(what, name, blind):
-                    new = steps(old, 'fest=64')[0]
+                    new = steps(old, 'grenze,fest=64')[0]
                 wrong[i] += (picture(bitcode(old), new, seed) or reads_early(bitcode(old), new, seed)) is not None
         self.assertGreater(min(z['lesungen'], *wrong), 3, (dict(z), wrong))
 

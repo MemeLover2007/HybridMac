@@ -87,6 +87,7 @@ def pruefungen(m):
 def grenze(m):
     Z=collections.Counter();P=pruefungen(m)
     if not P: return Z
+    m.geprueft=True                                                # hier stehen Pruefungen, und das Rezept ist fuer M3 oder M4: "fest" (irfest) nimmt sie mit
     U=collections.defaultdict(list)
     for e in m.ein:
         for v in dict.fromkeys(e.werte()): U[v].append(e)

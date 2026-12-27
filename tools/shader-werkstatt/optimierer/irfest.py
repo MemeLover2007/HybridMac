@@ -10,8 +10,8 @@ Bedingungen je Lesung:
   2. das Programm schreibt selbst in keinen Puffer (sonst bleibt die Datei unveraendert)
   3. Spur 0 jeder Gruppe kommt sicher an dieser Lesung vorbei: es wird also keine Adresse gelesen, die nicht ohnehin gelesen wird
   4. hoechstens BUDGET Worte, haeufigste zuerst
-Auf M1 bis M4 steht vor der Lesung oft die Frage, ob der Puffer lang genug ist ("reicht ? Anfang : null"). Sie zieht mit um: Auch sie haengt dann nur an solchen Werten (Bedingung 1),
-und gelesen wird in beiden Faellen dieselbe Adresse wie vorher."""
+Auf M1 bis M4 steht vor der Lesung oft die Frage, ob der Puffer lang genug ist ("reicht ? Anfang : null"). Hinter dem Schritt "grenze", also auf M3 und M4, zieht sie mit um: Auch sie haengt
+dann nur an solchen Werten (Bedingung 1), und gelesen wird in beiden Faellen dieselbe Adresse wie vorher. Auf M1 und M2 bleibt eine solche Lesung, wo sie ist; dort hat das niemand gemessen."""
 import collections
 import re
 
@@ -73,6 +73,7 @@ def fest(m,bc,budget=64):
     if not m.einfach: Z['bleibt']=1;return Z
     if any(e.code==STORE and raum(m,e.teile[0][1])==1 or e.code in(59,46) or e.code==CALL and re.search(r'air\.(write_|atomic|store)',m.ruf(e)) for e in m.ein): Z['schreibt']=1;return Z
     C=kl.Klasse(m,R);I=Immer(C,art=='mesh');typ=m.typen;as_=lambda t: typ[t][1][1] if t is not None and t>=0 and typ[t][0]==ZEIGER else None
+    mit_frage=getattr(m,'geprueft',False)                          # setzt der Schritt "grenze"
     null64=next((v for v,k in m.konst.items() if k==(7,0) and m.wt[v][1]>=0 and typ[m.wt[v][1]]==(7,[64])),None)
     def kette(v):
         K=[];var=False
@@ -81,7 +82,7 @@ def fest(m,bc,budget=64):
             if e is None: return None
             if e.code==CAST and e.teile[2][1]==11: K.append(e);v=e.teile[0][1]
             elif e.code==GEP: var|=any(t[1] not in m.konst for t in e.teile[3:] if t[0]!='x');K.append(e);v=e.teile[2][1]
-            elif e.code==SEL and null64 is not None and m.null(e.teile[0][1])!=m.null(e.teile[1][1]):
+            elif e.code==SEL and mit_frage and null64 is not None and m.null(e.teile[0][1])!=m.null(e.teile[1][1]):
                 K.append(e);v=e.teile[m.null(e.teile[0][1])][1];q=m.d(v)
                 if q is None or q.code not in(CAST,LOAD): return None         # eine Adressrechnung nennt ihren Typ nicht
             elif e.code==LOAD and as_(e.typ)==1 and as_(m.wt[e.teile[0][1]][1])==2: return e,K[::-1],var

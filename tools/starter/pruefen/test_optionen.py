@@ -257,6 +257,26 @@ class Alle(unittest.TestCase):
                 self.assertEqual(Fassung(dict(exe=str(exe))).ohne_ichperspektive(), soll)
         self.assertEqual(Fassung({}).ohne_ichperspektive(), '')
 
+    def test_ichperspektive_laesst_die_shader_gelten(self):
+        """Nennen die Angaben zum Spiel nach einem Update auch die Kamera, kommen zwei Schalter dazu, und jeder Klick auf "First person" aendert einen davon.
+        Keiner aendert einen Shader: Zaehlte einer in die Kennung der Werkstatt (kern.py), bereitete jeder Mac jedes Mal alle noch einmal vor"""
+        spec = importlib.util.spec_from_file_location('werkstatt_kern', HIER.parents[2]/'tools/shader-werkstatt/kern.py')
+        werkstatt = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(werkstatt)
+        with tempfile.TemporaryDirectory() as d:
+            w, ist, mit = object.__new__(werkstatt.Werkstatt), [], GEHOLTE+'\n[first_person]\nnumber = 7\n'
+            w.heim = Path(d).resolve()
+            notiz = w.heim/'nur-lokal/notizen/titel.toml'
+            notiz.parent.mkdir(parents=True)
+            for text, wert in ((GEHOLTE, 'off'), (mit, 'off'), (mit, 'on')):
+                notiz.write_text(text)
+                e = u.bauen(dict(o.STANDARD, console='s', fsr4='off', first_person=wert), mac(ordner=w.heim))[0]
+                (w.heim/'schalter.json').write_text(json.dumps(e))
+                with mock.patch.dict(os.environ, WINMAC_WERKSTATT_SCHALTER=str(w.heim/'schalter.json')):
+                    ist.append((e.get('WINMAC_FIRST_PERSON'), json.dumps(w.schalter_kennung(), sort_keys=True)))
+        self.assertEqual([x for x, _ in ist], [None, '0', '1'])
+        self.assertEqual(len({k for _, k in ist}), 1, [n for _, k in ist for n in json.loads(k) if 'FIRST' in n])
+
     def test_tastatur_und_maus(self):
         """Beide gehen in jeder Wahl, auch neben einem Controller: Das Spiel sieht immer nur ein Pad. So ist ein Controller, der sich in der
         Pause abschaltet und wiederkommt, fuer das Spiel kein anderes Geraet. Ohne Maus gibt es Gas, Bremse, Zielen und Schiessen nur auf O und U.

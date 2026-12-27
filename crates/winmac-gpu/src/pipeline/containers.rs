@@ -67,7 +67,8 @@ struct State {
     used: u64,
     /// Nothing more is written after an error, or once the file is full.
     closed: bool,
-    said: bool,
+    /// The kinds of trouble the log has named.
+    said: Vec<&'static str>,
 }
 
 #[cfg(windows)]
@@ -166,7 +167,7 @@ impl Store {
                 entries: 0,
                 used: 0,
                 closed: false,
-                said: false,
+                said: Vec::new(),
             }),
         };
         if !store.take_over()? {
@@ -241,7 +242,7 @@ impl Store {
                 self.state().used += u64::from(len);
                 return Kept::There;
             }
-            self.say("a shader container on disk is damaged, it is written again");
+            self.say("a shader container on disk is damaged, it is written again", "");
         }
         let mut state = self.state();
         if state.closed {
@@ -251,7 +252,7 @@ impl Store {
         if end > self.limits.most {
             state.closed = true;
             drop(state);
-            self.say("the file for shader containers is full, further ones stay in memory");
+            self.say("the file for shader containers is full, further ones stay in memory", "");
             return Kept::No;
         }
         let row = entry(&state.id, full, at, len);
@@ -260,7 +261,7 @@ impl Store {
         if let Err(e) = done {
             state.closed = true;
             drop(state);
-            self.say(&format!("shader containers cannot be written to disk, they stay in memory: {e}"));
+            self.say("shader containers cannot be written to disk, they stay in memory", &e.to_string());
             return Kept::No;
         }
         state.at.insert(*full, (at, len));
@@ -281,7 +282,7 @@ impl Store {
             }
         }
         self.state().at.remove(full);
-        self.say("a shader container cannot be read back from disk; what draws with it waits until the title passes it again");
+        self.say("a shader container cannot be read back from disk; what draws with it waits until the title passes it again", "");
         None
     }
 
@@ -296,10 +297,13 @@ impl Store {
         let _ = write_at(&self.index, &used.to_le_bytes(), USED_AT);
     }
 
-    /// Once a run is enough: what follows is the same trouble.
-    fn say(&self, what: &str) {
-        if !std::mem::replace(&mut self.state().said, true) {
-            tracing::warn!("{what}");
+    /// Each kind of trouble once a run, so that a harmless one never hides the one that costs a draw.
+    fn say(&self, what: &'static str, why: &str) {
+        let mut state = self.state();
+        if !state.said.contains(&what) {
+            state.said.push(what);
+            drop(state);
+            tracing::warn!(why, "{what}");
         }
     }
 }
@@ -402,7 +406,7 @@ mod tests {
     fn a_wrong_sum_is_never_handed_out() {
         let dir = tempfile::tempdir().unwrap();
         let all = filled(dir.path());
-        change(dir.path(), "programs.bin", |b| b[HEAD + 1008 + 5] ^= 1);
+        change(dir.path(), "programs.bin", |b| [1008, 2016].iter().for_each(|at| b[HEAD + at + 5] ^= 1));
         let store = Store::open(dir.path(), ROOM).unwrap();
         assert_eq!(store.load(&all[0].0).as_ref(), Some(&all[0].1));
         assert!(store.has(&all[1].0));
@@ -411,6 +415,10 @@ mod tests {
         assert!(!store.has(&all[1].0));
         assert_eq!(store.keep(&all[1].0, &all[1].1), Kept::Written);
         assert_eq!(store.load(&all[1].0).as_ref(), Some(&all[1].1));
+        // The log named it once, and names another kind of trouble, too.
+        assert_eq!(store.state().said.len(), 1);
+        assert_eq!(store.keep(&all[2].0, &all[2].1), Kept::Written);
+        assert_eq!(store.state().said.len(), 2);
         drop(store);
         // The later entry counts, also for the next run.
         let store = Store::open(dir.path(), ROOM).unwrap();

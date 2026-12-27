@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # SPDX-FileCopyrightText: 2026 bobaknabe (https://github.com/TheHandsomeShr3k). Additional terms: NOTICE
 """Jede Kombination der Optionen trocken durchgerechnet (Umgebung und Befehl), die Regeln je Chip und die Profile auf
-nachgestellten Macs. Startet nichts.   /usr/bin/python3 -I -B test_optionen.py"""
+nachgestellten Macs. Startet nichts.   /usr/bin/python3 -I -B test_optionen.py
+Ein Update macht das auf jedem Mac, bevor es umstellt, und hoert nach zehn Minuten auf (update.py, selbsttest). Darum darf es nicht lange dauern."""
 import ast
 import contextlib
 import hashlib
@@ -32,6 +33,11 @@ MACS = {'M1 16': ('Apple M1', 1007, 'base', 16), 'M2 Max 32': ('Apple M2 Max', 1
         'M5 Max 64': ('Apple M5 Max', 1010, 'max', 64), 'M6 Max 64': ('Apple M6 Max', 1011, 'max', 64), 'unknown': ('Apple Z9', None, None, 16)}
 EMPFOHLEN = {'M1 16': 'basic', 'M2 Max 32': 'basic', 'M3 Pro 18': 'metalfx', 'M4 16': 'metalfx', 'M4 Max 48': 'metalfx-max', 'M5 16': 'compact',
              'M5 24': 'compact', 'M5 Pro 24': 'standard', 'M5 Max 36': 'max', 'M5 Max 64': 'max', 'M6 Max 64': 'max', 'unknown': 'basic'}
+
+
+def ohne_werkstatt(orte):
+    """Statt werkstatt.stand: Das startet jedes Mal ein Programm, und fuer jeden Mac und jeden Schalter waeren es Hunderte"""
+    return dict(ok=False, ready=0, total=0, done=False, small=False, faster=False, unread=False, running=False, seconds=0, steps=[], text='')
 
 
 def platz(gb):
@@ -981,6 +987,7 @@ class Werkstatt(unittest.TestCase):
             with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
                 stelle('4')
 
+    @mock.patch.object(werkstatt, 'stand', ohne_werkstatt)
     def test_hanglog(self):
         """Aus ist die Umgebung Zeichen fuer Zeichen wie ohne, und das Fenster sagt nichts dazu. An kommen genau zwei Schalter dazu, wenn die Bruecke sie kennt, und Fenster,
         `check` und Benchmark sagen es."""
@@ -1014,6 +1021,7 @@ class Werkstatt(unittest.TestCase):
                 with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
                     sagt('maybe')
 
+    @mock.patch.object(werkstatt, 'stand', ohne_werkstatt)
     def test_speedlog(self):
         """Wie hanglog, und beide zusammen: genau die Schalter von speedlog, keiner doppelt oder gegen den anderen, und die Kosten stehen nur einmal da.
         Kennt die Bruecke nur hanglog, gilt nur das, und das Fenster sagt, was fehlt"""

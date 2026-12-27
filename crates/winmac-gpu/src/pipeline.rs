@@ -70,8 +70,8 @@ pub(crate) struct Shader {
     /// Released after translation unless an experimental mesh/pixel pair may need it.
     #[cfg(any(windows, test))]
     container: Mutex<Vec<u8>>,
-    /// Its full BLAKE3 once the container is on disk instead
-    /// (`WINMAC_SPILL_SHADERS`, [`spill`]).
+    /// Its full BLAKE3 once the container is on disk
+    /// (`WINMAC_SPILL_SHADERS`, [`containers`]).
     #[cfg(windows)]
     spilled: OnceLock<[u8; 32]>,
     #[cfg(windows)]
@@ -141,58 +141,160 @@ fn shader(stage: &'static str, bytes: &[u8]) -> Arc<Shader> {
         // container is kept beside its captures, so that a replay can
         // translate it again (one look at a flag without it).
         crate::replay::record::container(&full.to_hex()[..16], bytes);
-        spill(&shader, full.as_bytes());
+        if let Some(queue) = SPILL.get() {
+            let _ = queue.1.send(shader.clone());
+        }
+    } else if LOST.load(std::sync::atomic::Ordering::Relaxed) {
+        shader.found_again(bytes);
     }
     #[cfg(not(windows))]
     let _ = created;
     shader
 }
 
-/// Folder for shader containers kept on disk until translated
-/// (`WINMAC_SPILL_SHADERS=1`): the title passes tens of thousands of
-/// distinct containers and draws with a few hundred, and holding them all
-/// was ~700 MB of an 8 GB Mac's memory.
+/// The shader containers kept on disk until translated (`WINMAC_SPILL_SHADERS=1`), and
+/// the queue of the thread that puts them there: the title passes tens of thousands of
+/// distinct containers and draws with a few thousand, and holding them all was ~700 MB of
+/// an 8 GB Mac's memory.
 #[cfg(windows)]
-static SPILL_DIR: OnceLock<std::path::PathBuf> = OnceLock::new();
+static SPILL: OnceLock<(containers::Store, std::sync::mpsc::Sender<Arc<Shader>>)> = OnceLock::new();
 
-/// The file a container with BLAKE3 `full` is kept in.
+/// Whether a container could not be read back from disk ([`Shader::found_again`]).
 #[cfg(windows)]
-fn spill_path(dir: &std::path::Path, full: &[u8; 32]) -> std::path::PathBuf {
-    let hex = blake3::Hash::from(*full).to_hex();
-    dir.join(&hex[..2]).join(format!("{hex}.bin"))
-}
+static LOST: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-/// Moves `shader`'s container to disk if spilling is on: written under a
-/// temporary name and renamed, so a file found there is whole; one already
-/// there from an earlier run is kept.
+/// Keeps shader containers in `dir` from now on. Without the folder, the files or the thread
+/// they stay in memory, and the log says so.
 #[cfg(windows)]
-fn spill(shader: &Shader, full: &[u8; 32]) {
-    if let Some(dir) = SPILL_DIR.get() {
-        spill_to(dir, shader, full);
-    }
-}
-
-/// [`spill`] into `dir`.
-#[cfg(windows)]
-fn spill_to(dir: &std::path::Path, shader: &Shader, full: &[u8; 32]) {
-    let path = spill_path(dir, full);
-    let there = std::fs::File::open(&path).is_ok();
-    if !there {
-        let Some(shard) = path.parent() else { return };
-        let mut container = shader.container.lock().unwrap_or_else(|e| e.into_inner());
-        let tmp = path.with_extension(format!("{}.tmp", std::process::id()));
-        let ok = crate::make_dir(shard).is_ok()
-            && std::fs::write(&tmp, &*container).is_ok()
-            && std::fs::rename(&tmp, &path).is_ok();
-        if !ok {
-            let _ = std::fs::remove_file(&tmp);
+fn spill_into(dir: &std::path::Path) {
+    let opened = crate::make_dir(dir).and_then(|()| containers::Store::open(dir, containers::LIMITS));
+    let store = match opened {
+        Ok(store) => store,
+        Err(e) => {
+            tracing::warn!(dir = %dir.display(), error = %e, "shader containers cannot be kept on disk, they stay in memory");
             return;
         }
-        *container = Vec::new();
-    } else {
-        *shader.container.lock().unwrap_or_else(|e| e.into_inner()) = Vec::new();
+    };
+    let (send, take) = std::sync::mpsc::channel();
+    let folder = dir.to_owned();
+    if SPILL.set((store, send)).is_err() {
+        return;
     }
-    let _ = shader.spilled.set(*full);
+    match std::thread::Builder::new().name("winmac containers".into()).spawn(move || spill_all(&take, &folder)) {
+        Ok(_) => tracing::info!(dir = %dir.display(), "shader containers kept on disk until translated"),
+        Err(e) => tracing::warn!(error = %e, "no thread to keep shader containers on disk, they stay in memory"),
+    }
+}
+
+/// Puts one container after the other on disk, so that no thread of the title waits for it,
+/// and says how many whenever there is a pause.
+#[cfg(windows)]
+fn spill_all(take: &std::sync::mpsc::Receiver<Arc<Shader>>, dir: &std::path::Path) {
+    use containers::Kept;
+    use std::sync::mpsc::RecvTimeoutError;
+    let Some((store, _)) = SPILL.get() else { return };
+    // Before there was one file, every container had its own, in 256 folders.
+    for old in (0..256).map(|i| dir.join(format!("{i:02x}"))) {
+        let _ = std::fs::remove_dir_all(old);
+    }
+    let (mut count, mut bytes, mut said) = ([0u64; 3], [0u64; 3], 0);
+    loop {
+        match take.recv_timeout(std::time::Duration::from_secs(2)) {
+            Ok(shader) => {
+                let kind = match shader.spill_to(store) {
+                    Some(Kept::There) => 0,
+                    Some(Kept::Written) => 1,
+                    Some(Kept::No) => 2,
+                    None => continue,
+                };
+                count[kind] += 1;
+                bytes[kind] += shader.size as u64;
+                if count.iter().sum::<u64>().is_multiple_of(1024) {
+                    store.note_used();
+                }
+            }
+            Err(RecvTimeoutError::Timeout) => {
+                let all = count.iter().sum::<u64>();
+                if all != said {
+                    said = all;
+                    store.note_used();
+                    tracing::info!(
+                        there = count[0],
+                        there_mib = bytes[0] >> 20,
+                        written = count[1],
+                        written_mib = bytes[1] >> 20,
+                        in_memory = count[2],
+                        in_memory_mib = bytes[2] >> 20,
+                        "shader containers on disk"
+                    );
+                }
+            }
+            Err(RecvTimeoutError::Disconnected) => return,
+        }
+    }
+}
+
+/// Said by [`Shader::from_disk`]: the container is on disk and cannot be read back.
+#[cfg(windows)]
+struct Lost;
+
+#[cfg(windows)]
+impl Shader {
+    /// Moves the container to `store`, unless a thread is translating it or has done so.
+    /// It leaves memory only once `store` has every byte of it.
+    fn spill_to(&self, store: &containers::Store) -> Option<containers::Kept> {
+        let mut container = self.container.try_lock().ok()?;
+        if container.is_empty() || self.translated.get().is_some() {
+            return None;
+        }
+        let kept = store.keep(&self.full_hash, &container);
+        if kept != containers::Kept::No {
+            let _ = self.spilled.set(self.full_hash);
+            *container = Vec::new();
+        }
+        Some(kept)
+    }
+
+    /// The container, if it is on disk and no longer in memory. `None`: whatever there is of it
+    /// is in memory.
+    fn from_disk(&self) -> Result<Option<Vec<u8>>, Lost> {
+        let in_memory = !self.container.lock().unwrap_or_else(|e| e.into_inner()).is_empty();
+        match (self.spilled.get(), SPILL.get()) {
+            (Some(full), Some((store, _))) if !in_memory => self.read_back(store, full).map(Some),
+            _ => Ok(None),
+        }
+    }
+
+    fn read_back(&self, store: &containers::Store, full: &[u8; 32]) -> Result<Vec<u8>, Lost> {
+        store.load(full).ok_or_else(|| {
+            LOST.store(true, std::sync::atomic::Ordering::Relaxed);
+            Lost
+        })
+    }
+
+    /// Makes sure the container is in memory for its translation, if there is still one to make.
+    fn bring_back(&self) -> Result<(), Lost> {
+        let mut container = self.container.lock().unwrap_or_else(|e| e.into_inner());
+        if self.translated.get().is_none()
+            && container.is_empty()
+            && let (Some(full), Some((store, _))) = (self.spilled.get(), SPILL.get())
+        {
+            *container = self.read_back(store, full)?;
+        }
+        Ok(())
+    }
+
+    /// The title passes the same container again after one was lost on disk: this one may be it.
+    fn found_again(&self, bytes: &[u8]) {
+        if self.translated.get().is_none()
+            && let Ok(mut container) = self.container.try_lock()
+            && container.is_empty()
+            && let (Some(full), Some((store, _))) = (self.spilled.get(), SPILL.get())
+            && !store.has(full)
+        {
+            *container = bytes.to_vec();
+        }
+    }
 }
 
 impl Shader {
@@ -248,6 +350,9 @@ impl Shader {
     }
 }
 
+#[cfg(any(windows, test))]
+#[cfg_attr(not(windows), allow(dead_code))]
+mod containers;
 #[cfg(any(windows, test))]
 pub(crate) mod dxil_pack;
 
@@ -417,16 +522,15 @@ impl Shader {
     /// The translation, made on first use (or taken from the cache); a
     /// shader that does not translate is logged once.
     pub(crate) fn translated(&self) -> Option<&Translated> {
+        // Not a word about the shader itself: the next one who asks tries again.
+        if self.translated.get().is_none() && self.bring_back().is_err() {
+            return None;
+        }
         self.translated
             .get_or_init(|| {
                 let (started, cpu) = (std::time::Instant::now(), thread_cpu());
                 let (done, cached) = {
                     let mut container = self.container.lock().unwrap_or_else(|e| e.into_inner());
-                    if container.is_empty()
-                        && let (Some(full), Some(dir)) = (self.spilled.get(), SPILL_DIR.get())
-                    {
-                        *container = crate::read_file(&spill_path(dir, full)).unwrap_or_default();
-                    }
                     let _ = winmac_shader::emit::code_table_loads();
                     let _ = winmac_shader::emit::halves_order_sites();
                     let options = self.active_translation_options(&container);
@@ -1434,6 +1538,17 @@ pub(crate) fn translate_linked(
     let own_atomics = crate::hair_atomic::on()
         && ps.is_some_and(|p| p.translated().is_some() && crate::hair_atomic::is_own(&p.full_hash));
     let pixel_options = if own_atomics { crate::hair_atomic::own_options(pixel_options) } else { pixel_options };
+    // Both are translated alone by now, so nothing of theirs moves to disk meanwhile. And what
+    // is there is read before the cache is asked: a pair that fails only for want of its bytes
+    // would be kept as one that does not translate.
+    if ms.translated().is_none() || ps.is_some_and(|p| p.translated().is_none()) {
+        return None;
+    }
+    let mesh_disk = ms.from_disk().ok()?;
+    let pixel_disk = match ps {
+        Some(p) => p.from_disk().ok()?,
+        None => None,
+    };
     // A corrected program's pair has a key of its own, as the program alone has (`crate::corrections`).
     let mesh_key = crate::corrections::linked(&ms.full_hash);
     let pixel_key = ps.map(|p| crate::corrections::linked(&p.full_hash));
@@ -1451,17 +1566,10 @@ pub(crate) fn translate_linked(
         },
         merge_mesh_rows(),
         || {
-            let load_stage = |s: &Shader| {
-                let bytes = s.container.lock().unwrap_or_else(|e| e.into_inner());
-                if !bytes.is_empty() {
-                    bytes.clone()
-                } else if let (Some(full), Some(dir)) = (s.spilled.get(), SPILL_DIR.get()) {
-                    crate::read_file(&spill_path(dir, full)).unwrap_or_default()
-                } else {
-                    Vec::new()
-                }
+            let load_stage = |s: &Shader, disk: &Option<Vec<u8>>| {
+                disk.clone().unwrap_or_else(|| s.container.lock().unwrap_or_else(|e| e.into_inner()).clone())
             };
-            (load_stage(ms), ps.map(load_stage))
+            (load_stage(ms, &mesh_disk), ps.map(|p| load_stage(p, &pixel_disk)))
         },
     );
     crate::corrections::said(|| format!("{} {}", ms.hash, ps.map_or("", |p| p.hash.as_str())));
@@ -1599,14 +1707,12 @@ pub(crate) fn translate_rect_direct_vs(
     {
         return hit.clone();
     }
-    let console_vs = {
-        let bytes = vs.container.lock().unwrap_or_else(|e| e.into_inner());
-        if !bytes.is_empty() {
-            bytes.clone()
-        } else if let (Some(full), Some(dir)) = (vs.spilled.get(), SPILL_DIR.get()) {
-            crate::read_file(&spill_path(dir, full)).unwrap_or_default()
-        } else {
-            Vec::new()
+    let console_vs = match vs.from_disk() {
+        Ok(Some(bytes)) => bytes,
+        Ok(None) => vs.container.lock().unwrap_or_else(|e| e.into_inner()).clone(),
+        Err(Lost) => {
+            note_rect_direct_skip(&vs.hash, "container_lost");
+            return None;
         }
     };
     if console_vs.is_empty() {
@@ -2455,11 +2561,7 @@ mod placed_uav_tests;
 #[cfg(windows)]
 pub fn use_pipeline_cache(dir: std::path::PathBuf) {
     if std::env::var_os("WINMAC_SPILL_SHADERS").is_some_and(|v| v != "0") {
-        let spill = dir.with_file_name("shader-containers");
-        if crate::make_dir(&spill).is_ok() {
-            tracing::info!(dir = %spill.display(), "shader containers kept on disk until translated");
-            let _ = SPILL_DIR.set(spill);
-        }
+        spill_into(&dir.with_file_name("shader-containers"));
     }
     library::use_pipeline_cache(dir);
 }
@@ -2666,22 +2768,34 @@ mod tests {
         assert_eq!(*seen.borrow(), [("vertex", 0x1000, 7)]);
     }
 
-    /// A spilled container leaves memory, is on disk whole, and one already
-    /// there is kept rather than written again.
+    /// A container leaves memory once it is on disk, and comes back whole. One that is being
+    /// translated stays where it is, and so does one the file does not take.
     #[cfg(windows)]
     #[test]
-    fn spilled_containers_round_trip_through_their_file() {
+    fn containers_leave_memory_only_for_the_disk() {
         let dir = tempfile::tempdir().unwrap();
+        let store = containers::Store::open(dir.path(), containers::LIMITS).unwrap();
         let bytes: Vec<u8> = (0..5000u32).map(|i| (i * 31) as u8).collect();
-        let full = *blake3::hash(&bytes).as_bytes();
         let s = Shader::new("pixel", &bytes);
-        spill_to(dir.path(), &s, &full);
+        {
+            let _busy = s.container.lock().unwrap();
+            assert_eq!(s.spill_to(&store), None);
+        }
+        assert_eq!(s.spill_to(&store), Some(containers::Kept::Written));
         assert!(s.container.lock().unwrap().is_empty(), "left memory");
-        assert_eq!(s.spilled.get(), Some(&full));
-        assert_eq!(crate::read_file(&spill_path(dir.path(), &full)).unwrap(), bytes);
+        assert_eq!(s.spilled.get(), Some(&s.full_hash));
+        assert_eq!(s.read_back(&store, &s.full_hash).ok(), Some(bytes.clone()));
+        assert_eq!(s.spill_to(&store), None);
         let again = Shader::new("pixel", &bytes);
-        spill_to(dir.path(), &again, &full);
-        assert!(again.container.lock().unwrap().is_empty() && again.spilled.get() == Some(&full));
+        assert_eq!(again.spill_to(&store), Some(containers::Kept::There));
+        assert!(again.container.lock().unwrap().is_empty());
+        let full = containers::Limits { most: 0, tidy: 0 };
+        let elsewhere = tempfile::tempdir().unwrap();
+        let store = containers::Store::open(elsewhere.path(), full).unwrap();
+        let stays = Shader::new("pixel", &bytes);
+        assert_eq!(stays.spill_to(&store), Some(containers::Kept::No));
+        assert_eq!(*stays.container.lock().unwrap(), bytes);
+        assert!(stays.spilled.get().is_none());
     }
 
     fn shaders(p: This) -> Vec<(&'static str, Vec<u8>)> {

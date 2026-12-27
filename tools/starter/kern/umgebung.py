@@ -405,6 +405,7 @@ def bauen(wahl, lage, lauf=None):
     e = dict(GRUND['system'], USER=ich, LOGNAME=ich)
     e.update(GRUND['grund'])
     e.update(GRUND['umbauten'])
+    e.update(GRUND['ton'])                # der Tontreiber in dem Wine, das Setup baut (patches-arm64/80-sound.patch). Das aus CrossOver uebergeht sie
     e.update(bild(wahl))
     e.update(WINMAC_FSR4='412' if wahl['fsr4'] == 'on' else '0', WINMAC_FIDELITYFX_METALFX='temporal')
     if wahl['sharpness'] != 'game':

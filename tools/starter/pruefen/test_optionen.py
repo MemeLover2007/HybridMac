@@ -428,6 +428,7 @@ class Alle(unittest.TestCase):
             self.assertEqual(e.pop('WINMAC_NATIVE_PADS'), 'any')
             self.assertEqual([e.pop(n, None) for n in u.TABELLEN], ['1', 'close'], name)      # ueberall: wann die Tabellen der Shader geschrieben werden
             self.assertEqual([e.pop('WINMAC_ANTI_LAG'+n) for n in ('', '_EXPLICIT')], ['0', '1'], name)      # ueberall: Anti-lag, ab Werk aus
+            self.assertEqual({n: e.pop(n) for n in [*e] if n.startswith('WINMAC_TON_')}, u.GRUND['ton'], name)       # ueberall: der Ton
             self.assertEqual(e.pop('WINMAC_CLOUD_MOTION'), '1', name)       # ueberall: die Bewegung naher Wolken fuer den Hochrechner
             self.assertEqual([e.pop('WINMAC_HDR'+n) for n in ('', '_FG', '_LOOK', '_HINT')], ['1']*4, name)       # ueberall: HDR, wo der Schirm es zeigt
             familie, gb = MACS[name][1], MACS[name][3]

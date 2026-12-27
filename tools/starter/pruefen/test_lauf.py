@@ -1141,7 +1141,8 @@ class Hybrid(Basis):
         code, zeilen, run = self.starten(art='absturz')
         self.assertEqual(code, 5, zeilen)
         self.assertTrue(json.loads((run/'Start.json').read_text())['command'][3].endswith('/wine/bin/wine-app'))
-        self.assertNotIn('WINMAC_TON_TAKT', json.loads((run/'env.json').read_text()))
+        ton = {n: w for n, w in json.loads((run/'env.json').read_text()).items() if n.startswith('WINMAC_TON_')}        # ohne sie setzt der Ton mit AirPods jede Sekunde aus
+        self.assertEqual(ton, dict(WINMAC_TON_POLSTER_MS='20', WINMAC_TON_TAKT='2', WINMAC_TON_TAKT_RT='1', WINMAC_TON_VOLL='1', WINMAC_TON_WACHE='1', WINMAC_TON_WAISE='1', WINMAC_TON_ZAEHLER='60'))
         self.eingezaeunt(run)
         self.assertEqual(self.starten()[0], 0)
 

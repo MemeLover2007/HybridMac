@@ -258,23 +258,45 @@ pub(crate) fn button_keys() -> Vec<(&'static str, String)> {
     if pc_keymap_enabled() { keys_of_buttons(controls::classic_scheme()) } else { Vec::new() }
 }
 
-/// mac: for the game's own hints drawn as keys (`apps/winmac` `prompts.rs`): one key for each button of the pad, the
-/// one that presses it on foot. Empty without the PC layout.
+/// mac: for the game's own hints drawn as keys (`apps/winmac` `prompts.rs`): a key for each button of the pad, with the
+/// letter that this Mac's keyboard has on it. Empty without the PC layout.
 pub fn prompt_keys() -> Vec<(&'static str, String)> {
-    if pc_keymap_enabled() { keys_for_prompts(controls::classic_scheme()) } else { Vec::new() }
+    #[cfg(windows)]
+    let scan_code = |vk| host::key_state(vk).scan_code;
+    #[cfg(not(windows))]
+    let scan_code = |_| 0;
+    if pc_keymap_enabled() { keys_for_prompts(controls::classic_scheme(), scan_code) } else { Vec::new() }
 }
 
-fn keys_for_prompts(classic: bool) -> Vec<(&'static str, String)> {
-    let first: [(&str, &str); 8] = [("a", "A"), ("b", "B"), ("x", "X"), ("y", "Y"), ("lb", "LB"), ("rb", "RB"), ("view", "View"), ("menu", "Menu")];
-    let of = keys_of_buttons(classic);
-    let key = |name: &str| of.iter().find(|k| k.0 == name).map(|k| k.1.split(", ").map(str::to_owned).collect::<Vec<_>>()).unwrap_or_default();
-    // Of several keys the one that players look for; otherwise the first.
-    let pick = |keys: Vec<String>| ["Space", "C", "R", "Shift"].iter().find(|k| keys.iter().any(|x| x == *k)).map(|k| (*k).to_owned()).or_else(|| keys.into_iter().next());
-    let mut all: Vec<(&'static str, String)> = first.iter().filter_map(|&(word, name)| Some((word, pick(key(name))?))).collect();
+/// Only a key that presses its button on foot and with the driving keys too: the game draws a hint once and does not know
+/// which are on. Under "Classic" the keys of X and of the left stick change places in a car, so those two are left out.
+/// `scan_code` says where the key with a letter lies.
+fn keys_for_prompts(classic: bool, scan_code: impl Fn(u8) -> u32) -> Vec<(&'static str, String)> {
+    const BUTTONS: [(&str, u32); 10] = [
+        ("a", A), ("b", B), ("x", X), ("y", Y), ("lb", LEFT_SHOULDER), ("rb", RIGHT_SHOULDER), ("view", VIEW), ("menu", MENU),
+        ("ls", LEFT_STICK), ("rs", RIGHT_STICK),
+    ];
+    // Of several keys the one that players look for.
+    const KEYS: [(u8, &str); 11] = [
+        (0x20, "Space"), (0x0D, "Return"), (b'C', ""), (b'R', ""), (b'F', ""), (0x09, "Tab"), (b'Q', ""), (b'V', ""), (0x1B, "Esc"),
+        (0xA0, "Shift"), (b'Z', ""),
+    ];
+    let letter = |us| letter_there(us, &scan_code).map(|vk| char::from(vk).to_string());
+    let presses = |vk, button| [false, true].iter().all(|&driving| pc_buttons(classic, driving).any(|k| k == (vk, button)));
+    let key = |button| {
+        let &(vk, name) = KEYS.iter().find(|k| presses(k.0, button))?;
+        if name.is_empty() { letter(vk) } else { Some(name.to_owned()) }
+    };
+    let mut all: Vec<_> = BUTTONS.iter().filter_map(|&(word, button)| Some((word, key(button)?))).collect();
     // Both triggers have a mouse button too, but in a car that is another button.
-    all.extend([("lt", "U".to_owned()), ("rt", "O".to_owned())]);
-    all.extend([("ls", "LS"), ("rs", "RS")].iter().filter_map(|&(word, name)| Some((word, pick(key(name))?))));
+    all.extend([("lt", b'U'), ("rt", b'O')].into_iter().filter_map(|(word, vk)| Some((word, letter(vk)?))));
     all
+}
+
+/// The letter on the key that lies where a US keyboard has `us`, because the PC layout goes by the place ([`us_key`]): Y for
+/// Z on a German one. `None` when no letter stands there.
+fn letter_there(us: u8, scan_code: impl Fn(u8) -> u32) -> Option<u8> {
+    (b'A'..=b'Z').find(|&vk| us_key(&KeyState { scan_code: scan_code(vk), virtual_key: vk, ..Default::default() }) == us)
 }
 
 pub(crate) fn keys_of_buttons(classic: bool) -> Vec<(&'static str, String)> {
@@ -2204,7 +2226,7 @@ mod host {
         }
     }
 
-    fn key_state(vk: u8) -> KeyState {
+    pub(super) fn key_state(vk: u8) -> KeyState {
         KeyState {
             // SAFETY: plain query.
             scan_code: unsafe { MapVirtualKeyW(u32::from(vk), MAPVK_VK_TO_VSC_EX) },
@@ -3697,22 +3719,53 @@ mod tests {
         assert_eq!(shown(&[key(b'F')], [false; 3]), (true, false));
     }
 
-    /// The Controls page's list is the tables': the keys of a button, under either scheme, and every key once.
-    /// The key drawn in the place of a button presses that button, with either scheme of the title's.
+    /// The key drawn in the place of a button presses that button, with either scheme of the title's, on foot and with the
+    /// driving keys. What no key does in both keeps the title's picture.
     #[test]
-    fn keys_for_prompts_press_their_button() {
-        for (classic, keys) in [(false, ["Space", "C", "R", "F", "Tab", "Q", "V", "Esc", "U", "O", "Shift", "Z"]), (true, ["Shift", "R", "Space", "F", "Tab", "Q", "V", "Esc", "U", "O", "C", "Z"])] {
-            let all = keys_for_prompts(classic);
-            assert_eq!(all.iter().map(|k| k.0).collect::<Vec<_>>(), ["a", "b", "x", "y", "lb", "rb", "view", "menu", "lt", "rt", "ls", "rs"]);
-            assert_eq!(all.iter().map(|k| k.1.as_str()).collect::<Vec<_>>(), keys);
-            for ((word, key), button) in all.iter().zip([A, B, X, Y, LEFT_SHOULDER, RIGHT_SHOULDER, VIEW, MENU, 0, 0, LEFT_STICK, RIGHT_STICK]) {
-                let vk = match key.as_str() { "Space" => 0x20, "Tab" => 9, "Esc" => 0x1B, "Shift" => 0xA0, one => one.as_bytes()[0] };
-                let pad = fallback_with(&[KeyState { virtual_key: vk, ..Default::default() }], Keymap::Pc { classic, driving: false });
-                assert_eq!((pad.buttons, pad.left_trigger > 0.0, pad.right_trigger > 0.0), (button, *word == "lt", *word == "rt"), "{word}");
+    fn keys_for_prompts_press_their_button_on_foot_and_in_a_car() {
+        const PAD: [(&str, u32); 12] = [
+            ("a", A), ("b", B), ("x", X), ("y", Y), ("lb", LEFT_SHOULDER), ("rb", RIGHT_SHOULDER), ("view", VIEW), ("menu", MENU),
+            ("ls", LEFT_STICK), ("rs", RIGHT_STICK), ("lt", 0), ("rt", 0),
+        ];
+        let names = |classic| keys_for_prompts(classic, |_| 0).into_iter().map(|(word, key)| format!("{word} {key}")).collect::<Vec<_>>().join(", ");
+        assert_eq!(names(false), "a Space, b C, x R, y F, lb Tab, rb Q, view V, menu Esc, ls Shift, rs Z, lt U, rt O");
+        assert_eq!(names(true), "a Return, b R, y F, lb Tab, rb Q, view V, menu Esc, rs Z, lt U, rt O");
+        for (classic, driving) in [(false, false), (false, true), (true, false), (true, true)] {
+            for (word, key) in keys_for_prompts(classic, |_| 0) {
+                let vk = match key.as_str() { "Space" => 0x20, "Return" => 0x0D, "Tab" => 9, "Esc" => 0x1B, "Shift" => 0xA0, one => one.as_bytes()[0] };
+                let pad = fallback_with(&[KeyState { virtual_key: vk, ..Default::default() }], Keymap::Pc { classic, driving });
+                let button = PAD.iter().find(|p| p.0 == word).unwrap().1;
+                assert_eq!((pad.buttons, pad.left_trigger > 0.0, pad.right_trigger > 0.0), (button, word == "lt", word == "rt"), "{word} {key} {classic} {driving}");
             }
         }
     }
 
+    /// The letter drawn is the one on the player's own key, not the one a US keyboard has there.
+    #[test]
+    fn keys_for_prompts_have_the_letters_of_this_keyboard() {
+        const US: [(u32, &str); 3] = [(0x10, "QWERTYUIOP"), (0x1E, "ASDFGHJKL"), (0x2C, "ZXCVBNM")];
+        const GERMAN: [(u32, &str); 3] = [(0x10, "QWERTZUIOP"), (0x1E, "ASDFGHJKL"), (0x2C, "YXCVBNM")];
+        const FRENCH: [(u32, &str); 3] = [(0x10, "AZERTYUIOP"), (0x1E, "QSDFGHJKLM"), (0x2C, "WXCVBN")];
+        // The keys of the first row carry signs: where the US has Q stands none of the letters.
+        const DVORAK: [(u32, &str); 3] = [(0x13, "PYFGCRL"), (0x1E, "AOEUIDHTNS"), (0x2D, "QJKXBMWVZ")];
+        let at = |rows: &'static [(u32, &'static str); 3]| {
+            move |vk: u8| rows.iter().find_map(|(first, row)| Some(first + row.bytes().position(|b| b == vk)? as u32)).unwrap_or(0)
+        };
+        let key = |rows, word: &str| keys_for_prompts(false, at(rows)).into_iter().find(|k| k.0 == word).map(|k| k.1);
+        for (rows, rb, rs, x) in [(&US, "Q", "Z", "R"), (&GERMAN, "Q", "Y", "R"), (&FRENCH, "A", "W", "R")] {
+            assert_eq!([key(rows, "rb"), key(rows, "rs"), key(rows, "x"), key(rows, "a")].map(Option::unwrap), [rb, rs, x, "Space"]);
+        }
+        assert_eq!((key(&DVORAK, "rb"), key(&DVORAK, "x").as_deref(), key(&DVORAK, "b").as_deref()), (None, Some("P"), Some("J")));
+        for rows in [&US, &GERMAN, &FRENCH, &DVORAK] {
+            for (word, name) in keys_for_prompts(false, at(rows)).into_iter().filter(|k| k.1.len() == 1) {
+                let vk = name.as_bytes()[0];
+                let pad = fallback_with(&[KeyState { virtual_key: vk, scan_code: at(rows)(vk), ..Default::default() }], Keymap::Pc { classic: false, driving: false });
+                assert!(pad != PadState::default(), "{word} {name} does nothing");
+            }
+        }
+    }
+
+    /// The Controls page's list is the tables': the keys of a button, under either scheme, and every key once.
     #[test]
     fn the_list_of_keys_is_the_tables() {
         let of = |classic, button| keys_of_buttons(classic).into_iter().find(|k| k.0 == button).unwrap().1;

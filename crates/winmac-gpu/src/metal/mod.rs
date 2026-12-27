@@ -818,7 +818,21 @@ impl Metal {
             unsafe { self.bridge.call(Call::Panel, &mut args) };
             crate::live::answered(slot, value, args.value, args.ok);
         }
-        for change in crate::overlay::mac::changes(size.0 as u32, size.1 as u32) {
+        // The settings menu as its words: the bridge draws it. If it cannot, the classic panel comes along the usual way.
+        let menu = |words: &[u8]| {
+            let mut args = PanelArgs {
+                op: 4,
+                width: size.0,
+                height: size.1,
+                pixels: words.as_ptr() as u64,
+                value: words.len() as u64,
+                ..Default::default()
+            };
+            // SAFETY: the entry's struct; the bridge reads the words before the call returns.
+            unsafe { self.bridge.call(Call::Panel, &mut args) };
+            args.ok != 0
+        };
+        for change in crate::overlay::mac::changes(size.0 as u32, size.1 as u32, menu) {
             let mut args = match &change.picture {
                 Some((width, height, pixels, inset)) => PanelArgs {
                     op: 0,

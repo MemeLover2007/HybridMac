@@ -5,6 +5,10 @@
 //! line yet), each shown and hidden on its own. A drawn panel reaches the
 //! screen through [`mac`].
 //!
+//! The menu comes twice: as a panel, and as its words ([`show_menu`]) for the
+//! bridge to draw it with the Mac's own letters. The panel is shown where
+//! that does not go.
+//!
 //! A panel is opaque. It is drawn into pixels on the processor once per
 //! change of its content, at the size of the window's drawable, and every
 //! picture presented while it shows has it drawn over it, the pictures
@@ -95,11 +99,21 @@ enum Place {
 
 const PLACES: [Place; 3] = [Place::Middle, Place::Corner, Place::Top];
 
-/// A place's panel: whether it shows, and the panel with its number (one
-/// more at each show, over all places).
+/// A place's panel: whether it shows, and what.
 struct Slot {
     shown: AtomicBool,
-    panel: Mutex<Option<(u64, Panel)>>,
+    panel: Mutex<Option<Content>>,
+}
+
+/// What a place shows: its number (one more at each show, over all places),
+/// the panel, and for the menu the same in words ([`show_menu`]). In one
+/// piece, so that no present gets the words of one key and the panel of the
+/// next.
+#[derive(Clone)]
+struct Content {
+    number: u64,
+    panel: Panel,
+    menu: Option<Vec<u8>>,
 }
 
 static SLOTS: [Slot; 3] = [const { Slot { shown: AtomicBool::new(false), panel: Mutex::new(None) } }; 3];
@@ -110,10 +124,10 @@ static SHOWN: AtomicBool = AtomicBool::new(false);
 static CHANGING: Mutex<()> = Mutex::new(());
 static NUMBER: AtomicU64 = AtomicU64::new(0);
 
-fn put(place: Place, panel: Panel) {
+fn put(place: Place, panel: Panel, menu: Option<Vec<u8>>) {
     let slot = &SLOTS[place as usize];
     let number = NUMBER.fetch_add(1, Ordering::Relaxed) + 1;
-    *slot.panel.lock().unwrap_or_else(|e| e.into_inner()) = Some((number, panel));
+    *slot.panel.lock().unwrap_or_else(|e| e.into_inner()) = Some(Content { number, panel, menu });
     let _changing = CHANGING.lock().unwrap_or_else(|e| e.into_inner());
     slot.shown.store(true, Ordering::Release);
     SHOWN.store(true, Ordering::Release);
@@ -128,7 +142,14 @@ fn take_away(place: Place) {
 /// Shows `panel` in the middle from the next present on, in place of the
 /// one shown there.
 pub fn show(panel: Panel) {
-    put(Place::Middle, panel);
+    put(Place::Middle, panel, None);
+}
+
+/// As [`show`], for the settings menu: `menu` is what the bridge draws in
+/// the place of `panel` if it can (tools/metal/bridge/hybrid-menu.h; the
+/// words are made in `winmac_hle::settings`).
+pub fn show_menu(panel: Panel, menu: Vec<u8>) {
+    put(Place::Middle, panel, Some(menu));
 }
 
 /// Shows no panel in the middle from the next present on.
@@ -140,7 +161,7 @@ pub fn hide() {
 /// of the one shown there.
 #[allow(dead_code)] // the performance panel is not on this line yet
 pub(crate) fn show_in_corner(panel: Panel) {
-    put(Place::Corner, panel);
+    put(Place::Corner, panel, None);
 }
 
 /// Shows no panel in the corner from the next present on.
@@ -152,7 +173,7 @@ pub(crate) fn hide_corner() {
 /// Shows `panel` in the middle of the top from the next present on, in
 /// place of the one shown there.
 pub fn show_at_top(panel: Panel) {
-    put(Place::Top, panel);
+    put(Place::Top, panel, None);
 }
 
 /// Shows no panel at the top from the next present on.
@@ -190,9 +211,9 @@ struct Look {
 }
 
 impl Look {
-    /// The settings menu's, at a whole scale.
-    fn menu(scale: u32) -> Look {
-        Look { scale: scale as f32, margin: MARGIN, row: ROW_H, border: true }
+    /// The settings menu's.
+    fn menu(scale: f32) -> Look {
+        Look { scale, margin: MARGIN, row: ROW_H, border: true }
     }
 
     /// The corner panel's: closer set, with no line around it.
@@ -249,15 +270,20 @@ fn size(panel: &Panel, look: &Look) -> (u32, u32) {
     (width, height)
 }
 
-/// The largest whole scale at which the menu's panel fits the output, from
-/// one for each 1080 rows of it; 0 if it does not fit at 1.
-fn scale(panel: &Panel, width: u32, height: u32) -> u32 {
-    let (w, h) = size(panel, &Look::menu(1));
+/// The scale of the menu's panel: the largest whole one at which it fits the
+/// output, from one for each 1080 rows of it. Where it does not fit at 1 (a
+/// small window) it is made as small as it must be, down to half; 0 below that.
+fn scale(panel: &Panel, width: u32, height: u32) -> f32 {
+    let (w, h) = size(panel, &Look::menu(1.0));
     let mut s = (height / 1080).max(1);
     while s > 0 && (w * s > width || h * s > height) {
         s -= 1;
     }
-    s
+    if s > 0 {
+        return s as f32;
+    }
+    let part = (width as f32 / w as f32).min(height as f32 / h as f32);
+    if part < 0.5 { 0.0 } else { part }
 }
 
 /// A panel drawn: `width` x `height` pixels, RGB, rows top to bottom.
@@ -485,23 +511,6 @@ pub(crate) unsafe fn encode(picture: &Picture, texel: Texel, to: *mut u8, pitch:
     }
 }
 
-/// The panel to draw at `place`: its number, its picture and the look it
-/// was drawn with (`look_of` gives it, or none if the panel does not fit),
-/// unless it is the one numbered `drawn`. Drawn outside the place's lock,
-/// which [`show`] takes.
-fn picture(place: Place, drawn: u64, look_of: impl FnOnce(&Panel) -> Option<Look>) -> Option<(u64, Picture, Look)> {
-    let (number, panel) = {
-        let panel = SLOTS[place as usize].panel.lock().unwrap_or_else(|e| e.into_inner());
-        let (number, panel) = panel.as_ref()?;
-        if *number == drawn {
-            return None;
-        }
-        (*number, panel.clone())
-    };
-    let look = look_of(&panel)?;
-    Some((number, raster(&panel, look), look))
-}
-
 /// mac: the drawn panels for the native Metal backend, whose bridge draws
 /// them last over every picture it presents (tools/macos/metal-bridge.sh,
 /// entry 18; `crate::metal` hands them over ahead of a present). A panel
@@ -512,7 +521,7 @@ pub(crate) mod mac {
     use std::sync::Mutex;
     use std::sync::atomic::{AtomicBool, Ordering};
 
-    use super::{Look, PLACES, Panel, Place, SLOTS, Texel, encode, picture, scale, size};
+    use super::{Look, PLACES, Panel, Place, SLOTS, Texel, encode, raster, scale, size};
 
     /// A place's panel as the bridge has it: the drawable it was drawn
     /// for, the number of the panel, and whether the bridge shows one.
@@ -558,8 +567,9 @@ pub(crate) mod mac {
     /// What changed at each place since the bridge was last told, for a
     /// drawable of `width` x `height`: a panel drawn anew (it changed, or
     /// the drawable did), or a place that shows nothing now. The caller
-    /// gives every change to the bridge.
-    pub(crate) fn changes(width: u32, height: u32) -> Vec<Change> {
+    /// gives every change to the bridge. `draws` is offered the menu's words
+    /// ahead of its panel and says whether the bridge shows the menu now.
+    pub(crate) fn changes(width: u32, height: u32, mut draws: impl FnMut(&[u8]) -> bool) -> Vec<Change> {
         let mut out = Vec::new();
         let mut any = false;
         for &place in &PLACES {
@@ -583,7 +593,7 @@ pub(crate) mod mac {
             let look_of = |panel: &Panel| match place {
                 Place::Middle => {
                     let s = scale(panel, width, height);
-                    (s > 0).then(|| Look::menu(s))
+                    (s > 0.0).then(|| Look::menu(s))
                 }
                 Place::Corner | Place::Top => {
                     let look = Look::corner(corner_scale(height));
@@ -591,7 +601,17 @@ pub(crate) mod mac {
                     (look.px(w + 2 * CORNER_INSET) <= width && look.px(h + 2 * CORNER_INSET) <= height).then_some(look)
                 }
             };
-            if let Some((number, picture, look)) = picture(place, d.number, look_of) {
+            // Copied out: nothing is drawn under the place's lock, which [`super::show`] takes.
+            let new = SLOTS[place as usize].panel.lock().unwrap_or_else(|e| e.into_inner()).as_ref().filter(|c| c.number != d.number).cloned();
+            let Some(super::Content { number, panel, menu }) = new else {
+                any |= d.sent;
+                continue;
+            };
+            d.number = number;
+            if menu.is_some_and(|words| draws(&words)) {
+                d.sent = true;
+            } else if let Some(look) = look_of(&panel) {
+                let picture = raster(&panel, look);
                 let pitch = picture.width as usize * Texel::Bgra8.bytes();
                 let mut pixels = vec![0u8; pitch * picture.height as usize];
                 // SAFETY: the buffer is `pitch` bytes a row for the picture's rows.
@@ -602,13 +622,86 @@ pub(crate) mod mac {
                     // Below the bridge's notice on the shaders, which stands there in a session's first seconds.
                     Place::Top => look.px(CORNER_INSET + BELOW_NOTICE),
                 };
-                d.number = number;
                 d.sent = true;
                 out.push(Change { place: place as u64, picture: Some((picture.width, picture.height, pixels, inset)) });
+            } else if d.sent {
+                // It does not fit: what was drawn for another drawable, or before it changed, goes.
+                d.sent = false;
+                out.push(Change { place: place as u64, picture: None });
             }
             any |= d.sent;
         }
         SENT.store(any, Ordering::Release);
         out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// As the settings menu's: 76 columns, 24 rows.
+    fn panel() -> Panel {
+        let mut rows = vec![Row { band: Band::Title, spans: vec![Span { column: 1, text: "Settings".to_owned(), tone: Tone::Heading }] }];
+        rows.resize(24, Row { band: Band::Plain, spans: Vec::new() });
+        Panel { columns: 76, rows }
+    }
+
+    /// The words are offered once for each change and each size of the drawable. While the bridge draws them no picture of the panel is
+    /// made; as soon as it does not, the panel comes, and hiding takes away whichever it was.
+    #[test]
+    fn the_panel_comes_where_the_bridge_does_not_draw_the_menu() {
+        // One test owns the statics.
+        let ask = |size: (u32, u32), draws: bool| {
+            let mut offered = Vec::new();
+            let changes = mac::changes(size.0, size.1, |words| {
+                offered.push(words.to_vec());
+                draws
+            });
+            let pictures: Vec<_> = changes.into_iter().map(|c| (c.place, c.picture.map(|p| (p.0, p.1)))).collect();
+            (offered, pictures)
+        };
+        let words = |n: u8| vec![b'H', b'M', n];
+        let classic = {
+            let (w, h) = size(&panel(), &Look::menu(1.0));
+            vec![(0, Some((w, h)))]
+        };
+        show_menu(panel(), words(1));
+        assert_eq!(ask((1920, 1080), true), (vec![words(1)], Vec::new()));
+        assert_eq!(ask((1920, 1080), true), (Vec::new(), Vec::new()), "nothing changed, nothing is drawn");
+        assert_eq!(ask((1280, 720), true), (vec![words(1)], Vec::new()), "another size");
+        show_menu(panel(), words(2));
+        assert_eq!(ask((1280, 720), false), (vec![words(2)], classic.clone()));
+        assert_eq!(ask((1280, 720), false), (Vec::new(), Vec::new()));
+        show(panel());
+        assert_eq!(ask((1280, 720), true), (Vec::new(), classic), "without words nothing is offered");
+        assert!(mac::wanted());
+        hide();
+        assert_eq!(ask((1280, 720), true), (Vec::new(), vec![(0, None)]));
+        assert!(!mac::wanted());
+        // A drawable too small for either: what was there goes, once.
+        show_menu(panel(), words(3));
+        assert_eq!(ask((1280, 720), true).0, [words(3)]);
+        assert_eq!(ask((300, 200), false), (vec![words(3)], vec![(0, None)]));
+        assert_eq!(ask((300, 200), false), (Vec::new(), Vec::new()));
+        hide();
+        assert_eq!(ask((300, 200), false), (Vec::new(), Vec::new()));
+        assert!(!mac::wanted());
+    }
+
+    /// Whole steps where the panel fits, and in a small window it gets smaller than one instead of missing.
+    #[test]
+    fn the_panel_fits_every_window() {
+        for (width, height, want) in [(3840, 2160, 2.0), (1920, 1080, 1.0), (1280, 720, 1.0)] {
+            assert_eq!(scale(&panel(), width, height), want, "{width}x{height}");
+        }
+        for (width, height) in [(1152, 648), (1024, 576), (960, 540), (800, 600), (720, 480)] {
+            let s = scale(&panel(), width, height);
+            assert!((0.5..1.0).contains(&s), "{width}x{height}: {s}");
+            let picture = raster(&panel(), Look::menu(s));
+            assert!(picture.width <= width && picture.height <= height, "{width}x{height}: {}x{}", picture.width, picture.height);
+            assert!(picture.width == width || picture.height == height);
+        }
+        assert_eq!(scale(&panel(), 300, 200), 0.0);
     }
 }

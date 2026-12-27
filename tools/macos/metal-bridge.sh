@@ -124,7 +124,7 @@ static void wm_x86_order(void)
 #endif
 
 // Raised whenever an entry, an argument struct or a stream command changes.
-#define ABI 3502
+#define ABI 3503
 
 static id<MTLDevice> device;
 static id<MTLCommandQueue> queue;
@@ -5325,6 +5325,9 @@ static id<MTLFXFrameInterpolator> mfx_get_frame_interpolator(
 //         1: the frame-rate counter (0 off, 1 on, 2 as WINMAC_METAL_FPS_OVERLAY says);
 //         2: the present filter (0 nearest, 1 linear, 2 MetalFX spatial, 3 as WINMAC_METAL_PRESENT_FILTER says);
 //         5: the button guide (input-guide.h; 0 off, 1 as the active controller is, 2 to 5 the keyboard's).
+//   op 3: whether the title may draw in HDR (hdr.h).
+//   op 4: the menu as words and numbers (`value` bytes at `pixels`, crates/winmac-hle/src/settings/menu/hybrid.rs) for a drawable of
+//         `width` x `height`: drawn here (hybrid-menu.h) and shown at place 0 like a picture of op 0. `ok` 0: it was not, send one.
 #define PANELS 3
 static id<MTLTexture> panel_tex[PANELS];
 static u64 panel_place[PANELS], panel_inset[PANELS];
@@ -5681,6 +5684,7 @@ static hinweis_danach hinweis_flug(int w, hinweis_danach danach)
 
 #include "hdr.h"
 #include "input-guide.h"
+#include "hybrid-overlay.h"
 
 extern int wm_guide_dualsense(void);
 static unsigned ig_requested;  // Live option 5, serialized with presents
@@ -5724,7 +5728,15 @@ static NTSTATUS panel(void *p)
     struct panel_args *a = p;
     a->ok = 0;
     @autoreleasepool {
-        if (a->op == 0 && a->slot < PANELS && device && a->width && a->height && a->pixels && a->pitch >= a->width * 4) {
+        if (a->op == 4 && a->slot == 0 && device && a->pixels) {
+            id<MTLTexture> t = make_present_pipeline() ? hm_upload(a) : nil;
+            if (!t) return 0;
+            if (!panel_tex[0]) panels_shown++;
+            panel_tex[0] = t;
+            panel_place[0] = panel_inset[0] = 0;
+            hm_shown = 1;
+            a->ok = 1;
+        } else if (a->op == 0 && a->slot < PANELS && device && a->width && a->height && a->pixels && a->pitch >= a->width * 4) {
             MTLTextureDescriptor *d = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatBGRA8Unorm
                                                                                          width:a->width height:a->height mipmapped:NO];
             d.usage = MTLTextureUsageShaderRead;
@@ -5735,12 +5747,14 @@ static NTSTATUS panel(void *p)
             [t replaceRegion:MTLRegionMake2D(0, 0, a->width, a->height) mipmapLevel:0
                    withBytes:(const void *)(uintptr_t)a->pixels bytesPerRow:a->pitch];
             if (!panel_tex[a->slot]) panels_shown++;
+            if (!a->slot) hm_shown = 0;
             panel_tex[a->slot] = t;
             panel_place[a->slot] = a->place;
             panel_inset[a->slot] = a->inset;
             a->ok = 1;
         } else if (a->op == 1 && a->slot < PANELS) {
             if (panel_tex[a->slot]) panels_shown--;
+            if (!a->slot) hm_shown = 0;
             panel_tex[a->slot] = nil;
             a->ok = 1;
         } else if (a->op == 2 && a->slot == 0) {
@@ -5776,7 +5790,7 @@ static void draw_panels(id<MTLRenderCommandEncoder> encoder, MTLViewport viewpor
     for (int i = 0; i <= PANELS; i++) {
         // After the panels, the structure view's map: top left, 16 pixels in.
         id<MTLTexture> t = i < PANELS ? panel_tex[i] : rt_view_tex;
-        if (!t) continue;
+        if (!t || (i == 0 && hm_shown && hm_overlay(encoder, viewport, t))) continue;
         float tw = (float)viewport.width, th = (float)viewport.height, w = (float)t.width, h = (float)t.height;
         float inset = i < PANELS ? (float)panel_inset[i] : 16.0f;
         struct fps_hud_uniform u;

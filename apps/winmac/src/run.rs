@@ -448,7 +448,7 @@ pub fn run(
     if let Ok(asked) = std::env::var(winmac_loader::resolution::SWITCH) {
         let series_s = matches!(console, Console::SeriesS);
         match crate::tables::resolution(None) {
-            Ok((table, origin)) => match winmac_loader::resolution::wanted(&asked, &table, series_s) {
+            Ok((table, origin)) => match winmac_loader::resolution::wanted(&asked, &table) {
                 Ok((w, h)) => {
                     let (done, plane) = output_patch(image.base() as u64, image.info(), (w, h), &table, series_s);
                     match done {
@@ -642,13 +642,18 @@ fn output_patch(
     table: &winmac_loader::resolution::Table,
     series_s: bool,
 ) -> (Result<(), String>, Option<String>) {
-    use winmac_loader::resolution::{hud_1080p_wanted, patch, patch_with_plane};
+    use winmac_loader::resolution::{hud_1080p_wanted, patch, patch_beside_plane, patch_with_plane};
     let only_size = || patch(base, w, h, table);
+    if series_s {
+        let line = hud_1080p_wanted().then(|| "skipped: the Series S profile has the plane already".to_owned());
+        let done = patch_beside_plane(base, info, (w, h), crate::hooks::renders_larger(), table);
+        if let Ok(Some((own, now))) = done {
+            println!("render heap    on: the title has {now} MiB for its render targets as a Series S instead of {own}");
+        }
+        return (done.map(|_| ()), line);
+    }
     if !hud_1080p_wanted() {
         return (only_size(), None);
-    }
-    if series_s {
-        return (only_size(), Some("skipped: the Series S profile has the plane already".to_owned()));
     }
     if u64::from(w) * u64::from(h) >= 3840 * 2160 {
         return (only_size(), Some(format!("skipped: an output of {w}x{h} shows the interface at its own size")));

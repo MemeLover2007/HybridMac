@@ -361,13 +361,19 @@ const RENDER_SIZES: [(i32, i32); 5] = [(1280, 720), (1472, 828), (1664, 936), (1
 const RENDER_OUTPUTS: [(i32, i32); 3] = [(1920, 1080), (2560, 1440), (3840, 2160)];
 
 /// `WINMAC_RENDER_AT=<w>x<h>` (off when unset): the size the title renders at behind `WINMAC_OUTPUT`
-/// on the Series X profile's temporal path, one of `RENDER_SIZES`. The title itself takes two thirds
-/// of its output a side. Here it may be anything up to the output, as long as the upscaler makes less
-/// than three times as much a side: FSR 4 has other weights from there on.
+/// on the Series X profile's temporal path and on the Series S profile, one of `RENDER_SIZES`. The title
+/// itself takes two thirds of its output a side. Here it may be anything up to the output, as long as the
+/// upscaler makes less than three times as much a side: FSR 4 has other weights from there on.
 fn render_at(output: &str, asked: &str) -> Option<RenderScale> {
     let named = |sizes: &[(i32, i32)], text: &str| sizes.iter().copied().find(|(w, h)| text.trim() == format!("{w}x{h}"));
     let (output, render) = (named(&RENDER_OUTPUTS, output)?, named(&RENDER_SIZES, asked)?);
     (render.0 <= output.0 && output.0 < 3 * render.0).then_some(RenderScale::At { output, render })
+}
+
+/// Whether `WINMAC_RENDER_AT` asks for more than the title renders at as a Series S.
+pub fn renders_larger() -> bool {
+    let switch = |name: &str| std::env::var(name).unwrap_or_default();
+    matches!(render_at(&switch("WINMAC_OUTPUT"), &switch("WINMAC_RENDER_AT")), Some(RenderScale::At { render, .. }) if render > RENDER_SIZES[0])
 }
 
 pub fn render_mode(base: usize, hash: &str) {
@@ -389,6 +395,22 @@ pub fn render_mode(base: usize, hash: &str) {
             return;
         }
         return match_series_x(base, scale);
+    }
+    // The Series S profile picks this upscaler by itself: it only gets the size.
+    if winmac_hle::console::current() == winmac_hle::console::Console::SeriesS
+        && winmac_hle::modules::fidelityfx::metal_temporal_selected()
+        && let Some(scale) = picked
+    {
+        if hash != RENDER_BUILD {
+            tracing::warn!("WINMAC_RENDER_AT={asked}: unavailable for this title build");
+            return;
+        }
+        let group = [("render size", &FFX_SIZE, scaled_size as *const () as usize, &RENDER_SIZE)];
+        if group_matches(base, &group) && RENDER_SCALE.set(scale).is_ok() && place_group(base, &group) {
+            let output = output.trim();
+            tracing::info!("WINMAC_RENDER_AT={asked}: requested the {asked} to {output} FidelityFX path as a Series S");
+        }
+        return;
     }
     let Ok(mode) = std::env::var("WINMAC_UPSCALER_MODE") else { return };
     if matches!(mode.trim(), "" | "quality") {

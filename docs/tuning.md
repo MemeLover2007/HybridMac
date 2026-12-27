@@ -131,7 +131,7 @@ For experiments, `WINMAC_UPSCALER_MODE` also accepts whole percentages from `58%
 
 ### Output size (`WINMAC_OUTPUT`)
 
-`WINMAC_OUTPUT=<width>x<height>` makes the title's output that size, one of its display modes; on the Series S profile at most 1920x1080 (its back buffers hold no more). Five short runs on 25 December 2026 tried more there: a larger output, or a larger render size than that profile's own, ends the title while it loads, with a larger pool for its pictures too. At 1280×720 output, Balanced renders at 736×416 on the supported build. It is the way to run `RAYS=compute` faster:
+`WINMAC_OUTPUT=<width>x<height>` makes the title's output that size, one of its display modes; on the Series S profile too. There, with an output above 1920x1080 or a `WINMAC_RENDER_AT` above 1280x720, the title also gets what it has as a Series X for its render targets: the pool whose pages they share and the heap of those that share none. Its own are enough for 1280x720 behind 1920x1080 only, and a target that finds no room stops the title while it loads: five runs on 25 December 2026 with the larger pool alone ended there. Both places are found by their shape, and the line `render heap` says so in the log. At 1280×720 output, Balanced renders at 736×416 on the supported build. It is the way to run `RAYS=compute` faster:
 
 ```bash
 RAYS=compute WINMAC_OUTPUT=1280x720 tools/macos/repro-native.sh "/path/to/<title executable>.exe"
@@ -161,9 +161,9 @@ modes = [[1280, 720], [1664, 936], [1920, 1080]]                           # the
 
 The run checks that each place holds those instructions and compares every byte before it writes any; one that differs leaves the title as it is (`resolution not applied`, with the reason). The start-up lines say which profile was read (`title profile`) and what came of it (`resolution on: the title's output is 1280x720`).
 
-### Render size as a Series X (`WINMAC_RENDER_AT`)
+### Render size (`WINMAC_RENDER_AT`)
 
-`WINMAC_RENDER_AT=<width>x<height>` sets the size the title renders at before upscaling, with `WINMAC_CONSOLE=series-x` and `WINMAC_SERIES_X_TEMPORAL=1` only, and only with a title profile (`WINMAC_TITLE_PROFILE`) that has `[series_x_temporal]`. `WINMAC_OUTPUT` has to be 1920x1080, 2560x1440 or 3840x2160. The size is one of 1280x720, 1472x828, 1664x936, 1920x1080 and 2560x1440, never larger than the output, and the output has to be less than three times as wide and as high: so all but 1280x720 go with 3840x2160. 2560x1440 is the largest the title has itself; told to render at 3840x2160 it ended itself while it loaded. A size that does not fit is left out, and the title keeps the one it would have had. Without the variable nothing changes. In the window it is **Rendered at**.
+`WINMAC_RENDER_AT=<width>x<height>` sets the size the title renders at before upscaling, as a Series X with `WINMAC_SERIES_X_TEMPORAL=1` and a title profile (`WINMAC_TITLE_PROFILE`) that has `[series_x_temporal]`, and as a Series S (`WINMAC_CONSOLE=series-s`) without either: that one picks this upscaler by itself. `WINMAC_OUTPUT` has to be 1920x1080, 2560x1440 or 3840x2160. The size is one of 1280x720, 1472x828, 1664x936, 1920x1080 and 2560x1440, never larger than the output, and the output has to be less than three times as wide and as high: so all but 1280x720 go with 3840x2160. 2560x1440 is the largest the title has itself; told to render at 3840x2160 it ended itself while it loaded. A size that does not fit is left out, and the title keeps the one it would have had. Without the variable nothing changes. In the window it is **Rendered at**.
 
 ```bash
 WINMAC_CONSOLE=series-x WINMAC_SERIES_X_TEMPORAL=1 WINMAC_UPSCALER_MODE=quality WINMAC_OUTPUT=3840x2160 WINMAC_RENDER_AT=1920x1080 \

@@ -63,7 +63,9 @@ pub mod dll_flags {
 
 /// `IMAGE_SECTION_HEADER::Characteristics` flags.
 pub mod section_flags {
+    pub const MEM_DISCARDABLE: u32 = 0x0200_0000;
     pub const MEM_EXECUTE: u32 = 0x2000_0000;
+    pub const MEM_READ: u32 = 0x4000_0000;
 }
 
 /// `IMAGE_OPTIONAL_HEADER64::Subsystem` values.

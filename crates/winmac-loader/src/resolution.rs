@@ -31,8 +31,6 @@
 
 #[cfg(windows)]
 use winmac_pe::ImageInfo;
-#[cfg(windows)]
-use winmac_pe::layout::section_flags;
 
 /// The switch.
 pub const SWITCH: &str = "WINMAC_OUTPUT";
@@ -172,21 +170,16 @@ pub fn fits(table: &Table) -> Result<(), &'static str> {
     Ok(())
 }
 
-/// The size the switch's value asks for: `<w>x<h>`, one of the title's modes,
-/// and on the Series S profile at most 1920x1080 (its back buffers hold no
-/// more). Says why where it is refused.
-pub fn wanted(value: &str, table: &Table, series_s: bool) -> Result<(u32, u32), String> {
+/// The size the switch's value asks for: `<w>x<h>`, one of the title's modes.
+/// Says why where it is refused.
+pub fn wanted(value: &str, table: &Table) -> Result<(u32, u32), String> {
     let modes = || table.modes.iter().map(|(w, h)| format!("{w}x{h}")).collect::<Vec<_>>().join(", ");
-    let size = value
+    value
         .trim()
         .split_once(['x', 'X'])
         .and_then(|(w, h)| Some((w.trim().parse::<u32>().ok()?, h.trim().parse::<u32>().ok()?)))
         .filter(|size| table.modes.contains(size))
-        .ok_or_else(|| format!("{SWITCH}={value}: not one of the title's display modes ({})", modes()))?;
-    if series_s && size.0 * size.1 > 1920 * 1080 {
-        return Err(format!("{SWITCH}={value}: the Series S profile's back buffers hold 1920x1080 at most"));
-    }
-    Ok(size)
+        .ok_or_else(|| format!("{SWITCH}={value}: not one of the title's display modes ({})", modes()))
 }
 
 /// What goes at the output block for `width` x `height`: the size written
@@ -353,6 +346,57 @@ fn both_planes(own: u32, width: u32, height: u32) -> u32 {
     own + (more.div_ceil(8 << 20) << 23) as u32
 }
 
+/// How many pages of 64 KiB the title takes for the pool its render targets share, as a Series S and as a Series X
+/// (`winmac_gpu`'s `metal::poolheap` knows its pool by them). The first is enough for 1280x720 behind 1920x1080, the second
+/// for all that a Series X renders. A frame that needs more stops the title while it loads.
+const PAGES: [u32; 2] = [0x1290, 0x2C60];
+
+/// Where the title chooses between [`PAGES`]: both loaded one right after the other, in either order. Gives the place of the
+/// smaller one's four bytes. `None` unless there is exactly one such pair.
+fn pages_choice(code: &[u8]) -> Option<usize> {
+    let load = |at: usize, pages: u32| {
+        code.get(at..at + 5).is_some_and(|b| (0xb8..=0xbf).contains(&b[0]) && le32(b, 1) == pages)
+    };
+    let few = PAGES[0].to_le_bytes();
+    let mut found = code.windows(4).enumerate().filter(|(_, b)| *b == few).filter_map(|(at, _)| {
+        let first = at.checked_sub(1).filter(|&first| load(first, PAGES[0]))?;
+        let other = [Some(first + 5), first.checked_sub(5)].into_iter().flatten().find(|&other| load(other, PAGES[1]))?;
+        (code[first] != code[other]).then_some(at)
+    });
+    let one = found.next();
+    one.filter(|_| found.next().is_none())
+}
+
+/// How many numbers of eight bytes the title's list of its fixed heaps has for one console: their sum, then a size for each.
+const HEAPS: usize = 10;
+/// Which of them is the heap of the render targets that share no pages with others.
+const TARGETS: usize = 3;
+const MIB: u64 = 1 << 20;
+
+/// The title's list of its fixed heaps' sizes: a row for a Series S, right after it one for a Series X. A row begins with the
+/// sum of its other numbers, all are whole MiB, and a heap that one console does without the other does without too. Gives
+/// where the first row's size for the render targets is, that size and the second row's. The first is enough for 1280x720
+/// behind 1920x1080: one target more, and the title stops itself (`int3`) while it loads. `None` unless there is exactly one
+/// such list and its second row has more for them.
+fn target_heap(data: &[u8]) -> Option<(usize, u64, u64)> {
+    let number = |at: usize| data.get(at..at + 8).map(|b| u64::from_le_bytes(b.try_into().expect("eight bytes")));
+    let row = |at: usize| {
+        let sum = number(at).filter(|&sum| sum != 0 && sum % MIB == 0 && sum < 1 << 40)?;
+        let mut sizes = [0; HEAPS];
+        for (i, size) in sizes.iter_mut().enumerate() {
+            *size = number(at + 8 * i).filter(|size| size % MIB == 0 && *size <= sum)?;
+        }
+        (sizes[1..].iter().sum::<u64>() == sum && sizes[1..].iter().filter(|&&size| size != 0).count() > 2).then_some(sizes)
+    };
+    let mut found = (0..data.len()).step_by(8).filter_map(|at| {
+        let (small, large) = (row(at)?, row(at + 8 * HEAPS)?);
+        let alike = small.iter().zip(&large).all(|(a, b)| (*a == 0) == (*b == 0));
+        (alike && small[0] < large[0]).then_some((at + 8 * TARGETS, small[TARGETS], large[TARGETS]))
+    });
+    let one = found.next();
+    one.filter(|&(_, small, large)| found.next().is_none() && small != 0 && small < large)
+}
+
 /// How far before the output size the settings keep the second plane's, in bytes, and the room its fields take.
 const PLANE_REACH: std::ops::RangeInclusive<u32> = PLANE_FIELDS..=64;
 const PLANE_FIELDS: u32 = 12;
@@ -483,32 +527,93 @@ mod plane {
     }
 }
 
+/// The title's choice of the shown planes' memory in the image mapped at `base`, changed so that the interface's plane and a
+/// world of `width` x `height` have room, whichever of its two sizes the title takes. Gives both sites and the new size in bytes.
+#[cfg(windows)]
+fn room_for_both(base: u64, width: u32, height: u32, table: &Table) -> Result<([Site; 2], u32), String> {
+    let first = table.pool_check.0.checked_sub(POOL_REACH).ok_or("the pool check is too near the image's start")?;
+    // SAFETY: code of the mapped image, which ends at the pool check.
+    let code = unsafe { std::slice::from_raw_parts((base + u64::from(first)) as *const u8, POOL_REACH as usize) };
+    let (sizes, own) = pool_choice(code).ok_or("the title's choice of the planes' memory was not found")?;
+    let bytes = both_planes(own, width, height);
+    Ok((sizes.map(|at| (first + at as u32, code[at..at + 4].to_vec(), bytes.to_le_bytes().to_vec())), bytes))
+}
+
+/// Sets the output size as [`patch`] does for a title that shows its interface on a plane of its own anyway (the Series S
+/// profile). What memory it has there is for 1280x720 behind 1920x1080. A larger output gets what it needs beside the
+/// interface's plane, and with one, or a larger size to render at (`larger`), the render targets get what a Series X has for
+/// them: the pool whose pages they share ([`pages_choice`]) and the heap of those that share none ([`target_heap`]). Gives
+/// that heap's size in MiB before and after, or `None` where the title's own memory is enough.
+#[cfg(windows)]
+pub fn patch_beside_plane(
+    base: u64,
+    info: &ImageInfo,
+    (width, height): (u32, u32),
+    larger: bool,
+    table: &Table,
+) -> Result<Option<(u64, u64)>, String> {
+    let mut sites = sites(table, width, height)?;
+    let more = u64::from(width) * u64::from(height) > 1920 * 1080;
+    if more {
+        sites.extend(room_for_both(base, width, height, table)?.0);
+    }
+    let mut heap = None;
+    if more || larger {
+        let found: Vec<u32> = code_of(base, info).filter_map(|(rva, code)| Some(rva + pages_choice(code)? as u32)).collect();
+        let [at] = found[..] else { return Err("the title's choice of its pool's pages was not found".into()) };
+        sites.push((at, PAGES[0].to_le_bytes().to_vec(), PAGES[1].to_le_bytes().to_vec()));
+        let found: Vec<_> = data_of(base, info).filter_map(|(rva, data)| Some((rva, target_heap(data)?))).collect();
+        let [(rva, (at, small, large))] = found[..] else { return Err("the title's list of its heaps was not found".into()) };
+        sites.push((rva + at as u32, small.to_le_bytes().to_vec(), large.to_le_bytes().to_vec()));
+        heap = Some((small / MIB, large / MIB));
+    }
+    place(base, &sites)?;
+    Ok(heap)
+}
+
+/// Whether a section holds code (`true`) or data. Neither, if nothing may be read there, or only while the image is loaded:
+/// the title has small ones with no rights at all, and reading one of them ends the program.
+fn holds(characteristics: u32) -> Option<bool> {
+    use winmac_pe::layout::section_flags::{MEM_DISCARDABLE, MEM_EXECUTE, MEM_READ};
+    (characteristics & (MEM_READ | MEM_DISCARDABLE) == MEM_READ).then_some(characteristics & MEM_EXECUTE != 0)
+}
+
+/// The code of the image mapped at `base`: where each of its sections begins, and its bytes.
+#[cfg(windows)]
+fn code_of(base: u64, info: &ImageInfo) -> impl Iterator<Item = (u32, &'static [u8])> + '_ {
+    sections_of(base, info, true)
+}
+
+/// The same for what is no code.
+#[cfg(windows)]
+fn data_of(base: u64, info: &ImageInfo) -> impl Iterator<Item = (u32, &'static [u8])> + '_ {
+    sections_of(base, info, false)
+}
+
+#[cfg(windows)]
+fn sections_of(base: u64, info: &ImageInfo, code: bool) -> impl Iterator<Item = (u32, &'static [u8])> + '_ {
+    let picked = info.sections.iter().filter(move |s| holds(s.characteristics) == Some(code));
+    picked.map(move |s| {
+        let len = s.virtual_size.min(s.file_size) as usize;
+        // SAFETY: inside the mapped image, whose sections `info` lists. It stays mapped as long as the program runs.
+        (s.rva, unsafe { std::slice::from_raw_parts((base + u64::from(s.rva)) as *const u8, len) })
+    })
+}
+
 /// Sets the output size of the image mapped at `base` to `width` x `height` as [`patch`] does, and has the title show its
 /// interface on its own second plane of 3840x2160 over it: beside the output size it writes the title's own settings for
 /// that, and it gives the shown planes the memory the title itself has for two. Every site or none, before any title
 /// thread runs. Gives the planes' memory in MiB.
 #[cfg(windows)]
 pub fn patch_with_plane(base: u64, info: &ImageInfo, width: u32, height: u32, table: &Table) -> Result<u32, String> {
-    // SAFETY: inside the mapped image, whose sections `info` lists.
-    let mapped = |rva: u32, len: u32| unsafe {
-        std::slice::from_raw_parts((base + u64::from(rva)) as *const u8, len as usize)
-    };
     let mut sites = sites(table, width, height)?;
     let b = block(table.output.0, &table.output.1)?;
-    let code = info.sections.iter().filter(|s| s.characteristics & section_flags::MEM_EXECUTE != 0);
-    let fields: Vec<u32> =
-        code.flat_map(|s| plane_fields(mapped(s.rva, s.virtual_size.min(s.file_size)), b.width_field)).collect();
+    let fields: Vec<u32> = code_of(base, info).flat_map(|(_, code)| plane_fields(code, b.width_field)).collect();
     let [plane] = fields[..] else {
         return Err(format!("{} places in the title's code ask for the second plane, not one", fields.len()));
     };
-    let first = table.pool_check.0.checked_sub(POOL_REACH).ok_or("the pool check is too near the image's start")?;
-    let code = mapped(first, POOL_REACH);
-    let (sizes, own) = pool_choice(code).ok_or("the title's choice of the planes' memory was not found")?;
-    let bytes = both_planes(own, width, height);
-    // Both of the choice's sizes: whichever the title takes now has room for a world larger than 1920x1080 too.
-    for at in sizes {
-        sites.push((first + at as u32, code[at..at + 4].to_vec(), bytes.to_le_bytes().to_vec()));
-    }
+    let (room, bytes) = room_for_both(base, width, height, table)?;
+    sites.extend(room);
     let asked = plane::Asked { size: [width, height], at: [b.width_field, b.height_field], plane };
     plane::ASKED.set(asked).map_err(|_| "asked for twice")?;
     sites[0].2 = calling_code(table.output.0, b, plane::enter as *const () as u64);
@@ -628,12 +733,11 @@ mod tests {
     #[test]
     fn the_switch_takes_a_display_mode() {
         let t = table();
-        assert_eq!(wanted("1280x720", &t, true), Ok((1280, 720)));
-        assert_eq!(wanted(" 1664X936 ", &t, true), Ok((1664, 936)));
-        assert!(wanted("1600x900", &t, true).is_err());
-        assert!(wanted("720p", &t, true).is_err());
-        assert!(wanted("2560x1440", &t, true).is_err(), "more than a Series S holds");
-        assert_eq!(wanted("2560x1440", &t, false), Ok((2560, 1440)));
+        assert_eq!(wanted("1280x720", &t), Ok((1280, 720)));
+        assert_eq!(wanted(" 1664X936 ", &t), Ok((1664, 936)));
+        assert_eq!(wanted("2560x1440", &t), Ok((2560, 1440)));
+        assert!(wanted("1600x900", &t).is_err());
+        assert!(wanted("720p", &t).is_err());
     }
 
     /// The one place that asks for the second plane: a comparison of the byte at `field`, then two addresses.
@@ -693,10 +797,73 @@ mod tests {
         assert_eq!(pool_choice(&same_register), None);
     }
 
+    /// The title's choice between two counts of pages, the first in `eax`.
+    fn counts(first: u32, second: u32) -> Vec<u8> {
+        let mut c = vec![0x84, 0xc9, 0xb8];
+        c.extend(first.to_le_bytes());
+        c.push(0xbe);
+        c.extend(second.to_le_bytes());
+        c.extend([0x0f, 0x44, 0xf0]);
+        c
+    }
+
+    #[test]
+    fn the_smaller_count_of_pages_is_found_beside_the_larger_one() {
+        let [few, many] = PAGES;
+        assert!(few < many);
+        assert_eq!(pages_choice(&counts(few, many)), Some(3));
+        assert_eq!(pages_choice(&counts(many, few)), Some(8));
+        assert_eq!(pages_choice(&[vec![0xcc; 100], counts(few, many), few.to_le_bytes().to_vec()].concat()), Some(103));
+        for other in [counts(few, few), counts(many, many), counts(few, many + 1), counts(few + 1, many), Vec::new()] {
+            assert_eq!(pages_choice(&other), None);
+        }
+        assert_eq!(pages_choice(&[counts(few, many), counts(many, few)].concat()), None, "two choices");
+        assert_eq!(pages_choice(&counts(few, many)[..11]), None);
+        assert_eq!(pages_choice(&counts(few, many)[3..]), None);
+        let mut same_register = counts(few, many);
+        same_register[7] = 0xb8;
+        assert_eq!(pages_choice(&same_register), None);
+    }
+
+    #[test]
+    fn only_sections_that_can_be_read_are_searched() {
+        assert_eq!(holds(0x6000_0020), Some(true));
+        assert_eq!([0x4000_0040, 0xC000_0040].map(holds), [Some(false); 2]);
+        // No rights at all, code that cannot be read, and what is thrown away after loading
+        assert_eq!([0, 0x2000_0020, 0x4200_0040, 0xC200_0040].map(holds), [None; 4]);
+    }
+
+    /// A list of heaps as the title keeps it, with made-up sizes in MiB.
+    fn heaps(sizes: [u64; HEAPS - 1]) -> Vec<u8> {
+        let sum = sizes.iter().sum::<u64>();
+        [sum].iter().chain(&sizes).flat_map(|mib| (mib * MIB).to_le_bytes()).collect()
+    }
+
+    #[test]
+    fn the_heap_of_the_render_targets_is_found_by_the_shape_of_the_list() {
+        let (small, large) = (heaps([70, 0, 30, 0, 5, 6, 7, 8, 9]), heaps([71, 0, 50, 0, 6, 7, 8, 9, 10]));
+        let list = [small.clone(), large.clone()].concat();
+        assert_eq!(target_heap(&list), Some((8 * TARGETS, 30 * MIB, 50 * MIB)));
+        let among = [vec![0; 64], vec![0xff; 24], list.clone(), vec![0x11; 200]].concat();
+        assert_eq!(target_heap(&among), Some((88 + 8 * TARGETS, 30 * MIB, 50 * MIB)));
+        assert_eq!(target_heap(&[list.clone(), list.clone()].concat()), None, "two lists");
+        assert_eq!(target_heap(&[large, small.clone()].concat()), None, "the other way around");
+        assert_eq!(target_heap(&small), None, "one row");
+        assert_eq!(target_heap(&list[..list.len() - 8]), None, "cut short");
+        assert_eq!(target_heap(&[0; 400]), None);
+        let mut other_sum = list.clone();
+        other_sum[2] ^= 0x10;
+        assert_eq!(target_heap(&other_sum), None);
+        let one_does_without = [small.clone(), heaps([71, 1, 50, 0, 6, 7, 8, 9, 10])].concat();
+        assert_eq!(target_heap(&one_does_without), None);
+        let no_more = [small, heaps([90, 0, 30, 0, 6, 7, 8, 9, 10])].concat();
+        assert_eq!(target_heap(&no_more), None);
+    }
+
     #[test]
     fn both_planes_have_room_for_a_larger_world() {
         let own = 48 << 20;
-        for (w, h, want) in [(1280, 720, 48), (1920, 1080, 48), (2560, 1440, 72)] {
+        for (w, h, want) in [(1280, 720, 48), (1920, 1080, 48), (2560, 1440, 72), (3840, 2160, 120)] {
             assert_eq!(both_planes(own, w, h) >> 20, want, "{w}x{h}");
         }
     }

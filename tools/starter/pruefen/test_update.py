@@ -1368,8 +1368,8 @@ def bekannt(commit):
     return sp.run(['/usr/bin/git', '-C', str(update.REPO), 'cat-file', '-e', commit+'^{commit}'], capture_output=True).returncode == 0
 
 
-# Von diesen kommen die ersten, die zurueckgehen koennen. Keine davon kennt den ganzen Rueckweg schon. Die neueste zuerst; sie sucht schon selbst nach Updates
-ALTE = [v for v in ('8ee2ec4', '0ea09ef', 'e831103', '8ed66eb', 'd853e39') if bekannt(v)]
+# Von diesen kommen die ersten, die zurueckgehen koennen. Nur die letzte kennt den ganzen Rueckweg schon, von den anderen steht die neueste vorn; sie sucht schon selbst nach Updates
+ALTE = [v for v in ('8ee2ec4', '0ea09ef', 'e831103', '8ed66eb', 'd853e39', '9921af4') if bekannt(v)]
 
 
 @unittest.skipUnless(ALTE, 'this copy does not have the versions of before in its history')
@@ -1443,6 +1443,8 @@ class MitAlten(unittest.TestCase):
         self.starter('state', '--json', '--popup', 'm5_shaders', '--button', 'on')
         self.starter('state', '--json', '--choice', '{"console": "x", "controller": "xbox"}', '--save')
         (self.heim/'vis-alias-dropout').touch()
+        for name, text in (('vis-alias', '3'), ('trial', 'wait'), ('hanglog', ''), ('speedlog', ''), ('fassungen/%s/fsr4-ways.json' % neu, '{"v": 1}')):      # neu nach 9921af4
+            (self.heim/name).write_text(text)
         (self.heim/'einrichten.json').write_text(json.dumps(dict(raytracing='yes', fixes='yes', notes='yes', platz=True, raytracing_gleich={'x': 'y'}, dauer_s=dict(exe=3.0))))
         z = dict(previous=alt, current=neu, switched='2026-12-26 10:00', looked=int(time.time()), later='0'*40, later_at=1, auto=False)
         (self.heim/'update.json').write_text(json.dumps(z))
@@ -1460,7 +1462,7 @@ class MitAlten(unittest.TestCase):
         """Die alte Version laeuft, mit allem, was der Mensch eingestellt hat, und bietet nichts Halbes an"""
         self.assertEqual((git(self.repo, 'rev-parse', '--short=12', 'HEAD'), git(self.repo, 'status', '--porcelain')), (alt, ''))
         z = json.loads(self.starter('state', '--json'))
-        self.assertNotIn('note', z['updates'])                              # so antwortet nur die alte
+        self.assertNotIn('"Go back"', z['updates'].get('note', ''))         # das sagt nur die neue
         self.assertEqual((z['setup']['done'], z['start'], z['choice']['traffic'], z['choice']['console'], z['choice']['controller']), (True, dict(ok=True, reason=''), 0.7, 'x', 'xbox'))
         self.assertEqual((z['updates']['version'], z['updates']['previous'], [v['id'] for v in z['updates']['versions']]), (alt, '', [alt]))
         versteht = 'def satz_basis(' in (self.repo/'tools/shader-werkstatt/kern.py').read_text()                   # dann bleibt der neue Satz Raytracing-Programme liegen
@@ -1482,8 +1484,11 @@ class AlteVersionen(MitAlten):
                 z = json.loads(self.starter('state', '--json'))['updates']
                 kennt_ihn = "'m5_shaders'" in git(update.REPO, 'show', version+':tools/starter/kern/optionen.py')      # "M3/M4 Experimental Shader Speedup", hier an. Die ersten haben ihn noch nicht
                 self.assertEqual((z['version'], z['previous'], 'with version '+alt[:7] in z['note'], 'Make native' in z['note']), (neu, alt, True, not kennt_ihn))
+                (self.heim/'speicher/karte/Warmcache').mkdir(parents=True)
+                (self.heim/'speicher/karte/Warmcache/WERKSTATT.json').write_text('{"grund": "x"}')                     # seit dem Update vorbereitet: Das kennt keine von ihnen
+                self.assertIn('Click "Make native" afterwards', json.loads(self.starter('state', '--json'))['updates']['note'])
                 aus = self.starter('back', skript='tools/update/update.py')
-                self.assertIn('You are back on version '+alt[:7], aus)
+                self.assertRegex(aus, 'You are back on version '+alt[:7]+'.*Please click "Make native" once')
                 self.heil(alt)
 
 

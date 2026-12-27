@@ -169,6 +169,9 @@ class Fassung:
         alt = self.exe and not kennt(self.exe, 'WINMAC_HDR') or self.bruecke and not kennt(self.so, 'WINMAC_HDR_SCREEN')
         return AELTER if alt else ''
 
+    def ohne_ichperspektive(self):
+        return '' if self.exe is None or kennt(self.exe, 'WINMAC_FIRST_PERSON') else AELTER
+
     def ohne_groessen(self):
         """Ein aelteres Programm uebergeht einen Schalter, den es nicht kennt, ohne ein Wort. Dann stuende im Fenster eine Groesse, die es nicht gibt."""
         return '' if self.exe is None or kennt(self.exe, 'WINMAC_RENDER_AT') else AELTER

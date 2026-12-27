@@ -154,6 +154,16 @@ class Lage:
         Groesse, zwei Drittel der Ausgabe (apps/winmac/src/hooks.rs, match_series_x): also kein FSR 4, kein MetalFX und keine andere innere Groesse."""
         return bool(self.orte.notizen)
 
+    @property
+    def ichperspektive(self):
+        """Steht in den Angaben zum Spiel, wo es seine Kamera waehlt? In denen von vor dem 27.12.2026 noch nicht (tools/einrichten/notizen.py)"""
+        def nachsehen():
+            try:
+                return '[first_person]' in self.orte.notizen.read_text(encoding='utf-8').splitlines()
+            except (AttributeError, OSError, ValueError):
+                return False
+        return self.einmal('ichperspektive', nachsehen)
+
     def ohne_notizen(self, name, wert, wahl):
         """Was deshalb nicht geht. 1440p selbst ginge in der Groesse des Spiels, das hat aber noch niemand gefahren: Wer 1440p aus einer festen Groesse
         will, etwa ein Profil aus 1472x828, faellt darum auf 1080p. Wer 1440p selbst anklickt, bekommt es (optionen.mitziehen)."""
@@ -187,6 +197,9 @@ class Lage:
         """Angaben zum Spiel, die Laufzeit fuer FSR 4 und die Dateien fuer Redstone. Ob es sie hier geben wird, weiss erst das Einrichten, darum gilt es auch schon vorher."""
         if (name, wert) == ('frame_generation', 'redstone') and self._ohne_redstone():
             return self._ohne_redstone()
+        if (name, wert) == ('first_person', 'on') and not self.ichperspektive:
+            return ('Your own title notes do not say where the game chooses its camera.' if self.notizen and not self.orte.geholte_notizen else
+                    'Needs the %s of this version.%s' % (NOTIZEN, HOLEN) if self.notizen else 'Needs the %s.%s' % (NOTIZEN, HOLEN))
         return self.ohne_notizen(name, wert, wahl) or (OHNE_LAUFZEIT if (name, wert) == ('fsr4', 'on') and self.orte.fsr4 is None else '')
 
     def _von_den_teilen(self, name, wert, wahl):
@@ -206,6 +219,8 @@ class Lage:
             return self.einmal('ohne_redstone', teile.hybrid.ohne_redstone)
         if (name, wert) == ('hdr', 'on'):
             return self.einmal('hdr', teile.hybrid.ohne_hdr)
+        if (name, wert) == ('first_person', 'on'):
+            return self.einmal('ohne_ichperspektive', teile.hybrid.ohne_ichperspektive)
         if (name, wert) == ('raytracing', 'on'):
             return self.einmal('ersatz', teile.ersatz_fehlt)
         if (name, wert) == ('controller', 'xbox'):

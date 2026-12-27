@@ -417,6 +417,8 @@ def bauen(wahl, lage, lauf=None):
     bruecke = lage.einmal('zusatz', lambda: zusaetze(lage.orte))
     if wahl['input_guide'] == 'on' and wahl['version'] == 'hybrid':
         e['WINMAC_INPUT_GUIDE'] = '1'
+    if wahl['version'] == 'hybrid' and lage.ichperspektive:        # auch "aus" steht da: Sonst gaelte, was jemand einmal mit F10 gewaehlt hat
+        e.update(WINMAC_FIRST_PERSON=str(int(wahl['first_person'] == 'on')), WINMAC_FIRST_PERSON_EXPLICIT='1')
     e.update(CONTROLLER[wahl['controller']], WINMAC_HOST_KEYS='1', WINMAC_MOUSE_PAD='1')     # neben dem Controller (WINMAC_ONE_PAD)
     if wahl['display'] != 'window':
         e['WINMAC_FULLSCREEN'] = '1'

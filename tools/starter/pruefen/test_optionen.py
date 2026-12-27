@@ -88,9 +88,9 @@ def werte(x):
 def kombinationen():
     """Alle Kombinationen der festen Werte. Die Regler wandern dabei ueber ihre Enden und die gefahrenen Werte. Zwischenbilder haengen nur am Bildweg:
     Mit ihnen genuegt je ein Controller, ein Bildschirm, eine Anzeige und eine Aufzeichnung. Ebenso bei den Groessen und
-    Bildraten, die spaeter dazukamen: Alles mit allem waeren elfmal so viele. "M3/M4 Experimental Shader Speedup", HDR und die Tastenleiste aendern
+    Bildraten, die spaeter dazukamen: Alles mit allem waeren elfmal so viele. "M3/M4 Experimental Shader Speedup", HDR, die Tastenleiste und die Ichperspektive aendern
     ueberall denselben einen Schalter und haben ihre eigene Pruefung."""
-    haupt = [x for x in o.OPTIONEN if x.id not in REGLER and x.id not in ('m5_shaders', 'hdr', 'input_guide')]
+    haupt = [x for x in o.OPTIONEN if x.id not in REGLER and x.id not in ('m5_shaders', 'hdr', 'input_guide', 'first_person')]
     egal = ('controller', 'display', 'prewarmed', 'hud', 'log', 'log_level')
     erste = dict(output=('1080p', '1440p'), inner=('1280x720', '1472x828', 'game'), frame_rate=('30',))
     for spaeter, nur in ((False, erste), (True, {n: (o.STANDARD[n],) for n in egal})):
@@ -227,6 +227,35 @@ class Alle(unittest.TestCase):
             guided = u.bauen(dict(normal, input_guide='on'), mac())[0]
             self.assertEqual(guided, dict(baseline, WINMAC_INPUT_GUIDE='1'))
         self.assertFalse(o.gilt('input_guide', dict(o.STANDARD, version='original')))
+
+    def test_ichperspektive(self):
+        """Ab Werk aus und kein Teil eines Profils. Sie geht nur, wo die Angaben zum Spiel die Kamera nennen, sonst ist sie grau und sagt, was hilft. Wo sie geht,
+        gilt immer das Fenster: Auch "aus" steht in der Umgebung, sonst gaelte eine alte Wahl aus F10"""
+        an = dict(o.STANDARD, first_person='on')
+        self.assertEqual((o.STANDARD['first_person'], profile.profil_von(an), [k for k, p in profile.PROFILE.items() if 'first_person' in p['settings']]), ('off', 'standard', []))
+        for lage, grund in ((mac(), 'Your own title notes do not say'), (mac(privat=False), 'Needs the title notes. Run Setup'), (mac(ordner=GEHOLT.name), 'Needs the title notes of this version. Run Setup')):
+            self.assertTrue(o.sperre('first_person', 'on', an, lage).startswith(grund), o.sperre('first_person', 'on', an, lage))
+            wahl, saetze = o.angepasst(an, lage)
+            self.assertEqual((wahl['first_person'], len([s for s in saetze if s.startswith('First person: Off. ')])), ('off', 1), saetze)
+            self.assertFalse([n for n in u.bauen(dict(o.fertig(wahl), console='s', fsr4='off'), lage)[0] if 'FIRST_PERSON' in n])
+        for ort in ('notizen/titel.toml', 'titel.toml'):
+            with tempfile.TemporaryDirectory() as d:
+                p = Path(d)/'nur-lokal'/ort
+                p.parent.mkdir(parents=True)
+                p.write_text(GEHOLTE+'\n[first_person]\nnumber = 7\n')
+                lage, s = mac(ordner=d), dict(o.STANDARD, console='s', fsr4='off')
+                self.assertEqual((o.sperre('first_person', 'on', an, lage), o.stand('first_person', 'on', an, lage)[0]), ('', o.UNTESTED))
+                aus, ein = u.bauen(s, lage)[0], u.bauen(dict(s, first_person='on'), lage)[0]
+                self.assertEqual({n: (aus.get(n), ein.get(n)) for n in {*aus, *ein} if aus.get(n) != ein.get(n)}, {'WINMAC_FIRST_PERSON': ('0', '1')})
+                self.assertEqual((aus['WINMAC_FIRST_PERSON_EXPLICIT'], ein['WINMAC_FIRST_PERSON_EXPLICIT']), ('1', '1'))
+        self.assertFalse(o.gilt('first_person', dict(o.STANDARD, version='original')))
+        self.assertEqual(o.gemerkt({n: w for n, w in o.STANDARD.items() if n != 'first_person'}).get('first_person'), None)       # eine Auswahl von frueher kennt sie nicht
+        with tempfile.TemporaryDirectory() as d:
+            exe = Path(d)/'winmac.exe'
+            for inhalt, soll in ((b'..', AELTER), (b'WINMAC_FIRST_PERSON', '')):
+                exe.write_bytes(inhalt)
+                self.assertEqual(Fassung(dict(exe=str(exe))).ohne_ichperspektive(), soll)
+        self.assertEqual(Fassung({}).ohne_ichperspektive(), '')
 
     def test_tastatur_und_maus(self):
         """Beide gehen in jeder Wahl, auch neben einem Controller: Das Spiel sieht immer nur ein Pad. So ist ein Controller, der sich in der

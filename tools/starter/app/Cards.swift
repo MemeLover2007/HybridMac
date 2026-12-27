@@ -94,22 +94,24 @@ struct ProfileCard: View {
     }
 }
 
-private struct GuideSwitch: View {
+/// A switch in the title of a card, with as much of its name as there is room for.
+private struct TitleSwitch: View {
     let option: Status.Option
+    let short, symbol: String
 
     var body: some View {
         HStack(spacing: Look.Card.gap) {
             ViewThatFits(in: .horizontal) {
                 Text(option.title).fixedSize()
-                Text("Guide").fixedSize()
-                Image(systemName: "gamecontroller")
+                Text(short).fixedSize()
+                Image(systemName: symbol)
             }
             .lettering(.label)
             .foregroundStyle(option.applies ? .text : .field)
             .accessibilityHidden(true)
             OptionControl(option: option).fixedSize().disabled(!option.applies)
         }
-        .help(option.text)
+        .help(option.values.first { $0.id == "on" }.flatMap { $0.blocked.isEmpty ? nil : $0.blocked } ?? option.text)
     }
 }
 
@@ -117,16 +119,18 @@ struct PlayCard: View {
     @Environment(Starter.self) private var starter
     let options: [Status.Option]
     let fixed: String
-    let brief: Bool         // beside the original WinMac the page has one more card, and no room for the sentence about the controller
+    let brief: Bool         // beside the original WinMac the page has one more card, and no room for the sentence about the controller and a line for first person
+
+    private var above: [String] { brief ? ["first_person", "input_guide"] : ["input_guide"] }
 
     var body: some View {
         Card(title: "Play with") {
-            if let guide = options.first(where: { $0.id == "input_guide" }) {
-                Spacer(minLength: Look.Card.gap)
-                GuideSwitch(option: guide)
+            Spacer(minLength: Look.Card.gap)
+            ForEach(options.filter { above.contains($0.id) }) { option in
+                TitleSwitch(option: option, short: option.id == "input_guide" ? "Guide" : "1st", symbol: option.id == "input_guide" ? "gamecontroller" : "eye")
             }
         } content: {
-            ForEach(options.filter { $0.id != "input_guide" }) { option in
+            ForEach(options.filter { !above.contains($0.id) }) { option in
                 OptionRow(option: option, note: option.id == "controller" && !brief ? option.text(of: starter.value(option)) : "")
             }
             if !fixed.isEmpty { Caption(fixed) }

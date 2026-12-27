@@ -81,6 +81,10 @@ OPTIONEN = (
            'Match eight Xbox prompts to your keyboard or the active DualSense. F9 hides or shows the guide. '
            'Keyboard and mouse keeps the key labels even with a controller connected.',
            (Beleg('WINMAC_INPUT_GUIDE', 'crates/winmac-hle/src/modules/gameinput_guide.rs', 'fn from_env'),)),
+    Option('first_person', 'First person', 'game', AN_AUS,
+           "The game's own first-person view. F7 switches it while you play, and so do both shoulder buttons with the D-pad down.",
+           (Beleg('WINMAC_FIRST_PERSON', 'apps/winmac/src/hooks.rs', 'pub fn first_person'),
+            Beleg('WINMAC_FIRST_PERSON_EXPLICIT', 'crates/winmac-hle/src/settings.rs', 'fn launch_pick'))),
     Option('display', 'Screen', 'game',
            (Wert('gamemode', 'Full screen, Game Mode'), Wert('fullscreen', 'Full screen'), Wert('window', 'Window')),
            'macOS turns Game Mode on by itself when the game starts from an app, fills the screen and is in front. '
@@ -181,7 +185,7 @@ FRUEHERE_OPTIONEN = {'frame_generation_cleanup': Option('frame_generation_cleanu
 
 # So lief der Hybrid am 24.12.2026 ab 11:27, auch die Aufzeichnung lief dort mit. Bis zum 26.12.2026 war sie hier trotzdem aus. Jetzt ist sie an: Geht etwas
 # schief, gibt es das Log schon, und niemand muss den Fehler noch einmal herbeispielen. Wer eine Fassung von vorher hat, kommt einmal darauf (umstieg.py)
-STANDARD = dict(version='hybrid', console='x', controller='dualsense', input_guide='off', display='gamemode', output='1080p', inner='1280x720',
+STANDARD = dict(version='hybrid', console='x', controller='dualsense', input_guide='off', first_person='off', display='gamemode', output='1080p', inner='1280x720',
                 fsr4='on', sharpness='game', frame_rate='30', frame_generation='off', hdr='off', raytracing='on', draw_distance=0.7, pedestrians=0.5,
                 traffic=0.5, prewarmed='on', m5_shaders='off', hud='apple', log='on', log_level='medium')
 
@@ -341,7 +345,7 @@ def moeglich(name, wahl, lage=None):
 
 
 # Was von was abhaengt: zuerst die Fassung und die Konsole, dann die Ausgabe, dann die innere Groesse
-REIHE = ('version', 'console', 'output', 'inner', 'fsr4', 'frame_rate', 'frame_generation', 'hdr', 'raytracing', 'sharpness', 'controller', 'input_guide',
+REIHE = ('version', 'console', 'output', 'inner', 'fsr4', 'frame_rate', 'frame_generation', 'hdr', 'raytracing', 'sharpness', 'controller', 'input_guide', 'first_person',
          'display', 'prewarmed', 'm5_shaders', 'draw_distance', 'pedestrians', 'traffic', 'hud', 'log', 'log_level')
 
 
@@ -389,6 +393,8 @@ def stand(name, wert, wahl, lage=None):
     """(tested | older | untested, Satz dazu) fuer diesen Wert in dieser Einstellung, mit `lage` auch auf diesem Mac."""
     if (name, wert) == ('input_guide', 'on'):
         return UNTESTED, 'Try F9 to hide the guide. The guide still needs a test in the game.'
+    if (name, wert) == ('first_person', 'on'):
+        return UNTESTED, 'Nobody has played with it in HybridMac yet.'
     if name == 'version' and wert != 'original' and lage is not None and lage.ungeprueft():
         return UNTESTED, lage.ungeprueft()
     neues_wine = lage is not None and lage.orte.hybrid.eigenes_wine and not EIGENES_WINE_GEFAHREN

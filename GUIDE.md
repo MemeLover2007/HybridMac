@@ -135,7 +135,7 @@ chip in a few seconds and build it in. WinMac itself is not changed, and you can
 `./Start.command fsr4 "/path/to/that/folder"` once before you delete that one.
 
 **With Series X the runtime alone is not enough.** There HybridMac also needs title notes: a few places in the game, which are not part of this project.
-Setup makes them on your Mac from three small files on the page of the original's author, if you allow the download. They fit one version of the game; with
+Setup makes them on your Mac from five small files on the page of the original's author, if you allow the download. They fit one version of the game; with
 any other one they are not used. Without them the game keeps its own upscaler, and the window shows no button for FSR 4. Series S works without them.
 The game was run with the ones from Setup on 25 Dec 2026, on an M5 Pro: FSR 4 worked with Series X.
 
@@ -277,9 +277,14 @@ fast the mouse turns the camera. The game never turns faster than with a stick p
 in the game's own settings and lower the mouse's here. And if aiming feels uneven, switch **Pointer acceleration** off in macOS: System Settings,
 **Mouse**, **Advanced…**.
 
-**Quit game** is in the same menu, on its page **Game**: press F10, then the left arrow, then Enter. It asks you first, and the cursor starts on Cancel.
+**Quit game** is in the same menu, on its page **Game**: press F10, the left arrow, the up arrow and Enter. It asks you first, and the cursor starts on Cancel.
 Save in the game before, because what you did since the last save may be lost. It ends the game the same way as closing its window. With a controller,
 View and Menu pressed together open and close the menu (on a DualSense the two small buttons beside the touchpad), the D-pad moves, A chooses and B goes back.
+
+**First person** is the game's own view for it. Turn it on under **Game** in HybridMac's window, and in the game press **F7** (fn+F7 on a MacBook) to switch
+it, or both shoulder buttons with the D-pad down (L1, R1 and down on a DualSense). It is on the page **Game** of the menu too. Off again, you get the view back
+that you had. It needs the title notes that Setup can get, like FSR 4 with Series X, and is grey without them. Nobody has
+played with it here yet.
 
 Down on the mouse wheel is towards you, whatever **Natural scrolling** says. On a trackpad a short swipe with two fingers is one press, a long one
 several. The buttons at the side of a mouse do nothing. And while you hold Command, macOS keeps its own shortcuts: with Space it opens Spotlight, with Tab

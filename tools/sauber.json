@@ -399,6 +399,12 @@
   {
    "rule": "copyright",
    "words": ["Copyright (C) Advanced Micro Devices, Inc."],
+   "in": "NOTICE",
+   "why": "whose network the frame generation is that Setup loads from AMD; nothing of it is in the repository"
+  },
+  {
+   "rule": "copyright",
+   "words": ["Copyright (C) Advanced Micro Devices, Inc."],
    "in": "tools/macos/redstone/amd.py",
    "why": "AMD's notice, which this file puts next to what it takes out of AMD's file on the player's Mac"
   },

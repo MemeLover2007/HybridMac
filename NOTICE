@@ -183,8 +183,22 @@ has a licence of its own:
   MetalSharp Wine 16.0 (https://github.com/metalsharp/MetalSharp-Wine). It is
   Wine's loader (LGPL-2.1-or-later), signed by that project, whose own material
   is under AGPL-3.0. Setup uses the files as published, signature included;
-- an FSR 4 runtime with AMD's model. Setup never loads it; it only copies the one
-  a WinMac on the same Mac already has, or the folder its user names.
+- FSR 4. AMD's model comes from AMD's FidelityFX SDK 2.4.0, the Metal port of its
+  programs from its author (https://github.com/mfxswitch/omniscale, release
+  crossover-v4.8, MIT licence); the first and the last step of that port come
+  out of AMD's driver for Windows. Setup asks before it downloads them, or copies
+  the runtime a WinMac on the same Mac already has, or the folder its user names;
+- AMD's ML Frame Generation 4.0.2 ("Redstone"), out of one file of the
+  FidelityFX SDK 2.4.0 (https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK,
+  MIT licence):
+  Copyright (C) Advanced Micro Devices, Inc.
+  The network's numbers and programs are AMD's and are not here.
+  tools/macos/redstone turns them into Metal on the Mac they are loaded to, next
+  to AMD's licence, and never runs the file itself. What is here are programs of
+  our own that calculate the layers of that network, tables of sizes and places,
+  and check sums;
+- SPIRV-Cross of the Khronos Group (Apache-2.0), which writes those programs of
+  AMD as Metal. Setup uses the one on the Mac, or loads its source and builds it.
 CodeWeavers' CrossOver Preview is not needed. Who has it can let Setup take the
 Hybrid's Wine from there.
 

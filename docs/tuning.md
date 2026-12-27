@@ -185,6 +185,8 @@ The title asks for a frame every 33.3 ms. `WINMAC_FRAME_HZ=40`, `60` or `max` le
 | Variable | Default | Effect |
 |---|---|---|
 | `WINMAC_KEYMAP` | `pc` | `legacy` brings back the older keyboard table |
+| `WINMAC_PROMPTS` | | `playstation` or `keyboard`: the game's own hints show those instead of its Xbox buttons. It needs `[prompts]` in a title profile (Setup's title notes have it). With keys, each button has the one on foot of the PC layout. The starter sets it (**Button symbols**) |
+| `WINMAC_PROMPTS_DUMP` | | A folder: the interface's movies the game loads are written there, with a list and the new copy of the symbols. For a diagnosis only; they are the game's and stay on this Mac |
 | `WINMAC_MOUSE_PAD` | on | `0` turns mouse look and the mouse buttons off (gas and brake are then only on O and U) |
 | `WINMAC_MOUSE_SENS`, `WINMAC_MOUSE_DEADZONE` | | Mouse look speed and dead zone |
 | `WINMAC_STEER_RAMP` | on | A / D steering ramps to full lock in about 110 ms; `0` is instant |

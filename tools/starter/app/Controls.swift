@@ -514,6 +514,7 @@ struct OptionRow: View {
     @Environment(Starter.self) private var starter
     let option: Status.Option
     var note = ""
+    var reasons = true      // why something is grey; without it the card says so
 
     /// Of a choice between sizes only what this Mac lacks: the rest follows from the other settings. A grey switch always says why, and so does
     /// a choice with nothing left to choose. Values that are grey for the same reason share a line.
@@ -533,7 +534,7 @@ struct OptionRow: View {
     private struct Blocked: Hashable { var names: String; let reason: String }
 
     var body: some View {
-        let blocked = blocked
+        let blocked = reasons ? blocked : []
         VStack(alignment: .leading, spacing: Look.Card.note) {
             VStack(alignment: .trailing, spacing: Look.Card.after) {
                 OptionLine {

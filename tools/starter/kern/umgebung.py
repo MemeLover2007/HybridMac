@@ -386,6 +386,13 @@ def versuch_satz(lage, angaben):
     return 'You are trying "%s" against dropouts of the graphics chip: %s. "./Start.command trial off" goes back to what this Mac gets.' % (name, was)
 
 
+def knopfsymbole(wahl, lage):
+    """Welche Knoepfe die Hinweise des Spiels zeigen. Automatic: die, mit denen jemand jetzt spielt. Das Programm fragt danach nicht, es zeichnet einmal, wenn das Spiel sie laedt"""
+    if wahl['button_symbols'] != 'auto':
+        return wahl['button_symbols']
+    return 'keyboard' if wahl['controller'] == 'keyboard' else 'playstation' if lage.playstation_pad else 'xbox'
+
+
 def bauen(wahl, lage, lauf=None):
     """(Umgebung, Angaben) fuer eine vollstaendige Wahl. Mit `lauf` (Ordner dieses Starts) ist sie startfertig."""
     wahl = o.fertig(wahl)
@@ -417,6 +424,8 @@ def bauen(wahl, lage, lauf=None):
     bruecke = lage.einmal('zusatz', lambda: zusaetze(lage.orte))
     if wahl['input_guide'] == 'on' and wahl['version'] == 'hybrid':
         e['WINMAC_INPUT_GUIDE'] = '1'
+    if wahl['version'] == 'hybrid' and lage.knopfsymbole and knopfsymbole(wahl, lage) != 'xbox':      # ohne den Schalter bleibt, was das Spiel zeigt
+        e['WINMAC_PROMPTS'] = knopfsymbole(wahl, lage)
     if wahl['version'] == 'hybrid' and lage.ichperspektive:        # auch "aus" steht da: Sonst gaelte, was jemand einmal mit F10 gewaehlt hat
         e.update(WINMAC_FIRST_PERSON=str(int(wahl['first_person'] == 'on')), WINMAC_FIRST_PERSON_EXPLICIT='1')
     e.update(CONTROLLER[wahl['controller']], WINMAC_HOST_KEYS='1', WINMAC_MOUSE_PAD='1')     # neben dem Controller (WINMAC_ONE_PAD)

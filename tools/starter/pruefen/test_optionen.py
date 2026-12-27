@@ -23,7 +23,7 @@ HIER = Path(__file__).resolve().parent
 sys.path[:0] = [str(HIER), str(HIER.parent), str(HIER.parents[1]/'einrichten')]
 import starter                                              # noqa: E402
 from bausteine import redstone_legen                        # noqa: E402
-from kern import benchmark, fenster, kopie, lauf, messlauf, optionen as o, profile, umgebung as u, umstieg, werkstatt, zaun      # noqa: E402
+from kern import benchmark, fenster, kopie, lage as kern_lage, lauf, messlauf, optionen as o, profile, umgebung as u, umstieg, werkstatt, zaun      # noqa: E402
 from kern.lage import M3, M5, RAM_X, Lage                   # noqa: E402
 from kern.orte import AELTER, ALT_REDSTONE, DURCHGEFALLEN_REDSTONE, Fassung, Orte      # noqa: E402
 from kern.orte import OHNE_REDSTONE as SATZ             # noqa: E402
@@ -88,9 +88,9 @@ def werte(x):
 def kombinationen():
     """Alle Kombinationen der festen Werte. Die Regler wandern dabei ueber ihre Enden und die gefahrenen Werte. Zwischenbilder haengen nur am Bildweg:
     Mit ihnen genuegt je ein Controller, ein Bildschirm, eine Anzeige und eine Aufzeichnung. Ebenso bei den Groessen und
-    Bildraten, die spaeter dazukamen: Alles mit allem waeren elfmal so viele. "M3/M4 Experimental Shader Speedup", HDR, die Tastenleiste und die Ichperspektive aendern
+    Bildraten, die spaeter dazukamen: Alles mit allem waeren elfmal so viele. "M3/M4 Experimental Shader Speedup", HDR, die Tastenleiste, die Knopfsymbole und die Ichperspektive aendern
     ueberall denselben einen Schalter und haben ihre eigene Pruefung."""
-    haupt = [x for x in o.OPTIONEN if x.id not in REGLER and x.id not in ('m5_shaders', 'hdr', 'input_guide', 'first_person')]
+    haupt = [x for x in o.OPTIONEN if x.id not in REGLER and x.id not in ('m5_shaders', 'hdr', 'input_guide', 'button_symbols', 'first_person')]
     egal = ('controller', 'display', 'prewarmed', 'hud', 'log', 'log_level')
     erste = dict(output=('1080p', '1440p'), inner=('1280x720', '1472x828', 'game'), frame_rate=('30',))
     for spaeter, nur in ((False, erste), (True, {n: (o.STANDARD[n],) for n in egal})):
@@ -276,6 +276,54 @@ class Alle(unittest.TestCase):
                     ist.append((e.get('WINMAC_FIRST_PERSON'), json.dumps(w.schalter_kennung(), sort_keys=True)))
         self.assertEqual([x for x, _ in ist], [None, '0', '1'])
         self.assertEqual(len({k for _, k in ist}), 1, [n for _, k in ist for n in json.loads(k) if 'FIRST' in n])
+
+    def test_knopfsymbole_lassen_die_shader_gelten(self):
+        """Dasselbe fuer die Knopfsymbole: Weder die Angaben dazu noch eine Wahl, auch keine von selbst, lassen einen Mac seine Shader noch einmal vorbereiten"""
+        spec = importlib.util.spec_from_file_location('werkstatt_kern', HIER.parents[2]/'tools/shader-werkstatt/kern.py')
+        werkstatt = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(werkstatt)
+        with tempfile.TemporaryDirectory() as d:
+            w, ist = object.__new__(werkstatt.Werkstatt), []
+            w.heim = Path(d).resolve()
+            notiz = w.heim/'nur-lokal/notizen/titel.toml'
+            notiz.parent.mkdir(parents=True)
+            for text, wert in ((GEHOLTE, 'auto'), (GEHOLTE+'\n[prompts]\naddress = "x"\n', 'xbox'), (GEHOLTE+'\n[prompts]\naddress = "x"\n', 'playstation'), (GEHOLTE+'\n[prompts]\naddress = "x"\n', 'keyboard')):
+                notiz.write_text(text)
+                e = u.bauen(dict(o.STANDARD, console='s', fsr4='off', button_symbols=wert), mac(ordner=w.heim))[0]
+                (w.heim/'schalter.json').write_text(json.dumps(e))
+                with mock.patch.dict(os.environ, WINMAC_WERKSTATT_SCHALTER=str(w.heim/'schalter.json')):
+                    ist.append((e.get('WINMAC_PROMPTS'), json.dumps(w.schalter_kennung(), sort_keys=True)))
+        self.assertEqual([x for x, _ in ist], [None, None, 'playstation', 'keyboard'])
+        self.assertEqual(len({k for _, k in ist}), 1)
+
+    def test_knopfsymbole(self):
+        """Ab Werk entscheidet, womit jemand spielt. Ohne die Angaben zum Spiel sind die neuen Bilder grau, "Automatic" bleibt stehen und aendert nichts"""
+        self.assertEqual((o.STANDARD['button_symbols'], [k for k, p in profile.PROFILE.items() if 'button_symbols' in p['settings']]), ('auto', []))
+        for lage, grund in ((mac(), 'Your own title notes do not say where the game chooses its camera and finds its button symbols.'), (mac(privat=False), 'Needs the title notes. Run Setup'),
+                            (mac(ordner=GEHOLT.name), 'Needs the title notes of this version. Run Setup')):
+            for wert in ('playstation', 'keyboard'):
+                self.assertTrue(o.sperre('button_symbols', wert, o.STANDARD, lage).startswith(grund), o.sperre('button_symbols', wert, o.STANDARD, lage))
+            self.assertEqual([o.sperre('button_symbols', w, o.STANDARD, lage) for w in ('auto', 'xbox')], ['', ''])
+            self.assertEqual(o.stand('button_symbols', 'auto', o.STANDARD, lage)[0], o.TESTED)
+            self.assertNotIn('WINMAC_PROMPTS', u.bauen(dict(o.STANDARD, console='s', fsr4='off', controller='keyboard'), lage)[0])
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d)/'nur-lokal/notizen/titel.toml'
+            p.parent.mkdir(parents=True)
+            p.write_text(GEHOLTE+'\n[prompts]\naddress = "x"\n')
+            for wert, controller, sony, soll in (('auto', 'keyboard', True, 'keyboard'), ('auto', 'dualsense', True, 'playstation'), ('auto', 'dualsense', False, None), ('auto', 'xbox', True, 'playstation'),
+                                                 ('playstation', 'keyboard', False, 'playstation'), ('keyboard', 'dualsense', True, 'keyboard'), ('xbox', 'dualsense', True, None)):
+                with self.subTest(wert=wert, controller=controller, sony=sony), mock.patch.object(kern_lage, 'playstation_pad', lambda: sony):
+                    lage, s = mac(ordner=d), dict(o.STANDARD, console='s', fsr4='off', controller=controller, button_symbols=wert)
+                    self.assertEqual((o.sperre('button_symbols', wert, s, lage), u.bauen(s, lage)[0].get('WINMAC_PROMPTS')), ('', soll))
+                    self.assertEqual(o.stand('button_symbols', wert, s, lage)[0], o.TESTED if wert == 'xbox' else o.UNTESTED)
+        geraet = lambda hersteller, seite, art: dict(VendorID=hersteller, PrimaryUsagePage=seite, PrimaryUsage=art)
+        for liste, soll in (([], False), ([geraet(0x54c, 1, 5)], True), ([geraet(0x45e, 1, 5)], False), ([geraet(0x54c, 12, 1)], False), ([geraet(0x45e, 1, 5), geraet(0x54c, 1, 4)], True), ([{}], False)):
+            self.assertEqual(kern_lage.playstation_darin(liste), soll)
+        with tempfile.TemporaryDirectory() as d:
+            exe = Path(d)/'winmac.exe'
+            for inhalt, soll in ((b'..', AELTER), (b'WINMAC_PROMPTS', '')):
+                exe.write_bytes(inhalt)
+                self.assertEqual(Fassung(dict(exe=str(exe))).ohne_knopfsymbole(), soll)
 
     def test_tastatur_und_maus(self):
         """Beide gehen in jeder Wahl, auch neben einem Controller: Das Spiel sieht immer nur ein Pad. So ist ein Controller, der sich in der
@@ -871,7 +919,7 @@ class Regeln(unittest.TestCase):
         for x in o.OPTIONEN:
             for w in werte(x):
                 wahl = o.angepasst(dict(o.STANDARD, **{x.id: w}))[0]
-                if wahl[x.id] == w and w != o.STANDARD[x.id] and (x.id, w) not in (('console', 's'), ('frame_generation', 'on'), ('frame_generation', 'redstone'), ('hud', 'off'), ('log_level', 'high')):
+                if wahl[x.id] == w and w != o.STANDARD[x.id] and (x.id, w) not in (('console', 's'), ('frame_generation', 'on'), ('frame_generation', 'redstone'), ('hud', 'off'), ('log_level', 'high'), ('button_symbols', 'xbox')):
                     stand, satz = o.stand(x.id, w, wahl)
                     self.assertNotEqual(stand, o.TESTED, (x.id, w))
                     self.assertTrue(satz.endswith('.'), (x.id, w))

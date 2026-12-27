@@ -119,9 +119,14 @@ struct PlayCard: View {
     @Environment(Starter.self) private var starter
     let options: [Status.Option]
     let fixed: String
-    let brief: Bool         // beside the original WinMac the page has one more card, and no room for the sentence about the controller and a line for first person
+    let brief: Bool         // beside the original WinMac the page has one more card, and no room for the sentences about the controller and the symbols, so its lines are closer together
 
-    private var above: [String] { brief ? ["first_person", "input_guide"] : ["input_guide"] }
+    private let above = ["first_person", "input_guide"]
+    /// Why first person or a look of the symbols is grey, once for both: mostly they lack the same
+    private var lacking: [String] {
+        options.filter { $0.applies && ["button_symbols", "first_person"].contains($0.id) }.flatMap(\.values).map(\.blocked)
+            .reduce(into: []) { if !$1.isEmpty, !$0.contains($1) { $0.append($1) } }
+    }
 
     var body: some View {
         Card(title: "Play with") {
@@ -130,8 +135,11 @@ struct PlayCard: View {
                 TitleSwitch(option: option, short: option.id == "input_guide" ? "Guide" : "1st", symbol: option.id == "input_guide" ? "gamecontroller" : "eye")
             }
         } content: {
-            ForEach(options.filter { !above.contains($0.id) }) { option in
-                OptionRow(option: option, note: option.id == "controller" && !brief ? option.text(of: starter.value(option)) : "")
+            VStack(alignment: .leading, spacing: brief ? Look.Card.gap / 2 : Look.Card.gap) {
+                ForEach(options.filter { !above.contains($0.id) }) { option in
+                    OptionRow(option: option, note: option.id == "controller" && !brief ? option.text(of: starter.value(option)) : "", reasons: option.id != "button_symbols")
+                    if option.id == "button_symbols", !brief { ForEach(lacking, id: \.self) { Caption($0) } }
+                }
             }
             if !fixed.isEmpty { Caption(fixed) }
         }

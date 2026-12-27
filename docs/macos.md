@@ -102,6 +102,10 @@ G switches the driving keys on and off: W is the right trigger (gas), S the left
 
 The title puts its actions on other buttons in its control scheme "Classic". With `control_scheme = classic` (F10, Controls page) Shift is A, Space X, Left Ctrl and C the left stick click and R B, so each key still does the same.
 
+The game's own hints can show these keys in place of the Xbox buttons (`WINMAC_PROMPTS=keyboard`, **Button symbols** in the window), or PlayStation's
+symbols (`playstation`). `apps/winmac/src/prompts.rs` gives the game a redrawn copy of the one movie it draws them from, and `crates/winmac-game/src/prompts`
+draws it. Both need the section `[prompts]` of the title notes. The look is chosen when the game loads that movie and stays for the run.
+
 ### Legacy layout (`WINMAC_KEYMAP=legacy`, or no `WINMAC_KEYMAP`)
 
 Scripted key presses (`WINMAC_KEYS`) always use this table.

@@ -281,6 +281,11 @@ in the game's own settings and lower the mouse's here. And if aiming feels uneve
 Save in the game before, because what you did since the last save may be lost. It ends the game the same way as closing its window. With a controller,
 View and Menu pressed together open and close the menu (on a DualSense the two small buttons beside the touchpad), the D-pad moves, A chooses and B goes back.
 
+**Button symbols** under **Game** in HybridMac's window says what the game's own hints show, in its menus and while you play. **Automatic** goes by what you
+play with when the game starts: the keys for keyboard and mouse, PlayStation's symbols for a DualSense or DualShock 4, otherwise the Xbox buttons the game
+has itself. With keys, the hints show one key for each button, and always the one on foot. The D-pad and the sticks stay as they are. It needs the title
+notes that Setup can get. Without them the game keeps its Xbox buttons. Nobody has played with it here yet.
+
 **First person** is the game's own view for it. Turn it on under **Game** in HybridMac's window, and in the game press **F7** (fn+F7 on a MacBook) to switch
 it, or both shoulder buttons with the D-pad down (L1, R1 and down on a DualSense). It is on the page **Game** of the menu too. Off again, you get the view back
 that you had. It needs the title notes that Setup can get, like FSR 4 with Series X, and is grey without them. Nobody has

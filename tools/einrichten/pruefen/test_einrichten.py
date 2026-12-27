@@ -3256,7 +3256,7 @@ class Notizen(Ausgedacht):
         self.datei.write_text('alt')
         e.schreib_json(self.datei.with_name(e.GEBAUT), dict(v=1, sha256=e.summe(self.datei)))
         letzte = [*self.dort][-1]
-        for self.netz, grund in (({}, 'GitHub could not be reached.'), (dict(self.dort, **{letzte: self.dort[letzte][:9]}), 'The loaded firstperson.rs is not the expected file (wrong checksum). It is not used.')):
+        for self.netz, grund in (({}, 'GitHub could not be reached.'), (dict(self.dort, **{letzte: self.dort[letzte][:9]}), 'The loaded prompts.rs is not the expected file (wrong checksum). It is not used.')):
             z, fragen, neu = self.lauf()
             self.assertEqual((fragen, neu, self.datei.read_text()), ([], False, 'alt'), z)
             self.assertEqual([x['text'] for x in z if x['art'] == 'you'],

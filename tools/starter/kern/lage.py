@@ -5,6 +5,7 @@ Werte im Starter grau sind und warum."""
 import json
 import os
 import platform
+import plistlib
 import re
 import subprocess as sp
 import sys
@@ -40,6 +41,18 @@ def sysctl(name):
         return sp.run(['/usr/sbin/sysctl', '-n', name], env=SYSENV, capture_output=True, text=True, timeout=5).stdout.strip()
     except (OSError, sp.SubprocessError):
         return ''
+
+
+def playstation_darin(geraete):
+    """Ist unter diesen Eingabegeraeten ein Controller von Sony? Kopfhoerer von Sony melden sich genauso, aber nicht als Gamepad oder Joystick"""
+    return any(g.get('VendorID') == 0x54c and g.get('PrimaryUsagePage') == 1 and g.get('PrimaryUsage') in (4, 5) for g in geraete)
+
+
+def playstation_pad():
+    try:
+        return playstation_darin(plistlib.loads(sp.run(['/usr/sbin/ioreg', '-a', '-r', '-d', '1', '-c', 'IOHIDDevice'], env=SYSENV, capture_output=True, timeout=5).stdout or b'<plist><array/></plist>'))
+    except (OSError, ValueError, AttributeError, sp.SubprocessError, plistlib.InvalidFileException):
+        return False
 
 
 def selbst_nachsehen():
@@ -157,12 +170,23 @@ class Lage:
     @property
     def ichperspektive(self):
         """Steht in den Angaben zum Spiel, wo es seine Kamera waehlt? In denen von vor dem 27.12.2026 noch nicht (tools/einrichten/notizen.py)"""
-        def nachsehen():
-            try:
-                return '[first_person]' in self.orte.notizen.read_text(encoding='utf-8').splitlines()
-            except (AttributeError, OSError, ValueError):
-                return False
-        return self.einmal('ichperspektive', nachsehen)
+        return self.einmal('ichperspektive', lambda: self._in_den_notizen('[first_person]'))
+
+    @property
+    def knopfsymbole(self):
+        """Steht darin, wie das Spiel den Film mit seinen Knopfsymbolen findet? Auch das erst seit dem 27.12.2026"""
+        return self.einmal('knopfsymbole', lambda: self._in_den_notizen('[prompts]'))
+
+    def _in_den_notizen(self, abschnitt):
+        try:
+            return abschnitt in self.orte.notizen.read_text(encoding='utf-8').splitlines()
+        except (AttributeError, OSError, ValueError):
+            return False
+
+    @property
+    def playstation_pad(self):
+        """Ist gerade ein DualSense oder ein DualShock da, am Kabel oder ueber Bluetooth?"""
+        return self.einmal('playstation_pad', playstation_pad)
 
     def ohne_notizen(self, name, wert, wahl):
         """Was deshalb nicht geht. 1440p selbst ginge in der Groesse des Spiels, das hat aber noch niemand gefahren: Wer 1440p aus einer festen Groesse
@@ -197,8 +221,10 @@ class Lage:
         """Angaben zum Spiel, die Laufzeit fuer FSR 4 und die Dateien fuer Redstone. Ob es sie hier geben wird, weiss erst das Einrichten, darum gilt es auch schon vorher."""
         if (name, wert) == ('frame_generation', 'redstone') and self._ohne_redstone():
             return self._ohne_redstone()
-        if (name, wert) == ('first_person', 'on') and not self.ichperspektive:
-            return ('Your own title notes do not say where the game chooses its camera.' if self.notizen and not self.orte.geholte_notizen else
+        bilder = name == 'button_symbols' and wert in ('playstation', 'keyboard')
+        if (name, wert) == ('first_person', 'on') and not self.ichperspektive or bilder and not self.knopfsymbole:
+            fehlt = ['chooses its camera']*(not self.ichperspektive)+['finds its button symbols']*(not self.knopfsymbole)      # fehlt beides, ist es ein Satz fuer beide
+            return ('Your own title notes do not say where the game %s.' % ' and '.join(fehlt) if self.notizen and not self.orte.geholte_notizen else
                     'Needs the %s of this version.%s' % (NOTIZEN, HOLEN) if self.notizen else 'Needs the %s.%s' % (NOTIZEN, HOLEN))
         return self.ohne_notizen(name, wert, wahl) or (OHNE_LAUFZEIT if (name, wert) == ('fsr4', 'on') and self.orte.fsr4 is None else '')
 
@@ -221,6 +247,8 @@ class Lage:
             return self.einmal('hdr', teile.hybrid.ohne_hdr)
         if (name, wert) == ('first_person', 'on'):
             return self.einmal('ohne_ichperspektive', teile.hybrid.ohne_ichperspektive)
+        if name == 'button_symbols' and wert in ('playstation', 'keyboard'):
+            return self.einmal('ohne_knopfsymbole', teile.hybrid.ohne_knopfsymbole)
         if (name, wert) == ('raytracing', 'on'):
             return self.einmal('ersatz', teile.ersatz_fehlt)
         if (name, wert) == ('controller', 'xbox'):

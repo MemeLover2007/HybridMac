@@ -270,8 +270,9 @@ def spielen(run, lage, wahl, e, meta, cmd, server, w, end):
                 if end['wache'].get('zuletzt'):         # beendet hat es der Mensch, und die Karte ist frei: ein Aussetzer wie jeder andere
                     end['wache'].update(haenger=None, fehler=False, weiter=end['wache']['weiter']+1)
                     schreiben(run/'Ende.json', dict(end))
-            elif w_.nachsicht:
-                wache.merken(orte, run.name, haenger)       # erst jetzt steht fest, dass es auch die anderen Pakete angeht
+            else:
+                if w_.nachsicht:
+                    wache.merken(orte, run.name, haenger)       # erst jetzt steht fest, dass es auch die anderen Pakete angeht
                 end['wache']['zurueck'] = end['wache'].get('zurueck') or wache.zurueck(orte, run)
     return end
 

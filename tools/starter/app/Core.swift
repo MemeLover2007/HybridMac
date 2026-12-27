@@ -18,6 +18,7 @@ struct Message: Decodable, Sendable, Identifiable {
     var code: Int?
     var log: SessionLog?
     var offer: String?
+    var now: Bool?          // of a hang: the game is still there and cannot be closed
     var fertig: Int?
     var gesamt: Int?
     var rest_s: Double?
@@ -39,7 +40,7 @@ struct Message: Decodable, Sendable, Identifiable {
     struct Part: Decodable, Sendable { let id, text: String }
 
     enum CodingKeys: String, CodingKey {
-        case art, text, code, log, offer, fertig, gesamt, rest_s, state, subjects, newest, installed, title, yes, no, setup, teil, teile, posten, protokoll, datei
+        case art, text, code, log, offer, now, fertig, gesamt, rest_s, state, subjects, newest, installed, title, yes, no, setup, teil, teile, posten, protokoll, datei
         case version = "id"
     }
 }

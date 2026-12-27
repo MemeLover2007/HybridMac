@@ -1142,6 +1142,18 @@ class Wachen(Basis):
         self.assertIn('no finished command buffer', w.urteil(code)['haenger'])
         self.assertTrue(wache.gesperrt(self.lage.orte))
 
+    def test_wenn_es_sich_nicht_beenden_laesst(self):
+        """Dann kommt vielleicht nie ein Ende und auch kein Log. Darum steht in der Meldung now, und das Fenster sagt es sofort"""
+        gesagt, run = [], self.w/'lauf'
+        run.mkdir()
+        w = wache.Wache(self.lage.orte, run, mock.Mock(returncode=None), lambda: None, geduld=.3)
+        self.addCleanup(w.buch.close)
+        w.haenger = 'no finished command buffer'
+        with mock.patch.object(wache, 'sagen', lambda text, art='text', **mehr: gesagt.append((art, 'Please restart your Mac now' in text, mehr))):
+            w.eingreifen()
+        self.assertEqual(gesagt, [('step', False, {}), ('hang', True, dict(now=True))])
+        self.assertTrue(wache.gesperrt(self.lage.orte))
+
     def test_ein_fehler_im_benchmark_laesst_den_schutz_stehen(self):
         kaputt = mock.Mock()
         kaputt.zeile.side_effect = ZeroDivisionError

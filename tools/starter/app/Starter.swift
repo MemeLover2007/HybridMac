@@ -190,7 +190,7 @@ final class Starter {
             await perform(.starting, .starter, ["start"] + more + ["--for-app"]) { [self] message in
                 switch message.art {
                 case "running": work = .playing(since: .now)
-                case "hang": wait(with: Notice(title: "Please restart your Mac", text: message.text ?? ""))
+                case "hang": wait(with: Notice(title: "Please restart your Mac", text: message.text ?? ""), now: message.now == true)
                 case "end" where message.code != 0: wait(with: Notice(title: "The game did not end normally", text: message.text ?? ""))
                 case "dropout": wait(with: Notice(title: "The graphics chip dropped out", text: message.text ?? ""))
                 case "log": finish(message)
@@ -203,12 +203,14 @@ final class Starter {
     }
 
     /// What went wrong is said on top of the log and nowhere else. Until the log is there it waits, but not for long: packing one takes some seconds,
-    /// and nobody should miss that the Mac needs a restart. Without a log it is said when the session is over.
-    private func wait(with notice: Notice) {
-        waiting = notice
+    /// and nobody should miss that the Mac needs a restart. Without a log it is said when the session is over. `now`: before the Mac freezes.
+    private func wait(with new: Notice, now: Bool = false) {
+        if let waiting, notice?.id == waiting.id { notice = nil }       // the new one knows more
+        waiting = new
+        if now { return sayWhatWaits() }
         Task {
             try? await Task.sleep(for: .seconds(20))
-            if waiting?.id == notice.id { sayWhatWaits() }
+            if waiting?.id == new.id { sayWhatWaits() }
         }
     }
 

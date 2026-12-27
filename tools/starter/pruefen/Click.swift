@@ -400,6 +400,7 @@ struct Click {
         check("it stands on top of the log and nowhere else", starter.notice == nil && starter.openLog != nil && starter.trouble?.title == "The game did not end normally" && starter.trouble?.text.contains("(code ") == true)
         starter.openLog = nil
         check("and is gone with it", starter.trouble == nil)
+        try await whatWentWrong(starter.core!, in: yard, check: check, wait: { await wait($0, until: $1) })
         starter.set("log", to: .name("off"))
         await wait("the log is off") { starter.status?.choice["log"] == .name("off") }
         starter.play()
@@ -483,6 +484,44 @@ struct Click {
 }
 
 extension Click {
+    /// Whatever comes from the core and in which order: one log or one message, and never without the restart. Here a stand-in for the core says these lines. "wait" is a second
+    @MainActor static func whatWentWrong(_ real: Core, in yard: URL, check: (String, Bool) -> Void, wait: @MainActor (String, @MainActor () -> Bool) async -> Void) async throws {
+        let place = yard.appending(path: "stand-in/tools/starter")
+        func write(_ text: String, _ name: String) throws { try text.write(to: place.appending(path: name), atomically: true, encoding: .utf8) }
+        try FileManager.default.createDirectory(at: place, withIntermediateDirectories: true)
+        try write("""
+            import sys, time
+            for z in open(__file__.rsplit('/', 1)[0] + ('/lines' if 'start' in sys.argv else '/state')):
+                time.sleep(1) if z == 'wait\\n' else print(z, end='', flush=True)
+            """, "starter.py")
+        var state = ""
+        for await message in try real.run(.starter, ["state", "--json"]).1 where message.text?.hasPrefix("{") == true { state = message.text! }
+        try write(state, "state")
+        let logs = (try JSONSerialization.jsonObject(with: Data(state.utf8)) as! [String: Any])["logs"] as! [String: Any]
+        let log = String(decoding: try JSONSerialization.data(withJSONObject: (logs["list"] as! [Any])[0]), as: UTF8.self)
+        let starter = Starter(core: Core(repo: yard.appending(path: "stand-in"))), restart = "Please restart your Mac"
+        await starter.load()
+        func session(_ said: [String]) throws {
+            (starter.openLog, starter.notice) = (nil, nil)
+            try write((["{\"art\": \"running\"}"] + said).map { $0 + "\n" }.joined(), "lines")
+            starter.play()
+        }
+        let stuck = "{\"art\": \"hang\", \"text\": \"Now\", \"now\": true}", hang = "{\"art\": \"hang\", \"text\": \"Later\"}", ready = "{\"art\": \"log\", \"log\": \(log)}"
+        try session([stuck, "wait", "wait", hang, "wait", ready])
+        await wait("a game that cannot be closed is said at once") { starter.busy && starter.notice?.title == restart && starter.notice?.text == "Now" }
+        await wait("then its log is there") { !starter.busy && starter.openLog != nil }
+        check("and it is said on top of the log alone, in the newest words", starter.notice == nil && starter.trouble?.title == restart && starter.trouble?.text == "Later")
+        for (what, more) in [("the core stops without a word", []), ("no log could be packed", ["{\"art\": \"note\", \"text\": \"The session log could not be saved\"}"]),
+                             ("something else fails after it", ["{\"art\": \"error\", \"text\": \"x\"}"]), ("the log is off", ["{\"art\": \"log\", \"offer\": \"/x\"}"])] {
+            try session([hang] + more)
+            await wait("the session is over: \(what)") { !starter.busy && starter.notice != nil }
+            check("the restart is said, and once", starter.notice?.title == restart && starter.openLog == nil && starter.trouble == nil && (starter.notice?.unsaved != nil) == (what == "the log is off"))
+        }
+        try session(["{\"art\": \"end\", \"code\": 0, \"text\": \"The game has ended.\"}", "{\"art\": \"dropout\", \"text\": \"It dropped out\"}", ready])
+        await wait("a dropout is on top of its log") { !starter.busy && starter.openLog != nil }
+        check("and nowhere else", starter.notice == nil && starter.trouble?.title == "The graphics chip dropped out")
+    }
+
     /// Every page is there completely in every window that can be set, in all the states that are usual, with a message of two lines above it: nobody has
     /// to scroll. A larger window never has smaller type, and one that was dragged looks like one that was that large from the start.
     @MainActor static func everySize(_ core: Core, others: [Status], check: (String, Bool) -> Void) async throws {

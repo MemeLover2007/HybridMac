@@ -388,7 +388,7 @@ class Wache(threading.Thread):
             self.merk('the game cannot be closed')
             sichern(self.ordner)
             sagen('\nThe game cannot be closed. Please restart your Mac now (Apple menu, Restart…).\nIf that does not work, hold '
-                  'the power button for 10 seconds. Your original save is safe.'+self.zurueck, 'hang')
+                  'the power button for 10 seconds. Your original save is safe.'+self.zurueck, 'hang', now=True)      # vielleicht endet es nie, und dann kommt auch kein Log
 
     def fehler(self):
         """War es ein Fehler der Karte und kein Stillstand ohne Fehler?"""

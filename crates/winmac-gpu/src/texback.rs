@@ -45,6 +45,18 @@
 //! empty, `0` or `off`: no kind is copied back. A value with an entry not
 //! of that form turns it off, with a warning.
 //!
+//! `WINMAC_WATER_FLOW=1` (off unless set): the maps of pools and rivers are
+//! copied back too ([`FLOW`]). The title's code takes the current that
+//! drags a swimmer or a car along from them, and what it finds without them
+//! is nothing but zeros, which reads as a strong current to one side: in a
+//! pool everything is pulled into the same corner. Two of them are drawn by
+//! passes, into the layout the GPU has for its targets (`SW_64KB_R_X`):
+//! with the switch such a picture is tiled as well
+//! (`Layout::tile_render`), which also brings the 256x256 height map of a
+//! river to the processor. A map without any current is only cleared, so a
+//! clear notes its target as a draw does. What lies in the title's alias
+//! pool is left out, as below.
+//!
 //! `WINMAC_TEXTURE_BACK_LINEAR` (Metal only, on unless `0`): colour targets
 //! in the linear layout are copied back too, whatever their kind. Their
 //! texels lie row after row, as a processor reads a picture. A title asks
@@ -60,8 +72,8 @@
 //! unmapped pages under it ([`Ticket`]: looked at, and the release held off,
 //! while the write is made); when a page of its memory is not committed
 //! (the read of the bytes the texels do not cover fails); and when its
-//! layout cannot be tiled (XOR modes: refused when noted, logged once per
-//! kind). The bytes written are the texture's console layout, which lies
+//! layout cannot be tiled (most XOR modes: refused when noted, logged once
+//! per kind). The bytes written are the texture's console layout, which lies
 //! inside the memory the texture was given when the title made it
 //! committed or placed (`crate::resource::title_texture`).
 //!
@@ -93,6 +105,34 @@ pub(crate) type Kind = (u64, u32, u32);
 
 /// The water's four kinds, and what `1` stands for.
 const WATER: &str = "256x256f41,256x256f16,64x64f16,128x128f36";
+
+/// The maps of pools and rivers (`WINMAC_WATER_FLOW`): the map around the
+/// player, whose middle grey means still water, and the rivers' tables.
+const FLOW: &str = "256x256f61,64x64f50,2048x128f62,4096x64f62,4096x64f57";
+
+/// Whether the maps of pools and rivers are copied back, and targets in the
+/// GPU's own layout with them.
+pub(crate) fn flow_on() -> bool {
+    #[cfg(test)]
+    if FORCED.load(Ordering::Relaxed) > 0 {
+        return true;
+    }
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| {
+        // Only with Metal, which knows the title's alias pool.
+        #[cfg(windows)]
+        let metal = crate::metal::on();
+        #[cfg(not(windows))]
+        let metal = true;
+        metal && crate::switch::on("WINMAC_WATER_FLOW")
+    })
+}
+
+/// The kinds of [`FLOW`], none with the switch off.
+fn flow_kinds() -> &'static [Kind] {
+    static KINDS: OnceLock<Vec<Kind>> = OnceLock::new();
+    if flow_on() { KINDS.get_or_init(|| parse(Some(FLOW)).unwrap_or_default()) } else { &[] }
+}
 
 /// The kinds value `value` of `WINMAC_TEXTURE_BACK` names (none: off), or
 /// the first entry not understood.
@@ -126,6 +166,10 @@ fn describe(&(w, h, f): &Kind) -> String {
         16 => " (R32G32_FLOAT)",
         36 => " (R16G16_UINT)",
         41 => " (R32_FLOAT)",
+        50 => " (R8G8_UINT)",
+        57 => " (R16_UINT)",
+        61 => " (R8_UNORM)",
+        62 => " (R8_UINT)",
         _ => "",
     };
     format!("{w}x{h} f{f}{name}")
@@ -141,20 +185,21 @@ fn start_line(kinds: &[Kind]) -> String {
     )
 }
 
-/// Tests: the water's kinds, whatever the environment.
+/// Tests: how many of them want the water's kinds, whatever the environment.
 #[cfg(test)]
-static FORCED: AtomicBool = AtomicBool::new(false);
+static FORCED: AtomicU64 = AtomicU64::new(0);
 
-/// Turns the water's kinds on for a test, or back to the environment's.
+/// Turns the water's kinds on for a test, or back to the environment's once
+/// no other test wants them.
 #[cfg(test)]
 pub(crate) fn force(on: bool) {
-    FORCED.store(on, Ordering::Relaxed);
+    FORCED.fetch_add(if on { 1 } else { u64::MAX }, Ordering::Relaxed);
 }
 
 /// The kinds copied back, read once.
 fn kinds() -> &'static [Kind] {
     #[cfg(test)]
-    if FORCED.load(Ordering::Relaxed) {
+    if FORCED.load(Ordering::Relaxed) > 0 {
         static WATER_KINDS: OnceLock<Vec<Kind>> = OnceLock::new();
         return WATER_KINDS.get_or_init(|| parse(Some(WATER)).unwrap_or_default());
     }
@@ -176,7 +221,7 @@ fn kinds() -> &'static [Kind] {
 /// Whether something is copied back.
 #[cfg(windows)]
 pub(crate) fn on() -> bool {
-    !kinds().is_empty() || linear_on()
+    !kinds().is_empty() || linear_on() || flow_on()
 }
 
 /// Whether linear colour targets are copied back whatever their kind. Only
@@ -196,6 +241,12 @@ pub(crate) fn announce() {
     if !kinds().is_empty() {
         tracing::info!("{}", start_line(kinds()));
     }
+    if flow_on() {
+        tracing::info!(
+            "WINMAC_WATER_FLOW=1: the maps of pools and rivers are copied back too: {}",
+            flow_kinds().iter().map(describe).collect::<Vec<_>>().join(", ")
+        );
+    }
     if linear_on() {
         tracing::info!(
             "WINMAC_TEXTURE_BACK_LINEAR: colour targets in the linear layout are copied back too, \
@@ -208,7 +259,23 @@ pub(crate) fn announce() {
 
 /// Whether textures of `kind` are copied back.
 fn copied_back(kind: Kind) -> bool {
-    kinds().contains(&kind)
+    kinds().contains(&kind) || flow_kinds().contains(&kind)
+}
+
+/// Whether a copy can land in memory at `at` laid out as `layout`: every
+/// layout with addresses of its own and, with `WINMAC_WATER_FLOW`, a plain
+/// target in the GPU's layout.
+fn can_land(layout: &winmac_formats::texture::Layout, at: usize) -> bool {
+    layout.addressable() || flow_on() && layout.render_tiled() && (at as u64).is_multiple_of(layout.alignment)
+}
+
+/// How the console the title runs on shares out a target's picture.
+fn pipes() -> winmac_formats::texture::RenderPipes {
+    use winmac_formats::texture::RenderPipes;
+    match crate::console::current() {
+        crate::console::Console::SeriesS => RenderPipes::Eight,
+        crate::console::Console::SeriesX => RenderPipes::ThirtyTwo,
+    }
 }
 
 /// Bytes the rule for linear colour targets takes at most: of one texture,
@@ -434,9 +501,12 @@ fn tile_all(
             .saturating_mul(s.depth as usize)
             .min(mapped.len() - from);
         let linear = &mapped[from..from + len];
-        layout
-            .tile(tiled, mip, slice, linear, pitch, pitch * s.rows as usize)
-            .map_err(|e| (e, mip, slice))?;
+        let done = if flow_on() && layout.render_tiled() {
+            layout.tile_render(pipes(), tiled, linear, pitch)
+        } else {
+            layout.tile(tiled, mip, slice, linear, pitch, pitch * s.rows as usize)
+        };
+        done.map_err(|e| (e, mip, slice))?;
     }
     Ok(())
 }
@@ -466,6 +536,13 @@ pub(crate) fn wanted(resource: This) -> bool {
                 && crate::descriptor::host::integer_format(kind.2).is_none()
                 && crate::resource::linear_target(resource)
     })
+}
+
+/// Whether a clear alone makes title texture `resource` one to copy back: a
+/// map of still water is cleared and nothing is drawn into it.
+#[cfg(windows)]
+pub(crate) fn wanted_cleared(resource: This) -> bool {
+    flow_on() && crate::resource::texture_kind(resource).is_some_and(copied_back)
 }
 
 /// A texture a list's shaders write, noted when the draw or dispatch is
@@ -502,7 +579,7 @@ impl Target {
             refused(format_args!("no console layout of one plane inside its memory"));
             return None;
         };
-        if !layout.addressable() {
+        if !can_land(&layout, at) {
             refused(format_args!("its layout ({:?}) cannot be tiled", layout.desc.swizzle));
             return None;
         }
@@ -839,18 +916,20 @@ impl MetalTarget {
             refused(format_args!("no console layout of one plane inside its memory"));
             return None;
         };
-        if !layout.addressable() {
+        if !can_land(&layout, at) {
             refused(format_args!("its layout ({:?}) cannot be tiled", layout.desc.swizzle));
             return None;
         }
         let end = at.checked_add(size).filter(|_| at != 0 && size != 0)?;
         let named = copied_back(kind);
+        // A later pass may use the pages of the alias pool by the time a landing writes there. The kinds named from the start are taken all the same.
+        let pooled = || crate::metal::poolheap::range_of(at).is_some();
+        if (!kinds().contains(&kind) || layout.render_tiled()) && pooled() {
+            refused(format_args!("it lies in the title's alias pool"));
+            return None;
+        }
         if !named {
             static TAKEN: Mutex<Taken> = Mutex::new(Taken { frame: 0, bytes: 0, textures: Vec::new() });
-            if crate::metal::poolheap::range_of(at).is_some() {
-                refused(format_args!("it lies in the title's alias pool"));
-                return None;
-            }
             let mut taken = TAKEN.lock().unwrap_or_else(|e| e.into_inner());
             if !within_limits(&mut taken, crate::frame::current(), (kind, resource as usize), size) {
                 refused(format_args!("its {size} bytes are over the limits for linear targets"));
@@ -1208,6 +1287,51 @@ mod tests {
         let mut again = vec![0xcdu8; layout.size as usize];
         let short = &mapped[..subs[2].offset as usize + 100];
         assert!(matches!(tile_all(&layout, 3, &subs, short, &mut again), Err((Error::TooSmall, 2, 0))));
+    }
+
+    /// The maps of pools and rivers are kinds of their own beside the four
+    /// from the start, and only with the switch.
+    #[test]
+    fn the_maps_of_pools_and_rivers_are_five_more_kinds() {
+        let (water, flow) = (parse(Some(WATER)).unwrap(), parse(Some(FLOW)).unwrap());
+        assert_eq!((water.len(), flow.len()), (4, 5));
+        assert!(flow.iter().all(|kind| !water.contains(kind)));
+        assert!(flow.iter().all(|kind| describe(kind).ends_with("INT)") || describe(kind).ends_with("NORM)")));
+        force(true);
+        assert!(water.iter().chain(&flow).all(|&kind| copied_back(kind)) && !copied_back((256, 256, 62)));
+        force(false);
+    }
+
+    /// A map a pass drew lies in the GPU's own layout: with the switch it is
+    /// tiled as the console the title runs on has it, at an address such a
+    /// target can have. Mips and other layouts of that kind stay refused.
+    #[test]
+    fn a_map_in_the_gpus_own_layout_is_tiled() {
+        force(true);
+        for (format, element) in [(61, 1u32), (41, 4)] {
+            let t = TextureDesc {
+                dimension: Dimension::Tex2d,
+                width: 256,
+                height: 256,
+                depth_or_array: 1,
+                mips: 1,
+                format,
+                samples: 1,
+                swizzle: Swizzle::SW_64KB_R_X,
+            };
+            let layout = Texture::new(&t).unwrap().planes[0].layout.clone();
+            assert!(can_land(&layout, 0x7000_0000) && !can_land(&layout, 0x7000_1000));
+            let (subs, total) = footprints(256, 256, element, 1);
+            let mapped: Vec<u8> = (0..total).map(|i| (i % 253) as u8 + 1).collect();
+            let (mut tiled, mut straight) = (vec![0xcdu8; layout.size as usize], vec![0xcdu8; layout.size as usize]);
+            tile_all(&layout, 1, &subs, &mapped, &mut tiled).unwrap();
+            layout.tile_render(pipes(), &mut straight, &mapped, subs[0].pitch as usize).unwrap();
+            assert!(tiled == straight && tiled.iter().all(|&b| b != 0xcd || mapped.contains(&b)));
+            for other in [TextureDesc { mips: 3, ..t }, TextureDesc { swizzle: Swizzle::SW_64KB_Z_X, ..t }] {
+                assert!(!can_land(&Texture::new(&other).unwrap().planes[0].layout, 0x7000_0000));
+            }
+        }
+        force(false);
     }
 
     /// A pipe and bank XOR mode is not tiled (these are refused when

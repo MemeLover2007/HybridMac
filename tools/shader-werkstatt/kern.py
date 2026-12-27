@@ -42,7 +42,8 @@ NUR_FAHRT = re.compile(r'WINMAC_(OFFSCREEN\w*|PROBE_FINISH|KEYS|PAD_SCRIPT|HOST_
                        r'SLOT_BULK|SLOT_LATE|'         # wann und wie die Tabellen der Shader geschrieben werden, nicht was darin steht
                        r'ECL_BARRIER|IND_ZEROS|RT_TF_SKIP|RT_COPY_SAFE|RT_TOP_SOUND|ONE_PAD|NATIVE_PADS|INPUT_GUIDE|METAL_ATOMIC_ROOM|HDR\w*|'
                        r'M4_OVERLAP_PLUS|METAL_RT_FAST_STATIC|'      # wie die Bruecke aufzeichnet und Strahlen-Strukturen baut
-                       r'RENDER_AT|FRAME_HZ\w*|M4_PROF_LOG|M4_PROF_TABLE)')      # innere Groesse und Bildrate
+                       r'RENDER_AT|FRAME_HZ\w*|M4_PROF_LOG|M4_PROF_TABLE|'      # innere Groesse und Bildrate
+                       r'WATER_FLOW)')                # was der Prozessor vom Wasser liest
 
 # Die Maus, die Zwischenbilder, die 4-KiB-Seiten und die Art der Schranken aendern keinen Shader. In den ersten Fassungen standen ihre Schalter fest auf 0, 0, 0,
 # 1 und 1 und zaehlten so mit. So zaehlen sie weiter, gleich was der Starter heute dazu sagt: Sonst muesste nach einem Update jeder Mac alle Shader noch einmal vorbereiten.

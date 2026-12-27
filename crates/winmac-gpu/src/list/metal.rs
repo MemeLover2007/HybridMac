@@ -5499,6 +5499,9 @@ extern "system" fn clear_rtv(this: This, handle: u64, color: *const [f32; 4], co
             // D3D saturates to all ones) is written as integers, the way a clear of rectangles is.
             let inexact = type_off != 0 && colour.iter().any(|c| !(c.abs() < 16_777_216.0));
             let whole = [super::Rect { left: 0, top: 0, right: size.0 as i32, bottom: size.1 as i32 }];
+            if crate::texback::wanted_cleared(record.resource) {
+                r.note_texback(record.resource);
+            }
             if full_clear && !r.pending_uav_discards.is_empty() {
                 r.note_uav_discard_cleared(
                     record.resource as usize,
@@ -7647,6 +7650,50 @@ mod tests {
         assert!(own.iter().all(|&b| b == 0xcd), "a target in another layout");
         let wanted = [28, 30, 42].map(|format| crate::texback::wanted(test_texture_for(100, 30, format, 1, 1)));
         assert_eq!(wanted, [crate::texback::linear_on(), false, false], "a picture, and two targets of whole numbers");
+    }
+
+    /// `WINMAC_WATER_FLOW`: a map that is cleared and never drawn into is in title memory once its list has run, in the
+    /// layout the console's GPU has for it. A river's height map takes the same way.
+    #[test]
+    fn a_map_that_is_only_cleared_is_in_title_memory() {
+        let name = "a_map_that_is_only_cleared_is_in_title_memory";
+        let Some(m) = crate::metal::metal() else {
+            println!("SKIPPED {name}: no Metal bridge (WINMAC_METAL_DLL, WINEDLLPATH)");
+            return;
+        };
+        crate::texback::force(true);
+        // Render targets without a layout of the title's: `SW_64KB_R_X`, 1 and 4 bytes a texel.
+        let targets = [(61, 1usize), (41, 4)].map(|(format, element)| (test_texture_for(256, 256, format, 0, 1), element << 16));
+        let memory = targets.map(|(t, bytes)| {
+            let (layout, at, size) = crate::resource::title_texture(t).expect("title memory");
+            assert!(layout.render_tiled() && size == bytes, "{:?}", layout.desc);
+            // SAFETY: the memory of either texture holds that many bytes.
+            unsafe { (at as *mut u8).write_bytes(0xcd, size) };
+            (at, size)
+        });
+        let this = crate::list::for_test();
+        for (target, _) in targets {
+            let handle = Box::leak(Box::new([0u64; 16])).as_mut_ptr() as u64;
+            crate::descriptor::create_rtv(std::ptr::null(), target, std::ptr::null(), handle);
+            clear_rtv(this, handle, &[128.0 / 255.0; 4], 0, std::ptr::null());
+        }
+        with_state(this, |r| {
+            r.close();
+            let mut backs = Vec::new();
+            for segment in std::mem::take(&mut r.done) {
+                let mut segment = Arc::into_inner(segment).expect("the only holder");
+                let serial = m.submit(&mut segment.stream).expect("submit");
+                assert!(m.wait(serial, std::time::Duration::from_secs(5)) >= serial, "the GPU did not finish");
+                backs.append(&mut segment.texbacks);
+            }
+            assert_eq!(backs.len(), 2, "one copy of either map");
+            crate::texback::land_all_metal(&backs);
+        });
+        crate::texback::force(false);
+        // SAFETY: as above; nothing writes there any more.
+        let [calm, height] = memory.map(|(at, size)| unsafe { std::slice::from_raw_parts(at as *const u8, size) });
+        assert!(calm.iter().all(|&b| b == 128), "still water: {:?}", &calm[..4]);
+        assert!(height.chunks_exact(4).all(|t| t == (128.0f32 / 255.0).to_le_bytes()), "{:?}", &height[..4]);
     }
 
     /// The title's Signal is told only once the copies of the work before it are in its memory. It comes here at another

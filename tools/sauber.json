@@ -257,6 +257,17 @@
    "path": "crates/winmac-hle/src/firstperson.rs",
    "sha256": "a4cefcd20b691d9bd79996c1c67ce0c069b2c7dca261b77ecc6c429789b8fe52",
    "why": "It names a number of the game. Setup makes title notes from it on every Mac (tools/einrichten/notizen.py)."
+  },
+  {
+   "path": "apps/winmac/src/run.rs",
+   "sha256": "ecb2b054cdd84ac4a57aeba0420184dd69f4e09253971a7ce382c38a6177918a",
+   "ours": true,
+   "why": "The original's file of this name has places in the program of the game. Ours is an older one without them; Setup makes title notes from theirs."
+  },
+  {
+   "path": "crates/winmac-game/src/prompts.rs",
+   "sha256": "9d5caf8558c28dc682c3b69a4f82f6054cf3cb2992eaef7057873d5de496f074",
+   "why": "It names the button symbols of the game. Setup makes title notes from it on every Mac (tools/einrichten/notizen.py)."
   }
  ],
  "words": [

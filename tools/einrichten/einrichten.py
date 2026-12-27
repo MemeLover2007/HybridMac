@@ -26,9 +26,9 @@ Options for run:
   --title PATH         a private folder with titel.toml of your own (optional, never part of this repository)
   --replacements PATH  a private folder with replacement programs of your own (optional, never part of this repository)
 The programs for ray tracing are built here from the source the author of the original publishes, if you allow the download. The same
-question covers six small files of that source: one with fixes for the game's water and fog (korrekturen.py), five with the places in the
-game that Series X needs for FSR 4 and MetalFX, with what makes every frame a little faster, and with the place where the game chooses its
-camera, for first person (notizen.py). An update gets these six
+question covers eight small files of that source: one with fixes for the game's water and fog (korrekturen.py), seven with the places in the
+game that Series X needs for FSR 4 and MetalFX, with what makes every frame a little faster, with the place where the game chooses its
+camera, for first person, and with the way to its button symbols (notizen.py). An update gets these eight
 without asking again and says so. Whoever once said no to such a download does not get them; whoever was never asked is asked once. "run"
 asks again.
 FSR 4, title and replacements are also found without an option in ~/Library/Application Support/WinMac-Hybrid/nur-lokal. "private"
@@ -432,8 +432,8 @@ def shader_schluessel(exe, ziel):
 # Dateien fuer unser Programm, die Setup hier aus kleinen Dateien des Originals macht: (Modul, Name, was ohne sie ist, dasselbe als Trost, was denen
 # von einer frueheren Fassung fehlt). Der Schluessel steht so auch in einrichten.json, mit der Antwort
 KLEIN = {'fixes': (korrekturen, 'fixes for water and fog', 'coloured specks can show at the edges of water', 'The game runs without them, as before.', ''),
-         'notes': (notizen, 'title notes for Series X', 'the game uses its own upscaler with Series X, not FSR 4 or MetalFX, every frame takes 1 to 2 ms longer, and there is no first person',
-                   'With Series X the game uses its own upscaler, as before.', ', without first person')}
+         'notes': (notizen, 'title notes for Series X', 'the game uses its own upscaler with Series X, not FSR 4 or MetalFX, every frame takes 1 to 2 ms longer, and there are no first person and no other button symbols',
+                   'With Series X the game uses its own upscaler, as before.', ', without first person and other button symbols')}
 PRIVAT = {'titel': ('title', 'title notes'), 'ersatz': ('replacements', 'ray tracing programs'), 'fsr4': ('fsr4', 'FSR 4 runtime')}      # Feld in pfade.json: (Schalter, Name)
 
 
@@ -752,7 +752,7 @@ class Mac:
         notiz = self.notizen()
         dazu('notes', 'Title notes for Series X', 'ok' if notiz in ('eigene', 'gebaut') else 'optional', {
             'eigene': 'Your own are used.', 'gebaut': 'There, from the original WinMac %s.' % notizen.MARKE, 'alt': 'Setup makes them again for this version.',
-            'fehlt': 'Setup can get them from five files (%s) the author of the original publishes. Without them the game uses its own upscaler with Series X, not FSR 4 or MetalFX, every frame takes 1 to 2 ms longer, and there is no first person.' % (
+            'fehlt': 'Setup can get them from seven files (%s) the author of the original publishes. Without them the game uses its own upscaler with Series X, not FSR 4 or MetalFX, every frame takes 1 to 2 ms longer, and there are no first person and no other button symbols.' % (
                 groesse(sum(b for _, b, _ in notizen.quellen())))}[notiz])
         da = [name for feld, (_, name) in PRIVAT.items() if feld in self.privat and (feld != 'ersatz' or strahlen in ('eigene', 'halb'))]
         da += ['fixes for water and fog']*(fixes in ('eigene', 'kaputt'))

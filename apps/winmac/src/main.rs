@@ -12,6 +12,8 @@ mod inspect;
 mod mips;
 #[cfg(windows)]
 mod prebuild;
+// The game's button symbols as PlayStation's or as keys (`WINMAC_PROMPTS`).
+mod prompts;
 mod replay;
 mod run;
 mod shader;

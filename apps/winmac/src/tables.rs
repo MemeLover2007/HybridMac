@@ -737,6 +737,36 @@ pub fn first_person(profile: Option<&Profile>) -> Option<Result<FirstPerson, Str
     })
 }
 
+/// How the title's user interface finds its movies, from the profile's `[prompts]`.
+pub struct Prompts {
+    /// Where the pointer is to the function that gives a movie's address, and the function that gives a string a text.
+    pub address: usize,
+    pub assign: usize,
+    pub icons: winmac_game::prompts::Icons,
+}
+
+/// The way of the title's button symbols (`crate::prompts`).
+pub fn prompts(profile: Option<&Profile>) -> Option<Result<Prompts, String>> {
+    use winmac_game::prompts::{Control, Icons};
+    from_profile(profile, "prompts", |p| {
+        let s = match p.section::<sec::Prompts>("prompts")? {
+            Ok(s) => s,
+            Err(e) => return Some(Err(e)),
+        };
+        Some((|| {
+            let icons = s.icons.iter().map(|(number, word)| match (number.parse(), Control::from_word(word)) {
+                (Ok(number), Some(control)) => Ok((number, control)),
+                _ => Err(format!("icons: {number} = {word:?} is no symbol and its button")),
+            });
+            let address = global(p, &s.address)? as usize;
+            if address % 8 != 0 {
+                return Err(format!("{} is no place of a pointer", s.address));
+            }
+            Ok(Prompts { address, assign: called(p, &s.assign)?, icons: Icons(icons.collect::<Result<_, _>>()?) })
+        })())
+    })
+}
+
 /// A patch site: its offset, the bytes there, the bytes put there.
 pub type PatchSite = (u32, Vec<u8>, Vec<u8>);
 
@@ -919,6 +949,42 @@ number = 7
         ] {
             assert!(text.contains(was));
             assert!(first_person(Some(kept(&text.replace(was, now)))).unwrap().is_err(), "{now}");
+        }
+    }
+
+    /// A made-up title's way to its button symbols. Without the section there is none, and nothing in it is guessed.
+    #[test]
+    fn prompts_are_only_what_the_profile_says() {
+        use winmac_game::prompts::Control;
+        let text = r#"
+format = 1
+[image]
+unverified = true
+[functions]
+assign_text = { rva = 0x18000 }
+[globals]
+movie_address = 0x29008
+[prompts]
+address = "movie_address"
+assign = "assign_text"
+icons = { 3 = "a", 40 = "other" }
+"#;
+        let t = prompts(Some(kept(text))).unwrap().unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!((t.address, t.assign), (0x29008, 0x18000));
+        let mut icons = t.icons.0;
+        icons.sort_unstable();
+        assert_eq!(icons, [(3, Control::A), (40, Control::Other)]);
+        assert!(prompts(Some(kept("format = 1\n[image]\nunverified = true\n"))).is_none());
+        for (was, now) in [
+            ("address = \"movie_address\"", "address = \"assign_text\""),
+            ("assign = \"assign_text\"", "assign = \"movie_address\""),
+            ("0x29008", "0x29009"),
+            ("3 = \"a\"", "3 = \"cross\""),
+            ("3 = \"a\"", "a = \"a\""),
+            ("[prompts]", "[prompts]\nmore = 1"),
+        ] {
+            assert!(text.contains(was));
+            assert!(prompts(Some(kept(&text.replace(was, now)))).unwrap().is_err(), "{now}");
         }
     }
 

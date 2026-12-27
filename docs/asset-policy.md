@@ -99,6 +99,7 @@ without them the switches named here change nothing:
 | `range_fix`, `rain_fix` | two faults in the title's own code: `WINMAC_RANGE_FIX`, `WINMAC_RAIN_RANGE_FIX` |
 | `series_x_temporal` | `WINMAC_SERIES_X_TEMPORAL` |
 | `first_person` | `WINMAC_FIRST_PERSON`, and F7, the menu and the chord on a controller |
+| `prompts` | `WINMAC_PROMPTS`: the button symbols of the title's hints as PlayStation's or as keys |
 | `compute` | `WINMAC_M4_EARLY_COMPUTE_OPT`, `WINMAC_M4_MID_COMPUTE_OPT`, `WINMAC_M4_IND_COMPUTE_OPT`, `WINMAC_M5_LOCKSTEP_BAR_FUSE`, `WINMAC_M5_FC_CHAIN` |
 | `console_sync` | `WINMAC_RAGE_SYNC_CLEAR_OPT`, `WINMAC_METAL_ENHANCED_BARRIER_OPT` |
 
@@ -109,16 +110,19 @@ found there. Its `tools/macos/play-main-mac.sh` names one program for `compute`
 (`barrier_after`, the default of `WINMAC_METAL_BARRIER_AFTER_PIPES`) by the
 checksum of its code. Its `crates/winmac-game/src/hooks.rs` and
 `crates/winmac-hle/src/firstperson.rs` have the numbers for `first_person`: where
-the title chooses its camera, and which of its views is first person. So none
-of the five files is in this repository (our `hooks.rs` is an older one), and no
+the title chooses its camera, and which of its views is first person. Its
+`apps/winmac/src/run.rs` and `crates/winmac-game/src/prompts.rs` have the ones
+for `prompts`: how the title finds the movie with its button symbols, and which
+symbol shows which button. So none of the seven files is in this repository (our
+`hooks.rs` and `run.rs` are older ones), and no
 number was taken from them, not even for a test or a remark. Our own
 `apps/winmac/src/title_fixes.rs` has the code of the two fixes without the
 numbers (NOTICE), and our own `play-main-mac.sh` does not name that program. The
-same question of Setup covers the files (93 KB; mark, sizes and SHA-256 in
+same question of Setup covers the files (254 KB; mark, sizes and SHA-256 in
 `tools/einrichten/notizen.py`). Setup writes a title profile from them, outside
-of the repository. What is here knows the form of the five files and of a few
+of the repository. What is here knows the form of the seven files and of a few
 machine instructions, and its tests use made-up ones. `tools/sauber.py` refuses
-the five files and the one with the fixes for water and fog, and any number that
+the seven files and the one with the fixes for water and fog, and any number that
 could be such a place in our own `title_fixes.rs`.
 
 `WINMAC_M4_SHADOW_LISTEN=<file>` is a list of the same kind for

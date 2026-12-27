@@ -258,6 +258,25 @@ pub(crate) fn button_keys() -> Vec<(&'static str, String)> {
     if pc_keymap_enabled() { keys_of_buttons(controls::classic_scheme()) } else { Vec::new() }
 }
 
+/// mac: for the game's own hints drawn as keys (`apps/winmac` `prompts.rs`): one key for each button of the pad, the
+/// one that presses it on foot. Empty without the PC layout.
+pub fn prompt_keys() -> Vec<(&'static str, String)> {
+    if pc_keymap_enabled() { keys_for_prompts(controls::classic_scheme()) } else { Vec::new() }
+}
+
+fn keys_for_prompts(classic: bool) -> Vec<(&'static str, String)> {
+    let first: [(&str, &str); 8] = [("a", "A"), ("b", "B"), ("x", "X"), ("y", "Y"), ("lb", "LB"), ("rb", "RB"), ("view", "View"), ("menu", "Menu")];
+    let of = keys_of_buttons(classic);
+    let key = |name: &str| of.iter().find(|k| k.0 == name).map(|k| k.1.split(", ").map(str::to_owned).collect::<Vec<_>>()).unwrap_or_default();
+    // Of several keys the one that players look for; otherwise the first.
+    let pick = |keys: Vec<String>| ["Space", "C", "R", "Shift"].iter().find(|k| keys.iter().any(|x| x == *k)).map(|k| (*k).to_owned()).or_else(|| keys.into_iter().next());
+    let mut all: Vec<(&'static str, String)> = first.iter().filter_map(|&(word, name)| Some((word, pick(key(name))?))).collect();
+    // Both triggers have a mouse button too, but in a car that is another button.
+    all.extend([("lt", "U".to_owned()), ("rt", "O".to_owned())]);
+    all.extend([("ls", "LS"), ("rs", "RS")].iter().filter_map(|&(word, name)| Some((word, pick(key(name))?))));
+    all
+}
+
 pub(crate) fn keys_of_buttons(classic: bool) -> Vec<(&'static str, String)> {
     const NAMES: [(u8, &str); 8] =
         [(0x1B, "Esc"), (0xA0, "Shift"), (0xA1, "Shift"), (0x20, "Space"), (0x0D, "Return"), (0xA2, "Control"), (0x08, "Delete"), (0x09, "Tab")];
@@ -3679,6 +3698,21 @@ mod tests {
     }
 
     /// The Controls page's list is the tables': the keys of a button, under either scheme, and every key once.
+    /// The key drawn in the place of a button presses that button, with either scheme of the title's.
+    #[test]
+    fn keys_for_prompts_press_their_button() {
+        for (classic, keys) in [(false, ["Space", "C", "R", "F", "Tab", "Q", "V", "Esc", "U", "O", "Shift", "Z"]), (true, ["Shift", "R", "Space", "F", "Tab", "Q", "V", "Esc", "U", "O", "C", "Z"])] {
+            let all = keys_for_prompts(classic);
+            assert_eq!(all.iter().map(|k| k.0).collect::<Vec<_>>(), ["a", "b", "x", "y", "lb", "rb", "view", "menu", "lt", "rt", "ls", "rs"]);
+            assert_eq!(all.iter().map(|k| k.1.as_str()).collect::<Vec<_>>(), keys);
+            for ((word, key), button) in all.iter().zip([A, B, X, Y, LEFT_SHOULDER, RIGHT_SHOULDER, VIEW, MENU, 0, 0, LEFT_STICK, RIGHT_STICK]) {
+                let vk = match key.as_str() { "Space" => 0x20, "Tab" => 9, "Esc" => 0x1B, "Shift" => 0xA0, one => one.as_bytes()[0] };
+                let pad = fallback_with(&[KeyState { virtual_key: vk, ..Default::default() }], Keymap::Pc { classic, driving: false });
+                assert_eq!((pad.buttons, pad.left_trigger > 0.0, pad.right_trigger > 0.0), (button, *word == "lt", *word == "rt"), "{word}");
+            }
+        }
+    }
+
     #[test]
     fn the_list_of_keys_is_the_tables() {
         let of = |classic, button| keys_of_buttons(classic).into_iter().find(|k| k.0 == button).unwrap().1;

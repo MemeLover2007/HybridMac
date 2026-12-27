@@ -470,6 +470,17 @@ pub struct FirstPerson {
     pub number: u32,
 }
 
+/// `[prompts]` (`WINMAC_PROMPTS`, `apps/winmac` `prompts.rs`): how the title's user interface finds the movie with its button symbols.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Prompts {
+    /// The global that points to the function which gives the address of a movie, and the function that gives a string of the interface a text.
+    pub address: String,
+    pub assign: String,
+    /// The number of a symbol and the button it shows (`crate::prompts::Control::from_word`).
+    pub icons: std::collections::BTreeMap<String, String>,
+}
+
 /// `[console_sync]` (`WINMAC_RAGE_SYNC_CLEAR_OPT`, `WINMAC_METAL_ENHANCED_BARRIER_OPT`): the flags of the console's
 /// pipeline syncs that only renew caches Apple GPUs keep whole by themselves.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]

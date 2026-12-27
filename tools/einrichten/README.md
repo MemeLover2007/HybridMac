@@ -32,6 +32,8 @@ anything is loaded, and Setup asks again only for something that was not on it. 
 | The source code of Wine 11.23 | dl.winehq.org, checksum in `wine_bau.py` | 47 MB |
 | A small signed start program for that Wine | the release of MetalSharp Wine 16.0 on GitHub, checksums and signature in `lader.py` | about 7 MB |
 
+FSR 4 and AMD Redstone are not in this list. They have a command and a button of their own, see below.
+
 Three things only you can do:
 
 1. **Xcode command line tools** and **Rosetta**: macOS opens its own window or shows a licence. The app and [install.sh](../../install.sh) start both
@@ -75,7 +77,9 @@ Everything lives outside this repository, so nothing of Apple, CodeWeavers or a 
 ~/Library/Application Support/WinMac-Hybrid/
     pfade.json                 where everything is (read by the starter and the shader workshop)
     nur-lokal/                 your private folder, see below; the loaded files of the original, the ray tracing programs built
-                               from them, the fixes for water and fog and the title notes for Series X are kept here too
+                               from them, the fixes for water and fog, the title notes for Series X, FSR 4 and Redstone are kept here too
+    geladen/                   what `amd` is loading; gone when it is finished
+    werkzeug/spirv-cross       the converter for Redstone, so that an update needs no network
     fassungen/<commit>/        one folder per built version: winmac.exe, bruecke-arm/ (the graphics bridge), fassung.json
     wine-arm/<id>/             ARM64 Wine, built here from Wine's source, with Apple's translator
     prefix/                    an empty Wine profile for each Wine; every start plays on a fresh copy
@@ -128,7 +132,8 @@ are in one folder. Setup, the shader workshop and the starter find them there, a
     ersatz/                         your own replacement programs (*.dxil with .views and .interface); a complete set is used as it is
     nativ/bridge.patch.gz           single programs you wrote by hand in Metal, as a patch for tools/macos/metal-bridge.sh
     korrekturen/korrekturen.txt     the fixes for water and fog as a finished data file, see below; then nothing is downloaded for them
-    fsr4/                           an FSR 4 runtime (src and build); Setup puts a copy here if a WinMac on this Mac has one
+    fsr4/                           an FSR 4 runtime (src and build); Setup puts a copy here if a WinMac on this Mac has one, or `amd` loads it
+    redstone/                       AMD Redstone, made by `amd`. redstone/amd is what came from AMD, the rest is converted from it
     original/                       files of the original WinMac you already have; Setup then does not ask to download them
 ```
 
@@ -139,6 +144,7 @@ are in one folder. Setup, the shader workshop and the starter find them there, a
 | hand-written programs | the versions made on your Mac do the same work; the graphics chip needs 0.7 to 1 ms more per frame (calculated) |
 | fixes for water and fog | Setup gets the original's and makes the file from them |
 | FSR 4 runtime | MetalFX is used |
+| AMD Redstone | MetalFX makes the pictures in between |
 
 Setup never deletes anything in this folder. If something is in the way, it gets a new name with the date, such as
 `ersatz.before-20270101-120000`, and Setup says so. If you want replacements built by Setup instead of the ones in `ersatz`, move that folder
@@ -157,9 +163,39 @@ what was found and whether Setup has to run once more. If you copy the folder by
 fine: your own set goes before the one Setup built. **Never upload it.** `--title PATH`, `--replacements PATH` and `--fsr4 PATH` use folders in
 other places and go before this one.
 
+## FSR 4 and AMD Redstone from their makers
+
+```sh
+einrichten.py amd      # gets what is missing of the two; the button in the window does the same
+```
+
+This repository has neither AMD's files nor the Metal port of FSR 4, only names, places, sizes and SHA-256 checksums. `amd` asks one question with what,
+from where, how big and under which licence. Without a yes nothing is loaded.
+
+| What | Where from | Loaded |
+|---|---|---|
+| FSR 4.1.2 INT8 Lite, the model | AMD's `amd_fidelityfx_upscaler_vk.dll` in the FidelityFX SDK 2.4.0: only the 27,392 bytes of the model | 27 KB |
+| The Metal port of FSR 4, crossover-v4.8 | its author's repository ([mfxswitch/omniscale](https://github.com/mfxswitch/omniscale), earlier pikandchute/fsr4-native-macos): 15 source files and three licence texts at a fixed commit | 0.4 MB |
+| Its prepared steps as Metal text and its weights | single files out of the ZIP of the same release, which has 39 MB. The text of the steps `pre` and `post` its author made from AMD's Windows driver, which has no open licence | 0.4 MB |
+| Redstone (ML Frame Generation 4.0.2) | AMD's `amd_fidelityfx_framegeneration_vk.dll` in the same SDK, and AMD's licence text, which names this file under the MIT licence | 37 MB |
+| SPIRV-Cross 1.4.363.0, only if this Mac has none that writes the same text | Khronos' repository at a fixed commit, Apache 2.0, 28 files; built here with the command line tools in 6 to 8 seconds on an M5 Pro | 2.7 MB |
+
+`stuecke.py` loads single pieces and compares each with its checksum. A piece gets its name only when it is complete. What is half there stays in
+`geladen`, and the next run goes on there. Nothing that was loaded is ever run, except SPIRV-Cross, which is compiled here from its source.
+
+`fsr4_netz.py` puts the FSR 4 files together the way the port keeps them. From there it goes the same way as a runtime from a WinMac, see the next
+section. Compared with WinMac's own copy the weights and tables are the same byte for byte. Two things differ: the steps are Metal text, which macOS
+compiles on this Mac the first time, and the wide last step WinMac's copy has for an M5 is not in the release. The picture is made by the port's normal steps then.
+
+`redstone.py` gives AMD's file to `tools/macos/redstone/convert.py`, which writes `redstone.wird`. `tools/macos/redstone/smoke.sh` computes a few small pictures
+on the graphics chip, without a window. Only then the folder gets its name, and AMD's file is deleted. `redstone.json` names the checksums of all
+files, of our converter, and the chip that did the test. After every run and every update Setup compares them. If the converter is another one now, the
+folder is made again from `redstone/amd`, without a question and without a network. If it came from another Mac, the test runs once here. If that
+fails, everything else goes on, and Redstone is not offered until the button gets it again.
+
 ## FSR 4 from a WinMac on this Mac
 
-Setup never loads AMD's runtime, but a WinMac that has FSR 4 keeps one in `~/Library/Application Support`: in `WinMac` or in `fsr4-native-macos`. If
+A WinMac that has FSR 4 keeps the runtime in `~/Library/Application Support`: in `WinMac` or in `fsr4-native-macos`. If
 `nur-lokal/fsr4` is empty, every run and every update looks there. It also copies a runtime there that you once named with `--fsr4`; a folder in any
 other place is used where it is. You can also name a folder: the runtime, a WinMac that uses one, or the private folder of another Mac.
 
@@ -224,6 +260,7 @@ other chip the answers follow from the source and from Apple's documents and are
 |---|---|
 | HybridMac itself | macOS 27 |
 | FSR 4 | macOS 26. An M5 or newer (Apple GPU family 10) computes it fastest |
+| AMD Redstone | the same. Before the M5 each picture in between takes much longer |
 | Ray tracing in hardware | an M3 or newer (Apple GPU family 9) |
 | Series X profile | 24 GB of memory |
 | Series S profile | 16 GB of memory |
@@ -249,6 +286,8 @@ standard input, and stops when the app is gone. Without it nobody is there, and 
 
 ```sh
 /usr/bin/python3 -I -B tools/einrichten/pruefen/test_einrichten.py
+/usr/bin/python3 -I -B tools/einrichten/pruefen/test_stuecke.py        # loading single pieces, with a small server on this Mac
+/usr/bin/python3 -I -B tools/einrichten/pruefen/test_amd.py            # FSR 4 and Redstone from their makers, with the same server
 /usr/bin/python3 -I -B tools/einrichten/pruefen/test_korrekturen.py    # the file with the fixes, on a made-up source
 /usr/bin/python3 -I -B tools/einrichten/pruefen/test_notizen.py        # the title notes, on two made-up sources
 /usr/bin/python3 -I -B tools/einrichten/pruefen/test_install.py        # the line in the README, with stand-ins for everything it would install

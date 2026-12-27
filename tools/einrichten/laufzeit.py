@@ -2,9 +2,9 @@
 # SPDX-FileCopyrightText: 2026 bobaknabe (https://github.com/TheHandsomeShr3k). Additional terms: NOTICE
 """Die Laufzeit fuer FSR 4, die ein WinMac auf diesem Mac schon hat.
 
-AMDs Laufzeit darf nicht in diesem Repo stehen, und Setup laedt sie nicht. WinMac legt sie aber fuer sich ab, der Metal-Port mit seinem
-eigenen Programm auch. Davon macht Setup eine Kopie in nur-lokal/fsr4. An der Quelle aendert sich nie etwas, und wer WinMac spaeter
-loescht, behaelt FSR 4 hier."""
+Sie steht nicht in diesem Repo. WinMac legt sie aber fuer sich ab, der Metal-Port mit seinem eigenen Programm auch. Davon macht Setup eine Kopie
+in nur-lokal/fsr4. An der Quelle aendert sich nie etwas, und wer WinMac spaeter loescht, behaelt FSR 4 hier. Hat dieser Mac keine, holt sie der
+Befehl "amd" von ihren Urhebern (fsr4_netz.py), wenn der Mensch Ja sagt."""
 import hashlib
 import json
 import os

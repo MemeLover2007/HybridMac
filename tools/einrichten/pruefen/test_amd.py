@@ -1,0 +1,376 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 bobaknabe (https://github.com/TheHandsomeShr3k). Additional terms: NOTICE
+"""Pruefungen fuer "amd": FSR 4 und AMD Redstone von ihren Urhebern. Das Netz ist ein kleiner Server auf diesem Mac, Umwandler
+und Proben sind Attrappen: Nichts kommt von draussen, nichts geht an die Grafikkarte.
+
+  /usr/bin/python3 -I -B tools/einrichten/pruefen/test_amd.py"""
+import json
+import os
+import re
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+HIER = Path(__file__).resolve().parent
+sys.dont_write_bytecode = True
+sys.path[:0] = [str(HIER.parent), str(HIER)]
+import eigenes                                                       # noqa: E402
+import einrichten as e                                               # noqa: E402
+import fsr4_netz                                                     # noqa: E402
+import laufzeit                                                      # noqa: E402
+import redstone                                                      # noqa: E402
+import stuecke                                                       # noqa: E402
+from stuecke import Stueck                                           # noqa: E402
+from test_einrichten import Ausgedacht                               # noqa: E402
+from test_stuecke import Netz, pack, summe                            # noqa: E402
+
+
+class DieTafeln(unittest.TestCase):
+    """Was fest eingetragen ist"""
+
+    def test_jedes_stueck_hat_seine_summe_und_seinen_festen_ort(self):
+        alle = [*fsr4_netz.alle(), redstone.DLL, redstone.LIZENZ, *redstone.khronos()]
+        for s in alle:
+            self.assertRegex(s.sha256, r'\A[0-9a-f]{64}\Z', s.name)
+            self.assertGreater(s.byte, 0, s.name)
+            self.assertRegex(s.adresse, r'\Ahttps://(?:raw\.githubusercontent\.com/[^/]+/[^/]+/[0-9a-f]{40}/|github\.com/[^/]+/[^/]+/releases/download/)', s.name)      # ein Commit, nie ein Zweig
+        self.assertLess(stuecke.ladbar(fsr4_netz.alle()), 1_000_000)
+        self.assertLess(stuecke.ladbar(redstone.khronos()), 3_000_000)
+
+    def test_build_sh_kennt_genau_diese_fassung(self):
+        """Dieselben Dateien mit denselben Summen, auch das Programm fuer die Chips vor dem M5"""
+        text = laufzeit.BAU.read_text(encoding='utf-8')
+        tafel = dict(reversed(z.split()) for z in text.split('manifest = """')[1].split('"""')[0].splitlines())
+        da = {n: s for n, (_, s) in fsr4_netz.DATEIEN.items()}
+        simd = 'src/fsr41x/shaders/fsr411_simd.metal'
+        self.assertEqual({n: s for n, s in da.items() if n != simd}, tafel)
+        self.assertIn('%s  %s' % (da[simd], simd), text)
+        self.assertIn(fsr4_netz.GEWICHTE[2], (laufzeit.BAU.with_name('README.md')).read_text(encoding='utf-8'))
+
+    def test_fuer_jede_groesse_ist_alles_dabei(self):
+        for nr, o in enumerate(fsr4_netz.ORDNER):
+            namen = [n for n, wo, *_ in fsr4_netz.SCHRITTE if str(nr) in wo]
+            self.assertEqual(len(namen), len(set(namen)), o)
+            self.assertEqual(len(namen), 3 if 'native' in o else 17 if '_ae1_' in o else 19, o)
+        self.assertEqual({o.split('_')[1] for o in fsr4_netz.ORDNER if '_di1_' in o and '_ae1_' in o}, {'1080', '2160'})
+
+
+UMWANDLER = '''import hashlib, json, os, shutil, subprocess, sys
+from pathlib import Path
+hier = Path(__file__).resolve().parent
+stand, a = (hier/'stand').read_text(), sys.argv[1:]
+wort = lambda n: a[a.index(n)+1] if n in a else None
+s = lambda p: hashlib.sha256(p.read_bytes()).hexdigest()
+def ende(code, why=''):
+    print(json.dumps(dict(ok=not code, why=why, seconds=0.1)))
+    sys.exit(code)
+if '--made-by' in a:
+    print(stand)
+    sys.exit(0)
+if '--check' in a:
+    o = Path(wort('--check'))
+    d = json.loads((o/'redstone.json').read_text())
+    if any(not (o/n).is_file() or s(o/n) != x for n, x in d['files'].items()):
+        ende(4, 'a file is missing or was changed')
+    ende(0 if d['made_by'] == stand else 3)
+open(hier/'gerufen', 'a').write(' '.join(x for x in a if x[:2] == '--')+chr(10))
+p = wort('--spirv-cross')
+if not p or subprocess.run([p, '--revision'], capture_output=True, text=True).stdout.strip() != 'der richtige':
+    ende(5, 'spirv-cross writes other text')
+if (hier/'kaputt').exists():
+    ende(1, 'something in it does not fit')
+o = Path(wort('--to'))
+(o/'amd').mkdir(parents=True)
+model = Path(wort('--dll')).read_bytes()[5:15] if '--dll' in a else (Path(wort('--from'))/'amd/model.bin').read_bytes()
+(o/'amd/model.bin').write_bytes(model)
+(o/'net.metal').write_text('made by '+stand)
+(o/'plan.json').write_text('{}')
+(o/'redstone.json').write_text(json.dumps(dict(v=1, made_by=stand, files={n: s(o/n) for n in ('amd/model.bin', 'net.metal', 'plan.json')}, tested={})))
+ende(0)
+'''
+QUELLE = '#include <cstdio>\n#include "wort.hpp"\nint main() { puts(wort()); }\n'
+
+
+class VonAmd(Ausgedacht):
+    """Der Befehl "amd", der Knopf im Fenster: eine Frage, dann laden, umwandeln, proben, einbauen"""
+    DLL, MODELL = b'KOPF.DAS MODELL. und viel anderes'*4000, b'die Zahlen fuer FSR 4'
+
+    def setUp(self):
+        super().setUp()
+        self.heim, self.netz = Path(os.environ['WINMAC_HYBRID_PFADE']).parent, Netz(self)
+        t = tempfile.TemporaryDirectory()
+        self.addCleanup(t.cleanup)
+        self.w = Path(t.name).resolve()
+        for n, x in (('convert.py', UMWANDLER), ('stand', 'fassung 1'), ('smoke.sh', '')):
+            (self.w/n).write_text(x)
+        self.probe = dict(ok=True, way='m5', ms=2.1, build_s=3.4, why='')
+        self.proben, self.fsr4, self.redstone = [], self.heim/'nur-lokal/fsr4', self.heim/'nur-lokal/redstone'
+        st = lambda name, d: Stueck(name, summe(d), len(d), self.netz.leg('/'+name, d))
+        plan = json.dumps(dict(initializer='initializer.bin', kernels=dict(pre=dict(library='pre.metal')))).encode()
+        archiv = b'ZIP'+pack(plan)+pack(b'pre')+pack(b'weights')
+        ort = self.netz.leg('/port.zip', archiv)
+        schritte = tuple((n, wo, archiv.index(pack(d)), len(pack(d)), len(d), summe(d)) for n, wo, d in (('bindings.json', '01', plan), ('pre.metal', '01', b'pre'), ('w.bin', '2', b'weights')))
+        dateien = {'src/fsr411_runtime.h': b'4.8', 'src/a.metal': b'a'}
+        for n, d in dateien.items():
+            self.netz.leg('/port/'+n, d)
+        self.netz.leg('/port/LICENSE', b'MIT')
+        cpp = {'main.cpp': QUELLE.encode(), 'wort.hpp': b'const char *wort();', 'wort.cpp': b'const char *wort() { return "der richtige"; }'}
+        for n, d in cpp.items():
+            self.netz.leg('/khronos/'+n, d)
+        self.ohne = self.w/'leer'                                     # ein PATH ohne spirv-cross
+        self.ohne.mkdir()
+        for m in (mock.patch.multiple(redstone, UMWANDELN=self.w/'convert.py', PROBE=self.w/'smoke.sh', DLL=st('fg.dll', self.DLL), LIZENZ=st('license.md', b'MIT von AMD'), KHRONOS=self.netz.ort+'/khronos/',
+                                      KHRONOS_DATEIEN={n: (len(d), summe(d)) for n, d in cpp.items()}, uebersetzer=lambda eigener, echt=redstone.uebersetzer: [p for p in echt(eigener) if p.is_relative_to(self.heim) or p.is_relative_to(self.w)]),
+                  mock.patch.multiple(fsr4_netz, QUELLE=self.netz.ort+'/port/', ZIP=ort, DLL=self.netz.leg('/up.dll', b'x'*777+self.MODELL), DLL_ORT=777, GEWICHTE=('initializers-lite.bin', len(self.MODELL), summe(self.MODELL)),
+                                      DATEIEN={n: (len(d), summe(d)) for n, d in dateien.items()}, LIZENZEN={'LICENSE': (3, summe(b'MIT'))}, SCHRITTE=schritte,
+                                      ORDNER=('fsr412_1080_di1_x_ae1_x', 'fsr412_2160_di1_x_ae1_x', 'fsr412_native_1080')),
+                  mock.patch.object(laufzeit, 'bekannt', lambda o: True), mock.patch.object(laufzeit, 'kennt', lambda o: (Path(o)/'src/fsr411_runtime.h').is_file()),
+                  mock.patch.dict(os.environ, PATH=str(self.ohne)+':/usr/bin:/bin'), mock.patch.dict(redstone.GEMACHT, clear=True)):
+            m.start()
+            self.addCleanup(m.stop)
+
+    def rufe(setup, cmd, env, was, grenze=None):
+        """Steht fuer beide Proben auf der Grafikkarte"""
+        t = VonAmd.jetzt
+        if was == 'fsr4-test':
+            o = Path(env['WINMAC_FSR4_ROOT'])
+            t.assertEqual((o.name, laufzeit.ganz(o)), ('fsr4.wird', True))
+            return t.proben.append('fsr4')
+        t.assertEqual((was, cmd[1:2], cmd[3], grenze), ('redstone-test', [redstone.PROBE], '--json', e.REDSTONE_PROBE_S))
+        t.assertTrue((Path(cmd[2])/'plan.json').is_file())
+        t.proben.append('redstone')
+        log = setup.heim/'protokolle/redstone-test.log'
+        log.parent.mkdir(parents=True, exist_ok=True)
+        log.write_text('building\n'+json.dumps(t.probe)+'\n')
+        if not t.probe['ok']:
+            raise e.Abbruch('Step "redstone-test" failed (code 1)', log)
+
+    def lauf(self, tun='amd', antwort='yes\n', **anders):
+        VonAmd.jetzt = self
+        redstone.GEMACHT.clear()
+        self.proben, self.netz.gefragt = [], []
+        code, z, gebaut = self.setup(tun=tun, antwort=antwort, **anders)
+        self.assertFalse([p for o in (self.heim/'nur-lokal', self.heim/'werkzeug') for p in o.glob('*') if p.suffix in ('.wird', '.alt', '.neu')])
+        return code, z, [x for x in z if x.get('art') == 'question']
+
+    def eingerichtet(self):
+        o = self.heim/'fassungen/version1'
+        o.mkdir(parents=True, exist_ok=True)
+        (o/'winmac.exe').write_text('x')
+        (o/'fassung.json').write_text(json.dumps(dict(hybrid=True)))
+        (self.heim/'pfade.json').write_text(json.dumps(dict(v=1, fassung='version1')))
+
+    def zeile(self, **anders):
+        return next(x for x in self.lauf('check', **anders)[1][0]['teile'] if x['id'] == 'fsr4')
+
+    def richtiger(self, ort, wort='der richtige'):
+        ort.parent.mkdir(parents=True, exist_ok=True)
+        ort.write_text('#!/bin/sh\necho "%s"\n' % wort)
+        ort.chmod(0o755)
+
+    def umgewandelt(self):
+        return (self.w/'gerufen').read_text().splitlines() if (self.w/'gerufen').exists() else []
+
+    def test_beides_mit_einem_klick(self):
+        self.eingerichtet()
+        x = self.zeile()
+        self.assertEqual((x['name'], x['stand'], x['redstone']), ('FSR 4 and Redstone (optional)', 'optional', 'missing'))
+        self.assertEqual(x['text'].count('./Start.command amd'), 2)
+        code, z, fragen = self.lauf()
+        self.assertEqual((code, len(fragen), z[-1]['art']), (0, 1, 'done'), z)
+        frage = fragen[0]
+        self.assertEqual((frage['title'], frage['yes'], [x['id'] for x in frage['posten']]), ('Get FSR 4 and AMD Redstone?', 'Download', ['amd-fsr4', 'amd-redstone', 'spirv-cross']))
+        self.assertLessEqual(frage['text'].count('\n\n'), 3)
+        for wort in ('AMD on GitHub', 'its author', 'MIT', 'Apache 2.0', 'contains none of this', "Windows driver"):
+            self.assertIn(wort, frage['text'])
+        self.assertNotIn('older than the M5', frage['text'])
+        self.assertIn('FSR 4 and AMD Redstone are ready. They count from the next start on.', z[-1]['text'])
+        self.assertEqual(sorted(self.proben), ['fsr4', 'redstone'])
+        self.assertTrue(laufzeit.ganz(self.fsr4))
+        for _, plan in laufzeit.plaene(self.fsr4):                    # die Gewichte liegen dort, wo die Rechenschritte sie suchen
+            self.assertEqual(Path(plan['initializer']), self.fsr4/'build/fsr412_model/initializers-lite.bin')
+            self.assertEqual(Path(plan['initializer']).read_bytes(), self.MODELL)
+        self.assertEqual((self.fsr4/'src/licenses/LICENSE').read_bytes(), b'MIT')
+        self.assertEqual(((self.redstone/'amd/model.bin').read_bytes(), (self.redstone/'amd/LICENSE.txt').read_bytes()), (self.DLL[5:15], b'MIT von AMD'))
+        self.assertEqual(redstone.lesen(self.redstone)['tested'], dict(ok=True, way='m5', ms=2.1, build_s=3.4, chip='Apple M5 Pro', macos='27.2.1'))
+        self.assertFalse((self.heim/'geladen').exists())              # AMDs Datei und alles andere Geladene ist wieder weg
+        self.assertFalse([p for p in self.heim.rglob('*') if p.is_file() and p.read_bytes() == self.DLL])
+        self.assertTrue(os.access(self.heim/'werkzeug/spirv-cross', os.X_OK))
+        x = self.zeile()
+        self.assertEqual((x['stand'], x['redstone'], 'amd' in x['text']), ('ok', 'ready', False), x)
+        code, z, fragen = self.lauf()                                 # noch einmal: nichts zu tun
+        self.assertEqual((code, fragen, self.netz.gefragt, self.proben), (0, [], [], []), z)
+        self.assertIn('are there already', z[-1]['text'])
+
+    def test_nein_laedt_nichts(self):
+        for antwort in ('no\n', ''):
+            code, z, fragen = self.lauf(antwort=antwort)
+            self.assertEqual((code, len(fragen), self.netz.gefragt, z[-1]['text']), (0, 1, [], 'Nothing was downloaded. The game runs as before.'))
+            self.assertFalse((self.heim/'nur-lokal').exists() or (self.heim/'geladen').exists())
+        code, z, fragen = self.lauf(frei_gb=lambda s: 0.2)
+        self.assertEqual((code, fragen, '0.2 GB free' in z[-1]['text']), (1, [], True), z)
+
+    def test_nur_was_fehlt(self):
+        self.lauf()
+        e.shutil.rmtree(self.redstone)
+        code, z, fragen = self.lauf(mac='Apple M3 Max,36,27.2.1')
+        self.assertEqual((code, fragen[0]['title'], [x['id'] for x in fragen[0]['posten']], self.proben), (0, 'Get AMD Redstone?', ['amd-redstone'], ['redstone']), z)
+        self.assertIn('older than the M5. Redstone takes much longer', fragen[0]['text'])
+        self.assertNotIn('Windows driver', fragen[0]['text'])
+        self.assertIn('Licences: MIT for these files of AMD.', fragen[0]['text'])
+        e.shutil.rmtree(self.fsr4)
+        code, z, fragen = self.lauf(mac='Apple M3 Max,36,27.2.1')
+        self.assertEqual((code, fragen[0]['title'], self.proben), (0, 'Get FSR 4?', ['fsr4']), z)
+        self.assertNotIn('Redstone', fragen[0]['text'])
+
+    def test_ohne_umwandler_nur_fsr4(self):
+        with mock.patch.object(redstone, 'UMWANDELN', self.w/'fehlt'):
+            self.assertEqual(self.zeile()['name'], 'FSR 4 (optional)')
+            code, z, fragen = self.lauf()
+            self.assertEqual((code, fragen[0]['title'], self.redstone.exists()), (0, 'Get FSR 4?', False), z)
+            self.assertEqual(self.zeile()['stand'], 'ok')
+
+    def test_ein_winmac_auf_diesem_mac_geht_vor(self):
+        """Seine Laufzeit wird kopiert statt geladen, wie bisher"""
+        self.lauf()
+        os.renames(self.fsr4, self.heim/'Library/WinMac/FSR4-Lite-v4.8')
+        laufzeit.einstellen(self.heim/'Library/WinMac/FSR4-Lite-v4.8', self.heim/'Library/WinMac/FSR4-Lite-v4.8')
+        code, z, fragen = self.lauf()
+        self.assertEqual((code, fragen, self.netz.gefragt, self.proben), (0, [], [], ['fsr4']), z)
+
+    def test_das_netz_reisst_und_kommt_wieder(self):
+        """Der erste Klick endet mit einem klaren Satz, der zweite macht dort weiter, wo der erste war"""
+        self.netz.stoerung = ['']*8+['fehler']*stuecke.VERSUCHE
+        code, z, _ = self.lauf()
+        self.assertEqual(code, 1, z)
+        self.assertRegex(z[-1]['text'], r'GitHub could not be reached\. .* Nothing half finished is used\. Try again: it goes on where it stopped\.')
+        self.assertEqual((redstone.bereit(self.redstone), self.redstone.exists()), (False, False))
+        erst = len(self.netz.gefragt)
+        self.assertTrue((self.heim/'geladen').is_dir())
+        code, z, _ = self.lauf()
+        self.assertEqual(code, 0, z)
+        self.assertLess(len(self.netz.gefragt), erst)
+        self.assertTrue(redstone.bereit(self.redstone) and laufzeit.ganz(self.fsr4))
+
+    def test_eines_geht_nicht_das_andere_schon(self):
+        """Eine ausgetauschte Datei nimmt es nicht. Was der andere Teil braucht, wird trotzdem fertig"""
+        self.netz.leg('/fg.dll', self.DLL.replace(b'viel', b'mehr'))
+        code, z, _ = self.lauf()
+        self.assertEqual((code, self.proben, self.redstone.exists(), laufzeit.ganz(self.fsr4)), (1, ['fsr4'], False, True), z)
+        self.assertRegex(z[-1]['text'], r"FSR 4 is ready\. AMD Redstone: The loaded AMD's frame|FSR 4 is ready\. AMD Redstone: The loaded fg.dll is not the expected file")
+        self.netz.leg('/fg.dll', self.DLL)
+        self.probe = dict(ok=False, why='picture 2 differs')
+        code, z, _ = self.lauf()
+        self.assertEqual((code, self.proben, self.redstone.exists()), (1, ['redstone'], False), z)
+        self.assertIn('does not compute as expected on this graphics chip: picture 2 differs', z[-1]['text'])
+        self.probe = dict(ok=True, way='m5')                          # AMDs Datei liegt noch da: beim naechsten Klick kommt nichts durchs Netz
+        code, z, _ = self.lauf()
+        self.assertEqual((code, self.netz.gefragt, [x for x in z if x.get('schritt') == 'redstone-load']), (0, [], []), z)
+
+    def test_das_passende_spirv_cross(self):
+        """Ein vorhandenes, das passt, reicht, und eine Kopie davon bleibt. Schreibt es anderen Text, baut Setup das richtige"""
+        self.richtiger(self.ohne/'spirv-cross')
+        with mock.patch.object(redstone, 'behalten', wraps=redstone.behalten) as behalten:
+            code, z, _ = self.lauf()
+            self.assertEqual((code, len(self.umgewandelt()), behalten.call_count, any('/khronos/' in p for p, _ in self.netz.gefragt)), (0, 1, 1, False), z)
+        e.shutil.rmtree(self.redstone)
+        self.richtiger(self.ohne/'spirv-cross', 'ein neueres')
+        code, z, _ = self.lauf()
+        self.assertEqual((code, any('/khronos/' in p for p, _ in self.netz.gefragt)), (0, True), z)
+        self.assertTrue(any(x['art'] == 'step' and x['text'].startswith('Building SPIRV-Cross') for x in z))
+        eigener = self.w/'x/spirv-cross'
+        redstone.behalten(self.heim/'werkzeug/spirv-cross', eigener)
+        self.assertEqual(eigener.read_bytes(), (self.heim/'werkzeug/spirv-cross').read_bytes())
+        eigener.unlink()
+        redstone.behalten(self.ohne/'spirv-cross', eigener)           # ein Skript ist kein Programm, auf das man sich in einem Jahr noch verlassen kann
+        self.assertFalse(eigener.exists())
+
+    def test_ein_bau_der_nicht_klappt(self):
+        kaputt = b'int f( {'
+        self.netz.leg('/khronos/wort.cpp', kaputt)
+        with mock.patch.dict(redstone.KHRONOS_DATEIEN, {'wort.cpp': (len(kaputt), summe(kaputt))}):
+            code, z, _ = self.lauf()
+        self.assertEqual((code, self.redstone.exists(), (self.heim/'werkzeug/spirv-cross').exists()), (1, False, False), z)
+        self.assertRegex(z[-1]['text'], r'spirv-cross could not be built: wort\.cpp:1:\d+: error')
+
+    def test_nach_dem_update_von_selbst(self):
+        """Passt der Ordner nicht zur Fassung, entsteht er ohne Frage und ohne Netz neu. Klappt das nicht, laeuft alles andere, und AMDs Teile bleiben da"""
+        self.lauf()
+        self.eingerichtet()
+        (self.w/'gerufen').unlink()
+        code, z, fragen = self.lauf('run')
+        self.assertEqual((code, fragen, self.proben, self.umgewandelt()), (0, [], [], []), z)
+        (self.w/'stand').write_text('fassung 2')
+        redstone.GEMACHT.clear()
+        self.assertEqual((redstone.bereit(self.redstone), redstone.pruefen(self.redstone)), (False, 'alt'))
+        self.assertIn('Setup makes it again for this version', self.zeile()['text'])
+        (self.w/'kaputt').write_text('')
+        code, z, fragen = self.lauf('run')
+        self.assertEqual((code, fragen, self.proben, (self.redstone/'net.metal').read_text()), (0, [], [], 'made by fassung 1'), z)
+        self.assertTrue(any("AMD Redstone is not ready, everything else is. AMD's file could not be converted for Metal: something in it does not fit" in x.get('text', '') for x in z), z)
+        (self.w/'kaputt').unlink()
+        code, z, fragen = self.lauf('run')
+        self.assertEqual((code, fragen, self.proben, self.netz.gefragt), (0, [], ['redstone'], []), z)
+        self.assertEqual(((self.redstone/'net.metal').read_text(), (self.redstone/'amd/LICENSE.txt').read_bytes(), redstone.bereit(self.redstone)), ('made by fassung 2', b'MIT von AMD', True))
+        (self.w/'stand').write_text('fassung 3')
+        (self.heim/'werkzeug/spirv-cross').unlink()                   # ohne es geht es nicht, und von selbst laedt niemand etwas
+        code, z, fragen = self.lauf('run')
+        self.assertEqual((code, fragen, self.netz.gefragt, any('the right SPIRV-Cross for that is missing' in x.get('text', '') for x in z)), (0, [], [], True), z)
+        code, z, fragen = self.lauf()                                 # der Knopf nimmt AMDs Teile von hier und holt nur das
+        self.assertEqual((code, fragen, {p.split('/')[1] for p, _ in self.netz.gefragt}, redstone.bereit(self.redstone)), (0, [], {'khronos'}, True), z)
+
+    def test_von_einem_anderen_mac(self):
+        """Der Ordner kommt mit nur-lokal mit, und diese Grafikkarte rechnet ihn einmal selbst. Beide haben ihn: Dann bleibt der hiesige, ohne Frage"""
+        self.lauf()
+        dort = self.w/'anderer Mac/WinMac-Hybrid/nur-lokal'
+        e.shutil.copytree(self.heim/'nur-lokal', dort)
+        self.assertEqual(eigenes.teile(dort), ['fsr4', 'redstone'])
+        e.shutil.rmtree(self.heim/'nur-lokal')
+        VonAmd.jetzt, self.proben = self, []
+        code, z, _ = self.setup(str(dort), tun='private', mac='Apple M4,24,27.2.1')
+        self.assertEqual((code, self.proben, redstone.lesen(self.redstone)['tested']['chip']), (0, ['redstone'], 'Apple M4'), z)
+        self.assertIn('Taken over: FSR 4 runtime, AMD Redstone.', z[-1]['text'])
+        code, z, _ = self.setup(str(dort), tun='private', mac='Apple M4,24,27.2.1')
+        self.assertEqual((code, [x for x in z if x['art'] == 'question'], redstone.lesen(self.redstone)['tested']['chip']), (0, [], 'Apple M4'), z)
+        self.probe = dict(ok=False, why='too slow')                   # rechnet die Karte hier falsch, gilt er nicht, und nichts haelt an
+        self.eingerichtet()
+        code, z, _ = self.lauf('run')
+        self.assertEqual((code, self.proben, redstone.bereit(self.redstone)), (0, ['redstone'], False), z)
+        self.assertEqual(self.lauf('run')[0:1]+(self.proben,), (0, []))
+
+    def test_der_strom_faellt_zwischendurch_aus(self):
+        """Zwischen den beiden Umbenennungen: Der Ordner von vorher kommt zurueck, und halb Fertiges ist weg"""
+        self.lauf()
+        self.eingerichtet()
+        os.rename(self.redstone, self.redstone.with_name('redstone.alt'))
+        (self.heim/'nur-lokal/redstone.wird').mkdir()
+        code, z, _ = self.lauf('run')
+        self.assertEqual((code, redstone.bereit(self.redstone), self.proben), (0, True, []), z)
+
+    def test_etwas_eigenes_unter_dem_namen(self):
+        self.redstone.mkdir(parents=True)
+        (self.redstone/'meins.txt').write_text('meins')
+        code, z, _ = self.lauf()
+        alt = list((self.heim/'nur-lokal').glob('redstone.before-*'))
+        self.assertEqual((code, [(p/'meins.txt').read_text() for p in alt], redstone.bereit(self.redstone)), (0, ['meins'], True), z)
+
+    def test_bereit_heisst_ganz(self):
+        self.lauf()
+        self.assertTrue(redstone.bereit(self.redstone))
+        marke = redstone.lesen(self.redstone)
+        for anders in (dict(tested={}), dict(tested=dict(ok=False)), dict(files={}), dict(v=2), dict(made_by='x')):
+            e.schreib_json(self.redstone/'redstone.json', dict(marke, **anders))
+            self.assertFalse(redstone.bereit(self.redstone), anders)
+        e.schreib_json(self.redstone/'redstone.json', marke)
+        (self.redstone/'net.metal').write_text('')
+        self.assertFalse(redstone.bereit(self.redstone))
+        self.assertEqual(redstone.pruefen(self.redstone), 'kaputt')
+        code, z, fragen = self.lauf()                                 # veraendert: der Knopf holt es neu
+        self.assertEqual((code, len(fragen), redstone.bereit(self.redstone)), (0, 1, True), z)
+
+
+if __name__ == '__main__':
+    unittest.main()

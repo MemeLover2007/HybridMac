@@ -11,6 +11,7 @@ with a macOS older than 27, Setup says so at once and changes nothing.
   einrichten.py switch ID [--json]           use another built version
   einrichten.py remove ID [--json]           delete a built version that is not in use
   einrichten.py private [PATH] [--json]      take over the private folder of another Mac (or say what is in yours)
+  einrichten.py amd [--json]                 get what is missing of FSR 4 and AMD Redstone from their makers, test it and build it in; asks first
   einrichten.py fsr4 [PATH] [--json]         take over an FSR 4 runtime and build it in: from a WinMac on this Mac, or from the folder you name
   einrichten.py downloads [--json]           everything Setup loads on a Mac that has nothing yet; loads nothing
 
@@ -31,7 +32,9 @@ without asking again and says so. Whoever once said no to such a download does n
 asks again.
 FSR 4, title and replacements are also found without an option in ~/Library/Application Support/WinMac-Hybrid/nur-lokal. "private"
 puts them there: it copies what is missing, asks where something differs, and never overwrites or deletes anything (README.md).
-If a WinMac on this Mac has the FSR 4 runtime, Setup copies it by itself and tests it on your graphics chip before it is used.
+If a WinMac on this Mac has the FSR 4 runtime, Setup copies it by itself and tests it on your graphics chip before it is used. "amd" loads it
+where there is none, and AMD Redstone. Nothing of either is part of this repository (fsr4_netz.py, redstone.py). After an update Setup makes the
+Redstone files again from what is there, without a question and without a download.
 
 Nothing else is downloaded without your yes: one list names what, from where and how big, and asks once. Programs of Apple and others
 are not part of this repository; they come from their makers or from your own installations. Apple's toolkit only you can download;
@@ -68,11 +71,14 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, str(HIER))
 import eigenes                                                       # noqa: E402
 import ersatz                                                        # noqa: E402
+import fsr4_netz                                                     # noqa: E402
 import korrekturen                                                   # noqa: E402
 import lader                                                         # noqa: E402
 import laufzeit                                                      # noqa: E402
 import notizen                                                       # noqa: E402
+import redstone                                                      # noqa: E402
 import strahlen                                                      # noqa: E402
+import stuecke                                                       # noqa: E402
 import wine_bau                                                      # noqa: E402
 
 REPO = HIER.parents[1]
@@ -104,6 +110,8 @@ FSR4_PROBE = REPO/'tools/macos/fsr4/smoke.sh'                         # rechnet 
 FSR4_PROBE_S = 180                                                   # so lange darf sie dauern; hier waren es 10 Sekunden
 FSR4_MESSEN = REPO/'tools/macos/fsr4/tune.sh'                         # misst, welche unserer Wege durch FSR 4 auf diesem Chip schneller sind, etwa 5 Sekunden
 FSR4_WEGE = 'fsr4-ways.json'                                          # das Ergebnis, neben unserem Programm. Der Starter liest es (kern/messlauf.py)
+REDSTONE_PROBE_S = 300                                               # die Probe von Redstone baut ein kleines Programm, uebersetzt einmal alle Rechenschritte und rechnet ein paar Bilder
+AMD_PLATZ_GB = 0.5                                                   # so viel braucht "amd" zwischendurch, danach bleiben rund 40 MB
 
 
 # Zeilen mit Haken im Fenster der App, und welcher Schritt zu welcher gehoert. Was hier nicht steht, ist das Bauen selbst ('version').
@@ -685,6 +693,14 @@ class Mac:
         da = [o for o in laufzeit.hier() if laufzeit.fassung(o) not in nein and (o.resolve() == ort if ort else not os.path.lexists(self.heim/'nur-lokal/fsr4'))]
         return next((o for o in da if laufzeit.kennt(o)), next(iter(da), None))
 
+    @property
+    def redstone(self):
+        return self.heim/'nur-lokal'/redstone.ORDNER
+
+    def amd_fehlt(self):
+        """Was "amd" holen wuerde: ['fsr4', 'redstone'], einer davon oder nichts. Redstone nur, wenn der Umwandler zu dieser Fassung gehoert."""
+        return ['fsr4']*(not self.fsr4_ok(self.eigenes('fsr4')))+['redstone']*(redstone.moeglich() and not redstone.bereit(self.redstone))
+
     def liste(self):
         """Alle Pruefungen als [{id, name, stand: ok|missing|you|optional|blocked, text}]"""
         d = self.geraet()
@@ -745,11 +761,17 @@ class Mac:
         fsr, self.fsr4_geht = self.eigenes('fsr4'), o['fsr4']['geht'] != 'nein'
         ok = self.fsr4_geht and self.fsr4_ok(fsr)
         dort = None if ok or not self.fsr4_geht else self.fsr4_dort()
-        dazu('fsr4', 'FSR 4 (optional)', 'blocked' if not self.fsr4_geht else 'ok' if ok else 'optional', o['fsr4']['grund'] if not self.fsr4_geht else
-             'Your runtime folder is there.' if ok else 'Setup copies the runtime from the WinMac on this Mac (%s).' % kurz(dort) if dort else
-             'The runtime in %s cannot be used: it is not complete, or a version HybridMac does not know.' % kurz(fsr) if fsr else
-             "Needs AMD's runtime, which may not be passed on here. Setup takes it from a WinMac on this Mac that has FSR 4, or from a folder you name: "
-             './Start.command fsr4 FOLDER. Without it MetalFX or the game itself scales the picture.')
+        satz = ('Your runtime folder is there.' if ok else 'Setup copies the runtime from the WinMac on this Mac (%s).' % kurz(dort) if dort else
+                'The runtime in %s cannot be used: it is not complete, or a version HybridMac does not know.' % kurz(fsr) if fsr else
+                'Not there. ./Start.command amd gets it from AMD and the author of the Metal port and asks first. Or name a folder that has it: '
+                './Start.command fsr4 FOLDER. Without it MetalFX or the game itself scales the picture.')
+        mit, bereit = redstone.moeglich(), redstone.bereit(self.redstone)
+        if mit:
+            satz = 'FSR 4: %s Redstone: %s' % (satz[0].lower()+satz[1:] if satz.startswith(('Your', 'Not')) else satz, 'ready.' if bereit else
+                                              'Setup makes it again for this version.' if redstone.pruefen(self.redstone) == 'alt' else
+                                              'not there. ./Start.command amd gets it from AMD (%s) and asks first. Without it MetalFX makes the pictures in between.' % groesse(redstone.DLL.byte))
+        dazu('fsr4', 'FSR 4 and Redstone (optional)' if mit else 'FSR 4 (optional)', 'blocked' if not self.fsr4_geht else 'ok' if ok and (bereit or not mit) else 'optional',
+             satz if self.fsr4_geht else o['fsr4']['grund'], **(dict(redstone='ready' if bereit else 'missing') if mit else {}))
         return dict(v=1, geraet=g, optionen=d['optionen'], teile=aus)
 
     def wine_satz(self, aus):
@@ -892,7 +914,7 @@ class Setup:
         t = time.monotonic()
         try:
             x = tun()
-        except (wine_bau.Kaputt, lader.Fehler) as e:
+        except (wine_bau.Kaputt, lader.Fehler, redstone.Fehler) as e:
             raise Abbruch(str(e)) from e
         sek = time.monotonic()-t
         d = lies_json(p, {}) or {}
@@ -1030,7 +1052,7 @@ class Setup:
         if ort or not self.fsr4() or not laufzeit.ganz(self.fsr4()):
             da = laufzeit.aus(ort) if ort else laufzeit.hier()
             if not da:
-                raise DuBistDran('There is no WinMac with FSR 4 on this Mac. Name the folder of the runtime: ./Start.command fsr4 FOLDER')
+                raise DuBistDran('There is no WinMac with FSR 4 on this Mac. ./Start.command amd gets it from its makers. Or name the folder of the runtime: ./Start.command fsr4 FOLDER')
             o = laufzeit.beste(da, kurz(ort or ''))
             if o.resolve() != hier.resolve() and not laufzeit.enthalten(o, hier):
                 self.fsr4_nehmen(o)
@@ -1038,10 +1060,201 @@ class Setup:
             self.fsr4_hier = True
         if not fassung_ganz(self.heim/'fassungen'/str(self.m.pfade.get('fassung'))):
             return 'The FSR 4 runtime is ready. Next: run Setup. It builds it in.', True
+        return 'FSR 4 is built in. It counts from the next start on.'+self.fsr4_dazu(), False
+
+    def fsr4_dazu(self):
+        """Den Adapter in die Bruecke bauen und umschalten. Rueckgabe: was dazu noch zu sagen ist"""
         vorher, k = self.m.pfade.get('fassung'), self.bauen()
         neu = self.umschalten(k)
-        return 'FSR 4 is built in. It counts from the next start on.%s%s%s' % (
-            '' if k == vorher else ' Version %s is in use now.' % k, ' The shaders have to be prepared again.' if neu else '', '' if self.m.notizen() != 'fehlt' else ' With Series X the game also needs title notes for it: run Setup again, it can get them. With Series S it does not.'), False
+        return '%s%s%s' % ('' if k == vorher else ' Version %s is in use now.' % k, ' The shaders have to be prepared again.' if neu else '',
+                           '' if self.m.notizen() != 'fehlt' else ' With Series X the game also needs title notes for it: run Setup again, it can get them. With Series S it does not.')
+
+    # -- FSR 4 und AMD Redstone von ihren Urhebern: ein Befehl, ein Knopf --
+    @property
+    def geladen(self):
+        """Was "amd" gerade laedt. Bleibt nach einem Abbruch liegen, damit es dort weitergeht, und ist nach dem letzten Schritt wieder weg"""
+        return self.heim/'geladen'
+
+    @property
+    def spirv_cross(self):
+        return self.heim/'werkzeug/spirv-cross'
+
+    def amd_posten(self, was):
+        """Die Zeilen der Frage: was, woher, wie viel, wie in posten()"""
+        zeile = lambda kennung, kurz, was, woher, x: dict(id=kennung, kurz=kurz, was=was, woher=woher, mb=max(0.1, round(stuecke.ladbar(x)/1e6, 1)), dateien=[
+            dict(datei=s.name, adresse=s.adresse, byte=stuecke.laenge(s)) for s in x])
+        return [zeile('amd-fsr4', 'FSR 4', "FSR 4: AMD's model and its Metal port", 'AMD and the author of the port on GitHub', fsr4_netz.alle())]*('fsr4' in was)+[
+            x for x in (zeile('amd-redstone', 'AMD Redstone', "Redstone: the frame generation file of AMD's FidelityFX SDK", 'AMD on GitHub', [redstone.DLL, redstone.LIZENZ]),
+                        *[zeile('spirv-cross', 'SPIRV-Cross', 'Source code of SPIRV-Cross, only if this Mac has none that fits', 'Khronos on GitHub', redstone.khronos())]*(not self.spirv_cross.is_file())) if 'redstone' in was]
+
+    def amd_fragen(self, was):
+        """EINE Frage: was es ist, woher es kommt, wie gross es ist, unter welcher Lizenz es steht. True = ja"""
+        liste, g = self.amd_posten(was), self.m.geraet()['geraet']
+        gross = {x['id']: mb(x['mb']) for x in liste}
+        zeilen = []
+        if 'fsr4' in was:
+            zeilen.append("FSR 4 makes a sharp large picture out of a small one. AMD's model comes from AMD, the Metal port from its author, both on GitHub, %s." % ('under 1 MB' if liste[0]['mb'] < 1 else gross['amd-fsr4']))
+        if 'redstone' in was:
+            zeilen.append('Redstone makes pictures in between with a neural network. It comes in one file from AMD on GitHub, %s. Setup converts what it needs for Metal on this Mac and deletes the file.%s' % (
+                gross['amd-redstone'], " If the converter SPIRV-Cross is missing, its source comes from Khronos on GitHub, %s." % gross['spirv-cross'] if 'spirv-cross' in gross else ''))
+        zeilen.append('HybridMac contains none of this. Licences: MIT for these files of AMD%s%s.%s' % (' and for the port'*('fsr4' in was), ', Apache 2.0 for SPIRV-Cross'*('spirv-cross' in gross), (
+            " Some steps of the port were made from AMD's Windows driver, which has no open licence.")*('fsr4' in was)))
+        if 'redstone' in was and (g.get('familie') or 1010) < 1010:
+            zeilen.append('Your chip is older than the M5. Redstone takes much longer there for each picture in between.')
+        name = und(['FSR 4']*('fsr4' in was)+['AMD Redstone']*('redstone' in was))
+        return self.r.gefragt('amd', '\n\n'.join(zeilen), title='Get %s?' % name, yes='Download', no='Not now', posten=liste)
+
+    def amd_holen(self):
+        """Der Knopf "Get FSR 4 and Redstone": holt, was fehlt, prueft es auf der Karte und baut es ein. Geht eines nicht, wird das andere trotzdem fertig.
+        Rueckgabe: (ein Satz, muss Setup noch laufen?)"""
+        grund = next(x['grund'] for x in self.m.liste()['optionen'] if x['id'] == 'fsr4')      # liste() sagt auch, was dieser Chip kann
+        if not self.m.fsr4_geht:
+            raise Abbruch('FSR 4 and Redstone do not run on this Mac. %s' % grund)
+        fehlt, fehler, netz = self.m.amd_fehlt(), [], []
+        if not fehlt:
+            return 'FSR 4%s there already. Nothing was downloaded.' % (' and Redstone are' if redstone.moeglich() else ' is'), False
+        dort = self.m.fsr4_dort() if 'fsr4' in fehlt else None
+        dort = dort if dort and laufzeit.kennt(dort) else None        # ein WinMac auf diesem Mac hat FSR 4: eine Kopie statt eines Downloads
+        hier = 'redstone' in fehlt and redstone.pruefen(self.m.redstone) in ('gut', 'alt')      # AMDs Teile liegen schon da, nur das Gemachte passt nicht
+        laden = ['fsr4']*('fsr4' in fehlt and not dort)+['redstone']*('redstone' in fehlt and not hier)
+        if laden:
+            if self.m.frei_gb() < AMD_PLATZ_GB:
+                raise Abbruch('%.1f GB free. This needs about %.1f GB for a moment. Nothing was downloaded.' % (self.m.frei_gb(), AMD_PLATZ_GB))
+            if not self.amd_fragen(laden):
+                return 'Nothing was downloaded. The game runs as before.', False
+
+        def versuche(name, tun, mit_netz):
+            if mit_netz and netz:                                     # GitHub antwortete schon beim ersten nicht
+                return False
+            try:
+                tun()
+                return True
+            except BrokenPipeError:                                   # Fenster ist weg, niemand hoert mehr zu
+                raise
+            except stuecke.Netz as e:
+                netz.append('GitHub could not be reached. %s' % e)
+            except (Abbruch, stuecke.Fehler, redstone.Fehler, eigenes.Fehler, OSError, ValueError) as e:
+                fehler.append('%s: %s' % (name, als_satz(e).rstrip('.')+'.'))
+                self.r.sag('note', fehler[-1], id='amd')
+            return False
+        fsr = 'fsr4' in fehlt and versuche('FSR 4', lambda: self.fsr4_holen(dort), not dort)
+        rot = 'redstone' in fehlt and versuche('AMD Redstone', lambda: self.redstone_holen(hier), not hier)
+        if not netz and not fehler:
+            stuecke.weg(self.geladen)
+        ganz = fassung_ganz(self.heim/'fassungen'/str(self.m.pfade.get('fassung')))
+        satz = self.fsr4_dazu() if fsr and ganz else ''
+        gut = und(['FSR 4']*bool(fsr)+['AMD Redstone']*bool(rot))
+        fertig = '%s %s ready.' % (gut, 'are' if fsr and rot else 'is') if gut else ''
+        if netz or fehler:
+            raise Abbruch(' '.join(filter(None, [fertig, *fehler, *netz, 'Nothing half finished is used. Try again: it goes on where it stopped.'])))
+        return fertig+(' Next: run Setup.' if not ganz else ' It counts from the next start on.' if not (fsr and rot) else ' They count from the next start on.')+satz, not ganz
+
+    def amd_laden(self, name, titel, was):
+        """Ein Schritt nur zum Laden. Was schon da ist, kommt nicht noch einmal. Ein Netzfehler bleibt einer (versuche)."""
+        fehler, was = [], [s for s in was if not stuecke.da(self.geladen, s)]
+        if not was:
+            return
+
+        def tun():
+            try:
+                stuecke.holen(was, self.geladen, lambda text: self.r.sag('note', text))
+            except stuecke.Fehler as e:
+                fehler.append(e)
+        self.schritt(name, '%s (%s)' % (titel, mb(max(0.1, stuecke.ladbar(was)/1e6))), tun)
+        if fehler:
+            raise fehler[0]
+
+    def fsr4_holen(self, dort):
+        """Die Laufzeit aus dem WinMac `dort`, sonst von ihren Urhebern. Danach derselbe Weg: Kopie, Probe auf der Karte, umbenennen"""
+        if not dort:
+            self.amd_laden('fsr4-load', "Loading FSR 4 from AMD and the port's author", fsr4_netz.alle())
+            dort = fsr4_netz.stellen(self.geladen, self.geladen/'fsr4')
+            if not laufzeit.kennt(dort) or not laufzeit.ganz(dort):
+                raise Abbruch('The loaded files do not fit together. They are not used.')
+        self.fsr4_nehmen(dort)
+        self.fsr4_nur_hier()                                          # ein Ort, den --fsr4 einmal nannte, gilt nicht mehr
+        self.fsr4_hier = True
+
+    def redstone_holen(self, hier):
+        """Aus AMDs Datei, oder ohne Netz aus dem, was davon schon hier liegt"""
+        if not hier:
+            self.amd_laden('redstone-load', 'Loading AMD Redstone from AMD', [redstone.DLL, redstone.LIZENZ])
+        quelle = self.m.redstone if hier else stuecke.ort(self.geladen, redstone.DLL)
+        try:
+            self.redstone_machen(quelle)
+        except redstone.AndererUebersetzer:
+            self.amd_laden('spirv-load', 'Loading the source of SPIRV-Cross from Khronos', redstone.khronos())
+            self.schritt('spirv-cross', 'Building SPIRV-Cross', lambda: redstone.uebersetzer_bauen(self.geladen, self.spirv_cross, self.heim/'protokolle/spirv-cross.log'))
+            self.redstone_machen(quelle)
+
+    def redstone_machen(self, quelle):
+        """Umwandeln, auf der Karte proben, dann erst bekommt der Ordner seinen Namen"""
+        ziel, fremd = self.m.redstone, []
+        wird = ziel.with_name(ziel.name+'.wird')
+
+        def umwandeln():
+            try:
+                redstone.umwandeln(quelle, wird, self.spirv_cross)
+                redstone.lizenz(self.geladen, ziel, wird)
+            except redstone.AndererUebersetzer as e:
+                fremd.append(e)
+        try:
+            wird.parent.mkdir(parents=True, exist_ok=True)
+            self.schritt('redstone', 'Converting AMD Redstone for this Mac', umwandeln)
+            if fremd:
+                raise fremd[0]
+            self.schritt('redstone-test', 'Testing AMD Redstone on this graphics chip', lambda: self.redstone_proben(wird))
+            if redstone.pruefen(wird) != 'gut':
+                raise Abbruch('The converted files are not complete. They are not used.')
+            if os.path.lexists(ziel) and not (ziel/redstone.MARKE).is_file() and not (ziel/'amd/model.bin').is_file():
+                self.weglegen(ziel)                                   # etwas anderes, das nur so heisst
+            redstone.tauschen(wird, ziel)
+        finally:
+            shutil.rmtree(wird, ignore_errors=True)
+
+    def redstone_proben(self, o):
+        log, g = self.heim/'protokolle/redstone-test.log', self.m.geraet()['geraet']
+
+        def antwort():
+            try:
+                return redstone.antwort(log.read_text(encoding='utf-8', errors='replace'))
+            except OSError:
+                return {}
+        log.unlink(missing_ok=True)
+        try:
+            self.rufe(['/bin/sh', redstone.PROBE, o, '--json'], self.umgebung(), 'redstone-test', REDSTONE_PROBE_S)
+        except Abbruch as e:
+            raise Abbruch('AMD Redstone does not compute as expected on this graphics chip: %s' % antwort()['why'], log) if antwort().get('why') else e from e
+        d = antwort()
+        if d.get('ok') is not True:
+            raise Abbruch('The test of AMD Redstone gave no result. See %s' % log, log)
+        redstone.eintragen(o, dict({n: d[n] for n in ('ok', 'way', 'ms', 'build_s') if n in d}, chip=g.get('chip'), macos=g.get('macos')))
+
+    def redstone_erneuern(self):
+        """Nach jedem Setup-Lauf und jedem Update: Passt der Ordner nicht zu dieser Fassung, wird er aus amd/ neu gemacht, ohne Frage und ohne Netz. Kam er von
+        einem anderen Mac, wird er hier einmal geprobt. Klappt das nicht, laeuft alles weiter, nur ohne Redstone."""
+        ziel = self.m.redstone
+        try:
+            redstone.aufraeumen(ziel)
+            if not redstone.moeglich() or not (ziel/'amd/model.bin').is_file():
+                return
+            lage, probe, chip = redstone.pruefen(ziel), redstone.lesen(ziel).get('tested') or {}, self.m.geraet()['geraet'].get('chip')
+            if lage == 'gut' and probe.get('chip') == chip:
+                return
+            if lage == 'gut':
+                try:
+                    self.schritt('redstone-test', 'Testing AMD Redstone on this graphics chip', lambda: self.redstone_proben(ziel))
+                except Abbruch as e:
+                    redstone.eintragen(ziel, dict(ok=False, chip=chip, why=str(e)[:300]))
+                    raise
+                return
+            self.redstone_machen(ziel)
+        except BrokenPipeError:
+            raise
+        except redstone.AndererUebersetzer:
+            self.r.sag('note', 'AMD Redstone has to be made again for this version, and the right SPIRV-Cross for that is missing. Get it with "Get AMD Redstone" or ./Start.command amd. Until then MetalFX makes the pictures in between.', id='redstone')
+        except (Abbruch, redstone.Fehler, OSError, ValueError) as e:
+            self.r.sag('note', 'AMD Redstone is not ready, everything else is. %s Until then MetalFX makes the pictures in between.' % als_satz(e), id='redstone')
 
     # -- Vorbedingungen und Downloads (jeder mit Frage) --
     def geeignet(self):
@@ -1691,6 +1904,7 @@ class Setup:
         self.m.pfade = d
         if k == baum_kennung():                                       # Auf dem Weg zurueck gehoeren wartende Programme zur anderen Fassung
             self.strahlen_einsetzen()
+            self.redstone_erneuern()
         return shader_neu
 
     def privates(self):
@@ -1740,7 +1954,7 @@ class Setup:
 
     def regeln(self, quelle, ziel):
         """(Teile, die nicht mitkommen, Teile, denen das hier Gebaute Platz macht) fuer das, was auch Setup selbst macht: die Raytracing-Programme und
-        die Korrekturen. Was in beiden Ordnern Setup gemacht hat, bleibt, wie es hier ist; Eigenes geht ihm vor."""
+        die Korrekturen, dazu Redstone. Was in beiden Ordnern Setup gemacht hat, bleibt, wie es hier ist; Eigenes geht ihm vor."""
         def gebaut(o):
             x = lies_json(o/GEBAUT)
             if o.name == korrekturen.ORDNER:
@@ -1759,6 +1973,8 @@ class Setup:
             if teil in eigenes.teile(quelle) and teil in eigenes.teile(ziel) and (gebaut(q) or gebaut(z)):      # was Setup gebaut hat, baut es auch hier
                 ohne.append(teil)
                 tausch += [teil]*(not gebaut(q) and taugt(q))         # ein halber Satz ersetzt keinen ganzen
+        if redstone.ORDNER in eigenes.teile(quelle) and redstone.ORDNER in eigenes.teile(ziel):      # beide sind aus derselben Datei von AMD gemacht
+            ohne.append(redstone.ORDNER)
         return ohne, tausch
 
     def toolkit_dazu(self, quelle):
@@ -1874,11 +2090,13 @@ class Setup:
         """Was ein abgebrochener Lauf halb fertig liegen liess (Strom weg, Programm beendet), bis zu 2 GB. Nur Namen, die Setup selbst
         vergibt, und nur unter der Sperre: Dann arbeitet gerade niemand daran."""
         h, original = self.heim, self.heim/'nur-lokal/original'/ersatz.PFAD
-        reste = [*(p for o in ('fassungen', 'wine', 'wine-arm') for p in (h/o).glob('*.wird')), h/'nur-lokal/ersatz.wird', h/'nur-lokal'/WARTET, h/'nur-lokal/fsr4.wird', original.with_name(original.name+'.wird'),
+        reste = [*(p for o in ('fassungen', 'wine', 'wine-arm') for p in (h/o).glob('*.wird')), h/'nur-lokal/ersatz.wird', h/'nur-lokal'/WARTET, h/'nur-lokal/fsr4.wird', h/'nur-lokal/redstone.wird', original.with_name(original.name+'.wird'),
                  self.m.apple.with_name('lib.wird'), h/'bau.noindex', *h.glob('tmp????????.wird')]
         reste = [p for p in reste if p.is_dir() and not p.is_symlink()]
+        reste += [p for p in [self.geladen] if p.is_dir() and time.time()-p.stat().st_mtime > 14*86400]      # ein Download, den zwei Wochen lang niemand fortsetzte
         for p in reste:
             shutil.rmtree(p, ignore_errors=True)
+        redstone.aufraeumen(self.m.redstone)
         if reste:
             self.r.sag('note', 'removed what a stopped run had left half finished')
 
@@ -1923,19 +2141,22 @@ def tun(a, r, wahl):
         raise Abbruch('Which version? "versions" lists them.')
     if a.tun == 'private':
         with allein(s.m) if a.id else contextlib.nullcontext():
+            hatte = (s.m.redstone/redstone.MARKE).is_file()
             satz = s.privat_holen(a.id) if a.id else 'Your private folder %s.' % ('has: '+eigenes.namen(eigenes.teile(s.heim/'nur-lokal')) if eigenes.teile(s.heim/'nur-lokal') else 'is empty')
             dann, noetig = s.nachher()
+            if a.id and not hatte:                                    # kam mit: Diese Grafikkarte hat es noch nicht gerechnet
+                s.redstone_erneuern()
         if a.id:
             s.rest_der_shader()
         r.sag('done', '%s %s' % (satz, dann) if a.id else satz, found=[eigenes.TEILE[x] for x in eigenes.teile(s.heim/'nur-lokal')], setup=noetig)
         return
-    if a.tun in ('run', 'build', 'bauen', 'fsr4'):
+    if a.tun in ('run', 'build', 'bauen', 'fsr4', 'amd'):
         s.geeignet()
     with allein(s.m, 20 if r.fenster else 0):
-        if a.tun in ('run', 'build', 'bauen', 'fsr4'):
+        if a.tun in ('run', 'build', 'bauen', 'fsr4', 'amd'):
             s.reste_weg()
-        if a.tun == 'fsr4':
-            satz, noetig = s.fsr4_einbauen(a.id)
+        if a.tun in ('fsr4', 'amd'):
+            satz, noetig = s.fsr4_einbauen(a.id) if a.tun == 'fsr4' else s.amd_holen()
             r.sag('done', satz, setup=noetig)
             return
         if a.tun == 'run':
@@ -1961,8 +2182,8 @@ def tun(a, r, wahl):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument('tun', choices=['check', 'run', 'build', 'bauen', 'versions', 'fassungen', 'switch', 'umschalten', 'remove', 'private', 'fsr4', 'downloads'],
-                    metavar='check|run|build|versions|switch|remove|private|fsr4|downloads')
+    ap.add_argument('tun', choices=['check', 'run', 'build', 'bauen', 'versions', 'fassungen', 'switch', 'umschalten', 'remove', 'private', 'fsr4', 'amd', 'downloads'],
+                    metavar='check|run|build|versions|switch|remove|private|fsr4|amd|downloads')
     ap.add_argument('id', nargs='?', metavar='ID|PATH')
     ap.add_argument('--json', action='store_true', help='one JSON object per line')
     orte = ('gptk', 'crossover', 'private', 'fsr4', 'title', 'replacements')

@@ -41,6 +41,7 @@ import korrekturen                                                   # noqa: E40
 import lader                                                         # noqa: E402
 import laufzeit                                                      # noqa: E402
 import notizen                                                       # noqa: E402
+import redstone                                                      # noqa: E402
 import strahlen                                                      # noqa: E402
 import test_korrekturen                                              # noqa: E402
 import test_notizen                                                  # noqa: E402
@@ -386,7 +387,8 @@ class Ausgedacht(unittest.TestCase):
     def setUp(self):
         t = tempfile.TemporaryDirectory()
         self.addCleanup(t.cleanup)
-        for m in (mock.patch.dict(os.environ, WINMAC_HYBRID_PFADE=str(Path(t.name).resolve()/'pfade.json')), mock.patch.object(laufzeit, 'kennt', lambda o: True)):
+        for m in (mock.patch.dict(os.environ, WINMAC_HYBRID_PFADE=str(Path(t.name).resolve()/'pfade.json')), mock.patch.object(laufzeit, 'kennt', lambda o: True),
+                  mock.patch.object(redstone, 'UMWANDELN', Path(t.name)/'convert.py')):      # Redstone hat seine eigenen Pruefungen (test_amd.py)
             m.start()
             self.addCleanup(m.stop)
 
@@ -1625,6 +1627,7 @@ class FSR4(Ausgedacht):
 class EigenerOrdner(Ausgedacht):
     """Den privaten Ordner eines anderen Macs uebernehmen: zusammenfuehren, bei Unterschieden fragen, nie etwas ueberschreiben oder loeschen"""
     INHALT = {'titel.toml': 't', 'schattenliste.txt': 's', 'nativ/bridge.patch.gz': 'n', 'fsr4/src/a.metal': 'a', 'fsr4/build/x/bindings.json': '{"b": 1, "initializer": "/dort"}',
+              'redstone/redstone.json': '{}', 'redstone/amd/model.bin': 'm',
               'korrekturen/korrekturen.txt': 'k', 'original/x/a.rs': 'r'}
 
     def setUp(self):
@@ -1666,7 +1669,7 @@ class EigenerOrdner(Ausgedacht):
         for ort in (self.quelle, self.quelle.parent, self.aussen, self.quelle/'fsr4', self.quelle/'titel.toml'):
             code, z, fragen = self.hole(ort)
             self.assertEqual((code, fragen, z['setup'], list(z['found'])), (0, [], True, list(eigenes.TEILE.values())), ort)
-            self.assertIn('Taken over: title notes, list for the shadows, ray tracing programs, FSR 4 runtime, hand-written shaders, fixes for water and fog, files of the original WinMac.', z['text'])
+            self.assertIn('Taken over: title notes, list for the shadows, ray tracing programs, FSR 4 runtime, AMD Redstone, hand-written shaders, fixes for water and fog, files of the original WinMac.', z['text'])
             self.assertEqual(self.alles(self.ziel), self.alles(self.quelle))
             self.assertIn('Nothing was changed', self.hole(ort)[1]['text'])                      # noch einmal: es ist schon alles da
             e.shutil.rmtree(self.ziel)
@@ -1690,7 +1693,7 @@ class EigenerOrdner(Ausgedacht):
         code, z, fragen = self.hole(antwort='no\n')
         self.assertEqual((code, len(fragen), fragen[0]['yes'], fragen[0]['no']), (0, 1, 'Take the chosen ones', 'Keep mine'))
         self.assertIn('not the same: title notes, FSR 4 runtime.', fragen[0]['text'])
-        self.assertIn('Taken over: ray tracing programs, hand-written shaders, fixes for water and fog, files of the original WinMac. Kept as they are: title notes, FSR 4 runtime.', z['text'])
+        self.assertIn('Taken over: ray tracing programs, AMD Redstone, hand-written shaders, fixes for water and fog, files of the original WinMac. Kept as they are: title notes, FSR 4 runtime.', z['text'])
         self.assertEqual({k: v for k, v in self.alles(self.ziel).items() if k in eigen}, eigen)
         code, z, fragen = self.hole(antwort='yes\n')
         da = self.alles(self.ziel)

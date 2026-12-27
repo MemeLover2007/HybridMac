@@ -14,6 +14,7 @@ Runs with Apple's own Python (/usr/bin/python3, 3.9 or newer), without extra pac
   starter.py logs    list|show|pack|note|share|report|upload|delete      share: a message to HybridMac about a log, filled in. Only you can send it
   starter.py update  status|check|auto|install|switch|back|original
   starter.py private [FOLDER]          take over the private folder of another Mac, or say what yours has
+  starter.py amd                       get FSR 4 and AMD Redstone from their makers, as far as they are missing; asks first
   starter.py fsr4 [FOLDER]             take over the FSR 4 runtime of a WinMac on this Mac, or of the folder you name, and build it in
   starter.py setup   [options]         build what is missing here, for example the Hybrid. Asks once, before it downloads anything
   starter.py alias   [0|1|2|3|auto]    for a test when the graphics chip hangs: how memory with two addresses is kept the same (docs/tuning.md)
@@ -437,7 +438,7 @@ def aktualisieren(args):
 
 def einrichten(args):
     """Die Arbeit macht tools/einrichten, mit denselben Fragen im Terminal und im Fenster"""
-    worte = [args.tun, *([args.path] if args.path else []), *(['--json'] if args.json else [])] if args.tun in ('private', 'fsr4') else ['run', *args.rest]
+    worte = [args.tun, *([args.path] if args.path else []), *(['--json'] if args.json else [])] if args.tun in ('private', 'fsr4', 'amd') else ['run', *args.rest]
     os.execve(sys.executable, [sys.executable, '-I', '-B', '-u', str(EINRICHTEN), *worte],
               dict(os.environ, **({'WINMAC_HYBRID_PFADE': str(Path(args.pfade).absolute())} if args.pfade else {})))
 
@@ -517,6 +518,9 @@ def parser():
         q.add_argument('path', nargs='?', metavar='FOLDER')
         q.add_argument('--json', action='store_true', help='one line of JSON per message')
         q.set_defaults(los=einrichten)
+    q = u.add_parser('amd', help='FSR 4 and AMD Redstone from their makers, as far as they are missing')
+    q.add_argument('--json', action='store_true', help='one line of JSON per message')
+    q.set_defaults(los=einrichten, path=None)
     q = u.add_parser('setup', help='build what is missing on this Mac', prefix_chars='\0', add_help=False)      # reicht auch alles mit -- weiter
     q.add_argument('rest', nargs='*')
     q.set_defaults(los=einrichten)

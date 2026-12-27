@@ -61,6 +61,7 @@ struct LogSheet: View {
     @Held private var sharing: Bool
     @Held private var working = false
     @Held private var sent: String?
+    @Held private var refused: String?          // these words could not be saved. "Done" says so once, and then it closes all the same
 
     private let room: CGFloat
 
@@ -103,6 +104,7 @@ struct LogSheet: View {
     private var parts: some View {
         VStack(alignment: .leading, spacing: Look.Sheet.gap) {
             if let trouble = starter.trouble { WentWrong(trouble) }
+            if let notice = starter.notice { WentWrong(notice) }        // something here did not work. The window itself may only say so once this sheet is gone
             Text(log.line).fontWeight(.bold).monospacedDigit().padding(.top, -2.pt)
             field(above: Look.Field.roomy)
             VStack(alignment: .leading, spacing: Look.Sheet.between) {
@@ -174,7 +176,7 @@ struct LogSheet: View {
         }
     }
 
-    private func done() { Task { if await saveNote() { starter.openLog = nil } } }
+    private func done() { Task { if await saveNote() || refused == note { starter.openLog = nil } else { refused = note } } }
 
     @discardableResult
     private func saveNote() async -> Bool {

@@ -520,6 +520,25 @@ extension Click {
         try session(["{\"art\": \"end\", \"code\": 0, \"text\": \"The game has ended.\"}", "{\"art\": \"dropout\", \"text\": \"It dropped out\"}", ready])
         await wait("a dropout is on top of its log") { !starter.busy && starter.openLog != nil }
         check("and nowhere else", starter.notice == nil && starter.trouble?.title == "The graphics chip dropped out")
+
+        // The stand-in can do nothing else. What does not work is said on the sheet itself, and nobody is caught in it: the second "Done" closes it. It is never shown for this
+        let open = starter.openLog!, view = NSHostingView(rootView: LogSheet(log: open).environment(starter)), window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 560, height: 700), styleMask: .borderless, backing: .buffered, defer: false)
+        window.contentView = view
+        view.layoutSubtreeIfNeeded()
+        func fields(_ view: NSView) -> [NSTextField] { (view as? NSTextField).map { [$0] } ?? view.subviews.flatMap(fields) }
+        func done() { _ = window.performKeyEquivalent(with: NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber, context: nil, characters: "\u{1b}", charactersIgnoringModifiers: "\u{1b}", isARepeat: false, keyCode: 53)!) }
+        window.makeFirstResponder(fields(view).first)
+        (window.firstResponder as? NSTextView)?.insertText("It got slow", replacementRange: NSRange(location: NSNotFound, length: 0))
+        await wait("words that cannot be saved are said to be lost") { starter.notice?.title == "The note was not saved" }
+        check("on the sheet itself", Lines(LogSheet(log: open), starter).texts.contains("The note was not saved") && starter.openLog != nil)
+        starter.notice = nil
+        try? await Task.sleep(for: .milliseconds(100))
+        done()
+        await wait("the first Done tries once more and says it again") { starter.notice?.title == "The note was not saved" }
+        try? await Task.sleep(for: .milliseconds(100))
+        check("and the sheet stays", starter.openLog != nil)
+        done()
+        await wait("the second one closes it") { starter.openLog == nil }
     }
 
     /// Every page is there completely in every window that can be set, in all the states that are usual, with a message of two lines above it: nobody has

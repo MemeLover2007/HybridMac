@@ -4,7 +4,7 @@
 
 use std::ops::Range;
 
-use super::shape::{Bits, Shape};
+use super::shape::{Bits, Colour, Shape};
 
 /// The largest movie looked at. The one with the button pictures is far smaller.
 const LARGEST: usize = 1 << 20;
@@ -106,6 +106,7 @@ pub fn tag(code: u16, body: &[u8]) -> Vec<u8> {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Layer {
     pub depth: u16,
+    /// Its colours are those the sprite shows it in.
     pub shape: Shape,
     /// From the shape's own twips to the sprite's.
     pub matrix: [f64; 6],
@@ -205,7 +206,7 @@ impl<'a> Movie<'a> {
         self.defined(id).is_some_and(|(_, tag)| tag.code == DEFINE_SPRITE)
     }
 
-    /// The sprite with this number, when it is one still picture of plain shapes: nothing moves, masks or tints.
+    /// The sprite with this number, when it is one still picture of plain shapes: nothing moves or masks.
     #[must_use]
     pub fn sprite(&self, id: u16) -> Option<Sprite> {
         let (tag, define) = self.defined(id).filter(|(_, t)| t.code == DEFINE_SPRITE)?;
@@ -217,11 +218,13 @@ impl<'a> Movie<'a> {
             }
             shown |= tag.code == SHOW_FRAME;
             if PLACE.contains(&tag.code) {
-                let (depth, character, matrix) = placed(tag.code, self.body(tag))?;
+                let (depth, character, matrix, tint) = placed(tag.code, self.body(tag))?;
                 if layers.iter().any(|l| l.depth == depth) {
                     return None;
                 }
-                layers.push(Layer { depth, shape: self.shape(character)?, matrix, place });
+                let mut shape = self.shape(character)?;
+                shape.fills.iter_mut().for_each(|fill| *fill = tint.of(*fill));
+                layers.push(Layer { depth, shape, matrix, place });
             }
         }
         layers.sort_by_key(|l| l.depth);
@@ -273,22 +276,59 @@ impl<'a> Movie<'a> {
     }
 }
 
-/// How deep, which character and where a placing tag puts it. `None` when it does more than that.
-fn placed(code: u16, body: &[u8]) -> Option<(u16, u16, [f64; 6])> {
+/// What a placing tag does to the colours: each times the first number (256 is one), plus the second.
+struct Tint([(i32, i32); 4]);
+
+impl Tint {
+    const NONE: Self = Self([(256, 0); 4]);
+
+    fn read(bits: &mut Bits) -> Option<Self> {
+        bits.align();
+        let (adds, times) = (bits.get(1)? == 1, bits.get(1)? == 1);
+        let n = bits.get(4)?;
+        let mut tint = Self::NONE;
+        if times {
+            for part in &mut tint.0 {
+                part.0 = bits.signed(n)?;
+            }
+        }
+        if adds {
+            for part in &mut tint.0 {
+                part.1 = bits.signed(n)?;
+            }
+        }
+        Some(tint)
+    }
+
+    fn of(&self, colour: Colour) -> Colour {
+        let mut out = colour;
+        for (value, (times, add)) in out.iter_mut().zip(self.0) {
+            *value = (i32::from(*value) * times / 256 + add).clamp(0, 255) as u8;
+        }
+        out
+    }
+}
+
+/// How deep, which character, where and in what colours a placing tag puts it. `None` when it does more than that.
+fn placed(code: u16, body: &[u8]) -> Option<(u16, u16, [f64; 6], Tint)> {
     const CHARACTER: u8 = 2;
     const MATRIX: u8 = 4;
+    const TINT: u8 = 8;
+    const RATIO: u8 = 0x10;
     const NAME: u8 = 0x20;
-    let still = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
-    let at = |from: usize| Bits::new(body.get(from..).unwrap_or_default()).matrix();
+    /// Of the later tag's own flags: a hint how to keep the picture, nothing that is seen.
+    const KEPT: u8 = 4;
     if code == PLACE[0] {
-        return Some((word(body, 2)?, word(body, 0)?, at(4)?));
+        // This one's colours would follow without a flag; no still picture of the kind has them.
+        return Some((word(body, 2)?, word(body, 0)?, Bits::new(body.get(4..)?).matrix()?, Tint::NONE));
     }
     let flags = *body.first()?;
-    // Moving, tinting, morphing and masking are not for a still picture; in the later tag neither is anything new.
-    if flags & !(MATRIX | NAME) != CHARACTER || (code == PLACE[2] && *body.get(1)? != 0) {
+    if flags & !(MATRIX | TINT | RATIO | NAME) != CHARACTER || (code == PLACE[2] && *body.get(1)? & !KEPT != 0) {
         return None;
     }
     let from = if code == PLACE[2] { 2 } else { 1 };
-    let matrix = if flags & MATRIX != 0 { at(from + 4)? } else { still };
-    Some((word(body, from)?, word(body, from + 2)?, matrix))
+    let mut bits = Bits::new(body.get(from + 4..)?);
+    let matrix = if flags & MATRIX != 0 { bits.matrix()? } else { [1.0, 0.0, 0.0, 1.0, 0.0, 0.0] };
+    let tint = if flags & TINT != 0 { Tint::read(&mut bits)? } else { Tint::NONE };
+    Some((word(body, from)?, word(body, from + 2)?, matrix, tint))
 }

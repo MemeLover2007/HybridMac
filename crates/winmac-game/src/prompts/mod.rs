@@ -98,8 +98,11 @@ fn sprites(movie: &Movie, icons: &Icons) -> Option<HashMap<u32, u16>> {
     Some(found)
 }
 
-/// The movie read as the one with the button pictures: each picture's button, number and sprite number.
-fn pictures<'a>(movie: &'a [u8], icons: &Icons) -> Option<(Movie<'a>, Vec<(Control, u32, u16)>)> {
+/// A picture's button, its number in the notes, and its sprite's number in the movie.
+type Named = (Control, u32, u16);
+
+/// The movie read as the one with the button pictures.
+fn pictures<'a>(movie: &'a [u8], icons: &Icons) -> Option<(Movie<'a>, Vec<Named>)> {
     let movie = Movie::read(movie)?;
     let found = sprites(&movie, icons)?;
     if found.is_empty() || found.len() * 4 < icons.0.len() * QUARTERS {
@@ -132,12 +135,14 @@ fn brightness([r, g, b, a]: Colour) -> f64 {
     (f64::from(r) * 0.3 + f64::from(g) * 0.59 + f64::from(b) * 0.11) * f64::from(a) / (255.0 * 255.0)
 }
 
+/// How far apart two colours are: 1 for black and white. A red letter on black counts although both are dark.
 fn contrast(a: Colour, b: Colour) -> f64 {
-    (brightness(a) - brightness(b)).abs()
+    let part = |c: Colour, n: usize| f64::from(c[n]) * f64::from(c[3]) / (255.0 * 255.0);
+    ((0..3).map(|n| (part(a, n) - part(b, n)).powi(2)).sum::<f64>() / 3.0).sqrt()
 }
 
 /// Colours nearer to each other than this cannot be told apart at a button's size.
-const APART: f64 = 0.35;
+const APART: f64 = 0.3;
 
 fn made(sprite: &Sprite) -> Option<Made> {
     // Each fill of each shape where the sprite shows it, the lowest first.
@@ -234,11 +239,11 @@ pub fn redraw(movie: &[u8], icons: &Icons, look: &Look) -> Result<Vec<u8>, &'sta
         if base.is_none() {
             let letter = made.sign.filter(|s| {
                 let part = (s.bounds[3] - s.bounds[1]) / across(made.ground.bounds);
-                last > 0 && (0.2..0.8).contains(&part) && contrast(s.colour, made.ground.colour) > APART
+                last > 0 && (0.2..0.8).contains(&part)
             });
             (centre, size) = (middle(made.ground.bounds), across(made.ground.bounds));
-            if letter.is_some() {
-                keep = last;
+            if let Some(letter) = letter {
+                (keep, sign) = (last, letter.colour);
             } else {
                 base = Some(draw::disc());
                 (ground, sign) = colours(made, None);

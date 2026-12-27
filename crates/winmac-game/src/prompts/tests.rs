@@ -220,17 +220,15 @@ fn crooked_data_is_refused_and_never_a_crash() {
             let mut bad = good.clone();
             bad[at] = wrong;
             let _ = describe(&bad, &icons);
-            if at % 41 == 0 {
-                if let Ok(new) = redraw(&bad, &icons, &look) {
-                    assert!(is_icon_movie(&new, &icons), "{at}");
-                }
+            if at % 41 == 0 && let Ok(new) = redraw(&bad, &icons, &look) {
+                assert!(is_icon_movie(&new, &icons), "{at}");
             }
         }
     }
 }
 
 #[test]
-fn moving_masking_and_tinting_pictures_are_left_alone() {
+fn moving_and_masking_pictures_are_left_alone() {
     let square = |id| sample::shape(id, &[[9, 9, 9, 255]], &[sample::lines(&[(0, 0), (90, 0), (90, 90), (0, 90)], [0, 1])]);
     let sprite = |tags: &[Vec<u8>]| {
         let movie = sample::movie(&[square(1), square(2), sample::sprite(3, 1, tags), sample::show()]);
@@ -241,8 +239,7 @@ fn moving_masking_and_tinting_pictures_are_left_alone() {
     assert_eq!(sprite(&[one.clone(), sample::show(), sample::place(8, 2, (0, 0))]), None);
     assert_eq!(sprite(&[one.clone(), sample::place(7, 2, (0, 0))]), None);
     assert_eq!(sprite(&[one.clone(), tag(28, &[7, 0]), sample::show()]), None);
-    // Tinted (8), masking (0x40), a character that is not there, and a sprite in a sprite.
-    assert_eq!(sprite(&[tag(26, &[2 | 8, 1, 0, 1, 0, 0])]), None);
+    // Masking (0x40), a character that is not there, and a sprite in a sprite.
     assert_eq!(sprite(&[tag(26, &[2 | 0x40, 1, 0, 1, 0, 9, 0])]), None);
     assert_eq!(sprite(&[sample::place(1, 77, (0, 0))]), None);
     assert_eq!(sprite(&[sample::place(1, 3, (0, 0))]), None);
@@ -250,6 +247,46 @@ fn moving_masking_and_tinting_pictures_are_left_alone() {
     // The oldest and the newest way to place.
     assert_eq!(sprite(&[tag(4, &[1, 0, 5, 0, 0]), tag(70, &[2, 0, 6, 0, 2, 0])]), Some(vec![5, 6]));
     assert_eq!(sprite(&[tag(70, &[2, 1, 6, 0, 2, 0])]), None);
+}
+
+#[test]
+fn a_tint_counts_for_the_colours_a_sign_gets() {
+    let one = sample::shape(1, &[[200, 100, 0, 255]], &[sample::lines(&[(0, 0), (90, 0), (90, 90), (0, 90)], [0, 1])]);
+    // Ten bits a number: the three colours times 128 of 256, alpha times 256, then plus 0, 0, 40 and 0.
+    let bits = "11".to_owned() + "1010" + &"0010000000".repeat(3) + "0100000000" + "0000000000" + "0000000000" + "0000101000" + "0000000000";
+    let bytes = bits.as_bytes().chunks(8).map(|c| c.iter().enumerate().map(|(n, b)| (b - b'0') << (7 - n)).sum::<u8>());
+    let place = tag(26, &[2 | 8, 1, 0, 1, 0].into_iter().chain(bytes).collect::<Vec<_>>());
+    let movie = sample::movie(&[one, sample::sprite(3, 1, &[place, sample::show()]), sample::show()]);
+    assert_eq!(Movie::read(&movie).unwrap().sprite(3).unwrap().layers[0].shape.fills, [[100, 50, 40, 255]]);
+}
+
+#[test]
+fn an_outline_covers_exactly_what_its_drawing_covers() {
+    let key = |name: &str| draw::key(name, 1.1).unwrap();
+    let mut inks = Vec::new();
+    for picture in "ABCDEGKMQRS8&".chars().filter_map(|c| draw::key(&c.to_string(), 1.0)).chain([key("Shift"), key("Left mouse")]) {
+        inks.extend([picture.base, Some(picture.sign), Some(picture.edge)].into_iter().flatten());
+    }
+    for control in [Control::B, Control::Lt, Control::View, Control::Menu] {
+        let picture = draw::playstation(control, 1.0).unwrap();
+        inks.extend([picture.base, Some(picture.sign)].into_iter().flatten());
+    }
+    for ink in inks {
+        let outlines = ink.outlines(0, 1000.0, [0.0; 2]);
+        if outlines.is_empty() {
+            continue;
+        }
+        let shape = Shape::read(&write(1, &[[7; 4]], &outlines, true).unwrap(), 3).unwrap();
+        assert_eq!(shape.fills_right(), Some(true));
+        let shapes = [shape];
+        for n in 0..70 * 60 {
+            let (x, y) = (f64::from(n % 70 - 35) / 50.0 + 0.0031, f64::from(n / 70 - 30) / 50.0 + 0.0017);
+            let depth = ink.distance([x, y]);
+            if depth.abs() > 0.006 {
+                assert_eq!(at(&shapes, x * 1000.0, y * 1000.0).is_some(), depth < 0.0, "{x} {y} {ink:?}");
+            }
+        }
+    }
 }
 
 #[test]
@@ -272,6 +309,8 @@ fn every_letter_and_every_named_key_has_a_drawing_that_stays_on_its_cap() {
         let (cap, sign) = (room(key.base.as_ref().unwrap()), room(&key.sign));
         assert!(sign[0] > cap[0] + 40 && sign[1] > cap[1] + 40, "{name} {sign:?} {cap:?}");
         assert!(sign[2] < cap[2] - 40 && sign[3] < cap[3] - 40, "{name} {sign:?} {cap:?}");
+        // Above the key's front, so the two never meet.
+        assert!(name.ends_with("mouse") || sign[3] < 330, "{name} {sign:?}");
     }
     assert!(draw::key("", 1.0).is_none());
     assert!(draw::key(" ", 1.0).is_none());

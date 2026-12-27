@@ -3,8 +3,6 @@
 //! A drawing is a few strokes and rounded blobs. What they cover together is traced once into closed outlines, so nothing
 //! overlaps in the movie and no font is needed. Lengths are in parts of the disc of a face button, around its middle, y down.
 
-use std::collections::HashMap;
-
 use super::Control;
 use super::shape::{Outline, Spot};
 
@@ -38,6 +36,7 @@ pub(super) struct Picture {
 /// How finely outlines are traced, and how far a corner may move when points are left out.
 const STEP: f64 = 1.0 / 80.0;
 const SLACK: f64 = 0.0012;
+const BLOCK: usize = 6;
 
 fn away(a: Point, b: Point, p: Point) -> f64 {
     let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
@@ -79,17 +78,18 @@ impl Part {
 }
 
 impl Ink {
-    fn of(add: Vec<Part>) -> Self {
-        Self { add, cut: Vec::new() }
-    }
-
-    fn distance(&self, p: Point) -> f64 {
+    #[cfg(test)]
+    pub(super) fn distance(&self, p: Point) -> f64 {
         let nearest = |parts: &[Part]| parts.iter().map(|part| part.distance(p)).fold(f64::MAX, f64::min);
         nearest(&self.add).max(-nearest(&self.cut))
     }
 
+    fn of(add: Vec<Part>) -> Self {
+        Self { add, cut: Vec::new() }
+    }
+
     /// The outlines of what is covered, as fill number `fill`: `size` twips to one, around `middle`.
-    pub(super) fn outlines(&self, fill: usize, size: f64, middle: Point) -> Vec<Outline> {
+    pub(super) fn outlines<'a>(&'a self, fill: usize, size: f64, middle: Point) -> Vec<Outline> {
         let Some(reach) = self.add.iter().map(Part::reach).reduce(|a, b| {
             [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])]
         }) else {
@@ -99,43 +99,69 @@ impl Ink {
         let across = ((reach[2] - left) / STEP) as usize + 3;
         let down = ((reach[3] - top) / STEP) as usize + 3;
         let place = |x: usize, y: usize| [left + x as f64 * STEP, top + y as f64 * STEP];
-        let depth: Vec<f64> = (0..across * down).map(|n| self.distance(place(n % across, n / across))).collect();
-        let value = |x: usize, y: usize| depth[y * across + x];
+        // A distance cannot change faster than the place does: a whole block far from any outline is asked once, and in the
+        // others only the parts count that can be the nearest somewhere in the block.
+        let reach = 0.75 * BLOCK as f64 * STEP;
+        let nearest = |parts: &[&Part], p: Point| parts.iter().map(|part| part.distance(p)).fold(f64::MAX, f64::min);
+        let mut depth = vec![0.0; across * down];
+        for (y0, x0) in (0..down).step_by(BLOCK).flat_map(|y| (0..across).step_by(BLOCK).map(move |x| (y, x))) {
+            let centre = place(x0 + BLOCK / 2, y0 + BLOCK / 2);
+            let near = |parts: &'a [Part]| -> (f64, Vec<&'a Part>) {
+                let far: Vec<(f64, &Part)> = parts.iter().map(|part| (part.distance(centre), part)).collect();
+                let least = far.iter().map(|f| f.0).fold(f64::MAX, f64::min);
+                (least, far.into_iter().filter(|f| f.0 <= least + 2.0 * reach).map(|f| f.1).collect())
+            };
+            let ((added, add), (left_out, cut)) = (near(&self.add), near(&self.cut));
+            let whole = added.max(-left_out);
+            let far = whole.abs() > reach;
+            for y in y0..(y0 + BLOCK).min(down) {
+                for x in x0..(x0 + BLOCK).min(across) {
+                    depth[y * across + x] = if far {
+                        whole
+                    } else {
+                        let p = place(x, y);
+                        nearest(&add, p).max(-nearest(&cut, p))
+                    };
+                }
+            }
+        }
 
-        // Every side of a cell that the outline crosses, and the one it goes to next, with the inside on its right.
-        let mut next: HashMap<(usize, usize, bool), (usize, usize, bool)> = HashMap::new();
+        // Every side of a cell that the outline crosses, and the one it goes to next, with the inside on its right. A side is
+        // twice the number of its left or upper corner, and one more when it is upright.
+        const NONE: usize = usize::MAX;
+        let mut next = vec![NONE; 2 * depth.len()];
+        let mut starts = Vec::new();
         for y in 0..down - 1 {
-            for x in 0..across - 1 {
+            for corner in y * across..y * across + across - 1 {
                 // Clockwise from the upper left: each corner, and the side after it.
-                let round = [
-                    (value(x, y), (x, y, true)),
-                    (value(x + 1, y), (x + 1, y, false)),
-                    (value(x + 1, y + 1), (x, y + 1, true)),
-                    (value(x, y + 1), (x, y, false)),
-                ];
-                let inside = |n: usize| round[n % 4].0 < 0.0;
-                for n in (0..4).filter(|&n| inside(n) && !inside(n + 1)) {
-                    if let Some(back) = (n + 1..n + 4).find(|&m| !inside(m) && inside(m + 1)) {
-                        next.insert(round[n].1, round[back % 4].1);
+                let corners = [corner, corner + 1, corner + 1 + across, corner + across];
+                let inside = corners.map(|n| depth[n] < 0.0);
+                if inside == [inside[0]; 4] {
+                    continue;
+                }
+                let sides = [2 * corner, 2 * (corner + 1) + 1, 2 * (corner + across), 2 * corner + 1];
+                for n in (0..4).filter(|&n| inside[n] && !inside[(n + 1) % 4]) {
+                    if let Some(back) = (n + 1..n + 4).find(|m| !inside[m % 4] && inside[(m + 1) % 4]) {
+                        next[sides[n]] = sides[back % 4];
+                        starts.push(sides[n]);
                     }
                 }
             }
         }
-        let crossing = |(x, y, flat): (usize, usize, bool)| {
-            let (a, b) = (value(x, y), if flat { value(x + 1, y) } else { value(x, y + 1) });
-            let t = a / (a - b);
-            let p = place(x, y);
-            if flat { [p[0] + t * STEP, p[1]] } else { [p[0], p[1] + t * STEP] }
+        let crossing = |side: usize| {
+            let (corner, upright) = (side / 2, side % 2 == 1);
+            let (a, b) = (depth[corner], depth[corner + if upright { across } else { 1 }]);
+            let t = a / (a - b) * STEP;
+            let p = place(corner % across, corner / across);
+            if upright { [p[0], p[1] + t] } else { [p[0] + t, p[1]] }
         };
-        let mut starts: Vec<_> = next.keys().copied().collect();
-        starts.sort_unstable();
         let mut outlines = Vec::new();
         for start in starts {
             let mut points = Vec::new();
             let mut at = start;
-            while let Some(to) = next.remove(&at) {
+            while next[at] != NONE {
                 points.push(crossing(at));
-                at = to;
+                at = std::mem::replace(&mut next[at], NONE);
             }
             let mut corners: Vec<Spot> = simpler(&points)
                 .into_iter()
@@ -258,8 +284,8 @@ fn letter(sign: char) -> Option<(f64, Vec<Vec<Point>>)> {
         '[' => (0.26, vec![vec![[0.26, 0.0], [0.0, 0.0], [0.0, 1.0], [0.26, 1.0]]]),
         ']' => (0.26, vec![vec![[0.0, 0.0], [0.26, 0.0], [0.26, 1.0], [0.0, 1.0]]]),
         '.' => (0.0, vec![vec![[0.0, 1.0], [0.0, 1.0]]]),
-        ',' => (0.1, vec![vec![[0.1, 0.96], [0.0, 1.2]]]),
-        ';' => (0.1, vec![vec![[0.1, 0.45], [0.1, 0.45]], vec![[0.1, 0.96], [0.0, 1.2]]]),
+        ',' => (0.1, vec![vec![[0.1, 0.9], [0.0, 1.1]]]),
+        ';' => (0.1, vec![vec![[0.1, 0.45], [0.1, 0.45]], vec![[0.1, 0.9], [0.0, 1.1]]]),
         '\'' => (0.0, vec![vec![[0.0, 0.0], [0.0, 0.26]]]),
         '`' => (0.14, vec![vec![[0.0, 0.0], [0.14, 0.2]]]),
         '#' => (
@@ -358,9 +384,9 @@ pub(super) fn playstation(control: Control, wide: f64) -> Option<Picture> {
         }
         // The options button: a small upright pill with three lines above it.
         Control::Menu => {
-            let line = |y: f64| Part::Line([-0.2, y], [0.2, y], 0.045);
-            let pill = Part::Line([0.0, 0.1], [0.0, 0.29], 0.17);
-            Some(Picture { base: Some(Ink::of(vec![line(-0.42), line(-0.27), line(-0.12), pill])), ..Picture::default() })
+            let line = |y: f64| Part::Line([-0.17, y], [0.17, y], 0.042);
+            let pill = Part::Line([0.0, 0.14], [0.0, 0.28], 0.2);
+            Some(Picture { base: Some(Ink::of(vec![line(-0.44), line(-0.305), line(-0.17), pill])), ..Picture::default() })
         }
         Control::Other => None,
     }
@@ -384,16 +410,6 @@ pub(super) fn key(name: &str, wide: f64) -> Option<Picture> {
         let points = [[0.0, -0.21], [0.21, 0.02], [0.0, 0.21], [-0.21, 0.02]].map(turned).map(|p| [p[0] + FACE[0], p[1] + FACE[1]]);
         [line(&[points[2], points[0], points[1]]), line(&[points[0], points[3]])].concat()
     };
-    // A mouse from above; the button that is meant is filled (`-1.0` the left one, `1.0` the right one, `0.0` the wheel).
-    let mouse = |button: f64| {
-        let part = |side: f64| {
-            let inside = [[0.078, -0.065], [0.078, -0.235], [0.1, -0.225], [0.135, -0.165], [0.135, -0.065]];
-            Part::Blob(inside.map(|[x, y]| [side * x, y]).to_vec(), 0.04)
-        };
-        let mut cut = vec![slab([0.0, 0.155], [0.172, 0.125], 0.1)];
-        cut.extend([-1.0, 1.0].into_iter().filter(|&side| side != button).map(part));
-        Ink { add: vec![slab([0.0; 2], [0.24, 0.35], 0.21)], cut }
-    };
     let sign = match word.as_str() {
         "" => return None,
         "space" | "spacebar" => {
@@ -414,9 +430,9 @@ pub(super) fn key(name: &str, wide: f64) -> Option<Picture> {
         "right" => arrow(1),
         "down" => arrow(2),
         "left" | "backspace" => arrow(3),
-        "left mouse" => return Some(Picture { base: Some(cap(half)), sign: mouse(-1.0), edge: lip(half) }),
-        "right mouse" => return Some(Picture { base: Some(cap(half)), sign: mouse(1.0), edge: lip(half) }),
-        "middle mouse" | "mouse" => return Some(Picture { base: Some(cap(half)), sign: mouse(0.0), edge: lip(half) }),
+        "left mouse" => return Some(mouse(-1.0)),
+        "right mouse" => return Some(mouse(1.0)),
+        "middle mouse" => return Some(mouse(0.0)),
         _ => {
             let short = match word.as_str() {
                 "escape" => "Esc",
@@ -430,13 +446,33 @@ pub(super) fn key(name: &str, wide: f64) -> Option<Picture> {
                 2 => ([0.66, 0.5], 0.18),
                 count => {
                     half = (wide / 2.0).clamp(TALL, if count > 3 { 0.65 } else { 0.56 });
-                    ([2.0 * half - 0.2, 0.42], 0.18)
+                    ([2.0 * half - 0.16, 0.46], if count > 3 { 0.21 } else { 0.19 })
                 }
             };
             text(short, room, FACE, heavy)?
         }
     };
     Some(Picture { base: Some(cap(half)), sign: Ink::of(sign), edge: lip(half) })
+}
+
+/// A mouse from above, without a cap; the button that is meant is filled: `-1.0` the left one, `1.0` the right one, `0.0`
+/// the wheel.
+fn mouse(button: f64) -> Picture {
+    const SPLIT: f64 = 0.028;
+    let mut sign: Vec<Part> = stroke(&[[-0.27, -0.03], [0.27, -0.03]], SPLIT).collect();
+    if button == 0.0 {
+        sign.extend(stroke(&[[0.0, -0.4], [0.0, -0.03]], SPLIT));
+        sign.extend(stroke(&[[0.0, -0.27], [0.0, -0.19]], 0.075));
+    } else {
+        let inside = [[0.05, -0.08], [0.05, -0.35], [0.1, -0.34], [0.165, -0.29], [0.215, -0.2], [0.215, -0.08]];
+        sign.push(Part::Blob(inside.map(|[x, y]| [button * x, y]).to_vec(), 0.045));
+        sign.extend(stroke(&[[0.0, -0.4], [0.0, -0.03]], SPLIT));
+    }
+    Picture {
+        base: Some(Ink::of(vec![slab([0.0; 2], [0.345, 0.48], 0.3)])),
+        sign: Ink::of(sign),
+        edge: Ink::default(),
+    }
 }
 
 fn cap(half: f64) -> Ink {

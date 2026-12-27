@@ -142,7 +142,9 @@ struct Seen {
     /// A thread has taken the drawing on; there is only one movie of the kind.
     taken: AtomicBool,
     drawn: OnceLock<Drawn>,
-    /// Where the game has the original now. Held for a few comparisons, never while anything is drawn, written or asked.
+    /// What the game calls the original: the address it was read to, its length and its name. These words stay good when the
+    /// memory is used for the next movie, because the runtime finds a movie it knows by them and does not read it again.
+    /// Held for a few comparisons, never while anything is drawn, written or asked.
     places: Mutex<Vec<(usize, usize, String)>>,
     given: AtomicBool,
     dumped: AtomicUsize,
@@ -163,23 +165,19 @@ impl Seen {
     /// # Safety
     /// The bytes at `at` may be read during this call.
     unsafe fn handed_over(&self, at: Place<'_>, icons: &Icons, draw: impl FnOnce(&[u8]) -> Result<Vec<u8>, &'static str>) {
-        // Whatever was at this address or had this name is gone.
-        self.places().retain(|(address, _, name)| *address != at.address && name != at.name);
         // SAFETY: by contract; at least the head is there.
         let head = unsafe { std::slice::from_raw_parts(at.address as *const u8, HEAD) };
-        if length(head) != Some(at.len) {
-            return;
-        }
         // A copy: the game uses its memory again.
         // SAFETY: by contract.
-        let movie = unsafe { std::slice::from_raw_parts(at.address as *const u8, at.len) }.to_vec();
-        if let Some(drawn) = self.drawn.get() {
-            if drawn.original == movie {
-                self.remember(at);
-            }
-            return;
+        let movie = (length(head) == Some(at.len)).then(|| unsafe { std::slice::from_raw_parts(at.address as *const u8, at.len) }.to_vec());
+        let drawn = self.drawn.get();
+        if drawn.is_some_and(|d| movie.as_ref() == Some(&d.original)) {
+            return self.remember(at);
         }
-        if !is_icon_movie(&movie, icons) || self.taken.swap(true, Ordering::AcqRel) {
+        // Another movie has this name now. One that is only read to the same address changes nothing.
+        self.places().retain(|(_, _, name)| name != at.name);
+        let Some(movie) = movie.filter(|m| drawn.is_none() && is_icon_movie(m, icons)) else { return };
+        if self.taken.swap(true, Ordering::AcqRel) {
             return;
         }
         let begun = std::time::Instant::now();
@@ -195,11 +193,13 @@ impl Seen {
     }
 
     fn remember(&self, at: Place<'_>) {
+        let place = (at.address, at.len, at.name.to_owned());
         let mut places = self.places();
+        places.retain(|p| *p != place);
         if places.len() == PLACES {
             places.remove(0);
         }
-        places.push((at.address, at.len, at.name.to_owned()));
+        places.push(place);
     }
 
     /// Our copy, if the movie at `at` is the one with the symbols.
@@ -436,21 +436,30 @@ mod tests {
         assert_eq!(symbols, movie(1, 100));
     }
 
-    /// A place is given up when the game puts something else there or reads the same movie again elsewhere.
+    /// The game reads its movies to the same few addresses, one after the other, and goes on calling each by the address it had
+    /// (seen in both test drives). Only another movie under the same name ends that.
     #[test]
-    fn a_place_is_only_good_for_the_movie_it_had() {
+    fn a_movie_keeps_its_name_when_its_memory_is_used_again() {
         let seen = Seen::new();
-        let (first, second, other) = (movie(1, 100), movie(1, 100), movie(2, 100));
+        let (first, again, other) = (movie(1, 100), movie(1, 100), movie(2, 100));
         assert!(seen.drawn.set(Drawn { original: first.clone(), copy: Box::leak(movie(9, 120).into_boxed_slice()) }).is_ok());
         let at = |m: &Vec<u8>, name| Place { address: m.as_ptr().addr(), len: m.len(), name };
         let bring = |p: Place<'static>| unsafe { seen.handed_over(p, &Icons(Vec::new()), |_| panic!("drawn twice")) };
-        bring(at(&first, "a"));
-        assert_eq!(seen.copy_of(at(&first, "a")).map(<[u8]>::len), Some(120));
-        assert!(seen.copy_of(at(&first, "b")).is_none() && seen.copy_of(Place { len: 99, ..at(&first, "a") }).is_none());
-        bring(at(&second, "a"));
-        assert!(seen.copy_of(at(&first, "a")).is_none() && seen.copy_of(at(&second, "a")).is_some());
+        // The memory of the symbols, as the game uses it: first they are there, then another movie.
+        let mut room = first.clone();
+        let symbols = at(&room, "a");
+        bring(symbols);
+        assert_eq!(seen.copy_of(symbols).map(<[u8]>::len), Some(120));
+        assert!(seen.copy_of(Place { name: "b", ..symbols }).is_none() && seen.copy_of(Place { len: 99, ..symbols }).is_none());
+        room.copy_from_slice(&other);
+        bring(at(&room, "b"));
+        assert!(seen.copy_of(symbols).is_some() && seen.copy_of(at(&room, "b")).is_none());
+        // Read again elsewhere, twice: both places are good, each once.
+        bring(at(&again, "a"));
+        bring(at(&again, "a"));
+        assert!(seen.copy_of(at(&again, "a")).is_some() && seen.places().len() == 2);
         bring(at(&other, "a"));
-        assert!(seen.copy_of(at(&second, "a")).is_none() && seen.copy_of(at(&other, "a")).is_none());
+        assert!(seen.places().is_empty());
         for i in 0..PLACES + 5 {
             seen.remember(Place { address: i + 1, len: 100, name: "c" });
         }

@@ -78,6 +78,12 @@ OPTIONEN = (
             Beleg('WINMAC_PAD_RESCUE', PADWAHL, 'fn rescue_on'),
             Beleg('WINMAC_HOST_KEYS', PAD, 'WINMAC_HOST_KEYS'),
             Beleg('WINMAC_MOUSE_PAD', PAD, 'WINMAC_MOUSE_PAD'))),
+    Option('anti_lag', 'Anti-lag', 'game', AN_AUS,
+           'The game reads your controller or keys as late as it can without the graphics chip having to wait, so what you press is on the screen sooner. It helps '
+           'where the graphics chip or the limit of the frame rate sets the pace.',
+           (Beleg('WINMAC_ANTI_LAG', 'tools/metal/bridge/anti-lag-glue.h', 'static int al_mode(void)'),
+            Beleg('WINMAC_ANTI_LAG_EXPLICIT', 'crates/winmac-hle/src/settings.rs', 'fn launch_pick'),
+            Beleg('', 'crates/winmac-gpu/src/lib.rs', 'pub fn input_fresh() -> bool'))),
     Option('input_guide', 'Button guide', 'game', AN_AUS,
            "A small strip in the game: which of your keys, or which sign on a DualSense, is which of the game's eight buttons. F9 hides or shows it.",
            (Beleg('WINMAC_INPUT_GUIDE', 'crates/winmac-hle/src/modules/gameinput_guide.rs', 'fn from_env'),)),
@@ -198,7 +204,7 @@ FRUEHERE_OPTIONEN = {'frame_generation_cleanup': Option('frame_generation_cleanu
 
 # So lief der Hybrid am 24.12.2026 ab 11:27, auch die Aufzeichnung lief dort mit. Bis zum 26.12.2026 war sie hier trotzdem aus. Jetzt ist sie an: Geht etwas
 # schief, gibt es das Log schon, und niemand muss den Fehler noch einmal herbeispielen. Wer eine Fassung von vorher hat, kommt einmal darauf (umstieg.py)
-STANDARD = dict(version='hybrid', console='x', controller='dualsense', input_guide='off', button_symbols='auto', first_person='off', display='gamemode', output='1080p', inner='1280x720',
+STANDARD = dict(version='hybrid', console='x', controller='dualsense', anti_lag='off', input_guide='off', button_symbols='auto', first_person='off', display='gamemode', output='1080p', inner='1280x720',
                 fsr4='on', sharpness='game', frame_rate='30', frame_generation='off', frame_rate_shown='max', hdr='on', raytracing='on', draw_distance=0.7, pedestrians=0.5,
                 traffic=0.5, prewarmed='on', m5_shaders='off', hud='apple', log='on', log_level='medium')
 
@@ -372,8 +378,8 @@ def moeglich(name, wahl, lage=None):
 
 
 # Was von was abhaengt: zuerst die Fassung und die Konsole, dann die Ausgabe, dann die innere Groesse
-REIHE = ('version', 'console', 'output', 'inner', 'fsr4', 'frame_rate', 'frame_generation', 'frame_rate_shown', 'hdr', 'raytracing', 'sharpness', 'controller', 'input_guide', 'button_symbols', 'first_person',
-         'display', 'prewarmed', 'm5_shaders', 'draw_distance', 'pedestrians', 'traffic', 'hud', 'log', 'log_level')
+REIHE = ('version', 'console', 'output', 'inner', 'fsr4', 'frame_rate', 'frame_generation', 'frame_rate_shown', 'hdr', 'raytracing', 'sharpness', 'controller', 'anti_lag', 'input_guide', 'button_symbols',
+         'first_person', 'display', 'prewarmed', 'm5_shaders', 'draw_distance', 'pedestrians', 'traffic', 'hud', 'log', 'log_level')
 
 
 def angepasst(wahl, lage=None):
@@ -421,6 +427,8 @@ def probiert(wahl):
 
 def stand(name, wert, wahl, lage=None):
     """(tested | older | untested, Satz dazu) fuer diesen Wert in dieser Einstellung, mit `lage` auch auf diesem Mac."""
+    if (name, wert) == ('anti_lag', 'on'):
+        return UNTESTED, 'Measured on one M5 Pro, a few minutes at a time. Nobody has played with it for long yet.'
     if (name, wert) == ('input_guide', 'on'):
         return UNTESTED, 'Try F9 to hide the guide. The guide still needs a test in the game.'
     if (name, wert) == ('first_person', 'on'):

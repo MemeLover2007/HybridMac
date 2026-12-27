@@ -114,7 +114,7 @@ struct PlayCard: View {
     let fixed: String
     let brief: Bool         // beside the original WinMac the page has one more card, and no room for the sentences about the controller and the symbols, so its lines are closer together
 
-    static let signs = ["input_guide": "gamecontroller", "first_person": "eye"]
+    static let signs = ["anti_lag": "stopwatch", "input_guide": "gamecontroller", "first_person": "eye"]
     /// Why first person or a look of the symbols is grey, once for both: mostly they lack the same
     private var lacking: [String] {
         options.filter { $0.applies && ["button_symbols", "first_person"].contains($0.id) }.flatMap(\.values).map(\.blocked)

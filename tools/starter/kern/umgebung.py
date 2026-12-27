@@ -424,6 +424,8 @@ def bauen(wahl, lage, lauf=None):
     if lage.einmal('programme', lambda: programme_auf_platte(lage.geraet.get('ram_gib'), lage.orte.hybrid.exe)):
         e['WINMAC_SPILL_SHADERS'] = '1'
     bruecke = lage.einmal('zusatz', lambda: zusaetze(lage.orte))
+    if wahl['version'] == 'hybrid' and not lage.orte.hybrid.ohne_anti_lag():      # auch "aus" steht da, wie bei der Ichperspektive
+        e.update(WINMAC_ANTI_LAG=str(int(wahl['anti_lag'] == 'on')), WINMAC_ANTI_LAG_EXPLICIT='1')
     if wahl['input_guide'] == 'on' and wahl['version'] == 'hybrid':
         e['WINMAC_INPUT_GUIDE'] = '1'
     if wahl['version'] == 'hybrid' and lage.knopfsymbole and knopfsymbole(wahl, lage) != 'xbox':      # ohne den Schalter bleibt, was das Spiel zeigt

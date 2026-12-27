@@ -249,6 +249,8 @@ class Lage:
             return self.einmal('bildgrenze', teile.hybrid.ohne_bildgrenze)
         if (name, wert) == ('hdr', 'on'):
             return self.einmal('hdr', teile.hybrid.ohne_hdr) or (self.einmal('hdr_fg', teile.hybrid.ohne_hdr_fg) if wahl['frame_generation'] != 'off' else '')
+        if (name, wert) == ('anti_lag', 'on'):
+            return self.einmal('ohne_anti_lag', teile.hybrid.ohne_anti_lag)
         if (name, wert) == ('first_person', 'on'):
             return self.einmal('ohne_ichperspektive', teile.hybrid.ohne_ichperspektive)
         if name == 'button_symbols' and wert in ('playstation', 'keyboard'):

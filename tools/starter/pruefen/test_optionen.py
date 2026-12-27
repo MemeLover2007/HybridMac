@@ -88,9 +88,9 @@ def werte(x):
 def kombinationen():
     """Alle Kombinationen der festen Werte. Die Regler wandern dabei ueber ihre Enden und die gefahrenen Werte. Zwischenbilder haengen nur am Bildweg:
     Mit ihnen genuegt je ein Controller, ein Bildschirm, eine Anzeige und eine Aufzeichnung. Ebenso bei den Groessen und
-    Bildraten, die spaeter dazukamen: Alles mit allem waeren elfmal so viele. "M3/M4 Experimental Shader Speedup", HDR, die Grenze mit Zwischenbildern, die Tastenleiste, die Knopfsymbole und die Ichperspektive
+    Bildraten, die spaeter dazukamen: Alles mit allem waeren elfmal so viele. "M3/M4 Experimental Shader Speedup", HDR, die Grenze mit Zwischenbildern, die Tastenleiste, die Knopfsymbole, Anti-lag und die Ichperspektive
     aendern ueberall dieselben Schalter und haben ihre eigene Pruefung."""
-    haupt = [x for x in o.OPTIONEN if x.id not in REGLER and x.id not in ('m5_shaders', 'hdr', 'frame_rate_shown', 'input_guide', 'button_symbols', 'first_person')]
+    haupt = [x for x in o.OPTIONEN if x.id not in REGLER and x.id not in ('m5_shaders', 'hdr', 'frame_rate_shown', 'anti_lag', 'input_guide', 'button_symbols', 'first_person')]
     egal = ('controller', 'display', 'prewarmed', 'hud', 'log', 'log_level')
     erste = dict(output=('1080p', '1440p'), inner=('1280x720', '1472x828', 'game'), frame_rate=('30',))
     for spaeter, nur in ((False, erste), (True, {n: (o.STANDARD[n],) for n in egal})):
@@ -229,6 +229,29 @@ class Alle(unittest.TestCase):
             guided = u.bauen(dict(normal, input_guide='on'), mac())[0]
             self.assertEqual(guided, dict(baseline, WINMAC_INPUT_GUIDE='1'))
         self.assertFalse(o.gilt('input_guide', dict(o.STANDARD, version='original')))
+
+    def test_anti_lag(self):
+        """Ab Werk aus und kein Teil eines Profils. An aendert genau einen Schalter, und keiner zaehlt fuer die Shader. Auch "aus" steht in der Umgebung, sonst gaelte
+        eine alte Wahl aus F10. Ein aelteres Programm und eine aeltere Bruecke kennen es nicht"""
+        an = dict(o.STANDARD, anti_lag='on')
+        self.assertEqual((o.STANDARD['anti_lag'], profile.profil_von(an), [k for k, p in profile.PROFILE.items() if 'anti_lag' in p['settings']]), ('off', 'standard', []))
+        self.assertEqual((o.sperre('anti_lag', 'on', an, mac()), o.stand('anti_lag', 'on', an, mac())[0]), ('', o.UNTESTED))
+        aus, ein = u.bauen(o.STANDARD, mac())[0], u.bauen(an, mac())[0]
+        self.assertEqual({n: (aus.get(n), ein.get(n)) for n in {*aus, *ein} if aus.get(n) != ein.get(n)}, {'WINMAC_ANTI_LAG': ('0', '1')})
+        self.assertEqual((aus['WINMAC_ANTI_LAG_EXPLICIT'], ein['WINMAC_ANTI_LAG_EXPLICIT']), ('1', '1'))
+        spec = importlib.util.spec_from_file_location('werkstatt_kern', HIER.parents[2]/'tools/shader-werkstatt/kern.py')
+        werkstatt = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(werkstatt)
+        self.assertTrue(all(werkstatt.NUR_FAHRT.fullmatch(n) for n in ein if 'ANTI_LAG' in n))
+        self.assertFalse(o.gilt('anti_lag', dict(o.STANDARD, version='original')))
+        with tempfile.TemporaryDirectory() as d:
+            exe, so = Path(d)/'winmac.exe', Path(d)/'bruecke/aarch64-unix/winmac_metal.so'
+            so.parent.mkdir(parents=True)
+            for programm, bruecke, soll in ((b'..', b'WINMAC_ANTI_LAG', AELTER), (b'WINMAC_INPUT_FRESH', b'..', AELTER), (b'WINMAC_INPUT_FRESH', b'WINMAC_ANTI_LAG', '')):
+                exe.write_bytes(programm)
+                so.write_bytes(bruecke)
+                self.assertEqual(Fassung(dict(exe=str(exe), bruecke=str(so.parents[1]))).ohne_anti_lag(), soll, (programm, bruecke))
+        self.assertEqual(Fassung({}).ohne_anti_lag(), '')
 
     def test_ichperspektive(self):
         """Ab Werk aus und kein Teil eines Profils. Sie geht nur, wo die Angaben zum Spiel die Kamera nennen, sonst ist sie grau und sagt, was hilft. Wo sie geht,
@@ -404,6 +427,7 @@ class Alle(unittest.TestCase):
             e = u.bauen(profile.anwenden(wahl, o.STANDARD) if isinstance(wahl, str) else wahl, mac(name, privat=privat))[0]
             self.assertEqual(e.pop('WINMAC_NATIVE_PADS'), 'any')
             self.assertEqual([e.pop(n, None) for n in u.TABELLEN], ['1', 'close'], name)      # ueberall: wann die Tabellen der Shader geschrieben werden
+            self.assertEqual([e.pop('WINMAC_ANTI_LAG'+n) for n in ('', '_EXPLICIT')], ['0', '1'], name)      # ueberall: Anti-lag, ab Werk aus
             self.assertEqual(e.pop('WINMAC_CLOUD_MOTION'), '1', name)       # ueberall: die Bewegung naher Wolken fuer den Hochrechner
             self.assertEqual([e.pop('WINMAC_HDR'+n) for n in ('', '_FG', '_LOOK', '_HINT')], ['1']*4, name)       # ueberall: HDR, wo der Schirm es zeigt
             familie, gb = MACS[name][1], MACS[name][3]

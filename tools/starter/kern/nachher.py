@@ -115,6 +115,8 @@ def belege(protokoll, wahl):
                 mehr['keine_zwischenbilder'] = keines[1].decode('utf-8', 'replace').strip()[:200] if keines and not ja['frame_generation'] else ''
                 if wahl.get('frame_rate_shown', 'max') != 'max':
                     ja['frame_rate_shown'] = da(b'real and made pictures together have a limit')
+            if wahl.get('anti_lag') == 'on':            # alle 5 s eine Zeile, sobald das Spiel den Controller liest und Bilder zeigt
+                ja['anti_lag'] = da(b'winmac_metal: anti-lag on:')
             if wahl.get('hdr') == 'on':                 # ein Protokoll einer frueheren Fassung kennt die Option nicht
                 nein, an = KEIN_HDR.findall(m), da(b'winmac_metal: HDR: the window takes linear light')
                 if an or not nein or not nein[-1].startswith(b'the screen '):       # HDR ist von sich aus an. Zeigt es der Schirm nicht, ist das kein Fehler

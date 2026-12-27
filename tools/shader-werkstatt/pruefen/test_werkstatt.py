@@ -605,6 +605,13 @@ class Ablauf(unittest.TestCase):
                                ((eigen % '').replace('"a"', '"b"')+dazu, False), (eigen % ''+dazu+'\n[more]\nx = 1\n', False), (eigen % '', True)):
             p.write_text(inhalt)
             self.assertEqual(self.stand()['bereit'], bereit, inhalt)
+        # Was dahinter steht, zaehlt, wie es auch geschrieben ist: eingerueckt, mit fremden Zeilenenden, als Text ueber mehrere Zeilen
+        for ende in ('\n  [more]\n  x = %d\n', '\n\t[[more]]\n\tx = %d\n', '\r[more]\rx = %d\n', '\n[more]\nx = """\n[prompts]\n%d\n"""\n'):
+            kennungen = set()
+            for x in range(2):
+                p.write_bytes((eigen % ''+dazu+ende % x).encode())
+                kennungen.add(kern.angaben(p))
+            self.assertEqual(len(kennungen), 2, ende)
 
     def test_notizen_von_setup_zaehlen_nicht(self):
         """Die Angaben zum Spiel, die Setup holt (einrichten/notizen.py), nennen keinen Shader. Kommen sie mit einem Update dazu oder aendern sie sich, bleibt alles

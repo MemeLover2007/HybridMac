@@ -131,14 +131,15 @@ def inhalt(p, alle=False):
     return h.hexdigest()
 
 
-OHNE_SHADER = re.compile(rb'(?m)^\[(?:first_person|prompts|functions\.(?:choose_camera|view_state|assign_text))\]\n(?:(?!\[).*(?:\n|\Z))*|^movie_address = .*\n')
+OHNE_SHADER = re.compile(rb'(?m)^\[(?:first_person|prompts|functions\.(?:choose_camera|view_state|assign_text))\]\n(?:(?![ \t]*\[).*(?:\n|\Z))*|^movie_address = .*\n')
 
 
 def angaben(p):
     """Kennung eigener Angaben zum Spiel (nur-lokal/titel.toml), wie inhalt(). Was First Person und die Knopf-Symbole brauchen, nennt keinen Shader und
-    zaehlt nicht: Kommt es in die Datei dazu, gelten die vorbereiteten Shader weiter"""
+    zaehlt nicht: Kommt es in die Datei dazu, gelten die vorbereiteten Shader weiter. Im Zweifel zaehlt alles: Text ueber mehrere Zeilen und fremde
+    Zeilenenden liest das Muster nicht"""
     t = p.read_bytes()
-    ohne = OHNE_SHADER.sub(b'', t)
+    ohne = t if re.search(rb'"""|\'\'\'|\r', t) else OHNE_SHADER.sub(b'', t)
     if ohne != t:
         t = ohne.rstrip()+b'\n'
     return hashlib.sha256(p.name.encode()+b'\0'+hashlib.sha256(t).digest()).hexdigest()

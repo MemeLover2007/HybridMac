@@ -892,7 +892,7 @@ class Regeln(unittest.TestCase):
             self.assertRegex(grund, r'^This Wine knows no controllers itself\. The choice "Controller" does not need that\. Run Setup again only if you want to go through Wine')
             lage = Lage(Orte(dict(hybrid=dict(wine=str(d/'w'), wine_aus='own')), d), dict(geraet=geraet('M5 Pro 24'), optionen={}))
             wahl, saetze = o.angepasst(dict(o.STANDARD, controller='xbox'), lage)
-            self.assertEqual((wahl['controller'], [s for s in saetze if s.startswith('Controller')]), ('dualsense', ['Controller: not "Controller through Wine". '+grund]))
+            self.assertEqual((wahl['controller'], [s for s in saetze if s.startswith('Controller')]), ('dualsense', ['Controller: not "Controller (backup)". '+grund]))
             self.assertEqual((dualsense, stand), ('', {o.TESTED if o.EIGENES_WINE_GEFAHREN else o.UNTESTED}))
             self.assertEqual(sicht(b'x GCController x', 'own')[0], '')
             self.assertEqual(sicht(b'x libSDL2-2.0.0.dylib x', 'crossover'), ('', '', {o.TESTED}))

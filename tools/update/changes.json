@@ -1,10 +1,10 @@
 {"v": 1, "updates": [
  {"id": "2026-12-27",
   "changes": [
-   {"text": "New: AMD Redstone. A neural network makes a frame between two others.", "chips": "all"},
-   {"text": "One click in Setup gets FSR 4 and Redstone. Nothing else is needed.", "chips": "all"},
+   {"text": "New: AMD Redstone and FSR 4, with one click in Setup.", "chips": "all"},
    {"text": "Less memory and faster shaders: click Make native once.", "chips": "all"},
-   {"text": "In the game: PlayStation or keyboard buttons, Quit game, First person.", "chips": "all"},
+   {"text": "In the game: a new F10 menu, your own buttons, First person, Quit game.", "chips": "all"},
+   {"text": "Series S can show 1440p and 4K. That is new and ran in short tests only.", "chips": "all"},
    {"text": "M3 and M4: maybe fewer dropouts, and no slowdown after one. Tell us.", "chips": ["M3", "M4"]},
    {"text": "FSR 4 may be faster on the M1 to M4: your Mac picks its best steps.", "chips": ["M1", "M2", "M3", "M4"]},
    {"text": "Freezes, water that drags you, dark squares at lamps: probably gone.", "chips": "all"},

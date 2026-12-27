@@ -521,5 +521,5 @@ def unterschiede(lage, angaben):
     if lage.orte.da and not angaben['paket']:
         saetze.append('The packed shader file is missing, so the game keeps a few hundred megabytes more in memory. "Make native" makes it.')
     if lage.orte.da and angaben['jeder_controller'] and lage.einmal('nur_dualsense', lage.orte.hybrid.nur_dualsense):
-        saetze.append('With the choice "Controller" the version in use takes a DualSense only. For another one choose "Controller through Wine", or run Setup once.')
+        saetze.append('With the choice "Controller" the version in use takes a DualSense only. For another one choose "Controller (backup)", or run Setup once.')
     return saetze

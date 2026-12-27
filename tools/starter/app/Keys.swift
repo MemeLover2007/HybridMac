@@ -33,6 +33,49 @@ private struct KeysHelp: ViewModifier {
     }
 }
 
+/// The question mark beside an option, or beside some that have only a sign (`signs`): what they do, or what each of their values does.
+struct Explained: View {
+    @Held private var showing = false
+    let options: [Status.Option]
+    var signs: [String: String] = [:]
+
+    var body: some View {
+        let what = "What is \(options.map(\.title).joined(separator: ", "))?"
+        Button { showing = true } label: { Text("?") }
+            .buttonStyle(Single(style: QuestionMark())).environment(\.isEnabled, true)         // while the game runs too, when everything around it is off
+            .help(what).accessibilityLabel(what)
+            .popover(isPresented: $showing, arrowEdge: .bottom) { ExplainedPanel(options: options, signs: signs).environment(\.isEnabled, true) }
+    }
+}
+
+struct ExplainedPanel: View {
+    let options: [Status.Option]
+    let signs: [String: String]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Look.Popover.gap) {
+            ForEach(options) { option in
+                if option.id != options.first?.id { Line() }
+                HStack(spacing: Look.Card.gap) {
+                    if let sign = signs[option.id] { Image(systemName: sign).accessibilityHidden(true) }
+                    Text(option.title).accessibilityAddTraits(.isHeader)
+                }
+                .lettering(.choice)
+                let told = option.values.filter { !$0.text.isEmpty }
+                if told.isEmpty { Caption(option.text) }
+                ForEach(told) { value in
+                    VStack(alignment: .leading, spacing: 0) {
+                        Text(value.name).lettering(.small).fontWeight(.heavy)
+                        Caption(value.text)
+                    }
+                }
+            }
+        }
+        .padding(Look.Popover.inside).frame(width: Look.Popover.width, alignment: .leading)
+        .look(on: .popover).presentationBackground(.popover)
+    }
+}
+
 /// A round sign on the corner of a field. What can be clicked is a little bigger.
 struct QuestionMark: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View { Face(down: configuration.isPressed, label: configuration.label) }

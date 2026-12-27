@@ -148,7 +148,7 @@ What macOS knows is up to macOS. In the property lists of 27.2 its drivers name,
 
 An Xbox One controller that has another product ID on its cable is in none of these lists.
 
-The rest of this section is about the way through Wine and XInput, which the launcher calls "Controller through Wine".
+The rest of this section is about the way through Wine and XInput, which the launcher calls "Controller (backup)".
 
 Run `./setup.sh` again to add controller support to an older install, then reconnect the controller and restart the title. Setup builds checksum-verified x86_64 SDL2 2.32.10 (controller, joystick and haptic support, without audio, video or rendering) and rebuilds Wine's HID bus. No game files or saves need to change.
 

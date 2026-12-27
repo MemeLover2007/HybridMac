@@ -62,7 +62,7 @@ One small part nobody can build at home. macOS lets a native program use that tr
 program. MetalSharp Wine publishes such a start program, signed and notarized by Apple. It is Wine's own loader. Setup takes these six files out of
 the release, checks each checksum and the signature, and uses them unchanged.
 
-Controllers do not need it: the game gets them from macOS directly, and only a DualSense was tested so far. For the choice **Controller through Wine**
+Controllers do not need it: the game gets them from macOS directly, and only a DualSense was tested so far. For the choice **Controller (backup)**
 this Wine knows controllers too, through Apple's GameController; that was tried with an artificial one only, not with a real device yet.
 
 Setup takes nothing out of CrossOver by itself, also when it is on your Mac. Until 25 December 2026 it did, and a Wine made that way stays in use as long

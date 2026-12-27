@@ -94,21 +94,14 @@ struct ProfileCard: View {
     }
 }
 
-/// A switch in the title of a card, with as much of its name as there is room for.
+/// A switch in the title of a card, beside a sign. The question mark after it says what the sign stands for.
 private struct TitleSwitch: View {
     let option: Status.Option
-    let short, symbol: String
+    let symbol: String
 
     var body: some View {
-        HStack(spacing: Look.Card.gap) {
-            ViewThatFits(in: .horizontal) {
-                Text(option.title).fixedSize()
-                Text(short).fixedSize()
-                Image(systemName: symbol)
-            }
-            .lettering(.label)
-            .foregroundStyle(option.applies ? .text : .field)
-            .accessibilityHidden(true)
+        HStack(spacing: Look.Card.part) {
+            Image(systemName: symbol).lettering(.label).foregroundStyle(option.applies ? .text : .field).accessibilityHidden(true)
             OptionControl(option: option).fixedSize().disabled(!option.applies)
         }
         .help(option.values.first { $0.id == "on" }.flatMap { $0.blocked.isEmpty ? nil : $0.blocked } ?? option.text)
@@ -121,7 +114,7 @@ struct PlayCard: View {
     let fixed: String
     let brief: Bool         // beside the original WinMac the page has one more card, and no room for the sentences about the controller and the symbols, so its lines are closer together
 
-    private let above = ["first_person", "input_guide"]
+    static let signs = ["input_guide": "gamecontroller", "first_person": "eye"]
     /// Why first person or a look of the symbols is grey, once for both: mostly they lack the same
     private var lacking: [String] {
         options.filter { $0.applies && ["button_symbols", "first_person"].contains($0.id) }.flatMap(\.values).map(\.blocked)
@@ -129,15 +122,16 @@ struct PlayCard: View {
     }
 
     var body: some View {
+        let above = options.filter { Self.signs[$0.id] != nil }
         Card(title: "Play with") {
-            Spacer(minLength: Look.Card.gap)
-            ForEach(options.filter { above.contains($0.id) }) { option in
-                TitleSwitch(option: option, short: option.id == "input_guide" ? "Guide" : "1st", symbol: option.id == "input_guide" ? "gamecontroller" : "eye")
-            }
+            Spacer(minLength: 0)
+            ForEach(above) { TitleSwitch(option: $0, symbol: Self.signs[$0.id] ?? "") }
+            if !above.isEmpty { Explained(options: above, signs: Self.signs) }
         } content: {
             VStack(alignment: .leading, spacing: brief ? Look.Card.gap / 2 : Look.Card.gap) {
-                ForEach(options.filter { !above.contains($0.id) }) { option in
-                    OptionRow(option: option, note: option.id == "controller" && !brief ? option.text(of: starter.value(option)) : "", reasons: option.id != "button_symbols")
+                ForEach(options.filter { Self.signs[$0.id] == nil }) { option in
+                    OptionRow(option: option, note: option.id == "controller" && !brief ? option.text(of: starter.value(option)) : "",
+                              reasons: option.id != "button_symbols", explained: ["controller", "button_symbols"].contains(option.id))
                     if option.id == "button_symbols", !brief { ForEach(lacking, id: \.self) { Caption($0) } }
                 }
             }

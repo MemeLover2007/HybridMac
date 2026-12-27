@@ -4,7 +4,7 @@
 
 Wer in einer frueheren Fassung "Xbox" gewaehlt hat, kommt auf "Controller". Damals nahm der direkte Weg nur einen DualSense, und der Leitfaden
 riet fuer jeden anderen zu "Xbox", dem Weg ueber Wine. Heute nimmt der direkte Weg jeden Controller, den macOS kennt (umgebung.py), und "Xbox" heisst "Controller
-through Wine". Die Kennungen in auswahl.json sind die alten geblieben: Ob ein "xbox" noch von damals ist, sagt darum nur der Merker.
+(backup)". Die Kennungen in auswahl.json sind die alten geblieben: Ob ein "xbox" noch von damals ist, sagt darum nur der Merker.
 
 Und das Session log geht an. Frueher war es von sich aus aus, und "off" steht in jeder auswahl.json von damals, auch wenn es nie jemand gewaehlt hat.
 
@@ -14,13 +14,13 @@ import os
 
 from . import optionen as o
 
-SATZ = ('Your choice "Xbox" is now "Controller". It takes every controller that macOS knows. If yours does not work that way, choose "Controller through Wine", '
+SATZ = ('Your choice "Xbox" is now "Controller". It takes every controller that macOS knows. If yours does not work that way, choose "Controller (backup)", '
         'that is the old way.')
 LOG_AN = 'The session log is on from now on: after a game you can share with one click how it ran. Nothing is sent by itself.'
 SATZ_LOG = LOG_AN+' You can switch it off on the tab Performance.'
 SATZ_REDSTONE = ('Frame generation is on from now on, with AMD Redstone: it is ready, and we recommend it for your Mac. If you like it better without, choose "Off" or '
                  '"Apple MetalFX".')
-NUR_DUALSENSE = 'This version takes a DualSense only. For another one choose "Controller through Wine", or run Setup once.'
+NUR_DUALSENSE = 'This version takes a DualSense only. For another one choose "Controller (backup)", or run Setup once.'
 
 
 def aelter(lage):
@@ -32,7 +32,7 @@ def aelter(lage):
 
 def merker(orte):
     """Eine leere Datei neben auswahl.json und nicht darin, aus demselben Grund wie in tasten.py. Sie entsteht, sobald diese Fassung eine Auswahl speichert:
-    Ein "xbox" hat danach jemand als "Controller through Wine" gewaehlt, und dabei bleibt es."""
+    Ein "xbox" hat danach jemand als "Controller (backup)" gewaehlt, und dabei bleibt es."""
     return orte.ordner/'controller-umgestellt'
 
 

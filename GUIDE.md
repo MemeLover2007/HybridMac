@@ -188,9 +188,9 @@ The profile that suits this Mac is already chosen. The game opens full screen in
 - You already have a save, from WinMac, from another port of the game or from another Mac? Click **Import save…**, see "Importing a save" below.
 - Connect the controller before the start. The choice **Controller** takes a DualSense, a DualShock 4, an Xbox controller and every other one that
   macOS knows. **Only a DualSense was tested with the game so far**, the others with artificial controllers only. If you had chosen **Xbox** in an earlier
-  version, HybridMac changes that to **Controller** once and tells you. What was called **Xbox** is now **Controller through Wine**.
+  version, HybridMac changes that to **Controller** once and tells you. What was called **Xbox** is now **Controller (backup)**.
 - If yours does nothing, look whether macOS knows it: System Settings has a page **Game Controllers** once macOS has seen one. If yours is listed there
-  and the game still does not answer to it, try **Controller through Wine** under **Controller**, and tell us in an issue on GitHub. If it is not listed,
+  and the game still does not answer to it, try **Controller (backup)** under **Controller**, and tell us in an issue on GitHub. If it is not listed,
   HybridMac cannot use it either. With a cable macOS has a driver for some Xbox controllers only ([which](docs/macos.md#game-controllers)).
 - Without a controller you play with keyboard and mouse, see "Keyboard and mouse" below.
 - When the controller switches itself off, the game is told so a second later, as on a console. Switch it on again and press a button, press one on
@@ -314,7 +314,7 @@ on **Performance**.
 |---|---|
 | **Version** | Only there once you have set up the unchanged WinMac of its author next to HybridMac, in Terminal with `tools/update/update.py original install`. **Hybrid** is HybridMac: Wine and the graphics bridge run natively, only the game and WinMac itself are translated. **Original** is the other one. |
 | **Console** | The console the game believes it runs on. Series X shows more detail. Series S needs less memory and stops at 1080p: the game has no room for more there. |
-| **Controller** | **Controller** takes a DualSense, a DualShock 4, an Xbox controller and every other one that macOS knows, directly from macOS. Only a DualSense is tested so far. **Controller through Wine** is only for one that does not work that way. Keyboard and mouse work beside both. **Keyboard and mouse** ignores controllers. |
+| **Controller** | **Controller** takes a DualSense, a DualShock 4, an Xbox controller and every other one that macOS knows, directly from macOS. Only a DualSense is tested so far. That is the best choice. **Controller (backup)** takes the long way through Wine and is only for one that does not work with the first choice. Keyboard and mouse work beside both. **Keyboard and mouse** ignores controllers. |
 | **Screen** | Full screen with Game Mode, full screen without it, or a window. With the Wine that Setup builds, only the window goes without Game Mode. |
 | **Output** | The size of the finished picture: 1080p, or with Series X also 1440p and 4K. With Series S these two are grey, and on a Mac with 24 GB of memory or more the button **Use Series X** below them changes that. 4K is new and ran in short tests only. Only a 4K screen shows all of it. |
 | **Rendered at** | The size the game renders at before upscaling, from 1280 × 720 up to the size of the output, or the game's own choice. The size of the output itself is native: nothing is scaled up, and FSR 4 or MetalFX only smooths the edges. 2560 × 1440 is the most: with native 4K the game quits while it loads. More pixels show more, and every frame takes longer. 1080p begins with 1280 × 720, 1440p and 4K with 1472 × 828. Every other size is new and ran in short tests only, if at all; the window says so, and how many frames per second an M5 Pro made with it. What does not go with the output is grey, with the reason behind it. Series S always renders at 1280 × 720. Without the title notes Series X has only 1280 × 720 for 1080p and the game's own choice for 1440p. |

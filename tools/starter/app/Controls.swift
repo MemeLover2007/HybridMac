@@ -515,6 +515,7 @@ struct OptionRow: View {
     let option: Status.Option
     var note = ""
     var reasons = true      // why something is grey; without it the card says so
+    var explained = false   // a question mark beside the name says what it does
 
     /// Of a choice between sizes only what this Mac lacks: the rest follows from the other settings. A grey switch always says why, and so does
     /// a choice with nothing left to choose. Values that are grey for the same reason share a line.
@@ -538,7 +539,10 @@ struct OptionRow: View {
         VStack(alignment: .leading, spacing: Look.Card.note) {
             VStack(alignment: .trailing, spacing: Look.Card.after) {
                 OptionLine {
-                    Text(option.title).lettering(.label).foregroundStyle(option.applies ? .text : .field)
+                    HStack(spacing: Look.Card.part) {
+                        Text(option.title).lettering(.label).foregroundStyle(option.applies ? .text : .field)
+                        if explained { Explained(options: [option]) }
+                    }
                     Badge(option: option)
                     OptionControl(option: option).fixedSize()
                 }

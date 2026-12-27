@@ -6,7 +6,7 @@
 //   SIZE of the window, for example 900x600. Without one it is the first window of a new user. A sheet is as large as it is over such a window.
 //   TAB: game, picture, shaders, performance or mac. A scene without one is on the tab where it happens.
 //   SCENE of the window: idle, loading, starting, playing, preparing (the shaders), paused, setup, updating, update (one was found), result
-//   SCENE for a sheet or another window: benchmark, log, hung (the log after the graphics chip hung), share, inside, messages, keys, guide=REPO, import=FOUND.json, install=NAME
+//   SCENE for a sheet or another window: benchmark, log, hung (the log after the graphics chip hung), share, inside, messages, keys, signs, ways, guide=REPO, import=FOUND.json, install=NAME
 //   NAME, the pages of the first start: question, full, begin, build, wait, failed, stopped, log=FILE. For these the two JSON files may be missing.
 // In a dark picture the guide's list on the left comes out black. Only here: macOS colours a sidebar on the screen, after it was drawn.
 // The scene import=FOUND.json draws the sheet "Import a save" with what `starter.py saves list --json` has said.
@@ -86,6 +86,8 @@ struct Picture {
                 .background(.black.opacity(0.25)).ignoresSafeArea()
             })
         case "keys": AnyView(KeysPanel(title: "Keyboard and mouse", keys: status!.keys!))
+        case "signs": AnyView(ExplainedPanel(options: status!.options.filter { PlayCard.signs[$0.id] != nil }, signs: PlayCard.signs))
+        case "ways": AnyView(ExplainedPanel(options: status!.options.filter { $0.id == "controller" }, signs: [:]))
         case "log", "hung": AnyView(LogSheet(log: status!.logs.list[0], room: behind.height - Look.titleBar, inside: words.contains("open"), sharing: words.contains("open")))
         case "result": AnyView(LogSheet(log: status!.logs.list.first { !$0.benchmark.result.isEmpty } ?? status!.logs.list[0]))      // of a benchmark
         case "inside": AnyView(Contents(log: status!.logs.list[0]).padding().frame(width: Look.Sheet.width))
@@ -97,9 +99,10 @@ struct Picture {
         default: AnyView(MainWindow())
         }
         let sheet = ["log", "hung", "inside", "share", "benchmark", "messages", "import=", "install=log="].contains { scene.hasPrefix($0) }, looks = root.look().environment(starter).environment(\.controlActiveState, .key)
+        let panel = ["keys", "signs", "ways"].contains(scene)
         var size = scene.hasPrefix("guide=") ? CGSize(width: 980.pt, height: 820.pt) : behind
-        if sheet || scene == "keys" { size = NSHostingView(rootView: looks.fixedSize()).fittingSize }
-        let view = NSHostingView(rootView: looks.frame(width: size.width, height: size.height - (sheet || scene == "keys" ? 0 : Look.titleBar), alignment: .top))
+        if sheet || panel { size = NSHostingView(rootView: looks.fixedSize()).fittingSize }
+        let view = NSHostingView(rootView: looks.frame(width: size.width, height: size.height - (sheet || panel ? 0 : Look.titleBar), alignment: .top))
         // Like the window of the app: what is in it goes up to the edge, behind the three buttons
         let window = KeyWindow(contentRect: CGRect(origin: .zero, size: size), styleMask: sheet ? [.titled] : [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
                                backing: .buffered, defer: false)

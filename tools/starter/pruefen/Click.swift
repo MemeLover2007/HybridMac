@@ -303,6 +303,14 @@ struct Click {
         check("nobody recommends it there", !lines.contains { $0.contains("Recommended") })
         starter.set("log", to: .name("on"))
         await wait("the log is on") { starter.status?.choice["log"] == .name("on") }
+        // Two switches have only a sign on the page. The question mark beside them says what they are, another one which way for a controller is the best
+        func told(_ ids: String...) -> [String] { Lines(ExplainedPanel(options: starter.status!.options.filter { ids.contains($0.id) }, signs: PlayCard.signs), starter).texts }
+        let signs = told("input_guide", "first_person"), ways = told("controller"), marks = Lines(GamePage(), starter).texts.filter { $0 == "?" }.count
+        check("three question marks are on the page \(marks)", marks == 3)
+        check("what the two signs stand for \(signs)", ["Button guide", "First person"].allSatisfy(signs.contains) && signs.contains { $0.hasPrefix("A small strip in the game") }
+            && signs.contains { $0.contains("first-person view") })
+        check("which way for a controller is the best \(ways)", ways.contains { $0.hasPrefix("Best choice: ") } && ways.contains("Controller (backup)")
+            && ways.contains { $0.hasPrefix("Only if yours does not work") })
         check("the button guide starts off", starter.status?.choice["input_guide"] == .name("off"))
         starter.set("input_guide", to: .name("on"))
         await wait("the button guide stays outside the graphics profile") {

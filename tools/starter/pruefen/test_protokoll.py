@@ -309,10 +309,15 @@ class Paket(MitLauf):
         self.assertLess(a['bytes'], protokoll.ZIP_MAX)
         with zipfile.ZipFile(a['path']) as z:
             self.assertIn(b'MB left out here', z.read('game.log'))
+        ergebnis = Path(a['path']).with_name('hybridmac-log-20261224-090000-hybrid-high.zip')       # von einem fertigen Benchmark. Es zaehlt nicht mit
+        shutil.copyfile(a['path'], ergebnis)
+        self.zip_aendern(ergebnis, lambda s, teile: s.update(benchmark_run=dict(finished=True)))
         for i in range(11):
             protokoll.packen(self.lauf(bilder=5, name='20261225-1000%02d-000001_Hybrid_1' % i), self.orte)
-        self.assertEqual(len(protokoll.alle(self.orte)), 10)
+        self.assertEqual((len(protokoll.alle(self.orte)), protokoll.alle(self.orte)[-1]), (11, ergebnis))
         self.assertNotIn(a['name'], [p.name for p in protokoll.alle(self.orte)])
+        spaet = protokoll.packen(self.lauf(bilder=5, name='20261201-100000-000001_Hybrid_1'), self.orte)        # wer das Log einer alten Sitzung haben will, bekommt es
+        self.assertTrue(Path(spaet['path']).exists())
         # Bis zum 26.12.2026 hiessen sie winmac-log-... Solche bleiben sichtbar, nach der Zeit geordnet und nicht nach dem Namen
         neu = protokoll.alle(self.orte)[0]
         self.assertRegex(neu.name, r'^hybridmac-log-\d{8}-\d{6}-hybrid-\w+\.zip$')

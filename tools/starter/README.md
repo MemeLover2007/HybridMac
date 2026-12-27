@@ -106,7 +106,7 @@ has to be dragged into it. Nothing is sent by itself: the message opens in your 
 
 A log is deleted 72 hours after its last change, and so is what is left of a session that did not end cleanly. The starter looks for them when the window
 asks for its state, before every start and after packing, but never while a game runs. The result of a finished benchmark stays, and so do logs an
-earlier version wrote. Of all of them together only the ten newest are kept.
+earlier version wrote. Besides that only the ten newest logs are kept, and the ten newest results.
 
 While you play, the raw log takes at most 200 MB (it grows by about 2.5 MB per minute). In a session of more than about 70 minutes its middle is
 left out, and the summary says so. After a clean end it is deleted.

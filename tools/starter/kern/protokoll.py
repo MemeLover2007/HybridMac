@@ -475,8 +475,11 @@ def packen(run, orte, notiz=''):
     finally:
         tmp.unlink(missing_ok=True)
         text.unlink(missing_ok=True)
-    for alt in alle(orte)[MENGE:]:
-        alt.unlink()
+    logs = alle(orte)
+    ergebnisse = [p for p in logs if (sagt(p, 'benchmark_run') or {}).get('finished')]      # zaehlen fuer sich: Sonst waeren sie nach zehn Spielen weg, denn jedes schreibt ein Log
+    for alt in [p for p in logs if p not in ergebnisse][MENGE:]+ergebnisse[MENGE:]:
+        if alt != ziel:
+            alt.unlink()
     return angaben(ziel)
 
 
@@ -517,6 +520,15 @@ def alle(orte):
     return sorted((p for p in d.glob('*-log-*.zip') if NAME.fullmatch(p.name)), key=lambda p: (wann(p), p.name), reverse=True) if d.is_dir() else []
 
 
+def sagt(p, n):
+    """Was in diesem Feld der Zusammenfassung steht. Was sich nicht lesen laesst, sagt nichts."""
+    try:
+        with zipfile.ZipFile(p) as z:
+            return json.loads(z.read('summary.json')).get(n)
+    except Exception:
+        return None
+
+
 def verfallen(orte):
     """(Logs, Laufordner), die geloescht werden sollen, weil sich seit STUNDEN nichts mehr an ihnen geaendert hat. Logs nur, wenn sie es selbst sagen
     (deleted_after_h): Was eine fruehere Fassung schrieb und das Ergebnis eines fertigen Benchmarks bleiben. Nur, was hier selbst entstand, und nie ein Link."""
@@ -525,14 +537,6 @@ def verfallen(orte):
     def alt(p):
         s = p.lstat()
         return stat.S_ISREG(s.st_mode) and s.st_mtime < um
-
-    def sagt(p, n):
-        """Steht dieses Feld in der Zusammenfassung? Was sich nicht lesen laesst, bleibt."""
-        try:
-            with zipfile.ZipFile(p) as z:
-                return json.loads(z.read('summary.json')).get(n)
-        except Exception:
-            return None
 
     def ergebnis(run):
         try:

@@ -1,11 +1,30 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # SPDX-FileCopyrightText: 2026 bobaknabe (https://github.com/TheHandsomeShr3k). Additional terms: NOTICE
 """picture_text.py: unser eigener Metal-Text um die Bildprogramme, die picture.py aus AMDs Datei macht."""
+import layout
 
 HEAD = r'''// Made on this Mac from the programs in AMD's FidelityFX SDK 2.4.0, see amd/LICENSE.txt. Not to be passed on without that notice.
 #include <metal_stdlib>
 #include <simd/simd.h>
 using namespace metal;
+
+// The sizes are told when this is compiled (redstone-net.h): what is shown, and what is rendered, which is the size of depth and motion.
+#ifndef RS_W
+#define RS_W 1920
+#define RS_H 1080
+#endif
+#ifndef RS_RW
+#define RS_RW 1280
+#define RS_RH 720
+#endif
+// Motion and depth in the middle between two pictures
+#define RS_MW (RS_W / 3)
+#define RS_MH (RS_H / 3)
+// The fields of the network: the first counts in squares of 256 pixels shown, the second in squares of 16
+#define RS_FIRST(N) uint4((RS_W + 255) / 256 * N, (RS_H + 255) / 256 * N, 0, 0)
+#define RS_SECOND(N) uint4((RS_W + 15) / 16 * N, (RS_H + 15) / 16 * N, 0, 0)
+#define RS_FLOW uint4((RS_W + 7) / 8, (RS_H + 7) / 8, 0, 0)
+#define RS_SIZES @SIZES@
 
 constexpr sampler rs_nearest(coord::normalized, address::clamp_to_edge, filter::nearest);
 
@@ -16,11 +35,11 @@ template<uint W, uint H, typename T> inline vec<T, 4> rs_read(texture2d<T> t, ui
 
 // Where the program of step 392 sends a point (the first of two by two texels) and what it writes there: motion below, nearness above it.
 struct rs_splat_hit { float2 to; ulong word; };
-'''
+'''.replace('@SIZES@', ', '.join(['RS_FIRST(%d)' % n for n in layout.EACH_FIRST]+['RS_FLOW']*2+['RS_SECOND(%d)' % n for n in layout.EACH_SECOND]+['uint4(RS_W, RS_H, 0, 0)']))
 
 SPLAT = r'''
 // Every texel in the middle keeps the largest word that lands on it, that is the nearest thing with its motion.
-constant constexpr uint2 rs_middle = uint2(640, 360);
+constant constexpr uint2 rs_middle = uint2(RS_MW, RS_MH);
 
 struct rs_landing { uint2 at; ulong word; bool there; };
 #define RS_SPLAT_INPUTS constant rs_step_392::type_CsAMDSplatting64Constants &amount [[buffer(0)]], texture2d<float> motion [[texture(0)]], \
@@ -67,9 +86,12 @@ kernel void rs_splat_clear(texture2d<uint, access::write> target [[texture(0)]],
 # Fuer M1 und M2: keine Atomics mit 64 Bit in Bildern. Erst die Naehe jedes Punktes, dann unter den Gleichnahen die groesste Bewegung: dieselbe Reihenfolge wie ein Wort.
 SPLAT_32 = r'''
 inline uint rs_place(uint2 at) { return at.y * rs_middle.x + at.x; }
-constant constexpr uint rs_plane = 640 * 360;
+constant constexpr uint rs_plane = RS_MW * RS_MH;
+// Groups of 8x8 reach over the border where a size is no multiple of 8.
+inline bool rs_beyond(uint2 at) { return (RS_MW % 8 || RS_MH % 8) && any(at >= rs_middle); }
 
 kernel void rs_splat_clear_32(device atomic_uint *planes [[buffer(1)]], uint2 p [[thread_position_in_grid]]) {
+    if (rs_beyond(p)) return;
     atomic_store_explicit(planes + rs_place(p), 0u, memory_order_relaxed);
     atomic_store_explicit(planes + rs_plane + rs_place(p), 0u, memory_order_relaxed);
 }
@@ -89,6 +111,7 @@ kernel void rs_splat_motion_32(RS_SPLAT_INPUTS, device atomic_uint *planes [[buf
     }
 }
 kernel void rs_splat_out_32(device atomic_uint *planes [[buffer(1)]], texture2d<uint, access::write> target [[texture(0)]], uint2 p [[thread_position_in_grid]]) {
+    if (rs_beyond(p)) return;
     const uint at = rs_place(p);
     target.write(uint4(atomic_load_explicit(planes + rs_plane + at, memory_order_relaxed), atomic_load_explicit(planes + at, memory_order_relaxed), 0, 0), p);
 }

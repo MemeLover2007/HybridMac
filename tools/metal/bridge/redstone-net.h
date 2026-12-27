@@ -21,6 +21,9 @@
 #include <vector>
 
 struct RSNet;
+// What is shown, and what is rendered, which is the size of depth and motion. The plan says which sizes shown there are; rendered is any from a third of
+// that up to all of it.
+typedef struct { unsigned shown_w, shown_h, render_w, render_h; } RSSize;
 // The camera of a picture, in the world. Only looked at where `RSInput::camera` is nil. jitter: render pixels; motion_scale: makes render pixels of the
 // motion texture's numbers; fov_y: radians; frame: counts pictures, 0 where nobody counts them (a gap begins a new history).
 typedef struct { float position[3], right[3], up[3], forward[3], jitter[2], motion_scale[2], near_plane, fov_y; bool cancel_jitter, reset; uint64_t frame; } RSFrame;
@@ -32,8 +35,9 @@ typedef struct {
 } RSInput;
 // color, color_before, output: size and format shown. depth (R32Float, near / distance) and motion (RG16Float, from now to before): render size.
 // color_before: the color of the last call that did not return -1, unchanged since; nil: a copy is kept here. depth_before: that call's depth; nil: AMD's own
-// last step instead of ours. camera: 208 bytes, three float4x4 by columns with the size shown (two uint) behind the second: before -> now, before -> the one before
-// that, and at 144 now -> before. fence: waited for before all of it, updated behind it. prelude: the caller's own work first, in the same encoder.
+// last step instead of ours. It is AMD's as well at every size ours is not for (rs_own_last). camera: 208 bytes, three float4x4 by columns with the size shown
+// (two uint) behind the second: before -> now, before -> the one before that, and at 144 now -> before. fence: waited for before all of it, updated behind it.
+// prelude: the caller's own work first, in the same encoder.
 
 namespace rsnet {
 
@@ -70,6 +74,7 @@ struct Way {
 };
 struct Plan {
     unsigned rw = 0, rh = 0, w = 0, h = 0;
+    bool own_last = false;                       // the steps "history" are for this size: a last step of ours in place of AMD's
     std::map<std::string, Source> sources;
     std::vector<Room> buffers;
     std::vector<Picture> textures;
@@ -251,22 +256,31 @@ inline void read_step(Reader &r, const Plan &p, Way &way, NSDictionary *s, const
     way.steps.push_back(std::move(step));
 }
 
-// plan.json as this file uses it. Every name is looked up and every size checked here, none of it while pictures are made.
-inline bool read_plan(NSData *data, Plan &p, std::string &why)
+// plan.json as this file uses it, for one size. Every name is looked up and every size checked here, none of it while pictures are made.
+inline bool read_plan(NSData *data, const RSSize &size, Plan &p, std::string &why)
 {
     Reader r;
     NSError *error = nil;
-    id root = data.length ? [NSJSONSerialization JSONObjectWithData:data options:0 error:&error] : nil;
-    if (!root) { why = "plan.json cannot be read: " + string_of(error); return false; }
-    NSDictionary *d = r.dict(root, "plan.json");
-    if (r.good()) r.number(d[@"v"], "the plan's version", 1, 1);
+    id read = data.length ? [NSJSONSerialization JSONObjectWithData:data options:0 error:&error] : nil;
+    if (!read) { why = "plan.json cannot be read: " + string_of(error); return false; }
+    NSDictionary *root = r.dict(read, "plan.json");
+    if (r.good()) r.number(root[@"v"], "the plan's version", 2, 2);
     const auto two = [&](id x, const char *what, unsigned &a, unsigned &b) {
         NSArray *l = r.list(x, what, 2, 2);
         if (l.count == 2) { a = r.number(l[0], what, 1, SIDE); b = r.number(l[1], what, 1, SIDE); }
     };
-    two(d[@"render"], "render", p.rw, p.rh);
-    two(d[@"display"], "display", p.w, p.h);
-    NSDictionary *sources = r.dict(d[@"sources"], "sources");
+    // A whole plan for each size shown. The sources are the same for all: they are told the size when they are compiled.
+    p.w = size.shown_w; p.h = size.shown_h; p.rw = size.render_w; p.rh = size.render_h;
+    id mine = r.dict(root[@"displays"], "displays")[@(text("%ux%u", p.w, p.h).c_str())];
+    if (r.good() && !mine) r.bad(text("no pictures of %ux%u are made", p.w, p.h));
+    if (p.rw > p.w || p.rh > p.h || 3ull * p.rw < p.w || 3ull * p.rh < p.h) r.bad(text("no pictures of %ux%u are made out of %ux%u", p.w, p.h, p.rw, p.rh));
+    NSDictionary *d = r.dict(mine, "the plan of a size");
+    if (d[@"clean"]) {
+        unsigned w = 0, h = 0;
+        two(d[@"clean"], "clean", w, h);
+        p.own_last = w == p.rw && h == p.rh;
+    }
+    NSDictionary *sources = r.dict(root[@"sources"], "sources");
     for (id name in in_order(sources)) {
         NSDictionary *s = r.dict(sources[name], "a source");
         Source one;
@@ -334,7 +348,11 @@ inline bool read_plan(NSData *data, Plan &p, std::string &why)
             if (check.count == 2) { way.check_source = r.word(check[0], "a way's check"); way.check_kernel = r.word(check[1], "a way's check"); }
             if (r.good() && !p.sources.count(way.check_source)) r.bad("a way's check is nowhere");
         }
-        for (id s in r.list(w[@"steps"], "a way's steps", 1, STEPS)) { if (r.good()) read_step(r, p, way, r.dict(s, "a step"), bs, ts); }
+        for (id s in r.list(w[@"steps"], "a way's steps", 1, STEPS)) {
+            NSDictionary *step = r.dict(s, "a step");
+            if (r.good() && (p.own_last || ![step[@"when"] isEqual:@"history"])) read_step(r, p, way, step, bs, ts);
+        }
+        if (way.steps.empty()) r.bad("a way has no step");
         p.ways[way.name] = std::move(way);
     }
     if (p.ways.empty()) r.bad("the plan has no way");
@@ -467,6 +485,9 @@ inline bool compile(RSNet &net, const Folder &folder, id<MTLComputePipelineState
     auto shared = std::make_shared<Shared>();
     shared->made.resize(all.size());
     id<MTLDevice> device = net.device;
+    // The numbers of this size, for every text. RS_PQ: the only pictures of 16 bits are the PQ codes of HDR (hdr-fg.h).
+    NSMutableDictionary *macros = [@{ @"RS_W": @(net.plan.w), @"RS_H": @(net.plan.h), @"RS_RW": @(net.plan.rw), @"RS_RH": @(net.plan.rh) } mutableCopy];
+    if (net.format == MTLPixelFormatRGBA16Float) macros[@"RS_PQ"] = @1;
     const auto fail = [shared](const std::string &what) { std::lock_guard<std::mutex> hold(shared->lock); if (shared->wrong.empty()) shared->wrong = what; };
     const auto failed = [shared] { std::lock_guard<std::mutex> hold(shared->lock); return !shared->wrong.empty(); };
     std::map<std::string, __strong NSOperation *> parts;
@@ -474,7 +495,6 @@ inline bool compile(RSNet &net, const Folder &folder, id<MTLComputePipelineState
         if (parts.count(p.source)) continue;
         const std::string name = p.source;
         const Source source = net.plan.sources[name];
-        const bool pq = net.format == MTLPixelFormatRGBA16Float;     // the only pictures of 16 bits: the PQ codes of HDR (hdr-fg.h)
         if (!speaks(source)) { why = text("this macOS does not know Metal %u.%u", source.major, source.minor); return false; }
         NSData *data = folder.get(source.file, why);
         NSString *words = data ? [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding] : nil;
@@ -485,7 +505,7 @@ inline bool compile(RSNet &net, const Folder &folder, id<MTLComputePipelineState
                 MTLCompileOptions *options = [MTLCompileOptions new];
                 options.languageVersion = MTLLanguageVersion((source.major << 16) + source.minor);
                 options.mathMode = MTLMathModeSafe;
-                if (pq) options.preprocessorMacros = @{ @"RS_PQ": @1 };
+                options.preprocessorMacros = macros;
                 options.mathFloatingPointFunctions = source.fast ? MTLMathFloatingPointFunctionsFast : MTLMathFloatingPointFunctionsPrecise;
                 NSError *error = nil;
                 id<MTLLibrary> library = [device newLibraryWithSource:words options:options error:&error];
@@ -608,7 +628,7 @@ inline bool texture_fits(id<MTLTexture> t, id<MTLDevice> device, MTLPixelFormat 
 inline RSFrame rs_frame(void) { return { {0, 0, 0}, {1, 0, 0}, {0, 1, 0}, {0, 0, 1}, {0, 0}, {1, 1}, 0.1f, 1.0471975512f, false, false, 0 }; }
 
 // Reads and checks the folder and makes everything: seconds the first time, so never where pictures are waited for. way: nil for the best this chip can do.
-inline RSNet *rs_open(id<MTLDevice> device, NSString *folder, MTLPixelFormat format, const char *way, char *why, size_t n)
+inline RSNet *rs_open(id<MTLDevice> device, NSString *folder, MTLPixelFormat format, RSSize size, const char *way, char *why, size_t n)
 {
     using namespace rsnet;
     @autoreleasepool {
@@ -620,7 +640,7 @@ inline RSNet *rs_open(id<MTLDevice> device, NSString *folder, MTLPixelFormat for
         if (format != MTLPixelFormatRGBA8Unorm && format != MTLPixelFormatBGRA8Unorm && format != MTLPixelFormatRGBA16Float) return refuse("pictures of this format are not made");
         if (!files.open(folder, wrong)) return refuse(wrong);
         NSData *data = files.get("plan.json", wrong);
-        if (!data || !read_plan(data, plan, wrong)) return refuse(wrong);
+        if (!data || !read_plan(data, size, plan, wrong)) return refuse(wrong);
         std::vector<const Way *> tries;
         if (way) {
             const auto asked = plan.ways.find(way);
@@ -667,7 +687,7 @@ inline int rs_encode(RSNet *net, id<MTLCommandBuffer> commands, const RSInput *i
         (in->color_before && (in->color_before == in->output || !texture_fits(in->color_before, device, net->format, plan.w, plan.h, read))))
         return refuse("a picture of another size, format or use");
     if (in->camera && (in->camera.device != device || in->camera.length < sizeof(Cameras))) return refuse("the camera has too few bytes");
-    const bool ours = in->depth_before && in->camera;
+    const bool ours = plan.own_last && in->depth_before && in->camera;
     if (ours && (in->depth_before == in->depth || in->camera.length < sizeof(Cameras) + 64 || !texture_fits(in->depth_before, device, MTLPixelFormatR32Float, plan.rw, plan.rh, read)))
         return refuse("the last step needs the depth of the last picture and 208 bytes of camera");
     if (in->fence && in->fence.device != device) return refuse("a fence of another chip");
@@ -797,5 +817,7 @@ inline int rs_encode(RSNet *net, id<MTLCommandBuffer> commands, const RSInput *i
 }
 
 inline const char *rs_way(const RSNet *net) { return net ? net->way.name.c_str() : ""; }
+// Whether there is a last step of ours at this size. Without it `RSInput::depth_before` changes nothing.
+inline bool rs_own_last(const RSNet *net) { return net && net->plan.own_last; }
 // After the last command buffer with a picture of it is done.
 inline void rs_close(RSNet *net) { delete net; }

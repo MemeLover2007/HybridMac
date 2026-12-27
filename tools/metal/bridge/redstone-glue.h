@@ -254,6 +254,13 @@ std::string reason, way;
 
 std::atomic<float> share{0};
 
+// What the plan has steps for (DISPLAYS in tools/macos/redstone/layout.py), rendered at any size from a third of it on.
+bool makes(uint64_t w, uint64_t h, uint64_t in_w, uint64_t in_h)
+{
+    const bool shown = (w == 1920 && h == 1080) || (w == 2560 && h == 1440) || (w == 3840 && h == 2160);
+    return shown && in_w <= w && in_h <= h && 3 * in_w >= w && 3 * in_h >= h;
+}
+
 bool same(const Config &a, const Config &b)
 {
     return a.format == b.format && a.width == b.width && a.height == b.height && a.render_width == b.render_width && a.render_height == b.render_height;
@@ -342,7 +349,13 @@ extern "C" int redstone_ready(MTLPixelFormat format, uint64_t w, uint64_t h, uin
 {
     make_programs();
     if (programs.load(std::memory_order_acquire) == 3) { say(why, room, "AMD Redstone's own programs were not made (see the line before)"); return -1; }
-    if (w != 1920 || h != 1080 || in_w != 1280 || in_h != 720) { say(why, room, "AMD Redstone makes pictures only from 1280x720 to 1920x1080"); return -1; }
+    if (!makes(w, h, in_w, in_h)) {
+        char no[200];
+        snprintf(no, sizeof no, "AMD Redstone makes pictures of 1920x1080, 2560x1440 and 3840x2160 out of a third of that size or more, not %ux%u out of %ux%u",
+                 unsigned(w), unsigned(h), unsigned(in_w), unsigned(in_h));
+        say(why, room, no);
+        return -1;
+    }
     const Config c = { format, unsigned(w), unsigned(h), unsigned(in_w), unsigned(in_h) };
     std::lock_guard<std::mutex> hold(lock);
     if (made && same(made->config, c)) return programs.load(std::memory_order_acquire) == 2;
@@ -357,7 +370,7 @@ extern "C" int redstone_ready(MTLPixelFormat format, uint64_t w, uint64_t h, uin
             char wrong[400] = "";
             auto fresh = std::make_shared<Pictures>();
             fresh->config = c;
-            fresh->net = rs_open(gpu, @(folder.c_str()), c.format, way_asked(), wrong, sizeof wrong);
+            fresh->net = rs_open(gpu, @(folder.c_str()), c.format, { c.width, c.height, c.render_width, c.render_height }, way_asked(), wrong, sizeof wrong);
             fresh->camera = [gpu newBufferWithLength:sizeof(State) options:MTLResourceStorageModeShared | MTLResourceHazardTrackingModeUntracked];
             const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - began).count();
             const bool good = fresh->net && fresh->camera;
@@ -392,6 +405,13 @@ extern "C" int redstone_make(id<MTLCommandBuffer> commands, const struct redston
     const float Tx = fresh ? tx : with->tx, Ty = fresh ? ty : with->ty;
     const ViewArgs view = { tx, ty, Tx, Ty, float(c.render_height) / (2 * Ty), fresh ? 1u : 0u, c.render_width, c.render_height };
 
+    // The depth of the last picture and the wires are for our own last step alone (WINMAC_REDSTONE_CLEAN), and there is one at one size only.
+    const bool own = rs_own_last(with->net);
+    static std::atomic<bool> told{false};
+    if (p->depth_before && !own && !told.exchange(true))
+        fprintf(stderr, "winmac_metal: WINMAC_REDSTONE_CLEAN=1 is for 1280x720 -> 1920x1080 alone, %ux%u -> %ux%u keeps AMD's own last step\n",
+                c.render_width, c.render_height, c.width, c.height);
+
     RSFrame frame = rs_frame();                  // the camera is found below and read from `camera`
     frame.near_plane = NEAR_PLANE;
     frame.fov_y = fov;
@@ -400,13 +420,13 @@ extern "C" int redstone_make(id<MTLCommandBuffer> commands, const struct redston
     in.color = p->now;
     in.color_before = p->before;
     in.depth = p->depth;
-    in.depth_before = p->depth_before;
+    in.depth_before = own ? p->depth_before : nil;
     in.motion = p->motion;
     in.output = p->out;
     in.camera = with->camera;
     in.fence = p->fence;
     id<MTLTexture> depth = p->depth, motion = p->motion;
-    id<MTLBuffer> camera = with->camera, wires = fresh ? nil : p->wires;
+    id<MTLBuffer> camera = with->camera, wires = fresh || !own ? nil : p->wires;
     const ReachArgs reach = { p->take.z_scale, p->take.z_bias, float(c.render_width) / float(c.width), float(c.render_height) / float(c.height), c.render_width, c.render_height };
     in.prelude = ^(id<MTLComputeCommandEncoder> e) {
         const NSUInteger wide = camera_program.threadExecutionWidth;

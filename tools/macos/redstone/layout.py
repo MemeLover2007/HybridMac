@@ -1,12 +1,38 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
 # SPDX-FileCopyrightText: 2026 bobaknabe (https://github.com/TheHandsomeShr3k). Additional terms: NOTICE
-"""layout.py: wo was liegt. Orte im Arbeitspuffer und im Modell, Masse und Abstaende der Schichten fuer 1280x720 -> 1920x1080. Es sind Tatsachen ueber das Netz, kein Text und
-kein Gewicht daraus. Aus derselben Tafel entstehen die Gewichte (weights.py), die Zahlen in unseren Kernen (metal) und der Plan (plan.py). Alles in Bytes."""
+"""layout.py: wo was liegt. Orte im Arbeitspuffer und im Modell, Masse und Abstaende der Schichten. Es sind Tatsachen ueber das Netz, kein Text und kein Gewicht daraus. Aus
+derselben Tafel entstehen die Gewichte (weights.py), die Zahlen in unseren Kernen (metal) und der Plan (plan.py). Alles in Bytes.
+
+Orte und Abstaende sind bei jeder Ausgabe dieselben: Der Arbeitspuffer reicht fuer 3840x2160, eine kleinere Ausgabe fuellt von jedem Feld nur die linke obere Ecke. Mit der Ausgabe
+aendert sich, wie viele Punkte ein Feld hat, mit der inneren Groesse nur, wie gross Tiefe und Bewegung herein kommen."""
 from collections import namedtuple
 
-RENDER, DISPLAY, MIDDLE, FLOW = (1280, 720), (1920, 1080), (640, 360), (240, 135)
+# Was gezeigt wird. Die erste Ausgabe und die innere Groesse gelten, solange der Uebersetzer nichts anderes hoert, und nur fuer sie gibt es unseren eigenen letzten Schritt.
+DISPLAYS = ((1920, 1080), (2560, 1440), (3840, 2160))
+RENDER = (1280, 720)
 SCRATCH = 58397248
+
+
+def first(display):
+    """Das erste Netz rechnet in Quadraten von 256 Bildpunkten, aufgerundet. Seine Felder haben 2, 4, 8, 16 oder 32 Punkte je Quadrat."""
+    return tuple((n+255)//256 for n in display)
+
+
+def second(display):
+    """Das zweite in Quadraten von 16 Bildpunkten, mit 1, 2 oder 4 Punkten je Quadrat"""
+    return tuple((n+15)//16 for n in display)
+
+
+def middle(display):
+    """Bewegung und Tiefe zwischen den Bildern"""
+    return tuple(n//3 for n in display)
+
+
+def flow(display):
+    """Die Bewegung, die das erste Netz dem zweiten gibt"""
+    return tuple((n+7)//8 for n in display)
+
 
 # Wie ein Feld im Arbeitspuffer liegt: Bytes von Punkt zu Punkt, von Zeile zu Zeile und von je 16 Kanaelen zu den naechsten (0: alle Kanaele beieinander)
 Surface = namedtuple('Surface', 'pixel row plane')
@@ -14,16 +40,16 @@ S16, S32, S64, S128 = Surface(32, 1088, 21760), Surface(32, 2112, 80256), Surfac
 A64, A128, A256 = Surface(36, 4680, 0), Surface(64, 16512, 0), Surface(64, 30848, 0)
 
 # Eine Schicht mit Gewichten in FP16. taps: 4 = 2x2 mit Schritt 2, 9 = 3x3; up: 2x2 zurueck auf die doppelte Groesse; parts: in wie vielen Teilen die Summe gebildet wird
-# (0: keine Abkuerzung um die Schicht herum). width, height: der Punkte, die heraus kommen; bei up der doppelten Groesse.
-Layer = namedtuple('Layer', 'step width height inputs outputs model source target into out taps parts up')
+# (0: keine Abkuerzung um die Schicht herum). each: Punkte je Quadrat (first), die heraus kommen; bei up der doppelten Groesse.
+Layer = namedtuple('Layer', 'step each inputs outputs model source target into out taps parts up')
 
 
 def layers():
     out = []
 
-    def add(step, size, inputs, outputs, model, source, target, into, to, taps, parts=0, up=False):
-        out.append(Layer(step, size[0], size[1], inputs, outputs, model, source, target, into, to, taps, parts, up))
-    p16, p32, p64, p128, p256 = (16, 10), (32, 20), (64, 40), (128, 80), (256, 160)
+    def add(step, each, inputs, outputs, model, source, target, into, to, taps, parts=0, up=False):
+        out.append(Layer(step, each, inputs, outputs, model, source, target, into, to, taps, parts, up))
+    p16, p32, p64, p128, p256 = 2, 4, 8, 16, 32                      # so heissen die Felder nach ihrer Breite bei 1920x1080
     add(20, p32, 32, 96, 91136, 5032080, 5378400, A64, S32, 4)
     add(22, p32, 96, 96, 116096, 5378400, 5859936, S32, S32, 9)
     add(24, p16, 96, 192, 282368, 5859936, 5032080, S32, S16, 4)
@@ -63,6 +89,8 @@ BLOCKS = [l for l in LAYERS if l.step not in LIFTS]
 
 def tile(l):
     """Punkte und Kanaele, die eine SIMD-Gruppe auf dem M5 in einem Zug rechnet"""
+    if l.step in LIFTS:
+        return 16 if l.each < 32 else 32, 32
     if l.parts == 1 and l.outputs == 48:
         return 32, 16
     return 16, 16 if l.parts == 4 else 48 if l.parts == 1 or l.outputs == 48 else 32
@@ -73,11 +101,15 @@ def simd_tile(l):
     return 8 if l.step in (20, 22) or l.parts > 1 or l.parts == 1 and l.inputs == 48 else 16, 2 if l.up else 1
 
 
-def sizes():
-    """Die Groessen der 92 Felder, die AMDs Programme aus einer Tafel lesen"""
-    small = '32 32 16 16 16 32 16 16 16 32 8 4 4 2 2 2 2 2 2 2 2 2 4 8 16 32 8 8 4 4 4 4 4 4 4 4 4 8 16 32 32 16 16 8 8 8 8 8 8 8 8 8 16 32 32 32 16 16 8 8 8 8 8 8 8 8 8 16 32 32'
-    big = '4 4 2 2 2 2 2 1 1 1 1 1 2 2 2 2 2 4 4'
-    return [(8*int(k), 5*int(k)) for k in small.split()]+[FLOW]*2+[(120*int(k), 68*int(k)) for k in big.split()]+[DISPLAY]
+# Die 92 Felder, deren Groesse AMDs Programme aus einer Tafel lesen: Punkte je Quadrat in den Feldern des ersten Netzes, zweimal die Bewegung, die des zweiten, die Ausgabe
+EACH_FIRST = tuple(int(k) for k in ('32 32 16 16 16 32 16 16 16 32 8 4 4 2 2 2 2 2 2 2 2 2 4 8 16 32 8 8 4 4 4 4 4 4 4 4 4 8 16 32 32 16 16 8 8 8 8 8 8 8 8 8 16 32 32 32 16 16 '
+                                    '8 8 8 8 8 8 8 8 8 16 32 32').split())
+EACH_SECOND = tuple(int(k) for k in '4 4 2 2 2 2 2 1 1 1 1 1 2 2 2 2 2 4 4'.split())
+
+
+def sizes(display):
+    (x, y), (u, v) = first(display), second(display)
+    return [(k*x, k*y) for k in EACH_FIRST]+[flow(display)]*2+[(k*u, k*v) for k in EACH_SECOND]+[tuple(display)]
 
 
 # ---- Raender --------------------------------------------------------------------------------------------------------------------------------------------
@@ -92,21 +124,33 @@ def field(size, surface, channels, base):
 
 F8_240, F8_120 = Surface(16, 7712, 2097664), Surface(16, 4128, 565536)
 F16_480 = Surface(32, 30784, 16684928)
-BORDERS = {
-    1: [Field(256, 160, 36, 17352, 0, 1, 0), field((128, 80), S128, 32, 5032080), field((128, 80), S128, 32, 7442832)],
-    19: [field((64, 40), A64, 16, 5032080), field((32, 20), S32, 96, 5378400)],
-    25: [field((16, 10), S16, 192, 5032080), field((16, 10), S16, 192, 5293200)],
-    58: [field((64, 40), S64, 64, 9611568), field((32, 20), S32, 128, 6263440)],
-    64: [field((32, 20), S32, 128, 5032080), field((32, 20), S32, 128, 5674128)],
-    87: [field((128, 80), S128, 48, 18557488), field((64, 40), S64, 96, 10971824)],
-    93: [field((64, 40), S64, 96, 7355696), field((64, 40), S64, 96, 9202736)],
-    116: [field((128, 80), A128, 32, 6150320)],
-    120: [field((64, 40), S64, 48, 6150320), field((64, 40), S64, 48, 7073840)],
-    153: [Field(480, 272, 48, 46176, 0, 1, 0), field((480, 272), F16_480, 32, 25027392)],
-    157: [field((240, 136), F8_240, 48, 0), field((240, 136), F8_240, 48, 6292992)],
-    167: [field((120, 68), F8_120, 64, 6292992), field((120, 68), F8_120, 64, 8555136)],
-    177: [field((240, 136), F8_240, 48, 8555136)],
-    181: [field((240, 136), F8_240, 48, 6292992), field((480, 272), F16_480, 32, 12585984)]}
+PICTURES, WARPED, MOTION = Surface(36, 17352, 0), Surface(48, 46176, 0), Surface(8, 3856, 0)
+
+
+def borders(display):
+    """{Schritt: Felder}"""
+    (x, y), (u, v) = first(display), second(display)
+
+    def one(each, *where):
+        return field((each*x, each*y), *where)
+
+    def two(each, *where):
+        return field((each*u, each*v), *where)
+    return {
+        1: [one(32, PICTURES, 16, 0), one(16, S128, 32, 5032080), one(16, S128, 32, 7442832)],
+        19: [one(8, A64, 16, 5032080), one(4, S32, 96, 5378400)],
+        25: [one(2, S16, 192, 5032080), one(2, S16, 192, 5293200)],
+        58: [one(8, S64, 64, 9611568), one(4, S32, 128, 6263440)],
+        64: [one(4, S32, 128, 5032080), one(4, S32, 128, 5674128)],
+        87: [one(16, S128, 48, 18557488), one(8, S64, 96, 10971824)],
+        93: [one(8, S64, 96, 7355696), one(8, S64, 96, 9202736)],
+        116: [one(16, A128, 32, 6150320)],
+        120: [one(8, S64, 48, 6150320), one(8, S64, 48, 7073840)],
+        153: [two(4, WARPED, 24, 0), two(4, F16_480, 32, 25027392)],
+        157: [two(2, F8_240, 48, 0), two(2, F8_240, 48, 6292992)],
+        167: [two(1, F8_120, 64, 6292992), two(1, F8_120, 64, 8555136)],
+        177: [two(2, F8_240, 48, 8555136)],
+        181: [two(2, F8_240, 48, 6292992), two(4, F16_480, 32, 12585984)]}
 
 
 def border(f):

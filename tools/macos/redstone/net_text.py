@@ -3,14 +3,21 @@
 """net_text.py: unsere eigenen Rechenkerne fuer die Schichten des Netzes aus AMDs FidelityFX SDK 2.4.0 (ML Frame Generation 4.0.2), als Metal-Text. Weder die Gewichte noch
 ein Programm von AMD sind dabei; die Orte und Masse kommen aus layout.py. m5() rechnet mit den Matrix-Einheiten in den Kernen des M5, simd() auf jedem anderen Chip."""
 import layout
-from layout import BORDERS, LAYERS, LIFTS
+from layout import LAYERS, LIFTS
 
 COMMON = r'''// Kernels of our own for the layers of the network in AMD's FidelityFX SDK 2.4.0. Neither its weights nor its programs are in here.
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include <metal_stdlib>
+
+// The size shown is told when this is compiled (redstone-net.h). The first network works in squares of 256 pixels of it, the second in squares of 16.
+#ifndef RS_W
+#define RS_W 1920
+#define RS_H 1080
+#endif
+enum : uint { ACROSS = (RS_W + 255) / 256, SMALL_ACROSS = (RS_W + 15) / 16, SMALL_DOWN = (RS_H + 15) / 16 };
 '''
 
-# Der Rand von Feldern, die eine Schicht mit 3x3 liest (layout.BORDERS)
+# Der Rand von Feldern, die eine Schicht mit 3x3 liest (layout.borders)
 BORDER = r'''
 // Zeros around a field: the row above, the row below, then left and right of every row in between. i counts these points.
 template<uint WIDTH, uint HEIGHT, uint PIXEL, uint ROW, uint PLANE, uint PLANES, uint BASE, uint BESIDE> inline void clear_border(device uchar *s, uint i) {
@@ -88,7 +95,7 @@ template<typename L> inline void split(device half *packed, device half *s, uint
     constexpr uint each = parts == 2 ? 8 : 4;             // values a thread writes in one round
     UNROLL for (uint i = 0; i < N * W; i += parts * 32 * each) {
         const uint j = i + thread_ * each;
-        if (j >= N * W) continue;
+        if (j >= N * W || (L::over && g.x * W + j / N >= L::columns)) continue;
         const uint c = g.z * N + j % N, at = (c / 16) * plane + row + (j / N + 1) * 16 + c % 16;
         UNROLL for (uint v = 0; v < each; v += 4) {
             float4 x = 0;
@@ -122,7 +129,7 @@ template<typename L> inline void around(device half *packed, device half *s, uin
     simdgroup_barrier(mem_flags::mem_threadgroup);
     UNROLL for (uint i = 0; i < N * W; i += 32 * 16) {
         const uint j = i + lane * 16;
-        if (j >= N * W) continue;
+        if (j >= N * W || (L::over && g.x * W + j / N >= L::columns)) continue;
         const uint c = g.z * N + j % N, at = (c / 16) * plane + row + (j / N + 1) * 16;
         UNROLL for (uint v = 0; v < 16; v += 4) *(device half4 *)(out + at + v) = half4(leaky(tile[(j + v) / 4] + float4(*(device half4 *)(in + at + v))));
     }
@@ -154,7 +161,7 @@ template<typename L> inline void plain(device half *packed, device half *s, uint
     simdgroup_barrier(mem_flags::mem_threadgroup);
     UNROLL for (uint i = 0; i < N * W; i += 32 * 16) {
         const uint j = i + lane * 16;
-        if (j >= N * W) continue;
+        if (j >= N * W || (L::over && g.x * W + j / N >= L::columns)) continue;
         const uint c = z * N + j % N, at = (j / N) * out_pixel * (up ? 2 : 1) + (out_plane ? (c / 16) * out_plane : c);
         // Fields with all channels together hold 24 of them and 8 zeros.
         UNROLL for (uint v = 0; v < 16; v += 4) *(device half4 *)(out + at + v) = !out_plane && c + v >= 24 ? half4(0) : half4(leaky(tile[(j + v) / 4]));
@@ -178,6 +185,7 @@ template<typename L> inline void lift(device half *packed, device half *s, uint3
     sum.store(store);
     simdgroup_barrier(mem_flags::mem_threadgroup);
     UNROLL for (uint i = 0; i < 2 * W; i += 32) {
+        if (L::over && g.x * W + (i + lane) / 2 >= L::columns) continue;
         const threadgroup float4 *from = tile + (i + lane) * 4;
         device half4 *to = (device half4 *)(out + g.z * out_row + (i + lane) * 16);
         to[0] = half4(from[0]);
@@ -204,6 +212,7 @@ template<uint AT> inline void pyramid(device half *packed, device half *s, uint2
     constexpr uint from = stage == 1 ? 0 : stage == 2 ? 4224 : stage == 3 ? 22784 : 41344;
     constexpr uint row = 8256 / 2, plane = 1205376 / 2, full = 17352 / 2, one = 5032080 / 2, other = 7442832 / 2;
     constexpr int W = stage ? 32 : 16;
+    constexpr uint width = 16 * ACROSS;                   // of the field with 128 points in a row at 1920x1080
     const uint x = g.x * W;
     device half *weights = packed + (set * 45568 + from) / 2;
     Product<W, 32, 16> op;
@@ -220,6 +229,7 @@ template<uint AT> inline void pyramid(device half *packed, device half *s, uint2
     UNROLL for (ushort j = 0; j < sum.get_capacity(); j++) if (sum.is_valid_element(j)) {
         const auto index = sum.get_multidimensional_index(j);
         const uint c = index[0], px = x + index[1];
+        if (width % W != 0 && px >= width) continue;
         const float v = sum[j];
         if (stage) s[(stage == 2 ? other : one) + (c / 16) * plane + (g.y + 1) * row + (px + 1) * 16 + c % 16] = half(v > 0 ? v : v * 0.2f);
         else if (c % 8 < 6) s[(2 * g.y + 1 + c / 16) * full + (2 * px + 1 + c / 8 % 2) * 18 + 6 + set * 6 + c % 8] = half(v);
@@ -290,7 +300,8 @@ kernel void rs_layout(device uint *bad [[buffer(0)]], uint i [[thread_index_in_t
 SECOND = r'''
 // C times 16 channels: 3x3 over the first K of them, then to twice as many and back, with what goes around the layer.
 template<uint C, uint K, uint SOURCE, uint TARGET, uint AT> inline void small_layer(const device uint *w, device uint *s, uint2 g, uint lane) {
-    constexpr uint row = (C == 3 ? 7712 : 4128) / 4, plane = (C == 3 ? 2097664 : 565536) / 4, width = C == 3 ? 240 : 120;
+    constexpr uint row = (C == 3 ? 7712 : 4128) / 4, plane = (C == 3 ? 2097664 : 565536) / 4, width = C == 3 ? 2 * SMALL_ACROSS : SMALL_ACROSS;
+    constexpr uint rows = 2 * SMALL_DOWN > 256 ? 512 : 256;
     constexpr uint bias1 = AT + 256 * K * K * 9, at2 = bias1 + 128, bias2 = at2 + 256 * C * 2 * C, at3 = bias2 + 2 * C * 64, bias3 = at3 + 256 * C * 2 * C, zero = 10385664;
     const device uint *tail = w + SMALL_TAIL, *tiles = w + SMALL_TILES, *in = s + SOURCE / 4 + g.x * 64 + g.y * row;
     device uint *out = s + TARGET / 4 + g.x * 64 + (g.y + 1) * row + 4;
@@ -314,7 +325,7 @@ template<uint C, uint K, uint SOURCE, uint TARGET, uint AT> inline void small_la
         Sums a = bias_at(tail + (bias3 - zero) / 4 + k * 16, lane);
         UNROLL for (uint j = 0; j < 2 * C; j++) a = add(more[j], tiles, (at3 - zero) / 256 + k * 2 * C + j, a, lane);
         // The row is always one of the picture. Asked for it all the same, the compiler finds a better order for the four with 64 channels: 0.015 ms less in all on an M5 Pro.
-        store(out + k * plane, with(a, around[k]), 32, g.x * 16, (g.y | lane) < 256 ? width : 0, lane);
+        store(out + k * plane, with(a, around[k]), 32, g.x * 16, (g.y | lane) < rows ? width : 0, lane);
     }
 }
 
@@ -326,7 +337,7 @@ inline Sums decoder_bias(const device uint *w, uint n, uint lane) { return bias_
 // 156 and 166: 2x2 down to half the size, two tiles of 16 points in a group
 template<uint I, uint O> inline void shrink(const device uint *w, device uint *s, uint2 g, uint lane) {
     constexpr bool first = I == 2;                        // reads FP16
-    constexpr uint channels = first ? 8 : 4, row = (first ? 30784 : 7712) / 4, plane = (first ? 16684928 : 2097664) / 4, width = first ? 240 : 120;
+    constexpr uint channels = first ? 8 : 4, row = (first ? 30784 : 7712) / 4, plane = (first ? 16684928 : 2097664) / 4, width = first ? 2 * SMALL_ACROSS : SMALL_ACROSS;
     constexpr uint out_row = (first ? 7712 : 4128) / 4, out_plane = (first ? 2097664 : 565536) / 4;
     const device uint *in = s + (first ? 25058208 : 7728) / 4 + g.y * 2 * row + g.x * 64 * channels;
     device uint *out = s + (first ? 7728 : 6297136) / 4 + g.y * out_row + g.x * 128;
@@ -376,7 +387,7 @@ kernel void rs_decode_176(const device uint *w [[buffer(0)]], device uint *s [[b
             const uint at = (2 * g.y + tap / 2) * big_row + g.x * 128 + 4 * (tap % 2) + k * big_plane + 7728 / 4;
             Sums a = decoder_bias(w, BIAS_UP_48 + k, lane);
             UNROLL for (uint j = 0; j < 4; j++) a = add(x[j], w, UP_48 + (tap * 3 + k) * 4 + j, a, lane);
-            store(s + 8555136 / 4 + at, with(a, load_every_other(s + at, lane)), 64, g.x * 16, 120, lane);
+            store(s + 8555136 / 4 + at, with(a, load_every_other(s + at, lane)), 64, g.x * 16, SMALL_ACROSS, lane);
         }
     }
 }
@@ -531,6 +542,7 @@ template<typename L> inline void split(const device uint *packed, device uint *s
     }
     if (parts == 4) threadgroup_barrier(mem_flags::mem_threadgroup);
     UNROLL for (uint q = 0; q < 4 / parts; q++) {
+        if (L::over && g.x * 8 + point_of(lane) >= L::columns) continue;
         const uint j = parts == 4 ? simd : q, c = column_of(lane) / 2 + 4 * j, at = point_of(lane) * 8 + c;
         float2 sum = sums[q];
         if (parts == 4) {
@@ -562,6 +574,7 @@ template<typename L> inline void whole(const device uint *packed, device uint *s
         device uint *out = s + L::target / 4 + (g.x * W * both + 1 + f) * out_pixel + (g.y * both + 1 + place / 2) * out_row + (out_plane ? z * out_plane : z * 8);
         if (L::parts) a[f] = with(a[f], load_words<W == 8>(in + z * plane + row + 8, 8, lane));
         UNROLL for (uint j = 0; j < W / 4; j++) {
+            if (L::over && g.x * W + point_of(lane) + 8 * (j / 2) >= L::columns) continue;
             const uint c = column_of(lane) + (j & 1) * 8;
             float2 v = float2(a[f].v[2 * j], a[f].v[2 * j + 1]);
             if (!L::lift) v = leaky(v);
@@ -745,34 +758,38 @@ SMALLS = [(158, 3, 0, 6292992, 10385664), (160, 3, 6292992, 0, 10397952), (162, 
 
 
 def numbers(m5):
-    "Die Zahlen jeder Schicht aus layout.LAYERS als Typ, den die Kerne nehmen"
-    out, lift_at = ['\n// Places and steps in bytes']+[], 0
+    """Die Zahlen jeder Schicht aus layout.LAYERS als Typ, den die Kerne nehmen. columns: Punkte in einer Zeile, bei up die, aus denen je vier werden. over: Das letzte Stueck
+    einer Zeile ragt ueber sie hinaus. Dorthin schreiben die Kerne nicht: Der Rand bleibt 0, denn das naechste 3x3 liest ihn."""
+    out, lift_at = ['\n// Places and steps in bytes'], 0
     for l in LAYERS:
         lift = l.step in LIFTS
         weights = l.model
+        points, deep = layout.tile(l) if m5 else (layout.simd_tile(l)[0], 16)
         if m5 and lift:
-            points, deep, weights, lift_at = 16 if l.width < 256 else 32, 32, lift_at, lift_at+128*l.inputs+64
+            weights, lift_at = lift_at, lift_at+128*l.inputs+64
         elif m5:
-            (points, deep), weights = layout.tile(l), l.model-layout.BLOCKS[0].model
-        else:
-            points, deep = layout.simd_tile(l)[0], 16
-        values = (('points', points), ('deep', deep), ('inputs', l.inputs), ('outputs', l.outputs), ('taps', l.taps), ('parts', l.parts), ('up', int(l.up)), ('lift', int(lift)),
+            weights = l.model-layout.BLOCKS[0].model
+        values = (('deep', deep), ('inputs', l.inputs), ('outputs', l.outputs), ('taps', l.taps), ('parts', l.parts), ('up', int(l.up)), ('lift', int(lift)),
                   ('weights', weights), ('source', l.source), ('target', l.target), ('pixel', l.into.pixel), ('row', l.into.row), ('plane', l.into.plane),
                   ('out_pixel', l.out.pixel), ('out_row', l.out.row), ('out_plane', l.out.plane))
-        out.append('struct Layer%d { enum : uint { %s }; };' % (l.step, ', '.join('%s = %d' % v for v in values)))
+        out.append('struct Layer%d { enum : uint { points = %d, columns = %d * ACROSS, over = columns %% points != 0, %s }; };' % (
+            l.step, points, l.each//2 if l.up else l.each, ', '.join('%s = %d' % v for v in values)))
     return '\n'.join(out)+'\n'
 
 
 def borders():
-    out = []
-    for at, fields in BORDERS.items():
-        calls, before = '', 0
-        for f in fields:
-            points, beside = layout.border(f)
-            calls += ' clear_border<%s>(s, i - %d);' % (', '.join(map(str, f+(beside,))), before)
-            before += (points+31)//32*32
-        out.append('kernel void rs_border_%d(device uchar *s [[buffer(1)]], uint i [[thread_position_in_grid]]) {%s }' % (at, calls))
-    return '\n'.join(out)+'\n'
+    """Je Ausgabe eigene Zahlen: wie viele Punkte ein Rand hat und bei welchem Faden er beginnt"""
+    out = ''
+    for display in layout.DISPLAYS:
+        out += '#%s RS_W == %d && RS_H == %d\n' % ('elif' if out else 'if', *display)
+        for at, fields in layout.borders(display).items():
+            calls, before = '', 0
+            for f in fields:
+                points, beside = layout.border(f)
+                calls += ' clear_border<%s>(s, i - %d);' % (', '.join(map(str, f+(beside,))), before)
+                before += (points+31)//32*32
+            out += 'kernel void rs_border_%d(device uchar *s [[buffer(1)]], uint i [[thread_position_in_grid]]) {%s }\n' % (at, calls)
+    return out+'#endif\n'
 
 
 def smalls():

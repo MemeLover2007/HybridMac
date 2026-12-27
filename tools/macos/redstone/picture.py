@@ -5,20 +5,20 @@
 nennt, wie oft sie passen muss. Passt eine Stelle nicht genau so, bricht der Umwandler ab, statt etwas Falsches zu schreiben. AMDs Text selbst steht hier nirgends."""
 import re
 
-import layout
 from picture_text import HEAD, NETWORK, SPLAT, SPLAT_32, SPLAT_64, WARP
 
-WIDTH, HEIGHT = layout.RENDER
+# So heissen die Groessen im Text (HEAD in picture_text.py): was gezeigt und was gerechnet wird, und das Bild von Bewegung und Tiefe dazwischen
+DISPLAY, RENDER, MIDDLE = ('RS_W', 'RS_H'), ('RS_RW', 'RS_RH'), ('RS_MW', 'RS_MH')
 # Nummer des Schritts: unser Name dafuer
 NAMES = {388: 'rs_dilate', 393: 'rs_dilate_jitter', 391: 'rs_carry', 392: 'rs_splat', 0: 'rs_look', 18: 'rs_join', 54: 'rs_warp_64', 83: 'rs_warp_128', 112: 'rs_warp_256',
          149: 'rs_flow', 150: 'rs_flow_edge', 151: 'rs_flow_out', 152: 'rs_second', 190: 'rs_blend'}
-# Was in den Konstanten immer gleich ist: 1280x720 -> 1920x1080, das ganze Bild, SDR, Tiefe umgekehrt. Der Rest kommt je Bild von der Bruecke (FRAME).
+# Was in den Konstanten feststeht, sobald uebersetzt wird: die Groessen, das ganze Bild, SDR, Tiefe umgekehrt. Der Rest kommt je Bild von der Bruecke (FRAME).
 FIXED = {
-    'CsFrameInterpolationConstants': {'renderSize': 'uint2(1280u, 720u)', 'displaySize': 'uint2(1920u, 1080u)', 'backBufferTransferFunction': '0u', 'hudlessAttachedFactor': '0',
+    'CsFrameInterpolationConstants': {'renderSize': 'uint2(RS_RW, RS_RH)', 'displaySize': 'uint2(RS_W, RS_H)', 'backBufferTransferFunction': '0u', 'hudlessAttachedFactor': '0',
                                       'dispatchFlags': '0', 'minMaxLuminance': 'float2(0.0, 100.0)', 'generationRectMinUV': 'float2(0.0)', 'generationRectMaxUV': 'float2(1.0)'},
-    'CsDilate': {'renderSize': 'int2(1280, 720)', 'displaySize': 'int2(1920, 1080)', 'dispatchSize': 'int2(640, 360)', 'generationRectMinUV': 'float2(0.0)',
+    'CsDilate': {'renderSize': 'int2(RS_RW, RS_RH)', 'displaySize': 'int2(RS_W, RS_H)', 'dispatchSize': 'int2(RS_MW, RS_MH)', 'generationRectMinUV': 'float2(0.0)',
                  'generationRectMaxUV': 'float2(1.0)', 'depthInverted': '1u', 'colorRectMinUV': 'float2(0.0)', 'colorRectMaxUV': 'float2(1.0)'},
-    'CsAMDSplatting64Constants': {'dstSize': 'int2(640, 360)', 'renderSize': 'int2(1280, 720)', 'generationRectMinUV': 'float2(0.0)', 'generationRectMaxUV': 'float2(1.0)',
+    'CsAMDSplatting64Constants': {'dstSize': 'int2(RS_MW, RS_MH)', 'renderSize': 'int2(RS_RW, RS_RH)', 'generationRectMinUV': 'float2(0.0)', 'generationRectMaxUV': 'float2(1.0)',
                                   'depthInverted': '1u'}}
 
 
@@ -44,9 +44,9 @@ class Text:
             raise Odd('step %d: %d places instead of %d for %.60r' % (self.number, n, times, pattern))
 
     def size(self, texture, width, height, times):
-        """Die Groesse eines Bildes als feste Zahl statt einer Frage an die Karte"""
-        self.swap('%s.get_width()' % texture, '%du' % width, times)
-        self.swap('%s.get_height()' % texture, '%du' % height, times)
+        """Die Groesse eines Bildes als Zahl, die der Uebersetzer kennt, statt einer Frage an die Karte"""
+        self.swap('%s.get_width()' % texture, width, times)
+        self.swap('%s.get_height()' % texture, height, times)
 
 
 def program(number, text, entry):
@@ -64,7 +64,7 @@ def program(number, text, entry):
     # 151 teilt durch die Groesse eines Feldes. Durch eine Zahl, die er schon kennt, teilt der Uebersetzer anders, und das letzte Bit wird ein anderes: hier bleibt die Tafel.
     if 'CsTensorSizes' in t.text and number != 151:
         t.change(r'constant type_CsTensorSizes& CsTensorSizes \[\[buffer\(\d+\)\]\], ', '')
-        before = 'constant type_CsTensorSizes CsTensorSizes = {{%s}};\n' % ', '.join('uint4(%du, %du, 0u, 0u)' % s for s in layout.sizes())
+        before = 'constant type_CsTensorSizes CsTensorSizes = {{RS_SIZES}};\n'
     inside = ''
     for name, values in FIXED.items():
         if name in t.text:
@@ -75,7 +75,7 @@ def program(number, text, entry):
             inside += '    type_%s %s = rs_frame;\n' % (name, name)+''.join('    %s.%s = %s;\n' % (name, f, v) for f, v in values.items())
     if number in READS:
         for texture, size in READS[number].items():
-            t.text, n = re.subn(r'\b%s\.read\(' % texture, 'rs_read<%du, %du>(%s, ' % (size+(texture,)), t.text)
+            t.text, n = re.subn(r'\b%s\.read\(' % texture, 'rs_read<%s, %s>(%s, ' % (size+(texture,)), t.text)
             if not n:
                 raise Odd('step %d: %s is not read' % (number, texture))
     if number in SPECIAL:
@@ -89,10 +89,10 @@ def program(number, text, entry):
 
 
 # Bilder, die mit gerechneten Orten gelesen werden, und ihre Groesse: ausserhalb ist 0
-READS = {388: {'r_input_mv': (WIDTH, HEIGHT), 'r_input_depth': (WIDTH, HEIGHT)}, 393: {'r_input_mv': (WIDTH, HEIGHT), 'r_input_depth': (WIDTH, HEIGHT)},
-         391: {'r_input_mv0': layout.MIDDLE, 'r_input_depth0': layout.MIDDLE},
-         152: {'r_input_packed_splatted0to05': layout.MIDDLE, 'r_input_packed_splatted1to05': layout.MIDDLE},
-         190: {'r_input_packed_splatted0to05': layout.MIDDLE, 'r_input_packed_splatted1to05': layout.MIDDLE}}
+READS = {388: {'r_input_mv': RENDER, 'r_input_depth': RENDER}, 393: {'r_input_mv': RENDER, 'r_input_depth': RENDER},
+         391: {'r_input_mv0': MIDDLE, 'r_input_depth0': MIDDLE},
+         152: {'r_input_packed_splatted0to05': MIDDLE, 'r_input_packed_splatted1to05': MIDDLE},
+         190: {'r_input_packed_splatted0to05': MIDDLE, 'r_input_packed_splatted1to05': MIDDLE}}
 
 
 def dilate(t):
@@ -108,27 +108,28 @@ def carry(t):
     t.swap('texture2d<ulong> r_packed_splatted1to0', 'texture2d<uint> r_packed_splatted1to0')
     t.change(r'ulong4 (_\d+) = (r_packed_splatted1to0\.read\(.*\));\s+ulong (_\d+) = \1\.x;', r'uint4 \1 = \2; ulong \3 = as_type<ulong>(\1.xy);')
     for texture, times in (('r_input_mv0', 2), ('r_input_depth0', 1)):
-        t.size(texture, *layout.MIDDLE, times)
+        t.size(texture, *MIDDLE, times)
 
 
 def gather(t):
     # Zahlen ohne Komma lassen sich nicht mischen: der Griff nach vier Punkten nimmt einen Abtaster, der es auch nicht verlangt.
     t.swap('.gather(g_sampler_linear,', '.gather(rs_nearest,', 4)
     for texture in READS[t.number]:
-        t.size(texture, *layout.MIDDLE, t.text.count(texture+'.get_width()'))
+        t.size(texture, *MIDDLE, t.text.count(texture+'.get_width()'))
 
 
 def second(t):
     gather(t)
-    t.size('r_input_rgb0', *layout.DISPLAY, 1)
-    # Das Bild des zweiten Netzes hat 270 Zeilen in einem Feld von 272. AMDs Programm streckt es auf 272 und liegt damit unten bis zu zwei Zeilen daneben.
-    t.change(r'(int2 (_\d+) = int2\(CsTensorSizes\.tensorSizes\[72\]\.xy\);[\s\S]*float2 _\d+ = )float2\(\2\);', r'\1float2(480.0, 270.0);')
+    t.size('r_input_rgb0', *DISPLAY, 1)
+    # Das Bild des zweiten Netzes ist ein Viertel so gross wie das gezeigte. Bei 1920x1080 sind es 270 Zeilen in einem Feld von 272: AMDs Programm streckt es auf 272 und liegt
+    # damit unten bis zu zwei Zeilen daneben. Bei den anderen Ausgaben ist das Feld genau so gross wie das Bild.
+    t.change(r'(int2 (_\d+) = int2\(CsTensorSizes\.tensorSizes\[72\]\.xy\);[\s\S]*float2 _\d+ = )float2\(\2\);', r'\1float2(RS_W / 4.0, RS_H / 4.0);')
 
 
 def blend(t):
     gather(t)
     weights(t)
-    t.size('r_input_rgb0', *layout.DISPLAY, 1)
+    t.size('r_input_rgb0', *DISPLAY, 1)
     t.change(r'r_hudless_ui\.read\(uint2\(gl_GlobalInvocationID\.xy\), 0u\)', 'float4(0.0)', t.text.count('r_hudless_ui.read('))
     t.change(r'texture2d<float> r_hudless_ui \[\[texture\(\d+\)\]\], ', '')
     t.change(r'(rw_prediction\.write\(float4\(\w+, )0\.0\)', r'\g<1>1.0)')

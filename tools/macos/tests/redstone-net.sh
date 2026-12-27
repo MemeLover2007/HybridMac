@@ -1,7 +1,8 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-3.0-or-later
 # tools/metal/bridge/redstone-net.h without a graphics chip and without a file of AMD's: it reads a made-up folder, refuses every broken one without falling over it,
-# takes the right way for each chip, and puts the steps in the right order with the right textures. Stand-ins take the place of every Metal object.
+# takes the right way for each chip and the right plan for each size, and puts the steps in the right order with the right textures. Stand-ins take the place of every
+# Metal object.
 set -eu
 here="$(cd "$(dirname "$0")/../../metal/bridge" && pwd)"
 work="$(mktemp -d)"
@@ -84,7 +85,7 @@ static std::string shorter(std::string s) { return s.rfind("Redstone ", 0) == 0 
 @end
 
 // A chip of family `family`. Texts with the word BROKEN are not compiled, programs with narrow in their name run 16 wide.
-@interface Chip : NSObject { @public int family, broken_check, fails; NSMutableArray *sources; }
+@interface Chip : NSObject { @public int family, broken_check, fails; NSMutableArray *sources; NSMutableSet *macros; }
 @end
 @interface Library : NSObject { @public NSString *text; id chip; }
 @end
@@ -98,7 +99,9 @@ static std::string shorter(std::string s) { return s.rfind("Redstone ", 0) == 0 
 - (BOOL)supportsFamily:(MTLGPUFamily)f { return f <= 1000 + family; }
 - (id)newLibraryWithSource:(NSString *)s options:(MTLCompileOptions *)o error:(NSError **)e
 {
-    @synchronized(self) { [sources addObject:[NSString stringWithFormat:@"%lx/%ld/%ld", (unsigned long)o.languageVersion, (long)o.mathMode, (long)o.mathFloatingPointFunctions]]; }
+    @synchronized(self) { [sources addObject:[NSString stringWithFormat:@"%lx/%ld/%ld", (unsigned long)o.languageVersion, (long)o.mathMode, (long)o.mathFloatingPointFunctions]];
+        NSMutableArray *m = [NSMutableArray new]; for (NSString *k in [o.preprocessorMacros.allKeys sortedArrayUsingSelector:@selector(compare:)]) [m addObject:[NSString stringWithFormat:@"%@=%@", k, o.preprocessorMacros[k]]];
+        [macros addObject:[m componentsJoinedByString:@" "]]; }
     if ([s containsString:@"BROKEN"]) { *e = [NSError errorWithDomain:@"test" code:1 userInfo:@{ NSLocalizedDescriptionKey: @"no such word" }]; return nil; }
     Library *l = [Library new]; l->text = s; l->chip = self; return l;
 }
@@ -116,14 +119,15 @@ static NSMutableDictionary *files;
 static void put(NSString *name, NSData *data) { [data writeToFile:[folder stringByAppendingPathComponent:name] atomically:NO]; files[name] = sum_of(data); }
 static void finish() { [[NSJSONSerialization dataWithJSONObject:@{ @"v": @1, @"made_by": @"test", @"files": files } options:0 error:nil] writeToFile:[folder stringByAppendingPathComponent:@"redstone.json"] atomically:NO]; }
 static NSData *words(NSString *s) { return [s dataUsingEncoding:NSUTF8StringEncoding]; }
-static NSString *const PLAN = @R"({"v":1,"render":[1280,720],"display":[1920,1080],
- "sources":{"net":{"file":"net.metal","std":[3,1]},"deep":{"file":"deep.metal","std":[3,1]},"picture":{"file":"picture.metal","std":[3,1],"functions":"fast"}},
- "buffers":{"scratch":1024,"lists":32},
+// Two sizes: the larger one has other groups and textures and no steps of ours.
+static NSString *const PLAN = @R"({"v":2,"sources":{"net":{"file":"net.metal","std":[3,1]},"deep":{"file":"deep.metal","std":[3,1]},"picture":{"file":"picture.metal","std":[3,1],"functions":"fast"}},
+ "displays":{"1920x1080":{"clean":[1280,720],SIZED},"2560x1440":{LARGER}}})";
+static NSString *const SIZED = @R"("buffers":{"scratch":1024,"lists":32},
  "textures":{"motion_now":{"format":"RG16Float","size":[64,36]},"motion_before":{"format":"RG16Float","size":[64,36]},"splat":{"format":"RG32Uint","size":[64,36],"atomic":true}},
  "constants":{"sizes":"0100000002000000"},
  "frame":{"dilate":{"bytes":24,"start":"000000000000000007000000000000000000000000000000","fields":{"jitter_fix":0,"motion_scale":16}},"net":{"bytes":8,"start":"0500000009000000","fields":{"reset":4}}},
  "swap":[["motion_now","motion_before"]],
- "ways":{"m5":{"family":10,"check":["deep","deep_check"],"weights":"deep.bin","steps":[STEPS1]},"simd":{"family":9,"weights":"net.bin","steps":[STEPS2]},"simd32":{"family":7,"weights":"net.bin","steps":[STEPS3]}}})";
+ "ways":{"m5":{"family":10,"check":["deep","deep_check"],"weights":"deep.bin","steps":[STEPS1]},"simd":{"family":9,"weights":"net.bin","steps":[STEPS2]},"simd32":{"family":7,"weights":"net.bin","steps":[STEPS3]}})";
 static NSString *steps(NSString *source)
 {
     return [[NSString stringWithFormat:@"%@", @R"(
@@ -136,9 +140,12 @@ static NSString *steps(NSString *source)
  {"at":"7","source":"picture","kernel":"own_narrow","any_width":true,"grid":[60,34,1],"threads":[8,8,1],"bind":[["texture",9,"depth_before_full"]],"when":"history","free":true},
  {"at":"8","source":"picture","kernel":"own_end","indirect":["lists",12],"threads":[8,8,1],"bind":[["texture",7,"output"]],"when":"history"})"] stringByReplacingOccurrencesOfString:@"NET" withString:source];
 }
+static NSString *instead(NSString *s, NSString *a, NSString *b) { return [s stringByReplacingOccurrencesOfString:a withString:b]; }
+static NSString *sized() { return instead(instead(instead(SIZED, @"STEPS1", steps(@"deep")), @"STEPS2", steps(@"net")), @"STEPS3", steps(@"net")); }
 static NSString *whole()
 {
-    return [[[PLAN stringByReplacingOccurrencesOfString:@"STEPS1" withString:steps(@"deep")] stringByReplacingOccurrencesOfString:@"STEPS2" withString:steps(@"net")] stringByReplacingOccurrencesOfString:@"STEPS3" withString:steps(@"net")];
+    NSString *larger = instead(instead(instead(sized(), @"[64,36]", @"[85,48]"), @"[80,45,1]", @"[107,60,1]"), @"[240,135,1]", @"[320,180,1]");
+    return instead(instead(PLAN, @"SIZED", sized()), @"LARGER", larger);
 }
 static void make_folder(NSString *plan = nil)
 {
@@ -151,30 +158,36 @@ static void make_folder(NSString *plan = nil)
     put(@"deep.bin", [NSMutableData dataWithLength:512]);
     finish();
 }
-static Chip *chip(int family) { Chip *c = [Chip new]; c->family = family; c->sources = [NSMutableArray new]; return c; }
+static Chip *chip(int family) { Chip *c = [Chip new]; c->family = family; c->sources = [NSMutableArray new]; c->macros = [NSMutableSet new]; return c; }
 static char why[400];
-static RSNet *open(Chip *c, const char *way = nullptr) { why[0] = 0; told.clear(); return rs_open((id<MTLDevice>)c, folder, MTLPixelFormatBGRA8Unorm, way, why, sizeof why); }
+static const RSSize USUAL = { 1920, 1080, 1280, 720 };
+static RSNet *open(Chip *c, const char *way = nullptr, RSSize size = USUAL, MTLPixelFormat format = MTLPixelFormatBGRA8Unorm) { why[0] = 0; told.clear(); return rs_open((id<MTLDevice>)c, folder, format, size, way, why, sizeof why); }
 static void refused(const std::string &what, const char *words_of_it) { RSNet *n = open(chip(10)); is(!n && strstr(why, words_of_it), what + ", but: " + (n ? "taken" : why)); rs_close(n); }
 
-// Every value of a plan becomes something else, one after the other. None may be fallen over, and what is taken has to be whole.
+// Every value of a plan becomes something else, one after the other. None may be fallen over, and what is taken has to be whole. Both sizes are read each time: a value
+// that only one of them uses has to be found by that one.
 static int twisted = 0, taken = 0;
+static const RSSize BOTH[] = { { 1920, 1080, 1280, 720 }, { 2560, 1440, 1280, 720 } };
 static void twist(id root, id at, void (^set)(id));
 static void one(id root)
 {
     NSData *d = [NSJSONSerialization dataWithJSONObject:root options:0 error:nil];
-    rsnet::Plan p;
-    std::string wrong;
+    bool both = true;
     twisted++;
-    if (!rsnet::read_plan(d, p, wrong)) { if (wrong.empty()) is(false, "a refused plan says why"); return; }
-    taken++;
-    for (const auto &w : p.ways) for (const auto &s : w.second.steps) {
-        bool fine = s.run >= 0 && size_t(s.run) < w.second.programs.size() && s.jitter < int(w.second.programs.size()) && s.threads.width * s.threads.height * s.threads.depth <= 1024;
-        fine = fine && (s.how != rsnet::Indirect || s.lists_at + 12 <= p.buffers.at(s.lists - rsnet::OwnBuffers).bytes);
-        for (const auto &b : s.binds) fine = fine && b.slot < rsnet::SLOTS && (b.kind != rsnet::Buffer || b.which < p.buffers.size() + 2) && (b.kind != rsnet::Texture || b.which < p.textures.size() + 6) &&
-            (b.kind != rsnet::Const || b.which < p.consts.size()) && (b.kind != rsnet::Frame || b.which < p.frames.size());
-        for (const auto &f : p.frames) fine = fine && f.jitter_fix + 8 <= int(f.start.size()) && f.motion_scale + 8 <= int(f.start.size()) && f.reset + 4 <= int(f.start.size());
-        if (!fine) is(false, "a taken plan is whole");
+    for (const RSSize &size : BOTH) {
+        rsnet::Plan p;
+        std::string wrong;
+        if (!rsnet::read_plan(d, size, p, wrong)) { both = false; if (wrong.empty()) is(false, "a refused plan says why"); continue; }
+        for (const auto &w : p.ways) for (const auto &s : w.second.steps) {
+            bool fine = s.run >= 0 && size_t(s.run) < w.second.programs.size() && s.jitter < int(w.second.programs.size()) && s.threads.width * s.threads.height * s.threads.depth <= 1024;
+            fine = fine && (s.how != rsnet::Indirect || s.lists_at + 12 <= p.buffers.at(s.lists - rsnet::OwnBuffers).bytes);
+            for (const auto &b : s.binds) fine = fine && b.slot < rsnet::SLOTS && (b.kind != rsnet::Buffer || b.which < p.buffers.size() + 2) && (b.kind != rsnet::Texture || b.which < p.textures.size() + 6) &&
+                (b.kind != rsnet::Const || b.which < p.consts.size()) && (b.kind != rsnet::Frame || b.which < p.frames.size());
+            for (const auto &f : p.frames) fine = fine && f.jitter_fix + 8 <= int(f.start.size()) && f.motion_scale + 8 <= int(f.start.size()) && f.reset + 4 <= int(f.start.size());
+            if (!fine) is(false, "a taken plan is whole");
+        }
     }
+    taken += both;
 }
 static void twist(id root, id at, void (^set)(id))
 {
@@ -244,7 +257,7 @@ int main(int argc, char **argv)
         [NSFileManager.defaultManager removeItemAtPath:[folder stringByAppendingPathComponent:@"redstone.json"] error:nil];
         refused("no redstone.json", "redstone.json");
         const struct { NSString *from, *to; const char *says; } wrongs[] = {
-            { @"\"v\":1", @"\"v\":2", "version" }, { @"\"file\":\"net.metal\"", @"\"file\":\"../net.metal\"", "out of the folder" }, { @"[80,45,1]", @"[80,45,0]", "step 1" }, { @"[128,1,1]", @"[128,16,1]", "too many threads" },
+            { @"\"v\":2", @"\"v\":1", "version" }, { @"\"displays\"", @"\"display\"", "displays" }, { @"\"1920x1080\"", @"\"1920x1088\"", "no pictures of 1920x1080" }, { @"[1280,720]", @"[1280]", "clean" }, { @"\"file\":\"net.metal\"", @"\"file\":\"../net.metal\"", "out of the folder" }, { @"[80,45,1]", @"[80,45,0]", "step 1" }, { @"[128,1,1]", @"[128,16,1]", "too many threads" },
             { @"\"weights\",256", @"\"weights\",128", "wrong offset" }, { @"[\"lists\",12]", @"[\"lists\",24]", "its size is nowhere" }, { @"\"motion_before\"],[\"texture\",1,\"splat\"", @"\"nowhere\"],[\"texture\",1,\"splat\"", "no texture nowhere" },
             { @"[\"texture\",1,\"color\"]", @"[\"texture\",0,\"color\"]", "slot 0 twice" }, { @"\"reset\":4", @"\"reset\":6", "field reset" }, { @"\"reset\":4", @"\"resett\":4", "field resett" }, { @"\"first\"", @"\"never\"", "unknown when" },
             { @"RG32Uint", @"R64Uint", "format" }, { @"\"scratch\":1024", @"\"scratch\":999999999", "size" }, { @"\"swap\":[[\"motion_now\",\"motion_before\"]]", @"\"swap\":[[\"motion_now\",\"splat\"]]", "differ" }, { @"\"scratch\":1024", @"\"camera\":1024", "taken" },
@@ -252,8 +265,17 @@ int main(int argc, char **argv)
         for (const auto &w : wrongs) { NSString *plan = [whole() stringByReplacingOccurrencesOfString:w.from withString:w.to]; is(![plan isEqual:whole()], std::string("the test changes the plan: ") + w.says); make_folder(plan); refused(std::string("a plan with ") + w.to.UTF8String, w.says); }
         id root = [NSJSONSerialization JSONObjectWithData:words(whole()) options:NSJSONReadingMutableContainers error:nil];
         for (id k in [root allKeys]) { id was = root[k]; twist(root, was, ^(id v) { root[k] = v; }); }
-        for (NSUInteger n = 0; n < whole().length; n += 7) { rsnet::Plan p; std::string wrong; is(!rsnet::read_plan([words(whole()) subdataWithRange:NSMakeRange(0, n)], p, wrong) && !wrong.empty(), "a plan that ends early"); }
+        for (NSUInteger n = 0; n < whole().length; n += 7) { rsnet::Plan p; std::string wrong; is(!rsnet::read_plan([words(whole()) subdataWithRange:NSMakeRange(0, n)], USUAL, p, wrong) && !wrong.empty(), "a plan that ends early"); }
         is(twisted > 5000 && taken < twisted / 5, rsnet::text("%d twisted plans, %d taken", twisted, taken));
+
+        // Every size has a plan of its own, the texts learn it, and what the plan does not have is refused with a sentence.
+        make_folder();
+        { Chip *c = chip(9); RSNet *n = open(c); is(c->macros.count == 1 && [c->macros containsObject:@"RS_H=1080 RS_RH=720 RS_RW=1280 RS_W=1920"], rsnet::text("the texts are told the size: %s", [c->macros.allObjects componentsJoinedByString:@"; "].UTF8String)); is(rs_own_last(n), "our last step at the usual size"); rs_close(n); }
+        { Chip *c = chip(9); RSNet *n = open(c, nullptr, { 2560, 1440, 1472, 828 }, MTLPixelFormatRGBA16Float); is(n && [c->macros containsObject:@"RS_H=1440 RS_PQ=1 RS_RH=828 RS_RW=1472 RS_W=2560"], "a larger size with PQ codes"); is(n && !rs_own_last(n) && n->textures[rsnet::OwnTextures].width == 85, "its own textures and none of our steps"); rs_close(n); }
+        { RSNet *n = open(chip(9), nullptr, { 1920, 1080, 1472, 828 }); is(n && !rs_own_last(n), "rendered at another size: none of our steps either"); rs_close(n); }
+        const struct { RSSize size; const char *says; } sizes[] = { { { 3840, 2160, 1280, 720 }, "no pictures of 3840x2160" }, { { 1920, 1080, 1921, 1080 }, "out of 1921x1080" }, { { 1920, 1080, 1280, 1081 }, "out of 1280x1081" }, { { 1920, 1080, 639, 360 }, "out of 639x360" }, { { 1920, 1080, 640, 359 }, "out of 640x359" }, { { 0, 0, 0, 0 }, "no pictures of 0x0" } };
+        for (const auto &x : sizes) { RSNet *n = open(chip(10), nullptr, x.size); is(!n && strstr(why, x.says), std::string("a size there is not: ") + x.says + ", but: " + (n ? "taken" : why)); rs_close(n); }
+        for (const RSSize x : { RSSize{ 1920, 1080, 640, 360 }, RSSize{ 1920, 1080, 1920, 1080 } }) { RSNet *n = open(chip(10), nullptr, x); is(n, "a third and all of it"); rs_close(n); }
 
         // The steps of a few pictures in a row.
         make_folder();
@@ -306,6 +328,17 @@ int main(int argc, char **argv)
         setenv("WINMAC_REDSTONE_LINEAR", "0", 1);
         net = open(c); is(net, why); queue = [Queue new]; queue.device = c; in.depth_before = nil;
         if (net) { go(0, "AMD's own way"); has_not("linear", "the nearest color"); }
+        rs_close(net);
+
+        // A larger size: its own groups, and the depth of the last picture changes nothing, for there is no last step of ours.
+        net = open(c, nullptr, { 2560, 1440, 1280, 720 }); is(net, why); queue = [Queue new]; queue.device = c;
+        if (net) {
+            Thing *l = texture(c, MTLPixelFormatBGRA8Unorm, 2560, 1440, @"L"), *k = texture(c, MTLPixelFormatBGRA8Unorm, 2560, 1440, @"K"), *o = texture(c, MTLPixelFormatBGRA8Unorm, 2560, 1440, @"large");
+            in.color = (id<MTLTexture>)l; in.color_before = nil; in.depth_before = nil; go(-1, "the output is still a small one"); in.output = (id<MTLTexture>)o;
+            go(0, "the first large picture"); has_all("s0=nearest 107x60x1]", "groups of this size"); has_all("320x180x1]", "and AMD's last step");
+            in.color = (id<MTLTexture>)k; in.color_before = (id<MTLTexture>)l; in.depth_before = (id<MTLTexture>)before; go(1, "the second one with the depth before");
+            has_all("[blend", "AMD's last step all the same"); has_not("[own", "none of ours at this size");
+        }
         rs_close(net);
 
         // The camera's numbers: there and back again is nothing, and a step sideways moves what is near.

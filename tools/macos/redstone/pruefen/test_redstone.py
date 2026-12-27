@@ -34,6 +34,18 @@ DLL, CROSS = os.environ.get('REDSTONE_DLL'), os.environ.get('REDSTONE_SPIRV_CROS
 # Die Gewichte aus der echten Datei, wie sie gegen eine zweite, von Hand geschriebene Umordnung in C++ verglichen sind
 BANKS = {'weights-m5.bin': '8942233bf0936d333ebbadfb3a30aa2dae083fbf5a7b34e01f2edeb2f4bf833e',
          'weights-simd.bin': '590d4d4a6952d7fce5d4099f6836c1d9f2394b36f54a06c40f26c1632bf492b6'}
+# Zu jeder Ausgabe die Summe ueber die 92 Feldgroessen (je zwei uint32) und die Gruppen der Schritte, die Bilder lesen oder schreiben. Beides kommt aus einer zweiten Rechnung,
+# die an 26 Einstellungen gegen das verglichen ist, was AMDs eigenes Programm verlangt.
+KNOWN = {(1920, 1080): ('57f40cef24459900eff36390bde2da3457d6d0450971149dc1d46b4f13fffab3', {0: [32, 20], 18: [8, 5], 54: [4, 80], 83: [8, 160], 112: [8, 160], 149: [8, 160], 150: [189, 1], 151: [30, 17], 152: [60, 34], 190: [240, 135], 388: [80, 45], 391: [80, 45], 392: [80, 45]}),
+         (2560, 1440): ('5a1e5e238dc7c092debf729bd089b6b269310e3dc12293499b244c4d56bad1a1', {0: [40, 24], 18: [10, 6], 54: [5, 96], 83: [10, 192], 112: [10, 192], 149: [10, 192], 150: [227, 1], 151: [40, 23], 152: [80, 45], 190: [320, 180], 388: [107, 60], 391: [107, 60], 392: [107, 60]}),
+         (3840, 2160): ('147b202c44945f34ff6d78d61ca1a40e6187c9885956e0ec2b6adca13d4eb69f', {0: [60, 36], 18: [15, 9], 54: [8, 144], 83: [15, 288], 112: [15, 288], 149: [15, 288], 150: [49, 1], 151: [60, 34], 152: [120, 68], 190: [480, 270], 388: [160, 90], 391: [160, 90], 392: [160, 90]})}
+RENDERED = ((1280, 720), (1472, 828), (1664, 936), (1920, 1080), (2560, 1440))
+METAL = shutil.which('xcrun') and not subprocess.run(['xcrun', '-f', 'metal'], stdout=subprocess.PIPE, stderr=subprocess.PIPE).returncode
+
+
+def macros(display, render=layout.RENDER):
+    """Was die Bruecke dem Uebersetzer sagt"""
+    return ['-D%s=%d' % x for x in zip(('RS_W', 'RS_H', 'RS_RW', 'RS_RH'), display+render)]
 
 
 def run(*args):
@@ -198,6 +210,58 @@ class Weights(unittest.TestCase):
             self.assertTrue(all(at % 256 == 0 and at < len(data) for at in where.values()))
 
 
+class Sizes(unittest.TestCase):
+    def test_table(self):
+        """Feldgroessen und Gruppen jeder Ausgabe gegen die zweite Rechnung"""
+        self.assertEqual(set(KNOWN), set(layout.DISPLAYS))
+        bank = {k: 0 for k in ('pyramid', 'edge', 'blocks', 'lift', 'residual', 'decoder', 'model')}
+        for display, (sha, groups) in KNOWN.items():
+            table = layout.sizes(display)
+            self.assertEqual(len(table), 92)
+            self.assertEqual(hashlib.sha256(struct.pack('<184I', *[n for size in table for n in size])).hexdigest(), sha, display)
+            seen = set()
+            for way in ('m5', 'simd', 'simd32'):
+                for s in plan.before(way, display)+plan.network(way, bank, display)+plan.last(display):
+                    if s['source'].startswith('picture'):
+                        at = int(s['at'].split()[0])
+                        seen.add(at)
+                        self.assertEqual(s['groups'][:2], groups[at], (display, way, s['at']))
+            self.assertEqual(seen, set(groups))
+
+    def test_one_size(self):
+        """Ohne Vorgaben sind die Texte die fuer 1920x1080 aus 1280x720."""
+        self.assertEqual((layout.DISPLAYS[0], layout.RENDER), ((1920, 1080), (1280, 720)))
+        for name, n in zip(('RS_W', 'RS_H'), layout.DISPLAYS[0]):
+            self.assertIn('#define %s %d\n' % (name, n), net_text.COMMON)
+
+    def test_borders(self):
+        """Ein 3x3 liest einen Punkt neben seinem Feld, und das letzte Stueck einer Zeile noch weiter. So breit muss der Rand sein, den ein Schritt davor geleert hat."""
+        def cleared(display, step, base, size, pixel, row):         # Punkte rechts neben einer Zeile: border zaehlt den einen links mit
+            return [layout.border(f)[1]-1 for at, fields in layout.borders(display).items() if at < step for f in fields
+                    if (f.base, f.width, f.height, f.pixel, f.row) == (base,)+size+(pixel, row)]
+        for display in layout.DISPLAYS:
+            (x, y), (u, v) = layout.first(display), layout.second(display)
+            for l in layout.LAYERS:
+                if l.taps != 9:
+                    continue
+                size = l.each*x, l.each*y
+                there = cleared(display, l.step, l.source, size, l.into.pixel, l.into.row)
+                self.assertTrue(there, (display, l.step))
+                for points in (layout.tile(l)[0], layout.simd_tile(l)[0]):
+                    self.assertGreaterEqual(min(there), -size[0] % points+1, (display, l.step, points))
+            for at, half, source, _, _ in net_text.SMALLS:
+                each, surface = (2, layout.F8_240) if half == 3 else (1, layout.F8_120)
+                there = cleared(display, at, source, (each*u, each*v), surface.pixel, surface.row)
+                self.assertTrue(there, (display, at))
+                self.assertGreaterEqual(min(there), -(each*u) % 16+1, (display, at))
+            for at, fields in layout.borders(display).items():
+                for f in fields:
+                    self.assertGreaterEqual(layout.border(f)[1], 2, (display, at))
+                    self.assertLessEqual((f.width+layout.border(f)[1])*f.pixel, f.row, (display, at))
+                    end = f.base+(f.planes-1)*f.plane+(f.height+1)*f.row+(f.width+layout.border(f)[1])*f.pixel
+                    self.assertLessEqual(end, layout.SCRATCH, (display, at))
+
+
 class Plan(unittest.TestCase):
     def test_plan(self):
         """Der Plan nennt nur, was es gibt: Programme, Bilder, Puffer, Konstanten."""
@@ -206,12 +270,19 @@ class Plan(unittest.TestCase):
         kernels = {name: set(re.findall(r'kernel void (\w+)\(', text)) for name, text in texts.items()}
         model = bytes(amd.MODEL[1])
         banks = {'m5': weights.m5(model)[1], 'simd': weights.simd(model)[1]}
-        p = plan.plan(banks, {name: {'file': name+'.metal'} for name in texts})
-        self.assertEqual(p, json.loads(json.dumps(p)))
+        whole = plan.plan(banks, {name: {'file': name+'.metal'} for name in texts})
+        self.assertEqual(whole, json.loads(json.dumps(whole)))
+        self.assertEqual(list(whole['displays']), ['%dx%d' % d for d in layout.DISPLAYS])
+        self.assertEqual([size for size, p in whole['displays'].items() if 'clean' in p], ['1920x1080'])
+        for p in whole['displays'].values():
+            self.one_size(p, texts, kernels)
+        self.assertNotIn('ulong,', texts['picture-32'])
+
+    def one_size(self, p, texts, kernels):
         outside = {'color', 'color_before', 'depth', 'depth_before_full', 'motion', 'output'}
         self.assertEqual(set(p['ways']), {'m5', 'simd', 'simd32'})
         for way, w in p['ways'].items():
-            self.assertEqual([s['when'] for s in w['steps'] if s['source'] == 'clean'], ['history']*4)
+            self.assertEqual([s['when'] for s in w['steps'] if s['source'] == 'clean'], ['history']*4 if 'clean' in p else [])
             for s in w['steps']:
                 self.assertIn(s['source'], texts)
                 if not s['source'].startswith('net'):               # deren Namen setzt der Praeprozessor zusammen: test_kernels
@@ -226,22 +297,23 @@ class Plan(unittest.TestCase):
                     self.assertTrue(all(n % 256 == 0 for n in at))
             # Ein M1 oder M2 soll das Programm mit den 64-Bit-Atomics nie sehen.
             self.assertEqual({'picture-64', 'picture-32'} & {s['source'] for s in w['steps']}, {'picture-32' if way == 'simd32' else 'picture-64'})
-        self.assertNotIn('ulong,', texts['picture-32'])
 
-    @unittest.skipUnless(shutil.which('xcrun') and not subprocess.run(['xcrun', '-f', 'metal'], stdout=subprocess.PIPE, stderr=subprocess.PIPE).returncode, 'no Metal compiler')
+    @unittest.skipUnless(METAL, 'no Metal compiler')
     def test_kernels(self):
-        """Unsere Rechenkerne lassen sich uebersetzen, und jeder, den der Plan nennt, ist da."""
+        """Unsere Rechenkerne lassen sich fuer jede Ausgabe uebersetzen, und jeder, den der Plan nennt, ist da."""
         with tempfile.TemporaryDirectory() as d:
             for name, text, std in (('net-m5', net_text.m5(), '4.1'), ('net-simd', net_text.simd(), '3.1')):
                 path = Path(d)/(name+'.metal')
                 path.write_text(text)
-                r = subprocess.run(['xcrun', 'metal', '-std=metal'+std, '-fno-fast-math', '-E', '-P', str(path)], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-                self.assertEqual(r.returncode, 0, r.stderr.decode()[:2000])
-                there = set(re.findall(r'kernel void (\w+)\(', r.stdout.decode()))
-                bank = {k: 0 for k in ('pyramid', 'edge', 'blocks', 'lift', 'residual', 'decoder', 'model')}
-                self.assertEqual({s['kernel'] for s in plan.network(name[4:], bank) if s['source'] == name}-there, set())
-                r = subprocess.run(['xcrun', 'metal', '-std=metal'+std, '-fno-fast-math', '-fsyntax-only', str(path)], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-                self.assertEqual(r.returncode, 0, r.stdout.decode()[:2000])
+                for display in layout.DISPLAYS:
+                    call = ['xcrun', 'metal', '-std=metal'+std, '-fno-fast-math']+macros(display)+[str(path)]
+                    r = subprocess.run(call+['-E', '-P'], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+                    self.assertEqual(r.returncode, 0, r.stderr.decode()[:2000])
+                    there = set(re.findall(r'kernel void (\w+)\(', r.stdout.decode()))
+                    bank = {k: 0 for k in ('pyramid', 'edge', 'blocks', 'lift', 'residual', 'decoder', 'model')}
+                    self.assertEqual({s['kernel'] for s in plan.network(name[4:], bank, display) if s['source'] == name}-there, set())
+                    r = subprocess.run(call+['-fsyntax-only'], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+                    self.assertEqual(r.returncode, 0, r.stdout.decode()[:2000])
 
 
 class Convert(unittest.TestCase):
@@ -317,10 +389,21 @@ class Convert(unittest.TestCase):
         for name in names:
             self.assertEqual((a/name).read_bytes(), (b/name).read_bytes(), name)
         shown = json.loads((a/'plan.json').read_text())
-        for way in shown['ways'].values():
-            for s in way['steps']:
-                if s['source'].startswith('picture'):
-                    self.assertIn(s['kernel'], re.findall(r'kernel void (\w+)\(', (a/shown['sources'][s['source']]['file']).read_text()))
+        for p in shown['displays'].values():
+            for way in p['ways'].values():
+                for s in way['steps']:
+                    if s['source'].startswith('picture'):
+                        self.assertIn(s['kernel'], re.findall(r'kernel void (\w+)\(', (a/shown['sources'][s['source']]['file']).read_text()))
+        if not METAL:
+            return
+        for name, source in shown['sources'].items():                # Jeder Text laesst sich fuer jedes Paar von Ausgabe und innerer Groesse uebersetzen.
+            for display in layout.DISPLAYS:
+                for render in RENDERED:
+                    if render[0] > display[0] or name.startswith('net') and render != layout.RENDER or name == 'clean' and (display, render) != (layout.DISPLAYS[0], layout.RENDER):
+                        continue
+                    r = subprocess.run(['xcrun', 'metal', '-std=metal%d.%d' % tuple(source['std']), '-fno-fast-math', '-fsyntax-only']+macros(display, render)+[str(a/source['file'])],
+                                       stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+                    self.assertEqual(r.returncode, 0, (name, display, render, r.stdout.decode()[:2000]))
 
 
 if __name__ == '__main__':

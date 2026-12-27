@@ -8,7 +8,8 @@ also has to be set for `build.sh`, which then checks the shader of that path:
 `fsr411_simd.metal`, which an M5 does not need. The adapter uses the community
 [Metal port at v3.2](https://github.com/UzenUPoZiTiV4ik/fsr4-native-macos/tree/e9d12070dd9b81dc7ec1725368c71a4d3859a108),
 its release crossover-v4.7, which WinMac installs from v0.1.8 on,
-or [the native port at crossover-v4.8](https://github.com/pikandchute/fsr4-native-macos/tree/crossover-v4.8).
+or [the native port at crossover-v4.8](https://github.com/mfxswitch/omniscale/tree/crossover-v4.8)
+(the repository was called pikandchute/fsr4-native-macos before).
 The adapter verifies each supported source tree separately. Each version
 requires the matching graph revision: v3 for the first, v5 for the others.
 `build.sh --check ROOT` only answers, with its exit code, whether the source
@@ -27,6 +28,12 @@ A bare source checkout lacks the graph cache. The build hashes its source
 inputs before compiling the header-only runtime. It adds fence synchronization
 in a temporary copy and disables the runtime's graph-builder subprocesses.
 The external installation remains untouched.
+
+Setup gets such a runtime with `./Start.command amd`: the model from AMD's
+FidelityFX SDK, the port and its prepared steps from the author's release
+crossover-v4.8, each file with its checksum
+([how](../../einrichten/README.md)). Nothing of it is in this repository. The
+steps come as Metal text and macOS compiles them on the first use.
 
 From the WinMac repository root, run the windowless functional test with
 
@@ -267,7 +274,10 @@ The `fsr411` namespace is shared by the port's 4.1.1 and 4.1.2 code. This
 adapter explicitly selects the 4.1.2 Lite model and native backend.
 
 The [upstream model importer](https://github.com/UzenUPoZiTiV4ik/fsr4-native-macos/blob/e9d12070dd9b81dc7ec1725368c71a4d3859a108/tools/fsr412_import_model.py)
-identifies a separate AMD driver data source. The runtime verifies the
+identifies a separate AMD driver data source: the port's steps `pre` and `post`
+come from there. The same model is also in AMD's FidelityFX SDK 2.4.0, in
+`amd_fidelityfx_upscaler_vk.dll`, which AMD's licence file names under MIT.
+Setup takes the model from that file. The runtime verifies the
 27,392-byte common Lite initializer against SHA-256
 `4b9898da719dc2dca5dc45fd71dec5f80bdb9886a580fe3038af59efe637d55e`.
 Check applicable rights separately for the driver data and generated graphs.

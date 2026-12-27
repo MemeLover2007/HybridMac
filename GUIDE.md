@@ -107,13 +107,30 @@ copied. What you already have is never overwritten or deleted; where something d
 whether Setup has to run once more.
 
 The folder can hold an FSR 4 runtime, notes about the game and shaders of your own. **Never upload it.** Without it the game uses FSR 4 if a WinMac on
-this Mac has it, otherwise MetalFX. [What else is different then](README.md).
+this Mac has it or you get it with the button described below, otherwise MetalFX. [What else is different then](README.md).
 
-## FSR 4
+## FSR 4 and Redstone
 
-FSR 4 needs AMD's runtime, which may not be part of this project. If there is a WinMac on this Mac that has FSR 4, there is nothing
-to do: Setup and every update copy the runtime from there, test it on your graphics chip in a few seconds and build it in. WinMac itself is not
-changed, and you can delete it later. Only a folder in another place that you once gave Setup with `--fsr4` stays in use without a copy: run
+**FSR 4** makes a sharp large picture out of a small one. **Redstone** is AMD's frame generation with a neural network: it makes pictures in between.
+Both are the work of others and not part of HybridMac. One button gets what your Mac does not have yet: **Get FSR 4 and Redstone** on the tab **Picture**.
+If only one is missing, it says so, and if you have both, there is no button. First it asks, and it says what comes from where:
+
+| What | From | Size |
+|---|---|---|
+| The model of FSR 4 | AMD: a small piece out of a file of the FidelityFX SDK on GitHub | 27 KB |
+| The Metal port of FSR 4 | [its author](https://github.com/mfxswitch/omniscale) on GitHub, MIT licence. Some of its steps were made from AMD's Windows driver, which has no open licence | 0.8 MB |
+| Redstone | AMD: one file of the FidelityFX SDK on GitHub. AMD's licence names it under the MIT licence | 37 MB |
+| The converter SPIRV-Cross, only if your Mac has none that fits | Khronos on GitHub, as source code, Apache 2.0 | 3 MB |
+
+Every file is compared with a checksum that is written down in this project. No Windows program is run. Your Mac takes the network out of AMD's file,
+converts it for Metal, computes a few test pictures without a window and deletes the file again. About 40 MB stay. If something fails, nothing half
+finished is used; click again, and it goes on where it stopped. After an update Setup makes the converted files again by itself, without a download.
+
+**Redstone is made for the M5.** The chips before it compute the same network in another way. On one M5 Pro that way took about twice as long for each picture in
+between, 4.3 instead of 2.1 ms. Nobody has measured an M1 to M4 yet, and they take longer than that.
+
+If there is a WinMac on this Mac that has FSR 4, there is nothing to do for FSR 4: Setup and every update copy it from there, test it on your graphics
+chip in a few seconds and build it in. WinMac itself is not changed, and you can delete it later. Only a folder in another place that you once gave Setup with `--fsr4` stays in use without a copy: run
 `./Start.command fsr4 "/path/to/that/folder"` once before you delete that one.
 
 **With Series X the runtime alone is not enough.** There HybridMac also needs title notes: a few places in the game, which are not part of this project.
@@ -121,14 +138,14 @@ Setup makes them on your Mac from three small files on the page of the original'
 any other one they are not used. Without them the game keeps its own upscaler, and the window shows no button for FSR 4. Series S works without them.
 The game was run with the ones from Setup on 25 Dec 2026, on an M5 Pro: FSR 4 worked with Series X.
 
-If nothing is found, the tab **Picture** shows **Choose FSR 4 folder…** below **FSR 4**. Choose the folder of a WinMac that has FSR 4, the runtime itself (a
+Instead of the download you can take a folder you already have: click **More** below **FSR 4**, then **Choose FSR 4 folder…**. Choose the folder of a WinMac that has FSR 4, the runtime itself (a
 folder with `src` and `build` in it), or the private folder of your other Mac. HybridMac knows the runtime in the versions 3.2, 4.7 and 4.8. The
 first and the last were tried, on one M5 Pro.
 
 **On M1 to M4** FSR 4 is off at first, and MetalFX does the upscaling. You can switch it on. These chips compute it in another way: the picture is the
 same bit for bit, but it takes longer. We could only try that way on an M5 Pro, without the game: 2.2 ms for each picture instead of 1.2 ms, and MetalFX
 took 0.5 ms. A smaller chip takes longer than that. Nobody has tried it on an M1 to M4 yet. If the game gets slower with it, switch it off again. The
-runtime needs one more file there, `fsr411_simd.metal`. The port has it, WinMac's own copy does not. If it is missing, Setup says so.
+runtime needs one more file there, `fsr411_simd.metal`. The port has it, and so has what the button gets; WinMac's own copy does not. If it is missing, Setup says so.
 
 ## The same by hand
 
@@ -279,7 +296,7 @@ on **Performance**.
 | **Screen** | Full screen with Game Mode, full screen without it, or a window. With the Wine that Setup builds, only the window goes without Game Mode. |
 | **Output** | The size of the finished picture: 1080p, or with Series X also 1440p and 4K. With Series S these two are grey, and on a Mac with 24 GB of memory or more the button **Use Series X** below them changes that. 4K is new and ran in short tests only. Only a 4K screen shows all of it. |
 | **Rendered at** | The size the game renders at before upscaling, from 1280 × 720 up to the size of the output, or the game's own choice. The size of the output itself is native: nothing is scaled up, and FSR 4 or MetalFX only smooths the edges. 2560 × 1440 is the most: with native 4K the game quits while it loads. More pixels show more, and every frame takes longer. 1080p begins with 1280 × 720, 1440p and 4K with 1472 × 828. Every other size is new and ran in short tests only, if at all; the window says so, and how many frames per second an M5 Pro made with it. What does not go with the output is grey, with the reason behind it. Series S always renders at 1280 × 720. Without the title notes Series X has only 1280 × 720 for 1080p and the game's own choice for 1440p. |
-| **FSR 4** | Upscaling with FSR 4. It needs AMD's runtime (see "FSR 4" above), and above 1080p a runtime that has the parts for it. It takes M1 to M4 longer than an M5. Without it MetalFX or the game itself scales the picture. |
+| **FSR 4** | Upscaling with FSR 4. It needs AMD's model and the Metal port (see "FSR 4 and Redstone" above), and above 1080p a runtime that has the parts for it. It takes M1 to M4 longer than an M5. Without it MetalFX or the game itself scales the picture. |
 | **Sharpness** | Sharpening after upscaling. The game's own choice is the default. |
 | **Frame rate** | The game itself asks for 30 frames per second. You can raise that limit to 40 or 60, or switch it off. The game's own clock keeps its pace, but nobody has driven a car with more than 30 yet. A higher limit makes nothing faster: how many frames you get depends on your Mac, and you never see more than your screen shows. Menus stay at 30, and so does about the first minute in the world. 40 is only even on a 120 Hz screen. |
 | **Frame generation** | One picture is made between every two real ones, and all of them come at even gaps. That is meant to look smoother, but the game gets no faster. It costs graphics time and a little input delay, and fast pans can show streaks. It belongs to no profile, goes with every frame rate, and not at 4K. F10 switches it in the game, until the next start. **Apple MetalFX** needs an upscaler that knows depth and motion (FSR 4 or MetalFX), so with Series X the title notes. In one test drive with it on an M5 Pro the screen showed 49 pictures per second instead of 27, and 25 of them were real. **AMD Redstone** makes these pictures in AMD's way. It needs a file from AMD, FSR 4, and 1080p rendered at 1280 × 720. Setup gets the file: with the button **Get FSR 4 and Redstone**, or **Get AMD Redstone** if FSR 4 is there. On an M5 or newer we recommend it, and where it is possible a new HybridMac begins with it there. The choice is yours. It goes on every Apple chip, but it is made for the M5: on M1 to M4 we expect each made picture to take 2 to 12 ms longer than with MetalFX, least on a Max and most on a chip without Pro or Max. Nobody has measured that yet. So far it was only driven with Series S. |
@@ -411,6 +428,7 @@ In Terminal, in the folder of the project (`cd ~/WinMac-Hybrid`):
 ```sh
 ./Start.command setup                     # build what is missing
 ./Start.command private "/path/to/folder" # take over a private folder from another Mac
+./Start.command amd                       # get FSR 4 and AMD Redstone from their makers, as far as they are missing; asks first
 ./Start.command fsr4 "/path/to/folder"    # take over an FSR 4 runtime; without a folder, the one of a WinMac on this Mac
 ./Start.command game "/path/to/the.exe"   # choose the game
 ./Start.command saves list                # which saves there are, here and in other ports on this Mac

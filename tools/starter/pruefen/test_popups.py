@@ -5,6 +5,7 @@
 import contextlib
 import io
 import json
+import os
 import re
 import sys
 import tempfile
@@ -16,8 +17,9 @@ HIER = Path(__file__).resolve().parent
 sys.path[:0] = [str(HIER), str(HIER.parent), str(HIER.parents[1]/'update')]
 import starter                                              # noqa: E402
 import test_update as tu                                    # noqa: E402
+from bausteine import redstone_legen                        # noqa: E402
 import update                                               # noqa: E402
-from kern import benchmark, lauf, optionen as o, popups, profile, wache      # noqa: E402
+from kern import benchmark, lauf, optionen as o, popups, profile, umstieg, wache      # noqa: E402
 from kern.lage import Lage                                  # noqa: E402
 from kern.orte import Orte                                  # noqa: E402
 
@@ -196,6 +198,84 @@ class M5Shader(unittest.TestCase):
             self.assertEqual({n for n in aus if aus[n] != mit[n]}, {'m5_shaders'})
         for p in profile.PROFILE.values():
             self.assertFalse(set(p['settings']) & {'m5_shaders', 'log', 'log_level'})
+
+
+class Redstone(unittest.TestCase):
+    """Der eine Hinweis beim ersten Start: AMD Redstone gibt es jetzt, und derselbe Knopf wie unter der Option holt es"""
+    JA, NEIN = ('--popup', 'redstone', '--button', 'get'), ('--popup', 'redstone', '--button', 'no')
+
+    def setUp(self):
+        d = tempfile.TemporaryDirectory()
+        self.addCleanup(d.cleanup)
+        self.d = Path(d.name).resolve()
+        (self.d/'nur-lokal').mkdir()
+        (self.d/'nur-lokal/titel.toml').touch()                      # ohne Angaben zum Spiel geht beides nicht
+        for p in (mock.patch.object(update, 'wartet', return_value=None), mock.patch.dict(os.environ, {popups.KNOEPFE: 'amd'})):
+            p.start()
+            self.addCleanup(p.stop)
+        self.lage = mac('Apple M5 Pro', 1010, self.d)
+
+    def ids(self, *worte, lage=None):
+        return [z['id'] for z in zustand(lage or self.lage, *worte)['popups']]
+
+    def dateien(self):
+        return sorted(p.name for p in self.d.iterdir() if p.name != 'nur-lokal')
+
+    def test_auf_jedem_chip(self):
+        """Ueberall als Erstes. Ab dem M5 mit unserem Rat, davor mit dem, was es dort mehr kostet, und was wir nicht kennen, dem raten wir nichts"""
+        for chip, familie in {**CHIPS, **NEU, **FREMD}.items():
+            z, *mehr = popups.alle(mac(chip, familie, self.d), o.STANDARD, None)
+            self.assertEqual((z['id'], z['wait'], [(b['id'], b['title'], b['main'], b['go']) for b in z['buttons']], [x['id'] for x in mehr]),
+                             ('redstone', 0, [('get', 'Get FSR 4 and Redstone', True, 'amd'), ('no', 'Not now', False, '')], ['m5_shaders']*(familie == 1009)), chip)
+            rat = z['advice'] and (z['advice']['level'], z['advice']['text'])
+            if (familie or 0) >= 1010:
+                self.assertEqual(rat, ('yes', 'Recommended for your %s.' % chip[6:]))
+            elif familie:
+                self.assertEqual(rat[0], 'no')
+                self.assertRegex(rat[1], r'^Made for the M5\. .*\d ms longer than with MetalFX \(estimated\)\.$')
+            else:
+                self.assertIsNone(rat, chip)
+            self.assertEqual(popups.knapp(z['points']), z['points'])                  # passt ohne Rollen
+        with mock.patch.object(Lage, '_fsr4', return_value=('', False)):              # wer FSR 4 schon hat, liest davon nichts
+            [z] = popups.alle(self.lage, o.STANDARD, None)
+        self.assertEqual((z['buttons'][0]['title'], 'FSR 4' in json.dumps(z)), ('Get AMD Redstone', False))
+
+    def test_was_danach_geschieht(self):
+        """Ab dem M5 geht es an, sobald es da ist, wenn niemand selbst gewaehlt hat (kern/umstieg.py). Das und nur das sagt der Hinweis"""
+        def sagt(lage, **mehr):
+            return [p for p in popups.alle(lage, dict(o.STANDARD, m5_shaders='on', **mehr), None)[0]['points'] if p.startswith('When it is ready')]
+        an, waehlen = ['When it is ready, HybridMac uses it from the next start on.'], ['When it is ready, choose it on the tab Picture under Frame generation.']
+        self.assertEqual((sagt(self.lage), sagt(self.lage, frame_generation='on'), sagt(mac('Apple M4 Max', 1009, self.d))), (an, waehlen, waehlen))
+        umstieg.redstone_merker(self.lage.orte).touch()
+        self.assertEqual(sagt(self.lage), waehlen)
+
+    def test_einmal(self):
+        """Ansehen schreibt nichts. Eine Antwort genuegt fuer immer, und sie stellt nichts ein"""
+        for antwort in (self.NEIN, self.JA):
+            self.assertEqual((self.ids(), self.ids(), self.dateien()), (['redstone'],)*2+([],))
+            self.assertEqual((self.ids(*antwort), self.ids(), self.dateien()), ([], [], ['redstone-gezeigt']))
+            (self.d/'redstone-gezeigt').unlink()
+
+    def test_das_fenster_von_vorher(self):
+        """Gleich nach dem Update ist es noch offen. Es kennt den Knopf nicht, also bekommt es den Hinweis nicht, und er wartet auf das neue"""
+        for alt in ({}, {popups.KNOEPFE: ''}, {popups.KNOEPFE: 'etwas'}):
+            with mock.patch.dict(os.environ, alt):
+                if not alt:
+                    del os.environ[popups.KNOEPFE]
+                self.assertEqual((self.ids(), self.dateien()), ([], []))
+        self.assertEqual(self.ids(), ['redstone'])
+        app = ''.join(p.read_text(encoding='utf-8') for p in (HIER.parent/'app').glob('*.swift'))
+        self.assertEqual((app.count('"%s": "amd"' % popups.KNOEPFE), app.count('if button.go == "amd" { getAMD() }')), (1, 1))
+
+    def test_wer_es_nicht_braucht(self):
+        self.assertEqual(self.ids(lage=mac('Apple M5 Pro', 1010, self.d, da=False)), [])          # Setup ist nicht fertig
+        self.assertEqual(popups.alle(self.lage, dict(o.STANDARD, version='original'), None), [])
+        self.assertEqual(self.ids('--choice', '{"frame_generation": "redstone"}', '--save'), [])  # wer es selbst waehlt, kennt es
+        self.assertEqual(self.ids('--choice', '{"frame_generation": "off"}', '--save'), [])
+        (self.d/'redstone-gezeigt').unlink()
+        self.assertEqual(self.ids(), ['redstone'])
+        redstone_legen(self.d)
+        self.assertEqual(self.ids(lage=mac('Apple M5 Pro', 1010, self.d)), [])                    # es ist schon da
 
 
 class Fenster(tu.Basis):

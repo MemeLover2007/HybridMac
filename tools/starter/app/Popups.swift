@@ -9,7 +9,7 @@ extension Status {
     struct Popup: Decodable, Sendable, Identifiable {
         /// Is it meant for this Mac? `level`: yes or no
         struct Advice: Decodable, Sendable { let level, text: String }
-        /// `go`: where the window goes afterwards, "shaders", "update" or nowhere
+        /// `go`: where the window goes afterwards, "shaders", "update", "amd" or nowhere
         struct Button: Decodable, Sendable, Identifiable { let id, title: String; let main: Bool; let go: String }
         let id, title, text: String
         let points: [String]
@@ -46,10 +46,11 @@ extension Starter {
     func answer(_ popup: Status.Popup, with button: Status.Popup.Button) {
         guard self.popup?.id == popup.id else { return }        // Return twice in a row: the second one is not meant for anything
         (self.popup, replying, answered[popup.id]) = (nil, true, .now)
-        if let there = ["shaders": PageName.shaders, "update": .mac][button.go] { page = there }
+        if let there = ["shaders": PageName.shaders, "update": .mac, "amd": .picture][button.go] { page = there }
         Task {
             await load(["--popup", popup.id, "--button", button.id])
             if button.go == "update" { install() }
+            if button.go == "amd" { getAMD() }
             replying = false
         }
     }

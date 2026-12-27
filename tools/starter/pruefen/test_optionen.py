@@ -1432,11 +1432,11 @@ class MitAuswahl(unittest.TestCase):
         ort = tempfile.TemporaryDirectory()
         self.addCleanup(ort.cleanup)
         self.d = Path(ort.name)
-        self.auswahl, self.angaben = self.d/'auswahl.json', {}
+        self.auswahl, self.angaben, self.mac = self.d/'auswahl.json', {}, 'M5 Pro 24'
 
     def rufen(self, *worte):
         """Ein Aufruf des Starters, jeder mit frischem Blick auf den Mac. Das Spiel startet nie, `gestartet` ist die Wahl, mit der es losginge"""
-        lage, self.gestartet = Lage(Orte(self.angaben, self.d), dict(geraet=geraet('M5 Pro 24'), optionen={})), None
+        lage, self.gestartet = Lage(Orte(self.angaben, self.d), dict(geraet=geraet(self.mac), optionen={})), None
 
         def start(lage, wahl, saetze=(), melden=False, bench=None):
             self.gestartet = wahl
@@ -1651,6 +1651,90 @@ class LogGehtAn(MitAuswahl):
         self.assertEqual((self.gestartet, self.stand(), self.fenster()), (None, ('off', False), ('on', True)))
         self.addCleanup(self.d.chmod, 0o700)
         for rechte, soll in ((0o500, ('off', False)), (0o700, ('on', True))):
+            self.d.chmod(rechte)
+            self.assertEqual(self.fenster(), soll)
+
+
+class RedstoneGehtAn(MitAuswahl):
+    """"off" steht in jeder Auswahl aus der Zeit, als es AMD Redstone hier noch nicht gab. Ab dem M5 geht es einmal an, sobald Setup es geholt hat, mit einem Satz
+    dazu. Danach, und fuer jeden, der die Zwischenbilder selbst eingestellt hat, gilt die eigene Wahl"""
+    def setUp(self):
+        super().setUp()
+        self.merker = self.d/'redstone-umgestellt'
+        self.gespeichert()
+
+    def gespeichert(self, **mehr):
+        self.merker.unlink(missing_ok=True)
+        self.auswahl.write_text(json.dumps(dict(o.STANDARD, **dict(dict(hud='off'), **mehr))))
+
+    def fenster(self, *worte):
+        """(gewaehlte Zwischenbilder, steht der Satz im Fenster?). Er steht dann zweimal da: unter der Option und vorn auf der ersten Seite"""
+        z = json.loads(self.rufen('state', '--json', *worte))
+        x = next(x for x in z['options'] if x['id'] == 'frame_generation')
+        da = next(w['text'] for w in x['values'] if w['id'] == x['value']) == umstieg.SATZ_REDSTONE
+        self.assertEqual(z['notes'].count(umstieg.SATZ_REDSTONE), da, worte)
+        return z['wish']['frame_generation'], da
+
+    def stand(self):
+        return json.loads(self.auswahl.read_text())['frame_generation'], self.merker.exists()
+
+    def test_sobald_es_da_ist(self):
+        self.assertEqual((self.fenster(), self.fenster('--choice', '{"hud": "apple"}', '--save'), self.stand()), (('off', False), ('off', False), ('off', False)))
+        redstone_ordner(self.d)
+        for _ in range(2):          # wer nur nachsieht, schreibt nichts
+            self.assertEqual((self.fenster(), self.rufen('show').count(umstieg.SATZ_REDSTONE), self.stand()), (('redstone', True), 1, ('off', False)))
+        self.assertEqual((self.fenster('--choice', '{"hud": "off"}', '--save'), self.stand(), self.fenster()), (('redstone', True), ('redstone', True), ('redstone', False)))
+        # Wer es jetzt ausschaltet, bei dem bleibt es aus
+        self.assertEqual((self.fenster('--choice', '{"frame_generation": "off"}', '--save'), self.fenster(), self.stand()), (('off', False), ('off', False), ('off', True)))
+        self.assertNotIn(umstieg.SATZ_REDSTONE, self.rufen('show')+self.rufen('start'))
+        self.assertEqual(self.gestartet['frame_generation'], 'off')
+
+    def test_mit_dem_start(self):
+        redstone_ordner(self.d)
+        self.assertEqual(self.rufen('start', '--for-app').count(json.dumps(umstieg.SATZ_REDSTONE)), 1)
+        self.assertEqual((self.gestartet['frame_generation'], self.gestartet['hud'], self.stand()), ('redstone', 'off', ('redstone', True)))
+        self.assertNotIn(json.dumps(umstieg.SATZ_REDSTONE), self.rufen('start', '--for-app'))
+
+    def test_wer_selbst_waehlt(self):
+        """Apple MetalFX bleibt, und ein "off" von Hand auch, gleich ob vorher oder nachher"""
+        for frueher in (True, False):
+            self.gespeichert()
+            if frueher:
+                self.assertEqual((self.fenster('--choice', '{"frame_generation": "off"}', '--save'), self.stand()), (('off', False), ('off', True)))
+                redstone_ordner(self.d)
+            else:
+                self.assertNotIn(umstieg.SATZ_REDSTONE, self.rufen('start', '--frame-generation', 'off'))
+            self.assertEqual((self.fenster(), self.stand()), (('off', False), ('off', True)))
+        self.gespeichert(frame_generation='on')
+        self.assertEqual((self.fenster(), self.fenster('--choice', '{"hud": "apple"}', '--save'), self.stand()), (('on', False), ('on', False), ('on', False)))
+
+    def test_nur_wo_wir_es_empfehlen(self):
+        """Nicht vor dem M5, nicht beim Original und nicht bei 1440p, dort geht es gar nicht. Der Wechsel wartet, und nichts ist verbraucht"""
+        redstone_ordner(self.d)
+        self.mac = 'M4 Max 48'
+        self.assertEqual((self.fenster(), self.fenster('--choice', '{"hud": "apple"}', '--save'), self.stand()), (('off', False), ('off', False), ('off', False)))
+        self.mac = 'M5 Pro 24'
+        for mehr, zurueck in ((dict(output='1440p', inner='1472x828'), '{"output": "1080p", "inner": "1280x720"}'), (dict(version='original'), '{"version": "hybrid"}')):
+            self.gespeichert(**mehr)
+            self.assertEqual((self.fenster(), self.fenster('--choice', '{"hud": "apple"}', '--save'), self.stand()), (('off', False), ('off', False), ('off', False)), mehr)
+            self.assertEqual((self.fenster('--choice', zurueck, '--save'), self.stand()), (('redstone', True), ('redstone', True)), mehr)
+        # Und wer im selben Zug auf 1440p geht, fuer den geht es nicht an
+        self.gespeichert()
+        self.assertEqual((self.fenster('--choice', '{"output": "1440p"}', '--save'), self.stand()), (('off', False), ('off', False)))
+
+    def test_der_benchmark_merkt_sich_nichts(self):
+        redstone_ordner(self.d)
+        self.assertNotIn(json.dumps(umstieg.SATZ_REDSTONE), self.rufen('start', '--benchmark', 'x', '--for-app'))
+        self.assertEqual((self.gestartet['frame_generation'], self.stand(), self.fenster()), ('off', ('off', False), ('redstone', True)))
+
+    def test_wenn_etwas_nicht_geht(self):
+        """Laesst sich der Merker nicht schreiben, bleibt es aus, sonst ginge es bei jedem Start wieder an"""
+        redstone_ordner(self.d)
+        with mock.patch.object(Path, 'touch', side_effect=PermissionError(13, 'Permission denied')):
+            self.assertNotIn(umstieg.SATZ_REDSTONE, self.rufen('start'))
+            self.assertEqual((self.gestartet['frame_generation'], self.stand()), ('off', ('off', False)))
+        self.addCleanup(self.d.chmod, 0o700)
+        for rechte, soll in ((0o500, ('off', False)), (0o700, ('redstone', True))):
             self.d.chmod(rechte)
             self.assertEqual(self.fenster(), soll)
 

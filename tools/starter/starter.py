@@ -59,7 +59,7 @@ def erste_wahl(lage):
 def auswahl_lesen(lage, klar=()):
     """Die zuletzt gewünschte Einstellung, beim ersten Mal die erste Wahl. `klar`: was jemand gerade selbst verlangt. Was dieser Mac gar nicht zeigt, zählt
     nicht: Die Datei kann von einem anderen kommen."""
-    lage.log_gewaehlt = 'log' in klar
+    lage.log_gewaehlt, lage.bilder_gewaehlt = 'log' in klar, 'frame_generation' in klar
     try:
         gemerkt = o.gemerkt(json.loads((lage.orte.ordner/'auswahl.json').read_text(encoding='utf-8')))
         wunsch = o.fertig({n: w for n, w in gemerkt.items() if o.gibt_es(n, lage.familie)})
@@ -81,6 +81,8 @@ def auswahl_merken(lage, wunsch):
     os.replace(tmp, ordner/'auswahl.json')
     if wunsch['m5_shaders'] == 'on':
         popups.gefragt(lage.orte).touch()
+    if wunsch['frame_generation'] == 'redstone':
+        popups.redstone_gezeigt(lage.orte).touch()
     return wunsch
 
 
@@ -232,6 +234,8 @@ def lage_zeigen(args):
             tasten.gezeigt(lage.orte).touch()
     if args.popup == 'm5_shaders':
         popups.gefragt(lage.orte).touch()
+    if args.popup == 'redstone':        # bei beiden Knoepfen: Danach steht er noch unter der Option
+        popups.redstone_gezeigt(lage.orte).touch()
     lauf.aufraeumen(lage.orte)          # Logs, deren 72 Stunden um sind
     if args.popup == 'update':          # auch bei "Update now": Bricht es ab, soll das Fenster nicht gleich wieder dastehen
         update.spaeter(lage.orte)

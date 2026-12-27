@@ -212,6 +212,28 @@ extension Click {
         await starter.look(byItself: true)
         check("and on again", starter.status?.updates?.auto == true)
 
+        // The one for AMD Redstone leads to the tab Picture, and there Setup asks before it loads anything
+        let redstone = Script.Popup(
+            id: "redstone", title: "New: AMD Redstone",
+            text: "A neural network by AMD makes a picture between every two real ones, so motion looks smoother. One click gets it for your Mac.",
+            points: ["FSR 4 is not on this Mac yet, and the same click gets it: it makes a sharp large picture out of a small one.",
+                     "Setup says what it loads, from whom and how big it is, and asks first.", "When it is ready, choose it on the tab Picture under Frame generation.",
+                     "The game itself gets no faster. Each made picture costs graphics time and a little input delay.",
+                     "It works at 1080p, made from 1280 × 720. F10 switches it in the game."],
+            advice: .init(level: "no", text: "Made for the M5. For each made picture this chip takes about 12 ms longer than with MetalFX (estimated)."),
+            buttons: [.init(id: "get", title: "Get FSR 4 and Redstone", main: true, go: "amd"), .init(id: "no", title: "Not now")])
+        for yes in [true, false] {
+            (starter.page, starter.answered) = (.game, [:])
+            await say(Script(popups: [redstone]))
+            starter.showPopup()
+            guard let popup = starter.popup, popup.id == "redstone" else { return check("Redstone has a popup", false) }
+            starter.answer(popup, with: popup.buttons[0])
+            await wait("its button asks for AMD's files") { starter.page == .picture && starter.question?.title == "Get FSR 4 and AMD Redstone?" && now().answers == [["redstone", "get"]] }
+            starter.answer(yes)
+            await wait(yes ? "a yes gets them" : "a no loads nothing") { !starter.busy && starter.notice?.text == (yes ? "FSR 4 and AMD Redstone are ready." : "Nothing was downloaded.") }
+            starter.notice = nil
+        }
+
         // As high as what is in it, but never higher than the smallest window
         func height(_ popup: Script.Popup, room: CGFloat = .infinity) throws -> CGFloat {
             let popup = try JSONDecoder().decode(Status.Popup.self, from: JSONEncoder().encode(popup))
@@ -224,6 +246,7 @@ extension Click {
         much.points = Array(repeating: long, count: 40)
         let heights = try [height(setting), height(setting, room: small), height(update), height(update, room: small), height(much), height(much, room: small)]
         check("both are seen whole in the smallest window \(heights)", heights[0] == heights[1] && heights[2] == heights[3] && heights[0] < small && heights[2] < heights[0])
+        check("so is the one for Redstone, with every line it can have", try height(redstone) == height(redstone, room: small))
         check("and a long list rolls", heights[4] > 2 * small && heights[5] <= small && heights[5] > small - 60)
 
         try FileManager.default.removeItem(at: file)

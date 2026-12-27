@@ -96,6 +96,7 @@ class Lage:
         self.familie = self.geraet.get('familie')
         self.umgestellt = False         # war die gespeicherte Auswahl noch "Xbox" und gilt jetzt als "Controller"? (umstieg.py)
         self.log_umgestellt = self.log_gewaehlt = False         # ebenso: war das Session log noch aus wie frueher? Oder sagt gerade jemand selbst, wie er es will?
+        self.redstone_umgestellt = self.bilder_gewaehlt = False         # und fuer die Zwischenbilder, sobald AMD Redstone da ist
         self.merker = {}
 
     @classmethod
@@ -139,9 +140,13 @@ class Lage:
         mehr = REDSTONE_MEHR[int(m[1]) if m else {1007: 1, 1008: 2}.get(self.familie, 3)]
         return REDSTONE_VOR_M5 % mehr[2 if not m or not m[2] else 1 if m[2] == 'Pro' else 0]
 
+    @property
+    def fuer_redstone(self):
+        return (self.familie or 0) >= M5
+
     def redstone_empfohlen(self, wahl):
         """Ab dem M5 empfehlen wir AMDs Zwischenbilder, wo sie mit dieser Einstellung gehen: im Text der Option und als erste Wahl (starter.py)"""
-        return (self.familie or 0) >= M5 and o.gilt('frame_generation', wahl) and not o.sperre('frame_generation', 'redstone', wahl, self)
+        return self.fuer_redstone and o.gilt('frame_generation', wahl) and not o.sperre('frame_generation', 'redstone', wahl, self)
 
     @property
     def notizen(self):

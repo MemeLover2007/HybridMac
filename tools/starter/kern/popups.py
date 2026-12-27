@@ -4,10 +4,13 @@
 Welchen Knopf jemand drueckte, sagt sie mit  starter.py state --popup ID --button KNOPF,  und wohin sie danach geht, steht am Knopf (`go`).
 `wait`: so viele Sekunden laesst sich das Fenster nicht wegdruecken."""
 import itertools
+import os
 import re
 
-from . import optionen as o
+from . import optionen as o, umstieg
 from .profile import NEUESTE
+
+KNOEPFE = 'WINMAC_HYBRID_BUTTONS'       # Ziele (`go`), die es im ersten Fenster nicht gab. Nur das Fenster, das fragt, weiss, ob es sie kennt (app/Core.swift)
 
 ZEILEN, BREIT = 8, 72       # so viele Punkte passen auch bei der kleinsten Groesse hinein, ohne dass jemand rollen muss
 STELLT_EIN = {('m5_shaders', 'on'): dict(m5_shaders='on', log='on', log_level='medium')}      # Fenster und Knopf -> Einstellungen, die er dabei macht
@@ -15,7 +18,31 @@ STELLT_EIN = {('m5_shaders', 'on'): dict(m5_shaders='on', log='on', log_level='m
 
 def alle(lage, wunsch, neu):
     """`neu`: das Update, das wartet (update.wartet). Bevor Setup fertig ist, gehoert das Fenster Setup."""
-    return [f for f in (m5_shaders(lage, wunsch), update(lage, neu)) if f] if lage.orte.da else []
+    return [f for f in (redstone(lage, wunsch), m5_shaders(lage, wunsch), update(lage, neu)) if f] if lage.orte.da else []
+
+
+def redstone_gezeigt(orte):
+    """Wie gefragt(): eine leere Datei, sobald jemand auf das Fenster geantwortet oder Redstone selbst gewaehlt hat."""
+    return orte.ordner/'redstone-gezeigt'
+
+
+def redstone(lage, wunsch):
+    """Einmal je Mac, beim ersten Start nach dem Update oder nach Setup: AMD Redstone gibt es jetzt, und derselbe Knopf wie unter der Option holt es. Gleich nach
+    dem Update ist noch das alte Fenster offen. Es kennt das Ziel "amd" nicht, dort waere der Hinweis verbraucht, und nichts geschaehe."""
+    titel = next((t for t in (lage.amd_knopf(n, wunsch) for n in ('fsr4', 'frame_generation')) if t and 'Redstone' in t), '')
+    if not titel or 'amd' not in os.environ.get(KNOEPFE, '').split() or redstone_gezeigt(lage.orte).exists():
+        return None
+    laenger = lage.redstone_laenger()
+    return dict(id='redstone', title='New: AMD Redstone', wait=0,
+                advice=dict(level='yes', text='Recommended for your %s.' % heisst(lage)) if lage.fuer_redstone else dict(level='no', text=laenger) if laenger else None,
+                text='A neural network by AMD makes a picture between every two real ones, so motion looks smoother. One click gets it for your Mac.',
+                points=['FSR 4 is not on this Mac yet, and the same click gets it: it makes a sharp large picture out of a small one.']*('FSR 4' in titel)+[
+                        'Setup says what it loads, from whom and how big it is, and asks first.',
+                        'When it is ready, HybridMac uses it from the next start on.' if umstieg.redstone_kommt(lage, wunsch) else
+                        'When it is ready, choose it on the tab Picture under Frame generation.',
+                        'The game itself gets no faster. Each made picture costs graphics time and a little input delay.',
+                        'It works at 1080p, made from 1280 × 720. F10 switches it in the game.'],
+                buttons=[knopf('get', titel, 'amd', main=True), knopf('no', 'Not now')])
 
 
 def gefragt(orte):

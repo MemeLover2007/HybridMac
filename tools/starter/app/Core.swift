@@ -93,7 +93,8 @@ struct Core: Sendable {
 
     private func process(_ script: Script, _ words: [String], _ more: [String: String] = [:]) -> Process {
         let p = Process()
-        p.environment = ProcessInfo.processInfo.environment.merging(more) { $1 }
+        let buttons = ["WINMAC_HYBRID_BUTTONS": "amd"]      // where a popup can lead to that the first window did not know (kern/popups.py)
+        p.environment = ProcessInfo.processInfo.environment.merging(buttons) { $1 }.merging(more) { $1 }
         p.executableURL = URL(filePath: "/usr/bin/python3")
         p.arguments = ["-I", "-B", "-S", "-u", repo.appending(path: script.rawValue).path] + (paths.map { ["--pfade", $0] } ?? []) + words
         p.currentDirectoryURL = repo

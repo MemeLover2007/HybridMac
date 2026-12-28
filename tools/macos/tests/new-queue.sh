@@ -681,7 +681,8 @@ static int through(void)                             // everything is done and t
     for (int i = 0; i < 64; i++) assert(!nq_b[i].offen);
     return 1;
 }
-static void *watcher(void *arg) { for (;;) { nx_look(now_ns()); usleep(5000); } return arg; }
+static _Atomic int asleep;                           // the watcher does not look
+static void *watcher(void *arg) { for (;;) { if (!asleep) nx_look(now_ns()); usleep(5000); } return arg; }
 static Queue *rays(void) { return (Queue *)nq_queue; }
 static void begin(int error)                         // error: an order of the main queue comes back with one, and it goes on
 {
@@ -787,6 +788,20 @@ int main(int argc, char **argv)
         assert(!play(30, 2 * LONG) && !nx_made && nx_state == NX_WELL);
         old->stops = 0;
         assert(play(5, 1000) && through() && !met_empty);
+
+        // The whole process stood still, and the watcher is back before the report of a block that was done meanwhile: that time does not count. Its looks are played here.
+        begin(1);
+        assert(through());
+        old = rays();
+        old->stops = asleep = 1;
+        assert(play(2, 1000));
+        while (old->orders == old->done) usleep(100);
+        usleep(20000);
+        const u64 look = now_ns();
+        nx_look(look); nx_look(look + NX_AFTER / 2); nx_look(look + NX_AFTER / 2 + 1100000000ull);
+        assert(nx_state == NX_WELL);
+        old->stops = asleep = 0;
+        assert(play(5, 1000) && through() && !nx_made && !met_empty);
 
         // It is only slow: every block takes almost half of the time, and all of them together far longer than that.
         begin(1);

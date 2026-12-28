@@ -81,6 +81,7 @@ enum { OP_COMPUTE, PL_ALL = 1, PL_VERTICES = 4, PL_BLOCK = 8, PL_PARTED = 16, PL
 static struct { int waits; } pl_none;
 #define m4_bb_counts(b, kind) 0
 #define pl_begin(kind, so_far) (&pl_none)
+#define FM(way, ...) do { } while (0)                // nor are the few time marks (few-marks.h)
 OBJC
     sed -n '/^#define M4_RAY_START(/,/^        } while (0)$/p' "$bridge"
     cat <<'OBJC'
@@ -549,10 +550,12 @@ static struct bb m4_cb_bb[64];
 static MTLStages m4_queue_dirty;
 #define gc_close(place) (void)(place)
 #define op_close(place) (void)(place)
+#define fm_close(place) (void)(place)
 enum { OP_COMPUTE, PL_ALL = 1, PL_VERTICES = 4, PL_BLOCK = 8, PL_PARTED = 16, PL_SECOND = 32 };       // what the log says about a pass (order-programs.h) is not looked at here
 static struct { int waits; } pl_none;
 #define m4_bb_counts(b, kind) 0
 #define pl_begin(kind, so_far) (&pl_none)
+#define FM(way, ...) do { } while (0)                // nor are the few time marks (few-marks.h)
 #define GL_CLOSE(place) (void)(place)
 #define m4_prof_acquire() -1
 #define M4_PROF_OFF -1

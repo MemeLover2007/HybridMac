@@ -338,6 +338,11 @@ with nothing but programs that memory told to run zero groups lacks the mark at 
 **Without it the marks come on by themselves** once the chip has lost an order and the game goes on, so that the next error can say its place. They end ten minutes after
 the last error. The log says both, in lines with `time mark`. `WINMAC_M4_MARKS_AFTER_ERROR=<minutes>` is another time, `0`: never.
 
+**A handful of marks for the first loss:** most sessions lose one order and end with it, so nobody learns where in it the chip stood. `WINMAC_M4_FEW_MARKS=1` sets
+at most 16 marks in an order from the start on: one on each side of every pass that traces rays, and one at every eighth pass. The log then names the pass, if it
+traces rays, or eight passes at most that it must have been one of. Off without it, because nobody has measured in the game yet what they cost. While every pass has marks,
+these are left out.
+
 Even without any marks the log has the last 20 orders of all queues with begin, end and what they waited for. Of the order that failed it has every program with the number
 of its calls and letters for what it does (`L` uses locks, `R` traces rays, all of them are explained there), the same in one line of words, and the passes in their order,
 each with its size, its targets, its calls and what it waits for. It also says how many groups of threads memory had told its programs to run (next heading), with every number

@@ -10,8 +10,8 @@ KOPF = re.compile(rb'\[winmac-m4-slow-cb\] serial=\d+ status=ERR\(.*? encs\(rend
 DAUER = re.compile(rb'and (?:ended|was reported) ([\d.]+) ms later')
 # Womit ein Satz ueber die Zeitmarken anfaengt (m4_marken). Die anderen Saetze der Bruecke nennen Mengen, die ohne die Datei niemandem etwas sagen
 MARKEN = (b'every pass had ended', b'the last pass that surely ended', b'none of its ', b'no pass is known to have ended', b'it has no pass with', b'it got no time marks',
-          b'Metal does not give out its time marks')
-SAGT_WO = 'every pass had ended', 'the last pass that surely ended'
+          b'Metal does not give out its time marks', b'of its few time marks', b'it is too small for a time mark')       # die letzten beiden: few-marks.h
+SAGT_WO = 'every pass had ended', 'the last pass that surely ended', 'of its few time marks'
 PROGRAMM = re.compile(r', (?:program |the first |the last (?:of the first \d+ )?)(?:pipe:0x)?[0-9a-f]+')
 NIE_GELAUFEN = 4        # error-reason.h: macOS hat ihn nicht mehr rechnen lassen, weil davor einer hing. Von ihm gibt es nichts zu sagen
 MENGE, ZEICHEN = 3, 330

@@ -14331,6 +14331,7 @@ static void m4_hoist_diag_note(uint16_t cmd, uint32_t bar_tag, u64 n_jobs, u64 p
 // 64-slot ring written under submit_lock (>= max 64 m4_pool_cb in-flight CBs), read only on slow CB.
 // Its programs are in a list of their own.
 #include "order-programs.h"
+#include "few-marks.h"
 struct m4_cb_blackbox {
     u64 words;
     uint32_t n_render, n_comp_enc, n_disp, n_ind_c, n_ind_d, n_ind_d_recs, n_draw_direct;
@@ -15066,6 +15067,7 @@ static void m4_commit_cb(id<MTL4CommandAllocator> al, id<MTL4CommandBuffer> cb, 
             m4_dump_slow_cb_blackbox(bb_slot, serial, teil_von, nq_block ? 1 : 0, is_final, raw_ms, prof_slot, is_err ? 1 : 0, is_err ? (long)fb.error.code : 0L, is_err ? er_code(fb.error) : 0L);
         }
         if (verloren && raw_ms > .01) { gc_say(bb_slot, teil_von, zt_schlange(nq_block ? 1 : 0)); gl_say(bb_slot, teil_von, zt_schlange(nq_block ? 1 : 0)); }
+        if (verloren && raw_ms > .01 && bb_slot >= 0 && prof_slot == M4_PROF_OFF) fm_say(bb_slot, teil_von, zt_schlange(nq_block ? 1 : 0), start, end);
         if (bb_slot >= 0) {
             m4_norm_cb_note(timed, is_slow, raw_ms, cb_rt_pos, cb_blas);
         }
@@ -15576,8 +15578,11 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
         struct m4_prof_hcache_entry prof_hcache[256];
         if (prof_mode) memset(prof_hcache, 0, sizeof(prof_hcache));
         u64 prof_cache_hits = 0, prof_cache_misses = 0;
+        const int fm_an = fm_on() && !prof_mode;    // a handful of time marks (few-marks.h)
+#define FM(way, ...) do { if (fm_an) way(m4_cb, m4_cb_bb_ring & 63u, ##__VA_ARGS__); } while (0)
         struct m4_cb_blackbox bb = { .words = a->words };
         gc_open.n = gc_open.all = 0;
+        fm_open.n = 0;
         for (int k = 0; k < OP_KINDS; k++) op_open[k].n = op_open[k].all = 0;
         pl_open.n = pl_open.all = 0;
         hd_begin(a->stream, a->words);
@@ -15629,6 +15634,7 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
                     prof_c_npipes = 0; prof_c_pipes_ovf = 0; \
                     prof_c_ind_recs = 0; prof_c_res_disp = 0; prof_c_res_ind_disp = 0; prof_c_res_ind_recs = 0; \
                 } \
+                FM(fm_behind); \
                 if (m4_c_bar_pending) { atomic_fetch_add(&m4_lazy_bar_elided_n, 1); m4_c_bar_pending = 0; } \
                 va_ohne = 0; \
                 m4_c_dirty = 0; m4_c_used = 0; m4_ind_bar = 0; m4_as_seen_n = 0; m4_as_read_n = 0; m4_rt_sz_n = 0; m4_as_blas_dirty = 0; m4_as_tlas_dirty = 0; m4_as_tlas_src_n = 0; \
@@ -15738,6 +15744,7 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
                     prof_c_ind_recs = 0; \
                     prof_c_res_disp = 0; prof_c_res_ind_disp = 0; prof_c_res_ind_recs = 0; \
                 } \
+                FM(fm_ahead, kind == K_DISPATCH ? o[0] : kind == K_INDIRECT && o[0] == 2 ? o[8] : kind == K_BUILD_TOP || kind == K_BUILD_BOTTOM ? kind : 0); \
                 ce4 = [m4_cb computeCommandEncoder]; \
                 atomic_fetch_add(&enc_compute, 1); \
                 bb.n_comp_enc++; \
@@ -15910,7 +15917,7 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
             [m4_cb endCommandBuffer]; \
             int _bb_s = (int)((m4_cb_bb_ring++) & 63u); \
             bb.pres_val = m4_pres_val; bb.pres_done_val = m4_pres_done_val; bb.q4_pres_waited = m4_q4_pres_waited; \
-            m4_cb_bb[_bb_s] = bb; gc_close(_bb_s); op_close(_bb_s); GL_CLOSE(_bb_s); \
+            m4_cb_bb[_bb_s] = bb; gc_close(_bb_s); op_close(_bb_s); fm_close(_bb_s); GL_CLOSE(_bb_s); \
             memset(&bb, 0, sizeof(bb)); bb.words = a->words; bb.is_split = 1; \
             m4_commit_cb(m4_al, m4_cb, 0, 0, cb_had_fsr4, scratch, tlab, rt_scratch, 0, cb_retain, prof_slot, _bb_s); \
             if (m4_cb_split_diag_on()) atomic_fetch_add(&m4_cb_split_mfx_n, 1); \
@@ -15934,7 +15941,7 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
             [m4_cb endCommandBuffer]; \
             const int _nq_bb = (int)((m4_cb_bb_ring++) & 63u); \
             bb.pres_val = m4_pres_val; bb.pres_done_val = m4_pres_done_val; bb.q4_pres_waited = m4_q4_pres_waited; \
-            m4_cb_bb[_nq_bb] = bb; gc_close(_nq_bb); op_close(_nq_bb); GL_CLOSE(_nq_bb); \
+            m4_cb_bb[_nq_bb] = bb; gc_close(_nq_bb); op_close(_nq_bb); fm_close(_nq_bb); GL_CLOSE(_nq_bb); \
             memset(&bb, 0, sizeof(bb)); bb.words = a->words; bb.is_split = 1; \
             if (block) nq_block_ab(m4_al, m4_cb, scratch, tlab, rt_scratch, cb_retain, prof_slot, _nq_bb); \
             else m4_commit_cb(m4_al, m4_cb, 0, 0, cb_had_fsr4, scratch, tlab, rt_scratch, 0, cb_retain, prof_slot, _nq_bb); \
@@ -17016,10 +17023,12 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
                                 if (after_error || !m4_prev_fsr4 || current != m4_prev_pres + 1) winmac_fsr4_invalidate();
                                 if (m4_prev_pres) fsr4_anew(after_error, (long long)current - (long long)m4_prev_pres, m4_prev_fsr4, reset || just_created);
                                 int _fsr_s = m4_prof_stamp(prof_slot, m4_cb);
+                                FM(fm_set, (struct fm_mark){ .behind = (uint16_t)pl_open.all });
                                 encoded_fsr4 = winmac_fsr4_encode_mtl4(m4_cb, mfx_temporal, use_qbar ? nil : m4_fence, uflags);
                                 if (encoded_fsr4) {
                                     int _fsr_e = m4_prof_stamp(prof_slot, m4_cb);
                                     m4_prof_record(prof_slot, 4, _fsr_s, _fsr_e, out_w, out_h, 1, 0xf544);
+                                    FM(fm_set, (struct fm_mark){ .behind = (uint16_t)pl_open.all, .scaled = 1 });
                                     cb_had_fsr4 = 1;
                                     if (use_qbar) m4_queue_dirty |= MTLStageDispatch | MTLStageBlit;
                                     else if (tbdr_ov) { m4_r_comp_synced = 0; M4_TBDR_RESET(); }
@@ -17750,6 +17759,7 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
                     prof_r_flags = 0;
                     if (pt_jedes()) prof_r_ziele = pt_ziele(o[48], o[49], new_att_mask);
                 }
+                FM(fm_ahead, 0);
                 re4 = [m4_cb renderCommandEncoderWithDescriptor:pass];
                 if (!re4) { ok = 0; break; }
                 bb.n_render++;
@@ -19036,7 +19046,7 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
                 int drain_bb_slot = (int)((m4_cb_bb_ring++) & 63u);
                 bb.pres_val = m4_pres_val; bb.pres_done_val = m4_pres_done_val; bb.q4_pres_waited = m4_q4_pres_waited;
                 m4_cb_bb[drain_bb_slot] = bb;
-                gc_close(drain_bb_slot); op_close(drain_bb_slot); GL_CLOSE(drain_bb_slot);
+                gc_close(drain_bb_slot); op_close(drain_bb_slot); fm_close(drain_bb_slot); GL_CLOSE(drain_bb_slot);
                 memset(&bb, 0, sizeof(bb)); bb.words = a->words; bb.is_split = 1;
                 m4_commit_cb(m4_al, m4_cb, 0, 0, cb_had_fsr4, scratch, tlab, rt_scratch, 0, cb_retain, prof_slot, drain_bb_slot);
                 if (m4_cb_split_diag_on()) {
@@ -19369,7 +19379,7 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
         int final_bb_slot = (int)((m4_cb_bb_ring++) & 63u);
         bb.pres_val = m4_pres_val; bb.pres_done_val = m4_pres_done_val; bb.q4_pres_waited = m4_q4_pres_waited;
         m4_cb_bb[final_bb_slot] = bb;
-        gc_close(final_bb_slot); op_close(final_bb_slot); GL_CLOSE(final_bb_slot);
+        gc_close(final_bb_slot); op_close(final_bb_slot); fm_close(final_bb_slot); GL_CLOSE(final_bb_slot);
 #undef GL_CLOSE
         m4_commit_cb(m4_al, m4_cb, serial, 1, cb_had_fsr4, scratch, tlab, rt_scratch, rt_scratch_standalone, cb_retain, prof_slot, final_bb_slot);
         if (m4_cb_split_diag_on()) atomic_fetch_add(&m4_cb_split_final_n, 1);

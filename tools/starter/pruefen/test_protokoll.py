@@ -741,6 +741,17 @@ class Teilen(MitLauf):
         self.assertEqual([(a['submission'], a['reason'], a['ms']) for a in v.auftraege], [(161340, 'hang', 122.59), (161341, 'innocent victim', .44), (161343, 'error 1', None), (161460, 'hang', 133.02)])
         self.assertLessEqual(len(urllib.parse.quote(r['issue'], safe='')), bericht.LINK_MAX)
 
+    def test_schon_der_erste_haenger_sagt_wo(self):
+        """Mit WINMAC_M4_FEW_MARKS (few-marks.h): Er steht als erster da und nennt den Durchgang, und danach kommt der naechste, der es auch tut"""
+        satz = 'of its few time marks 2 of 5 were written: the GPU had not ended pass 5 of 9 (compute, with rays)'
+        v, wenige = verloren.Verloren(), '[winmac-hang] order of submission %d (main queue): %s'
+        for z in (*self.BRUECKE[:4], wenige % (161340, satz), '[winmac-hang]   behind how many passes each mark is, and its ms from the begin of the order (R: behind a pass with rays): 4 1.500, 5R -', *self.BRUECKE[5:]):
+            v.zeile(z.encode())
+        self.assertEqual([a['submission'] for a in v.ergebnis()], [161340, 161343, 161460])
+        self.assertEqual(verloren.zeilen(v.ergebnis())[2], ' '*11+'time marks: '+satz)
+        bruecke = ''.join((HIER.parents[1]/p).read_text(encoding='utf-8') for p in ('macos/metal-bridge.sh', 'metal/bridge/few-marks.h'))
+        self.assertEqual([m for m in verloren.MARKEN if m.decode() not in bruecke], [])
+
     def test_was_im_menue_umgestellt_wurde(self):
         """Womit das Spiel anfing, steht bei den Einstellungen. Was danach kam, stand nur mitten im Protokoll, auch wenn die Karte gleich darauf stehen blieb"""
         zeile = 'settings       menu: %s %s -> %s, at once; written to C:\\users\\crossover\\AppData\\Local\\winmac\\data\\settings.ini'

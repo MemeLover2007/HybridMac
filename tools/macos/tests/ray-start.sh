@@ -157,6 +157,12 @@ int main(int count, char **word)
             printf("ok: %d and %d turns, %d losses of the first way, the third way is out\n", turns[0], turns[1], tr_ways[0].lost);
             return 0;
         }
+        if (count > 1 && !strcmp(word[1], "ways")) {
+            submission(1, 0, 0);
+            assert(tr_n == 3 && tr_ways[0].bits == 0 && tr_ways[1].bits == (TR_OPTION | TR_START | 5) && tr_ways[2].bits == (TR_START | TR_NO_CHAIN | 1));
+            printf("ok: %s\n", getenv("WINMAC_M4_TRIAL"));
+            return 0;
+        }
         if (count > 1) {                                    // a list nobody can read
             submission(1, 0, 0);
             assert(!tr_n && strstr(said, "cannot be read"));
@@ -169,6 +175,8 @@ int main(int count, char **word)
         IS("R", 1, 1, "NFOSBRE"); IS("RrR", 1, 1, "NFOSBRRRE"); IS("D|R", 1, 1, "NFODOSBRE"); IS("DR", 1, 1, "NFODBRE"); IS("DD|DRR|R", 1, 1, "NFODDODBRROSBRE"); IS("RPR", 1, 1, "NFOSBRENFOSBRE");
         // 2 the option on both sides of it, 3 a new encoder, 4 the longer one, also where another program is on its way
         IS("Rr", 2, 1, "NFOSORRE"); IS("D|Rr", 3, 1, "NFODOSENFBRRE"); IS("DR", 3, 1, "NFODENFBRE"); IS("R", 4, 1, "NFOsBRE"); IS("DR", 4, 1, "NFODsBRE");
+        // 5 as 1, and never the first of its encoder, whatever its barrier has
+        IS("R", 5, 1, "NFOSBRE"); IS("Rr|R", 5, 1, "NFOSBRROSBRE"); IS("DR|R", 5, 1, "NFODBROSBRE"); IS("R|R", 5, 0, "NFSBRBRE"); IS("DR|RPR", 5, 0, "NFDRBRENFSBRE"); IS("D|DPD", 5, 0, "NFDBDENFDE");
         // nothing has the option: nothing to do
         for (unsigned way = 0; way < 5; way++) { IS("D|RrPR|D", way, 0, "NFDBRRENFRBDE"); IS("D|DPD", way, 1, "NFODODENFODE"); }
         int behind = 0;
@@ -180,7 +188,9 @@ int main(int count, char **word)
             run(s, 0, 1);
             behind += right_behind();
             strcpy(was, book);
-            for (unsigned way = 1; way < 5; way++) {
+            run(s, 5, 0);
+            for (const char *c = book; *c; c++) if (*c == 'N') { c += strspn(c, "NFB"); assert(*c != 'R'); }
+            for (unsigned way = 1; way < 6; way++) {
                 run(s, way, 1);
                 if (way != 2) assert(!right_behind());
                 // everything that was there is still there, in the same order: only the small program, barriers and starts of encoders have come in between
@@ -189,7 +199,7 @@ int main(int count, char **word)
             }
         }
         assert(behind > 1000);
-        printf("ok: in %d of 40000 made-up streams rays began right behind the option, with 1, 3 and 4 in none\n", behind);
+        printf("ok: in %d of 40000 made-up streams rays began right behind the option, with 1, 3, 4 and 5 in none\n", behind);
     }
     return 0;
 }
@@ -199,4 +209,5 @@ xcrun clang -fobjc-arc -Wall -Wextra -Wno-unused-function -Wno-unused-parameter 
 unset WINMAC_M4_RAY_START WINMAC_M4_TRIAL WINMAC_M4_TRIAL_OUT
 "$tmp/check"
 WINMAC_M4_TRIAL=2:asis,start1,nooption "$tmp/check" trial
+WINMAC_M4_TRIAL=2:asis,option+start5,start1+nochain "$tmp/check" ways
 for bad in 5 0:asis 5:asis,nonsense 5:start9 x:asis; do WINMAC_M4_TRIAL=$bad "$tmp/check" bad; done

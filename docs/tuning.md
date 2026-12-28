@@ -443,11 +443,12 @@ M4 yet**, and all of it is off.
 | `2` | The same, but the second barrier has the option too: the program is no longer the first of its pass, but still right behind the option |
 | `3` | The tiny program, then a new pass that begins without the option: the program is the first of its pass, but not behind the option |
 | `4` | As `1`, with a program that takes a little longer |
+| `5` | As `1`, and also where such a program would be the first of its pass behind a barrier without the option |
 
 None of them leaves out a barrier, they only add waiting.
 
 `WINMAC_M4_TRIAL=<seconds>:<way>,<way>,…` finds out in one run what helps. The ways take turns of so many seconds, and the log says for each how long it ran and how often the chip lost an order meanwhile, in
-lines with `[winmac-trial]`. A way is one of these words, or several with `+` between them: `asis` (whatever the other switches say), `start0` to `start4` (the table above), `nooption` (no barrier has the
+lines with `[winmac-trial]`. A way is one of these words, or several with `+` between them: `asis` (whatever the other switches say), `start0` to `start5` (the table above), `option` (every barrier has the option, as with `WINMAC_M4_VIS_ALIAS=1`), `nooption` (no barrier has the
 option, so things may flicker or lack their shadow), `onequeue` and `oneencoder` (structures for ray tracing are built on the main queue), `nochain` (in more and smaller blocks) and `rebuild` (anew
 instead of refitted). For example `10:asis,start1,start2,start3,nooption`. Every round has them in another order. The first way
 stays in to the end, another one is out after three losses (`WINMAC_M4_TRIAL_OUT=<number>`, `0`: never). `tools/macos/tests/ray-start.sh` checks all this without the graphics chip.

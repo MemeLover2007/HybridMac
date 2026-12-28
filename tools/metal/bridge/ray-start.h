@@ -11,12 +11,14 @@
 //   2  the same with the option on the second barrier too: the program is no longer the first of its encoder, but still right behind the option. For telling the two apart
 //   3  the small program, then a new encoder, whose barrier goes without the option: the program is the first of its encoder, but not behind the option
 //   4  as 1, but the small program takes some 40 us (4,096 steps of one thread, one behind the other): time for whatever may still be going on behind the barrier
+//   5  as 1, and also where the program would be the first of its encoder behind a barrier without the option: rays are never the first work of an encoder
 // No barrier is ever left out, there is only more waiting.
 //
 // WINMAC_M4_TRIAL=SECONDS:WAY,WAY,... for a chip that loses orders: the ways take turns of so many seconds within one run, and the log counts for each how often the GPU lost an order. So all of them see the
 // same place, the same picture and the same state of the Mac. A way is one word, or several with "+" between them:
 //   asis         as the other switches have it
-//   start0 to 4  WINMAC_M4_RAY_START for this turn
+//   start0 to 5  WINMAC_M4_RAY_START for this turn
+//   option       every barrier has the option, as with WINMAC_M4_VIS_ALIAS=1. For a run with 3, where hardly any has it
 //   nooption     every barrier stays where it is, but none has the option. Memory with two addresses may then show old bytes, so pictures can be wrong
 //   onequeue     ray tracing structures are built on the main queue, in an encoder of their own
 //   oneencoder   the same, and everything behind them waits for them
@@ -24,7 +26,7 @@
 //   rebuild      a structure that would be refitted is built anew in its place, if it has the room. Costs time
 // Their order is another one in every round, so that what a loss leaves behind does not always meet the same way. The first way stays in to the end. Another one is out once it has lost three orders
 // (WINMAC_M4_TRIAL_OUT, 0: never). Time counts only while rays are traced, and not in the two seconds behind a loss.
-enum { RS_BITS = 7, RS_MOST = 4, TR_NO_OPTION = 8, TR_ONE_QUEUE = 16, TR_ONE_ENCODER = 32, TR_START = 64, TR_NO_CHAIN = 128, TR_REBUILD = 256, TR_WAYS = 12 };
+enum { RS_BITS = 7, RS_MOST = 5, TR_NO_OPTION = 8, TR_ONE_QUEUE = 16, TR_ONE_ENCODER = 32, TR_START = 64, TR_NO_CHAIN = 128, TR_REBUILD = 256, TR_OPTION = 512, TR_WAYS = 12 };
 
 static int rs_set(void)
 {
@@ -33,7 +35,7 @@ static int rs_set(void)
         const char *e = getenv("WINMAC_M4_RAY_START");
         const int n = e ? atoi(e) : 0;
         set = n < 0 || n > RS_MOST ? 0 : n;
-        if (set) fprintf(stderr, "winmac_metal: WINMAC_M4_RAY_START=%d: a program that traces rays does not start right behind a barrier with ResourceAlias\n", set);
+        if (set) fprintf(stderr, "winmac_metal: WINMAC_M4_RAY_START=%d: a program that traces rays does not start right behind a barrier with ResourceAlias%s\n", set, set == 5 ? ", nor as the first work of an encoder" : "");
     }
     return set;
 }
@@ -71,7 +73,7 @@ static void tr_read(void)
     done = 1;
     static const struct { const char *name; unsigned bits; } words[] = {
         { "asis", 0 }, { "start0", TR_START }, { "start1", TR_START | 1 }, { "start2", TR_START | 2 }, { "start3", TR_START | 3 }, { "start4", TR_START | 4 },
-        { "nooption", TR_NO_OPTION }, { "onequeue", TR_ONE_QUEUE }, { "oneencoder", TR_ONE_QUEUE | TR_ONE_ENCODER },
+        { "start5", TR_START | 5 }, { "option", TR_OPTION }, { "nooption", TR_NO_OPTION }, { "onequeue", TR_ONE_QUEUE }, { "oneencoder", TR_ONE_QUEUE | TR_ONE_ENCODER },
         { "nochain", TR_NO_CHAIN }, { "rebuild", TR_REBUILD },
     };
     char text[512];

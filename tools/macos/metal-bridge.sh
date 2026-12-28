@@ -15209,8 +15209,8 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
             return 0;
         }
         [m4_cb beginCommandBufferWithAllocator:m4_al];
-        const int va_stufe = m4_vis_alias_now(), m4_alias = va_stufe >= 2 && m4_use_queue_barrier() ? 1 : va_stufe;
         const unsigned rs_bits = tr_begin(last_serial + 1), rs_way = rs_bits & RS_BITS;     // ray-start.h
+        const int va_stufe = m4_vis_alias_now(), m4_alias = rs_bits & TR_OPTION || (va_stufe >= 2 && m4_use_queue_barrier()) ? 1 : va_stufe;
         const int rs_on = rs_watch();
         int rs_last = 0;                                                // the last barrier of the open compute encoder: 1 it has the option, 2 the same and a program that traces rays has dealt with it
         u64 rs_empty = 0;                                               // RS_WORK() as that encoder began
@@ -15635,7 +15635,7 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
 #define M4_RAY_START(pipe) do { \
             if (rs_on && !nb_ohne_strahlen(pipe)) { \
                 tr_ray(rs_last == 1, RS_WORK() == rs_empty); \
-                if (rs_way && rs_last == 1 && ((m4_c_dirty && rs_way != 4) || rs_step(ce4, m4_arg_c, rs_way == 4))) { \
+                if (rs_way && (rs_last == 1 || (rs_way == 5 && !rs_last && RS_WORK() == rs_empty)) && ((m4_c_dirty && rs_way != 4) || rs_step(ce4, m4_arg_c, rs_way == 4))) { \
                     if (rs_way != 3 || use_qbar || !m4_ind_fence || nb_enc || nq_im) { \
                         [ce4 barrierAfterEncoderStages:(m4_c_dirty | MTLStageDispatch) beforeEncoderStages:MTLStageDispatch visibilityOptions:(rs_way == 2 ? M4_VIS : MTL4VisibilityOptionDevice)]; \
                         cur_cpipe = 0; \

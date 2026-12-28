@@ -400,6 +400,17 @@ class Paket(MitLauf):
         self.assertIn('What happened: Schreib an <EMAIL>', b['summary'])
         self.assertEqual({f['name'] for f in a['files']}, {f['name'] for f in b['files']})
 
+    def test_ton_und_bild_bleiben_auch_aus_der_mitte(self):
+        """Von einer langen Sitzung bleiben nur Anfang und Ende. Die Zeilen, ob Ton und Bild nach einer Pause zusammenblieben, sind wenige und bleiben alle"""
+        zeile = '2026-12-28T10:00:00.000000Z  INFO winmac_hle::modules::sound_picture: sound and picture: the pause ends after %d.0 s, the voices came back 0.05 s after the picture\n'
+        lang, kurz, fuell = self.w/'lang.log', self.w/'kurz.log', ['2026-12-28T10:00:00.000000Z  INFO winmac_gpu::metal: number %d\n' % i for i in range(600)]
+        lang.write_text(''.join([*fuell[:200], zeile % 17, *fuell[200:300], zeile % 18, *fuell[300:], zeile % 19]))
+        protokoll.protokoll_lesen(lang, kurz, str, (3000, 3000))
+        text = kurz.read_text()
+        self.assertIn(' MB left out here ...]\n'+zeile % 17+zeile % 18+'2026-', text)
+        self.assertEqual((text.count('sound and picture'), text.endswith(zeile % 19), 'number 0\n' in text, 'number 250\n' in text, 'number 599\n' in text), (3, True, True, False, True))
+        self.assertLess(len(text), 7000)
+
     def test_bleibt_klein_und_nur_zehn(self):
         self.assertEqual(protokoll.ZIP_MAX, 25*2**20)
         self.addCleanup(setattr, protokoll, 'ZIP_MAX', protokoll.ZIP_MAX)

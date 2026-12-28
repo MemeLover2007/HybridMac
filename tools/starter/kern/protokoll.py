@@ -48,6 +48,7 @@ ZAHL = re.compile(r'\b0x[0-9a-f]+\b|\b(?=[a-f]*\d)[0-9a-f]{8,}\b|\d+')
 # Warum die Karte einen Auftrag beendet hat: die Nummer hinter der 0 am Ende seiner Zeile (tools/metal/bridge/error-reason.h, er_name)
 GRUND = {2: 'timeout', 3: 'hang', 4: 'submissions ignored', 5: 'innocent victim', 8: 'out of memory', 9: 'invalid resource', 11: 'page fault', 14: 'impacting interactivity'}
 TON = re.compile(rb'audio watch: [\d.]+ s; mixer [\d.]+ blocks/s, (\d+) missing, longest gap ([\d.]+)')
+TON_BILD = b'sound and picture: '       # Pausen und die halbe Minute danach (sound_picture.rs): Diese Zeilen bleiben auch aus der Mitte einer langen Sitzung
 
 # Die Tabelle, mit der die Bruecke mehrere Arten vergleicht, Strahlen zu verfolgen (tools/metal/bridge/ray-start.h, tr_table)
 VERGLEICH = re.compile(rb'\[winmac-trial\] (?:table \d+ \(([^)]*)\):|(table \d+ ends)|  ([a-z0-9+]+): dropouts (\d+) \((\d+) without an error\) in (\d+\.\d+) s and (\d+) pictures; '
@@ -170,7 +171,7 @@ def protokoll_lesen(quelle, ziel, sauber, grenze):
     gewartet = {}   # Bild, in dem es begann -> (wie oft auf eine Pipeline gewartet wurde, das laengste Mal in ms, wie oft sie danach noch fehlte)
     still = collections.defaultdict(list)       # und jedes Mal: wann es zu Ende war, und wie lange
     neu, uebersetzt, geraet, fuenfer, fehlt = 0, [], 0., [], 0.       # uebersetzt: wann jeder Shader fertig war, der nicht aus dem Speicher kam
-    text, laenge, schwanz, ausgelassen, ab = [], 0, collections.deque(), 0, None
+    text, laenge, schwanz, mitte, ausgelassen, ab = [], 0, collections.deque(), [], 0, None
     with quelle.open('rb') as h, ziel.open('w', encoding='utf-8') as aus:
         def schreiben(stueck):
             aus.write(sauber(FARBE.sub(b'', b''.join(stueck)).decode('utf-8', 'replace')))
@@ -234,11 +235,15 @@ def protokoll_lesen(quelle, ziel, sauber, grenze):
                 laenge += len(z)
                 ausgelassen += len(z)
                 while ausgelassen > grenze[1] and len(schwanz) > 1:
-                    ausgelassen -= len(schwanz.popleft())
+                    alt = schwanz.popleft()
+                    ausgelassen -= len(alt)
+                    if TON_BILD in alt:
+                        mitte.append(alt)
         schreiben(text)
-        weg = laenge-min(laenge, grenze[0])-ausgelassen
+        weg = laenge-min(laenge, grenze[0])-ausgelassen-sum(map(len, mitte))
         if weg > 1000:
             aus.write('\n[... %.1f MB left out here ...]\n' % (weg/1e6))
+        schreiben(mitte)
         schwanz = list(schwanz)
         for i in range(0, len(schwanz), 4096):
             schreiben(schwanz[i:i+4096])

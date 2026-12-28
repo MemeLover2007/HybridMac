@@ -15637,11 +15637,11 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
                 tr_ray(rs_last == 1, RS_WORK() == rs_empty); \
                 if (rs_way && (rs_last == 1 || (rs_way == 5 && !rs_last && RS_WORK() == rs_empty)) && ((m4_c_dirty && rs_way != 4) || rs_step(ce4, m4_arg_c, rs_way == 4))) { \
                     if (rs_way != 3 || use_qbar || !m4_ind_fence || nb_enc || nq_im) { \
-                        [ce4 barrierAfterEncoderStages:(m4_c_dirty | MTLStageDispatch) beforeEncoderStages:MTLStageDispatch visibilityOptions:(rs_way == 2 ? M4_VIS : MTL4VisibilityOptionDevice)]; \
+                        [ce4 barrierAfterEncoderStages:m4_compute_stages(m4_c_dirty | MTLStageDispatch) beforeEncoderStages:m4_compute_stages(MTLStageDispatch) visibilityOptions:(rs_way == 2 ? M4_VIS : MTL4VisibilityOptionDevice)]; \
                         cur_cpipe = 0; \
                     } else { \
                         const MTLStages _pu = m4_c_used | MTLStageDispatch; \
-                        [ce4 updateFence:m4_ind_fence afterEncoderStages:_pu]; \
+                        [ce4 updateFence:m4_ind_fence afterEncoderStages:m4_compute_stages(_pu)]; \
                         [ce4 endEncoding]; \
                         ce4 = [m4_cb computeCommandEncoder]; \
                         atomic_fetch_add(&enc_compute, 1); \

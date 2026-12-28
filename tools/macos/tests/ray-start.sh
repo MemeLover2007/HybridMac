@@ -50,6 +50,7 @@ static void note(char c) { if (written < (int)sizeof book - 1) { book[written++]
 @implementation Commands - (Encoder *)computeCommandEncoder { note('N'); return [Encoder new]; } @end
 static int rs_step(Encoder *e, id table, int large) { (void)e; (void)table; note(large ? 's' : 'S'); return 1; }
 static int nb_ohne_strahlen(u64 pipe) { return pipe < 100; }
+static MTLStages m4_compute_stages(MTLStages some) { return some; }      // as with WINMAC_METAL4_TBDR_OVERLAP=1; stages.sh looks at 0
 enum { VA_RECHNEN, VA_RECHNEN_ANFANG, VA_ZEICHNEN, VA_ZEICHNEN_ANFANG, VA_STELLEN };
 static u64 va_n[4][VA_STELLEN][2];
 static _Atomic u64 enc_compute;

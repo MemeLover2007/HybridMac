@@ -277,8 +277,8 @@ int main(int argc, char **argv)
     }
     // What the list of WINMAC_M4_SHADOW_LISTEN names (see the end of this file).
     m4_ph_set(p_pick, 0x1111111111111111); so_pipe_neu(p_paint, 0x3333333333333333, 1); so_pipe_neu(p_depth, 0, 0); so_tiefe_neu(writes_depth, 1);
-    // No program here traces a ray: it may run beside the structure builds.
-    for (int k = 0; k < 2; k++) objc_setAssociatedObject((__bridge id)(void *)(uintptr_t)(k ? p_pick : p_put), &nb_frei_key, @1, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    // No program here traces a ray: it may run beside the structure builds. With WINMAC_M4_RAY_START one counts as if it did, so that what goes ahead of it is written down too.
+    for (int k = 0; k < (atoi(getenv("WINMAC_M4_RAY_START") ?: "0") ? 1 : 2); k++) objc_setAssociatedObject((__bridge id)(void *)(uintptr_t)(k ? p_pick : p_put), &nb_frei_key, @1, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     if (device.supportsRaytracing) {
         const u64 g[13] = { handle(corners), 0, 12, MTLAttributeFormatFloat3, 0, 0, 0, 1, 1, 0, 0, 36, 0 };
         const MTLAccelerationStructureSizes z = [device accelerationStructureSizesWithDescriptor:rt_bottom(g, 1, 0, 0)];
@@ -342,7 +342,7 @@ if [ "${1:-}" = cost ]; then
 fi
 look WINMAC_METAL4_TBDR_OVERLAP=1
 for more in WINMAC_M4_VIS_ALIAS=1 WINMAC_M4_VIS_ALIAS=3 WINMAC_M4_VIS_ALIAS=0 WINMAC_METAL_DIRECT_INDIRECT_COMPUTE=0 WINMAC_METAL_DIRECT_INDIRECT_COMPUTE=2 WINMAC_METAL_DIRECT_INDIRECT_COMPUTE=3 \
-            'WINMAC_M4_MERGE_PASS=1 WINMAC_M4_TBDR_R2R=1' WINMAC_M4_LAZY_BARRIER=0 WINMAC_M4_CLAMP_HOIST=0; do
+            'WINMAC_M4_MERGE_PASS=1 WINMAC_M4_TBDR_R2R=1' WINMAC_M4_LAZY_BARRIER=0 WINMAC_M4_CLAMP_HOIST=0 WINMAC_M4_RAY_START=3 WINMAC_M4_RAY_START=5; do
     # Structure builds in the row, beside it and on the second queue.
     for builds in 'WINMAC_M4_RT_NEBEN=0 WINMAC_M4_RT_QUEUE2=0' 'WINMAC_M4_RT_NEBEN=1 WINMAC_M4_RT_QUEUE2=0' 'WINMAC_M4_RT_NEBEN=1 WINMAC_M4_RT_QUEUE2=1'; do
         # shellcheck disable=SC2086

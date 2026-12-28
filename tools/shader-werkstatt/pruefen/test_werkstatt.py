@@ -1196,6 +1196,7 @@ class Ablauf(unittest.TestCase):
 
     def test_anhalten_beim_verbessern(self):
         """Auch wenn gerade alle rechnen: Es haelt sofort an, kein Helfer bleibt zurueck, und beim naechsten Mal fehlt nur noch, was nicht fertig war"""
+        self.addCleanup(signal.signal, signal.SIGINT, signal.signal(signal.SIGINT, signal.default_int_handler))      # im Hintergrund gestartet, uebergeht Python das Zeichen
         self.assertEqual(self.ruf('all')[0], 0)
         for signal_ in (signal.SIGINT, signal.SIGTERM):
             davor, rohre = self.verbessert(), self.neue(stehen=2)

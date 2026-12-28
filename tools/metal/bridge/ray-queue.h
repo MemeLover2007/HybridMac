@@ -86,9 +86,14 @@ static void nx_top(id top, id instances, u64 at, u64 most, u64 usage, u64 room)
 // one. Not if the main queue is closed: then no block can end (nh_look). submit_lock is held; nobody who ends a block needs it.
 static int nx_place(u64 submission, u64 value)
 {
+    static int vain;                                 // a wait was for nothing: nobody waits again until there has been a place
     const u64 from = now_ns();
     int place;
-    while ((place = nq_platz(submission, value)) < 0 && hg_instead && atomic_load(&hf_fehler_n) && !hg_refused() && now_ns() - from < 2 * NX_AFTER) usleep(200);
+    while ((place = nq_platz(submission, value)) < 0 && !vain && hg_instead && atomic_load(&hf_fehler_n) && !hg_refused()) {
+        if (now_ns() - from < 2 * NX_AFTER) usleep(200);
+        else vain = 1;
+    }
+    if (place >= 0) vain = 0;
     return place;
 }
 // That block gets this place and signals `value`. place -1: the main queue does it. submit_lock held, before it is handed over.

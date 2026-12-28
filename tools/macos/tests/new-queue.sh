@@ -865,11 +865,17 @@ int main(int argc, char **argv)
         old->stops = 0;
 
         // The new one does nothing either: nothing is told and nothing is taken from the old one, so the game stands still as before, and goes on if that one does.
+        // Nor does the game hang in the wait for a place: it waits for one of them, and not again for each block behind it.
         begin(1);
+        assert(through());
         old = rays();
+        many = 25;                                   // more than the places, and not so many that the row of the main queue is full (HG_ROOM)
         old->stops = 1;
         dead = 1;
+        const u64 stood = now_ns();
         assert(!play(30, 2 * LONG + 700) && nx_state == NX_NEVER && !nx_made && rays() == old && !hf_ohne_strahlen && !nx_gone);
+        assert(now_ns() - stood < 12 * NX_AFTER);
+        many = 4;
         old->stops = 0;
         assert(play(10, 1000) && through() && !met_empty);
         printf("ok: the second queue\n");

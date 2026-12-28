@@ -16,7 +16,7 @@ import subprocess as sp
 import threading
 import time
 
-from . import benchmark, bericht, haengt, kopie, nachher, nebenbei, optionen as o, original, profile, protokoll, rohlog, umgebung, umstieg, wache, werkstatt, zaun
+from . import benchmark, bericht, f10, haengt, kopie, nachher, nebenbei, optionen as o, original, profile, protokoll, rohlog, umgebung, umstieg, wache, werkstatt, zaun
 from .kopie import muss
 from .monitor import Monitor, uhr_ns
 from .orte import bauart
@@ -160,6 +160,8 @@ def bereiten(run, lage, wahl, bench=None):
     aus = dict(spielstand=None, spielstand_art=art, vorgewaermt=wahl['prewarmed'] == 'on', gelernt=0)
     if quelle:
         aus['spielstand'] = kopie.spielstand_dazu(quelle, w/'prefix', staende.ziel, run)
+    if not bench:
+        aus['f10'] = f10.dazu(orte, w/'prefix', staende.ziel)
     if aus['vorgewaermt']:
         kopie.ordner_kopieren(f.warmcache, w/'cache', run)
         aus['gelernt'] = kopie.gelerntes_dazu(w/'cache', kopie.gelernt_ordner(orte, umgebung.familie(lage)))
@@ -185,7 +187,7 @@ def uebersicht(lage, wahl, angaben, saetze, bench=None):
             '' if ziel == 30 else ', frame limit %d FPS' % ziel if ziel else ', no frame limit', ', HDR if the screen can show it'*(wahl['hdr'] == 'on'),
             ', M3/M4 Experimental Shader Speedup on'*(wahl['m5_shaders'] == 'on')))
         wache.sagen('Hang protection is on. The screen and the Mac stay awake while the game runs.')
-        saetze = [*filter(None, lage.orte.hybrid.starter_zu_alt()), *saetze]
+        saetze = [*filter(None, lage.orte.hybrid.starter_zu_alt()), *saetze, *filter(None, [not bench and f10.satz(lage.orte)])]
     for satz in saetze:
         wache.sagen(satz, 'note')
     gross = nebenbei.grosse_programme()
@@ -283,6 +285,8 @@ def spielen(run, lage, wahl, e, meta, cmd, server, w, end):
             if eigene:
                 try:
                     end['belege'], end['protokoll'] = nachher.belege(run/'Spiel.log', wahl)
+                    if f10.ohne_fsr4(((meta.get('kopie') or {}).get('f10') or {}).get('lines')):
+                        end['belege'].pop('fsr4', None)
                     if end['protokoll'].get('hdr_gesagt'):
                         umstieg.steht(umstieg.hdr_gesehen(orte))
                     end['bildrate'] = nachher.bildrate(run/'Spiel.log')
@@ -423,6 +427,12 @@ def aufheben(run, orte, wahl, meta, end):
         except (OSError, ValueError, sp.SubprocessError) as err:        # dann bleibt die Kopie liegen, nichts geht verloren
             wache.sagen('Your progress could not be saved: %s The session folder stays: %s' % (wache.klartext(err), run), 'note')
             return False
+        try:
+            satz = f10.aufheben(orte, profil, Staende(orte).ziel, wahl, (meta.get('kopie') or {}).get('f10') or {}, sauber_zu_ende(end))
+            if satz:
+                wache.sagen(satz, 'note')
+        except Exception as err:        # auch ein Fehler von uns: Daran soll weder das Protokoll noch der naechste Start scheitern
+            wache.sagen('What you changed in the F10 menu could not be kept: '+wache.klartext(err), 'note')
     fallen = sauber_zu_ende(end) and (end.get('protokoll') or {}).get('fallen')
     gut, gepackt = sauber_zu_ende(end) and not ueberstanden(end) and not fallen, False      # nach einem Aussetzer oder einem Fehler des Spiels bleibt das Protokoll zum Schicken da
     if wahl['log'] == 'on':

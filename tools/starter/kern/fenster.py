@@ -3,7 +3,7 @@
 """Alles, was das Fenster zeigt, als ein JSON-Objekt. Die App rechnet nichts selbst, darum sagen App und Terminal dasselbe."""
 import time
 
-from . import benchmark, lauf, optionen as o, original, popups, profile, protokoll, spiel, tasten, umgebung, umstieg, wache
+from . import benchmark, f10, lauf, optionen as o, original, popups, profile, protokoll, spiel, tasten, umgebung, umstieg, wache
 from .lage import REPO
 from .staende import Staende, datum
 
@@ -28,6 +28,8 @@ def option(x, wahl, lage):
     statt = {wert: umstieg.LOG_AN if x.id == 'log' else s for s in [umstieg.satz(lage, wahl, x.id)] if s}      # beim Log steht der Schalter schon daneben
     if x.id == 'controller' and wahl['version'] != 'original' and umstieg.aelter(lage):
         statt = dict(dualsense=umstieg.NUR_DUALSENSE)
+    if wahl['version'] != 'original' and f10.neben(lage.orte, x.id):
+        statt = {wert: f10.neben(lage.orte, x.id)}
     r = x.regler
     # `rule`: gesperrt nur wegen der uebrigen Einstellung (z. B. eine innere Groesse ueber der Ausgabe), nicht wegen dieses Macs
     return dict(id=x.id, title=x.titel, card=x.karte, text=text, value=wert, shown=o.zeigen(x.id, wert), badge=o.marke(x.id, wert, wahl, lage), remark=satz,

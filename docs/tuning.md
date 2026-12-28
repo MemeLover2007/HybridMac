@@ -790,6 +790,11 @@ With the native Metal launcher, an explicit `WINMAC_METALFX_FG=0` or `WINMAC_MET
 for that launch. Omit it to use the saved setting. The starter of HybridMac always gives it, so its choice holds at every start.
 Launching leaves the file unchanged, and you can still change the option in F10 while you play.
 
+Each start from HybridMac's window has a fresh copy of the Wine profile, so this file is gone after the game. The starter keeps what was changed in it: `frame_generation`, `anti_lag`,
+`first_person` and, unless the display of macOS is on, `frame_counter` go into the window's own settings. The other options go into `f10.json` in
+`~/Library/Application Support/WinMac-Hybrid`, and from there into the next `settings.ini`. `default` in the menu takes a line out again, and so does deleting that file. The
+benchmark neither reads nor changes any of it.
+
 A value the option does not take is reported in the log and ignored. Keys from older versions are left in the file and not used,
 such as `frame_generation_cleanup`: it is on without a setting now, and only its switch in section 6 turns it off, for comparing.
 

@@ -36,7 +36,7 @@ from pathlib import Path
 
 HIER = Path(__file__).resolve().parent
 sys.path.insert(0, str(HIER))
-from kern import optionen as o, popups, profile, spiel, umgebung, umstieg     # noqa: E402
+from kern import f10, optionen as o, popups, profile, spiel, umgebung, umstieg     # noqa: E402
 from kern.lage import Lage                                    # noqa: E402
 from kern.orte import Orte                                    # noqa: E402
 
@@ -80,6 +80,7 @@ def auswahl_merken(lage, wunsch):
     if wunsch != vorher:
         schreiben(wunsch)
     os.replace(tmp, ordner/'auswahl.json')
+    f10.abgleichen(lage.orte, wunsch)
     if wunsch['m5_shaders'] == 'on':
         popups.gefragt(lage.orte).touch()
     if wunsch['frame_generation'] == 'redstone':
@@ -136,7 +137,7 @@ def zeigen(args):
     kopf(lage, wunsch, wahl)
     sagen(profile.empfehlung(lage.geraet, lage.notizen)[1]+'\n')
     tabelle(wahl, lage)
-    for satz in saetze+[x for x in [lage.ungeprueft(), lage.start_fehlt(wahl)] if x]:
+    for satz in saetze+[x for x in [wahl['version'] != 'original' and f10.satz(lage.orte), lage.ungeprueft(), lage.start_fehlt(wahl)] if x]:
         sagen('\n'+satz)
     return 0
 

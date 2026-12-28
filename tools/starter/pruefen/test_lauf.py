@@ -127,6 +127,24 @@ class Lauf(Basis):
         self.assertEqual((frueher[0]/'Slot~1/daten').read_text().count('gespielt'), 1)
         self.assertEqual((self.w/'stand/Slot~1/daten').read_text(), 'Spielstand\n')
 
+    def test_f10_gilt_auch_beim_naechsten_start(self):
+        """Was das Spiel nach settings.ini schreibt, ist beim naechsten Start im Fenster oder wieder dort"""
+        menue, ist, auswahl = self.w/'spiel/f10', [], lambda: json.loads((self.w/'zustand/auswahl.json').read_text())
+
+        def start(*mehr, **wie):
+            code, zeilen, _ = self.starten(*mehr, **wie)
+            with zipfile.ZipFile(next(z for z in zeilen if z['art'] == 'log')['log']['path']) as paket:
+                anfang = re.search(r'(?m)^f10 (.*)$', paket.read('game.log').decode())[1].strip()
+            return code, anfang, [z for z in self.art(zeilen, 'note') if 'F10' in z], [z for z in self.art(zeilen, 'note') if 'does not show these settings' in z and 'FSR 4' in z] != []
+        for text in ('[picture]\nframe_generation = metalfx\nupscaler = spatial\n[controls]\nmouse_speed = 2x\n', '[picture]\nupscaler = spatial\n[controls]\nmouse_speed = 2x\n'):
+            menue.write_text(text)
+            ist.append((*start('--log', 'on'), auswahl()['frame_generation']))
+        self.assertEqual(ist, [
+            (0, '0:', ['What you changed in the F10 menu also counts for the next start. Frame generation: Apple MetalFX, Upscaler: spatial, Mouse look speed: 2x.'], True, 'on'),
+            (0, '1: [picture] upscaler = spatial [controls] mouse_speed = 2x', ['Still set from the F10 menu in the game: Upscaler spatial, Mouse look speed 2x. Choose "default" there to take it back.'], False, 'on')])
+        fsr4 = next(x for x in json.loads(self.rufen('state', '--json')[1])['options'] if x['id'] == 'fsr4')
+        self.assertIn('"Upscaler: spatial" in the F10 menu', next(w['text'] for w in fsr4['values'] if w['id'] == fsr4['value']))
+
     def test_ohne_log_bleibt_nichts_liegen(self):
         code, zeilen, run = self.starten()
         self.assertEqual((code, run), (0, None), zeilen)
@@ -1071,6 +1089,17 @@ class Benchmark(Basis):
                     mock.patch.object(lauf.nebenbei, 'Fremdlast'), mock.patch.object(lauf, 'aufheben'), mock.patch.object(lauf, 'schreiben'), mock.patch.object(wache, 'zeichen_an'), \
                     mock.patch.object(wache, 'sagen'), mock.patch.object(wache, 'sichern'), mock.patch.object(wache, 'kartenberichte'):
                 self.assertEqual(lauf.starten(self.lage, self.wahl, bench='x'), code, (weiter, haenger))
+
+    def test_ohne_die_wahl_unter_f10(self):
+        """Ein Benchmark beginnt ohne das, was jemand im Spiel unter F10 eingestellt hat, und aendert daran nichts"""
+        self.assertEqual(self.rufen('state', '--save', '--choice', '{"traffic": 0.8}', '--json')[0], 0)
+        (self.w/'zustand/f10.json').write_text('{"lines": {"mouse_speed": "2x"}, "beside": {}}')
+        (self.w/'spiel/f10').write_text('[picture]\nupscaler = bilinear\nanti_lag = off\n[controls]\nmouse_speed = 3x\n')
+        gespeichert = lambda: [(self.w/'zustand'/n).read_text() for n in ('auswahl.json', 'f10.json')]
+        vorher = gespeichert()
+        code, zeilen, _, text = self.fahren('kurz', '--benchmark', 'x')
+        self.assertEqual((code, [z for z in zeilen if 'F10' in z.get('text', '')], gespeichert()), (0, [], vorher), zeilen)
+        self.assertIn('\nf10 0: \n', text)
 
     def test_zu_frueh_beendet(self):
         code, zeilen, s, text = self.fahren('kurz', '--benchmark', 'x')

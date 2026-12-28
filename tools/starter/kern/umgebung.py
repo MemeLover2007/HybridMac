@@ -92,7 +92,7 @@ def bild(wahl):
 
 def zwischenbilder(wahl, lage):
     """Die Schalter von MetalFX stehen immer da, dazu, dass sie so gewollt sind (_EXPLICIT): Dann gilt die Wahl im Fenster vor einer alten Zeile in settings.ini (settings.rs,
-    launch_pick; nach dem zweiten fragt nur noch ein winmac.exe von frueher). F10 im Spiel geht trotzdem, bis zum naechsten Start. Dafuer nennt der Starter auch den Ordner von
+    launch_pick; nach dem zweiten fragt nur noch ein winmac.exe von frueher). F10 im Spiel geht trotzdem, und danach steht die Wahl von dort im Fenster (f10.py). Dafuer nennt der Starter auch den Ordner von
     Redstone immer, wenn es ihn gibt. Zu waehlen ist nur das Verfahren. Was es sauberer macht, ist in der Bruecke immer an."""
     art = wahl['frame_generation']
     e = dict(WINMAC_METALFX_FG=str(int(art == 'on')), WINMAC_METALFX_FG_CLEAN='1')

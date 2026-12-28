@@ -37,6 +37,7 @@ echo "2026-12-24T10:00:00.000Z  WARN probe: Koeder @KOEDER@ in $WINMAC_GAME_DIR 
 printf '%s\n' "$@" > "$HOME/aufruf"
 stand="$WINEPREFIX/drive_c/users/crossover/AppData/Local/winmac/data/@STAND@"
 [ "$art" = still ] || [ "$art" = benchmark ] || { mkdir -p "$stand/Slot~1"; echo "gespielt von $$" >> "$stand/Slot~1/daten"; }
+[ ! -f "$spiel/f10" ] || { ini="${stand%%/saves/*}/settings.ini"; echo "f10 $WINMAC_METALFX_FG: $(tr '\n' ' ' < "$ini" 2>/dev/null)"; cp "$spiel/f10" "$ini"; }
 ( echo x > "$spiel/eingebrochen" ) 2>/dev/null && echo "ZAUN OFFEN: Schreiben"
 /bin/cat "@GEHEIM@" >/dev/null 2>&1 && echo "ZAUN OFFEN: Lesen"
 /usr/bin/nc -w 1 -U /var/run/mDNSResponder </dev/null >/dev/null 2>&1 && echo "ZAUN OFFEN: Namensdienst"

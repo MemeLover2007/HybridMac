@@ -565,10 +565,10 @@ int main(int argc, char **argv)
             begin();
             atomic_store(&deaf, round == 2);        // macOS tells nobody: it is found by looking
             frames(round == 2 ? 80 : 160, 0, round & 1, 1);
-            // Not one wait was handed over ahead of its value but after the limit, and then not one lasted on the GPU.
+            // Not one wait was handed over ahead of its value but after the limit, and then not one lasted on the GPU. A value may come right after the limit: too late for the bridge, in time for the queue.
             const int before = end(30), late = (int)atomic_load(&hg_late);
-            if (before != late || (!late && atomic_load(&waited))) printf("round %d: %d early, %d after the limit, %d lasted on the GPU\n", round, before, late, atomic_load(&waited));
-            assert(before == late && (late || !atomic_load(&waited)));
+            if (before > late || (!late && atomic_load(&waited))) printf("round %d: %d early, %d after the limit, %d lasted on the GPU\n", round, before, late, atomic_load(&waited));
+            assert(before <= late && (late || !atomic_load(&waited)));
             all += orders;
         }
         atomic_store(&deaf, 0);

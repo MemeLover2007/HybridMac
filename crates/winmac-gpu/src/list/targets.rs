@@ -116,7 +116,7 @@ fn a_draw_is_stored_in_the_formats_of_its_targets() {
         }
         close(list);
         for segment in segments(list) {
-            let serial = m.submit_words(segment.stream.words()).expect("the stream decodes");
+            let serial = m.submit_words(segment.stream.words(), 0).expect("the stream decodes");
             assert!(m.wait(serial, std::time::Duration::from_secs(5)) >= serial, "the GPU did not finish");
         }
         reset(list, std::ptr::null(), std::ptr::null());

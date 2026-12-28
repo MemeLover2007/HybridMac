@@ -1478,11 +1478,113 @@ struct Store {
     fp_hyst: (u8, Option<u64>),
     /// Last periodic log timestamp for `WINMAC_FOOTPRINT_BRAKE=1`.
     fp_log_at: Option<std::time::Instant>,
+    /// What went for the ceiling, and what of it is asked for again.
+    gone: Gone,
 }
 
 const FOOTPRINT_HYSTERESIS_FRAMES: u64 = 150;
 static FP_KEPT_HITS: AtomicU64 = AtomicU64::new(0);
+/// Asked for again after the store had dropped them, and asked for as new.
 static FP_KEPT_RELOADS: AtomicU64 = AtomicU64::new(0);
+static FP_KEPT_FIRST: AtomicU64 = AtomicU64::new(0);
+
+/// How often a texture is asked for again after the store dropped it, and
+/// how much larger the store would have had to be to still have it: what
+/// one has to know before the ceiling is raised on a Mac with much memory.
+///
+/// The store drops in the order in which it kept. What a store holds beside
+/// a dropped texture's place, all younger than it, is at most its ceiling
+/// and what it dropped since. So with room for `n` bytes more it still has
+/// everything that went within the last `n` bytes, itself counted: the
+/// figures are "at least" ([`gone_tests`] has both stores run).
+#[derive(Default)]
+struct Gone {
+    /// By name: the bytes dropped in all before it, and its own.
+    names: HashMap<Name, (u64, u64)>,
+    /// In the order they went, to forget the oldest: the name, and the
+    /// bytes before it.
+    order: VecDeque<(Name, u64)>,
+    /// All bytes dropped so far.
+    bytes: u64,
+    /// Since the last line: dropped (textures, bytes), asked for again
+    /// (textures, bytes), how many of those a store larger by each of
+    /// [`MORE_ROOM`] still had, and asked for without having been dropped
+    /// (or longer ago than is remembered).
+    dropped: (u64, u64),
+    again: (u64, u64),
+    had: [u64; MORE_ROOM.len()],
+    first: u64,
+    said: Option<std::time::Instant>,
+}
+
+/// How much larger a store the line speaks of. What went longer ago than
+/// the last of them is forgotten, and counts as new when it is asked for.
+const MORE_ROOM: [u64; 4] = [512 << 20, 1 << 30, 2 << 30, 4 << 30];
+/// As many names at most: what a table of 65,536 places holds. With names
+/// that come and go it can take twice as many; all of it is under 6 MB then.
+const GONE_NAMES: usize = (1 << 16) / 8 * 7;
+const GONE_LINE_SECS: u64 = 60;
+
+impl Gone {
+    /// `name`, of `bytes`, goes for the ceiling.
+    fn went(&mut self, name: Name, bytes: u64) {
+        self.names.insert(name, (self.bytes, bytes));
+        self.order.push_back((name, self.bytes));
+        self.bytes += bytes;
+        self.dropped = (self.dropped.0 + 1, self.dropped.1 + bytes);
+        while let Some(&(name, before)) = self.order.front()
+            && (self.order.len() > GONE_NAMES || self.bytes - before > MORE_ROOM[MORE_ROOM.len() - 1])
+        {
+            self.order.pop_front();
+            // Not if it was asked for and went once more since.
+            if self.names.get(&name).is_some_and(|n| n.0 == before) {
+                self.names.remove(&name);
+            }
+        }
+    }
+
+    /// The store does not have `name`: whether it did.
+    fn asked(&mut self, name: Name) -> bool {
+        let Some((before, bytes)) = self.names.remove(&name) else {
+            self.first += 1;
+            return false;
+        };
+        let since = self.bytes - before;
+        self.again = (self.again.0 + 1, self.again.1 + bytes);
+        for (had, more) in self.had.iter_mut().zip(MORE_ROOM) {
+            *had += u64::from(since <= more);
+        }
+        true
+    }
+
+    /// Once a minute, and only if textures went or were asked for again.
+    /// `room`: the store's ceiling now.
+    fn line(&mut self, now: std::time::Instant, room: u64) -> Option<String> {
+        let secs = now.duration_since(*self.said.get_or_insert(now)).as_secs();
+        if secs < GONE_LINE_SECS {
+            return None;
+        }
+        self.said = Some(now);
+        let mib = |bytes: u64| bytes as f64 / (1 << 20) as f64;
+        let (dropped, again) = (std::mem::take(&mut self.dropped), std::mem::take(&mut self.again));
+        let (had, first) = (std::mem::take(&mut self.had), std::mem::take(&mut self.first));
+        (dropped.0 + again.0 > 0).then(|| {
+            format!(
+                "kept mip textures, {secs} s with room for {} MiB: dropped {} ({:.1} MiB); asked for again after that {} ({:.1} MiB), \
+                 of which a store larger by 512 MiB still had {}, by 1 GiB {}, by 2 GiB {}, by 4 GiB {}; new, or dropped longer ago, {first}",
+                room >> 20,
+                dropped.0,
+                mib(dropped.1),
+                again.0,
+                mib(again.1),
+                had[0],
+                had[1],
+                had[2],
+                had[3],
+            )
+        })
+    }
+}
 
 /// Raises immediately on higher pressure; lowers only after remaining strictly below
 /// `effective_tier` for `>= 150` frames (~5 s at 30 fps) to prevent cache thrashing.
@@ -1510,7 +1612,8 @@ impl Store {
     fn find(&mut self, name: Name, key: &[u32; 14], texinfo: usize) -> Option<(Arc<Hosted>, Option<Arc<Hashes>>)> {
         let Some(s) = self.by_name.get_mut(&name) else {
             add(NOT_FOUND, 1);
-            FP_KEPT_RELOADS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let had = self.gone.asked(name);
+            (if had { &FP_KEPT_RELOADS } else { &FP_KEPT_FIRST }).fetch_add(1, Relaxed);
             return None;
         };
         if s.key != *key {
@@ -1622,10 +1725,11 @@ impl Store {
                 let secs = self.fp_log_at.map_or(0.0, |p| now.duration_since(p).as_secs_f64());
                 let hits = FP_KEPT_HITS.swap(0, std::sync::atomic::Ordering::Relaxed);
                 let reloads = FP_KEPT_RELOADS.swap(0, std::sync::atomic::Ordering::Relaxed);
-                let (hits_s, reloads_s) = if secs > 0.05 {
-                    (hits as f64 / secs, reloads as f64 / secs)
+                let first = FP_KEPT_FIRST.swap(0, std::sync::atomic::Ordering::Relaxed);
+                let (hits_s, reloads_s, first_s) = if secs > 0.05 {
+                    (hits as f64 / secs, reloads as f64 / secs, first as f64 / secs)
                 } else {
-                    (0.0, 0.0)
+                    (0.0, 0.0, 0.0)
                 };
                 tracing::info!(
                     frame,
@@ -1635,10 +1739,15 @@ impl Store {
                     raw_level = fp_raw,
                     fp_gib = format_args!("{:.2}", fp_bytes as f64 / (1u64 << 30) as f64),
                     hits_per_s = format_args!("{hits_s:.1}"),
+                    // Up to 28 December 2026 this counted what is asked for as new, too.
                     reloads_per_s = format_args!("{reloads_s:.1}"),
+                    first_per_s = format_args!("{first_s:.1}"),
                     "Store::kept ceiling (5s)"
                 );
                 self.fp_log_at = Some(now);
+            }
+            if let Some(line) = self.gone.line(now, self.limit) {
+                tracing::info!("{line}");
             }
         }
         self.trim_to_limit(frame);
@@ -1661,6 +1770,7 @@ impl Store {
         let _ = frame;
         add(DROPPED, 1);
         add(DROPPED_BYTES, s.bytes);
+        self.gone.went(name, s.bytes);
         Some(s.bytes)
     }
 }
@@ -1904,6 +2014,145 @@ mod kept_cap_tests {
         assert_eq!(parse_kept_cap(Some("18446744073709551615")), Some(1 << 40));
     }
 }
+
+#[cfg(test)]
+mod gone_tests {
+    use super::{BTreeMap, GONE_NAMES, Gone, HashMap, MORE_ROOM, Name};
+    use std::time::{Duration, Instant};
+
+    const MIB: u64 = 1 << 20;
+
+    fn name(index: u32) -> Name {
+        Name { path: 7, index, first: 0 }
+    }
+
+    /// The store's rule alone: kept in order, the oldest dropped for the ceiling.
+    #[derive(Default)]
+    struct Model {
+        kept: BTreeMap<u64, (u32, u64)>,
+        at: HashMap<u32, u64>,
+        bytes: u64,
+        tick: u64,
+    }
+
+    impl Model {
+        fn ask(&mut self, i: u32) -> bool {
+            let Some(at) = self.at.remove(&i) else { return false };
+            self.bytes -= self.kept.remove(&at).unwrap().1;
+            true
+        }
+
+        fn keep(&mut self, i: u32, bytes: u64, room: u64, mut dropped: impl FnMut(u32, u64)) {
+            self.tick += 1;
+            self.kept.insert(self.tick, (i, bytes));
+            self.at.insert(i, self.tick);
+            self.bytes += bytes;
+            while self.bytes > room {
+                let (_, (i, bytes)) = self.kept.pop_first().unwrap();
+                self.at.remove(&i);
+                self.bytes -= bytes;
+                dropped(i, bytes);
+            }
+        }
+    }
+
+    #[test]
+    fn a_texture_asked_for_again_is_told_from_a_new_one() {
+        let mut g = Gone::default();
+        assert!(!g.asked(name(1)), "new");
+        g.went(name(1), 100 * MIB);
+        g.went(name(2), 412 * MIB);
+        assert!(g.asked(name(1)));
+        assert_eq!(g.had, [1, 1, 1, 1], "exactly 512 MiB went from it on");
+        assert!(!g.asked(name(1)), "it is there again, and has not gone since");
+        g.went(name(3), 600 * MIB);
+        assert!(g.asked(name(2)));
+        assert_eq!((g.again, g.had, g.first), ((2, 512 * MIB), [1, 2, 2, 2], 2));
+    }
+
+    /// What it says of a larger store, that store does: both run beside each other, over the same made-up streets.
+    #[test]
+    fn a_larger_store_still_had_what_is_said() {
+        let (room, mut seed) = (1024 * MIB, 1u64);
+        let mut random = |n: u64| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed % n
+        };
+        let (mut g, mut store) = (Gone::default(), Model::default());
+        let mut larger: [Model; MORE_ROOM.len()] = Default::default();
+        let mut truly = [0u64; MORE_ROOM.len()];
+        for step in 0..60_000u64 {
+            // Near by, and now and then a place from before.
+            let i = if random(4) == 0 { random(9_000) } else { step / 12 + random(300) } as u32;
+            let bytes = (u64::from(i) % 40 + 1) * 64 << 10;
+            let here = store.ask(i);
+            let there: [bool; MORE_ROOM.len()] = std::array::from_fn(|k| larger[k].ask(i));
+            if !here {
+                g.asked(name(i));
+                for (n, there) in truly.iter_mut().zip(there) {
+                    *n += u64::from(there);
+                }
+            } else {
+                assert_eq!(there, [true; 4], "a larger store has what a smaller one has");
+            }
+            store.keep(i, bytes, room, |i, bytes| g.went(name(i), bytes));
+            for (model, more) in larger.iter_mut().zip(MORE_ROOM) {
+                model.keep(i, bytes, room + more, |_, _| ());
+            }
+        }
+        assert!(g.again.0 > 1000 && g.first > 1000, "{:?} {}", g.again, g.first);
+        for k in 0..MORE_ROOM.len() {
+            assert!(g.had[k] <= truly[k], "never more than is true: {:?} of {truly:?}", g.had);
+            assert!(g.had[k] * 10 >= truly[k] * 7, "and not far from it: {:?} of {truly:?}", g.had);
+        }
+    }
+
+    #[test]
+    fn what_went_long_ago_is_forgotten() {
+        let mut g = Gone::default();
+        g.went(name(0), MIB);
+        for i in 1..=4 {
+            g.went(name(i), 1024 * MIB);
+        }
+        assert!(!g.asked(name(0)), "4 GiB went since");
+        assert!(g.asked(name(1)));
+        let mut g = Gone::default();
+        for i in 0..200_000 {
+            g.went(name(i), 1);
+        }
+        assert_eq!((g.names.len(), g.order.len()), (GONE_NAMES, GONE_NAMES));
+        assert!(g.names.capacity() < 2 * GONE_NAMES, "{}", g.names.capacity());
+        // One texture that goes again and again takes no more room either.
+        for _ in 0..200_000 {
+            assert!(g.asked(name(199_999)));
+            g.went(name(199_999), 1);
+        }
+        assert!(g.names.len() <= g.order.len() && g.order.len() <= GONE_NAMES);
+    }
+
+    #[test]
+    fn a_line_a_minute_and_only_with_something_to_say() {
+        let (mut g, start) = (Gone::default(), Instant::now());
+        let at = |s: u64| start + Duration::from_secs(s);
+        assert_eq!(g.line(start, 1024 * MIB), None);
+        g.asked(name(9));
+        assert_eq!(g.line(at(61), 1024 * MIB), None, "only new ones: nothing to say");
+        g.went(name(1), 3 * MIB);
+        g.asked(name(1));
+        g.asked(name(2));
+        assert_eq!(g.line(at(100), 1024 * MIB), None, "not yet a minute");
+        let line = g.line(at(121), 768 * MIB).unwrap();
+        assert_eq!(
+            line,
+            "kept mip textures, 60 s with room for 768 MiB: dropped 1 (3.0 MiB); asked for again after that 1 (3.0 MiB), \
+             of which a store larger by 512 MiB still had 1, by 1 GiB 1, by 2 GiB 1, by 4 GiB 1; new, or dropped longer ago, 1"
+        );
+        assert_eq!(g.line(at(200), 768 * MIB), None, "counted since the last line");
+    }
+}
+
 /// The store's look at the card's memory once a drain
 /// (`crate::metal::mipcard::drain`).
 pub(crate) fn submission() {

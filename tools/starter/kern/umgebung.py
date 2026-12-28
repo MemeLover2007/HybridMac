@@ -489,9 +489,15 @@ def versuch_shader(name, orte):
     return ','.join(da) == VERSUCHE.get(name, ({},))[0].get(SCHRITTE, '')
 
 
+def versuch_namen(schalter, dazwischen=', '):
+    """Die Schalter eines Versuchs mit ihren Werten. Ab neun nur, wie viele es sind: In einer Meldung bei GitHub draengten sie sonst hinaus, was dahinter steht (bericht.py, LINK_MAX), und in
+    summary.json steht jeder"""
+    return dazwischen.join('%s=%s' % x for x in schalter.items()) if len(schalter) < 9 else '%d switches, see docs/tuning.md' % len(schalter)
+
+
 def versuch_text(name, schalter):
     """Womit eine Sitzung lief, fuer Protokoll und Bericht: `versuch` aus ihren Angaben und ihre Schalter. Was dort fehlt, hat der Versuch auf diesem Mac nicht umgestellt."""
-    return '%s: %s' % (name, ', '.join('%s=%s' % (n, schalter[n]) for n in VERSUCHE.get(name.replace(NOCH_NICHT, ''), ((),))[0] if n in schalter) or 'unknown') if name else ''
+    return '%s: %s' % (name, versuch_namen({n: schalter[n] for n in VERSUCHE.get(name.replace(NOCH_NICHT, ''), ((),))[0] if n in schalter}) or 'unknown') if name else ''
 
 
 def versuch_satz(lage, angaben):

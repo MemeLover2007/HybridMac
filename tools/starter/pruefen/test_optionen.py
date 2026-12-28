@@ -1600,7 +1600,8 @@ class Werkstatt(unittest.TestCase):
                     self.assertEqual([nichts.get(versuch, was) in s and ('Click "Make native" once' in s) == (voll != versuch) for s in fenstersatz], [True])
                     self.assertEqual(text, fenstersatz[0]+'\nThis counts from the next start of the game.\n')
                     self.assertTrue(stelle()[-1].startswith(fenstersatz[0]+'\n\n'))
-                    self.assertEqual(u.versuch_text(gilt, dict(e)), '' if versuch in nichts else voll+': '+', '.join('%s=%s' % (n, dict(e)[n]) for n in schalter if n in dict(e)))
+                    da = ['%s=%s' % (n, dict(e)[n]) for n in schalter if n in dict(e)]
+                    self.assertEqual(u.versuch_text(gilt, dict(e)), '' if versuch in nichts else voll+': '+('%d switches, see docs/tuning.md' % len(da) if versuch == 'as-before' else ', '.join(da)))
                 u.versuch_datei(lage.orte).write_text('something else')
                 self.assertEqual(list(stelle()[:4]), vorher)
                 stelle('wait')

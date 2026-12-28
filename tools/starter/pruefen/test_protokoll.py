@@ -654,8 +654,9 @@ class Benchmark(MitLauf):
         s, zahlen = protokoll.lesen(Path(protokoll.packen(self.lauf(bilder=9000), self.orte)['path']))[0], bericht.zaehlen([(i, int(i*4e7), 40., 39., 1., 0, 5, 0) for i in range(7200)])
         self.assertEqual(s['guard']['trial'], '')
         ohne = dict(s, guard={n: x for n, x in s['guard'].items() if n != 'trial'})          # so sieht ein Protokoll von frueher aus
-        for alt, versuch, soll in ((s, '', []), (s, 'wait', ['wait: DRAIN_BEFORE=x']), (ohne, None, [])):
-            neu = dict(alt, guard=dict(alt['guard'], **{'trial': versuch} if versuch is not None else {}), switches=dict(s['switches'], WINMAC_DRAIN_BEFORE='x'))
+        viele = 'as-before: %d switches, see docs/tuning.md' % len(umgebung.DAVOR)
+        for alt, versuch, soll in ((s, '', []), (s, 'wait', ['wait: DRAIN_BEFORE=x']), (s, 'as-before', [viele]), (ohne, None, [])):
+            neu = dict(alt, guard=dict(alt['guard'], **{'trial': versuch} if versuch is not None else {}), switches=dict(s['switches'], **umgebung.DAVOR if versuch == 'as-before' else {'WINMAC_DRAIN_BEFORE': 'x'}))
             t, kurz = bericht.text(neu, zahlen, 'world'), protokoll.als_text(neu)
             self.assertEqual((re.findall('(?m)^on trial against dropouts, (.*)$', t), re.findall('(?m)^On trial   (.*)$', kurz.replace('WINMAC_', ''))), (soll,)*2)
             self.assertNotIn('winmac', t.lower())

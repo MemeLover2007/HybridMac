@@ -383,7 +383,9 @@ class Wache(threading.Thread):
             if self.job.returncode is not None:
                 return
             self.merk('closing the game')
-            self.beenden()
+            if self.beenden():
+                self.merk('macOS holds on to its process')      # lauf.py schließt den Lauf trotzdem ab und sagt es
+                return
             self.weg(self.geduld/3)
         if self.job.returncode is None:
             self.merk('the game cannot be closed')
@@ -404,7 +406,7 @@ class Wache(threading.Thread):
         """Nach dem Spielende: was die Wache gesehen hat; bei einem Hänger liegt danach auch die Merkdatei da. Nach einem
         Abbruch sagt der Code nichts, dann zählt nur, ob die Karte bis zuletzt stand."""
         mitten = code != 0 or abbruch
-        wie = 'was stopped' if abbruch else 'ended with code %s' % code
+        wie = 'was stopped' if abbruch or code is None else 'ended with code %s' % code
         self.schluss.set()
         self.join(20)
         if not self.haenger and code == NOTBREMSE:
@@ -444,6 +446,9 @@ def ausgesetzt(end):
         ' Since then it ran without ray tracing. The next start brings it back.' if end['wache'].get('ohne_strahlen') else '')
 
 
+FEST = 'It may keep some memory, and it only goes away when you restart your Mac. You can do that whenever it suits you.'
+
+
 def schlusswort(run, end):
     """Das Letzte, was über das Spiel zu sagen ist. Nach einem guten Ende nur das."""
     code, wache = end.get('game_exit'), end.get('wache') or {}
@@ -459,7 +464,12 @@ def schlusswort(run, end):
                   'here. Your original save is safe.', 'hang')
         else:
             sagen('\n'+was+wache.get('zurueck', '')+'\n\nThe chip is free again, so you can start the game again right away. If this happens again, restart your Mac '
-                  'first. Your original save is safe.', 'end', code=code or 1)
+                  'first. Your original save is safe.'+('\n\nmacOS still holds on to the old process of the game, which does nothing any more. '+FEST)*bool(end.get('haelt_fest')),
+                  'end', code=code or 1)
+    elif end.get('haelt_fest'):
+        sagen('\nThe game was closed, but macOS still holds on to its process, which does nothing any more. '+FEST, 'end', code=1)
+        if wache.get('weiter'):
+            sagen(ausgesetzt(end), 'dropout')
     elif code not in (0, None) and not end.get('abbruch'):
         aus = ', but it had dropped out before that.' if wache.get('weiter') else '.'
         sagen('\nThe game did not end normally (code %s). According to its log the graphics chip did not hang%s You can start the game '

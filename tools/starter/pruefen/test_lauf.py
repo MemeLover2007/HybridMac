@@ -84,6 +84,16 @@ class Basis(unittest.TestCase):
         self.assertNotIn(b'ZAUN OFFEN', (run/'Spiel.log').read_bytes()+(run/'Monitor.log').read_bytes())
         self.assertEqual(json.loads((run/'Ende.json').read_text())['server_exit'], 0)
 
+    def fest(self, art, nach=None):
+        """Ein Spiel, dessen Prozess auch nach SIGKILL noch da ist. Rueckgabe: (Code, Meldungen, summary.json, summary.txt)"""
+        with mock.patch.dict(os.environ, WINMAC_PRUEFUNG_FEST='1', WINMAC_PRUEFUNG_KARTE='5'):
+            code, zeilen, _ = self.starten('--log', 'on', art=art, nach=nach)
+        pid = next((z['pid'] for z in zeilen if z['art'] == 'running'), None) or self.pid
+        self.assertNotIn('caffeinate -d -i -w %d\n' % pid, sp.run(['/bin/ps', '-axo', 'command='], capture_output=True, text=True).stdout)      # sonst bliebe der Bildschirm an
+        self.assertTrue(uebrig(self.w), 'the game that nobody can end was gone')        # und beendet es
+        with zipfile.ZipFile(next(z for z in zeilen if z['art'] == 'log')['log']['path']) as paket:
+            return code, zeilen, json.loads(paket.read('summary.json')), paket.read('summary.txt').decode()
+
     @property
     def stand_ordner(self):
         return self.w/'zustand/Saves/0000BEEF'
@@ -558,6 +568,15 @@ class Weiter(Basis):
     def schalter(self):
         return {n: w for n, w in umgebung.bauen(self.wahl, self.lage)[0].items() if n in umgebung.WEITER}
 
+    def test_macos_haelt_den_prozess_nach_der_notbremse_fest(self):
+        code, zeilen, s, text = self.fest('fest_bremse')
+        self.assertEqual((code, self.art(zeilen, 'hang'), s['ended'], s['held_by_macos']), (1, [], 'hang', True), zeilen)
+        ende = self.art(zeilen, 'end')
+        self.assertEqual(len(ende), 1)
+        self.assertRegex(ende[0], r'(?s)The chip is free again, so you can start the game again right away.*macOS still holds on to the old process of the game')
+        self.assertNotIn('Please restart your Mac', ' '.join(z['text'] for z in zeilen))
+        self.assertFalse(wache.merkdatei(self.lage.orte).exists())
+
     def test_ein_fehler_und_es_geht_weiter(self):
         code, zeilen, run = self.starten(art='weiter')
         self.assertEqual((code, self.art(zeilen, 'end'), self.art(zeilen, 'hang')), (0, ['The game has ended.'], []), zeilen)
@@ -785,6 +804,31 @@ class Abbruch(Basis):
         s = json.loads(zipfile.ZipFile(next(z for z in zeilen if z['art'] == 'log')['log']['path']).read('summary.json'))
         self.assertEqual(s['hang'], '')
         self.assertEqual((self.stand_ordner/'current/Slot~1/daten').read_text().count('gespielt'), 1)
+
+    def test_macos_haelt_den_prozess_fest(self):
+        """Auf einem M4 Pro blieb das Spiel nach dem Beenden in macOS haengen, auch nach SIGKILL. Der Starter wartete ohne Ende, und es gab kein Protokoll"""
+        def nach(p):
+            z = ''
+            while '"running"' not in z:
+                z = p.stdout.readline()
+            self.pid = json.loads(z)['pid']
+            for _ in range(600):
+                if any('gespielt' in x.read_text() for x in self.w.glob('Laeufe.noindex/**/Slot~1/daten')):
+                    break
+                time.sleep(.05)
+            time.sleep(1)
+            self.ab = time.monotonic()
+            p.send_signal(signal.SIGINT)
+        code, zeilen, s, text = self.fest('fest', nach)
+        self.assertLess(time.monotonic()-self.ab, 25)
+        self.assertEqual((code, self.art(zeilen, 'hang'), s['ended'], s['exit_code'], s['held_by_macos'], s['hang']), (1, [], 'stopped by you', None, True, ''))
+        self.assertIn('Ended      stopped by you, but macOS held on to its process', text)
+        ende = self.art(zeilen, 'end')
+        self.assertEqual(len(ende), 1)
+        self.assertRegex(ende[0], '^The game was closed, but macOS still holds on to its process.*only goes away when you restart your Mac. You can do that whenever it suits you.$')
+        self.assertFalse(wache.merkdatei(self.lage.orte).exists())                      # und man darf wieder spielen
+        self.assertEqual((self.stand_ordner/'current/Slot~1/daten').read_text().count('gespielt'), 1)
+        self.assertEqual(self.runs(), [])
 
     def test_abbruch_im_ersten_augenblick(self):
         """"Quit game" sofort nach dem Start: Die Begleiter des Spiels sind noch nicht alle da. Es ist trotzdem ein gewoehnliches Ende."""
@@ -1564,6 +1608,10 @@ class Wachen(Basis):
 class Merker(Basis):
     def test_laeuft_schon(self):
         self.assertEqual([LAEUFT_SCHON(n) for n in (['launchd'], ['LAUNCHD', 'x'], ['launch'], ['gibt-es.exe'], [])], [True, True, False, False, False])
+        for zeile, laeuft in (('S+   C:\\spiel\\probe.exe', True), ('Rs   /x y/probe.exe', True), ('U    probe.exe', True), ('?N   /x/probe.exe', False), ('?    (probe.exe)', False),
+                              ('UE   /x/probe.exe', False), ('Z    <defunct>', False), ('S    /x/andere-probe.exe', False)):
+            with mock.patch.object(lauf.sp, 'run', lambda *a, **k: sp.CompletedProcess(a, 0, 'Ss   /sbin/launchd\n%s\n' % zeile, '')):
+                self.assertEqual(LAEUFT_SCHON(['probe.exe']), laeuft, zeile)
 
     def test_merkdatei_eines_anderen_pakets_sperrt_bis_zum_neustart(self):
         fremd = self.w/'gemeinsam'

@@ -93,7 +93,9 @@ The FSR 4 runtime names the place of its weights with a full path. The starter c
    nothing new gets done for six seconds after an error, when the chip drops out more than five times within a minute, or when macOS lets the
    game do nothing more on the chip. If the lost work was building the ray tracing structures, the game runs without ray tracing until its next
    start. After the game was closed, the starter looks at the chip. If it is free, you can start the game again right away. If it stays busy or
-   a part of the game is still running, the starter stays locked until you restart the Mac. For test drives, `WINMAC_M4_WEITER=0` before the
+   a part of the game is still running, the starter stays locked until you restart the Mac. If macOS itself does not let go of the game's process, which
+   happened once after a dropout, the starter waits 15 seconds, finishes the session log and says so. You can play again, and that process goes away with
+   your next restart. For test drives, `WINMAC_M4_WEITER=0` before the
    command of the starter makes every error end the game and lock the starter.
 4. After the game your progress is kept as a copy, with the last ten sessions to go back to. Your original save is never changed.
 

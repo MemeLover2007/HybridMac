@@ -87,7 +87,8 @@ case "$art" in
       echo "@WEITER@ (submission 90, code 1, 2 lost; number 2 of this session): 1.0 s later it is 400 orders further"; }
     [ "$art" != weiter_absturz ] || { echo "Fehler im Spiel"; exit 5; }
     for i in $(seq 30); do echo "GPUCLOCK p $i"; sleep 0.2; done; exit 0 ;;
-  laeuft) while :; do echo "GPUCLOCK p 9"; sleep 0.2; done ;;
+  fest_bremse) trap '' TERM INT; echo "WINMAC-NOTBREMSE: Seit 6.0 s ist kein Auftrag fertig geworden"; while :; do sleep 0.2; done ;;
+  laeuft|fest) [ "$art" = laeuft ] || trap '' TERM INT; while :; do echo "GPUCLOCK p 9"; sleep 0.2; done ;;
 esac
 '''
 SERVER = r'''#!/bin/bash
@@ -268,6 +269,8 @@ if __name__ == '__main__':
     if os.environ.get('WINMAC_PRUEFUNG_KARTE'):         # wie beschaeftigt die Karte nach dem Spiel ist
         nachher.nach_haenger = functools.partial(nachher.nach_haenger, last=lambda: int(os.environ['WINMAC_PRUEFUNG_KARTE']), pause=0)
         wache.NACHSICHT = 3
+    if os.environ.get('WINMAC_PRUEFUNG_FEST'):          # ein Prozess, den auch SIGKILL nicht beendet: Das geht nur in macOS selbst, darum kommt es hier nie bei ihm an
+        lauf.HALT, sp.Popen.kill = 1.5, lambda self: None
     if os.environ.get('WINMAC_PRUEFUNG_ROHLOG'):
         rohlog.HOECHSTENS, rohlog.KOPF, rohlog.ENDE, rohlog.TAKT = 2**20, 2**18, 2**18, .1
     if os.environ.get('WINMAC_PRUEFUNG_M4'):

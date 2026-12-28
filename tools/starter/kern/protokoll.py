@@ -384,7 +384,7 @@ def zusammenfassung(run, orte, d, notiz):
     return dict(
         format=FORMAT, app='HybridMac', deleted_after_h=None if strecke else STUNDEN, note=notiz, level=wahl['log_level'] if wahl['log'] == 'on' else 'off',
         version=fassung_text(orte, wahl['version']), started_utc=start.get('start_utc', ''), ended_utc=end.get('exit_utc', ''),
-        ended=wie, exit_code=code, hang=w.get('haenger') or '',
+        ended=wie, exit_code=code, held_by_macos=bool(end.get('haelt_fest')), hang=w.get('haenger') or '',
         mac=dict(chip=g.get('chip'), model=g.get('modell_kurz') or g.get('modell'), model_id=g.get('modell_id') or '', gpu_cores=g.get('gpu_kerne'), cpu_cores=g.get('cpu_kerne'),
                  memory_GB=g.get('ram_gib'), macos=g.get('macos'), build=g.get('build'), gpu_family=g.get('familie')),
         profile=profile.name(profile.profil_von(wahl)), settings={n: x for n, x in wahl.items() if o.gibt_es(n, g.get('familie'))}, rendered=p.get('innen') or angaben.get('innen'),
@@ -438,8 +438,9 @@ def als_text(s):
           'Profile    '+s['profile'],
           *('Benchmark  %s, %s' % (bericht.KONSOLE[b['profile']], 'finished' if b['finished'] else 'not finished, so there is no result')
             for b in [s.get('benchmark_run')] if b),
-          'Started    %s UTC' % s['started_utc'][:19].replace('T', ' '), 'Ended      %s%s' % (
-              s['ended'], '' if s['exit_code'] in (0, None) or s['ended'] == 'benchmark finished' else ' (code %s)' % s['exit_code'])]
+          'Started    %s UTC' % s['started_utc'][:19].replace('T', ' '), 'Ended      %s%s%s' % (
+              s['ended'], '' if s['exit_code'] in (0, None) or s['ended'] == 'benchmark finished' else ' (code %s)' % s['exit_code'],
+              ', but macOS held on to its process' if s.get('held_by_macos') else '')]
     if s['hang']:
         z.append('Hang       '+s['hang'])
     if s['guard'].get('dropouts_survived'):

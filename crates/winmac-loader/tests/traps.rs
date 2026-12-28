@@ -10,7 +10,7 @@ mod trap_title;
 use trap_title::*;
 
 const WHICH: &str = "WINMAC_TEST_TRAP_IN";
-const NOTHING_BUT: &str = "a function that is nothing but a trap, called through a pointer (WINMAC_TRAP_RETURNS)";
+const NOTHING_BUT: &str = "a function that is nothing but a trap, called through a pointer, as `delete` calls (WINMAC_TRAP_RETURNS)";
 
 /// Runs the title's function `test` picks, and gives the report's line on the trap.
 fn told(test: &str, which: usize) -> String {
@@ -45,11 +45,23 @@ fn a_called_function_that_is_nothing_but_a_trap_is_told() {
 #[test]
 fn so_is_one_that_is_in_no_table() {
     if let Some(title) = in_child() {
-        let mut modes = [0x1f80u32, 0x027f, 0, 0];
+        let mut modes = Box::new([0x1f80u32, 0x027f, 0, 0]);
         title.call(trap_by_modes, modes.as_mut_ptr() as usize, title.code(trap_told), 0);
         return;
     }
     assert_eq!(told("so_is_one_that_is_in_no_table", 0), NOTHING_BUT);
+}
+
+/// The same trap, but the object is only to be destroyed: 0 in rdx.
+#[test]
+fn another_call_than_deletes_is_told_apart() {
+    if let Some(title) = in_child() {
+        let object = [title.table()];
+        title.call(trap_by_table, object.as_ptr() as usize, 0, 0);
+        return;
+    }
+    let line = told("another_call_than_deletes_is_told_apart", 0);
+    assert!(line.starts_with("a function that is nothing but a trap, called through a pointer, not as `delete` calls; the object in rcx has it"), "{line}");
 }
 
 #[test]

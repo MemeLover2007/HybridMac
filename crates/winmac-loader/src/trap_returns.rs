@@ -1,13 +1,23 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // SPDX-FileCopyrightText: 2026 bobaknabe (https://github.com/TheHandsomeShr3k). Additional terms: NOTICE
-//! mac: a call of a function that is nothing but a trap returns, and the title goes on (`WINMAC_TRAP_RETURNS`, off unless set).
+//! mac: a `delete` whose function is nothing but a trap returns, and the title goes on (`WINMAC_TRAP_RETURNS`, off unless set).
 //!
 //! Such a call ends the title, with all that was not saved. With the switch it returns, as if the function were empty.
 //!
 //! **Where.** Only where the title would end: in the filter for exceptions that nobody handled, ahead of the title's own, which
 //! writes a dump and ends it. Every `__except` of the title's has been asked by then: what it catches itself stays its own.
 //!
-//! **Which traps.** Those of `crate::traps`. None inside a function: that one would come back half done.
+//! **Which traps.** Those of `crate::traps` that are called as `delete` calls: with an object in rcx and 1 in rdx. A build has such a
+//! function for every class that objects are only a part of, never by themselves. An object has that class's table while it is put
+//! together or taken apart, and after that until its memory is used again: a second `delete` would meet it, or one of another
+//! thread meanwhile. The function would have given the memory back itself, so nobody else does, and the object stays as it is.
+//!
+//! **Which not.** One inside a function: that one would come back half done. And any other call, because what comes behind it may
+//! count on what the function does:
+//! - With 0 in rdx the object is only to be destroyed, and its memory is the caller's to give back. It would do so a second time,
+//!   and two objects would get the same memory.
+//! - Behind the call of a check's handler comes what the check was to prevent.
+//! - Behind a pointer whose type says that its function never returns there is the code of another branch.
 //!
 //! **Why that is a return.** The trap is the first instruction of the function, so everything is as the call left it: the address
 //! to go back to is on top of the stack, the 32 bytes above it are the function's to use or not, and the registers a function has
@@ -15,14 +25,12 @@
 //! code without unwind data. An ARM64 Wine loses the upper halves of the 256-bit registers on the way (`crate::raise_again`),
 //! which belong to nobody at a return.
 //!
-//! **What comes back.** 0, as a number and as a float: nothing, none, no. Also where the call looks like the one of `delete` (rdx is
-//! 1), whose function gives the object back: `delete` does not look at that, and out of a function that says yes or no an
-//! address would be a yes.
+//! **What comes back.** 0, as a number and as a float. `delete` does not look at it.
 //!
-//! **What may go wrong.** The caller goes on without what the function should have done. It can fault on the 0, wait for something
-//! that never comes, or go on in a state that is not right, and the title can save that. A title that means to end by such a call
-//! goes on, too. A loop around one ends at the limit. Each time is a warning in the log, and the report on a later fault says
-//! how often it was.
+//! **What may go wrong.** Whatever made the title do that is still there: it can wait for something that never comes, or go on in a
+//! state that is not right, and save that. A handler that is nothing but a trap and gets something from the heap and a 1 looks the
+//! same. A loop around such a call ends at the limit. Each time is a warning in the log, and the report on a later fault says how
+//! often it was.
 
 use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 use std::sync::{Mutex, OnceLock};
@@ -49,7 +57,7 @@ pub(crate) fn prepare() {
     LIMIT.get_or_init(|| {
         let limit = limit(std::env::var("WINMAC_TRAP_RETURNS").ok().as_deref());
         if limit != 0 {
-            tracing::info!(limit, "WINMAC_TRAP_RETURNS: a call of a function that is nothing but a trap returns 0 where it would end the title");
+            tracing::info!(limit, "WINMAC_TRAP_RETURNS: a `delete` whose function is nothing but a trap returns where it would end the title");
         }
         limit
     });
@@ -63,7 +71,7 @@ fn limit(asked: Option<&str>) -> u32 {
 }
 
 /// For the filter for exceptions that nobody handled, ahead of the title's own: whether the thread goes on, behind the call of a
-/// function that is nothing but a trap.
+/// function that is nothing but a trap, as `delete` calls.
 ///
 /// # Safety
 /// `info` comes from the system, for an exception being dispatched on this thread.
@@ -82,6 +90,15 @@ pub(crate) unsafe fn go_on(info: *const EXCEPTION_POINTERS) -> bool {
         None => return false,
         Some(Err(why)) => {
             tracing::warn!(at, why, "a trap of the title's ends it: not one that WINMAC_TRAP_RETURNS returns from");
+            return false;
+        }
+        Some(Ok(found)) if !found.delete => {
+            tracing::warn!(
+                at,
+                back_to = locate(found.back as usize),
+                rdx = format_args!("{:#x}", context.Rdx),
+                "a trap of the title's ends it: it was not called as `delete` calls, and WINMAC_TRAP_RETURNS returns from no other call"
+            );
             return false;
         }
         Some(Ok(found)) => found,
@@ -105,7 +122,7 @@ pub(crate) unsafe fn go_on(info: *const EXCEPTION_POINTERS) -> bool {
         object_table = traps::table_text(&found).as_deref(),
         // SAFETY: a plain query.
         thread = unsafe { GetCurrentThreadId() },
-        "the title called a function that is nothing but a trap; the call returns 0 and the title goes on (WINMAC_TRAP_RETURNS)"
+        "the title called a function that is nothing but a trap, as `delete` calls; the call returns 0 and the title goes on (WINMAC_TRAP_RETURNS)"
     );
     context.Rip = found.back;
     context.Rsp += 8;

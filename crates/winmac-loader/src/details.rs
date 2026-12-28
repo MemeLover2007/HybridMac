@@ -122,6 +122,11 @@ pub(crate) fn readable(at: usize, n: usize) -> bool {
     })
 }
 
+/// Whether `at` is in a module's image: its code, its constants, or data it has from the start.
+pub(crate) fn in_image(at: usize) -> bool {
+    query(at).is_some_and(|info| info.Type == MEM_IMAGE)
+}
+
 /// What kind of stop a breakpoint in the title's code is, by the code behind it and, where the function does nothing but stop,
 /// behind its call (`caller`). A pool without a free element stops and then goes on to return nothing: `xor r, r` comes next
 /// (`WINMAC_STEP_OVER=pool`). Only this shape is told, no code.

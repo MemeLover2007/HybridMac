@@ -18,9 +18,12 @@ const PADDING: u8 = 0xcc;
 const STEP: usize = 16;
 /// How far a table of functions is looked through.
 const LONGEST_TABLE: u64 = 128;
+/// What `delete` hands the function behind the object: it is to give the object's memory back, too.
+const GIVE_BACK: u64 = 1;
 /// Registers, as instructions number them.
 const RAX: usize = 0;
 const RCX: usize = 1;
+const RDX: usize = 2;
 const RSP: usize = 4;
 
 /// A thread that has stopped: its general registers as instructions number them, where it is, and its stack.
@@ -36,6 +39,8 @@ pub(crate) trait Memory {
     fn code(&self, at: u64, n: usize) -> Option<&[u8]>;
     /// The word at `at`, if it can be read.
     fn word(&self, at: u64) -> Option<u64>;
+    /// Whether `at` is in an image: code, constants, or data that is there from the start.
+    fn image(&self, at: u64) -> bool;
     /// Where the function begins that the image's unwind data has for `at`. Functions without a frame have none.
     fn function(&self, at: u64) -> Option<u64>;
 }
@@ -47,6 +52,8 @@ pub(crate) struct Found {
     pub(crate) back: u64,
     /// The table of functions the object in rcx has, and the places the trap has there, if it has any.
     pub(crate) table: Option<(u64, Vec<u64>)>,
+    /// Whether the call is the one of `delete`: an object in rcx, and 1 in rdx.
+    pub(crate) delete: bool,
 }
 
 /// What `thread` has stopped at: a called function that is nothing but a trap, or why it is none. `None` if it is no `ud2` of the
@@ -100,7 +107,12 @@ fn found(thread: &Thread, memory: &dyn Memory) -> Result<Found, &'static str> {
     if thread.registers[RAX] != at && table.is_none() && ways.is_empty() {
         return Err("no pointer to it is found, neither in rax nor in the call nor in the object");
     }
-    Ok(Found { back, table })
+    // Another thread may have given the object's memory back since, and then its table is gone. But an object of `delete`'s is in no
+    // image and on no stack, as the texts are that a check hands its handler.
+    let object = thread.registers[RCX];
+    let elsewhere = || memory.word(object).is_some() && !memory.image(object) && !thread.stack.contains(&object);
+    let delete = thread.registers[RDX] == GIVE_BACK && (table.is_some() || elsewhere());
+    Ok(Found { back, table, delete })
 }
 
 /// How a call gets to the trap.
@@ -182,7 +194,7 @@ mod process {
 
     use super::*;
     use crate::crash::{entry_at, locate};
-    use crate::details::{readable, title_code};
+    use crate::details::{in_image, readable, title_code};
 
     /// This process.
     struct Process;
@@ -195,6 +207,10 @@ mod process {
         fn word(&self, at: u64) -> Option<u64> {
             // SAFETY: eight bytes that could be read a moment ago.
             readable(at as usize, 8).then(|| unsafe { (at as *const u64).read_unaligned() })
+        }
+
+        fn image(&self, at: u64) -> bool {
+            in_image(at as usize)
         }
 
         fn function(&self, at: u64) -> Option<u64> {
@@ -247,7 +263,8 @@ mod process {
         Some(match of(context)? {
             Ok(found) => {
                 let table = table_text(&found).map_or(String::new(), |t| format!("; the object in rcx has it in its table, {t}"));
-                format!("a function that is nothing but a trap, called through a pointer (WINMAC_TRAP_RETURNS){table}")
+                let how = if found.delete { "as `delete` calls (WINMAC_TRAP_RETURNS)" } else { "not as `delete` calls" };
+                format!("a function that is nothing but a trap, called through a pointer, {how}{table}")
             }
             Err(why) => format!("no called function that is nothing but a trap: {why}"),
         })
@@ -284,6 +301,9 @@ mod tests {
         fn word(&self, at: u64) -> Option<u64> {
             self.words.get(&at).copied()
         }
+        fn image(&self, at: u64) -> bool {
+            (IMAGE..IMAGE + 0x2000).contains(&at)
+        }
         fn function(&self, at: u64) -> Option<u64> {
             self.functions.iter().find(|f| f.contains(&at)).map(|f| f.start)
         }
@@ -291,15 +311,17 @@ mod tests {
 
     impl Made {
         /// `call` in front of [`BACK`], a trap at [`TRAP`] between two functions, and a thread that has come there with
-        /// nothing in its registers.
+        /// nothing in its registers but what `delete` hands over.
         fn new(call: &[u8]) -> Made {
             let mut made = Made {
                 code: vec![PADDING; 0x400],
-                words: BTreeMap::from([(SP, BACK)]),
+                words: BTreeMap::from([(SP, BACK), (OBJECT, 0)]),
                 functions: Vec::new(),
                 thread: Thread { registers: [0; 16], at: TRAP, stack: 0x7000_0000..0x7000_1000 },
             };
             made.thread.registers[RSP] = SP;
+            made.thread.registers[RCX] = OBJECT;
+            made.thread.registers[RDX] = GIVE_BACK;
             made.put(BACK - call.len() as u64, call);
             made.put(BACK, &[0x48, 0x83, 0xc4, 0x28, 0xc3]); // add rsp, 28h; ret
             made.put(TRAP, &UD2);
@@ -340,7 +362,7 @@ mod tests {
 
     #[test]
     fn a_call_through_a_pointer_returns() {
-        assert_eq!(Made::by_rax().look(), Ok(Found { back: BACK, table: None }));
+        assert_eq!(Made::by_rax().look(), Ok(Found { back: BACK, table: None, delete: true }));
         // The pointer is in another register, and in memory: at a register, behind one, in an array, on the stack, at a place
         // the call names.
         assert!(Made::new(&[0x41, 0xff, 0xd3]).with(11, TRAP).back(), "call r11");
@@ -379,7 +401,7 @@ mod tests {
         // The same with `jmp [rax]`: only the object in rcx still says where it went.
         let mut made = Made::new(&[0xe8, 0xfb, 1, 0, 0]).with(RAX, TABLE).with_object(&[TRAP]);
         made.put(JUMP, &[0x48, 0x8b, 0x01, 0xff, 0x20]);
-        assert_eq!(made.look(), Ok(Found { back: BACK, table: Some((TABLE, vec![0])) }));
+        assert_eq!(made.look(), Ok(Found { back: BACK, table: Some((TABLE, vec![0])), delete: true }));
     }
 
     #[test]
@@ -389,6 +411,29 @@ mod tests {
         assert_eq!(made.look().unwrap().table, Some((TABLE, vec![1, 3])), "up to what is no function");
         assert_eq!(Made::by_rax().with_object(&[other, other]).look().unwrap().table, None);
         assert_eq!(Made::by_rax().with(RCX, 1).look().unwrap().table, None);
+    }
+
+    /// Another number behind the object is another call: 0 only destroys it, and then the caller gives the memory back.
+    #[test]
+    fn a_call_of_delete_has_an_object_and_a_one() {
+        for (object, number, delete) in [(OBJECT, 1, true), (OBJECT, 0, false), (OBJECT, 2, false), (OBJECT, u64::MAX, false), (0, 1, false), (OBJECT + 8, 1, false)] {
+            let made = Made::by_rax().with(RCX, object).with(RDX, number);
+            assert_eq!(made.look(), Ok(Found { back: BACK, table: None, delete }), "{object:#x} {number}");
+        }
+    }
+
+    /// A check hands its handler a text and a number, and that can be a 1, too. The text is in the image or on the stack.
+    #[test]
+    fn a_text_is_no_object() {
+        const TEXT: u64 = IMAGE + 0x1800;
+        for at in [TEXT, SP + 0x40] {
+            let mut made = Made::by_rax().with(RCX, at);
+            made.words.insert(at, u64::from_le_bytes(*b"too long"));
+            assert!(!made.look().unwrap().delete, "{at:#x}");
+            // One that has the trap in its table is an object, wherever it is.
+            made.words.extend([(at, TABLE), (TABLE, TRAP)]);
+            assert!(made.look().unwrap().delete, "{at:#x}");
+        }
     }
 
     /// The bytes are the same as those of a function that is nothing but a trap, and even the way there can be: a `switch` jumps

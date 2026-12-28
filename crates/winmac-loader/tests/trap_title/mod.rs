@@ -79,8 +79,8 @@ std::arch::global_asm!(
     mov rax, qword ptr [rcx]
     jmp qword ptr [rax + 8]
 
-    # Calls the function in rdx with the modes for numbers at rcx (mxcsr, and the x87's word), and puts those it finds afterwards
-    # behind them.
+    # Calls the function in rdx, with 1 there as `delete` does, and with the modes for numbers at rcx (mxcsr, and the x87's word),
+    # and puts those it finds afterwards behind them.
     trap_frame trap_by_modes
     mov qword ptr [rsp + 0x30], rcx
     stmxcsr dword ptr [rsp + 0x20]
@@ -88,12 +88,21 @@ std::arch::global_asm!(
     ldmxcsr dword ptr [rcx]
     fldcw word ptr [rcx + 4]
     mov rax, rdx
+    mov edx, 1
     call rax
     mov rcx, qword ptr [rsp + 0x30]
     stmxcsr dword ptr [rcx + 8]
     fnstcw word ptr [rcx + 12]
     ldmxcsr dword ptr [rsp + 0x20]
     fldcw word ptr [rsp + 0x24]
+    trap_end
+
+    # Calls the function in rdx as a check calls its handler: with a text, and with a 1.
+    trap_frame trap_by_text
+    mov rax, rdx
+    lea rcx, [rip + trap_text]
+    mov edx, 1
+    call rax
     trap_end
 
     # A call that names the trap.
@@ -196,6 +205,8 @@ trap_table:
     .quad trap_five, trap_only, trap_five, trap_only, 0
 trap_check:
     .quad trap_jump
+trap_text:
+    .asciz "a place that is too far"
     .text
     "#
 );
@@ -209,6 +220,7 @@ unsafe extern "C" {
     pub fn trap_by_check();
     pub fn trap_by_tail();
     pub fn trap_by_modes();
+    pub fn trap_by_text();
     pub fn trap_by_name();
     pub fn trap_inside();
     pub fn trap_in_part();

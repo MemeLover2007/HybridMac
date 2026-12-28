@@ -28,7 +28,7 @@ const WAYS: [(&str, unsafe extern "C" fn(), unsafe extern "C" fn()); 5] = [
 /// Calls a trap with every register set from `seed`, and says what is another one afterwards than a call may leave.
 fn call_a_trap(title: Title, way: usize, seed: u64) -> Result<(), String> {
     let (name, by, trap) = WAYS[way];
-    let object = [title.table(), seed as usize];
+    let object = Box::new([title.table(), seed as usize]);
     let mut regs = Regs::filled(seed);
     regs.gpr[RAX] = title.code(trap) as u64;
     regs.gpr[RCX] = object.as_ptr() as u64;
@@ -53,7 +53,7 @@ fn a_call_of_a_trap_returns_nothing_and_changes_nothing_else() {
         for way in 0..WAYS.len() {
             println!("\ncame back: {:?}", call_a_trap(title, way, 7 + way as u64));
         }
-        let mut modes = [MODES[0], MODES[1], 0, 0];
+        let mut modes = Box::new([MODES[0], MODES[1], 0, 0]);
         let answer = title.call(trap_by_modes, modes.as_mut_ptr() as usize, title.code(trap_only), 0);
         println!("\ncame back with {answer} and the modes {:x?}", &modes[2..]);
         return;
@@ -141,6 +141,41 @@ fn a_trap_inside_a_function_ends_the_title() {
         let warnings: Vec<&str> = said.lines().filter(|l| l.starts_with("LOG WARN")).collect();
         assert!(matches!(warnings[..], [w] if w.contains("not one that WINMAC_TRAP_RETURNS returns from") && w.contains(why)), "{i}: {said}");
         assert_eq!(said.matches("unhandled exception 0xc000001d").count(), 1, "{i}: {said}");
+    }
+}
+
+/// So does a call of the same trap that is not the one of `delete`: what comes behind it may count on what the function does.
+#[test]
+fn another_call_than_deletes_ends_the_title() {
+    const RDX_IS: &str = "WINMAC_TEST_TRAP_RDX";
+    if let Some(title) = in_child() {
+        let object = [title.table()];
+        println!("\nand on: {}", title.call(trap_by_table, object.as_ptr() as usize, std::env::var(RDX_IS).unwrap().parse().unwrap(), 0));
+        return;
+    }
+    // 0 only destroys the object, and its memory is the caller's to give back.
+    for (rdx, goes_on) in [("0", false), ("1", true), ("5", false)] {
+        let (said, code) = child("another_call_than_deletes_ends_the_title", &[ON, (RDX_IS, rdx)]);
+        assert_eq!((code, said.contains("and on: 0"), returns(&said).len()), (if goes_on { Some(0) } else { ENDED }, goes_on, usize::from(goes_on)), "{rdx}: {said}");
+        assert_eq!(said.matches("it was not called as `delete` calls, and WINMAC_TRAP_RETURNS returns from no other call").count(), usize::from(!goes_on), "{rdx}: {said}");
+    }
+}
+
+/// And one with a 1 as `delete` has it, but with a text of the title's or something on the caller's stack, not with an object: so a
+/// check calls its handler, and behind that comes what it was to prevent.
+#[test]
+fn a_call_without_an_object_ends_the_title() {
+    const WITH: &str = "WINMAC_TEST_TRAP_WITH";
+    if let Some(title) = in_child() {
+        let mut modes = [0x1f80u32, 0x027f, 0, 0];
+        let by = if std::env::var(WITH).unwrap() == "text" { trap_by_text } else { trap_by_modes };
+        println!("\nand on: {}", title.call(by, modes.as_mut_ptr() as usize, title.code(trap_only), 0));
+        return;
+    }
+    for with in ["text", "stack"] {
+        let (said, code) = child("a_call_without_an_object_ends_the_title", &[ON, (WITH, with)]);
+        assert_eq!((code, said.contains("and on"), returns(&said).len()), (ENDED, false, 0), "{with}: {said}");
+        assert_eq!(said.matches("it was not called as `delete` calls, and WINMAC_TRAP_RETURNS returns from no other call").count(), 1, "{with}: {said}");
     }
 }
 

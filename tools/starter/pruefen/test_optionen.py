@@ -88,9 +88,9 @@ def werte(x):
 def kombinationen():
     """Alle Kombinationen der festen Werte. Die Regler wandern dabei ueber ihre Enden und die gefahrenen Werte. Zwischenbilder haengen nur am Bildweg:
     Mit ihnen genuegt je ein Controller, ein Bildschirm, eine Anzeige und eine Aufzeichnung. Ebenso bei den Groessen und
-    Bildraten, die spaeter dazukamen: Alles mit allem waeren elfmal so viele. "M3/M4 Experimental Shader Speedup", HDR, die Grenze mit Zwischenbildern, die Tastenleiste, die Knopfsymbole, Anti-lag und die Ichperspektive
+    Bildraten, die spaeter dazukamen: Alles mit allem waeren elfmal so viele. "M3/M4 Experimental Shader Speedup", HDR, die Grenze mit Zwischenbildern, die Tastenleiste, die Knopfsymbole, Anti-lag, die Ichperspektive und die Maus
     aendern ueberall dieselben Schalter und haben ihre eigene Pruefung."""
-    haupt = [x for x in o.OPTIONEN if x.id not in REGLER and x.id not in ('m5_shaders', 'hdr', 'frame_rate_shown', 'anti_lag', 'input_guide', 'button_symbols', 'first_person')]
+    haupt = [x for x in o.OPTIONEN if x.id not in REGLER and x.id not in ('m5_shaders', 'hdr', 'frame_rate_shown', 'anti_lag', 'input_guide', 'button_symbols', 'first_person', 'mouse')]
     egal = ('controller', 'display', 'prewarmed', 'hud', 'log', 'log_level')
     erste = dict(output=('1080p', '1440p'), inner=('1280x720', '1472x828', 'game'), frame_rate=('30',))
     for spaeter, nur in ((False, erste), (True, {n: (o.STANDARD[n],) for n in egal})):
@@ -230,6 +230,27 @@ class Alle(unittest.TestCase):
             guided = u.bauen(dict(normal, input_guide='on'), mac())[0]
             self.assertEqual(guided, dict(baseline, WINMAC_INPUT_GUIDE='1'))
         self.assertFalse(o.gilt('input_guide', dict(o.STANDARD, version='original')))
+
+    def test_maus_neben_dem_controller(self):
+        """Ab Werk an, wie bisher, und kein Teil eines Profils. Aus aendert genau einen Schalter, und der zaehlt fuer keinen Shader. "Keyboard and mouse" behaelt die Maus,
+        gleich was hier steht. Einem aelteren Programm, das den neuen Wert nicht kennt, sagt es der alte"""
+        self.assertEqual((o.STANDARD['mouse'], profile.profil_von(dict(o.STANDARD, mouse='off')), [k for k, p in profile.PROFILE.items() if 'mouse' in p['settings']]), ('on', 'standard', []))
+        spec = importlib.util.spec_from_file_location('werkstatt_kern', HIER.parents[2]/'tools/shader-werkstatt/kern.py')
+        werkstatt = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(werkstatt)
+        for controller, anders in (('dualsense', {'WINMAC_MOUSE_PAD'}), ('xbox', {'WINMAC_MOUSE_PAD'}), ('keyboard', set())):
+            aus, ein = (u.bauen(dict(o.STANDARD, controller=controller, mouse=x), mac())[0] for x in ('off', 'on'))
+            self.assertEqual({n for n in {*aus, *ein} if aus.get(n) != ein.get(n)}, anders, controller)
+            self.assertEqual((aus['WINMAC_MOUSE_PAD'], ein['WINMAC_MOUSE_PAD'], ein['WINMAC_HOST_KEYS']), ('pointer' if anders else '1', '1', '1'), controller)
+            self.assertEqual(o.gilt('mouse', dict(o.STANDARD, controller=controller)), bool(anders), controller)
+        self.assertIn('WINMAC_MOUSE_PAD', werkstatt.WIE_FRUEHER)
+        self.assertFalse(o.gilt('mouse', dict(o.STANDARD, version='original')))
+        self.assertEqual(o.stand('mouse', 'off', o.STANDARD, mac())[0], o.UNTESTED)
+        with tempfile.TemporaryDirectory() as d:
+            exe = Path(d)/'winmac.exe'
+            for inhalt, soll in ((b'WINMAC_MOUSE_PAD', '0'), (b'WINMAC_MOUSE_PAD=pointer', 'pointer')):
+                exe.write_bytes(inhalt)
+                self.assertEqual(Fassung(dict(exe=str(exe))).ohne_maus(), soll)
 
     def test_anti_lag(self):
         """Ab Werk an, mit und ohne Zwischenbilder, und kein Teil eines Profils. Aus aendert genau einen Schalter, und keiner zaehlt fuer die Shader. Auch "aus" steht in der

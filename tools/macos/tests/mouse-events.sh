@@ -213,4 +213,6 @@ OBJC
 
 /usr/bin/clang -fobjc-arc -Wall -Wextra -Werror -framework AppKit "$tmp/check.m" -o "$tmp/check"
 "$tmp/check"
+# "Mouse beside the controller" off: the title gets nothing of it (gameinput.rs), but the pointer goes and comes back as ever.
+WINMAC_MOUSE_PAD=pointer "$tmp/check"
 echo "Mouse event tests passed"

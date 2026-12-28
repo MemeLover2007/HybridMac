@@ -559,6 +559,8 @@ def bauen(wahl, lage, lauf=None):
     if wahl['version'] == 'hybrid' and lage.ichperspektive:        # auch "aus" steht da: Sonst gaelte, was jemand einmal mit F10 gewaehlt hat
         e.update(WINMAC_FIRST_PERSON=str(int(wahl['first_person'] == 'on')), WINMAC_FIRST_PERSON_EXPLICIT='1')
     e.update(CONTROLLER[wahl['controller']], WINMAC_HOST_KEYS='1', WINMAC_MOUSE_PAD='1')     # neben dem Controller (WINMAC_ONE_PAD)
+    if wahl['mouse'] == 'off' and wahl['controller'] != 'keyboard':
+        e['WINMAC_MOUSE_PAD'] = lage.einmal('ohne_maus', lage.orte.hybrid.ohne_maus)
     if wahl['display'] != 'window':
         e['WINMAC_FULLSCREEN'] = '1'
     e['MTL_HUD_ENABLED'], e['WINMAC_METAL_FPS_OVERLAY'] = ANZEIGE[wahl['hud']]

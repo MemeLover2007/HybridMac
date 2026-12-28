@@ -234,7 +234,8 @@ Saves of a PlayStation or of the Xbox app for Windows do not work. A RAR file ha
 They always work, beside a controller too: the game sees one controller, and all of them move it. If a controller is connected and you want to
 leave it alone, choose **Keyboard and mouse** under **Controller**. **Click into the game once.** From then on the mouse moves the camera and its
 buttons work. **F8** (fn+F8 on a MacBook) gives the pointer back. Option+Esc does so too, and it opens the pause menu. A trackpad works like a mouse.
-With a controller a click into the game hides the pointer as well, and F8 brings it back.
+With a controller a click into the game hides the pointer as well, and F8 brings it back. If the mouse should do nothing else beside a controller, turn
+off **Mouse beside the controller** under **Play with**.
 
 **Button guide** adds a small strip at the bottom of the picture. Its switch is under **Play with**, beside the small controller. It pairs the game's A, B, X, Y, LB, RB, LT and RT
 with the keys or the symbols on the active DualSense. Choose **Keyboard and mouse** to keep the key labels. With another

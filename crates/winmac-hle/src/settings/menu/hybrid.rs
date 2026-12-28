@@ -171,7 +171,7 @@ mod tests {
         for (page, classic, place) in (0..PAGES.len()).flat_map(|p| [(p, false, 0), (p, true, 0), (p, false, 1), (p, true, 1)]) {
             let mut s = fresh();
             s.menu.page = page;
-            let keys = if PAGES[page] == Page::Controls { crate::modules::gameinput::keys_of_buttons(classic, |_| place) } else { Vec::new() };
+            let keys = if PAGES[page] == Page::Controls { crate::modules::gameinput::keys_of_buttons(classic, true, |_| place) } else { Vec::new() };
             for at in 0..items(&s, page).len() {
                 s.menu.cursor[page] = at;
                 let f = fields(&s, &keys);
@@ -196,7 +196,7 @@ mod tests {
         for page in 0..PAGES.len() {
             let mut s = fresh();
             s.menu.page = page;
-            let keys = if PAGES[page] == Page::Controls { crate::modules::gameinput::keys_of_buttons(false, |_| 0) } else { Vec::new() };
+            let keys = if PAGES[page] == Page::Controls { crate::modules::gameinput::keys_of_buttons(false, true, |_| 0) } else { Vec::new() };
             for (at, o) in on_page(&s, page).into_iter().enumerate() {
                 s.menu.cursor[page] = at;
                 for edit in 0..=s.opts[o].def.choices.len() {

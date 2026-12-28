@@ -37,6 +37,7 @@ HITCH = re.compile(rb'metal hitch: .*? frame=(\d+) ms=(\d+) guard_wait_ms=(\d+) 
                    rb'new_pipelines=\[([\d, ]+)\]')
 # Ein Faden des Spiels stand still, bis eine Pipeline da war oder die Zeit dafuer um (pipeline/make.rs, say_wait). made=false: Danach fehlte sie noch
 GEWARTET = re.compile(rb'waited for a pipeline \(WINMAC_PIPELINE_WAITS\) frame=(\d+) waited_ms=([\d.]+) made=(true|false)')
+UHR = re.compile(rb'(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{6})?)Z ')
 UEBERSETZT = re.compile(rb'shader translated .*?cached=false')
 ZEIT = re.compile(rb'^\S+T\S+Z\s+(WARN|ERROR)\s+(.*)')
 FUENFER = re.compile(rb'metal frame summary frame=(\d+) fps=([\d.]+)')
@@ -116,8 +117,14 @@ class Auftraege:
         self.offen, self.erste, self.erzeugt, self.vorher = [], {}, [], None
 
 
+def uhr(z):
+    """Wann unser Programm diese Zeile schrieb, in ms"""
+    m = UHR.match(FARBE.sub(b'', z))
+    return dt.datetime.fromisoformat(m[1].decode()+'+00:00').timestamp()*1e3 if m else None
+
+
 def ursache(ms, gpu, hoch, neu, uebersetzt, gewartet=0.):
-    """Warum ein Bild lange brauchte, nach dem, was unser Programm dazu schreibt. `gewartet`: So lange stand ein Faden des Spiels in diesem Bild still, weil eine
+    """Warum ein Bild lange brauchte, nach dem, was unser Programm dazu schreibt. `gewartet`: So lange stand davor ein Faden des Spiels still, weil eine
     Pipeline fehlte. Das zaehlt nur, wo sonst nichts zu sehen ist, und wie beim Laden erst ab drei Zehnteln des Bildes."""
     if uebersetzt:
         return 'new shader'
@@ -135,7 +142,8 @@ def protokoll_lesen(quelle, ziel, sauber, grenze):
     `grenze`: (Anfang, Ende) in Bytes, die vom Text bleiben, wenn er laenger ist."""
     a, zeiten, hitch, meldungen, ton = Auftraege(), zeittafel.Sammler(), {}, collections.Counter(), dict(missing=0, longest_gap_ms=0.)
     kurz = {}       # Meldung ohne ihre Zahlen -> wie sie im Paket steht. Gesaeubert, bevor sie gekuerzt wird: Ein halber Pfad waere keiner mehr
-    gewartet = {}   # Bild -> (wie oft auf eine Pipeline gewartet wurde, das laengste Mal in ms, wie oft sie danach noch fehlte)
+    gewartet = {}   # Bild, in dem es begann -> (wie oft auf eine Pipeline gewartet wurde, das laengste Mal in ms, wie oft sie danach noch fehlte)
+    still = collections.defaultdict(list)       # und jedes Mal: wann es zu Ende war, und wie lange
     neu, uebersetzt, geraet, fuenfer, fehlt = 0, 0, 0., [], 0.
     text, laenge, schwanz, ausgelassen, ab = [], 0, collections.deque(), 0, None
     with quelle.open('rb') as h, ziel.open('w', encoding='utf-8') as aus:
@@ -159,13 +167,15 @@ def protokoll_lesen(quelle, ziel, sauber, grenze):
                 if m:
                     ms, _, gab, gpu, hoch = map(int, m.groups()[1:6])
                     neu = sum(map(int, m[7].split(b',')))
-                    hitch[int(m[1])] = ms, gpu, hoch, neu, uebersetzt
+                    hitch[int(m[1])] = ms, gpu, hoch, neu, uebersetzt, uhr(z)
                     uebersetzt = 0
             elif b'waited for a pipeline' in z:
-                m = GEWARTET.search(FARBE.sub(b'', z))
+                m, bis = GEWARTET.search(FARBE.sub(b'', z)), uhr(z)
                 if m:           # ohne Nummer gehoert es zu keinem Bild
                     oft, laengste, offen = gewartet.get(int(m[1]), (0, 0., 0))
                     gewartet[int(m[1])] = oft+1, max(laengste, float(m[2])), offen+(m[3] == b'false')
+                    if bis:
+                        still[int(m[1])].append((bis, float(m[2])))
             elif b'metal frame summary' in z:
                 m = FUENFER.search(FARBE.sub(b'', z))
                 if m and int(m[1]) > wache.GELADEN:
@@ -205,8 +215,11 @@ def protokoll_lesen(quelle, ziel, sauber, grenze):
         schwanz = list(schwanz)
         for i in range(0, len(schwanz), 4096):
             schreiben(schwanz[i:i+4096])
-    # Erst jetzt, denn die Zeile vom Warten steht vor oder nach der vom Ruckler. Zusammen gehoert, was dieselbe Nummer nennt
-    hitch = {b: (ms, gpu, ursache(ms, gpu, hoch, neu, vorher, gewartet.get(b, (0, 0.))[1]), neu) for b, (ms, gpu, hoch, neu, vorher) in hitch.items()}
+    # Erst jetzt, denn die Zeile vom Warten steht vor oder nach der vom Ruckler. Aufgehalten hat es das Bild, das danach als naechstes kam, und das sagt die Uhr. Die Nummer in
+    # seiner Zeile ist die, als es begann: Manchmal war das noch ein Bild davor, und manchmal rechnete das Spiel anderswo schon am naechsten
+    def hielt_auf(b, ms, bis):
+        return max((dauer for n in (b-1, b, b+1) for ende, dauer in still.get(n, ()) if bis and bis-ms < ende <= bis), default=0.)
+    hitch = {b: (ms, gpu, ursache(ms, gpu, hoch, neu, vorher, hielt_auf(b, ms, bis)), neu) for b, (ms, gpu, hoch, neu, vorher, bis) in hitch.items()}
     return dict(bilder=a.schluss(), letzte=list(a.letzte), hitch=hitch, gewartet=gewartet, meldungen=meldungen, ton=ton, geraet_GB=geraet, fuenfer=fuenfer, luecken=a.luecken, fehlt_MB=fehlt,
                 fehler=a.fehler, gruende=a.gruende, schneller_ab=ab, zeiten=zeiten)
 

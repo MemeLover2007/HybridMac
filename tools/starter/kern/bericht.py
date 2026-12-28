@@ -444,7 +444,7 @@ def eckdaten(s):
     z += [n.ljust(11)+'on, it costs '+x for n, x in (('Hang log', umgebung.HANGLOG_KOSTET*umgebung.mit_hanglog(s['switches'])), ('Speed log', umgebung.SPEEDLOG_KOSTET*bool(s.get('speed_log')))) if x]
     if p.get('average_fps'):
         z.append('Speed      %.1f FPS on average%s' % (p['average_fps'], '' if p.get('from_5s_averages') else ', the slowest 1 %% at %.1f, half of all frames within %s ms, limited by: %s' % (
-            p['slowest_1pct_fps'], p['median_ms'], p['limited_by'])))
+            p['slowest_1pct_fps'], p['median_ms'], p['limited_by']))+('. Frame generation showed %.1f more per second in between' % p['generated_fps'] if p.get('generated_fps') else ''))
     if s.get('slowed_down'):
         z.append('Slowed     from minute %d on the graphics chip needed %.1f times as long for the same work' % (s['slowed_down']['ab_s']//60+1, s['slowed_down']['mal']))
     if st_:

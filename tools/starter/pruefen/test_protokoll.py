@@ -357,6 +357,8 @@ class Paket(MitLauf):
         self.assertGreater(float(sek_mit[-3]['generated_fps']), 15)
         self.assertNotIn('Frame generation showed', ohne['summary'])
         self.assertIn('These are real frames. Frame generation showed 13.3 more per second in between.', mit['summary'])
+        speed = [next(z for z in bericht.eckdaten(protokoll.lesen(Path(x['path']))[0]) if z.startswith('Speed')) for x in (ohne, mit)]
+        self.assertEqual([z.partition('. Frame generation ')[2] for z in speed], ['', 'showed 13.3 more per second in between'])
         r = nachher.bildrate(run/'Spiel.log')
         self.assertEqual((r['fps'], r['erzeugt']), (nachher.bildrate(self.w/'Laeufe.noindex/20261224-120000-000001_Hybrid_1/Spiel.log')['fps'], 3000))
         self.assertIn('Generated on top, not real (FPS)', self.auswerten(mit['path']))

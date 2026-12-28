@@ -309,6 +309,20 @@ class Paket(MitLauf):
         self.assertIn('waiting for a pipeline 4', '\n'.join(bericht.eckdaten(s)))
         self.assertNotIn('Waits for a pipeline', ohne['summary'])                   # ohne den Schalter schreibt das Programm nichts davon, dann sagt auch das Log nichts
 
+    def test_neuer_shader_nur_in_seinem_bild(self):
+        """Ein Shader, der Sekunden vor einem Ruckler fertig war, hat ihn nicht gemacht. Bis zum 28.12.2026 zaehlte alles seit dem Ruckler davor"""
+        zeile = lambda ms, text: '2026-12-24T10:00:%09.6fZ  INFO %s\n' % (ms/1e3, text)
+        shader = lambda ms, cached='false': zeile(ms, 'shader translated stage="compute" hash=1 user_data=0 samplers=0 cached=%s ms=9 user_ms=9 kernel_ms=0' % cached)
+        ruckler = lambda ms, bild, neu=0: zeile(ms, 'metal hitch: a frame frame=%d ms=100 guard_wait_ms=0 submit_ms=0 gpu_ms=9 upload_ms=0 new_pipelines=[0, 0, %d, 0] new_wraps=0' % (bild, neu))
+        run = self.lauf(bilder=3000, jedes=40)
+        with (run/'Spiel.log').open('a') as log:
+            log.write(''.join((shader(19000), shader(1000), ruckler(9000, 1600), shader(50001), ruckler(10000, 1700), shader(9950), ruckler(20000, 1800, neu=1), shader(29950, 'true'),
+                               ruckler(30000, 1900), ruckler(40000, 2000), shader(39901), ruckler(50000, 2100))))        # viele Faeden schreiben, darum stehen die Zeilen nicht immer der Reihe nach da
+        with zipfile.ZipFile(protokoll.packen(run, self.orte)['path']) as z:
+            worst = json.loads(z.read('summary.json'))['stutters']['worst']
+        p = 'processor or loading'
+        self.assertEqual({x['frame']: x['cause'] for x in worst}, {1600: p, 1700: 'new shader', 1800: 'new pipeline', 1900: p, 2000: 'new shader', 2100: p})
+
     def test_die_zeilen_heissen_wie_im_programm(self):
         """Aendert sich eine dieser Zeilen, faende das Log sie nicht mehr und schwiege"""
         ort = HIER.parents[2]/'crates/winmac-gpu/src'

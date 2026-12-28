@@ -98,6 +98,15 @@ extension Click {
         await wait("Pause stops it") { !starter.busy }
         check("and that is no way around it", starter.notice == nil && starter.messages.last?.art == "paused" && titles() == ["Make native", "on"] && starter.topic(on: .game) == .locked)
 
+        // Quitting the app is a pause, too. It closes when the work has ended, so nothing goes on that nobody can see
+        let closing = Closing()
+        closing.starter = starter
+        check("nothing works, so the app closes at once", closing.applicationShouldTerminate(.shared) == .terminateNow)
+        starter.prepareShaders(all: true)
+        await wait("it works again") { starter.work == .shaders && starter.share == 0.5 }
+        check("quitting waits for it", closing.applicationShouldTerminate(.shared) == .terminateLater && starter.stopping)
+        await wait("and it ends like with Pause") { !starter.busy && starter.messages.last?.art == "paused" }
+
         // Return is for the big button. The window it stands in for this is never shown
         func enter() -> Bool {
             let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 400, height: 120), styleMask: .borderless, backing: .buffered, defer: false)

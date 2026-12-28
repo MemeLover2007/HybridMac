@@ -396,15 +396,19 @@ final class Installer {
     }
 }
 
-/// Closing the app during the installation: what is working ends cleanly first. It goes on from there next time.
+/// Closing the app during the installation or while it makes the shaders: what is working ends cleanly first. It goes on from there next time.
 @MainActor final class Closing: NSObject, NSApplicationDelegate {
     var installer: Installer?
+    var starter: Starter?
 
     func applicationShouldTerminate(_ app: NSApplication) -> NSApplication.TerminateReply {
-        guard let installer, installer.working else { return .terminateNow }
-        installer.stop()
+        let installs = installer?.working == true, shaders = starter?.work == .shaders
+        guard installs || shaders else { return .terminateNow }
+        if installs { installer?.stop() }
+        if shaders { starter?.stop() }
         Task {
-            await installer.quiet()
+            if installs { await installer?.quiet() }
+            if shaders { await starter?.quiet() }
             app.reply(toApplicationShouldTerminate: true)
         }
         return .terminateLater

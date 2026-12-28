@@ -471,6 +471,11 @@ final class Starter {
         job?.stop()
     }
 
+    /// Before the app closes: what was stopped has ended, or 15 seconds are over.
+    func quiet() async {
+        for _ in 0..<150 where job != nil { try? await Task.sleep(for: .milliseconds(100)) }
+    }
+
     func answer(_ yes: Bool) {
         question = nil
         job?.answer(yes)

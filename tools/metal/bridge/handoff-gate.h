@@ -15,6 +15,8 @@
 // the same and lasts on the GPU as it did without the switch: when the GPU has had nothing to do for half a second (HG_LIMIT), or after three seconds in which it still works on something (HG_LONG).
 // While an order of the wake-ups is out (wake.h) the chip stands, whatever it is handed. That time does not count for either limit, for 11 s at most (WK_LONGEST): macOS lets go after 10.0 s and the brake
 // ends the game after 12. In the log of an M4 Max a wait went to the GPU after 3 s of such a standstill, and a made picture was lost with it.
+// The wake-ups may come back although an order of the main queue hangs. So the time in which that queue still does one does not count either (hg_works): what is waited for comes behind it, or not at all.
+// All twelve orders of the old queue that were lost in the logs of players had been handed over like that, into a chip that hung, and after two of them that queue never did anything again (wake.h).
 // One wait stays there: for the next picture of the window (HG_PICTURE). The display ends that one, no queue of ours. If the game ever stands still again without made pictures, look there first.
 //
 // When the GPU loses an order. On an M3 and M4 it stands in the lost one for 0.1 to 0.8 s before macOS ends that (read in ten logs of players). It used to be half a second here whatever the GPU did: so in
@@ -57,6 +59,9 @@ static int hg_mode(void)
 #endif
 #ifndef HG_LONG
 #define HG_LONG 3000000000ull                        // ns in all
+#endif
+#ifndef HG_HANGS
+#define HG_HANGS 11000000000ull                      // ns for which an order of the main queue may be on the GPU: macOS takes it back after 10.0 s
 #endif
 #ifndef HG_LOST
 #define HG_LOST 100000000ull                         // ns that the GPU has nothing to do after an error: a signal it got comes at the end of the order before it, not later
@@ -143,6 +148,18 @@ static int hg_lasting(id<MTLSharedEvent> add, u64 value)
     if (add && room >= 0) { hg_open[room].event = add; hg_open[room].value = value; n++; }
     os_unfair_lock_unlock(&hg_open_lock);
     return n;
+}
+// Whether the main queue still does an order at the time `now`. Not one from before the last error, whose report may have got lost, not while a wait that was handed over without its value holds up what is
+// behind it, and not for longer than macOS lets one hang.
+static int hg_works(u64 now)
+{
+    if (!hf_an() || hg_lasting(nil, 0)) return 0;
+    const u64 error = atomic_load(&hf_fehler_bis), done = atomic_load(&hf_fertig_ns);
+    for (int i = 0; i < 128; i++) {
+        const u64 since = atomic_load(&hf_tab[i].seit);
+        if (since > 1 && !atomic_load(&hf_tab[i].halt) && hf_tab[i].schlange == HG_MAIN && hf_tab[i].nr > error && now < (since > done ? since : done) + HG_HANGS) return 1;
+    }
+    return 0;
 }
 static int wk_stands(u64 now);                       // wake.h: 1: an order of the wake-ups is out, so the chip stands. 2: so it does, but for longer than anybody waits for. 0: it does not
 // From when on a limit counts at the time `now`, for who waits since `from`: a chip that stands does nothing of what is waited for. *stood: when it was last seen like that.
@@ -350,7 +367,9 @@ static void hg_hold(int r, const struct hg_step *s)
     atomic_store(&hg_since[r], from);
     if (turn && s->line) { atomic_store(&hg_ready[s->line & 127].line, 0); atomic_store(&hg_ready[s->line & 127].from, from); atomic_store(&hg_ready[s->line & 127].line, s->line); }
     while (hg_waits(s) && !(r == HG_MAIN && hg_refused(turn))) {
-        const u64 now = now_ns(), since = hg_counts(from, &stood, now);
+        const u64 now = now_ns();
+        if (now - from >= HG_LIMIT && hg_works(now)) stood = now;
+        const u64 since = hg_counts(from, &stood, now);
         atomic_store(&hg_at[r], s->event.signaledValue);
         if (turn && hf_an()) {                       // the order before is back: that is what the signal was to say. The second look: the signal may come a moment after the report
             over = hg_has(HG_MAIN + 1) ? 0 : over + 1;

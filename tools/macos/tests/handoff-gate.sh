@@ -70,7 +70,7 @@ static _Atomic u64 hf_fehler_ns, hf_abgewiesen;
 // The list of open orders, as the bridge keeps it (hf_neu(), hf_ende()).
 struct hf_auftrag { _Atomic u64 seit; u64 nr; int schlange; _Atomic int halt; _Atomic u64 weg; };
 static struct hf_auftrag hf_tab[128];
-static _Atomic u64 hf_nr, hf_ohne, hf_hoch[3], hf_fertig_ns, hf_fehler_n, hf_bild;
+static _Atomic u64 hf_nr, hf_ohne, hf_hoch[3], hf_fertig_ns, hf_fehler_n, hf_fehler_bis, hf_bild;
 static void (*_Atomic zt_auch)(int queue, u64 line, double from, double to, int lost);
 static int hf_an(void) { return 1; }
 static _Atomic int held;
@@ -257,7 +257,7 @@ static _Atomic u64 hf_fehler_ns, hf_abgewiesen;
 // The list of open orders, as the bridge keeps it (hf_neu(), hf_ende()).
 struct hf_auftrag { _Atomic u64 seit; u64 nr; int schlange; _Atomic int halt; _Atomic u64 weg; };
 static struct hf_auftrag hf_tab[128];
-static _Atomic u64 hf_nr, hf_ohne, hf_hoch[3], hf_fertig_ns, hf_fehler_n, hf_bild;
+static _Atomic u64 hf_nr, hf_ohne, hf_hoch[3], hf_fertig_ns, hf_fehler_n, hf_fehler_bis, hf_bild;
 static void (*_Atomic zt_auch)(int queue, u64 line, double from, double to, int lost);
 static int enter(int queue)
 {
@@ -695,8 +695,14 @@ static void take_turns(void)
     hf_ohne = 0;
     assert(!end(5));
 
-    begin();                                         // the order before takes longer than three seconds: the next one goes, but not while the chip stands
+    begin();                                         // the order before takes longer than three seconds: the next one waits for it all the same
     q = m4_queue;
+    hand(0, (int)(HG_LONG / 1000 * 3 / 2)); hand(0, 0);
+    assert(hg_through(2 * HG_LONG) && !atomic_load(&hg_late) && !atomic_load(&beside) && !end(5));
+
+    begin();                                         // but if there has been an error since, its report may be lost: then the next one goes after three seconds, though not while the chip stands
+    q = m4_queue;
+    hf_fehler_bis = hf_nr + 1;
     stands = 1;
     const u64 stood = now_ns();
     hand(0, (int)(HG_LONG / 1000 * 3)); hand(0, 0);
@@ -705,6 +711,7 @@ static void take_turns(void)
     stands = 0;                                      // it goes on: from here on it has its three seconds anew
     const u64 loose = now_ns();
     assert(hg_through(2 * HG_LONG) && now_ns() - loose >= HG_LONG * 9 / 10 && now_ns() - stood < HG_LONG * 3 && atomic_load(&hg_late) == 1 && atomic_load(&beside) == 1);
+    hf_fehler_bis = 0;
     assert(!end(5));
 
     // The processor's own waits (WINMAC_DRAIN_BEFORE without ":cut"): the time in which the chip stands does not count, but for 11 s at most (2).
@@ -842,8 +849,29 @@ int main(int argc, char **argv)
         assert(!hg_through(HG_LIMIT / 4) && hg_through(HG_LONG * 2) && now_ns() - from >= HG_LIMIT);
         usleep(3000);
         assert(atomic_load(&hg_late) >= 1 && atomic_load(&((Queue *)m4_queue)->out) == 0 && !m4_handoff_event.signaledValue);
+        while (atomic_load(&hg_out[HG_OLD]) != atomic_load(&hg_in[HG_OLD]) && now_ns() - from < 5000000000ull) usleep(200);
+        assert(atomic_load(&hg_late) == 2 && now_ns() - from < HG_HANGS);
         e.signaledValue = 8;
         assert(end(5) >= 1);
+
+        // An order of the main queue hangs, and the wake-ups come back all the same (nobody says that the chip stands). Neither the order of the old queue, which waits for what comes behind it, nor what
+        // the main queue is to wait for behind that goes there before it is over (0). But after the usual time if there has been an error since, for its report may be lost (1), and in the end (2).
+        for (int how = 0; how < 3; how++) {
+            begin();
+            const u64 at = now_ns(), most = how == 1 ? HG_LONG : HG_HANGS;
+            hand(0, (int)((how == 2 ? HG_HANGS + 2 * HG_LONG : HG_LONG * 7 / 4) / 1000));
+            if (how == 1) hf_fehler_bis = hf_nr;
+            tell(0, m4_handoff_event, 1);
+            old_order(0, m4_handoff_event, 1, 2);
+            wait_for(0, m4_handoff_event, 2); hand(0, 0);
+            if (how) {
+                while (atomic_load(&hg_late) < 2 && now_ns() - at < 5000000000ull) usleep(200);
+                assert(now_ns() - at >= most && now_ns() - at < most + HG_LONG + 100000000ull && !m4_handoff_event.signaledValue);
+            }
+            const int before = end(5), late = (int)atomic_load(&hg_late);
+            if (before != (how ? 2 : 0) || late != before) { printf("line %d: way %d: %d went ahead of their value, %d after the limit\n", __LINE__, how, before, late); exit(1); }
+            hf_fehler_bis = 0;
+        }
 
         // As long as the GPU works on something nothing is handed over: an M4 stands for up to 0.8 s in an order that it loses.
         for (int never = 0; never < 2; never++) {
@@ -932,7 +960,7 @@ clang -Wall -Wno-unused-function -Wno-incomplete-implementation -fobjc-arc -mmac
     -framework Foundation -framework Metal "$tmp/check.m" -o "$tmp/check"
 "$tmp/check" off
 WINMAC_M4_HANDOFF_GATE=1 "$tmp/check"
-clang -Wall -Wno-unused-function -Wno-incomplete-implementation -Wno-objc-protocol-method-implementation -Wno-unguarded-availability-new -fobjc-arc -mmacosx-version-min=26.0 -DHG_LIMIT=60000000ull -DHG_LONG=400000000ull -DHG_LOST=20000000ull \
+clang -Wall -Wno-unused-function -Wno-incomplete-implementation -Wno-objc-protocol-method-implementation -Wno-unguarded-availability-new -fobjc-arc -mmacosx-version-min=26.0 -DHG_LIMIT=60000000ull -DHG_LONG=400000000ull -DHG_LOST=20000000ull -DHG_HANGS=900000000ull \
     -framework Foundation -framework Metal "$tmp/rows.m" -o "$tmp/rows"
 for seed in ${SEEDS:-1 2}; do WINMAC_M4_HANDOFF_GATE=2 "$tmp/rows" "$seed" 2> /dev/null; done
 for seed in ${SEEDS:-1 2}; do for turns in 1 2; do WINMAC_M4_HANDOFF_GATE=2 WINMAC_M4_TURNS=$turns "$tmp/rows" "$seed" 2> /dev/null; done; done

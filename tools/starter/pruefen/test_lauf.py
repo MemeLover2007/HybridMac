@@ -1518,11 +1518,14 @@ class Merker(Basis):
         so.rename(so.with_name('weg'))
         self.assertIn('not there any more', grund(so))
         so.with_name('weg').rename(so)
-        pfade = json.loads(self.pfade.read_text())
-        self.pfade.write_text(json.dumps(dict(pfade, spiel=str(Path('/System/Volumes')/'Data')+pfade['spiel'])))     # derselbe Ordner, aber so schreibt ihn der Zaun nicht
-        self.neu_lesen()
-        self.assertEqual(self.lage.start_fehlt(self.wahl), '')
-        self.assertIn('not from inside the sandbox', grund(exe))
+        pfade, anders = json.loads(self.pfade.read_text()), str(Path('/System/Volumes')/'Data')      # davor geschrieben ist es derselbe Ordner, aber so kennt ihn der Zaun nicht
+        for neu, datei, umziehen in ((dict(spiel=anders+pfade['spiel']), exe, True), (dict(hybrid=dict(pfade['hybrid'], bruecke=anders+pfade['hybrid']['bruecke'])), so, False)):
+            self.pfade.write_text(json.dumps(dict(pfade, **neu)))
+            self.neu_lesen()
+            self.assertEqual(self.lage.start_fehlt(self.wahl), '')
+            satz = grund(datei)
+            self.assertIn('not from inside the sandbox', satz)
+            self.assertEqual('put the game into a folder of its own' in satz, umziehen)              # wo das Spiel liegt, aendert an der Bruecke nichts
 
     def test_der_zaun_kennt_jede_schreibweise(self):
         """Ein Umlaut in einem Stueck oder zerlegt, gross statt klein, Leerzeichen und Klammern: macOS meint damit denselben Ordner, und der Zaun auch"""

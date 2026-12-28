@@ -50,8 +50,9 @@ def pfade_ok(lage, wahl):
          'One of the folders is your whole home folder. Please put the game files into a folder of their own.')
 
 
-def woran(p):
-    """Warum das Spiel eine Datei nicht lesen kann, in einem Satz. Der Starter steht nicht im Zaun. Geht es bei ihm auch nicht, ist sein Fehler der Grund."""
+def woran(p, spielordner):
+    """Warum das Spiel eine Datei nicht lesen kann, in einem Satz. Der Starter steht nicht im Zaun. Geht es bei ihm auch nicht, ist sein Fehler der Grund. Das Spiel an einen
+    anderen Ort zu legen, hilft nur bei seinen eigenen Dateien."""
     try:
         with open(p, 'rb') as h:
             h.read(1)
@@ -61,8 +62,9 @@ def woran(p):
         return spiel.verwehrt(err)
     except OSError as err:
         return 'macOS says: %s.' % (err.strerror or err)
-    return ('HybridMac can read it, but not from inside the sandbox around the game. Restart HybridMac and try again. If that does not help, put the game into a folder of its own in '
-            'your home folder, not into Desktop, Documents or Downloads, and choose it again.')
+    satz = 'HybridMac can read it, but not from inside the sandbox around the game. Restart HybridMac and try again.'
+    return satz if not p.is_relative_to(spielordner) else (
+        satz+' If that does not help, put the game into a folder of its own in your home folder, not into Desktop, Documents or Downloads, and choose it again.')
 
 
 def nur_netz():
@@ -107,7 +109,7 @@ def bauen(run, lage, wahl):
                cwd=w, env=SYSENV, timeout=60, stdout=sp.PIPE, text=True)        # so lange, falls macOS gerade fragt, ob wir hier lesen duerfen
     if r.returncode == 6:
         wer, wo = probe[int(r.stdout)]
-        muss(False, 'The game cannot read %s (%s), so nothing starts (code 6). %s' % (wer, wo.name, woran(wo)))
+        muss(False, 'The game cannot read %s (%s), so nothing starts (code 6). %s' % (wer, wo.name, woran(wo, lage.orte.spiel)))
     muss(r.returncode == 0 and innen.is_file() and not aussen.exists(),
          'The sandbox around the game does not work as expected (code %d), so nothing starts.' % r.returncode)
     return args

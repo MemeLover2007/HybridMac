@@ -71,8 +71,10 @@ pub(crate) fn bias(words: &[u32; 27], second: Second) -> f32 {
         Second::Full => 1.0,
     };
     let number = |x: f32| if x.is_nan() { 0.0 } else { x };
-    // As the console's sampler holds it, in sixteenths. (Whether its runtime rounds or cuts off we do not know.)
-    let held = (number(other) * 16.0).round().clamp(-32.0, 31.0) / 16.0;
+    // As the console's sampler holds it, in sixteenths. (Whether its runtime rounds or cuts off we do not know.) Only the end
+    // is another: its field stops at -2, which is what the title asks for with a picture of half the size it shows a side. Here
+    // it can be told to draw one of little more than a third, and asks for -2.59 at most (calculated). The Mac's samplers go further.
+    let held = (number(other) * 16.0).round().clamp(-48.0, 31.0) / 16.0;
     number(first) + share * held
 }
 
@@ -311,12 +313,15 @@ mod tests {
             (0.0, -1.25, 0.0, -0.625, -1.25),
             (-0.5, -1.25, -0.5, -1.125, -1.75),
             (0.25, 0.5, 0.25, 0.5, 0.75),
-            // In sixteenths, from -2 to 1.9375.
+            // In sixteenths, from -3 to 1.9375.
             (0.0, -1.27, 0.0, -0.625, -1.25),
             (0.0, -1.3, 0.0, -0.65625, -1.3125),
-            (0.0, -2.6, 0.0, -1.0, -2.0),
+            (0.0, -2.0, 0.0, -1.0, -2.0),
+            // What the title asks for with 960x544 behind 2560x1440, by the height: more than the console's field can say.
+            (0.0, -2.4044, 0.0, -1.1875, -2.375),
+            (0.0, -3.4, 0.0, -1.5, -3.0),
             (0.0, 2.0, 0.0, 0.96875, 1.9375),
-            (1.0, f32::NEG_INFINITY, 1.0, 0.0, -1.0),
+            (1.0, f32::NEG_INFINITY, 1.0, -0.5, -2.0),
             (-0.5, f32::NAN, -0.5, -0.5, -0.5),
         ] {
             assert_eq!([Second::Off, Second::Half, Second::Full].map(|s| with(first, other, s)), [off, half, full], "{first} and {other}");

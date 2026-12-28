@@ -343,6 +343,21 @@ that place from time to time, so copy the files soon.
 Without the launcher, the variable is not set and nothing asks for it. `WINMAC_M4_VIS_ALIAS_ALT=<seconds>:<beat>` is for measuring in one run: the value for that
 many seconds, then in turn with the value below it, `beat` seconds each. `tools/macos/tests/resource-alias.sh` checks `1`, `2` and `3` on this Mac without the game.
 
+### Programs whose threads wait for each other (`WINMAC_METAL_FWD_PROGRESS`)
+
+A few of the game's compute programs have loops in which some threads wait for others, for a lock or for a number that is still to come. From macOS 27 on, Metal can be told how
+to deal with that. The original WinMac tells it for every compute program of the game, HybridMac leaves it to Metal. Both switches are only there for finding out what stops a
+graphics chip, and nobody gets them. On an older macOS they do nothing, and the log says so.
+
+| Switch | What it does |
+|---|---|
+| `WINMAC_METAL_FWD_PROGRESS=2` | Threads wait for each other often, so every SIMD group has to get its turn. `1`: they seldom do. That is what Metal chose by itself on an M5 Pro, for all 25 of these programs that compare and swap as well as for 60 others. The prepared shaders fit with every value |
+| `WINMAC_METAL_CONTENTION_RELIEF=1` | Metal builds no pauses of its own into such loops. On an M5 Pro the result differed in 7 of those 25 programs and in none of three others. It is a second build of every compute program of the game, about 0.2 s of one core each, made when it is first used and kept beside the first. Let the game run a while before you compare |
+
+The log has a line with `forward progress` for the first compute program of a session, and another one if a later program gets something else. It is there without the switches too, and
+says what Metal chose. The original's `WINMAC_METAL_IR_YIELD` does not exist here: with Apple's converter as Setup fetches it, all 13,428 programs that we tried came out the same, byte for
+byte, with it and without.
+
 ### How many groups a program has to calculate (`WINMAC_METAL_DIRECT_INDIRECT_COMPUTE`)
 
 Many programs of the game only find out on the graphics chip how much the next one has to do. They write it down, and the next one reads it there.

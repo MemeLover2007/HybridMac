@@ -91,6 +91,10 @@
    "sum": "d258b4b6094d",
    "why": "our own programs around AMD's picture programs, which are made on the player's Mac: which point keeps the nearest thing, the means of four neighbors, reads that stay inside a picture"
   },
+  "tools/macos/tests/compute-tuning.sh": {
+   "sum": "550249de8b8d",
+   "why": "our own two programs of the check of what Metal is told about compute programs: one writes numbers, one takes a lock. They are compiled and never run"
+  },
   "tools/macos/tests/resource-alias.sh": {
    "sum": "3bda704f2143",
    "why": "our own programs of the check of memory with two addresses: they write numbers and count the wrong ones"

@@ -8438,6 +8438,7 @@ static int ir_only(void)
     return on;
 }
 
+#include "compute-tuning.h"
 static NTSTATUS make_pipeline(void *p)
 {
     struct pipeline_args *a = p;
@@ -8461,9 +8462,10 @@ static NTSTATUS make_pipeline(void *p)
         t = now_ns();
         NSError *error = nil;
         id<MTLComputePipelineState> pipeline = nil;
-        if (use_binary_archive()) {
+        if (use_binary_archive() || tune_on()) {
             MTLComputePipelineDescriptor *cd = [MTLComputePipelineDescriptor new];
             cd.computeFunction = function;
+            tune_set(cd);
             if (binary_archives_ro) {
                 cd.binaryArchives = binary_archives_ro;
                 pipeline = [device newComputePipelineStateWithDescriptor:cd options:MTLPipelineOptionFailOnBinaryArchiveMiss reflection:nil error:nil];
@@ -8487,6 +8489,7 @@ static NTSTATUS make_pipeline(void *p)
             return 0;
         }
         a->handle = hand_out(pipeline);
+        tune_say(pipeline, in_hash);
         if (in_hash) m4_ph_set(a->handle, in_hash);
         nb_pipe_neu(pipeline);
         const char *conc_list = getenv("WINMAC_METAL_CONCURRENT_PIPES");

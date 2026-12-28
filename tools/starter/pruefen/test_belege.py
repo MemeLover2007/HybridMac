@@ -75,7 +75,17 @@ class Belege(unittest.TestCase):
         self.assertEqual([n for n in schalter if '`'+n not in tuning], [])
         beispiel = re.search(r'(?m)^\./Start\.command trial (\S+) +# or (.*)$', tuning)
         self.assertEqual(sorted([beispiel[1], *beispiel[2].split(', ')]), sorted(u.VERSUCHE))
-        self.assertEqual(sorted(re.findall(r'(?m)^\| `([a-z0-9-]+)` \| ', tuning[beispiel.end():tuning.index('\n#', beispiel.end())])), sorted(u.VERSUCHE))
+        zeilen = dict(re.findall(r'(?m)^\| `([a-z0-9-]+)` \| ([^|]*) \| ', tuning[beispiel.end():tuning.index('\n#', beispiel.end())]))
+        self.assertEqual(sorted(zeilen), sorted(u.VERSUCHE))
+        # In der Zeile stehen genau die Schalter, die der Versuch umstellt, mit ihrem Wert. Bei zwei Schaltern sagt sie ihn in Worten. Alles, was "as-before" umstellt, steht im Absatz unter der Tabelle
+        for name, (stellt, *_) in u.VERSUCHE.items():
+            if name != 'as-before':
+                self.assertEqual(sorted(set(re.findall(r'WINMAC_\w+', zeilen[name]))), sorted(stellt), name)
+                self.assertEqual([n for n, w in stellt.items() if '`%s=%s`' % (n, w) not in zeilen[name] and n not in ('WINMAC_DRAIN_BEFORE', u.SCHRITTE)], [], name)
+        absatz = re.search(r'(?s)\*\*What `as-before` takes back:\*\*(.*?)\n\n', tuning)[1]
+        self.assertEqual(sorted(set(re.findall(r'WINMAC_\w+', absatz))-{'WINMAC_METAL_BOUNDS_FOR'}), sorted(u.DAVOR))        # der eine bleibt, und das steht da
+        null = re.search(r'(?s)These are `0`:(.*?)\. ', absatz)[1]
+        self.assertEqual([n for n, w in u.DAVOR.items() if n not in ('WINMAC_DRAIN_BEFORE', u.SCHRITTE, 'WINMAC_FSR4_WAYS') and '`%s=%s`' % (n, w) not in absatz and not (w == '0' and '`%s`' % n in null)], [])
 
     def test_dateien_zu_einem_haenger(self):
         """Was die Bruecke zu einem Haenger schreibt, heisst so, wie der Starter es sucht (lauf.hang_dateien, protokoll.haenger), und was das Spiel seinen Programmen mitgab, steht nur an der einen Stelle,

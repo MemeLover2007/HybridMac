@@ -569,6 +569,10 @@ Here many thin layers lie over each other, and each pixel has to keep the neares
 
 "Make native" makes these shaders once more after a change, the others stay.
 
+**On an M2, `1` is only for a try** (`./Start.command trial atomic64`). By Apple's table an M2 has the instruction under macOS, and Apple's compiler makes a small program with it for an M2 and an M2 Pro (tried
+without such a Mac), but nobody has run it on one. So the game builds that small program first. If that fails, the locks stay, and the log says why behind `WINMAC_HAIR_ATOMIC64=1 does nothing`. An M1 does not
+have the instruction.
+
 ## 6. Picture and speed
 
 | Variable | Default | Effect |
@@ -630,7 +634,8 @@ An M5 forgives some mistakes with textures that the chips before it do not. Ther
 |---|---|---|
 | `WINMAC_METAL_VIEW_KINDS` | off | `1`: counts the textures that are of another type than the program is made for, for example flat where it wants an array. Others report that an M1 to M4 loses what is written into such a one; an M5 writes it all the same. The log names each such program once, and every five seconds a line `metal view kinds` has the numbers. It works on every chip, so an M5 can find what is missing on the others. For looking, not for playing: it takes a little processor time, which we have not measured |
 | `WINMAC_METAL_ATOMIC_LAYERS` | on for M1 to M4 | Some programs count or set marks in textures of many layers, for fog, the light of lamps in the air and indirect light. On an M1 to M4 every mark lands in the first layer unless the texture is made for such work. We read that in Apple's drivers and have not measured it, as we have none of these chips. With this the textures are made for it. They take no more memory (asked on an M5 Pro). `0`: as before. `1`: on every chip, for a try on an M5, which does not need it. The log names each texture of this kind once, and with the switch on a small test says once how it is on your chip: `with=8 without=1` means that all 8 layers were marked with this and only one without it. An M5 Pro has 8 for both |
-| `WINMAC_HAIR_ATOMIC64` | `1` on M3 and newer, else not set | `1`: in hair, leaves and fences many thin layers lie over each other, and an instruction of the chip keeps the nearest one of each pixel. Without it programs stand in line at a lock for every pixel. **On an M2 this is only for a try.** By Apple's table an M2 has the instruction under macOS, and Apple's compiler makes a small program with it for an M2 and an M2 Pro (tried without such a Mac), but nobody has run it on one. So the game builds that small program first. If that fails, the locks stay, and the log says why behind `WINMAC_HAIR_ATOMIC64=1 does nothing`. An M1 does not have the instruction |
+
+`WINMAC_HAIR_ATOMIC64` in section 5 is about such textures, too.
 
 ### Mesh programs in passes of their own (`WINMAC_M4_MESH_PASSES`)
 

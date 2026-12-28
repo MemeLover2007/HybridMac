@@ -1489,6 +1489,7 @@ class Werkstatt(unittest.TestCase):
             with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
                 sagt('4')
 
+    @mock.patch.object(werkstatt, 'stand', ohne_werkstatt)
     def test_hanglog(self):
         """Aus ist die Umgebung Zeichen fuer Zeichen wie ohne, und das Fenster sagt nichts dazu. An kommen genau zwei Schalter dazu, wenn die Bruecke sie kennt, und Fenster,
         `check` und Benchmark sagen es. Ein Start bekommt dazu seinen eigenen Ordner, wenn die Bruecke auch den kennt"""

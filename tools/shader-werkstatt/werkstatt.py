@@ -744,7 +744,8 @@ class Lauf:
         von vorher sofort wieder: Beide Saetze liegen nebeneinander, und keine Datei des einen heisst wie eine des anderen. Mit neuen Optimierern gilt das nicht mehr:
         "improve" rechnet beide neu, gebaut wird nur der eine."""
         alt = lies_json(self.w.fertig/'WERKSTATT.json', {}) or {}
-        andere = [{f: x.get(f) for f in ('basis', 'kennung', 'ohne', 'mit', 'grund', 'optik', 'haar', 'ohne_schritte')} for x in (alt, *(alt.get('auch') or ()))
+        nie = {} if 'haar' in alt else dict(haar=False)                # so alt, dass es die Shader fuer Haar noch nicht gab
+        andere = [{**{f: x.get(f) for f in ('basis', 'kennung', 'ohne', 'mit', 'grund', 'optik', 'haar', 'ohne_schritte')}, **nie} for x in (alt, *(alt.get('auch') or ()))
                   if gilt_fuer(x) not in (None, basis) and x.get('grund') != self.k['grund'] and x.get('optik') == self.k['optik']]
         namen = lambda ordner: {p.relative_to(ordner) for p in ordner.rglob('*') if p.suffix in ('.dxil', '.ir', '.metallib')}
         return andere[:1] if andere and namen(self.w.fertig) <= namen(neu) else []
@@ -1146,7 +1147,8 @@ def pflicht(l, aus, fertig, klein, grund):
 def fehlt_noch(l, fertig):
     """(Fehlen dem fertigen Speicher, der sonst passt, die Shader fuer Haar? Fehlt ihm etwas, das einzeln zaehlt?)"""
     satz = l.eigener(fertig)
-    return l.haar and not satz.get('haar'), l.fehlt_einzeln(satz)
+    wer_weiss = 'haar' in fertig and satz.get('haar') is None          # bis 2026-12-28-4 stand es beim zweiten Satz (auch) nicht. Meistens sind sie da
+    return l.haar and not satz.get('haar') and not wer_weiss, l.fehlt_einzeln(satz)
 
 
 def bericht(l):

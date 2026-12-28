@@ -1590,6 +1590,34 @@ class Ablauf(unittest.TestCase):
         self.assertEqual((self.um('0')[0], self.pflicht('Before you play')), (False, (True, '')))
         self.assertEqual((self.ruf('all')[0], self.pflicht(), self.um('1')[0], self.pflicht()), (0, (False, ''), True, (False, '')))
 
+    def test_haar_beim_zweiten_satz_von_frueher(self):
+        """Bis 2026-12-28-4 stand bei dem Satz, den das Spiel gerade nicht nimmt, nicht, ob die Shader fuer Haar dabei sind. Dann weiss es niemand, und deswegen wartet das Spiel nicht.
+        Nennt es der ganze Speicher nicht, ist er aelter als sie: Dann fehlen sie"""
+        self.stellt(**{kern.HAAR: '1'})
+        for wert in '10':
+            self.um(wert)
+            self.assertEqual(self.ruf('all')[0], 0)
+        p = self.speicher/'Warmcache/WERKSTATT.json'
+        d = json.loads(p.read_text())
+        self.assertEqual((d['haar'], [x.pop('haar') for x in d['auch']]), (True, [True]))
+        p.write_text(json.dumps(d))
+        shutil.rmtree(self.speicher/'werkstatt')                       # ohne die Zwischendateien, oder mit neuen Optimierern, sagt es nur noch dieser Speicher
+        self.assertEqual([(self.um(x)[0], self.pflicht()) for x in '01'], [(False, (False, ''))]*2)
+        d.pop('haar')
+        p.write_text(json.dumps(d))
+        self.assertEqual([(self.um(x)[0], self.pflicht('for hair, leaves')) for x in '01'], [(False, (True, ''))]*2)
+
+    def test_haar_fehlt_auch_beim_zweiten_satz(self):
+        """Wird aus einem Speicher, der so alt ist, der zweite Satz, steht dort danach, dass sie fehlen"""
+        self.um('1')
+        self.assertEqual(self.ruf('all')[0], 0)
+        p = self.speicher/'Warmcache/WERKSTATT.json'
+        p.write_text(json.dumps({n: x for n, x in json.loads(p.read_text()).items() if n != 'haar'}))
+        self.stellt(**{kern.HAAR: '1'})
+        self.um('0')
+        self.assertEqual((self.ruf('all')[0], self.pflicht(), [x['haar'] for x in json.loads(p.read_text())['auch']]), (0, (False, ''), [False]))
+        self.assertEqual((self.um('1')[0], self.pflicht('for hair, leaves')), (False, (True, '')))
+
     def test_pflicht_wenn_der_schalter_ausging(self):
         """Auf einem M3 oder M4 gibt es nur den Satz mit "M3/M4 Experimental Shader Speedup", und jemand schaltet es aus, oder der Starter tut es nach einem Haenger: Dann steht
         genau das da, und nie, dass man es wieder einschalten soll"""

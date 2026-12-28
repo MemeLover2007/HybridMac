@@ -15304,6 +15304,7 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
         const unsigned rs_bits = tr_begin(last_serial + 1), rs_way = rs_bits & RS_BITS;     // ray-start.h
         const int va_stufe = m4_vis_alias_now(), m4_alias = rs_bits & TR_OPTION || (va_stufe >= 2 && m4_use_queue_barrier()) ? 1 : va_stufe;
         const int rs_on = rs_watch();
+        const int rs_marks = rs_on || hg_turns_on() > 1;                    // whether anybody asks which orders trace rays
         int rs_last = 0;                                                // the last barrier of the open compute encoder: 1 it has the option, 2 the same and a program that traces rays has dealt with it
         u64 rs_empty = 0;                                               // RS_WORK() as that encoder began
         const MTL4VisibilityOptions M4_VIS = MTL4VisibilityOptionDevice | (m4_alias && !(rs_bits & TR_NO_OPTION) ? MTL4VisibilityOptionResourceAlias : 0);
@@ -15728,8 +15729,9 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
         } while (0)
         // ray-start.h. Behind the barriers of the program that comes next, before its pipeline is set. What the books of the barriers say stays as it is: this only adds waiting.
 #define M4_RAY_START(pipe) do { \
-            if (rs_on && !nb_ohne_strahlen(pipe)) { \
-                tr_ray(rs_last == 1, RS_WORK() == rs_empty); \
+            if (rs_marks && !nb_ohne_strahlen(pipe)) { \
+                hg_rays = 1;                                                /* handoff-gate.h, WINMAC_M4_TURNS=2 */ \
+                if (rs_on) tr_ray(rs_last == 1, RS_WORK() == rs_empty); \
                 if (rs_way && (rs_last == 1 || (rs_way == 5 && !rs_last && RS_WORK() == rs_empty)) && ((m4_c_dirty && rs_way != 4) || rs_step(ce4, m4_arg_c, rs_way == 4))) { \
                     if (rs_way != 3 || use_qbar || !m4_ind_fence || nb_enc || nq_im) { \
                         [ce4 barrierAfterEncoderStages:m4_compute_stages(m4_c_dirty | MTLStageDispatch) beforeEncoderStages:m4_compute_stages(MTLStageDispatch) visibilityOptions:(rs_way == 2 ? M4_VIS : MTL4VisibilityOptionDevice)]; \

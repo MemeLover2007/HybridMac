@@ -141,8 +141,10 @@ static dispatch_queue_t second;                      // the second queue's block
 - (void)signalEvent:(Event *)e value:(uint64_t)v { dispatch_async(second, ^{ e.signaledValue = v; }); }
 - (void)commit:(const id *)orders count:(NSUInteger)n options:(id)options { void (^done)(void) = orders[0]; dispatch_async(second, ^{ usleep(1000); done(); }); }
 @end
+static unsigned nth;
 static void order(void)                              // as m4_commit_cb: an order of the main queue and what its handler does
 {
+    if (hg_turns_on() > 1 && ++nth % 5 == 0) hg_rays = 1;       // one in five traces rays: it and the two behind it wait, the others do not
     if (m4_need_wait_m3) { hg_wait(m4_queue, m4_handoff_event, m4_handoff_val); m4_need_wait_m3 = 0; }
     if (nq_offen) { hg_wait(m4_queue, nq_nach, nq_nach_n); nq_offen = 0; }
     const int place = hf_neu('4', 0, submission, -1, 0, 0, 0);
@@ -406,7 +408,7 @@ int main(void)
         rest();
         assert(nh_made == 1 && !nh_closed && main_queue().number == 2 && main_queue().done >= 100);
         through();
-        printf("ok: WINMAC_M4_NEW_QUEUE on%s\n", hg_turns_on() ? " WINMAC_M4_TURNS=1" : "");
+        printf("ok: WINMAC_M4_NEW_QUEUE on%s\n", hg_turns_on() > 1 ? " WINMAC_M4_TURNS=2" : hg_turns_on() ? " WINMAC_M4_TURNS=1" : "");
     }
     return 0;
 }
@@ -421,4 +423,5 @@ run
 WINMAC_M4_NEW_QUEUE=2 run
 WINMAC_M4_NEW_QUEUE=2 WINMAC_M4_HANDOFF_GATE=2 run
 WINMAC_M4_NEW_QUEUE=2 WINMAC_M4_HANDOFF_GATE=2 WINMAC_M4_TURNS=1 run
+WINMAC_M4_NEW_QUEUE=2 WINMAC_M4_HANDOFF_GATE=2 WINMAC_M4_TURNS=2 run
 WINMAC_M4_HANDOFF_GATE=2 run

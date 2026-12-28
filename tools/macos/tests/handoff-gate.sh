@@ -282,7 +282,7 @@ static void leave(int slot)
     atomic_store(&hf_tab[slot].seit, 0);
     atomic_store(&hf_fertig_ns, now_ns());
 }
-@interface Order : NSObject { @public int number, us, slot; Event *needs; u64 value; }
+@interface Order : NSObject { @public int number, us, slot; Event *needs; u64 value; int turn; }
 @end
 @implementation Order
 - (void)dealloc { atomic_fetch_add(&gone, 1); }
@@ -290,6 +290,8 @@ static void leave(int slot)
 @interface Queue : NSObject { @public struct told *told; _Atomic int in, out; int us, last; _Atomic int stop, mute, inside; Event *needs; u64 value; }
 @end
 static _Atomic int beside;                           // orders that came to the main queue while the one before was not done
+static _Atomic int along;                            // the same with WINMAC_M4_TURNS=2, of those that need not wait
+static int hg_turns_on(void);
 static id m4_queue, nq_queue, m4_present_queue, old;
 @interface Memory : NSObject { @public int resets; }
 @end
@@ -316,7 +318,7 @@ static void m4_return_pair(id<MTL4CommandAllocator> al, id<MTL4CommandBuffer> cb
 {
     Order *o = orders[0];
     assert(n == 1 && options.intValue == o->number);
-    if (self == m4_queue && atomic_load(&in) && atomic_load(&out) <= last) atomic_fetch_add(&beside, 1);
+    if (self == m4_queue && atomic_load(&in) && atomic_load(&out) <= last) atomic_fetch_add(hg_turns_on() > 1 && !o->turn ? &along : &beside, 1);
     last = atomic_load(&in);
     [self add:(struct told){ HAND, o->number, nil, (u64)o->us, 0, o->slot }];
     if (memory) m4_return_pair((id)memory, (id)o);
@@ -404,11 +406,19 @@ static pthread_t threads[4];
 static void ask(int q, int kind, int n, id event, u64 value) { assert(asks[q] < ALL); asked[q][asks[q]++] = (typeof(**asked)){ kind, n, (__bridge void *)event, value }; }
 static void wait_for(int q, id e, u64 v) { ask(q, WAIT, 0, e, v); hg_wait(queues[q], e, v); }
 static void tell(int q, id e, u64 v) { ask(q, TELL, 0, e, v); hg_tell(queues[q], e, v); }
+static int rays, some, left;                         // the next order of the main queue traces rays; any may (one in four); how many behind the last one that did wait too
 static void hand(int q, int us)
 {
     @autoreleasepool {
         Order *o = [Order new];
         o->number = ++number; o->us = us;
+        if (!q) {
+            if (some && !any(4)) rays = 1;
+            if (rays) hg_rays = 1;
+            o->turn = rays || left > 0;
+            left = rays ? 2 : left > 0 ? left - 1 : 0;
+            rays = 0;
+        }
         orders++;
         place_now = orders % PLACES;
         line_now = (u64)place_now + 1;
@@ -448,7 +458,8 @@ static void begin(void)
     }
     m4_queue = queues[0]; nq_queue = queues[1]; m4_present_queue = queues[2]; old = queues[3];
     orders = 0;
-    waited = early = handed = gone = shown = beside = 0;
+    waited = early = handed = gone = shown = beside = along = 0;
+    rays = left = hg_rays = hg_near = 0;
     hg_late = hg_told = hg_unsaid = 0;
     hg_turn = nil;
     hg_turn_n = 0;
@@ -586,7 +597,51 @@ static void many(void)
         if (error) { told = atomic_load(&hg_told); took = now_ns() - since; } else ahead = before;
     }
     printf("ok: WINMAC_M4_HANDOFF_GATE=2%s (%d orders in any order; %d more with lost signals, %d waits went ahead then; %d with lost signals after an error, %llu and %d for the processor were told, none went ahead, %.1f s)\n",
-           hg_turns_on() ? " WINMAC_M4_TURNS=1" : "", all, with[0], ahead, with[1], (unsigned long long)told, drains, took / 1e9);
+           hg_turns_on() > 1 ? " WINMAC_M4_TURNS=2" : hg_turns_on() ? " WINMAC_M4_TURNS=1" : "", all, with[0], ahead, with[1], (unsigned long long)told, drains, took / 1e9);
+}
+// WINMAC_M4_TURNS=2: only an order with programs that trace rays, and the two behind it, wait for the one before them.
+static void near_rays(void)
+{
+    begin();
+    Queue *q = m4_queue;
+    hand(0, 20000); hand(0, 20000);                  // none that traces rays: at once, one behind the other
+    assert(atomic_load(&q->in) == 4 && !hg_there[HG_MAIN] && atomic_load(&along) == 1);
+    rays = 1;
+    for (int i = 0; i < 5; i++) hand(0, 20000);      // the first waits for both, the next two each for the one before; the last two only stay behind those
+    assert(atomic_load(&q->in) == 4 && atomic_load(&hg_orders[HG_MAIN]) == 5);
+    assert(!end(5) && !atomic_load(&beside) && atomic_load(&along) == 3 && !atomic_load(&hg_late) && !atomic_load(&hg_told));
+
+    begin();                                         // a block for the other queue, handed over while an order with rays is still being made, does not take its mark away
+    q = m4_queue;
+    hand(0, 20000);
+    hg_rays = rays = 1;
+    hand(1, 0);
+    assert(hg_rays);
+    hand(0, 0);
+    assert(atomic_load(&q->in) == 2 && atomic_load(&hg_orders[HG_MAIN]) == 1 && atomic_load(&((Queue *)nq_queue)->in) == 1);
+    assert(!end(5) && !atomic_load(&beside) && !hg_rays);
+
+    begin();                                         // rays again right behind rays: the count begins anew
+    for (int i = 0; i < 6; i++) { rays = i == 1 || i == 3; hand(0, 10000); }
+    assert(!end(5) && !atomic_load(&beside) && !atomic_load(&along));
+
+    begin();                                         // the trial goes from this way to none, to all and back
+    q = m4_queue;
+    hand(0, 20000);
+    hg_turns_set(0);
+    rays = 1; hand(0, 0);
+    assert(atomic_load(&q->in) == 3);
+    hg_turns_set(1);
+    left = 0; hand(0, 20000); hand(0, 0);
+    assert(atomic_load(&q->in) == 3);
+    assert(hg_through(1000000000ull));
+    hg_turns_set(2);
+    usleep(5000);
+    left = hg_near = 0;
+    hand(0, 20000); hand(0, 0);
+    assert(atomic_load(&q->in) == asks[0]);
+    assert(!end(5) && !atomic_load(&hg_late));
+    some = 1;                                        // for the frames that come next
 }
 static void *goes_on(void *arg) { usleep(100000); atomic_store(&stands, 0); return arg; }
 static void *nothing(void *arg) { return arg; }
@@ -724,6 +779,7 @@ int main(int argc, char **argv)
     @autoreleasepool {
         seed = argc > 1 ? (unsigned)atoi(argv[1]) : 1;
         const int on = hg_mode() == 2;
+        if (hg_turns_on() > 1) { near_rays(); many(); assert(atomic_load(&along) > 0); return 0; }
         if (hg_turns_on()) { take_turns(); many(); return 0; }
         // One by one. Nothing in front and nothing to wait for: at once, on this thread.
         begin();
@@ -879,6 +935,6 @@ WINMAC_M4_HANDOFF_GATE=1 "$tmp/check"
 clang -Wall -Wno-unused-function -Wno-incomplete-implementation -Wno-objc-protocol-method-implementation -Wno-unguarded-availability-new -fobjc-arc -mmacosx-version-min=26.0 -DHG_LIMIT=60000000ull -DHG_LONG=400000000ull -DHG_LOST=20000000ull \
     -framework Foundation -framework Metal "$tmp/rows.m" -o "$tmp/rows"
 for seed in ${SEEDS:-1 2}; do WINMAC_M4_HANDOFF_GATE=2 "$tmp/rows" "$seed" 2> /dev/null; done
-for seed in ${SEEDS:-1 2}; do WINMAC_M4_HANDOFF_GATE=2 WINMAC_M4_TURNS=1 "$tmp/rows" "$seed" 2> /dev/null; done
+for seed in ${SEEDS:-1 2}; do for turns in 1 2; do WINMAC_M4_HANDOFF_GATE=2 WINMAC_M4_TURNS=$turns "$tmp/rows" "$seed" 2> /dev/null; done; done
 WINMAC_M4_HANDOFF_GATE=1 WINMAC_M4_TURNS=1 "$tmp/rows" 2> /dev/null        # it needs 2: as without it
 "$tmp/rows"

@@ -52,6 +52,7 @@ static void note(char c) { if (written < (int)sizeof book - 1) { book[written++]
 @implementation Commands - (Encoder *)computeCommandEncoder { note('N'); return [Encoder new]; } @end
 static int rs_step(Encoder *e, id table, int large) { (void)e; (void)table; note(large ? 's' : 'S'); return 1; }
 static int nb_ohne_strahlen(u64 pipe) { return pipe < 100; }
+static int hg_rays;                                  // handoff-gate.h: the order that is being made has a program that traces rays (WINMAC_M4_TURNS=2)
 static MTLStages m4_compute_stages(MTLStages some) { return some; }      // as with WINMAC_METAL4_TBDR_OVERLAP=1; stages.sh looks at 0
 enum { VA_RECHNEN, VA_RECHNEN_ANFANG, VA_ZEICHNEN, VA_ZEICHNEN_ANFANG, VA_STELLEN };
 static u64 va_n[4][VA_STELLEN][2];
@@ -76,6 +77,8 @@ static void run(const char *s, unsigned rs_way, int option)
     int rs_last = 0, m4_as_seen_n = 0, m4_as_read_n = 0, m4_rt_sz_n = 0, m4_as_blas_dirty = 0, m4_as_tlas_dirty = 0, m4_as_tlas_src_n = 0, m4_bw_n = 0, m4_br_n = 0, m4_rtp_wn = 0, m4_rtp_rn = 0, m4_uav_wn = 0,
         cur_uav_clr_mode = -1;
     enum { M4_WAVE_NONE = 0 } m4_c_wave_kind = M4_WAVE_NONE;
+    const int rs_marks = 1, rays = strchr(s, 'R') || strchr(s, 'r');
+    hg_rays = 0;
     written = 0; book[0] = 0;
     for (; *s; s++) {
         if (*s == 'P') { if (ce4) [ce4 endEncoding]; ce4 = nil; continue; }
@@ -97,6 +100,7 @@ static void run(const char *s, unsigned rs_way, int option)
         m4_c_used |= MTLStageDispatch;
     }
     if (ce4) [ce4 endEncoding];
+    assert(hg_rays == rays);
     (void)m4_c_wave_kind; (void)m4_as_seen_n; (void)m4_as_read_n; (void)m4_rt_sz_n; (void)m4_as_blas_dirty; (void)m4_as_tlas_dirty; (void)m4_as_tlas_src_n; (void)m4_bw_n; (void)m4_br_n; (void)m4_bw_bloom; (void)m4_br_bloom;
     (void)m4_rtp_wn; (void)m4_rtp_rn; (void)m4_uav_wn; (void)cur_uav_clr_mode; (void)va_ohne; (void)cur_cpipe;
 }

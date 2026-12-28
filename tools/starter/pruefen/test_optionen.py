@@ -162,7 +162,7 @@ class Alle(unittest.TestCase):
         self.assertEqual(e['WINMAC_DRAIN_BEFORE'], '4fb41636' if lage.familie == M3 else '4fb41636:cut')
         self.assertEqual(e['WINMAC_METAL_DIRECT_INDIRECT_COMPUTE'], '1')
         self.assertEqual(e.get('WINMAC_METAL_ATOMIC_ROOM'), None if lage.familie >= M5 else platz(lage.geraet['ram_gib']))
-        self.assertEqual(e.get('WINMAC_HAIR_ATOMIC64'), '1' if lage.familie >= M3 else None)
+        self.assertEqual((e.get('WINMAC_HAIR_ATOMIC64'), e.get('WINMAC_HAIR_ORDER')), ('1', None) if lage.familie >= M3 else (None, '1') if lage.familie else (None, None))
         self.assertEqual(e.get('WINMAC_METAL_FRAME_LEVELS') == '1', wahl['log'] == 'on' and wahl['log_level'] == 'high')
         self.assertEqual(float(e['WINMAC_CROWD_DENSITY']), wahl['pedestrians'])
         self.assertEqual(e.get('WINMAC_METAL_BUDGET_GB'), {24: '12', 16: '7.2', 48: None}[lage.geraet['ram_gib']])
@@ -1461,6 +1461,19 @@ class Werkstatt(unittest.TestCase):
             e = u.bauen(dict(o.STANDARD, raytracing='off', fsr4='off'), mac(name))[0]
             self.assertTrue(e.get('WINMAC_HAIR_ATOMIC64', '0') == '0' or familie >= ab, name)
 
+    def test_haar_der_reihe_nach(self):
+        """M1 und M2 zeichnen Haar der Reihe nach statt mit Schloessern. Ab M3 steht der Schalter gar nicht da, dort bleibt alles, wie es war. "locks" nimmt auf jedem Mac beides zurueck,
+        und "atomic64" laesst auf einem M2 die Reihenfolge stehen: Geht der Befehl dort nicht, zeichnet unser Programm weiter der Reihe nach (hair_order.rs)"""
+        for (name, (_, familie, _, _)), versuch in itertools.product(MACS.items(), ('', 'locks', 'atomic64')):
+            with mock.patch.object(u, 'versuch_gewaehlt', lambda _, v=versuch: v):
+                e = u.bauen(dict(o.STANDARD, raytracing='off', fsr4='off'), mac(name))[0]
+            soll = ('1', None) if familie and familie >= M3 else (None, '1') if familie else (None, None)
+            if versuch == 'locks':
+                soll = tuple(w and '0' for w in soll)
+            elif versuch == 'atomic64' and familie == 1008:
+                soll = ('1', '1')
+            self.assertEqual((e.get('WINMAC_HAIR_ATOMIC64'), e.get('WINMAC_HAIR_ORDER')), soll, (name, versuch))
+
     def test_alias(self):
         """"alias" setzte bis 2026-12-28-3 einen Wert, und der hielt jedes Update. Heute aendert das Wort nichts, legt nichts hin und sagt, warum, auch wenn der Wert von frueher noch daliegt"""
         with tempfile.TemporaryDirectory() as d:
@@ -1593,14 +1606,14 @@ class Werkstatt(unittest.TestCase):
                      **{'WINMAC_'+n: '0' for n in ('METAL_ATOMIC_ROOM', 'HAIR_ATOMIC64', 'M4_HANDOFF_GATE', 'M4_WAKE', 'M4_ROW_WAIT', 'M4_COUNTS_CLEAR', 'M4_MARKS_AFTER_ERROR', 'CLOUD_MOTION',
                                                    'WATER_FLOW', 'CONSERVATIVE_RASTER', 'METALFX_FG_DISPLAYS', 'METALFX_FG_MARKS', 'METALFX_FG_PACING',
                                                    'M4_MESH_OWN_COUNT', 'METAL_WHOLE_PRIMITIVES', 'METAL_ATOMIC_LAYERS', 'M4_LODBIAS', 'METAL_ALIAS_OWN', 'M4_RT_ECKEN', 'M4_RT_NIE',
-                                                   'M4_RAY_START', 'M4_TURNS')})
+                                                   'M4_RAY_START', 'M4_TURNS', 'HAIR_ORDER')})
         self.assertEqual({n: schalter for n, (schalter, _, _) in u.VERSUCHE.items()},
                          {'compare': {'WINMAC_M4_TRIAL': '30:asis,noturns,calm+turns', 'WINMAC_M4_TRIAL_OUT': '0'}, 'overlap': {'WINMAC_M4_TURNS': '0'}, 'layers': {'WINMAC_METAL_ATOMIC_LAYERS': '0'},
                           'wait': warten, 'no-wait': weiter, 'wait-gpu': dict(weiter, WINMAC_M4_K_DRAIN_EVENT='1'), 'one-queue': {'WINMAC_M4_RT_QUEUE2': '0'},
                           'counts': gruppen, 'clean': dict(gruppen, **warten, WINMAC_M4_VIS_ALIAS='0', WINMAC_METAL_BUF_HEAP_MB='256', WINMAC_M4_RT_ECKEN='1'),
                           'as-before': davor, 'alias': schranken, 'one-address': {'WINMAC_M4_VIS_ALIAS': '3', 'WINMAC_METAL_ALIAS_OWN': '1'}, 'tables': tafeln, 'rules': {'WINMAC_SHADER_STEPS_OFF': 'grenze,licht,maske,raute'},
                           'full-waits': ganz, 'part-waits': halb, 'mesh-passes': {'WINMAC_M4_MESH_PASSES': '1'}, 'no-wake': {'WINMAC_M4_WAKE': '0'},
-                          'locks': {'WINMAC_HAIR_ATOMIC64': '0'}, 'atomic64': {'WINMAC_HAIR_ATOMIC64': '1'}, 'textures': {'WINMAC_SECOND_LODBIAS': 'full'}})
+                          'locks': {'WINMAC_HAIR_ATOMIC64': '0', 'WINMAC_HAIR_ORDER': '0'}, 'atomic64': {'WINMAC_HAIR_ATOMIC64': '1'}, 'textures': {'WINMAC_SECOND_LODBIAS': 'full'}})
         for (name, (_, familie, _, gb)), strahlen in itertools.product(MACS.items(), ('on', 'off')):
             with tempfile.TemporaryDirectory() as d:
                 lage, wahl = mac(name, ordner=d), dict(o.STANDARD, raytracing=strahlen, fsr4='off')
@@ -1616,7 +1629,7 @@ class Werkstatt(unittest.TestCase):
                 self.assertEqual([dict(vorher[0]).get(n) for n in ('WINMAC_M4_K_DRAIN_EVENT', 'WINMAC_M4_RT_QUEUE2')], ['0', '1' if strahlen == 'on' else None])
                 # Was ein Mac ohnehin hat, was es ohne Raytracing nicht gibt und was nur fuer andere Chips ist, aendert nichts, und der Satz sagt es
                 nichts = {n: 'nothing, this Mac does that anyway' for n in ('wait', 'no-wait', 'full-waits', 'part-waits', 'counts', 'locks')
-                          if all({'WINMAC_HAIR_ATOMIC64': '0', **dict(vorher[0])}[x] == w for x, w in u.VERSUCHE[n][0].items())}
+                          if all({'WINMAC_HAIR_ATOMIC64': '0', 'WINMAC_HAIR_ORDER': '0', **dict(vorher[0])}[x] == w for x, w in u.VERSUCHE[n][0].items())}
                 self.assertEqual(('wait' in nichts)+('no-wait' in nichts), 1)
                 self.assertEqual(('full-waits' in nichts)+('part-waits' in nichts), 1)
                 nichts.update({'one-queue': 'nothing while ray tracing is off'} if strahlen == 'off' else {})
@@ -1626,7 +1639,7 @@ class Werkstatt(unittest.TestCase):
                 nichts.update({'overlap': 'nothing, this Mac does that anyway', 'compare': 'nothing, it is only for M3 and M4'} if familie != 1009 else
                               {'compare': 'nothing while ray tracing is off'} if strahlen == 'off' else {})
                 nichts.update({} if familie and familie < M5 else {'layers': 'nothing, it is only for M1 to M4'})
-                ohne = {'WINMAC_HAIR_ATOMIC64', 'WINMAC_M4_LODBIAS', 'WINMAC_METAL_ALIAS_OWN', 'WINMAC_M4_RT_ECKEN', 'WINMAC_M4_RT_NIE', 'WINMAC_M4_RAY_START', 'WINMAC_M4_TURNS'}
+                ohne = {'WINMAC_HAIR_ATOMIC64', 'WINMAC_HAIR_ORDER', 'WINMAC_M4_LODBIAS', 'WINMAC_METAL_ALIAS_OWN', 'WINMAC_M4_RT_ECKEN', 'WINMAC_M4_RT_NIE', 'WINMAC_M4_RAY_START', 'WINMAC_M4_TURNS'}
                 for versuch, (schalter, was, _) in u.VERSUCHE.items():
                     e, gilt, fenstersatz, benchmarksatz, text = stelle(versuch)
                     # Bei den Schranken hatte vorher nur ein M3 oder M4 je etwas anderes als 1, um die Ecken geht es nur mit Raytracing, eigene Wege durch FSR 4 gibt es nur mit ihm, und Platz

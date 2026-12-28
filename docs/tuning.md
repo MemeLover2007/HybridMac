@@ -257,11 +257,12 @@ Some switches for the graphics chip depend on which one it is. HybridMac's windo
 | `WINMAC_METAL4_TBDR_OVERLAP` | `0` | `0` | `1` | What a pass that draws waits for: with all it does, or often only with its pixels (below) |
 | `WINMAC_M4_SHADOW_OVERLAP` | `2` | `2` | `2` | Whether the programs that pick what to draw next wait only for the corners of the pass ahead of them: behind shadow maps with `1`, behind others too with `2`. It does something only with a `1` in the row above, and with a list of passes where this is safe, which "Make native" makes |
 | `WINMAC_HAIR_ATOMIC64` | not set | `1` | `1` | Whether hair, leaves and fences are drawn with an instruction of the chip instead of locks |
+| `WINMAC_HAIR_ORDER` | `1` | not set | not set | Whether the chip draws their layers one after the other where it has no such instruction, instead of locks |
 | `WINMAC_M4_HANDOFF_GATE` | `2` | `2` | `2` | Whether the queues of the chip wait there for each other, or get their work only when what it waits for is done (section 6) |
 | `WINMAC_M4_TURNS` | not set | `2` | not set | Whether the work with ray tracing programs goes to the main queue only when what comes before it is done (section 6) |
 
 A chip that HybridMac does not know gets what an M5 gets, but the locks for hair. Shaders that are ready stay valid with every value, except that "Make native" makes those for hair once more
-when `WINMAC_HAIR_ATOMIC64` changes.
+when `WINMAC_HAIR_ATOMIC64` or `WINMAC_HAIR_ORDER` changes.
 
 ### Memory with two addresses (`WINMAC_M4_VIS_ALIAS`)
 
@@ -540,14 +541,14 @@ see whether it matters.
 | `mesh-passes` | `WINMAC_M4_MESH_PASSES=1` | **M1 and M2 only.** Draws with mesh shaders and other draws never share a pass: where one follows the other it is parted. No wait goes away | These two chips calculate mesh shaders beside the pass, and in another project some of them stood still in passes with both kinds. A guess, see the heading for this switch in section 6 | Not measured, and not on an M5: we have no M1 or M2 |
 | `counts` | `WINMAC_METAL_DIRECT_INDIRECT_COMPUTE=1` | The pass is not parted before the chip reads how many groups a program has (see above) | Every Mac does that by now, so it changes nothing. The name stays for those who still have it on | Nothing we could measure |
 | `clean` | `WINMAC_M4_VIS_ALIAS=0`, `WINMAC_METAL_DIRECT_INDIRECT_COMPUTE=1`, `WINMAC_DRAIN_BEFORE` without `:cut`, `WINMAC_METAL_BUF_HEAP_MB=256`, and with ray tracing `WINMAC_M4_RT_ECKEN=1` | No barrier empties the caches of the chip any more, the processor waits at the place above, buffers lie together in larger pieces, and broken corners of ray tracing triangles are repaired before they go into a structure | On an M4 Max the original WinMac had 29 errors of the chip in 2.8 minutes with the first switch at `1`, and none in 3.2 minutes with `0` (counted by a player there). **Nobody has played with all five together yet.** Every Mac has the second one anyway, so up to three other things change with the first. Parts of the picture may show old data, see the table for `WINMAC_M4_VIS_ALIAS` above | About 1 ms from one frame to the next, for the wait |
-| `as-before` | 31 of them, see below the table | The graphics chip gets its work as in version 2026-12-26-6: what came for it since is off, repairs too. **HDR, Anti-lag and AMD Redstone are off with it**, whatever the window says | An M4 Max dropped out far more often with version 2026-12-27 than before (the numbers stand above). If it is not calmer with this, the reason is not in what came with that version | Up to about 1 ms of the chip a frame, and 2 ms of processor time |
+| `as-before` | 32 of them, see below the table | The graphics chip gets its work as in version 2026-12-26-6: what came for it since is off, repairs too. **HDR, Anti-lag and AMD Redstone are off with it**, whatever the window says | An M4 Max dropped out far more often with version 2026-12-27 than before (the numbers stand above). If it is not calmer with this, the reason is not in what came with that version | Up to about 1 ms of the chip a frame, and 2 ms of processor time |
 | `alias` | `WINMAC_M4_VIS_ALIAS=2` on an M3 or M4, `1` on an M1 or M2 | More barriers empty the caches of the chip, as before version 2026-12-27 | If your Mac drops out more often with it, the barriers are the reason | Nothing, an M5 does that anyway |
 | `one-address` | `WINMAC_M4_VIS_ALIAS=3`, `WINMAC_METAL_ALIAS_OWN=1` | Every byte of the game has one address on the chip, and hardly any barrier has to empty its caches (see above) | M1 to M4 do that anyway. For an M5 or M6 that drops out | Nothing we could measure |
 | `tables` | `WINMAC_SLOT_BULK=0`, `WINMAC_SLOT_LATE=0` | Every draw writes the tables of the shaders itself again | Writing them in one piece came with version 2026-12-27. This takes back that one thing | About 2 ms of processor time a frame |
 | `rules` | `WINMAC_SHADER_STEPS_OFF` | "Make native" leaves out four steps of the optimizers: `grenze`, `licht`, `maske`, `raute` | They came with version 2026-12-27, too. This takes back only them | Up to about 1 ms of the chip a frame |
 | `no-wake` | `WINMAC_M4_WAKE=0` | macOS is not made to look at the chip again when nothing has come back from it for 50 ms (section 6) | On M4 Max with version 2026-12-27, six dropouts were over after 125 to 144 ms, each 8 to 27 ms after we had asked macOS for the second time. Before that version they took 507 to 554 ms (counted in session logs). So asking changes how a dropout ends. This shows whether it also changes how often they come | Nothing, but a stop may last longer |
-| `locks` | `WINMAC_HAIR_ATOMIC64=0` | Hair, leaves and fences are drawn with locks again (next heading) | If hair is missing on your Mac, or leaves and fences have holes. We have not seen that | The chip can stand still again |
-| `atomic64` | `WINMAC_HAIR_ATOMIC64=1` | **M2 only.** Hair, leaves and fences are drawn with an instruction of the chip instead of locks (next heading) | M3 and newer do that anyway, and an M1 cannot. macOS 27.2 allows it on an M2 (read in it), but nobody has tried it there. If the version you have does not allow it on an M2, the answer says so. Click "Make native" once: until then the game makes these shaders while you play | Not measured, and not on an M5: we have no M2 |
+| `locks` | `WINMAC_HAIR_ATOMIC64=0`, `WINMAC_HAIR_ORDER=0` | Hair, leaves and fences are drawn with locks again (next heading) | If hair is missing on your Mac, or leaves and fences have holes. We have not seen that | The chip can stand still again |
+| `atomic64` | `WINMAC_HAIR_ATOMIC64=1` | **M2 only.** Hair, leaves and fences are drawn with an instruction of the chip instead of one layer after the other (next heading) | M3 and newer do that anyway, and an M1 cannot. macOS 27.2 allows it on an M2 (read in it), but nobody has tried it there. If the version you have does not allow it on an M2, the answer says so. Click "Make native" once: until then the game makes these shaders while you play | Not measured, and not on an M5: we have no M2 |
 | `layers` | `WINMAC_METAL_ATOMIC_LAYERS=0` | **M1 to M4 only, and not against dropouts.** Textures of many layers, for fog and light in the air, are made as before version 2026-12-28-3 (section 6) | If you see long black rectangles in the sky. We do not know whether they come from this. Parts of the fog and of that light may be missing with it | Nothing, an M5 does not need them |
 | `textures` | `WINMAC_SECOND_LODBIAS=full` | **Not against dropouts.** Textures are read at the finer level that the title asks for in a second place (section 6) | If lettering, cloth and roads look soft to you. Fine patterns, such as grilles, can flicker more with it. So look at a place you know with it and without it, and tell us what you like better | Not measured |
 
@@ -556,7 +557,7 @@ see whether it matters.
 `WINMAC_M4_ROW_WAIT`, `WINMAC_M4_COUNTS_CLEAR`, `WINMAC_M4_MARKS_AFTER_ERROR`, `WINMAC_SLOT_BULK`, `WINMAC_SLOT_LATE`, `WINMAC_CONSERVATIVE_RASTER`, `WINMAC_CLOUD_MOTION`,
 `WINMAC_WATER_FLOW`, `WINMAC_METALFX_FG_DISPLAYS`, `WINMAC_METALFX_FG_MARKS`, `WINMAC_METALFX_FG_PACING`, `WINMAC_M4_MESH_OWN_COUNT`, `WINMAC_METAL_WHOLE_PRIMITIVES`,
 `WINMAC_METAL_ATOMIC_LAYERS`, `WINMAC_M4_LODBIAS`, `WINMAC_METAL_ALIAS_OWN`, `WINMAC_M4_RT_ECKEN`, `WINMAC_M4_RT_NIE`,
-`WINMAC_M4_RAY_START` and `WINMAC_M4_TURNS`. FSR 4 goes its usual way and not the one that was fastest on your Mac (`WINMAC_FSR4_WAYS`),
+`WINMAC_M4_RAY_START`, `WINMAC_M4_TURNS` and `WINMAC_HAIR_ORDER`. FSR 4 goes its usual way and not the one that was fastest on your Mac (`WINMAC_FSR4_WAYS`),
 and "Make native" leaves out the eight steps of the optimizers that are new since (`WINMAC_SHADER_STEPS_OFF`). HDR was off by itself then, and Anti-lag and AMD Redstone did not exist. A test
 compares all of it with the starter of that version, switch for switch. Some of what is off is there to keep the chip from standing still, so **with `as-before` it may stand still more often**:
 for finding out, not for playing. The sound, the log and the menus stay as they are, and so do repairs that have no switch. One repair that has a switch stays, too: 17 programs keep their bounds checks on an M5 and
@@ -571,20 +572,38 @@ with the same settings. The line `Dropouts` in the summary of the session log ha
 time in 20, 15 minutes one time in 100, 20 minutes one time in 400. One dropout during the trial is enough to know that this alone does not end them. The four minutes of
 the benchmark show what it costs, and say nothing about dropouts.
 
-### Hair, leaves and fences (`WINMAC_HAIR_ATOMIC64`)
+### Hair, leaves and fences (`WINMAC_HAIR_ATOMIC64`, `WINMAC_HAIR_ORDER`)
 
 Here many thin layers lie over each other, and each pixel has to keep the nearest one.
 
-| Value | How | Who gets it |
-|---|---|---|
-| `0` | Programs that want to write the same pixel stand in line at a lock. On no chip before the M6 does Apple promise that such a line moves on. In 8 of 10 session logs from M4 Max some programs gave up waiting (counted), and in the original project an M3 Max stood still for 5 to 20 seconds | M1 and M2 |
-| `1` | The chip keeps the nearest one with an instruction of its own, and nobody waits. In that project an M3 Max then stood still for 0.55 seconds at most. The picture is the same bit for bit | M3 and newer |
+| `WINMAC_HAIR_ATOMIC64` | `WINMAC_HAIR_ORDER` | How | Who gets it |
+|---|---|---|---|
+| `1` | `0` or `1` | The chip keeps the nearest one with an instruction of its own, and nobody waits. In the original project an M3 Max then stood still for 0.55 seconds at most. The picture is the same bit for bit | M3 and newer |
+| `0` | `1` | The chip draws the layers of a pixel one after the other. A program looks at what is there, keeps the nearer one, and only then the next begins. Nobody stands at a lock, and nobody gives up. This picture is the same, too | M1 and M2 |
+| `0` | `0` | Programs that want to write the same pixel stand in line at a lock. On no chip before the M6 does Apple promise that such a line moves on. In 8 of 10 session logs from M4 Max some programs gave up waiting (counted), and in that project an M3 Max stood still for 5 to 20 seconds | Only the trials `locks` and `as-before`, and a chip that HybridMac does not know |
 
 "Make native" makes these shaders once more after a change, the others stay.
 
-**On an M2, `1` is only for a try** (`./Start.command trial atomic64`). By Apple's table an M2 has the instruction under macOS, and Apple's compiler makes a small program with it for an M2 and an M2 Pro (tried
-without such a Mac), but nobody has run it on one. So the game builds that small program first. If that fails, the locks stay, and the log says why behind `WINMAC_HAIR_ATOMIC64=1 does nothing`. An M1 does not
-have the instruction.
+**What the chips of an M1 and an M2 make of it.** Two small test apps of ours drew many such layers, on an M1 in an iPad and on an A15 in an iPhone, a relative of the M2. That was outside the game, and
+nobody has measured it on a Mac with an M1 or M2 yet. The first app is a smaller test with programs that we wrote for Metal. The second one takes a program of ours through every step that the programs of the
+game take.
+
+| Measured, in milliseconds | M1, locks | M1, one after the other | A15, locks | A15, one after the other |
+|---|---|---|---|---|
+| First app (smaller test), longest piece of work in 45 seconds | 38.8 | 3.9 | 10.1 | 9.4 |
+| Second app, longest piece of work in 25 seconds | 37.3 | 11.3 | 70.7 | 16.3 |
+| Second app, 32 layers that fill the whole picture | 100 | 21 | 138 | 32 |
+
+macOS ends a draw whose pixels take about 50 ms ([macos.md](macos.md)). With locks, 140 of 1,400 pieces of work took longer than that in the second app on the A15. In the first one on the M1, 271 programs gave
+up waiting with locks, and what such a program draws can be missing. One after the other neither happened. No pixel was wrong in the pictures the apps checked (every seventh in the long tests), and no chip
+reported an error.
+
+**It can be tried on every chip** with `WINMAC_HAIR_ORDER=1` and `WINMAC_HAIR_ATOMIC64=0`. Where the instruction is in use, `WINMAC_HAIR_ORDER` does nothing. The log says once whether it is on, then how many
+programs go in order and how many keep their locks. A few keep them: programs that calculate and do not draw, one that needs the old value, and draws with several samples a pixel or into several layers.
+
+**On an M2, `WINMAC_HAIR_ATOMIC64=1` is only for a try** (`./Start.command trial atomic64`). By Apple's table an M2 has the instruction under macOS, and Apple's compiler makes a small program with it for an M2
+and an M2 Pro (tried without such a Mac), but nobody has run it on one. So the game builds that small program first. If that fails, the chip goes on drawing the layers one after the other, and the log says why
+behind `WINMAC_HAIR_ATOMIC64=1 does nothing`. An M1 does not have the instruction.
 
 ## 6. Picture and speed
 

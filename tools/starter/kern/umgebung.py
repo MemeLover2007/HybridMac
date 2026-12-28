@@ -375,6 +375,10 @@ WARTEN = ABGEBEN.partition(':')[0]
 # HAIR_ATOMIC64  Haar, Blaetter und Zaeune behalten je Bildpunkt den naechsten Wert. Unsere Programme stellten sich dafuer je Bildpunkt vor einem Schloss an, und Apple sagt auf keinem Chip
 #                vor dem M6 zu, dass so eine Schlange weiterkommt. Auf M4 Max gaben dort in 8 von 10 Protokollen Programme auf. Im urspruenglichen Projekt stand ein M3 Max damit 5 bis 20 s
 #                still, ohne die Schloesser hoechstens 0,55 s. Ab M3 nimmt unser Programm den Befehl der Karte dafuer (hair_atomic.rs), das Ergebnis ist dasselbe
+# HAIR_ORDER     Dasselbe fuer M1 und M2, die den Befehl nicht haben oder bei denen ihn noch niemand geprueft hat: Die Karte zeichnet an diesen Stellen die Flaechen eines Bildpunkts der Reihe
+#                nach, und niemand steht mehr an einem Schloss (hair_order.rs). In zwei kleinen Test-Apps von uns, ausserhalb des Spiels, war auf einem M1 (iPad) und einem A15 jeder Punkt
+#                richtig, und der laengste Auftrag dauerte so 11 und 16 ms statt 39 und 71 ms mit Schloessern. macOS beendet Zeichnungen, deren Punkte rund 50 ms brauchen. Hat ein M2
+#                mit "trial atomic64" den Befehl, tut das hier nichts
 # HANDOFF_GATE   Keine Schlange der Karte wartet dort mehr auf eine andere: Die Bruecke haelt zurueck, was noch nicht darf. Vorher warteten ab und zu zwei aufeinander, und das Bild
 #                stand rund vier Sekunden
 # TURNS          2: Der Auftrag mit den Strahlen-Programmen und die zwei dahinter gehen erst zur Karte, wenn der davor fertig ist. Sonst liegt der naechste schon bereit, waehrend sie noch
@@ -393,6 +397,7 @@ KARTE = {
     'WINMAC_METAL4_TBDR_OVERLAP':           ('0',     '0',     '1'),
     'WINMAC_M4_SHADOW_OVERLAP':             ('2',     '2',     '2'),
     'WINMAC_HAIR_ATOMIC64':                 (None,    '1',     '1'),
+    'WINMAC_HAIR_ORDER':                    ('1',     None,    None),
     'WINMAC_M4_HANDOFF_GATE':               ('2',     '2',     '2'),
     'WINMAC_M4_TURNS':                      (None,    '2',     None)}
 
@@ -422,7 +427,7 @@ DAVOR = {'WINMAC_M4_VIS_ALIAS': '2', 'WINMAC_DRAIN_BEFORE': ABGEBEN, 'WINMAC_MET
                           'WINMAC_M4_MARKS_AFTER_ERROR', 'WINMAC_SLOT_BULK', 'WINMAC_SLOT_LATE', 'WINMAC_CONSERVATIVE_RASTER', 'WINMAC_CLOUD_MOTION', 'WINMAC_WATER_FLOW',
                           'WINMAC_METALFX_FG_DISPLAYS', 'WINMAC_METALFX_FG_MARKS', 'WINMAC_METALFX_FG_PACING',
                           'WINMAC_M4_MESH_OWN_COUNT', 'WINMAC_METAL_WHOLE_PRIMITIVES', 'WINMAC_METAL_ATOMIC_LAYERS', 'WINMAC_M4_LODBIAS',
-                          'WINMAC_METAL_ALIAS_OWN', 'WINMAC_M4_RT_ECKEN', 'WINMAC_M4_RT_NIE', 'WINMAC_M4_RAY_START', 'WINMAC_M4_TURNS'), '0')}
+                          'WINMAC_METAL_ALIAS_OWN', 'WINMAC_M4_RT_ECKEN', 'WINMAC_M4_RT_NIE', 'WINMAC_M4_RAY_START', 'WINMAC_M4_TURNS', 'WINMAC_HAIR_ORDER'), '0')}
 VERSUCHE = {
     'compare': ({'WINMAC_M4_TRIAL': '30:asis,noturns,calm+turns', 'WINMAC_M4_TRIAL_OUT': '0'},
                 'every 30 seconds the game changes between three ways to trace rays: the usual one, one with less waiting and one with every extra wait we have for it. The session log counts the dropouts of '
@@ -454,9 +459,9 @@ VERSUCHE = {
                'about 2 ms of processor time a frame'),
     'rules': ({SCHRITTE: 'grenze,licht,maske,raute'}, 'the shaders are made without four steps that came with version 2026-12-27', 'up to about 1 ms a frame'),
     'no-wake': ({'WINMAC_M4_WAKE': '0'}, 'nobody makes macOS look at the graphics chip again when nothing has come back from it for a while', 'nothing, but a stop may last longer'),
-    'locks': ({'WINMAC_HAIR_ATOMIC64': '0'}, 'hair, leaves and fences are drawn with locks, as up to version 2026-12-28',
+    'locks': ({'WINMAC_HAIR_ATOMIC64': '0', 'WINMAC_HAIR_ORDER': '0'}, 'hair, leaves and fences are drawn with locks, as in earlier versions',
               'stops of up to half a second where many people are close, and it can stop the graphics chip'),
-    'atomic64': ({'WINMAC_HAIR_ATOMIC64': '1'}, 'hair, leaves and fences are drawn with an instruction of the graphics chip instead of locks', None),
+    'atomic64': ({'WINMAC_HAIR_ATOMIC64': '1'}, 'hair, leaves and fences are drawn with an instruction of the graphics chip instead of one layer after the other', None),
     'layers': ({'WINMAC_METAL_ATOMIC_LAYERS': '0'}, 'textures of many layers, for fog and light in the air, are made as before version 2026-12-28-3. Parts of the fog and of that light may be missing then',
                'nothing, an M5 does not need them'),
     'textures': ({'WINMAC_SECOND_LODBIAS': 'full'}, 'textures are read at the finer level that the game asks for in a second place. Fine patterns can flicker more with it', None)}
@@ -471,7 +476,7 @@ NUR_FUER = {'compare': ((1009,), 'M3 and M4', lambda f: kennt(f.so, '[winmac-tri
 VON_SELBST = {SCHRITTE: '', 'WINMAC_M4_MESH_PASSES': '0', 'WINMAC_HAIR_ATOMIC64': '0', 'WINMAC_M4_ROW_WAIT': '1', 'WINMAC_M4_COUNTS_CLEAR': '1', 'WINMAC_M4_MARKS_AFTER_ERROR': '10',
               'WINMAC_METALFX_FG_DISPLAYS': '1', 'WINMAC_METALFX_FG_MARKS': '1', 'WINMAC_METALFX_FG_PACING': '1',
               'WINMAC_M4_MESH_OWN_COUNT': '1', 'WINMAC_METAL_WHOLE_PRIMITIVES': '1', 'WINMAC_METAL_ATOMIC_LAYERS': '1', 'WINMAC_M4_LODBIAS': '0', 'WINMAC_SECOND_LODBIAS': '0',
-              'WINMAC_METAL_ALIAS_OWN': '0', 'WINMAC_M4_RT_NIE': '0', 'WINMAC_M4_RAY_START': '0', 'WINMAC_M4_TURNS': '0'}
+              'WINMAC_METAL_ALIAS_OWN': '0', 'WINMAC_M4_RT_NIE': '0', 'WINMAC_M4_RAY_START': '0', 'WINMAC_M4_TURNS': '0', 'WINMAC_HAIR_ORDER': '0'}
 # Und was es nur mit Raytracing gibt: Ohne stellt ein Versuch das nicht um
 NUR_MIT_STRAHLEN = {'WINMAC_M4_RT_ECKEN': '0', 'WINMAC_M4_TRIAL': '', 'WINMAC_M4_TRIAL_OUT': '3'}
 

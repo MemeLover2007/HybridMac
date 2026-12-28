@@ -495,10 +495,10 @@ def stand(name, wert, wahl, lage=None):
             neu += ' On an M5 Pro each made picture takes the graphics chip %s ms here, and %s ms at 1080p.' % (REDSTONE_ZEIT[wahl['output']], REDSTONE_ZEIT['1080p'])
         if laenger or neu:
             return UNTESTED, ' '.join(x for x in (laenger, neu) if x)
-    if name == 'frame_generation' and wert != 'off' and neue_groesse(wahl):
-        return UNTESTED, NIE_SO_GESPIELT
-    if name == 'frame_generation' and wert != 'off' and wahl['frame_rate'] != '30':
-        return UNTESTED, 'It was only driven with a frame rate of 30.'
+    if name == 'frame_generation' and wert != 'off':
+        rat = lage.metalfx_kostet(wahl['output']) if lage is not None else ''
+        neu = NIE_SO_GESPIELT if neue_groesse(wahl) else 'It was only driven with a frame rate of 30.' if wahl['frame_rate'] != '30' else ''
+        return UNTESTED if neu else TESTED, ' '.join(x for x in (rat, neu) if x)
     if name == 'frame_rate_shown' and wert != 'max':
         return UNTESTED, '%d of them are real%s.%s One short run with 40 so far.' % (
             int(wert)//2, ', so the controls react more slowly'*(int(wert) <= 40), ' Above 60 only on a screen with more than 60 Hz.'*(int(wert) > 60))

@@ -21750,7 +21750,8 @@ static NTSTATUS make_sampler(void *p)
         d.borderColor = (MTLSamplerBorderColor)a->border;
         d.normalizedCoordinates = (a->normalized & 0xff) != 0;
         if ((a->normalized >> 8) & 3) d.reductionMode = (MTLSamplerReductionMode)((a->normalized >> 8) & 3);   // WINMAC_M4_MINMAX
-        if ((a->normalized >> 16) & 0xffff) d.lodBias = (float)(int16_t)((a->normalized >> 16) & 0xffff) / 64.0f;   // WINMAC_M4_LODBIAS
+        if (@available(macOS 26.0, *))      // every M5 has it; somebody may set the switch elsewhere
+            if ((a->normalized >> 16) & 0xffff) d.lodBias = (float)(int16_t)((a->normalized >> 16) & 0xffff) / 64.0f;   // WINMAC_M4_LODBIAS
         d.supportArgumentBuffers = YES;
         id<MTLSamplerState> s = [device newSamplerStateWithDescriptor:d];
         if (!s) return 0;

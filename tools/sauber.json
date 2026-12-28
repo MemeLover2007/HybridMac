@@ -111,6 +111,10 @@
    "sum": "819d30b82bea",
    "why": "a colour copy of the layer around the FSR 4 runtime (winmac_color), from the public WinMac v0.1.4 and later"
   },
+  "tools/macos/tests/sampler-bias.sh": {
+   "sum": "611d1b15be11",
+   "why": "our own program of the check of a sampler's bias: it reads one point of a texture whose levels hold their own number"
+  },
   "tools/macos/fsr4/tune.sh": {
    "sum": "a9c0a571ecbb",
    "why": "the made-up scene for the measurement of our own ways through FSR 4"

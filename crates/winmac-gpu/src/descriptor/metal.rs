@@ -5420,13 +5420,20 @@ fn shared_sampler_id(key: SamplerKey) -> Option<u64> {
     Some(s.resource_id)
 }
 
-/// mac (`WINMAC_M4_LODBIAS=1`, off by default): on Apple10 GPUs (M5) the
-/// bridge converts shaders without `IRCompatibilityFlagSamplerLODBias`, so
-/// they never read the bias this file writes beside each heap entry, and the
+/// mac (`WINMAC_M4_LODBIAS=1`, off by default): from Apple10 on the bridge
+/// converts shaders without `IRCompatibilityFlagSamplerLODBias`, so they
+/// never read the bias this file writes beside each heap entry, and the
 /// title's `MipLODBias` is lost (softer textures). With the switch the bias
 /// goes into the Metal sampler itself (`MTLSamplerDescriptor.lodBias`, macOS
 /// 26; Apple keeps 6 fraction bits, range -16 to 15.98) and the entry's own
-/// is 0. Returns the bias in 64ths. Each value the title uses is said once.
+/// is 0. That holds for static samplers too: a converted shader reads them
+/// from [`static_sampler_table`] and has none built in. No shader changes.
+/// The chip then adds the bias to every read, as D3D12 does. The converter's
+/// code for older chips leaves it out where the program gives the gradients
+/// itself (`SampleGrad`, every `Sample` of a compute program) and in
+/// `CalculateLevelOfDetail` (measured, tools/macos/tests/sampler-bias.sh).
+/// Returns the bias in 64ths. Each value the title uses is said once, with
+/// who adds it.
 fn native_bias(bits: u32) -> Option<i16> {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     static SAID: Mutex<Vec<u32>> = Mutex::new(Vec::new());
@@ -5436,10 +5443,17 @@ fn native_bias(bits: u32) -> Option<i16> {
         let mut said = SAID.lock().unwrap_or_else(|e| e.into_inner());
         if said.len() < 64 && !said.contains(&bits) {
             said.push(bits);
-            tracing::info!(bias = value, applied = on, "a sampler of the title's with a level-of-detail bias");
+            let family = std::env::var("WINMAC_METAL_GPU_FAMILY").ok().and_then(|f| f.trim().parse::<u32>().ok());
+            let by = match family {
+                _ if on => "the sampler",
+                Some(..1010) => "the shaders",
+                Some(_) => "nothing",
+                None => "the shaders up to an M4, nothing from an M5 on",
+            };
+            tracing::info!(bias = value, by, "a sampler of the title's with a level-of-detail bias");
         }
     }
-    on.then(|| if value.is_finite() { (value * 64.0).round().clamp(-1024.0, 1023.0) as i16 } else { 0 })
+    on.then(|| super::bias_in_64ths(value))
 }
 
 /// LOD bias is per heap entry. The Metal descriptor never consumes word 4
@@ -5605,9 +5619,8 @@ fn sampler_args(w: &[u32; 13]) -> SamplerArgs {
         lod_min: u64::from(w[11]),
         lod_max: u64::from(w[12]),
         border,
-        // The bridge reads the reduction from bits 8 and 9 and the native
-        // bias (64ths, signed) from bits 16 to 31 (`sampler_entry`).
-        normalized: 1 | reduction << 8 | u64::from(w[4] & 0xffff) << 16,
+        // With the native bias, if there is one (`sampler_entry`).
+        normalized: super::sampler_word(reduction, w[4]),
         ..Default::default()
     }
 }

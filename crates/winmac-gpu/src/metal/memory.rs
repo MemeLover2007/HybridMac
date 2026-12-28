@@ -4909,6 +4909,194 @@ mod tests {
         }
     }
 
+    /// `WINMAC_METAL_ALIAS_OWN`: the title's pool is wrapped once, in steps nothing is wired of before it is used. A buffer over
+    /// two of them has one address. What was read there and never written is counted where it is now, also in a step whose Metal
+    /// buffer went and came again. All of it goes with the reservation, and the next one there has buffers over its own memory.
+    #[test]
+    fn the_pools_own_memory_is_wrapped_once_and_goes_with_its_reservation() {
+        let name = "the_pools_own_memory_is_wrapped_once_and_goes_with_its_reservation";
+        let Some(m) = super::super::metal() else {
+            println!("SKIPPED {name}: no Metal bridge");
+            return;
+        };
+        use super::super::{given, poolheap};
+        use windows_sys::Win32::System::Memory::{MEM_COMMIT, MEM_RELEASE, MEM_RESERVE, PAGE_READWRITE, VirtualAlloc, VirtualFree};
+        const STEP: usize = 4 << 20;
+        const LEN: usize = 3 * STEP + (3 << 16);
+        let _one = given::alone();
+        poolheap::OWN_HERE.set(Some(true));
+        let commit = |at: usize| unsafe { VirtualAlloc(at as *const _, LEN, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE) } as usize;
+        let reserve = |at: usize, len: usize| {
+            poolheap::reservation(at, len, 0x2040_2000, 0x23, 0x2404, false);
+            poolheap::own_reserved(at, len);
+        };
+        let base = commit(0);
+        assert_ne!(base, 0);
+        let steps = || -> Vec<(usize, usize, bool)> {
+            let map = WRAPS.read().unwrap_or_else(|e| e.into_inner());
+            map.range(base..base + LEN).map(|(&at, w)| (at - base, w.len, w.is_lazy_unresident())).collect()
+        };
+        let before = homes();
+        reserve(base, LEN);
+        assert_eq!(steps(), [(0, STEP, true), (STEP, STEP, true), (2 * STEP, STEP, true), (3 * STEP, 3 << 16, true)]);
+
+        // Over the first edge: one address for whatever is asked, and only the steps under it are used.
+        let over = ((base + STEP - 0x2_0000) as u64, 0x4_0000u64);
+        crate::shadow::register(0x7003_0000, over.0, over.1);
+        let p = translate(over.0 + 0x100, 4).expect("wrapped");
+        let q = translate((base + STEP) as u64, 0x100).expect("wrapped");
+        assert_eq!((q.handle, q.gpu), (p.handle, p.gpu + 0x1_ff00));
+        assert_eq!(homes(), (before.0 + 1, before.1 + 0x4_0000));
+        assert_eq!(steps().iter().map(|s| s.2).collect::<Vec<_>>(), [false, false, true, true]);
+        given::mark(p.gpu, 0x1000, given::Use::To);
+        given::mark(p.gpu, 0x1200, given::Use::View);
+
+        // In the first step alone, written and read whole; and in the third one, whose buffer goes unused and comes again.
+        let (low, far) = ((base as u64 + 0x1_0000, 0x2_0000u64), ((base + 2 * STEP) as u64 + 0x8000, 0x8000u64));
+        crate::shadow::register(0x7003_1000, low.0, low.1);
+        crate::shadow::register(0x7003_2000, far.0, far.1);
+        let at_low = translate(low.0, low.1).expect("wrapped").gpu;
+        given::mark(at_low, low.1, given::Use::To);
+        given::mark(at_low, low.1, given::Use::View);
+        assert_eq!(unwritten(base, base + LEN), (0x2_1200, vec![(over.0, over.1, 0x200)]));
+        // (As [`transition_cold_step_in_map`] does it where `WINMAC_METAL_LAZY_STEP_MB` is 4.)
+        let old = {
+            let mut map = WRAPS.write().unwrap_or_else(|e| e.into_inner());
+            let w = map.get_mut(&(base + 2 * STEP)).expect("a step");
+            let backing = Arc::new(LazyBacking::new_cold_reaped(base + 2 * STEP, STEP));
+            assert!(w.id.is_none_or(|id| super::super::pages::replace_if_unexposed(id, backing.clone())));
+            (w.gpu, w.backing) = (0, Some(backing));
+            std::mem::take(&mut w.handle)
+        };
+        bury(old);
+        assert_eq!(unwritten(base, base + LEN).0, 0x2_1200);
+        given::mark(translate(far.0, 0x800).expect("wrapped again").gpu, 0x800, given::Use::View);
+        assert_eq!(unwritten(base, base + LEN), (0x2_1a00, vec![(over.0, over.1, 0x200), (far.0, far.1, 0x800)]));
+
+        // Given back while the title still has its buffers: no step, no span, no home.
+        unwrap(base, 0);
+        poolheap::own_released(base);
+        assert!(steps().is_empty() && translate(low.0, 4).is_none() && !poolheap::own_at(base, 1 << 16));
+        assert!(!spans_overlap(&SPANS.read().unwrap_or_else(|e| e.into_inner()), base, LEN));
+        assert_eq!(homes(), before);
+        for (id, at) in [(0x7003_0000, over.0), (0x7003_1000, low.0), (0x7003_2000, far.0)] {
+            crate::shadow::unregister(id, at);
+        }
+        // SAFETY: ours, no longer used.
+        unsafe { VirtualFree(base as *mut _, 0, MEM_RELEASE) };
+
+        // A shorter pool at the same addresses, if they are given again: what the GPU reads there is what is there now.
+        if commit(base) == base {
+            reserve(base, STEP + (1 << 16));
+            assert_eq!(steps(), [(0, STEP, true), (STEP, 1 << 16, true)]);
+            // Nobody has read there yet, whatever was read at the GPU's addresses it may have again.
+            crate::shadow::register(0x7003_3000, low.0, low.1);
+            translate(low.0, low.1).expect("wrapped");
+            assert_eq!(unwritten(base, base + LEN), (0, vec![]));
+            crate::shadow::unregister(0x7003_3000, low.0);
+            let words = |at: usize| at as *mut u32;
+            // SAFETY: committed above, and used by nobody else.
+            unsafe { words(base + STEP).write_volatile(0x0bad_cafe) };
+            let (from, to) = (translate((base + STEP) as u64, 4).expect("wrapped"), translate(base as u64 + 0x100, 4).expect("wrapped"));
+            let mut s = super::super::Stream::default();
+            s.copy((from.handle, from.offset), (to.handle, to.offset), 4);
+            let serial = m.submit(&mut s).expect("submitted");
+            assert!(m.wait(serial, std::time::Duration::from_secs(5)) >= serial);
+            // SAFETY: as above, and the GPU has finished.
+            assert_eq!(unsafe { words(base + 0x100).read_volatile() }, 0x0bad_cafe);
+            unwrap(base, 0);
+            poolheap::own_released(base);
+            assert!(steps().is_empty());
+            // SAFETY: ours, no longer used.
+            unsafe { VirtualFree(base as *mut _, 0, MEM_RELEASE) };
+        } else {
+            println!("{name}: the addresses were not given again");
+        }
+        poolheap::reservation(base, LEN, 0, 0, 0, false);
+        poolheap::OWN_HERE.set(None);
+    }
+
+    /// A new buffer has none of the marks of the one that was at its GPU address before.
+    #[test]
+    fn a_buffer_at_a_used_address_begins_without_marks() {
+        let name = "a_buffer_at_a_used_address_begins_without_marks";
+        let Some(m) = super::super::metal() else {
+            println!("SKIPPED {name}: no Metal bridge");
+            return;
+        };
+        use super::super::given;
+        use windows_sys::Win32::System::Memory::{MEM_COMMIT, MEM_RELEASE, MEM_RESERVE, PAGE_READWRITE, VirtualAlloc, VirtualFree};
+        const LEN: usize = 1 << 20;
+        let _one = given::alone();
+        // SAFETY: fresh pages.
+        let at = unsafe { VirtualAlloc(std::ptr::null(), LEN, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE) } as usize;
+        assert_ne!(at, 0);
+        let mut had = std::collections::HashSet::new();
+        let again = (0..16)
+            .filter(|_| {
+                let made = wrap_writable(m, at, LEN, true).expect("wrapped");
+                assert_eq!(given::uses_of(std::iter::once(made.gpu), 0x1000), (0, 0));
+                given::mark(made.gpu, 0x1000, given::Use::View);
+                m.release(made.handle);
+                !had.insert(made.gpu)
+            })
+            .count();
+        if again == 0 {
+            println!("{name}: no address was given again");
+        }
+        // SAFETY: ours, no longer used.
+        unsafe { VirtualFree(at as *mut _, 0, MEM_RELEASE) };
+    }
+
+    /// `WINMAC_METAL_ALIAS_OWN`: elsewhere the title may show pages of a section side by side that do not follow each other in it.
+    /// A buffer over them has a span then, and with the switch that is its one address, not the section's at one time and the
+    /// span's at another. Pages that do follow each other need none.
+    #[test]
+    fn a_buffer_over_views_of_pages_has_one_address_with_the_pools_own_memory() {
+        let name = "a_buffer_over_views_of_pages_has_one_address_with_the_pools_own_memory";
+        if super::super::metal().is_none() || !crate::watch::rosetta() {
+            println!("SKIPPED {name}: no Metal bridge, or no Rosetta mach_vm_remap");
+            return;
+        }
+        use super::super::{given, poolheap};
+        use windows_sys::Win32::System::Memory::{MEM_COMMIT, MEM_RELEASE, MEM_RESERVE, PAGE_READWRITE, VirtualAlloc, VirtualFree};
+        const PAGE: usize = 64 << 10;
+        let _one = given::alone();
+        let heap = crate::alias::MetalPhysicalHeap::new(4 * PAGE).expect("MetalPhysicalHeap");
+        for own in [false, true] {
+            poolheap::OWN_HERE.set(Some(own));
+            // SAFETY: fresh pages to remap onto `heap`.
+            let base = unsafe { VirtualAlloc(std::ptr::null(), 5 * PAGE, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE) } as usize;
+            assert_ne!(base, 0);
+            for (view, page) in [(0, 0), (1, 2), (3, 2), (4, 3)] {
+                // SAFETY: `base + view * PAGE` is our committed view, `heap` outlives it.
+                assert!(unsafe { heap.alias_view(base + view * PAGE, page * PAGE, PAGE) });
+                let (handle, off, gpu) = heap.slice(page * PAGE);
+                wrap_slice(base + view * PAGE, PAGE, handle, off, gpu);
+            }
+            let ones = [(0x7004_0000usize, base as u64), (0x7004_1000, (base + 3 * PAGE) as u64)];
+            for (id, at) in ones {
+                crate::shadow::register(id, at, 2 * PAGE as u64);
+            }
+            let before = homes().0;
+            for ((_, at), apart) in ones.into_iter().zip([true, false]) {
+                // Over the edge, then in either page alone.
+                let whole = translate(at, 2 * PAGE as u64).expect("wrapped");
+                let same = [0x10, PAGE as u64 + 0x10].map(|k| translate(at + k, 4).expect("wrapped").gpu == whole.gpu + k);
+                assert_eq!(same, [own || !apart; 2], "own {own}, apart {apart}");
+            }
+            assert_eq!(homes().0 - before, usize::from(own));
+            for (id, at) in ones {
+                crate::shadow::unregister(id, at);
+            }
+            unwrap(base, 5 * PAGE);
+            assert_eq!(homes().0, before);
+            // SAFETY: ours, no longer used.
+            unsafe { VirtualFree(base as *mut _, 0, MEM_RELEASE) };
+        }
+        poolheap::OWN_HERE.set(None);
+    }
+
     /// Two pages of a section that do not follow each other in it, seen side by side: a span over them is a buffer of its own,
     /// so both pages have a second address then, also where the title sees one of them alone. A third page never has.
     #[test]

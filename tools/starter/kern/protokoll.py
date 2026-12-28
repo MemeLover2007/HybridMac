@@ -288,9 +288,11 @@ def protokoll_lesen(quelle, ziel, sauber, grenze):
 
 
 def tafel(p):
+    """Was neben dem Spiel aufgezeichnet wurde (monitor.py). Ging der Mac mitten darin aus, ist die letzte Zeile manchmal nur halb da: Dann fehlt sie und nicht das ganze
+    Protokoll, denn gerade dann braucht man es."""
     try:
-        with p.open(encoding='utf-8') as h:
-            return list(csv.DictReader(h, delimiter='\t'))
+        with p.open(encoding='utf-8', errors='replace') as h:
+            return list(csv.DictReader((z for z in h if z.endswith('\n') and '\0' not in z), delimiter='\t'))
     except OSError:
         return []
 

@@ -664,6 +664,19 @@ class Paket(MitLauf):
         protokoll.loeschen(self.orte)
         self.assertTrue(fremd.is_dir())
 
+    def test_der_mac_ging_mitten_im_spiel_aus(self):
+        """Von einer Aufzeichnung kam dann vielleicht nur der Anfang der letzten Zeile auf die Platte. Das haelt das Protokoll nicht auf"""
+        run, tafeln = self.lauf(bilder=400), ('ram.tsv', 'takt.tsv', 'faeden.tsv', 'karte.tsv')
+        (run/'karte.tsv').write_text('monotonic_ns\twho\tpct\n'+''.join('%d\ta web browser\t9.0\n' % (10**12+i*5*10**9) for i in range(4)))
+        ganz = {n: ((run/n).read_text(), protokoll.tafel(run/n)) for n in tafeln}
+        for riss in ('1000', '\0'*99, '1000\0\0\n', '1000000000000\tx', '1000000000000\t'):
+            for n, (text, zeilen) in ganz.items():
+                (run/n).write_text(text+riss)
+                self.assertGreater(len(zeilen), 3)
+                self.assertEqual(protokoll.tafel(run/n), zeilen)
+        s = protokoll.lesen(Path(protokoll.packen(run, self.orte)['path']))[0]
+        self.assertEqual((s['chip_shared']['samples'], s['chip_shared']['others'][0]['who']), (4, 'a web browser'))
+
 
 class Teilen(MitLauf):
     """Ein Klick nach dem Spiel: eine Meldung bei uns, fertig ausgefuellt. Verschickt wird dabei nichts"""

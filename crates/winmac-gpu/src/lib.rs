@@ -308,6 +308,9 @@ mod twin;
 // Windows.
 #[cfg(any(windows, test))]
 mod verify_plan;
+// mac: what an unordered clear with integers leaves in a normalized texture.
+#[cfg(any(windows, test))]
+mod clear_values;
 // mac: the type of a texture view against the type the program is made for, and their count
 // (`WINMAC_METAL_VIEW_KINDS`).
 #[cfg(any(windows, test))]

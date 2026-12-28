@@ -6845,7 +6845,7 @@ fn clear_unordered(this: This, cpu: u64, values: *const [u32; 4], float: bool, c
             Some(true) => 2,
         };
         let clear_vals = if !float && int_kind.is_none() {
-            vals.map(|u| (u as f32).to_bits())
+            crate::clear_values::normalized(view_format, vals).unwrap_or_else(|| vals.map(|u| (u as f32).to_bits()))
         } else {
             vals
         };
@@ -8016,6 +8016,61 @@ mod tests {
             assert_eq!(words[i], if i % 2 == 0 { 0x11223344 } else { 0x55667788 }, "word {i}");
         }
         m.release(buf.handle);
+    }
+
+    /// An unordered clear with integers leaves their low bits in the channels of a normalized texture, as D3D12's does.
+    #[test]
+    fn an_unordered_clear_with_integers_leaves_their_low_bits() {
+        let name = "an_unordered_clear_with_integers_leaves_their_low_bits";
+        let Some(m) = crate::metal::metal() else {
+            println!("SKIPPED {name}: no Metal bridge (WINMAC_METAL_DLL, WINEDLLPATH)");
+            return;
+        };
+        let out = m.new_buffer(65536).expect("a readback buffer");
+        // DXGI format, bytes a texel, the bits of its channels from the lowest on, and whether they have a sign.
+        let formats: [(u32, usize, &[u32], bool); 7] = [
+            (61, 1, &[8], false),
+            (63, 1, &[8], true),
+            (56, 2, &[16], false),
+            (58, 2, &[16], true),
+            (28, 4, &[8; 4], false),
+            (31, 4, &[8; 4], true),
+            (24, 4, &[10, 10, 10, 2], false),
+        ];
+        for (dxgi, bytes, bits, signed) in formats {
+            let t = crate::metal::texture::texture(test_texture_for(16, 16, dxgi, 1, 4)).expect("a texture");
+            let view = t.view((t.format, crate::metal::texture::kind::TWO, 0, 1, 0, 1, 0)).expect("a view");
+            let values = |i: u32| [i.wrapping_mul(0x0101_0101), !i, i.wrapping_mul(0x9e37_79b9), i >> 3];
+            let mut s = Stream::default();
+            for i in 0..256u32 {
+                let floats = crate::clear_values::normalized(t.format, values(i)).expect("a normalized format");
+                s.clear_uav(1, view.handle, u64::from(i % 16) | u64::from(i / 16) << 32, 1 | 1 << 32, 1, floats);
+            }
+            s.barrier();
+            s.download(t.handle, 0, 0, [0, 0, 0], [16, 16, 1], out.handle, 0, 256, 256 * 16);
+            let serial = m.submit(&mut s).expect("submit");
+            assert!(m.wait(serial, std::time::Duration::from_secs(5)) >= serial, "the GPU did not finish");
+            assert_eq!(m.errors(), 0, "a GPU error for dxgi={dxgi}");
+            for i in 0..256u32 {
+                let mut texel = [0u8; 4];
+                // SAFETY: inside the buffer; the GPU is done.
+                unsafe {
+                    let at = (out.cpu + i as usize / 16 * 256 + i as usize % 16 * bytes) as *const u8;
+                    std::ptr::copy_nonoverlapping(at, texel.as_mut_ptr(), bytes);
+                }
+                let (texel, mut shift) = (u32::from_le_bytes(texel), 0);
+                for (k, &bits) in bits.iter().enumerate() {
+                    let mask = u32::MAX >> (32 - bits);
+                    let want = values(i)[k] & mask;
+                    // The lowest number with a sign is -1, as is the one above it.
+                    let want = if signed && want == 1 << (bits - 1) { want + 1 } else { want };
+                    assert_eq!(texel >> shift & mask, want, "dxgi={dxgi}, texel {i}, channel {k}");
+                    shift += bits;
+                }
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        m.release(out.handle);
     }
 
     /// `WINMAC_DEPTH_TWIN_LAZY=1`: an unordered clear of whole slices of a depth texture that has no twin goes to the

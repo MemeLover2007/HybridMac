@@ -1807,7 +1807,8 @@ class Mitrechner(MitLauf):
             folge.append(1)
             if len(folge) == 4:
                 schluss.set()
-            return self.karte((1, os.getpid(), 'spiel', len(folge)*10**6), (2, 1, 'launchd', len(folge)*10**6))
+            anteil = time.clock_gettime_ns(time.CLOCK_UPTIME_RAW)//3         # immer ein Drittel der Zeit, auch wenn der Mac gerade viel zu tun hat
+            return self.karte((1, os.getpid(), 'spiel', anteil), (2, 1, 'launchd', anteil))
         mitrechner.aufschreiben(os.getpid(), self.w, schluss, holen)
         zeilen = protokoll.tafel(self.w/'karte.tsv')
         self.assertEqual([z['who'] for z in zeilen], ['the game', 'macOS: launchd']*3)
@@ -1838,7 +1839,9 @@ class Mitrechner(MitLauf):
             ordner.mkdir()
             m = monitor.Monitor(os.getpid(), ordner, takt=.05, stufe=stufe)
             m.start()
-            time.sleep(.4)
+            bis = time.monotonic()+30
+            while len(protokoll.tafel(ordner/'ram.tsv')) < 3 and time.monotonic() < bis:
+                time.sleep(.05)
             t0 = time.monotonic()
             self.assertTrue(m.halt())
             self.assertLess(time.monotonic()-t0, 3)

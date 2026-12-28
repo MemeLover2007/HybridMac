@@ -1160,15 +1160,17 @@ pub(crate) fn clashes(va: u64, len: u64) -> u32 {
     use super::given::{clash, why};
     let start = va as usize;
     let Some(end) = start.checked_add(len as usize).filter(|_| va != 0 && len != 0) else { return why::UNKNOWN };
-    if super::given::none() {
+    if super::given::no_clash() {
         return 0;
     }
+    // (As a barrier about everything.)
+    let unknown = if super::given::none() { 0 } else { why::UNKNOWN };
     let map = WRAPS.read().unwrap_or_else(|e| e.into_inner());
     let Some(mut at) = map.range(..=start).next_back().filter(|&(&at, w)| at + w.len > start).map(|(&at, _)| at) else {
-        return why::UNKNOWN;
+        return unknown;
     };
     while at < end {
-        let Some(w) = map.get(&at) else { return why::UNKNOWN };
+        let Some(w) = map.get(&at) else { return unknown };
         let (from, to) = (start.max(at) - at, end.min(at + w.len) - at);
         if w.current_gpu().is_some_and(|gpu| clash(gpu + from as u64, (to - from) as u64)) {
             return why::CLASH;
@@ -1176,6 +1178,19 @@ pub(crate) fn clashes(va: u64, len: u64) -> u32 {
         at += w.len;
     }
     0
+}
+
+/// For the log: where the title has the memory that is at `gpu` in the buffer over it, and in which of its buffers (how far in, how
+/// long that is).
+pub(crate) fn title_place(gpu: u64) -> Option<(usize, Option<(u64, u64)>)> {
+    let va = {
+        let map = WRAPS.read().unwrap_or_else(|e| e.into_inner());
+        map.iter().find_map(|(&at, w)| {
+            let into = gpu.checked_sub(w.current_gpu()?).filter(|&n| n < w.len as u64)?;
+            Some(at + into as usize)
+        })?
+    };
+    Some((va, crate::shadow::buffer_holding(va as u64, 1).map(|(start, len)| (va as u64 - start, len))))
 }
 
 /// How many bytes a program that is given a root view of `va` may reach: to the end of the title's buffer. Memory the title made no

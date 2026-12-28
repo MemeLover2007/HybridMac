@@ -12,13 +12,18 @@
 //! where none is known, to where the next one begins, or to the end of what holds the address.
 //!
 //! **Clash.** Bytes that one address was given for writing and another one for anything are marked as such, for all their
-//! addresses. A barrier needs the option if what it names has such bytes ([`clash`]), or if it is about everything and there are
-//! such bytes anywhere ([`none`]). Stages, accesses and layouts do not matter: whoever reads through an address was given it.
-//! Two addresses that only read, and memory with one address, never need it.
+//! addresses. A barrier needs the option if what it names has such bytes ([`clash`]). Stages, accesses and layouts do not matter:
+//! whoever reads through an address was given it. Two addresses that only read, and memory with one address, never need it.
 //!
-//! **New clashes** count [`changed`] up. What a submission says of its barriers holds for the count it was said at; if it is
-//! another one when all its addresses are known, the whole submission has the option everywhere ([`widen`]). Between two lists,
-//! and between two submissions, the title need not name what it wrote: there the option stays as long as any bytes clash.
+//! **Programs and commands.** A program may write through its view whenever it runs, and nobody says when: as long as there are
+//! bytes that clash and that a program may write, every barrier about everything needs the option, and so does each between two
+//! lists and two submissions, where the title need not name what it wrote ([`none`]). A copy or a clear says what it writes: if
+//! that has such bytes, the command itself has the option, before it and behind it ([`Stream::NEAR`]). Where nothing else writes
+//! them, that is all they need. (Before this, less than a KiB that two copies wrote in a minute put it on 30 barriers a frame.)
+//!
+//! **New clashes** count [`changed`] up. What a submission says of its barriers and commands holds for the count it was said at; if
+//! it is another one when all its addresses are known, the whole submission has the option everywhere ([`widen`]). And the next
+//! ones begin with it: what wrote the bytes before did not know of the other address ([`submission`]).
 //!
 //! **Addresses that go.** A buffer over title memory, or a span, may go while the title goes on with what was written through
 //! it: from then on that has another address, and the marks of the old one are nobody's. If it was given for writing, the next
@@ -128,7 +133,14 @@ impl Use {
 
     #[inline]
     fn writes(self) -> bool {
-        matches!(self, Use::ViewWrites | Use::RootWrites | Use::To | Use::Clear | Use::Any)
+        self.any_time() || matches!(self, Use::To | Use::Clear)
+    }
+
+    /// Whether a program writes there, or whoever does is not known: nobody says when. ([`Use::To`] and [`Use::Clear`] are of a
+    /// command that names the place: `Stream::gives`.)
+    #[inline]
+    fn any_time(self) -> bool {
+        matches!(self, Use::ViewWrites | Use::RootWrites | Use::Any)
     }
 }
 
@@ -150,8 +162,12 @@ const CHUNKS: usize = 1 << 16;
 struct Row {
     read: AtomicU64,
     write: AtomicU64,
+    /// Of the lines written, those a program may write at any time ([`Use::any_time`]).
+    any_time: AtomicU64,
     /// Lines that need the option ([`Twice::settle`]).
     clash: AtomicU64,
+    /// Of these, the ones a program may write at any time, through any of their addresses.
+    loose: AtomicU64,
     /// 1: the same bytes have another address.
     twice: AtomicU32,
     /// The [`Use`]s it was given for, as bits; for the log.
@@ -222,7 +238,7 @@ impl Row {
 #[repr(C)]
 struct Chunk {
     rows: [Row; ROWS],
-    /// Of each block, 1: every line is marked as read, 2: as written.
+    /// Of each block, 1: every line is marked as read, 2: as written, 4: as written at any time.
     full: [AtomicU32; BLOCKS],
 }
 
@@ -304,13 +320,33 @@ struct Twice {
     of: HashMap<u64, Vec<(u64, u64, u64)>>,
     /// Lines that clash, by what the writing address and the other one were given for, and whether the writer was a span.
     pairs: HashMap<(u32, u32, bool), u64>,
+    /// The first ones, for the log.
+    first: Vec<First>,
 }
+
+/// Lines that clash as they were found: the row of the buffer over the memory itself, the lines of it, the row they were written
+/// through and the other one, and what [`Twice::pairs`] says of them.
+#[derive(Clone, Copy)]
+struct First {
+    root: u64,
+    lines: u64,
+    writer: u64,
+    other: u64,
+    uses: (u32, u32, bool),
+}
+
+/// As many of these are kept.
+const FIRSTS: usize = 12;
 
 static TWICE: Mutex<Option<Twice>> = Mutex::new(None);
 /// Counts up with every new clash.
 static CHANGED: AtomicU64 = AtomicU64::new(1);
-/// Lines that clash.
+/// Lines that clash, and those of them that a program may write at any time.
 static CLASHES: AtomicU64 = AtomicU64::new(0);
+static LOOSE: AtomicU64 = AtomicU64::new(0);
+/// Submissions that are to begin with the option because something clashes that did not before. One would do; it costs nothing.
+static SOON: AtomicU32 = AtomicU32::new(0);
+const SOON_AFTER: u32 = 4;
 /// Nothing here is relied on any more ([`distrust`]).
 static BROKEN: AtomicBool = AtomicBool::new(false);
 /// Counts up before marks are taken away, and after it: what a thread knows to be marked is no longer; odd: under way.
@@ -370,17 +406,33 @@ impl Twice {
         let first = self.under.get(&number).copied().unwrap_or(number);
         let all = self.rows(first);
         let known = all.iter().fold(0, |c, (r, _)| c | r.clash.load(Ordering::Relaxed));
+        let number_of = |k: usize| if k == 0 { first } else { self.spans[&first][k - 1] };
+        let (pairs, found) = (&mut self.pairs, &mut self.first);
         let new = Self::clashing(&all, known, |i, j, lines| {
             let uses = |k: usize| all[k].0.uses.load(Ordering::Relaxed);
-            *self.pairs.entry((uses(i), uses(j), all[i].1)).or_default() += u64::from(lines.count_ones());
+            let uses = (uses(i), uses(j), all[i].1);
+            *pairs.entry(uses).or_default() += u64::from(lines.count_ones());
+            if found.len() < FIRSTS {
+                found.push(First { root: first, lines, writer: number_of(i), other: number_of(j), uses });
+            }
         });
-        if new != 0 {
+        let was = all.iter().fold(0, |l, (r, _)| l | r.loose.load(Ordering::Relaxed));
+        let loose = (known | new) & Self::any_time(&all) & !was;
+        if new | loose != 0 {
             for (r, _) in &all {
                 r.clash.fetch_or(new | known, Ordering::SeqCst);
+                r.loose.fetch_or(loose | was, Ordering::SeqCst);
             }
             CLASHES.fetch_add(u64::from(new.count_ones()), Ordering::SeqCst);
+            LOOSE.fetch_add(u64::from(loose.count_ones()), Ordering::SeqCst);
+            SOON.store(SOON_AFTER, Ordering::SeqCst);
             CHANGED.fetch_add(1, Ordering::SeqCst);
         }
+    }
+
+    /// The lines of `all`, the rows of the same bytes, that a program may write at any time, whichever address it has.
+    fn any_time(all: &[(&'static Row, bool)]) -> u64 {
+        all.iter().fold(0, |l, (r, _)| l | r.any_time.load(Ordering::SeqCst))
     }
 
     /// One of the addresses of the bytes of row `first` is gone: what clashed with nothing but that does no longer.
@@ -392,10 +444,14 @@ impl Twice {
         }
         let all = self.rows(first);
         let left = Self::clashing(&all, 0, |_, _, _| {}) & before;
+        let before_loose = own.loose.load(Ordering::SeqCst);
+        let loose = left & Self::any_time(&all) & before_loose;
         for r in all.iter().map(|&(r, _)| r).chain([own]) {
             r.clash.store(left, Ordering::SeqCst);
+            r.loose.store(loose, Ordering::SeqCst);
         }
         CLASHES.fetch_sub(u64::from((before & !left).count_ones()), Ordering::SeqCst);
+        LOOSE.fetch_sub(u64::from((before_loose & !loose).count_ones()), Ordering::SeqCst);
     }
 }
 
@@ -431,9 +487,9 @@ fn mark_now(gpu: u64, len: u64, what: Use) {
     RECENT.with_borrow_mut(|r| r[slot] = (its, gpu));
 }
 
-/// Bit 0: reads, bit 1: writes.
+/// Bit 0: reads, bit 1: writes, bit 2: writes at any time.
 fn needs(what: Use) -> u32 {
-    u32::from(what.reads()) | u32::from(what.writes()) << 1
+    u32::from(what.reads()) | u32::from(what.writes()) << 1 | u32::from(what.any_time()) << 2
 }
 
 fn mark_rows(gpu: u64, len: u64, what: Use) {
@@ -467,28 +523,30 @@ fn set(row: &Row, from: u64, to: u64, what: Use) {
     let (lines, parts) = (lines(from, to), part_lines(from, to));
     let read = if what.reads() { lines & !row.read.load(Ordering::Acquire) } else { 0 };
     let written = if what.writes() { lines & !row.write.load(Ordering::Acquire) } else { 0 };
-    let mut new = read | written;
+    let any_time = if what.any_time() { lines & !row.any_time.load(Ordering::Acquire) } else { 0 };
+    let mut new = read | written | any_time;
     if new != 0
         && let Some(fine) = row.fine()
     {
         for (line, touched) in parts.into_iter().flatten() {
             let has = |asked: u64, marks: &AtomicU16| asked >> line & 1 == 0 || marks.load(Ordering::Acquire) & touched == touched;
-            if has(read, &fine.read[line]) && has(written, &fine.write[line]) {
+            if any_time >> line & 1 == 0 && has(read, &fine.read[line]) && has(written, &fine.write[line]) {
                 new &= !(1 << line);
             }
         }
     }
     if new != 0 {
-        set_new(row, from / ROW, read, written, parts, what);
+        set_new(row, from / ROW, [read, written, any_time], parts, what);
     }
 }
 
 #[cold]
 #[inline(never)]
-fn set_new(row: &Row, number: u64, read: u64, written: u64, parts: [Option<(usize, u16)>; 2], what: Use) {
+fn set_new(row: &Row, number: u64, [read, written, any_time]: [u64; 3], parts: [Option<(usize, u16)>; 2], what: Use) {
     // With a second address the marks and what follows from them appear together: who finds them set need not ask.
     let held = (row.twice.load(Ordering::SeqCst) != 0).then(twice);
     row.uses.fetch_or(1 << what as u32, Ordering::Relaxed);
+    row.any_time.fetch_or(any_time, Ordering::SeqCst);
     let mut whole = !0;
     for (line, touched) in parts.into_iter().flatten() {
         whole &= !(1 << line);
@@ -526,7 +584,7 @@ pub(crate) fn fresh(gpu: u64, len: u64) {
     for (at, _) in rows_of(gpu, len) {
         if let Some(chunk) = chunk(at) {
             let row = &chunk.rows[(at % CHUNK / ROW) as usize];
-            for word in [&row.read, &row.write, &row.clash] {
+            for word in [&row.read, &row.write, &row.any_time, &row.clash, &row.loose] {
                 word.store(0, Ordering::SeqCst);
             }
             for word in row.fine().iter().flat_map(|f| f.read.iter().chain(&f.write)) {
@@ -572,6 +630,11 @@ pub(crate) fn shown_twice(id: u64, gpu: u64, pieces: impl Iterator<Item = (u64, 
             for number in [first + k, own + k] {
                 let Some(chunk) = chunk_made(number * ROW) else { return distrust("an address beyond the table of marks", number * ROW) };
                 chunk.rows[(number * ROW % CHUNK / ROW) as usize].twice.store(1, Ordering::SeqCst);
+            }
+            // What clashes already does so at this address as well: a command that is given it asks here.
+            if let (Some(from), Some(to)) = (numbered(root), numbered(own + k)) {
+                to.clash.store(from.clash.load(Ordering::SeqCst), Ordering::SeqCst);
+                to.loose.store(from.loose.load(Ordering::SeqCst), Ordering::SeqCst);
             }
         }
         all.push((first, own, rows));
@@ -660,9 +723,16 @@ pub(crate) fn buffer(va: u64, len: u64) -> u32 {
     })
 }
 
-/// Whether no byte of the title's memory needs the option.
+/// Whether a barrier that is about everything goes without the option: a program may write no byte that clashes. (What a command
+/// writes it says itself.)
 #[inline]
 pub(crate) fn none() -> bool {
+    LOOSE.load(Ordering::SeqCst) == 0 && !BROKEN.load(Ordering::Relaxed)
+}
+
+/// Whether no byte clashes at all: then everything said for `=3` holds, whenever it was.
+#[inline]
+pub(crate) fn no_clash() -> bool {
     CLASHES.load(Ordering::SeqCst) == 0 && !BROKEN.load(Ordering::Relaxed)
 }
 
@@ -790,19 +860,19 @@ pub(crate) fn watch() {
     });
 }
 
-/// MiB of the bytes with two addresses: written through the buffer itself, through a span, read through the one, the other;
-/// and KiB that clash; by [`survey`].
-static SURVEY: [AtomicU64; 6] = [const { AtomicU64::new(0) }; 6];
+/// KiB of the bytes with two addresses: written through the buffer itself, through a span, read through the one, the other; all of
+/// them; by [`survey`].
+static SURVEY: [AtomicU64; 5] = [const { AtomicU64::new(0) }; 5];
 
 fn survey() {
-    let mut n = [0u64; 6];
+    let mut n = [0u64; 5];
     let roots: Vec<(u64, Vec<u64>)> = twice().as_ref().map_or_else(Vec::new, |t| t.spans.iter().map(|(&r, s)| (r, s.clone())).collect());
     for (root, spans) in &roots {
         let Some(own) = numbered(*root) else { continue };
         let of = |r: &Row| [r.write.load(Ordering::Relaxed), r.read.load(Ordering::Relaxed)];
         let through = spans.iter().filter_map(|&s| numbered(s)).map(of).fold([0; 2], |a, b| [a[0] | b[0], a[1] | b[1]]);
         let [written, read] = of(own);
-        for (n, lines) in n.iter_mut().zip([written, through[0], read, through[1], own.clash.load(Ordering::Relaxed), !0]) {
+        for (n, lines) in n.iter_mut().zip([written, through[0], read, through[1], !0]) {
             *n += u64::from(lines.count_ones()) * LINE;
         }
     }
@@ -834,12 +904,14 @@ pub(crate) fn submission(words: &mut [u64], since: Option<u64>) {
     // ([`set_new`]). It does so with the lock.
     drop(twice());
     // (A list the title submits again and again was recorded long ago. With no clash at all, what it says holds.)
-    if since.is_some_and(|since| since != changed()) && !none() {
+    if since.is_some_and(|since| since != changed()) && !no_clash() {
         widen(words);
         WIDENED.fetch_add(1, Ordering::Relaxed);
     }
     let gone = GONE.swap(false, Ordering::SeqCst);
-    if gone || !none() {
+    // (What ran before a clash was found wrote through one address with nobody knowing of the other.)
+    let new = SOON.fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1)).is_ok();
+    if gone || new || !none() {
         words[0] |= Stream::START_WIDE;
         WIDE[usize::from(gone)].fetch_add(1, Ordering::Relaxed);
     }
@@ -970,22 +1042,71 @@ pub(crate) fn log() {
         .iter()
         .take(8)
         .map(|&((wrote, other, span), n)| {
-            format!(" [{} KiB: {} {} / {}]", n * LINE >> 10, if span { "span" } else { "buffer" }, named_uses(wrote), named_uses(other))
+            format!(" [{} bytes: {} {} / {}]", n * LINE, if span { "span" } else { "buffer" }, named_uses(wrote), named_uses(other))
         })
         .collect();
+    tell_first();
     tracing::info!(
         target: "winmac_gpu::metal",
-        "metal memory with two GPU addresses: {} MiB, written through the buffer itself {} MiB, through a span {} MiB, read through the one {} MiB, the other {} MiB; {} KiB clash (writer / other):{pairs}; {} title buffers ({} MiB) have a span as their one address; watched {heaps} views and {arguments} arguments{}",
-        kib[5] >> 10,
+        "metal memory with two GPU addresses: {} MiB, written through the buffer itself {} MiB, through a span {} MiB, read through the one {} MiB, the other {} MiB; {} bytes clash, {} of them a program may write at any time (writer / other):{pairs}; {} title buffers ({} MiB) have a span as their one address; watched {heaps} views and {arguments} arguments{}",
+        kib[4] >> 10,
         kib[0] >> 10,
         kib[1] >> 10,
         kib[2] >> 10,
         kib[3] >> 10,
-        kib[4],
+        CLASHES.load(Ordering::Relaxed) * LINE,
+        LOOSE.load(Ordering::Relaxed) * LINE,
         homes.0,
         homes.1 >> 20,
         if BROKEN.load(Ordering::Relaxed) { ", ONE HAD NO MARK: every barrier has the option" } else { "" },
     );
+}
+
+/// How far the marks through row `number` go on without a gap from line `line` on, in bytes: ahead of it and from it on, each up
+/// to 16 MiB. (A root view has no length. This says how far it was taken to reach.)
+fn run_of_marks(number: u64, line: u32) -> (u64, u64) {
+    let marked = |at: u64| {
+        let line = (at % ROW / LINE) as usize;
+        row(at).is_some_and(|r| {
+            let (read, written) = r.parts(line);
+            read | written != 0
+        })
+    };
+    let from = number * ROW + u64::from(line) * LINE;
+    let most = (16 << 20) / LINE;
+    let ahead = (1..=most.min(from / LINE)).take_while(|k| marked(from - k * LINE)).count() as u64;
+    let on = (0..most).take_while(|k| marked(from + k * LINE)).count() as u64;
+    (ahead * LINE, on * LINE)
+}
+
+/// For the log: of the first lines that clashed, what they are.
+fn tell_first() {
+    static TOLD: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    // (Memory is looked up without the lock: whoever makes a span has the one of the memory first.)
+    let all: Vec<First> = twice().as_ref().map_or_else(Vec::new, |t| t.first.clone());
+    let told = TOLD.swap(all.len(), Ordering::Relaxed);
+    for f in all.iter().skip(told) {
+        let line = f.lines.trailing_zeros();
+        let place = super::memory::title_place(f.root * ROW + u64::from(line) * LINE);
+        let place = match place {
+            Some((va, Some((into, len)))) => format!("title address {va:#x}, {into} bytes into a buffer of {len}"),
+            Some((va, None)) => format!("title address {va:#x}, in no buffer of the title's"),
+            None => "memory that is gone".to_owned(),
+        };
+        let (wrote, other, _) = f.uses;
+        let through = |number: u64, uses: u32| {
+            let (ahead, on) = run_of_marks(number, line);
+            let which = if number == f.root { "the buffer itself" } else { "a span" };
+            format!("{which} as {} (its marks begin {ahead} bytes ahead of them and go on for {on})", named_uses(uses))
+        };
+        tracing::info!(
+            target: "winmac_gpu::metal",
+            "metal memory with two GPU addresses: {} bytes clash since the last line ({place}): written through {}, used through {}",
+            u64::from(f.lines.count_ones()) * LINE,
+            through(f.writer, wrote),
+            through(f.other, other),
+        );
+    }
 }
 
 /// Whether anything went that was given for writing ([`gone`]), since it was last asked.
@@ -1002,6 +1123,8 @@ pub(crate) fn alone() -> impl Drop {
     fn clean() {
         FORCED.set(None);
         CLASHES.store(0, Ordering::SeqCst);
+        LOOSE.store(0, Ordering::SeqCst);
+        SOON.store(0, Ordering::SeqCst);
         BROKEN.store(false, Ordering::SeqCst);
         GONE.store(false, Ordering::SeqCst);
         *twice() = None;
@@ -1047,33 +1170,83 @@ mod tests {
         mark(span + 0xf00, 0x100, Use::ViewWrites);
         assert!(none() && changed() == before);
         assert!(!clash(a, 0x8000) && !clash(span, 0x1_0000));
-        // The last byte before what was written, in a line of its own, and the last one of the first line that was.
+        // The last byte before what was written, in a line of its own, and the last one of the first line that was. A command wrote
+        // it, and nobody else: what is about everything goes without the option all the same.
         mark(span + 0xfff, 1, Use::Counts);
-        assert!(none() && changed() == before);
+        assert!(no_clash() && changed() == before);
         mark(span + 0x10ff, 1, Use::Counts);
-        assert!(!none() && changed() > before);
+        assert!(!no_clash() && none() && changed() > before);
         assert!(clash(a + 0x1000, 0x100) && clash(span + 0x1000, 0x100) && clash(a, 0x8000) && clash(span + 0x10ff, 0x9000));
         assert!(!clash(a + 0x1100, 0x100) && !clash(a, 0x1000) && !clash(span + 0x1100, 0xe000) && !clash(b, 0x8000));
         // Written through both, read by none.
         mark(span + 0x9000, 0x100, Use::Clear);
         assert!(clash(b + 0x1000, 1) && clash(span + 0x9000, 1));
-        // A write to what the other address was given for reading.
-        assert!(!clash(b + 0x4000, 0x1000));
+        // A write to what the other address was given for reading, whenever the program runs.
+        assert!(!clash(b + 0x4000, 0x1000) && none());
         mark(span + 0xc000, 0x100, Use::RootWrites);
-        assert!(clash(b + 0x4000, 0x1000));
+        assert!(clash(b + 0x4000, 0x1000) && !none());
         let before = changed();
         mark(span + 0xc000, 0x100, Use::RootWrites);
         mark(b, 0x8000, Use::View);
         assert_eq!(changed(), before);
         // It ends with the span; a new buffer at its address has none of its marks.
         shown_once(1);
-        assert!(none() && !clash(a, 0x8000) && !clash(b, 0x8000));
-        assert_eq!(CLASHES.load(Ordering::SeqCst), 0);
+        assert!(none() && no_clash() && !clash(a, 0x8000) && !clash(b, 0x8000));
+        assert_eq!((CLASHES.load(Ordering::SeqCst), LOOSE.load(Ordering::SeqCst)), (0, 0));
         fresh(span, 0x1_0000);
         assert!(!clash(span, 0x1_0000));
         fresh(b, 0x8000);
         mark(b, 0x8000, Use::ViewWrites);
         assert!(!clash(b, 0x8000), "memory with one address");
+    }
+
+    /// Bytes only a command writes, and what makes them such that a program may write at any time.
+    #[test]
+    fn what_only_a_command_writes_is_its_own_to_say() {
+        let _one = alone();
+        let (a, first, second) = (at(41), at(42), at(43));
+        for gpu in [a, first, second] {
+            fresh(gpu, ROW);
+        }
+        let loose = || LOOSE.load(Ordering::SeqCst);
+        shown_twice(980, first, std::iter::once((a, ROW as usize)));
+        mark(first, ROW, Use::Root);
+        mark(a + 0x400, 0x200, Use::To);
+        mark(a + 0x900, 0x10, Use::Clear);
+        assert_eq!((CLASHES.load(Ordering::SeqCst), loose()), (3, 0));
+        assert!(none() && !no_clash() && clash(first + 0x500, 1) && clash(a + 0x900, 1) && !clash(a + 0x600, 0x300));
+        // An address that comes later says so from the start, though nobody marks anything.
+        shown_twice(981, second, std::iter::once((a, ROW as usize)));
+        assert!(clash(second + 0x4ff, 1) && clash(second + 0x900, 1) && !clash(second + 0x600, 0x300));
+        // A program writes what a command wrote, through the same address: nothing new clashes, but now nobody says when.
+        let before = changed();
+        mark(a + 0x440, 0x20, Use::ViewWrites);
+        assert_eq!((CLASHES.load(Ordering::SeqCst), loose()), (3, 1));
+        assert!(!none() && changed() > before);
+        let before = changed();
+        mark(a + 0x440, 0x20, Use::ViewWrites);
+        assert_eq!(changed(), before);
+        // Through a third one, and where a command wrote and nobody reads: that is no clash of its own.
+        mark(second + 0x500, 1, Use::Any);
+        assert_eq!((CLASHES.load(Ordering::SeqCst), loose()), (3, 2));
+        // It goes with its address; the one the command wrote stays.
+        shown_once(981);
+        assert_eq!((CLASHES.load(Ordering::SeqCst), loose()), (3, 1));
+        shown_once(980);
+        assert!(none() && no_clash());
+        assert_eq!(loose(), 0);
+    }
+
+    #[test]
+    fn the_log_says_how_far_the_marks_beside_a_clash_go() {
+        let _one = alone();
+        let a = at(44);
+        fresh(a, 4 * ROW);
+        mark(a + 0x3f00, ROW + 0x210, Use::Root);
+        let row = a / ROW + 1;
+        assert_eq!(run_of_marks(row, 2), (0x300, ROW));
+        assert_eq!(run_of_marks(a / ROW, 0), (0, 0));
+        assert_eq!(run_of_marks(a / ROW, 63), (0, ROW + 0x300));
     }
 
     #[test]
@@ -1176,8 +1349,8 @@ mod tests {
             /// Its first buffer, how many.
             first: u64,
             n: u64,
-            /// Lines, and the 16 bytes of each it was given for reading and for writing.
-            given: Vec<(usize, u16, u16)>,
+            /// Lines, the 16 bytes of each it was given for reading and for writing, and whether to a program.
+            given: Vec<(usize, u16, u16, bool)>,
         }
         let mut seed = 0x1234_5678_9abc_def1u64;
         let mut roll = move |n: u64| {
@@ -1211,7 +1384,7 @@ mod tests {
                         let old = spans.swap_remove(1 + roll(spans.len() as u64 - 1) as usize);
                         gone_since();
                         gone(old.gpu, old.n * LEN);
-                        assert_eq!(gone_since(), old.given.iter().any(|&(_, _, written)| written != 0), "round {round}");
+                        assert_eq!(gone_since(), old.given.iter().any(|&(_, _, written, _)| written != 0), "round {round}");
                         shown_once(old.id);
                     }
                     _ => {
@@ -1231,32 +1404,33 @@ mod tests {
                         mark(base + start, len, what);
                         for part in (from + start) / PART..=(from + start + len - 1) / PART {
                             let (line, bit) = ((part * PART / LINE) as usize, 1u16 << (part % (LINE / PART)));
-                            s.given.push((line, if what.reads() { bit } else { 0 }, if what.writes() { bit } else { 0 }));
+                            s.given.push((line, if what.reads() { bit } else { 0 }, if what.writes() { bit } else { 0 }, what.any_time()));
                         }
                     }
                 }
                 // Two addresses, one of them given for writing.
                 let mut by = vec![vec![(0u16, 0u16); spans.len()]; LINES];
+                let mut any_time = [false; LINES];
                 for (k, s) in spans.iter().enumerate() {
-                    for &(line, read, written) in &s.given {
+                    for &(line, read, written, program) in &s.given {
                         by[line][k].0 |= read;
                         by[line][k].1 |= written;
+                        any_time[line] |= program;
                     }
                 }
                 let clashing = |each: &Vec<(u16, u16)>| (0..each.len()).any(|i| (0..each.len()).any(|j| j != i && each[i].1 & (each[j].0 | each[j].1) != 0));
                 let clashes: Vec<bool> = by.iter().map(clashing).collect();
                 assert_eq!(CLASHES.load(Ordering::SeqCst), clashes.iter().filter(|&&c| c).count() as u64, "round {round}");
-                assert_eq!(none(), !clashes.contains(&true), "round {round}");
+                assert_eq!(no_clash(), !clashes.contains(&true), "round {round}");
+                let loose = (0..LINES).filter(|&l| clashes[l] && any_time[l]).count() as u64;
+                assert_eq!((LOOSE.load(Ordering::SeqCst), none()), (loose, loose == 0), "round {round}");
                 for line in 0..LINES {
                     let (k, off) = (line as u64 * LINE / LEN, line as u64 * LINE % LEN);
                     assert_eq!(clash(buffer(k) + off, LINE), clashes[line], "round {round}, line {line} of the buffers");
                 }
                 for s in &spans[1..] {
-                    // (A clash from before this span was made is known of the memory's own address: that is asked about.)
                     for line in 0..s.n * LEN / LINE {
-                        if clash(s.gpu + line * LINE, 1) {
-                            assert!(clashes[(s.first * LEN / LINE + line) as usize], "round {round}, line {line} of a span");
-                        }
+                        assert_eq!(clash(s.gpu + line * LINE, 1), clashes[(s.first * LEN / LINE + line) as usize], "round {round}, line {line} of a span");
                     }
                 }
             }
@@ -1351,6 +1525,35 @@ mod tests {
         shown_once(900);
     }
 
+    /// A clash of what a command writes: the next submissions begin with the option, once, and what was said before it is taken back.
+    /// From then on only the command has it.
+    #[test]
+    fn a_clash_only_a_command_is_behind_is_over_after_the_next_submissions() {
+        let _one = alone();
+        let (a, span) = (at(45), at(46));
+        fresh(a, ROW);
+        fresh(span, ROW);
+        shown_twice(982, span, std::iter::once((a, ROW as usize)));
+        let near = Stream::BARRIER_WORD | Stream::NEAR;
+        let since = changed();
+        mark(span, 0x1000, Use::Root);
+        mark(a + 0x800, 0x10, Use::To);
+        for k in 0..SOON_AFTER + 2 {
+            // Recorded before it: taken back, whenever it comes. Recorded after it: stands.
+            let (mut old, mut new) = ([near; 2], [near; 2]);
+            submission(&mut new, Some(changed()));
+            let first = if k < SOON_AFTER { near | Stream::START_WIDE } else { near };
+            assert_eq!(new, [first, near], "submission {k}");
+            start(&mut new);
+            assert_eq!(new[0], first | Stream::START_NEAR, "submission {k}");
+            let soon = SOON.load(Ordering::SeqCst);
+            submission(&mut old, Some(since));
+            assert_eq!(old[1], Stream::BARRIER_WORD, "submission {k}");
+            SOON.store(soon, Ordering::SeqCst);
+        }
+        shown_once(982);
+    }
+
     /// A mark another thread has just set, and still looks for what clashes with it, counts for a submission that found it set.
     #[test]
     fn a_submission_waits_for_marks_that_are_being_looked_at() {
@@ -1420,7 +1623,7 @@ mod tests {
             WIPED.fetch_add(1, Ordering::SeqCst);
             // The thread's own memory of it is of another count.
             mark(a, BLOCK, Use::ViewWrites);
-            assert_eq!(whole(), 3, "read and written");
+            assert_eq!(whole(), 7, "read and written, at any time");
         }
         fresh(a, BLOCK);
         assert_eq!(whole(), 0);

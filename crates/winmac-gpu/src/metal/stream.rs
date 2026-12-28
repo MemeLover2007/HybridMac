@@ -2225,7 +2225,7 @@ mod tests {
     }
 
     /// What is put between two lists, and between two batches, is about everything: it says that nothing needs the option only as long
-    /// as nothing clashes, and since when.
+    /// as no program may write bytes that clash, and since when. (What a copy writes, the copy says itself.)
     #[test]
     fn what_stands_between_two_lists_says_when_nothing_clashes() {
         let _one = given::alone();
@@ -2245,6 +2245,11 @@ mod tests {
         assert_eq!(since, Some(later));
         given::mark(a, 0x10, Use::To);
         given::mark(span, 0x10, Use::View);
+        assert!(given::clash(a, 0x10));
+        let mut since = None;
+        assert_eq!((Stream::border(&mut since), since), (Stream::BARRIER_WORD | near, Some(given::changed())));
+        assert_eq!(super::super::answers::between() & near, near);
+        given::mark(a, 0x10, Use::ViewWrites);
         let mut since = None;
         assert_eq!((Stream::border(&mut since), since), (Stream::BARRIER_WORD, None));
         assert_eq!(super::super::answers::between() & near, 0);

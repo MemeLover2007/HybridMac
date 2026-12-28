@@ -450,7 +450,7 @@ int main(void)
             else order('p', 0, 0);                                                      // a picture without a window, as in runs that measure
             order('i', 0, 0); order('b', 1, 0); order('4', 0, 0);
             load = little;
-            ended(play(60, 0), 10, 10.25, EMPTY);
+            ended(play(60, 0), 12, 12.25, EMPTY);
             load = little;
         }
         // A piece in the middle of a frame: the picture comes only behind the next order.
@@ -458,7 +458,7 @@ int main(void)
         while (orders) done(nil);
         order('i', 0, 0); order('4', 0, 0); picture('p', 0, 0, 1); order('i', 0, 0);
         load = 0;
-        ended(play(60, 0), 10, 10.25, EMPTY);
+        ended(play(60, 0), 12, 12.25, EMPTY);
 
         // An order that the bridge still holds back (WINMAC_M4_HANDOFF_GATE) is open, but the GPU has not got it: the flight recorder says so, and what its row waits for.
         begin();
@@ -477,8 +477,8 @@ int main(void)
         t = play(3, 0);
         assert(!t && strstr(said, "darf rechnen") && !strstr(said, "NOCH NICHT") && !strstr(said, "Handgriffe"));
 
-        // It comes loose by itself after four seconds, as macOS gives up on a wait then, and again, and again: no end, also with 9.5 s.
-        for (double loose = 4; loose < 10; loose += 5.5) {
+        // It comes loose by itself after four seconds, as macOS gives up on a wait then, and again, and again: no end, also with 10.1 s, the longest that macOS took for a lost order on an M4 Pro.
+        for (double loose = 4; loose < 11; loose += 6.1) {
             begin();
             load = 0;
             for (int i = 0; i < 6; i++) { t = play(loose, 0); assert(!t); done(nil); }

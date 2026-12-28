@@ -14561,7 +14561,8 @@ static int hf_urteil(struct hf_stand *s, u64 t, struct hf_auftrag *o, int n, con
     if (a && t >= ab + (hf_wartet(o, n, &x) ? 30 : 6) * sek) f->ende = "nothing it got after the error has finished for seconds";
     return f->ende != NULL;
 }
-#define HF_LEER_NS 10000000000ull                    // 2.5 times the longest standstill at a low load that has come loose by itself (4.05 s; 12 hours of recorded play and the logs of players)
+#define HF_LEER_NS 12000000000ull                    // At a low load the longest standstill that came loose by itself took 4.05 s (12 hours of recorded play and the logs of players), but on an M4 Pro macOS reported some
+                                                     // lost orders only after 10.0 s, and the game went on: the brake is not to be a moment ahead of that report
 // One look. Returns 1 when the process has to end.
 static int hf_blick(struct hf_stand *s, u64 t, u64 w, int (*last)(void))
 {

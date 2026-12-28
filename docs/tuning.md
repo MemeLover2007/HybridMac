@@ -315,6 +315,7 @@ Many programs of the game only find out on the graphics chip how much the next o
 | `0` | From a copy of ours, which a small program made of it before. It allows 65,535 groups in each direction and about a million together; whatever asks for more is cut or left out. Costs time, because each such copy parts the pass. Nobody gets this |
 | `1` | In the same pass, behind a barrier. The chip may fetch it ahead of the barrier, and then it takes what the frame before had left there. Every Mac had this until now |
 | `2` | The pass is parted there first. Apple asks for this: such a number has to be finished by the time the pass that uses it begins. Every Mac gets this now |
+| `3` | As with `0`, but whatever cannot be meant runs nothing instead of being cut, for draws as well, and the log says what it was (`GARBAGE`) and the most that memory asked for otherwise. Nobody gets this, and the game has not been played with it yet |
 
 `2` only adds waiting. On an M5 Pro it cost nothing that could be told from noise: −0.04 ± 0.09 ms of the graphics chip a picture, switched every 16 pictures over six minutes.
 In a small test of ours on the same Mac `1` read all of 23,680 numbers right as well, so there `2` is a rule kept and no fault mended. A number from the frame before would

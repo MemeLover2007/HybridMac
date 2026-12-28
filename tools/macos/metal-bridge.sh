@@ -8819,6 +8819,8 @@ enum {
  // slot, src_buf, src_off, stride, max_rects, elems_len, elems...
 };
 
+#include "group-limit.h"
+
 // Indirect records are clamped on the GPU before they run, as the D3D12
 // path clamps them (src/indirect-clamp.hlsl, the same rules): vertex and
 // index counts to 2^24, instances to 2^26 vertex instances, groups to
@@ -8828,6 +8830,9 @@ enum {
 // the count run empty too. The clamped records go to the command buffer's
 // scratch, 20 bytes each (a budget word first); indirect draws are clamped
 // before their render pass, so that nothing comes between its draws.
+// With STRICT (group-limit.h) a job may ask for more than that: garbage is
+// left out instead of being cut, dispatches have a budget of their own, and
+// the first bytes of the scratch say what was found (struct gl_head).
 static const char *CLAMP_SOURCE =
     "#include <metal_stdlib>\n"
     "using namespace metal;\n"
@@ -8864,10 +8869,60 @@ static const char *CLAMP_SOURCE =
     "    ulong count_gpu;\n"
     "    uint out_off, kind, stride, records, counted, widest, vertices, _pad;\n"
     "};\n"
+    "#ifdef STRICT\n"
+    "static void most(device atomic_uint *place, uint n) {\n"
+    "    if (n > atomic_load_explicit(place, memory_order_relaxed)) atomic_fetch_max_explicit(place, n, memory_order_relaxed);\n"
+    "}\n"
+    "static uint strictly(device const uint *a, device uint *d, ClampJob r, device atomic_uint *head) {\n"
+    "    uint x = a[0], y = a[1], z = a[2];\n"
+    "    bool bad = false;\n"
+    "    if (r.kind == 2) {\n"
+    "        bool runs = x && y && z;\n"
+    "        bad = runs && (x > max(r.widest, 65535u) || y > 65535u || z > 65535u || x > (1u << 20) / y || x * y > (1u << 20) / z);\n"
+    "        if (runs && !bad) {\n"
+    "            uint n = x * y * z, before = atomic_load_explicit(head + 1, memory_order_relaxed);\n"
+    "            most(head + 15, n);\n"
+    "            if (before <= 1u << 24) before = atomic_fetch_add_explicit(head + 1, n, memory_order_relaxed);\n"
+    "            if (before + n > 1u << 24) { runs = false; atomic_fetch_add_explicit(head + 19, 1u, memory_order_relaxed); }\n"
+    "        }\n"
+    "        if (bad) runs = false;\n"
+    "        d[0] = runs ? x : 0; d[1] = runs ? y : 0; d[2] = runs ? z : 0; d[3] = 0; d[4] = 0;\n"
+    "        if (!bad) return 0;\n"
+    "    } else {\n"
+    "        bad = r.kind == 3 ? x > 1u << 20 : x && y && (x > (r.kind == 6 ? 1u << 23 : 1u << 24) || y > (1u << 26) / x);\n"
+    "        if (!bad) {\n"
+    "            if (r.kind == 3) most(head + 18, x);\n"
+    "            else if (x && y) { most(head + 16, x); most(head + 17, x * y); }\n"
+    "            return clamped(a, d, r.kind, r.widest, r.vertices);\n"
+    "        }\n"
+    "        for (uint j = 0; j < ((r.kind == 4 || r.kind == 5) ? 8u : 5u); j++) d[j] = 0;\n"
+    "    }\n"
+    "    bool draws = r.kind != 2;\n"
+    "    if (atomic_fetch_add_explicit(head + (draws ? 3 : 2), 1u, memory_order_relaxed) == 0) {\n"
+    "        device atomic_uint *first = head + (draws ? 9 : 4), *program = head + (draws ? 13 : 7);\n"
+    "        atomic_store_explicit(first, x, memory_order_relaxed);\n"
+    "        atomic_store_explicit(first + 1, y, memory_order_relaxed);\n"
+    "        atomic_store_explicit(first + 2, z, memory_order_relaxed);\n"
+    "        if (draws) atomic_store_explicit(head + 12, r.kind, memory_order_relaxed);\n"
+    "        if (r.kind != 4 && r.kind != 5) {\n"
+    "            atomic_store_explicit(program, r.vertices, memory_order_relaxed);\n"
+    "            atomic_store_explicit(program + 1, r._pad, memory_order_relaxed);\n"
+    "        }\n"
+    "    }\n"
+    "    return 0;\n"
+    "}\n"
+    "#define LOOK(a, d) (strict ? strictly(a, d, r, budget) : clamped(a, d, r.kind, r.widest, r.vertices))\n"
+    "#else\n"
+    "#define LOOK(a, d) clamped(a, d, r.kind, r.widest, r.vertices)\n"
+    "#endif\n"
     "kernel void clamp_batch(device const ClampJob *jobs [[buffer(0)]], device atomic_uint *budget [[buffer(1)]],\n"
     "                        device uchar *dest_base [[buffer(2)]], uint tg [[threadgroup_position_in_grid]],\n"
     "                        uint lane [[thread_index_in_threadgroup]]) {\n"
     "    ClampJob r = jobs[tg];\n"
+    "#ifdef STRICT\n"
+    "    bool strict = r.kind > 255;\n"
+    "    r.kind &= 255;\n"
+    "#endif\n"
     "    device const uchar *args = (device const uchar *)r.in_gpu;\n"
     "    device const uint *count = (device const uint *)r.count_gpu;\n"
     "    device uint *dest = (device uint *)(dest_base + r.out_off);\n"
@@ -8878,7 +8933,7 @@ static const char *CLAMP_SOURCE =
     "        uint record = tile * 64 + lane;\n"
     "        device uint *d = dest + record * words;\n"
     "        uint cost = 0;\n"
-    "        if (record < walked) cost = clamped((device const uint *)(args + record * r.stride), d, r.kind, r.widest, r.vertices);\n"
+    "        if (record < walked) cost = LOOK((device const uint *)(args + record * r.stride), d);\n"
     "        else if (record < r.records) {\n"
     "            for (uint j = 0; j < words; j++) d[j] = 0;\n"
     "        }\n"
@@ -8897,6 +8952,9 @@ static const char *CLAMP_SOURCE =
     "        if (costs[lane] == 0xffffffffu) {\n"
     "            d[0] = 0;\n"
     "            if (r.kind == 4 || r.kind == 5) { d[5] = 0; d[6] = 0; d[7] = 0; }\n"
+    "#ifdef STRICT\n"
+    "            if (strict) atomic_fetch_add_explicit(budget + 20, 1u, memory_order_relaxed);\n"
+    "#endif\n"
     "        }\n"
     "    }\n"
     "}\n"
@@ -8908,12 +8966,19 @@ static const char *CLAMP_SOURCE =
     "    uint cost = 0;\n"
     "    device uint *d = nullptr;\n"
     "    uint kind = 0;\n"
+    "#ifdef STRICT\n"
+    "    bool strict = false;\n"
+    "#endif\n"
     "    if (gid < n_jobs) {\n"
     "        ClampJob r = jobs[gid];\n"
+    "#ifdef STRICT\n"
+    "        strict = r.kind > 255;\n"
+    "        r.kind &= 255;\n"
+    "#endif\n"
     "        kind = r.kind;\n"
     "        uint walked = r.counted ? min(1u, ((device const uint *)r.count_gpu)[0]) : 1u;\n"
     "        d = (device uint *)(dest_base + r.out_off);\n"
-    "        if (walked) cost = clamped((device const uint *)r.in_gpu, d, r.kind, r.widest, r.vertices);\n"
+    "        if (walked) cost = LOOK((device const uint *)r.in_gpu, d);\n"
     "        else { uint words = (r.kind == 4 || r.kind == 5) ? 8u : 5u; for (uint j = 0; j < words; j++) d[j] = 0; }\n"
     "    }\n"
     "    threadgroup uint s_sum[8], s_costs[64], s_clip;\n"
@@ -8943,6 +9008,9 @@ static const char *CLAMP_SOURCE =
     "    threadgroup_barrier(mem_flags::mem_threadgroup);\n"
     "    if (s_clip && gid < n_jobs && s_costs[lane] == 0xffffffffu) {\n"
     "        d[0] = 0; if (kind == 4 || kind == 5) { d[5] = 0; d[6] = 0; d[7] = 0; }\n"
+    "#ifdef STRICT\n"
+    "        if (strict) atomic_fetch_add_explicit(budget + 20, 1u, memory_order_relaxed);\n"
+    "#endif\n"
     "    }\n"
     "}\n";
 
@@ -9808,6 +9876,12 @@ static void ensure_clamp_batch_pipelines(void)
             co = [MTLCompileOptions new];
             co.preprocessorMacros = @{ @"MESH_N00": @1 };
             fprintf(stderr, "winmac_metal: mesh records (n, 0, 0) run as (n, 1, 1) (WINMAC_METAL_MESH_N00)\n");
+        }
+        if (gl_set() == 3) {
+            NSMutableDictionary *macros = [NSMutableDictionary dictionaryWithDictionary:co.preprocessorMacros ?: @{}];
+            macros[@"STRICT"] = @1;
+            if (!co) co = [MTLCompileOptions new];
+            co.preprocessorMacros = macros;
         }
         id<MTLLibrary> l = [device newLibraryWithSource:[NSString stringWithUTF8String:CLAMP_SOURCE] options:co error:&e];
         id<MTLFunction> f0 = [l newFunctionWithName:@"clamp_batch"];
@@ -14093,7 +14167,7 @@ static void m4_dump_slow_cb_blackbox(int bb_slot, u64 serial, u64 teil_von, int 
 }
 
 #include "group-counts.h"
-#define HF_MEHR(bb, ring, schlange) do { gc_say(bb, a->serie, zt_schlange(schlange)); m4_marken_offen(m4_cb_bb[bb].marken - 1, a->nr, a->serie, schlange); } while (0)
+#define HF_MEHR(bb, ring, schlange) do { gc_say(bb, a->serie, zt_schlange(schlange)); gl_say(bb, a->serie, zt_schlange(schlange)); m4_marken_offen(m4_cb_bb[bb].marken - 1, a->nr, a->serie, schlange); } while (0)
 #define HF_SCHLUSS() zt_bremse()
 #define HF_ZWEITE 1
 #define HF_BYTE 1
@@ -14652,7 +14726,7 @@ static void m4_commit_cb(id<MTL4CommandAllocator> al, id<MTL4CommandBuffer> cb, 
         if (is_slow && bb_slot >= 0) {
             m4_dump_slow_cb_blackbox(bb_slot, serial, teil_von, nq_block ? 1 : 0, is_final, raw_ms, prof_slot, is_err ? 1 : 0, is_err ? (long)fb.error.code : 0L);
         }
-        if (verloren && raw_ms > .01) gc_say(bb_slot, teil_von, zt_schlange(nq_block ? 1 : 0));
+        if (verloren && raw_ms > .01) { gc_say(bb_slot, teil_von, zt_schlange(nq_block ? 1 : 0)); gl_say(bb_slot, teil_von, zt_schlange(nq_block ? 1 : 0)); }
         if (bb_slot >= 0) {
             m4_norm_cb_note(timed, is_slow, raw_ms, cb_rt_pos, cb_blas);
         }
@@ -15094,12 +15168,11 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
         int m4_ind_bar = 0;                                             // the title put a barrier behind work of the open compute encoder (M4_IND_SPLIT)
         u64 cur_heap_h[5][2] = {{0}};
         const MTL4VisibilityOptions disp_vis = m4_dispatch_vis();
-        // WINMAC_METAL_DIRECT_INDIRECT_COMPUTE as in submit below; `2` parts the encoder behind a barrier of the title (M4_IND_SPLIT).
-        static int direct_ind_c = -1;
-        if (direct_ind_c < 0) {
-            const char *v = getenv("WINMAC_METAL_DIRECT_INDIRECT_COMPUTE");
-            direct_ind_c = (v && v[0]) ? atoi(v) : 0;
-        }
+        // WINMAC_METAL_DIRECT_INDIRECT_COMPUTE as in submit below; `2` parts the encoder behind a barrier of the title (M4_IND_SPLIT). `3` is 0 with garbage left out
+        // instead of cut, for draws too (group-limit.h), and parted as 2 does it.
+        const int ind_c = gl_now(atomic_load_explicit(&tm_bild, memory_order_relaxed)), ind_limit = ind_c == 3, direct_ind_c = ind_limit ? 0 : ind_c;
+        const u64 clamp_head = ind_limit ? sizeof(struct gl_head) : 16;
+#define GL_CLOSE(place) gl_close(place, ind_limit && scratch ? scratch.contents : NULL)
         static id<MTLDepthStencilState> m4_default_depth = nil;
         if (!m4_default_depth) {
             MTLDepthStencilDescriptor *dd = [MTLDepthStencilDescriptor new];
@@ -15430,7 +15503,7 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
             [m4_cb endCommandBuffer]; \
             int _bb_s = (int)((m4_cb_bb_ring++) & 63u); \
             bb.pres_val = m4_pres_val; bb.pres_done_val = m4_pres_done_val; bb.q4_pres_waited = m4_q4_pres_waited; \
-            m4_cb_bb[_bb_s] = bb; gc_close(_bb_s); \
+            m4_cb_bb[_bb_s] = bb; gc_close(_bb_s); GL_CLOSE(_bb_s); \
             memset(&bb, 0, sizeof(bb)); bb.words = a->words; bb.is_split = 1; \
             m4_commit_cb(m4_al, m4_cb, 0, 0, cb_had_fsr4, scratch, tlab, rt_scratch, 0, cb_retain, prof_slot, _bb_s); \
             if (m4_cb_split_diag_on()) atomic_fetch_add(&m4_cb_split_mfx_n, 1); \
@@ -15453,7 +15526,7 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
             [m4_cb endCommandBuffer]; \
             const int _nq_bb = (int)((m4_cb_bb_ring++) & 63u); \
             bb.pres_val = m4_pres_val; bb.pres_done_val = m4_pres_done_val; bb.q4_pres_waited = m4_q4_pres_waited; \
-            m4_cb_bb[_nq_bb] = bb; gc_close(_nq_bb); \
+            m4_cb_bb[_nq_bb] = bb; gc_close(_nq_bb); GL_CLOSE(_nq_bb); \
             memset(&bb, 0, sizeof(bb)); bb.words = a->words; bb.is_split = 1; \
             if (block) nq_block_ab(m4_al, m4_cb, scratch, tlab, rt_scratch, cb_retain, prof_slot, _nq_bb); \
             else m4_commit_cb(m4_al, m4_cb, 0, 0, cb_had_fsr4, scratch, tlab, rt_scratch, 0, cb_retain, prof_slot, _nq_bb); \
@@ -15486,7 +15559,7 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
 
         // Pre-scan stream to size scratch, TLAB (including all inline constant pushes since MTL4 has no setBytes:),
         // rect expansion scratch, and RT build scratch in one pass.
-        u64 indirect = 0, scratch_bytes = 16, tlab_bytes = 4096;
+        u64 indirect = 0, scratch_bytes = clamp_head, tlab_bytes = 4096;
         u64 rect_expands = 0, rect_scratch_bytes = 0;
         u64 rt_scratch_bytes = 0, rt_scratch_one = 0, *rt_scratch_serial_slot = NULL;
         for (u64 i = 0; i < a->words;) {
@@ -15601,8 +15674,13 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
         id<MTLBuffer> scratch = nil;
         int scratch_slot = -1;
         u64 clamped_stack[1024];
-        u64 *clamped_at = NULL, scratch_used = 16, indirect_seen = 0;
+        u64 *clamped_at = NULL, scratch_used = clamp_head, indirect_seen = 0;
         u64 clamp_scan_hi = 0;
+        static uint8_t m4_scratch_limit[64];                            // the last submission that had it had the limit
+        for (int i = 0; i < 64; i++) if (m4_scratch_limit[i] && m4_scratch_serial[i] <= done_serial) {
+            m4_scratch_limit[i] = 0;
+            gl_take(m4_scratch_buf[i].contents, m4_scratch_serial[i], now_ns());
+        }
         if (indirect) {
             for (int i = 0; i < 64; i++) {
                 if (m4_scratch_buf[i] && m4_scratch_serial[i] <= done_serial && m4_scratch_buf[i].length >= scratch_bytes) {
@@ -15622,7 +15700,7 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
                     }
                 }
             }
-            if (scratch) memset(scratch.contents, 0, 16);
+            if (scratch) memset(scratch.contents, 0, clamp_head);
             if (fast_submit && indirect <= 1024) {
                 memset(clamped_stack, 0, (size_t)indirect * sizeof(u64));
                 clamped_at = clamped_stack;
@@ -15767,13 +15845,13 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
                     } else if (clamped_at && clamped_at[k]) {
                         off = clamped_at[k];
                     } else if (scratch && clamped_at) {
-                        u64 n_jobs = 0;
+                        u64 n_jobs = 0, jobs_end = at + len;
                         for (u64 si = at, sk = k; si < a->words;) {
                             u64 sh = w[si], sl = (sh >> 16) & 0xffff, skind = sh & 0xffff;
                             if (sl == 0) break;
                             if (skind == K_INDIRECT && sl == 17 && w[si + 1] == 2) {
                                 int sdirect = direct_ind_c > 0 && w[si + 6] == 0 && w[si + 5] == 1;
-                                if (!clamped_at[sk] && w[si + 5] && w[si + 2] && !sdirect) n_jobs++;
+                                if (!clamped_at[sk] && w[si + 5] && w[si + 2] && !sdirect) { n_jobs++; jobs_end = si + sl; }
                                 sk++;
                             } else if (skind != K_DISPATCH) {
                                 break;
@@ -15798,12 +15876,12 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
                                             .in_gpu = m4_bmeta_lookup(co[1], NULL) + co[2],
                                             .count_gpu = co[5] ? (m4_bmeta_lookup(co[5], NULL) + co[6]) : 0,
                                             .out_off = (uint32_t)out_off,
-                                            .kind = 2,
+                                            .kind = 2 | (uint32_t)ind_limit << 8,
                                             .stride = (uint32_t)co[3],
                                             .records = (uint32_t)co[4],
                                             .counted = co[5] != 0,
                                             .widest = (uint32_t)co[7],
-                                            .vertices = 0, ._pad = 0,
+                                            GL_PROGRAM(ind_limit ? co[8] : 0),
                                         };
                                         clamped_at[sk] = out_off;
                                     }
@@ -15813,6 +15891,7 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
                                 }
                                 si += sl;
                             }
+                            VA_MEHRERE(jobs_end);                       // the counts of all these calls are read here, not only those of the first
                             M4_C_BARRIER(MTLStageDispatch);
                             dispatch_clamp_batch_m4(ce4, scratch, jobs_off, ji, tlab, tlab_ptr, &tlab_used, tlab_cap, clamp_hoist);
                             atomic_fetch_add(&ind_clamp_batches, 1);
@@ -15823,7 +15902,8 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
                             // processor (CDM) waits before fetching clamped args from `scratch`.
                             // Under m4-fence mode, isolate the CDM encoder split via m4_ind_fence across
                             // M4_COMP_STAGES so Blit/AS stay transitively ordered without triggering M4_TBDR_RESET().
-                            if (!use_qbar && m4_ind_fence) {
+                            if (ind_limit) M4_IND_SPLIT();
+                            else if (!use_qbar && m4_ind_fence) {
                                 MTLStages prev_used = m4_c_used;
                                 [ce4 updateFence:m4_ind_fence afterEncoderStages:(prev_used ? prev_used : M4_COMP_STAGES)];
                                 [ce4 endEncoding];
@@ -15914,6 +15994,10 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
                         [ce4 dispatchThreadgroupsWithIndirectBuffer:ia threadsPerThreadgroup:MTLSizeMake(o[13], o[14], ind_tz)];
                     } else {
                         MTLGPUAddress sbase = scratch_gpu ? scratch_gpu : scratch.gpuAddress;
+                        if (ind_limit && o[1] && records == 1) {        // what the title's memory says, for the log
+                            const uint8_t *const here = m4_bmeta_cpu(o[1]);
+                            gc_note(here ? here + o[2] : NULL, m4_bmeta_lookup(o[1], NULL) + o[2], o[8], o[7]);
+                        }
                         for (u64 r = 0; r < records; r++)
                             [ce4 dispatchThreadgroupsWithIndirectBuffer:(sbase + off + 20ull * r)
                                                   threadsPerThreadgroup:MTLSizeMake(o[13], o[14], ind_tz)];
@@ -16974,7 +17058,7 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
                             u64 jobs_off = scratch_used;
                             scratch_used += n_jobs * sizeof(struct clamp_job);
                             struct clamp_job *jobs = (struct clamp_job *)((uint8_t *)scratch.contents + jobs_off);
-                            u64 ji = 0;
+                            u64 ji = 0, program = 0;
                             for (u64 i = at + len, k = indirect_seen; i < a->words && ji < n_jobs;) {
                                 u64 h = w[i], knd = h & 0xffff, l = (h >> 16) & 0xffff;
                                 if (l == 0) break;
@@ -16989,6 +17073,7 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
                                                     (knd == K_INDIRECT && l == 17 && w[i + 1] != 2));
                                     if (!ok_hoist) break;
                                 }
+                                if (ind_limit && knd == K_RENDER_PIPELINE) program = w[i + 1];
                                 if (knd == K_INDIRECT && l == 17) {
                                     const u64 *c = w + i + 1;
                                     if (c[0] != 2 && c[4] && c[1] && k < indirect && !clamped_at[k]) {
@@ -16999,13 +17084,12 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
                                             .in_gpu = m4_bmeta_lookup(c[1], NULL) + c[2],
                                             .count_gpu = c[5] ? (m4_bmeta_lookup(c[5], NULL) + c[6]) : 0,
                                             .out_off = (uint32_t)out_off,
-                                            .kind = (uint32_t)c[0],
+                                            .kind = (uint32_t)c[0] | (uint32_t)ind_limit << 8,
                                             .stride = (uint32_t)c[3],
                                             .records = (uint32_t)c[4],
                                             .counted = c[5] != 0,
                                             .widest = (uint32_t)c[7],
-                                            .vertices = (uint32_t)((c[0] == 4 || c[0] == 5) ? c[8] : 0),
-                                            ._pad = 0,
+                                            GL_PROGRAM((c[0] == 4 || c[0] == 5) ? c[8] : program),
                                         };
                                         clamped_at[k] = out_off;
                                     }
@@ -18517,7 +18601,7 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
                 int drain_bb_slot = (int)((m4_cb_bb_ring++) & 63u);
                 bb.pres_val = m4_pres_val; bb.pres_done_val = m4_pres_done_val; bb.q4_pres_waited = m4_q4_pres_waited;
                 m4_cb_bb[drain_bb_slot] = bb;
-                gc_close(drain_bb_slot);
+                gc_close(drain_bb_slot); GL_CLOSE(drain_bb_slot);
                 memset(&bb, 0, sizeof(bb)); bb.words = a->words; bb.is_split = 1;
                 m4_commit_cb(m4_al, m4_cb, 0, 0, cb_had_fsr4, scratch, tlab, rt_scratch, 0, cb_retain, prof_slot, drain_bb_slot);
                 if (m4_cb_split_diag_on()) {
@@ -18839,13 +18923,14 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
         [m4_cb endCommandBuffer];
         if (rt_scratch_standalone) nq_haupt_wartet();
         u64 serial = ++last_serial;
-        if (scratch_slot >= 0) m4_scratch_serial[scratch_slot] = serial;
+        if (scratch_slot >= 0) { m4_scratch_serial[scratch_slot] = serial; m4_scratch_limit[scratch_slot] = ind_limit != 0; }
         if (tlab_slot >= 0) m4_tlab_serial[tlab_slot] = serial;
         if (rt_scratch_serial_slot) *rt_scratch_serial_slot = serial;
         int final_bb_slot = (int)((m4_cb_bb_ring++) & 63u);
         bb.pres_val = m4_pres_val; bb.pres_done_val = m4_pres_done_val; bb.q4_pres_waited = m4_q4_pres_waited;
         m4_cb_bb[final_bb_slot] = bb;
-        gc_close(final_bb_slot);
+        gc_close(final_bb_slot); GL_CLOSE(final_bb_slot);
+#undef GL_CLOSE
         m4_commit_cb(m4_al, m4_cb, serial, 1, cb_had_fsr4, scratch, tlab, rt_scratch, rt_scratch_standalone, cb_retain, prof_slot, final_bb_slot);
         if (m4_cb_split_diag_on()) atomic_fetch_add(&m4_cb_split_final_n, 1);
         pthread_mutex_unlock(&submit_lock);
@@ -18960,6 +19045,7 @@ static NTSTATUS submit(void *p)
         if (direct_ind_c < 0) {
             const char *v = getenv("WINMAC_METAL_DIRECT_INDIRECT_COMPUTE");
             direct_ind_c = (v && v[0]) ? atoi(v) : 0;
+            if (direct_ind_c > 2) direct_ind_c = 0;                     // 3 is of the Metal 4 path
             if (direct_ind_c > 0)
                 fprintf(stderr, "winmac_metal: single uncounted indirect dispatches run from the title's arguments (WINMAC_METAL_DIRECT_INDIRECT_COMPUTE=%d)\n", direct_ind_c);
         }

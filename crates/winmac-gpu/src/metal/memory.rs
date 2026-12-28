@@ -1645,6 +1645,12 @@ pub(crate) fn homes() -> (usize, usize) {
     all.fold((0, 0), |(n, bytes), h| (n + 1, bytes + h.to - h.from))
 }
 
+/// Bytes in no buffer of the title's (or in one made there later) that have a span as their one address.
+pub(crate) fn bare_homes() -> usize {
+    let homes = HOMES.read().unwrap_or_else(|e| e.into_inner());
+    homes.iter().flat_map(|h| &h.bare).map(|b| b.to() - b.from() - b.apart.iter().map(|&(from, to)| to - from).sum::<usize>()).sum()
+}
+
 /// Whether a span may be the one address of what lies in `w`: a commit's own buffer. With `WINMAC_METAL_ALIAS_OWN` also a view
 /// of physical pages: the title shows such pages at one place after the other in its alias pool, and there it has memory of
 /// its own then. (Pages it does show twice have the section's address at the other place, and [`super::given`] knows of both.)

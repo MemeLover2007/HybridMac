@@ -1599,7 +1599,7 @@ impl Stream {
         }
         // What was said for `WINMAC_M4_VIS_ALIAS=3` was said of the other places.
         if given::on() && !given::no_clash() {
-            given::widen(&mut words);
+            given::widen_moved(&mut words);
         }
         Some((words, bytes))
     }

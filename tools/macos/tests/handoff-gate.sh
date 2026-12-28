@@ -70,7 +70,7 @@ static u64 at_value[MOST], at_time[MOST];
 static id<MTLSharedEvent> m4_handoff_event;
 static id nq_queue, m4_present_queue;
 static u64 hg_gives;
-static _Atomic u64 hf_fehler_ns, hf_gut_ns;
+static _Atomic u64 hf_fehler_ns, hf_gut_ns, hf_abgewiesen;
 static int hf_an(void) { return 1; }
 static _Atomic int held;
 static int hf_letzter(void) { return 7; }
@@ -325,7 +325,7 @@ static id m4_queue, nq_queue, m4_present_queue, old;
 @end
 static id<MTLSharedEvent> m4_handoff_event;
 static u64 hg_gives;
-static _Atomic u64 hf_fehler_ns, hf_gut_ns;
+static _Atomic u64 hf_fehler_ns, hf_gut_ns, hf_abgewiesen;
 static int hf_an(void) { return 1; }
 enum { PLACES = 8192 };
 static _Atomic int back[PLACES];
@@ -516,6 +516,9 @@ int main(int argc, char **argv)
         assert(end(5) == 2);
         hf_gut_ns = 7;                              // it goes on after the error: from here on as before
         assert(!hg_refused());
+        hf_abgewiesen = 1;                          // and then what it gets comes back with an error after all
+        assert(hg_refused());
+        hf_abgewiesen = 0;
 
         // The value does not come: after the limit it lasts on the GPU, as without the switch, and what is behind it stays behind it.
         begin();

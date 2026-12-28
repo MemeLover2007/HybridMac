@@ -98,9 +98,14 @@ static void hg_do(const struct hg_step *s) API_AVAILABLE(macos(26.0))
         }
     }
 }
-// The main queue has reported an error and finished nothing since. It may be that macOS runs nothing more of it and what it gets comes back at once (new-queue.h). The values it waits for then never
-// come, for what brings them waits for signals of its own that are lost: nothing is kept for it until it does something again. Only with the list of open orders, which knows what finished.
-static int hg_refused(void) { const u64 bad = hf_an() ? atomic_load(&hf_fehler_ns) : 0; return bad > 1 && atomic_load(&hf_gut_ns) < bad; }
+// The main queue has reported an error and finished nothing since, or it did finish some more, but the last one that it got after that error failed as well. It may be that macOS runs nothing more of it
+// and what it gets comes back at once (new-queue.h). The values it waits for then never come, for what brings them waits for signals of its own that are lost: nothing is kept for it until it does
+// something again. Only with the list of open orders, which knows what finished.
+static int hg_refused(void)
+{
+    const u64 bad = hf_an() ? atomic_load(&hf_fehler_ns) : 0;
+    return bad > 1 && (atomic_load(&hf_gut_ns) < bad || atomic_load(&hf_abgewiesen));
+}
 static int hg_waits(const struct hg_step *s) { return (s->kind == HG_WAIT || s->kind == HG_ORDER) && s->value && s->event.signaledValue < s->value; }
 
 static void hg_real_time(void)                       // up at once when the event comes, whatever the game's threads do; it runs for a few microseconds

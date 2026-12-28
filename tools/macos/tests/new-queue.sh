@@ -200,6 +200,13 @@ static void begin(void)
     assert(((Queue *)m4_queue).done >= 20 && !nh_made);
 }
 static Queue *main_queue(void) { return (Queue *)m4_queue; }
+static void until_new(void)                          // submissions until the new queue is there, and a few on it
+{
+    const u64 from = now_ns();
+    while (!nh_made && now_ns() - from < 2000000000ull) submit();
+    for (int i = 0; i < 5; i++) submit();
+    rest();
+}
 static void through(void)                            // the older queue has done everything it got, in the right order, and nobody waits any more
 {
     rest();
@@ -237,20 +244,34 @@ int main(void)
         detached = 0;
         if (!times) { printf("ok: WINMAC_M4_NEW_QUEUE off\n"); return 0; }
 
+        // As on that M1 Max: one order fails, the queue does a few more, and only then macOS closes it. Nothing is kept waiting for values that nobody signals any more.
+        for (int more = 1; more <= 10; more += 3) {
+            begin();
+            main_queue().closed = main_queue().talks = 1;            // the order fails, the queue waits and signals
+            order();
+            rest();
+            main_queue().closed = main_queue().talks = 0;
+            for (int i = 0; i < more; i++) { order(); rest(); }
+            assert(!atomic_load(&hf_abgewiesen));
+            main_queue().closed = 1;
+            const u64 late = atomic_load(&hg_late);
+            until_new();
+            assert(nh_made == 1 && queues == 2 && atomic_load(&hg_late) == late);
+            through();
+        }
+
         // The older queue is slow. Its values are waited for, so none of its orders begins before its time.
         begin();
         older_slow = 5000;
         main_queue().closed = 1;
-        for (int i = 0; i < 12; i++) submit();
-        rest();
+        until_new();
         assert(nh_made == 1);
         through();
 
         // A closed queue that still signals: nobody else has to.
         begin();
         main_queue().closed = main_queue().talks = 1;
-        for (int i = 0; i < 12; i++) submit();
-        rest();
+        until_new();
         assert(nh_made == 1);
         through();
 

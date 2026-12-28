@@ -455,7 +455,8 @@ class Alle(unittest.TestCase):
             self.assertEqual(e.pop('WINMAC_NATIVE_PADS'), 'any')
             self.assertEqual([e.pop(n, None) for n in u.TABELLEN], ['1', 'close'], name)      # ueberall: wann die Tabellen der Shader geschrieben werden
             self.assertEqual([e.pop('WINMAC_ANTI_LAG'+n) for n in ('', '_EXPLICIT')], ['1', '1'], name)      # ueberall: Anti-lag, ab Werk an
-            self.assertEqual({n: e.pop(n) for n in [*e] if n.startswith('WINMAC_TON_')}, u.GRUND['ton'], name)       # ueberall: der Ton
+            self.assertEqual({n: e.pop(n) for n in [*e] if n.startswith('WINMAC_TON_')}, dict(u.GRUND['ton'], WINMAC_TON_ZAEHLER='5'), name)       # ueberall: der Ton, und mit diesem Protokoll oefter eine Zeile
+            self.assertEqual(e.pop('WINMAC_SOUND_PICTURE'), '1', name)       # ueberall, wo aufgezeichnet wird: ob Ton und Bild zusammenbleiben
             self.assertEqual(e.pop('WINMAC_CLOUD_MOTION'), '1', name)       # ueberall: die Bewegung naher Wolken fuer den Hochrechner
             self.assertEqual(e.pop('WINMAC_TRAP_RETURNS'), '1', name)       # ueberall: Manche Aufrufe, die das Spiel sonst beenden, kehren zurueck
             self.assertEqual(e.pop('LC_ALL'), 'C', name)       # ueberall: Englisch, solange der Spielstand nichts anderes sagt. Fuer die Shader zaehlen nur WINMAC_ und RAYS

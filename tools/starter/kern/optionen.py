@@ -195,7 +195,8 @@ OPTIONEN = (
            'How much a session log records.',
            (Beleg('WINMAC_METAL_HITCH_MS', BRUECKE, 'WINMAC_METAL_HITCH_MS'),
             Beleg('WINMAC_METAL_FRAME_LEVELS', BRUECKE, 'WINMAC_METAL_FRAME_LEVELS'),
-            Beleg('WINMAC_AUDIO_WATCH', 'crates/winmac-hle/src/modules/audio_watch.rs', 'WINMAC_AUDIO_WATCH'))),
+            Beleg('WINMAC_AUDIO_WATCH', 'crates/winmac-hle/src/modules/audio_watch.rs', 'WINMAC_AUDIO_WATCH'),
+            Beleg('WINMAC_SOUND_PICTURE', 'crates/winmac-hle/src/modules/sound_picture.rs', 'WINMAC_SOUND_PICTURE'))),
 )
 NACH_ID = {o.id: o for o in OPTIONEN}
 # Nur das hier macht ein Profil aus. Fassung, Controller, Anzeige, Zwischenbilder und Aufzeichnung sind Sache des Menschen und des Macs:

@@ -35,7 +35,8 @@ LOG_DAZU = (',winmac_gpu::thread_class=info,winmac_gpu::helpers=info,winmac_hle:
 LOG_TAKT = ',winmac_gpu::frame=info'       # nur mit einer anderen Bildrate als 30: Die Umgebung der Vorgabe bleibt, wie sie war
 STILL = {'WINMAC_METAL_HITCH_MS': '500', 'WINMAC_M4_SLOW_CB_MS': '500', 'WINMAC_METAL_MEMLOG': '0', 'WINMAC_AUDIO_DIAG': '0'}
 MITTEL = {'WINMAC_METAL_HITCH_MS': '50', 'WINMAC_M4_SLOW_CB_MS': '100', 'WINMAC_METAL_MEMLOG': '1', 'WINMAC_AUDIO_DIAG': '1',
-          'WINMAC_AUDIO_WATCH': '1', 'WINMAC_PIPELINE_WAITS': '40'}       # das letzte: welches Bild wie lange auf einen Shader wartete
+          'WINMAC_AUDIO_WATCH': '1', 'WINMAC_PIPELINE_WAITS': '40',       # das letzte: welches Bild wie lange auf einen Shader wartete
+          'WINMAC_SOUND_PICTURE': '1', 'WINMAC_TON_ZAEHLER': '5'}         # laufen Ton und Bild nach einer Pause auseinander? Und so oft (s) sagt der Tontreiber, was er bekam und abgab
 # WINMAC_METAL_GPU_TIMES und WINMAC_M4_PASS_PROFILE gehoeren in keine Stufe: das eine umgeht Metal 4, das andere stoert die Messung (nur mit `hanglog on` und `speedlog on`).
 # FRAME_LEVELS schaltet ein vom Bildwechsel entkoppeltes Zeigen still ab (metal-bridge.sh), darum nur in High.
 STUFEN = {'off': STILL, 'low': dict(STILL, WINMAC_METAL_MEMLOG='1'), 'medium': MITTEL, 'high': dict(MITTEL, WINMAC_METAL_FRAME_LEVELS='1')}

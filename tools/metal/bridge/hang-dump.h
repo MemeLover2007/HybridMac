@@ -581,7 +581,7 @@ static void hd_queues(struct hd_text *t, double from)
         else if (z->von > 0) hd_put(t, "%.3f | %.3f%s | %.3f", (z->von - from) * 1e3, (z->bis - from) * 1e3, z->ohne_ende ? " (reported)" : "", (z->bis - z->von) * 1e3);
         else hd_put(t, "? | ? | ?");
         hd_put(t, " | %s | %llu | %c | ", zt_schlange(z->schlange), (unsigned long long)z->serie, z->art);
-        if (z->offen) hd_put(t, "not reported yet");
+        if (z->offen) hd_put(t, z->offen > 1 ? "held back by the bridge, the GPU has not got it" : "not reported yet");
         else if (z->fehler) hd_put(t, "ERROR %ld%s", z->fehler, er_text(z->grund, (char[ER_TEXT]){0}));
         else hd_put(t, "ok");
         hd_put(t, " |");

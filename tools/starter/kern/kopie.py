@@ -4,6 +4,7 @@
 das dauert Sekunden und kostet fast keinen Platz. Die Originale werden nie beschrieben."""
 import contextlib
 import ctypes
+import filecmp
 import hashlib
 import os
 import re
@@ -126,7 +127,7 @@ def programme_aufheben(speicher, orte):
     hier = programme_ort(orte)
     if hier.is_symlink() or not all((speicher/n).is_file() and not (speicher/n).is_symlink() for n in PROGRAMME):
         return False
-    gleich = lambda a, b: b.is_file() and a.stat().st_size == b.stat().st_size and a.read_bytes() == b.read_bytes()
+    gleich = lambda a, b: b.is_file() and filecmp.cmp(a, b, shallow=False)         # Stueck fuer Stueck
     if gleich(speicher/PROGRAMME[1], hier/Path(PROGRAMME[1]).name) and (hier/Path(PROGRAMME[0]).name).is_file():
         return False                                        # nichts dazugekommen
     hier.mkdir(parents=True, mode=0o700, exist_ok=True)

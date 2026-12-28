@@ -96,7 +96,7 @@ class Log:
         if (s['guard'].get('longest_gap_s') or 0) > 3:
             aus.append('Once there was no new picture for %.1f s.' % s['guard']['longest_gap_s'])
         neu = (s['stutters'].get('by_cause') or {})
-        if neu.get('new pipeline', 0)+neu.get('new shader', 0) > 50:
+        if sum(neu.get(n, 0) for n in ('new pipeline', 'new shader', 'waiting for a pipeline')) > 50:
             aus.append('Many shaders were built while playing. "Make native" in the starter prepares them.')
         if s['audio'].get('missing', 0) > 20:
             aus.append('%d blocks of sound were missing.' % s['audio']['missing'])

@@ -246,6 +246,49 @@ class Paket(MitLauf):
         daten = json.loads(self.auswerten('--json', a['path']))[0]
         self.assertEqual(daten['notable'], [])
 
+    def test_warten_auf_eine_pipeline(self):
+        """Stand ein Faden des Spiels in einem Ruckler fuer eine Pipeline still, heisst der auch so, aber nur, wenn beide Zeilen dasselbe Bild nennen. Ein Warten ohne
+        Ruckler zaehlt mit, und fehlte die Pipeline danach noch, steht es da. Alle Zeilen hier sind erfunden"""
+        zeile = lambda text: '2026-12-24T10:00:02Z  INFO '+re.sub(r'(\w+)=', '\x1b[3m\\1\x1b[0m\x1b[2m=\x1b[0m', text)+'\n'
+        ruckler = lambda bild, ms, gpu=10, hoch=1, neu=0: zeile('metal hitch: a frame longer than WINMAC_METAL_HITCH_MS frame=%d ms=%d guard_wait_ms=1 submit_ms=2 gpu_ms=%d upload_ms=%d '
+                                                                'new_pipelines=[0, 0, %d, 0] new_wraps=0' % (bild, ms, gpu, hoch, neu))
+        warten = lambda bild, ms, da='true': zeile('a title thread waited for a pipeline (WINMAC_PIPELINE_WAITS) frame=%s waited_ms=%.1f made=%s make_ms=0.0 being_made=1' % (bild, ms, da))
+        run = self.lauf(bilder=3000, jedes=40)
+        with (run/'Spiel.log').open('a') as log:
+            log.write(''.join((
+                warten(3, 67.7),                                                    # noch beim Laden, zaehlt wie dessen Ruckler nicht
+                warten(1600, 41.4), warten(1600, 40.9), ruckler(1600, 90),          # zwei Faeden, ein Bild
+                warten(1700, 51.1),                                                 # kein Ruckler
+                ruckler(1800, 612),                                                 # niemand wartete
+                ruckler(1900, 72), warten(1900, 81, 'false'),                       # erst der Ruckler, dann das Warten, und danach war sie noch nicht da
+                warten(2000, 48.3), ruckler(2000, 251),                             # erklaert keine drei Zehntel
+                warten(2100, 80.8, 'false'), ruckler(2100, 75, neu=1),              # was schon eine Ursache hatte, behaelt sie
+                warten(2200, 45), ruckler(2200, 60, gpu=50), warten(2300, 45), ruckler(2300, 60, hoch=20),
+                ruckler(2400, 70), warten(2401, 44),                                # das Bild daneben
+                warten('', 99.9, 'false'))))                                        # nennt kein Bild
+        ohne = protokoll.packen(run, self.orte)
+        (run/'env.json').write_text(json.dumps(dict(WINMAC_PIPELINE_WAITS='40')))
+        a = protokoll.packen(run, self.orte)
+        with zipfile.ZipFile(a['path']) as z:
+            s, bilder = json.loads(z.read('summary.json')), list(csv.DictReader(io.StringIO(z.read('frames.csv').decode())))
+        p, w = 'processor or loading', 'waiting for a pipeline'
+        self.assertEqual({b['frame']: (b['cause'], b['pipeline_wait_ms'], b['pipeline_waits_open']) for b in bilder if b['cause'] or b['pipeline_wait_ms']}, {
+            '3': ('', '67.7', '0'), '1600': (w, '41.4', '0'), '1700': ('', '51.1', '0'), '1800': (p, '', ''), '1900': (w, '81.0', '1'), '2000': (p, '48.3', '0'),
+            '2100': ('new pipeline', '80.8', '1'), '2200': ('graphics chip', '45.0', '0'), '2300': ('loading', '45.0', '0'), '2400': (p, '', ''), '2401': ('', '44.0', '0')})
+        self.assertEqual((s['stutters']['count'], s['stutters']['by_cause']), (8, {p: 3, w: 2, 'new pipeline': 1, 'graphics chip': 1, 'loading': 1}))
+        self.assertEqual(s['stutters']['pipeline_waits'], dict(from_ms=40, count=9, frames=8, longest_ms=81.0, open=2))
+        self.assertIn('\n  Waits for a pipeline of 40 ms or more: 9 in 8 frames, the longest 81.0 ms. After 2 of them it was still not there\n', a['summary'])
+        self.assertIn('waiting for a pipeline 2', '\n'.join(bericht.eckdaten(s)))
+        self.assertNotIn('Waits for a pipeline', ohne['summary'])                   # ohne den Schalter schreibt das Programm nichts davon, dann sagt auch das Log nichts
+
+    def test_die_zeilen_heissen_wie_im_programm(self):
+        """Aendert sich eine dieser Zeilen, faende das Log sie nicht mehr und schwiege"""
+        ort = HIER.parents[2]/'crates/winmac-gpu/src'
+        for datei, text, muster in (('metal/mod.rs', 'metal hitch: ', protokoll.HITCH), ('pipeline/make.rs', 'a title thread waited for a pipeline (WINMAC_PIPELINE_WAITS)', protokoll.GEWARTET)):
+            felder = re.search(r'tracing::info!\(((?:(?!tracing::).)*?)"%s' % re.escape(text), (ort/datei).read_text(encoding='utf-8'), re.S)[1]
+            namen = re.findall(r'(?m)^ +(\w+)(?: = |,$)', felder)
+            self.assertEqual(namen[:muster.groups], re.findall(r'(\w+)=', muster.pattern.decode()))
+
     def test_echte_und_erzeugte_bilder_getrennt(self):
         """Mit Frame generation bleibt jede Bildrate die der echten Bilder. Die erzeugten stehen daneben, nie darin."""
         ohne = protokoll.packen(self.lauf(name='20261224-120000-000001_Hybrid_1'), self.orte)
@@ -924,8 +967,8 @@ class Benchmark(MitLauf):
         neu = bericht.machen(p, self.orte, 'cell')
 
         def frueher(s, teile):
-            del s['benchmark'], s['gpu_errors'], s['gpu_error_reasons'], s['mac']['model_id']
-            teile['frames.csv'] = b'\n'.join(z.rsplit(b',', 1)[0] for z in teile['frames.csv'].split(b'\n'))
+            del s['benchmark'], s['gpu_errors'], s['gpu_error_reasons'], s['mac']['model_id'], s['stutters']['pipeline_waits']
+            teile['frames.csv'] = b'\n'.join(z.rsplit(b',', 3)[0] for z in teile['frames.csv'].split(b'\n'))
         self.zip_aendern(p, frueher)
         self.assertEqual(protokoll.angaben(p)['benchmark']['reason'], '')
         self.assertEqual(bericht.machen(p, self.orte, 'cell')['text'].split('\n')[7:9], neu['text'].split('\n')[7:9])

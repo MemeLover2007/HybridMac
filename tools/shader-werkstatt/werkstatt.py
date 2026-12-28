@@ -213,6 +213,8 @@ class Lauf:
         k['optik'] = kurz(k['umwandler'], optimierer_kennung(), sorted(self.beweise()), *([self.ohne] if self.ohne else ()))      # fehlt nichts, bleibt sie, wie sie war
         k['archiv'] = kurz(k['umwandler'], w.geraet.get('build'), w.kennung)      # ohne die Optimierer: Eine Pipeline, deren Dateien gleich bleiben, steht weiter darin
         k['grund'] = kurz(kurz(k['translate'], k['umwandler']), k['archiv'])      # dazu passt ein fertiger Speicher, gleich wie schnell seine Shader sind und wie viele er kennt
+        # So hiess `convert`, als es Haar ohne Schloesser noch nicht gab: Daran erkennt gehoert() einen Speicher, der `grund` noch nicht nennt
+        self.vor_haar = kurz(kurz(k['translate'], k['umwandler']), self.alle_pipelines())
         k['translate'] = haar(k['translate']) if self.haar else k['translate']
         k['umgewandelt'] = kurz(k['translate'], k['umwandler'])        # was je Pipeline erledigt ist, gilt auch bei einer anderen Liste
         k['gewaermt'] = haar(kurz(k['grund'], k['optik'])) if self.haar else kurz(k['grund'], k['optik'])
@@ -732,7 +734,7 @@ class Lauf:
         Kennung, zusammen mit der Liste und den Optimierern von damals. Solange beide noch da sind, laesst es sich nachrechnen."""
         if 'grund' in fertig:
             return fertig['grund'] == self.k['grund']
-        return bool(fertig) and (fertig.get('basis') or fertig.get('kennung')) == kurz(kurz(self.basis['convert'], self.optik_von_frueher()), self.archiv_von_frueher())
+        return bool(fertig) and (fertig.get('basis') or fertig.get('kennung')) == kurz(kurz(self.vor_haar, self.optik_von_frueher()), self.archiv_von_frueher())
 
     def optik_von_frueher(self):
         return Merkliste.kopf(self.w.werk/'verbessert.tsv')

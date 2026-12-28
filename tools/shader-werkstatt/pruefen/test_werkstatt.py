@@ -562,6 +562,16 @@ class Ablauf(unittest.TestCase):
         self.assertEqual(lage(), (False, False, True, 90, 90, werkstatt.SCHNELLER))
         self.assertEqual((self.ruf('all')[0], lage()[0]), (0, True))
 
+    def test_haar_und_der_speicher_der_ersten_fassung(self):
+        """Beides mit einem Update: Auch ein Speicher, der `grund` noch nicht nennt, bleibt spielbar, und das Fenster sagt, was "Make native" bringt"""
+        self.assertEqual(self.ruf('all')[0], 0)
+        self.wie_frueher()
+        p = self.o/'schalter.json'
+        p.write_text(json.dumps(dict(json.loads(p.read_text()), **{kern.HAAR: '1'})))
+        s, alt = self.stand(), self.archive()
+        self.assertEqual([s[n] for n in ('bereit', 'klein', 'schneller', 'fertig', 'gesamt', 'text')], [False, False, True, 90, 90, werkstatt.OHNE_HAAR])
+        self.assertEqual((self.ruf('all')[0], self.stand()['bereit'], alt <= self.archive()), (0, True, True))
+
     def test_neue_fassung_liest_nur_die_liste_neu(self):
         """Jede Fassung koennte die Pipelines des Pakets anders beschreiben. Gebaut wird aber nur, was in ihrer Liste neu ist. Bis dahin sagt der Stand, dass ein
         Klick noch etwas bringen kann, denn ob es so ist, weiss sie erst danach."""

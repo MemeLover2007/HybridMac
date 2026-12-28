@@ -3159,7 +3159,14 @@ mod tests {
         }
         let at = XMemVirtualAlloc(std::ptr::null_mut(), size, 0x2040_2000, 0x23, 0x2404) as usize;
         assert_ne!(at, 0);
+        assert_eq!(winmac_gpu::metal_wraps(at, size), steps(at, size));
         Some(at)
+    }
+
+    /// The Metal buffers over the pool's own memory: 4 MiB each, whatever pages are shown there.
+    fn steps(at: usize, size: usize) -> Vec<(usize, usize)> {
+        const STEP: usize = 4 << 20;
+        (0..size).step_by(STEP).map(|k| (at + k, STEP.min(size - k))).collect()
     }
 
     /// Shows `pages` at `at`, or nothing.
@@ -3212,6 +3219,7 @@ mod tests {
         assert!((0..4).all(|k| (word(a + k * PAGE), word(b + k * PAGE)) == (0xa0 + k as u32, 0xb0 + k as u32)));
         before[Missed::MappedOn as usize] += 1;
         assert_eq!(misses(), before);
+        assert_eq!(winmac_gpu::metal_wraps(pool, 100 * PAGE), steps(pool, 100 * PAGE));
         // Any other reservation shows the pages themselves.
         let other = XMemVirtualAlloc(std::ptr::null_mut(), 4 * PAGE, MEM_RESERVE | PAGES_64K, 0, PAGE_READWRITE) as usize;
         let more = allocate(1);
@@ -3223,6 +3231,7 @@ mod tests {
             assert_ne!(title_virtual_free(at as *mut c_void, 0, MEM_RELEASE), 0);
         }
         assert!(!own_memory(pool, PAGE) && !in_direct_reservation(pool, PAGE) && shown_at(&pages).is_empty());
+        assert_eq!(winmac_gpu::metal_wraps(pool, 100 * PAGE), []);
         for pages in [pages, more] {
             assert_eq!(XMemFreePhysicalPages(pages.len(), pages.as_ptr()), 1);
         }
@@ -3244,6 +3253,7 @@ mod tests {
         show(first, &[pages[1], pages[0]], 2);
         show(first + PAGE, &[], 1);
         assert_eq!((word(first), word(second)), (1, 2));
+        assert_eq!(winmac_gpu::metal_wraps(first, 80 * PAGE), steps(first, 80 * PAGE));
         assert_ne!(title_virtual_free(first as *mut c_void, 0, MEM_RELEASE), 0);
         assert!(!own_memory(first, PAGE) && own_memory(second, 90 * PAGE));
         assert_eq!((word(second), shown_at(&pages)), (2, vec![second, second + PAGE]));

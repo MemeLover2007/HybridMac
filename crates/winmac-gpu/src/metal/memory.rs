@@ -2897,6 +2897,12 @@ pub(crate) fn wrap_own(at: usize, len: usize) {
     }
 }
 
+/// The wraps in `[at, at + len)`, by start and length: for tests.
+pub(crate) fn wraps_in(at: usize, len: usize) -> Vec<(usize, usize)> {
+    let map = WRAPS.read().unwrap_or_else(|e| e.into_inner());
+    map.range(..at + len).filter(|&(&s, w)| s + w.len > at).map(|(&s, w)| (s, w.len)).collect()
+}
+
 /// mac (`crate::pager`): whether the wrap that starts at `at` is one, and
 /// its buffer still not resident (nothing has handed it to GPU work).
 pub(crate) fn step_waits(at: usize) -> bool {

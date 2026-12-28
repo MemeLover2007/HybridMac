@@ -592,6 +592,12 @@ pub fn title_memory_committed(at: usize, len: usize) {
     }
 }
 
+/// The Metal buffers over title memory in `[at, at + len)`, by start and length: for tests.
+#[cfg(windows)]
+pub fn metal_wraps(at: usize, len: usize) -> Vec<(usize, usize)> {
+    if metal::on() { metal::memory::wraps_in(at, len) } else { Vec::new() }
+}
+
 /// Unwraps title memory `[at, at + len)` before it is freed or unmapped under Metal.
 #[cfg(windows)]
 pub fn metal_memory_unmapping(at: usize, len: usize) {

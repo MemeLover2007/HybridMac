@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // SPDX-FileCopyrightText: 2026 bobaknabe (https://github.com/TheHandsomeShr3k). Additional terms: NOTICE
 //! Small console programs of our own, translated and made into a pipeline the way the title's are. What becomes of one says
-//! what the GPU, its compiler and macOS can do, with nothing of the title's at stake (`crate::hair_atomic`).
+//! what the GPU, its compiler and macOS can do, with nothing of the title's at stake (`crate::hair_atomic`,
+//! `crate::atomic_layers`).
 
 #![cfg_attr(not(windows), allow(dead_code))]
 
@@ -16,12 +17,18 @@ pub(crate) const LOAD_UAV: [u32; 4] = [
     0xFA00_0000, // s_load_dwordx8 s[8:15], s[6:7], 0
 ];
 
-/// The console's number for `image_atomic_umax`.
+/// The console's numbers for `image_atomic_umax` and `image_atomic_or`.
 pub(crate) const UMAX: u32 = 0x17;
+pub(crate) const OR: u32 = 0x19;
 
 /// `image_atomic_<op> v[1..], v[3:4], s[8:15]` on a 2D texture; `glc`: what was there goes back to `v[1..]`.
 pub(crate) fn image_atomic(op: u32, dmask: u32, glc: bool) -> [u32; 2] {
     [0xF000_0000 | op << 18 | u32::from(glc) << 13 | 1 << 12 | dmask << 8 | 1 << 3, 3 | 1 << 8 | (8 >> 2) << 16]
+}
+
+/// `image_atomic_<op> v[1..], v[2:4], s[8:15]` on a volume.
+pub(crate) fn volume_atomic(op: u32, dmask: u32) -> [u32; 2] {
+    [0xF000_0000 | op << 18 | 1 << 12 | dmask << 8 | 2 << 3, 2 | 1 << 8 | (8 >> 2) << 16]
 }
 
 /// A console container (an `ACCC` part) of `words`, a wave32 compute program: 32 threads a group, their number in v0, and a UAV
@@ -65,7 +72,7 @@ pub(crate) fn container(words: &[u32]) -> Vec<u8> {
 }
 
 /// The pipeline of `container`'s program translated by `options`, or why there is none: a GPU or a macOS that lacks one of its
-/// instructions says so here.
+/// instructions says so here. Its root arguments are [`arguments`].
 #[cfg(windows)]
 pub(crate) fn pipeline(container: &[u8], options: winmac_shader::emit::Options) -> Result<crate::metal::ComputePipeline, String> {
     use winmac_shader::emit::root::{Visibility, with_root_signature};
@@ -75,7 +82,27 @@ pub(crate) fn pipeline(container: &[u8], options: winmac_shader::emit::Options) 
         return Err("a small program has locks all the same".into());
     }
     let root = crate::pipeline::layout::layout(&[(&host, Visibility::All)], true, true).root;
+    if !table_alone(&host) || root.params.len() != 1 {
+        return Err(format!("a small program takes more than its table: {:?}, {:?}", host.user_data, root.params));
+    }
     let program = with_root_signature(&host.dxil, &root.for_stage(Visibility::All).serialize())
         .map_err(|e| format!("a small program takes no root signature: {e}"))?;
     m.compute_pipeline(&program).map_err(|e| format!("no pipeline of a small program: {e}"))
+}
+
+/// The user data word of the table's address ([`container`]), which a list gives as the way from the heap's start in the
+/// title's bytes (`crate::list::metal`): 32 a slot.
+const TABLE: u32 = 4;
+const SLOT: u32 = 32;
+
+/// Whether the program takes its table and nothing else.
+pub(crate) fn table_alone(host: &winmac_shader::emit::HostShader) -> bool {
+    host.user_data.iter().map(|u| u.index).eq([TABLE])
+}
+
+/// The root arguments of a small program whose table starts at slot `slot` of the heap of views: its user data, in whole fours.
+pub(crate) fn arguments(slot: u32) -> Vec<u8> {
+    let mut words = [0; (TABLE as usize + 1).next_multiple_of(4)];
+    words[TABLE as usize] = slot * SLOT;
+    words.iter().flat_map(|w| w.to_le_bytes()).collect()
 }

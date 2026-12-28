@@ -457,6 +457,7 @@ class Alle(unittest.TestCase):
             self.assertEqual([e.pop('WINMAC_ANTI_LAG'+n) for n in ('', '_EXPLICIT')], ['1', '1'], name)      # ueberall: Anti-lag, ab Werk an
             self.assertEqual({n: e.pop(n) for n in [*e] if n.startswith('WINMAC_TON_')}, u.GRUND['ton'], name)       # ueberall: der Ton
             self.assertEqual(e.pop('WINMAC_CLOUD_MOTION'), '1', name)       # ueberall: die Bewegung naher Wolken fuer den Hochrechner
+            self.assertEqual(e.pop('WINMAC_TRAP_RETURNS'), '1', name)       # ueberall: Manche Aufrufe, die das Spiel sonst beenden, kehren zurueck
             self.assertEqual(e.pop('LC_ALL'), 'C', name)       # ueberall: Englisch, solange der Spielstand nichts anderes sagt. Fuer die Shader zaehlen nur WINMAC_ und RAYS
             self.assertEqual([e.pop('WINMAC_HDR'+n) for n in ('', '_FG', '_LOOK', '_HINT')], ['1']*4, name)       # ueberall: HDR, wo der Schirm es zeigt
             familie, gb = MACS[name][1], MACS[name][3]
@@ -1728,7 +1729,7 @@ class Werkstatt(unittest.TestCase):
                     self.assertEqual({n: e.pop(n, '0') for n in neu}, dict.fromkeys(neu, '0'), name)
                     self.assertEqual(e.pop('WINMAC_SHADER_STEPS_OFF'), u.DAVOR[u.SCHRITTE])
                     ist.append({n: 'Ort' if v[:2] == 'Z:' or v.startswith('/') else v for n, v in e.items()
-                                if n not in ('USER', 'LOGNAME', 'LC_ALL', 'WINMAC_LOG', 'WINMAC_ANTI_LAG_EXPLICIT') and not n.startswith('WINMAC_TON_')})
+                                if n not in ('USER', 'LOGNAME', 'LC_ALL', 'WINMAC_LOG', 'WINMAC_ANTI_LAG_EXPLICIT', 'WINMAC_TRAP_RETURNS') and not n.startswith('WINMAC_TON_')})
                 self.assertEqual(int(hashlib.sha256(json.dumps(ist, sort_keys=True).encode()).hexdigest(), 16) % 99991, soll, name)
         kette = (HIER.parents[2]/'tools/shader-werkstatt/optimierer/kette.py').read_text(encoding='utf-8')
         schritte = {*re.findall(r"(?m)^    '(\w+)': ", re.search(r'(?s)\nSCHRITTE = \{(.*?)\n\}', kette)[1])}

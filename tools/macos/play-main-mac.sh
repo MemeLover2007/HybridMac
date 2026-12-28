@@ -178,6 +178,8 @@ if [ "${WINMAC_GPU:-}" = metal ]; then
   d WINMAC_LIVE_BUDGET 1
   d WINMAC_METAL_HELD_POLL 1
   d WINMAC_REWRITE_TRAPS 1
+  # Deletes an object whose function for that is nothing but a trap: the title goes on instead of ending there.
+  d WINMAC_TRAP_RETURNS 1
   d WINMAC_DSTORAGE_UNSTAGED 1
   # Write faults: a write to a 4 KiB page of a guarded block that no tracker's bytes lie on opens that page alone, and a
   # texture's tracker covers only the levels uploaded (238 -> 96 write faults a frame). A texture that stays coarse or

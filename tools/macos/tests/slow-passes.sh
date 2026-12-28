@@ -94,6 +94,19 @@ int main(void)
     assert(!marks() && !atomic_load(&sp_passes));
     assert(sp_now(5, 1) == 1 && sp_now(5, 2) == 2 && !sp_how && !sp_only);                      // and marks for something else stay as they are
 
+    // Program by program an order takes about twice as long. If macOS could end one because of that, the marks at every pass have to do.
+    static struct order two;
+    add(&two, 1, 200, (u64[]){ 0x100000, 0x100010, 0 });
+    for (int longest = 249; longest <= 251; longest += 2) {
+        fresh();
+        pictures(40, 30);
+        pictures(8, longest / .85);
+        assert(strstr(said, longest < 250 ? "took 249 ms, the title's own work" : "took 251 ms, the title's own work"));
+        tell(&two, 1);
+        SAYS("[winmac-slow]   200.00 ms: pass 1 of 1 (compute, 2 programs, ");
+        assert(!atomic_load(&sp_programs) == (longest > 250));
+    }
+
     // From one picture to the next it takes eight times as long. The sixth of them says it: then the fifth is complete, and with 1.2 s it is not enough yet, so it is the seventh.
     fresh();
     pictures(40, 30);

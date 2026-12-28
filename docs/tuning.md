@@ -346,7 +346,8 @@ traces rays, or eight passes at most that it must have been one of. Off without 
 these are left out.
 
 **Suddenly a few frames a second, and nothing fails:** if five frames in a row take the chip at least 100 ms each and three times as long as the ones before, the
-next frame gets a mark at every pass, and if the longest pass turns out to be a computing one, one more frame has them around every program of such a pass. The log says in
+next frame gets a mark at every pass, and if the longest pass turns out to be a computing one, one more frame has them around every program of such a pass. That frame takes about
+twice as long, so it is left out if an order takes 250 ms or more: macOS ends orders of half a second when it needs the chip. The log says in
 lines with `[winmac-slow]` how long the frames took before and since, which passes and programs take the time, and when it is over. This is on with every log level, at
 most three times a session and a minute apart. As long as nothing is slow it costs nothing, the times are there anyway. `WINMAC_M4_SLOW_PASSES=<times>` is another number,
 `0`: never.

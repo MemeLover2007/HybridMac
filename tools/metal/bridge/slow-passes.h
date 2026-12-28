@@ -3,7 +3,8 @@
 // A session can run well for minutes and with four pictures a second from then on, and nothing fails: one order takes a fifth of a second in every picture. The log had the order, but not which of its
 // passes it was. Time marks at every pass say that. They cost some time in each picture, though, so nobody has them on when it begins, and later it does not come again. So this looks at how long the GPU
 // needed for each picture, which the bridge knows anyway, and sets the marks once it has happened: for one picture at every pass, and if the longest turns out to be a computing one, which can run two
-// hundred programs, for one more picture around each program. Nothing runs side by side in that one, so it takes longer still, and it is one slow picture among many.
+// hundred programs, for one more picture around each program. Nothing runs side by side in that one, so it takes longer still, and it is one slow picture among many. Where the longest order
+// would then be one that macOS may end, there is no such picture: the game would lose the order only because somebody looked.
 //
 // It has happened when five pictures in a row, 1.5 s of them together, took 100 ms or more each and three times as long as the middle of the 32 before them. A long picture now and then is not that: in 197
 // rides of ours, 930,000 pictures, it did not happen once.
@@ -13,6 +14,7 @@ enum { SP_BEFORE = 32, SP_ENOUGH = 16, SP_ROW = 5, SP_ORDERS = 8, SP_LISTED = 6 
 #define SP_TOGETHER 1500.                           // ms: so long all of the row
 #define SP_SMALL 10.                                // ms: less than that is a menu or a loading screen, and the way from there into the title is no sudden slowness
 #define SP_AGAIN 60.                                // s
+#define SP_PARTED 250.                              // ms: if the longest order takes this long, nothing is measured program by program. Twice as long is half a second, and such an order macOS ends when it needs the GPU
 static struct {
     u64 picture;                                    // the one whose orders are ending
     double ms, longest;                             // how long they took so far, and the longest of them
@@ -67,7 +69,7 @@ static void sp_over(double now)
     sp.again = now + SP_AGAIN;
     atomic_store(&sp_worth, (uint32_t)(sp.took / sp.row / 10));
     atomic_store(&sp_told, 0);
-    atomic_store(&sp_finer, 1);
+    atomic_store(&sp_finer, sp.longest < SP_PARTED);
     atomic_store(&sp_passes, next);
     hf_sag("[winmac-slow] the last %u pictures took the GPU %.0f ms each, %.0f ms was the middle of those before. The longest order of picture %llu took %.0f ms, %s. Picture %llu gets a mark at every pass, "
            "to say where the time goes (%d of %d times at most, WINMAC_M4_SLOW_PASSES)\n", sp.row, sp.took / sp.row, middle, (unsigned long long)sp.picture, sp.longest, sp_kind(sp.kind), (unsigned long long)next,

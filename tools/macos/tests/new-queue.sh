@@ -116,7 +116,7 @@ static void order(void)                              // as m4_commit_cb: an orde
     if (nq_offen) { [m4_queue waitForEvent:nq_nach value:nq_nach_n]; nq_offen = 0; }
     // The older queue and the second one are through with what they got, or this order begins too early.
     if (!nh_closed && !((Queue *)m4_queue).closed) assert(m4_handoff_event.signaledValue == m4_handoff_val && nq_nach.signaledValue == nq_nach_n);
-    const int place = hf_neu('4', 0, submission, -1, 0, 0);
+    const int place = hf_neu('4', 0, submission, -1, 0, 0, 0);
     const u64 serial = submission;
     void (^handler)(id) = ^(id<MTL4CommitFeedback> f) {
         hf_ende(place, !f.error);
@@ -257,7 +257,7 @@ int main(void)
             begin();
             main_queue().closed = 1;
             order();
-            const int running = hf_neu('4', 0, submission, -1, 0, 0);
+            const int running = hf_neu('4', 0, submission, -1, 0, 0, 0);
             for (int i = 0; i < 6; i++) order();
             const u64 from = now_ns();
             nh_look(++submission);

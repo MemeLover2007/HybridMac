@@ -55,6 +55,11 @@ OBJC
     sed -n '/^\/\/ ---- begin haenger_waechter/,/^\/\/ ---- end haenger_waechter/p' "$root/tools/macos/metal-bridge.sh" |
         sed '/^\/\/ ---- begin auslastung/,/^\/\/ ---- end auslastung/d'
     cat <<'OBJC'
+@interface Event : NSObject
+@property u64 signaledValue;
+@end
+@implementation Event
+@end
 static struct hf_stand s;
 static int open_orders[128];
 static int orders, on;                              // how many are open; whether WINMAC_M4_WEITER is
@@ -85,11 +90,12 @@ static void reasons(void)
     assert(!strcmp(er_text(4, text), ", inner 4, submissions ignored") && !er_text(0, text)[0]);
 }
 
-static int order(char kind, int queue, u64 needs)
+static int picture(char kind, int queue, u64 needs, u64 window)
 {
     assert(orders < 128);
-    return open_orders[orders++] = hf_neu(kind, queue, 1000 + hf_nr, -1, 0, needs);
+    return open_orders[orders++] = hf_neu(kind, queue, 1000 + hf_nr, -1, 0, needs, window);
 }
+static int order(char kind, int queue, u64 needs) { return picture(kind, queue, needs, 0); }
 
 // The oldest open order is over, as the handlers say it.
 static void done(NSError *lost)
@@ -122,7 +128,7 @@ static double play(double seconds, int gpu)
 static void begin(void)
 {
     memset(hf_tab, 0, sizeof hf_tab);
-    hf_nr = hf_fertig = hf_fehler_n = hf_fehler_bis = hf_fehler_ns = hf_fehler_serie = hf_fehler_ab = hf_abgewiesen = hf_gut = hf_gut_ns = 0;
+    hf_nr = hf_ohne = hf_fertig = hf_fehler_n = hf_fehler_bis = hf_fehler_ns = hf_fehler_serie = hf_fehler_ab = hf_abgewiesen = hf_gut = hf_gut_ns = 0;
     hf_hoch[0] = hf_hoch[1] = hf_hoch[2] = 0;
     hf_sicher = hf_fehler_zu = 0;
     orders = all_fail = refuse = 0;
@@ -160,6 +166,12 @@ static void goes_on(double t, int errors)
         printf("wanted it to go on after %d errors, ended after %.2f s\n%s", errors, t, said);
         exit(1);
     }
+}
+
+// Neither an error nor the brake.
+static void stays(double t)
+{
+    if (t || strstr(said, "NOTBREMSE") || strstr(said, "WEITER")) { printf("wanted it to stay, ended after %.2f s\n%s", t, said); exit(1); }
 }
 
 // The real threads on the real clock: how the process ends. `after`: the GPU goes on after the error.
@@ -423,6 +435,83 @@ int main(void)
             load = 100;
             ended(play(60, 0), 6, 6.75, "wird auf der Grafikkarte kein Auftrag mehr fertig");
         }
+
+        // The driver's figure says next to nothing, and nothing gets done. The oldest is the last order of a frame, as in most hangs, and the title has gone on for a frame or two.
+        Event *const event = [Event new];
+        m4_handoff_event = (id)event;
+        #define EMPTY "und am Fenster liegt es nicht"
+        for (int older = 0; older < 2; older++) for (load = 0; load < 90; load += 89) {
+            const int little = load;
+            begin();
+            while (orders) done(nil);
+            event.signaledValue = 7;
+            order('4', 0, 0);
+            if (older) { picture('g', 2, 0, 1 + 8); picture('p', 2, 0, 1 + 8); }         // frame generation: both wait for a signal behind the order that is stuck
+            else order('p', 0, 0);                                                      // a picture without a window, as in runs that measure
+            order('i', 0, 0); order('b', 1, 0); order('4', 0, 0);
+            load = little;
+            ended(play(60, 0), 10, 10.25, EMPTY);
+            load = little;
+        }
+        // A piece in the middle of a frame: the picture comes only behind the next order.
+        begin();
+        while (orders) done(nil);
+        order('i', 0, 0); order('4', 0, 0); picture('p', 0, 0, 1); order('i', 0, 0);
+        load = 0;
+        ended(play(60, 0), 10, 10.25, EMPTY);
+
+        // It comes loose by itself after four seconds, as macOS gives up on a wait then, and again, and again: no end, also with 9.5 s.
+        for (double loose = 4; loose < 10; loose += 5.5) {
+            begin();
+            load = 0;
+            for (int i = 0; i < 6; i++) { t = play(loose, 0); assert(!t); done(nil); }
+            stays(play(30, 1));
+        }
+
+        // Loading, or a pause: nothing is open, for as long as it takes. And one whose report got lost, with nothing handed over behind it.
+        for (int lost = 0; lost < 2; lost++) {
+            begin();
+            while (orders > lost) done(nil);
+            load = 0;
+            stays(play(90, 0));
+        }
+
+        // So many are open that the latest has no place in the list: it may be the picture that everything waits for.
+        begin();
+        while (orders < 128) order('4', 0, 0);
+        assert(hf_neu('p', 0, 1, -1, 0, 0, 1) == -1);
+        load = 0;
+        stays(play(90, 0));
+
+        // The window is covered, or minimized: what is behind the oldest order waits for it, and macOS does not report the oldest though it is done. With the picture on the title's queue, on the older one,
+        // on one of its own; and with a ray tracing block as the oldest one, which waits for the title's queue.
+        for (int way = 0; way < 5; way++) {
+            begin();
+            while (orders) done(nil);
+            event.signaledValue = 8;
+            shown = way == 2 || way == 4 ? 41 : ~0ull;
+            if (way == 3) picture('p', 0, 0, 1);
+            order(way > 2 ? 'b' : '4', way > 2, 0);
+            if (way == 0) picture('p', 0, 0, 1);
+            if (way == 1) { picture('g', 2, 0, 1 + 8); picture('p', 2, 0, 1 + 8); }
+            if (way == 2) picture('p', 2, 0, 1);
+            for (int i = 0; i < 6; i++) { order('i', 0, way == 2 || way == 4 ? 42 : 0); order('b', 1, 0); }
+            load = 0;
+            stays(play(90, 0));
+            shown = ~0ull;
+            stays(play(20, 1));
+        }
+
+        // The process or the Mac stood still in between, or the figure cannot be read.
+        for (int blind = 0; blind < 2; blind++) {
+            begin();
+            load = blind ? -1 : 0;
+            t = play(blind ? 60 : 9, 0);
+            assert(!t);
+            now += 30000000000ull;
+            stays(play(9, 0));
+        }
+        m4_handoff_event = nil;
 
         assert(lives(0) == 97 && lives(1) == (on ? 5 : 97));
         printf("ok: WINMAC_M4_WEITER %s\n", on ? "on" : "off");

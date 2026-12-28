@@ -1239,13 +1239,15 @@ static void hw_fest_weg(id<MTLAllocation> a)
 }
 // Orders the GPU has not finished. Written at the commit (submit_lock held) and by the feedback handler, read by hf_waechter only. No lock.
 // braucht: the present that has to be over before the GPU may begin it (value of m4_pres_done_event). naht: the same for the event of the other queue. byte, puffer, umbruch: the scratch its
-// structures need, the buffer it comes from, and how often that was begun anew.
-struct hf_auftrag { _Atomic u64 seit; u64 nr, serie, bild, braucht, naht, byte, puffer; uint32_t ring, umbruch; int bb; int schlange; char art; };
+// structures need, the buffer it comes from, and how often that was begun anew. fenster: it puts a picture into the window; on the older queue 1 + the value of m4_handoff_event it has to wait for
+// before that, on the others 1. 0: it does not.
+struct hf_auftrag { _Atomic u64 seit; u64 nr, serie, bild, braucht, fenster, naht, byte, puffer; uint32_t ring, umbruch; int bb; int schlange; char art; };
 static struct hf_auftrag hf_tab[128];
 static _Atomic u64 hf_nr, hf_fertig, hf_fertig_ns, hf_bild, hf_hoch[3];   // hf_hoch: the highest number finished, by queue
 static __thread struct hf_zusatz { u64 naht, byte, puffer; uint32_t umbruch; } hf_dazu;   // for the hf_neu() that follows on this thread
+static _Atomic u64 hf_ohne;                         // the latest number that found no place in hf_tab, 0: none yet
 static u64 hf_bau_byte, hf_bau_umbruch;             // under submit_lock: scratch taken since the last commit; the counter of new beginnings then
-static int hf_neu(char art, int schlange, u64 serie, int bb, uint32_t ring, u64 braucht)
+static int hf_neu(char art, int schlange, u64 serie, int bb, uint32_t ring, u64 braucht, u64 fenster)
 {
     if (!hf_an()) return -1;
     const struct hf_zusatz z = hf_dazu;
@@ -1255,11 +1257,12 @@ static int hf_neu(char art, int schlange, u64 serie, int bb, uint32_t ring, u64 
         struct hf_auftrag *p = &hf_tab[(nr + i) & 127];
         u64 leer = 0;
         if (!atomic_compare_exchange_strong(&p->seit, &leer, 1)) continue;
-        p->nr = nr; p->serie = serie; p->bild = atomic_load(&hf_bild); p->braucht = braucht; p->ring = ring; p->bb = bb; p->schlange = schlange; p->art = art;
+        p->nr = nr; p->serie = serie; p->bild = atomic_load(&hf_bild); p->braucht = braucht; p->fenster = fenster; p->ring = ring; p->bb = bb; p->schlange = schlange; p->art = art;
         p->naht = z.naht; p->byte = z.byte; p->puffer = z.puffer; p->umbruch = z.umbruch;
         atomic_store_explicit(&p->seit, now_ns(), memory_order_release);
         return (int)((nr + i) & 127);
     }
+    atomic_store(&hf_ohne, nr);
     return -1;                                      // 128 open: not watched
 }
 static _Atomic u64 hf_gut, hf_gut_ns;               // the highest number of the main queue that finished without an error, and when
@@ -2181,10 +2184,13 @@ static void tm_zeit(char art, u64 bild, u64 abgabe, double von, double bis, u64 
 }
 // An order on the old Metal 3 queue, timed and watched like those of Metal 4: without it a picture that goes this way (the counter in the
 // picture, the settings menu, frame generation) was missing in every frame rate, and the emergency brake did not hear of its errors.
-// `art` p: a picture of the title, g: one that frame generation made between two of them, k: what was done for one that was then not made. Called right before the commit.
-static void tm_alt(id<MTLCommandBuffer> cb, char art, u64 serie)
+// `art` p: a picture of the title, g: one that frame generation made between two of them, k: what was done for one that was then not made. `wartet`: the value of m4_handoff_event it waits for, 0: none.
+// Called right before the commit, submit_lock held.
+static void tm_alt(id<MTLCommandBuffer> cb, char art, u64 serie, u64 wartet)
 {
-    const int platz = hf_neu(art, 2, serie, -1, 0, 0);
+    static u64 stelle;                               // of the pictures so far: a picture without a wait of its own comes behind the one before it
+    if (wartet > stelle) stelle = wartet;
+    const int platz = hf_neu(art, 2, serie, -1, 0, 0, art == 'k' ? 0 : 1 + stelle);
     const u64 zt_nr = zt_neu(art, 2, serie, (struct zt_warten){0}, 0);
     const u64 bild = atomic_load_explicit(&tm_bild, memory_order_relaxed), abgabe = now_ns();
     [cb addCompletedHandler:^(id<MTLCommandBuffer> done) { WM_X86_ORDER
@@ -6620,7 +6626,7 @@ static int m4_present_native_impl(id<MTLTexture> target, id<MTLTexture> plane, i
     }
     if (drawable) pres_gezeigt(drawable, frame_num);
     atomic_fetch_add(&hf_bild, 1);
-    const int hf_platz = hf_neu('p', decoupled ? 2 : 0, frame_num, -1, 0, 0);
+    const int hf_platz = hf_neu('p', decoupled ? 2 : 0, frame_num, -1, 0, 0, drawable != nil);
     const u64 zt_nr = zt_neu('p', decoupled ? 2 : 0, frame_num, (struct zt_warten){0}, 0);
     const double pres_commit_t = tl_now();
     MTL4CommitOptions *co = nh_options(!decoupled);
@@ -7137,7 +7143,7 @@ static NTSTATUS present(void *p)
                                     // Nothing to show between the last picture and this one. What was encoded goes its way: this picture begins the history.
                                     fg_count(cb_interp, 0, fg_retain);
                                     al_sends(a->frame, 0);
-                                    tm_alt(cb_interp, 'k', a->frame);
+                                    tm_alt(cb_interp, 'k', a->frame, fg_wait);
                                     hg_commit(cb_interp, fg_wait);
                                     if (recast) present_src = cur_c;        // as below: every picture is shown from its copy
                                     fg_swap();
@@ -7262,7 +7268,7 @@ static NTSTATUS present(void *p)
                                     if (spacing_slow) half_dt = wait;
                                 }
                                 al_sends(a->frame, 0);
-                                tm_alt(cb_interp, 'g', a->frame);
+                                tm_alt(cb_interp, 'g', a->frame, fg_wait);
                                 if (pair.planned) [cb_interp presentDrawable:drawable_interp atTime:plan_ask(&pair, pair.made)];
                                 else [cb_interp presentDrawable:drawable_interp];
                                 hg_commit(cb_interp, fg_wait);
@@ -7425,7 +7431,7 @@ static NTSTATUS present(void *p)
         pres_gezeigt(drawable, a->frame);
         atomic_fetch_add(&hf_bild, 1);
         al_sends(a->frame, 1);
-        tm_alt(commands, 'p', a->frame);
+        tm_alt(commands, 'p', a->frame, frame_wait);
         if (!fg_two) {                          // the made one was left out: what the window does now says when to go on with it
             FGPair pair = { .planned = 0 };
             fg_plan_pair(&pair, a->frame, asked, a->waited_ns, 1, 0);
@@ -14265,6 +14271,7 @@ static void hf_flug(const struct hf_auftrag *o, int n, u64 t, int last, int alle
         alt[q] = a;
         char darf[120] = "darf rechnen";
         if (a->art == 'p') snprintf(darf, sizeof darf, "Anzeige");
+        else if (a->fenster > m4_handoff_event.signaledValue + 1) snprintf(darf, sizeof darf, "WARTET auf Stelle %llu der Hauptschlange, gemeldet ist %llu", (unsigned long long)a->fenster - 1, (unsigned long long)m4_handoff_event.signaledValue);
         else if (q == 0 && a->braucht > hf_gezeigt()) snprintf(darf, sizeof darf, "WARTET auf Anzeige %llu, gezeigt ist %llu", (unsigned long long)a->braucht, (unsigned long long)hf_gezeigt());
 #ifdef HF_ZWEITE
         else {
@@ -14364,7 +14371,7 @@ static int hf_aus(const struct hf_auftrag *o, int n, u64 t, int v)   // the repo
 }
 // What the watcher remembers from one look to the next.
 struct hf_fall { u64 ab, bis, serie, zahl; long code, grund; const char *ende; };       // an error of the GPU, or several, that nothing has been said about: since when, and why it is the end
-struct hf_stand { u64 t, w, basis, frei_ab, voll_seit, voll_nr, gesagt, zeile; int male; struct hf_fall fall; u64 nichts, gelesen, wann[32]; int fehler; };
+struct hf_stand { u64 t, w, basis, frei_ab, fenster_ab, voll_seit, voll_nr, gesagt, zeile; int male; struct hf_fall fall; u64 nichts, gelesen, wann[32]; int fehler; };
 // Can the GPU work on the open orders at all? A covered window gets no drawable: the present waits, the title's orders wait for the present, and the load is another program's. x: the oldest other one.
 static int hf_wartet(struct hf_auftrag *o, int n, struct hf_auftrag **x)
 {
@@ -14375,6 +14382,23 @@ static int hf_wartet(struct hf_auftrag *o, int n, struct hf_auftrag **x)
         else if (!*x || o[i].nr < (*x)->nr) *x = &o[i];
     }
     return !*x || ((*x)->schlange == 0 && (bild < (*x)->nr || (*x)->braucht > hf_gezeigt()));
+}
+// Can it be the window that nothing gets done for? x: as above. macOS reports an order that a wait of its queue follows only when that wait is over. So one that is done can look open because the picture
+// behind it waits for a covered window, for as long as that is covered. It is not that if the next order `y` of the same queue does not wait for the window, nor any picture up to it, and if no picture
+// of the older queue has been let begin: its turn comes with a signal behind x. Without a `y` it may also be a report that got lost, with a title that hands over nothing more. Then this says yes too, and
+// if an order of that time is not in the list.
+static int hf_fenster(const struct hf_auftrag *o, int n, const struct hf_auftrag *x)
+{
+    const struct hf_auftrag *y = NULL;
+    for (int i = 0; i < n; i++) if (o[i].schlange == x->schlange && o[i].nr > x->nr && (!y || o[i].nr < y->nr)) y = &o[i];
+    const u64 ohne = atomic_load(&hf_ohne);
+    if (!y || (ohne && ohne + 128 > x->nr)) return 1;
+    const u64 stelle = m4_handoff_event.signaledValue, gezeigt = hf_gezeigt();
+    for (int i = 0; i < n; i++) {
+        if (o[i].fenster && (o[i].schlange ? o[i].fenster <= stelle + 1 : o[i].nr <= y->nr)) return 1;
+        if (o[i].nr <= y->nr && o[i].braucht > gezeigt) return 1;
+    }
+    return 0;
 }
 // WINMAC_M4_WEITER: what becomes of the errors reported so far. `a`: the oldest of the n open orders in `o`. Returns 1 when the process has to end, s->fall says why.
 #define HF_NEUE 24                                   // so many numbers past the error: more than one whole picture
@@ -14414,6 +14438,7 @@ static int hf_urteil(struct hf_stand *s, u64 t, struct hf_auftrag *o, int n, con
     if (a && t >= ab + (hf_wartet(o, n, &x) ? 30 : 6) * sek) f->ende = "nothing it got after the error has finished for seconds";
     return f->ende != NULL;
 }
+#define HF_LEER_NS 10000000000ull                    // 2.5 times the longest standstill at a low load that has come loose by itself (4.05 s; 12 hours of recorded play and the logs of players)
 // One look. Returns 1 when the process has to end.
 static int hf_blick(struct hf_stand *s, u64 t, u64 w, int (*last)(void))
 {
@@ -14427,7 +14452,7 @@ static int hf_blick(struct hf_stand *s, u64 t, u64 w, int (*last)(void))
         u64 von = atomic_load_explicit(&hf_tab[i].seit, memory_order_acquire);
         if (von < 2) continue;
         struct hf_auftrag *p = &o[n];
-        p->nr = hf_tab[i].nr; p->serie = hf_tab[i].serie; p->bild = hf_tab[i].bild; p->ring = hf_tab[i].ring; p->bb = hf_tab[i].bb; p->braucht = hf_tab[i].braucht;
+        p->nr = hf_tab[i].nr; p->serie = hf_tab[i].serie; p->bild = hf_tab[i].bild; p->ring = hf_tab[i].ring; p->bb = hf_tab[i].bb; p->braucht = hf_tab[i].braucht; p->fenster = hf_tab[i].fenster;
         p->schlange = hf_tab[i].schlange; p->art = hf_tab[i].art;
         p->naht = hf_tab[i].naht; p->byte = hf_tab[i].byte; p->puffer = hf_tab[i].puffer; p->umbruch = hf_tab[i].umbruch;
         atomic_thread_fence(memory_order_acquire);
@@ -14457,17 +14482,23 @@ static int hf_blick(struct hf_stand *s, u64 t, u64 w, int (*last)(void))
     struct hf_auftrag *x;
     const int wartet = hf_wartet(o, n, &x);
     if (wartet) s->frei_ab = t;
+    if (wartet || hf_fenster(o, n, x)) s->fenster_ab = t;
     const int v = last();
     if (v < 90 || wartet) s->voll_seit = 0;
     else if (!s->voll_seit || s->voll_nr != x->nr) { s->voll_seit = t; s->voll_nr = x->nr; }
     const u64 fertig = atomic_load(&hf_fertig) + 1;
     if (still >= 2000000000ull && s->gesagt != fertig && s->male < 12) { s->gesagt = fertig; s->male++; hf_flug(o, n, t, v, 0); }
+    if (!grenze || wartet) return 0;
     // Busy without a break: from 2.5 s on at the latest, because the driver's figure follows about a second behind.
-    if (!grenze || wartet || t - (s->frei_ab > ab ? s->frei_ab : ab) < grenze || !s->voll_seit || t - s->voll_seit + 2500000000ull < grenze) return 0;
+    const int voll = s->voll_seit && t - s->voll_seit + 2500000000ull >= grenze && t - (s->frei_ab > ab ? s->frei_ab : ab) >= grenze;
+    // That figure can be wrong: on an M5 Pro it was 0 % for the last 41 s of a frozen game, and the chip drew 11 to 23 W all that time. So with a low one it only takes longer.
+    const u64 lange = grenze > HF_LEER_NS ? grenze : HF_LEER_NS;
+    if (!voll && (v < 0 || t - (s->fenster_ab > ab ? s->fenster_ab : ab) < lange)) return 0;
     atomic_store(&hf_sicher, 1);
-    hf_sag("WINMAC-NOTBREMSE: Seit %.1f s wird auf der Grafikkarte kein Auftrag mehr fertig, sie ist dabei durchgehend beschaeftigt (%d %%). "
+    hf_sag("WINMAC-NOTBREMSE: Seit %.1f s wird auf der Grafikkarte kein Auftrag mehr fertig, %s (%d %%). "
            "Aeltester Auftrag: %s, Abgabe %llu, Art %c, Bild %llu. Das Spiel wird beendet (Code 97).\n",
-           still / 1e9, v, hf_name[x->schlange], (unsigned long long)x->serie, x->art, (unsigned long long)x->bild);
+           still / 1e9, voll ? "sie ist dabei durchgehend beschaeftigt" : "und am Fenster liegt es nicht, was immer der Treiber als Auslastung meldet", v,
+           hf_name[x->schlange], (unsigned long long)x->serie, x->art, (unsigned long long)x->bild);
     return hf_aus(o, n, t, v);
 }
 static void *hf_waechter(void *arg)
@@ -14659,7 +14690,7 @@ static void m4_commit_cb(id<MTL4CommandAllocator> al, id<MTL4CommandBuffer> cb, 
     hf_dazu = (struct hf_zusatz){ zt_w.naht, hf_bau_byte, cb_blas ? keep_rt.length : 0, (uint32_t)(hf_um >= hf_bau_umbruch ? hf_um - hf_bau_umbruch : hf_um) };
     hf_bau_byte = 0;
     hf_bau_umbruch = hf_um;
-    const int hf_platz = hf_neu(nq_block ? 'b' : is_final ? '4' : 'i', nq_block ? 1 : 0, teil_von, bb_slot, m4_cb_bb_ring, nq_block ? 0 : m4_q4_pres_waited);
+    const int hf_platz = hf_neu(nq_block ? 'b' : is_final ? '4' : 'i', nq_block ? 1 : 0, teil_von, bb_slot, m4_cb_bb_ring, nq_block ? 0 : m4_q4_pres_waited, 0);
     struct m4_cb_blackbox *const inhalt = bb_slot >= 0 && bb_slot < 64 ? &m4_cb_bb[bb_slot] : NULL;
     if (inhalt) inhalt->marken = prof_slot + 1;
     const int hf_bau = nq_block || !inhalt || inhalt->n_blas || inhalt->n_tlas || inhalt->n_as_cp;      // it writes ray tracing structures

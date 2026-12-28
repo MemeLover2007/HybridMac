@@ -518,7 +518,7 @@ def stand(name, wert, wahl, lage=None):
     if name == 'prewarmed' and wert == 'off':
         return UNTESTED, 'Every run started with a prepared cache.'
     if (name, wert) == ('m5_shaders', 'on'):
-        return UNTESTED, 'Nobody has run it on an M3 or M4 yet.'
+        return UNTESTED, 'Players have run it on M3 and M4, for up to an hour at a time. Some of these sessions ended with a hang, as some do without it.'
     if name == 'controller' and wert == 'xbox' and neues_wine:
         return UNTESTED, "It goes through Apple's GameController here. That was tried with an artificial controller only, not with a real one yet."
     if name == 'controller' and wert == 'keyboard':

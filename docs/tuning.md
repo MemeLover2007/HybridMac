@@ -255,7 +255,7 @@ Some switches for the graphics chip depend on which one it is. HybridMac's windo
 | `WINMAC_M4_RT_ECKEN` | `1` | `1` | not set | Whether triangles with impossible corners (no number, infinite, very far away) are repaired before they go into the structures that rays are traced through. They have no size then, and no ray hits them |
 | `WINMAC_M4_RT_NIE` | `1` | `1` | not set | Whether such a structure is built in full when the game asks to refresh it and nothing has built it yet: its memory still holds whatever lay there |
 | `WINMAC_M4_RAY_START` | not set | `5` | not set | Whether a tiny program of ours goes ahead of one that traces rays, where rays would be the first work of a pass or come right behind a barrier that empties the caches (below) |
-| `WINMAC_DRAIN_BEFORE` | `4fb41636:cut` | `4fb41636` | `4fb41636:cut` | Whether the processor waits for the chip twice a frame (below) |
+| `WINMAC_DRAIN_BEFORE` | `4fb41636:cut` | `4fb41636` | `4fb41636:cut` | Whether the processor waits for the chip each time before it works out what is out of sight (below) |
 | `WINMAC_METAL4_TBDR_OVERLAP` | `0` | `0` | `1` | What a pass that draws waits for: with all it does, or often only with its pixels (below) |
 | `WINMAC_M4_SHADOW_OVERLAP` | `2` | `2` | `2` | Whether the programs that pick what to draw next wait only for the corners of the pass ahead of them: behind shadow maps with `1`, behind others too with `2`. It does something only with a `1` in the row above, and with a list of passes where this is safe, which "Make native" makes |
 | `WINMAC_HAIR_ATOMIC64` | not set | `1` | `1` | Whether hair, leaves and fences are drawn with an instruction of the chip instead of locks |
@@ -494,7 +494,8 @@ After an order that failed, the hang log now also says in which pass the time we
 
 ### Waiting before the chip works out what is out of sight (`WINMAC_DRAIN_BEFORE`)
 
-Twice a frame a program on the graphics chip works out which objects are out of sight. Right before it, the processor hands over everything it has got so far.
+Several times a frame a program on the graphics chip works out which objects are out of sight. Right before it, the processor hands over everything it has got so far. In the tables that player logs
+from an M3 or M4 have after an error, that is once or twice in each submission of the game, and often 8 to 10 times (counted).
 
 | Value | What the processor does then | Who gets it |
 |---|---|---|
@@ -566,7 +567,7 @@ see whether it matters.
 | `overlap` | `WINMAC_M4_TURNS=0` | The chip gets the work with ray tracing before it is done with what comes before it, as up to version 2026-12-28-4 | For an M3 or M4: what does it cost there to wait, and are there more dropouts without it? The others do that anyway | Nothing, it saves 0.8 to 1.3 ms a frame (row `WINMAC_M4_TURNS` in section 6) |
 | `no-wait` | `WINMAC_DRAIN_BEFORE` with `:cut` | The processor no longer waits at the place above | If the dropouts are gone since your Mac waits there, this shows whether the wait has done it: then they come back | Nothing, it saves what `wait` costs |
 | `wait` | `WINMAC_DRAIN_BEFORE` without `:cut` | The processor waits at the place above | An M3 or M4 does that anyway. For another Mac that drops out | 0.97 ± 0.12 ms from one frame to the next, about 3 % |
-| `wait-gpu` | `WINMAC_DRAIN_BEFORE` with `:cut`, `WINMAC_M4_K_DRAIN_EVENT=1` | The same wait, but only for the chip: its main queue gets nothing new before it is through with what it had there. The processor goes on with the frame | If `wait` helps, this may do as well, for less. In the original project, where the chip itself did the waiting, it was not enough: an M4 Max still dropped out | 0.3 to 0.4 ms a frame, calculated from `WINMAC_M4_HANDOFF_GATE` below |
+| `wait-gpu` | `WINMAC_DRAIN_BEFORE` with `:cut`, `WINMAC_M4_K_DRAIN_EVENT=1` | The same wait, but only for the chip: its main queue gets nothing new before it is through with what it had there. The processor goes on with the frame | If `wait` helps, this may do as well, for less. In the original project, where the chip itself did the waiting, it was not enough: an M4 Max still dropped out | About 0.16 ms each time, so it depends on how often a frame has it (worked out from the logs of M3 and M4) |
 | `one-queue` | `WINMAC_M4_RT_QUEUE2=0` | The ray tracing structures are built in the same queue of the chip as the rest of the frame. Otherwise a second queue builds them | If your Mac still drops out with the wait. Another project had hangs on an M3 Ultra with two busy queues, and none with one. We do not expect much from it: in the dropouts we have looked at, only work of the main queue was lost | 0.85 ± 0.09 ms of the chip a frame |
 | `full-waits` | `WINMAC_METAL4_TBDR_OVERLAP=0` | All of a pass waits for the ones ahead of it, not only its pixels (last heading) | M1 to M4 do that anyway. For an M5 or M6 that drops out | Not measured |
 | `part-waits` | `WINMAC_METAL4_TBDR_OVERLAP=1` | Many passes wait for the one ahead of them only with their pixels, as M1 to M4 did up to version 2026-12-28 | For an M1 to M4: what does the longer wait cost there, and are there more dropouts without it? | Nothing, an M5 does that anyway |

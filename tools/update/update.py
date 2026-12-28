@@ -791,15 +791,17 @@ def alter_satz(orte, repo, commit, genau=False):
 def shader_neu(orte, repo, ziel, satz):
     """Muss nach dem Rueckweg jemand noch einmal "Make native" klicken? Ja, wenn die Fassungen anders uebersetzen, wenn der alte Satz fehlt, wenn die Shader mit
     "M3/M4 Experimental Shader Speedup" vorbereitet sind und die Version davor diesen Schalter noch nicht hat, oder wenn die Werkstatt sie vorbereitet hat, seit sie
-    `grund` dazuschreibt (werkstatt.py, von_frueher), und die der Version davor das nicht kennt: Die haelt sie dann fuer veraltet"""
+    `grund` dazuschreibt (werkstatt.py, von_frueher) oder die fuer Haar eigens macht (`haar`), und die der Version davor das nicht kennt: Die haelt sie dann fuer veraltet"""
     je, wahl, hier = {x['id']: x['key'] for x in fassungen(orte, beiseite=True)}, {}, aktuelle(orte)
-    kennt = lambda wort, datei: wort in git('cat-file', 'blob', ziel['commit']+':tools/'+datei, ort=repo, ok=(0, 128))
+    quelle = lambda datei: git('cat-file', 'blob', ziel['commit']+':tools/'+datei, ort=repo, ok=(0, 128))
     with contextlib.suppress(OSError, ValueError):
         wahl = json.loads((orte.ordner/'auswahl.json').read_text(encoding='utf-8'))
-    if isinstance(wahl, dict) and wahl.get('m5_shaders') == 'on' and not kennt("'m5_shaders'", 'starter/kern/optionen.py'):
+    if isinstance(wahl, dict) and wahl.get('m5_shaders') == 'on' and "'m5_shaders'" not in quelle('starter/kern/optionen.py'):
         return True
     with contextlib.suppress(OSError, ValueError):
-        if any('"grund"' in p.read_text(encoding='utf-8') for p in orte.speicher.glob('*/Warmcache/WERKSTATT.json')) and not kennt("'grund'", 'shader-werkstatt/werkstatt.py'):
+        fertig = ' '.join(p.read_text(encoding='utf-8') for p in orte.speicher.glob('*/Warmcache/WERKSTATT.json'))
+        worte = [wort for marke, wort in (('"grund"', "'grund'"), (r'"haar": *(?:true|"order")', "'hair'")) if re.search(marke, fertig)]
+        if worte and not all(map(quelle('shader-werkstatt/werkstatt.py').__contains__, worte)):
             return True
     if hier and ziel['id'] not in je:       # noch nicht gebaut: Dann sagt es der Quelltext, aus dem ihr Schluessel wird
         anders = git('diff', '--name-only', hier.split('-')[0], ziel['commit'], '--', ort=repo, ok=(0, 128)).splitlines()

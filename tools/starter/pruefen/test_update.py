@@ -1250,7 +1250,7 @@ class Rueckweg(MitZweiUpdates):
 
     def test_shader_die_die_alte_werkstatt_fuer_veraltet_haelt(self):
         """Seit sie `grund` zu den vorbereiteten Shadern schreibt, erkennt eine Werkstatt von davor sie nicht wieder und will alles noch einmal machen. Auch das steht vorher
-        da und nachher. Wer noch nicht "Make native" geklickt hat, hat den Vermerk nicht, und seine gelten weiter"""
+        da und nachher. Wer noch nicht "Make native" geklickt hat, hat den Vermerk nicht, und seine gelten weiter. Mit den eigenen Shadern fuer Haar (`haar`) ist es ebenso"""
         mit, p = {'tools/shader-werkstatt/werkstatt.py': "k['grund']\n"}, self.w/'heim/speicher/karte/Warmcache/WERKSTATT.json'
         self.zweites(**mit)
         for vermerk, noch_einmal in (('{"kennung": "x"}', False), ('{', False), ('{"kennung": "x", "grund": "y"}', True)):
@@ -1262,6 +1262,16 @@ class Rueckweg(MitZweiUpdates):
             self.neue_version(n, **mit)
             self.assertEqual(update.einbauen(self.orte, repo=self.repo), 0)
         self.assertRegex(self.stand()['note'], 'shaders stay.$')          # die davor kennt ihn
+        haar = [('{"grund": "y", "haar": false}', False), ('{"grund": "y", "haar": true}', True), ('{\n "grund": "y",\n "haar": "order"\n}', True)]
+        for kennt_haar in (False, True):
+            for vermerk, noch_einmal in haar:
+                p.write_text(vermerk)
+                self.assertEqual('Click "Make native" afterwards' in self.stand()['note'], noch_einmal and not kennt_haar)
+            for n in (5, 6)*(not kennt_haar):
+                self.neue_version(n, **{'tools/shader-werkstatt/werkstatt.py': "k['grund'] = kurz(x, 'hair')\n"})
+                self.assertEqual(update.einbauen(self.orte, repo=self.repo), 0)
+        heute = (update.REPO/'tools/shader-werkstatt/werkstatt.py').read_text(encoding='utf-8')
+        self.assertTrue("'grund'" in heute and "'hair'" in heute, 'shader_neu looks for these words')
 
     def test_neue_geschichte_und_spaeter(self):
         """Auf GitHub ist die Geschichte neu geschrieben, und das Update kam nie in Benutzung ("Later"): Es geht zu der Version, die laeuft, und nicht noch eine weiter"""
@@ -1857,8 +1867,8 @@ class AlteVersionen(MitAlten):
                 kennt_ihn = "'m5_shaders'" in git(update.REPO, 'show', version+':tools/starter/kern/optionen.py')      # "M3/M4 Experimental Shader Speedup", hier an. Die ersten haben ihn noch nicht
                 self.assertEqual((z['version'], z['previous'], 'with version '+alt[:7] in z['note'], 'Make native' in z['note']), (neu, alt, True, not kennt_ihn))
                 (self.heim/'speicher/karte/Warmcache').mkdir(parents=True)
-                (self.heim/'speicher/karte/Warmcache/WERKSTATT.json').write_text('{"grund": "x"}')                     # seit dem Update vorbereitet: Das kennen erst die ab 5e62c75
-                noch_einmal = "'grund'" not in git(update.REPO, 'show', version+':tools/shader-werkstatt/werkstatt.py')
+                (self.heim/'speicher/karte/Warmcache/WERKSTATT.json').write_text('{"grund": "x", "haar": true}')       # seit dem Update vorbereitet: Das kennen erst die ab d3f2f73
+                noch_einmal = "'hair'" not in git(update.REPO, 'show', version+':tools/shader-werkstatt/werkstatt.py')
                 self.assertEqual('Click "Make native" afterwards' in json.loads(self.starter('state', '--json'))['updates']['note'], noch_einmal)
                 name = json.loads(git(update.REPO, 'show', version+':'+update.NEUES))['updates'][0]['id'] if version not in OHNE_LISTE else ''
                 name *= name != json.loads((update.REPO/update.NEUES).read_text(encoding='utf-8'))['updates'][0]['id']      # so heisst hier gerade noch die neue

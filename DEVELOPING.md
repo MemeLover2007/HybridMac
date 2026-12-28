@@ -96,8 +96,9 @@ network if it is still built on this Mac. Four things have to stay true for that
   gets a file of its own or a new name. `test_update.py` (`AlteVersionen`) tries it with all earlier ones. Add each version that you publish.
 - A version that is not built any more is built by its own Setup, beside whatever a newer one has put into `nur-lokal`. If an older Setup would take a part of
   that for its own and make it again, raise `BAUBAR_AB` in `update.py`: a version from before that day is then only offered while it is still built.
-- A setting that changes which prepared shaders fit, like **M3/M4 Experimental Shader Speedup**, means nothing to a version from before it. `shader_neu` in `update.py` has
-  to know it, so that the window says before the click that the shaders have to be prepared again.
+- A setting that changes which prepared shaders fit, like **M3/M4 Experimental Shader Speedup**, or a new way to make some of them, like those for hair since
+  2026-12-28-3, means nothing to a version from before it. `shader_neu` in `update.py` has to know it, so that the window says before the click that the shaders
+  have to be prepared again.
 
 ## Measuring a change
 

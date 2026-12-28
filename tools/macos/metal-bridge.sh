@@ -9836,8 +9836,9 @@ static const char *AMBIENT_SOURCE =
     "// The open sky's light (s.open, WINMAC_AMBIENT_OPEN): what stands behind the light above. Of every 2 x 2 cells one is a block: what it says about the\n"
     "// place; where it is, in metres; how large it is times the way it faces. Then what is held from picture to picture (how open the place is, the pitch's\n"
     "// two parts, the pitch), the way up, and the sky's light; what each block says of low walls close by, how fast they go by, how far away it was, and\n"
-    "// whether it is above the eye; and the sums of the blocks' columns. Behind the points' light how much of the sky is shut off at each.\n"
-    "constant uint BX = 32u, BLOCKS = 576u, SAYS_AT = FLOOR_AT + 1u, BLOCK_AT = SAYS_AT + 576u, OPEN_AT = BLOCK_AT + 2u * 576u, UP_AT = OPEN_AT + 1u, SKY_AT = OPEN_AT + 2u, NEAR_AT = SKY_AT + 1u, COLUMN_AT = NEAR_AT + 576u, SHUT_AT = 160u * 90u * 12u;\n"
+    "// whether it is above the eye; and the sums of the blocks' columns. Behind the points' light, two numbers a point: how much of the sky is\n"
+    "// shut off there, and how far away it is.\n"
+    "constant uint BX = 32u, BLOCKS = 576u, SAYS_AT = FLOOR_AT + 1u, BLOCK_AT = SAYS_AT + 576u, OPEN_AT = BLOCK_AT + 2u * 576u, UP_AT = OPEN_AT + 1u, SKY_AT = OPEN_AT + 2u, NEAR_AT = SKY_AT + 1u, COLUMN_AT = NEAR_AT + 576u, SHUT_AT = 160u * 90u * 6u;\n"
     "struct AmbientSet {\n"
     "    float level; float strength; float radius; float near_z;\n"
     "    float tan_y; float follow; float most; uint width;\n"
@@ -10017,6 +10018,8 @@ static const char *AMBIENT_SOURCE =
     "    points[at0]      = float4(red / whole - light.x * toward, light.x);\n"
     "    points[at0 + 1u] = float4(green / whole - light.y * toward, light.y);\n"
     "    points[at0 + 2u] = float4(blue / whole - light.z * toward, light.z);\n"
+    "    device float2 *beside = (device float2 *)points + SHUT_AT + at.y * PX + at.x;\n"
+    "    *beside = float2(0.0f, p.z);\n"
     "    if (s.open <= 0.0f) return;\n"
     "    // The part of the sky the blocks above this point shut off, weighted as light falls on a floor.\n"
     "    float shut = 0.0f;\n"
@@ -10029,7 +10032,7 @@ static const char *AMBIENT_SOURCE =
     "            shut += max(dot(d, up), 0.0f) * max(-dot(d, cells[BLOCK_AT + 2u * i + 1u].xyz), 0.0f) / (dd * dd);\n"
     "        }\n"
     "    }\n"
-    "    ((device float *)points)[SHUT_AT + at.y * PX + at.x] = min(shut, 1.0f);\n"
+    "    *beside = float2(min(shut, 1.0f), p.z);\n"
     "}\n"
     "kernel void ambient_raise(device const float4 *cells [[buffer(0)]], device const float4 *points [[buffer(1)]],\n"
     "                          constant AmbientSet &s [[buffer(2)]], texture2d<uint, access::read_write> light [[texture(0)]],\n"
@@ -10092,7 +10095,8 @@ static const char *AMBIENT_SOURCE =
     "        float sum = 0.0f, shut = 0.0f;\n"
     "        for (int k = 0; k < 4; k++) {\n"
     "            int2 q = clamp(g0 + int2(k & 1, k >> 1), int2(0, 0), int2(PX - 1, PY - 1));\n"
-    "            float z = seen(depth, int2((float2(q) + 0.5f) * size / float2(PX, PY)), size, s.near_z, s.tan_y).z;\n"
+    "            float2 beside = ((device const float2 *)points)[SHUT_AT + uint(q.y * int(PX) + q.x)];\n"
+    "            float z = beside.y;\n"
     "            float bx = (k & 1) != 0 ? f.x : 1.0f - f.x;\n"
     "            float by = (k >> 1) != 0 ? f.y : 1.0f - f.y;\n"
     "#if AMBIENT_SHADE\n"
@@ -10102,7 +10106,7 @@ static const char *AMBIENT_SOURCE =
     "#endif\n"
     "            uint at0 = uint(q.y * int(PX) + q.x) * 3u;\n"
     "            sr += w * points[at0]; sg += w * points[at0 + 1u]; sb += w * points[at0 + 2u]; sum += w;\n"
-    "            shut += w * ((device const float *)points)[SHUT_AT + uint(q.y * int(PX) + q.x)];\n"
+    "            shut += w * beside.x;\n"
     "        }\n"
     "#if AMBIENT_SHADE\n"
     "        float invSum = 1.0f / sum;\n"
@@ -10156,7 +10160,7 @@ static const char *AMBIENT_SOURCE =
     "    float there_at = luma(mix(seen_there, cells[CELLS].xyz, s.mean_part)) * s.level;\n"
     "    if (s.open > 0.0f) {\n"
     "        // The light around has the open sky's in it, as ambient_raise wrote it, for a surface halfway between up and sideways.\n"
-    "        float sees = cells[OPEN_AT].x * (1.0f - ((device const float *)points)[SHUT_AT + q.y * PX + q.x]);\n"
+    "        float sees = cells[OPEN_AT].x * (1.0f - ((device const float2 *)points)[SHUT_AT + q.y * PX + q.x].x);\n"
     "        around += saturate(0.75f * sees) * max(cells[SKY_AT].xyz - around, 0.0f);\n"
     "        there_at = luma(around);\n"
     "    }\n"
@@ -10188,7 +10192,7 @@ static id<MTLComputePipelineState> ambient_pipeline(u64 pass)
     static dispatch_once_t once;
     dispatch_once(&once, ^{
         ambient_cells = [device newBufferWithLength:(2 * 2304 + 2 + 4 * 576 + 3 + 2 * 32) * 16 options:MTLResourceStorageModeShared | MTLResourceHazardTrackingModeUntracked];
-        ambient_points = [device newBufferWithLength:160 * 90 * (48 + 4) options:MTLResourceStorageModeShared | MTLResourceHazardTrackingModeUntracked];
+        ambient_points = [device newBufferWithLength:160 * 90 * (48 + 8) options:MTLResourceStorageModeShared | MTLResourceHazardTrackingModeUntracked];
         if (ambient_cells) memset(ambient_cells.contents, 0, ambient_cells.length);
         if (ambient_points) memset(ambient_points.contents, 0, ambient_points.length);
         NSError *e = nil;

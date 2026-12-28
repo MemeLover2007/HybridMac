@@ -45,6 +45,27 @@ impl Recording {
     /// Stage `stage`'s root arguments into `out` and `arg_fixes` (cleared and
     /// reused by the caller to avoid per-draw/dispatch heap allocations).
     pub(super) fn arguments_into(&mut self, p: &MetalPipeline, stage: usize, compute: bool, out: &mut Vec<u8>, arg_fixes: &mut ArgFixes) -> bool {
+        let made = self.arguments_made(p, stage, compute, out, arg_fixes);
+        if made && crate::view_kinds::on() {
+            self.view_kinds(p, stage, compute);
+        }
+        made
+    }
+
+    /// `WINMAC_METAL_VIEW_KINDS`: the types of the textures stage `stage` finds in its tables, now that their slots are
+    /// written.
+    #[inline(never)]
+    fn view_kinds(&self, p: &MetalPipeline, stage: usize, compute: bool) {
+        let shader = &p.stages[stage].0;
+        let Some(program) = shader.images.get().filter(|program| program.due(crate::frame::current())) else { return };
+        program.look(shader.stage, &shader.hash, |slot, offset| {
+            let ((start, end, step, heap), handle) = table_at(&self.roots[usize::from(compute)], &self.heap_spans, slot)?;
+            let at = handle + u64::from(offset);
+            (at >= start && at < end).then(|| heap.view_shown(((at - start) / step) as u32, at)).flatten()
+        });
+    }
+
+    fn arguments_made(&mut self, p: &MetalPipeline, stage: usize, compute: bool, out: &mut Vec<u8>, arg_fixes: &mut ArgFixes) -> bool {
         let _timed = crate::descriptor::metal::StageTimed::start();
         let mode = plan::mode();
         if mode == Mode::Off {

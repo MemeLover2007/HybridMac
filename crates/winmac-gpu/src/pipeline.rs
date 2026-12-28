@@ -76,6 +76,9 @@ pub(crate) struct Shader {
     spilled: OnceLock<[u8; 32]>,
     #[cfg(windows)]
     translated: OnceLock<Option<Translated>>,
+    /// `WINMAC_METAL_VIEW_KINDS`: the images its code takes from its tables, once it is translated.
+    #[cfg(windows)]
+    pub(crate) images: OnceLock<Arc<crate::view_kinds::Program>>,
     /// How it is translated, if not as this run's settings say: the BVH
     /// builder's own forms under `WINMAC_BVH_BUILDER=1` ([`builder`]).
     #[cfg(windows)]
@@ -321,6 +324,8 @@ impl Shader {
             #[cfg(windows)]
             translated: OnceLock::new(),
             #[cfg(windows)]
+            images: OnceLock::new(),
+            #[cfg(windows)]
             options: None,
             #[cfg(windows)]
             early_compute_no_auto: compute_name
@@ -538,6 +543,9 @@ impl Shader {
                     let _ = winmac_shader::emit::halves_order_sites();
                     let options = self.active_translation_options(&container);
                     let done = translate(self.stage, &container, options);
+                    if crate::view_kinds::on() && !crate::shader_replace::names(&self.hash) {
+                        let _ = self.images.set(Arc::new(crate::view_kinds::Program::of(&container)));
+                    }
                     note_code_table_loads(&self.hash, &done);
                     note_halves_order(&self.hash, &done);
                     // After the translation, not before: if it panics, the
@@ -1114,6 +1122,7 @@ impl Shader {
             container: Mutex::new(Vec::new()),
             spilled: OnceLock::new(),
             translated: cell,
+            images: self.images.clone(),
             options: self.options,
             early_compute_no_auto: self.early_compute_no_auto,
             mid_compute_no_auto: self.mid_compute_no_auto,

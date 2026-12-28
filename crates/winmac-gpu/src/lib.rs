@@ -308,6 +308,10 @@ mod twin;
 // Windows.
 #[cfg(any(windows, test))]
 mod verify_plan;
+// mac: the type of a texture view against the type the program is made for, and their count
+// (`WINMAC_METAL_VIEW_KINDS`).
+#[cfg(any(windows, test))]
+mod view_kinds;
 // mac: title ranges carved out of aliasing for withheld writes
 // (`WINMAC_WITHHELD_COPIES`); plain std, so its tests run everywhere.
 #[cfg(any(windows, test))]

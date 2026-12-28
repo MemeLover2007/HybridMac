@@ -1830,6 +1830,16 @@ impl MetalHeap {
         Some((entry, stride))
     }
 
+    /// The resource ID of the texture view slot `index` shows (`crate::view_kinds`): none while its record at `at` is
+    /// another one than it was made from, or the GPU has yet to write it.
+    pub(crate) fn view_shown(&self, index: u32, at: u64) -> Option<u64> {
+        let i = index as usize;
+        if index >= self.count || self.needs_mirror(index, at) || self.late_bits[i >> 6].load(Ordering::Acquire) & (1 << (i & 63)) != 0 {
+            return None;
+        }
+        self.peek(i).map(|(entry, _)| entry.view)
+    }
+
     /// Entry `index` as a test sets it, in place of a view of the title's.
     #[cfg(all(test, winmac_dxc_metal))]
     pub(crate) fn set_for_test(&self, index: usize, entry: Entry) {
@@ -3786,6 +3796,7 @@ fn null_texture(kind: u64, dxgi: u32, _unordered: bool) -> Option<u64> {
         ..Default::default()
     })?;
     made.insert((kind, format), t.resource_id);
+    crate::view_kinds::stands_for_nothing(t.resource_id);
     if let Some(cell) = FAST_NULLS.get(kind as usize).and_then(|row| row.get(fk)) {
         cell.store(t.resource_id, Ordering::Release);
     }
@@ -4148,13 +4159,7 @@ fn twin_entry(t: &crate::metal::texture::MetalTexture, desc: Option<&[u32; 10]>)
         None => (0, 4, 0, 0, 1, 0),
     };
     let pt = twin.planes.get(plane)?;
-    let kind = match dimension {
-        2 => 2,
-        3 => 3,
-        4 => 2,
-        5 => 3,
-        _ => pt.kind,
-    };
+    let kind = crate::view_kinds::writable_twin(dimension, plane, t.console_format, pt.kind);
     let level = level.min(pt.mips.saturating_sub(1));
     let max_slices = pt.depth_or_layers.max(1);
     let slice = slice.min(max_slices.saturating_sub(1));
@@ -6421,8 +6426,8 @@ mod tests {
         let uav = |dxgi: u32| [dxgi, 4, 0, 0, 0, 0, 0, 0, 0, 0];
         let put = |i: u32, title: This, dxgi: u32| super::super::record(at(i), View::Unordered(title as usize, 0, Some(uav(dxgi))));
         let shows = |i: u32| h.peek(i as usize).unwrap().0.view;
-        let of_twin = |t: &crate::metal::texture::MetalTexture, format: u64| {
-            t.depth_twin().expect("a twin").planes[0].view((format, 2, 0, 1, 0, 1, 0)).expect("a view").resource_id
+        let of_twin = |t: &crate::metal::texture::MetalTexture, format: u64, kind: u64| {
+            t.depth_twin().expect("a twin").planes[0].view((format, kind, 0, 1, 0, 1, 0)).expect("a view").resource_id
         };
         use crate::metal::format::mtl;
 
@@ -6444,8 +6449,9 @@ mod tests {
         let (got, unordered) = h.depth_at(1).expect("slot 1 shows the depth texture");
         assert!(Arc::ptr_eq(&got, &t) && unordered);
         assert!(t.has_twin() && !h.twin_due(1));
-        let want = of_twin(&t, mtl::R16_UNORM);
-        assert_ne!(want, null);
+        // 16 bits: an array of the one slice, for the title's program (`crate::view_kinds::writable_twin`).
+        let want = of_twin(&t, mtl::R16_UNORM, 3);
+        assert!(want != null && want != of_twin(&t, mtl::R16_UNORM, 2));
         assert_eq!(shows(1), want, "the entry the slot has without the switch");
         assert!(t.twin_at_barrier(false) && t.twin_at_barrier(true));
         assert_eq!(h.twin_due(2), lazy, "the other slot is asked for on its own");
@@ -6485,7 +6491,7 @@ mod tests {
         run.table((start, start + 600 * STEP, STEP, &*h), start, &[8 * STEP as u32, 7 * STEP as u32]);
         run.finish();
         assert_eq!(depth.iter().filter(|(x, u)| Arc::ptr_eq(x, &o) && *u).count(), 2, "both slots' uses");
-        let want = of_twin(&o, mtl::R32_FLOAT);
+        let want = of_twin(&o, mtl::R32_FLOAT, 2);
         assert_eq!((shows(7), shows(8)), (want, want));
         assert!(!h.twin_due(7) && !h.twin_due(8));
         println!("{name}: lazy {lazy}");

@@ -767,6 +767,7 @@ mod tests {
                 container: Mutex::new(Vec::new()),
                 translated: OnceLock::new(),
                 spilled: OnceLock::new(),
+                images: OnceLock::new(),
                 options: None,
                 early_compute_no_auto: false,
                 mid_compute_no_auto: 0,
@@ -795,6 +796,7 @@ mod tests {
             container: Mutex::new(Vec::new()),
             translated: OnceLock::new(),
             spilled: OnceLock::new(),
+            images: OnceLock::new(),
             options: None,
             #[cfg(windows)]
             early_compute_no_auto: false,

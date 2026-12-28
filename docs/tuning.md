@@ -496,6 +496,14 @@ the benchmark show what it costs, and say nothing about dropouts.
 
 Shader cache: the first start, and the first start after an update that changes the translator, translates every shader again: 10 minutes or more at 1 to 15 fps, with things such as water missing until their shaders are done. Quit when the counter's `Shaders N left` reaches 0 and start again. `WINMAC_METAL_CACHE=<folder>` moves the cache; `WINMAC_METAL_NO_CACHE=1` bypasses it.
 
+### Textures that an M1 to M4 takes more strictly
+
+An M5 forgives some mistakes with textures that the chips before it do not. There nothing is said, and something is missing in the picture.
+
+| Variable | Default | Effect |
+|---|---|---|
+| `WINMAC_METAL_VIEW_KINDS` | off | `1`: counts the textures that are of another type than the program is made for, for example flat where it wants an array. Others report that an M1 to M4 loses what is written into such a one; an M5 writes it all the same. The log names each such program once, and every five seconds a line `metal view kinds` has the numbers. It works on every chip, so an M5 can find what is missing on the others. For looking, not for playing: it takes a little processor time, which we have not measured |
+
 ### Measured by turns
 
 One drive of about six minutes on an M5 Pro took each of these out and put it back every 16 pictures, so both sides saw the same road. A minus is time that was saved, `±` is how

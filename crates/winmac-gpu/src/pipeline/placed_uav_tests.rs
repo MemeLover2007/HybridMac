@@ -88,6 +88,7 @@ fn store_shader() -> Arc<Shader> {
             used: native.used,
             format: false,
         })),
+        images: OnceLock::new(),
         options: None,
         early_compute_no_auto: false,
         mid_compute_no_auto: 0,

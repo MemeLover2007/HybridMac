@@ -619,7 +619,11 @@ impl Metal {
     pub(crate) fn texture(&self, mut desc: TextureArgs) -> Option<Object> {
         // SAFETY: the entry's struct.
         unsafe { self.bridge.call(Call::Texture, &mut desc) };
-        (desc.ok != 0).then_some(Object { handle: desc.handle, resource_id: desc.resource_id })
+        if desc.ok == 0 {
+            return None;
+        }
+        crate::view_kinds::made(desc.resource_id, desc.kind, desc.format);
+        Some(Object { handle: desc.handle, resource_id: desc.resource_id })
     }
 
     /// A view of a texture (another format, type, levels, slices or
@@ -631,13 +635,22 @@ impl Metal {
         let mut a = bridge::BufferViewArgs { buffer, offset, width, format, bytes_per_texel: bytes, ..Default::default() };
         // SAFETY: the entry's struct.
         unsafe { self.bridge.call(Call::BufferView, &mut a) };
-        (a.ok != 0).then_some(Object { handle: a.handle, resource_id: a.resource_id })
+        if a.ok == 0 {
+            return None;
+        }
+        // MTLTextureTypeTextureBuffer.
+        crate::view_kinds::made(a.resource_id, 9, format);
+        Some(Object { handle: a.handle, resource_id: a.resource_id })
     }
 
     pub(crate) fn texture_view(&self, mut desc: ViewArgs) -> Option<Object> {
         // SAFETY: the entry's struct.
         unsafe { self.bridge.call(Call::View, &mut desc) };
-        (desc.ok != 0).then_some(Object { handle: desc.handle, resource_id: desc.resource_id })
+        if desc.ok == 0 {
+            return None;
+        }
+        crate::view_kinds::made(desc.resource_id, desc.kind, desc.format);
+        Some(Object { handle: desc.handle, resource_id: desc.resource_id })
     }
 
     /// A sampler that heaps can hold.
@@ -946,7 +959,11 @@ impl Metal {
         let mut a = bridge::PlacedArgs { heap, offset, ..Self::placed_args(2, desc) };
         // SAFETY: the entry's struct.
         unsafe { self.bridge.call(Call::Placed, &mut a) };
-        (a.ok != 0).then_some(Object { handle: a.handle, resource_id: a.resource_id })
+        if a.ok == 0 {
+            return None;
+        }
+        crate::view_kinds::made(a.resource_id, desc.kind, desc.format);
+        Some(Object { handle: a.handle, resource_id: a.resource_id })
     }
 
     fn placed_args(op: u64, d: &TextureArgs) -> bridge::PlacedArgs {
@@ -1119,6 +1136,7 @@ impl Metal {
             crate::descriptor::metal::shadow_log(frames);
             crate::descriptor::metal::null_views_log(frames);
             crate::descriptor::metal::make_kinds_log(frames);
+            crate::view_kinds::log();
             crate::descriptor::metal::buffer_cache_log(frames);
             again::log(frames);
             crate::list::metal::bind::check_log();

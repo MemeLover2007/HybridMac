@@ -40,7 +40,7 @@ NUR_FAHRT = re.compile(r'WINMAC_(OFFSCREEN\w*|PROBE_FINISH|KEYS|PAD_SCRIPT|HOST_
                        r'METAL_FRAME_\w+|METAL_FPS_OVERLAY|METALFX_FG\w*_EXPLICIT|METALFX_EXPOSURE|REDSTONE_\w+|RC_PTS|DXIL_PACK|FSR4\w*|FULLSCREEN|SAVE\w*|\w*SPLASH\w*|'
                        r'METALFX_FG_(DISPLAYS|SPACING|PACING|GUARD|MARKS|PRESERVE|MV_SCALE)|WIRE_MOTION|'      # wie die Bruecke Zwischenbilder macht und zeigt
                        r'SHADER_HINWEIS|M4_FLUG\w*|M4_NOTBREMSE|M4_RESID_WARTEN|M4_WEITER|M4_NEW_QUEUE\w*|M4_ERHOLUNG\w*|TON_\w+|NATIVE_MSL\w*|'
-                       r'PIPELINE_LOG|PREWARM|PREBUILD\w*|WARM_\w+|METAL_IR_ONLY|METAL_COMPILE_MAX|M4_IR_CACHE_CAP|'
+                       r'PIPELINE_LOG|PREWARM|PREBUILD\w*|WARM_\w+|METAL_IR_ONLY|METAL_IR_MAPPED|METAL_COMPILE_MAX|M4_IR_CACHE_CAP|'
                        r'FENCE_SLEEP|OWN_EVENTS|METAL_LAZY_STEP_MB|VIEWED_ROLL|DRAW_LEAN|STREAM_ROOM|'      # weniger Arbeit fuer den Prozessor
                        r'SLOT_BULK|SLOT_LATE|'         # wann und wie die Tabellen der Shader geschrieben werden, nicht was darin steht
                        r'M4_MESH_PASSES|M4_ROW_WAIT|M4_COUNTS_CLEAR|M4_MARKS_AFTER_ERROR|M4_FEW_MARKS|M4_SLOW_PASSES|M4_DUMP_DIR|'      # wo ein Durchgang endet, wartet eine Reihe, ist der Zaehlerspeicher leer, und Zeitmarken und Dateien nach einem Fehler

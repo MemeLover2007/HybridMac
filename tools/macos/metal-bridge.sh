@@ -8297,6 +8297,9 @@ static NSString *ir_cache_key(u64 dxil, u64 len, int mode, int dual)
 
 static void on_big_stack(void (^body)(void));
 
+// Where Metal gets a converted library's bytes from: the cache's file itself, or a copy of it.
+#include "shader-file.h"
+
 // Converts one DXIL container (carrying its root signature) to a Metal
 // function; with `json`, the converter's reflection as text. The emulated
 // programs are specialized with the vertex program's output size,
@@ -8326,7 +8329,7 @@ static id<MTLFunction> convert_as(u64 dxil, u64 len, int mode, long *vertex_outp
     // 2. On-disk IR cache lookup.
     NSString *file_path = (!library && ir_cache_dir) ? [ir_cache_dir stringByAppendingPathComponent:[key stringByAppendingString:@".ir"]] : nil;
     if (!library && file_path) {
-        NSData *blob = [NSData dataWithContentsOfFile:file_path];
+        NSData *blob = shader_file(file_path);
         if (blob.length >= 16) {
             const uint8_t *p = (const uint8_t *)blob.bytes;
             uint32_t h[4];
@@ -8334,9 +8337,7 @@ static id<MTLFunction> convert_as(u64 dxil, u64 len, int mode, long *vertex_outp
             if (h[0] == IR_MAGIC && (size_t)16 + h[1] + h[2] + h[3] == blob.length && h[1] > 0 && h[3] > 0) {
                 NSString *e_str = [[NSString alloc] initWithBytes:p + 16 length:h[1] encoding:NSUTF8StringEncoding];
                 NSString *j_str = h[2] ? [[NSString alloc] initWithBytes:p + 16 + h[1] length:h[2] encoding:NSUTF8StringEncoding] : nil;
-                dispatch_data_t data = dispatch_data_create(p + 16 + h[1] + h[2], h[3], NULL, DISPATCH_DATA_DESTRUCTOR_DEFAULT);
-                NSError *lib_err = nil;
-                id<MTLLibrary> lib = [device newLibraryWithData:data error:&lib_err];
+                id<MTLLibrary> lib = shader_library(blob, (size_t)16 + h[1] + h[2], h[3], 1, ^id(dispatch_data_t data) { return [device newLibraryWithData:data error:NULL]; });
                 if (lib && e_str) {
                     library = lib;
                     entry = e_str;
@@ -8422,9 +8423,8 @@ static id<MTLFunction> convert_as(u64 dxil, u64 len, int mode, long *vertex_outp
             snprintf(err, errlen, "no metallib for stage %d", stage);
             return nil;
         }
-        NSError *lib_err = nil;
-        dispatch_data_t data = dispatch_data_create(bytes.bytes, bytes.length, NULL, DISPATCH_DATA_DESTRUCTOR_DEFAULT);
-        library = [device newLibraryWithData:data error:&lib_err];
+        __block NSError *lib_err = nil;
+        library = shader_library(bytes, 0, bytes.length, 0, ^id(dispatch_data_t data) { return [device newLibraryWithData:data error:&lib_err]; });
         if (!library) {
             snprintf(err, errlen, "newLibraryWithData: %s", lib_err.localizedDescription.UTF8String ?: "?");
             return nil;

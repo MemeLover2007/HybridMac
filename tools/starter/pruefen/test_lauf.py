@@ -21,7 +21,7 @@ from unittest import mock
 
 HIER = Path(__file__).resolve().parent
 sys.path[:0] = [str(HIER), str(HIER.parent)]
-from bausteine import GERAET, NAMEN, STARTER, bruecke_bauen, mac_bauen, original_bauen, redstone_legen, uebrig      # noqa: E402
+from bausteine import GERAET, NAMEN, STARTER, bruecke_bauen, mac_bauen, original_bauen, redstone_legen, uebrig, werkstatt_legen      # noqa: E402
 from kern import benchmark, bericht, fenster, haengt, kopie, lauf, nachher, optionen as o, popups, umgebung, umstieg, wache, zaun     # noqa: E402
 from kern.lage import Lage, laufzeit, redstone                                          # noqa: E402
 from kern.orte import AELTER, OHNE_REDSTONE, SCHUTZ, Orte                               # noqa: E402
@@ -1102,6 +1102,93 @@ class Benchmark(Basis):
         lauf.nachholen(self.lage.orte)
         self.assertEqual((self.stand_ordner/'current/Slot~1/daten').read_text(), 'vom 20261224')
         self.assertFalse((self.stand_ordner/'earlier').exists())
+
+
+class ErstNative(Basis):
+    """Ein Update braucht neue Shader: Dann startet das Spiel erst nach "Make native". Ob es so ist, sagt nur die Werkstatt, und die spielt hier bausteine.py"""
+    WARUM = 'Before you play, this Mac has to make new shaders. It takes about 3 min on this Mac.'
+
+    def sagt(self, warum=WARUM, noetig=True, **mehr):
+        werkstatt_legen(self.w, **dict(dict(art='status', noetig=noetig, warum=warum, fassung='f1', gesamt=9), **mehr))
+
+    def gefragt(self):
+        p = self.w/'werkstatt.gefragt'
+        return p.read_text().split() if p.exists() else []
+
+    def los(self, *worte):
+        """(Code, die letzte Meldung, lief das Spiel?), wie im Fenster"""
+        r = sp.run(self.befehl('start', '--version', self.fassung, '--for-app', *worte), capture_output=True, text=True, timeout=60)
+        zeilen = [json.loads(z) for z in r.stdout.splitlines()]
+        return r.returncode, zeilen[-1], bool(self.art(zeilen, 'running'))
+
+    def test_das_spiel_wartet(self):
+        """Im Fenster, auch auf einem Weg am grossen Knopf vorbei, und fuer den Benchmark. Die Auswahl ist trotzdem gemerkt, und nichts wurde angelegt"""
+        self.sagt()
+        soll = dict(art='error', must=True, text=self.WARUM+' Please click "Make native" first.')
+        self.assertEqual(self.los('--log', 'off', '--traffic', '0.8'), (wache.ERST_NATIVE, soll, False))
+        self.assertEqual(self.los('--benchmark', 'x'), (79, soll, False))
+        self.assertEqual(json.loads((self.w/'zustand/auswahl.json').read_text())['traffic'], .8)
+        self.assertEqual((self.runs(), (self.w/'zustand/Session Logs').exists(), self.stand_ordner.exists(), self.gefragt()), ([], False, False, ['stand']*2))
+
+    def test_im_terminal(self):
+        """Derselbe Satz, und wie es dort geht. Vor einem Benchmark fragt dann auch niemand erst, ob es losgehen soll"""
+        self.sagt()
+        for worte in ((), ('--benchmark', 's')):
+            code, text = self.rufen('start', '--version', self.fassung, *worte)
+            self.assertEqual((code, text.count(self.WARUM), text.count('./Start.command shaders all')), (79, 1, 1), text)
+            self.assertNotIn('the result is too low', text)
+        code, text = self.rufen('check', '--version', self.fassung)
+        self.assertEqual((code, self.WARUM in text), (1, True), text)
+        code, text = self.rufen('check', '--version', self.fassung, '--json')
+        self.assertIn(self.WARUM, json.loads(text.splitlines()[-1])['missing'])
+        code, text = self.rufen('shaders', 'status')
+        self.assertEqual((code, text.splitlines()[-1]), (0, self.WARUM), text)
+
+    def test_mit_dem_schalter_startet_es_doch(self):
+        """Fuer die Fehlersuche und fuer Pruefungen. Dann fragt es die Werkstatt gar nicht erst"""
+        self.sagt()
+        self.assertEqual(self.los('--log', 'off', '--skip-native')[::2], (0, True))
+        self.assertEqual(self.gefragt(), [])
+        self.assertRegex(re.sub(r'\s+', ' ', self.rufen('start', '--help')[1]), r'--skip-native start even if this version needs "Make native" first')
+
+    def test_wann_es_nicht_wartet(self):
+        """Weiss die Werkstatt nichts, stuerzt sie ab oder fehlt nur etwas, das nicht sein muss, startet das Spiel wie immer"""
+        for mehr in (dict(noetig=False, warum=''), dict(art='error', text='x')):
+            self.sagt(**mehr)
+            self.assertEqual(self.los('--log', 'off')[::2], (0, True), mehr)
+        (self.w/'werkstatt.json').write_text('kaputt')
+        self.assertEqual(self.los('--log', 'off')[::2], (0, True))
+        self.assertEqual(len(self.gefragt()), 2)
+
+    def test_wer_noch_nie_fertig_war_wartet_nicht(self):
+        """Beim ersten Mal empfiehlt es das Fenster nur. Dann kostet es auch keine Zeit: Niemand fragt die Werkstatt"""
+        self.sagt()
+        (self.w/'hybrid/warm/WERKSTATT.json').unlink()
+        self.assertEqual((self.los('--log', 'off')[::2], self.gefragt()), ((0, True), []))
+
+    def test_nach_zwei_fehlern_von_uns(self):
+        """Dann sagt die Werkstatt, dass es ohne geht, und der Start sagt es dazu"""
+        satz = 'You can play without "Make native": it stopped with an error of HybridMac twice in a row.'
+        self.sagt(satz, noetig=False)
+        code, zeilen, _ = self.starten()
+        self.assertEqual((code, self.art(zeilen, 'note').count(satz)), (0, 1), zeilen)
+
+    def test_volle_platte_und_wenn_es_gerade_laeuft(self):
+        """Es bleibt dabei, nur der Satz ist ein anderer: Der Knopf hilft dann noch nicht"""
+        voll = 'That needs 2.6 GB of free space, and 1.2 GB are free. Please free up 1.4 GB more.'
+        self.sagt(voll, hilft='platz')
+        self.assertEqual(self.los(), (79, dict(art='error', must=True, text=voll+' The game itself needs 17 GB of free space to start.'), False))
+        self.sagt('Run Setup.', hilft='setup')
+        self.assertEqual(self.los()[1]['text'], 'Run Setup.')
+        self.sagt(laeuft=True)
+        self.assertEqual(self.los(), (79, dict(art='error', must=True, text='The shaders are being made right now. The game can start when that is done.'), False))
+
+    def test_das_original_wartet_nie(self):
+        """Es hat seine eigenen Shader"""
+        original_bauen(self.w/'zustand')
+        self.sagt()
+        self.fassung = 'original'
+        self.assertEqual((self.los('--log', 'off')[::2], self.gefragt()), ((0, True), []))
 
 
 class Gelernt(unittest.TestCase):

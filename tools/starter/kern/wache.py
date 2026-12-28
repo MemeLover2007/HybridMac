@@ -31,6 +31,7 @@ BERICHTE = Path('/Library/Logs/DiagnosticReports')      # hier legt macOS seine 
 SYSENV = dict(PATH='/usr/bin:/bin:/usr/sbin:/sbin', LC_ALL='C')
 NOTBREMSE = 97
 GESPERRT = 78
+ERST_NATIVE = 79     # das Spiel startet erst nach "Make native" (lauf.py, erst_native)
 KARTE = re.compile(rb'failed: code|a Metal 4 GPU error|host GPU failure|that was a block of ray tracing structures on the second queue')
 # metal-bridge.sh, hf_urteil: dass sie urteilt; dass es weitergeht; dass es ohne Strahlen weitergeht
 URTEILT, WEITER, OHNE_STRAHLEN = (b'winmac_metal: WINMAC_M4_WEITER=', b'winmac_metal: WEITER: the GPU goes on after an error',

@@ -11,6 +11,8 @@ from pathlib import Path
 
 DATEI = Path(__file__).resolve().parents[3]/'tools/shader-werkstatt/werkstatt.py'
 BEFEHL = {'status': 'stand', 'all': 'alles', 'warm': 'vorwaermen'}
+HILFT = {'platz': 'space', 'setup': 'setup'}
+SPIEL_AUCH = ' The game itself needs 17 GB of free space to start.'      # lauf.py, platz: Sonst raeumt jemand zweimal auf
 
 
 def _aufruf(orte, was, als_json):
@@ -22,10 +24,12 @@ def _umgebung(orte):
 
 
 def stand(orte):
-    """{ok, ready, total, done, small, faster, unread, running, text, seconds, steps}; ok = falsch heisst: Die Werkstatt kann hier nichts sagen, `text` sagt warum.
+    """{ok, ready, total, done, small, faster, unread, running, text, seconds, steps, must, why, fix, version}; ok = falsch heisst: Die Werkstatt kann hier nichts sagen, `text` sagt warum.
     small: Gespielt werden kann, es fehlt nur ein kleiner Teil; ready = 0 heisst dann, dass sie noch nicht weiss, wie viele es sind. faster: Was da ist,
-    passt, sie kann manches davon jetzt schneller machen. unread: Eine neue Fassung hat das Paket noch nicht gelesen und kennt vielleicht mehr."""
-    leer = dict(ok=False, ready=0, total=0, done=False, small=False, faster=False, unread=False, running=False, seconds=0, steps=[])
+    passt, sie kann manches davon jetzt schneller machen. unread: Eine neue Fassung hat das Paket noch nicht gelesen und kennt vielleicht mehr.
+    must: Das Spiel startet erst nach "Make native". Das entscheidet nur die Werkstatt (pflicht). why: warum, und wie lange es dauert. Ohne must steht dort hoechstens, warum es
+    ausnahmsweise trotzdem startet. fix: was jemand vorher selbst tun muss, space = auf der Platte aufraeumen, setup = Setup noch einmal. version: wofuer das alles gilt."""
+    leer = dict(ok=False, ready=0, total=0, done=False, small=False, faster=False, unread=False, running=False, seconds=0, steps=[], must=False, why='', fix='', version='')
     if not DATEI.is_file():
         return dict(leer, text='The shader workshop is not part of this copy yet.')
     if not orte.da:
@@ -38,11 +42,19 @@ def stand(orte):
         text, rest = str(z.get('text') or ''), z.get('rest_s')
         if rest:      # nur aus Zeiten, die sie auf diesem Mac selbst gemessen hat
             text += ' %s %d min of work left, measured on this Mac.' % ('At most about' if z.get('hoechstens') else 'About', max(1, round(rest/60)))
-        return dict(ok=z.get('art') != 'error', ready=z.get('fertig') or 0, total=z.get('gesamt') or 0, done=bool(z.get('bereit')), small=bool(z.get('klein')),
+        ok, hilft = z.get('art') != 'error', HILFT.get(z.get('hilft'), '')
+        return dict(ok=ok, ready=z.get('fertig') or 0, total=z.get('gesamt') or 0, done=bool(z.get('bereit')), small=bool(z.get('klein')),
                     faster=bool(z.get('schneller')), unread=bool(z.get('ungelesen')), running=bool(z.get('laeuft')), text=text,
-                    seconds=round(sum(s['seconds'] for s in schritte)), steps=schritte)
+                    seconds=round(sum(s['seconds'] for s in schritte)), steps=schritte,
+                    must=ok and bool(z.get('noetig')), why=str(z.get('warum') or '')+SPIEL_AUCH*(hilft == 'space'), fix=hilft, version=str(z.get('fassung') or ''))
     except (OSError, ValueError, IndexError, AttributeError, TypeError, sp.SubprocessError):
         return dict(leer, text='The shader workshop does not answer.')
+
+
+def vor_dem_spiel(orte):
+    """stand(), aber {}, wo noch nie alles fertig war: Dort ist "Make native" nie Pflicht, und die Werkstatt zu fragen dauert ein bis zwei Sekunden."""
+    fertig = orte.hybrid.warmcache
+    return stand(orte) if fertig and (fertig/'WERKSTATT.json').is_file() else {}
 
 
 def aufrufen(orte, was, als_json=False):

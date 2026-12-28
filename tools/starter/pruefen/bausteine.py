@@ -105,6 +105,28 @@ case "$art" in
   *) for f in 30 31 29 30 30 31 30; do echo "metal frame summary frame=$((n+=1700)) fps=$f.0"; done ;;
 esac
 '''
+# Spielt die Shader-Werkstatt. Neben ihr steht in werkstatt.json, was sie sagt: `stand` auf "status", `alles` sind die Meldungen von "Make native" ("warten" = sie
+# arbeitet, bis jemand sie anhaelt), und nach einem guten Ende gilt `danach`. Wonach jemand fragte, steht dann in werkstatt.gefragt
+WERKSTATT = r'''
+import json, os, sys, time
+hier = os.path.splitext(os.path.abspath(__file__))[0]
+with open(hier+'.json') as h:
+    z = json.load(h)
+with open(hier+'.gefragt', 'a') as h:
+    h.write(sys.argv[1]+'\n')
+if sys.argv[1] == 'stand':
+    print(json.dumps(z['stand']))
+    sys.exit()
+try:
+    for x in z['alles']:
+        time.sleep(30) if x == 'warten' else print(json.dumps(dict(x, v=1)), flush=True)
+except KeyboardInterrupt:
+    print(json.dumps(dict(v=1, art='paused', text='Stopped.')), flush=True)
+    sys.exit(3)
+with open(hier+'.json', 'w') as h:
+    json.dump(dict(z, stand=z['danach']), h)
+sys.exit(x['art'] == 'error')
+'''
 
 
 def programm_bauen(ziel, laedt=('d3d12_xs.dll', 'kernel32.dll'), dll=False, maschine=0x8664):
@@ -209,6 +231,13 @@ def mac_bauen(w, eintrag='hybrid'):
     return w/'zustand/pfade.json'
 
 
+def werkstatt_legen(w, alles=(), danach=None, **stand):
+    """Legt einem nachgebauten Mac WERKSTATT hin und dazu einen Speicher, der schon einmal fertig war: Ohne den fragt sie vor einem Start niemand"""
+    (w/'hybrid/warm/WERKSTATT.json').write_text('{}')
+    (w/'werkstatt.py').write_text(WERKSTATT)
+    (w/'werkstatt.json').write_text(json.dumps(dict(stand=dict(stand, v=1), alles=alles, danach=danach or stand)))
+
+
 def redstone_legen(zustand):
     """Der Ordner, den Setup aus AMDs Datei fuer Zwischenbilder macht, mit Dateien ohne Inhalt, und daneben eine, die das Spiel nichts angeht. Rueckgabe: der Ordner"""
     from kern.orte import umwandler_fassung
@@ -235,7 +264,7 @@ def uebrig(w):
 
 
 if __name__ == '__main__':
-    from kern import lage, lauf, nachher, nebenbei, rohlog, wache
+    from kern import lage, lauf, nachher, nebenbei, rohlog, wache, werkstatt
     if os.environ.get('WINMAC_PRUEFUNG_KARTE'):         # wie beschaeftigt die Karte nach dem Spiel ist
         nachher.nach_haenger = functools.partial(nachher.nach_haenger, last=lambda: int(os.environ['WINMAC_PRUEFUNG_KARTE']), pause=0)
         wache.NACHSICHT = 3
@@ -244,7 +273,9 @@ if __name__ == '__main__':
     if os.environ.get('WINMAC_PRUEFUNG_M4'):
         GERAET.update(chip='Apple M4 Max', klasse='max', familie=1009)
     nebenbei.Fremdlast.pruefung_holen = lambda self: None
-    zettel = Path(sys.argv[sys.argv.index('--pfade')+1]).parents[1]/'nach vorn'
+    hier = Path(sys.argv[sys.argv.index('--pfade')+1]).parents[1]
+    werkstatt.DATEI = hier/'werkstatt.py' if (hier/'werkstatt.py').is_file() else werkstatt.DATEI
+    zettel = hier/'nach vorn'
     nebenbei.starter_nach_vorn = lambda: zettel.open('a').write('.') and 'test'       # ein Punkt je Mal
     nebenbei.spiel_nach_vorn = lambda run, job, stand, spielmodus: None
     lauf.laeuft_schon = lambda namen: False         # ein fremdes probe.exe auf diesem Mac geht die Pruefung nichts an

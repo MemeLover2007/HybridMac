@@ -16,7 +16,7 @@ import subprocess as sp
 import threading
 import time
 
-from . import benchmark, bericht, kopie, nachher, nebenbei, optionen as o, original, profile, protokoll, rohlog, umgebung, umstieg, wache, zaun
+from . import benchmark, bericht, kopie, nachher, nebenbei, optionen as o, original, profile, protokoll, rohlog, umgebung, umstieg, wache, werkstatt, zaun
 from .kopie import muss
 from .monitor import Monitor, uhr_ns
 from .orte import bauart
@@ -55,6 +55,16 @@ def vorhanden(p):
 
 def platz(orte):
     muss(shutil.disk_usage(vorhanden(orte.laeufe)).free >= FREI, 'Less than 17 GB are free on this disk. Please make room first.')
+
+
+def erst_native(lage, wahl):
+    """(Warum das Spiel erst nach "Make native" startet, '' = es darf; ein Satz, wenn es ausnahmsweise trotzdem darf). Die Werkstatt entscheidet das, für das Original gilt es nie."""
+    s = werkstatt.vor_dem_spiel(lage.orte) if wahl['version'] != 'original' else {}
+    if not s.get('must'):
+        return '', s.get('why', '')
+    if s['running']:
+        return 'The shaders are being made right now. The game can start when that is done.', ''
+    return s['why']+('' if s['fix'] else ' Please click "Make native" first.' if wache.FUER_APP else '\nThis does it now:  ./Start.command shaders all'), ''
 
 
 def vorbedingungen(lage, wahl, bench=None):
@@ -481,8 +491,9 @@ def nachholen(orte):
     return ausgeschaltet
 
 
-def starten(lage, wahl, saetze=(), melden=False, bench=None):
-    """Rückgabe: 0 = gutes Ende, 78 = gesperrt bis zum Mac-Neustart, sonst der Code des Spiels. `bench`: 'x' oder 's', der eingebaute Benchmark."""
+def starten(lage, wahl, saetze=(), melden=False, bench=None, ohne_native=False):
+    """Rückgabe: 0 = gutes Ende, 78 = gesperrt bis zum Mac-Neustart, 79 = erst "Make native", sonst der Code des Spiels. `bench`: 'x' oder 's', der eingebaute Benchmark.
+    `ohne_native`: auch ohne "Make native" starten, für die Fehlersuche und für Prüfungen."""
     wache.FUER_APP = melden
     stille()
     wache.zeichen_an()
@@ -493,6 +504,12 @@ def starten(lage, wahl, saetze=(), melden=False, bench=None):
         return wache.GESPERRT
     fehlt = benchmark.fehlt(bench, wahl, lage) if bench else lage.start_fehlt(wahl)
     muss(not fehlt, fehlt)
+    grund, trotzdem = ('', '') if ohne_native else erst_native(lage, wahl)
+    if grund:
+        wache.sagen('\n'+grund, 'error', must=True)
+        return wache.ERST_NATIVE
+    if trotzdem:
+        wache.sagen('\n'+trotzdem, 'note')
     with allein(orte):
         if nachholen(orte):
             wahl = dict(wahl, m5_shaders='off')         # gleich für diesen Start

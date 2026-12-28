@@ -1836,6 +1836,30 @@ class Werkstatt(unittest.TestCase):
             s = werkstatt.stand(Orte({}, Path(d)))
             self.assertEqual((s['small'], s['faster']), (False, False))
 
+    def test_ob_es_pflicht_ist_im_fenster(self):
+        """Das entscheidet die Werkstatt, hier kommt es nur an. Kann sie nichts sagen, ist es nie Pflicht, und eine aeltere sagt davon nichts"""
+        satz = 'Please free up 1.4 GB more.'
+        with tempfile.TemporaryDirectory() as d:
+            p, orte = Path(d)/'werkstatt.py', Orte(dict(hybrid=dict(exe='x', warmcache=str(Path(d)/'warm'))), Path(d))
+            for sie, soll in ((dict(noetig=True, warum='w', fassung='f'), (True, 'w', '', 'f')), (dict(noetig=False, warum='Es geht ohne.', fassung='f'), (False, 'Es geht ohne.', '', 'f')),
+                              (dict(noetig=True, warum=satz, hilft='platz', fassung='f'), (True, satz+werkstatt.SPIEL_AUCH, 'space', 'f')), (dict(noetig=True, warum='w', hilft='setup'), (True, 'w', 'setup', '')),
+                              (dict(noetig=True, warum='w', hilft='etwas'), (True, 'w', '', '')), (dict(art='error', noetig=True, warum='w'), (False, 'w', '', '')), ({}, (False, '', '', ''))):
+                p.write_text('print(%r)' % json.dumps(dict(sie, text='x')))
+                with mock.patch.object(werkstatt, 'DATEI', p):
+                    s = werkstatt.stand(orte)
+                    self.assertEqual(tuple(s[n] for n in ('must', 'why', 'fix', 'version')), soll, sie)
+                    # vor einem Start fragt sie nur, wer schon einmal fertig war
+                    self.assertEqual(werkstatt.vor_dem_spiel(orte), {})
+                    (Path(d)/'warm').mkdir(exist_ok=True)
+                    (Path(d)/'warm/WERKSTATT.json').write_text('{}')
+                    self.assertEqual(werkstatt.vor_dem_spiel(orte), s)
+                    (Path(d)/'warm/WERKSTATT.json').unlink()
+            p.write_text('kaputt')
+            with mock.patch.object(werkstatt, 'DATEI', p):
+                self.assertEqual([werkstatt.stand(x)['must'] for x in (orte, Orte({}, Path(d)))], [False, False])
+            self.assertEqual(werkstatt.vor_dem_spiel(Orte({}, Path(d))), {})
+        self.assertIn(' %d GB ' % round(lauf.FREI/1e9), werkstatt.SPIEL_AUCH)       # so viel, wie der Start selbst verlangt
+
 
 class MitAuswahl(unittest.TestCase):
     """Eine gespeicherte Auswahl und der Starter darauf"""
@@ -1849,7 +1873,7 @@ class MitAuswahl(unittest.TestCase):
         """Ein Aufruf des Starters, jeder mit frischem Blick auf den Mac. Das Spiel startet nie, `gestartet` ist die Wahl, mit der es losginge"""
         lage, self.gestartet = Lage(Orte(self.angaben, self.d), dict(geraet=geraet(self.mac), optionen={})), None
 
-        def start(lage, wahl, saetze=(), melden=False, bench=None):
+        def start(lage, wahl, saetze=(), melden=False, bench=None, ohne_native=False):
             self.gestartet = wahl
             print(*saetze, sep='\n')
             return 0

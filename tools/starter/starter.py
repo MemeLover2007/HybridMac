@@ -6,7 +6,8 @@ Runs with Apple's own Python (/usr/bin/python3, 3.9 or newer), without extra pac
 
   starter.py show                      this Mac, your settings, what works here and what is untested
   starter.py check   [options]         check everything and show what would be started. Starts nothing
-  starter.py start   [options]         start the game
+  starter.py start   [options]         start the game. After an update that needs new shaders it says so and ends with code 79, until "shaders all" has made them.
+                                       --skip-native starts it all the same, to look for an error or for a test. The game then makes them while you play, and that can stutter
   starter.py game    [PATH TO .exe]    show or choose your copy of the game
   starter.py shaders status|all|warm   shaders for exactly this graphics chip: progress, prepare all, only prewarm
   starter.py saves   list|original|restore ID|take      which save the next start uses, and which ones other ports on this Mac have
@@ -153,6 +154,7 @@ def pruefen(args):
         e, angaben = umgebung.bauen(wahl, lage, lage.orte.laeufe/'SESSION')
         befehl = [] if fehlt else umgebung.befehl(wahl, lage.orte, angaben['konsole'])
     if not fehlt:
+        fehlt = lauf.erst_native(lage, wahl)[0]
         lauf.vorbedingungen(lage, wahl)
     if args.json:
         json_zeile(dict(choice=wahl, notes=saetze, details=angaben, env=e, missing=fehlt, command=befehl))
@@ -184,21 +186,22 @@ def starten(args):
         wache.FUER_APP = args.for_app
         for satz in umstieg.saetze(lage, wunsch):       # gleich hier: Gespeichert ist der Umstieg schon, aber der Start kann noch scheitern
             wache.sagen(satz, 'note')
-        return lauf.starten(lage, *o.angepasst(wunsch, lage), melden=args.for_app)
+        return lauf.starten(lage, *o.angepasst(wunsch, lage), melden=args.for_app, ohne_native=args.skip_native)
     if args.profile or args.version == 'original' or any(getattr(args, n, None) is not None for n in o.NACH_ID if n not in benchmark.FREI):
         raise ValueError('The benchmark always uses its own settings. Only --controller can be added.')
     _, wahl, saetze = wuenschen(args, lage, grund=benchmark.wunsch(args.benchmark, auswahl_lesen(lage)))      # nichts davon wird gemerkt
     saetze = [s for s in saetze if s != umstieg.SATZ_LOG]       # hier läuft es immer mit
-    if not args.for_app:        # im Fenster steht beides vor dem Start
+    s = {} if args.for_app else benchmark.werkstatt.stand(lage.orte)
+    if s and (args.skip_native or not s['must']):       # im Fenster steht beides vor dem Start. Und braucht es erst "Make native", sagt lauf.starten gleich das
         if sys.stdin.isatty():
             sagen('Benchmark, %s\n' % benchmark.ART[args.benchmark])
             for i, satz in enumerate(benchmark.schritte(app=False), 1):
                 sagen('  %d. %s' % (i, satz))
-        if wahl['prewarmed'] != 'on' or benchmark.ohne_shader(benchmark.werkstatt.stand(lage.orte)):
+        if wahl['prewarmed'] != 'on' or benchmark.ohne_shader(s):
             sagen('\n'+benchmark.OHNE_SHADER % './Start.command shaders all')
         if sys.stdin.isatty():
             input('\nPress Enter to start, Ctrl+C to leave. ')
-    return lauf.starten(lage, wahl, saetze, melden=args.for_app, bench=args.benchmark)
+    return lauf.starten(lage, wahl, saetze, melden=args.for_app, bench=args.benchmark, ohne_native=args.skip_native)
 
 
 def umgebung_zeigen(args):
@@ -329,6 +332,8 @@ def shader(args):
             json_zeile(z)
         else:
             sagen(z['text'] or '%d of %d ready for this graphics chip' % (z['ready'], z['total']))
+            if z['why']:
+                sagen(z['why'])
         return 0 if z['ok'] else 1
     return werkstatt.aufrufen(orte, args.what, args.json)
 
@@ -466,6 +471,8 @@ def parser():
         if name == 'start':
             q.add_argument('--benchmark', type=str.lower, choices=('x', 's'), help='4 minutes with a save and settings that are the same on every Mac, as Series X or Series S. '
                            'Your own ones are not touched')
+            q.add_argument('--skip-native', action='store_true', help='start even if this version needs "Make native" first (./Start.command shaders all). To look for an error or for a '
+                           'test: the game makes the missing shaders while you play, and that can stutter')
             q.add_argument('--for-app', action='store_true', help=argparse.SUPPRESS)
     u.add_parser('ready').set_defaults(los=eingerichtet)
     q = u.add_parser('state')         # ohne Hilfetext: nur für die App, steht nicht in der Liste

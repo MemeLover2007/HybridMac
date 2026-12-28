@@ -313,13 +313,19 @@ Many programs of the game only find out on the graphics chip how much the next o
 | Value | When the next one reads it |
 |---|---|
 | `0` | From a copy of ours, which a small program made of it before. It allows 65,535 groups in each direction and about a million together; whatever asks for more is cut or left out. Costs time, because each such copy parts the pass. Nobody gets this |
-| `1` | In the same pass, behind a barrier. The chip may fetch it ahead of the barrier, and then it takes what the frame before had left there. Every Mac had this until now |
-| `2` | The pass is parted there first. Apple asks for this: such a number has to be finished by the time the pass that uses it begins. Every Mac gets this now |
+| `1` | In the same pass, behind a barrier. The chip may fetch it ahead of the barrier, and then it takes what the frame before had left there. M1 to M4 get this, as every Mac did up to version 2026-12-26-6 |
+| `2` | The pass is parted there first. Apple asks for this: such a number has to be finished by the time the pass that uses it begins. M5 and newer chips get this |
 | `3` | As with `0`, but whatever cannot be meant runs nothing instead of being cut, for draws as well, and the log says what it was (`GARBAGE`) and the most that memory asked for otherwise. Nobody gets this, and the game has not been played with it yet |
 
 `2` only adds waiting. On an M5 Pro it cost nothing that could be told from noise: −0.04 ± 0.09 ms of the graphics chip a picture, switched every 16 pictures over six minutes.
 In a small test of ours on the same Mac `1` read all of 23,680 numbers right as well, so there `2` is a rule kept and no fault mended. A number from the frame before would
-leave things out for one frame, or show them where they were. Whether it plays a part in the dropouts on M3 and M4 is open.
+leave things out for one frame, or show them where they were.
+
+**Why M1 to M4 have `1` again:** version 2026-12-27 gave every Mac `2`, which parts passes at some 120 places a frame. In four session logs of it from an M4 Max with 36 GB the
+graphics chip stopped 13 times in five minutes, and four times it did not come back. In five logs of the two versions before it, from the same kind of Mac, it was 29 times in 91
+minutes, and three times for good. An M1 Max stopped at its first pictures of the city, which we had not heard of before. That version changed more than this, so `2` is
+**suspected, not proven**. Another project reports something alike from an M4 Max: with a copy ahead of these programs, as with `0`, five runs out of five had errors, and with `1`
+none of five. It happened with `1` as well, so this can only make it rare again. On an M5 we have never seen it, with either.
 
 ### Waiting before the chip works out what is out of sight (`WINMAC_DRAIN_BEFORE`)
 

@@ -159,7 +159,7 @@ class Alle(unittest.TestCase):
         self.assertEqual('WINMAC_FULLSCREEN' in e, wahl['display'] != 'window')
         self.assertEqual(e.get('WINMAC_METAL_BOUNDS'), '1' if lage.familie < M5 else None)
         self.assertEqual((e['WINMAC_M4_VIS_ALIAS'], e['WINMAC_DRAIN_BEFORE']), ('3', '4fb41636') if lage.familie == M3 else ('1', '4fb41636:cut'))
-        self.assertEqual(e['WINMAC_METAL_DIRECT_INDIRECT_COMPUTE'], '2')
+        self.assertEqual(e['WINMAC_METAL_DIRECT_INDIRECT_COMPUTE'], '1' if lage.familie < M5 else '2')
         self.assertEqual(e.get('WINMAC_METAL_ATOMIC_ROOM'), None if lage.familie >= M5 else platz(lage.geraet['ram_gib']))
         self.assertEqual(e.get('WINMAC_METAL_FRAME_LEVELS') == '1', wahl['log'] == 'on' and wahl['log_level'] == 'high')
         self.assertEqual(float(e['WINMAC_CROWD_DENSITY']), wahl['pedestrians'])
@@ -438,7 +438,8 @@ class Alle(unittest.TestCase):
             familie, gb = MACS[name][1], MACS[name][3]
             self.assertEqual(e.pop('WINMAC_METAL_ATOMIC_ROOM', None), None if familie >= M5 else platz(gb), name)
             self.assertEqual((e['WINMAC_M4_VIS_ALIAS'], e['WINMAC_DRAIN_BEFORE']), ('3', '4fb41636') if familie == 1009 else ('1', '4fb41636:cut'), name)
-            e.update(WINMAC_M4_VIS_ALIAS='1', WINMAC_DRAIN_BEFORE='4fb41636:cut')
+            self.assertEqual(e['WINMAC_METAL_DIRECT_INDIRECT_COMPUTE'], '1' if familie < M5 else '2', name)
+            e.update(WINMAC_M4_VIS_ALIAS='1', WINMAC_DRAIN_BEFORE='4fb41636:cut', WINMAC_METAL_DIRECT_INDIRECT_COMPUTE='2')
             e = {n: 'Ort' if v[:2] == 'Z:' or v.startswith('/') else v for n, v in e.items() if n not in ('USER', 'LOGNAME')}
             self.assertEqual((len(e), int(hashlib.sha256(json.dumps(e, sort_keys=True).encode()).hexdigest(), 16) % 99991), soll, (name, privat, wahl))
 
@@ -1388,6 +1389,19 @@ class Werkstatt(unittest.TestCase):
             self.assertIn('WINMAC_SPILL_SHADERS', kennung(dict(WINMAC_GPU='metal', **u.WENIG_SPEICHER)))
             # Und nicht, ob kaputte Ecken aus den Raytracing-Strukturen heraus bleiben
             self.assertEqual(kennung(dict(WINMAC_GPU='metal')), kennung(dict(WINMAC_GPU='metal', WINMAC_M4_RT_ECKEN='1', WINMAC_M4_RT_NIE='1')))
+
+    def test_gruppenzahlen(self):
+        """Vor einem Programm, das erst auf der Karte erfaehrt, wie viel es zu rechnen hat, teilen nur der M5 und neuere den Durchgang. Das gilt fuer jede Wahl, und kein
+        "trial" und kein "alias" stellt es nebenbei um."""
+        n, alt = 'WINMAC_METAL_DIRECT_INDIRECT_COMPUTE', ('M1 16', 'M2 Max 32', 'M3 Pro 18', 'M4 16', 'M4 Max 48')
+        for name, (_, familie, _, _) in MACS.items():
+            soll = '1' if name in alt else '2'
+            for strahlen in ('off', 'on') if familie and familie >= M3 else ('off',):
+                wahl = dict(o.STANDARD, raytracing=strahlen, fsr4='off')
+                self.assertEqual(u.bauen(wahl, mac(name))[0][n], soll, (name, strahlen))
+                for versuch, (schalter, *_) in u.VERSUCHE.items():
+                    with mock.patch.object(u, 'versuch_gewaehlt', lambda _, v=versuch: v), mock.patch.object(u, 'alias_gewaehlt', lambda _: '2'):
+                        self.assertEqual(u.bauen(wahl, mac(name))[0][n], schalter.get(n, soll), (name, strahlen, versuch))
 
     def test_alias(self):
         """Nur M3 und M4 bekommen die 3. Mit "alias" stellt ein Tester um, ohne eine Datei im Repo zu aendern; der naechste Start gilt, "auto" nimmt es zurueck."""

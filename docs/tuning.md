@@ -288,15 +288,15 @@ barriers by use` and `metal memory with two GPU addresses`. On an M5 Pro it ran 
 address on the chip. With this switch every place has memory of its own. The game cannot tell: what such a buffer holds is undefined once another one was there. Marks now end where a buffer ends, to 16 bytes,
 and shaders that trace rays no longer count as if they worked out addresses by themselves. Then there is nothing left to ask for: in seven test drives on an M5 Pro, one of them 200 seconds through the
 city, no byte had two addresses in use, and the 400 to 500 barriers a picture that asked before were 0 (counted). With one address the numbers that one shader writes for the next arrive with an ordinary
-barrier: 5,920 of 5,920 were right in a small test, and with two addresses and no request at most 449. The pictures came as fast as before, with about 300 MB less memory (one drive each).
+barrier: 5,920 of 5,920 were right in a small test, and with two addresses and no request at most 449. The pictures came as fast as before.
 
 **Why M1 to M4 get it:** somebody with an M4 Pro ran the game until the chip had stopped often enough to say where. In all 13 cases that could be told it stood at a program that traces rays, and those often start
 right behind a barrier with the request. The more of these there were, the more often it stopped. Without the request at all, as with `0`, the picture was wrong. Now it is right and nothing asks.
 **That this ends the dropouts is not proven yet**: we have no M1 to M4 here. M5 and M6 stay as they were for now, `./Start.command trial one-address` gives it to them.
 
 **Where the suspicion came from:** on an M3 Max and on an M4 Max the graphics chip stood still for about half a second after some minutes, and macOS ended the work in
-flight. Another project reported the same message on M3 and M4 chips, and no more of them with this request off, but two other settings had changed along with
-it. On our M5 Pro we never had this hang, not with `1` either.
+flight. Another project reported the same message on M3 and M4 chips. In some of its runs there were no more of them with this request off, but two other settings had changed along with
+it, and several M4 there still dropped out 0.2 to 1.7 times a minute without it. On our M5 Pro we never had this hang, not with `1` either.
 
 One player sent us five session logs from an M4 Max with 36 GB: 3 dropouts in 15 minutes with `2`, and 26 in 77 minutes with `1`. The game went on after 26 of
 these 29. So `2` does not end them, and this is too little to say that it helps.

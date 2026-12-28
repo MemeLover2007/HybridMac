@@ -1,4 +1,14 @@
 {"v": 1, "updates": [
+ {"id": "2026-12-28-3",
+  "changes": [
+   {"text": "M1 to M4: two things we suspect of stopping the graphics chip are gone. Not proven yet, tell us.", "chips": ["M1", "M2", "M3", "M4"]},
+   {"text": "Pictures that stood still for four seconds, mostly in cutscenes, should be gone.", "chips": "all"},
+   {"text": "Hair, leaves and fences no longer make the graphics chip queue up.", "chips": ["M3", "M4", "M5"]},
+   {"text": "M5: textures are as sharp as the game asks for.", "chips": ["M5"]},
+   {"text": "The bright glare in dark cutscenes is gone.", "chips": "all"},
+   {"text": "The mouse beside a controller can be switched off.", "chips": "all"},
+   {"text": "A log with a dropout says much more. Please share it.", "chips": "all"}],
+  "recommended": {"chips": "all", "why": "It has the repairs for a graphics chip that stops, and for a picture that stands still."}},
  {"id": "2026-12-28-2",
   "changes": [
    {"text": "The game starts in English now. A save you import brings its own language along.", "chips": "all"}],

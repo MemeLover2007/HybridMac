@@ -41,6 +41,8 @@ pub mod clock_direct;
 pub mod clock_start;
 #[cfg(windows)]
 pub mod fmodf_direct;
+#[cfg(windows)]
+pub mod number_locale;
 #[cfg(all(windows, target_arch = "x86_64"))]
 pub mod crt_direct;
 pub mod sleep_direct;
@@ -123,6 +125,9 @@ pub(crate) fn all() -> Vec<HleModule> {
     if clock_direct::on() {
         all.push(clock_direct::module());
     }
+    // The title's strtod, strtof, atof and sscanf: Wine's can end the title while another thread calls setlocale.
+    #[cfg(windows)]
+    all.extend(number_locale::module());
     // macOS port: the title's fmodf by one division (off unless asked for).
     #[cfg(windows)]
     if fmodf_direct::on() {

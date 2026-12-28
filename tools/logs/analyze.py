@@ -17,7 +17,7 @@ import zipfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]/'starter'))
-from kern import ruckler                                        # noqa: E402
+from kern import ruckler, tonausgabe                            # noqa: E402
 
 FORMAT = 1
 GELADEN = 1500      # nach diesem Bild beginnt, was zaehlt (tools/starter/kern/wache.py)
@@ -118,8 +118,8 @@ class Log:
         neu = (self.stockt.get('long') or {}).get('by_cause') or {}      # auf einem langsamen Mac ist kaum eines davon ein Ruckler, gebaut wurde trotzdem
         if sum(neu.get(n, 0) for n in ('new pipeline', 'new shader', 'waiting for a pipeline')) > 50:
             aus.append('Many shaders were built while playing. "Make native" in the starter prepares them.')
-        if s['audio'].get('missing', 0) > 20:
-            aus.append('%d blocks of sound were missing.' % s['audio']['missing'])
+        if s['audio'].get('gaps', 0) > 10 or s['audio'].get('missing_ms', 0) >= 1000:
+            aus.append('Sound: %s.' % tonausgabe.mischer_text(s['audio']))
         neben = s['other_programs'].get('programme') or {}
         if s['other_programs'].get('summe_kerne', 0) > 1:
             aus.append('Other programs were busy at the start: %s.' % (', '.join('%s (%.1f cores)' % x for x in neben.items()) or '%.1f cores' % s['other_programs']['summe_kerne']))
@@ -134,7 +134,8 @@ class Log:
                     limited_by=p.get('limited_by', ''), frame_limit=self.ziel(), gpu_busy_pct=p.get('gpu_busy_pct'),
                     stutters_per_minute=je_minute(st_.get('count')), stutters=st_.get('by_cause') or {}, stutter_over_ms=st_.get('over_ms'),
                     frames_over_50_per_minute=je_minute((st_.get('long') or {}).get('count')),
-                    missing_audio_per_minute=je_minute(s['audio'].get('missing')), memory_GB=k['peak_GB'] or None, graphics_GB=k['device_GB'], swap_GB=k['swap_GB'] if k['peak_GB'] else None,
+                    sound_gaps_per_minute=je_minute(s['audio'].get('gaps')), longest_sound_gap_ms=s['audio'].get('longest_gap_ms') or None,
+                    missing_sound_s=round(s['audio']['missing_ms']/1e3, 1) if 'missing_ms' in s['audio'] else None, memory_GB=k['peak_GB'] or None, graphics_GB=k['device_GB'], swap_GB=k['swap_GB'] if k['peak_GB'] else None,
                     short_of_memory_pct=round(100*k['seconds_under_pressure']/len(self.sek)) if self.sek else None, gpu_mhz=round(takt['gpu_mhz']) if 'gpu_mhz' in takt else None,
                     cpu_mhz=round(takt['game_cpu_mhz']) if 'game_cpu_mhz' in takt else None, notable=self.auffaellig())
 
@@ -148,7 +149,8 @@ class Log:
 ZEILEN = (('fps', 'Average FPS', '%.1f'), ('generated_fps', 'Generated on top, not real (FPS)', '%.1f'), ('slowest_1pct', 'Slowest 1 % (FPS)', '%.1f'), ('p99_ms', '99 % within (ms)', '%.1f'),
           ('gpu_busy_pct', 'Graphics chip busy (%)', '%.0f'), ('stutters_per_minute', 'Stutters per minute', '%.1f'),
           ('stutter_over_ms', 'A stutter is a frame over (ms)', '%.0f'), ('frames_over_50_per_minute', 'Frames over 50 ms per minute', '%.1f'),
-          ('missing_audio_per_minute', 'Missing sound blocks per minute', '%.1f'), ('memory_GB', 'Memory of the game (GB)', '%.1f'), ('graphics_GB', 'Memory of the graphics (GB)', '%.1f'),
+          ('sound_gaps_per_minute', 'Sound gaps over 16 ms per minute', '%.1f'), ('longest_sound_gap_ms', 'Longest sound gap (ms)', '%.1f'), ('missing_sound_s', 'Missing sound (s)', '%.1f'),
+          ('memory_GB', 'Memory of the game (GB)', '%.1f'), ('graphics_GB', 'Memory of the graphics (GB)', '%.1f'),
           ('swap_GB', 'Swap (GB)', '%.1f'), ('short_of_memory_pct', 'Time short of memory (%)', '%d'), ('gpu_mhz', 'Graphics clock (MHz)', '%d'),
           ('cpu_mhz', 'CPU clock of the game (MHz)', '%d'), ('minutes', 'Minutes in the game world', '%.1f'))
 

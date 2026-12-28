@@ -18,6 +18,36 @@ KOPF = 'Sound output and pauses (UTC, as in game.log)'
 WARUM = dict(game='on its own', device='the Mac had just changed its sound device', stuck='the sound device had stopped taking sound')
 AUSEINANDER = .1     # s: Darunter hoert es niemand
 
+LUECKE_MS, BLOCK_MS = 16, 256/48       # ein Block des Mischers sind 256 Bilder bei 48 kHz, eine Luecke nennt audio_watch.rs ab drei davon
+GERUNDET = 2
+
+
+class Mischer:
+    """Wie der Mischer des Spiels vorankam, aus den Zeilen "audio watch" (audio_watch.rs), alle 5 s eine. Bis 2026-12-28-6 stand im Log, wie viele Bloecke fehlten, zusammengezaehlt
+    aus allen Zeilen. In 5 s passen 937,5 Bloecke, und er macht zwei auf einmal: Darum fehlen in jeder zweiten Zeile ein oder zwei, die in der naechsten da sind. Nach 80 Minuten
+    waren das 401 Bloecke, also 2,1 s, wo nichts fehlte. Jetzt zaehlen die Luecken, und Bloecke nur aus Zeilen, in denen mehr fehlen als das."""
+
+    def __init__(self):
+        self.oft, self.laengste, self.bloecke = 0, 0., 0
+
+    def zeile(self, fehlen, laengste, oft):
+        self.oft, self.laengste = self.oft+oft, max(self.laengste, laengste)
+        self.bloecke += fehlen*(fehlen > GERUNDET)
+
+    def ergebnis(self):
+        return dict(gaps=self.oft, gaps_over_ms=LUECKE_MS, longest_gap_ms=self.laengste, missing_ms=round(self.bloecke*BLOCK_MS))
+
+
+def mischer_text(x):
+    """'' ohne eine solche Zeile. Ein Log von frueher sagt nur, wie lang die laengste Luecke war: Seine Summe stimmt nicht"""
+    if not x or not x['longest_gap_ms']:
+        return ''
+    if 'gaps' not in x:
+        return 'the longest gap %.1f ms' % x['longest_gap_ms']
+    return '%s over %d ms, the longest %.1f ms%s' % (
+        '%d gap%s' % (x['gaps'], 's'*(x['gaps'] != 1)) if x['gaps'] else 'no gap', x['gaps_over_ms'], x['longest_gap_ms'],
+        '. The game fell behind with its sound, %.1f s of it is missing' % (x['missing_ms']/1e3) if x['missing_ms'] >= 100 else '')
+
 
 class Tonausgabe:
     """`was`: der Reihe nach {at: wann in ms, what: opened, closed, device, stuck, parked, used oder pause, ...}"""

@@ -49,7 +49,7 @@ GRUND = {2: 'timeout', 3: 'hang', 4: 'submissions ignored', 5: 'innocent victim'
 # Alle 5 s, solange es Zwischenbilder gibt (metal-bridge.sh, fg_tell): So viele echte Bilder waren es, und so oft hatte die Karte nichts mehr zu tun, weil das Fenster keins zurueckgab (fg-pacing.h, plan_idle)
 ZWISCHEN = b'winmac_metal: frame generation (5 s): '
 WARTETE = re.compile(rb'; planned: \d+ of (\d+),.*, which waited for the window (\d+) times(?:; (\d+) real ones alone)?')
-TON = re.compile(rb'audio watch: [\d.]+ s; mixer [\d.]+ blocks/s, (\d+) missing, longest gap ([\d.]+)')
+TON = re.compile(rb'audio watch: [\d.]+ s; mixer [\d.]+ blocks/s, (\d+) missing, longest gap ([\d.]+), late\(12/16/24\) \d+/(\d+)/\d+')
 # Diese Zeilen bleiben auch aus der Mitte einer langen Sitzung: Pausen und die halbe Minute danach (sound_picture.rs), verlorene Auftraege, Bildschirme und Fenster (Bruecke), Wechsel im Menue,
 # woran es lag, dass die Bilder auf einmal langsam waren, und einmal je Minute, wem der Speicher gehoert
 BLEIBT, BLEIBT_HOECHSTENS = (b'sound and picture: ', b'[winmac-hang]', b'[winmac-m4-slow-cb]', b'[slow-cb', b'[winmac-screen]', menue.ANFANG, langsam.ANFANG, b'winmac_ton strom=', b' ENDE\n',
@@ -192,7 +192,7 @@ def ursache(ms, gpu, hoch, neu, uebersetzt, gewartet=0.):
 def protokoll_lesen(quelle, ziel, sauber, grenze):
     """Ein Durchgang durch das Protokoll. Schreibt es gesaeubert und ohne die Messzeilen nach `ziel`; Rueckgabe: was drin stand.
     `grenze`: (Anfang, Ende) in Bytes, die vom Text bleiben, wenn er laenger ist."""
-    a, zeiten, vergleich, hitch, meldungen, ton = Auftraege(), zeittafel.Sammler(), Vergleich(), {}, collections.Counter(), dict(missing=0, longest_gap_ms=0.)
+    a, zeiten, vergleich, hitch, meldungen, ton = Auftraege(), zeittafel.Sammler(), Vergleich(), {}, collections.Counter(), tonausgabe.Mischer()
     kurz = {}       # Meldung ohne ihre Zahlen -> wie sie im Paket steht. Gesaeubert, bevor sie gekuerzt wird: Ein halber Pfad waere keiner mehr
     gewartet = {}   # Bild, in dem es begann -> (wie oft auf eine Pipeline gewartet wurde, das laengste Mal in ms, wie oft sie danach noch fehlte)
     still = collections.defaultdict(list)       # und jedes Mal: wann es zu Ende war, und wie lange
@@ -266,8 +266,7 @@ def protokoll_lesen(quelle, ziel, sauber, grenze):
             elif b'audio watch:' in z:
                 m = TON.search(FARBE.sub(b'', z))
                 if m and len(a.bilder) > wache.GELADEN:
-                    ton['missing'] += int(m[1])
-                    ton['longest_gap_ms'] = max(ton['longest_gap_ms'], float(m[2]))
+                    ton.zeile(int(m[1]), float(m[2]), int(m[3]))
             elif tonausgabe.TREIBER in z or tonausgabe.BILD in z:
                 klang.zeile(z, uhr(zuletzt))
             m = ZEIT.match(FARBE.sub(b'', z)) if b'WARN' in z or b'ERROR' in z else None
@@ -308,7 +307,7 @@ def protokoll_lesen(quelle, ziel, sauber, grenze):
     im_bild = lambda ms, bis: bisect_right(uebersetzt, bis)-bisect_right(uebersetzt, bis-ms) if bis else 0
     minuten = collections.Counter(int((t-erste)/6e4)+1 for t in uebersetzt if t and erste).most_common(1)
     hitch = {b: (ms, gpu, ursache(ms, gpu, hoch, neu, im_bild(ms, bis), hielt_auf(b, ms, bis)), neu) for b, (ms, gpu, hoch, neu, bis) in hitch.items()}
-    return dict(bilder=a.schluss(), letzte=list(a.letzte), hitch=hitch, gewartet=gewartet, meldungen=meldungen, ton=ton, geraet_GB=geraet, fuenfer=fuenfer, luecken=a.luecken, fenster=a.fenster, fehlt_MB=fehlt,
+    return dict(bilder=a.schluss(), letzte=list(a.letzte), hitch=hitch, gewartet=gewartet, meldungen=meldungen, ton=ton.ergebnis(), geraet_GB=geraet, fuenfer=fuenfer, luecken=a.luecken, fenster=a.fenster, fehlt_MB=fehlt,
                 fehler=a.fehler, gruende=a.gruende, schneller_ab=ab, zeiten=zeiten, vergleich=vergleich.letzte, verloren=karte.ergebnis(),
                 schirme=schirm.ergebnis(uhr(zuletzt)), menue=umgestellt.wechsel[-40:], langsam=traege.mal, klang=klang.ergebnis(), speicher=wuchs.ergebnis(),
                 shader=dict(translated=len(uebersetzt), minute=minuten[0][0], most=minuten[0][1]) if minuten else dict(translated=0))
@@ -628,8 +627,7 @@ def als_text(s):
         if w.get('count'):
             z.append('  Waits for a pipeline of %d ms or more: %d in %d frames, the longest %.1f ms%s' % (
                 w['from_ms'], w['count'], w['frames'], w['longest_ms'], '. After %d of them it was still not there' % w['open'] if w['open'] else ''))
-    if s['audio']:
-        z.append('Audio: %d missing blocks, longest gap %.1f ms' % (s['audio']['missing'], s['audio']['longest_gap_ms']))
+    z += ['Audio: '+x for x in [tonausgabe.mischer_text(s['audio'])] if x]
     k = s['memory']
     if k['peak_GB']:
         z += ['Memory: game up to %.1f GB, graphics chip up to %.1f GB, swap up to %.1f GB, %d s under pressure' % (

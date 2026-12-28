@@ -396,6 +396,37 @@ class Paket(MitLauf):
         self.assertIn('counted from 100 ms on in A and from 67 ms on in B', self.auswerten(b['path'], schnell['path']))
         self.assertNotIn('Stutters are counted', self.auswerten(b['path'], b['path']))
 
+    def test_luecken_im_ton(self):
+        """Wie viele es waren und wie lang die laengste war. In 5 s passen 937,5 Bloecke: Ein oder zwei, die in einer Zeile fehlen, sind nur gerundet. Zusammengezaehlt waren das nach
+        80 Minuten 2 s, wo nichts fehlte"""
+        quelle = (HIER.parents[2]/'crates/winmac-hle/src/modules/audio_watch.rs').read_text(encoding='utf-8')
+        muster = re.search(r'"(\{seconds:\.2\} s; mixer .*?)"', quelle)[1]
+        self.assertIn('static MIXER_GAPS: Span = Span::new([12 * MS, 16 * MS, 24 * MS]);', quelle)
+        self.assertEqual((tonausgabe.LUECKE_MS, round(tonausgabe.BLOCK_MS*1e6)), (16, int(re.search(r'BLOCK_NS: u64 = ([\d_]+)', quelle)[1].replace('_', ''))))
+
+        def zeile(fehlen, laengste, spaet):
+            werte = iter(('%.1f' % (187.5-fehlen/5), str(fehlen), '%.1f' % laengste, spaet))
+            return '2026-12-24T10:00:00Z  INFO winmac_hle::modules::audio_watch: audio watch: '+re.sub(r'\{[^}]*\}', lambda _: next(werte), muster.replace('{seconds:.2}', '5.00'))+'; pace 1\n'
+        for n, (was, soll, gemerkt) in enumerate((
+                ([(1, 10.4, '0/0/0'), (0, 11.2, '0/0/0')]*200+[(2, 12.6, '1/0/0')], 'no gap over 16 ms, the longest 12.6 ms', (0, 12.6, 0)),
+                ([(1, 10.4, '0/0/0'), (2, 25., '1/1/1')], '1 gap over 16 ms, the longest 25.0 ms', (1, 25., 0)),
+                ([(1, 10.4, '0/0/0'), (5, 96.4, '1/1/1'), (27, 17.5, '4/2/0'), (22, 11.4, '0/0/0')], '3 gaps over 16 ms, the longest 96.4 ms. The game fell behind with its sound, 0.3 s of it is missing', (3, 96.4, 288)),
+                ([], '', (0, 0., 0)))):
+            run = self.lauf(bilder=2000, name='20261224-1%d0000-000001_Hybrid_1' % n)
+            with (run/'Spiel.log').open('a') as log:
+                log.write(''.join(zeile(*x) for x in was))
+            a = protokoll.packen(run, self.orte)
+            s = protokoll.lesen(Path(a['path']))[0]
+            self.assertEqual(([z for z in a['summary'].split('\n') if z.startswith('Audio')], s['audio']),
+                             (['Audio: '+soll]*bool(soll), dict(gaps=gemerkt[0], gaps_over_ms=16, longest_gap_ms=gemerkt[1], missing_ms=gemerkt[2])))
+        self.auswerten(a['path'])
+        x = json.loads(self.auswerten('--json', a['path']))[0]
+        self.assertEqual((x['sound_gaps_per_minute'], x['longest_sound_gap_ms'], x['missing_sound_s']), (0, None, 0))
+        self.zip_aendern(a['path'], lambda s, teile: s.update(audio=dict(missing=401, longest_gap_ms=25.)))          # ein Log von frueher: Seine Summe war nur gerundet
+        self.assertIn('\nAudio: the longest gap 25.0 ms\n', protokoll.als_text(protokoll.lesen(Path(a['path']))[0]))
+        x = json.loads(self.auswerten('--json', a['path']))[0]
+        self.assertEqual((x['sound_gaps_per_minute'], x['longest_sound_gap_ms'], x['missing_sound_s'], x['notable']), (None, 25., None, []))
+
     def test_neuer_shader_nur_in_seinem_bild(self):
         """Ein Shader, der Sekunden vor einem Ruckler fertig war, hat ihn nicht gemacht. Bis zum 28.12.2026 zaehlte alles seit dem Ruckler davor"""
         zeile = lambda ms, text: '2026-12-24T10:00:%09.6fZ  INFO %s\n' % (ms/1e3, text)

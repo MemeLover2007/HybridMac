@@ -283,6 +283,11 @@ def takte(run):
     return [(int(z['monotonic_ns']), float(z['gpu_mhz'])) for z in tafel(run/'takt.tsv') if z.get('gpu_mhz') not in (None, '', '-1')]
 
 
+def hitze(run):
+    """Wie heiss der Mac macOS ist, in jeder Stufe jede Sekunde einmal: (Zeit in ns, Stufe)."""
+    return [(int(z['monotonic_ns']), int(z['thermal'])) for z in tafel(run/'ram.tsv') if z.get('thermal', '').isdigit()]
+
+
 def tabelle(kopf, zeilen):
     aus = io.StringIO()
     s = csv.writer(aus, lineterminator='\n')

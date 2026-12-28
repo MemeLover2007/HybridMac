@@ -286,7 +286,7 @@ def spielen(run, lage, wahl, e, meta, cmd, server, w, end):
                     if end['protokoll'].get('hdr_gesagt'):
                         umstieg.steht(umstieg.hdr_gesehen(orte))
                     end['bildrate'] = nachher.bildrate(run/'Spiel.log')
-                    end['gebremst'] = nachher.gebremst(nachher.auftraege(run/'Spiel.log'))
+                    end['gebremst'] = nachher.gebremst(nachher.auftraege(run/'Spiel.log'), protokoll.takte(run), protokoll.hitze(run))
                 except (OSError, ValueError) as ex:
                     end['belege_fehler'] = str(ex)
             end['end_utc'] = jetzt()

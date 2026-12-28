@@ -456,11 +456,14 @@ class Lauf(Basis):
         self.assertFalse([x for x in zeilen if x['art'] == 'hang'])
 
     def test_gebremste_karte_steht_da(self):
-        code, zeilen, run = self.starten('--log', 'on', art='gebremst')
-        self.assertIn('From minute 2 on the graphics chip needed 2.0 times as long', ' '.join(self.art(zeilen, 'note')))
-        with zipfile.ZipFile(next(x for x in zeilen if x['art'] == 'log')['log']['path']) as paket:
-            self.assertEqual(json.loads(paket.read('summary.json'))['slowed_down'], dict(ab_s=60, mal=2.0))
-            self.assertIn('Slowed down: from minute 2 on', paket.read('summary.txt').decode())
+        """Nur wenn auch der Takt der Karte fiel. Blieb er gleich, war es mehr Arbeit, und niemand hat sie gebremst"""
+        for spaeter, satz in (('700', True), ('1400', False)):
+            with self.subTest(spaeter), mock.patch.dict(os.environ, WINMAC_PRUEFUNG_TAKT=spaeter):
+                code, zeilen, run = self.starten('--log', 'on', art='gebremst')
+                self.assertEqual('From minute 2 on the graphics chip needed 2.0 times as long' in ' '.join(self.art(zeilen, 'note')), satz)
+                with zipfile.ZipFile(next(x for x in zeilen if x['art'] == 'log')['log']['path']) as paket:
+                    self.assertEqual(json.loads(paket.read('summary.json'))['slowed_down'], dict(ab_s=60, mal=2.0) if satz else {})
+                    self.assertEqual('Slowed down: from minute 2 on' in paket.read('summary.txt').decode(), satz)
 
     def test_absturz_ist_kein_haenger(self):
         code, zeilen, run = self.starten(art='absturz')

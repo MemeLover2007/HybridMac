@@ -1442,8 +1442,12 @@ class Gebremst(unittest.TestCase):
                 aus += [(a, a+30*10**6*mal, False), (a+30*10**6*mal, a+30_700_000*mal, True)]
         return aus
 
+    def takt(self, langsam, mhz=700):
+        """Jede Sekunde 1.400 MHz, in den Fenstern `langsam` nur `mhz`."""
+        return [(1+s*10**9, mhz if s//10 in langsam else 1400) for s in range(1000)]
+
     def test_die_regel(self):
-        r = nachher.gebremst
+        r = lambda liste, langsam=range(60, 100): nachher.gebremst(liste, self.takt(langsam))
         self.assertEqual(r(self.liste({60, 61, 62})), dict(ab_s=600, mal=2.0))
         self.assertEqual(r(self.liste(range(60, 100))), dict(ab_s=600, mal=2.0))
         for langsam, weg in (((), ()), ({60, 61}, ()), ({49, 60, 61}, range(50, 60)), (range(100), ())):      # kurz; um eine Luecke herum; von Anfang an gleich
@@ -1454,6 +1458,16 @@ class Gebremst(unittest.TestCase):
         self.assertEqual((r(laenger(())), r(laenger({60, 61, 62}))), ({}, {}))
         self.assertEqual(r([(a, a+(b-a)*(1 if p else 2)//(1 if p else 4), p) for a, b, p in self.liste({60, 61, 62})]), {})      # die Karte hatte nichts zu tun
 
+    def test_ohne_langsameren_takt_ist_es_nur_mehr_arbeit(self):
+        """Ein Spieler las es, und seine Karte lief die ganze Zeit gleich schnell. Kennt niemand den Takt, zaehlt, ob macOS den Mac zu heiss fand"""
+        langsam, r = self.liste(range(60, 100)), nachher.gebremst
+        gut, heiss, warm = dict(ab_s=600, mal=2.0), *([(1+s*10**9, stufe*(s >= 590)) for s in range(1000)] for stufe in (2, 1))
+        for takte, hitze, soll in ((self.takt(()), (), {}), (self.takt(()), heiss, {}), (self.takt(range(60, 100), 1000), (), {}), (self.takt(range(60, 100), 900), (), gut),
+                                   ((), (), {}), ((), warm, {}), ((), heiss, gut), (self.takt(range(60, 100)), warm, gut)):
+            self.assertEqual(r(langsam, takte, hitze), soll, (takte[-1:], hitze[-1:]))
+        # Faellt der Takt erst spaeter, gilt es ab da
+        self.assertEqual(r(langsam, self.takt(range(80, 100))), dict(ab_s=790, mal=2.0))
+
     def test_aus_dem_protokoll(self):
         """Dort stehen die Auftraege nach ihrem Ende, manche ueberschneiden sich, und einer kann misslungen sein."""
         with tempfile.TemporaryDirectory() as d:
@@ -1461,7 +1475,7 @@ class Gebremst(unittest.TestCase):
             zeile = lambda a, b, art, gut=1: 'GPUCLOCK %s 7 %d %d %d %d %d\n' % (art, a, a, b, b, gut)
             p.write_text('etwas anderes\n'+zeile(1, 9, 'x', 0)+''.join(zeile(a, b, 'p' if q else '4') for a, b, q in sorted(liste, key=lambda x: x[1])))
             self.assertEqual(list(nachher.auftraege(p)), liste)
-            self.assertEqual(nachher.gebremst(nachher.auftraege(p)), dict(ab_s=600, mal=2.0))
+            self.assertEqual(nachher.gebremst(nachher.auftraege(p), self.takt({60, 61, 62})), dict(ab_s=600, mal=2.0))
             p.write_text(zeile(20, 25, '4')+zeile(10, 30, '4'))
             self.assertEqual(list(nachher.auftraege(p)), [(10, 30, False), (20, 25, False)])
             p.write_text('')

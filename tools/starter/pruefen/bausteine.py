@@ -267,12 +267,14 @@ def uebrig(w):
 
 
 if __name__ == '__main__':
-    from kern import lage, lauf, nachher, nebenbei, rohlog, wache, werkstatt
+    from kern import lage, lauf, nachher, nebenbei, protokoll, rohlog, wache, werkstatt
     if os.environ.get('WINMAC_PRUEFUNG_KARTE'):         # wie beschaeftigt die Karte nach dem Spiel ist
         nachher.nach_haenger = functools.partial(nachher.nach_haenger, last=lambda: int(os.environ['WINMAC_PRUEFUNG_KARTE']), pause=0)
         wache.NACHSICHT = 3
     if os.environ.get('WINMAC_PRUEFUNG_FEST'):          # ein Prozess, den auch SIGKILL nicht beendet: Das geht nur in macOS selbst, darum kommt es hier nie bei ihm an
         lauf.HALT, sp.Popen.kill = 1.5, lambda self: None
+    if os.environ.get('WINMAC_PRUEFUNG_TAKT'):          # der Takt der Karte: eine Minute lang 1.400 MHz, danach so viele
+        protokoll.takte = lambda run: [(s*10**9+10**8, 1400 if s < 60 else int(os.environ['WINMAC_PRUEFUNG_TAKT'])) for s in range(140)]
     if os.environ.get('WINMAC_PRUEFUNG_ROHLOG'):
         rohlog.HOECHSTENS, rohlog.KOPF, rohlog.ENDE, rohlog.TAKT = 2**20, 2**18, 2**18, .1
     if os.environ.get('WINMAC_PRUEFUNG_M4'):

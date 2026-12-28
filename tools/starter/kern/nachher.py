@@ -18,6 +18,7 @@ REDSTONE = b'winmac_metal: first Redstone '       # so beginnt die Zeile der Bru
 KEINES = re.compile(rb'(?m)^winmac_metal: frame generation makes no frame: (.+)$')
 AUFTRAG = re.compile(rb'(?m)^GPUCLOCK (\w) \d+ \d+ (\d+) (\d+) \d+ 1$')
 FENSTER, VORRAT = 10*10**9, 256
+HEISS = 2       # so sagt macOS, dass es den Mac bremst (thermal in ram.tsv: 0 alles gut, 1 warm)
 
 
 def bildrate(protokoll, ab=wache.GELADEN):
@@ -56,11 +57,14 @@ def auftraege(protokoll):
             yield from sorted(vorrat)
 
 
-def gebremst(liste):
+def gebremst(liste, takte=(), hitze=()):
     """Brauchte die Grafikkarte irgendwann fuer dieselbe Arbeit viel laenger als sonst? {} = nein, sonst {ab_s, mal}. Massstab ist die Ausgabe des Bildes: 30 s
     am Stueck mindestens 1,6-mal so lang wie im besten Fenster, und das ganze Bild mindestens 1,4-mal, beides in etwa gleichem Mass. Sonst liegt es an etwas
     anderem: an Zwischenbildern (F10), einem groesseren Fenster oder einem zweiten Programm auf der Karte. Es zaehlen nur Fenster von 10 s, in denen sie zu
-    80 % beschaeftigt war: Beim Laden und im Menue taktet sie immer herunter. Nachgesehen an 15 Fahrten: keine falsche Meldung."""
+    80 % beschaeftigt war: Beim Laden und im Menue taktet sie immer herunter.
+    Das allein genuegt nicht: Ein Spieler las es nach zwei Stunden, in denen seine Karte keinen Augenblick langsamer taktete. Nur ihre Arbeit war eine andere
+    geworden. Darum muss ihr Takt den groessten Teil davon erklaeren (`takte`: Zeit in ns, MHz; ab der Stufe Medium). Kennt ihn niemand, muss macOS in der Zeit
+    selbst sagen, dass der Mac zu heiss ist (`hitze`: Zeit in ns, Stufe), sonst bleibt es ungesagt."""
     fenster, bis, null = {}, 0, None
     for von, ende, ausgabe in liste:
         null = von if null is None else null
@@ -69,7 +73,21 @@ def gebremst(liste):
         bis = max(bis, ende)
         if ausgabe:
             f[1].append(ende-von)
-    aus = ganz = None
+    je = {}         # Fenster: (Takte, Hitze)
+    for art, werte in enumerate((takte, hitze) if null else ()):
+        for zeit, wert in werte:
+            je.setdefault((zeit-null)//FENSTER, ([], []))[art].append(wert)
+
+    def mitte(art, *nummern):
+        w = [w for nr in nummern for w in je.get(nr, ((), ()))[art]]
+        return statistics.median(w) if w else 0
+
+    def am_takt(nr, mal):
+        """Taktete die Karte in den drei Fenstern bis nr um so viel langsamer als im besten, dass es davon `mal` so lange dauern kann?"""
+        damals, jetzt = mitte(0, bestes), mitte(0, nr-2, nr-1, nr)
+        return damals >= .75*mal*jetzt if damals and jetzt else mitte(1, nr-2, nr-1, nr) >= HEISS
+
+    aus = ganz = bestes = None
     reihe = 0
     for nr in range(max(fenster, default=-1)+1):
         voll, dauer = fenster.get(nr, (0, ()))      # wo ein langes Protokoll gekuerzt ist, fehlen Fenster: Dort beginnt die Reihe neu
@@ -77,9 +95,11 @@ def gebremst(liste):
             reihe = 0
             continue
         x, y = statistics.median(dauer), voll/len(dauer)
-        aus, ganz = min(aus or x, x), min(ganz or y, y)
+        if aus is None or x < aus:
+            aus, bestes = x, nr
+        ganz = min(ganz or y, y)
         reihe = reihe+1 if x >= 1.6*aus and y >= 1.4*ganz and x/aus < 1.5*y/ganz else 0
-        if reihe == 3:
+        if reihe >= 3 and am_takt(nr, x/aus):
             return dict(ab_s=(nr-2)*FENSTER//10**9, mal=round(x/aus, 1))
     return {}
 

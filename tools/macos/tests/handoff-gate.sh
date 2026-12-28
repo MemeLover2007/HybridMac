@@ -80,6 +80,7 @@ static u64 zt_letzter(void) { return 9; }
 static void zt_zurueck(u64 line, int yes) { assert(line == 9); atomic_fetch_add(&held, yes ? 100 : -100); }
 OBJC
     cat "$root/tools/metal/bridge/handoff-gate.h"
+    echo 'static _Atomic int stands; static int wk_stands(u64 now) { (void)now; return atomic_load(&stands); }       // as wake.h says it'
     cat <<'OBJC'
 static int made;
 static void order(u64 value)
@@ -389,6 +390,7 @@ static u64 m4_ring_trim_ns(void) { return 0; }
 static void m4_pool_trim(u64 after) { (void)after; }
 OBJC
     cat "$root/tools/metal/bridge/handoff-gate.h"
+    echo 'static _Atomic int stands; static int wk_stands(u64 now) { (void)now; return atomic_load(&stands); }       // as wake.h says it'
     sed -n '/^static void m4_return_pair(/,/^}/p' "$root/tools/macos/metal-bridge.sh"
     cat <<'OBJC'
 static pthread_mutex_t submit_lock = PTHREAD_MUTEX_INITIALIZER;
@@ -586,6 +588,8 @@ static void many(void)
     printf("ok: WINMAC_M4_HANDOFF_GATE=2%s (%d orders in any order; %d more with lost signals, %d waits went ahead then; %d with lost signals after an error, %llu and %d for the processor were told, none went ahead, %.1f s)\n",
            hg_turns_on() ? " WINMAC_M4_TURNS=1" : "", all, with[0], ahead, with[1], (unsigned long long)told, drains, took / 1e9);
 }
+static void *goes_on(void *arg) { usleep(100000); atomic_store(&stands, 0); return arg; }
+static void *nothing(void *arg) { return arg; }
 // WINMAC_M4_TURNS: an order goes to the main queue when the one before it is done, and not sooner.
 static void take_turns(void)
 {
@@ -635,6 +639,32 @@ static void take_turns(void)
     assert(hg_through(2 * HG_LONG) && now_ns() - blind >= HG_LONG && atomic_load(&hg_late) == 1 && !atomic_load(&hg_unsaid));
     hf_ohne = 0;
     assert(!end(5));
+
+    begin();                                         // the order before takes longer than three seconds: the next one goes, but not while the chip stands
+    q = m4_queue;
+    stands = 1;
+    const u64 stood = now_ns();
+    hand(0, (int)(HG_LONG / 1000 * 3)); hand(0, 0);
+    usleep((useconds_t)(HG_LONG / 1000 * 3 / 2));
+    assert(atomic_load(&q->in) == 2 && !atomic_load(&hg_late));
+    stands = 0;                                      // it goes on: from here on it has its three seconds anew
+    const u64 loose = now_ns();
+    assert(hg_through(2 * HG_LONG) && now_ns() - loose >= HG_LONG * 9 / 10 && now_ns() - stood < HG_LONG * 3 && atomic_load(&hg_late) == 1 && atomic_load(&beside) == 1);
+    assert(!end(5));
+
+    // The processor's own waits (WINMAC_DRAIN_BEFORE without ":cut"): the time in which the chip stands does not count, but for 11 s at most (2).
+    for (int way = 0; way < 2; way++) for (int how = 0; how < 3; how++) {
+        Event *const e = [Event new];
+        pthread_t th;
+        stands = how;
+        pthread_create(&th, NULL, how == 1 ? goes_on : nothing, NULL);
+        const u64 since = now_ns();
+        assert(!(way ? hg_waited((id)e, 1, 30000000) : hg_drained((id)e, 1, 30000000)));
+        const u64 took = now_ns() - since;
+        pthread_join(th, NULL);
+        assert(took >= (how == 1 ? 125000000 : 30000000) && took < (how == 1 ? 300000000 : 90000000));
+    }
+    stands = 0;
 
     begin();                                         // macOS runs nothing more of the main queue: nothing is kept for it
     q = m4_queue;

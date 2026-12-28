@@ -13,6 +13,8 @@
 // waits, the thread that brings it hands it over itself, as ever. A wait whose value has not come yet, and all behind it, stays in a row here, one row for each queue, until the value is there.
 // Every wait is still given to its queue, ahead of what it is there for; it is only over already. Nothing is let through that was held up before. If a value does not come, its wait is handed over all
 // the same and lasts on the GPU as it did without the switch: when the GPU has had nothing to do for half a second (HG_LIMIT), or after three seconds in which it still works on something (HG_LONG).
+// While an order of the wake-ups is out (wake.h) the chip stands, whatever it is handed. That time does not count for either limit, for 11 s at most (WK_LONGEST): macOS lets go after 10.0 s and the brake
+// ends the game after 12. In the log of an M4 Max a wait went to the GPU after 3 s of such a standstill, and a made picture was lost with it.
 // One wait stays there: for the next picture of the window (HG_PICTURE). The display ends that one, no queue of ours. If the game ever stands still again without made pictures, look there first.
 //
 // When the GPU loses an order. On an M3 and M4 it stands in the lost one for 0.1 to 0.8 s before macOS ends that (read in ten logs of players). It used to be half a second here whatever the GPU did: so in
@@ -139,6 +141,14 @@ static int hg_lasting(id<MTLSharedEvent> add, u64 value)
     os_unfair_lock_unlock(&hg_open_lock);
     return n;
 }
+static int wk_stands(u64 now);                       // wake.h: 1: an order of the wake-ups is out, so the chip stands. 2: so it does, but for longer than anybody waits for. 0: it does not
+// From when on a limit counts at the time `now`, for who waits since `from`: a chip that stands does nothing of what is waited for. *stood: when it was last seen like that.
+static u64 hg_counts(u64 from, u64 *stood, u64 now)
+{
+    const int stands = wk_stands(now);
+    if (stands == 1) *stood = now;
+    return stands == 2 || *stood < from ? from : *stood;
+}
 // Whether `event` comes as far as `value` within `limit` ns. Many short waits, and after each the event is read: should macOS forget to wake this thread, that costs two milliseconds.
 static int hg_reached(id<MTLSharedEvent> event, u64 value, u64 limit)
 {
@@ -149,14 +159,27 @@ static int hg_reached(id<MTLSharedEvent> event, u64 value, u64 limit)
     }
     return 1;
 }
+// The same, but the time in which the chip stands does not count.
+static int hg_waited(id<MTLSharedEvent> event, u64 value, u64 limit)
+{
+    const u64 from = now_ns();
+    u64 stood = 0;
+    while (event.signaledValue < value) {
+        const u64 now = now_ns();
+        if (now - hg_counts(from, &stood, now) > limit) return 0;
+        [event waitUntilSignaledValue:value timeoutMS:2];
+    }
+    return 1;
+}
 // The processor waits until the main queue is through with all it got, which `value` behind it says. 2: it is, but macOS has dropped that signal after an error. (An M4 Max and an M4 Pro stood still for
-// the whole `limit` of five seconds then.) 0: not within `limit`. submit_lock held.
+// the whole `limit` of five seconds then.) 0: not within `limit`, for which the time in which the chip stands does not count. submit_lock held.
 static int hg_drained(id<MTLSharedEvent> event, u64 value, u64 limit)
 {
     const u64 from = now_ns();
+    u64 stood = 0;
     while (event.signaledValue < value) {
         const u64 now = now_ns();
-        if (now - from > limit) return 0;
+        if (now - hg_counts(from, &stood, now) > limit) return 0;
         if (hf_an() && atomic_load(&hf_fehler_n) && atomic_load(&hg_out[HG_MAIN]) == atomic_load(&hg_in[HG_MAIN]) && hg_idle(2, from, now) >= HG_LOST) return event.signaledValue < value ? 2 : 1;
         [event waitUntilSignaledValue:value timeoutMS:2];
     }
@@ -318,12 +341,13 @@ static void hg_hold(int r, const struct hg_step *s)
     const u64 from = now_ns();
     const int turn = s->kind == HG_HAND;
     int over = 0;                                    // so many looks in a row at which the main queue had nothing on the GPU, although the signal of the turn is not there
+    u64 stood = 0;
     atomic_store(&hg_for[r], s->value);
     atomic_store(&hg_at[r], s->event.signaledValue);
     atomic_store(&hg_since[r], from);
     if (turn && s->line) { atomic_store(&hg_ready[s->line & 127].line, 0); atomic_store(&hg_ready[s->line & 127].from, from); atomic_store(&hg_ready[s->line & 127].line, s->line); }
     while (hg_waits(s) && !(r == HG_MAIN && hg_refused(turn))) {
-        const u64 now = now_ns(), since = from;
+        const u64 now = now_ns(), since = hg_counts(from, &stood, now);
         atomic_store(&hg_at[r], s->event.signaledValue);
         if (turn && hf_an()) {                       // the order before is back: that is what the signal was to say. The second look: the signal may come a moment after the report
             over = hg_has(HG_MAIN + 1) ? 0 : over + 1;

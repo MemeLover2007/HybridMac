@@ -95,6 +95,7 @@ OBJC
     sed -n '/^\/\/ ---- begin haenger_waechter/,/^\/\/ ---- end haenger_waechter/p' "$root/tools/macos/metal-bridge.sh" |
         sed '/^\/\/ ---- begin auslastung/,/^\/\/ ---- end auslastung/d'
     cat "$root/tools/metal/bridge/new-queue.h"
+    echo 'static int wk_stands(u64 now) { (void)now; return 0; }'
     cat <<'OBJC'
 // The older queue: each of its orders waits for one value of m4_handoff_event, takes a moment and signals the next. It has seen the values before its own in their order, or `muddle` is set.
 static struct { u64 waits, signals; void (^done)(id); } older[4096];

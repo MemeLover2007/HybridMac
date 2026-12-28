@@ -54,6 +54,7 @@ OBJC
     grep -E '^enum \{ HG_MAIN|^static const char \*const hg_name|^static _Atomic u64 hg_(in|orders|since)' "$root/tools/metal/bridge/handoff-gate.h"
     sed -n '/^\/\/ ---- begin haenger_waechter/,/^\/\/ ---- end haenger_waechter/p' "$root/tools/macos/metal-bridge.sh" |
         sed '/^\/\/ ---- begin auslastung/,/^\/\/ ---- end auslastung/d'
+    echo 'static int stands; static int wk_stands(u64 now) { (void)now; return stands; }'
     cat <<'OBJC'
 @interface Event : NSObject
 @property u64 signaledValue;
@@ -448,6 +449,43 @@ int main(void)
             load = 100;
             ended(play(60, 0), 6, 6.75, "wird auf der Grafikkarte kein Auftrag mehr fertig");
         }
+
+        // The same, but the bridge's own small orders do not come back either: the chip stands. macOS lets go after 10.0 s, and the game goes on. If it does not, it is over after twelve.
+        #define STANDS "wird auf der Grafikkarte kein Auftrag mehr fertig"
+        for (stands = 1; stands <= 2; stands++) {
+            begin();
+            load = 100;
+            ended(play(60, 0), 12, 12.75, STANDS);
+        }
+        stands = 1;
+        begin();
+        load = 100;
+        t = play(10.1, 0);
+        assert(!t);
+        stands = 0;
+        done(nil);
+        stays(play(30, 1));
+        begin();                                    // they come back while it still says busy: it does stand at something of the game's, and its six seconds are long over
+        load = 100;
+        stands = 1;
+        t = play(9, 0);
+        assert(!t);
+        stands = 0;
+        ended(play(60, 0), 0, .25, STANDS);
+        if (on) {                                   // after an error it is the same: silent for six seconds is the end, but not for a chip that stands
+            begin();
+            stands = 1;
+            done(metal4(1));
+            t = play(10.1, 0);
+            assert(!t);
+            stands = 0;
+            goes_on(play(60, 1), 1);
+            begin();
+            stands = 1;
+            done(metal4(1));
+            ended(play(60, 0), 11.8, 12.25, SILENT);
+        }
+        stands = 0;
 
         // The driver's figure says next to nothing, and nothing gets done. The oldest is the last order of a frame, as in most hangs, and the title has gone on for a frame or two.
         Event *const event = [Event new];

@@ -14597,6 +14597,9 @@ static int hf_fenster(const struct hf_auftrag *o, int n, const struct hf_auftrag
     return 0;
 }
 // WINMAC_M4_WEITER: what becomes of the errors reported so far. `a`: the oldest of the n open orders in `o`. Returns 1 when the process has to end, s->fall says why.
+#define HF_LEER_NS 12000000000ull                    // At a low load the longest standstill that came loose by itself took 4.05 s (12 hours of recorded play and the logs of players), but on an M4 Pro macOS reported some
+                                                     // lost orders only after 10.0 s, and the game went on: the brake is not to be a moment ahead of that report
+static int wk_stands(u64 now);                       // wake.h: not 0 if an order of the bridge's own does not come back either, so that the chip stands
 #define HF_NEUE 24                                   // so many numbers past the error: more than one whole picture
 static int hf_urteil(struct hf_stand *s, u64 t, struct hf_auftrag *o, int n, const struct hf_auftrag *a)
 {
@@ -14631,11 +14634,9 @@ static int hf_urteil(struct hf_stand *s, u64 t, struct hf_auftrag *o, int n, con
     }
     if (s->nichts > ab) ab = s->nichts;
     struct hf_auftrag *x;
-    if (a && t >= ab + (hf_wartet(o, n, &x) ? 30 : 6) * sek) f->ende = "nothing it got after the error has finished for seconds";
+    if (a && t >= ab + (hf_wartet(o, n, &x) ? 30 * sek : wk_stands(t) ? HF_LEER_NS : 6 * sek)) f->ende = "nothing it got after the error has finished for seconds";
     return f->ende != NULL;
 }
-#define HF_LEER_NS 12000000000ull                    // At a low load the longest standstill that came loose by itself took 4.05 s (12 hours of recorded play and the logs of players), but on an M4 Pro macOS reported some
-                                                     // lost orders only after 10.0 s, and the game went on: the brake is not to be a moment ahead of that report
 // One look. Returns 1 when the process has to end.
 static int hf_blick(struct hf_stand *s, u64 t, u64 w, int (*last)(void))
 {
@@ -14686,10 +14687,12 @@ static int hf_blick(struct hf_stand *s, u64 t, u64 w, int (*last)(void))
     const u64 fertig = atomic_load(&hf_fertig) + 1;
     if (still >= 2000000000ull && s->gesagt != fertig && s->male < 12) { s->gesagt = fertig; s->male++; hf_flug(o, n, t, v, 0); }
     if (!grenze || wartet) return 0;
-    // Busy without a break: from 2.5 s on at the latest, because the driver's figure follows about a second behind.
-    const int voll = s->voll_seit && t - s->voll_seit + 2500000000ull >= grenze && t - (s->frei_ab > ab ? s->frei_ab : ab) >= grenze;
     // That figure can be wrong: on an M5 Pro it was 0 % for the last 41 s of a frozen game, and the chip drew 11 to 23 W all that time. So with a low one it only takes longer.
     const u64 lange = grenze > HF_LEER_NS ? grenze : HF_LEER_NS;
+    // Busy without a break: from 2.5 s on at the latest, because the driver's figure follows about a second behind. But if the bridge's own small orders do not come back either, the chip stands, whatever
+    // the driver says: macOS lets go of it after 10.0 s, and the game goes on. A chip that is really busy does them at once.
+    const u64 frist = wk_stands(t) ? lange : grenze;
+    const int voll = s->voll_seit && t - s->voll_seit + 2500000000ull >= frist && t - (s->frei_ab > ab ? s->frei_ab : ab) >= frist;
     if (!voll && (v < 0 || t - (s->fenster_ab > ab ? s->fenster_ab : ab) < lange)) return 0;
     atomic_store(&hf_sicher, 1);
     hf_sag("WINMAC-NOTBREMSE: Seit %.1f s wird auf der Grafikkarte kein Auftrag mehr fertig, %s (%d %%). "
@@ -18919,13 +18922,14 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
                     u64 dv = ++m4_drain_val;
                     hg_tell(m4_queue, m4_drain_event, dv);
                     static int spaet;
+                    const u64 since = now_ns();
                     const int through = hg_drained(m4_drain_event, dv, 5000000000ull);
                     if (through != 1 && spaet++ < 8)
-                        fprintf(stderr, through ? "winmac_metal: WINMAC_DRAIN_BEFORE: the GPU has done all it got, but the signal behind it got lost with an error (the event is at %llu, it waits for %llu): the work goes on\n"
-                                                : "winmac_metal: WINMAC_DRAIN_BEFORE: the GPU was not through after 5 s (the event is at %llu, it waits for %llu): the work goes on all the same\n",
-                                (unsigned long long)m4_drain_event.signaledValue, (unsigned long long)dv);
+                        fprintf(stderr, through ? "winmac_metal: WINMAC_DRAIN_BEFORE: the GPU has done all it got, but the signal behind it got lost with an error (the event is at %llu, it waits for %llu), %.1f s: the work goes on\n"
+                                                : "winmac_metal: WINMAC_DRAIN_BEFORE: the GPU was not through (the event is at %llu, it waits for %llu) after %.1f s: the work goes on all the same\n",
+                                (unsigned long long)m4_drain_event.signaledValue, (unsigned long long)dv, (now_ns() - since) / 1e9);
                     if (m4_pres_done_event && m4_q4_pres_waited < m4_pres_done_val) {
-                        hg_reached(m4_pres_done_event, m4_pres_done_val, 5000000000ull);
+                        hg_waited(m4_pres_done_event, m4_pres_done_val, 5000000000ull);
                         m4_q4_pres_waited = m4_pres_done_val;
                     }
                     m4_pres_inflight_ov = 0;

@@ -408,27 +408,38 @@ pub(crate) fn mark(gpu: u64, len: u64, what: Use) {
 }
 
 thread_local! {
-    /// Longer ranges this thread has marked: their address, length, use, and what [`WIPED`] was.
-    static RECENT: RefCell<[(u64, u64, u8, u64); 64]> = const { RefCell::new([(0, 0, 0, 0); 64]) };
+    /// Longer ranges this thread has marked, by where they end: that, whether for reading and writing, what [`WIPED`] was, and
+    /// from where on.
+    static RECENT: RefCell<[((u64, u32, u64), u64); 256]> = const { RefCell::new([((0, 0, 0), 0); 256]) };
 }
 
 fn mark_now(gpu: u64, len: u64, what: Use) {
     if len <= 4 * ROW {
         return mark_rows(gpu, len, what);
     }
-    let known = (gpu, len, what as u8, WIPED.load(Ordering::Acquire));
-    let slot = ((gpu ^ len.rotate_left(23)).wrapping_mul(0x9e37_79b9_7f4a_7c15) >> 58) as usize;
-    if RECENT.with_borrow(|r| r[slot]) == known {
+    // A root view may reach to the end of the title's buffer, and the next one of that buffer begins somewhere else in it: of
+    // all ranges with one end, the longest is kept.
+    let end = gpu.saturating_add(len);
+    let its = (end, needs(what), WIPED.load(Ordering::Acquire));
+    let slot = ((end ^ u64::from(its.1)).wrapping_mul(0x9e37_79b9_7f4a_7c15) >> 56) as usize;
+    let marked = RECENT.with_borrow(|r| r[slot]);
+    let from = if marked.0 == its { marked.1 } else { end };
+    if from <= gpu {
         return;
     }
-    mark_rows(gpu, len, what);
-    RECENT.with_borrow_mut(|r| r[slot] = known);
+    mark_rows(gpu, from - gpu, what);
+    RECENT.with_borrow_mut(|r| r[slot] = (its, gpu));
+}
+
+/// Bit 0: reads, bit 1: writes.
+fn needs(what: Use) -> u32 {
+    u32::from(what.reads()) | u32::from(what.writes()) << 1
 }
 
 fn mark_rows(gpu: u64, len: u64, what: Use) {
     let wiped = WIPED.load(Ordering::SeqCst);
     let end = gpu.saturating_add(len);
-    let needs = u32::from(what.reads()) | u32::from(what.writes()) << 1;
+    let needs = needs(what);
     let mut at = gpu;
     while at < end {
         let Some(chunk) = chunk_made(at) else { return distrust("an address beyond the table of marks", at) };
@@ -1413,6 +1424,35 @@ mod tests {
         }
         fresh(a, BLOCK);
         assert_eq!(whole(), 0);
+    }
+
+    /// Of the long ranges that end in one place a thread keeps the longest, for reading and for writing on their own.
+    #[test]
+    fn what_ends_where_a_marked_range_ends_is_marked_from_there_on_only() {
+        let _one = alone();
+        let (a, len) = (at(40), 32 * ROW);
+        let end = a + len;
+        fresh(a, len);
+        let row = |n: u64| row(a + n * ROW).unwrap();
+        let read = |n: u64| row(n).read.load(Ordering::SeqCst);
+        let written = |n: u64| row(n).write.load(Ordering::SeqCst);
+        mark(a + 20 * ROW, 12 * ROW, Use::View);
+        assert_eq!((read(19), read(20), read(31)), (0, !0, !0));
+        // One that begins in it: nothing to do. One that begins ahead of it: what is ahead.
+        mark(a + 24 * ROW, 8 * ROW, Use::Root);
+        mark(a + 9 * ROW, end - a - 9 * ROW, Use::Root);
+        assert_eq!((read(8), read(9), read(19)), (0, !0, !0));
+        // Reading says nothing of writing, nor one end of another.
+        mark(a + 24 * ROW, 8 * ROW, Use::To);
+        assert_eq!((written(23), written(24), written(31)), (0, !0, !0));
+        mark(a, 6 * ROW, Use::View);
+        assert_eq!((read(5), read(6), read(8)), (!0, 0, 0));
+        // Marks that were taken away come back.
+        fresh(a, len);
+        assert_eq!((read(20), written(24)), (0, 0));
+        mark(a + 20 * ROW, 12 * ROW, Use::View);
+        mark(a + 24 * ROW, 8 * ROW, Use::To);
+        assert_eq!((read(19), read(20), written(23), written(24)), (0, !0, 0, !0));
     }
 
     #[test]

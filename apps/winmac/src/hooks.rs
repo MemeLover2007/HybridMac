@@ -369,13 +369,13 @@ const OWN_SIZE: (i32, i32) = (1280, 720);
 /// `WINMAC_RENDER_AT=<w>x<h>` (off when unset): the size the title renders at behind `WINMAC_OUTPUT`
 /// on the Series X profile's temporal path and on the Series S profile, one of `RENDER_SIZES`. The title
 /// itself takes two thirds of its output a side. Here it may be anything up to the output, as long as the
-/// upscaler makes less than three times as much a side: FSR 4 has other weights from there on. A size below
-/// `OWN_SIZE` goes behind 1920x1080 only, twice a side at most: past that the finer textures the title asks
-/// for with it (`WINMAC_SECOND_LODBIAS`) are more than a sampler of the console's can say.
+/// upscaler makes less than three times as much a side: FSR 4 has other weights from there on, and neither
+/// MetalFX nor AMD's generated frames go further. What is too small for 3840x2160 the launcher asks for behind
+/// 2560x1440, and the picture is scaled to the window from there.
 fn render_at(output: &str, asked: &str) -> Option<RenderScale> {
     let named = |sizes: &[(i32, i32)], text: &str| sizes.iter().copied().find(|(w, h)| text.trim() == format!("{w}x{h}"));
     let (output, render) = (named(&RENDER_OUTPUTS, output)?, named(&RENDER_SIZES, asked)?);
-    let fits = if render < OWN_SIZE { output.0 <= 2 * render.0 } else { output.0 < 3 * render.0 };
+    let fits = output.0 < 3 * render.0 && output.1 < 3 * render.1;
     (render.0 <= output.0 && fits).then_some(RenderScale::At { output, render })
 }
 
@@ -671,7 +671,7 @@ fn a_render_size_by_hand_is_one_of_a_fixed_list() {
     }
     let behind = |output: i32| pairs.iter().filter(|p| p.0 == output).map(|p| p.1).collect::<Vec<_>>();
     assert_eq!(behind(1080), [544, 560, 624, 720, 828, 936, 1080]);
-    assert_eq!(behind(1440), [720, 828, 936, 1080, 1440]);
+    assert_eq!(behind(1440), [544, 560, 624, 720, 828, 936, 1080, 1440]);
     assert_eq!(behind(2160), [828, 936, 1080, 1440]);
     for (output, asked) in [("1920x1080", ""), ("1920x1080", "1024x576"), ("1920x1080", "1280X720"), ("1280x720", "1280x720"), ("", "1280x720"), ("3840x2160", "3840x2160")] {
         assert!(render_at(output, asked).is_none(), "{asked} behind {output}");

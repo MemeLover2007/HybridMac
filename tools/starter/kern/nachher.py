@@ -124,7 +124,7 @@ def belege(protokoll, wahl):
             if konsole:
                 ja['console'] = konsole[1].strip().endswith(b'Series S' if wahl['console'] == 's' else b'Series X')
             aus = re.search(rb"(?m)^resolution     on: the title's output is (\d+)x(\d+)", m)
-            ja['output'] = bool(aus) and tuple(map(int, aus.groups())) == o.AUSGABE[wahl['output']]
+            ja['output'] = bool(aus) and tuple(map(int, aus.groups())) == o.AUSGABE[o.skaliert_auf(wahl)]
             fsr = re.search(rb'first FSR 4 frame encoded[^\n]*? (\d+)x(\d+) -> (\d+)x(\d+)', m)
             mfx = re.search(rb'MetalFX temporal scaler created (\d+)x(\d+) -> (\d+)x(\d+)', m)
             mehr['skalierer'] = 'FSR 4' if fsr else 'MetalFX' if mfx else 'game'

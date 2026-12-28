@@ -14,7 +14,8 @@ GEHOLTE_NOTIZEN_GEFAHREN = True       # lief FSR 4 bei Series X schon mit den An
 EIGENES_WINE_GEFAHREN = False    # ist das ARM64-Wine, das Setup selbst baut, im Spiel so gut geprueft wie das aus CrossOver? Bis dahin sagt es der Starter dazu
 AUSGABE = {'1080p': (1920, 1080), '1440p': (2560, 1440), '4k': (3840, 2160)}
 INNEN = {'%dx%d' % p: p for p in ((960, 544), (992, 560), (1120, 624), (1280, 720), (1472, 828), (1664, 936), (1920, 1080), (2560, 1440))}      # dieselbe Liste wie in hooks.rs, render_at
-VORGABE_INNEN = {'1080p': '1280x720', '1440p': '1472x828', '4k': '1472x828'}      # solange niemand eine andere waehlt. Bei 4K die billigste
+VORGABE_INNEN = {'1080p': '1280x720', '1440p': '1472x828', '4k': '1472x828'}      # solange niemand eine andere waehlt. Bei 4K die billigste, die in einem Schritt geht
+ZWISCHEN = {'4k': '1440p'}       # ueber diese Ausgabe geht, was fuer 4K zu klein ist (skaliert_auf)
 REDSTONE_GEFAHREN = ('1080p', '1280x720')     # nur so lief AMD Redstone im Spiel, darum empfehlen wir es nur dort. Rechnen kann es jede Ausgabe aus jeder Groesse, die hier steht
 REDSTONE_ZEIT = {'1080p': '2.0', '1440p': '3.2', '4k': '6.5'}      # ms je gemachtem Bild, gemessen am 28.12.2026 auf einem M5 Pro mit gemalten Bildern, ohne Spiel
 ALTE_PAARE = {('1080p', '1280x720'), ('1440p', '1472x828')}      # laufen Schalter fuer Schalter wie in unseren Fahrten, alle anderen ueber WINMAC_RENDER_AT
@@ -110,8 +111,10 @@ OPTIONEN = (
            'The size the game renders at before upscaling, never above the output. The size of the output itself is native: nothing is '
            'scaled up, and FSR 4 or MetalFX only smooths the edges. More pixels show more and cost time: 1920 × 1080 has 2.25 times as many as 1280 × 720, and '
            "2560 × 1440 has 4 times as many. That is the game's own largest size, native 4K makes it quit while it loads. Its own choice is two thirds of the output. "
-           'The three sizes below 1280 × 720 go with 1080p and are for a Mac whose graphics chip cannot keep up: the picture gets softer, and 960 × 544 has 43 % '
-           'fewer pixels to work on. Where the processor holds the game back they bring nothing. The session log counts the slow frames of both, behind "Stutters".',
+           'The three sizes below 1280 × 720 are for a Mac whose graphics chip cannot keep up: the picture gets softer, and 960 × 544 has 43 % '
+           'fewer pixels to work on. Where the processor holds the game back they bring nothing. The session log counts the slow frames of both, behind "Stutters". '
+           'Every size goes with every output that is not smaller, with FSR 4, with MetalFX and with frame generation. For 4K, what is rendered at 1280 × 720 or less '
+           'is made 2560 × 1440 first, and scaled to the screen from there.',
            (Beleg('WINMAC_RENDER_AT', HOOKS, 'fn render_at'),
             Beleg('WINMAC_UPSCALER_MODE', HOOKS, 'fn render_dimensions'),
             Beleg('WINMAC_SERIES_X_TEMPORAL', HOOKS, 'fn series_x_temporal_scale'),
@@ -313,9 +316,16 @@ def kleiner(innen):
 
 
 def paar(aussen, innen):
-    """Geht `innen` mit dieser Ausgabe (beides in Pixeln)? Dieselbe Regel wie render_at in hooks.rs: nie groesser als die Ausgabe und je Seite weniger als
-    dreifach vergroessert. Darueber braucht FSR 4 Gewichte, die es hier nicht gibt. Die drei kleinen hoechstens doppelt, also nur bei 1080p."""
-    return all(i <= a and (a <= 2*i if kleiner(innen) else a < 3*i) for a, i in zip(aussen, innen))
+    """Geht `innen` mit dieser Ausgabe (beides in Pixeln) in einem Schritt? Dieselbe Regel wie render_at in hooks.rs: nie groesser als die Ausgabe und je Seite
+    weniger als dreifach vergroessert. Darueber braucht FSR 4 Gewichte, die es hier nicht gibt, und weiter reichen auch MetalFX und AMD Redstone nicht."""
+    return all(i <= a < 3*i for a, i in zip(aussen, innen))
+
+
+def skaliert_auf(wahl):
+    """Auf welche Ausgabe FSR 4 oder MetalFX rechnet, und damit auch die Zwischenbilder: fast immer auf die gewaehlte. Was fuer 4K zu klein ist, geht ueber 1440p. Von dort
+    kommt es auf die Groesse des Fensters wie jedes Bild, das kleiner ist als das Fenster (present in metal-bridge.sh). So geht jede innere Groesse mit jeder Ausgabe."""
+    aus = wahl['output']
+    return ZWISCHEN.get(aus, aus) if wahl['inner'] != 'game' and not paar(AUSGABE[aus], INNEN[wahl['inner']]) else aus
 
 
 def neue_groesse(wahl):
@@ -339,17 +349,17 @@ EIGENER_SKALIERER = 'Otherwise the game uses its own upscaler, and frame generat
 
 def sperre(name, wert, wahl, lage=None):
     """Warum dieser Wert hier nicht geht, '' = er geht. `wahl` ist die uebrige Einstellung, `lage` der Mac (kern/lage.py)."""
-    s, aus = wahl['console'] == 's', AUSGABE[wahl['output']]
+    s = wahl['console'] == 's'
     if name == 'inner':
         if wert == 'game' and wahl['output'] == '1080p':
             return 'At 1080p the game chooses 1280 × 720 anyway.'
-        if wert != 'game' and not paar(aus, INNEN[wert]):
-            return 'Larger than the output.' if INNEN[wert] > aus else 'Only with 1080p.' if kleiner(INNEN[wert]) else 'Too small for 4K.'
+        if wert != 'game' and not paar(AUSGABE[skaliert_auf(dict(wahl, inner=wert))], INNEN[wert]):
+            return 'Larger than the output.'
     hier = lage.sperre(name, wert, wahl) if lage else ''
     if name == 'frame_generation' and wert != 'off' and not hier:
         if wert == 'redstone' and wahl['fsr4'] != 'on':
             return 'Only with FSR 4.'
-        if wert == 'on' and wahl['output'] == '4k':
+        if wert == 'on' and skaliert_auf(wahl) == '4k':
             return 'Not at 4K: it works on the finished picture, and that would take too long there.'
         if not s and wahl['output'] != '1080p' and wahl['inner'] == 'game':
             return 'Not with the size the game chooses. ' + EIGENER_SKALIERER
@@ -460,19 +470,15 @@ def stand(name, wert, wahl, lage=None):
         return TESTED, ''
     ohne = lage is not None and not s and not lage.notizen        # dann nimmt das Spiel seinen eigenen Skalierer (lage.py, notizen)
     if name in ('output', 'inner'):
-        neu = dict(wahl, **{name: wert})
-        if name == 'output' and neu['inner'] not in moeglich('inner', neu):      # so kaeme sie dann mit (mitziehen)
-            neu['inner'] = VORGABE_INNEN[wert]
+        neu = mitziehen(dict(wahl, **{name: wert}), {name: wert}, lage, wahl)          # mit einer anderen Ausgabe kaeme deren Vorgabe
         if (neu['console'], neu['output'], neu['inner']) == FRUEHER_GEFAHREN:
             return OLDER, 'It ran on 21 and 22 Dec 2026 with an older build, not with this one yet.'
-        if neu['output'] == '4k' or neue_groesse(neu):
+        if neu['output'] == '4k' or neue_groesse(neu) or name == 'output' and wert == '1440p' and neu['inner'] == 'game':
             return UNTESTED, probiert(neu)
     if name == 'frame_rate' and wert != '30':
         return UNTESTED, ('Without a limit it ran for a few minutes only, standing still, and the clock of the game kept its pace. ' if wert == 'max' else
                           'This limit has not run yet. ')+(
             'Nobody has driven a car with more than 30 frames per second yet.')
-    if name == 'output' and wert == '1440p' and wahl['inner'] == 'game':
-        return UNTESTED, probiert(wahl)
     if name == 'output' and wert == '1440p' or name == 'inner' and wert == '1472x828':
         return UNTESTED, '20 test runs on 22 and 23 Dec 2026 with an older build that ran through Rosetta, none with this one.'
     if name == 'inner' and wert == 'game':
@@ -489,10 +495,10 @@ def stand(name, wert, wahl, lage=None):
     if name == 'sharpness' and wert != 'game':
         return UNTESTED, 'The switch is in the source, nobody has used it yet.'
     if (name, wert) == ('frame_generation', 'redstone'):
-        laenger = lage.redstone_laenger(wahl['output']) if lage is not None else ''
+        laenger = lage.redstone_laenger(skaliert_auf(wahl)) if lage is not None else ''
         neu = '' if (wahl['output'], wahl['inner']) == REDSTONE_GEFAHREN else NIE_SO_GESPIELT
         if neu and not laenger and wahl['output'] != '1080p':
-            neu += ' On an M5 Pro each made picture takes the graphics chip %s ms here, and %s ms at 1080p.' % (REDSTONE_ZEIT[wahl['output']], REDSTONE_ZEIT['1080p'])
+            neu += ' On an M5 Pro each made picture takes the graphics chip %s ms here, and %s ms at 1080p.' % (REDSTONE_ZEIT[skaliert_auf(wahl)], REDSTONE_ZEIT['1080p'])
         if laenger or neu:
             return UNTESTED, ' '.join(x for x in (laenger, neu) if x)
     if name == 'frame_generation' and wert != 'off':

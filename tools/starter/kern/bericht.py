@@ -188,10 +188,19 @@ def warum_nicht(s, namen=()):
     return ''
 
 
+def zwischenschritt(s):
+    """[Groesse], wenn FSR 4 oder MetalFX auf weniger als die Ausgabe gerechnet hat (optionen.skaliert_auf), sonst []. Logs von frueher nennen sie nicht."""
+    return [x for x in [s.get('scaled_to')] if x and list(x) != list(s['output'])]
+
+
+def bild_text(s):
+    return '%d x %d, %sshown at %d x %d, upscaler %s' % (*s['rendered'], ''.join('made %d x %d first, ' % tuple(x) for x in zwischenschritt(s)), *s['output'], s['upscaler'] or 'unknown')
+
+
 def bildschirm(s):
     """Aufloesung, Skalierer und was an der Welt weniger ist als im Spiel vorgesehen. Wer vergleicht, muss das wissen."""
     w = s['settings']
-    z = ['%dx%d -> %dx%d' % (*s['rendered'], *s['output'])] if s['rendered'] and s['output'] else []
+    z = [' -> '.join('%dx%d' % tuple(x) for x in (s['rendered'], *zwischenschritt(s), s['output']))] if s['rendered'] and s['output'] else []
     z.append("the game's own upscaler" if s['upscaler'] == 'game' else s['upscaler'] or 'upscaler unknown')
     return ', '.join(z+['%s %s' % (o.NACH_ID[n].titel.lower(), o.zeigen(n, w[n])) for n in ('draw_distance', 'pedestrians', 'traffic')])
 
@@ -448,7 +457,7 @@ def eckdaten(s):
          *['Earlier    '+x for x in [bisher_text(s.get('earlier'))] if x],
          'Settings   '+(', '.join(anders) or 'all as they come'),
          *['Menu       '+x for x in [menue.text(s.get('menu_changes'))] if x],
-         *['Picture    %d x %d, shown at %d x %d, upscaler %s' % (*s['rendered'], *s['output'], s['upscaler'] or 'unknown')]*bool(s['rendered'] and s['output']),
+         *(['Picture    '+bild_text(s)] if s['rendered'] and s['output'] else []),
          *(n.ljust(11)+x for n, x in schirme.saetze(s.get('screens')))]
     z += [n.ljust(11)+x for n, x in (('Precaution', umgebung.stufe_text(g.get('step'), s['switches'])), ('On trial', umgebung.versuch_text(g.get('trial'), s['switches']))) if x]
     z += ['Result     '+x for x in vergleich_text(s)]

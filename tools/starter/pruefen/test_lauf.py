@@ -563,6 +563,16 @@ class Lauf(Basis):
                 lauf.uebersicht(self.lage, dict(self.wahl, frame_rate=rate), dict(ausgabe=(1920, 1080), innen=(1280, 720)), [])
             self.assertTrue(s.call_args_list[0][0][0].endswith(ende), s.call_args_list[0])
 
+    def test_der_weg_des_bildes_steht_in_der_uebersicht(self):
+        """Was fuer 4K zu klein ist, geht ueber 1440p, und dann steht das auch da"""
+        for mehr, soll in ((dict(output='4k', inner='960x544'), '960 × 544 → 2560 × 1440 → 3840 × 2160'), (dict(output='4k', inner='1920x1080'), '1920 × 1080 → 3840 × 2160'),
+                           (dict(output='1440p', inner='960x544'), '960 × 544 → 2560 × 1440')):
+            wahl = dict(self.wahl, **mehr)
+            weg = dict(ausgabe=lauf.o.AUSGABE[wahl['output']], skaliert=lauf.o.AUSGABE[lauf.o.skaliert_auf(wahl)], innen=lauf.o.INNEN[wahl['inner']])
+            with mock.patch.object(wache, 'sagen') as s, mock.patch.object(lauf.nebenbei, 'grosse_programme', lambda: []), mock.patch.object(lauf.nebenbei, 'speicher_knapp', lambda: False):
+                lauf.uebersicht(self.lage, wahl, weg, [])
+            self.assertIn(', %s, FSR 4' % soll, s.call_args_list[0][0][0])
+
     def test_series_s_kommt_an(self):
         code, zeilen, run = self.starten('--console', 's', '--log', 'on', art='gut')
         self.assertEqual(code, 0, zeilen)

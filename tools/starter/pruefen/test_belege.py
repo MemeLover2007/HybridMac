@@ -201,6 +201,12 @@ class Belege(unittest.TestCase):
                 p.write_text((aus+fsr % lief).replace('3840x2160', '1920x1080'))
                 ja, mehr = nachher.belege(p, dict(o.STANDARD, inner=wahl))
                 self.assertEqual((ja['inner'], mehr['zu_klein']), soll, (wahl, lief))
+            # Was fuer 4K zu klein ist, rechnet FSR 4 auf 2560x1440. So steht es dann auch im Log des Spiels, und das ist richtig so
+            klein = dict(o.STANDARD, output='4k', inner='960x544')
+            for breit, soll in (('2560x1440', (True, True, False)), ('3840x2160', (False, True, False))):
+                p.write_text((aus+fsr % '960x544').replace('3840x2160', breit))
+                ja, mehr = nachher.belege(p, klein)
+                self.assertEqual((ja['output'], ja['inner'], mehr['zu_klein']), soll, breit)
 
     def test_hdr_steht_im_protokoll(self):
         """Nach dem Spiel steht da, ob es HDR gab, und wenn nicht, warum: mit den Worten der Bruecke. Ohne die Option fragt niemand danach"""

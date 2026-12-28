@@ -77,8 +77,9 @@ def schattenliste(lage):
 
 def bild(wahl):
     """Schalter fuer Konsole, Ausgabe und innere Groesse. Die Regeln stehen in hooks.rs, render_mode(). Nur ein Paar, das es frueher nicht gab, nennt seine
-    Groesse selbst (WINMAC_RENDER_AT). "quality" steht dabei, damit es nicht unter zwei Drittel faellt, falls das Programm sie doch nicht nimmt."""
-    e, neu = dict(WINMAC_OUTPUT='%dx%d' % o.AUSGABE[wahl['output']]), o.neue_groesse(wahl)
+    Groesse selbst (WINMAC_RENDER_AT). "quality" steht dabei, damit es nicht unter zwei Drittel faellt, falls das Programm sie doch nicht nimmt.
+    Fuer das Spiel ist die Ausgabe die, auf die der Skalierer rechnet."""
+    e, neu = dict(WINMAC_OUTPUT='%dx%d' % o.AUSGABE[o.skaliert_auf(wahl)]), o.neue_groesse(wahl)
     if wahl['console'] == 's':
         # Series S skaliert selbst: "quality" laesst die Groesse des Spiels (zwei Drittel), "balanced" waere kleiner als 1280x720
         e.update(WINMAC_SERIES_X_TEMPORAL='0', WINMAC_TEST_SERIES_X_1440='0', WINMAC_UPSCALER_MODE='quality',
@@ -687,7 +688,7 @@ def bauen(wahl, lage, lauf=None):
     e.update(hanglog(lage, lauf))
     e.update(speedlog(lage))
     pruefen(e, konsole, wahl['frame_generation'])
-    return e, dict(konsole=konsole, fassung=wahl['version'], innen=gerechnet(e, konsole), ausgabe=o.AUSGABE[wahl['output']], ersatz=len(ersatz),
+    return e, dict(konsole=konsole, fassung=wahl['version'], innen=gerechnet(e, konsole), ausgabe=o.AUSGABE[wahl['output']], skaliert=o.AUSGABE[o.skaliert_auf(wahl)], ersatz=len(ersatz),
                    eigene_shader='WINMAC_NATIVE_MSL' in bruecke, paket='WINMAC_DXIL_PACK' in e, titel='WINMAC_TITLE_PROFILE' in e,
                    korrekturen='WINMAC_CODE_FIXES' in e, jeder_controller='WINMAC_NATIVE_PADS' in e, versuch=versuch+('' if versuch_shader(versuch, lage.orte) else NOCH_NICHT) if anders else '', hanglog=mit_hanglog(e), speedlog=mit_speedlog(e),
                    fsr4_gemessen=messlauf.satz(lage.fsr4_gemessen()) if wahl['fsr4'] == 'on' else '')

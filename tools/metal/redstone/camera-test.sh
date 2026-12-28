@@ -79,10 +79,10 @@ static bool strahl(const Szene &s, const Cam &c, double x, double y, V &p, V &ge
 }
 static float halb(double v) { return (float)(_Float16)v; }
 
-static int W = 1280, H = 720;          // rendered, behind a picture of 1920x1080
+static int W = 1280, H = 720, OW = 1920, OH = 1080;          // rendered, and the picture it is for
 static float weit(float ty)
 {
-    const struct { unsigned width, height, render_width, render_height; } c = { 1920, 1080, unsigned(W), unsigned(H) };
+    const struct { unsigned width, height, render_width, render_height; } c = { unsigned(OW), unsigned(OH), unsigned(W), unsigned(H) };
     return WIDE;
 }
 
@@ -218,9 +218,9 @@ int main(int argc, char **argv)
     Szene l = s; Cam o = c; o.pos.y = 120; o.pitch = -35 * G;
     sag("from above", l, o, um(o, {0, 0.3, 1.5}, 0.8, 0.2), 0.6);
     // Rendered in tiles of 16 the picture is not quite 16:9, and what the title sees still is.
-    for (const auto &[w, h] : {pair{960, 544}, pair{992, 560}, pair{1120, 624}}) {
-        W = w; H = h;
-        const string groesse = to_string(w) + "x" + to_string(h);
+    for (const auto &[ow, oh] : {pair{1920, 1080}, pair{2560, 1440}}) for (const auto &[w, h] : {pair{960, 544}, pair{992, 560}, pair{1120, 624}}) {
+        W = w; H = h; OW = ow; OH = oh;
+        const string groesse = to_string(w) + "x" + to_string(h) + " to " + to_string(oh);
         sag((groesse + ", fast turn of 6 degrees").c_str(), s, c, um(c, {0, 0, 0}, 6, 0.5), 0.1);
         sag((groesse + ", drive in a bend, traffic").c_str(), a, c, um(c, {0.05, 0, 1.0}, 1.8, 0, 0.3), 0.1);
     }

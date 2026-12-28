@@ -66,7 +66,9 @@ def groessentext(wahl):
     (ab, ah), (ib, ih) = o.groesse(wahl)
     if (ib, ih) == (ab, ah):
         return 'Native: rendered and shown at %d × %d, nothing is scaled up' % (ab, ah)
-    return 'Rendered at %s%d × %d, shown at %d × %d' % ('about ' if wahl['inner'] == 'game' and wahl['output'] == '1440p' else '', ib, ih, ab, ah)
+    ueber = o.skaliert_auf(wahl)
+    return 'Rendered at %s%d × %d, %sshown at %d × %d' % ('about ' if wahl['inner'] == 'game' and wahl['output'] == '1440p' else '', ib, ih,
+                                                          'made %d × %d first, ' % o.AUSGABE[ueber] if ueber != wahl['output'] else '', ab, ah)
 
 
 def groessenhinweis(wahl):

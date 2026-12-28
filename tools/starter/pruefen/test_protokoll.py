@@ -235,6 +235,22 @@ class MitLauf(unittest.TestCase):
 
 
 class Paket(MitLauf):
+    def test_der_weg_des_bildes(self):
+        """Was fuer 4K zu klein ist, macht FSR 4 erst 2560x1440 gross. Nur dann nennt das Log eine dritte Groesse, und eines von frueher kennt sie nicht"""
+        for n, (innen, mehr, soll, kurz) in enumerate((
+                ([960, 544], dict(skaliert=[2560, 1440]), '960 x 544, made 2560 x 1440 first, shown at 3840 x 2160, upscaler FSR 4', '960x544 -> 2560x1440 -> 3840x2160'),
+                ([1472, 828], dict(skaliert=[3840, 2160]), '1472 x 828, shown at 3840 x 2160, upscaler FSR 4', '1472x828 -> 3840x2160'),
+                ([1472, 828], {}, '1472 x 828, shown at 3840 x 2160, upscaler FSR 4', '1472x828 -> 3840x2160'))):
+            run = self.lauf(name='20261224-12000%d-000001_Hybrid_1' % n)
+            for datei, name, neu in (('Start.json', 'angaben', dict(innen=innen, ausgabe=[3840, 2160], **mehr)), ('Ende.json', 'protokoll', dict(schutz=True, innen=innen, skalierer='FSR 4'))):
+                inhalt = json.loads((run/datei).read_text())
+                (run/datei).write_text(json.dumps(dict(inhalt, **{name: neu})))
+            with zipfile.ZipFile(protokoll.packen(run, self.orte)['path']) as z:
+                s, text = json.loads(z.read('summary.json')), z.read('summary.txt').decode()
+            self.assertIn(' '+soll+'\n', text)
+            self.assertEqual(protokoll.bericht.bild_text(s), soll)
+            self.assertTrue(protokoll.bericht.bildschirm(s).startswith(kurz+', FSR 4, '), protokoll.bericht.bildschirm(s))
+
     def test_zahlen_stufen_und_auswerter(self):
         a = protokoll.packen(self.lauf(), self.orte, 'Es ruckelt am Strand')
         with zipfile.ZipFile(a['path']) as z:

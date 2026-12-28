@@ -527,15 +527,16 @@ def umschalten(orte, kennung, ja=False, repo=REPO, fenster=''):
     neu_bereiten = bool(alle.get(alt, {}).get('key')) and alle[kennung]['key'] != alle[alt]['key']
     if neu_bereiten and not ja:
         n = minuten(orte)
-        melden('confirm', 'After the switch the shaders have to be prepared again%s. The version in use stays until you say yes.' %
-               (', about %d minutes on this Mac' % n if n else ''), id=kennung, minutes=n)
+        melden('confirm', 'After the switch the shaders have to be prepared again%s%s. The version in use stays until you say yes.' % (
+            ', about %d minutes on this Mac' % n if n else '', ', and the game waits for that' if werkstatt.je_fertig(orte) else ''), id=kennung, minutes=n)
         return 4
     with ungestoert():          # das Letzte. Wer jetzt noch "Stop" klickt, liest danach, dass es schon fertig ist
         einrichten(repo, orte, 'umschalten', kennung)
         with contextlib.suppress(OSError):      # Ist die Platte jetzt voll, ist das Update trotzdem fertig, und vorige() findet die Fassung davor auch so
             merken(orte, previous=alt or None, current=kennung, switched=time.strftime('%Y-%m-%d %H:%M'), left=None, back_to=None)
-        melden('done', 'Version %s is in use now.%s%s' % (alle[kennung]['commit'], fenster, ' Please prepare the shaders again.' if neu_bereiten else ''),
-               id=kennung, shaders_again=neu_bereiten)
+        zuerst = werkstatt.vor_dem_spiel(orte).get('must')       # fragt schon die Werkstatt der neuen Fassung
+        melden('done', 'Version %s is in use now.%s%s' % (alle[kennung]['commit'], fenster, ' Please click "Make native" next: before you play, this Mac has to make new shaders.' if zuerst
+                                                          else ' Please prepare the shaders again.' if neu_bereiten else ''), id=kennung, shaders_again=neu_bereiten)
     return 0
 
 

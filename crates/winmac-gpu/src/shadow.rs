@@ -2779,6 +2779,16 @@ pub(crate) fn buffers_between(from: u64, to: u64) -> Vec<(u64, u64)> {
     buffers_read().range((from, 0)..(to, 0)).map(|(&(start, _), buffer)| (start, buffer.end)).collect()
 }
 
+/// The title's buffers with any byte in `[from, to)`, as `(start, end)`; a long one may come twice.
+#[cfg(windows)]
+pub(crate) fn buffers_over(from: u64, to: u64) -> Vec<(u64, u64)> {
+    let map = buffers_read();
+    let short = map.range((from.saturating_sub(BIG_THRESHOLD), 0)..(to, 0)).map(|(&(start, _), buffer)| (start, buffer.end));
+    let big = BIG_BUFFERS.read().unwrap_or_else(|e| e.into_inner());
+    let long = big.range((from.saturating_sub(MAX_SPAN.load(Ordering::Relaxed)), 0)..(to, 0)).map(|(&(start, _), &end)| (start, end));
+    short.chain(long).filter(|&(_, end)| end > from).collect()
+}
+
 /// The innermost title buffer `(start, len)` holding `[address, address + len)`.
 pub(crate) fn buffer_holding(address: u64, len: u64) -> Option<(u64, u64)> {
     let end = address.checked_add(len.max(1))?;
@@ -5620,6 +5630,14 @@ void main(uint3 id : SV_DispatchThreadID) {
                     crate::metal::kept::FORCED.set(None);
                     assert_eq!(old, wanted, "as before: {at:#x} + {len:#x}");
                     assert_eq!(new, wanted, "kept: {at:#x} + {len:#x}");
+                    // And all that have any byte there, wherever they begin.
+                    let mut over = buffers_over(at, at + len);
+                    over.sort_unstable();
+                    over.dedup();
+                    let mut all: Vec<_> = there.iter().filter(|b| b.0 < at + len && at < b.2).map(|b| (b.0, b.2)).collect();
+                    all.sort_unstable();
+                    all.dedup();
+                    assert_eq!(over, all, "over {at:#x} + {len:#x}");
                     same += 1;
                     found += u32::from(wanted.is_some());
                 }

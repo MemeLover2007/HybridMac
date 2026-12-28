@@ -882,6 +882,8 @@ extern "system" fn present(
     #[cfg(windows)]
     if frame % 300 == 0 {
         crate::pipeline::dxil_pack::report(frame);
+        // mac: how many programs go which way (`WINMAC_HAIR_ORDER`).
+        crate::hair_order::report(frame);
     }
     #[cfg(windows)]
     crate::shadow::trim_pool();

@@ -29,6 +29,7 @@ OHNE_REDSTONE = 'Needs a file from AMD, which may not be part of this project. S
 DURCHGEFALLEN_REDSTONE = 'It did not pass its test on this graphics chip. "%s" tries it once more.'
 ALT_REDSTONE = 'The Redstone files on this Mac belong to another version. Run Setup once, it makes them anew without a download.'
 UMWANDLER = Path(__file__).resolve().parents[2]/'macos/redstone/convert.py'
+REPO, UPDATES = Path(__file__).resolve().parents[3], Path(__file__).resolve().parents[2]/'update/changes.json'
 OHNE_LAUFZEIT = 'Not on this Mac yet. MetalFX is used.'      # eine Zeile auch in der schmalsten Karte. Wer es holt, sagt der Knopf darunter
 
 
@@ -39,6 +40,21 @@ def kennt(datei, *namen):
             return {n for n in namen if m.find(n.encode()) >= 0}
     except (OSError, ValueError):
         return set()
+
+
+def nummer(update):
+    """Die Nummer eines Updates, so dass sich zwei vergleichen lassen: '2026-12-28-4' wird ('2026-12-28', 4). None = keine"""
+    m = re.fullmatch(r'(\d{4}-\d\d-\d\d)(?:-(\d{1,3}))?', str(update))
+    return (m[1], int(m[2] or 1)) if m else None
+
+
+def dieses_update():
+    """Aus welchem Update dieser Starter ist, '' = unbekannt. Das neueste steht oben, und eine Nummer aendert sich nie mehr (DEVELOPING.md). Setup liest es genauso"""
+    try:
+        n = json.loads(UPDATES.read_text(encoding='utf-8'))['updates'][0]['id']
+        return n if nummer(n) else ''
+    except (OSError, ValueError, LookupError, TypeError):
+        return ''
 
 
 def umwandler_fassung():
@@ -145,6 +161,33 @@ class Fassung:
             return 'This graphics bridge has no hang protection (%s is missing).' % ', '.join(ohne)
         return ''
 
+    @property
+    def zettel(self):
+        """Was Setup zu dieser Fassung aufschrieb (fassung.json), {} = nichts: Dann hat jemand sie selbst hingelegt"""
+        try:
+            z = json.loads((self.exe.parent/'fassung.json').read_text(encoding='utf-8'))
+            return z if isinstance(z, dict) else {}
+        except (OSError, ValueError, AttributeError):
+            return {}
+
+    def starter_zu_alt(self):
+        """(Warum dieser Starter sie nicht startet, oder ein Hinweis). Zwei Ordner mit HybridMac nehmen dieselbe Fassung. Nach einem Update in dem einen startete der Starter in dem
+        anderen das neue Programm mit seinen alten Schaltern, und niemand merkte es. Umgekehrt ist es in Ordnung: Was ein aelteres Programm nicht kann, weiss er (kennt).
+        Gesperrt wird nur, was sicher ist. Ein Bau mit eigenen Aenderungen kommt von jemandem, der daran arbeitet: Da bleibt es bei dem Hinweis"""
+        z, hier = self.zettel, dieses_update()
+        da = nummer(z.get('update'))
+        if not da or not nummer(hier) or da <= nummer(hier):
+            return '', ''
+        if '-' in str(z.get('commit')):
+            return '', 'This HybridMac is older (update %s) than the program it starts (%s). Some settings may not do what they say.' % (hier, z['update'])
+        dort, was = Path(str(z.get('ordner') or REPO)), 'Click "Check for updates".'
+        try:
+            if dort.resolve() != REPO and (dort/'Start.command').is_file():
+                was = 'Quit it and open Start.command in %s: the last update ran there. Or click "Check for updates" here.' % str(dort).replace(str(Path.home()), '~', 1)
+        except (OSError, RuntimeError):      # auch ein Link im Kreis
+            pass
+        return 'This HybridMac is older (update %s) than the program it would start (%s), so the game would get wrong settings. %s' % (hier, z['update'], was), ''
+
     def ohne_xbox(self):
         """Fuer den Weg ueber Wine braucht dessen winebus SDL (so in CrossOvers Wine) oder Apples GameController. Der direkte Weg braucht beides nicht.
         Dieselbe Regel wie in tools/einrichten/wine_bau.py, andere_controller."""
@@ -211,11 +254,8 @@ class Fassung:
 
     @property
     def fsr4_laufzeit(self):
-        """Pruefsumme der Laufzeit, mit der Setup diese Bruecke gebaut hat (fassung.json), None = steht nicht da, so in Fassungen von vor dem 25.12.2026"""
-        try:
-            return json.loads((self.exe.parent/'fassung.json').read_text(encoding='utf-8')).get('fsr4_laufzeit')
-        except (OSError, ValueError, AttributeError):
-            return None
+        """Pruefsumme der Laufzeit, mit der Setup diese Bruecke gebaut hat, None = steht nicht da, so in Fassungen von vor dem 25.12.2026"""
+        return self.zettel.get('fsr4_laufzeit')
 
     def nimmt_korrekturen(self):
         """Liest unser Programm Korrekturen aus einer Datei? Eine fruehere Version, zu der jemand zurueckgeht, kennt den Schalter nicht."""

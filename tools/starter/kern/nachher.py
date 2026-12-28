@@ -147,6 +147,7 @@ def belege(protokoll, wahl):
             mehr['titel'] = not da(b'no [series_x_temporal] in a title profile')
             mehr['paket_offen'] = da(b'DXIL pack opened')
             mehr['fehler_karte'] = bool(wache.KARTE.search(m))
+            mehr['fallen'] = len(re.findall(rb'the title goes on \(WINMAC_TRAP_RETURNS\)', m))
             mehr['absturz_programm'] = bool(re.search(rb'panicked at|OPT-FALLBACK', m))
             mehr['bytes'] = len(m)
     return ja, mehr

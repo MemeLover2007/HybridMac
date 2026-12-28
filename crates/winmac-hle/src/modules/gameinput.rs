@@ -1465,6 +1465,7 @@ extern "system" fn current_reading(
     let hub = hub(this);
     // mac: `WINMAC_ANTI_LAG`: the title begins a picture with this and is held here, before it knows any input.
     winmac_gpu::anti_lag::looks(input_fresh().then_some(|| hub.freshen()));
+    super::sound_picture::looked();
     let mut state = hub.state();
     let newest = |i: usize| {
         state.slots[i]

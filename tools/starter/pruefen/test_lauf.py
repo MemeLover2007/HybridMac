@@ -21,8 +21,8 @@ from unittest import mock
 
 HIER = Path(__file__).resolve().parent
 sys.path[:0] = [str(HIER), str(HIER.parent)]
-from bausteine import GERAET, NAMEN, STARTER, bruecke_bauen, mac_bauen, original_bauen, redstone_legen, uebrig      # noqa: E402
-from kern import benchmark, bericht, fenster, haengt, kopie, lauf, nachher, optionen as o, popups, umgebung, umstieg, wache, zaun     # noqa: E402
+from bausteine import GERAET, NAMEN, STARTER, bruecke_bauen, mac_bauen, original_bauen, redstone_legen, uebrig, werkstatt_legen      # noqa: E402
+from kern import benchmark, bericht, fenster, haengt, kopie, lauf, nachher, optionen as o, popups, quelle, umgebung, umstieg, wache, zaun     # noqa: E402
 from kern.lage import Lage, laufzeit, redstone                                          # noqa: E402
 from kern.orte import AELTER, OHNE_REDSTONE, SCHUTZ, Orte                               # noqa: E402
 
@@ -83,6 +83,16 @@ class Basis(unittest.TestCase):
         """Das Spiel und auch der Wine-Server am Ende: Ein einziger Start ohne Zaun, und macOS fragt nach Geraeten im lokalen Netz"""
         self.assertNotIn(b'ZAUN OFFEN', (run/'Spiel.log').read_bytes()+(run/'Monitor.log').read_bytes())
         self.assertEqual(json.loads((run/'Ende.json').read_text())['server_exit'], 0)
+
+    def fest(self, art, nach=None):
+        """Ein Spiel, dessen Prozess auch nach SIGKILL noch da ist. Rueckgabe: (Code, Meldungen, summary.json, summary.txt)"""
+        with mock.patch.dict(os.environ, WINMAC_PRUEFUNG_FEST='1', WINMAC_PRUEFUNG_KARTE='5'):
+            code, zeilen, _ = self.starten('--log', 'on', art=art, nach=nach)
+        pid = next((z['pid'] for z in zeilen if z['art'] == 'running'), None) or self.pid
+        self.assertNotIn('caffeinate -d -i -w %d\n' % pid, sp.run(['/bin/ps', '-axo', 'command='], capture_output=True, text=True).stdout)      # sonst bliebe der Bildschirm an
+        self.assertTrue(uebrig(self.w), 'the game that nobody can end was gone')        # und beendet es
+        with zipfile.ZipFile(next(z for z in zeilen if z['art'] == 'log')['log']['path']) as paket:
+            return code, zeilen, json.loads(paket.read('summary.json')), paket.read('summary.txt').decode()
 
     @property
     def stand_ordner(self):
@@ -558,13 +568,22 @@ class Weiter(Basis):
     def schalter(self):
         return {n: w for n, w in umgebung.bauen(self.wahl, self.lage)[0].items() if n in umgebung.WEITER}
 
+    def test_macos_haelt_den_prozess_nach_der_notbremse_fest(self):
+        code, zeilen, s, text = self.fest('fest_bremse')
+        self.assertEqual((code, self.art(zeilen, 'hang'), s['ended'], s['held_by_macos']), (1, [], 'hang', True), zeilen)
+        ende = self.art(zeilen, 'end')
+        self.assertEqual(len(ende), 1)
+        self.assertRegex(ende[0], r'(?s)The chip is free again, so you can start the game again right away.*macOS still holds on to the old process of the game')
+        self.assertNotIn('Please restart your Mac', ' '.join(z['text'] for z in zeilen))
+        self.assertFalse(wache.merkdatei(self.lage.orte).exists())
+
     def test_ein_fehler_und_es_geht_weiter(self):
         code, zeilen, run = self.starten(art='weiter')
         self.assertEqual((code, self.art(zeilen, 'end'), self.art(zeilen, 'hang')), (0, ['The game has ended.'], []), zeilen)
         self.assertEqual(len([z for z in self.art(zeilen, 'note') if 'dropped out for a moment' in z]), 1)
         self.assertEqual([(z.split(' in this session')[0], 'ray tracing' in z) for z in self.art(zeilen, 'dropout')], [('It dropped out once', False)])
         self.assertFalse(wache.gesperrt(self.lage.orte))
-        self.assertEqual({n: json.loads((run/'env.json').read_text()).get(n) for n in umgebung.WEITER}, dict(WINMAC_M4_WEITER='5', WINMAC_M4_ERHOLUNG='1'))
+        self.assertEqual({n: json.loads((run/'env.json').read_text()).get(n) for n in umgebung.WEITER}, dict(WINMAC_M4_WEITER='10', WINMAC_M4_NEW_QUEUE='20', WINMAC_M4_ERHOLUNG='1'))
         self.assertIn(wache.WEITER.decode(), (run/'Wache.txt').read_text())
         self.assertEqual(json.loads((run/'Ende.json').read_text())['wache']['weiter'], 1)
         gelernt = kopie.gelernt_ordner(self.lage.orte, 1010)                 # danach ging es weiter wie sonst: Die neuen Shader bleiben, und das Protokoll auch
@@ -573,6 +592,25 @@ class Weiter(Basis):
         aus = self.rufen('logs', 'pack', '--json')[1]
         self.assertIn('Dropouts   1 of the graphics chip, the game went on\n', json.loads(aus)['summary']+'\n', aus)
         self.assertEqual([z.split('.')[0] for z in self.art(zeilen, 'log')], ['The graphics chip dropped out in this session, and the game went on'])
+
+    def test_ein_fehler_des_spiels_und_es_geht_weiter(self):
+        """Kehrt das Spiel aus einem Aufruf zurueck, der es sonst beendet haette (WINMAC_TRAP_RETURNS), erfaehrt der Spieler es, und das Protokoll bleibt da, auch wenn er keins bestellt hat"""
+        text = (HIER.parents[2]/'crates/winmac-loader/src/trap_returns.rs').read_text(encoding='utf-8')
+        self.assertIn('the call returns 0 and the title goes on (WINMAC_TRAP_RETURNS)"', text)
+        code, zeilen, run = self.starten(art='falle')
+        self.assertEqual((code, self.art(zeilen, 'end'), self.art(zeilen, 'hang')), (0, ['The game has ended.'], []), zeilen)
+        self.assertEqual([z for z in self.art(zeilen, 'note') if 'error of its own' in z], ['The game had an error of its own that would have ended it, once, and went on. If something is wrong with '
+                         'your progress now, choose the save from before this session under "Go back…".'])
+        self.assertEqual([z.split(' You can')[0] for z in self.art(zeilen, 'log')], ['The game went on after an error of its own in this session.'])
+        self.assertTrue((run/'Spiel.log').is_file())
+        satz = 'Went on    after 1 error of the game itself that would have ended it (WINMAC_TRAP_RETURNS)\n'
+        self.assertIn(satz, json.loads(self.rufen('logs', 'pack', '--json')[1])['summary']+'\n')
+        code, zeilen, run = self.starten('--log', 'on', art='falle')
+        with zipfile.ZipFile(next(z for z in zeilen if z['art'] == 'log')['log']['path']) as z:
+            self.assertIn(satz, z.read('summary.txt').decode())
+            self.assertEqual(json.loads(z.read('summary.json'))['went_on'], 1)
+        code, zeilen, run = self.starten(art='gut')         # sonst steht nirgends etwas davon
+        self.assertEqual(([z for z in zeilen if 'error of its own' in z['text']], self.art(zeilen, 'log')), ([], []))
 
     def test_nach_einem_aussetzer_bleibt_alles_eingestellt(self):
         """Auf M3 und M4: Ein Aussetzer, den das Spiel uebersteht, stellt nichts um, auch nicht, wenn es danach aus einem anderen Grund endet. Das naechste Spiel beginnt genauso"""
@@ -626,6 +664,20 @@ class Weiter(Basis):
                                ('4fb41636:cut', ['On trial   as-before, but the shaders are not m']), ('4fb41636:cut', [])])
         wie_immer = ('1', '1', *['on']*4)
         self.assertEqual(wahl, [wie_immer, wie_immer, ('0', '0', 'off', 'off', 'on', 'on'), wie_immer])
+
+    def test_versuch_endet_mit_dem_update(self):
+        """Der erste Start nach einem Update sagt einmal, dass er zu Ende ist, und spielt ohne ihn"""
+        datei, ist = self.w/'zustand/trial', []
+        self.assertEqual(self.rufen('trial', 'wait')[0], 0)
+        name, update = datei.read_text().split()
+        for text in (datei.read_text(), 'wait 2020-01-01\n', None):
+            if text:
+                datei.write_text(text)
+            code, zeilen, run = self.starten(art='weiter')
+            self.assertEqual(code, 0, zeilen)
+            ist.append((json.loads((run/'env.json').read_text())['WINMAC_DRAIN_BEFORE'], sum('is no longer on trial' in z for z in self.art(zeilen, 'note')), datei.exists()))
+            self.rufen('logs', 'pack', '--json')
+        self.assertEqual((name, ist), ('wait', [('4fb41636', 0, True), ('4fb41636:cut', 1, False), ('4fb41636:cut', 0, False)]))
 
     def test_dateien_zu_einem_haenger(self):
         """`hanglog on`: Die Bruecke schreibt durch den Zaun in einen Ordner, den jeder Start neu bekommt. Ins Protokoll kommen nur die Texte, ohne das, was das Spiel seinen Programmen mitgab, auch wenn es
@@ -771,6 +823,31 @@ class Abbruch(Basis):
         s = json.loads(zipfile.ZipFile(next(z for z in zeilen if z['art'] == 'log')['log']['path']).read('summary.json'))
         self.assertEqual(s['hang'], '')
         self.assertEqual((self.stand_ordner/'current/Slot~1/daten').read_text().count('gespielt'), 1)
+
+    def test_macos_haelt_den_prozess_fest(self):
+        """Auf einem M4 Pro blieb das Spiel nach dem Beenden in macOS haengen, auch nach SIGKILL. Der Starter wartete ohne Ende, und es gab kein Protokoll"""
+        def nach(p):
+            z = ''
+            while '"running"' not in z:
+                z = p.stdout.readline()
+            self.pid = json.loads(z)['pid']
+            for _ in range(600):
+                if any('gespielt' in x.read_text() for x in self.w.glob('Laeufe.noindex/**/Slot~1/daten')):
+                    break
+                time.sleep(.05)
+            time.sleep(1)
+            self.ab = time.monotonic()
+            p.send_signal(signal.SIGINT)
+        code, zeilen, s, text = self.fest('fest', nach)
+        self.assertLess(time.monotonic()-self.ab, 25)
+        self.assertEqual((code, self.art(zeilen, 'hang'), s['ended'], s['exit_code'], s['held_by_macos'], s['hang']), (1, [], 'stopped by you', None, True, ''))
+        self.assertIn('Ended      stopped by you, but macOS held on to its process', text)
+        ende = self.art(zeilen, 'end')
+        self.assertEqual(len(ende), 1)
+        self.assertRegex(ende[0], '^The game was closed, but macOS still holds on to its process.*only goes away when you restart your Mac. You can do that whenever it suits you.$')
+        self.assertFalse(wache.merkdatei(self.lage.orte).exists())                      # und man darf wieder spielen
+        self.assertEqual((self.stand_ordner/'current/Slot~1/daten').read_text().count('gespielt'), 1)
+        self.assertEqual(self.runs(), [])
 
     def test_abbruch_im_ersten_augenblick(self):
         """"Quit game" sofort nach dem Start: Die Begleiter des Spiels sind noch nicht alle da. Es ist trotzdem ein gewoehnliches Ende."""
@@ -1088,6 +1165,116 @@ class Benchmark(Basis):
         lauf.nachholen(self.lage.orte)
         self.assertEqual((self.stand_ordner/'current/Slot~1/daten').read_text(), 'vom 20261224')
         self.assertFalse((self.stand_ordner/'earlier').exists())
+
+
+class ErstNative(Basis):
+    """Ein Update braucht neue Shader: Dann startet das Spiel erst nach "Make native". Ob es so ist, sagt nur die Werkstatt, und die spielt hier bausteine.py"""
+    WARUM = 'Before you play, this Mac has to make new shaders. It takes about 3 min on this Mac.'
+
+    def sagt(self, warum=WARUM, noetig=True, **mehr):
+        werkstatt_legen(self.w, **dict(dict(art='status', noetig=noetig, warum=warum, fassung='f1', gesamt=9), **mehr))
+
+    def gefragt(self):
+        p = self.w/'werkstatt.gefragt'
+        return p.read_text().split() if p.exists() else []
+
+    def los(self, *worte):
+        """(Code, die letzte Meldung, lief das Spiel?), wie im Fenster"""
+        r = sp.run(self.befehl('start', '--version', self.fassung, '--for-app', *worte), capture_output=True, text=True, timeout=60)
+        zeilen = [json.loads(z) for z in r.stdout.splitlines()]
+        return r.returncode, zeilen[-1], bool(self.art(zeilen, 'running'))
+
+    def test_das_spiel_wartet(self):
+        """Im Fenster, auch auf einem Weg am grossen Knopf vorbei, und fuer den Benchmark. Die Auswahl ist trotzdem gemerkt, und nichts wurde angelegt"""
+        self.sagt()
+        soll = dict(art='error', must=True, text=self.WARUM+' Please click "Make native" first.')
+        self.assertEqual(self.los('--log', 'off', '--traffic', '0.8'), (wache.ERST_NATIVE, soll, False))
+        self.assertEqual(self.los('--benchmark', 'x'), (79, soll, False))
+        self.assertEqual(json.loads((self.w/'zustand/auswahl.json').read_text())['traffic'], .8)
+        self.assertEqual((self.runs(), (self.w/'zustand/Session Logs').exists(), self.stand_ordner.exists(), self.gefragt()), ([], False, False, ['stand']*2))
+
+    def test_im_terminal(self):
+        """Derselbe Satz, und wie es dort geht. Vor einem Benchmark fragt dann auch niemand erst, ob es losgehen soll"""
+        self.sagt()
+        for worte in ((), ('--benchmark', 's')):
+            code, text = self.rufen('start', '--version', self.fassung, *worte)
+            self.assertEqual((code, text.count(self.WARUM), text.count('./Start.command shaders all')), (79, 1, 1), text)
+            self.assertNotIn('the result is too low', text)
+        code, text = self.rufen('check', '--version', self.fassung)
+        self.assertEqual((code, self.WARUM in text), (1, True), text)
+        code, text = self.rufen('check', '--version', self.fassung, '--json')
+        self.assertIn(self.WARUM, json.loads(text.splitlines()[-1])['missing'])
+        code, text = self.rufen('shaders', 'status')
+        self.assertEqual((code, text.splitlines()[-1]), (0, self.WARUM), text)
+
+    def test_mit_dem_schalter_startet_es_doch(self):
+        """Fuer die Fehlersuche und fuer Pruefungen. Dann fragt es die Werkstatt gar nicht erst"""
+        self.sagt()
+        self.assertEqual(self.los('--log', 'off', '--skip-native')[::2], (0, True))
+        self.assertEqual(self.gefragt(), [])
+        self.assertRegex(re.sub(r'\s+', ' ', self.rufen('start', '--help')[1]), r'--skip-native start even if this version needs "Make native" first')
+        self.drehbuch('benchmark')
+        self.assertEqual(self.los('--benchmark', 's', '--skip-native')[::2], (0, True))
+
+    def test_nach_einem_haenger_fragt_es_noch_einmal(self):
+        """Ging der Mac mit "M3/M4 Experimental Shader Speedup" aus, schaltet der naechste Start es wieder aus und braucht dann andere Shader. Fehlen die, wartet schon dieser Start"""
+        os.environ['WINMAC_PRUEFUNG_M4'] = '1'          # siehe bausteine.py
+        self.addCleanup(os.environ.pop, 'WINMAC_PRUEFUNG_M4')
+        self.sagt()
+        (self.w/'werkstatt.py').write_text('import json, os\nwith open(os.path.dirname(os.path.abspath(__file__))+"/zustand/auswahl.json") as h:\n    aus = json.load(h)["m5_shaders"] == "off"\n'
+                                           'print(json.dumps(dict(v=1, art="status", noetig=aus, warum=%r*aus, fassung="f1", gesamt=9)))\n' % self.WARUM)      # nur der Satz ohne die Option fehlt
+        for mehr, soll in (((), (79, False)), (('--skip-native',), (0, True))):
+            self.drehbuch('laeuft')
+            p = sp.Popen(self.befehl('start', '--version', self.fassung, '--for-app', '--log', 'off', '--m5-shaders', 'on'), stdout=sp.PIPE, stderr=sp.DEVNULL, text=True, start_new_session=True)
+            while '"running"' not in p.stdout.readline():
+                self.assertIsNone(p.poll())
+            os.killpg(p.pid, signal.SIGKILL)            # der Strom ist weg
+            p.communicate()
+            uebrig(self.w)
+            self.drehbuch('gut')
+            code, letzte, lief = self.los(*mehr)
+            self.assertEqual((code, lief, json.loads((self.w/'zustand/auswahl.json').read_text())['m5_shaders']), (*soll, 'off'), letzte)
+            if not lief:
+                self.assertEqual(letzte, dict(art='error', must=True, text=self.WARUM+' Please click "Make native" first.'))
+
+    def test_wann_es_nicht_wartet(self):
+        """Weiss die Werkstatt nichts, stuerzt sie ab oder fehlt nur etwas, das nicht sein muss, startet das Spiel wie immer"""
+        for mehr in (dict(noetig=False, warum=''), dict(art='error', text='x')):
+            self.sagt(**mehr)
+            self.assertEqual(self.los('--log', 'off')[::2], (0, True), mehr)
+        (self.w/'werkstatt.json').write_text('kaputt')
+        self.assertEqual(self.los('--log', 'off')[::2], (0, True))
+        self.assertEqual(len(self.gefragt()), 2)
+
+    def test_wer_noch_nie_fertig_war_wartet_nicht(self):
+        """Beim ersten Mal empfiehlt es das Fenster nur. Dann kostet es auch keine Zeit: Niemand fragt die Werkstatt"""
+        self.sagt()
+        (self.w/'hybrid/warm/WERKSTATT.json').unlink()
+        self.assertEqual((self.los('--log', 'off')[::2], self.gefragt()), ((0, True), []))
+
+    def test_nach_zwei_fehlern_von_uns(self):
+        """Dann sagt die Werkstatt, dass es ohne geht, und der Start sagt es dazu"""
+        satz = 'You can play without "Make native": it stopped with an error of HybridMac twice in a row.'
+        self.sagt(satz, noetig=False)
+        code, zeilen, _ = self.starten()
+        self.assertEqual((code, self.art(zeilen, 'note').count(satz)), (0, 1), zeilen)
+
+    def test_volle_platte_und_wenn_es_gerade_laeuft(self):
+        """Es bleibt dabei, nur der Satz ist ein anderer: Der Knopf hilft dann noch nicht"""
+        voll = 'That needs 2.6 GB of free space, and 1.2 GB are free. Please free up 1.4 GB more.'
+        self.sagt(voll, hilft='platz')
+        self.assertEqual(self.los(), (79, dict(art='error', must=True, text=voll+' The game itself needs 17 GB of free space to start.'), False))
+        self.sagt('Run Setup.', hilft='setup')
+        self.assertEqual(self.los()[1]['text'], 'Run Setup.')
+        self.sagt(laeuft=True)
+        self.assertEqual(self.los(), (79, dict(art='error', must=True, text='The shaders are being made right now. The game can start when that is done.'), False))
+
+    def test_das_original_wartet_nie(self):
+        """Es hat seine eigenen Shader"""
+        original_bauen(self.w/'zustand')
+        self.sagt()
+        self.fassung = 'original'
+        self.assertEqual((self.los('--log', 'off')[::2], self.gefragt()), ((0, True), []))
 
 
 class Gelernt(unittest.TestCase):
@@ -1463,6 +1650,10 @@ class Wachen(Basis):
 class Merker(Basis):
     def test_laeuft_schon(self):
         self.assertEqual([LAEUFT_SCHON(n) for n in (['launchd'], ['LAUNCHD', 'x'], ['launch'], ['gibt-es.exe'], [])], [True, True, False, False, False])
+        for zeile, laeuft in (('S+   C:\\spiel\\probe.exe', True), ('Rs   /x y/probe.exe', True), ('U    probe.exe', True), ('?N   /x/probe.exe', False), ('?    (probe.exe)', False),
+                              ('UE   /x/probe.exe', False), ('Z    <defunct>', False), ('S    /x/andere-probe.exe', False)):
+            with mock.patch.object(lauf.sp, 'run', lambda *a, **k: sp.CompletedProcess(a, 0, 'Ss   /sbin/launchd\n%s\n' % zeile, '')):
+                self.assertEqual(LAEUFT_SCHON(['probe.exe']), laeuft, zeile)
 
     def test_merkdatei_eines_anderen_pakets_sperrt_bis_zum_neustart(self):
         fremd = self.w/'gemeinsam'
@@ -1546,6 +1737,124 @@ class Merker(Basis):
         p.chmod(0)
         with self.assertRaisesRegex(ValueError, r'read the fixes for water and fog \(korrekturen\.txt\), .* \(code 6\)'):
             zaun.bauen(run, self.lage, self.wahl)
+
+
+class ZweiOrdner(Basis):
+    """Zwei Ordner mit HybridMac nehmen dieselbe Fassung. Nach einem Update in dem einen startete der Starter in dem anderen das neue Programm mit seinen alten Schaltern, auf einem
+    M4 Pro, und niemand merkte es"""
+    NEUER = dict(commit='a'*12, update='2099-01-01-2')
+
+    def setUp(self):
+        super().setUp()
+        self.hier = lauf.protokoll.dieses_update()
+        self.assertTrue(self.hier, 'changes.json names no update')
+
+    def zettel(self, inhalt):
+        (self.w/'hybrid/fassung.json').write_text(inhalt if isinstance(inhalt, str) else json.dumps(inhalt))
+
+    def satz(self):
+        return self.lage.start_fehlt(self.wahl), self.lage.orte.hybrid.starter_zu_alt()[1]
+
+    def test_ein_aelterer_starter_startet_nicht(self):
+        dort = self.w/'Zweiter Ordner'
+        dort.mkdir()
+        self.zettel(dict(self.NEUER, ordner=str(dort)))
+        self.assertRegex(self.satz()[0], r'^This HybridMac is older \(update %s\) than the program it would start \(2099-01-01-2\).* Click "Check for updates"\.$' % self.hier)     # dort ist nichts mehr
+        (dort/'Start.command').write_text('')
+        code, zeilen, run = self.starten()
+        fehler = self.art(zeilen, 'error')
+        self.assertEqual((code, run, self.art(zeilen, 'running'), len(fehler)), (1, None, [], 1), zeilen)
+        self.assertIn('Quit it and open Start.command in %s: ' % str(dort).replace(str(Path.home()), '~'), fehler[0])
+        start = json.loads(self.rufen('state', '--json')[1].splitlines()[-1])['start']
+        self.assertEqual((start['ok'], start['reason']), (False, fehler[0]))
+        self.wahl = dict(self.wahl, version='original')       # das hat mit unserer Fassung nichts zu tun
+        self.assertNotIn('older', self.satz()[0])
+
+    def test_kein_falscher_alarm(self):
+        for was in (dict(commit='a'*12), dict(commit='a'*12, update=self.hier), dict(commit='a'*12+'-123456', update=self.hier), dict(commit='a'*12, update='2026-12-01'), dict(update=''),
+                    dict(update=None), dict(update='next'), dict(update=[1]), 'kaputt', '[]', '{}'):
+            self.zettel(was)
+            self.assertEqual(self.satz(), ('', ''), was)
+        (self.w/'hybrid/fassung.json').unlink()                # selbst gebaut und hingelegt
+        self.assertEqual(self.satz(), ('', ''))
+        self.zettel(self.NEUER)
+        self.assertNotEqual(self.satz(), ('', ''))
+        for liste in (None, 'x', '{}', '[]', '{"updates": []}', '{"updates": [{"id": "soon"}]}', '{"updates": [{"id": null}]}'):     # und wenn dieser Starter nicht weiss, woher er kommt
+            p = self.w/'changes.json'
+            p.unlink(missing_ok=True)
+            if liste:
+                p.write_text(liste)
+            with mock.patch('kern.orte.UPDATES', p):
+                self.assertEqual(self.satz(), ('', ''), liste)
+
+    def test_nummern(self):
+        reihe = ['2026-12-28', '2026-12-28-2', '2026-12-28-9', '2026-12-28-10', '2026-12-29', '2027-01-02']
+        for i, eigene in enumerate(reihe):
+            with mock.patch('kern.orte.dieses_update', lambda: eigene):
+                for j, andere in enumerate(reihe):
+                    self.zettel(dict(self.NEUER, update=andere))
+                    self.assertEqual(bool(self.satz()[0]), j > i, (eigene, andere))
+
+    def test_ein_bau_mit_eigenen_aenderungen_bekommt_nur_einen_satz(self):
+        """Und das Log nennt beide"""
+        self.zettel(dict(self.NEUER, commit='a'*12+'-123456'))
+        code, zeilen, _ = self.starten('--log', 'on')
+        self.assertEqual((code, len([z for z in self.art(zeilen, 'note') if z.startswith('This HybridMac is older')])), (0, 1), zeilen)
+        with zipfile.ZipFile(next(z for z in zeilen if z['art'] == 'log')['log']['path']) as paket:
+            s, text = json.loads(paket.read('summary.json')), paket.read('summary.txt').decode()
+        self.assertEqual((s['version']['commit'], s['version']['update'], s['launcher']['update']), ('a'*12+'-123456', '2099-01-01-2', self.hier))
+        if s['launcher']['commit']:                             # sonst kam dieser Ordner ohne Git-Daten
+            for was in (text, '\n'.join(bericht.eckdaten(s))):
+                self.assertRegex(was, r'\nNOT A PAIR The launcher is older than the program, so it may have set wrong switches\.\n'
+                                      r'Version    Hybrid, build a{12}-123456, update 2099-01-01-2\nLauncher   build [0-9a-f]{12,}, update '+re.escape(self.hier)+r'\n')
+
+    def test_ein_fenster_aus_einer_anderen_fassung(self):
+        """/Applications/HybridMac.app kann aelter sein als der Ordner, zu dem es gehoert. Das Fenster sagt, aus welchem Quelltext es ist, und das Log, ob das passt"""
+        ort = self.w/'app'
+        ort.mkdir()
+        (ort/'A.swift').write_text('1')
+        summe = quelle.quelle(ort)
+        self.assertRegex(summe, r'^[0-9a-f]{12}$')
+        wie = lambda **e: quelle.vom_fenster(dict(e, HOME='x'), ort)
+        self.assertEqual([wie(), wie(WINMAC_HYBRID_BUTTONS='amd'), wie(WINMAC_HYBRID_BUTTONS='amd', WINMAC_HYBRID_WINDOW=summe), wie(WINMAC_HYBRID_BUTTONS='amd', WINMAC_HYBRID_WINDOW='')],
+                         ['', 'other', 'same', 'other'])
+        for tun in (lambda: (ort/'A.swift').write_text('2'), lambda: (ort/'A.swift').write_text('1') and (ort/'B.swift').write_text(''), lambda: (ort/'B.swift').rename(ort/'C.swift')):
+            tun()
+            self.assertEqual(wie(WINMAC_HYBRID_WINDOW=summe), 'other')
+            self.assertNotEqual(quelle.quelle(ort), summe)
+        app = Path(quelle.__file__).resolve().parents[1]/'app'
+        self.assertIn('plutil -insert HybridMacSource -string "$(/usr/bin/python3 -I -B -S "$ROOT/tools/starter/kern/quelle.py")"', (app/'build.sh').read_text())
+        kern = (app/'Core.swift').read_text()
+        self.assertIn('forInfoDictionaryKey: "HybridMacSource"', kern)
+        self.assertIn('"WINMAC_HYBRID_WINDOW": Core.source', kern)
+        self.assertEqual(sp.run([sys.executable, '-I', '-B', '-S', quelle.__file__], capture_output=True, text=True).stdout, quelle.quelle()+'\n')
+        s = dict(version=dict(name='Hybrid', commit='a'*12, update='2026-12-28'))
+        zeilen = lambda **x: [z for z in bericht.fassungs_zeilen(dict(s, launcher=x))]
+        self.assertEqual(zeilen(commit='a'*12, update='2026-12-28', note='', window='same'),
+                         ['Version    Hybrid, build aaaaaaaaaaaa, update 2026-12-28', 'Launcher   build aaaaaaaaaaaa, update 2026-12-28, with its own window'])
+        self.assertEqual([z[:21] for z in zeilen(commit='', update='', note='', window='other')], ['NOT A PAIR The window', 'Version    Hybrid, bu'])
+        self.assertEqual(bericht.fassungs_zeilen(dict(version=dict(name='Hybrid', commit=''))), ['Version    Hybrid'])       # ein Log von frueher
+
+    def test_was_das_log_dazu_sagt(self):
+        p, sagt = lauf.protokoll, lambda *x: lauf.protokoll.verschieden(*(dict(commit=c, update=u) for c, u in x))
+        self.assertEqual({sagt(('a'*12+eigen, u), ('a'*n, u)) for eigen in ('', '-123456') for n in (12, 14) for u in ('', '2026-12-28')}, {''})
+        self.assertEqual({sagt(('', '2099-01-01'), ('b'*12, '2026-12-28')), sagt(('a'*12, '2099-01-01'), ('', '2026-12-28')), p.verschieden({}, {})}, {''})
+        for programm, starter, wort in (('2026-12-28-4', '2026-12-28', 'older than'), ('2026-12-28', '2026-12-28-4', 'newer than'), ('2026-12-28', '2026-12-28', 'from another version'), ('', '2026-12-28', 'from another version')):
+            self.assertIn('The launcher is '+wort, sagt(('a'*12, programm), ('b'*12, starter)))
+
+    def test_das_log_nennt_die_fassungen_vom_start(self):
+        """Kam der Start vor einem Update und das Packen danach, stimmten sonst weder Programm noch Vergleich"""
+        self.zettel(dict(commit='c'*12, update='2026-12-01'))
+        f = lauf.protokoll.fassungen(self.lage.orte, 'hybrid')
+        self.zettel(self.NEUER)
+        run = self.w/'20261224-100000-000000_Hybrid_1'
+        run.mkdir()
+        (run/'Spiel.log').write_text('')
+        for fassungen, programm, satz in ((dict(f, starter=dict(commit='d'*12, update=self.hier)), 'c'*12, 'The launcher is newer than the program'), (None, 'a'*12, '')):      # None: ein Lauf von frueher
+            (run/'Start.json').write_text(json.dumps(dict(wahl=self.wahl, geraet=GERAET, fassungen=fassungen)))
+            with zipfile.ZipFile(lauf.protokoll.packen(run, self.lage.orte)['path']) as paket:
+                s = json.loads(paket.read('summary.json'))
+            self.assertEqual((s['version']['commit'], s['launcher']['note'].split(',')[0]), (programm, satz))
 
 
 if __name__ == '__main__':

@@ -13,7 +13,7 @@ from pathlib import Path
 STARTER = Path(__file__).resolve().parents[1]
 REPO = STARTER.parents[1]
 sys.path.insert(0, str(STARTER))
-from kern import nachher, optionen as o, profile, umgebung as u, wache  # noqa: E402
+from kern import lauf, nachher, optionen as o, profile, protokoll, umgebung as u, wache  # noqa: E402
 from kern.lage import Lage                                      # noqa: E402
 from kern.orte import SCHUTZ, Orte                              # noqa: E402
 
@@ -112,8 +112,21 @@ class Belege(unittest.TestCase):
         self.assertIn('hd_put(t, "call %u | %u | %u | %u | %s | "', text)
         self.assertIn('strpbrk(is, "/\\\\") ? "<path>" : is + 1', text)      # kein Pfad: Darin steht der Name des Benutzerordners
 
+    def test_tabelle_des_vergleichs(self):
+        """Die Bruecke schreibt die Tabelle zu "trial compare" so, wie der Starter sie liest. Die Woerter fuer die Arten, die der Starter nennt, kennt sie auch"""
+        text = lesen('tools/metal/bridge', endung='ray-start.h')
+        fuellen = lambda form, *werte: form.replace('llu', 'd').replace('%g', '%d') % werte
+        kopf, reihe, ende = ''.join(re.search(r'"(\[winmac-trial\] table %d \(%s\):[^"]*)"', text)[1]), re.search(r'"(\[winmac-trial\]   %s: dropouts[^"]*)"\s*"([^"]*)"', text), re.search(r'"(\[winmac-trial\] table %d ends)', text)[1]
+        v = protokoll.Vergleich()
+        for z in (fuellen(kopf, 4, 'the end', 2, 30), fuellen(reihe[1]+reihe[2], 'start1+nochain', 3, 1, 12.5, 700, 2, 1, 1.5, 40, 5, 6, 7, ' | out').replace('\\n', '\n'), fuellen(ende, 4)):
+            v.zeile(z.encode())
+        self.assertEqual(v.letzte, dict(when='the end', ways=[dict(way='start1+nochain', dropouts=3, without_error=1, seconds=12.5, pictures=700, out=True,
+                                                                   first_seconds=dict(dropouts=2, without_error=1, seconds=1.5, pictures=40))]))
+        for wort in re.split('[,+]', u.VERSUCHE['compare'][0]['WINMAC_M4_TRIAL'].partition(':')[2]):
+            self.assertIn('{ "%s", ' % wort, text)
+
     def test_schutz_steht_in_der_bruecke(self):
-        text = lesen('tools/macos', endung='metal-bridge.sh')
+        text = lesen('tools/macos', endung='metal-bridge.sh')+lesen('tools/metal/bridge', endung='new-queue.h')
         self.assertEqual([n for n in (*SCHUTZ, *u.WEITER, 'WINMAC_SHADER_HINWEIS', *(z.decode() for z in (wache.URTEILT, wache.WEITER, wache.OHNE_STRAHLEN))) if n not in text], [])
         self.assertIn('WINMAC_M4_ERHOLUNG', lesen('crates/winmac-gpu/src/metal', endung='recovery.rs'))
 
@@ -238,8 +251,9 @@ class Belege(unittest.TestCase):
 
     def test_kleine_pruefungen_der_bruecke(self):
         """Mausrad, Fokus und Tasten nach dem Zurueckkommen, die Abstaende der Zwischenbilder, was nach einem Fehler der Karte gilt und im Protokoll steht, die Rechnung fuer HDR, wohin
-        unsere Kerne fuer das Netz von FSR 4 und seine schnelleren Schritte kommen, die Bewegung der Wolken, wann die Karte geweckt wird und wie AMDs Zwischenbilder aus ihrem Ordner gelesen werden, ohne Fenster, Zeiger und Karte"""
-        for name in ('mouse-events', 'fg-spacing', 'gpu-error', 'hang-log', 'hdr-math', 'net-ways', 'wide-post', 'wake', 'handoff-gate', 'redstone-net', 'fg-pacing', 'cloud-motion'):
+        unsere Kerne fuer das Netz von FSR 4 und seine schnelleren Schritte kommen, die Bewegung der Wolken, wann die Karte geweckt wird, wann ein Auftrag zu ihr geht, was nach einem verlorenen gilt, die
+        Arten, Strahlen zu verfolgen, der Zaehler der Bildrate und wie AMDs Zwischenbilder aus ihrem Ordner gelesen werden, ohne Fenster, Zeiger und Karte"""
+        for name in ('mouse-events', 'fg-spacing', 'gpu-error', 'hang-log', 'hdr-math', 'net-ways', 'wide-post', 'wake', 'handoff-gate', 'ray-start', 'lost-block', 'new-queue', 'old-queue', 'fps-counter', 'redstone-net', 'fg-pacing', 'cloud-motion'):
             r = sp.run(['/bin/sh', REPO/('tools/macos/tests/%s.sh' % name)], capture_output=True, text=True)
             self.assertEqual(r.returncode, 0, name+': '+r.stdout+r.stderr)
 
@@ -291,6 +305,22 @@ class Texte(unittest.TestCase):
         self.assertIn('click **Make native** once', guide[guide.index('## Updates'):])
         self.assertIn('needed once per Mac, and after an update once more', guide)
         self.assertIn('After an update click it once more', ' '.join((REPO/'README.md').read_text(encoding='utf-8').split()))
+
+    def test_wann_das_spiel_wartet(self):
+        """Braucht ein Update neue Shader, startet das Spiel erst danach. Was die Anleitungen dazu sagen, stimmt mit dem Quelltext ueberein: Knopf, Schalter, Code und Zahlen"""
+        guide, readme, starter, werkstatt = (' '.join((REPO/n).read_text(encoding='utf-8').split()) for n in ('GUIDE.md', 'README.md', 'tools/starter/README.md', 'tools/shader-werkstatt/README.md'))
+        quelle = (REPO/'tools/shader-werkstatt/werkstatt.py').read_text(encoding='utf-8')
+        self.assertIn('the big button is **Make native** instead of **Start game** until they are ready', guide)
+        self.assertIn('the big button is **Make native** until they are ready', readme)
+        self.assertIn('The game itself needs %d GB of free space to start.' % round(lauf.FREI/1e9), guide)
+        self.assertIn('`start` says it and ends with code %d.' % wache.ERST_NATIVE, starter)
+        self.assertIn('(%d means: locked until the Mac was restarted.)' % wache.GESPERRT, starter)
+        self.assertIn('--skip-native', starter)
+        zahl = re.search(r'^FREI_NACH = (\d+) ', quelle, re.M)[1]          # wer sie aendert, aendert auch die drei Anleitungen
+        self.assertEqual((zahl, '`FREI_NACH = %s` in `werkstatt.py`' % zahl in werkstatt), ('2', True))
+        for text in (guide, starter, werkstatt):
+            self.assertIn('twice in a row', text)
+        self.assertIn('The first time %s GB have to be free.' % re.search(r'^PLATZ_NEU, PLATZ_WEITER = (\d+), ', quelle, re.M)[1], werkstatt)
 
     def test_zwischenbilder_nicht_versprochen(self):
         """Solange der Starter sie ungeprueft nennt, sagen es README und GUIDE auch, und kein Text verspricht ein ruhigeres Bild"""

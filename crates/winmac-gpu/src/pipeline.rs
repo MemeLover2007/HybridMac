@@ -553,6 +553,8 @@ impl Shader {
                     let keep = (crate::mac_switches::rect_direct_vs()
                         && self.stage == "vertex"
                         && done.0.is_ok())
+                        // For [`with_locks`].
+                        || crate::hair_order::goes(&self.full_hash)
                         || (link_mesh_outputs()
                             && done.0.as_ref().is_ok_and(|t| {
                                 self.stage == "pixel"
@@ -849,7 +851,9 @@ fn translate(
     // mac (`WINMAC_HALVES_LDS_ORDER`): the few with an exact order for group memory get it.
     let done = if stage == "compute" { crate::group_order::translation(container, options, done) } else { done };
     // mac (`WINMAC_HAIR_ATOMIC64`): one that comes out with locks and needs none, without them.
-    let (host, cached) = crate::hair_atomic::translation(container, options, done);
+    let done = crate::hair_atomic::translation(container, options, done);
+    // mac (`WINMAC_HAIR_ORDER`): a pixel program that still comes out with locks, in the GPU's raster order.
+    let (host, cached) = crate::hair_order::translation(stage, container, options, done);
     crate::corrections::said(|| blake3::hash(container).to_hex()[..16].to_owned());
     (host.and_then(|host| with_resources(container, host)), cached)
 }
@@ -913,6 +917,28 @@ pub(crate) fn replaced(s: &Arc<Shader>) -> Option<Arc<Shader>> {
         .or_insert_with(|| {
             let (host, _) = crate::shader_replace::apply(&s.hash, s.stage, &translated.complete())?;
             Some(s.with_translation(Translated { host, packed: None, used: translated.used.clone(), format: translated.format }))
+        })
+        .clone()
+}
+
+/// mac (`WINMAC_HAIR_ORDER`): the shader `s`, whose 64-bit image atomics go in order, as it is without the switch: with its locks.
+/// For a pipeline that can have no order (`crate::hair_order`).
+#[cfg(windows)]
+pub(crate) fn with_locks(s: &Shader) -> Option<Arc<Shader>> {
+    static WITH: Mutex<Option<HashMap<[u8; 32], Option<Arc<Shader>>>>> = Mutex::new(None);
+    let mut with = WITH.lock().unwrap_or_else(|e| e.into_inner());
+    with.get_or_insert_with(HashMap::new)
+        .entry(s.full_hash)
+        .or_insert_with(|| {
+            let container = match s.from_disk().ok()? {
+                Some(bytes) => bytes,
+                None => s.container.lock().unwrap_or_else(|e| e.into_inner()).clone(),
+            };
+            let (host, _) = match s.active_translation_options(&container) {
+                Some(options) => crate::shader_cache::host_shader_with(&container, options),
+                None => crate::shader_cache::host_shader(&container),
+            };
+            Some(s.with_translation(with_resources(&container, host.ok()?).ok()?))
         })
         .clone()
 }
@@ -1103,7 +1129,7 @@ struct LinkedPair {
 }
 
 #[cfg(windows)]
-type LinkedKey = ([u8; 32], Option<[u8; 32]>);
+type LinkedKey = ([u8; 32], Option<[u8; 32]>, bool);
 
 #[cfg(windows)]
 impl Shader {
@@ -1468,8 +1494,18 @@ pub(crate) fn translate_linked(
     ms: &Shader,
     ps: Option<&Shader>,
 ) -> Option<(Arc<Shader>, Option<Arc<Shader>>)> {
+    translate_linked_with(ms, ps, false)
+}
+
+/// [`translate_linked`]; with `locks` a pixel program whose 64-bit image atomics go in order has its locks (`crate::hair_order`).
+#[cfg(windows)]
+pub(crate) fn translate_linked_with(
+    ms: &Shader,
+    ps: Option<&Shader>,
+    locks: bool,
+) -> Option<(Arc<Shader>, Option<Arc<Shader>>)> {
     static LINKED: Mutex<Option<HashMap<LinkedKey, Option<LinkedPair>>>> = Mutex::new(None);
-    let key = (ms.full_hash, ps.map(|p| p.full_hash));
+    let key = (ms.full_hash, ps.map(|p| p.full_hash), locks);
     if let Some(hit) = LINKED
         .lock()
         .unwrap_or_else(|e| e.into_inner())
@@ -1550,7 +1586,11 @@ pub(crate) fn translate_linked(
     // mac (`WINMAC_HAIR_ATOMIC64`): a pixel program that needs no locks alone needs none beside its mesh program.
     let own_atomics = crate::hair_atomic::on()
         && ps.is_some_and(|p| p.translated().is_some() && crate::hair_atomic::is_own(&p.full_hash));
-    let pixel_options = if own_atomics { crate::hair_atomic::own_options(pixel_options) } else { pixel_options };
+    // mac (`WINMAC_HAIR_ORDER`): and one that goes in order alone does so beside its mesh program.
+    let in_order = !locks
+        && crate::hair_order::on()
+        && ps.is_some_and(|p| p.translated().is_some() && crate::hair_order::goes(&p.full_hash));
+    let pixel_options = if own_atomics || in_order { crate::hair_atomic::own_options(pixel_options) } else { pixel_options };
     // Both are translated alone by now, so nothing of theirs moves to disk meanwhile. And what
     // is there is read before the cache is asked: a pair that fails only for want of its bytes
     // would be kept as one that does not translate.
@@ -1585,6 +1625,7 @@ pub(crate) fn translate_linked(
             (load_stage(ms, &mesh_disk), ps.map(|p| load_stage(p, &pixel_disk)))
         },
     );
+    let translated = if in_order { translated.and_then(crate::hair_order::pair) } else { translated };
     crate::corrections::said(|| format!("{} {}", ms.hash, ps.map_or("", |p| p.hash.as_str())));
     if linked_m5 && translated.is_ok() && (mesh_options.m5_exact || pixel_options.m5_exact) {
         let n = LINKED_M5_COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
@@ -2655,7 +2696,7 @@ impl Prebuild {
             return Err("native Metal unavailable".to_owned());
         }
         let device = crate::metal::metal().ok_or_else(|| "no device".to_owned())?;
-        let mut state = metal::MetalPipeline::new(&self.shaders, self.graphics.as_deref(), None)
+        let mut state = metal::MetalPipeline::new(&self.shaders, self.graphics.as_deref(), None, false)
             .ok_or_else(|| "Metal state refused".to_owned())?;
         let valid = state.handle != 0;
         // The regular drop implementation retires handles after later game

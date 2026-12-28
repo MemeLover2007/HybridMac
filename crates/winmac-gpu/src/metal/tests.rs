@@ -2790,6 +2790,102 @@ fn a_bottom_level_of_decoded_inputs_traces_as_one_of_plain_inputs_does() {
     m.release(counts.handle);
 }
 
+/// `WINMAC_M4_VIS_ALIAS=3`: every byte of the title's memory that a build reads is noted, whether the build reads it itself, a pass
+/// that decodes it, or the copy of the positions; and so is where the title wants the answer about its size, as written.
+#[test]
+fn what_a_build_reads_and_where_its_answer_goes_is_noted() {
+    use super::given::{self, Use};
+    use crate::rt::{Described, Geometry, Job};
+    let name = "what_a_build_reads_and_where_its_answer_goes_is_noted";
+    let Some(m) = bridge(name) else { return };
+    let _one = given::alone();
+    rt::switches_for_test(4);
+    assert!(rt::positions_for_test(64), "the positions' pool");
+    let memory = Memory::new(1 << 20);
+    memory::wrap(memory.at as usize, memory.len);
+    let base = memory.at as u64;
+    // Each byte has a second address, which nobody was given.
+    let (own, second) = (memory::translate(base, 1 << 20).expect("wrapped").gpu, 0xa30_0000_0000u64);
+    given::fresh(second, 1 << 20);
+    given::shown_twice(0x7100_0000_0000, second, std::iter::once((own, 1 << 20)));
+    let put = |at: usize, bytes: &[u8]| memory.bytes()[at..at + bytes.len()].copy_from_slice(bytes);
+    let mut noise = Lcg(11);
+    // A square of plain floats with 16-bit indices, one without, and one with quantised positions and packed indices.
+    let (vb, ib, bare_vb, packed_ib, quantised_vb, ask) = (0x1000usize, 0x2010usize, 0x3000usize, 0x4000usize, 0x5020usize, 0x8_0008usize);
+    let corners: [[f32; 3]; 6] = [[0.0, 0.0, 0.5], [1.0, 0.0, 0.5], [0.0, 1.0, 0.5], [1.0, 0.0, 0.5], [1.0, 1.0, 0.5], [0.0, 1.0, 0.5]];
+    for (v, p) in corners.iter().enumerate() {
+        put(ib + 2 * v, &(v as u16).to_le_bytes());
+        for (c, f) in p.iter().enumerate() {
+            put(vb + 12 * v + 4 * c, &f.to_le_bytes());
+            put(bare_vb + 12 * v + 4 * c, &f.to_le_bytes());
+        }
+    }
+    let q: Vec<[u32; 3]> = vec![[0, 0, 1], [100, 0, 1], [100, 100, 1], [0, 100, 1]];
+    put(quantised_vb - 32, &quantised_buffer([2.0, 0.0, 0.0], 2, [0.01, 0.01, 0.5], &q, 8, &mut noise));
+    put(packed_ib, &packed_buffer(&[0], &[(0, [0, 1, 2]), (0, [3, 4, 5])], &[0, 1, 2, 0, 2, 3], &mut noise));
+    let packed_len = crate::bvh::packed_indices(base + packed_ib as u64);
+    let geometry = |formats: (u32, u32), counts: (u32, u32), ib: usize, vb: usize, stride: u64, lens: (u64, u64)| Geometry {
+        described: Described {
+            flags: 1,
+            index_format: formats.0,
+            vertex_format: formats.1,
+            transform: 0,
+            indices: counts.0,
+            vertices: counts.1,
+            ib: if ib == 0 { 0 } else { base + ib as u64 },
+            vb: base + vb as u64,
+            stride,
+            swap: false,
+        },
+        vertex_len: lens.0,
+        index_len: lens.1,
+        transform: None,
+    };
+    let (first, second_dest) = (base + 0xF_0000, base + 0xF_1000);
+    let jobs = vec![
+        Job {
+            dest: first,
+            top: false,
+            flags: 2,
+            count: 2,
+            geometries: vec![geometry((57, 6), (6, 6), ib, vb, 12, (72, 12)), geometry((0, 6), (0, 6), 0, bare_vb, 12, (72, 0))],
+            instances: Vec::new(),
+        },
+        Job { dest: second_dest, top: false, flags: 0, count: 1, geometries: vec![geometry((53, 16), (6, 4), packed_ib, quantised_vb, 8, (32, packed_len))], instances: Vec::new() },
+    ];
+    let mut s = Stream::default();
+    let (kept, _pins) = memory::collecting(|| {
+        let mut kept = rt::record_jobs(m, &mut s, jobs, false);
+        kept.extend(rt::answer(&mut s, &[(first, base + ask as u64)], &mut Vec::new()));
+        kept
+    });
+    rt::switches_for_test(0);
+    let (words, bytes, ..) = s.all_for_test();
+    assert_eq!(memory::not_noted(&words, &bytes), []);
+    let places = [
+        ("positions", vb, 72u64, false),
+        ("indices", ib, 12, false),
+        ("positions without indices", bare_vb, 72, false),
+        ("packed indices", packed_ib, packed_len, false),
+        ("quantised positions", quantised_vb, 32, false),
+        ("the answer", ask, 4, true),
+    ];
+    for (what, at, len, writes) in places {
+        let (at, last) = (at as u64, at as u64 + len - 1);
+        assert_eq!([at, last, last / 16 * 16 + 16].map(|at| given::marked(own + at)), [true, true, false], "{what}");
+        given::mark(second + last, 1, Use::Counts);
+        assert_eq!(given::clash(own + last, 1), writes, "{what}");
+        given::mark(second + at, 1, Use::To);
+        assert!(given::clash(own + at, 1), "{what}");
+    }
+    let serial = m.submit(&mut s).expect("submit");
+    assert!(m.wait(serial, Duration::from_secs(20)) >= serial, "the GPU did not finish");
+    assert_eq!(m.errors(), 0);
+    drop(kept);
+    given::shown_once(0x7100_0000_0000);
+    memory::unwrap(memory.at as usize, 0);
+}
+
 /// `WINMAC_METAL_RT`: title memory a build or a decode pass names can be unmapped between
 /// The title's call and its list's submission; the address then resolves to the layer's
 /// scratch buffer (`memory::resolve`), 1 MiB of whatever was last written there. The bridge
@@ -3925,6 +4021,7 @@ fn mach_vm_cross_slice_and_scattered_spans() {
     };
     let dst_va = alloc(2 * PAGE);
     let dst = m.wrap(dst_va as *const u8, 2 * PAGE).expect("wrap dst");
+    let _one = super::given::alone();
 
     let blit_check = |place: super::memory::Place, expected_a: u32, expected_b: u32, label: &str| {
         let mut s = super::Stream::default();
@@ -3946,7 +4043,9 @@ fn mach_vm_cross_slice_and_scattered_spans() {
         (in_va as *mut u32).write_volatile(0x1111_2222);
         ((in_va + PAGE) as *mut u32).write_volatile(0x3333_4444);
     }
+    assert!(super::given::none());
     super::memory::wrap_mach_vm_slice(in_va, PAGE, sec.clone(), 0);
+    assert!(!super::given::none(), "which buffers show the pages is not known yet");
     super::memory::wrap_mach_vm_slice(in_va + PAGE, PAGE, sec.clone(), PAGE);
     let in_place = super::memory::translate(in_va as u64, (2 * PAGE) as u64).expect("in-slice span");
     blit_check(in_place, 0x1111_2222, 0x3333_4444, "in-slice");

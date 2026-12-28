@@ -1,4 +1,18 @@
 {"v": 1, "updates": [
+ {"id": "2026-12-28-6",
+  "changes": [
+   {"text": "Textures are as sharp as the game wants them: roads, cloth, lettering.", "chips": "all"}],
+  "recommended": {"chips": "all", "why": "Textures are as sharp as the game wants them, on every chip and at every resolution."}},
+ {"id": "2026-12-28-5",
+  "changes": [
+   {"text": "The game now waits for Make native if new shaders matter: this time on an M1 or M2, and if yours are from before 2026-12-28-3.", "chips": "all"},
+   {"text": "M1 and M2: hair, leaves and fences hold the chip up far less. Tell us.", "chips": ["M1", "M2"]},
+   {"text": "M3 and M4: a tester's M4 Pro had no stop in 38 minutes, before 11 in 30.", "chips": ["M3", "M4"]},
+   {"text": "After a stop the game goes on more often, or it closes by itself.", "chips": "all"},
+   {"text": "Where missions crashed on one M5, the game can go on. Share the log.", "chips": "all"},
+   {"text": "Fixed: a crash in the first seconds, and HDR off with two screens.", "chips": "all"},
+   {"text": "The frame counter also shows the total with frame generation.", "chips": "all"}],
+  "recommended": {"chips": "all", "why": "M1 to M4: it may end or shorten stops of the graphics chip. Every chip: the game goes on more often after one."}},
  {"id": "2026-12-28-4",
   "changes": [
    {"text": "M1 to M4: a value once set in the Terminal (\"alias 1\") no longer turns off part of what we do against hangs.", "chips": ["M1", "M2", "M3", "M4"]}],

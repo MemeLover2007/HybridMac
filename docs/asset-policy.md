@@ -21,7 +21,10 @@ runs, and the repository never carries the title's files.
 
 Remarks in the published WinMac name some of the title's shaders, by name or by
 a number. This fork leaves those as they are and adds none: the gate refuses
-every new one, whole or shortened.
+every new one, whole or shortened. Where it had to tell
+seventeen programs from the rest, as they keep their bounds checks,
+`crates/winmac-gpu/src/pipeline/keep_bounds.rs` has a 32-bit check number of each
+one's hash, not the hash, and nothing of the program itself.
 
 You supply your own legally obtained copy of the title. WinMac reads it from
 `game_dir` in `winmac.toml` and writes derived data to `cache_dir`; both live

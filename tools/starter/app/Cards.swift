@@ -314,11 +314,11 @@ struct ShaderCard: View {
             } else {
                 let shaders = starter.shaders, done = shaders?.done == true
                 if let shaders, shaders.total > 0 {
-                    Fact(kind: done || shaders.faster == true ? .fine : .waiting, text: shaders.count).frame(minHeight: Look.Card.row)
-                    // "All but a few" are not counted yet, and an empty bar would say the opposite.
-                    if shaders.ready > 0 || shaders.small != true { bar(Double(done ? shaders.total : shaders.ready) / Double(shaders.total)) }
+                    Fact(kind: done || shaders.faster == true && !shaders.butFew ? .fine : .waiting, text: shaders.count).frame(minHeight: Look.Card.row)
+                    // An empty bar would say the opposite of "All but a few", and a full one that nothing is missing.
+                    if !shaders.butFew { bar(Double(done ? shaders.total : shaders.ready) / Double(shaders.total)) }
                 }
-                if let shaders, !shaders.hint.isEmpty { Caption(shaders.hint) }
+                if let shaders, !shaders.hint.isEmpty, !starter.mustPrepare { Caption(shaders.hint) }       // then the strip says it
                 Line().padding(.vertical, Look.Card.note)
                 HStack(alignment: .top, spacing: Look.Card.columns) {
                     work("Translates the shaders of your own copy of the game for exactly this graphics chip. Nothing leaves this Mac.") {
@@ -328,7 +328,7 @@ struct ShaderCard: View {
                         Button("Prewarm") { starter.prepareShaders(all: false) }
                     }
                 }
-                .disabled(shaders?.ok != true || starter.busy)
+                .disabled(shaders?.ok != true || starter.busy || starter.noRoom)
             }
         }
         .monospacedDigit()
@@ -348,15 +348,17 @@ struct ShaderCard: View {
 // MARK: Performance
 
 struct BenchmarkCard: View {
+    @Environment(Starter.self) private var starter
     @Held private var asking = false
     let benchmark: Status.Benchmark
 
     var body: some View {
+        let reason = benchmark.reason.isEmpty && starter.mustPrepare ? "Please click \"Make native\" first." : benchmark.reason
         Card(title: "Benchmark") {
             Caption("How fast is this Mac? 4 minutes with a save and settings that are the same for everyone, so the numbers can be compared.")
             HStack(spacing: Look.Card.gap) {
-                Button("Benchmark…", systemImage: "stopwatch") { asking = true }.fixedSize().disabled(!benchmark.reason.isEmpty)
-                if !benchmark.reason.isEmpty { Caption(benchmark.reason) }
+                Button("Benchmark…", systemImage: "stopwatch") { asking = true }.fixedSize().disabled(!reason.isEmpty)
+                if !reason.isEmpty { Caption(reason) }
             }
             .frame(minHeight: Look.Card.row).padding(.top, Look.Card.part)
         }

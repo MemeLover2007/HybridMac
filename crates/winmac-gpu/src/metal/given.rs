@@ -881,17 +881,72 @@ fn survey() {
     }
 }
 
-/// Takes what is said for `=3` off every command in the `words` of a submission.
-pub(crate) fn widen(words: &mut [u64]) {
-    let mut at = 0;
+/// Takes what is said for `=3` off every command in the `words` of a submission. How many said something.
+pub(crate) fn widen(words: &mut [u64]) -> u64 {
+    let (mut at, mut said) = (0, 0);
     while let Some(word) = words.get_mut(at) {
+        said += u64::from(*word & Stream::NEAR != 0);
         *word &= !Stream::NEAR;
         let len = (*word >> 16 & 0xffff) as usize;
         if len == 0 {
-            return;
+            break;
         }
         at += len;
     }
+    said
+}
+
+thread_local! {
+    /// [`widened_here`].
+    static HERE: std::cell::Cell<[u32; 2]> = const { std::cell::Cell::new([0; 2]) };
+}
+
+/// How often [`widen`] ran on this thread since it was last asked: for a batch, because of a new clash; for a list at other addresses.
+pub(super) fn widened_here() -> [u32; 2] {
+    HERE.take()
+}
+
+/// What the words of a submission asked the library for, for the log, should it be lost.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct Wanted {
+    /// The barriers in them, the title's and those between its lists, and how many of them have the option.
+    pub(super) barriers: u32,
+    pub(super) with: u32,
+    /// This library's own commands ([`named`]) that have it before and behind them.
+    pub(super) commands: u32,
+    /// Whether it begins with the option.
+    pub(super) begins: bool,
+    /// [`widened_here`] of all that was put together for it.
+    pub(super) widened: [u32; 2],
+}
+
+/// What `words` ask for, as they go to the library ([`start`]); nothing with another value of the switch.
+pub(super) fn wanted(words: &[u64], widened: [u32; 2]) -> Option<Wanted> {
+    let first = *words.first().filter(|_| on())?;
+    let begins = first & Stream::START_WIDE != 0 || first & Stream::START_NEAR == 0;
+    let mut wanted = Wanted { begins, widened, ..Wanted::default() };
+    let mut at = 0;
+    while let Some(word) = words.get(at) {
+        let (kind, with) = (word & 0xffff, u32::from(word & Stream::NEAR == 0));
+        if kind == Kind::Barrier as u64 {
+            wanted.barriers += 1;
+            wanted.with += with;
+        } else if kind < 64 && NAMED >> kind & 1 != 0 {
+            wanted.commands += with;
+        }
+        match (word >> 16 & 0xffff) as usize {
+            0 => break,
+            len => at += len,
+        }
+    }
+    Some(wanted)
+}
+
+/// [`widen`] for a list that names other addresses now than when it was recorded.
+pub(super) fn widen_moved(words: &mut [u64]) {
+    HERE.set([HERE.get()[0], HERE.get()[1] + 1]);
+    MOVED[0].fetch_add(1, Ordering::Relaxed);
+    MOVED[1].fetch_add(widen(words), Ordering::Relaxed);
 }
 
 /// What a batch of lists ends with: `words`, all of whose addresses are known now. `since`: [`changed`] before the first of
@@ -905,8 +960,9 @@ pub(crate) fn submission(words: &mut [u64], since: Option<u64>) {
     drop(twice());
     // (A list the title submits again and again was recorded long ago. With no clash at all, what it says holds.)
     if since.is_some_and(|since| since != changed()) && !no_clash() {
-        widen(words);
-        WIDENED.fetch_add(1, Ordering::Relaxed);
+        HERE.set([HERE.get()[0] + 1, HERE.get()[1]]);
+        WIDENED[0].fetch_add(1, Ordering::Relaxed);
+        WIDENED[1].fetch_add(widen(words), Ordering::Relaxed);
     }
     let gone = GONE.swap(false, Ordering::SeqCst);
     // (What ran before a clash was found wrote through one address with nobody knowing of the other.)
@@ -915,6 +971,23 @@ pub(crate) fn submission(words: &mut [u64], since: Option<u64>) {
         words[0] |= Stream::START_WIDE;
         WIDE[usize::from(gone)].fetch_add(1, Ordering::Relaxed);
     }
+}
+
+/// What words of a list say that was right when [`changed`] said `since` is right now too, if nothing clashes, or only bytes that no
+/// program may write and none of the commands with [`Stream::NEAR`] name (`given`: their addresses and lengths). As of when it is known
+/// to be: now, or as of `since` still.
+pub(super) fn stands(since: u64, given: &[(u64, u64)]) -> u64 {
+    if since == changed() || no_clash() {
+        return since;
+    }
+    // (As in [`submission`].)
+    drop(twice());
+    let now = changed();
+    if !none() || given.iter().any(|&(gpu, len)| clash(gpu, len)) {
+        return since;
+    }
+    STOOD.fetch_add(1, Ordering::Relaxed);
+    now
 }
 
 /// Before `words` go to the library as a submission.
@@ -930,31 +1003,31 @@ pub(crate) fn start(words: &mut [u64]) {
 /// drain. (The title's own draws and dispatches are not asked for: their views are marked. A trace into a debug view and an audit
 /// are left out.)
 pub(super) const fn named(kind: Kind) -> bool {
-    matches!(
-        kind,
-        Kind::Copy
-            | Kind::Fill
-            | Kind::Upload
-            | Kind::Download
-            | Kind::CopyTexture
-            | Kind::SyncDepth
-            | Kind::Ambient
-            | Kind::ClearUav
-            | Kind::ExpandRectsIndirect
-            | Kind::SpatialUpscale
-            | Kind::TemporalUpscale
-            | Kind::BuildBottom
-            | Kind::BuildTop
-            | Kind::RtDecode
-            | Kind::RtPositions
-            | Kind::RtCopy
-            | Kind::RtSize
-            | Kind::Drain
-            | Kind::WireResolve
-            | Kind::KeepWorld
-            | Kind::CloudMotion
-    )
+    (kind as u64) < 64 && NAMED >> kind as u64 & 1 != 0
 }
+
+/// [`named`], a bit for each.
+const NAMED: u64 = 1 << Kind::Copy as u64
+    | 1 << Kind::Fill as u64
+    | 1 << Kind::Upload as u64
+    | 1 << Kind::Download as u64
+    | 1 << Kind::CopyTexture as u64
+    | 1 << Kind::SyncDepth as u64
+    | 1 << Kind::Ambient as u64
+    | 1 << Kind::ClearUav as u64
+    | 1 << Kind::ExpandRectsIndirect as u64
+    | 1 << Kind::SpatialUpscale as u64
+    | 1 << Kind::TemporalUpscale as u64
+    | 1 << Kind::BuildBottom as u64
+    | 1 << Kind::BuildTop as u64
+    | 1 << Kind::RtDecode as u64
+    | 1 << Kind::RtPositions as u64
+    | 1 << Kind::RtCopy as u64
+    | 1 << Kind::RtSize as u64
+    | 1 << Kind::Drain as u64
+    | 1 << Kind::WireResolve as u64
+    | 1 << Kind::KeepWorld as u64
+    | 1 << Kind::CloudMotion as u64;
 
 /// What one of the title's barriers needs the option for, as bits.
 pub(crate) mod why {
@@ -968,13 +1041,17 @@ pub(crate) mod why {
 }
 
 /// The title's barriers since the last line, those without the option and those with it; the latter by [`why`]; barriers that
-/// are this library's and about everything, likewise; dispatches that may reach any memory; submissions [`widen`] was for.
+/// are this library's and about everything, likewise; dispatches that may reach any memory; submissions [`widen`] was for, and the
+/// barriers and commands in them that have the option for nothing else; the same of lists at other addresses ([`widen_moved`]).
 static SEEN: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
 static NEEDED: [AtomicU64; why::NAMES.len()] = [const { AtomicU64::new(0) }; why::NAMES.len()];
 static OURS: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
 static ANYWHERE: AtomicU64 = AtomicU64::new(0);
 static OWN_CLASH: AtomicU64 = AtomicU64::new(0);
-static WIDENED: AtomicU64 = AtomicU64::new(0);
+static WIDENED: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
+static MOVED: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
+/// Lists recorded before a new clash that had nothing to do with it ([`stands`]).
+static STOOD: AtomicU64 = AtomicU64::new(0);
 /// Submissions that begin with the option: because some bytes clash, because an address is gone.
 static WIDE: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
 
@@ -1026,12 +1103,13 @@ pub(crate) fn log() {
     let [heaps, arguments] = WATCHED.each_ref().map(take);
     let kib = SURVEY.each_ref().map(|n| n.load(Ordering::Relaxed));
     let homes = super::memory::homes();
+    let ([widened, for_that], [moved, for_moving]) = (WIDENED.each_ref().map(take), MOVED.each_ref().map(take));
     tracing::info!(
         target: "winmac_gpu::metal",
-        "metal barriers by use (WINMAC_M4_VIS_ALIAS=3), as recorded: {with} of the title's are about bytes written through one GPU address and used through another, or may be:{needs}; {without} are not; this library's about everything: {ours} with, {ours_near} without; its commands on such bytes: {}; dispatches at computed addresses: {}; submissions with all as before because of a new clash: {}, beginning with it because bytes clash: {}, because an address is gone: {}; rows with marks by 16 bytes: {}",
+        "metal barriers by use (WINMAC_M4_VIS_ALIAS=3), as recorded: {with} of the title's are about bytes written through one GPU address and used through another, or may be:{needs}; {without} are not; this library's about everything: {ours} with, {ours_near} without; its commands on such bytes: {}; dispatches at computed addresses: {}; submissions with all as before because of a new clash: {widened} (that alone put it on {for_that} barriers and commands), lists at other addresses while bytes clash: {moved} ({for_moving}), old lists a clash has nothing to do with: {}, beginning with it because bytes clash: {}, because an address is gone: {}; rows with marks by 16 bytes: {}",
         take(&OWN_CLASH),
         take(&ANYWHERE),
-        take(&WIDENED),
+        take(&STOOD),
         take(&WIDE[0]),
         take(&WIDE[1]),
         FINES.load(Ordering::Relaxed),
@@ -1045,10 +1123,10 @@ pub(crate) fn log() {
             format!(" [{} bytes: {} {} / {}]", n * LINE, if span { "span" } else { "buffer" }, named_uses(wrote), named_uses(other))
         })
         .collect();
-    tell_first();
+    tell_first(widened, for_that);
     tracing::info!(
         target: "winmac_gpu::metal",
-        "metal memory with two GPU addresses: {} MiB, written through the buffer itself {} MiB, through a span {} MiB, read through the one {} MiB, the other {} MiB; {} bytes clash, {} of them a program may write at any time (writer / other):{pairs}; {} title buffers ({} MiB) have a span as their one address; watched {heaps} views and {arguments} arguments{}",
+        "metal memory with two GPU addresses: {} MiB, written through the buffer itself {} MiB, through a span {} MiB, read through the one {} MiB, the other {} MiB; {} bytes clash, {} of them a program may write at any time (writer / other):{pairs}; {} title buffers ({} MiB) have a span as their one address, {} MiB beside them too; watched {heaps} views and {arguments} arguments{}",
         kib[4] >> 10,
         kib[0] >> 10,
         kib[1] >> 10,
@@ -1058,6 +1136,7 @@ pub(crate) fn log() {
         LOOSE.load(Ordering::Relaxed) * LINE,
         homes.0,
         homes.1 >> 20,
+        super::memory::bare_homes() >> 20,
         if BROKEN.load(Ordering::Relaxed) { ", ONE HAD NO MARK: every barrier has the option" } else { "" },
     );
 }
@@ -1079,8 +1158,9 @@ fn run_of_marks(number: u64, line: u32) -> (u64, u64) {
     (ahead * LINE, on * LINE)
 }
 
-/// For the log: of the first lines that clashed, what they are.
-fn tell_first() {
+/// For the log: of the first lines that clashed, what they are, and what new ones cost since the last line: so many submissions had the
+/// option everywhere (`widened`), so many of their barriers and commands for nothing else (`for_that`).
+fn tell_first(widened: u64, for_that: u64) {
     static TOLD: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     // (Memory is looked up without the lock: whoever makes a span has the one of the memory first.)
     let all: Vec<First> = twice().as_ref().map_or_else(Vec::new, |t| t.first.clone());
@@ -1101,12 +1181,27 @@ fn tell_first() {
         };
         tracing::info!(
             target: "winmac_gpu::metal",
-            "metal memory with two GPU addresses: {} bytes clash since the last line ({place}): written through {}, used through {}",
+            "metal memory with two GPU addresses: {} bytes clash since the last line ({place}): written through {}, used through {}; since then {widened} submissions had the option everywhere because of such bytes, {for_that} barriers and commands in them for nothing else",
             u64::from(f.lines.count_ones()) * LINE,
             through(f.writer, wrote),
             through(f.other, other),
         );
     }
+}
+
+/// Whether work was given the address, whatever other ones its bytes have.
+#[cfg(test)]
+pub(crate) fn marked(gpu: u64) -> bool {
+    row(gpu).is_some_and(|r| {
+        let (read, written) = r.parts((gpu % ROW / LINE) as usize);
+        (read | written) >> (gpu % LINE / PART) & 1 != 0
+    })
+}
+
+/// How often marks were taken away ([`fresh`]).
+#[cfg(test)]
+pub(crate) fn wiped() -> u64 {
+    WIPED.load(Ordering::SeqCst) / 2
 }
 
 /// Whether anything went that was given for writing ([`gone`]), since it was last asked.
@@ -1148,6 +1243,36 @@ mod tests {
     /// A GPU address of nobody else's: chunk `k` of a part of the table no device gives out here.
     fn at(k: u64) -> u64 {
         (CHUNKS as u64 / 2 + k) * CHUNK
+    }
+
+    /// The bytes of a stretch that work was given for reading, and those of them for writing through no address: 16 bytes
+    /// exactly, whichever address either was.
+    #[test]
+    fn what_was_read_and_never_written_is_counted_over_all_addresses() {
+        let _one = alone();
+        let (a, b) = (at(40), at(41));
+        fresh(a, 2 * ROW);
+        fresh(b, 2 * ROW);
+        let uses = |from: u64, len: u64| uses_of([a + from, b + from].into_iter(), len);
+        assert_eq!(uses(0, ROW), (0, 0));
+        assert_eq!(uses_of(std::iter::empty(), ROW), (0, 0));
+        // Read through the one, written through the other, beside it, and partly over it.
+        mark(a + 0x100, 0x300, Use::View);
+        assert_eq!(uses(0, ROW), (0x300, 0x300));
+        mark(b + 0x100, 0x110, Use::To);
+        assert_eq!(uses(0, ROW), (0x300, 0x1f0));
+        mark(a + 0x3f0, 0x200, Use::ViewWrites);
+        assert_eq!((uses(0, ROW).1, uses(0x100, 0x110).1, uses(0x200, 0x20).1), (0x1e0, 0, 0x10));
+        // Written alone: nobody misses anything.
+        mark(b + 0x2000, 0x1000, Use::To);
+        assert_eq!(uses(0x2000, 0x1000), (0, 0));
+        // To the last byte of the stretch, and no further.
+        mark(a + ROW - 0x20, 0x40, Use::Vertices);
+        assert_eq!((uses(ROW - 0x100, 0x100), uses(ROW, 0x100), uses(ROW - 0x10, 0x10)), ((0x20, 0x20), (0x20, 0x20), (0x10, 0x10)));
+        // What was made there anew has no marks.
+        fresh(a, 2 * ROW);
+        fresh(b, 2 * ROW);
+        assert_eq!(uses(0, ROW), (0, 0));
     }
 
     #[test]
@@ -1525,6 +1650,48 @@ mod tests {
         shown_once(900);
     }
 
+    /// What a lost submission is told with: counted by command, whatever its operands look like, and as the library gets it.
+    #[test]
+    fn what_a_submission_asked_for_is_counted_command_by_command() {
+        let _one = alone();
+        widened_here();
+        let near = Stream::BARRIER_WORD | Stream::NEAR;
+        let copy = Kind::Copy as u64 | 3 << 16;
+        let draw = Kind::Draw as u64 | 2 << 16;
+        let words = [near, copy | Stream::NEAR, near, Stream::BARRIER_WORD, copy, Stream::BARRIER_WORD, 0, draw, Stream::BARRIER_WORD, near, Stream::BARRIER_FRAG_WORD];
+        let told = |words: &[u64], widened| {
+            let mut words = words.to_vec();
+            start(&mut words);
+            wanted(&words, widened)
+        };
+        let all = Wanted { barriers: 3, with: 1, commands: 1, begins: false, widened: [0; 2] };
+        assert_eq!(told(&words, widened_here()), Some(all));
+        assert_eq!(wanted(&words, [0; 2]), Some(Wanted { begins: true, ..all }), "the start does not say that nothing clashes");
+        // A clash takes back what was said before it; a list at other addresses says nothing either.
+        let (a, span) = (at(47), at(48));
+        fresh(a, ROW);
+        fresh(span, ROW);
+        let since = changed();
+        shown_twice(983, span, std::iter::once((a, ROW as usize)));
+        mark(a, 1, Use::To);
+        mark(span, 1, Use::View);
+        let mut later = words;
+        submission(&mut later, Some(changed()));
+        assert_eq!(told(&later, widened_here()), Some(Wanted { begins: true, ..all }));
+        let mut old = words;
+        submission(&mut old, Some(since));
+        let mut moved = words;
+        widen_moved(&mut moved);
+        widen_moved(&mut moved);
+        let here = widened_here();
+        assert_eq!((here, widened_here()), ([1, 2], [0; 2]));
+        assert_eq!(told(&old, here), Some(Wanted { with: 3, commands: 2, begins: true, widened: here, ..all }));
+        assert_eq!(told(&[], here), None);
+        shown_once(983);
+        FORCED.set(Some(false));
+        assert_eq!(told(&words, here), None, "another value of the switch");
+    }
+
     /// A clash of what a command writes: the next submissions begin with the option, once, and what was said before it is taken back.
     /// From then on only the command has it.
     #[test]
@@ -1606,6 +1773,27 @@ mod tests {
         // Nothing clashes, and no submission without a list is told.
         submission(&mut [], None);
         assert!(none() && waits() && !waits());
+    }
+
+    /// The title sees memory at one more place: only where its bytes clash may a barrier about that place have been said wrong.
+    #[test]
+    fn a_new_place_counts_where_its_bytes_clash() {
+        let _one = alone();
+        let (a, span) = (at(28), at(29));
+        fresh(a, 2 * ROW);
+        fresh(span, 2 * ROW);
+        shown_twice(980, span, std::iter::once((a, 2 * ROW as usize)));
+        mark(a + 0x300, 0x100, Use::ViewWrites);
+        let said = changed();
+        placed(a, 2 * ROW);
+        assert_eq!(changed(), said);
+        mark(span + 0x300, 0x100, Use::View);
+        let said = changed();
+        placed(a + ROW, ROW);
+        assert_eq!(changed(), said);
+        placed(a, ROW);
+        assert!(changed() != said);
+        shown_once(980);
     }
 
     /// While marks are taken away, a range is marked, but not known as marked whole: its rows may be among them.

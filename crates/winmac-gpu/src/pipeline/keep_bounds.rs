@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 bobaknabe (https://github.com/TheHandsomeShr3k). Additional terms: NOTICE
 //! mac: programs that keep the converter's bounds checks where the rest does without them.
 //!
 //! The console gives 0 for a read past the end of a view, and drops a write there. So does D3D12. Metal does neither: from Apple family 10

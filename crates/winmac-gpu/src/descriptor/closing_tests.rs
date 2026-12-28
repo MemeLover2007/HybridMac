@@ -454,13 +454,20 @@ fn every_address_a_slot_gets_is_noted_whoever_makes_it() {
         unsafe { (w.at(slot) as *mut [u32; 3]).write_volatile(words(view)) };
         store_marks(w.at(slot));
     };
-    let ways: [(&str, &dyn Fn(u32)); 6] = [
+    // As in a run with `WINMAC_SLOT_DIRECT=1`.
+    let straight = |make: &dyn Fn()| {
+        let before = direct::FORCED.replace(Some(true));
+        make();
+        direct::FORCED.set(before);
+    };
+    let ways: [(&str, &dyn Fn(u32)); 7] = [
         ("a list that closes", &|_| late(sync_closing)),
         ("a submission", &|_| late(sync_heaps)),
         ("a draw", &|first| late(|| w.twin.sync_indices(&mut [0, 1, 2].map(|k| (first + k, w.at(first + k)))))),
         ("one pass", &|first| w.twin.bulk_ranges(&[(first, first + 3)], w.start, STEP)),
         ("slot by slot", &|first| w.twin.sync_ranges_each(&[(first, first + 3)], w.start, STEP)),
         ("a call of ours", &|first| (first..first + 3).for_each(|slot| w.twin.mirror(slot, w.at(slot)))),
+        ("straight from the records", &|first| straight(&|| w.twin.sync_ranges_each(&[(first, first + 3)], w.start, STEP))),
     ];
     for (k, (way, make)) in (0u32..).zip(ways) {
         let (first, base) = (8 * k, 0x2000 * u64::from(k));
@@ -484,6 +491,10 @@ fn every_address_a_slot_gets_is_noted_whoever_makes_it() {
             assert!(given::clash(own + at + 0x100, 0x100) && !given::clash(own + at, 0x100), "{way}: slot {slot}");
         }
     }
+    // A constant view whose record alone says all of it (`WINMAC_BUFFER_CACHE_CONST_DIRECT=1`).
+    let [i, generation] = inline::words(&View::Constant(w.block + 0xe000, 0x300), true).expect("named whole");
+    assert_eq!(try_const_direct(i, generation).expect("wrapped").2.entry.gpu, own + 0xe000);
+    assert_eq!([0xdfff, 0xe000, 0xe2ff, 0xe300].map(|at| given::seen(own + at)), [false, true, true, false]);
     // What a list said of its barriers does not count any more if a slot made as it closes brings the second address.
     given::mark(other + 0xf000, 0x100, Use::ViewWrites);
     let said = given::changed();

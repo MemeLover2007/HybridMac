@@ -109,7 +109,7 @@ pub(crate) fn anti_lag(told: crate::anti_lag::Told) {
 /// command buffers ended in an error (with `WINMAC_M4_ERHOLUNG`, behind that
 /// word, which: [`recovery`]).
 static COMPLETED: AtomicU64 = AtomicU64::new(0);
-static ERRORS: [AtomicU64; recovery::WORDS] = [const { AtomicU64::new(0) }; recovery::WORDS];
+pub(crate) static ERRORS: [AtomicU64; recovery::WORDS] = [const { AtomicU64::new(0) }; recovery::WORDS];
 /// The GPU's time running command buffers, summed (ns; the library adds).
 static GPU_NS: AtomicU64 = AtomicU64::new(0);
 
@@ -432,13 +432,13 @@ impl Metal {
     /// A compute pipeline from a DXIL container that carries its root
     /// signature.
     pub(crate) fn compute_pipeline(&self, dxil: &[u8]) -> Result<ComputePipeline, String> {
-        self.compute_pipeline_tagged(dxil, 0, false)
+        self.compute_pipeline_tagged(dxil, 0, 0)
     }
 
-    /// `keep_bounds`: [`bridge::KEEP_BOUNDS`].
-    pub(crate) fn compute_pipeline_tagged(&self, dxil: &[u8], dxil_hash: u64, keep_bounds: bool) -> Result<ComputePipeline, String> {
+    /// `flags`: [`bridge::KEEP_BOUNDS`], [`bridge::HOLDS_LOCKS`].
+    pub(crate) fn compute_pipeline_tagged(&self, dxil: &[u8], dxil_hash: u64, flags: u64) -> Result<ComputePipeline, String> {
         let mut a = PipelineArgs {
-            kind: if keep_bounds { bridge::KEEP_BOUNDS } else { 0 },
+            kind: flags,
             dxil: dxil.as_ptr() as u64,
             len: dxil.len() as u64,
             ok: dxil_hash,
@@ -467,10 +467,10 @@ impl Metal {
         targets: &RenderTargets,
         inputs: &[VertexInput],
     ) -> Result<RenderPipeline, String> {
-        self.render_pipeline_tagged(first, fragment, targets, inputs, 0, false)
+        self.render_pipeline_tagged(first, fragment, targets, inputs, 0, 0)
     }
 
-    /// `keep_bounds`: [`bridge::KEEP_BOUNDS`].
+    /// `flags`: [`bridge::KEEP_BOUNDS`], [`bridge::HOLDS_LOCKS`].
     pub(crate) fn render_pipeline_tagged(
         &self,
         first: Program<'_>,
@@ -478,7 +478,7 @@ impl Metal {
         targets: &RenderTargets,
         inputs: &[VertexInput],
         dxil_hash: u64,
-        keep_bounds: bool,
+        flags: u64,
     ) -> Result<RenderPipeline, String> {
         let mut input = [VertexInput::default(); 16];
         for (to, from) in input.iter_mut().zip(inputs) {
@@ -491,7 +491,7 @@ impl Metal {
         };
         let mesh = kind == 2;
         let mut a = bridge::GraphicsArgs {
-            kind: kind | if keep_bounds { bridge::KEEP_BOUNDS } else { 0 },
+            kind: kind | flags,
             first: first.as_ptr() as u64,
             first_len: first.len() as u64,
             geometry: geometry.map_or(0, |g| g.as_ptr() as u64),
@@ -745,6 +745,12 @@ static SUBMIT_ALL_NS: AtomicU64 = AtomicU64::new(0);
 
 /// When the last frame was presented, in nanoseconds since [`epoch`] (0: none yet).
 static LAST_PRESENT_NS: AtomicU64 = AtomicU64::new(0);
+
+/// How long ago that was.
+pub(crate) fn since_present() -> Option<Duration> {
+    let last = LAST_PRESENT_NS.load(Ordering::Relaxed);
+    (last != 0).then(|| epoch().elapsed().saturating_sub(Duration::from_nanos(last)))
+}
 
 fn epoch() -> Instant {
     static EPOCH: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
@@ -1140,6 +1146,7 @@ impl Metal {
             crate::descriptor::metal::null_views_log(frames);
             crate::descriptor::metal::make_kinds_log(frames);
             crate::view_kinds::log();
+            crate::title_samplers::log();
             crate::descriptor::metal::buffer_cache_log(frames);
             again::log(frames);
             crate::list::metal::bind::check_log();

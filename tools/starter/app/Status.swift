@@ -161,11 +161,22 @@ struct Shaders: Decodable, Sendable {
     let faster: Bool?
     /// A new version has not looked into the game's shader pack yet, and may know more of them.
     let unread: Bool?
+    /// The game starts only after "Make native": this version needs shaders that are not there. Only the workshop decides that. A core of an earlier version has none of these four.
+    let must: Bool?
+    /// Why, and how long it takes. Without `must`: why the game starts although they are not made.
+    let why: String?
+    /// What the player has to do before "Make native" can work: "space" on the disk, "setup" once more, or nothing.
+    let fix: String?
+    let popups: Status.Popups?          // see Popups.swift
 
     var usable: Bool { done || small == true || faster == true }
     /// A click on "Make native" is due. Not while it cannot work yet (`ok`), then `text` says why.
     var due: Bool { ok && (!done || unread == true) }
+    /// Shaders are missing that this version needs, on a Mac that had them all before. Whether the game waits for them says `must`.
+    var lacking: Bool { !(why ?? "").isEmpty }
     /// What there is to say below the count, nothing when everything is ready
-    var hint: String { done && unread != true ? "" : text }
-    var count: String { "\(small == true && ready == 0 ? "All but a few" : ready.asCount) of \(total.asCount) ready for this graphics chip" }
+    var hint: String { fix == "space" ? why ?? "" : done && unread != true ? "" : text }
+    /// Not many are missing, and nobody has counted them yet: the few programs with fixes, or what has to be made in another way although the old ones still run.
+    var butFew: Bool { small == true && ready == 0 || faster == true && lacking }
+    var count: String { "\(butFew ? "All but a few" : ready.asCount) of \(total.asCount) ready for this graphics chip" }
 }

@@ -433,9 +433,12 @@ pub fn run(
             Ok((table, origin)) => {
                 if let Some(seconds) = winmac_loader::time_step::wanted(Some(&asked), &table) {
                     match winmac_loader::time_step::patch(image.base() as u64, seconds, &table) {
-                        Ok(step) => println!(
-                            "time step      on: the title's clamped timers step up to {step} s a frame (the title's 1/15 s; asked for {seconds}; {origin})"
-                        ),
+                        Ok(step) => {
+                            winmac_hle::modules::sound_picture::longest_step(step);
+                            println!(
+                                "time step      on: the title's clamped timers step up to {step} s a frame (the title's 1/15 s; asked for {seconds}; {origin})"
+                            );
+                        }
                         Err(why) => println!("time step      not applied: {why} ({origin})"),
                     }
                 }
@@ -598,6 +601,9 @@ pub fn run(
     crate::prompts::install(image.base(), image.info());
     winmac_loader::report_crashes();
     winmac_loader::log_crashes_to(temp.with_file_name("crashes.log"));
+    // mac: what the report on a fault says of the layers above the loader.
+    winmac_loader::call_witness(winmac_loader::Witness { at: winmac_gpu::fault_report::at, state: winmac_gpu::fault_report::state });
+    winmac_loader::call_witness(winmac_loader::Witness { at: |_| None, state: winmac_hle::modules::dstorage::stands });
     winmac_hle::runtime::use_console_timers();
     if guard_lookup {
         winmac_loader::probe_guard::watch();

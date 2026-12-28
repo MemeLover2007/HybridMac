@@ -10,7 +10,7 @@
 //   NAME, the pages of the first start: question, full, begin, build, wait, failed, stopped, log=FILE. For these the two JSON files may be missing.
 // In a dark picture the guide's list on the left comes out black. Only here: macOS colours a sidebar on the screen, after it was drawn.
 // The scene import=FOUND.json draws the sheet "Import a save" with what `starter.py saves list --json` has said.
-// The scene popup=ID draws one of the "popups" in STATUS.json over the window, about where macOS puts it.
+// The scene popup=ID draws one of the "popups" in STATUS.json or SHADERS.json over the window, about where macOS puts it.
 import SwiftUI
 
 extension Installer {
@@ -80,7 +80,7 @@ struct Picture {
         case _ where scene.hasPrefix("popup="):
             AnyView(MainWindow().overlay {
                 GeometryReader { window in
-                    PopupSheet(popup: status!.popups!.list.first { $0.id == scene.dropFirst(6) }!, room: window.size.height)
+                    PopupSheet(popup: [status!.popups, shaders?.popups].compactMap(\.?.list).joined().first { $0.id == scene.dropFirst(6) }!, room: window.size.height)
                         .clipShape(.rect(cornerRadius: 16)).shadow(radius: 24).frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
                 .background(.black.opacity(0.25)).ignoresSafeArea()

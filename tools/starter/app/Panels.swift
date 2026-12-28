@@ -94,7 +94,7 @@ struct Marker: View {
 }
 
 extension String {
-    private static let pairs = [" × ", " GB", " MB", " Hz", " FPS", " ms", " %", "FSR 4", " 4K"]
+    private static let pairs = [" × ", " GB", " MB", " Hz", " FPS", " ms", " min", " %", "FSR 4", " 4K"]
     /// A number and its unit stay on one line, and so does "FSR 4".
     var together: String { Self.pairs.reduce(self) { $0.replacing($1, with: $1.replacing(" ", with: "\u{A0}")) } }
 }

@@ -16,7 +16,8 @@ use std::ptr::null_mut;
 use std::sync::atomic::{AtomicBool, Ordering};
 use windows_sys::Win32::Foundation::{
     EXCEPTION_ACCESS_VIOLATION, EXCEPTION_BREAKPOINT, EXCEPTION_ILLEGAL_INSTRUCTION,
-    EXCEPTION_INT_DIVIDE_BY_ZERO, EXCEPTION_PRIV_INSTRUCTION, EXCEPTION_STACK_OVERFLOW, HMODULE,
+    EXCEPTION_INT_DIVIDE_BY_ZERO, EXCEPTION_PRIV_INSTRUCTION, EXCEPTION_STACK_OVERFLOW, GetLastError, HMODULE,
+    SetLastError,
 };
 
 use windows_sys::Win32::System::Diagnostics::Debug::{
@@ -25,7 +26,7 @@ use windows_sys::Win32::System::Diagnostics::Debug::{
 };
 use windows_sys::Win32::System::LibraryLoader::{
     GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
-    GetModuleFileNameW, GetModuleHandleExW,
+    GetModuleFileNameW, GetModuleHandleA, GetModuleHandleExW, GetProcAddress,
 };
 use windows_sys::Win32::System::Threading::GetCurrentThreadStackLimits;
 
@@ -217,16 +218,20 @@ pub(crate) mod x64 {
     }
 }
 
-/// Whether `pc` lies in ARM64 code: only in an ARM64EC build, where the
-/// title's x86-64 code and ours share the stacks.
-#[cfg(target_arch = "arm64ec")]
+/// Whether `pc` lies in ARM64 code, which shares the stacks with the title's x86-64 code: Wine's own in an ARM64 Wine, and ours
+/// in an ARM64EC build. Nowhere else has ntdll the function that tells.
 pub(crate) fn native_code(pc: u64) -> bool {
-    #[link(name = "ntdll", kind = "raw-dylib")]
-    unsafe extern "system" {
-        fn RtlIsEcCode(pc: u64) -> u8;
-    }
+    type IsEcCode = unsafe extern "system" fn(u64) -> u8;
+    static IS_EC_CODE: std::sync::OnceLock<Option<IsEcCode>> = std::sync::OnceLock::new();
+    let is_ec_code = IS_EC_CODE.get_or_init(|| {
+        // SAFETY: ntdll is always loaded, both names end with a NUL, and its function of this name has this signature.
+        unsafe {
+            let found = GetProcAddress(GetModuleHandleA(c"ntdll.dll".as_ptr().cast()), c"RtlIsEcCode".as_ptr().cast())?;
+            Some(std::mem::transmute::<unsafe extern "system" fn() -> isize, IsEcCode>(found))
+        }
+    });
     // SAFETY: a look at the process's map of ARM64 pages, which reaches up to `CODE_END`.
-    pc < CODE_END && unsafe { RtlIsEcCode(pc) != 0 }
+    pc < CODE_END && is_ec_code.is_some_and(|f| unsafe { f(pc) } != 0)
 }
 
 /// The CPU's brand string, e.g. `AMD Ryzen 7 5700X3D 8-Core Processor`.
@@ -294,7 +299,7 @@ static POOL_STEPS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::
 /// Whether the bytes behind an `int3` are `xor r, r` of one register with
 /// itself (`31 /r` or `33 /r` with both fields the same, under any REX
 /// prefix that extends both or neither).
-fn zeroes_a_register(behind: &[u8]) -> bool {
+pub(crate) fn zeroes_a_register(behind: &[u8]) -> bool {
     let (rex, rest) = match behind {
         [rex @ 0x40..=0x4f, rest @ ..] => (*rex, rest),
         rest => (0, rest),
@@ -329,6 +334,17 @@ pub(crate) fn note_image(base: usize, size: usize) {
     }
 }
 
+/// The base of the title image that holds the `n` bytes at `at`. Takes no lock.
+pub(crate) fn title_image_with(at: usize, n: usize) -> Option<usize> {
+    use std::sync::atomic::Ordering::Relaxed;
+    IMAGE_BASES
+        .iter()
+        .zip(&IMAGE_ENDS)
+        .map(|(b, e)| (b.load(Relaxed), e.load(Relaxed)))
+        .find(|&(b, e)| b != 0 && at >= b && at.checked_add(n).is_some_and(|end| end <= e))
+        .map(|(b, _)| b)
+}
+
 /// Whether the exception is a breakpoint of [`STEP_OVER`]: then the thread
 /// continues behind it.
 ///
@@ -359,13 +375,7 @@ unsafe fn step_over(info: *mut EXCEPTION_POINTERS) -> bool {
             return false;
         }
         // In a title image, with the bytes behind it in the same image.
-        let Some(base) = IMAGE_BASES
-            .iter()
-            .zip(&IMAGE_ENDS)
-            .map(|(b, e)| (b.load(Relaxed), e.load(Relaxed)))
-            .find(|&(b, e)| b != 0 && at >= b && at + 4 <= e)
-            .map(|(b, _)| b)
-        else {
+        let Some(base) = title_image_with(at, 4) else {
             return false;
         };
         // SAFETY: four bytes of a mapped image's code, where the thread just ran.
@@ -409,8 +419,7 @@ pub fn report_crashes() {
     });
     unsafe extern "system" fn filter(info: *const EXCEPTION_POINTERS) -> i32 {
         // SAFETY: the system passes the exception being dispatched.
-        unsafe { report_unhandled(info) };
-        EXCEPTION_CONTINUE_SEARCH
+        unsafe { report_unhandled(info) }
     }
     LOG_FIRST_CHANCE_BREAKPOINTS.store(
         cfg!(feature = "diagnostics")
@@ -422,6 +431,8 @@ pub fn report_crashes() {
         std::env::var("WINMAC_SKIP_TITLE_INT3").map(|v| skip_list(&v)).unwrap_or_default()
     });
     crate::raise_again::prepare();
+    crate::trap_returns::prepare();
+    native_code(0); // looked up now, not with a thread stopped that may hold the loader's lock
     // SAFETY: registers handlers that only read the exception they are
     // given; the title's own filter, once it sets one, takes the place of
     // ours and calls `report_unhandled` first.
@@ -933,8 +944,12 @@ unsafe extern "system" fn handler(info: *mut EXCEPTION_POINTERS) -> i32 {
     if FATAL.contains(&code) {
         let to_file =
             code == EXCEPTION_BREAKPOINT && LOG_FIRST_CHANCE_BREAKPOINTS.load(Ordering::Relaxed);
-        // SAFETY: as above.
-        unsafe { report("first-chance exception", info, to_file) };
+        // SAFETY: as above, and plain calls: the title's last error stays as the fault found it.
+        unsafe {
+            let last_error = GetLastError();
+            report("first-chance exception", info, to_file);
+            SetLastError(last_error);
+        }
         // In an ARM64 Wine only, and then it does not come back.
         // SAFETY: as above; nothing is held here.
         unsafe { crate::raise_again::raise_again(info) };
@@ -943,13 +958,25 @@ unsafe extern "system" fn handler(info: *mut EXCEPTION_POINTERS) -> i32 {
 }
 
 /// For an unhandled-exception filter: reports the exception that is about
-/// to end the process, and appends it to the crash log.
+/// to end the process, and appends it to the crash log. Returns what the
+/// filter has to return, ahead of the title's own: 0 (the search goes on),
+/// or -1 where `crate::trap_returns` has the title go on.
 ///
 /// # Safety
 /// `info` comes from the system, for an exception being dispatched.
-pub unsafe fn report_unhandled(info: *const EXCEPTION_POINTERS) {
+pub unsafe fn report_unhandled(info: *const EXCEPTION_POINTERS) -> i32 {
+    // SAFETY: a plain query.
+    let last_error = unsafe { GetLastError() };
     // SAFETY: forwarded from the caller.
+    if unsafe { crate::trap_returns::go_on(info) } {
+        // SAFETY: a plain call: what the title did before the call it goes on behind is still its last error.
+        unsafe { SetLastError(last_error) };
+        return -1; // EXCEPTION_CONTINUE_EXECUTION
+    }
+    // SAFETY: as above.
     unsafe { report("unhandled exception", info, true) };
+    crate::turn::Turn::let_others();
+    EXCEPTION_CONTINUE_SEARCH
 }
 
 /// The bytes at `at` as hex, as many as the longest x86 instruction (15),
@@ -1010,9 +1037,22 @@ unsafe fn thrown(p: &[usize]) -> String {
     }
 }
 
+thread_local! {
+    /// The fault of this thread whose details are in the log.
+    static DETAILED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// This thread goes on: a fault at the same place is another one, with details of its own.
+pub(crate) fn fault_is_over() {
+    DETAILED.set(0);
+}
+
 /// # Safety
 /// See [`report_unhandled`].
 unsafe fn report(what: &str, info: *const EXCEPTION_POINTERS, to_file: bool) {
+    // SAFETY: a plain query, before anything here can change it.
+    let last_error = unsafe { GetLastError() };
+    let turn = crate::turn::Turn::take();
     // SAFETY: the system passes valid exception pointers.
     let (record, context) = unsafe { (&*(*info).ExceptionRecord, &*(*info).ContextRecord) };
     let code = record.ExceptionCode;
@@ -1069,8 +1109,27 @@ unsafe fn report(what: &str, info: *const EXCEPTION_POINTERS, to_file: bool) {
         context.R14,
         context.R15
     ));
-    for (i, pc) in unwind(*context).into_iter().enumerate() {
+    let frames = unwind(*context);
+    for (i, &pc) in frames.iter().enumerate() {
         line(format!("  #{i:<2} {}", locate(pc as usize)));
+    }
+    // Last, and with the lines above in the file already: a fault in there costs none of them, and neither does another thread
+    // that ends the process meanwhile. That fault's own report has no details.
+    if to_file {
+        append_to_log(&text);
+        text.clear();
+    }
+    let known = DETAILED.replace(at) == at;
+    if !turn.inside() && (!known || to_file) {
+        let caller = frames.get(1).map(|&pc| pc as usize);
+        crate::details::say(record, context, caller, last_error, &mut |l| {
+            // The log has them from the first report on this fault, the file does not.
+            if !known {
+                eprintln!("{l}");
+            }
+            text.push_str(&l);
+            text.push('\n');
+        });
     }
     if to_file {
         let end = report_end();
@@ -1109,10 +1168,10 @@ pub(crate) struct Aligned16(pub(crate) CONTEXT);
 
 /// No code lies here or above. The ARM64 Wine's `RtlLookupFunctionEntry` looks every address up in a map that ends
 /// here (`RtlIsEcCode`) and faults for one beyond it, while a walk follows words of the stack that may be anything.
-const CODE_END: u64 = 0x7fff_ffff_0000;
+pub(crate) const CODE_END: u64 = 0x7fff_ffff_0000;
 
 /// The function table entry covering `pc`, if any, and its image's base in `image`.
-fn entry_at(pc: u64, image: &mut u64) -> *mut IMAGE_RUNTIME_FUNCTION_ENTRY {
+pub(crate) fn entry_at(pc: u64, image: &mut u64) -> *mut IMAGE_RUNTIME_FUNCTION_ENTRY {
     if pc >= CODE_END {
         return null_mut();
     }
@@ -1136,10 +1195,12 @@ pub(crate) fn unwind_into(context: CONTEXT, low: usize, high: usize, frames: &mu
         if rsp < low || rsp + 8 > high {
             break;
         }
+        let native = native_code(context.Rip);
+        // In ARM64 code the call before the return address: behind it may be the function's end, which is unwound another way.
+        let pc = if native && frames.len() > 1 { context.Rip - 4 } else { context.Rip };
         let mut image = 0;
-        let entry = entry_at(context.Rip, &mut image);
-        #[cfg(target_arch = "arm64ec")]
-        if entry.is_null() && native_code(context.Rip) {
+        let entry = entry_at(pc, &mut image);
+        if entry.is_null() && native {
             // ARM64 code without unwind data keeps its return address in the link register, which an
             // x86-64 `CONTEXT` holds in the first x87 register.
             // SAFETY: plain data of our copy.
@@ -1166,7 +1227,7 @@ pub(crate) fn unwind_into(context: CONTEXT, low: usize, high: usize, frames: &mu
                 RtlVirtualUnwind(
                     UNW_FLAG_NHANDLER,
                     image,
-                    context.Rip,
+                    pc,
                     entry,
                     context,
                     &mut data,
@@ -1193,7 +1254,6 @@ fn frame_register_inside(
     high: usize,
 ) -> bool {
     // ARM64 code: the frame pointer is x29, which the context holds as rbp.
-    #[cfg(target_arch = "arm64ec")]
     if native_code(context.Rip) {
         return (low..high).contains(&(context.Rbp as usize));
     }
@@ -1265,7 +1325,7 @@ fn module_of(address: usize) -> Option<String> {
 /// broke (with the module, for an image's pages). Each points at a different
 /// cause: a wild pointer, an allocation whose commit failed, a stack
 /// overrun, a write to code or constants.
-fn memory_at(address: usize) -> String {
+pub(crate) fn memory_at(address: usize) -> String {
     use windows_sys::Win32::System::Memory::{
         MEM_FREE, MEM_IMAGE, MEM_RESERVE, MEMORY_BASIC_INFORMATION, PAGE_EXECUTE,
         PAGE_EXECUTE_READ, PAGE_EXECUTE_READWRITE, PAGE_EXECUTE_WRITECOPY, PAGE_GUARD,
@@ -1417,6 +1477,45 @@ mod tests {
         assert_eq!(frames, [CODE_END, words[0], words[1], words[2], words[3]]);
     }
 
+    /// The system calls the title back (here `qsort` its comparison): the walk goes on behind the system's own code, which in an
+    /// ARM64 Wine is ARM64 code.
+    #[test]
+    fn a_walk_goes_on_behind_the_systems_code() {
+        use std::ffi::{c_int, c_void};
+        type Compare = unsafe extern "C" fn(*const c_void, *const c_void) -> c_int;
+        unsafe extern "C" {
+            fn qsort(base: *mut c_void, count: usize, size: usize, compare: Compare);
+        }
+        static FRAMES: std::sync::Mutex<Vec<u64>> = std::sync::Mutex::new(Vec::new());
+        #[inline(never)]
+        unsafe extern "C" fn compare(a: *const c_void, b: *const c_void) -> c_int {
+            // SAFETY: a zeroed CONTEXT is valid, and the call writes ours.
+            let mut context = Aligned16(unsafe { std::mem::zeroed() });
+            // SAFETY: as above.
+            unsafe { RtlCaptureContext(&mut context.0) };
+            *FRAMES.lock().unwrap() = unwind(context.0);
+            // SAFETY: two of the numbers sorted below.
+            unsafe { a.cast::<i32>().read().cmp(&b.cast::<i32>().read()) as c_int }
+        }
+        #[inline(never)]
+        fn sorts(numbers: &mut [i32]) {
+            // SAFETY: the numbers, how many, the size of one, and a function that compares two.
+            unsafe { qsort(numbers.as_mut_ptr().cast(), numbers.len(), 4, compare) };
+            std::hint::black_box(numbers);
+        }
+        let mut numbers = [3, 1, 2];
+        sorts(&mut numbers);
+        assert_eq!(numbers, [1, 2, 3]);
+        let frames = std::mem::take(&mut *FRAMES.lock().unwrap());
+        let said: Vec<String> = frames.iter().map(|&pc| locate(pc as usize)).collect();
+        let starts: Vec<Option<u64>> = frames.iter().map(|&pc| entry_start_at(pc)).collect();
+        let at = |function: usize| starts.iter().position(|&s| s.is_some() && s == entry_start_at(function as u64));
+        let (inner, outer) = (at(compare as *const () as usize), at(sorts as *const () as usize));
+        assert_eq!(inner, Some(0), "{said:?}");
+        assert!(outer.is_some_and(|i| i > 1), "{said:?}");
+        assert!(said[1..outer.unwrap()].iter().all(|f| !f.starts_with("winmac_loader-")), "{said:?}");
+    }
+
     #[test]
     fn unwinds_like_the_system_walk() {
         // Asking the system's own walk whether the stack looks right is not
@@ -1445,6 +1544,9 @@ mod tests {
         distinct.sort_unstable();
         distinct.dedup();
         assert_eq!(distinct.len(), helpers.len(), "repeated: {frames:?}");
+        // The ARM64 Wine's walk begins with a frame of its own.
+        let ours = |f: &usize| entry_start_at(*f as u64) == entry_start_at(capture_frames as *const () as u64);
+        let walked = &walked[walked.iter().position(ours).unwrap_or(walked.len())..];
         // Where the system's walk does return frames, it must still agree with
         // ours: frame 0 differs (both are in `capture_frames`, at different
         // call sites), and the callers above are the same.

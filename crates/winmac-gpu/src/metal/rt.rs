@@ -3720,7 +3720,7 @@ pub(crate) fn ask_of_another_type(kind: u32) {
 /// the library writes into the layer's sizes buffer once the build has run, [`Stream::rt_size`])
 /// is then copied over its low dword on the list: the sizes first, then the copies, after the
 /// call's builds. What the commands name, and the title addresses the GPU writes into `written`.
-fn answer(stream: &mut Stream, asks: &[(u64, u64)], written: &mut Vec<u64>) -> Vec<Kept> {
+pub(super) fn answer(stream: &mut Stream, asks: &[(u64, u64)], written: &mut Vec<u64>) -> Vec<Kept> {
     let mut kept = Vec::new();
     let Some(sizes) = sizes().filter(|_| !asks.is_empty()) else { return kept };
     let mut copies = Vec::new();

@@ -19,7 +19,7 @@ import starter                                              # noqa: E402
 import test_update as tu                                    # noqa: E402
 from bausteine import redstone_legen                        # noqa: E402
 import update                                               # noqa: E402
-from kern import benchmark, lauf, optionen as o, popups, profile, umstieg, wache      # noqa: E402
+from kern import benchmark, lauf, optionen as o, popups, profile, umstieg, wache, werkstatt      # noqa: E402
 from kern.lage import Lage                                  # noqa: E402
 from kern.orte import Orte                                  # noqa: E402
 
@@ -276,6 +276,69 @@ class Redstone(unittest.TestCase):
         self.assertEqual(self.ids(), ['redstone'])
         redstone_legen(self.d)
         self.assertEqual(self.ids(lage=mac('Apple M5 Pro', 1010, self.d)), [])                    # es ist schon da
+
+
+class Native(unittest.TestCase):
+    """Eine Fassung braucht neue Shader, bevor das Spiel startet. Das Fenster dazu kommt mit dem Stand der Shader und nicht mit den anderen: Ihn zu holen dauert ein, zwei Sekunden"""
+    WARUM = 'Before you play, this Mac has to make new shaders. It takes about 3 min on this Mac.'
+
+    def setUp(self):
+        d = tempfile.TemporaryDirectory()
+        self.addCleanup(d.cleanup)
+        self.d = Path(d.name).resolve()
+        self.lage = mac('Apple M5 Pro', 1010, self.d)
+        p = mock.patch.object(update, 'wartet', return_value=None)
+        p.start()
+        self.addCleanup(p.stop)
+        popups.redstone_gezeigt(self.lage.orte).touch()
+
+    def fenster(self, **mehr):
+        """Was die App auf  starter.py shaders status --json  bekommt, wenn die Werkstatt das sagt"""
+        sie = dict(dict(art='status', noetig=True, warum=self.WARUM, fassung='f1', text='x'), **mehr)
+        (self.d/'w.py').write_text('print(%r)' % json.dumps(sie))
+        with mock.patch.object(werkstatt, 'DATEI', self.d/'w.py'), mock.patch.object(starter.Orte, 'lesen', return_value=self.lage.orte), contextlib.redirect_stdout(io.StringIO()) as aus:
+            self.assertEqual(starter.main(['shaders', 'status', '--json']), int(sie['art'] == 'error'))
+        [zeile] = aus.getvalue().splitlines()
+        return json.loads(zeile)['popups']
+
+    def ids(self, **mehr):
+        return [z['id'] for z in self.fenster(**mehr)]
+
+    def test_was_darin_steht(self):
+        [z] = self.fenster()
+        self.assertEqual((z['id'], z['title'], z['text'], z['points'], z['advice'], z['wait'], [(b['id'], b['title'], b['main'], b['go']) for b in z['buttons']]),
+                         ('native-f1', 'Your Mac needs new shaders', self.WARUM, [], None, 0, [('now', 'Make native', True, 'native'), ('no', 'Not now', False, '')]))
+        app = ''.join(p.read_text(encoding='utf-8') for p in (HIER.parent/'app').glob('*.swift'))
+        self.assertEqual(app.count('if button.go == "native" { prepareShaders(all: true) }'), 1)
+
+    def test_volle_platte(self):
+        """Dann hilft der Knopf noch nicht. Es steht da, wie viel fehlt, und dass auch das Spiel Platz braucht"""
+        [z] = self.fenster(hilft='platz', warum='Please free up 1.4 GB more.')
+        self.assertEqual((z['text'], [(b['title'], b['main'], b['go']) for b in z['buttons']]), ('Please free up 1.4 GB more.'+werkstatt.SPIEL_AUCH, [('OK', True, '')]))
+
+    def test_einmal_je_fassung(self):
+        """Ansehen schreibt nichts, und eine Antwort genuegt, gleich welche. Pflicht bleibt es danach trotzdem. Die naechste Fassung und das naechste macOS fragen wieder"""
+        vorher, wunsch = sorted(p.name for p in self.d.iterdir()), zustand(self.lage)['wish']
+        self.assertEqual((self.ids(), self.ids(), sorted(p.name for p in self.d.iterdir())), (['native-f1'], ['native-f1'], sorted([*vorher, 'w.py'])))
+        for fassung, knopf in (('f1', 'no'), ('f2', 'now'), ('f3', 'gibt es nicht')):
+            self.assertEqual(self.ids(fassung=fassung), ['native-'+fassung])
+            z = zustand(self.lage, '--popup', 'native-'+fassung, '--button', knopf)
+            self.assertEqual(([x['id'] for x in z['popups']], z['wish'], (self.d/'auswahl.json').exists()), ([], wunsch, False))
+            self.assertEqual(self.ids(fassung=fassung), [])
+        (self.d/'native-gezeigt').write_bytes(b'\xff')                 # nicht zu lesen: dann lieber noch einmal
+        self.assertEqual(self.ids(), ['native-f1'])
+
+    def test_ganz_volle_platte(self):
+        """Geht nicht einmal der Vermerk noch darauf, antwortet der Kern trotzdem. Das Fenster fragt dann erst wieder, wenn jemand es neu oeffnet (app/Popups.swift, due)"""
+        with mock.patch.object(Path, 'write_text', side_effect=OSError(28, 'No space left on device')):
+            self.assertEqual(zustand(self.lage, '--popup', 'native-f1', '--button', 'no')['popups'], [])
+        self.assertEqual(self.ids(hilft='platz'), ['native-f1'])
+
+    def test_wann_keines_kommt(self):
+        """Es ist nicht Pflicht, die Werkstatt weiss nichts, sie arbeitet schon, oder Setup muss zuerst etwas richten: Das steht dann oben im Fenster, mit seinem Knopf"""
+        for mehr in (dict(noetig=False), dict(noetig=False, warum=''), dict(art='error'), dict(laeuft=True), dict(hilft='setup')):
+            self.assertEqual(self.fenster(**mehr), [], mehr)
+        self.assertEqual(popups.alle(self.lage, o.STANDARD, None), [])      # und nie bei den anderen, die ohne die Werkstatt auskommen
 
 
 class Fenster(tu.Basis):

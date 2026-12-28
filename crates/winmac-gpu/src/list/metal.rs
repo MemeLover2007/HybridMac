@@ -530,7 +530,7 @@ pub(crate) struct Recording {
     /// Attachments written by the most recently emitted `K_PASS`, eligible for retroactive
     /// `MTLStoreActionDontCare` if discarded or full-cleared before any read/draw/dispatch/copy.
     last_pass_stores: Vec<PassStoreRecord>,
-    /// The open pass holds draws whose programs keep locks others go without (`crate::hair_atomic`).
+    /// The open pass holds draws whose programs keep locks others go without (`crate::hair_atomic`, `crate::hair_order`).
     locks_alone: bool,
     /// The shown picture this list has told the bridge to keep ([`Recording::keep_world`]; 0: none yet).
     world_kept: usize,

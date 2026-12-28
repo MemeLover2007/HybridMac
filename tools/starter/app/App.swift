@@ -14,7 +14,7 @@ struct HybridMac: App {
             MainWindow().look().environment(starter)
                 .frame(minWidth: min(Fit.least.width, Self.first.width), idealWidth: Self.first.width,
                        minHeight: min(Fit.least.height, Self.first.height) - Look.titleBar, idealHeight: Self.first.height - Look.titleBar)
-                .onAppear { closing.installer = starter.installer }
+                .onAppear { (closing.installer, closing.starter) = (starter.installer, starter) }
         }
         .windowStyle(.hiddenTitleBar)
         .windowResizability(.contentMinSize)

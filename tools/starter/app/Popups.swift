@@ -9,7 +9,7 @@ extension Status {
     struct Popup: Decodable, Sendable, Identifiable {
         /// Is it meant for this Mac? `level`: yes or no
         struct Advice: Decodable, Sendable { let level, text: String }
-        /// `go`: where the window goes afterwards, "shaders", "update", "amd" or nowhere
+        /// `go`: where the window goes afterwards, "shaders", "native" (it makes them at once), "update", "amd" or nowhere
         struct Button: Decodable, Sendable, Identifiable { let id, title: String; let main: Bool; let go: String }
         let id, title, text: String
         let points: [String]
@@ -28,10 +28,12 @@ extension Status {
 extension Starter {
     /// The one to show next, the first of the core. None while something runs or anything else is open, and none before the core has answered: the
     /// game may have been started in Terminal meanwhile. One that was answered stays away for an hour, whatever the core says: if it could not write
-    /// the answer down, nobody is asked again and again.
+    /// the answer down, nobody is asked again and again. Before all others comes the one about new shaders. It comes with what the core says about those, once, and not
+    /// before the window of an update was opened anew.
     var due: Status.Popup? {
         guard core != nil, popup == nil, reading == 0, !replying, !busy, !checking, status?.running == false, installer.page == .none, openLog == nil, importing == nil, notice == nil,
               switchTo == nil, question == nil, !showingKeys else { return nil }
+        if mustPrepare, !justUpdated, let first = shaders?.popups?.list.first(where: { !$0.buttons.isEmpty && answered[$0.id] == nil }) { return first }
         return status?.popups?.list.first { !$0.buttons.isEmpty && (answered[$0.id].map { Date.now.timeIntervalSince($0) > 3600 } ?? true) }
     }
 
@@ -46,9 +48,10 @@ extension Starter {
     func answer(_ popup: Status.Popup, with button: Status.Popup.Button) {
         guard self.popup?.id == popup.id else { return }        // Return twice in a row: the second one is not meant for anything
         (self.popup, replying, answered[popup.id]) = (nil, true, .now)
-        if let there = ["shaders": PageName.shaders, "update": .mac, "amd": .picture][button.go] { page = there }
+        if let there = ["shaders": PageName.shaders, "native": .shaders, "update": .mac, "amd": .picture][button.go] { page = there }
         Task {
             await load(["--popup", popup.id, "--button", button.id])
+            if button.go == "native" { prepareShaders(all: true) }
             if button.go == "update" { install() }
             if button.go == "amd" { getAMD() }
             replying = false
@@ -129,7 +132,7 @@ struct PopupSheet: View {
         Sheet(title: popup.title, width: Look.Sheet.width * 8 / 7) {        // a little wider than the others: the title names the chip
             AtMost(height: room - Seaside.Stage.sheet.height.pt - Look.Sheet.top - 2 * Look.Sheet.side) {
                 VStack(alignment: .leading, spacing: Look.Sheet.gap) {
-                    if !popup.text.isEmpty { Text(verbatim: popup.text).lines(.plain) }
+                    if !popup.text.isEmpty { Text(verbatim: popup.text.together).lines(.plain) }
                     if let advice = popup.advice { AdviceStrip(advice: advice) }
                     if !popup.points.isEmpty { Points(points: popup.points) }
                     HStack(spacing: Look.Sheet.between) {

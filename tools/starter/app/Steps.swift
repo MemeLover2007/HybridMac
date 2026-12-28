@@ -9,7 +9,8 @@ struct StepsCard: View {
     @Environment(\.isLow) private var low
     let status: Status
 
-    static func needed(_ status: Status, _ shaders: Shaders?) -> Bool { !status.game.ok || shaders.map { !$0.usable } == true }
+    /// Not for somebody who had everything ready before: then the big button and the strip say it.
+    static func needed(_ status: Status, _ shaders: Shaders?) -> Bool { !status.game.ok || shaders.map { !$0.usable && !$0.lacking } == true }
 
     var body: some View {
         let native = starter.shaders?.usable == true

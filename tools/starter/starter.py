@@ -6,7 +6,8 @@ Runs with Apple's own Python (/usr/bin/python3, 3.9 or newer), without extra pac
 
   starter.py show                      this Mac, your settings, what works here and what is untested
   starter.py check   [options]         check everything and show what would be started. Starts nothing
-  starter.py start   [options]         start the game
+  starter.py start   [options]         start the game. After an update that needs new shaders it says so and ends with code 79, until "shaders all" has made them.
+                                       --skip-native starts it all the same, to look for an error or for a test. The game then makes them while you play, and that can stutter
   starter.py game    [PATH TO .exe]    show or choose your copy of the game
   starter.py shaders status|all|warm   shaders for exactly this graphics chip: progress, prepare all, only prewarm
   starter.py saves   list|original|restore ID|take      which save the next start uses, and which ones other ports on this Mac have
@@ -153,6 +154,7 @@ def pruefen(args):
         e, angaben = umgebung.bauen(wahl, lage, lage.orte.laeufe/'SESSION')
         befehl = [] if fehlt else umgebung.befehl(wahl, lage.orte, angaben['konsole'])
     if not fehlt:
+        fehlt = lauf.erst_native(lage, wahl)[0]
         lauf.vorbedingungen(lage, wahl)
     if args.json:
         json_zeile(dict(choice=wahl, notes=saetze, details=angaben, env=e, missing=fehlt, command=befehl))
@@ -184,21 +186,22 @@ def starten(args):
         wache.FUER_APP = args.for_app
         for satz in umstieg.saetze(lage, wunsch):       # gleich hier: Gespeichert ist der Umstieg schon, aber der Start kann noch scheitern
             wache.sagen(satz, 'note')
-        return lauf.starten(lage, *o.angepasst(wunsch, lage), melden=args.for_app)
+        return lauf.starten(lage, *o.angepasst(wunsch, lage), melden=args.for_app, ohne_native=args.skip_native)
     if args.profile or args.version == 'original' or any(getattr(args, n, None) is not None for n in o.NACH_ID if n not in benchmark.FREI):
         raise ValueError('The benchmark always uses its own settings. Only --controller can be added.')
     _, wahl, saetze = wuenschen(args, lage, grund=benchmark.wunsch(args.benchmark, auswahl_lesen(lage)))      # nichts davon wird gemerkt
     saetze = [s for s in saetze if s != umstieg.SATZ_LOG]       # hier läuft es immer mit
-    if not args.for_app:        # im Fenster steht beides vor dem Start
+    s = {} if args.for_app else benchmark.werkstatt.stand(lage.orte)
+    if s and (args.skip_native or not s['must']):       # im Fenster steht beides vor dem Start. Und braucht es erst "Make native", sagt lauf.starten gleich das
         if sys.stdin.isatty():
             sagen('Benchmark, %s\n' % benchmark.ART[args.benchmark])
             for i, satz in enumerate(benchmark.schritte(app=False), 1):
                 sagen('  %d. %s' % (i, satz))
-        if wahl['prewarmed'] != 'on' or benchmark.ohne_shader(benchmark.werkstatt.stand(lage.orte)):
+        if wahl['prewarmed'] != 'on' or benchmark.ohne_shader(s):
             sagen('\n'+benchmark.OHNE_SHADER % './Start.command shaders all')
         if sys.stdin.isatty():
             input('\nPress Enter to start, Ctrl+C to leave. ')
-    return lauf.starten(lage, wahl, saetze, melden=args.for_app, bench=args.benchmark)
+    return lauf.starten(lage, wahl, saetze, melden=args.for_app, bench=args.benchmark, ohne_native=args.skip_native)
 
 
 def umgebung_zeigen(args):
@@ -236,6 +239,8 @@ def lage_zeigen(args):
         popups.gefragt(lage.orte).touch()
     if args.popup == 'redstone':        # bei beiden Knoepfen: Danach steht er noch unter der Option
         popups.redstone_gezeigt(lage.orte).touch()
+    if (args.popup or '').startswith(popups.NATIVE):        # auch hier: Solange es Pflicht ist, steht es danach beim grossen Knopf
+        popups.native_merken(lage.orte, args.popup)
     lauf.aufraeumen(lage.orte)          # Logs, deren 72 Stunden um sind
     if args.popup == 'update':          # auch bei "Update now": Bricht es ab, soll das Fenster nicht gleich wieder dastehen
         update.spaeter(lage.orte)
@@ -299,20 +304,23 @@ def speedlog(args):
 
 
 def versuch_waehlen(args):
-    """Für jemanden, dessen Grafikkarte ab und zu aussetzt: gilt ab dem nächsten Start, auch aus dem Fenster, bis `off`."""
+    """Für jemanden, dessen Grafikkarte ab und zu aussetzt: gilt ab dem nächsten Start, auch aus dem Fenster, bis `off` oder bis zum nächsten Update."""
+    if args.value == 'textures':        # so hiess es in 2026-12-28-5, und so steht es dort in den Neuigkeiten. Seitdem hat es jeder
+        sagen('There is nothing to try any more: since version 2026-12-28-6 every Mac gets the sharper textures by itself. "./Start.command trial soft" takes them back.')
+        return 0
     lage = Lage.lesen(args.pfade)
     datei = umgebung.versuch_datei(lage.orte)
     if args.value == 'off':
         datei.unlink(missing_ok=True)
     elif args.value:
         datei.parent.mkdir(parents=True, exist_ok=True)
-        datei.write_text(args.value+'\n', encoding='utf-8')
-    sagen(umgebung.versuch_satz(lage, umgebung.bauen(auswahl_lesen(lage), lage)[1]) or 'Nothing is on trial.'+(
+        umgebung.versuch_merken(args.value, lage.orte)
+    sagen(umgebung.versuch_satz(lage, umgebung.bauen(auswahl_lesen(lage), lage)[1]) or umgebung.versuch_beendet(lage.orte) or 'Nothing is on trial.'+(
         '' if umgebung.versuch_shader('', lage.orte) else ' The shaders are still the ones for a trial. Click "Make native" once more.'))
     if args.value:
         sagen('This counts from the next start of the game.')
         return 0
-    sagen('\nIf the graphics chip drops out now and then, you can try one of these. Nobody knows yet whether it helps.')
+    sagen('\nIf the graphics chip drops out now and then, you can try one of these until the next update. Nobody knows yet whether it helps.')
     for name, (schalter, was, kosten) in umgebung.VERSUCHE.items():
         nur = ' Only for %s.' % umgebung.NUR_FUER[name][1] if name in umgebung.NUR_FUER else ''
         sagen('  ./Start.command trial %-11s %s.%s %s. (%s)' % (name, was[0].upper()+was[1:], nur, 'On an M5 Pro it costs '+kosten if kosten else 'Nobody has measured what it costs',
@@ -326,9 +334,11 @@ def shader(args):
     if args.what == 'status':
         z = werkstatt.stand(orte)
         if args.json:
-            json_zeile(z)
+            json_zeile(dict(z, popups=popups.native(orte, z)))
         else:
             sagen(z['text'] or '%d of %d ready for this graphics chip' % (z['ready'], z['total']))
+            if z['why']:
+                sagen(z['why'])
         return 0 if z['ok'] else 1
     return werkstatt.aufrufen(orte, args.what, args.json)
 
@@ -466,6 +476,8 @@ def parser():
         if name == 'start':
             q.add_argument('--benchmark', type=str.lower, choices=('x', 's'), help='4 minutes with a save and settings that are the same on every Mac, as Series X or Series S. '
                            'Your own ones are not touched')
+            q.add_argument('--skip-native', action='store_true', help='start even if this version needs "Make native" first (./Start.command shaders all). To look for an error or for a '
+                           'test: the game makes the missing shaders while you play, and that can stutter')
             q.add_argument('--for-app', action='store_true', help=argparse.SUPPRESS)
     u.add_parser('ready').set_defaults(los=eingerichtet)
     q = u.add_parser('state')         # ohne Hilfetext: nur für die App, steht nicht in der Liste
@@ -488,8 +500,8 @@ def parser():
     q = u.add_parser('speedlog', help='for someone whose Mac is slower than it should be: the session log gets a table of what takes how long on the graphics chip. on, off, or nothing to see what holds')
     q.add_argument('value', choices=('on', 'off'), nargs='?')
     q.set_defaults(los=speedlog)
-    q = u.add_parser('trial', help='for a test when the graphics chip drops out now and then: one thing different, until off. Without a name it says what holds and what there is')
-    q.add_argument('value', choices=(*umgebung.VERSUCHE, 'off'), nargs='?')
+    q = u.add_parser('trial', help='for a test when the graphics chip drops out now and then: one thing different, until off or the next update. Without a name it says what holds and what there is')
+    q.add_argument('value', choices=(*umgebung.VERSUCHE, 'textures', 'off'), nargs='?')
     q.set_defaults(los=versuch_waehlen)
     q = u.add_parser('shaders', help='shaders for this graphics chip')
     q.add_argument('what', choices=('status', 'all', 'warm'))

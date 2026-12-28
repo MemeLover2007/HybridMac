@@ -22,7 +22,7 @@ from unittest import mock
 HIER = Path(__file__).resolve().parent
 sys.path[:0] = [str(HIER), str(HIER.parent)]
 from bausteine import GERAET, STARTER, mac_bauen, spiel_bauen          # noqa: E402
-from kern import bericht, lauf, nachher, nebenbei, optionen as o, privat, protokoll, rohlog, umgebung, zeittafel      # noqa: E402
+from kern import bericht, haengt, lauf, nachher, nebenbei, optionen as o, privat, protokoll, rohlog, schirme, umgebung, verloren, zeittafel      # noqa: E402
 from kern.orte import Orte                                     # noqa: E402
 
 AUSWERTER = HIER.parents[1]/'logs/analyze.py'
@@ -400,6 +400,57 @@ class Paket(MitLauf):
         self.assertIn('What happened: Schreib an <EMAIL>', b['summary'])
         self.assertEqual({f['name'] for f in a['files']}, {f['name'] for f in b['files']})
 
+    def test_ton_und_bild_bleiben_auch_aus_der_mitte(self):
+        """Von einer langen Sitzung bleiben nur Anfang und Ende. Die Zeilen, ob Ton und Bild nach einer Pause zusammenblieben, sind wenige und bleiben alle"""
+        zeile = '2026-12-28T10:00:00.000000Z  INFO winmac_hle::modules::sound_picture: sound and picture: the pause ends after %d.0 s, the voices came back 0.05 s after the picture\n'
+        lang, kurz, fuell = self.w/'lang.log', self.w/'kurz.log', ['2026-12-28T10:00:00.000000Z  INFO winmac_gpu::metal: number %d\n' % i for i in range(600)]
+        lang.write_text(''.join([*fuell[:200], zeile % 17, *fuell[200:300], zeile % 18, *fuell[300:], zeile % 19]))
+        protokoll.protokoll_lesen(lang, kurz, str, (3000, 3000))
+        text = kurz.read_text()
+        self.assertIn(' MB left out here ...]\n'+zeile % 17+zeile % 18+'2026-', text)
+        self.assertEqual((text.count('sound and picture'), text.endswith(zeile % 19), 'number 0\n' in text, 'number 250\n' in text, 'number 599\n' in text), (3, True, True, False, True))
+        self.assertLess(len(text), 7000)
+
+    def test_ein_haenger_bleibt_auch_aus_der_mitte(self):
+        """Dasselbe gilt fuer alles ueber verlorene Auftraege und fuer Bildschirm und Fenster, bis zu einer Grenze: Haengt es hundertmal, soll das Log nicht nur davon handeln"""
+        zeilen = ['[winmac-hang] order of submission 7 (main queue, kind 4) ended with error 1, inner 3, hang: it began\n', '[winmac-m4-slow-cb] serial=7 status=ERR(1)\n', '  [slow-cb-pass 1] compute, 12 calls\n',
+                  '[winmac-screen] 2026-12-28T10:00:00Z window on no screen, 0x0 points\n']
+        fuell = ['2026-12-28T10:00:00.000000Z  INFO winmac_gpu::metal: number %d\n' % i for i in range(600)]
+        lang, kurz = self.w/'lang.log', self.w/'kurz.log'
+        lang.write_text(''.join(fuell[:200]+zeilen+fuell[200:]))
+        protokoll.protokoll_lesen(lang, kurz, str, (3000, 3000))
+        self.assertIn(' MB left out here ...]\n'+''.join(zeilen)+'2026-', kurz.read_text())
+        self.addCleanup(setattr, protokoll, 'BLEIBT_HOECHSTENS', protokoll.BLEIBT_HOECHSTENS)
+        protokoll.BLEIBT_HOECHSTENS = 1000
+        lang.write_text(''.join(fuell[:200]+zeilen[:1]*500+fuell[200:]))
+        protokoll.protokoll_lesen(lang, kurz, str, (3000, 3000))
+        self.assertEqual(kurz.read_text().count('[winmac-hang]'), 1000//len(zeilen[0])+1)
+
+    def test_bildschirme_und_fenster(self):
+        """Issue 29: Das Vollbild fuellte den zweiten Bildschirm nicht, und niemand konnte sagen, welcher das war und wie gross das Fenster. Es zaehlt, was am laengsten galt"""
+        eins = '1 built-in with the menu bar, 1512x982 points at 2x, 24 to 120 Hz, HDR up to 16.0 times white, 32 points of it beside the camera'
+        zwei = eins+'; 2 external, 3840x2160 points at 1x, 60 Hz, no HDR'
+        wo = 'on screen 2, 3840x2080 points at 0,25, 100 % of its width and 96 % of its height, with a title bar; its picture has 3840x2052 pixels; in front'
+        run = self.lauf(bilder=1000)
+        with (run/'Spiel.log').open('a') as h:
+            h.write('2026-12-24T10:00:01Z  INFO x: start\n[winmac-screen] 2026-12-24T10:00:02Z 1 screen: %s\n[winmac-screen] 2026-12-24T10:00:02Z window on screen 1, covers it\n'
+                    '[winmac-screen] 2026-12-24T10:00:30Z 2 screens: %s\n[winmac-screen] 2026-12-24T10:00:31Z window %s\n'
+                    '[winmac-screen] 2026-12-24T10:20:00Z window on screen 1, covers it\n2026-12-24T10:20:09Z  INFO x: end\n' % (eins, zwei, wo))
+        p = Path(protokoll.packen(run, self.orte)['path'])
+        s, summe, _ = protokoll.lesen(p)
+        self.assertEqual(s['screens'], dict(screens=zwei, window=wo, changes=3))
+        self.assertIn('  Screens              %s\n  Window               %s (3 changes)\n' % (zwei, wo), summe)
+        self.assertIn('\nScreens    %s\nWindow     %s (3 changes)\n' % (zwei, wo), bericht.teilen(p, self.orte)['text'])
+        # nichts davon bei einem Log von frueher, und das Fenster allein sagt nichts
+        self.assertEqual((schirme.saetze({}), schirme.saetze(None), schirme.Schirme().ergebnis()), ([], [], {}))
+        x = schirme.Schirme()
+        x.zeile(b'[winmac-screen] 2026-12-24T10:00:02Z 1 screen: 1 built-in (no more of these lines)\n')
+        self.assertEqual((x.ergebnis(), schirme.saetze(x.ergebnis())), (dict(screens='1 built-in', window='', changes=0), [('Screens', '1 built-in')]))
+        # Die Bruecke schreibt genau diese Zeilen (tools/macos/tests/screens.sh prueft ihre Worte)
+        kopf = (HIER.parents[1]/'metal/bridge/screens.h').read_text(encoding='utf-8')
+        for stueck in ('"[winmac-screen] %s %s%s\\n"', '"%d screen%s"', '"window on screen %d, ', '" (no more of these lines)"', '"%Y-%m-%dT%H:%M:%SZ"'):
+            self.assertIn(stueck, kopf)
+
     def test_bleibt_klein_und_nur_zehn(self):
         self.assertEqual(protokoll.ZIP_MAX, 25*2**20)
         self.addCleanup(setattr, protokoll, 'ZIP_MAX', protokoll.ZIP_MAX)
@@ -616,7 +667,8 @@ class Teilen(MitLauf):
         self.assertEqual((url._replace(query='').geturl(), felder), (bericht.MELDUNG, dict(title=r['title'], body=r['text'])))
         self.assertEqual(r['title'], 'Log: 19.9 FPS on M5 Pro, 24 GB')
         self.assertTrue(felder['body'].startswith('**What happened?**\n<!-- '), felder['body'])
-        self.assertIn('**Please drag this file in here:** `%s`' % p.name, felder['body'])
+        self.assertIn('**Please drag this file into this box before you send it:** `%s`\n' % p.name, felder['body'])
+        self.assertIn('Without the file we can hardly help', felder['body'])
         for satz in ('Mac        Apple M5 Pro', 'Ended      normal', 'Settings   Traffic 150 %\n', 'Speed      19.9 FPS on average, the slowest 1 % at 12.5', 'Stutters   ', 'Memory     ', 'Heat       ',
                      'Most frequent warnings and errors'):
             self.assertIn(satz, felder['body'])
@@ -630,6 +682,83 @@ class Teilen(MitLauf):
         text = bericht.teilen(p, self.orte, 'Bild weg <!-- so\n```\n  ~~~~ und `x`')['text']
         self.assertTrue(text.startswith('**What happened?**\nBild weg \\<!-- so\n\\```\n  \\~~~~ und `x`\n\n**Please'), text)
         self.assertEqual([x for x in text.splitlines() if re.match(r'\s*(```|~~~)|<', x)], ['```text', '```'])
+
+    BRUECKE = (
+        '[winmac-hang] order of submission 161340 (main queue, kind 4) ended with error 1, inner 3, hang: it began on the GPU 4.28 ms after it was handed over and ended 122.59 ms later; reported 2.47 ms after that',
+        '[winmac-hang]   the order before it on this queue (submission 161340) ended 0.00 ms before it began',
+        '[winmac-m4-slow-cb] serial=161340 status=ERR(1) prof=none final=1 split=1 gpu_ms=122.59 words=19619 done_serial=161339 inflight=4 pres(val=0,done=0,waited=0) encs(render=4,comp=5) ops(disp=103)'
+        ' pipes(cs=81,cs_ovf=0,rs=4,rs_ovf=0) last_cs=0x1(dxil=00000000000000aa) last_rs=0x2(dxil=00000000000000bb) submission=161340 queue=main ind_splits=0',
+        '[winmac-hang] order of submission 161340 (main queue) in words: 4 drawing passes with 16 calls, 5 computing passes with 223 calls (120 told by memory how much to do); of 2 drawing programs 0 use locks; '
+        'of 81 computing programs 0 use locks, 3 trace rays (12 calls)',
+        '[winmac-hang] order of submission 161340 (main queue): memory told 120 of its programs how many groups to run. As it stands there now, that is 5130 groups together',
+        '[winmac-hang] order of submission 161341 (main queue, kind 4) ended with error 1, inner 5, innocent victim: it began on the GPU 126.87 ms after it was handed over and ended 0.44 ms later; reported 0.44 ms after that',
+        '[winmac-hang] order of submission 161342 (main queue, kind i) ended with error 1, inner 4, submissions ignored: it began on the GPU 1.32 ms after it was handed over and ended 0.00 ms later; reported 0.57 ms after that',
+        '[winmac-hang] order of submission 161343 (second queue, kind b) ended with error 1: the GPU gave no times for it; it was handed over 3.00 ms ago',
+        '2026-12-24T10:19:59Z  INFO x: weiter',
+        '[winmac-hang] order of submission 161460 (main queue, kind 4) ended with error 1, inner 3, hang: it began on the GPU 5.41 ms after it was handed over and ended 133.02 ms later; reported 0.33 ms after that',
+        '[winmac-hang] order of submission 161460 (main queue): every pass had ended: all 9 have the mark at their end; the longest was pass 5 (compute, 30 programs, the first 00000000000000cc, the last of the first 64 00000000000000dd) with 130.26 ms',
+        '[winmac-hang] order of submission 161460 (main queue): the longest step from one mark to the next is 130.26 ms, with 0 marks missing in it')
+
+    def test_ein_teil_der_nie_lief_sagt_nichts_ueber_den_der_hing(self):
+        """Eine Abgabe kann aus mehreren Teilen mit derselben Nummer bestehen. Haengt der vordere, laesst macOS den hinteren nicht mehr rechnen, und die Bruecke schreibt fuer ihn nur die Kopfzeile"""
+        v = verloren.Verloren()
+        for z in (*self.BRUECKE[:5], self.BRUECKE[6].replace('161342', '161340'),
+                  '[winmac-m4-slow-cb] serial=161340 status=ERR(1) err_dump=#0(header-only,cap=16) prof=none final=1 split=1 gpu_ms=0.00 words=40 done_serial=161339 inflight=3 encs(render=1,comp=0)'
+                  ' pipes(cs=0,cs_ovf=0,rs=1,rs_ovf=0) last_cs=0x0(dxil=0000000000000000) last_rs=0x2(dxil=00000000000000bb) submission=161340 queue=main ind_splits=0'):
+            v.zeile(z.encode())
+        self.assertEqual([(a['submission'], a['reason'], a['words'][:59]) for a in v.auftraege], [(161340, 'hang', '4 drawing passes with 16 calls, 5 computing passes with 223')])
+
+    def test_die_meldung_sagt_selbst_was_hing(self):
+        """Eine kam ohne ihre Datei an (Issue 52). Dann soll wenigstens dastehen, welcher Auftrag es war, warum er endete, was er tat und wo die Karte stand"""
+        run = self.lauf(bilder=1000)
+        with (run/'Spiel.log').open('a') as h:
+            h.write('\n'.join(self.BRUECKE)+'\n')
+        ende = json.loads((run/'Ende.json').read_text())
+        ende['wache']['haenger'] = ('emergency stop: WINMAC-NOTBREMSE: Seit 25.8 s liegt ein Fehler der Grafikkarte vor (Code 1, inner 3, hang, Abgabe 161340). Das Spiel wird beendet (Code 97).')
+        (run/'Ende.json').write_text(json.dumps(dict(ende, game_exit=97)))
+        p = Path(protokoll.packen(run, self.orte)['path'])
+        r, (_, summe, _) = bericht.teilen(p, self.orte), protokoll.lesen(p)
+        soll = ['Hang       emergency stop: the graphics chip did not go on after an error (code 1, inner 3, hang, submission 161340), 25.8 s after it. The game was ended (code 97).',
+                'Lost 1     in minute 1: submission 161340 (main queue), hang, 123 ms on the graphics chip',
+                '           4 drawing passes with 16 calls, 5 computing passes with 223 calls (120 told by memory how much to do); of 2 drawing programs 0 use locks; of 81 computing programs 0 use locks, '
+                '3 trace rays (12 calls)',
+                '           time marks: none yet, they come on with the first loss',
+                'Lost 2     in minute 1: submission 161341 (main queue), innocent victim, under 1 ms on the graphics chip',
+                'Lost 3     in minute 20: submission 161460 (main queue), hang, 133 ms on the graphics chip',
+                '           time marks: every pass had ended: all 9 have the mark at their end; the longest was pass 5 (compute, 30 programs) with 130.26 ms']
+        for text in (r['text'], summe):
+            for n, zeile in enumerate(soll):
+                self.assertIn('\n%s\n' % zeile, text, n)
+            self.assertNotRegex(text, r'\b[0-9a-f]{16}\b|WINMAC-NOTBREMSE|submission 16134[23]')
+        self.assertEqual([z for z in r['text'].split('\n') if z.startswith(('Lost', ' '*11))], soll[1:])
+        v = verloren.Verloren()
+        for z in self.BRUECKE:
+            v.zeile(z.encode())
+        self.assertEqual([(a['submission'], a['reason'], a['ms']) for a in v.auftraege], [(161340, 'hang', 122.59), (161341, 'innocent victim', .44), (161343, 'error 1', None), (161460, 'hang', 133.02)])
+        self.assertLessEqual(len(urllib.parse.quote(r['issue'], safe='')), bericht.LINK_MAX)
+
+    def test_die_notbremse_auf_englisch(self):
+        """Jeder Satz, mit dem die Bruecke das Spiel beendet"""
+        for satz, soll in (('Seit 6.2 s wird auf der Grafikkarte kein Auftrag mehr fertig, sie ist dabei durchgehend beschaeftigt (98 %). Aeltester Auftrag: Hauptschlange, Abgabe 77, Art 4, Bild 30. Das Spiel wird beendet '
+                            '(Code 97).', 'the graphics chip finished nothing for 6.2 s and was busy all the time (98 %). The oldest open order: main queue, submission 77, kind 4, frame 30. The game was ended (code 97).'),
+                           ('Seit 30.0 s wird auf der Grafikkarte kein Auftrag mehr fertig, und am Fenster liegt es nicht, was immer der Treiber als Auslastung meldet (-1 %). Aeltester Auftrag: zweite Schlange '
+                            '(Strahlenbau), Abgabe 5, Art b, Bild 6. Das Spiel wird beendet (Code 97).', 'the graphics chip finished nothing for 30.0 s (the driver says -1 % busy). The oldest open order: second queue, '
+                            'submission 5, kind b, frame 6. The game was ended (code 97).'),
+                           ('Seit 9.0 s macht die Anzeige-Schlange nichts mehr, die Karte sonst schon: Es kommt kein Bild mehr. Das Spiel wird beendet (Code 97).',
+                            'no picture came for 9.0 s, though the graphics chip did all else. The game was ended (code 97).')):
+            self.assertEqual(bericht.auf_englisch('emergency stop: WINMAC-NOTBREMSE: '+satz), 'emergency stop: '+soll)
+        # Der laengste davon kommt auch durch die Wache ganz an. Bei 260 Zeichen abgeschnitten, blieb hinten ein deutscher Rest stehen.
+        lang = ('WINMAC-NOTBREMSE: Seit 9999.9 s wird auf der Grafikkarte kein Auftrag mehr fertig, und am Fenster liegt es nicht, was immer der Treiber als Auslastung meldet (100 %). Aeltester Auftrag: '
+                'zweite Schlange (Strahlenbau), Abgabe 99999999, Art b, Bild 9999999. Das Spiel wird beendet (Code 97).')
+        regel = haengt.Haengt()
+        regel.zeile(lang.encode()+b'\n')
+        self.assertEqual(regel.blick(), 'the bridge stopped by itself: '+lang)
+        self.assertTrue(bericht.auf_englisch('emergency stop: '+regel.bremse[:haengt.SATZ]).endswith('kind b, frame 9999999. The game was ended (code 97).'))
+        bruecke = (HIER.parents[1]/'macos/metal-bridge.sh').read_text(encoding='utf-8')
+        for stueck in ('Seit %.1f s liegt ein Fehler der Grafikkarte vor (Code %ld%s, Abgabe %llu). Das Spiel wird beendet (Code 97).',
+                       'Seit %.1f s macht die Anzeige-Schlange nichts mehr, die Karte sonst schon: Es kommt kein Bild mehr. Das Spiel wird beendet (Code 97).', 'Seit %.1f s wird auf der Grafikkarte kein Auftrag mehr fertig, %s (%d %%). ',
+                       'sie ist dabei durchgehend beschaeftigt', 'und am Fenster liegt es nicht, was immer der Treiber als Auslastung meldet', 'Aeltester Auftrag: %s, Abgabe %llu, Art %c, Bild %llu. Das Spiel wird beendet (Code 97).'):
+            self.assertIn(stueck, bruecke)
 
     def test_nie_zu_lang(self):
         """GitHub nimmt nur Links bis zu einer Laenge. Was nicht passt, faellt von hinten weg: erst die Meldungen, das Wichtigste nie"""
@@ -745,6 +874,37 @@ class Benchmark(MitLauf):
             t, kurz = bericht.text(neu, zahlen, 'world'), protokoll.als_text(neu)
             self.assertEqual((re.findall('(?m)^on trial against dropouts, (.*)$', t), re.findall('(?m)^On trial   (.*)$', kurz.replace('WINMAC_', ''))), (soll,)*2)
             self.assertNotIn('winmac', t.lower())
+        neu = dict(s, guard=dict(s['guard'], trial='layers'), switches={'WINMAC_METAL_ATOMIC_LAYERS': '0'})
+        self.assertIn('\non trial against long black rectangles in the sky, layers: METAL_ATOMIC_LAYERS=0\n', bericht.text(neu, zahlen, 'world'))
+
+    def test_ergebnis_des_vergleichs(self):
+        """"trial compare": Die letzte ganze Tabelle der Bruecke steht in summary.json, in summary.txt und in der vorbereiteten Meldung, auch wenn das Spiel mitten in der naechsten endet"""
+        zeile = ('[winmac-trial]   %s: dropouts %d (%d without an error) in %.1f s and %d pictures; in the first second of its turns %d (%d) in %.1f s and %d pictures | '
+                 '45372 programs traced rays, 45372 right behind the option, 15124 first of their encoder%s\n')
+        kopf = '[winmac-trial] table %d (%s): 2 ways in turns of 30 s; rebuild: 7 built anew, 0 refitted as ever for want of room\n'
+        tabelle = lambda nr, warum, *zeilen, ganz=True: kopf % (nr, warum)+''.join(zeile % z for z in zeilen)+('[winmac-trial] table %d ends\n' % nr)*ganz
+        run = self.lauf(bilder=9000)
+        def ergebnis(text):
+            (run/'Spiel.log').write_text(self.vorher+text)
+            return protokoll.lesen(Path(protokoll.packen(run, self.orte)['path']))[0]
+        self.vorher = (run/'Spiel.log').read_text()
+        self.assertEqual(ergebnis('')['trial_result'], {})
+        s = ergebnis(tabelle(1, 'every minute', ('asis', 0, 0, 140., 4000, 0, 0, 5., 150, ''), ('calm', 0, 0, 140., 4000, 0, 0, 5., 150, ''))+
+                     tabelle(2, 'a dropout', ('asis', 2, 1, 231.9, 14496, 1, 0, 8.1, 504, ''), ('calm', 0, 0, 291.9, 12746, 0, 0, 8.1, 504, ' | out'))+
+                     tabelle(3, 'the end', ('asis', 9, 9, 1., 1, 9, 9, 1., 1, ''), ganz=False))
+        self.assertEqual(s['trial_result'], dict(when='a dropout', ways=[
+            dict(way='asis', dropouts=2, without_error=1, seconds=231.9, pictures=14496, first_seconds=dict(dropouts=1, without_error=0, seconds=8.1, pictures=504), out=False),
+            dict(way='calm', dropouts=0, without_error=0, seconds=291.9, pictures=12746, first_seconds=dict(dropouts=0, without_error=0, seconds=8.1, pictures=504), out=True)]))
+        soll = ['asis (the usual way): 3 dropouts (1 without an error, 1 in the first second of a turn) in 4.0 min and 15000 pictures', 'calm: 0 dropouts in 5.0 min and 13250 pictures, then it was left out']
+        zahlen = bericht.zaehlen([(i, int(i*4e7), 40., 39., 1., 0, 5, 0) for i in range(7200)])
+        self.assertEqual((re.findall('(?m)^Result     (.*)$', protokoll.als_text(s)), re.findall('(?m)^result of the trial, (.*)$', bericht.text(s, zahlen, 'world')),
+                          [z[11:] for z in bericht.eckdaten(s) if z.startswith('Result')]), (soll,)*3)
+        self.assertEqual(bericht.vergleich_text({n: x for n, x in s.items() if n != 'trial_result'}), [])       # ein Log von frueher
+        # Ohne Strahlen ist der Vergleich zu Ende, auch wenn das Spiel weiterlaeuft. Und eine zerrissene Zahl verdirbt nicht das ganze Protokoll
+        s = ergebnis(tabelle(1, 'rays are switched off since the last loss, so the trial ends here', ('asis', 1, 0, 60., 1500, 0, 0, 1., 25, ''), ('noturns', 0, 0, 30., 800, 0, 0, 1., 25, ''),
+                             ('calm+turns', 0, 0, 30., 700, 0, 0, 1., 20, '')).replace('in 60.0 s and', 'in 6.0.0 s and'))
+        self.assertEqual(bericht.vergleich_text(s), ['noturns (less waiting): 0 dropouts in 0.5 min and 825 pictures', 'calm+turns (every extra wait): 0 dropouts in 0.5 min and 720 pictures',
+                                                     'It ended early: a dropout switched ray tracing off until the next start'])
 
     def test_strom_und_waerme(self):
         """Strom oder Akku, Energiemodus und Waermestufe am Anfang und am Ende. Ein Lauf von frueher hat nichts davon, und dann steht auch nichts da."""
@@ -997,6 +1157,23 @@ class Benchmark(MitLauf):
         # Logs von frueher: ohne Gruende, und die aeltesten ohne die Zahl
         self.assertIn('GPU errors 6', bericht.eckdaten(dict(s, gpu_error_reasons=None)))
         self.assertFalse([z for z in bericht.eckdaten({k: v for k, v in s.items() if k != 'gpu_errors'}) if z.startswith('GPU errors')])
+
+    def test_neustarts_der_karte_zaehlt_macos(self):
+        """Ein Aussetzer, von dem das Protokoll nichts weiss, faellt so auch auf. Die Zahl gilt seit dem Start des Macs und fuer alle Programme"""
+        for t, soll in (('  "PerformanceStatistics" = {"recoveryCount"=7,"lastRecoveryTime"=1,"Device Utilization %"=12}', (7, 12)), ('nichts', (-1, -1))):
+            with mock.patch.object(haengt.sp, 'run', lambda *_, **__: mock.Mock(stdout=t)):
+                self.assertEqual((haengt.neustarts(), haengt.auslastung()), soll)
+        run = self.lauf(bilder=9000)
+        for vorher, nachher, soll in ((3, 5, 2), (3, 3, 0), (5, 3, None), (-1, 3, None), (3, -1, None), (None, None, None)):
+            for name, n in (('Start.json', vorher), ('Ende.json', nachher)):
+                d = {k: v for k, v in json.loads((run/name).read_text()).items() if k != 'karte_neustarts'}
+                (run/name).write_text(json.dumps(d if n is None else dict(d, karte_neustarts=n)))
+            a = protokoll.packen(run, self.orte)
+            s = protokoll.lesen(Path(a['path']))[0]
+            self.assertEqual(s['guard']['restarts'], soll, (vorher, nachher))
+            zeilen = ['Restarts   %d of the graphics chip meanwhile, counted by macOS, other programs included' % soll] if soll else []
+            self.assertEqual([[z for z in x if z.startswith('Restarts')] for x in (a['summary'].split('\n'), bericht.eckdaten(s))], [zeilen]*2)
+        self.assertFalse([z for z in bericht.eckdaten(dict(s, guard={k: v for k, v in s['guard'].items() if k != 'restarts'})) if z.startswith('Restarts')])      # Logs von frueher
 
     def test_die_gruende_heissen_wie_in_der_bruecke(self):
         kopf = (Path(__file__).resolve().parents[2]/'metal/bridge/error-reason.h').read_text()

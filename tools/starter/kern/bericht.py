@@ -12,7 +12,7 @@ import statistics as st
 import urllib.parse
 import zipfile
 
-from . import optionen as o, privat, profile, umgebung, wache, zeittafel
+from . import optionen as o, privat, profile, schirme, umgebung, verloren, wache, zeittafel
 from .kopie import muss
 
 QUELLE = 'https://github.com/TheHandsomeShr3k/HybridMac'
@@ -223,7 +223,8 @@ def text(s, b, szene, notiz=''):
           *['hang log: on, it costs '+umgebung.HANGLOG_KOSTET]*umgebung.mit_hanglog(s['switches']),
           *['speed log: on, it costs %s, so this Mac is faster without it; %s' % (umgebung.SPEEDLOG_KOSTET, x) for x in [zeittafel.verweis(s.get('speed_log'))] if x],
           *['precautions against hangs, '+re.sub('WINMAC_(M4_)?', '', x) for x in [umgebung.stufe_text(s['guard'].get('step'), s['switches'])] if x],
-          *['on trial against dropouts, '+re.sub('WINMAC_(M4_)?', '', x) for x in [umgebung.versuch_text(s['guard'].get('trial'), s['switches'])] if x],
+          *['on trial against %s, ' % umgebung.versuch_gegen(s['guard'].get('trial'))+re.sub('WINMAC_(M4_)?', '', x) for x in [umgebung.versuch_text(s['guard'].get('trial'), s['switches'])] if x],
+          *['result of the trial, '+x for x in vergleich_text(s)],
           'duration=%dm n=%d min=%s p5=%s p10=%s med=%s mean=%s >=20:%d%% >=25:%d%% >=30:%d%%' % (
               MESSEN_S//60 if fest else b['seconds']//60, f['n'], f['min'], f['p5'], f['p10'], f['median'], f['mean'], f['from_20_pct'], f['from_25_pct'], f['from_30_pct']),
           'native_fps=%s median_fps=%s frame_ms=%s gpu_ms=%s | %d frames in %d s' % (b['average_fps'], b['median_fps'], b['median_ms'], b['gpu_ms'], b['frames'], b['seconds']),
@@ -317,6 +318,9 @@ def machen(p, orte, szene, notiz=''):
 
 # ---- Ein Log melden -----------------------------------------------------------------------------------------------------
 BITTE = '<!-- Please write here in a few words what happened. What did you do right before? -->'      # sieht nur, wer die Meldung schreibt
+# Eine Meldung kam ohne ihre Datei an: Der Name in dieser Zeile sah aus, als hinge sie schon daran (Issue 52)
+DATEI = ('**Please drag this file into this box before you send it:** `%s`\n“Show in Finder” in HybridMac finds it. It is attached when a line with a link to it appears here. '
+         'Without the file we can hardly help: the lines below say what happened, only the file says where and why.')
 
 
 def kurz_gesagt(s):
@@ -331,6 +335,28 @@ def kurz_gesagt(s):
     return '%s on %s, %s GB' % (was, (m['chip'] or 'unknown chip').replace('Apple ', ''), m['memory_GB'])
 
 
+# Die Notbremse der Bruecke sagt es auf Deutsch, und die Wache liest sie so (wache.py). Bytes, damit test_texte_sind_englisch sie nicht fuer Texte von hier haelt
+NOTBREMSE = ((rb'Seit ([\d.]+) s liegt ein Fehler der Grafikkarte vor \(Code (.*?), Abgabe (\d+)\)\.', r'the graphics chip did not go on after an error (code \2, submission \3), \1 s after it.'),
+             (rb'Seit ([\d.]+) s macht die Anzeige-Schlange nichts mehr, die Karte sonst schon: Es kommt kein Bild mehr\.', r'no picture came for \1 s, though the graphics chip did all else.'),
+             (rb'Seit ([\d.]+) s wird auf der Grafikkarte kein Auftrag mehr fertig, sie ist dabei durchgehend beschaeftigt \((-?\d+) %\)\.', r'the graphics chip finished nothing for \1 s and was busy all the time (\2 %).'),
+             (rb'Seit ([\d.]+) s wird auf der Grafikkarte kein Auftrag mehr fertig, und am Fenster liegt es nicht, was immer der Treiber als Auslastung meldet \((-?\d+) %\)\.',
+              r'the graphics chip finished nothing for \1 s (the driver says \2 % busy).'),
+             (rb'Aeltester Auftrag: (\w+).*?, Abgabe (\d+), Art (.), Bild (\d+)\.', lambda m: 'The oldest open order: %s queue, submission %s, kind %s, frame %s.' % (
+                 {'Hauptschlange': 'main', 'zweite': 'second'}.get(m[1], 'other'), *m.groups()[1:])),
+             (rb'Das Spiel wird beendet \(Code 97\)\.', 'The game was ended (code 97).'), (rb'WINMAC-NOTBREMSE: ', ''))
+
+
+def auf_englisch(satz):
+    for deutsch, englisch in NOTBREMSE:
+        satz = re.sub(deutsch.decode(), englisch, satz)
+    return satz
+
+
+def neustarts_text(s):
+    n = s['guard'].get('restarts')
+    return '%d of the graphics chip meanwhile, counted by macOS, other programs included' % n if n else ''
+
+
 def fehler_text(s):
     """Wie viele Auftraege die Grafikkarte mit einem Fehler beendet hat, und warum: '983 (submissions ignored 981, hang 2)'. Leer, wenn keinen. Aeltere Logs nennen keinen Grund."""
     n, warum = s.get('gpu_errors') or 0, s.get('gpu_error_reasons') or {}
@@ -342,6 +368,32 @@ def nicht_gemessen(s):
     return 'The game, swap and heat were not measured'+' (session log off)'*(s['level'] == 'off')
 
 
+def vergleich_text(s):
+    """Was "trial compare" ergab, je Art eine Zeile. Die erste Sekunde nach jedem Wechsel zaehlt mit und steht noch einmal fuer sich: Da rechnet die Karte oft noch an Arbeit der anderen Art."""
+    aus, namen = [], {'asis': 'asis (the usual way)', 'noturns': 'noturns (less waiting)', 'calm+turns': 'calm+turns (every extra wait)'}
+    for w in (s.get('trial_result') or {}).get('ways') or ():
+        frueh = w['first_seconds']
+        n, ohne = (w[x]+frueh[x] for x in ('dropouts', 'without_error'))
+        aus.append('%s: %d dropout%s%s in %.1f min and %d pictures%s' % (
+            namen.get(w['way'], w['way']), n, '' if n == 1 else 's', ' (%s)' % ', '.join([*['%d without an error' % ohne]*bool(ohne), *['%d in the first second of a turn' % frueh['dropouts']]*bool(frueh['dropouts'])])
+            if ohne or frueh['dropouts'] else '', (w['seconds']+frueh['seconds'])/60, w['pictures']+frueh['pictures'], ', then it was left out' if w['out'] else ''))
+    if aus and s['trial_result'].get('when', '').startswith('rays are switched off'):
+        aus.append('It ended early: a dropout switched ray tracing off until the next start')
+    return aus
+
+
+def fassungs_zeilen(s):
+    """Programm, Starter und Fenster, jedes mit seinem Stand, und davor ein deutlicher Satz, wenn sie nicht zusammengehoeren: Ein alter Starter vor einem neuen Programm setzt dessen
+    Schalter falsch, und das sah lange aus wie ein Fehler des Programms (Issue 47). Aeltere Logs kennen den Starter oder das Fenster nicht."""
+    v, x = s['version'], s.get('launcher') or {}
+    stand = lambda d: ', '.join(n+' '+d[k] for n, k in (('build', 'commit'), ('update', 'update')) if d.get(k))
+    anders = x.get('window') == 'other'
+    return [*['NOT A PAIR '+t for t in [x.get('note')] if t],
+            *['NOT A PAIR The window (HybridMac.app) is from another version than the launcher, so it may lack settings or messages. Quit HybridMac and open Start.command once.']*anders,
+            'Version    '+', '.join(t for t in (v['name'], stand(v)) if t),
+            *['Launcher   '+stand(x)+{'same': ', with its own window', 'other': ', with a window of another version'}.get(x.get('window'), '')]*bool(stand(x))]
+
+
 def eckdaten(s):
     """Was man als Erstes wissen will, eine Angabe je Zeile, das Wichtigste vorn: Wird der Link zu lang, faellt es von hinten weg."""
     from .protokoll import dauer_s
@@ -349,15 +401,19 @@ def eckdaten(s):
     anders = ['%s %s' % (o.NACH_ID[n].titel, o.zeigen(n, x)) for n, x in w.items() if n in o.NACH_ID and n != 'log' and x != o.STANDARD.get(n)]
     n, dauer = g.get('dropouts_survived') or 0, dauer_s(s)
     z = ['Mac        %s, %s GPU cores, %s GB, macOS %s%s (%s)' % (m['chip'], m['gpu_cores'], m['memory_GB'], m['macos'], ' '+m['build'] if m.get('build') else '', m['model'] or 'model unknown'),
-         'Version    %s%s' % (s['version']['name'], ', build '+s['version']['commit'] if s['version']['commit'] else ''),
+         *fassungs_zeilen(s),
          'Ended      %s%s%s' % (s['ended'], '' if s['exit_code'] in (0, None) or s['ended'] == 'benchmark finished' else ' (code %s)' % s['exit_code'], ', after %d min' % (dauer//60) if dauer >= 60 else ''),
-         *['Hang       '+s['hang']]*bool(s['hang']),
+         *['Hang       '+auf_englisch(s['hang'])]*bool(s['hang']),
          *['Dropouts   %d of the graphics chip%s%s' % (n, ', the last one right before the game was quit' if g.get('at_the_end') else '',
                                                       ', from one on without ray tracing' if g.get('without_rays') else '')]*bool(n),
          *['GPU errors '+x for x in [fehler_text(s)] if x],
+         *verloren.zeilen(s.get('lost_orders')),
+         *['Restarts   '+x for x in [neustarts_text(s)] if x],
          'Settings   '+(', '.join(anders) or 'all as they come'),
-         *['Picture    %d x %d, shown at %d x %d, upscaler %s' % (*s['rendered'], *s['output'], s['upscaler'] or 'unknown')]*bool(s['rendered'] and s['output'])]
+         *['Picture    %d x %d, shown at %d x %d, upscaler %s' % (*s['rendered'], *s['output'], s['upscaler'] or 'unknown')]*bool(s['rendered'] and s['output']),
+         *(n.ljust(11)+x for n, x in schirme.saetze(s.get('screens')))]
     z += [n.ljust(11)+x for n, x in (('Precaution', umgebung.stufe_text(g.get('step'), s['switches'])), ('On trial', umgebung.versuch_text(g.get('trial'), s['switches']))) if x]
+    z += ['Result     '+x for x in vergleich_text(s)]
     z += [n.ljust(11)+'on, it costs '+x for n, x in (('Hang log', umgebung.HANGLOG_KOSTET*umgebung.mit_hanglog(s['switches'])), ('Speed log', umgebung.SPEEDLOG_KOSTET*bool(s.get('speed_log')))) if x]
     if p.get('average_fps'):
         z.append('Speed      %.1f FPS on average%s' % (p['average_fps'], '' if p.get('from_5s_averages') else ', the slowest 1 %% at %.1f, half of all frames within %s ms, limited by: %s' % (
@@ -393,7 +449,7 @@ def teilen(p, orte, worte=None):
         s = lesen(p)[0]
     z, gesagt, titel = eckdaten(s), woertlich(s['note']), kurz_gesagt(s)
     while True:
-        inhalt = '**What happened?**\n%s\n\n**Please drag this file in here:** `%s`\n\n```text\n%s\n```\n' % (gesagt or BITTE, p.name, '\n'.join(z).strip())
+        inhalt = '**What happened?**\n%s\n\n%s\n\n```text\n%s\n```\n' % (gesagt or BITTE, DATEI % p.name, '\n'.join(z).strip())
         url, passt = adresse(MELDUNG, dict(title=titel, body=inhalt))
         if passt or not (len(z) > 3 or len(gesagt) > 100):
             break

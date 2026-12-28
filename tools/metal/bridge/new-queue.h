@@ -50,6 +50,7 @@ static int nh_times(void)
 @property dispatch_queue_t reports;
 @end
 @implementation WinMacClosedQueue
+- (id)device { return [_real device]; }
 - (void)commit:(const void *)orders count:(NSUInteger)count options:(WinMacClosedOptions *)options
 {
     WinMacClosedReport *report = [WinMacClosedReport new];
@@ -161,6 +162,7 @@ static void nh_look(u64 submission) API_AVAILABLE(macos(26.0))
     told += nh_tell(m4_pres_event, m4_pres_val, NULL, until, &late);
     told += nh_tell(m4_drain_event, m4_drain_val, NULL, until, &late);
     told += nh_tell(m4_cut_event, m4_cut_val, NULL, until, &late);
+    told += nh_tell(hg_turn, hg_turn_n, NULL, until, &late);
     told += nh_tell(m4_handoff_event, m4_handoff_val, nh_mine, until, &late);
     nh_old = m4_queue;
     m4_queue = q;

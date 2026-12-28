@@ -275,7 +275,8 @@ pub extern "C" fn _invalid_parameter_noinfo_noreturn() -> ! {
 }
 
 /// The title's unhandled-exception filter. Ours stands in front of it and
-/// reports the crash first; the title still gets its own back.
+/// reports the crash first; the title still gets its own back. Where ours
+/// has the title go on, the title's is not asked: it ends the process.
 static TITLE_FILTER: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
 pub extern "system" fn SetUnhandledExceptionFilter(filter: usize) -> usize {
@@ -284,7 +285,10 @@ pub extern "system" fn SetUnhandledExceptionFilter(filter: usize) -> usize {
 }
 
 extern "system" fn report_unhandled(info: *const c_void) -> i32 {
-    host::report_unhandled(info);
+    let answer = host::report_unhandled(info);
+    if answer != 0 {
+        return answer; // not EXCEPTION_CONTINUE_SEARCH
+    }
     match TITLE_FILTER.load(std::sync::atomic::Ordering::Acquire) {
         0 => 0, // EXCEPTION_CONTINUE_SEARCH
         filter => {
@@ -534,9 +538,9 @@ mod host {
         };
     }
 
-    pub(super) fn report_unhandled(info: *const c_void) {
+    pub(super) fn report_unhandled(info: *const c_void) -> i32 {
         // SAFETY: the system's exception pointers, passed to the filter.
-        unsafe { winmac_loader::report_unhandled(info.cast()) };
+        unsafe { winmac_loader::report_unhandled(info.cast()) }
     }
 
     pub(super) fn note_title_output(line: &str) {
@@ -642,7 +646,9 @@ mod host {
 
     pub(super) fn set_unhandled_exception_filter(_: extern "system" fn(*const c_void) -> i32) {}
 
-    pub(super) fn report_unhandled(_: *const c_void) {}
+    pub(super) fn report_unhandled(_: *const c_void) -> i32 {
+        0
+    }
 
     pub(super) fn note_title_output(_: &str) {}
 

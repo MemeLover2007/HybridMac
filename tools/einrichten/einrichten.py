@@ -398,6 +398,14 @@ def baum_kennung():
     return '%s-%s' % (r.stdout.strip(), h.hexdigest()[:6]) if geaendert else r.stdout.strip()
 
 
+def baum_update():
+    """Das Update, zu dem dieser Quelltext gehoert, '' = steht nicht da. Das neueste steht oben. Der Starter vergleicht es mit seinem (kern/orte.py, starter_zu_alt)"""
+    try:
+        return str(lies_json(REPO/'tools/update/changes.json')['updates'][0]['id'])
+    except (LookupError, TypeError):
+        return ''
+
+
 def baum_summe():
     """Pruefsumme des Quelltexts, aus dem gebaut wird, ohne reinen Text und ohne die Dateien des Originals, die Setup selbst dazulegt"""
     weg, h = {x['path'] for x in lies_json(ORIGINAL, [])}, hashlib.sha256()
@@ -1871,7 +1879,7 @@ class Setup:
         if grund:
             raise Abbruch('Hybrid starts, but WinMac does not answer in it (%s).' % grund)
         self.fsr4_messen(wird)
-        schreib_json(wird/'fassung.json', dict(v=1, commit=k, gebaut=time.strftime('%Y-%m-%d %H:%M'), shader_schluessel=shader_schluessel(exe, self.ziel),
+        schreib_json(wird/'fassung.json', dict(v=1, commit=k, update=baum_update(), gebaut=time.strftime('%Y-%m-%d %H:%M'), shader_schluessel=shader_schluessel(exe, self.ziel),
                                                wine=dict(hybrid=wine.name), wine_aus=self.m.wine_aus(), fsr4=bool(self.fsr4()),
                                                fsr4_laufzeit=laufzeit.fassung(self.fsr4()) if self.fsr4() else None, eigene_shader=self.eigene_summe(),
                                                klassisch=False, hybrid=True))      # klassisch lesen Werkzeuge von frueher
@@ -1886,14 +1894,15 @@ class Setup:
 
     def rest_der_shader(self):
         """Sagt es, wenn die fertigen Shader passen und die Werkstatt trotzdem etwas dazutun kann: Es fehlen nur die wenigen Programme mit Korrekturen, die
-        Raytracing-Programme, die Setup neu gebaut hat, oder die gepackte Datei, oder sie macht manche jetzt schneller. Den Stand kennt allein sie."""
+        Raytracing-Programme, die Setup neu gebaut hat, oder die gepackte Datei, oder sie macht manche jetzt schneller. Den Stand kennt allein sie, auch, ob das Spiel erst
+        danach startet (`noetig`)."""
         p = REPO/'tools/shader-werkstatt/werkstatt.py'
         if (self.m.pfade.get('hybrid') or {}).get('warmcache') and p.is_file():
             r = lauf(sys.executable, '-I', '-B', p, 'status', '--json', env=dict(os.environ, WINMAC_HYBRID_PFADE=str(self.heim/'pfade.json')), timeout=120)
             with contextlib.suppress(ValueError, IndexError, AttributeError):
                 z = json.loads(r.stdout.strip().splitlines()[-1])
                 if z.get('klein') or z.get('schneller'):
-                    self.r.sag('you', z['text'], id='shaders')
+                    self.r.sag('you', '%s Please click "Make native".' % z['warum'] if z.get('noetig') else z['text'], id='shaders')
 
     # -- Eintragen --
     def umschalten(self, k):
@@ -1928,6 +1937,9 @@ class Setup:
             d.pop('fsr4', None)
         schreib_json(p, d)
         self.m.pfade = d
+        with contextlib.suppress(OSError):                            # Hier geht es weiter, wenn ein Starter aus einem anderen Ordner fuer sie zu alt ist (kern/orte.py)
+            if f.get('ordner') != str(REPO):
+                schreib_json(o/'fassung.json', dict(f, ordner=str(REPO)))
         if k == baum_kennung():                                       # Auf dem Weg zurueck gehoeren wartende Programme zur anderen Fassung
             self.strahlen_einsetzen()
             self.redstone_erneuern()

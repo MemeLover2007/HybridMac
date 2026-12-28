@@ -54,14 +54,7 @@ struct MainWindow: View {
         .onGeometryChange(for: Fit.self) { [page] in Fit(window: $0.size, page: page) } action: { Look.fit = $0 }
         .ignoresSafeArea()              // the sky goes up to the edge, behind the three buttons of the window
         .task { await starter.open() }
-        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-            if starter.status != nil, !starter.busy {
-                Task {
-                    await starter.load()
-                    starter.lookForUpdates()
-                }
-            }
-        }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in Task { await starter.comeBack() } }
         .dropDestination(for: URL.self) { urls, _ in
             guard let url = urls.first, !starter.busy, starter.installer.page != .question else { return false }
             if starter.installer.page == .steps { starter.installer.choose(toolkit: url) } else if url.hasDirectoryPath { starter.use(privateFolder: url) } else { starter.choose(game: url) }
@@ -176,7 +169,9 @@ private struct Sky: View {
     }
 }
 
-/// The big button. It starts the game, and while the game starts and runs the same button ends it. Why it is locked says the strip.
+/// The big button. It starts the game, and while the game starts and runs the same button ends it. If this version needs new shaders, it makes those first. While it
+/// does, only the strip and the card have a "Pause": here the second half of a double-click would stop it at once. Why it is locked, and why it is not the game,
+/// says the strip.
 struct PlayButton: View {
     @Environment(Starter.self) private var starter
 
@@ -187,6 +182,12 @@ struct PlayButton: View {
                 ending("Stop", Text("Starting…")) { Ring(size: Look.Head.ring, paint: starter.stopping ? .field : .onMain) }
             case .playing(let since):
                 ending("Quit game", Text("Playing for \(Text(since, style: .timer))").monospacedDigit()) { Image(systemName: "stop.fill") }
+            case _ where starter.mustPrepare:
+                let why = starter.obstacle.isEmpty ? starter.shaders?.why ?? "" : starter.obstacle
+                Button { starter.prepareShaders(all: true) } label: {
+                    Label { Text("Make native") } icon: { if starter.work == .shaders { Ring(size: Look.Head.ring, paint: .field) } else { Image(systemName: "wand.and.stars") } }
+                }
+                .keyboardShortcut(.defaultAction).disabled(!starter.obstacle.isEmpty || starter.noRoom).help(why).accessibilityHint(why)
             default:
                 Button("Start game", systemImage: "play.fill", action: starter.play).keyboardShortcut(.defaultAction)
                     .disabled(!starter.obstacle.isEmpty).help(starter.obstacle).accessibilityHint(starter.obstacle)
@@ -245,7 +246,7 @@ private struct OpenPage: View {
 }
 
 /// What the strip is about. Only one of these is shown, the first that applies, so this order is their rank.
-enum Topic: CaseIterable { case blocked, working, locked, last }
+enum Topic: CaseIterable { case blocked, working, locked, anyway, last }
 
 extension Starter {
     /// Setup, an update or the shaders are at work. The game is not: the big button shows that.
@@ -254,6 +255,9 @@ extension Starter {
     /// Work that no card on this page shows. The shaders and an update have a card of their own.
     func works(awayFrom page: PageName) -> Bool { works && page != (work == .shaders ? .shaders : work == .updating ? .mac : nil) }
 
+    /// Right after an update its last sentence matters most: it says that this window is not the new one yet, and names "Make native" too.
+    var justUpdated: Bool { update?.art == "done" && messages.last?.id == update?.id }
+
     func topic(on page: PageName) -> Topic? {
         guard let status else { return nil }
         return Topic.allCases.first { topic in
@@ -261,7 +265,8 @@ extension Starter {
             case .blocked: !status.blocked.isEmpty
             case .working: works(awayFrom: page)
             // the first of the steps says it already, with the same button
-            case .locked: !busy && !obstacle.isEmpty && !(page == .game && !status.game.ok && status.start.reason == status.game.reason)
+            case .locked: !busy && (!obstacle.isEmpty || mustPrepare && !justUpdated) && !(page == .game && !status.game.ok && status.start.reason == status.game.reason)
+            case .anyway: !busy && !playsAnyway.isEmpty
             case .last: !works && !messages.isEmpty
             }
         }
@@ -271,7 +276,7 @@ extension Starter {
     func news(on page: PageName) -> String {
         guard let status else { return "" }
         return switch page {
-        case .shaders where work != .shaders && shaders?.due == true: shaders?.faster == true ? "Make native can make some shaders faster" : "Make native is needed"
+        case .shaders where work != .shaders && shaders?.due == true: shaders?.faster == true && shaders?.lacking == false ? "Make native can make some shaders faster" : "Make native is needed"
         case .performance where !status.logs.unsaved.isEmpty: "The log of the last session is not saved"
         case .mac where work != .updating && (update?.state == "new" || status.updates?.unused != nil): "There is a new version"
         case .mac where work != .setup && needsSetup: "Setup is needed"
@@ -292,10 +297,15 @@ private struct StatusStrip: View {
             Banner(.trouble, status.blocked.replacing("\n\n", with: "\n"))
             if starter.works(awayFrom: page) { WorkStrip() }        // whoever starts Setup all the same can stop it
         case .working: WorkStrip()
+        case .locked where starter.obstacle.isEmpty:
+            Banner(starter.noRoom ? .full : .attention, starter.shaders?.why ?? "") {
+                if starter.shaders?.fix == "setup" { Button("Run Setup", action: starter.runSetup) } else { ShowAll() }
+            }
         case .locked:
             Banner(.attention, starter.obstacle) {
                 if starter.needsSetup { Button("Run Setup", action: starter.runSetup) } else if !status.game.ok { Button("Choose game…", action: starter.chooseGame) }
             }
+        case .anyway: Banner(.attention, starter.playsAnyway) { ShowAll() }
         case .last: Banner(kind, starter.messages.last?.text ?? "") { ShowAll() }
         case nil: EmptyView()
         }

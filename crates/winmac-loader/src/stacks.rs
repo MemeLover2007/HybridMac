@@ -282,7 +282,7 @@ fn frames_of(thread: HANDLE) -> (Vec<u64>, (i32, i32)) {
     (frames, (info.priority, info.base_priority))
 }
 
-fn start_of(thread: HANDLE) -> usize {
+pub(crate) fn start_of(thread: HANDLE) -> usize {
     let mut start = 0usize;
     // SAFETY: writes one pointer-sized start address.
     unsafe {
@@ -297,7 +297,7 @@ fn start_of(thread: HANDLE) -> usize {
     start
 }
 
-fn name_of(thread: HANDLE) -> String {
+pub(crate) fn name_of(thread: HANDLE) -> String {
     let mut name = std::ptr::null_mut();
     // SAFETY: the system allocates the string; we free it with LocalFree.
     unsafe {
@@ -361,7 +361,9 @@ mod tests {
         let (frames, _) = frames_of(thread);
         // Waiting in the kernel, several frames down from the thread start.
         assert!(frames.len() >= 3, "{frames:?}");
-        assert!(start_of(thread) != 0);
+        let start = start_of(thread) as u64;
+        assert!(start != 0);
+        assert!(frames.iter().any(|f| (start..start + 0x200).contains(f)), "{start:#x}: {frames:x?}");
         // SAFETY: opened above.
         unsafe { CloseHandle(thread) };
         dump_stacks();

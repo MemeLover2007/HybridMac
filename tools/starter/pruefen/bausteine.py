@@ -70,6 +70,8 @@ welt() { /usr/bin/awk -v a=$1 -v b=$2 -v n=$3 'BEGIN { for (i = a; i <= b; i++) 
   printf "GPUCLOCK %s %d %d000000 %d000000 %d000000 %d000000 1\n", (k == 1 ? "p" : "4"), i, i*35, i*35+1, i*35+30, i*35+31 }'; }
 case "$art" in
   gut|still) exit 0 ;;
+  falle) bilder 1 1500; echo "WinMac: first-chance exception 0xc000001d at title.dll+0x1000 (code 0f 0b cc)"
+    echo '2026-12-24T10:00:01.000001Z  WARN winmac_loader::trap_returns: the title called a function that is nothing but a trap, as `delete` calls; the call returns 0 and the title goes on (WINMAC_TRAP_RETURNS) n=1 limit=32'; exit 0 ;;
   benchmark|kurz) ( cd "$stand" && /usr/bin/find . -type f -exec /usr/bin/stat -f 'save: %N %z %m' {} + )
     welt 1 400 1; welt 401 3000 5
     [ "$art" = kurz ] && exit 0
@@ -87,7 +89,8 @@ case "$art" in
       echo "@WEITER@ (submission 90, code 1, 2 lost; number 2 of this session): 1.0 s later it is 400 orders further"; }
     [ "$art" != weiter_absturz ] || { echo "Fehler im Spiel"; exit 5; }
     for i in $(seq 30); do echo "GPUCLOCK p $i"; sleep 0.2; done; exit 0 ;;
-  laeuft) while :; do echo "GPUCLOCK p 9"; sleep 0.2; done ;;
+  fest_bremse) trap '' TERM INT; echo "WINMAC-NOTBREMSE: Seit 6.0 s ist kein Auftrag fertig geworden"; while :; do sleep 0.2; done ;;
+  laeuft|fest) [ "$art" = laeuft ] || trap '' TERM INT; while :; do echo "GPUCLOCK p 9"; sleep 0.2; done ;;
 esac
 '''
 SERVER = r'''#!/bin/bash
@@ -104,6 +107,28 @@ case "$art" in
   karte) echo "winmac_metal: command buffer failed: code 14"; exec sleep 60 ;;
   *) for f in 30 31 29 30 30 31 30; do echo "metal frame summary frame=$((n+=1700)) fps=$f.0"; done ;;
 esac
+'''
+# Spielt die Shader-Werkstatt. Neben ihr steht in werkstatt.json, was sie sagt: `stand` auf "status", `alles` sind die Meldungen von "Make native" ("warten" = sie
+# arbeitet, bis jemand sie anhaelt), und nach einem guten Ende gilt `danach`. Wonach jemand fragte, steht dann in werkstatt.gefragt
+WERKSTATT = r'''
+import json, os, sys, time
+hier = os.path.splitext(os.path.abspath(__file__))[0]
+with open(hier+'.json') as h:
+    z = json.load(h)
+with open(hier+'.gefragt', 'a') as h:
+    h.write(sys.argv[1]+'\n')
+if sys.argv[1] == 'stand':
+    print(json.dumps(z['stand']))
+    sys.exit()
+try:
+    for x in z['alles']:
+        time.sleep(30) if x == 'warten' else print(json.dumps(dict(x, v=1)), flush=True)
+except KeyboardInterrupt:
+    print(json.dumps(dict(v=1, art='paused', text='Stopped.')), flush=True)
+    sys.exit(3)
+with open(hier+'.json', 'w') as h:
+    json.dump(dict(z, stand=z['danach']), h)
+sys.exit(x['art'] == 'error')
 '''
 
 
@@ -209,6 +234,13 @@ def mac_bauen(w, eintrag='hybrid'):
     return w/'zustand/pfade.json'
 
 
+def werkstatt_legen(w, alles=(), danach=None, **stand):
+    """Legt einem nachgebauten Mac WERKSTATT hin und dazu einen Speicher, der schon einmal fertig war: Ohne den fragt sie vor einem Start niemand"""
+    (w/'hybrid/warm/WERKSTATT.json').write_text('{}')
+    (w/'werkstatt.py').write_text(WERKSTATT)
+    (w/'werkstatt.json').write_text(json.dumps(dict(stand=dict(stand, v=1), alles=alles, danach=danach or stand)))
+
+
 def redstone_legen(zustand):
     """Der Ordner, den Setup aus AMDs Datei fuer Zwischenbilder macht, mit Dateien ohne Inhalt, und daneben eine, die das Spiel nichts angeht. Rueckgabe: der Ordner"""
     from kern.orte import umwandler_fassung
@@ -235,16 +267,20 @@ def uebrig(w):
 
 
 if __name__ == '__main__':
-    from kern import lage, lauf, nachher, nebenbei, rohlog, wache
+    from kern import lage, lauf, nachher, nebenbei, rohlog, wache, werkstatt
     if os.environ.get('WINMAC_PRUEFUNG_KARTE'):         # wie beschaeftigt die Karte nach dem Spiel ist
         nachher.nach_haenger = functools.partial(nachher.nach_haenger, last=lambda: int(os.environ['WINMAC_PRUEFUNG_KARTE']), pause=0)
         wache.NACHSICHT = 3
+    if os.environ.get('WINMAC_PRUEFUNG_FEST'):          # ein Prozess, den auch SIGKILL nicht beendet: Das geht nur in macOS selbst, darum kommt es hier nie bei ihm an
+        lauf.HALT, sp.Popen.kill = 1.5, lambda self: None
     if os.environ.get('WINMAC_PRUEFUNG_ROHLOG'):
         rohlog.HOECHSTENS, rohlog.KOPF, rohlog.ENDE, rohlog.TAKT = 2**20, 2**18, 2**18, .1
     if os.environ.get('WINMAC_PRUEFUNG_M4'):
         GERAET.update(chip='Apple M4 Max', klasse='max', familie=1009)
     nebenbei.Fremdlast.pruefung_holen = lambda self: None
-    zettel = Path(sys.argv[sys.argv.index('--pfade')+1]).parents[1]/'nach vorn'
+    hier = Path(sys.argv[sys.argv.index('--pfade')+1]).parents[1]
+    werkstatt.DATEI = hier/'werkstatt.py' if (hier/'werkstatt.py').is_file() else werkstatt.DATEI
+    zettel = hier/'nach vorn'
     nebenbei.starter_nach_vorn = lambda: zettel.open('a').write('.') and 'test'       # ein Punkt je Mal
     nebenbei.spiel_nach_vorn = lambda run, job, stand, spielmodus: None
     lauf.laeuft_schon = lambda namen: False         # ein fremdes probe.exe auf diesem Mac geht die Pruefung nichts an

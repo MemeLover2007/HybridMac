@@ -32,6 +32,7 @@ use super::layout::{Layout, layout};
 pub(crate) use super::order::called;
 use super::order::{by_change, changed, named_in};
 use super::targets::{Formats, Made, listed, packed, version};
+use crate::metal::bridge::{HOLDS_LOCKS, KEEP_BOUNDS};
 use crate::metal::format::{self, mtl};
 use crate::metal::stream::GeometrySizes;
 use crate::metal::{DepthArgs, Handle, Program, RenderTargets, VertexInput, blend_word};
@@ -119,8 +120,8 @@ pub(crate) struct MetalPipeline {
     /// The tier (`0`: none) `WINMAC_M4_MID_COMPUTE_OPT` and `WINMAC_M4_IND_COMPUTE_OPT`
     /// know it in (`crate::title_programs::Lists::tiers`).
     pub(crate) mid_no_auto_tier: u8,
-    /// mac (`WINMAC_HAIR_ATOMIC64`): one of its programs keeps its locks for 64-bit image atomics while others
-    /// have none: it draws in passes of its own (`crate::hair_atomic`).
+    /// mac (`WINMAC_HAIR_ATOMIC64`, `WINMAC_HAIR_ORDER`): one of its programs keeps its locks for 64-bit image atomics while
+    /// others have none: it draws in passes of its own (`crate::hair_atomic`, `crate::hair_order`).
     pub(crate) locks_alone: bool,
     /// One of its programs finds title memory through the page table ([`finds_memory`]).
     pub(crate) finds_memory: bool,
@@ -572,11 +573,32 @@ impl MetalPipeline {
     /// A Metal pipeline for one compute shader, or vertex (or mesh) and
     /// pixel shaders with the graphics state `g`; `None` (said once per
     /// reason, counted in [`refused`]) when it cannot be made.
-    /// `formats`: made for these colour targets in place of the state's.
+    /// `formats`: made for these colour targets in place of the state's. `locks`: made again for a pipeline that has
+    /// [`MetalPipeline::locks_alone`]. A list asks only that first one, so this one is of its kind or not made at all.
     pub(crate) fn new(
         shaders: &[Arc<Shader>],
         g: Option<&GraphicsState>,
         formats: Option<Formats>,
+        locks: bool,
+    ) -> Option<MetalPipeline> {
+        let mut no_order = None;
+        let made = Self::made(shaders, g, formats, locks && crate::hair_order::on(), &mut no_order);
+        let Some(why) = no_order else { return made };
+        if formats.is_some() {
+            return None;
+        }
+        crate::hair_order::note_pipeline(shaders, why);
+        Self::made(shaders, g, formats, true, &mut no_order)
+    }
+
+    /// [`MetalPipeline::new`]; with `locks` a pixel program whose 64-bit image atomics go in order has its locks
+    /// (`WINMAC_HAIR_ORDER`, `crate::hair_order`). `no_order`: set, with the reason, if none is made for the order's sake.
+    fn made(
+        shaders: &[Arc<Shader>],
+        g: Option<&GraphicsState>,
+        formats: Option<Formats>,
+        locks: bool,
+        no_order: &mut Option<&'static str>,
     ) -> Option<MetalPipeline> {
         let m = crate::metal::metal()?;
         let find = |stage| shaders.iter().find(|s| s.stage == stage);
@@ -606,6 +628,17 @@ impl MetalPipeline {
         }
         step(|s| s.programs = begun.elapsed());
         let begun = Instant::now();
+        // mac (`WINMAC_HAIR_ORDER`): a pixel program that goes in order, or its form with locks.
+        let in_order = crate::hair_order::on() && stages.iter().any(|(s, _)| crate::hair_order::goes(&s.full_hash));
+        if in_order && locks {
+            for (s, _) in stages.iter_mut().filter(|(s, _)| crate::hair_order::goes(&s.full_hash)) {
+                let Some(with) = super::with_locks(s) else {
+                    return refuse(3, "a stage not translated", shaders);
+                };
+                *s = with;
+            }
+        }
+        let in_order = in_order && !locks;
         // Mesh outputs over Metal's 32 KiB: translated again together with
         // the pixel shader, as the D3D12 path does.
         if let Some(ms) = mesh.filter(|_| super::link_mesh_outputs())
@@ -619,10 +652,11 @@ impl MetalPipeline {
                     || super::mesh_pair_vertex_savings(ms, ps.map(Arc::as_ref)),
                 )
             })
-            && let Some((ms, ps)) = super::translate_linked(ms, find("pixel").map(Arc::as_ref))
         {
-            stages = vec![(ms, Visibility::Mesh)];
-            stages.extend(ps.map(|ps| (ps, Visibility::Pixel)));
+            if let Some((ms, ps)) = super::translate_linked_with(ms, find("pixel").map(Arc::as_ref), locks) {
+                stages = vec![(ms, Visibility::Mesh)];
+                stages.extend(ps.map(|ps| (ps, Visibility::Pixel)));
+            }
         }
         step(|s| s.link = begun.elapsed());
         // `WINMAC_SHADER_REPLACE`: a named program's stage takes its replacement's
@@ -658,6 +692,12 @@ impl MetalPipeline {
         let host: Vec<(&winmac_shader::emit::HostShader, Visibility)> =
             stages.iter().map(|(s, v)| Some((&s.translated()?.host, *v))).collect::<Option<_>>()?;
         let layout = layout(&host, compute.is_some(), true);
+        let holds_locks = stages.iter().zip(&host).any(|((s, _), (h, _))| {
+            let ordered = in_order && crate::hair_order::goes(&s.full_hash);
+            crate::hair_atomic::takes_locks(h.view_marks, crate::hair_atomic::is_own(&s.full_hash), ordered)
+        });
+        let flags = if super::keep_bounds::keeps(shaders.iter().map(|s| s.hash.as_str())) { KEEP_BOUNDS } else { 0 }
+            | if holds_locks { HOLDS_LOCKS } else { 0 };
         let stage_samplers = |v: Visibility| {
             let s = layout.root.for_stage(v).samplers;
             if s.is_empty() { 0 } else { crate::descriptor::metal::static_sampler_table(&s).unwrap_or(0) }
@@ -676,7 +716,7 @@ impl MetalPipeline {
             dump_compute(&shaders[0].hash, &c, host[0].0);
             let cs_hash = u64::from_str_radix(&shaders[0].hash, 16).unwrap_or(0);
             let begun = Instant::now();
-            let pipeline = m.compute_pipeline_tagged(&c, cs_hash, super::keep_bounds::keeps(shaders.iter().map(|s| s.hash.as_str())));
+            let pipeline = m.compute_pipeline_tagged(&c, cs_hash, flags);
             step(|s| s.metal = begun.elapsed());
             return match pipeline {
                 Ok(p) => {
@@ -724,6 +764,10 @@ impl MetalPipeline {
         let Some(g) = g else {
             return refuse(2, "a graphics pipeline without its state", shaders);
         };
+        if in_order && let Some(why) = crate::hair_order::why_not(code(0)?, g.samples.Count) {
+            *no_order = Some(why);
+            return None;
+        }
         let Some((inputs, vertex_slots, rect_elems)) = vertex_inputs(&g.inputs) else {
             return refuse(0, "an input layout Metal's vertex fetch cannot read", shaders);
         };
@@ -792,10 +836,16 @@ impl MetalPipeline {
             .and_then(|s| u64::from_str_radix(&s.hash, 16).ok())
             .unwrap_or(0);
         let started = Instant::now();
-        let pipeline = m.render_pipeline_tagged(first, fragment, &targets, &inputs, r_hash, super::keep_bounds::keeps(shaders.iter().map(|s| s.hash.as_str())));
+        let pipeline = m.render_pipeline_tagged(first, fragment, &targets, &inputs, r_hash, flags);
         step(|s| s.metal = started.elapsed());
         let pipeline = match pipeline {
             Ok(p) => p,
+            Err(e) if in_order => {
+                // Not the line below: the shader workshop reads that one, and with its locks it may well be made.
+                tracing::warn!(error = %e, ?shaders, "WINMAC_HAIR_ORDER: Metal makes no pipeline of a pixel program in order");
+                *no_order = Some("Metal refuses it");
+                return None;
+            }
             Err(e) => {
                 tracing::warn!(error = %e, ?shaders, "metal: render pipeline refused");
                 // Why, if its mesh program hands on too much although it was linked, or because it could not be. A line
@@ -870,7 +920,11 @@ impl MetalPipeline {
             raster,
             finds_memory: finds_memory(&layout, &stages),
             layout,
-            locks_alone: stages.iter().any(|(s, _)| crate::hair_atomic::keeps_locks(&s.full_hash)),
+            // `locks`: a program that goes in order elsewhere.
+            locks_alone: locks
+                || stages.iter().any(|(s, _)| {
+                    crate::hair_atomic::keeps_locks(&s.full_hash) || crate::hair_order::keeps_locks(&s.full_hash)
+                }),
             stages,
             geometry: geometry.map(|_| pipeline.threads),
             vertex_slots,
@@ -925,6 +979,57 @@ fn count_made(kind: usize, p: MetalPipeline) -> MetalPipeline {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A program finds title memory by itself where its code binds the page table, and one of the layer's in its place, which has the
+    /// interface of what it replaces, does not. Code that cannot be read counts as if it did.
+    #[cfg(winmac_dxc_metal)]
+    #[test]
+    fn a_program_finds_memory_if_its_own_code_binds_the_table() {
+        use winmac_shader::emit::HostShader;
+        use winmac_shader::native::HwStage;
+        let table = include_bytes!(concat!(env!("OUT_DIR"), "/metal-pages.dxil"));
+        let none = include_bytes!(concat!(env!("OUT_DIR"), "/metal-replace.dxil"));
+        let host = |dxil: &[u8], memory: bool, writes: bool| HostShader {
+            stage: HwStage::Cs,
+            dxil: dxil.to_vec(),
+            user_data: Vec::new(),
+            samplers: Vec::new(),
+            static_samplers: Vec::new(),
+            root_cbvs: Vec::new(),
+            root_srvs: Vec::new(),
+            root_uavs: Vec::new(),
+            root_srv_bytes: Vec::new(),
+            memory,
+            memory_writes: writes,
+            view_addresses: false,
+            heap: false,
+            heap_writes: false,
+            view_marks: false,
+            host_reads: Default::default(),
+        };
+        let finds = |all: &[(&[u8], bool, bool)]| {
+            let stage = |&(dxil, memory, writes): &(&[u8], bool, bool)| {
+                let host = host(dxil, memory, writes);
+                (Shader::for_test("compute", crate::pipeline::Translated { host, packed: None, used: Vec::new(), format: false }), Visibility::All)
+            };
+            let stages: Vec<_> = all.iter().map(stage).collect();
+            let bound: Vec<_> = stages.iter().map(|(s, v)| (&s.translated().unwrap().host, *v)).collect();
+            finds_memory(&super::super::layout::layout(&bound, all.len() == 1, true), &stages)
+        };
+        for (code, memory, writes, found) in [
+            (&table[..], true, false, true),
+            (&table[..], true, true, true),
+            (&none[..], true, true, false),
+            (&none[..], false, false, false),
+            (&b"no container"[..], true, false, true),
+            (&b"no container"[..], false, true, true),
+            (&b"no container"[..], false, false, false),
+        ] {
+            assert_eq!(finds(&[(code, memory, writes)]), found, "{} bytes, {memory}, {writes}", code.len());
+        }
+        // One of two stages is enough.
+        assert!(finds(&[(&none[..], true, false), (&table[..], true, false)]) && finds(&[(&table[..], true, false), (&none[..], true, false)]));
+    }
 
     /// What one pipeline took does not stand in the line of the next.
     #[test]

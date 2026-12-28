@@ -41,6 +41,9 @@ struct Owed {
     staging: Vec<super::texture::Staging>,
     /// The GPU ended it in an error (`WINMAC_M4_ERHOLUNG`): what it was to write may be missing.
     lost: bool,
+    /// For the log then: how often its words were widened (`given::widened_here`), and what they asked for.
+    widened: [u32; 2],
+    wanted: Option<super::given::Wanted>,
 }
 
 /// Bottom-of-pipe writes and fence signals already submitted to Metal's single
@@ -1174,6 +1177,9 @@ fn complete_in(_turn: std::sync::MutexGuard<'static, ()>) -> bool {
 fn pay(owed: Owed) {
     let mut texbacks = Vec::new();
     if owed.lost {
+        if let Some(wanted) = &owed.wanted {
+            super::recovery::tell_wanted(owed.serial, wanted);
+        }
         super::recovery::tell(owed.serial, &owed.writes, &owed.signals, &owed.segments, owed.staging.len());
     }
     for seg in &owed.segments {
@@ -1262,8 +1268,16 @@ fn coalesce_batches_unlocked(
         owed.segments.extend(next_owed.segments);
         owed.pins.extend_from(next_owed.pins);
         owed.staging.extend(next_owed.staging);
+        owed.widened = [0, 1].map(|k| owed.widened[k] + next_owed.widened[k]);
     }
     (seq, words, keep_bytes, owed)
+}
+
+/// Since when what a batch says for `WINMAC_M4_VIS_ALIAS=3` is known to be right (`super::given`), with the words of `list` behind what
+/// it had, of which that was `since`. `moved`: they are the ones with other addresses (`Stream::resolved`), and say nothing for it any
+/// more, or nothing clashed since the start.
+fn near_after(since: Option<u64>, list: &super::Stream, moved: bool) -> Option<u64> {
+    if moved { since } else { since.into_iter().chain(list.near_stands()).min() }
 }
 
 fn pump_with_prefix(s: &mut State, mut prefix: Option<SubmitJob>) -> u32 {
@@ -1380,7 +1394,7 @@ fn pump_with_prefix(s: &mut State, mut prefix: Option<SubmitJob>) -> u32 {
             }
             open.place(&segment.stream, &mut batch_words, from, crate::list::metal::named_bytes);
             narrow_since = narrow_since.into_iter().chain(segment.stream.narrow_since()).min();
-            near_since = near_since.into_iter().chain(segment.stream.near_since()).min();
+            near_since = near_after(near_since, &segment.stream, from_kept);
             if watched {
                 let resolved = if from_kept { keep_bytes.last().map(|b| &b[..]) } else { None };
                 super::given::watch_arguments(segment.stream.addresses(resolved));
@@ -1418,6 +1432,9 @@ fn pump_with_prefix(s: &mut State, mut prefix: Option<SubmitJob>) -> u32 {
             super::one_address::count_widened();
         }
         super::given::submission(&mut batch_words, near_since);
+        o.widened = super::given::widened_here();
+        #[cfg(test)]
+        PUT_TOGETHER.with_borrow_mut(|all| all.push(batch_words.clone()));
         if !o.writes.is_empty() {
             let pid = record_pending(o.writes.clone(), Vec::new());
             o.pending_ids.push(pid);
@@ -1847,6 +1864,18 @@ pub(crate) fn while_paying(f: impl FnOnce()) {
     f();
 }
 
+#[cfg(test)]
+thread_local! {
+    /// Tests: the words of the batches this thread has put together.
+    static PUT_TOGETHER: std::cell::RefCell<Vec<Vec<u64>>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Tests: the batches this thread has put together since it asked last.
+#[cfg(test)]
+pub(crate) fn put_together() -> Vec<Vec<u64>> {
+    PUT_TOGETHER.take()
+}
+
 /// Tests: whether `queue` holds work.
 #[cfg(test)]
 pub(crate) fn holds(queue: usize) -> bool {
@@ -2125,6 +2154,7 @@ fn workers() {
                                 owed.segments.extend(next_owed.segments);
                                 owed.pins.extend_from(next_owed.pins);
                                 owed.staging.extend(next_owed.staging);
+                                owed.widened = [0, 1].map(|k| owed.widened[k] + next_owed.widened[k]);
                             }
                         }
                         job
@@ -2189,6 +2219,9 @@ fn workers() {
                                 }
                             };
                             let mut owed = owed;
+                            if super::recovery::on() {
+                                owed.wanted = super::given::wanted(&words, owed.widened);
+                            }
                             let s = {
                                 let mut c = COMPLETION.lock().unwrap_or_else(|e| e.into_inner());
                                 let s = match serial {
@@ -2378,6 +2411,35 @@ fn can_pay_immediately(owed: &VecDeque<(u64, Owed)>, completed: u64, last: u64) 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A list recorded before a clash of what its own copy writes takes what the batch says back to when it was recorded; not if it
+    /// has other addresses now, and not one the clash has nothing to do with.
+    #[test]
+    fn a_batch_says_as_of_its_oldest_list_that_stands_where_it_was() {
+        use super::super::{Stream, given};
+        let _one = given::alone();
+        let (a, span) = (0xa05_0000_0000u64, 0xa05_2000_0000u64);
+        given::fresh(a, 0x1_0000);
+        given::fresh(span, 0x1_0000);
+        given::shown_twice(783, span, std::iter::once((a, 0x1_0000)));
+        let copy = |at: u64| {
+            let mut list = Stream::default();
+            list.barrier_own();
+            list.copy((1, 0), (2, 0), 0x100);
+            list.fix_place_for(2, 3, 0x9000, 0x100, a + at, given::Use::To);
+            list
+        };
+        let (its, beside, recorded) = (copy(0x100), copy(0x4000), given::changed());
+        assert_eq!(near_after(None, &Stream::default(), false), None, "one that says nothing");
+        given::mark(span + 0x100, 0x100, given::Use::Root);
+        let now = given::changed();
+        assert!(now > recorded && given::none());
+        assert_eq!(near_after(Some(now), &its, false), Some(recorded));
+        assert_eq!(near_after(Some(now), &its, true), Some(now));
+        assert_eq!(near_after(Some(now), &beside, false), Some(now));
+        assert_eq!(near_after(Some(recorded), &beside, false), Some(recorded), "an older one counts");
+        given::shown_once(783);
+    }
 
     #[test]
     fn empty_segment_carries_barrier_to_next_non_empty_segment() {

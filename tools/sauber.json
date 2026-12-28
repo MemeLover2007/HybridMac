@@ -67,6 +67,10 @@
   }
  },
  "shader_lines": {
+  "crates/winmac-gpu/src/small_program.rs": {
+   "sum": "14c52f099523",
+   "why": "what goes into and comes out of the made-up pixel programs of our tests: a place, two numbers and a colour"
+  },
   "tools/macos/metal-bridge.sh": {
    "sum": "eac3890bfb5c 4492d3784e50 b1bbde7d0da4 0bda1209001c",
    "why": "helper programs of the layer itself: the small notice, the overlay, clears, clamps, the present step, indices and positions for ray tracing"
@@ -102,6 +106,10 @@
   "tools/macos/tests/resource-alias.sh": {
    "sum": "3bda704f2143",
    "why": "our own programs of the check of memory with two addresses: they write numbers and count the wrong ones"
+  },
+  "tools/macos/tests/option-places.sh": {
+   "sum": "bcfb46745a1e",
+   "why": "our own programs of the check of which barriers have the option for memory with two addresses: they write numbers, read them, and draw one triangle"
   },
   "tools/macos/tests/draw-told.sh": {
    "sum": "aa5dbfd96933",

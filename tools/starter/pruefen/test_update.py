@@ -385,6 +385,11 @@ class Eigenes(Basis):
         self.assertEqual(self.sagt[-1]['art'], 'confirm')
         self.assertIn('have to be prepared again', self.sagt[-1]['text'])
         self.assertNotIn('minutes', self.sagt[-1]['text'])      # ohne eigene Messung keine Zahl
+        self.assertNotIn('waits', self.sagt[-1]['text'])
+        self.assertEqual(self.fassung(), erste)
+        with mock.patch.object(update.werkstatt, 'je_fertig', return_value=True):      # dann startet das Spiel danach erst wieder, wenn sie fertig sind. Das gehoert vor das Ja
+            self.assertEqual(update.umschalten(self.orte, self.sagt[-1]['id'], repo=self.repo), 4)
+        self.assertEqual(self.sagt[-1]['text'], 'After the switch the shaders have to be prepared again, and the game waits for that. The version in use stays until you say yes.')
         self.assertEqual(self.fassung(), erste)
         self.assertEqual(update.umschalten(self.orte, self.sagt[-1]['id'], ja=True, repo=self.repo), 0)
         self.assertNotEqual(self.fassung(), erste)
@@ -853,6 +858,21 @@ class LetzteMeldung(MitZweiUpdates):
         self.assertEqual(update.einbauen(self.orte, repo=self.repo), 0, self.sagt)
         self.assertRegex(self.sagt[-1]['text'], r'^Version \w+ is in use now\. The window could not be rebuilt, the old one keeps working\.$')
         self.assertRegex(self.sagt[-2]['text'], r'^The window could not be rebuilt, the old one keeps working: .')
+
+    def test_erst_make_native(self):
+        """Startet das Spiel danach erst nach "Make native", nennt sie den Knopf, auch nach dem Ja zu neuen Shadern. Gefragt wird die Werkstatt, wenn alles andere schon das
+        neue ist"""
+        zuerst, gefragt = r' Please click "Make native" next: before you play, this Mac has to make new shaders\.$', []
+
+        def werkstatt(orte):
+            gefragt.append(self.fassung())
+            return dict(must=muss)
+        with mock.patch.object(update.werkstatt, 'vor_dem_spiel', werkstatt):
+            for n, muss, bau, soll in ((2, True, 'gut key1', zuerst), (3, False, 'gut key1', '$'), (4, True, 'gut key2', zuerst), (5, False, 'gut key3', r' Please prepare the shaders again\.$')):
+                self.neue_version(n, baustoff=bau)
+                self.assertEqual(update.einbauen(self.orte, True, self.repo), 0, self.sagt)
+                self.assertRegex(self.sagt[-1]['text'], r'^Version \w+ is in use now\. Please quit and reopen HybridMac\.'+soll)
+                self.assertEqual(gefragt.pop(), git(self.repo, 'rev-parse', '--short=12', 'HEAD'))
 
     def test_auch_wenn_es_im_terminal_fragt(self):
         """Dort fragt es selbst, ob es umschalten soll. Der Satz zum Fenster steht auch dann in der letzten Meldung"""

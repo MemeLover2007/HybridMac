@@ -3,6 +3,7 @@
 """Die Fenster, die von selbst aufgehen. Ob und welche, entscheidet nur diese Datei: Die App zeigt das erste davon, und nur, wenn gerade kein anderes offen ist.
 Welchen Knopf jemand drueckte, sagt sie mit  starter.py state --popup ID --button KNOPF,  und wohin sie danach geht, steht am Knopf (`go`).
 `wait`: so viele Sekunden laesst sich das Fenster nicht wegdruecken."""
+import contextlib
 import itertools
 import os
 import re
@@ -12,6 +13,7 @@ from .profile import NEUESTE
 
 KNOEPFE = 'WINMAC_HYBRID_BUTTONS'       # Ziele (`go`), die es im ersten Fenster nicht gab. Nur das Fenster, das fragt, weiss, ob es sie kennt (app/Core.swift)
 
+NATIVE = 'native-'       # so beginnt die Kennung des einen Fensters, das nicht in alle() steht
 ZEILEN, BREIT = 8, 72       # so viele Punkte passen auch bei der kleinsten Groesse hinein, ohne dass jemand rollen muss
 STELLT_EIN = {('m5_shaders', 'on'): dict(m5_shaders='on', log='on', log_level='medium')}      # Fenster und Knopf -> Einstellungen, die er dabei macht
 
@@ -19,6 +21,30 @@ STELLT_EIN = {('m5_shaders', 'on'): dict(m5_shaders='on', log='on', log_level='m
 def alle(lage, wunsch, neu):
     """`neu`: das Update, das wartet (update.wartet). Bevor Setup fertig ist, gehoert das Fenster Setup."""
     return [f for f in (redstone(lage, wunsch), m5_shaders(lage, wunsch), update(lage, neu)) if f] if lage.orte.da else []
+
+
+def native_gezeigt(orte):
+    """Darin steht, fuer welche Fassung und welches macOS jemand auf das Fenster geantwortet hat"""
+    return orte.ordner/'native-gezeigt'
+
+
+def native_merken(orte, kennung):
+    """Auf einer ganz vollen Platte geht das nicht. Dann kommt das Fenster beim naechsten Oeffnen noch einmal, und mehr geschieht nicht."""
+    with contextlib.suppress(OSError):
+        native_gezeigt(orte).write_text(kennung, encoding='utf-8')
+
+
+def native(orte, s):
+    """[] oder [Fenster]: einmal je Fassung, wenn das Spiel erst nach "Make native" startet. `s`: werkstatt.stand(). Das zu fragen dauert ein bis zwei Sekunden, darum steht es nicht
+    in alle(), sondern kommt mit dem Stand der Shader, den die App beim Oeffnen sowieso holt. Laeuft es schon oder brach es ab, weiss der Spieler davon."""
+    kennung = NATIVE+s['version']
+    with contextlib.suppress(OSError, ValueError):
+        if native_gezeigt(orte).read_text(encoding='utf-8') == kennung:
+            return []
+    if not s['must'] or s['running'] or s['fix'] == 'setup':
+        return []
+    return [dict(id=kennung, title='Your Mac needs new shaders', text=s['why'], points=[], advice=None, wait=0,
+                 buttons=[knopf('no', 'OK', main=True)] if s['fix'] else [knopf('now', 'Make native', 'native', main=True), knopf('no', 'Not now')])]
 
 
 def redstone_gezeigt(orte):
@@ -62,7 +88,7 @@ def m5_shaders(lage, wunsch):
                 points=['Play with the session log on Medium while you try it. "Turn it on" sets that too.',
                         'If the picture looks wrong, take a screenshot and share it together with the log.',
                         'If the graphics chip hangs so that you have to restart the Mac, the setting turns itself off.',
-                        'It needs a second set of shaders: up to 6 GB, and about as long as the first time.'],
+                        'It needs a second set of shaders: up to 6 GB, and about as long as the first time. The game waits for them unless you turn it off again.'],
                 buttons=[knopf('on', 'Turn it on', 'shaders', main=True), knopf('no', 'Not now')])
 
 

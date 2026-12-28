@@ -197,6 +197,9 @@ pub fn reservation(base: usize, len: usize, kind: u32, flags: u64, protect: u32,
         return;
     }
     let end = base.saturating_add(len);
+    if own() {
+        OWNED.write().unwrap_or_else(|e| e.into_inner()).retain(|&(s, e)| e <= base || end <= s);
+    }
     if !is_pool && (HIGH.load(Relaxed) <= base || end <= LOW.load(Relaxed)) {
         return;
     }
@@ -420,9 +423,14 @@ pub(crate) fn share() -> bool {
 /// through a span, a second GPU address of the same bytes. So bytes were written through one address and read through another
 /// all the time, and every barrier about them had to empty the GPU's caches (`MTL4VisibilityOptionResourceAlias`,
 /// [`super::given`]). With this switch no physical page is shown in the pool: the memory the reservation was committed with
-/// stays there, wrapped once as every other large commit is ([`super::memory::wrap_own`]). What a buffer of the pool holds is
-/// undefined once another one on its pages was written (module comment, "The design"), so the title cannot tell.
-pub(crate) fn own() -> bool {
+/// stays there, wrapped once as every other large commit is ([`super::memory::wrap_own`]). A buffer of the pool then never holds
+/// what another one on its pages left. The rule in the module comment is one for targets: D3D12 lets buffers hand on their bytes.
+/// This title does not count on that as far as it was tried (the pool cleared between two frames, one drive as a Series S).
+pub fn own() -> bool {
+    #[cfg(test)]
+    if let Some(on) = OWN_HERE.get() {
+        return on;
+    }
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| {
         let on = super::on() && crate::switch::on("WINMAC_METAL_ALIAS_OWN");
@@ -433,21 +441,49 @@ pub(crate) fn own() -> bool {
     })
 }
 
-/// Whether `[base, base + len)`, of a reservation that is committed whole, has memory of its own whatever pages the title maps
-/// there ([`own`]): inside the pool.
+#[cfg(test)]
+thread_local! {
+    /// What [`own`] says on this thread.
+    pub(crate) static OWN_HERE: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
+}
+
+/// The reservations whose addresses have memory of their own (start, end), from [`own_reserved`] to [`own_released`], or until
+/// another reservation has their addresses: two while the title has its next pool already and not given the last one back yet.
+/// ([`RANGES`] knows the next one alone then.)
+static OWNED: RwLock<Vec<(usize, usize)>> = RwLock::new(Vec::new());
+
+/// Whether `[base, base + len)` has memory of its own whatever pages the title maps there ([`own`]).
 pub fn own_at(base: usize, len: usize) -> bool {
-    own() && range_of(base).is_some_and(|(_, end)| base.checked_add(len).is_some_and(|to| to <= end))
+    own() && OWNED.read().unwrap_or_else(|e| e.into_inner()).iter().any(|&(s, e)| s <= base && base.checked_add(len).is_some_and(|to| to <= e))
 }
 
-/// The addresses of the pool, if [`own`]: for the log.
+/// The addresses with memory of their own: for the log.
 pub(crate) fn own_ranges() -> Vec<(usize, usize)> {
-    if own() { RANGES.read().unwrap_or_else(|e| e.into_inner()).clone() } else { Vec::new() }
+    OWNED.read().unwrap_or_else(|e| e.into_inner()).clone()
 }
 
-/// The title has reserved `[base, base + len)`, for which [`own_at`] is true. (What is wrapped goes with the reservation, as a
-/// commit's does.)
+/// The title has reserved `[base, base + len)`, and all of it is committed: with [`own`] the memory stays, if it is the pool.
+/// (What is wrapped goes with the reservation, as a commit's does.)
 pub fn own_reserved(base: usize, len: usize) {
-    super::memory::wrap_own(base, len);
+    if noted_own(base, len) {
+        super::memory::wrap_own(base, len);
+    }
+}
+
+fn noted_own(base: usize, len: usize) -> bool {
+    let end = base.saturating_add(len);
+    if !own() || range_of(base).is_none_or(|(_, to)| to < end) {
+        return false;
+    }
+    OWNED.write().unwrap_or_else(|e| e.into_inner()).push((base, end));
+    true
+}
+
+/// The title gives the reservation at `base` back.
+pub fn own_released(base: usize) {
+    if own() {
+        OWNED.write().unwrap_or_else(|e| e.into_inner()).retain(|&(s, _)| s != base);
+    }
 }
 
 static STATE: Mutex<Option<State>> = Mutex::new(None);
@@ -1047,6 +1083,49 @@ mod tests {
         // A span that starts inside a page has that page under it.
         let (_, any) = sharing(&[(0x18000, 0x19000)], &pages);
         assert_eq!(any, vec![true]);
+    }
+
+    /// `WINMAC_METAL_ALIAS_OWN`: memory of its own from the pool's reservation to its release, and inside it alone; also while
+    /// the title has the next pool already, and for a second one at the addresses of the first. Made-up addresses, nothing is
+    /// wrapped there.
+    #[test]
+    fn a_pool_has_memory_of_its_own_until_it_is_given_back() {
+        if !crate::metal::on() {
+            println!("SKIPPED a_pool_has_memory_of_its_own_until_it_is_given_back: no Metal");
+            return;
+        }
+        const LEN: usize = 64 * PAGE;
+        let (a, b) = (0x7100_0000_0000usize, 0x7200_0000_0000usize);
+        let reserve = |at: usize, len: usize, (kind, flags, protect): (u32, u64, u32)| {
+            reservation(at, len, kind, flags, protect, false);
+            noted_own(at, len)
+        };
+        let its = |at: usize| own_at(at, PAGE) && own_at(at, LEN) && own_at(at + LEN - PAGE, PAGE);
+        // (Another test may have left some.)
+        let ranges = || own_ranges().into_iter().filter(|r| r.0 >> 40 == a >> 40 || r.0 >> 40 == b >> 40).collect::<Vec<_>>();
+        OWN_HERE.set(Some(false));
+        assert!(!reserve(a, LEN, POOL) && !own_at(a, PAGE));
+        OWN_HERE.set(Some(true));
+        assert!(reserve(a, LEN, POOL) && its(a));
+        assert!(!own_at(a - PAGE, PAGE) && !own_at(a + LEN - PAGE, 2 * PAGE) && !own_at(a + LEN, PAGE) && !own_at(a, usize::MAX));
+        // Another reservation is not the pool's, whatever it is.
+        assert!(!reserve(b, LEN, (POOL.0, POOL.1 + 1, POOL.2)) && !own_at(b, PAGE));
+        // The next pool before the last one is given back.
+        assert!(reserve(b, LEN, POOL) && its(a) && its(b));
+        assert_eq!(ranges(), [(a, a + LEN), (b, b + LEN)]);
+        own_released(a);
+        assert!(!own_at(a, PAGE) && its(b));
+        // A shorter one where the last one was: what lay behind it has gone.
+        own_released(b);
+        assert!(reserve(b, LEN / 2, POOL) && own_at(b, LEN / 2) && !own_at(b + LEN / 2, PAGE));
+        // Given back in a way nobody told of: something else is there now, over its end.
+        assert!(!reserve(b + LEN / 4, LEN, (0, 0, 0)) && !own_at(b, PAGE));
+        assert!(ranges().is_empty());
+        // Nothing of it stays for another test.
+        for at in [a, b] {
+            reservation(at, LEN, 0, 0, 0, false);
+        }
+        OWN_HERE.set(None);
     }
 
     /// The pool's layout and placing as the title has them made, with and without `WINMAC_METAL_ATOMIC_ROOM` (whichever this

@@ -29,6 +29,7 @@ static os_unfair_lock residency_lock = OS_UNFAIR_LOCK_INIT, m4_nursery_lock = OS
 static id<MTLSharedEvent> nq_vor, nq_nach, m4_handoff_event, m4_pres_done_event;
 static u64 nq_vor_n, nq_nach_n, m4_handoff_val, m4_pres_done_val;
 static u64 m4_ph_get(u64 h) { return h; }
+static uint32_t m4_ph_marks(u64 h) { (void)h; return 0; }
 static uint32_t m4_cb_bb_ring;
 static int hf_auslastung(void) { return load; }
 static u64 shown = ~0ull;                          // presents that are over
@@ -46,14 +47,16 @@ static ssize_t took(int fd, const void *p, size_t n)
 #define write took
 OBJC
     # The Objective-C source is embedded in the bridge's build script.
+    cat "$root/tools/metal/bridge/program-marks.h"
     cat "$root/tools/metal/bridge/order-programs.h"
     sed -n '/^struct m4_cb_blackbox {/,/^static struct m4_cb_blackbox/p' "$root/tools/macos/metal-bridge.sh"
     cat "$root/tools/metal/bridge/error-reason.h"
     sed -n '/^\/\/ ---- begin haenger_kopf/,/^\/\/ ---- end haenger_kopf/p' "$root/tools/macos/metal-bridge.sh"
-    echo 'static void keep_resident(void) { }'
+    echo 'static void keep_resident(void) { } static void nq_nachsehen(u64 t) { (void)t; }'
     grep -E '^enum \{ HG_MAIN|^static const char \*const hg_name|^static _Atomic u64 hg_(in|orders|since)' "$root/tools/metal/bridge/handoff-gate.h"
     sed -n '/^\/\/ ---- begin haenger_waechter/,/^\/\/ ---- end haenger_waechter/p' "$root/tools/macos/metal-bridge.sh" |
         sed '/^\/\/ ---- begin auslastung/,/^\/\/ ---- end auslastung/d'
+    echo 'static int stands; static int wk_stands(u64 now) { (void)now; return stands; }'
     cat <<'OBJC'
 @interface Event : NSObject
 @property u64 signaledValue;
@@ -246,6 +249,19 @@ int main(void)
         ended(play(60, 1), .75, 1.25, REFUSED);
         assert(!strstr(said, "the GPU goes on") && !strstr(said, "inner"));
 
+        // The same with orders that the bridge held back (WINMAC_M4_TURNS) and handed over only after the first error: they had their numbers before it, but were not on their way. They count.
+        for (int held = 0; held < 2; held++) {
+            begin();
+            for (int i = 1; held && i < orders; i++) hf_zurueck(open_orders[i], 1);
+            done(metal4(1));
+            for (int i = 0; i < 6; i++) { if (held) hf_zurueck(open_orders[0], 0); done(metal4(1)); }
+            assert(hf_abgewiesen == (held ? 6 : 0));
+            order('4', 0, 0);
+            while (orders > 1) done(nil);
+            assert(!hf_abgewiesen && !hf_tab[open_orders[0]].danach);
+            for (int i = 0; i < 128; i++) hf_tab[i].halt = 0;
+        }
+
         // Every other rule is only there with the switch.
         if (on) {
             // Several of one blow, and one that is said when it was already clear that the GPU goes on: still the same error.
@@ -436,6 +452,64 @@ int main(void)
             ended(play(60, 0), 6, 6.75, "wird auf der Grafikkarte kein Auftrag mehr fertig");
         }
 
+        // The same, but the bridge's own small orders do not come back either: the chip stands. macOS lets go after 10.0 s, and the game goes on. If it does not, it is over after twelve.
+        #define STANDS "wird auf der Grafikkarte kein Auftrag mehr fertig"
+        for (stands = 1; stands <= 2; stands++) {
+            begin();
+            load = 100;
+            ended(play(60, 0), 12, 12.75, STANDS);
+        }
+        stands = 1;
+        begin();
+        load = 100;
+        t = play(10.1, 0);
+        assert(!t);
+        stands = 0;
+        done(nil);
+        stays(play(30, 1));
+        begin();                                    // they come back while it still says busy: it does stand at something of the game's, and its six seconds are long over
+        load = 100;
+        stands = 1;
+        t = play(9, 0);
+        assert(!t);
+        stands = 0;
+        ended(play(60, 0), 0, .25, STANDS);
+        if (on) {                                   // after an error it is the same: silent for six seconds is the end, but not for a chip that stands
+            begin();
+            stands = 1;
+            done(metal4(1));
+            t = play(10.1, 0);
+            assert(!t);
+            stands = 0;
+            goes_on(play(60, 1), 1);
+            begin();
+            stands = 1;
+            done(metal4(1));
+            ended(play(60, 0), 11.8, 12.25, SILENT);
+        }
+        stands = 0;
+
+        // The old queue does nothing more (wake.h says since when), and all else goes on: six seconds from there. Not if it does something again in time, nor for the time in which the process stood still.
+        begin();
+        hf_stumm = now;
+        ended(play(60, 1), 6, 6.25, "");
+        assert(strstr(said, "macht die Anzeige-Schlange nichts mehr"));
+        begin();
+        hf_stumm = now;
+        t = play(5.9, 1);
+        assert(!t);
+        hf_stumm = 0;
+        stays(play(30, 1));
+        begin();
+        hf_stumm = now;
+        t = play(1, 1);
+        assert(!t);
+        now += 30000000000ull;
+        t = play(5.9, 1);
+        assert(!t);
+        ended(play(60, 1), .1, .6, "");
+        hf_stumm = 0;
+
         // The driver's figure says next to nothing, and nothing gets done. The oldest is the last order of a frame, as in most hangs, and the title has gone on for a frame or two.
         Event *const event = [Event new];
         m4_handoff_event = (id)event;
@@ -492,6 +566,17 @@ int main(void)
             load = 0;
             stays(play(90, 0));
         }
+
+        // A block that is over although its report never came (nq_nachsehen): the brake does not wait for it.
+        begin();
+        while (orders) done(nil);
+        event.signaledValue = 7;
+        order('b', 1, 0); order('b', 1, 0);
+        for (int i = 0; i < 2; i++) hf_tab[open_orders[i]].weg = hf_tab[open_orders[i]].nr;
+        load = 0;
+        stays(play(90, 0));
+        order('4', 0, 0); order('4', 0, 0);         // those behind them are seen as ever
+        ended(play(60, 0), 12, 12.25, EMPTY);
 
         // So many are open that the latest has no place in the list: it may be the picture that everything waits for.
         begin();

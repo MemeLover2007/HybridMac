@@ -14,6 +14,7 @@ import fcntl
 import hashlib
 import importlib.util
 import json
+import math
 import os
 import re
 import shutil
@@ -38,20 +39,22 @@ SYSENV = dict(PATH='/usr/bin:/bin:/usr/sbin:/sbin', LC_ALL='C')
 NUR_FAHRT = re.compile(r'WINMAC_(OFFSCREEN\w*|PROBE_FINISH|KEYS|PAD_SCRIPT|HOST_\w+|LOG|LOG_FILE|DATA_DIR|CACHE_DIR|METAL_CACHE|METAL_DLL|'
                        r'METAL_FRAME_\w+|METAL_FPS_OVERLAY|METALFX_FG\w*_EXPLICIT|METALFX_EXPOSURE|REDSTONE_\w+|RC_PTS|DXIL_PACK|FSR4\w*|FULLSCREEN|SAVE\w*|\w*SPLASH\w*|'
                        r'METALFX_FG_(DISPLAYS|SPACING|PACING|GUARD|MARKS|PRESERVE|MV_SCALE)|WIRE_MOTION|'      # wie die Bruecke Zwischenbilder macht und zeigt
-                       r'SHADER_HINWEIS|M4_FLUG\w*|M4_NOTBREMSE|M4_RESID_WARTEN|M4_WEITER|M4_ERHOLUNG\w*|TON_\w+|NATIVE_MSL\w*|'
+                       r'SHADER_HINWEIS|M4_FLUG\w*|M4_NOTBREMSE|M4_RESID_WARTEN|M4_WEITER|M4_NEW_QUEUE\w*|M4_ERHOLUNG\w*|TON_\w+|NATIVE_MSL\w*|'
                        r'PIPELINE_LOG|PREWARM|PREBUILD\w*|WARM_\w+|METAL_IR_ONLY|METAL_COMPILE_MAX|M4_IR_CACHE_CAP|'
                        r'FENCE_SLEEP|OWN_EVENTS|METAL_LAZY_STEP_MB|VIEWED_ROLL|DRAW_LEAN|STREAM_ROOM|'      # weniger Arbeit fuer den Prozessor
                        r'SLOT_BULK|SLOT_LATE|'         # wann und wie die Tabellen der Shader geschrieben werden, nicht was darin steht
                        r'M4_MESH_PASSES|M4_ROW_WAIT|M4_COUNTS_CLEAR|M4_MARKS_AFTER_ERROR|M4_DUMP_DIR|'      # wo ein Durchgang endet, wartet eine Reihe, ist der Zaehlerspeicher leer, und Zeitmarken und Dateien nach einem Fehler
-                       r'M4_MESH_OWN_COUNT|METAL_WHOLE_PRIMITIVES|METAL_ATOMIC_LAYERS|METAL_VIEW_KINDS|M4_LODBIAS|'      # wie viel ein Aufruf zeichnet, und wie Texturen angelegt, gezaehlt und gelesen werden
+                       r'M4_MESH_OWN_COUNT|METAL_WHOLE_PRIMITIVES|METAL_ATOMIC_LAYERS|METAL_VIEW_KINDS|'      # wie viel ein Aufruf zeichnet, und wie Texturen angelegt, gezaehlt und gelesen werden
                        r'ECL_BARRIER|IND_ZEROS|RT_TF_SKIP|RT_COPY_SAFE|RT_TOP_SOUND|ONE_PAD|NATIVE_PADS|INPUT_GUIDE|HYBRID_MENU|ANTI_LAG\w*|INPUT_FRESH|FIRST_PERSON\w*|PROMPTS\w*|METAL_ATOMIC_ROOM|HDR\w*|'
                        r'RENDER_AT|FRAME_HZ\w*|M4_PROF_LOG|M4_PROF_TABLE|CONSERVATIVE_RASTER|'      # innere Groesse, Bildrate, und was noch einmal gezeichnet wird
-                       r'M4_LODBIAS|'         # wie scharf die Texturen sind: steht ab dem M5 in den Samplern und in keinem Shader
+                       r'M4_LODBIAS|SECOND_LODBIAS|ANISOTROPY|'         # wie scharf die Texturen sind: steht in den Samplern, bis zum M4 daneben, und in keinem Shader
                        r'M4_RT_ECKEN|M4_RT_NIE|'       # was von kaputten Ecken in die Raytracing-Strukturen kommt: eigene Programme der Bruecke, die hier nicht vorbereitet werden
                        r'M4_RAY_START|M4_TRIAL|M4_TRIAL_OUT|'       # was vor einem Programm mit Strahlen laeuft: ein winziges der Bruecke, auch das wird hier nicht vorbereitet
-                       r'WATER_FLOW|M4_WAKE|M4_HANDOFF_GATE|'       # was der Prozessor vom Wasser liest, der Weckruf fuer die Karte, wann ein Bild zu ihr geht
+                       r'WATER_FLOW|M4_WAKE|M4_HANDOFF_GATE|M4_TURNS|M4_OLD_QUEUE_TEST|'       # was der Prozessor vom Wasser liest, der Weckruf fuer die Karte, wann ein Bild und wann jeder Auftrag zu ihr geht; und wie es ist, wenn die alte Schlange nichts mehr tut
                        r'NO_DEPTH_WRITE|'             # der Tiefenzustand gehoert in Metal nicht zum Shader
                        r'METAL_ALIAS_OWN|'             # wo die kurzlebigen Puffer des Spiels liegen
+                       r'TRAP_RETURNS|'                # ob das Spiel hinter einem Aufruf weiterlaeuft, der es sonst beendet
+                       r'SOUND_PICTURE|'               # nur Zeilen im Protokoll: ob Ton und Bild nach einer Pause zusammenbleiben
                        r'CLOUD_MOTION\w*)')         # was der Hochrechner von den Wolken weiss
 
 # Die Maus, die Zwischenbilder, die 4-KiB-Seiten, die Art der Schranken und worauf ein Durchgang wartet aendern keinen Shader. In den ersten Fassungen standen ihre Schalter
@@ -65,16 +68,24 @@ WIE_FRUEHER = {'WINMAC_MOUSE_PAD': '0', 'WINMAC_METALFX_FG': '0', 'WINMAC_METALF
 WIE_SONST = {'WINMAC_M4_RT_QUEUE2': '1', 'WINMAC_M4_RT_NEBEN': '1', 'WINMAC_M4_RT_TOPS': '1', 'WINMAC_M4_RT_KETTE': '59', 'WINMAC_METAL_BUF_HEAP_MB': '32',
              'WINMAC_M4_PASS_PROFILE': '0', 'WINMAC_DRAIN_BEFORE': '4fb41636:cut', 'WINMAC_M4_K_DRAIN_EVENT': '0'}
 
-HAAR = 'WINMAC_HAIR_ATOMIC64'
+HAAR = 'WINMAC_HAIR_ATOMIC64'            # Haar, Blaetter und Zaeune mit dem Befehl der Grafikkarte
+HAAR_REIHE = 'WINMAC_HAIR_ORDER'         # und ohne ihn, auf M1 und M2, der Reihe nach statt mit Schloessern
 
 
 STILLE = 900         # Sekunden: Sagt unser Programm so lange nichts, haengt es und wird beendet
+STILLE_WIEDER = 60   # danach, wenn werkstatt.py (bloecke) die Pipeline sucht, an der es liegt
 # Eigene Ordner fuer Apples Metal-Zwischenspeicher. Programme unter Rosetta und native duerfen sich keinen teilen, sie werfen ihn sich weg.
 METAL_ORDNER = {'klassisch': 'winmac-werkstatt', 'hybrid': 'winmac-werkstatt-arm'}
 
 
 class Abbruch(Exception):
-    """Ein Grund in einem Satz, der so angezeigt werden kann."""
+    """Ein Grund in einem Satz, der so angezeigt werden kann. `hilft`: was der Mensch vor dem Mac selbst dagegen tun kann: 'platz' (auf der Platte aufraeumen),
+    'setup' (Setup noch einmal), 'spiel' (es waehlen) oder 'warten' (etwas anderes laeuft gerade). '' = nichts davon, dann liegt es an uns: Nur das zaehlt
+    werkstatt.py (scheitert) mit. `kurz`: derselbe Grund fuer eine Stelle mit wenig Platz."""
+
+    def __init__(self, text, hilft='', kurz=''):
+        super().__init__(text)
+        self.hilft, self.kurz = hilft, kurz or text
 
 
 class Pause(Exception):
@@ -234,14 +245,14 @@ class Werkstatt:
             exe, br = Path(f['exe']).expanduser(), Path(f['bruecke']).expanduser()
             if wine.is_file() and exe.is_file() and (br/'x86_64-windows/winmac_metal.dll').is_file():
                 return wine, exe, br, name
-        raise Abbruch('HybridMac is not built on this Mac yet. Run Setup first (tools/einrichten/einrichten.py).')
+        raise Abbruch('HybridMac is not built on this Mac yet. Run Setup first (tools/einrichten/einrichten.py).', 'setup')
 
     def paket(self):
         """Das Shader-Paket der eigenen Spielkopie. Es wird nur gelesen."""
         s = self.pfade.get('spiel')
         p = Path(s).expanduser()/'shaders.rpf' if s else None
         if p is None or not p.is_file():
-            raise Abbruch('Your copy of the game was not found (no shaders.rpf in the chosen game folder). Choose the game in the starter first.')
+            raise Abbruch('Your copy of the game was not found (no shaders.rpf in the chosen game folder). Choose the game in the starter first.', 'spiel')
         return p
 
     def pruefe_programm(self):
@@ -252,7 +263,7 @@ class Werkstatt:
             inhalt = datei.read_bytes() if datei.is_file() else b''
             for n in namen:
                 if n not in inhalt:
-                    raise Abbruch('%s is too old for the workshop (%s is missing). Please build again.' % (datei.name, n.decode()))
+                    raise Abbruch('%s is too old for the workshop (%s is missing). Please build again.' % (datei.name, n.decode()), 'setup')
         return wine, exe, br, art
 
     def schalter(self):
@@ -295,7 +306,7 @@ class Werkstatt:
         if 'WINMAC_METAL_SERIAL_COMPUTE' in alles and 'WINMAC_TITLE_PROFILE' not in alles:
             alles['WINMAC_METAL_SERIAL_COMPUTE'] = '1'      # auch die Reihenfolge der Rechenschritte zaehlt wie frueher: Ohne eigene Angaben zum Spiel stand sie auf 1
         for n, v in {**alles, **anders}.items():
-            if n in ('WINMAC_BIN', 'WINMAC_GAME_DIR', 'WINMAC_MSC_LIB', 'WINMAC_CODE_FIXES', 'WINMAC_SHADER_STEPS_OFF', HAAR):
+            if n in ('WINMAC_BIN', 'WINMAC_GAME_DIR', 'WINMAC_MSC_LIB', 'WINMAC_CODE_FIXES', 'WINMAC_SHADER_STEPS_OFF', HAAR, HAAR_REIHE):
                 continue
             p = mac_pfad(v)
             if p.is_absolute() and p.exists():
@@ -306,10 +317,11 @@ class Werkstatt:
         return aus
 
     def haar(self, schalter=None):
-        """Werden 64-Bit-Maxima je Bildpunkt (Haar, Blaetter, Zaeune) mit dem Befehl der Grafikkarte uebersetzt statt mit Schloessern (winmac-gpu,
-        hair_atomic.rs)? Nur Programme, die sonst Schloesser haetten, bekommen dann eine zweite Uebersetzung unter eigenem Schluessel. Alles andere
-        bleibt gueltig, darum steht der Schalter nicht in schalter_kennung."""
-        return (self.schalter() if schalter is None else schalter).get(HAAR) == '1'
+        """Wie werden 64-Bit-Maxima je Bildpunkt (Haar, Blaetter, Zaeune) uebersetzt? True = mit dem Befehl der Grafikkarte (winmac-gpu, hair_atomic.rs),
+        'order' = der Reihe nach (hair_order.rs), False = mit Schloessern. Nur Programme, die sonst Schloesser haetten, bekommen dann eine zweite Uebersetzung
+        unter eigenem Schluessel. Alles andere bleibt gueltig, darum stehen die zwei Schalter nicht in schalter_kennung. Sind beide an, sieht unser Programm nach, was geht."""
+        s = self.schalter() if schalter is None else schalter
+        return s.get(HAAR) == '1' or s.get(HAAR_REIHE) == '1' and 'order'
 
     def raytracing(self, schalter=None):
         """{Programm: Kennung} der Raytracing-Programme, die anders sind als in dem Satz, zu dem die vorbereiteten Shader gehoeren (satz_basis), {} = keine. In
@@ -338,9 +350,10 @@ class Werkstatt:
             return {}
 
     def platz(self, gb):
+        """{braucht, frei, fehlt} in GB, wenn weniger als `gb` frei sind, sonst None. Gerundet so, dass die Rechnung aufgeht und das Fehlende danach wirklich reicht"""
         f = frei_gb(self.ordner)
-        if f < gb:
-            raise Abbruch('Not enough disk space: %.0f GB free, %.0f GB needed.' % (f, gb))
+        braucht, frei = math.ceil(round(gb*10, 6))/10, math.floor(f*10)/10
+        return dict(braucht=braucht, frei=frei, fehlt=round(braucht-frei, 1)) if f < gb else None
 
     # --- Aufruf unter Wine --------------------------------------------------------------------------------------
     def wine(self, name, worte, extra, zeile=None, stille=STILLE, jobs=4):
@@ -356,7 +369,7 @@ class Werkstatt:
             if (vorlage/'user.reg').is_file() and (vorlage/'drive_c/windows').is_dir():
                 klon(vorlage, pre)
             elif art == 'hybrid':
-                raise Abbruch('The Wine profile for Hybrid is missing. Please run Setup again.')
+                raise Abbruch('The Wine profile for Hybrid is missing. Please run Setup again.', 'setup')
             else:
                 pre.mkdir(parents=True)
                 (pre/'user.reg').write_text('WINE REGISTRY Version 2\n', encoding='utf-8')
@@ -449,7 +462,7 @@ def allein(w):
             try:
                 fcntl.flock(h, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError as e:
-                raise Abbruch(grund) from e
+                raise Abbruch(grund, 'warten') from e
         yield
 
 

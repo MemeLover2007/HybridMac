@@ -10,7 +10,7 @@
 use std::alloc::{Layout, alloc, dealloc};
 use std::collections::{BTreeMap, HashMap};
 use std::ffi::c_void;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU8, AtomicUsize, Ordering};
 use std::sync::{Arc, LazyLock, OnceLock, RwLock, RwLockReadGuard, RwLockWriteGuard};
 
 use windows_sys::Win32::Foundation::{
@@ -29,6 +29,8 @@ use windows_sys::Win32::System::ProcessStatus::{
 };
 use windows_sys::Win32::System::Threading::GetCurrentProcess;
 use windows_sys::core::BOOL;
+
+use winmac_loader::recent::{self, What};
 
 use crate::{HleModule, hle_export};
 
@@ -225,6 +227,7 @@ pub extern "system" fn XMemVirtualAlloc(
         if kind & MEM_COMMIT != 0 {
             commit_refused(size, "virtual memory", error);
         } else {
+            recent::refused("addresses", size);
             tracing::warn!(
                 size,
                 kind = format_args!("{kind:#x}"),
@@ -292,7 +295,7 @@ pub extern "system" fn XMemVirtualAlloc(
     // (`winmac_gpu::metal::poolheap`).
     if !at.is_null() {
         winmac_gpu::alias_pool_reservation(at as usize, size, asked_kind, flags, asked, !base.is_null());
-        if own_memory(at as usize, size) {
+        if direct_metal {
             winmac_gpu::alias_pool_own_reserved(at as usize, size);
         }
     }
@@ -440,6 +443,7 @@ pub extern "system" fn XMemAllocDefault(size: usize, attributes: u64) -> *mut c_
     // SAFETY: the layout has a non-zero size.
     let block = unsafe { alloc(layout) };
     if block.is_null() {
+        recent::refused("the host's heap", size);
         tracing::warn!(size, "XMemAllocDefault: the host heap is out of memory");
         return block.cast();
     }
@@ -572,7 +576,14 @@ struct Section {
     /// virtual-memory lock across a wineserver request: every page fault
     /// and protection change on other threads waits for it.
     whole: OnceLock<usize>,
+    /// mac (`WINMAC_METAL_ALIAS_OWN`): how each page was used so far ([`Section::used`]).
+    used: OnceLock<Box<[AtomicU8]>>,
 }
+
+/// mac: how a page is used, for [`Section::used`]: shown in the alias pool, where it is only noted ([`own_memory`]), or shown
+/// anywhere else or written by DirectStorage.
+const NOTED: u8 = 1;
+const REAL: u8 = 2;
 
 // SAFETY: a section handle may be used from any thread, and the view is
 // plain memory.
@@ -595,6 +606,22 @@ impl Section {
             unsafe { map_own_view(self.handle, 0, self.size) }.Value as usize
         });
         (at != 0).then_some(at)
+    }
+
+    /// mac (`WINMAC_METAL_ALIAS_OWN`): pages `[index, index + n)` are used `how`. The first of them that is used both ways
+    /// from now on: what was written there the one way is not found the other.
+    fn used(&self, index: usize, n: usize, how: u8) -> Option<usize> {
+        if !winmac_gpu::alias_pool_own() {
+            return None;
+        }
+        let pages = self.used.get_or_init(|| (0..self.size / PAGE).map(|_| AtomicU8::new(0)).collect());
+        let mut both = None;
+        for (k, page) in pages.iter().enumerate().skip(index).take(n) {
+            if page.fetch_or(how, Ordering::Relaxed) == how ^ (NOTED | REAL) {
+                both = both.or(Some(k));
+            }
+        }
+        both
     }
 }
 
@@ -1050,9 +1077,11 @@ pub extern "system" fn XMemAllocatePhysicalPages(
                     shared: None,
                     metal: Some(metal_heap),
                     whole: OnceLock::new(),
+                    used: OnceLock::new(),
                 })
             })
         }) else {
+            recent::refused("physical pages (Metal's)", size);
             tracing::warn!(n, "XMemAllocatePhysicalPages could not allocate Metal backing");
             // SAFETY: checked non-null.
             unsafe { count.write(0) };
@@ -1110,6 +1139,7 @@ pub extern "system" fn XMemAllocatePhysicalPages(
     };
     if handle.is_null() {
         let error = std::io::Error::last_os_error();
+        recent::refused("physical pages", size);
         tracing::warn!(n, %error, "XMemAllocatePhysicalPages failed");
         // SAFETY: checked non-null.
         unsafe { count.write(0) };
@@ -1126,6 +1156,7 @@ pub extern "system" fn XMemAllocatePhysicalPages(
         shared: winmac_gpu::physical_heap(size),
         metal: None,
         whole: OnceLock::new(),
+        used: OnceLock::new(),
     });
     // mac: stage 2's counts.
     if winmac_gpu::physical_counts() {
@@ -1271,9 +1302,16 @@ impl Drop for View {
 /// title's own mapping calls share with every DirectStorage worker. `None`
 /// if a page is unknown or `pages` ends early.
 fn runs(pages: &[usize], offset: usize, len: usize) -> Option<Vec<(Slice, usize)>> {
-    if !winmac_gpu::rc_xmem() {
-        return rc_original_runs(pages, offset, len);
+    let runs = if winmac_gpu::rc_xmem() { finished_runs(pages, offset, len) } else { rc_original_runs(pages, offset, len) }?;
+    for (first, n) in &runs {
+        // (Where such a page is seen now, [`report_written`] says it.)
+        first.section.used(first.index, *n, REAL);
     }
+    Some(runs)
+}
+
+/// [`runs`], behind what the GPU does with the pages.
+fn finished_runs(pages: &[usize], offset: usize, len: usize) -> Option<Vec<(Slice, usize)>> {
     let end = offset.checked_add(len)?;
     let pages = pages.get(offset / PAGE..end.div_ceil(PAGE))?;
     let mut wait_serial = 0u64;
@@ -1509,15 +1547,15 @@ pub extern "system" fn XMemMapPhysicalPages(
 /// mac (`WINMAC_METAL_ALIAS_OWN`): whether the title's pages are only noted at `[base, base + len)`, and what is there is memory
 /// of its own: in the alias pool, where its reservation is committed whole.
 fn own_memory(base: usize, len: usize) -> bool {
-    winmac_gpu::alias_pool_own_at(base, len) && in_direct_reservation(base, len)
+    winmac_gpu::alias_pool_own_at(base, len)
 }
 
 /// mac (`WINMAC_METAL_ALIAS_OWN`): what [`own_memory`] does not give the title. Bytes written at one address of a physical page are
-/// not at its others then, which nobody can tell among the addresses of the pool, but outside it they would be missed. No title
-/// has done so yet: the log says if one does.
+/// not at its others then, which nobody can tell among the addresses of the pool, but outside it they would be missed, and
+/// where the GPU was asked to show what is at another one. No title has done so yet: the log says if one does.
 #[derive(Clone, Copy)]
 enum Missed {
-    /// A page seen in the pool and outside it at once.
+    /// A page seen in the pool and used outside it, at once or one after the other ([`Section::used`]).
     Outside,
     /// DirectStorage wrote into a page that is seen in the pool.
     Stored,
@@ -1525,12 +1563,14 @@ enum Missed {
     MappedOn,
 }
 
+/// How often, by [`Missed`].
+static MISSED: [std::sync::atomic::AtomicU64; 3] = [const { std::sync::atomic::AtomicU64::new(0) }; 3];
+
 fn missed(what: Missed, at: usize) {
-    static SEEN: [std::sync::atomic::AtomicU64; 3] = [const { std::sync::atomic::AtomicU64::new(0) }; 3];
-    let n = SEEN[what as usize].fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+    let n = MISSED[what as usize].fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
     if n.is_power_of_two() {
         let text = match what {
-            Missed::Outside => "a physical page is seen in the alias pool and outside it at once",
+            Missed::Outside => "a physical page is seen in the alias pool, and was or is used outside it",
             Missed::Stored => "DirectStorage wrote into a physical page that is seen in the alias pool",
             Missed::MappedOn => "physical pages of the alias pool were mapped somewhere else by the GPU",
         };
@@ -1632,7 +1672,7 @@ pub fn map_alias(to: u64, from: u64, len: u64) -> bool {
         direct_overwrite = all_valid && all_metal;
     }
     unmap(&mut physical, to, len, !direct_overwrite, !direct_overwrite);
-    if from != 0 && own_memory(from, len) && !own_memory(to, len) {
+    if from != 0 && own_memory(from, len) {
         missed(Missed::MappedOn, from);
     }
     if from != 0 {
@@ -1838,14 +1878,14 @@ fn map_with_batch(
     if batched_aliased.is_none() {
         winmac_gpu::title_memory_remapped(base, len);
     }
+    if let Some(k) = slice.section.used(slice.index, len / PAGE, if own { NOTED } else { REAL }) {
+        missed(Missed::Outside, base + (k - slice.index) * PAGE);
+    }
     // mac: stage 2's counts of pages at two or more addresses, if kept.
     let (counting, mut twice) = (winmac_gpu::physical_counts(), [0; 2]);
     let mut aliased: Vec<(usize, Vec<usize>)> = Vec::new();
     for k in 0..len / PAGE {
         let shown = physical.shown.entry(slice.key(k)).or_default();
-        if shown.iter().any(|&other| own_memory(other, PAGE) != own) {
-            missed(Missed::Outside, base + k * PAGE);
-        }
         if !shown.is_empty() && !own {
             let entry = (base + k * PAGE, shown.clone());
             match batched_aliased.as_deref_mut() {
@@ -1951,7 +1991,8 @@ fn commit(base: usize, len: usize) -> bool {
 /// Reports memory the host would not give: at the Windows commit limit to
 /// `crashes.log`, since the title usually faults soon after on the null it
 /// gets; otherwise as a warning.
-fn commit_refused(len: usize, what: &str, error: std::io::Error) {
+fn commit_refused(len: usize, what: &'static str, error: std::io::Error) {
+    recent::refused(what, len);
     if error.raw_os_error() == Some(ERROR_COMMITMENT_LIMIT as i32) {
         winmac_loader::log_crash(&commit_limit_message(
             len,
@@ -1968,6 +2009,7 @@ fn commit_refused(len: usize, what: &str, error: std::io::Error) {
 /// APU heap memory. There is no Windows error code to give: `std::alloc`
 /// allocates with `HeapAlloc`, which does not set one when it fails.
 pub(crate) fn report_allocator_refusal(len_bytes: usize) {
+    recent::refused("the APU's heap", len_bytes);
     winmac_loader::log_crash(&allocator_refusal_message(
         len_bytes,
         system_commit().as_ref(),
@@ -2041,6 +2083,7 @@ fn unmap(physical: &mut Physical, base: usize, len: usize, detach: bool, notify_
     if len == 0 {
         return;
     }
+    recent::note(What::Unmapped, base, len);
     let end = base + len;
     // Views do not overlap: the one holding `base`, then those starting
     // inside (the GPU's page mappings make one view per page).
@@ -2291,6 +2334,14 @@ pub extern "system" fn XMemTransferMemory(kind: u32, size: usize) -> BOOL {
     moved.into()
 }
 
+/// How many bytes from `address` on are in one state: what a release of the whole allocation there frees, or its first part.
+fn state_goes_on(address: *const c_void) -> usize {
+    let mut info = MEMORY_BASIC_INFORMATION::default();
+    // SAFETY: reads the address space's bookkeeping into a struct of the size given.
+    let n = unsafe { VirtualQueryEx(GetCurrentProcess(), address, &mut info, size_of_val(&info)) };
+    if n == 0 { 0 } else { info.RegionSize }
+}
+
 /// Hooks the title's `VirtualFree` so Metal unwraps any GPU buffer covering
 /// the allocation before the OS frees or recycles the address range.
 extern "system" fn title_virtual_free(address: *mut c_void, size: usize, kind: u32) -> BOOL {
@@ -2310,10 +2361,12 @@ extern "system" fn title_virtual_free(address: *mut c_void, size: usize, kind: u
                 unmap(&mut physical(), address as usize, res_len, false, true);
                 let _ = take_direct_reservation(address as usize);
                 winmac_gpu::metal_physical_released(address as usize);
+                winmac_gpu::alias_pool_own_released(address as usize);
             }
         }
         let len = if kind & MEM_RELEASE != 0 { 0 } else { size };
         winmac_gpu::metal_memory_unmapping(address as usize, len);
+        recent::note(What::Released, address as usize, if len != 0 { len } else { state_goes_on(address) });
     }
     // SAFETY: the title's own arguments.
     unsafe { VirtualFree(address, size, kind) }
@@ -2498,6 +2551,7 @@ mod tests {
                 shared: None,
                 metal: None,
                 whole: OnceLock::new(),
+                used: OnceLock::new(),
             })
         });
         Slice {
@@ -3113,6 +3167,178 @@ mod tests {
         assert_eq!(XMemMapPhysicalPages(a, 5, std::ptr::null()), a);
         assert_eq!(mapped(a as usize, 5), 0);
         assert_eq!(XMemFreePhysicalPages(3, pages.as_ptr()), 1);
+    }
+
+    /// The alias pool as the title reserves it. `None`, and said, without the Metal bridge or `WINMAC_METAL_ALIAS_OWN=1`.
+    fn own_pool(test: &str, size: usize) -> Option<usize> {
+        if !(winmac_gpu::alias_pool_own() && winmac_gpu::metal_physical_heaps()) {
+            println!("SKIPPED {test}: no Metal bridge under Rosetta, or no WINMAC_METAL_ALIAS_OWN=1");
+            return None;
+        }
+        let at = XMemVirtualAlloc(std::ptr::null_mut(), size, 0x2040_2000, 0x23, 0x2404) as usize;
+        assert_ne!(at, 0);
+        assert_eq!(winmac_gpu::metal_wraps(at, size), steps(at, size));
+        Some(at)
+    }
+
+    /// The Metal buffers over the pool's own memory: 4 MiB each, whatever pages are shown there.
+    fn steps(at: usize, size: usize) -> Vec<(usize, usize)> {
+        const STEP: usize = 4 << 20;
+        (0..size).step_by(STEP).map(|k| (at + k, STEP.min(size - k))).collect()
+    }
+
+    /// Shows `pages` at `at`, or nothing.
+    fn show(at: usize, pages: &[usize], n: usize) {
+        let list = if pages.is_empty() { std::ptr::null() } else { pages.as_ptr() };
+        assert_eq!(XMemMapPhysicalPages(at as *mut c_void, n, list) as usize, at);
+    }
+
+    fn word(at: usize) -> u32 {
+        // SAFETY: committed, or a mapped view.
+        unsafe { (at as *const u32).read_volatile() }
+    }
+
+    fn set_word(at: usize, value: u32) {
+        // SAFETY: as in `word`.
+        unsafe { (at as *mut u32).write_volatile(value) };
+    }
+
+    /// How often anything was [`missed`], by what.
+    fn misses() -> [u64; 3] {
+        MISSED.each_ref().map(|n| n.load(Ordering::Relaxed))
+    }
+
+    /// `WINMAC_METAL_ALIAS_OWN=1`: pages shown in the pool are noted, and every address has memory of its own, which stays when
+    /// they go or others come. Other reservations show their pages as before.
+    #[test]
+    fn every_address_of_the_alias_pool_has_memory_of_its_own() {
+        let Some(pool) = own_pool("every_address_of_the_alias_pool_has_memory_of_its_own", 100 * PAGE) else { return };
+        let pages = allocate(4);
+        let (a, b) = (pool + 3 * PAGE, pool + 70 * PAGE);
+        assert!(own_memory(pool, 100 * PAGE) && !own_memory(pool, 101 * PAGE) && !own_memory(pool - PAGE, PAGE));
+        let mut before = misses();
+        show(a, &pages, 4);
+        show(b, &pages, 4);
+        // The notes are what they are without the switch: the pool's targets are laid out by them.
+        assert_eq!(shown_at(&pages[1..2]), [a + PAGE, b + PAGE]);
+        for k in 0..4 {
+            set_word(a + k * PAGE, 0xa0 + k as u32);
+            set_word(b + k * PAGE, 0xb0 + k as u32);
+        }
+        assert!((0..4).all(|k| (word(a + k * PAGE), word(b + k * PAGE)) == (0xa0 + k as u32, 0xb0 + k as u32)));
+        // Two pages go, others come where they were. What the title shows in the pool alone is missed by nobody.
+        show(a + PAGE, &[], 2);
+        assert_eq!(shown_at(&pages[1..2]), [b + PAGE]);
+        show(a + PAGE, &pages[2..], 2);
+        assert_eq!(misses(), before);
+        // The GPU's copy of a mapping changes the notes alone too, and is said.
+        assert!(map_alias(a as u64, (b + PAGE) as u64, PAGE as u64));
+        assert_eq!(shown_at(&pages[1..2]), [b + PAGE, a]);
+        assert!((0..4).all(|k| (word(a + k * PAGE), word(b + k * PAGE)) == (0xa0 + k as u32, 0xb0 + k as u32)));
+        before[Missed::MappedOn as usize] += 1;
+        assert_eq!(misses(), before);
+        assert_eq!(winmac_gpu::metal_wraps(pool, 100 * PAGE), steps(pool, 100 * PAGE));
+        // Any other reservation shows the pages themselves.
+        let other = XMemVirtualAlloc(std::ptr::null_mut(), 4 * PAGE, MEM_RESERVE | PAGES_64K, 0, PAGE_READWRITE) as usize;
+        let more = allocate(1);
+        show(other, &[more[0], more[0]], 2);
+        set_word(other, 0xc0);
+        assert!(!own_memory(other, PAGE) && word(other + PAGE) == 0xc0);
+        assert_eq!(misses(), before);
+        for at in [pool, other] {
+            assert_ne!(title_virtual_free(at as *mut c_void, 0, MEM_RELEASE), 0);
+        }
+        assert!(!own_memory(pool, PAGE) && !in_direct_reservation(pool, PAGE) && shown_at(&pages).is_empty());
+        assert_eq!(winmac_gpu::metal_wraps(pool, 100 * PAGE), []);
+        for pages in [pages, more] {
+            assert_eq!(XMemFreePhysicalPages(pages.len(), pages.as_ptr()), 1);
+        }
+    }
+
+    /// The title may have its next pool before it gives the last one back, and gets the same addresses again at times.
+    #[test]
+    fn two_alias_pools_at_once_both_have_memory_of_their_own() {
+        let name = "two_alias_pools_at_once_both_have_memory_of_their_own";
+        let Some(first) = own_pool(name, 80 * PAGE) else { return };
+        let pages = allocate(2);
+        show(first, &pages, 2);
+        set_word(first, 1);
+        let second = own_pool(name, 90 * PAGE).expect("another pool");
+        show(second, &pages, 2);
+        set_word(second, 2);
+        assert!(own_memory(first, 80 * PAGE) && own_memory(second, 90 * PAGE));
+        // Pages come and go in the first one still: its memory stays, and what is wrapped over it.
+        show(first, &[pages[1], pages[0]], 2);
+        show(first + PAGE, &[], 1);
+        assert_eq!((word(first), word(second)), (1, 2));
+        assert_eq!(winmac_gpu::metal_wraps(first, 80 * PAGE), steps(first, 80 * PAGE));
+        assert_ne!(title_virtual_free(first as *mut c_void, 0, MEM_RELEASE), 0);
+        assert!(!own_memory(first, PAGE) && own_memory(second, 90 * PAGE));
+        assert_eq!((word(second), shown_at(&pages)), (2, vec![second, second + PAGE]));
+        let third = own_pool(name, 80 * PAGE).expect("a third pool");
+        println!("{name}: the third pool {} the first one's addresses", if third == first { "has" } else { "has not" });
+        show(third, &pages, 2);
+        assert_eq!((word(third), word(third + PAGE)), (0, 0));
+        for at in [second, third] {
+            assert_ne!(title_virtual_free(at as *mut c_void, 0, MEM_RELEASE), 0);
+        }
+        assert!(!own_memory(second, PAGE) && !own_memory(third, PAGE));
+        assert_eq!(XMemFreePhysicalPages(2, pages.as_ptr()), 1);
+    }
+
+    /// A page used in the pool and outside it is said, whichever comes first, also if the title never sees it at both places at
+    /// once: what was written at the one is not at the other.
+    #[test]
+    fn a_page_used_in_the_alias_pool_and_outside_it_is_said() {
+        let Some(pool) = own_pool("a_page_used_in_the_alias_pool_and_outside_it_is_said", 80 * PAGE) else { return };
+        let other = XMemVirtualAlloc(std::ptr::null_mut(), 8 * PAGE, MEM_RESERVE | PAGES_64K, 0, PAGE_READWRITE) as usize;
+        assert_ne!(other, 0);
+        let pages = allocate(6);
+        // [`Missed`], since the last time.
+        let mut before = misses();
+        let mut more = || {
+            let now = misses();
+            let more: [u64; 3] = std::array::from_fn(|i| now[i] - before[i]);
+            before = now;
+            more
+        };
+        const OUTSIDE: [u64; 3] = [1, 0, 0];
+        const STORED: [u64; 3] = [0, 1, 0];
+        // In the pool, gone from there, then outside; and once said, no more.
+        show(pool, &pages[..1], 1);
+        show(pool, &[], 1);
+        assert_eq!(more(), [0; 3]);
+        show(other, &pages[..1], 1);
+        assert_eq!(more(), OUTSIDE);
+        show(pool + PAGE, &pages[..1], 1);
+        assert_eq!(more(), [0; 3]);
+        // Outside first.
+        show(other + PAGE, &pages[1..2], 1);
+        show(other + PAGE, &[], 1);
+        show(pool + 2 * PAGE, &pages[1..2], 1);
+        assert_eq!(more(), OUTSIDE);
+        // Written by DirectStorage before the title shows it anywhere, and while the pool shows it.
+        assert!(write_physical(&pages[2..3], 8, &[7]));
+        assert_eq!(more(), [0; 3]);
+        show(pool + 3 * PAGE, &pages[2..3], 1);
+        assert_eq!(more(), OUTSIDE);
+        show(pool + 4 * PAGE, &pages[3..4], 1);
+        assert!(write_physical(&pages[3..4], 8, &[7]));
+        assert_eq!(more(), STORED);
+        drop(page_window(&pages[3..4], 0, 16).expect("one page"));
+        assert_eq!(more(), STORED);
+        // The GPU maps one of the pool's somewhere else.
+        show(pool + 5 * PAGE, &pages[4..5], 1);
+        assert!(map_alias((other + 2 * PAGE) as u64, (pool + 5 * PAGE) as u64, PAGE as u64));
+        assert_eq!(more(), [1, 0, 1]);
+        // Outside alone, at two places.
+        show(other + 3 * PAGE, &[pages[5], pages[5]], 2);
+        assert!(write_physical(&pages[5..], 0, &[1]));
+        assert_eq!(more(), [0; 3]);
+        for at in [pool, other] {
+            assert_ne!(title_virtual_free(at as *mut c_void, 0, MEM_RELEASE), 0);
+        }
+        assert_eq!(XMemFreePhysicalPages(6, pages.as_ptr()), 1);
     }
 
     #[test]

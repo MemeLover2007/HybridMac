@@ -17,9 +17,9 @@ extension GuidePage.Kind {
 
 extension Status {
     /// The same Mac with something else about it
-    func but(mac: Mac? = nil, setup: Setup? = nil, options: [Option]? = nil, saves: Saves? = nil, start: Start? = nil, blocked: String? = nil,
+    func but(mac: Mac? = nil, setup: Setup? = nil, choice: [String: Setting]? = nil, options: [Option]? = nil, saves: Saves? = nil, start: Start? = nil, blocked: String? = nil,
              updates: Updates? = nil) -> Status {
-        Status(mac: mac ?? self.mac, setup: setup ?? self.setup, profile: profile, recommended: recommended, recommendation: recommendation, profiles: profiles, game: game, choice: choice,
+        Status(mac: mac ?? self.mac, setup: setup ?? self.setup, profile: profile, recommended: recommended, recommendation: recommendation, profiles: profiles, game: game, choice: choice ?? self.choice,
                notes: notes, options: options ?? self.options, size: size, saves: saves ?? self.saves, guard: self.guard, start: start ?? self.start, benchmark: benchmark, blocked: blocked ?? self.blocked,
                running: running, logs: logs, keys: keys, updates: updates ?? self.updates)
     }
@@ -109,6 +109,14 @@ struct Click {
             return silent.map { "\($0.name) is grey without a reason" } + unseen.map { "the button \($0) is not on the page" } + twice.map { "a second tick in the menu \($0.map(\.title))" }
         }
         func script(_ text: String) throws { try text.write(to: game.deletingLastPathComponent().appending(path: "drehbuch"), atomically: true, encoding: .utf8) }
+
+        if words.last == "native" {         // a run of its own (test_fenster.py, ErstNative)
+            await starter.load()
+            starter.choose(game: game)
+            await wait("the game is chosen") { starter.status?.start.ok == true }
+            try await native(starter, act: script, check: check) { await wait($0, until: $1) }
+            return print("everything works")
+        }
 
         // The guide: every text it can open is shown completely, and every link in it leads somewhere
         for name in ["GUIDE.md", "README.md", "tools/einrichten/README.md", "tools/starter/README.md", "tools/shader-werkstatt/README.md", "tools/update/README.md", "docs/asset-policy.md"] {
@@ -699,6 +707,15 @@ extension Click {
                 PageName.allCases.flatMap { hidden($0, status, due, size) } + hidden(.game, status, done, size) + hidden(.shaders, status, done, size)
             }
             check("\(name): every page fits into every window \(missing.prefix(4).joined(separator: ", "))", missing.isEmpty)
+        }
+        // Why the game waits for "Make native", in the longest words there are, and with a button beside them
+        let why = "\"Make native\" stopped. Apple's shader converter did not load. It is a part of Apple's toolkit, and every shader needs it. Restart the Mac and click \"Make native\" again. "
+            + "If that does not help, the guide says how to get Apple's toolkit once more."
+        let waits = try JSONDecoder().decode(Shaders.self, from: JSONSerialization.data(withJSONObject: [
+            "ok": true, "done": false, "running": false, "ready": 9, "total": 12, "text": why, "must": true, "why": why, "fix": "setup"] as [String: Any]))
+        for ((name, status), pages) in [(states[0], PageName.allCases), (states[1], [.game]), (states.last!, [.shaders])] {
+            let missing = sizes.flatMap { size in pages.flatMap { hidden($0, status, waits, size) } }
+            check("\(name), waiting for Make native: \(pages.count) of the pages fit into every window \(missing.prefix(4).joined(separator: ", "))", missing.isEmpty)
         }
         for (name, status) in fuller {
             let missing = sizes.flatMap { hidden(.game, status, due, $0) + hidden(.game, status, done, $0) }

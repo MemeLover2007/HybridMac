@@ -119,6 +119,8 @@ pub mod title_programs;
 pub mod title_events;
 #[cfg(windows)]
 pub mod external;
+#[cfg(windows)]
+pub mod fault_report;
 pub mod fence;
 // mac: `WINMAC_FILE_CACHE_LEAN`: what the title streams does not stay in
 // macOS's file cache, nor do our own files; the switch is plain std, so its
@@ -274,6 +276,7 @@ mod group_order;
 // GPU's own texture atomics, not by our locks.
 #[cfg(any(windows, test))]
 mod hair_atomic;
+mod hair_order;
 // mac (`WINMAC_METAL_ATOMIC_LAYERS`): the GPU's atomics on 32-bit textures in every slice and level.
 #[cfg(any(windows, test))]
 mod atomic_layers;
@@ -321,6 +324,10 @@ mod clear_values;
 // (`WINMAC_METAL_VIEW_KINDS`).
 #[cfg(any(windows, test))]
 mod view_kinds;
+// mac: what the title asks of its samplers, counted for the session log, and what they get of it
+// (`WINMAC_SECOND_LODBIAS`, `WINMAC_ANISOTROPY`).
+#[cfg(any(windows, test))]
+mod title_samplers;
 // mac: title ranges carved out of aliasing for withheld writes
 // (`WINMAC_WITHHELD_COPIES`); plain std, so its tests run everywhere.
 #[cfg(any(windows, test))]
@@ -592,6 +599,12 @@ pub fn title_memory_committed(at: usize, len: usize) {
     }
 }
 
+/// The Metal buffers over title memory in `[at, at + len)`, by start and length: for tests.
+#[cfg(windows)]
+pub fn metal_wraps(at: usize, len: usize) -> Vec<(usize, usize)> {
+    if metal::on() { metal::memory::wraps_in(at, len) } else { Vec::new() }
+}
+
 /// Unwraps title memory `[at, at + len)` before it is freed or unmapped under Metal.
 #[cfg(windows)]
 pub fn metal_memory_unmapping(at: usize, len: usize) {
@@ -681,8 +694,8 @@ pub use metal::poolheap::{
     LAZY_PAGES as ALIAS_POOL_LAZY_PAGES, MappedPages as AliasPoolPages,
     lazy_pages as alias_pool_lazy_pages, lazy_section as alias_pool_lazy_section,
     mach_vm_section as alias_pool_mach_vm_section, mach_vm_slice_bytes as alias_pool_mach_vm_slice_bytes,
-    mapped_pages_from as alias_pool_pages_from, own_at as alias_pool_own_at, own_reserved as alias_pool_own_reserved,
-    reservation as alias_pool_reservation,
+    mapped_pages_from as alias_pool_pages_from, own as alias_pool_own, own_at as alias_pool_own_at,
+    own_released as alias_pool_own_released, own_reserved as alias_pool_own_reserved, reservation as alias_pool_reservation,
 };
 // mac: `WINMAC_MEMORY_KINDS`.
 pub use memory_kinds::{on as memory_kinds, region as memory_kind_region};

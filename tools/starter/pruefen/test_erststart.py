@@ -910,7 +910,8 @@ class Erststart(unittest.TestCase):
         z = a.bis('the window', lambda z: z['page'] == 'none')
         self.assertEqual((a.p.poll(), z['notice'], z['due'], self.log('open', 'git')), (None, 'Ray tracing stays off for now.', '', []))
         a.sag('read')
-        self.assertEqual((a.z['notice'], a.z['due']), ('', 'm5_shaders'))
+        z = a.bis('what opens by itself', lambda z: z['due'])                     # erst wenn auch der Stand der Shader da ist: Wartet das Spiel auf neue, geht das vor
+        self.assertEqual((z['notice'], z['due']), ('', 'm5_shaders'))
         a.tot()
         b = App(self.d, app)                                                      # beim naechsten Mal ist das Fenster gleich da, und der Satz kommt nicht noch einmal
         self.offen.append(b)

@@ -1439,6 +1439,9 @@ fn record_entry(handle: u64, view: View) {
         Some(&i) => i,
         None => {
             meter(NEW_ENTRIES, 1);
+            // mac: a sampler of a new kind is counted for the session log.
+            #[cfg(any(windows, test))]
+            crate::title_samplers::note(&view);
             let i = match views.free.pop() {
                 Some(i) => {
                     views.list[i as usize].0 = view.clone();
@@ -2359,6 +2362,43 @@ pub(crate) mod tests {
         views_current_into(&[words(at(0))], &mut current);
         assert_eq!(current, [true]);
         assert_eq!(entries(), 4);
+    }
+
+    /// mac: what the session log counts (`crate::title_samplers`): a sampler of a new kind and a kind of placed texture view,
+    /// each once however often it is written; no buffer, and no texture that is written.
+    #[test]
+    fn a_new_sampler_and_a_new_kind_of_texture_view_are_counted_once() {
+        use crate::mac_switches::ViewInline;
+        use crate::title_samplers::COUNTED;
+        let mut slot = [0u64; 4];
+        let at = slot.as_mut_ptr() as u64;
+        COUNTED.take();
+        let mut sampler = [0u32; 27];
+        (sampler[1], sampler[2], sampler[13]) = (3, 3, 11);
+        (sampler[11], sampler[12]) = (0.375f32.to_bits(), (-0.8125f32).to_bits());
+        let counted = [sampler[11], sampler[12], 11, 0];
+        for _ in 0..3 {
+            create_sampler_x(std::ptr::null_mut(), &sampler, at);
+        }
+        assert_eq!(COUNTED.take(), [counted]);
+        sampler[9] = 1.5f32.to_bits();
+        create_sampler_x(std::ptr::null_mut(), &sampler, at);
+        assert_eq!(COUNTED.take(), [counted], "another one with the same biases");
+        // A texture of the title's own memory, at ever new addresses.
+        let mut resource = [0u32; 14];
+        (resource[0], resource[4], resource[6], resource[7], resource[8]) = (3, 0x5a4d, 64, 1 << 16 | 1, 83);
+        let mut desc = [0u32; 16];
+        (desc[0], desc[1]) = (83, 4);
+        desc[12..].copy_from_slice(&[7, 0, 1, 2]);
+        for k in 0..3 {
+            desc[10] = 0x10_0000 * (k + 1);
+            record_as(at, View::Placed(false, resource, desc), ViewInline::All);
+        }
+        assert_eq!(COUNTED.take(), [[7, 0, 1, 2]]);
+        record_as(at, View::Placed(true, resource, desc), ViewInline::All);
+        resource[0] = 1;
+        record_as(at, View::Placed(false, resource, desc), ViewInline::All);
+        assert_eq!(COUNTED.take(), [[0; 4]; 0]);
     }
 
     /// A released resource's views go stale; the same view of a new

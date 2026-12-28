@@ -14,16 +14,27 @@ import re
 import subprocess as sp
 import time
 
+SATZ = 400       # so viel von dem Satz, mit dem die Bruecke das Spiel beendet. Der laengste hat rund 290 Zeichen, und nur ganz wird er uebersetzt (bericht.py, NOTBREMSE)
 
-def auslastung():
-    """Auslastung der Grafikkarte in Prozent, -1 = nicht lesbar."""
+
+def ueber_die_karte(name):
+    """Die Zahlen, die macOS unter diesem Namen zur Grafikkarte fuehrt"""
     try:
         t = sp.run(['/usr/sbin/ioreg', '-r', '-d', '1', '-w', '0', '-c', 'IOAccelerator'], capture_output=True, text=True,
                    timeout=3).stdout
     except (OSError, sp.SubprocessError):
-        return -1
-    w = [int(x) for x in re.findall(r'"Device Utilization %"=(\d+)', t)]
-    return max(w) if w else -1
+        return []
+    return [int(x) for x in re.findall(r'"%s"=(\d+)' % re.escape(name), t)]
+
+
+def auslastung():
+    """Auslastung der Grafikkarte in Prozent, -1 = nicht lesbar."""
+    return max(ueber_die_karte('Device Utilization %'), default=-1)
+
+
+def neustarts():
+    """Wie oft macOS die Grafikkarte neu starten musste, seit der Mac an ist, -1 = nicht lesbar. Es zaehlt jedes Programm mit, und auch, wovon in keinem Protokoll etwas steht."""
+    return max(ueber_die_karte('recoveryCount'), default=-1)
 
 
 class Haengt:
@@ -58,7 +69,7 @@ class Haengt:
     def blick(self):
         """Grund zum Beenden oder None. Mindestens einmal je Sekunde aufrufen."""
         if self.bremse:
-            return 'the bridge stopped by itself: '+self.bremse[:260]
+            return 'the bridge stopped by itself: '+self.bremse[:SATZ]
         j = self.uhr()
         luecke = j-self.vorher
         self.vorher = j

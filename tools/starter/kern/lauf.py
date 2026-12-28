@@ -16,7 +16,7 @@ import subprocess as sp
 import threading
 import time
 
-from . import benchmark, bericht, kopie, nachher, nebenbei, optionen as o, original, profile, protokoll, rohlog, umgebung, umstieg, wache, zaun
+from . import benchmark, bericht, haengt, kopie, nachher, nebenbei, optionen as o, original, profile, protokoll, rohlog, umgebung, umstieg, wache, werkstatt, zaun
 from .kopie import muss
 from .monitor import Monitor, uhr_ns
 from .orte import bauart
@@ -25,6 +25,7 @@ from .staende import Staende
 FREI = 16*2**30
 WIR = 'WinMac Hybrid'       # Kennung in Start.json: Nur solche Laufordner räumt der Starter später auf
 LIEGT_NOCH = 'A part of the game is still running. Please restart your Mac before you play again.'
+HALT = 15           # s nach SIGKILL. Das kann kein Prozess ablehnen: Ist er dann noch da, hält macOS ihn fest, und auf ihn wartet niemand mehr
 BELEGT = 'The game, a test, an update or the shader work is running already. Please start again when it is done.'
 
 
@@ -57,6 +58,26 @@ def platz(orte):
     muss(shutil.disk_usage(vorhanden(orte.laeufe)).free >= FREI, 'Less than 17 GB are free on this disk. Please make room first.')
 
 
+def erst_native(lage, wahl):
+    """(Warum das Spiel erst nach "Make native" startet, '' = es darf; ein Satz, wenn es ausnahmsweise trotzdem darf). Die Werkstatt entscheidet das, für das Original gilt es nie."""
+    s = werkstatt.vor_dem_spiel(lage.orte) if wahl['version'] != 'original' else {}
+    if not s.get('must'):
+        return '', s.get('why', '')
+    if s['running']:
+        return 'The shaders are being made right now. The game can start when that is done.', ''
+    return s['why']+('' if s['fix'] else ' Please click "Make native" first.' if wache.FUER_APP else '\nThis does it now:  ./Start.command shaders all'), ''
+
+
+def wartet(lage, wahl):
+    """Startet das Spiel erst nach "Make native"? Sagt auch gleich, warum"""
+    grund, trotzdem = erst_native(lage, wahl)
+    if grund:
+        wache.sagen('\n'+grund, 'error', must=True)
+    elif trotzdem:
+        wache.sagen('\n'+trotzdem, 'note')
+    return bool(grund)
+
+
 def vorbedingungen(lage, wahl, bench=None):
     """Alles, was vor einem Start stimmen muss. Schreibt nichts."""
     orte = lage.orte
@@ -79,8 +100,9 @@ def vorbedingungen(lage, wahl, bench=None):
 
 
 def laeuft_schon(namen):
-    procs = sp.run(['/bin/ps', '-A', '-o', 'comm='], capture_output=True, text=True, env=kopie.SYSENV, errors='replace', timeout=8).stdout
-    return bool(namen) and bool(re.search(r'(?im)(?:^|[/\\])(?:%s)\s*$' % '|'.join(map(re.escape, namen)), procs))
+    """Was macOS nur noch abräumt (bei ps "?", Z oder mit einem E), läuft nicht mehr. Hält es so einen Prozess fest, startete sonst bis zum Neustart kein Spiel"""
+    procs = sp.run(['/bin/ps', '-A', '-o', 'state=,comm='], capture_output=True, text=True, env=kopie.SYSENV, errors='replace', timeout=8).stdout
+    return bool(namen) and bool(re.search(r'(?im)^[^?EZ\s][^E\s]*\s(?:.*[/\\]|\s*)(?:%s)\s*$' % '|'.join(map(re.escape, namen)), procs))
 
 
 def frei(p):
@@ -163,6 +185,7 @@ def uebersicht(lage, wahl, angaben, saetze, bench=None):
             '' if ziel == 30 else ', frame limit %d FPS' % ziel if ziel else ', no frame limit', ', HDR if the screen can show it'*(wahl['hdr'] == 'on'),
             ', M3/M4 Experimental Shader Speedup on'*(wahl['m5_shaders'] == 'on')))
         wache.sagen('Hang protection is on. The screen and the Mac stay awake while the game runs.')
+        saetze = [*filter(None, lage.orte.hybrid.starter_zu_alt()), *saetze]
     for satz in saetze:
         wache.sagen(satz, 'note')
     gross = nebenbei.grosse_programme()
@@ -177,19 +200,24 @@ def spielen(run, lage, wahl, e, meta, cmd, server, w, end):
     """Startet das Spiel und begleitet es bis zum Ende. `server`: Aufruf des wineserver dieses Laufs."""
     orte, eigene = lage.orte, wahl['version'] != 'original'
     schreiben(run/'env.json', e)
-    schreiben(run/'Start.json', dict(meta, start_utc=jetzt(), monotonic_ns=uhr_ns(), command=cmd, strom=nebenbei.strom()))
-    job = mon = w_ = ablauf = None
+    schreiben(run/'Start.json', dict(meta, start_utc=jetzt(), monotonic_ns=uhr_ns(), command=cmd, strom=nebenbei.strom(), karte_neustarts=haengt.neustarts()))
+    job = mon = w_ = ablauf = wach = None
+    zu = threading.Event()          # das Spiel ist zu Ende, oder macOS hält seinen Prozess fest
     with (run/'Spiel.log').open('xb') as log, (run/'Monitor.log').open('xb') as err:
         def rufen(*was, zeit):
             return sp.run(server+list(was), env=e, cwd=w, timeout=zeit, stdin=sp.DEVNULL, stdout=err, stderr=sp.STDOUT).returncode
 
         def beenden():
-            # Erst alle Prozesse dieses Laufs über seinen eigenen wineserver, dann nötigenfalls den eigenen Kindprozess.
+            # Erst alle Prozesse dieses Laufs über seinen eigenen wineserver, dann nötigenfalls den eigenen Kindprozess. Rückgabe: Hält macOS ihn auch danach fest? Auf einem M4 Pro
+            # war es so, nachdem die Karte ausgesetzt hatte. Der Starter wartete ohne Ende und schrieb kein Protokoll
             with contextlib.suppress(sp.TimeoutExpired, OSError):
                 rufen('-k', zeit=8)
             time.sleep(1)
             if job is not None and job.returncode is None:
                 job.kill()
+                zu.wait(HALT)
+                zu.set()
+            return job is not None and job.poll() is None
         try:
             try:
                 end['starter'] = nebenbei.starter_nach_vorn()
@@ -198,13 +226,14 @@ def spielen(run, lage, wahl, e, meta, cmd, server, w, end):
             seit = time.time()
             wache.zeichen_im_spiel(lambda: wache.abbruch(lambda: job is None or job.returncode is None, beenden, end))
             job = sp.Popen(cmd, cwd=w, env=e, stdin=sp.DEVNULL, stdout=log, stderr=sp.STDOUT)
+            threading.Thread(target=lambda: (job.wait(), zu.set()), daemon=True).start()
             end.update(pid=job.pid, fenster={}, gestartet=True)
             wache.sagen('The game is starting. %s' % ('Please leave this window open.' if wache.FUER_APP else
                         'Please leave the Terminal open. Ctrl+C quits the game.'), 'running', pid=job.pid)
             threading.Thread(target=nebenbei.spiel_nach_vorn, args=(run, job, end['fenster'], wahl['display'] == 'gamemode'),
                              daemon=True).start()
             threading.Thread(target=rohlog.aufpassen, args=(run/'Spiel.log', job), daemon=True).start()
-            wache.wach_halten(job.pid)
+            wach = wache.wach_halten(job.pid)
             if meta.get('benchmark'):
                 def genug():        # wie "Quit game", nur drueckt hier niemand darauf
                     end['abbruch'] = time.strftime('%H:%M:%S')
@@ -216,14 +245,18 @@ def spielen(run, lage, wahl, e, meta, cmd, server, w, end):
             if wahl['log'] == 'on':
                 mon = Monitor(job.pid, run, stufe=wahl['log_level'])
                 mon.start()
-            end['game_exit'] = job.wait()
+            zu.wait()
         finally:
             wache.zeichen_aus()
-            if job is not None and job.returncode is None:      # nur nach einem unerwarteten Fehler hier: das Spiel nicht allein weiterlaufen lassen
+            if job is not None and not zu.is_set():      # nur nach einem unerwarteten Fehler hier: das Spiel nicht allein weiterlaufen lassen
                 beenden()
-                with contextlib.suppress(sp.TimeoutExpired):
-                    end['game_exit'] = job.wait(10)
-            end.update(exit_utc=jetzt(), exit_monotonic_ns=uhr_ns(), strom=nebenbei.strom())
+            if job is not None and job.returncode is not None:
+                end['game_exit'] = job.returncode
+            elif job is not None:
+                end['haelt_fest'] = True
+                if wach is not None:
+                    wach.terminate()        # sonst bliebe der Bildschirm an, bis der Mac neu startet
+            end.update(exit_utc=jetzt(), exit_monotonic_ns=uhr_ns(), strom=nebenbei.strom(), karte_neustarts=haengt.neustarts())
             end['mehr_kuehlung'] = nebenbei.mehr_kuehlung(end['strom'])
             if mon is not None:
                 end['ram_ok'] = mon.halt()
@@ -244,7 +277,7 @@ def spielen(run, lage, wahl, e, meta, cmd, server, w, end):
                     end['benchmark'] = ablauf.ergebnis()
                 except Exception as ex:         # wie in Wache.mitlesen: Der Abschluss, auch der nach einem Haenger, geht vor
                     end['benchmark'] = dict(fertig=False, sekunden=0, fehler=repr(ex))
-            if job is not None and job.returncode is not None:
+            if 'game_exit' in end or end.get('haelt_fest'):
                 with contextlib.suppress(OSError):
                     rohlog.glaetten(run/'Spiel.log')
             if eigene:
@@ -265,7 +298,7 @@ def spielen(run, lage, wahl, e, meta, cmd, server, w, end):
     if haenger:
         wache.sagen('One moment, checking the graphics chip …', 'step')
         with contextlib.suppress(OSError, ValueError):
-            blick = nachher.nach_haenger(run, seit, haenger, w_.nachsicht and job.returncode is not None and not end.get('rest_laeuft'))
+            blick = nachher.nach_haenger(run, seit, haenger, w_.nachsicht and not end.get('rest_laeuft'))
             schreiben(run/'Notbremse.json', blick)
             end['wache']['gesperrt'] = blick['gesperrt']
             if not blick['gesperrt']:
@@ -311,6 +344,9 @@ def abschluss(run, wahl, end):
             wache.sagen("The game's log does not show these settings the way you chose them: %s." % ', '.join(fehlt), 'note')
         elif ja:
             wache.sagen("The game's log confirms the settings (%s)." % ', '.join(o.NACH_ID[n].titel for n in ja), 'note')
+        if p.get('fallen'):
+            wache.sagen('The game had an error of its own that would have ended it, %s, and went on. If something is wrong with your progress now, choose the save from before this session '
+                        'under "Go back…".' % ('once' if p['fallen'] == 1 else '%d times' % p['fallen']), 'note')
         if p.get('keine_zwischenbilder'):
             wache.sagen('Frame generation made no frame. The log says: '+p['keine_zwischenbilder'], 'note')
         if p.get('kein_hdr'):
@@ -334,7 +370,7 @@ def ueberstanden(end):
 
 def sauber_zu_ende(end):
     p = end.get('protokoll') or {}
-    return (not (end.get('wache') or {}).get('haenger') and not end.get('rest_laeuft') and
+    return (not (end.get('wache') or {}).get('haenger') and not end.get('rest_laeuft') and not end.get('haelt_fest') and
             (end.get('game_exit') == 0 or bool(end.get('abbruch'))) and (not p.get('fehler_karte') or ueberstanden(end)) and not p.get('absturz_programm'))
 
 
@@ -386,7 +422,8 @@ def aufheben(run, orte, wahl, meta, end):
         except (OSError, ValueError, sp.SubprocessError) as err:        # dann bleibt die Kopie liegen, nichts geht verloren
             wache.sagen('Your progress could not be saved: %s The session folder stays: %s' % (wache.klartext(err), run), 'note')
             return False
-    gut, gepackt = sauber_zu_ende(end) and not ueberstanden(end), False      # nach einem Aussetzer bleibt das Protokoll zum Schicken da
+    fallen = sauber_zu_ende(end) and (end.get('protokoll') or {}).get('fallen')
+    gut, gepackt = sauber_zu_ende(end) and not ueberstanden(end) and not fallen, False      # nach einem Aussetzer oder einem Fehler des Spiels bleibt das Protokoll zum Schicken da
     if wahl['log'] == 'on':
         wache.sagen('Packing the session log …', 'step')
         try:
@@ -408,7 +445,8 @@ def aufheben(run, orte, wahl, meta, end):
         (run/'fertig').touch()
         if wahl['log'] == 'off':
             wache.sagen('%s You can still save its log%s.' % (
-                'The graphics chip dropped out in this session%s.' % (', and the game went on'*(not end['wache'].get('zuletzt'))) if ueberstanden(end) else 'This session did not end cleanly.',
+                'The graphics chip dropped out in this session%s.' % (', and the game went on'*(not end['wache'].get('zuletzt'))) if ueberstanden(end) else 'The game went on after an error of its own in this session.' if fallen else
+                'This session did not end cleanly.',
                 '' if wache.FUER_APP else ': starter.py logs pack'), 'log', offer=str(run))
     return gepackt
 
@@ -431,7 +469,7 @@ def aufraeumen(orte, drin=False):
 def nachholen(orte):
     """Was frühere Läufe liegen ließen, weil der Mac ausging oder der Starter beendet wurde: Spielstand retten, dann aufräumen.
     Läufe mit Fehler ohne Log bleiben, aber nur die drei neuesten. Rückgabe: Ging der Mac mit "M3/M4 Experimental Shader Speedup" aus? Dann kam
-    die Wache nicht mehr dazu, es auszuschalten, und es geschieht hier. Und was frühere Fassungen auf M3 und M4 umstellten, kommt weg, auch ein selbst gewählter Wert."""
+    die Wache nicht mehr dazu, es auszuschalten, und es geschieht hier. Und was frühere Fassungen auf M3 und M4 umstellten, kommt weg, auch ein selbst gewählter Wert, und ebenso ein "trial" für ein früheres Update."""
     ausgeschaltet = False
     frueher = [p for p in umgebung.alias_von_frueher(orte) if p.exists()]
     selbst = umgebung.alias_datei(orte) in frueher
@@ -442,6 +480,11 @@ def nachholen(orte):
         wache.sagen(('WINMAC_M4_VIS_ALIAS had been set by hand on this Mac. On M1 to M4 such a value can turn off part of what HybridMac does against hangs of the graphics chip. ' if selbst else
                      'After a dropout of the graphics chip an earlier version had changed a setting on this Mac (WINMAC_M4_VIS_ALIAS=0). '
                      'With it the game could get slower and slower. ')+'It is back to the usual value now.', 'note')
+    beendet = umgebung.versuch_beendet(orte)        # was jemand mit "trial" fuer ein frueheres Update gewaehlt hat
+    if beendet:
+        with contextlib.suppress(OSError):
+            umgebung.versuch_datei(orte).unlink()
+            wache.sagen(beendet, 'note')
     for alt in orte.laeufe.glob('.alt-*') if orte.laeufe.is_dir() else ():
         shutil.rmtree(alt, ignore_errors=True)
     laeufe = protokoll.unsere_laeufe(orte)
@@ -476,8 +519,9 @@ def nachholen(orte):
     return ausgeschaltet
 
 
-def starten(lage, wahl, saetze=(), melden=False, bench=None):
-    """Rückgabe: 0 = gutes Ende, 78 = gesperrt bis zum Mac-Neustart, sonst der Code des Spiels. `bench`: 'x' oder 's', der eingebaute Benchmark."""
+def starten(lage, wahl, saetze=(), melden=False, bench=None, ohne_native=False):
+    """Rückgabe: 0 = gutes Ende, 78 = gesperrt bis zum Mac-Neustart, 79 = erst "Make native", sonst der Code des Spiels. `bench`: 'x' oder 's', der eingebaute Benchmark.
+    `ohne_native`: auch ohne "Make native" starten, für die Fehlersuche und für Prüfungen."""
     wache.FUER_APP = melden
     stille()
     wache.zeichen_an()
@@ -488,9 +532,13 @@ def starten(lage, wahl, saetze=(), melden=False, bench=None):
         return wache.GESPERRT
     fehlt = benchmark.fehlt(bench, wahl, lage) if bench else lage.start_fehlt(wahl)
     muss(not fehlt, fehlt)
+    if not ohne_native and wartet(lage, wahl):
+        return wache.ERST_NATIVE
     with allein(orte):
         if nachholen(orte):
             wahl = dict(wahl, m5_shaders='off')         # gleich für diesen Start
+            if not ohne_native and wartet(lage, wahl):  # und dafür liegen vielleicht keine Shader da
+                return wache.ERST_NATIVE
         wahl = umgebung.versuch_wahl(wahl, orte) if eigene else wahl        # so steht es dann auch im Protokoll
         aufraeumen(orte, drin=True)
         vorbedingungen(lage, wahl, bench)
@@ -501,7 +549,7 @@ def starten(lage, wahl, saetze=(), melden=False, bench=None):
         uebersicht(lage, wahl, angaben, saetze, bench)
         run.mkdir(mode=0o700, parents=True)
         schreiben(run/'Start.json', dict(starter=WIR))      # so erkennt ihn der nächste Start als unseren, falls gleich der Strom ausfällt
-        meta = dict(starter=WIR, wahl=wahl, angaben=angaben, geraet=lage.geraet, profil=profile.profil_von(wahl))
+        meta = dict(starter=WIR, wahl=wahl, angaben=angaben, geraet=lage.geraet, profil=profile.profil_von(wahl), fassungen=protokoll.fassungen(orte, wahl['version']))
         if bench:
             meta['benchmark'] = dict(profile=bench, differs=benchmark.anders(bench, wahl)+benchmark.dazu(lage, angaben), save=benchmark.SUMME[:8])
         wache.sagen('Making fresh copies of the Wine profile, %s and the prepared shaders …' % ('the save of the benchmark' if bench else 'your save')

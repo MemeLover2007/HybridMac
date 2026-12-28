@@ -335,6 +335,10 @@ pub(crate) struct Stream {
     narrow_since: Option<u64>,
     /// What [`given::changed`] said before the first of its commands with [`Self::NEAR`] was looked up.
     near_since: Option<u64>,
+    /// The GPU addresses and lengths those commands name, but for barriers; and what [`given::changed`] said when it was last asked
+    /// whether all that still holds ([`Self::near_stands`]).
+    near_given: Vec<(u64, u64)>,
+    near_asked: AtomicU64,
 }
 
 impl Stream {
@@ -396,10 +400,13 @@ impl Stream {
         if given::on()
             && let Some(head) = self.words.get_mut(self.last_op.wrapping_sub(1))
             && *head & Self::NEAR != 0
-            && given::clash(gpu, len)
         {
-            *head &= !Self::NEAR;
-            given::count_own_clash();
+            if given::clash(gpu, len) {
+                *head &= !Self::NEAR;
+                given::count_own_clash();
+            } else {
+                self.near_given.push((gpu, len));
+            }
         }
     }
 
@@ -896,6 +903,17 @@ impl Stream {
         self.near_since
     }
 
+    /// [`Self::near_since`] for a list that is submitted as it was recorded, maybe long ago and again and again: something clashes since,
+    /// but none of its commands names such bytes, and no program may write them. Then it is right as of now. (Its barriers are not asked
+    /// about by name. One that names such bytes has the option if it is recorded now, but does not need it: the command that writes
+    /// them has it before it and behind it, and by that a barrier about everything goes without it as well.)
+    pub(crate) fn near_stands(&self) -> Option<u64> {
+        let since = self.near_since?.max(self.near_asked.load(Ordering::Relaxed));
+        let stands = given::stands(since, &self.near_given);
+        self.near_asked.store(stands, Ordering::Relaxed);
+        Some(stands)
+    }
+
     /// Since when its barriers with [`Self::BARRIER_NARROW`] are known to be right; none: it has none.
     pub(crate) fn narrow_since(&self) -> Option<u64> {
         self.narrow_since
@@ -1193,6 +1211,7 @@ impl Stream {
         self.last_barrier = other.last_barrier;
         self.narrow_since = self.narrow_since.into_iter().chain(other.narrow_since).min();
         self.near_since = self.near_since.into_iter().chain(other.near_since).min();
+        self.near_given.extend_from_slice(&other.near_given);
     }
 
     /// The last command writes an answer to title address `at` ([`super::answers`]).
@@ -1580,7 +1599,7 @@ impl Stream {
         }
         // What was said for `WINMAC_M4_VIS_ALIAS=3` was said of the other places.
         if given::on() && !given::no_clash() {
-            given::widen(&mut words);
+            given::widen_moved(&mut words);
         }
         Some((words, bytes))
     }
@@ -2191,7 +2210,143 @@ mod tests {
         other.append(&s);
         assert!(other.sealed().iter().all(|w| w & 0xffff != Kind::Copy as u64 || w & near == 0));
         assert_eq!(other.sealed()[0], word);
+        // A third address the bytes get only now: a copy that is given it names them all the same.
+        let third = 0xa00_4000_0000u64;
+        given::fresh(third, 0x1_0000);
+        given::shown_twice(778, third, std::iter::once((a, 0x1_0000)));
+        for (at, bit) in [(0x300u64, 0), (0x500, near)] {
+            let mut s = Stream::default();
+            s.copy((1, 0), (2, 0), 0x100);
+            s.fix_place_for(0, 1, 0x9100, 0x100, third + at, Use::From);
+            assert_eq!(head(&s, 0), bit, "{at:#x}");
+        }
+        given::shown_once(778);
         given::shown_once(777);
+    }
+
+    /// What is put between two lists, and between two batches, is about everything: it says that nothing needs the option only as long
+    /// as no program may write bytes that clash, and since when. (What a copy writes, the copy says itself.)
+    #[test]
+    fn what_stands_between_two_lists_says_when_nothing_clashes() {
+        let _one = given::alone();
+        let (near, now) = (Stream::NEAR, given::changed());
+        let mut since = None;
+        assert_eq!((Stream::border(&mut since), since), (Stream::BARRIER_WORD | near, Some(now)));
+        assert_eq!(super::super::answers::between() & near, near);
+        let (a, span) = (0xa03_0000_0000u64, 0xa03_2000_0000u64);
+        given::fresh(a, 0x4000);
+        given::fresh(span, 0x4000);
+        given::shown_twice(781, span, std::iter::once((a, 0x4000)));
+        // One older than another counts.
+        let (later, mut since) = (given::changed(), Some(now));
+        assert_eq!((Stream::border(&mut since), since), (Stream::BARRIER_WORD | near, Some(now)));
+        let mut since = Some(later + 7);
+        Stream::border(&mut since);
+        assert_eq!(since, Some(later));
+        given::mark(a, 0x10, Use::To);
+        given::mark(span, 0x10, Use::View);
+        assert!(given::clash(a, 0x10));
+        let mut since = None;
+        assert_eq!((Stream::border(&mut since), since), (Stream::BARRIER_WORD | near, Some(given::changed())));
+        assert_eq!(super::super::answers::between() & near, near);
+        given::mark(a, 0x10, Use::ViewWrites);
+        let mut since = None;
+        assert_eq!((Stream::border(&mut since), since), (Stream::BARRIER_WORD, None));
+        assert_eq!(super::super::answers::between() & near, 0);
+        given::shown_once(781);
+    }
+
+    /// A list is looked up again as it is submitted: every address is noted where it is now, moved or not, and once anything has moved
+    /// its words say nothing any more if bytes clash.
+    #[test]
+    fn what_is_looked_up_again_is_noted_where_it_is_now() {
+        let _one = given::alone();
+        let (a, span) = (0xa04_0000_0000u64, 0xa04_2000_0000u64);
+        given::fresh(a, 0x1_0000);
+        given::fresh(span, 0x1_0000);
+        given::shown_twice(782, span, std::iter::once((a, 0x1_0000)));
+        // Recorded where nobody knew an address: a copy, and a program's arguments, which hold the address of a root view.
+        let mut s = Stream::default();
+        s.barrier_own();
+        s.copy((1, 0x100), (2, 0x200), 0x40);
+        s.fix_place_for(0, 1, 0x9100, 0x40, 0, Use::From);
+        s.fix_place_for(2, 3, 0xa200, 0x40, 0, Use::To);
+        s.dispatch(9, [1; 3], (3, 4), &[0; 32], [1; 3]);
+        s.fix_bytes(&[ArgFix::Gpu { byte: 8, va: 0xb000, len: 0x30, uav: true }]);
+        s.sealed();
+        let names = |moved: u64| {
+            move |va: u64, _: u64, _: bool| match va {
+                0x9100 => (1, 0x100 + moved, 0x100, a + 0x1100, None),
+                0xa200 => (2, 0x200, 0x200, a + 0x2200, None),
+                0xb000 => (5, 0, 0, a + 0x3000, None),
+                _ => unreachable!(),
+            }
+        };
+        let places = [(a + 0x1100, 0x40u64), (a + 0x2200, 0x40), (a + 0x3000, 0x30)];
+        assert!(places.iter().all(|&(at, _)| !given::seen(at)));
+        let (words, _) = s.resolved(names(0)).expect("the root view was nowhere");
+        assert_ne!(words[0] & Stream::NEAR, 0, "nothing clashes");
+        for (at, len) in places {
+            assert_eq!([at - 1, at, at + len - 1, at + len].map(given::seen), [false, true, true, false], "{at:#x}");
+        }
+        // The source is read, and the other two are written.
+        for (k, &(at, _)) in places.iter().enumerate() {
+            given::mark(at - a + span, 1, Use::Counts);
+            assert_eq!(given::clash(at, 1), k > 0, "{at:#x}");
+        }
+        let (words, _) = s.resolved(names(0x40)).expect("elsewhere");
+        let mut at = 0;
+        while at < words.len() {
+            assert_eq!(words[at] & Stream::NEAR, 0, "word {at}");
+            at += (words[at] >> 16 & 0xffff) as usize;
+        }
+        given::shown_once(782);
+    }
+
+    /// A list recorded once and submitted every frame: a clash it has nothing to do with takes nothing back, one of what its own copy
+    /// writes does, and so do bytes a program may write.
+    #[test]
+    fn an_old_list_stands_unless_a_clash_is_about_it() {
+        let _one = given::alone();
+        let (a, span) = (0xa01_0000_0000u64, 0xa01_2000_0000u64);
+        given::fresh(a, 0x1_0000);
+        given::fresh(span, 0x1_0000);
+        given::shown_twice(779, span, std::iter::once((a, 0x1_0000)));
+        let mut copies = Stream::default();
+        copies.barrier();
+        copies.copy((1, 0), (2, 0), 0x100);
+        copies.fix_place_for(2, 3, 0x9000, 0x100, a + 0x100, Use::To);
+        let mut list = Stream::default();
+        list.append(&copies);
+        list.barrier_about(false, 0, None, Some(given::changed()));
+        let recorded = list.words().to_vec();
+        assert!([0, 1, 7].iter().all(|&at| recorded[at] & Stream::NEAR != 0));
+        // What a submission makes of it that begins with the count as it is.
+        let submitted = || {
+            let mut words = recorded.clone();
+            given::submission(&mut words, Some(given::changed()).into_iter().chain(list.near_stands()).min());
+            words[0] &= !Stream::START_WIDE;
+            words
+        };
+        assert_eq!(submitted(), recorded);
+        given::mark(span + 0x100, 0x1000, Use::Root);
+        assert!(!given::no_clash(), "its own copy");
+        assert!(submitted().iter().all(|w| w & 0xffff != Kind::Copy as u64 || w & Stream::NEAR == 0));
+        assert!(submitted() != recorded);
+        // Without that address, and with other bytes that clash: again and again, however many come.
+        given::shown_once(779);
+        given::fresh(span, 0x1_0000);
+        given::shown_twice(780, span, std::iter::once((a, 0x1_0000)));
+        given::mark(span + 0x1000, 0x1000, Use::Root);
+        for k in 0..4 {
+            given::mark(a + 0x1000 + k * 0x100, 0x100, Use::To);
+            assert!(!given::no_clash() && given::none());
+            assert_eq!((submitted(), submitted()), (recorded.clone(), recorded.clone()), "{k}");
+        }
+        given::mark(a + 0x1800, 0x100, Use::ViewWrites);
+        assert!(submitted() != recorded, "a program may write them at any time");
+        given::shown_once(780);
+        assert_eq!(submitted(), recorded);
     }
 
     #[test]

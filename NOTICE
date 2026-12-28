@@ -130,6 +130,12 @@ How the fixes for water and fog change a program is taken from v0.1.15, too
 (neighbour_counts in crates/winmac-shader/src/emit/lower.rs; TibixDev's fix).
 New is that they come from a data file and that every number in it is checked
 (corrections.rs in crates/winmac-shader/src/emit and crates/winmac-gpu/src).
+Four more changes follow what WinMac repaired later or what is reported there
+(the numbers are those of its page on GitHub): a row of indirect compute calls
+waits for the work ahead of it (its commit 071956e), the memory for the counts
+of indirect calls begins empty (606), the black bars of a cutscene keep their
+depth (613), and seventeen programs keep their bounds checks (842, 494 and 419;
+crates/winmac-gpu/src/pipeline/keep_bounds.rs).
 
 The original WinMac is itself a modified version of earlier GPL-3.0-or-later
 compatibility-layer projects, combined and changed for Apple Silicon Macs from

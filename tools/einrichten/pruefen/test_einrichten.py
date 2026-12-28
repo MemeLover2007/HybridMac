@@ -152,6 +152,15 @@ class Einrichten(unittest.TestCase):
         self.assertTrue(all(k in d['hybrid'] for k in ('wine', 'exe', 'bruecke', 'prefix')))
         self.assertEqual((d['hybrid']['wine_aus'], 'wine_aus' in d['klassisch']), ('crossover', False))      # so alte Fassungen hatten nur CrossOvers Wine
 
+    def test_umschalten_merkt_sich_den_ordner(self):
+        """Dorthin schickt ein Starter, der fuer diese Fassung zu alt ist (starter/kern/orte.py). Sonst bleibt der Zettel, wie er war"""
+        self.fassung('a', '11')
+        f = self.o/'fassungen/a/fassung.json'
+        vorher = json.loads(f.read_text())
+        for _ in range(2):
+            self.assertEqual(self.ruf('switch', 'a')[0], 0)
+            self.assertEqual(json.loads(f.read_text()), dict(vorher, ordner=str(e.REPO)))
+
     def test_neue_shader_werden_angesagt(self):
         self.fassung('a', '11')
         self.fassung('bb', '22')
@@ -2178,6 +2187,9 @@ class DieFassung(unittest.TestCase):
         grund, f, gerufen = self.lauf(None)
         self.assertEqual((grund, gerufen), ('', ['wine', 'exe', 'bruecke-arm', 'test']))
         self.assertEqual({k: f[k] for k in ('klassisch', 'hybrid', 'wine', 'wine_aus')}, dict(klassisch=False, hybrid=True, wine=dict(hybrid='w1'), wine_aus='own'))      # klassisch: fuer Werkzeuge von frueher
+        self.assertEqual(f['update'], json.loads((e.REPO/'tools/update/changes.json').read_text())['updates'][0]['id'])      # der Starter vergleicht es mit seinem
+        with tempfile.TemporaryDirectory() as t, mock.patch.object(e, 'REPO', Path(t)):
+            self.assertEqual(e.baum_update(), '')
 
     def test_etwas_klappt_nicht(self):
         for vorher in (None, dict(klassisch=True, hybrid=False), dict(klassisch=True, hybrid=True), dict(klassisch=False, hybrid=True)):
@@ -3236,6 +3248,9 @@ class Korrekturen(Ausgedacht):
             z = json.dumps({'v': 1, 'art': 'status', 'text': 'There is something to do.', art: True})
             self.assertEqual(sage(z), ([('you', 'shaders', 'There is something to do.')], ['werkstatt.py']))
             self.assertEqual(sage(z, da=False), ([], []))              # ohne einen fertigen Speicher gibt es nichts zu ergaenzen
+            # startet das Spiel erst danach, sagt es das, und welcher Knopf es ist
+            z = json.dumps({'v': 1, 'art': 'status', 'text': 'There is something to do.', art: True, 'noetig': True, 'warum': 'Before you play, this Mac has to make new shaders.'})
+            self.assertEqual(sage(z)[0], [('you', 'shaders', 'Before you play, this Mac has to make new shaders. Please click "Make native".')])
         for aus in (json.dumps(dict(v=1, text='x', klein=False)), json.dumps(dict(v=1, text='x')), '', 'kein JSON', '[1]'):
             self.assertEqual(sage(aus)[0], [], aus)
 

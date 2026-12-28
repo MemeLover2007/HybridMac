@@ -47,7 +47,14 @@ fn finite_lod(value: f32, fallback: f32) -> f32 {
 /// minimum and maximum LOD, LOD bias, secondary bias, anisotropy, its bias
 /// and threshold, comparison, border color, then tuning words.
 /// `aniso_point_mip`: as [`aniso_point_mip`] says.
+///
+/// mac: how much of the secondary bias counts, `WINMAC_SECOND_LODBIAS` says (`crate::title_samplers`).
 pub(crate) fn console(words: &[u32; 27], aniso_point_mip: bool) -> D3D12_SAMPLER_DESC {
+    console_with(words, aniso_point_mip, crate::title_samplers::second())
+}
+
+/// [`console`], with this much of the secondary bias.
+fn console_with(words: &[u32; 27], aniso_point_mip: bool, second: crate::title_samplers::Second) -> D3D12_SAMPLER_DESC {
     let f = |i: usize| f32::from_bits(words[i]);
     // Point 0, bilinear 1, anisotropic point 2, anisotropic bilinear 3.
     let (mag, min) = (words[1], words[2]);
@@ -55,7 +62,7 @@ pub(crate) fn console(words: &[u32; 27], aniso_point_mip: bool) -> D3D12_SAMPLER
     // maximum 2.
     let (mip, mode) = (words[3], words[5]);
     let (anisotropy, compare) = (words[13], words[16]);
-    let bias = f(11);
+    let bias = crate::title_samplers::bias(words, second);
     let linear = |x: u32| u32::from(x == 1 || x == 3);
     let aniso = mag >= 2 || min >= 2;
     // The console compares when the instruction says so, with the
@@ -110,6 +117,21 @@ pub(crate) fn console(words: &[u32; 27], aniso_point_mip: bool) -> D3D12_SAMPLER
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// mac: the secondary bias gets into the host's sampler, and the two together stay within its limits.
+    #[test]
+    fn the_secondary_bias_is_added_to_the_first() {
+        use crate::title_samplers::Second;
+        let mut w = [0u32; 27];
+        (w[3], w[10]) = (2, 12.0f32.to_bits());
+        let mut biases = |first: f32, second: f32| {
+            (w[11], w[12]) = (first.to_bits(), second.to_bits());
+            [Second::Off, Second::Half, Second::Full].map(|s| console_with(&w, true, s).MipLODBias)
+        };
+        assert_eq!(biases(-0.5, -1.25), [-0.5, -1.125, -1.75]);
+        assert_eq!(biases(-15.5, -1.25), [-15.5, D3D12_MIP_LOD_BIAS_MIN, D3D12_MIP_LOD_BIAS_MIN]);
+        assert_eq!(biases(f32::NAN, -1.25), [0.0, -0.625, -1.25]);
+    }
 
     #[test]
     fn console_descriptions_decode() {

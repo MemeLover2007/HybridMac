@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // SPDX-FileCopyrightText: 2026 bobaknabe (https://github.com/TheHandsomeShr3k). Additional terms: NOTICE
-//! mac: what the title asks of its samplers, counted for the session log.
+//! mac: what the title asks of its samplers, counted for the session log, and what they get of it.
 //!
 //! The console's GPU has two fields in a sampler that move the level a texture is read at. One is what D3D12 calls
 //! `MipLODBias`: 14 bits, signed, 8 of them behind the point. The other has 6 bits, signed, 4 of them behind the point, so
@@ -14,15 +14,67 @@
 //!
 //! Samplers in the code of a program are not counted here. They have the second field too, but its bits are 0 in all we
 //! have seen, and a value that goes with the size of the picture cannot stand in a program.
+//!
+//! D3D12's samplers have one bias, so the second one was dropped. A title that draws a smaller picture than it shows can
+//! ask with it for the detail of the larger one, and without it the textures are as soft as the smaller picture.
+//! `WINMAC_SECOND_LODBIAS` adds it to the first ([`bias`]). No sampler knows the texture's share: a texture whose share is
+//! less than all gets too much.
 
 use std::collections::BTreeMap;
-use std::sync::Mutex;
+use std::sync::{Mutex, OnceLock};
 
 use crate::descriptor::View;
 
 /// The log target: a filter that shows the Metal backend's lines shows these.
 #[cfg_attr(not(windows), allow(dead_code))]
 const LOG: &str = "winmac_gpu::metal::samplers";
+
+/// How much of the second bias a sampler gets.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Second {
+    Off,
+    Half,
+    Full,
+}
+
+/// [`second`]'s rule. `None`: no setting of ours.
+fn second_named(value: Option<&str>) -> Option<Second> {
+    match value.map(str::trim) {
+        None | Some("" | "0") => Some(Second::Off),
+        Some("half") => Some(Second::Half),
+        Some("full" | "1") => Some(Second::Full),
+        Some(_) => None,
+    }
+}
+
+/// `WINMAC_SECOND_LODBIAS`: `half` or `full` of the second bias is added to the first. By default it is left out, as
+/// before.
+pub(crate) fn second() -> Second {
+    static SECOND: OnceLock<Second> = OnceLock::new();
+    *SECOND.get_or_init(|| {
+        let value = std::env::var("WINMAC_SECOND_LODBIAS").ok();
+        second_named(value.as_deref()).unwrap_or_else(|| {
+            tracing::warn!(target: LOG, value, "WINMAC_SECOND_LODBIAS is 0, half or full: taken as 0");
+            Second::Off
+        })
+    })
+}
+
+/// The bias for a sampler that has one, from a description for `CreateSamplerX`: the first, and as much of the second as
+/// `second` says. The caller keeps it within the host's limits.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) fn bias(words: &[u32; 27], second: Second) -> f32 {
+    let [first, other] = [words[11], words[12]].map(f32::from_bits);
+    let share = match second {
+        Second::Off => return first,
+        Second::Half => 0.5,
+        Second::Full => 1.0,
+    };
+    let number = |x: f32| if x.is_nan() { 0.0 } else { x };
+    // As the console's sampler holds it, in sixteenths. (Whether its runtime rounds or cuts off we do not know.)
+    let held = (number(other) * 16.0).round().clamp(-32.0, 31.0) / 16.0;
+    number(first) + share * held
+}
 
 /// So many different values are told by name, the rest by their number.
 const NAMED: usize = 16;
@@ -83,15 +135,21 @@ impl Asked {
         }
     }
 
-    /// The line, if there are samplers it has not told of; after `NAMED` lines only when there are twice as many.
-    fn line(&mut self) -> Option<String> {
+    /// The line, if there are samplers it has not told of; after `NAMED` lines only when there are twice as many. `used`: how
+    /// much of the second bias they get.
+    fn line(&mut self, used: Second) -> Option<String> {
         if self.samplers == self.told || (self.lines >= NAMED as u32 && self.samplers < 2 * self.told) {
             return None;
         }
         (self.told, self.lines) = (self.samplers, self.lines + 1);
         let bias = |bits: u32| f32::from_bits(bits).to_string();
+        let used = match used {
+            Second::Off => "left out",
+            Second::Half => "half of it added",
+            Second::Full => "added",
+        };
         Some(format!(
-            "the title's samplers so far: {}; with a level-of-detail bias {}, with a second one {}; anisotropic {}",
+            "the title's samplers so far: {}; with a level-of-detail bias {}, with a second one {}, {used}; anisotropic {}",
             self.samplers,
             self.first.text(bias),
             self.second.text(bias),
@@ -179,7 +237,7 @@ pub(crate) fn note_placed(unordered: bool, resource: &[u32; 14], end: [u32; 4]) 
 pub(crate) fn log() {
     let mut asked = ASKED.lock().unwrap_or_else(|e| e.into_inner());
     let Some((samplers, ends)) = asked.as_mut() else { return };
-    let lines = [samplers.line(), ends.line()];
+    let lines = [samplers.line(second()), ends.line()];
     drop(asked);
     for line in lines.into_iter().flatten() {
         tracing::info!(target: LOG, "{line}");
@@ -195,6 +253,38 @@ thread_local! {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_second_bias_counts_as_the_setting_says() {
+        assert_eq!([None, Some(""), Some("0"), Some(" 0 ")].map(second_named), [Some(Second::Off); 4], "as before");
+        assert_eq!([Some("half"), Some("full"), Some("1")].map(second_named), [Second::Half, Second::Full, Second::Full].map(Some));
+        assert_eq!([Some("soft"), Some("2"), Some("FULL")].map(second_named), [None; 3]);
+        let with = |first: f32, other: f32, second| {
+            let mut words = [0u32; 27];
+            (words[10], words[11], words[12], words[13]) = (9.0f32.to_bits(), first.to_bits(), other.to_bits(), 7);
+            bias(&words, second)
+        };
+        // (first, second) and what off, half and full make of it.
+        for (first, other, off, half, full) in [
+            (0.0, 0.0, 0.0, 0.0, 0.0),
+            (0.0, -1.25, 0.0, -0.625, -1.25),
+            (-0.5, -1.25, -0.5, -1.125, -1.75),
+            (0.25, 0.5, 0.25, 0.5, 0.75),
+            // In sixteenths, from -2 to 1.9375.
+            (0.0, -1.27, 0.0, -0.625, -1.25),
+            (0.0, -1.3, 0.0, -0.65625, -1.3125),
+            (0.0, -2.6, 0.0, -1.0, -2.0),
+            (0.0, 2.0, 0.0, 0.96875, 1.9375),
+            (1.0, f32::NEG_INFINITY, 1.0, 0.0, -1.0),
+            (-0.5, f32::NAN, -0.5, -0.5, -0.5),
+        ] {
+            assert_eq!([Second::Off, Second::Half, Second::Full].map(|s| with(first, other, s)), [off, half, full], "{first} and {other}");
+        }
+        // Off is what it was, to the bit; the caller has always had to look for one that is not a number.
+        assert_eq!(with(-0.0, 1.0, Second::Off).to_bits(), (-0.0f32).to_bits());
+        assert!(with(f32::NAN, 1.0, Second::Off).is_nan());
+        assert_eq!(with(f32::NAN, 1.0, Second::Full), 1.0);
+    }
 
     /// A description for `CreateSamplerX`: how it filters, its two biases, its most samples.
     fn console(filter: u32, first: f32, second: f32, most: u32) -> View {
@@ -214,15 +304,16 @@ mod tests {
             asked.add(bias, anisotropic);
         }
         assert_eq!(
-            asked.line().as_deref(),
+            asked.line(Second::Off).as_deref(),
             Some(
                 "the title's samplers so far: 5; with a level-of-detail bias 2 (0.25 x1, -0.5 x1), with a second one 3 \
-                 (-0.75 x1, -1.25 x2); anisotropic 3 (4x x1, 8x x2)"
+                 (-0.75 x1, -1.25 x2), left out; anisotropic 3 (4x x1, 8x x2)"
             )
         );
-        assert_eq!(asked.line(), None, "nothing new");
+        assert_eq!(asked.line(Second::Off), None, "nothing new");
         asked.add([0, 0], None);
-        assert!(asked.line().unwrap().starts_with("the title's samplers so far: 6; "));
+        let line = asked.line(Second::Half).unwrap();
+        assert!(line.starts_with("the title's samplers so far: 6; ") && line.contains("), half of it added; "), "{line}");
         assert_eq!(asks(&View::Constant(0x1000, 256)), None);
     }
 
@@ -232,8 +323,8 @@ mod tests {
         for k in 0..1000 {
             asked.add([0, (-1.0 - k as f32 / 4096.0).to_bits()], None);
         }
-        let line = asked.line().unwrap();
-        assert!(line.contains(", others x984)"), "{line}");
+        let line = asked.line(Second::Full).unwrap();
+        assert!(line.contains(", others x984), added; "), "{line}");
         assert!(line.len() < 500, "{line}");
     }
 
@@ -246,7 +337,7 @@ mod tests {
         for k in 0..20_000 {
             asked.add([0, (-1.0 - k as f32 / 32768.0).to_bits()], None);
             ends.add(k % 7, [k % 3, 0, 0, 0]);
-            lines[0] += u32::from(asked.line().is_some());
+            lines[0] += u32::from(asked.line(Second::Off).is_some());
             lines[1] += u32::from(ends.line().is_some());
         }
         assert!(lines[0] <= 16 + 11 && lines[1] <= 3 + 11 + 5, "{lines:?}");

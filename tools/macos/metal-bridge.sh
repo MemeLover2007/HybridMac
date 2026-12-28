@@ -1242,7 +1242,8 @@ static void hw_fest_weg(id<MTLAllocation> a)
 // structures need, the buffer it comes from, and how often that was begun anew. fenster: it puts a picture into the window; on the older queue 1 + the value of m4_handoff_event it has to wait for
 // before that, on the others 1. 0: it does not.
 // halt: the bridge still holds it back, the GPU has not got it (handoff-gate.h). weg: its own number `nr`, if it is over although its report has not come (nq_nachsehen).
-struct hf_auftrag { _Atomic u64 seit; u64 nr, serie, bild, braucht, fenster, naht, byte, puffer; uint32_t ring, umbruch; int bb; int schlange; _Atomic int halt; char art; _Atomic u64 weg; };
+// danach: it was held back, and handed over after an error of the GPU had been reported.
+struct hf_auftrag { _Atomic u64 seit; u64 nr, serie, bild, braucht, fenster, naht, byte, puffer; uint32_t ring, umbruch; int bb; int schlange; _Atomic int halt, danach; char art; _Atomic u64 weg; };
 static struct hf_auftrag hf_tab[128];
 static _Atomic u64 hf_nr, hf_fertig, hf_fertig_ns, hf_bild, hf_hoch[3];   // hf_hoch: the highest number finished, by queue
 static __thread struct hf_zusatz { u64 naht, byte, puffer; uint32_t umbruch; } hf_dazu;   // for the hf_neu() that follows on this thread
@@ -1263,6 +1264,7 @@ static int hf_neu(char art, int schlange, u64 serie, int bb, uint32_t ring, u64 
         p->nr = nr; p->serie = serie; p->bild = atomic_load(&hf_bild); p->braucht = braucht; p->fenster = fenster; p->ring = ring; p->bb = bb; p->schlange = schlange; p->art = art;
         p->naht = z.naht; p->byte = z.byte; p->puffer = z.puffer; p->umbruch = z.umbruch;
         atomic_store_explicit(&p->halt, 0, memory_order_relaxed);
+        atomic_store_explicit(&p->danach, 0, memory_order_relaxed);
         atomic_store_explicit(&p->seit, now_ns(), memory_order_release);
         return hf_platz_neu = (int)((nr + i) & 127);
     }
@@ -1270,7 +1272,6 @@ static int hf_neu(char art, int schlange, u64 serie, int bb, uint32_t ring, u64 
     return -1;                                      // 128 open: not watched
 }
 static int hf_letzter(void) { const int platz = hf_platz_neu; hf_platz_neu = -1; return platz; }
-static void hf_zurueck(int platz, int ja) { if (platz >= 0) atomic_store(&hf_tab[platz].halt, ja); }
 static _Atomic u64 hf_gut, hf_gut_ns;               // the highest number of the main queue that finished without an error, and when
 // The GPU has reported an error: bit 4 asks for the memory again, and the emergency brake counts from the first one on.
 static _Atomic u64 hf_fehler_ns, hf_fehler_serie;
@@ -1279,6 +1280,13 @@ static _Atomic long hf_fehler_code, hf_fehler_grund;    // the code of a Metal 4
 // was on its way by then may fall with it. On an M1 Max macOS had stopped two orders within a fifth of a second. From then on it ran nothing more of this queue: 981 orders in ten seconds, each with the
 // code of a timeout, as the first one had. Their times do not tell them apart: they are 0, and those of the first two were garbage. An order of the older queue beside it had still run after the second one.
 static _Atomic u64 hf_fehler_ab, hf_abgewiesen;
+// The bridge holds this one back, or hands it over now (handoff-gate.h). If an error has been reported by then, it counts as one of those, whatever its number: it was not on its way.
+static void hf_zurueck(int platz, int ja)
+{
+    if (platz < 0) return;
+    if (!ja) atomic_store(&hf_tab[platz].danach, atomic_load(&hf_fehler_ns) > 1);
+    atomic_store(&hf_tab[platz].halt, ja);
+}
 static void hf_ende(int platz, int gut)
 {
     if (platz < 0) return;
@@ -1286,7 +1294,7 @@ static void hf_ende(int platz, int gut)
     hw_hoch(&hf_hoch[hf_tab[platz].schlange], nr);
     if (!hf_tab[platz].schlange) {
         if (gut) { hw_hoch(&hf_gut, nr); atomic_store(&hf_gut_ns, now_ns()); atomic_store(&hf_abgewiesen, 0); }
-        else if (atomic_load(&hf_fehler_ns) && nr > atomic_load(&hf_fehler_ab)) atomic_fetch_add(&hf_abgewiesen, 1);
+        else if (atomic_load(&hf_fehler_ns) && (nr > atomic_load(&hf_fehler_ab) || atomic_load(&hf_tab[platz].danach))) atomic_fetch_add(&hf_abgewiesen, 1);
     }
     atomic_store_explicit(&hf_tab[platz].seit, 0, memory_order_release);
     atomic_store(&hf_fertig_ns, now_ns());

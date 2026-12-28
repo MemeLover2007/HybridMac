@@ -36,12 +36,14 @@ static u64 now_ns(void) { return clock_gettime_nsec_np(CLOCK_UPTIME_RAW); }
     return self.signaledValue >= v;
 }
 @end
+static id device;
 // A main queue: what it gets is done at once, or, when macOS has closed it, comes back with an error, and then it signals nothing either (`talks`: it does).
 @interface Queue : NSObject
 @property int number, closed, talks, done, lost;
 @property NSMutableSet *sets;
 @end
 @implementation Queue
+- (id)device { return device; }
 - (void)signalEvent:(Event *)e value:(uint64_t)v { if (!_closed || _talks) e.signaledValue = v; }
 - (void)waitForEvent:(Event *)e value:(uint64_t)v { while ((!_closed || _talks) && e.signaledValue < v) usleep(50); }
 - (void)addResidencySet:(id)set { [_sets addObject:set]; }
@@ -53,7 +55,6 @@ static u64 now_ns(void) { return clock_gettime_nsec_np(CLOCK_UPTIME_RAW); }
 - (id)newFence { return [NSObject new]; }
 - (id)newSharedEvent { return [Event new]; }
 @end
-static id device;
 static id<MTLResidencySet> residency, m4_nursery_set;
 static NSMutableSet *m4_nursery_live;
 static os_unfair_lock residency_lock = OS_UNFAIR_LOCK_INIT, m4_nursery_lock = OS_UNFAIR_LOCK_INIT;
@@ -222,6 +223,8 @@ static void begin(void)
     for (int i = 0; i < 16; i++) hg_open[i].event = nil;
     memset(hg_sent, 0, sizeof hg_sent);              // the events are new ones and begin at 0 again
     memset(hg_given, 0, sizeof hg_given);
+    hg_turn = nil;
+    hg_turn_n = 0;
     older_in = older_out = muddle = 0;
     older_slow = 200;
     m4_handoff_val = nq_vor_n = nq_nach_n = m4_pres_val = m4_drain_val = m4_cut_val = 0;
@@ -267,7 +270,7 @@ int main(void)
             for (int i = 0; i < 40; i++) submit();
             rest();
             if (!times) { assert(!nh_made && queues == 1 && main_queue().lost >= 160 && atomic_load(&hf_abgewiesen) >= HF_NEUE); continue; }
-            assert(nh_made == 1 && queues == 2 && main_queue().number == 2 && !main_queue().closed && main_queue().done >= 150 && !atomic_load(&hf_abgewiesen));
+            assert(nh_made == 1 && queues == 2 && main_queue().number == 2 && !main_queue().closed && main_queue().done >= (hg_turns_on() ? 110 : 150) && !atomic_load(&hf_abgewiesen));
             assert((NSObject *)m4_fence != fence && m4_fence_comp && m4_fence_r[0] && m4_fence_r[1] && m4_ind_fence && m4_fence_as);
             assert([main_queue().sets containsObject:@"all of it"] == !detached);
             through();
@@ -278,6 +281,27 @@ int main(void)
         }
         detached = 0;
         if (!times) { printf("ok: WINMAC_M4_NEW_QUEUE off\n"); return 0; }
+
+        // WINMAC_M4_TURNS: the new queue goes on with the turns of the old one. Its first order waits for a signal that the old queue never gave, so that is told too: each order still gets its turn, and
+        // none waits longer than the closed queue took to say no.
+        if (hg_turns_on()) {
+            begin();
+            const u64 late = atomic_load(&hg_late), turns = hg_turn_n;
+            assert(turns >= 20 && hg_turn.signaledValue == turns);
+            main_queue().closed = 1;
+            const u64 from = now_ns();
+            for (int i = 0; i < 12; i++) order();
+            rest();
+            assert(!nh_made && hg_turn.signaledValue == turns);
+            nh_look(++submission);
+            assert(nh_made == 1 && hg_turn.signaledValue == hg_turn_n && hg_turn_n == turns + 12 && now_ns() - from < 500000000ull);
+            const u64 told = hg_turn_n, unsaid = atomic_load(&hg_unsaid);
+            for (int i = 0; i < 5; i++) submit();
+            rest();
+            for (int i = 0; i < 1000 && hg_turn.signaledValue < hg_turn_n; i++) usleep(100);
+            assert(hg_turn.signaledValue == hg_turn_n && hg_turn_n >= told + 20 && main_queue().done >= 20 && atomic_load(&hg_late) == late && atomic_load(&hg_unsaid) == unsaid);
+            through();
+        }
 
         // As on that M1 Max: one order fails, the queue does a few more, and only then macOS closes it. Nothing is kept waiting for values that nobody signals any more.
         for (int more = 1; more <= 10; more += 3) {
@@ -325,7 +349,8 @@ int main(void)
         assert(!nh_made && queues == 1);
 
         // One order of the main queue is still running: no new queue beside it. When it is done, the old one was not closed. When it comes back with an error, it was.
-        for (int lost = 0; lost < 2; lost++) {
+        // (With WINMAC_M4_TURNS none that is behind it would have been handed over.)
+        for (int lost = hg_turns_on() ? 2 : 0; lost < 2; lost++) {
             begin();
             main_queue().closed = 1;
             order();
@@ -380,7 +405,7 @@ int main(void)
         rest();
         assert(nh_made == 1 && !nh_closed && main_queue().number == 2 && main_queue().done >= 100);
         through();
-        printf("ok: WINMAC_M4_NEW_QUEUE on\n");
+        printf("ok: WINMAC_M4_NEW_QUEUE on%s\n", hg_turns_on() ? " WINMAC_M4_TURNS=1" : "");
     }
     return 0;
 }
@@ -394,4 +419,5 @@ run() { "$tmp/check" 2> "$tmp/said" || { tail -n 20 "$tmp/said"; rm -f "$tmp/sai
 run
 WINMAC_M4_NEW_QUEUE=2 run
 WINMAC_M4_NEW_QUEUE=2 WINMAC_M4_HANDOFF_GATE=2 run
+WINMAC_M4_NEW_QUEUE=2 WINMAC_M4_HANDOFF_GATE=2 WINMAC_M4_TURNS=1 run
 WINMAC_M4_HANDOFF_GATE=2 run

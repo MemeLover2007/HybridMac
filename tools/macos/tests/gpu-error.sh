@@ -246,6 +246,19 @@ int main(void)
         ended(play(60, 1), .75, 1.25, REFUSED);
         assert(!strstr(said, "the GPU goes on") && !strstr(said, "inner"));
 
+        // The same with orders that the bridge held back (WINMAC_M4_TURNS) and handed over only after the first error: they had their numbers before it, but were not on their way. They count.
+        for (int held = 0; held < 2; held++) {
+            begin();
+            for (int i = 1; held && i < orders; i++) hf_zurueck(open_orders[i], 1);
+            done(metal4(1));
+            for (int i = 0; i < 6; i++) { if (held) hf_zurueck(open_orders[0], 0); done(metal4(1)); }
+            assert(hf_abgewiesen == (held ? 6 : 0));
+            order('4', 0, 0);
+            while (orders > 1) done(nil);
+            assert(!hf_abgewiesen && !hf_tab[open_orders[0]].danach);
+            for (int i = 0; i < 128; i++) hf_tab[i].halt = 0;
+        }
+
         // Every other rule is only there with the switch.
         if (on) {
             // Several of one blow, and one that is said when it was already clear that the GPU goes on: still the same error.

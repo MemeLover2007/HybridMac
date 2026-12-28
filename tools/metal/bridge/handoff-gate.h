@@ -39,6 +39,7 @@
 // why. A small program of another project, with nothing of a game in it, stops an M4 Max in the same way, and of all that was tried there only this came near a cure: 1 of 94 runs stopped instead of 4 to
 // 8 of 60. Whether it helps here is not known yet. What it does for certain: an order that is lost has none behind it on the GPU that macOS takes back along with it, and it is several errors in a row
 // after which macOS runs nothing more of a queue. The price is the way over the processor (above) between two orders, and a frame has 7 to 9 of them.
+// An order that is lost may take the signal of its turn with it. But whether it is done does not hang on that signal: its own report says so too, and then the next one goes.
 static int hg_mode(void)
 {
     static int mode = -1;
@@ -70,6 +71,7 @@ static _Atomic u64 hg_orders[HG_ROWS];               // orders held back just no
 static _Atomic u64 hg_since[HG_ROWS], hg_for[HG_ROWS], hg_at[HG_ROWS];      // for the flight recorder, of the first step of a row that waits: since when (0: none does), for which value, how far its event was
 static _Atomic u64 hg_late;                          // waits that were handed over without their value, after HG_LIMIT or HG_LONG
 static _Atomic u64 hg_told;                          // signals that got lost with an error and were told here
+static _Atomic u64 hg_unsaid;                        // turns whose signal did not come, although the order before was back
 // Up to which value the queues have got the signals of each event. Eight events at most (handoff, both of the second queue, both of the presents, drain, cut, turn).
 static struct { _Atomic(const void *) event; _Atomic u64 value; } hg_sent[12];
 // Those waits, as long as they last. With no room for one more they are all taken to last.
@@ -100,17 +102,25 @@ static void hg_send(id<MTLSharedEvent> event, u64 value)
         return;
     }
 }
-// For how many ns, from `from` on, the GPU has had nothing to do: all it got is back. Only of the queues below `most` (0: the main one, 1: the second, 2: the older one and the presents). 0: some of it is
-// not, or nobody knows, because more orders were open lately than the list has room for. Without the list all of the time counts. The older queue is counted here as well: MetalFX's are not in the list.
+// Whether the GPU still has an order of the queues below `most` (0: the main one, 1: the second, 2: the older one and the presents). Also if nobody knows, because more orders were open lately than the
+// list has room for.
+static int hg_has(int most)
+{
+    const u64 without = atomic_load(&hf_ohne);
+    if (without && without + 128 > atomic_load(&hf_nr)) return 1;
+    for (int i = 0; i < 128; i++) {
+        const int q = hf_tab[i].schlange;
+        if (atomic_load(&hf_tab[i].seit) < 2 || atomic_load(&hf_tab[i].halt) || q >= most) continue;
+        if (hf_tab[i].nr + 24 >= atomic_load(&hf_hoch[q]) && atomic_load(&hf_tab[i].weg) != hf_tab[i].nr) return 1;      // as in hf_blick()
+    }
+    return 0;
+}
+// For how many ns, from `from` on, the GPU has had nothing to do: all it got of these queues is back. 0: some of it is not, or nobody knows. Without the list all of the time counts. The older queue is
+// counted here as well: MetalFX's are not in the list.
 static u64 hg_idle(int most, u64 from, u64 now)
 {
     if (!hf_an()) return now - from;
-    const u64 without = atomic_load(&hf_ohne);
-    if ((without && without + 128 > atomic_load(&hf_nr)) || (most > 2 && atomic_load(&hg_back) != atomic_load(&hg_gone))) return 0;
-    for (int i = 0; i < 128; i++) {
-        const int q = hf_tab[i].schlange;
-        if (atomic_load(&hf_tab[i].seit) > 1 && !atomic_load(&hf_tab[i].halt) && q < most && hf_tab[i].nr + 24 >= atomic_load(&hf_hoch[q])) return 0;      // the last: as in hf_blick()
-    }
+    if (hg_has(most) || (most > 2 && atomic_load(&hg_back) != atomic_load(&hg_gone))) return 0;
     const u64 any = atomic_load(&hf_fertig_ns), old = most > 2 ? atomic_load(&hg_back_ns) : 0, last = any > old ? any : old;
     return last > now ? 0 : now - (last > from ? last : from);
 }
@@ -192,9 +202,12 @@ static void hg_do(const struct hg_step *s) API_AVAILABLE(macos(26.0))
 // The main queue has reported an error, and the last order that it got after that has come back with one as well. It may be that macOS runs nothing more of it
 // and what it gets comes back at once (new-queue.h). The values it waits for then never come, for what brings them waits for signals of its own that are lost: nothing is kept for it until it does
 // something again. Only with the list of open orders, which knows what finished.
-static int hg_refused(void)
+// An order that waits for its turn goes after four of them (HG_CLOSED, as NH_AFTER in new-queue.h): what comes back at once gives the next its turn anyway, and if the queue does run, one lost order is
+// no reason to pile up the others again.
+enum { HG_CLOSED = 4 };
+static int hg_refused(int turn)
 {
-    return hf_an() && atomic_load(&hf_fehler_ns) > 1 && atomic_load(&hf_abgewiesen);
+    return hf_an() && atomic_load(&hf_fehler_ns) > 1 && atomic_load(&hf_abgewiesen) >= (turn ? HG_CLOSED : 1);
 }
 // Whether the value that `s` waits for got lost: there has been an error, its queue has got what is to bring it, all the GPU got is back, and no queue stands in a wait.
 static int hg_lost(const struct hg_step *s, u64 from, u64 now)
@@ -239,12 +252,23 @@ static void hg_count(int r, u64 took, u64 now)
 static void hg_hold(int r, const struct hg_step *s)
 {
     const u64 from = now_ns();
+    const int turn = s->kind == HG_HAND;
+    int over = 0;                                    // so many looks in a row at which the main queue had nothing on the GPU, although the signal of the turn is not there
     atomic_store(&hg_for[r], s->value);
     atomic_store(&hg_at[r], s->event.signaledValue);
     atomic_store(&hg_since[r], from);
-    while (hg_waits(s) && !(r == HG_MAIN && hg_refused())) {
-        const u64 now = now_ns();
+    while (hg_waits(s) && !(r == HG_MAIN && hg_refused(turn))) {
+        const u64 now = now_ns(), since = from;
         atomic_store(&hg_at[r], s->event.signaledValue);
+        if (turn && hf_an()) {                       // the order before is back: that is what the signal was to say. The second look: the signal may come a moment after the report
+            over = hg_has(HG_MAIN + 1) ? 0 : over + 1;
+            if (over > 1) {
+                if (hg_waits(s) && atomic_fetch_add(&hg_unsaid, 1) < 8)
+                    fprintf(stderr, "winmac_metal: WINMAC_M4_TURNS: the order before one of the main queue is back, but its signal did not come (the event is at %llu, it was to be %llu): the next one goes\n",
+                            (unsigned long long)s->event.signaledValue, (unsigned long long)s->value);
+                break;
+            }
+        }
         if (now - from >= HG_LOST && hg_lost(s, from, now) && hg_waits(s)) {
             const u64 at = s->event.signaledValue;
             s->event.signaledValue = s->value;
@@ -253,10 +277,10 @@ static void hg_hold(int r, const struct hg_step *s)
                         hg_name[r], (unsigned long long)at, (unsigned long long)s->value, (now - from) / 1e6);
             break;
         }
-        if (now - from >= HG_LIMIT && (now - from >= HG_LONG || hg_idle(3, from, now) >= HG_LIMIT)) {
-            if (r != HG_OLD && s->kind != HG_HAND) hg_lasting(s->event, s->value);     // the old queue's is part of its order, which is not back then, and a turn is no wait of a queue
+        if (now - since >= HG_LIMIT && (now - since >= HG_LONG || hg_idle(3, since, now) >= HG_LIMIT)) {
+            if (r != HG_OLD && !turn) hg_lasting(s->event, s->value);     // the old queue's is part of its order, which is not back then, and a turn is no wait of a queue
             if (atomic_fetch_add(&hg_late, 1) >= 8) break;
-            if (s->kind == HG_HAND) {
+            if (turn) {
                 fprintf(stderr, "winmac_metal: WINMAC_M4_TURNS: the order before one of the main queue was not done after %.0f ms (the event is at %llu, it waits for %llu): handed over all the same\n",
                         (now - from) / 1e6, (unsigned long long)s->event.signaledValue, (unsigned long long)s->value);
                 break;
@@ -272,8 +296,8 @@ static void hg_hold(int r, const struct hg_step *s)
         [s->event waitUntilSignaledValue:s->value timeoutMS:HG_LOOK];
     }
     atomic_store(&hg_since[r], 0);
-    const u64 over = now_ns();
-    hg_count(s->kind == HG_HAND ? HG_ROWS : r, over - from, over);
+    const u64 done = now_ns();
+    hg_count(turn ? HG_ROWS : r, done - from, done);
 }
 // Does all there is in row `r`, in its order.
 static void hg_serve(int r) API_AVAILABLE(macos(26.0))

@@ -68,7 +68,7 @@ static id nq_queue, m4_present_queue;
 static u64 hg_gives;
 static _Atomic u64 hf_fehler_ns, hf_abgewiesen;
 // The list of open orders, as the bridge keeps it (hf_neu(), hf_ende()).
-struct hf_auftrag { _Atomic u64 seit; u64 nr; int schlange; _Atomic int halt; };
+struct hf_auftrag { _Atomic u64 seit; u64 nr; int schlange; _Atomic int halt; _Atomic u64 weg; };
 static struct hf_auftrag hf_tab[128];
 static _Atomic u64 hf_nr, hf_ohne, hf_hoch[3], hf_fertig_ns, hf_fehler_n;
 static int hf_an(void) { return 1; }
@@ -253,7 +253,7 @@ struct told { int kind, number; Event *event; u64 value; int early, slot; void (
 static _Atomic int gone, bad_order, waited, early, handed;
 static _Atomic u64 hf_fehler_ns, hf_abgewiesen;
 // The list of open orders, as the bridge keeps it (hf_neu(), hf_ende()).
-struct hf_auftrag { _Atomic u64 seit; u64 nr; int schlange; _Atomic int halt; };
+struct hf_auftrag { _Atomic u64 seit; u64 nr; int schlange; _Atomic int halt; _Atomic u64 weg; };
 static struct hf_auftrag hf_tab[128];
 static _Atomic u64 hf_nr, hf_ohne, hf_hoch[3], hf_fertig_ns, hf_fehler_n;
 static int enter(int queue)
@@ -445,7 +445,7 @@ static void begin(void)
     m4_queue = queues[0]; nq_queue = queues[1]; m4_present_queue = queues[2]; old = queues[3];
     orders = 0;
     waited = early = handed = gone = shown = beside = 0;
-    hg_late = hg_told = 0;
+    hg_late = hg_told = hg_unsaid = 0;
     hg_turn = nil;
     hg_turn_n = 0;
     for (int i = 0; i < 16; i++) hg_open[i].event = nil;
@@ -611,25 +611,36 @@ static void take_turns(void)
     assert(atomic_load(&q->in) == 3);
     assert(!end(5) && !atomic_load(&hg_late));
 
-    for (int error = 0; error < 2; error++) {        // the signal of a turn gets lost: told soon after the GPU is through if there was an error, else the next order goes after the limit
+    for (int error = 0; error < 2; error++) {        // the signal of a turn gets lost. That the order before is back says the same: the next one goes at once, whether there was an error or not
         begin();
         hf_fehler_n = error;
         q = m4_queue;
         q->mute = 1;
         const u64 from = now_ns();
         hand(0, 20000); hand(0, 50000); hand(0, 0);
-        for (int i = 0; !error && i < 2000 && !atomic_load(&hg_late); i++) usleep(500);
-        assert(error || (atomic_load(&hg_late) == 1 && !hg_lasting(nil, 0)));       // the second is on its way, and no queue waits on the GPU for the lost signal
         assert(hg_through(1000000000ull));
         const u64 took = now_ns() - from;
-        if (error) assert(atomic_load(&hg_told) == 1 && !atomic_load(&hg_late) && took >= 70000000ull + HG_LOST && took < 300000000ull);
-        else assert(!atomic_load(&hg_told) && atomic_load(&hg_late) == 1 && took >= HG_LIMIT && took < HG_LIMIT + 300000000ull);
-        assert(!end(5));
+        assert(atomic_load(&hg_unsaid) == 1 && !atomic_load(&hg_told) && !atomic_load(&hg_late) && !atomic_load(&beside) && took >= 70000000ull && took < 70000000ull + HG_LIMIT);
+        assert(!end(5) && !hg_lasting(nil, 0));
     }
+
+    begin();                                         // the signal gets lost, and nobody knows whether the order is back, for the list had no room lately: the next one goes after three seconds
+    q = m4_queue;
+    q->mute = 1;
+    hf_ohne = hf_nr + 1;
+    const u64 blind = now_ns();
+    hand(0, 0); hand(0, 0);
+    assert(hg_through(2 * HG_LONG) && now_ns() - blind >= HG_LONG && atomic_load(&hg_late) == 1 && !atomic_load(&hg_unsaid));
+    hf_ohne = 0;
+    assert(!end(5));
 
     begin();                                         // macOS runs nothing more of the main queue: nothing is kept for it
     q = m4_queue;
-    hf_fehler_ns = 6; hf_abgewiesen = 1;
+    hf_fehler_ns = 6; hf_abgewiesen = 1;             // one that came back after an error does not say that yet, and here all of them keep their turn
+    hand(0, 20000); hand(0, 0);
+    assert(hg_through(1000000000ull) && !atomic_load(&beside));
+    while (atomic_load(&q->out) != asks[0]) usleep(100);
+    hf_abgewiesen = HG_CLOSED;
     const u64 closed = now_ns();
     hand(0, 100000); hand(0, 0); hand(0, 0);
     assert(hg_through(400000000ull) && now_ns() - closed < 50000000ull && atomic_load(&beside) == 2 && !atomic_load(&hg_late));
@@ -683,16 +694,16 @@ int main(int argc, char **argv)
         // macOS runs nothing more of the main queue: nothing is kept for it.
         begin();
         hf_fehler_ns = 6;
-        assert(!hg_refused());                      // one error alone does not say so
+        assert(!hg_refused(0));                     // one error alone does not say so
         hf_abgewiesen = 1;                          // what it got after that comes back with one as well
         const u64 closed = now_ns();
         wait_for(0, e, 6); hand(0, 0); wait_for(0, e, 7); hand(0, 0);
         assert(hg_through(400000000ull) && now_ns() - closed < 200000000ull && !atomic_load(&hg_late));
         e.signaledValue = 7;
         assert(end(5) == 2);
-        assert(hg_refused());
+        assert(hg_refused(0) && !hg_refused(1));
         hf_abgewiesen = 0;                          // it goes on after all: from here on as before
-        assert(!hg_refused());
+        assert(!hg_refused(0));
 
         // The value does not come: after the limit it lasts on the GPU, as without the switch, and what is behind it stays behind it. (One of the two rows gives up first. For the other one the GPU then
         // has an order that waits there: at the latest after HG_LONG it gives up as well.)

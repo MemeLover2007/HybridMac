@@ -13,6 +13,7 @@ trap 'rm -f "$tmp"/check* "$tmp"/order* "$tmp"/batch*; rmdir "$tmp"' EXIT
 #import <Metal/Metal.h>
 #include <assert.h>
 #include <os/lock.h>
+#include <pthread.h>
 #include <stdarg.h>
 #include <stdatomic.h>
 typedef unsigned long long u64;
@@ -49,7 +50,7 @@ static void note(char c) { if (written < (int)sizeof book - 1) { book[written++]
 - (void)endEncoding { note('E'); }
 @end
 @interface Commands : NSObject @end
-@implementation Commands - (Encoder *)computeCommandEncoder { note('N'); return [Encoder new]; } @end
+@implementation Commands - (Encoder *)computeCommandEncoder { note('N'); return [Encoder new]; } - (void)endCommandBuffer { } @end
 static int rs_step(Encoder *e, id table, int large) { (void)e; (void)table; note(large ? 's' : 'S'); return 1; }
 static int nq_schalter(void) { return 0; }
 #define OBJ(handle) ((__bridge id)(void *)(uintptr_t)(handle))
@@ -118,6 +119,29 @@ OBJC
     assert(hg_rays == (rays && asked));
     (void)m4_c_wave_kind; (void)m4_as_seen_n; (void)m4_as_read_n; (void)m4_rt_sz_n; (void)m4_as_blas_dirty; (void)m4_as_tlas_dirty; (void)m4_as_tlas_src_n; (void)m4_bw_n; (void)m4_br_n; (void)m4_bw_bloom; (void)m4_br_bloom;
     (void)m4_rtp_wn; (void)m4_rtp_rn; (void)m4_uav_wn; (void)cur_uav_clr_mode; (void)va_ohne; (void)cur_cpipe;
+}
+// The submission has a command that cannot be read: the bridge's own text for throwing the open order away. Returns 0 as it does there.
+static int thrown_away(void)
+{
+    static pthread_mutex_t submit_lock = PTHREAD_MUTEX_INITIALIZER;
+    static struct { _Atomic int in_use; } m4_prof_slots[1];
+    static _Atomic int cb_inflight;
+    struct { u64 bad; } args = { 0 }, *const a = &args;
+    struct { int an, offen, voll, antwort; } nb_l = { 1, 0, 0, 0 }, nb = nb_l, kt_d = nb_l;
+    const int ok = 0, rt_scratch_standalone = 1, prof_slot = 0;
+    const u64 at = 5;
+    u64 serial_slot = 1, *const rt_scratch_serial_slot = &serial_slot;
+    id rt_scratch = [NSObject new], m4_al = nil;
+    Commands *const m4_cb = [Commands new];
+    pthread_mutex_lock(&submit_lock);
+#define aw_art() 1
+#define m4_defer_unresident_rt(buffer) ((void)(buffer))
+#define m4_drain_deferred_unresident_rt() ((void)0)
+#define m4_return_pair(al, cb) ((void)(al), (void)(cb))
+OBJC
+    sed -n '/^static NTSTATUS submit_metal4_impl(/,/^static NTSTATUS submit_metal4(/p' "$bridge" | sed -n '/^        if (!ok) {$/,/^        }$/p'
+    cat <<'OBJC'
+    return 1;
 }
 #define IS(commands, way, option, is) do { run(commands, way, option); if (strcmp(book, is)) { printf("line %d: %s with %d is %s, not %s\n", __LINE__, commands, way, book, is); return 1; } } while (0)
 // Is a program that traces rays right behind the option, that is, has nothing ended between the two?
@@ -295,6 +319,8 @@ int main(int count, char **word)
         if (count > 2 && !strcmp(word[1], "asks")) {        // an order with rays is known as one if anybody asks, and then no other one is. Nothing else changes
             asked = atoi(word[2]);
             IS("R", 0, 1, "NFORE"); IS("D|R", 0, 1, "NFODORE"); IS("DPr", 0, 0, "NFDENFRE"); IS("D|D", 0, 1, "NFODODE");
+            run("R", 0, 1);
+            assert(!thrown_away() && !hg_rays);             // else the next order would wait for its turn, though it traces none
             return 0;
         }
         if (count > 1) {                                    // a list nobody can read

@@ -19265,6 +19265,7 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
             a->bad = at;
             if (nb_l.an) { nb.offen = 1; nb.voll = 1; }
             if (aw_art()) kt_d.antwort = 7;                             // the waits in the buffer thrown away here never happen
+            hg_rays = 0;                                                // nor do its programs run: the next order is not one with rays for them (WINMAC_M4_TURNS=2)
             if (rt_scratch_standalone && rt_scratch) {
                 m4_defer_unresident_rt(rt_scratch);
                 if (atomic_load_explicit(&cb_inflight, memory_order_seq_cst) == 0) {

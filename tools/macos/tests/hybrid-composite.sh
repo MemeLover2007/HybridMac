@@ -38,6 +38,7 @@ static id<MTLTexture> panel_tex[PANELS], rt_view_tex;
 static u64 panel_place[PANELS], panel_inset[PANELS];
 static int panels_shown, mfx_fg_env, mfx_fg_ok, fps_overlay_on, present_filter_mode;
 static void fg_turn(int kind) { (void)kind; }
+static int al_turn(int menu) { (void)menu; return 0; }
 static int fps_overlay_env(void) { return 0; }
 static int present_filter_env(void) { return 0; }
 static int m4_present_direct_16_9_on(void) { return 0; }

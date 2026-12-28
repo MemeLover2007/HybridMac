@@ -1109,6 +1109,25 @@ class Ablauf(unittest.TestCase):
         self.assertEqual(r, 124)
         self.assertLess(time.monotonic()-t, 20)
 
+    def test_die_suche_nach_der_einen_dauert_nicht_ewig(self):
+        """Schweigt unser Programm an einer Pipeline, wartet sie einmal lange. Beim Suchen genuegt eine Minute: Frueher kamen so drei Stunden zusammen. Wo ein Aufruf auf diesem Mac
+        lange braucht, bis er das Erste liefert, wartet sie laenger, und beim naechsten Block wieder so lange wie immer"""
+        echt, gewartet = kern.Werkstatt.wine, []
+
+        def wine(w, name, worte, extra, zeile=None, stille=kern.STILLE, **mehr):
+            liste = (w.werk/'warm.liste').read_text().split() if name == 'warm' else ()
+            if name == 'warm':
+                gewartet.append((len(liste), stille))
+            return (124, w.logs/'warm.log') if self.eins() in liste else echt(w, name, worte, extra, zeile=zeile, stille=stille, **mehr)
+        for n, start, kurz in ((1, None, kern.STILLE_WIEDER), (2, 20, 200)):
+            self.bau('k%d' % n)
+            gewartet.clear()
+            with unittest.mock.patch.object(kern.Werkstatt, 'wine', wine), unittest.mock.patch.object(werkstatt, 'WAERMEN_BLOCK', 30), \
+                    (unittest.mock.patch.object(werkstatt.Uhr, 'start', lambda u: start) if start else contextlib.nullcontext()):
+                code, z = self.auf_der_platte(500, 'all')
+            self.assertEqual((code, sum('makes the program stop' in x['text'] for x in z)), (0, 1), z[-3:])
+            self.assertEqual((sum(anzahl == 30 for anzahl, _ in gewartet), {(anzahl == 30, s) for anzahl, s in gewartet}), (3, {(True, 900), (False, kurz)}), gewartet)
+
     @staticmethod
     def eins():
         return hashlib.md5(b'c0').hexdigest()

@@ -71,6 +71,7 @@ HAAR = 'WINMAC_HAIR_ATOMIC64'
 
 
 STILLE = 900         # Sekunden: Sagt unser Programm so lange nichts, haengt es und wird beendet
+STILLE_WIEDER = 60   # danach, wenn werkstatt.py (bloecke) die Pipeline sucht, an der es liegt
 # Eigene Ordner fuer Apples Metal-Zwischenspeicher. Programme unter Rosetta und native duerfen sich keinen teilen, sie werfen ihn sich weg.
 METAL_ORDNER = {'klassisch': 'winmac-werkstatt', 'hybrid': 'winmac-werkstatt-arm'}
 

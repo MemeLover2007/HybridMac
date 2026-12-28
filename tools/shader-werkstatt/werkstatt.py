@@ -43,7 +43,7 @@ import schritte_aus                                                   # noqa: E4
 import ueberlappung                                                   # noqa: E402
 import ueberlappung_chips                                             # noqa: E402
 from gruende import Gruende                                           # noqa: E402
-from kern import (Abbruch, Anzeige, METAL_ORDNER, Pause, STILLE, SYSENV, Werkstatt, allein, datei_klonen, dauer, fensterpfad,  # noqa: E402
+from kern import (Abbruch, Anzeige, METAL_ORDNER, Pause, STILLE, STILLE_WIEDER, SYSENV, Werkstatt, allein, datei_klonen, dauer, fensterpfad,  # noqa: E402
                   frei_gb, gesperrt, kerne, klon, lies_json, schreib_json, zahl)
 
 SCHRITTE = (('collect', 'Reading the shader pack'), ('translate', 'Translating shaders'), ('convert', 'Converting for this graphics chip'),
@@ -188,9 +188,13 @@ class Uhr:
         arbeit, stueck = time.monotonic()-self.t0-self.anlauf-self.verlauf[0][0], self.stueck-self.verlauf[0][1]
         return arbeit/stueck if self.stueck >= 50 and arbeit > 5 and stueck else self.alt.get('je_stueck')
 
+    def start(self):
+        """Sekunden, bis ein Aufruf sein erstes Stueck liefert"""
+        return self.anlauf/self.aufrufe if self.aufrufe else self.alt.get('anlauf', 0)
+
     def rest(self, stueck, aufrufe=0):
         je = self.je()
-        return None if je is None else stueck*je+aufrufe*(self.anlauf/self.aufrufe if self.aufrufe else self.alt.get('anlauf', 0))
+        return None if je is None else stueck*je+aufrufe*self.start()
 
     def messung(self, faeden):
         s = time.monotonic()-self.t0
@@ -345,9 +349,9 @@ class Lauf:
                 + sum(3*t[n].get('anlauf', 0)+menge*offen*t[n]['je_stueck'] for n, menge in (('convert', 1), ('improve', 2), ('warm', 1), ('check', 1))))      # eine Pipeline hat hoechstens zwei Dateien
 
     # ---- Aufruf unseres Programms ---------------------------------------------------------------------------------
-    def programm(self, name, extra, zeile=None, pipelines=True):
+    def programm(self, name, extra, zeile=None, pipelines=True, stille=STILLE):
         worte = ['translate', '--cache']+(['--pipelines'] if pipelines else [])+['--jobs', str(self.faeden), fensterpfad(self.w.paket())]
-        return self.w.wine(name, worte, extra, zeile=zeile)
+        return self.w.wine(name, worte, extra, zeile=zeile, stille=stille)
 
     def toolkit(self):
         """Welche Fassung von Apples Toolkit ist das? Der Umwandler liegt darin neben den Angaben dazu"""
@@ -455,7 +459,8 @@ class Lauf:
 
     def bloecke(self, name, k, groesse, extra, schluessel):
         """Pipelines blockweise durch unser Programm. Ein Block zaehlt erst, wenn er ganz fertig und geschrieben ist. Bricht das Programm
-        in einem Block ab, wird er geteilt, bis die eine Pipeline gefunden ist, an der es liegt. Sie wird ausgelassen. Lief es ordentlich zu
+        in einem Block ab, wird er geteilt, bis die eine Pipeline gefunden ist, an der es liegt. Sie wird ausgelassen. Schwieg es dabei, wartet die Suche nach
+        ihr nicht jedes Mal wieder so lange: Bis zu zwoelfmal eine Viertelstunde waeren drei Stunden. Lief es ordentlich zu
         Ende und lehnte alles ab, hilft kein Teilen: Dann gehen diese wenigen hier nicht (WENIGE), oder es geht gar nichts, und das sagt die Meldung."""
         p, geht = self.w.werk/(name+'.fertig'), lambda: any(z.endswith('\tyes') for z in erledigt.da.values())
         erledigt = Merkliste(p, k)
@@ -464,12 +469,12 @@ class Lauf:
             erledigt = Merkliste(p, k)
         offen = [x for x in schluessel if self.marke(x) not in erledigt.da]
         stapel = [offen[i:i+groesse] for i in range(0, len(offen), groesse)]
-        uhr, geaendert, daneben, ausgelassen = Uhr(self.tempo().get(name)), 0, 0, 0
+        uhr, geaendert, daneben, ausgelassen, verdacht = Uhr(self.tempo().get(name)), 0, 0, 0, 0      # verdacht: so viele vorn im Stapel sind Teile von einem, in dem es schwieg
         dateien = lambda: sum(p.endswith('.ir') for p in os.listdir(self.w.ir)) if self.w.ir.is_dir() else 0
         vorher = dateien()
         while stapel:
-            teil = stapel.pop(0)
-            r, log, nein, ende = self.block(name, teil, extra, uhr, len(schluessel), sum(map(len, stapel)), len(stapel))
+            teil, wieder, verdacht = stapel.pop(0), verdacht > 0, max(0, verdacht-1)
+            r, log, nein, ende = self.block(name, teil, extra, uhr, len(schluessel), sum(map(len, stapel)), len(stapel), max(STILLE_WIEDER, 10*uhr.start()) if wieder else STILLE)
             heil = ende.get('ok') == '1' and ende.get('pending') == '0'
             nichts = heil and len(nein) == len(teil)
             # Was alle trifft, sagt nichts ueber die einzelne. Und was geprueft wird, ging gerade eben noch
@@ -488,6 +493,7 @@ class Lauf:
                 raise self.fehler(name, log, r)
             if len(teil) > 1:
                 stapel[:0] = [teil[:len(teil)//2], teil[len(teil)//2:]]
+                verdacht += 2*(wieder or r == 124)
                 continue
             ausgelassen += 1
             erledigt.dazu([self.marke(teil[0])+'\tno'])
@@ -496,7 +502,7 @@ class Lauf:
         gut = sum(erledigt.da[self.marke(x)].endswith('\tyes') for x in schluessel)
         return gut, len(schluessel), geaendert
 
-    def block(self, name, teil, extra, uhr, gesamt, danach, aufrufe):
+    def block(self, name, teil, extra, uhr, gesamt, danach, aufrufe, stille):
         """Ein Aufruf. `danach` und `aufrufe`: was hinter diesem Block noch kommt"""
         datei, nein, ende, n = self.w.werk/(name+'.liste'), set(), {}, [0]
         datei.write_text('\n'.join(teil)+'\n', encoding='utf-8')
@@ -511,7 +517,7 @@ class Lauf:
             elif z.startswith('PREP END '):
                 ende.update(x.split('=') for x in z.split() if '=' in x)
         uhr.aufruf()
-        r, log = self.programm(name, dict(extra, WINMAC_WARM_METAL='part', WINMAC_WARM_METAL_LIST=fensterpfad(datei)), zeile)
+        r, log = self.programm(name, dict(extra, WINMAC_WARM_METAL='part', WINMAC_WARM_METAL_LIST=fensterpfad(datei)), zeile, stille=stille)
         return r, log, nein, ende
 
     def convert(self, k):

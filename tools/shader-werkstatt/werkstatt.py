@@ -1112,13 +1112,14 @@ def status(l):
 def pflicht(l, aus, fertig, klein, grund):
     """Startet das Spiel erst nach "Make native"? NUR hier faellt die Entscheidung. Ja, wenn auf diesem Mac schon einmal alles fertig war und jetzt Shader fehlen, die das
     Spiel sonst erst beim Spielen baut, oder deren alte Fassung schaden kann: ein kleiner Teil, die fuer Haar oder alle. Nein beim ersten Mal, und wenn es nur schneller
-    ginge, nur die gepackte Datei fehlt, eine neue Fassung vielleicht mehr kennt oder jemand etwas ausprobiert ("trial").
+    ginge, nur die gepackte Datei fehlt, eine neue Fassung mehr kennt (auch, wenn jemand sie schon dazutut und dabei anhaelt) oder jemand etwas ausprobiert ("trial").
     `aus`: was status() schon weiss, `klein`: es fehlen nur Shader, die einzeln zaehlen, `grund`: warum alle neu sein muessen, wenn sie es muessen.
     Rueckgabe: {noetig, warum, hilft, platz}. `hilft`: was der Spieler zuerst selbst tun muss (kern.py, Abbruch)"""
-    ohne_liste = not l.alle_pipelines() and bool(l.eigener(fertig))    # jemand hat werkstatt/ geloescht: Der fertige Speicher passt weiter, nur kann das hier niemand mehr nachzaehlen
-    haar, einzeln = fehlt_noch(l, fertig) if aus['schneller'] or ohne_liste else (False, klein)
-    haar, einzeln = haar and l.w.familie != 1008, einzeln and not ohne_liste      # auf einem M2 gibt es das nur als Versuch ("trial atomic64")
-    if not fertig or (aus['schneller'] or ohne_liste) and not haar and not einzeln:
+    passt = bool(l.eigener(fertig)) and not klein                      # der fertige Speicher ist der richtige. Ihm fehlt hoechstens, was fehlt_noch() nennt
+    haar, einzeln = fehlt_noch(l, fertig) if passt else (False, klein)
+    haar = haar and l.w.familie != 1008                                # auf einem M2 gibt es das nur als Versuch ("trial atomic64")
+    einzeln = einzeln and bool(l.alle_pipelines())                     # hat jemand werkstatt/ geloescht, kann das niemand mehr nachzaehlen
+    if not fertig or passt and not haar and not einzeln:
         return {}
     if not aus['laeuft'] and not l.darf_schreiben():
         return dict(warum=KEIN_RECHT % str(l.w.werk).replace(str(Path.home()), '~'))

@@ -1486,16 +1486,31 @@ class Ablauf(unittest.TestCase):
         self.anderes_macos()
         self.assertEqual(self.pflicht('macOS was updated. Before you play, '), (True, ''))
         self.assertEqual((self.ruf('all')[0], self.pflicht()), (0, (False, '')))
-        p = self.speicher/'werkstatt/warm.fertig'
-        alles = p.read_text()
-        p.write_text('\n'.join(z for z in alles.splitlines() if not z.startswith(self.eins()))+'\n')
+        self.bau('k2')
+        w = self.speicher/'werkstatt'
+        with unittest.mock.patch.dict(os.environ, self.env):
+            gilt = werkstatt.Lauf(True).kennungen()['gewaermt']
+        (w/'warm.fertig').write_text('# %s\n%s\tyes\n' % (gilt, self.eins()))      # die erste ist schon gebaut
+        self.assertEqual(self.pflicht('Before you play, "Make native" has to finish. It goes on where it stopped.'), (True, ''))
+
+    def test_wer_freiwillig_klickt_und_anhaelt_spielt_weiter(self):
+        """Eine neue Fassung kennt mehr Pipelines. Das Spiel geht auch ohne sie, und das bleibt so, wenn jemand "Make native" anklickt und anhaelt, als sie die Liste schon gelesen
+        hat. Fehlt dabei etwas, das sein muss, wartet es"""
+        self.assertEqual(self.ruf('all')[0], 0)
         self.bau('k1', 'c2')
         self.schein(zeichnen=65)                                       # die neue Fassung kennt mehr, und jemand hat angehalten, als sie die Liste schon gelesen hatte
         with unittest.mock.patch.dict(os.environ, self.env):
             l = werkstatt.Lauf(True)
             l.merke('collect', kennung=l.kennungen()['collect'], ende='jetzt')
             l.collect(l.kennungen()['collect'])
-        self.assertEqual(self.pflicht('Before you play, "Make native" has to finish. It goes on where it stopped.'), (True, ''))
+        s = self.stand()
+        self.assertEqual((self.lage(), s['text'], self.pflicht(s=s)), ((False, False, 90, 95), 'Preparation was stopped and can continue.', (False, '')))
+        self.korrigiert(c3=1)
+        self.assertEqual(self.pflicht(werkstatt.EINZELN['korrekturen']), (True, ''))
+        self.korrigiert()
+        self.stellt(**{kern.HAAR: '1'})
+        self.assertEqual(self.pflicht('for hair, leaves'), (True, ''))
+        self.assertEqual((self.ruf('all')[0], self.pflicht(), self.lage()), (0, (False, ''), (True, False, 95, 95)))
 
     def test_pflicht_wenn_haar_fehlt(self):
         """Haar, Blaetter und Zaeune, allein und zusammen mit etwas anderem"""

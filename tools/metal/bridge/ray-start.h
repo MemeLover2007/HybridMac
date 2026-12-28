@@ -14,7 +14,7 @@
 //   5  as 1, and also where the program would be the first of its encoder behind a barrier without the option: rays are never the first work of an encoder
 // No barrier is ever left out, there is only more waiting.
 //
-// WINMAC_M4_TRIAL=SECONDS:WAY,WAY,... for a chip that loses orders: the ways take turns of so many seconds within one run, and the log counts for each how often the GPU lost an order. So all of them see the
+// WINMAC_M4_TRIAL=SECONDS:WAY,WAY,... for a chip that loses orders: the ways take turns of so many seconds within one run, and the log counts for each how often the GPU stood still. So all of them see the
 // same place, the same picture and the same state of the Mac. A way is one word, or several with "+" between them:
 //   asis         as the other switches have it
 //   start0 to 5  WINMAC_M4_RAY_START for this turn
@@ -32,10 +32,17 @@
 //   turns        an order goes to the main queue when the one before it is done, noturns: at once (WINMAC_M4_TURNS, handoff-gate.h)
 //   calm         all of them that only add waiting to how structures are built: onequeue+cut+strict+nochain+nobatch+nolazy+rebuild
 // But for "nooption", "noturns" and a "start" below that of WINMAC_M4_RAY_START none of them takes away a wait that anything needs. What an earlier way has built stays, and the next one goes on with it.
-// Their order is another one in every round, so that what a loss leaves behind does not always meet the same way. The first way stays in to the end. Another one is out once it has lost three orders
-// (WINMAC_M4_TRIAL_OUT, 0: never). Time counts only while rays are traced, and not in the two seconds behind a loss.
+//
+// Their order is another one in every round, the first one too, so that what a loss leaves behind does not always meet the same way. The way that is named first stays in to the end. Another one is out once
+// the GPU has stood still three times in it (WINMAC_M4_TRIAL_OUT, 0: never). Time and pictures count only while rays are traced, and not in the two seconds behind a loss.
+//
+// A dropout counts for the way of the order that the GPU stood in, by the number of its submission, however late macOS reports it. An order that came back without an error, but TR_STOOD or more after it had
+// begun, counts as well: on an M4 Max one was reported ten seconds late, and only those behind it had an error. All that comes within two seconds is one dropout, and it is that of an order with the reason
+// "hang" or "timeout", or else of the oldest. The first second of each turn has a count of its own: there, orders of the way before may still be on the GPU.
 enum { RS_BITS = 7, RS_MOST = 5, TR_NO_OPTION = 8, TR_ONE_QUEUE = 16, TR_ONE_ENCODER = 32, TR_START = 64, TR_NO_CHAIN = 128, TR_REBUILD = 256, TR_OPTION = 512, TR_CUT = 1024, TR_STRICT = 2048,
        TR_NO_BATCH = 4096, TR_NO_LAZY = 8192, TR_TURNS = 16384, TR_NO_TURNS = 32768, TR_WAYS = 12 };
+#define TR_STOOD .25                                 // s
+#define TR_EVERY 300000000000ull                     // ns from one table to the next
 
 static int rs_set(void)
 {
@@ -51,21 +58,28 @@ static int rs_set(void)
 
 static void hf_sag(const char *form, ...) __attribute__((format(printf, 1, 2)));
 static void hg_turns_set(int on);                   // handoff-gate.h
-// ---- the ways in turns. Everything here under submit_lock, but for what is atomic ----
+static _Atomic u64 tm_bild;                         // pictures of the title so far
+static void (*hf_at_end)(u64 oldest);               // the emergency brake calls it right before it ends the game
+// ---- the ways in turns. What the counts are is under tr_lock, for a handler's thread comes here too. All else under submit_lock ----
+struct tr_count { u64 ns, pictures; int lost, quiet; };             // quiet: those of them without an error
 static struct tr_way {
     char name[48];
     unsigned bits;
-    u64 ns, rays, behind, first;                    // time that counts; programs that trace rays; those right behind the option; those that were the first of their encoder
-    _Atomic int lost;
+    struct tr_count early, late;                    // in the first second of its turns; behind it
+    u64 rays, behind, first;                        // programs that trace rays; those right behind the option; those that were the first of their encoder
 } tr_ways[TR_WAYS];
+static os_unfair_lock tr_lock = OS_UNFAIR_LOCK_INIT;
 static int tr_n, tr_at, tr_order[TR_WAYS], tr_pos;  // how many; the one whose turn it is; the order of this round, and how far it is
 static uint32_t tr_dice;                            // what the order of the next round comes from
-static int tr_rebuild;                              // the submission that is being made goes that way
+static int tr_rebuild __attribute__((unused));      // the submission that is being made goes that way
 static u64 tr_built, tr_kept;                       // refits it built anew, and those it could not
 static u64 tr_beat, tr_turn, tr_seen, tr_rays_at;   // the length of a turn; what this one has had; when a submission was last made, and when one traced rays
-static _Atomic u64 tr_quiet;                        // nothing counts until then
-static struct { _Atomic u64 submission, into; _Atomic int way; } tr_of[1024];      // into: how much of its turn was over
-static _Atomic int tr_told;                         // the table is due
+static u64 tr_pictures;                             // tm_bild, when a submission was last made
+static u64 tr_quiet;                                // nothing counts until then
+static u64 tr_said;                                 // when there was a table last
+static int tr_tables;
+static struct { u64 submission; int way, early, counts; } tr_of[1024];              // which way a submission went, whether that was in the first second, and whether time counted then
+static struct { u64 submission, at; int way, early, quiet, rank; } tr_last;         // the dropout that was counted last; rank 2: the GPU says that it stood in this order
 
 static int tr_out(void)
 {
@@ -75,7 +89,18 @@ static int tr_out(void)
 }
 static int tr_asked(void) { static int on = -1; if (on < 0) { const char *e = getenv("WINMAC_M4_TRIAL"); on = e && e[0]; } return on; }
 static int rs_watch(void) { return rs_set() || tr_asked(); }
+static int tr_is_out(int way) { return way && tr_out() && tr_ways[way].early.lost + tr_ways[way].late.lost >= tr_out(); }
 
+static void tr_mix(void)                            // the order of the next round
+{
+    for (int i = tr_n - 1; i > 0; i--) {
+        tr_dice = tr_dice * 1664525u + 1013904223u;
+        const int k = (int)((tr_dice >> 8) % (uint32_t)(i + 1)), other = tr_order[i];
+        tr_order[i] = tr_order[k];
+        tr_order[k] = other;
+    }
+}
+static void tr_brake(u64 submission);
 static void tr_read(void)
 {
     static int done;
@@ -91,11 +116,11 @@ static void tr_read(void)
     snprintf(text, sizeof text, "%s", getenv("WINMAC_M4_TRIAL"));
     char *list = strchr(text, ':'), *next = NULL;
     const double seconds = atof(text);
-    int bad = !list || !(seconds >= 1 && seconds <= 3600);
+    int bad = !list || !(seconds >= 1 && seconds <= 3600), n = 0;
     unsigned all = 0;
     for (char *one = bad ? NULL : strtok_r(list + 1, ",", &next); one && !bad; one = strtok_r(NULL, ",", &next)) {
-        if (tr_n == TR_WAYS) { bad = 1; break; }
-        struct tr_way *const way = &tr_ways[tr_n++];
+        if (n == TR_WAYS) { bad = 1; break; }
+        struct tr_way *const way = &tr_ways[n++];
         snprintf(way->name, sizeof way->name, "%s", one);
         char *more = NULL;
         for (char *word = strtok_r(one, "+", &more); word && !bad; word = strtok_r(NULL, "+", &more)) {
@@ -106,31 +131,50 @@ static void tr_read(void)
         if (way->bits & TR_TURNS && way->bits & TR_NO_TURNS) bad = 1;
         all |= way->bits;
     }
-    if (bad || !tr_n) {
-        tr_n = 0;
+    if (bad || !n) {
         hf_sag("[winmac-trial] WINMAC_M4_TRIAL=%s cannot be read, so there is no trial (ray-start.h)\n", getenv("WINMAC_M4_TRIAL"));
         return;
     }
     tr_beat = (u64)(seconds * 1e9);
-    for (int i = 0; i < tr_n; i++) tr_order[i] = i;
+    for (int i = 0; i < n; i++) tr_order[i] = i;
     tr_dice = (uint32_t)(now_ns() >> 10);
-    hf_sag("[winmac-trial] %d ways in turns of %g s, the first one is %s. The order of the rounds behind the first comes from %u\n", tr_n, seconds, tr_ways[0].name, tr_dice);
+    const uint32_t dice = tr_dice;
+    os_unfair_lock_lock(&tr_lock);
+    tr_n = n;
+    tr_mix();
+    tr_at = tr_order[0];
+    tr_said = now_ns();
+    tr_pictures = atomic_load_explicit(&tm_bild, memory_order_relaxed);
+    os_unfair_lock_unlock(&tr_lock);
+    hf_at_end = tr_brake;
+    hf_sag("[winmac-trial] %d ways in turns of %g s, it begins with %s. The order of the rounds comes from %u\n", tr_n, seconds, tr_ways[tr_at].name, dice);
     if (all & TR_CUT && !nq_da) hf_sag("[winmac-trial] \"cut\" and \"calm\" need WINMAC_M4_RT_QUEUE2: structures are built on the main queue then, but in no order of their own\n");
     const char *const gate = getenv("WINMAC_M4_HANDOFF_GATE");
     if (all & TR_TURNS && !(gate && atoi(gate) >= 2)) hf_sag("[winmac-trial] \"turns\" needs WINMAC_M4_HANDOFF_GATE=2: it changes nothing here\n");
 }
-static void tr_table(void)
+// The starter reads it (tools/starter/kern/protokoll.py, VERGLEICH). tr_lock is held. One text, so that no other line comes in between.
+static void tr_table(const char *why)
 {
-    u64 all = 0;
-    for (int i = 0; i < tr_n; i++) all += tr_ways[i].ns;
-    if (tr_built + tr_kept) hf_sag("[winmac-trial] after %.0f s that count (rebuild: %llu built anew, %llu refitted as ever for want of room):\n", all / 1e9, tr_built, tr_kept);
-    else hf_sag("[winmac-trial] after %.0f s that count:\n", all / 1e9);
+    char s[5000];
+    int k = snprintf(s, sizeof s, "[winmac-trial] table %d (%s): %d ways in turns of %g s", ++tr_tables, why, tr_n, tr_beat / 1e9);
+    if (tr_built + tr_kept) k += snprintf(s + k, sizeof s - (size_t)k, "; rebuild: %llu built anew, %llu refitted as ever for want of room", (unsigned long long)tr_built, (unsigned long long)tr_kept);
+    k += snprintf(s + k, sizeof s - (size_t)k, "\n");
     for (int i = 0; i < tr_n; i++) {
         const struct tr_way *const way = &tr_ways[i];
-        const int lost = atomic_load(&way->lost);
-        hf_sag("[winmac-trial]   %-24s lost %d in %.1f s | %llu programs traced rays, %llu right behind the option, %llu first of their encoder%s\n", way->name, lost, way->ns / 1e9, way->rays, way->behind,
-               way->first, i && tr_out() && lost >= tr_out() ? " | out" : "");
+        const struct tr_count *const l = &way->late, *const e = &way->early;
+        k += snprintf(s + k, sizeof s - (size_t)k, "[winmac-trial]   %s: dropouts %d (%d without an error) in %.1f s and %llu pictures; in the first second of its turns %d (%d) in %.1f s and %llu pictures | "
+                      "%llu programs traced rays, %llu right behind the option, %llu first of their encoder%s\n", way->name, l->lost, l->quiet, l->ns / 1e9, (unsigned long long)l->pictures, e->lost, e->quiet,
+                      e->ns / 1e9, (unsigned long long)e->pictures, (unsigned long long)way->rays, (unsigned long long)way->behind, (unsigned long long)way->first, tr_is_out(i) ? " | out" : "");
     }
+    snprintf(s + k, sizeof s - (size_t)k, "[winmac-trial] table %d ends\n", tr_tables);
+    hf_sag("%s", s);
+    tr_said = now_ns();
+}
+static void tr_end(void)                            // the title ends
+{
+    os_unfair_lock_lock(&tr_lock);
+    if (tr_n) tr_table("the end");
+    os_unfair_lock_unlock(&tr_lock);
 }
 static void tr_turns(unsigned bits)                 // whether orders take turns from here on: as the way says, or as WINMAC_M4_TURNS does
 {
@@ -144,37 +188,36 @@ static unsigned tr_begin(u64 submission)
 {
     tr_read();
     if (!tr_n) return (unsigned)rs_set();
+    os_unfair_lock_lock(&tr_lock);
     if (atomic_load(&hf_ohne_strahlen)) {           // an order that built structures was lost. The programs run on, but there is nothing for a ray to hit any more: no longer what is to be compared
-        tr_table();
-        hf_sag("[winmac-trial] rays are switched off since the last loss, so the trial ends here\n");
+        tr_table("rays are switched off since the last loss, so the trial ends here");
         tr_n = 0;
+        os_unfair_lock_unlock(&tr_lock);
         tr_turns(0);
         return (unsigned)rs_set();
     }
-    const u64 now = now_ns(), step = tr_seen ? now - tr_seen : 0;
+    const u64 now = now_ns(), step = tr_seen ? now - tr_seen : 0, pictures = atomic_load_explicit(&tm_bild, memory_order_relaxed);
+    const int counts = now - tr_rays_at < 250000000ull && step < 250000000ull && now >= tr_quiet;
     tr_seen = now;
-    if (now - tr_rays_at < 250000000ull && step < 250000000ull && now >= atomic_load(&tr_quiet)) { tr_ways[tr_at].ns += step; tr_turn += step; }
+    if (counts) {
+        struct tr_count *const c = tr_turn < 1000000000ull ? &tr_ways[tr_at].early : &tr_ways[tr_at].late;
+        c->ns += step;
+        c->pictures += pictures - tr_pictures;
+        tr_turn += step;
+    }
+    tr_pictures = pictures;
     if (tr_turn >= tr_beat) {
         tr_turn = 0;
-        atomic_store(&tr_told, 1);
         do {
-            if (++tr_pos == tr_n) {
-                tr_pos = 0;
-                for (int i = tr_n - 1; i > 0; i--) {
-                    tr_dice = tr_dice * 1664525u + 1013904223u;
-                    const int k = (int)((tr_dice >> 8) % (uint32_t)(i + 1)), other = tr_order[i];
-                    tr_order[i] = tr_order[k];
-                    tr_order[k] = other;
-                }
-            }
+            if (++tr_pos == tr_n) { tr_pos = 0; tr_mix(); }
             tr_at = tr_order[tr_pos];
-        } while (tr_at && tr_out() && atomic_load(&tr_ways[tr_at].lost) >= tr_out());
+        } while (tr_is_out(tr_at));
+        hf_sag("[winmac-trial] from submission %llu on: %s\n", (unsigned long long)submission, tr_ways[tr_at].name);
     }
-    if (atomic_exchange(&tr_told, 0)) tr_table();
-    atomic_store_explicit(&tr_of[submission & 1023].way, tr_at, memory_order_relaxed);
-    atomic_store_explicit(&tr_of[submission & 1023].into, tr_turn, memory_order_relaxed);
-    atomic_store_explicit(&tr_of[submission & 1023].submission, submission, memory_order_release);
+    if (now - tr_said >= TR_EVERY) tr_table("every five minutes");
+    tr_of[submission & 1023] = (typeof(*tr_of)){ submission, tr_at, tr_turn < 1000000000ull, counts };
     const unsigned bits = tr_ways[tr_at].bits;
+    os_unfair_lock_unlock(&tr_lock);
     tr_turns(bits);
     return bits & TR_START ? bits : (bits & ~(unsigned)RS_BITS) | (unsigned)rs_set();
 }
@@ -182,29 +225,56 @@ static unsigned tr_begin(u64 submission)
 static void tr_ray(int behind, int first)
 {
     if (!tr_n) return;
+    os_unfair_lock_lock(&tr_lock);
     struct tr_way *const way = &tr_ways[tr_at];
     way->rays++;
     way->behind += behind != 0;
     way->first += first != 0;
+    os_unfair_lock_unlock(&tr_lock);
     tr_rays_at = tr_seen;
 }
-static const char *tr_name(u64 submission)          // the way it went, for the log
+static void tr_add(int sign)                        // the dropout in tr_last. tr_lock is held
 {
-    if (!tr_n || atomic_load_explicit(&tr_of[submission & 1023].submission, memory_order_acquire) != submission) return "none";
-    return tr_ways[atomic_load_explicit(&tr_of[submission & 1023].way, memory_order_relaxed)].name;
+    struct tr_count *const c = tr_last.early ? &tr_ways[tr_last.way].early : &tr_ways[tr_last.way].late;
+    c->lost += sign;
+    if (tr_last.quiet) c->quiet += sign;
 }
-// The GPU has lost an order of this submission. On a handler's thread. Several fall together, so what comes within two seconds is the same loss.
-static void tr_lost(u64 submission, long reason)
+// The GPU stood still in an order of this submission. Several orders come back together then: they are one dropout. tr_lock is held.
+static void tr_dropout(u64 submission, const char *how, int quiet, int rank)
 {
-    if (!tr_n) return;
-    const u64 now = now_ns(), quiet = atomic_exchange(&tr_quiet, now + 2000000000ull);
-    if (now < quiet) return;
-    const int known = atomic_load_explicit(&tr_of[submission & 1023].submission, memory_order_acquire) == submission, i = known ? atomic_load_explicit(&tr_of[submission & 1023].way, memory_order_relaxed) : -1;
-    if (i < 0) { hf_sag("[winmac-trial] lost: submission %llu, too long ago to say which way it went\n", submission); return; }
-    const int lost = atomic_fetch_add(&tr_ways[i].lost, 1) + 1;
-    hf_sag("[winmac-trial] lost: submission %llu, the way was %s, its number %d (%s), %.1f s into its turn\n", submission, tr_ways[i].name, lost, er_name(reason) ?: "no reason given",
-           atomic_load_explicit(&tr_of[submission & 1023].into, memory_order_relaxed) / 1e9);
-    atomic_store(&tr_told, 1);
+    const u64 now = now_ns();
+    const int same = now < tr_quiet, known = tr_of[submission & 1023].submission == submission;
+    tr_quiet = now + 2000000000ull;
+    if (same && (!known || (tr_last.submission && (rank < tr_last.rank || (rank == tr_last.rank && submission >= tr_last.submission))))) return;
+    if (!known) { tr_last.submission = 0; tr_last.at = now; hf_sag("[winmac-trial] a dropout: submission %llu, too long ago to say which way it went\n", (unsigned long long)submission); return; }
+    const int again = same && tr_last.submission;
+    if (again) tr_add(-1);
+    tr_last = (typeof(tr_last)){ submission, now, tr_of[submission & 1023].way, tr_of[submission & 1023].early, quiet, rank };
+    tr_add(1);
+    const struct tr_way *const way = &tr_ways[tr_last.way];
+    hf_sag("[winmac-trial] a dropout%s: submission %llu (%s), the way was %s, its number %d%s\n", again ? ", and it was rather this one" : "", (unsigned long long)submission, how, way->name,
+           way->early.lost + way->late.lost, tr_last.early ? ", in the first second of a turn" : "");
+    tr_table("a dropout");
+}
+// An order is back, on a handler's thread. begun: on the GPU, 0: not known; now: the same clock.
+static void tr_back(u64 submission, int lost, long reason, double begun, double now)
+{
+    if (!tr_n || !(lost || (begun > 0 && now - begun >= TR_STOOD))) return;
+    char how[64];
+    if (lost) snprintf(how, sizeof how, "%s", er_name(reason) ?: "no reason given");
+    else snprintf(how, sizeof how, "no error, but back %.0f ms after it began", (now - begun) * 1e3);
+    os_unfair_lock_lock(&tr_lock);
+    // Without an error it says something only where rays were being traced: a menu or a covered window has long pauses of its own.
+    if (tr_n && (lost || (tr_of[submission & 1023].submission == submission && tr_of[submission & 1023].counts))) tr_dropout(submission, how, !lost, lost && (reason == 2 || reason == 3) ? 2 : 1);
+    os_unfair_lock_unlock(&tr_lock);
+}
+// The emergency brake ends the game, and this is the oldest submission that is still on the GPU. It counts, unless it belongs to a dropout just counted. No waiting for the lock: whoever holds it may be stuck.
+static void tr_brake(u64 submission)
+{
+    if (!tr_n || !os_unfair_lock_trylock(&tr_lock)) return;
+    if (submission && !(tr_last.at && now_ns() - tr_last.at < 15000000000ull)) tr_dropout(submission, "it never came back, and the game is ended", 1, 1);
+    else tr_table("the game is ended");
+    os_unfair_lock_unlock(&tr_lock);
 }
 
 // ---- the small program ----

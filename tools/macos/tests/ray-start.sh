@@ -1,6 +1,6 @@
 #!/bin/sh
 # What a program that traces rays starts behind (WINMAC_M4_RAY_START), and the ways that take turns (WINMAC_M4_TRIAL), tools/metal/bridge/ray-start.h. The bridge's own text with made-up commands, and a
-# book of what the chip was told. No GPU is asked for anything.
+# book of what the chip was told. No GPU is asked for anything. Three programs: how it begins and how dropouts are counted, where structures are built, and the barriers around their copies.
 set -eu
 root="$(cd "$(dirname "$0")/../../.." && pwd)"
 bridge="$root/tools/macos/metal-bridge.sh"
@@ -12,6 +12,7 @@ trap 'rm -f "$tmp"/check* "$tmp"/order* "$tmp"/batch*; rmdir "$tmp"' EXIT
 #import <Foundation/Foundation.h>
 #import <Metal/Metal.h>
 #include <assert.h>
+#include <os/lock.h>
 #include <stdarg.h>
 #include <stdatomic.h>
 typedef unsigned long long u64;
@@ -22,7 +23,7 @@ static _Atomic int hf_ohne_strahlen;
 static const char *er_name(long code) { return code == 3 ? "hang" : NULL; }
 static id<MTLDevice> device;
 static void make_resident(id<MTLAllocation> a) { (void)a; }
-static char said[1 << 16];
+static char said[1 << 18];
 OBJC
     sed 's/^static int rs_step(/static int real_step(/' "$root/tools/metal/bridge/ray-start.h"
     cat <<'OBJC'
@@ -118,53 +119,157 @@ static void hg_turns_set(int on) { turns_set = on; turns_n++; }
 static uint32_t dice = 7;
 static uint32_t any(uint32_t below) { dice = dice * 1664525 + 1013904223; return (dice >> 8) % below; }
 
-static void submission(u64 number, u64 ms, int rays) { now += ms * 1000000; (void)tr_begin(number); for (int i = 0; i < rays; i++) tr_ray(1, !i); }
+// A submission `ms` after the last one, with so many programs that trace rays, and a picture of its own.
+static void submission(u64 number, u64 ms, int rays) { now += ms * 1000000; tm_bild++; (void)tr_begin(number); for (int i = 0; i < rays; i++) tr_ray(1, !i); }
+static void back(u64 number, int lost, long reason, double ago) { const double t = now / 1e9; tr_back(number, lost, reason, ago ? t - ago : 0, t); }
+static int lost(int way) { return tr_ways[way].early.lost + tr_ways[way].late.lost; }
+static int all_lost(void) { int n = 0; for (int i = 0; i < tr_n; i++) n += lost(i); return n; }
+static int tables(void) { int n = 0; for (const char *s = said; (s = strstr(s, "[winmac-trial] table ")); s++) n += !strstr(s, " ends\n") || strstr(s, " ends\n") > strchr(s, '\n'); return n; }
+// Frames until the turn of `way` is at least `ns` old. Returns the number of the last submission.
+static u64 until(u64 n, int way, u64 ns)
+{
+    for (int i = 0; i < 100000; i++) { submission(++n, 16, 3); if (tr_at == way && tr_turn >= ns && now >= tr_quiet) return n; }
+    assert(0);
+    return n;
+}
 
 int main(int count, char **word)
 {
     @autoreleasepool {
+        if (count > 2 && !strcmp(word[1], "begin")) {       // which way comes first
+            now += (u64)atoi(word[2]) * 1000000;
+            submission(1, 0, 0);
+            printf("%s\n", tr_ways[tr_at].name);
+            return 0;
+        }
         if (count > 1 && !strcmp(word[1], "trial")) {       // asis, start1 and nooption, two seconds each
             u64 n = 0;
             int turns[3] = { 0 }, last = -1, lost_in = 0, orders = 0;       // last: the place in the round, another one with every turn
             char order[8] = "", before[8] = "";
             submission(++n, 0, 0);
-            for (int i = 0; i < 40; i++) submission(++n, 16, 0);     // a menu: no rays, no time
-            assert(tr_n == 3 && tr_ways[0].ns == 0 && tr_at == 0);
+            for (int i = 0; i < 40; i++) submission(++n, 16, 0);     // a menu: no rays, no time, no pictures
+            assert(tr_n == 3 && tr_at == tr_order[0]);
+            for (int i = 0; i < 3; i++) assert(!tr_ways[i].early.ns && !tr_ways[i].late.ns && !tr_ways[i].early.pictures);
             for (int i = 0; i < 3000; i++) {
                 submission(++n, 16, 3);
                 if (tr_pos != last) {
                     last = tr_pos;
                     turns[tr_at]++;
-                    if (tr_ways[2].lost < 3) {              // every round has each way once, and not always in the same order
+                    if (lost(2) < 3) {                      // every round has each way once, and not always in the same order
                         const size_t k = strlen(order);
                         order[k] = (char)('0' + tr_at); order[k + 1] = 0;
                         if (k == 2) { assert(strchr(order, '0') && strchr(order, '1') && strchr(order, '2')); orders += before[0] && strcmp(order, before); strcpy(before, order); order[0] = 0; }
                     }
                 }
-                if (tr_at == 0 && i % 400 == 50) { tr_lost(n, 3); tr_lost(n, 5); tr_lost(n - 1, 5); }   // three orders fall together: one loss
-                if (tr_at == 2 && lost_in != turns[2]) { lost_in = turns[2]; now += 2100000000ull; tr_lost(n, 3); }        // one a turn
+                if (tr_at == 0 && i % 400 == 50) { back(n, 1, 3, .1); back(n, 1, 5, .1); back(n + 1, 1, 5, .1); }   // three orders fall together: one dropout
+                if (tr_at == 2 && lost_in != turns[2]) { lost_in = turns[2]; now += 2100000000ull; back(n, 1, 3, .1); }        // one a turn
             }
-            assert(tr_ways[2].lost == 3 && turns[2] == 3);          // out after the third, and it gets no more turns
+            assert(lost(2) == 3 && turns[2] == 3);          // out after the third, and it gets no more turns
             assert(orders > 0);
-            assert(tr_ways[1].lost == 0 && turns[1] > 4 && turns[0] > 4);
-            assert(tr_ways[0].lost > 1 && tr_ways[0].lost < 9);     // the first one stays, whatever it loses
-            const double all = (tr_ways[0].ns + tr_ways[1].ns + tr_ways[2].ns) / 1e9;
-            assert(all < 48.1 && all > 48 - 2.1 * (tr_ways[0].lost + 3));   // the two seconds behind a loss do not count
-            assert(strstr(said, "nooption") && strstr(said, "| out") && strstr(said, "the way was asis, its number 1 (hang), ") && strstr(said, " s into its turn"));
-            tr_lost(n - 5000, 3);
+            assert(!lost(1) && turns[1] > 4 && turns[0] > 4);
+            assert(lost(0) > 1 && lost(0) < 9);             // the first one stays, whatever it loses
+            double all = 0;
+            u64 pictures = 0;
+            for (int i = 0; i < 3; i++) {
+                const struct tr_way *const w = &tr_ways[i];
+                all += (w->early.ns + w->late.ns) / 1e9;
+                pictures += w->early.pictures + w->late.pictures;
+                assert(w->early.ns <= (u64)turns[i] * 1016000000ull && w->early.ns >= ((u64)turns[i] - 1) * 900000000ull);      // of each turn the first second, but not where it was quiet
+            }
+            assert(all < 48.1 && all > 48 - 2.1 * (lost(0) + 3));               // the two seconds behind a loss do not count
+            assert(pictures * .016 > all - .1 && pictures * .016 < all + .1);   // and neither do their pictures
+            assert(strstr(said, "nooption") && strstr(said, "| out") && strstr(said, "the way was asis, its number 1") && strstr(said, "(hang), "));
             now += 3000000000ull;
-            tr_lost(n - 5000, 3);
+            back(n - 5000, 1, 3, .1);
             assert(strstr(said, "too long ago"));
             hf_ohne_strahlen = 1;
             submission(++n, 16, 3);
             assert(!tr_n && strstr(said, "the trial ends here"));
-            printf("ok: %d and %d turns, %d losses of the first way, the third way is out\n", turns[0], turns[1], tr_ways[0].lost);
+            printf("ok: %d and %d turns, %d dropouts of the first way, the third way is out\n", turns[0], turns[1], lost(0));
+            return 0;
+        }
+        if (count > 1 && !strcmp(word[1], "count")) {       // asis and calm, 30 seconds each, none is ever out: whose dropout is it, and is it one?
+            submission(1, 0, 0);
+            u64 n = until(1, 0, 5000000000ull);
+            assert(hf_at_end == tr_brake && !strcmp(tr_ways[1].name, "calm"));
+            back(n, 0, 0, .02);                             // an order like any other
+            back(n, 0, 0, 0);                               // one whose times are not known
+            back(n, 0, 0, .2);
+            assert(!all_lost());
+            // Reported ten seconds late and without an error, and those behind it with one, although they never stood: one dropout, without an error, of the way of the first
+            submission(++n, 16, 3); submission(++n, 16, 3);
+            n -= 2;
+            now += 10000000000ull;
+            back(n, 0, 0, 10.);
+            back(n + 1, 1, 5, .01); back(n + 2, 1, 5, .001);
+            assert(all_lost() == 1 && tr_ways[0].late.lost == 1 && tr_ways[0].late.quiet == 1 && tables() == 1);
+            n += 2;
+            // It is the turn of the other one by the time the error comes: the number of the submission says whose it was
+            n = until(n, 0, 29950000000ull);
+            const u64 asis = n;
+            n = until(n, 1, 100000000ull);
+            back(asis, 1, 3, .5);
+            assert(lost(0) == 2 && !lost(1) && tr_ways[0].late.lost == 2);
+            // The victim is told first, of the next way. Then the one that hung. It moves, and does not count twice
+            n = until(n, 0, 29950000000ull);
+            const u64 hung = n;
+            for (int w = 0; !w;) { submission(++n, 16, 3); w = tr_at == 1; }
+            back(n, 1, 5, .1);
+            assert(lost(1) == 1 && tr_ways[1].early.lost == 1);
+            back(hung, 1, 3, .6);
+            assert(!lost(1) && lost(0) == 3 && strstr(said, "it was rather this one"));
+            // An older one that only came back late does not take it from the one in which the GPU says it hung
+            back(hung - 1, 0, 0, .6);
+            assert(lost(0) == 3 && tr_ways[0].late.quiet == 1);
+            n = until(n, 1, 200000000ull);
+            back(n, 1, 3, .1);                              // in the first second
+            assert(tr_ways[1].early.lost == 1 && !tr_ways[1].late.lost);
+            // Where no rays are traced a late one says nothing, an error does
+            for (int i = 0; i < 200; i++) submission(++n, 16, 0);
+            back(n, 0, 0, 5.);
+            const int so_far = all_lost();
+            assert(so_far == 4);
+            back(n, 1, 2, .1);
+            assert(all_lost() == 5);
+            // A table every five minutes
+            const int before = tables();
+            now += 3000000000ull;
+            for (int i = 0; i < 40 * 625 / 10; i++) submission(++n, 16, 3);
+            const int soon = tables();
+            for (int i = 0; i < 300 * 63; i++) submission(++n, 16, 3);
+            assert(soon <= before + 1 && tables() >= before + 1 && tables() <= before + 2 && strstr(said, "(every five minutes)"));
+            // The emergency brake: the order that never came back counts, but not if it is the dropout that was just told
+            n = until(n, 1, 2000000000ull);
+            tr_brake(n);
+            assert(tr_ways[1].late.lost + tr_ways[1].early.lost + lost(0) == 6);
+            now += 6000000000ull;
+            tr_brake(n + 1);
+            assert(all_lost() == 6 && strstr(said, "(the game is ended)"));
+            tr_end();
+            char *end = NULL;
+            for (char *s = said; (s = strstr(s, "[winmac-trial] table ")); s++) if (strstr(s, "(the end)")) end = strstr(s, "(the end)") - 30 > said ? s : end;
+            assert(end && strstr(said, "(the end)"));
+            printf("ok: whose dropout it is. The last table:\n%s", strstr(strstr(said, "(the end)"), "\n") + 1);
             return 0;
         }
         if (count > 1 && !strcmp(word[1], "ways")) {
             submission(1, 0, 0);
             assert(tr_n == 3 && tr_ways[0].bits == 0 && tr_ways[1].bits == (TR_OPTION | TR_START | 5) && tr_ways[2].bits == (TR_START | TR_NO_CHAIN | 1));
             printf("ok: %s\n", getenv("WINMAC_M4_TRIAL"));
+            return 0;
+        }
+        if (count > 1 && !strcmp(word[1], "calm")) {        // calm is the sum of its words, turns are switched with the way, and only where it changes something
+            submission(1, 0, 0);
+            const unsigned calm = tr_ways[1].bits;
+            assert(tr_n == 4 && calm == tr_ways[2].bits && calm == (TR_ONE_QUEUE | TR_CUT | TR_STRICT | TR_NO_CHAIN | TR_NO_BATCH | TR_NO_LAZY | TR_REBUILD));
+            const int usual = getenv("WINMAC_M4_TURNS") != NULL;
+            u64 n = until(1, 0, 0);
+            assert(turns_set == (turns_n ? usual : -1));
+            n = until(n, 3, 0);
+            assert(usual ? turns_set == 0 && turns_n : !turns_n);
+            n = until(n, 0, 0);
+            assert(usual ? turns_set == 1 : !turns_n);
+            printf("ok: calm, and orders take turns %s\n", usual ? "but in noturns" : "never");
             return 0;
         }
         if (count > 1) {                                    // a list nobody can read
@@ -214,7 +319,13 @@ unset WINMAC_M4_RAY_START WINMAC_M4_TRIAL WINMAC_M4_TRIAL_OUT
 "$tmp/check"
 WINMAC_M4_TRIAL=2:asis,start1,nooption "$tmp/check" trial
 WINMAC_M4_TRIAL=2:asis,option+start5,start1+nochain "$tmp/check" ways
-for bad in 5 0:asis 5:asis,nonsense 5:start9 x:asis; do WINMAC_M4_TRIAL=$bad "$tmp/check" bad; done
+WINMAC_M4_TRIAL=30:asis,calm WINMAC_M4_TRIAL_OUT=0 "$tmp/check" count
+sum=onequeue+cut+strict+nochain+nobatch+nolazy+rebuild
+WINMAC_M4_TRIAL=2:asis,calm,$sum,noturns "$tmp/check" calm
+WINMAC_M4_TURNS=1 WINMAC_M4_TRIAL=2:asis,calm,$sum,noturns "$tmp/check" calm
+first="$(for i in 1 2 3 4 5 6 7 8 9 10 11 12; do WINMAC_M4_TRIAL=30:asis,calm "$tmp/check" begin $i; done | sort -u | tr '\n' ' ')"
+[ "$first" = "asis calm " ] || { echo "the first round always begins with $first"; exit 1; }
+for bad in 5 0:asis 5:asis,nonsense 5:start9 x:asis 5:asis,turns+noturns; do WINMAC_M4_TRIAL=$bad "$tmp/check" bad; done
 
 # The ways that change where structures are built: the bridge's own text once more, from the levers to the queues, with encoders, fences, events and queues that only write down what they are told. From that
 # follows what the GPU must have ended before each encoder begins, and that is compared.

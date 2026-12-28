@@ -14558,11 +14558,15 @@ static void *hf_schluss(void *arg)
     }
     return NULL;
 }
+static void (*hf_at_end)(u64 oldest);               // the submission of the oldest order that Metal 4's queues still have, 0: none (ray-start.h)
 static int hf_aus(const struct hf_auftrag *o, int n, u64 t, int v)   // the report after the brake's first line
 {
     HF_SCHLUSS();
     hf_zaehler();
     hf_flug(o, n, t, v, 1);
+    u64 oldest = 0;
+    for (int i = 0; i < n; i++) if (o[i].schlange < 2 && (!oldest || o[i].serie < oldest)) oldest = o[i].serie;
+    if (hf_at_end) hf_at_end(oldest);
     hf_sag("WINMAC-NOTBREMSE: Ende.\n");
     return 1;
 }
@@ -14919,9 +14923,9 @@ static void m4_commit_cb(id<MTL4CommandAllocator> al, id<MTL4CommandBuffer> cb, 
         const BOOL is_err = fb.error != nil;
         const int verloren = is_err || erh_played(serial, hf_bau);
         hf_ende(hf_platz, !verloren);
+        tr_back(teil_von, verloren, verloren ? er_code(fb.error) : 0, start, tl_now());
         if (verloren) {
             hf_fehler(teil_von, fb.error);
-            tr_lost(teil_von, er_code(fb.error));
             if (hf_weiter()) mk_lost(teil_von);
             if (hf_bau && hf_weiter() && !atomic_exchange(&hf_ohne_strahlen, 1))
                 fprintf(stderr, "winmac_metal: WEITER: rays hit nothing from now on, until the game is started again: submission %llu was lost, and it built ray tracing structures\n", teil_von);
@@ -22483,6 +22487,7 @@ static NTSTATUS archive_flush_entry(void *p)
         a->pending = 0;
 #if defined(__MAC_26_0)
         aw_bericht(1);
+        tr_end();
 #endif
         archive_flush("exit-call", a->timeout_ms ? a->timeout_ms : 10000, &a->ok, &a->dirty, &a->pending);
     }

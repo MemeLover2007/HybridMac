@@ -1462,8 +1462,10 @@ pub(crate) fn translate_root_view(va: u64) -> Option<Place> {
         }
     };
     let first_end = first + w.len;
+    // (A home that ends before `hi_limit` with nothing mapped behind it reaches as far as anything here. The step alone would do for
+    // the last one before such a gap, but what the title copies there has the home's address.)
     let at_home = if homes_on() { home(&map, va_u, 1, buf).map(|(p, _)| p) } else { None }
-        .filter(|p| p.id.is_some() && p.left >= hi_limit - va_u);
+        .filter(|p| p.id.is_some() && (p.left >= hi_limit - va_u || !map.contains_key(&(va_u + p.left))));
     // Fast path: this single wrap already reaches `hi_limit`, or no adjacent
     // wrap follows it. Use its existing wrap + page-table pair directly.
     let found = if at_home.is_some() {
@@ -5170,10 +5172,23 @@ mod tests {
         p
     }
 
+    /// Runs `test` without and with `WINMAC_FIND_KEPT=1`: what a thread keeps of an answer must go when the answer does.
+    fn kept_or_not(test: fn()) {
+        for kept in [false, true] {
+            super::super::kept::FORCED.set(Some(kept));
+            test();
+        }
+        super::super::kept::FORCED.set(None);
+    }
+
     /// What a player's Mac did all the time: a program has a root view of memory in no buffer, through a span over several steps, and
     /// the title copies to addresses behind it, elsewhere each time.
     #[test]
     fn copies_behind_a_root_view_in_no_buffer_have_its_address() {
+        kept_or_not(copies_behind_a_root_view);
+    }
+
+    fn copies_behind_a_root_view() {
         use super::super::given;
         let _one = given::alone();
         let Some(base) = four_steps("copies_behind_a_root_view_in_no_buffer_have_its_address", 4) else { return };
@@ -5240,6 +5255,10 @@ mod tests {
     /// What was given before the span was, and two spans over the same memory: there the bytes do have two addresses, and are known to.
     #[test]
     fn what_a_root_view_in_no_buffer_came_too_late_for_is_known_to_clash() {
+        kept_or_not(what_a_root_view_came_too_late_for);
+    }
+
+    fn what_a_root_view_came_too_late_for() {
         use super::super::given;
         let _one = given::alone();
         let Some(base) = four_steps("what_a_root_view_in_no_buffer_came_too_late_for_is_known_to_clash", 2) else { return };
@@ -5273,6 +5292,44 @@ mod tests {
         unwrap(base, 1 << 16);
         assert_eq!(translate(va(0x1_2000), 0x100).expect("wrapped").gpu, view.gpu);
         assert_eq!(clashes(va(0x1_2000), 0x2_0000), 0);
+        free_steps(base);
+    }
+
+    /// The last step before a gap: no other follows it, so the step alone would do for a root view there. One of the title's buffers
+    /// lies between it and the root view the span was made for.
+    #[test]
+    fn a_root_view_in_the_last_step_before_a_gap_has_the_address_of_the_copies() {
+        kept_or_not(a_root_view_in_the_last_step);
+    }
+
+    fn a_root_view_in_the_last_step() {
+        use super::super::given;
+        let _one = given::alone();
+        let Some(base) = four_steps("a_root_view_in_the_last_step_before_a_gap_has_the_address_of_the_copies", 4) else { return };
+        let va = |at: u64| base as u64 + at;
+        let (own, own_id) = (va(0x1_4000), 0x7007_0000usize);
+        crate::shadow::register(own_id, own, 0x1000);
+        let root = seen_from(va(0x80));
+        for at in [0x1_8000u64, 0x2_8000, 0x3_4000, 0x3_8000, 0x3_fff0] {
+            let copy = copied_to(va(at), 0x10);
+            assert_eq!((copy.handle, copy.gpu), (root.handle, root.gpu - 0x80 + at), "{at:#x}");
+            for _ in 0..2 {
+                let seen = seen_from(va(at));
+                assert_eq!((seen.gpu, seen.left as u64, seen.id), (copy.gpu, 0x4_0000 - at, root.id), "{at:#x}");
+            }
+        }
+        // One that writes: were it at another address than the copies, every barrier about everything would need the option.
+        let writes = translate_root_view(va(0x3_c000)).expect("wrapped");
+        mark_root_view(va(0x3_c000), writes.gpu, given::Use::RootWrites);
+        copied_to(va(0x3_c000), 0x100);
+        assert!(given::no_clash() && given::none());
+        // Memory comes behind it: the home does not reach as far as there is any now, and the view does.
+        unwrap(base + (3 << 16), 1 << 16);
+        let (root, short) = (seen_from(va(0x80)), seen_from(va(0x2_0080)));
+        assert_eq!((short.handle, short.left), (root.handle, 0x1_0000 - 0x80));
+        wrap(base + (3 << 16), 1 << 16);
+        assert_eq!(seen_from(va(0x2_0080)).left, 0x2_0000 - 0x80);
+        crate::shadow::unregister(own_id, own);
         free_steps(base);
     }
 

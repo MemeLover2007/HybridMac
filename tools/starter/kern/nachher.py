@@ -12,7 +12,8 @@ import time
 from . import haengt, optionen as o, rohlog, wache
 
 FARBE = re.compile(rb'\x1b\[[0-9;]*m')
-FERTIG = re.compile(rb'(?m)^(?:GPUCLOCK p (\d+) \d+ \d+ (\d+) |GPUCLOCK (g) |'+b'|'.join(map(re.escape, rohlog.LUECKEN))+rb')')     # g: Zwischenbilder (Frame generation), nie Teil der Bildrate
+# Nur was gut endete (die 1): Was die Karte verlor, war nie zu sehen (protokoll.py). g: Zwischenbilder (Frame generation), nie Teil der Bildrate
+FERTIG = re.compile(rb'(?m)^(?:GPUCLOCK p (\d+) \d+ \d+ (\d+) \d+ 1$|GPUCLOCK (g) \d+ \d+ \d+ \d+ \d+ 1$|'+b'|'.join(map(re.escape, rohlog.LUECKEN))+rb')')
 ERZEUGT = re.compile(rb'(?m)^GPUCLOCK g ')
 JEDER = re.compile(rb'(?m)^GPUCLOCK \w (\d+) \d+ [1-9]')          # jeder Auftrag, der auf der Karte lief, mit seinem Bild
 KEIN_HDR = re.compile(rb'(?m)^winmac_metal: HDR: off, (.+)$')

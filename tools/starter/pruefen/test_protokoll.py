@@ -1700,7 +1700,7 @@ class LangeSitzung(MitLauf):
         self.assertEqual((alt['left_out_MB'], alt['performance']), (s['left_out_MB'], s['performance']))
 
 
-class VerloreneBilder(unittest.TestCase):
+class VerloreneBilder(MitLauf):
     def test_was_die_karte_verliert_war_nicht_zu_sehen(self):
         """Endet die Anzeige eines Bildes mit einem Fehler, stand das vorige so lange: ein langer Abstand statt zwei gewoehnlicher. Ein verlorenes Zwischenbild ist keines"""
         def lesen(ohne):
@@ -1715,6 +1715,16 @@ class VerloreneBilder(unittest.TestCase):
         fehler, da = lesen({('p', 10), ('g', 15)})
         self.assertEqual((fehler, set(alles)-set(da), da[11], da[15], da[16]), (2, {10}, (80, 2), (40, 0), (40, 1)))
         self.assertEqual({n: w for n, w in da.items() if n not in (11, 15)}, {n: w for n, w in alles.items() if n not in (10, 11, 15)})
+
+    def test_die_meldung_nach_dem_spiel_sagt_dasselbe(self):
+        """Sie rechnet aus denselben Zeilen: Geht jedes 20. Bild verloren, fehlt es hier wie dort, und jedes 30. Zwischenbild auch"""
+        run = self.lauf(bilder=6000, stufe='medium', jedes=60, zwischen=1)
+        verloren = lambda m: m[0][:-1]+'0 3' if int(m[2]) % dict(p=20, g=30)[m[1]] == 0 else m[0]
+        (run/'Spiel.log').write_text(re.sub(r'(?m)^GPUCLOCK ([pg]) (\d+) .* 1$', verloren, (run/'Spiel.log').read_text()))
+        n, p = nachher.bildrate(run/'Spiel.log'), protokoll.lesen(Path(protokoll.packen(run, self.orte)['path']))[0]['performance']
+        self.assertEqual(((n['fps'], n['p99_ms']), (p['average_fps'], p['p99_ms'])), ((15.83, 120.),)*2)        # 19 von 20, und davor steht das vorige doppelt so lange
+        self.assertAlmostEqual(n['erzeugt_fps'], p['generated_fps'], 1)
+        self.assertAlmostEqual(n['erzeugt_fps'], 16.67*29/30, 1)
 
 
 class Gebremst(unittest.TestCase):

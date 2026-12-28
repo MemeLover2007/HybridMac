@@ -17,6 +17,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use windows_sys::Win32::Foundation::{
     EXCEPTION_ACCESS_VIOLATION, EXCEPTION_BREAKPOINT, EXCEPTION_ILLEGAL_INSTRUCTION,
     EXCEPTION_INT_DIVIDE_BY_ZERO, EXCEPTION_PRIV_INSTRUCTION, EXCEPTION_STACK_OVERFLOW, GetLastError, HMODULE,
+    SetLastError,
 };
 
 use windows_sys::Win32::System::Diagnostics::Debug::{
@@ -943,8 +944,12 @@ unsafe extern "system" fn handler(info: *mut EXCEPTION_POINTERS) -> i32 {
     if FATAL.contains(&code) {
         let to_file =
             code == EXCEPTION_BREAKPOINT && LOG_FIRST_CHANCE_BREAKPOINTS.load(Ordering::Relaxed);
-        // SAFETY: as above.
-        unsafe { report("first-chance exception", info, to_file) };
+        // SAFETY: as above, and plain calls: the title's last error stays as the fault found it.
+        unsafe {
+            let last_error = GetLastError();
+            report("first-chance exception", info, to_file);
+            SetLastError(last_error);
+        }
         // In an ARM64 Wine only, and then it does not come back.
         // SAFETY: as above; nothing is held here.
         unsafe { crate::raise_again::raise_again(info) };
@@ -960,8 +965,12 @@ unsafe extern "system" fn handler(info: *mut EXCEPTION_POINTERS) -> i32 {
 /// # Safety
 /// `info` comes from the system, for an exception being dispatched.
 pub unsafe fn report_unhandled(info: *const EXCEPTION_POINTERS) -> i32 {
+    // SAFETY: a plain query.
+    let last_error = unsafe { GetLastError() };
     // SAFETY: forwarded from the caller.
     if unsafe { crate::trap_returns::go_on(info) } {
+        // SAFETY: a plain call: what the title did before the call it goes on behind is still its last error.
+        unsafe { SetLastError(last_error) };
         return -1; // EXCEPTION_CONTINUE_EXECUTION
     }
     // SAFETY: as above.

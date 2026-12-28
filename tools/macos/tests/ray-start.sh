@@ -1,11 +1,14 @@
 #!/bin/sh
 # What a program that traces rays starts behind (WINMAC_M4_RAY_START), and the ways that take turns (WINMAC_M4_TRIAL), tools/metal/bridge/ray-start.h. The bridge's own text with made-up commands, and a
-# book of what the chip was told. No GPU is asked for anything. Three programs: how it begins and how dropouts are counted, where structures are built, and the barriers around their copies.
+# book of what the chip was told. No GPU is asked for anything. Three programs: how it begins and how dropouts are counted, where structures are built and what WINMAC_DRAIN_BEFORE waits for, and the
+# barriers around their copies.
 set -eu
 root="$(cd "$(dirname "$0")/../../.." && pwd)"
 bridge="$root/tools/macos/metal-bridge.sh"
 tmp="$(mktemp -d "${TMPDIR:-/tmp}/winmac-ray-start.XXXXXX")"
-trap 'rm -f "$tmp"/check* "$tmp"/order* "$tmp"/batch*; rmdir "$tmp"' EXIT
+trap 'rm -f "$tmp"/submit.text "$tmp"/check* "$tmp"/order* "$tmp"/batch*; rmdir "$tmp"' EXIT
+# What takes a submission to Metal 4. The older queues have the same commands once more, further down in the bridge
+sed -n '/^static NTSTATUS submit_metal4_impl(/,/^static NTSTATUS submit_metal4(/p' "$bridge" > "$tmp/submit.text"
 
 {
     cat <<'OBJC'
@@ -139,7 +142,7 @@ static int thrown_away(void)
 #define m4_drain_deferred_unresident_rt() ((void)0)
 #define m4_return_pair(al, cb) ((void)(al), (void)(cb))
 OBJC
-    sed -n '/^static NTSTATUS submit_metal4_impl(/,/^static NTSTATUS submit_metal4(/p' "$bridge" | sed -n '/^        if (!ok) {$/,/^        }$/p'
+    sed -n '/^        if (!ok) {$/,/^        }$/p' "$tmp/submit.text"
     cat <<'OBJC'
     return 1;
 }
@@ -365,7 +368,7 @@ int main(int count, char **word)
 }
 OBJC
 } > "$tmp/check.m"
-xcrun clang -fobjc-arc -Wall -Wextra -Wno-unused-function -Wno-unused-parameter -Wno-objc-method-access -mmacosx-version-min=26.0 -O1 -framework Foundation -framework Metal "$tmp/check.m" -o "$tmp/check"
+xcrun clang -fobjc-arc -Wall -Wextra -Wno-unused-function -Wno-unused-parameter -Wno-unused-variable -Wno-objc-method-access -mmacosx-version-min=26.0 -O1 -framework Foundation -framework Metal "$tmp/check.m" -o "$tmp/check"
 unset WINMAC_M4_RAY_START WINMAC_M4_TRIAL WINMAC_M4_TRIAL_OUT WINMAC_M4_TURNS
 WINMAC_M4_RAY_START=1 "$tmp/check"
 "$tmp/check" asks 0
@@ -389,7 +392,7 @@ first="$(for i in 1 2 3 4 5 6 7 8 9 10 11 12; do WINMAC_M4_TRIAL=30:asis,calm "$
 for bad in 5 0:asis 5:asis,nonsense 5:start9 x:asis 5:asis,turns+noturns; do WINMAC_M4_TRIAL=$bad "$tmp/check" bad; done
 
 # The ways that change where structures are built: the bridge's own text once more, from the levers to the queues, with encoders, fences, events and queues that only write down what they are told. From that
-# follows what the GPU must have ended before each encoder begins, and that is compared.
+# follows what the GPU must have ended before each encoder begins, and that is compared. It also follows what has ended when the processor goes on that has waited for the GPU (WINMAC_DRAIN_BEFORE).
 {
     cat <<'OBJC'
 #import <Foundation/Foundation.h>
@@ -418,7 +421,7 @@ static int has(const set *s, int i) { return s->w[i / 64] >> i % 64 & 1; }
 static void join(set *s, const set *t) { for (int i = 0; i < SET; i++) s->w[i] |= t->w[i]; }
 @interface Fence : NSObject { @public set done[2]; } @end                      // by queue: a fence holds only within one
 @implementation Fence @end
-@interface Event : NSObject { @public set done[256]; int given[256]; u64 most; } @end
+@interface Event : NSObject { @public set done[256]; int given[256]; u64 most; } @property u64 signaledValue; @end
 @implementation Event @end
 @interface Queue : NSObject { @public set got, before; int number; } @end      // all it got so far with what came before that; what an order it gets now has to wait for
 @implementation Queue @end
@@ -461,6 +464,9 @@ OBJC
     cat <<'OBJC'
 static void m4_note_completed_serial(u64 serial) { (void)serial; }
 static Fence *m4_fence, *m4_fence_comp, *m4_fence_r[2], *m4_fence_as;
+static set over;                                    // what the processor has waited for (WINMAC_DRAIN_BEFORE), and how often it did
+static int drains;
+static int hg_drained(Event *e, u64 v, u64 limit) { assert(v && v < 256 && e->given[v] && limit >= 1000000000ull); join(&over, &e->done[v]); drains++; return 1; }
 static void m4_commit_cb(id al, Order *o, u64 serial, int is_final, int fsr4, id scratch, id tlab, id rt, int unres, NSMutableArray *keep, int prof, int bb)
 {
     (void)al; (void)serial; (void)is_final; (void)fsr4; (void)scratch; (void)tlab; (void)rt; (void)unres; (void)keep; (void)prof; (void)bb;
@@ -468,14 +474,15 @@ static void m4_commit_cb(id al, Order *o, u64 serial, int is_final, int fsr4, id
     nq_block_jetzt = 0;
     assert(o->ended == 1);
     o->ended = 2;
-    const set at_start = q->before;
+    set at_start = q->before;
+    join(&at_start, &over);                         // the processor has waited for that before it hands this over
     for (Encoder *e in o->all) {
         const int n = e->number;
         before[n] = at_start; order_of[n] = orders; queue_of[n] = q->number;
-        for (Fence *f in e->waits) join(&before[n], &f->done[q->number]);
+        for (Fence *f in e->waits) { assert((f == nq_fence) == (q == second)); join(&before[n], &f->done[q->number]); }        // each queue has fences of its own
         set with = before[n];
         put(&with, n);
-        for (Fence *f in e->tells) join(&f->done[q->number], &with);
+        for (Fence *f in e->tells) { assert((f == nq_fence) == (q == second)); join(&f->done[q->number], &with); }
         join(&q->got, &with);
     }
     orders++;
@@ -511,18 +518,29 @@ static MTLStages m4_queue_dirty;
 #define VA_ANFANG() do { } while (0)
 #define VA_ZAEHLE(place, vis) do { } while (0)
 #define M4_END_RENDER do { } while (0)
-static _Atomic u64 m4_lazy_bar_elided_n;
+static _Atomic u64 m4_lazy_bar_elided_n, m4_cb_split_sync_n, m4_cb_split_cut_n, m4_cb_split_cut_ev_n;
+#define m4_cb_split_diag_on() 0
+#define hg_waited(event, value, limit) assert(0)    // there are no presents here
+static int cut_event;                               // WINMAC_M4_K_DRAIN_EVENT
+#define m4_k_drain_event_on() cut_event
+static id device;
+static Event *m4_drain_event, *m4_cut_event, *m4_pres_done_event;
+static u64 m4_drain_val, m4_cut_val, m4_pres_inflight_ov, m4_pres_inflight_ov_parent;
+static u64 now_ns(void) { return 0; }
 OBJC
+    grep '^    K_DRAIN = ' "$bridge" | sed 's/^ *\(K_DRAIN = [0-9]*\).*/enum { \1 };/'
     # The macros without what is only for time marks
     sed -n '/^#define M4_END_COMPUTE do {/,/^        } while (0)$/p; /^#define M4_COMPUTE do {/,/^        } while (0)$/p; /^#define NQ_ENDE(/,/^        } while (0)$/p; /^#define NQ_TEILEN(/,/^        } while (0)$/p; /^#define NQ_BEGINN(/,/^        } while (0)$/p' "$bridge" |
         sed '/if (prof_slot >= 0.*{ \\$/,/^                } \\$/d; /^            prof_c_/d; s/^\(.*\)uint8_t _nb_a.*$/            (void)0; \\/; /prof_c_orig_pipe = _nb_o/d; s/^                u64 _nb_o.*$/                (void)0; \\/'
     cat <<'OBJC'
-// A stream: B a build, C a copy of positions for one, D a program that traces no rays, R one that does, P a pass that draws, ";" the end of a submission. ways: of each submission. free: the chain lets
-// copies go without a wait (kt_frei), and here none of them ever needs one.
+// A stream: B a build, C a copy of positions for one, D a program that traces no rays, R one that does, P a pass that draws, ";" the end of a submission. W: here the processor waits until all of it is done
+// (WINMAC_DRAIN_BEFORE), w: here the order is only cut (":cut", with WINMAC_M4_K_DRAIN_EVENT in every other stream). ways: of each submission. free: the chain lets copies go without a wait (kt_frei),
+// and here none of them ever needs one.
 static int op_encoder[MOST], op_submission[MOST], ops;
 static char op_kind[MOST];
 static void run(const char *s, const unsigned *ways)
 {
+    const char *const all = s;
     encoders = orders = ops = 0;
     memset(before, 0, sizeof before);
     memset(&nb, 0, sizeof nb);
@@ -530,7 +548,9 @@ static void run(const char *s, const unsigned *ways)
     nq_queue = second; nq_da = 1; nq_offen = nq_block_jetzt = nq_hier = 0; nq_vor_n = nq_nach_n = 0; memset(nq_b, 0, sizeof nq_b);
     nq_vor = [Event new]; nq_nach = [Event new]; nq_fence = [Fence new];
     m4_fence = [Fence new]; m4_fence_comp = [Fence new]; m4_fence_r[0] = [Fence new]; m4_fence_r[1] = [Fence new]; m4_fence_as = [Fence new];
-    last_serial = 0;
+    m4_drain_event = [Event new]; m4_cut_event = [Event new];
+    m4_drain_val = m4_cut_val = last_serial = 0;
+    memset(&over, 0, sizeof over);
     for (int submission = 0; *s; submission++) {
         const unsigned rs_bits = ways[submission];
         const int use_qbar = 0, tbdr_ov = 0, m4_alias = 3, clear_compute = 0;
@@ -557,6 +577,21 @@ OBJC
         const int chain = nb_l.eigen && nb_l.an == 1 && !(rs_bits & TR_NO_CHAIN);
         for (; *s && *s != ';'; s++) {
             const char c = *s;
+            if (c == 'W' || c == 'w') {
+                const u64 len = 2, o[1] = { c == 'W' };
+                const int before_it = drains;
+                switch (K_DRAIN) {
+OBJC
+    sed -n '/^            case K_DRAIN: {$/,/^            case K_RT_SIZE: {$/p' "$tmp/submit.text" | sed '$d'
+    cat <<'OBJC'
+                }
+                assert(ok && drains == before_it + (c == 'W'));
+                for (int i = 0; i < ops; i++) {
+                    if (c == 'W' && !has(&over, op_encoder[i])) { printf("%s: the processor goes on ahead of %d (%c)\n", all, i, op_kind[i]); exit(1); }
+                    if (c == 'w' && cut_event) assert(queue_of[op_encoder[i]] || has(&m4_queue->before, op_encoder[i]));      // the main queue waits for itself there
+                }
+                continue;
+            }
             if (c == 'P') {                         // K_PASS: what the bridge does there with all stages, but for its programs
                 M4_END_COMPUTE;
                 Encoder *const e = [Encoder new];
@@ -604,6 +639,8 @@ int main(void)
             char s[100];
             const int n = 8 + (int)any(80);
             for (int i = 0; i < n; i++) s[i] = "CCBBDDRPP;"[any(10)];
+            for (int i = round % 3 ? 2 : 0; i--;) s[any((uint32_t)n)] = i ? 'W' : 'w';
+            cut_event = round % 2;
             s[n] = 0;
             for (int way = -1; way <= WORDS; way++) {                           // -1: as ever, to compare with; the last: another one for every submission
                 unsigned ways[101];
@@ -641,7 +678,6 @@ xcrun clang -fobjc-arc -Wall -Wextra -Wno-unused-function -Wno-unused-parameter 
 "$tmp/order"
 
 # "nobatch" and "nolazy": the bridge's own text for copies and decodings of positions and for the title's barriers, with an encoder that only writes down its barriers. What waited for what must still do so.
-sed -n '/^static NTSTATUS submit_metal4_impl(/,/^static NTSTATUS submit_metal4(/p' "$bridge" > "$tmp/batch.text"
 {
     cat <<'OBJC'
 #import <Foundation/Foundation.h>
@@ -730,7 +766,7 @@ static void run(const u64 *w, u64 words, unsigned rs_bits, int m4_alias)
     u64 prof_c_ops = 0, prof_c_dec = 0, prof_c_pos_cp = 0;
     struct { u64 n_rt_dec, n_rt_pos; } bb = { 0 };
 OBJC
-    sed -n '/^        const int rt_alone = /p; /^        const int rt_mega = /p; /^        const int rt_batch_v2 = /p; /^        const int lazy_bar = /p; /^        struct rt_run rt_run = /p' "$tmp/batch.text"
+    sed -n '/^        const int rt_alone = /p; /^        const int rt_mega = /p; /^        const int rt_batch_v2 = /p; /^        const int lazy_bar = /p; /^        struct rt_run rt_run = /p' "$tmp/submit.text"
     cat <<'OBJC'
     n_bars = ops = joined = 0;
     u64 at = 0;
@@ -739,7 +775,7 @@ OBJC
         const u64 header = w[at], kind = header & 0xffff, *o = w + at + 1, first = at;
         u64 len = (header >> 16) & 0xffff;
 OBJC
-    sed -n '/^            if (m4_alias >= 2) {$/,/^            }$/p' "$tmp/batch.text"
+    sed -n '/^            if (m4_alias >= 2) {$/,/^            }$/p' "$tmp/submit.text"
     cat <<'OBJC'
         const int bars_before = n_bars;
         MTLStages its = MTLStageDispatch;
@@ -747,8 +783,8 @@ OBJC
         case K_DISPATCH: VA_SPUELEN(); m4_c_dirty |= MTLStageDispatch; m4_c_used |= MTLStageDispatch; m4_c_wave_kind = M4_WAVE_NONE; break;
         case K_FILL: M4_FLUSH_PENDING_BAR(); M4_C_BARRIER(MTLStageBlit); m4_c_dirty |= MTLStageBlit; m4_c_used |= MTLStageBlit; its = MTLStageBlit; m4_c_wave_kind = M4_WAVE_NONE; break;
 OBJC
-    sed -n '/^            case K_RT_DECODE: {$/,/^            case K_RT_DIAG: {$/p; /^            case K_RT_POSITIONS: {$/,/^            case K_EXPAND_RECTS_INDIRECT: {$/p' "$tmp/batch.text" | sed '/case K_RT_DIAG: {$/d; /case K_EXPAND_RECTS_INDIRECT: {$/d; s/id<MTLBuffer>/Buffer/g; s/id<MTLComputePipelineState>/id/g'
-    sed -n '/^            case K_BARRIER: {$/,/^                if (re4 && va_mit/p' "$tmp/batch.text" | sed '$d'
+    sed -n '/^            case K_RT_DECODE: {$/,/^            case K_RT_DIAG: {$/p; /^            case K_RT_POSITIONS: {$/,/^            case K_EXPAND_RECTS_INDIRECT: {$/p' "$tmp/submit.text" | sed '/case K_RT_DIAG: {$/d; /case K_EXPAND_RECTS_INDIRECT: {$/d; s/id<MTLBuffer>/Buffer/g; s/id<MTLComputePipelineState>/id/g'
+    sed -n '/^            case K_BARRIER: {$/,/^                if (re4 && va_mit/p' "$tmp/submit.text" | sed '$d'
     cat <<'OBJC'
                 break;
             }

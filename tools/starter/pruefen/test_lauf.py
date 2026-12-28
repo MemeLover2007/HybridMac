@@ -1329,6 +1329,21 @@ class Gelernt(unittest.TestCase):
         self.assertEqual(self.lesen(self.gelernt/'early-pipelines.txt'), [60, 50, 51, 1, 0, 2])
         self.assertEqual(self.lesen(self.warm/kopie.LISTE), [0, 1, 2])
 
+    def test_was_ein_neuer_shader_ist(self):
+        """Was schon vorbereitet oder aufgehoben ist, zaehlt nicht noch einmal, ein gleicher Name in einem anderen Ordner schon, und halb Geschriebenes nie"""
+        ir = 'metal-cache-v1-f7/ir/'
+        for ordner, namen in ((self.warm, (ir+'ab/alt', 'shaders/x')), (self.gelernt, (ir+'ab/gemerkt', 'shaders/ab/y')),
+                              (self.lauf, (ir+'ab/alt', ir+'ab/gemerkt', ir+'ab/neu', ir+'alt', ir+'cd/neu', ir+'cd/halb.tmp.3', 'metal-cache-v1-f7/anderes', 'shaders/x', 'shaders/y', 'shaders/ab/y'))):
+            for name in namen:
+                (ordner/name).parent.mkdir(parents=True, exist_ok=True)
+                (ordner/name).write_text(ordner.name)
+        (self.lauf/'shaders/verweis').symlink_to(self.warm/'shaders/x')
+        self.schreiben(self.lauf, range(3))
+        self.assertEqual(sorted(kopie.neue_dateien(self.lauf, (self.warm, self.gelernt))), [ir+'ab/neu', ir+'alt', ir+'cd/neu', 'shaders/y'])
+        self.assertEqual(kopie.lernen(self.lauf, self.warm, self.gelernt), (4, ''))
+        self.assertEqual((kopie.lernen(self.lauf, self.warm, self.gelernt), (self.gelernt/ir/'ab/gemerkt').read_text()), ((0, ''), 'gelernt'))
+        self.assertEqual(len(kopie.neue_dateien(self.lauf, (self.warm, self.w/'gibt es nicht'))), 6)        # der allererste Start
+
     def test_nichts_neues_schreibt_nichts(self):
         self.assertEqual(self.neuer_lauf([2, 0])[1], (0, ''))
         self.assertFalse(self.gelernt.exists())

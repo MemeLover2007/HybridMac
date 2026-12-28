@@ -2,6 +2,7 @@
 # SPDX-FileCopyrightText: 2026 bobaknabe (https://github.com/TheHandsomeShr3k). Additional terms: NOTICE
 """Jeder Start spielt auf frischen Kopien: Wine-Profil, Spielstand und vorgewärmter Speicher. APFS legt sie als Klone an,
 das dauert Sekunden und kostet fast keinen Platz. Die Originale werden nie beschrieben."""
+import contextlib
 import ctypes
 import hashlib
 import os
@@ -82,14 +83,15 @@ def spielstand_dazu(quelle, profil, ziel, run):
 
 
 def neue_dateien(ordner, ausser=()):
-    """Vom Spiel gebaute Grafikprogramme in einem Speicher, die in keinem der Ordner `ausser` liegen."""
+    """Vom Spiel gebaute Grafikprogramme in einem Speicher, die in keinem der Ordner `ausser` liegen. Er hat rund 50.000 Dateien, und nach fast jedem Spiel wird
+    nachgesehen: Darum wird je Ordner einmal gefragt, was dort schon liegt, und nicht je Datei."""
     neu = []
     for d, _, namen in os.walk(ordner):
-        for name in namen:
-            p = Path(d)/name
-            rel = str(p.relative_to(ordner))
-            if NEU.fullmatch(rel) and not p.is_symlink() and not any((a/rel).exists() for a in ausser):
-                neu.append(rel)
+        hier, da = Path(d).relative_to(ordner), set()
+        for a in ausser:
+            with contextlib.suppress(FileNotFoundError, NotADirectoryError):
+                da.update(os.listdir(a/hier))
+        neu += [rel for rel in (str(hier/name) for name in namen if name not in da) if NEU.fullmatch(rel) and not (ordner/rel).is_symlink()]
     return neu
 
 

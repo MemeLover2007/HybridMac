@@ -298,7 +298,7 @@ class Wache(threading.Thread):
             else:
                 self.haenger = self.offen[1]
         if self.regel.bremse and not self.haenger:
-            self.haenger = 'emergency stop: '+self.regel.bremse[:260]
+            self.haenger = 'emergency stop: '+self.regel.bremse[:haengt.SATZ]
 
     def mitlesen(self, was, *mehr):
         """Geht beim Benchmark etwas schief, merkt der Schutz davon nichts: Er liest dann allein weiter."""

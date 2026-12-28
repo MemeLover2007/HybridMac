@@ -738,6 +738,13 @@ class Teilen(MitLauf):
                            ('Seit 9.0 s macht die Anzeige-Schlange nichts mehr, die Karte sonst schon: Es kommt kein Bild mehr. Das Spiel wird beendet (Code 97).',
                             'no picture came for 9.0 s, though the graphics chip did all else. The game was ended (code 97).')):
             self.assertEqual(bericht.auf_englisch('emergency stop: WINMAC-NOTBREMSE: '+satz), 'emergency stop: '+soll)
+        # Der laengste davon kommt auch durch die Wache ganz an. Bei 260 Zeichen abgeschnitten, blieb hinten ein deutscher Rest stehen.
+        lang = ('WINMAC-NOTBREMSE: Seit 9999.9 s wird auf der Grafikkarte kein Auftrag mehr fertig, und am Fenster liegt es nicht, was immer der Treiber als Auslastung meldet (100 %). Aeltester Auftrag: '
+                'zweite Schlange (Strahlenbau), Abgabe 99999999, Art b, Bild 9999999. Das Spiel wird beendet (Code 97).')
+        regel = haengt.Haengt()
+        regel.zeile(lang.encode()+b'\n')
+        self.assertEqual(regel.blick(), 'the bridge stopped by itself: '+lang)
+        self.assertTrue(bericht.auf_englisch('emergency stop: '+regel.bremse[:haengt.SATZ]).endswith('kind b, frame 9999999. The game was ended (code 97).'))
         bruecke = (HIER.parents[1]/'macos/metal-bridge.sh').read_text(encoding='utf-8')
         for stueck in ('Seit %.1f s liegt ein Fehler der Grafikkarte vor (Code %ld%s, Abgabe %llu). Das Spiel wird beendet (Code 97).',
                        'Seit %.1f s macht die Anzeige-Schlange nichts mehr, die Karte sonst schon: Es kommt kein Bild mehr. Das Spiel wird beendet (Code 97).', 'Seit %.1f s wird auf der Grafikkarte kein Auftrag mehr fertig, %s (%d %%). ',

@@ -1437,7 +1437,7 @@ class Merker(Basis):
         run = self.w/'lauf'
         (run/'Spielkopie').mkdir(parents=True)
         (self.w/'spiel/probe_titel.exe').chmod(0)
-        with self.assertRaisesRegex(ValueError, 'sandbox'):
+        with self.assertRaisesRegex(ValueError, r"does not let the game read the game's own program \(probe_titel\.exe\), so nothing starts \(code 6\)"):
             zaun.bauen(run, self.lage, self.wahl)
         self.assertIn('does not let the starter read', self.lage.start_fehlt(self.wahl))
 
@@ -1451,7 +1451,7 @@ class Merker(Basis):
         zaun.bauen(run, self.lage, self.wahl)
         (run/'Spiel.sb').unlink()
         p.chmod(0)
-        with self.assertRaisesRegex(ValueError, r'sandbox .* \(code 6\)'):
+        with self.assertRaisesRegex(ValueError, r'read the fixes for water and fog \(korrekturen\.txt\), .* \(code 6\)'):
             zaun.bauen(run, self.lage, self.wahl)
 
 

@@ -13,7 +13,8 @@ from .umgebung import schattenliste
 NETZ = '(deny network-outbound (remote ip "*:*") (literal "/private/var/run/mDNSResponder"))(deny network-inbound (local ip "*:*"))'
 PROBE = '''set -eu
 verboten=$1; aussen=$2; innen=$3; shift 3
-for datei in "$@"; do [ -r "$datei" ] || exit 6; done
+n=0
+for datei in "$@"; do [ -r "$datei" ] || { echo "$n"; exit 6; }; n=$((n+1)); done
 if /bin/cat "$verboten" >/dev/null 2>&1; then exit 7; fi
 ( : > "$aussen" ) 2>/dev/null && exit 8
 : > "$innen"
@@ -76,17 +77,21 @@ def bauen(run, lage, wahl):
     aussen, innen = run/'zaun-offen', w/'bereit'
     muss(not aussen.exists() and not aussen.is_symlink(), 'Unexpected test file.')
     f = lage.orte.hybrid
-    probe = [f.so, f.exe, lage.orte.spiel_exe, lage.orte.msc]
+    probe = [('the graphics bridge', f.so), ('the program of the Hybrid', f.exe), ("the game's own program", lage.orte.spiel_exe), ("Apple's shader converter", lage.orte.msc)]
     if wahl['fsr4'] == 'on':
-        probe += sorted((lage.orte.fsr4/'build').glob('*/bindings.json'))[:1]
+        probe += [('the FSR 4 runtime', p) for p in sorted((lage.orte.fsr4/'build').glob('*/bindings.json'))[:1]]
     if lage.redstone:
-        probe.append(lage.redstone/'redstone.json')
-    probe += [p for p in (lage.orte.gepackt(), lage.orte.korrekturen) if p]
+        probe.append(('the files of AMD Redstone', lage.redstone/'redstone.json'))
+    probe += [(n, p) for n, p in (('the packed shader file', lage.orte.gepackt()), ('the fixes for water and fog', lage.orte.korrekturen)) if p]
     # Eine Datei, die gesperrt sein muss. Liegt das Repo ausserhalb der gesperrten Bereiche, nehmen wir die eigene pfade.json.
     verboten = next((p for p in (Path(__file__).resolve(), lage.orte.ordner/'pfade.json')
                      if any(p.is_relative_to(x) for x in ('/Users', '/Volumes', haus))), '/dev/null/nichts')
-    r = sp.run(args+['/bin/sh', '-c', PROBE, 'probe', str(verboten), str(aussen), str(innen), *map(str, probe)],
-               cwd=w, env=SYSENV, timeout=8)
+    r = sp.run(args+['/bin/sh', '-c', PROBE, 'probe', str(verboten), str(aussen), str(innen), *(str(p) for _, p in probe)],
+               cwd=w, env=SYSENV, timeout=8, stdout=sp.PIPE, text=True)
+    if r.returncode == 6:           # Woran es liegt, steht nur hier: Alle Dateien sind da, sonst waere der Start schon vorher abgelehnt worden
+        wer, wo = probe[int(r.stdout)]
+        muss(False, 'macOS does not let the game read %s (%s), so nothing starts (code 6). If the file lies on another drive or in a folder like Desktop or Downloads, '
+             'allow HybridMac to read there: System Settings, Privacy & Security, Files and Folders.' % (wer, wo.name))
     muss(r.returncode == 0 and innen.is_file() and not aussen.exists(),
          'The sandbox around the game does not work as expected (code %d), so nothing starts.' % r.returncode)
     return args

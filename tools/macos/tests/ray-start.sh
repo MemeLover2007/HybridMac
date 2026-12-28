@@ -146,6 +146,23 @@ OBJC
     cat <<'OBJC'
     return 1;
 }
+// The emergency brake ends the game, and the chip still has these: an older one that shows a picture, which is not of Metal 4, and three of the main and the second queue.
+#define HF_SCHLUSS() ((void)0)
+#define hf_zaehler() ((void)0)
+#define hf_flug(open, n, t, load, all) ((void)(t), (void)(load))
+OBJC
+    sed -n '/^struct hf_auftrag {/p; /^static int hf_aus(/,/^}/p' "$bridge"
+    cat <<'OBJC'
+static void brake(u64 oldest)
+{
+    struct hf_auftrag open[4];
+    memset(open, 0, sizeof open);
+    open[0].serie = oldest - 2; open[0].schlange = 2;
+    open[1].serie = oldest + 1;
+    open[2].serie = oldest; open[2].schlange = 1;
+    open[3].serie = oldest + 1; open[3].schlange = 1;
+    assert(hf_aus(open, 4, now, 100) == 1);
+}
 #define IS(commands, way, option, is) do { run(commands, way, option); if (strcmp(book, is)) { printf("line %d: %s with %d is %s, not %s\n", __LINE__, commands, way, book, is); return 1; } } while (0)
 // Is a program that traces rays right behind the option, that is, has nothing ended between the two?
 static int right_behind(void)
@@ -287,10 +304,10 @@ int main(int count, char **word)
             assert(soon <= before + 1 && tables() >= before + 1 && tables() <= before + 2 && strstr(said, "(every minute)"));
             // The emergency brake: the order that never came back counts, but not if it is the dropout that was just told
             n = until(n, 1, 2000000000ull);
-            tr_brake(n);
-            assert(tr_ways[1].late.lost + tr_ways[1].early.lost + lost(0) == 6);
+            brake(n);
+            assert(tr_ways[1].late.lost + tr_ways[1].early.lost + lost(0) == 6 && tr_last.submission == n);
             now += 6000000000ull;
-            tr_brake(n + 1);
+            brake(n + 1);
             assert(all_lost() == 6 && strstr(said, "(the game is ended)"));
             tr_end();
             char *end = NULL;

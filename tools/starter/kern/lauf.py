@@ -475,6 +475,7 @@ def starten(lage, wahl, saetze=(), melden=False, bench=None):
     with allein(orte):
         if nachholen(orte):
             wahl = dict(wahl, m5_shaders='off')         # gleich für diesen Start
+        wahl = umgebung.versuch_wahl(wahl, orte) if eigene else wahl        # so steht es dann auch im Protokoll
         aufraeumen(orte, drin=True)
         vorbedingungen(lage, wahl, bench)
         run = orte.laeufe/('%s_%s_%d' % (dt.datetime.now().strftime('%Y%m%d-%H%M%S-%f'), o.zeigen('version', wahl['version']), os.getpid()))

@@ -388,6 +388,13 @@ def karte(familie):
 # 'as-before' bis 'no-wake' nehmen zurueck, was mit 2026-12-27 fuer die Karte dazukam, alles zusammen oder ein Stueck: Seitdem setzt sie auf M4 Max viel oefter aus. Damit laesst sich
 # auf so einem Mac finden, woran es liegt. SCHRITTE nennt der Shader-Werkstatt, was sie weglassen soll (shader-werkstatt/schritte_aus.py), das braucht einmal "Make native"
 SCHRITTE = 'WINMAC_SHADER_STEPS_OFF'
+# Womit die Karte in 2026-12-26-6 lief: alles, was seitdem fuer sie dazukam und einen Schalter hat, so wie es damals war ('as-before'). Kommt wieder etwas dazu, das von selbst an ist, gehoert
+# es auch hierher, sonst sagt der Versuch nichts mehr. test_wie_am_26_dezember vergleicht die ganze Umgebung mit der von damals
+DAVOR = {'WINMAC_M4_VIS_ALIAS': '2', 'WINMAC_DRAIN_BEFORE': ABGEBEN, 'WINMAC_METAL_DIRECT_INDIRECT_COMPUTE': '1', 'WINMAC_METAL4_TBDR_OVERLAP': '1', 'WINMAC_M4_SHADOW_OVERLAP': '2',
+         SCHRITTE: 'fest,grenze,halb,licht,maske,netz,raute,spur', 'WINMAC_FSR4_WAYS': '',
+         **dict.fromkeys(('WINMAC_METAL_ATOMIC_ROOM', 'WINMAC_HAIR_ATOMIC64', 'WINMAC_M4_HANDOFF_GATE', 'WINMAC_M4_WAKE', 'WINMAC_M4_ROW_WAIT', 'WINMAC_M4_COUNTS_CLEAR',
+                          'WINMAC_M4_MARKS_AFTER_ERROR', 'WINMAC_SLOT_BULK', 'WINMAC_SLOT_LATE', 'WINMAC_CONSERVATIVE_RASTER', 'WINMAC_CLOUD_MOTION', 'WINMAC_WATER_FLOW',
+                          'WINMAC_METALFX_FG_DISPLAYS', 'WINMAC_METALFX_FG_MARKS', 'WINMAC_METALFX_FG_PACING'), '0')}
 VERSUCHE = {
     'wait': ({'WINMAC_DRAIN_BEFORE': WARTEN}, 'twice a frame the processor waits until the graphics chip has done everything it was given so far', 'about 1 ms a frame'),
     'no-wait': ({'WINMAC_DRAIN_BEFORE': ABGEBEN}, 'the processor does not wait for the graphics chip twice a frame', 'nothing, it saves about 1 ms a frame'),
@@ -403,10 +410,8 @@ VERSUCHE = {
     'clean': ({'WINMAC_M4_VIS_ALIAS': '0', 'WINMAC_METAL_DIRECT_INDIRECT_COMPUTE': '1', 'WINMAC_DRAIN_BEFORE': WARTEN, 'WINMAC_METAL_BUF_HEAP_MB': '256', 'WINMAC_M4_RT_ECKEN': '1'},
               'no barrier empties the caches of the graphics chip any more, and four other things are changed with that (docs/tuning.md)',
               'about 1 ms a frame, and parts of the picture may be out of date for a moment'),
-    'as-before': ({'WINMAC_M4_VIS_ALIAS': '2', 'WINMAC_DRAIN_BEFORE': ABGEBEN, 'WINMAC_METAL_DIRECT_INDIRECT_COMPUTE': '1', 'WINMAC_SLOT_BULK': '0', 'WINMAC_SLOT_LATE': '0',
-                   'WINMAC_M4_WAKE': '0', 'WINMAC_M4_HANDOFF_GATE': '0', 'WINMAC_CONSERVATIVE_RASTER': '0', 'WINMAC_CLOUD_MOTION': '0', 'WINMAC_WATER_FLOW': '0',
-                   SCHRITTE: 'fest,grenze,halb,licht,maske,netz,raute,spur'},
-                  'the graphics chip gets its work as in version 2026-12-26-6, without what came for it since', 'up to about 1 ms a frame, and 2 ms of processor time'),
+    'as-before': (DAVOR, 'the graphics chip gets its work as in version 2026-12-26-6. HDR, Anti-lag and AMD Redstone are off with it',
+                  'up to about 1 ms a frame, and 2 ms of processor time'),
     'alias': ({'WINMAC_M4_VIS_ALIAS': '2'}, 'more barriers empty the caches of the graphics chip, as before version 2026-12-27', 'nothing, an M5 does that anyway'),
     'tables': ({'WINMAC_SLOT_BULK': '0', 'WINMAC_SLOT_LATE': '0'}, 'every draw writes the tables of the shaders itself, as before version 2026-12-27',
                'about 2 ms of processor time a frame'),
@@ -418,6 +423,9 @@ VERSUCHE = {
 # Zwei davon sind nur fuer manche Chips, und winmac.exe muss es dort koennen: Familien, fuer wen, und woran man es dem Programm ansieht (hair_atomic.rs sagt, wem es das nicht gibt)
 NUR_FUER = {'mesh-passes': ((1007, 1008), 'M1 and M2', lambda exe: kennt(exe, 'WINMAC_M4_MESH_PASSES')),
             'atomic64': ((1008,), 'M2', lambda exe: not kennt(exe, 'the GPU family is below Apple9'))}
+# Was Bruecke, Programm und Werkstatt von selbst tun, wenn einer der Schalter aus VERSUCHE nicht in der Umgebung steht
+VON_SELBST = {SCHRITTE: '', 'WINMAC_M4_MESH_PASSES': '0', 'WINMAC_HAIR_ATOMIC64': '0', 'WINMAC_M4_ROW_WAIT': '1', 'WINMAC_M4_COUNTS_CLEAR': '1', 'WINMAC_M4_MARKS_AFTER_ERROR': '10',
+              'WINMAC_METALFX_FG_DISPLAYS': '1', 'WINMAC_METALFX_FG_MARKS': '1', 'WINMAC_METALFX_FG_PACING': '1'}
 
 
 def versuch_datei(orte):
@@ -444,9 +452,18 @@ def versuch_geht_nicht(name, lage):
 
 
 def versuch_schalter(name, lage):
-    """Was dieser Name auf diesem Mac umstellt. Bei den Schranken war nur auf M3 und M4 je etwas anderes als 1"""
-    return {} if versuch_geht_nicht(name, lage) else {
-        n: w for n, w in VERSUCHE.get(name, ({},))[0].items() if (n, w) != ('WINMAC_M4_VIS_ALIAS', '2') or familie(lage) == 1009}
+    """Was dieser Name auf diesem Mac umstellt. Bei den Schranken war nur auf M3 und M4 je etwas anderes als 1, und ab 24 GB war der Platz hinter kleinen Texturen auch am 26. Dezember da"""
+    if versuch_geht_nicht(name, lage):
+        return {}
+    war_so = [('WINMAC_M4_VIS_ALIAS', '2')]*(familie(lage) != 1009)+[('WINMAC_METAL_ATOMIC_ROOM', '0')]*((lage.geraet.get('ram_gib') or 0) >= 24)
+    return {n: w for n, w in VERSUCHE.get(name, ({},))[0].items() if (n, w) not in war_so}
+
+
+def versuch_wahl(wahl, orte):
+    """Die Wahl, mit der wirklich gespielt wird. HDR war am 26. Dezember ab Werk aus, Anti-lag und Redstone gab es nicht, und alle drei geben der Karte andere Arbeit"""
+    if versuch_gewaehlt(orte) != 'as-before':
+        return wahl
+    return dict(wahl, hdr='off', anti_lag='off', frame_generation='off' if wahl['frame_generation'] == 'redstone' else wahl['frame_generation'])
 
 
 NOCH_NICHT = ', but the shaders are not made for it yet'
@@ -462,8 +479,8 @@ def versuch_shader(name, orte):
 
 
 def versuch_text(name, schalter):
-    """Womit eine Sitzung lief, fuer Protokoll und Bericht: `versuch` aus ihren Angaben und ihre Schalter."""
-    return '%s: %s' % (name, ', '.join('%s=%s' % (n, schalter.get(n, 'unknown')) for n in VERSUCHE.get(name.replace(NOCH_NICHT, ''), ((),))[0]) or 'unknown') if name else ''
+    """Womit eine Sitzung lief, fuer Protokoll und Bericht: `versuch` aus ihren Angaben und ihre Schalter. Was dort fehlt, hat der Versuch auf diesem Mac nicht umgestellt."""
+    return '%s: %s' % (name, ', '.join('%s=%s' % (n, schalter[n]) for n in VERSUCHE.get(name.replace(NOCH_NICHT, ''), ((),))[0] if n in schalter) or 'unknown') if name else ''
 
 
 def versuch_satz(lage, angaben):
@@ -488,7 +505,7 @@ def knopfsymbole(wahl, lage):
 
 def bauen(wahl, lage, lauf=None):
     """(Umgebung, Angaben) fuer eine vollstaendige Wahl. Mit `lauf` (Ordner dieses Starts) ist sie startfertig."""
-    wahl = o.fertig(wahl)
+    wahl = versuch_wahl(o.fertig(wahl), lage.orte)
     konsole = 'series-s' if wahl['console'] == 's' else 'series-x'
     ich = pwd.getpwuid(os.getuid()).pw_name
     # LC_ALL=C: Wine meldet dem Spiel Englisch, egal in welcher Sprache der Mac ist, und die Bruecke liest und schreibt Zahlen mit Punkt. Das gilt, solange der
@@ -550,13 +567,12 @@ def bauen(wahl, lage, lauf=None):
             e.setdefault('WINMAC_METAL_ATOMIC_ROOM', platz_dahinter(lage.geraet.get('ram_gib')))
     e = {n: w for n, w in {**e, **karte(familie(lage))}.items() if w is not None}
     e['WINMAC_M4_VIS_ALIAS'] = eigener_wert or e['WINMAC_M4_VIS_ALIAS']
-    versuch = versuch_gewaehlt(lage.orte)
-    # Ohne Raytracing gibt es die zweite Schlange und seine Ecken nicht, und manches hat ein Mac ohnehin. Diese stehen sonst nicht in jeder Umgebung, dann sind sie aus
-    ist = {SCHRITTE: '', 'WINMAC_M4_MESH_PASSES': '0', 'WINMAC_HAIR_ATOMIC64': '0', **({'WINMAC_M4_RT_ECKEN': '0'} if 'WINMAC_METAL_RT' in e else {}), **e}
-    anders = {n: w for n, w in versuch_schalter(versuch, lage).items() if ist.get(n, w) != w}
-    e.update(anders)
     orte_eintragen(e, wahl, lage, lauf, bruecke)
     e.update(zwischenbilder(wahl, lage))
+    versuch = versuch_gewaehlt(lage.orte)       # nach allem, was ein Schalter sonst noch bekommt. Ohne Raytracing gibt es die zweite Schlange und seine Ecken nicht, und manches hat ein Mac ohnehin
+    ist = {**VON_SELBST, **({'WINMAC_M4_RT_ECKEN': '0'} if 'WINMAC_METAL_RT' in e else {}), **e}
+    anders = {n: w for n, w in versuch_schalter(versuch, lage).items() if ist.get(n, w) != w}
+    e.update(anders)
     e.update(SCHUTZ)
     e.update(lage.einmal('weiter', lambda: weiter(lage.orte.hybrid)))
     e.update(hanglog(lage))

@@ -1548,15 +1548,16 @@ class Werkstatt(unittest.TestCase):
         weiter, warten = ({'WINMAC_DRAIN_BEFORE': w} for w in ('4fb41636:cut', '4fb41636'))
         schranken, tafeln, gruppen = {'WINMAC_M4_VIS_ALIAS': '2'}, {'WINMAC_SLOT_BULK': '0', 'WINMAC_SLOT_LATE': '0'}, {'WINMAC_METAL_DIRECT_INDIRECT_COMPUTE': '1'}
         ganz, halb = ({'WINMAC_METAL4_TBDR_OVERLAP': w} for w in '01')
-        davor = dict(schranken, **weiter, **tafeln, **gruppen, WINMAC_M4_WAKE='0', WINMAC_M4_HANDOFF_GATE='0', WINMAC_CONSERVATIVE_RASTER='0',
-                     WINMAC_CLOUD_MOTION='0', WINMAC_WATER_FLOW='0', WINMAC_SHADER_STEPS_OFF='fest,grenze,halb,licht,maske,netz,raute,spur')
+        davor = dict(schranken, **weiter, **tafeln, **gruppen, **halb, WINMAC_M4_SHADOW_OVERLAP='2', WINMAC_SHADER_STEPS_OFF='fest,grenze,halb,licht,maske,netz,raute,spur', WINMAC_FSR4_WAYS='',
+                     **{'WINMAC_'+n: '0' for n in ('METAL_ATOMIC_ROOM', 'HAIR_ATOMIC64', 'M4_HANDOFF_GATE', 'M4_WAKE', 'M4_ROW_WAIT', 'M4_COUNTS_CLEAR', 'M4_MARKS_AFTER_ERROR', 'CLOUD_MOTION',
+                                                   'WATER_FLOW', 'CONSERVATIVE_RASTER', 'METALFX_FG_DISPLAYS', 'METALFX_FG_MARKS', 'METALFX_FG_PACING')})
         self.assertEqual({n: schalter for n, (schalter, _, _) in u.VERSUCHE.items()},
                          {'wait': warten, 'no-wait': weiter, 'wait-gpu': dict(weiter, WINMAC_M4_K_DRAIN_EVENT='1'), 'one-queue': {'WINMAC_M4_RT_QUEUE2': '0'},
                           'counts': gruppen, 'clean': dict(gruppen, **warten, WINMAC_M4_VIS_ALIAS='0', WINMAC_METAL_BUF_HEAP_MB='256', WINMAC_M4_RT_ECKEN='1'),
                           'as-before': davor, 'alias': schranken, 'tables': tafeln, 'rules': {'WINMAC_SHADER_STEPS_OFF': 'grenze,licht,maske,raute'},
                           'full-waits': ganz, 'part-waits': halb, 'mesh-passes': {'WINMAC_M4_MESH_PASSES': '1'}, 'no-wake': {'WINMAC_M4_WAKE': '0'},
                           'locks': {'WINMAC_HAIR_ATOMIC64': '0'}, 'atomic64': {'WINMAC_HAIR_ATOMIC64': '1'}})
-        for (name, (_, familie, _, _)), strahlen in itertools.product(MACS.items(), ('on', 'off')):
+        for (name, (_, familie, _, gb)), strahlen in itertools.product(MACS.items(), ('on', 'off')):
             with tempfile.TemporaryDirectory() as d:
                 lage, wahl = mac(name, ordner=d), dict(o.STANDARD, raytracing=strahlen, fsr4='off')
 
@@ -1580,15 +1581,20 @@ class Werkstatt(unittest.TestCase):
                 nichts.update({} if familie == 1008 else {'atomic64': 'nothing, it is only for M2'})
                 for versuch, (schalter, was, _) in u.VERSUCHE.items():
                     e, gilt, fenstersatz, benchmarksatz, text = stelle(versuch)
-                    # Die Schranken sind auf jedem anderen Chip noch die von davor, und die Ecken gibt es nur mit Raytracing
-                    eigene = {n: w for n, w in schalter.items() if (familie == M3 or (n, w) != ('WINMAC_M4_VIS_ALIAS', '2')) and (strahlen == 'on' or n != 'WINMAC_M4_RT_ECKEN')}
+                    # Die Schranken sind auf jedem anderen Chip noch die von davor, die Ecken gibt es nur mit Raytracing, eigene Wege durch FSR 4 nur mit ihm, und Platz hinter Texturen
+                    # bekommt erst seitdem, wer weniger als 24 GB hat
+                    eigene = {n: w for n, w in schalter.items() if (familie == M3 or (n, w) != ('WINMAC_M4_VIS_ALIAS', '2')) and (strahlen == 'on' or n != 'WINMAC_M4_RT_ECKEN') and
+                              n != 'WINMAC_FSR4_WAYS' and (n != 'WINMAC_METAL_ATOMIC_ROOM' or familie and familie < M5 and gb < 24) and
+                              ((n, w) != ('WINMAC_HAIR_ATOMIC64', '0') or n in dict(vorher[0]))}
                     voll = versuch+(', but the shaders are not made for it yet' if 'WINMAC_SHADER_STEPS_OFF' in schalter else '')
-                    self.assertEqual(dict(e), {**dict(vorher[0]), **(eigene if versuch not in nichts else {})}, (name, versuch))
+                    sonst = {n: w for n, w in vorher[0] if versuch != 'as-before' or not n.startswith('WINMAC_HDR')}      # HDR und Anti-lag sind dann aus, gleich was gewaehlt ist
+                    sonst.update({'WINMAC_ANTI_LAG': '0'} if versuch == 'as-before' else {})
+                    self.assertEqual(dict(e), {**sonst, **(eigene if versuch not in nichts else {})}, (name, versuch))
                     self.assertEqual((gilt, benchmarksatz), ('', []) if versuch in nichts else (voll, ['"%s" on trial' % voll]))
                     self.assertEqual([nichts.get(versuch, was) in s and ('Click "Make native" once' in s) == (voll != versuch) for s in fenstersatz], [True])
                     self.assertEqual(text, fenstersatz[0]+'\nThis counts from the next start of the game.\n')
                     self.assertTrue(stelle()[-1].startswith(fenstersatz[0]+'\n\n'))
-                    self.assertEqual(u.versuch_text(gilt, dict(e)), '' if versuch in nichts else voll+': '+', '.join('%s=%s' % (n, dict(e).get(n, 'unknown')) for n in schalter))
+                    self.assertEqual(u.versuch_text(gilt, dict(e)), '' if versuch in nichts else voll+': '+', '.join('%s=%s' % (n, dict(e)[n]) for n in schalter if n in dict(e)))
                 u.versuch_datei(lage.orte).write_text('something else')
                 self.assertEqual(list(stelle()[:4]), vorher)
                 stelle('wait')
@@ -1619,6 +1625,53 @@ class Werkstatt(unittest.TestCase):
                 a = u.bauen(o.STANDARD, lage)[1]
                 self.assertEqual((u.versuch_shader(name, lage.orte), a['versuch'], 'Make native' in u.versuch_satz(lage, a)),
                                  (soll, name and name+('' if soll else u.NOCH_NICHT), bool(name) and not soll), (da, name))
+
+    def test_wie_am_26_dezember(self):
+        """"trial as-before" gibt der Karte auf jedem Mac, was sie in 2026-12-26-6 bekam. Die Summen kommen aus dem Starter jener Fassung (9921af4): je Mac vier Umgebungen, mit und ohne
+        Raytracing und Zwischenbilder. Was es damals nicht gab, steht auf 0. Sonst sind nur der Ton und eine Zeile fuer das Protokoll anders, und die Werkstatt laesst jeden Schritt weg, den es
+        damals nicht gab. Was seitdem ohne Schalter repariert ist, bleibt"""
+        neu = {n for n, w in u.DAVOR.items() if w == '0' and n != 'WINMAC_METAL_ATOMIC_ROOM'} | {'WINMAC_ANTI_LAG'}
+        for name, soll in (('M1 16', 20906), ('M2 Max 32', 48151), ('M3 Pro 18', 27449), ('M4 16', 6196), ('M4 Max 48', 38442), ('M5 Pro 24', 27040)):
+            with tempfile.TemporaryDirectory() as d:
+                lage, ist = mac(name, ordner=d), []
+                u.versuch_datei(lage.orte).write_text('as-before')
+                for strahlen, bilder in itertools.product(('on', 'off'), repeat=2):
+                    e = u.bauen(dict(o.STANDARD, output='1440p', inner='game', raytracing=strahlen, frame_generation=bilder, log='off'), lage)[0]
+                    self.assertEqual({n: e.pop(n, '0') for n in neu}, dict.fromkeys(neu, '0'), name)
+                    self.assertEqual(e.pop('WINMAC_SHADER_STEPS_OFF'), u.DAVOR[u.SCHRITTE])
+                    ist.append({n: 'Ort' if v[:2] == 'Z:' or v.startswith('/') else v for n, v in e.items()
+                                if n not in ('USER', 'LOGNAME', 'WINMAC_LOG', 'WINMAC_ANTI_LAG_EXPLICIT') and not n.startswith('WINMAC_TON_')})
+                self.assertEqual(int(hashlib.sha256(json.dumps(ist, sort_keys=True).encode()).hexdigest(), 16) % 99991, soll, name)
+        kette = (HIER.parents[2]/'tools/shader-werkstatt/optimierer/kette.py').read_text(encoding='utf-8')
+        schritte = {*re.findall(r"(?m)^    '(\w+)': ", re.search(r'(?s)\nSCHRITTE = \{(.*?)\n\}', kette)[1])}
+        self.assertEqual(schritte-{*'adr entkette exakt exakt4 knapp konst marke need ordnung sprung teile zahl zaun zaun3'.split()}, {*u.DAVOR[u.SCHRITTE].split(',')})
+        # HDR, Anti-lag und Redstone sind aus, gleich was gewaehlt ist. MetalFX gab es schon, und bei jedem anderen Namen bleibt die Wahl, wie sie ist
+        with tempfile.TemporaryDirectory() as d:
+            lage = mac('M4 Max 48', ordner=d)
+            wahl = dict(o.STANDARD, hdr='on', anti_lag='on')
+            for name in u.VERSUCHE:
+                u.versuch_datei(lage.orte).write_text(name)
+                for art in ('off', 'on', 'redstone'):
+                    ist = u.versuch_wahl(dict(wahl, frame_generation=art), lage.orte)
+                    self.assertEqual(ist, dict(wahl, frame_generation=art) if name != 'as-before' else dict(wahl, hdr='off', anti_lag='off', frame_generation='on' if art == 'on' else 'off'))
+                    self.assertEqual(u.versuch_wahl(ist, lage.orte), ist)
+
+    def test_versuch_kommt_zuletzt(self):
+        """Er stellt auch um, was erst mit einem Ort in die Umgebung kommt: die schnelleren Wege durch FSR 4. Und wo ein frueheres winmac.exe die Tabellen nie am Stueck schreibt, aendert "tables" nichts"""
+        with tempfile.TemporaryDirectory() as d:
+            d = Path(d)
+            exe = d/'winmac.exe'
+            exe.write_text('MZ')
+            redstone_ordner(d)
+            lage = Lage(Orte(dict(hybrid=dict(exe=str(exe))), d), dict(geraet=geraet('M4 Max 48'), optionen={}))
+            lage.merker['fsr4_gemessen'] = {'chosen': ['in_once', 'net7']}
+            ist = []
+            with mock.patch.object(messlauf, 'satz', lambda _: ''):
+                for name in ('', 'as-before', 'tables'):
+                    u.versuch_datei(lage.orte).write_text(name)
+                    e, a = u.bauen(o.STANDARD, lage)
+                    ist.append((e.get('WINMAC_FSR4_WAYS'), 'WINMAC_SLOT_BULK' in e, bool(a['versuch'])))
+            self.assertEqual(ist, [('in_once,net7', False, False), ('', False, True), ('in_once,net7', False, False)])
 
     def test_platz_hinter_kleinen_texturen(self):
         """Nur bis M4, unter 16 GB gar nicht, und an fertigen Shadern vorbei: Mit und ohne den Schalter ist die Kennung der Werkstatt dieselbe. M5 und

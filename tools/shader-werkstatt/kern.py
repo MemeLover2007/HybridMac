@@ -42,7 +42,7 @@ NUR_FAHRT = re.compile(r'WINMAC_(OFFSCREEN\w*|PROBE_FINISH|KEYS|PAD_SCRIPT|HOST_
                        r'PIPELINE_LOG|PREWARM|PREBUILD\w*|WARM_\w+|METAL_IR_ONLY|METAL_COMPILE_MAX|M4_IR_CACHE_CAP|'
                        r'FENCE_SLEEP|OWN_EVENTS|METAL_LAZY_STEP_MB|VIEWED_ROLL|DRAW_LEAN|STREAM_ROOM|'      # weniger Arbeit fuer den Prozessor
                        r'SLOT_BULK|SLOT_LATE|'         # wann und wie die Tabellen der Shader geschrieben werden, nicht was darin steht
-                       r'M4_MESH_PASSES|'      # wo ein Durchgang endet
+                       r'M4_MESH_PASSES|M4_ROW_WAIT|M4_COUNTS_CLEAR|M4_MARKS_AFTER_ERROR|'      # wo ein Durchgang endet, wartet eine Reihe, ist der Zaehlerspeicher leer, und Zeitmarken nach einem Fehler
                        r'ECL_BARRIER|IND_ZEROS|RT_TF_SKIP|RT_COPY_SAFE|RT_TOP_SOUND|ONE_PAD|NATIVE_PADS|INPUT_GUIDE|HYBRID_MENU|ANTI_LAG\w*|INPUT_FRESH|FIRST_PERSON\w*|PROMPTS\w*|METAL_ATOMIC_ROOM|HDR\w*|'
                        r'RENDER_AT|FRAME_HZ\w*|M4_PROF_LOG|M4_PROF_TABLE|CONSERVATIVE_RASTER|'      # innere Groesse, Bildrate, und was noch einmal gezeichnet wird
                        r'M4_RT_ECKEN|M4_RT_NIE|'       # was von kaputten Ecken in die Raytracing-Strukturen kommt: eigene Programme der Bruecke, die hier nicht vorbereitet werden

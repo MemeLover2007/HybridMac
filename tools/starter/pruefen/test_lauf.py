@@ -612,17 +612,23 @@ class Weiter(Basis):
         self.assertEqual(start(), ('0', 0, []))
 
     def test_versuch_gilt_im_spiel(self):
-        """Was "trial" sagt, kommt beim Spiel an, und das Protokoll der Sitzung nennt es. Danach und nach "off" ist es wieder wie vorher"""
-        ist = []
-        for wort in ((), ('wait',), ('off',)):
+        """Was "trial" sagt, kommt beim Spiel an, und das Protokoll der Sitzung nennt es. Danach und nach "off" ist es wieder wie vorher. Mit "as-before" sind HDR und Anti-lag aus:
+        So steht es dann auch im Protokoll, und gespeichert bleibt die eigene Wahl"""
+        (self.w/'hybrid/probe.exe').write_text('exe WINMAC_CLOCK_START WINMAC_M4_ERHOLUNG WINMAC_HDR WINMAC_INPUT_FRESH')
+        ist, wahl = [], []
+        for wort in ((), ('wait',), ('as-before',), ('off',)):
             if wort:
                 self.assertEqual(self.rufen('trial', *wort)[0], 0)
             code, zeilen, run = self.starten(art='weiter')         # danach bleibt der Ordner der Sitzung liegen, bis das Protokoll gepackt ist
             self.assertEqual(code, 0, zeilen)
-            e = json.loads((run/'env.json').read_text())
+            e, gespielt, gemerkt = (json.loads(p.read_text()) for p in (run/'env.json', run/'Start.json', self.w/'zustand/auswahl.json'))
             text = json.loads(self.rufen('logs', 'pack', '--json')[1])['summary']
-            ist.append((e['WINMAC_DRAIN_BEFORE'], [z for z in text.split('\n') if z.startswith('On trial')]))
-        self.assertEqual(ist, [('4fb41636:cut', []), ('4fb41636', ['On trial   wait: WINMAC_DRAIN_BEFORE=4fb41636']), ('4fb41636:cut', [])])
+            ist.append((e['WINMAC_DRAIN_BEFORE'], [z[:47] for z in text.split('\n') if z.startswith('On trial')]))
+            wahl.append((e.get('WINMAC_HDR', '0'), e['WINMAC_ANTI_LAG'], *(x[n] for x in (gespielt['wahl'], gemerkt) for n in ('hdr', 'anti_lag'))))
+        self.assertEqual(ist, [('4fb41636:cut', []), ('4fb41636', ['On trial   wait: WINMAC_DRAIN_BEFORE=4fb41636']),
+                               ('4fb41636:cut', ['On trial   as-before, but the shaders are not m']), ('4fb41636:cut', [])])
+        wie_immer = ('1', '1', *['on']*4)
+        self.assertEqual(wahl, [wie_immer, wie_immer, ('0', '0', 'off', 'off', 'on', 'on'), wie_immer])
 
     def test_ohne_strahlen_geht_es_auch_weiter(self):
         """Der zweite Fehler traf Auftraege, die Strahlenstrukturen bauten: zwei Aussetzer, und danach steht da, dass die Strahlen seitdem fehlten"""

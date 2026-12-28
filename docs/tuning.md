@@ -448,7 +448,7 @@ cause, and our M5 Pro does it far too rarely for us to look for it here. If your
 see whether it matters.
 
 ```bash
-./Start.command trial no-wait    # or wait, wait-gpu, one-queue, counts, clean, as-before, alias, tables, rules, locks
+./Start.command trial no-wait    # or wait, wait-gpu, one-queue, full-waits, part-waits, mesh-passes, counts, clean, as-before, alias, tables, rules, no-wake, locks, atomic64
 ./Start.command trial            # says what holds, and what there is to try
 ./Start.command trial off        # back to what this Mac gets
 ```
@@ -459,13 +459,18 @@ see whether it matters.
 | `wait` | `WINMAC_DRAIN_BEFORE` without `:cut` | The processor waits at the place above | An M3 or M4 does that anyway. For another Mac that drops out | 0.97 ± 0.12 ms from one frame to the next, about 3 % |
 | `wait-gpu` | `WINMAC_DRAIN_BEFORE` with `:cut`, `WINMAC_M4_K_DRAIN_EVENT=1` | The same wait, but on the chip: it begins nothing new in the main queue before it is through with what it had there. The processor goes on | If `wait` helps, this may do as well, for nothing. In the original project it was not enough by itself: with it on, an M4 Max still dropped out | Nothing we could measure |
 | `one-queue` | `WINMAC_M4_RT_QUEUE2=0` | The ray tracing structures are built in the same queue of the chip as the rest of the frame. Otherwise a second queue builds them, and the two wait for each other | If your Mac still drops out with the wait. Another project had hangs on an M3 Ultra with two busy queues, and none with one. We do not expect much from it: in the dropouts we have looked at, only work of the main queue was lost | 0.85 ± 0.09 ms of the chip a frame |
-| `counts` | `WINMAC_METAL_DIRECT_INDIRECT_COMPUTE=1` | The pass is no longer parted before the chip reads how many groups a program has (see above) | M1 to M4 do that anyway, for the reason above. An M5 or newer, to compare | Nothing we could measure |
+| `full-waits` | `WINMAC_METAL4_TBDR_OVERLAP=0` | All of a pass waits for the ones ahead of it, not only its pixels (last heading) | M1 to M4 do that anyway. For an M5 or M6 that drops out | Not measured |
+| `part-waits` | `WINMAC_METAL4_TBDR_OVERLAP=1` | Many passes wait for the one ahead of them only with their pixels, as M1 to M4 did up to version 2026-12-28 | For an M1 to M4: what does the longer wait cost there, and are there more dropouts without it? | Nothing, an M5 does that anyway |
+| `mesh-passes` | `WINMAC_M4_MESH_PASSES=1` | **M1 and M2 only.** Draws with mesh shaders and other draws never share a pass. Where one follows the other the pass is parted, and its pictures are stored and loaded once more. No wait goes away | These two chips calculate mesh shaders beside the pass, they have nothing of their own for them. In another project M1 Pro, M1 Max, M2 Pro and M2 Max stood still in passes with both kinds, and with the pass parted where the kinds meet an M1 Pro went on for 13.5 minutes (reported there, one session). Its draws are not quite like ours, so this is a guess. The log of an M1 Max that stood still here ends in such passes, too | Not measured, and not on an M5: we have no M1 or M2 |
+| `counts` | `WINMAC_METAL_DIRECT_INDIRECT_COMPUTE=1` | The pass is not parted before the chip reads how many groups a program has (see above) | Every Mac does that by now, so it changes nothing. The name stays for those who still have it on | Nothing we could measure |
 | `clean` | `WINMAC_M4_VIS_ALIAS=0`, `WINMAC_METAL_DIRECT_INDIRECT_COMPUTE=1`, `WINMAC_DRAIN_BEFORE` without `:cut`, `WINMAC_METAL_BUF_HEAP_MB=256`, and with ray tracing `WINMAC_M4_RT_ECKEN=1` | No barrier empties the caches of the chip any more, the processor waits at the place above, buffers lie together in larger pieces, and broken corners of ray tracing triangles are repaired before they go into a structure | On an M4 Max the original WinMac had 29 errors of the chip in 2.8 minutes with the first switch at `1`, and none in 3.2 minutes with `0` (counted by a player there). **Nobody has played with all five together yet.** Parts of the picture may show old data, see the table for `WINMAC_M4_VIS_ALIAS` above | About 1 ms from one frame to the next, for the wait |
 | `as-before` | the three below, `WINMAC_DRAIN_BEFORE` with `:cut`, and `WINMAC_METAL_DIRECT_INDIRECT_COMPUTE=1`; `0` for `WINMAC_M4_WAKE`, `WINMAC_M4_HANDOFF_GATE`, `WINMAC_CONSERVATIVE_RASTER`, `WINMAC_CLOUD_MOTION` and `WINMAC_WATER_FLOW`; and four more steps of the optimizers are left out | The graphics chip gets its work as in version 2026-12-26-6, all of what came for it since is off | An M4 Max dropped out far more often with version 2026-12-27 than before (the numbers stand above). If it is not calmer with this, the reason is not in what came with that version | Up to about 1 ms of the chip a frame, and 2 ms of processor time |
 | `alias` | `WINMAC_M4_VIS_ALIAS=2` | More barriers empty the caches of the chip, as M3 and M4 had it before | One of three things that are new since then, to see which one it is. Only for M3 and M4, the others never had anything else | Nothing, an M5 does that anyway |
 | `tables` | `WINMAC_SLOT_BULK=0`, `WINMAC_SLOT_LATE=0` | Every draw writes the tables of the shaders itself again | The second of the three | About 2 ms of processor time a frame |
 | `rules` | `WINMAC_SHADER_STEPS_OFF` | "Make native" leaves out four steps of the optimizers: `grenze`, `licht`, `maske`, `raute` | The third of the three | Up to about 1 ms of the chip a frame |
+| `no-wake` | `WINMAC_M4_WAKE=0` | macOS is not made to look at the chip again when nothing has come back from it for 50 ms (section 6) | On M4 Max with version 2026-12-27, six dropouts were over after 125 to 144 ms, each 8 to 27 ms after we had asked macOS for the second time. Before that version they took 507 to 554 ms (counted in session logs). So asking changes how a dropout ends. This shows whether it also changes how often they come | Nothing, but a stop may last longer |
 | `locks` | `WINMAC_HAIR_ATOMIC64=0` | Hair, leaves and fences are drawn with locks again (next heading) | If hair is missing on your Mac, or leaves and fences have holes. We have not seen that | The chip can stand still again |
+| `atomic64` | `WINMAC_HAIR_ATOMIC64=1` | **M2 only.** Hair, leaves and fences are drawn with an instruction of the chip instead of locks (next heading) | M3 and newer do that anyway, and an M1 cannot. macOS 27.2 allows it on an M2 (read in it), but nobody has tried it there. If the version you have does not allow it on an M2, the answer says so. Click "Make native" once: until then the game makes these shaders while you play | Not measured, and not on an M5: we have no M2 |
 
 It holds from the next start on, also for the app, and changes no file in this folder. A new name takes the place of the one before. If a name changes nothing on your Mac, the
 answer says so. Shaders stay valid, but for `rules` and `as-before` "Make native" has to run once, and once more after `trial off`: the window says so, and so does the log as long as the shaders
@@ -475,6 +480,17 @@ are not the ones of the trial. The summary of the session log, the report and th
 with the same settings. The line `Dropouts` in the summary of the session log has the number. Where it happened every three minutes, 10 minutes without one are still chance one
 time in 20, 15 minutes one time in 100, 20 minutes one time in 400. One dropout during the trial is enough to know that this alone does not end them. The four minutes of
 the benchmark show what it costs, and say nothing about dropouts.
+
+### Hair, leaves and fences (`WINMAC_HAIR_ATOMIC64`)
+
+Here many thin layers lie over each other, and each pixel has to keep the nearest one.
+
+| Value | How | Who gets it |
+|---|---|---|
+| `0` | Programs that want to write the same pixel stand in line at a lock. On no chip before the M6 does Apple promise that such a line moves on. In 8 of 10 session logs from M4 Max some programs gave up waiting (counted), and in the original project an M3 Max stood still for 5 to 20 seconds | M1 and M2 |
+| `1` | The chip keeps the nearest one with an instruction of its own, and nobody waits. In that project an M3 Max then stood still for 0.55 seconds at most. The picture is the same bit for bit | M3 and newer |
+
+"Make native" makes these shaders once more after a change, the others stay.
 
 ## 6. Picture and speed
 

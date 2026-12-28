@@ -1418,7 +1418,9 @@ class Werkstatt(unittest.TestCase):
         """Den naechsten Wert je Bildpunkt behaelt die Grafikkarte erst ab einer bestimmten Familie mit einem eigenen Befehl, davor bleiben die Schloesser. Unser Programm und die
         Bruecke muessen dieselbe Grenze haben: Die Bruecke macht sonst keine Textur dafuer, oder Metal beendet das Spiel. Und kein Chip darunter bekommt den Schalter"""
         lesen = lambda p: (HIER.parents[2]/p).read_text(encoding='utf-8')
-        ab = int(re.search(r'const FAMILY: u32 = (\d+);', lesen('crates/winmac-gpu/src/hair_atomic.rs'))[1])
+        programm = lesen('crates/winmac-gpu/src/hair_atomic.rs')
+        ab = int(re.search(r'const FAMILY: u32 = (\d+);', programm)[1])
+        self.assertIn('Err("the GPU family is below Apple%d (WINMAC_METAL_GPU_FAMILY)")' % (ab-1000), programm)         # daran sieht "trial atomic64", ob ein M2 es darf (umgebung.py, NUR_FUER)
         self.assertIn('format != MTLPixelFormatRG32Uint || gpu_family < %d;' % ab, lesen('tools/macos/metal-bridge.sh'))
         for name, (_, familie, _, _) in MACS.items():
             e = u.bauen(dict(o.STANDARD, raytracing='off', fsr4='off'), mac(name))[0]
@@ -1541,17 +1543,19 @@ class Werkstatt(unittest.TestCase):
                     self.assertEqual((e, a['vorsicht']), (dict(normal, WINMAC_M4_VIS_ALIAS=wert), 'own'), (name, strahlen))
 
     def test_versuch(self):
-        """M3 und M4 warten ab Werk im Prozessor, sonst niemand. Mit "trial" stellt ein Tester auf jedem Mac genau das um, was dabeisteht, der naechste Name ersetzt den vorigen,
+        """Mit "trial" stellt ein Tester auf jedem Mac genau das um, was dabeisteht, der naechste Name ersetzt den vorigen,
         und "off" nimmt es zurueck. Dann ist die Umgebung wieder Zeichen fuer Zeichen die alte, und weder das Fenster noch der Benchmark sagen etwas davon"""
         weiter, warten = ({'WINMAC_DRAIN_BEFORE': w} for w in ('4fb41636:cut', '4fb41636'))
         schranken, tafeln, gruppen = {'WINMAC_M4_VIS_ALIAS': '2'}, {'WINMAC_SLOT_BULK': '0', 'WINMAC_SLOT_LATE': '0'}, {'WINMAC_METAL_DIRECT_INDIRECT_COMPUTE': '1'}
+        ganz, halb = ({'WINMAC_METAL4_TBDR_OVERLAP': w} for w in '01')
         davor = dict(schranken, **weiter, **tafeln, **gruppen, WINMAC_M4_WAKE='0', WINMAC_M4_HANDOFF_GATE='0', WINMAC_CONSERVATIVE_RASTER='0',
                      WINMAC_CLOUD_MOTION='0', WINMAC_WATER_FLOW='0', WINMAC_SHADER_STEPS_OFF='fest,grenze,halb,licht,maske,netz,raute,spur')
         self.assertEqual({n: schalter for n, (schalter, _, _) in u.VERSUCHE.items()},
                          {'wait': warten, 'no-wait': weiter, 'wait-gpu': dict(weiter, WINMAC_M4_K_DRAIN_EVENT='1'), 'one-queue': {'WINMAC_M4_RT_QUEUE2': '0'},
                           'counts': gruppen, 'clean': dict(gruppen, **warten, WINMAC_M4_VIS_ALIAS='0', WINMAC_METAL_BUF_HEAP_MB='256', WINMAC_M4_RT_ECKEN='1'),
                           'as-before': davor, 'alias': schranken, 'tables': tafeln, 'rules': {'WINMAC_SHADER_STEPS_OFF': 'grenze,licht,maske,raute'},
-                          'locks': {'WINMAC_HAIR_ATOMIC64': '0'}})
+                          'full-waits': ganz, 'part-waits': halb, 'mesh-passes': {'WINMAC_M4_MESH_PASSES': '1'}, 'no-wake': {'WINMAC_M4_WAKE': '0'},
+                          'locks': {'WINMAC_HAIR_ATOMIC64': '0'}, 'atomic64': {'WINMAC_HAIR_ATOMIC64': '1'}})
         for (name, (_, familie, _, _)), strahlen in itertools.product(MACS.items(), ('on', 'off')):
             with tempfile.TemporaryDirectory() as d:
                 lage, wahl = mac(name, ordner=d), dict(o.STANDARD, raytracing=strahlen, fsr4='off')
@@ -1563,14 +1567,17 @@ class Werkstatt(unittest.TestCase):
                     e, a = u.bauen(wahl, lage)
                     return list(e.items()), a['versuch'], [s for s in u.unterschiede(lage, a) if 'trial' in s], [s for s in benchmark.dazu(lage, a) if 'trial' in s], aus.getvalue()
                 *vorher, text = stelle()
-                self.assertEqual((vorher[1:], text.startswith('Nothing is on trial.\n'), [n+' ' in text for n in u.VERSUCHE]), (['', [], []], True, [True]*11), name)
-                self.assertEqual([dict(vorher[0]).get(n) for n in ('WINMAC_DRAIN_BEFORE', 'WINMAC_M4_K_DRAIN_EVENT', 'WINMAC_M4_RT_QUEUE2')],
-                                 [(warten if familie == M3 else weiter)['WINMAC_DRAIN_BEFORE'], '0', '1' if strahlen == 'on' else None])
-                # Was ein Mac ohnehin hat und was es ohne Raytracing nicht gibt, aendert nichts, und der Satz sagt es
-                nichts = {'wait' if familie == M3 else 'no-wait': 'nothing, this Mac does that anyway', **({'one-queue': 'nothing while ray tracing is off'} if strahlen == 'off' else {}),
-                          **({} if familie == M3 else {'alias': 'nothing, this Mac does that anyway'}),
-                          **({} if familie and familie >= M3 else {'locks': 'nothing, this Mac does that anyway'}),
-                          **({'counts': 'nothing, this Mac does that anyway'} if dict(vorher[0])['WINMAC_METAL_DIRECT_INDIRECT_COMPUTE'] == '1' else {})}
+                self.assertEqual((vorher[1:], text.startswith('Nothing is on trial.\n'), [n+' ' in text for n in u.VERSUCHE]), (['', [], []], True, [True]*16), name)
+                self.assertEqual([dict(vorher[0]).get(n) for n in ('WINMAC_M4_K_DRAIN_EVENT', 'WINMAC_M4_RT_QUEUE2')], ['0', '1' if strahlen == 'on' else None])
+                # Was ein Mac ohnehin hat, was es ohne Raytracing nicht gibt und was nur fuer andere Chips ist, aendert nichts, und der Satz sagt es
+                nichts = {n: 'nothing, this Mac does that anyway' for n in ('wait', 'no-wait', 'full-waits', 'part-waits', 'counts', 'locks')
+                          if all({'WINMAC_HAIR_ATOMIC64': '0', **dict(vorher[0])}[x] == w for x, w in u.VERSUCHE[n][0].items())}
+                self.assertEqual(('wait' in nichts)+('no-wait' in nichts), 1)
+                self.assertEqual(('full-waits' in nichts)+('part-waits' in nichts), 1)
+                nichts.update({'one-queue': 'nothing while ray tracing is off'} if strahlen == 'off' else {})
+                nichts.update({} if familie == M3 else {'alias': 'nothing, this Mac does that anyway'})
+                nichts.update({} if familie and familie < M3 else {'mesh-passes': 'nothing, it is only for M1 and M2'})
+                nichts.update({} if familie == 1008 else {'atomic64': 'nothing, it is only for M2'})
                 for versuch, (schalter, was, _) in u.VERSUCHE.items():
                     e, gilt, fenstersatz, benchmarksatz, text = stelle(versuch)
                     # Die Schranken sind auf jedem anderen Chip noch die von davor, und die Ecken gibt es nur mit Raytracing
@@ -1590,6 +1597,17 @@ class Werkstatt(unittest.TestCase):
                 self.assertFalse(u.versuch_datei(lage.orte).exists())
                 with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
                     stelle('both')
+        with tempfile.TemporaryDirectory() as d:        # zwei Namen gibt es erst, wenn das Programm es kann: Ein frueheres liest den einen Schalter gar nicht und lehnt den anderen auf einem M2 ab
+            for text, soll in (('MZ', ('', True)), ('MZ WINMAC_M4_MESH_PASSES', ('mesh-passes', True)), ('MZ the GPU family is below Apple9 (WINMAC_METAL_GPU_FAMILY)', ('', False))):
+                exe, ist = Path(d)/'winmac.exe', []
+                exe.write_text(text)
+                for name in ('mesh-passes', 'atomic64'):
+                    lage = Lage(Orte(dict(hybrid=dict(exe=str(exe))), Path(d)), dict(geraet=geraet('M2 Max 32'), optionen={}))
+                    u.versuch_datei(lage.orte).write_text(name)
+                    a = u.bauen(dict(o.STANDARD, raytracing='off', fsr4='off'), lage)[1]
+                    self.assertEqual('nothing, the version in use cannot do it on this Mac.' in u.versuch_satz(lage, a), not a['versuch'])
+                    ist.append(a['versuch'])
+                self.assertEqual((ist[0], bool(ist[1])), soll, text)
         with tempfile.TemporaryDirectory() as d:        # sind die Shader fuer den Versuch gemacht, sagt es niemand mehr. Danach muss die Werkstatt noch einmal heran
             lage, speicher = mac('M4 Max 48', ordner=d), Path(d)/'Warmcache'
             lage.orte.hybrid.warmcache = speicher

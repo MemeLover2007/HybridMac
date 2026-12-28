@@ -64,6 +64,21 @@ class Belege(unittest.TestCase):
             len(gesetzt), ', '.join(offen) or 'none', '; in files that Setup gets first: '+', '.join(spaeter) if spaeter else ''))
         self.assertEqual(offen, [])
 
+    def test_jeder_versuch_ist_echt_und_erklaert(self):
+        """Was "trial", `hanglog on` und `speedlog on` umstellen und was jeder Chip anders bekommt, liest jemand im Quelltext, und docs/tuning.md sagt, was es ist. Jeder Name hat dort
+        seine Zeile und steht im Beispiel darueber"""
+        text = lesen('crates', endung='.rs')+lesen('tools/macos', 'tools/metal/bridge')+lesen('tools/shader-werkstatt', endung='schritte_aus.py')
+        tuning = (REPO/'docs/tuning.md').read_text(encoding='utf-8')
+        schalter = sorted({*u.KARTE, *u.SPEEDLOG, *(n for x in u.VERSUCHE.values() for n in x[0])})
+        offen = [n for n in schalter if n not in text]
+        if offen == ['WINMAC_M4_MESH_PASSES']:      # die Seite des Programms dazu kommt aus einem anderen Zweig. Bis dahin sagt der Starter, dass es hier noch nicht geht (NUR_FUER)
+            print('nobody reads it yet, not checked: '+offen.pop())
+        self.assertEqual(offen, [])
+        self.assertEqual([n for n in schalter if '`'+n not in tuning], [])
+        beispiel = re.search(r'(?m)^\./Start\.command trial (\S+) +# or (.*)$', tuning)
+        self.assertEqual(sorted([beispiel[1], *beispiel[2].split(', ')]), sorted(u.VERSUCHE))
+        self.assertEqual(sorted(re.findall(r'(?m)^\| `([a-z0-9-]+)` \| ', tuning[beispiel.end():tuning.index('\n#', beispiel.end())])), sorted(u.VERSUCHE))
+
     def test_schutz_steht_in_der_bruecke(self):
         text = lesen('tools/macos', endung='metal-bridge.sh')
         self.assertEqual([n for n in (*SCHUTZ, *u.WEITER, 'WINMAC_SHADER_HINWEIS', *(z.decode() for z in (wache.URTEILT, wache.WEITER, wache.OHNE_STRAHLEN))) if n not in text], [])

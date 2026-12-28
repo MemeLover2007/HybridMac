@@ -321,7 +321,9 @@ def versuch_waehlen(args):
         return 0
     sagen('\nIf the graphics chip drops out now and then, you can try one of these. Nobody knows yet whether it helps.')
     for name, (schalter, was, kosten) in umgebung.VERSUCHE.items():
-        sagen('  ./Start.command trial %-10s %s. On an M5 Pro it costs %s. (%s)' % (name, was[0].upper()+was[1:], kosten, ' '.join('%s=%s' % x for x in schalter.items())))
+        nur = ' Only for %s.' % umgebung.NUR_FUER[name][1] if name in umgebung.NUR_FUER else ''
+        sagen('  ./Start.command trial %-11s %s.%s %s. (%s)' % (name, was[0].upper()+was[1:], nur, 'On an M5 Pro it costs '+kosten if kosten else 'Nobody has measured what it costs',
+                                                                ' '.join('%s=%s' % x for x in schalter.items())))
     return 0
 
 

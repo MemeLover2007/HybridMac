@@ -379,12 +379,13 @@ def karte(familie):
 
 
 # Fuer jemanden, dessen Grafikkarte ab und zu aussetzt: `starter.py trial NAME` stellt ab dem naechsten Start genau das hier anders, bis `trial off`. Ob etwas davon hilft, weiss
-# niemand: Auf unserem M5 Pro setzt die Karte nicht aus. Warum gerade diese, steht in docs/tuning.md. Name: ({Schalter: Wert}, was dann anders ist, was es kostet, gemessen
-# auf einem M5 Pro). Die ersten vier konnte die Bruecke schon vorher, die Arbeit der Karte bleibt in ihrer Reihenfolge, und kein Shader aendert sich. Die Karte wartet nur dann
-# selbst, wenn der Prozessor es nicht tut, darum hat das zwei.
+# niemand: Auf unserem M5 Pro setzt die Karte dafuer zu selten aus. Warum gerade diese, steht in docs/tuning.md. Name: ({Schalter: Wert}, was dann anders ist, was es auf einem
+# M5 Pro kostet; None = das hat noch niemand gemessen).
+# Bis 'mesh-passes' bleibt die Arbeit der Karte in ihrer Reihenfolge, und kein Shader aendert sich. Die Karte wartet nur dann selbst, wenn der Prozessor es nicht tut, darum hat das
+# zwei.
 # 'counts' und 'clean': Im urspruenglichen Projekt setzte die Karte eines M4 Max in kurzen Laeufen nicht mehr aus, als der eine oder der andere ihrer ersten zwei Schalter so stand
-# (Spieler haben es gemeldet). 'counts' haben M1 bis M4 inzwischen ohnehin. Alle fuenf zusammen hat noch niemand gefahren.
-# Die letzten vier nehmen zurueck, was mit 2026-12-27 fuer die Karte dazukam, alles zusammen oder ein Stueck: Seitdem setzt sie auf M4 Max viel oefter aus. Damit laesst sich
+# (Spieler haben es gemeldet). 'counts' hat inzwischen jeder Mac ohnehin (KARTE). Alle fuenf zusammen hat noch niemand gefahren.
+# 'as-before' bis 'no-wake' nehmen zurueck, was mit 2026-12-27 fuer die Karte dazukam, alles zusammen oder ein Stueck: Seitdem setzt sie auf M4 Max viel oefter aus. Damit laesst sich
 # auf so einem Mac finden, woran es liegt. SCHRITTE nennt der Shader-Werkstatt, was sie weglassen soll (shader-werkstatt/schritte_aus.py), das braucht einmal "Make native"
 SCHRITTE = 'WINMAC_SHADER_STEPS_OFF'
 VERSUCHE = {
@@ -393,7 +394,11 @@ VERSUCHE = {
     'wait-gpu': ({'WINMAC_DRAIN_BEFORE': ABGEBEN, 'WINMAC_M4_K_DRAIN_EVENT': '1'},
                  'twice a frame the graphics chip itself waits until it has done everything it was given so far, and not the processor', 'nothing we could measure'),
     'one-queue': ({'WINMAC_M4_RT_QUEUE2': '0'}, 'the ray tracing structures are built in the same queue as the rest of the frame, not in a second one', 'about 0.9 ms a frame'),
-    'counts': ({'WINMAC_METAL_DIRECT_INDIRECT_COMPUTE': '1'}, 'the pass is not parted any more before the graphics chip reads how many groups a program has',
+    'full-waits': ({'WINMAC_METAL4_TBDR_OVERLAP': '0'}, 'all of a pass waits for the ones ahead of it, not only its pixels', None),
+    'part-waits': ({'WINMAC_METAL4_TBDR_OVERLAP': '1'}, 'many passes wait for the one ahead of them only with their pixels, as up to version 2026-12-28',
+                   'nothing, an M5 does that anyway'),
+    'mesh-passes': ({'WINMAC_M4_MESH_PASSES': '1'}, 'draws with mesh shaders and other draws get passes of their own', None),
+    'counts': ({'WINMAC_METAL_DIRECT_INDIRECT_COMPUTE': '1'}, 'the pass is not parted before the graphics chip reads how many groups a program has',
                'nothing we could measure'),
     'clean': ({'WINMAC_M4_VIS_ALIAS': '0', 'WINMAC_METAL_DIRECT_INDIRECT_COMPUTE': '1', 'WINMAC_DRAIN_BEFORE': WARTEN, 'WINMAC_METAL_BUF_HEAP_MB': '256', 'WINMAC_M4_RT_ECKEN': '1'},
               'no barrier empties the caches of the graphics chip any more, and four other things are changed with that (docs/tuning.md)',
@@ -406,8 +411,13 @@ VERSUCHE = {
     'tables': ({'WINMAC_SLOT_BULK': '0', 'WINMAC_SLOT_LATE': '0'}, 'every draw writes the tables of the shaders itself, as before version 2026-12-27',
                'about 2 ms of processor time a frame'),
     'rules': ({SCHRITTE: 'grenze,licht,maske,raute'}, 'the shaders are made without four steps that came with version 2026-12-27', 'up to about 1 ms a frame'),
-    'locks': ({'WINMAC_HAIR_ATOMIC64': '0'}, 'hair, leaves and fences are drawn with locks again, as before version 2026-12-28-2',
-              'stops of up to half a second where many people are close, and it can stop the graphics chip')}
+    'no-wake': ({'WINMAC_M4_WAKE': '0'}, 'nobody makes macOS look at the graphics chip again when nothing has come back from it for a while', 'nothing, but a stop may last longer'),
+    'locks': ({'WINMAC_HAIR_ATOMIC64': '0'}, 'hair, leaves and fences are drawn with locks, as up to version 2026-12-28',
+              'stops of up to half a second where many people are close, and it can stop the graphics chip'),
+    'atomic64': ({'WINMAC_HAIR_ATOMIC64': '1'}, 'hair, leaves and fences are drawn with an instruction of the graphics chip instead of locks', None)}
+# Zwei davon sind nur fuer manche Chips, und winmac.exe muss es dort koennen: Familien, fuer wen, und woran man es dem Programm ansieht (hair_atomic.rs sagt, wem es das nicht gibt)
+NUR_FUER = {'mesh-passes': ((1007, 1008), 'M1 and M2', lambda exe: kennt(exe, 'WINMAC_M4_MESH_PASSES')),
+            'atomic64': ((1008,), 'M2', lambda exe: not kennt(exe, 'the GPU family is below Apple9'))}
 
 
 def versuch_datei(orte):
@@ -424,9 +434,19 @@ def versuch_gewaehlt(orte):
     return name if name in VERSUCHE else ''
 
 
-def versuch_schalter(name, familie):
-    """Was dieser Name auf diesem Chip umstellt. Bei den Schranken war nur auf M3 und M4 je etwas anderes als 1"""
-    return {n: w for n, w in VERSUCHE.get(name, ({},))[0].items() if (n, w) != ('WINMAC_M4_VIS_ALIAS', '2') or familie == 1009}
+def versuch_geht_nicht(name, lage):
+    """Warum dieser Name hier nichts aendern kann, '' = er kann"""
+    familien, wer, kann = NUR_FUER.get(name, ((familie(lage),), '', None))
+    if familie(lage) not in familien:
+        return ', it is only for '+wer
+    exe = lage.orte.hybrid.exe
+    return ', the version in use cannot do it on this Mac' if kann and exe and exe.is_file() and not lage.einmal(name, lambda: bool(kann(exe))) else ''
+
+
+def versuch_schalter(name, lage):
+    """Was dieser Name auf diesem Mac umstellt. Bei den Schranken war nur auf M3 und M4 je etwas anderes als 1"""
+    return {} if versuch_geht_nicht(name, lage) else {
+        n: w for n, w in VERSUCHE.get(name, ({},))[0].items() if (n, w) != ('WINMAC_M4_VIS_ALIAS', '2') or familie(lage) == 1009}
 
 
 NOCH_NICHT = ', but the shaders are not made for it yet'
@@ -453,7 +473,7 @@ def versuch_satz(lage, angaben):
         return ''
     schalter, was, _ = VERSUCHE[name]
     if not angaben['versuch']:
-        was = 'it changes nothing while ray tracing is off' if schalter.keys() <= GRUND['strahlen'].keys() else 'it changes nothing, this Mac does that anyway'
+        was = 'it changes nothing'+(versuch_geht_nicht(name, lage) or (' while ray tracing is off' if schalter.keys() <= GRUND['strahlen'].keys() else ', this Mac does that anyway'))
     elif angaben['versuch'].endswith(NOCH_NICHT):
         was += '. Click "Make native" once for that: until then the game uses the shaders you have'
     return 'You are trying "%s" against dropouts of the graphics chip: %s. "./Start.command trial off" goes back to what this Mac gets.' % (name, was)
@@ -531,9 +551,9 @@ def bauen(wahl, lage, lauf=None):
     e = {n: w for n, w in {**e, **karte(familie(lage))}.items() if w is not None}
     e['WINMAC_M4_VIS_ALIAS'] = eigener_wert or e['WINMAC_M4_VIS_ALIAS']
     versuch = versuch_gewaehlt(lage.orte)
-    # Ohne Raytracing gibt es die zweite Schlange und seine Ecken nicht, und manches hat ein Mac ohnehin. Zwei stehen sonst nirgends in der Umgebung, dann sind sie aus
-    ist = {SCHRITTE: '', **({'WINMAC_M4_RT_ECKEN': '0'} if 'WINMAC_METAL_RT' in e else {}), **e}
-    anders = {n: w for n, w in versuch_schalter(versuch, familie(lage)).items() if ist.get(n, w) != w}
+    # Ohne Raytracing gibt es die zweite Schlange und seine Ecken nicht, und manches hat ein Mac ohnehin. Diese stehen sonst nicht in jeder Umgebung, dann sind sie aus
+    ist = {SCHRITTE: '', 'WINMAC_M4_MESH_PASSES': '0', 'WINMAC_HAIR_ATOMIC64': '0', **({'WINMAC_M4_RT_ECKEN': '0'} if 'WINMAC_METAL_RT' in e else {}), **e}
+    anders = {n: w for n, w in versuch_schalter(versuch, lage).items() if ist.get(n, w) != w}
     e.update(anders)
     orte_eintragen(e, wahl, lage, lauf, bruecke)
     e.update(zwischenbilder(wahl, lage))

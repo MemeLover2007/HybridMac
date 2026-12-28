@@ -263,6 +263,8 @@ int main(void)
         device = [Device new];
         residency = (id)@"all of it";
         const int times = nh_times();
+        const char *const turns = getenv("WINMAC_M4_TURNS");
+        assert(hg_turns_on() == (hg_mode() == 2 && turns ? atoi(turns) : 0));
         NSObject *fence;
 
         // Two orders fail, the second closes the queue: with the switch there is soon a new one, and everybody gets what they wait for. The gate holds back what waits for a lost signal until that is told

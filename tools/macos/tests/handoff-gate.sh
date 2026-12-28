@@ -394,6 +394,14 @@ OBJC
     cat "$root/tools/metal/bridge/handoff-gate.h"
     echo 'static _Atomic int stands; static int wk_stands(u64 now) { (void)now; return atomic_load(&stands); }       // as wake.h says it'
     sed -n '/^static void m4_return_pair(/,/^}/p' "$root/tools/macos/metal-bridge.sh"
+    # Without made pictures the picture goes over the main queue itself: the two pieces of m4_present_native_impl() that hand it over.
+    echo 'static int m4_need_wait_m3, m4_q4_dirty; static u64 m4_handoff_val, m4_pres_done_val, m4_q4_pres_waited, m4_pres_inflight_ov, m4_pres_inflight_ov_parent;'
+    echo 'static id<MTLSharedEvent> m4_pres_done_event;'
+    sed -n '/^static inline void m4_wait_present_on_q4(/,/^}/p' "$root/tools/macos/metal-bridge.sh"
+    echo 'static void picture_on_main(id<MTLDrawable> drawable, id<MTL4CommandBuffer> cb, MTL4CommitOptions *co, int pace_ms) {'
+    awk '/^    m4_flush_residency\("present-m4"\);$/ { on = 1; next } on { print } on && /^    }$/ { exit }' "$root/tools/macos/metal-bridge.sh"
+    awk '/^        atomic_fetch_add\(&m4_pres_decouple_n, 1\);$/ { near = 1 } near && /^    } else {$/ { on = 1; next } on && /^    }$/ { exit } on { print }' "$root/tools/macos/metal-bridge.sh"
+    echo '}'
     cat <<'OBJC'
 static pthread_mutex_t submit_lock = PTHREAD_MUTEX_INITIALIZER;
 static unsigned seed;
@@ -407,24 +415,28 @@ static void ask(int q, int kind, int n, id event, u64 value) { assert(asks[q] < 
 static void wait_for(int q, id e, u64 v) { ask(q, WAIT, 0, e, v); hg_wait(queues[q], e, v); }
 static void tell(int q, id e, u64 v) { ask(q, TELL, 0, e, v); hg_tell(queues[q], e, v); }
 static int rays, some, left;                         // the next order of the main queue traces rays; any may (one in four); how many behind the last one that did wait too
+static Order *make(int q, int us)
+{
+    Order *o = [Order new];
+    o->number = ++number; o->us = us;
+    if (!q) {
+        if (some && !any(4)) rays = 1;
+        if (rays) hg_rays = 1;
+        o->turn = rays || left > 0;
+        left = rays ? 2 : left > 0 ? left - 1 : 0;
+        rays = 0;
+    }
+    orders++;
+    place_now = orders % PLACES;
+    line_now = (u64)place_now + 1;
+    slot_of[place_now] = o->slot = enter(q);
+    ask(q, HAND, number, nil, (u64)us);
+    return o;
+}
 static void hand(int q, int us)
 {
     @autoreleasepool {
-        Order *o = [Order new];
-        o->number = ++number; o->us = us;
-        if (!q) {
-            if (some && !any(4)) rays = 1;
-            if (rays) hg_rays = 1;
-            o->turn = rays || left > 0;
-            left = rays ? 2 : left > 0 ? left - 1 : 0;
-            rays = 0;
-        }
-        orders++;
-        place_now = orders % PLACES;
-        line_now = (u64)place_now + 1;
-        slot_of[place_now] = o->slot = enter(q);
-        ask(q, HAND, number, nil, (u64)us);
-        hg_hand(queues[q], (id)o, (id)@(number));
+        hg_hand(queues[q], (id)make(q, us), (id)@(number));
         if (!q && hg_turns_on()) ask(q, TELL, 0, hg_turn, hg_turn_n);
     }
 }
@@ -545,11 +557,23 @@ static void frames(int n, int lost, int slow, int cpu)
             }
         }
         if (open && !any(3)) { wait_for(0, nach, w); open = 0; }
-        if (any(4)) {                               // the picture on the old queue, often with a made one ahead of it
+        const unsigned way = any(8);
+        if (way < 4) {                              // the picture on the old queue, often with a made one ahead of it
             tell(0, m4_handoff_event, ++h);
             if (any(3)) { old_order(US(), m4_handoff_event, h, 0); old_order(US(), nil, 0, h + 1); }
             else old_order(US(), m4_handoff_event, h, h + 1);
             need = ++h;
+        } else if (way < 6) @autoreleasepool {      // or on the main queue itself: it waits for the old one and for the last picture, then for the next of the window, and shows it behind the order
+            m4_pres_done_event = (id)shown_e; m4_pres_done_val = p; m4_q4_pres_waited = seen;
+            m4_need_wait_m3 = need != 0; m4_handoff_val = need;
+            if (need) ask(0, WAIT, 0, m4_handoff_event, need);
+            if (seen < p) ask(0, WAIT, 0, shown_e, p);
+            ask(0, PICTURE, f + 1, nil, 0);
+            Order *const o = make(0, US());
+            picture_on_main((id)@(f + 1), (id)o, (id)@(number), f & 1 ? 5 : 0);
+            if (hg_turns_on()) ask(0, TELL, 0, hg_turn, hg_turn_n);
+            ask(0, SHOW, f + 1, nil, 0);
+            need = 0; seen = p;
         } else {                                    // or on a queue of its own
             tell(0, pres, ++p);
             wait_for(2, pres, p);
@@ -809,6 +833,8 @@ int main(int argc, char **argv)
     @autoreleasepool {
         seed = argc > 1 ? (unsigned)atoi(argv[1]) : 1;
         const int on = hg_mode() == 2;
+        const char *const turns = getenv("WINMAC_M4_TURNS");
+        assert(hg_turns_on() == (on && turns ? atoi(turns) : 0));
         if (hg_turns_on() > 1) { near_rays(); two_lost(); many(); assert(atomic_load(&along) > 0); return 0; }
         if (hg_turns_on()) { take_turns(); two_lost(); many(); return 0; }
         // One by one. Nothing in front and nothing to wait for: at once, on this thread.

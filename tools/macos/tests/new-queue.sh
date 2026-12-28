@@ -90,6 +90,7 @@ OBJC
     cat "$root/tools/metal/bridge/error-reason.h"
     sed -n '/^\/\/ ---- begin haenger_kopf/,/^\/\/ ---- end haenger_kopf/p' "$root/tools/macos/metal-bridge.sh"
     echo 'static void keep_resident(void) { }'
+    echo 'static u64 zt_letzter(void) { return 0; } static void zt_zurueck(u64 nr, int ja) { (void)nr; (void)ja; }'
     cat "$root/tools/metal/bridge/handoff-gate.h"
     sed -n '/^\/\/ ---- begin haenger_waechter/,/^\/\/ ---- end haenger_waechter/p' "$root/tools/macos/metal-bridge.sh" |
         sed '/^\/\/ ---- begin auslastung/,/^\/\/ ---- end auslastung/d'

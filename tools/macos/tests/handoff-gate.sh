@@ -75,6 +75,8 @@ static int hf_an(void) { return 1; }
 static _Atomic int held;
 static int hf_letzter(void) { return 7; }
 static void hf_zurueck(int place, int yes) { assert(place == 7); atomic_fetch_add(&held, yes ? 1 : -1); }
+static u64 zt_letzter(void) { return 9; }
+static void zt_zurueck(u64 line, int yes) { assert(line == 9); atomic_fetch_add(&held, yes ? 100 : -100); }
 OBJC
     cat "$root/tools/metal/bridge/handoff-gate.h"
     cat <<'OBJC'
@@ -125,7 +127,7 @@ int main(int argc, char **argv)
     order(4);
     order(8);
     usleep(30000);
-    assert(atomic_load(&enqueued) == 4 && atomic_load(&committed) == 3);
+    assert(atomic_load(&enqueued) == 4 && atomic_load(&committed) == 3 && atomic_load(&held) == 4 * 101);
     atomic_store(&reached, 6);
     settle(6);
     usleep(10000);
@@ -341,6 +343,9 @@ static _Atomic int back[PLACES];
 static int place_now = -1;
 static int hf_letzter(void) { const int p = place_now; place_now = -1; return p; }
 static void hf_zurueck(int place, int yes) { if (place >= 0) assert(atomic_exchange(&back[place], yes) == !yes); }
+static u64 line_now;
+static u64 zt_letzter(void) { const u64 n = line_now; line_now = 0; return n; }
+static void zt_zurueck(u64 line, int yes) { if (line) assert(atomic_load(&back[line - 1]) == yes); }       // the same order as above
 static os_unfair_lock m4_pool_lock = OS_UNFAIR_LOCK_INIT;
 static int m4_pool_n;
 static id m4_pool_alloc[64], m4_pool_cb[64];
@@ -368,6 +373,7 @@ static void hand(int q, int us)
         o->number = ++number; o->us = us;
         orders++;
         place_now = orders % PLACES;
+        line_now = (u64)place_now + 1;
         ask(q, HAND, number, nil, (u64)us);
         hg_hand(queues[q], (id)o, (id)@(number));
     }
@@ -379,6 +385,7 @@ static void old_order(int us, id waits, u64 value, u64 gives)
         o->number = ++number; o->us = us;
         orders++;
         place_now = orders % PLACES;
+        line_now = (u64)place_now + 1;
         if (value) { o->needs = waits; o->value = value; ask(3, WAIT, 0, waits, value); }
         ask(3, HAND, number, nil, (u64)us);
         if (gives) { o->tells = (id)m4_handoff_event; o->tell = gives; hg_gives = gives; ask(3, TELL, 0, m4_handoff_event, gives); }

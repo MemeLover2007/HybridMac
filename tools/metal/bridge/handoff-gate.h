@@ -40,9 +40,9 @@ enum { HG_ROOM = 512 };
 enum { HG_MAIN, HG_RAYS, HG_PRESENT, HG_OLD, HG_ROWS };
 static const char *const hg_name[HG_ROWS] = { "main queue", "ray queue", "present queue", "old queue" };
 enum { HG_WAIT, HG_TELL, HG_HAND, HG_ORDER, HG_REACH, HG_PICTURE, HG_SHOW };
-// One step. event, value: what HG_WAIT and HG_TELL are about, and what HG_ORDER waits for (0: nothing). what: the order, the residency set or the
-// drawable. place: the order's in hf_tab, -1: none. number: the value of m4_handoff_event that an HG_ORDER signals (0: none); for how many ms at least HG_SHOW shows the picture.
-struct hg_step { int kind, place; id queue, what, options; id<MTLSharedEvent> event; u64 value, number; };
+// One step. event, value: what HG_WAIT and HG_TELL are about, and what HG_ORDER waits for (0: nothing). what: the order, the residency set or the drawable. place: the order's in hf_tab, -1: none.
+// line: its number in the table for the log ([winmac-hang]), 0: none. number: the value of m4_handoff_event that an HG_ORDER signals (0: none); for how many ms at least HG_SHOW shows the picture.
+struct hg_step { int kind, place; id queue, what, options; id<MTLSharedEvent> event; u64 value, number, line; };
 static struct hg_step hg_row[HG_ROWS][HG_ROOM];
 // Steps that came into a row since the start, and those of them that are done. Whoever holds submit_lock writes the first, only the thread the second: where they are equal the row is empty, and the
 // thread is through with the last step of it.
@@ -179,6 +179,7 @@ static int hg_serve(int r, MTLSharedEventListener *listener) API_AVAILABLE(macos
         }
         if (s->kind == HG_HAND || s->kind == HG_ORDER) {
             hf_zurueck(s->place, 0);                 // before: it may come back, and its place be taken by another, before the commit returns
+            zt_zurueck(s->line, 0);
             atomic_fetch_sub(&hg_orders[r], 1);
         }
         if (s->kind == HG_HAND) atomic_store(&hg_handing, (__bridge const void *)s->what);
@@ -225,11 +226,12 @@ static void hg_give(int r, struct hg_step s) API_AVAILABLE(macos(26.0))
 {
     const int order = s.kind == HG_HAND || s.kind == HG_ORDER;
     s.place = order ? hf_letzter() : -1;
+    s.line = order ? zt_letzter() : 0;
     const u64 in = atomic_load(&hg_in[r]);
     if (hg_mode() < (r == HG_OLD ? 1 : 2) || (in == atomic_load(&hg_out[r]) && !hg_waits(&s)) || !hg_runs()) { hg_do(&s); return; }
     while (in - atomic_load(&hg_out[r]) >= HG_ROOM) usleep(200);
     if (s.kind == HG_ORDER) [(id<MTLCommandBuffer>)s.what enqueue];
-    if (order) { hf_zurueck(s.place, 1); atomic_fetch_add(&hg_orders[r], 1); }
+    if (order) { hf_zurueck(s.place, 1); zt_zurueck(s.line, 1); atomic_fetch_add(&hg_orders[r], 1); }
     hg_row[r][in % HG_ROOM] = s;
     atomic_store(&hg_in[r], in + 1);
     if (atomic_load(&hg_out[r]) == in) dispatch_semaphore_signal(hg_there);      // else the thread is not through with the row and sees it by itself

@@ -1979,11 +1979,13 @@ static id<MTLSharedEvent> m4_pres_done_event;
 // The kinds are those of the GPUCLOCK lines: 4 the last part of a submission, i a part before it, b a block of ray tracing structures, p a picture, g one that frame generation made; m is MetalFX.
 enum { ZT_ZEILEN = 128, ZT_ZEIGEN = 20, ZT_DANACH = 10, ZT_FEHLER = 4 };
 struct zt_warten { u64 naht, anzeige, alt; };       // a value of the other queue's event, a present, a value of the Metal 3 queue. 0: no new wait
-struct zt_zeile { u64 nr, serie, meldet; struct zt_warten w; double ab, von, bis; long fehler, grund; int schlange, offen, ohne_ende; char art; };
+// halt: the bridge still holds it back, no queue has got it (handoff-gate.h). offen, once copied: 0 finished, 1 the GPU has it, 2 the bridge.
+struct zt_zeile { u64 nr, serie, meldet; struct zt_warten w; double ab, von, bis; long fehler, grund; int schlange, offen, ohne_ende, halt; char art; };
 struct zt_bild { struct zt_zeile z[ZT_ZEILEN]; int n, ohne; double null; };
 static struct zt_zeile zt_tab[ZT_ZEILEN];
 static _Atomic u64 zt_nr, zt_stand[ZT_ZEILEN];      // of each line: its number twice, and 1 more while the order is open. 0: never used, 1: somebody writes to it, and nobody else does
 static u64 zt_naht;                                 // the newest value the main queue was told to wait for (submit_lock held)
+static __thread u64 zt_nr_neu;                      // the number zt_neu() gave out last on this thread, for the commit that follows
 static _Atomic int zt_noch;                         // so many orders until the table is said once more
 static os_unfair_lock zt_lock = OS_UNFAIR_LOCK_INIT;        // taken after an error only, for the next line
 static struct { double null; int ohne, gesagt, kurz; } zt;  // null, ohne: what the table counts from, and that it is the hand-over
@@ -2002,7 +2004,7 @@ static int zt_nimm(_Atomic u64 *stand, u64 von)     // the line is ours if it st
 static u64 zt_neu(char art, int schlange, u64 serie, struct zt_warten w, u64 meldet)
 {
     if (w.naht && schlange == 0) { if (w.naht > zt_naht) zt_naht = w.naht; else w.naht = 0; }       // told to the queue before an earlier order already
-    const u64 nr = atomic_fetch_add_explicit(&zt_nr, 1, memory_order_relaxed) + 1;
+    const u64 nr = zt_nr_neu = atomic_fetch_add_explicit(&zt_nr, 1, memory_order_relaxed) + 1;
     _Atomic u64 *const stand = &zt_stand[nr % ZT_ZEILEN];
     const u64 alt = atomic_load_explicit(stand, memory_order_relaxed);
     if (alt == 1 || !zt_nimm(stand, alt)) return nr;                                                // the one from 128 orders ago ends right now: then this one is not in the table
@@ -2010,7 +2012,17 @@ static u64 zt_neu(char art, int schlange, u64 serie, struct zt_warten w, u64 mel
     atomic_store_explicit(stand, 2 * nr + 1, memory_order_release);
     return nr;
 }
-static int zt_reihe(const void *a, const void *b)   // the finished ones by their begin, behind them the open ones as they were handed over
+static u64 zt_letzter(void) { const u64 nr = zt_nr_neu; zt_nr_neu = 0; return nr; }
+static void zt_zurueck(u64 nr, int ja)              // the bridge holds this one back, or hands it over now. Before its commit, so zt_ende() is still to come
+{
+    struct zt_zeile *const z = &zt_tab[nr % ZT_ZEILEN];
+    _Atomic u64 *const stand = &zt_stand[nr % ZT_ZEILEN];
+    if (!nr || !zt_nimm(stand, 2 * nr + 1)) return;                                                 // a newer one has its line
+    z->halt = ja;
+    if (!ja) z->ab = tl_now();
+    atomic_store_explicit(stand, 2 * nr + 1, memory_order_release);
+}
+static int zt_reihe(const void *a, const void *b)   // the finished ones by their begin, behind them the open ones as they were handed over, and last those that were not
 {
     const struct zt_zeile *x = a, *y = b;
     if (x->offen != y->offen) return x->offen - y->offen;
@@ -2026,7 +2038,7 @@ static void zt_abschreiben(struct zt_bild *b)       // the lines as they are, wh
         *z = zt_tab[i];
         atomic_thread_fence(memory_order_acquire);
         if (stand < 2 || atomic_load_explicit(&zt_stand[i], memory_order_relaxed) != stand) continue;
-        z->offen = (int)(stand & 1);
+        z->offen = stand & 1 ? 1 + z->halt : 0;
         b->n++;
         break;
     }
@@ -2038,13 +2050,13 @@ static u64 zt_wert(int schlange)                    // how far the event is that
     return e ? e.signaledValue : 0;
 }
 // How many may have run before `x` began although no line shows it, for their times are not known: they are not finished, or the GPU gave none. Not one that was handed over behind `x` to the same
-// queue, not a block behind an order of the main queue (it waits until all of that queue before it is done), and not one whose queue is still waiting.
+// queue, not a block behind an order of the main queue (it waits until all of that queue before it is done), not one whose queue is still waiting, and not one that no queue has got yet.
 static int zt_unklar(const struct zt_bild *b, const struct zt_zeile *x)
 {
     int n = 0;
     for (int i = 0; i < b->n; i++) {
         const struct zt_zeile *z = &b->z[i];
-        if (z == x || zt_zeiten(z) || z->ab >= x->von) continue;
+        if (z == x || z->offen > 1 || zt_zeiten(z) || z->ab >= x->von) continue;
         if (z->schlange < 2 && z->nr > x->nr && (z->schlange == x->schlange || !x->schlange)) continue;
         if (z->schlange < 2 && z->offen && z->w.naht > zt_wert(z->schlange)) continue;
         n++;
@@ -2068,7 +2080,8 @@ static void zt_tafel(struct zt_bild *b)
         if (z->w.anzeige) k += snprintf(dazu + k, sizeof dazu - (size_t)k, ", waits for present %llu", (unsigned long long)z->w.anzeige);
         if (z->w.alt) k += snprintf(dazu + k, sizeof dazu - (size_t)k, ", waits for the Metal 3 queue (%llu)", (unsigned long long)z->w.alt);
         if (z->offen) {
-            hf_sag("[winmac-hang]    not finished, handed over %9.2f  %-6s %11llu  %c  open%s\n", (z->ab - b->null) * 1e3, zt_schlange(z->schlange), (unsigned long long)z->serie, z->art, dazu);
+            hf_sag("[winmac-hang]    %s %9.2f  %-6s %11llu  %c  %s%s\n", z->offen > 1 ? "held by the bridge, since" : "not finished, handed over", (z->ab - b->null) * 1e3, zt_schlange(z->schlange),
+                   (unsigned long long)z->serie, z->art, z->offen > 1 ? "the GPU has not got it" : "open", dazu);
             continue;
         }
         char wie[80 + ER_TEXT] = "ok", grund[ER_TEXT];
@@ -2126,7 +2139,8 @@ static void zt_kopf(const struct zt_bild *b, u64 nr, double jetzt)
     if (a->w.naht) {
         const u64 ist = zt_wert(a->schlange);
         char wer[160] = "";
-        if (block && block->offen) snprintf(wer, sizeof wer, "; the order that reports it (submission %llu) is not finished", (unsigned long long)block->serie);
+        if (block && block->offen) snprintf(wer, sizeof wer, "; the order that reports it (submission %llu) is %s", (unsigned long long)block->serie,
+                                            block->offen > 1 ? "still held back by the bridge" : "not finished");
         else if (block && zt_zeiten(block) && da) snprintf(wer, sizeof wer, "; the order that reports it (submission %llu) ended%s %.2f ms %s", (unsigned long long)block->serie,
                                                            block->fehler ? " with an error" : "", fabs(a->von - block->bis) * 1e3, block->bis > a->von ? "after this one had begun" : "before this one began");
         hf_sag("[winmac-hang]   before it, its queue was told to wait for value %llu of the %s queue: %s, the value is %llu now%s\n", (unsigned long long)a->w.naht, zt_schlange(!a->schlange),

@@ -228,6 +228,42 @@ static void orders(void)
     SAYS("the last orders of all queues, in ms from now:");
     SAYS("not finished, handed over  -6000.00  main            11  4  open, waits for 111 of the second queue");
 
+    // What the bridge holds back is not with the GPU. The table says so, behind what the GPU has got, and nobody takes it for one that may have been running.
+    fresh();
+    t = now;
+    for (int i = 1; i <= 10; i++, t += .040) picture(i, t, 0);
+    now = t;
+    const u64 back = zt_neu('b', 1, 11, (struct zt_warten){ 111, 0, 0 }, 300);
+    assert(zt_letzter() == back && !zt_letzter());
+    zt_zurueck(back, 1);
+    zt_neu('p', 2, 11, (struct zt_warten){0}, 0);       // a picture says nothing in here of what it waits for
+    zt_zurueck(zt_letzter(), 1);
+    bad = zt_neu('4', 0, 11, (struct zt_warten){ 300, 0, 0 }, 0);
+    now = t + 1;
+    zt_ende(bad, now - .010, now - .001, lost(1));
+    SAYS("none of the orders below was running in the last 999.00 ms before it\n");
+    SAYS("that has NOT come, the value is 110 now; the order that reports it (submission 11) is still held back by the bridge\n");
+    said[0] = 0;
+    zt_neu('p', 2, 12, (struct zt_warten){0}, 0);
+    now += .5;
+    zt_bremse();
+    SAYS("not finished, handed over   -500.00  other           12  p  open\n[winmac-hang]    held by the bridge, since  -1500.00  ");       // these two first, for the GPU has the first of them
+    SAYS("held by the bridge, since  -1500.00  second          11  b  the GPU has not got it, reports 300, waits for 111 of the main queue\n");
+    SAYS("held by the bridge, since  -1500.00  other           11  p  the GPU has not got it\n");
+    said[0] = 0;
+    zt_zurueck(back, 0);                                // it goes to its queue now: from here on it is an order like any other
+    now += .2;
+    zt_bremse();
+    SAYS("not finished, handed over   -200.00  second          11  b  open, reports 300");
+    assert(count("held by") == 1);
+    zt_ende(back, now - .150, now - .050, lost(1));
+    SAYS("it began on the GPU 50.00 ms after it was handed over and ended 100.00 ms later");
+    zt_zurueck(back, 1);                                // too late, and one that was never in the table
+    zt_zurueck(0, 1);
+    said[0] = 0;
+    zt_bremse();
+    assert(count("held by") == 1);
+
     // More errors than anyone reads.
     fresh();
     for (int i = 0; i < 400; i++) { now += .040; const u64 n = zt_neu('4', 0, (u64)i, (struct zt_warten){0}, 0); zt_ende(n, now, now + .01, lost(1)); }
@@ -248,6 +284,7 @@ static void *queue(void *arg)
     const int q = (int)(intptr_t)arg;
     for (u64 i = 1; i <= 200000; i++) {
         const u64 one = zt_neu("4bp"[q], q, i, (struct zt_warten){0}, i), two = zt_neu("4bp"[q], q, i, (struct zt_warten){0}, i);
+        if (i % 3 == 0) { zt_zurueck(one, 1); zt_zurueck(two, 1); zt_zurueck(one, 0); zt_zurueck(two, 0); }
         zt_ende(one, (double)i, (double)(i + 1), nil);
         zt_ende(two, (double)i, (double)(i + 1), nil);
     }

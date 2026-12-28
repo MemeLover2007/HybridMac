@@ -4423,6 +4423,22 @@ static void fg_note_shown(void)
 // The shader queue as the PE side last told it (each present): pipelines queued and not made yet, and made so far.
 static _Atomic u64 hud_pipes_left, hud_pipes_done;
 
+// Drawable pixels a glyph pixel of the counter: 2, and from a picture 2250 pixels high on its height / 900, so that the
+// letters do not get tiny on a 5K or 6K screen. Whole numbers only, or the letters' lines would differ in width.
+// WINMAC_METAL_HUD_SCALE=1 to 6 sets it.
+static float hud_scale(float target_h)
+{
+    static int set = -1;
+    if (set < 0) {
+        const char *e = getenv("WINMAC_METAL_HUD_SCALE");
+        int v = e ? atoi(e) : 0;
+        set = (v >= 1 && v <= 6) ? v : 0;
+    }
+    if (set > 0) return (float)set;
+    float sc = floorf(target_h / 900.0f + 0.5f);
+    return sc < 2.0f ? 2.0f : sc > 6.0f ? 6.0f : sc;
+}
+
 // The counter of a real frame. `fg_armed`: frame generation is on and this Mac has it (whether or not it made frames).
 static void fill_fps_hud(struct fps_hud_uniform *hud, float target_w, float target_h, int fg_armed)
 {
@@ -4500,9 +4516,10 @@ static void fill_fps_hud(struct fps_hud_uniform *hud, float target_w, float targ
         fps_len = snprintf(row0, sizeof(row0), "%4.1f", f);
         if (fps_len < 0 || fps_len > 8) fps_len = 5;
         if (disp_made >= 0.0) {
-            // Frame generation making frames: the title's rate stays where it is, and what comes on top stands next to it, on a chip of its own.
-            double g = disp_made > 999.9 ? 999.9 : disp_made;
-            snprintf(row0 + fps_len, sizeof(row0) - (size_t)fps_len, "\x01 FPS | \x01%4.1f\x01 ms\x01 \x02 %4.1f FG \x02", m, g);
+            // Frame generation making frames: the title's rate stays where it is, and next to it, on a chip of its own, stands
+            // how many are shown in all, the title's and the made ones. From 100 on without a decimal: a row has 32 glyphs.
+            double all = disp_fps + disp_made > 999.0 ? 999.0 : disp_fps + disp_made;
+            snprintf(row0 + fps_len, sizeof(row0) - (size_t)fps_len, "\x01 FPS | \x01%4.1f\x01 ms\x01 \x02 total %.*f \x02", m, all < 99.95 ? 1 : 0, all);
         } else if (fg_armed) {
             // On, but no frame made in the last half second (a menu, a loading screen, a history starting over).
             snprintf(row0 + fps_len, sizeof(row0) - (size_t)fps_len, "\x01 FPS | \x01%4.1f\x01 ms | FG idle", m);
@@ -4590,15 +4607,7 @@ static void fill_fps_hud(struct fps_hud_uniform *hud, float target_w, float targ
 
     uint32_t max_len = 1;
     for (int r = 0; r < 4; r++) if (lens[r] > max_len) max_len = lens[r];
-    // Drawable pixels a glyph pixel: 2 (small; 4 suits a Retina window, 3 a 1080p one).
-    // WINMAC_METAL_HUD_SCALE=1 to 6 sets it.
-    static float sc_env = -1.0f;
-    if (sc_env < 0.0f) {
-        const char *e = getenv("WINMAC_METAL_HUD_SCALE");
-        int v = e ? atoi(e) : 0;
-        sc_env = (v >= 1 && v <= 6) ? (float)v : 0.0f;
-    }
-    float sc =sc_env > 0.0f ? sc_env : 2.0f;
+    float sc = hud_scale(target_h);
     float text_w = (float)(max_len * 6u - 1u);
     hud->bar_on = lens[2] > 0 ? 1u : 0u;
     hud->bar_frac = bar_frac;

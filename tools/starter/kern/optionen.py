@@ -182,7 +182,7 @@ OPTIONEN = (
            (Beleg('WINMAC_METAL_BOUNDS', BRUECKE, 'getenv("WINMAC_METAL_BOUNDS")'),
             Beleg('WINMAC_METAL_BOUNDS', 'crates/winmac-gpu/src/mac_switches.rs', 'fn metal_bounds_off_for_family'))),
     Option('hud', 'Performance display', 'footer', (Wert('off', 'Off'), Wert('apple', 'macOS'), Wert('bridge', 'WinMac')),
-           "macOS: Apple's Metal HUD. WinMac: the frame counter of the graphics bridge. It counts real frames, generated ones stand next to them.",
+           "macOS: Apple's Metal HUD. WinMac: the frame counter of the graphics bridge. FPS counts real frames. With frame generation, total next to it counts the generated ones as well.",
            (Beleg('', 'tools/starter/kern/umgebung.py', 'MTL_HUD_ENABLED'),
             Beleg('WINMAC_METAL_FPS_OVERLAY', BRUECKE, 'WINMAC_METAL_FPS_OVERLAY'))),
     Option('log', 'Session log', 'log', AN_AUS,

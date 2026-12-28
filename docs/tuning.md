@@ -48,7 +48,7 @@ Each change takes effect at once and is written at once to `settings.ini`. `defa
 | Upscaler (MetalFX) | temporal, spatial, bilinear | What stands in for the title's FidelityFX upscaler; temporal is the sharpest |
 | Frame generation | off, metalfx, redstone | By Apple MetalFX (macOS 26 or newer) or AMD Redstone. Shows one made picture between every two real ones, at even gaps; fast pans show streaks at the edges |
 | Window scaling | nearest, linear, metalfx | How a picture smaller than the window is scaled to it. A larger one is averaged down, except with frame generation |
-| Frame-rate counter | off, on | The counter at the top: fps, frame time, CPU, memory, shader progress. With frame generation the fps stay the real ones, and the pictures made in addition stand next to them, marked `FG` |
+| Frame-rate counter | off, on | The counter at the top: fps, frame time, CPU, memory, shader progress. With frame generation the fps stay the real ones, and `total` next to them counts the pictures made in addition as well |
 
 What frame generation costs: it makes motion look smoother, not the game faster. The author of the original measured
 about 2.4 ms of GPU time for each real frame on a 24 GB M5 Pro standing in the city at 1920×1080 (WinMac v0.1.15); with
@@ -621,7 +621,7 @@ have the instruction.
 | `WINMAC_METAL_RETINA` | `1` | Draws at the display's own pixels. `0` if you get a black window |
 | `WINMAC_METAL_PRESENT_FILTER` | `nearest` | `linear` or `metalfx` scaling to the window, for a picture smaller than the window. A larger one is averaged down whatever is set here, except with frame generation |
 | `WINMAC_METAL_ASPECT_16_9` | `1` | **Graphics → Aspect ratio** applies on the next launch. **Fit 16:9** keeps the picture centered in windowed and fullscreen modes with black bars where needed. **Stretch to fill** (`0`) uses the entire window, which can distort the picture. |
-| `WINMAC_METAL_FPS_OVERLAY` | on | `0` hides the counter; `WINMAC_METAL_HUD_SCALE=1..6` sizes it |
+| `WINMAC_METAL_FPS_OVERLAY` | on | `0` hides the counter; `WINMAC_METAL_HUD_SCALE=1..6` sizes it. Without it that is `2`, on a 5K screen `3` and on a 6K one `4` |
 | `WINMAC_METAL_NO_APP_NAP` | `1` | Keeps macOS App Nap away from the game's process only |
 | `WINMAC_METAL_BUFFER_CACHE` | `1` | Keeps buffer view entries per recording thread while nothing moves; `0` off |
 | `WINMAC_METAL_SYNC_SCRATCH` | off | `1` reuses empty descriptor vectors on each recording thread, up to 640 KiB per thread |

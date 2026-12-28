@@ -70,6 +70,12 @@ pub struct TemporalUpscale {
     pub flags: u64,
 }
 
+/// How the title's camera sees, as it tells its upscaler with every picture: the near plane, the vertical field of view in degrees,
+/// and whether the camera cut. What stands in for traced light measures the picture by it.
+pub fn camera(near_plane: f32, fov_deg: f32, cut: bool) {
+    crate::ambient_estimate::camera(near_plane, fov_deg, cut);
+}
+
 /// Record a bilinear upscale on the active native Metal command list.
 pub fn spatial_upscale(list: *const Object, src: *const Object, dst: *const Object, input: [u32; 2], output: [u32; 2]) -> bool {
     crate::metal::on() && crate::list::metal::spatial_upscale(list, src, dst, input, output)

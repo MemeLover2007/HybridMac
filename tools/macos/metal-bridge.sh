@@ -9833,6 +9833,11 @@ static const char *AMBIENT_SOURCE =
     "#include <metal_stdlib>\n"
     "using namespace metal;\n"
     "constant uint CX = 64u, CY = 36u, CELLS = 2304u, PX = 160u, PY = 90u, FLOOR_AT = 2u * 2304u + 1u;\n"
+    "// The open sky's light (s.open, WINMAC_AMBIENT_OPEN): what stands behind the light above. Of every 2 x 2 cells one is a block: what it says about the\n"
+    "// place; where it is, in metres; how large it is times the way it faces. Then what is held from picture to picture (how open the place is, the pitch's\n"
+    "// two parts, the pitch), the way up, and the sky's light; what each block says of low walls close by, how fast they go by, how far away it was, and\n"
+    "// whether it is above the eye; and the sums of the blocks' columns. Behind the points' light how much of the sky is shut off at each.\n"
+    "constant uint BX = 32u, BLOCKS = 576u, SAYS_AT = FLOOR_AT + 1u, BLOCK_AT = SAYS_AT + 576u, OPEN_AT = BLOCK_AT + 2u * 576u, UP_AT = OPEN_AT + 1u, SKY_AT = OPEN_AT + 2u, NEAR_AT = SKY_AT + 1u, COLUMN_AT = NEAR_AT + 576u, SHUT_AT = 160u * 90u * 12u;\n"
     "struct AmbientSet {\n"
     "    float level; float strength; float radius; float near_z;\n"
     "    float tan_y; float follow; float most; uint width;\n"
@@ -9841,7 +9846,8 @@ static const char *AMBIENT_SOURCE =
     "    float mean_part; float turn; float least_part; float most_part;\n"
     "    float sky_gain; float sky_least; float sky_power; float floor_r;\n"
     "    float floor_g; float floor_b; uint sky_width; uint sky_height;\n"
-    "    float reflect_least;\n"
+    "    float reflect_least; float open; float wide; float deep;\n"
+    "    float cut;\n"
     "};\n"
     "static inline float luma(float3 c) { return dot(c, float3(0.2126f, 0.7152f, 0.0722f)); }\n"
     "static inline float3 seen(texture2d<float, access::read> depth, int2 p, float2 size, float near_z, float tan_y) {\n"
@@ -9877,6 +9883,19 @@ static const char *AMBIENT_SOURCE =
     "            sum += c / max(1.0f, luma(c) / 20.0f);\n"
     "        }\n"
     "    cells[at.y * CX + at.x] = float4(sum / 25.0f, 1.0f);\n"
+    "    if (s.open <= 0.0f || at.y != 0u || at.x >= BX) return;\n"
+    "    // What the last picture's blocks say, a column of them a thread, from the top. A ceiling goes on to the top of the picture, and so over the eye.\n"
+    "    // What does not is a balcony's, an awning's, or a room's behind a window.\n"
+    "    float4 says = float4(0.0f), walls = float4(0.0f);\n"
+    "    bool over = true;\n"
+    "    for (uint i = at.x; i < BLOCKS; i += BX) {\n"
+    "        float4 one = cells[SAYS_AT + i], by = cells[NEAR_AT + i];\n"
+    "        over = over && one.w > 4.0f;\n"
+    "        says += float4(one.xyz, over ? one.w : 0.0f);\n"
+    "        walls += float4(by.x, by.y, by.w, 0.0f);\n"
+    "        cells[NEAR_AT + i].z = cells[BLOCK_AT + 2u * i].z;\n"
+    "    }\n"
+    "    cells[COLUMN_AT + at.x] = says; cells[COLUMN_AT + BX + at.x] = walls;\n"
     "}\n"
     "kernel void ambient_mean(device float4 *cells [[buffer(0)]], constant AmbientSet &s [[buffer(2)]],\n"
     "                         texture2d<float, access::read> sky [[texture(2)]]) {\n"
@@ -9890,7 +9909,7 @@ static const char *AMBIENT_SOURCE =
     "    if (was.w > 0.0f && !jumped && all(isfinite(was.xyz))) { age = was.w + s.dt; mean = mix(was.xyz, mean, s.follow); }\n"
     "    if (!all(isfinite(mean))) { mean = float3(0.0f); age = 0.001f; }\n"
     "    cells[CELLS] = float4(mean, age);\n"
-    "    float3 least_light = float3(s.floor_r, s.floor_g, s.floor_b);\n"
+    "    float3 least_light = float3(s.floor_r, s.floor_g, s.floor_b), sky_light = float3(0.0f);\n"
     "    if (s.sky_gain > 0.0f && s.sky_width > 0 && s.sky_height > 0) {\n"
     "        float3 all = float3(0.0f);\n"
     "        const uint N = 8u;\n"
@@ -9904,8 +9923,31 @@ static const char *AMBIENT_SOURCE =
     "        const float3 NIGHT = float3(0.6f, 0.75f, 1.0f);\n"
     "        float3 hue = mix(NIGHT, mix(float3(1.0f), dome / max(m, 1e-6f), 0.5f), saturate(m / 0.05f));\n"
     "        least_light = hue * (s.sky_gain * pow(max(m, 0.0f), s.sky_power) + s.sky_least);\n"
+    "        sky_light = hue * (s.open * m);\n"
     "    }\n"
     "    cells[FLOOR_AT] = float4(least_light, 1.0f);\n"
+    "    if (s.open <= 0.0f) return;\n"
+    "    float4 says = float4(0.0f), walls = float4(0.0f);\n"
+    "    for (uint i = 0; i < BX; i++) { says += cells[COLUMN_AT + i]; walls += cells[COLUMN_AT + BX + i]; }\n"
+    "    says /= float(BLOCKS); walls /= float(BLOCKS);\n"
+    "    // Of what lies above the eye: how much is low walls close by, and how fast they go by. A room is all of that, whichever way one turns in it.\n"
+    "    float dt = min(s.dt, 0.1f), low = walls.x, part = low / max(walls.z, 0.05f);\n"
+    "    float turned = s.cut > 0.0f ? 0.0f : walls.y / max(walls.z, 0.05f) / max(dt, 0.001f);\n"
+    "    float4 held = cells[OPEN_AT];\n"
+    "    bool fresh = s.cut > 0.0f || held.w == 0.0f || !isfinite(dot(held, held));\n"
+    "    // Floors and walls agree on the pitch up to quarter turns: the one next to the last picture's, and rather a level one.\n"
+    "    float2 turn = fresh ? says.xy : mix(held.yz, says.xy, 1.0f - exp(-dt / 0.08f));\n"
+    "    float pitch = 0.25f * atan2(turn.y, turn.x + 1e-6f);\n"
+    "    if (!fresh) pitch += 1.5707963f * round((held.w * 0.9f - pitch) / 1.5707963f);\n"
+    "    // How open the place is goes where the picture says, the faster the more it says, a sliver of ceiling most of all; a picture that says nothing leaves it.\n"
+    "    float rate = says.z + 4.0f * says.w + 0.03f * part + turned * (0.25f + 0.3f * smoothstep(0.75f, 0.95f, part)), open = isfinite(held.x) ? held.x : 0.0f;\n"
+    "    float goes = smoothstep(0.45f, 1.0f, says.z / max(says.z + says.w + 0.25f * low, 1e-6f));\n"
+    "    // The sky between low walls close by may be a window's or a door's: from a closed place, that opens it only slowly.\n"
+    "    float most = goes > open ? 1.5f - 1.45f * smoothstep(0.04f, 0.13f, low) : 6.0f;\n"
+    "    open = mix(open, goes, fresh && rate > 0.1f ? 1.0f : 1.0f - exp(-min(rate, most) * dt));\n"
+    "    cells[OPEN_AT] = float4(open, turn, pitch == 0.0f ? 1e-6f : pitch);\n"
+    "    cells[UP_AT] = float4(0.0f, cos(pitch), sin(pitch), 0.0f);\n"
+    "    cells[SKY_AT] = float4(sky_light, 1.0f);\n"
     "}\n"
     "kernel void ambient_place(device float4 *cells [[buffer(0)]], constant AmbientSet &s [[buffer(2)]],\n"
     "                          texture2d<float, access::read> depth [[texture(1)]], uint2 at [[thread_position_in_grid]]) {\n"
@@ -9913,6 +9955,32 @@ static const char *AMBIENT_SOURCE =
     "    float2 size = float2(s.width, s.height);\n"
     "    float3 p = seen(depth, int2((float2(at) + 0.5f) * size / float2(CX, CY)), size, s.near_z, s.tan_y);\n"
     "    cells[CELLS + 1u + at.y * CX + at.x] = float4(p, p.z * p.z);\n"
+    "    if (s.open <= 0.0f || (at.x & 1u) != 0u || (at.y & 1u) != 0u) return;\n"
+    "    // What this block says, a second: open (the sky, walls that go up), closed (a ceiling; faintly, low walls close by). Only what is above the eye counts.\n"
+    "    int2 q = int2((float2(at) + 0.5f) * size / float2(CX, CY));\n"
+    "    float3 real = float3(s.wide, s.wide, s.deep), up = cells[UP_AT].xyz;\n"
+    "    float3 c = p * real, l = seen(depth, q + int2(-1, 0), size, s.near_z, s.tan_y) * real, r = seen(depth, q + int2(1, 0), size, s.near_z, s.tan_y) * real;\n"
+    "    float3 u = seen(depth, q + int2(0, -1), size, s.near_z, s.tan_y) * real, d = seen(depth, q + int2(0, 1), size, s.near_z, s.tan_y) * real;\n"
+    "    float3 dx = abs(l.z - c.z) < abs(r.z - c.z) ? c - l : r - c;\n"
+    "    float3 dy = abs(u.z - c.z) < abs(d.z - c.z) ? c - u : d - c;\n"
+    "    float3 n = normalize(cross(dy, dx) + float3(0.0f, 0.0f, -1e-9f));\n"
+    "    if (dot(n, c) > 0.0f) n = -n;\n"
+    "    if (dot(up, up) < 0.5f) up = float3(0.0f, 1.0f, 0.0f);\n"
+    "    float away = length(c), high = dot(c, up), above = saturate(high / away * 30.0f);\n"
+    "    float4 says = float4(0.0f, 0.0f, 26.0f * above, 0.0f), size_way = float4(0.0f);\n"
+    "    float low = 0.0f, moved = 0.0f;\n"
+    "    if (p.z < 999.0f) {\n"
+    "        float tall = smoothstep(3.5f, 7.0f, high), roof = smoothstep(0.6f, 0.85f, -dot(n, up)), close = 1.0f - smoothstep(5.0f, 12.0f, away);\n"
+    "        float2 z = float2(n.y * n.y - n.z * n.z, 2.0f * n.y * n.z);\n"
+    "        low = above * (1.0f - roof) * (1.0f - tall) * close;\n"
+    "        moved = low * min(abs(c.z - cells[NEAR_AT + at.y / 2u * BX + at.x / 2u].z) / c.z, 1.0f);\n"
+    "        says = float4(z.x * z.x - z.y * z.y, 2.0f * z.x * z.y, above * (1.0f - roof) * 8.0f * tall, above * roof * 18.0f);\n"
+    "        float tan_y = s.tan_y * s.wide / s.deep;\n"
+    "        size_way = float4(n * (16.0f * tan_y * tan_y * size.x / size.y * c.z * c.z / float(CELLS) / 3.1415927f / max(-dot(n, c) / away, 0.05f)), 0.0f);\n"
+    "    }\n"
+    "    uint b = at.y / 2u * BX + at.x / 2u;\n"
+    "    cells[SAYS_AT + b] = says; cells[BLOCK_AT + 2u * b] = float4(c, 0.0f); cells[BLOCK_AT + 2u * b + 1u] = size_way;\n"
+    "    cells[NEAR_AT + b].x = low; cells[NEAR_AT + b].y = moved; cells[NEAR_AT + b].w = above;\n"
     "}\n"
     "kernel void ambient_gather(device const float4 *cells [[buffer(0)]], device float4 *points [[buffer(1)]],\n"
     "                           constant AmbientSet &s [[buffer(2)]], texture2d<float, access::read> depth [[texture(1)]],\n"
@@ -9949,6 +10017,19 @@ static const char *AMBIENT_SOURCE =
     "    points[at0]      = float4(red / whole - light.x * toward, light.x);\n"
     "    points[at0 + 1u] = float4(green / whole - light.y * toward, light.y);\n"
     "    points[at0 + 2u] = float4(blue / whole - light.z * toward, light.z);\n"
+    "    if (s.open <= 0.0f) return;\n"
+    "    // The part of the sky the blocks above this point shut off, weighted as light falls on a floor.\n"
+    "    float shut = 0.0f;\n"
+    "    if (cells[OPEN_AT].x > 0.01f && luma(cells[SKY_AT].xyz) > luma(cells[FLOOR_AT].xyz)) {\n"
+    "        float3 q = p * float3(s.wide, s.wide, s.deep), up = cells[UP_AT].xyz;\n"
+    "        float soft = 0.01f + 0.0004f * q.z * q.z;\n"
+    "        for (uint i = 0; i < BLOCKS; i++) {\n"
+    "            float3 d = cells[BLOCK_AT + 2u * i].xyz - q;\n"
+    "            float dd = dot(d, d) + soft;\n"
+    "            shut += max(dot(d, up), 0.0f) * max(-dot(d, cells[BLOCK_AT + 2u * i + 1u].xyz), 0.0f) / (dd * dd);\n"
+    "        }\n"
+    "    }\n"
+    "    ((device float *)points)[SHUT_AT + at.y * PX + at.x] = min(shut, 1.0f);\n"
     "}\n"
     "kernel void ambient_raise(device const float4 *cells [[buffer(0)]], device const float4 *points [[buffer(1)]],\n"
     "                          constant AmbientSet &s [[buffer(2)]], texture2d<uint, access::read_write> light [[texture(0)]],\n"
@@ -10008,7 +10089,7 @@ static const char *AMBIENT_SOURCE =
     "#if AMBIENT_SHADE\n"
     "        float invZ = 1.0f / c.z;\n"
     "#endif\n"
-    "        float sum = 0.0f;\n"
+    "        float sum = 0.0f, shut = 0.0f;\n"
     "        for (int k = 0; k < 4; k++) {\n"
     "            int2 q = clamp(g0 + int2(k & 1, k >> 1), int2(0, 0), int2(PX - 1, PY - 1));\n"
     "            float z = seen(depth, int2((float2(q) + 0.5f) * size / float2(PX, PY)), size, s.near_z, s.tan_y).z;\n"
@@ -10021,6 +10102,7 @@ static const char *AMBIENT_SOURCE =
     "#endif\n"
     "            uint at0 = uint(q.y * int(PX) + q.x) * 3u;\n"
     "            sr += w * points[at0]; sg += w * points[at0 + 1u]; sb += w * points[at0 + 2u]; sum += w;\n"
+    "            shut += w * ((device const float *)points)[SHUT_AT + uint(q.y * int(PX) + q.x)];\n"
     "        }\n"
     "#if AMBIENT_SHADE\n"
     "        float invSum = 1.0f / sum;\n"
@@ -10032,6 +10114,11 @@ static const char *AMBIENT_SOURCE =
     "#endif\n"
     "        lit = clamp(lit, s.least_part * all, s.most_part * all);\n"
     "        found = mix(lit, around.xyz, s.mean_part) * s.level * open;\n"
+    "        if (s.open > 0.0f) {\n"
+    "            float3 way = normalize(n * float3(1.0f, 1.0f, s.wide / s.deep));\n"
+    "            float sees = cells[OPEN_AT].x * (1.0f - shut / sum) * (0.5f + 0.5f * dot(way, cells[UP_AT].xyz));\n"
+    "            found += saturate(sees) * max(cells[SKY_AT].xyz * open - found, 0.0f);\n"
+    "        }\n"
     "    }\n"
     "    found = max(found, cells[FLOOR_AT].xyz * open);\n"
     "    float3 written = found;\n"
@@ -10065,26 +10152,43 @@ static const char *AMBIENT_SOURCE =
     "    uint2 q = min(uint2((float2(at) + 0.5f) / float2(s.width, s.height) * float2(PX, PY)), uint2(PX - 1u, PY - 1u));\n"
     "    uint at0 = (q.y * PX + q.x) * 3u;\n"
     "    float3 seen_there = float3(points[at0].w, points[at0 + 1u].w, points[at0 + 2u].w);\n"
-    "    float cap = max(luma(mix(seen_there, cells[CELLS].xyz, s.mean_part)) * s.level, luma(cells[FLOOR_AT].xyz)) * s.held;\n"
+    "    float3 around = mix(seen_there, cells[CELLS].xyz, s.mean_part) * s.level;\n"
+    "    float there_at = luma(mix(seen_there, cells[CELLS].xyz, s.mean_part)) * s.level;\n"
+    "    if (s.open > 0.0f) {\n"
+    "        // The light around has the open sky's in it, as ambient_raise wrote it, for a surface halfway between up and sideways.\n"
+    "        float sees = cells[OPEN_AT].x * (1.0f - ((device const float *)points)[SHUT_AT + q.y * PX + q.x]);\n"
+    "        around += saturate(0.75f * sees) * max(cells[SKY_AT].xyz - around, 0.0f);\n"
+    "        there_at = luma(around);\n"
+    "    }\n"
+    "    float cap = max(there_at, luma(cells[FLOOR_AT].xyz)) * s.held;\n"
     "    float3 there = unpack9995(light.read(at).x);\n"
     "    float has = luma(there);\n"
     "    if (has > cap) {\n"
     "        light.write(uint4(pack9995(there * (cap / has)), 0u, 0u, 0u), at);\n"
     "    } else if (s.reflect_least > 0.0f) {\n"
-    "        float3 around = mix(seen_there, cells[CELLS].xyz, s.mean_part) * s.level;\n"
     "        if (luma(around) < luma(cells[FLOOR_AT].xyz)) around = cells[FLOOR_AT].xyz;\n"
     "        float3 least = around * s.reflect_least;\n"
     "        if (has < luma(least)) light.write(uint4(pack9995(least), 0u, 0u, 0u), at);\n"
     "    }\n"
     "}\n";
 
+// The constants of AmbientSet, in words. An exe from before the last of them hands over fewer: those are 0, and what they are for stays off.
+enum { AMBIENT_WORDS = 33 };
+struct ambient_words { uint32_t word[AMBIENT_WORDS]; };
+static struct ambient_words ambient_set(const void *given, u64 length)
+{
+    struct ambient_words all = {{0}};
+    if (given) memcpy(all.word, given, (size_t)MIN(length, (u64)sizeof all.word));
+    return all;
+}
+
 static id<MTLComputePipelineState> ambient_pipeline(u64 pass)
 {
     static id<MTLComputePipelineState> made[7];
     static dispatch_once_t once;
     dispatch_once(&once, ^{
-        ambient_cells = [device newBufferWithLength:(2 * 2304 + 2) * 16 options:MTLResourceStorageModeShared | MTLResourceHazardTrackingModeUntracked];
-        ambient_points = [device newBufferWithLength:160 * 90 * 48 options:MTLResourceStorageModeShared | MTLResourceHazardTrackingModeUntracked];
+        ambient_cells = [device newBufferWithLength:(2 * 2304 + 2 + 4 * 576 + 3 + 2 * 32) * 16 options:MTLResourceStorageModeShared | MTLResourceHazardTrackingModeUntracked];
+        ambient_points = [device newBufferWithLength:160 * 90 * (48 + 4) options:MTLResourceStorageModeShared | MTLResourceHazardTrackingModeUntracked];
         if (ambient_cells) memset(ambient_cells.contents, 0, ambient_cells.length);
         if (ambient_points) memset(ambient_points.contents, 0, ambient_points.length);
         NSError *e = nil;
@@ -16132,7 +16236,7 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
             } else if (k == K_TEMPORAL_UPSCALE) {
                 tlab_bytes += 192 + 48;                                  // the last for cloud-motion.h
             } else if (k == K_AMBIENT && l == 10) {
-                tlab_bytes += (w[i + 9] + 15ull) & ~15ull;
+                tlab_bytes += (sizeof(struct ambient_words) + 15ull) & ~15ull;
             }
             i += l;
         }
@@ -18608,8 +18712,9 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
                     groups.height = (groups.height + 3) / 4;
                     threads = MTLSizeMake(32, 32, 1);
                 }
-                MTLGPUAddress aga = m4_tlab_push(tlab, tlab_ptr, &tlab_used, tlab_cap, (const void *)(uintptr_t)o[7], o[8]);
-                if (o[8] && !aga) { ok = 0; break; }
+                const struct ambient_words aw = ambient_set((const void *)(uintptr_t)o[7], o[8]);
+                MTLGPUAddress aga = m4_tlab_push(tlab, tlab_ptr, &tlab_used, tlab_cap, aw.word, sizeof aw.word);
+                if (!aga) { ok = 0; break; }
                 M4_COMPUTE;
                 M4_C_BARRIER(MTLStageDispatch);
                 [ce4 setComputePipelineState:ap];
@@ -21188,7 +21293,8 @@ static NTSTATUS submit(void *p)
                 RESET_COMPUTE_CACHE();
                 [compute setBuffer:ambient_cells offset:0 atIndex:0];
                 [compute setBuffer:ambient_points offset:0 atIndex:1];
-                [compute setBytes:(const void *)(uintptr_t)o[7] length:o[8] atIndex:2];
+                const struct ambient_words aw = ambient_set((const void *)(uintptr_t)o[7], o[8]);
+                [compute setBytes:aw.word length:sizeof aw.word atIndex:2];
                 if (o[1]) [compute setTexture:OBJ(o[1]) atIndex:0];
                 if (o[2]) [compute setTexture:OBJ(o[2]) atIndex:1];
                 if (o[3]) [compute setTexture:OBJ(o[3]) atIndex:2];

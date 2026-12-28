@@ -343,6 +343,9 @@ of its calls and letters for what it does (`L` uses locks, `R` traces rays, all 
 each with its size, its targets, its calls and what it waits for. It also says how many groups of threads memory had told its programs to run (next heading), with every number
 that cannot be meant.
 
+**Was it a change in the menu?** The summary and the report list what was changed in our menu while the game ran, with the minute, and a lost order says if it came
+within 30 seconds after such a change.
+
 **Was it the game at all?** A video in a browser can make the chip stop as well. So a session log of Medium or High has `chip-shares.csv`: every five seconds, who used the chip for how much
 of the time, from 2 % on. macOS counts that for every program anyway, and reading it takes 17 ms of one core (measured on an M5 Pro). Programs of macOS stand there by name; of all others
 the log only says what kind it was, such as `a web browser`.

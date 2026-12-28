@@ -23,7 +23,7 @@ from unittest import mock
 HIER = Path(__file__).resolve().parent
 sys.path[:0] = [str(HIER), str(HIER.parent)]
 from bausteine import GERAET, STARTER, mac_bauen, spiel_bauen          # noqa: E402
-from kern import bericht, haengt, lauf, mitrechner, monitor, nachher, nebenbei, optionen as o, privat, protokoll, rohlog, schirme, umgebung, verloren, zeittafel      # noqa: E402
+from kern import bericht, haengt, lauf, menue, mitrechner, monitor, nachher, nebenbei, optionen as o, privat, protokoll, rohlog, schirme, umgebung, verloren, zeittafel      # noqa: E402
 from kern.orte import Orte                                     # noqa: E402
 
 AUSWERTER = HIER.parents[1]/'logs/analyze.py'
@@ -415,9 +415,10 @@ class Paket(MitLauf):
         self.assertLess(len(text), 7000)
 
     def test_ein_haenger_bleibt_auch_aus_der_mitte(self):
-        """Dasselbe gilt fuer alles ueber verlorene Auftraege und fuer Bildschirm und Fenster, bis zu einer Grenze: Haengt es hundertmal, soll das Log nicht nur davon handeln"""
+        """Dasselbe gilt fuer alles ueber verlorene Auftraege, fuer Bildschirm und Fenster und fuer Wechsel im Menue, bis zu einer Grenze: Haengt es hundertmal, soll das Log nicht nur
+        davon handeln"""
         zeilen = ['[winmac-hang] order of submission 7 (main queue, kind 4) ended with error 1, inner 3, hang: it began\n', '[winmac-m4-slow-cb] serial=7 status=ERR(1)\n', '  [slow-cb-pass 1] compute, 12 calls\n',
-                  '[winmac-screen] 2026-12-28T10:00:00Z window on no screen, 0x0 points\n']
+                  '[winmac-screen] 2026-12-28T10:00:00Z window on no screen, 0x0 points\n', 'settings       menu: upscaler default -> temporal, at once; written to C:\\x.ini\n']
         fuell = ['2026-12-28T10:00:00.000000Z  INFO winmac_gpu::metal: number %d\n' % i for i in range(600)]
         lang, kurz = self.w/'lang.log', self.w/'kurz.log'
         lang.write_text(''.join(fuell[:200]+zeilen+fuell[200:]))
@@ -726,19 +727,45 @@ class Teilen(MitLauf):
                 '           4 drawing passes with 16 calls, 5 computing passes with 223 calls (120 told by memory how much to do); of 2 drawing programs 0 use locks; of 81 computing programs 0 use locks, '
                 '3 trace rays (12 calls)',
                 '           time marks: none yet, they come on with the first loss',
-                'Lost 2     in minute 1: submission 161341 (main queue), innocent victim, under 1 ms on the graphics chip',
+                'Lost 2     in minute 1: submission 161343 (second queue), error 1',         # der davor ging nur mit unter
                 'Lost 3     in minute 20: submission 161460 (main queue), hang, 133 ms on the graphics chip',
                 '           time marks: every pass had ended: all 9 have the mark at their end; the longest was pass 5 (compute, 30 programs) with 130.26 ms']
         for text in (r['text'], summe):
             for n, zeile in enumerate(soll):
                 self.assertIn('\n%s\n' % zeile, text, n)
-            self.assertNotRegex(text, r'\b[0-9a-f]{16}\b|WINMAC-NOTBREMSE|submission 16134[23]')
+            self.assertNotRegex(text, r'\b[0-9a-f]{16}\b|WINMAC-NOTBREMSE|submission 16134[12]')
         self.assertEqual([z for z in r['text'].split('\n') if z.startswith(('Lost', ' '*11))], soll[1:])
         v = verloren.Verloren()
         for z in self.BRUECKE:
             v.zeile(z.encode())
         self.assertEqual([(a['submission'], a['reason'], a['ms']) for a in v.auftraege], [(161340, 'hang', 122.59), (161341, 'innocent victim', .44), (161343, 'error 1', None), (161460, 'hang', 133.02)])
         self.assertLessEqual(len(urllib.parse.quote(r['issue'], safe='')), bericht.LINK_MAX)
+
+    def test_was_im_menue_umgestellt_wurde(self):
+        """Womit das Spiel anfing, steht bei den Einstellungen. Was danach kam, stand nur mitten im Protokoll, auch wenn die Karte gleich darauf stehen blieb"""
+        zeile = 'settings       menu: %s %s -> %s, at once; written to C:\\users\\crossover\\AppData\\Local\\winmac\\data\\settings.ini'
+        run = self.lauf(bilder=3000, stufe='medium')
+        p = run/'Spiel.log'
+        uhr = '2026-12-24T10:%02d:%02d.000000Z  INFO x: weiter'
+        p.write_text(p.read_text()+'\n'.join([
+            uhr % (20, 0), zeile % ('upscaler', "default (launcher's)", 'temporal'), uhr % (21, 0), zeile % ('frame_generation', "default (launcher's)", 'metalfx'), uhr % (21, 2),
+            zeile % ('frame_generation', 'metalfx', 'redstone'), uhr % (21, 6), self.BRUECKE[0], *self.BRUECKE[2:4], uhr % (21, 50), self.BRUECKE[5],
+            uhr % (22, 0), zeile % ('frame_generation', 'redstone', 'off'), self.BRUECKE[-3]])+'\n')
+        r = bericht.teilen(Path(protokoll.packen(run, self.orte)['path']), self.orte)
+        for text in (r['text'], r['log']['summary']):
+            self.assertRegex(text, r'submission 161340 \(main queue\), hang, 123 ms on the graphics chip, 4 s after frame generation metalfx -> redstone in the menu\n')
+            self.assertRegex(text, r'submission 161341 \(main queue\), innocent victim, under 1 ms on the graphics chip\n')         # da war es lange her
+            self.assertRegex(text, r'submission 161460 \(main queue\), hang, 133 ms on the graphics chip, less than 1 s after frame generation redstone -> off in the menu\n')
+            self.assertRegex(text, r'(Menu      |  Changed in the menu ) upscaler default -> temporal in minute \d+, frame generation default -> metalfx -> redstone in minute \d+, '
+                                   r'frame generation redstone -> off in minute \d+\n')
+        self.assertEqual(menue.text([dict(s=60*i, option='x', old=str(i), new=str(i+1)) for i in range(6)]), '2 more, then '+', '.join('x %d -> %d in minute %d' % (i, i+1, i+1) for i in range(2, 6)))
+        self.assertEqual((menue.text([]), menue.text(None), menue.text([dict(s=None, option='x', old='1', new='2')]), menue.Menue().eben(3.)), ('', '', 'x 1 -> 2', ''))
+        v = verloren.Verloren()     # Von vielen wird der erste genannt und der gleich nach dem Wechsel
+        for n in range(1, 5):
+            v.zeile(b'[winmac-hang] order of submission %d (main queue, kind 4) ended with error 1, inner 3, hang: it began' % n, 1, '3 s after x 1 -> 2 in the menu'*(n == 4))
+        self.assertEqual([a['submission'] for a in v.ergebnis()], [1, 2, 4])
+        # Die Zeile, wie das Programm sie schreibt
+        self.assertIn('"%s{} {} -> {}, at once; {saved}"' % menue.ANFANG.decode(), (HIER.parents[2]/'crates/winmac-hle/src/settings/menu.rs').read_text(encoding='utf-8'))
 
     def test_die_notbremse_auf_englisch(self):
         """Jeder Satz, mit dem die Bruecke das Spiel beendet"""

@@ -21,14 +21,14 @@ class Verloren:
     def __init__(self):
         self.auftraege = []
 
-    def zeile(self, z, minute=None):
-        """`minute`: wie lange die Sitzung da schon lief"""
+    def zeile(self, z, minute=None, eben=''):
+        """`minute`: wie lange die Sitzung da schon lief, `eben`: was kurz davor im Menue umgestellt wurde (menue.py)"""
         m = ENDE.search(z)
         if m:
             if int(m[4] or 0) != NIE_GELAUFEN:
                 lange = DAUER.search(m[6])
                 self.auftraege.append(dict(submission=int(m[1]), queue=m[2].decode(), reason=(m[5] or b'error '+m[3]).decode('ascii', 'replace'), ms=float(lange[1]) if lange else None,
-                                           minute=minute, words='', marks=''))
+                                           minute=minute, after=eben, words='', marks=''))
             return
         m = KOPF.search(z)
         if m and b' err_dump=#0(' in z:     # Der hintere Teil einer Abgabe, der nie lief (NIE_GELAUFEN). Er hat dieselbe Nummer wie der, der hing
@@ -49,9 +49,10 @@ class Verloren:
             a[was] = satz
 
     def ergebnis(self):
-        """Der erste ist der wichtigste, aber von ihm weiss meist niemand, wo die Karte stand: Die Zeitmarken kommen erst nach ihm. Darum danach die, bei denen sie es sagen."""
+        """Der erste ist der wichtigste, aber von ihm weiss meist niemand, wo die Karte stand: Die Zeitmarken kommen erst nach ihm. Darum danach die, bei denen sie es sagen,
+        und dann die gleich nach einem Wechsel im Menue. Wer nur mit unterging, weil ein anderer hing, kommt hinter alle anderen."""
         a = self.auftraege
-        wahl = sorted(range(1, len(a)), key=lambda i: (not a[i]['marks'].startswith(SAGT_WO), i))[:MENGE-1]
+        wahl = sorted(range(1, len(a)), key=lambda i: (not a[i]['marks'].startswith(SAGT_WO), a[i]['reason'] == 'innocent victim', not a[i]['after'], i))[:MENGE-1]
         return [a[i] for i in sorted([0, *wahl])] if a else []
 
 
@@ -65,7 +66,7 @@ def zeilen(auftraege):
     for i, a in enumerate(auftraege or ()):
         z.append(('Lost %d' % (i+1)).ljust(11)+', '.join([
             '%ssubmission %d (%s queue)' % ('in minute %d: ' % (a['minute']+1) if a['minute'] is not None else '', a['submission'], a['queue']), a['reason'],
-            *['%s ms on the graphics chip' % ('%.0f' % a['ms'] if a['ms'] >= 1 else 'under 1') for _ in [0] if a['ms'] is not None]]))
+            *['%s ms on the graphics chip' % ('%.0f' % a['ms'] if a['ms'] >= 1 else 'under 1') for _ in [0] if a['ms'] is not None], *[a['after']]*bool(a.get('after'))]))
         marken = a['marks'] or ('none yet, they come on with the first loss' if not i else '')
         z += [' '*11+kurz(x) for x in (a['words'], 'time marks: '+marken if marken else '') if x]
     return z

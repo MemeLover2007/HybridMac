@@ -309,6 +309,16 @@ int skip(const char *reason) {
     return 0;
 }
 
+// What an exception says. Not every one has a reason.
+const char *why(NSException *e) { return e.reason.UTF8String ?: e.name.UTF8String; }
+
+// MetalFX picks the class behind the protocol of a scaler, and not every one answers to all of it. One that does not raises, and nobody else catches that:
+// The game would end there, and so would the test in Setup.
+int refused(NSException *e) {
+    std::lock_guard<std::mutex> lock(gate);
+    return skip(why(e));
+}
+
 Fsr4InputSurface surface(id<MTLTexture> tex) {
     return {uint32_t(tex.width), uint32_t(tex.height), 0, 0};
 }
@@ -516,7 +526,7 @@ static int winmac_fsr4_dispatch(id cb, bool is_m4, const WinMacFSR4Frame *f) {
             return skip(e.what());
         }
     } @catch (NSException *exception) {
-        return skip(exception.reason.UTF8String);
+        return skip(why(exception));
     }
 }
 
@@ -527,7 +537,11 @@ int winmac_fsr4_encode_frame(id<MTLCommandBuffer> cb, const WinMacFSR4Frame *f) 
 int winmac_fsr4_encode(id<MTLCommandBuffer> cb, id<MTLFXTemporalScaler> scaler, uint64_t flags) {
     if (!scaler) return winmac_fsr4_encode_frame(cb, nullptr);
     WinMacFSR4Frame f;
-    if (!fill_from_scaler(f, scaler, scaler.fence, flags)) return 0;
+    @try {
+        if (!fill_from_scaler(f, scaler, scaler.fence, flags)) return 0;
+    } @catch (NSException *exception) {
+        return refused(exception);
+    }
     return winmac_fsr4_encode_frame(cb, &f);
 }
 
@@ -539,7 +553,11 @@ int winmac_fsr4_encode_frame_mtl4(id<MTL4CommandBuffer> cb, const WinMacFSR4Fram
 int winmac_fsr4_encode_mtl4(id<MTL4CommandBuffer> cb, id<MTLFXTemporalScaler> scaler, id<MTLFence> fence, uint64_t flags) {
     if (!scaler) return winmac_fsr4_encode_frame_mtl4(cb, nullptr);
     WinMacFSR4Frame f;
-    if (!fill_from_scaler(f, scaler, fence, flags)) return 0;
+    @try {
+        if (!fill_from_scaler(f, scaler, fence, flags)) return 0;
+    } @catch (NSException *exception) {
+        return refused(exception);
+    }
     return winmac_fsr4_encode_frame_mtl4(cb, &f);
 }
 #endif

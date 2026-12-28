@@ -1160,15 +1160,17 @@ pub(crate) fn clashes(va: u64, len: u64) -> u32 {
     use super::given::{clash, why};
     let start = va as usize;
     let Some(end) = start.checked_add(len as usize).filter(|_| va != 0 && len != 0) else { return why::UNKNOWN };
-    if super::given::none() {
+    if super::given::no_clash() {
         return 0;
     }
+    // (As a barrier about everything.)
+    let unknown = if super::given::none() { 0 } else { why::UNKNOWN };
     let map = WRAPS.read().unwrap_or_else(|e| e.into_inner());
     let Some(mut at) = map.range(..=start).next_back().filter(|&(&at, w)| at + w.len > start).map(|(&at, _)| at) else {
-        return why::UNKNOWN;
+        return unknown;
     };
     while at < end {
-        let Some(w) = map.get(&at) else { return why::UNKNOWN };
+        let Some(w) = map.get(&at) else { return unknown };
         let (from, to) = (start.max(at) - at, end.min(at + w.len) - at);
         if w.current_gpu().is_some_and(|gpu| clash(gpu + from as u64, (to - from) as u64)) {
             return why::CLASH;
@@ -1178,11 +1180,28 @@ pub(crate) fn clashes(va: u64, len: u64) -> u32 {
     0
 }
 
-/// How many bytes a program that is given a root view of `va` may reach: to the end of the title's buffer, or of what holds it.
+/// For the log: where the title has the memory that is at `gpu` in the buffer over it, and in which of its buffers (how far in, how
+/// long that is).
+pub(crate) fn title_place(gpu: u64) -> Option<(usize, Option<(u64, u64)>)> {
+    let va = {
+        let map = WRAPS.read().unwrap_or_else(|e| e.into_inner());
+        map.iter().find_map(|(&at, w)| {
+            let into = gpu.checked_sub(w.current_gpu()?).filter(|&n| n < w.len as u64)?;
+            Some(at + into as usize)
+        })?
+    };
+    Some((va, crate::shadow::buffer_holding(va as u64, 1).map(|(start, len)| (va as u64 - start, len))))
+}
+
+/// How many bytes a program that is given a root view of `va` may reach: to the end of the title's buffer. Memory the title made no
+/// buffer of ends where its next buffer begins, or with what holds it.
 fn reach(va: u64) -> u64 {
     match crate::shadow::buffer_holding(va, 1) {
         Some((start, len)) => start + len - va,
-        None => translate_root_view(va).map_or(1, |p| p.left as u64),
+        None => {
+            let left = translate_root_view(va).map_or(1, |p| p.left as u64);
+            crate::shadow::buffer_behind(va).map_or(left, |next| left.min(next - va))
+        }
     }
 }
 
@@ -1546,16 +1565,62 @@ pub(crate) fn homes() -> (usize, usize) {
     all.fold((0, 0), |(n, bytes), h| (n + 1, bytes + h.to - h.from))
 }
 
-/// The steps `[from, to)` runs over, if they are several that follow each other, each a commit's own buffer: the first one's
-/// start and the last one's end.
+/// Whether a span may be the one address of what lies in `w`: a commit's own buffer. With `WINMAC_METAL_ALIAS_OWN` also a view
+/// of physical pages: the title shows such pages at one place after the other in its alias pool, and there it has memory of
+/// its own then. (Pages it does show twice have the section's address at the other place, and [`super::given`] knows of both.)
+fn takes_home(w: &Wrap) -> bool {
+    w.owned || super::poolheap::own()
+}
+
+/// For the log (`WINMAC_METAL_ALIAS_OWN`): of the title's buffers in `[from, to)`, the bytes that work was given for reading, and
+/// by buffer (start, length) how many of these no work was ever given for writing. Such a buffer may count on what another one
+/// left on its pages, and with memory of its own it does not get that.
+pub(crate) fn unwritten(from: usize, to: usize) -> (u64, Vec<(u64, u64, u64)>) {
+    const ROW: u64 = 16 << 10;
+    // Locks are held for the addresses alone; marks stay.
+    let buffers = crate::shadow::buffers_between(from as u64, to as u64);
+    let mut rows: Vec<(usize, [u64; 6], u64)> = Vec::new();
+    {
+        let map = WRAPS.read().unwrap_or_else(|e| e.into_inner());
+        let spans: Vec<(u64, u64, u64)> = {
+            let spans = SPANS.read().unwrap_or_else(|e| e.into_inner());
+            spans.iter().filter(|&(&(s, l), _)| s < to && from < s + l).map(|(&(s, l), w)| (s as u64, (s + l) as u64, w.gpu)).collect()
+        };
+        for (n, &(start, end)) in buffers.iter().enumerate() {
+            let its: Vec<_> = spans.iter().filter(|&&(s, e, _)| s < end && start < e).collect();
+            let mut at = start;
+            while at < end {
+                let next = end.min((at / ROW + 1) * ROW);
+                let step = map.range(..=at as usize).next_back().filter(|&(&s, w)| at as usize - s < w.len).map(|(&s, w)| w.gpu + (at - s as u64));
+                let through = its.iter().filter(|&&&(s, e, _)| s <= at && at < e).map(|&&(s, _, gpu)| gpu + (at - s));
+                let mut gpus = [0; 6];
+                for (to, gpu) in gpus.iter_mut().zip(step.into_iter().chain(through)) {
+                    *to = gpu;
+                }
+                rows.push((n, gpus, next - at));
+                at = next;
+            }
+        }
+    }
+    let (mut read, mut missing) = (0, vec![0; buffers.len()]);
+    for (n, gpus, len) in rows {
+        let (r, none) = super::given::uses_of(gpus.into_iter().filter(|&gpu| gpu != 0), len);
+        read += r;
+        missing[n] += none;
+    }
+    (read, buffers.iter().zip(missing).filter(|&(_, none)| none != 0).map(|(&(start, end), none)| (start, end - start, none)).collect())
+}
+
+/// The steps `[from, to)` runs over, if they are several that follow each other and all [`takes_home`]: the first one's start
+/// and the last one's end.
 fn steps_under(map: &BTreeMap<usize, Wrap>, from: usize, to: usize) -> Option<(usize, usize)> {
-    let (&first, w) = map.range(..=from).next_back().filter(|&(&s, w)| from - s < w.len && w.owned)?;
+    let (&first, w) = map.range(..=from).next_back().filter(|&(&s, w)| from - s < w.len && takes_home(w))?;
     let mut end = first + w.len;
     if end >= to {
         return None;
     }
     while end < to {
-        end += map.get(&end).filter(|w| w.owned)?.len;
+        end += map.get(&end).filter(|w| takes_home(w))?.len;
     }
     Some((first, end))
 }
@@ -1668,7 +1733,7 @@ fn adopt(map: &BTreeMap<usize, Wrap>, from: usize, to: usize, va: usize, p: &Pla
 /// the buffer's home (made, if it has none yet), or in the step, beside one. With the addresses the answer holds for. Under
 /// `WRAPS`' lock (`map`).
 fn home(map: &BTreeMap<usize, Wrap>, va: usize, len: usize, buffer: Option<(u64, u64)>) -> Option<(Place, (u64, u64))> {
-    let (&first, w) = map.range(..=va).next_back().filter(|&(&s, w)| va - s < w.len && w.owned)?;
+    let (&first, w) = map.range(..=va).next_back().filter(|&(&s, w)| va - s < w.len && takes_home(w))?;
     let end = va.checked_add(len.max(1))?;
     let (from, to) = match buffer {
         Some((start, len)) if len <= longest_home() as u64 => (start as usize, (start + len) as usize),
@@ -2820,6 +2885,18 @@ pub(crate) fn wrap(at: usize, len: usize) {
 pub(crate) fn wrap_step(at: usize, len: usize, lazy: bool) {
     let Some(m) = super::metal() else { return };
     wrap_range(m, at, len, 0, lazy && lazy_residency());
+}
+
+/// mac (`WINMAC_METAL_ALIAS_OWN`, [`super::poolheap::own`]): the title's alias pool `[at, at + len)`, committed whole, as steps
+/// that are resident once used, like those of a large commit ([`wrap`]), whatever `WINMAC_METAL_LAZY_RESIDENCY` says: most of
+/// it is never used.
+pub(crate) fn wrap_own(at: usize, len: usize) {
+    let Some(m) = super::metal() else { return };
+    const STEP: usize = 4 << 20;
+    SPLIT.lock().unwrap_or_else(|e| e.into_inner()).insert(at, len);
+    for (from, bytes) in steps_of_commit(at, len, STEP) {
+        wrap_range(m, from, bytes, 0, true);
+    }
 }
 
 /// mac (`crate::pager`): whether the wrap that starts at `at` is one, and

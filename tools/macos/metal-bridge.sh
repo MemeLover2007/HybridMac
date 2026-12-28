@@ -1048,6 +1048,7 @@ static os_unfair_lock m4_nursery_lock = OS_UNFAIR_LOCK_INIT;
 static _Atomic int m4_nursery_on, m4_nursery_pending;
 static NSMutableSet *m4_bulk_add, *m4_bulk_rem;
 static void res_kick(void);
+#include "error-reason.h"
 // ---- begin haenger_kopf.inc.m (agenten/haenger/abhilfe/haenger.py) ----
 // Two runs ended with the GPU at 100 % for 30 s and no frame. S19-01 (23 December) is explained: the process had been stopped for 2 s, macOS had taken memory back, and work was submitted before
 // the answer to the next request was there (macOS wrote a report of a page fault). SM4 (24 December) is NOT explained: no error, no report, the memory was there. WINMAC_M4_RESID_WARTEN is against
@@ -1067,7 +1068,8 @@ static void res_kick(void);
 //     The same 1 s after the first error the GPU reports: runs after one were broken (17 December), and S19-01 hung 43 s after its own.
 // WINMAC_M4_WEITER=<errors a minute, 1 to 20>, only with the brake: an error alone no longer ends the process. As long as the GPU finishes orders it got after the error, the game goes on
 //     (hf_urteil). It ends as above if none of those finishes for six seconds, if there are more errors a minute than that (all within two seconds are one), and if macOS has closed the queue for
-//     good. In five of the six runs with an error in them the GPU had finished at least 39 such orders a second later, in S19-01 none.
+//     good: it says so, or 24 orders in a row come back with an error and none in between is done. In five of the six runs with an error in them the GPU had finished at least 39 such orders a
+//     second later, in S19-01 none. As long as none has been finished, nothing is said about whether it goes on, also when nothing is open.
 //     If the lost order built ray tracing structures, rays hit nothing for the rest of the session (hf_ohne_strahlen): half a structure may be left, and the only run that went on with one stood
 //     still 36 s later.
 // WINMAC_M4_RESID_FEST=1: a small set (the bridge's own buffers, among them the scratch of the ray tracing structures; their heaps; the positions' pool) is attached to the queues themselves.
@@ -1237,14 +1239,19 @@ static void hw_fest_weg(id<MTLAllocation> a)
 }
 // Orders the GPU has not finished. Written at the commit (submit_lock held) and by the feedback handler, read by hf_waechter only. No lock.
 // braucht: the present that has to be over before the GPU may begin it (value of m4_pres_done_event). naht: the same for the event of the other queue. byte, puffer, umbruch: the scratch its
-// structures need, the buffer it comes from, and how often that was begun anew.
-struct hf_auftrag { _Atomic u64 seit; u64 nr, serie, bild, braucht, naht, byte, puffer; uint32_t ring, umbruch; int bb; int schlange; char art; };
+// structures need, the buffer it comes from, and how often that was begun anew. fenster: it puts a picture into the window; on the older queue 1 + the value of m4_handoff_event it has to wait for
+// before that, on the others 1. 0: it does not.
+// halt: the bridge still holds it back, the GPU has not got it (handoff-gate.h).
+struct hf_auftrag { _Atomic u64 seit; u64 nr, serie, bild, braucht, fenster, naht, byte, puffer; uint32_t ring, umbruch; int bb; int schlange; _Atomic int halt; char art; };
 static struct hf_auftrag hf_tab[128];
 static _Atomic u64 hf_nr, hf_fertig, hf_fertig_ns, hf_bild, hf_hoch[3];   // hf_hoch: the highest number finished, by queue
 static __thread struct hf_zusatz { u64 naht, byte, puffer; uint32_t umbruch; } hf_dazu;   // for the hf_neu() that follows on this thread
+static _Atomic u64 hf_ohne;                         // the latest number that found no place in hf_tab, 0: none yet
+static __thread int hf_platz_neu = -1;              // the place hf_neu() found last on this thread, for the commit that follows
 static u64 hf_bau_byte, hf_bau_umbruch;             // under submit_lock: scratch taken since the last commit; the counter of new beginnings then
-static int hf_neu(char art, int schlange, u64 serie, int bb, uint32_t ring, u64 braucht)
+static int hf_neu(char art, int schlange, u64 serie, int bb, uint32_t ring, u64 braucht, u64 fenster)
 {
+    hf_platz_neu = -1;
     if (!hf_an()) return -1;
     const struct hf_zusatz z = hf_dazu;
     hf_dazu = (struct hf_zusatz){0};
@@ -1253,26 +1260,38 @@ static int hf_neu(char art, int schlange, u64 serie, int bb, uint32_t ring, u64 
         struct hf_auftrag *p = &hf_tab[(nr + i) & 127];
         u64 leer = 0;
         if (!atomic_compare_exchange_strong(&p->seit, &leer, 1)) continue;
-        p->nr = nr; p->serie = serie; p->bild = atomic_load(&hf_bild); p->braucht = braucht; p->ring = ring; p->bb = bb; p->schlange = schlange; p->art = art;
+        p->nr = nr; p->serie = serie; p->bild = atomic_load(&hf_bild); p->braucht = braucht; p->fenster = fenster; p->ring = ring; p->bb = bb; p->schlange = schlange; p->art = art;
         p->naht = z.naht; p->byte = z.byte; p->puffer = z.puffer; p->umbruch = z.umbruch;
+        atomic_store_explicit(&p->halt, 0, memory_order_relaxed);
         atomic_store_explicit(&p->seit, now_ns(), memory_order_release);
-        return (int)((nr + i) & 127);
+        return hf_platz_neu = (int)((nr + i) & 127);
     }
+    atomic_store(&hf_ohne, nr);
     return -1;                                      // 128 open: not watched
 }
+static int hf_letzter(void) { const int platz = hf_platz_neu; hf_platz_neu = -1; return platz; }
+static void hf_zurueck(int platz, int ja) { if (platz >= 0) atomic_store(&hf_tab[platz].halt, ja); }
 static _Atomic u64 hf_gut, hf_gut_ns;               // the highest number of the main queue that finished without an error, and when
+// The GPU has reported an error: bit 4 asks for the memory again, and the emergency brake counts from the first one on.
+static _Atomic u64 hf_fehler_ns, hf_fehler_serie;
+static _Atomic long hf_fehler_code, hf_fehler_grund;    // the code of a Metal 4 queue says "timeout" for almost everything; why is in error-reason.h
+// Orders of the main queue that came back with an error, one after the other and with none in between that was done. Only those handed over after the first error was reported (hf_fehler_ab) count: what
+// was on its way by then may fall with it. On an M1 Max macOS had stopped two orders within a fifth of a second. From then on it ran nothing more of this queue: 981 orders in ten seconds, each with the
+// code of a timeout, as the first one had. Their times do not tell them apart: they are 0, and those of the first two were garbage. An order of the older queue beside it had still run after the second one.
+static _Atomic u64 hf_fehler_ab, hf_abgewiesen;
 static void hf_ende(int platz, int gut)
 {
     if (platz < 0) return;
-    hw_hoch(&hf_hoch[hf_tab[platz].schlange], hf_tab[platz].nr);
-    if (gut && !hf_tab[platz].schlange) { hw_hoch(&hf_gut, hf_tab[platz].nr); atomic_store(&hf_gut_ns, now_ns()); }
+    const u64 nr = hf_tab[platz].nr;
+    hw_hoch(&hf_hoch[hf_tab[platz].schlange], nr);
+    if (!hf_tab[platz].schlange) {
+        if (gut) { hw_hoch(&hf_gut, nr); atomic_store(&hf_gut_ns, now_ns()); atomic_store(&hf_abgewiesen, 0); }
+        else if (atomic_load(&hf_fehler_ns) && nr > atomic_load(&hf_fehler_ab)) atomic_fetch_add(&hf_abgewiesen, 1);
+    }
     atomic_store_explicit(&hf_tab[platz].seit, 0, memory_order_release);
     atomic_store(&hf_fertig_ns, now_ns());
     atomic_fetch_add(&hf_fertig, 1);
 }
-// The GPU has reported an error: bit 4 asks for the memory again, and the emergency brake counts from the first one on.
-static _Atomic u64 hf_fehler_ns, hf_fehler_serie;
-static _Atomic long hf_fehler_code;
 // For WINMAC_M4_WEITER: how many there were, the last number given out when the latest one came, and whether macOS has closed the queue for good.
 static _Atomic u64 hf_fehler_n, hf_fehler_bis;
 static _Atomic int hf_fehler_zu;
@@ -1286,8 +1305,10 @@ static void hf_fehler(u64 serie, NSError *e)        // e: nil for one that is on
     if ([e.domain isEqualToString:MTLCommandBufferErrorDomain] ? code == 4 || code == 7 || code == 11 : code == 2 || code == 4 || code == 5) atomic_store(&hf_fehler_zu, 1);
     u64 leer = 0;
     if (atomic_compare_exchange_strong(&hf_fehler_ns, &leer, 1)) {
+        atomic_store(&hf_fehler_ab, atomic_load(&hf_nr));
         atomic_store_explicit(&hf_fehler_serie, serie, memory_order_relaxed);
         atomic_store_explicit(&hf_fehler_code, code, memory_order_relaxed);
+        atomic_store_explicit(&hf_fehler_grund, er_code(e), memory_order_relaxed);
         atomic_store_explicit(&hf_fehler_ns, now_ns(), memory_order_release);
     }
     hw_hoch(&hf_fehler_bis, atomic_load(&hf_nr));
@@ -1697,7 +1718,7 @@ static inline int m4_stats_on(void)
     return !m4_fast_stats_on() || ct_on();
 }
 static _Atomic u64 m4_bmeta_hit_n, m4_buf_unzeroed_n, m4_rt_tlas_dir_n, m4_rt_tlas_blit_ov_n;
-struct m4_bmeta_slot { _Atomic u64 h; u64 gpu; u64 len; };
+struct m4_bmeta_slot { _Atomic u64 h; u64 gpu; u64 len; const uint8_t *cpu; };
 static struct m4_bmeta_slot m4_bmeta[4096];
 static inline size_t m4_bmeta_idx(u64 h) { return (size_t)(((h >> 4) * 11400714819323198485ull) >> 52); }
 static inline void m4_bmeta_drop(u64 h)
@@ -1721,13 +1742,17 @@ static inline u64 m4_bmeta_lookup(u64 h, u64 *out_len)
     __unsafe_unretained id<MTLBuffer> b = OBJ(h);
     u64 g = b ? (u64)b.gpuAddress : 0;
     u64 l = b ? (u64)b.length : 0;
+    const uint8_t *c = b && b.storageMode != MTLStorageModePrivate ? b.contents : NULL;
     atomic_store_explicit(&m4_bmeta[idx].h, 0ull, memory_order_release);
     m4_bmeta[idx].gpu = g;
     m4_bmeta[idx].len = l;
+    m4_bmeta[idx].cpu = c;
     atomic_store_explicit(&m4_bmeta[idx].h, h, memory_order_release);
     if (out_len) *out_len = l;
     return g;
 }
+// Where the processor sees the bytes of the buffer that m4_bmeta_lookup() was just asked for. NULL: nowhere. Under submit_lock.
+static inline const uint8_t *m4_bmeta_cpu(u64 h) { return m4_bmeta[m4_bmeta_idx(h)].cpu; }
 
 // 0: the device, its queue, the completion event and the residency set,
 // made once. `completion` and `errors` are PE words this library writes.
@@ -1741,6 +1766,15 @@ static inline u64 m4_bmeta_lookup(u64 h, u64 *out_len)
 static int m4_enabled;
 static id<MTL4CommandQueue> m4_queue API_AVAILABLE(macos(26.0));
 static id<MTL4CommandQueue> m4_present_queue API_AVAILABLE(macos(26.0));
+// All that the queues of Metal 4 get goes through these, submit_lock held: a wait that is not over yet is held back here with all behind it, instead of lasting on the GPU (handoff-gate.h).
+static void hg_wait(id queue, id<MTLSharedEvent> event, u64 value) API_AVAILABLE(macos(26.0));
+static void hg_tell(id queue, id<MTLSharedEvent> event, u64 value) API_AVAILABLE(macos(26.0));
+static void hg_hand(id queue, id<MTL4CommandBuffer> order, MTL4CommitOptions *options) API_AVAILABLE(macos(26.0));
+static void hg_reach(id queue, id<MTLResidencySet> set) API_AVAILABLE(macos(26.0));
+static void hg_picture(id queue, id<MTLDrawable> picture) API_AVAILABLE(macos(26.0));
+static void hg_show(id queue, id<MTLDrawable> picture, int least_ms) API_AVAILABLE(macos(26.0));
+static u64 hg_gives;
+static int hg_committing(id order);
 static id<MTLFence> m4_fence;
 static id<MTLFence> m4_fence_comp;
 static id<MTLFence> m4_fence_r[2];
@@ -1797,11 +1831,12 @@ static int nq_platz(u64 serie)
 static void nq_haupt_wartet(void) API_AVAILABLE(macos(26.0))
 {
     if (!nq_offen) return;
-    [m4_queue waitForEvent:nq_nach value:nq_nach_n];
+    hg_wait(m4_queue, nq_nach, nq_nach_n);
     nq_offen = 0;
     nq_z_warte++;
 }
 // ---- end schlange_kopf.inc.m ----
+#include "ray-start.h"
 // ---- begin neben_kopf.inc.m (agenten/strahlen/patch/neben.py) ----
 // WINMAC_M4_RT_NEBEN (default 0): see neben.inc.m. Here: its fence, its switch, and which programs trace no rays.
 #include <objc/runtime.h>
@@ -1822,15 +1857,15 @@ static int nb_schalter(void)
 // The converter's reflection of a program (the last lines of convert_as).
 static void nb_programm(NSString *json)
 {
-    if (!nb_schalter()) return;
+    if (!nb_schalter() && !rs_watch()) return;
     nb_tl = json && [json containsString:@"\"UsesRayQuery\":false"] && [json containsString:@"\"UsesTraceRay\":false"];
-    if (!nb_tl && !(json && [json containsString:@"\"ShaderType\":\"Compute\""]) && !atomic_exchange(&nb_zeichen, 1))
+    if (nb_schalter() && !nb_tl && !(json && [json containsString:@"\"ShaderType\":\"Compute\""]) && !atomic_exchange(&nb_zeichen, 1))
         fprintf(stderr, "winmac_metal: WINMAC_M4_RT_NEBEN: off from here on, a drawing program traces rays (or says nothing about it)\n");
 }
 // The bridge's own Metal source for a program (native shaders): nothing in it that could name a structure.
 static void nb_quelltext(NSString *s)
 {
-    if (nb_schalter()) nb_tl = s && ![s containsString:@"acceleration_structure"] && ![s containsString:@"intersect"] && ![s containsString:@"raytracing"];
+    if (nb_schalter() || rs_watch()) nb_tl = s && ![s containsString:@"acceleration_structure"] && ![s containsString:@"intersect"] && ![s containsString:@"raytracing"];
 }
 static void nb_pipe_neu(id pipeline)
 {
@@ -1909,7 +1944,7 @@ static int aw_warte(void) API_AVAILABLE(macos(26.0))
 {
     const int alle = aw_frei_n >= nq_nach_n;        // a value that has not been given out belongs to a block that was thrown away
     if (alle) nq_haupt_wartet();
-    else { [m4_queue waitForEvent:nq_nach value:aw_frei_n]; nq_z_warte++; }
+    else { hg_wait(m4_queue, nq_nach, aw_frei_n); nq_z_warte++; }
     aw_bis_n = alle ? nq_nach_n : aw_frei_n;
     os_unfair_lock_lock(&aw_lock);
     aw.warte++;
@@ -1945,16 +1980,21 @@ static id<MTLSharedEvent> m4_pres_done_event;
 // The kinds are those of the GPUCLOCK lines: 4 the last part of a submission, i a part before it, b a block of ray tracing structures, p a picture, g one that frame generation made; m is MetalFX.
 enum { ZT_ZEILEN = 128, ZT_ZEIGEN = 20, ZT_DANACH = 10, ZT_FEHLER = 4 };
 struct zt_warten { u64 naht, anzeige, alt; };       // a value of the other queue's event, a present, a value of the Metal 3 queue. 0: no new wait
-struct zt_zeile { u64 nr, serie, meldet; struct zt_warten w; double ab, von, bis; long fehler; int schlange, offen; char art; };
+// halt: the bridge still holds it back, no queue has got it (handoff-gate.h). offen, once copied: 0 finished, 1 the GPU has it, 2 the bridge.
+struct zt_zeile { u64 nr, serie, meldet; struct zt_warten w; double ab, von, bis; long fehler, grund; int schlange, offen, ohne_ende, halt; char art; };
 struct zt_bild { struct zt_zeile z[ZT_ZEILEN]; int n, ohne; double null; };
 static struct zt_zeile zt_tab[ZT_ZEILEN];
 static _Atomic u64 zt_nr, zt_stand[ZT_ZEILEN];      // of each line: its number twice, and 1 more while the order is open. 0: never used, 1: somebody writes to it, and nobody else does
 static u64 zt_naht;                                 // the newest value the main queue was told to wait for (submit_lock held)
+static __thread u64 zt_nr_neu;                      // the number zt_neu() gave out last on this thread, for the commit that follows
 static _Atomic int zt_noch;                         // so many orders until the table is said once more
 static os_unfair_lock zt_lock = OS_UNFAIR_LOCK_INIT;        // taken after an error only, for the next line
 static struct { double null; int ohne, gesagt, kurz; } zt;  // null, ohne: what the table counts from, and that it is the hand-over
 static void hf_sag(const char *form, ...) __attribute__((format(printf, 1, 2)));
 static const char *zt_schlange(int s) { return s == 0 ? "main" : s == 1 ? "second" : "other"; }
+// Metal has no end for an order that macOS had to stop: on an M1 Max the place for it still held 0x5555555555555555, as nanoseconds 195 years, and every table that took it for a time had the
+// GPU busy from then on. Such an order was over when macOS reported it, `jetzt`, at the latest. What the GPU's clock may be ahead of ours is far less than the second this allows.
+static double zt_ende_um(double von, double bis, double jetzt) { return von > 0 && (bis < von || bis > jetzt + 1) ? (jetzt > von ? jetzt : von) : bis; }
 // Right before the commit. `meldet`: the value a block reports when it ends. Returns the number for zt_ende().
 static int zt_nimm(_Atomic u64 *stand, u64 von)     // the line is ours if it still says `von`
 {
@@ -1965,7 +2005,7 @@ static int zt_nimm(_Atomic u64 *stand, u64 von)     // the line is ours if it st
 static u64 zt_neu(char art, int schlange, u64 serie, struct zt_warten w, u64 meldet)
 {
     if (w.naht && schlange == 0) { if (w.naht > zt_naht) zt_naht = w.naht; else w.naht = 0; }       // told to the queue before an earlier order already
-    const u64 nr = atomic_fetch_add_explicit(&zt_nr, 1, memory_order_relaxed) + 1;
+    const u64 nr = zt_nr_neu = atomic_fetch_add_explicit(&zt_nr, 1, memory_order_relaxed) + 1;
     _Atomic u64 *const stand = &zt_stand[nr % ZT_ZEILEN];
     const u64 alt = atomic_load_explicit(stand, memory_order_relaxed);
     if (alt == 1 || !zt_nimm(stand, alt)) return nr;                                                // the one from 128 orders ago ends right now: then this one is not in the table
@@ -1973,7 +2013,17 @@ static u64 zt_neu(char art, int schlange, u64 serie, struct zt_warten w, u64 mel
     atomic_store_explicit(stand, 2 * nr + 1, memory_order_release);
     return nr;
 }
-static int zt_reihe(const void *a, const void *b)   // the finished ones by their begin, behind them the open ones as they were handed over
+static u64 zt_letzter(void) { const u64 nr = zt_nr_neu; zt_nr_neu = 0; return nr; }
+static void zt_zurueck(u64 nr, int ja)              // the bridge holds this one back, or hands it over now. Before its commit, so zt_ende() is still to come
+{
+    struct zt_zeile *const z = &zt_tab[nr % ZT_ZEILEN];
+    _Atomic u64 *const stand = &zt_stand[nr % ZT_ZEILEN];
+    if (!nr || !zt_nimm(stand, 2 * nr + 1)) return;                                                 // a newer one has its line
+    z->halt = ja;
+    if (!ja) z->ab = tl_now();
+    atomic_store_explicit(stand, 2 * nr + 1, memory_order_release);
+}
+static int zt_reihe(const void *a, const void *b)   // the finished ones by their begin, behind them the open ones as they were handed over, and last those that were not
 {
     const struct zt_zeile *x = a, *y = b;
     if (x->offen != y->offen) return x->offen - y->offen;
@@ -1989,7 +2039,7 @@ static void zt_abschreiben(struct zt_bild *b)       // the lines as they are, wh
         *z = zt_tab[i];
         atomic_thread_fence(memory_order_acquire);
         if (stand < 2 || atomic_load_explicit(&zt_stand[i], memory_order_relaxed) != stand) continue;
-        z->offen = (int)(stand & 1);
+        z->offen = stand & 1 ? 1 + z->halt : 0;
         b->n++;
         break;
     }
@@ -2001,13 +2051,13 @@ static u64 zt_wert(int schlange)                    // how far the event is that
     return e ? e.signaledValue : 0;
 }
 // How many may have run before `x` began although no line shows it, for their times are not known: they are not finished, or the GPU gave none. Not one that was handed over behind `x` to the same
-// queue, not a block behind an order of the main queue (it waits until all of that queue before it is done), and not one whose queue is still waiting.
+// queue, not a block behind an order of the main queue (it waits until all of that queue before it is done), not one whose queue is still waiting, and not one that no queue has got yet.
 static int zt_unklar(const struct zt_bild *b, const struct zt_zeile *x)
 {
     int n = 0;
     for (int i = 0; i < b->n; i++) {
         const struct zt_zeile *z = &b->z[i];
-        if (z == x || zt_zeiten(z) || z->ab >= x->von) continue;
+        if (z == x || z->offen > 1 || zt_zeiten(z) || z->ab >= x->von) continue;
         if (z->schlange < 2 && z->nr > x->nr && (z->schlange == x->schlange || !x->schlange)) continue;
         if (z->schlange < 2 && z->offen && z->w.naht > zt_wert(z->schlange)) continue;
         n++;
@@ -2031,11 +2081,12 @@ static void zt_tafel(struct zt_bild *b)
         if (z->w.anzeige) k += snprintf(dazu + k, sizeof dazu - (size_t)k, ", waits for present %llu", (unsigned long long)z->w.anzeige);
         if (z->w.alt) k += snprintf(dazu + k, sizeof dazu - (size_t)k, ", waits for the Metal 3 queue (%llu)", (unsigned long long)z->w.alt);
         if (z->offen) {
-            hf_sag("[winmac-hang]    not finished, handed over %9.2f  %-6s %11llu  %c  open%s\n", (z->ab - b->null) * 1e3, zt_schlange(z->schlange), (unsigned long long)z->serie, z->art, dazu);
+            hf_sag("[winmac-hang]    %s %9.2f  %-6s %11llu  %c  %s%s\n", z->offen > 1 ? "held by the bridge, since" : "not finished, handed over", (z->ab - b->null) * 1e3, zt_schlange(z->schlange),
+                   (unsigned long long)z->serie, z->art, z->offen > 1 ? "the GPU has not got it" : "open", dazu);
             continue;
         }
-        char wie[40] = "ok";
-        if (z->fehler) snprintf(wie, sizeof wie, "ERROR %ld", z->fehler);
+        char wie[80 + ER_TEXT] = "ok", grund[ER_TEXT];
+        if (z->fehler) snprintf(wie, sizeof wie, "ERROR %ld%s%s", z->fehler, er_text(z->grund, grund), z->ohne_ende ? ", its end is not known: reported then" : "");
         if (!zt_zeiten(z)) {
             if (zeigen) hf_sag("[winmac-hang]    no times from the GPU, handed over %.2f  %-6s %llu  %c  %s%s\n", (z->ab - b->null) * 1e3, zt_schlange(z->schlange), (unsigned long long)z->serie, z->art, wie, dazu);
             continue;
@@ -2066,10 +2117,15 @@ static void zt_kopf(const struct zt_bild *b, u64 nr, double jetzt)
         if (z->schlange == a->schlange && z->nr < a->nr && (!vor || z->nr > vor->nr)) vor = z;
         if (zt_zeiten(z) && z->von <= a->von && z->bis > bis) bis = z->bis;
     }
-    if (da) hf_sag("[winmac-hang] order of submission %llu (%s queue, kind %c) ended with error %ld: it began on the GPU %.2f ms after it was handed over and ended %.2f ms later; reported %.2f ms after that\n",
-                   (unsigned long long)a->serie, zt_schlange(a->schlange), a->art, a->fehler, (a->von - a->ab) * 1e3, (a->bis - a->von) * 1e3, (jetzt - a->bis) * 1e3);
-    else hf_sag("[winmac-hang] order of submission %llu (%s queue, kind %c) ended with error %ld: the GPU gave no times for it; it was handed over %.2f ms ago\n",
-                (unsigned long long)a->serie, zt_schlange(a->schlange), a->art, a->fehler, (jetzt - a->ab) * 1e3);
+    char grund[ER_TEXT];
+    er_text(a->grund, grund);
+    if (da && a->ohne_ende) hf_sag("[winmac-hang] order of submission %llu (%s queue, kind %c) ended with error %ld%s: it began on the GPU %.2f ms after it was handed over and was reported %.2f ms later; "
+                                   "the GPU did not say when it ended\n",
+                                   (unsigned long long)a->serie, zt_schlange(a->schlange), a->art, a->fehler, grund, (a->von - a->ab) * 1e3, (a->bis - a->von) * 1e3);
+    else if (da) hf_sag("[winmac-hang] order of submission %llu (%s queue, kind %c) ended with error %ld%s: it began on the GPU %.2f ms after it was handed over and ended %.2f ms later; reported %.2f ms after that\n",
+                   (unsigned long long)a->serie, zt_schlange(a->schlange), a->art, a->fehler, grund, (a->von - a->ab) * 1e3, (a->bis - a->von) * 1e3, (jetzt - a->bis) * 1e3);
+    else hf_sag("[winmac-hang] order of submission %llu (%s queue, kind %c) ended with error %ld%s: the GPU gave no times for it; it was handed over %.2f ms ago\n",
+                (unsigned long long)a->serie, zt_schlange(a->schlange), a->art, a->fehler, grund, (jetzt - a->ab) * 1e3);
     if (da && vor && a->schlange < 2) {              // "other" is more than one queue
         if (!zt_zeiten(vor)) hf_sag("[winmac-hang]   the order before it on this queue (submission %llu) %s\n", (unsigned long long)vor->serie, vor->offen ? "is not finished" : "has no times from the GPU");
         else hf_sag("[winmac-hang]   the order before it on this queue (submission %llu) ended %.2f ms %s\n", (unsigned long long)vor->serie, fabs(a->von - vor->bis) * 1e3,
@@ -2084,7 +2140,8 @@ static void zt_kopf(const struct zt_bild *b, u64 nr, double jetzt)
     if (a->w.naht) {
         const u64 ist = zt_wert(a->schlange);
         char wer[160] = "";
-        if (block && block->offen) snprintf(wer, sizeof wer, "; the order that reports it (submission %llu) is not finished", (unsigned long long)block->serie);
+        if (block && block->offen) snprintf(wer, sizeof wer, "; the order that reports it (submission %llu) is %s", (unsigned long long)block->serie,
+                                            block->offen > 1 ? "still held back by the bridge" : "not finished");
         else if (block && zt_zeiten(block) && da) snprintf(wer, sizeof wer, "; the order that reports it (submission %llu) ended%s %.2f ms %s", (unsigned long long)block->serie,
                                                            block->fehler ? " with an error" : "", fabs(a->von - block->bis) * 1e3, block->bis > a->von ? "after this one had begun" : "before this one began");
         hf_sag("[winmac-hang]   before it, its queue was told to wait for value %llu of the %s queue: %s, the value is %llu now%s\n", (unsigned long long)a->w.naht, zt_schlange(!a->schlange),
@@ -2120,13 +2177,15 @@ static void zt_ende(u64 nr, double von, double bis, NSError *e)
 {
     struct zt_zeile *const z = &zt_tab[nr % ZT_ZEILEN];
     _Atomic u64 *const stand = &zt_stand[nr % ZT_ZEILEN];
+    const double jetzt = tl_now();
     double ab = 0;
     if (zt_nimm(stand, 2 * nr + 1)) {                // else a newer one has its line
         ab = z->ab;
-        z->von = von; z->bis = bis; z->fehler = e ? (e.code ? (long)e.code : -1) : 0;
+        z->von = von; z->bis = zt_ende_um(von, bis, jetzt); z->fehler = e ? (e.code ? (long)e.code : -1) : 0; z->grund = er_code(e);
+        z->ohne_ende = z->bis != bis;
         atomic_store_explicit(stand, 2 * nr, memory_order_release);
     }
-    if (e || atomic_load_explicit(&zt_noch, memory_order_relaxed)) zt_melden(nr, von > 0 ? von : ab > 0 ? ab : tl_now(), von <= 0, e != nil);
+    if (e || atomic_load_explicit(&zt_noch, memory_order_relaxed)) zt_melden(nr, von > 0 ? von : ab > 0 ? ab : jetzt, von <= 0, e != nil);
 }
 // The emergency brake ends the game: the last orders, also when none of them reported an error. Takes no lock.
 static void zt_bremse(void)
@@ -2143,25 +2202,32 @@ static void zt_bremse(void)
 static _Atomic u64 tm_bild;
 static void wk_report(char kind, u64 frame, double end, u64 seen);       // wake.h
 static void al_pair_over(char art, u64 count, double from, double to, int well);        // anti-lag-glue.h
-static void tm_zeit(char art, u64 bild, u64 abgabe, double von, double bis, u64 gesehen, int gut)
+// `fehler`: nil for an order that was done. One that was not has the reason behind the 0, as a number of its own (error-reason.h; 0: not said).
+static void tm_zeit(char art, u64 bild, u64 abgabe, double von, double bis, u64 gesehen, int gut, NSError *fehler)
 {
+    bis = zt_ende_um(von, bis, gesehen / 1e9);
     wk_report(art, bild, bis, gesehen);
     if (art == 'g' || art == 'k' || art == 'p') al_pair_over(art, bild, von, bis, gut);
-    fprintf(stderr, "GPUCLOCK %c %llu %llu %llu %llu %llu %d\n", art, (unsigned long long)bild, (unsigned long long)abgabe, (unsigned long long)(von * 1e9), (unsigned long long)(bis * 1e9), (unsigned long long)gesehen, gut);
+    char grund[24] = "1";
+    if (!gut) snprintf(grund, sizeof grund, "0 %ld", er_code(fehler));
+    fprintf(stderr, "GPUCLOCK %c %llu %llu %llu %llu %llu %s\n", art, (unsigned long long)bild, (unsigned long long)abgabe, (unsigned long long)(von * 1e9), (unsigned long long)(bis * 1e9), (unsigned long long)gesehen, grund);
 }
 // An order on the old Metal 3 queue, timed and watched like those of Metal 4: without it a picture that goes this way (the counter in the
 // picture, the settings menu, frame generation) was missing in every frame rate, and the emergency brake did not hear of its errors.
-// `art` p: a picture of the title, g: one that frame generation made between two of them, k: what was done for one that was then not made. Called right before the commit.
-static void tm_alt(id<MTLCommandBuffer> cb, char art, u64 serie)
+// `art` p: a picture of the title, g: one that frame generation made between two of them, k: what was done for one that was then not made. `wartet`: the value of m4_handoff_event it waits for, 0: none.
+// Called right before the commit, submit_lock held.
+static void tm_alt(id<MTLCommandBuffer> cb, char art, u64 serie, u64 wartet)
 {
-    const int platz = hf_neu(art, 2, serie, -1, 0, 0);
+    static u64 stelle;                               // of the pictures so far: a picture without a wait of its own comes behind the one before it
+    if (wartet > stelle) stelle = wartet;
+    const int platz = hf_neu(art, 2, serie, -1, 0, 0, art == 'k' ? 0 : 1 + stelle);
     const u64 zt_nr = zt_neu(art, 2, serie, (struct zt_warten){0}, 0);
     const u64 bild = atomic_load_explicit(&tm_bild, memory_order_relaxed), abgabe = now_ns();
     [cb addCompletedHandler:^(id<MTLCommandBuffer> done) { WM_X86_ORDER
         const int gut = done.status != MTLCommandBufferStatusError;
         const double von = done.GPUStartTime, bis = done.GPUEndTime;
         NSError *const fehler = gut ? nil : done.error;
-        tm_zeit(art, bild, abgabe, von, bis, now_ns(), gut);
+        tm_zeit(art, bild, abgabe, von, bis, now_ns(), gut, fehler);
         hf_ende(platz, gut);
         if (!gut) hf_fehler(serie, fehler);
         zt_ende(zt_nr, von, bis, fehler);
@@ -2183,7 +2249,7 @@ static int m4_pres_plane_multi_ok, m4_pres_plane_same_streak;
 static inline void m4_wait_present_on_q4(void) API_AVAILABLE(macos(26.0))
 {
     if (m4_pres_done_event && m4_q4_pres_waited < m4_pres_done_val) {
-        [m4_queue waitForEvent:m4_pres_done_event value:m4_pres_done_val];
+        hg_wait(m4_queue, m4_pres_done_event, m4_pres_done_val);
         m4_q4_pres_waited = m4_pres_done_val;
     }
     m4_pres_inflight_ov = 0;
@@ -2220,6 +2286,7 @@ static id<MTLSharedEvent> m4_handoff_event;
 static id<MTLSharedEvent> m4_drain_event;
 static id<MTLSharedEvent> m4_cut_event;
 static u64 m4_handoff_val;
+static uint8_t nh_mine[256], nh_mine_nach[256];     // for new-queue.h: whether the main queue is to signal this value of m4_handoff_event and of nq_nach, by its last eight bits
 static u64 m4_drain_val;
 static u64 m4_cut_val;
 static _Atomic u64 m4_cb_split_cut_n, m4_cb_split_sync_n, m4_cb_split_mfx_n, m4_cb_split_final_n, m4_cb_split_cut_ev_n;
@@ -2615,10 +2682,12 @@ static inline int m4_pass_can_merge(const u64 *cur_o, const u64 *nxt_o)
     }
     return 1;
 }
+#include "mesh-count.h"
 static inline void m4_set_addr(id<MTL4ArgumentTable> tbl, int stg, NSUInteger idx, u64 addr) API_AVAILABLE(macos(26.0))
 {
     if (m4_tbl_addr[stg][idx] != addr) {
         m4_tbl_addr[stg][idx] = addr;
+        if (stg == 2) mc_new = 1;
         [tbl setAddress:addr atIndex:idx];
     }
 }
@@ -2719,6 +2788,18 @@ static int m4_tbdr_overlap_on(void)
     return on;
 }
 
+// The stages that a fence of the Metal 4 way waits in and is updated behind: `some`, which is all that the work around it needs, or with WINMAC_METAL4_TBDR_OVERLAP=0
+// every stage such an encoder can have. Every fence and every barrier inside a compute encoder goes through here or names all of them (tools/macos/tests/stages.sh).
+// Another project had GPU hangs under Metal 4 on an M2 Max and an M3, never on an M5 Max: on the M2 Max they stayed away with every stage in all of its render fences.
+static MTLStages m4_render_stages(MTLStages some) API_AVAILABLE(macos(26.0))
+{
+    return m4_tbdr_overlap_on() ? some : MTLStageVertex | MTLStageFragment | MTLStageTile | MTLStageObject | MTLStageMesh;
+}
+static MTLStages m4_compute_stages(MTLStages some) API_AVAILABLE(macos(26.0))
+{
+    return m4_tbdr_overlap_on() ? some : MTLStageDispatch | MTLStageBlit | MTLStageAccelerationStructure;
+}
+
 static MTL4VisibilityOptions m4_dispatch_vis(void) API_AVAILABLE(macos(26.0))
 {
     static int none_on = -1;
@@ -2787,6 +2868,7 @@ static void m4_pool_trim(u64 after) API_AVAILABLE(macos(26.0))
 static void m4_return_pair(id<MTL4CommandAllocator> al, id<MTL4CommandBuffer> cb) API_AVAILABLE(macos(26.0))
 {
     if (!al || !cb) return;
+    if (hg_committing(cb)) return;                   // the thread that hands it over is still at that (handoff-gate.h): these two are not used again
     [al reset];
     os_unfair_lock_lock(&m4_pool_lock);
     if (m4_pool_n < 64) {
@@ -3294,6 +3376,7 @@ static void metal4_init_impl(void) API_AVAILABLE(macos(26.0))
             m4_rt_refit_vtx_on(),
             detach_on() ? "detached" : "attached",
             m4_nursery_active() ? "+nursery" : "");
+    if (!m4_tbdr_overlap_on() && !m4_use_queue_barrier()) fprintf(stderr, "winmac_metal: WINMAC_METAL4_TBDR_OVERLAP=0: passes wait for each other with every stage\n");
 }
 
 static void metal4_init(void)
@@ -3317,7 +3400,8 @@ static u64 m4_prepare_m3_handoff(void)
         }
         nq_haupt_wartet();
         if (m4_q4_dirty) {
-            [m4_queue signalEvent:m4_handoff_event value:++m4_handoff_val];
+            nh_mine[++m4_handoff_val & 255] = 1;
+            hg_tell(m4_queue, m4_handoff_event, m4_handoff_val);
             m4_q4_dirty = 0;
         }
         if (m4_handoff_val > m4_m3_waited) {
@@ -3334,6 +3418,7 @@ static void m4_finish_m3_handoff(id<MTLCommandBuffer> cb)
 {
     if (!m4_enabled || !cb) return;
     u64 v = ++m4_handoff_val;
+    nh_mine[v & 255] = 0;
     [cb encodeSignalEvent:m4_handoff_event value:v];
     // An order that failed may leave its signal out. The Metal 4 queue would wait for ever, with an idle GPU, which no emergency brake
     // takes for a hang. Nothing after `v` can be signalled before `v` is reached, so this never takes the event back.
@@ -3343,6 +3428,7 @@ static void m4_finish_m3_handoff(id<MTLCommandBuffer> cb)
     }];
     m4_m3_waited = v;
     m4_need_wait_m3 = 1;
+    hg_gives = v;
 }
 #include "handoff-gate.h"
 #else
@@ -4957,8 +5043,8 @@ static void fg_count(id<MTLCommandBuffer> cb, int made, NSMutableArray *keep)
             atomic_store(&erh_fg_anew, 1);           // what it leaves is no history to go on from
             static _Atomic u64 fgsaid;
             if (atomic_fetch_add(&fgsaid, 1) < 4)
-                fprintf(stderr, "winmac_metal: fg interp command buffer failed: code %ld, %s\n",
-                        (long)done.error.code, done.error.localizedDescription.UTF8String ?: "?");
+                fprintf(stderr, "winmac_metal: fg interp command buffer failed: code %ld, %s%s\n",
+                        (long)done.error.code, done.error.localizedDescription.UTF8String ?: "?", er_whole(done.error, (char[ER_TEXT]){0}));
         } else if (done.status == MTLCommandBufferStatusCompleted && done.GPUEndTime > done.GPUStartTime && done.GPUEndTime - done.GPUStartTime < 60.0) {
             const double took = done.GPUEndTime - done.GPUStartTime;
             if (gpu_word) atomic_fetch_add(gpu_word, (u64)(took * 1e9));
@@ -6311,6 +6397,8 @@ static void hdr_bind4(id<MTL4ArgumentTable> table) API_AVAILABLE(macos(26.0))
     if (table == m4_arg_f) m4_tbl_addr[1][0] = at;
 }
 
+static MTL4CommitOptions *nh_options(int own) API_AVAILABLE(macos(26.0));   // new-queue.h
+static __weak id<MTLResidencySet> hw_ebene;          // the window's pictures, once they are attached to the main queue
 static int m4_present_native_impl(id<MTLTexture> target, id<MTLTexture> plane, id<MTLTexture> scaled4,
                                   id<MTLTexture> overlay, id<MTLRenderPipelineState> pipe, BOOL fit,
                                   MTLViewport viewport, u64 frame_num, id<CAMetalDrawable> drawable,
@@ -6322,11 +6410,10 @@ static int m4_present_native_impl(id<MTLTexture> target, id<MTLTexture> plane, i
     if (!al || !cb) return 0;
     if (!drawable && target) m4_ensure_resident(target);
     if (drawable && (hw_an() & 16)) {
-        static __weak id<MTLResidencySet> hw_ebene;
         id<MTLResidencySet> ls = drawable.layer.residencySet;
         if (ls && ls != hw_ebene) {
-            [m4_queue addResidencySet:ls];
-            if (m4_present_queue) [m4_present_queue addResidencySet:ls];
+            hg_reach(m4_queue, ls);
+            if (m4_present_queue) hg_reach(m4_present_queue, ls);
             hw_ebene = ls;
             fprintf(stderr, "winmac_metal: WINMAC_M4_RESID_WARTEN 16: die Bilder des Fensters (%lu Stueck, %.0f MiB) haengen an der Schlange\n", (unsigned long)ls.allocationCount, ls.allocatedSize / 1048576.0);
         }
@@ -6411,16 +6498,16 @@ static int m4_present_native_impl(id<MTLTexture> target, id<MTLTexture> plane, i
                     m4_queue_dirty = 0;
                 }
             } else {
-                [bce waitForFence:m4_fence beforeEncoderStages:MTLStageBlit];
+                [bce waitForFence:m4_fence beforeEncoderStages:m4_compute_stages(MTLStageBlit)];
             }
             [bce copyFromTexture:plane toTexture:m4_fx_in];
             if (decoupled) {
-                [bce updateFence:m4_present_fence afterEncoderStages:MTLStageBlit];
+                [bce updateFence:m4_present_fence afterEncoderStages:m4_compute_stages(MTLStageBlit)];
                 p_had_enc = 1;
             } else if (m4_use_queue_barrier()) {
                 m4_queue_dirty |= MTLStageBlit;
             } else {
-                [bce updateFence:m4_fence afterEncoderStages:MTLStageBlit];
+                [bce updateFence:m4_fence afterEncoderStages:m4_compute_stages(MTLStageBlit)];
             }
             [bce endEncoding];
             m4_fx_scaler.fence = decoupled ? m4_present_fence : (m4_use_queue_barrier() ? nil : m4_fence);
@@ -6439,10 +6526,10 @@ static int m4_present_native_impl(id<MTLTexture> target, id<MTLTexture> plane, i
             id<MTL4ComputeCommandEncoder> oce = [cb computeCommandEncoder];
             if (!oce) { [cb endCommandBuffer]; m4_return_pair(al, cb); return 0; }
             if (decoupled) {
-                if (p_had_enc) [oce waitForFence:m4_present_fence beforeEncoderStages:MTLStageDispatch];
-                else if (p_need_qbar) [oce barrierAfterQueueStages:MTLStageAll beforeStages:MTLStageDispatch visibilityOptions:MTL4VisibilityOptionDevice];
+                if (p_had_enc) [oce waitForFence:m4_present_fence beforeEncoderStages:m4_compute_stages(MTLStageDispatch)];
+                else if (p_need_qbar) [oce barrierAfterQueueStages:MTLStageAll beforeStages:m4_compute_stages(MTLStageDispatch) visibilityOptions:MTL4VisibilityOptionDevice];
             } else {
-                [oce waitForFence:m4_fence beforeEncoderStages:MTLStageDispatch];
+                [oce waitForFence:m4_fence beforeEncoderStages:m4_compute_stages(MTLStageDispatch)];
             }
             [oce setArgumentTable:pres_arg_c];
             [oce setComputePipelineState:overlay_sparse_rw_pipeline()];
@@ -6451,7 +6538,7 @@ static int m4_present_native_impl(id<MTLTexture> target, id<MTLTexture> plane, i
             if (pres_arg_c == m4_arg_c) m4_inval_arg_c();
             [oce dispatchThreadgroups:MTLSizeMake((target.width + 15) / 16, (target.height + 7) / 8, 1)
                 threadsPerThreadgroup:MTLSizeMake(16, 8, 1)];
-            if (!decoupled) [oce updateFence:m4_fence afterEncoderStages:MTLStageDispatch];
+            if (!decoupled) [oce updateFence:m4_fence afterEncoderStages:m4_compute_stages(MTLStageDispatch)];
             [oce endEncoding];
             atomic_fetch_add(&m4_ov_sparse_n, 1);
         }
@@ -6482,15 +6569,15 @@ static int m4_present_native_impl(id<MTLTexture> target, id<MTLTexture> plane, i
             [re setScissorRect:(MTLScissorRect){ viewport.originX, viewport.originY, viewport.width, viewport.height }];
         }
         if (decoupled) {
-            if (p_had_enc) [re waitForFence:m4_present_fence beforeEncoderStages:MTLStageFragment];
-            else if (p_need_qbar) [re barrierAfterQueueStages:MTLStageAll beforeStages:MTLStageFragment visibilityOptions:MTL4VisibilityOptionDevice];
+            if (p_had_enc) [re waitForFence:m4_present_fence beforeEncoderStages:m4_render_stages(MTLStageFragment)];
+            else if (p_need_qbar) [re barrierAfterQueueStages:MTLStageAll beforeStages:m4_render_stages(MTLStageFragment) visibilityOptions:MTL4VisibilityOptionDevice];
         } else if (m4_use_queue_barrier()) {
             if (m4_queue_dirty) {
                 [re barrierAfterQueueStages:m4_queue_dirty beforeStages:MTLStageFragment visibilityOptions:MTL4VisibilityOptionDevice];
                 m4_queue_dirty = 0;
             }
         } else {
-            [re waitForFence:m4_fence beforeEncoderStages:MTLStageFragment];
+            [re waitForFence:m4_fence beforeEncoderStages:m4_render_stages(MTLStageFragment)];
         }
         [re setArgumentTable:pres_arg_f atStages:MTLRenderStageFragment];
         if (hdr_now.on) hdr_bind4(pres_arg_f);
@@ -6510,7 +6597,7 @@ static int m4_present_native_impl(id<MTLTexture> target, id<MTLTexture> plane, i
             if (m4_use_queue_barrier()) {
                 m4_queue_dirty |= MTLStageFragment;
             } else {
-                [re updateFence:m4_fence afterEncoderStages:MTLStageFragment];
+                [re updateFence:m4_fence afterEncoderStages:m4_render_stages(MTLStageFragment)];
             }
         }
         [re endEncoding];
@@ -6548,27 +6635,27 @@ static int m4_present_native_impl(id<MTLTexture> target, id<MTLTexture> plane, i
                 if (m4_use_queue_barrier()) {
                     [lre barrierAfterQueueStages:MTLStageFragment beforeStages:MTLStageFragment visibilityOptions:MTL4VisibilityOptionDevice];
                 } else {
-                    [lre waitForFence:m4_fence beforeEncoderStages:MTLStageFragment];
+                    [lre waitForFence:m4_fence beforeEncoderStages:m4_render_stages(MTLStageFragment)];
                 }
                 [lre setArgumentTable:m4_arg_f atStages:MTLRenderStageFragment];
                 [lre setRenderPipelineState:lpipe];
                 if (hdr_now.on) hdr_bind4(m4_arg_f);
                 [m4_arg_f setTexture:plane.gpuResourceID atIndex:0];
                 [lre drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
-                if (!m4_use_queue_barrier()) [lre updateFence:m4_fence afterEncoderStages:MTLStageFragment];
+                if (!m4_use_queue_barrier()) [lre updateFence:m4_fence afterEncoderStages:m4_render_stages(MTLStageFragment)];
                 [lre endEncoding];
 
                 id<MTL4ComputeCommandEncoder> lce = [cb computeCommandEncoder];
                 if (m4_use_queue_barrier()) {
                     [lce barrierAfterQueueStages:MTLStageFragment beforeStages:MTLStageBlit visibilityOptions:MTL4VisibilityOptionDevice];
                 } else {
-                    [lce waitForFence:m4_fence beforeEncoderStages:MTLStageBlit];
+                    [lce waitForFence:m4_fence beforeEncoderStages:m4_compute_stages(MTLStageBlit)];
                 }
                 [lce copyFromTexture:small sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(0, 0, 0)
                           sourceSize:MTLSizeMake(LV_W, LV_H, 1) toBuffer:lv_out destinationOffset:0
               destinationBytesPerRow:LV_W * 4 destinationBytesPerImage:LV_W * LV_H * 4];
                 if (m4_use_queue_barrier()) m4_queue_dirty |= MTLStageBlit;
-                else [lce updateFence:m4_fence afterEncoderStages:MTLStageBlit];
+                else [lce updateFence:m4_fence afterEncoderStages:m4_compute_stages(MTLStageBlit)];
                 [lce endEncoding];
             } else {
                 lv_out = nil;
@@ -6581,21 +6668,21 @@ static int m4_present_native_impl(id<MTLTexture> target, id<MTLTexture> plane, i
     if (hin_w >= 0) on_done = hinweis_flug(hin_w, on_done);
     m4_flush_residency("present-m4");
     if (m4_need_wait_m3) {
-        [m4_queue waitForEvent:m4_handoff_event value:m4_handoff_val];
+        hg_wait(m4_queue, m4_handoff_event, m4_handoff_val);
         m4_need_wait_m3 = 0;
     }
     if (drawable) pres_gezeigt(drawable, frame_num);
     atomic_fetch_add(&hf_bild, 1);
-    const int hf_platz = hf_neu('p', decoupled ? 2 : 0, frame_num, -1, 0, 0);
+    const int hf_platz = hf_neu('p', decoupled ? 2 : 0, frame_num, -1, 0, 0, drawable != nil);
     const u64 zt_nr = zt_neu('p', decoupled ? 2 : 0, frame_num, (struct zt_warten){0}, 0);
     const double pres_commit_t = tl_now();
-    MTL4CommitOptions *co = [MTL4CommitOptions new];
+    MTL4CommitOptions *co = nh_options(!decoupled);
     const u64 tm_n = atomic_load_explicit(&tm_bild, memory_order_relaxed), tm_ab = now_ns();
     al_sends(frame_num, 1);
     [co addFeedbackHandler:^(id<MTL4CommitFeedback> fb) { WM_X86_ORDER
         const double zt_von = fb.GPUStartTime, zt_bis = fb.GPUEndTime;
         NSError *const zt_fehler = fb.error;
-        tm_zeit('p', tm_n, tm_ab, zt_von, zt_bis, now_ns(), !zt_fehler);
+        tm_zeit('p', tm_n, tm_ab, zt_von, zt_bis, now_ns(), !zt_fehler, zt_fehler);
         m4_return_pair(al, cb);
         const double pres_hdl_t = tl_now();
         hf_ende(hf_platz, !zt_fehler);
@@ -6628,8 +6715,8 @@ static int m4_present_native_impl(id<MTLTexture> target, id<MTLTexture> plane, i
                 fprintf(stderr, "winmac_metal: direct MTL4FX spatial present disabled after a present error\n");
             static _Atomic u64 m4_psaid;
             if (atomic_fetch_add(&m4_psaid, 1) < 4)
-                fprintf(stderr, "winmac_metal: MTL4 present failed: code %ld, %s\n",
-                        (long)fb.error.code, fb.error.localizedDescription.UTF8String ?: "?");
+                fprintf(stderr, "winmac_metal: MTL4 present failed: code %ld, %s%s\n",
+                        (long)fb.error.code, fb.error.localizedDescription.UTF8String ?: "?", er_whole(fb.error, (char[ER_TEXT]){0}));
         } else if (lv_out) {
             const uint8_t *px = lv_out.contents;
             u64 sum = 0;
@@ -6673,17 +6760,12 @@ static int m4_present_native_impl(id<MTLTexture> target, id<MTLTexture> plane, i
     const int pace_ms = m4_present_pace_ms();
     if (decoupled) {
         u64 pv = ++m4_pres_val;
-        [m4_queue signalEvent:m4_pres_event value:pv];
-        [m4_present_queue waitForEvent:m4_pres_event value:pv];
-        [m4_present_queue waitForDrawable:drawable];
-        id<MTL4CommandBuffer> cbs[1] = { cb };
-        [m4_present_queue commit:cbs count:1 options:co];
-        [m4_present_queue signalDrawable:drawable];
-        if (pace_ms > 0 && [drawable respondsToSelector:@selector(presentAfterMinimumDuration:)])
-            [drawable presentAfterMinimumDuration:(CFTimeInterval)pace_ms * 0.001];
-        else
-            [drawable present];
-        [m4_present_queue signalEvent:m4_pres_done_event value:++m4_pres_done_val];
+        hg_tell(m4_queue, m4_pres_event, pv);
+        hg_wait(m4_present_queue, m4_pres_event, pv);
+        hg_picture(m4_present_queue, drawable);
+        hg_hand(m4_present_queue, cb, co);
+        hg_show(m4_present_queue, drawable, pace_ms);
+        hg_tell(m4_present_queue, m4_pres_done_event, ++m4_pres_done_val);
         if (m4_pres_ov_sync_on()) {
             m4_pres_inflight_ov = overlay ? overlay.gpuResourceID._impl : 0;
             m4_pres_inflight_ov_parent = (overlay && overlay.parentTexture) ? overlay.parentTexture.gpuResourceID._impl : 0;
@@ -6694,17 +6776,10 @@ static int m4_present_native_impl(id<MTLTexture> target, id<MTLTexture> plane, i
         atomic_fetch_add(&m4_pres_decouple_n, 1);
     } else {
         m4_wait_present_on_q4();
-        if (drawable) [m4_queue waitForDrawable:drawable];
-        id<MTL4CommandBuffer> cbs[1] = { cb };
-        [m4_queue commit:cbs count:1 options:co];
+        if (drawable) hg_picture(m4_queue, drawable);
+        hg_hand(m4_queue, cb, co);
         m4_q4_dirty = 1;
-        if (drawable) {
-            [m4_queue signalDrawable:drawable];
-            if (pace_ms > 0 && [drawable respondsToSelector:@selector(presentAfterMinimumDuration:)])
-                [drawable presentAfterMinimumDuration:(CFTimeInterval)pace_ms * 0.001];
-            else
-                [drawable present];
-        }
+        if (drawable) hg_show(m4_queue, drawable, pace_ms);
     }
     return 1;
 }
@@ -7103,7 +7178,7 @@ static NTSTATUS present(void *p)
                                     // Nothing to show between the last picture and this one. What was encoded goes its way: this picture begins the history.
                                     fg_count(cb_interp, 0, fg_retain);
                                     al_sends(a->frame, 0);
-                                    tm_alt(cb_interp, 'k', a->frame);
+                                    tm_alt(cb_interp, 'k', a->frame, fg_wait);
                                     hg_commit(cb_interp, fg_wait);
                                     if (recast) present_src = cur_c;        // as below: every picture is shown from its copy
                                     fg_swap();
@@ -7228,7 +7303,7 @@ static NTSTATUS present(void *p)
                                     if (spacing_slow) half_dt = wait;
                                 }
                                 al_sends(a->frame, 0);
-                                tm_alt(cb_interp, 'g', a->frame);
+                                tm_alt(cb_interp, 'g', a->frame, fg_wait);
                                 if (pair.planned) [cb_interp presentDrawable:drawable_interp atTime:plan_ask(&pair, pair.made)];
                                 else [cb_interp presentDrawable:drawable_interp];
                                 hg_commit(cb_interp, fg_wait);
@@ -7382,8 +7457,8 @@ static NTSTATUS present(void *p)
                     fprintf(stderr, "winmac_metal: direct spatial input disabled after a present error\n");
                 static _Atomic u64 psaid;
                 if (atomic_fetch_add(&psaid, 1) < 4)
-                    fprintf(stderr, "winmac_metal: present command buffer failed: code %ld, %s\n",
-                            (long)done.error.code, done.error.localizedDescription.UTF8String ?: "?");
+                    fprintf(stderr, "winmac_metal: present command buffer failed: code %ld, %s%s\n",
+                            (long)done.error.code, done.error.localizedDescription.UTF8String ?: "?", er_whole(done.error, (char[ER_TEXT]){0}));
             }
             const int gut = done.status != MTLCommandBufferStatusError;
             pres_fertig(gut ? done.GPUStartTime : 0, gut ? done.GPUEndTime : 0);
@@ -7391,7 +7466,7 @@ static NTSTATUS present(void *p)
         pres_gezeigt(drawable, a->frame);
         atomic_fetch_add(&hf_bild, 1);
         al_sends(a->frame, 1);
-        tm_alt(commands, 'p', a->frame);
+        tm_alt(commands, 'p', a->frame, frame_wait);
         if (!fg_two) {                          // the made one was left out: what the window does now says when to go on with it
             FGPair pair = { .planned = 0 };
             fg_plan_pair(&pair, a->frame, asked, a->waited_ns, 1, 0);
@@ -7981,6 +8056,10 @@ static int load_converter(char *err, size_t errlen)
 // samples to the converter); off until measured. WINMAC_METAL_IR_FLAGS (a
 // number, 0x... allowed) replaces the whole set, for diagnostics. The IR cache
 // keys on the flags (ir_cache_key).
+// KEEP_BOUNDS in the kind of a pipeline: its programs read past the end of what they were given and count on the 0 that the console gives there
+// (crates/winmac-gpu/src/pipeline/keep_bounds.rs). Set anew by every call that makes a pipeline, on the thread that converts.
+#define KEEP_BOUNDS (1ull << 35)
+static __thread int keep_bounds;
 static uint64_t ir_compat_flags(void)
 {
     static int native_samples = -1;
@@ -8001,7 +8080,7 @@ static uint64_t ir_compat_flags(void)
     // tenth percentile 13.0-13.6 to 14.1-14.7; no GPU errors in six runs. Apple 7 to 9 keep them.
     static int bounds = -1;
     if (bounds < 0) { const char *e = getenv("WINMAC_METAL_BOUNDS"); bounds = e ? strcmp(e, "0") != 0 : family < 1010; }
-    if (!bounds) flags &= ~(uint64_t)1;
+    if (!bounds && !keep_bounds) flags &= ~(uint64_t)1;
     return flags;
 }
 
@@ -8379,11 +8458,14 @@ static int ir_only(void)
     return on;
 }
 
+#include "compute-tuning.h"
 static NTSTATUS make_pipeline(void *p)
 {
     struct pipeline_args *a = p;
     u64 in_hash = a->ok;
     a->ok = 0;
+    keep_bounds = (a->kind & KEEP_BOUNDS) != 0;
+    a->kind &= ~KEEP_BOUNDS;
     if (a->kind != 0) {
         SAY(a->err, "pipeline kind %llu: use the graphics entry", a->kind);
         return 0;
@@ -8400,9 +8482,10 @@ static NTSTATUS make_pipeline(void *p)
         t = now_ns();
         NSError *error = nil;
         id<MTLComputePipelineState> pipeline = nil;
-        if (use_binary_archive()) {
+        if (use_binary_archive() || tune_on()) {
             MTLComputePipelineDescriptor *cd = [MTLComputePipelineDescriptor new];
             cd.computeFunction = function;
+            tune_set(cd);
             if (binary_archives_ro) {
                 cd.binaryArchives = binary_archives_ro;
                 pipeline = [device newComputePipelineStateWithDescriptor:cd options:MTLPipelineOptionFailOnBinaryArchiveMiss reflection:nil error:nil];
@@ -8426,6 +8509,7 @@ static NTSTATUS make_pipeline(void *p)
             return 0;
         }
         a->handle = hand_out(pipeline);
+        tune_say(pipeline, in_hash);
         if (in_hash) m4_ph_set(a->handle, in_hash);
         nb_pipe_neu(pipeline);
         const char *conc_list = getenv("WINMAC_METAL_CONCURRENT_PIPES");
@@ -8478,7 +8562,8 @@ static NTSTATUS make_graphics(void *p)
 {
     struct graphics_args *a = p;
     int wire = (a->kind & WIRE_OVERLAY) != 0;
-    a->kind &= ~WIRE_OVERLAY;
+    keep_bounds = (a->kind & KEEP_BOUNDS) != 0;
+    a->kind &= ~(WIRE_OVERLAY | KEEP_BOUNDS);
     u64 in_hash = a->ok;
     a->ok = 0;
     @autoreleasepool {
@@ -8795,6 +8880,11 @@ enum {
  // slot, src_buf, src_off, stride, max_rects, elems_len, elems...
 };
 
+#include "draw-told.h"
+#include "group-limit.h"
+#include "count-memory.h"
+#include "indirect-row.h"
+
 // Indirect records are clamped on the GPU before they run, as the D3D12
 // path clamps them (src/indirect-clamp.hlsl, the same rules): vertex and
 // index counts to 2^24, instances to 2^26 vertex instances, groups to
@@ -8802,17 +8892,23 @@ enum {
 // dispatches one-dimensional, and a budget of 2^27 vertex instances or
 // threads per command buffer past which records run empty. Records past
 // the count run empty too. The clamped records go to the command buffer's
-// scratch, 20 bytes each (a budget word first); indirect draws are clamped
-// before their render pass, so that nothing comes between its draws.
+// scratch, 20 bytes each (a budget word first, then the most that draws were
+// told, struct dt_head); indirect draws are clamped before their render pass,
+// so that nothing comes between its draws. A draw of fewer vertices than its
+// primitive has (from bit 16 of a job's kind) runs empty too (draw-told.h).
+// With STRICT (group-limit.h) a job may ask for more than that: garbage is
+// left out instead of being cut, dispatches have a budget of their own, and
+// the first bytes of the scratch say what was found (struct gl_head).
 static const char *CLAMP_SOURCE =
     "#include <metal_stdlib>\n"
     "using namespace metal;\n"
-    "static uint clamped(device const uint *a, device uint *d, uint kind, uint widest, uint vertices) {\n"
+    "static uint clamped(device const uint *a, device uint *d, uint kind, uint widest, uint vertices, uint least) {\n"
     "    if (kind <= 1 || kind >= 4) {\n"
     "        uint is_rd = (kind == 6) ? 1u : 0u;\n"
     "        uint indexed = (kind == 1 || kind == 5) ? 1u : 0u;\n"
     "        uint count = is_rd ? ((min(a[0], 1u << 23) / 3u) * 6u) : min(a[0], 1u << 24);\n"
     "        uint instances = min(a[1], (1u << 26) / max(count, 1u));\n"
+    "        if (least && (count < least || !instances)) { count = 0; instances = 0; }\n"
     "        uint first = is_rd ? ((a[2] / 3u) * 6u) : a[2];\n"
     "        d[0] = count; d[1] = instances; d[2] = first; d[3] = a[3]; d[4] = indexed ? a[4] : 0;\n"
     "        if (kind == 4 || kind == 5) {\n"
@@ -8840,10 +8936,72 @@ static const char *CLAMP_SOURCE =
     "    ulong count_gpu;\n"
     "    uint out_off, kind, stride, records, counted, widest, vertices, _pad;\n"
     "};\n"
+    "static void most(device atomic_uint *place, uint n) {\n"
+    "    if (n > atomic_load_explicit(place, memory_order_relaxed)) atomic_fetch_max_explicit(place, n, memory_order_relaxed);\n"
+    "}\n"
+    "static uint product(uint a, uint b) { return mulhi(a, b) ? 0xffffffffu : a * b; }\n"
+    "static uint3 told(device const uint *a, uint kind, uint least) {\n"
+    "    if (kind == 2) return 0;\n"
+    "    if (kind == 3) return uint3(0, product(a[0], product(max(a[1], 1u), max(a[2], 1u))), 0);\n"
+    "    return uint3(product(a[0], a[1]), 0, a[0] < least ? a[1] : 0);\n"
+    "}\n"
+    "static void note(device atomic_uint *head, uint3 n) {\n"
+    "    n = simd_max(n);\n"
+    "    if (simd_is_first()) for (uint i = 0; i < 3; i++) if (n[i]) most(head + 1 + i, n[i]);\n"
+    "}\n"
+    "#ifdef STRICT\n"
+    "static uint strictly(device const uint *a, device uint *d, ClampJob r, device atomic_uint *head, uint least) {\n"
+    "    uint x = a[0], y = a[1], z = a[2];\n"
+    "    bool bad = false;\n"
+    "    if (r.kind == 2) {\n"
+    "        bool runs = x && y && z;\n"
+    "        bad = runs && (x > max(r.widest, 65535u) || y > 65535u || z > 65535u || x > (1u << 20) / y || x * y > (1u << 20) / z);\n"
+    "        if (runs && !bad) {\n"
+    "            uint n = x * y * z, before = atomic_load_explicit(head + 1, memory_order_relaxed);\n"
+    "            most(head + 15, n);\n"
+    "            if (before <= 1u << 24) before = atomic_fetch_add_explicit(head + 1, n, memory_order_relaxed);\n"
+    "            if (before + n > 1u << 24) { runs = false; atomic_fetch_add_explicit(head + 19, 1u, memory_order_relaxed); }\n"
+    "        }\n"
+    "        if (bad) runs = false;\n"
+    "        d[0] = runs ? x : 0; d[1] = runs ? y : 0; d[2] = runs ? z : 0; d[3] = 0; d[4] = 0;\n"
+    "        if (!bad) return 0;\n"
+    "    } else {\n"
+    "        bad = r.kind == 3 ? x > 1u << 20 : x && y && (x > (r.kind == 6 ? 1u << 23 : 1u << 24) || y > (1u << 26) / x);\n"
+    "        if (!bad) {\n"
+    "            if (r.kind == 3) most(head + 18, x);\n"
+    "            else if (x && y) { most(head + 16, x); most(head + 17, x * y); }\n"
+    "            return clamped(a, d, r.kind, r.widest, r.vertices, least);\n"
+    "        }\n"
+    "        for (uint j = 0; j < ((r.kind == 4 || r.kind == 5) ? 8u : 5u); j++) d[j] = 0;\n"
+    "    }\n"
+    "    bool draws = r.kind != 2;\n"
+    "    if (atomic_fetch_add_explicit(head + (draws ? 3 : 2), 1u, memory_order_relaxed) == 0) {\n"
+    "        device atomic_uint *first = head + (draws ? 9 : 4), *program = head + (draws ? 13 : 7);\n"
+    "        atomic_store_explicit(first, x, memory_order_relaxed);\n"
+    "        atomic_store_explicit(first + 1, y, memory_order_relaxed);\n"
+    "        atomic_store_explicit(first + 2, z, memory_order_relaxed);\n"
+    "        if (draws) atomic_store_explicit(head + 12, r.kind, memory_order_relaxed);\n"
+    "        if (r.kind != 4 && r.kind != 5) {\n"
+    "            atomic_store_explicit(program, r.vertices, memory_order_relaxed);\n"
+    "            atomic_store_explicit(program + 1, r._pad, memory_order_relaxed);\n"
+    "        }\n"
+    "    }\n"
+    "    return 0;\n"
+    "}\n"
+    "#define LOOK(a, d) (strict ? strictly(a, d, r, budget, least) : clamped(a, d, r.kind, r.widest, r.vertices, least))\n"
+    "#else\n"
+    "#define LOOK(a, d) clamped(a, d, r.kind, r.widest, r.vertices, least)\n"
+    "#endif\n"
     "kernel void clamp_batch(device const ClampJob *jobs [[buffer(0)]], device atomic_uint *budget [[buffer(1)]],\n"
     "                        device uchar *dest_base [[buffer(2)]], uint tg [[threadgroup_position_in_grid]],\n"
     "                        uint lane [[thread_index_in_threadgroup]]) {\n"
     "    ClampJob r = jobs[tg];\n"
+    "    const uint least = r.kind >> 16;\n"
+    "    r.kind &= 0xffffu;\n"
+    "#ifdef STRICT\n"
+    "    bool strict = r.kind > 255;\n"
+    "    r.kind &= 255;\n"
+    "#endif\n"
     "    device const uchar *args = (device const uchar *)r.in_gpu;\n"
     "    device const uint *count = (device const uint *)r.count_gpu;\n"
     "    device uint *dest = (device uint *)(dest_base + r.out_off);\n"
@@ -8854,10 +9012,18 @@ static const char *CLAMP_SOURCE =
     "        uint record = tile * 64 + lane;\n"
     "        device uint *d = dest + record * words;\n"
     "        uint cost = 0;\n"
-    "        if (record < walked) cost = clamped((device const uint *)(args + record * r.stride), d, r.kind, r.widest, r.vertices);\n"
-    "        else if (record < r.records) {\n"
+    "        uint3 most_told = 0;\n"
+    "        if (record < walked) {\n"
+    "            device const uint *a = (device const uint *)(args + record * r.stride);\n"
+    "            most_told = told(a, r.kind, least);\n"
+    "            cost = LOOK(a, d);\n"
+    "        } else if (record < r.records) {\n"
     "            for (uint j = 0; j < words; j++) d[j] = 0;\n"
     "        }\n"
+    "#ifdef STRICT\n"
+    "        if (strict) most_told = 0;\n"
+    "#endif\n"
+    "        note(budget, most_told);\n"
     "        costs[lane] = cost;\n"
     "        threadgroup_barrier(mem_flags::mem_threadgroup);\n"
     "        if (lane == 0 && tile * 64 < walked) {\n"
@@ -8872,7 +9038,11 @@ static const char *CLAMP_SOURCE =
     "        threadgroup_barrier(mem_flags::mem_threadgroup);\n"
     "        if (costs[lane] == 0xffffffffu) {\n"
     "            d[0] = 0;\n"
+    "            if (least) d[1] = 0;\n"
     "            if (r.kind == 4 || r.kind == 5) { d[5] = 0; d[6] = 0; d[7] = 0; }\n"
+    "#ifdef STRICT\n"
+    "            if (strict) atomic_fetch_add_explicit(budget + 20, 1u, memory_order_relaxed);\n"
+    "#endif\n"
     "        }\n"
     "    }\n"
     "}\n"
@@ -8881,17 +9051,30 @@ static const char *CLAMP_SOURCE =
     "                          uint gid [[thread_position_in_grid]], uint lane [[thread_index_in_threadgroup]],\n"
     "                          uint simd_id [[simdgroup_index_in_threadgroup]], uint simd_lane [[thread_index_in_simdgroup]],\n"
     "                          uint simd_size [[threads_per_simdgroup]]) {\n"
-    "    uint cost = 0;\n"
+    "    uint cost = 0, kind = 0, least = 0;\n"
+    "    uint3 most_told = 0;\n"
     "    device uint *d = nullptr;\n"
-    "    uint kind = 0;\n"
+    "#ifdef STRICT\n"
+    "    bool strict = false;\n"
+    "#endif\n"
     "    if (gid < n_jobs) {\n"
     "        ClampJob r = jobs[gid];\n"
+    "        least = r.kind >> 16;\n"
+    "        r.kind &= 0xffffu;\n"
+    "#ifdef STRICT\n"
+    "        strict = r.kind > 255;\n"
+    "        r.kind &= 255;\n"
+    "#endif\n"
     "        kind = r.kind;\n"
     "        uint walked = r.counted ? min(1u, ((device const uint *)r.count_gpu)[0]) : 1u;\n"
     "        d = (device uint *)(dest_base + r.out_off);\n"
-    "        if (walked) cost = clamped((device const uint *)r.in_gpu, d, r.kind, r.widest, r.vertices);\n"
+    "        if (walked) { most_told = told((device const uint *)r.in_gpu, kind, least); cost = LOOK((device const uint *)r.in_gpu, d); }\n"
     "        else { uint words = (r.kind == 4 || r.kind == 5) ? 8u : 5u; for (uint j = 0; j < words; j++) d[j] = 0; }\n"
     "    }\n"
+    "#ifdef STRICT\n"
+    "    if (strict) most_told = 0;\n"
+    "#endif\n"
+    "    note(budget, most_told);\n"
     "    threadgroup uint s_sum[8], s_costs[64], s_clip;\n"
     "    uint sg = simd_sum(cost);\n"
     "    if (simd_lane == 0 && simd_id < 8u) s_sum[simd_id] = sg;\n"
@@ -8918,7 +9101,11 @@ static const char *CLAMP_SOURCE =
     "    }\n"
     "    threadgroup_barrier(mem_flags::mem_threadgroup);\n"
     "    if (s_clip && gid < n_jobs && s_costs[lane] == 0xffffffffu) {\n"
-    "        d[0] = 0; if (kind == 4 || kind == 5) { d[5] = 0; d[6] = 0; d[7] = 0; }\n"
+    "        d[0] = 0; if (least) d[1] = 0;\n"
+    "        if (kind == 4 || kind == 5) { d[5] = 0; d[6] = 0; d[7] = 0; }\n"
+    "#ifdef STRICT\n"
+    "        if (strict) atomic_fetch_add_explicit(budget + 20, 1u, memory_order_relaxed);\n"
+    "#endif\n"
     "    }\n"
     "}\n";
 
@@ -9785,6 +9972,12 @@ static void ensure_clamp_batch_pipelines(void)
             co.preprocessorMacros = @{ @"MESH_N00": @1 };
             fprintf(stderr, "winmac_metal: mesh records (n, 0, 0) run as (n, 1, 1) (WINMAC_METAL_MESH_N00)\n");
         }
+        if (gl_set() == 3) {
+            NSMutableDictionary *macros = [NSMutableDictionary dictionaryWithDictionary:co.preprocessorMacros ?: @{}];
+            macros[@"STRICT"] = @1;
+            if (!co) co = [MTLCompileOptions new];
+            co.preprocessorMacros = macros;
+        }
         id<MTLLibrary> l = [device newLibraryWithSource:[NSString stringWithUTF8String:CLAMP_SOURCE] options:co error:&e];
         id<MTLFunction> f0 = [l newFunctionWithName:@"clamp_batch"];
         id<MTLFunction> f1 = [l newFunctionWithName:@"clamp_batch_1"];
@@ -9870,8 +10063,8 @@ static void report_error(id<MTLCommandBuffer> done, u64 serial, NSDictionary<NSS
         return;
     }
     say_memory("a GPU error");
-    fprintf(stderr, "winmac_metal: command buffer %llu failed: code %ld, %s\n", serial, (long)e.code,
-            e.localizedDescription.UTF8String ?: "?");
+    fprintf(stderr, "winmac_metal: command buffer %llu failed: code %ld, %s%s\n", serial, (long)e.code,
+            e.localizedDescription.UTF8String ?: "?", er_whole(e, (char[ER_TEXT]){0}));
     if (!error_encoders() || e.code == 1) return;
     NSArray<id<MTLCommandBufferEncoderInfo>> *infos = e.userInfo[MTLCommandBufferEncoderInfoErrorKey];
     u64 states[5] = {0};
@@ -11471,6 +11664,7 @@ static int nb_unten(struct nb_lauf *l, const u64 *w, u64 at, u64 len, u64 scratc
     const u64 form = nb_form(o[0]);
     l->voll = 0;
     if (auffr && !form && rt_nie_an() && !rt_gebaut(o[0])) { auffr = 0; l->voll = 1; }
+    else if (auffr && form && tr_rebuild) { auffr = 0; l->voll = 2; }           // ray-start.h
     if (auffr && !form) { nb.z_alt++; return NB_MUSS; }
     if (l->pos_ab && !l->tafel) l->tafel = nb_sammle(l, w, at) > 0 ? 1 : -1;
     l->gebaut = 1;
@@ -11490,6 +11684,11 @@ static int nb_unten(struct nb_lauf *l, const u64 *w, u64 at, u64 len, u64 scratc
         if (q) { kt_liest(q[0], neu[1], 36 * g[7]); nb.pool = q[0]; }
     }
     u64 braucht = o[2];
+    if (l->voll == 2) {                                                     // a compacted one has no room for it, and neither has the scratch memory now and then: then it is refitted as ever
+        const MTLAccelerationStructureSizes s = da ? [device accelerationStructureSizesWithDescriptor:rt_bottom_m4(nb_worte, n, o[1], 0, 0)] : (MTLAccelerationStructureSizes){ 0 };
+        if (!da || !s.accelerationStructureSize || s.accelerationStructureSize > ((id<MTLAccelerationStructure>)OBJ(o[0])).size || ((s.buildScratchBufferSize + 255) & ~255ull) > scratch_len) { auffr = 1; l->voll = 0; tr_kept++; }
+        else tr_built++;
+    }
     if (auffr) {
         if (form - 1 > braucht) braucht = form - 1;
         // No copy for a structure that was built from one: it cannot be refitted from another layout. It keeps its last shape.
@@ -11502,7 +11701,7 @@ static int nb_unten(struct nb_lauf *l, const u64 *w, u64 at, u64 len, u64 scratc
             da = s.accelerationStructureSize && s.accelerationStructureSize <= ((id<MTLAccelerationStructure>)OBJ(o[0])).size && ((braucht + 255) & ~255ull) <= scratch_len;
             if (da) nb_form_setze(o[0], s.refitScratchBufferSize + 1);
         }
-        if (l->voll) { rt_nie_sagen(!da); if (!da) return NB_AUS; }
+        if (l->voll == 1) { rt_nie_sagen(!da); if (!da) return NB_AUS; }
         if (!da) { nb_form_setze(o[0], 0); rt_gebaut_setze(o[0]); nb.z_alt++; return NB_MUSS; }
         nb.z_neu++;
     }
@@ -12031,9 +12230,10 @@ static int m4_pass_profile_on(void)
 static int m4_prof_log(void)
 {
     static int on = -1;
-    if (on < 0) { const char *e = getenv("WINMAC_M4_PROF_LOG"); on = !(e && e[0] == '0'); }
+    if (on < 0) { const char *e = getenv("WINMAC_M4_PROF_LOG"); on = m4_pass_profile_on() && !(e && e[0] == '0'); }     // marks that came on by themselves are for an error only
     return on;
 }
+#include "marks-after-error.h"
 // WINMAC_M4_PROF_TABLE (default 0), on top of WINMAC_M4_PASS_PROFILE=1: what every pass takes is added up and written every ten seconds in short lines that begin with GPUTIME, and the starter makes
 // a table of them that can be laid beside the one of another Mac. For someone whose Mac is slower than it should be: "./Start.command speedlog on" sets it, together with WINMAC_M4_PROF_LOG=0.
 // n > 1: in every nth picture each compute program gets an encoder of its own instead, as with WINMAC_M4_PASS_PROFILE=2, and such pictures are added up on their own: a pass can have some hundred
@@ -12573,6 +12773,7 @@ struct m4_prof_pass {
     uint32_t c_res_disp;
     uint32_t c_res_ind_disp;
     uint32_t c_res_ind_recs;
+    uint16_t gc_from, gc_n; // where the numbers of groups its indirect dispatches were told begin in the list of the order (group-counts.h), and how many there are
 };
 
 struct m4_prof_meas1 {
@@ -12592,6 +12793,7 @@ struct m4_prof_meas1 {
     uint32_t c_res_disp;
     uint32_t c_res_ind_disp;
     uint32_t c_res_ind_recs;
+    uint16_t gc_from, gc_n;
 };
 
 struct m4_prof_slot {
@@ -12760,7 +12962,7 @@ static int m4_prof_acquire(void) API_AVAILABLE(macos(26.0))
     if (m4_pass_profile_on() == 3 && m4_prof_n_targets < 0) m4_prof_init_targets();
     if (!m4_prof_log()) {
         static int gesagt;
-        if (!gesagt++) fprintf(stderr, "winmac_metal: WINMAC_M4_PASS_PROFILE=%d: every pass gets a time mark at its begin and its end, for the case that the GPU stops%s. That costs some time. The marks count %.3f million a second (the times in this log are made with 24)\n",
+        if (m4_pass_profile_on() && !gesagt++) fprintf(stderr, "winmac_metal: WINMAC_M4_PASS_PROFILE=%d: every pass gets a time mark at its begin and its end, for the case that the GPU stops%s. That costs some time. The marks count %.3f million a second (the times in this log are made with 24)\n",
                                  m4_pass_profile_on(), pt_jedes() ? " and for a table of what takes how long (WINMAC_M4_PROF_TABLE)" : "", device.queryTimestampFrequency / 1e6);
     } else if (!m4_prof_resolve_inited) {
         m4_prof_init_resolve();
@@ -12883,6 +13085,8 @@ static inline void m4_prof_record_ex(int slot, uint8_t kind, int s_idx, int e_id
             p->c_res_disp = m1->c_res_disp;
             p->c_res_ind_disp = m1->c_res_ind_disp;
             p->c_res_ind_recs = m1->c_res_ind_recs;
+            p->gc_from = m1->gc_from;
+            p->gc_n = m1->gc_n;
         } else {
             p->ind_recs_no_off = 0; p->ind_recs_skip = 0; p->ind_recs_enc = 0;
             p->mesh_draws = 0; p->mesh_groups = 0;
@@ -12890,6 +13094,7 @@ static inline void m4_prof_record_ex(int slot, uint8_t kind, int s_idx, int e_id
             p->r_flags = 0; p->c_after = 0; p->c_anchor_state = 0; p->_meas1_pad = 0; p->ziele = 0;
             p->orig_pipe_h = 0; p->c_ind_recs = 0;
             p->c_res_disp = 0; p->c_res_ind_disp = 0; p->c_res_ind_recs = 0;
+            p->gc_from = 0; p->gc_n = 0;
         }
     } else {
         s->pass_dropped++;
@@ -12927,52 +13132,99 @@ static void m4_marken_pass(char *s, size_t n, const struct m4_prof_pass *p)  // 
     else snprintf(s + k, n - (size_t)k, ", %u programs, the first %s, the last %s%s", (unsigned)p->n_pipes + p->pipes_overflow,
                   m4_marken_prog(a, p->pipes[0]), p->pipes_overflow ? "of the first 64 " : "", m4_marken_prog(z, p->pipes[p->n_pipes - 1]));
 }
-static void m4_marken(const struct m4_prof_pass *pass, int n, const u64 *ts, int marken, int fehlen, u64 serie, const char *schlange, double von_s, int offen, int kurz)
+static uint32_t gc_told(int place, uint32_t from, uint32_t n, double *groups);      // group-counts.h
+// The indirect calls of a pass and what memory told them, as it stands there now: "nothing but 4 indirect calls, told 36 groups together". 1: they may have been told nothing at all. The mark at the end
+// of such a pass is missing although it is done (measured on an M5 Pro, 12 of 12 times), so there a missing one proves nothing.
+static int m4_marken_rufe(char *s, size_t n, const struct m4_prof_pass *p, int bb)
 {
-    int fertig = 0, laeuft = 0, nie = 0, erst = -1, naechst = -1, lang = -1, letzte = -1, loch = -1, dahinter = 0, da = 0, wo;
+    const int nur = !(p->disp | p->blas | p->tlas | p->dec | p->pos_cp | p->as_cp | p->blit | p->other);
+    double gruppen;
+    const uint32_t gelesen = gc_told(bb, p->gc_from, p->gc_n, &gruppen);
+    s[0] = 0;
+    if (p->kind != 1 || !p->ind_disp) return 0;
+    const int k = snprintf(s, n, "; %s%u indirect calls", nur ? "nothing but " : "", p->ind_disp);
+    if (gelesen >= p->ind_disp) snprintf(s + k, n - (size_t)k, ", told %.0f groups together", gruppen);
+    else if (gelesen) snprintf(s + k, n - (size_t)k, ", %u of them told %.0f groups together", gelesen, gruppen);
+    return nur && !(gruppen > 0);
+}
+// Where the time went: the longest step from one mark that is there to the next one that is there. A program that the chip had to stop leaves no mark at its end, and neither do those that were on their way behind
+// it, so the pass that took so long is none of those with both marks, which is all the line above can name. It is the one whose begin is the last mark ahead of the gap.
+static void m4_marken_schritt(const char *kopf, const struct m4_prof_pass *pass, int n, const u64 *ts, int marken)
+{
+    int vor = -1, von = -1, bis = -1;
+    u64 weit = 0;
+    for (int i = 0; i < marken; i++) {
+        if (!m4_marke_da(ts[i])) continue;
+        if (vor >= 0 && ts[i] > ts[vor] && ts[i] - ts[vor] > weit) { weit = ts[i] - ts[vor]; von = vor; bis = i; }
+        vor = i;
+    }
+    if (von < 0) return;
+    char s[900] = "";
+    int k = 0, mal = 0, mehr = 0;
+    for (int i = 0; i < n; i++) {
+        if ((int)pass[i].e_idx <= von || (int)pass[i].s_idx >= bis) continue;       // over before the step, or begun behind it
+        if (mal == 8) { mehr++; continue; }
+        char was[200];
+        m4_marken_pass(was, sizeof was, &pass[i]);
+        const int a = (int)pass[i].s_idx < marken && m4_marke_da(ts[pass[i].s_idx]), b = (int)pass[i].e_idx < marken && m4_marke_da(ts[pass[i].e_idx]);
+        if (k < (int)sizeof s) k += snprintf(s + k, sizeof s - (size_t)k, "%spass %d (%s; %s)", mal++ ? ", " : "", i + 1, was, a && b ? "both marks" : a ? "a begin and no end" : b ? "an end and no begin" : "no mark");
+    }
+    hf_sag("%s: the longest step from one mark to the next is %.2f ms, with %d marks missing in it. In it: %s%s\n", kopf, weit / 24000.0, bis - von - 1, mal ? s : "nothing, it lies between two passes", mehr ? " and more" : "");
+}
+// `bb`: the place of the order in m4_cb_bb, for what memory told its programs.
+static void m4_marken(const struct m4_prof_pass *pass, int n, const u64 *ts, int marken, int fehlen, u64 serie, const char *schlange, double von_s, int offen, int kurz, int bb)
+{
+    int fertig = 0, ohne = 0, lang = -1, letzte = -1, da = 0, wo, k = 0;
     u64 null = 0, weit = 0;
 #define MARKE(i) ((int)(i) < marken ? ts[i] : 0)
-    for (int i = 0; i < marken; i++) {
-        if (!m4_marke_da(ts[i])) { if (loch < 0) loch = i; continue; }
-        if (!null) null = ts[i];
-        if (loch >= 0) dahinter++;                   // one before it is missing
-        da++;
-        letzte = i;
+    for (int i = 0; i < marken; i++) if (m4_marke_da(ts[i])) { if (!null) null = ts[i]; letzte = i; da++; }
+    // What ends at or before the last mark that is there has ended, also where one of its own is missing.
+    for (; fertig < n && (int)pass[fertig].e_idx <= letzte; fertig++) {
+        const u64 a = MARKE(pass[fertig].s_idx), b = MARKE(pass[fertig].e_idx);
+        if (!m4_marke_da(a) || !m4_marke_da(b)) ohne++;
+        else if (b > a && b - a > weit) { weit = b - a; lang = fertig; }
     }
-    for (int i = 0; i < n; i++) {
-        const u64 a = MARKE(pass[i].s_idx), b = MARKE(pass[i].e_idx);
-        if (m4_marke_da(a) && m4_marke_da(b)) { fertig++; if (b > a && b - a > weit) { weit = b - a; lang = i; } }
-        else if (m4_marke_da(a)) { laeuft++; if (erst < 0) erst = i; }
-        else { nie++; if (naechst < 0) naechst = i; }
-    }
-    char kopf[120], was[200] = "", satz[700];
-    const char *const steht = offen ? "" : "stopped ";
-    int k = 0;
+    char kopf[120], was[200] = "", rufe[120], satz[2400];
     snprintf(kopf, sizeof kopf, "[winmac-hang] order of submission %llu (%s queue)", (unsigned long long)serie, schlange);
-    wo = laeuft ? erst : naechst >= 0 ? naechst : lang;
-    if (wo >= 0) m4_marken_pass(was, sizeof was, &pass[wo]);
-    if (!n) k = snprintf(satz, sizeof satz, "it has no pass with time marks");
-    else if (!da) k = snprintf(satz, sizeof satz, "no pass had started, as far as its time marks go: none of the %d was written. The first of its %d passes is: %s", marken, n, was);
-    else if (laeuft == 1) k = snprintf(satz, sizeof satz, "%sin pass %d of %d (%s): the mark at its begin is there, the one at its end is not%s", steht, erst + 1, n, was,
-                                       !erst ? "" : m4_marke_da(MARKE(pass[erst - 1].e_idx)) ? "; the pass before had ended" : "; the end of the pass before is missing too");
-    else if (laeuft) k = snprintf(satz, sizeof satz, "%d of its %d passes had begun and not ended, the first of them is pass %d (%s)", laeuft, n, erst + 1, was);
-    else if (nie && !dahinter) k = snprintf(satz, sizeof satz, "%sbehind pass %d of %d: %d passes had ended, and the mark at the begin of pass %d (%s) is not there", steht, naechst, n, fertig, naechst + 1, was);
-    else if (nie) k = snprintf(satz, sizeof satz, "%d of its %d passes had ended, %d have no mark at their begin, the first of them is pass %d (%s)", fertig, n, nie, naechst + 1, was);
+#define SATZ(...) do { if (k < (int)sizeof satz) k += snprintf(satz + k, sizeof satz - (size_t)k, __VA_ARGS__); } while (0)
+    wo = fertig < n ? fertig : lang;
+    if (!n) SATZ("it has no pass with time marks");
+    else if (!da) SATZ("none of its %d time marks was written, so no pass is known to have begun", marken);
+    else if (!fertig) SATZ("no pass is known to have ended");
+    else if (fertig < n) { m4_marken_pass(was, sizeof was, &pass[fertig - 1]); SATZ("the last pass that surely ended is %d of %d (%s)", fertig, n, was); }
     else {
-        k = snprintf(satz, sizeof satz, "every pass had ended: all %d have the mark at their end", n);
+        if (ohne) SATZ("every pass had ended: the last of all %d has the mark at its end, and %d before it lack one", n, ohne);
+        else SATZ("every pass had ended: all %d have the mark at their end", n);
         int l = -1;
         u64 leer = 0;                                // the time between the end of a pass and the begin of the next one
-        for (int i = 0; i + 1 < n; i++) if (MARKE(pass[i + 1].s_idx) > MARKE(pass[i].e_idx) + leer) { leer = MARKE(pass[i + 1].s_idx) - MARKE(pass[i].e_idx); l = i; }
-        if (leer > weit) { k += snprintf(satz + k, sizeof satz - (size_t)k, "; the longest time was %.2f ms between pass %d and pass %d", leer / 24000.0, l + 1, l + 2); wo = l; }
-        else if (lang >= 0) k += snprintf(satz + k, sizeof satz - (size_t)k, "; the longest was pass %d (%s) with %.2f ms", lang + 1, was, weit / 24000.0);
+        for (int i = 0; i + 1 < n; i++) {
+            const u64 a = MARKE(pass[i].e_idx), b = MARKE(pass[i + 1].s_idx);
+            if (m4_marke_da(a) && m4_marke_da(b) && b > a + leer) { leer = b - a; l = i; }
+        }
+        if (leer > weit) { SATZ("; the longest time was %.2f ms between pass %d and pass %d", leer / 24000.0, l + 1, l + 2); wo = l; }
+        else if (lang >= 0) { m4_marken_pass(was, sizeof was, &pass[lang]); SATZ("; the longest was pass %d (%s) with %.2f ms", lang + 1, was, weit / 24000.0); }
     }
-    if (dahinter && k < (int)sizeof satz) k += snprintf(satz + k, sizeof satz - (size_t)k, "; but %d marks behind the first missing one are there, so this is not sure", dahinter);
-    if (fehlen && k < (int)sizeof satz) snprintf(satz + k, sizeof satz - (size_t)k, "; %d passes more got no marks, there was no room", fehlen);
+    if (fertig < n) {
+        // The next two, and further ones as long as the one before may have had nothing to do.
+        int i = fertig, leer = 0, nichts = 0;
+        for (int mal = 0; i < n && mal < 6 && (mal < 2 || nichts); i++, mal++) {
+            m4_marken_pass(was, sizeof was, &pass[i]);
+            nichts = m4_marken_rufe(rufe, sizeof rufe, &pass[i], bb);
+            leer += nichts;
+            SATZ("%spass %d (%s%s)%s", mal ? ", then " : fertig ? "; behind it, without an end: " : "; without an end: ", i + 1, was, rufe, m4_marke_da(MARKE(pass[i].s_idx)) ? " with a mark at its begin" : "");
+        }
+        if (i < n) SATZ(", and %d more", n - i);
+        if (leer) SATZ("; a pass with nothing but indirect calls that were all told zero groups is done and has no mark at its end either, and that may be so here");
+        if (ohne) SATZ("; %d of those that ended lack a mark too", ohne);
+    }
+    if (fehlen) SATZ("; %d passes more got no marks, there was no room", fehlen);
+#undef SATZ
     hf_sag("%s: %s%s\n", kopf, offen ? "not finished, and read while the GPU had it, so there may be more marks. So far: " : "", satz);
+    if (!offen && da > 1) m4_marken_schritt(kopf, pass, n, ts, marken);
     if (kurz || !n) return;
     static _Atomic int gesagt;
     if (!atomic_exchange(&gesagt, 1))
-        hf_sag("[winmac-hang]   a mark that is there: all work before it was done. One that is missing: it was not written, no more than that. A pass behind the one named may have begun as well\n");
+        hf_sag("[winmac-hang]   a mark that is there: all work before it was done. One that is missing: it was not written, no more than that. A pass behind the ones named may have begun as well\n");
     if (!da) return;
     // Both clocks count from the start of the Mac: then the times count from the begin of the order, as in the table of the orders.
     const double erste_s = null / 24000000.0;
@@ -12984,7 +13236,10 @@ static void m4_marken(const struct m4_prof_pass *pass, int n, const u64 *ts, int
     for (int i = ab; i < bis; i++) {
         const struct m4_prof_pass *p = &pass[i];
         const u64 a = MARKE(p->s_idx), b = MARKE(p->e_idx);
-        char von[24] = "-", ende[24] = "-", prog[420] = "";
+        char von[24] = "-", ende[24] = "-", prog[420] = "", sagte[64] = "";
+        double gruppen;
+        const uint32_t gelesen = gc_told(bb, p->gc_from, p->gc_n, &gruppen);
+        if (gelesen) snprintf(sagte, sizeof sagte, " (%u of them told %.0f groups)", gelesen, gruppen);
         if (m4_marke_da(a)) snprintf(von, sizeof von, "%.3f", ((double)a - nullpunkt) / 24000.0);
         if (m4_marke_da(b)) snprintf(ende, sizeof ende, "%.3f", ((double)b - nullpunkt) / 24000.0);
         m4_marken_pass(was, sizeof was, p);
@@ -12993,14 +13248,14 @@ static void m4_marken(const struct m4_prof_pass *pass, int n, const u64 *ts, int
             char name[32];
             l += snprintf(prog + l, sizeof prog - (size_t)l, " %s", m4_marken_prog(name, p->pipes[q]));
         }
-        hf_sag("[winmac-hang]   %c pass %d: begin %s end %s | %s | dispatches %u and %u indirect, draws %u and %u indirect, structures %u bottom %u top, copies %u |%s\n", i == wo ? '>' : ' ', i + 1, von, ende, was,
-               p->disp, p->ind_disp, p->direct_draws, p->ind_draws, p->blas, p->tlas, p->blit + p->as_cp + p->pos_cp, p->n_pipes > 2 ? prog : "");
+        hf_sag("[winmac-hang]   %c pass %d: begin %s end %s | %s | dispatches %u and %u indirect%s, draws %u and %u indirect, structures %u bottom %u top, copies %u |%s\n", i == wo ? '>' : ' ', i + 1, von, ende, was,
+               p->disp, p->ind_disp, sagte, p->direct_draws, p->ind_draws, p->blas, p->tlas, p->blit + p->as_cp + p->pos_cp, p->n_pipes > 2 ? prog : "");
     }
 #undef MARKE
 }
 // ---- end marken ----
-// For the flight recorder: an order that is still open, number `nr` there. Its marks are read while the GPU may still write them, so there can be more a moment later.
-static void m4_marken_offen(int fach, u64 nr, u64 serie, int schlange) API_AVAILABLE(macos(26.0))
+// For the flight recorder: an order that is still open, number `nr` there, its marks in place `fach` and its record in `bb`. The marks are read while the GPU may still write them, so there can be more a moment later.
+static void m4_marken_offen(int fach, int bb, u64 nr, u64 serie, int schlange) API_AVAILABLE(macos(26.0))
 {
     if (fach < 0 || fach >= M4_PROF_SLOTS) return;
     const struct m4_prof_slot *s = &m4_prof_slots[fach];
@@ -13016,7 +13271,7 @@ static void m4_marken_offen(int fach, u64 nr, u64 serie, int schlange) API_AVAIL
         int offen = 0;                               // once it has ended, its place goes to another one, and this may be that one's
         for (int i = 0; i < 128 && !offen; i++) offen = hf_tab[i].nr == nr && atomic_load(&hf_tab[i].seit) > 1;
         if (!offen) hf_sag("[winmac-hang] order of submission %llu (%s queue): it ended while its time marks were read\n", (unsigned long long)serie, zt_schlange(schlange));
-        else if (d.length >= n * sizeof(MTL4TimestampHeapEntry)) m4_marken(pass, (int)p, d.bytes, (int)n, (int)fehlen, serie, zt_schlange(schlange), 0, 1, 0);
+        else if (d.length >= n * sizeof(MTL4TimestampHeapEntry)) m4_marken(pass, (int)p, d.bytes, (int)n, (int)fehlen, serie, zt_schlange(schlange), 0, 1, 0, bb);
     }
     free(pass);
 }
@@ -13115,8 +13370,8 @@ static void m4_prof_frei(struct m4_prof_slot *s) API_AVAILABLE(macos(26.0))
     if (s->heap && s->n_ts > 0) [s->heap invalidateCounterRange:NSMakeRange(0, s->n_ts <= M4_PROF_MAX_TS ? s->n_ts : M4_PROF_MAX_TS)];
     atomic_store_explicit(&s->in_use, 0, memory_order_release);
 }
-// `serial`, `schlange`: the submission it belongs to, also for a part of one, and its queue.
-static void m4_prof_finish(int slot, u64 serial, int schlange, double cb_gpu_start_s, double cb_gpu_end_s, int is_err) API_AVAILABLE(macos(26.0))
+// `serial`, `schlange`, `bb`: the submission it belongs to, also for a part of one, its queue and its place in m4_cb_bb.
+static void m4_prof_finish(int slot, u64 serial, int schlange, int bb, double cb_gpu_start_s, double cb_gpu_end_s, int is_err) API_AVAILABLE(macos(26.0))
 {
     if (slot < 0) return;
     struct m4_prof_slot *s = &m4_prof_slots[slot];
@@ -13130,7 +13385,7 @@ static void m4_prof_finish(int slot, u64 serial, int schlange, double cb_gpu_sta
         NSData *d = n && s->heap && nr < 16 ? [s->heap resolveCounterRange:NSMakeRange(0, n)] : nil;
         if (nr >= 16) ;                              // said often enough
         else if (n && d.length < n * sizeof(MTL4TimestampHeapEntry)) hf_sag("[winmac-hang] order of submission %llu (%s queue): Metal does not give out its time marks\n", (unsigned long long)serial, zt_schlange(schlange));
-        else m4_marken(s->passes, (int)s->n_pass, d.bytes, (int)n, (int)(s->ts_dropped + s->pass_dropped), serial, zt_schlange(schlange), cb_gpu_start_s, 0, nr >= 4);
+        else m4_marken(s->passes, (int)s->n_pass, d.bytes, (int)n, (int)(s->ts_dropped + s->pass_dropped), serial, zt_schlange(schlange), cb_gpu_start_s, 0, nr >= 4, bb);
         m4_prof_frei(s);
         return;
     }
@@ -13196,7 +13451,7 @@ static void m4_prof_finish(int slot, u64 serial, int schlange, double cb_gpu_sta
                         if (fn_a > fb_t) gap_sum_ms += (double)(fn_a - fb_t) * tick_ms;
                     }
                 }
-                if (cb_gpu_ms >= pt_langsam_ms(slot) && m4_pass_profile_on() >= 1) {
+                if (cb_gpu_ms >= pt_langsam_ms(slot)) {
                     static const char *fkname[5] = { "RENDER", "COMPUTE", "RT_AS", "BLIT", "FSR4" };
                     double outside_ms = cb_gpu_ms > 0.0 ? (cb_gpu_ms - span_ms) : 0.0;
                     double t_first_s = (double)t_first / 24000000.0;
@@ -13919,103 +14174,38 @@ static void m4_hoist_diag_note(uint16_t cmd, uint32_t bar_tag, u64 n_jobs, u64 p
 
 // Always-on zero-overhead Slow-CB Blackbox (dump on >= WINMAC_M4_SLOW_CB_MS even when WINMAC_M4_PASS_PROFILE=0):
 // 64-slot ring written under submit_lock (>= max 64 m4_pool_cb in-flight CBs), read only on slow CB.
-// Extended shader list from 24 to 128 (+ overflow counters + sync-free direct/indirect draw counts).
-#define M4_BB_MAX_CS_PIPES 128
-#define M4_BB_MAX_RS_PIPES 128
-#define M4_BB_LETZTE 128                            // a power of two
+// Its programs are in a list of their own.
+#include "order-programs.h"
 struct m4_cb_blackbox {
     u64 words;
     uint32_t n_render, n_comp_enc, n_disp, n_ind_c, n_ind_d, n_ind_d_recs, n_draw_direct;
+    uint32_t n_ind_split;                           // compute passes ended ahead of a program that learns its work from memory (WINMAC_METAL_DIRECT_INDIRECT_COMPUTE); is_split is about the order
     uint32_t n_blas, n_tlas, n_rt_dec, n_rt_pos, n_as_cp, n_blit;
-    uint16_t n_cs_pipes, n_rs_pipes;
     uint8_t is_split;
-    uint32_t cs_pipes_overflow, rs_pipes_overflow;
     u64 direct_verts;
     u64 pres_val, pres_done_val, q4_pres_waited;
     u64 last_cs_pipe, last_rs_pipe;
-    u64 cs_pipes[M4_BB_MAX_CS_PIPES];
-    u64 rs_pipes[M4_BB_MAX_RS_PIPES];
-    // The lists above hold the first ones, each once. An order often stops far behind them, so here is every change of the pipeline too, the last M4_BB_LETZTE of them, in a ring.
-    uint32_t cs_wechsel, rs_wechsel;
-    u64 cs_letzte[M4_BB_LETZTE], rs_letzte[M4_BB_LETZTE];
-    uint32_t gen;                                   // the number of this fill (m4_bb_schon), 0: none yet
-    int marken;                                     // the place of its time marks (m4_prof_slots) + 1, 0: it has none
+    int marken;                                     // the place of its time marks (m4_prof_slots) + 1, below 1: it has none
 };
+static uint32_t m4_bb_rufe(const struct m4_cb_blackbox *b, int art) { return art == OP_COMPUTE ? b->n_disp + b->n_ind_c : b->n_draw_direct + b->n_ind_d; }      // the calls of a kind
 static struct m4_cb_blackbox m4_cb_bb[64];
 static uint32_t m4_cb_bb_ring = 0;
 
-// ---- begin leicht.py (agenten/cpu2/metal/patch) ----
-// WINMAC_M4_LEICHT=1 (default 0): a table remembers which pipelines the fill of the struct has noted already, so a change of the pipeline costs one look
-// and not a search through up to 128 entries. What the struct holds stays the same, the count of what did not fit as well. Under submit_lock.
-static struct m4_bb_platz { u64 h; uint32_t gen; } m4_bb_da[2][512];
-static int m4_leicht_phase = 1;                    // 0: off from here on (measurements that switch inside one run)
-static int m4_leicht_on(void)
-{
-    static int on = -1;
-    if (on < 0) { const char *e = getenv("WINMAC_M4_LEICHT"); on = (e && e[0]) ? atoi(e) : 0; }
-    return on && m4_leicht_phase;
-}
-static inline int m4_bb_schon(struct m4_cb_blackbox *b, int art, u64 h, const u64 *l, int n, int most)
-{
-    if (!m4_leicht_on()) { for (int i = 0; i < n; i++) if (l[i] == h) return 1; return 0; }
-    static uint32_t gen;
-    if (!b->gen) { if (!++gen) gen = 1; b->gen = gen; }
-    struct m4_bb_platz *p = &m4_bb_da[art][(h ^ h >> 9) >> 4 & 511];
-    if (p->h == h && p->gen == b->gen) return 1;
-    int da = 0;
-    for (int i = 0; i < n && !da; i++) da = l[i] == h;
-    if (da || n < most) { p->h = h; p->gen = b->gen; }
-    return da;
-}
-// ---- end leicht.py ----
+// `b` is the order that is being made: a change of its program goes into the list.
 static inline void m4_bb_note_cs(struct m4_cb_blackbox *b, u64 pipe_h)
 {
-    if (!pipe_h) return;
-    if (b->last_cs_pipe != pipe_h) b->cs_letzte[b->cs_wechsel++ % M4_BB_LETZTE] = pipe_h;
+    if (!pipe_h || b->last_cs_pipe == pipe_h) return;
     b->last_cs_pipe = pipe_h;
-    if (b->n_cs_pipes > 0 && b->cs_pipes[b->n_cs_pipes - 1] == pipe_h) return;
-    if (m4_bb_schon(b, 0, pipe_h, b->cs_pipes, b->n_cs_pipes, M4_BB_MAX_CS_PIPES)) return;
-    if (b->n_cs_pipes < M4_BB_MAX_CS_PIPES) b->cs_pipes[b->n_cs_pipes++] = pipe_h;
-    else b->cs_pipes_overflow++;
+    op_note(OP_COMPUTE, pipe_h, b->n_disp + b->n_ind_c);
 }
-
 static inline void m4_bb_note_rs(struct m4_cb_blackbox *b, u64 pipe_h)
 {
-    if (!pipe_h) return;
-    if (b->last_rs_pipe != pipe_h) b->rs_letzte[b->rs_wechsel++ % M4_BB_LETZTE] = pipe_h;
+    if (!pipe_h || b->last_rs_pipe == pipe_h) return;
     b->last_rs_pipe = pipe_h;
-    if (b->n_rs_pipes > 0 && b->rs_pipes[b->n_rs_pipes - 1] == pipe_h) return;
-    if (m4_bb_schon(b, 1, pipe_h, b->rs_pipes, b->n_rs_pipes, M4_BB_MAX_RS_PIPES)) return;
-    if (b->n_rs_pipes < M4_BB_MAX_RS_PIPES) b->rs_pipes[b->n_rs_pipes++] = pipe_h;
-    else b->rs_pipes_overflow++;
+    op_note(OP_DRAW, pipe_h, b->n_draw_direct + b->n_ind_d);
 }
 
 static _Atomic u64 m4_bb_err_dumps = 0;
-
-// Eight programs in a line, by their DXIL hash. One the title did not make has none: then the pipeline's handle. `wechsel`: `l` is a ring with so many entries made, else 0.
-static void m4_bb_liste(const char *was, const u64 *l, uint32_t n, uint32_t wechsel)
-{
-    const uint32_t ab = wechsel > n ? wechsel - n : 0;
-    char s[8 * 24 + 1];
-    for (uint32_t i = 0; i < n;) {
-        const uint32_t von = i;
-        int k = 0;
-        for (; i < n && i < von + 8; i++) {
-            const u64 p = l[wechsel ? (ab + i) % n : i], dx = m4_ph_get(p);
-            k += snprintf(s + k, sizeof s - (size_t)k, dx ? " %016llx" : " pipe:0x%llx", (unsigned long long)(dx ? dx : p));
-        }
-        fprintf(stderr, "  [%s %u-%u/%u]%s\n", was, ab + von + 1, ab + i, wechsel ? wechsel : n, s);
-    }
-}
-// What the box says of the last programs, for as many as fit. All of them are there if it was no more; then the first ones, each once, need not be said as well.
-static void m4_bb_programme(const struct m4_cb_blackbox *b)
-{
-    const uint32_t c = b->cs_wechsel < M4_BB_LETZTE ? b->cs_wechsel : M4_BB_LETZTE, r = b->rs_wechsel < M4_BB_LETZTE ? b->rs_wechsel : M4_BB_LETZTE;
-    if (b->cs_wechsel > c) m4_bb_liste("slow-cb-cs first ones, each once", b->cs_pipes, b->n_cs_pipes, 0);
-    m4_bb_liste("slow-cb-cs in order", b->cs_letzte, c, b->cs_wechsel);
-    if (b->rs_wechsel > r) m4_bb_liste("slow-cb-rs first ones, each once", b->rs_pipes, b->n_rs_pipes, 0);
-    m4_bb_liste("slow-cb-rs in order", b->rs_letzte, r, b->rs_wechsel);
-}
 
 // `teil_von`, `schlange`: the submission it belongs to and its queue. `serial` is 0 for a part of one.
 static void m4_dump_slow_cb_blackbox(int bb_slot, u64 serial, u64 teil_von, int schlange, int is_final, double gpu_ms,
@@ -14023,6 +14213,9 @@ static void m4_dump_slow_cb_blackbox(int bb_slot, u64 serial, u64 teil_von, int 
 {
     if (bb_slot < 0 || bb_slot >= 64) return;
     const struct m4_cb_blackbox *b = &m4_cb_bb[bb_slot];
+    const struct op_list *const l = op_orders[bb_slot];
+    uint32_t cs, rs;                                 // how many programs there are
+    { struct op_program p[OP_MOST]; cs = op_each(&l[OP_COMPUTE], 0, p); rs = op_each(&l[OP_DRAW], 0, p); }
     u64 done_s = atomic_load_explicit(&m4_done_serial, memory_order_relaxed);
     int infl = (int)atomic_load_explicit(&cb_inflight, memory_order_relaxed);
     char prof_str[24];
@@ -14038,14 +14231,14 @@ static void m4_dump_slow_cb_blackbox(int bb_slot, u64 serial, u64 teil_von, int 
                     "[winmac-m4-slow-cb] serial=%llu status=%s err_dump=#%llu(header-only,cap=16) prof=%s final=%d split=%u "
                     "gpu_ms=%.2f words=%llu done_serial=%llu inflight=%d "
                     "encs(render=%u,comp=%u) pipes(cs=%u,cs_ovf=%u,rs=%u,rs_ovf=%u) "
-                    "last_cs=0x%llx(dxil=%016llx) last_rs=0x%llx(dxil=%016llx) submission=%llu queue=%s\n",
+                    "last_cs=0x%llx(dxil=%016llx) last_rs=0x%llx(dxil=%016llx) submission=%llu queue=%s ind_splits=%u\n",
                     (unsigned long long)serial, st_str, (unsigned long long)err_idx, prof_str, is_final, (unsigned)b->is_split,
                     gpu_ms, (unsigned long long)b->words, (unsigned long long)done_s, infl,
                     b->n_render, b->n_comp_enc,
-                    (unsigned)b->n_cs_pipes, b->cs_pipes_overflow, (unsigned)b->n_rs_pipes, b->rs_pipes_overflow,
+                    cs, l[OP_COMPUTE].all - l[OP_COMPUTE].n, rs, l[OP_DRAW].all - l[OP_DRAW].n,
                     (unsigned long long)b->last_cs_pipe, (unsigned long long)m4_ph_get(b->last_cs_pipe),
                     (unsigned long long)b->last_rs_pipe, (unsigned long long)m4_ph_get(b->last_rs_pipe),
-                    (unsigned long long)teil_von, zt_schlange(schlange));
+                    (unsigned long long)teil_von, zt_schlange(schlange), b->n_ind_split);
             return;
         }
     }
@@ -14054,22 +14247,27 @@ static void m4_dump_slow_cb_blackbox(int bb_slot, u64 serial, u64 teil_von, int 
             "pres(val=%llu,done=%llu,waited=%llu) "
             "encs(render=%u,comp=%u) ops(disp=%u,ind_c=%u,ind_d=%u,ind_d_recs=%u,dir_d=%u,dir_verts=%llu,blas=%u,tlas=%u,rt_dec=%u,rt_pos=%u,as_cp=%u,blit=%u) "
             "pipes(cs=%u,cs_ovf=%u,rs=%u,rs_ovf=%u) "
-            "last_cs=0x%llx(dxil=%016llx) last_rs=0x%llx(dxil=%016llx) submission=%llu queue=%s\n",
+            "last_cs=0x%llx(dxil=%016llx) last_rs=0x%llx(dxil=%016llx) submission=%llu queue=%s ind_splits=%u\n",
             (unsigned long long)serial, st_str, prof_str, is_final, (unsigned)b->is_split, gpu_ms, (unsigned long long)b->words,
             (unsigned long long)done_s, infl,
             (unsigned long long)b->pres_val, (unsigned long long)b->pres_done_val, (unsigned long long)b->q4_pres_waited,
             b->n_render, b->n_comp_enc, b->n_disp, b->n_ind_c, b->n_ind_d, b->n_ind_d_recs,
             b->n_draw_direct, (unsigned long long)b->direct_verts,
             b->n_blas, b->n_tlas, b->n_rt_dec, b->n_rt_pos, b->n_as_cp, b->n_blit,
-            (unsigned)b->n_cs_pipes, b->cs_pipes_overflow, (unsigned)b->n_rs_pipes, b->rs_pipes_overflow,
+            cs, l[OP_COMPUTE].all - l[OP_COMPUTE].n, rs, l[OP_DRAW].all - l[OP_DRAW].n,
             (unsigned long long)b->last_cs_pipe, (unsigned long long)m4_ph_get(b->last_cs_pipe),
             (unsigned long long)b->last_rs_pipe, (unsigned long long)m4_ph_get(b->last_rs_pipe),
-            (unsigned long long)teil_von, zt_schlange(schlange));
-    m4_bb_programme(b);
+            (unsigned long long)teil_von, zt_schlange(schlange), b->n_ind_split);
+    op_say("slow-cb-cs", &l[OP_COMPUTE], m4_bb_rufe(b, OP_COMPUTE));
+    op_say("slow-cb-rs", &l[OP_DRAW], m4_bb_rufe(b, OP_DRAW));
 }
 
-#define HF_MEHR(bb, ring, schlange) m4_marken_offen(m4_cb_bb[bb].marken - 1, a->nr, a->serie, schlange)
-#define HF_SCHLUSS() zt_bremse()
+#include "group-counts.h"
+#define HF_MEHR(bb, ring, schlange) do { gc_say(bb, a->serie, zt_schlange(schlange)); gl_say(bb, a->serie, zt_schlange(schlange)); m4_marken_offen(m4_cb_bb[bb].marken - 1, bb, a->nr, a->serie, schlange); } while (0)
+static int hd_is;                                    // hang-dump.h, which comes behind this
+static void hd_finish(void);
+#define HF_SCHLUSS() do { zt_bremse(); hd_finish(); } while (0)
+#define HF_SCHLUSS_MS (hd_is > 0 ? 1000 : 0)
 #define HF_ZWEITE 1
 #define HF_BYTE 1
 // ---- begin haenger_waechter.inc.m (agenten/haenger/abhilfe/haenger.py) ----
@@ -14145,24 +14343,31 @@ static u64 hf_gemeldet(int schlange, u64 *vergeben)
     return e ? e.signaledValue : 0;
 }
 #endif
-static void hf_programme(const char *art, const u64 *l, int n, uint32_t mehr, int alle)
+// The programs of an order, each once with its calls; if not `alle`, the first four and the last six.
+static void hf_programme(const char *art, const struct op_list *l, uint32_t rufe, int alle)
+{
+    struct op_program p[OP_MOST];
+    const uint32_t n = op_each(l, rufe, p);
+    for (uint32_t i = 0; i < n;) {
+        char s[2600];
+        int k = 0;
+        const uint32_t von = i;
+        for (; i < n && (i < von + 64 || !alle); i++) {
+            if (!alle && i == 4 && n > 10) { k += snprintf(s + k, sizeof s - (size_t)k, " .."); i = n - 6; }
+            k += op_name(s + k, sizeof s - (size_t)k, p[i].program);
+            k += snprintf(s + k, sizeof s - (size_t)k, " x%u", p[i].calls);
+        }
+        hf_sag("winmac_metal: FLUG   %s, %u Programme, jedes mit der Zahl seiner Aufrufe, %u bis %u%s:%s\n", art, n, von + 1, i, l->all > l->n ? " (Liste voll)" : "", s);
+    }
+}
+// The last ones of a list, in their order.
+static void hf_letzte(const char *art, const struct op_list *l, uint32_t most)
 {
     char s[2600];
     int k = 0;
-    for (int i = 0; i < n && k < (int)sizeof s - 40; i++) {
-        if (!alle && i == 4 && n > 10) { k += snprintf(s + k, sizeof s - (size_t)k, " .."); i = n - 6; }
-        u64 h = m4_ph_get(l[i]);
-        k += snprintf(s + k, sizeof s - (size_t)k, h ? " %016llx" : " (Rohr %llx)", (unsigned long long)(h ? h : l[i]));
-    }
-    if (n) hf_sag("winmac_metal: FLUG   %s, %d Programme%s:%s\n", art, n, mehr ? " (Liste voll)" : "", s);
-}
-// The last programs of a list, in their order.
-static void hf_letzte(const char *art, const u64 *ring, uint32_t wechsel, uint32_t most)
-{
-    u64 l[M4_BB_LETZTE];
-    const uint32_t n = wechsel < most ? wechsel : most;
-    for (uint32_t i = 0; i < n; i++) l[i] = ring[(wechsel - n + i) % M4_BB_LETZTE];
-    hf_programme(art, l, (int)n, 0, 1);
+    const uint32_t alle = l->n < OP_MOST ? l->n : OP_MOST, n = alle < most ? alle : most;
+    for (uint32_t i = alle - n; i < alle && k < (int)sizeof s - 40; i++) k += op_name(s + k, sizeof s - (size_t)k, l->program[i]);
+    if (n) hf_sag("winmac_metal: FLUG   %s, die letzten in ihrer Reihenfolge, %u Programme%s:%s\n", art, n, l->all > l->n ? " (Liste voll)" : "", s);
 }
 static const char *const hf_name[3] = { "Hauptschlange", "zweite Schlange (Strahlenbau)", "Anzeige-Schlange" };
 // The oldest open order of each queue: `o` has `n` of them, copied by the watcher.
@@ -14177,8 +14382,11 @@ static void hf_flug(const struct hf_auftrag *o, int n, u64 t, int last, int alle
         for (int i = 0; i < n; i++) if (o[i].schlange == q) { offen++; if (!a || o[i].nr < a->nr) a = &o[i]; }
         if (!a) continue;
         alt[q] = a;
-        char darf[120] = "darf rechnen";
+        const int halt = atomic_load(&a->halt);
+        char darf[120];
+        snprintf(darf, sizeof darf, halt ? "worauf seine Schlange wartet, steht unten" : "darf rechnen");
         if (a->art == 'p') snprintf(darf, sizeof darf, "Anzeige");
+        else if (a->fenster > m4_handoff_event.signaledValue + 1) snprintf(darf, sizeof darf, "WARTET auf Stelle %llu der Hauptschlange, gemeldet ist %llu", (unsigned long long)a->fenster - 1, (unsigned long long)m4_handoff_event.signaledValue);
         else if (q == 0 && a->braucht > hf_gezeigt()) snprintf(darf, sizeof darf, "WARTET auf Anzeige %llu, gezeigt ist %llu", (unsigned long long)a->braucht, (unsigned long long)hf_gezeigt());
 #ifdef HF_ZWEITE
         else {
@@ -14186,13 +14394,13 @@ static void hf_flug(const struct hf_auftrag *o, int n, u64 t, int last, int alle
             if (a->naht > da) snprintf(darf, sizeof darf, "WARTET auf Meldung %llu der anderen Schlange, gemeldet ist %llu", (unsigned long long)a->naht, (unsigned long long)da);
         }
 #endif
-        hf_sag("winmac_metal: FLUG %s: %d offen, aeltester Nr. %llu, Abgabe %llu, Art %c, Bild %llu, offen seit %.2f s, %s\n", hf_name[q], offen,
-               (unsigned long long)a->nr, (unsigned long long)a->serie, a->art, (unsigned long long)a->bild, (t - a->seit) / 1e9, darf);
+        hf_sag("winmac_metal: FLUG %s: %d offen, aeltester Nr. %llu, Abgabe %llu, Art %c, Bild %llu, offen seit %.2f s, %s%s\n", hf_name[q], offen,
+               (unsigned long long)a->nr, (unsigned long long)a->serie, a->art, (unsigned long long)a->bild, (t - a->seit) / 1e9, halt ? "NOCH NICHT bei der Karte, die Bruecke haelt ihn zurueck: " : "", darf);
         if (a->bb < 0 || a->bb > 63 || m4_cb_bb_ring - a->ring > 60) continue;   // no list, or written over since
         const struct m4_cb_blackbox *b = &m4_cb_bb[a->bb];
         hf_sag("winmac_metal: FLUG   Strukturen unten %u oben %u kopiert %u, Dreiecke ausgepackt %u, Positionen kopiert %u, Kopien %u, Gruppen %u und %u indirekt, "
-               "Durchgaenge %u, Zeichenbefehle %u und %u indirekt, Rechenabschnitte %u\n",
-               b->n_blas, b->n_tlas, b->n_as_cp, b->n_rt_dec, b->n_rt_pos, b->n_blit, b->n_disp, b->n_ind_c, b->n_render, b->n_draw_direct, b->n_ind_d, b->n_comp_enc);
+               "Durchgaenge %u, Zeichenbefehle %u und %u indirekt, Rechenabschnitte %u, davon %u durch Teilen vor indirekten Gruppen\n",
+               b->n_blas, b->n_tlas, b->n_as_cp, b->n_rt_dec, b->n_rt_pos, b->n_blit, b->n_disp, b->n_ind_c, b->n_render, b->n_draw_direct, b->n_ind_d, b->n_comp_enc, b->n_ind_split);
 #ifdef HF_BYTE                                       // haenger.py: the needs of the builds are counted
         if (a->puffer) hf_sag("winmac_metal: FLUG   Bau-Arbeitsspeicher: %.2f MiB gebraucht, Puffer %.2f MiB, %u mal von vorn begonnen\n", a->byte / 1048576.0, a->puffer / 1048576.0, a->umbruch);
 #else
@@ -14204,10 +14412,18 @@ static void hf_flug(const struct hf_auftrag *o, int n, u64 t, int last, int alle
     if (vv) hf_sag("winmac_metal: FLUG Reihenfolge: die Hauptschlange hat %llu von %llu Stellen vor einem Strahlenbau gemeldet, der Strahlenbau %llu von %llu Enden\n",
                    (unsigned long long)gv, (unsigned long long)vv, (unsigned long long)gn, (unsigned long long)vn);
 #endif
-    if (m4_handoff_event) hf_sag("winmac_metal: FLUG Reihenfolge: zwischen Metal 4 und den alten Schlangen sind %llu von %llu Stellen gemeldet, %llu von %llu Bildern sind gezeigt, %llu Auftraege der alten Schlange noch nicht abgegeben\n",
+    if (m4_handoff_event) hf_sag("winmac_metal: FLUG Reihenfolge: zwischen Metal 4 und den alten Schlangen sind %llu von %llu Stellen gemeldet, %llu von %llu Bildern sind gezeigt, %llu Auftraege der alten Schlange noch nicht bei der Karte\n",
                                  (unsigned long long)m4_handoff_event.signaledValue, (unsigned long long)__atomic_load_n(&m4_handoff_val, __ATOMIC_RELAXED),
                                  (unsigned long long)(m4_pres_done_event ? m4_pres_done_event.signaledValue : 0), (unsigned long long)__atomic_load_n(&m4_pres_done_val, __ATOMIC_RELAXED),
-                                 (unsigned long long)(atomic_load(&hg_in) - atomic_load(&hg_out)));
+                                 (unsigned long long)atomic_load(&hg_orders[HG_OLD]));
+    for (int r = 0; r < HG_ROWS; r++) {              // what WINMAC_M4_HANDOFF_GATE holds back
+        const u64 dort = atomic_load(&hg_out[r]), hier = atomic_load(&hg_in[r]), seit = atomic_load(&hg_since[r]);
+        if (hier <= dort) continue;
+        char worauf[120] = "nichts";
+        if (seit) snprintf(worauf, sizeof worauf, "Meldung %llu seit %.1f ms, gemeldet ist %llu", (unsigned long long)atomic_load(&hg_for[r]), t > seit ? (t - seit) / 1e6 : 0.0, (unsigned long long)atomic_load(&hg_at[r]));
+        hf_sag("winmac_metal: FLUG Reihenfolge: noch nicht bei der Karte, %s: %llu Handgriffe, davon %llu Auftraege; der vorderste wartet auf %s\n", hg_name[r], (unsigned long long)(hier - dort),
+               (unsigned long long)atomic_load(&hg_orders[r]), worauf);
+    }
     const u64 k = atomic_load(&hw_seit), g = atomic_load(&rw_seit), s = atomic_load(&rw_stand), w = hw_uhr();
     if (k) hf_sag("winmac_metal: FLUG Speicher: eine Anfrage laeuft seit %.1f ms: %llu Stueck, %.1f MiB, groesstes %.1f MiB (Puffer %llu, Bilder %llu, Halden %llu, Strukturen %llu)\n",
                   t > k ? (t - k) / 1e6 : 0.0, (unsigned long long)atomic_load(&hw_stueck), atomic_load(&hw_byte) / 1048576.0, atomic_load(&hw_gross) / 1048576.0,
@@ -14219,11 +14435,12 @@ static void hf_flug(const struct hf_auftrag *o, int n, u64 t, int last, int alle
         const struct hf_auftrag *a = alt[q];
         if (!a || a->bb < 0 || a->bb > 63 || m4_cb_bb_ring - a->ring > 60) continue;
         const struct m4_cb_blackbox *b = &m4_cb_bb[a->bb];
+        const struct op_list *const l = op_orders[a->bb];
         hf_sag("winmac_metal: FLUG %s, Abgabe %llu:\n", hf_name[q], (unsigned long long)a->serie);
-        hf_programme("Rechnen", b->cs_pipes, b->n_cs_pipes, b->cs_pipes_overflow, alle);
-        hf_programme("Zeichnen", b->rs_pipes, b->n_rs_pipes, b->rs_pipes_overflow, alle);
-        hf_letzte("Rechnen, die letzten in ihrer Reihenfolge", b->cs_letzte, b->cs_wechsel, alle ? M4_BB_LETZTE : 8);
-        hf_letzte("Zeichnen, die letzten in ihrer Reihenfolge", b->rs_letzte, b->rs_wechsel, alle ? M4_BB_LETZTE : 8);
+        hf_programme("Rechnen", &l[OP_COMPUTE], m4_bb_rufe(b, OP_COMPUTE), alle);
+        hf_programme("Zeichnen", &l[OP_DRAW], m4_bb_rufe(b, OP_DRAW), alle);
+        hf_letzte("Rechnen", &l[OP_COMPUTE], alle ? OP_LAST : 8);
+        hf_letzte("Zeichnen", &l[OP_DRAW], alle ? OP_LAST : 8);
     }
     for (int q = 0; q < 3; q++) {
         const struct hf_auftrag *a = alt[q];
@@ -14276,8 +14493,8 @@ static int hf_aus(const struct hf_auftrag *o, int n, u64 t, int v)   // the repo
     return 1;
 }
 // What the watcher remembers from one look to the next.
-struct hf_fall { u64 ab, bis, serie, zahl; long code; const char *ende; };       // an error of the GPU, or several, that nothing has been said about: since when, and why it is the end
-struct hf_stand { u64 t, w, basis, frei_ab, voll_seit, voll_nr, gesagt, zeile; int male; struct hf_fall fall; u64 nichts, gelesen, wann[32]; int fehler; };
+struct hf_fall { u64 ab, bis, serie, zahl; long code, grund; const char *ende; };       // an error of the GPU, or several, that nothing has been said about: since when, and why it is the end
+struct hf_stand { u64 t, w, basis, frei_ab, fenster_ab, voll_seit, voll_nr, gesagt, zeile; int male; struct hf_fall fall; u64 nichts, gelesen, wann[32]; int fehler; };
 // Can the GPU work on the open orders at all? A covered window gets no drawable: the present waits, the title's orders wait for the present, and the load is another program's. x: the oldest other one.
 static int hf_wartet(struct hf_auftrag *o, int n, struct hf_auftrag **x)
 {
@@ -14289,6 +14506,23 @@ static int hf_wartet(struct hf_auftrag *o, int n, struct hf_auftrag **x)
     }
     return !*x || ((*x)->schlange == 0 && (bild < (*x)->nr || (*x)->braucht > hf_gezeigt()));
 }
+// Can it be the window that nothing gets done for? x: as above. macOS reports an order that a wait of its queue follows only when that wait is over. So one that is done can look open because the picture
+// behind it waits for a covered window, for as long as that is covered. It is not that if the next order `y` of the same queue does not wait for the window, nor any picture up to it, and if no picture
+// of the older queue has been let begin: its turn comes with a signal behind x. Without a `y` it may also be a report that got lost, with a title that hands over nothing more. Then this says yes too, and
+// if an order of that time is not in the list.
+static int hf_fenster(const struct hf_auftrag *o, int n, const struct hf_auftrag *x)
+{
+    const struct hf_auftrag *y = NULL;
+    for (int i = 0; i < n; i++) if (o[i].schlange == x->schlange && o[i].nr > x->nr && (!y || o[i].nr < y->nr)) y = &o[i];
+    const u64 ohne = atomic_load(&hf_ohne);
+    if (!y || (ohne && ohne + 128 > x->nr)) return 1;
+    const u64 stelle = m4_handoff_event.signaledValue, gezeigt = hf_gezeigt();
+    for (int i = 0; i < n; i++) {
+        if (o[i].fenster && (o[i].schlange ? o[i].fenster <= stelle + 1 : o[i].nr <= y->nr)) return 1;
+        if (o[i].nr <= y->nr && o[i].braucht > gezeigt) return 1;
+    }
+    return 0;
+}
 // WINMAC_M4_WEITER: what becomes of the errors reported so far. `a`: the oldest of the n open orders in `o`. Returns 1 when the process has to end, s->fall says why.
 #define HF_NEUE 24                                   // so many numbers past the error: more than one whole picture
 static int hf_urteil(struct hf_stand *s, u64 t, struct hf_auftrag *o, int n, const struct hf_auftrag *a)
@@ -14296,7 +14530,7 @@ static int hf_urteil(struct hf_stand *s, u64 t, struct hf_auftrag *o, int n, con
     const u64 sek = 1000000000ull, alle = atomic_load_explicit(&hf_fehler_n, memory_order_acquire);
     struct hf_fall *f = &s->fall;
     if (alle != s->gelesen) {
-        if (!f->ab) *f = (struct hf_fall){ .ab = t, .serie = atomic_load(&hf_fehler_serie), .code = atomic_load(&hf_fehler_code) };
+        if (!f->ab) *f = (struct hf_fall){ .ab = t, .serie = atomic_load(&hf_fehler_serie), .code = atomic_load(&hf_fehler_code), .grund = atomic_load(&hf_fehler_grund) };
         f->zahl += alle - s->gelesen;
         f->bis = atomic_load(&hf_fehler_bis);
         s->gelesen = alle;
@@ -14308,14 +14542,15 @@ static int hf_urteil(struct hf_stand *s, u64 t, struct hf_auftrag *o, int n, con
     if (!f->ab) return 0;
     if (atomic_load(&hf_fehler_zu)) f->ende = "macOS lets this process do nothing more on the GPU";
     if (t < f->ab + sek) return 0;                   // one second for the handlers' own lines, as ever
+    if (atomic_load(&hf_abgewiesen) >= HF_NEUE) f->ende = "everything this process hands over to the GPU comes back with an error";
     if (f->ende) return 1;
     // Since when has nothing finished that the GPU got after the error? Time in which it had nothing to do or the process stood still does not count.
     const u64 gut = atomic_load(&hf_gut), gut_ns = atomic_load(&hf_gut_ns);
     u64 ab = f->ab > s->basis ? f->ab : s->basis;
     if (gut > f->bis && gut_ns > ab) ab = gut_ns;
-    if (gut >= f->bis + HF_NEUE || (!a && t >= ab + 2 * sek)) {
-        hf_sag("winmac_metal: WEITER: the GPU goes on after an error (submission %llu, code %ld, %llu lost; number %d of this session): %.1f s later it is %llu orders further%s\n",
-               (unsigned long long)f->serie, f->code, (unsigned long long)f->zahl, s->fehler, (t - f->ab) / 1e9, (unsigned long long)(gut > f->bis ? gut - f->bis : 0),
+    if (gut >= f->bis + HF_NEUE || (!a && gut > f->bis && t >= ab + 2 * sek)) {
+        hf_sag("winmac_metal: WEITER: the GPU goes on after an error (submission %llu, code %ld%s, %llu lost; number %d of this session): %.1f s later it is %llu orders further%s\n",
+               (unsigned long long)f->serie, f->code, er_text(f->grund, (char[ER_TEXT]){0}), (unsigned long long)f->zahl, s->fehler, (t - f->ab) / 1e9, (unsigned long long)(gut > f->bis ? gut - f->bis : 0),
                a ? "" : " and has nothing left to do");
         *f = (struct hf_fall){0};
         atomic_store(&hf_fehler_ns, 0);              // the next one is told with its own number
@@ -14326,6 +14561,8 @@ static int hf_urteil(struct hf_stand *s, u64 t, struct hf_auftrag *o, int n, con
     if (a && t >= ab + (hf_wartet(o, n, &x) ? 30 : 6) * sek) f->ende = "nothing it got after the error has finished for seconds";
     return f->ende != NULL;
 }
+#define HF_LEER_NS 12000000000ull                    // At a low load the longest standstill that came loose by itself took 4.05 s (12 hours of recorded play and the logs of players), but on an M4 Pro macOS reported some
+                                                     // lost orders only after 10.0 s, and the game went on: the brake is not to be a moment ahead of that report
 // One look. Returns 1 when the process has to end.
 static int hf_blick(struct hf_stand *s, u64 t, u64 w, int (*last)(void))
 {
@@ -14339,8 +14576,8 @@ static int hf_blick(struct hf_stand *s, u64 t, u64 w, int (*last)(void))
         u64 von = atomic_load_explicit(&hf_tab[i].seit, memory_order_acquire);
         if (von < 2) continue;
         struct hf_auftrag *p = &o[n];
-        p->nr = hf_tab[i].nr; p->serie = hf_tab[i].serie; p->bild = hf_tab[i].bild; p->ring = hf_tab[i].ring; p->bb = hf_tab[i].bb; p->braucht = hf_tab[i].braucht;
-        p->schlange = hf_tab[i].schlange; p->art = hf_tab[i].art;
+        p->nr = hf_tab[i].nr; p->serie = hf_tab[i].serie; p->bild = hf_tab[i].bild; p->ring = hf_tab[i].ring; p->bb = hf_tab[i].bb; p->braucht = hf_tab[i].braucht; p->fenster = hf_tab[i].fenster;
+        p->schlange = hf_tab[i].schlange; p->art = hf_tab[i].art; atomic_store_explicit(&p->halt, atomic_load(&hf_tab[i].halt), memory_order_relaxed);
         p->naht = hf_tab[i].naht; p->byte = hf_tab[i].byte; p->puffer = hf_tab[i].puffer; p->umbruch = hf_tab[i].umbruch;
         atomic_thread_fence(memory_order_acquire);
         if (atomic_load_explicit(&hf_tab[i].seit, memory_order_relaxed) != von) continue;   // finished meanwhile
@@ -14353,11 +14590,11 @@ static int hf_blick(struct hf_stand *s, u64 t, u64 w, int (*last)(void))
     const u64 schlimm = atomic_load_explicit(&hf_fehler_ns, memory_order_acquire);
     if (hf_weiter() ? hf_urteil(s, t, o, n, a) : grenze && schlimm > 1 && t > schlimm && t - schlimm >= 1000000000ull) {
         atomic_store(&hf_sicher, 1);
-        struct hf_fall f = { .ab = schlimm, .serie = atomic_load(&hf_fehler_serie), .code = atomic_load(&hf_fehler_code) };
+        struct hf_fall f = { .ab = schlimm, .serie = atomic_load(&hf_fehler_serie), .code = atomic_load(&hf_fehler_code), .grund = atomic_load(&hf_fehler_grund) };
         if (hf_weiter()) f = s->fall;
         if (f.ende) hf_sag("winmac_metal: WEITER: this error ends the game: %s\n", f.ende);
-        hf_sag("WINMAC-NOTBREMSE: Seit %.1f s liegt ein Fehler der Grafikkarte vor (Code %ld, Abgabe %llu). Das Spiel wird beendet (Code 97).\n",
-               (t - f.ab) / 1e9, f.code, (unsigned long long)f.serie);
+        hf_sag("WINMAC-NOTBREMSE: Seit %.1f s liegt ein Fehler der Grafikkarte vor (Code %ld%s, Abgabe %llu). Das Spiel wird beendet (Code 97).\n",
+               (t - f.ab) / 1e9, f.code, er_text(f.grund, (char[ER_TEXT]){0}), (unsigned long long)f.serie);
         return hf_aus(o, n, t, last());
     }
     if (!a) { s->voll_seit = 0; return 0; }
@@ -14369,17 +14606,23 @@ static int hf_blick(struct hf_stand *s, u64 t, u64 w, int (*last)(void))
     struct hf_auftrag *x;
     const int wartet = hf_wartet(o, n, &x);
     if (wartet) s->frei_ab = t;
+    if (wartet || hf_fenster(o, n, x)) s->fenster_ab = t;
     const int v = last();
     if (v < 90 || wartet) s->voll_seit = 0;
     else if (!s->voll_seit || s->voll_nr != x->nr) { s->voll_seit = t; s->voll_nr = x->nr; }
     const u64 fertig = atomic_load(&hf_fertig) + 1;
     if (still >= 2000000000ull && s->gesagt != fertig && s->male < 12) { s->gesagt = fertig; s->male++; hf_flug(o, n, t, v, 0); }
+    if (!grenze || wartet) return 0;
     // Busy without a break: from 2.5 s on at the latest, because the driver's figure follows about a second behind.
-    if (!grenze || wartet || t - (s->frei_ab > ab ? s->frei_ab : ab) < grenze || !s->voll_seit || t - s->voll_seit + 2500000000ull < grenze) return 0;
+    const int voll = s->voll_seit && t - s->voll_seit + 2500000000ull >= grenze && t - (s->frei_ab > ab ? s->frei_ab : ab) >= grenze;
+    // That figure can be wrong: on an M5 Pro it was 0 % for the last 41 s of a frozen game, and the chip drew 11 to 23 W all that time. So with a low one it only takes longer.
+    const u64 lange = grenze > HF_LEER_NS ? grenze : HF_LEER_NS;
+    if (!voll && (v < 0 || t - (s->fenster_ab > ab ? s->fenster_ab : ab) < lange)) return 0;
     atomic_store(&hf_sicher, 1);
-    hf_sag("WINMAC-NOTBREMSE: Seit %.1f s wird auf der Grafikkarte kein Auftrag mehr fertig, sie ist dabei durchgehend beschaeftigt (%d %%). "
+    hf_sag("WINMAC-NOTBREMSE: Seit %.1f s wird auf der Grafikkarte kein Auftrag mehr fertig, %s (%d %%). "
            "Aeltester Auftrag: %s, Abgabe %llu, Art %c, Bild %llu. Das Spiel wird beendet (Code 97).\n",
-           still / 1e9, v, hf_name[x->schlange], (unsigned long long)x->serie, x->art, (unsigned long long)x->bild);
+           still / 1e9, voll ? "sie ist dabei durchgehend beschaeftigt" : "und am Fenster liegt es nicht, was immer der Treiber als Auslastung meldet", v,
+           hf_name[x->schlange], (unsigned long long)x->serie, x->art, (unsigned long long)x->bild);
     return hf_aus(o, n, t, v);
 }
 static void *hf_waechter(void *arg)
@@ -14539,6 +14782,8 @@ static void m4_norm_cb_note(BOOL timed, BOOL is_err_or_slow, double raw_ms, uint
     os_unfair_lock_unlock(&m4_norm_cb_print_lock);
 }
 
+static void hd_commit(int place, int number, u64 submission, char kind, int queue, struct zt_warten wait);
+static void hd_end(int place, u64 submission, int lost, double from, double to, NSError *e, int marks) API_AVAILABLE(macos(26.0));
 static void m4_commit_cb(id<MTL4CommandAllocator> al, id<MTL4CommandBuffer> cb, u64 serial, int is_final,
                          int had_fsr4, id<MTLBuffer> keep_scratch, id<MTLBuffer> keep_tlab, id<MTLBuffer> keep_rt,
                          int unres_rt, NSMutableArray *keep_arr, int prof_slot, int bb_slot) API_AVAILABLE(macos(26.0))
@@ -14555,12 +14800,12 @@ static void m4_commit_cb(id<MTL4CommandAllocator> al, id<MTL4CommandBuffer> cb, 
     struct zt_warten zt_w = {0};
     if (!nq_block && m4_pres_done_event && m4_pres_done_val >= 2 && m4_q4_pres_waited < m4_pres_done_val - 1) {
         u64 want_pres = m4_pres_done_val - 1;
-        [m4_queue waitForEvent:m4_pres_done_event value:want_pres];
+        hg_wait(m4_queue, m4_pres_done_event, want_pres);
         m4_q4_pres_waited = zt_w.anzeige = want_pres;
     }
     if (!nq_block && m4_need_wait_m3) {
         zt_w.alt = m4_handoff_val;
-        [m4_queue waitForEvent:m4_handoff_event value:m4_handoff_val];
+        hg_wait(m4_queue, m4_handoff_event, m4_handoff_val);
         m4_need_wait_m3 = 0;
     }
     double cb_commit_t = tl_now();
@@ -14571,17 +14816,18 @@ static void m4_commit_cb(id<MTL4CommandAllocator> al, id<MTL4CommandBuffer> cb, 
     hf_dazu = (struct hf_zusatz){ zt_w.naht, hf_bau_byte, cb_blas ? keep_rt.length : 0, (uint32_t)(hf_um >= hf_bau_umbruch ? hf_um - hf_bau_umbruch : hf_um) };
     hf_bau_byte = 0;
     hf_bau_umbruch = hf_um;
-    const int hf_platz = hf_neu(nq_block ? 'b' : is_final ? '4' : 'i', nq_block ? 1 : 0, teil_von, bb_slot, m4_cb_bb_ring, nq_block ? 0 : m4_q4_pres_waited);
+    const int hf_platz = hf_neu(nq_block ? 'b' : is_final ? '4' : 'i', nq_block ? 1 : 0, teil_von, bb_slot, m4_cb_bb_ring, nq_block ? 0 : m4_q4_pres_waited, 0);
     struct m4_cb_blackbox *const inhalt = bb_slot >= 0 && bb_slot < 64 ? &m4_cb_bb[bb_slot] : NULL;
     if (inhalt) inhalt->marken = prof_slot + 1;
+    hd_commit(bb_slot, hf_platz, teil_von, nq_block ? 'b' : is_final ? '4' : 'i', nq_block != 0, zt_w);
     const int hf_bau = nq_block || !inhalt || inhalt->n_blas || inhalt->n_tlas || inhalt->n_as_cp;      // it writes ray tracing structures
     const u64 zt_nr = zt_neu(nq_block ? 'b' : is_final ? '4' : 'i', nq_block ? 1 : 0, teil_von, zt_w, nq_block ? nq_wert : 0);
     // Fresh MTL4CommitOptions per commit (matches D3DMetal 4.0b4 MPLCommandQueueMTL4::CommitSubmission).
     const u64 tm_n = atomic_load_explicit(&tm_bild, memory_order_relaxed), tm_ab = now_ns();
     const u64 al_which = nq_block ? 0 : al_part();                      // a block runs beside the main queue: where that waits for it, it shows there
-    MTL4CommitOptions *co = [MTL4CommitOptions new];
+    MTL4CommitOptions *co = nh_options(!nq_block);
     [co addFeedbackHandler:^(id<MTL4CommitFeedback> fb) { WM_X86_ORDER
-        tm_zeit(is_final ? '4' : 'i', tm_n, tm_ab, fb.GPUStartTime, fb.GPUEndTime, now_ns(), !fb.error);
+        tm_zeit(is_final ? '4' : 'i', tm_n, tm_ab, fb.GPUStartTime, fb.GPUEndTime, now_ns(), !fb.error, fb.error);
         al_part_over(al_which, fb.GPUStartTime, fb.GPUEndTime, !fb.error);
         m4_cb_inflight_dec();
         atomic_store(&cb_last_done_ns, now_ns());
@@ -14590,12 +14836,14 @@ static void m4_commit_cb(id<MTL4CommandAllocator> al, id<MTL4CommandBuffer> cb, 
         if (unres_rt && keep_rt) unresident(keep_rt);
         (void)keep_arr;
         m4_return_pair(al, cb);
-        const double start = fb.GPUStartTime, end = fb.GPUEndTime;
+        const double start = fb.GPUStartTime, end = zt_ende_um(start, fb.GPUEndTime, tl_now());
         const BOOL is_err = fb.error != nil;
         const int verloren = is_err || erh_played(serial, hf_bau);
         hf_ende(hf_platz, !verloren);
         if (verloren) {
             hf_fehler(teil_von, fb.error);
+            tr_lost(teil_von, er_code(fb.error));
+            if (hf_weiter()) mk_lost(teil_von);
             if (hf_bau && hf_weiter() && !atomic_exchange(&hf_ohne_strahlen, 1))
                 fprintf(stderr, "winmac_metal: WEITER: rays hit nothing from now on, until the game is started again: submission %llu was lost, and it built ray tracing structures\n", teil_von);
             if (erh_on()) erh_failed(teil_von, had_fsr4);
@@ -14606,8 +14854,8 @@ static void m4_commit_cb(id<MTL4CommandAllocator> al, id<MTL4CommandBuffer> cb, 
             static _Atomic u64 m4_err_said;
             if (is_err && atomic_fetch_add(&m4_err_said, 1) < 10) {
                 say_memory("a Metal 4 GPU error");
-                fprintf(stderr, "winmac_metal: MTL4 command buffer %llu failed: code %ld, %s\n",
-                        serial, (long)fb.error.code, fb.error.localizedDescription.UTF8String ?: "?");
+                fprintf(stderr, "winmac_metal: MTL4 command buffer %llu failed: code %ld, %s%s\n",
+                        serial, (long)fb.error.code, fb.error.localizedDescription.UTF8String ?: "?", er_whole(fb.error, (char[ER_TEXT]){0}));
             }
         }
         aw_ende(nq_block != 0, aw_nr, end);
@@ -14621,16 +14869,18 @@ static void m4_commit_cb(id<MTL4CommandAllocator> al, id<MTL4CommandBuffer> cb, 
                 if (nq_nach.signaledValue < nq_wert) nq_nach.signaledValue = nq_wert;
             }
         } else if (gpu_word && timed) atomic_fetch_add(gpu_word, (u64)((end - start) * 1e9));
-        zt_ende(zt_nr, start, end, is_err ? fb.error : nil);
+        zt_ende(zt_nr, start, fb.GPUEndTime, is_err ? fb.error : nil);
         if (is_slow && bb_slot >= 0) {
             m4_dump_slow_cb_blackbox(bb_slot, serial, teil_von, nq_block ? 1 : 0, is_final, raw_ms, prof_slot, is_err ? 1 : 0, is_err ? (long)fb.error.code : 0L);
         }
+        if (verloren && raw_ms > .01) { gc_say(bb_slot, teil_von, zt_schlange(nq_block ? 1 : 0)); gl_say(bb_slot, teil_von, zt_schlange(nq_block ? 1 : 0)); }
         if (bb_slot >= 0) {
             m4_norm_cb_note(timed, is_slow, raw_ms, cb_rt_pos, cb_blas);
         }
+        hd_end(bb_slot, teil_von, verloren, start, end, fb.error, prof_slot);
         if (prof_slot >= 0) {
-            m4_prof_finish(prof_slot, teil_von, nq_block ? 1 : 0, (start > 0.0 && end > start) ? start : 0.0, (start > 0.0 && end > start) ? end : 0.0, is_err ? 1 : 0);
-        } else if (m4_pass_profile_on() > 0) {
+            m4_prof_finish(prof_slot, teil_von, nq_block ? 1 : 0, bb_slot, (start > 0.0 && end > start) ? start : 0.0, (start > 0.0 && end > start) ? end : 0.0, is_err ? 1 : 0);
+        } else if (prof_slot != M4_PROF_OFF) {
             atomic_fetch_add_explicit(&m4_prof_no_slot_cbs, 1, memory_order_relaxed);
             atomic_fetch_add_explicit(&pt_ohne, 1, memory_order_relaxed);
             static _Atomic int ohne_n;
@@ -14718,12 +14968,11 @@ static void m4_commit_cb(id<MTL4CommandAllocator> al, id<MTL4CommandBuffer> cb, 
     }];
     atomic_fetch_add(&cb_inflight, 1);
     atomic_store(&cb_last_commit_ns, now_ns());
-    id<MTL4CommandBuffer> cbs[1] = { cb };
     if (nq_block) {
-        [nq_queue commit:cbs count:1 options:co];
+        hg_hand(nq_queue, cb, co);
         return;
     }
-    [m4_queue commit:cbs count:1 options:co];
+    hg_hand(m4_queue, cb, co);
     m4_q4_dirty = 1;
 }
 
@@ -14737,10 +14986,11 @@ static void m4_commit_cb(id<MTL4CommandAllocator> al, id<MTL4CommandBuffer> cb, 
 //      every address it gives out, and for what (crates/winmac-gpu/src/metal/given.rs). Bit 36 in the word of a barrier or of this library's own work: nothing it
 //      names was. Everything without the bit has the option, before and after it, and so has a program that finds memory through the page table (bit 33 beside its
 //      threads). Bit 38 in the first word of a submission: no such bytes are known at all, the books go on from the last one; without it, and at a word with bit 37,
-//      the next barriers have the option. With the bits for 2 in the same words, a run may go back and forth between 3 and 2. Not tried on an M3 or an M4 yet.
+//      the next barriers have the option. With the bits for 2 in the same words, a run may go back and forth between 3 and 2. An M4 Max had dropouts with it all the same.
 // WINMAC_M4_VIS_ALIAS_ALT=SECONDS:BEAT, for measurements in one run: the value above for SECONDS, then in turn with the value below it, BEAT seconds each.
 enum { VA_RECHNEN, VA_RECHNEN_ANFANG, VA_ZEICHNEN, VA_ZEICHNEN_ANFANG, VA_STELLEN };
 static u64 va_n[4][VA_STELLEN][2], va_bilder[4], va_bild, va_zeit;      // sent without and with the option, by switch and place; frames. Under submit_lock.
+static u64 va_wer[64], va_ansage;               // for 3: what asked for the option: this library's commands and programs that find memory, by kind; submissions that did not say bit 38
 static int va_gesetzt;
 static struct { int stufe, c, r, b, nb, nq; } va_stand = { 0, 1, 1, 1, 1, 1 };  // for 3: what the last submission left open (va_c, va_r, va_b, va_nb, va_nq), and the value it ran with
 static int m4_vis_alias_now(void) {            // nur unter submit_lock aufrufen
@@ -14781,10 +15031,20 @@ static void va_bericht(int stufe, u64 bild)
                 " (compute %.1f/%.1f, start of compute %.1f/%.1f, drawing %.1f/%.1f, start of drawing %.1f/%.1f)\n", (jetzt - va_zeit) / 1e9, s, mit, ohne, va_bilder[s], mit / b, ohne / b,
                 va_n[s][0][1] / b, va_n[s][0][0] / b, va_n[s][1][1] / b, va_n[s][1][0] / b, va_n[s][2][1] / b, va_n[s][2][0] / b, va_n[s][3][1] / b, va_n[s][3][0] / b);
     }
+    char wer[400] = "";
+    for (int k = 0, n = 0; k < 64 && n < (int)sizeof wer - 40; k++) if (va_wer[k]) n += snprintf(wer + n, sizeof wer - n, " kind %d: %llu;", k, va_wer[k]);
+    if (wer[0] || va_ansage)
+        fprintf(stderr, "winmac_metal: WINMAC_M4_VIS_ALIAS=3 in %.0f s: what asked for the option:%s submissions that did not say whether any bytes need it: %llu\n", (jetzt - va_zeit) / 1e9, wer, va_ansage);
+    memset(va_wer, 0, sizeof va_wer);
+    va_ansage = 0;
+    fprintf(stderr, "winmac_metal: in %.0f s %llu rows of indirect compute calls waited for work ahead of them that the title had put no barrier behind\n", (jetzt - va_zeit) / 1e9,
+            atomic_exchange_explicit(&ir_waits, 0, memory_order_relaxed));
+    mc_report((jetzt - va_zeit) / 1e9);
     memset(va_n, 0, sizeof va_n);
     memset(va_bilder, 0, sizeof va_bilder);
     va_zeit = jetzt;
 }
+#include "hang-dump.h"
 // The title's own commands, whose barriers name what they are about. All others are this library's work for them (copies, structures, scaling and so on).
 static int va_spiel(u64 kind)
 {
@@ -14817,10 +15077,10 @@ static int va_vorbei(const u64 *w, u64 von, u64 bis)
 static void nq_haupt_meldet(void) API_AVAILABLE(macos(26.0))
 {
     if (m4_need_wait_m3) {
-        [m4_queue waitForEvent:m4_handoff_event value:m4_handoff_val];
+        hg_wait(m4_queue, m4_handoff_event, m4_handoff_val);
         m4_need_wait_m3 = 0;
     }
-    [m4_queue signalEvent:nq_vor value:++nq_vor_n];
+    hg_tell(m4_queue, nq_vor, ++nq_vor_n);
 }
 // Commits a block whose encoder has ended.
 static void nq_block_ab(id<MTL4CommandAllocator> al, id<MTL4CommandBuffer> cb, id<MTLBuffer> keep_scratch, id<MTLBuffer> keep_tlab, id<MTLBuffer> keep_rt,
@@ -14830,19 +15090,19 @@ static void nq_block_ab(id<MTL4CommandAllocator> al, id<MTL4CommandBuffer> cb, i
     nq_z_block++;
     if (p < 0) {
         nq_haupt_wartet();
-        [m4_queue waitForEvent:nq_vor value:nq_vor_n];
+        hg_wait(m4_queue, nq_vor, nq_vor_n);
         m4_commit_cb(al, cb, 0, 0, 0, keep_scratch, keep_tlab, keep_rt, 0, keep_arr, prof_slot, bb_slot);
-        nq_nach_n++;
-        [m4_queue signalEvent:nq_nach value:nq_nach_n];
-        [m4_queue waitForEvent:nq_nach value:nq_nach_n];
+        nh_mine_nach[++nq_nach_n & 255] = 1;
+        hg_tell(m4_queue, nq_nach, nq_nach_n);
+        hg_wait(m4_queue, nq_nach, nq_nach_n);
         nq_z_haupt++;
         return;
     }
-    nq_nach_n++;
-    [nq_queue waitForEvent:nq_vor value:nq_vor_n];
+    nh_mine_nach[++nq_nach_n & 255] = 0;
+    hg_wait(nq_queue, nq_vor, nq_vor_n);
     nq_block_jetzt = p + 1;
     m4_commit_cb(al, cb, 0, 0, 0, keep_scratch, keep_tlab, keep_rt, 0, keep_arr, prof_slot, bb_slot);
-    [nq_queue signalEvent:nq_nach value:nq_nach_n];
+    hg_tell(nq_queue, nq_nach, nq_nach_n);
     nq_offen = 1;
 }
 // ---- end schlange.inc.m ----
@@ -14931,6 +15191,7 @@ static void ra_takt(void)
     dispatch_once(&einmal, ^{ ra_weiter(dispatch_queue_create("winmac.ranks", dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL, QOS_CLASS_UTILITY, 0)), 0, 0, 0); });
 }
 // ---- end rang.inc.m ----
+#include "new-queue.h"
 static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26.0))
 {
     m4_pin_submit_qos();
@@ -14939,6 +15200,7 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
         ra_takt();
         const int stats_on = m4_stats_on();
         pthread_mutex_lock(&submit_lock);
+        nh_look(last_serial + 1);
         id<MTL4CommandAllocator> m4_al = nil;
         id<MTL4CommandBuffer> m4_cb = nil;
         m4_acquire_pair(&m4_al, &m4_cb);
@@ -14947,8 +15209,12 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
             return 0;
         }
         [m4_cb beginCommandBufferWithAllocator:m4_al];
-        const int va_stufe = m4_vis_alias_now(), m4_alias = va_stufe >= 2 && m4_use_queue_barrier() ? 1 : va_stufe;
-        const MTL4VisibilityOptions M4_VIS = MTL4VisibilityOptionDevice | (m4_alias ? MTL4VisibilityOptionResourceAlias : 0);
+        const unsigned rs_bits = tr_begin(last_serial + 1), rs_way = rs_bits & RS_BITS;     // ray-start.h
+        const int va_stufe = m4_vis_alias_now(), m4_alias = rs_bits & TR_OPTION || (va_stufe >= 2 && m4_use_queue_barrier()) ? 1 : va_stufe;
+        const int rs_on = rs_watch();
+        int rs_last = 0;                                                // the last barrier of the open compute encoder: 1 it has the option, 2 the same and a program that traces rays has dealt with it
+        u64 rs_empty = 0;                                               // RS_WORK() as that encoder began
+        const MTL4VisibilityOptions M4_VIS = MTL4VisibilityOptionDevice | (m4_alias && !(rs_bits & TR_NO_OPTION) ? MTL4VisibilityOptionResourceAlias : 0);
         // For 2: whether the next barrier of compute and of drawing needs the option. Set by whatever may have two addresses; compute's is cleared by a barrier with
         // the option that comes after all work before it, drawing's by such a one at the start of a pass. va_ohne: the stages of the open compute encoder whose work,
         // or work before it, has only met barriers without the option since; the next one with it holds for them too. va_r_ohne: the same of the open pass.
@@ -14958,7 +15224,9 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
         // which holds again when it ends. va_nq: the main queue had not waited for the second one's last block when this was last looked at.
         int va_c = 1, va_r = 1, va_r_ohne = 0, va_eigen = 0, va_pix = 0, va_b = 1, va_vor = 0, va_nb = 1, va_nq = nq_offen;
         MTLStages va_ohne = 0;
-        if (m4_alias == 3 && va_stand.stufe == 3 && a->words && (((const u64 *)a->stream)[0] >> 38 & 1)) { va_c = va_stand.c; va_r = va_stand.r; va_b = va_stand.b; va_nb = va_stand.nb; va_nq = va_stand.nq; }
+        const int va_nah = !a->words || (((const u64 *)a->stream)[0] >> 38 & 1);    // (one without commands leaves the books as they are)
+        if (m4_alias == 3 && !va_nah) va_ansage++;
+        if (m4_alias == 3 && va_stand.stufe == 3 && va_nah) { va_c = va_stand.c; va_r = va_stand.r; va_b = va_stand.b; va_nb = va_stand.nb; va_nq = va_stand.nq; }
         va_stand.stufe = 0;                                             // until this one is through
 #define VA_WEIT() (va_c = va_r = va_b = va_vor = va_nb = 1)
 #define VA_GEWARTET() do { if (m4_alias == 3) { if (va_nq && !nq_offen && va_nb) { va_c = va_r = 1; va_nb = 0; } va_nq = nq_offen; } } while (0)
@@ -15053,8 +15321,9 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
         const int rt_refit_vtx = m4_rt_refit_vtx_on();
         const int blit_cap = (blit_elide || tex_blit_ov) ? 128 : 32;
         int m4_c_last_no_auto = 0;
-        const unsigned nb_ph = nb_phase;
+        const unsigned nb_ph = nb_phase & ~((rs_bits & TR_ONE_QUEUE ? 4u : 0) | (rs_bits & TR_ONE_ENCODER ? 1u : 0) | (rs_bits & TR_NO_CHAIN ? 2u : 0));
         struct nb_lauf nb_l = { .an = !use_qbar && !clear_compute && m4_fence_as ? nb_schalter() : 0, .tops = lazy_bar && (nb_ph & 2) ? nb_tops_an() : 0 };
+        tr_rebuild = (rs_bits & TR_REBUILD) != 0;
         nb_l.eigen = nb_l.an && (nb_ph & 1) && !atomic_load(&nb_zeichen);
         const int nb_aktiv = nb_l.an || nb_l.tops;
         int nb_enc = 0, nb_ziel = 0, nb_muss = 1, nb_oben = 0;
@@ -15064,14 +15333,14 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
         if (!nq_an) nq_haupt_wartet();
         int m4_c_bar_pending = 0;
         int m4_ind_bar = 0;                                             // the title put a barrier behind work of the open compute encoder (M4_IND_SPLIT)
+        u64 ind_row_end = 0;                                            // indirect-row.h
         u64 cur_heap_h[5][2] = {{0}};
         const MTL4VisibilityOptions disp_vis = m4_dispatch_vis();
-        // WINMAC_METAL_DIRECT_INDIRECT_COMPUTE as in submit below; `2` parts the encoder behind a barrier of the title (M4_IND_SPLIT).
-        static int direct_ind_c = -1;
-        if (direct_ind_c < 0) {
-            const char *v = getenv("WINMAC_METAL_DIRECT_INDIRECT_COMPUTE");
-            direct_ind_c = (v && v[0]) ? atoi(v) : 0;
-        }
+        // WINMAC_METAL_DIRECT_INDIRECT_COMPUTE as in submit below; `2` parts the encoder behind a barrier of the title (M4_IND_SPLIT). `3` is 0 with garbage left out
+        // instead of cut, for draws too (group-limit.h), and parted as 2 does it.
+        const int ind_c = gl_now(atomic_load_explicit(&tm_bild, memory_order_relaxed)), ind_limit = ind_c == 3, direct_ind_c = ind_limit ? 0 : ind_c;
+        const u64 clamp_head = ind_limit ? sizeof(struct gl_head) : 16;
+#define GL_CLOSE(place) gl_close(place, scratch ? scratch.contents : NULL, ind_limit)
         static id<MTLDepthStencilState> m4_default_depth = nil;
         if (!m4_default_depth) {
             MTLDepthStencilDescriptor *dd = [MTLDepthStencilDescriptor new];
@@ -15084,8 +15353,9 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
         int rt_scratch_slot = -1;
         u64 rt_scratch_used = 0;
         NSMutableArray *cb_retain = nil;
-        const int prof_mode = pt_modus(m4_pass_profile_on());
-        int prof_slot = prof_mode ? m4_prof_acquire() : -1;
+        int prof_mode = pt_modus(mk_now(now_ns()));
+        int prof_slot = prof_mode ? m4_prof_acquire() : M4_PROF_OFF;
+        if (prof_slot == -2 && !m4_pass_profile_on()) { mk_without(); prof_mode = 0; prof_slot = M4_PROF_OFF; }
         int prof_c_s = -1, prof_r_s = -1;
         uint32_t prof_c_ops = 0, prof_r_ops = 0;
         uint32_t prof_c_disp = 0, prof_c_ind_disp = 0, prof_c_blas = 0, prof_c_tlas = 0;
@@ -15107,11 +15377,14 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
         u64 prof_c_orig_pipe = 0;
         uint8_t prof_c_anchor_seen = 0, prof_c_anchor_state = 0;
         uint8_t prof_c_last_tgt = 0, prof_c_after = 0;
-        uint32_t prof_c_ind_recs = 0, prof_c_res_disp = 0, prof_c_res_ind_disp = 0, prof_c_res_ind_recs = 0;
+        uint32_t prof_c_ind_recs = 0, prof_c_res_disp = 0, prof_c_res_ind_disp = 0, prof_c_res_ind_recs = 0, prof_c_gc = 0;
         struct m4_prof_hcache_entry prof_hcache[256];
         if (prof_mode) memset(prof_hcache, 0, sizeof(prof_hcache));
         u64 prof_cache_hits = 0, prof_cache_misses = 0;
         struct m4_cb_blackbox bb = { .words = a->words };
+        gc_open.n = gc_open.all = 0;
+        for (int k = 0; k < OP_KINDS; k++) op_open[k].n = op_open[k].all = 0;
+        hd_begin(a->stream, a->words);
 
 #define M4_RESET_COMPUTE_CACHE() do { cur_cpipe = 0; m4_c_last_no_auto = 0; } while (0)
 #define M4_RESET_RENDER_CACHE() do { cur_rpipe = 0; cur_rdstate = ~0ull; cur_has_raster = 0; cur_has_blend = 0; cur_has_sref = 0; cur_has_vp = 0; cur_has_sc = 0; } while (0)
@@ -15126,15 +15399,15 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
                 MTLStages _cst = m4_c_used ? m4_c_used : M4_COMP_STAGES; \
                 if (use_qbar) { if (m4_c_used) m4_queue_dirty |= m4_c_used; } \
                 else if (nb_enc) { \
-                    [ce4 updateFence:(nq_im ? nq_fence : m4_fence_as) afterEncoderStages:_cst]; \
+                    [ce4 updateFence:(nq_im ? nq_fence : m4_fence_as) afterEncoderStages:m4_compute_stages(_cst)]; \
                     nb_enc = 0; nb.offen = 1; nb.z_abs++; \
                     if (m4_alias == 3) va_c |= va_vor; \
                     if (tbdr_ov) { m4_r_comp_synced = 0; M4_TBDR_RESET(); } \
                 } \
                 else { \
-                    [ce4 updateFence:m4_fence afterEncoderStages:_cst]; \
+                    [ce4 updateFence:m4_fence afterEncoderStages:m4_compute_stages(_cst)]; \
                     if (tbdr_ov) { \
-                        [ce4 updateFence:m4_fence_comp afterEncoderStages:_cst]; \
+                        [ce4 updateFence:m4_fence_comp afterEncoderStages:m4_compute_stages(_cst)]; \
                         m4_r_comp_synced = 1; \
                         M4_TBDR_RESET(); \
                     } \
@@ -15146,7 +15419,8 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
                     struct m4_prof_meas1 _cm1 = { \
                         .c_after = prof_c_after, .c_anchor_state = prof_c_anchor_state, .orig_pipe_h = prof_c_orig_pipe, \
                         .c_ind_recs = prof_c_ind_recs, .c_res_disp = prof_c_res_disp, \
-                        .c_res_ind_disp = prof_c_res_ind_disp, .c_res_ind_recs = prof_c_res_ind_recs \
+                        .c_res_ind_disp = prof_c_res_ind_disp, .c_res_ind_recs = prof_c_res_ind_recs, \
+                        .gc_from = (uint16_t)prof_c_gc, .gc_n = (uint16_t)(gc_open.n - prof_c_gc) \
                     }; \
                     m4_prof_record_ex(prof_slot, _pk, prof_c_s, _pe, 0, 0, prof_c_ops, prof_c_pipe, \
                                       prof_c_pipes, prof_c_npipes, prof_c_pipes_ovf, \
@@ -15182,14 +15456,14 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
                 else { \
                     if (tbdr_ov) { \
                         if (m4_need_comp_sync_render) { \
-                            [re4 updateFence:m4_fence_comp afterEncoderStages:M4_RENDER_GEOM]; \
+                            [re4 updateFence:m4_fence_comp afterEncoderStages:m4_render_stages(M4_RENDER_GEOM)]; \
                             m4_r_comp_synced = 1; \
                             m4_need_comp_sync_render = 0; \
                         } \
-                        [re4 updateFence:m4_fence_r[m4_r_gen & 1] afterEncoderStages:M4_RENDER_ALL]; \
+                        [re4 updateFence:m4_fence_r[m4_r_gen & 1] afterEncoderStages:m4_render_stages(M4_RENDER_ALL)]; \
                     } \
                     if (so_next) { so_fi = m4_r_gen & 1; so_offen = 1; so_next = 0; } \
-                    else [re4 updateFence:m4_fence afterEncoderStages:M4_RENDER_ALL]; \
+                    else [re4 updateFence:m4_fence afterEncoderStages:m4_render_stages(M4_RENDER_ALL)]; \
                 } \
                 [re4 endEncoding]; re4 = nil; \
                 if (prof_slot >= 0 && prof_r_s >= 0) { \
@@ -15224,13 +15498,15 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
             } \
         } while (0)
 #define VA_VIS(mit) (m4_alias >= 2 && !(mit) ? MTL4VisibilityOptionDevice : M4_VIS)
-#define VA_ZAEHLE(wo, vis) (va_n[m4_alias][wo][((vis) & MTL4VisibilityOptionResourceAlias) != 0]++)
+#define VA_ZAEHLE(wo, vis) (rs_last = (wo) > VA_RECHNEN_ANFANG ? rs_last : ((vis) & MTL4VisibilityOptionResourceAlias) != 0, va_n[m4_alias][wo][((vis) & MTL4VisibilityOptionResourceAlias) != 0]++)
+#define RS_WORK() ((u64)bb.n_disp + bb.n_ind_c + bb.n_blas + bb.n_tlas + bb.n_rt_dec + bb.n_rt_pos + bb.n_as_cp + bb.n_blit)
+#define RS_FRESH() do { rs_last = 0; rs_empty = RS_WORK(); } while (0)
         // A barrier with the option has gone out behind all of compute's work; the pixels of a pass this encoder did not wait for (so_offen) are not in it.
 #define VA_ERLEDIGT() do { if (m4_alias >= 2) { va_ohne = 0; va_c = so_offen != 0; } } while (0)
         // For 3: one more, for work that has only met barriers without the option. What the others go by (what is unfinished, which places were written) stays as it is.
 #define VA_ZUSATZ() do { \
             if (ce4 && va_ohne) { \
-                [ce4 barrierAfterEncoderStages:(m4_c_dirty | va_ohne) beforeEncoderStages:M4_COMP_STAGES visibilityOptions:M4_VIS]; \
+                [ce4 barrierAfterEncoderStages:m4_compute_stages(m4_c_dirty | va_ohne) beforeEncoderStages:M4_COMP_STAGES visibilityOptions:M4_VIS]; \
                 VA_ZAEHLE(VA_RECHNEN, M4_VIS); \
                 VA_ERLEDIGT(); \
             } \
@@ -15257,7 +15533,7 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
                 M4_END_RENDER; \
                 NQ_BEGINN(); \
                 if (prof_slot >= 0) { \
-                    prof_c_s = m4_prof_stamp(prof_slot, m4_cb); prof_c_ops = 0; prof_c_pipe = 0; \
+                    prof_c_s = m4_prof_stamp(prof_slot, m4_cb); prof_c_ops = 0; prof_c_pipe = 0; prof_c_gc = gc_open.n; \
                     prof_c_disp = 0; prof_c_ind_disp = 0; prof_c_blas = 0; prof_c_tlas = 0; \
                     prof_c_dec = 0; prof_c_pos_cp = 0; prof_c_as_cp = 0; prof_c_blit = 0; prof_c_other = 0; \
                     prof_c_is_target = 0; prof_c_npipes = 0; prof_c_pipes_ovf = 0; \
@@ -15269,6 +15545,7 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
                 ce4 = [m4_cb computeCommandEncoder]; \
                 atomic_fetch_add(&enc_compute, 1); \
                 bb.n_comp_enc++; \
+                RS_FRESH(); \
                 VA_GEWARTET(); \
                 if (use_qbar) { \
                     if (m4_queue_dirty) { \
@@ -15311,7 +15588,7 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
                 MTLStages _bst = m4_c_bar_pending || (_mit && (va_ohne || m4_alias == 3)) ? M4_COMP_STAGES : (before_st); \
                 MTL4VisibilityOptions _vis = m4_alias ? VA_VIS(_mit) : (((m4_c_dirty == MTLStageDispatch) && (_bst == MTLStageDispatch)) \
                     ? disp_vis : MTL4VisibilityOptionDevice); \
-                [ce4 barrierAfterEncoderStages:_nach beforeEncoderStages:_bst visibilityOptions:_vis]; \
+                [ce4 barrierAfterEncoderStages:m4_compute_stages(_nach) beforeEncoderStages:m4_compute_stages(_bst) visibilityOptions:_vis]; \
                 VA_ZAEHLE(VA_RECHNEN, _vis); \
                 if (m4_alias >= 2) { if (!_mit) va_ohne |= _nach; else if (_bst & MTLStageDispatch) VA_ERLEDIGT(); else va_ohne = 0; } \
                 if (m4_c_bar_pending) { atomic_fetch_add(&bar_sent, 1); m4_c_bar_pending = 0; } \
@@ -15336,10 +15613,12 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
 #define M4_IND_SPLIT() do { \
             if (!use_qbar && m4_ind_fence && !nb_enc && !nq_im) { \
                 const MTLStages _pu = m4_c_used; \
-                [ce4 updateFence:m4_ind_fence afterEncoderStages:_pu]; \
+                [ce4 updateFence:m4_ind_fence afterEncoderStages:m4_compute_stages(_pu)]; \
                 [ce4 endEncoding]; \
                 ce4 = [m4_cb computeCommandEncoder]; \
                 atomic_fetch_add(&enc_compute, 1); \
+                bb.n_comp_enc++; \
+                RS_FRESH(); \
                 [ce4 waitForFence:m4_ind_fence beforeEncoderStages:M4_COMP_STAGES]; \
                 if (m4_alias) { if (m4_alias != 3) va_c = 1; VA_ANFANG(); } \
                 [ce4 setArgumentTable:m4_arg_c]; \
@@ -15349,7 +15628,36 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
                 M4_RESET_COMPUTE_CACHE(); \
             } else { M4_END_COMPUTE; M4_COMPUTE; } \
             m4_ind_bar = 0; \
+            bb.n_ind_split++; \
             if (stats_on) atomic_fetch_add(&ind_direct_splits, 1); \
+        } while (0)
+        // ray-start.h. Behind the barriers of the program that comes next, before its pipeline is set. What the books of the barriers say stays as it is: this only adds waiting.
+#define M4_RAY_START(pipe) do { \
+            if (rs_on && !nb_ohne_strahlen(pipe)) { \
+                tr_ray(rs_last == 1, RS_WORK() == rs_empty); \
+                if (rs_way && (rs_last == 1 || (rs_way == 5 && !rs_last && RS_WORK() == rs_empty)) && ((m4_c_dirty && rs_way != 4) || rs_step(ce4, m4_arg_c, rs_way == 4))) { \
+                    if (rs_way != 3 || use_qbar || !m4_ind_fence || nb_enc || nq_im) { \
+                        [ce4 barrierAfterEncoderStages:m4_compute_stages(m4_c_dirty | MTLStageDispatch) beforeEncoderStages:m4_compute_stages(MTLStageDispatch) visibilityOptions:(rs_way == 2 ? M4_VIS : MTL4VisibilityOptionDevice)]; \
+                        cur_cpipe = 0; \
+                    } else { \
+                        const MTLStages _pu = m4_c_used | MTLStageDispatch; \
+                        [ce4 updateFence:m4_ind_fence afterEncoderStages:m4_compute_stages(_pu)]; \
+                        [ce4 endEncoding]; \
+                        ce4 = [m4_cb computeCommandEncoder]; \
+                        atomic_fetch_add(&enc_compute, 1); \
+                        bb.n_comp_enc++; \
+                        RS_FRESH(); \
+                        [ce4 waitForFence:m4_ind_fence beforeEncoderStages:M4_COMP_STAGES]; \
+                        [ce4 barrierAfterEncoderStages:M4_COMP_STAGES beforeEncoderStages:M4_COMP_STAGES visibilityOptions:MTL4VisibilityOptionDevice]; \
+                        [ce4 setArgumentTable:m4_arg_c]; \
+                        if (m4_alias >= 2) va_ohne = M4_COMP_STAGES; \
+                        m4_c_dirty = 0; m4_c_used = _pu; m4_as_seen_n = 0; m4_as_read_n = 0; m4_rt_sz_n = 0; m4_as_blas_dirty = 0; m4_as_tlas_dirty = 0; m4_as_tlas_src_n = 0; \
+                        m4_bw_n = 0; m4_br_n = 0; m4_bw_bloom = 0; m4_br_bloom = 0; m4_rtp_wn = 0; m4_rtp_rn = 0; m4_uav_wn = 0; cur_uav_clr_mode = -1; m4_c_wave_kind = M4_WAVE_NONE; \
+                        M4_RESET_COMPUTE_CACHE(); \
+                    } \
+                    rs_last = 2; \
+                } \
+            } \
         } while (0)
 #define M4_BW_PUSH(bh, blo, bhi) do { \
             if (m4_bw_n < blit_cap) { \
@@ -15382,7 +15690,7 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
                 atomic_fetch_add_explicit(&m4_rt_scratch_splits_n, 1, memory_order_relaxed); \
                 if (ce4 && (m4_c_dirty | va_ohne)) { \
                     MTLStages _bst = m4_c_bar_pending || va_ohne ? M4_COMP_STAGES : MTLStageAccelerationStructure; \
-                    [ce4 barrierAfterEncoderStages:(m4_c_dirty | va_ohne) beforeEncoderStages:_bst visibilityOptions:M4_VIS]; \
+                    [ce4 barrierAfterEncoderStages:m4_compute_stages(m4_c_dirty | va_ohne) beforeEncoderStages:m4_compute_stages(_bst) visibilityOptions:M4_VIS]; \
                     VA_ZAEHLE(VA_RECHNEN, M4_VIS); \
                     va_ohne = 0; \
                     if (m4_c_bar_pending) { atomic_fetch_add(&bar_sent, 1); m4_c_bar_pending = 0; } \
@@ -15401,17 +15709,18 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
             [m4_cb endCommandBuffer]; \
             int _bb_s = (int)((m4_cb_bb_ring++) & 63u); \
             bb.pres_val = m4_pres_val; bb.pres_done_val = m4_pres_done_val; bb.q4_pres_waited = m4_q4_pres_waited; \
-            m4_cb_bb[_bb_s] = bb; \
+            m4_cb_bb[_bb_s] = bb; gc_close(_bb_s); op_close(_bb_s); GL_CLOSE(_bb_s); \
             memset(&bb, 0, sizeof(bb)); bb.words = a->words; bb.is_split = 1; \
             m4_commit_cb(m4_al, m4_cb, 0, 0, cb_had_fsr4, scratch, tlab, rt_scratch, 0, cb_retain, prof_slot, _bb_s); \
             if (m4_cb_split_diag_on()) atomic_fetch_add(&m4_cb_split_mfx_n, 1); \
-            prof_slot = prof_mode ? m4_prof_acquire() : -1; \
+            prof_slot = prof_mode ? m4_prof_acquire() : M4_PROF_OFF; \
             cb_had_fsr4 = 0; \
             cb_retain = nil; \
             m4_wait_present_on_q4(); \
             nq_haupt_wartet(); \
             u64 _hv = ++m4_handoff_val; \
-            [m4_queue signalEvent:m4_handoff_event value:_hv]; \
+            nh_mine[_hv & 255] = 1; \
+            hg_tell(m4_queue, m4_handoff_event, _hv); \
             m4_q4_dirty = 0; \
             m4_m3_waited = _hv; \
             (out_wait_val) = _hv; \
@@ -15424,11 +15733,11 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
             [m4_cb endCommandBuffer]; \
             const int _nq_bb = (int)((m4_cb_bb_ring++) & 63u); \
             bb.pres_val = m4_pres_val; bb.pres_done_val = m4_pres_done_val; bb.q4_pres_waited = m4_q4_pres_waited; \
-            m4_cb_bb[_nq_bb] = bb; \
+            m4_cb_bb[_nq_bb] = bb; gc_close(_nq_bb); op_close(_nq_bb); GL_CLOSE(_nq_bb); \
             memset(&bb, 0, sizeof(bb)); bb.words = a->words; bb.is_split = 1; \
             if (block) nq_block_ab(m4_al, m4_cb, scratch, tlab, rt_scratch, cb_retain, prof_slot, _nq_bb); \
             else m4_commit_cb(m4_al, m4_cb, 0, 0, cb_had_fsr4, scratch, tlab, rt_scratch, 0, cb_retain, prof_slot, _nq_bb); \
-            prof_slot = prof_mode ? m4_prof_acquire() : -1; \
+            prof_slot = prof_mode ? m4_prof_acquire() : M4_PROF_OFF; \
             cb_had_fsr4 = 0; \
             cb_retain = nil; \
             m4_acquire_pair(&m4_al, &m4_cb); \
@@ -15457,7 +15766,7 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
 
         // Pre-scan stream to size scratch, TLAB (including all inline constant pushes since MTL4 has no setBytes:),
         // rect expansion scratch, and RT build scratch in one pass.
-        u64 indirect = 0, scratch_bytes = 16, tlab_bytes = 4096;
+        u64 indirect = 0, scratch_bytes = clamp_head, tlab_bytes = 4096;
         u64 rect_expands = 0, rect_scratch_bytes = 0;
         u64 rt_scratch_bytes = 0, rt_scratch_one = 0, *rt_scratch_serial_slot = NULL;
         for (u64 i = 0; i < a->words;) {
@@ -15572,8 +15881,14 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
         id<MTLBuffer> scratch = nil;
         int scratch_slot = -1;
         u64 clamped_stack[1024];
-        u64 *clamped_at = NULL, scratch_used = 16, indirect_seen = 0;
+        u64 *clamped_at = NULL, scratch_used = clamp_head, indirect_seen = 0;
         u64 clamp_scan_hi = 0;
+        static uint8_t m4_scratch_left[64];                             // what the last submission left in its first bytes. 1: what draw-told.h says, 2: it had the limit
+        for (int i = 0; i < 64; i++) if (m4_scratch_left[i] && m4_scratch_serial[i] <= done_serial) {
+            if (m4_scratch_left[i] == 2) gl_take(m4_scratch_buf[i].contents, m4_scratch_serial[i], now_ns());
+            else dt_take(m4_scratch_buf[i].contents, now_ns());
+            m4_scratch_left[i] = 0;
+        }
         if (indirect) {
             for (int i = 0; i < 64; i++) {
                 if (m4_scratch_buf[i] && m4_scratch_serial[i] <= done_serial && m4_scratch_buf[i].length >= scratch_bytes) {
@@ -15593,7 +15908,7 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
                     }
                 }
             }
-            if (scratch) memset(scratch.contents, 0, 16);
+            cm_clear(scratch.contents, scratch.length, scratch_bytes, clamp_head);
             if (fast_submit && indirect <= 1024) {
                 memset(clamped_stack, 0, (size_t)indirect * sizeof(u64));
                 clamped_at = clamped_stack;
@@ -15642,7 +15957,7 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
         struct rt_run rt_run = {0};
         const u64 nb_scratch = nb_aktiv && rt_scratch ? rt_scratch.length : 0;
         struct kt_lauf kt;
-        kt_anfang(&kt, nb_l.eigen && nb_l.an == 1);
+        kt_anfang(&kt, nb_l.eigen && nb_l.an == 1 && !(rs_bits & TR_NO_CHAIN));
         aw_abgabe(nq_an);
         int aw_zaun = 0;
         while (at < a->words || kt.um >= 0) {
@@ -15659,6 +15974,7 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
             if (m4_alias >= 2) {
                 // Before the library's own work, and before what comes next after it, barriers have the option: nobody says what that work is about. For 3 it does.
                 const int eigen = m4_alias == 3 ? va_fremd(w + at) : !va_spiel(kind), liste = m4_alias == 3 && (header >> 37 & 1);
+                if (eigen && m4_alias == 3) va_wer[kind & 63]++;
                 if (eigen || va_eigen || liste) VA_WEIT();
                 if (m4_alias == 3) { if (eigen || liste) VA_ZUSATZ(); }
                 else if (eigen && ce4 && va_ohne) m4_c_bar_pending = 1;
@@ -15732,19 +16048,20 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
                     } else {
                         M4_COMPUTE;
                     }
+                    const int row_first = ir_first(w, a->words, at, &ind_row_end);
                     int direct = direct_ind_c > 0 && o[5] == 0 && records == 1 && o[1];
                     if (direct) {
                         off = 0;
                     } else if (clamped_at && clamped_at[k]) {
                         off = clamped_at[k];
                     } else if (scratch && clamped_at) {
-                        u64 n_jobs = 0;
+                        u64 n_jobs = 0, jobs_end = at + len;
                         for (u64 si = at, sk = k; si < a->words;) {
                             u64 sh = w[si], sl = (sh >> 16) & 0xffff, skind = sh & 0xffff;
                             if (sl == 0) break;
                             if (skind == K_INDIRECT && sl == 17 && w[si + 1] == 2) {
                                 int sdirect = direct_ind_c > 0 && w[si + 6] == 0 && w[si + 5] == 1;
-                                if (!clamped_at[sk] && w[si + 5] && w[si + 2] && !sdirect) n_jobs++;
+                                if (!clamped_at[sk] && w[si + 5] && w[si + 2] && !sdirect) { n_jobs++; jobs_end = si + sl; }
                                 sk++;
                             } else if (skind != K_DISPATCH) {
                                 break;
@@ -15769,12 +16086,12 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
                                             .in_gpu = m4_bmeta_lookup(co[1], NULL) + co[2],
                                             .count_gpu = co[5] ? (m4_bmeta_lookup(co[5], NULL) + co[6]) : 0,
                                             .out_off = (uint32_t)out_off,
-                                            .kind = 2,
+                                            .kind = 2 | (uint32_t)ind_limit << 8,
                                             .stride = (uint32_t)co[3],
                                             .records = (uint32_t)co[4],
                                             .counted = co[5] != 0,
                                             .widest = (uint32_t)co[7],
-                                            .vertices = 0, ._pad = 0,
+                                            GL_PROGRAM(ind_limit ? co[8] : 0),
                                         };
                                         clamped_at[sk] = out_off;
                                     }
@@ -15784,6 +16101,7 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
                                 }
                                 si += sl;
                             }
+                            VA_MEHRERE(jobs_end);                       // the counts of all these calls are read here, not only those of the first
                             M4_C_BARRIER(MTLStageDispatch);
                             dispatch_clamp_batch_m4(ce4, scratch, jobs_off, ji, tlab, tlab_ptr, &tlab_used, tlab_cap, clamp_hoist);
                             atomic_fetch_add(&ind_clamp_batches, 1);
@@ -15794,12 +16112,16 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
                             // processor (CDM) waits before fetching clamped args from `scratch`.
                             // Under m4-fence mode, isolate the CDM encoder split via m4_ind_fence across
                             // M4_COMP_STAGES so Blit/AS stay transitively ordered without triggering M4_TBDR_RESET().
-                            if (!use_qbar && m4_ind_fence) {
+                            if (ind_limit) M4_IND_SPLIT();
+                            else if (!use_qbar && m4_ind_fence) {
                                 MTLStages prev_used = m4_c_used;
-                                [ce4 updateFence:m4_ind_fence afterEncoderStages:(prev_used ? prev_used : M4_COMP_STAGES)];
+                                [ce4 updateFence:m4_ind_fence afterEncoderStages:m4_compute_stages(prev_used ? prev_used : M4_COMP_STAGES)];
                                 [ce4 endEncoding];
                                 ce4 = [m4_cb computeCommandEncoder];
                                 atomic_fetch_add(&enc_compute, 1);
+                                bb.n_comp_enc++;
+                                bb.n_ind_split++;
+                                RS_FRESH();
                                 [ce4 waitForFence:m4_ind_fence beforeEncoderStages:M4_COMP_STAGES];
                                 [ce4 setArgumentTable:m4_arg_c];
                                 m4_c_dirty = 0;
@@ -15810,6 +16132,7 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
                             } else {
                                 M4_END_COMPUTE;
                                 M4_COMPUTE;
+                                bb.n_ind_split++;
                             }
                         }
                         off = clamped_at[k] ? clamped_at[k] : ~0ull;
@@ -15823,6 +16146,9 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
                     if ((m4_c_dirty & ~MTLStageDispatch) || (m4_c_dirty && serial_compute == 1)) {
                         M4_C_BARRIER(MTLStageDispatch);
                         atomic_fetch_add(&bar_auto, 1);
+                    } else if (row_first && m4_c_dirty) {
+                        M4_C_BARRIER(M4_COMP_STAGES);
+                        atomic_fetch_add_explicit(&ir_waits, 1, memory_order_relaxed);
                     } else if (m4_c_dirty && serial_compute == 2 && cur_cpipe && cur_cpipe != o[8]) {
                         if (m4_c_last_no_auto && cur_ind_no_auto) {
                             atomic_fetch_add(&m4_bar_auto_elided_n, 1);
@@ -15831,6 +16157,7 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
                             atomic_fetch_add(&bar_auto, 1);
                         }
                     }
+                    M4_RAY_START(o[8]);
                     if (cur_cpipe != o[8]) { [ce4 setComputePipelineState:OBJ(o[8])]; cur_cpipe = o[8]; m4_bb_note_cs(&bb, o[8]); }
                     bb.n_ind_c++;
                     if (prof_slot >= 0) {
@@ -15878,11 +16205,18 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
                         }
                         m4_set_addr(m4_arg_c, 4, 2, ga);
                     }
+                    if (hd_is > 0) hd_told(at, o, &bb, prof_slot, direct ? NULL : (const uint8_t *)scratch.contents + off);
                     if (direct) {
                         MTLGPUAddress ia = m4_bmeta_lookup(o[1], NULL) + o[2];
+                        const uint8_t *const here = m4_bmeta_cpu(o[1]);
+                        gc_note(here ? here + o[2] : NULL, ia, o[8], o[7]);
                         [ce4 dispatchThreadgroupsWithIndirectBuffer:ia threadsPerThreadgroup:MTLSizeMake(o[13], o[14], ind_tz)];
                     } else {
                         MTLGPUAddress sbase = scratch_gpu ? scratch_gpu : scratch.gpuAddress;
+                        if (ind_limit && o[1] && records == 1) {        // what the title's memory says, for the log
+                            const uint8_t *const here = m4_bmeta_cpu(o[1]);
+                            gc_note(here ? here + o[2] : NULL, m4_bmeta_lookup(o[1], NULL) + o[2], o[8], o[7]);
+                        }
                         for (u64 r = 0; r < records; r++)
                             [ce4 dispatchThreadgroupsWithIndirectBuffer:(sbase + off + 20ull * r)
                                                   threadsPerThreadgroup:MTLSizeMake(o[13], o[14], ind_tz)];
@@ -15903,6 +16237,7 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
                 }
                 bb.n_ind_d++;
                 bb.n_ind_d_recs += (uint32_t)records;
+                if (hd_is > 0) hd_told(at, o, &bb, prof_slot, (const uint8_t *)scratch.contents + off);
                 if (prof_slot >= 0) {
                     prof_r_ops++;
                     prof_r_ind_draws++;
@@ -15956,6 +16291,7 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
                                  indexBufferLength:ib_len
                                     indirectBuffer:(sbase + rec)];
                     } else {
+                        mc_draw(m4_arg_m, 1);
                         [re4 drawMeshThreadgroupsWithIndirectBuffer:(sbase + rec)
                                         threadsPerObjectThreadgroup:MTLSizeMake(1, 1, 1)
                                           threadsPerMeshThreadgroup:MTLSizeMake(o[8], o[9], o[10])];
@@ -16020,6 +16356,7 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
                         atomic_fetch_add(&bar_auto, 1);
                     }
                 }
+                M4_RAY_START(o[0]);
                 if (cur_cpipe != o[0]) { [ce4 setComputePipelineState:OBJ(o[0])]; cur_cpipe = o[0]; m4_bb_note_cs(&bb, o[0]); }
                 bb.n_disp++;
                 M4_SET_HEAP(m4_arg_c, 4, 0, o[1]);
@@ -16042,6 +16379,7 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
                     }
                     m4_set_addr(m4_arg_c, 4, 2, ga);
                 }
+                if (hd_is > 0) hd_direct(at, o, &bb, prof_slot);
                 [ce4 dispatchThreadgroups:MTLSizeMake(o[5], o[6], o[7])
                     threadsPerThreadgroup:MTLSizeMake(o[8], o[9], disp_tz)];
                 m4_c_last_no_auto = m4_c_dirty ? (m4_c_last_no_auto && cur_no_auto) : cur_no_auto;
@@ -16943,7 +17281,7 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
                             u64 jobs_off = scratch_used;
                             scratch_used += n_jobs * sizeof(struct clamp_job);
                             struct clamp_job *jobs = (struct clamp_job *)((uint8_t *)scratch.contents + jobs_off);
-                            u64 ji = 0;
+                            u64 ji = 0, program = 0;
                             for (u64 i = at + len, k = indirect_seen; i < a->words && ji < n_jobs;) {
                                 u64 h = w[i], knd = h & 0xffff, l = (h >> 16) & 0xffff;
                                 if (l == 0) break;
@@ -16958,6 +17296,7 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
                                                     (knd == K_INDIRECT && l == 17 && w[i + 1] != 2));
                                     if (!ok_hoist) break;
                                 }
+                                if (ind_limit && knd == K_RENDER_PIPELINE) program = w[i + 1];
                                 if (knd == K_INDIRECT && l == 17) {
                                     const u64 *c = w + i + 1;
                                     if (c[0] != 2 && c[4] && c[1] && k < indirect && !clamped_at[k]) {
@@ -16968,13 +17307,12 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
                                             .in_gpu = m4_bmeta_lookup(c[1], NULL) + c[2],
                                             .count_gpu = c[5] ? (m4_bmeta_lookup(c[5], NULL) + c[6]) : 0,
                                             .out_off = (uint32_t)out_off,
-                                            .kind = (uint32_t)c[0],
+                                            .kind = dt_kind(c) | (uint32_t)ind_limit << 8,
                                             .stride = (uint32_t)c[3],
                                             .records = (uint32_t)c[4],
                                             .counted = c[5] != 0,
                                             .widest = (uint32_t)c[7],
-                                            .vertices = (uint32_t)((c[0] == 4 || c[0] == 5) ? c[8] : 0),
-                                            ._pad = 0,
+                                            GL_PROGRAM((c[0] == 4 || c[0] == 5) ? c[8] : program),
                                         };
                                         clamped_at[k] = out_off;
                                     }
@@ -17214,7 +17552,8 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
                 if (!re4) { ok = 0; break; }
                 bb.n_render++;
                 M4_RESET_RENDER_CACHE();
-                if (nb.offen && (!nb_l.eigen || aw_zaun)) { [re4 waitForFence:m4_fence_as beforeEncoderStages:M4_RENDER_ALL]; va_r = m4_alias == 3 ? va_r | va_nb : 1; }
+                mc_new = 1;
+                if (nb.offen && (!nb_l.eigen || aw_zaun)) { [re4 waitForFence:m4_fence_as beforeEncoderStages:m4_render_stages(M4_RENDER_ALL)]; va_r = m4_alias == 3 ? va_r | va_nb : 1; }
                 VA_GEWARTET();
                 const MTL4VisibilityOptions va_pv = VA_VIS(va_r);
                 va_r_ohne = !va_r; va_pix = 0;
@@ -17266,15 +17605,15 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
                         const int so_fest = so_gleich(so_a, o) && ((!so_a[40] && !so_a[44]) || so_schreibt(w, a->words, at));
                         const int so_nur = so_offen == 2 && (so_fest || (so_on() >= 3 && so_a16 && so_d16));
                         so_n_voll += !so_nur;
-                        [re4 waitForFence:m4_fence_r[so_fi] beforeEncoderStages:so_nur ? MTLStageFragment : M4_RENDER_ALL];
+                        [re4 waitForFence:m4_fence_r[so_fi] beforeEncoderStages:m4_render_stages(so_nur ? MTLStageFragment : M4_RENDER_ALL)];
                         if ((m4_r_gen & 1) == so_fi) m4_r_gen ^= 1;
                         so_offen = 0;
                     }
                     if (m4_r_has_prev && m4_r_frag_only && m4_r_comp_synced) {
                         // Tier 1B: K_BARRIER(bit32=1, no_vertex_read) or barrier-free R->R (WINMAC_M4_TBDR_R2R=1)
                         // -> TA waits ONLY on m4_fence_comp (last Compute / full barrier); Fragment waits on prior Render!
-                        [re4 waitForFence:m4_fence_comp beforeEncoderStages:M4_RENDER_GEOM];
-                        [re4 waitForFence:m4_fence_r[(m4_r_gen ^ 1) & 1] beforeEncoderStages:MTLStageFragment];
+                        [re4 waitForFence:m4_fence_comp beforeEncoderStages:m4_render_stages(M4_RENDER_GEOM)];
+                        [re4 waitForFence:m4_fence_r[(m4_r_gen ^ 1) & 1] beforeEncoderStages:m4_render_stages(MTLStageFragment)];
                         if (m4_alias) {
                             // va_r stays: the vertices have not waited for the pixels of the pass before.
                             va_pix = !va_r;
@@ -17288,7 +17627,7 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
                         // Conservative full wait on m4_fence (CB start, post-compute, full K_BARRIER,
                         // or consecutive barrier-free K_PASS). Unconditionally refresh m4_fence_comp
                         // after M4_RENDER_GEOM (strictly after waitForFence:m4_fence) for transitivity!
-                        [re4 waitForFence:m4_fence beforeEncoderStages:M4_RENDER_ALL];
+                        [re4 waitForFence:m4_fence beforeEncoderStages:m4_render_stages(M4_RENDER_ALL)];
                         if (m4_alias) {
                             [re4 barrierAfterEncoderStages:M4_RENDER_GEOM beforeEncoderStages:M4_RENDER_ALL visibilityOptions:va_pv];
                             VA_ZAEHLE(VA_ZEICHNEN_ANFANG, va_pv);
@@ -17299,7 +17638,7 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
                     }
                     m4_r_has_run = 1;
                 } else {
-                    [re4 waitForFence:m4_fence beforeEncoderStages:M4_RENDER_ALL];
+                    [re4 waitForFence:m4_fence beforeEncoderStages:m4_render_stages(M4_RENDER_ALL)];
                     if (m4_alias) {
                         [re4 barrierAfterEncoderStages:M4_RENDER_GEOM beforeEncoderStages:M4_RENDER_ALL visibilityOptions:va_pv];
                         VA_ZAEHLE(VA_ZEICHNEN_ANFANG, va_pv);
@@ -17394,7 +17733,7 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
                         prof_r_flags |= 4u;
                     }
                 }
-                if (cur_rpipe != o[0]) { [re4 setRenderPipelineState:OBJ(o[0])]; cur_rpipe = o[0]; m4_bb_note_rs(&bb, o[0]); }
+                if (cur_rpipe != o[0]) { [re4 setRenderPipelineState:OBJ(o[0])]; cur_rpipe = o[0]; mc_new = 1; m4_bb_note_rs(&bb, o[0]); }
                 if (cur_rdstate != o[1]) { [re4 setDepthStencilState:o[1] ? OBJ(o[1]) : m4_default_depth]; cur_rdstate = o[1]; }
                 break;
             case K_RASTER:
@@ -17490,6 +17829,7 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
                 bb.n_draw_direct++;
                 bb.direct_verts += o[2] * o[3];
                 if (prof_slot >= 0) { prof_r_ops++; prof_r_dir_draws++; prof_r_dir_verts += o[2] * o[3]; }
+                if (o[2] < dt_least(o[0])) break;
                 [re4 drawPrimitives:(MTLPrimitiveType)o[0] vertexStart:o[1] vertexCount:o[2] instanceCount:o[3] baseInstance:o[4]];
                 break;
             case K_DRAW_INDEXED: {
@@ -17499,6 +17839,7 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
                 bb.n_draw_direct++;
                 bb.direct_verts += o[1] * o[5];
                 if (prof_slot >= 0) { prof_r_ops++; prof_r_dir_draws++; prof_r_dir_verts += o[1] * o[5]; }
+                if (o[1] < dt_least(o[0])) break;
                 u64 ib_off = o[4];
                 u64 ib_total = 0;
                 u64 ib_gpu = m4_bmeta_lookup(o[3], &ib_total);
@@ -17634,7 +17975,7 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
                 FP_COUNT(fp_rp);
                 uint32_t count = (uint32_t)o[2], instances = (uint32_t)o[3];
                 uint32_t vertices = (uint32_t)o[7], prims = (uint32_t)o[8];
-                if (!count || !instances || !vertices || !prims) break;
+                if (!count || count < dt_least(MTLPrimitiveTypeTriangle) || !instances || !vertices || !prims) break;
                 uint32_t args[5] = {count, instances, (uint32_t)o[4], (uint32_t)(o[0] ? o[5] : o[6]), (uint32_t)(o[0] ? o[6] : 0)};
                 struct draw_info info = {
                     .index_type = (uint16_t)o[0], .topology = 3,
@@ -17667,6 +18008,7 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
                     prof_r_mesh_draws++;
                     prof_r_mesh_groups += o[0] * o[1] * o[2];
                 }
+                mc_draw(m4_arg_m, 0);
                 [re4 drawMeshThreadgroups:MTLSizeMake(o[0], o[1], o[2])
               threadsPerObjectThreadgroup:MTLSizeMake(1, 1, 1)
                 threadsPerMeshThreadgroup:MTLSizeMake(o[3], o[4], o[5])];
@@ -18486,12 +18828,13 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
                 int drain_bb_slot = (int)((m4_cb_bb_ring++) & 63u);
                 bb.pres_val = m4_pres_val; bb.pres_done_val = m4_pres_done_val; bb.q4_pres_waited = m4_q4_pres_waited;
                 m4_cb_bb[drain_bb_slot] = bb;
+                gc_close(drain_bb_slot); op_close(drain_bb_slot); GL_CLOSE(drain_bb_slot);
                 memset(&bb, 0, sizeof(bb)); bb.words = a->words; bb.is_split = 1;
                 m4_commit_cb(m4_al, m4_cb, 0, 0, cb_had_fsr4, scratch, tlab, rt_scratch, 0, cb_retain, prof_slot, drain_bb_slot);
                 if (m4_cb_split_diag_on()) {
                     atomic_fetch_add(o[0] ? &m4_cb_split_sync_n : &m4_cb_split_cut_n, 1);
                 }
-                prof_slot = prof_mode ? m4_prof_acquire() : -1;
+                prof_slot = prof_mode ? m4_prof_acquire() : M4_PROF_OFF;
                 cb_had_fsr4 = 0;
                 cb_retain = nil;
                 if (o[0]) {
@@ -18499,7 +18842,7 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
                     // (do NOT touch m4_handoff_event or corrupt m4_m3_waited!).
                     nq_haupt_wartet();
                     u64 dv = ++m4_drain_val;
-                    [m4_queue signalEvent:m4_drain_event value:dv];
+                    hg_tell(m4_queue, m4_drain_event, dv);
                     static int spaet;
                     if (!hg_reached(m4_drain_event, dv, 5000000000ull) && spaet++ < 8)
                         fprintf(stderr, "winmac_metal: WINMAC_DRAIN_BEFORE: the GPU was not through after 5 s (the event is at %llu, it waits for %llu): the work goes on all the same\n",
@@ -18511,12 +18854,13 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
                     m4_pres_inflight_ov = 0;
                     m4_pres_inflight_ov_parent = 0;
                 } else if (m4_k_drain_event_on()) {
-                    // PR #388: GPU-only queue-level MTLSharedEvent signal+wait on K_DRAIN(0) (0 CPU wait).
+                    // PR #388: at K_DRAIN(0) the main queue signals an event of its own and waits for it. The title's thread does not wait. With WINMAC_M4_HANDOFF_GATE=2 what follows
+                    // is held back in the bridge until then (handoff-gate.h), otherwise the wait lasts on the GPU.
                     if (!m4_cut_event) m4_cut_event = [device newSharedEvent];
                     if (m4_cut_event) {
                         u64 cv = ++m4_cut_val;
-                        [m4_queue signalEvent:m4_cut_event value:cv];
-                        [m4_queue waitForEvent:m4_cut_event value:cv];
+                        hg_tell(m4_queue, m4_cut_event, cv);
+                        hg_wait(m4_queue, m4_cut_event, cv);
                         atomic_fetch_add(&m4_cb_split_cut_ev_n, 1);
                     }
                 }
@@ -18807,12 +19151,14 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
         [m4_cb endCommandBuffer];
         if (rt_scratch_standalone) nq_haupt_wartet();
         u64 serial = ++last_serial;
-        if (scratch_slot >= 0) m4_scratch_serial[scratch_slot] = serial;
+        if (scratch_slot >= 0) { m4_scratch_serial[scratch_slot] = serial; m4_scratch_left[scratch_slot] = ind_limit ? 2 : 1; }
         if (tlab_slot >= 0) m4_tlab_serial[tlab_slot] = serial;
         if (rt_scratch_serial_slot) *rt_scratch_serial_slot = serial;
         int final_bb_slot = (int)((m4_cb_bb_ring++) & 63u);
         bb.pres_val = m4_pres_val; bb.pres_done_val = m4_pres_done_val; bb.q4_pres_waited = m4_q4_pres_waited;
         m4_cb_bb[final_bb_slot] = bb;
+        gc_close(final_bb_slot); op_close(final_bb_slot); GL_CLOSE(final_bb_slot);
+#undef GL_CLOSE
         m4_commit_cb(m4_al, m4_cb, serial, 1, cb_had_fsr4, scratch, tlab, rt_scratch, rt_scratch_standalone, cb_retain, prof_slot, final_bb_slot);
         if (m4_cb_split_diag_on()) atomic_fetch_add(&m4_cb_split_final_n, 1);
         pthread_mutex_unlock(&submit_lock);
@@ -18927,10 +19273,12 @@ static NTSTATUS submit(void *p)
         if (direct_ind_c < 0) {
             const char *v = getenv("WINMAC_METAL_DIRECT_INDIRECT_COMPUTE");
             direct_ind_c = (v && v[0]) ? atoi(v) : 0;
+            if (direct_ind_c > 2) direct_ind_c = 0;                     // 3 is of the Metal 4 path
             if (direct_ind_c > 0)
                 fprintf(stderr, "winmac_metal: single uncounted indirect dispatches run from the title's arguments (WINMAC_METAL_DIRECT_INDIRECT_COMPUTE=%d)\n", direct_ind_c);
         }
         int compute_wrote_since_enc = 0, ind_c_saw_barrier = 0;
+        u64 ind_row_end = 0;                                            // indirect-row.h
         static id<MTLDepthStencilState> default_depth = nil;
         if (!default_depth) {
             MTLDepthStencilDescriptor *dd = [MTLDepthStencilDescriptor new];
@@ -19082,7 +19430,12 @@ static NTSTATUS submit(void *p)
         int scratch_slot = -1;
         u64 *clamped_at = NULL, scratch_used = 16, indirect_seen = 0;
         u64 done_serial = (indirect || tlab_bytes) ? event.signaledValue : 0;
+        static uint8_t scratch_left[32];                                // the last submission left something in its first bytes (draw-told.h)
         if (indirect) {
+            for (int i = 0; i < 32; i++) if (scratch_left[i] && scratch_serial[i] <= done_serial) {
+                scratch_left[i] = 0;
+                dt_take(scratch_buf[i].contents, now_ns());
+            }
             for (int i = 0; i < 32; i++) {
                 if (scratch_buf[i] && scratch_serial[i] <= done_serial && scratch_buf[i].length >= scratch_bytes) {
                     scratch = scratch_buf[i];
@@ -19103,7 +19456,7 @@ static NTSTATUS submit(void *p)
                     }
                 }
             }
-            if (scratch) memset(scratch.contents, 0, 16);
+            cm_clear(scratch.contents, scratch.length, scratch_bytes, 16);
             clamped_at = calloc(indirect, sizeof(u64));
         }
         static u64 tlab_serial[32];
@@ -19165,6 +19518,7 @@ static NTSTATUS submit(void *p)
                 u64 off = ~0ull;
                 if (o[0] == 2) {
                     COMPUTE
+                    const int row_first = ir_first(w, a->words, at, &ind_row_end);
                     int direct = direct_ind_c > 0 && o[5] == 0 && records == 1 && o[1];
                     if (direct) {
                         if (direct_ind_c == 2 && compute_wrote_since_enc && (ind_c_saw_barrier || (cur_cpipe && cur_cpipe != o[8]))) {
@@ -19256,7 +19610,11 @@ static NTSTATUS submit(void *p)
                         } else if (gt_cur->last_pipe != o[8]) { gt_cur->pipes++; gt_cur->last_pipe = o[8]; }
                         gt_cur->calls += (uint32_t)records;
                     }
-                    if (compute_dirty && serial_compute == 2 && cur_cpipe && cur_cpipe != o[8]) {
+                    if (row_first && compute_dirty && compute.dispatchType == MTLDispatchTypeConcurrent) {
+                        [compute memoryBarrierWithScope:MTLBarrierScopeBuffers | MTLBarrierScopeTextures];
+                        atomic_fetch_add_explicit(&ir_waits, 1, memory_order_relaxed);
+                        compute_dirty = 0;
+                    } else if (compute_dirty && serial_compute == 2 && cur_cpipe && cur_cpipe != o[8]) {
                         [compute memoryBarrierWithScope:MTLBarrierScopeBuffers | MTLBarrierScopeTextures];
                         atomic_fetch_add(&bar_auto, 1);
                         compute_dirty = 0;
@@ -19683,8 +20041,8 @@ static NTSTATUS submit(void *p)
                                     static _Atomic u64 mfx_err_said;
                                     if (atomic_fetch_add(&mfx_err_said, 1) < 8) {
                                         say_memory(encoded_fsr4 ? "an FSR 4 GPU error" : "a MetalFX temporal GPU error");
-                                        fprintf(stderr, "winmac_metal: %s command buffer failed: code %ld, %s\n", encoded_fsr4 ? "FSR 4" : "MetalFX temporal",
-                                                (long)done.error.code, done.error.localizedDescription.UTF8String ?: "?");
+                                        fprintf(stderr, "winmac_metal: %s command buffer failed: code %ld, %s%s\n", encoded_fsr4 ? "FSR 4" : "MetalFX temporal",
+                                                (long)done.error.code, done.error.localizedDescription.UTF8String ?: "?", er_whole(done.error, (char[ER_TEXT]){0}));
                                     }
                                 } else if (gpu_word && done.status == MTLCommandBufferStatusCompleted
                                            && done.GPUEndTime > done.GPUStartTime && (done.GPUEndTime - done.GPUStartTime) < 60.0) {
@@ -19831,8 +20189,8 @@ static NTSTATUS submit(void *p)
                                     static _Atomic u64 mfx_sp_err_said;
                                     if (atomic_fetch_add(&mfx_sp_err_said, 1) < 8) {
                                         say_memory("a MetalFX spatial GPU error");
-                                        fprintf(stderr, "winmac_metal: MetalFX spatial command buffer failed: code %ld, %s\n",
-                                                (long)done.error.code, done.error.localizedDescription.UTF8String ?: "?");
+                                        fprintf(stderr, "winmac_metal: MetalFX spatial command buffer failed: code %ld, %s%s\n",
+                                                (long)done.error.code, done.error.localizedDescription.UTF8String ?: "?", er_whole(done.error, (char[ER_TEXT]){0}));
                                     }
                                 } else if (gpu_word && done.status == MTLCommandBufferStatusCompleted
                                            && done.GPUEndTime > done.GPUStartTime && (done.GPUEndTime - done.GPUStartTime) < 60.0) {
@@ -19963,7 +20321,7 @@ static NTSTATUS submit(void *p)
                                         .in_gpu = m4_bmeta_lookup(c[1], NULL) + c[2],
                                         .count_gpu = c[5] ? (m4_bmeta_lookup(c[5], NULL) + c[6]) : 0,
                                         .out_off = (uint32_t)out_off,
-                                        .kind = (uint32_t)c[0],
+                                        .kind = dt_kind(c),
                                         .stride = (uint32_t)c[3],
                                         .records = (uint32_t)c[4],
                                         .counted = c[5] != 0,
@@ -20273,6 +20631,7 @@ static NTSTATUS submit(void *p)
                 render_dirty = 1;
                 FP_COUNT(fp_rp);
                 FP_ADD(fp_rp, o[3]);
+                if (o[2] < dt_least(o[0])) break;
                 [render drawPrimitives:(MTLPrimitiveType)o[0] vertexStart:o[1] vertexCount:o[2] instanceCount:o[3] baseInstance:o[4]];
                 break;
             case K_DRAW_INDEXED:
@@ -20280,6 +20639,7 @@ static NTSTATUS submit(void *p)
                 render_dirty = 1;
                 FP_COUNT(fp_rp);
                 FP_ADD(fp_rp, o[5]);
+                if (o[1] < dt_least(o[0])) break;
                 [render drawIndexedPrimitives:(MTLPrimitiveType)o[0] indexCount:o[1]
                                     indexType:o[2] ? MTLIndexTypeUInt32 : MTLIndexTypeUInt16
                                   indexBuffer:OBJ(o[3]) indexBufferOffset:o[4]
@@ -20331,7 +20691,7 @@ static NTSTATUS submit(void *p)
                 FP_COUNT(fp_rp);
                 uint32_t count = (uint32_t)o[2], instances = (uint32_t)o[3];
                 uint32_t vertices = (uint32_t)o[7], prims = (uint32_t)o[8];
-                if (!count || !instances || !vertices || !prims) break;
+                if (!count || count < dt_least(MTLPrimitiveTypeTriangle) || !instances || !vertices || !prims) break;
                 // {count, instances, first, base instance} drawn, {count,
                 // instances, first index, base vertex, base instance} indexed.
                 uint32_t args[5] = {count, instances, (uint32_t)o[4], (uint32_t)(o[0] ? o[5] : o[6]), (uint32_t)(o[0] ? o[6] : 0)};
@@ -20773,7 +21133,7 @@ static NTSTATUS submit(void *p)
         }
         os_unfair_lock_unlock(&residency_lock);
         u64 serial = ++last_serial;
-        if (scratch_slot >= 0) scratch_serial[scratch_slot] = serial;
+        if (scratch_slot >= 0) { scratch_serial[scratch_slot] = serial; scratch_left[scratch_slot] = 1; }
         if (tlab_slot >= 0) tlab_serial[tlab_slot] = serial;
         if (rt_scratch_serial_slot) *rt_scratch_serial_slot = serial;
         [commands encodeSignalEvent:event value:serial];
@@ -21374,6 +21734,16 @@ static void m5_apply_lossless_compress(MTLTextureDescriptor *d, int in_placed)
     }
 }
 
+// WINMAC_HAIR_ATOMIC64: whether a texture asks for atomics (MTLTextureUsageShaderAtomic, 0x20) it cannot have here. Metal gives no error for one, it ends the
+// process. 64-bit minima and maxima are on RG32Uint alone and from Apple family 8 on, 32-bit ones on R32Uint and R32Sint. winmac.exe has the same limit (hair_atomic.rs).
+static int atomics_refused(u64 format, u64 usage, u64 samples)
+{
+    if (!(usage & MTLTextureUsageShaderAtomic)) return 0;
+    if (samples > 1) return 1;
+    if (format == MTLPixelFormatR32Uint || format == MTLPixelFormatR32Sint) return 0;
+    return format != MTLPixelFormatRG32Uint || gpu_family < 1008;
+}
+
 struct placed_args { u64 op, heap, offset, size, align, type, format, width, height, depth, layers, levels, samples, usage, ok, handle, resource_id; };
 static NTSTATUS placed(void *p)
 {
@@ -21398,6 +21768,7 @@ static NTSTATUS placed(void *p)
             a->ok = 1;
             return 0;
         }
+        if (atomics_refused(a->format, a->usage, a->samples)) return 0;
         MTLTextureDescriptor *d = [MTLTextureDescriptor new];
         d.textureType = (MTLTextureType)a->type;
         d.pixelFormat = (MTLPixelFormat)a->format;
@@ -21445,6 +21816,7 @@ static NTSTATUS make_texture(void *p)
 {
     struct texture_args *a = p;
     @autoreleasepool {
+        if (atomics_refused(a->format, a->usage, a->samples)) return 0;
         MTLTextureDescriptor *d = [MTLTextureDescriptor new];
         d.textureType = (MTLTextureType)a->type;
         d.pixelFormat = (MTLPixelFormat)a->format;
@@ -21501,7 +21873,8 @@ static NTSTATUS make_sampler(void *p)
         d.borderColor = (MTLSamplerBorderColor)a->border;
         d.normalizedCoordinates = (a->normalized & 0xff) != 0;
         if ((a->normalized >> 8) & 3) d.reductionMode = (MTLSamplerReductionMode)((a->normalized >> 8) & 3);   // WINMAC_M4_MINMAX
-        if ((a->normalized >> 16) & 0xffff) d.lodBias = (float)(int16_t)((a->normalized >> 16) & 0xffff) / 64.0f;   // WINMAC_M4_LODBIAS
+        if (@available(macOS 26.0, *))      // every M5 has it; somebody may set the switch elsewhere
+            if ((a->normalized >> 16) & 0xffff) d.lodBias = (float)(int16_t)((a->normalized >> 16) & 0xffff) / 64.0f;   // WINMAC_M4_LODBIAS
         d.supportArgumentBuffers = YES;
         id<MTLSamplerState> s = [device newSamplerStateWithDescriptor:d];
         if (!s) return 0;

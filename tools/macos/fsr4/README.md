@@ -44,6 +44,10 @@ WINMAC_FSR4=1 sh tools/macos/fsr4/smoke.sh
 
 `WINMAC_BRIDGE_ARCH=arm64` tests the adapter of the ARM64 bridge instead,
 which needs no Rosetta. Setup runs this test before it uses a runtime.
+Where FSR 4 does not work, the line `FSR 4 does not work here: ...` says at
+which of the six pictures and why, also when Metal itself ends the test
+(code 134). `tools/macos/tests/fsr4-probe.sh` checks these lines without
+AMD's files.
 
 For the full bridge, set `WINMAC_BUILD_FSR4=1` when invoking
 `tools/macos/metal-bridge.sh` with its usual output directory and Windows

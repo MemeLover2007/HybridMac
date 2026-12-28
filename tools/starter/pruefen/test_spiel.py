@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # SPDX-FileCopyrightText: 2026 bobaknabe (https://github.com/TheHandsomeShr3k). Additional terms: NOTICE
 """Die Spielauswahl und die Spielstaende.   /usr/bin/python3 -I -B test_spiel.py"""
+import errno
 import io
 import json
 import os
@@ -82,6 +83,9 @@ class Auswahl(Basis):
                 self.exe.parent.chmod(0o700)
         self.exe.chmod(0)
         self.assertIn('does not let the starter read', spiel.pruefen(self.exe))
+        self.assertIn('Sharing & Permissions', spiel.pruefen(self.exe))         # da hilft keine Einstellung von macOS
+        with mock.patch.object(spiel, 'programm', mock.Mock(side_effect=PermissionError(errno.EPERM, 'x'))):
+            self.assertIn('Privacy & Security, Files & Folders', spiel.pruefen(self.exe))
 
     def test_merken_laesst_den_rest_stehen(self):
         p = self.w/'zustand/pfade.json'

@@ -1,5 +1,6 @@
 #!/bin/sh
-# Memory with two GPU addresses must read the same through both, with WINMAC_M4_VIS_ALIAS=1, =2 and =3. Needs a GPU with Metal 4, no game.
+# Memory with two GPU addresses must read the same through both, with WINMAC_M4_VIS_ALIAS=1, =2 and =3, and with 1 and 3 also when WINMAC_METAL4_TBDR_OVERLAP is 0.
+# Needs a GPU with Metal 4, no game.
 #
 # Builds the Objective-C source inside metal-bridge.sh with a main of its own, and hands command words to its real submit. One piece of memory has two Metal
 # buffers (two addresses), another has one, a third has two of which one is used. Programs write through one address and read through the other, in chains written
@@ -13,12 +14,9 @@
 set -eu
 root="$(cd "$(dirname "$0")/../../.." && pwd)"
 tmp="$(mktemp -d "${TMPDIR:-/tmp}/hybridmac-alias.XXXXXX")"
-trap 'rm -f "$tmp/check.m" "$tmp/check" "$tmp/ausgabe"; rmdir "$tmp"' EXIT
+trap 'rm -f "$tmp/check" "$tmp/ausgabe"; rmdir "$tmp"' EXIT
 
-{
-    sed -n "/<<'OBJC'\$/,/^OBJC\$/p" "$root/tools/macos/metal-bridge.sh" | sed '1d;$d'
-    cat <<'TEST'
-
+"$root/tools/macos/tests/with-bridge.sh" "$tmp/check" <<'TEST'
 #include <sys/mman.h>
 static NSString *const PROGRAMS = @R"MSL(
 #include <metal_stdlib>
@@ -244,10 +242,6 @@ int main(int argc, char **argv)
     return all_narrow ? !(wrong && bad_random) : wrong || bad_random;
 }
 TEST
-} > "$tmp/check.m"
-
-xcrun clang -arch arm64 -O1 -mmacosx-version-min=26.0 -fobjc-arc -w -I"$root/tools/metal/bridge" "$tmp/check.m" "$root/tools/macos/dualsense.m" -o "$tmp/check" \
-    -framework Metal -framework MetalFX -framework QuartzCore -framework Foundation -framework AppKit -framework GameController -framework CoreHaptics -framework IOKit -lz
 
 # The Metal switches a game starts with.
 schalter() {
@@ -261,8 +255,8 @@ PY
 lauf() {        # what it is, the switch, its arguments
     was=$1 stufe=$2; shift 2
     r=0
-    # shellcheck disable=SC2046
-    env $(schalter) WINMAC_M4_VIS_ALIAS="$stufe" "$tmp/check" "$@" > "$tmp/ausgabe" 2>&1 || r=$?
+    # shellcheck disable=SC2046,SC2086
+    env $(schalter) ${mehr:-} WINMAC_M4_VIS_ALIAS="$stufe" "$tmp/check" "$@" > "$tmp/ausgabe" 2>&1 || r=$?
     echo "$was:"
     grep -v -e '^winmac_metal' -e '^GPUCLOCK' "$tmp/ausgabe" | sed 's/^/  /'
     if [ "$r" = 77 ]; then exit 0; fi
@@ -272,6 +266,10 @@ runden=${1:-6}
 lauf "WINMAC_M4_VIS_ALIAS=1" 1 "$runden"
 lauf "WINMAC_M4_VIS_ALIAS=2" 2 "$runden"
 lauf "WINMAC_M4_VIS_ALIAS=3" 3 "$runden"
+mehr=WINMAC_METAL4_TBDR_OVERLAP=0      # full waits between passes
+lauf "WINMAC_M4_VIS_ALIAS=1 with $mehr" 1 "$runden"
+lauf "WINMAC_M4_VIS_ALIAS=3 with $mehr" 3 "$runden"
+mehr=
 lauf "WINMAC_M4_VIS_ALIAS=2 with wrong marks (must find old numbers)" 2 "$runden" narrow
 lauf "WINMAC_M4_VIS_ALIAS=3 with wrong marks (must find old numbers)" 3 "$runden" narrow
 echo "Metal resource alias tests passed"

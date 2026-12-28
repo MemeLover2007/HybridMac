@@ -42,21 +42,30 @@ NUR_FAHRT = re.compile(r'WINMAC_(OFFSCREEN\w*|PROBE_FINISH|KEYS|PAD_SCRIPT|HOST_
                        r'PIPELINE_LOG|PREWARM|PREBUILD\w*|WARM_\w+|METAL_IR_ONLY|METAL_COMPILE_MAX|M4_IR_CACHE_CAP|'
                        r'FENCE_SLEEP|OWN_EVENTS|METAL_LAZY_STEP_MB|VIEWED_ROLL|DRAW_LEAN|STREAM_ROOM|'      # weniger Arbeit fuer den Prozessor
                        r'SLOT_BULK|SLOT_LATE|'         # wann und wie die Tabellen der Shader geschrieben werden, nicht was darin steht
+                       r'M4_MESH_PASSES|M4_ROW_WAIT|M4_COUNTS_CLEAR|M4_MARKS_AFTER_ERROR|M4_DUMP_DIR|'      # wo ein Durchgang endet, wartet eine Reihe, ist der Zaehlerspeicher leer, und Zeitmarken und Dateien nach einem Fehler
+                       r'M4_MESH_OWN_COUNT|METAL_WHOLE_PRIMITIVES|METAL_ATOMIC_LAYERS|METAL_VIEW_KINDS|M4_LODBIAS|'      # wie viel ein Aufruf zeichnet, und wie Texturen angelegt, gezaehlt und gelesen werden
                        r'ECL_BARRIER|IND_ZEROS|RT_TF_SKIP|RT_COPY_SAFE|RT_TOP_SOUND|ONE_PAD|NATIVE_PADS|INPUT_GUIDE|HYBRID_MENU|ANTI_LAG\w*|INPUT_FRESH|FIRST_PERSON\w*|PROMPTS\w*|METAL_ATOMIC_ROOM|HDR\w*|'
                        r'RENDER_AT|FRAME_HZ\w*|M4_PROF_LOG|M4_PROF_TABLE|CONSERVATIVE_RASTER|'      # innere Groesse, Bildrate, und was noch einmal gezeichnet wird
+                       r'M4_LODBIAS|'         # wie scharf die Texturen sind: steht ab dem M5 in den Samplern und in keinem Shader
                        r'M4_RT_ECKEN|M4_RT_NIE|'       # was von kaputten Ecken in die Raytracing-Strukturen kommt: eigene Programme der Bruecke, die hier nicht vorbereitet werden
+                       r'M4_RAY_START|M4_TRIAL|M4_TRIAL_OUT|'       # was vor einem Programm mit Strahlen laeuft: ein winziges der Bruecke, auch das wird hier nicht vorbereitet
                        r'WATER_FLOW|M4_WAKE|M4_HANDOFF_GATE|'       # was der Prozessor vom Wasser liest, der Weckruf fuer die Karte, wann ein Bild zu ihr geht
+                       r'NO_DEPTH_WRITE|'             # der Tiefenzustand gehoert in Metal nicht zum Shader
+                       r'METAL_ALIAS_OWN|'             # wo die kurzlebigen Puffer des Spiels liegen
                        r'CLOUD_MOTION\w*)')         # was der Hochrechner von den Wolken weiss
 
-# Die Maus, die Zwischenbilder, die 4-KiB-Seiten und die Art der Schranken aendern keinen Shader. In den ersten Fassungen standen ihre Schalter fest auf 0, 0, 0,
-# 1 und 1 und zaehlten so mit. So zaehlen sie weiter, gleich was der Starter heute dazu sagt: Sonst muesste nach einem Update jeder Mac alle Shader noch einmal vorbereiten.
+# Die Maus, die Zwischenbilder, die 4-KiB-Seiten, die Art der Schranken und worauf ein Durchgang wartet aendern keinen Shader. In den ersten Fassungen standen ihre Schalter
+# fest auf diesen Werten und zaehlten so mit. So zaehlen sie weiter, gleich was der Starter heute dazu sagt: Sonst muesste nach einem Update jeder Mac alle Shader noch einmal
+# vorbereiten. Der Starter hat fuer jeden Chip eine Tabelle solcher Schalter (umgebung.py, KARTE). Jeder daraus steht hier oder eine Zeile weiter in WIE_SONST, oder er zaehlt gar nicht
 WIE_FRUEHER = {'WINMAC_MOUSE_PAD': '0', 'WINMAC_METALFX_FG': '0', 'WINMAC_METALFX_FG_CLEAN': '0', 'WINMAC_WATCH_SUBPAGES': '1',
-               'WINMAC_M4_VIS_ALIAS': '1', 'WINMAC_METAL_DIRECT_INDIRECT_COMPUTE': '1'}
+               'WINMAC_M4_VIS_ALIAS': '1', 'WINMAC_METAL_DIRECT_INDIRECT_COMPUTE': '1', 'WINMAC_METAL4_TBDR_OVERLAP': '1', 'WINMAC_M4_SHADOW_OVERLAP': '2'}
 # Ebenso wenig, wo und in welcher Folge die Karte die Raytracing-Strukturen baut und wie gross die Haufen fuer Puffer sind. Auf M3 und M4 stellten Fassungen bis
 # 2026-12-26-6 das nach zwei Aussetzern der Karte um, und "./Start.command trial" stellt den ersten oder einen der letzten zwei um: ob vor der Objektauswahl der Prozessor
 # oder die Karte wartet. Und einer misst nur (`hanglog on` und `speedlog on`). Hier nur, wo es den Schalter gibt: Ohne Raytracing fehlen die ersten vier, und so zaehlten sie auch
 WIE_SONST = {'WINMAC_M4_RT_QUEUE2': '1', 'WINMAC_M4_RT_NEBEN': '1', 'WINMAC_M4_RT_TOPS': '1', 'WINMAC_M4_RT_KETTE': '59', 'WINMAC_METAL_BUF_HEAP_MB': '32',
              'WINMAC_M4_PASS_PROFILE': '0', 'WINMAC_DRAIN_BEFORE': '4fb41636:cut', 'WINMAC_M4_K_DRAIN_EVENT': '0'}
+
+HAAR = 'WINMAC_HAIR_ATOMIC64'
 
 
 STILLE = 900         # Sekunden: Sagt unser Programm so lange nichts, haengt es und wird beendet
@@ -276,16 +285,17 @@ class Werkstatt:
                 if (k.startswith('WINMAC_') and not NUR_FAHRT.fullmatch(k)) or k in ('RAYS', 'RAYS_PLUS')}
 
     def schalter_kennung(self, alle=False, **anders):
-        """Dieselben Schalter als Kennung: Bei Dateien und Ordnern zaehlt der Inhalt, nicht der Ort. Programm, Spiel, Umwandler und Korrekturen haben
-        ihre eigene. Versteckte Dateien in einem Ordner zaehlen nur mit `alle`: Legt der Finder eine .DS_Store dazu, aendert das keinen Shader. Hat Setup
-        die Raytracing-Programme neu gebaut, steht hier weiter der Satz von vorher: Was seitdem anders ist, zaehlt einzeln (raytracing)."""
+        """Dieselben Schalter als Kennung: Bei Dateien und Ordnern zaehlt der Inhalt, nicht der Ort. Programm, Spiel, Umwandler, Korrekturen und die
+        Schritte, die ein Versuch weglaesst, haben ihre eigene, und Haar und Blaetter ohne Schloesser auch (haar). Versteckte Dateien in einem Ordner zaehlen nur mit `alle`: Legt der Finder eine .DS_Store dazu,
+        aendert das keinen Shader. Hat Setup die Raytracing-Programme neu gebaut, steht hier weiter der Satz von vorher: Was seitdem anders ist, zaehlt einzeln
+        (raytracing)."""
         aus = {}
         alles = {**self.schalter(), **WIE_FRUEHER}
         alles.update({n: v for n, v in WIE_SONST.items() if n in alles})
         if 'WINMAC_METAL_SERIAL_COMPUTE' in alles and 'WINMAC_TITLE_PROFILE' not in alles:
             alles['WINMAC_METAL_SERIAL_COMPUTE'] = '1'      # auch die Reihenfolge der Rechenschritte zaehlt wie frueher: Ohne eigene Angaben zum Spiel stand sie auf 1
         for n, v in {**alles, **anders}.items():
-            if n in ('WINMAC_BIN', 'WINMAC_GAME_DIR', 'WINMAC_MSC_LIB', 'WINMAC_CODE_FIXES'):
+            if n in ('WINMAC_BIN', 'WINMAC_GAME_DIR', 'WINMAC_MSC_LIB', 'WINMAC_CODE_FIXES', 'WINMAC_SHADER_STEPS_OFF', HAAR):
                 continue
             p = mac_pfad(v)
             if p.is_absolute() and p.exists():
@@ -294,6 +304,12 @@ class Werkstatt:
                      b.get('alle') or b['kennung'] if alle else b['kennung'])
             aus[n] = v
         return aus
+
+    def haar(self, schalter=None):
+        """Werden 64-Bit-Maxima je Bildpunkt (Haar, Blaetter, Zaeune) mit dem Befehl der Grafikkarte uebersetzt statt mit Schloessern (winmac-gpu,
+        hair_atomic.rs)? Nur Programme, die sonst Schloesser haetten, bekommen dann eine zweite Uebersetzung unter eigenem Schluessel. Alles andere
+        bleibt gueltig, darum steht der Schalter nicht in schalter_kennung."""
+        return (self.schalter() if schalter is None else schalter).get(HAAR) == '1'
 
     def raytracing(self, schalter=None):
         """{Programm: Kennung} der Raytracing-Programme, die anders sind als in dem Satz, zu dem die vorbereiteten Shader gehoeren (satz_basis), {} = keine. In

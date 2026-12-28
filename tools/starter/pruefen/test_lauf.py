@@ -3,6 +3,7 @@
 """Der ganze Weg eines Starts mit einem Scheinprogramm statt Wine: Kopien, Zaun, Wache, Notbremse, Abbruch, Spielstand, Session
 log, Aufraeumen, Rettung nach einem Stromausfall und das Original.   /usr/bin/python3 -I -B test_lauf.py [Klasse]"""
 import contextlib
+import errno
 import json
 import os
 import pty
@@ -21,7 +22,7 @@ from unittest import mock
 HIER = Path(__file__).resolve().parent
 sys.path[:0] = [str(HIER), str(HIER.parent)]
 from bausteine import GERAET, NAMEN, STARTER, bruecke_bauen, mac_bauen, original_bauen, redstone_legen, uebrig      # noqa: E402
-from kern import benchmark, bericht, fenster, haengt, kopie, lauf, nachher, optionen as o, umgebung, umstieg, wache, zaun     # noqa: E402
+from kern import benchmark, bericht, fenster, haengt, kopie, lauf, nachher, optionen as o, popups, umgebung, umstieg, wache, zaun     # noqa: E402
 from kern.lage import Lage, laufzeit, redstone                                          # noqa: E402
 from kern.orte import AELTER, OHNE_REDSTONE, SCHUTZ, Orte                               # noqa: E402
 
@@ -568,7 +569,7 @@ class Weiter(Basis):
         self.assertEqual(json.loads((run/'Ende.json').read_text())['wache']['weiter'], 1)
         gelernt = kopie.gelernt_ordner(self.lage.orte, 1010)                 # danach ging es weiter wie sonst: Die neuen Shader bleiben, und das Protokoll auch
         self.assertEqual({p.name for p in gelernt.rglob('*') if p.is_file()}, {'early-pipelines.txt', 'neues', 'pipelines-delta-late-1-2.metallib'})
-        self.assertEqual(('alias auto' in str(zeilen), (self.w/'zustand/vis-alias-dropout').exists()), (False, False))      # das gibt es nur auf M3 und M4
+        self.assertEqual(('by hand' in str(zeilen), (self.w/'zustand/vis-alias-dropout').exists()), (False, False))      # das gibt es nur auf M3 und M4
         aus = self.rufen('logs', 'pack', '--json')[1]
         self.assertIn('Dropouts   1 of the graphics chip, the game went on\n', json.loads(aus)['summary']+'\n', aus)
         self.assertEqual([z.split('.')[0] for z in self.art(zeilen, 'log')], ['The graphics chip dropped out in this session, and the game went on'])
@@ -582,47 +583,99 @@ class Weiter(Basis):
             code, zeilen, run = self.starten('--m5-shaders', 'on', art=art)
             self.assertEqual((code, self.art(zeilen, 'hang')), (ende, []), zeilen)
             self.assertEqual([z.count('dropped out') for z in self.art(zeilen, wo)], [1])
-            self.assertEqual([str(zeilen).count(x) for x in ('It is off again now', 'alias auto', 'From now on')], [0, 0, 0])
+            self.assertEqual([str(zeilen).count(x) for x in ('It is off again now', 'by hand', 'From now on')], [0, 0, 0])
             e = json.loads((run/'env.json').read_text())
             ist.append((e['WINMAC_M4_VIS_ALIAS'], e['WINMAC_METAL_BOUNDS'], json.loads((self.w/'zustand/auswahl.json').read_text())['m5_shaders'],
                         sorted(p.name for p in (self.w/'zustand').glob('vis-alias*'))))
         self.assertEqual(ist, [('3', '0', 'on', [])]*4)
 
     def test_was_fruehere_fassungen_umstellten_kommt_weg(self):
-        """Lag noch eine Datei aus der Zeit da, als ein Aussetzer den Wert auf 0 stellte, ist sie nach dem naechsten Start weg, und ein Satz sagt es einmal.
-        Wer selbst gewaehlt hat, behaelt seinen Wert, und dann gibt es dazu nichts zu sagen"""
+        """Lag noch eine Datei aus der Zeit da, als ein Aussetzer den Wert auf 0 stellte, oder eine, in der jemand mit einer Fassung bis 2026-12-28-3 selbst einen Wert gesetzt hat:
+        Schon der naechste Start nimmt den Wert fuer den Chip, danach ist sie weg, und ein Satz sagt es einmal"""
         os.environ['WINMAC_PRUEFUNG_M4'] = '1'          # siehe bausteine.py
         self.addCleanup(os.environ.pop, 'WINMAC_PRUEFUNG_M4')
-        namen, gewaehlt = ('vis-alias-dropout', 'vis-alias-dropout-2'), self.w/'zustand/vis-alias'
+        namen = ('vis-alias-dropout', 'vis-alias-dropout-2', 'vis-alias')
 
         def start():
             code, zeilen, run = self.starten(art='weiter')         # danach bleibt der Ordner der Sitzung liegen, darin steht die Umgebung
             self.assertEqual(code, 0, zeilen)
-            return (json.loads((run/'env.json').read_text())['WINMAC_M4_VIS_ALIAS'], len([z for z in self.art(zeilen, 'note') if 'It is back to the usual value now' in z]),
+            return (json.loads((run/'env.json').read_text())['WINMAC_M4_VIS_ALIAS'], ['by hand' in z for z in self.art(zeilen, 'note') if 'It is back to the usual value now' in z],
                     [n for n in namen if (self.w/'zustand'/n).exists()])
         (self.w/'zustand').mkdir(exist_ok=True)
-        for liegt in (namen[:1], namen, namen[1:]):
+        for liegt in (namen[:1], namen[:2], namen[2:], namen):
             for n in liegt:
-                (self.w/'zustand'/n).touch()
-            self.assertEqual(start(), ('3', 1, []), liegt)
-        self.assertEqual(start(), ('3', 0, []))
-        for n in namen:
-            (self.w/'zustand'/n).touch()
-        gewaehlt.write_text('0')
-        self.assertEqual(start(), ('0', 0, []))
+                (self.w/'zustand'/n).write_text('1\n')
+            self.assertEqual(start(), ('3', ['vis-alias' in liegt], []), liegt)
+        self.assertEqual(start(), ('3', [], []))
 
     def test_versuch_gilt_im_spiel(self):
-        """Was "trial" sagt, kommt beim Spiel an, und das Protokoll der Sitzung nennt es. Danach und nach "off" ist es wieder wie vorher"""
-        ist = []
-        for wort in ((), ('wait',), ('off',)):
+        """Was "trial" sagt, kommt beim Spiel an, und das Protokoll der Sitzung nennt es. Danach und nach "off" ist es wieder wie vorher. Mit "as-before" sind HDR und Anti-lag aus:
+        So steht es dann auch im Protokoll, und gespeichert bleibt die eigene Wahl"""
+        (self.w/'hybrid/probe.exe').write_text('exe WINMAC_CLOCK_START WINMAC_M4_ERHOLUNG WINMAC_HDR WINMAC_INPUT_FRESH')
+        ist, wahl = [], []
+        for wort in ((), ('wait',), ('as-before',), ('off',)):
             if wort:
                 self.assertEqual(self.rufen('trial', *wort)[0], 0)
             code, zeilen, run = self.starten(art='weiter')         # danach bleibt der Ordner der Sitzung liegen, bis das Protokoll gepackt ist
             self.assertEqual(code, 0, zeilen)
-            e = json.loads((run/'env.json').read_text())
+            e, gespielt, gemerkt = (json.loads(p.read_text()) for p in (run/'env.json', run/'Start.json', self.w/'zustand/auswahl.json'))
             text = json.loads(self.rufen('logs', 'pack', '--json')[1])['summary']
-            ist.append((e['WINMAC_DRAIN_BEFORE'], [z for z in text.split('\n') if z.startswith('On trial')]))
-        self.assertEqual(ist, [('4fb41636:cut', []), ('4fb41636', ['On trial   wait: WINMAC_DRAIN_BEFORE=4fb41636']), ('4fb41636:cut', [])])
+            ist.append((e['WINMAC_DRAIN_BEFORE'], [z[:47] for z in text.split('\n') if z.startswith('On trial')]))
+            wahl.append((e.get('WINMAC_HDR', '0'), e['WINMAC_ANTI_LAG'], *(x[n] for x in (gespielt['wahl'], gemerkt) for n in ('hdr', 'anti_lag'))))
+        self.assertEqual(ist, [('4fb41636:cut', []), ('4fb41636', ['On trial   wait: WINMAC_DRAIN_BEFORE=4fb41636']),
+                               ('4fb41636:cut', ['On trial   as-before, but the shaders are not m']), ('4fb41636:cut', [])])
+        wie_immer = ('1', '1', *['on']*4)
+        self.assertEqual(wahl, [wie_immer, wie_immer, ('0', '0', 'off', 'off', 'on', 'on'), wie_immer])
+
+    def test_dateien_zu_einem_haenger(self):
+        """`hanglog on`: Die Bruecke schreibt durch den Zaun in einen Ordner, den jeder Start neu bekommt. Ins Protokoll kommen nur die Texte, ohne das, was das Spiel seinen Programmen mitgab, auch wenn es
+        das Protokoll erst spaeter gibt. Was sonst dabeilag, ist gleich nach dem Spiel weg. Ohne `hanglog on` gibt es keinen Ordner"""
+        bruecke_bauen(self.w/'hybrid/bruecke/aarch64-unix/winmac_metal.so', namen=(*NAMEN, 'WINMAC_M4_WEITER', 'WINMAC_M4_PROF_LOG', umgebung.HANGORDNER))
+        self.neu_lesen()
+        self.assertEqual(self.rufen('hanglog', 'on')[0], 0)
+
+        def drin(pfad):
+            with zipfile.ZipFile(pfad) as z:
+                self.assertEqual([n for n in z.namelist() if b'aus dem Spiel' in z.read(n)], [])
+                self.assertEqual((z.read('game.log').count(b'hang folder: 0 files before'), b'\nHang files 1 in hangs/' in z.read('summary.txt')), (1, 'hangs/hang-7.txt' in z.namelist()))
+                return {n: z.read(n).decode().split('\n')[1:] for n in z.namelist() if n.startswith('hangs/')}
+        soll = {'hangs/hang-7.txt': ['call 1 | 5 | 1 | 1 | abababababababab | groups 1 1 1 | 8 8 1 | 0 (0) | - | 8 bytes', '']}
+        code, zeilen, run = self.starten('--log', 'on', art='weiter')
+        self.assertEqual((code, run), (0, None), zeilen)
+        self.assertEqual(drin(next(x for x in zeilen if x['art'] == 'log')['log']['path']), soll)
+        code, zeilen, run = self.starten(art='weiter')          # ohne Protokoll: Der Ordner der Sitzung bleibt nach einem Aussetzer liegen
+        self.assertEqual((code, [str(p.relative_to(run)) for p in run.rglob('hang*')], (run/'Spielkopie').exists()), (0, ['hang', 'hang/hang-7.txt'], False), zeilen)
+        self.assertEqual(json.loads((run/'env.json').read_text())[umgebung.HANGORDNER], str(run/'Spielkopie/hang'))
+        self.assertEqual(drin(json.loads(self.rufen('logs', 'pack', '--json')[1])['path']), soll)
+        # Der Mac ging zweimal mitten im Spiel aus: Auch dann bleiben die Texte, vom aelteren Lauf wie vom juengsten
+        self.assertEqual(self.starten(art='weiter')[0], 0)
+        run = self.runs()[-1]
+        aelter = run.with_name('20261224-100000-000001_Hybrid_1')
+        shutil.copytree(run, aelter)
+        for p in (run, aelter):
+            (p/'Spielkopie').mkdir()
+            (p/'hang').rename(p/'Spielkopie/hang')
+            (p/'Spielkopie/hang/hang-7.pages').write_text('aus dem Spiel')
+            (p/'fertig').unlink()
+            (p/'Ende.json').unlink()
+        with mock.patch.object(wache, 'sagen'):
+            lauf.nachholen(self.lage.orte)
+        self.assertEqual([sorted(str(q.relative_to(p)) for q in p.rglob('hang*')) for p in (run, aelter)], [['hang', 'hang/hang-7.txt']]*2)
+        # Auch wenn die Spielkopie liegen bleibt, weil sich der Spielstand nicht retten liess. Zeigt der Ordner woandershin, gehoert nichts darin uns
+        lose, fremd = self.w/'lose', self.w/'fremd'
+        for ordner in (lose/'Spielkopie/hang', fremd):
+            ordner.mkdir(parents=True)
+            for n in ('hang-8.txt', 'hang-8.pages'):
+                (ordner/n).write_text('x')
+        inhalt = lambda ordner: sorted(str(q.relative_to(ordner)) for q in ordner.rglob('*'))
+        lauf.hang_dateien(lose)
+        self.assertEqual(inhalt(lose), ['Spielkopie', 'hang', 'hang/hang-8.txt'])
+        (lose/'Spielkopie/hang').symlink_to(fremd)
+        lauf.hang_dateien(lose)
+        self.assertEqual((inhalt(lose)[2:], inhalt(fremd)), (['hang', 'hang/hang-8.txt'], ['hang-8.pages', 'hang-8.txt']))
+        self.assertEqual(self.rufen('hanglog', 'off')[0], 0)
+        code, zeilen, run = self.starten(art='weiter')
+        self.assertEqual((code, list(run.rglob('hang*')), umgebung.HANGORDNER in json.loads((run/'env.json').read_text()), b'hang folder' in (run/'Spiel.log').read_bytes()), (0, [], False, False), zeilen)
 
     def test_ohne_strahlen_geht_es_auch_weiter(self):
         """Der zweite Fehler traf Auftraege, die Strahlenstrukturen bauten: zwei Aussetzer, und danach steht da, dass die Strahlen seitdem fehlten"""
@@ -1437,9 +1490,49 @@ class Merker(Basis):
         run = self.w/'lauf'
         (run/'Spielkopie').mkdir(parents=True)
         (self.w/'spiel/probe_titel.exe').chmod(0)
-        with self.assertRaisesRegex(ValueError, r"does not let the game read the game's own program \(probe_titel\.exe\), so nothing starts \(code 6\)"):
+        with self.assertRaisesRegex(ValueError, r"cannot read the game's own program \(probe_titel\.exe\), so nothing starts \(code 6\)"):
             zaun.bauen(run, self.lage, self.wahl)
         self.assertIn('does not let the starter read', self.lage.start_fehlt(self.wahl))
+
+    def test_code_6_sagt_woran_es_liegt(self):
+        """Der Rat muss zum Grund passen: Weg ist weg, Rechte sind Rechte, und nur bei einer Sperre von macOS helfen dessen Einstellungen, dort fuer das Programm, von dem alles ausging"""
+        def grund(p):
+            run = self.w/'lauf'
+            shutil.rmtree(run, ignore_errors=True)
+            (run/'Spielkopie').mkdir(parents=True)
+            with self.assertRaisesRegex(ValueError, r'%s\), so nothing starts \(code 6\)\. ' % re.escape(p.name)) as fehler:
+                zaun.bauen(run, self.lage, self.wahl)
+            return str(fehler.exception).split('(code 6). ')[1]
+        exe, so = self.lage.orte.spiel_exe, self.lage.orte.hybrid.so
+        exe.chmod(0)
+        self.assertIn('Sharing & Permissions', grund(exe))
+        with mock.patch.object(zaun, 'open', mock.Mock(side_effect=PermissionError(errno.EPERM, 'x')), create=True):
+            for umgebung_, wer in (({popups.KNOEPFE: 'amd'}, 'HybridMac'), ({}, 'Terminal')):
+                with mock.patch.dict(os.environ, umgebung_):
+                    self.assertRegex(grund(exe), r'^Give %s .*access to it: System Settings, Privacy & Security, Files & Folders\.' % wer)
+        exe.chmod(0o600)
+        so.rename(so.with_name('weg'))
+        self.assertIn('not there any more', grund(so))
+        so.with_name('weg').rename(so)
+        pfade, anders = json.loads(self.pfade.read_text()), str(Path('/System/Volumes')/'Data')      # davor geschrieben ist es derselbe Ordner, aber so kennt ihn der Zaun nicht
+        for neu, datei, umziehen in ((dict(spiel=anders+pfade['spiel']), exe, True), (dict(hybrid=dict(pfade['hybrid'], bruecke=anders+pfade['hybrid']['bruecke'])), so, False)):
+            self.pfade.write_text(json.dumps(dict(pfade, **neu)))
+            self.neu_lesen()
+            self.assertEqual(self.lage.start_fehlt(self.wahl), '')
+            satz = grund(datei)
+            self.assertIn('not from inside the sandbox', satz)
+            self.assertEqual('put the game into a folder of its own' in satz, umziehen)              # wo das Spiel liegt, aendert an der Bruecke nichts
+
+    def test_der_zaun_kennt_jede_schreibweise(self):
+        """Ein Umlaut in einem Stueck oder zerlegt, gross statt klein, Leerzeichen und Klammern: macOS meint damit denselben Ordner, und der Zaun auch"""
+        for auf_der_platte, gewaehlt in (('M\xfcll', 'Mu\u0308ll'), ('Mu\u0308ll', 'M\xfcll'), ('Mein Spiel (1)', 'MEIN SPIEL (1)')):
+            with self.subTest(gewaehlt):
+                ordner, run = self.lage.orte.spiel.rename(self.w/auf_der_platte), self.w/'lauf'
+                shutil.rmtree(run, ignore_errors=True)
+                (run/'Spielkopie').mkdir(parents=True)
+                self.pfade.write_text(json.dumps(dict(json.loads(self.pfade.read_text()), spiel=str(ordner.with_name(gewaehlt)))))
+                self.neu_lesen()
+                self.assertEqual((self.lage.start_fehlt(self.wahl), zaun.bauen(run, self.lage, self.wahl)[0]), ('', '/usr/bin/sandbox-exec'))
 
     def test_nicht_lesbare_korrekturen_halten_den_start_auf(self):
         """Das Spiel liefe sonst ohne sie, und niemand merkte es: Die Probe im Zaun liest auch diese Datei, bevor etwas startet"""

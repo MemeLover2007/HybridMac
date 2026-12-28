@@ -31,6 +31,19 @@ mod inline;
 #[cfg(windows)]
 mod spans;
 
+/// mac: a sampler's level-of-detail bias as Metal's own keep it, in 64ths (`WINMAC_M4_LODBIAS`, `metal::native_bias`).
+#[cfg(any(windows, test))]
+fn bias_in_64ths(bias: f32) -> i16 {
+    if bias.is_finite() { (bias * 64.0).round().clamp(-1024.0, 1023.0) as i16 } else { 0 }
+}
+
+/// mac: what the bridge's `make_sampler` reads out of one word: bit 0, coordinates from 0 to 1; bits 8 and 9, the
+/// reduction; bits 16 to 31, the bias in 64ths, signed. `bias`: its low 16 bits.
+#[cfg(any(windows, test))]
+fn sampler_word(reduction: u64, bias: u32) -> u64 {
+    1 | reduction << 8 | u64::from(bias & 0xffff) << 16
+}
+
 const HEAP_IIDS: [Iid; 4] = [
     guid(
         0x8efb471d,
@@ -1985,6 +1998,20 @@ pub(crate) static FUNCTIONS: Table<24> = {
 
 #[cfg(test)]
 pub(crate) mod tests {
+    /// The bridge gets a sampler's bias as the title gave it (`make_sampler` in tools/macos/metal-bridge.sh), and what else
+    /// is in the same word stays.
+    #[test]
+    fn a_samplers_bias_comes_out_of_the_word_as_it_went_in() {
+        use super::{bias_in_64ths, sampler_word};
+        for (bias, kept) in [(-0.5, -0.5), (-1.5, -1.5), (0.0, 0.0), (0.25, 0.25), (-0.01, -0.015_625), (-40.0, -16.0), (40.0, 15.984_375), (f32::NAN, 0.0)] {
+            for reduction in 0..3 {
+                let word = sampler_word(reduction, u32::from(bias_in_64ths(bias) as u16));
+                assert_eq!(f32::from((word >> 16 & 0xffff) as u16 as i16) / 64.0, kept, "{bias}");
+                assert_eq!((word & 0xff, word >> 8 & 3, word >> 32), (1, reduction, 0), "{bias}");
+            }
+        }
+    }
+
     /// The work [`WHILE_MAKING`] and `descriptor::host::tests::WHILE_PREPARING` run.
     #[cfg(windows)]
     pub(crate) type Work = Box<dyn FnOnce() + Send>;

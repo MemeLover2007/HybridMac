@@ -120,7 +120,7 @@ class VonAmd(Ausgedacht):
         for n, x in (('convert.py', UMWANDLER), ('stand', 'fassung 1'), ('smoke.sh', '')):
             (self.w/n).write_text(x)
         self.probe = dict(ok=True, way='m5', ms=2.1, build_s=3.4, why='')
-        self.proben, self.fsr4, self.redstone = [], self.heim/'nur-lokal/fsr4', self.heim/'nur-lokal/redstone'
+        self.proben, self.fsr4, self.redstone, self.fsr4_nein = [], self.heim/'nur-lokal/fsr4', self.heim/'nur-lokal/redstone', ''
         st = lambda name, d: Stueck(name, summe(d), len(d), self.netz.leg('/'+name, d))
         plan = json.dumps(dict(initializer='initializer.bin', kernels=dict(pre=dict(library='pre.metal')))).encode()
         archiv = b'ZIP'+pack(plan)+pack(b'pre')+pack(b'weights')
@@ -151,7 +151,10 @@ class VonAmd(Ausgedacht):
         if was == 'fsr4-test':
             o = Path(env['WINMAC_FSR4_ROOT'])
             t.assertEqual((o.name, laufzeit.ganz(o)), ('fsr4.wird', True))
-            return t.proben.append('fsr4')
+            t.proben.append('fsr4')
+            if t.fsr4_nein:
+                raise e.Abbruch(t.fsr4_nein)
+            return
         t.assertEqual((was, cmd[1:2], cmd[3], grenze), ('redstone-test', [redstone.PROBE], '--json', e.REDSTONE_PROBE_S))
         t.assertTrue((Path(cmd[2])/'plan.json').is_file())
         t.proben.append('redstone')
@@ -317,6 +320,22 @@ class VonAmd(Ausgedacht):
         self.probe = dict(ok=True, way='m5')                          # AMDs Datei liegt noch da: beim naechsten Klick kommt nichts durchs Netz
         code, z, _ = self.lauf()
         self.assertEqual((code, self.netz.gefragt, [x for x in z if x.get('schritt') == 'redstone-load']), (0, [], []), z)
+
+    def test_fsr4_besteht_seine_probe_nicht(self):
+        """Redstone wird trotzdem fertig. Bei "Reinstall" bleibt, was vorher da war. Und niemand soll es gleich noch einmal versuchen: Das hilft nur, wenn das Netz weg war"""
+        self.eingerichtet()
+        self.fsr4_nein = 'picture 3 of 6'
+        code, z, _ = self.lauf()
+        self.assertEqual((code, self.proben, self.fsr4.exists(), redstone.bereit(self.redstone)), (1, ['fsr4', 'redstone'], False, True), z)
+        self.assertEqual(z[-1]['text'], 'AMD Redstone is ready. FSR 4: picture 3 of 6. Nothing half finished is used. The game runs without it.')
+        self.fsr4_nein = ''
+        self.assertEqual(self.lauf()[0], 0)
+        alt = self.fsr4/'von vorher'
+        alt.write_text('x')
+        self.fsr4_nein, self.probe = 'picture 3 of 6', dict(ok=False, why='picture 2 differs')
+        code, z, _ = self.lauf(worte=['--again'])
+        self.assertEqual((code, self.proben, alt.is_file(), redstone.bereit(self.redstone)), (1, ['fsr4', 'redstone'], True, True), z)
+        self.assertRegex(z[-1]['text'], r'^FSR 4: picture 3 of 6\. AMD Redstone: .* Nothing half finished is used\. What was there before stays in use\.$')
 
     def test_das_passende_spirv_cross(self):
         """Ein vorhandenes, das passt, reicht, und eine Kopie davon bleibt. Schreibt es anderen Text, baut Setup das richtige"""

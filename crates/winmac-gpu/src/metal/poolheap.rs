@@ -413,6 +413,43 @@ pub(crate) fn share() -> bool {
     })
 }
 
+/// `WINMAC_METAL_ALIAS_OWN=1` (off unless set): every address of the pool has memory of its own.
+///
+/// The title shows one physical page at several addresses of its pool, for one buffer after the other. Its targets do not lie
+/// there any more ([`share`]), only its buffers, and one whose pages do not follow each other in their section is reached
+/// through a span, a second GPU address of the same bytes. So bytes were written through one address and read through another
+/// all the time, and every barrier about them had to empty the GPU's caches (`MTL4VisibilityOptionResourceAlias`,
+/// [`super::given`]). With this switch no physical page is shown in the pool: the memory the reservation was committed with
+/// stays there, wrapped once as every other large commit is ([`super::memory::wrap_own`]). What a buffer of the pool holds is
+/// undefined once another one on its pages was written (module comment, "The design"), so the title cannot tell.
+pub(crate) fn own() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| {
+        let on = super::on() && crate::switch::on("WINMAC_METAL_ALIAS_OWN");
+        if on {
+            tracing::info!("WINMAC_METAL_ALIAS_OWN=1: the buffers of the alias pool share no pages, each address has memory of its own");
+        }
+        on
+    })
+}
+
+/// Whether `[base, base + len)`, of a reservation that is committed whole, has memory of its own whatever pages the title maps
+/// there ([`own`]): inside the pool.
+pub fn own_at(base: usize, len: usize) -> bool {
+    own() && range_of(base).is_some_and(|(_, end)| base.checked_add(len).is_some_and(|to| to <= end))
+}
+
+/// The addresses of the pool, if [`own`]: for the log.
+pub(crate) fn own_ranges() -> Vec<(usize, usize)> {
+    if own() { RANGES.read().unwrap_or_else(|e| e.into_inner()).clone() } else { Vec::new() }
+}
+
+/// The title has reserved `[base, base + len)`, for which [`own_at`] is true. (What is wrapped goes with the reservation, as a
+/// commit's does.)
+pub fn own_reserved(base: usize, len: usize) {
+    super::memory::wrap_own(base, len);
+}
+
 static STATE: Mutex<Option<State>> = Mutex::new(None);
 
 fn state() -> std::sync::MutexGuard<'static, Option<State>> {

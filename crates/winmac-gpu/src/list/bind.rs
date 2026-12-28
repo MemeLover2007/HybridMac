@@ -45,6 +45,27 @@ impl Recording {
     /// Stage `stage`'s root arguments into `out` and `arg_fixes` (cleared and
     /// reused by the caller to avoid per-draw/dispatch heap allocations).
     pub(super) fn arguments_into(&mut self, p: &MetalPipeline, stage: usize, compute: bool, out: &mut Vec<u8>, arg_fixes: &mut ArgFixes) -> bool {
+        let made = self.arguments_made(p, stage, compute, out, arg_fixes);
+        if made && crate::view_kinds::on() {
+            self.view_kinds(p, stage, compute);
+        }
+        made
+    }
+
+    /// `WINMAC_METAL_VIEW_KINDS`: the types of the textures stage `stage` finds in its tables, now that their slots are
+    /// written.
+    #[inline(never)]
+    fn view_kinds(&self, p: &MetalPipeline, stage: usize, compute: bool) {
+        let shader = &p.stages[stage].0;
+        let Some(program) = shader.images.get().filter(|program| program.due(crate::frame::current())) else { return };
+        program.look(shader.stage, &shader.hash, |slot, offset| {
+            let ((start, end, step, heap), handle) = table_at(&self.roots[usize::from(compute)], &self.heap_spans, slot)?;
+            let at = handle + u64::from(offset);
+            (at >= start && at < end).then(|| heap.view_shown(((at - start) / step) as u32, at)).flatten()
+        });
+    }
+
+    fn arguments_made(&mut self, p: &MetalPipeline, stage: usize, compute: bool, out: &mut Vec<u8>, arg_fixes: &mut ArgFixes) -> bool {
         let _timed = crate::descriptor::metal::StageTimed::start();
         let mode = plan::mode();
         if mode == Mode::Off {
@@ -680,6 +701,45 @@ mod tests {
         plan::FORCED.set(None);
     }
 
+    /// `WINMAC_METAL_VIEW_KINDS` compares what a stage's tables show once their slots are written: a view of the type the
+    /// program is made for, and one of another.
+    #[test]
+    fn the_types_a_stage_finds_are_counted() {
+        let name = "the_types_a_stage_finds_are_counted";
+        if crate::metal::metal().is_none() {
+            println!("SKIPPED {name}: no Metal bridge (WINMAC_METAL_DLL, WINEDLLPATH)");
+            return;
+        }
+        crate::view_kinds::FORCED.set(Some(true));
+        let world = World::new();
+        let table = world.heap + 16 * 32;
+        let texture = crate::resource::test_texture_for(16, 16, 28, 1, 0);
+        // Its one slice as an array, and flat.
+        for (at, dimension) in [(table, 5), (table + 32, 4)] {
+            crate::descriptor::create_srv(std::ptr::null(), texture, &[28, dimension, 0x1688, 0, 0, 1, 0, dimension - 4, 0, 0], at);
+        }
+        let line = (0..100).find_map(|_| {
+            // Made for this frame; another test may begin the next one meanwhile.
+            let mut host = bare();
+            host.user_data = vec![UserData { index: 0, slot: 0, root: RootType::Table, dword: 0 }];
+            let used = vec![named(0, 0), named(0, 8)];
+            let shader = Shader::for_test("compute", Translated { host, packed: None, used, format: false });
+            assert!(shader.images.set(Arc::new(crate::view_kinds::for_test(&[3; 2]))).is_ok());
+            let p = MetalPipeline::for_test(true, vec![(shader, Visibility::All)], vec![0]);
+            let mut r = world.recording(true, &[Root::Table(table)], [1; 3]);
+            assert!(r.arguments_into(&p, 0, true, &mut Vec::new(), &mut Vec::new()));
+            crate::view_kinds::line_for_test()
+        });
+        crate::view_kinds::FORCED.set(None);
+        assert_eq!(
+            line.as_deref(),
+            Some(
+                "1 stages looked at (each program in one frame of 32), 1 images of the right type, 1 of another: 1 2D for 2D array (written), \
+                 0 null views, 0 not known"
+            )
+        );
+    }
+
     /// How long a stage's arguments take both ways (`--ignored --nocapture`): the plan alone, with what is kept of
     /// addresses, and with the slots of its tables, eight new ones a stage.
     #[test]
@@ -767,5 +827,6 @@ mod tests {
     }
 
     include!("bank.rs");
+    include!("mesh_passes.rs");
     include!("targets.rs");
 }

@@ -185,6 +185,11 @@ class Fassung:
         alt = self.exe and not kennt(self.exe, 'WINMAC_INPUT_FRESH') or self.bruecke and not kennt(self.so, 'WINMAC_ANTI_LAG')
         return AELTER if alt else ''
 
+    def ohne_maus(self):
+        """Der Wert fuer WINMAC_MOUSE_PAD, mit dem die Maus im Spiel nichts tut, ein Klick aber den Zeiger aus dem Bild nimmt. Ein aelteres Programm kennt
+        nur 0, und dort bleibt der Zeiger stehen."""
+        return 'pointer' if self.exe is None or kennt(self.exe, 'WINMAC_MOUSE_PAD=pointer') else '0'
+
     def ohne_ichperspektive(self):
         return '' if self.exe is None or kennt(self.exe, 'WINMAC_FIRST_PERSON') else AELTER
 

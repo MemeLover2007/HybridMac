@@ -292,6 +292,9 @@ pub extern "system" fn XMemVirtualAlloc(
     // (`winmac_gpu::metal::poolheap`).
     if !at.is_null() {
         winmac_gpu::alias_pool_reservation(at as usize, size, asked_kind, flags, asked, !base.is_null());
+        if own_memory(at as usize, size) {
+            winmac_gpu::alias_pool_own_reserved(at as usize, size);
+        }
     }
     // mac: `WINMAC_MEMORY_KINDS` (one load without it).
     if !at.is_null() && winmac_gpu::memory_kinds() {
@@ -818,6 +821,9 @@ fn report_written(shown: &[usize]) {
     #[cfg(test)]
     for &page in shown {
         REPORTED.with(|r| r.borrow_mut().push(page));
+    }
+    if let Some(&at) = shown.iter().find(|&&at| own_memory(at, PAGE)) {
+        missed(Missed::Stored, at);
     }
     // All of them in one call (with
     // `WINMAC_WATCH_STRIPES` in one hold of the guard lock; without it each
@@ -1500,6 +1506,38 @@ pub extern "system" fn XMemMapPhysicalPages(
     address
 }
 
+/// mac (`WINMAC_METAL_ALIAS_OWN`): whether the title's pages are only noted at `[base, base + len)`, and what is there is memory
+/// of its own: in the alias pool, where its reservation is committed whole.
+fn own_memory(base: usize, len: usize) -> bool {
+    winmac_gpu::alias_pool_own_at(base, len) && in_direct_reservation(base, len)
+}
+
+/// mac (`WINMAC_METAL_ALIAS_OWN`): what [`own_memory`] does not give the title. Bytes written at one address of a physical page are
+/// not at its others then, which nobody can tell among the addresses of the pool, but outside it they would be missed. No title
+/// has done so yet: the log says if one does.
+#[derive(Clone, Copy)]
+enum Missed {
+    /// A page seen in the pool and outside it at once.
+    Outside,
+    /// DirectStorage wrote into a page that is seen in the pool.
+    Stored,
+    /// The GPU mapped pages of the pool somewhere else.
+    MappedOn,
+}
+
+fn missed(what: Missed, at: usize) {
+    static SEEN: [std::sync::atomic::AtomicU64; 3] = [const { std::sync::atomic::AtomicU64::new(0) }; 3];
+    let n = SEEN[what as usize].fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+    if n.is_power_of_two() {
+        let text = match what {
+            Missed::Outside => "a physical page is seen in the alias pool and outside it at once",
+            Missed::Stored => "DirectStorage wrote into a physical page that is seen in the alias pool",
+            Missed::MappedOn => "physical pages of the alias pool were mapped somewhere else by the GPU",
+        };
+        tracing::warn!(at = format_args!("{at:#x}"), times = n, "WINMAC_METAL_ALIAS_OWN=1: {text}: the bytes there may be others than the title expects");
+    }
+}
+
 /// One page at each address; null `pages`, or a page number 0, unmaps
 /// (the title passes 0 for addresses to clear).
 pub extern "system" fn XMemMapPhysicalPagesScatter(
@@ -1594,6 +1632,9 @@ pub fn map_alias(to: u64, from: u64, len: u64) -> bool {
         direct_overwrite = all_valid && all_metal;
     }
     unmap(&mut physical, to, len, !direct_overwrite, !direct_overwrite);
+    if from != 0 && own_memory(from, len) && !own_memory(to, len) {
+        missed(Missed::MappedOn, from);
+    }
     if from != 0 {
         // `WINMAC_WATCH_STRIPES`, as in `XMemMapPhysicalPages`.
         let mut batched_aliased: Option<Vec<(usize, Vec<usize>)>> =
@@ -1701,7 +1742,10 @@ fn map_with_batch(
 ) -> bool {
     #[cfg(test)]
     tests::MAPS.with(|m| m.set(m.get() + 1));
-    if winmac_gpu::rc_xmem() {
+    let own = own_memory(base, len);
+    if own {
+        // The physical pages are not used there: nothing to wait for.
+    } else if winmac_gpu::rc_xmem() {
         if !ready_to_map(physical, &slice, len / PAGE) {
             return false;
         }
@@ -1725,7 +1769,7 @@ fn map_with_batch(
     {
         // SAFETY: `[base, base + len)` lies inside a direct Metal reservation
         // owned by the title; `slice` keeps `metal` alive until unmapped.
-        if !unsafe { metal.alias_view(base, slice.index * PAGE, len) } {
+        if !own && !unsafe { metal.alias_view(base, slice.index * PAGE, len) } {
             tracing::warn!(
                 address = format_args!("{base:#x}"),
                 len,
@@ -1799,7 +1843,10 @@ fn map_with_batch(
     let mut aliased: Vec<(usize, Vec<usize>)> = Vec::new();
     for k in 0..len / PAGE {
         let shown = physical.shown.entry(slice.key(k)).or_default();
-        if !shown.is_empty() {
+        if shown.iter().any(|&other| own_memory(other, PAGE) != own) {
+            missed(Missed::Outside, base + k * PAGE);
+        }
+        if !shown.is_empty() && !own {
             let entry = (base + k * PAGE, shown.clone());
             match batched_aliased.as_deref_mut() {
                 Some(batch) => batch.push(entry),
@@ -1821,7 +1868,9 @@ fn map_with_batch(
         winmac_gpu::physical_shown_changed(twice);
     }
     // mac: `WINMAC_PHYSICAL_RUNS` counts what refreshes copy from runs of a section's pages.
-    if let Some(metal) = &slice.section.metal {
+    if own {
+        // Its caller wraps the whole range.
+    } else if let Some(metal) = &slice.section.metal {
         metal.register_mapped(
             base,
             len,
@@ -2010,8 +2059,12 @@ fn unmap(physical: &mut Physical, base: usize, len: usize, detach: bool, notify_
     // of the views' own bookkeeping; each then waits for the one serial.
     let views: Vec<(usize, usize, Slice)> =
         hit.into_iter().filter_map(|at| physical.views.remove(&at).map(|(size, slice)| (at, size, slice))).collect();
-    let batch = winmac_gpu::metal_unmap_batch();
-    let batch_wait_serial = if batch {
+    // mac (`WINMAC_METAL_ALIAS_OWN`): only the notes change, the memory stays, and what is wrapped over it.
+    let own = own_memory(base, len);
+    let batch = own || winmac_gpu::metal_unmap_batch();
+    let batch_wait_serial = if own {
+        None
+    } else if batch {
         let metal_ranges: Vec<(usize, usize)> =
             views.iter().filter(|(_, _, slice)| slice.section.metal.is_some()).map(|&(at, size, _)| (at, size)).collect();
         winmac_gpu::metal_memory_unmapping_physical_batch(&metal_ranges)
@@ -2063,32 +2116,36 @@ fn unmap(physical: &mut Physical, base: usize, len: usize, detach: bool, notify_
                     _ => direct_remapped.push((lo, hi)),
                 }
             }
-            if detach {
+            if detach && !own {
                 // SAFETY: `[lo, hi)` is inside a direct Metal reservation owned by the title.
                 unsafe { winmac_gpu::metal_detach_view(lo, hi - lo) };
             }
             // Untouched remnants stay mapped in hardware; restore their metadata only.
             if at < lo {
                 let left_len = lo - at;
-                metal.register_mapped(
-                    at,
-                    left_len,
-                    slice.index * PAGE,
-                    Arc::as_ptr(&slice.section) as usize,
-                    slice.index,
-                );
+                if !own {
+                    metal.register_mapped(
+                        at,
+                        left_len,
+                        slice.index * PAGE,
+                        Arc::as_ptr(&slice.section) as usize,
+                        slice.index,
+                    );
+                }
                 physical.views.insert(at, (left_len, slice.clone()));
             }
             if hi < at + size {
                 let right_len = at + size - hi;
                 let right_index = slice.index + (hi - at) / PAGE;
-                metal.register_mapped(
-                    hi,
-                    right_len,
-                    right_index * PAGE,
-                    Arc::as_ptr(&slice.section) as usize,
-                    right_index,
-                );
+                if !own {
+                    metal.register_mapped(
+                        hi,
+                        right_len,
+                        right_index * PAGE,
+                        Arc::as_ptr(&slice.section) as usize,
+                        right_index,
+                    );
+                }
                 physical.views.insert(
                     hi,
                     (

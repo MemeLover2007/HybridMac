@@ -144,7 +144,7 @@ fn mark(words: &mut Vec<u64>, at: usize) {
 
 /// The barrier between two batches the library gets as one: what the first one answered may be read in the second.
 pub(super) fn between() -> u64 {
-    // (Asked as a submission is put together, when all its addresses are known: a clash found later is not about it.)
+    // (Asked as a submission is put together. If something clashes that did not when that began, `given::submission` takes it back.)
     let near = if super::given::on() && super::given::none() { Stream::NEAR } else { 0 };
     Stream::BARRIER_WORD | near | if on() { Stream::BARRIER_FREES } else { 0 }
 }

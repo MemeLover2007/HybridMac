@@ -1306,7 +1306,8 @@ fn pump_with_prefix(s: &mut State, mut prefix: Option<SubmitJob>) -> u32 {
         // `WINMAC_M4_VIS_ALIAS=2`: since when what is said of the barriers in `batch_words` is right.
         let mut narrow_since: Option<u64> = None;
         // `WINMAC_M4_VIS_ALIAS=3`: the same of what its words say for that (`super::given`).
-        let mut near_since: Option<u64> = None;
+        // (From here on, whatever they say: `answers::between` says it as well.)
+        let mut near_since: Option<u64> = super::given::on().then(super::given::changed);
         let watched = super::given::watch_due();
         // Hold `BUILDING.read()` across `move_epoch` / address resolution AND
         // `enqueue_submit` so any concurrent `unwrap_deferred` (which takes

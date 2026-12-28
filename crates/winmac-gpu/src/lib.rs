@@ -274,6 +274,12 @@ mod group_order;
 // GPU's own texture atomics, not by our locks.
 #[cfg(any(windows, test))]
 mod hair_atomic;
+// mac (`WINMAC_METAL_ATOMIC_LAYERS`): the GPU's atomics on 32-bit textures in every slice and level.
+#[cfg(any(windows, test))]
+mod atomic_layers;
+// mac: small console programs of our own that show what the GPU and its compiler can do; the pipeline on Windows.
+#[cfg(any(windows, test))]
+mod small_program;
 // mac (prep115): the read and write marks' switches (`WINMAC_READ_MARKS`,
 // `WINMAC_WRITE_MARKS`) and the read marks the host sets; plain std, so
 // its tests run everywhere.
@@ -308,6 +314,13 @@ mod twin;
 // Windows.
 #[cfg(any(windows, test))]
 mod verify_plan;
+// mac: what an unordered clear with integers leaves in a normalized texture.
+#[cfg(any(windows, test))]
+mod clear_values;
+// mac: the type of a texture view against the type the program is made for, and their count
+// (`WINMAC_METAL_VIEW_KINDS`).
+#[cfg(any(windows, test))]
+mod view_kinds;
 // mac: title ranges carved out of aliasing for withheld writes
 // (`WINMAC_WITHHELD_COPIES`); plain std, so its tests run everywhere.
 #[cfg(any(windows, test))]
@@ -668,7 +681,8 @@ pub use metal::poolheap::{
     LAZY_PAGES as ALIAS_POOL_LAZY_PAGES, MappedPages as AliasPoolPages,
     lazy_pages as alias_pool_lazy_pages, lazy_section as alias_pool_lazy_section,
     mach_vm_section as alias_pool_mach_vm_section, mach_vm_slice_bytes as alias_pool_mach_vm_slice_bytes,
-    mapped_pages_from as alias_pool_pages_from, reservation as alias_pool_reservation,
+    mapped_pages_from as alias_pool_pages_from, own_at as alias_pool_own_at, own_reserved as alias_pool_own_reserved,
+    reservation as alias_pool_reservation,
 };
 // mac: `WINMAC_MEMORY_KINDS`.
 pub use memory_kinds::{on as memory_kinds, region as memory_kind_region};

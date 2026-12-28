@@ -2,14 +2,19 @@
 //!
 //! A graphics pipeline whose pixel shader is listed gets `DepthWriteMask`
 //! ZERO; its depth test, depth function, stencil and everything else stay
-//! as the title gave them. Made for the letterbox strip
-//!: the title's
-//! bar fill (its pixel shader is the default the title profile's `[shaders]`
-//! gives, `crate::title_defaults`) writes depth 1.0
-//! (nearest, reversed Z) into the letterbox rows before the depth of field,
-//! whose tile pass turns that into the largest blur and spreads it one tile
-//! into the picture. A test of that cause, not a fix: the same pixel shader
-//! draws other things (the final bars, without a depth target).
+//! as the title gave them. Made for the letterbox strip: the title's bar fill
+//! writes depth 1.0 (nearest, reversed Z) into the letterbox rows before the
+//! depth of field, whose tile pass turns that into the largest blur and
+//! spreads it one tile into the picture. A test of that cause, not a fix: the
+//! same pixel shader draws other things (the final bars, without a depth
+//! target).
+//!
+//! The bar fill was in the built-in list until the update of 28 December
+//! 2026. That was wrong: without their depth the rows of the bars are as far
+//! away as the sky, the volumetric light and the clouds are drawn into them,
+//! and in a dark room the bloom spreads that over half of the picture. The
+//! switch stays, for looking into things; `off`, `0`, `none` and `false`
+//! leave every pipeline as it is.
 //!
 //! Read once ([`hashes`]); unset or empty, [`apply`] returns at its first
 //! line, once per pipeline the title creates and nothing per draw.
@@ -32,7 +37,7 @@ fn parse(value: &str) -> Vec<String> {
     value
         .split(',')
         .map(str::trim)
-        .filter(|hash| !hash.is_empty())
+        .filter(|hash| !hash.is_empty() && !["0", "off", "none", "false"].iter().any(|no| hash.eq_ignore_ascii_case(no)))
         .filter_map(|hash| {
             if hash.len() == 16 && hash.bytes().all(|byte| byte.is_ascii_hexdigit()) {
                 Some(hash.to_ascii_lowercase())
@@ -50,7 +55,7 @@ fn hashes() -> &'static [String] {
     HASHES.get_or_init(|| {
         let value = crate::title_defaults::switch(NAME).unwrap_or_default();
         let hashes = parse(&value);
-        if !value.trim().is_empty() {
+        if !hashes.is_empty() {
             tracing::info!(
                 "{NAME}: pipelines with any of {} pixel shader hashes ({}) get no depth write; \
                  depth test and stencil unchanged",
@@ -168,6 +173,7 @@ mod tests {
         assert_eq!(got, ["0123456789abcdef", "fedcba9876543210"]);
         assert!(parse("").is_empty());
         assert!(parse(" , ").is_empty());
+        assert!(parse("off").is_empty() && parse("0").is_empty() && parse(" None ,FALSE").is_empty());
     }
 
     fn bar_fill() -> D3D12_DEPTH_STENCIL_DESC {

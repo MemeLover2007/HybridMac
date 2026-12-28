@@ -362,8 +362,21 @@ def wegwerfen(orte, ordner):
         sp.Popen(['/bin/rm', '-rf', str(alt)], stdin=sp.DEVNULL, stdout=sp.DEVNULL, stderr=sp.DEVNULL, start_new_session=True)
 
 
+def hang_dateien(run):
+    """Mit `hanglog on`: Was die Brücke zu den Aufträgen schrieb, in denen die Karte stand, kommt aus der Spielkopie zu den anderen rohen Dateien. Nur die Texte: Was sonst
+    dabeiliegt (.stream, .pages), sind Befehle und Speicher des Spiels, und die verlassen den Ordner nie. Sie werden hier gelöscht."""
+    von, nach = umgebung.hang_ordner(run), run/umgebung.HANG
+    if von.is_dir() and not von.is_symlink():
+        with contextlib.suppress(OSError):
+            nach.mkdir(mode=0o700, exist_ok=True)
+            for p in von.glob('hang-*.txt'):
+                p.replace(nach/p.name)
+        shutil.rmtree(von, ignore_errors=True)
+
+
 def aufheben(run, orte, wahl, meta, end):
     """Nach dem Spiel: Spielstand übernehmen, Log packen, Kopien wegräumen. Läuft auch nach, wenn der Mac mitten im Spiel ausging. Rückgabe: Gibt es ein Log?"""
+    hang_dateien(run)
     profil = run/'Spielkopie/prefix'
     if wahl['version'] != 'original' and profil.is_dir() and not meta.get('benchmark'):
         try:
@@ -418,15 +431,17 @@ def aufraeumen(orte, drin=False):
 def nachholen(orte):
     """Was frühere Läufe liegen ließen, weil der Mac ausging oder der Starter beendet wurde: Spielstand retten, dann aufräumen.
     Läufe mit Fehler ohne Log bleiben, aber nur die drei neuesten. Rückgabe: Ging der Mac mit "M3/M4 Experimental Shader Speedup" aus? Dann kam
-    die Wache nicht mehr dazu, es auszuschalten, und es geschieht hier. Und was frühere Fassungen auf M3 und M4 umstellten, kommt weg."""
+    die Wache nicht mehr dazu, es auszuschalten, und es geschieht hier. Und was frühere Fassungen auf M3 und M4 umstellten, kommt weg, auch ein selbst gewählter Wert."""
     ausgeschaltet = False
     frueher = [p for p in umgebung.alias_von_frueher(orte) if p.exists()]
+    selbst = umgebung.alias_datei(orte) in frueher
     for p in frueher:
         with contextlib.suppress(OSError):
             p.unlink()
-    if frueher and not umgebung.alias_gewaehlt(orte):
-        wache.sagen('After a dropout of the graphics chip an earlier version had changed a setting on this Mac (WINMAC_M4_VIS_ALIAS=0). '
-                    'With it the game could get slower and slower. It is back to the usual value now.', 'note')
+    if frueher:
+        wache.sagen(('WINMAC_M4_VIS_ALIAS had been set by hand on this Mac. On M1 to M4 such a value can turn off part of what HybridMac does against hangs of the graphics chip. ' if selbst else
+                     'After a dropout of the graphics chip an earlier version had changed a setting on this Mac (WINMAC_M4_VIS_ALIAS=0). '
+                     'With it the game could get slower and slower. ')+'It is back to the usual value now.', 'note')
     for alt in orte.laeufe.glob('.alt-*') if orte.laeufe.is_dir() else ():
         shutil.rmtree(alt, ignore_errors=True)
     laeufe = protokoll.unsere_laeufe(orte)
@@ -451,6 +466,7 @@ def nachholen(orte):
                     ausgeschaltet = True
                     wache.sagen(satz.strip(), 'note')
             if i:       # nur der neueste Lauf kann noch den neuesten Spielstand haben
+                hang_dateien(run)
                 (run/'fertig').touch()
                 wegwerfen(orte, run/'Spielkopie')
             else:
@@ -475,6 +491,7 @@ def starten(lage, wahl, saetze=(), melden=False, bench=None):
     with allein(orte):
         if nachholen(orte):
             wahl = dict(wahl, m5_shaders='off')         # gleich für diesen Start
+        wahl = umgebung.versuch_wahl(wahl, orte) if eigene else wahl        # so steht es dann auch im Protokoll
         aufraeumen(orte, drin=True)
         vorbedingungen(lage, wahl, bench)
         run = orte.laeufe/('%s_%s_%d' % (dt.datetime.now().strftime('%Y%m%d-%H%M%S-%f'), o.zeigen('version', wahl['version']), os.getpid()))
@@ -493,6 +510,8 @@ def starten(lage, wahl, saetze=(), melden=False, bench=None):
             neben = nebenbei.Fremdlast()
             if eigene:
                 meta['kopie'] = bereiten(run, lage, wahl, bench)
+                if umgebung.HANGORDNER in e:
+                    umgebung.hang_ordner(run).mkdir(mode=0o700)
                 if e.get('WINMAC_SPILL_SHADERS') == '1':
                     with contextlib.suppress(OSError):          # ohne sie schreibt das Spiel sie noch einmal
                         kopie.programme_dazu(run/'Spielkopie/cache', orte)

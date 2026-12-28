@@ -176,6 +176,20 @@ static void compare(const char *name, Title t, double least, double most, double
     if (side[0].wrong + side[1].wrong > (side[0].n + side[1].n) / 100) { bad++; printf("wrong: %s: %d looks of %d with the wrong picture\n", name, side[0].wrong + side[1].wrong, side[0].n + side[1].n); }
 }
 
+// The chip is done with a picture, `later` seconds behind the last one and `on` numbers further. The title looked 50 ms before the chip began with the pair, and
+// `told` of it or not; the chip worked 12 ms for it. `out`: the last order of its pair is not over yet, and al_pair_over tells of it later.
+static unsigned picture(double later, unsigned on, int told, int out)
+{
+    const unsigned nr = al_state.nr + on;
+    const double from = al_state.from + later;
+    al_presents_nr[0] = al_presented = nr;
+    al_ring[nr % AL_RING] = (struct al_picture){ .f = { .nr = nr, .called = from - .001, .got = from - .001, .sent = from - .0005, .from = out ? 0 : from, .to = out ? 0 : from + .004, .parts = 1,
+                                                        .part = { { from - .020, from - .020, from - .0199, from - .012, from } } }, .orders = out, .closed = 1 };
+    al_titles[nr % AL_RING] = (struct al_title){ .nr = told ? nr : 0, .asked = from - .06, .origin = from - .05, .ready = from - .03, .settled = 1 };
+    al_settle();
+    return nr;
+}
+
 int main(void)
 {
     setenv("WINMAC_ANTI_LAG", "3", 1);
@@ -211,16 +225,61 @@ int main(void)
     compare("clock 30, chip 30 ms, turned on by the menu", (Title){ .016, .009, 1 / 30., .026, .0044, .1, 0 }, .045, .064, .002);
     is(al_turn(-1) == 3, "and what the environment says holds again");
 
-    // After a gap everything known is forgotten, and the lines of the log count no picture with what an older one has left behind
-    compare("clock 30, chip 30 ms, before a gap", (Title){ .016, .009, 1 / 30., .026, .0044, .1, 0 }, .045, .064, .002);
+    // The line of the log counts a picture once, with its own work and its own wait, and only where something was learned from it. After a gap or a number left
+    // out all that is known is forgotten: what an older one has left behind (here a second each) must not go in again.
+    compare("clock 30, chip 30 ms, before the gaps", (Title){ .016, .009, 1 / 30., .026, .0044, .1, 0 }, .045, .064, .002);
     memset(al_ring, 0, sizeof al_ring);
     memset(al_sums, 0, sizeof al_sums);
-    const unsigned had = al_state.needs, nr = al_state.nr + 1;
-    const double from = al_state.from + .25;
-    al_ring[nr % AL_RING] = (struct al_picture){ .f = { .nr = nr, .from = from, .to = from + .004, .parts = 1 }, .closed = 1 };
-    al_titles[nr % AL_RING] = (struct al_title){ .nr = nr, .asked = from - .06, .origin = from - .05, .ready = from - .03, .settled = 1 };
-    al_settle();
-    is(had && !al_state.needs && al_state.nr == nr && !al_sums[0].n && !al_sums[1].n, "a picture after a gap is not counted");
+    static const struct { const char *what; double later; unsigned on; int told, counts, knows; } come[] = {        // knows: so many are known behind it, -1: one more
+        { "one like any other",                     .036, 1, 1, 1, -1 },
+        { "a slow one whose number goes on",        .150, 1, 1, 1, -1 },
+        { "one after a gap",                        .250, 1, 1, 0,  0 },
+        { "the first behind the gap",               .036, 1, 1, 1,  1 },
+        { "the second",                             .036, 1, 1, 1,  2 },
+        { "one behind a number left out",           .036, 2, 1, 0,  0 },
+        { "the next",                               .036, 1, 1, 1,  1 },
+        { "one the title did not tell of",          .036, 1, 0, 0,  1 },
+        { "the next one after that",                .036, 1, 1, 1,  2 },
+        { "the same number again",                  .036, 0, 1, 0,  2 },
+    };
+    const struct al_sum *sum = &al_sums[0];
+    int n = 0;
+    double lost = 0;
+    for (unsigned i = 0; i < sizeof come / sizeof *come; i++) {
+        const unsigned knew = al_state.needs;
+        const double pair = al_state.to - al_state.from;
+        al_state.did = al_state.lost = 1;
+        picture(come[i].later, come[i].on, come[i].told, 0);
+        n += come[i].counts;
+        if (come[i].counts) lost += come[i].later - pair - .012;        // the chip had the pair before and this one's work to do, and waited for the rest
+        is(sum->n == n && !al_sums[1].n && al_state.needs == (come[i].knows < 0 ? knew + 1 : (unsigned)come[i].knows), come[i].what);
+        near(sum->lead, n * (.050 - .012), 1e-6, come[i].what);
+        near(sum->lost, lost, 1e-6, come[i].what);
+    }
+    // One whose end is told late holds up those behind it; then each of them is counted, in order
+    const unsigned late = picture(.036, 1, 1, 1);
+    const double from = al_state.from + .036;
+    picture(.072, 2, 1, 0);
+    is(sum->n == n && al_state.nr == late - 1, "nothing goes ahead of one that is not over");
+    al_presents_nr[1] = late;
+    al_pair_over('p', 1, from, from + .004, 1);
+    is(sum->n == n + 2 && al_state.nr == late + 1, "both once its end is told");
+    near(sum->lost, lost + 2 * .020, 1e-6, "each with its own wait");
+    // The screen shows pictures nothing was learned from as well, so the line says how many that were, and how many had a made one ahead
+    const unsigned gap = picture(.250, 1, 1, 0);
+    const double look = al_titles[gap % AL_RING].origin;
+    al_shown(gap - 1, 1, al_titles[(gap - 1) % AL_RING].origin + .096);
+    al_shown(gap, 0, look + .080);
+    FILE *said = tmpfile(), *errors = stderr;
+    char line[600] = "";
+    al_told = look - 1000;
+    stderr = said;
+    al_shown(gap, 1, look + .100);
+    stderr = errors;
+    rewind(said);
+    is(fgets(line, sizeof line, said) && strstr(line, "anti-lag off (measured only): 8 pictures; ") && strstr(line, "on the screen 98.0 ms, to the made one ahead of it 80.0, ")
+       && strstr(line, "; the screen showed 2 pictures and 1 made ones\n") && fgetc(said) == EOF, "the line of the log says over how many pictures its times are");
+    fclose(said);
 
     // Nothing is held before enough is known, after a gap, or with a picture that is not whole
     ALState s;

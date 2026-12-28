@@ -331,6 +331,17 @@ def kurz_gesagt(s):
     return '%s on %s, %s GB' % (was, (m['chip'] or 'unknown chip').replace('Apple ', ''), m['memory_GB'])
 
 
+def fehler_text(s):
+    """Wie viele Auftraege die Grafikkarte mit einem Fehler beendet hat, und warum: '983 (submissions ignored 981, hang 2)'. Leer, wenn keinen. Aeltere Logs nennen keinen Grund."""
+    n, warum = s.get('gpu_errors') or 0, s.get('gpu_error_reasons') or {}
+    return ('%d (%s)' % (n, ', '.join('%s %d' % x for x in warum.items())) if warum else str(n)) if n else ''
+
+
+def nicht_gemessen(s):
+    """Ohne Session log schaut beim Spielen niemand nach Speicher und Waerme (lauf.py, Monitor). Eine 0 saehe aus wie ein Mac, dem nichts fehlte."""
+    return 'The game, swap and heat were not measured'+' (session log off)'*(s['level'] == 'off')
+
+
 def eckdaten(s):
     """Was man als Erstes wissen will, eine Angabe je Zeile, das Wichtigste vorn: Wird der Link zu lang, faellt es von hinten weg."""
     from .protokoll import dauer_s
@@ -343,7 +354,7 @@ def eckdaten(s):
          *['Hang       '+s['hang']]*bool(s['hang']),
          *['Dropouts   %d of the graphics chip%s%s' % (n, ', the last one right before the game was quit' if g.get('at_the_end') else '',
                                                       ', from one on without ray tracing' if g.get('without_rays') else '')]*bool(n),
-         *['GPU errors %d' % s['gpu_errors']]*bool(s.get('gpu_errors')),
+         *['GPU errors '+x for x in [fehler_text(s)] if x],
          'Settings   '+(', '.join(anders) or 'all as they come'),
          *['Picture    %d x %d, shown at %d x %d, upscaler %s' % (*s['rendered'], *s['output'], s['upscaler'] or 'unknown')]*bool(s['rendered'] and s['output'])]
     z += [n.ljust(11)+x for n, x in (('Precaution', umgebung.stufe_text(g.get('step'), s['switches'])), ('On trial', umgebung.versuch_text(g.get('trial'), s['switches']))) if x]
@@ -355,8 +366,12 @@ def eckdaten(s):
         z.append('Slowed     from minute %d on the graphics chip needed %.1f times as long for the same work' % (s['slowed_down']['ab_s']//60+1, s['slowed_down']['mal']))
     if st_:
         z.append('Stutters   %d over %d ms%s' % (st_['count'], st_['over_ms'], ' ('+', '.join('%s %d' % x for x in st_['by_cause'].items())+')' if st_['count'] else ''))
-    z += ['Memory     game up to %.1f GB, graphics chip up to %.1f GB, swap up to %.1f GB, %d s under pressure' % (k['peak_GB'], k['device_GB'], k['swap_GB'], k['seconds_under_pressure']),
-          'Heat       level %d at most (0 = normal)' % s['thermal_max'], *['Power      '+x for x in [strom_text(s)] if x]]
+    if k['peak_GB']:
+        z += ['Memory     game up to %.1f GB, graphics chip up to %.1f GB, swap up to %.1f GB, %d s under pressure' % (k['peak_GB'], k['device_GB'], k['swap_GB'], k['seconds_under_pressure']),
+              'Heat       level %d at most (0 = normal)' % s['thermal_max']]
+    else:
+        z.append('Memory     graphics chip up to %.1f GB. %s' % (k['device_GB'], nicht_gemessen(s)))
+    z += ['Power      '+x for x in [strom_text(s)] if x]
     if s['messages']:
         z += ['', 'Most frequent warnings and errors']+['%5d x %s' % (x['count'], x['text'][:120]) for x in s['messages'][:8]]
     return z

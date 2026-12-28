@@ -122,6 +122,8 @@ pub(crate) struct MetalPipeline {
     /// mac (`WINMAC_HAIR_ATOMIC64`): one of its programs keeps its locks for 64-bit image atomics while others
     /// have none: it draws in passes of its own (`crate::hair_atomic`).
     pub(crate) locks_alone: bool,
+    /// One of its programs finds title memory through the page table ([`finds_memory`]).
+    pub(crate) finds_memory: bool,
     /// Precomputed `crate::shader_replace::walks(&cs_hash)` so `list::metal::arguments_into`
     /// never locks a global `Mutex<HashMap<String, bool>>` on every compute dispatch.
     pub(crate) walks_rt: bool,
@@ -490,6 +492,7 @@ impl MetalPipeline {
             no_auto_barrier: false,
             ordered_cs: false,
             mid_no_auto_tier: 0,
+            finds_memory: false,
             walks_rt: false,
             static_samplers,
             overlay_src: Default::default(),
@@ -673,7 +676,7 @@ impl MetalPipeline {
             dump_compute(&shaders[0].hash, &c, host[0].0);
             let cs_hash = u64::from_str_radix(&shaders[0].hash, 16).unwrap_or(0);
             let begun = Instant::now();
-            let pipeline = m.compute_pipeline_tagged(&c, cs_hash);
+            let pipeline = m.compute_pipeline_tagged(&c, cs_hash, super::keep_bounds::keeps(shaders.iter().map(|s| s.hash.as_str())));
             step(|s| s.metal = begun.elapsed());
             return match pipeline {
                 Ok(p) => {
@@ -683,6 +686,7 @@ impl MetalPipeline {
                     }
                     let no_auto_barrier = stages.first().is_some_and(|(s, _)| s.early_compute_no_auto);
                     let mid_no_auto_tier = stages.first().map_or(0, |(s, _)| s.mid_compute_no_auto);
+                    let finds_memory = finds_memory(&layout, &stages);
                     let walks_rt = crate::shader_replace::walks(&shaders[0].hash);
                     let ordered_cs = ordered_after(cs_hash) || ordered_after_locks(cs_hash, host[0].0.view_marks);
                     Some(count_made(0, MetalPipeline {
@@ -703,6 +707,7 @@ impl MetalPipeline {
                     ordered_cs,
                     mid_no_auto_tier,
                     locks_alone: false,
+                    finds_memory,
                     walks_rt,
                     static_samplers: compute_samplers,
                     overlay_src: Default::default(),
@@ -787,12 +792,20 @@ impl MetalPipeline {
             .and_then(|s| u64::from_str_radix(&s.hash, 16).ok())
             .unwrap_or(0);
         let started = Instant::now();
-        let pipeline = m.render_pipeline_tagged(first, fragment, &targets, &inputs, r_hash);
+        let pipeline = m.render_pipeline_tagged(first, fragment, &targets, &inputs, r_hash, super::keep_bounds::keeps(shaders.iter().map(|s| s.hash.as_str())));
         step(|s| s.metal = started.elapsed());
         let pipeline = match pipeline {
             Ok(p) => p,
             Err(e) => {
                 tracing::warn!(error = %e, ?shaders, "metal: render pipeline refused");
+                // Why, if its mesh program hands on too much although it was linked, or because it could not be. A line
+                // of its own: the shader workshop reads the one above (`gruende.py`).
+                let over = is_mesh
+                    .then(|| super::over_metals_limit(winmac_shader::emit::mesh_outputs(stages[0].0.translated()?.dxil())))
+                    .flatten();
+                if let Some(over) = over {
+                    tracing::warn!(metal_bytes = over.metal_bytes(), "metal: its mesh program hands on more than 32768 bytes");
+                }
                 return refuse(2, "render pipeline", shaders);
             }
         };
@@ -855,6 +868,7 @@ impl MetalPipeline {
                 Made::default()
             },
             raster,
+            finds_memory: finds_memory(&layout, &stages),
             layout,
             locks_alone: stages.iter().any(|(s, _)| crate::hair_atomic::keeps_locks(&s.full_hash)),
             stages,
@@ -872,6 +886,15 @@ impl MetalPipeline {
             plans: Default::default(),
         }))
     }
+}
+
+/// Whether one of `stages`, bound by `layout`, reads title memory at addresses it computes, through the page table. That its
+/// interface has the table is not enough: a replacement (`crate::shader_replace`) keeps the interface of what it replaces.
+fn finds_memory(layout: &Layout, stages: &[(Arc<Shader>, Visibility)]) -> bool {
+    layout.stages.iter().zip(stages).any(|(bound, (s, _))| {
+        (bound.memory.is_some() || bound.memory_dirty.is_some())
+            && s.translated().is_none_or(|t| crate::shader_replace::binds_page_table(t.dxil()))
+    })
 }
 
 /// `WINMAC_METAL_TARGET_FORMATS=0`: a draw into targets of other colour formats than its pipeline's goes with the

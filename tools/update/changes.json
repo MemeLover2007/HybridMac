@@ -1,4 +1,18 @@
 {"v": 1, "updates": [
+ {"id": "2026-12-28-4",
+  "changes": [
+   {"text": "M1 to M4: a value once set in the Terminal (\"alias 1\") no longer turns off part of what we do against hangs.", "chips": ["M1", "M2", "M3", "M4"]}],
+  "recommended": {"chips": ["M1", "M2", "M3", "M4"], "why": "It may end the stops of the graphics chip, and a value once set with \"alias\" no longer turns that off. Not proven yet, tell us."}},
+ {"id": "2026-12-28-3",
+  "changes": [
+   {"text": "M1 to M4: what we suspect of stopping the graphics chip is gone. Not proven yet, tell us.", "chips": ["M1", "M2", "M3", "M4"]},
+   {"text": "Pictures that stood still for four seconds should be gone.", "chips": "all"},
+   {"text": "Hair, leaves and fences hold up the chip less. Click Make native once.", "chips": ["M3", "M4", "M5"]},
+   {"text": "M5: textures are as sharp as the game asks for.", "chips": ["M5"]},
+   {"text": "The bright glare in dark cutscenes should be gone.", "chips": "all"},
+   {"text": "The mouse beside a controller can be switched off.", "chips": "all"},
+   {"text": "A log with a dropout says much more. Please share it.", "chips": "all"}],
+  "recommended": {"chips": "all", "why": "M1 to M4: it may end the stops of the graphics chip. Every chip: pictures should no longer stand still for four seconds."}},
  {"id": "2026-12-28-2",
   "changes": [
    {"text": "The game starts in English now. A save you import brings its own language along.", "chips": "all"}],

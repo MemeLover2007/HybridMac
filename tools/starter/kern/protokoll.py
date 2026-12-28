@@ -2,7 +2,7 @@
 # SPDX-FileCopyrightText: 2026 bobaknabe (https://github.com/TheHandsomeShr3k). Additional terms: NOTICE
 """Session log: Aus dem Laufordner eines Starts wird eine einzige ZIP-Datei zum Ansehen und Weitergeben.
    summary.txt, summary.json, seconds.csv, frames.csv (ab Medium), threads.csv und buffers.csv (High), game.log, crash/
-Mit `speedlog on` dazu gpu-times.txt (zeittafel.py). Alles Persoenliche ist vorher ersetzt (privat.py). Verschickt wird nichts, ausser jemand klickt auf "Upload"."""
+Mit `speedlog on` dazu gpu-times.txt (zeittafel.py), mit `hanglog on` hangs/. Alles Persoenliche ist vorher ersetzt (privat.py). Verschickt wird nichts, ausser jemand klickt auf "Upload"."""
 import collections
 import contextlib
 import csv
@@ -16,6 +16,7 @@ import stat
 import subprocess as sp
 import time
 import zipfile
+from bisect import bisect_right
 from pathlib import Path
 
 from . import bericht, optionen as o, original, privat, profile, rohlog, umgebung, wache, zeittafel
@@ -28,15 +29,23 @@ MENGE = 10
 STUNDEN = 72            # so lange bleibt ein Log dieser oder einer spaeteren Fassung liegen (verfallen). Fuer alle anderen gilt nur MENGE
 NAME = re.compile(r'(?:hybridmac|winmac)-log-(\d{8}-\d{6})-[a-z]+-[a-z]+\.zip')      # vor dem 26.12.2026 hiessen sie winmac-log
 BERICHT = 'crash/'      # hier liegen im Paket die Absturzberichte von macOS
+HAENGER = 'hangs/'      # und hier, was die Bruecke zu den Auftraegen schrieb, in denen die Grafikkarte stand (tools/metal/bridge/hang-dump.h)
+HANG_JE, HANG_ALLE = 2**20, 16*2**20        # Zeichen. In der Welt hat ein Auftrag 120.000 bis 540.000 (M5 Pro), und gepackt bleibt davon ein Fuenftel
+MITGABE = re.compile(r'(?m)^(call \d+ \|.*\| )([0-9a-f]{2,})$')
 LAUF = re.compile(r'\d{8}-\d{6}-\d{6}_[A-Za-z]+_\d+')
 RUCKELER_MS = 50
 HITCH = re.compile(rb'metal hitch: .*? frame=(\d+) ms=(\d+) guard_wait_ms=(\d+) submit_ms=(\d+) gpu_ms=(\d+) upload_ms=(\d+) '
                    rb'new_pipelines=\[([\d, ]+)\]')
+# Ein Faden des Spiels stand still, bis eine Pipeline da war oder die Zeit dafuer um (pipeline/make.rs, say_wait). made=false: Danach fehlte sie noch
+GEWARTET = re.compile(rb'waited for a pipeline \(WINMAC_PIPELINE_WAITS\) frame=(\d+) waited_ms=([\d.]+) made=(true|false)')
+UHR = re.compile(rb'(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{6})?)Z ')
 UEBERSETZT = re.compile(rb'shader translated .*?cached=false')
 ZEIT = re.compile(rb'^\S+T\S+Z\s+(WARN|ERROR)\s+(.*)')
 FUENFER = re.compile(rb'metal frame summary frame=(\d+) fps=([\d.]+)')
 GERAET = re.compile(rb'memory at periodic: device ([\d.]+) GiB')
 ZAHL = re.compile(r'\b0x[0-9a-f]+\b|\b(?=[a-f]*\d)[0-9a-f]{8,}\b|\d+')
+# Warum die Karte einen Auftrag beendet hat: die Nummer hinter der 0 am Ende seiner Zeile (tools/metal/bridge/error-reason.h, er_name)
+GRUND = {2: 'timeout', 3: 'hang', 4: 'submissions ignored', 5: 'innocent victim', 8: 'out of memory', 9: 'invalid resource', 11: 'page fault', 14: 'impacting interactivity'}
 TON = re.compile(rb'audio watch: [\d.]+ s; mixer [\d.]+ blocks/s, (\d+) missing, longest gap ([\d.]+)')
 
 
@@ -49,18 +58,24 @@ class Auftraege:
         self.offen, self.enden, self.bilder, self.erzeugt = [], collections.deque(), [], []
         self.erste, self.letzte = {}, collections.deque(maxlen=5000)
         self.vorher, self.luecken = None, []        # Luecken: [letztes Bild davor, erstes danach]
-        self.fehler = 0         # Auftraege, die die Grafikkarte mit einem Fehler beendet hat
+        self.fehler, self.gruende = 0, collections.Counter()        # Auftraege, die die Grafikkarte mit einem Fehler beendet hat, und warum
 
     def zeile(self, z):
+        w = z.split()
+        if len(w) not in (8, 9):        # 9: Hinter der 0 eines Fehlers steht noch der Grund (0: nicht gesagt)
+            return
+        art = w[1]
         try:
-            _, art, bild, gab, an, aus, _, gut = z.split()
-            bild, gab, an, aus = int(bild), int(gab), int(an), int(aus)
+            bild, gab, an, aus, gut, grund = map(int, [*w[2:6], *w[7:], 0][:6])
         except ValueError:
             return
-        self.fehler += gut == b'0'
+        if not gut:
+            self.fehler += 1
+            if grund:
+                self.gruende[GRUND.get(grund, 'reason %d' % grund)] += 1
         if aus < an or not an:
             return
-        self.letzte.append((art.decode(), bild, gab, an, aus, int(gut)))
+        self.letzte.append((art.decode(), bild, gab, an, aus, gut))
         self.offen.append((an, aus))
         e = self.erste.setdefault(bild, [gab, an, 0])
         e[0], e[1], e[2] = min(e[0], gab), min(e[1], an), e[2]+1
@@ -103,15 +118,24 @@ class Auftraege:
         self.offen, self.erste, self.erzeugt, self.vorher = [], {}, [], None
 
 
-def ursache(ms, gpu, hoch, neu, uebersetzt):
-    """Warum ein Bild lange brauchte, nach dem, was unser Programm dazu schreibt."""
+def uhr(z):
+    """Wann unser Programm diese Zeile schrieb, in ms"""
+    m = UHR.match(FARBE.sub(b'', z))
+    return dt.datetime.fromisoformat(m[1].decode()+'+00:00').timestamp()*1e3 if m else None
+
+
+def ursache(ms, gpu, hoch, neu, uebersetzt, gewartet=0.):
+    """Warum ein Bild lange brauchte, nach dem, was unser Programm dazu schreibt. `uebersetzt`: So viele Shader wurden in diesem Bild fertig, `gewartet`: So lange stand davor ein
+    Faden des Spiels still, weil eine Pipeline fehlte. Das zaehlt nur, wo sonst nichts zu sehen ist, und wie beim Laden erst ab drei Zehnteln des Bildes."""
     if uebersetzt:
         return 'new shader'
     if neu:
         return 'new pipeline'
     if hoch >= ms*.3:
         return 'loading'
-    return 'graphics chip' if gpu >= ms*.7 else 'processor or loading'
+    if gpu >= ms*.7:
+        return 'graphics chip'
+    return 'waiting for a pipeline' if gewartet >= ms*.3 else 'processor or loading'
 
 
 def protokoll_lesen(quelle, ziel, sauber, grenze):
@@ -119,7 +143,9 @@ def protokoll_lesen(quelle, ziel, sauber, grenze):
     `grenze`: (Anfang, Ende) in Bytes, die vom Text bleiben, wenn er laenger ist."""
     a, zeiten, hitch, meldungen, ton = Auftraege(), zeittafel.Sammler(), {}, collections.Counter(), dict(missing=0, longest_gap_ms=0.)
     kurz = {}       # Meldung ohne ihre Zahlen -> wie sie im Paket steht. Gesaeubert, bevor sie gekuerzt wird: Ein halber Pfad waere keiner mehr
-    neu, uebersetzt, geraet, fuenfer, fehlt = 0, 0, 0., [], 0.
+    gewartet = {}   # Bild, in dem es begann -> (wie oft auf eine Pipeline gewartet wurde, das laengste Mal in ms, wie oft sie danach noch fehlte)
+    still = collections.defaultdict(list)       # und jedes Mal: wann es zu Ende war, und wie lange
+    neu, uebersetzt, geraet, fuenfer, fehlt = 0, [], 0., [], 0.       # uebersetzt: wann jeder Shader fertig war, der nicht aus dem Speicher kam
     text, laenge, schwanz, ausgelassen, ab = [], 0, collections.deque(), 0, None
     with quelle.open('rb') as h, ziel.open('w', encoding='utf-8') as aus:
         def schreiben(stueck):
@@ -142,14 +168,21 @@ def protokoll_lesen(quelle, ziel, sauber, grenze):
                 if m:
                     ms, _, gab, gpu, hoch = map(int, m.groups()[1:6])
                     neu = sum(map(int, m[7].split(b',')))
-                    hitch[int(m[1])] = (ms, gpu, ursache(ms, gpu, hoch, neu, uebersetzt), neu)
-                    uebersetzt = 0
+                    hitch[int(m[1])] = ms, gpu, hoch, neu, uhr(z)
+            elif b'waited for a pipeline' in z:
+                m, bis = GEWARTET.search(FARBE.sub(b'', z)), uhr(z)
+                if m:           # ohne Nummer gehoert es zu keinem Bild
+                    oft, laengste, offen = gewartet.get(int(m[1]), (0, 0., 0))
+                    gewartet[int(m[1])] = oft+1, max(laengste, float(m[2])), offen+(m[3] == b'false')
+                    if bis:
+                        still[int(m[1])].append((bis, float(m[2])))
             elif b'metal frame summary' in z:
                 m = FUENFER.search(FARBE.sub(b'', z))
                 if m and int(m[1]) > wache.GELADEN:
                     fuenfer.append(float(m[2]))
             elif b'shader translated' in z:
-                uebersetzt += bool(UEBERSETZT.search(FARBE.sub(b'', z)))
+                if UEBERSETZT.search(FARBE.sub(b'', z)):
+                    uebersetzt.append(uhr(z) or 0.)
             elif b'memory at periodic' in z:
                 m = GERAET.search(z)
                 geraet = max(geraet, float(m[1])) if m else geraet
@@ -183,8 +216,15 @@ def protokoll_lesen(quelle, ziel, sauber, grenze):
         schwanz = list(schwanz)
         for i in range(0, len(schwanz), 4096):
             schreiben(schwanz[i:i+4096])
-    return dict(bilder=a.schluss(), letzte=list(a.letzte), hitch=hitch, meldungen=meldungen, ton=ton, geraet_GB=geraet, fuenfer=fuenfer, luecken=a.luecken, fehlt_MB=fehlt,
-                fehler=a.fehler, schneller_ab=ab, zeiten=zeiten)
+    # Erst jetzt, denn die Zeile vom Warten steht vor oder nach der vom Ruckler. Aufgehalten hat es das Bild, das danach als naechstes kam, und das sagt die Uhr. Die Nummer in
+    # seiner Zeile ist die, als es begann: Manchmal war das noch ein Bild davor, und manchmal rechnete das Spiel anderswo schon am naechsten
+    def hielt_auf(b, ms, bis):
+        return max((dauer for n in (b-1, b, b+1) for ende, dauer in still.get(n, ()) if bis and bis-ms < ende <= bis), default=0.)
+    uebersetzt.sort()       # mehrere Faeden schreiben ihre Zeilen
+    im_bild = lambda ms, bis: bisect_right(uebersetzt, bis)-bisect_right(uebersetzt, bis-ms) if bis else 0
+    hitch = {b: (ms, gpu, ursache(ms, gpu, hoch, neu, im_bild(ms, bis), hielt_auf(b, ms, bis)), neu) for b, (ms, gpu, hoch, neu, bis) in hitch.items()}
+    return dict(bilder=a.schluss(), letzte=list(a.letzte), hitch=hitch, gewartet=gewartet, meldungen=meldungen, ton=ton, geraet_GB=geraet, fuenfer=fuenfer, luecken=a.luecken, fehlt_MB=fehlt,
+                fehler=a.fehler, gruende=a.gruende, schneller_ab=ab, zeiten=zeiten)
 
 
 def tafel(p):
@@ -236,7 +276,7 @@ def sekunden(run, bilder, anfang, luecken=()):
 
 SEKUNDEN = ('t_s fps worst_ms gpu_busy_pct memory_GB swap_GB compressed_GB pressure thermal game_cores other_cores cpu_busy_pct '
             'game_cpu_mhz game_fast_core_pct game_cpu_W gpu_mhz gpu_active_pct gpu_W generated_fps').split()
-BILDER = 'frame t_s interval_ms gpu_busy_ms gpu_idle_ms queue_ms buffers cause generated'.split()
+BILDER = 'frame t_s interval_ms gpu_busy_ms gpu_idle_ms queue_ms buffers cause generated pipeline_wait_ms pipeline_waits_open'.split()
 
 
 def kennzahlen(bilder, fuenfer=(), ziel=30, ab=None):
@@ -312,8 +352,8 @@ def zusammenfassung(run, orte, d, notiz):
     e = json.loads((run/'env.json').read_text(encoding='utf-8')) if (run/'env.json').is_file() else {}
     schalter = {k: v if k != 'WINMAC_SHADER_REPLACE' else '%d programs' % (v.count(',')+1) for k, v in sorted(e.items())
                 if k.startswith(('WINMAC_', 'MTL_', 'WINE', 'SDL_', 'ROSETTA'))}
-    hitch = sorted(((ms, bild, gpu, warum, neu) for bild, (ms, gpu, warum, neu) in d['hitch'].items() if ms >= RUCKELER_MS), reverse=True)
-    geladen = [x for x in hitch if (strecke[0][0] <= x[1] <= strecke[-1][0] if strecke else x[1] > wache.GELADEN)]
+    zaehlt = lambda bild: strecke[0][0] <= bild <= strecke[-1][0] if strecke else bild > wache.GELADEN
+    geladen = sorted(((ms, bild, gpu, warum, neu) for bild, (ms, gpu, warum, neu) in d['hitch'].items() if ms >= RUCKELER_MS and zaehlt(bild)), reverse=True)
     ziel = 30 if (end.get('belege') or {}).get('frame_rate') is False else bericht.ziel(wahl)       # eine Grenze, die nie stieg, hat nichts gebremst
     messung = bericht.zaehlen(strecke, takte(run), ziel) if strecke else {} if bench else bericht.messen(d['bilder'], takte(run), ziel)
     return dict(
@@ -326,9 +366,10 @@ def zusammenfassung(run, orte, d, notiz):
         output=angaben.get('ausgabe'), upscaler=p.get('skalierer', ''), fsr4_measured=str(angaben.get('fsr4_gemessen') or ''), confirmed_by_log=end.get('belege') or {},
         performance=werte(strecke, ziel) if strecke else kennzahlen(d['bilder'], d['fuenfer'], ziel, d.get('schneller_ab')), benchmark=messung,
         benchmark_run=dict(bench, finished=bool(strecke), front_pct=(end.get('benchmark') or {}).get('vorn_pct')) if bench else {},
-        gpu_errors=d['fehler'], left_out_MB=round(d['fehlt_MB'], 1), slowed_down=end.get('gebremst') or {},
+        gpu_errors=d['fehler'], gpu_error_reasons=dict(d['gruende'].most_common()), left_out_MB=round(d['fehlt_MB'], 1), slowed_down=end.get('gebremst') or {},
         stutters=dict(over_ms=RUCKELER_MS, count=len(geladen), by_cause=dict(collections.Counter(x[3] for x in geladen).most_common()),
-                      worst=[dict(zip(('ms', 'frame', 'gpu_ms', 'cause', 'new_pipelines'), x)) for x in geladen[:20]])
+                      worst=[dict(zip(('ms', 'frame', 'gpu_ms', 'cause', 'new_pipelines'), x)) for x in geladen[:20]],
+                      pipeline_waits=warten([x for b, x in d['gewartet'].items() if zaehlt(b)], schalter.get('WINMAC_PIPELINE_WAITS', '')))
         if wahl['log'] == 'on' and wahl['log_level'] != 'low' else {},
         audio=d['ton'] if wahl['log'] == 'on' and wahl['log_level'] != 'low' else {},
         memory=dict(peak_GB=gross('peak_B'), swap_GB=gross('swap_B'), device_GB=d['geraet_GB'],
@@ -338,6 +379,14 @@ def zusammenfassung(run, orte, d, notiz):
         guard=dict(confirmed=bool(p.get('schutz')), longest_gap_s=w.get('laengste_pause_s'), finished_buffers=w.get('auftraege'), dropouts_survived=w.get('weiter', 0), without_rays=bool(w.get('ohne_strahlen')), at_the_end=bool(w.get('zuletzt')),
                    step=angaben.get('vorsicht'), trial=angaben.get('versuch') or ''),
         messages=[dict(count=n, text=t) for t, n in d['meldungen'].most_common(40)], switches=schalter)
+
+
+def warten(gewartet, ab):
+    """Wie oft das Spiel auf eine Pipeline wartete, von `ab` ms an. Ohne diesen Schalter schreibt das Programm es nicht, dann ist es unbekannt und nicht 0. Mehrere
+    Faeden warten oft zugleich, darum gibt es keine Summe der Zeiten. `open`: Danach gab es noch kein Ergebnis, ob sie je kam, steht hier nicht."""
+    if not ab.isdigit() or not int(ab):
+        return {}
+    return dict(from_ms=int(ab), count=sum(x[0] for x in gewartet), frames=len(gewartet), longest_ms=max((x[1] for x in gewartet), default=0.), open=sum(x[2] for x in gewartet))
 
 
 def ohne_namen(fremdlast):
@@ -364,11 +413,15 @@ def als_text(s):
     if s['guard'].get('dropouts_survived'):
         z.append('Dropouts   %d of the graphics chip, %s%s' % (
             s['guard']['dropouts_survived'], 'the last one right before the game was quit' if s['guard'].get('at_the_end') else 'the game went on', ', from one on without ray tracing' if s['guard'].get('without_rays') else ''))
+    z += ['GPU errors '+x for x in [bericht.fehler_text(s)] if x]
     vorsicht = umgebung.stufe_text(s['guard'].get('step'), s['switches'])
     if vorsicht:
         z.append('Precaution '+vorsicht)
     if umgebung.mit_hanglog(s['switches']):
         z.append('Hang log   on, it costs '+umgebung.HANGLOG_KOSTET)
+    if s.get('hang_files'):
+        z.append('Hang files %d in %s, one for each order the graphics chip stood in or lost%s' % (
+            s['hang_files']['files'], HAENGER, ', %d more did not fit' % s['hang_files']['left_out'] if s['hang_files']['left_out'] else ''))
     if s.get('speed_log'):
         z.append('Speed log  on, it costs %s; %s' % (umgebung.SPEEDLOG_KOSTET, zeittafel.verweis(s['speed_log'])))
     versuch = umgebung.versuch_text(s['guard'].get('trial'), s['switches'])
@@ -400,12 +453,18 @@ def als_text(s):
         z.append('  A long session: %.0f MB from the middle of its log were left out, so these numbers are from its beginning and its end.' % s['left_out_MB'])
     if st:
         z.append('Stutters over %d ms: %d%s' % (st['over_ms'], st['count'], ' ('+', '.join('%s %d' % x for x in st['by_cause'].items())+')' if st['count'] else ''))
+        w = st.get('pipeline_waits') or {}
+        if w.get('count'):
+            z.append('  Waits for a pipeline of %d ms or more: %d in %d frames, the longest %.1f ms%s' % (
+                w['from_ms'], w['count'], w['frames'], w['longest_ms'], '. After %d of them it was still not there' % w['open'] if w['open'] else ''))
     if s['audio']:
         z.append('Audio: %d missing blocks, longest gap %.1f ms' % (s['audio']['missing'], s['audio']['longest_gap_ms']))
     k = s['memory']
-    z.append('Memory: game up to %.1f GB, graphics chip up to %.1f GB, swap up to %.1f GB, %d s under pressure' % (
-        k['peak_GB'], k['device_GB'], k['swap_GB'], k['seconds_under_pressure']))
-    z.append('Heat level of macOS: %d at most (0 = normal)' % s['thermal_max'])
+    if k['peak_GB']:
+        z += ['Memory: game up to %.1f GB, graphics chip up to %.1f GB, swap up to %.1f GB, %d s under pressure' % (
+            k['peak_GB'], k['device_GB'], k['swap_GB'], k['seconds_under_pressure']), 'Heat level of macOS: %d at most (0 = normal)' % s['thermal_max']]
+    else:
+        z.append('Memory: graphics chip up to %.1f GB. %s' % (k['device_GB'], bericht.nicht_gemessen(s)))
     z += ['Power: '+t for t in [bericht.strom_text(s)] if t]
     ohne = [o.NACH_ID[n].titel for n, ok in s['confirmed_by_log'].items() if not ok and n in o.NACH_ID]
     if ohne:
@@ -426,6 +485,20 @@ def absturzberichte(run, start, end):
     return gefunden[:5]
 
 
+def haenger(run):
+    """({Name im Paket: Text}, wie viele nicht mehr hineinpassten). Zuerst die verlorenen Auftraege, der fruehste vorn: Er ist meist der, an dem es lag. Am Ende einer Zeile steht,
+    was das Spiel seinem Programm mitgab. Das ist aus dem Spiel, darum kommt nur mit, wie viel es war."""
+    da = [p for p in (run/umgebung.HANG).glob('hang-*.txt') if stat.S_ISREG(p.lstat().st_mode)]      # nie ein Link
+    texte, frei = {}, HANG_ALLE
+    for p in sorted(da, key=lambda p: (b': LOST, error ' not in p.read_bytes(), int(re.sub(r'\D', '', p.name) or 0), p.name)):
+        t = MITGABE.sub(lambda m: '%s%d bytes' % (m[1], len(m[2])//2), p.read_text(encoding='utf-8', errors='replace'))
+        if len(t) > HANG_JE:
+            t = '%s\n(%d characters left out)\n%s' % (t[:HANG_JE*3//4], len(t)-HANG_JE, t[-HANG_JE//4:])
+        if len(t) <= frei:
+            texte[HAENGER+p.name], frei = t, frei-len(t)
+    return texte, len(da)-len(texte)
+
+
 def packen(run, orte, notiz=''):
     """Die ZIP-Datei zu einem Laufordner. Rueckgabe: Angaben fuer die Anzeige."""
     muss((run/'Spiel.log').is_file() and (run/'Start.json').is_file(), 'This session left no log behind.')
@@ -441,17 +514,20 @@ def packen(run, orte, notiz=''):
     text = tmp.with_name(tmp.name+'.log')
     anfang = start.get('monotonic_ns') or 0
     mehr_als_low = wahl['log'] == 'on' and wahl['log_level'] != 'low'
+    texte, zu_viele = haenger(run)
     try:
         for grenze in ((10*2**20, 40*2**20), (3*2**20, 9*2**20), (2**20, 2*2**20)):
             d = protokoll_lesen(run/'Spiel.log', text, sauber, grenze)
             s = zusammenfassung(run, orte, d, sauber(notiz.strip()[:2000]))
+            if texte:
+                s['hang_files'] = dict(files=len(texte), left_out=zu_viele)
             tafel_text = zeittafel.anfuegen(s, d['zeiten'], d['bilder'])
             teile = {'summary.txt': als_text(s), 'summary.json': json.dumps(s, ensure_ascii=False, indent=1)+'\n',
                      'seconds.csv': tabelle(SEKUNDEN, sekunden(run, d['bilder'], anfang, d['luecken']))}
             if tafel_text:
                 teile[zeittafel.DATEI] = tafel_text
             if mehr_als_low:
-                teile['frames.csv'] = tabelle(BILDER, ([b, round((t-anfang)/1e9, 3)]+[round(x, 2) for x in werte]+[menge, d['hitch'].get(b, ('', '', ''))[2], dazu]
+                teile['frames.csv'] = tabelle(BILDER, ([b, round((t-anfang)/1e9, 3)]+[round(x, 2) for x in werte]+[menge, d['hitch'].get(b, ('', '', ''))[2], dazu, *d['gewartet'].get(b, ('', '', ''))[1:]]
                                                        for b, t, *werte, menge, dazu in d['bilder']))
             if wahl['log'] == 'on' and wahl['log_level'] == 'high':
                 teile['threads.csv'] = faeden(run)
@@ -459,6 +535,7 @@ def packen(run, orte, notiz=''):
                                                ([a, b, *(round((x-anfang)/1e9, 5) for x in (g, an, aus)), ok] for a, b, g, an, aus, ok in d['letzte']))
             for p in absturzberichte(run, start, end):
                 teile[BERICHT+re.sub(r'[^\w.-]', '_', p.name)] = p.read_text(encoding='utf-8', errors='replace')[:4*2**20]
+            teile.update(texte)
             for name in ('Wache.txt', 'Monitor.log'):
                 if (run/name).is_file() and (run/name).stat().st_size:
                     teile[{'Wache.txt': 'guard.txt', 'Monitor.log': 'wine.txt'}[name]] = (run/name).read_text(encoding='utf-8', errors='replace')[-2**20:]

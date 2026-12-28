@@ -263,7 +263,7 @@ fn pc_buttons(classic: bool, driving: bool) -> impl Iterator<Item = (u8, u32)> {
 /// mac: a pad's buttons and the PC layout's keys for them on foot, for the Controls page: the title's own hints only
 /// show the buttons, or one key of each. With the letters of this Mac's keyboard. Empty without that layout.
 pub(crate) fn button_keys() -> Vec<(&'static str, String)> {
-    if pc_keymap_enabled() { keys_of_buttons(controls::classic_scheme(), scan_code) } else { Vec::new() }
+    if pc_keymap_enabled() { keys_of_buttons(controls::classic_scheme(), mouse_plays(), scan_code) } else { Vec::new() }
 }
 
 /// Where the key with this letter lies.
@@ -311,7 +311,8 @@ fn letter_there(us: u8, scan_code: impl Fn(u8) -> u32) -> Option<u8> {
     (b'A'..=b'Z').find(|&vk| us_key(&KeyState { scan_code: scan_code(vk), virtual_key: vk, ..Default::default() }) == us)
 }
 
-pub(crate) fn keys_of_buttons(classic: bool, scan_code: impl Fn(u8) -> u32) -> Vec<(&'static str, String)> {
+/// `mouse`: with what the mouse does.
+pub(crate) fn keys_of_buttons(classic: bool, mouse: bool, scan_code: impl Fn(u8) -> u32) -> Vec<(&'static str, String)> {
     const NAMES: [(u8, &str); 8] =
         [(0x1B, "Esc"), (0xA0, "Shift"), (0xA1, "Shift"), (0x20, "Space"), (0x0D, "Return"), (0xA2, "Control"), (0x08, "Delete"), (0x09, "Tab")];
     // Where this keyboard has a sign, the place is named by the letter of a US one.
@@ -330,18 +331,20 @@ pub(crate) fn keys_of_buttons(classic: bool, scan_code: impl Fn(u8) -> u32) -> V
         [Some(switch), Some(gas), Some(brake)] => format!("{switch}: {gas} gas, {brake} brake"),
         _ => "US G: W gas, S brake".to_owned(),
     };
+    let and = |keys: String, wheel: &str| if mouse { format!("{keys}, mouse wheel {wheel}") } else { keys };
+    let or = |button: &str, key: u8| if mouse { format!("{button} mouse button, {}", letter(key)) } else { letter(key) };
     vec![
         ("A", keys(A)),
         ("B", keys(B)),
         ("X", keys(X)),
         ("Y", keys(Y)),
         ("LS", keys(LEFT_STICK)),
-        ("RS", keys(RIGHT_STICK) + ", middle mouse button"),
+        ("RS", keys(RIGHT_STICK) + if mouse { ", middle mouse button" } else { "" }),
         ("D-pad", "Arrow keys".to_owned()),
-        ("LB", keys(LEFT_SHOULDER) + ", mouse wheel down"),
-        ("RB", keys(RIGHT_SHOULDER) + ", mouse wheel up"),
-        ("LT", "Right mouse button, ".to_owned() + &letter(b'U')),
-        ("RT", "Left mouse button, ".to_owned() + &letter(b'O')),
+        ("LB", and(keys(LEFT_SHOULDER), "down")),
+        ("RB", and(keys(RIGHT_SHOULDER), "up")),
+        ("LT", or("Right", b'U')),
+        ("RT", or("Left", b'O')),
         ("View", keys(VIEW)),
         ("Menu", keys(MENU)),
         ("In a car", in_a_car),
@@ -406,11 +409,12 @@ impl Driving {
         self.pad_held = pressed;
     }
 
-    fn lines(&self) -> &'static [&'static str] {
-        if self.on {
-            &["Driving keys: W gas, S brake, Space handbrake, left mouse button shoots", "G or getting out (F) brings the walking keys back"]
-        } else {
-            &["Walking keys"]
+    /// `mouse`: whether it plays ([`mouse_plays`]).
+    fn lines(&self, mouse: bool) -> &'static [&'static str] {
+        match (self.on, mouse) {
+            (true, true) => &["Driving keys: W gas, S brake, Space handbrake, left mouse button shoots", "G or getting out (F) brings the walking keys back"],
+            (true, false) => &["Driving keys: W gas, S brake, Space handbrake, Q shoots", "G or getting out (F) brings the walking keys back"],
+            (false, _) => &["Walking keys"],
         }
     }
 }
@@ -456,6 +460,18 @@ fn pc_keymap_enabled() -> bool {
         }
         pc
     })
+}
+
+/// mac: what a value of `WINMAC_MOUSE_PAD` says: whether the mouse plays. With `pointer` it does not, but a click into the
+/// picture hides the pointer all the same (metal-bridge.sh), and F8 gives it back. With 0 the pointer is left alone too.
+fn mouse_plays_says(value: Option<&str>) -> bool {
+    !value.is_some_and(|v| matches!(v.trim(), "0" | "off" | "false" | "pointer"))
+}
+
+/// mac: whether the mouse and the trackpad play (`WINMAC_MOUSE_PAD`, on without it).
+fn mouse_plays() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| mouse_plays_says(std::env::var("WINMAC_MOUSE_PAD").ok().as_deref()))
 }
 
 fn steer_ramp_enabled() -> bool {
@@ -625,6 +641,10 @@ trait Source: Send {
     /// Virtual-gamepad input from the host mouse (right stick look + triggers).
     fn mouse_pad(&mut self) -> PadState {
         PadState::default()
+    }
+    /// mac: whether a click has hidden the pointer; asked after `mouse_pad`.
+    fn pointer_hidden(&self) -> bool {
+        false
     }
     /// mac: the title reads its pad every `_us` microseconds now; said before `mouse_pad`.
     fn frame(&mut self, _us: u64) {}
@@ -915,6 +935,8 @@ struct State {
     /// The keyboard's player was told: with the first key how to begin, with the mouse how the pointer comes back, with
     /// the key for getting in how to drive.
     told: [bool; 3],
+    /// mac: whether the mouse plays ([`mouse_plays`]).
+    mouse: bool,
     /// Per-device post-F10 menu release guard.
     menu_release: dualsense::MenuRelease,
     view: view::ViewKeys,
@@ -985,6 +1007,7 @@ impl Hub {
                 notice: Notice::default(),
                 guide: guide::Guide::from_env(),
                 told: [false; 3],
+                mouse: mouse_plays(),
                 menu_release: dualsense::MenuRelease::default(),
                 view: view::ViewKeys::default(),
             }),
@@ -1049,7 +1072,7 @@ impl Hub {
     /// Reads the host once; device callbacks run on the calling thread.
     fn poll(&self) {
         let frame = self.state().mac.frame();
-        let (pads, keys, script_keys, mouse, scripted) = {
+        let (pads, keys, script_keys, mouse, hidden, scripted) = {
             let mut source = lock(&self.source);
             let mut pads: [_; PADS] = std::array::from_fn(|slot| source.pad(slot));
             source.rescue(&mut pads);
@@ -1057,11 +1080,12 @@ impl Hub {
             let script_keys = source.script_keys();
             source.frame(frame);
             let mouse = source.mouse_pad();
+            let hidden = source.pointer_hidden();
             #[cfg(any(test, feature = "diagnostics"))]
             let scripted = source.scripted_keys();
             #[cfg(not(any(test, feature = "diagnostics")))]
             let scripted: [KeyState; 0] = [];
-            (pads, keys, script_keys, mouse, scripted)
+            (pads, keys, script_keys, mouse, hidden, scripted)
         };
         // The settings menu's share: while it takes the input
         // The title gets pads at rest and no keys.
@@ -1070,6 +1094,7 @@ impl Hub {
         let mut mouse = if taken { PadState::default() } else { mouse };
         let events = {
             let mut state = self.state();
+            state.pointer(hidden, now());
             state.menu_release.filter(taken, &mut pads, &mut keys, &mut mouse);
             // Where the title's choice of camera is not known, the chord stays the title's.
             if crate::first_person::available() {
@@ -1252,16 +1277,18 @@ impl State {
         let on = |key: u8| host.iter().any(|k| us_key(k) == key);
         if self.driving.step(on(b'G'), on(b'F')) {
             self.told[2] = true;
-            self.notice.say(self.driving.lines(), now);
+            self.notice.say(self.driving.lines(self.mouse), now);
         } else if self.told[0] && !self.told[2] && self.notice.until == 0 && on(b'F') {
             // Not with the very first key, which has its own lines below.
             self.told[2] = true;
-            self.notice.say(&["In a car press G: W is gas, S brakes, Space is the handbrake", "Without G the left mouse button or O is gas, the right one or U brakes"], now);
+            let without = if self.mouse { "Without G the left mouse button or O is gas, the right one or U brakes" } else { "Without G O is gas and U brakes" };
+            self.notice.say(&["In a car press G: W is gas, S brakes, Space is the handbrake", without], now);
         }
         let mut kb = fallback_with(&host, Keymap::Pc { classic, driving: self.driving.on });
         if !self.told[0] && kb != PadState::default() {
             self.told[0] = true;
-            self.notice.say(&["Click into the game once, then the mouse moves the camera", KEYS_ARE_THERE], now);
+            let lines = ["Click into the game once, then the mouse moves the camera", KEYS_ARE_THERE];
+            self.notice.say(&lines[usize::from(!self.mouse)..], now);
         }
         if steer_ramp_enabled() {
             let dt_s = if self.last_steer_us != 0 {
@@ -1296,6 +1323,15 @@ impl State {
             self.notice.say(&["The mouse moves the camera, and F8 (fn+F8) gives the pointer back", KEYS_ARE_THERE], now);
         }
         mouse
+    }
+
+    /// mac: a click into the picture has hidden the pointer (`hidden`). Where the mouse plays, its first move says how the
+    /// pointer comes back. Where it does not, nothing else would.
+    fn pointer(&mut self, hidden: bool, now: u64) {
+        if hidden && !self.mouse && !self.told[1] {
+            self.told[1] = true;
+            self.notice.say(&["The mouse does nothing here, and F8 (fn+F8) gives the pointer back"], now);
+        }
     }
 
     /// Records a device's state: a reading when it changed, callbacks when
@@ -2033,13 +2069,12 @@ mod host {
     }
 
     impl MousePad {
-        /// `WINMAC_MOUSE_PAD` (on unless 0): mouse look and buttons on the
+        /// `WINMAC_MOUSE_PAD` ([`mouse_plays`]): mouse look and buttons on the
         /// keyboard's stand-in pad.
         fn enabled() -> bool {
             static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
             *ON.get_or_init(|| {
-                let on = !std::env::var("WINMAC_MOUSE_PAD")
-                    .is_ok_and(|v| matches!(v.trim(), "0" | "off" | "false"));
+                let on = mouse_plays();
                 if on {
                     tracing::info!(
                         sens = Self::sensitivity(),
@@ -2047,6 +2082,8 @@ mod host {
                         keymap = if pc_keymap_enabled() { "pc" } else { "legacy" },
                         "mouse-to-gamepad look enabled (WINMAC_MOUSE_PAD): click game window to capture cursor, LMB=RT, RMB=LT, MMB=R3, Scroll=LB/RB, F8 or Option+Esc releases"
                     );
+                } else {
+                    tracing::info!("the mouse does nothing in the game (WINMAC_MOUSE_PAD); with \"WINMAC_MOUSE_PAD=pointer\" a click still hides the pointer");
                 }
                 on
             })
@@ -2089,9 +2126,7 @@ mod host {
         }
 
         fn poll(&mut self) -> PadState {
-            if !Self::enabled() {
-                return PadState::default();
-            }
+            let on = Self::enabled();
             // Prefer native macOS AppKit relative mouse deltas + click-to-capture
             // + scroll wheel via the Metal bridge when active.
             if let Some(m) = winmac_gpu::metal_poll_mouse() {
@@ -2099,7 +2134,7 @@ mod host {
                     self.was_captured = m.captured;
                     tracing::info!(captured = m.captured, "mouse look: cursor capture");
                 }
-                if !m.captured {
+                if !m.captured || !on {
                     self.wheel = 0;
                     self.last_wheel = 0;
                     self.speed = MouseSpeed::default();
@@ -2122,7 +2157,7 @@ mod host {
             }
             // mac: under the Metal backend the bridge is the mouse's only source (before its window's monitor
             // is in, nothing); the Win32 cursor below is for the D3D12 host.
-            if std::env::var("WINMAC_GPU").is_ok_and(|v| v.eq_ignore_ascii_case("metal")) {
+            if !on || std::env::var("WINMAC_GPU").is_ok_and(|v| v.eq_ignore_ascii_case("metal")) {
                 return PadState::default();
             }
             let Some(hwnd) = focused_window() else {
@@ -2428,6 +2463,10 @@ mod host {
             self.mouse.poll()
         }
 
+        fn pointer_hidden(&self) -> bool {
+            self.mouse.was_captured
+        }
+
         fn frame(&mut self, us: u64) {
             self.mouse.frame = us;
         }
@@ -2592,6 +2631,7 @@ mod tests {
         keys: Vec<KeyState>,
         scripted: Vec<KeyState>,
         mouse: PadState,
+        hidden: bool,
         rumble: Vec<(usize, u16, u16)>,
     }
 
@@ -2609,6 +2649,9 @@ mod tests {
         }
         fn mouse_pad(&mut self) -> PadState {
             self.0.lock().unwrap().mouse
+        }
+        fn pointer_hidden(&self) -> bool {
+            self.0.lock().unwrap().hidden
         }
         fn rumble(&mut self, slot: usize, low: u16, high: u16) {
             self.0.lock().unwrap().rumble.push((slot, low, high));
@@ -3736,6 +3779,33 @@ mod tests {
         assert_eq!(state.told, [true, true, false]);
     }
 
+    /// With the mouse off no line speaks of it, and the click that hides the pointer says once how it comes back.
+    #[test]
+    fn without_the_mouse_nothing_is_said_of_it_but_how_the_pointer_comes_back() {
+        for (value, plays) in [(None, true), (Some("1"), true), (Some(""), true), (Some("0"), false), (Some(" off"), false), (Some("pointer"), false)] {
+            assert_eq!(mouse_plays_says(value), plays, "{value:?}");
+        }
+        let (hub, host) = fake();
+        // Where the mouse plays, its first move has a line of its own.
+        host.lock().unwrap().hidden = true;
+        for (mouse, said) in [(true, false), (false, true), (false, false)] {
+            hub.state().mouse = mouse;
+            hub.poll();
+            let mut state = hub.state();
+            assert_eq!(state.notice.until > 0, said, "{mouse}");
+            state.notice.step(u64::MAX);
+        }
+        let on = Driving { on: true, ..Default::default() };
+        assert!(on.lines(true)[0].contains("mouse") && !on.lines(false)[0].contains("mouse"));
+        // The list on the Controls page has the same buttons, and only keys for them.
+        let (with, without) = (keys_of_buttons(false, true, |_| 0), keys_of_buttons(false, false, |_| 0));
+        assert!(!without.iter().any(|k| k.1.contains("mouse") || k.1.is_empty()), "{without:?}");
+        for (a, b) in with.iter().zip(&without) {
+            assert!(a.0 == b.0 && (a.1 == b.1) != a.1.contains("mouse") && b.1.split(", ").all(|key| a.1.contains(key)), "{a:?} {b:?}");
+        }
+        assert_eq!(with.iter().filter(|k| k.1.contains("mouse")).count(), 5);
+    }
+
     /// What is typed into a text entry is its text, as long as it is open.
     #[test]
     fn a_text_entry_has_its_keys_to_itself() {
@@ -3808,7 +3878,7 @@ mod tests {
         assert_eq!((key(&DVORAK, "rb"), key(&DVORAK, "x").as_deref(), key(&DVORAK, "b").as_deref()), (None, Some("P"), Some("J")));
         // And so does the list on the Controls page.
         let list = |rows| {
-            let all = keys_of_buttons(false, at(rows));
+            let all = keys_of_buttons(false, true, at(rows));
             ["RS", "RB", "View", "In a car"].map(|button| all.iter().find(|k| k.0 == button).unwrap().1.clone())
         };
         assert_eq!(list(&US), ["Z, middle mouse button", "Q, mouse wheel up", "V, M", "G: W gas, S brake"]);
@@ -3827,12 +3897,12 @@ mod tests {
     /// The Controls page's list is the tables': the keys of a button, under either scheme, and every key once.
     #[test]
     fn the_list_of_keys_is_the_tables() {
-        let of = |classic, button| keys_of_buttons(classic, |_| 0).into_iter().find(|k| k.0 == button).unwrap().1;
+        let of = |classic, button| keys_of_buttons(classic, true, |_| 0).into_iter().find(|k| k.0 == button).unwrap().1;
         assert_eq!([of(false, "A"), of(true, "A")], ["Space, Return", "Shift, Return"]);
         assert_eq!([of(false, "LS"), of(true, "LS")], ["Shift", "Control, C"]);
         assert_eq!([of(false, "B"), of(false, "Y"), of(false, "View")], ["Control, C, Delete", "F, E", "V, M"]);
         for classic in [false, true] {
-            let all = keys_of_buttons(classic, |_| 0).into_iter().map(|k| k.1).collect::<Vec<_>>().join(", ");
+            let all = keys_of_buttons(classic, true, |_| 0).into_iter().map(|k| k.1).collect::<Vec<_>>().join(", ");
             for (vk, _) in PC_BUTTONS.iter().filter(|k| k.0.is_ascii_uppercase()) {
                 assert_eq!(all.split(", ").filter(|n| *n == char::from(*vk).to_string()).count(), 1, "{vk:#x} in {all}");
             }

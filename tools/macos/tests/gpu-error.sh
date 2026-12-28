@@ -28,7 +28,6 @@ static NSMutableSet *m4_nursery_live;
 static os_unfair_lock residency_lock = OS_UNFAIR_LOCK_INIT, m4_nursery_lock = OS_UNFAIR_LOCK_INIT;
 static id<MTLSharedEvent> nq_vor, nq_nach, m4_handoff_event, m4_pres_done_event;
 static u64 nq_vor_n, nq_nach_n, m4_handoff_val, m4_pres_done_val;
-static _Atomic u64 hg_in, hg_out;
 static u64 m4_ph_get(u64 h) { return h; }
 static uint32_t m4_cb_bb_ring;
 static int hf_auslastung(void) { return load; }
@@ -47,25 +46,56 @@ static ssize_t took(int fd, const void *p, size_t n)
 #define write took
 OBJC
     # The Objective-C source is embedded in the bridge's build script.
-    sed -n '/^#define M4_BB_MAX_CS_PIPES/,/^static struct m4_cb_blackbox/p' "$root/tools/macos/metal-bridge.sh"
+    cat "$root/tools/metal/bridge/order-programs.h"
+    sed -n '/^struct m4_cb_blackbox {/,/^static struct m4_cb_blackbox/p' "$root/tools/macos/metal-bridge.sh"
+    cat "$root/tools/metal/bridge/error-reason.h"
     sed -n '/^\/\/ ---- begin haenger_kopf/,/^\/\/ ---- end haenger_kopf/p' "$root/tools/macos/metal-bridge.sh"
     echo 'static void keep_resident(void) { }'
+    grep -E '^enum \{ HG_MAIN|^static const char \*const hg_name|^static _Atomic u64 hg_(in|orders|since)' "$root/tools/metal/bridge/handoff-gate.h"
     sed -n '/^\/\/ ---- begin haenger_waechter/,/^\/\/ ---- end haenger_waechter/p' "$root/tools/macos/metal-bridge.sh" |
         sed '/^\/\/ ---- begin auslastung/,/^\/\/ ---- end auslastung/d'
     cat <<'OBJC'
+@interface Event : NSObject
+@property u64 signaledValue;
+@end
+@implementation Event
+@end
 static struct hf_stand s;
 static int open_orders[128];
 static int orders, on;                              // how many are open; whether WINMAC_M4_WEITER is
 static int all_fail;                                // whatever the GPU gets ends in an error
+static int refuse;                                  // macOS runs nothing more: what is handed over comes back at once, with an error
 
 static NSError *metal4(long code) { return [NSError errorWithDomain:MTL4CommandQueueErrorDomain code:code userInfo:nil]; }
 static NSError *metal3(long code) { return [NSError errorWithDomain:MTLCommandBufferErrorDomain code:code userInfo:nil]; }
+static NSError *around(NSError *inner) { return [NSError errorWithDomain:MTL4CommandQueueErrorDomain code:1 userInfo:@{NSUnderlyingErrorKey: inner}]; }
+static NSError *driver(long code) { return [NSError errorWithDomain:@"IOGPUCommandQueueErrorDomain" code:code userInfo:nil]; }
+static NSError *older(NSString *text) { return [NSError errorWithDomain:MTLCommandBufferErrorDomain code:2 userInfo:@{NSLocalizedDescriptionKey: text}]; }
 
-static int order(char kind, int queue, u64 needs)
+// Why it was, from every place it can stand in.
+static void reasons(void)
+{
+    char text[ER_TEXT];
+    assert(!er_code(nil) && !er_code(metal4(1)) && !er_code(metal3(2)));
+    assert(er_code(around(driver(3))) == 3 && er_code(around(around(driver(4)))) == 4 && er_code(driver(5)) == 5);
+    assert(er_code(older(@"Caused GPU Timeout Error (00000002:kIOGPUCommandBufferCallbackErrorTimeout)")) == 2);
+    assert(er_code(around(older([NSString stringWithFormat:@"Caused GPU Address Fault Error (%08x:kIOGPUCommandBufferCallbackErrorPageFault)", 11]))) == 11);
+    // Nothing that only looks like it, and not the numbers of another part of macOS.
+    assert(!er_code(older(@":kIOGPU")) && !er_code(older(@"(2:kIOGPU)")) && !er_code(older(@"00000002:kIOGPU")) && !er_code(older(@"(0000000x:kIOGPU")) && !er_code(older(@"")));
+    NSError *const other = [NSError errorWithDomain:NSPOSIXErrorDomain code:3 userInfo:nil];
+    assert(!er_code(around(other)));
+    assert(!er_code(around(around(around(around(driver(3)))))));                 // it does not look for ever
+    assert(!strcmp(er_whole(around(driver(3)), text), ", inner 3, hang") && !strcmp(er_whole(around(driver(77)), text), ", inner 77"));
+    assert(!strcmp(er_whole(around(other), text), ", inner NSPOSIXErrorDomain 3") && !strcmp(er_whole(metal4(1), text), ", no inner error"));
+    assert(!strcmp(er_text(4, text), ", inner 4, submissions ignored") && !er_text(0, text)[0]);
+}
+
+static int picture(char kind, int queue, u64 needs, u64 window)
 {
     assert(orders < 128);
-    return open_orders[orders++] = hf_neu(kind, queue, 1000 + hf_nr, -1, 0, needs);
+    return open_orders[orders++] = hf_neu(kind, queue, 1000 + hf_nr, -1, 0, needs, window);
 }
+static int order(char kind, int queue, u64 needs) { return picture(kind, queue, needs, 0); }
 
 // The oldest open order is over, as the handlers say it.
 static void done(NSError *lost)
@@ -73,7 +103,7 @@ static void done(NSError *lost)
     assert(orders);
     const int place = open_orders[0];
     const u64 serial = hf_tab[place].serie;
-    if (all_fail) lost = metal4(1);
+    if (all_fail || refuse) lost = metal4(1);
     hf_ende(place, !lost);
     if (lost) hf_fehler(serial, lost);
     memmove(open_orders, open_orders + 1, sizeof *open_orders * (size_t)--orders);
@@ -88,7 +118,7 @@ static double play(double seconds, int gpu)
         now += 10000000;
         if (gpu > 0) {
             for (int i = 0; i < (step % 4 ? 4 : 5); i++) order('4', 0, 0);
-            while (orders > 20) done(nil);
+            while (orders > (refuse ? 0 : 20)) done(nil);
         } else if (gpu < 0 && orders) done(nil);
         if (now % 250000000 == 0 && hf_blick(&s, now, now, hf_auslastung)) return (now - from) / 1e9;
     }
@@ -98,10 +128,10 @@ static double play(double seconds, int gpu)
 static void begin(void)
 {
     memset(hf_tab, 0, sizeof hf_tab);
-    hf_nr = hf_fertig = hf_fehler_n = hf_fehler_bis = hf_fehler_ns = hf_fehler_serie = hf_gut = hf_gut_ns = 0;
+    hf_nr = hf_ohne = hf_fertig = hf_fehler_n = hf_fehler_bis = hf_fehler_ns = hf_fehler_serie = hf_fehler_ab = hf_abgewiesen = hf_gut = hf_gut_ns = 0;
     hf_hoch[0] = hf_hoch[1] = hf_hoch[2] = 0;
     hf_sicher = hf_fehler_zu = 0;
-    orders = all_fail = 0;
+    orders = all_fail = refuse = 0;
     shown = ~0ull;
     said[0] = 0;
     now += 1000000000;
@@ -138,6 +168,12 @@ static void goes_on(double t, int errors)
     }
 }
 
+// Neither an error nor the brake.
+static void stays(double t)
+{
+    if (t || strstr(said, "NOTBREMSE") || strstr(said, "WEITER")) { printf("wanted it to stay, ended after %.2f s\n%s", t, said); exit(1); }
+}
+
 // The real threads on the real clock: how the process ends. `after`: the GPU goes on after the error.
 static int lives(int after)
 {
@@ -167,6 +203,7 @@ static int lives(int after)
 #define TOO_MANY "there are too many within a minute"
 #define SILENT "nothing it got after the error has finished for seconds"
 #define CLOSED "macOS lets this process do nothing more on the GPU"
+#define REFUSED "everything this process hands over to the GPU comes back with an error"
 
 int main(void)
 {
@@ -180,11 +217,34 @@ int main(void)
         t = play(120, 1);
         if (on) { goes_on(t, 1); assert(strstr(said, "1 lost")); } else ended(t, 1, 1.25, "");
 
+        // Why it was goes with the code, on both ways.
+        reasons();
+        begin();
+        const u64 which = hf_tab[open_orders[0]].serie;
+        done(around(driver(3)));
+        t = play(120, 1);
+        if (on) goes_on(t, 1); else ended(t, 1, 1.25, "");
+        char wanted[200];
+        snprintf(wanted, sizeof wanted, on ? "after an error (submission %llu, code 1, inner 3, hang, 1 lost;" : "ein Fehler der Grafikkarte vor (Code 1, inner 3, hang, Abgabe %llu).", which);
+        if (!strstr(said, wanted)) { printf("\"%s\" is missing in\n%s", wanted, said); exit(1); }
+
         // An error that is only played has none of Metal's.
         begin();
         hf_fehler(7, nil);
         t = play(120, 1);
         if (on) goes_on(t, 1); else ended(t, 1, 1.25, "");
+
+        // As on an M1 Max, order by order: one fails, six are done after it, a fifth of a second later the next one fails, and from then on macOS runs nothing more of the queue. Every order comes
+        // back at once, so none is open when the guard looks. That is not going on, and nobody has to look at a frozen picture for ten seconds.
+        begin();
+        done(metal4(1));
+        for (int i = 0; i < 6; i++) done(nil);
+        t = play(.2, 0);
+        assert(!t);
+        done(metal4(1));
+        refuse = 1;
+        ended(play(60, 1), .75, 1.25, REFUSED);
+        assert(!strstr(said, "the GPU goes on") && !strstr(said, "inner"));
 
         // Every other rule is only there with the switch.
         if (on) {
@@ -195,16 +255,16 @@ int main(void)
             done(metal4(1));
             goes_on(play(120, 1), 1);
 
-            // Whatever it gets fails for three seconds, then it works again. If that does not stop, it is the end, though every order is over at once.
+            // Whatever it gets fails for half a second, with others on their way behind it, then it works again. If that does not stop, it is the end.
             begin();
             all_fail = 1;
-            t = play(3, 1);
+            t = play(.5, 1);
             assert(!t);
             all_fail = 0;
-            goes_on(play(60, 1), 2);
+            goes_on(play(60, 1), 1);
             begin();
             all_fail = 1;
-            ended(play(60, 1), 6, 6.5, SILENT);
+            ended(play(60, 1), 1, 1.25, REFUSED);
 
             // One every 13 seconds, for ten minutes: never more than five a minute.
             begin();
@@ -243,20 +303,89 @@ int main(void)
             while (orders > 20) done(nil);
             ended(play(60, 0), 6, 6.25, SILENT);
 
+            // Nothing runs any more, with two pictures a second, as the M1 Max had them then.
+            begin();
+            done(metal4(1));
+            refuse = 1;
+            from = now;
+            for (t = 0; !t && now < from + 60000000000ull;) {
+                for (int i = 0; i < 16; i++) order('4', 0, 0);
+                while (orders) done(nil);
+                t = play(.5, 0);
+            }
+            ended(t ? (now - from) / 1e9 : 0, 1, 1.75, REFUSED);
+            assert(!strstr(said, "the GPU goes on"));
+
+            // The same with a title that hands over ten orders and then waits for three seconds. Nothing is open in between: that has been taken for "nothing left to do" four times on the M1 Max.
+            begin();
+            done(metal4(1));
+            refuse = 1;
+            while (orders) done(nil);
+            from = now;
+            for (t = 0; !t && now < from + 60000000000ull;) {
+                for (int i = 0; i < 10; i++) order('4', 0, 0);
+                while (orders) done(nil);
+                t = play(3, 0);
+            }
+            ended(t ? (now - from) / 1e9 : 0, 6, 6.5, REFUSED);
+            assert(!strstr(said, "the GPU goes on"));
+
+            // As on an M4 Max: six fail within nine seconds, two of them one after the other, with good ones in between. The numbers are the seconds to the next one.
+            begin();
+            for (const double *gap = (const double[]){ 3.67, 1.13, 0, .13, 3.76, 5, -1 }; *gap >= 0; gap++) { done(metal4(1)); t = play(*gap, 1); assert(!t); }
+            goes_on(t, 3);
+
+            // As on another one: one fails, 243 are done within the second after it, and then nothing is open.
+            begin();
+            done(metal4(1));
+            for (int i = 0; i < 243; i++) { order('4', 0, 0); done(nil); }
+            while (orders) done(nil);
+            goes_on(play(5, -1), 1);
+
+            // What was on its way falls with the one that failed, or macOS refuses for half a second: then it works again.
+            for (int half = 0; half < 2; half++) {
+                begin();
+                done(metal4(1));
+                refuse = 1;
+                while (orders) done(nil);
+                t = half ? play(.5, 1) : 0;
+                assert(!t);
+                refuse = 0;
+                goes_on(play(60, 1), 1);
+            }
+
+            // A few come back like that, and then nothing is handed over. Whether it goes on shows with the next ones.
+            for (int better = 0; better < 2; better++) {
+                begin();
+                while (orders > 1) done(nil);
+                done(metal4(1));
+                refuse = 1;
+                for (int i = 0; i < 5; i++) { order('4', 0, 0); done(nil); }
+                t = play(20, -1);
+                assert(!t && !strstr(said, "WEITER"));
+                refuse = !better;
+                t = play(20, 1);
+                if (better) goes_on(t, 1); else ended(t, 0, .5, REFUSED);
+            }
+
             // macOS closes the queue: the numbers differ between Metal 4 and Metal 3, where 2 is a mere timeout and 3 a page fault.
             NSError *const closed[] = { metal4(2), metal4(5), metal3(4), metal3(7), metal3(11) }, *const mere[] = { metal4(3), metal4(6), metal3(1), metal3(2), metal3(3), metal3(8) };
             for (int i = 0; i < 5; i++) { begin(); done(closed[i]); ended(play(10, 1), 1, 1.25, CLOSED); }
             for (int i = 0; i < 6; i++) { begin(); done(mere[i]); goes_on(play(10, 1), 1); }
 
-            // Nothing is open when it fails, and nothing comes: it has nothing left to do, whatever the GPU does for others.
+            // Nothing is open when it fails, and nothing comes for a minute and a half, whatever the GPU does for others. A pause says neither that it goes on nor that it is over: the next order does.
             for (load = 0; load <= 100; load += 100) {
                 const int busy = load;
                 begin();
                 while (orders > 1) done(nil);
                 done(metal4(1));
                 load = busy;
-                goes_on(play(20, -1), 1);
-                assert(strstr(said, "nothing left to do"));
+                t = play(90, -1);
+                assert(!t && !strstr(said, "WEITER") && !strstr(said, "NOTBREMSE"));
+                order('4', 0, 0);
+                done(nil);
+                goes_on(play(3, -1), 1);
+                assert(strstr(said, "1 orders further and has nothing left to do"));
                 load = busy;
             }
 
@@ -306,6 +435,100 @@ int main(void)
             load = 100;
             ended(play(60, 0), 6, 6.75, "wird auf der Grafikkarte kein Auftrag mehr fertig");
         }
+
+        // The driver's figure says next to nothing, and nothing gets done. The oldest is the last order of a frame, as in most hangs, and the title has gone on for a frame or two.
+        Event *const event = [Event new];
+        m4_handoff_event = (id)event;
+        #define EMPTY "und am Fenster liegt es nicht"
+        for (int older = 0; older < 2; older++) for (load = 0; load < 90; load += 89) {
+            const int little = load;
+            begin();
+            while (orders) done(nil);
+            event.signaledValue = 7;
+            order('4', 0, 0);
+            if (older) { picture('g', 2, 0, 1 + 8); picture('p', 2, 0, 1 + 8); }         // frame generation: both wait for a signal behind the order that is stuck
+            else order('p', 0, 0);                                                      // a picture without a window, as in runs that measure
+            order('i', 0, 0); order('b', 1, 0); order('4', 0, 0);
+            load = little;
+            ended(play(60, 0), 12, 12.25, EMPTY);
+            load = little;
+        }
+        // A piece in the middle of a frame: the picture comes only behind the next order.
+        begin();
+        while (orders) done(nil);
+        order('i', 0, 0); order('4', 0, 0); picture('p', 0, 0, 1); order('i', 0, 0);
+        load = 0;
+        ended(play(60, 0), 12, 12.25, EMPTY);
+
+        // An order that the bridge still holds back (WINMAC_M4_HANDOFF_GATE) is open, but the GPU has not got it: the flight recorder says so, and what its row waits for.
+        begin();
+        while (orders) done(nil);
+        event.signaledValue = 7;
+        hf_zurueck(order('4', 0, 0), 1);
+        hg_in[HG_MAIN] = hg_out[HG_MAIN] + 5; hg_orders[HG_MAIN] = 1; hg_since[HG_MAIN] = now; hg_for[HG_MAIN] = 8; hg_at[HG_MAIN] = 7;
+        load = 0;
+        t = play(3, 0);
+        assert(!t && strstr(said, "NOCH NICHT bei der Karte, die Bruecke haelt ihn zurueck") && strstr(said, "noch nicht bei der Karte, main queue: 5 Handgriffe, davon 1 Auftraege; der vorderste wartet auf Meldung 8 seit"));
+        hg_in[HG_MAIN] = hg_out[HG_MAIN] = 0; hg_orders[HG_MAIN] = hg_since[HG_MAIN] = 0;
+        done(nil);
+        said[0] = 0;
+        order('4', 0, 0);                           // its place, used again, does not say it any more
+        assert(!hf_tab[open_orders[0]].halt);
+        t = play(3, 0);
+        assert(!t && strstr(said, "darf rechnen") && !strstr(said, "NOCH NICHT") && !strstr(said, "Handgriffe"));
+
+        // It comes loose by itself after four seconds, as macOS gives up on a wait then, and again, and again: no end, also with 10.1 s, the longest that macOS took for a lost order on an M4 Pro.
+        for (double loose = 4; loose < 11; loose += 6.1) {
+            begin();
+            load = 0;
+            for (int i = 0; i < 6; i++) { t = play(loose, 0); assert(!t); done(nil); }
+            stays(play(30, 1));
+        }
+
+        // Loading, or a pause: nothing is open, for as long as it takes. And one whose report got lost, with nothing handed over behind it.
+        for (int lost = 0; lost < 2; lost++) {
+            begin();
+            while (orders > lost) done(nil);
+            load = 0;
+            stays(play(90, 0));
+        }
+
+        // So many are open that the latest has no place in the list: it may be the picture that everything waits for.
+        begin();
+        while (orders < 128) order('4', 0, 0);
+        assert(hf_neu('p', 0, 1, -1, 0, 0, 1) == -1);
+        load = 0;
+        stays(play(90, 0));
+
+        // The window is covered, or minimized: what is behind the oldest order waits for it, and macOS does not report the oldest though it is done. With the picture on the title's queue, on the older one,
+        // on one of its own; and with a ray tracing block as the oldest one, which waits for the title's queue.
+        for (int way = 0; way < 5; way++) {
+            begin();
+            while (orders) done(nil);
+            event.signaledValue = 8;
+            shown = way == 2 || way == 4 ? 41 : ~0ull;
+            if (way == 3) picture('p', 0, 0, 1);
+            order(way > 2 ? 'b' : '4', way > 2, 0);
+            if (way == 0) picture('p', 0, 0, 1);
+            if (way == 1) { picture('g', 2, 0, 1 + 8); picture('p', 2, 0, 1 + 8); }
+            if (way == 2) picture('p', 2, 0, 1);
+            for (int i = 0; i < 6; i++) { order('i', 0, way == 2 || way == 4 ? 42 : 0); order('b', 1, 0); }
+            load = 0;
+            stays(play(90, 0));
+            shown = ~0ull;
+            stays(play(20, 1));
+        }
+
+        // The process or the Mac stood still in between, or the figure cannot be read.
+        for (int blind = 0; blind < 2; blind++) {
+            begin();
+            load = blind ? -1 : 0;
+            t = play(blind ? 60 : 9, 0);
+            assert(!t);
+            now += 30000000000ull;
+            stays(play(9, 0));
+        }
+        m4_handoff_event = nil;
 
         assert(lives(0) == 97 && lives(1) == (on ? 5 : 97));
         printf("ok: WINMAC_M4_WEITER %s\n", on ? "on" : "off");

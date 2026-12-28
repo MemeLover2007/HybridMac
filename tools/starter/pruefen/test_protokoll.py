@@ -246,6 +246,91 @@ class Paket(MitLauf):
         daten = json.loads(self.auswerten('--json', a['path']))[0]
         self.assertEqual(daten['notable'], [])
 
+    def test_ohne_session_log_ist_unbekannt_nicht_null(self):
+        """War das Session log aus, wird nach dem Spiel trotzdem eins gespeichert, wenn jemand es will. Speicher und Waerme hat dann niemand gemessen, und genau das steht da"""
+        run = self.lauf()
+        with (run/'Spiel.log').open('a') as log:
+            log.write('2026-12-24T10:00:02Z  INFO memory at periodic: device 11.5 GiB\n')
+        mit = json.loads(self.auswerten('--json', protokoll.packen(run, self.orte)['path']))[0]
+        (run/'ram.tsv').unlink()
+        start = json.loads((run/'Start.json').read_text())
+        for an, satz in (('on', 'The game, swap and heat were not measured'), ('off', 'The game, swap and heat were not measured (session log off)')):
+            (run/'Start.json').write_text(json.dumps(dict(start, wahl=dict(start['wahl'], log=an))))
+            a = protokoll.packen(run, self.orte)
+            with zipfile.ZipFile(a['path']) as z:
+                kurz = '\n'.join(bericht.eckdaten(json.loads(z.read('summary.json'))))
+            self.assertIn('\nMemory: graphics chip up to 11.5 GB. %s\n' % satz, a['summary'])
+            self.assertIn('\nMemory     graphics chip up to 11.5 GB. %s\n' % satz, kurz+'\n')
+            for text in (a['summary'], kurz):
+                self.assertNotRegex(text, r'swap up to|under pressure|(?i:heat) .*level')
+            ohne = json.loads(self.auswerten('--json', a['path']))[0]
+            self.assertEqual([(x['memory_GB'], x['swap_GB'], x['graphics_GB']) for x in (mit, ohne)], [(16.0, 0.0, 11.5), (None, None, 11.5)])
+            self.auswerten(a['path'])
+
+    def test_warten_auf_eine_pipeline(self):
+        """Stand ein Faden des Spiels fuer eine Pipeline still, heisst der Ruckler auch so, aber nur der des Bildes, das danach als naechstes kam: Die Nummern in beiden
+        Zeilen liegen manchmal um eins auseinander. Ein Warten ohne Ruckler zaehlt mit, und fehlte die Pipeline danach noch, steht es da. Alle Zeilen hier sind erfunden"""
+        def zeile(bild, um, text):          # geschrieben `um` ms nach dem Ende dieses Bildes, und alle 40 ms eines
+            return '\x1b[2m2026-12-24T10:%02d:%09.6fZ\x1b[0m  INFO ' % divmod((bild*40+um)/1e3, 60)+re.sub(r'(\w+)=', '\x1b[3m\\1\x1b[0m\x1b[2m=\x1b[0m', text)+'\n'
+        ruckler = lambda bild, ms, gpu=10, hoch=1, neu=0: zeile(bild, 0, 'metal hitch: a frame longer than WINMAC_METAL_HITCH_MS frame=%d ms=%d guard_wait_ms=1 submit_ms=2 gpu_ms=%d upload_ms=%d '
+                                                                'new_pipelines=[0, 0, %d, 0] new_wraps=0' % (bild, ms, gpu, hoch, neu))
+        warten = lambda bild, ms, um=-5, da='true': zeile(bild or 0, um, 'a title thread waited for a pipeline (WINMAC_PIPELINE_WAITS) frame=%s waited_ms=%.1f made=%s make_ms=0.0 being_made=1' % (bild, ms, da))
+        run = self.lauf(bilder=3000, jedes=40)
+        with (run/'Spiel.log').open('a') as log:
+            log.write(''.join((
+                warten(3, 67.7),                                                    # noch beim Laden, zaehlt wie dessen Ruckler nicht
+                warten(1600, 41.4), warten(1600, 40.9), ruckler(1600, 90),          # zwei Faeden, ein Bild
+                warten(1700, 51.1),                                                 # kein Ruckler
+                ruckler(1800, 612),                                                 # niemand wartete
+                ruckler(1900, 72), warten(1900, 81, da='false'),                    # erst die Zeile vom Ruckler, dann die vom Warten, und danach war sie noch nicht da
+                warten(2000, 48.3), ruckler(2000, 251),                             # erklaert keine drei Zehntel
+                warten(2100, 80.8, da='false'), ruckler(2100, 75, neu=1),           # was schon eine Ursache hatte, behaelt sie
+                warten(2200, 45), ruckler(2200, 60, gpu=50), warten(2300, 45), ruckler(2300, 60, hoch=20),
+                warten(2401, 44, -50), ruckler(2400, 70),                           # die naechste Nummer, aber zu Ende vor diesem Bild
+                warten(2500, 81, 23), ruckler(2501, 69),                            # die Nummer davor: Das Bild 2500 kam, waehrend der Faden noch stand
+                ruckler(2600, 60), warten(2600, 44, 10),                            # so auch hier, aber das Bild danach war kein Ruckler
+                ruckler(2700, 70), warten(2701, 44),                                # das Bild daneben
+                warten(2800, 44, -30), ruckler(2801, 60),                           # schon zu Ende, als das Bild davor kam
+                warten('', 99.9, da='false'))))                                     # nennt kein Bild
+        ohne = protokoll.packen(run, self.orte)
+        (run/'env.json').write_text(json.dumps(dict(WINMAC_PIPELINE_WAITS='40')))
+        a = protokoll.packen(run, self.orte)
+        with zipfile.ZipFile(a['path']) as z:
+            s, bilder = json.loads(z.read('summary.json')), list(csv.DictReader(io.StringIO(z.read('frames.csv').decode())))
+        p, w = 'processor or loading', 'waiting for a pipeline'
+        self.assertEqual({b['frame']: (b['cause'], b['pipeline_wait_ms'], b['pipeline_waits_open']) for b in bilder if b['cause'] or b['pipeline_wait_ms']}, {
+            '3': ('', '67.7', '0'), '1600': (w, '41.4', '0'), '1700': ('', '51.1', '0'), '1800': (p, '', ''), '1900': (w, '81.0', '1'), '2000': (p, '48.3', '0'),
+            '2100': ('new pipeline', '80.8', '1'), '2200': ('graphics chip', '45.0', '0'), '2300': ('loading', '45.0', '0'), '2400': (w, '', ''), '2401': ('', '44.0', '0'),
+            '2500': ('', '81.0', '0'), '2501': (w, '', ''), '2600': (p, '44.0', '0'), '2700': (p, '', ''), '2701': ('', '44.0', '0'),
+            '2800': ('', '44.0', '0'), '2801': (p, '', '')})
+        self.assertEqual((s['stutters']['count'], s['stutters']['by_cause']), (12, {p: 5, w: 4, 'new pipeline': 1, 'graphics chip': 1, 'loading': 1}))
+        self.assertEqual(s['stutters']['pipeline_waits'], dict(from_ms=40, count=13, frames=12, longest_ms=81.0, open=2))
+        self.assertIn('\n  Waits for a pipeline of 40 ms or more: 13 in 12 frames, the longest 81.0 ms. After 2 of them it was still not there\n', a['summary'])
+        self.assertIn('waiting for a pipeline 4', '\n'.join(bericht.eckdaten(s)))
+        self.assertNotIn('Waits for a pipeline', ohne['summary'])                   # ohne den Schalter schreibt das Programm nichts davon, dann sagt auch das Log nichts
+
+    def test_neuer_shader_nur_in_seinem_bild(self):
+        """Ein Shader, der Sekunden vor einem Ruckler fertig war, hat ihn nicht gemacht. Bis zum 28.12.2026 zaehlte alles seit dem Ruckler davor"""
+        zeile = lambda ms, text: '2026-12-24T10:00:%09.6fZ  INFO %s\n' % (ms/1e3, text)
+        shader = lambda ms, cached='false': zeile(ms, 'shader translated stage="compute" hash=1 user_data=0 samplers=0 cached=%s ms=9 user_ms=9 kernel_ms=0' % cached)
+        ruckler = lambda ms, bild, neu=0: zeile(ms, 'metal hitch: a frame frame=%d ms=100 guard_wait_ms=0 submit_ms=0 gpu_ms=9 upload_ms=0 new_pipelines=[0, 0, %d, 0] new_wraps=0' % (bild, neu))
+        run = self.lauf(bilder=3000, jedes=40)
+        with (run/'Spiel.log').open('a') as log:
+            log.write(''.join((shader(19000), shader(1000), ruckler(9000, 1600), shader(50001), ruckler(10000, 1700), shader(9950), ruckler(20000, 1800, neu=1), shader(29950, 'true'),
+                               ruckler(30000, 1900), ruckler(40000, 2000), shader(39901), ruckler(50000, 2100))))        # viele Faeden schreiben, darum stehen die Zeilen nicht immer der Reihe nach da
+        with zipfile.ZipFile(protokoll.packen(run, self.orte)['path']) as z:
+            worst = json.loads(z.read('summary.json'))['stutters']['worst']
+        p = 'processor or loading'
+        self.assertEqual({x['frame']: x['cause'] for x in worst}, {1600: p, 1700: 'new shader', 1800: 'new pipeline', 1900: p, 2000: 'new shader', 2100: p})
+
+    def test_die_zeilen_heissen_wie_im_programm(self):
+        """Aendert sich eine dieser Zeilen, faende das Log sie nicht mehr und schwiege"""
+        ort = HIER.parents[2]/'crates/winmac-gpu/src'
+        for datei, text, muster in (('metal/mod.rs', 'metal hitch: ', protokoll.HITCH), ('pipeline/make.rs', 'a title thread waited for a pipeline (WINMAC_PIPELINE_WAITS)', protokoll.GEWARTET)):
+            felder = re.search(r'tracing::info!\(((?:(?!tracing::).)*?)"%s' % re.escape(text), (ort/datei).read_text(encoding='utf-8'), re.S)[1]
+            namen = re.findall(r'(?m)^ +(\w+)(?: = |,$)', felder)
+            self.assertEqual(namen[:muster.groups], re.findall(r'(\w+)=', muster.pattern.decode()))
+
     def test_echte_und_erzeugte_bilder_getrennt(self):
         """Mit Frame generation bleibt jede Bildrate die der echten Bilder. Die erzeugten stehen daneben, nie darin."""
         ohne = protokoll.packen(self.lauf(name='20261224-120000-000001_Hybrid_1'), self.orte)
@@ -445,6 +530,44 @@ class Paket(MitLauf):
         alt(self.w/'verschoben'/echt.name, 100)
         self.assertEqual(protokoll.verfallen(self.orte)[0], [])
 
+    def test_dateien_zu_haengern(self):
+        """Mit `hanglog on` schreibt die Bruecke zu jedem Auftrag, in dem die Karte stand, eine Datei. Ins Paket kommen zuerst die der verlorenen, der fruehste vorn, jede bis zu einer Laenge und alle
+        bis zu einer anderen. Was das Spiel seinen Programmen mitgab, kommt nie mit, auch nicht dort, wo eine Datei gekuerzt wurde oder abbrach. Ein Link wird nie gelesen. In einem fertigen Benchmark
+        sind sie auch dabei: Es stehen keine Namen darin"""
+        ruf = lambda i, dazu='feed'*12: 'call %d | 335 | 2 | 1 | abababababababab (ours) | dispatch told 5001 1 1 cut 77 78 79 at 0x100102ce4010 | 4 4 1 | 0 (0) | good 2: 1 1 1 | %s\n' % (i, dazu)
+        kopf = lambda n, wie: '==== submission %d, part 3, main queue: %s ==== 2026-12-28T05:53:20.294Z\n== settings\nWINMAC_GAME_DIR=<path>\nWINMAC_X=%s\n' % (n, wie, KOEDER[0])
+        verloren = 'LOST, error 1, inner 3, hang'
+        dateien = {'hang-5.txt': kopf(5, 'not over for 175 ms, the driver says 87 % busy')+ruf(1), 'hang-12.txt': kopf(12, 'not over for 175 ms')+''.join(map(ruf, range(1, 40)))+kopf(12, verloren),
+                   'hang-9.txt': kopf(9, verloren)+ruf(1)+ruf(2, '')+ruf(3)[:-10], 'hang-3-other.txt': kopf(3, verloren), 'hang-20.txt': kopf(20, verloren)+ruf(1, 'feed')*30, 'hang-9.pages': 'feed'}
+        for bench in ({}, dict(benchmark=dict(profile='x', differs=[]))):
+            run = self.lauf(bilder=6100 if bench else 400, menge=5 if bench else 1)
+            (run/'Start.json').write_text(json.dumps(dict(json.loads((run/'Start.json').read_text()), **bench)))
+            (run/umgebung.HANG).mkdir()
+            for name, text in dateien.items():
+                (run/umgebung.HANG/name).write_text(text)
+            (self.w/'geheim').write_text(kopf(1, verloren))
+            (run/umgebung.HANG/'hang-1.txt').symlink_to(self.w/'geheim')
+            with mock.patch.multiple(protokoll, HANG_JE=4000, HANG_ALLE=8000):
+                p = protokoll.packen(run, self.orte)['path']
+            with zipfile.ZipFile(p) as z:
+                da = [(n, z.read(n).decode()) for n in z.namelist() if n.startswith('hangs/')]
+                s, text = json.loads(z.read('summary.json')), z.read('summary.txt').decode()
+                self.assertEqual((bool(s['benchmark_run'].get('finished')), 'game.log' in z.namelist()), (bool(bench), not bench))
+            self.assertEqual([n for n, _ in da], ['hangs/hang-3-other.txt', 'hangs/hang-9.txt', 'hangs/hang-12.txt', 'hangs/hang-5.txt'])
+            self.assertEqual((s['hang_files'], [z for z in text.split('\n') if z.startswith('Hang files')]),
+                             (dict(files=4, left_out=1), ['Hang files 4 in hangs/, one for each order the graphics chip stood in or lost, 1 more did not fit']))
+            for name, text in da:
+                self.assertNotIn('feed', text, name)
+                self.assertNotIn('kkoeder', text, name)
+            neun, zwoelf = da[1][1], da[2][1]
+            self.assertEqual(re.findall(r'(?m)^call (\d) .* 1 1 1 \| (.*)$', neun), [('1', '24 bytes'), ('2', ''), ('3', '19 bytes')])
+            self.assertTrue(4000 < len(zwoelf) < 4100 and zwoelf.startswith('==== submission 12, part 3') and '\n==== submission 12, part 3, main queue: LOST' in zwoelf, len(zwoelf))
+            self.assertRegex(zwoelf, r'\n\(\d+ characters left out\)\n')
+            shutil.rmtree(run)
+        ohne = protokoll.packen(self.lauf(bilder=400, name='20261224-110000-000001_Hybrid_1'), self.orte)['path']
+        with zipfile.ZipFile(ohne) as z:
+            self.assertFalse([n for n in z.namelist() if 'hang' in n] or 'hang_files' in json.loads(z.read('summary.json')) or b'Hang files' in z.read('summary.txt'))
+
     def test_ordner_der_ersten_fassung(self):
         """Nach einem Absturz und einem Update liegt noch ein Laufordner der Fassung davor da. Der Knopf und der naechste Start packen auch ihn.
         Was es damals nicht gab, gilt als Vorgabe."""
@@ -616,8 +739,9 @@ class Benchmark(MitLauf):
         s, zahlen = protokoll.lesen(Path(protokoll.packen(self.lauf(bilder=9000), self.orte)['path']))[0], bericht.zaehlen([(i, int(i*4e7), 40., 39., 1., 0, 5, 0) for i in range(7200)])
         self.assertEqual(s['guard']['trial'], '')
         ohne = dict(s, guard={n: x for n, x in s['guard'].items() if n != 'trial'})          # so sieht ein Protokoll von frueher aus
-        for alt, versuch, soll in ((s, '', []), (s, 'wait', ['wait: DRAIN_BEFORE=x']), (ohne, None, [])):
-            neu = dict(alt, guard=dict(alt['guard'], **{'trial': versuch} if versuch is not None else {}), switches=dict(s['switches'], WINMAC_DRAIN_BEFORE='x'))
+        viele = 'as-before: %d switches, see docs/tuning.md' % len(umgebung.DAVOR)
+        for alt, versuch, soll in ((s, '', []), (s, 'wait', ['wait: DRAIN_BEFORE=x']), (s, 'as-before', [viele]), (ohne, None, [])):
+            neu = dict(alt, guard=dict(alt['guard'], **{'trial': versuch} if versuch is not None else {}), switches=dict(s['switches'], **umgebung.DAVOR if versuch == 'as-before' else {'WINMAC_DRAIN_BEFORE': 'x'}))
             t, kurz = bericht.text(neu, zahlen, 'world'), protokoll.als_text(neu)
             self.assertEqual((re.findall('(?m)^on trial against dropouts, (.*)$', t), re.findall('(?m)^On trial   (.*)$', kurz.replace('WINMAC_', ''))), (soll,)*2)
             self.assertNotIn('winmac', t.lower())
@@ -858,6 +982,26 @@ class Benchmark(MitLauf):
         self.zip_aendern(pfade[1], lambda s, teile: s['settings'].pop('m5_shaders'))
         self.assertRegex(self.auswerten(*pfade[1:]), r'm5_shaders +off -> on')
 
+    def test_fehler_der_karte_mit_grund(self):
+        """Der Code einer Metal-4-Schlange heisst fuer fast alles \"timeout\". Warum, steht als Nummer hinter der 0; aeltere Bruecken schreiben sie nicht."""
+        run = self.lauf(bilder=900)
+        with (run/'Spiel.log').open('a') as h:
+            for ende in ('0', '0 0', '0 3', '0 4', '0 4', '0 77', '0 3 1', '0 x'):          # die letzten beiden sind keine solche Zeile
+                h.write('GPUCLOCK 4 901 5 0 0 5 %s\n' % ende)
+        a = protokoll.packen(run, self.orte)
+        s = protokoll.lesen(Path(a['path']))[0]
+        self.assertEqual((s['gpu_errors'], s['gpu_error_reasons']), (6, {'submissions ignored': 2, 'hang': 1, 'reason 77': 1}))
+        text = 'GPU errors 6 (submissions ignored 2, hang 1, reason 77 1)'
+        self.assertIn('\n'+text+'\n', a['summary'])
+        self.assertIn(text, bericht.eckdaten(s))
+        # Logs von frueher: ohne Gruende, und die aeltesten ohne die Zahl
+        self.assertIn('GPU errors 6', bericht.eckdaten(dict(s, gpu_error_reasons=None)))
+        self.assertFalse([z for z in bericht.eckdaten({k: v for k, v in s.items() if k != 'gpu_errors'}) if z.startswith('GPU errors')])
+
+    def test_die_gruende_heissen_wie_in_der_bruecke(self):
+        kopf = (Path(__file__).resolve().parents[2]/'metal/bridge/error-reason.h').read_text()
+        self.assertEqual({int(n): name for n, name in re.findall(r'case (\d+): return "([^"]+)";', kopf)}, protokoll.GRUND)
+
     def test_logs_der_fassung_davor(self):
         """Sie haben die Zahlen nicht in der Zusammenfassung und keine Spalte fuer erzeugte Bilder, aber eine Zeile je Bild."""
         a = protokoll.packen(self.lauf(bilder=9000, stufe='medium', mhz=(1600, 800)), self.orte)
@@ -865,8 +1009,8 @@ class Benchmark(MitLauf):
         neu = bericht.machen(p, self.orte, 'cell')
 
         def frueher(s, teile):
-            del s['benchmark'], s['gpu_errors'], s['mac']['model_id']
-            teile['frames.csv'] = b'\n'.join(z.rsplit(b',', 1)[0] for z in teile['frames.csv'].split(b'\n'))
+            del s['benchmark'], s['gpu_errors'], s['gpu_error_reasons'], s['mac']['model_id'], s['stutters']['pipeline_waits']
+            teile['frames.csv'] = b'\n'.join(z.rsplit(b',', 3)[0] for z in teile['frames.csv'].split(b'\n'))
         self.zip_aendern(p, frueher)
         self.assertEqual(protokoll.angaben(p)['benchmark']['reason'], '')
         self.assertEqual(bericht.machen(p, self.orte, 'cell')['text'].split('\n')[7:9], neu['text'].split('\n')[7:9])

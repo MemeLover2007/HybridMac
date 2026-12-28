@@ -64,6 +64,54 @@ class Belege(unittest.TestCase):
             len(gesetzt), ', '.join(offen) or 'none', '; in files that Setup gets first: '+', '.join(spaeter) if spaeter else ''))
         self.assertEqual(offen, [])
 
+    def test_jeder_versuch_ist_echt_und_erklaert(self):
+        """Was "trial", `hanglog on` und `speedlog on` umstellen und was jeder Chip anders bekommt, liest jemand im Quelltext, und docs/tuning.md sagt, was es ist. Jeder Name hat dort
+        seine Zeile und steht im Beispiel darueber"""
+        text = lesen('crates', endung='.rs')+lesen('tools/macos', 'tools/metal/bridge')+lesen('tools/shader-werkstatt', endung='schritte_aus.py')
+        tuning = (REPO/'docs/tuning.md').read_text(encoding='utf-8')
+        schalter = sorted({*u.KARTE, *u.SPEEDLOG, u.HANGORDNER, *(n for x in u.VERSUCHE.values() for n in x[0])})
+        self.assertEqual([n for n in schalter if n not in text], [])
+        self.assertIn('| `as-before` | %d of them,' % len(u.DAVOR), tuning)
+        self.assertEqual([n for n in schalter if '`'+n not in tuning], [])
+        beispiel = re.search(r'(?m)^\./Start\.command trial (\S+) +# or (.*)$', tuning)
+        self.assertEqual(sorted([beispiel[1], *beispiel[2].split(', ')]), sorted(u.VERSUCHE))
+        zeilen = dict(re.findall(r'(?m)^\| `([a-z0-9-]+)` \| ([^|]*) \| ', tuning[beispiel.end():tuning.index('\n#', beispiel.end())]))
+        self.assertEqual(sorted(zeilen), sorted(u.VERSUCHE))
+        # In der Zeile stehen genau die Schalter, die der Versuch umstellt, mit ihrem Wert. Bei zwei Schaltern sagt sie ihn in Worten. Alles, was "as-before" umstellt, steht im Absatz unter der Tabelle
+        for name, (stellt, *_) in u.VERSUCHE.items():
+            if name != 'as-before':
+                self.assertEqual(sorted(set(re.findall(r'WINMAC_\w+', zeilen[name]))), sorted(stellt), name)
+                self.assertEqual([n for n, w in stellt.items() if '`%s=%s`' % (n, w) not in zeilen[name] and n not in ('WINMAC_DRAIN_BEFORE', u.SCHRITTE)], [], name)
+        absatz = re.search(r'(?s)\*\*What `as-before` takes back:\*\*(.*?)\n\n', tuning)[1]
+        self.assertEqual(sorted(set(re.findall(r'WINMAC_\w+', absatz))-{'WINMAC_METAL_BOUNDS_FOR'}), sorted(u.DAVOR))        # der eine bleibt, und das steht da
+        null = re.search(r'(?s)These are `0`:(.*?)\. ', absatz)[1]
+        self.assertEqual([n for n, w in u.DAVOR.items() if n not in ('WINMAC_DRAIN_BEFORE', u.SCHRITTE, 'WINMAC_FSR4_WAYS') and '`%s=%s`' % (n, w) not in absatz and not (w == '0' and '`%s`' % n in null)], [])
+
+    def test_welcher_chip_was_bekommt(self):
+        """Neben manchem Wert steht in docs/tuning.md auch noch einmal, welche Chips ihn bekommen. Wer KARTE aendert, vergisst solche Stellen leicht"""
+        tuning = (REPO/'docs/tuning.md').read_text(encoding='utf-8')
+        wer = {'M1 and M2': (1, 0, 0), 'M3 and M4': (0, 1, 0), 'M5 and newer chips': (0, 0, 1), 'M1 to M4': (1, 1, 0), 'M3 and newer': (0, 1, 1), 'M1, M2, M5 and newer chips': (1, 0, 1)}
+        bekommt = lambda name, wert: tuple(int((u.VON_SELBST.get(name) if w is None else w) == wert) for w in u.KARTE[name])
+        abschnitt = lambda name: re.search(r'(?ms)^### [^\n]*`%s`[^\n]*\n(.*?)(?=^##)' % name, tuning)[1]
+        stellen = [(name, *x) for name in ('WINMAC_METAL4_TBDR_OVERLAP', 'WINMAC_HAIR_ATOMIC64') for x in re.findall(r'(?m)^\| `(\d)` \|.*\| (M\d[^|]*) \|$', abschnitt(name))]
+        stellen += [('WINMAC_M4_VIS_ALIAS', *x) for x in re.findall(r'(?m)^\| `(\d)` \|.*?(M\d[^|.]*?) (?:still )?get\b', abschnitt('WINMAC_M4_VIS_ALIAS'))]
+        stellen += re.findall(r'`(WINMAC_\w+)=([^`]+)` \(what (.*?) gets?\)', tuning)
+        stellen += [('WINMAC_DRAIN_BEFORE', u.ABGEBEN if x == 'with' else u.WARTEN, y) for x, y in re.findall(r'(?m)^\| (with|without) `:cut`[^|]*\|.*\| (M\d[^|]*) \|$', abschnitt('WINMAC_DRAIN_BEFORE'))]
+        self.assertEqual(len(stellen), 10)
+        for name, wert, chips in stellen:
+            self.assertEqual(wer[chips], bekommt(name, wert), (name, wert, chips))
+
+    def test_dateien_zu_einem_haenger(self):
+        """Was die Bruecke zu einem Haenger schreibt, heisst so, wie der Starter es sucht (lauf.hang_dateien, protokoll.haenger), und was das Spiel seinen Programmen mitgab, steht nur an der einen Stelle,
+        an der er es herausnimmt: am Ende einer Zeile, die mit "call" beginnt. Wer hier etwas aendert, muss dort nachsehen"""
+        text = lesen('tools/metal/bridge', endung='hang-dump.h')
+        self.assertIn('"%s/hang-%llu%s", hd_dir, ', text)
+        self.assertEqual(re.findall(r'hd_save\([^;]*?, "([^"]*)"', text), ['.txt', '.txt', '.stream', '-other.txt'])
+        self.assertEqual(re.findall(r'%02x|%\*s|%p|\bc?->stream\[', text), ['%02x'])
+        self.assertRegex(text, r'hd_put\(t, " \| "\);\n +for \(uint32_t b = 0; b < k->bytes && k->data \+ b < l->used; b\+\+\) hd_put\(t, "%02x", l->data\[k->data \+ b\]\);\n +hd_put\(t, "\\n"\);\n')
+        self.assertIn('hd_put(t, "call %u | %u | %u | %u | %s | "', text)
+        self.assertIn('strpbrk(is, "/\\\\") ? "<path>" : is + 1', text)      # kein Pfad: Darin steht der Name des Benutzerordners
+
     def test_schutz_steht_in_der_bruecke(self):
         text = lesen('tools/macos', endung='metal-bridge.sh')
         self.assertEqual([n for n in (*SCHUTZ, *u.WEITER, 'WINMAC_SHADER_HINWEIS', *(z.decode() for z in (wache.URTEILT, wache.WEITER, wache.OHNE_STRAHLEN))) if n not in text], [])
@@ -81,10 +129,10 @@ class Belege(unittest.TestCase):
                 if not tief:
                     return text[ab:k+1]
         rumpf = lambda name: block(re.search(r'(?m)^static void %s\([^;{]*\)\s*\{' % name, text).start())
-        stumm, stellen = [], [*re.finditer(r'\[(\w*(?:cb\w*|commands)) commit\]|\[\w*queue commit:|\bhg_commit\((?!id<)(\w+),', text)]
+        stumm, stellen = [], [*re.finditer(r'\[(\w*(?:cb\w*|commands)) commit\]|\[\w*queue commit:|\bhg_commit\((?!id<)(\w+),|\bhg_hand\(\w*queue, \w+, (\w+)\)', text)]
         for m in stellen:
-            name = m[1] or m[2] or 'co'
-            neu = [h.start() for h in re.finditer(r'\b%s = \[(?:\w+ commandBuffer|MTL4CommitOptions new)|\b_pre_cb = commands' % name, text[:m.start()])]
+            name = m[1] or m[2] or m[3] or 'co'
+            neu = [h.start() for h in re.finditer(r'\b%s = \[(?:\w+ commandBuffer|MTL4CommitOptions new)|\b%s = nh_options\(|\b_pre_cb = commands' % (name, name), text[:m.start()])]
             ab = neu[-1] if neu else 0          # ab hier gehoert alles zu genau diesem Auftrag
             sagt = ''.join(block(h.start()) for h in re.finditer(r'\[%s add(?:Completed|Feedback)Handler:' % name, text) if ab < h.start() < m.start())
             for helfer in ('tm_alt', 'fg_count'):       # die beiden haengen den Melder selbst an

@@ -26,7 +26,7 @@ anything is loaded, and Setup asks again only for something that was not on it. 
 | The Rust version named in `rust-toolchain.toml` with its Windows target | static.rust-lang.org | about 0.7 GB on disk |
 | The Rust packages named with checksums in `Cargo.lock` | crates.io | about 22 MB |
 | The few files of the original WinMac that the build needs but this repository does not contain (reasons in `NOTICE`, names and checksums in `original.json`) | its author's GitHub page | about 0.2 MB |
-| The source of the 72 ray tracing programs of the original WinMac | its author's GitHub page, checked with the Git checksum in `ersatz.py`; `strahlen.py` puts a guard around every ray before they are compiled | about 6 MB |
+| The source of the 72 ray tracing programs of the original WinMac | its author's GitHub page, checked with the Git checksum in `ersatz.py`; `strahlen.py` puts a guard around every ray and a fixed limit into every loop before they are compiled | about 6 MB |
 | One file of the original WinMac v0.1.15 with its fixes for the water and fog of the game | its author's GitHub page, checked with the checksum in `korrekturen.py` | 16 KB |
 | Seven files of the original WinMac v0.1.15 with the places in the game that Series X needs for FSR 4 and MetalFX, with the program after which the game forgets a barrier, with the place where it chooses its camera, for first person, and with the way to its button symbols | its author's GitHub page, checked with the checksums in `notizen.py` | 254 KB |
 | The source code of Wine 11.23 | dl.winehq.org, checksum in `wine_bau.py` | 47 MB |
@@ -207,7 +207,8 @@ einrichten.py fsr4 "/path/to/folder"   # from this folder; what was there before
 
 `laufzeit.py` compares the source files with the checksums in `tools/macos/fsr4/build.sh`, copies `src` and the compiled steps of FSR 4.1.2 Lite (up to
 5 MB) and lets `tools/macos/fsr4/smoke.sh` calculate six test pictures on the graphics chip, without a window. Only then the copy counts, and the
-graphics bridge is built with it. If the test fails, everything is finished without FSR 4; updates do not try that runtime again, `run` does.
+graphics bridge is built with it. If the test fails, Setup shows its line with the picture and the reason, and everything is finished without FSR 4;
+updates do not try that runtime again, `run` does.
 `fassung.json` names the runtime a version was built with, so another one means that the bridge is built again.
 
 On an M1 to M4 every build ends with a measurement of a few seconds, also without a window: which of our own ways through FSR 4 are faster on this

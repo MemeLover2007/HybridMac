@@ -67,8 +67,8 @@ OPTIONEN = (
             Beleg('WINMAC_HUD_1080P', 'crates/winmac-loader/src/resolution.rs', 'pub fn hud_1080p_wanted'),
             Beleg('WINMAC_PRESENT_COMPOSITE', 'crates/winmac-gpu/src/queue.rs', 'WINMAC_PRESENT_COMPOSITE=1'))),
     Option('controller', 'Controller', 'game',
-           (Wert('dualsense', 'Controller', 'Best choice: DualSense, DualShock 4, Xbox and more. Only a DualSense is tested. Keys and mouse work too.'),
-            Wert('xbox', 'Controller (backup)', 'Only if yours does not work with the first choice: it goes the long way through Wine. Keyboard and mouse work beside it.'),
+           (Wert('dualsense', 'Controller', 'Best choice: DualSense, DualShock 4, Xbox and more. Only a DualSense is tested. The keyboard works too.'),
+            Wert('xbox', 'Controller (backup)', 'Only if yours does not work with the first choice: it goes the long way through Wine. The keyboard works beside it.'),
             Wert('keyboard', 'Keyboard and mouse', 'Click into the game once, then the mouse moves the camera. In a car press G, '
                  'then W is gas and S brakes. The guide lists all keys.')),
            'What you play with. "Keyboard and mouse" ignores connected controllers. With the keys press G in a car: then W is gas and S brakes.',
@@ -77,8 +77,11 @@ OPTIONEN = (
             Beleg('WINMAC_HOST_PADS', PAD, 'fn host_pads'),
             Beleg('WINMAC_ONE_PAD', 'crates/winmac-hle/src/modules/gameinput_mac.rs', 'fn one_pad_from_env'),
             Beleg('WINMAC_PAD_RESCUE', PADWAHL, 'fn rescue_on'),
-            Beleg('WINMAC_HOST_KEYS', PAD, 'WINMAC_HOST_KEYS'),
-            Beleg('WINMAC_MOUSE_PAD', PAD, 'WINMAC_MOUSE_PAD'))),
+            Beleg('WINMAC_HOST_KEYS', PAD, 'WINMAC_HOST_KEYS'))),
+    Option('mouse', 'Mouse beside the controller', 'game', AN_AUS,
+           'With a controller the mouse and the trackpad move the camera too. Off, a bump of the table changes nothing in the game. The keys go on working, and '
+           '"Keyboard and mouse" always has the mouse.',
+           (Beleg('WINMAC_MOUSE_PAD', PAD, 'fn mouse_plays_says'),)),
     Option('input_guide', 'Button guide', 'game', AN_AUS,
            "A small strip in the game: which of your keys, or which sign on a DualSense, is which of the game's eight buttons. F9 hides or shows it.",
            (Beleg('WINMAC_INPUT_GUIDE', 'crates/winmac-hle/src/modules/gameinput_guide.rs', 'fn from_env'),)),
@@ -205,7 +208,7 @@ FRUEHERE_OPTIONEN = {'frame_generation_cleanup': Option('frame_generation_cleanu
 
 # So lief der Hybrid am 24.12.2026 ab 11:27, auch die Aufzeichnung lief dort mit. Bis zum 26.12.2026 war sie hier trotzdem aus. Jetzt ist sie an: Geht etwas
 # schief, gibt es das Log schon, und niemand muss den Fehler noch einmal herbeispielen. Wer eine Fassung von vorher hat, kommt einmal darauf (umstieg.py)
-STANDARD = dict(version='hybrid', console='x', controller='dualsense', input_guide='off', button_symbols='auto', first_person='off', display='gamemode', output='1080p', inner='1280x720',
+STANDARD = dict(version='hybrid', console='x', controller='dualsense', mouse='on', input_guide='off', button_symbols='auto', first_person='off', display='gamemode', output='1080p', inner='1280x720',
                 fsr4='on', sharpness='game', frame_rate='30', frame_generation='off', frame_rate_shown='max', anti_lag='on', hdr='on', raytracing='on', draw_distance=0.7, pedestrians=0.5,
                 traffic=0.5, prewarmed='on', m5_shaders='off', hud='apple', log='on', log_level='medium')
 
@@ -257,7 +260,7 @@ def wert_lesen(name, wert):
 def gilt(id, wahl):
     """Wirkt diese Option bei dieser Wahl ueberhaupt? Das Original stellt fast alles selbst ein."""
     return ((wahl['version'] != 'original' or id in ('version', 'console', 'log', 'log_level')) and (id != 'log_level' or wahl['log'] == 'on') and
-            (id != 'frame_rate_shown' or wahl['frame_generation'] != 'off'))
+            (id != 'frame_rate_shown' or wahl['frame_generation'] != 'off') and (id != 'mouse' or wahl['controller'] != 'keyboard'))
 
 
 def marke(name, wert, wahl, lage=None):
@@ -377,7 +380,7 @@ def moeglich(name, wahl, lage=None):
 
 
 # Was von was abhaengt: zuerst die Fassung und die Konsole, dann die Ausgabe, dann die innere Groesse
-REIHE = ('version', 'console', 'output', 'inner', 'fsr4', 'frame_rate', 'frame_generation', 'frame_rate_shown', 'anti_lag', 'hdr', 'raytracing', 'sharpness', 'controller', 'input_guide', 'button_symbols',
+REIHE = ('version', 'console', 'output', 'inner', 'fsr4', 'frame_rate', 'frame_generation', 'frame_rate_shown', 'anti_lag', 'hdr', 'raytracing', 'sharpness', 'controller', 'mouse', 'input_guide', 'button_symbols',
          'first_person', 'display', 'prewarmed', 'm5_shaders', 'draw_distance', 'pedestrians', 'traffic', 'hud', 'log', 'log_level')
 
 
@@ -431,6 +434,8 @@ def stand(name, wert, wahl, lage=None):
     """(tested | older | untested, Satz dazu) fuer diesen Wert in dieser Einstellung, mit `lage` auch auf diesem Mac."""
     if (name, wert) == ('input_guide', 'on'):
         return UNTESTED, 'Try F9 to hide the guide. The guide still needs a test in the game.'
+    if (name, wert) == ('mouse', 'off'):
+        return UNTESTED, 'Nobody has played with it yet.'
     if (name, wert) == ('first_person', 'on'):
         return UNTESTED, 'Tried in the game for some seconds only, on foot and in a car.'
     if name == 'version' and wert != 'original' and lage is not None and lage.ungeprueft():

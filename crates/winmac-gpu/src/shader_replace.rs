@@ -890,6 +890,13 @@ fn declared(host: &HostShader, b: &Binding, register: u32) -> bool {
     }
 }
 
+/// Whether the program in `container` binds the title-memory page table, or its bitmap, itself. A replacement never does
+/// ([`declared`]), though it keeps its translation's interface, which has them. One that cannot be read counts as if it did.
+pub(crate) fn binds_page_table(container: &[u8]) -> bool {
+    let bound = Container::parse(container).map_err(|e| e.to_string()).and_then(|c| bindings(&c));
+    bound.map_or(true, |all| all.iter().any(|b| b.space == winmac_shader::emit::MEMORY_SPACE && b.lower == 0))
+}
+
 /// A user-data entry's kind, for the log: the reference host-computed kinds by
 /// their reference numbers.
 fn root_text(root: RootType) -> String {

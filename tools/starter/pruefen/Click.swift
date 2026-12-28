@@ -326,6 +326,9 @@ struct Click {
         }
         starter.set("input_guide", to: .name("off"))
         await wait("the button guide is off again") { starter.status?.choice["input_guide"] == .name("off") }
+        check("the mouse beside a controller has a line of its own", Lines(GamePage(), starter).texts.contains("Mouse beside the controller"))
+        starter.set("mouse", to: .name("off"))
+        await wait("a controller can have the game to itself, and it is still Standard") { starter.status?.choice["mouse"] == .name("off") && starter.status?.profile == "standard" }
 
         // The keys show themselves once: when the keyboard is chosen here. Not before the menu is gone, and without waiting for the core
         func turn(_ mode: RunLoop.Mode) { RunLoop.main.run(mode: mode, before: .now + 0.05) }
@@ -336,6 +339,7 @@ struct Click {
         await wait("then they are there at once") { starter.showingKeys && starter.status?.keys?.shown == false }
         starter.showingKeys = false
         await wait("the core remembers it") { starter.status?.keys?.shown == true }
+        check("with the keyboard the switch of the mouse says nothing", starter.status?.option("mouse")?.applies == false)
         for controller in ["xbox", "keyboard"] {
             starter.set("controller", to: .name(controller))
             turn(.default)

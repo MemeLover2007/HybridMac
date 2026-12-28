@@ -538,6 +538,40 @@ class Ablauf(unittest.TestCase):
             self.assertEqual((sum(geprueft), s['veraltet'], alt <= self.archive(), self.aufrufe()), (neue, summe, bleibt, ['warm 90', 'warm 90']), kennung)
         self.assertFalse((self.speicher/'werkstatt/verbessert.alt.tsv').exists())
 
+    def test_haar_und_blaetter_ohne_schloesser(self):
+        """Der Schalter kommt mit einem Update dazu. Der fertige Speicher bleibt spielbar und sagt, was "Make native" bringt. Danach geht jeder Schritt noch einmal
+        ueber alles, denn welche Programme Schloesser haben, weiss erst der Uebersetzer; was gleich bleibt, liegt bereit. Ohne den Schalter gilt alles wie vorher"""
+        def haar(wert):
+            p = self.o/'schalter.json'
+            p.write_text(json.dumps(dict(json.loads(p.read_text()), **{kern.HAAR: wert})))
+            with unittest.mock.patch.dict(os.environ, self.env):
+                l = werkstatt.Lauf(True)
+                return l.kennungen(), l.w.schalter_kennung()
+        lage = lambda: tuple(self.stand()[n] for n in ('bereit', 'klein', 'schneller', 'fertig', 'gesamt', 'text'))
+        self.assertEqual(self.ruf('all')[0], 0)
+        self.aufrufe()
+        (ohne, schalter), (mit, auch) = haar('0'), haar('1')
+        self.assertEqual({n for n in ohne if ohne[n] == mit[n]}, {'collect', 'umwandler', 'optik', 'archiv', 'grund'})
+        self.assertEqual((schalter, kern.HAAR in schalter), (auch, False))
+        self.assertEqual(lage(), (False, False, True, 90, 90, werkstatt.OHNE_HAAR))
+        alt = self.archive()
+        self.assertEqual((self.ruf('all')[0], self.aufrufe()), (0, ['shaders all', 'convert 90', 'warm 90', 'warm 90']))
+        self.assertEqual((lage(), alt <= self.archive()), ((True, False, False, 90, 90, werkstatt.FERTIG), True))
+        self.assertEqual((self.ruf('all')[0], self.aufrufe()), (0, []))
+        self.assertEqual(haar('0'), (ohne, schalter))                  # jemand will sie zurueck, siehe "./Start.command trial"
+        self.assertEqual(lage(), (False, False, True, 90, 90, werkstatt.SCHNELLER))
+        self.assertEqual((self.ruf('all')[0], lage()[0]), (0, True))
+
+    def test_haar_und_der_speicher_der_ersten_fassung(self):
+        """Beides mit einem Update: Auch ein Speicher, der `grund` noch nicht nennt, bleibt spielbar, und das Fenster sagt, was "Make native" bringt"""
+        self.assertEqual(self.ruf('all')[0], 0)
+        self.wie_frueher()
+        p = self.o/'schalter.json'
+        p.write_text(json.dumps(dict(json.loads(p.read_text()), **{kern.HAAR: '1'})))
+        s, alt = self.stand(), self.archive()
+        self.assertEqual([s[n] for n in ('bereit', 'klein', 'schneller', 'fertig', 'gesamt', 'text')], [False, False, True, 90, 90, werkstatt.OHNE_HAAR])
+        self.assertEqual((self.ruf('all')[0], self.stand()['bereit'], alt <= self.archive()), (0, True, True))
+
     def test_neue_fassung_liest_nur_die_liste_neu(self):
         """Jede Fassung koennte die Pipelines des Pakets anders beschreiben. Gebaut wird aber nur, was in ihrer Liste neu ist. Bis dahin sagt der Stand, dass ein
         Klick noch etwas bringen kann, denn ob es so ist, weiss sie erst danach."""
@@ -858,6 +892,36 @@ class Ablauf(unittest.TestCase):
             self.assertEqual((self.lage()[0], self.um(anfang)[0]), (False, True))
             for ordner in (w, self.speicher/'werkstatt'):              # fuer den zweiten Durchgang von vorn
                 shutil.rmtree(ordner)
+
+    def test_ein_versuch_laesst_schritte_weg(self):
+        """Ohne Versuch gilt die Kennung von immer. Mit einem fehlen die genannten Schritte, auch in den Prozessen, die rechnen, und der Stand sagt, dass "Make native" dafuer
+        einmal noetig ist. Danach steht im Speicher, welche fehlen, und zurueck geht es genauso"""
+        import kette
+        import verbessern
+
+        def stand(schritte):
+            p = self.o/'schalter.json'
+            p.write_text(json.dumps(dict(json.loads(p.read_text()), WINMAC_SHADER_STEPS_OFF=schritte)))
+            s = self.stand()
+            return s['bereit'], s['schneller'], s['text']
+        self.assertEqual(self.ruf('all')[0], 0)
+        with unittest.mock.patch.dict(os.environ, self.env):
+            l = werkstatt.Lauf(True)
+            k = l.kennungen()
+            self.assertEqual((k['optik'], l.ohne), (werkstatt.kurz(k['umwandler'], verbessern.optimierer_kennung(), sorted(l.beweise())), []))
+        fertig = (True, False, werkstatt.FERTIG)
+        for schritte, vorher in (('maske,raute', werkstatt.VERSUCH), ('raute,maske', None), ('', werkstatt.SCHNELLER)):
+            if vorher:
+                self.assertEqual(stand(schritte), (False, True, vorher), schritte)
+                self.assertEqual(self.ruf('all')[0], 0)
+            self.assertEqual(stand(schritte), fertig, schritte)
+            self.assertEqual(json.loads((self.speicher/'Warmcache/WERKSTATT.json').read_text())['ohne_schritte'], sorted(filter(None, schritte.split(','))))
+        rezept, beweise = verbessern.REZEPTE['full']['Compute'], (*set(kette.BEWEIS.values()), *kette.CHIP.values())
+        namen = lambda r: [s.partition('=')[0].partition('+')[0] for s in r.split(',')]
+        self.assertLessEqual({'maske', 'raute'}, set(namen(rezept)))
+        for ohne in ([], ['maske', 'raute']):
+            with werkstatt.mp.get_context('spawn').Pool(1, initializer=werkstatt.schritte_aus.start, initargs=(ohne, werkstatt.still)) as pool:
+                self.assertEqual(namen(pool.apply(kette.rezept_fuer, (rezept, beweise))), [n for n in namen(rezept) if n not in ohne])
 
     def test_zwei_saetze_und_neue_optimierer(self):
         """Beide Saetze passen weiter zum Spiel, bis einer neu gemacht ist. "improve" rechnet dann beide neu, gebaut wird nur der eine: Der andere fehlt wieder, und
@@ -1509,6 +1573,7 @@ class Einzelnes(unittest.TestCase):
 
     def test_nur_fahrtschalter_fallen_weg(self):
         for n in ('WINMAC_LOG', 'WINMAC_OFFSCREEN', 'WINMAC_METAL_CACHE', 'WINMAC_SHADER_HINWEIS', 'WINMAC_M4_NOTBREMSE', 'WINMAC_M4_WEITER', 'WINMAC_M4_ERHOLUNG', 'WINMAC_M4_ERHOLUNG_TEST',
+                  *('WINMAC_M4_'+n for n in ('MESH_PASSES', 'ROW_WAIT', 'COUNTS_CLEAR', 'MARKS_AFTER_ERROR', 'DUMP_DIR', 'MESH_OWN_COUNT', 'LODBIAS')), 'WINMAC_METAL_WHOLE_PRIMITIVES', 'WINMAC_METAL_ATOMIC_LAYERS', 'WINMAC_METAL_VIEW_KINDS',
                   'WINMAC_FSR4_ROOT', 'WINMAC_FSR4_WAYS', 'WINMAC_DXIL_PACK', 'WINMAC_PAD_SCRIPT', 'WINMAC_ONE_PAD', 'WINMAC_NATIVE_PADS', 'WINMAC_HYBRID_MENU', 'WINMAC_FIRST_PERSON', 'WINMAC_FIRST_PERSON_EXPLICIT', 'WINMAC_PROMPTS', 'WINMAC_PROMPTS_DUMP', 'WINMAC_METAL_ATOMIC_ROOM', 'WINMAC_HDR', 'WINMAC_HDR_WHITE', 'WINMAC_RENDER_AT', 'WINMAC_FRAME_HZ', 'WINMAC_FRAME_HZ_NOW', 'WINMAC_REDSTONE_FG', 'WINMAC_REDSTONE_ROOT',
                   *('WINMAC_REDSTONE_'+n for n in ('MATH', 'CLEAN')), 'WINMAC_WIRE_MOTION', 'WINMAC_CLOUD_MOTION', 'WINMAC_CLOUD_MOTION_BEAT', *('WINMAC_METALFX_FG_'+n for n in ('DISPLAYS', 'SPACING', 'PACING', 'GUARD', 'MARKS', 'PRESERVE', 'MV_SCALE', 'EXPLICIT', 'CLEAN_EXPLICIT'))):
             self.assertTrue(kern.NUR_FAHRT.fullmatch(n), n)

@@ -160,7 +160,7 @@ if [ "${WINMAC_GPU:-}" = metal ]; then
   # 0 turns each off; WINMAC_METAL_SERIAL_COMPUTE=1 is the old order (`pipeline` showed wrong exposure, 0 a white screen).
   # With it WINMAC_METAL_CONCURRENT_RUN has nothing to do.
   d WINMAC_METAL_SERIAL_COMPUTE direct
-  d WINMAC_METAL_DIRECT_INDIRECT_COMPUTE 2
+  d WINMAC_METAL_DIRECT_INDIRECT_COMPUTE 1
   # Picture fixes: a mesh record of (n, 0, 0) runs as (n, 1, 1), integer targets are cleared as D3D clears them, the
   # depth plane is copied between D32_FLOAT_S8X24 and D32_FLOAT, a refused wrap is tried again, and a pipeline Apple's
   # compiler service dropped is made once more.

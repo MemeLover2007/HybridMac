@@ -366,7 +366,7 @@ impl Stream {
     /// `WINMAC_M4_VIS_ALIAS=3`, on the header word a batch of lists begins with: what ran before it may have written bytes that
     /// are used through another address from here on.
     pub(crate) const START_WIDE: u64 = 1u64 << 37;
-    /// `WINMAC_M4_VIS_ALIAS=3`, on the first word of a submission: no such bytes are known at all.
+    /// `WINMAC_M4_VIS_ALIAS=3`, on the first word of a submission: no such bytes are known that a program may write at any time.
     pub(crate) const START_NEAR: u64 = 1u64 << 38;
     /// `WINMAC_M4_VIS_ALIAS=3`, beside [`Self::DISPATCH_NO_AUTO_BARRIER`] and in an indirect dispatch's place for it: the program
     /// finds title memory through the page table, and may reach any of it.
@@ -1579,7 +1579,7 @@ impl Stream {
             words[word] = base + at as u64 * 16;
         }
         // What was said for `WINMAC_M4_VIS_ALIAS=3` was said of the other places.
-        if given::on() && !given::none() {
+        if given::on() && !given::no_clash() {
             given::widen(&mut words);
         }
         Some((words, bytes))
@@ -1654,7 +1654,7 @@ impl Stream {
             self.words[word] = base + at as u64 * 16;
         }
         // (A list is asked again as it is submitted, with all it is submitted with; a stream of uploads is not.)
-        if self.near_since.is_some_and(|since| since != given::changed()) {
+        if self.near_since.is_some_and(|since| since != given::changed()) && !given::no_clash() {
             given::widen(&mut self.words);
             self.near_since = None;
         }
@@ -2170,6 +2170,21 @@ mod tests {
         s.barrier_own();
         let words = s.words();
         assert_eq!((words[12], head(&s, 13), words[words.len() - 1]), (word, near, word | near));
+        // Bytes only a copy writes: the copy has the option, what is about everything does not.
+        given::shown_once(777);
+        given::fresh(span, 0x1_0000);
+        given::shown_twice(778, span, std::iter::once((a, 0x1_0000)));
+        given::mark(span + 0x400, 0xc00, Use::Root);
+        let mut c = Stream::default();
+        c.copy((1, 0), (2, 0), 4);
+        c.fix_place_for(2, 3, 0x9800, 4, a + 0x800, Use::To);
+        c.barrier();
+        c.copy((1, 0), (2, 0), 4);
+        c.fix_place_for(2, 3, 0xb800, 4, a + 0x1800, Use::To);
+        assert_eq!([head(&c, 0), c.words()[6], head(&c, 7)], [0, word | near, near]);
+        given::shown_once(778);
+        given::shown_twice(777, span, std::iter::once((a, 0x1_0000)));
+        given::mark(span + 0x300, 0x100, Use::From);
         // The clash came after the first copy was recorded: sealed, nothing is said any more.
         let mut other = Stream::default();
         other.barrier_own();

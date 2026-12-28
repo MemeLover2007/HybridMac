@@ -2079,6 +2079,20 @@ fn asked(desc: &ResourceDesc) -> crate::hair_atomic::Asked {
     }
 }
 
+/// Whether a texture of `desc` has more than one slice or level (`WINMAC_METAL_ATOMIC_LAYERS`).
+fn layered(desc: &ResourceDesc) -> bool {
+    desc.depth_or_array_size > 1 || crate::resource::mip_count(desc) > 1
+}
+
+/// Whether texture `t` has the usage `needed` of a resource at its memory. One made for an RGB9E5 resource gets no
+/// atomics, and is not made again for them alone, which would lose what is in it.
+fn enough(t: &MetalTexture, needed: u64) -> bool {
+    let missing = needed & !t.usage;
+    missing == 0
+        || missing == crate::hair_atomic::ATOMIC
+            && format::pixel(crate::resource::pc_format(t.console_format)) == mtl::RGB9E5_FLOAT
+}
+
 /// The Metal pixel format a texture of `desc` is made in: its host format's,
 /// with a depth target's typeless family as Metal's depth format.
 fn pixel(desc: &ResourceDesc) -> u64 {
@@ -2151,7 +2165,7 @@ fn texture_of(memory: usize, desc: &ResourceDesc, want: Option<u32>) -> Option<A
     // Read-only fast path: parallel heap-sync threads avoid serializing on TEXTURES.
     {
         let map = TEXTURES.read().unwrap_or_else(|e| e.into_inner());
-        let found = map.as_ref().and_then(|m| m.get(&key)).filter(|t| needed & !t.usage == 0 && !of_old_pool(t));
+        let found = map.as_ref().and_then(|m| m.get(&key)).filter(|t| enough(t, needed) && !of_old_pool(t));
         if let Some(t) = found {
             let fit = refit(t, want);
             if let Fit::Remake(wanted) = fit {
@@ -2195,7 +2209,7 @@ fn texture_of(memory: usize, desc: &ResourceDesc, want: Option<u32>) -> Option<A
         // made with that usage too (rendering into one without faulted the
         // GPU). Its contents are the title's to set first, as for any
         // resource placed over others' memory.
-        if needed & !t.usage == 0 {
+        if enough(t, needed) {
             // Another thread made it since the look above. One that wants
             // other levels of it has its slot looked at again ([`resize`]
             // takes this lock itself).
@@ -2337,6 +2351,7 @@ fn usage_for(desc: &ResourceDesc) -> u64 {
         | if desc.flags & (RENDER_TARGET | DEPTH_FLAG) != 0 { 4 } else { 0 }
         | if desc.flags & UNORDERED != 0 && writable { 2 } else { 0 }
         | crate::hair_atomic::usage(asked(desc), raw)
+        | crate::atomic_layers::usage(raw, desc.flags & UNORDERED != 0, desc.sample_count, layered(desc))
 }
 
 /// What [`make`] asks Metal for, for a title texture of `desc` with `more`
@@ -2402,7 +2417,12 @@ pub(super) fn described(desc: &ResourceDesc, more: u64) -> Option<Described> {
     if !format::shader_writable(format) {
         usage &= !2;
     }
-    let usage = crate::hair_atomic::kept(usage, format, desc.dimension == TEXTURE_2D, samples);
+    // Atomics only where Metal takes them: it ends the process for any other texture that asks.
+    let usage = if crate::atomic_layers::takes(raw_format, format, samples, layered(desc)) {
+        usage
+    } else {
+        crate::hair_atomic::kept(usage, format, desc.dimension == TEXTURE_2D, samples)
+    };
     Some(Described { format, samples, layers, kind, target, usage })
 }
 
@@ -2470,6 +2490,7 @@ fn make_as(memory: usize, desc: &ResourceDesc, more: u64, want: Option<u32>, car
         storage: 2,
         ..Default::default()
     };
+    let shape = [desc.width as u32, desc.height.max(1), depth.max(layers), mips];
     // mac (`WINMAC_METAL_ALIAS_SHARE`): a target of the title's alias pool is placed in the pool's heap,
     // over the targets the title has share its pages (`super::poolheap`).
     let placed = if target && drop == 0 { super::poolheap::place(memory, &args) } else { None };
@@ -2486,14 +2507,23 @@ fn make_as(memory: usize, desc: &ResourceDesc, more: u64, want: Option<u32>, car
         Some((made, pool)) => (made, Some(pool), None),
         None => match super::room::texture(m, &args, desc.format) {
             Some((made, apart)) => (made, None, apart),
-            // mac (`WINMAC_HAIR_ATOMIC64`): refused with atomics: without, as ever.
+            // mac (`WINMAC_METAL_ATOMIC_LAYERS`, `WINMAC_HAIR_ATOMIC64`): refused with atomics: without, as ever.
             None => {
-                usage = crate::hair_atomic::refused(&args)?;
-                (m.texture(TextureArgs { usage, ..args })?, None, None)
+                let without = crate::atomic_layers::without(format, usage);
+                usage = without.or_else(|| crate::hair_atomic::refused(&args))?;
+                let made = m.texture(TextureArgs { usage, ..args })?;
+                if without.is_some() {
+                    crate::atomic_layers::refused(format, shape);
+                }
+                (made, None, None)
             }
         },
     };
     crate::hair_atomic::texture_made(asked(desc), &TextureArgs { usage, ..args }, desc.format, pool.is_some());
+    if desc.flags & UNORDERED != 0 {
+        let dxgi = crate::resource::pc_format(desc.format);
+        crate::atomic_layers::made(dxgi, desc.dimension == TEXTURE_3D, shape, usage, pool.is_some());
+    }
     Some(MetalTexture {
         handle: made.handle,
         resource_id: made.resource_id,
@@ -3836,6 +3866,9 @@ impl MetalTexture {
         if let Some(v) = views.get(&key) {
             return Some(*v);
         }
+        if format == mtl::RGB9E5_FLOAT && self.usage & crate::hair_atomic::ATOMIC != 0 {
+            crate::atomic_layers::seen_as_rgb9e5([self.width, self.height, self.depth_or_layers, self.mips]);
+        }
         let v = super::metal()?.texture_view(ViewArgs {
             texture: self.handle,
             format,
@@ -4869,6 +4902,134 @@ impl MetalTexture {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A title texture of DXGI format `format`, 40 x 23, as D3D12 describes it.
+    fn of_shape(dimension: u32, format: u32, depth_or_layers: u16, levels: u16, samples: u32, flags: u32) -> ResourceDesc {
+        // SAFETY: numbers only.
+        let mut d: ResourceDesc = unsafe { std::mem::zeroed() };
+        (d.dimension, d.format, d.width, d.height) = (dimension, format, 40, if dimension == TEXTURE_1D { 1 } else { 23 });
+        (d.depth_or_array_size, d.mip_levels, d.sample_count, d.flags) = (depth_or_layers, levels, samples, flags);
+        d
+    }
+
+    /// Metal ends the process where a texture asks for atomics it cannot have, alone or in a heap: whatever the title makes, and
+    /// whatever usage the texture before it at its memory had, only the formats that take them come out with them.
+    #[test]
+    fn atomics_are_asked_for_with_no_format_that_has_none() {
+        use crate::hair_atomic::ATOMIC;
+        let on = usage_for(&of_shape(TEXTURE_3D, 42, 2, 1, 1, 4)) & ATOMIC != 0;
+        let (mut with, mut all) = (0, 0);
+        for (dimension, samples) in [(TEXTURE_1D, 1), (TEXTURE_2D, 1), (TEXTURE_2D, 0), (TEXTURE_2D, 4), (TEXTURE_3D, 1)] {
+            for (dxgi, slices, levels) in (1..=191).flat_map(|f| [(f, 1, 1), (f, 6, 1), (f, 1, 3), (f, 4, 2)]) {
+                for (flags, more) in (0..8).flat_map(|f| [(f, 0), (f, ATOMIC), (f, 0x17 | ATOMIC)]) {
+                    let d = of_shape(dimension, dxgi, slices, levels, samples, flags);
+                    let Some(made) = described(&d, more) else { continue };
+                    let own = format::pixel(crate::resource::pc_format(dxgi));
+                    let layered = slices > 1 || levels > 1;
+                    let what = format!("dxgi {dxgi} as {} of kind {}, {slices} slices, {levels} levels, flags {flags}, {more:#x}", made.format, made.kind);
+                    all += 1;
+                    if made.usage & ATOMIC != 0 {
+                        with += 1;
+                        assert!(made.samples == 1 && made.usage & 3 != 0, "{what}");
+                        match made.format {
+                            mtl::R32_UINT | mtl::R32_SINT => assert!(own == made.format && layered, "{what}"),
+                            // Hair's, flat (`crate::hair_atomic`).
+                            mtl::RG32_UINT => assert_eq!(dimension, TEXTURE_2D, "{what}"),
+                            _ => panic!("Metal would end the process: {what}"),
+                        }
+                    }
+                    if more == 0 && layered && samples <= 1 && flags & 4 != 0 && matches!(dxgi, 42 | 43) {
+                        // `usage_for` asks and `described` keeps, else it would be made again at every look.
+                        assert_eq!((made.usage & ATOMIC != 0, usage_for(&d) & ATOMIC != 0), (on, on), "{what}");
+                    }
+                }
+            }
+        }
+        println!("{with} of {all} textures with atomics; asked for: {on}");
+    }
+
+    /// The textures `WINMAC_METAL_ATOMIC_LAYERS` asks atomics for are made by both ways a title texture is, alone and at a place in a
+    /// heap, and viewed in the formats the title views such memory in.
+    #[test]
+    fn textures_with_atomics_are_made_alone_and_in_a_heap() {
+        let name = "textures_with_atomics_are_made_alone_and_in_a_heap";
+        let Some(m) = crate::metal::metal() else {
+            println!("SKIPPED {name}: no Metal bridge (WINMAC_METAL_DLL, WINEDLLPATH)");
+            return;
+        };
+        let kinds = [(TEXTURE_3D, 192, 1), (TEXTURE_3D, 8, 3), (TEXTURE_2D, 6, 1), (TEXTURE_2D, 1, 4), (TEXTURE_2D, 1, 1)];
+        for ((dimension, slices, levels), dxgi, flags) in kinds.into_iter().flat_map(|k| [(k, 42, 4), (k, 42, 5), (k, 43, 4)]) {
+            let d = of_shape(dimension, dxgi, slices, levels, 1, flags);
+            let made = described(&d, 0).expect("a Metal format");
+            let alone = for_handle(&d, 0).expect("a texture of its own memory");
+            assert_eq!(alone.usage, made.usage);
+            let args = TextureArgs {
+                kind: made.kind,
+                format: made.format,
+                width: d.width,
+                height: u64::from(d.height),
+                depth: if dimension == TEXTURE_3D { u64::from(slices) } else { 1 },
+                layers: u64::from(made.layers),
+                levels: u64::from(levels),
+                samples: 1,
+                usage: made.usage,
+                storage: 2,
+                ..Default::default()
+            };
+            let (size, _) = m.heap_texture_size(&args).expect("a size in a heap");
+            let (heap, _) = m.placement_heap(size).expect("a heap");
+            let placed = m.placed_texture(heap, 0, &args).expect("a texture in the heap");
+            let slices = if dimension == TEXTURE_3D { 1 } else { u32::from(slices) };
+            for (format, level) in [(mtl::R32_FLOAT, 0), (mtl::R32_SINT, 0), (mtl::RGB9E5_FLOAT, 0), (mtl::R32_UINT, u32::from(levels) - 1)] {
+                assert!(alone.view((format, made.kind, level, 1, 0, slices, 0)).is_some(), "a view in format {format}");
+            }
+            println!("{name}: dxgi {dxgi} kind {} x{slices} levels {levels}: usage {:#x}, {size} bytes", made.kind, made.usage);
+            crate::metal::memory::bury(placed.handle);
+            crate::metal::memory::bury(heap);
+        }
+    }
+
+    /// With `WINMAC_METAL_ATOMIC_LAYERS` a volume of whole numbers at another title texture's memory has it made again for
+    /// atomics, once, and both use that one. One made for RGB9E5 stays as it is, and so does every flat one.
+    #[test]
+    fn a_texture_is_made_again_for_atomics_only_where_they_need_it() {
+        let name = "a_texture_is_made_again_for_atomics_only_where_they_need_it";
+        if crate::metal::metal().is_none() {
+            println!("SKIPPED {name}: no Metal bridge (WINMAC_METAL_DLL, WINEDLLPATH)");
+            return;
+        }
+        // Made-up addresses: the GPU alone writes such textures, nothing is read at them.
+        let at = |n: usize| 0x7100_0000_0000 + n * (16 << 20);
+        let mut keys = Vec::new();
+        let mut get = |memory: usize, d: &ResourceDesc| {
+            keys.push((crate::resource::memory_key(memory as u64, d).expect("a texture's key"), 0));
+            texture_of(memory, d, None).expect("a texture")
+        };
+        let [colors, marks, light] = [28, 42, 67].map(|dxgi| of_shape(TEXTURE_3D, dxgi, 16, 1, 1, 4));
+        let atomics = |t: &MetalTexture| t.usage & crate::hair_atomic::ATOMIC != 0;
+        let on = usage_for(&marks) & crate::hair_atomic::ATOMIC != 0;
+
+        let first = get(at(0), &colors);
+        let both = get(at(0), &marks);
+        assert_eq!((atomics(&first), atomics(&both), Arc::ptr_eq(&first, &both)), (false, on, !on));
+        assert_eq!(both.usage & first.usage, first.usage, "what the first could do, the second can");
+        assert!(Arc::ptr_eq(&both, &get(at(0), &colors)) && Arc::ptr_eq(&both, &get(at(0), &marks)));
+
+        let first = get(at(1), &light);
+        assert!(!atomics(&first) && Arc::ptr_eq(&first, &get(at(1), &marks)), "RGB9E5 is made again");
+        // The other way round it is viewed as RGB9E5 all the same.
+        let first = get(at(2), &marks);
+        assert!(atomics(&first) == on && Arc::ptr_eq(&first, &get(at(2), &light)));
+        assert!(first.view((mtl::RGB9E5_FLOAT, kind::THREE, 0, 1, 0, 1, 0)).is_some());
+
+        let flat = |dxgi| of_shape(TEXTURE_2D, dxgi, 1, 1, 1, 4);
+        let first = get(at(3), &flat(28));
+        assert!(!atomics(&first) && Arc::ptr_eq(&first, &get(at(3), &flat(42))), "a flat one is made again");
+        println!("{name}: atomics asked for: {on}");
+        let mut map = TEXTURES.write().unwrap_or_else(|e| e.into_inner());
+        let map = map.as_mut().expect("the textures made here");
+        keys.iter().for_each(|key| drop(map.remove(key)));
+    }
 
     /// The zero-page comparison gives what the full
     /// hash gives, for zero and changed pages of every length up to a page.

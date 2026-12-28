@@ -1166,7 +1166,7 @@ case $2 in --version) echo "winmac 0.1.1";; gpu-check) %s;; esac
                                                      'lib/wine/aarch64-windows/libcrossarchitecture.dll', 'share/wine/wine.inf', 'share/wine/nls')))
 
 
-KENNT, BEKANNT = laufzeit.kennt, laufzeit.bekannt                    # die echten Pruefungen, in den meisten Tests durch Attrappen ersetzt
+KENNT, BEKANNT, RUFE = laufzeit.kennt, laufzeit.bekannt, e.Setup.rufe    # die echten, in den meisten Tests durch Attrappen ersetzt
 
 
 class FSR4(Ausgedacht):
@@ -1335,6 +1335,33 @@ class FSR4(Ausgedacht):
         self.geht = True
         self.lauf()
         self.assertEqual((self.proben[-1], self.mit_fsr4), ('4.8', self.ziel.resolve()))
+
+    def test_die_probe_bricht_ab(self):
+        """Code 134: Metal beendet die Probe mittendrin, und fangen kann das niemand. Ein Satz sagt, bei welchem Bild und warum, und alles andere wird fertig. Hier endet nur die Shell
+        mit dieser Zahl: Ein echter Abbruch legte bei jedem Lauf Absturzberichte in ~/Library/Logs ab. Den gibt es in tools/macos/tests/fsr4-probe.sh"""
+        self.assertIn('#define NOT_HERE "%s"' % e.FSR4_NEIN, e.FSR4_PROBE.read_text(encoding='utf-8'))
+        probe, gemalt, nein = self.heim/'smoke.sh', 'frame 1 dark/bright samples (binary16) = 3000/3c00', e.FSR4_NEIN+'picture 3 of 6, '
+        metall = ("-[X validate]:12: failed assertion `Texture Descriptor Validation", 'MTLTextureDescriptor has width of zero.', "'", nein+'Metal or macOS ended the test (code 134)')
+        self.eingerichtet()
+        self.laufzeit(self.port)
+        for zeilen, ende, soll in (
+                ((gemalt, *metall), 'exit 134', "graphics chip: picture 3 of 6, Metal or macOS ended the test (code 134) "
+                                                "(-[X validate]:12: failed assertion `Texture Descriptor Validation MTLTextureDescriptor has width of zero. '). The whole output is in "),
+                ((gemalt, 'winmac_fsr4: fallback (no such thing)', nein+'FSR 4 did not take it'), 'exit 1', 'graphics chip: picture 3 of 6, FSR 4 did not take it (winmac_fsr4: fallback (no such thing)). The'),
+                ((e.FSR4_NEIN+'before the first picture, there is no graphics chip',), 'exit 1', 'graphics chip: before the first picture, there is no graphics chip. The'),
+                (("*** Terminating app due to uncaught exception 'X', reason: 'no such thing'", '(', '0 CoreFoundation 0x1 y + 1', ')', nein+'X: no such thing'), 'exit 1',
+                 'graphics chip: picture 3 of 6, X: no such thing. The whole'),
+                (('dyld[7]: Symbol not found: _x',), 'exit 134', 'Step "fsr4-test" failed (code 134): dyld[7]: Symbol not found: _x')):       # so weit, dass sie etwas sagen koennte, kam sie nicht
+            probe.write_text('set -e\ncat >&2 <<"ENDE"\n%s\nENDE\n%s\n' % ('\n'.join(zeilen), ende))
+            with self.subTest(soll), mock.patch.object(FSR4, 'rufe', RUFE), mock.patch.object(e, 'FSR4_PROBE', probe):
+                code, z, gebaut = self.lauf(tun='run')
+                satz = next(x['text'] for x in z if x.get('id') == 'fsr4')
+                self.assertEqual((code, z[-1]['art'], len(gebaut), self.mit_fsr4, self.ziel.exists()), (0, 'done', 1, None, False), z)
+                self.assertRegex(satz, r'^The FSR 4 runtime of the WinMac on this Mac \(.*\) does not work here, so this goes on without FSR 4\. ')
+                self.assertIn(soll, satz)
+                code, z, gebaut = self.lauf(tun='fsr4')                # der Knopf: Es bleibt, wie es war, und genau das steht da
+                self.assertEqual((code, z[-1]['art'], gebaut, self.ziel.exists()), (1, 'error', [], False), z)
+                self.assertTrue(z[-1]['text'].startswith('FSR 4 was not built in, everything else stays as it was. ') and soll in z[-1]['text'], z[-1])
 
     def test_die_wege_im_quelltext(self):
         """Jeder unserer Wege kommt ganz in die Kopie der Laufzeit oder gar nicht. Sieht eine Zeile dort anders aus, fehlt nur dieser Name"""
@@ -2464,6 +2491,11 @@ class Strahlen(Ausgedacht):
     """Die Raytracing-Programme des Originals: eine Frage, eine Pruefsumme fuer den ganzen Ordner, hier gebaut. Eigenes bleibt unangetastet."""
     A, B, strahlen_da, ergebnis = 'a'*16+'.compute', 'b'*16+'.compute', False, ''
     STRAHL = '#include "../view_heap_layout.hlsli"\n// a line about q.TraceRayInline(s, f, m, r);\nRayDesc r = { o, 0.0f, d, t };\nq.TraceRayInline(s, A | B, m, r);\n'      # ausgedacht
+    # Ebenso ausgedacht: eine Schleife ueber die moeglichen Treffer eines Strahls, die bei %s aufgibt, eine, in der die Bahnen reihum fertig werden, und eine, die selbst zaehlt
+    TREFFER = 'while (q.Proceed())\n{\n    if (%s)\n    {\n        q.Abort();\n        capped = 1u;\n        break;\n    }\n    n += 1u;\n}\n'
+    REIHUM = '    do\n    {\n        if (open)\n        {\n            open = turn();\n        }\n    } while (WaveActiveAnyTrue(open));\n'
+    LEER = 'RayQuery<%s> q;\nwhile (q.Proceed())\n{\n}\n'                                                   # mit den Merkern der Abfrage: Legt sie nichts vor, endet das von selbst
+    ZAEHLT = 'for (;;)\n{\n    uint k = j + 1u;\n    if (done() || k >= 4096u)\n    {\n        break;\n    }\n    j = k;\n}\n'
 
     def setUp(self):
         super().setUp()
@@ -2476,6 +2508,9 @@ class Strahlen(Ausgedacht):
             m = mock.patch.object(ersatz, n, x)
             m.start()
             self.addCleanup(m.stop)
+        m = mock.patch.object(strahlen, 'STELLEN', {})                                                     # der ausgedachte Quelltext hat keine Schleife
+        m.start()
+        self.addCleanup(m.stop)
 
     def test_git_summe(self):
         git = lambda *w: sp.run(['/usr/bin/git', '-C', str(self.q), *w], capture_output=True, text=True, check=True).stdout.strip()
@@ -2538,17 +2573,89 @@ class Strahlen(Ausgedacht):
             with self.assertRaisesRegex(ersatz.Fehler, 'does not include'):
                 strahlen.abgesichert(t)
 
+    def test_grenze_in_jeder_schleife(self):
+        """Jede Form einmal: Eine Schleife, deren Grenze fest ist, bleibt, wie sie ist. Jede andere bekommt eine, und sonst aendert sich nichts"""
+        hits, wert = self.TREFFER, 'uint cap = load(4u).w; // the cap = 7\n'
+        for alt in ('x = 1;\n', '// for (;;) {}\n/* while (true)\n{} */\n', self.ZAEHLT, self.ZAEHLT.replace('done() || k >= 4096u', '!(k < 4096u)'), self.ZAEHLT.replace('done()', 'q.Proceed()'),
+                    'for (uint i = 0u; i < 4u; ++i)\n    x += i;\n', 'for (int i = 0; i < 6; ++i) { x += i; }\n', 'const int n = min(m, 4096);\nfor (int i = 0; i < n; ++i)\n{\n}\n',
+                    'while (mask != 0u)\n{\n    mask &= mask - 1u;\n}\n', self.LEER % 'RAY_FLAG_FORCE_OPAQUE | RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES',
+                    self.LEER.replace('while (q.Proceed())\n{\n}', 'do\n{\n    x = q.Proceed();\n} while (x);') % 'RAY_FLAG_CULL_NON_OPAQUE | RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES',
+                    *(hits % x for x in ('!(65535u > n)', '65535u <= n', 'n > 65534u', '!(n < 65535u)', 'n == 512u')),
+                    hits.replace('n += 1u;', 'n = n + 1u;\n    if (skip)\n    {\n        continue;\n    }') % 'n > 65534u', wert):
+            self.assertEqual(strahlen.begrenzt(alt), (alt, {}))
+        for alt, neu, zahl in (
+                (hits % 'n == 4294967295u', hits % 'n >= 65535u', {'limit too high': 1}), (hits % '!(65536u > n)', hits % 'n >= 65535u', {'limit too high': 1}),
+                (wert+hits % 'cap <= n'+hits % '!(cap > n)'+'bool late = cap <= n;\n', wert.replace('load(4u).w;', 'min(load(4u).w, 65535u);')+hits % 'cap <= n'+hits % '!(cap > n)'+'bool late = cap <= n;\n',
+                 {'limit from memory': 1}),
+                ('uint n = load(0u);\nfor (uint i = t; i < n; i += 256u)\n{\n}\nfor (uint i = t; i < n; i += 256u)\n    x += i;\n',
+                 'uint n = min(load(0u), 1048576u);\nfor (uint i = t; i < n; i += 256u)\n{\n}\nfor (uint i = t; i < n; i += 256u)\n    x += i;\n', {'limit from memory': 1}),
+                ('uint n = t >> 4u;\nfor (uint i = 0u; i < n; ++i)\n    x += i;\n', 'uint n = min(t >> 4u, 4096u);\nfor (uint i = 0u; i < n; ++i)\n    x += i;\n', {'limit from memory': 1}),
+                (self.REIHUM*2, ''.join('    uint winmac_rounds_%d = 0u;\n' % i+self.REIHUM.replace('    } while (WaveActiveAnyTrue(open));', '        ++winmac_rounds_%d;\n    } while (any(WaveActiveBallot(open) '
+                 '!= 0u) && winmac_rounds_%d < 64u);' % (i, i)) for i in (0, 1)), {'no limit': 2}),
+                ('const int  best = select(a != -1, a, b);\nint id = select(k == 0u, top.x,\n    select(k == 1u, top.y, best));\nfloat w = 0.0f;\nbool use = select(k == 2u, s == 0.0f, w > 0.0f);\n'
+                 'far = asuint(best) << 3u;\n    raw = list.Load3(raw_off(base, asuint(best) * 12u));\n',
+                 'const int  best = select(a != -1, a, b);\nint id = select(k == 0u, top.x,\n    select(k == 1u, top.y, best));\nfloat w = 0.0f;\nbool use = (id != -1) & select(k == 2u, s == 0.0f, w > 0.0f);\n'
+                 'far = asuint(best) << 3u;\n    if (best != -1) raw = list.Load3(raw_off(base, asuint(best) * 12u));\n', {'no probe': 2})):
+            self.assertEqual(strahlen.begrenzt(alt), (neu, zahl))
+
+    def test_unbekannte_schleife_ist_ein_fehler(self):
+        """Keine darf still ohne Grenze bleiben, auch keine, die nur beinahe aussieht wie eine bekannte"""
+        hits, wert = self.TREFFER, 'uint cap = load(4u).w;\n'
+        for t in ('while (true)\n{\n}\n', 'while (x != 0u)\n{\n    x = next(x);\n}\n', 'do\n{\n    x = turn();\n} while (x);\n', 'do x = turn(); while (x);\n', 'for (;;)\n{\n    if (done()) break;\n}\n',
+                  self.ZAEHLT.replace('4096u', '8192u'), self.ZAEHLT.replace('j + 1u', 'j - 1u'), self.ZAEHLT.replace('j = k;', 'j = 0u;'), self.ZAEHLT.replace('    j = k;', 'for (;;) {}\n    j = k;'), self.ZAEHLT[:-3],
+                  self.REIHUM.replace('AnyTrue(open)', 'AnyTrue(open) || x'), self.REIHUM.replace('AnyTrue', 'AllTrue'),
+                  'for (uint i = 0u; i < 8192u; ++i)\n    x += i;\n', 'for (uint i = 0u; i <= n; ++i)\n    x += i;\n', 'for (uint i = n; i > 0u; --i)\n    x += i;\n', 'for (uint i = 0u; i < n; ++i)\n    x += i;\n',
+                  'int n = load(0u);\nfor (int i = 0; i < n; ++i)\n    x += i;\n', 'const int n = min(m, 8192);\nfor (int i = 0; i < n; ++i)\n    x += i;\n', 'uint n = load(0u);\nn += 5u;\nfor (uint i = 0u; i < n; ++i)\n    x += i;\n',
+                  hits % 'cap <= n', wert*2+hits % 'cap <= n', wert+hits % 'cap >= n', wert+hits % '!(cap <= n)', wert+hits % 'cap > n', hits % 'n < 65535u', hits % '!(n > 65534u)', hits % 'n > 65534u || x', hits % 'm > 65534u',
+                  *((hits % 'n > 65534u').replace(*x) for x in (('n += 1u;', 'n += 2u;'), ('n += 1u;', ''), ('n += 1u;', 'n += 1u;\n    n = 0u;'), ('n += 1u;', 'if (skip) continue;\n    n += 1u;'), ('q.Abort();', ''), ('break;', ''), ('n += 1u;', 'if (x) n += 1u;'),
+                                                               ('n += 1u;', 'if (x)\n    {\n        n += 1u;\n    }'), ('    if (n', '    if (x)\n    {\n    }\n    else if (n'), ('    if (n', '    if (skip) continue;\n    if (n'),
+                                                               ('n += 1u;', 'n += 1u;\n    while (q.Proceed()) {}'))),
+                  'while (q.Proceed())\n{\n    look();\n}\n', 'while (q.Proceed())\n{\n}\n', self.LEER.replace('<%s> q;', '<RAY_FLAG_FORCE_OPAQUE | RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> p;'),
+                  *(self.LEER % x for x in ('RAY_FLAG_NONE', 'RAY_FLAG_FORCE_OPAQUE', 'RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES', 'RAY_FLAG_FORCE_NON_OPAQUE | RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES'))):
+            with self.assertRaisesRegex(ersatz.Fehler, 'A loop in the source does not look as expected', msg=t):
+                strahlen.begrenzt(t)
+
+    def test_grenze_rechnet_richtig(self):
+        """Dieselben Schleifen, Wort fuer Wort, auf dem Prozessor: Wer von selbst fertig wird, hoert in derselben Runde auf wie vorher, und keine laeuft endlos"""
+        t = {n: 'uint cap = load();\n'+self.TREFFER % b+'late = cap <= n;\n' for n, b in (('a', 'cap <= n'), ('b', '!(cap > n)'), ('c', 'n == 4294967295u'))}
+        t.update(d='bool open = turn();\n'+self.REIHUM.replace('turn();', 'turn(); n += 1u;'))
+        c = self.heim/'schleife.c'
+        c.write_text('#include <stdbool.h>\ntypedef unsigned uint;\nstatic uint left, limit;\nstatic bool more(void) { return left ? left != ~0u ? left-- : true : false; }\nstatic void stop(void) { left = 0; }\n'
+                     'static const struct { bool (*Proceed)(void); void (*Abort)(void); } q = { more, stop };\nstatic uint load(void) { return limit; }\nstatic bool turn(void) { return more(); }\n'
+                     '#define min(a, b) ((a) < (b) ? (a) : (b))\n#define any(x) (x)\n#define WaveActiveBallot(x) (x)\n#define WaveActiveAnyTrue(x) (x)\n'
+                     +''.join('void %s_%s(uint hits, uint to, uint *out) { uint n = 0u, capped = 0u, late = 0u; left = hits; limit = to; %s out[0] = n; out[1] = capped; out[2] = late; }\n' % (n, w, x)
+                              for n, y in t.items() for w, x in (('alt', y), ('neu', strahlen.begrenzt(y)[0]))))
+        sp.run(['/usr/bin/clang', '-O1', '-dynamiclib', '-o', str(c.with_suffix('.dylib')), str(c)], check=True, capture_output=True)
+        lib, endlos = ctypes.CDLL(str(c.with_suffix('.dylib'))), 2**32-1
+
+        def lauf(name, *werte):
+            aus = (ctypes.c_uint*3)()
+            getattr(lib, name)(*map(ctypes.c_uint, werte), aus)
+            return tuple(aus)
+        for n in 'abc':
+            for hits in (0, 1, 7, 300, 65534, 65535):
+                for grenze in (0, 1, 8, 512, 65534, 65535, 65536, endlos):
+                    self.assertEqual(lauf(n+'_neu', hits, grenze)[:2], lauf(n+'_alt', hits, grenze)[:2], (n, hits, grenze))
+            self.assertEqual([lauf(n+'_neu', hits, endlos)[:2] for hits in (65536, 70000, endlos)], [(65535, 1)]*3)
+        self.assertEqual([lauf(n+'_neu', endlos, endlos)[2] for n in 'ab'], [1, 1])                         # auch wer nach der Schleife fragt, erfaehrt vom Abbruch
+        self.assertEqual([lauf('d_neu', runden, 0) for runden in range(33)], [lauf('d_alt', runden, 0) for runden in range(33)])
+        self.assertEqual(lauf('d_neu', endlos, 0)[0], 64)
+
     def test_abgesicherte_kopie(self):
         """Der ganze Ordner: Die Hilfe steht einmal in der gemeinsamen Kopfdatei, das Original bleibt, wie es ist, und die schnellere Fassung ist dieselbe Umschreibung"""
         o, vorher = self.heim/'kopie', ersatz.git_summe(self.q)
-        (self.q/('rt/%s.hlsl' % ('c'*16+'.compute'))).write_text(self.STRAHL*2+'n = %s;\n' % ersatz.ZAEHLEN)
-        self.assertEqual(strahlen.absichern(self.q, o), {'rt/%s.hlsl' % self.B: 1, 'rt/%s.compute.hlsl' % ('c'*16): 2})
+        (self.q/('rt/%s.hlsl' % ('c'*16+'.compute'))).write_text(self.STRAHL*2+'n = %s;\n' % ersatz.ZAEHLEN+self.REIHUM)
+        for i, falsch in enumerate(({}, {'no limit': 2}, {'no limit': 1, 'no probe': 1})):                  # eine Stelle mehr oder weniger als gezaehlt: laut
+            with mock.patch.object(strahlen, 'STELLEN', falsch), self.assertRaisesRegex(ersatz.Fehler, r'other limits than expected \(no limit 1 instead of '):
+                strahlen.absichern(self.q, self.heim/('falsch%d' % i))
+        with mock.patch.object(strahlen, 'STELLEN', {'no limit': 1}):
+            self.assertEqual(strahlen.absichern(self.q, o), {'rt/%s.hlsl' % self.B: 1, 'rt/%s.compute.hlsl' % ('c'*16): 2})
         kopf = (o/strahlen.KOPF).read_text()
         self.assertEqual((kopf.count('RayDesc winmac_guarded_ray(RayDesc ray)'), kopf.startswith('#ifndef A\n#define A\n'), kopf.endswith('}\n#endif\n')), (1, True, True))
         self.assertEqual({p.name for p in o.rglob('*')}, {p.name for p in self.q.rglob('*')})
         for p in self.q.rglob('*.hlsl'):
             t = p.read_text()
-            self.assertEqual(ersatz.schneller((o/p.relative_to(self.q)).read_text()), strahlen.abgesichert(ersatz.schneller(t))[0])
+            self.assertEqual(ersatz.schneller((o/p.relative_to(self.q)).read_text()), strahlen.begrenzt(strahlen.abgesichert(ersatz.schneller(t))[0])[0])
         (self.q/('rt/%s.hlsl' % ('c'*16+'.compute'))).unlink()
         self.assertEqual(ersatz.git_summe(self.q), vorher)
         (self.q/strahlen.KOPF).write_text('leer')
@@ -2891,6 +2998,19 @@ class Strahlen(Ausgedacht):
         with mock.patch.object(ersatz, 'holen', lambda git, adresse, marke, wohin: e.shutil.copytree(self.q, wohin)):
             code, z, _ = self.setup(antwort='yes\n')
         self.assertEqual((code, len(list(ziel.glob('*.dxil'))), ersatz.echt(q), [(p/'README.md').read_text() for p in q.parent.glob('replace.before-*')]), (0, 4, True, ['mein']), z)
+
+
+@unittest.skipUnless(os.environ.get('WINMAC_RT_QUELLE'), 'nur mit WINMAC_RT_QUELLE=.../shaders/replace, dem Quelltext der Raytracing-Programme')
+class EchterQuelltext(unittest.TestCase):
+    """Von Hand nach jeder Aenderung an strahlen.py, ersatz.py oder ersatz.BAUM: Alle Stellen finden sich, und die schnellere Fassung ist dieselbe Umschreibung"""
+    def test_jede_stelle(self):
+        q = Path(os.environ['WINMAC_RT_QUELLE'])
+        self.assertTrue(ersatz.echt(q))
+        with tempfile.TemporaryDirectory() as o:
+            strahlen.absichern(q, Path(o)/'q')
+            for p in q.rglob('*.hlsl'):
+                gesichert = (Path(o)/'q'/p.relative_to(q)).read_text(encoding='utf-8')
+                self.assertEqual(ersatz.schneller(gesichert), strahlen.begrenzt(strahlen.abgesichert(ersatz.schneller(p.read_text(encoding='utf-8')))[0])[0], p.name)
 
 
 class Korrekturen(Ausgedacht):

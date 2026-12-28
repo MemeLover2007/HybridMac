@@ -76,6 +76,9 @@ pub(crate) struct Shader {
     spilled: OnceLock<[u8; 32]>,
     #[cfg(windows)]
     translated: OnceLock<Option<Translated>>,
+    /// `WINMAC_METAL_VIEW_KINDS`: the images its code takes from its tables, once it is translated.
+    #[cfg(windows)]
+    pub(crate) images: OnceLock<Arc<crate::view_kinds::Program>>,
     /// How it is translated, if not as this run's settings say: the BVH
     /// builder's own forms under `WINMAC_BVH_BUILDER=1` ([`builder`]).
     #[cfg(windows)]
@@ -321,6 +324,8 @@ impl Shader {
             #[cfg(windows)]
             translated: OnceLock::new(),
             #[cfg(windows)]
+            images: OnceLock::new(),
+            #[cfg(windows)]
             options: None,
             #[cfg(windows)]
             early_compute_no_auto: compute_name
@@ -538,6 +543,9 @@ impl Shader {
                     let _ = winmac_shader::emit::halves_order_sites();
                     let options = self.active_translation_options(&container);
                     let done = translate(self.stage, &container, options);
+                    if crate::view_kinds::on() && !crate::shader_replace::names(&self.hash) {
+                        let _ = self.images.set(Arc::new(crate::view_kinds::Program::of(&container)));
+                    }
                     note_code_table_loads(&self.hash, &done);
                     note_halves_order(&self.hash, &done);
                     // After the translation, not before: if it panics, the
@@ -578,24 +586,10 @@ impl Shader {
                             kernel_ms,
                             "shader translated"
                         );
-                        // D3DMetal makes such a pipeline and marks it a no-op:
-                        // its draws are dropped without an error.
-                        use winmac_shader::emit::{METAL_MESH_OUTPUT_BYTES, mesh_outputs};
-                        if let Some(o) = mesh_outputs(t.dxil())
-                            .filter(|o| o.bytes() > METAL_MESH_OUTPUT_BYTES)
-                            .filter(|_| crate::shader_cache::under_wine())
-                        {
-                            tracing::warn!(
-                                hash = %self.hash,
-                                bytes = o.bytes(),
-                                limit = METAL_MESH_OUTPUT_BYTES,
-                                vertices = o.vertices,
-                                primitives = o.primitives,
-                                vertex_components = o.vertex_components,
-                                primitive_components = o.primitive_components,
-                                "mesh shader outputs exceed Metal's limit; its draws are likely dropped"
-                            );
-                        }
+                        // Whether a mesh program hands on more than Metal takes shows only
+                        // with its pixel program ([`over_metals_limit`]). By itself 14
+                        // were over the limit in ten players' logs, and every one of them
+                        // fitted once what no pixel program reads was left out.
                     }
                     Err(e) => {
                         tracing::warn!(
@@ -980,6 +974,16 @@ pub(crate) fn merge_mesh_rows() -> u8 {
     })
 }
 
+/// The outputs of a mesh program that is to become a pipeline, if they are
+/// more than Metal takes, by Metal's own count: then it makes no pipeline
+/// ("Total mesh size (34816) exceeds the maximum mesh size allowed (32768)",
+/// on an M5 Pro; exactly 32768 bytes are fine), and what the program draws is
+/// missing. To be asked after [`translate_linked`], not before.
+#[cfg(any(windows, test))]
+pub(crate) fn over_metals_limit(outputs: Option<winmac_shader::emit::MeshOutputs>) -> Option<winmac_shader::emit::MeshOutputs> {
+    outputs.filter(|o| o.metal_bytes() > winmac_shader::emit::METAL_MESH_OUTPUT_BYTES)
+}
+
 /// The output size, as WinMac counts it, above which a mesh shader is
 /// translated again with its pixel shader: Metal's limit, or with
 /// `WINMAC_MERGE_MESH_ROWS` a lower mark (`WINMAC_LINK_MESH_OVER`, bytes;
@@ -1114,6 +1118,7 @@ impl Shader {
             container: Mutex::new(Vec::new()),
             spilled: OnceLock::new(),
             translated: cell,
+            images: self.images.clone(),
             options: self.options,
             early_compute_no_auto: self.early_compute_no_auto,
             mid_compute_no_auto: self.mid_compute_no_auto,
@@ -1626,12 +1631,16 @@ pub(crate) fn translate_linked(
                 from_cache,
                 "mesh and pixel linked under 32 KiB output budget"
             );
-            if metal_bytes.is_some_and(|b| b > winmac_shader::emit::METAL_MESH_OUTPUT_BYTES) {
+            if let Some(o) = over_metals_limit(outputs) {
                 tracing::warn!(
                     mesh = %ms.hash,
                     pixel = ps.map_or("none", |p| p.hash.as_str()),
                     metal_bytes,
-                    "linked mesh outputs are over Metal's 32768 bytes: under D3DMetal the pipeline draws nothing"
+                    vertices = o.vertices,
+                    primitives = o.primitives,
+                    vertex_bytes = o.vertex_bytes,
+                    primitive_bytes = o.primitive_bytes,
+                    "linked mesh outputs are over Metal's 32768 bytes: what this pair draws is missing"
                 );
             }
             Some(LinkedPair { mesh, pixel })
@@ -2553,6 +2562,9 @@ pub(crate) fn take_pending_skips() -> u64 {
 pub(crate) fn left_out() -> [u64; 2] {
     make::left_out()
 }
+#[cfg(any(windows, test))]
+#[cfg_attr(not(windows), allow(dead_code))]
+mod keep_bounds;
 #[cfg(windows)]
 pub(crate) mod no_depth_write;
 #[cfg(any(windows, test))]
@@ -3054,6 +3066,26 @@ mod mesh_prune_opt_tests {
         assert_eq!(mesh_prune_opt_from(Some("shrink12")), 4);
         assert_eq!(mesh_prune_opt_from(Some("5")), 0);
         assert_eq!(mesh_prune_opt_from(Some("bogus")), 0);
+    }
+
+    /// As in the logs from M3 to M5: 34816 bytes for the program alone, 28160 once it is linked. Only what is still
+    /// over the limit then is said to be too much.
+    #[test]
+    fn only_outputs_over_metals_limit_are_too_much() {
+        let outputs = |vertex_bytes: u32, primitive_bytes: u32| MeshOutputs {
+            vertices: 128,
+            primitives: 128,
+            vertex_components: vertex_bytes / 4,
+            primitive_components: primitive_bytes / 4,
+            vertex_bytes,
+            primitive_bytes,
+        };
+        let too_much = |o: Option<MeshOutputs>| super::over_metals_limit(o).map(|o| o.metal_bytes());
+        assert_eq!(too_much(None), None, "no mesh program");
+        assert_eq!(too_much(Some(outputs(220, 0))), None, "linked");
+        assert_eq!(too_much(Some(outputs(256, 0))), None, "Metal takes exactly 32768 bytes");
+        assert_eq!(too_much(Some(outputs(272, 0))), Some(34816), "alone");
+        assert_eq!(too_much(Some(outputs(240, 32))), Some(34816), "what each triangle has counts too");
     }
 
     #[test]

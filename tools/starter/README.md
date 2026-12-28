@@ -15,8 +15,7 @@ start goes through `starter.py`, so the terminal can do exactly the same. Until 
 ./Start.command game "/path/to/the game.exe"  # choose your own copy of the game
 ./Start.command shaders all                   # prepare the shaders for exactly this graphics chip
 ./Start.command saves list                    # your saves, and those of other ports on this Mac
-./Start.command alias 1                       # only for testing a hang of the graphics chip: 0, 1, 2, 3, or auto for what this Mac gets
-./Start.command trial wait                    # only for testing when the graphics chip drops out now and then: wait, no-wait, wait-gpu, one-queue, or off
+./Start.command trial wait                    # only for testing when the graphics chip drops out now and then: no-wait, wait-gpu, one-queue, full-waits and more, or off. Without a name it lists them
 ./Start.command hanglog on                    # if the graphics chip hangs now and then: the session log says where it stopped (or off)
 ./Start.command speedlog on                   # if this Mac is slower than it should be: the session log gets a table of GPU times (or off)
 ./Start.command update check                  # look for changes; nothing is built or switched without "install"
@@ -72,7 +71,9 @@ The FSR 4 runtime names the place of its weights with a full path. The starter c
 2. Fresh copies of the Wine profile, your save and the prepared shaders. The game plays only on these copies; `sandbox-exec` closes the
    network and, for writing, everything else on your Mac. For the original WinMac it closes only the network.
 3. The guard watches the graphics chip. If it hangs, the game is closed before the whole Mac freezes. This cannot be switched off. Only the
-   original WinMac has no such guard. If the chip only drops out for a moment and then goes on working, the game goes on too. It is closed when
+   original WinMac has no such guard. The chip hangs when it is busy and finishes nothing for six seconds. If macOS calls it idle meanwhile, it
+   takes ten, and only counts if the pictures do not wait for the window, which can be covered or minimized for as long as you like.
+   If the chip only drops out for a moment and then goes on working, the game goes on too. It is closed when
    nothing new gets done for six seconds after an error, when the chip drops out more than five times within a minute, or when macOS lets the
    game do nothing more on the chip. If the lost work was building the ray tracing structures, the game runs without ray tracing until its next
    start. After the game was closed, the starter looks at the chip. If it is free, you can start the game again right away. If it stays busy or
@@ -102,6 +103,7 @@ On by default, on Medium. Low, Medium and High record more and more; the starter
 serial numbers, network and mail addresses are replaced before packing, and a second look refuses the file if something is left. So are the names of the
 game's files and folders (`G:#.rpf`), its title number, the servers it looks for, and in a crash report of macOS whatever names this Mac or another program.
 How busy other programs were at the start is in it, but not what they are called. `tools/logs/analyze.py LOG.zip [OTHER.zip]` reads one log or compares two.
+After `hanglog on` it also has a file in `hangs/` for [every order the graphics chip stood in](../../docs/tuning.md): checksums, counts and times, no names.
 
 Until 26 December 2026 the log was off by default, and every `auswahl.json` of that time says so. Once per Mac it is switched on, with a sentence about it.
 After that it stays the way you set it. The original WinMac keeps the setting it had.
@@ -140,7 +142,7 @@ save (`WINMAC_CLOCK_START`), on every day and every Mac. With a `winmac.exe` of 
 
 ## Where things are
 
-`~/Library/Application Support/WinMac-Hybrid/`: `pfade.json` (written by Setup), `vis-alias` (only after `alias`), `trial` (only after `trial`), `hanglog` and `speedlog` (empty files, only after `hanglog on` and `speedlog on`), `vis-alias-dropout` and `vis-alias-dropout-2` (left by versions up to 2026-12-26-6 on an M3 or M4; the next start removes them), `auswahl.json` (your settings), `tasten-gezeigt` (an empty file: the window
+`~/Library/Application Support/WinMac-Hybrid/`: `pfade.json` (written by Setup), `trial` (only after `trial`), `hanglog` and `speedlog` (empty files, only after `hanglog on` and `speedlog on`), `vis-alias` (a value set by hand with a version up to 2026-12-28-3), `vis-alias-dropout` and `vis-alias-dropout-2` (left by versions up to 2026-12-26-6 on an M3 or M4; the next start removes all three), `auswahl.json` (your settings), `tasten-gezeigt` (an empty file: the window
 has shown the keys on its own once), `controller-umgestellt` (an empty file: a choice **Xbox** of an earlier version has become **Controller**, or there was
 none), `log-umgestellt` (an empty file: the session log an earlier version had off has been switched on, or there was none to switch), `redstone-umgestellt` (an empty file: frame generation has turned itself on with AMD Redstone, or you have set it yourself),
 `redstone-gezeigt` (an empty file: the window has told you about AMD Redstone, or you chose it yourself), `m5-gefragt` (an empty file: on an M3 or M4 the window has asked about **M3/M4 Experimental Shader Speedup** once, or you turned it on yourself), `update.json` (the

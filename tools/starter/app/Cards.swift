@@ -94,8 +94,8 @@ struct ProfileCard: View {
     }
 }
 
-/// A switch in the title of a card, beside a sign. The question mark after it says what the sign stands for.
-private struct TitleSwitch: View {
+/// A switch without a line of its own, beside a sign. The question mark next to it says what the sign stands for.
+struct SignSwitch: View {
     let option: Status.Option
     let symbol: String
 
@@ -115,6 +115,8 @@ struct PlayCard: View {
     let brief: Bool         // beside the original WinMac the page has one more card, and no room for the sentences about the controller and the symbols, so its lines are closer together
 
     static let signs = ["input_guide": "gamecontroller", "first_person": "eye"]
+    /// The switch of the mouse. The brief card has no line left for it, so there it stands beside the controller
+    private var mouse: Status.Option? { brief ? options.first { $0.id == "mouse" && $0.applies } : nil }
     /// Why first person or a look of the symbols is grey, once for both: mostly they lack the same
     private var lacking: [String] {
         options.filter { $0.applies && ["button_symbols", "first_person"].contains($0.id) }.flatMap(\.values).map(\.blocked)
@@ -125,13 +127,13 @@ struct PlayCard: View {
         let above = options.filter { Self.signs[$0.id] != nil }
         Card(title: "Play with") {
             Spacer(minLength: 0)
-            ForEach(above) { TitleSwitch(option: $0, symbol: Self.signs[$0.id] ?? "") }
+            ForEach(above) { SignSwitch(option: $0, symbol: Self.signs[$0.id] ?? "") }
             if !above.isEmpty { Explained(options: above, signs: Self.signs) }
         } content: {
             VStack(alignment: .leading, spacing: brief ? Look.Card.gap / 4 : Look.Card.gap) {
-                ForEach(options.filter { Self.signs[$0.id] == nil }) { option in
+                ForEach(options.filter { Self.signs[$0.id] == nil && !(brief && $0.id == "mouse") }) { option in
                     OptionRow(option: option, note: option.id == "controller" && !brief ? option.text(of: starter.value(option)) : "",
-                              reasons: option.id != "button_symbols", explained: ["controller", "button_symbols"].contains(option.id))
+                              reasons: option.id != "button_symbols", explained: ["controller", "button_symbols"].contains(option.id), mouse: option.id == "controller" ? mouse : nil)
                     if option.id == "button_symbols", !brief { ForEach(lacking, id: \.self) { Caption($0) } }
                 }
             }

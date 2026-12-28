@@ -466,6 +466,16 @@ fn append_constants(out: &mut Vec<u8>, dwords: u32) -> &mut [[u8; 4]] {
     out[base..].as_chunks_mut::<4>().0
 }
 
+/// The blend factor of a list: ones until the title sets one, as D3D12 has it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct BlendFactor([f32; 4]);
+
+impl Default for BlendFactor {
+    fn default() -> BlendFactor {
+        BlendFactor([1.0; 4])
+    }
+}
+
 /// One list's recording.
 #[derive(Default)]
 pub(crate) struct Recording {
@@ -494,7 +504,7 @@ pub(crate) struct Recording {
     viewports: Vec<[f32; 6]>,
     scissors: Vec<[u32; 4]>,
     topology: u32,
-    blend: [f32; 4],
+    blend: BlendFactor,
     stencil: u32,
     index: Option<(u64, u32, u32)>,
     pass: Option<PassKey>,
@@ -535,6 +545,8 @@ pub(crate) struct Recording {
     pass_sref_dirty: bool,
     /// Bitmask of vertex buffer slots already emitted in the open render pass.
     pass_vb_valid: u32,
+    /// `WINMAC_M4_MESH_PASSES`: whether the open pass holds mesh draws or others (`None`: no draw yet).
+    pass_mesh: Option<bool>,
     /// Epoch-validated per-segment wrap & root-view translation caches (cleared
     /// on segment close or `move_epoch` change so every hit is already pinned
     /// in `self.current.pins`).
@@ -588,6 +600,20 @@ fn root_view_note(hash: &str, why: usize, address: u64, len: u64, left: u64) {
         let what = ["no wrap holds it", "its wrap ends first", "null"][why];
         tracing::warn!(hash, address = format_args!("{address:#x}"), len, left, "metal: a root view {what}");
     }
+}
+
+/// Whether mesh draws and others get passes of their own (`crate::mac_switches::mesh_passes`).
+fn mesh_passes() -> bool {
+    #[cfg(test)]
+    if let Some(on) = MESH_PASSES.get() {
+        return on;
+    }
+    crate::mac_switches::mesh_passes()
+}
+
+#[cfg(test)]
+thread_local! {
+    static MESH_PASSES: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
 }
 
 /// Runs `f` with list `this`'s recording for state-only methods (never calls
@@ -1157,6 +1183,7 @@ impl Recording {
         self.pass_blend_dirty = true;
         self.pass_sref_dirty = true;
         self.pass_vb_valid = 0;
+        self.pass_mesh = None;
     }
 
     fn translate_cached(&mut self, va: u64, len: u64) -> Option<crate::metal::memory::Place> {
@@ -1236,6 +1263,24 @@ impl Recording {
             if std::mem::take(&mut self.locks_alone) {
                 self.current.stream.barrier();
             }
+        }
+    }
+
+    /// `WINMAC_M4_MESH_PASSES`: ends the open pass, for a draw of the other kind to go on with the same targets in a pass of
+    /// its own.
+    ///
+    /// Nothing is lost between the two. What the first cleared or discarded was used up when it opened
+    /// ([`Recording::pass_looked`]), so the second loads every target, multisampled ones as they are, and the first stores
+    /// every one: a store is only taken back in the last pass before a discard (`last_pass_stores`). No barrier lies
+    /// between them, and after a pass without one the bridge starts the next behind all of its stages; a barrier here would
+    /// only keep it from working out the counts of both passes' indirect draws at once. Queries do not end with a pass:
+    /// their answers are fixed (`resolve_queries`).
+    fn part_pass(&mut self) {
+        static PARTED: AtomicU64 = AtomicU64::new(0);
+        self.end_pass();
+        let n = PARTED.fetch_add(1, Ordering::Relaxed) + 1;
+        if n.is_power_of_two() {
+            tracing::info!(target: "winmac_gpu::metal", n, frame = crate::frame::current(), "WINMAC_M4_MESH_PASSES: passes parted between mesh draws and others");
         }
     }
 
@@ -3032,7 +3077,7 @@ impl Recording {
     /// Metal staging buffers for a triangle-list draw of `rects * 6` vertices from 0.
     fn bind_draw_rects(&mut self, expand: Option<(u32, u32)>) -> Option<&'static crate::pipeline::metal::MetalPipeline> {
         let p = crate::pipeline::metal_pipeline(self.pipeline as This).filter(|p| !p.compute)?;
-        if given::on() && p.layout.stages.iter().any(|s| s.memory.is_some()) {
+        if given::on() && p.finds_memory {
             // None has so far.
             given::distrust("a drawing program that finds memory through the page table", 0);
         }
@@ -3073,11 +3118,17 @@ impl Recording {
         if p.raster.blends && crate::metal::world::on() {
             self.keep_world();
         }
+        // The converter's geometry emulation is a mesh pipeline too.
+        let mesh = p.mesh || p.geometry.is_some();
+        if self.pass_mesh.is_some_and(|open| open != mesh) && mesh_passes() {
+            self.part_pass();
+        }
         if !self.pass() {
             self.stage_args = stages;
             return None;
         }
         self.locks_alone = p.locks_alone;
+        self.pass_mesh = Some(mesh);
         // Prepare any expanded rectangle vertex buffers before writing into stream.
         let mut expanded_slots: Vec<(u32, Handle, u32)> = Vec::new();
         if let Some((rects, first)) = expand {
@@ -3142,7 +3193,7 @@ impl Recording {
             self.pass_sc_dirty = false;
         }
         if self.pass_blend_dirty {
-            s.blend_color(self.blend);
+            s.blend_color(self.blend.0);
             self.pass_blend_dirty = false;
         }
         if self.pass_sref_dirty {
@@ -3570,7 +3621,7 @@ extern "system" fn blend_factor(this: This, factor: *const [f32; 4]) {
     // SAFETY: four floats, or null for ones.
     let f = if factor.is_null() { [1.0; 4] } else { unsafe { *factor } };
     with_state(this, |r| {
-        r.blend = f;
+        r.blend = BlendFactor(f);
         r.pass_blend_dirty = true;
     });
 }
@@ -3865,7 +3916,7 @@ extern "system" fn dispatch_mesh_x(this: This, x: u32, _flags: u64, _indirect: u
 /// `WINMAC_M4_VIS_ALIAS=3`: [`crate::metal::Stream::ANY_MEMORY`] for a dispatch of `p`, if its program finds title memory
 /// through the page table.
 fn any_memory(p: &crate::pipeline::metal::MetalPipeline) -> u64 {
-    if !given::on() || p.layout.stages.iter().all(|s| s.memory.is_none()) {
+    if !given::on() || !p.finds_memory {
         return 0;
     }
     given::count_anywhere();
@@ -6845,7 +6896,7 @@ fn clear_unordered(this: This, cpu: u64, values: *const [u32; 4], float: bool, c
             Some(true) => 2,
         };
         let clear_vals = if !float && int_kind.is_none() {
-            vals.map(|u| (u as f32).to_bits())
+            crate::clear_values::normalized(view_format, vals).unwrap_or_else(|| vals.map(|u| (u as f32).to_bits()))
         } else {
             vals
         };
@@ -7113,6 +7164,16 @@ mod tests {
         let at = places(&r.current.stream);
         record(&mut r.current.stream, 40, 64);
         assert_eq!((places(&r.current.stream), r.current.stream.room()), (at, used));
+    }
+
+    /// A list begins with a blend factor of ones, the first time and after every reset.
+    #[test]
+    fn a_list_begins_with_a_blend_factor_of_ones() {
+        let mut r = Recording::default();
+        assert_eq!(r.blend, BlendFactor([1.0; 4]));
+        r.blend = BlendFactor([0.25, 0.5, 0.0, 1.0]);
+        r.again(7);
+        assert_eq!(r.blend, BlendFactor([1.0; 4]));
     }
 
     #[test]
@@ -7678,7 +7739,7 @@ mod tests {
         assert!(r.copy_region(&CopyLocation::placed(rows[1], footprint), [0; 3], &CopyLocation::whole(c), None));
         r.close();
         for segment in &r.done {
-            let serial = m.submit_words(segment.stream.words()).expect("the stream decodes");
+            let serial = m.submit_words(segment.stream.words(), 0).expect("the stream decodes");
             assert!(m.wait(serial, std::time::Duration::from_secs(5)) >= serial, "the GPU did not finish");
         }
         assert_eq!(m.errors(), 0, "a command buffer ended in an error");
@@ -8016,6 +8077,68 @@ mod tests {
             assert_eq!(words[i], if i % 2 == 0 { 0x11223344 } else { 0x55667788 }, "word {i}");
         }
         m.release(buf.handle);
+    }
+
+    /// An unordered clear with integers leaves their low bits in the channels of a normalized texture, as D3D12's does.
+    #[test]
+    fn an_unordered_clear_with_integers_leaves_their_low_bits() {
+        let name = "an_unordered_clear_with_integers_leaves_their_low_bits";
+        let Some(m) = crate::metal::metal() else {
+            println!("SKIPPED {name}: no Metal bridge (WINMAC_METAL_DLL, WINEDLLPATH)");
+            return;
+        };
+        let out = m.new_buffer(65536).expect("a readback buffer");
+        // DXGI format, bytes a texel, the bits of its channels from the lowest on, and whether they have a sign.
+        let formats: [(u32, usize, &[u32], bool); 7] = [
+            (61, 1, &[8], false),
+            (63, 1, &[8], true),
+            (56, 2, &[16], false),
+            (58, 2, &[16], true),
+            (28, 4, &[8; 4], false),
+            (31, 4, &[8; 4], true),
+            (24, 4, &[10, 10, 10, 2], false),
+        ];
+        for (dxgi, bytes, bits, signed) in formats {
+            let title = test_texture_for(16, 16, dxgi, 1, 4);
+            let slot = Box::leak(Box::new([0u64; 16])).as_mut_ptr() as u64;
+            crate::descriptor::create_uav(std::ptr::null(), title, std::ptr::null(), std::ptr::null(), slot);
+            let values = |i: u32| [i.wrapping_mul(0x0101_0101), !i, i.wrapping_mul(0x9e37_79b9), i >> 3];
+            // By the title's own call, a texel a time.
+            let this = crate::list::for_test();
+            for i in 0..256u32 {
+                let (left, top) = ((i % 16) as i32, (i / 16) as i32);
+                clear_unordered_uint(this, 0, slot, title, &values(i), 1, &RECT { left, top, right: left + 1, bottom: top + 1 });
+            }
+            let t = crate::metal::texture::texture(title).expect("a texture");
+            let mut serial = 0;
+            with_state(this, |r| {
+                let s = &mut r.current.stream;
+                s.barrier();
+                s.download(t.handle, 0, 0, [0, 0, 0], [16, 16, 1], out.handle, 0, 256, 256 * 16);
+                serial = m.submit(s).expect("submit");
+            });
+            assert!(m.wait(serial, std::time::Duration::from_secs(5)) >= serial, "the GPU did not finish");
+            assert_eq!(m.errors(), 0, "a GPU error for dxgi={dxgi}");
+            for i in 0..256u32 {
+                let mut texel = [0u8; 4];
+                // SAFETY: inside the buffer; the GPU is done.
+                unsafe {
+                    let at = (out.cpu + i as usize / 16 * 256 + i as usize % 16 * bytes) as *const u8;
+                    std::ptr::copy_nonoverlapping(at, texel.as_mut_ptr(), bytes);
+                }
+                let (texel, mut shift) = (u32::from_le_bytes(texel), 0);
+                for (k, &bits) in bits.iter().enumerate() {
+                    let mask = u32::MAX >> (32 - bits);
+                    let want = values(i)[k] & mask;
+                    // The lowest number with a sign is -1, as is the one above it.
+                    let want = if signed && want == 1 << (bits - 1) { want + 1 } else { want };
+                    assert_eq!(texel >> shift & mask, want, "dxgi={dxgi}, texel {i}, channel {k}");
+                    shift += bits;
+                }
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        m.release(out.handle);
     }
 
     /// `WINMAC_DEPTH_TWIN_LAZY=1`: an unordered clear of whole slices of a depth texture that has no twin goes to the

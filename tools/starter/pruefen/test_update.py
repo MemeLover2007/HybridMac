@@ -385,6 +385,11 @@ class Eigenes(Basis):
         self.assertEqual(self.sagt[-1]['art'], 'confirm')
         self.assertIn('have to be prepared again', self.sagt[-1]['text'])
         self.assertNotIn('minutes', self.sagt[-1]['text'])      # ohne eigene Messung keine Zahl
+        self.assertNotIn('waits', self.sagt[-1]['text'])
+        self.assertEqual(self.fassung(), erste)
+        with mock.patch.object(update.werkstatt, 'je_fertig', return_value=True):      # dann startet das Spiel danach erst wieder, wenn sie fertig sind. Das gehoert vor das Ja
+            self.assertEqual(update.umschalten(self.orte, self.sagt[-1]['id'], repo=self.repo), 4)
+        self.assertEqual(self.sagt[-1]['text'], 'After the switch the shaders have to be prepared again, and the game waits for that. The version in use stays until you say yes.')
         self.assertEqual(self.fassung(), erste)
         self.assertEqual(update.umschalten(self.orte, self.sagt[-1]['id'], ja=True, repo=self.repo), 0)
         self.assertNotEqual(self.fassung(), erste)

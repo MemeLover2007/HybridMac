@@ -51,10 +51,15 @@ def stand(orte):
         return dict(leer, text='The shader workshop does not answer.')
 
 
-def vor_dem_spiel(orte):
-    """stand(), aber {}, wo noch nie alles fertig war: Dort ist "Make native" nie Pflicht, und die Werkstatt zu fragen dauert ein bis zwei Sekunden."""
+def je_fertig(orte):
+    """War hier schon einmal alles fertig? Nur dann kann "Make native" Pflicht sein."""
     fertig = orte.hybrid.warmcache
-    return stand(orte) if fertig and (fertig/'WERKSTATT.json').is_file() else {}
+    return bool(fertig) and (fertig/'WERKSTATT.json').is_file()
+
+
+def vor_dem_spiel(orte):
+    """stand(), aber {}, wo noch nie alles fertig war: Die Werkstatt zu fragen dauert ein bis zwei Sekunden."""
+    return stand(orte) if je_fertig(orte) else {}
 
 
 def aufrufen(orte, was, als_json=False):

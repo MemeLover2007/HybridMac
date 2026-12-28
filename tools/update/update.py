@@ -527,8 +527,8 @@ def umschalten(orte, kennung, ja=False, repo=REPO, fenster=''):
     neu_bereiten = bool(alle.get(alt, {}).get('key')) and alle[kennung]['key'] != alle[alt]['key']
     if neu_bereiten and not ja:
         n = minuten(orte)
-        melden('confirm', 'After the switch the shaders have to be prepared again%s. The version in use stays until you say yes.' %
-               (', about %d minutes on this Mac' % n if n else ''), id=kennung, minutes=n)
+        melden('confirm', 'After the switch the shaders have to be prepared again%s%s. The version in use stays until you say yes.' % (
+            ', about %d minutes on this Mac' % n if n else '', ', and the game waits for that' if werkstatt.je_fertig(orte) else ''), id=kennung, minutes=n)
         return 4
     with ungestoert():          # das Letzte. Wer jetzt noch "Stop" klickt, liest danach, dass es schon fertig ist
         einrichten(repo, orte, 'umschalten', kennung)

@@ -2,7 +2,8 @@
 //
 // Seen on an M4 with 16 GB, and told by a player of an M4 Max. An order of the main queue ended with a page fault. The main queue went on, and the second one, which builds the ray tracing structures, did
 // so for less than a second. Then it began nothing more: its oldest block had what it waits for and lay there for 10.5 s, while the orders of the wake-ups were back within 0.2 ms. There was no error and no
-// report. The main queue waits for the end of each block, so the picture stood still until the emergency brake ended a game that had survived the error itself.
+// report. The main queue waits for the end of each block, so the picture stood still until the emergency brake ended a game that had survived the error itself. The driver called the chip 100 % busy both
+// times it was asked, so it may also be that the block had begun and never ended: nothing here can tell the two apart, and the remedy is the same.
 //
 // On wherever WINMAC_M4_NEW_QUEUE is (new-queue.h; so it needs WINMAC_M4_WEITER) and there is a second queue. It relies on WINMAC_M4_HANDOFF_GATE=2, as every start has it.
 //
@@ -32,10 +33,13 @@
 //   its signal         an event never goes back (measured, wake.h), and the value has been told.
 //   its report         it was taken from the list, so nothing is counted twice (nq_kommt), and the log says that it came (nx_back).
 // Its bottom levels are of no use to anybody, for no top level that is built from then on names them. What it reads of the game's may be gone: a page fault at worst, one more error for the guard.
-// What is left: a top level that was in a lost block is built again by the game, empty, in the same place. If the old queue wakes up while that one is built or read, a ray may meet half of it; and a
-// size that the block tells the game (four bytes) may come late. Both need a queue that comes back after more than 1.5 s, and end at worst as it would have ended without all this.
+// What is left: it writes where it was to write. A top level of a lost block is a full one again then, until the game builds it the next time, empty, as a rule with the next picture. If a ray meets it, it
+// names structures that were never built or are gone. And the copies in the block (what a top level is made of, sizes for the game) go into buffers that may be in other use by then. All that needs a queue that
+// comes back after more than 1.5 s, and ends at worst as it would have ended without all this.
 // With 64 blocks open the next one would go to the main queue (nq_platz), behind all those that never ran, and name structures that were never built. So after an error it waits for a place (nx_place). That is
 // not far off: on that M4 32 were open when the queue stopped, and half a minute before a picture had had 31 of them (on average over ten seconds).
+// Not covered: orders of the main queue that were made before the new queue was there, and held back, are done as they are. Two kinds of them can use what was never built: a block that the main queue gets because
+// the trial (ray-start.h) has just gone over to a way with "cut", and a refit of a structure without a copy of its positions that a lost or dropped block was to copy.
 //
 // WINMAC_M4_NEW_QUEUE_RAYS_TEST=<submission>[:<ms>]: from this submission on the second queue does nothing of what it gets, as if macOS began nothing more of it. After so many ms it does all of it after all.
 // So all of this can be seen in the game without an error of the GPU. Less than NX_AFTER plays a slow queue: nothing may happen then.

@@ -1,0 +1,123 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 bobaknabe (https://github.com/TheHandsomeShr3k). Additional terms: NOTICE
+//! mac: a call of a function that is nothing but a trap returns, and the title goes on (`WINMAC_TRAP_RETURNS`, off unless set).
+//!
+//! Such a call ends the title, with all that was not saved. With the switch it returns, as if the function were empty.
+//!
+//! **Where.** Only where the title would end: in the filter for exceptions that nobody handled, ahead of the title's own, which
+//! writes a dump and ends it. Every `__except` of the title's has been asked by then: what it catches itself stays its own.
+//!
+//! **Which traps.** Those of `crate::traps`. None inside a function: that one would come back half done.
+//!
+//! **Why that is a return.** The trap is the first instruction of the function, so everything is as the call left it: the address
+//! to go back to is on top of the stack, the 32 bytes above it are the function's to use or not, and the registers a function has
+//! to keep (rbx, rbp, rsi, rdi, r12 to r15, xmm6 to xmm15) are the caller's. The system's walk of a stack takes the same step for
+//! code without unwind data. An ARM64 Wine loses the upper halves of the 256-bit registers on the way (`crate::raise_again`),
+//! which belong to nobody at a return.
+//!
+//! **What comes back.** 0, as a number and as a float: nothing, none, no. Also where the call looks like the one of `delete` (rdx is
+//! 1), whose function gives the object back: `delete` does not look at that, and out of a function that says yes or no an
+//! address would be a yes.
+//!
+//! **What may go wrong.** The caller goes on without what the function should have done. It can fault on the 0, wait for something
+//! that never comes, or go on in a state that is not right, and the title can save that. A title that means to end by such a call
+//! goes on, too. A loop around one ends at the limit. Each time is a warning in the log.
+
+use std::sync::OnceLock;
+use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
+
+use windows_sys::Win32::Foundation::EXCEPTION_ILLEGAL_INSTRUCTION;
+use windows_sys::Win32::System::Diagnostics::Debug::{EXCEPTION_POINTERS, M128A};
+use windows_sys::Win32::System::Threading::GetCurrentThreadId;
+
+use crate::crash::locate;
+use crate::traps;
+
+/// How often a run may go on like this if the switch is `1`. A larger number is that many times.
+const USUAL: u32 = 32;
+const EXCEPTION_NONCONTINUABLE: u32 = 1;
+
+static LIMIT: OnceLock<u32> = OnceLock::new();
+static TIMES: AtomicU32 = AtomicU32::new(0);
+
+/// Reads the switch, before any code of the title's runs.
+pub(crate) fn prepare() {
+    LIMIT.get_or_init(|| {
+        let limit = limit(std::env::var("WINMAC_TRAP_RETURNS").ok().as_deref());
+        if limit != 0 {
+            tracing::info!(limit, "WINMAC_TRAP_RETURNS: a call of a function that is nothing but a trap returns 0 where it would end the title");
+        }
+        limit
+    });
+}
+
+fn limit(asked: Option<&str>) -> u32 {
+    match asked.and_then(|v| v.trim().parse().ok()) {
+        Some(1) => USUAL,
+        n => n.unwrap_or(0),
+    }
+}
+
+/// For the filter for exceptions that nobody handled, ahead of the title's own: whether the thread goes on, behind the call of a
+/// function that is nothing but a trap.
+///
+/// # Safety
+/// `info` comes from the system, for an exception being dispatched on this thread.
+pub(crate) unsafe fn go_on(info: *const EXCEPTION_POINTERS) -> bool {
+    let limit = LIMIT.get().copied().unwrap_or(0);
+    // SAFETY: the system passes valid exception pointers.
+    let (record, context) = unsafe { (&*(*info).ExceptionRecord, &mut *(*info).ContextRecord) };
+    let trap = record.ExceptionCode == EXCEPTION_ILLEGAL_INSTRUCTION
+        && record.ExceptionAddress as u64 == context.Rip
+        && record.ExceptionFlags & EXCEPTION_NONCONTINUABLE == 0;
+    if limit == 0 || !trap {
+        return false;
+    }
+    let at = locate(context.Rip as usize);
+    let found = match traps::of(context) {
+        None => return false,
+        Some(Err(why)) => {
+            tracing::warn!(at, why, "a trap of the title's ends it: not one that WINMAC_TRAP_RETURNS returns from");
+            return false;
+        }
+        Some(Ok(found)) => found,
+    };
+    let Ok(before) = TIMES.fetch_update(Relaxed, Relaxed, |n| (n < limit).then_some(n + 1)) else {
+        tracing::warn!(at, limit, "a trap of the title's ends it: WINMAC_TRAP_RETURNS has returned from as many as it may");
+        return false;
+    };
+    tracing::warn!(
+        n = before + 1,
+        limit,
+        at,
+        back_to = locate(found.back as usize),
+        rax = format_args!("{:#x}", context.Rax),
+        rcx = format_args!("{:#x}", context.Rcx),
+        rdx = format_args!("{:#x}", context.Rdx),
+        r8 = format_args!("{:#x}", context.R8),
+        r9 = format_args!("{:#x}", context.R9),
+        object_table = traps::table_text(&found).as_deref(),
+        // SAFETY: a plain query.
+        thread = unsafe { GetCurrentThreadId() },
+        "the title called a function that is nothing but a trap; the call returns 0 and the title goes on (WINMAC_TRAP_RETURNS)"
+    );
+    context.Rip = found.back;
+    context.Rsp += 8;
+    context.Rax = 0;
+    context.Anonymous.Anonymous.Xmm0 = M128A { Low: 0, High: 0 };
+    true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_switch_says_how_often() {
+        for (asked, times) in [(None, 0), (Some(""), 0), (Some("0"), 0), (Some("1"), 32), (Some(" 1 "), 32), (Some("2"), 2), (Some("100"), 100)] {
+            assert_eq!(limit(asked), times, "{asked:?}");
+        }
+        assert_eq!(limit(Some("on")), 0);
+        assert_eq!(limit(Some("-1")), 0);
+    }
+}

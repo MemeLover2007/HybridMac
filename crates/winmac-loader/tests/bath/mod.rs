@@ -10,6 +10,7 @@ use std::ffi::c_void;
 unsafe extern "system" {
     fn VirtualAlloc(at: *const c_void, size: usize, kind: u32, protection: u32) -> *mut c_void;
     fn VirtualProtect(at: *const c_void, size: usize, protection: u32, was: *mut u32) -> i32;
+    fn RtlAddFunctionTable(table: *const [u32; 3], entries: u32, base: u64) -> u8;
 }
 
 /// What `CODE` loads before the routine runs and stores after it.
@@ -60,7 +61,18 @@ impl Regs {
     /// `routine` is x86-64 code that can take them, and returns.
     pub unsafe fn run(&mut self, routine: usize) {
         static BATH: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
-        let bath = *BATH.get_or_init(|| code_page(&CODE, 0));
+        let bath = *BATH.get_or_init(|| {
+            let page = code_page(&CODE, 4096);
+            let data = CODE.len().next_multiple_of(4096);
+            // SAFETY: the page behind the code, which stays, takes the unwind data and an entry for it.
+            unsafe {
+                let table = (page + data) as *mut [u32; 3];
+                table.write([0, CODE.len() as u32, data as u32 + 16]);
+                ((page + data + 16) as *mut [u8; 24]).write(UNWIND);
+                assert_ne!(RtlAddFunctionTable(table, 1, page as u64), 0);
+            }
+            page
+        });
         self.routine = routine as u64;
         // SAFETY: `CODE`, which takes a `Regs`; the routine is the caller's.
         unsafe { std::mem::transmute::<usize, unsafe extern "system" fn(*mut Self)>(bath)(self) };
@@ -85,6 +97,14 @@ pub fn code_page(code: &[u8], data: usize) -> usize {
         page as usize
     }
 }
+
+/// How `CODE` is unwound, so that a fault in a routine finds its way to who handles it: version, length of the prologue, codes, no
+/// frame register; `sub rsp, 0x128` and the pushes, the last first. Not the xmm registers, which nobody needs on that way.
+#[rustfmt::skip]
+const UNWIND: [u8; 24] = [
+    1, 19, 10, 0, 19, 0x01, 0x25, 0,
+    12, 0xf0, 10, 0xe0, 8, 0xd0, 6, 0xc0, 4, 0x70, 3, 0x60, 2, 0x50, 1, 0x30,
+];
 
 /// Keeps what its caller wants kept, loads all of a `Regs` (rcx), calls its routine, stores all of it.
 #[rustfmt::skip]

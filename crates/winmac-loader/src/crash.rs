@@ -418,8 +418,7 @@ pub fn report_crashes() {
     });
     unsafe extern "system" fn filter(info: *const EXCEPTION_POINTERS) -> i32 {
         // SAFETY: the system passes the exception being dispatched.
-        unsafe { report_unhandled(info) };
-        EXCEPTION_CONTINUE_SEARCH
+        unsafe { report_unhandled(info) }
     }
     LOG_FIRST_CHANCE_BREAKPOINTS.store(
         cfg!(feature = "diagnostics")
@@ -431,6 +430,7 @@ pub fn report_crashes() {
         std::env::var("WINMAC_SKIP_TITLE_INT3").map(|v| skip_list(&v)).unwrap_or_default()
     });
     crate::raise_again::prepare();
+    crate::trap_returns::prepare();
     native_code(0); // looked up now, not with a thread stopped that may hold the loader's lock
     // SAFETY: registers handlers that only read the exception they are
     // given; the title's own filter, once it sets one, takes the place of
@@ -953,14 +953,21 @@ unsafe extern "system" fn handler(info: *mut EXCEPTION_POINTERS) -> i32 {
 }
 
 /// For an unhandled-exception filter: reports the exception that is about
-/// to end the process, and appends it to the crash log.
+/// to end the process, and appends it to the crash log. Returns what the
+/// filter has to return, ahead of the title's own: 0 (the search goes on),
+/// or -1 where `crate::trap_returns` has the title go on.
 ///
 /// # Safety
 /// `info` comes from the system, for an exception being dispatched.
-pub unsafe fn report_unhandled(info: *const EXCEPTION_POINTERS) {
+pub unsafe fn report_unhandled(info: *const EXCEPTION_POINTERS) -> i32 {
     // SAFETY: forwarded from the caller.
+    if unsafe { crate::trap_returns::go_on(info) } {
+        return -1; // EXCEPTION_CONTINUE_EXECUTION
+    }
+    // SAFETY: as above.
     unsafe { report("unhandled exception", info, true) };
     crate::turn::Turn::let_others();
+    EXCEPTION_CONTINUE_SEARCH
 }
 
 /// The bytes at `at` as hex, as many as the longest x86 instruction (15),
@@ -1149,7 +1156,7 @@ pub(crate) struct Aligned16(pub(crate) CONTEXT);
 pub(crate) const CODE_END: u64 = 0x7fff_ffff_0000;
 
 /// The function table entry covering `pc`, if any, and its image's base in `image`.
-fn entry_at(pc: u64, image: &mut u64) -> *mut IMAGE_RUNTIME_FUNCTION_ENTRY {
+pub(crate) fn entry_at(pc: u64, image: &mut u64) -> *mut IMAGE_RUNTIME_FUNCTION_ENTRY {
     if pc >= CODE_END {
         return null_mut();
     }

@@ -12,8 +12,8 @@ use std::sync::OnceLock;
 use windows_sys::Win32::Foundation::{EXCEPTION_BREAKPOINT, EXCEPTION_STACK_OVERFLOW};
 use windows_sys::Win32::System::Diagnostics::Debug::{CONTEXT, EXCEPTION_RECORD};
 use windows_sys::Win32::System::Memory::{
-    MEM_FREE, MEM_IMAGE, MEM_RESERVE, MEMORY_BASIC_INFORMATION, PAGE_EXECUTE_READ, PAGE_EXECUTE_READWRITE, PAGE_EXECUTE_WRITECOPY,
-    VirtualQuery,
+    MEM_COMMIT, MEM_FREE, MEM_IMAGE, MEM_RESERVE, MEMORY_BASIC_INFORMATION, PAGE_EXECUTE, PAGE_EXECUTE_READ, PAGE_EXECUTE_READWRITE,
+    PAGE_EXECUTE_WRITECOPY, PAGE_GUARD, PAGE_NOACCESS, VirtualQuery,
 };
 use windows_sys::Win32::System::Threading::{GetCurrentThread, GetCurrentThreadId, GetCurrentThreadStackLimits};
 
@@ -96,13 +96,21 @@ pub(crate) fn say(record: &EXCEPTION_RECORD, context: &CONTEXT, caller: Option<u
 }
 
 /// The `n` bytes at `at`, if they are a title image's code.
-fn title_code(at: usize, n: usize) -> Option<&'static [u8]> {
+pub(crate) fn title_code(at: usize, n: usize) -> Option<&'static [u8]> {
     title_image_with(at, n)?;
     let info = query(at)?;
     let code = matches!(info.Protect, PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY);
     (code && at + n <= info.BaseAddress as usize + info.RegionSize).then(|| {
         // SAFETY: readable bytes of an image that stays mapped while a thread runs in it.
         unsafe { std::slice::from_raw_parts(at as *const u8, n) }
+    })
+}
+
+/// Whether the `n` bytes at `at` can be read.
+pub(crate) fn readable(at: usize, n: usize) -> bool {
+    query(at).is_some_and(|info| {
+        let open = info.State == MEM_COMMIT && info.Protect & (PAGE_GUARD | PAGE_NOACCESS | PAGE_EXECUTE) == 0;
+        open && info.BaseAddress as usize + info.RegionSize - at >= n
     })
 }
 
@@ -182,7 +190,7 @@ fn lies(address: usize) -> Lies {
 #[cfg(all(test, any(target_arch = "x86_64", target_arch = "arm64ec")))]
 mod tests {
     use super::*;
-    use windows_sys::Win32::System::Memory::{MEM_COMMIT, MEM_RELEASE, PAGE_NOACCESS, PAGE_READWRITE, VirtualAlloc, VirtualFree};
+    use windows_sys::Win32::System::Memory::{MEM_RELEASE, PAGE_READWRITE, VirtualAlloc, VirtualFree};
 
     #[test]
     fn a_full_pool_is_told_by_what_follows_the_stop() {

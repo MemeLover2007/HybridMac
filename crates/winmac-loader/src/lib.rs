@@ -57,6 +57,10 @@ mod thunks;
 #[cfg(windows)]
 mod tls;
 #[cfg(windows)]
+mod trap_returns;
+#[cfg(any(windows, test))]
+mod traps;
+#[cfg(windows)]
 mod turn;
 #[cfg(windows)]
 mod clzero;

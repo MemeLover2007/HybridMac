@@ -463,6 +463,7 @@ class Alle(unittest.TestCase):
             self.assertEqual([e.pop('WINMAC_HDR'+n) for n in ('', '_FG', '_LOOK', '_HINT')], ['1']*4, name)       # ueberall: HDR, wo der Schirm es zeigt
             familie, gb = MACS[name][1], MACS[name][3]
             self.assertEqual(e.pop('WINMAC_M4_LODBIAS', None), '1' if familie >= M5 else None, name)       # ab M5: Texturen so scharf, wie das Spiel sie will
+            self.assertEqual(e.pop('WINMAC_SECOND_LODBIAS'), 'full', name)       # ueberall: auch das, was das Spiel an der zweiten Stelle verlangt
             self.assertEqual(e.pop('WINMAC_METAL_ATOMIC_ROOM', None), None if familie >= M5 else platz(gb), name)
             self.assertEqual({n: e.pop(n, None) for n in u.KARTE}, u.karte(familie), name)
             self.assertEqual(u.karte(familie)['WINMAC_M4_HANDOFF_GATE'], '2', name)        # ueberall: keine Schlange wartet auf der Karte auf eine andere. Fuer die Shader zaehlt der Schalter nicht (kern.py, NUR_FAHRT)
@@ -1360,6 +1361,10 @@ class Werkstatt(unittest.TestCase):
         for name, (_, familie, _, _) in MACS.items():
             e = u.bauen(dict(o.STANDARD, raytracing='off', fsr4='off'), mac(name))[0]
             self.assertEqual(e.get('WINMAC_M4_LODBIAS'), '1' if familie and familie >= M5 else None, name)
+            # Was das Spiel an der zweiten Stelle verlangt, haengt an seiner Bildgroesse, nicht am Chip: Jeder bekommt es, bei jeder Ausgabe und mit jedem Hochrechner
+            for ausgabe, fsr4 in itertools.product(o.AUSGABE, ('on', 'off')):
+                e = u.bauen(dict(o.STANDARD, output=ausgabe, inner='game', raytracing='off', fsr4=fsr4), mac(name))[0]
+                self.assertEqual(e.get('WINMAC_SECOND_LODBIAS'), 'full', (name, ausgabe, fsr4))
         for datei, zeile in (('tools/macos/metal-bridge.sh', 'if (family < %d) flags |= 8 | 32;'), ('crates/winmac-gpu/src/descriptor/metal.rs', 'Some(..%d) => "the shaders"')):
             self.assertIn(zeile % M5, (HIER.parents[2]/datei).read_text(encoding='utf-8'))
 
@@ -1606,7 +1611,7 @@ class Werkstatt(unittest.TestCase):
         davor = dict(schranken, **weiter, **tafeln, **gruppen, **halb, WINMAC_M4_SHADOW_OVERLAP='2', WINMAC_SHADER_STEPS_OFF='fest,grenze,halb,licht,maske,netz,raute,spur', WINMAC_FSR4_WAYS='',
                      **{'WINMAC_'+n: '0' for n in ('METAL_ATOMIC_ROOM', 'HAIR_ATOMIC64', 'M4_HANDOFF_GATE', 'M4_WAKE', 'M4_ROW_WAIT', 'M4_COUNTS_CLEAR', 'M4_MARKS_AFTER_ERROR', 'CLOUD_MOTION',
                                                    'WATER_FLOW', 'CONSERVATIVE_RASTER', 'METALFX_FG_DISPLAYS', 'METALFX_FG_MARKS', 'METALFX_FG_PACING',
-                                                   'M4_MESH_OWN_COUNT', 'METAL_WHOLE_PRIMITIVES', 'METAL_ATOMIC_LAYERS', 'M4_LODBIAS', 'METAL_ALIAS_OWN', 'M4_RT_ECKEN', 'M4_RT_NIE',
+                                                   'M4_MESH_OWN_COUNT', 'METAL_WHOLE_PRIMITIVES', 'METAL_ATOMIC_LAYERS', 'M4_LODBIAS', 'SECOND_LODBIAS', 'METAL_ALIAS_OWN', 'M4_RT_ECKEN', 'M4_RT_NIE',
                                                    'M4_RAY_START', 'M4_TURNS', 'HAIR_ORDER')})
         self.assertEqual({n: schalter for n, (schalter, _, _) in u.VERSUCHE.items()},
                          {'compare': {'WINMAC_M4_TRIAL': '30:asis,noturns,calm+turns', 'WINMAC_M4_TRIAL_OUT': '0'}, 'overlap': {'WINMAC_M4_TURNS': '0'}, 'layers': {'WINMAC_METAL_ATOMIC_LAYERS': '0'},
@@ -1614,7 +1619,7 @@ class Werkstatt(unittest.TestCase):
                           'counts': gruppen, 'clean': dict(gruppen, **warten, WINMAC_M4_VIS_ALIAS='0', WINMAC_METAL_BUF_HEAP_MB='256', WINMAC_M4_RT_ECKEN='1'),
                           'as-before': davor, 'alias': schranken, 'one-address': {'WINMAC_M4_VIS_ALIAS': '3', 'WINMAC_METAL_ALIAS_OWN': '1'}, 'tables': tafeln, 'rules': {'WINMAC_SHADER_STEPS_OFF': 'grenze,licht,maske,raute'},
                           'full-waits': ganz, 'part-waits': halb, 'mesh-passes': {'WINMAC_M4_MESH_PASSES': '1'}, 'no-wake': {'WINMAC_M4_WAKE': '0'},
-                          'locks': {'WINMAC_HAIR_ATOMIC64': '0', 'WINMAC_HAIR_ORDER': '0'}, 'atomic64': {'WINMAC_HAIR_ATOMIC64': '1'}, 'textures': {'WINMAC_SECOND_LODBIAS': 'full'}})
+                          'locks': {'WINMAC_HAIR_ATOMIC64': '0', 'WINMAC_HAIR_ORDER': '0'}, 'atomic64': {'WINMAC_HAIR_ATOMIC64': '1'}, 'soft': {'WINMAC_SECOND_LODBIAS': '0'}})
         for (name, (_, familie, _, gb)), strahlen in itertools.product(MACS.items(), ('on', 'off')):
             with tempfile.TemporaryDirectory() as d:
                 lage, wahl = mac(name, ordner=d), dict(o.STANDARD, raytracing=strahlen, fsr4='off')
@@ -1654,7 +1659,7 @@ class Werkstatt(unittest.TestCase):
                     self.assertEqual(dict(e), {**sonst, **(eigene if versuch not in nichts else {})}, (name, versuch))
                     self.assertEqual((gilt, benchmarksatz), ('', []) if versuch in nichts else (voll, ['"%s" on trial' % voll]))
                     self.assertEqual([nichts.get(versuch, was) in s and ('Click "Make native" once' in s) == (voll != versuch) for s in fenstersatz], [True])
-                    self.assertIn('against '+{'layers': 'long black rectangles in the sky', 'textures': 'soft textures'}.get(versuch, 'dropouts of the graphics chip')+': ', fenstersatz[0])
+                    self.assertIn('against '+{'layers': 'long black rectangles in the sky', 'soft': 'fine patterns that flicker'}.get(versuch, 'dropouts of the graphics chip')+': ', fenstersatz[0])
                     self.assertEqual(text, fenstersatz[0]+'\nThis counts from the next start of the game.\n')
                     self.assertTrue(stelle()[-1].startswith(fenstersatz[0]+'\n\n'))
                     da = ['%s=%s' % (n, dict(e)[n]) for n in schalter if n in dict(e)]
@@ -1664,6 +1669,8 @@ class Werkstatt(unittest.TestCase):
                 stelle('wait')
                 for _ in range(2):
                     self.assertEqual(stelle('off'), (*vorher, 'Nothing is on trial.\nThis counts from the next start of the game.\n'))
+                self.assertFalse(u.versuch_datei(lage.orte).exists())
+                self.assertIn('every Mac gets the sharper textures by itself', stelle('textures')[-1])       # der Name aus 2026-12-28-5: Er sagt es und merkt sich nichts
                 self.assertFalse(u.versuch_datei(lage.orte).exists())
                 with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
                     stelle('both')

@@ -305,6 +305,9 @@ def speedlog(args):
 
 def versuch_waehlen(args):
     """Für jemanden, dessen Grafikkarte ab und zu aussetzt: gilt ab dem nächsten Start, auch aus dem Fenster, bis `off` oder bis zum nächsten Update."""
+    if args.value == 'textures':        # so hiess es in 2026-12-28-5, und so steht es dort in den Neuigkeiten. Seitdem hat es jeder
+        sagen('There is nothing to try any more: since version 2026-12-28-6 every Mac gets the sharper textures by itself. "./Start.command trial soft" takes them back.')
+        return 0
     lage = Lage.lesen(args.pfade)
     datei = umgebung.versuch_datei(lage.orte)
     if args.value == 'off':
@@ -498,7 +501,7 @@ def parser():
     q.add_argument('value', choices=('on', 'off'), nargs='?')
     q.set_defaults(los=speedlog)
     q = u.add_parser('trial', help='for a test when the graphics chip drops out now and then: one thing different, until off or the next update. Without a name it says what holds and what there is')
-    q.add_argument('value', choices=(*umgebung.VERSUCHE, 'off'), nargs='?')
+    q.add_argument('value', choices=(*umgebung.VERSUCHE, 'textures', 'off'), nargs='?')
     q.set_defaults(los=versuch_waehlen)
     q = u.add_parser('shaders', help='shaders for this graphics chip')
     q.add_argument('what', choices=('status', 'all', 'warm'))

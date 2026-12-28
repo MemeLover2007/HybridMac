@@ -412,7 +412,7 @@ def karte(familie):
 # niemand: Auf unserem M5 Pro setzt die Karte dafuer zu selten aus. Warum gerade diese, steht in docs/tuning.md. Name: ({Schalter: Wert}, was dann anders ist, was es auf einem
 # M5 Pro kostet; None = das hat noch niemand gemessen).
 # 'compare' vergleicht in einem Lauf: Alle 30 Sekunden wechselt, wie Strahlen verfolgt werden, und die Bruecke zaehlt fuer jede Art (tools/metal/bridge/ray-start.h). 'layers' und
-# 'textures' gehen nicht gegen Aussetzer (GEGEN).
+# 'soft' gehen nicht gegen Aussetzer (GEGEN).
 # Bis 'mesh-passes' bleibt die Arbeit der Karte in ihrer Reihenfolge, und kein Shader aendert sich. Die Karte wartet nur dann selbst, wenn der Prozessor es nicht tut, darum hat das
 # zwei.
 # 'counts' und 'clean': Im urspruenglichen Projekt setzte die Karte eines M4 Max in kurzen Laeufen nicht mehr aus, als der eine oder der andere ihrer ersten zwei Schalter so stand
@@ -427,7 +427,7 @@ DAVOR = {'WINMAC_M4_VIS_ALIAS': '2', 'WINMAC_DRAIN_BEFORE': ABGEBEN, 'WINMAC_MET
          **dict.fromkeys(('WINMAC_METAL_ATOMIC_ROOM', 'WINMAC_HAIR_ATOMIC64', 'WINMAC_M4_HANDOFF_GATE', 'WINMAC_M4_WAKE', 'WINMAC_M4_ROW_WAIT', 'WINMAC_M4_COUNTS_CLEAR',
                           'WINMAC_M4_MARKS_AFTER_ERROR', 'WINMAC_SLOT_BULK', 'WINMAC_SLOT_LATE', 'WINMAC_CONSERVATIVE_RASTER', 'WINMAC_CLOUD_MOTION', 'WINMAC_WATER_FLOW',
                           'WINMAC_METALFX_FG_DISPLAYS', 'WINMAC_METALFX_FG_MARKS', 'WINMAC_METALFX_FG_PACING',
-                          'WINMAC_M4_MESH_OWN_COUNT', 'WINMAC_METAL_WHOLE_PRIMITIVES', 'WINMAC_METAL_ATOMIC_LAYERS', 'WINMAC_M4_LODBIAS',
+                          'WINMAC_M4_MESH_OWN_COUNT', 'WINMAC_METAL_WHOLE_PRIMITIVES', 'WINMAC_METAL_ATOMIC_LAYERS', 'WINMAC_M4_LODBIAS', 'WINMAC_SECOND_LODBIAS',
                           'WINMAC_METAL_ALIAS_OWN', 'WINMAC_M4_RT_ECKEN', 'WINMAC_M4_RT_NIE', 'WINMAC_M4_RAY_START', 'WINMAC_M4_TURNS', 'WINMAC_HAIR_ORDER'), '0')}
 VERSUCHE = {
     'compare': ({'WINMAC_M4_TRIAL': '30:asis,noturns,calm+turns', 'WINMAC_M4_TRIAL_OUT': '0'},
@@ -465,9 +465,9 @@ VERSUCHE = {
     'atomic64': ({'WINMAC_HAIR_ATOMIC64': '1'}, 'hair, leaves and fences are drawn with an instruction of the graphics chip instead of one layer after the other', None),
     'layers': ({'WINMAC_METAL_ATOMIC_LAYERS': '0'}, 'textures of many layers, for fog and light in the air, are made as before version 2026-12-28-3. Parts of the fog and of that light may be missing then',
                'nothing, an M5 does not need them'),
-    'textures': ({'WINMAC_SECOND_LODBIAS': 'full'}, 'textures are read at the finer level that the game asks for in a second place. Fine patterns can flicker more with it', None)}
+    'soft': ({'WINMAC_SECOND_LODBIAS': '0'}, 'textures are softer than the game wants them, as up to version 2026-12-28-5', None)}
 # Wogegen ein Versuch ist, wenn nicht gegen Aussetzer
-GEGEN = {'layers': 'long black rectangles in the sky', 'textures': 'soft textures'}
+GEGEN = {'layers': 'long black rectangles in the sky', 'soft': 'fine patterns that flicker'}
 # Manche sind nur fuer manche Chips, und die Fassung muss es koennen: Familien, fuer wen, und woran man es winmac.exe oder der Bruecke ansieht (hair_atomic.rs sagt, wem es das nicht gibt)
 NUR_FUER = {'compare': ((1009,), 'M3 and M4', lambda f: kennt(f.so, '[winmac-trial] table')),
             'mesh-passes': ((1007, 1008), 'M1 and M2', lambda f: kennt(f.exe, 'WINMAC_M4_MESH_PASSES')),
@@ -658,6 +658,9 @@ def bauen(wahl, lage, lauf=None):
         if not umstieg.hdr_gesehen(lage.orte).exists():
             e['WINMAC_HDR_HINT'] = '1'      # ein Mal sagt das Spiel selbst, wo man es einstellt
     e['WINMAC_SHADER_HINWEIS'] = '1'        # kleine Mitteilung, solange Shader gebaut werden, statt eines ganzen Bildschirms
+    # Zeichnet das Spiel kleiner, als es zeigt, will es dafuer schaerfere Texturen und sagt das an einer zweiten Stelle, die D3D12 nicht kennt (title_samplers.rs). Bis 2026-12-28-5
+    # blieb sie weg, und die Texturen waren weich. Gilt fuer jeden Chip und jede Groesse. In keinem Shader steht etwas davon
+    e['WINMAC_SECOND_LODBIAS'] = 'full'
     if familie(lage):
         e['WINMAC_METAL_GPU_FAMILY'] = str(familie(lage))
         if familie(lage) >= 1010:

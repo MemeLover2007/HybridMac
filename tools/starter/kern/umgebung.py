@@ -426,7 +426,8 @@ DAVOR = {'WINMAC_M4_VIS_ALIAS': '2', 'WINMAC_DRAIN_BEFORE': ABGEBEN, 'WINMAC_MET
 VERSUCHE = {
     'compare': ({'WINMAC_M4_TRIAL': '30:asis,noturns,calm+turns', 'WINMAC_M4_TRIAL_OUT': '0'},
                 'every 30 seconds the game changes between three ways to trace rays: the usual one, one with less waiting and one with every extra wait we have for it. The session log counts the dropouts of '
-                'each. So the speed changes every 30 seconds, and a dropout can still end the game: save more often. About 25 minutes in the city help us most, then send us the log', None),
+                'each. So the speed changes every 30 seconds, and a dropout can still end the game: save more often. If ray tracing goes off after a dropout, start the game again, the comparison has ended then. '
+                'About 25 minutes in the city help us most, then send us the log', None),
     'overlap': ({'WINMAC_M4_TURNS': '0'}, 'the graphics chip gets the work with ray tracing before it is done with what comes before it, as up to version 2026-12-28-4',
                 'nothing, it saves about 0.5 to 1 ms a frame'),
     'wait': ({'WINMAC_DRAIN_BEFORE': WARTEN}, 'twice a frame the processor waits until the graphics chip has done everything it was given so far', 'about 1 ms a frame'),

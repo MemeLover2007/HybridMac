@@ -67,8 +67,8 @@ OPTIONEN = (
             Beleg('WINMAC_HUD_1080P', 'crates/winmac-loader/src/resolution.rs', 'pub fn hud_1080p_wanted'),
             Beleg('WINMAC_PRESENT_COMPOSITE', 'crates/winmac-gpu/src/queue.rs', 'WINMAC_PRESENT_COMPOSITE=1'))),
     Option('controller', 'Controller', 'game',
-           (Wert('dualsense', 'Controller', 'Best choice: DualSense, DualShock 4, Xbox and more. Only a DualSense is tested. Keys and mouse work too.'),
-            Wert('xbox', 'Controller (backup)', 'Only if yours does not work with the first choice: it goes the long way through Wine. Keyboard and mouse work beside it.'),
+           (Wert('dualsense', 'Controller', 'Best choice: DualSense, DualShock 4, Xbox and more. Only a DualSense is tested. The keyboard works too.'),
+            Wert('xbox', 'Controller (backup)', 'Only if yours does not work with the first choice: it goes the long way through Wine. The keyboard works beside it.'),
             Wert('keyboard', 'Keyboard and mouse', 'Click into the game once, then the mouse moves the camera. In a car press G, '
                  'then W is gas and S brakes. The guide lists all keys.')),
            'What you play with. "Keyboard and mouse" ignores connected controllers. With the keys press G in a car: then W is gas and S brakes.',

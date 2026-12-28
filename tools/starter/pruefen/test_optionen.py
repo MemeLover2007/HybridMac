@@ -244,6 +244,7 @@ class Alle(unittest.TestCase):
             self.assertEqual((aus['WINMAC_MOUSE_PAD'], ein['WINMAC_MOUSE_PAD'], ein['WINMAC_HOST_KEYS']), ('pointer' if anders else '1', '1', '1'), controller)
             self.assertEqual(o.gilt('mouse', dict(o.STANDARD, controller=controller)), bool(anders), controller)
         self.assertIn('WINMAC_MOUSE_PAD', werkstatt.WIE_FRUEHER)
+        self.assertEqual([w.id for w in o.NACH_ID['controller'].werte if 'ouse' in w.text], ['keyboard'])       # der Satz unter der Wahl steht auch da, wenn die Maus aus ist
         self.assertFalse(o.gilt('mouse', dict(o.STANDARD, version='original')))
         self.assertEqual(o.stand('mouse', 'off', o.STANDARD, mac())[0], o.UNTESTED)
         with tempfile.TemporaryDirectory() as d:

@@ -10,8 +10,8 @@ HINWEISE = ('Click into the game once, then the mouse moves the camera. **F8** g
 TAFEL = {
     'On foot': (('W A S D', 'Walk'), ('Shift', 'Run'), ('Space', 'Jump'), ('C', 'Crouch'), ('F', 'Get in, interact'), ('Left click', 'Shoot'),
                 ('Right click', 'Aim'), ('R', 'Hit'), ('Q', 'Cover'), ('hold Tab', 'Weapon wheel'), ('Z', 'Look behind')),
-    'In a car': (('G', 'Driving keys on, press it first'), ('W', 'Gas'), ('S', 'Brake, reverse'), ('Space', 'Handbrake'), ('E', 'Horn'),
-                 ('Left click', 'Shoot'), ('F', 'Get out')),
+    'In a car': (('W', 'Gas'), ('S', 'Brake, reverse'), ('Space', 'Handbrake'), ('E', 'Horn'), ('Left click', 'Shoot'), ('F', 'Get out'),
+                 ('G', 'Only if W gives no gas')),
     'On foot and in a car': (('↑', 'Phone'), ('V', 'Map'), ('Esc', 'Pause'))}
 FUSSNOTE = 'On a MacBook hold fn for F8 and F10.'
 GESPROCHEN = {'Left click': 'left mouse button', 'Right click': 'right mouse button', '↑': 'Up arrow'}

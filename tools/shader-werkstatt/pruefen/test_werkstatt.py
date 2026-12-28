@@ -648,13 +648,13 @@ class Ablauf(unittest.TestCase):
                 self.assertEqual(self.stand()['bereit'], bereit, inhalt)
 
     def test_eigene_angaben_ohne_shader_zaehlen_nicht(self):
-        """Kommt in eine eigene titel.toml, was First Person und die Knopf-Symbole brauchen, gilt alles Vorbereitete weiter. Alles andere darin zaehlt wie immer"""
+        """Kommt in eine eigene titel.toml, was First Person, die Knopf-Symbole und der Sitz am Steuer brauchen, gilt alles Vorbereitete weiter. Alles andere darin zaehlt wie immer"""
         p = self.o/'a/titel.toml'
         p.parent.mkdir()
         (self.o/'schalter.json').write_text(json.dumps(dict(WINMAC_GPU='metal', WINMAC_TITLE_PROFILE=kern.fensterpfad(p))))
         eigen = '[functions.other]\nrva = 1\n\n[addresses]\nplace = 2\n%s\n[groups]\nlist = [\n  "a",\n]\n'
         dazu = ('\n[functions.choose_camera]\nrva = 3\nentry = [1]\n\n[functions.view_state]\nrva = 4\n\n[functions.assign_text]\nrva = 5\n\n'
-                '[first_person]\nnumber = 2\n\n[prompts]\nicons = { 4 = "a" }\n')
+                '[first_person]\nnumber = 2\n\n[prompts]\nicons = { 4 = "a" }\n\n[seat]\nplayer = 8\nriding = [{ part = 9 }, { part = 10 }]\n')
         p.write_text(eigen % '')
         self.assertEqual(kern.angaben(p), kern.inhalt(p))              # ohne sie die Kennung von immer
         self.assertEqual(self.ruf('all')[0], 0)
@@ -2176,7 +2176,7 @@ class Einzelnes(unittest.TestCase):
         for n in ('WINMAC_LOG', 'WINMAC_OFFSCREEN', 'WINMAC_METAL_CACHE', 'WINMAC_SHADER_HINWEIS', 'WINMAC_M4_NOTBREMSE', 'WINMAC_M4_WEITER', 'WINMAC_M4_NEW_QUEUE', 'WINMAC_M4_NEW_QUEUE_TEST', 'WINMAC_M4_OLD_QUEUE_TEST', 'WINMAC_M4_ERHOLUNG', 'WINMAC_M4_ERHOLUNG_TEST',
                   *('WINMAC_M4_'+n for n in ('MESH_PASSES', 'ROW_WAIT', 'COUNTS_CLEAR', 'ALTE_LUECKEN', 'MARKS_AFTER_ERROR', 'SLOW_PASSES', 'DUMP_DIR', 'MESH_OWN_COUNT', 'LODBIAS')), 'WINMAC_RT_FENCE_SPLIT', 'WINMAC_ANISOTROPY', 'WINMAC_SECOND_LODBIAS', 'WINMAC_METAL_WHOLE_PRIMITIVES', 'WINMAC_METAL_ATOMIC_LAYERS', 'WINMAC_METAL_VIEW_KINDS',
                   'WINMAC_FSR4_ROOT', 'WINMAC_FSR4_WAYS', 'WINMAC_DXIL_PACK', 'WINMAC_PAD_SCRIPT', 'WINMAC_ONE_PAD', 'WINMAC_NATIVE_PADS', 'WINMAC_HYBRID_MENU', 'WINMAC_FIRST_PERSON', 'WINMAC_FIRST_PERSON_EXPLICIT', 'WINMAC_PROMPTS', 'WINMAC_PROMPTS_DUMP', 'WINMAC_METAL_ATOMIC_ROOM', 'WINMAC_HDR', 'WINMAC_HDR_WHITE', 'WINMAC_RENDER_AT', 'WINMAC_FRAME_HZ', 'WINMAC_FRAME_HZ_NOW', 'WINMAC_REDSTONE_FG', 'WINMAC_REDSTONE_ROOT',
-                  *('WINMAC_REDSTONE_'+n for n in ('MATH', 'CLEAN')), 'WINMAC_WIRE_MOTION', 'WINMAC_TRAP_RETURNS', 'WINMAC_SOUND_PICTURE', 'WINMAC_CLOUD_MOTION', 'WINMAC_CLOUD_MOTION_BEAT', 'WINMAC_AMBIENT_OPEN', *('WINMAC_METALFX_FG_'+n for n in ('DISPLAYS', 'SPACING', 'PACING', 'GUARD', 'MARKS', 'PRESERVE', 'MV_SCALE', 'EXPLICIT', 'CLEAN_EXPLICIT'))):
+                  *('WINMAC_REDSTONE_'+n for n in ('MATH', 'CLEAN')), 'WINMAC_WIRE_MOTION', 'WINMAC_SEAT', 'WINMAC_TRAP_RETURNS', 'WINMAC_SOUND_PICTURE', 'WINMAC_CLOUD_MOTION', 'WINMAC_CLOUD_MOTION_BEAT', 'WINMAC_AMBIENT_OPEN', *('WINMAC_METALFX_FG_'+n for n in ('DISPLAYS', 'SPACING', 'PACING', 'GUARD', 'MARKS', 'PRESERVE', 'MV_SCALE', 'EXPLICIT', 'CLEAN_EXPLICIT'))):
             self.assertTrue(kern.NUR_FAHRT.fullmatch(n), n)
         for n in ('WINMAC_SHADER_OPT', 'WINMAC_SHADER_REPLACE', 'WINMAC_SHADER_REPLACE_DIR', 'WINMAC_HALVES_WALK', 'WINMAC_TITLE_PROFILE', 'WINMAC_GPU', 'WINMAC_AMBIENT', 'WINMAC_AMBIENT_FLOOR', *kern.WIE_FRUEHER):      # die letzten zaehlen mit festen Werten
             self.assertFalse(kern.NUR_FAHRT.fullmatch(n), n)

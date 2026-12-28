@@ -21,6 +21,7 @@ use std::time::{Duration, Instant};
 use super::lock;
 use super::xasync::{E_INVALIDARG, E_NOINTERFACE, E_NOTIMPL};
 use super::xgameruntime::{HRESULT, S_OK};
+use crate::seat::{Keeper, Look, Place};
 use crate::{HleExport, HleModule};
 
 // macOS port: input switches of our own (`WINMAC_INPUT_*`), off by default.
@@ -263,7 +264,7 @@ fn pc_buttons(classic: bool, driving: bool) -> impl Iterator<Item = (u8, u32)> {
 /// mac: a pad's buttons and the PC layout's keys for them on foot, for the Controls page: the title's own hints only
 /// show the buttons, or one key of each. With the letters of this Mac's keyboard. Empty without that layout.
 pub(crate) fn button_keys() -> Vec<(&'static str, String)> {
-    if pc_keymap_enabled() { keys_of_buttons(controls::classic_scheme(), mouse_plays(), scan_code) } else { Vec::new() }
+    if pc_keymap_enabled() { keys_of_buttons(controls::classic_scheme(), mouse_plays(), crate::seat::available(), scan_code) } else { Vec::new() }
 }
 
 /// Where the key with this letter lies.
@@ -311,8 +312,8 @@ fn letter_there(us: u8, scan_code: impl Fn(u8) -> u32) -> Option<u8> {
     (b'A'..=b'Z').find(|&vk| us_key(&KeyState { scan_code: scan_code(vk), virtual_key: vk, ..Default::default() }) == us)
 }
 
-/// `mouse`: with what the mouse does.
-pub(crate) fn keys_of_buttons(classic: bool, mouse: bool, scan_code: impl Fn(u8) -> u32) -> Vec<(&'static str, String)> {
+/// `mouse`: with what the mouse does. `seat`: the driving keys go on by themselves.
+pub(crate) fn keys_of_buttons(classic: bool, mouse: bool, seat: bool, scan_code: impl Fn(u8) -> u32) -> Vec<(&'static str, String)> {
     const NAMES: [(u8, &str); 8] =
         [(0x1B, "Esc"), (0xA0, "Shift"), (0xA1, "Shift"), (0x20, "Space"), (0x0D, "Return"), (0xA2, "Control"), (0x08, "Delete"), (0x09, "Tab")];
     // Where this keyboard has a sign, the place is named by the letter of a US one.
@@ -328,6 +329,8 @@ pub(crate) fn keys_of_buttons(classic: bool, mouse: bool, scan_code: impl Fn(u8)
         names.join(", ")
     };
     let in_a_car = match [b'G', b'W', b'S'].map(|us| letter_there(us, &scan_code).map(char::from)) {
+        [_, Some(gas), Some(brake)] if seat => format!("{gas} gas, {brake} brake"),
+        _ if seat => "US W gas, US S brake".to_owned(),
         [Some(switch), Some(gas), Some(brake)] => format!("{switch}: {gas} gas, {brake} brake"),
         _ => "US G: W gas, S brake".to_owned(),
     };
@@ -382,39 +385,110 @@ enum Keymap {
 }
 
 /// mac: the driving keys: W and S are gas and brake (RT, LT), and the left mouse button shoots as it does in a car (RB).
-/// Nothing the title gives away says that the player sits in a car, so the player does, with G. The key for getting out
-/// ends it, or W would shoot on foot.
+/// Where this run can see who sits at the wheel (`crate::seat`), they go on and off by themselves. G and F5 switch them by
+/// hand all the same, and what they say counts until the player sits somewhere else. Where it cannot, nothing the title
+/// gives away says that the player sits in a car: only G switches them on, and the key for getting out ends them, or W
+/// would shoot on foot.
 #[derive(Default)]
 struct Driving {
-    on: bool,
-    /// G was down at the last poll.
+    /// Where the player sits, and the last place that was known.
+    seat: Keeper,
+    place: Place,
+    /// What the player said by hand, where the seat says something else.
+    own: Option<bool>,
+    /// When the keys went on by themselves, until G is pressed.
+    since: Option<u64>,
+    /// At the wheel the key for getting out was pressed.
+    left: Option<u64>,
+    /// G and the key for getting out were down at the last poll.
     held: bool,
+    out: bool,
     /// Something was pressed on a controller at the last poll.
     pad_held: bool,
 }
 
 impl Driving {
-    /// True when the keys changed.
-    fn step(&mut self, switch: bool, out: bool) -> bool {
-        let was = self.on;
-        self.on = (was ^ (switch && !self.held)) && !out;
-        self.held = switch;
-        self.on != was
+    /// Who is still at the wheel so long after the key for getting out stays there.
+    const STAYS: u64 = 3_000_000;
+    /// Whoever is used to press G in a car does it that soon. It is not to switch off then what is on already.
+    const HABIT: u64 = 5_000_000;
+
+    /// Whether the keys are the driving keys. In the title's menus and on its map W is up, unless the player wants it otherwise.
+    fn on(&self) -> bool {
+        self.own.unwrap_or(self.by_the_seat())
+    }
+
+    fn by_the_seat(&self) -> bool {
+        self.seat.place() == Place::Wheel && self.left.is_none() && !self.seat.menu()
+    }
+
+    /// The driving keys are on, but the player may be on foot by now, where gas is a shot: nothing pulls a trigger then.
+    fn quiet(&self) -> bool {
+        self.on() && self.seat.foot()
+    }
+
+    /// Whether the seat says anything: then nobody has to know of G.
+    fn sees(&self) -> bool {
+        self.place != Place::Unknown
+    }
+
+    /// One look at the seat.
+    fn sit(&mut self, look: Look, now: u64) {
+        if self.seat.step(look, now) {
+            let place = self.seat.place();
+            // Without an answer the player's word counts on, and so it does when the same place is found again.
+            if place != Place::Unknown && place != self.place {
+                (self.place, self.own) = (place, None);
+            }
+            (self.left, self.since) = (None, (place == Place::Wheel).then_some(now));
+        }
+        if self.left.is_some_and(|left| now.saturating_sub(left) >= Self::STAYS) {
+            self.left = None;
+        }
+    }
+
+    /// `switch`: G or F5 is down, `out`: the key for getting out. True when the player is to be told which keys are on.
+    fn step(&mut self, switch: bool, out: bool, now: u64) -> bool {
+        let (was, own) = (self.on(), self.own);
+        let (switched, pressed) = (switch && !self.held, out && !self.out);
+        (self.held, self.out) = (switch, out);
+        // In a menu that key is another button.
+        let out = out && !self.seat.menu();
+        if out && self.own == Some(true) {
+            self.own = None;
+        }
+        if out && pressed && self.seat.place() == Place::Wheel {
+            self.left = Some(now);
+        }
+        if switched && !out {
+            if was && own.is_none() && self.since.take().is_some_and(|since| now.saturating_sub(since) < Self::HABIT) {
+                return true;
+            }
+            self.own = (self.by_the_seat() == was).then_some(!was);
+        }
+        self.on() != was && (switched || own.is_some())
     }
 
     /// Whoever takes up a controller wants W to walk when back at the keyboard. One that hangs with something pressed
-    /// ends the driving keys once and not for good.
+    /// ends the driving keys once and not for good. At the wheel they are not the player's word and stay.
     fn pad(&mut self, pressed: bool) {
-        self.on &= !pressed || self.pad_held;
+        if pressed && !self.pad_held && self.own == Some(true) {
+            self.own = None;
+        }
         self.pad_held = pressed;
     }
 
     /// `mouse`: whether it plays ([`mouse_plays`]).
-    fn lines(&self, mouse: bool) -> &'static [&'static str] {
-        match (self.on, mouse) {
-            (true, true) => &["Driving keys: W gas, S brake, Space handbrake, left mouse button shoots", "G or getting out (F) brings the walking keys back"],
-            (true, false) => &["Driving keys: W gas, S brake, Space handbrake, Q shoots", "G or getting out (F) brings the walking keys back"],
-            (false, _) => &["Walking keys"],
+    fn lines(&self, mouse: bool) -> [&'static str; 2] {
+        let keys = match mouse {
+            true => "Driving keys: W gas, S brake, Space handbrake, left mouse button shoots",
+            false => "Driving keys: W gas, S brake, Space handbrake, Q shoots",
+        };
+        match (self.on(), self.own) {
+            (true, None) => [keys, "They go on and off by themselves, and G switches them by hand"],
+            (true, _) => [keys, "G or getting out (F) brings the walking keys back"],
+            (false, _) if self.seat.place() == Place::Wheel => ["Walking keys", "G brings the driving keys back"],
+            (false, _) => ["Walking keys", ""],
         }
     }
 }
@@ -434,6 +508,7 @@ struct Notice {
 impl Notice {
     fn say(&mut self, lines: &[&str], now: u64) {
         use winmac_gpu::overlay::{Band, Panel, Row, Span, Tone, show_at_top};
+        let lines: Vec<&str> = lines.iter().copied().filter(|l| !l.is_empty()).collect();
         let row = |text: &&str| Row { band: Band::Plain, spans: vec![Span { column: 0, text: (*text).to_owned(), tone: Tone::Text }] };
         let columns = lines.iter().map(|l| l.len()).max().unwrap_or(0) as u16;
         show_at_top(Panel { columns, rows: lines.iter().map(row).collect() });
@@ -648,6 +723,10 @@ trait Source: Send {
     }
     /// mac: the title reads its pad every `_us` microseconds now; said before `mouse_pad`.
     fn frame(&mut self, _us: u64) {}
+    /// mac: where the player sits right now, `None` where this run cannot see it.
+    fn seat(&mut self) -> Option<Look> {
+        None
+    }
     /// Motor speeds: low frequency (left), high frequency (right).
     fn rumble(&mut self, slot: usize, low: u16, high: u16);
     /// Four-motor GameInput rumble (`low`, `high`, `left_trigger`, `right_trigger` in `0..=1`).
@@ -932,8 +1011,8 @@ struct State {
     driving: Driving,
     notice: Notice,
     guide: Option<guide::Guide>,
-    /// The keyboard's player was told: with the first key how to begin, with the mouse how the pointer comes back, with
-    /// the key for getting in how to drive.
+    /// The keyboard's player was told: with the first key how to begin, with the mouse how the pointer comes back, at the
+    /// wheel, or with the key for getting in, how to drive.
     told: [bool; 3],
     /// mac: whether the mouse plays ([`mouse_plays`]).
     mouse: bool,
@@ -1072,7 +1151,7 @@ impl Hub {
     /// Reads the host once; device callbacks run on the calling thread.
     fn poll(&self) {
         let frame = self.state().mac.frame();
-        let (pads, keys, script_keys, mouse, hidden, scripted) = {
+        let (pads, keys, script_keys, mouse, hidden, seat, scripted) = {
             let mut source = lock(&self.source);
             let mut pads: [_; PADS] = std::array::from_fn(|slot| source.pad(slot));
             source.rescue(&mut pads);
@@ -1081,11 +1160,12 @@ impl Hub {
             source.frame(frame);
             let mouse = source.mouse_pad();
             let hidden = source.pointer_hidden();
+            let seat = source.seat();
             #[cfg(any(test, feature = "diagnostics"))]
             let scripted = source.scripted_keys();
             #[cfg(not(any(test, feature = "diagnostics")))]
             let scripted: [KeyState; 0] = [];
-            (pads, keys, script_keys, mouse, hidden, scripted)
+            (pads, keys, script_keys, mouse, hidden, seat, scripted)
         };
         // The settings menu's share: while it takes the input
         // The title gets pads at rest and no keys.
@@ -1095,6 +1175,9 @@ impl Hub {
         let events = {
             let mut state = self.state();
             state.pointer(hidden, now());
+            if let Some(look) = seat {
+                state.driving.sit(look, now());
+            }
             state.menu_release.filter(taken, &mut pads, &mut keys, &mut mouse);
             // Where the title's choice of camera is not known, the chord stays the title's.
             if crate::first_person::available() {
@@ -1106,7 +1189,7 @@ impl Hub {
                 guide.shortcut(&keys, &script_keys, taken);
             }
             let events = state.poll(&self.devices, self.one_pad, pads, keys, &script_keys, mouse, scripted);
-            let driving = state.driving.on;
+            let driving = state.driving.on();
             if let Some(guide) = &mut state.guide {
                 guide.send(pads.iter().any(Option::is_some), taken, driving);
             }
@@ -1274,17 +1357,26 @@ impl State {
             let kb = fallback(&host);
             return if scripted.is_empty() { kb } else { merge_pad(kb, fallback(&scripted)) };
         };
+        const F5: u8 = 0x74;
         let on = |key: u8| host.iter().any(|k| us_key(k) == key);
-        if self.driving.step(on(b'G'), on(b'F')) {
+        // What is only good to know waits for the lines before it, and the very first key has its own below.
+        let idle = self.told[0] && !self.told[2] && self.notice.until == 0;
+        if self.driving.step(on(b'G') || on(F5), on(b'F'), now) {
             self.told[2] = true;
-            self.notice.say(self.driving.lines(self.mouse), now);
-        } else if self.told[0] && !self.told[2] && self.notice.until == 0 && on(b'F') {
-            // Not with the very first key, which has its own lines below.
+            self.notice.say(&self.driving.lines(self.mouse), now);
+        } else if idle && !self.driving.sees() && on(b'F') {
             self.told[2] = true;
             let without = if self.mouse { "Without G the left mouse button or O is gas, the right one or U brakes" } else { "Without G O is gas and U brakes" };
             self.notice.say(&["In a car press G: W is gas, S brakes, Space is the handbrake", without], now);
         }
-        let mut kb = fallback_with(&host, Keymap::Pc { classic, driving: self.driving.on });
+        let driving = self.driving.on();
+        let host = if self.driving.quiet() { host.into_iter().filter(|k| !matches!(us_key(k), b'W' | b'S')).collect() } else { host };
+        let mut kb = fallback_with(&host, Keymap::Pc { classic, driving });
+        // They went on by themselves: once a run the first one who has a key down then is told what the keys do now.
+        if idle && driving && !self.told[2] && kb != PadState::default() {
+            self.told[2] = true;
+            self.notice.say(&self.driving.lines(self.mouse), now);
+        }
         if !self.told[0] && kb != PadState::default() {
             self.told[0] = true;
             let lines = ["Click into the game once, then the mouse moves the camera", KEYS_ARE_THERE];
@@ -1312,8 +1404,8 @@ impl State {
     /// mac: the mouse on the stand-in pad. With the driving keys its left button shoots as it does in a car, and the right
     /// one does nothing. Comes before the keys: who has clicked is not told to click. `pc`: with the PC layout.
     fn mouse_on_pad(&mut self, mut mouse: PadState, now: u64, pc: bool) -> PadState {
-        if self.driving.on {
-            if mouse.right_trigger > 0.0 {
+        if self.driving.on() {
+            if mouse.right_trigger > 0.0 && !self.driving.quiet() {
                 mouse.buttons |= RIGHT_SHOULDER;
             }
             (mouse.left_trigger, mouse.right_trigger) = (0.0, 0.0);
@@ -2472,6 +2564,11 @@ mod host {
             self.mouse.frame = us;
         }
 
+        fn seat(&mut self) -> Option<super::Look> {
+            // The old layout has no driving keys.
+            if super::pc_keymap_enabled() { crate::seat::look(super::now()) } else { None }
+        }
+
         fn rumble4(
             &mut self,
             slot: usize,
@@ -2633,6 +2730,7 @@ mod tests {
         scripted: Vec<KeyState>,
         mouse: PadState,
         hidden: bool,
+        seat: Option<Look>,
         rumble: Vec<(usize, u16, u16)>,
     }
 
@@ -2653,6 +2751,9 @@ mod tests {
         }
         fn pointer_hidden(&self) -> bool {
             self.0.lock().unwrap().hidden
+        }
+        fn seat(&mut self) -> Option<Look> {
+            self.0.lock().unwrap().seat
         }
         fn rumble(&mut self, slot: usize, low: u16, high: u16) {
             self.0.lock().unwrap().rumble.push((slot, low, high));
@@ -3727,9 +3828,9 @@ mod tests {
             let poll = |pad: Option<PadState>| {
                 host.lock().unwrap().pads[1] = pad;
                 hub.poll();
-                hub.state().driving.on
+                hub.state().driving.on()
             };
-            hub.state().driving.on = true;
+            hub.state().driving.own = Some(true);
             host.lock().unwrap().mouse = gas;
             assert!(poll(None));
             // In a car the left mouse button is the one to shoot with.
@@ -3737,8 +3838,217 @@ mod tests {
             assert!(matches!(&hub.state().slots[FALLBACK].history.back().unwrap().value, Value::Pad(p) if *p == shoots));
             assert!(poll(Some(PadState::default())));
             assert!(!poll(Some(gas)), "one pad: {one_pad}");
-            hub.state().driving.on = true;
+            hub.state().driving.own = Some(true);
             assert!(poll(Some(gas)), "one pad: {one_pad}");
+        }
+    }
+
+    /// A player at the keyboard in a title that shows the seat, polled every 8 ms.
+    struct Player {
+        hub: &'static Hub,
+        now: u64,
+        classic: bool,
+    }
+
+    /// Buttons, LT, RT and the left stick's up and down.
+    type Pad = (u32, f32, f32, f32);
+    const WALKS: Pad = (0, 0.0, 0.0, 1.0);
+    const GAS: Pad = (0, 0.0, 1.0, 0.0);
+    const NOTHING: Pad = (0, 0.0, 0.0, 0.0);
+    const WHEEL: Look = Look::Wheel(Some(3));
+    const CLICK: PadState = PadState { right_trigger: 1.0, buttons: 0, left_trigger: 0.0, left_x: 0.0, left_y: 0.0, right_x: 0.0, right_y: 0.0 };
+
+    impl Player {
+        fn new() -> Self {
+            Player { hub: fake().0, now: 0, classic: false }
+        }
+
+        /// The pads of so many milliseconds in which the title shows `look`: each other one than the one before it.
+        fn plays(&mut self, look: Look, ms: u64, held: &[u8], mouse: PadState) -> Vec<Pad> {
+            let keys: Vec<KeyState> = held.iter().map(|&vk| key(vk)).collect();
+            let mut state = self.hub.state();
+            let mut pads: Vec<Pad> = (0..ms / 8)
+                .map(|_| {
+                    self.now += 8_000;
+                    state.notice.step(self.now);
+                    state.driving.sit(look, self.now);
+                    let mouse = state.mouse_on_pad(mouse, self.now, true);
+                    let p = merge_pad(state.keyboard_pad_as(&keys, &[], self.now, Some(self.classic)), mouse);
+                    (p.buttons, p.left_trigger, p.right_trigger, p.left_y)
+                })
+                .collect();
+            pads.dedup();
+            pads
+        }
+
+        fn holds(&mut self, look: Look, ms: u64, held: &[u8]) -> Vec<Pad> {
+            self.plays(look, ms, held, PadState::default())
+        }
+
+        /// Whether lines are at the top of the picture, whether how to drive was said, and the second line that would be.
+        fn told(&self) -> (bool, bool, &'static str) {
+            let state = self.hub.state();
+            (state.notice.until > 0, state.told[2], state.driving.lines(true)[1])
+        }
+    }
+
+    /// Getting in makes W the gas and getting out makes it a step again, without any other key. No gap of the looks changes
+    /// that: while they say that the player is on foot W does nothing, and after it the gas is there at once.
+    #[test]
+    fn the_driving_keys_follow_the_seat() {
+        for classic in [false, true] {
+            let mut p = Player { classic, ..Player::new() };
+            assert_eq!(p.holds(Look::Foot, 1000, b"W"), [WALKS]);
+            assert_eq!(p.holds(Look::Passenger, 1000, b"W"), [WALKS]);
+            assert_eq!(p.holds(WHEEL, 200, b"W"), [WALKS, GAS]);
+            assert_eq!(p.holds(WHEEL, 200, b"S"), [(0, 1.0, 0.0, 0.0)]);
+            assert_eq!(p.plays(WHEEL, 200, b"W", CLICK), [(RIGHT_SHOULDER, 0.0, 1.0, 0.0)]);
+            for ms in [8, 136, 192] {
+                for look in [Look::Passenger, Look::Cockpit(1), Look::Unclear, Look::Away] {
+                    assert_eq!((p.holds(look, ms, b"W"), p.holds(WHEEL, 8, b"W")), (vec![GAS], vec![GAS]), "{look:?} {ms}");
+                }
+                assert_eq!((p.plays(Look::Foot, ms, b"WS", CLICK), p.holds(WHEEL, 8, b"W")), (vec![NOTHING], vec![GAS]), "{ms}");
+            }
+            // Thrown out with W down: never a trigger, and then a step.
+            assert_eq!(p.holds(Look::Foot, 1000, b"W"), [NOTHING, WALKS]);
+        }
+    }
+
+    /// In a menu and on the map W is up. The first look after it finds the gas where it was, and so does one more than a
+    /// second later. Whoever was put somewhere else meanwhile shoots nobody.
+    #[test]
+    fn a_pause_keeps_the_driving_keys() {
+        let mut p = Player::new();
+        p.holds(WHEEL, 200, b"");
+        assert_eq!(p.holds(Look::Away, 5000, b"W"), [GAS, WALKS]);
+        assert_eq!(p.holds(WHEEL, 200, b"W"), [GAS]);
+        p.holds(Look::Away, 5000, b"");
+        assert_eq!((p.holds(Look::Unclear, 1500, b"W"), p.holds(WHEEL, 8, b"W")), (vec![GAS], vec![GAS]));
+        // F is a button of the menu's, and nobody has got out by it.
+        p.holds(Look::Away, 1000, b"");
+        p.holds(Look::Away, 1000, b"F");
+        assert_eq!(p.holds(WHEEL, 200, b"FW"), [(Y, 0.0, 1.0, 0.0)]);
+        p.holds(Look::Away, 5000, b"");
+        assert_eq!(p.holds(Look::Foot, 1000, b"W"), [NOTHING, WALKS]);
+    }
+
+    /// The key for getting out ends the gas at once, also while the title still shows the player at the wheel. Who stays
+    /// there has the gas again after three seconds.
+    #[test]
+    fn getting_out_ends_the_gas_at_once() {
+        let mut p = Player::new();
+        p.holds(WHEEL, 200, b"W");
+        assert_eq!(p.holds(WHEEL, 96, b"FW"), [(Y, 0.0, 0.0, 1.0)]);
+        assert_eq!(p.holds(WHEEL, 2000, b"W"), [WALKS]);
+        assert_eq!(p.holds(Look::Foot, 1000, b"W"), [WALKS]);
+        p.holds(WHEEL, 200, b"W");
+        p.holds(WHEEL, 8, b"FW");
+        assert_eq!(p.holds(WHEEL, 2984, b"W"), [WALKS]);
+        assert_eq!(p.holds(WHEEL, 200, b"W"), [WALKS, GAS]);
+        // Holding it on is one wish and not many.
+        p.holds(WHEEL, 2000, b"F");
+        assert_eq!(p.holds(WHEEL, 2000, b"FW"), [(Y, 0.0, 0.0, 1.0), (Y, 0.0, 1.0, 0.0)]);
+        assert_eq!(p.hub.state().driving.own, None);
+    }
+
+    /// Only at the wheel of what drives: beside the driver and in the air W does what it did, and G is there for the rest.
+    #[test]
+    fn g_and_f5_go_before_the_seat() {
+        for switch in [b"G", &[0x74u8]] {
+            for look in [Look::Passenger, Look::Cockpit(1)] {
+                let mut p = Player::new();
+                assert_eq!(p.holds(look, 1000, b"W"), [WALKS]);
+                p.holds(look, 8, switch);
+                assert_eq!(p.holds(look, 1000, b"W"), [GAS]);
+                assert_eq!(p.holds(Look::Unclear, 5000, b"W"), [GAS]);
+                assert_eq!(p.holds(Look::Foot, 1000, b"W"), [NOTHING, WALKS]);
+            }
+            let mut p = Player::new();
+            p.holds(WHEEL, 200, b"W");
+            // From habit, right after getting in: that is not to take the gas away. The second time it is meant.
+            p.holds(WHEEL, 96, switch);
+            assert_eq!(p.holds(WHEEL, 200, b"W"), [GAS]);
+            p.holds(WHEEL, 8, switch);
+            assert_eq!(p.holds(WHEEL, 200, b"W"), [WALKS]);
+            // Neither a gap nor a pause goes over that, and in the next vehicle it is forgotten.
+            assert_eq!(p.holds(Look::Unclear, 5000, b"W"), [WALKS]);
+            p.holds(Look::Away, 5000, b"");
+            assert_eq!(p.holds(WHEEL, 5000, b"W"), [WALKS]);
+            p.holds(Look::Foot, 1000, b"");
+            p.holds(WHEEL, 5200, b"");
+            assert_eq!(p.holds(WHEEL, 200, b"W"), [GAS]);
+            // Later on the first time counts, and G is the way back too.
+            p.holds(WHEEL, 8, switch);
+            assert_eq!(p.holds(WHEEL, 200, b"W"), [WALKS]);
+            p.holds(WHEEL, 8, switch);
+            assert_eq!(p.holds(WHEEL, 200, b"W"), [GAS]);
+            // Not getting out after all: G does not wait.
+            p.holds(WHEEL, 8, b"F");
+            p.holds(WHEEL, 8, switch);
+            assert_eq!(p.holds(WHEEL, 200, b"W"), [GAS]);
+        }
+    }
+
+    /// Where the seat says nothing, G does what it did before, and getting in speaks of it.
+    #[test]
+    fn a_seat_without_an_answer_leaves_the_keys_to_g() {
+        let mut p = Player::new();
+        for look in [Look::Unclear, Look::Away] {
+            assert_eq!(p.holds(look, 20_000, b"W"), [WALKS]);
+        }
+        p.hub.state().told = [true, true, false];
+        p.holds(Look::Unclear, 8, b"F");
+        assert_eq!(p.told(), (true, true, ""));
+        p.holds(Look::Unclear, 8, b"G");
+        assert_eq!(p.told().2, "G or getting out (F) brings the walking keys back");
+        assert_eq!(p.holds(Look::Unclear, 20_000, b"W"), [GAS]);
+        assert_eq!(p.holds(Look::Unclear, 1000, b"FW"), [(Y, 0.0, 0.0, 1.0)]);
+        assert_eq!(p.holds(Look::Unclear, 1000, b"W"), [WALKS]);
+    }
+
+    /// At the wheel for the first time, the one with a key down is told what the keys do: once, and not of G when getting in.
+    #[test]
+    fn the_wheel_says_once_what_the_keys_do() {
+        let mut p = Player::new();
+        p.hub.state().told = [true, true, false];
+        p.holds(Look::Foot, 1000, b"");
+        p.holds(Look::Foot, 96, b"F");
+        assert_eq!(p.told(), (false, false, ""));
+        // Whoever only plays with a controller is told nothing.
+        const BY_THEMSELVES: &str = "They go on and off by themselves, and G switches them by hand";
+        p.holds(WHEEL, 1000, b"");
+        assert_eq!(p.told(), (false, false, BY_THEMSELVES));
+        p.holds(WHEEL, 8, b"W");
+        assert_eq!(p.told(), (true, true, BY_THEMSELVES));
+        p.holds(WHEEL, 6000, b"W");
+        p.holds(Look::Foot, 1000, b"W");
+        p.holds(WHEEL, 1000, b"W");
+        assert_eq!(p.told(), (false, true, BY_THEMSELVES));
+        // Every G says which keys are on, and at the wheel how the others come back.
+        p.holds(WHEEL, 6000, b"");
+        p.holds(WHEEL, 8, b"G");
+        assert_eq!(p.told(), (true, true, "G brings the driving keys back"));
+    }
+
+    /// The seat reaches the keys through a poll. A controller that is played with leaves them on then: they are not in its way.
+    #[test]
+    fn a_poll_asks_for_the_seat() {
+        for one_pad in [false, true] {
+            let (hub, host) = fake_with(one_pad);
+            let poll = |look, pad| {
+                {
+                    let mut host = host.lock().unwrap();
+                    (host.seat, host.pads[1]) = (look, pad);
+                }
+                pass(200_000);
+                hub.poll();
+                hub.state().driving.on()
+            };
+            assert!(!poll(None, None));
+            assert!(!poll(Some(WHEEL), None) && poll(Some(WHEEL), None));
+            assert!(poll(Some(WHEEL), Some(PadState { buttons: A, ..Default::default() })), "one pad: {one_pad}");
+            poll(Some(Look::Foot), None);
+            assert!(!poll(Some(Look::Foot), None) || !poll(Some(Look::Foot), None));
         }
     }
 
@@ -3796,10 +4106,10 @@ mod tests {
             assert_eq!(state.notice.until > 0, said, "{mouse}");
             state.notice.step(u64::MAX);
         }
-        let on = Driving { on: true, ..Default::default() };
+        let on = Driving { own: Some(true), ..Default::default() };
         assert!(on.lines(true)[0].contains("mouse") && !on.lines(false)[0].contains("mouse"));
         // The list on the Controls page has the same buttons, and only keys for them.
-        let (with, without) = (keys_of_buttons(false, true, |_| 0), keys_of_buttons(false, false, |_| 0));
+        let (with, without) = (keys_of_buttons(false, true, false, |_| 0), keys_of_buttons(false, false, false, |_| 0));
         assert!(!without.iter().any(|k| k.1.contains("mouse") || k.1.is_empty()), "{without:?}");
         for (a, b) in with.iter().zip(&without) {
             assert!(a.0 == b.0 && (a.1 == b.1) != a.1.contains("mouse") && b.1.split(", ").all(|key| a.1.contains(key)), "{a:?} {b:?}");
@@ -3879,13 +4189,16 @@ mod tests {
         assert_eq!((key(&DVORAK, "rb"), key(&DVORAK, "x").as_deref(), key(&DVORAK, "b").as_deref()), (None, Some("P"), Some("J")));
         // And so does the list on the Controls page.
         let list = |rows| {
-            let all = keys_of_buttons(false, true, at(rows));
+            let all = keys_of_buttons(false, true, false, at(rows));
             ["RS", "RB", "View", "In a car"].map(|button| all.iter().find(|k| k.0 == button).unwrap().1.clone())
         };
         assert_eq!(list(&US), ["Z, middle mouse button", "Q, mouse wheel up", "V, M", "G: W gas, S brake"]);
         assert_eq!(list(&GERMAN), ["Y, middle mouse button", "Q, mouse wheel up", "V, M", "G: W gas, S brake"]);
         assert_eq!(list(&FRENCH), ["W, middle mouse button", "A, mouse wheel up", "V, US M", "G: Z gas, S brake"]);
         assert_eq!(list(&DVORAK), ["US Z, middle mouse button", "US Q, mouse wheel up", "K, M", "US G: W gas, S brake"]);
+        // Where the driving keys go on by themselves nobody has to know of G.
+        let by_themselves = |rows| keys_of_buttons(false, true, true, at(rows)).pop().unwrap().1;
+        assert_eq!([&US, &FRENCH, &DVORAK].map(by_themselves), ["W gas, S brake", "Z gas, S brake", "US W gas, US S brake"]);
         for rows in [&US, &GERMAN, &FRENCH, &DVORAK] {
             for (word, name) in keys_for_prompts(false, at(rows)).into_iter().filter(|k| k.1.len() == 1) {
                 let vk = name.as_bytes()[0];
@@ -3898,12 +4211,12 @@ mod tests {
     /// The Controls page's list is the tables': the keys of a button, under either scheme, and every key once.
     #[test]
     fn the_list_of_keys_is_the_tables() {
-        let of = |classic, button| keys_of_buttons(classic, true, |_| 0).into_iter().find(|k| k.0 == button).unwrap().1;
+        let of = |classic, button| keys_of_buttons(classic, true, false, |_| 0).into_iter().find(|k| k.0 == button).unwrap().1;
         assert_eq!([of(false, "A"), of(true, "A")], ["Space, Return", "Shift, Return"]);
         assert_eq!([of(false, "LS"), of(true, "LS")], ["Shift", "Control, C"]);
         assert_eq!([of(false, "B"), of(false, "Y"), of(false, "View")], ["Control, C, Delete", "F, E", "V, M"]);
         for classic in [false, true] {
-            let all = keys_of_buttons(classic, true, |_| 0).into_iter().map(|k| k.1).collect::<Vec<_>>().join(", ");
+            let all = keys_of_buttons(classic, true, false, |_| 0).into_iter().map(|k| k.1).collect::<Vec<_>>().join(", ");
             for (vk, _) in PC_BUTTONS.iter().filter(|k| k.0.is_ascii_uppercase()) {
                 assert_eq!(all.split(", ").filter(|n| *n == char::from(*vk).to_string()).count(), 1, "{vk:#x} in {all}");
             }

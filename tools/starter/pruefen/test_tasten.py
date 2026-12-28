@@ -21,9 +21,9 @@ from kern.orte import Orte                                  # noqa: E402
 
 REPO = HIER.parents[2]
 NAMEN = {'Left click': 'Left mouse button', 'Right click': 'Right mouse button', '↑': 'Arrow keys', 'hold Tab': 'Tab'}       # so heissen sie im Leitfaden
-IM_AUTO = {('G', 'Driving keys on, press it first'): 'When you sit in a car, press **G**. Now **W** is gas', ('W', 'Gas'): '**W** is gas',
+IM_AUTO = {('G', 'Only if W gives no gas'): 'If W gives no gas in a car, press **G**', ('W', 'Gas'): 'As soon as you sit at the wheel, **W** is gas',
            ('S', 'Brake, reverse'): '**S** brakes and reverses', ('Space', 'Handbrake'): '**Space** is the handbrake', ('E', 'Horn'): '**E** the horn',
-           ('Left click', 'Shoot'): 'the left mouse button shoots', ('F', 'Get out'): 'Getting out with F brings the walking keys back'}
+           ('Left click', 'Shoot'): 'the left mouse button shoots', ('F', 'Get out'): 'Getting out brings the walking keys back'}
 
 
 class Leitfaden(unittest.TestCase):
@@ -48,8 +48,10 @@ class Leitfaden(unittest.TestCase):
         self.assertEqual(set(tasten.TAFEL['In a car']), set(IM_AUTO))
         for satz in IM_AUTO.values():
             self.assertIn(satz, self.saetze)
-        self.assertIn('"Driving keys: W gas, S brake, Space handbrake, left mouse button shoots", "G or getting out (F) brings',
-                      (REPO/'crates/winmac-hle/src/modules/gameinput.rs').read_text(encoding='utf-8'))
+        programm = (REPO/'crates/winmac-hle/src/modules/gameinput.rs').read_text(encoding='utf-8')
+        for satz in ('Driving keys: W gas, S brake, Space handbrake, left mouse button shoots', 'G or getting out (F) brings the walking keys back',
+                     'They go on and off by themselves, and G switches them by hand'):
+            self.assertIn('"%s"' % satz, programm)
 
     def test_hinweise(self):
         hier, dort = ' '.join(tasten.HINWEISE).replace('**', ''), re.sub(r'\*\*| \(fn\+F\d+ on a MacBook\)', '', self.saetze)

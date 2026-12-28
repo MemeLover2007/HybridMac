@@ -208,6 +208,7 @@ On a drive through the city without generated pictures it was 97 ms without and 
 | Variable | Default | Effect |
 |---|---|---|
 | `WINMAC_KEYMAP` | `pc` | `legacy` brings back the older keyboard table |
+| `WINMAC_SEAT` | on | The driving keys go on and off by themselves at the wheel (macos.md). It needs `[seat]` in a title profile (Setup's title notes have it). `0`: only G switches them |
 | `WINMAC_PROMPTS` | | `playstation` or `keyboard`: the game's own hints show those instead of its Xbox buttons. It needs `[prompts]` in a title profile (Setup's title notes have it). With keys, each button has one of the PC layout that presses it on foot and with the driving keys, with the letter of this Mac's keyboard; a button without such a key keeps the game's symbol. The starter sets it (**Button symbols**) |
 | `WINMAC_PROMPTS_DUMP` | | A folder: the interface's movies the game loads are written there, with a list and the new copy of the symbols. For a diagnosis only; they are the game's and stay on this Mac |
 | `WINMAC_MOUSE_PAD` | on | `0` turns mouse look and the mouse buttons off (gas and brake are then only on O and U) and leaves the pointer alone. `pointer`: they are off too, but a click into the game still hides the pointer, and F8 gives it back. HybridMac's window sets that with **Mouse beside the controller** off |

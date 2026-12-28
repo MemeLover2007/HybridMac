@@ -303,6 +303,11 @@
    "why": "It names a number of the game. Setup makes title notes from it on every Mac (tools/einrichten/notizen.py)."
   },
   {
+   "path": "crates/winmac-hle/src/modules/title_controls.rs",
+   "sha256": "c4761eef5d7e050a6b0650c31e4da5c26cecab5d686032215861db3283450812",
+   "why": "It names places in the program of the game. Setup makes title notes from it on every Mac (tools/einrichten/notizen.py)."
+  },
+  {
    "path": "apps/winmac/src/run.rs",
    "sha256": "ecb2b054cdd84ac4a57aeba0420184dd69f4e09253971a7ce382c38a6177918a",
    "ours": true,

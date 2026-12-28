@@ -70,9 +70,9 @@ OPTIONEN = (
     Option('controller', 'Controller', 'game',
            (Wert('dualsense', 'Controller', 'Best choice: DualSense, DualShock 4, Xbox and more. Only a DualSense is tested. The keyboard works too.'),
             Wert('xbox', 'Controller (backup)', 'Only if yours does not work with the first choice: it goes the long way through Wine. The keyboard works beside it.'),
-            Wert('keyboard', 'Keyboard and mouse', 'Click into the game once, then the mouse moves the camera. In a car press G, '
-                 'then W is gas and S brakes. The guide lists all keys.')),
-           'What you play with. "Keyboard and mouse" ignores connected controllers. With the keys press G in a car: then W is gas and S brakes.',
+            Wert('keyboard', 'Keyboard and mouse', 'Click into the game once, then the mouse moves the camera. In a car W is gas '
+                 'and S brakes; if not, press G. The guide lists all keys.')),
+           'What you play with. "Keyboard and mouse" ignores connected controllers. With the keys, W is gas and S brakes as soon as you sit in a car. If not, press G.',
            (Beleg('WINMAC_CONTROLLER', PADWAHL, 'fn choice_from'),
             Beleg('WINMAC_NATIVE_PADS', PADWAHL, 'fn pads_from'),
             Beleg('WINMAC_HOST_PADS', PAD, 'fn host_pads'),

@@ -89,6 +89,7 @@ pub const SECTIONS: &[&str] = &[
     "rain_fix",
     "range_fix",
     "resolution",
+    "seat",
     "series_x_temporal",
     "shaders",
     "stream_budget",

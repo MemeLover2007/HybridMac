@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
 # SPDX-FileCopyrightText: 2026 bobaknabe (https://github.com/TheHandsomeShr3k). Additional terms: NOTICE
-"""Pruefungen fuer notizen.py an sieben erfundenen Dateien: Orte, Befehle und Programme darin gibt es in keinem Spiel.
+"""Pruefungen fuer notizen.py an acht erfundenen Dateien: Orte, Befehle und Programme darin gibt es in keinem Spiel.
 
   /usr/bin/python3 -I -B tools/einrichten/pruefen/test_notizen.py"""
 import hashlib
@@ -125,7 +125,87 @@ const ICONS: &[(u32, &[PadControl])] = {
 };
 const FEWEST_ICONS: usize = 2;
 ''' % '\n'.join('        (%d, &[C::%s]),' % (60-i, k) for i, k in enumerate(n.KNOEPFE))
-DATEIEN = (KORREKTUREN, SKALIERER, START, STELLEN, ANSICHT, LAUF, LISTE)
+# Nur die Stellen, die der Leser sucht, mit anderen Zahlen. Rechnen kann damit niemand
+TASTEN = '''//! Made up for a test.
+mod image {
+    const FRONT: usize = 0x3_0001;
+    const BREAK: usize = 0x3_0002; // const BREAK: usize = 0x9_9999;
+    const WHO: usize = 0x3_1000;
+    const WIDTH: usize = 0x3_2000;
+    const SLOTS: usize = 0x3_2008;
+    const PARTS: usize = 0x3_2010;
+    const RIDES: usize = 0x15;
+    const ALSO: usize = 0x16;
+    const IN_IT: u32 = 0x40;
+    const ALL: usize = 0x3_3000;
+    const ALL_TOO: usize = 0x3_4000;
+    const ROW: usize = 0x3_5000;
+    const ONE: usize = 0x100;
+    const SEATS: usize = 0x71;
+    const CAR: u8 = 7;
+    const MAN: u8 = 9;
+    const NONE: u32 = 0x0fff;
+    const MAP_UPDATE_ENTRY: usize = 0x2_4000;
+    const MAP_UPDATE_PROLOGUE: [u8; 8] = [0x41, 0x55, 0x53, 0x56, 0x57, 0x55, 0x41, 0x54];
+
+    unsafe fn in_play(base: usize) -> bool {
+        *((base + FRONT) as *const u8) == 0
+            && *((base + BREAK) as *const u8) == 0
+            && ((base + WHO) as *const u64).read_unaligned() != 0
+    }
+    unsafe fn component(ent_idx: usize, stride: usize, map: u64, pools: u64, comp_id: usize) -> Option<u64> {
+        let slot = (map as *const u16).add(ent_idx * stride + comp_id).read_unaligned();
+        if slot == 0xffff { return None; }
+        let (pool, size) = (pools + (comp_id * 16) as u64, pools + (comp_id * 16 + 8) as u64);
+    }
+    unsafe fn ped_component(base: usize, handle: u32, comp_id: usize) -> Option<u64> {
+        if (handle & 0x0007_0000) != 0x0003_0000 { return None; }
+        let stride = ((base + WIDTH) as *const u32).read_unaligned() as usize;
+        let map = ((base + SLOTS) as *const u64).read_unaligned();
+        let pools = ((base + PARTS) as *const u64).read_unaligned();
+        component((handle & NONE) as usize, stride, map, pools, comp_id)
+    }
+    unsafe fn ped_from_pool(base: usize, ped_ref: u32) -> Option<u64> {
+        let mut pool = ((base + ALL) as *const u64).read_unaligned();
+        if !ptr_ok(pool) { pool = ((base + ALL_TOO) as *const u64).read_unaligned(); }
+        let storage = (pool as *const u64).read_unaligned();
+        let size = u64::from(((pool + 0x18) as *const u32).read_unaligned());
+    }
+    unsafe fn vehicle_of(base: usize, player: u64) -> Option<u64> {
+        if ((player + 0x21) as *const u8).read() != MAN { return None; }
+        let handle = ((player + 0x24) as *const u32).read_unaligned();
+        let is_vehicle = |veh: u64| ((veh + 0x21) as *const u8).read() == CAR;
+        if let Some(comp) = ped_component(base, handle, RIDES) {
+            let veh = ((comp + 0x501) as *const u64).read_unaligned();
+            if ((comp + 0x502) as *const u32).read_unaligned() & IN_IT != 0 && is_vehicle(veh) { return Some(veh); }
+        }
+        if let Some(comp) = ped_component(base, handle, ALSO) && ((comp + 0x601) as *const u8).read() & 2 != 0 {
+            let veh = ((comp + 0x602) as *const u64).read_unaligned();
+            if is_vehicle(veh) { return Some(veh); }
+        }
+    }
+    unsafe fn is_driver(base: usize, veh: u64, player: u64) -> bool {
+        let handle = ((veh + 0x24) as *const u32).read_unaligned();
+        if (handle & 0x0007_0000) != 0x0005_0000 { return false; }
+        let reg = base + ROW + ((handle >> 16) & 0x07) as usize * ONE;
+        let stride = ((reg + 0x04) as *const u32).read_unaligned() as usize;
+        let comp_slot = ((reg + SEATS) as *const u8).read() as usize;
+        let map = ((reg + 0x08) as *const u64).read_unaligned();
+        let pools = ((reg + 0x10) as *const u64).read_unaligned();
+        let mgr = seats + 0x31;
+        let driver = (mgr as *const u8).read() as usize;
+        if driver > 0x03 { return false; }
+        let ped = ((mgr + 0x13 + (driver * 4) as u64) as *const u32).read_unaligned();
+    }
+    unsafe fn is_aircraft(veh: u64) -> bool {
+        let info = ((veh + 0x51) as *const u64).read_unaligned();
+        if !ptr_ok(info) || ((info + 0x52) as *const u8).read() & 0x03 != 2 { return false; }
+        let kind = ((info + 0x53) as *const u32).read_unaligned();
+        kind <= 4 && (0x32u32 >> kind) & 1 != 0
+    }
+}
+'''
+DATEIEN = (KORREKTUREN, SKALIERER, START, STELLEN, ANSICHT, LAUF, LISTE, TASTEN)
 BLAKE3 = '5a'*32
 NOTIZ = '''format = 1
 title = "places from the original WinMac %s"
@@ -181,6 +261,30 @@ address = "movie_address"
 assign = "assign_text"
 icons = { 1 = "other", 2 = "other", 3 = "other", 49 = "menu", 50 = "view", 51 = "rs", 52 = "ls", 53 = "rt", 54 = "lt", 55 = "rb", 56 = "lb", 57 = "y", 58 = "x", 59 = "b", 60 = "a" }
 
+[seat]
+map = { rva = 0x24000, bytes = [0x41, 0x55, 0x53, 0x56, 0x57, 0x55, 0x41, 0x54] }
+stopped = [0x30001, 0x30002]
+player = 0x31000
+kind_at = 0x21
+handle_at = 0x24
+number = 0xfff
+table = 0x70000
+people = { kind = 9, table = 0x30000, width = 0x32000, slots = 0x32008, parts = 0x32010 }
+vehicles = { kind = 7, table = 0x50000, width = 0x35504, slots = 0x35508, parts = 0x35510 }
+riding = [{ part = 0x15, bit_at = 0x502, bit = 0x40, vehicle_at = 0x501 }, { part = 0x16, bit_at = 0x601, bit = 0x2, vehicle_at = 0x602 }]
+seats = 0x35571
+driver_at = 0x31
+sitting_at = 0x44
+sitting = 4
+everybody = [0x33000, 0x34000]
+size_at = 0x18
+model_at = 0x51
+model_kind_at = 0x52
+model_kind_bits = 0x3
+model_kind = 2
+class_at = 0x53
+aircraft = [1, 4]
+
 [compute]
 barrier_after = ["0123456789abcdef"]
 ''' % (n.MARKE, BLAKE3)
@@ -197,7 +301,7 @@ class Umwandeln(unittest.TestCase):
         """Die Werkstatt laesst diese Notiz weg (shader-werkstatt/kern.py). Das gilt nur, solange nichts darin einen Shader betrifft: also nie [shaders] oder
         [console_sync], und aus [compute] nur barrier_after. Damit setzt unser Programm beim Spielen eine Schranke mehr (pipeline/metal.rs, ordered_after)."""
         t = n.umwandeln(*DATEIEN, BLAKE3)
-        self.assertEqual(re.findall(r'(?m)^\[(\w+)', t), ['image', 'functions', 'globals', 'patches', 'range_fix', 'rain_fix', 'series_x_temporal', 'first_person', 'prompts', 'compute'])
+        self.assertEqual(re.findall(r'(?m)^\[(\w+)', t), ['image', 'functions', 'globals', 'patches', 'range_fix', 'rain_fix', 'series_x_temporal', 'first_person', 'prompts', 'seat', 'compute'])
         self.assertEqual(re.findall(r'(?m)^(\w+) = ', t.split('[compute]')[1]), ['barrier_after'])
 
     def test_schranken_aus_dem_startskript(self):
@@ -262,6 +366,25 @@ class Umwandeln(unittest.TestCase):
         rust = (HIER.parents[2]/'crates/winmac-game/src/prompts/mod.rs').read_text(encoding='utf-8')
         self.assertEqual([w for w in [*n.KNOEPFE.values(), 'other'] if '"%s"' % w not in rust], [])
 
+    def test_der_sitz_am_steuer(self):
+        """Der Weg zum Sitz ist ganz da oder gar nicht: Fehlt eine Stelle, steht sie anders da oder sagt die Datei zweierlei, gibt es keine Notiz"""
+        self.assertEqual(NOTIZ.split('[seat]\n')[1].split('\n\n')[0]+'\n', n.sitzplatz(TASTEN).split('[seat]\n')[1])
+        for alt, neu, satz in (('fn in_play(', 'fn playing(', 'in_play is not in the form'), ('+ WHO) as *const u64)', '+ WHO) as *const u32)', 'in_play is not'), ('mod image {', 'mod image {\nfn component(a: u8) {}', 'component is not in the form'),
+                               ('(player + 0x21)', '(player + 0x22)', 'two things about art_bei'), ('(veh + 0x24)', '(veh + 0x28)', 'two things about nummer_bei'), ('!= 0x0005_0000', '!= SOME', r'seat: SOME: not 1 number'),
+                               ('if (handle & 0x0007_0000) != 0x0005', 'if (handle & 0x0017_0000) != 0x0005', 'two things about tabelle'), ('& 0x07) as usize', '& 0x03) as usize', 'the tables are not in the form'),
+                               ('0x0fff;', '0x1_0fff;', 'the tables are not in the form'), ('as *const u16)', 'as *const u32)', 'the tables are not'), ('(comp_id * 16) as', '(comp_id * 24) as', 'two things about teile_eintrag'),
+                               ('comp_id * 16 + 8', 'comp_id * 16 + 4', 'the tables are not'), ('(driver * 4)', '(driver * 8)', 'the tables are not'), ('slot == 0xffff', 'slot == 0', 'the tables are not'),
+                               ('const RIDES: usize = 0x15;', '', 'seat: RIDES: not 1 number'), ('const RIDES: usize = 0x15;', 'const RIDES: usize = 0x15;\n    const RIDES: usize = 0x15;', 'RIDES: not there once'),
+                               ('const WHO: usize = 0x3_1000', 'const WHO: usize = 0x310', 'not inside the game'), ('const FRONT: usize = 0x3_0001', 'const FRONT: usize = 0x8000_0000', 'not inside the game'),
+                               ('0x53, 0x56, 0x57, 0x55,', '0x53, 0x56, 0x57,', 'MAP_UPDATE_PROLOGUE: not 8'), ('0x53, 0x56, 0x57, 0x55,', '0x48, 0x83, 0xec, 0x20,', 'begins with an instruction'),
+                               ('0x41, 0x54]', '0x54, 0x41]', 'begins with an instruction'), ('0x32u32 >>', '0x32u64 >>', 'is_aircraft is not')):
+            with self.subTest(neu=neu), self.assertRaisesRegex(n.Fehler, satz):
+                self.assertNotEqual(TASTEN.replace(alt, neu), TASTEN)
+                n.sitzplatz(TASTEN.replace(alt, neu))
+        for falsch in ('', TASTEN+TASTEN):
+            with self.assertRaisesRegex(n.Fehler, 'seat: '):
+                n.sitzplatz(falsch)
+
     def test_ganze_befehle(self):
         """Unser Programm legt ganze Befehle beiseite, wenigstens fuenf Byte: Eine Stelle im Spiel darin muss es dabei neu ausrechnen"""
         for b, soll in ((b'\x83\xc1\x05\x83\xc1\x05', (6, [])), (b'\x48\x83\xc1\x05\x83\xc1\x05', (7, [])), (b'\x80\x3d\x01\x02\x03\x04\x05', (7, [2])),
@@ -272,9 +395,9 @@ class Umwandeln(unittest.TestCase):
         for abstand, soll in ((0, 6), (0x100, 0x106), (-6, 0)):
             self.assertEqual(n.merkmal(0x5000, b'\x8a\x05'+abstand.to_bytes(4, 'little', signed=True)+b'\x80\xe0\x80'), (0x5000+soll, 0x80))
 
-    def test_nur_die_sieben_dateien_mit_dem_einen_ergebnis(self):
+    def test_nur_die_acht_dateien_mit_dem_einen_ergebnis(self):
         with tempfile.TemporaryDirectory() as o:
-            q, z = [Path(o)/x for x in ('a.rs', 'b.rs', 'c.sh', 'd.rs', 'e.rs', 'f.rs', 'g.rs')], Path(o)/'notizen/titel.toml'
+            q, z = [Path(o)/x for x in ('a.rs', 'b.rs', 'c.sh', 'd.rs', 'e.rs', 'f.rs', 'g.rs', 'h.rs')], Path(o)/'notizen/titel.toml'
             for p, x in zip(q, DATEIEN):
                 p.write_text(x)
             summen, gut = [hashlib.sha256(p.read_bytes()).hexdigest() for p in q], n.umwandeln(*DATEIEN, n.bau())
@@ -290,7 +413,7 @@ class Umwandeln(unittest.TestCase):
                     n.machen(*q, z)
                     self.assertEqual(([p.name for p in z.parent.iterdir()], z.read_text()), ([z.name], gut))
                 with self.assertRaisesRegex(n.Fehler, 'wrong checksum'):
-                    n.machen(*q[:6], Path(o)/'fehlt', z)
+                    n.machen(*q[:-1], Path(o)/'fehlt', z)
 
     def test_die_fassung_des_spiels(self):
         """Sie steht in unserem eigenen Programm, und zwar einmal"""
@@ -307,7 +430,7 @@ class Umwandeln(unittest.TestCase):
             p = Path(o)/'x'
             p.write_text(KORREKTUREN)
             ruf = lambda *w: sp.run([sys.executable, '-I', '-B', str(HIER.parent/'notizen.py'), *map(str, w)], capture_output=True, text=True)
-            for r, satz in ((ruf('make', *[p]*7, Path(o)/'y'), 'wrong checksum'), (ruf(), 'make FIXES UPSCALER START PLACES VIEW RUN SYMBOLS TARGET'), (ruf('make', *[p]*6, Path(o)/'y'), 'make FIXES UPSCALER START PLACES VIEW RUN SYMBOLS TARGET')):
+            for r, satz in ((ruf('make', *[p]*8, Path(o)/'y'), 'wrong checksum'), (ruf(), 'make FIXES UPSCALER START PLACES VIEW RUN SYMBOLS SEAT TARGET'), (ruf('make', *[p]*7, Path(o)/'y'), 'make FIXES UPSCALER START PLACES VIEW RUN SYMBOLS SEAT TARGET')):
                 self.assertEqual((r.returncode, r.stdout, satz in r.stderr, 'Traceback' in r.stderr), (1, '', True, False), r.stderr)
             self.assertFalse((Path(o)/'y').exists())
 
@@ -316,10 +439,14 @@ class Form(unittest.TestCase):
     """Unser Programm lehnt die ganze Notiz ab, sobald ein Name darin nicht stimmt. Darum hier dieselben Namen wie in seinem Quelltext"""
     def test_dieselben_namen_wie_im_programm(self):
         rust = (HIER.parents[2]/'crates/winmac-game/src/profile.rs').read_text(encoding='utf-8')
-        for abschnitt, art in (('range_fix', 'RangeFix'), ('rain_fix', 'RainFix'), ('series_x_temporal', 'SeriesXTemporal'), ('first_person', 'FirstPerson'), ('prompts', 'Prompts')):
+        for abschnitt, art in (('range_fix', 'RangeFix'), ('rain_fix', 'RainFix'), ('series_x_temporal', 'SeriesXTemporal'), ('first_person', 'FirstPerson'), ('prompts', 'Prompts'), ('seat', 'Seat')):
             felder = re.findall(r'(?m)^    pub (\w+):', re.search(r'pub struct %s \{\n(.*?)\n\}' % art, rust, re.S)[1])
             hier = re.findall(r'(?m)^(\w+) = ', re.search(r'(?s)\n\[%s\]\n(.*?)(?:\n\n|$)' % abschnitt, NOTIZ)[1])
             self.assertEqual(hier, felder, abschnitt)
+        for zeile, art in (('map', 'Code'), ('people', 'Things'), ('vehicles', 'Things'), ('riding', 'Riding')):
+            felder = re.findall(r'(?m)^    pub (\w+):', re.search(r'pub struct %s \{\n(.*?)\n\}' % art, rust, re.S)[1])
+            tafeln = re.findall(r'\{(.*?)\}', re.search(r'(?m)^%s = (.*)$' % zeile, NOTIZ.split('[seat]\n')[1])[1])
+            self.assertTrue(tafeln and all(re.findall(r'(\w+) = ', x) == felder for x in tafeln), zeile)
         self.assertRegex(re.search(r'pub struct Compute \{\n(.*?)\n\}', rust, re.S)[1], r'(?m)^    pub barrier_after: Vec<String>,$')      # der eine Name aus diesem Abschnitt. Die anderen duerfen fehlen
         kern = (HIER.parents[2]/'crates/winmac-core/src/profile.rs').read_text(encoding='utf-8')
         self.assertIn('pub const FORMAT: u32 = 1;', kern)

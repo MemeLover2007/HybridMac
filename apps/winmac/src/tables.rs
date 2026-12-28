@@ -737,6 +737,15 @@ pub fn first_person(profile: Option<&Profile>) -> Option<Result<FirstPerson, Str
     })
 }
 
+/// Where the title says whether the player sits at the wheel (`crate::hooks::seat`), as far as that can be checked without
+/// the title.
+pub fn seat(profile: Option<&Profile>) -> Option<Result<sec::Seat, String>> {
+    from_profile(profile, "seat", |p| {
+        let s = p.section::<sec::Seat>("seat")?;
+        Some(s.and_then(|s| winmac_hle::seat::fits(&s).map(|()| s)))
+    })
+}
+
 /// How the title's user interface finds its movies, from the profile's `[prompts]`.
 pub struct Prompts {
     /// Where the pointer is to the function that gives a movie's address, and the function that gives a string a text.
@@ -917,6 +926,51 @@ arena = "arena"
     /// A profile that lives as long as the run, as the installed one does.
     fn kept(text: &str) -> &'static Profile {
         Box::leak(Box::new(Profile::parse(text, Path::new("profile.toml")).unwrap()))
+    }
+
+    /// A made-up title's seats. Without the section, or with something missing or impossible, the driving keys stay by hand.
+    #[test]
+    fn the_seat_is_only_what_the_profile_says() {
+        let text = r#"
+format = 1
+[image]
+unverified = true
+[seat]
+map = { rva = 0x18000, bytes = [0x41, 0x55, 0x53, 0x56, 0x57] }
+stopped = [0x25000, 0x25001]
+player = 0x25008
+kind_at = 0x11
+handle_at = 0x14
+number = 0xfff
+table = 0x7000
+people = { kind = 9, table = 0x3000, width = 0x25010, slots = 0x25018, parts = 0x25020 }
+vehicles = { kind = 7, table = 0x5000, width = 0x25030, slots = 0x25038, parts = 0x25040 }
+riding = [{ part = 1, bit_at = 0x21, bit = 0x40, vehicle_at = 0x28 }]
+seats = 0x25050
+driver_at = 0x31
+sitting_at = 0x34
+sitting = 4
+everybody = [0x25058, 0x25060]
+size_at = 0x18
+model_at = 0x40
+model_kind_at = 0x52
+model_kind_bits = 0x3
+model_kind = 2
+class_at = 0x54
+aircraft = [1, 4]
+"#;
+        let t = seat(Some(kept(text))).unwrap().unwrap();
+        assert_eq!((t.map.rva, t.riding.len(), t.vehicles.parts, &t.aircraft[..]), (0x18000, 1, 0x25040, &[1, 4][..]));
+        assert!(seat(Some(kept("format = 1\n[image]\nunverified = true\n"))).is_none());
+        for (was, now) in [
+            ("driver_at = 0x31\n", ""),
+            ("driver_at = 0x31", "driver_at = 0x31\nmore = 1"),
+            ("0x41, 0x55, 0x53, 0x56, 0x57", "0x48, 0x83, 0xec, 0x28, 0x90"),
+            ("sitting = 4", "sitting = 0"),
+        ] {
+            assert!(text.contains(was), "{was}");
+            assert!(seat(Some(kept(&text.replacen(was, now, 1)))).unwrap().is_err(), "{now}");
+        }
     }
 
     /// A made-up title's choice of camera. Without the section, or with something missing, there is none.

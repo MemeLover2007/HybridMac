@@ -5,11 +5,12 @@
 //! `winmac_game::hooks`. For the Series X profile's temporal upscaler
 //! (`WINMAC_SERIES_X_TEMPORAL`): the profile's `[series_x_temporal]` alone
 //! (`crate::tables::series_x_temporal`). For first person
-//! (`winmac_hle::first_person`): the profile's `[first_person]` alone. The
-//! detours are the loader's.
+//! (`winmac_hle::first_person`): the profile's `[first_person]` alone. For
+//! whether the title's map is open (`winmac_hle::seat`): the profile's
+//! `[seat]` alone. The detours are the loader's.
 
 use std::sync::OnceLock;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 /// `xmem_alloc_wc_256_or_break` and `xmem_free_bvh` as they were.
 static BVH_ALLOC: AtomicUsize = AtomicUsize::new(0);
@@ -557,6 +558,68 @@ fn the_choice_of_camera_keeps_its_arguments() {
         winmac_hle::first_person::set(on);
         assert_eq!(call(1, 2.5, 3, 4, 5, 6), number);
     }
+}
+
+/// The title's function that runs in every frame while its map is open, as it was, and whether it ran since somebody asked.
+static MAP_FRAME: AtomicUsize = AtomicUsize::new(0);
+static MAP_OPEN: AtomicBool = AtomicBool::new(false);
+
+/// In front of that function: takes a note, and changes nothing the title could see, no register and no flag.
+#[unsafe(naked)]
+extern "system" fn map_frame() {
+    core::arch::naked_asm!(
+        "mov byte ptr [rip + {open}], 1",
+        "jmp qword ptr [rip + {title}]",
+        open = sym MAP_OPEN,
+        title = sym MAP_FRAME,
+    )
+}
+
+/// Whether the player sits at the wheel (`winmac_hle::seat`), so that the driving keys go on and off by themselves. The
+/// places are the title profile's (`[seat]`): without them, or with `WINMAC_SEAT=0`, G is the only switch. Call before the
+/// title runs.
+pub fn seat(base: usize, info: &winmac_pe::ImageInfo) {
+    const BY_HAND: &str = "driving keys   G switches them";
+    if std::env::var("WINMAC_SEAT").is_ok_and(|v| matches!(v.trim(), "0" | "off" | "false")) {
+        return println!("{BY_HAND} (WINMAC_SEAT)");
+    }
+    let s = match crate::tables::seat(None) {
+        Some(Ok(s)) => s,
+        Some(Err(why)) => return println!("{BY_HAND}: {why}"),
+        None => return println!("{BY_HAND}: no [seat] in a title profile"),
+    };
+    if !winmac_hle::seat::in_the_title(&s, &info.sections) {
+        return println!("{BY_HAND}: the profile's places are not in the title");
+    }
+    let entry: &'static [u8] = Box::leak(s.map.bytes.clone().into_boxed_slice());
+    let map = winmac_game::hooks::Function { rva: s.map.rva as usize, entry, rip_relative: &[] };
+    let group = [("the title's map", &map, map_frame as *const () as usize, &MAP_FRAME)];
+    if !group_matches(base, &group) {
+        return println!("{BY_HAND}: the title's code is not the one the profile names");
+    }
+    if !place_group(base, &group) {
+        return println!("{BY_HAND}: the title's map cannot be watched");
+    }
+    // SAFETY: the table and its places were just checked, and the image stays mapped for the run.
+    if unsafe { winmac_hle::seat::placed(base, s, &MAP_OPEN) } {
+        println!("driving keys   by themselves at the wheel (G switches by hand)");
+    }
+}
+
+/// The detour takes its note, and the function behind it finds every argument. A made-up title: six arguments, two of
+/// them on the stack and one a float.
+#[test]
+fn the_map_keeps_its_arguments() {
+    extern "system" fn frame(a: u64, b: f64, c: u64, d: u64, e: u64, f: u64) -> u64 {
+        assert_eq!((a, b, c, d, e, f), (1, 2.5, 3, 4, 5, 6));
+        7
+    }
+    MAP_FRAME.store(frame as *const () as usize, Ordering::Release);
+    // SAFETY: the detour has the signature of the function behind it.
+    let call: extern "system" fn(u64, f64, u64, u64, u64, u64) -> u64 = unsafe { std::mem::transmute(map_frame as *const ()) };
+    assert!(!MAP_OPEN.load(Ordering::Acquire));
+    assert_eq!(call(1, 2.5, 3, 4, 5, 6), 7);
+    assert!(MAP_OPEN.swap(false, Ordering::AcqRel));
 }
 
 const FFX_SIZE: winmac_game::hooks::Function = winmac_game::hooks::Function {

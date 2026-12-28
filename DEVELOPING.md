@@ -48,7 +48,7 @@ names got new entries.
 Setup makes the file for the title's water and fog on each Mac out of one file of the original. `tools/einrichten/korrekturen.py` names that file
 (`MARKE`, `PFAD`, `BYTE`, `SUMME`) and the checksum of what comes out (`ERGEBNIS`); a newer one needs all of them anew.
 
-**Title notes from Setup.** The title notes for Series X come the same way, out of seven files of the original. `tools/einrichten/notizen.py` names them
+**Title notes from Setup.** The title notes for Series X come the same way, out of eight files of the original. `tools/einrichten/notizen.py` names them
 (`MARKE`, `QUELLEN`) and the checksum of what comes out (`ERGEBNIS`). The BLAKE3 in the notes is the one in `apps/winmac/src/hooks.rs`, because the
 original does not publish it with these numbers. So after a change to any of the three, `ERGEBNIS` has to be made anew, and the numbers looked at. The
 notes name no shader, and the shader workshop leaves them out of its key: a new set must not make every Mac prepare its shaders again.

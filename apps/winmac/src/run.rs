@@ -597,6 +597,8 @@ pub fn run(
     crate::hooks::draw_scale(image.base());
     // First person (F7, the menu, `WINMAC_FIRST_PERSON`), where the title profile knows the title's choice of camera.
     crate::hooks::first_person(image.base());
+    // The driving keys by themselves (`WINMAC_SEAT`), where the title profile knows how to see who sits at the wheel.
+    crate::hooks::seat(image.base(), image.info());
     // The game's own button symbols, drawn as PlayStation's or as keys (`WINMAC_PROMPTS`), where the title profile knows the way to them.
     crate::prompts::install(image.base(), image.info());
     winmac_loader::report_crashes();

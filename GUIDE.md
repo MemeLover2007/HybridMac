@@ -136,7 +136,7 @@ chip in a few seconds and build it in. WinMac itself is not changed, and you can
 `./Start.command fsr4 "/path/to/that/folder"` once before you delete that one.
 
 **With Series X the runtime alone is not enough.** There HybridMac also needs title notes: a few places in the game, which are not part of this project.
-Setup makes them on your Mac from seven small files on the page of the original's author, if you allow the download. They fit one version of the game; with
+Setup makes them on your Mac from eight small files on the page of the original's author, if you allow the download. They fit one version of the game; with
 any other one they are not used. Without them the game keeps its own upscaler, and the window shows no button for FSR 4. Series S works without them.
 The game was run with the ones from Setup on 25 Dec 2026, on an M5 Pro: FSR 4 worked with Series X.
 
@@ -239,7 +239,7 @@ off **Mouse beside the controller** under **Play with**.
 
 **Button guide** adds a small strip at the bottom of the picture. Its switch is under **Play with**, beside the small controller. It pairs the game's A, B, X, Y, LB, RB, LT and RT
 with the keys or the symbols on the active DualSense. Choose **Keyboard and mouse** to keep the key labels. With another
-controller the strip stays hidden. Press **F9** (fn+F9 on a MacBook) to hide or show it. G and the Classic setting change
+controller the strip stays hidden. Press **F9** (fn+F9 on a MacBook) to hide or show it. Getting in and out, G and the Classic setting change
 the labels with the bindings. The letters use US key positions. This option starts off and still needs an in-game test.
 
 When you choose **Keyboard and mouse** for the first time, HybridMac shows the most important keys. Later the question mark beside it shows them again.
@@ -248,8 +248,8 @@ When you choose **Keyboard and mouse** for the first time, HybridMac shows the m
 |---|---|---|
 | **W A S D** | Left stick | Walk and steer. With the left Command key held you walk slowly |
 | **Mouse**, or **I J K L** | Right stick | Camera |
-| **Left mouse button**, or **O** | RT | Gas in a car, shoot on foot |
-| **Right mouse button**, or **U** | LT | Brake and reverse in a car, aim on foot |
+| **Left mouse button**, or **O** | RT | Shoot on foot. In a car O is gas, and the mouse button shoots (RB) |
+| **Right mouse button**, or **U** | LT | Aim on foot. In a car U brakes, and the mouse button does nothing |
 | **Shift** | Left stick, pressed | Run. In a car the horn |
 | **Space** or **Return** | A | Jump, confirm. In a car the handbrake |
 | **Left Control**, **C** or **Delete** | B | Crouch, back. In a car the headlights |
@@ -267,14 +267,18 @@ is the key with Y on it.
 
 The game only knows controllers, so its hints show the buttons in the middle column, unless **Button symbols** (below) puts keys there. The right column is for the game's own control scheme **Default**,
 which it starts with. Did you choose **Classic** in the game (Pause, Settings, Control Scheme)? Then set **Control scheme in the game** to `classic` on
-the Controls page of HybridMac's menu (**F10**), and Shift, Space, Control, C and R do the same as before: on foot at once, in a car when you have
-pressed **G** (below). There is no such setting for Left-Handed.
+the Controls page of HybridMac's menu (**F10**), and Shift, Space, Control, C and R do the same as before: on foot and in
+a car. There is no such setting for Left-Handed.
 
-**Driving.** A controller drives with its triggers, so at first W does not drive a car: gas is the left mouse button or **O**. When you sit in a car,
-press **G**. Now **W** is gas, **S** brakes and reverses, **Space** is the handbrake, **E** the horn, and the left mouse button shoots. A line at the top
-of the picture says so. Getting out with F brings the walking keys back, and so does G. Until then W and S are gas and brake on the map and in menus too,
-and on foot W shoots: if you left the car in another way, press G. In a plane or helicopter leave the driving keys off, because there W and S move the
-nose.
+**Driving.** As soon as you sit at the wheel, **W** is gas, **S** brakes and reverses, **Space** is the handbrake, **E** the horn, and the left mouse
+button shoots. The first time a line at the top of the picture says so. That goes for everything that drives, a boat or a motorcycle too. Getting out
+brings the walking keys back. You also have them beside another driver, on the map, in the game's menus, and in a plane or helicopter: there W and S move
+the nose, and the gas is **O** or the left mouse button. **G** or **F5** switches by hand, until you get in or out the next time. All of this is new and
+still needs a test in the game.
+
+If W gives no gas in a car, press **G**. It is always like that when HybridMac cannot see where you sit: for that it needs the title notes that Setup can
+get, as for FSR 4 with Series X. Then G switches the driving keys on, and G or getting out with F brings the walking keys back. Until then W and S are gas
+and brake on the map and in menus too, and on foot W shoots: if you left the car in another way, press G.
 
 **F10** (fn+F10 on a MacBook) opens HybridMac's own menu in the game. It looks like HybridMac's window, light or dark as your Mac is, and has three pages:
 **Picture**, **Controls** and **Game**. The arrow keys move and change the page, Enter chooses, Esc goes back, and the bottom line of the menu always says

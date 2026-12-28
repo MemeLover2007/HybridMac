@@ -8,12 +8,14 @@ With Series X the game chooses its upscaler itself. FSR 4 and MetalFX only get a
 it has to know places in the game. With every console it helps to know the program after which the game forgets a barrier: then the graphics
 chip only waits where the game asks for it, and every frame is ready a little earlier. And the game has a first-person view of its own: to
 switch it, our program has to know where the game chooses its camera. To show PlayStation's symbols or keys in the game's own hints, it has to know
-how the game finds the movie with its button symbols. This repository contains none of this. The author of the original WinMac
-publishes it in seven files of its source (GPL-3.0-or-later). Setup asks, gets the seven files, checks their checksums and writes the notes from
-them, on this Mac and only here. This program knows how to read them, and nothing that is in them. It never runs the third one, a shell script.
+how the game finds the movie with its button symbols. For W as gas in a car and as a step on foot it has to see whether the player sits at the
+wheel. This repository contains none of this. The author of the original WinMac publishes it in eight files of its source (GPL-3.0-or-later). Setup
+asks, gets the eight files, checks their checksums and writes the notes from them, on this Mac and only here. This program knows how to read them,
+and nothing that is in them. It never runs the third one, a shell script.
 
-  notizen.py make FIXES UPSCALER START PLACES VIEW RUN SYMBOLS TARGET     those seven files (title_fixes.rs, upscaler.rs, play-main-mac.sh, hooks.rs,
-                                                                          firstperson.rs, run.rs, prompts.rs), TARGET: the notes"""
+  notizen.py make FIXES UPSCALER START PLACES VIEW RUN SYMBOLS SEAT TARGET     those eight files (title_fixes.rs, upscaler.rs, play-main-mac.sh,
+                                                                               hooks.rs, firstperson.rs, run.rs, prompts.rs, title_controls.rs),
+                                                                               TARGET: the notes"""
 import hashlib
 import re
 import sys
@@ -32,8 +34,9 @@ QUELLEN = (('apps/winmac/src/title_fixes.rs', 9451, '81638b062e7b1f2781b580d0d0c
            ('crates/winmac-game/src/hooks.rs', 18653, '3e63b8ba3623b40b0825f8e33b303ff8e591dade69d01fe6393fc16f756ca42e'),
            ('crates/winmac-hle/src/firstperson.rs', 2517, 'a4cefcd20b691d9bd79996c1c67ce0c069b2c7dca261b77ecc6c429789b8fe52'),
            ('apps/winmac/src/run.rs', 63115, 'ecb2b054cdd84ac4a57aeba0420184dd69f4e09253971a7ce382c38a6177918a'),
-           ('crates/winmac-game/src/prompts.rs', 98436, '9d5caf8558c28dc682c3b69a4f82f6054cf3cb2992eaef7057873d5de496f074'))
-ERGEBNIS = 'c5585bfd91f6b35a2b4ec67b072e9014b3f75493736599e2bb86240ee2e23bb6'
+           ('crates/winmac-game/src/prompts.rs', 98436, '9d5caf8558c28dc682c3b69a4f82f6054cf3cb2992eaef7057873d5de496f074'),
+           ('crates/winmac-hle/src/modules/title_controls.rs', 35225, 'c4761eef5d7e050a6b0650c31e4da5c26cecab5d686032215861db3283450812'))
+ERGEBNIS = 'ae4958e6f30969f7c4ec49e89c49118f2040521e200301938523cf973a58a394'
 BAU = HIER.parents[1]/'apps/winmac/src/hooks.rs'                      # hier nennt unser Programm die eine Fassung des Spiels, fuer die seine Eingriffe gemacht sind
 # Die Knoepfe, fuer die unser Programm ein eigenes Bild hat: wie das Original sie nennt, und wie sie in der Notiz heissen (winmac-game, prompts/mod.rs, from_word)
 KNOEPFE = dict(A='a', B='b', X='x', Y='y', LeftShoulder='lb', RightShoulder='rb', LeftTrigger='lt', RightTrigger='rt', LeftStick='ls', RightStick='rs', View='view', Menu='menu')
@@ -134,8 +137,110 @@ def symbole(lauf, liste):
     return ort(funde[0][0], 'movie_address_builder'), ort(funde[0][1], 'string_assign'), dict(sorted(aus.items()))
 
 
-def umwandeln(korrekturen, skalierer, start, stellen, ansicht, lauf, liste, blake3):
-    """Der Text der Notiz aus den sieben Dateien des Originals"""
+# Der Weg vom Spieler zu dem Sitz am Steuer: (Funktion der Datei, was darin steht, ohne Leerzeichen, und wie die Zahlen darin hier heissen). Steht statt einer
+# Zahl der Name einer Konstanten da, gilt ihr Wert. Ein Name, der zweimal vorkommt, muss beide Male dieselbe Zahl sein
+WEG = (('in_play', r'\+(\w+)\)as\*constu64\)\.read_unaligned\(\)!=0', 'spieler'),
+       # Jedes Ding hat eine Art und eine Nummer. In der Nummer steht auch, zu welcher Tabelle es gehoert
+       ('vehicle_of', r'\(player\+(\w+)\)as\*constu8\)\.read\(\)!=(\w+)\{', 'art_bei mensch'),
+       ('vehicle_of', r'\(veh\+(\w+)\)as\*constu8\)\.read\(\)==(\w+);', 'art_bei wagen'),
+       ('vehicle_of', r'\(player\+(\w+)\)as\*constu32\)', 'nummer_bei'),
+       ('is_driver', r'\(veh\+(\w+)\)as\*constu32\)', 'nummer_bei'),
+       ('ped_component', r'\(handle&(\w+)\)asusize,', 'nummer'),
+       ('ped_component', r'\(handle&(\w+)\)!=(\w+)\{', 'tabelle mensch_tabelle'),
+       ('is_driver', r'\(handle&(\w+)\)!=(\w+)\{', 'tabelle wagen_tabelle'),
+       # Die Teile der Menschen, und die der Fahrzeuge in einer Reihe gleicher Tabellen
+       ('ped_component', r'letstride=\(\(base\+(\w+)\)as\*constu32\).*?letmap=\(\(base\+(\w+)\)as\*constu64\).*?letpools=\(\(base\+(\w+)\)as\*constu64\)', 'mensch_breite mensch_plaetze mensch_teile'),
+       ('is_driver', r'letreg=base\+(\w+)\+\(\(handle>>(\w+)\)&(\w+)\)asusize\*(\w+);', 'reihe schub auswahl reihe_gross'),
+       ('is_driver', r'letstride=\(\(reg\+(\w+)\)as\*constu32\).*?letcomp_slot=\(\(reg\+(\w+)\)as\*constu8\).*?letmap=\(\(reg\+(\w+)\)as\*constu64\).*?letpools=\(\(reg\+(\w+)\)as\*constu64\)',
+        'breite_bei sitze_bei plaetze_bei teile_bei'),
+       # Zwei Teile des Spielers nennen sein Fahrzeug, und ein Bit darin sagt, ob er darin sitzt
+       ('vehicle_of', r'handle,(\w+)\)\{letveh=\(\(comp\+(\w+)\)as\*constu64\)\.read_unaligned\(\);if\(\(comp\+(\w+)\)as\*constu32\)\.read_unaligned\(\)&(\w+)!=0', 'teil_a wagen_bei_a bit_bei_a bit_a'),
+       ('vehicle_of', r'handle,(\w+)\)&&\(\(comp\+(\w+)\)as\*constu8\)\.read\(\)&(\w+)!=0\{letveh=\(\(comp\+(\w+)\)as\*constu64\)', 'teil_b bit_bei_b bit_b wagen_bei_b'),
+       # Wer auf welchem Sitz ist, und wo der Spieler unter allen Menschen steht
+       ('is_driver', r'letmgr=seats\+(\w+);letdriver=\(mgras\*constu8\)\.read\(\)asusize;ifdriver>(\w+)\{', 'steuer_bei letzter_sitz'),
+       ('is_driver', r'\(\(mgr\+(\w+)\+\(driver\*(\w+)\)', 'liste_bei verweis'),
+       ('ped_from_pool', r'letmutpool=\(\(base\+(\w+)\)as\*constu64\).*?pool=\(\(base\+(\w+)\)as\*constu64\)', 'alle_a alle_b'),
+       ('ped_from_pool', r'letsize=u64::from\(\(\(pool\+(\w+)\)as\*constu32\)', 'mensch_gross_bei'),
+       # Flugzeuge und Hubschrauber
+       ('is_aircraft', r'letinfo=\(\(veh\+(\w+)\)as\*constu64\)', 'modell_bei'),
+       ('is_aircraft', r'\(info\+(\w+)\)as\*constu8\)\.read\(\)&(\w+)!=(\w+)\{', 'modell_art_bei modell_bits modell_art'),
+       ('is_aircraft', r'letkind=\(\(info\+(\w+)\)as\*constu32\)', 'klasse_bei'),
+       ('is_aircraft', r'kind<=(\w+)&&\((\w+?)u32>>kind\)&1!=0', 'letzte_klasse fliegt'),
+       # Die Form der Tabellen, die unser Programm kennt (FORM)
+       ('component', r'\(mapas\*constu(\w+)\)\.add\(ent_idx\*stride\+comp_id\)', 'platz_breit'),
+       ('component', r'ifslot==(\w+)\{', 'kein_teil'),
+       ('component', r'comp_id\*(\w+)\)', 'teile_eintrag'),
+       ('component', r'comp_id\*(\w+)\+(\w+)\)', 'teile_eintrag teil_gross_bei'),
+       ('ped_from_pool', r'letstorage=\(poolas\*constu(\w+)\)', 'zeiger_breit'))
+FORM = dict(platz_breit=16, kein_teil=0xffff, teile_eintrag=16, teil_gross_bei=8, verweis=4, zeiger_breit=64)      # crates/winmac-hle/src/seat.rs
+
+
+def sitzplatz(tasten):
+    """Woran unser Programm sieht, ob der Spieler am Steuer sitzt: der Abschnitt der Notiz als Text. Steht eine Stelle auf dem Weg (WEG) anders da, wird nicht
+    geraten. Die Orte im Spiel stehen in diesem Abschnitt selbst: Unser Programm prueft sie dann fuer sich, und ist einer falsch, gilt die uebrige Notiz weiter"""
+    t = ohne_bemerkungen(tasten)
+    fest, teile, w = {}, {}, {}
+    for name, _, x in KONSTANTE.findall(re.sub(r'(?m)^[ \t]+', '', t)):
+        fest.setdefault(name, []).append(x)
+    for x in re.split(r'\bfn\s+(?=\w+\()', t)[1:]:
+        teile.setdefault(re.match(r'\w+', x)[0], []).append(re.sub(r'\s', '', x))
+
+    def lies(funktion, muster):
+        funde = re.findall(muster, teile[funktion][0]) if len(teile.get(funktion, [])) == 1 else []
+        if not funde:
+            raise Fehler('seat: %s is not in the form this program knows' % funktion)
+        return funde
+
+    def wert(x, anzahl=1, hoechstens=2**32-1, ab=0):
+        if len(fest.get(x, [x])) != 1:
+            raise Fehler('seat: %s: not there once' % x)
+        return zahlen(fest.get(x, [x])[0], 'seat: '+x, anzahl, hoechstens, ab)
+    for funktion, muster, namen in WEG:
+        funde = lies(funktion, muster)
+        for name, x in zip(namen.split(), funde[0] if namen.count(' ') else funde):
+            z = wert(x)[0]
+            if len(funde) != 1 or w.setdefault(name, z) != z:
+                raise Fehler('seat: %s says two things about %s' % (funktion, name))
+    if {n: w[n] for n in FORM} != FORM or w['tabelle'] >> w['schub'] != w['auswahl'] or w['nummer'] & w['tabelle']:
+        raise Fehler('seat: the tables are not in the form this program knows')
+    steht = lies('in_play', r'\+(\w+)\)as\*constu8\)==0')
+    karte = bytes(wert('MAP_UPDATE_PROLOGUE', 8, 0xff))
+    if not re.fullmatch(rb'(?:\x41?[\x50-\x57])+', karte):                 # nur ganze Befehle, die ein Register beiseite legen: Davor passt unser Sprung
+        raise Fehler('seat: the function of the map begins with an instruction this program does not know')
+    reihe = w['reihe']+(w['wagen_tabelle'] >> w['schub'])*w['reihe_gross']
+    w.update(karte=wert('MAP_UPDATE_ENTRY')[0], sitze=reihe+w['sitze_bei'], **{'wagen_'+n: reihe+w[n+'_bei'] for n in ('breite', 'plaetze', 'teile')})
+    steht = [wert(x)[0] for x in steht]
+    if not all(0x1000 <= x < 2**31 for x in (*steht, *(w[n] for n in ('karte', 'spieler', 'sitze', 'alle_a', 'alle_b', *('%s_%s' % (a, b) for a in ('mensch', 'wagen') for b in ('breite', 'plaetze', 'teile')))))):
+        raise Fehler('seat: a place is not inside the game')
+    return """[seat]
+map = { rva = 0x%(karte)x, bytes = %(karte_anfang)s }
+stopped = [%(steht)s]
+player = 0x%(spieler)x
+kind_at = 0x%(art_bei)x
+handle_at = 0x%(nummer_bei)x
+number = 0x%(nummer)x
+table = 0x%(tabelle)x
+people = { kind = %(mensch)d, table = 0x%(mensch_tabelle)x, width = 0x%(mensch_breite)x, slots = 0x%(mensch_plaetze)x, parts = 0x%(mensch_teile)x }
+vehicles = { kind = %(wagen)d, table = 0x%(wagen_tabelle)x, width = 0x%(wagen_breite)x, slots = 0x%(wagen_plaetze)x, parts = 0x%(wagen_teile)x }
+riding = [{ part = 0x%(teil_a)x, bit_at = 0x%(bit_bei_a)x, bit = 0x%(bit_a)x, vehicle_at = 0x%(wagen_bei_a)x }, { part = 0x%(teil_b)x, bit_at = 0x%(bit_bei_b)x, bit = 0x%(bit_b)x, vehicle_at = 0x%(wagen_bei_b)x }]
+seats = 0x%(sitze)x
+driver_at = 0x%(steuer_bei)x
+sitting_at = 0x%(sitzt_bei)x
+sitting = %(sitzplaetze)d
+everybody = [0x%(alle_a)x, 0x%(alle_b)x]
+size_at = 0x%(mensch_gross_bei)x
+model_at = 0x%(modell_bei)x
+model_kind_at = 0x%(modell_art_bei)x
+model_kind_bits = 0x%(modell_bits)x
+model_kind = %(modell_art)d
+class_at = 0x%(klasse_bei)x
+aircraft = %(luft)s
+""" % dict(w, karte_anfang='[%s]' % ', '.join('0x%02x' % x for x in karte), steht=', '.join('0x%x' % x for x in steht), sitzt_bei=w['steuer_bei']+w['liste_bei'],
+           sitzplaetze=w['letzter_sitz']+1, luft=[i for i in range(w['letzte_klasse']+1) if w['fliegt'] >> i & 1])
+
+
+def umwandeln(korrekturen, skalierer, start, stellen, ansicht, lauf, liste, tasten, blake3):
+    """Der Text der Notiz aus den acht Dateien des Originals"""
     k, s = ohne_bemerkungen(korrekturen), ohne_bemerkungen(skalierer)
     da = {}
     for name, typ, wert in KONSTANTE.findall(k):
@@ -165,7 +270,7 @@ def umwandeln(korrekturen, skalierer, start, stellen, ansicht, lauf, liste, blak
     wahl = {name: int(z) for namen, z in re.findall(r'((?:"\w+"\s*\|\s*)*"\w+")\s*=>\s*Ok\((\d+)\)', s) for name in re.findall(r'\w+', namen)}
     if not {'own', 'fsr'} <= set(wahl) or wahl['own'] == wahl['fsr']:
         raise Fehler('the two upscalers are not named')
-    return '''# Made by Setup (tools/einrichten/notizen.py) from seven files of the original WinMac %(marke)s: %(dateien)s.
+    return '''# Made by Setup (tools/einrichten/notizen.py) from eight files of the original WinMac %(marke)s: %(dateien)s.
 # They are GPL-3.0-or-later and say whom their content comes from. This file names places in the game: it stays on this Mac.
 format = 1
 title = "places from the original WinMac %(marke)s"
@@ -221,6 +326,7 @@ address = "movie_address"
 assign = "assign_text"
 icons = { %(bilder)s }
 
+%(sitz)s
 [compute]
 barrier_after = [%(schranken)s]
 ''' % dict(marke=MARKE, dateien=', '.join(p for p, _, _ in QUELLEN), blake3=blake3, schranken=', '.join('"%s"' % x for x in schranken(start)), slot=stelle('SLOT_ENSURE'), slot_anfang=folge('SLOT_ENSURE_ENTRY', 15), zu=stelle('LOCK'), auf=stelle('UNLOCK'),
@@ -228,7 +334,7 @@ barrier_after = [%(schranken)s]
            merkmal=ort_merkmal, knoten=stelle('FREE_NODE_HEAD', 'u32'), alt=folge('FREE_NODE_OLD', 9), neu=folge('FREE_NODE_NEW', 9),
            lesungen=', '.join('{ rva = 0x%x, bytes = %s }' % (ort(str(lesungen[i]), 'RAIN_READS'), kette(zahlen(str(lesungen[i+1:i+6]), 'RAIN_READS', 5))) for i in (0, 6)),
            waehlt=waehlt, waehlt_anfang=kette(waehlt_anfang), waehlt_abstaende=waehlt_abstaende, zustand=zustand, nummer_bei=nummer_bei, nummer=nummer,
-           film=film, zuweisen=zuweisen, bilder=', '.join('%d = "%s"' % x for x in bilder.items()),
+           film=film, zuweisen=zuweisen, bilder=', '.join('%d = "%s"' % x for x in bilder.items()), sitz=sitzplatz(tasten),
            bereich=zahlen(wert('RANGE_AT', 'usize'), 'RANGE_AT', 1, 0xffff)[0], bit=bit, von=wahl['own'], nach=wahl['fsr'])
 
 
@@ -238,7 +344,7 @@ def quellen():
 
 
 def machen(*dateien_und_ziel):
-    """Die Notiz aus den sieben Dateien des Originals, in der Reihenfolge von QUELLEN. Zuletzt steht, wohin sie kommt"""
+    """Die Notiz aus den acht Dateien des Originals, in der Reihenfolge von QUELLEN. Zuletzt steht, wohin sie kommt"""
     *dateien, ziel = dateien_und_ziel
     if [summe(p) for p in dateien] != [s for _, _, s in QUELLEN]:
         raise Fehler('A file for the title notes is not the expected one (wrong checksum). It is not used.')

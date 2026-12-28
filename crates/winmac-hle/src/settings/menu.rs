@@ -678,8 +678,8 @@ mod page_tests {
     fn the_keys_fit_the_controls_page() {
         let options = super::super::SETTINGS.iter().filter(|s| s.page == Page::Controls).count();
         // The second keyboard has none of the letters where they are meant: that takes the most room.
-        for (classic, place) in [(false, 0), (true, 0), (false, 1), (true, 1)] {
-            let keys = crate::modules::gameinput::keys_of_buttons(classic, true, |_| place);
+        for (classic, place, seat) in [(false, 0, false), (true, 0, false), (false, 1, false), (true, 1, false), (false, 1, true)] {
+            let keys = crate::modules::gameinput::keys_of_buttons(classic, true, seat, |_| place);
             let rows = key_rows(&keys);
             assert!(options + rows.len() <= VISIBLE, "{} rows", rows.len());
             assert_eq!(rows.iter().flatten().count(), 1 + 2 * keys.len());

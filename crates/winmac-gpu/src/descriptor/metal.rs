@@ -5616,7 +5616,8 @@ fn sampler_args(w: &[u32; 13]) -> SamplerArgs {
         v: address(w[2]),
         w: address(w[3]),
         compare: if comparison { crate::pipeline::metal::compare(windows::Win32::Graphics::Direct3D12::D3D12_COMPARISON_FUNC(w[6] as i32)) } else { 0 },
-        anisotropy: if anisotropic { u64::from(w[5].clamp(1, 16)) } else { 1 },
+        // As many as the title asks for, or more (`WINMAC_ANISOTROPY`).
+        anisotropy: u64::from(crate::title_samplers::samples(w)),
         lod_min: u64::from(w[11]),
         lod_max: u64::from(w[12]),
         border,

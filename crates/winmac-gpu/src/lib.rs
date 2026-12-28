@@ -324,7 +324,7 @@ mod clear_values;
 #[cfg(any(windows, test))]
 mod view_kinds;
 // mac: what the title asks of its samplers, counted for the session log, and what they get of it
-// (`WINMAC_SECOND_LODBIAS`).
+// (`WINMAC_SECOND_LODBIAS`, `WINMAC_ANISOTROPY`).
 #[cfg(any(windows, test))]
 mod title_samplers;
 // mac: title ranges carved out of aliasing for withheld writes

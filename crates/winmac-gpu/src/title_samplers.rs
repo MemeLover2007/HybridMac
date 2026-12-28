@@ -76,6 +76,46 @@ pub(crate) fn bias(words: &[u32; 27], second: Second) -> f32 {
     number(first) + share * held
 }
 
+/// [`least_samples`]'s rule. `None`: no setting of ours.
+fn samples_named(value: Option<&str>) -> Option<u32> {
+    match value.map(str::trim) {
+        None | Some("" | "0") => Some(0),
+        Some(v) => v.parse().ok().filter(|n| (2..=16).contains(n)),
+    }
+}
+
+/// `WINMAC_ANISOTROPY`: at least so many samples, 2 to 16, for every sampler that filters anisotropically. By default 0: as
+/// many as the title asks for.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn least_samples() -> u32 {
+    static LEAST: OnceLock<u32> = OnceLock::new();
+    *LEAST.get_or_init(|| {
+        let value = std::env::var("WINMAC_ANISOTROPY").ok();
+        samples_named(value.as_deref()).unwrap_or_else(|| {
+            tracing::warn!(target: LOG, value, "WINMAC_ANISOTROPY is 0, or a number from 2 to 16: taken as 0");
+            0
+        })
+    })
+}
+
+/// The most samples a sampler of the title's takes, from the words of its `D3D12_SAMPLER_DESC`.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) fn samples(words: &[u32; 13]) -> u32 {
+    samples_from(words, least_samples())
+}
+
+fn samples_from(words: &[u32; 13], least: u32) -> u32 {
+    let (filter, asked) = (words[0], words[5].clamp(1, 16));
+    if filter & 0x40 == 0 {
+        1
+    } else if filter & 0x180 != 0 || asked == 1 {
+        // It compares, or takes the smallest or largest texel; or the title wants no more than one sample.
+        asked
+    } else {
+        asked.max(least)
+    }
+}
+
 /// So many different values are told by name, the rest by their number.
 const NAMED: usize = 16;
 
@@ -136,8 +176,8 @@ impl Asked {
     }
 
     /// The line, if there are samplers it has not told of; after `NAMED` lines only when there are twice as many. `used`: how
-    /// much of the second bias they get.
-    fn line(&mut self, used: Second) -> Option<String> {
+    /// much of the second bias they get; `least`: [`least_samples`].
+    fn line(&mut self, used: Second, least: u32) -> Option<String> {
         if self.samplers == self.told || (self.lines >= NAMED as u32 && self.samplers < 2 * self.told) {
             return None;
         }
@@ -148,8 +188,9 @@ impl Asked {
             Second::Half => "half of it added",
             Second::Full => "added",
         };
+        let least = if least > 0 { format!(", at least {least}x here") } else { String::new() };
         Some(format!(
-            "the title's samplers so far: {}; with a level-of-detail bias {}, with a second one {}, {used}; anisotropic {}",
+            "the title's samplers so far: {}; with a level-of-detail bias {}, with a second one {}, {used}; anisotropic {}{least}",
             self.samplers,
             self.first.text(bias),
             self.second.text(bias),
@@ -237,7 +278,7 @@ pub(crate) fn note_placed(unordered: bool, resource: &[u32; 14], end: [u32; 4]) 
 pub(crate) fn log() {
     let mut asked = ASKED.lock().unwrap_or_else(|e| e.into_inner());
     let Some((samplers, ends)) = asked.as_mut() else { return };
-    let lines = [samplers.line(second()), ends.line()];
+    let lines = [samplers.line(second(), least_samples()), ends.line()];
     drop(asked);
     for line in lines.into_iter().flatten() {
         tracing::info!(target: LOG, "{line}");
@@ -286,6 +327,25 @@ mod tests {
         assert_eq!(with(f32::NAN, 1.0, Second::Full), 1.0);
     }
 
+    #[test]
+    fn only_samplers_that_filter_anisotropically_take_more_samples() {
+        assert_eq!([None, Some(""), Some("0"), Some("2"), Some(" 16 ")].map(samples_named), [0, 0, 0, 2, 16].map(Some));
+        assert_eq!([Some("1"), Some("17"), Some("-8"), Some("on")].map(samples_named), [None; 4]);
+        // The words of a `D3D12_SAMPLER_DESC` with this filter and this most of samples.
+        let samples = |filter: u32, asked: u32| {
+            let mut words = [1u32; 13];
+            (words[0], words[5]) = (filter, asked);
+            [0, 8, 16].map(|least| samples_from(&words, least))
+        };
+        assert_eq!(samples(0x55, 4), [4, 8, 16]);
+        assert_eq!(samples(0x54, 2), [2, 8, 16], "with the nearest level too");
+        assert_eq!(samples(0x55, 12), [12, 12, 16], "never fewer than the title wants");
+        assert_eq!(samples(0x55, 99), [16; 3]);
+        assert_eq!(samples(0x55, 0), [1; 3], "the title wants one");
+        assert_eq!(samples(0x15, 4), [1; 3], "not anisotropic");
+        assert_eq!([0xd5, 0x155, 0x1d5].map(|filter| samples(filter, 4)), [[4; 3]; 3], "comparison, smallest, largest");
+    }
+
     /// A description for `CreateSamplerX`: how it filters, its two biases, its most samples.
     fn console(filter: u32, first: f32, second: f32, most: u32) -> View {
         let mut w = [0u32; 27];
@@ -304,16 +364,17 @@ mod tests {
             asked.add(bias, anisotropic);
         }
         assert_eq!(
-            asked.line(Second::Off).as_deref(),
+            asked.line(Second::Off, 0).as_deref(),
             Some(
                 "the title's samplers so far: 5; with a level-of-detail bias 2 (0.25 x1, -0.5 x1), with a second one 3 \
                  (-0.75 x1, -1.25 x2), left out; anisotropic 3 (4x x1, 8x x2)"
             )
         );
-        assert_eq!(asked.line(Second::Off), None, "nothing new");
+        assert_eq!(asked.line(Second::Off, 0), None, "nothing new");
         asked.add([0, 0], None);
-        let line = asked.line(Second::Half).unwrap();
+        let line = asked.line(Second::Half, 16).unwrap();
         assert!(line.starts_with("the title's samplers so far: 6; ") && line.contains("), half of it added; "), "{line}");
+        assert!(line.ends_with("; anisotropic 3 (4x x1, 8x x2), at least 16x here"), "{line}");
         assert_eq!(asks(&View::Constant(0x1000, 256)), None);
     }
 
@@ -323,7 +384,7 @@ mod tests {
         for k in 0..1000 {
             asked.add([0, (-1.0 - k as f32 / 4096.0).to_bits()], None);
         }
-        let line = asked.line(Second::Full).unwrap();
+        let line = asked.line(Second::Full, 0).unwrap();
         assert!(line.contains(", others x984), added; "), "{line}");
         assert!(line.len() < 500, "{line}");
     }
@@ -337,7 +398,7 @@ mod tests {
         for k in 0..20_000 {
             asked.add([0, (-1.0 - k as f32 / 32768.0).to_bits()], None);
             ends.add(k % 7, [k % 3, 0, 0, 0]);
-            lines[0] += u32::from(asked.line(Second::Off).is_some());
+            lines[0] += u32::from(asked.line(Second::Off, 0).is_some());
             lines[1] += u32::from(ends.line().is_some());
         }
         assert!(lines[0] <= 16 + 11 && lines[1] <= 3 + 11 + 5, "{lines:?}");

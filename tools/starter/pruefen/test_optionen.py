@@ -46,7 +46,7 @@ def ohne_werkstatt(orte):
 
 def platz(gb):
     """WINMAC_METAL_ATOMIC_ROOM bis M4"""
-    return '2' if gb > 32 else '1' if gb >= 24 else '0'
+    return '2' if gb > 32 else '1' if gb >= 16 else '0'
 
 
 def geraet(name):
@@ -1603,9 +1603,10 @@ class Werkstatt(unittest.TestCase):
                                  (soll, name and name+('' if soll else u.NOCH_NICHT), bool(name) and not soll), (da, name))
 
     def test_platz_hinter_kleinen_texturen(self):
-        """Nur bis M4, unter 24 GB gar nicht, und an fertigen Shadern vorbei: Mit und ohne den Schalter ist die Kennung der Werkstatt dieselbe. M5 und
+        """Nur bis M4, unter 16 GB gar nicht, und an fertigen Shadern vorbei: Mit und ohne den Schalter ist die Kennung der Werkstatt dieselbe. M5 und
         unbekannte Chips bekommen genau die Umgebung von vorher. Wer den Schalter selbst in grundschalter.json schreibt, behaelt seinen Wert"""
-        soll = {'M1 16': '0', 'M2 Max 32': '1', 'M3 Pro 18': '0', 'M4 16': '0', 'M4 Max 48': '2'}
+        self.assertEqual([u.platz_dahinter(gb) for gb in (None, 8, 15, 16, 18, 23, 24, 32, 33, 36, 128)], [*'00011111222'])
+        soll = {'M1 16': '1', 'M2 Max 32': '1', 'M3 Pro 18': '1', 'M4 16': '1', 'M4 Max 48': '2'}
         self.assertEqual({n: e['WINMAC_METAL_ATOMIC_ROOM'] for n in MACS for e in [u.bauen(o.STANDARD, mac(n))[0]] if 'WINMAC_METAL_ATOMIC_ROOM' in e}, soll)
         with mock.patch.dict(u.GRUND['grund'], WINMAC_METAL_ATOMIC_ROOM='0'):
             self.assertEqual(u.bauen(o.STANDARD, mac('M4 Max 48'))[0]['WINMAC_METAL_ATOMIC_ROOM'], '0')

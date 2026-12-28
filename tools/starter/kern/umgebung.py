@@ -149,8 +149,9 @@ def programme_auf_platte(gb, exe):
 def platz_dahinter(gb):
     """Leerer Speicher hinter Texturen mit 8 und 16 Bit je Punkt, in die Shader schreiben (metal/room.rs): Bis M4 kann die Karte dort hinter das Ende
     schreiben. '2' nimmt die Zwillinge der Schatten- und Tiefenbilder dazu und kostet mit ihnen rund 0,7 GB (gemessen), darum nur, wo es auch sonst keine
-    Grenze gibt. '1' kostet etwa die Haelfte (gerechnet). Unter 24 GB ist selbst das zu viel: Dort bleibt es, wie es war."""
-    return '2' if gb and gb > 32 else '1' if gb and gb >= 24 else '0'
+    Grenze gibt. '1' kostete auf einem M1 Max mit Series S 364 MB (gelesen in seinem Protokoll). Mit 16 oder 18 GB ist das viel, aber ohne den Platz traefe es
+    dort Speicher, der zu etwas anderem gehoert. Weniger als 16 GB reichen fuer das Spiel ohnehin nicht: Dort bleibt es, wie es war."""
+    return '2' if gb and gb > 32 else '1' if gb and gb >= 16 else '0'
 
 
 OHNE_ANGABEN = 'a direct call of another program waits'        # damit sagt winmac.exe im Protokoll, dass es sich ohne solche Angaben selbst hilft (pipeline/metal.rs)

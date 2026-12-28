@@ -1214,6 +1214,27 @@ class ErstNative(Basis):
         self.assertEqual(self.gefragt(), [])
         self.assertRegex(re.sub(r'\s+', ' ', self.rufen('start', '--help')[1]), r'--skip-native start even if this version needs "Make native" first')
 
+    def test_nach_einem_haenger_fragt_es_noch_einmal(self):
+        """Ging der Mac mit "M3/M4 Experimental Shader Speedup" aus, schaltet der naechste Start es wieder aus und braucht dann andere Shader. Fehlen die, wartet schon dieser Start"""
+        os.environ['WINMAC_PRUEFUNG_M4'] = '1'          # siehe bausteine.py
+        self.addCleanup(os.environ.pop, 'WINMAC_PRUEFUNG_M4')
+        self.sagt()
+        (self.w/'werkstatt.py').write_text('import json, os\nwith open(os.path.dirname(os.path.abspath(__file__))+"/zustand/auswahl.json") as h:\n    aus = json.load(h)["m5_shaders"] == "off"\n'
+                                           'print(json.dumps(dict(v=1, art="status", noetig=aus, warum=%r*aus, fassung="f1", gesamt=9)))\n' % self.WARUM)      # nur der Satz ohne die Option fehlt
+        for mehr, soll in (((), (79, False)), (('--skip-native',), (0, True))):
+            self.drehbuch('laeuft')
+            p = sp.Popen(self.befehl('start', '--version', self.fassung, '--for-app', '--log', 'off', '--m5-shaders', 'on'), stdout=sp.PIPE, stderr=sp.DEVNULL, text=True, start_new_session=True)
+            while '"running"' not in p.stdout.readline():
+                self.assertIsNone(p.poll())
+            os.killpg(p.pid, signal.SIGKILL)            # der Strom ist weg
+            p.communicate()
+            uebrig(self.w)
+            self.drehbuch('gut')
+            code, letzte, lief = self.los(*mehr)
+            self.assertEqual((code, lief, json.loads((self.w/'zustand/auswahl.json').read_text())['m5_shaders']), (*soll, 'off'), letzte)
+            if not lief:
+                self.assertEqual(letzte, dict(art='error', must=True, text=self.WARUM+' Please click "Make native" first.'))
+
     def test_wann_es_nicht_wartet(self):
         """Weiss die Werkstatt nichts, stuerzt sie ab oder fehlt nur etwas, das nicht sein muss, startet das Spiel wie immer"""
         for mehr in (dict(noetig=False, warum=''), dict(art='error', text='x')):

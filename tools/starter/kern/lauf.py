@@ -68,6 +68,16 @@ def erst_native(lage, wahl):
     return s['why']+('' if s['fix'] else ' Please click "Make native" first.' if wache.FUER_APP else '\nThis does it now:  ./Start.command shaders all'), ''
 
 
+def wartet(lage, wahl):
+    """Startet das Spiel erst nach "Make native"? Sagt auch gleich, warum"""
+    grund, trotzdem = erst_native(lage, wahl)
+    if grund:
+        wache.sagen('\n'+grund, 'error', must=True)
+    elif trotzdem:
+        wache.sagen('\n'+trotzdem, 'note')
+    return bool(grund)
+
+
 def vorbedingungen(lage, wahl, bench=None):
     """Alles, was vor einem Start stimmen muss. Schreibt nichts."""
     orte = lage.orte
@@ -522,15 +532,13 @@ def starten(lage, wahl, saetze=(), melden=False, bench=None, ohne_native=False):
         return wache.GESPERRT
     fehlt = benchmark.fehlt(bench, wahl, lage) if bench else lage.start_fehlt(wahl)
     muss(not fehlt, fehlt)
-    grund, trotzdem = ('', '') if ohne_native else erst_native(lage, wahl)
-    if grund:
-        wache.sagen('\n'+grund, 'error', must=True)
+    if not ohne_native and wartet(lage, wahl):
         return wache.ERST_NATIVE
-    if trotzdem:
-        wache.sagen('\n'+trotzdem, 'note')
     with allein(orte):
         if nachholen(orte):
             wahl = dict(wahl, m5_shaders='off')         # gleich für diesen Start
+            if not ohne_native and wartet(lage, wahl):  # und dafür liegen vielleicht keine Shader da
+                return wache.ERST_NATIVE
         wahl = umgebung.versuch_wahl(wahl, orte) if eigene else wahl        # so steht es dann auch im Protokoll
         aufraeumen(orte, drin=True)
         vorbedingungen(lage, wahl, bench)

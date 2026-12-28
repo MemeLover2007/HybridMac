@@ -1053,6 +1053,9 @@ unsafe fn report(what: &str, info: *const EXCEPTION_POINTERS, to_file: bool) {
     // SAFETY: a plain query, before anything here can change it.
     let last_error = unsafe { GetLastError() };
     let turn = crate::turn::Turn::take();
+    if turn.deep() {
+        return;
+    }
     // SAFETY: the system passes valid exception pointers.
     let (record, context) = unsafe { (&*(*info).ExceptionRecord, &*(*info).ContextRecord) };
     let code = record.ExceptionCode;
@@ -1162,6 +1165,9 @@ fn unwind(context: CONTEXT) -> Vec<u64> {
     frames
 }
 
+/// In `ContextFlags`: more follows behind the context (what `CONTEXT_XSTATE` has besides the bit of the CPU).
+const CONTEXT_WIDE: u32 = 0x40;
+
 /// A `CONTEXT` at the 16-byte alignment the unwind and capture functions need.
 #[repr(C, align(16))]
 pub(crate) struct Aligned16(pub(crate) CONTEXT);
@@ -1188,6 +1194,9 @@ pub(crate) fn unwind_into(context: CONTEXT, low: usize, high: usize, frames: &mu
     // the stack can land 8 bytes off and fault (seen in a debug build).
     let mut aligned = Aligned16(context);
     let context = &mut aligned.0;
+    // The context of an exception goes on behind its end (the wide halves of the registers), and a flag says so. Our copy ends there:
+    // the ARM64 Wine's unwinder took what lay behind the copy for the place of that rest, and faulted if it looked like one.
+    context.ContextFlags &= !CONTEXT_WIDE;
     frames.push(context.Rip);
     while frames.len() < MAX_FRAMES {
         // Stop where reading the stack would fault inside this handler.

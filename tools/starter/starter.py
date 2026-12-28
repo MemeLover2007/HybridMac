@@ -17,7 +17,7 @@ Runs with Apple's own Python (/usr/bin/python3, 3.9 or newer), without extra pac
   starter.py amd                       get FSR 4 and AMD Redstone from their makers, as far as they are missing; asks first
   starter.py fsr4 [FOLDER]             take over the FSR 4 runtime of a WinMac on this Mac, or of the folder you name, and build it in
   starter.py setup   [options]         build what is missing here, for example the Hybrid. Asks once, before it downloads anything
-  starter.py alias   [0|1|2|3|auto]    for a test when the graphics chip hangs: how memory with two addresses is kept the same (docs/tuning.md)
+  starter.py alias                     no longer changes anything, and says why (docs/tuning.md)
   starter.py trial   [NAME|off]        for a test when the graphics chip drops out now and then: one thing different, until off (docs/tuning.md)
   starter.py hanglog [on|off]          for someone whose graphics chip hangs now and then: the session log says where it stopped (docs/tuning.md)
   starter.py speedlog [on|off]         for someone whose Mac is slower than it should be: the session log gets a table of what takes how long on the graphics chip
@@ -261,21 +261,13 @@ def spiel_waehlen(args):
     return 1 if grund else 0
 
 
-def alias_waehlen(args):
-    """Für jemanden, der einen Hänger der Karte eingrenzt: gilt ab dem nächsten Start, auch aus dem Fenster, bis `auto`."""
+def alias_sagen(args):
+    """Bis 2026-12-28-3 stellte man damit WINMAC_M4_VIS_ALIAS selbst um (umgebung.alias_datei). Der Rat dazu steht noch im Netz: Wer ihm folgt, erfährt, warum es das nicht mehr gibt."""
     lage = Lage.lesen(args.pfade)
-    datei = umgebung.alias_datei(lage.orte)
-    if args.value == 'auto':
-        datei.unlink(missing_ok=True)
-    elif args.value:
-        datei.parent.mkdir(parents=True, exist_ok=True)
-        datei.write_text(args.value+'\n', encoding='utf-8')
-    e = umgebung.bauen(auswahl_lesen(lage), lage)[0]
-    eigener, versuch = umgebung.alias_gewaehlt(lage.orte), umgebung.versuch_gewaehlt(lage.orte)
-    probe = 'WINMAC_M4_VIS_ALIAS' in umgebung.versuch_schalter(versuch, lage)           # geht vor
-    sagen('The next start uses WINMAC_M4_VIS_ALIAS=%s, %s.' % (e['WINMAC_M4_VIS_ALIAS'], 'as "trial %s" sets it' % versuch if probe else 'as you chose' if eigener else 'the value for this Mac'))
-    if eigener:
-        sagen(('Your %s counts again after "./Start.command trial off". ' % eigener if probe else '')+'"./Start.command alias auto" goes back to the value for this Mac.')
+    e, versuch = umgebung.bauen(auswahl_lesen(lage), lage)[0], umgebung.versuch_gewaehlt(lage.orte)
+    sagen('"alias" no longer changes anything. On M1 to M4 a value set by hand could turn off part of what HybridMac does against hangs of the graphics chip, and it stayed through every update.')
+    sagen('The next start uses WINMAC_M4_VIS_ALIAS=%s, %s.' % (
+        e['WINMAC_M4_VIS_ALIAS'], 'as "trial %s" sets it' % versuch if 'WINMAC_M4_VIS_ALIAS' in umgebung.versuch_schalter(versuch, lage) else 'the value for this Mac'))
     return 0
 
 
@@ -487,9 +479,9 @@ def parser():
     q = u.add_parser('game', help='show or choose your copy of the game')
     q.add_argument('path', nargs='?')
     q.set_defaults(los=spiel_waehlen)
-    q = u.add_parser('alias', help='for a test when the graphics chip hangs: 0 off, 1 everywhere, 2 only where it may be needed, 3 only where two addresses are used on the same bytes, auto what this Mac gets')
+    q = u.add_parser('alias', help='no longer changes anything, and says why')
     q.add_argument('value', choices=(*umgebung.ALIAS, 'auto'), nargs='?')
-    q.set_defaults(los=alias_waehlen)
+    q.set_defaults(los=alias_sagen)
     q = u.add_parser('hanglog', help='for someone whose graphics chip hangs now and then: the session log says where it stopped. on, off, or nothing to see what holds')
     q.add_argument('value', choices=('on', 'off'), nargs='?')
     q.set_defaults(los=hanglog)

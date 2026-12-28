@@ -431,15 +431,17 @@ def aufraeumen(orte, drin=False):
 def nachholen(orte):
     """Was frühere Läufe liegen ließen, weil der Mac ausging oder der Starter beendet wurde: Spielstand retten, dann aufräumen.
     Läufe mit Fehler ohne Log bleiben, aber nur die drei neuesten. Rückgabe: Ging der Mac mit "M3/M4 Experimental Shader Speedup" aus? Dann kam
-    die Wache nicht mehr dazu, es auszuschalten, und es geschieht hier. Und was frühere Fassungen auf M3 und M4 umstellten, kommt weg."""
+    die Wache nicht mehr dazu, es auszuschalten, und es geschieht hier. Und was frühere Fassungen auf M3 und M4 umstellten, kommt weg, auch ein selbst gewählter Wert."""
     ausgeschaltet = False
     frueher = [p for p in umgebung.alias_von_frueher(orte) if p.exists()]
+    selbst = umgebung.alias_datei(orte) in frueher
     for p in frueher:
         with contextlib.suppress(OSError):
             p.unlink()
-    if frueher and not umgebung.alias_gewaehlt(orte):
-        wache.sagen('After a dropout of the graphics chip an earlier version had changed a setting on this Mac (WINMAC_M4_VIS_ALIAS=0). '
-                    'With it the game could get slower and slower. It is back to the usual value now.', 'note')
+    if frueher:
+        wache.sagen(('WINMAC_M4_VIS_ALIAS had been set by hand on this Mac. On M1 to M4 such a value can turn off part of what HybridMac does against hangs of the graphics chip. ' if selbst else
+                     'After a dropout of the graphics chip an earlier version had changed a setting on this Mac (WINMAC_M4_VIS_ALIAS=0). '
+                     'With it the game could get slower and slower. ')+'It is back to the usual value now.', 'note')
     for alt in orte.laeufe.glob('.alt-*') if orte.laeufe.is_dir() else ():
         shutil.rmtree(alt, ignore_errors=True)
     laeufe = protokoll.unsere_laeufe(orte)

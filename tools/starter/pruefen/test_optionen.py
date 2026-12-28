@@ -1402,7 +1402,7 @@ class Werkstatt(unittest.TestCase):
                     ist += [json.dumps(kennung(u.bauen(dict(o.STANDARD, frame_generation=art), mac(ordner=ort))[0]), sort_keys=True) for art in arten]
                     redstone_legen(ort)
             self.assertEqual((len(ist), len(set(ist)), 'REDSTONE' in ist[-1]), (5, 1, False))
-            # Ebenso wenig, was der Chip fuer die Karte bekommt (umgebung.py, KARTE): Welcher Wert dort auch steht und was jemand mit "alias" waehlt, die Shader gelten weiter
+            # Ebenso wenig, was der Chip fuer die Karte bekommt (umgebung.py, KARTE): Welcher Wert dort auch steht, die Shader gelten weiter
             for n, werte in u.KARTE.items():
                 ohne = [{}]*(None in werte)
                 self.assertEqual(len({json.dumps(kennung(dict(x, WINMAC_GPU='metal')), sort_keys=True) for x in ohne+[{n: w} for w in (*'0123', u.ABGEBEN, u.WARTEN)]}), 1, n)
@@ -1437,7 +1437,7 @@ class Werkstatt(unittest.TestCase):
             self.assertIn('| `%s` | %s | ' % (n, ' | '.join('`%s`' % w if w else 'not set' for w in werte)), text)
 
     def test_gruppenzahlen(self):
-        """Wie ein Programm erfaehrt, wie viel es zu rechnen hat, haengt nur am Chip. Das gilt fuer jede Wahl, und kein "trial" und kein "alias" stellt es nebenbei um."""
+        """Wie ein Programm erfaehrt, wie viel es zu rechnen hat, haengt nur am Chip. Das gilt fuer jede Wahl, und kein "trial" stellt es nebenbei um."""
         n = 'WINMAC_METAL_DIRECT_INDIRECT_COMPUTE'
         for name, (_, familie, _, _) in MACS.items():
             soll = u.karte(familie).get(n, u.GRUND['grund'][n])
@@ -1445,7 +1445,7 @@ class Werkstatt(unittest.TestCase):
                 wahl = dict(o.STANDARD, raytracing=strahlen, fsr4='off')
                 self.assertEqual(u.bauen(wahl, mac(name))[0][n], soll, (name, strahlen))
                 for versuch, (schalter, *_) in u.VERSUCHE.items():
-                    with mock.patch.object(u, 'versuch_gewaehlt', lambda _, v=versuch: v), mock.patch.object(u, 'alias_gewaehlt', lambda _: '2'):
+                    with mock.patch.object(u, 'versuch_gewaehlt', lambda _, v=versuch: v):
                         self.assertEqual(u.bauen(wahl, mac(name))[0][n], schalter.get(n, soll), (name, strahlen, versuch))
 
     def test_haar_ohne_schloesser(self):
@@ -1461,44 +1461,34 @@ class Werkstatt(unittest.TestCase):
             self.assertTrue(e.get('WINMAC_HAIR_ATOMIC64', '0') == '0' or familie >= ab, name)
 
     def test_alias(self):
-        """Mit "alias" stellt ein Tester um, ohne eine Datei im Repo zu aendern; der naechste Start gilt, "auto" nimmt es zurueck."""
-        werk = u.karte(M3)['WINMAC_M4_VIS_ALIAS']
+        """"alias" setzte bis 2026-12-28-3 einen Wert, und der hielt jedes Update. Heute aendert das Wort nichts, legt nichts hin und sagt, warum, auch wenn der Wert von frueher noch daliegt"""
         with tempfile.TemporaryDirectory() as d:
-            pfade, lage = Path(d)/'neu/pfade.json', Lage(Orte({}, Path(d)/'neu'), dict(geraet=geraet('M4 16'), optionen={}))
-            wahl = dict(o.STANDARD, raytracing='off', fsr4='off')
-            def stelle(*wert):
+            ordner, wahl = Path(d)/'neu', dict(o.STANDARD, raytracing='off', fsr4='off')
+            ordner.mkdir()
+            lage = Lage(Orte({}, ordner), dict(geraet=geraet('M4 16'), optionen={}))
+            normal = u.bauen(wahl, lage)
+
+            def sagt(*wert):
                 aus = io.StringIO()
                 with mock.patch.object(starter.Lage, 'lesen', lambda *a, **k: lage), contextlib.redirect_stdout(aus):
-                    self.assertEqual(starter.main(['--pfade', str(pfade), 'alias', *wert]), 0)
-                e, a = u.bauen(wahl, lage)
-                return e['WINMAC_M4_VIS_ALIAS'], 'VIS_ALIAS=%s,' % e['WINMAC_M4_VIS_ALIAS'] in aus.getvalue(), 'you chose' in aus.getvalue(), any('alias auto' in s for s in u.unterschiede(lage, a))
-            self.assertEqual(stelle(), (werk, True, False, False))
-            for wert in '0123':
-                self.assertEqual(stelle(wert), (wert, True, True, True))
-                self.assertEqual(stelle(), (wert, True, True, True))
-            self.assertEqual(stelle('auto'), (werk, True, False, False))
-            self.assertEqual(stelle('auto'), (werk, True, False, False))
-            u.alias_datei(lage.orte).write_text('7')
-            self.assertEqual(stelle(), (werk, True, False, False))
-            # Was fruehere Fassungen nach einem Aussetzer der Karte hinlegten, zaehlt nicht mehr (lauf.py raeumt es weg)
-            for datei in u.alias_von_frueher(lage.orte):
-                datei.write_text('x')
-            self.assertEqual((stelle(), u.bauen(wahl, lage)[1]['vorsicht']), ((werk, True, False, False), None))
-            self.assertEqual((stelle('1'), u.bauen(wahl, lage)[1]['vorsicht']), (('1', True, True, True), 'own'))
-            # Was auf Probe steht, geht vor. Dann hat den Wert niemand gewaehlt, auch im Protokoll nicht, und der eigene ist nicht vergessen
-            for versuch, wert in (('one-address', '3'), ('alias', '2'), ('clean', '0'), ('no-wake', '1')):
+                    self.assertEqual(starter.main(['--pfade', str(ordner/'pfade.json'), 'alias', *wert]), 0)
+                return aus.getvalue()
+            for liegt in (None, *u.ALIAS):
+                if liegt:
+                    u.alias_datei(lage.orte).write_text(liegt+'\n')
+                da = {p.name: p.read_text() for p in ordner.iterdir()}
+                for wert in ((), *((w,) for w in (*u.ALIAS, 'auto'))):
+                    text = sagt(*wert)
+                    self.assertIn('"alias" no longer changes anything.', text)
+                    self.assertIn('WINMAC_M4_VIS_ALIAS=%s, the value for this Mac.' % u.karte(M3)['WINMAC_M4_VIS_ALIAS'], text)
+                    self.assertEqual((u.bauen(wahl, lage), {p.name: p.read_text() for p in ordner.iterdir()}), (normal, da), (liegt, wert))
+            for versuch, wert in (('one-address', '3'), ('alias', '2'), ('clean', '0')):        # was auf Probe steht, gilt weiter, und der Satz sagt es
                 u.versuch_datei(lage.orte).write_text(versuch)
-                vor, e, a = versuch != 'no-wake', *u.bauen(wahl, lage)
-                self.assertEqual((stelle('1'), a['vorsicht']), ((wert, True, not vor, True), None if vor else 'own'), versuch)
-                self.assertEqual([('goes first' in s) for s in u.unterschiede(lage, a) if 'alias auto' in s], [vor], versuch)
-            u.versuch_datei(lage.orte).write_text('one-address')
-            self.assertEqual(stelle('auto'), ('3', True, False, False))
-            u.versuch_datei(lage.orte).unlink()
-            self.assertEqual(stelle('auto'), (werk, True, False, False))
+                self.assertEqual(u.bauen(wahl, lage)[0]['WINMAC_M4_VIS_ALIAS'], wert)
+                self.assertIn('WINMAC_M4_VIS_ALIAS=%s, as "trial %s" sets it.' % (wert, versuch), sagt('1'))
             with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
-                stelle('4')
+                sagt('4')
 
-    @mock.patch.object(werkstatt, 'stand', ohne_werkstatt)
     def test_hanglog(self):
         """Aus ist die Umgebung Zeichen fuer Zeichen wie ohne, und das Fenster sagt nichts dazu. An kommen genau zwei Schalter dazu, wenn die Bruecke sie kennt, und Fenster,
         `check` und Benchmark sagen es. Ein Start bekommt dazu seinen eigenen Ordner, wenn die Bruecke auch den kennt"""
@@ -1577,18 +1567,19 @@ class Werkstatt(unittest.TestCase):
                 with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
                     sagt('speedlog', 'maybe')
 
-    def test_eigener_wert(self):
-        """Selbst gewaehlt aendert "alias" auf jedem Mac nur diesen einen Schalter"""
+    def test_selbst_gewaehlt_zaehlt_nicht_mehr(self):
+        """Ein Wert, den jemand mit einer Fassung bis 2026-12-28-3 selbst gesetzt hat, aendert auf keinem Mac mehr etwas: Umgebung und Angaben sind dieselben wie ohne ihn,
+        und auf M1 bis M4 gilt, was dort die Haenger beenden soll"""
         for (name, (_, familie, _, _)), strahlen in itertools.product(MACS.items(), ('on', 'off')):
             wahl = dict(o.STANDARD, raytracing=strahlen, fsr4='off')
             with tempfile.TemporaryDirectory() as d:
                 lage = mac(name, ordner=d)
-                normal, angaben = u.bauen(wahl, lage)
-                self.assertIsNone(angaben['vorsicht'])
+                normal = u.bauen(wahl, lage)
+                self.assertEqual((normal[0]['WINMAC_M4_VIS_ALIAS'], normal[0].get('WINMAC_METAL_ALIAS_OWN')), ('3', '1') if familie and familie < M5 else ('1', None), name)
                 for wert in u.ALIAS:
-                    u.alias_datei(lage.orte).write_text(wert)
-                    e, a = u.bauen(wahl, lage)
-                    self.assertEqual((e, a['vorsicht']), (dict(normal, WINMAC_M4_VIS_ALIAS=wert), 'own'), (name, strahlen))
+                    u.alias_datei(lage.orte).write_text(wert+'\n')
+                    self.assertEqual(u.bauen(wahl, lage), normal, (name, strahlen, wert))
+                    self.assertEqual([s for s in u.unterschiede(lage, normal[1]) if 'ALIAS' in s], [], name)
 
     def test_versuch(self):
         """Mit "trial" stellt ein Tester auf jedem Mac genau das um, was dabeisteht, der naechste Name ersetzt den vorigen,

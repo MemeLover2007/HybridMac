@@ -313,16 +313,12 @@ later the chip stood still for good, and the game was ended. A player with an M3
 **After a dropout nothing changes by itself.** Versions up to 2026-12-26-6 started the game with `0` from then on, and after a second dropout with more careful
 settings for ray tracing. With `0` the game got slower and slower on that M4 Max. If such a version left its mark on your Mac, the next start removes it and says so.
 
-To compare, you can choose a value yourself. It sets only this one variable, holds from the next start on, also for the app, and changes no file in this folder:
+**A value set by hand no longer counts.** Up to version 2026-12-28-3 `./Start.command alias 1` set this one variable, and it stayed through every update. So it went ahead of what a new
+version has for your Mac: with `1` every barrier asks again, and the main part of what version 2026-12-28-3 does against the hangs was off. Logs of two players had it. The next start removes
+such a value and says so. To compare, there are the trials below: `alias` sets `2` on an M3 or M4 and `1` on an M1 or M2, `one-address` sets `3` with one address for every byte (M1 to M4 have
+that anyway), and `clean` sets `0` and four other switches, some of which your Mac has anyway.
 
-```bash
-./Start.command alias 0        # or 1, 2, 3
-./Start.command alias          # says which value the next start uses
-./Start.command alias auto     # back to what this Mac gets
-```
-
-Shaders stay valid. The session log has a line a minute, `winmac_metal: barriers with ResourceAlias in 60 s`, with how many asked for it and how many did not. Its
-summary and the report say when the value was chosen by hand. If you report a hang, please send that log.
+The session log has a line a minute, `winmac_metal: barriers with ResourceAlias in 60 s`, with how many asked for it and how many did not. If you report a hang, please send that log.
 
 **To help us find the place**, turn on the hang log before you play:
 

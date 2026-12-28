@@ -569,7 +569,7 @@ class Weiter(Basis):
         self.assertEqual(json.loads((run/'Ende.json').read_text())['wache']['weiter'], 1)
         gelernt = kopie.gelernt_ordner(self.lage.orte, 1010)                 # danach ging es weiter wie sonst: Die neuen Shader bleiben, und das Protokoll auch
         self.assertEqual({p.name for p in gelernt.rglob('*') if p.is_file()}, {'early-pipelines.txt', 'neues', 'pipelines-delta-late-1-2.metallib'})
-        self.assertEqual(('alias auto' in str(zeilen), (self.w/'zustand/vis-alias-dropout').exists()), (False, False))      # das gibt es nur auf M3 und M4
+        self.assertEqual(('by hand' in str(zeilen), (self.w/'zustand/vis-alias-dropout').exists()), (False, False))      # das gibt es nur auf M3 und M4
         aus = self.rufen('logs', 'pack', '--json')[1]
         self.assertIn('Dropouts   1 of the graphics chip, the game went on\n', json.loads(aus)['summary']+'\n', aus)
         self.assertEqual([z.split('.')[0] for z in self.art(zeilen, 'log')], ['The graphics chip dropped out in this session, and the game went on'])
@@ -583,34 +583,30 @@ class Weiter(Basis):
             code, zeilen, run = self.starten('--m5-shaders', 'on', art=art)
             self.assertEqual((code, self.art(zeilen, 'hang')), (ende, []), zeilen)
             self.assertEqual([z.count('dropped out') for z in self.art(zeilen, wo)], [1])
-            self.assertEqual([str(zeilen).count(x) for x in ('It is off again now', 'alias auto', 'From now on')], [0, 0, 0])
+            self.assertEqual([str(zeilen).count(x) for x in ('It is off again now', 'by hand', 'From now on')], [0, 0, 0])
             e = json.loads((run/'env.json').read_text())
             ist.append((e['WINMAC_M4_VIS_ALIAS'], e['WINMAC_METAL_BOUNDS'], json.loads((self.w/'zustand/auswahl.json').read_text())['m5_shaders'],
                         sorted(p.name for p in (self.w/'zustand').glob('vis-alias*'))))
         self.assertEqual(ist, [('3', '0', 'on', [])]*4)
 
     def test_was_fruehere_fassungen_umstellten_kommt_weg(self):
-        """Lag noch eine Datei aus der Zeit da, als ein Aussetzer den Wert auf 0 stellte, ist sie nach dem naechsten Start weg, und ein Satz sagt es einmal.
-        Wer selbst gewaehlt hat, behaelt seinen Wert, und dann gibt es dazu nichts zu sagen"""
+        """Lag noch eine Datei aus der Zeit da, als ein Aussetzer den Wert auf 0 stellte, oder eine, in der jemand mit einer Fassung bis 2026-12-28-3 selbst einen Wert gesetzt hat:
+        Schon der naechste Start nimmt den Wert fuer den Chip, danach ist sie weg, und ein Satz sagt es einmal"""
         os.environ['WINMAC_PRUEFUNG_M4'] = '1'          # siehe bausteine.py
         self.addCleanup(os.environ.pop, 'WINMAC_PRUEFUNG_M4')
-        namen, gewaehlt = ('vis-alias-dropout', 'vis-alias-dropout-2'), self.w/'zustand/vis-alias'
+        namen = ('vis-alias-dropout', 'vis-alias-dropout-2', 'vis-alias')
 
         def start():
             code, zeilen, run = self.starten(art='weiter')         # danach bleibt der Ordner der Sitzung liegen, darin steht die Umgebung
             self.assertEqual(code, 0, zeilen)
-            return (json.loads((run/'env.json').read_text())['WINMAC_M4_VIS_ALIAS'], len([z for z in self.art(zeilen, 'note') if 'It is back to the usual value now' in z]),
+            return (json.loads((run/'env.json').read_text())['WINMAC_M4_VIS_ALIAS'], ['by hand' in z for z in self.art(zeilen, 'note') if 'It is back to the usual value now' in z],
                     [n for n in namen if (self.w/'zustand'/n).exists()])
         (self.w/'zustand').mkdir(exist_ok=True)
-        for liegt in (namen[:1], namen, namen[1:]):
+        for liegt in (namen[:1], namen[:2], namen[2:], namen):
             for n in liegt:
-                (self.w/'zustand'/n).touch()
-            self.assertEqual(start(), ('3', 1, []), liegt)
-        self.assertEqual(start(), ('3', 0, []))
-        for n in namen:
-            (self.w/'zustand'/n).touch()
-        gewaehlt.write_text('0')
-        self.assertEqual(start(), ('0', 0, []))
+                (self.w/'zustand'/n).write_text('1\n')
+            self.assertEqual(start(), ('3', ['vis-alias' in liegt], []), liegt)
+        self.assertEqual(start(), ('3', [], []))
 
     def test_versuch_gilt_im_spiel(self):
         """Was "trial" sagt, kommt beim Spiel an, und das Protokoll der Sitzung nennt es. Danach und nach "off" ist es wieder wie vorher. Mit "as-before" sind HDR und Anti-lag aus:

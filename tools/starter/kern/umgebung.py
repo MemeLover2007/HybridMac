@@ -254,27 +254,20 @@ ALIAS = ('0', '1', '2', '3') # was WINMAC_M4_VIS_ALIAS kann (metal-bridge.sh, m4
 
 
 def alias_datei(orte):
-    """Gibt es sie, steht darin, was jemand mit `starter.py alias` selbst gewaehlt hat. Sonst entscheidet der Chip."""
+    """Bis 2026-12-28-3 stand darin, was jemand mit `starter.py alias` selbst gewaehlt hatte. Das blieb bei jedem Update und ging dem vor, was eine neue Fassung fuer
+    diesen Mac vorsieht: Mit der 1 leerte wieder jede Schranke die Zwischenspeicher, und was 2026-12-28-3 gegen die Haenger auf M1 bis M4 tut, war aus. Heute liest sie niemand mehr."""
     return orte.ordner/'vis-alias'
 
 
-def alias_gewaehlt(orte):
-    try:
-        wert = alias_datei(orte).read_text(encoding='utf-8').strip()
-    except (OSError, ValueError):
-        return None
-    return wert if wert in ALIAS else None
-
-
 def alias_von_frueher(orte):
-    """Fassungen bis 2026-12-26-6 legten sie auf einem M3 oder M4 an, sobald die Karte ausgesetzt hatte, und starteten dort mit WINMAC_M4_VIS_ALIAS=0, beim zweiten Mal
+    """Was beim naechsten Start wegkommt (lauf.py): der selbst gewaehlte Wert (alias_datei) und zwei Dateien. Fassungen bis 2026-12-26-6 legten sie auf einem M3 oder M4 an, sobald die Karte ausgesetzt hatte, und starteten dort mit WINMAC_M4_VIS_ALIAS=0, beim zweiten Mal
     mit noch vorsichtigeren Werten. Auf einem M4 Max fiel das Spiel mit der 0 in einer Minute von 25 auf 8 Bilder je Sekunde. Heute stellt nach einem Aussetzer niemand
-    mehr etwas um, und beim naechsten Start kommen diese Dateien weg (lauf.py): Sonst faenge eine fruehere Fassung, zu der jemand zurueckgeht, wieder damit an."""
-    return [orte.ordner/('vis-alias-dropout'+n) for n in ('', '-2')]
+    mehr etwas um. Blieben sie liegen, faenge eine fruehere Fassung, zu der jemand zurueckgeht, wieder damit an."""
+    return [alias_datei(orte), *(orte.ordner/('vis-alias-dropout'+n) for n in ('', '-2'))]
 
 
 def stufe_text(stufe, schalter):
-    """Fuer Protokoll und Bericht: 'own' = der Wert ist selbst gewaehlt. Eine Zahl steht nur in Sitzungen von Fassungen bis 2026-12-26-6 (alias_von_frueher). '' = nichts davon"""
+    """Fuer Protokoll und Bericht: 'own' = der Wert war selbst gewaehlt, das ging bis 2026-12-28-3. Eine Zahl steht nur in Sitzungen von Fassungen bis 2026-12-26-6 (alias_von_frueher). '' = nichts davon"""
     return '' if stufe is None else '%s: WINMAC_M4_VIS_ALIAS=%s' % ('chosen by hand' if stufe == 'own' else 'step %d of 2' % stufe, schalter.get('WINMAC_M4_VIS_ALIAS', 'unknown'))
 
 
@@ -598,7 +591,6 @@ def bauen(wahl, lage, lauf=None):
         if not umstieg.hdr_gesehen(lage.orte).exists():
             e['WINMAC_HDR_HINT'] = '1'      # ein Mal sagt das Spiel selbst, wo man es einstellt
     e['WINMAC_SHADER_HINWEIS'] = '1'        # kleine Mitteilung, solange Shader gebaut werden, statt eines ganzen Bildschirms
-    eigener_wert = alias_gewaehlt(lage.orte)
     if familie(lage):
         e['WINMAC_METAL_GPU_FAMILY'] = str(familie(lage))
         if familie(lage) >= 1010:
@@ -609,7 +601,6 @@ def bauen(wahl, lage, lauf=None):
             e['WINMAC_METAL_BOUNDS'] = '0' if wahl['m5_shaders'] == 'on' else '1'
             e.setdefault('WINMAC_METAL_ATOMIC_ROOM', platz_dahinter(lage.geraet.get('ram_gib')))
     e = {n: w for n, w in {**e, **karte(familie(lage))}.items() if w is not None}
-    e['WINMAC_M4_VIS_ALIAS'] = eigener_wert or e['WINMAC_M4_VIS_ALIAS']
     orte_eintragen(e, wahl, lage, lauf, bruecke)
     e.update(zwischenbilder(wahl, lage))
     versuch = versuch_gewaehlt(lage.orte)       # nach allem, was ein Schalter sonst noch bekommt. Ohne Raytracing gibt es die zweite Schlange und seine Ecken nicht, und manches hat ein Mac ohnehin
@@ -623,7 +614,7 @@ def bauen(wahl, lage, lauf=None):
     pruefen(e, konsole, wahl['frame_generation'])
     return e, dict(konsole=konsole, fassung=wahl['version'], innen=gerechnet(e, konsole), ausgabe=o.AUSGABE[wahl['output']], ersatz=len(ersatz),
                    eigene_shader='WINMAC_NATIVE_MSL' in bruecke, paket='WINMAC_DXIL_PACK' in e, titel='WINMAC_TITLE_PROFILE' in e,
-                   korrekturen='WINMAC_CODE_FIXES' in e, jeder_controller='WINMAC_NATIVE_PADS' in e, vorsicht='own' if eigener_wert == e['WINMAC_M4_VIS_ALIAS'] else None, versuch=versuch+('' if versuch_shader(versuch, lage.orte) else NOCH_NICHT) if anders else '', hanglog=mit_hanglog(e), speedlog=mit_speedlog(e),
+                   korrekturen='WINMAC_CODE_FIXES' in e, jeder_controller='WINMAC_NATIVE_PADS' in e, versuch=versuch+('' if versuch_shader(versuch, lage.orte) else NOCH_NICHT) if anders else '', hanglog=mit_hanglog(e), speedlog=mit_speedlog(e),
                    fsr4_gemessen=messlauf.satz(lage.fsr4_gemessen()) if wahl['fsr4'] == 'on' else '')
 
 
@@ -660,9 +651,6 @@ def befehl(wahl, orte, konsole):
 def unterschiede(lage, angaben):
     """Was hier trotz gleicher Einstellung anders ist als in unseren Testfahrten."""
     saetze = [lage.ungeprueft()] if lage.ungeprueft() else []
-    if alias_gewaehlt(lage.orte):
-        saetze.append('You have set WINMAC_M4_VIS_ALIAS to %s yourself%s. "./Start.command alias auto" goes back to what this Mac gets.' % (
-            alias_gewaehlt(lage.orte), '' if angaben['vorsicht'] == 'own' else ', but what is on trial goes first'))
     saetze += [satz for satz in [versuch_satz(lage, angaben)] if satz]
     x = angaben['konsole'] == 'series-x'
     if lage.orte.da and not angaben['titel']:

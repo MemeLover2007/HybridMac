@@ -587,6 +587,7 @@ OBJC
     echo 'static void (*_Atomic zt_auch)(int, u64, double, double, int); static u64 zt_letzter(void) { return 0; } static void zt_zurueck(u64 nr, int ja) { (void)nr; (void)ja; }'
     cat "$root/tools/metal/bridge/handoff-gate.h" "$root/tools/metal/bridge/new-queue.h" "$root/tools/metal/bridge/ray-queue.h"
     cat <<'OBJC'
+static _Atomic int twin;                             // the command buffer of the next block came from an older one, whose report is not all done yet: m4_return_pair comes before nq_melde
 // As in the bridge, without the log and the times: an order of the main queue, or a block.
 static void m4_commit_cb(id al, id cb, u64 serial, int is_final, int had_fsr4, id keep_scratch, id keep_tlab, id keep_rt, int unres_rt, NSMutableArray *keep_arr, int prof_slot, int bb_slot)
 {
@@ -609,6 +610,7 @@ static void m4_commit_cb(id al, id cb, u64 serial, int is_final, int had_fsr4, i
         else if (is_final) nq_melde(serial, -1, 0);
     }];
     atomic_fetch_add(&cb_inflight, 1);
+    if (nq_block && atomic_exchange(&twin, 0)) { os_unfair_lock_lock(&nx_lock); nx_b[63].order = (__bridge const void *)cb; os_unfair_lock_unlock(&nx_lock); }
     hg_hand(nq_block ? (id)nq_queue : (id)m4_queue, cb, co);
 }
 OBJC
@@ -809,6 +811,18 @@ int main(int argc, char **argv)
         assert(!play(30, 2 * LONG) && !nx_made && nx_state == NX_WELL && ((Queue *)m4_queue)->stops && old->orders > old->done);
         ((Queue *)m4_queue)->stops = 0;
         assert(play(10, 3 * LONG) && through() && nx_made == 1);
+        old->stops = 0;
+
+        // The block it stops with has the command buffer of an older one, which is still in the list. It is found all the same.
+        begin(1);
+        assert(through());
+        old = rays();
+        nq_b[63] = (typeof(*nq_b)){ .serie = ~0ull, .wert = 1, .offen = 2, .platz = -1 };
+        nx_b[63].value = 1;
+        old->stops = twin = 1;
+        assert(play(10, 3 * LONG));
+        nq_b[63].offen = 0;
+        assert(!twin && through() && nx_made == 1);
         old->stops = 0;
 
         // The new one does nothing either: nothing is told and nothing is taken from the old one, so the game stands still as before, and goes on if that one does.

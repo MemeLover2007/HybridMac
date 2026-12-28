@@ -234,7 +234,9 @@ static int nx_instead(const struct hg_step *s) API_AVAILABLE(macos(26.0))
         os_unfair_lock_lock(&nx_lock);
         const int gone = atomic_load(&nx_gone) == (__bridge const void *)s->queue;
         place = -1;
-        if (s->kind == HG_HAND) for (int i = 0; i < 64; i++) if (nx_b[i].value && nx_b[i].order == (__bridge const void *)s->what) place = i;
+        // Of two the newer one: a command buffer may be in use again while the report of the block that had it before is not all done (m4_return_pair comes before nq_melde).
+        if (s->kind == HG_HAND) for (int i = 0; i < 64; i++)
+            if (nx_b[i].value && nx_b[i].order == (__bridge const void *)s->what && (place < 0 || nx_b[i].value > nx_b[place].value)) place = i;
         int kept = 0;
         if (!gone) {
             if (place >= 0) nx_b[place].given = 1;   // before it is: one that is given just as the queue is given up is a lost one, for the queue may run it at any time

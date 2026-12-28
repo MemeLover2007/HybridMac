@@ -28,7 +28,6 @@ static NSMutableSet *m4_nursery_live;
 static os_unfair_lock residency_lock = OS_UNFAIR_LOCK_INIT, m4_nursery_lock = OS_UNFAIR_LOCK_INIT;
 static id<MTLSharedEvent> nq_vor, nq_nach, m4_handoff_event, m4_pres_done_event;
 static u64 nq_vor_n, nq_nach_n, m4_handoff_val, m4_pres_done_val;
-static _Atomic u64 hg_in, hg_out;
 static u64 m4_ph_get(u64 h) { return h; }
 static uint32_t m4_cb_bb_ring;
 static int hf_auslastung(void) { return load; }
@@ -52,6 +51,7 @@ OBJC
     cat "$root/tools/metal/bridge/error-reason.h"
     sed -n '/^\/\/ ---- begin haenger_kopf/,/^\/\/ ---- end haenger_kopf/p' "$root/tools/macos/metal-bridge.sh"
     echo 'static void keep_resident(void) { }'
+    grep -E '^enum \{ HG_MAIN|^static const char \*const hg_name|^static _Atomic u64 hg_(in|orders|since)' "$root/tools/metal/bridge/handoff-gate.h"
     sed -n '/^\/\/ ---- begin haenger_waechter/,/^\/\/ ---- end haenger_waechter/p' "$root/tools/macos/metal-bridge.sh" |
         sed '/^\/\/ ---- begin auslastung/,/^\/\/ ---- end auslastung/d'
     cat <<'OBJC'
@@ -459,6 +459,23 @@ int main(void)
         order('i', 0, 0); order('4', 0, 0); picture('p', 0, 0, 1); order('i', 0, 0);
         load = 0;
         ended(play(60, 0), 10, 10.25, EMPTY);
+
+        // An order that the bridge still holds back (WINMAC_M4_HANDOFF_GATE) is open, but the GPU has not got it: the flight recorder says so, and what its row waits for.
+        begin();
+        while (orders) done(nil);
+        event.signaledValue = 7;
+        hf_zurueck(order('4', 0, 0), 1);
+        hg_in[HG_MAIN] = hg_out[HG_MAIN] + 5; hg_orders[HG_MAIN] = 1; hg_since[HG_MAIN] = now; hg_for[HG_MAIN] = 8; hg_at[HG_MAIN] = 7;
+        load = 0;
+        t = play(3, 0);
+        assert(!t && strstr(said, "NOCH NICHT bei der Karte, die Bruecke haelt ihn zurueck") && strstr(said, "noch nicht bei der Karte, main queue: 5 Handgriffe, davon 1 Auftraege; der vorderste wartet auf Meldung 8 seit"));
+        hg_in[HG_MAIN] = hg_out[HG_MAIN] = 0; hg_orders[HG_MAIN] = hg_since[HG_MAIN] = 0;
+        done(nil);
+        said[0] = 0;
+        order('4', 0, 0);                           // its place, used again, does not say it any more
+        assert(!hf_tab[open_orders[0]].halt);
+        t = play(3, 0);
+        assert(!t && strstr(said, "darf rechnen") && !strstr(said, "NOCH NICHT") && !strstr(said, "Handgriffe"));
 
         // It comes loose by itself after four seconds, as macOS gives up on a wait then, and again, and again: no end, also with 9.5 s.
         for (double loose = 4; loose < 10; loose += 5.5) {

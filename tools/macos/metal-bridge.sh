@@ -1241,14 +1241,17 @@ static void hw_fest_weg(id<MTLAllocation> a)
 // braucht: the present that has to be over before the GPU may begin it (value of m4_pres_done_event). naht: the same for the event of the other queue. byte, puffer, umbruch: the scratch its
 // structures need, the buffer it comes from, and how often that was begun anew. fenster: it puts a picture into the window; on the older queue 1 + the value of m4_handoff_event it has to wait for
 // before that, on the others 1. 0: it does not.
-struct hf_auftrag { _Atomic u64 seit; u64 nr, serie, bild, braucht, fenster, naht, byte, puffer; uint32_t ring, umbruch; int bb; int schlange; char art; };
+// halt: the bridge still holds it back, the GPU has not got it (handoff-gate.h).
+struct hf_auftrag { _Atomic u64 seit; u64 nr, serie, bild, braucht, fenster, naht, byte, puffer; uint32_t ring, umbruch; int bb; int schlange; _Atomic int halt; char art; };
 static struct hf_auftrag hf_tab[128];
 static _Atomic u64 hf_nr, hf_fertig, hf_fertig_ns, hf_bild, hf_hoch[3];   // hf_hoch: the highest number finished, by queue
 static __thread struct hf_zusatz { u64 naht, byte, puffer; uint32_t umbruch; } hf_dazu;   // for the hf_neu() that follows on this thread
 static _Atomic u64 hf_ohne;                         // the latest number that found no place in hf_tab, 0: none yet
+static __thread int hf_platz_neu = -1;              // the place hf_neu() found last on this thread, for the commit that follows
 static u64 hf_bau_byte, hf_bau_umbruch;             // under submit_lock: scratch taken since the last commit; the counter of new beginnings then
 static int hf_neu(char art, int schlange, u64 serie, int bb, uint32_t ring, u64 braucht, u64 fenster)
 {
+    hf_platz_neu = -1;
     if (!hf_an()) return -1;
     const struct hf_zusatz z = hf_dazu;
     hf_dazu = (struct hf_zusatz){0};
@@ -1259,12 +1262,15 @@ static int hf_neu(char art, int schlange, u64 serie, int bb, uint32_t ring, u64 
         if (!atomic_compare_exchange_strong(&p->seit, &leer, 1)) continue;
         p->nr = nr; p->serie = serie; p->bild = atomic_load(&hf_bild); p->braucht = braucht; p->fenster = fenster; p->ring = ring; p->bb = bb; p->schlange = schlange; p->art = art;
         p->naht = z.naht; p->byte = z.byte; p->puffer = z.puffer; p->umbruch = z.umbruch;
+        atomic_store_explicit(&p->halt, 0, memory_order_relaxed);
         atomic_store_explicit(&p->seit, now_ns(), memory_order_release);
-        return (int)((nr + i) & 127);
+        return hf_platz_neu = (int)((nr + i) & 127);
     }
     atomic_store(&hf_ohne, nr);
     return -1;                                      // 128 open: not watched
 }
+static int hf_letzter(void) { const int platz = hf_platz_neu; hf_platz_neu = -1; return platz; }
+static void hf_zurueck(int platz, int ja) { if (platz >= 0) atomic_store(&hf_tab[platz].halt, ja); }
 static _Atomic u64 hf_gut, hf_gut_ns;               // the highest number of the main queue that finished without an error, and when
 // The GPU has reported an error: bit 4 asks for the memory again, and the emergency brake counts from the first one on.
 static _Atomic u64 hf_fehler_ns, hf_fehler_serie;
@@ -1760,6 +1766,14 @@ static inline const uint8_t *m4_bmeta_cpu(u64 h) { return m4_bmeta[m4_bmeta_idx(
 static int m4_enabled;
 static id<MTL4CommandQueue> m4_queue API_AVAILABLE(macos(26.0));
 static id<MTL4CommandQueue> m4_present_queue API_AVAILABLE(macos(26.0));
+// All that the queues of Metal 4 get goes through these, submit_lock held: a wait that is not over yet is held back here with all behind it, instead of lasting on the GPU (handoff-gate.h).
+static void hg_wait(id queue, id<MTLSharedEvent> event, u64 value) API_AVAILABLE(macos(26.0));
+static void hg_tell(id queue, id<MTLSharedEvent> event, u64 value) API_AVAILABLE(macos(26.0));
+static void hg_hand(id queue, id<MTL4CommandBuffer> order, MTL4CommitOptions *options) API_AVAILABLE(macos(26.0));
+static void hg_reach(id queue, id<MTLResidencySet> set) API_AVAILABLE(macos(26.0));
+static void hg_picture(id queue, id<MTLDrawable> picture) API_AVAILABLE(macos(26.0));
+static void hg_show(id queue, id<MTLDrawable> picture, int least_ms) API_AVAILABLE(macos(26.0));
+static u64 hg_gives;
 static id<MTLFence> m4_fence;
 static id<MTLFence> m4_fence_comp;
 static id<MTLFence> m4_fence_r[2];
@@ -1816,7 +1830,7 @@ static int nq_platz(u64 serie)
 static void nq_haupt_wartet(void) API_AVAILABLE(macos(26.0))
 {
     if (!nq_offen) return;
-    [m4_queue waitForEvent:nq_nach value:nq_nach_n];
+    hg_wait(m4_queue, nq_nach, nq_nach_n);
     nq_offen = 0;
     nq_z_warte++;
 }
@@ -1928,7 +1942,7 @@ static int aw_warte(void) API_AVAILABLE(macos(26.0))
 {
     const int alle = aw_frei_n >= nq_nach_n;        // a value that has not been given out belongs to a block that was thrown away
     if (alle) nq_haupt_wartet();
-    else { [m4_queue waitForEvent:nq_nach value:aw_frei_n]; nq_z_warte++; }
+    else { hg_wait(m4_queue, nq_nach, aw_frei_n); nq_z_warte++; }
     aw_bis_n = alle ? nq_nach_n : aw_frei_n;
     os_unfair_lock_lock(&aw_lock);
     aw.warte++;
@@ -2219,7 +2233,7 @@ static int m4_pres_plane_multi_ok, m4_pres_plane_same_streak;
 static inline void m4_wait_present_on_q4(void) API_AVAILABLE(macos(26.0))
 {
     if (m4_pres_done_event && m4_q4_pres_waited < m4_pres_done_val) {
-        [m4_queue waitForEvent:m4_pres_done_event value:m4_pres_done_val];
+        hg_wait(m4_queue, m4_pres_done_event, m4_pres_done_val);
         m4_q4_pres_waited = m4_pres_done_val;
     }
     m4_pres_inflight_ov = 0;
@@ -3370,7 +3384,7 @@ static u64 m4_prepare_m3_handoff(void)
         nq_haupt_wartet();
         if (m4_q4_dirty) {
             nh_mine[++m4_handoff_val & 255] = 1;
-            [m4_queue signalEvent:m4_handoff_event value:m4_handoff_val];
+            hg_tell(m4_queue, m4_handoff_event, m4_handoff_val);
             m4_q4_dirty = 0;
         }
         if (m4_handoff_val > m4_m3_waited) {
@@ -3397,6 +3411,7 @@ static void m4_finish_m3_handoff(id<MTLCommandBuffer> cb)
     }];
     m4_m3_waited = v;
     m4_need_wait_m3 = 1;
+    hg_gives = v;
 }
 #include "handoff-gate.h"
 #else
@@ -6380,8 +6395,8 @@ static int m4_present_native_impl(id<MTLTexture> target, id<MTLTexture> plane, i
     if (drawable && (hw_an() & 16)) {
         id<MTLResidencySet> ls = drawable.layer.residencySet;
         if (ls && ls != hw_ebene) {
-            [m4_queue addResidencySet:ls];
-            if (m4_present_queue) [m4_present_queue addResidencySet:ls];
+            hg_reach(m4_queue, ls);
+            if (m4_present_queue) hg_reach(m4_present_queue, ls);
             hw_ebene = ls;
             fprintf(stderr, "winmac_metal: WINMAC_M4_RESID_WARTEN 16: die Bilder des Fensters (%lu Stueck, %.0f MiB) haengen an der Schlange\n", (unsigned long)ls.allocationCount, ls.allocatedSize / 1048576.0);
         }
@@ -6636,7 +6651,7 @@ static int m4_present_native_impl(id<MTLTexture> target, id<MTLTexture> plane, i
     if (hin_w >= 0) on_done = hinweis_flug(hin_w, on_done);
     m4_flush_residency("present-m4");
     if (m4_need_wait_m3) {
-        [m4_queue waitForEvent:m4_handoff_event value:m4_handoff_val];
+        hg_wait(m4_queue, m4_handoff_event, m4_handoff_val);
         m4_need_wait_m3 = 0;
     }
     if (drawable) pres_gezeigt(drawable, frame_num);
@@ -6728,17 +6743,12 @@ static int m4_present_native_impl(id<MTLTexture> target, id<MTLTexture> plane, i
     const int pace_ms = m4_present_pace_ms();
     if (decoupled) {
         u64 pv = ++m4_pres_val;
-        [m4_queue signalEvent:m4_pres_event value:pv];
-        [m4_present_queue waitForEvent:m4_pres_event value:pv];
-        [m4_present_queue waitForDrawable:drawable];
-        id<MTL4CommandBuffer> cbs[1] = { cb };
-        [m4_present_queue commit:cbs count:1 options:co];
-        [m4_present_queue signalDrawable:drawable];
-        if (pace_ms > 0 && [drawable respondsToSelector:@selector(presentAfterMinimumDuration:)])
-            [drawable presentAfterMinimumDuration:(CFTimeInterval)pace_ms * 0.001];
-        else
-            [drawable present];
-        [m4_present_queue signalEvent:m4_pres_done_event value:++m4_pres_done_val];
+        hg_tell(m4_queue, m4_pres_event, pv);
+        hg_wait(m4_present_queue, m4_pres_event, pv);
+        hg_picture(m4_present_queue, drawable);
+        hg_hand(m4_present_queue, cb, co);
+        hg_show(m4_present_queue, drawable, pace_ms);
+        hg_tell(m4_present_queue, m4_pres_done_event, ++m4_pres_done_val);
         if (m4_pres_ov_sync_on()) {
             m4_pres_inflight_ov = overlay ? overlay.gpuResourceID._impl : 0;
             m4_pres_inflight_ov_parent = (overlay && overlay.parentTexture) ? overlay.parentTexture.gpuResourceID._impl : 0;
@@ -6749,17 +6759,10 @@ static int m4_present_native_impl(id<MTLTexture> target, id<MTLTexture> plane, i
         atomic_fetch_add(&m4_pres_decouple_n, 1);
     } else {
         m4_wait_present_on_q4();
-        if (drawable) [m4_queue waitForDrawable:drawable];
-        id<MTL4CommandBuffer> cbs[1] = { cb };
-        [m4_queue commit:cbs count:1 options:co];
+        if (drawable) hg_picture(m4_queue, drawable);
+        hg_hand(m4_queue, cb, co);
         m4_q4_dirty = 1;
-        if (drawable) {
-            [m4_queue signalDrawable:drawable];
-            if (pace_ms > 0 && [drawable respondsToSelector:@selector(presentAfterMinimumDuration:)])
-                [drawable presentAfterMinimumDuration:(CFTimeInterval)pace_ms * 0.001];
-            else
-                [drawable present];
-        }
+        if (drawable) hg_show(m4_queue, drawable, pace_ms);
     }
     return 1;
 }
@@ -14331,7 +14334,9 @@ static void hf_flug(const struct hf_auftrag *o, int n, u64 t, int last, int alle
         for (int i = 0; i < n; i++) if (o[i].schlange == q) { offen++; if (!a || o[i].nr < a->nr) a = &o[i]; }
         if (!a) continue;
         alt[q] = a;
-        char darf[120] = "darf rechnen";
+        const int halt = atomic_load(&a->halt);
+        char darf[120];
+        snprintf(darf, sizeof darf, halt ? "worauf seine Schlange wartet, steht unten" : "darf rechnen");
         if (a->art == 'p') snprintf(darf, sizeof darf, "Anzeige");
         else if (a->fenster > m4_handoff_event.signaledValue + 1) snprintf(darf, sizeof darf, "WARTET auf Stelle %llu der Hauptschlange, gemeldet ist %llu", (unsigned long long)a->fenster - 1, (unsigned long long)m4_handoff_event.signaledValue);
         else if (q == 0 && a->braucht > hf_gezeigt()) snprintf(darf, sizeof darf, "WARTET auf Anzeige %llu, gezeigt ist %llu", (unsigned long long)a->braucht, (unsigned long long)hf_gezeigt());
@@ -14341,8 +14346,8 @@ static void hf_flug(const struct hf_auftrag *o, int n, u64 t, int last, int alle
             if (a->naht > da) snprintf(darf, sizeof darf, "WARTET auf Meldung %llu der anderen Schlange, gemeldet ist %llu", (unsigned long long)a->naht, (unsigned long long)da);
         }
 #endif
-        hf_sag("winmac_metal: FLUG %s: %d offen, aeltester Nr. %llu, Abgabe %llu, Art %c, Bild %llu, offen seit %.2f s, %s\n", hf_name[q], offen,
-               (unsigned long long)a->nr, (unsigned long long)a->serie, a->art, (unsigned long long)a->bild, (t - a->seit) / 1e9, darf);
+        hf_sag("winmac_metal: FLUG %s: %d offen, aeltester Nr. %llu, Abgabe %llu, Art %c, Bild %llu, offen seit %.2f s, %s%s\n", hf_name[q], offen,
+               (unsigned long long)a->nr, (unsigned long long)a->serie, a->art, (unsigned long long)a->bild, (t - a->seit) / 1e9, halt ? "NOCH NICHT bei der Karte, die Bruecke haelt ihn zurueck: " : "", darf);
         if (a->bb < 0 || a->bb > 63 || m4_cb_bb_ring - a->ring > 60) continue;   // no list, or written over since
         const struct m4_cb_blackbox *b = &m4_cb_bb[a->bb];
         hf_sag("winmac_metal: FLUG   Strukturen unten %u oben %u kopiert %u, Dreiecke ausgepackt %u, Positionen kopiert %u, Kopien %u, Gruppen %u und %u indirekt, "
@@ -14359,10 +14364,18 @@ static void hf_flug(const struct hf_auftrag *o, int n, u64 t, int last, int alle
     if (vv) hf_sag("winmac_metal: FLUG Reihenfolge: die Hauptschlange hat %llu von %llu Stellen vor einem Strahlenbau gemeldet, der Strahlenbau %llu von %llu Enden\n",
                    (unsigned long long)gv, (unsigned long long)vv, (unsigned long long)gn, (unsigned long long)vn);
 #endif
-    if (m4_handoff_event) hf_sag("winmac_metal: FLUG Reihenfolge: zwischen Metal 4 und den alten Schlangen sind %llu von %llu Stellen gemeldet, %llu von %llu Bildern sind gezeigt, %llu Auftraege der alten Schlange noch nicht abgegeben\n",
+    if (m4_handoff_event) hf_sag("winmac_metal: FLUG Reihenfolge: zwischen Metal 4 und den alten Schlangen sind %llu von %llu Stellen gemeldet, %llu von %llu Bildern sind gezeigt, %llu Auftraege der alten Schlange noch nicht bei der Karte\n",
                                  (unsigned long long)m4_handoff_event.signaledValue, (unsigned long long)__atomic_load_n(&m4_handoff_val, __ATOMIC_RELAXED),
                                  (unsigned long long)(m4_pres_done_event ? m4_pres_done_event.signaledValue : 0), (unsigned long long)__atomic_load_n(&m4_pres_done_val, __ATOMIC_RELAXED),
-                                 (unsigned long long)(atomic_load(&hg_in) - atomic_load(&hg_out)));
+                                 (unsigned long long)atomic_load(&hg_orders[HG_OLD]));
+    for (int r = 0; r < HG_ROWS; r++) {              // what WINMAC_M4_HANDOFF_GATE holds back
+        const u64 dort = atomic_load(&hg_out[r]), hier = atomic_load(&hg_in[r]), seit = atomic_load(&hg_since[r]);
+        if (hier <= dort) continue;
+        char worauf[120] = "nichts";
+        if (seit) snprintf(worauf, sizeof worauf, "Meldung %llu seit %.1f ms, gemeldet ist %llu", (unsigned long long)atomic_load(&hg_for[r]), t > seit ? (t - seit) / 1e6 : 0.0, (unsigned long long)atomic_load(&hg_at[r]));
+        hf_sag("winmac_metal: FLUG Reihenfolge: noch nicht bei der Karte, %s: %llu Handgriffe, davon %llu Auftraege; der vorderste wartet auf %s\n", hg_name[r], (unsigned long long)(hier - dort),
+               (unsigned long long)atomic_load(&hg_orders[r]), worauf);
+    }
     const u64 k = atomic_load(&hw_seit), g = atomic_load(&rw_seit), s = atomic_load(&rw_stand), w = hw_uhr();
     if (k) hf_sag("winmac_metal: FLUG Speicher: eine Anfrage laeuft seit %.1f ms: %llu Stueck, %.1f MiB, groesstes %.1f MiB (Puffer %llu, Bilder %llu, Halden %llu, Strukturen %llu)\n",
                   t > k ? (t - k) / 1e6 : 0.0, (unsigned long long)atomic_load(&hw_stueck), atomic_load(&hw_byte) / 1048576.0, atomic_load(&hw_gross) / 1048576.0,
@@ -14515,7 +14528,7 @@ static int hf_blick(struct hf_stand *s, u64 t, u64 w, int (*last)(void))
         if (von < 2) continue;
         struct hf_auftrag *p = &o[n];
         p->nr = hf_tab[i].nr; p->serie = hf_tab[i].serie; p->bild = hf_tab[i].bild; p->ring = hf_tab[i].ring; p->bb = hf_tab[i].bb; p->braucht = hf_tab[i].braucht; p->fenster = hf_tab[i].fenster;
-        p->schlange = hf_tab[i].schlange; p->art = hf_tab[i].art;
+        p->schlange = hf_tab[i].schlange; p->art = hf_tab[i].art; atomic_store_explicit(&p->halt, atomic_load(&hf_tab[i].halt), memory_order_relaxed);
         p->naht = hf_tab[i].naht; p->byte = hf_tab[i].byte; p->puffer = hf_tab[i].puffer; p->umbruch = hf_tab[i].umbruch;
         atomic_thread_fence(memory_order_acquire);
         if (atomic_load_explicit(&hf_tab[i].seit, memory_order_relaxed) != von) continue;   // finished meanwhile
@@ -14738,12 +14751,12 @@ static void m4_commit_cb(id<MTL4CommandAllocator> al, id<MTL4CommandBuffer> cb, 
     struct zt_warten zt_w = {0};
     if (!nq_block && m4_pres_done_event && m4_pres_done_val >= 2 && m4_q4_pres_waited < m4_pres_done_val - 1) {
         u64 want_pres = m4_pres_done_val - 1;
-        [m4_queue waitForEvent:m4_pres_done_event value:want_pres];
+        hg_wait(m4_queue, m4_pres_done_event, want_pres);
         m4_q4_pres_waited = zt_w.anzeige = want_pres;
     }
     if (!nq_block && m4_need_wait_m3) {
         zt_w.alt = m4_handoff_val;
-        [m4_queue waitForEvent:m4_handoff_event value:m4_handoff_val];
+        hg_wait(m4_queue, m4_handoff_event, m4_handoff_val);
         m4_need_wait_m3 = 0;
     }
     double cb_commit_t = tl_now();
@@ -14905,12 +14918,11 @@ static void m4_commit_cb(id<MTL4CommandAllocator> al, id<MTL4CommandBuffer> cb, 
     }];
     atomic_fetch_add(&cb_inflight, 1);
     atomic_store(&cb_last_commit_ns, now_ns());
-    id<MTL4CommandBuffer> cbs[1] = { cb };
     if (nq_block) {
-        [nq_queue commit:cbs count:1 options:co];
+        hg_hand(nq_queue, cb, co);
         return;
     }
-    [m4_queue commit:cbs count:1 options:co];
+    hg_hand(m4_queue, cb, co);
     m4_q4_dirty = 1;
 }
 
@@ -15008,10 +15020,10 @@ static int va_vorbei(const u64 *w, u64 von, u64 bis)
 static void nq_haupt_meldet(void) API_AVAILABLE(macos(26.0))
 {
     if (m4_need_wait_m3) {
-        [m4_queue waitForEvent:m4_handoff_event value:m4_handoff_val];
+        hg_wait(m4_queue, m4_handoff_event, m4_handoff_val);
         m4_need_wait_m3 = 0;
     }
-    [m4_queue signalEvent:nq_vor value:++nq_vor_n];
+    hg_tell(m4_queue, nq_vor, ++nq_vor_n);
 }
 // Commits a block whose encoder has ended.
 static void nq_block_ab(id<MTL4CommandAllocator> al, id<MTL4CommandBuffer> cb, id<MTLBuffer> keep_scratch, id<MTLBuffer> keep_tlab, id<MTLBuffer> keep_rt,
@@ -15021,19 +15033,19 @@ static void nq_block_ab(id<MTL4CommandAllocator> al, id<MTL4CommandBuffer> cb, i
     nq_z_block++;
     if (p < 0) {
         nq_haupt_wartet();
-        [m4_queue waitForEvent:nq_vor value:nq_vor_n];
+        hg_wait(m4_queue, nq_vor, nq_vor_n);
         m4_commit_cb(al, cb, 0, 0, 0, keep_scratch, keep_tlab, keep_rt, 0, keep_arr, prof_slot, bb_slot);
         nh_mine_nach[++nq_nach_n & 255] = 1;
-        [m4_queue signalEvent:nq_nach value:nq_nach_n];
-        [m4_queue waitForEvent:nq_nach value:nq_nach_n];
+        hg_tell(m4_queue, nq_nach, nq_nach_n);
+        hg_wait(m4_queue, nq_nach, nq_nach_n);
         nq_z_haupt++;
         return;
     }
     nh_mine_nach[++nq_nach_n & 255] = 0;
-    [nq_queue waitForEvent:nq_vor value:nq_vor_n];
+    hg_wait(nq_queue, nq_vor, nq_vor_n);
     nq_block_jetzt = p + 1;
     m4_commit_cb(al, cb, 0, 0, 0, keep_scratch, keep_tlab, keep_rt, 0, keep_arr, prof_slot, bb_slot);
-    [nq_queue signalEvent:nq_nach value:nq_nach_n];
+    hg_tell(nq_queue, nq_nach, nq_nach_n);
     nq_offen = 1;
 }
 // ---- end schlange.inc.m ----
@@ -15612,7 +15624,7 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
             nq_haupt_wartet(); \
             u64 _hv = ++m4_handoff_val; \
             nh_mine[_hv & 255] = 1; \
-            [m4_queue signalEvent:m4_handoff_event value:_hv]; \
+            hg_tell(m4_queue, m4_handoff_event, _hv); \
             m4_q4_dirty = 0; \
             m4_m3_waited = _hv; \
             (out_wait_val) = _hv; \
@@ -18730,7 +18742,7 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
                     // (do NOT touch m4_handoff_event or corrupt m4_m3_waited!).
                     nq_haupt_wartet();
                     u64 dv = ++m4_drain_val;
-                    [m4_queue signalEvent:m4_drain_event value:dv];
+                    hg_tell(m4_queue, m4_drain_event, dv);
                     static int spaet;
                     if (!hg_reached(m4_drain_event, dv, 5000000000ull) && spaet++ < 8)
                         fprintf(stderr, "winmac_metal: WINMAC_DRAIN_BEFORE: the GPU was not through after 5 s (the event is at %llu, it waits for %llu): the work goes on all the same\n",
@@ -18746,8 +18758,8 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
                     if (!m4_cut_event) m4_cut_event = [device newSharedEvent];
                     if (m4_cut_event) {
                         u64 cv = ++m4_cut_val;
-                        [m4_queue signalEvent:m4_cut_event value:cv];
-                        [m4_queue waitForEvent:m4_cut_event value:cv];
+                        hg_tell(m4_queue, m4_cut_event, cv);
+                        hg_wait(m4_queue, m4_cut_event, cv);
                         atomic_fetch_add(&m4_cb_split_cut_ev_n, 1);
                     }
                 }

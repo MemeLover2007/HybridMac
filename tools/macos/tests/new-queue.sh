@@ -12,6 +12,8 @@ trap 'rm -f "$tmp/check.m" "$tmp/check"; rmdir "$tmp"' EXIT
 #import <Metal/Metal.h>
 #include <assert.h>
 #include <dlfcn.h>
+#include <mach/mach.h>
+#include <mach/mach_time.h>
 #include <os/lock.h>
 #include <pthread.h>
 #include <stdatomic.h>
@@ -33,6 +35,7 @@ static u64 now_ns(void) { return clock_gettime_nsec_np(CLOCK_UPTIME_RAW); }
     for (u64 i = 0; i < ms * 20 && self.signaledValue < v; i++) usleep(50);
     return self.signaledValue >= v;
 }
+- (void)notifyListener:(id)listener atValue:(uint64_t)v block:(void (^)(id, uint64_t))block { (void)listener; (void)v; (void)block; }       // found by looking
 @end
 // A main queue: what it gets is done at once, or, when macOS has closed it, comes back with an error, and then it signals nothing either (`talks`: it does).
 @interface Queue : NSObject
@@ -43,6 +46,7 @@ static u64 now_ns(void) { return clock_gettime_nsec_np(CLOCK_UPTIME_RAW); }
 - (void)signalEvent:(Event *)e value:(uint64_t)v { if (!_closed || _talks) e.signaledValue = v; }
 - (void)waitForEvent:(Event *)e value:(uint64_t)v { while ((!_closed || _talks) && e.signaledValue < v) usleep(50); }
 - (void)addResidencySet:(id)set { [_sets addObject:set]; }
+- (void)commit:(const id *)orders count:(NSUInteger)n options:(id)options { void (^work)(Queue *) = orders[0]; work(self); }
 @end
 @interface Device : NSObject
 @end
@@ -59,7 +63,7 @@ static u64 nq_vor_n, nq_nach_n, m4_handoff_val, m4_pres_done_val, m4_pres_val, m
 static uint8_t nh_mine[256], nh_mine_nach[256];
 static int m4_need_wait_m3, nq_offen;
 static u64 m4_q4_pres_waited;
-static _Atomic u64 hg_in, hg_out;
+static id nq_queue, m4_present_queue;
 static u64 m4_ph_get(u64 h) { return h; }
 static uint32_t m4_cb_bb_ring;
 static int hf_auslastung(void) { return 60; }
@@ -86,7 +90,7 @@ OBJC
     cat "$root/tools/metal/bridge/error-reason.h"
     sed -n '/^\/\/ ---- begin haenger_kopf/,/^\/\/ ---- end haenger_kopf/p' "$root/tools/macos/metal-bridge.sh"
     echo 'static void keep_resident(void) { }'
-    sed -n '/^static int hg_reached(/,/^}/p' "$root/tools/metal/bridge/handoff-gate.h"
+    cat "$root/tools/metal/bridge/handoff-gate.h"
     sed -n '/^\/\/ ---- begin haenger_waechter/,/^\/\/ ---- end haenger_waechter/p' "$root/tools/macos/metal-bridge.sh" |
         sed '/^\/\/ ---- begin auslastung/,/^\/\/ ---- end auslastung/d'
     cat "$root/tools/metal/bridge/new-queue.h"
@@ -112,10 +116,8 @@ static u64 submission;
 static dispatch_queue_t second;                      // the second queue's blocks, one after the other
 static void order(void)                              // as m4_commit_cb: an order of the main queue and what its handler does
 {
-    if (m4_need_wait_m3) { [m4_queue waitForEvent:m4_handoff_event value:m4_handoff_val]; m4_need_wait_m3 = 0; }
-    if (nq_offen) { [m4_queue waitForEvent:nq_nach value:nq_nach_n]; nq_offen = 0; }
-    // The older queue and the second one are through with what they got, or this order begins too early.
-    if (!nh_closed && !((Queue *)m4_queue).closed) assert(m4_handoff_event.signaledValue == m4_handoff_val && nq_nach.signaledValue == nq_nach_n);
+    if (m4_need_wait_m3) { hg_wait(m4_queue, m4_handoff_event, m4_handoff_val); m4_need_wait_m3 = 0; }
+    if (nq_offen) { hg_wait(m4_queue, nq_nach, nq_nach_n); nq_offen = 0; }
     const int place = hf_neu('4', 0, submission, -1, 0, 0, 0);
     const u64 serial = submission;
     void (^handler)(id) = ^(id<MTL4CommitFeedback> f) {
@@ -125,14 +127,19 @@ static void order(void)                              // as m4_commit_cb: an orde
     if (nh_closed) {
         MTL4CommitOptions *co = nh_options(1);
         [co addFeedbackHandler:(MTL4CommitFeedbackHandler)handler];
-        [m4_queue commit:NULL count:1 options:co];
+        hg_hand(m4_queue, (id)@"", co);
         return;
     }
-    Queue *q = (Queue *)m4_queue;
-    if (q.closed) q.lost++; else q.done++;
-    WinMacClosedReport *f = [WinMacClosedReport new];
-    if (q.closed) f.error = [NSError errorWithDomain:MTL4CommandQueueErrorDomain code:1 userInfo:nil];
-    handler(f);
+    Event *const older_e = (id)m4_handoff_event, *const second_e = (id)nq_nach;
+    const u64 older_v = m4_handoff_val, second_v = nq_nach_n;
+    hg_hand(m4_queue, (id)^(Queue *q) {
+        // The older queue and the second one are through with what they got, or this order begins too early.
+        if (!q.closed) assert(older_e.signaledValue == older_v && second_e.signaledValue == second_v);
+        if (q.closed) q.lost++; else q.done++;
+        WinMacClosedReport *f = [WinMacClosedReport new];
+        if (q.closed) f.error = [NSError errorWithDomain:MTL4CommandQueueErrorDomain code:1 userInfo:nil];
+        handler(f);
+    }, nil);
 }
 // One submission: two orders, then the older queue's turn (it waits for them, and what follows waits for it), two more, and a block for the second queue every third time.
 static void submit(void)
@@ -140,7 +147,7 @@ static void submit(void)
     nh_look(++submission);
     order(); order();
     nh_mine[++m4_handoff_val & 255] = 1;
-    [m4_queue signalEvent:m4_handoff_event value:m4_handoff_val];
+    hg_tell(m4_queue, m4_handoff_event, m4_handoff_val);
     const int i = atomic_load(&older_in);
     assert(i < 4096);
     older[i].waits = m4_handoff_val;
@@ -150,27 +157,29 @@ static void submit(void)
     m4_need_wait_m3 = 1;
     order(); order();
     if (submission % 3 == 0) {
-        [m4_queue signalEvent:nq_vor value:++nq_vor_n];
+        hg_tell(m4_queue, nq_vor, ++nq_vor_n);
         const u64 mine = nq_vor_n, back = ++nq_nach_n;
         nh_mine_nach[back & 255] = 0;
         id<MTLSharedEvent> before = nq_vor, after = nq_nach;
         dispatch_async(second, ^{ while (before.signaledValue < mine) usleep(50); usleep(1000); after.signaledValue = back; });
         nq_offen = 1;
     } else if (submission % 7 == 0) {               // no room on the second queue: the block runs on the main one, which signals for it
-        if (nq_offen) [m4_queue waitForEvent:nq_nach value:nq_nach_n];
+        if (nq_offen) hg_wait(m4_queue, nq_nach, nq_nach_n);
         order();
         nh_mine_nach[++nq_nach_n & 255] = 1;
-        [m4_queue signalEvent:nq_nach value:nq_nach_n];
+        hg_tell(m4_queue, nq_nach, nq_nach_n);
         nq_offen = 1;
     }
     usleep(300);
 }
+static void rest(void) { assert(hg_through(3000000000ull)); }        // the main queue has got what is held back for it (WINMAC_M4_HANDOFF_GATE=2)
 static void begin(void)
 {
     static int thread;
     if (!second) second = dispatch_queue_create("second", DISPATCH_QUEUE_SERIAL);
     while (nq_vor.signaledValue < nq_vor_n) nq_vor.signaledValue = nq_vor_n;
     dispatch_sync(second, ^{ });
+    rest();
     m4_need_wait_m3 = nq_offen = 0;
     while (atomic_load(&older_out) != atomic_load(&older_in)) { if (m4_handoff_event.signaledValue < m4_handoff_val) m4_handoff_event.signaledValue++; usleep(100); }
     memset(hf_tab, 0, sizeof hf_tab);
@@ -187,11 +196,13 @@ static void begin(void)
     m4_fence = [device newFence];
     if (!thread) { pthread_t th; thread = !pthread_create(&th, NULL, older_thread, NULL); }
     for (int i = 0; i < 5; i++) submit();
+    rest();
     assert(((Queue *)m4_queue).done >= 20 && !nh_made);
 }
 static Queue *main_queue(void) { return (Queue *)m4_queue; }
 static void through(void)                            // the older queue has done everything it got, in the right order, and nobody waits any more
 {
+    rest();
     for (int i = 0; i < 4000 && atomic_load(&older_out) != atomic_load(&older_in); i++) usleep(500);
     dispatch_sync(second, ^{ });
     assert(atomic_load(&older_out) == atomic_load(&older_in));
@@ -212,6 +223,7 @@ int main(void)
             fence = (NSObject *)m4_fence;
             main_queue().closed = 1;
             for (int i = 0; i < 40; i++) submit();
+            rest();
             if (!times) { assert(!nh_made && queues == 1 && main_queue().lost >= 160 && atomic_load(&hf_abgewiesen) >= HF_NEUE); continue; }
             assert(nh_made == 1 && queues == 2 && main_queue().number == 2 && !main_queue().closed && main_queue().done >= 150 && !atomic_load(&hf_abgewiesen));
             assert((NSObject *)m4_fence != fence && m4_fence_comp && m4_fence_r[0] && m4_fence_r[1] && m4_ind_fence && m4_fence_as);
@@ -230,6 +242,7 @@ int main(void)
         older_slow = 5000;
         main_queue().closed = 1;
         for (int i = 0; i < 12; i++) submit();
+        rest();
         assert(nh_made == 1);
         through();
 
@@ -237,6 +250,7 @@ int main(void)
         begin();
         main_queue().closed = main_queue().talks = 1;
         for (int i = 0; i < 12; i++) submit();
+        rest();
         assert(nh_made == 1);
         through();
 
@@ -246,9 +260,11 @@ int main(void)
         for (int i = 0; i < 20; i++) {
             main_queue().closed = 1;
             order(); order(); order();
+            rest();
             main_queue().closed = 0;
             order();
             submit();
+            rest();
         }
         assert(!nh_made && queues == 1);
 
@@ -257,8 +273,10 @@ int main(void)
             begin();
             main_queue().closed = 1;
             order();
+            rest();                                  // only what is handed over after an error was reported counts
             const int running = hf_neu('4', 0, submission, -1, 0, 0, 0);
             for (int i = 0; i < 6; i++) order();
+            rest();
             const u64 from = now_ns();
             nh_look(++submission);
             assert(!nh_made && now_ns() - from >= NH_WAIT);
@@ -276,6 +294,7 @@ int main(void)
         bad = 1000;
         main_queue().closed = 1;
         for (int i = 0; i < 60; i++) submit();
+        rest();
         assert(nh_made == times && atomic_load(&hf_abgewiesen) >= HF_NEUE);
         struct hf_stand s = { .basis = 1 };
         assert(!hf_blick(&s, now_ns(), now_ns(), hf_auslastung));
@@ -286,6 +305,7 @@ int main(void)
         hf_fehler_zu = 1;
         main_queue().closed = 1;
         for (int i = 0; i < 12; i++) submit();
+        rest();
         assert(!nh_made);
 
         // The values of an event that two queues signal, more than 256 of them, and one that does not come.
@@ -301,6 +321,7 @@ int main(void)
         begin();
         submission = 8999;
         for (int i = 0; i < 30; i++) { submit(); usleep(2000); }
+        rest();
         assert(nh_made == 1 && !nh_closed && main_queue().number == 2 && main_queue().done >= 80);
         through();
         printf("ok: WINMAC_M4_NEW_QUEUE on\n");
@@ -316,3 +337,5 @@ export WINMAC_M4_RESID_WARTEN=5 WINMAC_M4_FLUG=1 WINMAC_M4_NOTBREMSE=6 WINMAC_M4
 run() { "$tmp/check" 2> "$tmp/said" || { tail -n 20 "$tmp/said"; rm -f "$tmp/said"; exit 1; }; rm -f "$tmp/said"; }
 run
 WINMAC_M4_NEW_QUEUE=2 run
+WINMAC_M4_NEW_QUEUE=2 WINMAC_M4_HANDOFF_GATE=2 run
+WINMAC_M4_HANDOFF_GATE=2 run

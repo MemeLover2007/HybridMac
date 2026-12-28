@@ -109,10 +109,10 @@ class Belege(unittest.TestCase):
                 if not tief:
                     return text[ab:k+1]
         rumpf = lambda name: block(re.search(r'(?m)^static void %s\([^;{]*\)\s*\{' % name, text).start())
-        stumm, stellen = [], [*re.finditer(r'\[(\w*(?:cb\w*|commands)) commit\]|\[\w*queue commit:|\bhg_commit\((?!id<)(\w+),', text)]
+        stumm, stellen = [], [*re.finditer(r'\[(\w*(?:cb\w*|commands)) commit\]|\[\w*queue commit:|\bhg_commit\((?!id<)(\w+),|\bhg_hand\(\w*queue, \w+, (\w+)\)', text)]
         for m in stellen:
-            name = m[1] or m[2] or 'co'
-            neu = [h.start() for h in re.finditer(r'\b%s = \[(?:\w+ commandBuffer|MTL4CommitOptions new)|\b_pre_cb = commands' % name, text[:m.start()])]
+            name = m[1] or m[2] or m[3] or 'co'
+            neu = [h.start() for h in re.finditer(r'\b%s = \[(?:\w+ commandBuffer|MTL4CommitOptions new)|\b%s = nh_options\(|\b_pre_cb = commands' % (name, name), text[:m.start()])]
             ab = neu[-1] if neu else 0          # ab hier gehoert alles zu genau diesem Auftrag
             sagt = ''.join(block(h.start()) for h in re.finditer(r'\[%s add(?:Completed|Feedback)Handler:' % name, text) if ab < h.start() < m.start())
             for helfer in ('tm_alt', 'fg_count'):       # die beiden haengen den Melder selbst an

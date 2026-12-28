@@ -132,6 +132,7 @@ static void nh_look(u64 submission) API_AVAILABLE(macos(26.0))
         if (now_ns() - from > NH_WAIT) { later = now_ns() + NH_WAIT; return; }           // it still has work: that may be done yet
         usleep(100);
     }
+    if (!hg_through(NH_WAIT)) { later = now_ns() + NH_WAIT; return; }                    // waits and signals for it that are held back here (handoff-gate.h)
     const u64 lost = atomic_load(&hf_abgewiesen);
     if (lost < NH_AFTER) return;                                                         // and it was
     id<MTL4CommandQueue> q = m4_new_queue_with_qos("winmac.m4.main");

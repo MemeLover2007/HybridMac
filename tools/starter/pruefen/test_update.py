@@ -2007,6 +2007,35 @@ class Aufruf(unittest.TestCase):
         for danach, x in zip(alle, alle[1:]):
             self.assertEqual((update.liste_von(update.REPO, danach['before'])[0]['id'], git(update.REPO, 'rev-list', '--count', 'HEAD..'+danach['before'])), (update.lang(x['id']), '0'))
 
+    @unittest.skipUnless(ALTE, 'this copy does not have the versions of before in its history')
+    def test_was_veroeffentlicht_ist_bleibt(self):
+        """`before` und `withdrawn` kommen auch in Eintraege, die schon veroeffentlicht sind. Sonst aendert sich an ihnen nie etwas. Und jede Version von damals liest die Liste mit
+        ihrem eigenen Code so, als gaebe es die beiden nicht: Ihr Fenster nennt nur, was nach ihr kam, und nichts zum zweiten Mal"""
+        ohne = lambda x: {n: w for n, w in x.items() if n not in ('before', 'withdrawn')}
+        heute = {x['id']: x for x in json.loads((update.REPO/update.NEUES).read_text(encoding='utf-8'))['updates']}
+        morgen = [dict(id='2099-01-01', before='f'*40, changes=[dict(text='New tomorrow.', chips=['M4'])]), *(dict(x, withdrawn='It was bad.') for x in heute.values())]
+        tun = ('import json, sys, types\nfrom pathlib import Path\nrepo = Path(sys.argv[1])\nsys.path[:0] = [str(repo/"tools/update"), str(repo/"tools/starter")]\n'
+               'import update\nfrom kern import popups\nfor commit in sys.argv[2:]:\n    neu = update.dazugekommen(repo, commit)\n'
+               '    print(json.dumps([[x["id"] for x in neu], popups.update(types.SimpleNamespace(chip="Apple M4 Max", familie=1009), dict(updates=neu, subjects=["a commit"]))]))\n')
+        for version in (v for v in ALTE if v not in OHNE_LISTE):
+            with self.subTest(version), tempfile.TemporaryDirectory() as d:
+                repo, commits = Path(d).resolve(), []
+                sp.run(['/usr/bin/tar', '-x', '-C', d], check=True, input=sp.run(['/usr/bin/git', '-C', str(update.REPO), 'archive', version, 'tools'], capture_output=True, check=True).stdout)
+                seine = json.loads((repo/update.NEUES).read_text(encoding='utf-8'))['updates']
+                self.assertEqual([*map(ohne, seine)], [ohne(heute[x['id']]) for x in seine])
+                git(repo, 'init', '-q')
+                git(repo, 'add', '-A', '-f')
+                git(repo, 'commit', '-q', '-m', version)
+                for liste in (morgen, [*map(ohne, morgen)]):
+                    (repo/update.NEUES).write_text(json.dumps(dict(v=1, updates=liste)), encoding='utf-8')
+                    git(repo, 'commit', '-q', '-a', '-m', 'morgen')
+                    commits.append(git(repo, 'rev-parse', 'HEAD'))
+                    git(repo, 'reset', '-q', '--hard', 'HEAD~1')
+                r = sp.run([sys.executable, '-I', '-B', '-c', tun, d, *commits], capture_output=True, text=True, timeout=60)
+                mit, wie_frueher = map(json.loads, r.stdout.splitlines() or self.fail(r.stderr))
+                self.assertEqual((mit, mit[0]), (wie_frueher, [update.lang(x['id']) for x in morgen if x['id'] not in {y['id'] for y in seine}]))
+                self.assertEqual((mit[1]['points'][0], {c['text'] for x in seine for c in x['changes']}.intersection(mit[1]['points'])), ('New tomorrow.', set()))
+
     def test_status_ohne_netz(self):
         with tempfile.TemporaryDirectory() as d:
             aus = io.StringIO()

@@ -13,12 +13,9 @@
 set -eu
 root="$(cd "$(dirname "$0")/../../.." && pwd)"
 tmp="$(mktemp -d "${TMPDIR:-/tmp}/hybridmac-alias.XXXXXX")"
-trap 'rm -f "$tmp/check.m" "$tmp/check" "$tmp/ausgabe"; rmdir "$tmp"' EXIT
+trap 'rm -f "$tmp/check" "$tmp/ausgabe"; rmdir "$tmp"' EXIT
 
-{
-    sed -n "/<<'OBJC'\$/,/^OBJC\$/p" "$root/tools/macos/metal-bridge.sh" | sed '1d;$d'
-    cat <<'TEST'
-
+"$root/tools/macos/tests/with-bridge.sh" "$tmp/check" <<'TEST'
 #include <sys/mman.h>
 static NSString *const PROGRAMS = @R"MSL(
 #include <metal_stdlib>
@@ -244,10 +241,6 @@ int main(int argc, char **argv)
     return all_narrow ? !(wrong && bad_random) : wrong || bad_random;
 }
 TEST
-} > "$tmp/check.m"
-
-xcrun clang -arch arm64 -O1 -mmacosx-version-min=26.0 -fobjc-arc -w -I"$root/tools/metal/bridge" "$tmp/check.m" "$root/tools/macos/dualsense.m" -o "$tmp/check" \
-    -framework Metal -framework MetalFX -framework QuartzCore -framework Foundation -framework AppKit -framework GameController -framework CoreHaptics -framework IOKit -lz
 
 # The Metal switches a game starts with.
 schalter() {

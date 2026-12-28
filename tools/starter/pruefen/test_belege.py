@@ -87,6 +87,20 @@ class Belege(unittest.TestCase):
         null = re.search(r'(?s)These are `0`:(.*?)\. ', absatz)[1]
         self.assertEqual([n for n, w in u.DAVOR.items() if n not in ('WINMAC_DRAIN_BEFORE', u.SCHRITTE, 'WINMAC_FSR4_WAYS') and '`%s=%s`' % (n, w) not in absatz and not (w == '0' and '`%s`' % n in null)], [])
 
+    def test_welcher_chip_was_bekommt(self):
+        """Neben manchem Wert steht in docs/tuning.md auch noch einmal, welche Chips ihn bekommen. Wer KARTE aendert, vergisst solche Stellen leicht"""
+        tuning = (REPO/'docs/tuning.md').read_text(encoding='utf-8')
+        wer = {'M1 and M2': (1, 0, 0), 'M3 and M4': (0, 1, 0), 'M5 and newer chips': (0, 0, 1), 'M1 to M4': (1, 1, 0), 'M3 and newer': (0, 1, 1), 'M1, M2, M5 and newer chips': (1, 0, 1)}
+        bekommt = lambda name, wert: tuple(int((u.VON_SELBST.get(name) if w is None else w) == wert) for w in u.KARTE[name])
+        abschnitt = lambda name: re.search(r'(?ms)^### [^\n]*`%s`[^\n]*\n(.*?)(?=^##)' % name, tuning)[1]
+        stellen = [(name, *x) for name in ('WINMAC_METAL4_TBDR_OVERLAP', 'WINMAC_HAIR_ATOMIC64') for x in re.findall(r'(?m)^\| `(\d)` \|.*\| (M\d[^|]*) \|$', abschnitt(name))]
+        stellen += [('WINMAC_M4_VIS_ALIAS', *x) for x in re.findall(r'(?m)^\| `(\d)` \|.*?(M\d[^|.]*?) (?:still )?get\b', abschnitt('WINMAC_M4_VIS_ALIAS'))]
+        stellen += re.findall(r'`(WINMAC_\w+)=([^`]+)` \(what (.*?) gets?\)', tuning)
+        stellen += [('WINMAC_DRAIN_BEFORE', u.ABGEBEN if x == 'with' else u.WARTEN, y) for x, y in re.findall(r'(?m)^\| (with|without) `:cut`[^|]*\|.*\| (M\d[^|]*) \|$', abschnitt('WINMAC_DRAIN_BEFORE'))]
+        self.assertEqual(len(stellen), 10)
+        for name, wert, chips in stellen:
+            self.assertEqual(wer[chips], bekommt(name, wert), (name, wert, chips))
+
     def test_dateien_zu_einem_haenger(self):
         """Was die Bruecke zu einem Haenger schreibt, heisst so, wie der Starter es sucht (lauf.hang_dateien, protokoll.haenger), und was das Spiel seinen Programmen mitgab, steht nur an der einen Stelle,
         an der er es herausnimmt: am Ende einer Zeile, die mit "call" beginnt. Wer hier etwas aendert, muss dort nachsehen"""

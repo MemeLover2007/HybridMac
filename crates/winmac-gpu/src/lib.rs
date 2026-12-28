@@ -681,7 +681,8 @@ pub use metal::poolheap::{
     LAZY_PAGES as ALIAS_POOL_LAZY_PAGES, MappedPages as AliasPoolPages,
     lazy_pages as alias_pool_lazy_pages, lazy_section as alias_pool_lazy_section,
     mach_vm_section as alias_pool_mach_vm_section, mach_vm_slice_bytes as alias_pool_mach_vm_slice_bytes,
-    mapped_pages_from as alias_pool_pages_from, reservation as alias_pool_reservation,
+    mapped_pages_from as alias_pool_pages_from, own_at as alias_pool_own_at, own_reserved as alias_pool_own_reserved,
+    reservation as alias_pool_reservation,
 };
 // mac: `WINMAC_MEMORY_KINDS`.
 pub use memory_kinds::{on as memory_kinds, region as memory_kind_region};

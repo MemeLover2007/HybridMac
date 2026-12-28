@@ -1550,16 +1550,23 @@ pub(crate) fn homes() -> (usize, usize) {
     all.fold((0, 0), |(n, bytes), h| (n + 1, bytes + h.to - h.from))
 }
 
-/// The steps `[from, to)` runs over, if they are several that follow each other, each a commit's own buffer: the first one's
-/// start and the last one's end.
+/// Whether a span may be the one address of what lies in `w`: a commit's own buffer. With `WINMAC_METAL_ALIAS_OWN` also a view
+/// of physical pages: the title shows such pages at one place after the other in its alias pool, and there it has memory of
+/// its own then. (Pages it does show twice have the section's address at the other place, and [`super::given`] knows of both.)
+fn takes_home(w: &Wrap) -> bool {
+    w.owned || super::poolheap::own()
+}
+
+/// The steps `[from, to)` runs over, if they are several that follow each other and all [`takes_home`]: the first one's start
+/// and the last one's end.
 fn steps_under(map: &BTreeMap<usize, Wrap>, from: usize, to: usize) -> Option<(usize, usize)> {
-    let (&first, w) = map.range(..=from).next_back().filter(|&(&s, w)| from - s < w.len && w.owned)?;
+    let (&first, w) = map.range(..=from).next_back().filter(|&(&s, w)| from - s < w.len && takes_home(w))?;
     let mut end = first + w.len;
     if end >= to {
         return None;
     }
     while end < to {
-        end += map.get(&end).filter(|w| w.owned)?.len;
+        end += map.get(&end).filter(|w| takes_home(w))?.len;
     }
     Some((first, end))
 }
@@ -1672,7 +1679,7 @@ fn adopt(map: &BTreeMap<usize, Wrap>, from: usize, to: usize, va: usize, p: &Pla
 /// the buffer's home (made, if it has none yet), or in the step, beside one. With the addresses the answer holds for. Under
 /// `WRAPS`' lock (`map`).
 fn home(map: &BTreeMap<usize, Wrap>, va: usize, len: usize, buffer: Option<(u64, u64)>) -> Option<(Place, (u64, u64))> {
-    let (&first, w) = map.range(..=va).next_back().filter(|&(&s, w)| va - s < w.len && w.owned)?;
+    let (&first, w) = map.range(..=va).next_back().filter(|&(&s, w)| va - s < w.len && takes_home(w))?;
     let end = va.checked_add(len.max(1))?;
     let (from, to) = match buffer {
         Some((start, len)) if len <= longest_home() as u64 => (start as usize, (start + len) as usize),
@@ -2824,6 +2831,18 @@ pub(crate) fn wrap(at: usize, len: usize) {
 pub(crate) fn wrap_step(at: usize, len: usize, lazy: bool) {
     let Some(m) = super::metal() else { return };
     wrap_range(m, at, len, 0, lazy && lazy_residency());
+}
+
+/// mac (`WINMAC_METAL_ALIAS_OWN`, [`super::poolheap::own`]): the title's alias pool `[at, at + len)`, committed whole, as steps
+/// that are resident once used, like those of a large commit ([`wrap`]), whatever `WINMAC_METAL_LAZY_RESIDENCY` says: most of
+/// it is never used.
+pub(crate) fn wrap_own(at: usize, len: usize) {
+    let Some(m) = super::metal() else { return };
+    const STEP: usize = 4 << 20;
+    SPLIT.lock().unwrap_or_else(|e| e.into_inner()).insert(at, len);
+    for (from, bytes) in steps_of_commit(at, len, STEP) {
+        wrap_range(m, from, bytes, 0, true);
+    }
 }
 
 /// mac (`crate::pager`): whether the wrap that starts at `at` is one, and

@@ -371,6 +371,8 @@ WARTEN = ABGEBEN.partition(':')[0]
 # HAIR_ATOMIC64  Haar, Blaetter und Zaeune behalten je Bildpunkt den naechsten Wert. Unsere Programme stellten sich dafuer je Bildpunkt vor einem Schloss an, und Apple sagt auf keinem Chip
 #                vor dem M6 zu, dass so eine Schlange weiterkommt. Auf M4 Max gaben dort in 8 von 10 Protokollen Programme auf. Im urspruenglichen Projekt stand ein M3 Max damit 5 bis 20 s
 #                still, ohne die Schloesser hoechstens 0,55 s. Ab M3 nimmt unser Programm den Befehl der Karte dafuer (hair_atomic.rs), das Ergebnis ist dasselbe
+# HANDOFF_GATE   Keine Schlange der Karte wartet dort mehr auf eine andere: Die Bruecke haelt zurueck, was noch nicht darf. Vorher warteten ab und zu zwei aufeinander, und das Bild
+#                stand rund vier Sekunden
 KARTE = {
     #                                        M1, M2   M3, M4   M5, M6
     'WINMAC_METAL_DIRECT_INDIRECT_COMPUTE': ('1',     '1',     '1'),
@@ -379,7 +381,7 @@ KARTE = {
     'WINMAC_METAL4_TBDR_OVERLAP':           ('0',     '0',     '1'),
     'WINMAC_M4_SHADOW_OVERLAP':             ('2',     '2',     '2'),
     'WINMAC_HAIR_ATOMIC64':                 (None,    '1',     '1'),
-    'WINMAC_M4_HANDOFF_GATE':               ('1',     '1',     '1')}
+    'WINMAC_M4_HANDOFF_GATE':               ('2',     '2',     '2')}
 
 
 def karte(familie):
@@ -408,8 +410,9 @@ DAVOR = {'WINMAC_M4_VIS_ALIAS': '2', 'WINMAC_DRAIN_BEFORE': ABGEBEN, 'WINMAC_MET
 VERSUCHE = {
     'wait': ({'WINMAC_DRAIN_BEFORE': WARTEN}, 'twice a frame the processor waits until the graphics chip has done everything it was given so far', 'about 1 ms a frame'),
     'no-wait': ({'WINMAC_DRAIN_BEFORE': ABGEBEN}, 'the processor does not wait for the graphics chip twice a frame', 'nothing, it saves about 1 ms a frame'),
+    # Mit WINMAC_M4_HANDOFF_GATE=2 haelt die Bruecke zurueck, was danach kommt, statt dass die Karte wartet. Die Kosten sind gerechnet: zwei Uebergaben mehr je Bild
     'wait-gpu': ({'WINMAC_DRAIN_BEFORE': ABGEBEN, 'WINMAC_M4_K_DRAIN_EVENT': '1'},
-                 'twice a frame the graphics chip itself waits until it has done everything it was given so far, and not the processor', 'nothing we could measure'),
+                 'twice a frame the graphics chip gets nothing new in its main queue until it has done what it had there, and the processor goes on', 'up to about 0.4 ms a frame'),
     'one-queue': ({'WINMAC_M4_RT_QUEUE2': '0'}, 'the ray tracing structures are built in the same queue as the rest of the frame, not in a second one', 'about 0.9 ms a frame'),
     'full-waits': ({'WINMAC_METAL4_TBDR_OVERLAP': '0'}, 'all of a pass waits for the ones ahead of it, not only its pixels', None),
     'part-waits': ({'WINMAC_METAL4_TBDR_OVERLAP': '1'}, 'many passes wait for the one ahead of them only with their pixels, as up to version 2026-12-28',

@@ -462,7 +462,8 @@ class Alle(unittest.TestCase):
             self.assertEqual(e.pop('WINMAC_M4_LODBIAS', None), '1' if familie >= M5 else None, name)       # ab M5: Texturen so scharf, wie das Spiel sie will
             self.assertEqual(e.pop('WINMAC_METAL_ATOMIC_ROOM', None), None if familie >= M5 else platz(gb), name)
             self.assertEqual({n: e.pop(n, None) for n in u.KARTE}, u.karte(familie), name)
-            e.update({n: grund[n] for n in u.KARTE if n in grund}, WINMAC_METAL_DIRECT_INDIRECT_COMPUTE='2')
+            self.assertEqual(u.karte(familie)['WINMAC_M4_HANDOFF_GATE'], '2', name)        # ueberall: keine Schlange wartet auf der Karte auf eine andere. Fuer die Shader zaehlt der Schalter nicht (kern.py, NUR_FAHRT)
+            e.update({n: grund[n] for n in u.KARTE if n in grund}, WINMAC_METAL_DIRECT_INDIRECT_COMPUTE='2', WINMAC_M4_HANDOFF_GATE='1')
             e = {n: 'Ort' if v[:2] == 'Z:' or v.startswith('/') else v for n, v in e.items() if n not in ('USER', 'LOGNAME')}
             self.assertEqual((len(e), int(hashlib.sha256(json.dumps(e, sort_keys=True).encode()).hexdigest(), 16) % 99991), soll, (name, privat, wahl))
 

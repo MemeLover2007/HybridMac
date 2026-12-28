@@ -35,7 +35,6 @@ static u64 now_ns(void) { return clock_gettime_nsec_np(CLOCK_UPTIME_RAW); }
     for (u64 i = 0; i < ms * 20 && self.signaledValue < v; i++) usleep(50);
     return self.signaledValue >= v;
 }
-- (void)notifyListener:(id)listener atValue:(uint64_t)v block:(void (^)(id, uint64_t))block { (void)listener; (void)v; (void)block; }       // found by looking
 @end
 // A main queue: what it gets is done at once, or, when macOS has closed it, comes back with an error, and then it signals nothing either (`talks`: it does).
 @interface Queue : NSObject

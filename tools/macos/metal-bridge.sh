@@ -1774,7 +1774,7 @@ static void hg_reach(id queue, id<MTLResidencySet> set) API_AVAILABLE(macos(26.0
 static void hg_picture(id queue, id<MTLDrawable> picture) API_AVAILABLE(macos(26.0));
 static void hg_show(id queue, id<MTLDrawable> picture, int least_ms) API_AVAILABLE(macos(26.0));
 static u64 hg_gives;
-static _Atomic(const void *) hg_handing;
+static int hg_committing(id order);
 static id<MTLFence> m4_fence;
 static id<MTLFence> m4_fence_comp;
 static id<MTLFence> m4_fence_r[2];
@@ -2867,7 +2867,7 @@ static void m4_pool_trim(u64 after) API_AVAILABLE(macos(26.0))
 static void m4_return_pair(id<MTL4CommandAllocator> al, id<MTL4CommandBuffer> cb) API_AVAILABLE(macos(26.0))
 {
     if (!al || !cb) return;
-    if (atomic_load(&hg_handing) == (__bridge const void *)cb) return;       // the thread that committed it is still at that (handoff-gate.h): these two are not used again
+    if (hg_committing(cb)) return;                   // the thread that hands it over is still at that (handoff-gate.h): these two are not used again
     [al reset];
     os_unfair_lock_lock(&m4_pool_lock);
     if (m4_pool_n < 64) {
@@ -18770,7 +18770,8 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
                     m4_pres_inflight_ov = 0;
                     m4_pres_inflight_ov_parent = 0;
                 } else if (m4_k_drain_event_on()) {
-                    // PR #388: GPU-only queue-level MTLSharedEvent signal+wait on K_DRAIN(0) (0 CPU wait).
+                    // PR #388: at K_DRAIN(0) the main queue signals an event of its own and waits for it. The title's thread does not wait. With WINMAC_M4_HANDOFF_GATE=2 what follows
+                    // is held back in the bridge until then (handoff-gate.h), otherwise the wait lasts on the GPU.
                     if (!m4_cut_event) m4_cut_event = [device newSharedEvent];
                     if (m4_cut_event) {
                         u64 cv = ++m4_cut_val;

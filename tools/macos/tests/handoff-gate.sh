@@ -37,24 +37,17 @@ static _Atomic int deaf, waits;
     }
     return NO;
 }
-- (void)notifyListener:(MTLSharedEventListener *)listener atValue:(uint64_t)value block:(void (^)(id, uint64_t))block
-{
-    (void)listener;
-    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INTERACTIVE, 0), ^{
-        while (atomic_load(&reached) < value) usleep(50);
-        while (atomic_load(&deaf)) usleep(1000);
-        block(self, value);
-    });
-}
 @end
 // An order remembers what became of it: its place in the queue, and how far the event was at the commit.
 static _Atomic int committed, enqueued, gone;
 enum { MOST = 4000 };
 static int came[MOST];
 static u64 at_value[MOST], at_time[MOST];
-@interface Order : NSObject { @public int number, place, commits; }
+@interface Order : NSObject { @public int number, place, commits; void (^handler)(id); }
 @end
 @implementation Order
+- (void)addCompletedHandler:(void (^)(id))block { assert(!handler && !commits); handler = block; }
+- (MTLCommandBufferStatus)status { return number % 5 ? MTLCommandBufferStatusCompleted : MTLCommandBufferStatusError; }      // every fifth goes wrong
 - (void)enqueue { assert(!place && !commits); place = atomic_fetch_add(&enqueued, 1) + 1; }
 - (void)commit
 {
@@ -63,6 +56,7 @@ static u64 at_value[MOST], at_time[MOST];
     came[n] = number;
     at_value[n] = atomic_load(&reached);
     at_time[n] = now_ns();
+    handler(self);
     atomic_store(&committed, n + 1);
 }
 - (void)dealloc { atomic_fetch_add(&gone, 1); }
@@ -112,7 +106,7 @@ int main(int argc, char **argv)
     m4_handoff_event = (id<MTLSharedEvent>)[Event new];
     if (argc > 1) {                                 // without the switch every order goes at once, whatever it waits for
         for (int i = 0; i < 20; i++) { order(100 + i); assert(atomic_load(&committed) == i + 1); }
-        assert(!atomic_load(&enqueued) && !atomic_load(&waits) && !hg_there);
+        assert(!atomic_load(&enqueued) && !atomic_load(&waits) && !hg_there[HG_OLD] && atomic_load(&hg_done) == 16);
         return 0;
     }
 
@@ -120,7 +114,7 @@ int main(int argc, char **argv)
     atomic_store(&reached, 5);
     order(5);
     order(3);
-    assert(atomic_load(&committed) == 3 && !atomic_load(&enqueued) && !hg_there);
+    assert(atomic_load(&committed) == 3 && !atomic_load(&enqueued) && !hg_there[HG_OLD]);
 
     order(6);                                       // the frame is not done: it has its place, and those behind it wait too, even what waits for nothing
     order(0);
@@ -196,6 +190,7 @@ int main(int argc, char **argv)
     settle(made);
     for (int i = 0; i < made; i++) assert(came[i] == i && at_value[i] >= wanted[i]);     // those before were looked at above, and want nothing here
     assert(atomic_load(&hg_late) == 1 && !memcmp(&hg_in, &hg_out, sizeof hg_in) && !atomic_load(&held) && !atomic_load(&hg_orders[HG_OLD]));
+    assert(atomic_load(&hg_done) == (u64)(made - (made + 4) / 5));       // each that went well has been counted, whoever made it
     usleep(20000);
     assert(atomic_load(&gone) == made);             // none is kept
 
@@ -233,7 +228,7 @@ typedef unsigned long long u64;
 #define assert(what) do { if (!(what)) { printf("line %d: %s\n", __LINE__, #what); exit(1); } } while (0)
 static u64 now_ns(void) { return clock_gettime_nsec_np(CLOCK_UPTIME_RAW); }
 
-static _Atomic int deaf;                             // macOS tells nobody that an event has come
+static _Atomic int deaf;                             // macOS wakes nobody when an event has come
 @interface Event : NSObject { @public _Atomic u64 at; }
 @end
 @implementation Event
@@ -241,14 +236,8 @@ static _Atomic int deaf;                             // macOS tells nobody that 
 - (void)setSignaledValue:(uint64_t)v { u64 was = atomic_load(&at); while (was < v && !atomic_compare_exchange_weak(&at, &was, v)) { } }
 - (BOOL)waitUntilSignaledValue:(uint64_t)v timeoutMS:(uint64_t)ms
 {
-    for (u64 i = 0; i < ms * 20 && atomic_load(&at) < v; i++) usleep(50);
-    return atomic_load(&at) >= v;
-}
-- (void)notifyListener:(MTLSharedEventListener *)listener atValue:(uint64_t)v block:(void (^)(id, uint64_t))block
-{
-    (void)listener;
-    if (atomic_load(&deaf)) return;
-    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INTERACTIVE, 0), ^{ for (int i = 0; i < 40000 && atomic_load(&self->at) < v; i++) usleep(50); block(self, v); });
+    for (u64 i = 0; i < ms * 20 && (atomic_load(&deaf) || atomic_load(&at) < v); i++) usleep(50);
+    return !atomic_load(&deaf) && atomic_load(&at) >= v;
 }
 @end
 
@@ -325,6 +314,7 @@ static id m4_queue, nq_queue, m4_present_queue, old;
 @end
 @implementation OldOrder
 - (void)enqueue { place = 1; }
+- (void)addCompletedHandler:(id)block { }
 - (void)commit
 {
     Queue *q = old;
@@ -506,11 +496,11 @@ int main(int argc, char **argv)
         begin();
         Event *e = [Event new];
         hand(0, 0); tell(0, e, 1);
-        assert(atomic_load(&((Queue *)m4_queue)->in) == 2 && !hg_there);
+        assert(atomic_load(&((Queue *)m4_queue)->in) == 2 && !hg_there[HG_MAIN]);
         e.signaledValue = 1;
         wait_for(0, e, 1);
         hand(0, 0);
-        assert(atomic_load(&((Queue *)m4_queue)->in) == 4 && !hg_there);
+        assert(atomic_load(&((Queue *)m4_queue)->in) == 4 && !hg_there[HG_MAIN]);
         // A wait that is not over stays here with all behind it, and the other queues do not notice.
         wait_for(0, e, 5); hand(0, 0); tell(0, m4_handoff_event, 1); old_order(0, m4_handoff_event, 1, 2); hand(1, 0);
         usleep(20000);
@@ -532,7 +522,7 @@ int main(int argc, char **argv)
             hand(0, 0);
             assert(m4_pool_n == !held && memory->resets == !held);
             if (held) go.signaledValue = 1;
-            assert(hg_through(1000000000ull) && atomic_load(&handed) == orders && m4_pool_n == !held && memory->resets == !held && !atomic_load(&hg_handing));
+            assert(hg_through(1000000000ull) && atomic_load(&handed) == orders && m4_pool_n == !held && memory->resets == !held && !atomic_load(&hg_handing[HG_MAIN]));
             m4_pool_n = 0;
             m4_pool_alloc[0] = m4_pool_cb[0] = nil;
         }
@@ -570,7 +560,7 @@ int main(int argc, char **argv)
         int all = 0;
         for (int round = 0; round < 6; round++) {
             begin();
-            atomic_store(&deaf, round == 2);        // macOS tells nobody: it is found by looking
+            atomic_store(&deaf, round == 2);        // macOS wakes nobody: it is found by looking
             frames(round == 2 ? 80 : 160, 0, round & 1, 1);
             // Not one wait was handed over ahead of its value but after the limit, and then not one lasted on the GPU. A value may come right after the limit: too late for the bridge, in time for the queue.
             const int before = end(30), late = (int)atomic_load(&hg_late);

@@ -21,6 +21,7 @@ start goes through `starter.py`, so the terminal can do exactly the same. Until 
 ./Start.command speedlog on                   # if this Mac is slower than it should be: the session log gets a table of GPU times (or off)
 ./Start.command update check                  # look for changes; nothing is built or switched without "install"
 ./Start.command update auto off               # the window no longer looks for updates by itself (or on)
+./Start.command update versions               # the last five versions to go back to. "update back NAME" goes to one of them
 ./Start.command setup                         # build what is missing here, for example the Hybrid
 ./Start.command --help
 ```

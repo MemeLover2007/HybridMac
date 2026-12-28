@@ -13,7 +13,7 @@ Runs with Apple's own Python (/usr/bin/python3, 3.9 or newer), without extra pac
   starter.py saves   list|original|restore ID|take      which save the next start uses, and which ones other ports on this Mac have
   starter.py saves   take [FILE OR FOLDER] [--play|--add]      copy a save from somewhere else; --play starts from it at once, --add only adds its slots
   starter.py logs    list|show|pack|note|share|report|upload|delete      share: a message to HybridMac about a log, filled in. Only you can send it
-  starter.py update  status|check|auto|install|switch|back|original
+  starter.py update  status|check|auto|install|switch|versions|back|original
   starter.py private [FOLDER]          take over the private folder of another Mac, or say what yours has
   starter.py amd                       get FSR 4 and AMD Redstone from their makers, as far as they are missing; asks first
   starter.py fsr4 [FOLDER]             take over the FSR 4 runtime of a WinMac on this Mac, or of the folder you name, and build it in
@@ -543,7 +543,7 @@ def parser():
 
 def main(argv):
     # "Go back to previous version" brach mittendrin ab: Zuerst geht es zu Ende (update.py, weiter). Ist genau das noch einmal gefragt, macht und sagt es update.py selbst
-    if (UPDATE.parents[2]/'aus/zurueck/plan.json').is_file() and argv[-2:] != ['update', 'back']:
+    if (UPDATE.parents[2]/'aus/zurueck/plan.json').is_file() and not {'update', 'back'} <= set(argv):
         sys.path.insert(0, str(UPDATE.parent))
         import update
         if update.weiter():

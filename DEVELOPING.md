@@ -87,13 +87,15 @@ why. Nothing else is ever added to an entry that was published.
 
 ## What going back needs
 
-**Go back to previous version** (`tools/update/update.py back`) puts the program, the source and the window of the version before back into place, without a
-network. Three things have to stay true for that:
+**Go back to previous version…** (`tools/update/update.py back`) puts the program, the source and the window of an earlier version back into place, without a
+network if it is still built on this Mac. Four things have to stay true for that:
 
 - Everything that runs when HybridMac opens or the game starts is in `tools/`. That folder is exchanged last and in one move. Until then the newer version
   is complete in it, and after a power cut it finishes the rest before it does anything else.
 - The version before starts with whatever a newer one wrote to the state folder. So a new setting must not change what an old name means, and a new note
-  gets a file of its own or a new name. `test_update.py` (`AlteVersionen`) tries it with four earlier ones. Add each version that you publish.
+  gets a file of its own or a new name. `test_update.py` (`AlteVersionen`) tries it with all earlier ones. Add each version that you publish.
+- A version that is not built any more is built by its own Setup, beside whatever a newer one has put into `nur-lokal`. If an older Setup would take a part of
+  that for its own and make it again, raise `BAUBAR_AB` in `update.py`: a version from before that day is then only offered while it is still built.
 - A setting that changes which prepared shaders fit, like **M3/M4 Experimental Shader Speedup**, means nothing to a version from before it. `shader_neu` in `update.py` has
   to know it, so that the window says before the click that the shaders have to be prepared again.
 

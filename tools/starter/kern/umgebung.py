@@ -362,7 +362,7 @@ WARTEN = ABGEBEN.partition(':')[0]
 # VIS_ALIAS      Wo Speicher des Spiels zwei Adressen auf der Karte hat, muss eine Schranke verlangen, dass sie ihre Zwischenspeicher leert. Auf M1 bis M4 verlangt es nur noch die, an der es
 #                noetig ist. Auf einem M4 Pro begann die Arbeit, in der die Karte stand, in allen 13 Faellen, die jemand eingrenzen konnte, mit einem Programm, das Strahlen verfolgt, und vor
 #                so einem steht oft genau so eine Schranke. Es bleibt auch nach einem Aussetzer dabei (alias_von_frueher)
-# ALIAS_OWN      Damit ist es an keiner mehr noetig: Jedes Byte des Spiels hat nur noch eine Adresse. Auf dem M5 Pro ist das Bild so schnell wie vorher. Dass M1 bis M4 damit nicht mehr aussetzen,
+# ALIAS_OWN      Damit ist es an kaum einer mehr noetig: Jedes Byte des Spiels hat nur noch eine Adresse. Auf dem M5 Pro ist das Bild so schnell wie vorher. Dass M1 bis M4 damit nicht mehr aussetzen,
 #                ist noch nicht bewiesen, darum bleiben M5 und M6 vorerst, wie sie waren
 # RT_ECKEN       Dreiecke mit unmoeglichen Ecken kommen nicht in die Raytracing-Strukturen. An so etwas koennte das Suchen eines Strahls haengen. Auf dem M5 Pro kam in zwei Minuten keins vor
 # RT_NIE         Und eine Struktur, die nie gebaut wurde, wird ganz gebaut statt aufgefrischt: In ihrem Speicher liegt sonst, was vorher dort war. Beide kosten nichts, was man messen kann
@@ -438,7 +438,7 @@ VERSUCHE = {
     'as-before': (DAVOR, 'the graphics chip gets its work as in version 2026-12-26-6. HDR, Anti-lag and AMD Redstone are off with it',
                   'up to about 1 ms a frame, and 2 ms of processor time'),
     'alias': ({'WINMAC_M4_VIS_ALIAS': '2'}, 'more barriers empty the caches of the graphics chip, as before version 2026-12-27', 'nothing, an M5 does that anyway'),
-    'one-address': ({'WINMAC_M4_VIS_ALIAS': '3', 'WINMAC_METAL_ALIAS_OWN': '1'}, 'every byte of the game has one address on the graphics chip, so no barrier has to empty its caches',
+    'one-address': ({'WINMAC_M4_VIS_ALIAS': '3', 'WINMAC_METAL_ALIAS_OWN': '1'}, 'every byte of the game has one address on the graphics chip, so hardly any barrier has to empty its caches',
                     'nothing we could measure'),
     'tables': ({'WINMAC_SLOT_BULK': '0', 'WINMAC_SLOT_LATE': '0'}, 'every draw writes the tables of the shaders itself, as before version 2026-12-27',
                'about 2 ms of processor time a frame'),

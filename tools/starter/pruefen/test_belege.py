@@ -70,11 +70,7 @@ class Belege(unittest.TestCase):
         text = lesen('crates', endung='.rs')+lesen('tools/macos', 'tools/metal/bridge')+lesen('tools/shader-werkstatt', endung='schritte_aus.py')
         tuning = (REPO/'docs/tuning.md').read_text(encoding='utf-8')
         schalter = sorted({*u.KARTE, *u.SPEEDLOG, u.HANGORDNER, *(n for x in u.VERSUCHE.values() for n in x[0])})
-        offen = [n for n in schalter if n not in text]
-        spaeter = {'WINMAC_M4_MESH_PASSES', 'WINMAC_M4_MESH_OWN_COUNT', 'WINMAC_METAL_WHOLE_PRIMITIVES', 'WINMAC_METAL_ATOMIC_LAYERS'}.intersection(offen)      # was sie liest, kommt aus anderen Zweigen
-        if spaeter:
-            print('nobody reads them yet, not checked: '+', '.join(sorted(spaeter)))
-        self.assertEqual([n for n in offen if n not in spaeter], [])
+        self.assertEqual([n for n in schalter if n not in text], [])
         self.assertIn('| `as-before` | %d of them,' % len(u.DAVOR), tuning)
         self.assertEqual([n for n in schalter if '`'+n not in tuning], [])
         beispiel = re.search(r'(?m)^\./Start\.command trial (\S+) +# or (.*)$', tuning)

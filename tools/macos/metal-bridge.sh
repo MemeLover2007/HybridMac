@@ -14034,6 +14034,7 @@ static void m4_hoist_diag_note(uint16_t cmd, uint32_t bar_tag, u64 n_jobs, u64 p
 struct m4_cb_blackbox {
     u64 words;
     uint32_t n_render, n_comp_enc, n_disp, n_ind_c, n_ind_d, n_ind_d_recs, n_draw_direct;
+    uint32_t n_ind_split;                           // compute passes ended ahead of a program that learns its work from memory (WINMAC_METAL_DIRECT_INDIRECT_COMPUTE); is_split is about the order
     uint32_t n_blas, n_tlas, n_rt_dec, n_rt_pos, n_as_cp, n_blit;
     uint16_t n_cs_pipes, n_rs_pipes;
     uint8_t is_split;
@@ -14146,14 +14147,14 @@ static void m4_dump_slow_cb_blackbox(int bb_slot, u64 serial, u64 teil_von, int 
                     "[winmac-m4-slow-cb] serial=%llu status=%s err_dump=#%llu(header-only,cap=16) prof=%s final=%d split=%u "
                     "gpu_ms=%.2f words=%llu done_serial=%llu inflight=%d "
                     "encs(render=%u,comp=%u) pipes(cs=%u,cs_ovf=%u,rs=%u,rs_ovf=%u) "
-                    "last_cs=0x%llx(dxil=%016llx) last_rs=0x%llx(dxil=%016llx) submission=%llu queue=%s\n",
+                    "last_cs=0x%llx(dxil=%016llx) last_rs=0x%llx(dxil=%016llx) submission=%llu queue=%s ind_splits=%u\n",
                     (unsigned long long)serial, st_str, (unsigned long long)err_idx, prof_str, is_final, (unsigned)b->is_split,
                     gpu_ms, (unsigned long long)b->words, (unsigned long long)done_s, infl,
                     b->n_render, b->n_comp_enc,
                     (unsigned)b->n_cs_pipes, b->cs_pipes_overflow, (unsigned)b->n_rs_pipes, b->rs_pipes_overflow,
                     (unsigned long long)b->last_cs_pipe, (unsigned long long)m4_ph_get(b->last_cs_pipe),
                     (unsigned long long)b->last_rs_pipe, (unsigned long long)m4_ph_get(b->last_rs_pipe),
-                    (unsigned long long)teil_von, zt_schlange(schlange));
+                    (unsigned long long)teil_von, zt_schlange(schlange), b->n_ind_split);
             return;
         }
     }
@@ -14162,7 +14163,7 @@ static void m4_dump_slow_cb_blackbox(int bb_slot, u64 serial, u64 teil_von, int 
             "pres(val=%llu,done=%llu,waited=%llu) "
             "encs(render=%u,comp=%u) ops(disp=%u,ind_c=%u,ind_d=%u,ind_d_recs=%u,dir_d=%u,dir_verts=%llu,blas=%u,tlas=%u,rt_dec=%u,rt_pos=%u,as_cp=%u,blit=%u) "
             "pipes(cs=%u,cs_ovf=%u,rs=%u,rs_ovf=%u) "
-            "last_cs=0x%llx(dxil=%016llx) last_rs=0x%llx(dxil=%016llx) submission=%llu queue=%s\n",
+            "last_cs=0x%llx(dxil=%016llx) last_rs=0x%llx(dxil=%016llx) submission=%llu queue=%s ind_splits=%u\n",
             (unsigned long long)serial, st_str, prof_str, is_final, (unsigned)b->is_split, gpu_ms, (unsigned long long)b->words,
             (unsigned long long)done_s, infl,
             (unsigned long long)b->pres_val, (unsigned long long)b->pres_done_val, (unsigned long long)b->q4_pres_waited,
@@ -14172,7 +14173,7 @@ static void m4_dump_slow_cb_blackbox(int bb_slot, u64 serial, u64 teil_von, int 
             (unsigned)b->n_cs_pipes, b->cs_pipes_overflow, (unsigned)b->n_rs_pipes, b->rs_pipes_overflow,
             (unsigned long long)b->last_cs_pipe, (unsigned long long)m4_ph_get(b->last_cs_pipe),
             (unsigned long long)b->last_rs_pipe, (unsigned long long)m4_ph_get(b->last_rs_pipe),
-            (unsigned long long)teil_von, zt_schlange(schlange));
+            (unsigned long long)teil_von, zt_schlange(schlange), b->n_ind_split);
     m4_bb_programme(b);
 }
 
@@ -14300,8 +14301,8 @@ static void hf_flug(const struct hf_auftrag *o, int n, u64 t, int last, int alle
         if (a->bb < 0 || a->bb > 63 || m4_cb_bb_ring - a->ring > 60) continue;   // no list, or written over since
         const struct m4_cb_blackbox *b = &m4_cb_bb[a->bb];
         hf_sag("winmac_metal: FLUG   Strukturen unten %u oben %u kopiert %u, Dreiecke ausgepackt %u, Positionen kopiert %u, Kopien %u, Gruppen %u und %u indirekt, "
-               "Durchgaenge %u, Zeichenbefehle %u und %u indirekt, Rechenabschnitte %u\n",
-               b->n_blas, b->n_tlas, b->n_as_cp, b->n_rt_dec, b->n_rt_pos, b->n_blit, b->n_disp, b->n_ind_c, b->n_render, b->n_draw_direct, b->n_ind_d, b->n_comp_enc);
+               "Durchgaenge %u, Zeichenbefehle %u und %u indirekt, Rechenabschnitte %u, davon %u durch Teilen vor indirekten Gruppen\n",
+               b->n_blas, b->n_tlas, b->n_as_cp, b->n_rt_dec, b->n_rt_pos, b->n_blit, b->n_disp, b->n_ind_c, b->n_render, b->n_draw_direct, b->n_ind_d, b->n_comp_enc, b->n_ind_split);
 #ifdef HF_BYTE                                       // haenger.py: the needs of the builds are counted
         if (a->puffer) hf_sag("winmac_metal: FLUG   Bau-Arbeitsspeicher: %.2f MiB gebraucht, Puffer %.2f MiB, %u mal von vorn begonnen\n", a->byte / 1048576.0, a->puffer / 1048576.0, a->umbruch);
 #else
@@ -15453,6 +15454,7 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
                 [ce4 endEncoding]; \
                 ce4 = [m4_cb computeCommandEncoder]; \
                 atomic_fetch_add(&enc_compute, 1); \
+                bb.n_comp_enc++; \
                 [ce4 waitForFence:m4_ind_fence beforeEncoderStages:M4_COMP_STAGES]; \
                 if (m4_alias) { if (m4_alias != 3) va_c = 1; VA_ANFANG(); } \
                 [ce4 setArgumentTable:m4_arg_c]; \
@@ -15462,6 +15464,7 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
                 M4_RESET_COMPUTE_CACHE(); \
             } else { M4_END_COMPUTE; M4_COMPUTE; } \
             m4_ind_bar = 0; \
+            bb.n_ind_split++; \
             if (stats_on) atomic_fetch_add(&ind_direct_splits, 1); \
         } while (0)
 #define M4_BW_PUSH(bh, blo, bhi) do { \
@@ -15921,6 +15924,8 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
                                 [ce4 endEncoding];
                                 ce4 = [m4_cb computeCommandEncoder];
                                 atomic_fetch_add(&enc_compute, 1);
+                                bb.n_comp_enc++;
+                                bb.n_ind_split++;
                                 [ce4 waitForFence:m4_ind_fence beforeEncoderStages:M4_COMP_STAGES];
                                 [ce4 setArgumentTable:m4_arg_c];
                                 m4_c_dirty = 0;
@@ -15931,6 +15936,7 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
                             } else {
                                 M4_END_COMPUTE;
                                 M4_COMPUTE;
+                                bb.n_ind_split++;
                             }
                         }
                         off = clamped_at[k] ? clamped_at[k] : ~0ull;

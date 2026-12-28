@@ -466,6 +466,16 @@ fn append_constants(out: &mut Vec<u8>, dwords: u32) -> &mut [[u8; 4]] {
     out[base..].as_chunks_mut::<4>().0
 }
 
+/// The blend factor of a list: ones until the title sets one, as D3D12 has it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct BlendFactor([f32; 4]);
+
+impl Default for BlendFactor {
+    fn default() -> BlendFactor {
+        BlendFactor([1.0; 4])
+    }
+}
+
 /// One list's recording.
 #[derive(Default)]
 pub(crate) struct Recording {
@@ -494,7 +504,7 @@ pub(crate) struct Recording {
     viewports: Vec<[f32; 6]>,
     scissors: Vec<[u32; 4]>,
     topology: u32,
-    blend: [f32; 4],
+    blend: BlendFactor,
     stencil: u32,
     index: Option<(u64, u32, u32)>,
     pass: Option<PassKey>,
@@ -3142,7 +3152,7 @@ impl Recording {
             self.pass_sc_dirty = false;
         }
         if self.pass_blend_dirty {
-            s.blend_color(self.blend);
+            s.blend_color(self.blend.0);
             self.pass_blend_dirty = false;
         }
         if self.pass_sref_dirty {
@@ -3570,7 +3580,7 @@ extern "system" fn blend_factor(this: This, factor: *const [f32; 4]) {
     // SAFETY: four floats, or null for ones.
     let f = if factor.is_null() { [1.0; 4] } else { unsafe { *factor } };
     with_state(this, |r| {
-        r.blend = f;
+        r.blend = BlendFactor(f);
         r.pass_blend_dirty = true;
     });
 }
@@ -7113,6 +7123,16 @@ mod tests {
         let at = places(&r.current.stream);
         record(&mut r.current.stream, 40, 64);
         assert_eq!((places(&r.current.stream), r.current.stream.room()), (at, used));
+    }
+
+    /// A list begins with a blend factor of ones, the first time and after every reset.
+    #[test]
+    fn a_list_begins_with_a_blend_factor_of_ones() {
+        let mut r = Recording::default();
+        assert_eq!(r.blend, BlendFactor([1.0; 4]));
+        r.blend = BlendFactor([0.25, 0.5, 0.0, 1.0]);
+        r.again(7);
+        assert_eq!(r.blend, BlendFactor([1.0; 4]));
     }
 
     #[test]

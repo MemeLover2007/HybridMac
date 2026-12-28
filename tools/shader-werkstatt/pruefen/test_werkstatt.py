@@ -1149,6 +1149,7 @@ class Ablauf(unittest.TestCase):
     def beim_verbessern(self):
         """(Die Werkstatt, die gerade daran arbeitet, die Nummern ihrer fuenf Helfer)"""
         p = sp.Popen([sys.executable, '-I', '-B', '-S', str(WERK/'werkstatt.py'), 'all', '--json'], env=self.env, stdout=sp.PIPE, stderr=sp.PIPE, text=True)
+        self.addCleanup(p.terminate)                                   # scheitert der Test, stuende sie sonst fuer immer da und hielte den Mac wach
         while 'Improving shaders' not in p.stdout.readline():
             self.assertIsNone(p.poll())
         ziel, helfer = time.monotonic()+30, []

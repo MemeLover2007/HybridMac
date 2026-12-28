@@ -47,7 +47,7 @@ one place, and says why and how long it takes ([../shader-werkstatt/README.md](.
 - In Terminal `start` says it and ends with code 79. Nothing is copied or started. `check` names it as missing. (78 means: locked until the Mac was restarted.)
 - `start --skip-native` starts all the same. It is there to look for an error, and for tests. The game then makes the missing shaders while you play.
 - Pausing it or a full disk changes nothing. The window says how much space is missing, and as soon as there is room its button works.
-- If the workshop cannot say anything, or if it stopped twice in a row with an error of ours, the game starts, and a sentence says why.
+- If the workshop stopped twice in a row with an error of ours, the game starts, and a sentence says why. If it cannot say anything at all, the game starts as always.
 
 Whoever has never made the shaders ready is not held up: the first steps in the window recommend it, no more. The original WinMac has shaders of its own.
 

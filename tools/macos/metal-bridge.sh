@@ -2243,6 +2243,7 @@ static id<MTLSharedEvent> m4_handoff_event;
 static id<MTLSharedEvent> m4_drain_event;
 static id<MTLSharedEvent> m4_cut_event;
 static u64 m4_handoff_val;
+static uint8_t nh_mine[256], nh_mine_nach[256];     // for new-queue.h: whether the main queue is to signal this value of m4_handoff_event and of nq_nach, by its last eight bits
 static u64 m4_drain_val;
 static u64 m4_cut_val;
 static _Atomic u64 m4_cb_split_cut_n, m4_cb_split_sync_n, m4_cb_split_mfx_n, m4_cb_split_final_n, m4_cb_split_cut_ev_n;
@@ -3340,7 +3341,8 @@ static u64 m4_prepare_m3_handoff(void)
         }
         nq_haupt_wartet();
         if (m4_q4_dirty) {
-            [m4_queue signalEvent:m4_handoff_event value:++m4_handoff_val];
+            nh_mine[++m4_handoff_val & 255] = 1;
+            [m4_queue signalEvent:m4_handoff_event value:m4_handoff_val];
             m4_q4_dirty = 0;
         }
         if (m4_handoff_val > m4_m3_waited) {
@@ -3357,6 +3359,7 @@ static void m4_finish_m3_handoff(id<MTLCommandBuffer> cb)
 {
     if (!m4_enabled || !cb) return;
     u64 v = ++m4_handoff_val;
+    nh_mine[v & 255] = 0;
     [cb encodeSignalEvent:m4_handoff_event value:v];
     // An order that failed may leave its signal out. The Metal 4 queue would wait for ever, with an idle GPU, which no emergency brake
     // takes for a hang. Nothing after `v` can be signalled before `v` is reached, so this never takes the event back.
@@ -6334,6 +6337,8 @@ static void hdr_bind4(id<MTL4ArgumentTable> table) API_AVAILABLE(macos(26.0))
     if (table == m4_arg_f) m4_tbl_addr[1][0] = at;
 }
 
+static MTL4CommitOptions *nh_options(int own) API_AVAILABLE(macos(26.0));   // new-queue.h
+static __weak id<MTLResidencySet> hw_ebene;          // the window's pictures, once they are attached to the main queue
 static int m4_present_native_impl(id<MTLTexture> target, id<MTLTexture> plane, id<MTLTexture> scaled4,
                                   id<MTLTexture> overlay, id<MTLRenderPipelineState> pipe, BOOL fit,
                                   MTLViewport viewport, u64 frame_num, id<CAMetalDrawable> drawable,
@@ -6345,7 +6350,6 @@ static int m4_present_native_impl(id<MTLTexture> target, id<MTLTexture> plane, i
     if (!al || !cb) return 0;
     if (!drawable && target) m4_ensure_resident(target);
     if (drawable && (hw_an() & 16)) {
-        static __weak id<MTLResidencySet> hw_ebene;
         id<MTLResidencySet> ls = drawable.layer.residencySet;
         if (ls && ls != hw_ebene) {
             [m4_queue addResidencySet:ls];
@@ -6612,7 +6616,7 @@ static int m4_present_native_impl(id<MTLTexture> target, id<MTLTexture> plane, i
     const int hf_platz = hf_neu('p', decoupled ? 2 : 0, frame_num, -1, 0, 0);
     const u64 zt_nr = zt_neu('p', decoupled ? 2 : 0, frame_num, (struct zt_warten){0}, 0);
     const double pres_commit_t = tl_now();
-    MTL4CommitOptions *co = [MTL4CommitOptions new];
+    MTL4CommitOptions *co = nh_options(!decoupled);
     const u64 tm_n = atomic_load_explicit(&tm_bild, memory_order_relaxed), tm_ab = now_ns();
     al_sends(frame_num, 1);
     [co addFeedbackHandler:^(id<MTL4CommitFeedback> fb) { WM_X86_ORDER
@@ -14678,7 +14682,7 @@ static void m4_commit_cb(id<MTL4CommandAllocator> al, id<MTL4CommandBuffer> cb, 
     // Fresh MTL4CommitOptions per commit (matches D3DMetal 4.0b4 MPLCommandQueueMTL4::CommitSubmission).
     const u64 tm_n = atomic_load_explicit(&tm_bild, memory_order_relaxed), tm_ab = now_ns();
     const u64 al_which = nq_block ? 0 : al_part();                      // a block runs beside the main queue: where that waits for it, it shows there
-    MTL4CommitOptions *co = [MTL4CommitOptions new];
+    MTL4CommitOptions *co = nh_options(!nq_block);
     [co addFeedbackHandler:^(id<MTL4CommitFeedback> fb) { WM_X86_ORDER
         tm_zeit(is_final ? '4' : 'i', tm_n, tm_ab, fb.GPUStartTime, fb.GPUEndTime, now_ns(), !fb.error);
         al_part_over(al_which, fb.GPUStartTime, fb.GPUEndTime, !fb.error);
@@ -14932,13 +14936,13 @@ static void nq_block_ab(id<MTL4CommandAllocator> al, id<MTL4CommandBuffer> cb, i
         nq_haupt_wartet();
         [m4_queue waitForEvent:nq_vor value:nq_vor_n];
         m4_commit_cb(al, cb, 0, 0, 0, keep_scratch, keep_tlab, keep_rt, 0, keep_arr, prof_slot, bb_slot);
-        nq_nach_n++;
+        nh_mine_nach[++nq_nach_n & 255] = 1;
         [m4_queue signalEvent:nq_nach value:nq_nach_n];
         [m4_queue waitForEvent:nq_nach value:nq_nach_n];
         nq_z_haupt++;
         return;
     }
-    nq_nach_n++;
+    nh_mine_nach[++nq_nach_n & 255] = 0;
     [nq_queue waitForEvent:nq_vor value:nq_vor_n];
     nq_block_jetzt = p + 1;
     m4_commit_cb(al, cb, 0, 0, 0, keep_scratch, keep_tlab, keep_rt, 0, keep_arr, prof_slot, bb_slot);
@@ -15031,6 +15035,7 @@ static void ra_takt(void)
     dispatch_once(&einmal, ^{ ra_weiter(dispatch_queue_create("winmac.ranks", dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL, QOS_CLASS_UTILITY, 0)), 0, 0, 0); });
 }
 // ---- end rang.inc.m ----
+#include "new-queue.h"
 static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26.0))
 {
     m4_pin_submit_qos();
@@ -15039,6 +15044,7 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
         ra_takt();
         const int stats_on = m4_stats_on();
         pthread_mutex_lock(&submit_lock);
+        nh_look(last_serial + 1);
         id<MTL4CommandAllocator> m4_al = nil;
         id<MTL4CommandBuffer> m4_cb = nil;
         m4_acquire_pair(&m4_al, &m4_cb);
@@ -15511,6 +15517,7 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
             m4_wait_present_on_q4(); \
             nq_haupt_wartet(); \
             u64 _hv = ++m4_handoff_val; \
+            nh_mine[_hv & 255] = 1; \
             [m4_queue signalEvent:m4_handoff_event value:_hv]; \
             m4_q4_dirty = 0; \
             m4_m3_waited = _hv; \

@@ -291,6 +291,8 @@ After its second end, a queue ignores everything submitted to it, presents inclu
 
 So every submission ends with a small list that copies the submission's number into read-back memory (`Mark` in `winmac-gpu/src/host.rs`; a copy, since `WriteBufferImmediate` writes nothing). When a submission did not run as far as its mark, it was ended, and what it drew is missing. WinMac logs that, then submits the mark alone. If that does not run either, a new queue replaces the old one, and the next present makes its swap chain on it. If the new queue does not run work either, the run ends with a host GPU failure. `work_goes_on_after_macos_stops_the_queue` (ignored, run under Wine on a Mac) shows the whole sequence.
 
+The bridge's own Metal 4 queue can be closed the same way. On an M1 Max with macOS 27.3.1 two orders of it failed within a fifth of a second, and from then on all of them came back at once with the code of a timeout. Its events stayed where they were as well: ten of 178 signals had been told, so the older queue waited for the rest. `WINMAC_M4_NEW_QUEUE=<times a session>` (off) replaces that queue too and tells the events it still owed (`tools/metal/bridge/new-queue.h`). It has only been run with made-up queues; `WINMAC_M4_NEW_QUEUE_TEST=<submission>` plays a closed queue in the game without an error of the GPU.
+
 The same recovery covers GPU page faults (`gpuEvent-wine` reports with `MMU interrupt`, signature 675, as opposed to lockups with signature 579): in one run the queue was replaced 8 times in 1 min 44 s, each new queue ran work, and the picture kept updating. The warning names both causes.
 
 ### Deferred UAV-to-SRV transitions

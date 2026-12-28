@@ -97,7 +97,8 @@ class Rat(unittest.TestCase):
         daten = json.loads((REPO/update.NEUES).read_text(encoding='utf-8'))
         self.assertEqual(set(daten), {'v', 'updates'})
         for x in daten['updates']:
-            self.assertEqual((set(x), [set(c) for c in x['changes']], set(x['recommended'])), ({'id', 'changes', 'recommended'}, [{'text', 'chips'}]*len(x['changes']), {'chips', 'why'}))
+            felder = {'id', 'changes', 'recommended', *['before']*(x is not daten['updates'][-1])} | {'withdrawn'} & set(x)       # nur vor der ersten gab es keine
+            self.assertEqual((set(x), [set(c) for c in x['changes']], set(x['recommended'])), (felder, [{'text', 'chips'}]*len(x['changes']), {'chips', 'why'}))
             self.assertRegex(x['id'], r'^\d{4}-\d\d-\d\d(-([2-9]|[1-9]\d+))?$')
             for chips in [c['chips'] for c in x['changes']]+[x['recommended']['chips']]:
                 self.assertTrue(chips == 'all' or set(chips) <= {'M1', 'M2', 'M3', 'M4', 'M5'}, chips)

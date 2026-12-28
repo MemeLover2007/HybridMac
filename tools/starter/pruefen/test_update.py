@@ -1641,6 +1641,14 @@ class Fremdes(Basis):
 
 
 class Aufruf(unittest.TestCase):
+    @unittest.skipUnless(ALTE, 'this copy does not have the versions of before in its history')
+    def test_welcher_commit_jede_version_war(self):
+        """`before` im echten changes.json: Bei diesem Commit stand die Version davor ganz oben, und er gehoert zu unserer Geschichte. Dass er auch veroeffentlicht war, weiss
+        nur, wer ihn eintraegt (DEVELOPING.md)"""
+        alle = json.loads((update.REPO/update.NEUES).read_text(encoding='utf-8'))['updates']
+        for danach, x in zip(alle, alle[1:]):
+            self.assertEqual((update.liste_von(update.REPO, danach['before'])[0]['id'], git(update.REPO, 'rev-list', '--count', 'HEAD..'+danach['before'])), (update.lang(x['id']), '0'))
+
     def test_status_ohne_netz(self):
         with tempfile.TemporaryDirectory() as d:
             aus = io.StringIO()

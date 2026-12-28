@@ -50,6 +50,7 @@ SPAETER_S = 24*3600                                     # so lange schweigt es n
 NUR = ('-c', 'protocol.allow=never', '-c', 'protocol.https.allow=always', '-c', 'protocol.ssh.allow=always')
 EIGENE_ADRESSE = re.compile(r'(?:https://github\.com/|git@github\.com:|ssh://git@github\.com/)[\w.-]+/[\w.-]+?(?:\.git)?/?')
 STABIL = re.compile(r'v(\d+)\.(\d+)\.(\d+)')
+UPDATE = re.compile(r'(\d{4}-\d\d-\d\d)(?:-(\d{1,3}))?')    # die id eines Updates in changes.json: der Tag, vom zweiten an einem Tag an mit seiner Nummer
 KENNUNG = re.compile(r'[0-9a-f]{7,40}(?:-[0-9a-f]{6})?')      # mit Anhang: aus einem Stand mit eigenen Aenderungen gebaut
 # Daraus rechnet der Uebersetzer den Schluessel des Shader-Speichers (crates/winmac-shader/build.rs, shader_cache.rs)
 SCHLUESSEL = re.compile(r'crates/winmac-shader/(?:src/.*|Cargo\.toml|build\.rs)|Cargo\.lock|rust-toolchain\.toml|crates/winmac-gpu/src/shader_cache\.rs')
@@ -61,6 +62,7 @@ VORHER = 'refs/hybridmac/before'                        # der Stand vor dem letz
 ABLAGE = 'aus/zurueck'                                   # hier liegt bereit, was beim Rueckweg an seinen Platz kommt. Im Projektordner, also auf derselben Platte
 TEIL = 'tools'                                          # was beim Oeffnen und beim Starten laeuft, liegt alles darin. Es kommt beim Rueckweg zuletzt, in einem Zug
 WEG = '.left'                                           # so endet der Ordner einer Fassung, von der jemand zurueckgegangen ist. Setup nimmt ihn beim Update wieder
+UNLESBAR = (OSError, ValueError, LookupError, TypeError, AttributeError, RecursionError, sp.SubprocessError)      # changes.json fehlt, oder es steht etwas Unerwartetes darin
 HALB = 'The update is not finished yet. "Update" finishes it, and nothing has to be loaded again.'
 ALS_JSON = False
 
@@ -376,9 +378,14 @@ def dazugekommen(repo, commit):
     Neues. Dann bleiben dem Fenster die Titel der Commits."""
     try:
         hier = {x['id'] for x in aenderungen((repo/NEUES).read_text(encoding='utf-8'))}
-        return [x for x in aenderungen(git('cat-file', 'blob', '%s:%s' % (commit, NEUES), ort=repo, GIT_NO_LAZY_FETCH='1')) if x['id'] not in hier]
-    except (OSError, ValueError, LookupError, TypeError, AttributeError, RecursionError, sp.SubprocessError):
+        return [x for x in liste_von(repo, commit) if x['id'] not in hier]
+    except UNLESBAR:
         return []
+
+
+def liste_von(repo, commit):
+    """Die Updates aus changes.json, wie sie in diesem Commit steht"""
+    return aenderungen(git('cat-file', 'blob', '%s:%s' % (commit, NEUES), ort=repo, GIT_NO_LAZY_FETCH='1'))
 
 
 def aenderungen(text):
@@ -390,13 +397,20 @@ def aenderungen(text):
         return w if w == 'all' else [fremd(x, 12) for x in w[:20]]
 
     def eintrag(x):
-        tag, rat = re.fullmatch(r'(\d{4}-\d\d-\d\d)(?:-(\d{1,3}))?', x['id']), x.get('recommended') or dict(chips=[], why='')
-        return dict(id='%s-%03d' % (tag[1], int(tag[2] or 1)), changes=[dict(text=fremd(c['text']), chips=chips(c['chips'])) for c in x['changes'][:50]],
-                    recommended=dict(chips=chips(rat['chips']), why=fremd(rat['why'])))
+        rat, davor = x.get('recommended') or dict(chips=[], why=''), str(x.get('before'))
+        return dict(id=lang(x['id']), changes=[dict(text=fremd(c['text']), chips=chips(c['chips'])) for c in x['changes'][:50]],
+                    recommended=dict(chips=chips(rat['chips']), why=fremd(rat['why'])), before=davor*bool(re.fullmatch('[0-9a-f]{40}', davor)),
+                    withdrawn=fremd(str(x.get('withdrawn') or '')))
     z = json.loads(text) if len(text) < 2**20 else {}
     if z['v'] != 1:
         raise ValueError('changes.json: v')
     return sorted(map(eintrag, z['updates']), key=lambda x: x['id'], reverse=True)
+
+
+def lang(update):
+    """Die id eines Updates so, dass sich zwei vergleichen lassen: '2026-12-28-3' wird '2026-12-28-003', '2026-12-28' wird '2026-12-28-001'"""
+    tag = UPDATE.fullmatch(update)
+    return '%s-%03d' % (tag[1], int(tag[2] or 1))
 
 
 def fassungen(orte):

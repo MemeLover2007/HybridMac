@@ -74,11 +74,16 @@ version: everything whose `id` a Mac does not have yet is new there. So every pu
 top, and an entry that was published once is never changed. Without one the window shows the titles of the commits.
 
 ```json
-{"id": "2026-12-26-2", "changes": [{"text": "One short sentence.", "chips": "all"}], "recommended": {"chips": ["M3", "M4"], "why": "One short sentence."}}
+{"id": "2026-12-26-2", "before": "<commit>", "changes": [{"text": "One short sentence.", "chips": "all"}], "recommended": {"chips": ["M3", "M4"], "why": "One short sentence."}}
 ```
 
 `id` is the day, with a number behind it from the second update of a day on. `chips` is `"all"` or a list from `"M1"` to `"M5"`. A `text` names the chips
 too if it is not for all of them, because everyone gets to see it. Keep texts below 140 characters, and promise nothing that was not measured.
+
+`before` is the whole name of the commit that is on `main` until this push: `git fetch && git rev-parse origin/main`. It says which commit the version before
+was. The window needs it for the list behind **Go back to previous version…**, where the first sentence of an entry says what was new in that version. If a
+version turns out to be bad, add `"withdrawn": "One short sentence why."` to its entry with the next push. It is not offered any more then, and the window says
+why. Nothing else is ever added to an entry that was published.
 
 ## What going back needs
 

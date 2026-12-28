@@ -487,6 +487,27 @@ int main(void)
         }
         stands = 0;
 
+        // The old queue does nothing more (wake.h says since when), and all else goes on: six seconds from there. Not if it does something again in time, nor for the time in which the process stood still.
+        begin();
+        hf_stumm = now;
+        ended(play(60, 1), 6, 6.25, "");
+        assert(strstr(said, "macht die Anzeige-Schlange nichts mehr"));
+        begin();
+        hf_stumm = now;
+        t = play(5.9, 1);
+        assert(!t);
+        hf_stumm = 0;
+        stays(play(30, 1));
+        begin();
+        hf_stumm = now;
+        t = play(1, 1);
+        assert(!t);
+        now += 30000000000ull;
+        t = play(5.9, 1);
+        assert(!t);
+        ended(play(60, 1), .1, .6, "");
+        hf_stumm = 0;
+
         // The driver's figure says next to nothing, and nothing gets done. The oldest is the last order of a frame, as in most hangs, and the title has gone on for a frame or two.
         Event *const event = [Event new];
         m4_handoff_event = (id)event;

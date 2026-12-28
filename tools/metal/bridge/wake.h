@@ -13,7 +13,10 @@
 // sooner (wk_stuck): the GPU has had an order of the old queue for WK_STUCK whose event is there, nothing at all has finished for as long, and all orders of the wake-ups have come back. Then the
 // event is told the value that this order was to signal. The main queue goes on, and may take up what the order has not read or written yet: a few pictures can be wrong. The order's own
 // signal comes later and changes nothing, for an event never goes back (measured, for a signal of either kind of queue). Three times one after the other without an order of the old queue being done in
-// between, and it is left to macOS and the emergency brake.
+// between, and no more is told: that queue is at its end, and the pictures lie on it. Seen once, on an M4 Pro. The GPU had stood still for ten seconds, two orders of the old queue were lost with it, and
+// after half a second more nothing came back from that queue, while the main one and those of the wake-ups went on. The picture stood still until the player gave up after 80 s, for macOS ended a wait of
+// the main queue every four seconds, and so the emergency brake saw an order finish each time. Now the brake is told (hf_stumm). A queue that is only stuck comes loose after four seconds, and it has six.
+// To see that in the game without an error of the GPU: WINMAC_M4_OLD_QUEUE_TEST (handoff-gate.h).
 //
 // An order of the wake-ups that is still out, or failed, means that the GPU may be busy or worse: nothing is told then, and the log says so. In five dropouts of half a second (four on
 // M4 Max, one on an M3 Pro) the fourth came back only when the GPU did. The other way round it is no proof: in two hangs of five seconds on M4 Max the twelfth was back within 7 ms. There an order of the
@@ -205,6 +208,8 @@ static void wk_say(struct wk_state *s, u64 t)
 static u64 wk_stuck(struct wk_state *s, u64 t)
 {
     if (!m4_handoff_event) return 0;
+    const u64 done = atomic_load(&hg_done);
+    if (done != s->done) { s->done = done; s->told = 0; atomic_store(&hf_stumm, 0); }    // the old queue has done an order
     const u64 value = m4_handoff_event.signaledValue, given = hg_given_ns(value + 1);
     if (!s->value_ns || value != s->value) { s->value = value; s->value_ns = t; }        // what the order waits for came not before the look ahead of this one
     if (!given || s->sent < WK_KINDS) return 0;                                          // the old queue is not the one to signal next, or not each kind has been sent yet
@@ -213,10 +218,17 @@ static u64 wk_stuck(struct wk_state *s, u64 t)
     if (s->value_ns > since) since = s->value_ns;
     if (s->base > since) since = s->base;
     if (t < since + WK_STUCK) return 0;
-    const u64 done = atomic_load(&hg_done);
-    if (done != s->done) { s->done = done; s->told = 0; }
-    if (s->told >= 3) return 0;
     const int out = wk_outs();
+    if (s->told >= 3) {
+        if (out || atomic_load(&wk_failed)) atomic_store(&hf_stumm, 0);                  // it may be the whole chip that stands
+        else if (!atomic_load(&hf_stumm)) {
+            static int lines;
+            atomic_store(&hf_stumm, t);
+            if (lines++ < 5) hf_sag("winmac_metal: WINMAC_M4_WAKE: the old queue does nothing more. It has not done one order since three values were told in its place, and all orders of the wake-ups came back. "
+                                    "The pictures lie on that queue: if it stays like that, the emergency brake ends the game\n");
+        }
+        return 0;
+    }
     if (out || atomic_load(&wk_failed)) {
         static int lines;
         char why[80] = "the last order of the wake-ups failed";

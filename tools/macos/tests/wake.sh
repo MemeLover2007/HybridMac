@@ -29,7 +29,7 @@ static struct { u64 value, ns; } given;             // the order of the old queu
 static u64 hg_given_ns(u64 value) { return given.value == value ? given.ns : 0; }
 static _Atomic u64 hg_done;                          // orders of the old queue that were done
 static struct { _Atomic u64 seit; u64 nr; int schlange; _Atomic u64 weg; } hf_tab[128];
-static _Atomic u64 hf_fertig, hf_fertig_ns, hf_hoch[3];
+static _Atomic u64 hf_fertig, hf_fertig_ns, hf_hoch[3], hf_stumm;
 static int hf_an(void) { return 1; }
 static void hw_hoch(_Atomic u64 *high, u64 v) { if (v > atomic_load(high)) atomic_store(high, v); }
 static int load;                                     // what the driver calls the chip's
@@ -351,13 +351,28 @@ int main(void)
     m4_handoff_event.signaledValue = 7;
     order(2);
     order(2);
+    u64 dead = 0;
     for (int i = 0; i < 5; i++) {
         given.value = m4_handoff_event.signaledValue + 1; given.ns = now;
         assert(wait_told(1000) == (i < 3));
-        if (i < 3) m4_handoff_event.signaledValue++;         // the main queue goes on, and the next picture gets stuck as well
+        if (i < 3) { assert(!hf_stumm); m4_handoff_event.signaledValue++; }       // the main queue goes on, and the next picture gets stuck as well
+        else if (i == 3) assert((dead = hf_stumm) >= given.ns + WK_STUCK && dead <= given.ns + WK_STUCK + 30000000);     // that queue does nothing more: the brake is told since when
+        else assert(hf_stumm == dead);                        // and it counts from there, whatever the main queue does now and then
+        hf_fertig_ns = now; hf_fertig++;
+    }
+    assert(lines("the old queue does nothing more") == 1);
+    for (int how = BUSY; how <= FULL; how++) {               // the wake-ups do not come back either, or with an error: it may be the whole chip
+        gpu[0] = gpu[1] = how;
+        hf_fertig_ns = now; hf_fertig++;
+        assert(!wait_told(1000) && !hf_stumm);
+        gpu[0] = gpu[1] = FREE;
+        hf_fertig_ns = now; hf_fertig++;
+        assert(!wait_told(1000) && hf_stumm > now - 800000000ull);
     }
     done();
     given.ns = now;
+    pass(10);
+    assert(!hf_stumm);                              // it is alive after all
     assert(wait_told(1000) == 1);
     begin();                                        // MetalFX's orders are not in the list of open ones. If some are done in between, the next that gets stuck is the first of its kind again
     m4_handoff_event.signaledValue = 7;
@@ -368,6 +383,7 @@ int main(void)
         m4_handoff_event.signaledValue++;
         hg_done += 5;
         done();
+        assert(!hf_stumm);
     }
     // The value came by itself between the look and the telling: it stays as it is.
     m4_handoff_event.signaledValue = 20;

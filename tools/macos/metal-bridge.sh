@@ -14547,6 +14547,7 @@ static void hf_zaehler(void)                         // every 5 s, only if there
 // or at the output) while orders are open and none finishes. It is there before the watcher's first word, takes no lock and says nothing. It counts its own ticks: standstill of the process does not count.
 static _Atomic u64 hf_takt;                         // looks that came back
 static _Atomic int hf_sicher;                       // the brake has decided
+static _Atomic u64 hf_stumm;                        // since when the old queue, which shows the pictures, does nothing more while the chip does all else (wake.h). 0: it does
 static void *hf_schluss(void *arg)
 {
     (void)arg;
@@ -14686,6 +14687,15 @@ static int hf_blick(struct hf_stand *s, u64 t, u64 w, int (*last)(void))
         return hf_aus(o, n, t, last());
     }
     if (!a) { s->voll_seit = 0; return 0; }
+    // No picture comes any more. The rules below would never end that: the main queue does an order each time that macOS gives up on its wait for the old one, and a picture that begins and does not end
+    // looks as if its window were covered.
+    u64 stumm = atomic_load(&hf_stumm);
+    if (stumm && stumm < s->basis) stumm = s->basis;
+    if (grenze && stumm && t >= stumm + grenze) {
+        atomic_store(&hf_sicher, 1);
+        hf_sag("WINMAC-NOTBREMSE: Seit %.1f s macht die Anzeige-Schlange nichts mehr, die Karte sonst schon: Es kommt kein Bild mehr. Das Spiel wird beendet (Code 97).\n", (t - stumm) / 1e9);
+        return hf_aus(o, n, t, last());
+    }
     u64 ab = atomic_load(&hf_fertig_ns);
     if (a->seit > ab) ab = a->seit;
     if (s->basis > ab) ab = s->basis;

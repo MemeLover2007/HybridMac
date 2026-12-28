@@ -50,7 +50,7 @@ NUR_FAHRT = re.compile(r'WINMAC_(OFFSCREEN\w*|PROBE_FINISH|KEYS|PAD_SCRIPT|HOST_
                        r'M4_LODBIAS|SECOND_LODBIAS|ANISOTROPY|'         # wie scharf die Texturen sind: steht in den Samplern, bis zum M4 daneben, und in keinem Shader
                        r'M4_RT_ECKEN|M4_RT_NIE|'       # was von kaputten Ecken in die Raytracing-Strukturen kommt: eigene Programme der Bruecke, die hier nicht vorbereitet werden
                        r'M4_RAY_START|M4_TRIAL|M4_TRIAL_OUT|'       # was vor einem Programm mit Strahlen laeuft: ein winziges der Bruecke, auch das wird hier nicht vorbereitet
-                       r'WATER_FLOW|M4_WAKE|M4_HANDOFF_GATE|M4_TURNS|'       # was der Prozessor vom Wasser liest, der Weckruf fuer die Karte, wann ein Bild und wann jeder Auftrag zu ihr geht
+                       r'WATER_FLOW|M4_WAKE|M4_HANDOFF_GATE|M4_TURNS|M4_OLD_QUEUE_TEST|'       # was der Prozessor vom Wasser liest, der Weckruf fuer die Karte, wann ein Bild und wann jeder Auftrag zu ihr geht; und wie es ist, wenn die alte Schlange nichts mehr tut
                        r'NO_DEPTH_WRITE|'             # der Tiefenzustand gehoert in Metal nicht zum Shader
                        r'METAL_ALIAS_OWN|'             # wo die kurzlebigen Puffer des Spiels liegen
                        r'TRAP_RETURNS|'                # ob das Spiel hinter einem Aufruf weiterlaeuft, der es sonst beendet

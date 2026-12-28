@@ -205,6 +205,19 @@ static int hg_drained(id<MTLSharedEvent> event, u64 value, u64 limit)
     }
     return 1;
 }
+// WINMAC_M4_OLD_QUEUE_TEST=<n> (unset: off): from its n-th order on, the old queue gets none of them any more, but the bridge takes them for given. So the game shows what happens when that queue is at its
+// end (wake.h), without an error of the GPU.
+static int hg_keeps(id<MTLCommandBuffer> order)
+{
+    static long long left = -1;
+    static NSMutableArray *kept;                     // an order must not go away before it was committed
+    if (left < 0) { const char *e = getenv("WINMAC_M4_OLD_QUEUE_TEST"); const long long n = e ? atoll(e) : 0; left = n > 0 ? n : 0; }
+    if (!left || --left) return 0;
+    left = 1;
+    if (!kept) { kept = [NSMutableArray new]; fprintf(stderr, "winmac_metal: WINMAC_M4_OLD_QUEUE_TEST: the old queue gets nothing from here on\n"); }
+    [kept addObject:order];
+    return 1;
+}
 // Since when the GPU has had the order of the old queue that signals `value`. 0: it has not got it, or no order of that queue signals it. For wake.h.
 static u64 hg_given_ns(u64 value)
 {
@@ -230,7 +243,7 @@ static void hg_do(const struct hg_step *s) API_AVAILABLE(macos(26.0))
                 atomic_store(&hg_given[s->number & 255].value, s->number);
             }
             atomic_fetch_add(&hg_gone, 1);
-            [(id<MTLCommandBuffer>)s->what commit];
+            if (!hg_keeps(s->what)) [(id<MTLCommandBuffer>)s->what commit];
             break;
         case HG_REACH: [(id<MTL4CommandQueue>)s->queue addResidencySet:s->what]; break;
         case HG_PICTURE: [(id<MTL4CommandQueue>)s->queue waitForDrawable:s->what]; break;

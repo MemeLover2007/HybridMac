@@ -374,6 +374,9 @@ WARTEN = ABGEBEN.partition(':')[0]
 #                still, ohne die Schloesser hoechstens 0,55 s. Ab M3 nimmt unser Programm den Befehl der Karte dafuer (hair_atomic.rs), das Ergebnis ist dasselbe
 # HANDOFF_GATE   Keine Schlange der Karte wartet dort mehr auf eine andere: Die Bruecke haelt zurueck, was noch nicht darf. Vorher warteten ab und zu zwei aufeinander, und das Bild
 #                stand rund vier Sekunden
+# TURNS          Die Hauptschlange bekommt einen Auftrag erst, wenn der davor fertig ist. Sonst liegt der naechste schon bereit, waehrend die Karte noch rechnet. Ein kleines Programm eines
+#                anderen Projekts bringt einen M4 Max auf dieselbe Weise zum Stehen, und von allem, was sie dort versuchten, half nur das beinahe. Ob es hier hilft, ist nicht bewiesen. Die
+#                rund 1 ms je Bild sind gerechnet. Es braucht HANDOFF_GATE=2
 KARTE = {
     #                                        M1, M2   M3, M4   M5, M6
     'WINMAC_METAL_DIRECT_INDIRECT_COMPUTE': ('1',     '1',     '1'),
@@ -386,7 +389,8 @@ KARTE = {
     'WINMAC_METAL4_TBDR_OVERLAP':           ('0',     '0',     '1'),
     'WINMAC_M4_SHADOW_OVERLAP':             ('2',     '2',     '2'),
     'WINMAC_HAIR_ATOMIC64':                 (None,    '1',     '1'),
-    'WINMAC_M4_HANDOFF_GATE':               ('2',     '2',     '2')}
+    'WINMAC_M4_HANDOFF_GATE':               ('2',     '2',     '2'),
+    'WINMAC_M4_TURNS':                      (None,    '1',     None)}
 
 
 def karte(familie):
@@ -412,8 +416,10 @@ DAVOR = {'WINMAC_M4_VIS_ALIAS': '2', 'WINMAC_DRAIN_BEFORE': ABGEBEN, 'WINMAC_MET
                           'WINMAC_M4_MARKS_AFTER_ERROR', 'WINMAC_SLOT_BULK', 'WINMAC_SLOT_LATE', 'WINMAC_CONSERVATIVE_RASTER', 'WINMAC_CLOUD_MOTION', 'WINMAC_WATER_FLOW',
                           'WINMAC_METALFX_FG_DISPLAYS', 'WINMAC_METALFX_FG_MARKS', 'WINMAC_METALFX_FG_PACING',
                           'WINMAC_M4_MESH_OWN_COUNT', 'WINMAC_METAL_WHOLE_PRIMITIVES', 'WINMAC_METAL_ATOMIC_LAYERS', 'WINMAC_M4_LODBIAS',
-                          'WINMAC_METAL_ALIAS_OWN', 'WINMAC_M4_RT_ECKEN', 'WINMAC_M4_RT_NIE', 'WINMAC_M4_RAY_START'), '0')}
+                          'WINMAC_METAL_ALIAS_OWN', 'WINMAC_M4_RT_ECKEN', 'WINMAC_M4_RT_NIE', 'WINMAC_M4_RAY_START', 'WINMAC_M4_TURNS'), '0')}
 VERSUCHE = {
+    'overlap': ({'WINMAC_M4_TURNS': '0'}, 'the graphics chip gets the next piece of work before it is done with the one before, as up to version 2026-12-28-4',
+                'nothing, it saves about 1 ms a frame (calculated)'),
     'wait': ({'WINMAC_DRAIN_BEFORE': WARTEN}, 'twice a frame the processor waits until the graphics chip has done everything it was given so far', 'about 1 ms a frame'),
     'no-wait': ({'WINMAC_DRAIN_BEFORE': ABGEBEN}, 'the processor does not wait for the graphics chip twice a frame', 'nothing, it saves about 1 ms a frame'),
     # Mit WINMAC_M4_HANDOFF_GATE=2 haelt die Bruecke zurueck, was danach kommt, statt dass die Karte wartet. Die Kosten sind gerechnet: zwei Uebergaben mehr je Bild
@@ -448,7 +454,7 @@ NUR_FUER = {'mesh-passes': ((1007, 1008), 'M1 and M2', lambda f: kennt(f.exe, 'W
 VON_SELBST = {SCHRITTE: '', 'WINMAC_M4_MESH_PASSES': '0', 'WINMAC_HAIR_ATOMIC64': '0', 'WINMAC_M4_ROW_WAIT': '1', 'WINMAC_M4_COUNTS_CLEAR': '1', 'WINMAC_M4_MARKS_AFTER_ERROR': '10',
               'WINMAC_METALFX_FG_DISPLAYS': '1', 'WINMAC_METALFX_FG_MARKS': '1', 'WINMAC_METALFX_FG_PACING': '1',
               'WINMAC_M4_MESH_OWN_COUNT': '1', 'WINMAC_METAL_WHOLE_PRIMITIVES': '1', 'WINMAC_METAL_ATOMIC_LAYERS': '1', 'WINMAC_M4_LODBIAS': '0',
-              'WINMAC_METAL_ALIAS_OWN': '0', 'WINMAC_M4_RT_NIE': '0', 'WINMAC_M4_RAY_START': '0'}
+              'WINMAC_METAL_ALIAS_OWN': '0', 'WINMAC_M4_RT_NIE': '0', 'WINMAC_M4_RAY_START': '0', 'WINMAC_M4_TURNS': '0'}
 
 
 def versuch_datei(orte):

@@ -332,6 +332,11 @@ def kurz_gesagt(s):
     return '%s on %s, %s GB' % (was, (m['chip'] or 'unknown chip').replace('Apple ', ''), m['memory_GB'])
 
 
+def neustarts_text(s):
+    n = s['guard'].get('restarts')
+    return '%d of the graphics chip meanwhile, counted by macOS, other programs included' % n if n else ''
+
+
 def fehler_text(s):
     """Wie viele Auftraege die Grafikkarte mit einem Fehler beendet hat, und warum: '983 (submissions ignored 981, hang 2)'. Leer, wenn keinen. Aeltere Logs nennen keinen Grund."""
     n, warum = s.get('gpu_errors') or 0, s.get('gpu_error_reasons') or {}
@@ -368,6 +373,7 @@ def eckdaten(s):
          *['Dropouts   %d of the graphics chip%s%s' % (n, ', the last one right before the game was quit' if g.get('at_the_end') else '',
                                                       ', from one on without ray tracing' if g.get('without_rays') else '')]*bool(n),
          *['GPU errors '+x for x in [fehler_text(s)] if x],
+         *['Restarts   '+x for x in [neustarts_text(s)] if x],
          'Settings   '+(', '.join(anders) or 'all as they come'),
          *['Picture    %d x %d, shown at %d x %d, upscaler %s' % (*s['rendered'], *s['output'], s['upscaler'] or 'unknown')]*bool(s['rendered'] and s['output'])]
     z += [n.ljust(11)+x for n, x in (('Precaution', umgebung.stufe_text(g.get('step'), s['switches'])), ('On trial', umgebung.versuch_text(g.get('trial'), s['switches']))) if x]

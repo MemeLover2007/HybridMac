@@ -16,7 +16,7 @@ import subprocess as sp
 import threading
 import time
 
-from . import benchmark, bericht, kopie, nachher, nebenbei, optionen as o, original, profile, protokoll, rohlog, umgebung, umstieg, wache, werkstatt, zaun
+from . import benchmark, bericht, haengt, kopie, nachher, nebenbei, optionen as o, original, profile, protokoll, rohlog, umgebung, umstieg, wache, werkstatt, zaun
 from .kopie import muss
 from .monitor import Monitor, uhr_ns
 from .orte import bauart
@@ -187,7 +187,7 @@ def spielen(run, lage, wahl, e, meta, cmd, server, w, end):
     """Startet das Spiel und begleitet es bis zum Ende. `server`: Aufruf des wineserver dieses Laufs."""
     orte, eigene = lage.orte, wahl['version'] != 'original'
     schreiben(run/'env.json', e)
-    schreiben(run/'Start.json', dict(meta, start_utc=jetzt(), monotonic_ns=uhr_ns(), command=cmd, strom=nebenbei.strom()))
+    schreiben(run/'Start.json', dict(meta, start_utc=jetzt(), monotonic_ns=uhr_ns(), command=cmd, strom=nebenbei.strom(), karte_neustarts=haengt.neustarts()))
     job = mon = w_ = ablauf = None
     with (run/'Spiel.log').open('xb') as log, (run/'Monitor.log').open('xb') as err:
         def rufen(*was, zeit):
@@ -233,7 +233,7 @@ def spielen(run, lage, wahl, e, meta, cmd, server, w, end):
                 beenden()
                 with contextlib.suppress(sp.TimeoutExpired):
                     end['game_exit'] = job.wait(10)
-            end.update(exit_utc=jetzt(), exit_monotonic_ns=uhr_ns(), strom=nebenbei.strom())
+            end.update(exit_utc=jetzt(), exit_monotonic_ns=uhr_ns(), strom=nebenbei.strom(), karte_neustarts=haengt.neustarts())
             end['mehr_kuehlung'] = nebenbei.mehr_kuehlung(end['strom'])
             if mon is not None:
                 end['ram_ok'] = mon.halt()

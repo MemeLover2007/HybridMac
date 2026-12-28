@@ -15,15 +15,24 @@ import subprocess as sp
 import time
 
 
-def auslastung():
-    """Auslastung der Grafikkarte in Prozent, -1 = nicht lesbar."""
+def ueber_die_karte(name):
+    """Die Zahlen, die macOS unter diesem Namen zur Grafikkarte fuehrt"""
     try:
         t = sp.run(['/usr/sbin/ioreg', '-r', '-d', '1', '-w', '0', '-c', 'IOAccelerator'], capture_output=True, text=True,
                    timeout=3).stdout
     except (OSError, sp.SubprocessError):
-        return -1
-    w = [int(x) for x in re.findall(r'"Device Utilization %"=(\d+)', t)]
-    return max(w) if w else -1
+        return []
+    return [int(x) for x in re.findall(r'"%s"=(\d+)' % re.escape(name), t)]
+
+
+def auslastung():
+    """Auslastung der Grafikkarte in Prozent, -1 = nicht lesbar."""
+    return max(ueber_die_karte('Device Utilization %'), default=-1)
+
+
+def neustarts():
+    """Wie oft macOS die Grafikkarte neu starten musste, seit der Mac an ist, -1 = nicht lesbar. Es zaehlt jedes Programm mit, und auch, wovon in keinem Protokoll etwas steht."""
+    return max(ueber_die_karte('recoveryCount'), default=-1)
 
 
 class Haengt:

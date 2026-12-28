@@ -22,7 +22,7 @@ from unittest import mock
 HIER = Path(__file__).resolve().parent
 sys.path[:0] = [str(HIER), str(HIER.parent)]
 from bausteine import GERAET, STARTER, mac_bauen, spiel_bauen          # noqa: E402
-from kern import bericht, lauf, nachher, nebenbei, optionen as o, privat, protokoll, rohlog, umgebung, zeittafel      # noqa: E402
+from kern import bericht, haengt, lauf, nachher, nebenbei, optionen as o, privat, protokoll, rohlog, umgebung, zeittafel      # noqa: E402
 from kern.orte import Orte                                     # noqa: E402
 
 AUSWERTER = HIER.parents[1]/'logs/analyze.py'
@@ -1023,6 +1023,23 @@ class Benchmark(MitLauf):
         # Logs von frueher: ohne Gruende, und die aeltesten ohne die Zahl
         self.assertIn('GPU errors 6', bericht.eckdaten(dict(s, gpu_error_reasons=None)))
         self.assertFalse([z for z in bericht.eckdaten({k: v for k, v in s.items() if k != 'gpu_errors'}) if z.startswith('GPU errors')])
+
+    def test_neustarts_der_karte_zaehlt_macos(self):
+        """Ein Aussetzer, von dem das Protokoll nichts weiss, faellt so auch auf. Die Zahl gilt seit dem Start des Macs und fuer alle Programme"""
+        for t, soll in (('  "PerformanceStatistics" = {"recoveryCount"=7,"lastRecoveryTime"=1,"Device Utilization %"=12}', (7, 12)), ('nichts', (-1, -1))):
+            with mock.patch.object(haengt.sp, 'run', lambda *_, **__: mock.Mock(stdout=t)):
+                self.assertEqual((haengt.neustarts(), haengt.auslastung()), soll)
+        run = self.lauf(bilder=9000)
+        for vorher, nachher, soll in ((3, 5, 2), (3, 3, 0), (5, 3, None), (-1, 3, None), (3, -1, None), (None, None, None)):
+            for name, n in (('Start.json', vorher), ('Ende.json', nachher)):
+                d = {k: v for k, v in json.loads((run/name).read_text()).items() if k != 'karte_neustarts'}
+                (run/name).write_text(json.dumps(d if n is None else dict(d, karte_neustarts=n)))
+            a = protokoll.packen(run, self.orte)
+            s = protokoll.lesen(Path(a['path']))[0]
+            self.assertEqual(s['guard']['restarts'], soll, (vorher, nachher))
+            zeilen = ['Restarts   %d of the graphics chip meanwhile, counted by macOS, other programs included' % soll] if soll else []
+            self.assertEqual([[z for z in x if z.startswith('Restarts')] for x in (a['summary'].split('\n'), bericht.eckdaten(s))], [zeilen]*2)
+        self.assertFalse([z for z in bericht.eckdaten(dict(s, guard={k: v for k, v in s['guard'].items() if k != 'restarts'})) if z.startswith('Restarts')])      # Logs von frueher
 
     def test_die_gruende_heissen_wie_in_der_bruecke(self):
         kopf = (Path(__file__).resolve().parents[2]/'metal/bridge/error-reason.h').read_text()

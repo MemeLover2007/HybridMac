@@ -251,16 +251,16 @@ struct Click {
         await wait("a profile brings its settings back") { starter.status?.profile == "standard" && starter.status?.choice["traffic"] == .number(0.5) }
         // Every size and every frame rate. A new output brings its own inner size, and only what is larger than the output is grey, with the reason
         func reason(_ option: String, _ value: String) -> String { starter.status?.option(option)?.values.first { $0.id == value }?.blocked ?? "?" }
-        let small = ["960x544", "992x560", "1120x624"]
-        for (output, first, others) in [("4k", "1472x828", small + ["1280x720", "1664x936", "1920x1080", "2560x1440", "game"]), ("1440p", "1472x828", small + ["1280x720", "1664x936", "1920x1080", "2560x1440", "game"]),
-                                        ("1080p", "1280x720", small + ["1472x828", "1664x936", "1920x1080"])] {
+        let lesser = ["960x544", "992x560", "1120x624"]
+        for (output, first, others) in [("4k", "1472x828", lesser + ["1280x720", "1664x936", "1920x1080", "2560x1440", "game"]), ("1440p", "1472x828", lesser + ["1280x720", "1664x936", "1920x1080", "2560x1440", "game"]),
+                                        ("1080p", "1280x720", lesser + ["1472x828", "1664x936", "1920x1080"])] {
             starter.set("output", to: .name(output))
             await wait("\(output) begins with \(first)") { starter.status?.choice["output"] == .name(output) && starter.status?.choice["inner"] == .name(first) }
             for inner in others {
                 starter.set("inner", to: .name(inner))
                 await wait("\(inner) goes with it") { starter.status?.choice["inner"] == .name(inner) }
             }
-            check("only what is larger than the output is grey", reason("inner", "2560x1440").isEmpty == (output != "1080p") && (small + ["1280x720"]).allSatisfy { reason("inner", $0).isEmpty })
+            check("only what is larger than the output is grey", reason("inner", "2560x1440").isEmpty == (output != "1080p") && (lesser + ["1280x720"]).allSatisfy { reason("inner", $0).isEmpty })
             check("one of them is native", starter.status?.option("inner")?.values.filter { $0.name.hasSuffix(", native") }.map(\.id) == ["1080p": ["1920x1080"], "1440p": ["2560x1440"], "4k": []][output])
             check("FSR 4 is off where its runtime has no parts for it", (starter.status?.choice["fsr4"] == .name("on")) == (output == "1080p") && reason("fsr4", "on").contains("only has the parts for 1080p") == (output != "1080p"))
         }

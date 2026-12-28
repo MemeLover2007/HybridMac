@@ -41,6 +41,9 @@ struct Owed {
     staging: Vec<super::texture::Staging>,
     /// The GPU ended it in an error (`WINMAC_M4_ERHOLUNG`): what it was to write may be missing.
     lost: bool,
+    /// For the log then: how often its words were widened (`given::widened_here`), and what they asked for.
+    widened: [u32; 2],
+    wanted: Option<super::given::Wanted>,
 }
 
 /// Bottom-of-pipe writes and fence signals already submitted to Metal's single
@@ -1174,6 +1177,9 @@ fn complete_in(_turn: std::sync::MutexGuard<'static, ()>) -> bool {
 fn pay(owed: Owed) {
     let mut texbacks = Vec::new();
     if owed.lost {
+        if let Some(wanted) = &owed.wanted {
+            super::recovery::tell_wanted(owed.serial, wanted);
+        }
         super::recovery::tell(owed.serial, &owed.writes, &owed.signals, &owed.segments, owed.staging.len());
     }
     for seg in &owed.segments {
@@ -1262,6 +1268,7 @@ fn coalesce_batches_unlocked(
         owed.segments.extend(next_owed.segments);
         owed.pins.extend_from(next_owed.pins);
         owed.staging.extend(next_owed.staging);
+        owed.widened = [0, 1].map(|k| owed.widened[k] + next_owed.widened[k]);
     }
     (seq, words, keep_bytes, owed)
 }
@@ -1425,6 +1432,7 @@ fn pump_with_prefix(s: &mut State, mut prefix: Option<SubmitJob>) -> u32 {
             super::one_address::count_widened();
         }
         super::given::submission(&mut batch_words, near_since);
+        o.widened = super::given::widened_here();
         #[cfg(test)]
         PUT_TOGETHER.with_borrow_mut(|all| all.push(batch_words.clone()));
         if !o.writes.is_empty() {
@@ -2146,6 +2154,7 @@ fn workers() {
                                 owed.segments.extend(next_owed.segments);
                                 owed.pins.extend_from(next_owed.pins);
                                 owed.staging.extend(next_owed.staging);
+                                owed.widened = [0, 1].map(|k| owed.widened[k] + next_owed.widened[k]);
                             }
                         }
                         job
@@ -2210,6 +2219,9 @@ fn workers() {
                                 }
                             };
                             let mut owed = owed;
+                            if super::recovery::on() {
+                                owed.wanted = super::given::wanted(&words, owed.widened);
+                            }
                             let s = {
                                 let mut c = COMPLETION.lock().unwrap_or_else(|e| e.into_inner());
                                 let s = match serial {

@@ -896,8 +896,55 @@ pub(crate) fn widen(words: &mut [u64]) -> u64 {
     said
 }
 
+thread_local! {
+    /// [`widened_here`].
+    static HERE: std::cell::Cell<[u32; 2]> = const { std::cell::Cell::new([0; 2]) };
+}
+
+/// How often [`widen`] ran on this thread since it was last asked: for a batch, because of a new clash; for a list at other addresses.
+pub(super) fn widened_here() -> [u32; 2] {
+    HERE.take()
+}
+
+/// What the words of a submission asked the library for, for the log, should it be lost.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct Wanted {
+    /// The barriers in them, the title's and those between its lists, and how many of them have the option.
+    pub(super) barriers: u32,
+    pub(super) with: u32,
+    /// This library's own commands ([`named`]) that have it before and behind them.
+    pub(super) commands: u32,
+    /// Whether it begins with the option.
+    pub(super) begins: bool,
+    /// [`widened_here`] of all that was put together for it.
+    pub(super) widened: [u32; 2],
+}
+
+/// What `words` ask for, as they go to the library ([`start`]); nothing with another value of the switch.
+pub(super) fn wanted(words: &[u64], widened: [u32; 2]) -> Option<Wanted> {
+    let first = *words.first().filter(|_| on())?;
+    let begins = first & Stream::START_WIDE != 0 || first & Stream::START_NEAR == 0;
+    let mut wanted = Wanted { begins, widened, ..Wanted::default() };
+    let mut at = 0;
+    while let Some(word) = words.get(at) {
+        let (kind, with) = (word & 0xffff, u32::from(word & Stream::NEAR == 0));
+        if kind == Kind::Barrier as u64 {
+            wanted.barriers += 1;
+            wanted.with += with;
+        } else if kind < 64 && NAMED >> kind & 1 != 0 {
+            wanted.commands += with;
+        }
+        match (word >> 16 & 0xffff) as usize {
+            0 => break,
+            len => at += len,
+        }
+    }
+    Some(wanted)
+}
+
 /// [`widen`] for a list that names other addresses now than when it was recorded.
 pub(super) fn widen_moved(words: &mut [u64]) {
+    HERE.set([HERE.get()[0], HERE.get()[1] + 1]);
     MOVED[0].fetch_add(1, Ordering::Relaxed);
     MOVED[1].fetch_add(widen(words), Ordering::Relaxed);
 }
@@ -913,6 +960,7 @@ pub(crate) fn submission(words: &mut [u64], since: Option<u64>) {
     drop(twice());
     // (A list the title submits again and again was recorded long ago. With no clash at all, what it says holds.)
     if since.is_some_and(|since| since != changed()) && !no_clash() {
+        HERE.set([HERE.get()[0] + 1, HERE.get()[1]]);
         WIDENED[0].fetch_add(1, Ordering::Relaxed);
         WIDENED[1].fetch_add(widen(words), Ordering::Relaxed);
     }
@@ -955,31 +1003,31 @@ pub(crate) fn start(words: &mut [u64]) {
 /// drain. (The title's own draws and dispatches are not asked for: their views are marked. A trace into a debug view and an audit
 /// are left out.)
 pub(super) const fn named(kind: Kind) -> bool {
-    matches!(
-        kind,
-        Kind::Copy
-            | Kind::Fill
-            | Kind::Upload
-            | Kind::Download
-            | Kind::CopyTexture
-            | Kind::SyncDepth
-            | Kind::Ambient
-            | Kind::ClearUav
-            | Kind::ExpandRectsIndirect
-            | Kind::SpatialUpscale
-            | Kind::TemporalUpscale
-            | Kind::BuildBottom
-            | Kind::BuildTop
-            | Kind::RtDecode
-            | Kind::RtPositions
-            | Kind::RtCopy
-            | Kind::RtSize
-            | Kind::Drain
-            | Kind::WireResolve
-            | Kind::KeepWorld
-            | Kind::CloudMotion
-    )
+    (kind as u64) < 64 && NAMED >> kind as u64 & 1 != 0
 }
+
+/// [`named`], a bit for each.
+const NAMED: u64 = 1 << Kind::Copy as u64
+    | 1 << Kind::Fill as u64
+    | 1 << Kind::Upload as u64
+    | 1 << Kind::Download as u64
+    | 1 << Kind::CopyTexture as u64
+    | 1 << Kind::SyncDepth as u64
+    | 1 << Kind::Ambient as u64
+    | 1 << Kind::ClearUav as u64
+    | 1 << Kind::ExpandRectsIndirect as u64
+    | 1 << Kind::SpatialUpscale as u64
+    | 1 << Kind::TemporalUpscale as u64
+    | 1 << Kind::BuildBottom as u64
+    | 1 << Kind::BuildTop as u64
+    | 1 << Kind::RtDecode as u64
+    | 1 << Kind::RtPositions as u64
+    | 1 << Kind::RtCopy as u64
+    | 1 << Kind::RtSize as u64
+    | 1 << Kind::Drain as u64
+    | 1 << Kind::WireResolve as u64
+    | 1 << Kind::KeepWorld as u64
+    | 1 << Kind::CloudMotion as u64;
 
 /// What one of the title's barriers needs the option for, as bits.
 pub(crate) mod why {
@@ -1600,6 +1648,48 @@ mod tests {
         assert_eq!(later[0], words[0] | Stream::START_WIDE);
         assert_eq!(later[1..], words[1..]);
         shown_once(900);
+    }
+
+    /// What a lost submission is told with: counted by command, whatever its operands look like, and as the library gets it.
+    #[test]
+    fn what_a_submission_asked_for_is_counted_command_by_command() {
+        let _one = alone();
+        widened_here();
+        let near = Stream::BARRIER_WORD | Stream::NEAR;
+        let copy = Kind::Copy as u64 | 3 << 16;
+        let draw = Kind::Draw as u64 | 2 << 16;
+        let words = [near, copy | Stream::NEAR, near, Stream::BARRIER_WORD, copy, Stream::BARRIER_WORD, 0, draw, Stream::BARRIER_WORD, near, Stream::BARRIER_FRAG_WORD];
+        let told = |words: &[u64], widened| {
+            let mut words = words.to_vec();
+            start(&mut words);
+            wanted(&words, widened)
+        };
+        let all = Wanted { barriers: 3, with: 1, commands: 1, begins: false, widened: [0; 2] };
+        assert_eq!(told(&words, widened_here()), Some(all));
+        assert_eq!(wanted(&words, [0; 2]), Some(Wanted { begins: true, ..all }), "the start does not say that nothing clashes");
+        // A clash takes back what was said before it; a list at other addresses says nothing either.
+        let (a, span) = (at(47), at(48));
+        fresh(a, ROW);
+        fresh(span, ROW);
+        let since = changed();
+        shown_twice(983, span, std::iter::once((a, ROW as usize)));
+        mark(a, 1, Use::To);
+        mark(span, 1, Use::View);
+        let mut later = words;
+        submission(&mut later, Some(changed()));
+        assert_eq!(told(&later, widened_here()), Some(Wanted { begins: true, ..all }));
+        let mut old = words;
+        submission(&mut old, Some(since));
+        let mut moved = words;
+        widen_moved(&mut moved);
+        widen_moved(&mut moved);
+        let here = widened_here();
+        assert_eq!((here, widened_here()), ([1, 2], [0; 2]));
+        assert_eq!(told(&old, here), Some(Wanted { with: 3, commands: 2, begins: true, widened: here, ..all }));
+        assert_eq!(told(&[], here), None);
+        shown_once(983);
+        FORCED.set(Some(false));
+        assert_eq!(told(&words, here), None, "another value of the switch");
     }
 
     /// A clash of what a command writes: the next submissions begin with the option, once, and what was said before it is taken back.

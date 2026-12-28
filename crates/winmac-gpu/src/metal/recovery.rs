@@ -16,7 +16,8 @@
 //!   done, is made by the CPU where it only moves a count on ([`Small`]);
 //! - a wait for the GPU before memory is given back is not cut short from then
 //!   on ([`super::memory`]): the GPU goes on, and so may its writes;
-//! - the log says what the submission owed and what it was to write ([`tell`]);
+//! - the log says what the submission owed and what it was to write ([`tell`]),
+//!   and with `WINMAC_M4_VIS_ALIAS=3` how many of its barriers had the option;
 //! - the bridge resets FSR 4's history and gives FSR 4 up at the third such
 //!   error within less than 3,600 frames of the one before, not at the first.
 //!
@@ -190,6 +191,21 @@ impl Small {
             Made::Not { has, wants }
         }
     }
+}
+
+/// Tells what lost submission `serial` asked the library for ([`super::given`]). These are the barriers in its words. The library makes
+/// its own of them, and may have cut the submission into several command buffers: which of these stopped, it says itself.
+pub(super) fn tell_wanted(serial: u64, wanted: &super::given::Wanted) {
+    tracing::error!(
+        serial,
+        barriers = wanted.barriers,
+        with_the_option = wanted.with,
+        own_commands_with_it = wanted.commands,
+        begins_with_it = wanted.begins,
+        widened_for_a_new_clash = wanted.widened[0],
+        lists_widened_at_other_addresses = wanted.widened[1],
+        "WINMAC_M4_ERHOLUNG: what the lost submission asked for with WINMAC_M4_VIS_ALIAS=3 (the option is MTL4VisibilityOptionResourceAlias)"
+    );
 }
 
 /// Tells what lost submission `serial` owed, which is stored right after

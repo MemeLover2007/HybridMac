@@ -1707,6 +1707,24 @@ class Ablauf(unittest.TestCase):
                 self.assertIn('No space left', self.auf_der_platte(500, 'all')[1][-1]['text'])
         self.assertEqual((self.zettel(), self.pflicht('Before you play')), (0, (True, '')))
 
+    def test_wo_sie_nicht_schreiben_darf(self):
+        """Nach einem Aufruf mit sudo gehoert ihr Ordner root. Dann scheitert sie jedes Mal, noch bevor sie es zaehlen kann: Das Spiel startet, und der Satz nennt den Ordner"""
+        self.assertEqual(self.ruf('all')[0], 0)
+        self.bau('k2')
+        w = self.speicher/'werkstatt'
+        for p, recht in ((w, 0o500), (w/'sperre', 0o400)):
+            war = p.stat().st_mode & 0o777
+            p.chmod(recht)
+            try:
+                self.assertIn('Permission denied', self.abbruch())
+                s = self.stand()
+            finally:
+                p.chmod(war)
+            self.assertEqual((s['noetig'], s['hilft'], s['platz'], s['warum']), (False, '', None, werkstatt.KEIN_RECHT % w))
+            self.assertEqual(self.pflicht('Before you play'), (True, ''))
+        shutil.rmtree(w)                                               # noch nicht angelegt: Dann zaehlt der Ordner darueber
+        self.assertEqual(self.pflicht('Before you play'), (True, ''))
+
     def test_ein_absturz_der_werkstatt_zaehlt(self):
         """Auch wenn sie keine Zeit mehr hat, etwas aufzuschreiben, und wenn der Fehler in ihr selbst steckt: Dann steht er in einem Satz da und im Protokoll, wo"""
         self.assertEqual(self.ruf('all')[0], 0)

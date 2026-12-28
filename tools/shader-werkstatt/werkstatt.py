@@ -94,6 +94,7 @@ PFLICHT_SETUP = '"Make native" stopped. %s'
 PFLICHT_NOCHMAL = '"Make native" stopped with an error the last time. Please click it once more: before you play, it has to finish.'
 TROTZDEM = ('You can play without "Make native": it stopped with an error of HybridMac %s in a row. The game now makes what is missing while you play, and that can stutter. '
             'Please report the error.')
+KEIN_RECHT = 'You can play without "Make native": it cannot write into %s. The game now makes what is missing while you play, and that can stutter.'
 SCHLUESSEL = re.compile(r'[0-9a-f]{32}')
 PROGRAMM = re.compile(r'\b(?:compute|vertex|mesh|pixel) [0-9a-f]{16}\b')
 VOLL = errno.ENOSPC, errno.EDQUOT
@@ -867,6 +868,13 @@ class Lauf:
     def gescheitert(self):
         return sorted(self.w.werk.glob('gescheitert-*.json'))
 
+    def darf_schreiben(self):
+        """Gehoert werkstatt/ jemand anderem, etwa nach einem Aufruf mit sudo, kommt sie nicht einmal bis zu dem Zettel, den scheitert() zaehlt"""
+        p, sperre = self.w.werk, self.w.sperre
+        while not os.path.exists(p):
+            p = p.parent
+        return os.access(p, os.W_OK) and (os.access(sperre, os.W_OK) or not os.path.exists(sperre))
+
     @contextlib.contextmanager
     def merkt_fehler(self):
         """Um einen ganzen Durchgang. Der Zettel liegt schon vorher da: Stuerzt alles ab, die Werkstatt oder der Mac, bleibt er liegen und zaehlt. Loeschen geht auch auf
@@ -1112,6 +1120,8 @@ def pflicht(l, aus, fertig, klein, grund):
     haar, einzeln = haar and l.w.familie != 1008, einzeln and not ohne_liste      # auf einem M2 gibt es das nur als Versuch ("trial atomic64")
     if not fertig or (aus['schneller'] or ohne_liste) and not haar and not einzeln:
         return {}
+    if not aus['laeuft'] and not l.darf_schreiben():
+        return dict(warum=KEIN_RECHT % str(l.w.werk).replace(str(Path.home()), '~'))
     oft, letzter = l.scheitert(aus['laeuft'])
     if FREI_NACH and oft >= FREI_NACH:
         return dict(warum=TROTZDEM % ('twice' if oft == 2 else '%d times' % oft))

@@ -21,16 +21,20 @@ fn mode_for(value: Option<&str>) -> UpscaleMode {
     }
 }
 
+/// What the launcher asked for at this start, whatever the menu says.
+fn launched() -> UpscaleMode {
+    static MODE: OnceLock<UpscaleMode> = OnceLock::new();
+    *MODE.get_or_init(|| mode_for(std::env::var("WINMAC_FIDELITYFX_METALFX").ok().as_deref()))
+}
+
 fn mode() -> UpscaleMode {
     // The settings menu's choice, changed while the title runs (`crate::settings`), over the environment's.
     match crate::settings::upscaler_asked() {
-        Some(0) => return UpscaleMode::Temporal,
-        Some(1) => return UpscaleMode::Spatial,
-        Some(2) => return UpscaleMode::Bilinear,
-        _ => {}
+        Some(0) => UpscaleMode::Temporal,
+        Some(1) => UpscaleMode::Spatial,
+        Some(2) => UpscaleMode::Bilinear,
+        _ => launched(),
     }
-    static MODE: OnceLock<UpscaleMode> = OnceLock::new();
-    *MODE.get_or_init(|| mode_for(std::env::var("WINMAC_FIDELITYFX_METALFX").ok().as_deref()))
 }
 
 /// For the settings menu: what upscales now, or that the stand-in is not in use.
@@ -53,8 +57,11 @@ fn selected_for(gpu: Option<&str>, metalfx: Option<&str>) -> bool {
     gpu == Some("metal") && matches!(metalfx.map(str::trim), Some("temporal" | "spatial" | "bilinear" | "1"))
 }
 
+/// Not by the menu's line in the settings file: that changes what upscales, at
+/// any time and back again. The size the title draws at is chosen by this once,
+/// before its first picture, and has to be the one the menu was used at.
 pub(super) fn temporal_selected() -> bool {
-    selected() && mode() == UpscaleMode::Temporal
+    selected() && launched() == UpscaleMode::Temporal
 }
 
 pub(super) fn selected() -> bool {

@@ -175,6 +175,17 @@ class F10(unittest.TestCase):
             self.assertTrue(option in o.NACH_ID or not option)
             self.assertTrue(all(f10.WERT.fullmatch(w) for w in werte[name]))
 
+    def test_der_start_geht_nicht_nach_f10(self):
+        """In welcher Groesse das Spiel zeichnet, entscheidet unser Programm einmal, vor dem ersten Bild (hooks.rs, render_mode), und da ist die aufgehobene Wahl schon gelesen. Ginge es
+        nach ihr, begaenne es nach "spatial" oder "bilinear" ohne unsere Groesse, als Series X auch ohne FSR 4, MetalFX und Zwischenbilder, und "default" braechte sie erst beim Start danach zurueck"""
+        q = (REPO/'crates/winmac-hle/src/modules/fidelityfx/spatial.rs').read_text(encoding='utf-8')
+        rumpf = lambda name: re.search(r'fn %s\(\) -> \w+ \{\n(.*?)\n\}\n' % name, q, re.S)[1]
+        self.assertIn('launched() == UpscaleMode::Temporal', rumpf('temporal_selected'))
+        self.assertNotRegex(rumpf('temporal_selected')+rumpf('launched'), r'upscaler_asked|\bmode\(\)')
+        self.assertIn('upscaler_asked', rumpf('mode'))              # was hochrechnet, geht weiter nach ihr
+        start = (REPO/'apps/winmac/src/run.rs').read_text(encoding='utf-8')
+        self.assertLess(start.index('settings::load('), start.index('hooks::render_mode('))
+
 
 if __name__ == '__main__':
     unittest.main(verbosity=1)

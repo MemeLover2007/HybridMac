@@ -519,11 +519,7 @@ class Ablauf(unittest.TestCase):
             geprueft.append(hashlib.sha256(b).hexdigest() not in a[4])
             return dict(datei=a[0], art='x', was='full', alt=1, neu=1, sha=hashlib.sha256(b).hexdigest())
 
-        class Reihe:                                                   # ein Pool ohne eigene Prozesse: Sie saehen die Attrappe nicht
-            def __init__(self, *a, **k):
-                pass
-            imap_unordered = staticmethod(lambda f, x: map(f, x))
-            close = join = terminate = lambda self: None
+        nacheinander = lambda anzahl, tun, arbeit, *_: contextlib.nullcontext(map(tun, arbeit))      # ohne eigene Prozesse: Sie saehen die Attrappe nicht
         namen = [z.split('\t')[0] for z in liste.read_text().splitlines()[1:]]
         for kennung, anders, neue, summe, bleibt in (('A', 0, 0, 0, True), ('B', 20, 20, 20, True), ('C', 10, 10, 30, True), ('D', 14, 4, 0, False)):
             import verbessern
@@ -531,7 +527,7 @@ class Ablauf(unittest.TestCase):
             alt = self.archive()
             with unittest.mock.patch.dict(os.environ, self.env), contextlib.redirect_stdout(io.StringIO()), \
                     unittest.mock.patch.multiple(verbessern, optimierer_kennung=lambda: kennung, eine=lambda a: eine(a, namen[:anders])), \
-                    unittest.mock.patch.object(werkstatt.mp, 'get_context', lambda x: unittest.mock.Mock(Pool=Reihe)):
+                    unittest.mock.patch.object(werkstatt, 'verteilt', nacheinander):
                 l = werkstatt.Lauf(True)
                 self.assertTrue(werkstatt.status(l)['schneller'])
                 l.los()
@@ -1116,6 +1112,93 @@ class Ablauf(unittest.TestCase):
     @staticmethod
     def eins():
         return hashlib.md5(b'c0').hexdigest()
+
+    # ---- wenn beim Verbessern etwas steht ---------------------------------------------------------------------------
+    def neue(self, schluessel='k1', stehen=5):
+        """Fuenf neue Pipelines, und an so vielen davon kommt beim Verbessern niemand vorbei: Statt des Originals liegt dort eine Roehre, in die niemand schreibt. Rueckgabe: diese"""
+        self.schein(zeichnen=self.s['zeichnen']+5)
+        self.bau(schluessel, 'c%d' % self.s['zeichnen'])
+        namen = [hashlib.md5(b'g%d' % (self.s['zeichnen']-1-n)).hexdigest() for n in range(stehen)]
+        rohre = [self.speicher/'werkstatt/original'/(hashlib.sha256(k.encode()).hexdigest()+'.ir') for k in namen]
+        for x in rohre:
+            os.mkfifo(x)
+        return rohre
+
+    def beim_verbessern(self):
+        """(Die Werkstatt, die gerade daran arbeitet, die Nummern ihrer fuenf Helfer)"""
+        p = sp.Popen([sys.executable, '-I', '-B', '-S', str(WERK/'werkstatt.py'), 'all', '--json'], env=self.env, stdout=sp.PIPE, stderr=sp.PIPE, text=True)
+        while 'Improving shaders' not in p.stdout.readline():
+            self.assertIsNone(p.poll())
+        ziel, helfer = time.monotonic()+30, []
+        while len(helfer) < 5 and time.monotonic() < ziel:
+            time.sleep(.05)
+            z = [z.split(None, 2) for z in sp.run(['/bin/ps', '-axo', 'pid=,ppid=,command='], capture_output=True, text=True).stdout.splitlines()]
+            helfer = [int(k) for k, von, was in z if von == str(p.pid) and 'spawn_main' in was]
+        time.sleep(1)                                                  # jetzt stehen sie, und die anderen sind fertig
+        self.assertEqual(len(helfer), 5)
+        return p, helfer
+
+    def weg(self, pids):
+        """Laeuft davon keiner mehr?"""
+        ziel, da = time.monotonic()+10, set(pids)
+        while da and time.monotonic() < ziel:
+            time.sleep(.05)
+            for k in list(da):
+                try:
+                    os.kill(k, 0)
+                except ProcessLookupError:
+                    da.discard(k)
+        return not da
+
+    def verbessert(self):
+        return len((self.speicher/'werkstatt/verbessert.tsv').read_text().splitlines())-1
+
+    def test_ein_toter_helfer_haelt_nicht_alles_an(self):
+        """Beendet jemand oder macOS einen Helfer, wartete sie frueher fuer immer: kein Fehler, und das Spiel blieb zu. Jetzt endet sie sofort und zaehlt es, und nach dem zweiten Mal
+        startet das Spiel. Was fertig war, bleibt es"""
+        self.assertEqual(self.ruf('all')[0], 0)
+        rohre = self.neue('k2')                                        # ein anderer Uebersetzer: Dann ist es Pflicht
+        for mal in range(2):
+            p, helfer = self.beim_verbessern()
+            os.kill(helfer[mal], signal.SIGKILL)
+            t = time.monotonic()
+            aus, fehler = p.communicate(timeout=60)
+            self.assertLess(time.monotonic()-t, 10)
+            z = json.loads(aus.splitlines()[-1])
+            self.assertEqual((p.returncode, fehler, z['art'], self.weg(helfer)), (1, '', 'error', True), z)
+            self.assertRegex(z['text'], r'^A part of "Make native" was ended too early \(code -9\), .* It goes on where it stopped\.$')
+            self.assertEqual(self.pflicht(self.TROTZDEM if mal else 'Please click it once more'), (not mal, ''))
+        for x in rohre:
+            x.unlink()
+        self.assertEqual((self.ruf('all')[0], self.pflicht(), self.verbessert()), (0, (False, ''), 95))
+
+    def test_anhalten_beim_verbessern(self):
+        """Auch wenn gerade alle rechnen: Es haelt sofort an, kein Helfer bleibt zurueck, und beim naechsten Mal fehlt nur noch, was nicht fertig war"""
+        self.assertEqual(self.ruf('all')[0], 0)
+        for signal_ in (signal.SIGINT, signal.SIGTERM):
+            davor, rohre = self.verbessert(), self.neue(stehen=2)
+            p, helfer = self.beim_verbessern()
+            t = time.monotonic()
+            p.send_signal(signal_)
+            aus, fehler = p.communicate(timeout=60)
+            self.assertLess(time.monotonic()-t, 5)
+            self.assertEqual((p.returncode, fehler, json.loads(aus.splitlines()[-1])['art'], self.weg(helfer), self.zettel()), (3, '', 'paused', True, 0), aus[-400:])
+            self.assertIn(self.verbessert(), range(davor+1, davor+4))
+            for x in rohre:
+                x.unlink()
+            self.assertEqual((self.ruf('all')[0], self.verbessert(), self.lage()[0]), (0, davor+5, True))
+
+    def test_helfer_enden_mit_der_werkstatt(self):
+        """Stuerzt sie selbst ab, rechnet keiner weiter und wartet auf jemanden, den es nicht mehr gibt"""
+        self.assertEqual(self.ruf('all')[0], 0)
+        rohre = self.neue(stehen=2)
+        p, helfer = self.beim_verbessern()
+        p.kill()
+        p.wait(timeout=60)
+        for x in rohre:                                                # was sie gerade tun, tun sie noch fertig
+            os.close(os.open(x, os.O_WRONLY | os.O_NONBLOCK))
+        self.assertTrue(self.weg(helfer))
+        p.communicate(timeout=60)
 
     def test_probe_veroeffentlicht_nichts(self):
         code, z = self.ruf('trial', '--count', '40')

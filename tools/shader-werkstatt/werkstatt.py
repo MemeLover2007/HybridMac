@@ -19,6 +19,7 @@ import collections
 import contextlib
 import errno
 import hashlib
+import itertools
 import json
 import multiprocessing as mp
 import os
@@ -31,6 +32,7 @@ import subprocess as sp
 import sys
 import time
 import traceback
+from multiprocessing.connection import wait as warten
 from pathlib import Path
 
 HIER = Path(__file__).resolve().parent
@@ -602,23 +604,20 @@ class Lauf:
         beweise = self.beweise()
         if offen:
             uhr.aufruf()
-            pool = mp.get_context('spawn').Pool(self.faeden, initializer=schritte_aus.start, initargs=(self.ohne, still))
             try:
-                for i, x in enumerate(pool.imap_unordered(eine, [(n, str(w.original), str(w.ir), beweise, frueher.get(n, ())) for n in offen]), 1):
-                    if x.get('fehler'):
-                        schlecht += 1
-                        self.a.sag('note', '%s: %s' % (x['datei'][:12], x['was']), schritt='improve')
-                    else:
-                        puffer.append('\t'.join(str(x.get(f, '')) for f in ('datei', 'art', 'was', 'alt', 'neu', 'sha')).replace('\n', ' '))
-                    if len(puffer) >= 200:
-                        liste.dazu(puffer)
-                        puffer = []
-                    uhr.fertig()
-                    self.fortschritt('improve', vorher+i, len(namen), uhr)
-                pool.close()
-                pool.join()
+                with verteilt(self.faeden, eine, [(n, str(w.original), str(w.ir), beweise, frueher.get(n, ())) for n in offen], schritte_aus.start, self.ohne, still) as fertige:
+                    for i, x in enumerate(fertige, 1):
+                        if x.get('fehler'):
+                            schlecht += 1
+                            self.a.sag('note', '%s: %s' % (x['datei'][:12], x['was']), schritt='improve')
+                        else:
+                            puffer.append('\t'.join(str(x.get(f, '')) for f in ('datei', 'art', 'was', 'alt', 'neu', 'sha')).replace('\n', ' '))
+                        if len(puffer) >= 200:
+                            liste.dazu(puffer)
+                            puffer = []
+                        uhr.fertig()
+                        self.fortschritt('improve', vorher+i, len(namen), uhr)
             finally:
-                pool.terminate()
                 liste.dazu(puffer)
             self.gemessen('improve', uhr, len(namen), sum(liste.da[n].split('\t')[5] not in frueher.get(n, ()) for n in offen if n in liste.da))
         if schlecht:
@@ -957,15 +956,10 @@ class Lauf:
         r, log = self.programm('overlap', {'WINMAC_WARM_SHADERS': 'all', 'WINMAC_SHADER_CACHE_MAP_LOG': '1', 'WINMAC_LOG': 'winmac_gpu::metal=info'}, zeile, pipelines=False)
         if r or not dateien:
             raise self.fehler('translate', log, r)
-        arten = {}
-        pool = mp.get_context('spawn').Pool(self.faeden, initializer=still)
-        try:
-            for x, art in pool.imap_unordered(ueberlappung.one, [(x, str(self.w.cache/'shaders'/d)) for x, ds in dateien.items() for d in ds], 32):
+        arten, alle = {}, [(x, str(self.w.cache/'shaders'/d)) for x, ds in dateien.items() for d in ds]
+        with verteilt(self.faeden, arten_von, [alle[i:i+32] for i in range(0, len(alle), 32)], still) as fertige:
+            for x, art in itertools.chain.from_iterable(fertige):
                 arten.setdefault(x, set()).add(art)
-            pool.close()
-            pool.join()                                                # nicht gleich terminate(): Wer gerade erst startet, hoert das Signal vielleicht nicht, und dann wartet es ewig
-        finally:
-            pool.terminate()
         liste = {x: next(iter(a)) for x, a in arten.items() if len(a) == 1 and a <= set(ueberlappung.KINDS)}
         summe, kaputt = ueberlappung.write(self.w.ordner/ueberlappung.NAME, liste), sum(any((a or '').startswith('error') for a in x) for x in arten.values())
         self.w.merke(overlap=kurz(k, datei_kennung(HIER/'ueberlappung.py')))
@@ -987,6 +981,56 @@ def still():
     signal.signal(signal.SIGTERM, signal.SIG_DFL)
     with contextlib.suppress(OSError):         # mit dem niedrigsten Vorrang erlaubt macOS das nicht, und mehr als still geht nicht
         os.nice(5)
+
+
+def helfer(leitung, tun, start, worte):
+    """Ein Prozess von verteilt(). Er endet mit der Werkstatt: Ist sie weg, ist es auch das andere Ende der Leitung"""
+    start(*worte)
+    with contextlib.suppress(EOFError, OSError):
+        leitung.send(None)                     # bereit
+        while True:
+            leitung.send(tun(leitung.recv()))
+
+
+@contextlib.contextmanager
+def verteilt(anzahl, tun, arbeit, start, *worte):
+    """tun(x) fuer jedes x in `arbeit`, auf so viele Prozesse verteilt. Heraus kommt, was fertig ist, wie es kommt. Jeder hat seine eigene Leitung, und keiner wartet auf einen
+    anderen: Stirbt einer, endet alles sofort mit einem Fehler (multiprocessing.Pool wartete dann fuer immer). Wer hier hinausgeht, auch angehalten, laesst keinen zurueck."""
+    mitte, da, rest = mp.get_context('spawn'), {}, iter(arbeit)
+
+    def ergebnisse():
+        laufen = set(da)
+        while laufen:
+            for leitung in warten(laufen):
+                try:
+                    x, neu = leitung.recv(), next(rest, None)
+                    if neu is None:
+                        laufen.discard(leitung)
+                    else:
+                        leitung.send(neu)
+                except (EOFError, OSError) as e:
+                    da[leitung].join(5)
+                    raise Abbruch('A part of "Make native" was ended too early (code %s), maybe because the memory was full. Quit other programs and click "Make native" again. '
+                                  'It goes on where it stopped.' % da[leitung].exitcode) from e
+                if x is not None:
+                    yield x
+    try:
+        for _ in range(min(anzahl, len(arbeit))):
+            hier, dort = mitte.Pipe()
+            p = mitte.Process(target=helfer, args=(dort, tun, start, worte), daemon=True)
+            p.start()
+            da[hier] = p
+            dort.close()                       # sonst merkte hier niemand, dass er tot ist
+        yield ergebnisse()
+    finally:
+        for p in da.values():
+            p.kill()                           # nicht terminate(): Wer gerade erst startet, hoert das vielleicht nicht, und dann wartete join() ewig
+        for p in da.values():
+            p.join()
+
+
+def arten_von(paare):
+    return [*map(ueberlappung.one, paare)]
 
 
 # ---- Auskunft ohne Arbeit -----------------------------------------------------------------------------------------------

@@ -447,6 +447,24 @@ fn program_ids(bytes: &[u8]) -> Vec<([u8; 24], HwStage)> {
 mod tests {
     use super::*;
 
+    /// A container with this output signature, or with nothing in it.
+    /// `winmac_shader` has a builder of its own, for its own tests alone.
+    fn container(signature: Option<&[u8]>) -> Vec<u8> {
+        let parts = u32::from(signature.is_some());
+        let head = 32 + 4 * parts;
+        let part = signature.map_or(Vec::new(), |s| [&FourCC::OSG1.0, &(s.len() as u32).to_le_bytes(), s].concat());
+        let mut c = b"DXBC".to_vec();
+        c.extend([0; 16]); // a checksum, which nobody reads here
+        for word in [1, head + part.len() as u32, parts] {
+            c.extend(word.to_le_bytes());
+        }
+        if parts == 1 {
+            c.extend(head.to_le_bytes());
+        }
+        c.extend(part);
+        c
+    }
+
     #[test]
     fn an_output_signature_says_what_a_shader_hands_on() {
         // Elements of 32 bytes behind a count, with these system values.
@@ -460,7 +478,7 @@ mod tests {
             s
         };
         let of = |s: &[u8]| {
-            let o = Outputs::of(&winmac_shader::dxbc::build(&[(FourCC::OSG1, s)]));
+            let o = Outputs::of(&container(Some(s)));
             (o.targets, o.clips)
         };
         // Two targets and a depth; a position and a plane to cut at.
@@ -472,7 +490,7 @@ mod tests {
         assert_eq!(of(&pixel[..50]), (1, false));
         assert_eq!(of(&[]), (0, false));
         let none = Outputs::default();
-        assert_eq!(Outputs::of(&winmac_shader::dxbc::build(&[])), none);
+        assert_eq!(Outputs::of(&container(None)), none);
         assert_eq!(Outputs::of(b"no container"), none);
     }
 }

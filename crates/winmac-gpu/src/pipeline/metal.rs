@@ -692,9 +692,12 @@ impl MetalPipeline {
         let host: Vec<(&winmac_shader::emit::HostShader, Visibility)> =
             stages.iter().map(|(s, v)| Some((&s.translated()?.host, *v))).collect::<Option<_>>()?;
         let layout = layout(&host, compute.is_some(), true);
-        // Nothing but locks sets `view_marks` on Metal (`shader_cache::runtime_options`).
+        let holds_locks = stages.iter().zip(&host).any(|((s, _), (h, _))| {
+            let ordered = in_order && crate::hair_order::goes(&s.full_hash);
+            crate::hair_atomic::takes_locks(h.view_marks, crate::hair_atomic::is_own(&s.full_hash), ordered)
+        });
         let flags = if super::keep_bounds::keeps(shaders.iter().map(|s| s.hash.as_str())) { KEEP_BOUNDS } else { 0 }
-            | if host.iter().any(|(h, _)| h.view_marks) { HOLDS_LOCKS } else { 0 };
+            | if holds_locks { HOLDS_LOCKS } else { 0 };
         let stage_samplers = |v: Visibility| {
             let s = layout.root.for_stage(v).samplers;
             if s.is_empty() { 0 } else { crate::descriptor::metal::static_sampler_table(&s).unwrap_or(0) }

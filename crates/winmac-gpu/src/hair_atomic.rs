@@ -198,6 +198,13 @@ fn maxima(reads: bool) -> Vec<u8> {
     container(&words)
 }
 
+/// Whether a program takes locks on the GPU. Nothing but locks sets `view_marks` on Metal (`shader_cache::runtime_options`), but a program that does
+/// without them keeps it, for its root signature: one with the GPU's `own` atomics, and one whose pixels go in order (`ordered`, `crate::hair_order`).
+#[cfg(any(windows, test))]
+pub(crate) fn takes_locks(view_marks: bool, own: bool, ordered: bool) -> bool {
+    view_marks && !own && !ordered
+}
+
 #[cfg(not(windows))]
 pub(crate) fn on() -> bool {
     false
@@ -544,14 +551,25 @@ mod tests {
         assert_eq!(new.dxil, direct.dxil);
         let hash = |c: &[u8]| *blake3::hash(c).as_bytes();
         assert!(is_own(&hash(&writes)) && !keeps_locks(&hash(&writes)));
+        assert!(!takes_locks(new.view_marks, is_own(&hash(&writes)), false), "the log would say that it has locks");
 
         let reads = maxima(true);
         let done = with(&reads);
         let old = done.0.as_ref().expect("a translation with locks").clone();
         let (kept, _) = translation(&reads, Some(locks), done);
-        assert_eq!(kept.unwrap().dxil, old.dxil, "one that reads the old value keeps its locks");
+        let kept = kept.unwrap();
+        assert_eq!(kept.dxil, old.dxil, "one that reads the old value keeps its locks");
+        assert!(takes_locks(kept.view_marks, is_own(&hash(&reads)), false));
         assert!(keeps_locks(&hash(&reads)) && !is_own(&hash(&reads)));
         println!("with locks {} bytes, without {} bytes; one that reads the old value keeps them", old.dxil.len(), new.dxil.len());
+    }
+
+    #[test]
+    fn the_log_says_locks_only_where_a_program_takes_them() {
+        assert!(takes_locks(true, false, false));
+        // With the GPU's own atomics or in order it keeps the locks' buffer for its root signature, and takes none.
+        assert!(!takes_locks(true, true, false) && !takes_locks(true, false, true));
+        assert!(!takes_locks(false, false, false));
     }
 
     #[test]

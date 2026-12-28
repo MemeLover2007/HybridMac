@@ -44,6 +44,7 @@ static ssize_t took(int fd, const void *p, size_t n)
 #define fprintf(where, ...) snprintf(said + strlen(said), sizeof said - strlen(said), __VA_ARGS__)
 static void wk_report(char kind, u64 frame, double end, u64 seen) { (void)kind; (void)frame; (void)end; (void)seen; }
 static void al_pair_over(char art, u64 count, double from, double to, int well) { (void)art; (void)count; (void)from; (void)to; (void)well; }
+static void sp_order(char kind, u64 picture, double from, double to, int well) { (void)kind; (void)picture; (void)from; (void)to; (void)well; }
 OBJC
     cat "$root/tools/metal/bridge/error-reason.h"
     sed -n '/^static int m4_pass_profile_on(void)/,/^}/p; /^static int m4_prof_log(void)/,/^}/p' "$bridge"

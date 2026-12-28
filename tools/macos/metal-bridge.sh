@@ -2240,12 +2240,14 @@ static void zt_bremse(void)
 static _Atomic u64 tm_bild;
 static void wk_report(char kind, u64 frame, double end, u64 seen);       // wake.h
 static void al_pair_over(char art, u64 count, double from, double to, int well);        // anti-lag-glue.h
+static void sp_order(char kind, u64 picture, double from, double to, int well);         // slow-passes.h
 // `fehler`: nil for an order that was done. One that was not has the reason behind the 0, as a number of its own (error-reason.h; 0: not said).
 static void tm_zeit(char art, u64 bild, u64 abgabe, double von, double bis, u64 gesehen, int gut, NSError *fehler)
 {
     bis = zt_ende_um(von, bis, gesehen / 1e9);
     wk_report(art, bild, bis, gesehen);
     if (art == 'g' || art == 'k' || art == 'p') al_pair_over(art, bild, von, bis, gut);
+    sp_order(art, bild, von, bis, gut);
     char grund[24] = "1";
     if (!gut) snprintf(grund, sizeof grund, "0 %ld", er_code(fehler));
     fprintf(stderr, "GPUCLOCK %c %llu %llu %llu %llu %llu %s\n", art, (unsigned long long)bild, (unsigned long long)abgabe, (unsigned long long)(von * 1e9), (unsigned long long)(bis * 1e9), (unsigned long long)gesehen, grund);
@@ -12379,6 +12381,7 @@ static int pt_jedes(void)
 }
 static int pt_fein;                                 // the submission being made is measured program by program (submit_lock)
 static u64 pt_bild;                                 // and the picture it belongs to
+static int sp_how, sp_only;                         // it is measured because the pictures are slow, 1 pass by pass, 2 program by program, and for nothing else (slow-passes.h, submit_lock)
 static int pt_modus(int art)                        // how it is measured, as WINMAC_M4_PASS_PROFILE says it
 {
     if (!pt_jedes()) return art;
@@ -12956,6 +12959,7 @@ struct m4_prof_slot {
     uint32_t pass_dropped;
     int fein;                    // pt_fein and pt_bild of its submission
     u64 bild;
+    int sp_how, sp_only;         // the same for these two
     struct m4_prof_pass *passes; // lazily allocated per slot on first acquire (0 bytes when OFF)
 };
 
@@ -13166,6 +13170,8 @@ static int m4_prof_acquire(void) API_AVAILABLE(macos(26.0))
             m4_prof_slots[i].pass_dropped = 0;
             m4_prof_slots[i].fein = pt_fein;
             m4_prof_slots[i].bild = pt_bild;
+            m4_prof_slots[i].sp_how = sp_how;
+            m4_prof_slots[i].sp_only = sp_only;
             return i;
         }
     }
@@ -13514,6 +13520,7 @@ static void pt_auftrag(const struct m4_prof_pass *pass, int passes, const u64 *t
     os_unfair_lock_unlock(&pt_lk);
 }
 // ---- end tafel ----
+#include "slow-passes.h"
 
 // The marks go back: invalid, so that the next order in this place cannot be taken for finished because of them.
 static void m4_prof_frei(struct m4_prof_slot *s) API_AVAILABLE(macos(26.0))
@@ -13550,7 +13557,12 @@ static void m4_prof_finish(int slot, u64 serial, int schlange, int bb, double cb
             pt_auftrag(s->passes, (int)s->n_pass, d.bytes, (int)s->n_ts, (int)(s->ts_dropped + s->pass_dropped), cb_gpu_start_s, cb_gpu_end_s, s->fein, s->bild);
         else atomic_fetch_add_explicit(&pt_ohne, 1, memory_order_relaxed);
     }
-    if (!m4_prof_log() && cb_gpu_ms < pt_langsam_ms(slot)) { m4_prof_frei(s); return; }
+    if (s->sp_how && valid_time && s->heap && s->passes && s->n_ts) {
+        NSData *const d = [s->heap resolveCounterRange:NSMakeRange(0, s->n_ts)];
+        if (d.length >= s->n_ts * sizeof(MTL4TimestampHeapEntry))
+            sp_tell(s->passes, s->n_pass, d.bytes, s->n_ts, s->ts_dropped + s->pass_dropped, s->sp_how, serial, zt_schlange(schlange), cb_gpu_ms, bb);
+    }
+    if (s->sp_only || (!m4_prof_log() && cb_gpu_ms < pt_langsam_ms(slot))) { m4_prof_frei(s); return; }
     if (s->heap && s->passes && s->n_ts >= 2 && s->n_pass > 0 && valid_time) {
         NSData *data = [s->heap resolveCounterRange:NSMakeRange(0, s->n_ts)];
         if (data && data.length >= s->n_ts * sizeof(MTL4TimestampHeapEntry)) {
@@ -15556,7 +15568,7 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
         int rt_scratch_slot = -1;
         u64 rt_scratch_used = 0;
         NSMutableArray *cb_retain = nil;
-        int prof_mode = pt_modus(mk_now(now_ns()));
+        int prof_mode = sp_now(atomic_load_explicit(&tm_bild, memory_order_relaxed), pt_modus(mk_now(now_ns())));
         int prof_slot = prof_mode ? m4_prof_acquire() : M4_PROF_OFF;
         if (prof_slot == -2 && !m4_pass_profile_on()) { mk_without(); prof_mode = 0; prof_slot = M4_PROF_OFF; }
         int prof_c_s = -1, prof_r_s = -1;
@@ -17066,6 +17078,7 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
                                         zt_ende(zt_nr, von, bis, done.error);
                                     } else {
                                         zt_ende(zt_nr, von, bis, nil);
+                                        sp_order('m', 0, von, bis, 1);
                                         if (gpu_word && done.status == MTLCommandBufferStatusCompleted && bis > von && (bis - von) < 60.0)
                                             atomic_fetch_add(gpu_word, (u64)((bis - von) * 1e9));
                                     }
@@ -17242,6 +17255,7 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
                                     zt_ende(zt_nr, von, bis, done.error);
                                 } else {
                                     zt_ende(zt_nr, von, bis, nil);
+                                    sp_order('m', 0, von, bis, 1);
                                     if (gpu_word && done.status == MTLCommandBufferStatusCompleted && bis > von && (bis - von) < 60.0)
                                         atomic_fetch_add(gpu_word, (u64)((bis - von) * 1e9));
                                 }

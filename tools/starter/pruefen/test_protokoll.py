@@ -24,7 +24,7 @@ from unittest import mock
 HIER = Path(__file__).resolve().parent
 sys.path[:0] = [str(HIER), str(HIER.parent)]
 from bausteine import GERAET, STARTER, mac_bauen, spiel_bauen          # noqa: E402
-from kern import bericht, haengt, lauf, menue, mitrechner, monitor, nachher, nebenbei, optionen as o, privat, protokoll, rohlog, schirme, umgebung, verloren, zeittafel      # noqa: E402
+from kern import bericht, haengt, langsam, lauf, menue, mitrechner, monitor, nachher, nebenbei, optionen as o, privat, protokoll, rohlog, schirme, umgebung, verloren, zeittafel      # noqa: E402
 from kern.orte import Orte                                     # noqa: E402
 
 AUSWERTER = HIER.parents[1]/'logs/analyze.py'
@@ -421,7 +421,8 @@ class Paket(MitLauf):
         """Dasselbe gilt fuer alles ueber verlorene Auftraege, fuer Bildschirm und Fenster und fuer Wechsel im Menue, bis zu einer Grenze: Haengt es hundertmal, soll das Log nicht nur
         davon handeln"""
         zeilen = ['[winmac-hang] order of submission 7 (main queue, kind 4) ended with error 1, inner 3, hang: it began\n', '[winmac-m4-slow-cb] serial=7 status=ERR(1)\n', '  [slow-cb-pass 1] compute, 12 calls\n',
-                  '[winmac-screen] 2026-12-28T10:00:00Z window on no screen, 0x0 points\n', 'settings       menu: upscaler default -> temporal, at once; written to C:\\x.ini\n']
+                  '[winmac-screen] 2026-12-28T10:00:00Z window on no screen, 0x0 points\n', 'settings       menu: upscaler default -> temporal, at once; written to C:\\x.ini\n',
+                  '[winmac-slow] over after 65 s and 271 pictures: picture 1861 took the GPU 30 ms\n']
         fuell = ['2026-12-28T10:00:00.000000Z  INFO winmac_gpu::metal: number %d\n' % i for i in range(600)]
         lang, kurz = self.w/'lang.log', self.w/'kurz.log'
         lang.write_text(''.join(fuell[:200]+zeilen+fuell[200:]))
@@ -807,6 +808,46 @@ class Teilen(MitLauf):
 
     def packen_und_lesen(self, tag):
         return protokoll.lesen(Path(protokoll.packen(self.lauf(bilder=3000, stufe='low', name='%s-000001_Hybrid_1' % tag), self.orte)['path']))[0]
+
+    LANGSAM = '\n'.join([
+        '[winmac-slow] the last 7 pictures took the GPU 240 ms each, 30 ms was the middle of those before. The longest order of picture 300 took 204 ms, the title\'s own work. Picture 302 gets a mark at '
+        'every pass, to say where the time goes (1 of 3 times at most, WINMAC_M4_SLOW_PASSES)',
+        '[winmac-slow] order of submission 8905 (second queue): 25.0 ms, 24.0 of them in its 2 passes. The longest:', '[winmac-slow]   23.00 ms: pass 1 of 2 (ray tracing structures; 12 ray tracing structures)',
+        '[winmac-slow] order of submission 8907 (main queue): 216.8 ms, 214.5 of them in its 24 passes. The longest:',
+        '[winmac-slow]   190.50 ms: pass 21 of 24 (compute, 214 programs, the first %s, the last of the first 64 pipe:0x40; 271 dispatches (40 told 41000 groups together by memory); with locks (1))' % ('ab'*8),
+        '[winmac-slow]   9.00 ms: pass 22 of 24 (render 1512x982, program %s; 940 draws)' % ('cd'*8),
+        '[winmac-slow]   the programs of the longest, the first 64: '+' '.join(['ab'*8]*64),
+        '[winmac-slow] order of submission 8908 (main queue): 14.0 ms, 13.5 of them in its 3 passes. The longest:', '[winmac-slow]   12.00 ms: pass 1 of 3 (copies; 3 copies)',
+        '[winmac-slow] picture 302, the one with a mark at every pass, took the GPU 240 ms',
+        '[winmac-slow] order of submission 8911 (main queue): 300.5 ms, 260.0 of them in its 106 parts, with every computing program by itself. The longest:',
+        '[winmac-slow]   200.00 ms: 50 places, the first 1 (compute, program %s; 100 dispatches; with rays)' % ('ef'*8)])
+
+    def test_auf_einmal_langsam(self):
+        """Issue 56: Von einer Sekunde auf die andere vier Bilder in der Sekunde, ohne einen Fehler. Zusammenfassung und Meldung nennen, seit wann und woran es lag, auch bei Low"""
+        for n, stufe in enumerate(('low', 'medium')):
+            run = self.lauf(bilder=3000, stufe=stufe, name='20261224-100000-00000%d_Hybrid_1' % (n+1))
+            p = run/'Spiel.log'
+            p.write_text(p.read_text()+'\n'.join(['2026-12-24T10:27:00.000000Z  INFO x: weiter', "settings       menu: ray_reconstruction off -> on, at once; written to C:\\x.ini", '2026-12-24T10:27:04.000000Z  INFO x: weiter',
+                                                 self.LANGSAM, '[winmac-slow] over after 65 s and 271 pictures: picture 573 took the GPU 30 ms', '2026-12-24T10:31:00.000000Z  INFO x: weiter',
+                                                 self.LANGSAM.split('\n')[0].replace('240', '501').replace("the title's own work", 'the upscaling by MetalFX')])+'\n')
+            r = bericht.teilen(Path(protokoll.packen(run, self.orte)['path']), self.orte)
+            minute = int(re.search(r'Slow       in minute (\d+) ', r['text'])[1])
+            soll = ['in minute %d the pictures suddenly took the graphics chip 240 ms instead of 30 ms, 4 s after ray reconstruction off -> on in the menu, for 65 s' % minute,
+                    'longest pass: 190 of 217 ms in pass 21 of 24 (compute, 214 programs; 271 dispatches (40 told 41000 groups together by memory); with locks (1))',
+                    'longest program: 200 of 300 ms in 50 places (compute; 100 dispatches; with rays)',
+                    'in minute %d the pictures suddenly took the graphics chip 501 ms instead of 30 ms, and it was not over when the log ended' % (minute+4),
+                    'the longest order took 204 ms: the upscaling by MetalFX']
+            self.assertIn('\n'.join(('Slow       ' if n in (0, 3) else ' '*11)+z for n, z in enumerate(soll))+'\n', r['text'])
+            self.assertIn('\n'.join(('  Suddenly slow: ' if n in (0, 3) else ' '*4)+z for n, z in enumerate(soll))+'\n', r['log']['summary'])
+            self.assertNotRegex(r['text'], r'\b[0-9a-f]{16}\b')
+            s_mal = protokoll.lesen(Path(r['log']['path']))[0]['suddenly_slow']
+        self.assertEqual((langsam.zeilen(None), langsam.zeilen([]), *(len(langsam.zeilen([dict(x, s=s) for x in s_mal], 3)) for s in (2, 3, None))), ([], [], 0, 5, 5))      # in der Meldung nicht, was gleich vorbei war
+        x = langsam.Langsam()       # Reste einer Zeile, deren Anfang fehlt, und eine Fahrt ohne Uhrzeit
+        for z in self.LANGSAM.encode().split(b'\n')[1:]+[b'[winmac-slow] over after 3 s and 9 pictures: picture 9 took the GPU 30 ms']:
+            x.zeile(z)
+        self.assertEqual(x.mal, [])
+        x.zeile(self.LANGSAM.encode().split(b'\n')[0])
+        self.assertEqual(langsam.zeilen(x.mal)[0], 'the pictures suddenly took the graphics chip 240 ms instead of 30 ms, and it was not over when the log ended')
 
     def test_was_im_menue_umgestellt_wurde(self):
         """Womit das Spiel anfing, steht bei den Einstellungen. Was danach kam, stand nur mitten im Protokoll, auch wenn die Karte gleich darauf stehen blieb"""

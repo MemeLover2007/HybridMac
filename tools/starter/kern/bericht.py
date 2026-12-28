@@ -12,7 +12,7 @@ import statistics as st
 import urllib.parse
 import zipfile
 
-from . import menue, mitrechner, optionen as o, privat, profile, schirme, umgebung, verloren, wache, zeittafel
+from . import langsam, menue, mitrechner, optionen as o, privat, profile, schirme, umgebung, verloren, wache, zeittafel
 from .kopie import muss
 
 QUELLE = 'https://github.com/TheHandsomeShr3k/HybridMac'
@@ -447,6 +447,7 @@ def eckdaten(s):
             p['slowest_1pct_fps'], p['median_ms'], p['limited_by']))+('. Frame generation showed %.1f more per second in between' % p['generated_fps'] if p.get('generated_fps') else ''))
     if s.get('slowed_down'):
         z.append('Slowed     from minute %d on the graphics chip needed %.1f times as long for the same work' % (s['slowed_down']['ab_s']//60+1, s['slowed_down']['mal']))
+    z += [('' if t.startswith(' ') else 'Slow').ljust(11)+t.strip() for t in langsam.zeilen(s.get('suddenly_slow'), 3)]
     if st_:
         z.append('Stutters   %d over %d ms%s' % (st_['count'], st_['over_ms'], ' ('+', '.join('%s %d' % x for x in st_['by_cause'].items())+')' if st_['count'] else ''))
     z += ['Shaders    '+x for x in [shader_text(s.get('shaders'), 200)] if x]

@@ -152,7 +152,7 @@ final class Starter {
     func comeBack() async {
         guard status != nil, !busy else { return }
         await load()
-        if mustPrepare { await loadShaders() }
+        if shaders?.must == true { await loadShaders() }        // also beside the original WinMac: there the button on the tab Shaders waits for room, too
         lookForUpdates()
     }
 

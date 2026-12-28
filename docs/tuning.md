@@ -286,20 +286,19 @@ barriers by use` and `metal memory with two GPU addresses`. On an M5 Pro it ran 
 379 barriers a picture asked then, a third less than the 566 with `2` (counted). **On an M4 Max it did not end the dropouts** (below).
 
 **One address for every byte (`WINMAC_METAL_ALIAS_OWN=1`).** What was left came from the game's short-lived buffers. It shows the same memory at one place after the other for them, and each place was another
-address on the chip. With this switch every place has memory of its own. The game cannot tell: what such a buffer holds is undefined once another one was there. Marks now end where a buffer ends, to 16 bytes,
-and shaders that trace rays no longer count as if they worked out addresses by themselves. Then there is next to nothing left to ask for. Before, about 500 barriers a
-picture asked with `3` alone and about 1,000 with `1`. With this switch it was a dozen a minute at most, nearly all of them while the game began, in 17 of 19 test drives on an M5 Pro, one of them 200 seconds through
-the city (counted). In the other two, some barriers asked again after one and a half to two and a half minutes. In one of them we know why: a copy had written less than 1 KB through one address, and a program
-read it through the other.
+address on the chip. With this switch every place has memory of its own. The game cannot tell: what such a buffer holds is undefined once another one was there. Marks now end where a buffer ends, to 16 bytes, and
+shaders that trace rays no longer count as if they worked out addresses by themselves. Then there is next to nothing left to ask for. Before, about 500 barriers a picture asked with `3` alone and about 1,000 with
+`1`. With this switch it was a dozen a minute at most, nearly all of them while the game began, in 17 of 19 test drives on an M5 Pro, one of them 200 seconds through the city (counted). In the other two, some
+barriers asked again after one and a half to two and a half minutes. In one of them we know why: a copy had written less than 1 KB through one address, and a program read it through the other.
 
 With one address the numbers that one shader writes for the next arrive with an ordinary barrier: 5,920 of 5,920 were right in a small test, and with two addresses and no request at most 449. The pictures came as
 fast as before. The game itself took 0.2 GB less memory, and Metal set 0.6 GB more aside for the chip (the middle of 14 drives without the switch and 24 with it, as a Series S).
 
-**Why M1 to M4 get it:** somebody with an M4 Pro ran the game until the chip had stopped often enough to say where. In all 13 cases that could be told, the work it stood in began with a program that traces rays,
-and in 3 of them there was nothing else in it. Such programs often start right behind a barrier with the request, above all where the pass is parted ahead of them, and with passes parted like that the chip stopped
-far more often (the numbers stand below, with `WINMAC_M4_RAY_START`). Whether the request does it, or being the first work of a pass, nobody knows. Without the request at all, as with `0`, parts of the picture can
-be wrong. Now it is right, and next to nothing asks. An M1 or M2 traces no rays here, so for them this is only a precaution. **That it ends the dropouts is not proven yet**: we have no M1 to M4. M5 and M6 stay as they
-were for now, `./Start.command trial one-address` gives it to them.
+**Why M1 to M4 get it:** somebody with an M4 Pro ran the game until the chip had stopped often enough to say where. In all 13 cases that could be told, it stood at a program that traces rays or at one of the few
+right behind it, and in 3 of them it was surely that program. Such programs often start right behind a barrier with the request, above all where the pass is parted ahead of them, and with passes parted like that
+the chip stopped far more often (the numbers stand below, with `WINMAC_M4_RAY_START`). Whether the request does it, or being the first work of a pass, nobody knows. Without the request at all, as with `0`, parts
+of the picture can be wrong. Now it is right, and next to nothing asks. An M1 or M2 traces no rays here, so for them this is only a precaution. **That it ends the dropouts is not proven yet**: we have no M1 to
+M4. M5 and M6 stay as they were for now, `./Start.command trial one-address` gives it to them.
 
 **Where the suspicion came from:** on an M3 Max and on an M4 Max the graphics chip stood still for about half a second after some minutes, and macOS ended the work in
 flight. Another project reported the same message on M3 and M4 chips. In some of its runs there were no more of them with this request off, but two other settings had changed along with
@@ -428,9 +427,9 @@ log says the same for that one (`the most that memory told a draw of the whole s
 
 ### What a program that traces rays starts behind (`WINMAC_M4_RAY_START`, `WINMAC_M4_TRIAL`)
 
-On an M4 Pro somebody ran the game 22 times, 12 of them with fine time marks, until the chip had stopped often enough to say where. In all 13 cases that could be told, the work it stood in began with a program
-that traces rays. How often it happened went with where a pass begins: 1.25 times in 1,000 frames when the pass was parted ahead of many of these programs (7 in 5,604), 0.09 times when it was not (1 in 11,536),
-and 0.96 times when every program had a pass of its own (19 in 19,773).
+On an M4 Pro somebody ran the game 22 times, 12 of them with fine time marks, until the chip had stopped often enough to say where. In all 13 cases that could be told, it stood at a program that traces rays or at
+one of the few right behind it. How often it happened went with where a pass begins: 1.25 times in 1,000 frames when the pass was parted ahead of many of these programs (7 in 5,604), 0.09 times when it was not (1
+in 11,536), and 0.96 times when every program had a pass of its own (19 in 19,773).
 
 A pass begins with a wait and a barrier with the option of `WINMAC_M4_VIS_ALIAS`, which has the chip write its caches back to memory. In the original WinMac such chips stop far more often with that option than
 without it, but now and then without it too. That leaves two suspects: rays that start while the chip is still busy with that, and rays as the first work of a pass. M3 and M4 get `5`, which rules out both.

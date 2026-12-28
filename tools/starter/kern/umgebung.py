@@ -360,8 +360,8 @@ WARTEN = ABGEBEN.partition(':')[0]
 # test_karte sagt, welche Zeile der Tabelle in docs/tuning.md (Abschnitt 5) dann noch fehlt. Ein Chip, den der Starter nicht kennt, bekommt grundschalter.json, und dort steht dasselbe wie
 # rechts. None: Der Schalter fehlt. Warum die Werte so sind:
 # VIS_ALIAS      Wo Speicher des Spiels zwei Adressen auf der Karte hat, muss eine Schranke verlangen, dass sie ihre Zwischenspeicher leert. Auf M1 bis M4 verlangt es nur noch die, an der es
-#                noetig ist. Auf einem M4 Pro begann die Arbeit, in der die Karte stand, in allen 13 Faellen, die jemand eingrenzen konnte, mit einem Programm, das Strahlen verfolgt, und vor
-#                so einem steht oft genau so eine Schranke. Es bleibt auch nach einem Aussetzer dabei (alias_von_frueher)
+#                noetig ist. Auf einem M4 Pro stand die Karte in allen 13 Faellen, die jemand eingrenzen konnte, an einem Programm, das Strahlen verfolgt, oder an einem der wenigen gleich
+#                dahinter, und vor so einem steht oft genau so eine Schranke. Es bleibt auch nach einem Aussetzer dabei (alias_von_frueher)
 # ALIAS_OWN      Damit ist es an kaum einer mehr noetig: Jedes Byte des Spiels hat nur noch eine Adresse. Auf dem M5 Pro ist das Bild so schnell wie vorher. Dass M1 bis M4 damit nicht mehr aussetzen,
 #                ist noch nicht bewiesen, darum bleiben M5 und M6 vorerst, wie sie waren
 # RT_ECKEN       Dreiecke mit unmoeglichen Ecken kommen nicht in die Raytracing-Strukturen. An so etwas koennte das Suchen eines Strahls haengen. Auf dem M5 Pro kam in zwei Minuten keins vor

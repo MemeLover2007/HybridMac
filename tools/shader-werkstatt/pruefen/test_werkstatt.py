@@ -1576,10 +1576,12 @@ class Ablauf(unittest.TestCase):
 
     def test_was_nicht_als_fehler_zaehlt(self):
         """Anhalten, das Terminalfenster schliessen, die App beenden, eine volle Platte und ein laufendes Spiel: Es bleibt Pflicht, wie oft es auch vorkommt"""
+        for s, wie in ((signal.SIGINT, signal.default_int_handler), (signal.SIGHUP, signal.SIG_DFL)):      # im Hintergrund oder mit nohup gestartet, uebergeht Python das Zeichen
+            self.addCleanup(signal.signal, s, signal.signal(s, wie))
         self.assertEqual(self.ruf('all')[0], 0)
-        self.bau('k2')
-        for signal_ in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT, None):      # None: niemand hoert mehr zu
-            self.schein(langsam=.05)
+        self.schein(langsam=.5)                                        # so ist sie auf keinem Mac fertig, bevor jemand anhaelt
+        for i, signal_ in enumerate((signal.SIGTERM, signal.SIGHUP, signal.SIGINT, None)):      # None: niemand hoert mehr zu
+            self.bau('k%d' % (i+4))
             p = sp.Popen([sys.executable, '-I', '-B', '-S', str(WERK/'werkstatt.py'), 'all', '--json'], env=self.env, stdout=sp.PIPE, stderr=sp.PIPE, text=True)
             while '"art": "progress"' not in p.stdout.readline():
                 self.assertIsNone(p.poll())
@@ -1607,7 +1609,7 @@ class Ablauf(unittest.TestCase):
         """Auch wenn sie keine Zeit mehr hat, etwas aufzuschreiben, und wenn der Fehler in ihr selbst steckt: Dann steht er in einem Satz da und im Protokoll, wo"""
         self.assertEqual(self.ruf('all')[0], 0)
         self.bau('k2')
-        self.schein(langsam=.05)
+        self.schein(langsam=.5)
         p = sp.Popen([sys.executable, '-I', '-B', '-S', str(WERK/'werkstatt.py'), 'all', '--json'], env=self.env, stdout=sp.PIPE, stderr=sp.PIPE, text=True)
         while '"art": "progress"' not in p.stdout.readline():
             self.assertIsNone(p.poll())

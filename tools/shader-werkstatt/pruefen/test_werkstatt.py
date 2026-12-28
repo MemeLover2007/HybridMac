@@ -561,6 +561,30 @@ class Ablauf(unittest.TestCase):
         self.assertEqual(lage(), (False, False, True, 90, 90, werkstatt.SCHNELLER))
         self.assertEqual((self.ruf('all')[0], lage()[0]), (0, True))
 
+    def test_haar_der_reihe_nach(self):
+        """M1 und M2 bekommen statt des Befehls die Reihenfolge der Karte: Auch dann macht "Make native" nur diese Shader noch einmal, und zu jeder Art gehoert eine eigene Kennung.
+        Mit dem Befehl, also ab M3, zaehlt der zweite Schalter nicht, und jede Kennung ist die von vorher"""
+        def kennungen(**wie):
+            p = self.o/'schalter.json'
+            p.write_text(json.dumps(dict(json.loads(p.read_text()), **wie)))
+            with unittest.mock.patch.dict(os.environ, self.env):
+                l = werkstatt.Lauf(True)
+                return l.kennungen(), l.w.schalter_kennung()
+        lage = lambda: tuple(self.stand()[n] for n in ('bereit', 'klein', 'schneller', 'fertig', 'gesamt', 'text'))
+        self.assertEqual(self.ruf('all')[0], 0)
+        self.aufrufe()
+        (ohne, schalter), (reihe, auch) = kennungen(), kennungen(**{kern.HAAR_REIHE: '1'})
+        self.assertEqual({n for n in ohne if ohne[n] == reihe[n]}, {'collect', 'umwandler', 'optik', 'archiv', 'grund'})
+        self.assertEqual((schalter, kern.HAAR_REIHE in schalter), (auch, False))
+        self.assertEqual(lage(), (False, False, True, 90, 90, werkstatt.OHNE_HAAR))
+        self.assertEqual((self.ruf('all')[0], self.aufrufe()), (0, ['shaders all', 'convert 90', 'warm 90', 'warm 90']))
+        self.assertEqual((lage(), self.ruf('all')[0], self.aufrufe()), ((True, False, False, 90, 90, werkstatt.FERTIG), 0, []))
+        beide, befehl = kennungen(**{kern.HAAR: '1'}), kennungen(**{kern.HAAR: '1', kern.HAAR_REIHE: '0'})
+        self.assertEqual((beide, befehl[0]['translate'], befehl[0]['gewaermt']), (befehl, werkstatt.kurz(ohne['translate'], 'hair'), werkstatt.kurz(werkstatt.kurz(ohne['grund'], ohne['optik']), 'hair')))
+        self.assertEqual({n for n in reihe if reihe[n] == befehl[0][n]}, {'collect', 'umwandler', 'optik', 'archiv', 'grund'})
+        self.assertEqual(lage(), (False, False, True, 90, 90, werkstatt.SCHNELLER))             # der Reihe nach gebaut, jetzt mit dem Befehl: spielbar, und "Make native" bringt etwas
+        self.assertEqual(kennungen(**{kern.HAAR: '0', kern.HAAR_REIHE: '0'}), (ohne, schalter))         # "./Start.command trial locks"
+
     def test_haar_und_der_speicher_der_ersten_fassung(self):
         """Beides mit einem Update: Auch ein Speicher, der `grund` noch nicht nennt, bleibt spielbar, und das Fenster sagt, was "Make native" bringt"""
         self.assertEqual(self.ruf('all')[0], 0)

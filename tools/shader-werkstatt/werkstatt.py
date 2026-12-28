@@ -232,10 +232,11 @@ class Lauf:
         k = {'translate': kurz(*teile, schalter, self.probe)}
         # Haar und Blaetter ohne Schloesser: eine zweite Uebersetzung nur fuer Programme, die Schloesser haben. Jeder Schritt geht noch einmal ueber alles und findet
         # den Rest vor. Der fertige Speicher bleibt spielbar (`grund`), auch wenn sie ihm noch fehlen
-        self.haar, haar = w.haar(), lambda x: kurz(x, 'hair')
-        if war not in (None, k['translate'], haar(k['translate'])):
+        self.haar, formen = w.haar(), lambda x: (x, kurz(x, 'hair'), kurz(x, 'order'))
+        haar = lambda x: formen(x)[2 if self.haar == 'order' else 1]
+        if war not in (None, *formen(k['translate'])):
             frueher = (kurz(*teile, w.schalter_kennung(**s), self.probe) for s in (dict(alle=True), dict(WINMAC_MOUSE_PAD='1')))
-            k['translate'] = next((x for x in frueher if war in (x, haar(x))), k['translate'])      # vorbereitet, als versteckte Dateien oder der Schalter der Maus noch mitzaehlten: Das gilt weiter
+            k['translate'] = next((x for x in frueher if war in formen(x)), k['translate'])      # vorbereitet, als versteckte Dateien oder der Schalter der Maus noch mitzaehlten: Das gilt weiter
         # Die Liste gilt mit und ohne "M3/M4 Experimental Shader Speedup": Es aendert die Shader, nicht, welche Pipelines das Paket beschreibt
         liste = kurz(*teile, dict(schalter, WINMAC_METAL_BOUNDS='1'), self.probe) if schalter.get('WINMAC_METAL_BOUNDS') == '0' else k['translate']
         k['collect'] = kurz(liste, bau.get('commit') or datei_kennung(exe))      # jede neue Fassung liest die Liste neu (15 s); bleibt sie gleich, ist der Rest noch gut
@@ -762,7 +763,7 @@ class Lauf:
         saetze = (fertig, *(fertig.get('auch') or ()))
         fertig = next((x for x in saetze if gilt_fuer(x) == self.basis['publish']), None)
         if fertig is None:
-            return False, False, any(self.gehoert(x) and (x.get('optik', self.optik_von_frueher()), bool(x.get('haar'))) != (self.k['optik'], self.haar) for x in saetze)
+            return False, False, any(self.gehoert(x) and (x.get('optik', self.optik_von_frueher()), x.get('haar') or False) != (self.k['optik'], self.haar) for x in saetze)
         ganz = not self.fehlt_einzeln(fertig)
         return ganz, not ganz and set(self.offen()) <= set(fertig.get('ohne') or ()) | set(self.varianten or ()), False
 

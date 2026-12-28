@@ -1,4 +1,8 @@
 {"v": 1, "updates": [
+ {"id": "2026-12-28-4",
+  "changes": [
+   {"text": "M1 to M4: a value once set in the Terminal (\"alias 1\") no longer turns off part of what we do against hangs.", "chips": ["M1", "M2", "M3", "M4"]}],
+  "recommended": {"chips": ["M1", "M2", "M3", "M4"], "why": "It may end the stops of the graphics chip, and a value once set with \"alias\" no longer turns that off. Not proven yet, tell us."}},
  {"id": "2026-12-28-3",
   "changes": [
    {"text": "M1 to M4: what we suspect of stopping the graphics chip is gone. Not proven yet, tell us.", "chips": ["M1", "M2", "M3", "M4"]},

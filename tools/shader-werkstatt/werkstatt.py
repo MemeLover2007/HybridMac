@@ -59,7 +59,7 @@ PLATZ_NEU, PLATZ_WEITER = 15, 8                                       # GB: beim
 # So viele GB schreibt ein Schritt, wenn er alles neu macht (gemessen am Speicher eines M5 Pro, 31.161 Pipelines: 1,70, 0,82, 0,62 und 1,95), IR_GB je Datei
 SATZ_GB, IR_GB = dict(translate=1.8, convert=0.9, improve=0.7, warm=2.1), 4.5e-5
 DAZU_GB = 0.3                                                         # Listen, Protokolle, die Verzeichnisse der Kopie und ein paar sehr grosse Programme
-HAAR_TEIL = 0.05                                                      # Haar, Blaetter und Zaeune: 1.373 von 36.206 Dateien, zusammen 0,2 GB und 6 Minuten (gemessen)
+HAAR_TEIL = 0.05                                                      # Haar, Blaetter und Zaeune: 1.373 von 36.206 Dateien, zusammen 0,2 GB und 6 Minuten (gemessen). Der Reihe nach (M1, M2) sind es dieselben Programme
 FREI_NACH = 2                                                         # siehe scheitert(). 0 = nie: Dann bleibt "Make native" Pflicht, was auch geschieht
 FENSTER = 45                                                          # Sekunden, aus denen die Restzeit gerechnet wird
 KLEIN = 'Only a small part is missing: %s. Everything else is ready. "Make native" does just this part.'
@@ -1100,7 +1100,7 @@ def status(l):
             text = (KLEIN_NEU if aus['ungelesen'] else KLEIN) % l.was_fehlt()
         elif aus['schneller']:
             haar, einzeln = fehlt_noch(l, fertig_da)
-            text = (OHNE_HAAR if haar else SCHNELLER_OHNE % l.was_fehlt() if einzeln else
+            text = (fuer_chip(l, OHNE_HAAR) if haar else SCHNELLER_OHNE % l.was_fehlt() if einzeln else
                     VERSUCH if l.ohne and l.ohne != l.eigener(fertig_da).get('ohne_schritte') else SCHNELLER)
         elif fertig_da and fertig_da.get('build') != w.geraet.get('build'):
             grund = 'macOS was updated.'
@@ -1134,7 +1134,7 @@ def pflicht(l, aus, fertig, klein, grund):
     Rueckgabe: {noetig, warum, hilft, platz}. `hilft`: was der Spieler zuerst selbst tun muss (kern.py, Abbruch)"""
     passt = bool(l.eigener(fertig)) and not klein                      # der fertige Speicher ist der richtige. Ihm fehlt hoechstens, was fehlt_noch() nennt
     haar, einzeln = fehlt_noch(l, fertig) if passt else (False, klein)
-    haar = haar and l.w.familie != 1008                                # auf einem M2 gibt es das nur als Versuch ("trial atomic64")
+    haar = haar and (l.haar == 'order' or l.w.familie != 1008)         # den Befehl der Karte gibt es auf einem M2 nur als Versuch ("trial atomic64"), die Reihenfolge immer
     einzeln = einzeln and bool(l.alle_pipelines())                     # hat jemand werkstatt/ geloescht, kann das niemand mehr nachzaehlen
     if not fertig or passt and not haar and not einzeln:
         return {}
@@ -1151,7 +1151,7 @@ def pflicht(l, aus, fertig, klein, grund):
     if letzter and letzter.get('hilft') != 'setup':
         return dict(noetig=True, warum=PFLICHT_NOCHMAL)
     m5 = not aus['schneller'] and not klein and l.andersherum in {x.get('grund') for x in (fertig, *(fertig.get('auch') or ()))}
-    was = (PFLICHT % (PFLICHT_MEHR if einzeln else PFLICHT_HAAR)+PFLICHT_WEIL if haar else PFLICHT % l.was_fehlt() if einzeln else
+    was = (PFLICHT % (PFLICHT_MEHR if einzeln else PFLICHT_HAAR)+fuer_chip(l, PFLICHT_WEIL) if haar else PFLICHT % l.was_fehlt() if einzeln else
            (PFLICHT_M5 if l.m5 else PFLICHT_M5_WEG) if m5 else PFLICHT_ALLES % grund if grund else PFLICHT_REST)
     if aus.get('rest_s'):
         was += ' It takes %sabout %d min on this Mac.' % ('at most '*bool(aus.get('hoechstens')), max(1, round(aus['rest_s']/60)))
@@ -1163,8 +1163,15 @@ def pflicht(l, aus, fertig, klein, grund):
 def fehlt_noch(l, fertig):
     """(Fehlen dem fertigen Speicher, der sonst passt, die Shader fuer Haar? Fehlt ihm etwas, das einzeln zaehlt?)"""
     satz = l.eigener(fertig)
-    wer_weiss = 'haar' in fertig and satz.get('haar') is None          # bis 2026-12-28-4 stand es beim zweiten Satz (auch) nicht. Meistens sind sie da
-    return l.haar and not satz.get('haar') and not wer_weiss, l.fehlt_einzeln(satz)
+    da = satz.get('haar')
+    wer_weiss = 'haar' in fertig and da is None                        # bis 2026-12-28-4 stand es beim zweiten Satz (auch) nicht. Meistens sind sie da
+    da = da == 'order' if l.haar == 'order' else da                    # hat ein M2 sie fuer "trial atomic64" gebaut, fehlen danach die der Reihe nach
+    return bool(l.haar) and not da and not wer_weiss, l.fehlt_einzeln(satz)
+
+
+def fuer_chip(l, satz):
+    """OHNE_HAAR und PFLICHT_WEIL fuer diesen Mac. "for seconds" ist auf M3 und M4 gezaehlt. Auf M1 und M2 weiss es niemand, dort steht nur, dass die Karte stehen bleiben kann"""
+    return satz.replace(' for seconds', '') if l.haar == 'order' else satz
 
 
 def bericht(l):

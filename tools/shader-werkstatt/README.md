@@ -83,7 +83,7 @@ If everything was ready on this Mac once, and now shaders are missing that the g
 | everything, because nothing was ever ready here | no, the window only recommends it |
 | everything, because macOS, our program or the game changed | yes |
 | the other set of shaders, because somebody switched **M3/M4 Experimental Shader Speedup** | yes, until it is switched back or the set is made |
-| the shaders for hair, leaves and fences, which this version makes in another way | yes: the old ones can stop the graphics chip for seconds. Not on an M2, there it is only a trial |
+| the shaders for hair, leaves and fences, which this version makes in another way: with an instruction of the chip from the M3 on, one layer after the other on an M1 and an M2 | yes: the old ones can stop the graphics chip. Not for the trial `atomic64` on an M2 |
 | only programs with a fix, or ray tracing programs that Setup built again | yes |
 | nothing, but better optimizers could make some faster | no |
 | only the packed file, or pipelines that no version before knew | no, also not if somebody began to add them and stopped |
@@ -128,7 +128,8 @@ Mac was measured.
 Where everything is ready but the programs with fixes for water and fog, the rest took 1 min 24 s, measured once with nothing running beside it.
 For the ray tracing programs alone it was not measured yet.
 Making the shaders for hair, leaves and fences once more took 6 minutes and 0.2 GB, measured once. `status` says "at most" there, and about 10 minutes, because
-how many pipelines stay the same shows only on the way.
+how many pipelines stay the same shows only on the way. On an M1 and an M2 it is the same work, but a slower chip takes longer (not measured). `status` counts with the
+speed of the Mac it runs on.
 Where only the packed file is missing after an update, `all` took 28 s: 18 s to read the list again and 9 s to pack.
 
 The list had 26,903 pipelines then, now it has 31,161. A new setup should take about one and a half to two minutes longer for that (calculated). It

@@ -576,7 +576,7 @@ class Ablauf(unittest.TestCase):
         (ohne, schalter), (reihe, auch) = kennungen(), kennungen(**{kern.HAAR_REIHE: '1'})
         self.assertEqual({n for n in ohne if ohne[n] == reihe[n]}, {'collect', 'umwandler', 'optik', 'archiv', 'grund'})
         self.assertEqual((schalter, kern.HAAR_REIHE in schalter), (auch, False))
-        self.assertEqual(lage(), (False, False, True, 90, 90, werkstatt.OHNE_HAAR))
+        self.assertEqual(lage(), (False, False, True, 90, 90, werkstatt.OHNE_HAAR.replace(' for seconds', '')))
         self.assertEqual((self.ruf('all')[0], self.aufrufe()), (0, ['shaders all', 'convert 90', 'warm 90', 'warm 90']))
         self.assertEqual((lage(), self.ruf('all')[0], self.aufrufe()), ((True, False, False, 90, 90, werkstatt.FERTIG), 0, []))
         beide, befehl = kennungen(**{kern.HAAR: '1'}), kennungen(**{kern.HAAR: '1', kern.HAAR_REIHE: '0'})
@@ -1569,8 +1569,46 @@ class Ablauf(unittest.TestCase):
         self.stellt(**{kern.HAAR: '0'})                                 # "trial locks" will die alten zurueck
         self.assertEqual((self.pflicht(), self.stand()['bereit']), ((False, ''), False))
 
+    def test_pflicht_auf_m1_und_m2(self):
+        """Dort zeichnet die Karte Haar, Blaetter und Zaeune seit diesem Update der Reihe nach. Wer es bekommt, macht diese Shader einmal neu, bevor er spielt, und nur diese. Wer dann
+        zurueck will ("trial locks") oder auf einem M2 den Befehl versucht ("trial atomic64"), spielt weiter. Die Zeit ist eher zu hoch: Sie zaehlt jede Pipeline, nicht nur die mit Haar"""
+        for familie in (1007, 1008):
+            with self.subTest(familie=familie):
+                shutil.rmtree(self.speicher, ignore_errors=True)
+                self.bewiesen()
+                self.schein(familie=familie)
+                self.stellt(**{kern.HAAR: '0', kern.HAAR_REIHE: '0'})
+                echt = kern.geraet()
+                with unittest.mock.patch.object(kern, 'geraet', lambda: dict(echt, familie=familie)):
+                    lage = lambda: self.auf_der_platte(500, 'status')[1][0]
+                    self.assertEqual((self.auf_der_platte(500, 'all')[0], self.pflicht(s=lage())), (0, (False, '')))
+                    self.aufrufe()
+                    kern.schreib_json(self.speicher/'tempo.json', {n: dict(je_stueck=1, anlauf=0) for n in ('translate', 'convert', 'improve', 'warm', 'check')})
+                    self.stellt(**{kern.HAAR_REIHE: '1'})
+                    s = lage()
+                    self.assertGreaterEqual(s['rest_s'], 3*90)
+                    self.assertEqual(self.pflicht('Before you play, this Mac has to make the shaders for hair, leaves and fences once more. The old ones can stop the graphics chip. '
+                                                  'It takes at most about %d min on this Mac.' % round(s['rest_s']/60), s=s), (True, ''))
+                    self.assertEqual((s['text'], s['hoechstens'], s['fertig']), (werkstatt.OHNE_HAAR.replace(' for seconds', ''), True, s['gesamt']))
+                    self.assertEqual((self.auf_der_platte(500, 'all')[0], self.pflicht(s=lage()), lage()['bereit']), (0, (False, ''), True))
+                    self.assertEqual(self.aufrufe(), ['shaders all', 'convert 90', 'warm 90', 'warm 90'])
+                    self.stellt(**{kern.HAAR_REIHE: '0'})               # "trial locks"
+                    self.assertEqual((self.pflicht(s=lage()), lage()['schneller']), ((False, ''), True))
+                    self.stellt(**{kern.HAAR_REIHE: '1'})               # sein Ende
+                    self.assertEqual((self.pflicht(s=lage()), lage()['bereit']), ((False, ''), True))
+        self.stellt(**{kern.HAAR: '1'})                                 # "trial atomic64" auf dem M2
+        self.schein(familie=1008)
+        with unittest.mock.patch.object(kern, 'geraet', lambda: dict(echt, familie=1008)):
+            self.assertEqual((self.pflicht(s=lage()), lage()['text']), ((False, ''), werkstatt.SCHNELLER))
+            self.stellt(**{kern.HAAR: '0'})                             # sein Ende, ohne "Make native" dazwischen
+            self.assertEqual((self.pflicht(s=lage()), lage()['bereit']), ((False, ''), True))
+            self.stellt(**{kern.HAAR: '1'})
+            self.assertEqual((self.auf_der_platte(500, 'all')[0], self.pflicht(s=lage())), (0, (False, '')))
+            self.stellt(**{kern.HAAR: '0'})                             # und mit: Dann fehlen im fertigen Speicher die der Reihe nach
+            self.assertEqual(self.pflicht('for hair, leaves and fences once more.', s=lage()), (True, ''))
+
     def test_haar_auf_einem_m2_ist_nur_ein_versuch(self):
-        """Dort schaltet es nur "trial atomic64" ein, und ein Versuch ist nie Pflicht"""
+        """Den Befehl der Karte schaltet dort nur "trial atomic64" ein, und ein Versuch ist nie Pflicht"""
         self.schein(familie=1008)
         echt = kern.geraet()
         with unittest.mock.patch.object(kern, 'geraet', lambda: dict(echt, familie=1008)):

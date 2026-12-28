@@ -405,7 +405,7 @@ def karte(familie):
 # Fuer jemanden, dessen Grafikkarte ab und zu aussetzt: `starter.py trial NAME` stellt ab dem naechsten Start genau das hier anders, bis `trial off`. Ob etwas davon hilft, weiss
 # niemand: Auf unserem M5 Pro setzt die Karte dafuer zu selten aus. Warum gerade diese, steht in docs/tuning.md. Name: ({Schalter: Wert}, was dann anders ist, was es auf einem
 # M5 Pro kostet; None = das hat noch niemand gemessen).
-# 'compare' vergleicht in einem Lauf: Alle 30 Sekunden wechselt, wie Strahlen verfolgt werden, und die Bruecke zaehlt fuer beide Arten (tools/metal/bridge/ray-start.h). 'layers' geht als einziger
+# 'compare' vergleicht in einem Lauf: Alle 30 Sekunden wechselt, wie Strahlen verfolgt werden, und die Bruecke zaehlt fuer jede Art (tools/metal/bridge/ray-start.h). 'layers' geht als einziger
 # nicht gegen Aussetzer (GEGEN).
 # Bis 'mesh-passes' bleibt die Arbeit der Karte in ihrer Reihenfolge, und kein Shader aendert sich. Die Karte wartet nur dann selbst, wenn der Prozessor es nicht tut, darum hat das
 # zwei.
@@ -424,11 +424,11 @@ DAVOR = {'WINMAC_M4_VIS_ALIAS': '2', 'WINMAC_DRAIN_BEFORE': ABGEBEN, 'WINMAC_MET
                           'WINMAC_M4_MESH_OWN_COUNT', 'WINMAC_METAL_WHOLE_PRIMITIVES', 'WINMAC_METAL_ATOMIC_LAYERS', 'WINMAC_M4_LODBIAS',
                           'WINMAC_METAL_ALIAS_OWN', 'WINMAC_M4_RT_ECKEN', 'WINMAC_M4_RT_NIE', 'WINMAC_M4_RAY_START', 'WINMAC_M4_TURNS'), '0')}
 VERSUCHE = {
-    'compare': ({'WINMAC_M4_TRIAL': '30:asis,noturns,calm', 'WINMAC_M4_TRIAL_OUT': '0'},
+    'compare': ({'WINMAC_M4_TRIAL': '30:asis,noturns,calm+turns', 'WINMAC_M4_TRIAL_OUT': '0'},
                 'every 30 seconds the game changes between three ways to trace rays: the usual one, one with less waiting and one with every extra wait we have for it. The session log counts the dropouts of '
                 'each. So the speed changes every 30 seconds, and a dropout can still end the game: save more often. About 25 minutes in the city help us most, then send us the log', None),
     'overlap': ({'WINMAC_M4_TURNS': '0'}, 'the graphics chip gets the work with ray tracing before it is done with what comes before it, as up to version 2026-12-28-4',
-                'nothing, it saves about 0.5 ms a frame'),
+                'nothing, it saves about 0.5 to 1 ms a frame'),
     'wait': ({'WINMAC_DRAIN_BEFORE': WARTEN}, 'twice a frame the processor waits until the graphics chip has done everything it was given so far', 'about 1 ms a frame'),
     'no-wait': ({'WINMAC_DRAIN_BEFORE': ABGEBEN}, 'the processor does not wait for the graphics chip twice a frame', 'nothing, it saves about 1 ms a frame'),
     # Mit WINMAC_M4_HANDOFF_GATE=2 haelt die Bruecke zurueck, was danach kommt, statt dass die Karte wartet. Die Kosten sind gerechnet: zwei Uebergaben mehr je Bild

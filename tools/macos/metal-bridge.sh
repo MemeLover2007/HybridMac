@@ -8837,6 +8837,7 @@ enum {
  // slot, src_buf, src_off, stride, max_rects, elems_len, elems...
 };
 
+#include "draw-told.h"
 #include "group-limit.h"
 #include "count-memory.h"
 #include "indirect-row.h"
@@ -8848,20 +8849,23 @@ enum {
 // dispatches one-dimensional, and a budget of 2^27 vertex instances or
 // threads per command buffer past which records run empty. Records past
 // the count run empty too. The clamped records go to the command buffer's
-// scratch, 20 bytes each (a budget word first); indirect draws are clamped
-// before their render pass, so that nothing comes between its draws.
+// scratch, 20 bytes each (a budget word first, then the most that draws were
+// told, struct dt_head); indirect draws are clamped before their render pass,
+// so that nothing comes between its draws. A draw of fewer vertices than its
+// primitive has (from bit 16 of a job's kind) runs empty too (draw-told.h).
 // With STRICT (group-limit.h) a job may ask for more than that: garbage is
 // left out instead of being cut, dispatches have a budget of their own, and
 // the first bytes of the scratch say what was found (struct gl_head).
 static const char *CLAMP_SOURCE =
     "#include <metal_stdlib>\n"
     "using namespace metal;\n"
-    "static uint clamped(device const uint *a, device uint *d, uint kind, uint widest, uint vertices) {\n"
+    "static uint clamped(device const uint *a, device uint *d, uint kind, uint widest, uint vertices, uint least) {\n"
     "    if (kind <= 1 || kind >= 4) {\n"
     "        uint is_rd = (kind == 6) ? 1u : 0u;\n"
     "        uint indexed = (kind == 1 || kind == 5) ? 1u : 0u;\n"
     "        uint count = is_rd ? ((min(a[0], 1u << 23) / 3u) * 6u) : min(a[0], 1u << 24);\n"
     "        uint instances = min(a[1], (1u << 26) / max(count, 1u));\n"
+    "        if (least && (count < least || !instances)) { count = 0; instances = 0; }\n"
     "        uint first = is_rd ? ((a[2] / 3u) * 6u) : a[2];\n"
     "        d[0] = count; d[1] = instances; d[2] = first; d[3] = a[3]; d[4] = indexed ? a[4] : 0;\n"
     "        if (kind == 4 || kind == 5) {\n"
@@ -8889,11 +8893,21 @@ static const char *CLAMP_SOURCE =
     "    ulong count_gpu;\n"
     "    uint out_off, kind, stride, records, counted, widest, vertices, _pad;\n"
     "};\n"
-    "#ifdef STRICT\n"
     "static void most(device atomic_uint *place, uint n) {\n"
     "    if (n > atomic_load_explicit(place, memory_order_relaxed)) atomic_fetch_max_explicit(place, n, memory_order_relaxed);\n"
     "}\n"
-    "static uint strictly(device const uint *a, device uint *d, ClampJob r, device atomic_uint *head) {\n"
+    "static uint product(uint a, uint b) { return mulhi(a, b) ? 0xffffffffu : a * b; }\n"
+    "static uint3 told(device const uint *a, uint kind, uint least) {\n"
+    "    if (kind == 2) return 0;\n"
+    "    if (kind == 3) return uint3(0, product(a[0], product(max(a[1], 1u), max(a[2], 1u))), 0);\n"
+    "    return uint3(product(a[0], a[1]), 0, a[0] < least ? a[1] : 0);\n"
+    "}\n"
+    "static void note(device atomic_uint *head, uint3 n) {\n"
+    "    n = simd_max(n);\n"
+    "    if (simd_is_first()) for (uint i = 0; i < 3; i++) if (n[i]) most(head + 1 + i, n[i]);\n"
+    "}\n"
+    "#ifdef STRICT\n"
+    "static uint strictly(device const uint *a, device uint *d, ClampJob r, device atomic_uint *head, uint least) {\n"
     "    uint x = a[0], y = a[1], z = a[2];\n"
     "    bool bad = false;\n"
     "    if (r.kind == 2) {\n"
@@ -8913,7 +8927,7 @@ static const char *CLAMP_SOURCE =
     "        if (!bad) {\n"
     "            if (r.kind == 3) most(head + 18, x);\n"
     "            else if (x && y) { most(head + 16, x); most(head + 17, x * y); }\n"
-    "            return clamped(a, d, r.kind, r.widest, r.vertices);\n"
+    "            return clamped(a, d, r.kind, r.widest, r.vertices, least);\n"
     "        }\n"
     "        for (uint j = 0; j < ((r.kind == 4 || r.kind == 5) ? 8u : 5u); j++) d[j] = 0;\n"
     "    }\n"
@@ -8931,14 +8945,16 @@ static const char *CLAMP_SOURCE =
     "    }\n"
     "    return 0;\n"
     "}\n"
-    "#define LOOK(a, d) (strict ? strictly(a, d, r, budget) : clamped(a, d, r.kind, r.widest, r.vertices))\n"
+    "#define LOOK(a, d) (strict ? strictly(a, d, r, budget, least) : clamped(a, d, r.kind, r.widest, r.vertices, least))\n"
     "#else\n"
-    "#define LOOK(a, d) clamped(a, d, r.kind, r.widest, r.vertices)\n"
+    "#define LOOK(a, d) clamped(a, d, r.kind, r.widest, r.vertices, least)\n"
     "#endif\n"
     "kernel void clamp_batch(device const ClampJob *jobs [[buffer(0)]], device atomic_uint *budget [[buffer(1)]],\n"
     "                        device uchar *dest_base [[buffer(2)]], uint tg [[threadgroup_position_in_grid]],\n"
     "                        uint lane [[thread_index_in_threadgroup]]) {\n"
     "    ClampJob r = jobs[tg];\n"
+    "    const uint least = r.kind >> 16;\n"
+    "    r.kind &= 0xffffu;\n"
     "#ifdef STRICT\n"
     "    bool strict = r.kind > 255;\n"
     "    r.kind &= 255;\n"
@@ -8953,10 +8969,18 @@ static const char *CLAMP_SOURCE =
     "        uint record = tile * 64 + lane;\n"
     "        device uint *d = dest + record * words;\n"
     "        uint cost = 0;\n"
-    "        if (record < walked) cost = LOOK((device const uint *)(args + record * r.stride), d);\n"
-    "        else if (record < r.records) {\n"
+    "        uint3 most_told = 0;\n"
+    "        if (record < walked) {\n"
+    "            device const uint *a = (device const uint *)(args + record * r.stride);\n"
+    "            most_told = told(a, r.kind, least);\n"
+    "            cost = LOOK(a, d);\n"
+    "        } else if (record < r.records) {\n"
     "            for (uint j = 0; j < words; j++) d[j] = 0;\n"
     "        }\n"
+    "#ifdef STRICT\n"
+    "        if (strict) most_told = 0;\n"
+    "#endif\n"
+    "        note(budget, most_told);\n"
     "        costs[lane] = cost;\n"
     "        threadgroup_barrier(mem_flags::mem_threadgroup);\n"
     "        if (lane == 0 && tile * 64 < walked) {\n"
@@ -8971,6 +8995,7 @@ static const char *CLAMP_SOURCE =
     "        threadgroup_barrier(mem_flags::mem_threadgroup);\n"
     "        if (costs[lane] == 0xffffffffu) {\n"
     "            d[0] = 0;\n"
+    "            if (least) d[1] = 0;\n"
     "            if (r.kind == 4 || r.kind == 5) { d[5] = 0; d[6] = 0; d[7] = 0; }\n"
     "#ifdef STRICT\n"
     "            if (strict) atomic_fetch_add_explicit(budget + 20, 1u, memory_order_relaxed);\n"
@@ -8983,14 +9008,16 @@ static const char *CLAMP_SOURCE =
     "                          uint gid [[thread_position_in_grid]], uint lane [[thread_index_in_threadgroup]],\n"
     "                          uint simd_id [[simdgroup_index_in_threadgroup]], uint simd_lane [[thread_index_in_simdgroup]],\n"
     "                          uint simd_size [[threads_per_simdgroup]]) {\n"
-    "    uint cost = 0;\n"
+    "    uint cost = 0, kind = 0, least = 0;\n"
+    "    uint3 most_told = 0;\n"
     "    device uint *d = nullptr;\n"
-    "    uint kind = 0;\n"
     "#ifdef STRICT\n"
     "    bool strict = false;\n"
     "#endif\n"
     "    if (gid < n_jobs) {\n"
     "        ClampJob r = jobs[gid];\n"
+    "        least = r.kind >> 16;\n"
+    "        r.kind &= 0xffffu;\n"
     "#ifdef STRICT\n"
     "        strict = r.kind > 255;\n"
     "        r.kind &= 255;\n"
@@ -8998,9 +9025,13 @@ static const char *CLAMP_SOURCE =
     "        kind = r.kind;\n"
     "        uint walked = r.counted ? min(1u, ((device const uint *)r.count_gpu)[0]) : 1u;\n"
     "        d = (device uint *)(dest_base + r.out_off);\n"
-    "        if (walked) cost = LOOK((device const uint *)r.in_gpu, d);\n"
+    "        if (walked) { most_told = told((device const uint *)r.in_gpu, kind, least); cost = LOOK((device const uint *)r.in_gpu, d); }\n"
     "        else { uint words = (r.kind == 4 || r.kind == 5) ? 8u : 5u; for (uint j = 0; j < words; j++) d[j] = 0; }\n"
     "    }\n"
+    "#ifdef STRICT\n"
+    "    if (strict) most_told = 0;\n"
+    "#endif\n"
+    "    note(budget, most_told);\n"
     "    threadgroup uint s_sum[8], s_costs[64], s_clip;\n"
     "    uint sg = simd_sum(cost);\n"
     "    if (simd_lane == 0 && simd_id < 8u) s_sum[simd_id] = sg;\n"
@@ -9027,7 +9058,8 @@ static const char *CLAMP_SOURCE =
     "    }\n"
     "    threadgroup_barrier(mem_flags::mem_threadgroup);\n"
     "    if (s_clip && gid < n_jobs && s_costs[lane] == 0xffffffffu) {\n"
-    "        d[0] = 0; if (kind == 4 || kind == 5) { d[5] = 0; d[6] = 0; d[7] = 0; }\n"
+    "        d[0] = 0; if (least) d[1] = 0;\n"
+    "        if (kind == 4 || kind == 5) { d[5] = 0; d[6] = 0; d[7] = 0; }\n"
     "#ifdef STRICT\n"
     "        if (strict) atomic_fetch_add_explicit(budget + 20, 1u, memory_order_relaxed);\n"
     "#endif\n"
@@ -15209,7 +15241,7 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
         // instead of cut, for draws too (group-limit.h), and parted as 2 does it.
         const int ind_c = gl_now(atomic_load_explicit(&tm_bild, memory_order_relaxed)), ind_limit = ind_c == 3, direct_ind_c = ind_limit ? 0 : ind_c;
         const u64 clamp_head = ind_limit ? sizeof(struct gl_head) : 16;
-#define GL_CLOSE(place) gl_close(place, ind_limit && scratch ? scratch.contents : NULL)
+#define GL_CLOSE(place) gl_close(place, scratch ? scratch.contents : NULL, ind_limit)
         static id<MTLDepthStencilState> m4_default_depth = nil;
         if (!m4_default_depth) {
             MTLDepthStencilDescriptor *dd = [MTLDepthStencilDescriptor new];
@@ -15720,10 +15752,11 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
         u64 clamped_stack[1024];
         u64 *clamped_at = NULL, scratch_used = clamp_head, indirect_seen = 0;
         u64 clamp_scan_hi = 0;
-        static uint8_t m4_scratch_limit[64];                            // the last submission that had it had the limit
-        for (int i = 0; i < 64; i++) if (m4_scratch_limit[i] && m4_scratch_serial[i] <= done_serial) {
-            m4_scratch_limit[i] = 0;
-            gl_take(m4_scratch_buf[i].contents, m4_scratch_serial[i], now_ns());
+        static uint8_t m4_scratch_left[64];                             // what the last submission left in its first bytes. 1: what draw-told.h says, 2: it had the limit
+        for (int i = 0; i < 64; i++) if (m4_scratch_left[i] && m4_scratch_serial[i] <= done_serial) {
+            if (m4_scratch_left[i] == 2) gl_take(m4_scratch_buf[i].contents, m4_scratch_serial[i], now_ns());
+            else dt_take(m4_scratch_buf[i].contents, now_ns());
+            m4_scratch_left[i] = 0;
         }
         if (indirect) {
             for (int i = 0; i < 64; i++) {
@@ -17139,7 +17172,7 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
                                             .in_gpu = m4_bmeta_lookup(c[1], NULL) + c[2],
                                             .count_gpu = c[5] ? (m4_bmeta_lookup(c[5], NULL) + c[6]) : 0,
                                             .out_off = (uint32_t)out_off,
-                                            .kind = (uint32_t)c[0] | (uint32_t)ind_limit << 8,
+                                            .kind = dt_kind(c) | (uint32_t)ind_limit << 8,
                                             .stride = (uint32_t)c[3],
                                             .records = (uint32_t)c[4],
                                             .counted = c[5] != 0,
@@ -17661,6 +17694,7 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
                 bb.n_draw_direct++;
                 bb.direct_verts += o[2] * o[3];
                 if (prof_slot >= 0) { prof_r_ops++; prof_r_dir_draws++; prof_r_dir_verts += o[2] * o[3]; }
+                if (o[2] < dt_least(o[0])) break;
                 [re4 drawPrimitives:(MTLPrimitiveType)o[0] vertexStart:o[1] vertexCount:o[2] instanceCount:o[3] baseInstance:o[4]];
                 break;
             case K_DRAW_INDEXED: {
@@ -17670,6 +17704,7 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
                 bb.n_draw_direct++;
                 bb.direct_verts += o[1] * o[5];
                 if (prof_slot >= 0) { prof_r_ops++; prof_r_dir_draws++; prof_r_dir_verts += o[1] * o[5]; }
+                if (o[1] < dt_least(o[0])) break;
                 u64 ib_off = o[4];
                 u64 ib_total = 0;
                 u64 ib_gpu = m4_bmeta_lookup(o[3], &ib_total);
@@ -17805,7 +17840,7 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
                 FP_COUNT(fp_rp);
                 uint32_t count = (uint32_t)o[2], instances = (uint32_t)o[3];
                 uint32_t vertices = (uint32_t)o[7], prims = (uint32_t)o[8];
-                if (!count || !instances || !vertices || !prims) break;
+                if (!count || count < dt_least(MTLPrimitiveTypeTriangle) || !instances || !vertices || !prims) break;
                 uint32_t args[5] = {count, instances, (uint32_t)o[4], (uint32_t)(o[0] ? o[5] : o[6]), (uint32_t)(o[0] ? o[6] : 0)};
                 struct draw_info info = {
                     .index_type = (uint16_t)o[0], .topology = 3,
@@ -18980,7 +19015,7 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
         [m4_cb endCommandBuffer];
         if (rt_scratch_standalone) nq_haupt_wartet();
         u64 serial = ++last_serial;
-        if (scratch_slot >= 0) { m4_scratch_serial[scratch_slot] = serial; m4_scratch_limit[scratch_slot] = ind_limit != 0; }
+        if (scratch_slot >= 0) { m4_scratch_serial[scratch_slot] = serial; m4_scratch_left[scratch_slot] = ind_limit ? 2 : 1; }
         if (tlab_slot >= 0) m4_tlab_serial[tlab_slot] = serial;
         if (rt_scratch_serial_slot) *rt_scratch_serial_slot = serial;
         int final_bb_slot = (int)((m4_cb_bb_ring++) & 63u);
@@ -19259,7 +19294,12 @@ static NTSTATUS submit(void *p)
         int scratch_slot = -1;
         u64 *clamped_at = NULL, scratch_used = 16, indirect_seen = 0;
         u64 done_serial = (indirect || tlab_bytes) ? event.signaledValue : 0;
+        static uint8_t scratch_left[32];                                // the last submission left something in its first bytes (draw-told.h)
         if (indirect) {
+            for (int i = 0; i < 32; i++) if (scratch_left[i] && scratch_serial[i] <= done_serial) {
+                scratch_left[i] = 0;
+                dt_take(scratch_buf[i].contents, now_ns());
+            }
             for (int i = 0; i < 32; i++) {
                 if (scratch_buf[i] && scratch_serial[i] <= done_serial && scratch_buf[i].length >= scratch_bytes) {
                     scratch = scratch_buf[i];
@@ -20145,7 +20185,7 @@ static NTSTATUS submit(void *p)
                                         .in_gpu = m4_bmeta_lookup(c[1], NULL) + c[2],
                                         .count_gpu = c[5] ? (m4_bmeta_lookup(c[5], NULL) + c[6]) : 0,
                                         .out_off = (uint32_t)out_off,
-                                        .kind = (uint32_t)c[0],
+                                        .kind = dt_kind(c),
                                         .stride = (uint32_t)c[3],
                                         .records = (uint32_t)c[4],
                                         .counted = c[5] != 0,
@@ -20455,6 +20495,7 @@ static NTSTATUS submit(void *p)
                 render_dirty = 1;
                 FP_COUNT(fp_rp);
                 FP_ADD(fp_rp, o[3]);
+                if (o[2] < dt_least(o[0])) break;
                 [render drawPrimitives:(MTLPrimitiveType)o[0] vertexStart:o[1] vertexCount:o[2] instanceCount:o[3] baseInstance:o[4]];
                 break;
             case K_DRAW_INDEXED:
@@ -20462,6 +20503,7 @@ static NTSTATUS submit(void *p)
                 render_dirty = 1;
                 FP_COUNT(fp_rp);
                 FP_ADD(fp_rp, o[5]);
+                if (o[1] < dt_least(o[0])) break;
                 [render drawIndexedPrimitives:(MTLPrimitiveType)o[0] indexCount:o[1]
                                     indexType:o[2] ? MTLIndexTypeUInt32 : MTLIndexTypeUInt16
                                   indexBuffer:OBJ(o[3]) indexBufferOffset:o[4]
@@ -20513,7 +20555,7 @@ static NTSTATUS submit(void *p)
                 FP_COUNT(fp_rp);
                 uint32_t count = (uint32_t)o[2], instances = (uint32_t)o[3];
                 uint32_t vertices = (uint32_t)o[7], prims = (uint32_t)o[8];
-                if (!count || !instances || !vertices || !prims) break;
+                if (!count || count < dt_least(MTLPrimitiveTypeTriangle) || !instances || !vertices || !prims) break;
                 // {count, instances, first, base instance} drawn, {count,
                 // instances, first index, base vertex, base instance} indexed.
                 uint32_t args[5] = {count, instances, (uint32_t)o[4], (uint32_t)(o[0] ? o[5] : o[6]), (uint32_t)(o[0] ? o[6] : 0)};
@@ -20955,7 +20997,7 @@ static NTSTATUS submit(void *p)
         }
         os_unfair_lock_unlock(&residency_lock);
         u64 serial = ++last_serial;
-        if (scratch_slot >= 0) scratch_serial[scratch_slot] = serial;
+        if (scratch_slot >= 0) { scratch_serial[scratch_slot] = serial; scratch_left[scratch_slot] = 1; }
         if (tlab_slot >= 0) tlab_serial[tlab_slot] = serial;
         if (rt_scratch_serial_slot) *rt_scratch_serial_slot = serial;
         [commands encodeSignalEvent:event value:serial];

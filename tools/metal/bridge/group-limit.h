@@ -101,8 +101,8 @@ static void gl_take(const void *memory, u64 submission, u64 now)
 }
 
 // The same for an order that failed or does not end: then nobody comes back to its scratch memory. Read as in group-counts.h, for it may be gone.
-static struct { const void *memory; } gl_orders[GL_ORDERS];                         // by their place in m4_cb_bb
-static void gl_close(int place, const void *memory) { gl_orders[place].memory = memory; }   // NULL: it had no limit
+static struct { const void *memory; int limit; } gl_orders[GL_ORDERS];              // by their place in m4_cb_bb
+static void gl_close(int place, const void *memory, int limit) { gl_orders[place].memory = memory; gl_orders[place].limit = limit; }   // NULL: nothing in it is told by memory. limit 0: see draw-told.h
 static void gl_say(int place, u64 submission, const char *queue)
 {
     static _Atomic int times;
@@ -110,6 +110,12 @@ static void gl_say(int place, u64 submission, const char *queue)
     mach_vm_size_t got = 0;
     if (place < 0 || place >= GL_ORDERS || !gl_orders[place].memory || atomic_fetch_add(&times, 1) >= GL_LINES) return;
     if (mach_vm_read_overwrite(mach_task_self(), (mach_vm_address_t)(uintptr_t)gl_orders[place].memory, sizeof h, (mach_vm_address_t)(uintptr_t)&h, &got) != KERN_SUCCESS || got != sizeof h) return;
+    if (!gl_orders[place].limit) {
+        const struct dt_head *const d = (const struct dt_head *)&h;
+        hf_sag("[winmac-hang] order of submission %llu (%s queue): the most that memory told a draw of the whole submission, as far as it got: %u vertices with all instances, %u groups for a mesh draw, "
+               "%u instances for one without a whole primitive; %u vertices and threads together\n", (unsigned long long)submission, queue, d->drawn, d->groups, d->empty, d->spent);
+        return;
+    }
     hf_sag("[winmac-hang] order of submission %llu (%s queue): the limit was on. In the whole submission, as far as it got: %u groups together, the most for one dispatch %u, for a mesh draw %u, and %u vertices "
            "for a draw; garbage: %u dispatches and %u draws; too much together: %u and %u\n", (unsigned long long)submission, queue, h.groups, h.most_groups, h.most_mesh, h.most_drawn,
            h.bad_dispatches, h.bad_draws, h.over_dispatches, h.over_draws);

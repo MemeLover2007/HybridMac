@@ -351,15 +351,25 @@ none of five. It happened with `1` as well, so this can only make it rare again.
 it stood still for good with `2`, at a moment when macOS was short of memory. An M6 stood still once with `2`, after two hours.
 `3` makes the same copies as `0` ahead of all these programs and parts the pass behind them. That is the pattern with the most errors on that M4 Max, whatever else it leaves out.
 
-### How much a draw has to do (`WINMAC_M4_MESH_OWN_COUNT`)
+### How much a draw has to do (`WINMAC_M4_MESH_OWN_COUNT`, `WINMAC_METAL_WHOLE_PRIMITIVES`)
 
-Memory also says thousands of times a frame how much is drawn.
+Memory also says thousands of times a frame how much is drawn. A small program of ours looks at these numbers on the graphics chip before they are used, and cuts them.
 
 **A mesh draw could run the number of another.** Under Metal 4 such a draw, told by memory how many groups to run, takes over the number of the mesh draw ahead of it if nothing was set
 between the two. On an M5 Pro with macOS 27.2.1 a small test of ours got every such row of draws wrong, and with Metal 3 or with a value set in between none. So our library sets one
 value again ahead of every mesh draw, and then the same test is right (`tools/macos/tests/mesh-count.sh`). That takes the processor 2 to 4 ns a draw (measured) and the graphics
 chip nothing we could see. How often the game draws like that is not known yet: the log says it once a minute (`indirect mesh draws came right behind another mesh draw`).
 `WINMAC_M4_MESH_OWN_COUNT=0` turns it off, only for finding out what stops a graphics chip.
+
+**A draw without a whole triangle runs nothing.** One or two corners make no triangle, but a chip goes through their instances all the same: another project saw an M4 hang after 25 to 35 ms
+with two corners and six million instances, while three corners and eight million were fine. Our program let two corners and 33 million instances through. Now such a draw gets zero corners and zero
+instances, whether memory tells it or the game does, and so does one that is left out because a frame's work was too much. The picture stays the same, for there is nothing to see of it. On our
+M5 Pro the game had no such draw in 38,548 pieces of work (counted), so **nobody knows whether this ever happens on an M1 to M4**. `WINMAC_METAL_WHOLE_PRIMITIVES=0` turns it off.
+
+**What memory asked for** is in the log, once a minute and whenever it has doubled: `the most memory has told a draw so far`, with the corners of one draw times its instances, the groups of one mesh
+draw, and the instances of a draw without a whole triangle. More than 67,108,864 corners are cut, and 4,294,967,295 means that many or more: garbage. If the chip loses a piece of work, the
+log says the same for that one (`the most that memory told a draw of the whole submission`). It costs the graphics chip about 0.3 ns for each such draw (measured on an M5 Pro).
+`tools/macos/tests/draw-told.sh` checks all of it.
 
 ### Waiting before the chip works out what is out of sight (`WINMAC_DRAIN_BEFORE`)
 

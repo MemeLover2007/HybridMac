@@ -95,6 +95,10 @@
    "sum": "3bda704f2143",
    "why": "our own programs of the check of memory with two addresses: they write numbers and count the wrong ones"
   },
+  "tools/macos/tests/draw-told.sh": {
+   "sum": "aa5dbfd96933",
+   "why": "our own programs of the check of what memory tells a draw: they count how often a vertex program ran"
+  },
   "tools/macos/tests/mesh-count.sh": {
    "sum": "5f223a79b081",
    "why": "our own programs of the check of indirect mesh draws: they count how many draws run which number of groups"

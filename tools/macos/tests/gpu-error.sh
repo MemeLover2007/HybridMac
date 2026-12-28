@@ -57,7 +57,7 @@ static struct hf_stand s;
 static int open_orders[128];
 static int orders, on;                              // how many are open; whether WINMAC_M4_WEITER is
 static int all_fail;                                // whatever the GPU gets ends in an error
-static int refuse;                                  // macOS runs nothing more: what is handed over comes back at once, with an error and without having run
+static int refuse;                                  // macOS runs nothing more: what is handed over comes back at once, with an error
 
 static NSError *metal4(long code) { return [NSError errorWithDomain:MTL4CommandQueueErrorDomain code:code userInfo:nil]; }
 static NSError *metal3(long code) { return [NSError errorWithDomain:MTLCommandBufferErrorDomain code:code userInfo:nil]; }
@@ -75,7 +75,7 @@ static void done(NSError *lost)
     const int place = open_orders[0];
     const u64 serial = hf_tab[place].serie;
     if (all_fail || refuse) lost = metal4(1);
-    hf_ende(place, !lost, refuse ? 0 : .004);
+    hf_ende(place, !lost);
     if (lost) hf_fehler(serial, lost);
     memmove(open_orders, open_orders + 1, sizeof *open_orders * (size_t)--orders);
 }
@@ -168,7 +168,7 @@ static int lives(int after)
 #define TOO_MANY "there are too many within a minute"
 #define SILENT "nothing it got after the error has finished for seconds"
 #define CLOSED "macOS lets this process do nothing more on the GPU"
-#define REFUSED "macOS gives back everything this process hands over and runs none of it"
+#define REFUSED "everything this process hands over to the GPU comes back with an error"
 
 int main(void)
 {
@@ -188,11 +188,12 @@ int main(void)
         t = play(120, 1);
         if (on) goes_on(t, 1); else ended(t, 1, 1.25, "");
 
-        // As on an M1 Max: two orders fail one after the other, and from then on macOS runs nothing more of the queue. Every order comes back at once, so none is open when the guard looks. That is
-        // not going on, and nobody has to look at a frozen picture for ten seconds.
+        // As on an M1 Max, order by order: one fails, six are done after it, a fifth of a second later the next one fails, and from then on macOS runs nothing more of the queue. Every order comes
+        // back at once, so none is open when the guard looks. That is not going on, and nobody has to look at a frozen picture for ten seconds.
         begin();
         done(metal4(1));
-        t = play(.2, 1);
+        for (int i = 0; i < 6; i++) done(nil);
+        t = play(.2, 0);
         assert(!t);
         done(metal4(1));
         refuse = 1;
@@ -208,16 +209,16 @@ int main(void)
             done(metal4(1));
             goes_on(play(120, 1), 1);
 
-            // Whatever it gets fails for three seconds, then it works again. If that does not stop, it is the end, though every order is over at once.
+            // Whatever it gets fails for half a second, with others on their way behind it, then it works again. If that does not stop, it is the end.
             begin();
             all_fail = 1;
-            t = play(3, 1);
+            t = play(.5, 1);
             assert(!t);
             all_fail = 0;
-            goes_on(play(60, 1), 2);
+            goes_on(play(60, 1), 1);
             begin();
             all_fail = 1;
-            ended(play(60, 1), 6, 6.5, SILENT);
+            ended(play(60, 1), 1, 1.25, REFUSED);
 
             // One every 13 seconds, for ten minutes: never more than five a minute.
             begin();
@@ -269,6 +270,32 @@ int main(void)
             ended(t ? (now - from) / 1e9 : 0, 1, 1.75, REFUSED);
             assert(!strstr(said, "the GPU goes on"));
 
+            // The same with a title that hands over ten orders and then waits for three seconds. Nothing is open in between: that has been taken for "nothing left to do" four times on the M1 Max.
+            begin();
+            done(metal4(1));
+            refuse = 1;
+            while (orders) done(nil);
+            from = now;
+            for (t = 0; !t && now < from + 60000000000ull;) {
+                for (int i = 0; i < 10; i++) order('4', 0, 0);
+                while (orders) done(nil);
+                t = play(3, 0);
+            }
+            ended(t ? (now - from) / 1e9 : 0, 6, 6.5, REFUSED);
+            assert(!strstr(said, "the GPU goes on"));
+
+            // As on an M4 Max: six fail within nine seconds, two of them one after the other, with good ones in between. The numbers are the seconds to the next one.
+            begin();
+            for (const double *gap = (const double[]){ 3.67, 1.13, 0, .13, 3.76, 5, -1 }; *gap >= 0; gap++) { done(metal4(1)); t = play(*gap, 1); assert(!t); }
+            goes_on(t, 3);
+
+            // As on another one: one fails, 243 are done within the second after it, and then nothing is open.
+            begin();
+            done(metal4(1));
+            for (int i = 0; i < 243; i++) { order('4', 0, 0); done(nil); }
+            while (orders) done(nil);
+            goes_on(play(5, -1), 1);
+
             // What was on its way falls with the one that failed, or macOS refuses for half a second: then it works again.
             for (int half = 0; half < 2; half++) {
                 begin();
@@ -300,15 +327,19 @@ int main(void)
             for (int i = 0; i < 5; i++) { begin(); done(closed[i]); ended(play(10, 1), 1, 1.25, CLOSED); }
             for (int i = 0; i < 6; i++) { begin(); done(mere[i]); goes_on(play(10, 1), 1); }
 
-            // Nothing is open when it fails, and nothing comes: it has nothing left to do, whatever the GPU does for others.
+            // Nothing is open when it fails, and nothing comes for a minute and a half, whatever the GPU does for others. A pause says neither that it goes on nor that it is over: the next order does.
             for (load = 0; load <= 100; load += 100) {
                 const int busy = load;
                 begin();
                 while (orders > 1) done(nil);
                 done(metal4(1));
                 load = busy;
-                goes_on(play(20, -1), 1);
-                assert(strstr(said, "nothing left to do"));
+                t = play(90, -1);
+                assert(!t && !strstr(said, "WEITER") && !strstr(said, "NOTBREMSE"));
+                order('4', 0, 0);
+                done(nil);
+                goes_on(play(3, -1), 1);
+                assert(strstr(said, "1 orders further and has nothing left to do"));
                 load = busy;
             }
 

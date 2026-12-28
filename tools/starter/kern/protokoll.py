@@ -19,7 +19,7 @@ import zipfile
 from bisect import bisect_right
 from pathlib import Path
 
-from . import bericht, optionen as o, original, privat, profile, rohlog, umgebung, wache, zeittafel
+from . import bericht, optionen as o, original, privat, profile, rohlog, umgebung, verloren, wache, zeittafel
 from .kopie import SYSENV, muss
 from .nachher import FARBE
 from .orte import dieses_update, nummer
@@ -171,6 +171,7 @@ def protokoll_lesen(quelle, ziel, sauber, grenze):
     gewartet = {}   # Bild, in dem es begann -> (wie oft auf eine Pipeline gewartet wurde, das laengste Mal in ms, wie oft sie danach noch fehlte)
     still = collections.defaultdict(list)       # und jedes Mal: wann es zu Ende war, und wie lange
     neu, uebersetzt, geraet, fuenfer, fehlt = 0, [], 0., [], 0.       # uebersetzt: wann jeder Shader fertig war, der nicht aus dem Speicher kam
+    karte, erste, zuletzt = verloren.Verloren(), None, b''      # die Zeilen der Bruecke haben keine Uhrzeit: Es gilt die der letzten Zeile unseres Programms davor
     text, laenge, schwanz, mitte, ausgelassen, ab = [], 0, collections.deque(), [], 0, None
     with quelle.open('rb') as h, ziel.open('w', encoding='utf-8') as aus:
         def schreiben(stueck):
@@ -186,10 +187,16 @@ def protokoll_lesen(quelle, ziel, sauber, grenze):
                 a.luecke()
                 zeiten.luecke()
                 fehlt += float(z.split(b']', 1)[1].split()[0])
+            if z[:2] == b'20' or z[:1] == b'\x1b':
+                zuletzt = z
+                erste = erste or uhr(z)
             if ab is None and b'frame interval raised' in z:
                 ab = max(a.erste, default=0)+1        # das erste Bild mit der anderen Grenze
             if b'[winmac-trial]' in z:
                 vergleich.zeile(z)
+            elif b'[winmac-hang]' in z or b'[winmac-m4-slow-cb]' in z:
+                jetzt = uhr(zuletzt)
+                karte.zeile(z, int((jetzt-erste)/6e4) if jetzt and erste else None)
             elif b'metal hitch' in z:
                 m = HITCH.search(FARBE.sub(b'', z))
                 if m:
@@ -255,7 +262,7 @@ def protokoll_lesen(quelle, ziel, sauber, grenze):
     im_bild = lambda ms, bis: bisect_right(uebersetzt, bis)-bisect_right(uebersetzt, bis-ms) if bis else 0
     hitch = {b: (ms, gpu, ursache(ms, gpu, hoch, neu, im_bild(ms, bis), hielt_auf(b, ms, bis)), neu) for b, (ms, gpu, hoch, neu, bis) in hitch.items()}
     return dict(bilder=a.schluss(), letzte=list(a.letzte), hitch=hitch, gewartet=gewartet, meldungen=meldungen, ton=ton, geraet_GB=geraet, fuenfer=fuenfer, luecken=a.luecken, fehlt_MB=fehlt,
-                fehler=a.fehler, gruende=a.gruende, schneller_ab=ab, zeiten=zeiten, vergleich=vergleich.letzte)
+                fehler=a.fehler, gruende=a.gruende, schneller_ab=ab, zeiten=zeiten, vergleich=vergleich.letzte, verloren=karte.ergebnis())
 
 
 def tafel(p):
@@ -420,7 +427,7 @@ def zusammenfassung(run, orte, d, notiz):
         output=angaben.get('ausgabe'), upscaler=p.get('skalierer', ''), fsr4_measured=str(angaben.get('fsr4_gemessen') or ''), confirmed_by_log=end.get('belege') or {},
         performance=werte(strecke, ziel) if strecke else kennzahlen(d['bilder'], d['fuenfer'], ziel, d.get('schneller_ab')), benchmark=messung,
         benchmark_run=dict(bench, finished=bool(strecke), front_pct=(end.get('benchmark') or {}).get('vorn_pct')) if bench else {},
-        gpu_errors=d['fehler'], gpu_error_reasons=dict(d['gruende'].most_common()), left_out_MB=round(d['fehlt_MB'], 1), slowed_down=end.get('gebremst') or {},
+        gpu_errors=d['fehler'], gpu_error_reasons=dict(d['gruende'].most_common()), lost_orders=d.get('verloren') or [], left_out_MB=round(d['fehlt_MB'], 1), slowed_down=end.get('gebremst') or {},
         stutters=dict(over_ms=RUCKELER_MS, count=len(geladen), by_cause=dict(collections.Counter(x[3] for x in geladen).most_common()),
                       worst=[dict(zip(('ms', 'frame', 'gpu_ms', 'cause', 'new_pipelines'), x)) for x in geladen[:20]],
                       pipeline_waits=warten([x for b, x in d['gewartet'].items() if zaehlt(b)], schalter.get('WINMAC_PIPELINE_WAITS', '')))
@@ -472,13 +479,14 @@ def als_text(s):
               s['ended'], '' if s['exit_code'] in (0, None) or s['ended'] == 'benchmark finished' else ' (code %s)' % s['exit_code'],
               ', but macOS held on to its process' if s.get('held_by_macos') else '')]
     if s['hang']:
-        z.append('Hang       '+s['hang'])
+        z.append('Hang       '+bericht.auf_englisch(s['hang']))
     if s['guard'].get('dropouts_survived'):
         z.append('Dropouts   %d of the graphics chip, %s%s' % (
             s['guard']['dropouts_survived'], 'the last one right before the game was quit' if s['guard'].get('at_the_end') else 'the game went on', ', from one on without ray tracing' if s['guard'].get('without_rays') else ''))
     if s.get('went_on'):
         z.append('Went on    after %d error%s of the game itself that would have ended it (WINMAC_TRAP_RETURNS)' % (s['went_on'], 's'*(s['went_on'] != 1)))
     z += ['GPU errors '+x for x in [bericht.fehler_text(s)] if x]
+    z += verloren.zeilen(s.get('lost_orders'))
     z += ['Restarts   '+x for x in [bericht.neustarts_text(s)] if x]
     vorsicht = umgebung.stufe_text(s['guard'].get('step'), s['switches'])
     if vorsicht:

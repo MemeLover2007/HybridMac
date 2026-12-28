@@ -12,7 +12,7 @@ import statistics as st
 import urllib.parse
 import zipfile
 
-from . import optionen as o, privat, profile, umgebung, wache, zeittafel
+from . import optionen as o, privat, profile, umgebung, verloren, wache, zeittafel
 from .kopie import muss
 
 QUELLE = 'https://github.com/TheHandsomeShr3k/HybridMac'
@@ -318,6 +318,9 @@ def machen(p, orte, szene, notiz=''):
 
 # ---- Ein Log melden -----------------------------------------------------------------------------------------------------
 BITTE = '<!-- Please write here in a few words what happened. What did you do right before? -->'      # sieht nur, wer die Meldung schreibt
+# Eine Meldung kam ohne ihre Datei an: Der Name in dieser Zeile sah aus, als hinge sie schon daran (Issue 52)
+DATEI = ('**Please drag this file into this box before you send it:** `%s`\n“Show in Finder” in HybridMac finds it. It is attached when a line with a link to it appears here. '
+         'Without the file we can hardly help: the lines below say what happened, only the file says where and why.')
 
 
 def kurz_gesagt(s):
@@ -330,6 +333,23 @@ def kurz_gesagt(s):
            aussetzer if n else 'Benchmark not finished' if (s.get('benchmark_run') or {}).get('finished') is False else
            'Log: %.1f FPS' % p['average_fps'] if p.get('average_fps') else 'Log of a short session')
     return '%s on %s, %s GB' % (was, (m['chip'] or 'unknown chip').replace('Apple ', ''), m['memory_GB'])
+
+
+# Die Notbremse der Bruecke sagt es auf Deutsch, und die Wache liest sie so (wache.py). Bytes, damit test_texte_sind_englisch sie nicht fuer Texte von hier haelt
+NOTBREMSE = ((rb'Seit ([\d.]+) s liegt ein Fehler der Grafikkarte vor \(Code (.*?), Abgabe (\d+)\)\.', r'the graphics chip did not go on after an error (code \2, submission \3), \1 s after it.'),
+             (rb'Seit ([\d.]+) s macht die Anzeige-Schlange nichts mehr, die Karte sonst schon: Es kommt kein Bild mehr\.', r'no picture came for \1 s, though the graphics chip did all else.'),
+             (rb'Seit ([\d.]+) s wird auf der Grafikkarte kein Auftrag mehr fertig, sie ist dabei durchgehend beschaeftigt \((-?\d+) %\)\.', r'the graphics chip finished nothing for \1 s and was busy all the time (\2 %).'),
+             (rb'Seit ([\d.]+) s wird auf der Grafikkarte kein Auftrag mehr fertig, und am Fenster liegt es nicht, was immer der Treiber als Auslastung meldet \((-?\d+) %\)\.',
+              r'the graphics chip finished nothing for \1 s (the driver says \2 % busy).'),
+             (rb'Aeltester Auftrag: (\w+).*?, Abgabe (\d+), Art (.), Bild (\d+)\.', lambda m: 'The oldest open order: %s queue, submission %s, kind %s, frame %s.' % (
+                 {'Hauptschlange': 'main', 'zweite': 'second'}.get(m[1], 'other'), *m.groups()[1:])),
+             (rb'Das Spiel wird beendet \(Code 97\)\.', 'The game was ended (code 97).'), (rb'WINMAC-NOTBREMSE: ', ''))
+
+
+def auf_englisch(satz):
+    for deutsch, englisch in NOTBREMSE:
+        satz = re.sub(deutsch.decode(), englisch, satz)
+    return satz
 
 
 def neustarts_text(s):
@@ -372,10 +392,11 @@ def eckdaten(s):
          'Version    %s%s' % (s['version']['name'], ', build '+s['version']['commit'] if s['version']['commit'] else ''),
          *('Launcher   build %s. %s' % (x['commit'], x['note']) for x in [s.get('launcher') or {}] if x.get('note')),
          'Ended      %s%s%s' % (s['ended'], '' if s['exit_code'] in (0, None) or s['ended'] == 'benchmark finished' else ' (code %s)' % s['exit_code'], ', after %d min' % (dauer//60) if dauer >= 60 else ''),
-         *['Hang       '+s['hang']]*bool(s['hang']),
+         *['Hang       '+auf_englisch(s['hang'])]*bool(s['hang']),
          *['Dropouts   %d of the graphics chip%s%s' % (n, ', the last one right before the game was quit' if g.get('at_the_end') else '',
                                                       ', from one on without ray tracing' if g.get('without_rays') else '')]*bool(n),
          *['GPU errors '+x for x in [fehler_text(s)] if x],
+         *verloren.zeilen(s.get('lost_orders')),
          *['Restarts   '+x for x in [neustarts_text(s)] if x],
          'Settings   '+(', '.join(anders) or 'all as they come'),
          *['Picture    %d x %d, shown at %d x %d, upscaler %s' % (*s['rendered'], *s['output'], s['upscaler'] or 'unknown')]*bool(s['rendered'] and s['output'])]
@@ -416,7 +437,7 @@ def teilen(p, orte, worte=None):
         s = lesen(p)[0]
     z, gesagt, titel = eckdaten(s), woertlich(s['note']), kurz_gesagt(s)
     while True:
-        inhalt = '**What happened?**\n%s\n\n**Please drag this file in here:** `%s`\n\n```text\n%s\n```\n' % (gesagt or BITTE, p.name, '\n'.join(z).strip())
+        inhalt = '**What happened?**\n%s\n\n%s\n\n```text\n%s\n```\n' % (gesagt or BITTE, DATEI % p.name, '\n'.join(z).strip())
         url, passt = adresse(MELDUNG, dict(title=titel, body=inhalt))
         if passt or not (len(z) > 3 or len(gesagt) > 100):
             break

@@ -390,6 +390,16 @@ def vergleich_text(s):
     return aus
 
 
+def bisher_text(liste):
+    """Fuer Menschen: die Sitzungen davor (protokoll.bisher), hoechstens drei Versionen"""
+    z = []
+    for x in (liste or ())[:3]:
+        was = ['%d %s' % (x[k], wie) for k, wie in (('hangs', 'ended by a hang'), ('errors', 'ended by an error'), ('unknown', 'without an end in the log')) if x[k]]
+        was += ['%d dropout%s of the graphics chip survived' % (x['dropouts'], 's'*(x['dropouts'] != 1))]*bool(x['dropouts'])
+        z.append('%s: %d session%s, %d min, %s' % (x['version'], x['sessions'], 's'*(x['sessions'] != 1), round(x['seconds']/60), ', '.join(was) or 'no trouble'))
+    return '; '.join(z)
+
+
 def fassungs_zeilen(s):
     """Programm, Starter und Fenster, jedes mit seinem Stand, und davor ein deutlicher Satz, wenn sie nicht zusammengehoeren: Ein alter Starter vor einem neuen Programm setzt dessen
     Schalter falsch, und das sah lange aus wie ein Fehler des Programms (Issue 47). Aeltere Logs kennen den Starter oder das Fenster nicht."""
@@ -417,6 +427,7 @@ def eckdaten(s):
          *['GPU errors '+x for x in [fehler_text(s)] if x],
          *verloren.zeilen(s.get('lost_orders')),
          *['Restarts   '+x for x in [neustarts_text(s)] if x],
+         *['Earlier    '+x for x in [bisher_text(s.get('earlier'))] if x],
          'Settings   '+(', '.join(anders) or 'all as they come'),
          *['Menu       '+x for x in [menue.text(s.get('menu_changes'))] if x],
          *['Picture    %d x %d, shown at %d x %d, upscaler %s' % (*s['rendered'], *s['output'], s['upscaler'] or 'unknown')]*bool(s['rendered'] and s['output']),

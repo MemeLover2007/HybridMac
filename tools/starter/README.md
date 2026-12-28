@@ -124,7 +124,8 @@ On by default, on Medium. Low, Medium and High record more and more; the starter
 serial numbers, network and mail addresses are replaced before packing, and a second look refuses the file if something is left. So are the names of the
 game's files and folders (`G:#.rpf`), its title number, the servers it looks for, and in a crash report of macOS whatever names this Mac or another program.
 How busy other programs were at the start is in it, but not what they are called. On Medium and High it says as well who else used the graphics chip: programs of
-macOS by name, of all others only what kind it was, such as a web browser. `tools/logs/analyze.py LOG.zip [OTHER.zip]` reads one log or compares two.
+macOS by name, of all others only what kind it was, such as a web browser. It also says how the sessions before it went, as far as their logs are still
+there: how many with each version, for how long and how they ended, but not when. `tools/logs/analyze.py LOG.zip [OTHER.zip]` reads one log or compares two.
 After `hanglog on` it also has a file in `hangs/` for [every order the graphics chip stood in](../../docs/tuning.md): checksums, counts and times, no names.
 
 Until 26 December 2026 the log was off by default, and every `auswahl.json` of that time says so. Once per Mac it is switched on, with a sentence about it.

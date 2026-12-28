@@ -457,10 +457,28 @@ def zusammenfassung(run, orte, d, notiz):
                     seconds_under_pressure=sum(z['pressure'] not in ('1', '-1') for z in ram)),
         thermal_max=max((int(z['thermal']) for z in ram), default=0), power=dict(start=start.get('strom') or {}, end=end.get('strom') or {}),
         other_programs=ohne_namen(start.get('fremdlast')), chip_shared=mitrechner.ergebnis(tafel(run/'karte.tsv'), start.get('monotonic_ns') or 0),
-        guard=dict(confirmed=bool(p.get('schutz')), longest_gap_s=w.get('laengste_pause_s'), finished_buffers=w.get('auftraege'), dropouts_survived=w.get('weiter', 0), restarts=neustarts(start, end), without_rays=bool(w.get('ohne_strahlen')), at_the_end=bool(w.get('zuletzt')),
+        earlier=bisher(run, orte), guard=dict(confirmed=bool(p.get('schutz')), longest_gap_s=w.get('laengste_pause_s'), finished_buffers=w.get('auftraege'), dropouts_survived=w.get('weiter', 0), restarts=neustarts(start, end), without_rays=bool(w.get('ohne_strahlen')), at_the_end=bool(w.get('zuletzt')),
                    step=angaben.get('vorsicht'), trial=angaben.get('versuch') or ''),
         trial_result=d.get('vergleich') or {}, went_on=p.get('fallen', 0),
         messages=[dict(count=n, text=t) for t, n in d['meldungen'].most_common(40)], switches=schalter)
+
+
+def bisher(run, orte):
+    """Wie die Sitzungen davor ausgingen, je Version, die neueste zuerst. Seit welchem Update etwas geschieht und zum wievielten Mal, mussten wir in fast jedem Issue erst fragen, und dann
+    waren die Logs von davor oft schon geloescht (STUNDEN). Gezaehlt wird nur, was noch daliegt, und wann jemand spielte, steht nicht dabei."""
+    je = {}
+    for p in alle(orte):
+        with contextlib.suppress(Exception):        # ein halbes Log oder eines, das gerade ein anderer Starter loescht
+            s = lesen(p)[0]
+            if wann(p) >= run.name[:15] or (s.get('benchmark_run') or {}).get('finished'):
+                continue
+            v = s['version']
+            x = je.setdefault((v['name'], v.get('update') or v.get('commit')), dict(version=' '.join(t for t in (v['name'], v.get('update') or v.get('commit')) if t),
+                                                                                    sessions=0, seconds=0, hangs=0, errors=0, unknown=0, dropouts=0))
+            for k, n in (('sessions', 1), ('seconds', dauer_s(s)), ('hangs', s['ended'] == 'hang'), ('errors', s['ended'] == 'error'), ('unknown', s['ended'] == 'still running or lost'),
+                         ('dropouts', (s.get('guard') or {}).get('dropouts_survived') or 0)):
+                x[k] += int(n)
+    return list(je.values())
 
 
 def neustarts(start, end):
@@ -507,6 +525,7 @@ def als_text(s):
     z += ['GPU errors '+x for x in [bericht.fehler_text(s)] if x]
     z += verloren.zeilen(s.get('lost_orders'))
     z += ['Restarts   '+x for x in [bericht.neustarts_text(s)] if x]
+    z += ['Earlier    '+x for x in [bericht.bisher_text(s.get('earlier'))] if x]
     vorsicht = umgebung.stufe_text(s['guard'].get('step'), s['switches'])
     if vorsicht:
         z.append('Precaution '+vorsicht)

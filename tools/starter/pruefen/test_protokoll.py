@@ -3,6 +3,7 @@
 """Session log: Nichts Persoenliches verlaesst den Mac (mit Koederwerten), die Datei bleibt klein, die Zahlen stimmen, und der
 Auswerter liest sie.   /usr/bin/python3 -I -B test_protokoll.py"""
 import csv
+import datetime as dt
 import io
 import json
 import os
@@ -751,6 +752,44 @@ class Teilen(MitLauf):
         self.assertEqual(verloren.zeilen(v.ergebnis())[2], ' '*11+'time marks: '+satz)
         bruecke = ''.join((HIER.parents[1]/p).read_text(encoding='utf-8') for p in ('macos/metal-bridge.sh', 'metal/bridge/few-marks.h'))
         self.assertEqual([m for m in verloren.MARKEN if m.decode() not in bruecke], [])
+
+    def test_wie_es_davor_ging(self):
+        """Seit welchem Update es haengt und wie oft, stand nirgends. Es zaehlt, was noch daliegt, aber kein fertiger Benchmark, nichts Kaputtes und nichts von danach"""
+        def eines(tag, minuten, **anders):
+            run = self.lauf(bilder=3000, stufe='low', name='%s-000001_Hybrid_1' % tag)
+            p = Path(protokoll.packen(run, self.orte)['path'])
+            s, text, _ = protokoll.lesen(p)
+            von = dt.datetime(2026, 12, 20, tzinfo=dt.timezone.utc)
+            s.update(started_utc=von.isoformat(), ended_utc=(von+dt.timedelta(minutes=minuten)).isoformat(), **anders)
+            with zipfile.ZipFile(p, 'w') as z:
+                z.writestr('summary.json', json.dumps(s))
+                z.writestr('summary.txt', text)
+            return p
+        neu, alt = ({'name': 'Hybrid', 'commit': 'abc', 'built': '', 'update': x} for x in ('2026-12-28-4', '2026-12-28-2'))
+        eines('20261220-100000', 3, version=alt, ended='hang')
+        eines('20261220-110000', 5, version=alt, ended='hang')
+        eines('20261221-100000', 90, version=neu, ended='stopped by you', guard=dict(dropouts_survived=3))
+        eines('20261221-110000', 30, version=neu, ended='error')
+        eines('20261221-120000', 10, version=neu, ended='still running or lost', guard=None)
+        eines('20261221-130000', 7, version=neu, ended='benchmark finished', benchmark_run=dict(finished=True))
+        eines('20261226-100000', 60, version=neu, ended='hang')         # spaeter als die, um die es geht
+        eines('20261221-140000', 9, version=neu, ended='hang').write_bytes(b'halb')
+        s = self.packen_und_lesen('20261224-100000')
+        self.assertEqual(s['earlier'], [dict(version='Hybrid 2026-12-28-4', sessions=3, seconds=7800, hangs=0, errors=1, unknown=1, dropouts=3),
+                                        dict(version='Hybrid 2026-12-28-2', sessions=2, seconds=480, hangs=2, errors=0, unknown=0, dropouts=0)])
+        satz = ('Earlier    Hybrid 2026-12-28-4: 3 sessions, 130 min, 1 ended by an error, 1 without an end in the log, 3 dropouts of the graphics chip survived; '
+                'Hybrid 2026-12-28-2: 2 sessions, 8 min, 2 ended by a hang')
+        for text in (bericht.eckdaten(s), protokoll.als_text(s).split('\n')):
+            self.assertEqual([z for z in text if z.startswith('Earlier')], [satz])
+        eins = dict(version='Hybrid', sessions=1, seconds=20, hangs=0, errors=0, unknown=0, dropouts=0)
+        self.assertEqual(bericht.bisher_text([eins]), 'Hybrid: 1 session, 0 min, no trouble')
+        self.assertEqual(bericht.bisher_text([eins]*4).count('Hybrid'), 3)
+        for leer in ([], None):
+            self.assertEqual(bericht.bisher_text(leer), '')
+            self.assertFalse([z for z in bericht.eckdaten(dict(s, earlier=leer)) if z.startswith('Earlier')])
+
+    def packen_und_lesen(self, tag):
+        return protokoll.lesen(Path(protokoll.packen(self.lauf(bilder=3000, stufe='low', name='%s-000001_Hybrid_1' % tag), self.orte)['path']))[0]
 
     def test_was_im_menue_umgestellt_wurde(self):
         """Womit das Spiel anfing, steht bei den Einstellungen. Was danach kam, stand nur mitten im Protokoll, auch wenn die Karte gleich darauf stehen blieb"""

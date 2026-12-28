@@ -343,6 +343,10 @@ of its calls and letters for what it does (`L` uses locks, `R` traces rays, all 
 each with its size, its targets, its calls and what it waits for. It also says how many groups of threads memory had told its programs to run (next heading), with every number
 that cannot be meant.
 
+**Was it the game at all?** A video in a browser can make the chip stop as well. So a session log of Medium or High has `chip-shares.csv`: every five seconds, who used the chip for how much
+of the time, from 2 % on. macOS counts that for every program anyway, and reading it takes 17 ms of one core (measured on an M5 Pro). Programs of macOS stand there by name; of all others
+the log only says what kind it was, such as `a web browser`.
+
 **With the hang log on, the session log also has a file about every order the chip stood in or lost** (from macOS 26 on), in `hangs/`: those of lost orders first, up to 1 MB of
 each and 16 MB of all together. The launcher sets the switch below for it, with a new folder at each start. What the game handed to its programs stands there at the end of their
 lines. In the session log only its length is left. All else in that folder is data of the game: it goes into no log, and the launcher deletes it when the game is over.

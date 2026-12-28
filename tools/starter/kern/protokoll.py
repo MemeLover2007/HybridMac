@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # SPDX-FileCopyrightText: 2026 bobaknabe (https://github.com/TheHandsomeShr3k). Additional terms: NOTICE
 """Session log: Aus dem Laufordner eines Starts wird eine einzige ZIP-Datei zum Ansehen und Weitergeben.
-   summary.txt, summary.json, seconds.csv, frames.csv (ab Medium), threads.csv und buffers.csv (High), game.log, crash/
+   summary.txt, summary.json, seconds.csv, frames.csv und chip-shares.csv (ab Medium), threads.csv und buffers.csv (High), game.log, crash/
 Mit `speedlog on` dazu gpu-times.txt (zeittafel.py), mit `hanglog on` hangs/. Alles Persoenliche ist vorher ersetzt (privat.py). Verschickt wird nichts, ausser jemand klickt auf "Upload"."""
 import collections
 import contextlib
@@ -19,7 +19,7 @@ import zipfile
 from bisect import bisect_right
 from pathlib import Path
 
-from . import bericht, optionen as o, original, privat, profile, quelle, rohlog, schirme, umgebung, verloren, wache, zeittafel
+from . import bericht, mitrechner, optionen as o, original, privat, profile, quelle, rohlog, schirme, umgebung, verloren, wache, zeittafel
 from .kopie import SYSENV, muss
 from .nachher import FARBE
 from .orte import dieses_update, nummer
@@ -450,7 +450,7 @@ def zusammenfassung(run, orte, d, notiz):
         memory=dict(peak_GB=gross('peak_B'), swap_GB=gross('swap_B'), device_GB=d['geraet_GB'],
                     seconds_under_pressure=sum(z['pressure'] not in ('1', '-1') for z in ram)),
         thermal_max=max((int(z['thermal']) for z in ram), default=0), power=dict(start=start.get('strom') or {}, end=end.get('strom') or {}),
-        other_programs=ohne_namen(start.get('fremdlast')),
+        other_programs=ohne_namen(start.get('fremdlast')), chip_shared=mitrechner.ergebnis(tafel(run/'karte.tsv'), start.get('monotonic_ns') or 0),
         guard=dict(confirmed=bool(p.get('schutz')), longest_gap_s=w.get('laengste_pause_s'), finished_buffers=w.get('auftraege'), dropouts_survived=w.get('weiter', 0), restarts=neustarts(start, end), without_rays=bool(w.get('ohne_strahlen')), at_the_end=bool(w.get('zuletzt')),
                    step=angaben.get('vorsicht'), trial=angaben.get('versuch') or ''),
         trial_result=d.get('vergleich') or {}, went_on=p.get('fallen', 0),
@@ -557,6 +557,8 @@ def als_text(s):
     else:
         z.append('Memory: graphics chip up to %.1f GB. %s' % (k['device_GB'], bericht.nicht_gemessen(s)))
     z += ['Power: '+t for t in [bericht.strom_text(s)] if t]
+    if s.get('chip_shared'):
+        z.append('Others on the graphics chip: '+(mitrechner.text(s['chip_shared']) or 'nobody with more than %d %% of its time' % mitrechner.AB))
     ohne = [o.NACH_ID[n].titel for n, ok in s['confirmed_by_log'].items() if not ok and n in o.NACH_ID]
     if ohne:
         z.append('Not confirmed by the game\'s log: '+', '.join(ohne))
@@ -618,6 +620,7 @@ def packen(run, orte, notiz=''):
             if tafel_text:
                 teile[zeittafel.DATEI] = tafel_text
             if mehr_als_low:
+                teile['chip-shares.csv'] = tabelle(('t_s', 'who', 'pct'), ([round((int(z['monotonic_ns'])-anfang)/1e9, 1), z['who'], z['pct']] for z in tafel(run/'karte.tsv')))
                 teile['frames.csv'] = tabelle(BILDER, ([b, round((t-anfang)/1e9, 3)]+[round(x, 2) for x in werte]+[menge, d['hitch'].get(b, ('', '', ''))[2], dazu, *d['gewartet'].get(b, ('', '', ''))[1:]]
                                                        for b, t, *werte, menge, dazu in d['bilder']))
             if wahl['log'] == 'on' and wahl['log_level'] == 'high':

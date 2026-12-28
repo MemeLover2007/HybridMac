@@ -12,7 +12,7 @@ import statistics as st
 import urllib.parse
 import zipfile
 
-from . import optionen as o, privat, profile, schirme, umgebung, verloren, wache, zeittafel
+from . import mitrechner, optionen as o, privat, profile, schirme, umgebung, verloren, wache, zeittafel
 from .kopie import muss
 
 QUELLE = 'https://github.com/TheHandsomeShr3k/HybridMac'
@@ -436,6 +436,7 @@ def eckdaten(s):
     else:
         z.append('Memory     graphics chip up to %.1f GB. %s' % (k['device_GB'], nicht_gemessen(s)))
     z += ['Power      '+x for x in [strom_text(s)] if x]
+    z += ['Others     on the graphics chip: '+x for x in [mitrechner.text(s.get('chip_shared'), 10., 25.)] if x]
     if s['messages']:
         z += ['', 'Most frequent warnings and errors']+['%5d x %s' % (x['count'], x['text'][:120]) for x in s['messages'][:8]]
     return z

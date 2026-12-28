@@ -12,6 +12,7 @@ import shutil
 import subprocess as sp
 import sys
 import tempfile
+import threading
 import time
 import unittest
 import urllib.parse
@@ -22,7 +23,7 @@ from unittest import mock
 HIER = Path(__file__).resolve().parent
 sys.path[:0] = [str(HIER), str(HIER.parent)]
 from bausteine import GERAET, STARTER, mac_bauen, spiel_bauen          # noqa: E402
-from kern import bericht, haengt, lauf, nachher, nebenbei, optionen as o, privat, protokoll, rohlog, schirme, umgebung, verloren, zeittafel      # noqa: E402
+from kern import bericht, haengt, lauf, mitrechner, monitor, nachher, nebenbei, optionen as o, privat, protokoll, rohlog, schirme, umgebung, verloren, zeittafel      # noqa: E402
 from kern.orte import Orte                                     # noqa: E402
 
 AUSWERTER = HIER.parents[1]/'logs/analyze.py'
@@ -1525,6 +1526,106 @@ class Gebremst(unittest.TestCase):
         self.assertIn('From minute 3 on the graphics chip needed 1.8 times as long', saetze())
         self.assertIn('choose Screen: Window', saetze())
         self.assertNotIn('choose Screen', saetze(display='window')+saetze(display='fullscreen'))
+
+
+class Mitrechner(MitLauf):
+    """Wer die Grafikkarte neben dem Spiel benutzt. Alles hier ist erfunden, `ioreg` wird nur einmal gefragt, ob es noch so antwortet."""
+
+    LEUTE, PLATTE = '/Users/'+'jemand', '/System/Volu'+'mes'         # zerteilt: tools/sauber.py haelt sie sonst fuer echte Pfade
+
+    @staticmethod
+    def karte(*verbindungen):
+        """Was ioreg sagt: (Kennung, Prozess, Name, Rechenzeiten in ns)"""
+        return '\n'.join('+-o AGXDeviceUserClient  <class AGXDeviceUserClient, id 0x%x, !registered, !matched, active, busy 0, retain 5>\n    {\n      "AppUsage" = (%s)\n'
+                         '      "IOUserClientCreator" = "pid %d, %s"\n      "CommandQueueCount" = 1\n    }\n    \n' % (
+                             nr, ','.join('{"API"="Metal","lastSubmittedTime"=5,"accumulatedGPUTime"=%d}' % x for x in zeiten), pid, name) for nr, pid, name, *zeiten in verbindungen)
+
+    def test_anteile(self):
+        lesen = lambda *v: mitrechner.lesen(self.karte(*v))
+        vorher = lesen((1, 10, 'spiel', 5*10**9, 10**9), (2, 20, 'WindowServer'), (3, 30, 'Browser "He', 7*10**9), (4, 30, 'Browser "He', 9*10**9), (5, 40, 'ruhig', 10**9))
+        self.assertEqual(vorher, {'0x1': (10, 6*10**9), '0x2': (20, 0), '0x3': (30, 7*10**9), '0x4': (30, 9*10**9), '0x5': (40, 10**9)})
+        # Eine Verbindung des Browsers ist zu, eine neue auf: Seine bisherige Zeit darf davon weder kleiner werden noch doppelt zaehlen
+        jetzt = lesen((1, 10, 'spiel', 8*10**9, 2*10**9), (2, 20, 'WindowServer', 2*10**8), (3, 30, 'Browser "He', 8*10**9), (6, 31, 'Browser "He', 5*10**8), (5, 40, 'ruhig', 10**9+5*10**7),
+                      (7, 50, 'neu', 3*10**8), (8, 51, 'neu', 2*10**8), (9, 60, 'fast nichts', 5*10**7))
+        pfade = {20: '/System/Library/PrivateFrameworks/SkyLight.framework/Versions/A/Resources/WindowServer', 30: '/Applications/Google Chrome.app/Contents/x/Google Chrome Helper (GPU)',
+                 31: self.PLATTE+'/Preboot/Cryptexes/App/System/Library/Frameworks/WebKit.framework/x/com.apple.WebKit.GPU', 40: '/Applications/Leise.app/Contents/MacOS/Leise',
+                 50: self.LEUTE+'/Applications/Geheimer Name.app/Contents/MacOS/Geheimer Name', 51: '', 60: '/usr/libexec/still'}
+        self.assertEqual(mitrechner.anteile(vorher, jetzt, 5*10**9, 10, pfade.get), [('the game', 80.), ('a web browser', 30.), ('another program', 11.), ('macOS: WindowServer', 4.)])
+        self.assertEqual(mitrechner.anteile({}, {}, 1, 10, pfade.get), [('the game', 0.)])
+
+    def test_kein_name_von_jemandes_programmen(self):
+        """Das Log ist oeffentlich. Was jeder Mac hat, darf beim Namen stehen, sonst nur die Art"""
+        for pfad, soll in (('/Applications/HybridMac.app/Contents/MacOS/HybridMac', "HybridMac's window"), ('/Applications/Safari.app/Contents/MacOS/Safari', 'a web browser'),
+                           (self.PLATTE+'/Preboot/Cryptexes/App/System/Applications/Safari.app/Contents/MacOS/Safari', 'a web browser'),
+                           ('/Applications/Firefox.app/Contents/MacOS/firefox', 'a web browser'), ('/Applications/OBS.app/Contents/MacOS/OBS', 'a screen recorder'),
+                           ('/Applications/Discord.app/Contents/Frameworks/Discord Helper (GPU).app/x', 'a chat or a call'), ('/Applications/VLC.app/Contents/MacOS/VLC', 'a video player'),
+                           ('/System/Library/ExtensionKit/Extensions/WallpaperAerialsExtension.appex/Contents/MacOS/WallpaperAerialsExtension', 'a moving wallpaper'),
+                           ('/System/Applications/Mail.app/Contents/MacOS/Mail', 'an app of macOS'), ('/usr/libexec/runningboardd', 'macOS: runningboardd'),
+                           ('/usr/local/bin/geheim', 'another program'), ('/opt/homebrew/bin/geheim', 'another program'), (self.PLATTE+'/Data'+self.LEUTE+'/geheim', 'another program'),
+                           (self.LEUTE+'/System/geheim', 'another program'), ('/Applications/TVGeheim.app/Contents/MacOS/x', 'a video player'), ('', 'another program')):
+            self.assertEqual(mitrechner.art(pfad), soll, pfad)
+
+    def test_aufschreiben(self):
+        self.addCleanup(setattr, mitrechner, 'TAKT', mitrechner.TAKT)
+        mitrechner.TAKT, schluss, folge = .01, threading.Event(), []
+
+        def holen():
+            folge.append(1)
+            if len(folge) == 4:
+                schluss.set()
+            return self.karte((1, os.getpid(), 'spiel', len(folge)*10**6), (2, 1, 'launchd', len(folge)*10**6))
+        mitrechner.aufschreiben(os.getpid(), self.w, schluss, holen)
+        zeilen = protokoll.tafel(self.w/'karte.tsv')
+        self.assertEqual([z['who'] for z in zeilen], ['the game', 'macOS: launchd']*3)
+        self.assertTrue(all(0 < float(z['pct']) <= 100 for z in zeilen))
+        # Gibt es die Zaehler nicht oder antwortet macOS nicht, fehlt nur diese Tafel
+        for fehler in (OSError('weg'), sp.TimeoutExpired('ioreg', 20), ValueError('x')):
+            ordner = self.w/type(fehler).__name__
+            ordner.mkdir()
+
+            def kaputt():
+                raise fehler
+            mitrechner.aufschreiben(1, ordner, threading.Event(), kaputt)
+            self.assertEqual(protokoll.tafel(ordner/'karte.tsv'), [])
+        self.assertIsInstance(mitrechner.lesen(mitrechner.ioreg()), dict)
+
+    def test_nur_ab_medium_und_haelt_niemanden_auf(self):
+        """Haengt die Karte, kann auch diese Antwort haengen. Speicher und Takt schreiben trotzdem weiter, und das Ende wartet nicht"""
+        gerufen, frei = [], threading.Event()
+        self.addCleanup(frei.set)
+        self.addCleanup(setattr, mitrechner, 'aufschreiben', mitrechner.aufschreiben)
+
+        def steht(pid, ordner, schluss):
+            gerufen.append((pid, ordner.name))
+            frei.wait(30)
+        mitrechner.aufschreiben = steht
+        for stufe, soll in (('low', []), ('medium', [(os.getpid(), 'medium')])):
+            ordner = self.w/stufe
+            ordner.mkdir()
+            m = monitor.Monitor(os.getpid(), ordner, takt=.05, stufe=stufe)
+            m.start()
+            time.sleep(.4)
+            t0 = time.monotonic()
+            self.assertTrue(m.halt())
+            self.assertLess(time.monotonic()-t0, 3)
+            self.assertEqual(gerufen, soll)
+            self.assertGreater(len(protokoll.tafel(ordner/'ram.tsv')), 2)
+
+    def test_im_paket(self):
+        run = self.lauf(bilder=1000, stufe='medium')
+        self.assertNotIn('Others', bericht.teilen(Path(protokoll.packen(run, self.orte)['path']), self.orte)['text'])       # nicht aufgezeichnet ist nicht dasselbe wie niemand
+        zeilen = ['%d\t%s\t%s\n' % (10**12+i*5*10**9, wer, p) for i, was in enumerate((
+            (('the game', 90),), (('the game', 60), ('a web browser', 35), ('macOS: WindowServer', 4)), (('the game', 85), ('macOS: WindowServer', 8)), (('the game', 90),)), 1) for wer, p in was]
+        (run/'karte.tsv').write_text('monotonic_ns\twho\tpct\n'+''.join(zeilen))
+        p = Path(protokoll.packen(run, self.orte)['path'])
+        s, summe, _ = protokoll.lesen(p)
+        self.assertEqual(s['chip_shared'], dict(samples=4, others=[dict(who='a web browser', average_pct=8.8, most_pct=35., minute=1), dict(who='macOS: WindowServer', average_pct=3., most_pct=8., minute=1)]))
+        self.assertIn('\nOthers on the graphics chip: a web browser 9 % on average, at most 35 % in minute 1, macOS: WindowServer 3 % on average, at most 8 % in minute 1\n', summe)
+        self.assertIn('\nOthers     on the graphics chip: a web browser 9 % on average, at most 35 % in minute 1\n', bericht.teilen(p, self.orte)['text'])
+        with zipfile.ZipFile(p) as z:
+            self.assertEqual(z.read('chip-shares.csv').decode().split('\n')[:4], ['t_s,who,pct', '5.0,the game,90', '10.0,the game,60', '10.0,a web browser,35'])
+        (run/'karte.tsv').write_text('monotonic_ns\twho\tpct\n'+zeilen[0])
+        self.assertIn('\nOthers on the graphics chip: nobody with more than 2 % of its time\n', protokoll.lesen(Path(protokoll.packen(run, self.orte)['path']))[1])
 
 
 class Hochladen(unittest.TestCase):

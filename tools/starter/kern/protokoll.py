@@ -427,7 +427,7 @@ def zusammenfassung(run, orte, d, notiz):
         other_programs=ohne_namen(start.get('fremdlast')),
         guard=dict(confirmed=bool(p.get('schutz')), longest_gap_s=w.get('laengste_pause_s'), finished_buffers=w.get('auftraege'), dropouts_survived=w.get('weiter', 0), restarts=neustarts(start, end), without_rays=bool(w.get('ohne_strahlen')), at_the_end=bool(w.get('zuletzt')),
                    step=angaben.get('vorsicht'), trial=angaben.get('versuch') or ''),
-        trial_result=d.get('vergleich') or {},
+        trial_result=d.get('vergleich') or {}, went_on=p.get('fallen', 0),
         messages=[dict(count=n, text=t) for t, n in d['meldungen'].most_common(40)], switches=schalter)
 
 
@@ -471,6 +471,8 @@ def als_text(s):
     if s['guard'].get('dropouts_survived'):
         z.append('Dropouts   %d of the graphics chip, %s%s' % (
             s['guard']['dropouts_survived'], 'the last one right before the game was quit' if s['guard'].get('at_the_end') else 'the game went on', ', from one on without ray tracing' if s['guard'].get('without_rays') else ''))
+    if s.get('went_on'):
+        z.append('Went on    after %d error%s of the game itself that would have ended it (WINMAC_TRAP_RETURNS)' % (s['went_on'], 's'*(s['went_on'] != 1)))
     z += ['GPU errors '+x for x in [bericht.fehler_text(s)] if x]
     z += ['Restarts   '+x for x in [bericht.neustarts_text(s)] if x]
     vorsicht = umgebung.stufe_text(s['guard'].get('step'), s['switches'])

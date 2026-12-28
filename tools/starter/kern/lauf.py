@@ -334,6 +334,9 @@ def abschluss(run, wahl, end):
             wache.sagen("The game's log does not show these settings the way you chose them: %s." % ', '.join(fehlt), 'note')
         elif ja:
             wache.sagen("The game's log confirms the settings (%s)." % ', '.join(o.NACH_ID[n].titel for n in ja), 'note')
+        if p.get('fallen'):
+            wache.sagen('The game had an error of its own that would have ended it, %s, and went on. If something is wrong with your progress now, choose the save from before this session '
+                        'under "Go back…".' % ('once' if p['fallen'] == 1 else '%d times' % p['fallen']), 'note')
         if p.get('keine_zwischenbilder'):
             wache.sagen('Frame generation made no frame. The log says: '+p['keine_zwischenbilder'], 'note')
         if p.get('kein_hdr'):
@@ -409,7 +412,8 @@ def aufheben(run, orte, wahl, meta, end):
         except (OSError, ValueError, sp.SubprocessError) as err:        # dann bleibt die Kopie liegen, nichts geht verloren
             wache.sagen('Your progress could not be saved: %s The session folder stays: %s' % (wache.klartext(err), run), 'note')
             return False
-    gut, gepackt = sauber_zu_ende(end) and not ueberstanden(end), False      # nach einem Aussetzer bleibt das Protokoll zum Schicken da
+    fallen = sauber_zu_ende(end) and (end.get('protokoll') or {}).get('fallen')
+    gut, gepackt = sauber_zu_ende(end) and not ueberstanden(end) and not fallen, False      # nach einem Aussetzer oder einem Fehler des Spiels bleibt das Protokoll zum Schicken da
     if wahl['log'] == 'on':
         wache.sagen('Packing the session log …', 'step')
         try:
@@ -431,7 +435,8 @@ def aufheben(run, orte, wahl, meta, end):
         (run/'fertig').touch()
         if wahl['log'] == 'off':
             wache.sagen('%s You can still save its log%s.' % (
-                'The graphics chip dropped out in this session%s.' % (', and the game went on'*(not end['wache'].get('zuletzt'))) if ueberstanden(end) else 'This session did not end cleanly.',
+                'The graphics chip dropped out in this session%s.' % (', and the game went on'*(not end['wache'].get('zuletzt'))) if ueberstanden(end) else 'The game went on after an error of its own in this session.' if fallen else
+                'This session did not end cleanly.',
                 '' if wache.FUER_APP else ': starter.py logs pack'), 'log', offer=str(run))
     return gepackt
 

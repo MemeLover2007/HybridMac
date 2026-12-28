@@ -593,6 +593,25 @@ class Weiter(Basis):
         self.assertIn('Dropouts   1 of the graphics chip, the game went on\n', json.loads(aus)['summary']+'\n', aus)
         self.assertEqual([z.split('.')[0] for z in self.art(zeilen, 'log')], ['The graphics chip dropped out in this session, and the game went on'])
 
+    def test_ein_fehler_des_spiels_und_es_geht_weiter(self):
+        """Kehrt das Spiel aus einem Aufruf zurueck, der es sonst beendet haette (WINMAC_TRAP_RETURNS), erfaehrt der Spieler es, und das Protokoll bleibt da, auch wenn er keins bestellt hat"""
+        text = (HIER.parents[2]/'crates/winmac-loader/src/trap_returns.rs').read_text(encoding='utf-8')
+        self.assertIn('the call returns 0 and the title goes on (WINMAC_TRAP_RETURNS)"', text)
+        code, zeilen, run = self.starten(art='falle')
+        self.assertEqual((code, self.art(zeilen, 'end'), self.art(zeilen, 'hang')), (0, ['The game has ended.'], []), zeilen)
+        self.assertEqual([z for z in self.art(zeilen, 'note') if 'error of its own' in z], ['The game had an error of its own that would have ended it, once, and went on. If something is wrong with '
+                         'your progress now, choose the save from before this session under "Go back…".'])
+        self.assertEqual([z.split(' You can')[0] for z in self.art(zeilen, 'log')], ['The game went on after an error of its own in this session.'])
+        self.assertTrue((run/'Spiel.log').is_file())
+        satz = 'Went on    after 1 error of the game itself that would have ended it (WINMAC_TRAP_RETURNS)\n'
+        self.assertIn(satz, json.loads(self.rufen('logs', 'pack', '--json')[1])['summary']+'\n')
+        code, zeilen, run = self.starten('--log', 'on', art='falle')
+        with zipfile.ZipFile(next(z for z in zeilen if z['art'] == 'log')['log']['path']) as z:
+            self.assertIn(satz, z.read('summary.txt').decode())
+            self.assertEqual(json.loads(z.read('summary.json'))['went_on'], 1)
+        code, zeilen, run = self.starten(art='gut')         # sonst steht nirgends etwas davon
+        self.assertEqual(([z for z in zeilen if 'error of its own' in z['text']], self.art(zeilen, 'log')), ([], []))
+
     def test_nach_einem_aussetzer_bleibt_alles_eingestellt(self):
         """Auf M3 und M4: Ein Aussetzer, den das Spiel uebersteht, stellt nichts um, auch nicht, wenn es danach aus einem anderen Grund endet. Das naechste Spiel beginnt genauso"""
         os.environ['WINMAC_PRUEFUNG_M4'] = '1'          # siehe bausteine.py

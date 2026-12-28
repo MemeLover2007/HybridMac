@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // SPDX-FileCopyrightText: 2026 bobaknabe (https://github.com/TheHandsomeShr3k). Additional terms: NOTICE
-// After an update that needs new shaders the game waits for "Make native", without a window. Click.swift calls this. What the workshop says stands in werkstatt.json,
-// and a stand-in for it reads that (WERKSTATT in bausteine.py). Everything between it and the window is the real one.
+// After an update that needs new shaders the game waits for "Make native", without a window. Click.swift calls this, in a run of its own. What the workshop says stands in
+// werkstatt.json, and a stand-in for it reads that (WERKSTATT in bausteine.py). Everything between it and the window is the real one.
 import SwiftUI
 
 extension Click {

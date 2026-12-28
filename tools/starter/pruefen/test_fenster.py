@@ -4,6 +4,7 @@
 einem Scheinprogramm statt Wine. Liest auch, was die Seiten und die Menues zeigen, hier und auf anderen Macs. Baut dafuer die Quellen
 der App, braucht also die Command Line Tools und ein paar Minuten: Jede Seite wird in vielen Groessen ausgelegt.
    /usr/bin/python3 -I -B test_fenster.py [Klasse]"""
+import functools
 import itertools
 import json
 import os
@@ -178,14 +179,23 @@ class Quellen(unittest.TestCase):
         self.assertEqual((alles.count('.modifier(OpenPopup())'), len(re.findall(r'(?<!func )\blookForUpdates\(\)', alles))), (1, 2))
 
 
-class Fenster(unittest.TestCase):
-    def test_jeder_klick(self):
+@functools.lru_cache(None)
+def uebersetzt():
+    """(Das Fenster mit seinen Klicks als Programm, '' oder was daran nicht geht), einmal fuer alle Tests"""
+    ordner = tempfile.TemporaryDirectory(prefix='.winmac-pruefung-', dir=Path.home()/'Library/Caches')
+    unittest.addModuleCleanup(ordner.cleanup)
+    w, quellen = Path(ordner.name).resolve(), [str(p) for p in (HIER.parent/'app').glob('*.swift') if p.name != 'App.swift']
+    r = sp.run(['/usr/bin/xcrun', 'swiftc', '-swift-version', '6', '-parse-as-library', '-target', 'arm64-apple-macos15.0',
+                '-module-cache-path', str(w/'cache'), '-o', str(w/'Click'), *quellen, *map(str, HIER.glob('Click*.swift'))], capture_output=True, text=True)
+    return w/'Click', r.stderr[-4000:] if r.returncode else ''
+
+
+class Klicks(unittest.TestCase):
+    def klicken(self, *welche):
+        """Alle Klicks, oder nur die mit diesem Namen (Click.swift, main)"""
         with tempfile.TemporaryDirectory(prefix='.winmac-pruefung-', dir=Path.home()/'Library/Caches') as d:
-            w = Path(d).resolve()
-            quellen = [str(p) for p in (HIER.parent/'app').glob('*.swift') if p.name != 'App.swift']
-            r = sp.run(['/usr/bin/xcrun', 'swiftc', '-swift-version', '6', '-parse-as-library', '-target', 'arm64-apple-macos15.0',
-                        '-module-cache-path', str(w/'cache'), '-o', str(w/'Click'), *quellen, *map(str, HIER.glob('Click*.swift'))], capture_output=True, text=True)
-            self.assertEqual(r.returncode, 0, r.stderr[-4000:])
+            w, (klick, fehler) = Path(d).resolve(), uebersetzt()
+            self.assertEqual(fehler, '')
             pfade = mac_bauen(w/'mac')
             (w/'mac/hybrid/probe.exe').write_text('exe WINMAC_CLOCK_START WINMAC_RENDER_AT path as a Series S WINMAC_FRAME_HZ_NOW WINMAC_FRAME_HZ_SHOWN WINMAC_HDR WINMAC_INPUT_FRESH')      # kennt auch die neuen Groessen, Bildraten und HDR
             alles = json.loads(pfade.read_text())
@@ -195,7 +205,7 @@ class Fenster(unittest.TestCase):
             for name, text in (('starter/starter.py', RUFEN % (str(HIER/'bausteine.py'), str(STARTER))), ('update/update.py', UPDATE)):
                 (w/'repo/tools'/name).parent.mkdir(parents=True)
                 (w/'repo/tools'/name).write_text(text)
-            (w/'werkstatt.py').write_text(WERKSTATT)          # ClickNative.swift legt sie zwischendurch auf den nachgebauten Mac
+            (w/'werkstatt.py').write_text(WERKSTATT)          # ClickNative.swift legt sie auf den nachgebauten Mac
             for ort, text in ((pfade.parent/'nur-lokal/titel.toml', 'hier'), (w/'Andere Macs/WinMac-Hybrid/nur-lokal/titel.toml', 'dort'), (w/'Andere Macs/WinMac-Hybrid/nur-lokal/schattenliste.txt', 'dort')):
                 ort.parent.mkdir(parents=True, exist_ok=True)
                 ort.write_text(text)
@@ -209,13 +219,25 @@ class Fenster(unittest.TestCase):
             (run/'Spiel.log').write_text('cut off\n')
             sp.run(['/usr/bin/ditto', '-c', '-k', '--sequesterRsrc', '--keepParent', w/'Größe é', w/'Chapter 2.zip'], check=True)      # so packt der Finder
             (w/'macs.jsonl').write_text('\n'.join(andere_macs()))
-            r = sp.run([str(w/'Click'), str(w/'repo'), str(pfade), str(spiel), str(w/'falsch.exe'), str(w/'Andere Macs'), str(w/'heim/WinMac'), str(w/'Chapter 2.zip'), str(w/'macs.jsonl'), str(redstone_legen(w/'mit redstone'))],
+            r = sp.run([str(klick), str(w/'repo'), str(pfade), str(spiel), str(w/'falsch.exe'), str(w/'Andere Macs'), str(w/'heim/WinMac'), str(w/'Chapter 2.zip'), str(w/'macs.jsonl'), str(redstone_legen(w/'mit redstone')), *welche],
                        capture_output=True, text=True, timeout=600, env=dict(os.environ, HOME=str(w/'heim')))
             self.assertEqual(r.returncode, 0, r.stdout[-3000:]+r.stderr[-2000:])
             self.assertIn('everything works', r.stdout)
-            self.assertEqual({p.name: p.read_text() for p in (pfade.parent/'nur-lokal').iterdir()}, {'titel.toml': 'hier', 'schattenliste.txt': 'dort'})
+            if not welche:
+                self.assertEqual({p.name: p.read_text() for p in (pfade.parent/'nur-lokal').iterdir()}, {'titel.toml': 'hier', 'schattenliste.txt': 'dort'})
             self.assertEqual(uebrig(w), [], 'still running after the test')
             print(r.stdout.count('ok     '), 'steps of the window work')
+
+
+class Fenster(Klicks):
+    def test_jeder_klick(self):
+        self.klicken()
+
+
+class ErstNative(Klicks):
+    """Fuer sich, damit der lange Durchgang nicht noch laenger wird: Beide koennen gleichzeitig laufen"""
+    def test_das_spiel_wartet_auf_make_native(self):
+        self.klicken('native')
 
 
 if __name__ == '__main__':

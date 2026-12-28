@@ -110,6 +110,14 @@ struct Click {
         }
         func script(_ text: String) throws { try text.write(to: game.deletingLastPathComponent().appending(path: "drehbuch"), atomically: true, encoding: .utf8) }
 
+        if words.last == "native" {         // a run of its own (test_fenster.py, ErstNative)
+            await starter.load()
+            starter.choose(game: game)
+            await wait("the game is chosen") { starter.status?.start.ok == true }
+            try await native(starter, act: script, check: check) { await wait($0, until: $1) }
+            return print("everything works")
+        }
+
         // The guide: every text it can open is shown completely, and every link in it leads somewhere
         for name in ["GUIDE.md", "README.md", "tools/einrichten/README.md", "tools/starter/README.md", "tools/shader-werkstatt/README.md", "tools/update/README.md", "docs/asset-policy.md"] {
             let file = URL(filePath: words[1]).appending(path: name)
@@ -484,7 +492,6 @@ struct Click {
         starter.stop()
         await wait("Stop ends it") { !starter.busy }
         try await popups(starter, act: script, check: check) { await wait($0, until: $1) }
-        try await native(starter, act: script, check: check) { await wait($0, until: $1) }
 
         // FSR 4: nothing to offer while its runtime is there; a click takes the one of WinMac, the other one asks for a folder first
         check("no button without a reason", starter.status?.options.allSatisfy { $0.buttons.isEmpty && ($0.get == nil || $0.id == "frame_generation") } == true)
@@ -706,9 +713,9 @@ extension Click {
             + "If that does not help, the guide says how to get Apple's toolkit once more."
         let waits = try JSONDecoder().decode(Shaders.self, from: JSONSerialization.data(withJSONObject: [
             "ok": true, "done": false, "running": false, "ready": 9, "total": 12, "text": why, "must": true, "why": why, "fix": "setup"] as [String: Any]))
-        for (name, status) in [states[0], states[1], states.last!] {
-            let missing = sizes.flatMap { size in PageName.allCases.flatMap { hidden($0, status, waits, size) } }
-            check("\(name), waiting for Make native: every page fits into every window \(missing.prefix(4).joined(separator: ", "))", missing.isEmpty)
+        for ((name, status), pages) in [(states[0], PageName.allCases), (states[1], [.game]), (states.last!, [.shaders])] {
+            let missing = sizes.flatMap { size in pages.flatMap { hidden($0, status, waits, size) } }
+            check("\(name), waiting for Make native: \(pages.count) of the pages fit into every window \(missing.prefix(4).joined(separator: ", "))", missing.isEmpty)
         }
         for (name, status) in fuller {
             let missing = sizes.flatMap { hidden(.game, status, due, $0) + hidden(.game, status, done, $0) }

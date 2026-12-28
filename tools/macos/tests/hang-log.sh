@@ -625,11 +625,11 @@ static void container(void)
     assert(pm_container((u64)(uintptr_t)c, 72) == PM_KNOWN);
     assert(!pm_container(0, 0) && !pm_container((u64)(uintptr_t)"METAL source is no container at all", 35));
 }
-static void lost_order(int place, u64 submission)
+static void lost_order(int place, u64 submission, long reason)
 {
     m4_cb_bb[place] = b;
     op_close(place);
-    m4_dump_slow_cb_blackbox(place, submission, submission, 0, 1, 92.55, -1, 1, 1);
+    m4_dump_slow_cb_blackbox(place, submission, submission, 0, 1, 92.55, -1, 1, 1, reason);
 }
 static void in_words(void)
 {
@@ -647,7 +647,7 @@ static void in_words(void)
     section(OP_COMPUTE, 0, 0, PL_PARTED, 0);
     compute(9999, 1, 0); compute(807, 2, 0);
     section(OP_DRAW, 2048, 1024, PL_ALL, 0)->layers = 3;           // nothing is drawn in it
-    lost_order(5, 8907);
+    lost_order(5, 8907, 3);
     SAYS("[winmac-m4-slow-cb] serial=8907 status=ERR(1) prof=none final=1 ");
     SAYS("[winmac-hang] order of submission 8907 (main queue) in words: 3 drawing passes with 140 calls, 3 computing passes with 28 calls (16 told by memory how much to do); "
          "of 4 drawing programs 1 uses locks (103 calls), 1 is a mesh program (2 calls); of 5 computing programs 0 use locks, 1 traces rays (12 calls), of 1 nothing is known; 4 builds of ray tracing structures\n");
@@ -663,12 +663,20 @@ static void in_words(void)
     SAYS(" " P "0321 x103:LI " P "0016 x4 " P "0325 x2:MI\n");
     SAYS(" " P "0324 x12:RI pipe:0x270f x1 " P "0327 x2\n");
 
-    // The letters are explained once.
+    // The letters are explained once. An order that macOS did not run any more gets one line, and does not count: the 16 places are for those that did something.
+    for (int i = 0; i < 40; i++) {
+        begin();
+        section(OP_COMPUTE, 0, 0, PL_ALL, 0);
+        compute(804, 1, 0);
+        lost_order(6, 9000 + (u64)i, 4);
+        assert(count("\n") == 1);
+        SAYS("status=ERR(1) err_dump=#0(header-only,cap=16)");
+    }
     for (int i = 2; i <= 18; i++) {
         begin();
         section(OP_COMPUTE, 0, 0, PL_ALL, 0);
         compute(804, 1, 0);
-        lost_order(6, 9100 + (u64)i);
+        lost_order(6, 9100 + (u64)i, 5);
         SAYS(" in words: 0 drawing passes with 0 calls, 1 computing pass with 1 call (0 told by memory how much to do); of 0 drawing programs 0 use locks; of 1 computing program 0 use locks, 1 traces rays (1 call)\n");
         SAYS_NOT("the letters");
         assert(count("[slow-cb-pass 1] compute, 1 call, 1 program from " P "0324 on: 1 traces rays (1 call)\n") == (i <= 16) && count("header-only") == (i > 16));

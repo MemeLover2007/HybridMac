@@ -14360,9 +14360,11 @@ static inline void m4_bb_note_rs(struct m4_cb_blackbox *b, u64 pipe_h)
 
 static _Atomic u64 m4_bb_err_dumps = 0;
 
-// `teil_von`, `schlange`: the submission it belongs to and its queue. `serial` is 0 for a part of one.
+// `teil_von`, `schlange`: the submission it belongs to and its queue. `serial` is 0 for a part of one. `reason`: error-reason.h.
+// An order that macOS did not run any more, because of those before it, did nothing: it gets the first line and no more, and it does not count for the 16. On an M1 Max such orders had taken
+// 14 of the 16 places, and the lists of their programs were a tenth of the log.
 static void m4_dump_slow_cb_blackbox(int bb_slot, u64 serial, u64 teil_von, int schlange, int is_final, double gpu_ms,
-                                     int prof_slot, int is_err, long err_code)
+                                     int prof_slot, int is_err, long err_code, long reason)
 {
     if (bb_slot < 0 || bb_slot >= 64) return;
     const struct m4_cb_blackbox *b = &m4_cb_bb[bb_slot];
@@ -14379,8 +14381,9 @@ static void m4_dump_slow_cb_blackbox(int bb_slot, u64 serial, u64 teil_von, int 
     if (is_err) snprintf(st_str, sizeof(st_str), "ERR(%ld)", err_code);
     else snprintf(st_str, sizeof(st_str), "SLOW");
     if (is_err) {
-        u64 err_idx = atomic_fetch_add_explicit(&m4_bb_err_dumps, 1, memory_order_relaxed) + 1;
-        if (err_idx > 16) {
+        const int never_ran = reason == 4;
+        u64 err_idx = never_ran ? 0 : atomic_fetch_add_explicit(&m4_bb_err_dumps, 1, memory_order_relaxed) + 1;
+        if (err_idx > 16 || never_ran) {
             fprintf(stderr,
                     "[winmac-m4-slow-cb] serial=%llu status=%s err_dump=#%llu(header-only,cap=16) prof=%s final=%d split=%u "
                     "gpu_ms=%.2f words=%llu done_serial=%llu inflight=%d "
@@ -14393,7 +14396,7 @@ static void m4_dump_slow_cb_blackbox(int bb_slot, u64 serial, u64 teil_von, int 
                     (unsigned long long)b->last_cs_pipe, (unsigned long long)m4_ph_get(b->last_cs_pipe),
                     (unsigned long long)b->last_rs_pipe, (unsigned long long)m4_ph_get(b->last_rs_pipe),
                     (unsigned long long)teil_von, zt_schlange(schlange), b->n_ind_split);
-            pl_words(bb_slot, teil_von, zt_schlange(schlange), all);
+            if (!never_ran) pl_words(bb_slot, teil_von, zt_schlange(schlange), all);
             return;
         }
     }
@@ -15053,7 +15056,7 @@ static void m4_commit_cb(id<MTL4CommandAllocator> al, id<MTL4CommandBuffer> cb, 
         } else if (gpu_word && timed) atomic_fetch_add(gpu_word, (u64)((end - start) * 1e9));
         zt_ende(zt_nr, start, fb.GPUEndTime, is_err ? fb.error : nil);
         if (is_slow && bb_slot >= 0) {
-            m4_dump_slow_cb_blackbox(bb_slot, serial, teil_von, nq_block ? 1 : 0, is_final, raw_ms, prof_slot, is_err ? 1 : 0, is_err ? (long)fb.error.code : 0L);
+            m4_dump_slow_cb_blackbox(bb_slot, serial, teil_von, nq_block ? 1 : 0, is_final, raw_ms, prof_slot, is_err ? 1 : 0, is_err ? (long)fb.error.code : 0L, is_err ? er_code(fb.error) : 0L);
         }
         if (verloren && raw_ms > .01) { gc_say(bb_slot, teil_von, zt_schlange(nq_block ? 1 : 0)); gl_say(bb_slot, teil_von, zt_schlange(nq_block ? 1 : 0)); }
         if (bb_slot >= 0) {

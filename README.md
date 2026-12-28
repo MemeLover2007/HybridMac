@@ -57,7 +57,7 @@ On top of that: less work per frame for processor and graphics chip, a guard tha
 whole Mac, steadier sound, and a small notice in the picture while shaders are being prepared. The guard is always on; most other changes
 have a switch.
 
-On M1 to M4 with 24 GB of memory or more, some small textures have empty memory behind them, because an M4 was seen to write past their end.
+On M1 to M4 with 16 GB of memory or more, some small textures have empty memory behind them, because an M4 was seen to write past their end.
 That costs several hundred MB and changes nothing in the picture (`WINMAC_METAL_ATOMIC_ROOM` in [docs/tuning.md](docs/tuning.md)).
 
 Frame generation is there too: Apple MetalFX or AMD Redstone makes one picture between every two real ones. The game gets no faster by it. It is off until

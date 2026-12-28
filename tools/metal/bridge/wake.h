@@ -128,7 +128,7 @@ static int wk_look(struct wk_state *s, u64 t)
     u64 oldest = 0, open = 0;
     for (int i = 0; i < 128; i++) {
         const u64 from = atomic_load_explicit(&hf_tab[i].seit, memory_order_acquire);
-        if (from < 2 || hf_tab[i].nr + 24 < atomic_load(&hf_hoch[hf_tab[i].schlange])) continue;       // free, or its report got lost long ago
+        if (from < 2 || hf_tab[i].nr + 24 < atomic_load(&hf_hoch[hf_tab[i].schlange]) || atomic_load(&hf_tab[i].weg) == hf_tab[i].nr) continue;       // free, or its report got lost
         open++;
         if (!oldest || from < oldest) oldest = from;
     }

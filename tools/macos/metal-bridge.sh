@@ -1241,8 +1241,8 @@ static void hw_fest_weg(id<MTLAllocation> a)
 // braucht: the present that has to be over before the GPU may begin it (value of m4_pres_done_event). naht: the same for the event of the other queue. byte, puffer, umbruch: the scratch its
 // structures need, the buffer it comes from, and how often that was begun anew. fenster: it puts a picture into the window; on the older queue 1 + the value of m4_handoff_event it has to wait for
 // before that, on the others 1. 0: it does not.
-// halt: the bridge still holds it back, the GPU has not got it (handoff-gate.h).
-struct hf_auftrag { _Atomic u64 seit; u64 nr, serie, bild, braucht, fenster, naht, byte, puffer; uint32_t ring, umbruch; int bb; int schlange; _Atomic int halt; char art; };
+// halt: the bridge still holds it back, the GPU has not got it (handoff-gate.h). weg: its own number `nr`, if it is over although its report has not come (nq_nachsehen).
+struct hf_auftrag { _Atomic u64 seit; u64 nr, serie, bild, braucht, fenster, naht, byte, puffer; uint32_t ring, umbruch; int bb; int schlange; _Atomic int halt; char art; _Atomic u64 weg; };
 static struct hf_auftrag hf_tab[128];
 static _Atomic u64 hf_nr, hf_fertig, hf_fertig_ns, hf_bild, hf_hoch[3];   // hf_hoch: the highest number finished, by queue
 static __thread struct hf_zusatz { u64 naht, byte, puffer; uint32_t umbruch; } hf_dazu;   // for the hf_neu() that follows on this thread
@@ -1796,7 +1796,7 @@ static u64 nq_vor_n, nq_nach_n;                     // values given out. This li
 static int nq_offen, nq_block_jetzt;                // the main queue has not waited for nq_nach_n yet; m4_commit_cb gets a block: its place in nq_b + 1
 static os_unfair_lock nq_lock = OS_UNFAIR_LOCK_INIT;
 static u64 nq_haupt;                                // newest number the main queue has finished
-static struct { u64 serie; int offen; } nq_b[64];   // blocks, with the number of their submission
+static struct { u64 serie, wert, nr, seit; int offen, platz; } nq_b[64];   // blocks, with the number of their submission and the value of nq_nach behind them. offen: 1 open, 2 its report is here. The rest: nq_nachsehen()
 static _Atomic u64 nq_ns, nq_z_spaet;
 static u64 nq_z_block, nq_z_teil, nq_z_warte, nq_z_haupt;
 static int nq_schalter(void)
@@ -1806,26 +1806,47 @@ static int nq_schalter(void)
     return on;
 }
 static void m4_note_completed_serial(u64 serial);
-// The main queue has finished the number `serie` (0: nothing new), or the block at place `block` has ended (-1: none).
-static void nq_melde(u64 serie, int block)
+static u64 nq_fertig(void)                          // up to which number everything has finished. nq_lock held
+{
+    u64 fertig = nq_haupt;
+    for (int i = 0; i < 64; i++) if (nq_b[i].offen && nq_b[i].serie <= fertig) fertig = nq_b[i].serie - 1;
+    return fertig;
+}
+// The main queue has finished the number `serie` (0: nothing new), or the block with the value `wert` at place `block` has ended (-1: none).
+static void nq_melde(u64 serie, int block, u64 wert)
 {
     if (!nq_da) { m4_note_completed_serial(serie); return; }
     os_unfair_lock_lock(&nq_lock);
-    if (block >= 0) nq_b[block].offen = 0;
+    if (block >= 0 && nq_b[block].wert == wert) nq_b[block].offen = 0;      // else it counted as over already, and another has its place
     if (serie > nq_haupt) nq_haupt = serie;
-    u64 fertig = nq_haupt;
-    for (int i = 0; i < 64; i++) if (nq_b[i].offen && nq_b[i].serie <= fertig) fertig = nq_b[i].serie - 1;
+    const u64 fertig = nq_fertig();
     if (serie && fertig < serie) atomic_fetch_add(&nq_z_spaet, 1);
     os_unfair_lock_unlock(&nq_lock);
     m4_note_completed_serial(fertig);               // keeps the highest
 }
-static int nq_platz(u64 serie)
+static int nq_platz(u64 serie, u64 wert)
 {
     int p = -1;
     os_unfair_lock_lock(&nq_lock);
-    for (int i = 0; i < 64 && p < 0; i++) if (!nq_b[i].offen) { nq_b[i].offen = 1; nq_b[i].serie = serie; p = i; }
+    for (int i = 0; i < 64 && p < 0; i++) if (!nq_b[i].offen) { nq_b[i] = (typeof(*nq_b)){ .serie = serie, .wert = wert, .offen = 1, .platz = -1 }; p = i; }
     os_unfair_lock_unlock(&nq_lock);
     return p;
+}
+static void nq_liste(int block, int platz)          // its place in hf_tab, right before the commit
+{
+    os_unfair_lock_lock(&nq_lock);
+    nq_b[block].platz = platz;
+    nq_b[block].nr = platz < 0 ? 0 : hf_tab[platz].nr;
+    os_unfair_lock_unlock(&nq_lock);
+}
+// The report of a block is here, nq_melde() comes when all of it is done. 0: it counted as over already.
+static int nq_kommt(int block, u64 wert)
+{
+    os_unfair_lock_lock(&nq_lock);
+    const int da = nq_b[block].offen == 1 && nq_b[block].wert == wert;
+    if (da) nq_b[block].offen = 2;
+    os_unfair_lock_unlock(&nq_lock);
+    return da;
 }
 // What the main queue gets from here on waits for the last block.
 static void nq_haupt_wartet(void) API_AVAILABLE(macos(26.0))
@@ -2289,6 +2310,45 @@ static u64 m4_handoff_val;
 static uint8_t nh_mine[256], nh_mine_nach[256];     // for new-queue.h: whether the main queue is to signal this value of m4_handoff_event and of nq_nach, by its last eight bits
 static u64 m4_drain_val;
 static u64 m4_cut_val;
+// ---- begin verlorener block ----
+// macOS can lose the report of a block after an error of the GPU: the block has run, the second queue has signalled the value behind it and the main queue has gone on, but its handler is never called.
+// Its submission then never counts as finished, and the game waits for that for ever (four times on an M4 Pro). So after an error the watcher looks four times a second for a block whose end is certain
+// without a report: a later order of the second queue has been reported, or the value behind it has come and no value from there on is one that the main queue signals in its place (nh_mine_nach), for
+// those can also come because somebody gave up on a wait. If its report is still missing NQ_SPAET later, it counts as over. What a report says besides is not known then: whether the block had an error.
+#define NQ_SPAET 200000000ull                       // ns
+static void nq_nachsehen(u64 t)
+{
+    if (!nq_da || !atomic_load(&hf_fehler_n)) return;
+    const u64 da = nq_nach.signaledValue;
+    u64 fertig = 0, wert = 0, serie = 0;
+    int n = 0;
+    os_unfair_lock_lock(&nq_lock);
+    for (int i = 0; i < 64; i++) {
+        if (nq_b[i].offen != 1) continue;
+        int vorbei = nq_b[i].nr && nq_b[i].nr < atomic_load(&hf_hoch[1]);
+        if (!vorbei && nq_b[i].wert && nq_b[i].wert <= da && da - nq_b[i].wert < 256) {
+            vorbei = 1;
+            for (u64 w = nq_b[i].wert; w <= da; w++) if (nh_mine_nach[w & 255]) vorbei = 0;
+        }
+        if (!vorbei) { nq_b[i].seit = 0; continue; }
+        if (!nq_b[i].seit) nq_b[i].seit = t;
+        if (t - nq_b[i].seit < NQ_SPAET) continue;
+        nq_b[i].offen = 0;
+        wert = nq_b[i].wert;
+        serie = nq_b[i].serie;
+        if (nq_b[i].platz >= 0) atomic_store(&hf_tab[nq_b[i].platz].weg, nq_b[i].nr);       // its place stays taken, for its handler may come yet
+        n++;
+    }
+    if (n) fertig = nq_fertig();
+    os_unfair_lock_unlock(&nq_lock);
+    if (!n) return;
+    for (int i = 0; i < n; i++) m4_cb_inflight_dec();
+    m4_note_completed_serial(fertig);
+    static int zeilen;
+    if (zeilen++ < 20) fprintf(stderr, "winmac_metal: WEITER: macOS has not reported %d block(s) of ray tracing structures after an error, the last of submission %llu. The second queue is past them (value %llu, the event is "
+                                       "at %llu), so they count as over: the game need not wait for them\n", n, (unsigned long long)serie, (unsigned long long)wert, (unsigned long long)da);
+}
+// ---- end verlorener block ----
 static _Atomic u64 m4_cb_split_cut_n, m4_cb_split_sync_n, m4_cb_split_mfx_n, m4_cb_split_final_n, m4_cb_split_cut_ev_n;
 
 static int m4_k_drain_event_on(void) {
@@ -14581,7 +14641,7 @@ static int hf_blick(struct hf_stand *s, u64 t, u64 w, int (*last)(void))
         p->naht = hf_tab[i].naht; p->byte = hf_tab[i].byte; p->puffer = hf_tab[i].puffer; p->umbruch = hf_tab[i].umbruch;
         atomic_thread_fence(memory_order_acquire);
         if (atomic_load_explicit(&hf_tab[i].seit, memory_order_relaxed) != von) continue;   // finished meanwhile
-        if (p->nr + 24 < atomic_load(&hf_hoch[p->schlange])) continue;   // 24 younger ones of its queue have finished: its report got lost
+        if (p->nr + 24 < atomic_load(&hf_hoch[p->schlange]) || atomic_load(&hf_tab[i].weg) == p->nr) continue;   // 24 younger ones of its queue have finished: its report got lost. Or nq_nachsehen() says so
         atomic_store_explicit(&p->seit, von, memory_order_relaxed);
         if (!a || p->nr < a->nr) a = p;
         n++;
@@ -14638,6 +14698,7 @@ static void *hf_waechter(void *arg)
     for (;;) {
         usleep(250000);
         if (hf_blick(&s, now_ns(), hw_uhr(), hf_auslastung)) _exit(97);
+        nq_nachsehen(now_ns());
         atomic_fetch_add(&hf_takt, 1);
     }
     return NULL;
@@ -14820,6 +14881,7 @@ static void m4_commit_cb(id<MTL4CommandAllocator> al, id<MTL4CommandBuffer> cb, 
     struct m4_cb_blackbox *const inhalt = bb_slot >= 0 && bb_slot < 64 ? &m4_cb_bb[bb_slot] : NULL;
     if (inhalt) inhalt->marken = prof_slot + 1;
     hd_commit(bb_slot, hf_platz, teil_von, nq_block ? 'b' : is_final ? '4' : 'i', nq_block != 0, zt_w);
+    if (nq_block) nq_liste(nq_block - 1, hf_platz);
     const int hf_bau = nq_block || !inhalt || inhalt->n_blas || inhalt->n_tlas || inhalt->n_as_cp;      // it writes ray tracing structures
     const u64 zt_nr = zt_neu(nq_block ? 'b' : is_final ? '4' : 'i', nq_block ? 1 : 0, teil_von, zt_w, nq_block ? nq_wert : 0);
     // Fresh MTL4CommitOptions per commit (matches D3DMetal 4.0b4 MPLCommandQueueMTL4::CommitSubmission).
@@ -14829,7 +14891,7 @@ static void m4_commit_cb(id<MTL4CommandAllocator> al, id<MTL4CommandBuffer> cb, 
     [co addFeedbackHandler:^(id<MTL4CommitFeedback> fb) { WM_X86_ORDER
         tm_zeit(is_final ? '4' : 'i', tm_n, tm_ab, fb.GPUStartTime, fb.GPUEndTime, now_ns(), !fb.error, fb.error);
         al_part_over(al_which, fb.GPUStartTime, fb.GPUEndTime, !fb.error);
-        m4_cb_inflight_dec();
+        if (!nq_block || nq_kommt(nq_block - 1, nq_wert)) m4_cb_inflight_dec();
         atomic_store(&cb_last_done_ns, now_ns());
         (void)keep_scratch;
         (void)keep_tlab;
@@ -14963,8 +15025,8 @@ static void m4_commit_cb(id<MTL4CommandAllocator> al, id<MTL4CommandBuffer> cb, 
                 if (gap > 0.001) { atomic_fetch_add(&gap_big_ns, (u64)(gap * 1e9)); atomic_fetch_add(&gap_big_n, 1); }
             }
         }
-        if (nq_block) nq_melde(0, nq_block - 1);
-        else if (is_final) nq_melde(serial, -1);
+        if (nq_block) nq_melde(0, nq_block - 1, nq_wert);
+        else if (is_final) nq_melde(serial, -1, 0);
     }];
     atomic_fetch_add(&cb_inflight, 1);
     atomic_store(&cb_last_commit_ns, now_ns());
@@ -15086,7 +15148,7 @@ static void nq_haupt_meldet(void) API_AVAILABLE(macos(26.0))
 static void nq_block_ab(id<MTL4CommandAllocator> al, id<MTL4CommandBuffer> cb, id<MTLBuffer> keep_scratch, id<MTLBuffer> keep_tlab, id<MTLBuffer> keep_rt,
                         NSMutableArray *keep_arr, int prof_slot, int bb_slot) API_AVAILABLE(macos(26.0))
 {
-    const int p = nq_schalter() == 1 ? nq_platz(last_serial + 1) : -1;
+    const int p = nq_schalter() == 1 ? nq_platz(last_serial + 1, nq_nach_n + 1) : -1;
     nq_z_block++;
     if (p < 0) {
         nq_haupt_wartet();

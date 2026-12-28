@@ -88,7 +88,7 @@ OBJC
     sed -n '/^struct m4_cb_blackbox {/,/^static struct m4_cb_blackbox/p' "$root/tools/macos/metal-bridge.sh"
     cat "$root/tools/metal/bridge/error-reason.h"
     sed -n '/^\/\/ ---- begin haenger_kopf/,/^\/\/ ---- end haenger_kopf/p' "$root/tools/macos/metal-bridge.sh"
-    echo 'static void keep_resident(void) { }'
+    echo 'static void keep_resident(void) { } static void nq_nachsehen(u64 t) { (void)t; }'
     echo 'static u64 zt_letzter(void) { return 0; } static void zt_zurueck(u64 nr, int ja) { (void)nr; (void)ja; }'
     cat "$root/tools/metal/bridge/handoff-gate.h"
     sed -n '/^\/\/ ---- begin haenger_waechter/,/^\/\/ ---- end haenger_waechter/p' "$root/tools/macos/metal-bridge.sh" |

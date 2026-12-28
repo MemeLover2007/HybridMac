@@ -28,7 +28,7 @@ static id<MTLSharedEvent> m4_handoff_event, nq_vor, nq_nach;
 static struct { u64 value, ns; } given;             // the order of the old queue that the GPU has: what it signals, and since when it has it
 static u64 hg_given_ns(u64 value) { return given.value == value ? given.ns : 0; }
 static _Atomic u64 hg_done;                          // orders of the old queue that were done
-static struct { _Atomic u64 seit; u64 nr; int schlange; } hf_tab[128];
+static struct { _Atomic u64 seit; u64 nr; int schlange; _Atomic u64 weg; } hf_tab[128];
 static _Atomic u64 hf_fertig, hf_fertig_ns, hf_hoch[3];
 static int hf_an(void) { return 1; }
 static char said[1 << 14];

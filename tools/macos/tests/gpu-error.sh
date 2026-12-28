@@ -50,7 +50,7 @@ OBJC
     sed -n '/^struct m4_cb_blackbox {/,/^static struct m4_cb_blackbox/p' "$root/tools/macos/metal-bridge.sh"
     cat "$root/tools/metal/bridge/error-reason.h"
     sed -n '/^\/\/ ---- begin haenger_kopf/,/^\/\/ ---- end haenger_kopf/p' "$root/tools/macos/metal-bridge.sh"
-    echo 'static void keep_resident(void) { }'
+    echo 'static void keep_resident(void) { } static void nq_nachsehen(u64 t) { (void)t; }'
     grep -E '^enum \{ HG_MAIN|^static const char \*const hg_name|^static _Atomic u64 hg_(in|orders|since)' "$root/tools/metal/bridge/handoff-gate.h"
     sed -n '/^\/\/ ---- begin haenger_waechter/,/^\/\/ ---- end haenger_waechter/p' "$root/tools/macos/metal-bridge.sh" |
         sed '/^\/\/ ---- begin auslastung/,/^\/\/ ---- end auslastung/d'
@@ -492,6 +492,17 @@ int main(void)
             load = 0;
             stays(play(90, 0));
         }
+
+        // A block that is over although its report never came (nq_nachsehen): the brake does not wait for it.
+        begin();
+        while (orders) done(nil);
+        event.signaledValue = 7;
+        order('b', 1, 0); order('b', 1, 0);
+        for (int i = 0; i < 2; i++) hf_tab[open_orders[i]].weg = hf_tab[open_orders[i]].nr;
+        load = 0;
+        stays(play(90, 0));
+        order('4', 0, 0); order('4', 0, 0);         // those behind them are seen as ever
+        ended(play(60, 0), 12, 12.25, EMPTY);
 
         // So many are open that the latest has no place in the list: it may be the picture that everything waits for.
         begin();

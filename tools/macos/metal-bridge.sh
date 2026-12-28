@@ -8836,6 +8836,7 @@ enum {
 };
 
 #include "group-limit.h"
+#include "count-memory.h"
 
 // Indirect records are clamped on the GPU before they run, as the D3D12
 // path clamps them (src/indirect-clamp.hlsl, the same rules): vertex and
@@ -15727,7 +15728,7 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
                     }
                 }
             }
-            if (scratch) memset(scratch.contents, 0, clamp_head);
+            cm_clear(scratch.contents, scratch.length, scratch_bytes);
             if (fast_submit && indirect <= 1024) {
                 memset(clamped_stack, 0, (size_t)indirect * sizeof(u64));
                 clamped_at = clamped_stack;
@@ -19252,7 +19253,7 @@ static NTSTATUS submit(void *p)
                     }
                 }
             }
-            if (scratch) memset(scratch.contents, 0, 16);
+            cm_clear(scratch.contents, scratch.length, scratch_bytes);
             clamped_at = calloc(indirect, sizeof(u64));
         }
         static u64 tlab_serial[32];

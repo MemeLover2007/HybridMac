@@ -13,7 +13,7 @@ from pathlib import Path
 STARTER = Path(__file__).resolve().parents[1]
 REPO = STARTER.parents[1]
 sys.path.insert(0, str(STARTER))
-from kern import nachher, optionen as o, profile, protokoll, umgebung as u, wache  # noqa: E402
+from kern import lauf, nachher, optionen as o, profile, protokoll, umgebung as u, wache  # noqa: E402
 from kern.lage import Lage                                      # noqa: E402
 from kern.orte import SCHUTZ, Orte                              # noqa: E402
 
@@ -304,6 +304,22 @@ class Texte(unittest.TestCase):
         self.assertIn('click **Make native** once', guide[guide.index('## Updates'):])
         self.assertIn('needed once per Mac, and after an update once more', guide)
         self.assertIn('After an update click it once more', ' '.join((REPO/'README.md').read_text(encoding='utf-8').split()))
+
+    def test_wann_das_spiel_wartet(self):
+        """Braucht ein Update neue Shader, startet das Spiel erst danach. Was die Anleitungen dazu sagen, stimmt mit dem Quelltext ueberein: Knopf, Schalter, Code und Zahlen"""
+        guide, readme, starter, werkstatt = (' '.join((REPO/n).read_text(encoding='utf-8').split()) for n in ('GUIDE.md', 'README.md', 'tools/starter/README.md', 'tools/shader-werkstatt/README.md'))
+        quelle = (REPO/'tools/shader-werkstatt/werkstatt.py').read_text(encoding='utf-8')
+        self.assertIn('the big button is **Make native** instead of **Start game** until they are ready', guide)
+        self.assertIn('the big button is **Make native** until they are ready', readme)
+        self.assertIn('The game itself needs %d GB of free space to start.' % round(lauf.FREI/1e9), guide)
+        self.assertIn('`start` says it and ends with code %d.' % wache.ERST_NATIVE, starter)
+        self.assertIn('(%d means: locked until the Mac was restarted.)' % wache.GESPERRT, starter)
+        self.assertIn('--skip-native', starter)
+        zahl = re.search(r'^FREI_NACH = (\d+) ', quelle, re.M)[1]          # wer sie aendert, aendert auch die drei Anleitungen
+        self.assertEqual((zahl, '`FREI_NACH = %s` in `werkstatt.py`' % zahl in werkstatt), ('2', True))
+        for text in (guide, starter, werkstatt):
+            self.assertIn('twice in a row', text)
+        self.assertIn('The first time %s GB have to be free.' % re.search(r'^PLATZ_NEU, PLATZ_WEITER = (\d+), ', quelle, re.M)[1], werkstatt)
 
     def test_zwischenbilder_nicht_versprochen(self):
         """Solange der Starter sie ungeprueft nennt, sagen es README und GUIDE auch, und kein Text verspricht ein ruhigeres Bild"""

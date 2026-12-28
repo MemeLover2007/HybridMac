@@ -73,6 +73,33 @@ but this file is missing, for example because the store was finished before this
 BLAKE3 from Homebrew's LLVM, which the optimizers use anyway. If that fails, or if less than 2 GB would stay free on
 the disk, a note says why, and everything else is ready all the same.
 
+## When the game waits
+
+If everything was ready on this Mac once, and now shaders are missing that the game would otherwise make while you play, the starter starts the game only after
+`all`. `status` says so, with the reason and how long it takes. The decision falls in one place, `pflicht()` in `werkstatt.py`:
+
+| What is missing | Does the game wait? |
+|---|---|
+| everything, because nothing was ever ready here | no, the window only recommends it |
+| everything, because macOS, our program or the game changed, or **M3/M4 Experimental Shader Speedup** was turned on | yes |
+| the shaders for hair, leaves and fences, which this version makes in another way | yes: the old ones can stop the graphics chip for seconds. Not on an M2, there it is only a trial |
+| only programs with a fix, or ray tracing programs that Setup built again | yes |
+| nothing, but better optimizers could make some faster | no |
+| only the packed file, or this version has not read the shader pack yet | no |
+| what a trial makes in another way (`./Start.command trial`) | no |
+
+Stopping it is no way around that, and a full disk is none either: then `status` says how much space it needs, how much is free and how much more has to be. If
+Setup can put it right, for example a converter that does not load, it says that.
+
+Only when `all` or `warm` stops twice in a row with an error of ours does the game start without it, and a sentence says so. Each run puts a note into
+`werkstatt/gescheitert-*.json` before it begins. It takes the note away again if you stopped it, if the disk was full, or if something else was running, and a
+good end removes all of them. So a crash counts, too. Another version of HybridMac or macOS counts from the start. An error that Setup can put right counts only
+if Setup has run since and it came back. The number is `FREI_NACH = 2` in `werkstatt.py`; with `0` there is no exception.
+
+**How much space it needs.** The first time 15 GB have to be free. After that it is what the open steps still write here, and what has to stay free beside them:
+2.3 GB where a few programs are missing, 2.6 GB for hair, leaves and fences, 4.4 GB after an update of macOS, and 7.8 GB where everything is made again
+(calculated for the 31,161 pipelines on an M5 Pro, from what the steps wrote there). Versions up to 2026-12-28-4 asked for 8 GB every time.
+
 ## How long it takes
 
 Measured on one MacBook Pro with M5 Pro (15 processor cores, 16 graphics cores, macOS 27.2.1), at low priority and with other work running
@@ -93,6 +120,8 @@ Together about 27 minutes. The finished store takes about 4 GB, the packed file 
 Mac was measured.
 Where everything is ready but the programs with fixes for water and fog, the rest took 1 min 24 s, measured once with nothing running beside it.
 For the ray tracing programs alone it was not measured yet.
+Making the shaders for hair, leaves and fences once more took 6 minutes and 0.2 GB, measured once. `status` says "at most" there, and about 10 minutes, because
+how many pipelines stay the same shows only on the way.
 Where only the packed file is missing after an update, `all` took 28 s: 18 s to read the list again and 9 s to pack.
 
 The list had 26,903 pipelines then, now it has 31,161. A new setup should take about one and a half to two minutes longer for that (calculated). It
@@ -198,13 +227,16 @@ With `--json` every line is one object: `{"v":1, "art":..., "text":...}`.
 | `paused` | stopped by the user, can continue | |
 | `error` | the reason in one sentence | |
 
-`status --json` prints one object: `gpu`, `laeuft`, `bereit`, `klein`, `schneller`, `ungelesen`, `ungepackt`, `fertig`, `gesamt`, `text`, `ordner`, `schritte`, and
-`rest_s` once the speeds are known. `klein` is true when only the programs with fixes are missing, or only the packed file; then `ungepackt` is true, too.
+`status --json` prints one object: `gpu`, `laeuft`, `bereit`, `klein`, `schneller`, `ungelesen`, `ungepackt`, `fertig`, `gesamt`, `text`, `ordner`, `schritte`,
+`noetig`, `warum`, `hilft`, `platz`, `fassung`, and `rest_s` once the speeds are known. `klein` is true when only the programs with fixes are missing, or only the packed file; then `ungepackt` is true, too.
 With fixes missing `fertig` is null until the shader pack has been read again.
 `schneller` is true when everything is there and fits, but an earlier version with other optimizers made it. `hoechstens` beside `rest_s` says that it may take
 less: how many pipelines stay the same shows only after the files are improved. `ungelesen` is true until this version has read the pack: what is ready
 stays ready, but there may be more.
-Exit codes: 0 finished, 1 error, 3 stopped. The workshop holds `werkstatt/sperre` and the starter's `starter.lock`, so it never runs next to the game.
+`noetig` is true when the game waits for `all`, and `warum` is the sentence for the player. If `noetig` is false and `warum` is not empty, it says why the game
+starts although shaders are missing. `hilft` names what the player has to do first: `platz` (then `platz` has `braucht`, `frei` and `fehlt` in GB) or `setup`.
+`fassung` stands for the version of HybridMac and macOS all this is about.
+Exit codes: 0 finished, 1 error, 3 stopped, also when the Terminal window was closed. The workshop holds `werkstatt/sperre` and the starter's `starter.lock`, so it never runs next to the game.
 
 ## Files
 

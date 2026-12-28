@@ -14,6 +14,7 @@ start goes through `starter.py`, so the terminal can do exactly the same. Until 
 ./Start.command start --benchmark x           # 4 minutes with the same save and settings on every Mac (or s)
 ./Start.command game "/path/to/the game.exe"  # choose your own copy of the game
 ./Start.command shaders all                   # prepare the shaders for exactly this graphics chip
+./Start.command start --skip-native           # start although this version needs "shaders all" first (see below), to look for an error or for a test
 ./Start.command saves list                    # your saves, and those of other ports on this Mac
 ./Start.command trial wait                    # only for testing when the graphics chip drops out now and then: compare, no-wait, one-queue and more, or off. It ends with the next update. Without a name it lists them
 ./Start.command hanglog on                    # if the graphics chip hangs now and then: the session log says where it stopped (or off)
@@ -34,6 +35,21 @@ goes on after the app, the Mac or the network was off. Nothing is loaded, writte
 repository into `~/WinMac-Hybrid`, runs Setup, builds the app from it, puts that one in its own place and opens it. It never sees a password: Homebrew
 comes as the signed package of its makers, checked before it is opened, and Apple's Installer asks. Nothing of the Mac that packs it is in the file;
 `pruefen/test_paket.py` looks for that.
+
+## When the game waits for "Make native"
+
+A new version, or a new macOS, can need shaders this Mac does not have. Without them the game would make them while you play, and that stutters; some old ones
+can even stop the graphics chip for seconds. So if everything was ready here once, the game starts only when it is again. The shader workshop decides that, in
+one place, and says why and how long it takes ([../shader-werkstatt/README.md](../shader-werkstatt/README.md), "When the game waits"). The starter passes it on:
+
+- In the window the big button is **Make native** until the shaders are ready. No key and no benchmark is a way around it. A window tells you once for each
+  version, and the last sentence of the update says it too.
+- In Terminal `start` says it and ends with code 79. Nothing is copied or started. `check` names it as missing. (78 means: locked until the Mac was restarted.)
+- `start --skip-native` starts all the same. It is there to look for an error, and for tests. The game then makes the missing shaders while you play.
+- Pausing it or a full disk changes nothing. The window says how much space is missing, and as soon as there is room its button works.
+- If the workshop cannot say anything, or if it stopped twice in a row with an error of ours, the game starts, and a sentence says why.
+
+Whoever has never made the shaders ready is not held up: the first steps in the window recommend it, no more. The original WinMac has shaders of its own.
 
 ## Profiles
 
@@ -145,7 +161,7 @@ save (`WINMAC_CLOCK_START`), on every day and every Mac. With a `winmac.exe` of 
 `~/Library/Application Support/WinMac-Hybrid/`: `pfade.json` (written by Setup), `trial` (only after `trial`: the name, and the update it was chosen for), `hanglog` and `speedlog` (empty files, only after `hanglog on` and `speedlog on`), `vis-alias` (a value set by hand with a version up to 2026-12-28-3), `vis-alias-dropout` and `vis-alias-dropout-2` (left by versions up to 2026-12-26-6 on an M3 or M4; the next start removes all three), `auswahl.json` (your settings), `tasten-gezeigt` (an empty file: the window
 has shown the keys on its own once), `controller-umgestellt` (an empty file: a choice **Xbox** of an earlier version has become **Controller**, or there was
 none), `log-umgestellt` (an empty file: the session log an earlier version had off has been switched on, or there was none to switch), `redstone-umgestellt` (an empty file: frame generation has turned itself on with AMD Redstone, or you have set it yourself),
-`redstone-gezeigt` (an empty file: the window has told you about AMD Redstone, or you chose it yourself), `m5-gefragt` (an empty file: on an M3 or M4 the window has asked about **M3/M4 Experimental Shader Speedup** once, or you turned it on yourself), `update.json` (the
+`redstone-gezeigt` (an empty file: the window has told you about AMD Redstone, or you chose it yourself), `native-gezeigt` (the version for which the window has told you that it needs new shaders), `m5-gefragt` (an empty file: on an M3 or M4 the window has asked about **M3/M4 Experimental Shader Speedup** once, or you turned it on yourself), `update.json` (the
 version before, when it last looked for an update, whether it may, which one you put off, and from which one you went back), `Saves/`, `Session Logs/`, `Sessions.noindex/` (the folder of
 a running game, removed afterwards), `Gelernt.noindex/` (shaders the game built while you played, and its programs on the disk; can be deleted), `fassungen/` (built versions), `original/` (the original WinMac, if installed).
 
@@ -157,6 +173,7 @@ a running game, removed afterwards), `Gelernt.noindex/` (shaders the game built 
 | `kern/messlauf.py` | which of our own ways through FSR 4 Setup measured to be faster on this chip (M1 to M4) |
 | `kern/tasten.py` | the keys the window shows beside **Keyboard and mouse**. They have to agree with [GUIDE.md](../../GUIDE.md), `test_tasten.py` compares them |
 | `kern/umstieg.py` | once per Mac: from the choice **Xbox** of an earlier version to **Controller**, the session log from off to on, and the sentences about it |
+| `kern/werkstatt.py` | asks the shader workshop how far it is, and whether the game waits for it |
 | `kern/popups.py` | the windows that open by themselves: which one, for which chip, and what is in it. What an update changed comes from `../update/changes.json` |
 | `kern/lauf.py`, `kern/wache.py`, `kern/haengt.py`, `kern/nachher.py` | start, guard, and the look at the graphics chip afterwards |
 | `kern/kopie.py`, `kern/staende.py`, `kern/einfuhr.py`, `kern/zaun.py` | copies, saves, saves from somewhere else, the fence around the game |
@@ -167,7 +184,7 @@ a running game, removed afterwards), `Gelernt.noindex/` (shaders the game built 
 | `app/Window.swift`, `app/Pages.swift`, `app/Cards.swift`, `app/Steps.swift` | the frame, the tabs **Game**, **Picture**, **Shaders**, **Performance** and **This Mac**, the cards on them, the first steps |
 | `app/Look.swift`, `app/Seaside.swift` | how the window looks: every colour, font and measure, how large all of it is in a window of any size, and the drawn place at the top |
 | `app/Panels.swift`, `app/Controls.swift` | the parts all pages are made of, from the card to the switch |
-| `app/Popups.swift` | what opens by itself: a new setting for this chip, or an update. The core says which one, the window only when |
+| `app/Popups.swift` | what opens by itself: new shaders this version needs, a new setting for this chip, or an update. The core says which one, the window only when |
 | `../update/` | updates of this repo; in Terminal it can also set up the original WinMac next to it (`update.py original install`) |
 
 ## Tests

@@ -175,8 +175,8 @@ the repository first.
 **Make native** on the tab **Shaders** lets your Mac translate the shaders of your copy for exactly its own graphics chip. You can click **Pause**,
 close the window, or restart the Mac, and go on later. Best plugged in, and with other programs closed.
 
-This is needed once per Mac, and after an update once more for what is new (see "Updates"). Results from another Mac do not help, because they only fit
-the graphics chip they were made on.
+This is needed once per Mac, and after an update once more for what is new. Where the game needs the new ones it waits for them (see "Updates"). Results
+from another Mac do not help, because they only fit the graphics chip they were made on.
 
 At its end it also looks for programs that write no memory, and makes a list of them (39 seconds on an M5 Pro). Behind them the graphics chip need not
 wait before it goes on. On that Mac this took about 0.4 ms off each picture, measured in one drive. On an M3 or M4 the list is not used yet.
@@ -332,7 +332,7 @@ on **Performance**.
 | **Draw distance** | How far away the world keeps its detail. 100 % is the game's own setting. |
 | **Pedestrians**, **Traffic** | How many are out. 100 % is the game's own setting. Costs CPU time above all. |
 | **Start prewarmed** | Starts with the shaders this Mac has already prepared. Leave it on. |
-| **M3/M4 Experimental Shader Speedup** | Recommended for M3 and M4, but tested only once so far: an M4 Max ran the whole benchmark with it, without an error of the graphics chip. Only there on these chips, and off until you turn it on. The window tells you about it once. Calculated, it brings about one frame per second. It leaves safety checks out of the shaders and turns on four speedups, as on an M5. The picture can be wrong, and the game can close. At worst the graphics chip hangs and the Mac has to be restarted; then HybridMac turns the setting off by itself. While you try it, set the **Session log** to **Medium** and take a screenshot (Shift-Command-3) of anything that looks wrong: the two together help to find the fault ("If something goes wrong" says how to share the log). Click **Make native** once after you turn it on: it prepares a second set of shaders beside the first, which takes about as long as the first time and up to 6 GB more. You can go back at any time, the first set stays ready. But when **Make native** makes shaders faster after an update, it does that only for the set in use. The other one has to be made again when you switch to it. Until 26 December 2026 its name was "M5 shader speedups". |
+| **M3/M4 Experimental Shader Speedup** | Recommended for M3 and M4, but tested only once so far: an M4 Max ran the whole benchmark with it, without an error of the graphics chip. Only there on these chips, and off until you turn it on. The window tells you about it once. Calculated, it brings about one frame per second. It leaves safety checks out of the shaders and turns on four speedups, as on an M5. The picture can be wrong, and the game can close. At worst the graphics chip hangs and the Mac has to be restarted; then HybridMac turns the setting off by itself. While you try it, set the **Session log** to **Medium** and take a screenshot (Shift-Command-3) of anything that looks wrong: the two together help to find the fault ("If something goes wrong" says how to share the log). Click **Make native** once after you turn it on: it prepares a second set of shaders beside the first, which takes about as long as the first time and up to 6 GB more. The game waits for that. You can go back at any time, the first set stays ready. But when **Make native** makes shaders faster after an update, it does that only for the set in use. The other one has to be made again when you switch to it. Until 26 December 2026 its name was "M5 shader speedups". |
 | **Performance display** | macOS: Apple's Metal HUD. WinMac: the frame counter of the graphics bridge, whose FPS counts real frames. With frame generation, `total` next to it counts the generated ones as well. |
 | **Session log** | On from the start, on **Medium**. It records how a session ran, in one file. After the game you can share it with one click, see "If something goes wrong". Nothing is sent by itself, and the file is deleted after 72 hours. If you had an earlier version, the log was off there: it is switched on once, and if you switch it off after that, it stays off. |
 | **Hang protection** | Closes the game if the graphics chip hangs, before the whole Mac freezes. Always on. If the chip only drops out for a moment and goes on working, the game goes on too. No setting changes by itself after that. If it happens often on your Mac, section 5 of [docs/tuning.md](docs/tuning.md) says what you can try. |
@@ -399,13 +399,15 @@ In Terminal: `./Start.command logs report --scene world` (or `water`, `street`, 
 | Ray tracing is grey after Setup | Click **Run Setup** on the tab **This Mac** and allow the source of the ray tracing programs. |
 | FSR 4 is grey with Series X, and the reason names title notes | Click **Run Setup** on the tab **This Mac** and allow the files for them. |
 | Coloured specks at the edges of water | Click **Run Setup** on the tab **This Mac** and allow the file with the fixes for water and fog. Then click **Make native** on the tab **Shaders**: it prepares the few shaders they change. Where nothing else was missing, that took about a minute and a half on an M5 Pro. |
+| The big button says **Make native** and not **Start game** | A new version of HybridMac or of macOS needs shaders that are not there yet. Click it. How long it takes stands above the cards, and you can click **Pause** and go on later. After that the button is **Start game** again (see "Updates"). |
+| **Make native** is grey, and the disk is too full | Free up as much as the window says and come back to it. You need not open HybridMac anew. |
 | **Make native** stops and names Apple's shader converter | It is a part of Apple's toolkit. Restart the Mac and try again. If that does not help, get the toolkit once more: in the Finder choose **Go > Go to Folder**, enter `~/Library/Application Support/WinMac-Hybrid/apple`, and put the folder `gptk` in the Trash. Put the toolkit file in Downloads there too. Then click **Run Setup** on the tab **This Mac**: it asks for the newest toolkit. |
 | The game closes by itself and the window says the graphics chip hung or had an error | If the window says that the chip is free again, you can start the game again right away. If it asks for a restart, restart the Mac before you play again: the starter stays locked until then. |
 | The mouse does nothing in the game | Click into the picture once. **F8** (fn+F8 on a MacBook) gives the pointer back. If you play with a controller, **Mouse beside the controller** on the tab **Game** has to be on. |
 | The game is slow, has faults or closes | After the game a window comes with the session log. Write in a few words what happened and click **Share log…**. A message to this project opens in your browser, filled in, and Finder shows the file: drag it into the message and send it. Only you can send it, with your GitHub account, and then everyone can read it. Names, addresses, serial numbers, private paths and the names of the game's files are replaced in it. **What's inside** shows its summary, and if you want to read all of it first, open the file: **Show in Finder** finds it. You find the log later on the tab **Performance**, on the card **Session log**, for 72 hours. |
 | The game runs well and gets slower after some minutes, and the Mac is hot | macOS slows the chips down then. Most MacBook Pros with a Pro or Max chip have a High Power Mode, in which the fans may run faster: **System Settings > Battery > Energy Mode**, "On power adapter". [Apple says](https://support.apple.com/101613) which Macs have it. In two logs of an M4 Max without it the game went from 30 to about 25 frames a second after four minutes. How much the mode helps there, nobody has told us yet. |
 | It ran better before the last update | **Go back to previous version** on the tab **This Mac** makes everything as it was before (see "Updates"). |
-| You cannot find a button | The window has five tabs. The benchmark and the session log are on **Performance**, **Make native** is on **Shaders**, and **Run Setup**, **Private folder…** and the updates are on **This Mac**. |
+| You cannot find a button | The window has five tabs. The benchmark and the session log are on **Performance**, **Make native** is always on **Shaders**, and **Run Setup**, **Private folder…** and the updates are on **This Mac**. |
 | The words in the window are too small | Make the window larger: everything in it grows with it. |
 
 ## Updates
@@ -421,9 +423,19 @@ network nothing happens, and beside a running game it does not look. To switch t
 shaders have to be prepared again, the window says so, and also if it is only a small part of them. If you press **Stop** near the end, the
 window says that the update is not finished; **Update** finishes it then, without loading anything again.
 
-A new version can know more shaders than the one before. After an update click **Make native** once, on the tab **Shaders**; the window reminds you. It
-adds what is new and keeps the rest. How long that takes depends on how much is new. You can also play first: then the game prepares what is missing on
-the way, and that can stutter.
+Some updates need shaders your Mac does not have yet, or new ones in place of old ones that can do harm. After an update of macOS, too, your Mac has to
+prepare them again. Then the game waits: the big button is **Make native** instead of **Start game** until they are ready. Above the cards the window says
+why and how long it takes, and right after the update a window tells you once. Only what is new is made, the rest stays. You can click **Pause** and go on
+later. When it is done, the button is **Start game** again; the game does not start by itself.
+
+If the disk is too full for that, the window says how much space it needs, how much is free, and how much more you have to free up. Make room and come back
+to the window: then the button works, and you need not open HybridMac anew. The game itself needs 17 GB of free space to start.
+
+Should **Make native** stop twice in a row because of an error of HybridMac, the game starts without it, and the window says so. Then the game makes what is
+missing while you play, and that can stutter. Please report the error.
+
+After any other update you can play at once. But a new version can know more shaders than the one before, so click **Make native** once, on the tab
+**Shaders**; a dot there reminds you. How long it takes depends on how much is new.
 
 The same click makes the packed shaders, if this Mac does not have them yet: one file of 1.1 GB on the disk that keeps shaders out of the memory while
 you play. That should save about 400 MB on an M5 Pro with ray tracing (calculated, not measured in the game with this file yet). Making it takes about 10

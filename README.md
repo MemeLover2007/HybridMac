@@ -85,7 +85,7 @@ frames per second, 4K rendered at 1080p about 20, and native 1440p about 17.
 2. **Choose game…** and pick the `.exe` of your own copy.
 3. **Make native.** Your Mac translates the game's shaders for exactly its graphics chip. This runs once per Mac and took about 27 minutes on an
    M5 Pro; you can stop it and go on later. The result stays on that Mac. After an update click it once more, on the tab **Shaders**: it adds only
-   what is new.
+   what is new. Where the game needs the new ones it waits, and the big button is **Make native** until they are ready.
 4. **Start game.** The profile that suits this Mac is preselected: [tools/starter/README.md](tools/starter/README.md).
 
 The window has five tabs now instead of one long page. It opens with **Game**, where steps 2 to 4 are. The others are **Picture**, **Shaders**,

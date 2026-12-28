@@ -224,6 +224,7 @@ def text(s, b, szene, notiz=''):
           *['speed log: on, it costs %s, so this Mac is faster without it; %s' % (umgebung.SPEEDLOG_KOSTET, x) for x in [zeittafel.verweis(s.get('speed_log'))] if x],
           *['precautions against hangs, '+re.sub('WINMAC_(M4_)?', '', x) for x in [umgebung.stufe_text(s['guard'].get('step'), s['switches'])] if x],
           *['on trial against dropouts, '+re.sub('WINMAC_(M4_)?', '', x) for x in [umgebung.versuch_text(s['guard'].get('trial'), s['switches'])] if x],
+          *['result of the trial, '+x for x in vergleich_text(s)],
           'duration=%dm n=%d min=%s p5=%s p10=%s med=%s mean=%s >=20:%d%% >=25:%d%% >=30:%d%%' % (
               MESSEN_S//60 if fest else b['seconds']//60, f['n'], f['min'], f['p5'], f['p10'], f['median'], f['mean'], f['from_20_pct'], f['from_25_pct'], f['from_30_pct']),
           'native_fps=%s median_fps=%s frame_ms=%s gpu_ms=%s | %d frames in %d s' % (b['average_fps'], b['median_fps'], b['median_ms'], b['gpu_ms'], b['frames'], b['seconds']),
@@ -342,6 +343,18 @@ def nicht_gemessen(s):
     return 'The game, swap and heat were not measured'+' (session log off)'*(s['level'] == 'off')
 
 
+def vergleich_text(s):
+    """Was "trial compare" ergab, je Art eine Zeile. Die erste Sekunde nach jedem Wechsel zaehlt mit und steht noch einmal fuer sich: Da rechnet die Karte oft noch an Arbeit der anderen Art."""
+    aus = []
+    for w in (s.get('trial_result') or {}).get('ways') or ():
+        frueh = w['first_seconds']
+        n, ohne = (w[x]+frueh[x] for x in ('dropouts', 'without_error'))
+        aus.append('%s: %d dropout%s%s in %.1f min and %d pictures%s' % (
+            w['way'], n, '' if n == 1 else 's', ' (%s)' % ', '.join([*['%d without an error' % ohne]*bool(ohne), *['%d in the first second of a turn' % frueh['dropouts']]*bool(frueh['dropouts'])])
+            if ohne or frueh['dropouts'] else '', (w['seconds']+frueh['seconds'])/60, w['pictures']+frueh['pictures'], ', then it was left out' if w['out'] else ''))
+    return aus
+
+
 def eckdaten(s):
     """Was man als Erstes wissen will, eine Angabe je Zeile, das Wichtigste vorn: Wird der Link zu lang, faellt es von hinten weg."""
     from .protokoll import dauer_s
@@ -358,6 +371,7 @@ def eckdaten(s):
          'Settings   '+(', '.join(anders) or 'all as they come'),
          *['Picture    %d x %d, shown at %d x %d, upscaler %s' % (*s['rendered'], *s['output'], s['upscaler'] or 'unknown')]*bool(s['rendered'] and s['output'])]
     z += [n.ljust(11)+x for n, x in (('Precaution', umgebung.stufe_text(g.get('step'), s['switches'])), ('On trial', umgebung.versuch_text(g.get('trial'), s['switches']))) if x]
+    z += ['Result     '+x for x in vergleich_text(s)]
     z += [n.ljust(11)+'on, it costs '+x for n, x in (('Hang log', umgebung.HANGLOG_KOSTET*umgebung.mit_hanglog(s['switches'])), ('Speed log', umgebung.SPEEDLOG_KOSTET*bool(s.get('speed_log')))) if x]
     if p.get('average_fps'):
         z.append('Speed      %.1f FPS on average%s' % (p['average_fps'], '' if p.get('from_5s_averages') else ', the slowest 1 %% at %.1f, half of all frames within %s ms, limited by: %s' % (

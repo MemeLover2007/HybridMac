@@ -456,7 +456,7 @@ stays in to the end, another one is out after three losses (`WINMAC_M4_TRIAL_OUT
 
 A dropout counts for the way of the piece of work the chip stood in, also if the log only hears of it after the change. One that comes back more than 250 ms late without an error counts too and is named as
 such, and what is lost behind it is the same dropout. The first second after each change has numbers of its own, because the chip may still be busy with the other way. Structures that one way has built stay when the next one begins.
-The table comes every five minutes, after each dropout and at the end. What `calm` costs, nobody has measured.
+The table comes every five minutes, after each dropout and at the end. `trial compare` below does all this for you. What `calm` costs, nobody has measured.
 `tools/macos/tests/ray-start.sh` checks all this without the graphics chip,
 and `tools/macos/tests/option-places.sh` checks `5` with real orders.
 
@@ -522,13 +522,14 @@ cause, and our M5 Pro does it far too rarely for us to look for it here. If your
 see whether it matters.
 
 ```bash
-./Start.command trial no-wait    # or overlap, wait, wait-gpu, one-queue, full-waits, part-waits, mesh-passes, counts, clean, as-before, alias, one-address, tables, rules, no-wake, locks, atomic64
+./Start.command trial compare    # or overlap, no-wait, wait, wait-gpu, one-queue, full-waits, part-waits, mesh-passes, counts, clean, as-before, alias, one-address, tables, rules, no-wake, locks, atomic64
 ./Start.command trial            # says what holds, and what there is to try
 ./Start.command trial off        # back to what this Mac gets
 ```
 
 | Name | The switch | What it does | Why this one | What it costs on an M5 Pro |
 |---|---|---|---|---|
+| `compare` | `WINMAC_M4_TRIAL=30:asis,calm`, `WINMAC_M4_TRIAL_OUT=0` | **M3 and M4 with ray tracing only.** Every 30 seconds the game changes between two ways to trace rays: the usual one, and one with every extra wait we have for it (above). The session log counts the dropouts of both, and the summary has the result | It compares both in one session, at the same place and on the same Mac. The speed changes every 30 seconds, and **a dropout can still end the game, so save more often**. About 25 minutes in the city help us most, then send us the log | Not measured |
 | `overlap` | `WINMAC_M4_TURNS=0` | The chip gets the next piece of work before it is done with the one before, as up to version 2026-12-28-4 | For an M3 or M4: what does it cost there to wait, and are there more dropouts without it? The others do that anyway | Nothing, it saves about 1 ms a frame (calculated) |
 | `no-wait` | `WINMAC_DRAIN_BEFORE` with `:cut` | The processor no longer waits at the place above | If the dropouts are gone since your Mac waits there, this shows whether the wait has done it: then they come back | Nothing, it saves what `wait` costs |
 | `wait` | `WINMAC_DRAIN_BEFORE` without `:cut` | The processor waits at the place above | An M3 or M4 does that anyway. For another Mac that drops out | 0.97 ± 0.12 ms from one frame to the next, about 3 % |

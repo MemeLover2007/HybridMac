@@ -48,6 +48,29 @@ ZAHL = re.compile(r'\b0x[0-9a-f]+\b|\b(?=[a-f]*\d)[0-9a-f]{8,}\b|\d+')
 GRUND = {2: 'timeout', 3: 'hang', 4: 'submissions ignored', 5: 'innocent victim', 8: 'out of memory', 9: 'invalid resource', 11: 'page fault', 14: 'impacting interactivity'}
 TON = re.compile(rb'audio watch: [\d.]+ s; mixer [\d.]+ blocks/s, (\d+) missing, longest gap ([\d.]+)')
 
+# Die Tabelle, mit der die Bruecke zwei Arten vergleicht, Strahlen zu verfolgen (tools/metal/bridge/ray-start.h, tr_table)
+VERGLEICH = re.compile(rb'\[winmac-trial\] (?:table \d+ \(([^)]*)\):|(table \d+ ends)|  ([a-z0-9+]+): dropouts (\d+) \((\d+) without an error\) in ([\d.]+) s and (\d+) pictures; '
+                       rb'in the first second of its turns (\d+) \((\d+)\) in ([\d.]+) s and (\d+) pictures \|(.*))')
+
+
+class Vergleich:
+    """Behaelt die letzte Tabelle, die ganz ist. Endet das Spiel mitten in einer, gilt die davor"""
+
+    def __init__(self):
+        self.offen, self.letzte = None, {}
+
+    def zeile(self, z):
+        m = VERGLEICH.search(z)
+        if not m:
+            return
+        if m[1] is not None:
+            self.offen = dict(when=m[1].decode('ascii', 'replace'), ways=[])
+        elif self.offen and m[2]:
+            self.letzte, self.offen = self.offen, None
+        elif self.offen:
+            zahlen = lambda a, b, c, d: dict(dropouts=int(a), without_error=int(b), seconds=float(c), pictures=int(d))
+            self.offen['ways'].append(dict(way=m[3].decode(), **zahlen(*m.groups()[3:7]), first_seconds=zahlen(*m.groups()[7:11]), out=m[12].rstrip().endswith(b'| out')))
+
 
 class Auftraege:
     """Rechnet aus den GPUCLOCK-Zeilen je Bild: Abstand zum vorigen, wie lange die Grafikkarte dabei gerechnet und wie lange sie
@@ -141,7 +164,7 @@ def ursache(ms, gpu, hoch, neu, uebersetzt, gewartet=0.):
 def protokoll_lesen(quelle, ziel, sauber, grenze):
     """Ein Durchgang durch das Protokoll. Schreibt es gesaeubert und ohne die Messzeilen nach `ziel`; Rueckgabe: was drin stand.
     `grenze`: (Anfang, Ende) in Bytes, die vom Text bleiben, wenn er laenger ist."""
-    a, zeiten, hitch, meldungen, ton = Auftraege(), zeittafel.Sammler(), {}, collections.Counter(), dict(missing=0, longest_gap_ms=0.)
+    a, zeiten, vergleich, hitch, meldungen, ton = Auftraege(), zeittafel.Sammler(), Vergleich(), {}, collections.Counter(), dict(missing=0, longest_gap_ms=0.)
     kurz = {}       # Meldung ohne ihre Zahlen -> wie sie im Paket steht. Gesaeubert, bevor sie gekuerzt wird: Ein halber Pfad waere keiner mehr
     gewartet = {}   # Bild, in dem es begann -> (wie oft auf eine Pipeline gewartet wurde, das laengste Mal in ms, wie oft sie danach noch fehlte)
     still = collections.defaultdict(list)       # und jedes Mal: wann es zu Ende war, und wie lange
@@ -163,7 +186,9 @@ def protokoll_lesen(quelle, ziel, sauber, grenze):
                 fehlt += float(z.split(b']', 1)[1].split()[0])
             if ab is None and b'frame interval raised' in z:
                 ab = max(a.erste, default=0)+1        # das erste Bild mit der anderen Grenze
-            if b'metal hitch' in z:
+            if b'[winmac-trial]' in z:
+                vergleich.zeile(z)
+            elif b'metal hitch' in z:
                 m = HITCH.search(FARBE.sub(b'', z))
                 if m:
                     ms, _, gab, gpu, hoch = map(int, m.groups()[1:6])
@@ -224,7 +249,7 @@ def protokoll_lesen(quelle, ziel, sauber, grenze):
     im_bild = lambda ms, bis: bisect_right(uebersetzt, bis)-bisect_right(uebersetzt, bis-ms) if bis else 0
     hitch = {b: (ms, gpu, ursache(ms, gpu, hoch, neu, im_bild(ms, bis), hielt_auf(b, ms, bis)), neu) for b, (ms, gpu, hoch, neu, bis) in hitch.items()}
     return dict(bilder=a.schluss(), letzte=list(a.letzte), hitch=hitch, gewartet=gewartet, meldungen=meldungen, ton=ton, geraet_GB=geraet, fuenfer=fuenfer, luecken=a.luecken, fehlt_MB=fehlt,
-                fehler=a.fehler, gruende=a.gruende, schneller_ab=ab, zeiten=zeiten)
+                fehler=a.fehler, gruende=a.gruende, schneller_ab=ab, zeiten=zeiten, vergleich=vergleich.letzte)
 
 
 def tafel(p):
@@ -378,6 +403,7 @@ def zusammenfassung(run, orte, d, notiz):
         other_programs=ohne_namen(start.get('fremdlast')),
         guard=dict(confirmed=bool(p.get('schutz')), longest_gap_s=w.get('laengste_pause_s'), finished_buffers=w.get('auftraege'), dropouts_survived=w.get('weiter', 0), without_rays=bool(w.get('ohne_strahlen')), at_the_end=bool(w.get('zuletzt')),
                    step=angaben.get('vorsicht'), trial=angaben.get('versuch') or ''),
+        trial_result=d.get('vergleich') or {},
         messages=[dict(count=n, text=t) for t, n in d['meldungen'].most_common(40)], switches=schalter)
 
 
@@ -427,6 +453,7 @@ def als_text(s):
     versuch = umgebung.versuch_text(s['guard'].get('trial'), s['switches'])
     if versuch:
         z.append('On trial   '+versuch)
+    z += ['Result     '+x for x in bericht.vergleich_text(s)]
     z.append('')
     z += ['  %-20s %s' % x for x in o.zeilen(s['settings'])]
     if s['rendered'] and s['output']:

@@ -401,6 +401,7 @@ def karte(familie):
 # Fuer jemanden, dessen Grafikkarte ab und zu aussetzt: `starter.py trial NAME` stellt ab dem naechsten Start genau das hier anders, bis `trial off`. Ob etwas davon hilft, weiss
 # niemand: Auf unserem M5 Pro setzt die Karte dafuer zu selten aus. Warum gerade diese, steht in docs/tuning.md. Name: ({Schalter: Wert}, was dann anders ist, was es auf einem
 # M5 Pro kostet; None = das hat noch niemand gemessen).
+# 'compare' vergleicht in einem Lauf: Alle 30 Sekunden wechselt, wie Strahlen verfolgt werden, und die Bruecke zaehlt fuer beide Arten (tools/metal/bridge/ray-start.h).
 # Bis 'mesh-passes' bleibt die Arbeit der Karte in ihrer Reihenfolge, und kein Shader aendert sich. Die Karte wartet nur dann selbst, wenn der Prozessor es nicht tut, darum hat das
 # zwei.
 # 'counts' und 'clean': Im urspruenglichen Projekt setzte die Karte eines M4 Max in kurzen Laeufen nicht mehr aus, als der eine oder der andere ihrer ersten zwei Schalter so stand
@@ -418,6 +419,9 @@ DAVOR = {'WINMAC_M4_VIS_ALIAS': '2', 'WINMAC_DRAIN_BEFORE': ABGEBEN, 'WINMAC_MET
                           'WINMAC_M4_MESH_OWN_COUNT', 'WINMAC_METAL_WHOLE_PRIMITIVES', 'WINMAC_METAL_ATOMIC_LAYERS', 'WINMAC_M4_LODBIAS',
                           'WINMAC_METAL_ALIAS_OWN', 'WINMAC_M4_RT_ECKEN', 'WINMAC_M4_RT_NIE', 'WINMAC_M4_RAY_START', 'WINMAC_M4_TURNS'), '0')}
 VERSUCHE = {
+    'compare': ({'WINMAC_M4_TRIAL': '30:asis,calm', 'WINMAC_M4_TRIAL_OUT': '0'},
+                'every 30 seconds the game changes between two ways to trace rays, the usual one and one with every extra wait we have for it, and the session log counts the dropouts of both. So the speed '
+                'changes every 30 seconds, and a dropout can still end the game: save more often. About 25 minutes in the city help us most, then send us the log', None),
     'overlap': ({'WINMAC_M4_TURNS': '0'}, 'the graphics chip gets the next piece of work before it is done with the one before, as up to version 2026-12-28-4',
                 'nothing, it saves about 1 ms a frame (calculated)'),
     'wait': ({'WINMAC_DRAIN_BEFORE': WARTEN}, 'twice a frame the processor waits until the graphics chip has done everything it was given so far', 'about 1 ms a frame'),
@@ -448,13 +452,16 @@ VERSUCHE = {
               'stops of up to half a second where many people are close, and it can stop the graphics chip'),
     'atomic64': ({'WINMAC_HAIR_ATOMIC64': '1'}, 'hair, leaves and fences are drawn with an instruction of the graphics chip instead of locks', None)}
 # Manche sind nur fuer manche Chips, und die Fassung muss es koennen: Familien, fuer wen, und woran man es winmac.exe oder der Bruecke ansieht (hair_atomic.rs sagt, wem es das nicht gibt)
-NUR_FUER = {'mesh-passes': ((1007, 1008), 'M1 and M2', lambda f: kennt(f.exe, 'WINMAC_M4_MESH_PASSES')),
+NUR_FUER = {'compare': ((1009,), 'M3 and M4', lambda f: kennt(f.so, '[winmac-trial] table')),
+            'mesh-passes': ((1007, 1008), 'M1 and M2', lambda f: kennt(f.exe, 'WINMAC_M4_MESH_PASSES')),
             'atomic64': ((1008,), 'M2', lambda f: not kennt(f.exe, 'the GPU family is below Apple9'))}
 # Was Bruecke, Programm und Werkstatt von selbst tun, wenn einer der Schalter aus VERSUCHE nicht in der Umgebung steht
 VON_SELBST = {SCHRITTE: '', 'WINMAC_M4_MESH_PASSES': '0', 'WINMAC_HAIR_ATOMIC64': '0', 'WINMAC_M4_ROW_WAIT': '1', 'WINMAC_M4_COUNTS_CLEAR': '1', 'WINMAC_M4_MARKS_AFTER_ERROR': '10',
               'WINMAC_METALFX_FG_DISPLAYS': '1', 'WINMAC_METALFX_FG_MARKS': '1', 'WINMAC_METALFX_FG_PACING': '1',
               'WINMAC_M4_MESH_OWN_COUNT': '1', 'WINMAC_METAL_WHOLE_PRIMITIVES': '1', 'WINMAC_METAL_ATOMIC_LAYERS': '1', 'WINMAC_M4_LODBIAS': '0',
               'WINMAC_METAL_ALIAS_OWN': '0', 'WINMAC_M4_RT_NIE': '0', 'WINMAC_M4_RAY_START': '0', 'WINMAC_M4_TURNS': '0'}
+# Und was es nur mit Raytracing gibt: Ohne stellt ein Versuch das nicht um
+NUR_MIT_STRAHLEN = {'WINMAC_M4_RT_ECKEN': '0', 'WINMAC_M4_TRIAL': '', 'WINMAC_M4_TRIAL_OUT': '3'}
 
 
 def versuch_datei(orte):
@@ -507,7 +514,7 @@ def versuch_geht_nicht(name, lage):
     if familie(lage) not in familien:
         return ', it is only for '+wer
     f = lage.orte.hybrid
-    da = f.exe and f.exe.is_file()
+    da = f.exe and f.exe.is_file() and (name != 'compare' or f.bruecke and f.so.is_file())
     return ', the version in use cannot do it on this Mac' if kann and da and not lage.einmal(name, lambda: bool(kann(f))) else ''
 
 
@@ -558,7 +565,7 @@ def versuch_satz(lage, angaben):
         return ''
     schalter, was, _ = VERSUCHE[name]
     if not angaben['versuch']:
-        was = 'it changes nothing'+(versuch_geht_nicht(name, lage) or (' while ray tracing is off' if schalter.keys() <= GRUND['strahlen'].keys() else ', this Mac does that anyway'))
+        was = 'it changes nothing'+(versuch_geht_nicht(name, lage) or (' while ray tracing is off' if schalter.keys() <= {*GRUND['strahlen'], *NUR_MIT_STRAHLEN} else ', this Mac does that anyway'))
     elif angaben['versuch'].endswith(NOCH_NICHT):
         was += '. Click "Make native" once for that: until then the game uses the shaders you have'
     return 'You are trying "%s" against dropouts of the graphics chip: %s. "./Start.command trial off" goes back to what this Mac gets, and so does the next update.' % (name, was)
@@ -642,7 +649,7 @@ def bauen(wahl, lage, lauf=None):
     orte_eintragen(e, wahl, lage, lauf, bruecke)
     e.update(zwischenbilder(wahl, lage))
     versuch = versuch_gewaehlt(lage.orte)       # nach allem, was ein Schalter sonst noch bekommt. Ohne Raytracing gibt es die zweite Schlange und seine Ecken nicht, und manches hat ein Mac ohnehin
-    ist = {**VON_SELBST, **({'WINMAC_M4_RT_ECKEN': '0'} if 'WINMAC_METAL_RT' in e else {}), **e}
+    ist = {**VON_SELBST, **(NUR_MIT_STRAHLEN if 'WINMAC_METAL_RT' in e else {}), **e}
     anders = {n: w for n, w in versuch_schalter(versuch, lage).items() if ist.get(n, w) != w}
     e.update(anders)
     e.update(SCHUTZ)

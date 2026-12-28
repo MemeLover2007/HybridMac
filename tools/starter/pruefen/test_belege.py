@@ -13,7 +13,7 @@ from pathlib import Path
 STARTER = Path(__file__).resolve().parents[1]
 REPO = STARTER.parents[1]
 sys.path.insert(0, str(STARTER))
-from kern import nachher, optionen as o, profile, umgebung as u, wache  # noqa: E402
+from kern import nachher, optionen as o, profile, protokoll, umgebung as u, wache  # noqa: E402
 from kern.lage import Lage                                      # noqa: E402
 from kern.orte import SCHUTZ, Orte                              # noqa: E402
 
@@ -111,6 +111,19 @@ class Belege(unittest.TestCase):
         self.assertRegex(text, r'hd_put\(t, " \| "\);\n +for \(uint32_t b = 0; b < k->bytes && k->data \+ b < l->used; b\+\+\) hd_put\(t, "%02x", l->data\[k->data \+ b\]\);\n +hd_put\(t, "\\n"\);\n')
         self.assertIn('hd_put(t, "call %u | %u | %u | %u | %s | "', text)
         self.assertIn('strpbrk(is, "/\\\\") ? "<path>" : is + 1', text)      # kein Pfad: Darin steht der Name des Benutzerordners
+
+    def test_tabelle_des_vergleichs(self):
+        """Die Bruecke schreibt die Tabelle zu "trial compare" so, wie der Starter sie liest. Die Woerter fuer die Arten, die der Starter nennt, kennt sie auch"""
+        text = lesen('tools/metal/bridge', endung='ray-start.h')
+        fuellen = lambda form, *werte: form.replace('llu', 'd').replace('%g', '%d') % werte
+        kopf, reihe, ende = ''.join(re.search(r'"(\[winmac-trial\] table %d \(%s\):[^"]*)"', text)[1]), re.search(r'"(\[winmac-trial\]   %s: dropouts[^"]*)"\s*"([^"]*)"', text), re.search(r'"(\[winmac-trial\] table %d ends)', text)[1]
+        v = protokoll.Vergleich()
+        for z in (fuellen(kopf, 4, 'the end', 2, 30), fuellen(reihe[1]+reihe[2], 'start1+nochain', 3, 1, 12.5, 700, 2, 1, 1.5, 40, 5, 6, 7, ' | out').replace('\\n', '\n'), fuellen(ende, 4)):
+            v.zeile(z.encode())
+        self.assertEqual(v.letzte, dict(when='the end', ways=[dict(way='start1+nochain', dropouts=3, without_error=1, seconds=12.5, pictures=700, out=True,
+                                                                   first_seconds=dict(dropouts=2, without_error=1, seconds=1.5, pictures=40))]))
+        for wort in u.VERSUCHE['compare'][0]['WINMAC_M4_TRIAL'].partition(':')[2].split(','):
+            self.assertIn('{ "%s", ' % wort, text)
 
     def test_schutz_steht_in_der_bruecke(self):
         text = lesen('tools/macos', endung='metal-bridge.sh')

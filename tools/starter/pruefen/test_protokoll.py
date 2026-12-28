@@ -746,6 +746,30 @@ class Benchmark(MitLauf):
             self.assertEqual((re.findall('(?m)^on trial against dropouts, (.*)$', t), re.findall('(?m)^On trial   (.*)$', kurz.replace('WINMAC_', ''))), (soll,)*2)
             self.assertNotIn('winmac', t.lower())
 
+    def test_ergebnis_des_vergleichs(self):
+        """"trial compare": Die letzte ganze Tabelle der Bruecke steht in summary.json, in summary.txt und in der vorbereiteten Meldung, auch wenn das Spiel mitten in der naechsten endet"""
+        zeile = ('[winmac-trial]   %s: dropouts %d (%d without an error) in %.1f s and %d pictures; in the first second of its turns %d (%d) in %.1f s and %d pictures | '
+                 '45372 programs traced rays, 45372 right behind the option, 15124 first of their encoder%s\n')
+        kopf = '[winmac-trial] table %d (%s): 2 ways in turns of 30 s; rebuild: 7 built anew, 0 refitted as ever for want of room\n'
+        tabelle = lambda nr, warum, *zeilen, ganz=True: kopf % (nr, warum)+''.join(zeile % z for z in zeilen)+('[winmac-trial] table %d ends\n' % nr)*ganz
+        run = self.lauf(bilder=9000)
+        def ergebnis(text):
+            (run/'Spiel.log').write_text(self.vorher+text)
+            return protokoll.lesen(Path(protokoll.packen(run, self.orte)['path']))[0]
+        self.vorher = (run/'Spiel.log').read_text()
+        self.assertEqual(ergebnis('')['trial_result'], {})
+        s = ergebnis(tabelle(1, 'every five minutes', ('asis', 0, 0, 140., 4000, 0, 0, 5., 150, ''), ('calm', 0, 0, 140., 4000, 0, 0, 5., 150, ''))+
+                     tabelle(2, 'a dropout', ('asis', 2, 1, 231.9, 14496, 1, 0, 8.1, 504, ''), ('calm', 0, 0, 291.9, 12746, 0, 0, 8.1, 504, ' | out'))+
+                     tabelle(3, 'the end', ('asis', 9, 9, 1., 1, 9, 9, 1., 1, ''), ganz=False))
+        self.assertEqual(s['trial_result'], dict(when='a dropout', ways=[
+            dict(way='asis', dropouts=2, without_error=1, seconds=231.9, pictures=14496, first_seconds=dict(dropouts=1, without_error=0, seconds=8.1, pictures=504), out=False),
+            dict(way='calm', dropouts=0, without_error=0, seconds=291.9, pictures=12746, first_seconds=dict(dropouts=0, without_error=0, seconds=8.1, pictures=504), out=True)]))
+        soll = ['asis: 3 dropouts (1 without an error, 1 in the first second of a turn) in 4.0 min and 15000 pictures', 'calm: 0 dropouts in 5.0 min and 13250 pictures, then it was left out']
+        zahlen = bericht.zaehlen([(i, int(i*4e7), 40., 39., 1., 0, 5, 0) for i in range(7200)])
+        self.assertEqual((re.findall('(?m)^Result     (.*)$', protokoll.als_text(s)), re.findall('(?m)^result of the trial, (.*)$', bericht.text(s, zahlen, 'world')),
+                          [z[11:] for z in bericht.eckdaten(s) if z.startswith('Result')]), (soll,)*3)
+        self.assertEqual(bericht.vergleich_text({n: x for n, x in s.items() if n != 'trial_result'}), [])       # ein Log von frueher
+
     def test_strom_und_waerme(self):
         """Strom oder Akku, Energiemodus und Waermestufe am Anfang und am Ende. Ein Lauf von frueher hat nichts davon, und dann steht auch nichts da."""
         batt = "Now drawing from '%s Power'\n -InternalBattery-0 (id=1)\t%s%%; %s; 3:02 remaining present: true\n"

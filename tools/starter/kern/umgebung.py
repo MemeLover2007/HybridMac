@@ -401,7 +401,8 @@ def karte(familie):
 # Fuer jemanden, dessen Grafikkarte ab und zu aussetzt: `starter.py trial NAME` stellt ab dem naechsten Start genau das hier anders, bis `trial off`. Ob etwas davon hilft, weiss
 # niemand: Auf unserem M5 Pro setzt die Karte dafuer zu selten aus. Warum gerade diese, steht in docs/tuning.md. Name: ({Schalter: Wert}, was dann anders ist, was es auf einem
 # M5 Pro kostet; None = das hat noch niemand gemessen).
-# 'compare' vergleicht in einem Lauf: Alle 30 Sekunden wechselt, wie Strahlen verfolgt werden, und die Bruecke zaehlt fuer beide Arten (tools/metal/bridge/ray-start.h).
+# 'compare' vergleicht in einem Lauf: Alle 30 Sekunden wechselt, wie Strahlen verfolgt werden, und die Bruecke zaehlt fuer beide Arten (tools/metal/bridge/ray-start.h). 'layers' geht als einziger
+# nicht gegen Aussetzer (GEGEN).
 # Bis 'mesh-passes' bleibt die Arbeit der Karte in ihrer Reihenfolge, und kein Shader aendert sich. Die Karte wartet nur dann selbst, wenn der Prozessor es nicht tut, darum hat das
 # zwei.
 # 'counts' und 'clean': Im urspruenglichen Projekt setzte die Karte eines M4 Max in kurzen Laeufen nicht mehr aus, als der eine oder der andere ihrer ersten zwei Schalter so stand
@@ -437,7 +438,7 @@ VERSUCHE = {
     'counts': ({'WINMAC_METAL_DIRECT_INDIRECT_COMPUTE': '1'}, 'the pass is not parted before the graphics chip reads how many groups a program has',
                'nothing we could measure'),
     'clean': ({'WINMAC_M4_VIS_ALIAS': '0', 'WINMAC_METAL_DIRECT_INDIRECT_COMPUTE': '1', 'WINMAC_DRAIN_BEFORE': WARTEN, 'WINMAC_METAL_BUF_HEAP_MB': '256', 'WINMAC_M4_RT_ECKEN': '1'},
-              'no barrier empties the caches of the graphics chip any more, and four other things are changed with that (docs/tuning.md)',
+              'no barrier empties the caches of the graphics chip any more, and up to three other things are changed with that (docs/tuning.md)',
               'about 1 ms a frame, and parts of the picture may be out of date for a moment'),
     'as-before': (DAVOR, 'the graphics chip gets its work as in version 2026-12-26-6. HDR, Anti-lag and AMD Redstone are off with it',
                   'up to about 1 ms a frame, and 2 ms of processor time'),
@@ -450,11 +451,16 @@ VERSUCHE = {
     'no-wake': ({'WINMAC_M4_WAKE': '0'}, 'nobody makes macOS look at the graphics chip again when nothing has come back from it for a while', 'nothing, but a stop may last longer'),
     'locks': ({'WINMAC_HAIR_ATOMIC64': '0'}, 'hair, leaves and fences are drawn with locks, as up to version 2026-12-28',
               'stops of up to half a second where many people are close, and it can stop the graphics chip'),
-    'atomic64': ({'WINMAC_HAIR_ATOMIC64': '1'}, 'hair, leaves and fences are drawn with an instruction of the graphics chip instead of locks', None)}
+    'atomic64': ({'WINMAC_HAIR_ATOMIC64': '1'}, 'hair, leaves and fences are drawn with an instruction of the graphics chip instead of locks', None),
+    'layers': ({'WINMAC_METAL_ATOMIC_LAYERS': '0'}, 'textures of many layers, for fog and light in the air, are made as before version 2026-12-28-3. Parts of the fog and of that light may be missing then',
+               'nothing, an M5 does not need them')}
+# Wogegen ein Versuch ist, wenn nicht gegen Aussetzer
+GEGEN = {'layers': 'long black rectangles in the sky'}
 # Manche sind nur fuer manche Chips, und die Fassung muss es koennen: Familien, fuer wen, und woran man es winmac.exe oder der Bruecke ansieht (hair_atomic.rs sagt, wem es das nicht gibt)
 NUR_FUER = {'compare': ((1009,), 'M3 and M4', lambda f: kennt(f.so, '[winmac-trial] table')),
             'mesh-passes': ((1007, 1008), 'M1 and M2', lambda f: kennt(f.exe, 'WINMAC_M4_MESH_PASSES')),
-            'atomic64': ((1008,), 'M2', lambda f: not kennt(f.exe, 'the GPU family is below Apple9'))}
+            'atomic64': ((1008,), 'M2', lambda f: not kennt(f.exe, 'the GPU family is below Apple9')),
+            'layers': ((1007, 1008, 1009), 'M1 to M4', None)}
 # Was Bruecke, Programm und Werkstatt von selbst tun, wenn einer der Schalter aus VERSUCHE nicht in der Umgebung steht
 VON_SELBST = {SCHRITTE: '', 'WINMAC_M4_MESH_PASSES': '0', 'WINMAC_HAIR_ATOMIC64': '0', 'WINMAC_M4_ROW_WAIT': '1', 'WINMAC_M4_COUNTS_CLEAR': '1', 'WINMAC_M4_MARKS_AFTER_ERROR': '10',
               'WINMAC_METALFX_FG_DISPLAYS': '1', 'WINMAC_METALFX_FG_MARKS': '1', 'WINMAC_METALFX_FG_PACING': '1',
@@ -558,6 +564,10 @@ def versuch_text(name, schalter):
     return '%s: %s' % (name, versuch_namen({n: schalter[n] for n in VERSUCHE.get(name.replace(NOCH_NICHT, ''), ((),))[0] if n in schalter}) or 'unknown') if name else ''
 
 
+def versuch_gegen(name):
+    return GEGEN.get(name or '', 'dropouts')
+
+
 def versuch_satz(lage, angaben):
     """Der eine Satz dazu im Fenster, bei `check` und bei `trial`. '' = nichts gewaehlt, dann steht nirgends etwas davon."""
     name = versuch_gewaehlt(lage.orte)
@@ -568,7 +578,7 @@ def versuch_satz(lage, angaben):
         was = 'it changes nothing'+(versuch_geht_nicht(name, lage) or (' while ray tracing is off' if schalter.keys() <= {*GRUND['strahlen'], *NUR_MIT_STRAHLEN} else ', this Mac does that anyway'))
     elif angaben['versuch'].endswith(NOCH_NICHT):
         was += '. Click "Make native" once for that: until then the game uses the shaders you have'
-    return 'You are trying "%s" against dropouts of the graphics chip: %s. "./Start.command trial off" goes back to what this Mac gets, and so does the next update.' % (name, was)
+    return 'You are trying "%s" against %s: %s. "./Start.command trial off" goes back to what this Mac gets, and so does the next update.' % (name, GEGEN.get(name, 'dropouts of the graphics chip'), was)
 
 
 def knopfsymbole(wahl, lage):

@@ -745,6 +745,8 @@ class Benchmark(MitLauf):
             t, kurz = bericht.text(neu, zahlen, 'world'), protokoll.als_text(neu)
             self.assertEqual((re.findall('(?m)^on trial against dropouts, (.*)$', t), re.findall('(?m)^On trial   (.*)$', kurz.replace('WINMAC_', ''))), (soll,)*2)
             self.assertNotIn('winmac', t.lower())
+        neu = dict(s, guard=dict(s['guard'], trial='layers'), switches={'WINMAC_METAL_ATOMIC_LAYERS': '0'})
+        self.assertIn('\non trial against long black rectangles in the sky, layers: METAL_ATOMIC_LAYERS=0\n', bericht.text(neu, zahlen, 'world'))
 
     def test_ergebnis_des_vergleichs(self):
         """"trial compare": Die letzte ganze Tabelle der Bruecke steht in summary.json, in summary.txt und in der vorbereiteten Meldung, auch wenn das Spiel mitten in der naechsten endet"""

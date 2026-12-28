@@ -1700,6 +1700,23 @@ class LangeSitzung(MitLauf):
         self.assertEqual((alt['left_out_MB'], alt['performance']), (s['left_out_MB'], s['performance']))
 
 
+class VerloreneBilder(unittest.TestCase):
+    def test_was_die_karte_verliert_war_nicht_zu_sehen(self):
+        """Endet die Anzeige eines Bildes mit einem Fehler, stand das vorige so lange: ein langer Abstand statt zwei gewoehnlicher. Ein verlorenes Zwischenbild ist keines"""
+        def lesen(ohne):
+            a = protokoll.Auftraege()
+            for i in range(1, 31):
+                t = i*40*10**6
+                for art, ab, bis in (('4', 30, 5), ('g', 4, 2), ('p', 1, 0)):
+                    a.zeile(b'GPUCLOCK %s %d %d %d %d %d %d' % (art.encode(), i, t-ab*10**6-10**5, t-ab*10**6, t-bis*10**6, t-bis*10**6+10**5, (art, i) not in ohne))
+            return a.fehler, {b[0]: (round(b[2]), b[-1]) for b in a.bilder}
+        fehler, alles = lesen(())
+        self.assertEqual((fehler, set(alles.values())), (0, {(40, 1)}))
+        fehler, da = lesen({('p', 10), ('g', 15)})
+        self.assertEqual((fehler, set(alles)-set(da), da[11], da[15], da[16]), (2, {10}, (80, 2), (40, 0), (40, 1)))
+        self.assertEqual({n: w for n, w in da.items() if n not in (11, 15)}, {n: w for n, w in alles.items() if n not in (10, 11, 15)})
+
+
 class Gebremst(unittest.TestCase):
     """Hat macOS die Grafikkarte im Spiel gebremst, steht es nach dem Spiel da"""
 

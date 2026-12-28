@@ -106,6 +106,8 @@ class Auftraege:
         self.offen.append((an, aus))
         e = self.erste.setdefault(bild, [gab, an, 0])
         e[0], e[1], e[2] = min(e[0], gab), min(e[1], an), e[2]+1
+        if not gut:
+            return              # die Karte war damit beschaeftigt, aber zu sehen war davon nichts: kein Zwischenbild und kein Bild
         if art == b'g':
             self.erzeugt.append(aus)
         if art == b'p':

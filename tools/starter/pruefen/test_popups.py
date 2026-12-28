@@ -328,6 +328,12 @@ class Native(unittest.TestCase):
         (self.d/'native-gezeigt').write_bytes(b'\xff')                 # nicht zu lesen: dann lieber noch einmal
         self.assertEqual(self.ids(), ['native-f1'])
 
+    def test_ganz_volle_platte(self):
+        """Geht nicht einmal der Vermerk noch darauf, antwortet der Kern trotzdem. Das Fenster fragt dann erst wieder, wenn jemand es neu oeffnet (app/Popups.swift, due)"""
+        with mock.patch.object(Path, 'write_text', side_effect=OSError(28, 'No space left on device')):
+            self.assertEqual(zustand(self.lage, '--popup', 'native-f1', '--button', 'no')['popups'], [])
+        self.assertEqual(self.ids(hilft='platz'), ['native-f1'])
+
     def test_wann_keines_kommt(self):
         """Es ist nicht Pflicht, die Werkstatt weiss nichts, sie arbeitet schon, oder Setup muss zuerst etwas richten: Das steht dann oben im Fenster, mit seinem Knopf"""
         for mehr in (dict(noetig=False), dict(noetig=False, warum=''), dict(art='error'), dict(laeuft=True), dict(hilft='setup')):

@@ -28,6 +28,12 @@ def native_gezeigt(orte):
     return orte.ordner/'native-gezeigt'
 
 
+def native_merken(orte, kennung):
+    """Auf einer ganz vollen Platte geht das nicht. Dann kommt das Fenster beim naechsten Oeffnen noch einmal, und mehr geschieht nicht."""
+    with contextlib.suppress(OSError):
+        native_gezeigt(orte).write_text(kennung, encoding='utf-8')
+
+
 def native(orte, s):
     """[] oder [Fenster]: einmal je Fassung, wenn das Spiel erst nach "Make native" startet. `s`: werkstatt.stand(). Das zu fragen dauert ein bis zwei Sekunden, darum steht es nicht
     in alle(), sondern kommt mit dem Stand der Shader, den die App beim Oeffnen sowieso holt. Laeuft es schon oder brach es ab, weiss der Spieler davon."""

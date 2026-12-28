@@ -11,13 +11,19 @@
 //
 // WINMAC_M4_HANDOFF_GATE=2: that wait is not there any more either. What each queue gets (waits, signals, orders, what belongs to a drawable) keeps its order. As long as nothing in front of it
 // waits, the thread that brings it hands it over itself, as ever. A wait whose value has not come yet, and all behind it, stays in a row here, one row for each queue, until the value is there.
-// Every wait is still given to its queue, ahead of what it is there for; it is only over already. Nothing is let through that was held up before. If a value does not come within half a
-// second, its wait is handed over all the same and lasts on the GPU as it did without the switch. One wait stays there: for the next picture of the window (HG_PICTURE). The display ends that one, no
-// queue of ours. If the game ever stands still again without made pictures, look there first.
+// Every wait is still given to its queue, ahead of what it is there for; it is only over already. Nothing is let through that was held up before. If a value does not come, its wait is handed over all
+// the same and lasts on the GPU as it did without the switch: when the GPU has had nothing to do for half a second (HG_LIMIT), or after three seconds in which it still works on something (HG_LONG).
+// One wait stays there: for the next picture of the window (HG_PICTURE). The display ends that one, no queue of ours. If the game ever stands still again without made pictures, look there first.
+//
+// When the GPU loses an order. On an M3 and M4 it stands in the lost one for 0.1 to 0.8 s before macOS ends that (read in ten logs of players). It used to be half a second here whatever the GPU did: so in
+// the long ones of these the waits went to the GPU after all, just before the error came. What an open wait of the main queue does then was seen on an M4 Pro and an M4 Max. Of what stood behind the lost
+// order in the queue macOS dropped a signal too, the older queue waited for that one, and the main queue for the older one, with the picture frozen for 4.9 s; then macOS had closed the main queue. So now
+// nothing is handed over while an order is still with the GPU. And a signal that a queue got, that has not come although all the GPU got is back, and that after an error, is a lost one (hg_lost): what it
+// was to say is true, and it is told here. But not while a wait that was handed over without its value lasts on the GPU: what came behind that one is not lost, it is not its turn yet.
 //
 // Each row has a thread of its own, so none holds up another. It waits for the event itself, and reads it every HG_LOOK all the same, should macOS forget to wake it. It takes none of the bridge's
 // locks. So whoever waits on the processor while holding submit_lock (WINMAC_DRAIN_BEFORE without ":cut", nh_look, a full row) waits for something that goes on without him: every row moves on when
-// its value comes, or after HG_LIMIT. And no row can wait for itself or in a circle: a value is waited for only after the order or the signal that brings it was put into its own row.
+// its value comes, or after HG_LONG at the latest. And no row can wait for itself or in a circle: a value is waited for only after the order or the signal that brings it was put into its own row.
 //
 // What an order needs stays as it is while it is held: its number is not finished, so nobody gives its memory back, and its allocator returns with its feedback, as before. What its queue may
 // reach (the residency sets) is asked for before it comes in here; after a standstill of the whole process it is as little protected as an order that the GPU already had.
@@ -34,7 +40,13 @@ static int hg_mode(void)
     return mode;
 }
 #ifndef HG_LIMIT
-#define HG_LIMIT 500000000ull                        // ns
+#define HG_LIMIT 500000000ull                        // ns that the GPU has nothing to do and the value does not come
+#endif
+#ifndef HG_LONG
+#define HG_LONG 3000000000ull                        // ns in all
+#endif
+#ifndef HG_LOST
+#define HG_LOST 100000000ull                         // ns that the GPU has nothing to do after an error: a signal it got comes at the end of the order before it, not later
 #endif
 enum { HG_LOOK = 2 };                                // ms
 enum { HG_ROOM = 512 };
@@ -50,8 +62,15 @@ static struct hg_step hg_row[HG_ROWS][HG_ROOM];
 static _Atomic u64 hg_in[HG_ROWS], hg_out[HG_ROWS];
 static _Atomic u64 hg_orders[HG_ROWS];               // orders held back just now
 static _Atomic u64 hg_since[HG_ROWS], hg_for[HG_ROWS], hg_at[HG_ROWS];      // for the flight recorder, of the first step of a row that waits: since when (0: none does), for which value, how far its event was
-static _Atomic u64 hg_late;                          // waits that were handed over without their value, after HG_LIMIT
+static _Atomic u64 hg_late;                          // waits that were handed over without their value, after HG_LIMIT or HG_LONG
+static _Atomic u64 hg_told;                          // signals that got lost with an error and were told here
+// Up to which value the queues have got the signals of each event. Seven events at most (handoff, both of the second queue, both of the presents, drain, cut).
+static struct { _Atomic(const void *) event; _Atomic u64 value; } hg_sent[12];
+// Those waits, as long as they last. With no room for one more they are all taken to last.
+static struct { id<MTLSharedEvent> event; u64 value; } hg_open[16];
+static os_unfair_lock hg_open_lock = OS_UNFAIR_LOCK_INIT;
 static _Atomic u64 hg_done;                          // orders of the old queue that were done, without an error: MetalFX's too, which hf_tab does not have. For wake.h
+static _Atomic u64 hg_gone, hg_back, hg_back_ns;     // orders that the old queue has got, those that are back, with an error or without, and since when the last one is
 static struct { _Atomic u64 value, ns; } hg_given[256];
 static u64 hg_gives;                                 // the value of m4_handoff_event that the next order of the old queue signals (0: none). submit_lock held
 // The order that a row's thread gives to its queue of Metal 4 just now. It may come back before that is over, and the game's thread, which does not wait for this one, would begin it anew meanwhile
@@ -64,12 +83,64 @@ static int hg_committing(id order)
 }
 static dispatch_semaphore_t hg_there[HG_ROWS];       // something came into this row, which was empty
 
+static void hg_send(id<MTLSharedEvent> event, u64 value)
+{
+    const void *const e = (__bridge const void *)event;
+    for (int i = 0; e && i < 12; i++) {
+        const void *none = NULL;
+        if (atomic_load(&hg_sent[i].event) != e && !atomic_compare_exchange_strong(&hg_sent[i].event, &none, e) && none != e) continue;
+        u64 was = atomic_load(&hg_sent[i].value);
+        while (was < value && !atomic_compare_exchange_weak(&hg_sent[i].value, &was, value)) { }
+        return;
+    }
+}
+// For how many ns, from `from` on, the GPU has had nothing to do: all it got is back. Only of the queues below `most` (0: the main one, 1: the second, 2: the older one and the presents). 0: some of it is
+// not, or nobody knows, because more orders were open lately than the list has room for. Without the list all of the time counts. The older queue is counted here as well: MetalFX's are not in the list.
+static u64 hg_idle(int most, u64 from, u64 now)
+{
+    if (!hf_an()) return now - from;
+    const u64 without = atomic_load(&hf_ohne);
+    if ((without && without + 128 > atomic_load(&hf_nr)) || (most > 2 && atomic_load(&hg_back) != atomic_load(&hg_gone))) return 0;
+    for (int i = 0; i < 128; i++) {
+        const int q = hf_tab[i].schlange;
+        if (atomic_load(&hf_tab[i].seit) > 1 && !atomic_load(&hf_tab[i].halt) && q < most && hf_tab[i].nr + 24 >= atomic_load(&hf_hoch[q])) return 0;      // the last: as in hf_blick()
+    }
+    const u64 any = atomic_load(&hf_fertig_ns), old = most > 2 ? atomic_load(&hg_back_ns) : 0, last = any > old ? any : old;
+    return last > now ? 0 : now - (last > from ? last : from);
+}
+// How many of the waits that were handed over without their value still last. add, value: one more of them.
+static int hg_lasting(id<MTLSharedEvent> add, u64 value)
+{
+    int n = 0, room = -1;
+    os_unfair_lock_lock(&hg_open_lock);
+    for (int i = 0; i < 16; i++) {
+        if (hg_open[i].event && hg_open[i].event.signaledValue < hg_open[i].value) { n++; continue; }
+        hg_open[i].event = nil;
+        room = i;
+    }
+    if (add && room >= 0) { hg_open[room].event = add; hg_open[room].value = value; n++; }
+    os_unfair_lock_unlock(&hg_open_lock);
+    return n;
+}
 // Whether `event` comes as far as `value` within `limit` ns. Many short waits, and after each the event is read: should macOS forget to wake this thread, that costs two milliseconds.
 static int hg_reached(id<MTLSharedEvent> event, u64 value, u64 limit)
 {
     const u64 from = now_ns();
     while (event.signaledValue < value) {
         if (now_ns() - from > limit) return 0;
+        [event waitUntilSignaledValue:value timeoutMS:2];
+    }
+    return 1;
+}
+// The processor waits until the main queue is through with all it got, which `value` behind it says. 2: it is, but macOS has dropped that signal after an error. (An M4 Max and an M4 Pro stood still for
+// the whole `limit` of five seconds then.) 0: not within `limit`. submit_lock held.
+static int hg_drained(id<MTLSharedEvent> event, u64 value, u64 limit)
+{
+    const u64 from = now_ns();
+    while (event.signaledValue < value) {
+        const u64 now = now_ns();
+        if (now - from > limit) return 0;
+        if (hf_an() && atomic_load(&hf_fehler_n) && atomic_load(&hg_out[HG_MAIN]) == atomic_load(&hg_in[HG_MAIN]) && hg_idle(2, from, now) >= HG_LOST) return event.signaledValue < value ? 2 : 1;
         [event waitUntilSignaledValue:value timeoutMS:2];
     }
     return 1;
@@ -83,7 +154,10 @@ static void hg_do(const struct hg_step *s) API_AVAILABLE(macos(26.0))
 {
     switch (s->kind) {
         case HG_WAIT: [(id<MTL4CommandQueue>)s->queue waitForEvent:s->event value:s->value]; break;
-        case HG_TELL: [(id<MTL4CommandQueue>)s->queue signalEvent:s->event value:s->value]; break;
+        case HG_TELL:
+            [(id<MTL4CommandQueue>)s->queue signalEvent:s->event value:s->value];
+            hg_send(s->event, s->value);
+            break;
         case HG_HAND: {
             const id<MTL4CommandBuffer> one[1] = { s->what };
             [(id<MTL4CommandQueue>)s->queue commit:one count:1 options:s->options];
@@ -95,6 +169,7 @@ static void hg_do(const struct hg_step *s) API_AVAILABLE(macos(26.0))
                 atomic_store(&hg_given[s->number & 255].ns, now_ns());
                 atomic_store(&hg_given[s->number & 255].value, s->number);
             }
+            atomic_fetch_add(&hg_gone, 1);
             [(id<MTLCommandBuffer>)s->what commit];
             break;
         case HG_REACH: [(id<MTL4CommandQueue>)s->queue addResidencySet:s->what]; break;
@@ -108,13 +183,20 @@ static void hg_do(const struct hg_step *s) API_AVAILABLE(macos(26.0))
         }
     }
 }
-// The main queue has reported an error and finished nothing since, or it did finish some more, but the last one that it got after that error failed as well. It may be that macOS runs nothing more of it
+// The main queue has reported an error, and the last order that it got after that has come back with one as well. It may be that macOS runs nothing more of it
 // and what it gets comes back at once (new-queue.h). The values it waits for then never come, for what brings them waits for signals of its own that are lost: nothing is kept for it until it does
 // something again. Only with the list of open orders, which knows what finished.
 static int hg_refused(void)
 {
-    const u64 bad = hf_an() ? atomic_load(&hf_fehler_ns) : 0;
-    return bad > 1 && (atomic_load(&hf_gut_ns) < bad || atomic_load(&hf_abgewiesen));
+    return hf_an() && atomic_load(&hf_fehler_ns) > 1 && atomic_load(&hf_abgewiesen);
+}
+// Whether the value that `s` waits for got lost: there has been an error, its queue has got what is to bring it, all the GPU got is back, and no queue stands in a wait.
+static int hg_lost(const struct hg_step *s, u64 from, u64 now)
+{
+    if (!hf_an() || !atomic_load(&hf_fehler_n)) return 0;
+    int sent = s->event == m4_handoff_event && hg_given_ns(s->value);
+    for (int i = 0; !sent && i < 12; i++) sent = atomic_load(&hg_sent[i].event) == (__bridge const void *)s->event && atomic_load(&hg_sent[i].value) >= s->value;
+    return sent && hg_idle(3, from, now) >= HG_LOST && !hg_lasting(nil, 0);
 }
 static int hg_waits(const struct hg_step *s) { return (s->kind == HG_WAIT || s->kind == HG_ORDER) && s->value && s->event.signaledValue < s->value; }
 
@@ -146,7 +228,7 @@ static void hg_count(int r, u64 took, u64 now)
                  hg_name[r], s->n, each, most, late);
     *s = (typeof(*rows)){ .told = now };
 }
-// The first step of row `r` waits. Returns when its value is there, or after HG_LIMIT, or when the main queue does nothing more.
+// The first step of row `r` waits. Returns when its value is there, or got lost and has been told, or after HG_LIMIT or HG_LONG, or when the main queue does nothing more.
 static void hg_hold(int r, const struct hg_step *s)
 {
     const u64 from = now_ns();
@@ -156,7 +238,16 @@ static void hg_hold(int r, const struct hg_step *s)
     while (hg_waits(s) && !(r == HG_MAIN && hg_refused())) {
         const u64 now = now_ns();
         atomic_store(&hg_at[r], s->event.signaledValue);
-        if (now - from >= HG_LIMIT) {
+        if (now - from >= HG_LOST && hg_lost(s, from, now) && hg_waits(s)) {
+            const u64 at = s->event.signaledValue;
+            s->event.signaledValue = s->value;
+            if (atomic_fetch_add(&hg_told, 1) < 20)
+                fprintf(stderr, "winmac_metal: WINMAC_M4_HANDOFF_GATE: the signal that the %s waits for got lost with an error of the GPU (the event was at %llu, it waited for %llu): told here after %.0f ms\n",
+                        hg_name[r], (unsigned long long)at, (unsigned long long)s->value, (now - from) / 1e6);
+            break;
+        }
+        if (now - from >= HG_LIMIT && (now - from >= HG_LONG || hg_idle(3, from, now) >= HG_LIMIT)) {
+            if (r != HG_OLD) hg_lasting(s->event, s->value);     // the old queue's is part of its order, which is not back then
             if (atomic_fetch_add(&hg_late, 1) >= 8) break;
             if (r == HG_OLD)
                 fprintf(stderr, "winmac_metal: WINMAC_M4_HANDOFF_GATE: the frame before an order of the old queue was not done after %.0f ms (the event is at %llu, it waits for %llu): committed all the same\n",
@@ -244,7 +335,11 @@ static void hg_commit(id<MTLCommandBuffer> order, u64 value)
 {
     const u64 gives = hg_gives;
     hg_gives = 0;
-    [order addCompletedHandler:^(id<MTLCommandBuffer> done) { if (done.status == MTLCommandBufferStatusCompleted) atomic_fetch_add(&hg_done, 1); }];
+    [order addCompletedHandler:^(id<MTLCommandBuffer> done) {
+        if (done.status == MTLCommandBufferStatusCompleted) atomic_fetch_add(&hg_done, 1);
+        atomic_store(&hg_back_ns, now_ns());
+        atomic_fetch_add(&hg_back, 1);
+    }];
     if (@available(macOS 26.0, *)) hg_give(HG_OLD, (struct hg_step){ .kind = HG_ORDER, .what = order, .event = m4_handoff_event, .value = value, .number = gives });
     else [order commit];
 }

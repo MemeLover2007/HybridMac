@@ -51,7 +51,17 @@ static void note(char c) { if (written < (int)sizeof book - 1) { book[written++]
 @interface Commands : NSObject @end
 @implementation Commands - (Encoder *)computeCommandEncoder { note('N'); return [Encoder new]; } @end
 static int rs_step(Encoder *e, id table, int large) { (void)e; (void)table; note(large ? 's' : 'S'); return 1; }
-static int nb_ohne_strahlen(u64 pipe) { return pipe < 100; }
+static int nq_schalter(void) { return 0; }
+#define OBJ(handle) ((__bridge id)(void *)(uintptr_t)(handle))
+OBJC
+    sed -n '/^\/\/ ---- begin neben_kopf.inc.m/,/^\/\/ ---- end neben_kopf.inc.m/p; /^static int nb_ohne_strahlen(/p' "$bridge"
+    cat <<'OBJC'
+static u64 program[3];                               // D, R and r of run(), noted as make_pipeline() does it with what the converter says of them
+static void programs(void)
+{
+    NSString *const says[] = { @"{\"ShaderType\":\"Compute\",\"UsesRayQuery\":false,\"UsesTraceRay\":false}", @"{\"ShaderType\":\"Compute\",\"UsesRayQuery\":true,\"UsesTraceRay\":false}", nil };
+    for (int i = 0; i < 3; i++) { NSObject *const pipeline = [NSObject new]; nb_programm(says[i]); nb_pipe_neu(pipeline); program[i] = (u64)(uintptr_t)CFBridgingRetain(pipeline); }
+}
 static int hg_rays;                                  // handoff-gate.h: the order that is being made has a program that traces rays (WINMAC_M4_TURNS=2)
 static int hg_turns_on(void) { return atoi(getenv("WINMAC_M4_TURNS") ?: "0"); }
 static int asked = 1;                                // whether anybody asks which orders those are
@@ -64,7 +74,7 @@ OBJC
     sed -n '/^#define VA_ZAEHLE(/,/^#define RS_FRESH(/p' "$bridge"
     sed -n '/^#define M4_RAY_START(/,/^        } while (0)$/p' "$bridge"
     cat <<'OBJC'
-// One submission. D a program, R one that traces rays (r: another one), | a barrier of the title's, P a pass that draws: the encoder ends and the next one begins behind a barrier.
+// One submission. D a program, R one that traces rays (r: another one, of which nothing is known), | a barrier of the title's, P a pass that draws: the encoder ends and the next one begins behind a barrier.
 static void run(const char *s, unsigned rs_way, int option)
 {
 OBJC
@@ -96,11 +106,11 @@ OBJC
             m4_c_dirty = 0; m4_c_used = 0; cur_cpipe = 0;
             if (m4_alias) { [ce4 barrierAfterEncoderStages:M4_COMP_STAGES beforeEncoderStages:M4_COMP_STAGES visibilityOptions:M4_VIS]; VA_ZAEHLE(VA_RECHNEN_ANFANG, M4_VIS); }
         }
-        const u64 pipe = *s == 'R' ? 100 : *s == 'r' ? 101 : 1;
+        const u64 pipe = program[*s == 'D' ? 0 : *s == 'R' ? 1 : 2];
         M4_RAY_START(pipe);
         cur_cpipe = pipe;
         bb.n_disp++;
-        note(pipe >= 100 ? 'R' : 'D');
+        note(*s == 'D' ? 'D' : 'R');
         m4_c_dirty |= MTLStageDispatch;
         m4_c_used |= MTLStageDispatch;
     }
@@ -145,6 +155,7 @@ static u64 until(u64 n, int way, u64 ns)
 int main(int count, char **word)
 {
     @autoreleasepool {
+        programs();
         if (count > 2 && !strcmp(word[1], "begin")) {       // which way comes first
             now += (u64)atoi(word[2]) * 1000000;
             submission(1, 0, 0);

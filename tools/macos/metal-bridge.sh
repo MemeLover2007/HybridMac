@@ -1884,10 +1884,13 @@ static int nb_schalter(void)
     if (on < 0) { const char *e = getenv("WINMAC_M4_RT_NEBEN"); on = (e && e[0]) ? atoi(e) : 0; if (on < 1 && nq_schalter() > 0) on = 1; }
     return on;
 }
+// Whether anybody asks which programs trace rays: this, ray-start.h, or WINMAC_M4_TURNS=2, which holds every order for one with rays where nothing is known of its programs.
+static int hg_turns_on(void);                       // handoff-gate.h
+static int nb_gefragt(void) { return nb_schalter() || rs_watch() || hg_turns_on() > 1; }
 // The converter's reflection of a program (the last lines of convert_as).
 static void nb_programm(NSString *json)
 {
-    if (!nb_schalter() && !rs_watch()) return;
+    if (!nb_gefragt()) return;
     nb_tl = json && [json containsString:@"\"UsesRayQuery\":false"] && [json containsString:@"\"UsesTraceRay\":false"];
     if (nb_schalter() && !nb_tl && !(json && [json containsString:@"\"ShaderType\":\"Compute\""]) && !atomic_exchange(&nb_zeichen, 1))
         fprintf(stderr, "winmac_metal: WINMAC_M4_RT_NEBEN: off from here on, a drawing program traces rays (or says nothing about it)\n");
@@ -1895,7 +1898,7 @@ static void nb_programm(NSString *json)
 // The bridge's own Metal source for a program (native shaders): nothing in it that could name a structure.
 static void nb_quelltext(NSString *s)
 {
-    if (nb_schalter() || rs_watch()) nb_tl = s && ![s containsString:@"acceleration_structure"] && ![s containsString:@"intersect"] && ![s containsString:@"raytracing"];
+    if (nb_gefragt()) nb_tl = s && ![s containsString:@"acceleration_structure"] && ![s containsString:@"intersect"] && ![s containsString:@"raytracing"];
 }
 static void nb_pipe_neu(id pipeline)
 {

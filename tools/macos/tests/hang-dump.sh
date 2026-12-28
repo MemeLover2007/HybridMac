@@ -27,6 +27,7 @@ done
 #include <pthread.h>
 #include <stdatomic.h>
 #include <sys/mman.h>
+#include <sys/resource.h>
 #include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
@@ -67,6 +68,7 @@ OBJC
     cat "$root/tools/metal/bridge/order-programs.h"
     sed -n '/^struct m4_cb_blackbox {/,/^static uint32_t m4_cb_bb_ring/p; /^static inline void m4_bb_note_[cr]s/,/^}/p' "$bridge"
     sed -n '/^enum { VA_RECHNEN, /p; /^static u64 va_n\[4\]/p' "$bridge"
+    cat "$root/tools/metal/bridge/group-counts.h"
     cat "$root/tools/metal/bridge/hang-dump.h"
     cat <<'OBJC'
 static char *text;                                      // the file that was read last
@@ -275,7 +277,8 @@ static void hangs(void)
     SAYS(" | 4 4 1 | 0 (0) parted | good 8: 1 1 1 | "); SAYS(" | groups 8 1 1 | 8 8 1 | 0 (0) | good 9: 8 1 1 | "); SAYS(" | groups 40 1 1 | 8 8 1 | 0 (0) | good 41: 40 1 1 | ");
     SAYS("\ncall 1500 | "); SAYS("dispatch told 6499 1 1 cut 77 78 79 at "); SAYS(" | good 1500: 1 1 1 | ");
     SAYS(" | " P "1032 | draw told 5003 1 1 1 cut 77 78 79 80 at "); SAYS("indexed draw told 5004 1 1 1 5005 cut 77 78 79 80 81 at "); SAYS(", 3 records of 16 bytes, count "); SAYS("; 5005 1 1 1 5006; 5006 1 1 1 5007");
-    SAYS_NOT("told ?");
+    SAYS_NOT("told ?"); SAYS("\nof these numbers, 0 are more than anybody can mean "); SAYS_NOT("GARBAGE");
+    SAYS("\n== beside this file: .stream, its commands, .pages, the memory around the numbers\n");
     SAYS(" row"); SAYS(" parted"); SAYS("draws 1 to 6: " P "1032\n");
     SAYS_F("== the last order like it that went well: submission %llu, part 3 (kind 4), picture 0, 100 %% of the programs are the same, it took 3.000 ms; its numbers were read when it was over\n", number - 2);
     assert(count("\ngood ") == 1502);
@@ -299,7 +302,7 @@ static void hangs(void)
     wait_ms(330);
     get(number, ".txt");
     assert(count(": not over for ") == 2);
-    SAYS("== what memory tells now: 1127 calls, "); SAYS("told 4000000000 1 1 cut 77 78 79, before 6001 1 1 cut 77 78 79\n");
+    SAYS("== what memory tells now: 1127 calls, "); SAYS("told 4000000000 1 1 GARBAGE cut 77 78 79, before 6001 1 1 cut 77 78 79\n"); assert(count("GARBAGE cut") == 1);
     wait_ms(1500);
     get(number, ".txt");
     assert(count(": not over for ") == 3 && count("== settings") == 1);
@@ -312,7 +315,7 @@ static void hangs(void)
     get(number, ".txt");
     SAYS_F("==== submission %llu, part 3, main queue: LOST, error 1, inner 3, hang ==== ", number);
     const char *const end = strstr(text, "LOST, error 1");
-    assert(strstr(end, "it ran on the GPU for 2") && strstr(end, "== what memory tells now: 1127 calls, ") && strstr(end, "told 4000000000 1 1 cut 77 78 79, before 6001"));
+    assert(strstr(end, "it ran on the GPU for 2") && strstr(end, "== what memory tells now: 1127 calls, ") && strstr(end, "told 4000000000 1 1 GARBAGE cut 77 78 79, before 6001"));
     assert(strstr(end, "told ? cut 77 78 79, before 6025 1 1 cut 77 78 79\n") && strstr(end, "\ncall 1502 told 5004 1 1 1 5005 cut"));       // all of them once more
     assert(strstr(end, "| 4 | ERROR 1, inner 3, hang | ") && strstr(end, "3 of their 6 time marks are there, the last one is number 3;"));
     assert(have(number, "-after.pages") && !have(number + 1, ".txt"));
@@ -330,12 +333,17 @@ static void hangs(void)
     SAYS_NOT("LOST");
 
     // Lost before anybody noticed: the one file has it all. Then macOS runs nothing more: the first three of those say enough.
+    const uint32_t was[2] = { memory[4 * 4], memory[4 * 5 + 1] };
+    memory[4 * 4] = 0xffff0001u;                        // the indexed draw takes this one
+    memory[4 * 5 + 1] = 70000;                          // and a call that calculates this one
     struct made quick = frame(60, 0x2000, 4);
     over(quick, tl_now(), tl_now() + .035, lost(11), 0);
     hd_finish();                                        // the process is ended right after this
     get(submission, ".txt");
     SAYS("LOST, error 1, inner 11, page fault"); SAYS("it ran on the GPU for 35.000 ms"); SAYS("== settings"); SAYS("\ncall 62 | "); SAYS("\ngood 62 | "); SAYS("4 of their 6 time marks are there, the last one is number 4;");
     assert(have(submission, ".stream") && have(submission, ".pages") && count("====") == 2);
+    SAYS("indexed draw told 4294901761 1 1 1 "); SAYS(" 70000 1 GARBAGE cut 77 78 79"); SAYS_F("\nof these numbers, %d are more than anybody can mean ", count(" GARBAGE")); assert(count(" GARBAGE") >= 2);
+    memory[4 * 4] = was[0]; memory[4 * 5 + 1] = was[1];
     struct made played = frame(60, 0x2000, 6);
     over(played, tl_now(), tl_now() + .004, nil, 1);
     wait_ms(80);
@@ -362,7 +370,7 @@ static void hangs(void)
     wait_ms(230);
     get(submission, ".txt");
     SAYS("6 of their 6 time marks are there, the last one is number 6 so far"); SAYS("its work is done, and only the word of macOS about it is missing"); SAYS_NOT("begun and not known");
-    assert(!have(submission, ".stream") && !have(submission, ".pages"));
+    assert(!have(submission, ".stream") && !have(submission, ".pages")); SAYS("\n== beside this file: nothing yet, behind the first 20 files only an order that stands for longer ");
     wait_ms(400);
     assert(have(submission, ".stream") && have(submission, ".pages"));
     over(silent, silent.at, tl_now(), nil, 0);
@@ -478,6 +486,20 @@ int main(int argc, char **argv)
             puts("ok, off");
             return 0;
         }
+        if (!strcmp(argv[argc - 1], "elsewhere")) {     // the folder it is told cannot be written to
+            const int none = argc > 2;                  // and no other either
+            if (none) setrlimit(RLIMIT_NOFILE, &(struct rlimit){ 3, 3 });
+            hd_begin((u64)(uintptr_t)w, 1);
+            assert(none ? !hd_is && !hd_work : hd_is == 1);
+            if (none) return 0;
+            dir = hd_dir;
+            struct made m = frame(60, 0x1000, 6);
+            over(m, tl_now(), tl_now() + .003, lost(3), 0);
+            hd_finish();
+            assert(have(submission, ".txt") && have(submission, ".stream") && have(submission, ".pages"));
+            puts(hd_dir);
+            return 0;
+        }
         if (!strcmp(argv[argc - 1], "quick")) {
             took(200, 0);
             const double without = took(4000, 0);
@@ -506,4 +528,12 @@ export WINMAC_M4_PLAIN=7 WINMAC_A_FOLDER=/folder/somebody/x 'WINMAC_ANOTHER_FOLD
 WINMAC_M4_DUMP_DIR="$tmp/out" "$tmp/check" 2>"$tmp/said" || { tail -3 "$tmp/said"; exit 1; }
 rm -f "$tmp"/out/hang-*
 WINMAC_M4_DUMP_DIR="Z:$(printf %s "$tmp/out" | tr / '\\')" "$tmp/quick" "$tmp/out" quick 2>"$tmp/said" || { tail -3 "$tmp/said"; exit 1; }
-WINMAC_M4_DUMP_DIR="$tmp/check.m" "$tmp/check" off 2>&1 | tail -1      # a folder that cannot be written to turns it off
+# A folder that cannot be written to: the files go to a new one among the temporary files, and the log says why and where. Without that one it is off, and leaves nothing behind.
+there="$(WINMAC_M4_DUMP_DIR="$tmp/check.m" "$tmp/quick" elsewhere 2>"$tmp/said")" || { tail -3 "$tmp/said"; exit 1; }
+case "$there" in "$(getconf DARWIN_USER_TEMP_DIR)"winmac-hangs-*) rm -f "$there"/hang-*; rmdir "$there" ;; *) echo "not among the temporary files: $there"; exit 1 ;; esac
+said() { grep -qF "$1" "$tmp/said" || { echo "the log does not say: $1"; tail -3 "$tmp/said"; exit 1; }; }
+said "nothing can be written to the folder it names (Not a directory). The launcher lets the game write to few places. This is one of them, and the files go there: $there"
+WINMAC_M4_DUMP_DIR="$tmp/check.m" "$tmp/quick" none elsewhere 2>"$tmp/said" || { tail -3 "$tmp/said"; exit 1; }
+said "nothing can be written to the folder it names (Too many open files), nor to one for temporary files (Too many open files): off"
+[ -z "$(find "$(getconf DARWIN_USER_TEMP_DIR)" -maxdepth 1 -name 'winmac-hangs-*' -newer "$tmp/check.m" 2>/dev/null)" ] || { echo "an empty folder is left behind"; exit 1; }
+echo "ok, a folder that cannot be written to"

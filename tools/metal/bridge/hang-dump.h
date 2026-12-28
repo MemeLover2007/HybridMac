@@ -5,7 +5,8 @@
 // second for another queue that has nothing left to do), and once more when it is lost, or done after all. In it: the settings; every compute call in its order, with its program, its groups and the barriers ahead of it; the
 // numbers that memory told the indirect ones, read while the GPU stands and again afterwards; the same of the last order like it that went well; the orders of all queues in the three seconds before;
 // and every pass with its time marks (WINMAC_M4_PASS_PROFILE). Beside it hang-<submission>.stream, the commands of the submission as the title's side handed them over, and .pages, the memory around
-// those numbers: pieces of an address for the GPU, a length and so many bytes. Both are the title's own data, so they are not for everybody.
+// those numbers: pieces of an address for the GPU, a length and so many bytes. Both are the title's own data, so they are not for everybody. If the folder cannot be written to, a new one
+// among the temporary files takes them, and the log says where.
 // A thread of its own writes it, and it is on the disk before anything else is done, because the Mac may be the next to stop. One folder for one session: submissions begin at 1 in each.
 // Nothing that the GPU does is changed. What it costs the processor says tools/macos/tests/hang-dump.sh.
 enum { HD_RING = 64, HD_PAST = 2048, HD_FILES = 100, HD_WHOLE = 20, HD_PAGE = 4096, HD_PAGES = 4096, HD_DIRECT = 255 };
@@ -17,7 +18,7 @@ static const uint32_t hd_due[4] = { 150, 500, 2000, 5000 };                     
 struct hd_call {
     const uint8_t *here, *cut, *count;              // for the processor: where memory tells it how much to do, where the bridge's own program put that after its check, and how many records there are
     u64 there, program;                             // the first of these for the GPU; the pipeline
-    uint32_t word, encoder, pass, groups[3], threads[3], stride, records, data, bytes;
+    uint32_t word, encoder, pass, groups[3], threads[3], stride, records, data, bytes;      // groups: of one that memory tells, the first is how wide it may be told to run
     uint16_t barriers, alias;                       // in its encoder since the call before, and those of them with the alias option
     uint8_t kind, row, parted;                      // HD_DIRECT, or the kind of K_INDIRECT; it waited as the first of a row (indirect-row.h); its encoder was parted right ahead of it
 };
@@ -151,6 +152,7 @@ static void hd_told(u64 word, const u64 *o, const struct m4_cb_blackbox *b, int 
         c->count = count ? count + o[6] : NULL;
     }
     c->cut = cut;
+    if (compute) c->groups[0] = (uint32_t)o[7];
     c->stride = (uint32_t)o[3];
     c->records = (uint32_t)o[4];
     if (compute || o[0] == 3) for (int i = 0; i < 3; i++) c->threads[i] = (uint32_t)o[(compute ? 13 : 8) + i];
@@ -438,6 +440,11 @@ static void hd_settings(struct hd_text *t, u64 picture)
     }
 }
 static void hd_number_text(struct hd_text *t, const uint32_t *is, int kind) { for (int i = 0; i < hd_size(kind); i++) hd_put(t, i ? " %u" : "%u", is[i]); }
+// More than anybody means: groups by the rules of the clamp, a draw with more vertices than a chip gets through in a frame.
+static int hd_garbage(const uint32_t *is, const struct hd_call *k)
+{
+    return k->kind == 2 ? gc_garbage(is, k->groups[0]) : k->kind == 3 ? (double)is[0] * is[1] * is[2] > 1 << 22 : (double)is[0] * is[1] > 1 << 28;
+}
 static const char *const hd_kind[7] = { "draw", "indexed draw", "dispatch", "mesh draw", "geometry draw", "indexed geometry draw", "draw 6" };
 // The k-th call of the same program in the order that went well, for each call of `l`: its place there + 1, 0: it has none.
 static uint32_t *hd_pairs(const struct hd_list *l, const struct hd_list *good)
@@ -455,6 +462,7 @@ static void hd_calls(struct hd_text *t, struct hd_case *c)
     const struct hd_list *const l = &c->o.list;
     uint32_t *const pair = hd_pairs(l, &c->good.list);
     char name[40];
+    uint32_t garbage = 0;
     hd_put(t, "== the calls that calculate, and the draws memory tells how much, in their order: %u, %u of them behind a wait of a row, %u without room\n"
               "number | word of the stream | pass | encoder of its kind | program | groups, or what memory told and what was left of it after the check | threads | barriers ahead in the encoder (with alias), "
               "row: waited as the first of a row, parted: the encoder was parted ahead of it | the same call in the good order | constants\n", l->n, l->rows, l->lost);
@@ -466,6 +474,7 @@ static void hd_calls(struct hd_text *t, struct hd_case *c)
             const struct hd_number *const n = c->now ? &c->now[i] : NULL;
             hd_put(t, "%s told ", hd_kind[k->kind < 7 ? k->kind : 6]);
             if (n && n->got & 1) hd_number_text(t, n->is, k->kind); else hd_put(t, "?");
+            if (n && n->got & 1 && hd_garbage(n->is, k)) { hd_put(t, " GARBAGE"); garbage++; }
             if (k->cut) { hd_put(t, " cut "); if (n && n->got & 2) hd_number_text(t, n->cut, k->kind); else hd_put(t, "?"); }
             hd_put(t, " at 0x%llx", (unsigned long long)k->there);
             if (k->records != 1 || k->count) hd_put(t, ", %u records of %u bytes", k->records, k->stride);
@@ -475,6 +484,7 @@ static void hd_calls(struct hd_text *t, struct hd_case *c)
                 if (!hd_words(&c->mem, k->here ? k->here + (size_t)r * k->stride : NULL, k->there + (u64)r * k->stride, more, hd_size(k->kind))) { hd_put(t, "; ?"); break; }
                 hd_put(t, "; ");
                 hd_number_text(t, more, k->kind);
+                if (hd_garbage(more, k)) { hd_put(t, " GARBAGE"); garbage++; }
             }
             if (k->records > 4096) hd_put(t, "; and %u more", k->records - 4096);
         }
@@ -491,6 +501,7 @@ static void hd_calls(struct hd_text *t, struct hd_case *c)
         for (uint32_t b = 0; b < k->bytes && k->data + b < l->used; b++) hd_put(t, "%02x", l->data[k->data + b]);
         hd_put(t, "\n");
     }
+    hd_put(t, "of these numbers, %u are more than anybody can mean (the word garbage in capitals marks them)\n", garbage);
     free(pair);
 }
 // The numbers once more. `old`: as they were at the first look.
@@ -511,6 +522,7 @@ static void hd_again(struct hd_text *t, const struct hd_case *c, int all)
         if (!all && !other) continue;
         hd_put(t, "call %u told ", i + 1);
         if (c->now[i].got & 1) hd_number_text(t, c->now[i].is, k->kind); else hd_put(t, "?");
+        if (c->now[i].got & 1 && hd_garbage(c->now[i].is, k)) hd_put(t, " GARBAGE");
         if (k->cut) { hd_put(t, " cut "); if (c->now[i].got & 2) hd_number_text(t, c->now[i].cut, k->kind); else hd_put(t, "?"); }
         if (other) { hd_put(t, ", before "); if (old[i].got & 1) hd_number_text(t, old[i].is, k->kind); else hd_put(t, "?"); if (k->cut && old[i].got & 2) { hd_put(t, " cut "); hd_number_text(t, old[i].cut, k->kind); } }
         hd_put(t, "\n");
@@ -695,6 +707,9 @@ static void hd_write(struct hd_case *c) API_AVAILABLE(macos(26.0))
     // What needs Metal comes last, when all else is on the disk.
     if (c->why < HD_LOST) c->marks = hd_marks_open(b->marken - 1, o->nr);
     hd_passes(&t, c);
+    if (first && !c->whole) hd_put(&t, "== beside this file: nothing yet, behind the first %d files only an order that stands for longer gets its commands and the memory there\n", HD_WHOLE);
+    else if (first) hd_put(&t, "== beside this file: %s, %s\n", c->stream ? ".stream, its commands" : "no .stream, its commands were not kept",
+                           c->mem.n ? ".pages, the memory around the numbers" : "no .pages, for memory told this order nothing");
     if (there) hd_save(o->submission, ".txt", t.s, t.n, 1);
     if (c->stream) hd_save(o->submission, ".stream", c->stream, c->words * sizeof(u64), 0);
     if (c->whole) hd_pages(c, ".pages");
@@ -823,6 +838,23 @@ static void *hd_thread(void *arg) API_AVAILABLE(macos(26.0))
     }
     return NULL;
 }
+// Why nothing can be written to the folder `dir`, 0: it can. Tried and not asked, for the launcher's fence is no matter of rights.
+static int hd_refused(const char *dir)
+{
+    char path[1200];
+    const int ours = !mkdir(dir, 0755);
+    if (!ours && errno != EEXIST) return errno;
+    snprintf(path, sizeof path, "%s/hang-try-%d", dir, getpid());
+    const int fd = open(path, O_WRONLY | O_CREAT | O_EXCL, 0600);
+    if (fd < 0) {
+        const int why = errno;
+        if (ours) rmdir(dir);
+        return why;
+    }
+    close(fd);
+    unlink(path);
+    return 0;
+}
 static void hd_start(void)                          // submit_lock held
 {
     const char *const e = getenv("WINMAC_M4_DUMP_DIR");
@@ -831,13 +863,23 @@ static void hd_start(void)                          // submit_lock held
     if (!hf_an()) { fprintf(stderr, "winmac_metal: WINMAC_M4_DUMP_DIR: off, it needs WINMAC_M4_FLUG=1 or WINMAC_M4_NOTBREMSE\n"); return; }
     if (@available(macOS 26.0, *)) {
         static char dir[1024];
-        struct stat is;
         pthread_t th;
         // The title's side writes it as Z:\folder.
         snprintf(dir, sizeof dir, "%s", (e[0] | 32) == 'z' && e[1] == ':' ? e + 2 : e);
         for (char *p = dir; *p; p++) if (*p == '\\') *p = '/';
-        mkdir(dir, 0755);
-        if (stat(dir, &is) || !S_ISDIR(is.st_mode) || access(dir, W_OK)) { fprintf(stderr, "winmac_metal: WINMAC_M4_DUMP_DIR: off, nothing can be written there\n"); return; }
+        const int why = hd_refused(dir);
+        if (why) {
+            // The launcher lets the game write to few places, and the folder for temporary files is one. For somebody who has a single try, another folder is better than none.
+            const size_t n = confstr(_CS_DARWIN_USER_TEMP_DIR, dir, sizeof dir);
+            int still = !n || n + 32 > sizeof dir ? ENAMETOOLONG : 0;
+            if (!still) {
+                snprintf(dir + n - 1, sizeof dir - (n - 1), "winmac-hangs-%d", getpid());
+                still = hd_refused(dir);
+            }
+            fprintf(stderr, "winmac_metal: WINMAC_M4_DUMP_DIR: nothing can be written to the folder it names (%s)", strerror(why));
+            if (still) { fprintf(stderr, ", nor to one for temporary files (%s): off\n", strerror(still)); return; }
+            fprintf(stderr, ". The launcher lets the game write to few places. This is one of them, and the files go there: %s\n", dir);
+        }
         hd_dir = dir;
         hd_born = tl_now();
         hd_work = dispatch_semaphore_create(0);

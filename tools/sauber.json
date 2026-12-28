@@ -67,6 +67,10 @@
   }
  },
  "shader_lines": {
+  "crates/winmac-gpu/src/small_program.rs": {
+   "sum": "14c52f099523",
+   "why": "what goes into and comes out of the made-up pixel programs of our tests: a place, two numbers and a colour"
+  },
   "tools/macos/metal-bridge.sh": {
    "sum": "eac3890bfb5c 4492d3784e50 b1bbde7d0da4 0bda1209001c",
    "why": "helper programs of the layer itself: the small notice, the overlay, clears, clamps, the present step, indices and positions for ray tracing"

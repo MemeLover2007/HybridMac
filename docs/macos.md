@@ -273,6 +273,27 @@ Taking turns alone cost about 6 s of a 7.4 s world frame on an M2 Pro, almost al
 
 `WINMAC_ATOMIC_UMAX=1` (opt-in, only with the rounds) uses what the prepasses' one operation is: a glc-clear `umax` needs no old value and the maximum is associative, so the wave first folds each texel's lanes to their maximum key, in registers, and one representative per group runs the rounds and the turns. A wave whose lanes meet on one texel locks once instead of 32 times. A glc-set `umax` reads its old value, so it keeps the general form. The result is exact: the representative applies the group's maximum key, which equals every member's contribution in any order. The cost was never lanes waiting on locks but the serialized sections themselves, which the reduction cuts at every shape, ties included.
 
+### 64-bit maxima in raster order (`WINMAC_HAIR_ORDER`)
+
+On the native Metal backend an M3 and later do the 64-bit atomics on images themselves (`WINMAC_HAIR_ATOMIC64`, `winmac-gpu/src/hair_atomic.rs`). An M1 and an M2 take the raster order instead of the locks above. Every Apple GPU can put the fragments of one pixel in order: the second one waits, without turning, until the first is through. So the program can read the texel, compare and write, and no other fragment gets in between. No one gives up, however many layers there are.
+
+`winmac-gpu/src/hair_order.rs` makes such a program from the translation without locks, which `WINMAC_HAIR_ATOMIC64` uses as well. It rewrites the finished DXIL: the image becomes a rasterizer ordered view of two 32-bit numbers, and the atomic becomes a load, a 64-bit comparison and a store behind a branch. Everything else stays, and no other image or buffer gets an order. The translator is not touched, so no translation in the cache changes.
+
+**What the order covers** ([Apple's talk on it](https://developer.apple.com/videos/play/tech-talks/605)): fragments at the same x and y, in the same sample and the same layer, within one render pass. A program keeps its locks where that is not enough:
+
+- It is a compute program, it reads the old value, or it does something else than a minimum or a maximum.
+- It writes another texel than the one it is drawn at.
+- Its pipeline has several samples a pixel, or draws each primitive into a layer of its own.
+- Metal makes no pipeline of it that way.
+
+A lock and an order do not know of each other. So a pipeline that keeps its locks draws in a pass of its own, with a barrier before and after (`MetalPipeline::locks_alone`). Passes wait for each other through the bridge's fences and barriers, and draws and compute programs are never in one encoder.
+
+**What Apple's converter makes of it.** Before each access to an ordered view it writes four bytes through an address, and that address has the raster order group. It takes the address from fragment buffer 5, and its manual asks for address 0 there. So the bridge binds eight zero bytes at 5, once for a Metal 4 queue and at the start of each pass before Metal 4. The switch reaches the runtime and the bridge as one variable, and both have to know it: use the two from the same version.
+
+**Where a fragment waits.** The converter reads that address from a buffer of addresses. Apple's compiler then makes the fragment wait early, often in the first third of the program, and lets the next one go on at the end (seen in what it makes for an M1 and an M2). So a large part of the program is in order, not only the read, the comparison and the write. That is still exact, and mostly it makes no difference: nearly all of these programs have the early depth test and can discard their pixel at the end. Then the compiler lets the fragments of one pixel run one after the other from the first instruction on, with locks as well. With locks they waited for other pixels: 65,536 locks serve all texels of all images.
+
+The log says `WINMAC_HAIR_ORDER: 64-bit minima and maxima on images in the GPU's raster order, not by locks` once, with `on=true` or `on=false`, and later `WINMAC_HAIR_ORDER: programs with 64-bit image atomics` with how many go in order (`in_order`), how many keep their locks (`with_locks`), and how many pipelines keep them although their program goes in order elsewhere (`pipelines_with_locks`). Each program and pipeline that keeps its locks has a line of its own that says why.
+
 ### Host view heaps are filled with other threads' submissions held off
 
 Under Wine on D3DMetal, a list that one thread submits while another thread fills a new host view heap can lose its views: its shaders' writes are dropped and its reads give zeros, whatever heap the list binds. Each host view heap has 2,359,296 slots, and `HostHeap::fill_null` makes every one null with 36 copies of 65,536 null views, which takes 30 to 50 ms on an M5 Pro.

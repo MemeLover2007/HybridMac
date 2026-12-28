@@ -276,6 +276,7 @@ mod group_order;
 // GPU's own texture atomics, not by our locks.
 #[cfg(any(windows, test))]
 mod hair_atomic;
+mod hair_order;
 // mac (`WINMAC_METAL_ATOMIC_LAYERS`): the GPU's atomics on 32-bit textures in every slice and level.
 #[cfg(any(windows, test))]
 mod atomic_layers;

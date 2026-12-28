@@ -106,3 +106,74 @@ pub(crate) fn arguments(slot: u32) -> Vec<u8> {
     words[TABLE as usize] = slot * SLOT;
     words.iter().flat_map(|w| w.to_le_bytes()).collect()
 }
+
+/// A console container (a `DXIL` part) of `words`, a wave32 pixel program, for tests: the pixel's place and depth in v0 to v2,
+/// two whole numbers that are one all over a primitive (`attr0.xy`), `uavs` UAVs in the table at user data 4 (root parameter 0),
+/// whose address is in s4, and one colour target.
+#[cfg(test)]
+pub(crate) fn pixel_container(words: &[u32], uavs: u32) -> Vec<u8> {
+    const STAGE: usize = 0x68;
+    const DATA: usize = STAGE + 0x54;
+    const PATCHES: usize = DATA + 0x14c;
+    let le = |w: &[u32]| w.iter().flat_map(|x| x.to_le_bytes()).collect::<Vec<u8>>();
+    let mut blob = vec![0u8; PATCHES + 8 * 404];
+    let mut put = |at: usize, v: &[u8]| blob[at..at + v.len()].copy_from_slice(v);
+    // Six kinds of programs, and only a pixel one of them.
+    put(0, &6u64.to_le_bytes());
+    for at in [0x08, 0x10, 0x18, 0x20, 0x28, 0x48, 0x60] {
+        put(at, &0xDEAD_BEEF_DEAD_BEEFu64.to_le_bytes());
+    }
+    put(0x30, &(STAGE as u64).to_le_bytes());
+    // Its code lies behind the two tables: the table's address in one SGPR, then what is read through it.
+    let tables = PATCHES + 8 * 404;
+    let code = tables + 20 + 20 * uavs as usize;
+    put(STAGE, &le(&[code as u32, 0, 4 * words.len() as u32, 0, 0, 1 << 5]));
+    put(STAGE + 0x28, &le(&[tables as u32, 0, tables as u32 + 20, 0, 1, uavs]));
+    put(STAGE + 0x50, &le(&[16 | 24 << 20]));
+    // The attribute: of no special meaning, row 1, two channels, the same all over.
+    put(DATA + 0x24, &[6, 1, 3, 0, 0, 1, 0, 1]);
+    put(DATA + 0x124, &le(&[1]));
+    // The place in x, y and z. No export patches.
+    put(DATA + 0x134, &le(&[7 << 8]));
+    for target in 0..8 {
+        put(PATCHES + 404 * target, &le(&[u32::MAX]));
+    }
+    blob.extend(le(&[3, 0, 1, 0, 4]));
+    for i in 0..uavs {
+        blob.extend(le(&[3 | 3 << 8, 8 * i, i, 0, 8 | 4 << 8]));
+    }
+    blob.extend(le(words));
+
+    let packed = |magic: &[u8; 4], head: &[u32], data: &[u8]| [&magic[..], &le(head), data].concat();
+    let native = packed(b"FSSM", &[0x101, blob.len() as u32, 0], &blob);
+    let stream = miniz_oxide::deflate::compress_to_vec_zlib(&native, 6);
+    let native = packed(b"XBCH", &[3, stream.len() as u32, 0, native.len() as u32, 0], &stream);
+    let mut program = vec![0u8; 0x18];
+    program.extend(packed(b"XDAT", &[1, 0x24, 0x0d, 0x30, native.len() as u32], &native));
+
+    // A signature: rows of name, index, meaning, type, register and channels, then the names.
+    let signature = |rows: &[(&str, [u32; 5])]| {
+        let mut names = 8 + 32 * rows.len() as u32;
+        let mut out = le(&[rows.len() as u32, 8]);
+        for (name, [index, meaning, ty, register, channels]) in rows {
+            out.extend(le(&[0, names, *index, *meaning, *ty, *register, *channels, 0]));
+            names += name.len() as u32 + 1;
+        }
+        rows.iter().for_each(|(name, _)| out.extend(name.bytes().chain([0])));
+        out.resize(out.len().next_multiple_of(4), 0);
+        out
+    };
+    let inputs = signature(&[("SV_Position", [0, 1, 3, 0, 0x070F]), ("NUMBERS", [0, 0, 1, 1, 0x0303])]);
+    let outputs = signature(&[("SV_Target", [0, 64, 3, 0, 0x000F])]);
+    let parts: [(&[u8; 4], &[u8]); 3] = [(b"ISG1", &inputs), (b"OSG1", &outputs), (b"DXIL", &program)];
+    let begin = 32 + 4 * parts.len();
+    let length = begin + parts.iter().map(|p| 8 + p.1.len()).sum::<usize>();
+    let mut out = packed(b"DXBC", &[0, 0, 0, 0, 1, length as u32, parts.len() as u32], &[]);
+    let mut at = begin;
+    for (_, data) in &parts {
+        out.extend(le(&[at as u32]));
+        at += 8 + data.len();
+    }
+    parts.iter().for_each(|(name, data)| out.extend(packed(name, &[data.len() as u32], data)));
+    out
+}

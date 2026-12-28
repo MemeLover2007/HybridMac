@@ -40,6 +40,8 @@ pub(crate) struct Pending {
     /// others ([`fitting`]).
     formats: Option<Formats>,
     others: Mutex<Vec<(Formats, Arc<Pending>)>>,
+    /// Made again for one whose draws have a pass of their own (`MetalPipeline::locks_alone`).
+    locks: bool,
     queued: AtomicBool,
     /// Whether it went into the queue of pipelines a draw waits for, and
     /// whether a worker took it (it may be in both queues).
@@ -96,6 +98,7 @@ impl Pending {
             graphics,
             formats: None,
             others: Mutex::new(Vec::new()),
+            locks: false,
             queued: AtomicBool::new(false),
             now: AtomicBool::new(false),
             taken: AtomicBool::new(false),
@@ -123,7 +126,7 @@ impl Pending {
             let (started, cpu) = (Instant::now(), super::thread_cpu());
             if crate::metal::on() {
                 let made = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    super::metal::MetalPipeline::new(&self.shaders, self.graphics.as_deref(), self.formats)
+                    super::metal::MetalPipeline::new(&self.shaders, self.graphics.as_deref(), self.formats, self.locks)
                 })) {
                     Ok(m) => m,
                     Err(e) => {
@@ -363,7 +366,8 @@ pub(crate) fn fitting(p: &Pending, formats: Formats) -> Option<crate::metal::Han
     let known = others.iter().find(|(f, _)| *f == formats).map(|(_, other)| other.clone());
     let other = known.unwrap_or_else(|| {
         let other = Pending::new(p.shaders.clone(), p.graphics.clone(), &[]);
-        let other = Arc::new(Pending { formats: Some(formats), ..other });
+        let locks = p.metal.get().and_then(Option::as_ref).is_some_and(|m| m.locks_alone);
+        let other = Arc::new(Pending { formats: Some(formats), locks, ..other });
         others.push((formats, other.clone()));
         other
     });
@@ -731,6 +735,19 @@ mod tests {
             std::thread::yield_now();
         }
         assert!(matches!(p.made.get(), Some(None)));
+    }
+
+    /// One made again has locks where the first one has them, and none where that one goes in order: lists ask only the
+    /// first whether its draws need a pass of their own.
+    #[test]
+    fn a_pipeline_is_made_again_with_the_same_kind_of_program() {
+        for locks in [false, true] {
+            let mut first = crate::pipeline::metal::MetalPipeline::for_test(false, Vec::new(), Vec::new());
+            first.locks_alone = locks;
+            let p = Pending::for_test(first);
+            let _ = fitting(&p, 92);
+            assert_eq!(p.others.lock().unwrap().iter().map(|(_, o)| o.locks).collect::<Vec<_>>(), [locks]);
+        }
     }
 
     /// A pipeline is made again once for each set of colour formats, and those go when it goes.

@@ -3308,6 +3308,18 @@ static id<MTL4CommandQueue> m4_new_queue_with_qos(const char *label) API_AVAILAB
     return [device newMTL4CommandQueue];
 }
 
+// WINMAC_HAIR_ORDER: pixel programs whose 64-bit image atomics go in the GPU's raster order (crates/winmac-gpu/src/hair_order.rs). Metal's converter orders them by a word that
+// every fragment writes, and takes its address from fragment buffer 5. Apple's converter manual asks for address 0 there: nothing is written, the order is kept all the same.
+// Bound with the switch alone: without it nothing is at 5, as ever.
+static int hair_order_on(void)
+{
+    static int on = -1;
+    if (on < 0) { const char *e = getenv("WINMAC_HAIR_ORDER"); on = e && !strcmp(e, "1"); }
+    return on;
+}
+static const u64 HAIR_ORDER_NONE = 0;
+enum { HAIR_ORDER_AT = 5 };
+
 static void metal4_init_impl(void) API_AVAILABLE(macos(26.0))
 {
     if (!device || !residency || m4_queue) return;
@@ -3424,6 +3436,12 @@ static void metal4_init_impl(void) API_AVAILABLE(macos(26.0))
     m4_arg_c = ac;
     m4_arg_v = av;
     m4_arg_f = af;
+    if (hair_order_on()) {
+        static id<MTLBuffer> none;                      // for the whole run, and no draw binds anything else there
+        none = [device newBufferWithBytes:&HAIR_ORDER_NONE length:sizeof HAIR_ORDER_NONE options:MTLResourceStorageModeShared | MTLResourceHazardTrackingModeUntracked];
+        if (none) { make_resident(none); [m4_arg_f setAddress:none.gpuAddress atIndex:HAIR_ORDER_AT]; }
+        else fprintf(stderr, "winmac_metal: WINMAC_HAIR_ORDER=1: no memory for eight bytes\n");
+    }
     m4_arg_m = am;
     m4_arg_o = ao;
     memset(m4_tbl_addr, 0, sizeof(m4_tbl_addr));
@@ -20617,6 +20635,7 @@ static NTSTATUS submit(void *p)
                 if (!render) { ok = 0; break; }
                 RESET_RENDER_CACHE();
                 [render waitForFence:fence beforeStages:ALL_RENDER];
+                if (hair_order_on()) [render setFragmentBytes:&HAIR_ORDER_NONE length:sizeof HAIR_ORDER_NONE atIndex:HAIR_ORDER_AT];
                 pass_w = o[48];
                 pass_h = o[49];
                 break;

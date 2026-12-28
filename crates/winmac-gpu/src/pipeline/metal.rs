@@ -119,8 +119,8 @@ pub(crate) struct MetalPipeline {
     /// The tier (`0`: none) `WINMAC_M4_MID_COMPUTE_OPT` and `WINMAC_M4_IND_COMPUTE_OPT`
     /// know it in (`crate::title_programs::Lists::tiers`).
     pub(crate) mid_no_auto_tier: u8,
-    /// mac (`WINMAC_HAIR_ATOMIC64`): one of its programs keeps its locks for 64-bit image atomics while others
-    /// have none: it draws in passes of its own (`crate::hair_atomic`).
+    /// mac (`WINMAC_HAIR_ATOMIC64`, `WINMAC_HAIR_ORDER`): one of its programs keeps its locks for 64-bit image atomics while
+    /// others have none: it draws in passes of its own (`crate::hair_atomic`, `crate::hair_order`).
     pub(crate) locks_alone: bool,
     /// One of its programs finds title memory through the page table ([`finds_memory`]).
     pub(crate) finds_memory: bool,
@@ -572,11 +572,32 @@ impl MetalPipeline {
     /// A Metal pipeline for one compute shader, or vertex (or mesh) and
     /// pixel shaders with the graphics state `g`; `None` (said once per
     /// reason, counted in [`refused`]) when it cannot be made.
-    /// `formats`: made for these colour targets in place of the state's.
+    /// `formats`: made for these colour targets in place of the state's. `locks`: made again for a pipeline that has
+    /// [`MetalPipeline::locks_alone`]. A list asks only that first one, so this one is of its kind or not made at all.
     pub(crate) fn new(
         shaders: &[Arc<Shader>],
         g: Option<&GraphicsState>,
         formats: Option<Formats>,
+        locks: bool,
+    ) -> Option<MetalPipeline> {
+        let mut no_order = None;
+        let made = Self::made(shaders, g, formats, locks && crate::hair_order::on(), &mut no_order);
+        let Some(why) = no_order else { return made };
+        if formats.is_some() {
+            return None;
+        }
+        crate::hair_order::note_pipeline(shaders, why);
+        Self::made(shaders, g, formats, true, &mut no_order)
+    }
+
+    /// [`MetalPipeline::new`]; with `locks` a pixel program whose 64-bit image atomics go in order has its locks
+    /// (`WINMAC_HAIR_ORDER`, `crate::hair_order`). `no_order`: set, with the reason, if none is made for the order's sake.
+    fn made(
+        shaders: &[Arc<Shader>],
+        g: Option<&GraphicsState>,
+        formats: Option<Formats>,
+        locks: bool,
+        no_order: &mut Option<&'static str>,
     ) -> Option<MetalPipeline> {
         let m = crate::metal::metal()?;
         let find = |stage| shaders.iter().find(|s| s.stage == stage);
@@ -606,6 +627,17 @@ impl MetalPipeline {
         }
         step(|s| s.programs = begun.elapsed());
         let begun = Instant::now();
+        // mac (`WINMAC_HAIR_ORDER`): a pixel program that goes in order, or its form with locks.
+        let in_order = crate::hair_order::on() && stages.iter().any(|(s, _)| crate::hair_order::goes(&s.full_hash));
+        if in_order && locks {
+            for (s, _) in stages.iter_mut().filter(|(s, _)| crate::hair_order::goes(&s.full_hash)) {
+                let Some(with) = super::with_locks(s) else {
+                    return refuse(3, "a stage not translated", shaders);
+                };
+                *s = with;
+            }
+        }
+        let in_order = in_order && !locks;
         // Mesh outputs over Metal's 32 KiB: translated again together with
         // the pixel shader, as the D3D12 path does.
         if let Some(ms) = mesh.filter(|_| super::link_mesh_outputs())
@@ -619,10 +651,11 @@ impl MetalPipeline {
                     || super::mesh_pair_vertex_savings(ms, ps.map(Arc::as_ref)),
                 )
             })
-            && let Some((ms, ps)) = super::translate_linked(ms, find("pixel").map(Arc::as_ref))
         {
-            stages = vec![(ms, Visibility::Mesh)];
-            stages.extend(ps.map(|ps| (ps, Visibility::Pixel)));
+            if let Some((ms, ps)) = super::translate_linked_with(ms, find("pixel").map(Arc::as_ref), locks) {
+                stages = vec![(ms, Visibility::Mesh)];
+                stages.extend(ps.map(|ps| (ps, Visibility::Pixel)));
+            }
         }
         step(|s| s.link = begun.elapsed());
         // `WINMAC_SHADER_REPLACE`: a named program's stage takes its replacement's
@@ -724,6 +757,10 @@ impl MetalPipeline {
         let Some(g) = g else {
             return refuse(2, "a graphics pipeline without its state", shaders);
         };
+        if in_order && let Some(why) = crate::hair_order::why_not(code(0)?, g.samples.Count) {
+            *no_order = Some(why);
+            return None;
+        }
         let Some((inputs, vertex_slots, rect_elems)) = vertex_inputs(&g.inputs) else {
             return refuse(0, "an input layout Metal's vertex fetch cannot read", shaders);
         };
@@ -796,6 +833,12 @@ impl MetalPipeline {
         step(|s| s.metal = started.elapsed());
         let pipeline = match pipeline {
             Ok(p) => p,
+            Err(e) if in_order => {
+                // Not the line below: the shader workshop reads that one, and with its locks it may well be made.
+                tracing::warn!(error = %e, ?shaders, "WINMAC_HAIR_ORDER: Metal makes no pipeline of a pixel program in order");
+                *no_order = Some("Metal refuses it");
+                return None;
+            }
             Err(e) => {
                 tracing::warn!(error = %e, ?shaders, "metal: render pipeline refused");
                 // Why, if its mesh program hands on too much although it was linked, or because it could not be. A line
@@ -870,7 +913,11 @@ impl MetalPipeline {
             raster,
             finds_memory: finds_memory(&layout, &stages),
             layout,
-            locks_alone: stages.iter().any(|(s, _)| crate::hair_atomic::keeps_locks(&s.full_hash)),
+            // `locks`: a program that goes in order elsewhere.
+            locks_alone: locks
+                || stages.iter().any(|(s, _)| {
+                    crate::hair_atomic::keeps_locks(&s.full_hash) || crate::hair_order::keeps_locks(&s.full_hash)
+                }),
             stages,
             geometry: geometry.map(|_| pipeline.threads),
             vertex_slots,

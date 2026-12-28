@@ -545,6 +545,8 @@ pub(crate) struct Recording {
     pass_sref_dirty: bool,
     /// Bitmask of vertex buffer slots already emitted in the open render pass.
     pass_vb_valid: u32,
+    /// `WINMAC_M4_MESH_PASSES`: whether the open pass holds mesh draws or others (`None`: no draw yet).
+    pass_mesh: Option<bool>,
     /// Epoch-validated per-segment wrap & root-view translation caches (cleared
     /// on segment close or `move_epoch` change so every hit is already pinned
     /// in `self.current.pins`).
@@ -598,6 +600,20 @@ fn root_view_note(hash: &str, why: usize, address: u64, len: u64, left: u64) {
         let what = ["no wrap holds it", "its wrap ends first", "null"][why];
         tracing::warn!(hash, address = format_args!("{address:#x}"), len, left, "metal: a root view {what}");
     }
+}
+
+/// Whether mesh draws and others get passes of their own (`crate::mac_switches::mesh_passes`).
+fn mesh_passes() -> bool {
+    #[cfg(test)]
+    if let Some(on) = MESH_PASSES.get() {
+        return on;
+    }
+    crate::mac_switches::mesh_passes()
+}
+
+#[cfg(test)]
+thread_local! {
+    static MESH_PASSES: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
 }
 
 /// Runs `f` with list `this`'s recording for state-only methods (never calls
@@ -1167,6 +1183,7 @@ impl Recording {
         self.pass_blend_dirty = true;
         self.pass_sref_dirty = true;
         self.pass_vb_valid = 0;
+        self.pass_mesh = None;
     }
 
     fn translate_cached(&mut self, va: u64, len: u64) -> Option<crate::metal::memory::Place> {
@@ -1246,6 +1263,24 @@ impl Recording {
             if std::mem::take(&mut self.locks_alone) {
                 self.current.stream.barrier();
             }
+        }
+    }
+
+    /// `WINMAC_M4_MESH_PASSES`: ends the open pass, for a draw of the other kind to go on with the same targets in a pass of
+    /// its own.
+    ///
+    /// Nothing is lost between the two. What the first cleared or discarded was used up when it opened
+    /// ([`Recording::pass_looked`]), so the second loads every target, multisampled ones as they are, and the first stores
+    /// every one: a store is only taken back in the last pass before a discard (`last_pass_stores`). No barrier lies
+    /// between them, and after a pass without one the bridge starts the next behind all of its stages; a barrier here would
+    /// only keep it from working out the counts of both passes' indirect draws at once. Queries do not end with a pass:
+    /// their answers are fixed (`resolve_queries`).
+    fn part_pass(&mut self) {
+        static PARTED: AtomicU64 = AtomicU64::new(0);
+        self.end_pass();
+        let n = PARTED.fetch_add(1, Ordering::Relaxed) + 1;
+        if n.is_power_of_two() {
+            tracing::info!(target: "winmac_gpu::metal", n, frame = crate::frame::current(), "WINMAC_M4_MESH_PASSES: passes parted between mesh draws and others");
         }
     }
 
@@ -3083,11 +3118,17 @@ impl Recording {
         if p.raster.blends && crate::metal::world::on() {
             self.keep_world();
         }
+        // The converter's geometry emulation is a mesh pipeline too.
+        let mesh = p.mesh || p.geometry.is_some();
+        if self.pass_mesh.is_some_and(|open| open != mesh) && mesh_passes() {
+            self.part_pass();
+        }
         if !self.pass() {
             self.stage_args = stages;
             return None;
         }
         self.locks_alone = p.locks_alone;
+        self.pass_mesh = Some(mesh);
         // Prepare any expanded rectangle vertex buffers before writing into stream.
         let mut expanded_slots: Vec<(u32, Handle, u32)> = Vec::new();
         if let Some((rects, first)) = expand {

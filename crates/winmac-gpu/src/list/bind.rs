@@ -788,5 +788,6 @@ mod tests {
     }
 
     include!("bank.rs");
+    include!("mesh_passes.rs");
     include!("targets.rs");
 }

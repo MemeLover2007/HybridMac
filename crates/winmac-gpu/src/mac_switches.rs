@@ -1332,6 +1332,23 @@ pub(crate) fn metal_bounds_off_apple10() -> bool {
     metal_bounds_off_for_family(ir_flags.as_deref(), metal_bounds.as_deref(), gpu_family)
 }
 
+/// `WINMAC_M4_MESH_PASSES=1` (off unless set, on every chip): draws of mesh programs and other draws never share a render
+/// pass. GPUs before family 9 (M1, M2) have no mesh stage: Apple's driver runs mesh programs as compute work beside the
+/// pass. In another project an M1 Pro hung in passes with both kinds, whose mesh programs had a task stage, and no more
+/// with the pass parted where they meet; nobody knows why. Ours have such a stage only for the converter's geometry
+/// programs, so this is a trial for those chips and not known to help. `WINMAC_M4_MERGE_PASS=1` would let the bridge join
+/// the passes again.
+pub(crate) fn mesh_passes() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| {
+        let on = crate::switch::on("WINMAC_M4_MESH_PASSES");
+        if on {
+            tracing::info!("WINMAC_M4_MESH_PASSES: mesh draws and other draws get render passes of their own");
+        }
+        on
+    })
+}
+
 fn m5_wide_window_from(value: Option<&str>, bounds_off: bool) -> u8 {
     let requested = match value.map(str::trim) {
         Some("1" | "on") => 8,

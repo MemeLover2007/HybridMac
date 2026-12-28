@@ -10,12 +10,10 @@ const UNWRITTEN: i32 = 1 << 8;
 #[cfg(winmac_dxc_metal)]
 const REPLACED: i32 = 1 << 9;
 
-/// A title pipeline for targets of these DXGI formats: a triangle over all of them, in the colour of root
-/// parameter 0 (metal/draw-test.hlsl).
+/// The programs that draw one triangle over everything (metal/draw-test.hlsl), with a vertex or with a mesh program, in the
+/// colour of root parameter 0.
 #[cfg(winmac_dxc_metal)]
-fn one_colour(formats: &[i32]) -> This {
-    use windows::Win32::Graphics::Direct3D12::{D3D12_CULL_MODE_NONE, D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE};
-    use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT;
+fn whole_triangle(mesh: bool) -> Vec<Arc<Shader>> {
     let stage = |kind, dxil: &[u8], words: u32| {
         let mut host = bare();
         host.dxil = dxil.to_vec();
@@ -23,10 +21,21 @@ fn one_colour(formats: &[i32]) -> This {
         host.user_data = (0..words).map(word).collect();
         Shader::for_test(kind, Translated { host, packed: None, used: Vec::new(), format: false })
     };
-    let shaders = vec![
-        stage("vertex", include_bytes!(concat!(env!("OUT_DIR"), "/metal-draw-vs.dxil")), 0),
-        stage("pixel", include_bytes!(concat!(env!("OUT_DIR"), "/metal-draw-ps.dxil")), 4),
-    ];
+    let first = if mesh {
+        stage("mesh", include_bytes!(concat!(env!("OUT_DIR"), "/metal-draw-ms.dxil")), 0)
+    } else {
+        stage("vertex", include_bytes!(concat!(env!("OUT_DIR"), "/metal-draw-vs.dxil")), 0)
+    };
+    vec![first, stage("pixel", include_bytes!(concat!(env!("OUT_DIR"), "/metal-draw-ps.dxil")), 4)]
+}
+
+/// A title pipeline for targets of these DXGI formats: a triangle over all of them, in the colour of root
+/// parameter 0.
+#[cfg(winmac_dxc_metal)]
+fn one_colour(formats: &[i32]) -> This {
+    use windows::Win32::Graphics::Direct3D12::{D3D12_CULL_MODE_NONE, D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE};
+    use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT;
+    let shaders = whole_triangle(false);
     let mut state = crate::pipeline::host::GraphicsState::default();
     state.topology = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
     state.rasterizer.CullMode = D3D12_CULL_MODE_NONE;

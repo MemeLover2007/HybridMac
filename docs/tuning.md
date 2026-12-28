@@ -505,6 +505,16 @@ An M5 forgives some mistakes with textures that the chips before it do not. Ther
 | `WINMAC_METAL_VIEW_KINDS` | off | `1`: counts the textures that are of another type than the program is made for, for example flat where it wants an array. Others report that an M1 to M4 loses what is written into such a one; an M5 writes it all the same. The log names each such program once, and every five seconds a line `metal view kinds` has the numbers. It works on every chip, so an M5 can find what is missing on the others. For looking, not for playing: it takes a little processor time, which we have not measured |
 | `WINMAC_METAL_ATOMIC_LAYERS` | on for M1 to M4 | Some programs count or set marks in textures of many layers, for fog, the light of lamps in the air and indirect light. On an M1 to M4 every mark lands in the first layer unless the texture is made for such work. We read that in Apple's drivers and have not measured it, as we have none of these chips. With this the textures are made for it. They take no more memory (asked on an M5 Pro). `0`: as before. `1`: on every chip, for a try on an M5, which does not need it. The log names each texture of this kind once |
 
+### Mesh programs in passes of their own (`WINMAC_M4_MESH_PASSES`)
+
+The game draws most things with mesh programs and some in the older way, from vertices, and both in the same pass. An M1 or M2 has no hardware for mesh programs: Apple's
+driver runs them as calculations beside the pass. In another project an M1 Pro hung in passes with both kinds. With the pass parted where the two meet it ran 13.5 minutes
+without an error, in one session. Nobody knows the cause, and the mesh programs that hung there have a stage most of ours lack.
+
+`1` parts the pass wherever the kind changes. It is off on every chip unless set, and only meant for a try on an M1 or M2 that stands still. **We do not know whether it
+helps:** we have neither. The picture stays as it is, 60 test pictures on an M5 Pro were the same in every pixel, and nothing waits less than before. Each change stores the
+picture and loads it again, which costs time. How much, we have not measured.
+
 ### Measured by turns
 
 One drive of about six minutes on an M5 Pro took each of these out and put it back every 16 pictures, so both sides saw the same road. A minus is time that was saved, `±` is how

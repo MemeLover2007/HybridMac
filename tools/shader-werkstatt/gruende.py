@@ -56,8 +56,8 @@ class Gruende:
         self.alle, self.satz, self.rat, self.hilft = arten.get(self.zeile, SONST)
 
     def kurz(self):
-        """What happened and what to do, in two or three sentences"""
-        return ('%s %s' % (self.satz, KURZ if TOOLKIT in self.rat else self.rat)).strip()
+        """What happened and what to do, in a few sentences"""
+        return ('%s %s' % (self.satz, self.rat.replace(TOOLKIT, KURZ))).strip()
 
     def wortlaut(self):
         """The line itself, short and without the name of the home folder"""

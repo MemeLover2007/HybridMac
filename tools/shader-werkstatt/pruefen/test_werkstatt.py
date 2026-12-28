@@ -1074,6 +1074,8 @@ class Ablauf(unittest.TestCase):
             g = gruende.Gruende(p)
             self.assertEqual((g.alle, g.satz), (alle, satz), text)
             self.assertRegex(g.rat, r'\.$')
+            self.assertEqual(('newest macOS' in g.rat, 'Go to Folder' in g.kurz()), ('newest macOS' in g.kurz(), False))      # der kurze Satz laesst nur den Weg im Finder weg
+            self.assertLess(len(werkstatt.PFLICHT_SETUP % g.kurz()), 260)
         p.write_text(nein % ('dlopen %s/x: y' % Path.home()))
         self.assertEqual(gruende.Gruende(p).wortlaut(), 'dlopen ~/x: y')
         quelle = (REPO/'crates/winmac-gpu/src/pipeline/metal.rs').read_text()+(REPO/'tools/macos/metal-bridge.sh').read_text()+(REPO/'crates/winmac-gpu/src/metal/mod.rs').read_text()

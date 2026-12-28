@@ -59,6 +59,11 @@ impl Turn {
         Turn(how)
     }
 
+    /// Whether this is a fault in the thread's own report.
+    pub(crate) fn inside(&self) -> bool {
+        self.0 == How::Inside
+    }
+
     /// Before the process ends: lets those who wait say what they have to, but for no longer than a second.
     pub(crate) fn let_others() {
         let since = Instant::now();
@@ -108,7 +113,7 @@ mod tests {
         let outer = Turn::take();
         assert_eq!(outer.0, How::Won);
         let inner = Turn::take();
-        assert_eq!(inner.0, How::Inside);
+        assert!(inner.inside());
         drop(inner);
         let other = std::thread::spawn(|| {
             let turn = Turn::take_within(Duration::ZERO);

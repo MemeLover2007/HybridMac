@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 use std::process::Command;
 
-use windows_sys::Win32::Foundation::EXCEPTION_BREAKPOINT;
+use windows_sys::Win32::Foundation::{EXCEPTION_BREAKPOINT, EXCEPTION_ILLEGAL_INSTRUCTION};
 use windows_sys::Win32::System::Diagnostics::Debug::{
     AddVectoredExceptionHandler, EXCEPTION_CONTINUE_EXECUTION, EXCEPTION_CONTINUE_SEARCH,
     EXCEPTION_POINTERS, RaiseException,
@@ -68,47 +68,55 @@ const TEST_TOGETHER: &str = "WINMAC_TEST_FAULT_TOGETHER";
 const THREADS: usize = 3;
 
 /// A fault the thread goes on behind ([`go_on`]). A real instruction: the x86-64 Wine does not come back from a raised exception.
-fn fault() {
+fn fault(code: i32) {
     #[cfg(target_arch = "x86_64")]
     // SAFETY: the handler has the thread go on behind the instruction, which changes nothing.
     unsafe {
-        std::arch::asm!("int3")
+        if code == EXCEPTION_BREAKPOINT { std::arch::asm!("int3") } else { std::arch::asm!("ud2") }
     }
     #[cfg(not(target_arch = "x86_64"))]
     // SAFETY: continuable, and without data.
     unsafe {
-        RaiseException(EXCEPTION_BREAKPOINT as u32, 0, 0, std::ptr::null())
+        RaiseException(code as u32, 0, 0, std::ptr::null())
     }
 }
 
 unsafe extern "system" fn go_on(info: *mut EXCEPTION_POINTERS) -> i32 {
     // SAFETY: the system passes valid exception pointers.
     let (record, context) = unsafe { (&*(*info).ExceptionRecord, &mut *(*info).ContextRecord) };
-    if record.ExceptionCode != EXCEPTION_BREAKPOINT {
-        return EXCEPTION_CONTINUE_SEARCH;
-    }
+    let len = match record.ExceptionCode {
+        EXCEPTION_BREAKPOINT => 1,
+        EXCEPTION_ILLEGAL_INSTRUCTION => 2,
+        _ => return EXCEPTION_CONTINUE_SEARCH,
+    };
     if cfg!(target_arch = "x86_64") {
-        context.Rip = record.ExceptionAddress as u64 + 1;
+        context.Rip = record.ExceptionAddress as u64 + len;
     }
     EXCEPTION_CONTINUE_EXECUTION
 }
 
-/// In the child: three threads that hit a breakpoint in the same moment.
-fn fault_together() {
+/// In the child: three threads that hit a breakpoint in the same moment. How long it took is the last line.
+fn fault_together(state: fn() -> Vec<String>) {
     winmac_loader::report_crashes();
+    winmac_loader::call_witness(winmac_loader::Witness {
+        at: |address| (address >> 32 != 0).then(|| "known above".into()),
+        state,
+    });
     // SAFETY: registered behind the loader's, so asked after it.
     unsafe { assert!(!AddVectoredExceptionHandler(0, Some(go_on)).is_null()) };
     let together = std::sync::Barrier::new(THREADS);
+    let since = std::time::Instant::now();
     std::thread::scope(|s| {
         for i in 0..THREADS {
             let together = &together;
             let work = move || {
                 together.wait();
-                fault();
+                fault(EXCEPTION_BREAKPOINT);
             };
             std::thread::Builder::new().name(format!("worker {i}")).spawn_scoped(s, work).unwrap();
         }
     });
+    eprintln!("took {} ms", since.elapsed().as_millis());
 }
 
 /// What the child that runs `test` said.
@@ -120,21 +128,49 @@ fn said_by_child(test: &str) -> String {
     said
 }
 
-/// Three threads that fault in the same moment: three whole reports, and in none a line of another's.
+/// Three threads that fault in the same moment: three whole reports, each with its thread's number and name, what the layers
+/// above know, and no line of another's in between.
 #[test]
 fn threads_that_fault_together_report_one_after_the_other() {
     if std::env::var_os(TEST_TOGETHER).is_some() {
-        return fault_together();
+        return fault_together(|| vec!["all is well above".into()]);
     }
     let said = said_by_child("threads_that_fault_together_report_one_after_the_other");
     let reports: Vec<&str> = said.split("WinMac: first-chance exception 0x80000003 at ").skip(1).collect();
     assert_eq!(reports.len(), THREADS, "{said}");
+    let mut names = Vec::new();
     for report in reports {
         let lines: Vec<&str> = report.lines().skip(1).filter(|l| l.starts_with("  ")).collect();
         let count = |start: &str| lines.iter().filter(|l| l.starts_with(start)).count();
-        assert_eq!([count("  rax "), count("  r8 "), count("  #0 ")], [1; 3], "{report}");
+        assert_eq!([count("  rax "), count("  r8 "), count("  #0 "), count("  thread "), count("  all is well above")], [1; 5], "{report}");
         // The frames are numbered from 0 on, one after the other.
         let frames = lines.iter().filter(|l| l.starts_with("  #")).enumerate();
         assert!(frames.clone().count() > 1 && frames.clone().all(|(i, l)| l.starts_with(&format!("  #{i:<2} "))), "{report}");
+        let thread = lines.iter().find_map(|l| l.strip_prefix("  thread ")).unwrap();
+        let (number, rest) = thread.split_once(" \"").unwrap();
+        assert!(number.parse::<u32>().is_ok_and(|n| n != 0), "{thread}");
+        let (name, rest) = rest.split_once("\", start ").unwrap();
+        assert!(rest.contains(", last error "), "{thread}");
+        names.push(name.to_owned());
+        assert!(lines.iter().any(|l| l.contains("the host refused no request for memory")), "{report}");
     }
+    names.sort();
+    assert_eq!(names, ["worker 0", "worker 1", "worker 2"]);
+}
+
+/// A fault in a report (here in what a layer above says) is reported too, and nobody waits for the report it broke off.
+#[test]
+fn a_fault_in_a_report_holds_up_nobody() {
+    if std::env::var_os(TEST_TOGETHER).is_some() {
+        return fault_together(|| {
+            fault(EXCEPTION_ILLEGAL_INSTRUCTION);
+            vec!["all is well above".into()]
+        });
+    }
+    let said = said_by_child("a_fault_in_a_report_holds_up_nobody");
+    for (what, times) in [("exception 0x80000003 at ", 1), ("exception 0xc000001d at ", 1), ("  thread ", 1), ("  all is well above", 1)] {
+        assert_eq!(said.matches(what).count(), times * THREADS, "{what}: {said}");
+    }
+    let took = said.lines().rev().find_map(|l| l.strip_prefix("took ")?.strip_suffix(" ms")?.parse::<u32>().ok()).unwrap();
+    assert!(took < 1900, "waited for a turn: {said}");
 }

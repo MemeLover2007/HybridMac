@@ -25,6 +25,8 @@
 mod crash;
 pub mod descriptor_sites;
 #[cfg(windows)]
+mod details;
+#[cfg(windows)]
 mod raise_again;
 #[cfg(windows)]
 mod after;
@@ -44,6 +46,7 @@ pub mod wide;
 mod patch;
 pub mod prepare;
 pub(crate) mod publish;
+pub mod recent;
 pub mod resolve;
 #[cfg(windows)]
 mod stacks;
@@ -81,6 +84,8 @@ pub use crash::{
     locate, log_crash, log_crashes_to, nop_clwb_loops, note_title_output, report_crashes,
     report_unhandled,
 };
+#[cfg(windows)]
+pub use details::{Witness, call_witness};
 #[cfg(windows)]
 pub use patch::patch_code;
 // What the added recording threads are made with

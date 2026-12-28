@@ -16,7 +16,7 @@ use std::ptr::null_mut;
 use std::sync::atomic::{AtomicBool, Ordering};
 use windows_sys::Win32::Foundation::{
     EXCEPTION_ACCESS_VIOLATION, EXCEPTION_BREAKPOINT, EXCEPTION_ILLEGAL_INSTRUCTION,
-    EXCEPTION_INT_DIVIDE_BY_ZERO, EXCEPTION_PRIV_INSTRUCTION, EXCEPTION_STACK_OVERFLOW, HMODULE,
+    EXCEPTION_INT_DIVIDE_BY_ZERO, EXCEPTION_PRIV_INSTRUCTION, EXCEPTION_STACK_OVERFLOW, GetLastError, HMODULE,
 };
 
 use windows_sys::Win32::System::Diagnostics::Debug::{
@@ -298,7 +298,7 @@ static POOL_STEPS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::
 /// Whether the bytes behind an `int3` are `xor r, r` of one register with
 /// itself (`31 /r` or `33 /r` with both fields the same, under any REX
 /// prefix that extends both or neither).
-fn zeroes_a_register(behind: &[u8]) -> bool {
+pub(crate) fn zeroes_a_register(behind: &[u8]) -> bool {
     let (rex, rest) = match behind {
         [rex @ 0x40..=0x4f, rest @ ..] => (*rex, rest),
         rest => (0, rest),
@@ -333,6 +333,17 @@ pub(crate) fn note_image(base: usize, size: usize) {
     }
 }
 
+/// The base of the title image that holds the `n` bytes at `at`. Takes no lock.
+pub(crate) fn title_image_with(at: usize, n: usize) -> Option<usize> {
+    use std::sync::atomic::Ordering::Relaxed;
+    IMAGE_BASES
+        .iter()
+        .zip(&IMAGE_ENDS)
+        .map(|(b, e)| (b.load(Relaxed), e.load(Relaxed)))
+        .find(|&(b, e)| b != 0 && at >= b && at.checked_add(n).is_some_and(|end| end <= e))
+        .map(|(b, _)| b)
+}
+
 /// Whether the exception is a breakpoint of [`STEP_OVER`]: then the thread
 /// continues behind it.
 ///
@@ -363,13 +374,7 @@ unsafe fn step_over(info: *mut EXCEPTION_POINTERS) -> bool {
             return false;
         }
         // In a title image, with the bytes behind it in the same image.
-        let Some(base) = IMAGE_BASES
-            .iter()
-            .zip(&IMAGE_ENDS)
-            .map(|(b, e)| (b.load(Relaxed), e.load(Relaxed)))
-            .find(|&(b, e)| b != 0 && at >= b && at + 4 <= e)
-            .map(|(b, _)| b)
-        else {
+        let Some(base) = title_image_with(at, 4) else {
             return false;
         };
         // SAFETY: four bytes of a mapped image's code, where the thread just ran.
@@ -1019,7 +1024,13 @@ unsafe fn thrown(p: &[usize]) -> String {
 /// # Safety
 /// See [`report_unhandled`].
 unsafe fn report(what: &str, info: *const EXCEPTION_POINTERS, to_file: bool) {
-    let _turn = crate::turn::Turn::take();
+    thread_local! {
+        /// The fault of this thread whose details are in the log.
+        static DETAILED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    }
+    // SAFETY: a plain query, before anything here can change it.
+    let last_error = unsafe { GetLastError() };
+    let turn = crate::turn::Turn::take();
     // SAFETY: the system passes valid exception pointers.
     let (record, context) = unsafe { (&*(*info).ExceptionRecord, &*(*info).ContextRecord) };
     let code = record.ExceptionCode;
@@ -1076,8 +1087,27 @@ unsafe fn report(what: &str, info: *const EXCEPTION_POINTERS, to_file: bool) {
         context.R14,
         context.R15
     ));
-    for (i, pc) in unwind(*context).into_iter().enumerate() {
+    let frames = unwind(*context);
+    for (i, &pc) in frames.iter().enumerate() {
         line(format!("  #{i:<2} {}", locate(pc as usize)));
+    }
+    // Last, and with the lines above in the file already: a fault in there costs none of them, and neither does another thread
+    // that ends the process meanwhile. That fault's own report has no details.
+    if to_file {
+        append_to_log(&text);
+        text.clear();
+    }
+    let known = DETAILED.replace(at) == at;
+    if !turn.inside() && (!known || to_file) {
+        let caller = frames.get(1).map(|&pc| pc as usize);
+        crate::details::say(record, context, caller, last_error, &mut |l| {
+            // The log has them from the first report on this fault, the file does not.
+            if !known {
+                eprintln!("{l}");
+            }
+            text.push_str(&l);
+            text.push('\n');
+        });
     }
     if to_file {
         let end = report_end();
@@ -1116,7 +1146,7 @@ pub(crate) struct Aligned16(pub(crate) CONTEXT);
 
 /// No code lies here or above. The ARM64 Wine's `RtlLookupFunctionEntry` looks every address up in a map that ends
 /// here (`RtlIsEcCode`) and faults for one beyond it, while a walk follows words of the stack that may be anything.
-const CODE_END: u64 = 0x7fff_ffff_0000;
+pub(crate) const CODE_END: u64 = 0x7fff_ffff_0000;
 
 /// The function table entry covering `pc`, if any, and its image's base in `image`.
 fn entry_at(pc: u64, image: &mut u64) -> *mut IMAGE_RUNTIME_FUNCTION_ENTRY {
@@ -1273,7 +1303,7 @@ fn module_of(address: usize) -> Option<String> {
 /// broke (with the module, for an image's pages). Each points at a different
 /// cause: a wild pointer, an allocation whose commit failed, a stack
 /// overrun, a write to code or constants.
-fn memory_at(address: usize) -> String {
+pub(crate) fn memory_at(address: usize) -> String {
     use windows_sys::Win32::System::Memory::{
         MEM_FREE, MEM_IMAGE, MEM_RESERVE, MEMORY_BASIC_INFORMATION, PAGE_EXECUTE,
         PAGE_EXECUTE_READ, PAGE_EXECUTE_READWRITE, PAGE_EXECUTE_WRITECOPY, PAGE_GUARD,

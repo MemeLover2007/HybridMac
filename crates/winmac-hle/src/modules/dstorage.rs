@@ -26,6 +26,7 @@ use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Condvar, Mutex, MutexGuard, OnceLock};
 
 use winmac_formats::bcpack::Tables;
+use winmac_loader::recent::What;
 
 use super::xasync::{E_INVALIDARG, E_NOINTERFACE, E_NOTIMPL, E_OUTOFMEMORY, E_PENDING};
 use super::xgameruntime::{Guid, HRESULT, Methods, Object, S_OK, add_ref, missing, put, text};
@@ -647,10 +648,15 @@ fn work(scheduler: &'static Scheduler) {
         if let Some(into) = mip_hold {
             winmac_gpu::mips::landed(into, result.is_ok());
         }
-        // `WINMAC_PAGER_ARENA`: a read into the
-        // allocator's arena has run; a block it named may go back.
-        if winmac_gpu::pager::on() && job.request.options & PAGE_DESTINATION == 0 && !job.request.destination.is_null() {
-            winmac_gpu::pager::read_finished(job.request.destination as usize, job.request.destination_size as usize);
+        if job.request.options & PAGE_DESTINATION == 0 && !job.request.destination.is_null() {
+            let (at, len) = (job.request.destination as usize, job.request.destination_size as usize);
+            // `WINMAC_PAGER_ARENA`: a read into the
+            // allocator's arena has run; a block it named may go back.
+            if winmac_gpu::pager::on() {
+                winmac_gpu::pager::read_finished(at, len);
+            }
+            // mac: for a crash report.
+            winmac_loader::recent::note(if result.is_ok() { What::Loaded } else { What::NotLoaded }, at, len);
         }
         lanes = scheduler.lock();
         lanes.finish(&job, result);

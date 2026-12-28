@@ -30,6 +30,8 @@ use windows_sys::Win32::System::ProcessStatus::{
 use windows_sys::Win32::System::Threading::GetCurrentProcess;
 use windows_sys::core::BOOL;
 
+use winmac_loader::recent::{self, What};
+
 use crate::{HleModule, hle_export};
 
 const MIB: usize = 1 << 20;
@@ -225,6 +227,7 @@ pub extern "system" fn XMemVirtualAlloc(
         if kind & MEM_COMMIT != 0 {
             commit_refused(size, "virtual memory", error);
         } else {
+            recent::refused("addresses", size);
             tracing::warn!(
                 size,
                 kind = format_args!("{kind:#x}"),
@@ -440,6 +443,7 @@ pub extern "system" fn XMemAllocDefault(size: usize, attributes: u64) -> *mut c_
     // SAFETY: the layout has a non-zero size.
     let block = unsafe { alloc(layout) };
     if block.is_null() {
+        recent::refused("the host's heap", size);
         tracing::warn!(size, "XMemAllocDefault: the host heap is out of memory");
         return block.cast();
     }
@@ -1077,6 +1081,7 @@ pub extern "system" fn XMemAllocatePhysicalPages(
                 })
             })
         }) else {
+            recent::refused("physical pages (Metal's)", size);
             tracing::warn!(n, "XMemAllocatePhysicalPages could not allocate Metal backing");
             // SAFETY: checked non-null.
             unsafe { count.write(0) };
@@ -1134,6 +1139,7 @@ pub extern "system" fn XMemAllocatePhysicalPages(
     };
     if handle.is_null() {
         let error = std::io::Error::last_os_error();
+        recent::refused("physical pages", size);
         tracing::warn!(n, %error, "XMemAllocatePhysicalPages failed");
         // SAFETY: checked non-null.
         unsafe { count.write(0) };
@@ -1985,7 +1991,8 @@ fn commit(base: usize, len: usize) -> bool {
 /// Reports memory the host would not give: at the Windows commit limit to
 /// `crashes.log`, since the title usually faults soon after on the null it
 /// gets; otherwise as a warning.
-fn commit_refused(len: usize, what: &str, error: std::io::Error) {
+fn commit_refused(len: usize, what: &'static str, error: std::io::Error) {
+    recent::refused(what, len);
     if error.raw_os_error() == Some(ERROR_COMMITMENT_LIMIT as i32) {
         winmac_loader::log_crash(&commit_limit_message(
             len,
@@ -2002,6 +2009,7 @@ fn commit_refused(len: usize, what: &str, error: std::io::Error) {
 /// APU heap memory. There is no Windows error code to give: `std::alloc`
 /// allocates with `HeapAlloc`, which does not set one when it fails.
 pub(crate) fn report_allocator_refusal(len_bytes: usize) {
+    recent::refused("the APU's heap", len_bytes);
     winmac_loader::log_crash(&allocator_refusal_message(
         len_bytes,
         system_commit().as_ref(),
@@ -2075,6 +2083,7 @@ fn unmap(physical: &mut Physical, base: usize, len: usize, detach: bool, notify_
     if len == 0 {
         return;
     }
+    recent::note(What::Unmapped, base, len);
     let end = base + len;
     // Views do not overlap: the one holding `base`, then those starting
     // inside (the GPU's page mappings make one view per page).
@@ -2325,6 +2334,14 @@ pub extern "system" fn XMemTransferMemory(kind: u32, size: usize) -> BOOL {
     moved.into()
 }
 
+/// How many bytes from `address` on are in one state: what a release of the whole allocation there frees, or its first part.
+fn state_goes_on(address: *const c_void) -> usize {
+    let mut info = MEMORY_BASIC_INFORMATION::default();
+    // SAFETY: reads the address space's bookkeeping into a struct of the size given.
+    let n = unsafe { VirtualQueryEx(GetCurrentProcess(), address, &mut info, size_of_val(&info)) };
+    if n == 0 { 0 } else { info.RegionSize }
+}
+
 /// Hooks the title's `VirtualFree` so Metal unwraps any GPU buffer covering
 /// the allocation before the OS frees or recycles the address range.
 extern "system" fn title_virtual_free(address: *mut c_void, size: usize, kind: u32) -> BOOL {
@@ -2349,6 +2366,7 @@ extern "system" fn title_virtual_free(address: *mut c_void, size: usize, kind: u
         }
         let len = if kind & MEM_RELEASE != 0 { 0 } else { size };
         winmac_gpu::metal_memory_unmapping(address as usize, len);
+        recent::note(What::Released, address as usize, if len != 0 { len } else { state_goes_on(address) });
     }
     // SAFETY: the title's own arguments.
     unsafe { VirtualFree(address, size, kind) }

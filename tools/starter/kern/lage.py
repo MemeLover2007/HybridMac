@@ -337,7 +337,7 @@ class Lage:
             return 'This Mac was set up with Classic, which is no longer part of HybridMac. Run Setup once: it builds the Hybrid and asks before it downloads anything.'
         if not self.orte.da:
             return 'This Mac is not set up yet.'
-        return self.orte.fehlt() or ' '.join(o.fehler(wahl, self))
+        return self.orte.hybrid.starter_zu_alt()[0] or self.orte.fehlt() or ' '.join(o.fehler(wahl, self))
 
     def zeile(self):
         g = self.geraet

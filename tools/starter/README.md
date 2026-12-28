@@ -83,7 +83,9 @@ The FSR 4 runtime names the place of its weights with a full path. The starter c
 
 ## What happens at a start
 
-1. The checks: your game, Wine, the graphics bridge with its hang protection, free memory and disk space, no second start.
+1. The checks: your game, Wine, the graphics bridge with its hang protection, free memory and disk space, no second start. And the starter may not be
+   older than the program: two folders with HybridMac share one program, and after an update in one of them the starter in the other does not know its
+   switches. It says so and names the folder. The session log names the commits of both.
 2. Fresh copies of the Wine profile, your save and the prepared shaders. The game plays only on these copies; `sandbox-exec` closes the
    network and, for writing, everything else on your Mac. For the original WinMac it closes only the network.
 3. The guard watches the graphics chip. If it hangs, the game is closed before the whole Mac freezes. This cannot be switched off. Only the

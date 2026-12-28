@@ -22,6 +22,7 @@ from pathlib import Path
 from . import bericht, optionen as o, original, privat, profile, rohlog, umgebung, wache, zeittafel
 from .kopie import SYSENV, muss
 from .nachher import FARBE
+from .orte import dieses_update, nummer
 
 FORMAT = 1
 ZIP_MAX = 25*2**20
@@ -360,7 +361,28 @@ def fassung_text(orte, name):
         z = json.loads((exe.parent/'fassung.json').read_text(encoding='utf-8'))
     except (OSError, ValueError, AttributeError):
         z = {}
-    return dict(name=o.zeigen('version', name), commit=str(z.get('commit', ''))[:19], built=str(z.get('gebaut', '')))
+    return dict(name=o.zeigen('version', name), commit=str(z.get('commit', ''))[:19], built=str(z.get('gebaut', '')), update=str(z.get('update', ''))[:14])
+
+
+def fassungen(orte, name):
+    """Programm und Starter, wie sie beim Start waren: Manches Log wird erst nach einem Update gepackt. Der Commit des Starters ist '', wenn ihn niemand kennt. In einem ZIP
+    von GitHub steht er in einer Datei (update.py, ARCHIV)"""
+    commit = ''
+    with contextlib.suppress(OSError, ValueError, sp.SubprocessError):
+        commit = (sp.run(['/usr/bin/git', '--no-optional-locks', '-C', str(privat.REPO), 'rev-parse', '--short=12', 'HEAD'], env=SYSENV, capture_output=True, text=True, timeout=5).stdout.strip()
+                  if (privat.REPO/'.git').exists() else (privat.REPO/'tools/update/archiv.txt').read_text(encoding='utf-8')[:12])
+    return dict(programm=fassung_text(orte, name), starter=dict(commit=commit if re.fullmatch('[0-9a-f]{12,40}', commit) else '', update=dieses_update()))
+
+
+def verschieden(programm, starter):
+    """Ein Satz, wenn Programm und Starter nicht aus demselben Commit sind. Eigene Aenderungen daran zaehlen nicht, und ist einer unbekannt, sagt es nichts"""
+    p, s = (str(x.get('commit') or '').split('-')[0] for x in (programm, starter))
+    if not p or not s or p.startswith(s) or s.startswith(p):
+        return ''
+    p, s = nummer(programm.get('update')), nummer(starter.get('update'))
+    return 'The launcher is %s, so %s.' % (('older than the program', 'it may have set wrong switches') if p and s and s < p else
+                                           ('newer than the program', 'some settings may do nothing') if p and s and p < s else
+                                           ('from another version than the program', 'its switches may not fit'))
 
 
 def zusammenfassung(run, orte, d, notiz):
@@ -378,12 +400,14 @@ def zusammenfassung(run, orte, d, notiz):
     schalter = {k: v if k != 'WINMAC_SHADER_REPLACE' else '%d programs' % (v.count(',')+1) for k, v in sorted(e.items())
                 if k.startswith(('WINMAC_', 'MTL_', 'WINE', 'SDL_', 'ROSETTA'))}
     zaehlt = lambda bild: strecke[0][0] <= bild <= strecke[-1][0] if strecke else bild > wache.GELADEN
+    f = start.get('fassungen') or {}
+    programm, starter = f.get('programm') or fassung_text(orte, wahl['version']), f.get('starter') or {}
     geladen = sorted(((ms, bild, gpu, warum, neu) for bild, (ms, gpu, warum, neu) in d['hitch'].items() if ms >= RUCKELER_MS and zaehlt(bild)), reverse=True)
     ziel = 30 if (end.get('belege') or {}).get('frame_rate') is False else bericht.ziel(wahl)       # eine Grenze, die nie stieg, hat nichts gebremst
     messung = bericht.zaehlen(strecke, takte(run), ziel) if strecke else {} if bench else bericht.messen(d['bilder'], takte(run), ziel)
     return dict(
         format=FORMAT, app='HybridMac', deleted_after_h=None if strecke else STUNDEN, note=notiz, level=wahl['log_level'] if wahl['log'] == 'on' else 'off',
-        version=fassung_text(orte, wahl['version']), started_utc=start.get('start_utc', ''), ended_utc=end.get('exit_utc', ''),
+        version=programm, launcher=dict(starter, note=verschieden(programm, starter) if wahl['version'] != 'original' else ''), started_utc=start.get('start_utc', ''), ended_utc=end.get('exit_utc', ''),
         ended=wie, exit_code=code, held_by_macos=bool(end.get('haelt_fest')), hang=w.get('haenger') or '',
         mac=dict(chip=g.get('chip'), model=g.get('modell_kurz') or g.get('modell'), model_id=g.get('modell_id') or '', gpu_cores=g.get('gpu_kerne'), cpu_cores=g.get('cpu_kerne'),
                  memory_GB=g.get('ram_gib'), macos=g.get('macos'), build=g.get('build'), gpu_family=g.get('familie')),
@@ -435,6 +459,7 @@ def als_text(s):
     dauer = p.get('seconds')
     z += ['Mac        %s, %s GPU cores, %s GB, macOS %s (%s)' % (m['chip'], m['gpu_cores'], m['memory_GB'], m['macos'], m['model'] or 'model unknown'),
           'Version    %s%s' % (s['version']['name'], ', build '+s['version']['commit'] if s['version']['commit'] else ''),
+          *('Launcher   build %s%s' % (x['commit'], '. '+x['note'] if x['note'] else '') for x in [s.get('launcher') or {}] if x.get('commit')),
           'Profile    '+s['profile'],
           *('Benchmark  %s, %s' % (bericht.KONSOLE[b['profile']], 'finished' if b['finished'] else 'not finished, so there is no result')
             for b in [s.get('benchmark_run')] if b),

@@ -1697,5 +1697,95 @@ class Merker(Basis):
             zaun.bauen(run, self.lage, self.wahl)
 
 
+class ZweiOrdner(Basis):
+    """Zwei Ordner mit HybridMac nehmen dieselbe Fassung. Nach einem Update in dem einen startete der Starter in dem anderen das neue Programm mit seinen alten Schaltern, auf einem
+    M4 Pro, und niemand merkte es"""
+    NEUER = dict(commit='a'*12, update='2099-01-01-2')
+
+    def setUp(self):
+        super().setUp()
+        self.hier = lauf.protokoll.dieses_update()
+        self.assertTrue(self.hier, 'changes.json names no update')
+
+    def zettel(self, inhalt):
+        (self.w/'hybrid/fassung.json').write_text(inhalt if isinstance(inhalt, str) else json.dumps(inhalt))
+
+    def satz(self):
+        return self.lage.start_fehlt(self.wahl), self.lage.orte.hybrid.starter_zu_alt()[1]
+
+    def test_ein_aelterer_starter_startet_nicht(self):
+        dort = self.w/'Zweiter Ordner'
+        dort.mkdir()
+        self.zettel(dict(self.NEUER, ordner=str(dort)))
+        self.assertRegex(self.satz()[0], r'^This HybridMac is older \(update %s\) than the program it would start \(2099-01-01-2\).* Click "Check for updates"\.$' % self.hier)     # dort ist nichts mehr
+        (dort/'Start.command').write_text('')
+        code, zeilen, run = self.starten()
+        fehler = self.art(zeilen, 'error')
+        self.assertEqual((code, run, self.art(zeilen, 'running'), len(fehler)), (1, None, [], 1), zeilen)
+        self.assertIn('Quit it and open Start.command in %s: ' % str(dort).replace(str(Path.home()), '~'), fehler[0])
+        start = json.loads(self.rufen('state', '--json')[1].splitlines()[-1])['start']
+        self.assertEqual((start['ok'], start['reason']), (False, fehler[0]))
+        self.wahl = dict(self.wahl, version='original')       # das hat mit unserer Fassung nichts zu tun
+        self.assertNotIn('older', self.satz()[0])
+
+    def test_kein_falscher_alarm(self):
+        for was in (dict(commit='a'*12), dict(commit='a'*12, update=self.hier), dict(commit='a'*12+'-123456', update=self.hier), dict(commit='a'*12, update='2026-12-01'), dict(update=''),
+                    dict(update=None), dict(update='next'), dict(update=[1]), 'kaputt', '[]', '{}'):
+            self.zettel(was)
+            self.assertEqual(self.satz(), ('', ''), was)
+        (self.w/'hybrid/fassung.json').unlink()                # selbst gebaut und hingelegt
+        self.assertEqual(self.satz(), ('', ''))
+        self.zettel(self.NEUER)
+        self.assertNotEqual(self.satz(), ('', ''))
+        for liste in (None, 'x', '{}', '[]', '{"updates": []}', '{"updates": [{"id": "soon"}]}', '{"updates": [{"id": null}]}'):     # und wenn dieser Starter nicht weiss, woher er kommt
+            p = self.w/'changes.json'
+            p.unlink(missing_ok=True)
+            if liste:
+                p.write_text(liste)
+            with mock.patch('kern.orte.UPDATES', p):
+                self.assertEqual(self.satz(), ('', ''), liste)
+
+    def test_nummern(self):
+        reihe = ['2026-12-28', '2026-12-28-2', '2026-12-28-9', '2026-12-28-10', '2026-12-29', '2027-01-02']
+        for i, eigene in enumerate(reihe):
+            with mock.patch('kern.orte.dieses_update', lambda: eigene):
+                for j, andere in enumerate(reihe):
+                    self.zettel(dict(self.NEUER, update=andere))
+                    self.assertEqual(bool(self.satz()[0]), j > i, (eigene, andere))
+
+    def test_ein_bau_mit_eigenen_aenderungen_bekommt_nur_einen_satz(self):
+        """Und das Log nennt beide"""
+        self.zettel(dict(self.NEUER, commit='a'*12+'-123456'))
+        code, zeilen, _ = self.starten('--log', 'on')
+        self.assertEqual((code, len([z for z in self.art(zeilen, 'note') if z.startswith('This HybridMac is older')])), (0, 1), zeilen)
+        with zipfile.ZipFile(next(z for z in zeilen if z['art'] == 'log')['log']['path']) as paket:
+            s, text = json.loads(paket.read('summary.json')), paket.read('summary.txt').decode()
+        self.assertEqual((s['version']['commit'], s['version']['update'], s['launcher']['update']), ('a'*12+'-123456', '2099-01-01-2', self.hier))
+        if s['launcher']['commit']:                             # sonst kam dieser Ordner ohne Git-Daten
+            self.assertRegex(text, r'\nLauncher   build [0-9a-f]{12,}\. The launcher is older than the program, so it may have set wrong switches\.\n')
+            self.assertIn('The launcher is older', '\n'.join(bericht.eckdaten(s)))
+
+    def test_was_das_log_dazu_sagt(self):
+        p, sagt = lauf.protokoll, lambda *x: lauf.protokoll.verschieden(*(dict(commit=c, update=u) for c, u in x))
+        self.assertEqual({sagt(('a'*12+eigen, u), ('a'*n, u)) for eigen in ('', '-123456') for n in (12, 14) for u in ('', '2026-12-28')}, {''})
+        self.assertEqual({sagt(('', '2099-01-01'), ('b'*12, '2026-12-28')), sagt(('a'*12, '2099-01-01'), ('', '2026-12-28')), p.verschieden({}, {})}, {''})
+        for programm, starter, wort in (('2026-12-28-4', '2026-12-28', 'older than'), ('2026-12-28', '2026-12-28-4', 'newer than'), ('2026-12-28', '2026-12-28', 'from another version'), ('', '2026-12-28', 'from another version')):
+            self.assertIn('The launcher is '+wort, sagt(('a'*12, programm), ('b'*12, starter)))
+
+    def test_das_log_nennt_die_fassungen_vom_start(self):
+        """Kam der Start vor einem Update und das Packen danach, stimmten sonst weder Programm noch Vergleich"""
+        self.zettel(dict(commit='c'*12, update='2026-12-01'))
+        f = lauf.protokoll.fassungen(self.lage.orte, 'hybrid')
+        self.zettel(self.NEUER)
+        run = self.w/'20261224-100000-000000_Hybrid_1'
+        run.mkdir()
+        (run/'Spiel.log').write_text('')
+        for fassungen, programm, satz in ((dict(f, starter=dict(commit='d'*12, update=self.hier)), 'c'*12, 'The launcher is newer than the program'), (None, 'a'*12, '')):      # None: ein Lauf von frueher
+            (run/'Start.json').write_text(json.dumps(dict(wahl=self.wahl, geraet=GERAET, fassungen=fassungen)))
+            with zipfile.ZipFile(lauf.protokoll.packen(run, self.lage.orte)['path']) as paket:
+                s = json.loads(paket.read('summary.json'))
+            self.assertEqual((s['version']['commit'], s['launcher']['note'].split(',')[0]), (programm, satz))
+
+
 if __name__ == '__main__':
     unittest.main(verbosity=1)

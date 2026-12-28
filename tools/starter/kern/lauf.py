@@ -175,6 +175,7 @@ def uebersicht(lage, wahl, angaben, saetze, bench=None):
             '' if ziel == 30 else ', frame limit %d FPS' % ziel if ziel else ', no frame limit', ', HDR if the screen can show it'*(wahl['hdr'] == 'on'),
             ', M3/M4 Experimental Shader Speedup on'*(wahl['m5_shaders'] == 'on')))
         wache.sagen('Hang protection is on. The screen and the Mac stay awake while the game runs.')
+        saetze = [*filter(None, lage.orte.hybrid.starter_zu_alt()), *saetze]
     for satz in saetze:
         wache.sagen(satz, 'note')
     gross = nebenbei.grosse_programme()
@@ -535,7 +536,7 @@ def starten(lage, wahl, saetze=(), melden=False, bench=None, ohne_native=False):
         uebersicht(lage, wahl, angaben, saetze, bench)
         run.mkdir(mode=0o700, parents=True)
         schreiben(run/'Start.json', dict(starter=WIR))      # so erkennt ihn der nächste Start als unseren, falls gleich der Strom ausfällt
-        meta = dict(starter=WIR, wahl=wahl, angaben=angaben, geraet=lage.geraet, profil=profile.profil_von(wahl))
+        meta = dict(starter=WIR, wahl=wahl, angaben=angaben, geraet=lage.geraet, profil=profile.profil_von(wahl), fassungen=protokoll.fassungen(orte, wahl['version']))
         if bench:
             meta['benchmark'] = dict(profile=bench, differs=benchmark.anders(bench, wahl)+benchmark.dazu(lage, angaben), save=benchmark.SUMME[:8])
         wache.sagen('Making fresh copies of the Wine profile, %s and the prepared shaders …' % ('the save of the benchmark' if bench else 'your save')

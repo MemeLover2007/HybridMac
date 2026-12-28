@@ -362,8 +362,21 @@ def wegwerfen(orte, ordner):
         sp.Popen(['/bin/rm', '-rf', str(alt)], stdin=sp.DEVNULL, stdout=sp.DEVNULL, stderr=sp.DEVNULL, start_new_session=True)
 
 
+def hang_dateien(run):
+    """Mit `hanglog on`: Was die Brücke zu den Aufträgen schrieb, in denen die Karte stand, kommt aus der Spielkopie zu den anderen rohen Dateien. Nur die Texte: Was sonst
+    dabeiliegt (.stream, .pages), sind Befehle und Speicher des Spiels, und die verlassen den Ordner nie. Sie werden hier gelöscht."""
+    von, nach = umgebung.hang_ordner(run), run/umgebung.HANG
+    if von.is_dir() and not von.is_symlink():
+        with contextlib.suppress(OSError):
+            nach.mkdir(mode=0o700, exist_ok=True)
+            for p in von.glob('hang-*.txt'):
+                p.replace(nach/p.name)
+        shutil.rmtree(von, ignore_errors=True)
+
+
 def aufheben(run, orte, wahl, meta, end):
     """Nach dem Spiel: Spielstand übernehmen, Log packen, Kopien wegräumen. Läuft auch nach, wenn der Mac mitten im Spiel ausging. Rückgabe: Gibt es ein Log?"""
+    hang_dateien(run)
     profil = run/'Spielkopie/prefix'
     if wahl['version'] != 'original' and profil.is_dir() and not meta.get('benchmark'):
         try:
@@ -451,6 +464,7 @@ def nachholen(orte):
                     ausgeschaltet = True
                     wache.sagen(satz.strip(), 'note')
             if i:       # nur der neueste Lauf kann noch den neuesten Spielstand haben
+                hang_dateien(run)
                 (run/'fertig').touch()
                 wegwerfen(orte, run/'Spielkopie')
             else:
@@ -494,6 +508,8 @@ def starten(lage, wahl, saetze=(), melden=False, bench=None):
             neben = nebenbei.Fremdlast()
             if eigene:
                 meta['kopie'] = bereiten(run, lage, wahl, bench)
+                if umgebung.HANGORDNER in e:
+                    umgebung.hang_ordner(run).mkdir(mode=0o700)
                 if e.get('WINMAC_SPILL_SHADERS') == '1':
                     with contextlib.suppress(OSError):          # ohne sie schreibt das Spiel sie noch einmal
                         kopie.programme_dazu(run/'Spielkopie/cache', orte)

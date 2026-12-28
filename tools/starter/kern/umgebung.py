@@ -282,6 +282,8 @@ def stufe_text(stufe, schalter):
 # welchem die Karte stand. Das kostet Zeit, darum geht es nie von selbst an. Die Statistik dieses Zeitnehmers alle 5 s bleibt aus
 HANGLOG = {'WINMAC_M4_PASS_PROFILE': '1', 'WINMAC_M4_PROF_LOG': '0'}
 HANGLOG_KOSTET = 'roughly 3 ms a frame (estimated)'     # geschaetzt: So viel kosteten feinere Marken auf einem M5 Pro, in frueheren Fassungen. Diese hier hat noch niemand gemessen
+# Dazu schreibt die Bruecke zu jedem Auftrag, in dem die Karte steht, eine Datei in den Ordner aus diesem Schalter (tools/metal/bridge/hang-dump.h). Jeder Start hat seinen eigenen
+HANGORDNER, HANG = 'WINMAC_M4_DUMP_DIR', 'hang'
 
 
 def hanglog_datei(orte):
@@ -289,11 +291,18 @@ def hanglog_datei(orte):
     return orte.ordner/'hanglog'
 
 
-def hanglog(lage):
+def hang_ordner(lauf):
+    """In der Spielkopie: Dort darf das Spiel schreiben (zaun.py), und mit ihr verschwindet er."""
+    return lauf/'Spielkopie'/HANG
+
+
+def hanglog(lage, lauf=None):
     """Was dafuer in die Umgebung kommt, {} = aus. Eine Bruecke, die WINMAC_M4_PROF_LOG nicht kennt, schriebe die Statistik mit: Dort bleibt es aus."""
     f = lage.orte.hybrid
-    an = hanglog_datei(lage.orte).exists() and f.bruecke and lage.einmal('hanglog', lambda: kennt(f.so, 'WINMAC_M4_PROF_LOG'))
-    return dict(HANGLOG) if an else {}
+    da = lage.einmal('hanglog', lambda: kennt(f.so, 'WINMAC_M4_PROF_LOG', HANGORDNER)) if f.bruecke and hanglog_datei(lage.orte).exists() else ()
+    if 'WINMAC_M4_PROF_LOG' not in da:
+        return {}
+    return {**HANGLOG, **({HANGORDNER: str(hang_ordner(lauf))} if lauf and HANGORDNER in da else {})}
 
 
 def hanglog_text(lage):
@@ -575,7 +584,7 @@ def bauen(wahl, lage, lauf=None):
     e.update(anders)
     e.update(SCHUTZ)
     e.update(lage.einmal('weiter', lambda: weiter(lage.orte.hybrid)))
-    e.update(hanglog(lage))
+    e.update(hanglog(lage, lauf))
     e.update(speedlog(lage))
     pruefen(e, konsole, wahl['frame_generation'])
     return e, dict(konsole=konsole, fassung=wahl['version'], innen=gerechnet(e, konsole), ausgabe=o.AUSGABE[wahl['output']], ersatz=len(ersatz),

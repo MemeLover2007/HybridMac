@@ -2,7 +2,7 @@
 # SPDX-FileCopyrightText: 2026 bobaknabe (https://github.com/TheHandsomeShr3k). Additional terms: NOTICE
 """Session log: Aus dem Laufordner eines Starts wird eine einzige ZIP-Datei zum Ansehen und Weitergeben.
    summary.txt, summary.json, seconds.csv, frames.csv (ab Medium), threads.csv und buffers.csv (High), game.log, crash/
-Mit `speedlog on` dazu gpu-times.txt (zeittafel.py). Alles Persoenliche ist vorher ersetzt (privat.py). Verschickt wird nichts, ausser jemand klickt auf "Upload"."""
+Mit `speedlog on` dazu gpu-times.txt (zeittafel.py), mit `hanglog on` hangs/. Alles Persoenliche ist vorher ersetzt (privat.py). Verschickt wird nichts, ausser jemand klickt auf "Upload"."""
 import collections
 import contextlib
 import csv
@@ -28,6 +28,9 @@ MENGE = 10
 STUNDEN = 72            # so lange bleibt ein Log dieser oder einer spaeteren Fassung liegen (verfallen). Fuer alle anderen gilt nur MENGE
 NAME = re.compile(r'(?:hybridmac|winmac)-log-(\d{8}-\d{6})-[a-z]+-[a-z]+\.zip')      # vor dem 26.12.2026 hiessen sie winmac-log
 BERICHT = 'crash/'      # hier liegen im Paket die Absturzberichte von macOS
+HAENGER = 'hangs/'      # und hier, was die Bruecke zu den Auftraegen schrieb, in denen die Grafikkarte stand (tools/metal/bridge/hang-dump.h)
+HANG_JE, HANG_ALLE = 2**20, 16*2**20        # Zeichen. In der Welt hat ein Auftrag 120.000 bis 540.000 (M5 Pro), und gepackt bleibt davon ein Fuenftel
+MITGABE = re.compile(r'(?m)^(call \d+ \|.*\| )([0-9a-f]{2,})$')
 LAUF = re.compile(r'\d{8}-\d{6}-\d{6}_[A-Za-z]+_\d+')
 RUCKELER_MS = 50
 HITCH = re.compile(rb'metal hitch: .*? frame=(\d+) ms=(\d+) guard_wait_ms=(\d+) submit_ms=(\d+) gpu_ms=(\d+) upload_ms=(\d+) '
@@ -378,6 +381,9 @@ def als_text(s):
         z.append('Precaution '+vorsicht)
     if umgebung.mit_hanglog(s['switches']):
         z.append('Hang log   on, it costs '+umgebung.HANGLOG_KOSTET)
+    if s.get('hang_files'):
+        z.append('Hang files %d in %s, one for each order the graphics chip stood in or lost%s' % (
+            s['hang_files']['files'], HAENGER, ', %d more did not fit' % s['hang_files']['left_out'] if s['hang_files']['left_out'] else ''))
     if s.get('speed_log'):
         z.append('Speed log  on, it costs %s; %s' % (umgebung.SPEEDLOG_KOSTET, zeittafel.verweis(s['speed_log'])))
     versuch = umgebung.versuch_text(s['guard'].get('trial'), s['switches'])
@@ -435,6 +441,20 @@ def absturzberichte(run, start, end):
     return gefunden[:5]
 
 
+def haenger(run):
+    """({Name im Paket: Text}, wie viele nicht mehr hineinpassten). Zuerst die verlorenen Auftraege, der fruehste vorn: Er ist meist der, an dem es lag. Am Ende einer Zeile steht,
+    was das Spiel seinem Programm mitgab. Das ist aus dem Spiel, darum kommt nur mit, wie viel es war."""
+    da = [p for p in (run/umgebung.HANG).glob('hang-*.txt') if stat.S_ISREG(p.lstat().st_mode)]      # nie ein Link
+    texte, frei = {}, HANG_ALLE
+    for p in sorted(da, key=lambda p: (b': LOST, error ' not in p.read_bytes(), int(re.sub(r'\D', '', p.name) or 0), p.name)):
+        t = MITGABE.sub(lambda m: '%s%d bytes' % (m[1], len(m[2])//2), p.read_text(encoding='utf-8', errors='replace'))
+        if len(t) > HANG_JE:
+            t = '%s\n(%d characters left out)\n%s' % (t[:HANG_JE*3//4], len(t)-HANG_JE, t[-HANG_JE//4:])
+        if len(t) <= frei:
+            texte[HAENGER+p.name], frei = t, frei-len(t)
+    return texte, len(da)-len(texte)
+
+
 def packen(run, orte, notiz=''):
     """Die ZIP-Datei zu einem Laufordner. Rueckgabe: Angaben fuer die Anzeige."""
     muss((run/'Spiel.log').is_file() and (run/'Start.json').is_file(), 'This session left no log behind.')
@@ -450,10 +470,13 @@ def packen(run, orte, notiz=''):
     text = tmp.with_name(tmp.name+'.log')
     anfang = start.get('monotonic_ns') or 0
     mehr_als_low = wahl['log'] == 'on' and wahl['log_level'] != 'low'
+    texte, zu_viele = haenger(run)
     try:
         for grenze in ((10*2**20, 40*2**20), (3*2**20, 9*2**20), (2**20, 2*2**20)):
             d = protokoll_lesen(run/'Spiel.log', text, sauber, grenze)
             s = zusammenfassung(run, orte, d, sauber(notiz.strip()[:2000]))
+            if texte:
+                s['hang_files'] = dict(files=len(texte), left_out=zu_viele)
             tafel_text = zeittafel.anfuegen(s, d['zeiten'], d['bilder'])
             teile = {'summary.txt': als_text(s), 'summary.json': json.dumps(s, ensure_ascii=False, indent=1)+'\n',
                      'seconds.csv': tabelle(SEKUNDEN, sekunden(run, d['bilder'], anfang, d['luecken']))}
@@ -468,6 +491,7 @@ def packen(run, orte, notiz=''):
                                                ([a, b, *(round((x-anfang)/1e9, 5) for x in (g, an, aus)), ok] for a, b, g, an, aus, ok in d['letzte']))
             for p in absturzberichte(run, start, end):
                 teile[BERICHT+re.sub(r'[^\w.-]', '_', p.name)] = p.read_text(encoding='utf-8', errors='replace')[:4*2**20]
+            teile.update(texte)
             for name in ('Wache.txt', 'Monitor.log'):
                 if (run/name).is_file() and (run/name).stat().st_size:
                     teile[{'Wache.txt': 'guard.txt', 'Monitor.log': 'wine.txt'}[name]] = (run/name).read_text(encoding='utf-8', errors='replace')[-2**20:]

@@ -630,6 +630,56 @@ class Weiter(Basis):
         wie_immer = ('1', '1', *['on']*4)
         self.assertEqual(wahl, [wie_immer, wie_immer, ('0', '0', 'off', 'off', 'on', 'on'), wie_immer])
 
+    def test_dateien_zu_einem_haenger(self):
+        """`hanglog on`: Die Bruecke schreibt durch den Zaun in einen Ordner, den jeder Start neu bekommt. Ins Protokoll kommen nur die Texte, ohne das, was das Spiel seinen Programmen mitgab, auch wenn es
+        das Protokoll erst spaeter gibt. Was sonst dabeilag, ist gleich nach dem Spiel weg. Ohne `hanglog on` gibt es keinen Ordner"""
+        bruecke_bauen(self.w/'hybrid/bruecke/aarch64-unix/winmac_metal.so', namen=(*NAMEN, 'WINMAC_M4_WEITER', 'WINMAC_M4_PROF_LOG', umgebung.HANGORDNER))
+        self.neu_lesen()
+        self.assertEqual(self.rufen('hanglog', 'on')[0], 0)
+
+        def drin(pfad):
+            with zipfile.ZipFile(pfad) as z:
+                self.assertEqual([n for n in z.namelist() if b'aus dem Spiel' in z.read(n)], [])
+                self.assertEqual((z.read('game.log').count(b'hang folder: 0 files before'), b'\nHang files 1 in hangs/' in z.read('summary.txt')), (1, 'hangs/hang-7.txt' in z.namelist()))
+                return {n: z.read(n).decode().split('\n')[1:] for n in z.namelist() if n.startswith('hangs/')}
+        soll = {'hangs/hang-7.txt': ['call 1 | 5 | 1 | 1 | abababababababab | groups 1 1 1 | 8 8 1 | 0 (0) | - | 8 bytes', '']}
+        code, zeilen, run = self.starten('--log', 'on', art='weiter')
+        self.assertEqual((code, run), (0, None), zeilen)
+        self.assertEqual(drin(next(x for x in zeilen if x['art'] == 'log')['log']['path']), soll)
+        code, zeilen, run = self.starten(art='weiter')          # ohne Protokoll: Der Ordner der Sitzung bleibt nach einem Aussetzer liegen
+        self.assertEqual((code, [str(p.relative_to(run)) for p in run.rglob('hang*')], (run/'Spielkopie').exists()), (0, ['hang', 'hang/hang-7.txt'], False), zeilen)
+        self.assertEqual(json.loads((run/'env.json').read_text())[umgebung.HANGORDNER], str(run/'Spielkopie/hang'))
+        self.assertEqual(drin(json.loads(self.rufen('logs', 'pack', '--json')[1])['path']), soll)
+        # Der Mac ging zweimal mitten im Spiel aus: Auch dann bleiben die Texte, vom aelteren Lauf wie vom juengsten
+        self.assertEqual(self.starten(art='weiter')[0], 0)
+        run = self.runs()[-1]
+        aelter = run.with_name('20261224-100000-000001_Hybrid_1')
+        shutil.copytree(run, aelter)
+        for p in (run, aelter):
+            (p/'Spielkopie').mkdir()
+            (p/'hang').rename(p/'Spielkopie/hang')
+            (p/'Spielkopie/hang/hang-7.pages').write_text('aus dem Spiel')
+            (p/'fertig').unlink()
+            (p/'Ende.json').unlink()
+        with mock.patch.object(wache, 'sagen'):
+            lauf.nachholen(self.lage.orte)
+        self.assertEqual([sorted(str(q.relative_to(p)) for q in p.rglob('hang*')) for p in (run, aelter)], [['hang', 'hang/hang-7.txt']]*2)
+        # Auch wenn die Spielkopie liegen bleibt, weil sich der Spielstand nicht retten liess. Zeigt der Ordner woandershin, gehoert nichts darin uns
+        lose, fremd = self.w/'lose', self.w/'fremd'
+        for ordner in (lose/'Spielkopie/hang', fremd):
+            ordner.mkdir(parents=True)
+            for n in ('hang-8.txt', 'hang-8.pages'):
+                (ordner/n).write_text('x')
+        inhalt = lambda ordner: sorted(str(q.relative_to(ordner)) for q in ordner.rglob('*'))
+        lauf.hang_dateien(lose)
+        self.assertEqual(inhalt(lose), ['Spielkopie', 'hang', 'hang/hang-8.txt'])
+        (lose/'Spielkopie/hang').symlink_to(fremd)
+        lauf.hang_dateien(lose)
+        self.assertEqual((inhalt(lose)[2:], inhalt(fremd)), (['hang', 'hang/hang-8.txt'], ['hang-8.pages', 'hang-8.txt']))
+        self.assertEqual(self.rufen('hanglog', 'off')[0], 0)
+        code, zeilen, run = self.starten(art='weiter')
+        self.assertEqual((code, list(run.rglob('hang*')), umgebung.HANGORDNER in json.loads((run/'env.json').read_text()), b'hang folder' in (run/'Spiel.log').read_bytes()), (0, [], False, False), zeilen)
+
     def test_ohne_strahlen_geht_es_auch_weiter(self):
         """Der zweite Fehler traf Auftraege, die Strahlenstrukturen bauten: zwei Aussetzer, und danach steht da, dass die Strahlen seitdem fehlten"""
         code, zeilen, run = self.starten(art='strahlen')

@@ -60,6 +60,9 @@ c="$WINMAC_METAL_CACHE/metal-cache-v1-f1010"; mkdir -p "$c/ir" "$WINMAC_METAL_CA
 echo neu > "$c/pipelines-delta-late-1-2.metallib"; echo neu > "$c/ir/neues"
 l="$WINMAC_METAL_CACHE/pipelines/early-pipelines.txt"; { printf '%032d\n' 7; cat "$l" 2>/dev/null; } > "$l.neu"; mv "$l.neu" "$l"
 [ -z "${WINMAC_M4_WEITER:-}" ] || echo "@URTEILT@$WINMAC_M4_WEITER: after an error of the GPU the game goes on if the GPU does"
+h="${WINMAC_M4_DUMP_DIR:-}"
+[ -z "$h" ] || { echo "hang folder: $(ls "$h" | wc -l | tr -d ' ') files before"; echo aus dem Spiel | tee "$h/hang-7.stream" "$h/hang-7.pages" >"$h/hang-7-after.pages"
+  printf '%s\n' '==== submission 7, part 1, main queue: LOST, error 1 ==== 2026-12-24T10:00:00.000Z' 'call 1 | 5 | 1 | 1 | abababababababab | groups 1 1 1 | 8 8 1 | 0 (0) | - | feedfeedfeedfeed' >"$h/hang-7.txt"; }
 for i in 1 2 3; do echo "GPUCLOCK p $i"; sleep 0.1; done
 bilder() { for i in $(seq $1 $2); do echo "GPUCLOCK p $i $((i*35))000000 $((i*35+1))000000 $((i*35+30))000000 $((i*35+31))000000 1"; done; }
 # Bilder $1 bis $2 mit je $3 Auftraegen: 1 wie im Menue, 5 wie in der Welt

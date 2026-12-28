@@ -445,6 +445,44 @@ class Paket(MitLauf):
         alt(self.w/'verschoben'/echt.name, 100)
         self.assertEqual(protokoll.verfallen(self.orte)[0], [])
 
+    def test_dateien_zu_haengern(self):
+        """Mit `hanglog on` schreibt die Bruecke zu jedem Auftrag, in dem die Karte stand, eine Datei. Ins Paket kommen zuerst die der verlorenen, der fruehste vorn, jede bis zu einer Laenge und alle
+        bis zu einer anderen. Was das Spiel seinen Programmen mitgab, kommt nie mit, auch nicht dort, wo eine Datei gekuerzt wurde oder abbrach. Ein Link wird nie gelesen. In einem fertigen Benchmark
+        sind sie auch dabei: Es stehen keine Namen darin"""
+        ruf = lambda i, dazu='feed'*12: 'call %d | 335 | 2 | 1 | abababababababab (ours) | dispatch told 5001 1 1 cut 77 78 79 at 0x100102ce4010 | 4 4 1 | 0 (0) | good 2: 1 1 1 | %s\n' % (i, dazu)
+        kopf = lambda n, wie: '==== submission %d, part 3, main queue: %s ==== 2026-12-28T05:53:20.294Z\n== settings\nWINMAC_GAME_DIR=<path>\nWINMAC_X=%s\n' % (n, wie, KOEDER[0])
+        verloren = 'LOST, error 1, inner 3, hang'
+        dateien = {'hang-5.txt': kopf(5, 'not over for 175 ms, the driver says 87 % busy')+ruf(1), 'hang-12.txt': kopf(12, 'not over for 175 ms')+''.join(map(ruf, range(1, 40)))+kopf(12, verloren),
+                   'hang-9.txt': kopf(9, verloren)+ruf(1)+ruf(2, '')+ruf(3)[:-10], 'hang-3-other.txt': kopf(3, verloren), 'hang-20.txt': kopf(20, verloren)+ruf(1, 'feed')*30, 'hang-9.pages': 'feed'}
+        for bench in ({}, dict(benchmark=dict(profile='x', differs=[]))):
+            run = self.lauf(bilder=6100 if bench else 400, menge=5 if bench else 1)
+            (run/'Start.json').write_text(json.dumps(dict(json.loads((run/'Start.json').read_text()), **bench)))
+            (run/umgebung.HANG).mkdir()
+            for name, text in dateien.items():
+                (run/umgebung.HANG/name).write_text(text)
+            (self.w/'geheim').write_text(kopf(1, verloren))
+            (run/umgebung.HANG/'hang-1.txt').symlink_to(self.w/'geheim')
+            with mock.patch.multiple(protokoll, HANG_JE=4000, HANG_ALLE=8000):
+                p = protokoll.packen(run, self.orte)['path']
+            with zipfile.ZipFile(p) as z:
+                da = [(n, z.read(n).decode()) for n in z.namelist() if n.startswith('hangs/')]
+                s, text = json.loads(z.read('summary.json')), z.read('summary.txt').decode()
+                self.assertEqual((bool(s['benchmark_run'].get('finished')), 'game.log' in z.namelist()), (bool(bench), not bench))
+            self.assertEqual([n for n, _ in da], ['hangs/hang-3-other.txt', 'hangs/hang-9.txt', 'hangs/hang-12.txt', 'hangs/hang-5.txt'])
+            self.assertEqual((s['hang_files'], [z for z in text.split('\n') if z.startswith('Hang files')]),
+                             (dict(files=4, left_out=1), ['Hang files 4 in hangs/, one for each order the graphics chip stood in or lost, 1 more did not fit']))
+            for name, text in da:
+                self.assertNotIn('feed', text, name)
+                self.assertNotIn('kkoeder', text, name)
+            neun, zwoelf = da[1][1], da[2][1]
+            self.assertEqual(re.findall(r'(?m)^call (\d) .* 1 1 1 \| (.*)$', neun), [('1', '24 bytes'), ('2', ''), ('3', '19 bytes')])
+            self.assertTrue(4000 < len(zwoelf) < 4100 and zwoelf.startswith('==== submission 12, part 3') and '\n==== submission 12, part 3, main queue: LOST' in zwoelf, len(zwoelf))
+            self.assertRegex(zwoelf, r'\n\(\d+ characters left out\)\n')
+            shutil.rmtree(run)
+        ohne = protokoll.packen(self.lauf(bilder=400, name='20261224-110000-000001_Hybrid_1'), self.orte)['path']
+        with zipfile.ZipFile(ohne) as z:
+            self.assertFalse([n for n in z.namelist() if 'hang' in n] or 'hang_files' in json.loads(z.read('summary.json')) or b'Hang files' in z.read('summary.txt'))
+
     def test_ordner_der_ersten_fassung(self):
         """Nach einem Absturz und einem Update liegt noch ein Laufordner der Fassung davor da. Der Knopf und der naechste Start packen auch ihn.
         Was es damals nicht gab, gilt als Vorgabe."""

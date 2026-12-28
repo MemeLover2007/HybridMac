@@ -69,7 +69,7 @@ class Belege(unittest.TestCase):
         seine Zeile und steht im Beispiel darueber"""
         text = lesen('crates', endung='.rs')+lesen('tools/macos', 'tools/metal/bridge')+lesen('tools/shader-werkstatt', endung='schritte_aus.py')
         tuning = (REPO/'docs/tuning.md').read_text(encoding='utf-8')
-        schalter = sorted({*u.KARTE, *u.SPEEDLOG, *(n for x in u.VERSUCHE.values() for n in x[0])})
+        schalter = sorted({*u.KARTE, *u.SPEEDLOG, u.HANGORDNER, *(n for x in u.VERSUCHE.values() for n in x[0])})
         offen = [n for n in schalter if n not in text]
         if offen == ['WINMAC_M4_MESH_PASSES']:      # die Seite des Programms dazu kommt aus einem anderen Zweig. Bis dahin sagt der Starter, dass es hier noch nicht geht (NUR_FUER)
             print('nobody reads it yet, not checked: '+offen.pop())
@@ -78,6 +78,17 @@ class Belege(unittest.TestCase):
         beispiel = re.search(r'(?m)^\./Start\.command trial (\S+) +# or (.*)$', tuning)
         self.assertEqual(sorted([beispiel[1], *beispiel[2].split(', ')]), sorted(u.VERSUCHE))
         self.assertEqual(sorted(re.findall(r'(?m)^\| `([a-z0-9-]+)` \| ', tuning[beispiel.end():tuning.index('\n#', beispiel.end())])), sorted(u.VERSUCHE))
+
+    def test_dateien_zu_einem_haenger(self):
+        """Was die Bruecke zu einem Haenger schreibt, heisst so, wie der Starter es sucht (lauf.hang_dateien, protokoll.haenger), und was das Spiel seinen Programmen mitgab, steht nur an der einen Stelle,
+        an der er es herausnimmt: am Ende einer Zeile, die mit "call" beginnt. Wer hier etwas aendert, muss dort nachsehen"""
+        text = lesen('tools/metal/bridge', endung='hang-dump.h')
+        self.assertIn('"%s/hang-%llu%s", hd_dir, ', text)
+        self.assertEqual(re.findall(r'hd_save\([^;]*?, "([^"]*)"', text), ['.txt', '.txt', '.stream', '-other.txt'])
+        self.assertEqual(re.findall(r'%02x|%\*s|%p|\bc?->stream\[', text), ['%02x'])
+        self.assertRegex(text, r'hd_put\(t, " \| "\);\n +for \(uint32_t b = 0; b < k->bytes && k->data \+ b < l->used; b\+\+\) hd_put\(t, "%02x", l->data\[k->data \+ b\]\);\n +hd_put\(t, "\\n"\);\n')
+        self.assertIn('hd_put(t, "call %u | %u | %u | %u | %s | "', text)
+        self.assertIn('strpbrk(is, "/\\\\") ? "<path>" : is + 1', text)      # kein Pfad: Darin steht der Name des Benutzerordners
 
     def test_schutz_steht_in_der_bruecke(self):
         text = lesen('tools/macos', endung='metal-bridge.sh')

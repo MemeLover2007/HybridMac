@@ -324,6 +324,10 @@ the last error. The log says both, in lines with `time mark`. `WINMAC_M4_MARKS_A
 Even without any marks the log has the last 20 orders of all queues with begin, end and what they waited for, every program of the order that failed with the number of
 its calls, and how many groups of threads memory had told its programs to run (next heading), with every number that cannot be meant.
 
+**With the hang log on, the session log also has a file about every order the chip stood in or lost** (from macOS 26 on), in `hangs/`: those of lost orders first, up to 1 MB of
+each and 16 MB of all together. The launcher sets the switch below for it, with a new folder at each start. What the game handed to its programs stands there at the end of their
+lines. In the session log only its length is left. All else in that folder is data of the game: it goes into no log, and the launcher deletes it when the game is over.
+
 **Everything about one hang** goes into a folder with `WINMAC_M4_DUMP_DIR=<folder>` (unset: off), for somebody who has only one try. Every order that the chip has been at for
 more than 150 ms gets a file there while the chip still stands, and so does every order that is lost: the settings, all of its programs in their order with their groups and
 the barriers ahead of them, what memory said about those groups at that moment and again afterwards, the same of the last order like it that went well, the orders of

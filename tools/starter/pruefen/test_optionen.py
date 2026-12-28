@@ -1377,7 +1377,7 @@ class Werkstatt(unittest.TestCase):
             frueher = dict(WINMAC_M4_RT_QUEUE2='0', WINMAC_M4_RT_NEBEN='0', WINMAC_M4_RT_TOPS='0', WINMAC_M4_RT_KETTE='0', WINMAC_METAL_BUF_HEAP_MB='64')
             self.assertEqual({n: werkstatt.WIE_SONST[n] for n in frueher}, {n: grund[n] for n in frueher})
             self.assertEqual({*werkstatt.WIE_SONST} - {*frueher}, {'WINMAC_M4_PASS_PROFILE', 'WINMAC_DRAIN_BEFORE', 'WINMAC_M4_K_DRAIN_EVENT'})
-            self.assertEqual(kennung(dict(WINMAC_GPU='metal', WINMAC_M4_PASS_PROFILE='0')), kennung(dict(WINMAC_GPU='metal', **u.HANGLOG)))      # auch nicht `hanglog on`
+            self.assertEqual(kennung(dict(WINMAC_GPU='metal', WINMAC_M4_PASS_PROFILE='0')), kennung(dict(WINMAC_GPU='metal', **u.HANGLOG, **{u.HANGORDNER: '/x'})))      # auch nicht `hanglog on`
             self.assertEqual(kennung(dict(WINMAC_GPU='metal', WINMAC_M4_PASS_PROFILE='0')), kennung(dict(WINMAC_GPU='metal', **u.SPEEDLOG)))     # und `speedlog on`
             for n, wert in frueher.items():
                 self.assertEqual(kennung(dict(WINMAC_GPU='metal', **{n: wert})), kennung(dict(WINMAC_GPU='metal', **{n: grund[n]})), n)
@@ -1458,14 +1458,15 @@ class Werkstatt(unittest.TestCase):
     @mock.patch.object(werkstatt, 'stand', ohne_werkstatt)
     def test_hanglog(self):
         """Aus ist die Umgebung Zeichen fuer Zeichen wie ohne, und das Fenster sagt nichts dazu. An kommen genau zwei Schalter dazu, wenn die Bruecke sie kennt, und Fenster,
-        `check` und Benchmark sagen es."""
+        `check` und Benchmark sagen es. Ein Start bekommt dazu seinen eigenen Ordner, wenn die Bruecke auch den kennt"""
         anders = lambda a, b: {n: b.get(n) for n in {*a, *b} if a.get(n) != b.get(n)}
         for name, (_, familie, _, _) in MACS.items():
             with tempfile.TemporaryDirectory() as d:
                 d = Path(d)
                 (d/'b/aarch64-unix').mkdir(parents=True)
                 wahl = dict(o.STANDARD, raytracing='off', fsr4='off')
-                for kann in (b'', b'WINMAC_M4_PROF_LOG'):
+                for kann in (b'', b'WINMAC_M4_PROF_LOG', b'WINMAC_M4_DUMP_DIR', b'WINMAC_M4_PROF_LOG WINMAC_M4_DUMP_DIR'):
+                    an, ordner = b'PROF_LOG' in kann, []
                     lage = Lage(Orte(dict(hybrid=dict(bruecke=str(d/'b'))), d), dict(geraet=geraet(name), optionen={}))
                     lage.orte.hybrid.so.parent.mkdir(parents=True, exist_ok=True)
                     lage.orte.hybrid.so.write_bytes(b'x'+kann)
@@ -1476,6 +1477,9 @@ class Werkstatt(unittest.TestCase):
                             self.assertEqual(starter.main(['--pfade', str(d/'pfade.json'), 'hanglog', *wert]), 0)
                         e, a = u.bauen(wahl, lage)
                         self.assertEqual((a['hanglog'], any('hang log' in s for s in benchmark.dazu(lage, a))), (e.get('WINMAC_M4_PASS_PROFILE') == '1',)*2)
+                        start = u.bauen(wahl, lage, d/'lauf')[0]
+                        ordner.append(start.get(u.HANGORDNER))
+                        self.assertEqual((u.HANGORDNER in e, u.mit_hanglog(start)), (False, a['hanglog']))
                         return aus.getvalue(), e, fenster.aufbauen(lage, wahl)['mac']['hanglog']
                     (t0, e0, f0), (t1, e1, f1), (t2, e2, f2), (t3, e3, f3) = sagt(), sagt('on'), sagt(), sagt('off')
                     ab = 'This counts from the next start of the game.\n'
@@ -1484,7 +1488,8 @@ class Werkstatt(unittest.TestCase):
                     self.assertEqual((list(e0.items()), t0, f0), (list(e3.items()), t3, f3), name)
                     self.assertEqual((f0, f1, t1, e1), ('', t1.strip(), t2, e2), name)
                     self.assertIn('hang log is off', t0)
-                    self.assertEqual((anders(e0, e1), 'Run Setup' in t1, 'hanglog off' in t1), (u.HANGLOG, False, True) if kann else ({}, True, False), name)
+                    self.assertEqual((anders(e0, e1), 'Run Setup' in t1, 'hanglog off' in t1), (u.HANGLOG, False, True) if an else ({}, True, False), name)
+                    self.assertEqual(ordner, [None, *[str(d/'lauf/Spielkopie/hang') if an and b'DUMP' in kann else None]*2, None], (name, kann))
                     self.assertFalse(u.hanglog_datei(lage.orte).exists())
                 with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
                     sagt('maybe')

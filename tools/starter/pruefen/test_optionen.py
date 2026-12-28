@@ -1594,7 +1594,7 @@ class Werkstatt(unittest.TestCase):
                                                    'M4_MESH_OWN_COUNT', 'METAL_WHOLE_PRIMITIVES', 'METAL_ATOMIC_LAYERS', 'M4_LODBIAS', 'METAL_ALIAS_OWN', 'M4_RT_ECKEN', 'M4_RT_NIE',
                                                    'M4_RAY_START', 'M4_TURNS')})
         self.assertEqual({n: schalter for n, (schalter, _, _) in u.VERSUCHE.items()},
-                         {'compare': {'WINMAC_M4_TRIAL': '30:asis,calm', 'WINMAC_M4_TRIAL_OUT': '0'}, 'overlap': {'WINMAC_M4_TURNS': '0'}, 'layers': {'WINMAC_METAL_ATOMIC_LAYERS': '0'},
+                         {'compare': {'WINMAC_M4_TRIAL': '30:asis,noturns,calm', 'WINMAC_M4_TRIAL_OUT': '0'}, 'overlap': {'WINMAC_M4_TURNS': '0'}, 'layers': {'WINMAC_METAL_ATOMIC_LAYERS': '0'},
                           'wait': warten, 'no-wait': weiter, 'wait-gpu': dict(weiter, WINMAC_M4_K_DRAIN_EVENT='1'), 'one-queue': {'WINMAC_M4_RT_QUEUE2': '0'},
                           'counts': gruppen, 'clean': dict(gruppen, **warten, WINMAC_M4_VIS_ALIAS='0', WINMAC_METAL_BUF_HEAP_MB='256', WINMAC_M4_RT_ECKEN='1'),
                           'as-before': davor, 'alias': schranken, 'one-address': {'WINMAC_M4_VIS_ALIAS': '3', 'WINMAC_METAL_ALIAS_OWN': '1'}, 'tables': tafeln, 'rules': {'WINMAC_SHADER_STEPS_OFF': 'grenze,licht,maske,raute'},

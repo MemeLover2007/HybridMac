@@ -374,9 +374,10 @@ WARTEN = ABGEBEN.partition(':')[0]
 #                still, ohne die Schloesser hoechstens 0,55 s. Ab M3 nimmt unser Programm den Befehl der Karte dafuer (hair_atomic.rs), das Ergebnis ist dasselbe
 # HANDOFF_GATE   Keine Schlange der Karte wartet dort mehr auf eine andere: Die Bruecke haelt zurueck, was noch nicht darf. Vorher warteten ab und zu zwei aufeinander, und das Bild
 #                stand rund vier Sekunden
-# TURNS          Die Hauptschlange bekommt einen Auftrag erst, wenn der davor fertig ist. Sonst liegt der naechste schon bereit, waehrend die Karte noch rechnet. Ein kleines Programm eines
-#                anderen Projekts bringt einen M4 Max auf dieselbe Weise zum Stehen, und von allem, was sie dort versuchten, half nur das beinahe. Ob es hier hilft, ist nicht bewiesen. Die
-#                rund 1 ms je Bild sind gerechnet. Es braucht HANDOFF_GATE=2
+# TURNS          2: Der Auftrag mit den Strahlen-Programmen und die zwei dahinter gehen erst zur Karte, wenn der davor fertig ist. Sonst liegt der naechste schon bereit, waehrend sie noch
+#                rechnet. 57 von 59 Aussetzern auf M3 und M4 lagen in dem Auftrag mit den Strahlen oder direkt dahinter. Ein kleines Programm eines anderen Projekts bringt einen M4 Max auf dieselbe
+#                Weise zum Stehen, und von allem, was sie dort versuchten, half nur das Abwarten beinahe. Ob es hier hilft, ist nicht bewiesen. Es kostet rund 0,5 ms je Bild (gemessen mit eigenen
+#                Auftraegen auf einem M5 Pro), mit 1, also vor jedem Auftrag, 1,3 bis 1,5. Es braucht HANDOFF_GATE=2
 KARTE = {
     #                                        M1, M2   M3, M4   M5, M6
     'WINMAC_METAL_DIRECT_INDIRECT_COMPUTE': ('1',     '1',     '1'),
@@ -390,7 +391,7 @@ KARTE = {
     'WINMAC_M4_SHADOW_OVERLAP':             ('2',     '2',     '2'),
     'WINMAC_HAIR_ATOMIC64':                 (None,    '1',     '1'),
     'WINMAC_M4_HANDOFF_GATE':               ('2',     '2',     '2'),
-    'WINMAC_M4_TURNS':                      (None,    '1',     None)}
+    'WINMAC_M4_TURNS':                      (None,    '2',     None)}
 
 
 def karte(familie):
@@ -420,11 +421,11 @@ DAVOR = {'WINMAC_M4_VIS_ALIAS': '2', 'WINMAC_DRAIN_BEFORE': ABGEBEN, 'WINMAC_MET
                           'WINMAC_M4_MESH_OWN_COUNT', 'WINMAC_METAL_WHOLE_PRIMITIVES', 'WINMAC_METAL_ATOMIC_LAYERS', 'WINMAC_M4_LODBIAS',
                           'WINMAC_METAL_ALIAS_OWN', 'WINMAC_M4_RT_ECKEN', 'WINMAC_M4_RT_NIE', 'WINMAC_M4_RAY_START', 'WINMAC_M4_TURNS'), '0')}
 VERSUCHE = {
-    'compare': ({'WINMAC_M4_TRIAL': '30:asis,calm', 'WINMAC_M4_TRIAL_OUT': '0'},
-                'every 30 seconds the game changes between two ways to trace rays, the usual one and one with every extra wait we have for it, and the session log counts the dropouts of both. So the speed '
-                'changes every 30 seconds, and a dropout can still end the game: save more often. About 25 minutes in the city help us most, then send us the log', None),
-    'overlap': ({'WINMAC_M4_TURNS': '0'}, 'the graphics chip gets the next piece of work before it is done with the one before, as up to version 2026-12-28-4',
-                'nothing, it saves about 1 ms a frame (calculated)'),
+    'compare': ({'WINMAC_M4_TRIAL': '30:asis,noturns,calm', 'WINMAC_M4_TRIAL_OUT': '0'},
+                'every 30 seconds the game changes between three ways to trace rays: the usual one, one with less waiting and one with every extra wait we have for it. The session log counts the dropouts of '
+                'each. So the speed changes every 30 seconds, and a dropout can still end the game: save more often. About 25 minutes in the city help us most, then send us the log', None),
+    'overlap': ({'WINMAC_M4_TURNS': '0'}, 'the graphics chip gets the work with ray tracing before it is done with what comes before it, as up to version 2026-12-28-4',
+                'nothing, it saves about 0.5 ms a frame'),
     'wait': ({'WINMAC_DRAIN_BEFORE': WARTEN}, 'twice a frame the processor waits until the graphics chip has done everything it was given so far', 'about 1 ms a frame'),
     'no-wait': ({'WINMAC_DRAIN_BEFORE': ABGEBEN}, 'the processor does not wait for the graphics chip twice a frame', 'nothing, it saves about 1 ms a frame'),
     # Mit WINMAC_M4_HANDOFF_GATE=2 haelt die Bruecke zurueck, was danach kommt, statt dass die Karte wartet. Die Kosten sind gerechnet: zwei Uebergaben mehr je Bild

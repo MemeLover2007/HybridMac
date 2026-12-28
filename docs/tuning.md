@@ -258,7 +258,7 @@ Some switches for the graphics chip depend on which one it is. HybridMac's windo
 | `WINMAC_M4_SHADOW_OVERLAP` | `2` | `2` | `2` | Whether the programs that pick what to draw next wait only for the corners of the pass ahead of them: behind shadow maps with `1`, behind others too with `2`. It does something only with a `1` in the row above, and with a list of passes where this is safe, which "Make native" makes |
 | `WINMAC_HAIR_ATOMIC64` | not set | `1` | `1` | Whether hair, leaves and fences are drawn with an instruction of the chip instead of locks |
 | `WINMAC_M4_HANDOFF_GATE` | `2` | `2` | `2` | Whether the queues of the chip wait there for each other, or get their work only when what it waits for is done (section 6) |
-| `WINMAC_M4_TURNS` | not set | `1` | not set | Whether the main queue gets a piece of work only when the one before it is done (section 6) |
+| `WINMAC_M4_TURNS` | not set | `2` | not set | Whether the work with ray tracing programs goes to the main queue only when what comes before it is done (section 6) |
 
 A chip that HybridMac does not know gets what an M5 gets, but the locks for hair. Shaders that are ready stay valid with every value, except that "Make native" makes those for hair once more
 when `WINMAC_HAIR_ATOMIC64` changes.
@@ -450,7 +450,7 @@ None of them leaves out a barrier, they only add waiting.
 lines with `[winmac-trial]`. A way is one of these words, or several with `+` between them: `asis` (whatever the other switches say), `start0` to `start5` (the table above), `option` (every barrier has the option, as with `WINMAC_M4_VIS_ALIAS=1`), `nooption` (no barrier has the
 option, so things may flicker or lack their shadow), `onequeue` and `oneencoder` (structures for ray tracing are built on the main queue), `cut` (there too, but as a piece of work of its own: it begins when all before it is done, and
 all behind it waits for its end), `nochain` (in more and smaller blocks), `strict` (every program behind a build waits for it), `rebuild` (anew instead of refitted), `nobatch` (every copy for them is a
-program of its own), `nolazy` (a barrier goes to the chip where the game has it, not only when something comes behind it), `turns` and `noturns` (`WINMAC_M4_TURNS`) and `calm`, which is
+program of its own), `nolazy` (a barrier goes to the chip where the game has it, not only when something comes behind it), `turns` and `noturns` (`WINMAC_M4_TURNS=1` and `0`; `asis` keeps the value it has) and `calm`, which is
 `onequeue+cut+strict+nochain+nobatch+nolazy+rebuild`. For example `10:asis,start1,start2,start3,nooption`. Every round has them in another order. The first way
 stays in to the end, another one is out after three losses (`WINMAC_M4_TRIAL_OUT=<number>`, `0`: never).
 
@@ -529,8 +529,8 @@ see whether it matters.
 
 | Name | The switch | What it does | Why this one | What it costs on an M5 Pro |
 |---|---|---|---|---|
-| `compare` | `WINMAC_M4_TRIAL=30:asis,calm`, `WINMAC_M4_TRIAL_OUT=0` | **M3 and M4 with ray tracing only.** Every 30 seconds the game changes between two ways to trace rays: the usual one, and one with every extra wait we have for it (above). The session log counts the dropouts of both, and the summary has the result | It compares both in one session, at the same place and on the same Mac. The speed changes every 30 seconds, and **a dropout can still end the game, so save more often**. About 25 minutes in the city help us most, then send us the log | Not measured |
-| `overlap` | `WINMAC_M4_TURNS=0` | The chip gets the next piece of work before it is done with the one before, as up to version 2026-12-28-4 | For an M3 or M4: what does it cost there to wait, and are there more dropouts without it? The others do that anyway | Nothing, it saves about 1 ms a frame (calculated) |
+| `compare` | `WINMAC_M4_TRIAL=30:asis,noturns,calm`, `WINMAC_M4_TRIAL_OUT=0` | **M3 and M4 with ray tracing only.** Every 30 seconds the game changes between three ways to trace rays: the usual one, the one up to version 2026-12-28-4 with less waiting, and one with every extra wait we have for it (above). The session log counts the dropouts of each, and the summary has the result | It compares them in one session, at the same place and on the same Mac. The speed changes every 30 seconds, and **a dropout can still end the game, so save more often**. About 25 minutes in the city help us most, then send us the log | Not measured |
+| `overlap` | `WINMAC_M4_TURNS=0` | The chip gets the work with ray tracing before it is done with what comes before it, as up to version 2026-12-28-4 | For an M3 or M4: what does it cost there to wait, and are there more dropouts without it? The others do that anyway | Nothing, it saves about 0.5 ms a frame (measured on an M5 Pro with work of our own) |
 | `no-wait` | `WINMAC_DRAIN_BEFORE` with `:cut` | The processor no longer waits at the place above | If the dropouts are gone since your Mac waits there, this shows whether the wait has done it: then they come back | Nothing, it saves what `wait` costs |
 | `wait` | `WINMAC_DRAIN_BEFORE` without `:cut` | The processor waits at the place above | An M3 or M4 does that anyway. For another Mac that drops out | 0.97 ± 0.12 ms from one frame to the next, about 3 % |
 | `wait-gpu` | `WINMAC_DRAIN_BEFORE` with `:cut`, `WINMAC_M4_K_DRAIN_EVENT=1` | The same wait, but only for the chip: its main queue gets nothing new before it is through with what it had there. The processor goes on with the frame | If `wait` helps, this may do as well, for less. In the original project, where the chip itself did the waiting, it was not enough: an M4 Max still dropped out | 0.3 to 0.4 ms a frame, calculated from `WINMAC_M4_HANDOFF_GATE` below |

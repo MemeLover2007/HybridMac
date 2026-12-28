@@ -29,7 +29,7 @@
 //   strict       every compute encoder behind a build waits for it, whatever it does, as with WINMAC_M4_RT_NEBEN=2. Implies nochain, but for the top levels
 //   nobatch      every copy and every decoding of positions is a program of its own (WINMAC_M4_RT_BATCH_MEGA and WINMAC_M4_RT_BATCH_V2 off)
 //   nolazy       a barrier of the title's goes to the GPU where the title has it, not only when something comes behind it (WINMAC_M4_LAZY_BARRIER off)
-//   turns        an order goes to the main queue when the one before it is done, noturns: at once (WINMAC_M4_TURNS, handoff-gate.h)
+//   turns        every order goes to the main queue when the one before it is done, noturns: at once (WINMAC_M4_TURNS=1 and 0, handoff-gate.h)
 //   calm         all of them that only add waiting to how structures are built: onequeue+cut+strict+nochain+nobatch+nolazy+rebuild
 // But for "nooption", "noturns" and a "start" below that of WINMAC_M4_RAY_START none of them takes away a wait that anything needs. What an earlier way has built stays, and the next one goes on with it.
 //
@@ -179,7 +179,7 @@ static void tr_end(void)                            // the title ends
 static void tr_turns(unsigned bits)                 // whether orders take turns from here on: as the way says, or as WINMAC_M4_TURNS does
 {
     static int usual = -1, is;
-    if (usual < 0) { const char *e = getenv("WINMAC_M4_TURNS"); is = usual = e && atoi(e) > 0; }
+    if (usual < 0) { const char *e = getenv("WINMAC_M4_TURNS"); const int is_set = e ? atoi(e) : 0; is = usual = is_set < 1 ? 0 : is_set > 1 ? 2 : 1; }
     const int now = bits & TR_NO_TURNS ? 0 : bits & TR_TURNS ? 1 : usual;
     if (now != is) hg_turns_set(is = now);
 }

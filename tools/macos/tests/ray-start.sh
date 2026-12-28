@@ -266,13 +266,13 @@ int main(int count, char **word)
             submission(1, 0, 0);
             const unsigned calm = tr_ways[1].bits;
             assert(tr_n == 4 && calm == tr_ways[2].bits && calm == (TR_ONE_QUEUE | TR_CUT | TR_STRICT | TR_NO_CHAIN | TR_NO_BATCH | TR_NO_LAZY | TR_REBUILD));
-            const int usual = getenv("WINMAC_M4_TURNS") != NULL;
+            const int usual = getenv("WINMAC_M4_TURNS") ? atoi(getenv("WINMAC_M4_TURNS")) : 0;
             u64 n = until(1, 0, 0);
             assert(turns_set == (turns_n ? usual : -1));
             n = until(n, 3, 0);
             assert(usual ? turns_set == 0 && turns_n : !turns_n);
             n = until(n, 0, 0);
-            assert(usual ? turns_set == 1 : !turns_n);
+            assert(usual ? turns_set == usual : !turns_n);      // 2 stays 2
             printf("ok: calm, and orders take turns %s\n", usual ? "but in noturns" : "never");
             return 0;
         }
@@ -326,7 +326,7 @@ WINMAC_M4_TRIAL=2:asis,option+start5,start1+nochain "$tmp/check" ways
 WINMAC_M4_TRIAL=30:asis,calm WINMAC_M4_TRIAL_OUT=0 "$tmp/check" count
 sum=onequeue+cut+strict+nochain+nobatch+nolazy+rebuild
 WINMAC_M4_TRIAL=2:asis,calm,$sum,noturns "$tmp/check" calm
-WINMAC_M4_TURNS=1 WINMAC_M4_TRIAL=2:asis,calm,$sum,noturns "$tmp/check" calm
+for turns in 1 2; do WINMAC_M4_TURNS=$turns WINMAC_M4_TRIAL=2:asis,calm,$sum,noturns "$tmp/check" calm; done
 first="$(for i in 1 2 3 4 5 6 7 8 9 10 11 12; do WINMAC_M4_TRIAL=30:asis,calm "$tmp/check" begin $i; done | sort -u | tr '\n' ' ')"
 [ "$first" = "asis calm " ] || { echo "the first round always begins with $first"; exit 1; }
 for bad in 5 0:asis 5:asis,nonsense 5:start9 x:asis 5:asis,turns+noturns; do WINMAC_M4_TRIAL=$bad "$tmp/check" bad; done

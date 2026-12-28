@@ -208,7 +208,7 @@
    "why": "the pattern that finds a ray query in the source Setup gets from the original; no line of that source"
   },
   "tools/einrichten/pruefen/test_einrichten.py": {
-   "sum": "c36bfb9e071c",
+   "sum": "c36bfb9e071c 0cf1412d7070",
    "why": "made-up lines that test each rule of ersatz.py, none from the title or the original"
   },
   "crates/winmac-gpu/src/mac_switches.rs": {

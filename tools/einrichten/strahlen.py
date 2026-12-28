@@ -50,6 +50,9 @@ GEZAEHLT = re.compile(r'\b(\w+) = (\w+) \+ 1u;.*?\b\1 (?:>=|<) %du\b.*?\b\2 = \1
 VON_BIS = re.compile(r'u?int (\w+) = \w+; \1 < (\w+); (?:\+\+\1|\1 \+= (\d+)u)')
 HALT = re.compile(r'if \(((?:!\()?([\w.]+) (?:<=?|>|==) ([\w.]+)\)?)\)\s*\{[^{}]*\.Abort\(\);[^{}]*\bbreak;\s*\}')
 SETZT = r'(?<![\w.])%s +[-+*/%%&|^]?=(?!=)[^;]*;'                      # ein Befehl, der diesen Wert setzt
+# Eine Abfrage mit diesen Merkern legt nie einen moeglichen Treffer vor: Es zaehlen nur feste Dreiecke, und was die treffen, entscheidet die Karte selbst
+ABFRAGE = r'\bRayQuery<([^<>;]*)>\s*%s\s*;'
+NUR_FEST = re.compile(r'(?=.*\bRAY_FLAG_(?:FORCE_OPAQUE|CULL_NON_OPAQUE)\b).*\bRAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES\b', re.S)
 SONDE = re.compile(r'\bconst int +(\w+) = select\((\w+) != -1, \2, \w+\);')
 # So viele Stellen hat der Quelltext, den ersatz.BAUM nennt. Bei einer anderen Zahl ist er ein anderer, und jemand muss seine Schleifen erst lesen
 STELLEN = {'limit from memory': 17, 'limit too high': 6, 'no limit': 12, 'no probe': 5}
@@ -152,7 +155,10 @@ def begrenzt(t):
         elif art == 'while' and re.fullmatch(r'\w+ != 0u', kopf) and '%s &= %s - 1u;' % (kopf[:-6], kopf[:-6]) in rumpf:
             continue                                                 # loescht je Runde ein Bit
         elif art == 'while' and frage and not rumpf.strip() or art == 'do' and re.fullmatch(r'\s*%s = \w+\.Proceed\(\);\s*' % re.escape(kopf), rumpf):
-            continue                                                 # eine Abfrage, die keine moeglichen Treffer vorlegt
+            wie = re.findall(ABFRAGE % re.search(r'(\w+)\.Proceed', kopf+rumpf)[1], nackt[:stelle])
+            if wie and NUR_FEST.match(wie[-1]):
+                continue                                             # eine Abfrage, die keine moeglichen Treffer vorlegt: Schon die erste Runde ist die letzte
+            raise Fehler(UNKLAR)
         elif art == 'while' and frage or art == 'for' and kopf == ';;' and '.Proceed()' in rumpf:
             anfang, ende, gezaehlt, grenze = halt(rumpf)
             if not grenze[0].isdigit():

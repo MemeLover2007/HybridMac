@@ -2467,6 +2467,7 @@ class Strahlen(Ausgedacht):
     # Ebenso ausgedacht: eine Schleife ueber die moeglichen Treffer eines Strahls, die bei %s aufgibt, eine, in der die Bahnen reihum fertig werden, und eine, die selbst zaehlt
     TREFFER = 'while (q.Proceed())\n{\n    if (%s)\n    {\n        q.Abort();\n        capped = 1u;\n        break;\n    }\n    n += 1u;\n}\n'
     REIHUM = '    do\n    {\n        if (open)\n        {\n            open = turn();\n        }\n    } while (WaveActiveAnyTrue(open));\n'
+    LEER = 'RayQuery<%s> q;\nwhile (q.Proceed())\n{\n}\n'                                                   # mit den Merkern der Abfrage: Legt sie nichts vor, endet das von selbst
     ZAEHLT = 'for (;;)\n{\n    uint k = j + 1u;\n    if (done() || k >= 4096u)\n    {\n        break;\n    }\n    j = k;\n}\n'
 
     def setUp(self):
@@ -2550,7 +2551,8 @@ class Strahlen(Ausgedacht):
         hits, wert = self.TREFFER, 'uint cap = load(4u).w; // the cap = 7\n'
         for alt in ('x = 1;\n', '// for (;;) {}\n/* while (true)\n{} */\n', self.ZAEHLT, self.ZAEHLT.replace('done() || k >= 4096u', '!(k < 4096u)'), self.ZAEHLT.replace('done()', 'q.Proceed()'),
                     'for (uint i = 0u; i < 4u; ++i)\n    x += i;\n', 'for (int i = 0; i < 6; ++i) { x += i; }\n', 'const int n = min(m, 4096);\nfor (int i = 0; i < n; ++i)\n{\n}\n',
-                    'while (mask != 0u)\n{\n    mask &= mask - 1u;\n}\n', 'while (q.Proceed())\n{\n}\n', 'do\n{\n    x = q.Proceed();\n} while (x);\n',
+                    'while (mask != 0u)\n{\n    mask &= mask - 1u;\n}\n', self.LEER % 'RAY_FLAG_FORCE_OPAQUE | RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES',
+                    self.LEER.replace('while (q.Proceed())\n{\n}', 'do\n{\n    x = q.Proceed();\n} while (x);') % 'RAY_FLAG_CULL_NON_OPAQUE | RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES',
                     *(hits % x for x in ('!(65535u > n)', '65535u <= n', 'n > 65534u', '!(n < 65535u)', 'n == 512u')),
                     hits.replace('n += 1u;', 'n = n + 1u;\n    if (skip)\n    {\n        continue;\n    }') % 'n > 65534u', wert):
             self.assertEqual(strahlen.begrenzt(alt), (alt, {}))
@@ -2581,7 +2583,8 @@ class Strahlen(Ausgedacht):
                   *((hits % 'n > 65534u').replace(*x) for x in (('n += 1u;', 'n += 2u;'), ('n += 1u;', ''), ('n += 1u;', 'n += 1u;\n    n = 0u;'), ('n += 1u;', 'if (skip) continue;\n    n += 1u;'), ('q.Abort();', ''), ('break;', ''), ('n += 1u;', 'if (x) n += 1u;'),
                                                                ('n += 1u;', 'if (x)\n    {\n        n += 1u;\n    }'), ('    if (n', '    if (x)\n    {\n    }\n    else if (n'), ('    if (n', '    if (skip) continue;\n    if (n'),
                                                                ('n += 1u;', 'n += 1u;\n    while (q.Proceed()) {}'))),
-                  'while (q.Proceed())\n{\n    look();\n}\n'):
+                  'while (q.Proceed())\n{\n    look();\n}\n', 'while (q.Proceed())\n{\n}\n', self.LEER.replace('<%s> q;', '<RAY_FLAG_FORCE_OPAQUE | RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> p;'),
+                  *(self.LEER % x for x in ('RAY_FLAG_NONE', 'RAY_FLAG_FORCE_OPAQUE', 'RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES', 'RAY_FLAG_FORCE_NON_OPAQUE | RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES'))):
             with self.assertRaisesRegex(ersatz.Fehler, 'A loop in the source does not look as expected', msg=t):
                 strahlen.begrenzt(t)
 

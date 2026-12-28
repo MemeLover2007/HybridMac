@@ -400,6 +400,13 @@ def bisher_text(liste):
     return '; '.join(z)
 
 
+def shader_text(x, ab=1):
+    """Wie viele Shader noch fehlten und waehrend des Spiels uebersetzt wurden, ab so vielen. Rund 55 sind es auch nach "Make native", mehr als das merkt man als Ruckeln"""
+    if not x or x['translated'] < ab:
+        return ''
+    return '{translated:,} {was} not ready and translated while the game ran, most of them in minute {minute} ({most:,})'.format(was='was' if x['translated'] == 1 else 'were', **x)
+
+
 def fassungs_zeilen(s):
     """Programm, Starter und Fenster, jedes mit seinem Stand, und davor ein deutlicher Satz, wenn sie nicht zusammengehoeren: Ein alter Starter vor einem neuen Programm setzt dessen
     Schalter falsch, und das sah lange aus wie ein Fehler des Programms (Issue 47). Aeltere Logs kennen den Starter oder das Fenster nicht."""
@@ -442,6 +449,7 @@ def eckdaten(s):
         z.append('Slowed     from minute %d on the graphics chip needed %.1f times as long for the same work' % (s['slowed_down']['ab_s']//60+1, s['slowed_down']['mal']))
     if st_:
         z.append('Stutters   %d over %d ms%s' % (st_['count'], st_['over_ms'], ' ('+', '.join('%s %d' % x for x in st_['by_cause'].items())+')' if st_['count'] else ''))
+    z += ['Shaders    '+x for x in [shader_text(s.get('shaders'), 200)] if x]
     if k['peak_GB']:
         z += ['Memory     game up to %.1f GB, graphics chip up to %.1f GB, swap up to %.1f GB, %d s under pressure' % (k['peak_GB'], k['device_GB'], k['swap_GB'], k['seconds_under_pressure']),
               'Heat       level %d at most (0 = normal)' % s['thermal_max']]

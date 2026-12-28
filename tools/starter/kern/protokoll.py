@@ -270,10 +270,12 @@ def protokoll_lesen(quelle, ziel, sauber, grenze):
         return max((dauer for n in (b-1, b, b+1) for ende, dauer in still.get(n, ()) if bis and bis-ms < ende <= bis), default=0.)
     uebersetzt.sort()       # mehrere Faeden schreiben ihre Zeilen
     im_bild = lambda ms, bis: bisect_right(uebersetzt, bis)-bisect_right(uebersetzt, bis-ms) if bis else 0
+    minuten = collections.Counter(int((t-erste)/6e4)+1 for t in uebersetzt if t and erste).most_common(1)
     hitch = {b: (ms, gpu, ursache(ms, gpu, hoch, neu, im_bild(ms, bis), hielt_auf(b, ms, bis)), neu) for b, (ms, gpu, hoch, neu, bis) in hitch.items()}
     return dict(bilder=a.schluss(), letzte=list(a.letzte), hitch=hitch, gewartet=gewartet, meldungen=meldungen, ton=ton, geraet_GB=geraet, fuenfer=fuenfer, luecken=a.luecken, fehlt_MB=fehlt,
                 fehler=a.fehler, gruende=a.gruende, schneller_ab=ab, zeiten=zeiten, vergleich=vergleich.letzte, verloren=karte.ergebnis(),
-                schirme=schirm.ergebnis(uhr(zuletzt)), menue=umgestellt.wechsel[-40:])
+                schirme=schirm.ergebnis(uhr(zuletzt)), menue=umgestellt.wechsel[-40:],
+                shader=dict(translated=len(uebersetzt), minute=minuten[0][0], most=minuten[0][1]) if minuten else dict(translated=0))
 
 
 def tafel(p):
@@ -452,7 +454,7 @@ def zusammenfassung(run, orte, d, notiz):
                       worst=[dict(zip(('ms', 'frame', 'gpu_ms', 'cause', 'new_pipelines'), x)) for x in geladen[:20]],
                       pipeline_waits=warten([x for b, x in d['gewartet'].items() if zaehlt(b)], schalter.get('WINMAC_PIPELINE_WAITS', '')))
         if wahl['log'] == 'on' and wahl['log_level'] != 'low' else {},
-        audio=d['ton'] if wahl['log'] == 'on' and wahl['log_level'] != 'low' else {},
+        shaders=d.get('shader') or {} if wahl['log'] == 'on' else {}, audio=d['ton'] if wahl['log'] == 'on' and wahl['log_level'] != 'low' else {},
         memory=dict(peak_GB=gross('peak_B'), swap_GB=gross('swap_B'), device_GB=d['geraet_GB'],
                     seconds_under_pressure=sum(z['pressure'] not in ('1', '-1') for z in ram)),
         thermal_max=max((int(z['thermal']) for z in ram), default=0), power=dict(start=start.get('strom') or {}, end=end.get('strom') or {}),
@@ -568,6 +570,7 @@ def als_text(s):
         z.append('  Slowed down: from minute %d on the graphics chip needed %.1f times as long for the same work.' % (s['slowed_down']['ab_s']//60+1, s['slowed_down']['mal']))
     if s.get('left_out_MB'):
         z.append('  A long session: %.0f MB from the middle of its log were left out, so these numbers are from its beginning and its end.' % s['left_out_MB'])
+    z += ['Shaders: '+x for x in [bericht.shader_text(s.get('shaders'))] if x]
     if st:
         z.append('Stutters over %d ms: %d%s' % (st['over_ms'], st['count'], ' ('+', '.join('%s %d' % x for x in st['by_cause'].items())+')' if st['count'] else ''))
         w = st.get('pipeline_waits') or {}

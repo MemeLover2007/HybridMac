@@ -788,6 +788,21 @@ class Teilen(MitLauf):
             self.assertEqual(bericht.bisher_text(leer), '')
             self.assertFalse([z for z in bericht.eckdaten(dict(s, earlier=leer)) if z.startswith('Earlier')])
 
+    def test_wie_viele_shader_fehlten(self):
+        """Ein Spieler hatte 2.737, und seine Meldung sprach nur von Rucklern"""
+        zeile = '2026-12-24T10:%02d:%02d.000000Z  INFO winmac_gpu::pipeline: shader translated stage="pixel" hash='+'ab'*8+' user_data=5 samplers=0 cached=%s ms=166 user_ms=680 kernel_ms=170\n'
+        def texte(menge, name, stufe='medium'):
+            run = self.lauf(bilder=3000, stufe=stufe, name=name)
+            with (run/'Spiel.log').open('a') as h:
+                h.write(zeile % (0, 30, 'false')+''.join(zeile % (7, i % 60, 'false') for i in range(menge-1))+zeile % (9, 0, 'true')*300)
+            s, text, _ = protokoll.lesen(Path(protokoll.packen(run, self.orte)['path']))
+            return s['shaders'], [z for z in text.split('\n') if z.startswith('Shaders')], [z for z in bericht.eckdaten(s) if z.startswith('Shaders')]
+        satz = '2,737 were not ready and translated while the game ran, most of them in minute 8 (2,736)'
+        self.assertEqual(texte(2737, '20261224-100000-000001_Hybrid_1'), (dict(translated=2737, minute=8, most=2736), ['Shaders: '+satz], ['Shaders    '+satz]))
+        self.assertEqual(texte(55, '20261224-110000-000001_Hybrid_1', 'low')[1:], (['Shaders: 55 were not ready and translated while the game ran, most of them in minute 8 (54)'], []))
+        for keine in ({}, None, dict(translated=0)):
+            self.assertEqual(bericht.shader_text(keine), '')
+
     def packen_und_lesen(self, tag):
         return protokoll.lesen(Path(protokoll.packen(self.lauf(bilder=3000, stufe='low', name='%s-000001_Hybrid_1' % tag), self.orte)['path']))[0]
 

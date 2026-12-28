@@ -1880,9 +1880,10 @@ fn home(map: &BTreeMap<usize, Wrap>, va: usize, len: usize, buffer: Option<(u64,
     // The buffer over an edge that is to have its home now: this one, or one it is a part of.
     let mut meant = (crosses && buffer.is_some_and(|(_, len)| len <= longest_home() as u64)).then_some((from, to));
     let mut bare = false;
-    let known = {
+    let (known, minded) = {
         let homes = HOMES.read().unwrap_or_else(|e| e.into_inner());
-        if !crosses && !homes.as_ref().is_some_and(|h| h.steps.contains(&w.wrap_id)) {
+        let minded = homes.as_ref().is_some_and(|h| h.steps.contains(&w.wrap_id));
+        if !crosses && !minded {
             return None;
         }
         // The oldest: the answer stays the same when others come.
@@ -1923,13 +1924,17 @@ fn home(map: &BTreeMap<usize, Wrap>, va: usize, len: usize, buffer: Option<(u64,
                 (clear_from, clear_to) = (from, to);
             }
         }
-        oldest
+        (oldest, minded)
     };
     let clear = (clear_from.min(from) as u64, clear_to.max(to) as u64);
     let found = match known {
         Some((key, _)) => place_in_span(key, va),
         None if let Some((start, end)) = meant => {
-            let (run_start, run_end) = steps_under(map, start, end)?;
+            let Some((run_start, run_end)) = steps_under(map, start, end) else {
+                // Not all of it is mapped, and it stays with the steps. Where others in this one are found, that does not say.
+                let p = find(map, va).filter(|p| minded && p.left >= len)?;
+                return Some((p, (from.max(first) as u64, to.min(first + w.len) as u64)));
+            };
             let p = span_for_root_view(map, start, run_start, run_end, run_start)?;
             adopt(map, start, end, start, &p);
             place_in_span((start - p.wrap_offset as usize, p.wrap_offset as usize + p.left), va)
@@ -5331,6 +5336,38 @@ mod tests {
         assert_eq!(seen_from(va(0x2_0080)).left, 0x2_0000 - 0x80);
         crate::shadow::unregister(own_id, own);
         free_steps(base);
+    }
+
+    /// Buffers of the title's that begin before the span: what it covers of them stays where their views were made, be they short or
+    /// long.
+    #[test]
+    fn a_buffer_that_begins_before_a_root_views_span_keeps_its_address() {
+        kept_or_not(a_buffer_that_begins_before_a_span);
+    }
+
+    fn a_buffer_that_begins_before_a_span() {
+        use super::super::given;
+        // (The long one is only registered: nothing of the memory ahead of the steps is looked at.)
+        for (ahead, id) in [(0x2000u64, 0x7008_0000usize), (4 << 20, 0x7009_0000)] {
+            let _one = given::alone();
+            let Some(base) = four_steps("a_buffer_that_begins_before_a_root_views_span_keeps_its_address", 4) else { return };
+            unwrap(base, 1 << 16);
+            let va = |at: u64| base as u64 + at;
+            let own = va(0x1_0000) - ahead;
+            crate::shadow::register(id, own, ahead + 0x4000);
+            let view = translate(va(0x1_1000), 0x100).expect("wrapped");
+            given::mark(view.gpu, 0x100, given::Use::View);
+            let root = seen_from(va(0x1_8000));
+            assert_ne!(root.handle, view.handle);
+            assert_eq!(copied_to(va(0x1_1000), 0x100), view, "{ahead:#x} ahead");
+            assert_eq!(copied_to(va(0x1_4000), 0x100).gpu, root.gpu - 0x4000, "right behind it");
+            // The buffer goes, and its view stays in a heap.
+            crate::shadow::unregister(id, own);
+            assert_eq!(copied_to(va(0x1_1000), 0x100), view, "{ahead:#x} ahead, gone");
+            assert_eq!(copied_to(va(0x1_4000), 0x100).gpu, root.gpu - 0x4000);
+            assert!(given::no_clash(), "{ahead:#x} ahead");
+            free_steps(base);
+        }
     }
 
     #[test]

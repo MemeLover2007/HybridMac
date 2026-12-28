@@ -359,9 +359,13 @@ WARTEN = ABGEBEN.partition(':')[0]
 # Was die Grafikkarte je nach Chip bekommt, hier und an keiner zweiten Stelle. Einen Wert zu aendern genuegt: Die fertigen Shader bleiben mit jedem gueltig (shader-werkstatt/kern.py), und
 # test_karte sagt, welche Zeile der Tabelle in docs/tuning.md (Abschnitt 5) dann noch fehlt. Ein Chip, den der Starter nicht kennt, bekommt grundschalter.json, und dort steht dasselbe wie
 # rechts. None: Der Schalter fehlt. Warum die Werte so sind:
-# VIS_ALIAS      M3 und M4 leeren die Zwischenspeicher der Karte nur noch, wo dieselben Bytes ueber eine Adresse geschrieben und ueber die andere benutzt werden. Auf M3 Max und M4 Max stand
-#                die Karte nach ein paar Minuten still, auf dem M5 haben wir das nie gesehen. Dass es daran liegt, ist ein Verdacht und nicht bewiesen, darum bleiben alle anderen Chips bei 1.
-#                Es bleibt auch nach einem Aussetzer dabei (alias_von_frueher)
+# VIS_ALIAS      Wo Speicher des Spiels zwei Adressen auf der Karte hat, muss eine Schranke verlangen, dass sie ihre Zwischenspeicher leert. Auf M1 bis M4 verlangt es nur noch die, an der es
+#                noetig ist. Auf einem M4 Pro stand die Karte in allen 13 Faellen, die jemand eingrenzen konnte, an einem Programm, das Strahlen verfolgt, und vor so einem steht oft genau
+#                so eine Schranke. Es bleibt auch nach einem Aussetzer dabei (alias_von_frueher)
+# ALIAS_OWN      Damit ist es an keiner mehr noetig: Jedes Byte des Spiels hat nur noch eine Adresse. Auf dem M5 Pro ist das Bild so schnell wie vorher. Dass M1 bis M4 damit nicht mehr aussetzen,
+#                ist noch nicht bewiesen, darum bleiben M5 und M6 vorerst, wie sie waren
+# RT_ECKEN       Dreiecke mit unmoeglichen Ecken kommen nicht in die Raytracing-Strukturen. An so etwas koennte das Suchen eines Strahls haengen. Auf dem M5 Pro kam in zwei Minuten keins vor
+# RT_NIE         Und eine Struktur, die nie gebaut wurde, wird ganz gebaut statt aufgefrischt: In ihrem Speicher liegt sonst, was vorher dort war. Beide kosten nichts, was man messen kann
 # DRAIN_BEFORE   Dort wartet der Prozessor. Auch das ist ein Verdacht: Im urspruenglichen Projekt war es in den laengsten Sitzungen ohne Aussetzer an, von denen jemand mit einem M3 oder M4
 #                berichtete. Es laesst nichts weg und kostet auf einem M5 Pro rund 1 ms je Bild
 # TBDR_OVERLAP   1: Die Ecken eines Durchgangs warten nur auf das Rechnen davor, erst seine Pixel auf den Durchgang davor. 0: Alles wartet auf alles, so auf M1 bis M4. In einer anderen
@@ -376,7 +380,10 @@ WARTEN = ABGEBEN.partition(':')[0]
 KARTE = {
     #                                        M1, M2   M3, M4   M5, M6
     'WINMAC_METAL_DIRECT_INDIRECT_COMPUTE': ('1',     '1',     '1'),
-    'WINMAC_M4_VIS_ALIAS':                  ('1',     '3',     '1'),
+    'WINMAC_M4_VIS_ALIAS':                  ('3',     '3',     '1'),
+    'WINMAC_METAL_ALIAS_OWN':               ('1',     '1',     None),
+    'WINMAC_M4_RT_ECKEN':                   ('1',     '1',     None),
+    'WINMAC_M4_RT_NIE':                     ('1',     '1',     None),
     'WINMAC_DRAIN_BEFORE':                  (ABGEBEN, WARTEN,  ABGEBEN),
     'WINMAC_METAL4_TBDR_OVERLAP':           ('0',     '0',     '1'),
     'WINMAC_M4_SHADOW_OVERLAP':             ('2',     '2',     '2'),
@@ -406,7 +413,8 @@ DAVOR = {'WINMAC_M4_VIS_ALIAS': '2', 'WINMAC_DRAIN_BEFORE': ABGEBEN, 'WINMAC_MET
          **dict.fromkeys(('WINMAC_METAL_ATOMIC_ROOM', 'WINMAC_HAIR_ATOMIC64', 'WINMAC_M4_HANDOFF_GATE', 'WINMAC_M4_WAKE', 'WINMAC_M4_ROW_WAIT', 'WINMAC_M4_COUNTS_CLEAR',
                           'WINMAC_M4_MARKS_AFTER_ERROR', 'WINMAC_SLOT_BULK', 'WINMAC_SLOT_LATE', 'WINMAC_CONSERVATIVE_RASTER', 'WINMAC_CLOUD_MOTION', 'WINMAC_WATER_FLOW',
                           'WINMAC_METALFX_FG_DISPLAYS', 'WINMAC_METALFX_FG_MARKS', 'WINMAC_METALFX_FG_PACING',
-                          'WINMAC_M4_MESH_OWN_COUNT', 'WINMAC_METAL_WHOLE_PRIMITIVES', 'WINMAC_METAL_ATOMIC_LAYERS', 'WINMAC_M4_LODBIAS'), '0')}
+                          'WINMAC_M4_MESH_OWN_COUNT', 'WINMAC_METAL_WHOLE_PRIMITIVES', 'WINMAC_METAL_ATOMIC_LAYERS', 'WINMAC_M4_LODBIAS',
+                          'WINMAC_METAL_ALIAS_OWN', 'WINMAC_M4_RT_ECKEN', 'WINMAC_M4_RT_NIE'), '0')}
 VERSUCHE = {
     'wait': ({'WINMAC_DRAIN_BEFORE': WARTEN}, 'twice a frame the processor waits until the graphics chip has done everything it was given so far', 'about 1 ms a frame'),
     'no-wait': ({'WINMAC_DRAIN_BEFORE': ABGEBEN}, 'the processor does not wait for the graphics chip twice a frame', 'nothing, it saves about 1 ms a frame'),
@@ -426,6 +434,8 @@ VERSUCHE = {
     'as-before': (DAVOR, 'the graphics chip gets its work as in version 2026-12-26-6. HDR, Anti-lag and AMD Redstone are off with it',
                   'up to about 1 ms a frame, and 2 ms of processor time'),
     'alias': ({'WINMAC_M4_VIS_ALIAS': '2'}, 'more barriers empty the caches of the graphics chip, as before version 2026-12-27', 'nothing, an M5 does that anyway'),
+    'one-address': ({'WINMAC_M4_VIS_ALIAS': '3', 'WINMAC_METAL_ALIAS_OWN': '1'}, 'every byte of the game has one address on the graphics chip, so no barrier has to empty its caches',
+                    'nothing we could measure'),
     'tables': ({'WINMAC_SLOT_BULK': '0', 'WINMAC_SLOT_LATE': '0'}, 'every draw writes the tables of the shaders itself, as before version 2026-12-27',
                'about 2 ms of processor time a frame'),
     'rules': ({SCHRITTE: 'grenze,licht,maske,raute'}, 'the shaders are made without four steps that came with version 2026-12-27', 'up to about 1 ms a frame'),
@@ -439,7 +449,8 @@ NUR_FUER = {'mesh-passes': ((1007, 1008), 'M1 and M2', lambda exe: kennt(exe, 'W
 # Was Bruecke, Programm und Werkstatt von selbst tun, wenn einer der Schalter aus VERSUCHE nicht in der Umgebung steht
 VON_SELBST = {SCHRITTE: '', 'WINMAC_M4_MESH_PASSES': '0', 'WINMAC_HAIR_ATOMIC64': '0', 'WINMAC_M4_ROW_WAIT': '1', 'WINMAC_M4_COUNTS_CLEAR': '1', 'WINMAC_M4_MARKS_AFTER_ERROR': '10',
               'WINMAC_METALFX_FG_DISPLAYS': '1', 'WINMAC_METALFX_FG_MARKS': '1', 'WINMAC_METALFX_FG_PACING': '1',
-              'WINMAC_M4_MESH_OWN_COUNT': '1', 'WINMAC_METAL_WHOLE_PRIMITIVES': '1', 'WINMAC_METAL_ATOMIC_LAYERS': '1', 'WINMAC_M4_LODBIAS': '0'}
+              'WINMAC_M4_MESH_OWN_COUNT': '1', 'WINMAC_METAL_WHOLE_PRIMITIVES': '1', 'WINMAC_METAL_ATOMIC_LAYERS': '1', 'WINMAC_M4_LODBIAS': '0',
+              'WINMAC_METAL_ALIAS_OWN': '0', 'WINMAC_M4_RT_NIE': '0'}
 
 
 def versuch_datei(orte):
@@ -466,11 +477,13 @@ def versuch_geht_nicht(name, lage):
 
 
 def versuch_schalter(name, lage):
-    """Was dieser Name auf diesem Mac umstellt. Bei den Schranken war nur auf M3 und M4 je etwas anderes als 1, und ab 24 GB war der Platz hinter kleinen Texturen auch am 26. Dezember da"""
+    """Was dieser Name auf diesem Mac umstellt. Bei den Schranken war frueher nur auf M3 und M4 je etwas anderes als 1, und ab 24 GB war der Platz hinter kleinen Texturen auch am
+    26. Dezember da"""
     if versuch_geht_nicht(name, lage):
         return {}
-    war_so = [('WINMAC_M4_VIS_ALIAS', '2')]*(familie(lage) != 1009)+[('WINMAC_METAL_ATOMIC_ROOM', '0')]*((lage.geraet.get('ram_gib') or 0) >= 24)
-    return {n: w for n, w in VERSUCHE.get(name, ({},))[0].items() if (n, w) not in war_so}
+    war = {('WINMAC_M4_VIS_ALIAS', '2'): '1'} if familie(lage) != 1009 else {}
+    war_so = [('WINMAC_METAL_ATOMIC_ROOM', '0')]*((lage.geraet.get('ram_gib') or 0) >= 24)
+    return {n: war.get((n, w), w) for n, w in VERSUCHE.get(name, ({},))[0].items() if (n, w) not in war_so}
 
 
 def versuch_wahl(wahl, orte):

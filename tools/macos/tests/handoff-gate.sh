@@ -643,6 +643,29 @@ static void near_rays(void)
     assert(!end(5) && !atomic_load(&hg_late));
     some = 1;                                        // for the frames that come next
 }
+// Two orders of the main queue are lost one after the other, and the second came to the GPU only after the first error: that is one that was refused. The queue runs on, but what came behind that order is
+// lost too: the signal that a block of the second queue waits for. The main queue waits for the block. If that wait went to the GPU now, it would hold up the next order there, the GPU would never be
+// through with all it got, and nothing would be taken for lost: the picture stood still for four to seven seconds. It stays here, and all goes on as soon as the lost signal is told.
+static void two_lost(void)
+{
+    for (int refused = 1; refused < HG_CLOSED; refused++) {
+        begin();
+        hf_fehler_ns = 6; hf_fehler_n = 1; hf_abgewiesen = refused;
+        Event *const ahead = [Event new], *const behind = [Event new];
+        ((Queue *)m4_queue)->mute = hg_turns_on() ? 2 : 1;      // with turns there is one more signal behind it
+        const u64 from = now_ns();
+        hand(0, 5000);
+        tell(0, ahead, 1);
+        wait_for(1, ahead, 1); hand(1, 1000); tell(1, behind, 1);
+        wait_for(0, behind, 1); hand(0, 1000);
+        const int before = end(20);
+        if (before || atomic_load(&waited) || atomic_load(&hg_late) || atomic_load(&hg_told) != 1 || now_ns() - from > 1000000000ull) {
+            printf("line %d: %d refused: %d went ahead of their value, %d after the limit, %d told, %.0f ms\n", __LINE__, refused, before, (int)atomic_load(&hg_late), (int)atomic_load(&hg_told), (now_ns() - from) / 1e6);
+            exit(1);
+        }
+    }
+    hf_fehler_ns = hf_fehler_n = hf_abgewiesen = 0;
+}
 static void *goes_on(void *arg) { usleep(100000); atomic_store(&stands, 0); return arg; }
 static void *nothing(void *arg) { return arg; }
 // WINMAC_M4_TURNS: an order goes to the main queue when the one before it is done, and not sooner.
@@ -786,8 +809,8 @@ int main(int argc, char **argv)
     @autoreleasepool {
         seed = argc > 1 ? (unsigned)atoi(argv[1]) : 1;
         const int on = hg_mode() == 2;
-        if (hg_turns_on() > 1) { near_rays(); many(); assert(atomic_load(&along) > 0); return 0; }
-        if (hg_turns_on()) { take_turns(); many(); return 0; }
+        if (hg_turns_on() > 1) { near_rays(); two_lost(); many(); assert(atomic_load(&along) > 0); return 0; }
+        if (hg_turns_on()) { take_turns(); two_lost(); many(); return 0; }
         // One by one. Nothing in front and nothing to wait for: at once, on this thread.
         begin();
         Event *e = [Event new];
@@ -829,16 +852,18 @@ int main(int argc, char **argv)
         // macOS runs nothing more of the main queue: nothing is kept for it.
         begin();
         hf_fehler_ns = 6;
-        assert(!hg_refused(0));                     // one error alone does not say so
-        hf_abgewiesen = 1;                          // what it got after that comes back with one as well
+        assert(!hg_refused());                      // one error alone does not say so
+        hf_abgewiesen = HG_CLOSED - 1;              // nor do three orders after it that come back with one as well
+        assert(!hg_refused());
+        hf_abgewiesen = HG_CLOSED;                  // but the fourth does
         const u64 closed = now_ns();
         wait_for(0, e, 6); hand(0, 0); wait_for(0, e, 7); hand(0, 0);
         assert(hg_through(400000000ull) && now_ns() - closed < 200000000ull && !atomic_load(&hg_late));
         e.signaledValue = 7;
         assert(end(5) == 2);
-        assert(hg_refused(0) && !hg_refused(1));
+        assert(hg_refused());
         hf_abgewiesen = 0;                          // it goes on after all: from here on as before
-        assert(!hg_refused(0));
+        assert(!hg_refused());
 
         // The value does not come: after the limit it lasts on the GPU, as without the switch, and what is behind it stays behind it. (One of the two rows gives up first. For the other one the GPU then
         // has an order that waits there: at the latest after HG_LONG it gives up as well.)
@@ -948,7 +973,9 @@ int main(int argc, char **argv)
             if (which == 1) { e.signaledValue++; assert(hg_drained((id)drain, 1, 1000000000ull) == 1); }
             assert(end(5) == 0);
         }
+        hf_fehler_n = 0;
 
+        two_lost();
         many();
     }
     return 0;

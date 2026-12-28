@@ -256,15 +256,16 @@ static void hg_do(const struct hg_step *s) API_AVAILABLE(macos(26.0))
         }
     }
 }
-// The main queue has reported an error, and the last order that it got after that has come back with one as well. It may be that macOS runs nothing more of it
-// and what it gets comes back at once (new-queue.h). The values it waits for then never come, for what brings them waits for signals of its own that are lost: nothing is kept for it until it does
-// something again. Only with the list of open orders, which knows what finished.
-// An order that waits for its turn goes after four of them (HG_CLOSED, as NH_AFTER in new-queue.h): what comes back at once gives the next its turn anyway, and if the queue does run, one lost order is
-// no reason to pile up the others again.
+// The main queue has reported an error, and the last four orders that it got after that (HG_CLOSED, as NH_AFTER in new-queue.h) have come back with one as well. So macOS runs nothing more of it, and what
+// it gets comes back at once. The values it waits for then never come, for what brings them waits for signals of its own that are lost: nothing is kept for it until it does something again. Only with
+// the list of open orders, which knows what finished.
+// It used to be one such order, except for turns. But the queue may run on after two lost orders in a row. Its wait then went to the GPU without a value and held up the next order there. So the GPU was
+// never through with all it had got, a signal that was lost with the second order was not taken for lost (hg_lost), and the picture stood still for four to seven seconds (found by a second look at this
+// file, with made-up queues). Now the wait stays here, and the signal is told after HG_LOST. If the queue is closed after all, that is what each of the first four orders may cost.
 enum { HG_CLOSED = 4 };
-static int hg_refused(int turn)
+static int hg_refused(void)
 {
-    return hf_an() && atomic_load(&hf_fehler_ns) > 1 && atomic_load(&hf_abgewiesen) >= (turn ? HG_CLOSED : 1);
+    return hf_an() && atomic_load(&hf_fehler_ns) > 1 && atomic_load(&hf_abgewiesen) >= HG_CLOSED;
 }
 // Whether the value that `s` waits for got lost: there has been an error, its queue has got what is to bring it, all the GPU got is back, and no queue stands in a wait.
 static int hg_lost(const struct hg_step *s, u64 from, u64 now)
@@ -379,7 +380,7 @@ static void hg_hold(int r, const struct hg_step *s)
     atomic_store(&hg_at[r], s->event.signaledValue);
     atomic_store(&hg_since[r], from);
     if (turn && s->line) { atomic_store(&hg_ready[s->line & 127].line, 0); atomic_store(&hg_ready[s->line & 127].from, from); atomic_store(&hg_ready[s->line & 127].line, s->line); }
-    while (hg_waits(s) && !(r == HG_MAIN && hg_refused(turn))) {
+    while (hg_waits(s) && !(r == HG_MAIN && hg_refused())) {
         const u64 now = now_ns();
         if (now - from >= HG_LIMIT && hg_works(now)) stood = now;
         const u64 since = hg_counts(from, &stood, now);

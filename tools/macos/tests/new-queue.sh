@@ -265,7 +265,8 @@ int main(void)
         const int times = nh_times();
         NSObject *fence;
 
-        // Two orders fail, the second closes the queue: with the switch the submission after the next begins on a new one, and everybody gets what they wait for.
+        // Two orders fail, the second closes the queue: with the switch there is soon a new one, and everybody gets what they wait for. The gate holds back what waits for a lost signal until that is told
+        // (hg_lost). So the ten or so submissions that the game has under way are lost with the queue, but not more.
         for (detached = 0; detached < 2; detached++) {
             begin();
             fence = (NSObject *)m4_fence;
@@ -273,7 +274,7 @@ int main(void)
             for (int i = 0; i < 40; i++) submit();
             rest();
             if (!times) { assert(!nh_made && queues == 1 && main_queue().lost >= 160 && atomic_load(&hf_abgewiesen) >= HF_NEUE); continue; }
-            assert(nh_made == 1 && queues == 2 && main_queue().number == 2 && !main_queue().closed && main_queue().done >= (hg_turns_on() ? 110 : 150) && !atomic_load(&hf_abgewiesen));
+            assert(nh_made == 1 && queues == 2 && main_queue().number == 2 && !main_queue().closed && main_queue().done >= 100 && !atomic_load(&hf_abgewiesen));
             assert((NSObject *)m4_fence != fence && m4_fence_comp && m4_fence_r[0] && m4_fence_r[1] && m4_ind_fence && m4_fence_as);
             assert([main_queue().sets containsObject:@"all of it"] == !detached);
             through();

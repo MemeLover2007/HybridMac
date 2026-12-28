@@ -81,12 +81,14 @@ If everything was ready on this Mac once, and now shaders are missing that the g
 | What is missing | Does the game wait? |
 |---|---|
 | everything, because nothing was ever ready here | no, the window only recommends it |
-| everything, because macOS, our program or the game changed, or **M3/M4 Experimental Shader Speedup** was turned on | yes |
+| everything, because macOS, our program or the game changed | yes |
+| the other set of shaders, because somebody switched **M3/M4 Experimental Shader Speedup** | yes, until it is switched back or the set is made |
 | the shaders for hair, leaves and fences, which this version makes in another way | yes: the old ones can stop the graphics chip for seconds. Not on an M2, there it is only a trial |
 | only programs with a fix, or ray tracing programs that Setup built again | yes |
 | nothing, but better optimizers could make some faster | no |
 | only the packed file, or this version has not read the shader pack yet | no |
 | what a trial makes in another way (`./Start.command trial`) | no |
+| the intermediate files in `werkstatt/`, because somebody deleted them | no, the finished store is still good |
 
 Stopping it is no way around that, and a full disk is none either: then `status` says how much space it needs, how much is free and how much more has to be. If
 Setup can put it right, for example a converter that does not load, it says that.

@@ -1444,6 +1444,20 @@ class Ablauf(unittest.TestCase):
         self.bau('k1', 'c3')
         self.assertEqual((self.stand()['text'], self.pflicht()), (werkstatt.FERTIG_NEU, (False, '')))
 
+    def test_ohne_die_zwischendateien_entscheidet_der_fertige_speicher(self):
+        """Wer werkstatt/ geloescht hat, um Platz zu schaffen, spielt weiter: Der fertige Speicher passt ja. Nur wenn der sagt, dass ihm etwas fehlt, wartet das Spiel"""
+        self.korrigiert(c3=1)
+        self.assertEqual(self.ruf('all')[0], 0)
+        shutil.rmtree(self.speicher/'werkstatt')
+        self.assertEqual(self.pflicht(), (False, ''))
+        self.stellt(**{kern.HAAR: '1'})
+        self.assertEqual(self.pflicht('for hair, leaves'), (True, ''))
+        self.stellt(**{kern.HAAR: '0'})
+        self.bau('k2')
+        self.assertEqual(self.pflicht('The program or the game changed.'), (True, ''))
+        self.bau('k1')
+        self.assertEqual((self.pflicht(), self.ruf('all')[0], self.pflicht(), self.stand()['bereit']), ((False, ''), 0, (False, ''), True))
+
     def test_pflicht_auch_mit_dem_zweiten_satz(self):
         """Mit "M3/M4 Experimental Shader Speedup" liegen zwei Saetze da. Es zaehlt der, den das Spiel nimmt, auch bei Haar und bei Versuchen"""
         self.assertEqual((self.um('1')[0], self.ruf('all')[0], self.pflicht()), (False, 0, (False, '')))
@@ -1458,6 +1472,17 @@ class Ablauf(unittest.TestCase):
         self.assertEqual((self.ruf('all')[0], self.pflicht()), (0, (False, '')))
         self.assertEqual((self.um('0')[0], self.pflicht('Before you play')), (False, (True, '')))
         self.assertEqual((self.ruf('all')[0], self.pflicht(), self.um('1')[0], self.pflicht()), (0, (False, ''), True, (False, '')))
+
+    def test_pflicht_wenn_der_schalter_ausging(self):
+        """Auf einem M3 oder M4 gibt es nur den Satz mit "M3/M4 Experimental Shader Speedup", und jemand schaltet es aus, oder der Starter tut es nach einem Haenger: Dann steht
+        genau das da, und nie, dass man es wieder einschalten soll"""
+        self.um('0')
+        self.assertEqual((self.ruf('all')[0], self.pflicht()), (0, (False, '')))
+        self.um('1')
+        self.assertEqual(self.pflicht(werkstatt.PFLICHT_M5_WEG+' It takes about '), (True, ''))
+        self.assertTrue(self.stand()['warum'].endswith(' on this Mac.'))
+        self.bau('k2')
+        self.assertEqual(self.pflicht(' changed. Before you play, this Mac has to make its shaders again.'), (True, ''))
 
     # ---- der Platz, den es dafuer braucht ---------------------------------------------------------------------------
     def braucht(self):

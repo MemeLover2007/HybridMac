@@ -163,6 +163,14 @@ static void brake(u64 oldest)
     open[3].serie = oldest + 1; open[3].schlange = 1;
     assert(hf_aus(open, 4, now, 100) == 1);
 }
+// The title ends. What is left to write of the converted programs then is not looked at here.
+typedef uint32_t NTSTATUS;
+#define aw_bericht(last) ((void)0)
+static void archive_flush(const char *why, u64 ms, u64 *ok, u64 *dirty, u64 *pending) { (void)why; (void)ms; (void)dirty; (void)pending; *ok = 1; }
+OBJC
+    sed -n '/^struct archive_flush_args {/p; /^static NTSTATUS archive_flush_entry(/,/^}/p' "$bridge"
+    cat <<'OBJC'
+static void title_ends(void) { struct archive_flush_args a = { 0 }; assert(!archive_flush_entry(&a) && a.ok); }
 #define IS(commands, way, option, is) do { run(commands, way, option); if (strcmp(book, is)) { printf("line %d: %s with %d is %s, not %s\n", __LINE__, commands, way, book, is); return 1; } } while (0)
 // Is a program that traces rays right behind the option, that is, has nothing ended between the two?
 static int right_behind(void)
@@ -309,11 +317,23 @@ int main(int count, char **word)
             now += 6000000000ull;
             brake(n + 1);
             assert(all_lost() == 6 && strstr(said, "(the game is ended)"));
-            tr_end();
+            title_ends();
             char *end = NULL;
             for (char *s = said; (s = strstr(s, "[winmac-trial] table ")); s++) if (strstr(s, "(the end)")) end = strstr(s, "(the end)") - 30 > said ? s : end;
             assert(end && strstr(said, "(the end)"));
             printf("ok: whose dropout it is. The last table:\n%s", strstr(strstr(said, "(the end)"), "\n") + 1);
+            return 0;
+        }
+        if (count > 1 && !strcmp(word[1], "end")) {         // one way for the 31 seconds of its turn, then the title ends: the last table has them, the first second and the 30 behind it
+            submission(1, 0, 0);
+            const int way = tr_at;
+            for (u64 n = 1; tr_at == way;) submission(++n, 16, 3);
+            title_ends();
+            const char *const table = strstr(said, "(the end)");
+            char line[300];
+            snprintf(line, sizeof line, "  %s: dropouts 0 (0 without an error) in 30.0 s and 1875 pictures; in the first second of its turns 0 (0) in 1.0 s and 63 pictures | ", tr_ways[way].name);
+            if (!table || !strstr(table, ": 2 ways in turns of 31 s\n") || !strstr(table, line)) { printf("the last table is not of 31 s, or it does not have\n%s\n%s", line, table ? table : "there is none\n"); return 1; }
+            printf("ok: the last table\n");
             return 0;
         }
         if (count > 1 && !strcmp(word[1], "ways")) {
@@ -401,6 +421,7 @@ done
 WINMAC_M4_TRIAL=2:asis,start1,nooption "$tmp/check" trial
 WINMAC_M4_TRIAL=2:asis,option+start5,start1+nochain "$tmp/check" ways
 WINMAC_M4_TRIAL=30:asis,calm WINMAC_M4_TRIAL_OUT=0 "$tmp/check" count
+WINMAC_M4_TRIAL=31:asis,calm "$tmp/check" end
 sum=onequeue+cut+strict+nochain+nobatch+nolazy+rebuild
 WINMAC_M4_TRIAL=2:asis,calm,$sum,noturns "$tmp/check" calm
 for turns in 1 2; do WINMAC_M4_TURNS=$turns WINMAC_M4_TRIAL=2:asis,calm,$sum,noturns "$tmp/check" calm; done

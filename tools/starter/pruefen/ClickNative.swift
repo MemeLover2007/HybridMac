@@ -107,6 +107,12 @@ extension Click {
         check("quitting waits for it", closing.applicationShouldTerminate(.shared) == .terminateLater && starter.stopping)
         await wait("and it ends like with Pause") { !starter.busy && starter.messages.last?.art == "paused" }
 
+        // Right after an update this window is still the old one. The new one asks
+        try say(["fassung": "f3"], [finished])
+        starter.use(version: "x", agreed: true)
+        await wait("another version is in use") { !starter.busy && starter.justUpdated }
+        check("its popup waits until the window was opened anew", starter.mustPrepare && starter.shaders?.popups?.list.map(\.id) == ["native-f3"] && !asks())
+
         // Return is for the big button. The window it stands in for this is never shown
         func enter() -> Bool {
             let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 400, height: 120), styleMask: .borderless, backing: .buffered, defer: false)

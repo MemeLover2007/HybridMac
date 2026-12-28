@@ -6,6 +6,7 @@
   /usr/bin/python3 -I -B tools/shader-werkstatt/pruefen/test_werkstatt.py"""
 import contextlib
 import errno
+import fcntl
 import hashlib
 import io
 import json
@@ -1512,7 +1513,8 @@ class Ablauf(unittest.TestCase):
         hat. Fehlt dabei etwas, das sein muss, wartet es"""
         self.assertEqual(self.ruf('all')[0], 0)
         self.bau('k1', 'c2')
-        self.schein(zeichnen=65)                                       # die neue Fassung kennt mehr, und jemand hat angehalten, als sie die Liste schon gelesen hatte
+        self.schein(zeichnen=65)
+        self.assertEqual(self.pflicht(), (False, ''))
         with unittest.mock.patch.dict(os.environ, self.env):
             l = werkstatt.Lauf(True)
             l.merke('collect', kennung=l.kennungen()['collect'], ende='jetzt')
@@ -1686,6 +1688,24 @@ class Ablauf(unittest.TestCase):
         macos = self.braucht()
         self.assertTrue(2 < klein < haar < 3 < macos < 5 < alles <= 8, (klein, haar, macos, alles))
 
+    def test_der_platz_wird_aufgerundet(self):
+        """Wer genau so viel frei macht, wie da steht, hat danach genug"""
+        with unittest.mock.patch.dict(os.environ, self.env):
+            w = kern.Werkstatt()
+        for gb, frei, soll in ((2.31, 1.26, dict(braucht=2.4, frei=1.2, fehlt=1.2)), (2.3, 2.29, dict(braucht=2.3, frei=2.2, fehlt=.1)), (15, 14, dict(braucht=15, frei=14, fehlt=1)), (2.31, 2.31, None)):
+            with unittest.mock.patch.object(kern, 'frei_gb', lambda ordner: frei):
+                self.assertEqual(w.platz(gb), soll)
+
+    def test_solange_sie_arbeitet_ist_die_platte_nicht_zu_voll(self):
+        """Sie schreibt gerade selbst. Dass der Platz knapp wird, sagt sie, wenn sie daran scheitert"""
+        self.assertEqual(self.ruf('all')[0], 0)
+        self.bau('k2')
+        self.assertEqual(self.pflicht('its disk is too full', self.auf_der_platte(1, 'status')[1][0]), (True, 'platz'))
+        with open(self.speicher/'werkstatt/sperre', 'a+') as h:
+            fcntl.flock(h, fcntl.LOCK_EX)
+            s = self.auf_der_platte(1, 'status')[1][0]
+        self.assertEqual((s['laeuft'], s['platz'], self.pflicht('Before you play', s)), (True, None, (True, '')))
+
     def test_beim_ersten_mal_braucht_es_viel_platz(self):
         code, z = self.auf_der_platte(14, 'all')
         self.assertEqual((code, z[-1]['text']), (1, 'There is not enough free space for "Make native". It needs 15 GB, and 14 GB are free. Please free up 1 GB more.'))
@@ -1721,8 +1741,12 @@ class Ablauf(unittest.TestCase):
         self.assertEqual((self.pflicht(self.TROTZDEM), self.zettel()), ((False, ''), 2))      # und die Zettel der alten Fassung sind weg
         self.assertEqual((self.ruf('all')[0], self.zettel(), self.pflicht()), (0, 0, (False, '')))
         self.bau('k3', 'c3')
-        self.scheitert()
-        self.assertEqual(self.pflicht('Please click it once more'), (True, ''))
+        self.scheitert(2)
+        self.assertEqual(self.pflicht(self.TROTZDEM), (False, ''))
+        echt = kern.geraet()
+        with unittest.mock.patch.object(kern, 'geraet', lambda: dict(echt, build='99Z1')):
+            s = self.auf_der_platte(500, 'status')[1][0]
+        self.assertEqual(self.pflicht('Before you play', s), (True, ''))
 
     def test_mit_einer_zeile_bleibt_es_immer_pflicht(self):
         """FREI_NACH = 0 in werkstatt.py nimmt die Ausnahme zurueck, sonst aendert sich nichts"""

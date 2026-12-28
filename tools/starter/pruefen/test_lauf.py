@@ -1213,6 +1213,8 @@ class ErstNative(Basis):
         self.assertEqual(self.los('--log', 'off', '--skip-native')[::2], (0, True))
         self.assertEqual(self.gefragt(), [])
         self.assertRegex(re.sub(r'\s+', ' ', self.rufen('start', '--help')[1]), r'--skip-native start even if this version needs "Make native" first')
+        self.drehbuch('benchmark')
+        self.assertEqual(self.los('--benchmark', 's', '--skip-native')[::2], (0, True))
 
     def test_nach_einem_haenger_fragt_es_noch_einmal(self):
         """Ging der Mac mit "M3/M4 Experimental Shader Speedup" aus, schaltet der naechste Start es wieder aus und braucht dann andere Shader. Fehlen die, wartet schon dieser Start"""

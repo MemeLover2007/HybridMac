@@ -354,7 +354,9 @@ WARTEN = ABGEBEN.partition(':')[0]
 #                Es bleibt auch nach einem Aussetzer dabei (alias_von_frueher)
 # DRAIN_BEFORE   Dort wartet der Prozessor. Auch das ist ein Verdacht: Im urspruenglichen Projekt war es in den laengsten Sitzungen ohne Aussetzer an, von denen jemand mit einem M3 oder M4
 #                berichtete. Es laesst nichts weg und kostet auf einem M5 Pro rund 1 ms je Bild
-# TBDR_OVERLAP   1: Die Ecken eines Durchgangs warten nur auf das Rechnen davor, erst seine Pixel auf den Durchgang davor. 0: Alles wartet auf alles
+# TBDR_OVERLAP   1: Die Ecken eines Durchgangs warten nur auf das Rechnen davor, erst seine Pixel auf den Durchgang davor. 0: Alles wartet auf alles, so auf M1 bis M4. In einer anderen
+#                Schicht (einem Ableger von dxmt, Issues 353 und 384) stand die Karte mit halben Waits auf einem M3 in jedem von 11 Starts still und auf einem M2 Max nach rund einer
+#                Minute, auf einem M5 nie. In einem Messlauf mit ganzen blieb der M2 Max frei davon. Fuer uns ist es ein Verdacht. Was es kostet, hat noch niemand gemessen
 # SHADOW_OVERLAP Hinter manchen Durchgaengen wartet auch das Rechnen nur auf die Ecken. Ohne die 1 darueber tut es nichts
 # HAIR_ATOMIC64  Haar, Blaetter und Zaeune behalten je Bildpunkt den naechsten Wert. Unsere Programme stellten sich dafuer je Bildpunkt vor einem Schloss an, und Apple sagt auf keinem Chip
 #                vor dem M6 zu, dass so eine Schlange weiterkommt. Auf M4 Max gaben dort in 8 von 10 Protokollen Programme auf. Im urspruenglichen Projekt stand ein M3 Max damit 5 bis 20 s
@@ -364,7 +366,7 @@ KARTE = {
     'WINMAC_METAL_DIRECT_INDIRECT_COMPUTE': ('1',     '1',     '1'),
     'WINMAC_M4_VIS_ALIAS':                  ('1',     '3',     '1'),
     'WINMAC_DRAIN_BEFORE':                  (ABGEBEN, WARTEN,  ABGEBEN),
-    'WINMAC_METAL4_TBDR_OVERLAP':           ('1',     '1',     '1'),
+    'WINMAC_METAL4_TBDR_OVERLAP':           ('0',     '0',     '1'),
     'WINMAC_M4_SHADOW_OVERLAP':             ('2',     '2',     '2'),
     'WINMAC_HAIR_ATOMIC64':                 (None,    '1',     '1'),
     'WINMAC_M4_HANDOFF_GATE':               ('1',     '1',     '1')}

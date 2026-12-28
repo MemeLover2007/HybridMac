@@ -250,8 +250,8 @@ Some switches for the graphics chip depend on which one it is. HybridMac's windo
 | `WINMAC_METAL_DIRECT_INDIRECT_COMPUTE` | `1` | `1` | `1` | How a program learns how much it has to calculate (below) |
 | `WINMAC_M4_VIS_ALIAS` | `1` | `3` | `1` | Which barriers empty the caches of the chip (next heading) |
 | `WINMAC_DRAIN_BEFORE` | `4fb41636:cut` | `4fb41636` | `4fb41636:cut` | Whether the processor waits for the chip twice a frame (below) |
-| `WINMAC_METAL4_TBDR_OVERLAP` | `1` | `1` | `1` | What a pass that draws waits for. `1`: often only its pixels wait for the pass ahead of it, and its corners are worked out while that one still draws. `0`: all of it waits |
-| `WINMAC_M4_SHADOW_OVERLAP` | `2` | `2` | `2` | Whether the programs that pick what to draw next wait only for the corners of the pass ahead of them: behind shadow maps with `1`, behind others too with `2`. It does something only with a `1` in the row above and a list of passes where this is safe. "Make native" makes that list, but not on an M3 or M4 |
+| `WINMAC_METAL4_TBDR_OVERLAP` | `0` | `0` | `1` | What a pass that draws waits for: with all it does, or often only with its pixels (below) |
+| `WINMAC_M4_SHADOW_OVERLAP` | `2` | `2` | `2` | Whether the programs that pick what to draw next wait only for the corners of the pass ahead of them: behind shadow maps with `1`, behind others too with `2`. It does something only with a `1` in the row above, and with a list of passes where this is safe, which "Make native" makes |
 | `WINMAC_HAIR_ATOMIC64` | not set | `1` | `1` | Whether hair, leaves and fences are drawn with an instruction of the chip instead of locks |
 | `WINMAC_M4_HANDOFF_GATE` | `1` | `1` | `1` | Whether a picture goes to the chip only when its frame is done (section 6) |
 
@@ -424,6 +424,22 @@ tracing and generated frames (calculated, not shown) went without a standstill. 
 **Why M3 and M4 wait:** some of them drop out for half a second now and then (next heading). The original WinMac can wait at the same place (`WINMAC_WAIT_FOR_CULL=1`), and it
 did in the longest sessions without a dropout that people with an M3 or M4 reported there. Other settings were different as well. So this is **a guess, not proven**, and
 `./Start.command trial no-wait` turns it off.
+
+### What a pass waits for (`WINMAC_METAL4_TBDR_OVERLAP`)
+
+A frame is drawn in many passes, and each has two steps: first the corners of its triangles, then their pixels.
+
+| Value | What a pass waits for | Who gets it |
+|---|---|---|
+| `1` | Its corners wait for what was calculated before. Where nothing more is needed, only its pixels wait for the pass ahead of it, so both work side by side for a while | M5 and newer chips |
+| `0` | All of it waits for everything ahead of it | M1 to M4 |
+
+`0` takes no wait away and changes no shader. It costs some speed. How much in the game, nobody has measured yet.
+
+**Why M1 to M4 wait with all of it:** in another project that runs games through Metal 4 (a fork of dxmt, its issues 353 and 384) an M3 stood still in each of 11 starts and an M2 Max after
+about a minute, an M5 never. There, too, passes waited with one of their steps only. In a test run in which every step waited, the M2 Max went on. That a repair made from it holds in the
+game, nobody has written there yet. Of 21 reports that macOS wrote about the graphics chips of people who play with HybridMac, four name the step with the corners, on an M4 Max and an M3
+Pro. 15 name programs that calculate, and those this does not explain. So it is **suspected, not proven**.
 
 ### What to try when the graphics chip drops out (`trial`)
 

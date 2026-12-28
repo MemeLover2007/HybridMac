@@ -270,11 +270,12 @@ def alias_waehlen(args):
     elif args.value:
         datei.parent.mkdir(parents=True, exist_ok=True)
         datei.write_text(args.value+'\n', encoding='utf-8')
-    e, angaben = umgebung.bauen(auswahl_lesen(lage), lage)
-    eigener = angaben['vorsicht'] == 'own'
-    sagen('The next start uses WINMAC_M4_VIS_ALIAS=%s, %s.' % (e['WINMAC_M4_VIS_ALIAS'], 'as you chose' if eigener else 'the value for this Mac'))
+    e = umgebung.bauen(auswahl_lesen(lage), lage)[0]
+    eigener, versuch = umgebung.alias_gewaehlt(lage.orte), umgebung.versuch_gewaehlt(lage.orte)
+    probe = 'WINMAC_M4_VIS_ALIAS' in umgebung.versuch_schalter(versuch, lage)           # geht vor
+    sagen('The next start uses WINMAC_M4_VIS_ALIAS=%s, %s.' % (e['WINMAC_M4_VIS_ALIAS'], 'as "trial %s" sets it' % versuch if probe else 'as you chose' if eigener else 'the value for this Mac'))
     if eigener:
-        sagen('"./Start.command alias auto" goes back to the value for this Mac.')
+        sagen(('Your %s counts again after "./Start.command trial off". ' % eigener if probe else '')+'"./Start.command alias auto" goes back to the value for this Mac.')
     return 0
 
 

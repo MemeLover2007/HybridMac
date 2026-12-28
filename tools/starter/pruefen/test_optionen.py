@@ -1485,6 +1485,15 @@ class Werkstatt(unittest.TestCase):
                 datei.write_text('x')
             self.assertEqual((stelle(), u.bauen(wahl, lage)[1]['vorsicht']), ((werk, True, False, False), None))
             self.assertEqual((stelle('1'), u.bauen(wahl, lage)[1]['vorsicht']), (('1', True, True, True), 'own'))
+            # Was auf Probe steht, geht vor. Dann hat den Wert niemand gewaehlt, auch im Protokoll nicht, und der eigene ist nicht vergessen
+            for versuch, wert in (('one-address', '3'), ('alias', '2'), ('clean', '0'), ('no-wake', '1')):
+                u.versuch_datei(lage.orte).write_text(versuch)
+                vor, e, a = versuch != 'no-wake', *u.bauen(wahl, lage)
+                self.assertEqual((stelle('1'), a['vorsicht']), ((wert, True, not vor, True), None if vor else 'own'), versuch)
+                self.assertEqual([('goes first' in s) for s in u.unterschiede(lage, a) if 'alias auto' in s], [vor], versuch)
+            u.versuch_datei(lage.orte).write_text('one-address')
+            self.assertEqual(stelle('auto'), ('3', True, False, False))
+            u.versuch_datei(lage.orte).unlink()
             self.assertEqual(stelle('auto'), (werk, True, False, False))
             with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
                 stelle('4')

@@ -88,6 +88,7 @@ static void m4_note_completed_serial(u64 serial) { if (serial > finished) finish
 OBJC
     sed -n '/^\/\/ ---- begin schlange_kopf/,/^\/\/ ---- end schlange_kopf/p; /^\/\/ ---- begin verlorener block/,/^\/\/ ---- end verlorener block/p' "$bridge"
     cat <<'OBJC'
+static int nx_place(u64 submission, u64 value) { return nq_platz(submission, value); }
 static int is_nach(id event) { assert(event && (event == (id)nq_vor || event == (id)nq_nach)); return event == (id)nq_nach; }
 static int hf_auslastung(void) { return 0; }
 static void keep_resident(void) { }

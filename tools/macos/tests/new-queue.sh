@@ -479,7 +479,7 @@ static void (*tells)(id event);                      // before an event is set
 #define MTL4CommitOptions Options
 #define MTL4CommandQueueDescriptor NSObject
 
-// A structure. built: 0 nothing is in it, 1 a level as the game wants it, 2 one with nothing in it.
+// A structure. built: 0 nothing is in it, 1 a level as the game wants it, 2 one with nothing in it, 3 one that names a level with nothing built in it.
 @interface Level : NSObject { @public _Atomic int built; } @end
 @implementation Level @end
 // A command buffer: what it does. running: a queue is at it, or may be at any time. reset: its memory has been given away.
@@ -618,22 +618,23 @@ OBJC
     cat <<'OBJC'
 static pthread_mutex_t submit_lock = PTHREAD_MUTEX_INITIALIZER;
 static _Atomic int traced, met_empty, on_main;
+static int many = 4;                                 // blocks of a submission
 static __strong id ring[16], used[256];              // the scratch of the builds; which one each block has, by the last eight bits of its value
 static void order(int final, Level *top)             // an order of the main queue; top: its rays begin there
 {
     Order *const o = [Order new];
     // The one thing that must never happen: a ray in a level that nothing was built in
-    o->work = ^(Order *me) { if (!top) return; assert(top->built); traced++; if (top->built == 2) met_empty++; };
+    o->work = ^(Order *me) { if (!top) return; assert(top->built && top->built != 3); traced++; if (top->built == 2) met_empty++; };
     if (final) last_serial++;
     m4_commit_cb(nil, o, final ? last_serial : 0, final, 0, nil, nil, nil, 0, nil, M4_PROF_OFF, 0);
 }
-static void block(Level *top)                        // as NQ_BEGINN() and NQ_ENDE(1) hand it over
+static void block(Level *top, Level *bottom, int first)       // as NQ_BEGINN() and NQ_ENDE(1) hand it over. first: it builds the bottom level too, which its top level names
 {
     nq_haupt_meldet();
     const id *scratch = &ring[last_serial % 3];
     nx_top(top, @"instances", 0, 7, 3, 256);
     Order *const o = [Order new];
-    o->work = ^(Order *me) { top->built = 1; };
+    o->work = ^(Order *me) { if (first) bottom->built = 1; top->built = bottom->built ? 1 : 3; };
     if (nq_hier || nq_schalter() != 1) on_main++;
     used[(nq_nach_n + 1) & 255] = *scratch;
     nq_block_ab(nil, (id)o, nil, nil, *scratch, [NSMutableArray arrayWithObject:top], 5, 0);
@@ -646,11 +647,12 @@ static void submit(void)
     nx_ring((__strong id<MTLBuffer> *)(void *)ring, 16);
     for (int i = 0; i < 3; i++) if (!ring[i]) ring[i] = [NSString stringWithFormat:@"scratch %d of %llu", i, last_serial];
     const int second = nq_da && (nb_phase & 4);
-    for (int i = 0; i < 4; i++) {
+    Level *const bottom = [Level new];               // the first block of the submission builds it, and the top levels of all its blocks name it, but for those that are the main queue's
+    for (int i = 0; i < many; i++) {
         Level *const top = [Level new];
         nq_hier = !second || (last_serial % 4 == 1 && i == 1);        // now and then a block is the main queue's, and its value lies between two of the second one's
         order(0, nil);
-        block(top);
+        block(top, nq_hier ? [Level new] : bottom, nq_hier || !i);
         order(0, nil);                               // runs beside the block
         nq_haupt_wartet();
         order(0, top);
@@ -823,6 +825,16 @@ int main(int argc, char **argv)
         assert(play(10, 3 * LONG));
         nq_b[63].offen = 0;
         assert(!twin && through() && nx_made == 1);
+        old->stops = 0;
+
+        // More blocks are open than there are places for (nq_b). One without a place goes to the main queue, which would come to it behind all those that never ran: so it waits for a place here.
+        begin(1);
+        assert(through());
+        old = rays();
+        many = 30;
+        old->stops = 1;
+        assert(play(8, 5 * LONG) && through() && nx_made == 1);
+        many = 4;
         old->stops = 0;
 
         // The new one does nothing either: nothing is told and nothing is taken from the old one, so the game stands still as before, and goes on if that one does.

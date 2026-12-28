@@ -509,6 +509,7 @@ OBJC
     cat <<'OBJC'
 static void m4_note_completed_serial(u64 serial) { (void)serial; }
 static void nx_block(int place, u64 value, id order, id scratch, int marks) { (void)place; (void)value; (void)order; (void)scratch; (void)marks; }       // ray-queue.h: new-queue.sh
+static int nx_place(u64 submission, u64 value) { return nq_platz(submission, value); }
 static Fence *m4_fence, *m4_fence_comp, *m4_fence_r[2], *m4_fence_as;
 static set over;                                    // what the processor has waited for (WINMAC_DRAIN_BEFORE), and how often it did
 static int drains;

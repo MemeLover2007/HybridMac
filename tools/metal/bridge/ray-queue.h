@@ -34,7 +34,8 @@
 // Its bottom levels are of no use to anybody, for no top level that is built from then on names them. What it reads of the game's may be gone: a page fault at worst, one more error for the guard.
 // What is left: a top level that was in a lost block is built again by the game, empty, in the same place. If the old queue wakes up while that one is built or read, a ray may meet half of it; and a
 // size that the block tells the game (four bytes) may come late. Both need a queue that comes back after more than 1.5 s, and end at worst as it would have ended without all this.
-// Not covered: with 64 blocks open the next one goes to the main queue (nq_platz), and it would name structures that were never built. In 29 logs of players that never happened.
+// With 64 blocks open the next one would go to the main queue (nq_platz), behind all those that never ran, and name structures that were never built. So after an error it waits for a place (nx_place). That is
+// not far off: on that M4 32 were open when the queue stopped, and half a minute before a picture had had 31 of them (on average over ten seconds).
 //
 // WINMAC_M4_NEW_QUEUE_RAYS_TEST=<submission>[:<ms>]: from this submission on the second queue does nothing of what it gets, as if macOS began nothing more of it. After so many ms it does all of it after all.
 // So all of this can be seen in the game without an error of the GPU. Less than NX_AFTER plays a slow queue: nothing may happen then.
@@ -75,7 +76,17 @@ static void nx_top(id top, id instances, u64 at, u64 most, u64 usage, u64 room)
     if (!nx_now) nx_now = [NSMutableArray new];
     [nx_now addObject:t];
 }
-// The block that has just been encoded gets this place in nq_b and signals `value`. place -1: the main queue does it. submit_lock held, before it is handed over.
+// A place in nq_b for the block that has just been encoded. -1: all of them are taken, so the main queue does it. Not after an error of the GPU: should the second queue have stopped, the main queue would come to
+// that block behind all those that never ran, and it names what they should have built. So it waits here until one of them is over: for some ms if the queue works, and else until nx_thread has told the first
+// one. Not if the main queue is closed: then no block can end (nh_look). submit_lock is held; nobody who ends a block needs it.
+static int nx_place(u64 submission, u64 value)
+{
+    const u64 from = now_ns();
+    int place;
+    while ((place = nq_platz(submission, value)) < 0 && hg_instead && atomic_load(&hf_fehler_n) && !hg_refused() && now_ns() - from < 2 * NX_AFTER) usleep(200);
+    return place;
+}
+// That block gets this place and signals `value`. place -1: the main queue does it. submit_lock held, before it is handed over.
 static void nx_block(int place, u64 value, id order, id scratch, int marks)
 {
     NSArray *const tops = nx_now;

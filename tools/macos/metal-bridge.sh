@@ -1866,7 +1866,8 @@ static void nq_haupt_wartet(void) API_AVAILABLE(macos(26.0))
     nq_z_warte++;
 }
 // ---- end schlange_kopf.inc.m ----
-// ray-queue.h: when macOS begins nothing more of the second queue. What a block has in it, the watcher's look, and a report that comes after all.
+// ray-queue.h: when macOS begins nothing more of the second queue. The place of a block (nq_platz), what it has in it, the watcher's look, and a report that comes after all.
+static int nx_place(u64 submission, u64 value);
 static void nx_block(int place, u64 value, id order, id scratch, int marks);
 static void nx_look(u64 t);
 static void nx_back(u64 value, u64 submission, int error);
@@ -15332,7 +15333,7 @@ static void nq_haupt_meldet(void) API_AVAILABLE(macos(26.0))
 static void nq_block_ab(id<MTL4CommandAllocator> al, id<MTL4CommandBuffer> cb, id<MTLBuffer> keep_scratch, id<MTLBuffer> keep_tlab, id<MTLBuffer> keep_rt,
                         NSMutableArray *keep_arr, int prof_slot, int bb_slot) API_AVAILABLE(macos(26.0))
 {
-    const int p = nq_schalter() == 1 && !nq_hier ? nq_platz(last_serial + 1, nq_nach_n + 1) : -1;
+    const int p = nq_schalter() == 1 && !nq_hier ? nx_place(last_serial + 1, nq_nach_n + 1) : -1;
     nx_block(p, nq_nach_n + 1, cb, keep_rt, prof_slot);
     nq_z_block++;
     if (p < 0) {

@@ -39,7 +39,6 @@ static ssize_t took(int fd, const void *p, size_t n)
 }
 #define write took
 #define fprintf(where, ...) snprintf(said + strlen(said), sizeof said - strlen(said), __VA_ARGS__)
-static int m4_leicht_on(void) { return 0; }
 static void wk_report(char kind, u64 frame, double end, u64 seen) { (void)kind; (void)frame; (void)end; (void)seen; }
 static void al_pair_over(char art, u64 count, double from, double to, int well) { (void)art; (void)count; (void)from; (void)to; (void)well; }
 OBJC
@@ -52,9 +51,9 @@ OBJC
     sed -n '/^#define M4_PROF_PASS_MAX_PIPES/p; /^struct m4_prof_pass {/,/^};/p' "$bridge"
     sed -n '/^\/\/ ---- begin marken/,/^\/\/ ---- end marken/p' "$bridge"
     cat "$root/tools/metal/bridge/group-counts.h"
-    sed -n '/^#define M4_BB_MAX_CS_PIPES/,/^static struct m4_cb_blackbox/p' "$bridge"
-    sed -n '/^static struct m4_bb_platz/p; /^static inline int m4_bb_schon/,/^}/p; /^static inline void m4_bb_note_[cr]s/,/^}/p' "$bridge"
-    sed -n '/^static void m4_bb_liste/,/^}/p; /^static void m4_bb_programme/,/^}/p' "$bridge"
+    cat "$root/tools/metal/bridge/order-programs.h"
+    sed -n '/^struct m4_cb_blackbox {/,/^static struct m4_cb_blackbox/p; /^static inline void m4_bb_note_[cr]s/,/^}/p' "$bridge"
+    sed -n '/^static void hf_programme(/,/^}/p; /^static void hf_letzte(/,/^}/p' "$bridge"
     cat <<'OBJC'
 #undef fprintf
 static int count(const char *what)
@@ -460,23 +459,81 @@ static void after_error(void)
 }
 
 // ---- the programs ----
+static struct m4_cb_blackbox b;
+static void begin(void) { memset(&b, 0, sizeof b); said[0] = 0; }
+static void compute(u64 program, uint32_t direct, uint32_t told) { m4_bb_note_cs(&b, program); b.n_disp += direct; b.n_ind_c += told; }
+static void draw(u64 program, uint32_t direct, uint32_t told) { m4_bb_note_rs(&b, program); b.n_draw_direct += direct; b.n_ind_d += told; }
+static void ended(int place)
+{
+    m4_cb_bb[place] = b;
+    op_close(place);
+    op_say("slow-cb-cs", &op_orders[place][OP_COMPUTE], m4_bb_rufe(&b, OP_COMPUTE));
+    op_say("slow-cb-rs", &op_orders[place][OP_DRAW], m4_bb_rufe(&b, OP_DRAW));
+}
 static void programs(void)
 {
-    static struct m4_cb_blackbox b;
-    said[0] = 0;
-    for (u64 i = 1; i <= 5; i++) m4_bb_note_cs(&b, i % 2 ? i : 9999);
-    m4_bb_programme(&b);
-    assert(!strcmp(said, "  [slow-cb-cs in order 1-5/5] " P "0001 pipe:0x270f " P "0003 pipe:0x270f " P "0005\n"));
-    memset(&b, 0, sizeof b);
-    said[0] = 0;
-    for (u64 i = 1; i <= 600; i++) { m4_bb_note_cs(&b, i); m4_bb_note_cs(&b, i); m4_bb_note_rs(&b, i <= 300 ? 1 + i % 3 : i); }
-    assert(b.n_cs_pipes == 128 && b.cs_pipes_overflow == 600 - 128 + 600 - 128 && b.cs_wechsel == 600 && b.n_rs_pipes == 128);
-    m4_bb_programme(&b);
-    SAYS("[slow-cb-cs first ones, each once 121-128/128] " P "0079");
-    SAYS("[slow-cb-cs in order 473-480/600] " P "01d9");
-    SAYS("[slow-cb-cs in order 593-600/600] " P "0251 " P "0252 " P "0253 " P "0254 " P "0255 " P "0256 " P "0257 " P "0258\n");
+    begin();
+    for (u64 i = 1; i <= 5; i++) compute(i % 2 ? i : 9999, (uint32_t)i, 10);
+    compute(3, 1, 0);                                   // a second time, and set once more without a change
+    compute(3, 1, 0);
+    draw(7, 0, 0);                                      // set, and nothing drawn
+    ended(3);
+    assert(!strcmp(said, "  [slow-cb-cs each once, with its calls 1-4/4] " P "0001 x11 pipe:0x270f x26 " P "0003 x15 " P "0005 x15\n"
+                         "  [slow-cb-cs in order 1-6/6] " P "0001 pipe:0x270f " P "0003 pipe:0x270f " P "0005 " P "0003\n"
+                         "  [slow-cb-rs each once, with its calls 1-1/1] " P "0007 x0\n"
+                         "  [slow-cb-rs in order 1-1/1] " P "0007\n"));
+
+    // As an order of the game: far more programs than there are in the last 128 changes. Each of the 700 comes twice, and 14 of them have all the calls. Nothing is left from the order before.
+    begin();
+    for (int round = 0; round < 2; round++) for (u64 i = 1; i <= 700; i++) { compute(i, i % 50 == 0 ? 3 : 0, i % 50 == 0 ? 4 : 0); if (i <= 300) draw(1 + i % 3, 1, 0); }
+    ended(3);
+    SAYS("[slow-cb-cs each once, with its calls 1-8/700] " P "0001 x0 " P "0002 x0 ");
+    SAYS("[slow-cb-cs each once, with its calls 345-352/700] " P "0159 x0 " P "015a x0 " P "015b x0 " P "015c x0 " P "015d x0 " P "015e x14 " P "015f x0 " P "0160 x0\n");
+    SAYS("[slow-cb-cs each once, with its calls 697-700/700] " P "02b9 x0 " P "02ba x0 " P "02bb x0 " P "02bc x14\n");
+    SAYS("[slow-cb-cs in order 1273-1280/1400] " P "023d ");
+    SAYS("[slow-cb-cs in order 1393-1400/1400] ");
+    SAYS("[slow-cb-rs each once, with its calls 1-3/3] " P "0002 x200 " P "0003 x200 " P "0001 x200\n");
     SAYS("[slow-cb-rs in order 593-600/600]");
-    assert(count("\n") == 4 * 16);
+    assert(count(" x14") == 14 && count("cs in order") == 16 && count("rs in order") == 16 && count("\n") == 88 + 16 + 1 + 16);
+    assert(op_orders[3][OP_COMPUTE].n == 1400 && !op_open[OP_COMPUTE].n && !op_open[OP_DRAW].all);
+
+    // The flight recorder says it of an order that is still open: all of them, or the first four and the last six.
+    said[0] = 0;
+    hf_programme("Rechnen", &op_orders[3][OP_COMPUTE], m4_bb_rufe(&b, OP_COMPUTE), 1);
+    hf_letzte("Rechnen", &op_orders[3][OP_COMPUTE], OP_LAST);
+    SAYS("FLUG   Rechnen, 700 Programme, jedes mit der Zahl seiner Aufrufe, 1 bis 64: " P "0001 x0 ");
+    SAYS(", 641 bis 700: " P "0281 x0 ");
+    SAYS("FLUG   Rechnen, die letzten in ihrer Reihenfolge, 128 Programme: " P "023d ");
+    assert(count("\n") == 12 && count(" x14") == 14 && said[strlen(said) - 2] == 'c');
+    said[0] = 0;
+    hf_programme("Rechnen", &op_orders[3][OP_COMPUTE], m4_bb_rufe(&b, OP_COMPUTE), 0);
+    assert(count(" x") == 10 && count("\n") == 1);
+    SAYS(P "0004 x0 .. " P "02b7 x0 ");
+
+    // More changes than there is room for: what is known is said, and that it is not all.
+    begin();
+    for (u64 i = 0; i < OP_MOST + 60; i++) compute(1 + i % 90, 1, 0);
+    ended(4);
+    SAYS("[slow-cb-cs each once, with its calls 1-8/90] " P "0001 x23 ");
+    SAYS(" " P "0043 x23 " P "0044 x22 " P "0045 x22 ");    // 0044 is the last one that had room
+    SAYS("[slow-cb-cs] no room for the last 60 changes of the program, so there may be more programs, and the last calls are not counted\n");
+    SAYS("[slow-cb-cs in order 2041-2048/2108] ");
+    begin();                                            // and programs whose names meet in the same place
+    for (u64 i = 0; i < 1500; i++) compute((i + 1) << 32, 2, 0);
+    ended(63);
+    assert(count(" x2") == 1500 && !op_orders[63][OP_DRAW].n);
+
+    // What it costs a frame: 2700 changes in 17 orders.
+    const u64 from = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+    for (int frame = 0; frame < 1000; frame++)
+        for (int k = 0; k < 17; k++) {
+            memset(&b, 0, sizeof b);
+            for (u64 i = 1; i <= 80; i++) { compute(1 + (i * 7 + (u64)k) % 400, 1, 0); draw(1 + (i * 5 + (u64)k) % 300, 1, 0); }
+            m4_cb_bb[(frame * 17 + k) & 63] = b;
+            op_close((frame * 17 + k) & 63);
+        }
+    const double us = (clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - from) / 1e6;
+    assert(us < 500);                                   // with the checks of the sanitizers on
 }
 
 int main(int argc, char **argv)

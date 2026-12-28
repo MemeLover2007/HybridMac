@@ -305,8 +305,8 @@ with nothing but programs that memory told to run zero groups lacks the mark at 
 **Without it the marks come on by themselves** once the chip has lost an order and the game goes on, so that the next error can say its place. They end ten minutes after
 the last error. The log says both, in lines with `time mark`. `WINMAC_M4_MARKS_AFTER_ERROR=<minutes>` is another time, `0`: never.
 
-Even without any marks the log has the last 20 orders of all queues with begin, end and what they waited for, the last 128 programs of the order that failed, and how
-many groups of threads memory had told its programs to run (next heading), with every number that cannot be meant.
+Even without any marks the log has the last 20 orders of all queues with begin, end and what they waited for, every program of the order that failed with the number of
+its calls, and how many groups of threads memory had told its programs to run (next heading), with every number that cannot be meant.
 
 Without the launcher, the variable is not set and nothing asks for it. `WINMAC_M4_VIS_ALIAS_ALT=<seconds>:<beat>` is for measuring in one run: the value for that
 many seconds, then in turn with the value below it, `beat` seconds each. `tools/macos/tests/resource-alias.sh` checks `1`, `2` and `3` on this Mac without the game.

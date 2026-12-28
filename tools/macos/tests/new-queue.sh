@@ -81,7 +81,8 @@ static id<MTL4CommandQueue> m4_new_queue_with_qos(const char *label)
 }
 OBJC
     # The Objective-C source is embedded in the bridge's build script.
-    sed -n '/^#define M4_BB_MAX_CS_PIPES/,/^static struct m4_cb_blackbox/p' "$root/tools/macos/metal-bridge.sh"
+    cat "$root/tools/metal/bridge/order-programs.h"
+    sed -n '/^struct m4_cb_blackbox {/,/^static struct m4_cb_blackbox/p' "$root/tools/macos/metal-bridge.sh"
     cat "$root/tools/metal/bridge/error-reason.h"
     sed -n '/^\/\/ ---- begin haenger_kopf/,/^\/\/ ---- end haenger_kopf/p' "$root/tools/macos/metal-bridge.sh"
     echo 'static void keep_resident(void) { }'

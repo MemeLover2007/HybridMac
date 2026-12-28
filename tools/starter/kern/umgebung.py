@@ -360,14 +360,14 @@ WARTEN = ABGEBEN.partition(':')[0]
 # test_karte sagt, welche Zeile der Tabelle in docs/tuning.md (Abschnitt 5) dann noch fehlt. Ein Chip, den der Starter nicht kennt, bekommt grundschalter.json, und dort steht dasselbe wie
 # rechts. None: Der Schalter fehlt. Warum die Werte so sind:
 # VIS_ALIAS      Wo Speicher des Spiels zwei Adressen auf der Karte hat, muss eine Schranke verlangen, dass sie ihre Zwischenspeicher leert. Auf M1 bis M4 verlangt es nur noch die, an der es
-#                noetig ist. Auf einem M4 Pro stand die Karte in allen 13 Faellen, die jemand eingrenzen konnte, an einem Programm, das Strahlen verfolgt, und vor so einem steht oft genau
-#                so eine Schranke. Es bleibt auch nach einem Aussetzer dabei (alias_von_frueher)
+#                noetig ist. Auf einem M4 Pro begann die Arbeit, in der die Karte stand, in allen 13 Faellen, die jemand eingrenzen konnte, mit einem Programm, das Strahlen verfolgt, und vor
+#                so einem steht oft genau so eine Schranke. Es bleibt auch nach einem Aussetzer dabei (alias_von_frueher)
 # ALIAS_OWN      Damit ist es an keiner mehr noetig: Jedes Byte des Spiels hat nur noch eine Adresse. Auf dem M5 Pro ist das Bild so schnell wie vorher. Dass M1 bis M4 damit nicht mehr aussetzen,
 #                ist noch nicht bewiesen, darum bleiben M5 und M6 vorerst, wie sie waren
 # RT_ECKEN       Dreiecke mit unmoeglichen Ecken kommen nicht in die Raytracing-Strukturen. An so etwas koennte das Suchen eines Strahls haengen. Auf dem M5 Pro kam in zwei Minuten keins vor
 # RT_NIE         Und eine Struktur, die nie gebaut wurde, wird ganz gebaut statt aufgefrischt: In ihrem Speicher liegt sonst, was vorher dort war. Beide kosten nichts, was man messen kann
 # RAY_START      Strahlen sind nie die erste Arbeit eines Abschnitts und folgen nie gleich auf eine Schranke, die die Zwischenspeicher leert: Dort laeuft vorher ein winziges Programm von uns,
-#                und dahinter wartet eine gewoehnliche Schranke. An diesen zwei Stellen stand die Karte jenes M4 Pro, und welche davon es war, weiss noch niemand. Es kommt nur Warten dazu.
+#                und dahinter wartet eine gewoehnliche Schranke. Diese zwei Stellen sind der Verdacht aus den Laeufen jenes M4 Pro, und welche davon es war, weiss noch niemand. Es kommt nur Warten dazu.
 #                M1 und M2 verfolgen bei uns keine Strahlen
 # DRAIN_BEFORE   Dort wartet der Prozessor. Auch das ist ein Verdacht: Im urspruenglichen Projekt war es in den laengsten Sitzungen ohne Aussetzer an, von denen jemand mit einem M3 oder M4
 #                berichtete. Es laesst nichts weg und kostet auf einem M5 Pro rund 1 ms je Bild

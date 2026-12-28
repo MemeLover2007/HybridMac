@@ -31,7 +31,7 @@ Ctrl+C stops at any time. The next call goes on where it stopped; only the block
 only if something it depends on changed: the game's pack, our translator, Apple's converter, the optimizers, macOS or the chip.
 After a macOS update only the last four steps are needed.
 On an M3 or M4 the option **M3/M4 Experimental Shader Speedup** counts too: almost every shader is another one with it. Turning it on makes a second set, which takes as
-long as the first one and up to 7 GB more (calculated). Both sets stay side by side, so turning it off, or on again, needs no work.
+long as the first one and up to 6 GB more (calculated). Both sets stay side by side, so turning it off, or on again, needs no work.
 A new version of HybridMac reads the list of pipelines again, about 15 seconds, and makes only what is new in it. Until then `status` and the
 starter say that this version may know more.
 

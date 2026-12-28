@@ -1418,6 +1418,8 @@ fn pump_with_prefix(s: &mut State, mut prefix: Option<SubmitJob>) -> u32 {
             super::one_address::count_widened();
         }
         super::given::submission(&mut batch_words, near_since);
+        #[cfg(test)]
+        PUT_TOGETHER.with_borrow_mut(|all| all.push(batch_words.clone()));
         if !o.writes.is_empty() {
             let pid = record_pending(o.writes.clone(), Vec::new());
             o.pending_ids.push(pid);
@@ -1845,6 +1847,18 @@ pub(crate) fn hold(queue: usize, segment: Arc<Segment>) {
 pub(crate) fn while_paying(f: impl FnOnce()) {
     let _turn = PAYING.lock().unwrap_or_else(|e| e.into_inner());
     f();
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Tests: the words of the batches this thread has put together.
+    static PUT_TOGETHER: std::cell::RefCell<Vec<Vec<u64>>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Tests: the batches this thread has put together since it asked last.
+#[cfg(test)]
+pub(crate) fn put_together() -> Vec<Vec<u64>> {
+    PUT_TOGETHER.take()
 }
 
 /// Tests: whether `queue` holds work.

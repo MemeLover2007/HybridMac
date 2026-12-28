@@ -2327,6 +2327,36 @@ pub(crate) fn where_for_test(handle: super::Handle) -> Vec<(usize, usize, bool)>
         .collect()
 }
 
+/// Where a stream's words or its argument bytes name title memory, by a wrap's or a span's buffer with the offset behind it or by a
+/// GPU address in one, that has no mark there ([`super::given`]): the word, or the 8 bytes of the arguments, and the GPU address.
+#[cfg(test)]
+pub(crate) fn not_noted(words: &[u64], bytes: &[u128]) -> Vec<(&'static str, usize, u64)> {
+    let of = |w: &Wrap| (w.handle, w.base_offset as u64, w.gpu, w.len as u64);
+    let mut all: Vec<(super::Handle, u64, u64, u64)> = WRAPS.read().unwrap_or_else(|e| e.into_inner()).values().map(of).collect();
+    all.extend(SPANS.read().unwrap_or_else(|e| e.into_inner()).values().map(of));
+    all.retain(|w| w.0 != 0 && w.2 != 0);
+    let addressed = |gpu: u64| all.iter().any(|w| (w.2..w.2 + w.3).contains(&gpu)).then_some(gpu);
+    let mut found = Vec::new();
+    for (k, &word) in words.iter().enumerate() {
+        let next = words.get(k + 1).copied().unwrap_or(0);
+        let placed = all.iter().find(|w| w.0 == word && (w.1..w.1 + w.3).contains(&next)).map(|w| w.2 + next - w.1);
+        found.extend(placed.or_else(|| addressed(word)).map(|gpu| ("word", k, gpu)));
+    }
+    let halves = bytes.iter().flat_map(|&unit| [unit as u64, (unit >> 64) as u64]);
+    found.extend(halves.enumerate().filter_map(|(k, half)| Some(("argument", k, addressed(half)?))));
+    found.retain(|&(.., gpu)| !super::given::marked(gpu));
+    found
+}
+
+/// From here on nobody was given any title memory that has a buffer now.
+#[cfg(test)]
+pub(crate) fn forget_marks() {
+    let of = |w: &Wrap| (w.gpu, w.len as u64);
+    let mut all: Vec<(u64, u64)> = WRAPS.read().unwrap_or_else(|e| e.into_inner()).values().map(of).collect();
+    all.extend(SPANS.read().unwrap_or_else(|e| e.into_inner()).values().map(of));
+    all.into_iter().filter(|w| w.0 != 0).for_each(|(gpu, len)| super::given::fresh(gpu, len));
+}
+
 /// Like [`translate_checked`], also returning `from_tls` as the 3rd tuple field:
 /// `true` on a thread-local `WRAP_CACHE` hit, `false` on a `WRAPS.read()` tree lookup.
 pub(crate) fn translate_checked_source(va: u64, len: u64) -> Option<(Place, bool, bool)> {
@@ -4875,6 +4905,50 @@ mod tests {
         crate::shadow::unregister(short_id, short.0);
         crate::shadow::unregister(long_id, long.0);
         unwrap(base, 4 << 16);
+        // SAFETY: ours, no longer used.
+        unsafe { VirtualFree(base as *mut _, 0, MEM_RELEASE) };
+    }
+
+    /// `WINMAC_M4_VIS_ALIAS=3`: bytes over a step's edge that no title buffer is known for get a span of their own when they are asked
+    /// for. Both addresses are known to be of the same bytes, no new buffer begins with old marks, and what was said of a barrier is
+    /// asked again.
+    #[test]
+    fn a_span_nobody_has_as_a_home_is_a_second_address() {
+        let name = "a_span_nobody_has_as_a_home_is_a_second_address";
+        if super::super::metal().is_none() {
+            println!("SKIPPED {name}: no Metal bridge");
+            return;
+        }
+        use super::super::given;
+        use windows_sys::Win32::System::Memory::{MEM_COMMIT, MEM_RELEASE, MEM_RESERVE, PAGE_READWRITE, VirtualAlloc, VirtualFree};
+        let _one = given::alone();
+        // SAFETY: three contiguous 64 KiB pages we wrap separately.
+        let base = unsafe { VirtualAlloc(std::ptr::null(), 3 << 16, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE) } as usize;
+        assert_ne!(base, 0);
+        let va = |at: u64| base as u64 + at;
+        for k in 0..3u64 {
+            let wiped = given::wiped();
+            wrap(va(k << 16) as usize, 1 << 16);
+            assert_eq!(given::wiped(), wiped + 1, "step {k}");
+        }
+        let asked = |at: u64, len: u64| given::buffer(va(at), len);
+        let (first, second) = (translate(va(0x8000), 0x100).expect("a step"), translate(va(0x1_0000), 0x100).expect("a step"));
+        // One copy goes over the first edge, a program's view over the second.
+        for (k, from) in [0xff00u64, 0x1_ff00].into_iter().enumerate() {
+            let wiped = given::wiped();
+            let over = translate(va(from), 0x200).expect("both sides are wrapped");
+            assert!(over.left >= 0x200 && ![first.handle, second.handle].contains(&over.handle));
+            assert_eq!(given::wiped(), wiped + 1);
+            given::mark(over.gpu, 0x200, if k == 0 { given::Use::To } else { given::Use::View });
+        }
+        assert_eq!((asked(0, 0x3_0000), given::none()), (0, true));
+        // Read where the copy wrote, and written where the view reads: each time by a step's own address.
+        given::mark(first.gpu + 0x7f00, 0x10, given::Use::Counts);
+        assert_eq!([asked(0xff00, 0x100), asked(0, 0xff00), asked(0x1_0000, 0x1_0000)], [given::why::CLASH, 0, 0]);
+        given::mark(second.gpu + 0xff00, 0x10, given::Use::ViewWrites);
+        assert_eq!([asked(0x1_0000, 0x1_0000), asked(0x1_0000, 0xff00), asked(0x2_0000, 0x1_0000)], [given::why::CLASH, 0, 0]);
+        unwrap(base, 3 << 16);
+        assert!(given::none());
         // SAFETY: ours, no longer used.
         unsafe { VirtualFree(base as *mut _, 0, MEM_RELEASE) };
     }

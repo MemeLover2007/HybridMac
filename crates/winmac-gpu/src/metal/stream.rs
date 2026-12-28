@@ -2205,6 +2205,80 @@ mod tests {
         given::shown_once(777);
     }
 
+    /// What is put between two lists, and between two batches, is about everything: it says that nothing needs the option only as long
+    /// as nothing clashes, and since when.
+    #[test]
+    fn what_stands_between_two_lists_says_when_nothing_clashes() {
+        let _one = given::alone();
+        let (near, now) = (Stream::NEAR, given::changed());
+        let mut since = None;
+        assert_eq!((Stream::border(&mut since), since), (Stream::BARRIER_WORD | near, Some(now)));
+        assert_eq!(super::super::answers::between() & near, near);
+        let (a, span) = (0xa03_0000_0000u64, 0xa03_2000_0000u64);
+        given::fresh(a, 0x4000);
+        given::fresh(span, 0x4000);
+        given::shown_twice(781, span, std::iter::once((a, 0x4000)));
+        // One older than another counts.
+        let (later, mut since) = (given::changed(), Some(now));
+        assert_eq!((Stream::border(&mut since), since), (Stream::BARRIER_WORD | near, Some(now)));
+        let mut since = Some(later + 7);
+        Stream::border(&mut since);
+        assert_eq!(since, Some(later));
+        given::mark(a, 0x10, Use::To);
+        given::mark(span, 0x10, Use::View);
+        let mut since = None;
+        assert_eq!((Stream::border(&mut since), since), (Stream::BARRIER_WORD, None));
+        assert_eq!(super::super::answers::between() & near, 0);
+        given::shown_once(781);
+    }
+
+    /// A list is looked up again as it is submitted: every address is noted where it is now, moved or not, and once anything has moved
+    /// its words say nothing any more if bytes clash.
+    #[test]
+    fn what_is_looked_up_again_is_noted_where_it_is_now() {
+        let _one = given::alone();
+        let (a, span) = (0xa04_0000_0000u64, 0xa04_2000_0000u64);
+        given::fresh(a, 0x1_0000);
+        given::fresh(span, 0x1_0000);
+        given::shown_twice(782, span, std::iter::once((a, 0x1_0000)));
+        // Recorded where nobody knew an address: a copy, and a program's arguments, which hold the address of a root view.
+        let mut s = Stream::default();
+        s.barrier_own();
+        s.copy((1, 0x100), (2, 0x200), 0x40);
+        s.fix_place_for(0, 1, 0x9100, 0x40, 0, Use::From);
+        s.fix_place_for(2, 3, 0xa200, 0x40, 0, Use::To);
+        s.dispatch(9, [1; 3], (3, 4), &[0; 32], [1; 3]);
+        s.fix_bytes(&[ArgFix::Gpu { byte: 8, va: 0xb000, len: 0x30, uav: true }]);
+        s.sealed();
+        let names = |moved: u64| {
+            move |va: u64, _: u64, _: bool| match va {
+                0x9100 => (1, 0x100 + moved, 0x100, a + 0x1100, None),
+                0xa200 => (2, 0x200, 0x200, a + 0x2200, None),
+                0xb000 => (5, 0, 0, a + 0x3000, None),
+                _ => unreachable!(),
+            }
+        };
+        let places = [(a + 0x1100, 0x40u64), (a + 0x2200, 0x40), (a + 0x3000, 0x30)];
+        assert!(places.iter().all(|&(at, _)| !given::seen(at)));
+        let (words, _) = s.resolved(names(0)).expect("the root view was nowhere");
+        assert_ne!(words[0] & Stream::NEAR, 0, "nothing clashes");
+        for (at, len) in places {
+            assert_eq!([at - 1, at, at + len - 1, at + len].map(given::seen), [false, true, true, false], "{at:#x}");
+        }
+        // The source is read, and the other two are written.
+        for (k, &(at, _)) in places.iter().enumerate() {
+            given::mark(at - a + span, 1, Use::Counts);
+            assert_eq!(given::clash(at, 1), k > 0, "{at:#x}");
+        }
+        let (words, _) = s.resolved(names(0x40)).expect("elsewhere");
+        let mut at = 0;
+        while at < words.len() {
+            assert_eq!(words[at] & Stream::NEAR, 0, "word {at}");
+            at += (words[at] >> 16 & 0xffff) as usize;
+        }
+        given::shown_once(782);
+    }
+
     #[test]
     fn barrier_with_diag_coalesces_upgrade_and_merges_tags() {
         let mut s = Stream::default();

@@ -1109,6 +1109,21 @@ fn tell_first() {
     }
 }
 
+/// Whether work was given the address, whatever other ones its bytes have.
+#[cfg(test)]
+pub(crate) fn marked(gpu: u64) -> bool {
+    row(gpu).is_some_and(|r| {
+        let (read, written) = r.parts((gpu % ROW / LINE) as usize);
+        (read | written) >> (gpu % LINE / PART) & 1 != 0
+    })
+}
+
+/// How often marks were taken away ([`fresh`]).
+#[cfg(test)]
+pub(crate) fn wiped() -> u64 {
+    WIPED.load(Ordering::SeqCst) / 2
+}
+
 /// Whether anything went that was given for writing ([`gone`]), since it was last asked.
 #[cfg(test)]
 pub(crate) fn gone_since() -> bool {
@@ -1636,6 +1651,27 @@ mod tests {
         // Nothing clashes, and no submission without a list is told.
         submission(&mut [], None);
         assert!(none() && waits() && !waits());
+    }
+
+    /// The title sees memory at one more place: only where its bytes clash may a barrier about that place have been said wrong.
+    #[test]
+    fn a_new_place_counts_where_its_bytes_clash() {
+        let _one = alone();
+        let (a, span) = (at(28), at(29));
+        fresh(a, 2 * ROW);
+        fresh(span, 2 * ROW);
+        shown_twice(980, span, std::iter::once((a, 2 * ROW as usize)));
+        mark(a + 0x300, 0x100, Use::ViewWrites);
+        let said = changed();
+        placed(a, 2 * ROW);
+        assert_eq!(changed(), said);
+        mark(span + 0x300, 0x100, Use::View);
+        let said = changed();
+        placed(a + ROW, ROW);
+        assert_eq!(changed(), said);
+        placed(a, ROW);
+        assert!(changed() != said);
+        shown_once(980);
     }
 
     /// While marks are taken away, a range is marked, but not known as marked whole: its rows may be among them.

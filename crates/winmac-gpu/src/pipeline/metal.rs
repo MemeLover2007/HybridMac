@@ -926,6 +926,57 @@ fn count_made(kind: usize, p: MetalPipeline) -> MetalPipeline {
 mod tests {
     use super::*;
 
+    /// A program finds title memory by itself where its code binds the page table, and one of the layer's in its place, which has the
+    /// interface of what it replaces, does not. Code that cannot be read counts as if it did.
+    #[cfg(winmac_dxc_metal)]
+    #[test]
+    fn a_program_finds_memory_if_its_own_code_binds_the_table() {
+        use winmac_shader::emit::HostShader;
+        use winmac_shader::native::HwStage;
+        let table = include_bytes!(concat!(env!("OUT_DIR"), "/metal-pages.dxil"));
+        let none = include_bytes!(concat!(env!("OUT_DIR"), "/metal-replace.dxil"));
+        let host = |dxil: &[u8], memory: bool, writes: bool| HostShader {
+            stage: HwStage::Cs,
+            dxil: dxil.to_vec(),
+            user_data: Vec::new(),
+            samplers: Vec::new(),
+            static_samplers: Vec::new(),
+            root_cbvs: Vec::new(),
+            root_srvs: Vec::new(),
+            root_uavs: Vec::new(),
+            root_srv_bytes: Vec::new(),
+            memory,
+            memory_writes: writes,
+            view_addresses: false,
+            heap: false,
+            heap_writes: false,
+            view_marks: false,
+            host_reads: Default::default(),
+        };
+        let finds = |all: &[(&[u8], bool, bool)]| {
+            let stage = |&(dxil, memory, writes): &(&[u8], bool, bool)| {
+                let host = host(dxil, memory, writes);
+                (Shader::for_test("compute", crate::pipeline::Translated { host, packed: None, used: Vec::new(), format: false }), Visibility::All)
+            };
+            let stages: Vec<_> = all.iter().map(stage).collect();
+            let bound: Vec<_> = stages.iter().map(|(s, v)| (&s.translated().unwrap().host, *v)).collect();
+            finds_memory(&super::super::layout::layout(&bound, all.len() == 1, true), &stages)
+        };
+        for (code, memory, writes, found) in [
+            (&table[..], true, false, true),
+            (&table[..], true, true, true),
+            (&none[..], true, true, false),
+            (&none[..], false, false, false),
+            (&b"no container"[..], true, false, true),
+            (&b"no container"[..], false, true, true),
+            (&b"no container"[..], false, false, false),
+        ] {
+            assert_eq!(finds(&[(code, memory, writes)]), found, "{} bytes, {memory}, {writes}", code.len());
+        }
+        // One of two stages is enough.
+        assert!(finds(&[(&none[..], true, false), (&table[..], true, false)]) && finds(&[(&table[..], true, false), (&none[..], true, false)]));
+    }
+
     /// What one pipeline took does not stand in the line of the next.
     #[test]
     fn the_steps_are_taken_once() {

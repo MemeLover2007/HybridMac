@@ -9,6 +9,10 @@
 //! them turn for so long that macOS may stop the command buffer. Apple GPUs
 //! from family 9 on have the operation itself, on `RG32Uint` textures.
 //!
+//! So has an M2 (family 8) by Apple's feature tables, on macOS alone. We have
+//! none to try it on. There a small program with the operation is made into a
+//! pipeline first, and where that fails the locks stay ([`on`]).
+//!
 //! What it does not have is the old value, so a program that reads what was
 //! in the texel before, or that swaps, keeps its locks ([`Form`]). Both
 //! kinds must not write one texel at one time: the GPU's own maximum can
@@ -41,14 +45,30 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use winmac_shader::emit::Options;
 use winmac_shader::gfx10::{Fields, decode};
 
+use crate::small_program::{END, LOAD_UAV, UMAX, container, image_atomic};
+
 /// `MTLPixelFormatRG32Uint` (`crate::metal::format` is there on Windows only).
 const RG32_UINT: u64 = 103;
 
 /// `MTLTextureUsageShaderAtomic`.
 pub(crate) const ATOMIC: u64 = 0x20;
 
-/// The first Apple GPU family with 64-bit minima and maxima on textures.
-const FAMILY: u32 = 1009;
+/// The least Apple GPU family the switch does anything on: an M2's.
+const FAMILY: u32 = 1008;
+
+/// What `WINMAC_HAIR_ATOMIC64` comes to ([`wanted`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Wanted {
+    No,
+    /// Only if a small program with the operation becomes a pipeline.
+    Tried,
+    Yes,
+}
+
+impl Wanted {
+    /// The first family that needs no try: the starter sets the switch by itself from here on.
+    const FAMILY: u32 = 1009;
+}
 
 /// Which way a program's 64-bit image atomics can go.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -108,19 +128,20 @@ impl Asked {
 }
 
 /// Whether `WINMAC_HAIR_ATOMIC64` asks for it, given the GPU family the run
-/// was told (`WINMAC_METAL_GPU_FAMILY`: the converter's code for a lower one
-/// has no such atomics) and whether the translations have locks at all.
-/// `Err`: asked for, and why not.
-fn wanted(value: Option<&str>, family: Option<&str>, locks: bool) -> Result<bool, &'static str> {
+/// was told (`WINMAC_METAL_GPU_FAMILY`: the converter writes the operation for
+/// every one, and an M1's compiler refuses it) and whether the translations
+/// have locks at all. `Err`: asked for, and why not.
+fn wanted(value: Option<&str>, family: Option<&str>, locks: bool) -> Result<Wanted, &'static str> {
     if value.map(str::trim) != Some("1") {
-        return Ok(false);
+        return Ok(Wanted::No);
     }
     if !locks {
         return Err("the translations have no locks to replace (WINMAC_ATOMIC_LOCKS)");
     }
     match family.and_then(|f| f.trim().parse::<u32>().ok()) {
-        Some(f) if f >= FAMILY => Ok(true),
-        Some(_) => Err("the GPU family is below Apple9 (WINMAC_METAL_GPU_FAMILY)"),
+        Some(f) if f >= Wanted::FAMILY => Ok(Wanted::Yes),
+        Some(f) if f >= FAMILY => Ok(Wanted::Tried),
+        Some(_) => Err("the GPU family is below Apple8 (WINMAC_METAL_GPU_FAMILY)"),
         None => Err("the GPU family is not told (WINMAC_METAL_GPU_FAMILY)"),
     }
 }
@@ -157,6 +178,26 @@ pub(crate) fn kept(usage: u64, format: u64, flat: bool, samples: u32) -> u64 {
     if format == RG32_UINT && flat && samples <= 1 { usage } else { usage & !ATOMIC }
 }
 
+/// A small console program whose thread `x` does a 64-bit maximum with `[1, 2]` at texel `(x, 0)`. With `reads` what was there
+/// goes to the row below.
+fn maxima(reads: bool) -> Vec<u8> {
+    let mut words = LOAD_UAV.to_vec();
+    words.extend([
+        0x7E02_0281, // v_mov_b32 v1, 1
+        0x7E04_0282, // v_mov_b32 v2, 2
+        0x7E06_0300, // v_mov_b32 v3, v0
+        0x7E08_0280, // v_mov_b32 v4, 0
+    ]);
+    words.extend(image_atomic(UMAX, 3, reads));
+    if reads {
+        // s_waitcnt vmcnt(0), then v_mov_b32 v4, 1.
+        words.extend([0xBF8C_3F70, 0x7E08_0281]);
+        words.extend(image_atomic(UMAX, 3, false));
+    }
+    words.push(END);
+    container(&words)
+}
+
 #[cfg(not(windows))]
 pub(crate) fn on() -> bool {
     false
@@ -190,7 +231,17 @@ mod here {
                 return false;
             }
             let locks = crate::shader_cache::runtime_options().atomic_locks;
-            match wanted(asked.as_deref(), family.as_deref(), locks).and_then(|on| if on { tried().map(|()| true) } else { Ok(false) }) {
+            let decided = wanted(asked.as_deref(), family.as_deref(), locks).map_err(String::from).and_then(|wanted| {
+                if wanted == Wanted::Tried {
+                    built(&maxima(false))?;
+                    tracing::info!(target: LOG, "WINMAC_HAIR_ATOMIC64: the GPU's compiler takes a small program with a 64-bit maximum");
+                }
+                if wanted != Wanted::No {
+                    tried()?;
+                }
+                Ok(wanted != Wanted::No)
+            });
+            match decided {
                 Ok(on) => {
                     tracing::info!(target: LOG, on, "WINMAC_HAIR_ATOMIC64: 64-bit minima and maxima on images by the GPU's own atomics, not by locks");
                     on
@@ -203,10 +254,19 @@ mod here {
         })
     }
 
+    /// Whether the small program `container`, translated without locks, becomes a pipeline. A GPU or a macOS without the
+    /// operation gives an error here. For a texture made for it Metal would end the process, so this comes first.
+    pub(super) fn built(container: &[u8]) -> Result<(), String> {
+        let made = crate::small_program::pipeline(container, own_options(crate::shader_cache::runtime_options()))?;
+        crate::metal::memory::bury(made.handle);
+        Ok(())
+    }
+
     /// Whether Metal makes textures for atomics, alone and placed in a heap
     /// as the alias pool's are. A bridge that knows a GPU without them says no
     /// here (`make_texture`, `placed`); Metal itself would end the process,
-    /// which is why the family is asked first ([`wanted`]).
+    /// which is why the family is asked first ([`wanted`]), and the compiler
+    /// where the family is not enough ([`built`]).
     fn tried() -> Result<(), &'static str> {
         let m = crate::metal::metal().ok_or("no Metal backend")?;
         let args = TextureArgs {
@@ -371,16 +431,10 @@ mod here {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    const S_ENDPGM: u32 = 0xBF81_0000;
-
-    /// `image_atomic_<op> v[1..], v[3], v[4], s[8:15]`, 2D.
-    fn atomic(op: u32, dmask: u32, glc: bool) -> [u32; 2] {
-        [0xF000_0000 | op << 18 | u32::from(glc) << 13 | 1 << 12 | dmask << 8 | 1 << 3, 3 | 1 << 8 | (8 >> 2) << 16]
-    }
+    use crate::small_program::image_atomic as atomic;
 
     fn of(all: &[[u32; 2]]) -> Form {
-        let words = all.iter().flatten().copied().chain([S_ENDPGM]);
+        let words = all.iter().flatten().copied().chain([END]);
         form(&words.flat_map(u32::to_le_bytes).collect::<Vec<_>>())
     }
 
@@ -388,7 +442,6 @@ mod tests {
     const CMPSWAP: u32 = 0x10;
     const ADD: u32 = 0x11;
     const UMIN: u32 = 0x15;
-    const UMAX: u32 = 0x17;
 
     #[test]
     fn minima_and_maxima_nobody_reads_are_the_gpus_own() {
@@ -460,92 +513,34 @@ mod tests {
         assert!(!chosen(asked, 15));
     }
 
-    /// A console container (an `ACCC` part) of a wave32 compute program of groups of 32 whose thread `x` of its group does
-    /// `op` with `[1, 2]` at texel `(x, 0)` of the 2D UAV at entry 0 of the table at user data 4 (root parameter 0).
-    #[cfg(windows)]
-    fn container(op: u32, glc: bool) -> Vec<u8> {
-        let mut words = vec![
-            0xBE86_0304, // s_mov_b32 s6, s4: the table's address
-            0xBE87_0380, // s_mov_b32 s7, 0
-            0xF40C_0203,
-            0xFA00_0000, // s_load_dwordx8 s[8:15], s[6:7], 0
-            0x7E02_0281, // v_mov_b32 v1, 1
-            0x7E04_0282, // v_mov_b32 v2, 2
-            0x7E06_0300, // v_mov_b32 v3, v0
-            0x7E08_0280, // v_mov_b32 v4, 0
-        ];
-        words.extend(atomic(op, 3, glc));
-        if glc {
-            // s_waitcnt vmcnt(0); what was there goes to the row below.
-            words.extend([0xBF8C_3F70, 0x7E08_0281]);
-            words.extend(atomic(op, 3, false));
-        }
-        words.push(S_ENDPGM);
-        let le = |w: &[u32]| w.iter().flat_map(|x| x.to_le_bytes()).collect::<Vec<u8>>();
-        let code = le(&words);
-        // Wave32, 32 x 1 x 1 threads, 16 VGPRs; five user SGPRs, then the group id in x (RSRC2 bit 7).
-        let packet = le(&[0, 0, 0, 32 | 1 << 16, 1 | (1 << 4) << 16, 1, 5 << 1 | 1 << 7]);
-        let mut uav = [0u8; 32];
-        uav[0] = 0x41;
-        uav[4..6].copy_from_slice(&[3, 3]);
-        uav[16] = 4;
-        uav[20..23].copy_from_slice(&[8, 4, 0]);
-        uav[24..28].copy_from_slice(&u32::MAX.to_le_bytes());
-        let mut hash = [0u8; 32];
-        hash[0] = 0x43;
-        let mut meta = le(&[0x403, 0, words.len() as u32, 0, 0]);
-        meta.extend_from_slice(&[0x40, 4, 1, 0]);
-        meta.extend_from_slice(&uav);
-        meta.extend_from_slice(&hash);
-        let len = meta.len() as u32 - 0x14;
-        meta[4..8].copy_from_slice(&len.to_le_bytes());
-        let blobs: [(u32, &[u8]); 4] = [(0, &packet), (1, &[0; 0x14]), (6, &code), (7, &meta)];
-        let mut part = vec![0u8; 0x10 + 16 * blobs.len()];
-        for (i, (kind, blob)) in blobs.iter().enumerate() {
-            let at = part.len().next_multiple_of(16);
-            part.resize(at, 0);
-            part[0x10 + 16 * i..][..16].copy_from_slice(&le(&[*kind, at as u32, blob.len() as u32, 0]));
-            part.extend_from_slice(blob);
-        }
-        let header = le(&[u32::from_le_bytes(*b"FSPX"), 1, 4, part.len() as u32]);
-        part[..16].copy_from_slice(&header);
-        let mut out = b"DXBC".to_vec();
-        out.extend([0; 16]);
-        out.extend(le(&[1, 0x20 + 4 + 8 + part.len() as u32, 1, 0x24]));
-        out.extend(winmac_shader::FourCC::ACCC.0);
-        out.extend((part.len() as u32).to_le_bytes());
-        out.extend(part);
-        out
-    }
-
     /// Runs with `WINMAC_HAIR_ATOMIC64=1`, `WINMAC_GPU=metal`, `WINMAC_METAL_GPU_FAMILY=1010` and the bridge.
     #[cfg(windows)]
     #[test]
     fn a_program_with_locks_is_translated_once_more_without_them() {
         let locks = Options { atomic_locks: true, ..crate::shader_cache::runtime_options() };
         let with = |c: &[u8]| crate::shader_cache::host_shader_with(c, locks);
-        let maxima = container(UMAX, false);
-        let done = with(&maxima);
+        let writes = maxima(false);
+        let done = with(&writes);
         let old = done.0.as_ref().expect("a translation with locks").clone();
         assert!(old.view_marks, "no locks in it");
         if !on() {
             // As ever: the translation goes through untouched.
-            let (same, _) = translation(&maxima, Some(locks), done);
+            let (same, _) = translation(&writes, Some(locks), done);
             assert!(same.unwrap().dxil == old.dxil);
             println!("SKIPPED the rest: WINMAC_HAIR_ATOMIC64 is off");
             return;
         }
-        let (new, _) = translation(&maxima, Some(locks), done);
+        let (new, _) = translation(&writes, Some(locks), done);
         let new = new.expect("a translation without locks");
         assert!(new.view_marks, "its root signature would change");
         assert_ne!(new.dxil, old.dxil, "still the one with locks");
         assert!(new.dxil.len() < old.dxil.len());
-        let direct = crate::shader_cache::host_shader_with(&maxima, own_options(locks)).0.unwrap();
+        let direct = crate::shader_cache::host_shader_with(&writes, own_options(locks)).0.unwrap();
         assert_eq!(new.dxil, direct.dxil);
         let hash = |c: &[u8]| *blake3::hash(c).as_bytes();
-        assert!(is_own(&hash(&maxima)) && !keeps_locks(&hash(&maxima)));
+        assert!(is_own(&hash(&writes)) && !keeps_locks(&hash(&writes)));
 
-        let reads = container(UMAX, true);
+        let reads = maxima(true);
         let done = with(&reads);
         let old = done.0.as_ref().expect("a translation with locks").clone();
         let (kept, _) = translation(&reads, Some(locks), done);
@@ -556,12 +551,42 @@ mod tests {
 
     #[test]
     fn the_switch_needs_the_gpu_family_and_the_locks() {
-        assert_eq!(wanted(None, Some("1010"), true), Ok(false));
-        assert_eq!(wanted(Some("0"), Some("1010"), true), Ok(false));
-        assert_eq!(wanted(Some("1"), Some("1010"), true), Ok(true));
-        assert_eq!(wanted(Some("1"), Some("1009"), true), Ok(true));
-        assert!(wanted(Some("1"), Some("1008"), true).is_err());
+        assert_eq!(wanted(None, Some("1010"), true), Ok(Wanted::No));
+        assert_eq!(wanted(Some("0"), Some("1010"), true), Ok(Wanted::No));
+        assert_eq!(wanted(Some("1"), Some("1010"), true), Ok(Wanted::Yes));
+        assert_eq!(wanted(Some("1"), Some("1009"), true), Ok(Wanted::Yes));
+        // An M2, where it has to be tried, and an M1, which lacks it.
+        assert_eq!(wanted(Some("1"), Some("1008"), true), Ok(Wanted::Tried));
+        assert_eq!(wanted(Some("0"), Some("1008"), true), Ok(Wanted::No));
+        assert_eq!(wanted(None, Some("1008"), true), Ok(Wanted::No));
+        assert!(wanted(Some("1"), Some("1007"), true).is_err());
         assert!(wanted(Some("1"), None, true).is_err());
         assert!(wanted(Some("1"), Some("1010"), false).is_err());
+    }
+
+    /// The small program an M2 has to build first has the operation, and by [`own_options`] no lock for it.
+    #[test]
+    fn the_small_program_has_the_operation_and_no_lock() {
+        let locks = Options { atomic_locks: true, ..Options::default() };
+        let translate = |options| winmac_shader::emit::translate_with(&maxima(false), options).expect("a translation");
+        let (own, with) = (translate(own_options(locks)), translate(locks));
+        assert!(with.view_marks && !own.view_marks);
+        assert!(own.dxil.len() < with.dxil.len());
+    }
+
+    /// The converter refuses an operation whose old value is read: an error, as an M1's compiler gives one for the operation
+    /// itself. The process goes on.
+    #[cfg(windows)]
+    #[test]
+    fn a_pipeline_tells_whether_the_gpu_has_the_operation() {
+        let name = "a_pipeline_tells_whether_the_gpu_has_the_operation";
+        if crate::metal::metal().is_none() {
+            println!("SKIPPED {name}: no Metal bridge (WINMAC_METAL_DLL, WINEDLLPATH)");
+            return;
+        }
+        assert_eq!(here::built(&maxima(false)), Ok(()));
+        let why = here::built(&maxima(true)).expect_err("a pipeline that reads the old value");
+        println!("{name}: {why}");
+        assert_eq!(here::built(&maxima(false)), Ok(()));
     }
 }

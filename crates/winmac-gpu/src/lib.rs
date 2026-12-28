@@ -277,6 +277,9 @@ mod hair_atomic;
 // mac (`WINMAC_METAL_ATOMIC_LAYERS`): the GPU's atomics on 32-bit textures in every slice and level.
 #[cfg(any(windows, test))]
 mod atomic_layers;
+// mac: small console programs of our own that show what the GPU and its compiler can do; the pipeline on Windows.
+#[cfg(any(windows, test))]
+mod small_program;
 // mac (prep115): the read and write marks' switches (`WINMAC_READ_MARKS`,
 // `WINMAC_WRITE_MARKS`) and the read marks the host sets; plain std, so
 // its tests run everywhere.

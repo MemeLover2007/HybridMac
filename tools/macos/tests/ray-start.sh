@@ -386,6 +386,7 @@ static Event *m4_handoff_event;
 static u64 m4_handoff_val;
 static int m4_need_wait_m3;
 static uint8_t nh_mine_nach[256];
+static struct { u64 nr; } hf_tab[1];                 // the table for the log, for nq_liste(): no block of this test has a place there
 static void hg_wait(Queue *q, Event *e, u64 v) { assert(v && v < 256 && e->given[v]); join(&q->before, &e->done[v]); }       // told already, or it would never come
 static void hg_tell(Queue *q, Event *e, u64 v)
 {

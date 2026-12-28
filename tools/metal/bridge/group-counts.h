@@ -32,6 +32,15 @@ static int gc_read(const uint8_t *here, uint32_t g[3])
     mach_vm_size_t got = 0;
     return here && mach_vm_read_overwrite(mach_task_self(), (mach_vm_address_t)(uintptr_t)here, 12, (mach_vm_address_t)(uintptr_t)g, &got) == KERN_SUCCESS && got == 12;
 }
+// The groups that `n` of an order's programs from number `from` on were told, together. Returns how many of the numbers can be read.
+static uint32_t gc_told(int place, uint32_t from, uint32_t n, double *groups)
+{
+    uint32_t read = 0, g[3];
+    *groups = 0;
+    if (place < 0 || place >= GC_ORDERS) return 0;
+    for (uint32_t i = from; i < from + n && i < GC_MOST; i++) if (gc_read(gc_orders[place].place[i].here, g)) { read++; *groups += (double)g[0] * g[1] * g[2]; }
+    return read;
+}
 static int gc_garbage(const uint32_t g[3], uint32_t widest)                         // more than the title may ask for, by the rules of the clamp (CLAMP_SOURCE)
 {
     return g[0] > (widest > 65535 ? widest : 65535) || g[1] > 65535 || g[2] > 65535 || (double)g[0] * g[1] * g[2] > 1 << 20;

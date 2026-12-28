@@ -295,13 +295,18 @@ summary and the report say when the value was chosen by hand. If you report a ha
 ./Start.command hanglog on     # or off; without a word it says what holds
 ```
 
-Every pass then gets a time mark at its begin and at its end. If the chip stops, `game.log` says in lines with `[winmac-hang]` in which pass, or that no pass had
-started, or that all had ended. This costs roughly 3 ms a frame, so it is never on by itself, and the tab **This Mac** says so while it is on. That number is an
+Every pass then gets a time mark at its begin and at its end. If the chip stops, `game.log` says in lines with `[winmac-hang]` which pass surely ended last and which
+ones behind it have no end. This costs roughly 3 ms a frame, so it is off until someone turns it on, and the tab **This Mac** says so while it is on. That number is an
 estimate: finer marks cost that much on an M5 Pro in earlier versions, these have not been measured yet. They also shift the timing a little, so a hang that stays
-away while the hang log is on is not proven gone. A mark that is missing was not written, no more than that: a pass behind the one named may have begun too. Even
-without it the log has the last 20 orders of all queues with begin, end and what they waited for, the last 128 programs of the order that failed, and how many groups of threads memory
-had told its programs to run (next heading), with every number that cannot be meant. By hand:
-`WINMAC_M4_PASS_PROFILE=1` and `WINMAC_M4_PROF_LOG=0` (without the second one, sums are printed every five seconds).
+away while the hang log is on is not proven gone. A mark that is missing was not written, no more than that: a pass behind the ones named may have begun too, and one
+with nothing but programs that memory told to run zero groups lacks the mark at its end although it is done (measured on an M5 Pro). By hand: `WINMAC_M4_PASS_PROFILE=1` and
+`WINMAC_M4_PROF_LOG=0` (without the second one, sums are printed every five seconds).
+
+**Without it the marks come on by themselves** once the chip has lost an order and the game goes on, so that the next error can say its place. They end ten minutes after
+the last error. The log says both, in lines with `time mark`. `WINMAC_M4_MARKS_AFTER_ERROR=<minutes>` is another time, `0`: never.
+
+Even without any marks the log has the last 20 orders of all queues with begin, end and what they waited for, the last 128 programs of the order that failed, and how
+many groups of threads memory had told its programs to run (next heading), with every number that cannot be meant.
 
 Without the launcher, the variable is not set and nothing asks for it. `WINMAC_M4_VIS_ALIAS_ALT=<seconds>:<beat>` is for measuring in one run: the value for that
 many seconds, then in turn with the value below it, `beat` seconds each. `tools/macos/tests/resource-alias.sh` checks `1`, `2` and `3` on this Mac without the game.
@@ -509,7 +514,7 @@ such as `frame_generation_cleanup`: it is on without a setting now, and only its
 | Skin or other surfaces in one flat colour, `BCPack requests fail` in the log | The BCPack tables did not load: unset `WINMAC_BCPACK_TABLES`, or check the file it names (section 6) |
 | Very slow first minutes | Shaders are being translated; watch the counter's `Shaders N left` |
 | Black window | `WINMAC_METAL_RETINA=0` |
-| On an M3 or M4 the picture stops for half a second and the game ends or goes black, `Metal 4 frame failed` in the log | Mostly the game goes on by itself. If it happens often, please send us the session log. `./Start.command hanglog on` helps us find the reason. More, and what you can try: section 5 |
+| On an M3 or M4 the picture stops for half a second and the game ends or goes black, `Metal 4 frame failed` in the log | Mostly the game goes on by itself. If it happens often, please send us the session log. From the second time on it says where the chip was; with `./Start.command hanglog on` it does the first time too. More, and what you can try: section 5 |
 | Runs slow down after hours of play | App Nap or the wire limit: see [SLOW-RUNS.md](SLOW-RUNS.md) |
 | A pad is not seen | [macos.md](macos.md), game controllers |
 

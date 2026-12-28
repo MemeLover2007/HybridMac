@@ -97,6 +97,13 @@ int main(void)
     SAYS("20 of the numbers are garbage\n");
     SAYS("and 12 more like that\n");
 
+    // Some of them together, for one pass: 10 to 12 read as garbage above, the first ten are 1 to 7 and 1 to 3, twice.
+    double groups;
+    assert(gc_told(7, 0, 10, &groups) == 10 && groups == 2 * (28 + 6));
+    assert(gc_told(7, 9, 3, &groups) == 3 && groups == 2 * 3 + 2 * (double)0xdeadbeefu);
+    assert(gc_told(7, 3, 0, &groups) == 0 && groups == 0);
+    assert(gc_told(-1, 0, 10, &groups) == 0 && groups == 0 && gc_told(GC_ORDERS, 0, 10, &groups) == 0);
+
     // Memory the processor cannot see, memory that was given back and memory that nobody may read: it is said, and nothing falls.
     uint8_t *gone = mmap(NULL, 1 << 16, PROT_READ | PROT_WRITE, MAP_ANON | MAP_PRIVATE, -1, 0), *shut = mmap(NULL, 1 << 16, PROT_NONE, MAP_ANON | MAP_PRIVATE, -1, 0);
     assert(gone != MAP_FAILED && shut != MAP_FAILED);
@@ -110,6 +117,7 @@ int main(void)
     say(8);
     SAYS("memory told 4 of its programs how many groups to run. As it stands there now, that is 3 groups together, and the most are 3 x 1 x 1 ");
     SAYS("0 of the numbers are garbage; 3 could not be read\n");
+    assert(gc_told(8, 0, 4, &groups) == 1 && groups == 3);
     gc_note(NULL, 0x10, 2, 65535);
     gc_close(9);
     say(9);

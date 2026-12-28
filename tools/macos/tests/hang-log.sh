@@ -1,7 +1,7 @@
 #!/bin/sh
 # What the bridge says when an order of the GPU has failed (lines with [winmac-hang]): the table of the last orders of all queues, the last
-# programs, and what the time marks (WINMAC_M4_PASS_PROFILE=1) say about the pass it stopped in. The bridge's own text with made-up orders
-# and made-up marks. No GPU is asked for anything.
+# programs, what the time marks say about the pass it stopped in, and when they come on (WINMAC_M4_PASS_PROFILE=1, WINMAC_M4_MARKS_AFTER_ERROR).
+# The bridge's own text with made-up orders and made-up marks. No GPU is asked for anything.
 set -eu
 root="$(cd "$(dirname "$0")/../../.." && pwd)"
 bridge="$root/tools/macos/metal-bridge.sh"
@@ -13,6 +13,8 @@ trap 'rm -f "$tmp/check.m" "$tmp/check"; rmdir "$tmp"' EXIT
 #import <Foundation/Foundation.h>
 #import <Metal/Metal.h>
 #include <assert.h>
+#include <mach/mach.h>
+#include <mach/mach_vm.h>
 #include <math.h>
 #include <os/lock.h>
 #include <pthread.h>
@@ -42,11 +44,14 @@ static void wk_report(char kind, u64 frame, double end, u64 seen) { (void)kind; 
 static void al_pair_over(char art, u64 count, double from, double to, int well) { (void)art; (void)count; (void)from; (void)to; (void)well; }
 OBJC
     cat "$root/tools/metal/bridge/error-reason.h"
+    sed -n '/^static int m4_pass_profile_on(void)/,/^}/p; /^static int m4_prof_log(void)/,/^}/p' "$bridge"
+    cat "$root/tools/metal/bridge/marks-after-error.h"
     sed -n '/^\/\/ ---- begin zeittafel/,/^\/\/ ---- end zeittafel/p' "$bridge"
     sed -n '/^static void tm_zeit(/,/^}/p' "$bridge"
     sed -n '/^static void hf_sag(.*)  *\/\/ past/,/^}/p' "$bridge"
     sed -n '/^#define M4_PROF_PASS_MAX_PIPES/p; /^struct m4_prof_pass {/,/^};/p' "$bridge"
     sed -n '/^\/\/ ---- begin marken/,/^\/\/ ---- end marken/p' "$bridge"
+    cat "$root/tools/metal/bridge/group-counts.h"
     sed -n '/^#define M4_BB_MAX_CS_PIPES/,/^static struct m4_cb_blackbox/p' "$bridge"
     sed -n '/^static struct m4_bb_platz/p; /^static inline int m4_bb_schon/,/^}/p; /^static inline void m4_bb_note_[cr]s/,/^}/p' "$bridge"
     sed -n '/^static void m4_bb_liste/,/^}/p; /^static void m4_bb_programme/,/^}/p' "$bridge"
@@ -292,12 +297,13 @@ static void marks(int upto)                             // each pass takes 1 ms,
         for (int e = 0; e < 2; e++) ts[2 * i + e] = 2 * i + e < upto ? (u64)((began + .002 + i * .0015 + e * .001) * 24e6 + .5) : 0;
     }
 }
-static void judge(double start) { said[0] = 0; m4_marken(pass, PASSES, ts, 2 * PASSES, 0, 7, "main", start, 0, 0); }
+static void judge(double start) { said[0] = 0; m4_marken(pass, PASSES, ts, 2 * PASSES, 0, 7, "main", start, 0, 0, 5); }
 static void passes(void)
 {
     marks(33);                                          // the begin of pass 17 is there, its end is not
     judge(began);
-    SAYS("order of submission 7 (main queue): stopped in pass 17 of 34 (compute, 17 programs, the first " P "0641, the last " P "0651): the mark at its begin is there, the one at its end is not; the pass before had ended\n");
+    SAYS("order of submission 7 (main queue): the last pass that surely ended is 16 of 34 (render 1280x720, 16 programs, the first " P "05dd, the last " P "05ec); behind it, without an end: "
+         "pass 17 (compute, 17 programs, the first " P "0641, the last " P "0651; 4 indirect calls) with a mark at its begin, then pass 18 (compute, 18 programs, the first " P "06a5, the last " P "06b6; 4 indirect calls), and 16 more\n");
     SAYS("One that is missing: it was not written, no more than that.");
     SAYS("passes 11 to 20 of 34, in ms from the begin of the order; the last mark is at 26.000:");
     SAYS("> pass 17: begin 26.000 end - | compute");
@@ -312,22 +318,24 @@ static void passes(void)
 
     marks(32);
     judge(began);
-    SAYS("stopped behind pass 16 of 34: 16 passes had ended, and the mark at the begin of pass 17 (compute, 17 programs,");
+    SAYS("the last pass that surely ended is 16 of 34 (render 1280x720, 16 programs,");
+    SAYS("the last " P "0651; 4 indirect calls), then pass 18 (");
+    SAYS_NOT("with a mark at its begin");
     marks(1);
     judge(began);
-    SAYS("stopped in pass 1 of 34 (render 1280x720, program " P "0001): the mark at its begin is there, the one at its end is not\n");
+    SAYS("(main queue): no pass is known to have ended; without an end: pass 1 (render 1280x720, program " P "0001) with a mark at its begin, then pass 2 (compute, 2 programs,");
 
     pass[0].pipes[0] = 9999;                            // one of this library's own programs
     judge(began);
-    SAYS("stopped in pass 1 of 34 (render 1280x720, program pipe:0x270f)");
+    SAYS("without an end: pass 1 (render 1280x720, program pipe:0x270f) with");
 
     marks(0);
     judge(began);
-    SAYS("no pass had started, as far as its time marks go: none of the 68 was written. The first of its 34 passes is: render 1280x720, program " P "0001\n");
+    SAYS("none of its 68 time marks was written, so no pass is known to have begun; without an end: pass 1 (render 1280x720, program " P "0001), then pass 2 (");
     SAYS_NOT("passes 1 to");
     for (int i = 0; i < 2 * PASSES; i++) ts[i] = ~0ull;                         // Metal's other word for "no value"
     judge(began);
-    SAYS("no pass had started,");
+    SAYS("none of its 68 time marks was written,");
 
     marks(2 * PASSES);
     judge(began);
@@ -341,30 +349,114 @@ static void passes(void)
     judge(began);
     SAYS("the longest was pass 21 (compute, program " P "07d1) with 501.00 ms\n");
 
-    marks(33);                                          // passes side by side: 12 has not ended, 13 to 16 have
+    marks(33);                                          // the end of pass 12 and all of pass 14 are missing, but what is behind them is marked, so they are done
+    ts[23] = ts[26] = ts[27] = 0;
+    judge(began);
+    SAYS("the last pass that surely ended is 16 of 34 (");
+    SAYS("without an end: pass 17 (");
+    SAYS(", and 16 more; 2 of those that ended lack a mark too\n");
+    marks(2 * PASSES);
     ts[23] = 0;
     judge(began);
-    SAYS("2 of its 34 passes had begun and not ended, the first of them is pass 12 (compute, 12 programs,");
-    SAYS("; but 9 marks behind the first missing one are there, so this is not sure\n");
-    marks(30);                                          // and one that has none at all
-    ts[0] = ts[1] = 0;
+    SAYS("every pass had ended: the last of all 34 has the mark at its end, and 1 before it lack one; the longest was pass ");
+
+    // A pass with nothing but indirect calls that were told zero groups looks as if it had not ended.
+    static uint32_t told[8][3];
+    for (int i = 0; i < 8; i++) gc_note((const uint8_t *)told[i], (u64)i, 1, 65535);
+    gc_close(5);
+    marks(33);
+    for (int i = 16; i < 18; i++) { pass[i].disp = 0; pass[i].gc_from = (uint16_t)(4 * (i - 16)); pass[i].gc_n = 4; }
     judge(began);
-    SAYS(": 14 of its 34 passes had ended, 20 have no mark at their begin, the first of them is pass 1 (render 1280x720, program " P "0001); but 28 marks behind the first missing one are there, so this is not sure\n");
+    SAYS("pass 17 (compute, 17 programs, the first " P "0641, the last " P "0651; nothing but 4 indirect calls, told 0 groups together) with a mark at its begin, then pass 18 (compute, ");
+    SAYS("told 0 groups together), then pass 19 (render 1280x720, 19 programs, the first " P "0709, the last " P "071b), and 15 more; a pass with nothing but indirect calls that were all told zero groups is done ");
+    SAYS("dispatches 0 and 4 indirect (4 of them told 0 groups), draws");
+    told[6][0] = 100; told[6][1] = 20; told[6][2] = 1;
+    judge(began);
+    SAYS("the last " P "06b6; nothing but 4 indirect calls, told 2000 groups together), and 16 more; a pass with nothing but");     // 17 may be done, 18 not
+    told[1][0] = told[1][1] = told[1][2] = 3;
+    judge(began);
+    SAYS("nothing but 4 indirect calls, told 27 groups together) with a mark at its begin");
+    SAYS_NOT("zero groups");
+    pass[16].gc_n = 3;                                  // one whose number nobody noted, and none of them
+    told[1][0] = 0;
+    judge(began);
+    SAYS("nothing but 4 indirect calls, 3 of them told 0 groups together) with");
+    SAYS("zero groups is done");
+    pass[16].gc_n = 0;
+    judge(began);
+    SAYS("nothing but 4 indirect calls) with");
+    SAYS("zero groups is done");
+    pass[16].disp = 1;                                  // work of its own too
+    judge(began);
+    SAYS("; 4 indirect calls) with");
+    SAYS_NOT("zero groups");
+    for (int i = 16; i < PASSES; i++) { pass[i].disp = 0; pass[i].kind = 1; pass[i].gc_n = 0; }     // not without end
+    judge(began);
+    SAYS("then pass 22 (");
+    SAYS_NOT("then pass 23 (");
+    SAYS(", and 12 more; a pass with nothing but");
 
     marks(33);                                          // no room for all marks, and none at all
     said[0] = 0;
-    m4_marken(pass, PASSES, ts, 20, 5, 0, "second", began, 0, 1);
-    SAYS("order of submission 0 (second queue): stopped behind pass 10 of 34: 10 passes had ended");
+    m4_marken(pass, PASSES, ts, 20, 5, 0, "second", began, 0, 1, -1);
+    SAYS("order of submission 0 (second queue): the last pass that surely ended is 10 of 34 (");
     SAYS("; 5 passes more got no marks, there was no room\n");
     said[0] = 0;
-    m4_marken(pass, 0, NULL, 0, 0, 8, "second", began, 0, 0);
+    m4_marken(pass, 0, NULL, 0, 0, 8, "second", began, 0, 0, -1);
     SAYS("order of submission 8 (second queue): it has no pass with time marks\n");
 
     marks(65);                                          // the block of ray tracing structures, still open
     said[0] = 0;
-    m4_marken(pass + 32, 1, ts, 66, 0, 9, "second", 0, 1, 1);
-    SAYS("order of submission 9 (second queue): not finished, and read while the GPU had it, so there may be more marks. So far: in pass 1 of 1 (ray tracing structures): the mark at its begin is there, the one at its end is not");
-    SAYS_NOT("stopped");
+    m4_marken(pass + 32, 1, ts, 66, 0, 9, "second", 0, 1, 1, -1);
+    SAYS("order of submission 9 (second queue): not finished, and read while the GPU had it, so there may be more marks. So far: no pass is known to have ended; without an end: pass 1 (ray tracing structures) with a mark at its begin\n");
+}
+
+// ---- when the marks come on ----
+static void after_error(void)
+{
+    const char *const profile = getenv("WINMAC_M4_PASS_PROFILE"), *const minutes = getenv("WINMAC_M4_MARKS_AFTER_ERROR");
+    const u64 minute = 60000000000ull;
+    u64 t = 1000 * minute;
+    said[0] = 0;
+    assert(m4_prof_log() == (profile && !getenv("WINMAC_M4_PROF_LOG")));        // the sums every five seconds: only where somebody asked for the marks
+    if (profile || (minutes && !atoi(minutes))) {       // they are on already, or never come on
+        const int as_set = profile ? atoi(profile) : 0;
+        assert(mk_now(t) == as_set);
+        mk_lost(41);
+        for (int i = 0; i < 30; i++, t += minute) assert(mk_now(t) == as_set);
+        assert(!said[0]);
+        return;
+    }
+    const int n = minutes ? atoi(minutes) : 10;
+    char on[80], off[80];
+    snprintf(on, sizeof on, "so they end %d minutes after the last error", n);
+    snprintf(off, sizeof off, "%d minutes without another error: the passes get no more time marks", n);
+    for (int i = 0; i < 30; i++, t += minute) assert(!mk_now(t));
+    assert(!said[0]);
+    mk_lost(41);
+    assert(mk_now(t) == 1);                             // passes only, and none of them is parted for it
+    SAYS("submission 41 was lost: from here on every pass gets a time mark at its begin and at its end");
+    SAYS(on);
+    said[0] = 0;
+    assert(mk_now(t + n * minute - 1) == 1);
+    mk_lost(77);                                        // one more: from there on it counts anew
+    t += n * minute - 1;
+    assert(mk_now(t) == 1 && mk_now(t + n * minute - 1) == 1);
+    assert(!said[0]);
+    t += n * minute;
+    assert(!mk_now(t) && !mk_now(t + 1));
+    SAYS(off);
+    assert(count("\n") == 1);
+    said[0] = 0;
+    mk_lost(0);                                         // and again. A part of an order has the number of its submission, but a 0 would do as well
+    assert(mk_now(t) == 1);
+    SAYS("submission 0 was lost: ");
+    said[0] = 0;
+    mk_without();                                       // Metal gives out no memory for them
+    SAYS("there is no memory for time marks to be had");
+    said[0] = 0;
+    mk_lost(99);
+    assert(!mk_now(t) && !mk_now(t + 1) && !said[0]);
 }
 
 // ---- the programs ----
@@ -387,10 +479,13 @@ static void programs(void)
     assert(count("\n") == 4 * 16);
 }
 
-int main(void)
+int main(int argc, char **argv)
 {
+    (void)argv;
     @autoreleasepool {
         nq_vor = (id)[Event new]; nq_nach = (id)[Event new]; m4_pres_done_event = (id)[Event new];
+        after_error();
+        if (argc > 1) return 0;
         orders();
         threads();
         passes();
@@ -404,4 +499,8 @@ OBJC
 
 clang -Wall -Wno-unused-function -Wno-unused-variable -Wno-unguarded-availability-new -Wno-format -fobjc-arc -fsanitize=address,undefined -mmacosx-version-min=26.0 \
     -framework Foundation -framework Metal "$tmp/check.m" -o "$tmp/check"
+unset WINMAC_M4_PASS_PROFILE WINMAC_M4_PROF_LOG WINMAC_M4_MARKS_AFTER_ERROR
+for minutes in 0 3; do WINMAC_M4_MARKS_AFTER_ERROR=$minutes "$tmp/check" marks; done
+for profile in 1 2 3; do WINMAC_M4_PASS_PROFILE=$profile "$tmp/check" marks; done
+WINMAC_M4_PASS_PROFILE=1 WINMAC_M4_PROF_LOG=0 "$tmp/check" marks
 "$tmp/check"

@@ -12139,9 +12139,10 @@ static int m4_pass_profile_on(void)
 static int m4_prof_log(void)
 {
     static int on = -1;
-    if (on < 0) { const char *e = getenv("WINMAC_M4_PROF_LOG"); on = !(e && e[0] == '0'); }
+    if (on < 0) { const char *e = getenv("WINMAC_M4_PROF_LOG"); on = m4_pass_profile_on() && !(e && e[0] == '0'); }     // marks that came on by themselves are for an error only
     return on;
 }
+#include "marks-after-error.h"
 // WINMAC_M4_PROF_TABLE (default 0), on top of WINMAC_M4_PASS_PROFILE=1: what every pass takes is added up and written every ten seconds in short lines that begin with GPUTIME, and the starter makes
 // a table of them that can be laid beside the one of another Mac. For someone whose Mac is slower than it should be: "./Start.command speedlog on" sets it, together with WINMAC_M4_PROF_LOG=0.
 // n > 1: in every nth picture each compute program gets an encoder of its own instead, as with WINMAC_M4_PASS_PROFILE=2, and such pictures are added up on their own: a pass can have some hundred
@@ -12681,6 +12682,7 @@ struct m4_prof_pass {
     uint32_t c_res_disp;
     uint32_t c_res_ind_disp;
     uint32_t c_res_ind_recs;
+    uint16_t gc_from, gc_n; // where the numbers of groups its indirect dispatches were told begin in the list of the order (group-counts.h), and how many there are
 };
 
 struct m4_prof_meas1 {
@@ -12700,6 +12702,7 @@ struct m4_prof_meas1 {
     uint32_t c_res_disp;
     uint32_t c_res_ind_disp;
     uint32_t c_res_ind_recs;
+    uint16_t gc_from, gc_n;
 };
 
 struct m4_prof_slot {
@@ -12868,7 +12871,7 @@ static int m4_prof_acquire(void) API_AVAILABLE(macos(26.0))
     if (m4_pass_profile_on() == 3 && m4_prof_n_targets < 0) m4_prof_init_targets();
     if (!m4_prof_log()) {
         static int gesagt;
-        if (!gesagt++) fprintf(stderr, "winmac_metal: WINMAC_M4_PASS_PROFILE=%d: every pass gets a time mark at its begin and its end, for the case that the GPU stops%s. That costs some time. The marks count %.3f million a second (the times in this log are made with 24)\n",
+        if (m4_pass_profile_on() && !gesagt++) fprintf(stderr, "winmac_metal: WINMAC_M4_PASS_PROFILE=%d: every pass gets a time mark at its begin and its end, for the case that the GPU stops%s. That costs some time. The marks count %.3f million a second (the times in this log are made with 24)\n",
                                  m4_pass_profile_on(), pt_jedes() ? " and for a table of what takes how long (WINMAC_M4_PROF_TABLE)" : "", device.queryTimestampFrequency / 1e6);
     } else if (!m4_prof_resolve_inited) {
         m4_prof_init_resolve();
@@ -12991,6 +12994,8 @@ static inline void m4_prof_record_ex(int slot, uint8_t kind, int s_idx, int e_id
             p->c_res_disp = m1->c_res_disp;
             p->c_res_ind_disp = m1->c_res_ind_disp;
             p->c_res_ind_recs = m1->c_res_ind_recs;
+            p->gc_from = m1->gc_from;
+            p->gc_n = m1->gc_n;
         } else {
             p->ind_recs_no_off = 0; p->ind_recs_skip = 0; p->ind_recs_enc = 0;
             p->mesh_draws = 0; p->mesh_groups = 0;
@@ -12998,6 +13003,7 @@ static inline void m4_prof_record_ex(int slot, uint8_t kind, int s_idx, int e_id
             p->r_flags = 0; p->c_after = 0; p->c_anchor_state = 0; p->_meas1_pad = 0; p->ziele = 0;
             p->orig_pipe_h = 0; p->c_ind_recs = 0;
             p->c_res_disp = 0; p->c_res_ind_disp = 0; p->c_res_ind_recs = 0;
+            p->gc_from = 0; p->gc_n = 0;
         }
     } else {
         s->pass_dropped++;
@@ -13035,52 +13041,74 @@ static void m4_marken_pass(char *s, size_t n, const struct m4_prof_pass *p)  // 
     else snprintf(s + k, n - (size_t)k, ", %u programs, the first %s, the last %s%s", (unsigned)p->n_pipes + p->pipes_overflow,
                   m4_marken_prog(a, p->pipes[0]), p->pipes_overflow ? "of the first 64 " : "", m4_marken_prog(z, p->pipes[p->n_pipes - 1]));
 }
-static void m4_marken(const struct m4_prof_pass *pass, int n, const u64 *ts, int marken, int fehlen, u64 serie, const char *schlange, double von_s, int offen, int kurz)
+static uint32_t gc_told(int place, uint32_t from, uint32_t n, double *groups);      // group-counts.h
+// The indirect calls of a pass and what memory told them, as it stands there now: "nothing but 4 indirect calls, told 36 groups together". 1: they may have been told nothing at all. The mark at the end
+// of such a pass is missing although it is done (measured on an M5 Pro, 12 of 12 times), so there a missing one proves nothing.
+static int m4_marken_rufe(char *s, size_t n, const struct m4_prof_pass *p, int bb)
 {
-    int fertig = 0, laeuft = 0, nie = 0, erst = -1, naechst = -1, lang = -1, letzte = -1, loch = -1, dahinter = 0, da = 0, wo;
+    const int nur = !(p->disp | p->blas | p->tlas | p->dec | p->pos_cp | p->as_cp | p->blit | p->other);
+    double gruppen;
+    const uint32_t gelesen = gc_told(bb, p->gc_from, p->gc_n, &gruppen);
+    s[0] = 0;
+    if (p->kind != 1 || !p->ind_disp) return 0;
+    const int k = snprintf(s, n, "; %s%u indirect calls", nur ? "nothing but " : "", p->ind_disp);
+    if (gelesen >= p->ind_disp) snprintf(s + k, n - (size_t)k, ", told %.0f groups together", gruppen);
+    else if (gelesen) snprintf(s + k, n - (size_t)k, ", %u of them told %.0f groups together", gelesen, gruppen);
+    return nur && !(gruppen > 0);
+}
+// `bb`: the place of the order in m4_cb_bb, for what memory told its programs.
+static void m4_marken(const struct m4_prof_pass *pass, int n, const u64 *ts, int marken, int fehlen, u64 serie, const char *schlange, double von_s, int offen, int kurz, int bb)
+{
+    int fertig = 0, ohne = 0, lang = -1, letzte = -1, da = 0, wo, k = 0;
     u64 null = 0, weit = 0;
 #define MARKE(i) ((int)(i) < marken ? ts[i] : 0)
-    for (int i = 0; i < marken; i++) {
-        if (!m4_marke_da(ts[i])) { if (loch < 0) loch = i; continue; }
-        if (!null) null = ts[i];
-        if (loch >= 0) dahinter++;                   // one before it is missing
-        da++;
-        letzte = i;
+    for (int i = 0; i < marken; i++) if (m4_marke_da(ts[i])) { if (!null) null = ts[i]; letzte = i; da++; }
+    // What ends at or before the last mark that is there has ended, also where one of its own is missing.
+    for (; fertig < n && (int)pass[fertig].e_idx <= letzte; fertig++) {
+        const u64 a = MARKE(pass[fertig].s_idx), b = MARKE(pass[fertig].e_idx);
+        if (!m4_marke_da(a) || !m4_marke_da(b)) ohne++;
+        else if (b > a && b - a > weit) { weit = b - a; lang = fertig; }
     }
-    for (int i = 0; i < n; i++) {
-        const u64 a = MARKE(pass[i].s_idx), b = MARKE(pass[i].e_idx);
-        if (m4_marke_da(a) && m4_marke_da(b)) { fertig++; if (b > a && b - a > weit) { weit = b - a; lang = i; } }
-        else if (m4_marke_da(a)) { laeuft++; if (erst < 0) erst = i; }
-        else { nie++; if (naechst < 0) naechst = i; }
-    }
-    char kopf[120], was[200] = "", satz[700];
-    const char *const steht = offen ? "" : "stopped ";
-    int k = 0;
+    char kopf[120], was[200] = "", rufe[120], satz[2400];
     snprintf(kopf, sizeof kopf, "[winmac-hang] order of submission %llu (%s queue)", (unsigned long long)serie, schlange);
-    wo = laeuft ? erst : naechst >= 0 ? naechst : lang;
-    if (wo >= 0) m4_marken_pass(was, sizeof was, &pass[wo]);
-    if (!n) k = snprintf(satz, sizeof satz, "it has no pass with time marks");
-    else if (!da) k = snprintf(satz, sizeof satz, "no pass had started, as far as its time marks go: none of the %d was written. The first of its %d passes is: %s", marken, n, was);
-    else if (laeuft == 1) k = snprintf(satz, sizeof satz, "%sin pass %d of %d (%s): the mark at its begin is there, the one at its end is not%s", steht, erst + 1, n, was,
-                                       !erst ? "" : m4_marke_da(MARKE(pass[erst - 1].e_idx)) ? "; the pass before had ended" : "; the end of the pass before is missing too");
-    else if (laeuft) k = snprintf(satz, sizeof satz, "%d of its %d passes had begun and not ended, the first of them is pass %d (%s)", laeuft, n, erst + 1, was);
-    else if (nie && !dahinter) k = snprintf(satz, sizeof satz, "%sbehind pass %d of %d: %d passes had ended, and the mark at the begin of pass %d (%s) is not there", steht, naechst, n, fertig, naechst + 1, was);
-    else if (nie) k = snprintf(satz, sizeof satz, "%d of its %d passes had ended, %d have no mark at their begin, the first of them is pass %d (%s)", fertig, n, nie, naechst + 1, was);
+#define SATZ(...) do { if (k < (int)sizeof satz) k += snprintf(satz + k, sizeof satz - (size_t)k, __VA_ARGS__); } while (0)
+    wo = fertig < n ? fertig : lang;
+    if (!n) SATZ("it has no pass with time marks");
+    else if (!da) SATZ("none of its %d time marks was written, so no pass is known to have begun", marken);
+    else if (!fertig) SATZ("no pass is known to have ended");
+    else if (fertig < n) { m4_marken_pass(was, sizeof was, &pass[fertig - 1]); SATZ("the last pass that surely ended is %d of %d (%s)", fertig, n, was); }
     else {
-        k = snprintf(satz, sizeof satz, "every pass had ended: all %d have the mark at their end", n);
+        if (ohne) SATZ("every pass had ended: the last of all %d has the mark at its end, and %d before it lack one", n, ohne);
+        else SATZ("every pass had ended: all %d have the mark at their end", n);
         int l = -1;
         u64 leer = 0;                                // the time between the end of a pass and the begin of the next one
-        for (int i = 0; i + 1 < n; i++) if (MARKE(pass[i + 1].s_idx) > MARKE(pass[i].e_idx) + leer) { leer = MARKE(pass[i + 1].s_idx) - MARKE(pass[i].e_idx); l = i; }
-        if (leer > weit) { k += snprintf(satz + k, sizeof satz - (size_t)k, "; the longest time was %.2f ms between pass %d and pass %d", leer / 24000.0, l + 1, l + 2); wo = l; }
-        else if (lang >= 0) k += snprintf(satz + k, sizeof satz - (size_t)k, "; the longest was pass %d (%s) with %.2f ms", lang + 1, was, weit / 24000.0);
+        for (int i = 0; i + 1 < n; i++) {
+            const u64 a = MARKE(pass[i].e_idx), b = MARKE(pass[i + 1].s_idx);
+            if (m4_marke_da(a) && m4_marke_da(b) && b > a + leer) { leer = b - a; l = i; }
+        }
+        if (leer > weit) { SATZ("; the longest time was %.2f ms between pass %d and pass %d", leer / 24000.0, l + 1, l + 2); wo = l; }
+        else if (lang >= 0) { m4_marken_pass(was, sizeof was, &pass[lang]); SATZ("; the longest was pass %d (%s) with %.2f ms", lang + 1, was, weit / 24000.0); }
     }
-    if (dahinter && k < (int)sizeof satz) k += snprintf(satz + k, sizeof satz - (size_t)k, "; but %d marks behind the first missing one are there, so this is not sure", dahinter);
-    if (fehlen && k < (int)sizeof satz) snprintf(satz + k, sizeof satz - (size_t)k, "; %d passes more got no marks, there was no room", fehlen);
+    if (fertig < n) {
+        // The next two, and further ones as long as the one before may have had nothing to do.
+        int i = fertig, leer = 0, nichts = 0;
+        for (int mal = 0; i < n && mal < 6 && (mal < 2 || nichts); i++, mal++) {
+            m4_marken_pass(was, sizeof was, &pass[i]);
+            nichts = m4_marken_rufe(rufe, sizeof rufe, &pass[i], bb);
+            leer += nichts;
+            SATZ("%spass %d (%s%s)%s", mal ? ", then " : fertig ? "; behind it, without an end: " : "; without an end: ", i + 1, was, rufe, m4_marke_da(MARKE(pass[i].s_idx)) ? " with a mark at its begin" : "");
+        }
+        if (i < n) SATZ(", and %d more", n - i);
+        if (leer) SATZ("; a pass with nothing but indirect calls that were all told zero groups is done and has no mark at its end either, and that may be so here");
+        if (ohne) SATZ("; %d of those that ended lack a mark too", ohne);
+    }
+    if (fehlen) SATZ("; %d passes more got no marks, there was no room", fehlen);
+#undef SATZ
     hf_sag("%s: %s%s\n", kopf, offen ? "not finished, and read while the GPU had it, so there may be more marks. So far: " : "", satz);
     if (kurz || !n) return;
     static _Atomic int gesagt;
     if (!atomic_exchange(&gesagt, 1))
-        hf_sag("[winmac-hang]   a mark that is there: all work before it was done. One that is missing: it was not written, no more than that. A pass behind the one named may have begun as well\n");
+        hf_sag("[winmac-hang]   a mark that is there: all work before it was done. One that is missing: it was not written, no more than that. A pass behind the ones named may have begun as well\n");
     if (!da) return;
     // Both clocks count from the start of the Mac: then the times count from the begin of the order, as in the table of the orders.
     const double erste_s = null / 24000000.0;
@@ -13092,7 +13120,10 @@ static void m4_marken(const struct m4_prof_pass *pass, int n, const u64 *ts, int
     for (int i = ab; i < bis; i++) {
         const struct m4_prof_pass *p = &pass[i];
         const u64 a = MARKE(p->s_idx), b = MARKE(p->e_idx);
-        char von[24] = "-", ende[24] = "-", prog[420] = "";
+        char von[24] = "-", ende[24] = "-", prog[420] = "", sagte[64] = "";
+        double gruppen;
+        const uint32_t gelesen = gc_told(bb, p->gc_from, p->gc_n, &gruppen);
+        if (gelesen) snprintf(sagte, sizeof sagte, " (%u of them told %.0f groups)", gelesen, gruppen);
         if (m4_marke_da(a)) snprintf(von, sizeof von, "%.3f", ((double)a - nullpunkt) / 24000.0);
         if (m4_marke_da(b)) snprintf(ende, sizeof ende, "%.3f", ((double)b - nullpunkt) / 24000.0);
         m4_marken_pass(was, sizeof was, p);
@@ -13101,14 +13132,14 @@ static void m4_marken(const struct m4_prof_pass *pass, int n, const u64 *ts, int
             char name[32];
             l += snprintf(prog + l, sizeof prog - (size_t)l, " %s", m4_marken_prog(name, p->pipes[q]));
         }
-        hf_sag("[winmac-hang]   %c pass %d: begin %s end %s | %s | dispatches %u and %u indirect, draws %u and %u indirect, structures %u bottom %u top, copies %u |%s\n", i == wo ? '>' : ' ', i + 1, von, ende, was,
-               p->disp, p->ind_disp, p->direct_draws, p->ind_draws, p->blas, p->tlas, p->blit + p->as_cp + p->pos_cp, p->n_pipes > 2 ? prog : "");
+        hf_sag("[winmac-hang]   %c pass %d: begin %s end %s | %s | dispatches %u and %u indirect%s, draws %u and %u indirect, structures %u bottom %u top, copies %u |%s\n", i == wo ? '>' : ' ', i + 1, von, ende, was,
+               p->disp, p->ind_disp, sagte, p->direct_draws, p->ind_draws, p->blas, p->tlas, p->blit + p->as_cp + p->pos_cp, p->n_pipes > 2 ? prog : "");
     }
 #undef MARKE
 }
 // ---- end marken ----
-// For the flight recorder: an order that is still open, number `nr` there. Its marks are read while the GPU may still write them, so there can be more a moment later.
-static void m4_marken_offen(int fach, u64 nr, u64 serie, int schlange) API_AVAILABLE(macos(26.0))
+// For the flight recorder: an order that is still open, number `nr` there, its marks in place `fach` and its record in `bb`. The marks are read while the GPU may still write them, so there can be more a moment later.
+static void m4_marken_offen(int fach, int bb, u64 nr, u64 serie, int schlange) API_AVAILABLE(macos(26.0))
 {
     if (fach < 0 || fach >= M4_PROF_SLOTS) return;
     const struct m4_prof_slot *s = &m4_prof_slots[fach];
@@ -13124,7 +13155,7 @@ static void m4_marken_offen(int fach, u64 nr, u64 serie, int schlange) API_AVAIL
         int offen = 0;                               // once it has ended, its place goes to another one, and this may be that one's
         for (int i = 0; i < 128 && !offen; i++) offen = hf_tab[i].nr == nr && atomic_load(&hf_tab[i].seit) > 1;
         if (!offen) hf_sag("[winmac-hang] order of submission %llu (%s queue): it ended while its time marks were read\n", (unsigned long long)serie, zt_schlange(schlange));
-        else if (d.length >= n * sizeof(MTL4TimestampHeapEntry)) m4_marken(pass, (int)p, d.bytes, (int)n, (int)fehlen, serie, zt_schlange(schlange), 0, 1, 0);
+        else if (d.length >= n * sizeof(MTL4TimestampHeapEntry)) m4_marken(pass, (int)p, d.bytes, (int)n, (int)fehlen, serie, zt_schlange(schlange), 0, 1, 0, bb);
     }
     free(pass);
 }
@@ -13223,8 +13254,8 @@ static void m4_prof_frei(struct m4_prof_slot *s) API_AVAILABLE(macos(26.0))
     if (s->heap && s->n_ts > 0) [s->heap invalidateCounterRange:NSMakeRange(0, s->n_ts <= M4_PROF_MAX_TS ? s->n_ts : M4_PROF_MAX_TS)];
     atomic_store_explicit(&s->in_use, 0, memory_order_release);
 }
-// `serial`, `schlange`: the submission it belongs to, also for a part of one, and its queue.
-static void m4_prof_finish(int slot, u64 serial, int schlange, double cb_gpu_start_s, double cb_gpu_end_s, int is_err) API_AVAILABLE(macos(26.0))
+// `serial`, `schlange`, `bb`: the submission it belongs to, also for a part of one, its queue and its place in m4_cb_bb.
+static void m4_prof_finish(int slot, u64 serial, int schlange, int bb, double cb_gpu_start_s, double cb_gpu_end_s, int is_err) API_AVAILABLE(macos(26.0))
 {
     if (slot < 0) return;
     struct m4_prof_slot *s = &m4_prof_slots[slot];
@@ -13238,7 +13269,7 @@ static void m4_prof_finish(int slot, u64 serial, int schlange, double cb_gpu_sta
         NSData *d = n && s->heap && nr < 16 ? [s->heap resolveCounterRange:NSMakeRange(0, n)] : nil;
         if (nr >= 16) ;                              // said often enough
         else if (n && d.length < n * sizeof(MTL4TimestampHeapEntry)) hf_sag("[winmac-hang] order of submission %llu (%s queue): Metal does not give out its time marks\n", (unsigned long long)serial, zt_schlange(schlange));
-        else m4_marken(s->passes, (int)s->n_pass, d.bytes, (int)n, (int)(s->ts_dropped + s->pass_dropped), serial, zt_schlange(schlange), cb_gpu_start_s, 0, nr >= 4);
+        else m4_marken(s->passes, (int)s->n_pass, d.bytes, (int)n, (int)(s->ts_dropped + s->pass_dropped), serial, zt_schlange(schlange), cb_gpu_start_s, 0, nr >= 4, bb);
         m4_prof_frei(s);
         return;
     }
@@ -13304,7 +13335,7 @@ static void m4_prof_finish(int slot, u64 serial, int schlange, double cb_gpu_sta
                         if (fn_a > fb_t) gap_sum_ms += (double)(fn_a - fb_t) * tick_ms;
                     }
                 }
-                if (cb_gpu_ms >= pt_langsam_ms(slot) && m4_pass_profile_on() >= 1) {
+                if (cb_gpu_ms >= pt_langsam_ms(slot)) {
                     static const char *fkname[5] = { "RENDER", "COMPUTE", "RT_AS", "BLIT", "FSR4" };
                     double outside_ms = cb_gpu_ms > 0.0 ? (cb_gpu_ms - span_ms) : 0.0;
                     double t_first_s = (double)t_first / 24000000.0;
@@ -14048,7 +14079,7 @@ struct m4_cb_blackbox {
     uint32_t cs_wechsel, rs_wechsel;
     u64 cs_letzte[M4_BB_LETZTE], rs_letzte[M4_BB_LETZTE];
     uint32_t gen;                                   // the number of this fill (m4_bb_schon), 0: none yet
-    int marken;                                     // the place of its time marks (m4_prof_slots) + 1, 0: it has none
+    int marken;                                     // the place of its time marks (m4_prof_slots) + 1, below 1: it has none
 };
 static struct m4_cb_blackbox m4_cb_bb[64];
 static uint32_t m4_cb_bb_ring = 0;
@@ -14178,7 +14209,7 @@ static void m4_dump_slow_cb_blackbox(int bb_slot, u64 serial, u64 teil_von, int 
 }
 
 #include "group-counts.h"
-#define HF_MEHR(bb, ring, schlange) do { gc_say(bb, a->serie, zt_schlange(schlange)); gl_say(bb, a->serie, zt_schlange(schlange)); m4_marken_offen(m4_cb_bb[bb].marken - 1, a->nr, a->serie, schlange); } while (0)
+#define HF_MEHR(bb, ring, schlange) do { gc_say(bb, a->serie, zt_schlange(schlange)); gl_say(bb, a->serie, zt_schlange(schlange)); m4_marken_offen(m4_cb_bb[bb].marken - 1, bb, a->nr, a->serie, schlange); } while (0)
 #define HF_SCHLUSS() zt_bremse()
 #define HF_ZWEITE 1
 #define HF_BYTE 1
@@ -14707,6 +14738,7 @@ static void m4_commit_cb(id<MTL4CommandAllocator> al, id<MTL4CommandBuffer> cb, 
         hf_ende(hf_platz, !verloren);
         if (verloren) {
             hf_fehler(teil_von, fb.error);
+            if (hf_weiter()) mk_lost(teil_von);
             if (hf_bau && hf_weiter() && !atomic_exchange(&hf_ohne_strahlen, 1))
                 fprintf(stderr, "winmac_metal: WEITER: rays hit nothing from now on, until the game is started again: submission %llu was lost, and it built ray tracing structures\n", teil_von);
             if (erh_on()) erh_failed(teil_von, had_fsr4);
@@ -14741,8 +14773,8 @@ static void m4_commit_cb(id<MTL4CommandAllocator> al, id<MTL4CommandBuffer> cb, 
             m4_norm_cb_note(timed, is_slow, raw_ms, cb_rt_pos, cb_blas);
         }
         if (prof_slot >= 0) {
-            m4_prof_finish(prof_slot, teil_von, nq_block ? 1 : 0, (start > 0.0 && end > start) ? start : 0.0, (start > 0.0 && end > start) ? end : 0.0, is_err ? 1 : 0);
-        } else if (m4_pass_profile_on() > 0) {
+            m4_prof_finish(prof_slot, teil_von, nq_block ? 1 : 0, bb_slot, (start > 0.0 && end > start) ? start : 0.0, (start > 0.0 && end > start) ? end : 0.0, is_err ? 1 : 0);
+        } else if (prof_slot != M4_PROF_OFF) {
             atomic_fetch_add_explicit(&m4_prof_no_slot_cbs, 1, memory_order_relaxed);
             atomic_fetch_add_explicit(&pt_ohne, 1, memory_order_relaxed);
             static _Atomic int ohne_n;
@@ -15197,8 +15229,9 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
         int rt_scratch_slot = -1;
         u64 rt_scratch_used = 0;
         NSMutableArray *cb_retain = nil;
-        const int prof_mode = pt_modus(m4_pass_profile_on());
-        int prof_slot = prof_mode ? m4_prof_acquire() : -1;
+        int prof_mode = pt_modus(mk_now(now_ns()));
+        int prof_slot = prof_mode ? m4_prof_acquire() : M4_PROF_OFF;
+        if (prof_slot == -2 && !m4_pass_profile_on()) { mk_without(); prof_mode = 0; prof_slot = M4_PROF_OFF; }
         int prof_c_s = -1, prof_r_s = -1;
         uint32_t prof_c_ops = 0, prof_r_ops = 0;
         uint32_t prof_c_disp = 0, prof_c_ind_disp = 0, prof_c_blas = 0, prof_c_tlas = 0;
@@ -15220,7 +15253,7 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
         u64 prof_c_orig_pipe = 0;
         uint8_t prof_c_anchor_seen = 0, prof_c_anchor_state = 0;
         uint8_t prof_c_last_tgt = 0, prof_c_after = 0;
-        uint32_t prof_c_ind_recs = 0, prof_c_res_disp = 0, prof_c_res_ind_disp = 0, prof_c_res_ind_recs = 0;
+        uint32_t prof_c_ind_recs = 0, prof_c_res_disp = 0, prof_c_res_ind_disp = 0, prof_c_res_ind_recs = 0, prof_c_gc = 0;
         struct m4_prof_hcache_entry prof_hcache[256];
         if (prof_mode) memset(prof_hcache, 0, sizeof(prof_hcache));
         u64 prof_cache_hits = 0, prof_cache_misses = 0;
@@ -15260,7 +15293,8 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
                     struct m4_prof_meas1 _cm1 = { \
                         .c_after = prof_c_after, .c_anchor_state = prof_c_anchor_state, .orig_pipe_h = prof_c_orig_pipe, \
                         .c_ind_recs = prof_c_ind_recs, .c_res_disp = prof_c_res_disp, \
-                        .c_res_ind_disp = prof_c_res_ind_disp, .c_res_ind_recs = prof_c_res_ind_recs \
+                        .c_res_ind_disp = prof_c_res_ind_disp, .c_res_ind_recs = prof_c_res_ind_recs, \
+                        .gc_from = (uint16_t)prof_c_gc, .gc_n = (uint16_t)(gc_open.n - prof_c_gc) \
                     }; \
                     m4_prof_record_ex(prof_slot, _pk, prof_c_s, _pe, 0, 0, prof_c_ops, prof_c_pipe, \
                                       prof_c_pipes, prof_c_npipes, prof_c_pipes_ovf, \
@@ -15371,7 +15405,7 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
                 M4_END_RENDER; \
                 NQ_BEGINN(); \
                 if (prof_slot >= 0) { \
-                    prof_c_s = m4_prof_stamp(prof_slot, m4_cb); prof_c_ops = 0; prof_c_pipe = 0; \
+                    prof_c_s = m4_prof_stamp(prof_slot, m4_cb); prof_c_ops = 0; prof_c_pipe = 0; prof_c_gc = gc_open.n; \
                     prof_c_disp = 0; prof_c_ind_disp = 0; prof_c_blas = 0; prof_c_tlas = 0; \
                     prof_c_dec = 0; prof_c_pos_cp = 0; prof_c_as_cp = 0; prof_c_blit = 0; prof_c_other = 0; \
                     prof_c_is_target = 0; prof_c_npipes = 0; prof_c_pipes_ovf = 0; \
@@ -15521,7 +15555,7 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
             memset(&bb, 0, sizeof(bb)); bb.words = a->words; bb.is_split = 1; \
             m4_commit_cb(m4_al, m4_cb, 0, 0, cb_had_fsr4, scratch, tlab, rt_scratch, 0, cb_retain, prof_slot, _bb_s); \
             if (m4_cb_split_diag_on()) atomic_fetch_add(&m4_cb_split_mfx_n, 1); \
-            prof_slot = prof_mode ? m4_prof_acquire() : -1; \
+            prof_slot = prof_mode ? m4_prof_acquire() : M4_PROF_OFF; \
             cb_had_fsr4 = 0; \
             cb_retain = nil; \
             m4_wait_present_on_q4(); \
@@ -15545,7 +15579,7 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
             memset(&bb, 0, sizeof(bb)); bb.words = a->words; bb.is_split = 1; \
             if (block) nq_block_ab(m4_al, m4_cb, scratch, tlab, rt_scratch, cb_retain, prof_slot, _nq_bb); \
             else m4_commit_cb(m4_al, m4_cb, 0, 0, cb_had_fsr4, scratch, tlab, rt_scratch, 0, cb_retain, prof_slot, _nq_bb); \
-            prof_slot = prof_mode ? m4_prof_acquire() : -1; \
+            prof_slot = prof_mode ? m4_prof_acquire() : M4_PROF_OFF; \
             cb_had_fsr4 = 0; \
             cb_retain = nil; \
             m4_acquire_pair(&m4_al, &m4_cb); \
@@ -18625,7 +18659,7 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
                 if (m4_cb_split_diag_on()) {
                     atomic_fetch_add(o[0] ? &m4_cb_split_sync_n : &m4_cb_split_cut_n, 1);
                 }
-                prof_slot = prof_mode ? m4_prof_acquire() : -1;
+                prof_slot = prof_mode ? m4_prof_acquire() : M4_PROF_OFF;
                 cb_had_fsr4 = 0;
                 cb_retain = nil;
                 if (o[0]) {

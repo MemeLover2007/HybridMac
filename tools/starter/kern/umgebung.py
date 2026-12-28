@@ -497,10 +497,10 @@ def versuch_merken(name, orte):
 def versuch_steht(orte):
     """(Name, fuer welches Update) aus der Datei. Ein frueherer Starter schrieb nur den Namen. ('', '') = es gibt sie nicht, oder darin steht etwas anderes"""
     try:
-        name, _, update = versuch_datei(orte).read_text(encoding='utf-8').strip().partition(' ')
-    except (OSError, ValueError):
+        name, *update = versuch_datei(orte).read_text(encoding='utf-8').split()
+    except (OSError, ValueError):               # auch eine leere Datei
         return '', ''
-    return (name, update) if name in VERSUCHE else ('', '')
+    return (name, ' '.join(update)) if name in VERSUCHE else ('', '')
 
 
 def versuch_gewaehlt(orte):
@@ -510,12 +510,12 @@ def versuch_gewaehlt(orte):
 
 
 def versuch_beendet(orte):
-    """Der Satz dazu, dass ein Versuch mit dem Update geendet hat, sonst ''. Das Fenster zeigt ihn bis zum naechsten Start, und der sagt ihn noch einmal und raeumt die Datei weg
+    """Der Satz dazu, dass ein Versuch fuer eine andere Fassung war und darum aus ist, sonst ''. So ist es nach jedem Update, und auch nach dem Weg zurueck. Das Fenster zeigt ihn bis zum naechsten Start, und der sagt ihn noch einmal und raeumt die Datei weg
     (lauf.py, nachholen)"""
     name = versuch_steht(orte)[0]
     if not name or versuch_gewaehlt(orte):
         return ''
-    return '"%s" is no longer on trial: that ended with the update. "./Start.command trial %s" chooses it again.%s' % (
+    return '"%s" is no longer on trial: it was chosen for another version. "./Start.command trial %s" chooses it again.%s' % (
         name, name, '' if versuch_shader('', orte) else ' The shaders are still the ones for a trial. Click "Make native" once more.')
 
 
@@ -570,7 +570,7 @@ def versuch_text(name, schalter):
 
 
 def versuch_gegen(name):
-    return GEGEN.get(name or '', 'dropouts')
+    return GEGEN.get((name or '').replace(NOCH_NICHT, ''), 'dropouts')
 
 
 def versuch_satz(lage, angaben):

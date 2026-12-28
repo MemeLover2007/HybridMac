@@ -1707,10 +1707,18 @@ class Werkstatt(unittest.TestCase):
                 neu.write_text('{"v": 1, "updates": [{"id": "2026-12-29"}, {"id": "2026-12-28-10"}]}')
                 for text in ('wait-gpu 2026-12-28-10\n', 'wait-gpu\n', 'as-before'):
                     datei.write_text(text)
-                    ende = '"%s" is no longer on trial: that ended with the update. "./Start.command trial %s" chooses it again.' % ((text.split()[0],)*2)
+                    ende = '"%s" is no longer on trial: it was chosen for another version. "./Start.command trial %s" chooses it again.' % ((text.split()[0],)*2)
                     self.assertEqual(gilt(), ('', '', True, [ende], 'on'), text)
-                datei.write_text('something else')
-                self.assertEqual((gilt(), u.versuch_beendet(lage.orte)), (('', '', True, [], 'on'), ''))
+                for text in ('something else', '', ' \n'):
+                    datei.write_text(text)
+                    self.assertEqual((gilt(), u.versuch_beendet(lage.orte)), (('', '', True, [], 'on'), ''), text)
+                datei.write_text('wait-gpu   2026-12-29')      # von Hand geschrieben: Abstaende sind gleich
+                self.assertEqual(gilt()[0], 'wait-gpu')
+                datei.write_text('as-before 2026-12-28-10')     # Hat der Versuch die Shader geaendert, braucht das Ende noch einmal "Make native", und der Satz sagt es
+                with mock.patch.object(u, 'versuch_shader', lambda name, orte: False):
+                    self.assertEqual(u.versuch_beendet(lage.orte), '"as-before" is no longer on trial: it was chosen for another version. "./Start.command trial as-before" chooses it again. '
+                                     'The shaders are still the ones for a trial. Click "Make native" once more.')
+                self.assertEqual([u.versuch_gegen(x) for x in ('layers', 'layers'+u.NOCH_NICHT, 'compare', '', None)], [u.GEGEN['layers']]*2+['dropouts']*3)
                 neu.write_text('nonsense')          # ohne die Liste haelt er, bis es wieder eine gibt
                 u.versuch_merken('wait-gpu', lage.orte)
                 self.assertEqual((datei.read_text(), gilt()[0]), ('wait-gpu\n', 'wait-gpu'))

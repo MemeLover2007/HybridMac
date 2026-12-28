@@ -503,6 +503,7 @@ An M5 forgives some mistakes with textures that the chips before it do not. Ther
 | Variable | Default | Effect |
 |---|---|---|
 | `WINMAC_METAL_VIEW_KINDS` | off | `1`: counts the textures that are of another type than the program is made for, for example flat where it wants an array. Others report that an M1 to M4 loses what is written into such a one; an M5 writes it all the same. The log names each such program once, and every five seconds a line `metal view kinds` has the numbers. It works on every chip, so an M5 can find what is missing on the others. For looking, not for playing: it takes a little processor time, which we have not measured |
+| `WINMAC_METAL_ATOMIC_LAYERS` | on for M1 to M4 | Some programs count or set marks in textures of many layers, for fog, the light of lamps in the air and indirect light. On an M1 to M4 every mark lands in the first layer unless the texture is made for such work. We read that in Apple's drivers and have not measured it, as we have none of these chips. With this the textures are made for it. They take no more memory (asked on an M5 Pro). `0`: as before. `1`: on every chip, for a try on an M5, which does not need it. The log names each texture of this kind once |
 
 ### Measured by turns
 

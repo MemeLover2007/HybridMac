@@ -1,6 +1,6 @@
 #!/bin/sh
 # The memory for the counts of indirect calls (tools/metal/bridge/count-memory.h): a submission that takes it over from an earlier one finds nothing to do in it, wherever
-# its own calls look. The bridge's own text with made-up submissions. No GPU is asked for anything.
+# its own calls look. With WINMAC_M4_COUNTS_CLEAR=0 only the first bytes are empty, as it was. The bridge's own text with made-up submissions. No GPU is asked for anything.
 set -eu
 root="$(cd "$(dirname "$0")/../../.." && pwd)"
 bridge="$root/tools/macos/metal-bridge.sh"
@@ -8,7 +8,7 @@ tmp="$(mktemp -d "${TMPDIR:-/tmp}/winmac-count-memory.XXXXXX")"
 trap 'rm -f "$tmp/check.c" "$tmp/check"; rmdir "$tmp"' EXIT
 
 # Both ways to the GPU (Metal 4 and the older one) take such memory, each in its own place: both have to clear what their submission needs of it.
-[ "$(grep -c 'cm_clear(scratch.contents, scratch.length, scratch_bytes);' "$bridge")" = 2 ]
+for head in clamp_head 16; do [ "$(grep -c "cm_clear(scratch.contents, scratch.length, scratch_bytes, $head);" "$bridge")" = 1 ]; done
 if grep -n 'memset(scratch.contents' "$bridge"; then echo "this clears only a part of it"; exit 1; fi
 
 {
@@ -75,6 +75,17 @@ static u64 places(u64 words, u64 head)
 int main(void)
 {
     uint8_t *const memory = malloc(ROOM);
+    const char *const set = getenv("WINMAC_M4_COUNTS_CLEAR");
+    if (set && !strcmp(set, "0")) {                     // as it was: the first bytes, and all else stays
+        for (u64 head = 16; head <= 128; head += 112) {
+            memset(memory, 0xee, ROOM);
+            cm_clear(memory, ROOM, 4096, head);
+            for (u64 b = 0; b < ROOM; b++) assert(memory[b] == (b < head ? 0 : 0xee));
+        }
+        cm_clear(NULL, 0, 4096, 16);
+        puts("ok, turned off");
+        return 0;
+    }
     static const u64 heads[2] = { 16, 128 };
     for (int round = 0; round < 4000; round++) {
         const u64 head = heads[round & 1], words = submission(1 + (int)any(round < 3990 ? 60 : 2000));
@@ -82,7 +93,7 @@ int main(void)
         assert(bytes == needs_2(w, words, head));       // both ways take as much
         assert(used <= bytes && bytes <= ROOM);         // no call looks behind what is cleared
         memset(memory, 0xee, ROOM);                     // as an earlier submission left it: read as a count that is 4 billion
-        cm_clear(memory, ROOM, bytes);
+        cm_clear(memory, ROOM, bytes, head);
         u64 c = 0;
         for (u64 i = 0; i < words; i += w[i] >> 16 & 0xffff) {
             if ((w[i] & 0xffff) != K_INDIRECT) continue;
@@ -94,15 +105,15 @@ int main(void)
         for (u64 b = bytes; b < ROOM; b++) assert(memory[b] == 0xee);      // and nothing is cleared for nobody
     }
     // No memory (there was none to be had), and less than is needed.
-    cm_clear(NULL, 0, 4096);
+    cm_clear(NULL, 0, 4096, 16);
     memset(memory, 0xee, 200);
-    cm_clear(memory, 100, 4096);
+    cm_clear(memory, 100, 4096, 16);
     assert(!memory[99] && memory[100] == 0xee);
 
     struct timespec a, b;
     for (u64 bytes = 4096; bytes <= 262144; bytes *= 8) {
         clock_gettime(CLOCK_MONOTONIC, &a);
-        for (int i = 0; i < 20000; i++) { cm_clear(memory, ROOM, bytes); __asm__ volatile("" : : "r"(memory) : "memory"); }
+        for (int i = 0; i < 20000; i++) { cm_clear(memory, ROOM, bytes, 16); __asm__ volatile("" : : "r"(memory) : "memory"); }
         clock_gettime(CLOCK_MONOTONIC, &b);
         printf("clearing %llu KB takes %.2f us\n", bytes / 1024, ((b.tv_sec - a.tv_sec) * 1e9 + (b.tv_nsec - a.tv_nsec)) / 20000 / 1000);
     }
@@ -113,4 +124,7 @@ int main(void)
 C
 } > "$tmp/check.c"
 xcrun clang -std=c11 -Wall -Wextra -Werror -Wno-unused-parameter -O1 "$tmp/check.c" -o "$tmp/check"
+unset WINMAC_M4_COUNTS_CLEAR
 "$tmp/check"
+WINMAC_M4_COUNTS_CLEAR=1 "$tmp/check" | tail -1
+WINMAC_M4_COUNTS_CLEAR=0 "$tmp/check"

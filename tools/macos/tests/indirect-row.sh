@@ -1,6 +1,6 @@
 #!/bin/sh
 # Work comes before a row of compute calls that memory tells how many groups to run (tools/metal/bridge/indirect-row.h), on both ways to the GPU. The bridge's own
-# text with made-up commands, and a book of what could still be running when a call begins. No GPU is asked for anything.
+# text with made-up commands, and a book of what could still be running when a call begins. With WINMAC_M4_ROW_WAIT=0 it is as it was. No GPU is asked for anything.
 set -eu
 root="$(cd "$(dirname "$0")/../../.." && pwd)"
 bridge="$root/tools/macos/metal-bridge.sh"
@@ -99,6 +99,23 @@ static void commands(const char *s) { words = 0; for (u64 p = 1; *s; s++) comman
 
 int main(void)
 {
+    const char *const set = getenv("WINMAC_M4_ROW_WAIT");
+    if (set && !strcmp(set, "0")) {                                 // turned off: every stream runs as without this file
+        int rows = 0;
+        for (int round = 0; round < 20000; round++) {
+            words = 0;
+            for (int n = 1 + (int)any(30); n > 0; n--) command("DDDIIIIMBBCP"[any(12)], 1 + any(4));
+            for (int older = 0; older < 2; older++) for (int serial = 0; serial < 4; serial++) for (int told = 0; told < 3; told++) {
+                const struct seen s = run(older, told, serial, 1), without = run(older, told, serial, 0);
+                IS(s.waits, 0);
+                IS(s.first_open, without.first_open);
+                rows += s.first_open;
+            }
+        }
+        assert(rows > 1000);
+        printf("ok, turned off: %d rows begin with work open ahead of them, as before\n", rows);
+        return 0;
+    }
     // B a barrier of the title's, D a dispatch, I one told by memory, C a copy, P a pass that draws.
     for (int older = 0; older < 2; older++) {
         commands("DI");     IS(run(older, 1, 0, 1).waits, 1); IS(run(older, 1, 0, 1).first_open, 0); IS(run(older, 1, 0, 0).first_open, 1);
@@ -136,4 +153,7 @@ int main(void)
 OBJC
 } > "$tmp/check.m"
 xcrun clang -fobjc-arc -Wall -Wextra -Werror -Wno-unused-parameter -Wno-objc-property-synthesis -O1 -framework Foundation "$tmp/check.m" -o "$tmp/check"
+unset WINMAC_M4_ROW_WAIT
 "$tmp/check"
+WINMAC_M4_ROW_WAIT=1 "$tmp/check"
+WINMAC_M4_ROW_WAIT=0 "$tmp/check"

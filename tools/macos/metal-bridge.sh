@@ -15732,7 +15732,7 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
                     }
                 }
             }
-            cm_clear(scratch.contents, scratch.length, scratch_bytes);
+            cm_clear(scratch.contents, scratch.length, scratch_bytes, clamp_head);
             if (fast_submit && indirect <= 1024) {
                 memset(clamped_stack, 0, (size_t)indirect * sizeof(u64));
                 clamped_at = clamped_stack;
@@ -19262,7 +19262,7 @@ static NTSTATUS submit(void *p)
                     }
                 }
             }
-            cm_clear(scratch.contents, scratch.length, scratch_bytes);
+            cm_clear(scratch.contents, scratch.length, scratch_bytes, 16);
             clamped_at = calloc(indirect, sizeof(u64));
         }
         static u64 tlab_serial[32];

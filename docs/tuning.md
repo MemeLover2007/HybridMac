@@ -327,7 +327,9 @@ In a small test of ours on the same Mac `1` read all of 23,680 numbers right as 
 leave things out for one frame, or show them where they were.
 
 Where the game has put no barrier ahead of such programs, they still wait for what was calculated before them, with every value. The next ones in the same row do not
-wait for each other. The log says once a minute how often that was (`rows of indirect compute calls waited`).
+wait for each other. The log says once a minute how often that was (`rows of indirect compute calls waited`). And what a program has checked before the graphics chip uses it is
+written to memory that begins empty, so a call that comes too early has nothing to do. Both are only there to be turned off when you look for what stops a graphics chip:
+`WINMAC_M4_ROW_WAIT=0` and `WINMAC_M4_COUNTS_CLEAR=0`.
 
 **Why it is `1` again:** version 2026-12-27 gave every Mac `2`, which parts passes at some 120 places a frame. In four session logs of it from an M4 Max with 36 GB the
 graphics chip stopped 13 times in five minutes, and four times it did not come back. In five logs of the two versions before it, from the same kind of Mac, it was 29 times in 91

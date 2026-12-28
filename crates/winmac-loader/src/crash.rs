@@ -955,6 +955,7 @@ unsafe extern "system" fn handler(info: *mut EXCEPTION_POINTERS) -> i32 {
 pub unsafe fn report_unhandled(info: *const EXCEPTION_POINTERS) {
     // SAFETY: forwarded from the caller.
     unsafe { report("unhandled exception", info, true) };
+    crate::turn::Turn::let_others();
 }
 
 /// The bytes at `at` as hex, as many as the longest x86 instruction (15),
@@ -1018,6 +1019,7 @@ unsafe fn thrown(p: &[usize]) -> String {
 /// # Safety
 /// See [`report_unhandled`].
 unsafe fn report(what: &str, info: *const EXCEPTION_POINTERS, to_file: bool) {
+    let _turn = crate::turn::Turn::take();
     // SAFETY: the system passes valid exception pointers.
     let (record, context) = unsafe { (&*(*info).ExceptionRecord, &*(*info).ContextRecord) };
     let code = record.ExceptionCode;

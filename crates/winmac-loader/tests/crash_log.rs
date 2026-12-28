@@ -63,3 +63,78 @@ fn first_chance_breakpoint_logging() {
         }
     }
 }
+
+const TEST_TOGETHER: &str = "WINMAC_TEST_FAULT_TOGETHER";
+const THREADS: usize = 3;
+
+/// A fault the thread goes on behind ([`go_on`]). A real instruction: the x86-64 Wine does not come back from a raised exception.
+fn fault() {
+    #[cfg(target_arch = "x86_64")]
+    // SAFETY: the handler has the thread go on behind the instruction, which changes nothing.
+    unsafe {
+        std::arch::asm!("int3")
+    }
+    #[cfg(not(target_arch = "x86_64"))]
+    // SAFETY: continuable, and without data.
+    unsafe {
+        RaiseException(EXCEPTION_BREAKPOINT as u32, 0, 0, std::ptr::null())
+    }
+}
+
+unsafe extern "system" fn go_on(info: *mut EXCEPTION_POINTERS) -> i32 {
+    // SAFETY: the system passes valid exception pointers.
+    let (record, context) = unsafe { (&*(*info).ExceptionRecord, &mut *(*info).ContextRecord) };
+    if record.ExceptionCode != EXCEPTION_BREAKPOINT {
+        return EXCEPTION_CONTINUE_SEARCH;
+    }
+    if cfg!(target_arch = "x86_64") {
+        context.Rip = record.ExceptionAddress as u64 + 1;
+    }
+    EXCEPTION_CONTINUE_EXECUTION
+}
+
+/// In the child: three threads that hit a breakpoint in the same moment.
+fn fault_together() {
+    winmac_loader::report_crashes();
+    // SAFETY: registered behind the loader's, so asked after it.
+    unsafe { assert!(!AddVectoredExceptionHandler(0, Some(go_on)).is_null()) };
+    let together = std::sync::Barrier::new(THREADS);
+    std::thread::scope(|s| {
+        for i in 0..THREADS {
+            let together = &together;
+            let work = move || {
+                together.wait();
+                fault();
+            };
+            std::thread::Builder::new().name(format!("worker {i}")).spawn_scoped(s, work).unwrap();
+        }
+    });
+}
+
+/// What the child that runs `test` said.
+fn said_by_child(test: &str) -> String {
+    let child = Command::new(std::env::current_exe().unwrap()).args(["--exact", test, "--nocapture"]).env(TEST_TOGETHER, "1").output();
+    let output = child.unwrap();
+    let said = String::from_utf8_lossy(&output.stderr).into_owned();
+    assert!(output.status.success(), "{}\n{said}", output.status);
+    said
+}
+
+/// Three threads that fault in the same moment: three whole reports, and in none a line of another's.
+#[test]
+fn threads_that_fault_together_report_one_after_the_other() {
+    if std::env::var_os(TEST_TOGETHER).is_some() {
+        return fault_together();
+    }
+    let said = said_by_child("threads_that_fault_together_report_one_after_the_other");
+    let reports: Vec<&str> = said.split("WinMac: first-chance exception 0x80000003 at ").skip(1).collect();
+    assert_eq!(reports.len(), THREADS, "{said}");
+    for report in reports {
+        let lines: Vec<&str> = report.lines().skip(1).filter(|l| l.starts_with("  ")).collect();
+        let count = |start: &str| lines.iter().filter(|l| l.starts_with(start)).count();
+        assert_eq!([count("  rax "), count("  r8 "), count("  #0 ")], [1; 3], "{report}");
+        // The frames are numbered from 0 on, one after the other.
+        let frames = lines.iter().filter(|l| l.starts_with("  #")).enumerate();
+        assert!(frames.clone().count() > 1 && frames.clone().all(|(i, l)| l.starts_with(&format!("  #{i:<2} "))), "{report}");
+    }
+}

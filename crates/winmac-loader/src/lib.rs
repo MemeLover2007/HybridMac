@@ -54,6 +54,8 @@ mod thunks;
 #[cfg(windows)]
 mod tls;
 #[cfg(windows)]
+mod turn;
+#[cfg(windows)]
 mod clzero;
 #[cfg(windows)]
 pub use clzero::translate_clear_loops;

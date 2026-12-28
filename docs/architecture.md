@@ -81,7 +81,8 @@ An exe's code reaches its static TLS as slot 0; mapped as a DLL it gets
 another slot, so the loader redirects those loads (`winmac-loader::tls`).
 `winmac run --execute` installs a crash reporter that names faults as
 `module+rva` and unwinds the faulting thread's stack
-(`winmac-loader::crash`).
+(`winmac-loader::crash`). Threads that fault together report one after
+the other.
 
 `winmac census` shows this classification without running anything (it
 does not map title DLLs; `winmac run` without `--execute` does).

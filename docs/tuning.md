@@ -357,6 +357,7 @@ that place from time to time, so copy the files soon.
 
 Without the launcher, the variable is not set and nothing asks for it. `WINMAC_M4_VIS_ALIAS_ALT=<seconds>:<beat>` is for measuring in one run: the value for that
 many seconds, then in turn with the value below it, `beat` seconds each. `tools/macos/tests/resource-alias.sh` checks `1`, `2` and `3` on this Mac without the game.
+`tools/macos/tests/option-places.sh` looks at every barrier of `3` as Metal gets it, so it also finds what this Mac forgives.
 
 ### Programs whose threads wait for each other (`WINMAC_METAL_FWD_PROGRESS`)
 
@@ -448,7 +449,8 @@ None of them leaves out a barrier, they only add waiting.
 lines with `[winmac-trial]`. A way is one of these words, or several with `+` between them: `asis` (whatever the other switches say), `start0` to `start5` (the table above), `option` (every barrier has the option, as with `WINMAC_M4_VIS_ALIAS=1`), `nooption` (no barrier has the
 option, so things may flicker or lack their shadow), `onequeue` and `oneencoder` (structures for ray tracing are built on the main queue), `nochain` (in more and smaller blocks) and `rebuild` (anew
 instead of refitted). For example `10:asis,start1,start2,start3,nooption`. Every round has them in another order. The first way
-stays in to the end, another one is out after three losses (`WINMAC_M4_TRIAL_OUT=<number>`, `0`: never). `tools/macos/tests/ray-start.sh` checks all this without the graphics chip.
+stays in to the end, another one is out after three losses (`WINMAC_M4_TRIAL_OUT=<number>`, `0`: never). `tools/macos/tests/ray-start.sh` checks all this without the graphics chip,
+and `tools/macos/tests/option-places.sh` checks `5` with real orders.
 
 After an order that failed, the hang log now also says in which pass the time went, even if that pass has no mark at its end: `the longest step from one mark to the next`.
 

@@ -1515,6 +1515,14 @@ pub(crate) fn translate_root_view(va: u64) -> Option<Place> {
         if keep {
             super::kept::keep_root(va, &p, (first as u64, first_end as u64), window, epoch);
         }
+        // What the title copies to addresses in this span, or reads from them, is found in it from here on.
+        if homes_on()
+            && buf.is_none()
+            && let Some(key) = bare_wanted(&map, va_u, &p)
+        {
+            drop(map);
+            adopt_bare(key, p.wrap_id);
+        }
     }
     found
 }
@@ -1537,9 +1545,81 @@ struct Home {
     span: Option<((usize, usize), u64)>,
 }
 
+/// The same for memory in none of the title's buffers. A root view there has no length and gets a span over up to 32 MiB; what the
+/// title copies to an address in it lies in one step, and had the step's. So the copy wrote through the one what programs were
+/// given to read through the other.
+///
+/// Such a span is the home of all it covers but for the bytes of the buffers the title had there when it became one: their views
+/// have the steps' addresses, and go on having them. Every byte has one answer, whoever asks and whatever comes later: a buffer
+/// made there afterwards is found in the span, as what was copied there before it was, unless it has bytes of an earlier one.
+struct Bare {
+    /// The span's place in [`SPANS`] and its id.
+    span: ((usize, usize), u64),
+    /// What stays with the steps: in order, with room between any two.
+    apart: Vec<(usize, usize)>,
+}
+
+/// Where a [`Bare`] home has some bytes it covers, and the addresses around them of which that is true as well.
+#[derive(Debug, PartialEq, Eq)]
+enum Bytes {
+    InSpan(usize, usize),
+    InSteps(usize, usize),
+    InBoth,
+}
+
+impl Bare {
+    fn from(&self) -> usize {
+        self.span.0.0
+    }
+
+    fn to(&self) -> usize {
+        self.span.0.0 + self.span.0.1
+    }
+
+    fn covers(&self, from: usize, to: usize) -> bool {
+        self.from() <= from && to <= self.to()
+    }
+
+    /// Of `[from, to)`, which it covers.
+    fn bytes(&self, from: usize, to: usize) -> Bytes {
+        let n = self.apart.partition_point(|&(_, end)| end <= from);
+        match self.apart.get(n) {
+            Some(&(start, end)) if start < to && start <= from && to <= end => Bytes::InSteps(start, end),
+            Some(&(start, _)) if start < to => Bytes::InBoth,
+            next => Bytes::InSpan(n.checked_sub(1).map_or(self.from(), |k| self.apart[k].1), next.map_or(self.to(), |&(start, _)| start)),
+        }
+    }
+
+    /// What it covers of `[from, to)` stays with the steps.
+    fn set_apart(&mut self, from: usize, to: usize) {
+        let (from, to) = (from.max(self.from()), to.min(self.to()));
+        if from >= to {
+            return;
+        }
+        let first = self.apart.partition_point(|&(_, end)| end < from);
+        let behind = self.apart.partition_point(|&(start, _)| start <= to);
+        let joined = self.apart[first..behind].iter().fold((from, to), |(a, b), &(start, end)| (a.min(start), b.max(end)));
+        self.apart.splice(first..behind, [joined]);
+    }
+
+    /// Whether a buffer `[from, to)` made now would have some of its bytes in the span and others not.
+    fn splits(&self, from: usize, to: usize) -> bool {
+        if to <= self.from() || self.to() <= from {
+            return false;
+        }
+        let all = self.covers(from, to);
+        match self.bytes(from.max(self.from()), to.min(self.to())) {
+            Bytes::InSpan(..) => !all,
+            Bytes::InSteps(..) => false,
+            Bytes::InBoth => true,
+        }
+    }
+}
+
 #[derive(Default)]
 struct Homes {
     list: Vec<Home>,
+    bare: Vec<Bare>,
     /// The steps (by `wrap_id`) that hold a part of one: what one address of such a step gets says nothing about the next.
     steps: std::collections::HashSet<u64>,
 }
@@ -1631,15 +1711,28 @@ fn mind_steps(homes: &mut Homes, map: &BTreeMap<usize, Wrap>, start: usize, end:
 /// The title has a buffer `[start, start + len)`. If it runs over a step's edge, what is kept of its steps is asked again: the
 /// first lookup in it gives it its home.
 pub(crate) fn buffer_made(start: u64, len: u64) {
-    if !homes_on() || start == 0 || len == 0 || len > longest_home() as u64 {
+    if !homes_on() || start == 0 || len == 0 {
         return;
     }
-    let (from, to) = (start as usize, start as usize + len as usize);
+    let (from, to) = (start as usize, (start as usize).saturating_add(len as usize));
+    // A buffer has one address: with some of its bytes outside a home for memory in no buffer, or with the steps there, it has theirs.
+    if HOMES.read().unwrap_or_else(|e| e.into_inner()).as_ref().is_some_and(|h| h.bare.iter().any(|b| b.splits(from, to))) {
+        if let Some(homes) = HOMES.write().unwrap_or_else(|e| e.into_inner()).as_mut() {
+            for b in homes.bare.iter_mut().filter(|b| b.splits(from, to)) {
+                b.set_apart(from, to);
+            }
+        }
+        MOVE_EPOCH.fetch_add(1, Ordering::AcqRel);
+    }
+    if len > longest_home() as u64 {
+        return;
+    }
     let map = WRAPS.read().unwrap_or_else(|e| e.into_inner());
     let Some((first, end)) = steps_under(&map, from, to) else { return };
     let mut homes = HOMES.write().unwrap_or_else(|e| e.into_inner());
     let homes = homes.get_or_insert_with(Homes::default);
-    if homes.list.iter().any(|h| h.from <= from && to <= h.to) {
+    let has_one = |b: &Bare| b.covers(from, to) && matches!(b.bytes(from, to), Bytes::InSpan(..));
+    if homes.list.iter().any(|h| h.from <= from && to <= h.to) || homes.bare.iter().any(has_one) {
         return;
     }
     homes.list.push(Home { from, to, span: None });
@@ -1682,6 +1775,7 @@ fn gone_home(id: u64) {
     }
     if let Some(homes) = HOMES.write().unwrap_or_else(|e| e.into_inner()).as_mut() {
         homes.list.retain(|h| h.span.is_none_or(|(_, span)| span != id));
+        homes.bare.retain(|b| b.span.1 != id);
     }
 }
 
@@ -1727,6 +1821,41 @@ fn adopt(map: &BTreeMap<usize, Wrap>, from: usize, to: usize, va: usize, p: &Pla
     MOVE_EPOCH.fetch_add(1, Ordering::AcqRel);
 }
 
+/// The span root view `va`, in none of the title's buffers, was found in at `p`, if it is to be the home of the memory there and is
+/// not yet: its place in [`SPANS`]. Under `WRAPS`' lock (`map`).
+fn bare_wanted(map: &BTreeMap<usize, Wrap>, va: usize, p: &Place) -> Option<(usize, usize)> {
+    let key = (va - p.wrap_offset as usize, p.wrap_offset as usize + p.left);
+    let (from, to) = (key.0, key.0 + key.1);
+    let has_one = |h: &Homes| h.bare.iter().any(|b| b.covers(from, to));
+    if map.get(&from).is_some_and(|w| w.len >= key.1) || HOMES.read().unwrap_or_else(|e| e.into_inner()).as_ref().is_some_and(has_one) {
+        return None;
+    }
+    steps_under(map, from, to)?;
+    let spans = SPANS.read().unwrap_or_else(|e| e.into_inner());
+    spans.get(&key).filter(|w| w.owned && w.wrap_id == p.wrap_id).map(|_| key)
+}
+
+/// Makes the span `id` at `key` in [`SPANS`] the home of the memory it covers ([`Bare`]). Not under `WRAPS`' lock: the title's
+/// buffers are looked up before it. (One made meanwhile may have been given a step's address: then it has two, and
+/// [`super::given`] knows.)
+fn adopt_bare(key: (usize, usize), id: u64) {
+    let (from, to) = (key.0, key.0 + key.1);
+    let mut bare = Bare { span: (key, id), apart: Vec::new() };
+    for (start, end) in crate::shadow::buffers_over(from as u64, to as u64) {
+        bare.set_apart(start as usize, end as usize);
+    }
+    let map = WRAPS.read().unwrap_or_else(|e| e.into_inner());
+    let mut homes = HOMES.write().unwrap_or_else(|e| e.into_inner());
+    let homes = homes.get_or_insert_with(Homes::default);
+    let there = SPANS.read().unwrap_or_else(|e| e.into_inner()).get(&key).is_some_and(|w| w.wrap_id == id);
+    if !there || homes.bare.iter().any(|b| b.covers(from, to)) {
+        return;
+    }
+    homes.bare.push(bare);
+    mind_steps(homes, &map, from, to);
+    MOVE_EPOCH.fetch_add(1, Ordering::AcqRel);
+}
+
 /// Where the `len` bytes at `va`, of the title's buffer `buffer`, are, if the step that holds `va` does not say it alone: at
 /// the buffer's home (made, if it has none yet), or in the step, beside one. With the addresses the answer holds for. Under
 /// `WRAPS`' lock (`map`).
@@ -1742,6 +1871,7 @@ fn home(map: &BTreeMap<usize, Wrap>, va: usize, len: usize, buffer: Option<(u64,
     let (mut clear_from, mut clear_to) = (first, first + w.len);
     // The buffer over an edge that is to have its home now: this one, or one it is a part of.
     let mut meant = (crosses && buffer.is_some_and(|(_, len)| len <= longest_home() as u64)).then_some((from, to));
+    let mut bare = false;
     let known = {
         let homes = HOMES.read().unwrap_or_else(|e| e.into_inner());
         if !crosses && !homes.as_ref().is_some_and(|h| h.steps.contains(&w.wrap_id)) {
@@ -1765,8 +1895,29 @@ fn home(map: &BTreeMap<usize, Wrap>, va: usize, len: usize, buffer: Option<(u64,
                 (clear_from, clear_to) = (from, to);
             }
         }
+        // Memory in no buffer, and what was made there since. The oldest here too: they are in order.
+        for b in homes.as_ref().map_or(&[][..], |h| &h.bare).iter().take_while(|_| oldest.is_none()) {
+            if b.covers(from, to) {
+                match b.bytes(from, to) {
+                    Bytes::InSpan(start, end) => {
+                        (bare, meant, oldest) = (true, None, Some(b.span));
+                        (clear_from, clear_to) = (clear_from.max(start), clear_to.min(end));
+                    }
+                    Bytes::InSteps(start, end) => (clear_from, clear_to) = (clear_from.max(start), clear_to.min(end)),
+                    Bytes::InBoth => (clear_from, clear_to) = (from, to),
+                }
+                break;
+            } else if b.to() <= from {
+                clear_from = clear_from.max(b.to());
+            } else if b.from() >= to {
+                clear_to = clear_to.min(b.from());
+            } else {
+                (clear_from, clear_to) = (from, to);
+            }
+        }
         oldest
     };
+    let clear = (clear_from.min(from) as u64, clear_to.max(to) as u64);
     let found = match known {
         Some((key, _)) => place_in_span(key, va),
         None if let Some((start, end)) = meant => {
@@ -1778,10 +1929,10 @@ fn home(map: &BTreeMap<usize, Wrap>, va: usize, len: usize, buffer: Option<(u64,
         None if crosses => None,
         None => {
             let p = find(map, va)?;
-            return Some((p, (clear_from.min(from) as u64, clear_to.max(to) as u64)));
+            return Some((p, clear));
         }
     }?;
-    (found.left >= len).then_some((found, (from as u64, to as u64)))
+    (found.left >= len).then_some((found, if bare { clear } else { (from as u64, to as u64) }))
 }
 
 enum RunPlan {
@@ -4951,6 +5102,172 @@ mod tests {
         assert!(given::none());
         // SAFETY: ours, no longer used.
         unsafe { VirtualFree(base as *mut _, 0, MEM_RELEASE) };
+    }
+
+    #[test]
+    fn bytes_beside_buffers_have_one_answer() {
+        let mut b = Bare { span: ((0x100, 0x100), 7), apart: Vec::new() };
+        assert_eq!(b.bytes(0x110, 0x120), Bytes::InSpan(0x100, 0x200));
+        b.set_apart(0x80, 0x100);
+        b.set_apart(0x200, 0x300);
+        assert!(b.apart.is_empty(), "beside it");
+        for (from, to) in [(0x180, 0x190), (0x120, 0x130), (0x190, 0x1a0), (0x80, 0x108), (0x1f8, 0x300), (0x128, 0x130)] {
+            b.set_apart(from, to);
+        }
+        assert_eq!(b.apart, [(0x100, 0x108), (0x120, 0x130), (0x180, 0x1a0), (0x1f8, 0x200)]);
+        assert_eq!(b.bytes(0x100, 0x108), Bytes::InSteps(0x100, 0x108));
+        assert_eq!((b.bytes(0x108, 0x109), b.bytes(0x11f, 0x120)), (Bytes::InSpan(0x108, 0x120), Bytes::InSpan(0x108, 0x120)));
+        assert_eq!((b.bytes(0x188, 0x198), b.bytes(0x1a0, 0x1f8)), (Bytes::InSteps(0x180, 0x1a0), Bytes::InSpan(0x1a0, 0x1f8)));
+        assert_eq!((b.bytes(0x11f, 0x121), b.bytes(0x12f, 0x131), b.bytes(0x110, 0x140)), (Bytes::InBoth, Bytes::InBoth, Bytes::InBoth));
+        // Buffers made later: one in the span and one with the steps have one address, one over an end of either not.
+        let split = |from, to| b.splits(from, to);
+        assert!(!split(0x140, 0x150) && !split(0x120, 0x128) && !split(0x20, 0x100) && !split(0x200, 0x210) && !split(0x80, 0x108));
+        assert!(split(0x12f, 0x131) && split(0x110, 0x140) && split(0x100, 0x200));
+        b.set_apart(0x100, 0x200);
+        assert_eq!(b.apart, [(0x100, 0x200)]);
+    }
+
+    /// Four contiguous 64 KiB pages, wrapped one by one but for those from `wrapped` on; none without the Metal bridge.
+    fn four_steps(name: &str, wrapped: usize) -> Option<usize> {
+        use windows_sys::Win32::System::Memory::{MEM_COMMIT, MEM_RESERVE, PAGE_READWRITE, VirtualAlloc};
+        if super::super::metal().is_none() {
+            println!("SKIPPED {name}: no Metal bridge");
+            return None;
+        }
+        // SAFETY: new memory.
+        let base = unsafe { VirtualAlloc(std::ptr::null(), 4 << 16, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE) } as usize;
+        assert_ne!(base, 0);
+        for k in 0..wrapped {
+            wrap(base + (k << 16), 1 << 16);
+        }
+        Some(base)
+    }
+
+    fn free_steps(base: usize) {
+        unwrap(base, 4 << 16);
+        // SAFETY: of `four_steps`, no longer used.
+        unsafe { windows_sys::Win32::System::Memory::VirtualFree(base as *mut _, 0, windows_sys::Win32::System::Memory::MEM_RELEASE) };
+    }
+
+    /// A copy of the title's to `at`, as a list records it.
+    fn copied_to(at: u64, len: u64) -> Place {
+        let p = translate(at, len).expect("wrapped");
+        assert!(p.left as u64 >= len);
+        super::super::given::mark(p.gpu, len, super::super::given::Use::To);
+        p
+    }
+
+    /// A program's root view of `at`.
+    fn seen_from(at: u64) -> Place {
+        let p = translate_root_view(at).expect("wrapped");
+        mark_root_view(at, p.gpu, super::super::given::Use::Root);
+        p
+    }
+
+    /// What a player's Mac did all the time: a program has a root view of memory in no buffer, through a span over several steps, and
+    /// the title copies to addresses behind it, elsewhere each time.
+    #[test]
+    fn copies_behind_a_root_view_in_no_buffer_have_its_address() {
+        use super::super::given;
+        let _one = given::alone();
+        let Some(base) = four_steps("copies_behind_a_root_view_in_no_buffer_have_its_address", 4) else { return };
+        let va = |at: u64| base as u64 + at;
+        // One of the title's buffers is in there already, and a view of it was made.
+        let (own, own_id) = ((va(0x1_4000), 0x2000u64), 0x7003_0000usize);
+        crate::shadow::register(own_id, own.0, own.1);
+        let before = translate(own.0 + 0x100, 0x100).expect("wrapped");
+        given::mark(before.gpu, 0x100, given::Use::View);
+        let steps: Vec<u64> = (0..4).map(|k| translate(va(k << 16), 1).expect("wrapped").gpu).collect();
+
+        let root = seen_from(va(0x2080));
+        assert!(root.id.is_some() && root.left == (4 << 16) - 0x2080);
+        assert!(steps.iter().enumerate().all(|(k, &gpu)| root.gpu - 0x2080 + ((k as u64) << 16) != gpu), "a span of its own");
+        seen_from(va(0x1_6000));
+        let (changed, moved) = (given::changed(), move_epoch());
+        for round in 0..64u64 {
+            // Copies here and there, some of them over an edge between two steps.
+            for at in [0x2100 + round * 0x100, 0x1_6000 + round * 0x340, 0x2_ff80 + (round & 1) * 0x40, 0x3_8000 + round * 0x80] {
+                let p = copied_to(va(at), 0x100);
+                assert_eq!((p.handle, p.gpu), (root.handle, root.gpu - 0x2080 + at), "{round}: {at:#x}");
+            }
+            assert_eq!(seen_from(va(0x2080)), root);
+            assert_eq!(seen_from(va(0x1_6000)).handle, root.handle);
+            // The buffer has the address it had, whoever asks.
+            assert_eq!(translate(own.0 + 0x100, 0x100), Some(before));
+            assert_eq!(copied_to(own.0 + 0x100, 0x100).gpu, before.gpu);
+        }
+        assert!(given::no_clash(), "all of it has one address");
+        assert_eq!((clashes(va(0), 4 << 16), given::changed(), move_epoch()), (0, changed, moved));
+        // A buffer over an edge, made later, is there too; so is one inside a step, and what was copied there before is not
+        // written through another address than it is read through.
+        for (id, at, len) in [(0x7004_0000usize, 0x1_f000u64, 0x2000u64), (0x7005_0000, 0x3_8000, 0x1000)] {
+            crate::shadow::register(id, va(at), len);
+            let p = translate(va(at) + 0x80, 0x100).expect("wrapped");
+            assert_eq!((p.handle, p.gpu), (root.handle, root.gpu - 0x2080 + at + 0x80));
+            given::mark(p.gpu, 0x100, given::Use::View);
+            crate::shadow::unregister(id, va(at));
+        }
+        assert!(given::no_clash());
+        assert_eq!(move_epoch(), moved);
+        // One over an end of the buffer that was there first has the steps' address, all of it.
+        let (half, half_id) = ((va(0x1_5000), 0x3000u64), 0x7006_0000usize);
+        crate::shadow::register(half_id, half.0, half.1);
+        assert_ne!(move_epoch(), moved);
+        for at in [0x1_5000, 0x1_7f00] {
+            assert_eq!(translate(va(at), 0x100).expect("wrapped").gpu, steps[1] + at - 0x1_0000);
+        }
+        crate::shadow::unregister(half_id, half.0);
+        assert_eq!(translate(va(0x1_7f00), 0x100).expect("wrapped").gpu, steps[1] + 0x7f00);
+        assert_eq!(translate(va(0x1_8000), 0x100).expect("wrapped").gpu, root.gpu - 0x2080 + 0x1_8000);
+        // A page goes, and the span with it: the steps' own addresses again, and what was written through the span is waited for.
+        given::gone_since();
+        unwrap(base + (3 << 16), 1 << 16);
+        assert!(given::gone_since());
+        for k in 0..3 {
+            assert_eq!(translate(va((k << 16) + 0x2100), 0x100).expect("wrapped").gpu, steps[k as usize] + 0x2100);
+        }
+        assert!(translate(va(0x3_0000), 1).is_none());
+        crate::shadow::unregister(own_id, own.0);
+        free_steps(base);
+    }
+
+    /// What was given before the span was, and two spans over the same memory: there the bytes do have two addresses, and are known to.
+    #[test]
+    fn what_a_root_view_in_no_buffer_came_too_late_for_is_known_to_clash() {
+        use super::super::given;
+        let _one = given::alone();
+        let Some(base) = four_steps("what_a_root_view_in_no_buffer_came_too_late_for_is_known_to_clash", 2) else { return };
+        let va = |at: u64| base as u64 + at;
+        // A view in a heap, that nobody makes again.
+        let view = translate(va(0x1_2000), 0x100).expect("wrapped");
+        given::mark(view.gpu, 0x100, given::Use::View);
+        let first = seen_from(va(0x80));
+        assert_eq!(first.left, (2 << 16) - 0x80);
+        assert!(given::no_clash(), "both only read");
+        // A copy beside it, and one to what it shows.
+        copied_to(va(0x1_3000), 0x100);
+        assert!(given::no_clash());
+        assert_eq!(copied_to(va(0x1_2000), 0x100).handle, first.handle);
+        assert_eq!((clashes(va(0x1_2000), 0x100), clashes(va(0x1_2100), 0x1000), clashes(va(0), 0x1_2000)), (given::why::CLASH, 0, 0));
+        // More memory behind: a root view reaches on into it, through a longer span. What the first one covers stays there.
+        for k in 2..4 {
+            wrap(base + (k << 16), 1 << 16);
+        }
+        let second = seen_from(va(0x80));
+        assert_eq!(second.left, (4 << 16) - 0x80);
+        assert_ne!(second.handle, first.handle);
+        let gpu = |p: &Place, at: u64| p.gpu - 0x80 + at;
+        let changed = given::changed();
+        assert_eq!(copied_to(va(0x2_4000), 0x100).gpu, gpu(&second, 0x2_4000));
+        assert_eq!(copied_to(va(0x1_ff80), 0x100).gpu, gpu(&second, 0x1_ff80), "over the first one's end");
+        assert_eq!(clashes(va(0x2_4000), 0x100), 0);
+        assert_eq!(copied_to(va(0x8000), 0x100).gpu, gpu(&first, 0x8000));
+        assert!(given::changed() != changed && clashes(va(0x8000), 0x100) == given::why::CLASH, "the second one's program may read it");
+        // With the step that is under both go their addresses.
+        unwrap(base, 1 << 16);
+        assert_eq!(translate(va(0x1_2000), 0x100).expect("wrapped").gpu, view.gpu);
+        assert_eq!(clashes(va(0x1_2000), 0x2_0000), 0);
+        free_steps(base);
     }
 
     #[test]

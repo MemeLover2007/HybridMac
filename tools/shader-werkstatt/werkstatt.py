@@ -83,6 +83,8 @@ PFLICHT_HAAR, PFLICHT_MEHR = 'the shaders for hair, leaves and fences once more'
 PFLICHT_WEIL = ' The old ones can stop the graphics chip for seconds.'
 PFLICHT_ALLES = '%s Before you play, this Mac has to make its shaders again.'
 PFLICHT_REST = 'Before you play, "Make native" has to finish. It goes on where it stopped.'
+PFLICHT_M5 = 'You turned on "M3/M4 Experimental Shader Speedup". Before you play, this Mac has to make a second set of shaders for it.'
+PFLICHT_M5_AUS = ' If you turn it off again, the game takes the ones you have.'
 PFLICHT_PLATZ = ('Before you play, this Mac has to make new shaders, but its disk is too full. That needs %(braucht)g GB of free space, and %(frei)g GB are free. Please free up '
                  '%(fehlt)g GB more.')
 PFLICHT_SETUP = '"Make native" stopped. %s'
@@ -234,6 +236,8 @@ class Lauf:
         k['optik'] = kurz(k['umwandler'], optimierer_kennung(), sorted(self.beweise()), *([self.ohne] if self.ohne else ()))      # fehlt nichts, bleibt sie, wie sie war
         k['archiv'] = kurz(k['umwandler'], w.geraet.get('build'), w.kennung)      # ohne die Optimierer: Eine Pipeline, deren Dateien gleich bleiben, steht weiter darin
         k['grund'] = kurz(kurz(k['translate'], k['umwandler']), k['archiv'])      # dazu passt ein fertiger Speicher, gleich wie schnell seine Shader sind und wie viele er kennt
+        # Steht das im fertigen Speicher, fehlt nur der zweite Satz: Jemand hat "M3/M4 Experimental Shader Speedup" eingeschaltet, und ohne es passt er weiter
+        self.ohne_m5 = kurz(kurz(liste, k['umwandler']), k['archiv']) if schalter.get('WINMAC_METAL_BOUNDS') == '0' else ''
         # So hiess `convert`, als es Haar ohne Schloesser noch nicht gab: Daran erkennt gehoert() einen Speicher, der `grund` noch nicht nennt
         self.vor_haar = kurz(kurz(k['translate'], k['umwandler']), self.alle_pipelines())
         k['translate'] = haar(k['translate']) if self.haar else k['translate']
@@ -1065,13 +1069,14 @@ def pflicht(l, aus, fertig, klein, grund):
         return dict(noetig=True, hilft='setup', warum=PFLICHT_SETUP % letzter['kurz'])
     if letzter and letzter.get('hilft') != 'setup':
         return dict(noetig=True, warum=PFLICHT_NOCHMAL)
+    m5 = not aus['schneller'] and not klein and l.ohne_m5 and l.ohne_m5 in {x.get('grund') for x in (fertig, *(fertig.get('auch') or ()))}
     was = (PFLICHT % (PFLICHT_MEHR if einzeln else PFLICHT_HAAR)+PFLICHT_WEIL if haar else PFLICHT % l.was_fehlt() if einzeln else
-           PFLICHT_ALLES % grund if grund else PFLICHT_REST)
+           PFLICHT_M5 if m5 else PFLICHT_ALLES % grund if grund else PFLICHT_REST)
     if aus.get('rest_s'):
         was += ' It takes %sabout %d min on this Mac.' % ('at most '*bool(aus.get('hoechstens')), max(1, round(aus['rest_s']/60)))
     elif klein:                                                        # wie viele es sind, sagt erst das Paket
         was += ' It takes a few minutes.'
-    return dict(noetig=True, warum=was)
+    return dict(noetig=True, warum=was+PFLICHT_M5_AUS*bool(m5))
 
 
 def fehlt_noch(l, fertig):

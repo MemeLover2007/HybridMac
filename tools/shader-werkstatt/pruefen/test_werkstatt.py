@@ -1446,9 +1446,13 @@ class Ablauf(unittest.TestCase):
 
     def test_pflicht_auch_mit_dem_zweiten_satz(self):
         """Mit "M3/M4 Experimental Shader Speedup" liegen zwei Saetze da. Es zaehlt der, den das Spiel nimmt, auch bei Haar und bei Versuchen"""
-        for wert in '10':
-            self.um(wert)
-            self.assertEqual((self.ruf('all')[0], self.pflicht()), (0, (False, '')))
+        self.assertEqual((self.um('1')[0], self.ruf('all')[0], self.pflicht()), (False, 0, (False, '')))
+        for _ in range(2):                                             # eingeschaltet fehlt der zweite Satz, und wer nicht warten will, schaltet es wieder aus
+            self.assertEqual((self.um('0')[0], self.pflicht(werkstatt.PFLICHT_M5+' It takes about ')), (False, (True, '')))
+            self.assertTrue(self.stand()['warum'].endswith(' on this Mac.'+werkstatt.PFLICHT_M5_AUS))
+            self.assertEqual((self.um('1')[0], self.pflicht()), (True, (False, '')))
+        self.um('0')
+        self.assertEqual((self.ruf('all')[0], self.pflicht()), (0, (False, '')))
         self.stellt(**{kern.HAAR: '1'})
         self.assertEqual([(self.um(x)[0], self.pflicht('for hair, leaves')) for x in '01'], [(False, (True, ''))]*2)
         self.assertEqual((self.ruf('all')[0], self.pflicht()), (0, (False, '')))

@@ -36,7 +36,7 @@ KARTE = re.compile(rb'failed: code|a Metal 4 GPU error|host GPU failure|that was
 # metal-bridge.sh, hf_urteil: dass sie urteilt; dass es weitergeht; dass es ohne Strahlen weitergeht
 URTEILT, WEITER, OHNE_STRAHLEN = (b'winmac_metal: WINMAC_M4_WEITER=', b'winmac_metal: WEITER: the GPU goes on after an error',
                                   b'winmac_metal: WEITER: rays hit nothing from now on')
-NACHSICHT = 35      # s: Steht die Karte, beendet die Brücke das Spiel nach 6 s, bei verdecktem Fenster nach 30. Danach sieht die Wache selbst nach
+NACHSICHT = 35      # s: Steht die Karte, beendet die Brücke das Spiel nach 6 oder 12 s, bei verdecktem Fenster nach 30. Danach sieht die Wache selbst nach
 FLUG = re.compile(rb'winmac_metal: FLUG seit [\d.]+ s kein Auftrag fertig, \d+ offen, Karte zu (\d+) %')    # Flugschreiber der Brücke
 # Ab diesem Bild ist die Welt geladen. Das sind Bilder, keine Sekunden, und es stimmt auch mit einer anderen Grenze als 30
 # (frame_rate): Menüs und Laden laufen immer mit 30 je Sekunde, schneller wird es erst in der geladenen Welt und frühestens ab

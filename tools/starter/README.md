@@ -89,11 +89,11 @@ The FSR 4 runtime names the place of its weights with a full path. The starter c
 2. Fresh copies of the Wine profile, your save and the prepared shaders. The game plays only on these copies; `sandbox-exec` closes the
    network and, for writing, everything else on your Mac. For the original WinMac it closes only the network.
 3. The guard watches the graphics chip. If it hangs, the game is closed before the whole Mac freezes. This cannot be switched off. Only the
-   original WinMac has no such guard. The chip hangs when it is busy and finishes nothing for six seconds. If macOS calls it idle meanwhile, it
-   takes ten, and only counts if the pictures do not wait for the window, which can be covered or minimized for as long as you like.
+   original WinMac has no such guard. The chip hangs when it is busy and finishes nothing for six seconds, or for twelve if it does not even do the
+   tiny tasks that the bridge gives it meanwhile. If macOS calls it idle, it takes twelve too, and only counts if the pictures do not wait for the window, which can be covered or minimized for as long as you like.
    If the chip only drops out for a moment and then goes on working, the game goes on too. It is closed when
-   nothing new gets done for six seconds after an error, when the chip drops out more than five times within a minute, or when macOS lets the
-   game do nothing more on the chip. If the lost work was building the ray tracing structures, the game runs without ray tracing until its next
+   nothing new gets done for six to twelve seconds after an error, when the chip drops out more than ten times within a minute, or when macOS lets the
+   game do nothing more on the chip and a new way there does not help. If the lost work was building the ray tracing structures, the game runs without ray tracing until its next
    start. After the game was closed, the starter looks at the chip. If it is free, you can start the game again right away. If it stays busy or
    a part of the game is still running, the starter stays locked until you restart the Mac. If macOS itself does not let go of the game's process, which
    happened once after a dropout, the starter waits 15 seconds, finishes the session log and says so. You can play again, and that process goes away with

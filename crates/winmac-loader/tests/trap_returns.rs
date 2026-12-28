@@ -13,6 +13,10 @@ use std::sync::Barrier;
 
 use bath::{RAX, RCX, RDX, Regs};
 use trap_title::*;
+use windows_sys::Win32::Foundation::{GetLastError, SetLastError};
+use windows_sys::Win32::System::Memory::{
+    MEM_COMMIT, MEM_RESERVE, PAGE_GUARD, PAGE_NOACCESS, PAGE_READWRITE, VirtualAlloc, VirtualProtect,
+};
 
 const ON: (&str, &str) = ("WINMAC_TRAP_RETURNS", "1");
 
@@ -177,6 +181,70 @@ fn a_call_without_an_object_ends_the_title() {
         assert_eq!((code, said.contains("and on"), returns(&said).len()), (ENDED, false, 0), "{with}: {said}");
         assert_eq!(said.matches("it was not called as `delete` calls, and WINMAC_TRAP_RETURNS returns from no other call").count(), 1, "{with}: {said}");
     }
+}
+
+/// Nor does one with a text on the heap, an address in the middle of something or memory that nobody may read. Our own look at what is
+/// there must not fault either: then the report would name a place of ours and not the title's.
+#[test]
+fn a_call_with_something_else_ends_the_title() {
+    const WITH: &str = "WINMAC_TEST_TRAP_WITH";
+    if let Some(title) = in_child() {
+        let page = |protection| {
+            // SAFETY: two fresh pages of nobody else's, never given back; the second one stays without access.
+            let page = unsafe { VirtualAlloc(std::ptr::null(), 0x1000, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE) };
+            assert!(!page.is_null());
+            // SAFETY: as above.
+            assert_ne!(unsafe { VirtualProtect(page, 0x1000, protection, &mut 0) }, 0);
+            page as u64
+        };
+        let text = Box::new(*b"This is not so, and it is long enough");
+        let object = Box::new([title.table() as u64, 1]);
+        let with = std::env::var(WITH).unwrap();
+        let mut regs = Regs::filled(3);
+        regs.gpr[RAX] = title.code(trap_only) as u64;
+        regs.gpr[RDX] = 1;
+        regs.gpr[RCX] = match &with[..] {
+            "a text" => (text.as_ptr() as u64).next_multiple_of(8),
+            "a crooked address" => object.as_ptr() as u64 + 1,
+            "a number" => 0x1_2345,
+            "nothing" => 0,
+            "a locked page" => page(PAGE_NOACCESS),
+            "a guard page" => page(PAGE_READWRITE | PAGE_GUARD),
+            "a page's end" => page(PAGE_READWRITE) + 0xffc,
+            "an object" => object.as_ptr() as u64,
+            _ => unreachable!(),
+        };
+        // SAFETY: the title's function takes these registers; it returns only for the object.
+        unsafe { regs.run(title.code(trap_by_rax)) };
+        println!("\nand on: {}", regs.gpr[RAX]);
+        return;
+    }
+    for with in ["a text", "a crooked address", "a number", "nothing", "a locked page", "a guard page", "a page's end"] {
+        let (said, code) = child("a_call_with_something_else_ends_the_title", &[ON, (WITH, with)]);
+        assert_eq!((code, said.contains("and on"), returns(&said).len()), (ENDED, false, 0), "{with}: {said}");
+        assert_eq!(said.matches("it was not called as `delete` calls, and WINMAC_TRAP_RETURNS returns from no other call").count(), 1, "{with}: {said}");
+        assert_eq!(said.matches("unhandled exception 0xc000001d").count(), 1, "{with}: {said}");
+    }
+    let (said, code) = child("a_call_with_something_else_ends_the_title", &[ON, (WITH, "an object")]);
+    assert_eq!((code, said.contains("and on: 0"), returns(&said).len()), (Some(0), true, 1), "{said}");
+}
+
+/// What the title's thread last had as an error is still that behind the call, although a report was written in between.
+#[test]
+fn the_threads_last_error_stays() {
+    if let Some(title) = in_child() {
+        let object = [title.table()];
+        // SAFETY: plain calls, and the title's function returns.
+        let after = unsafe {
+            SetLastError(5);
+            title.call(trap_by_table, object.as_ptr() as usize, 1, 0);
+            GetLastError()
+        };
+        println!("\nthe last error: {after}");
+        return;
+    }
+    let (said, code) = child("the_threads_last_error_stays", &[ON]);
+    assert_eq!((code, said.contains("the last error: 5"), returns(&said).len()), (Some(0), true, 1), "{said}");
 }
 
 /// Without the switch every trap ends the title.

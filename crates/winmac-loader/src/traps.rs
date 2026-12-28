@@ -108,9 +108,12 @@ fn found(thread: &Thread, memory: &dyn Memory) -> Result<Found, &'static str> {
         return Err("no pointer to it is found, neither in rax nor in the call nor in the object");
     }
     // Another thread may have given the object's memory back since, and then its table is gone. But an object of `delete`'s is in no
-    // image and on no stack, as the texts are that a check hands its handler.
+    // image and on no stack, as the texts are that a check hands its handler, does not begin like one, and lies on a multiple of 8.
     let object = thread.registers[RCX];
-    let elsewhere = || memory.word(object).is_some() && !memory.image(object) && !thread.stack.contains(&object);
+    let text = |word: u64| word.to_le_bytes().iter().all(|b| (0x20..0x7f).contains(b));
+    let elsewhere = || {
+        object.is_multiple_of(8) && memory.word(object).is_some_and(|word| !text(word)) && !memory.image(object) && !thread.stack.contains(&object)
+    };
     let delete = thread.registers[RDX] == GIVE_BACK && (table.is_some() || elsewhere());
     Ok(Found { back, table, delete })
 }

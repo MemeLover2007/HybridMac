@@ -250,7 +250,7 @@ Some switches for the graphics chip depend on which one it is. HybridMac's windo
 | `WINMAC_METAL_DIRECT_INDIRECT_COMPUTE` | `1` | `1` | `1` | How a program learns how much it has to calculate (below) |
 | `WINMAC_M4_VIS_ALIAS` | `3` | `3` | `1` | Which barriers empty the caches of the chip (next heading) |
 | `WINMAC_METAL_ALIAS_OWN` | `1` | `1` | not set | Whether every byte of the game has one address on the chip, so that hardly any barrier has to (next heading) |
-| `WINMAC_M4_RT_ECKEN` | `1` | `1` | not set | Whether triangles with impossible corners (no number, infinite, very far away) stay out of the structures that rays are traced through |
+| `WINMAC_M4_RT_ECKEN` | `1` | `1` | not set | Whether triangles with impossible corners (no number, infinite, very far away) are repaired before they go into the structures that rays are traced through. They have no size then, and no ray hits them |
 | `WINMAC_M4_RT_NIE` | `1` | `1` | not set | Whether such a structure is built in full when the game asks to refresh it and nothing has built it yet: its memory still holds whatever lay there |
 | `WINMAC_M4_RAY_START` | not set | `5` | not set | Whether a tiny program of ours goes ahead of one that traces rays, where rays would be the first work of a pass or come right behind a barrier that empties the caches (below) |
 | `WINMAC_DRAIN_BEFORE` | `4fb41636:cut` | `4fb41636` | `4fb41636:cut` | Whether the processor waits for the chip twice a frame (below) |
@@ -439,8 +439,8 @@ What it costs, measured on an M5 Pro with rows of passes made up for it (`tools/
 
 | | `1` | `0` |
 |---|---|---|
-| 24 passes that may all overlap, with `WINMAC_M4_VIS_ALIAS=1` (what M1, M2 and M5 get) | 4.75 ms | 4.72 ms |
-| The same with `WINMAC_M4_VIS_ALIAS=3` (what M3 and M4 get) | 2.75 ms | 4.71 ms |
+| 24 passes that may all overlap, with `WINMAC_M4_VIS_ALIAS=1` (what M5 and newer chips get) | 4.75 ms | 4.72 ms |
+| The same with `WINMAC_M4_VIS_ALIAS=3` (what M1 to M4 get) | 2.75 ms | 4.71 ms |
 | 138 passes of which 3 may overlap, with `3` | 17.6 ms | 17.6 ms |
 
 With `WINMAC_M4_VIS_ALIAS=1` the chip does not begin early anyway. The last row is like the game: there, 3 of the 138 passes of a frame may overlap (calculated from two recorded frames). `0` also turns
@@ -536,8 +536,8 @@ see whether it matters.
 | `as-before` | 30 of them, see below the table | The graphics chip gets its work as in version 2026-12-26-6: what came for it since is off, repairs too. **HDR, Anti-lag and AMD Redstone are off with it**, whatever the window says | An M4 Max dropped out far more often with version 2026-12-27 than before (the numbers stand above). If it is not calmer with this, the reason is not in what came with that version | Up to about 1 ms of the chip a frame, and 2 ms of processor time |
 | `alias` | `WINMAC_M4_VIS_ALIAS=2` on an M3 or M4, `1` on an M1 or M2 | More barriers empty the caches of the chip, as before version 2026-12-27 | If your Mac drops out more often with it, the barriers are the reason | Nothing, an M5 does that anyway |
 | `one-address` | `WINMAC_M4_VIS_ALIAS=3`, `WINMAC_METAL_ALIAS_OWN=1` | Every byte of the game has one address on the chip, and hardly any barrier has to empty its caches (see above) | M1 to M4 do that anyway. For an M5 or M6 that drops out | Nothing we could measure |
-| `tables` | `WINMAC_SLOT_BULK=0`, `WINMAC_SLOT_LATE=0` | Every draw writes the tables of the shaders itself again | The second of the three | About 2 ms of processor time a frame |
-| `rules` | `WINMAC_SHADER_STEPS_OFF` | "Make native" leaves out four steps of the optimizers: `grenze`, `licht`, `maske`, `raute` | The third of the three | Up to about 1 ms of the chip a frame |
+| `tables` | `WINMAC_SLOT_BULK=0`, `WINMAC_SLOT_LATE=0` | Every draw writes the tables of the shaders itself again | Writing them in one piece came with version 2026-12-27. This takes back that one thing | About 2 ms of processor time a frame |
+| `rules` | `WINMAC_SHADER_STEPS_OFF` | "Make native" leaves out four steps of the optimizers: `grenze`, `licht`, `maske`, `raute` | They came with version 2026-12-27, too. This takes back only them | Up to about 1 ms of the chip a frame |
 | `no-wake` | `WINMAC_M4_WAKE=0` | macOS is not made to look at the chip again when nothing has come back from it for 50 ms (section 6) | On M4 Max with version 2026-12-27, six dropouts were over after 125 to 144 ms, each 8 to 27 ms after we had asked macOS for the second time. Before that version they took 507 to 554 ms (counted in session logs). So asking changes how a dropout ends. This shows whether it also changes how often they come | Nothing, but a stop may last longer |
 | `locks` | `WINMAC_HAIR_ATOMIC64=0` | Hair, leaves and fences are drawn with locks again (next heading) | If hair is missing on your Mac, or leaves and fences have holes. We have not seen that | The chip can stand still again |
 | `atomic64` | `WINMAC_HAIR_ATOMIC64=1` | **M2 only.** Hair, leaves and fences are drawn with an instruction of the chip instead of locks (next heading) | M3 and newer do that anyway, and an M1 cannot. macOS 27.2 allows it on an M2 (read in it), but nobody has tried it there. If the version you have does not allow it on an M2, the answer says so. Click "Make native" once: until then the game makes these shaders while you play | Not measured, and not on an M5: we have no M2 |

@@ -30,13 +30,37 @@ def fetch_json(url):
     with urllib.request.urlopen(url, timeout=30) as r:
         return json.loads(r.read())
 
-def download(url, dst):
+def sha256_of(path):
+    import hashlib
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def download(url, dst, expect=None):
+    if expect is None:
+        raise RuntimeError("no SHA-256 checksum metadata for %s, refusing unverified download" % os.path.basename(dst))
     os.makedirs(os.path.dirname(dst), exist_ok=True)
+    tmp = dst + ".part"
     if os.path.exists(dst):
-        return
+        if sha256_of(dst) == expect:
+            return
+        print(f"refusing to reuse corrupted existing file {os.path.basename(dst)}")
+        os.unlink(dst)
     print(f"downloading {os.path.basename(dst)} ...")
-    with urllib.request.urlopen(url, timeout=120) as r, open(dst, "wb") as f:
-        shutil.copyfileobj(r, f)
+    try:
+        with urllib.request.urlopen(url, timeout=120) as r, open(tmp, "wb") as f:
+            shutil.copyfileobj(r, f)
+    except Exception as e:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+        raise
+    if sha256_of(tmp) != expect:
+        os.unlink(tmp)
+        raise RuntimeError(f"checksum mismatch for {os.path.basename(dst)}")
+    os.replace(tmp, dst)
 
 chan = fetch_json("https://aka.ms/vs/17/release/channel")
 vsman_url = next(i["payloads"][0]["url"] for i in chan["channelItems"] if i["type"] == "Manifest")
@@ -64,7 +88,7 @@ if not os.path.exists(os.path.join(crt_out, "msvcrt.lib")):
         print(f"Selected CRT package: {pid} ({ver})")
         for pl in crt_pkg["payloads"]:
             vsix = os.path.join(work, "crt", pl["fileName"])
-            download(pl["url"], vsix)
+            download(pl["url"], vsix, pl.get("sha256"))
             with zipfile.ZipFile(vsix) as zf:
                 for name in zf.namelist():
                     norm = name.replace("\\", "/")
@@ -102,7 +126,7 @@ if not (os.path.exists(os.path.join(ucrt_out, "ucrt.lib")) and os.path.exists(os
     for rel in wanted_msis:
         pl = by_name[rel]
         msi_path = os.path.join(msi_dir, os.path.basename(pl["fileName"]))
-        download(pl["url"], msi_path)
+        download(pl["url"], msi_path, pl.get("sha256"))
         media = subprocess.check_output([msiinfo, "export", msi_path, "Media"], text=True)
         for line in media.splitlines()[3:]:
             parts = line.split("\t")
@@ -110,7 +134,7 @@ if not (os.path.exists(os.path.join(ucrt_out, "ucrt.lib")) and os.path.exists(os
                 cab_name = parts[3]
                 cab_pl = by_name.get("installers/" + cab_name.lower())
                 if cab_pl:
-                    download(cab_pl["url"], os.path.join(msi_dir, cab_name))
+                    download(cab_pl["url"], os.path.join(msi_dir, cab_name), cab_pl.get("sha256"))
         ext_dir = os.path.join(work, "extracted")
         os.makedirs(ext_dir, exist_ok=True)
         subprocess.check_call([msiextract, "-C", ext_dir, msi_path], stdout=subprocess.DEVNULL)

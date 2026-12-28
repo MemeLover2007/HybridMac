@@ -143,6 +143,11 @@ class Fassung:
     def programm(self, spielmodus):
         return self.app if spielmodus else self.lader
 
+    def engine_exe(self, engine):
+        if engine == 'arm64ec' and self.exe:
+            return self.exe.with_name('winmac-arm64ec.exe')
+        return self.exe
+
     def fehlt(self):
         """Was zum Start fehlt, als Satz. '' = alles da."""
         for ort, was in ((self.wine, 'Wine'), (self.exe, "WinMac's own program"), (self.bruecke, 'the graphics bridge'),

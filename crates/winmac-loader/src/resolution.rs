@@ -497,17 +497,19 @@ mod plane {
     }
 
     #[cfg(target_arch = "x86_64")]
-    pub(super) fn enter_addr() -> u64 {
-        enter as *const () as u64
+    pub(super) fn enter_addr() -> Result<u64, &'static str> {
+        Ok(enter as *const () as u64)
     }
 
     /// ARM64EC: emits the x86-64 register-saving stub into executable memory so the title's x86-64 output block
     /// passes `rsi` and preserves volatile registers before entering `write` through its entry thunk.
     #[cfg(not(target_arch = "x86_64"))]
-    pub(super) fn enter_addr() -> u64 {
-        use windows_sys::Win32::System::Memory::{MEM_COMMIT, MEM_RESERVE, PAGE_EXECUTE_READ, PAGE_READWRITE, VirtualAlloc, VirtualProtect};
+    pub(super) fn enter_addr() -> Result<u64, &'static str> {
+        use windows_sys::Win32::System::Diagnostics::Debug::FlushInstructionCache;
+        use windows_sys::Win32::System::Memory::{MEM_COMMIT, MEM_RELEASE, MEM_RESERVE, PAGE_EXECUTE_READ, PAGE_READWRITE, VirtualAlloc, VirtualFree, VirtualProtect};
+        use windows_sys::Win32::System::Threading::GetCurrentProcess;
 
-        static CODE: OnceLock<u64> = OnceLock::new();
+        static CODE: OnceLock<Result<u64, &'static str>> = OnceLock::new();
         *CODE.get_or_init(|| {
             let write_fn: unsafe extern "system" fn(*mut u8) = write;
             let write_addr = (write_fn as *const () as u64).to_le_bytes();
@@ -543,11 +545,20 @@ mod plane {
             // SAFETY: allocates a private page, writes complete x86-64 stub bytes, then marks it RX.
             unsafe {
                 let mem = VirtualAlloc(std::ptr::null(), stub.len(), MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE).cast::<u8>();
-                assert!(!mem.is_null(), "VirtualAlloc failed for plane::enter stub");
+                if mem.is_null() {
+                    return Err("VirtualAlloc failed for plane::enter stub");
+                }
                 std::ptr::copy_nonoverlapping(stub.as_ptr(), mem, stub.len());
                 let mut old = 0;
-                assert_ne!(VirtualProtect(mem.cast(), stub.len(), PAGE_EXECUTE_READ, &mut old), 0);
-                mem as u64
+                if VirtualProtect(mem.cast(), stub.len(), PAGE_EXECUTE_READ, &mut old) == 0 {
+                    let _ = VirtualFree(mem.cast(), 0, MEM_RELEASE);
+                    return Err("VirtualProtect failed for plane::enter stub");
+                }
+                if FlushInstructionCache(GetCurrentProcess(), mem.cast(), stub.len()) == 0 {
+                    let _ = VirtualFree(mem.cast(), 0, MEM_RELEASE);
+                    return Err("FlushInstructionCache failed for plane::enter stub");
+                }
+                Ok(mem as u64)
             }
         })
     }
@@ -672,8 +683,9 @@ pub fn patch_with_plane(base: u64, info: &ImageInfo, width: u32, height: u32, ta
     let (room, bytes) = room_for_both(base, width, height, table)?;
     sites.extend(room);
     let asked = plane::Asked { size: [width, height], at: [b.width_field, b.height_field], plane };
+    let enter = plane::enter_addr().map_err(|e| e.to_string())?;
     plane::ASKED.set(asked).map_err(|_| "asked for twice")?;
-    sites[0].2 = calling_code(table.output.0, b, plane::enter_addr());
+    sites[0].2 = calling_code(table.output.0, b, enter);
     place(base, &sites)?;
     Ok(bytes >> 20)
 }

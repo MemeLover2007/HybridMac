@@ -180,7 +180,7 @@ def uebersicht(lage, wahl, angaben, saetze, bench=None):
         (ab, ah), (ib, ih) = angaben['ausgabe'], angaben['innen']
         ziel = bericht.ziel(wahl)
         wache.sagen('%s, %s, %d × %d → %d × %d, FSR 4 %s, ray tracing %s, draw distance %s, pedestrians %s, traffic %s%s%s%s' % (
-            o.zeigen('version', wahl['version']), o.zeigen('console', wahl['console']), ib, ih, ab, ah, wahl['fsr4'], wahl['raytracing'],
+            o.zeigen('engine', wahl.get('engine', 'hybrid')), o.zeigen('console', wahl['console']), ib, ih, ab, ah, wahl['fsr4'], wahl['raytracing'],
             *(o.zeigen(n, wahl[n]) for n in ('draw_distance', 'pedestrians', 'traffic')),
             '' if ziel == 30 else ', frame limit %d FPS' % ziel if ziel else ', no frame limit', ', HDR if the screen can show it'*(wahl['hdr'] == 'on'),
             ', M3/M4 Experimental Shader Speedup on'*(wahl['m5_shaders'] == 'on')))

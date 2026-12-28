@@ -59,7 +59,7 @@ fn arm64ec_objects() {
         "cargo:rerun-if-changed={}",
         repo.join("crates/winmac-hle/src/modules/fmodf_direct_core.rs").display()
     );
-    for name in ["helpers", "hooks", "subrender", "frame_waits", "clock", "copy", "after", "replay"] {
+    for name in ["helpers", "hooks", "subrender", "frame_waits", "clock", "copy", "after", "replay", "handlers"] {
         let source = sources.join(format!("{name}.s"));
         println!("cargo:rerun-if-changed={}", source.display());
         let object = out.join(format!("arm64ec-{name}.obj"));

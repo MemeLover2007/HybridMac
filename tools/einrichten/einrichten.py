@@ -86,6 +86,10 @@ REPO = HIER.parents[1]
 BAUEN = REPO/'tools/bauen.sh'
 SYSENV = wine_bau.SYSENV
 ZIEL = 'x86_64-pc-windows-gnullvm'
+ARM64EC = 'arm64ec-pc-windows-msvc'
+ARM64EC_EXE = 'winmac-arm64ec.exe'
+LLVM_MINGW = 'llvm-mingw-20261202-ucrt-macos-universal.tar.xz'
+LLVM_MINGW_SHA = 'cbf33e0d169989c45f250c01e22f6db85471def1c53474a9b408419de2f2e4fa'
 CROSSOVER_GEPRUEFT, GPTK_GEPRUEFT = '20261211', '4.0b4'
 GPTK_SEITE, GPTK_NAME = 'https://developer.apple.com/games/game-porting-toolkit/', re.compile(r'(?i)(?:game.?porting.?toolkit|evaluation.environment|gptk).*\.dmg')
 # Das braucht HybridMac daraus. Ein aelteres Toolkit heisst genauso, hat aber nur das Erste: Das muss Setup sagen, bevor es etwas baut
@@ -427,14 +431,22 @@ def pruefsumme(*teile):
     return h.hexdigest()[:12]
 
 
-def shader_schluessel(exe, ziel):
+def shader_schluessel(exe, ziel, arch=ZIEL):
     """Der Schluessel des Shader-Speichers, so wie dieser Bau ihn in sich traegt (crates/winmac-shader/build.rs)."""
     inhalt = Path(exe).read_bytes()
-    for p in sorted(Path(ziel).glob('%s/release/build/winmac-shader-*/output' % ZIEL), key=lambda q: q.stat().st_mtime, reverse=True):
+    for p in sorted(Path(ziel).glob('%s/release/build/winmac-shader-*/output' % arch), key=lambda q: q.stat().st_mtime, reverse=True):
         for k in re.findall(r'WINMAC_SHADER_SOURCE_HASH=([0-9a-f]{16})', p.read_text(encoding='utf-8', errors='replace')):
             if k.encode() in inhalt:
                 return k
     raise Abbruch('The build does not name its shader key.')
+
+
+def arm64ec_pruefen(exe, llvm):
+    r = lauf(llvm/'bin/llvm-readobj', '--file-headers', '--coff-load-config', exe)
+    chpe = re.search(r'CHPEMetadata \[.*?CodeMap \[(.*?)\]', r.stdout, re.S)
+    if r.returncode or not chpe or not all(re.search(
+            r'0x[0-9A-Fa-f]+ - 0x[0-9A-Fa-f]+\s+'+arch+r'\b', chpe[1]) for arch in ('ARM64EC', 'X64')):
+        raise Abbruch('The ARM64EC executable has no valid mixed-architecture CHPE code map.')
 
 
 # ---- Was ist da? --------------------------------------------------------------------------------------------------------
@@ -1366,8 +1378,8 @@ class Setup:
             self.r.sag('note', 'loading the start program of %s (about %d MB)' % (lader.NAME, lader.LADEN_MB))
             lader.holen(o/'wine.app')
 
-    def kisten_da(self):
-        return not lauf(rust_ordner()/'bin/cargo', 'metadata', '--locked', '--offline', '--format-version', '1', '--filter-platform', ZIEL, cwd=REPO, timeout=300,
+    def kisten_da(self, arch=ZIEL):
+        return not lauf(rust_ordner()/'bin/cargo', 'metadata', '--locked', '--offline', '--format-version', '1', '--filter-platform', arch, cwd=REPO, timeout=300,
                         env=self.umgebung(PATH='%s:/usr/bin:/bin' % (rust_ordner()/'bin'))).returncode
 
     def haken(self):
@@ -1859,6 +1871,82 @@ class Setup:
         """Pruefsumme der eigenen Programme fuer die Bruecken, None ohne"""
         return pruefsumme(self.m.eigene_shader) if self.m.eigene_shader else None
 
+    def arm64ec_gewollt(self):
+        return self.wahl.get('arm64ec') or (lies_json(self.heim/'einrichten.json', {}) or {}).get('arm64ec', False)
+
+    def arm64ec_bauen(self, ordner, wine, shader_key):
+        """Add a tested executable beside Hybrid, sharing its Wine, bridge and shader key."""
+        ziel = ordner/ARM64EC_EXE
+        if ziel.is_file():
+            return
+        target = Path(os.environ.get('WINMAC_ARM64EC_TARGET_DIR') or self.ziel).resolve()
+        sdk = Path(os.environ.get('WINMAC_ARM64EC_SDK') or Path.home()/'Library/Caches/winmac-macos-arm64/arm64ec-sdk')
+        llvm_default = target/'llvm-mingw'
+        llvm = next((p for p in (Path(os.environ['WINMAC_LLVM_MINGW']) if os.environ.get('WINMAC_LLVM_MINGW')
+                                else llvm_default, llvm_default, REPO/'target/llvm-mingw')
+                     if all(os.access(p/'bin'/n, os.X_OK) for n in ('clang', 'arm64ec-w64-mingw32-clang', 'lld-link', 'llvm-readobj'))), None)
+        toolchain = not (rust_ordner()/'lib/rustlib'/ARM64EC).is_dir()
+        sdk_fehlt = not all((sdk/p).is_file() for p in ('crt/lib/arm64ec/msvcrt.lib', 'sdk/lib/ucrt/arm64/ucrt.lib', 'sdk/lib/um/arm64/kernel32.lib'))
+        brew = self.m.brew()
+        msi = sdk_fehlt and (not brew or not all((brew.parent/n).is_file() for n in ('msiextract', 'msiinfo')))
+        kisten = not self.kisten_da(ARM64EC)
+        downloads = []
+        for fehlt, id_, name, source, size in (
+            (toolchain, 'rust-arm64ec', 'Rust ARM64EC target', 'static.rust-lang.org', RUST_ZIEL_MB),
+            (llvm is None, 'llvm-mingw', 'LLVM-MinGW for ARM64EC', 'its author on GitHub', 126),
+            (msi, 'msitools', 'msitools', 'Homebrew', 20),
+            (sdk_fehlt, 'arm64ec-sdk', 'Windows ARM64EC SDK and CRT libraries', 'Microsoft', 500),
+            (kisten, 'crates', 'Rust packages named with checksums in Cargo.lock', 'crates.io', KISTEN_MB),
+        ):
+            if fehlt:
+                downloads.append(dict(id=id_, kurz=name, was=name, woher=source, mb=size))
+        if downloads and not self.r.gefragt('arm64ec-downloads', 'ARM64EC Setup needs to download:\n'+
+                                           '\n'.join('- '+posten_satz(x) for x in downloads)+'\nDownload them?', posten=downloads):
+            raise DuBistDran('ARM64EC Setup paused. Your current engine stays available.')
+        if toolchain:
+            up = shutil.which('rustup', path=self.umgebung()['PATH']) or str(Path.home()/'.cargo/bin/rustup')
+            self.rufe([up, 'target', 'add', '--toolchain', rust_version(), ARM64EC], self.umgebung(), 'rust-arm64ec')
+        if msi:
+            self.rufe([brew, 'install', 'msitools'], self.umgebung(HOMEBREW_NO_AUTO_UPDATE=1), 'msitools')
+        if sdk_fehlt:
+            self.rufe([REPO/'tools/macos/fetch-arm64ec-sdk.sh'], self.umgebung(WINMAC_ARM64EC_SDK=sdk), 'arm64ec-sdk')
+        if llvm is None:
+            target.mkdir(parents=True, exist_ok=True)
+            with tempfile.TemporaryDirectory(dir=target) as tmp:
+                archive, unpacked = Path(tmp)/LLVM_MINGW, Path(tmp)/'llvm-mingw'
+                url = 'https://github.com/mstorsjo/llvm-mingw/releases/download/20261202/'+LLVM_MINGW
+                self.rufe(['/usr/bin/curl', '--fail', '--location', '--proto', '=https', '--output', archive, url],
+                          self.umgebung(), 'llvm-mingw-download')
+                if summe(archive) != LLVM_MINGW_SHA:
+                    raise Abbruch('The LLVM-MinGW download has the wrong checksum.')
+                unpacked.mkdir()
+                self.rufe(['/usr/bin/tar', '-xf', archive, '--strip-components=1', '-C', unpacked], self.umgebung(), 'llvm-mingw')
+                if llvm_default.exists():
+                    raise Abbruch('The LLVM-MinGW folder is incomplete. Set WINMAC_LLVM_MINGW to a complete installation.')
+                os.replace(unpacked, llvm_default)
+            llvm = llvm_default
+        with tempfile.TemporaryDirectory(dir=ordner) as tmp:
+            exe = Path(tmp)/ARM64EC_EXE
+            env = self.umgebung(AUS=tmp, CARGO_TARGET_DIR=target, WINMAC_LLVM_MINGW=llvm, WINMAC_ARM64EC_SDK=sdk,
+                                WINMAC_ONLINE=int(kisten))
+            self.schritt('exe-arm64ec', 'Building ARM64EC', lambda: self.rufe([BAUEN, 'exe-arm64ec'], env, 'exe-arm64ec'))
+            arm64ec_pruefen(exe, llvm)
+            if shader_schluessel(exe, target, ARM64EC) != shader_key:
+                raise Abbruch('ARM64EC and Hybrid were built with different shader keys.')
+            prefix = self.heim/'prefix'/('hybrid-'+wine.name)
+            grund = self.schritt('test-arm64ec', 'Testing ARM64EC without a game',
+                                 lambda: wine_bau.antwortet(wine, prefix, self.heim, exe, ordner/'bruecke-arm'))
+            if grund:
+                raise Abbruch('ARM64EC did not pass its no-game test (%s).' % grund)
+            os.replace(exe, ziel)
+
+    def arm64ec_dazu(self, k):
+        ordner = self.heim/'fassungen'/k
+        f = lies_json(ordner/'fassung.json')
+        self.arm64ec_bauen(ordner, self.m.wine_da('hybrid', f['wine']['hybrid']), f['shader_schluessel'])
+        if self.wahl.get('arm64ec'):
+            self.merke(arm64ec=True)
+
     def fassung(self):
         """Programm und Bruecke des heutigen Quelltexts in einen eigenen Ordner bauen und ohne Spiel pruefen. Klappt etwas davon nicht, gibt es keine neue
         Fassung: Setup nennt den Grund, und die bisherige bleibt in Benutzung."""
@@ -1878,8 +1966,14 @@ class Setup:
         grund = self.schritt('test-hybrid', 'Testing Hybrid without a game', lambda: wine_bau.antwortet(wine, self.profil(wine), self.heim, exe, bruecke))
         if grund:
             raise Abbruch('Hybrid starts, but WinMac does not answer in it (%s).' % grund)
+        shader_key = shader_schluessel(exe, self.ziel)
+        if self.arm64ec_gewollt():
+            try:
+                self.arm64ec_bauen(wird, wine, shader_key)
+            except Abbruch as e:
+                self.r.sag('error', 'ARM64EC setup failed: %s. Hybrid remains available.' % e)
         self.fsr4_messen(wird)
-        schreib_json(wird/'fassung.json', dict(v=1, commit=k, update=baum_update(), gebaut=time.strftime('%Y-%m-%d %H:%M'), shader_schluessel=shader_schluessel(exe, self.ziel),
+        schreib_json(wird/'fassung.json', dict(v=1, commit=k, update=baum_update(), gebaut=time.strftime('%Y-%m-%d %H:%M'), shader_schluessel=shader_key,
                                                wine=dict(hybrid=wine.name), wine_aus=self.m.wine_aus(), fsr4=bool(self.fsr4()),
                                                fsr4_laufzeit=laufzeit.fassung(self.fsr4()) if self.fsr4() else None, eigene_shader=self.eigene_summe(),
                                                klassisch=False, hybrid=True))      # klassisch lesen Werkzeuge von frueher
@@ -2087,6 +2181,13 @@ class Setup:
             self.toolkit_bitten()
             raise DuBistDran("Setup needs Apple's toolkit. Nothing was downloaded.")
         k, strahlen, klein = self.fertig(), self.strahlen_lage(nochmal), self.klein_lage(nochmal)
+        if k and self.wahl.get('arm64ec'):
+            try:
+                self.arm64ec_dazu(k)
+            except Abbruch as e:
+                self.r.sag('error', 'ARM64EC setup failed: %s.' % e)
+                raise
+            return k
         if not k:
             strahlen, klein = self.fragen(strahlen, klein)
         elif 'fragen' in (strahlen, *klein.values()):
@@ -2102,6 +2203,13 @@ class Setup:
             if not toolkit_da:
                 self.toolkit_warten()
             k = self.fassung()
+        if self.arm64ec_gewollt():
+            try:
+                self.arm64ec_dazu(k)
+            except Abbruch as e:
+                if self.wahl.get('arm64ec'):
+                    raise
+                self.r.sag('error', 'ARM64EC setup failed: %s. Hybrid remains available.' % e)
         neu = []
         for n, x in klein.items():
             offen = self.klein_offen(n) if x == 'laden' else []
@@ -2231,6 +2339,7 @@ def main():
         ap.add_argument('--'+n, metavar='PATH')
     ap.add_argument('--only', help=argparse.SUPPRESS)                 # aus der Zeit mit zwei Fassungen: "hybrid" ist, was Setup immer tut
     ap.add_argument('--wine', choices=['own', 'crossover'])
+    ap.add_argument('--arm64ec', action='store_true', help='also build the experimental ARM64EC engine')
     a = ap.parse_args()
     if a.tun not in ('switch', 'umschalten') and (REPO/'aus/zurueck/plan.json').is_file():        # "Go back to previous version" brach mittendrin ab: Zuerst geht es zu Ende
         r = lauf(sys.executable, '-I', '-B', REPO/'tools/update/update.py', 'status', env=dict(os.environ))
@@ -2242,6 +2351,8 @@ def main():
     r, wahl = Reden(a.json, os.environ.get('WINMAC_HYBRID_WINDOW') == '1'), {n: str(Path(getattr(a, n)).expanduser().absolute()) for n in orte if getattr(a, n)}
     if a.wine:
         wahl['wine'] = a.wine
+    if a.arm64ec:
+        wahl['arm64ec'] = True
     for nr in (signal.SIGTERM, signal.SIGINT):                        # Ctrl-C auch, wenn uns jemand mit ausgeschaltetem gestartet hat
         signal.signal(nr, signal.default_int_handler)
     if r.fenster:

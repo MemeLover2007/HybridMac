@@ -169,6 +169,20 @@ class Alle(unittest.TestCase):
         self.assertEqual(e.get('WINMAC_METAL_BUDGET_GB'), {24: '12', 16: '7.2', 48: None}[lage.geraet['ram_gib']])
         self.assertEqual('WINMAC_SPILL_SHADERS' in e, lage.geraet['ram_gib'] < 20)
 
+    def test_vorrat_an_texturen(self):
+        """Erst ab 48 GB bleiben mehr Texturen im Speicher. Darunter merkt niemand etwas davon, und unter 20 GB gilt weiter die eigene, feste Grenze"""
+        ist = {}
+        for gb in (8, 16, 18, 24, 32, 36, 48, 64, 128, None):
+            lage = mac('M4 Max 48')
+            lage.geraet = dict(lage.geraet, ram_gib=gb)
+            e = u.bauen(o.STANDARD, lage)[0]
+            ist[gb] = e.get('WINMAC_KEPT_MIPS_AUTO_MB'), e.get('WINMAC_KEPT_MIPS_MB')
+        self.assertEqual(ist, {**dict.fromkeys((8, 16, 18), (None, '320')), **dict.fromkeys((24, 32, 36, None), ('1024', None)), **dict.fromkeys((48, 64, 128), ('1536', None))})
+        # winmac.exe nimmt den Wert so, und nur mit diesem Schalter gibt es ihn wieder her, wenn es auf der Karte eng wird
+        rust = (Path(u.__file__).resolve().parents[3]/'crates/winmac-gpu/src/mips.rs').read_text(encoding='utf-8')
+        self.assertIn('.map(|v| v.clamp(128 << 20, 2048 << 20))', rust)
+        self.assertEqual(e['WINMAC_TEX_HEAPS_RECLAIM'], '1')
+
     def test_programme_auf_der_platte(self):
         """Unter 32 GB haelt unser Programm auf der Platte, was das Spiel uebergibt und nicht zeichnet. Ein aelteres, das dafuer jedes Mal alles neu schreibt,
         tut es nur dort, wo es das immer tat. Die Shader-Werkstatt sieht den Schalter nur auf diesen kleinen Macs, wie bisher"""
@@ -1480,7 +1494,7 @@ class Werkstatt(unittest.TestCase):
             grund = {**u.GRUND['grund'], **u.GRUND['umbauten'], **u.GRUND['strahlen']}
             frueher = dict(WINMAC_M4_RT_QUEUE2='0', WINMAC_M4_RT_NEBEN='0', WINMAC_M4_RT_TOPS='0', WINMAC_M4_RT_KETTE='0', WINMAC_METAL_BUF_HEAP_MB='64')
             self.assertEqual({n: werkstatt.WIE_SONST[n] for n in frueher}, {n: grund[n] for n in frueher})
-            self.assertEqual({*werkstatt.WIE_SONST} - {*frueher}, {'WINMAC_M4_PASS_PROFILE', 'WINMAC_DRAIN_BEFORE', 'WINMAC_M4_K_DRAIN_EVENT'})
+            self.assertEqual({*werkstatt.WIE_SONST} - {*frueher}, {'WINMAC_M4_PASS_PROFILE', 'WINMAC_DRAIN_BEFORE', 'WINMAC_M4_K_DRAIN_EVENT', 'WINMAC_KEPT_MIPS_AUTO_MB'})
             self.assertEqual(kennung(dict(WINMAC_GPU='metal', WINMAC_M4_PASS_PROFILE='0')), kennung(dict(WINMAC_GPU='metal', **u.HANGLOG, **{u.HANGORDNER: '/x'})))      # auch nicht `hanglog on`
             self.assertEqual(kennung(dict(WINMAC_GPU='metal', WINMAC_M4_PASS_PROFILE='0')), kennung(dict(WINMAC_GPU='metal', **u.SPEEDLOG)))     # und `speedlog on`
             for n, wert in frueher.items():

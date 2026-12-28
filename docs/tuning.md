@@ -232,6 +232,18 @@ Left click is the right trigger and right click the left trigger, each a full pr
 | 32 GB | Nothing; as 24 GB |
 | 48 GB and more | Nothing. If runs slow down partway, see [SLOW-RUNS.md](SLOW-RUNS.md) for the wire limit |
 
+HybridMac's window goes by the memory as well. One of its switches says how many textures stay in memory after nothing shows them any more, for the moment you come back:
+
+| Memory | Switch | Textures kept |
+|---|---|---|
+| under 20 GB | `WINMAC_KEPT_MIPS_MB=320` | 320 MB, a fixed limit |
+| 20 to 47 GB | `WINMAC_KEPT_MIPS_AUTO_MB=1024` | 1 GB |
+| 48 GB and more | `WINMAC_KEPT_MIPS_AUTO_MB=1536` | 1.5 GB |
+
+With `AUTO` the store gives way in steps down to 128 MB when the graphics chip's memory gets full. On an M3 Max with 64 GB 138,000 textures were loaded once more within 25 minutes
+because 1 GB was full; 56,000 of them would still have been there with 1.5 GB. Those are counted, how many frames it brings nobody has measured. The line `kept mip textures` in
+`game.log` counts it again once a minute. More than `2048` does nothing.
+
 If memory is tight or textures turn to coloured noise:
 
 | Variable | Effect |

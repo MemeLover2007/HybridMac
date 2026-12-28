@@ -126,11 +126,15 @@ def gerechnet(e, konsole):
 
 def speicher(e, gb):
     """Wie viel Speicher die Grafikkarte halten darf, bevor sie leere Bloecke zurueckgibt. 24 GB: 12, so liefen unsere
-    Fahrten. Sonst die Regel des Originals: 45 % bis 32 GB, darueber keine Grenze (play-main-mac.sh)."""
+    Fahrten. Sonst die Regel des Originals: 45 % bis 32 GB, darueber keine Grenze (play-main-mac.sh).
+    Und ab 48 GB, wie viele Texturen es behaelt, die gerade niemand zeigt (mips.rs): 1,5 statt 1 GB. Auf einem M3 Max mit 64 GB kamen in 25 Minuten 138.000 weggeworfene wieder,
+    und 56.000 davon haette dieser Platz noch gehabt (gezaehlt in seinem Protokoll). Wird es auf der Karte eng, gibt winmac.exe ihn her, wie bisher."""
     if not gb or gb == 24:
         return
     if gb > 32:
         e.pop('WINMAC_METAL_BUDGET_GB', None)
+        if gb >= 48:
+            e['WINMAC_KEPT_MIPS_AUTO_MB'] = '1536'
         return
     e['WINMAC_METAL_BUDGET_GB'] = '%.1f' % (gb*.45)
     if gb < 20:

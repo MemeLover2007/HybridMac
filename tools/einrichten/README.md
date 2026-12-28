@@ -207,7 +207,8 @@ einrichten.py fsr4 "/path/to/folder"   # from this folder; what was there before
 
 `laufzeit.py` compares the source files with the checksums in `tools/macos/fsr4/build.sh`, copies `src` and the compiled steps of FSR 4.1.2 Lite (up to
 5 MB) and lets `tools/macos/fsr4/smoke.sh` calculate six test pictures on the graphics chip, without a window. Only then the copy counts, and the
-graphics bridge is built with it. If the test fails, everything is finished without FSR 4; updates do not try that runtime again, `run` does.
+graphics bridge is built with it. If the test fails, Setup shows its line with the picture and the reason, and everything is finished without FSR 4;
+updates do not try that runtime again, `run` does.
 `fassung.json` names the runtime a version was built with, so another one means that the bridge is built again.
 
 On an M1 to M4 every build ends with a measurement of a few seconds, also without a window: which of our own ways through FSR 4 are faster on this

@@ -109,6 +109,7 @@ WARTET = 'ersatz.neu'                                                # neue Rayt
 HAKEN = '.githooks'
 FSR4_PROBE = REPO/'tools/macos/fsr4/smoke.sh'                         # rechnet sechs kleine Bilder auf der Grafikkarte, ohne Fenster
 FSR4_PROBE_S = 180                                                   # so lange darf sie dauern; hier waren es 10 Sekunden
+FSR4_NEIN = 'FSR 4 does not work here: '                             # damit beginnt ihre Zeile, wo und warum es nicht ging
 FSR4_MESSEN = REPO/'tools/macos/fsr4/tune.sh'                         # misst, welche unserer Wege durch FSR 4 auf diesem Chip schneller sind, etwa 5 Sekunden
 FSR4_WEGE = 'fsr4-ways.json'                                          # das Ergebnis, neben unserem Programm. Der Starter liest es (kern/messlauf.py)
 REDSTONE_PROBE_S = 300                                               # die Probe von Redstone baut ein kleines Programm, uebersetzt einmal alle Rechenschritte und rechnet ein paar Bilder
@@ -983,7 +984,7 @@ class Setup:
         def tun():
             shutil.rmtree(wird, ignore_errors=True)
             laufzeit.kopieren(o, wird, klon)
-            self.rufe(['/bin/sh', FSR4_PROBE], self.umgebung(WINMAC_FSR4_ROOT=wird, WINMAC_FSR4='1', WINMAC_BRIDGE_ARCH='arm64'), 'fsr4-test', FSR4_PROBE_S)
+            self.fsr4_proben(wird)
             laufzeit.einstellen(wird, ziel)
         try:
             self.schritt('fsr4', 'Testing FSR 4 on this graphics chip', tun)
@@ -992,6 +993,19 @@ class Setup:
         finally:
             shutil.rmtree(wird, ignore_errors=True)
         self.m.privat, self.fsr4_neu = nur_lokal(self.heim/'nur-lokal'), True
+
+    def fsr4_proben(self, o):
+        """Geht es nicht, sagt eine Zeile der Probe, bei welchem Bild und warum, auch wenn Metal sie mittendrin beendet (Code 134). Was der Adapter oder Metal selbst dazu schrieb, steht davor"""
+        try:
+            self.rufe(['/bin/sh', FSR4_PROBE], self.umgebung(WINMAC_FSR4_ROOT=o, WINMAC_FSR4='1', WINMAC_BRIDGE_ARCH='arm64'), 'fsr4-test', FSR4_PROBE_S)
+        except Abbruch as e:
+            z = [x.strip() for x in e.protokoll.read_text(encoding='utf-8', errors='replace').splitlines() if x.strip()] if e.protokoll else []
+            n = next((i for i, x in enumerate(z) if x.startswith(FSR4_NEIN)), None)
+            if n is None:                                             # so weit kam sie gar nicht
+                raise
+            ab = next((i for i in reversed(range(n)) if 'failed assertion' in z[i]), max(n-1, 0))      # Metal schreibt mehrere Zeilen, der Adapter eine
+            davor = ' '.join(z[ab:n]).strip(') ') and ' (%s)' % ' '.join(z[ab:n])[:300]      # nur eine Klammer: das Ende einer Aufrufliste
+            raise Abbruch('It does not compute as expected on this graphics chip: %s%s. The whole output is in %s' % (z[n][len(FSR4_NEIN):], davor, e.protokoll), e.protokoll) from e
 
     def fsr4_messen(self, wird):
         """Nur auf Chips vor dem M5: Welche unserer Wege durch FSR 4 sind hier schneller? Gemessen wird mit genau dem Adapter dieser Fassung. Das Bild ist auf
@@ -1056,7 +1070,10 @@ class Setup:
                 raise DuBistDran('There is no WinMac with FSR 4 on this Mac. ./Start.command amd gets it from its makers. Or name the folder of the runtime: ./Start.command fsr4 FOLDER')
             o = laufzeit.beste(da, kurz(ort or ''))
             if o.resolve() != hier.resolve() and not laufzeit.enthalten(o, hier):
-                self.fsr4_nehmen(o)
+                try:
+                    self.fsr4_nehmen(o)
+                except Abbruch as e:
+                    raise Abbruch('FSR 4 was not built in, everything else stays as it was. %s' % e, e.protokoll) from e
             self.m.pfade.pop('fsr4', None)                            # ein Ort, den --fsr4 einmal nannte, gilt nicht mehr
             self.fsr4_hier = True
         if not fassung_ganz(self.heim/'fassungen'/str(self.m.pfade.get('fassung'))):
@@ -1147,7 +1164,9 @@ class Setup:
         gut = und(['FSR 4']*bool(fsr)+['AMD Redstone']*bool(rot))
         fertig = '%s %s ready.' % (gut, 'are' if fsr and rot else 'is') if gut else ''
         if netz or fehler:
-            raise Abbruch(' '.join(filter(None, [fertig, *fehler, *netz, 'Nothing half finished is used. Try again: it goes on where it stopped.'])))
+            ohne = len(self.m.amd_fehlt())                            # 0: Beim "Reinstall" bleibt, was vorher da war
+            raise Abbruch(' '.join(filter(None, [fertig, *fehler, *netz, 'Nothing half finished is used.', 'Try again: it goes on where it stopped.' if netz else
+                                                 'The game runs without %s.' % ('it' if ohne == 1 else 'them') if ohne else 'What was there before stays in use.'])))
         return fertig+(' Next: run Setup.' if not ganz else ' It counts from the next start on.' if not (fsr and rot) else ' They count from the next start on.')+satz, not ganz
 
     def amd_laden(self, name, titel, was):

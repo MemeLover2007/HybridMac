@@ -1166,7 +1166,7 @@ case $2 in --version) echo "winmac 0.1.1";; gpu-check) %s;; esac
                                                      'lib/wine/aarch64-windows/libcrossarchitecture.dll', 'share/wine/wine.inf', 'share/wine/nls')))
 
 
-KENNT, BEKANNT = laufzeit.kennt, laufzeit.bekannt                    # die echten Pruefungen, in den meisten Tests durch Attrappen ersetzt
+KENNT, BEKANNT, RUFE = laufzeit.kennt, laufzeit.bekannt, e.Setup.rufe    # die echten, in den meisten Tests durch Attrappen ersetzt
 
 
 class FSR4(Ausgedacht):
@@ -1335,6 +1335,32 @@ class FSR4(Ausgedacht):
         self.geht = True
         self.lauf()
         self.assertEqual((self.proben[-1], self.mit_fsr4), ('4.8', self.ziel.resolve()))
+
+    def test_die_probe_bricht_ab(self):
+        """Code 134: Metal beendet die Probe mittendrin, und fangen kann das niemand. Ein Satz sagt, bei welchem Bild und warum, und alles andere wird fertig"""
+        self.assertIn('#define NOT_HERE "%s"' % e.FSR4_NEIN, e.FSR4_PROBE.read_text(encoding='utf-8'))
+        probe, gemalt, nein = self.heim/'smoke.sh', 'frame 1 dark/bright samples (binary16) = 3000/3c00', e.FSR4_NEIN+'picture 3 of 6, '
+        metall = ("-[X validate]:12: failed assertion `Texture Descriptor Validation", 'MTLTextureDescriptor has width of zero.', "'", nein+'Metal or macOS ended the test (code 134)')
+        self.eingerichtet()
+        self.laufzeit(self.port)
+        for zeilen, ende, soll in (
+                ((gemalt, *metall), "sh -c 'kill -ABRT $$'", "graphics chip: picture 3 of 6, Metal or macOS ended the test (code 134) "
+                                                             "(-[X validate]:12: failed assertion `Texture Descriptor Validation MTLTextureDescriptor has width of zero. '). The whole output is in "),
+                ((gemalt, 'winmac_fsr4: fallback (no such thing)', nein+'FSR 4 did not take it'), 'exit 1', 'graphics chip: picture 3 of 6, FSR 4 did not take it (winmac_fsr4: fallback (no such thing)). The'),
+                ((e.FSR4_NEIN+'before the first picture, there is no graphics chip',), 'exit 1', 'graphics chip: before the first picture, there is no graphics chip. The'),
+                (("*** Terminating app due to uncaught exception 'X', reason: 'no such thing'", '(', '0 CoreFoundation 0x1 y + 1', ')', nein+'X: no such thing'), 'exit 1',
+                 'graphics chip: picture 3 of 6, X: no such thing. The whole'),
+                (('dyld[7]: Symbol not found: _x',), "sh -c 'kill -ABRT $$'", 'Step "fsr4-test" failed (code 134): dyld[7]: Symbol not found: _x')):       # so weit, dass sie etwas sagen koennte, kam sie nicht
+            probe.write_text('set -e\ncat >&2 <<"ENDE"\n%s\nENDE\n%s\n' % ('\n'.join(zeilen), ende))
+            with self.subTest(soll), mock.patch.object(FSR4, 'rufe', RUFE), mock.patch.object(e, 'FSR4_PROBE', probe):
+                code, z, gebaut = self.lauf(tun='run')
+                satz = next(x['text'] for x in z if x.get('id') == 'fsr4')
+                self.assertEqual((code, z[-1]['art'], len(gebaut), self.mit_fsr4, self.ziel.exists()), (0, 'done', 1, None, False), z)
+                self.assertRegex(satz, r'^The FSR 4 runtime of the WinMac on this Mac \(.*\) does not work here, so this goes on without FSR 4\. ')
+                self.assertIn(soll, satz)
+                code, z, gebaut = self.lauf(tun='fsr4')                # der Knopf: Es bleibt, wie es war, und genau das steht da
+                self.assertEqual((code, z[-1]['art'], gebaut, self.ziel.exists()), (1, 'error', [], False), z)
+                self.assertTrue(z[-1]['text'].startswith('FSR 4 was not built in, everything else stays as it was. ') and soll in z[-1]['text'], z[-1])
 
     def test_die_wege_im_quelltext(self):
         """Jeder unserer Wege kommt ganz in die Kopie der Laufzeit oder gar nicht. Sieht eine Zeile dort anders aus, fehlt nur dieser Name"""

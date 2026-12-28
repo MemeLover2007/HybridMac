@@ -166,7 +166,7 @@ other places and go before this one.
 ## FSR 4 and AMD Redstone from their makers
 
 ```sh
-einrichten.py amd      # gets what is missing of the two; the button in the window does the same
+einrichten.py amd      # gets what is missing of the two; the button in the window does the same. With --again both anew
 ```
 
 This repository has neither AMD's files nor the Metal port of FSR 4, only names, places, sizes and SHA-256 checksums, and the few lines of the port that

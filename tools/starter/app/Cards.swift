@@ -481,6 +481,10 @@ struct SetupCard: View {
             Caption(what)
             Flow {
                 Button("Run Setup", action: starter.runSetup).disabled(!setup.possible).help(what)
+                if let amd = setup.amd {
+                    Button(amd.title) { starter.getAMD(again: amd.again) }.disabled(!setup.possible)
+                        .help((amd.again ? "If one of them does not work as it should. " : "") + "It asks before it downloads anything.")
+                }
                 Button("Private folder…", action: starter.choosePrivateFolder)
                     .help("Choose the folder nur-lokal from your other Mac, or a folder around it. It is copied; nothing here is overwritten or deleted.")
             }

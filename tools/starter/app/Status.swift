@@ -29,7 +29,9 @@ struct Status: Decodable, Sendable {
     /// `hanglog`: a sentence while the log for hangs of the graphics chip or the speed log is on. A core of an earlier version does not have it.
     struct Mac: Decodable, Sendable { let line: String; let missing: [Missing]; var hanglog: String? }
     /// `own`: what the private folder of this Mac has in it.
-    struct Setup: Decodable, Sendable { let done, possible: Bool; let own: String }
+    struct Setup: Decodable, Sendable { let done, possible: Bool; let own: String; var amd: Makers? }
+    /// The button beside Setup for FSR 4 and AMD Redstone (getAMD in Starter.swift). With `again` both are there, and it gets them anew.
+    struct Makers: Decodable, Sendable { let title: String; let again: Bool }
     struct Profile: Decodable, Sendable, Identifiable { let id, name, note, label: String; let tested: Bool }
     struct Game: Decodable, Sendable { let ok: Bool; let reason, folder, file: String }
     struct Value: Decodable, Sendable, Identifiable, Hashable { let id, name, text, blocked: String; let rule: Bool }

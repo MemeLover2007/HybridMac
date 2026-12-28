@@ -1088,11 +1088,11 @@ class Setup:
             x for x in (zeile('amd-redstone', 'AMD Redstone', "Redstone: the frame generation file of AMD's FidelityFX SDK", 'AMD on GitHub', [redstone.DLL, redstone.LIZENZ]),
                         *[zeile('spirv-cross', 'SPIRV-Cross', 'Source code of SPIRV-Cross, only if this Mac has none that fits', 'Khronos on GitHub', redstone.khronos())]*(not self.spirv_cross.is_file())) if 'redstone' in was]
 
-    def amd_fragen(self, was):
+    def amd_fragen(self, was, neu=False):
         """EINE Frage: was es ist, woher es kommt, wie gross es ist, unter welcher Lizenz es steht. True = ja"""
         liste, g = self.amd_posten(was), self.m.geraet()['geraet']
         gross = {x['id']: mb(x['mb']) for x in liste}
-        zeilen = []
+        zeilen = ['The files are loaded again. The ones you have stay until the new ones have passed their test on this graphics chip.']*neu
         if 'fsr4' in was:
             zeilen.append("FSR 4 makes a sharp large picture out of a small one. AMD's model comes from AMD, the Metal port from its author, both on GitHub, %s." % ('under 1 MB' if liste[0]['mb'] < 1 else gross['amd-fsr4']))
         if 'redstone' in was:
@@ -1103,25 +1103,25 @@ class Setup:
         if 'redstone' in was and (g.get('familie') or 1010) < 1010:
             zeilen.append('Your chip is older than the M5. Redstone takes much longer there for each picture in between.')
         name = und(['FSR 4']*('fsr4' in was)+['AMD Redstone']*('redstone' in was))
-        return self.r.gefragt('amd', '\n\n'.join(zeilen), title='Get %s?' % name, yes='Download', no='Not now', posten=liste)
+        return self.r.gefragt('amd', '\n\n'.join(zeilen), title='Reinstall %s?' % name if neu else 'Get %s?' % name, yes='Download', no='Not now', posten=liste)
 
-    def amd_holen(self):
+    def amd_holen(self, neu=False):
         """Der Knopf "Get FSR 4 and Redstone": holt, was fehlt, prueft es auf der Karte und baut es ein. Geht eines nicht, wird das andere trotzdem fertig.
-        Rueckgabe: (ein Satz, muss Setup noch laufen?)"""
+        `neu`, der Knopf "Reinstall FSR 4 and Redstone": holt beides, auch wenn es da ist, und nur von den Urhebern. Rueckgabe: (ein Satz, muss Setup noch laufen?)"""
         grund = next(x['grund'] for x in self.m.liste()['optionen'] if x['id'] == 'fsr4')      # liste() sagt auch, was dieser Chip kann
         if not self.m.fsr4_geht:
             raise Abbruch('FSR 4 and Redstone do not run on this Mac. %s' % grund)
-        fehlt, fehler, netz = self.m.amd_fehlt(), [], []
+        fehlt, fehler, netz = ['fsr4']+['redstone']*redstone.moeglich() if neu else self.m.amd_fehlt(), [], []
         if not fehlt:
             return 'FSR 4%s there already. Nothing was downloaded.' % (' and Redstone are' if redstone.moeglich() else ' is'), False
-        dort = self.m.fsr4_dort() if 'fsr4' in fehlt else None
+        dort = self.m.fsr4_dort() if 'fsr4' in fehlt and not neu else None
         dort = dort if dort and laufzeit.kennt(dort) else None        # ein WinMac auf diesem Mac hat FSR 4: eine Kopie statt eines Downloads
-        hier = 'redstone' in fehlt and redstone.pruefen(self.m.redstone) in ('gut', 'alt')      # AMDs Teile liegen schon da, nur das Gemachte passt nicht
+        hier = 'redstone' in fehlt and not neu and redstone.pruefen(self.m.redstone) in ('gut', 'alt')      # AMDs Teile liegen schon da, nur das Gemachte passt nicht
         laden = ['fsr4']*('fsr4' in fehlt and not dort)+['redstone']*('redstone' in fehlt and not hier)
         if laden:
             if self.m.frei_gb() < AMD_PLATZ_GB:
                 raise Abbruch('%.1f GB free. This needs about %.1f GB for a moment. Nothing was downloaded.' % (self.m.frei_gb(), AMD_PLATZ_GB))
-            if not self.amd_fragen(laden):
+            if not self.amd_fragen(laden, neu):
                 return 'Nothing was downloaded. The game runs as before.', False
 
         def versuche(name, tun, mit_netz):
@@ -2164,7 +2164,7 @@ def tun(a, r, wahl):
         if a.tun in ('run', 'build', 'bauen', 'fsr4', 'amd'):
             s.reste_weg()
         if a.tun in ('fsr4', 'amd'):
-            satz, noetig = s.fsr4_einbauen(a.id) if a.tun == 'fsr4' else s.amd_holen()
+            satz, noetig = s.fsr4_einbauen(a.id) if a.tun == 'fsr4' else s.amd_holen(a.again)
             r.sag('done', satz, setup=noetig)
             return
         if a.tun == 'run':
@@ -2194,6 +2194,7 @@ def main():
                     metavar='check|run|build|versions|switch|remove|private|fsr4|amd|downloads')
     ap.add_argument('id', nargs='?', metavar='ID|PATH')
     ap.add_argument('--json', action='store_true', help='one JSON object per line')
+    ap.add_argument('--again', action='store_true', help='with "amd": both anew, even if they are there')
     orte = ('gptk', 'crossover', 'private', 'fsr4', 'title', 'replacements')
     for n in orte:
         ap.add_argument('--'+n, metavar='PATH')

@@ -304,6 +304,16 @@ class Lage:
             return ('Get FSR 4 and Redstone' if ohne else 'Get FSR 4') if fsr4 else None
         return 'Get AMD Redstone' if ohne and not fsr4 else None
 
+    def amd_setup(self, wahl):
+        """Der Knopf neben Setup: {title, again}. Fehlt etwas davon, ist es derselbe wie bei den Optionen. Ist beides da, holt er es noch einmal ganz neu. None = dieser
+        Chip kann es nicht, oder Setup muss erst laufen"""
+        if self._vom_chip('version', 'hybrid') or self._vom_chip('fsr4', 'on') or not self.orte.da:
+            return None
+        holen = self.amd_knopf('fsr4', wahl) or self.amd_knopf('frame_generation', wahl)
+        if holen or self._fsr4()[1]:
+            return dict(title=holen, again=False) if holen else None
+        return dict(title='Reinstall FSR 4'+' and Redstone'*redstone.moeglich(), again=True)
+
     def sperre(self, name, wert, wahl):
         if (name, wert) == ('version', 'original'):
             return self.einmal('original', lambda: original.fehlt(self.orte))

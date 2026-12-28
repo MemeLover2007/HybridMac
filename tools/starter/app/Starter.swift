@@ -403,7 +403,8 @@ final class Starter {
     }
 
     /// What is missing of FSR 4 and AMD Redstone, from their makers. Setup says what, from where and how big, and asks.
-    func getAMD() { setUp(["amd", "--json"], title: "FSR 4 and Redstone") }
+    /// `again`: even if they are there
+    func getAMD(again: Bool = false) { setUp(["amd"] + (again ? ["--again"] : []) + ["--json"], title: "FSR 4 and Redstone") }
 
     private func folder(_ message: String) -> URL? {
         let panel = NSOpenPanel()

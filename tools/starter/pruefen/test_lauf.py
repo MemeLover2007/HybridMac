@@ -42,7 +42,7 @@ class Basis(unittest.TestCase):
         fremd.start()
         self.addCleanup(fremd.stop)
         self.neu_lesen()
-        self.wahl = dict(o.STANDARD, version=self.fassung, log='off', hdr='off')         # das nachgestellte Programm kennt HDR nicht
+        self.wahl = dict(o.STANDARD, version=self.fassung, log='off', hdr='off', anti_lag='off')         # das nachgestellte Programm kennt beides nicht
 
     def neu_lesen(self):
         self.lage = Lage(Orte.lesen(self.pfade), dict(geraet=GERAET, optionen={}))
@@ -126,7 +126,7 @@ class Lauf(Basis):
         """Vor jedem Start, nach dem Packen, und wenn das Fenster nachsieht"""
         ordner, frueher = self.w/'zustand/Session Logs', time.time()-73*3600
         self.assertEqual(self.starten('--log', 'on')[0], 0)
-        erstes = next(ordner.iterdir())
+        erstes = next(ordner.iterdir()).rename(ordner/'hybridmac-log-20261224-100000-hybrid-medium.zip')      # das naechste beginnt hier oft in derselben Sekunde und hiesse genauso
         os.utime(erstes, (frueher, frueher))
         self.assertEqual(self.starten('--log', 'on')[0], 0)
         self.assertFalse(erstes.exists())
@@ -388,6 +388,20 @@ class Lauf(Basis):
         self.assertEqual(beide(True), ('Get FSR 4', None))
         os.rename(self.w/'fsr4/weg', self.w/'fsr4/build')
         self.assertEqual(beide(True), (None, None))
+
+    def test_der_knopf_neben_setup(self):
+        """Fehlt etwas, holt er es wie der Knopf bei den Optionen. Ist alles da, holt er es ganz neu: Das ist der Ausweg, wenn FSR 4 oder Redstone nicht tut, was es soll"""
+        def knopf(umwandler=True):
+            self.neu_lesen()
+            with mock.patch.object(redstone, 'moeglich', lambda: umwandler):
+                return fenster.aufbauen(self.lage, self.wahl)['setup']['amd']
+        self.assertEqual((knopf(), knopf(False)), (dict(title='Get AMD Redstone', again=False), dict(title='Reinstall FSR 4', again=True)))
+        redstone_legen(self.w/'zustand')
+        self.assertEqual(knopf(), dict(title='Reinstall FSR 4 and Redstone', again=True))
+        os.rename(self.w/'fsr4/build', self.w/'fsr4/weg')
+        self.assertEqual(knopf(), dict(title='Get FSR 4', again=False))
+        with mock.patch.object(Lage, '_vom_chip', lambda s, name, wert: 'Not on this chip.' if name == 'fsr4' else ''):
+            self.assertIsNone(knopf())
 
     def test_eine_andere_laufzeit_in_der_bruecke(self):
         """Kam eine andere Fassung von FSR 4, und der Bau danach brach ab, passen Bruecke und Laufzeit nicht zusammen: Das Fenster sagt es und bietet den Bau an"""
@@ -930,7 +944,7 @@ class Benchmark(Basis):
         """Die Vorgabe steht hier noch einmal. Aenderte sonst jemand die beiden Profile, liessen sich neue Ergebnisse still nicht mehr mit den alten
         vergleichen."""
         fest = dict(output='1080p', inner='1280x720', fsr4='on', sharpness='game', raytracing='on', draw_distance=.7, pedestrians=.5, traffic=.5, prewarmed='on', log='on', log_level='medium',
-                    frame_rate='30', hdr='off')
+                    frame_rate='30', hdr='off', anti_lag='off')
         rate = o.Option('frame_rate', 'Frame rate', 'picture', tuple(o.Wert(x, x) for x in ('30', '40', '60', 'max')), '', ())
         for art in 'xs':
             for x in ('30', '40', '60', 'max'):

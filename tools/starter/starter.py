@@ -442,7 +442,8 @@ def aktualisieren(args):
 
 def einrichten(args):
     """Die Arbeit macht tools/einrichten, mit denselben Fragen im Terminal und im Fenster"""
-    worte = [args.tun, *([args.path] if args.path else []), *(['--json'] if args.json else [])] if args.tun in ('private', 'fsr4', 'amd') else ['run', *args.rest]
+    worte = [args.tun, *([args.path] if args.path else []), *(['--again'] if getattr(args, 'again', False) else []), *(['--json'] if args.json else [])] if args.tun in (
+        'private', 'fsr4', 'amd') else ['run', *args.rest]
     os.execve(sys.executable, [sys.executable, '-I', '-B', '-u', str(EINRICHTEN), *worte],
               dict(os.environ, **({'WINMAC_HYBRID_PFADE': str(Path(args.pfade).absolute())} if args.pfade else {})))
 
@@ -523,6 +524,7 @@ def parser():
         q.add_argument('--json', action='store_true', help='one line of JSON per message')
         q.set_defaults(los=einrichten)
     q = u.add_parser('amd', help='FSR 4 and AMD Redstone from their makers, as far as they are missing')
+    q.add_argument('--again', action='store_true', help='both anew, even if they are there')
     q.add_argument('--json', action='store_true', help='one line of JSON per message')
     q.set_defaults(los=einrichten, path=None)
     q = u.add_parser('setup', help='build what is missing on this Mac', prefix_chars='\0', add_help=False)      # reicht auch alles mit -- weiter

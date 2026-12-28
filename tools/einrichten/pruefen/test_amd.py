@@ -161,11 +161,11 @@ class VonAmd(Ausgedacht):
         if not t.probe['ok']:
             raise e.Abbruch('Step "redstone-test" failed (code 1)', log)
 
-    def lauf(self, tun='amd', antwort='yes\n', **anders):
+    def lauf(self, tun='amd', antwort='yes\n', worte=(), **anders):
         VonAmd.jetzt = self
         redstone.GEMACHT.clear()
         self.proben, self.netz.gefragt = [], []
-        code, z, gebaut = self.setup(tun=tun, antwort=antwort, **anders)
+        code, z, gebaut = self.setup(*worte, tun=tun, antwort=antwort, **anders)
         self.assertFalse([p for o in (self.heim/'nur-lokal', self.heim/'werkzeug') for p in o.glob('*') if p.suffix in ('.wird', '.alt', '.neu')])
         return code, z, [x for x in z if x.get('art') == 'question']
 
@@ -254,6 +254,25 @@ class VonAmd(Ausgedacht):
         code, z, fragen = self.lauf(mac='Apple M3 Max,36,27.2.1')
         self.assertEqual((code, fragen[0]['title'], self.proben), (0, 'Get FSR 4?', ['fsr4']), z)
         self.assertNotIn('Redstone', fragen[0]['text'])
+
+    def test_noch_einmal_ganz_neu(self):
+        """Der Knopf "Reinstall": Beides kommt neu von seinen Urhebern, auch wenn es da ist. Bis das Neue seine Probe bestanden hat, bleibt, was da ist"""
+        self.eingerichtet()
+        self.lauf()
+        code, z, fragen = self.lauf()
+        self.assertEqual((code, fragen, self.netz.gefragt, z[-1]['text']), (0, [], [], 'FSR 4 and Redstone are there already. Nothing was downloaded.'))
+        alt = self.fsr4/'von vorher'
+        alt.write_text('x')
+        code, z, fragen = self.lauf(antwort='no\n', worte=['--again'])
+        self.assertEqual((code, fragen[0]['title'], self.netz.gefragt, alt.is_file()), (0, 'Reinstall FSR 4 and AMD Redstone?', [], True), z)
+        self.assertTrue(fragen[0]['text'].startswith('The files are loaded again. The ones you have stay until'))
+        self.netz.stoerung = ['fehler']*stuecke.VERSUCHE
+        code, z, _ = self.lauf(worte=['--again'])
+        self.assertEqual((code, alt.is_file(), redstone.bereit(self.redstone)), (1, True, True), z)
+        code, z, fragen = self.lauf(worte=['--again'])
+        self.assertEqual((code, [x['id'] for x in fragen[0]['posten']], sorted(self.proben)), (0, ['amd-fsr4', 'amd-redstone'], ['fsr4', 'redstone']), z)
+        self.assertEqual((alt.exists(), redstone.bereit(self.redstone), laufzeit.ganz(self.fsr4), (self.heim/'geladen').exists()), (False, True, True, False))
+        self.assertIn('FSR 4 and AMD Redstone are ready.', z[-1]['text'])
 
     def test_ohne_umwandler_nur_fsr4(self):
         with mock.patch.object(redstone, 'UMWANDELN', self.w/'fehlt'):

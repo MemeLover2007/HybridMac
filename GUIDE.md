@@ -113,8 +113,9 @@ this Mac has it or you get it with the button described below, otherwise MetalFX
 
 **FSR 4** makes a sharp large picture out of a small one. **Redstone** is AMD's frame generation with a neural network: it makes pictures in between.
 Both are the work of others and not part of HybridMac. One button gets what your Mac does not have yet: **Get FSR 4 and Redstone** on the tab **Picture**.
-If only one is missing, it says so, and if you have both, there is no button. The window also tells you about Redstone once, the first time you open this
-version. Before anything is loaded it asks, and it says what comes from where:
+If only one is missing, it says so, and if you have both, there is no button. If one of them does not work as it should, **Reinstall FSR 4 and Redstone** on
+the tab **This Mac**, beside **Run Setup**, gets both anew; what you have stays until the new files have passed their test on your graphics chip. The window
+also tells you about Redstone once, the first time you open this version. Before anything is loaded it asks, and it says what comes from where:
 
 | What | From | Size |
 |---|---|---|
@@ -451,7 +452,7 @@ In Terminal, in the folder of the project (`cd ~/WinMac-Hybrid`):
 ```sh
 ./Start.command setup                     # build what is missing
 ./Start.command private "/path/to/folder" # take over a private folder from another Mac
-./Start.command amd                       # get FSR 4 and AMD Redstone from their makers, as far as they are missing; asks first
+./Start.command amd                       # get FSR 4 and AMD Redstone from their makers, as far as they are missing; asks first. With --again both anew
 ./Start.command fsr4 "/path/to/folder"    # take over an FSR 4 runtime; without a folder, the one of a WinMac on this Mac
 ./Start.command game "/path/to/the.exe"   # choose the game
 ./Start.command saves list                # which saves there are, here and in other ports on this Mac

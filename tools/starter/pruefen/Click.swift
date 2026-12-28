@@ -491,6 +491,17 @@ struct Click {
         starter.answer(true)
         await wait("FSR 4 and Redstone are there") { !starter.busy && starter.notice?.title == "FSR 4 and Redstone" && starter.notice?.text == "FSR 4 and AMD Redstone are ready." }
         starter.notice = nil
+        // Beside Setup a button gets what is missing too, or both anew
+        for again in [false, true] {
+            let title = again ? "Reinstall FSR 4 and Redstone" : "Get AMD Redstone"
+            let page = Lines(MacPage(), Starter(status: starter.status!.but(setup: .init(done: true, possible: true, own: "", amd: .init(title: title, again: again))), shaders: nil)).texts
+            check("the button beside Setup says what it does: \(title)", page.contains(title) && page.contains("Run Setup"))
+        }
+        starter.getAMD(again: true)
+        await wait("both anew need a yes too") { starter.question?.title == "Reinstall FSR 4 and AMD Redstone?" }
+        starter.answer(false)
+        await wait("and a no leaves them as they are") { !starter.busy && starter.notice?.text == "Nothing was downloaded." }
+        starter.notice = nil
 
         // Setup: the private folder of another Mac, and what is still missing
         starter.use(privateFolder: game.deletingLastPathComponent())
@@ -689,8 +700,10 @@ extension Click {
             let missing = sizes.flatMap { hidden(.game, status, due, $0) + hidden(.game, status, done, $0) }
             check("\(name): the page Game fits into every window \(missing.prefix(4).joined(separator: ", "))", missing.isEmpty)
         }
-        // A version to go back to: its sentence stands on the card with every other line it can have
-        let (_, large) = states[0], now = large.updates!, was = Status.Built(id: "before", commit: "0123456", built: "2026-12-24 10:00")
+        // A version to go back to: its sentence stands on the card with every other line it can have. Beside it is the longest of the buttons that get FSR 4 and Redstone
+        let again = Status.Makers(title: "Reinstall FSR 4 and Redstone", again: true), setup = states[0].1.setup
+        check("who has both can get them anew", states.contains { $0.1.setup.amd?.title == again.title && $0.1.setup.amd?.again == true } && setup.amd?.again == false)
+        let large = states[0].1.but(setup: .init(done: setup.done, possible: setup.possible, own: setup.own, amd: again)), now = large.updates!, was = Status.Built(id: "before", commit: "0123456", built: "2026-12-24 10:00")
         let back = "\"Go back\" makes everything as it was with version 0123456 of 24 Dec 2026. Your settings and saves stay. Click \"Make native\" afterwards: the shaders have to be prepared again."
         let older = large.but(updates: .init(commit: now.commit, date: now.date, base: now.base, version: now.version, previous: was.id, versions: [was], original: now.original, auto: true, note: back, unfinished: ""))
         let news = Message(text: "4 new changes.", state: "new", subjects: Array(repeating: "The shaders are ready sooner, and the game no longer stops for a moment", count: 4))

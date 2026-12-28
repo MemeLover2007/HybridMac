@@ -468,7 +468,7 @@ class Alle(unittest.TestCase):
         with self.assertRaises(ValueError):         # ohne den zweiten Schalter schloesse in der Bruecke das eine das andere aus
             u.pruefen({n: w for n, w in ein.items() if n != 'WINMAC_HDR_FG'}, 'series-x', 'on')
         # Der Benchmark bleibt, wie er war: Seine Zahlen sollen sich vergleichen lassen
-        self.assertEqual(benchmark.FEST['hdr'], 'off')
+        self.assertEqual([benchmark.FEST[n] for n in ('hdr', 'anti_lag')], ['off', 'off'])
         with tempfile.TemporaryDirectory() as d:        # den Hinweis im Spiel gibt es, bis es hier einmal in HDR lief
             hier = mac(ordner=Path(d))
             umstieg.hdr_gesehen(hier.orte).touch()

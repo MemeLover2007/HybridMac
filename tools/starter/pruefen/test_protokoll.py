@@ -1583,14 +1583,16 @@ class Benchmark(MitLauf):
         self.assertIn('what: - nur das Menue', z['text'])
 
 
-def gputime(ab, reihe, einzeln=(), bilder=200, sekunden=10, mal=24000, spanne=.97, fehlen=0, ohne=0):
-    """Ein Fenster, wie die Bruecke es schreibt (metal-bridge.sh, "begin tafel"). ab: Sekunden; reihe, einzeln: (Art, Pruefsumme, Programme, mal je Bild, ms je Bild)."""
+def gputime(ab, reihe, einzeln=(), bilder=200, sekunden=10, mal=24000, spanne=.97, fehlen=0, ohne=0, gezeichnet=()):
+    """Ein Fenster, wie die Bruecke es schreibt (metal-bridge.sh, "begin tafel"). ab: Sekunden; reihe, einzeln: (Art, Pruefsumme, Programme, mal je Bild, ms je Bild), gezeichnet: (Pruefsumme,
+    Zeichnungen je Bild, davon mit Mesh-Programm)."""
     z = ['GPUTIME w 1 %d %d 31 %d %d' % (ab*1e9, (ab+sekunden)*1e9, fehlen, ohne)]
     for was, n, zeilen in (('p', bilder, reihe), ('e', bilder//31, einzeln)):
         if zeilen:
             ms = sum(x[4] for x in zeilen)*n
             z.append('GPUTIME %s %d %d %d %d %d 0 %d' % (was, n, 5*n, ms/spanne*1000, ms*mal, ms*mal, len(zeilen)))
             z += ['GPUTIME +'+''.join(' %s:%016x:%d:%d:%d' % (a, wer, k, oft*n, x*n*mal) for a, wer, k, oft, x in zeilen[i:i+50]) for i in range(0, len(zeilen), 50)]
+            z += ['GPUTIME m'+''.join(' %016x:%d:%d' % (wer, m*n, mesh*n) for wer, m, mesh in gezeichnet)]*bool(gezeichnet and was == 'p')
     return '\n'.join(z+['GPUTIME z\n'])
 
 
@@ -1647,6 +1649,26 @@ class Zeittafel(MitLauf):
         self.assertIn('Speed log  on', protokoll.notiz_dazu(Path(a['path']), self.orte, 'Es ruckelt')['summary'])       # auch nachdem jemand etwas dazuschrieb
         with zipfile.ZipFile(a['path']) as z:
             self.assertEqual(z.read(zeittafel.DATEI).decode(), t)
+
+    def test_wie_viel_gezeichnet_wird(self):
+        """Je Durchgang und zusammen, mit dem Anteil der Mesh-Programme. Eine Bruecke von davor sagt es nicht, dann sieht die Tafel aus wie bisher. Und ein Starter von davor laesst
+        die Zeile aus: Er liest nur Arten, die er kennt."""
+        def tafel(gezeichnet, name):
+            zeilen = ''.join(gputime(1000+s, self.REIHE, self.EINZELN, gezeichnet=() if s == 130 else gezeichnet) for s in range(0, 300, 10))      # ein Fenster ohne: zaehlt dafuer nicht
+            return self.paket(zeilen, name=name)[2][zeittafel.DATEI]
+        neu = tafel(((self.ZEICHNET, 4000, 3600), (self.EFFEKT, 1, 0)), '20261224-100001-000001_Hybrid_1')
+        self.assertIn('\nDraws: 4001 a frame, 3600 of them with a mesh program (90 %).\n', neu)
+        kopf = next(z for z in neu.splitlines() if z.startswith(' no '))
+        self.assertTrue(kopf.endswith('programs  draws a frame  mesh'), kopf)
+        reihen = [z.split() for z in neu.split('\n2. ')[0].splitlines() if re.match(r' *\d+  \w', z)]
+        self.assertEqual({(z[1], *z[-3:]) if z[-1] == '-' else (z[1], *z[-4:]) for z in reihen},
+                         {('compute', '230', '-', '-'), ('draw', '40', '4000', '90', '%'), ('ray', '-', '-', '-'), ('upscaling', '1', '-', '-'), ('draw,', '1', '1.0', '0', '%'), ('copy', '-', '-', '-')})
+        self.assertNotIn('draws a frame', neu.split('\n2. ')[1])
+        alt = tafel((), '20261224-100002-000001_Hybrid_1')
+        self.assertFalse('Draws' in alt or 'draws a frame' in alt)
+        eigene = lambda t: [z for z in t.split('\n2. ')[0].splitlines() if re.match(r' *\d+  \w', z)]
+        self.assertEqual([len(eigene(x)) for x in (alt, neu)], [6, 6])
+        self.assertTrue(all(b.startswith(a) for a, b in zip(eigene(alt), eigene(neu))))
 
     def test_nur_eigene_namen(self):
         """In der Tafel steht unter den Zahlen kein Wort, das nicht von uns ist, und keine ganze Pruefsumme. Die Zeilen der Bruecke kommen in keine Datei des Pakets"""

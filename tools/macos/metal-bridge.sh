@@ -12939,9 +12939,11 @@ struct m4_prof_pass {
     uint32_t c_res_ind_disp;
     uint32_t c_res_ind_recs;
     uint16_t gc_from, gc_n; // where the numbers of groups its indirect dispatches were told begin in the list of the order (group-counts.h), and how many there are
+    uint32_t drawn, meshes; // draws the GPU was given, one that reads its numbers from memory as often as it may draw; and those of them that run a mesh program, also in place of a geometry program
 };
 
 struct m4_prof_meas1 {
+    uint32_t drawn, meshes;
     uint32_t ind_recs_no_off;
     uint32_t ind_recs_skip;
     uint32_t ind_recs_enc;
@@ -13255,6 +13257,8 @@ static inline void m4_prof_record_ex(int slot, uint8_t kind, int s_idx, int e_id
             p->c_res_ind_recs = m1->c_res_ind_recs;
             p->gc_from = m1->gc_from;
             p->gc_n = m1->gc_n;
+            p->drawn = m1->drawn;
+            p->meshes = m1->meshes;
         } else {
             p->ind_recs_no_off = 0; p->ind_recs_skip = 0; p->ind_recs_enc = 0;
             p->mesh_draws = 0; p->mesh_groups = 0;
@@ -13263,6 +13267,7 @@ static inline void m4_prof_record_ex(int slot, uint8_t kind, int s_idx, int e_id
             p->orig_pipe_h = 0; p->c_ind_recs = 0;
             p->c_res_disp = 0; p->c_res_ind_disp = 0; p->c_res_ind_recs = 0;
             p->gc_from = 0; p->gc_n = 0;
+            p->drawn = 0; p->meshes = 0;
         }
     } else {
         s->pass_dropped++;
@@ -13451,10 +13456,12 @@ static void m4_marken_offen(int fach, int bb, u64 nr, u64 serie, int schlange) A
 //   GPUTIME p|e PICTURES ORDERS US SPAN PASSES FULL ROWS     US: the time of the orders in us. SPAN, PASSES: from the first to the last mark of each order, and all its passes, in ticks of the marks (24 a
 //                                                us). FULL: passes there was no row left for
 //   GPUTIME + KIND:CHECKSUM:PROGRAMS:TIMES:TICKS ...         the rows of the line above. PROGRAMS: how many it had at most
+//   GPUTIME m CHECKSUM:DRAWS:MESH ...            of the rows with kind d above, only in part p: how many draws the GPU was given in all of them, and how many of those run a mesh program. A launcher from
+//                                                before it leaves this line out
 //   GPUTIME z                                    complete: a window without it was cut off
 // Nothing in them is a name. The kinds are d draw, c compute, s ray tracing structures, k copy, u upscaling; the checksum is one this library or winmac.exe made, 0 for a program of our own.
 #define PT_ZEILEN 4096
-struct pt_zeile { u64 wer, takte; uint32_t mal; uint16_t programme; uint8_t art, da; };
+struct pt_zeile { u64 wer, takte; uint32_t mal, zeichnungen, mesh; uint16_t programme; uint8_t art, da; };
 static struct pt_summe { struct pt_zeile *z; u64 letztes, bilder, auftraege, us, spanne, takte, voll; int zeilen; } pt[2];
 static os_unfair_lock pt_lk = OS_UNFAIR_LOCK_INIT;
 static u64 pt_ab, pt_bis, pt_fehlen;                // this window in ns, and the passes in it that got no marks
@@ -13469,7 +13476,7 @@ static u64 pt_wer(const struct m4_prof_pass *p)
     if (p->kind == 0 && (p->n_pipes != 1 || p->direct_draws != 1 || p->ind_draws || p->mesh_draws || p->direct_verts > 6)) return (u64)p->ziele << 32;
     return m4_ph_get(p->pipe_h);
 }
-static void pt_dazu(struct pt_summe *s, uint8_t art, u64 wer, unsigned programme, u64 takte)
+static struct pt_zeile *pt_dazu(struct pt_summe *s, uint8_t art, u64 wer, unsigned programme, u64 takte)
 {
     s->takte += takte;
     for (u64 i = pt_misch(wer ^ art), n = 0; n < PT_ZEILEN; i++, n++) {
@@ -13479,9 +13486,10 @@ static void pt_dazu(struct pt_summe *s, uint8_t art, u64 wer, unsigned programme
         z->mal++;
         z->takte += takte;
         if (programme > z->programme) z->programme = (uint16_t)(programme > 65535 ? 65535 : programme);
-        return;
+        return z;
     }
     s->voll++;
+    return NULL;
 }
 static void pt_schreiben(void)                      // and begins again. pt_lk held
 {
@@ -13500,6 +13508,14 @@ static void pt_schreiben(void)                      // and begins again. pt_lk h
             if (k > (int)sizeof t - 80) { hf_sag("GPUTIME +%s\n", t); k = 0; }
         }
         if (k) hf_sag("GPUTIME +%s\n", t);
+        k = 0;
+        for (int i = 0; i < PT_ZEILEN && !f; i++) {
+            const struct pt_zeile *z = &s->z[i];
+            if (!z->da || z->art || !z->zeichnungen) continue;
+            k += snprintf(t + k, sizeof t - (size_t)k, " %016llx:%u:%u", z->wer, z->zeichnungen, z->mesh);
+            if (k > (int)sizeof t - 80) { hf_sag("GPUTIME m%s\n", t); k = 0; }
+        }
+        if (k) hf_sag("GPUTIME m%s\n", t);
         memset(s->z, 0, PT_ZEILEN * sizeof *s->z);
         const u64 letztes = s->letztes;
         *s = (struct pt_summe){ .z = s->z, .letztes = letztes };
@@ -13526,7 +13542,8 @@ static void pt_auftrag(const struct m4_prof_pass *pass, int passes, const u64 *t
         const struct m4_prof_pass *p = &pass[i];
         const u64 a = p->s_idx < n ? ts[p->s_idx] : 0, b = p->e_idx < n ? ts[p->e_idx] : 0;
         if (!a || !b || a == ~0ull || b == ~0ull) { pt_fehlen++; continue; }
-        pt_dazu(s, p->kind, pt_wer(p), (unsigned)p->n_pipes + p->pipes_overflow, b > a ? b - a : 0);
+        struct pt_zeile *const z = pt_dazu(s, p->kind, pt_wer(p), (unsigned)p->n_pipes + p->pipes_overflow, b > a ? b - a : 0);
+        if (z && !p->kind) { z->zeichnungen += p->drawn; z->mesh += p->meshes; }
     }
     os_unfair_lock_unlock(&pt_lk);
 }
@@ -15600,6 +15617,7 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
         uint32_t prof_r_pipe_binds = 0, prof_r_pipe_switches = 0;
         uint8_t prof_r_flags = 0;
         uint32_t prof_r_ziele = 0;
+        uint32_t prof_r_drawn = 0, prof_r_meshes = 0;       // counted once they are encoded. The counters above count an indirect draw before that, and a mesh one only if it is direct
         u64 prof_c_orig_pipe = 0;
         uint8_t prof_c_anchor_seen = 0, prof_c_anchor_state = 0;
         uint8_t prof_c_last_tgt = 0, prof_c_after = 0;
@@ -15704,7 +15722,7 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
                         .ind_recs_enc = prof_r_ind_recs_enc, \
                         .mesh_draws = prof_r_mesh_draws, .mesh_groups = prof_r_mesh_groups, \
                         .pipe_binds = prof_r_pipe_binds, .pipe_switches = prof_r_pipe_switches, \
-                        .r_flags = prof_r_flags, .ziele = prof_r_ziele \
+                        .r_flags = prof_r_flags, .ziele = prof_r_ziele, .drawn = prof_r_drawn, .meshes = prof_r_meshes \
                     }; \
                     m4_prof_record_ex(prof_slot, 0, prof_r_s, _pe, pass_w, pass_h, prof_r_ops, prof_r_pipe, \
                                       prof_r_pipes, prof_r_npipes, prof_r_pipes_ovf, \
@@ -15716,7 +15734,7 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
                     prof_r_ind_recs_no_off = 0; prof_r_ind_recs_skip = 0; prof_r_ind_recs_enc = 0; \
                     prof_r_mesh_draws = 0; prof_r_mesh_groups = 0; \
                     prof_r_pipe_binds = 0; prof_r_pipe_switches = 0; \
-                    prof_r_flags = 0; \
+                    prof_r_flags = 0; prof_r_drawn = 0; prof_r_meshes = 0; \
                 } \
                 m4_prev_pass_had_draw = pass_had_draw; \
                 if (tbdr_r2r || merge_pass) memcpy(prev_pass_roots, cur_pass_roots, sizeof(prev_pass_roots)); \
@@ -16510,6 +16528,7 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
                                         threadsPerObjectThreadgroup:MTLSizeMake(vertices, 1, 1)
                                           threadsPerMeshThreadgroup:MTLSizeMake(prims, 1, 1)];
                     }
+                    if (prof_slot >= 0) { prof_r_drawn += (uint32_t)records; prof_r_meshes += (uint32_t)records; }
                     break;
                 }
                 if (prof_slot >= 0) prof_r_ind_recs_enc += (uint32_t)records;
@@ -16534,6 +16553,10 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
                                         threadsPerObjectThreadgroup:MTLSizeMake(1, 1, 1)
                                           threadsPerMeshThreadgroup:MTLSizeMake(o[8], o[9], o[10])];
                     }
+                }
+                if (prof_slot >= 0) {
+                    prof_r_drawn += (uint32_t)records;
+                    if (o[0] != 0 && o[0] != 1 && o[0] != 6) prof_r_meshes += (uint32_t)records;
                 }
                 rect_expanded_next = 0;
                 break;
@@ -17789,7 +17812,7 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
                     prof_r_ind_recs_no_off = 0; prof_r_ind_recs_skip = 0; prof_r_ind_recs_enc = 0;
                     prof_r_mesh_draws = 0; prof_r_mesh_groups = 0;
                     prof_r_pipe_binds = 0; prof_r_pipe_switches = 0;
-                    prof_r_flags = 0;
+                    prof_r_flags = 0; prof_r_drawn = 0; prof_r_meshes = 0;
                     if (pt_jedes()) prof_r_ziele = pt_ziele(o[48], o[49], new_att_mask);
                 }
                 FM(fm_ahead, 0);
@@ -18082,6 +18105,7 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
                 if (prof_slot >= 0) { prof_r_ops++; prof_r_dir_draws++; prof_r_dir_verts += o[2] * o[3]; }
                 if (o[2] < dt_least(o[0])) break;
                 [re4 drawPrimitives:(MTLPrimitiveType)o[0] vertexStart:o[1] vertexCount:o[2] instanceCount:o[3] baseInstance:o[4]];
+                if (prof_slot >= 0) prof_r_drawn++;
                 break;
             case K_DRAW_INDEXED: {
                 if (len != 9 || !re4) { ok = 0; break; }
@@ -18099,6 +18123,7 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
                                  indexType:o[2] ? MTLIndexTypeUInt32 : MTLIndexTypeUInt16
                                indexBuffer:(ib_gpu + ib_off) indexBufferLength:ib_len
                              instanceCount:o[5] baseVertex:(NSInteger)o[6] baseInstance:o[7]];
+                if (prof_slot >= 0) prof_r_drawn++;
                 break;
             }
             case K_UPLOAD: {
@@ -18247,6 +18272,7 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
                 [re4 drawMeshThreadgroups:MTLSizeMake((count + vertices - 1) / vertices, instances, 1)
               threadsPerObjectThreadgroup:MTLSizeMake(vertices, 1, 1)
                 threadsPerMeshThreadgroup:MTLSizeMake(prims, 1, 1)];
+                if (prof_slot >= 0) { prof_r_drawn++; prof_r_meshes++; }
                 break;
             }
             case K_DRAW_MESH:
@@ -18263,6 +18289,7 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
                 [re4 drawMeshThreadgroups:MTLSizeMake(o[0], o[1], o[2])
               threadsPerObjectThreadgroup:MTLSizeMake(1, 1, 1)
                 threadsPerMeshThreadgroup:MTLSizeMake(o[3], o[4], o[5])];
+                if (prof_slot >= 0) { prof_r_drawn++; prof_r_meshes++; }
                 break;
             case K_SYNC_DEPTH: {
                 if (len != 6) { ok = 0; break; }

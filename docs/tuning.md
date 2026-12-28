@@ -751,6 +751,9 @@ Send the log of that benchmark as usual. `gpu-times.txt` in it is the table, rea
 | Passes | The chip works in passes, some hundred programs can run side by side in one. Each has a time mark at its begin and at its end. This is what a frame really takes. Where one compute pass ends and the next begins depends on how busy the chip is: to compare compute with another Mac, take its sum (`By kind`) and the second part. |
 | Compute programs | In every 31st frame each compute program gets a pass of its own. Only this says which program it is. Nothing runs side by side there, so together they take far longer than in the game: compare a program with the same one on another Mac, not with the first part. |
 
+For a pass that draws, the first part also says how many draws the chip was given in it and how many percent of them run a mesh program, and above it stands the sum of all passes. A draw that takes
+its numbers from memory counts as often as it may draw. That matters on an M1 or M2: they have no hardware of their own for mesh programs.
+
 Each number is the median over the four minutes. The rows are named by checksums HybridMac makes itself, and by their kind: draw, compute, ray tracing structures, copy,
 upscaling. No name from the game is in it. On top stand the chip, its cores, macOS, the version, the size of the picture, the upscaler, and how much of the time of the
 chip the passes cover.

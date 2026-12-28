@@ -87,13 +87,17 @@ int main(int count, char **what)
         add(o, COMPUTE, 9999, 1, .25);                      // a program of our own
         add(o, DRAW, 500 + n % 7, 40, 3);                   // the main picture: another program is the first to draw each time
         o->pass[o->passes - 1].ziele = pt_ziele(1280, 720, 0x11f);
+        o->pass[o->passes - 1].drawn = 500;
+        o->pass[o->passes - 1].meshes = 450;
         add(o, DRAW, 400, 1, .5);                           // an effect over the whole picture
         o->pass[o->passes - 1].ziele = pt_ziele(1280, 720, 1);
         o->pass[o->passes - 1].direct_draws = 1;
         o->pass[o->passes - 1].direct_verts = 3;
+        o->pass[o->passes - 1].drawn = 1;
         add(o, DRAW, 401, 1, n % 2 ? 1 : 0);                // shadow maps with one program: by the target all the same, and none of it every other time
         o->pass[o->passes - 1].ziele = pt_ziele(2048, 2048, 0x100);
         o->pass[o->passes - 1].ind_draws = 12;
+        o->pass[o->passes - 1].drawn = o->pass[o->passes - 1].meshes = 24;
         done(o, .1);
         add(o, STRUCTURES, 0, 0, 1);
         add(o, COPY, 0, 0, .125);
@@ -149,6 +153,8 @@ for k, (ms, mal, n) in soll.items():
 rest = sorted(v for k, v in ist.items() if k not in soll)
 assert len(rest) == 2 and abs(rest[1][0]-3) < .01 and abs(rest[0][0]-.5) < .01 and rest[1][2] == 40, rest      # both go by their targets, whatever drew first
 assert abs(t['summe_ms']-12.875) < .05 and t['uhr'] == 0, t['summe_ms']
+oft = {z.kurz(k) if k else k: v for k, v in t['gezeichnet'].items()}
+assert oft.pop(None) == (525, 474) and oft.pop(programm(400)) == (1, 0) and sorted(oft.values()) == [(24, 24), (500, 450)], t['gezeichnet']
 assert len(t['programme']) == 301 and abs(t['programme'][0][2]-2) < .001 and abs(t['summe_einzeln_ms']-(2+299*.05+.25)) < .01, (t['programme'][:2], t['summe_einzeln_ms'])
 PY
 echo ok

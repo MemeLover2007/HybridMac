@@ -48,11 +48,15 @@ def lesen(roh):
                     return None
                 f = dict(zip(('ab', 'bis', 'jedes', 'fehlen', 'ohne'), map(int, w[1:6])), p=None, e=None)
             elif was in ('p', 'e'):
-                teil = f[was] = dict(zip(('bilder', 'auftraege', 'us', 'spanne', 'takte', 'voll', 'menge'), map(int, w)), zeilen={})
+                teil = f[was] = dict(zip(('bilder', 'auftraege', 'us', 'spanne', 'takte', 'voll', 'menge'), map(int, w)), zeilen={}, gezeichnet={})
             elif was == '+':
                 for x in w:
                     art, wer, programme, mal, takte = x.split(':')
                     teil['zeilen'][ART[art] and art, int(wer, 16)] = int(programme), int(mal), int(takte)
+            elif was == 'm':            # erst seit dem 28.12.2026: von den Zeilen mit d, wie oft darin gezeichnet wurde und wie oft davon mit einem Mesh-Programm
+                for x in w:
+                    wer, menge, mesh = x.split(':')
+                    teil['gezeichnet'][int(wer, 16)] = int(menge), int(mesh)
         ganz = all(len(t['zeilen']) == t['menge'] for t in (f['p'], f['e']) if t)
         return f if ganz and f['p'] and f['p']['bilder'] else None
     except (ValueError, KeyError, TypeError, IndexError):
@@ -70,6 +74,14 @@ def teil(fenster, was, masse, nur=None):
     zeilen = [(*k, mitte(k, 2, masse), mitte(k, 1, 1), max(x['zeilen'].get(k, (0,))[0] for x in f)) for k in alle]
     summe = st.median(sum(t for k, (_, _, t) in x['zeilen'].items() if not nur or k[0] == nur)/x['bilder']/masse for x in f)
     return sorted(zeilen, key=lambda x: (-x[2], x[0], x[1])), summe
+
+
+def gezeichnet(fenster):
+    """{Pruefsumme eines Durchgangs, der zeichnet: (Zeichnungen je Bild, davon mit einem Mesh-Programm)}, None steht fuer alle zusammen. Median ueber die Fenster wie sonst. {} = die Bruecke
+    war aelter und sagte es nicht."""
+    f = [x['p'] for x in fenster if x['p'].get('gezeichnet')]
+    mitte = lambda zahl: tuple(st.median(zahl(x['gezeichnet'], i)/x['bilder'] for x in f) for i in (0, 1))
+    return {k: mitte(lambda g, i: g.get(k, (0, 0))[i]) for k in {k for x in f for k in x['gezeichnet']}} | {None: mitte(lambda g, i: sum(v[i] for v in g.values()))} if f else {}
 
 
 def strecke(bilder, fest, zaehlt):
@@ -106,7 +118,7 @@ def rechnen(sammler, bilder, fest=False, zaehlt=()):
     durchgaenge, summe = teil(f, 'p', masse)
     programme, summe_e = teil(f, 'e', masse, 'c')
     return dict(wo=wo, fenster=len(f), bilder=sum(x['p']['bilder'] for x in f), einzeln=sum(x['e']['bilder'] for x in f if x['e']), jedes=f[-1]['jedes'],
-                voll_ms=st.median(voll) if voll else 0., summe_ms=summe, summe_einzeln_ms=summe_e, durchgaenge=durchgaenge, programme=programme, uhr=0 if passt else masse/1000,
+                voll_ms=st.median(voll) if voll else 0., gezeichnet=gezeichnet(f), summe_ms=summe, summe_einzeln_ms=summe_e, durchgaenge=durchgaenge, programme=programme, uhr=0 if passt else masse/1000,
                 fehlen=sum(x['fehlen']+sum(x[t]['voll'] for t in 'pe' if x[t]) for x in f), ohne=sum(x['ohne'] for x in f),
                 arten={a: st.median(sum(t for k, (_, _, t) in x['p']['zeilen'].items() if k[0] == a)/x['p']['bilder']/masse for x in f) for a in ART})
 
@@ -126,18 +138,25 @@ def wievielte(n):
 
 
 KOPF = ' no  kind                    id        ms a frame    share  times a frame  programs'
+KOPF_ZEICHNUNGEN, ZEICHNUNGEN = '  draws a frame  mesh', '  %13s  %4s'       # mesh: wie viel Prozent davon ein Mesh-Programm haben
 ZEILE = '%3d  %-22s  %-8s  %10.3f  %6.1f %%  %13.2f  %8s'
 REST = '     %-22s  %-8s  %10.3f  %6.1f %%'
 
 
-def liste(zeilen, summe, was):
-    """Die teuersten Zeilen, darunter der Rest und die Summe."""
-    z, prozent = [KOPF, '-'*len(KOPF)], 100/summe if summe else 0
+def zeichnungen(menge, mesh):
+    """('123', '45 %'): so viele Zeichnungen je Bild, und so viele davon mit einem Mesh-Programm"""
+    return ('%.*f' % (menge < 10, menge), '%d %%' % round(100*mesh/menge)) if menge else ('-', '-')
+
+
+def liste(zeilen, summe, was, oft=()):
+    """Die teuersten Zeilen, darunter der Rest und die Summe. `oft`: gezeichnet()."""
+    kopf, prozent = KOPF+KOPF_ZEICHNUNGEN*bool(oft), 100/summe if summe else 0
+    z = [kopf, '-'*len(kopf)]
     oben = [x for x in zeilen if x[2] > 0][:ZEILEN]
     for i, (art, wer, ms, mal, programme) in enumerate(oben, 1):
         # Ein Durchgang, der zeichnet, geht nach seinen Zielen (die hintere Haelfte der Pruefsumme ist dann leer), nur ein einzelner Effekt ueber das ganze Bild nach seinem Programm
         name = 'draw, one effect' if art == 'd' and wer & 0xffffffff else ART[art]
-        z.append(ZEILE % (i, name, kurz(wer), ms, ms*prozent, mal, programme or '-'))
+        z.append(ZEILE % (i, name, kurz(wer), ms, ms*prozent, mal, programme or '-')+(ZEICHNUNGEN % zeichnungen(*oft.get(wer if art == 'd' else '', (0, 0))) if oft else ''))
     rest = max(summe-sum(x[2] for x in oben), 0)
     return z+[REST % ('the other '+str(len(zeilen)-len(oben)), '', rest, rest*prozent), REST % (was, '', summe, 100 if summe else 0)]
 
@@ -165,6 +184,9 @@ def text(t, s):
         z.append('The graphics chip is busy for %.1f ms a frame. The passes below are %.1f ms, %d %% of that%s.' % (
             t['voll_ms'], t['summe_ms'], hat, '. It is more than all, because two queues run side by side' if hat > 100 else ', the rest is the time between them%s and showing the picture' % (', MetalFX'*(s.get('upscaler') == 'MetalFX'))))
     z.append('By kind: '+', '.join('%s %.1f' % (ART[a], ms) for a, ms in t['arten'].items())+' ms.')
+    if t['gezeichnet']:
+        menge, mesh = t['gezeichnet'][None]
+        z.append('Draws: %d a frame, %d of them with a mesh program%s.' % (menge, mesh, ' (%d %%)' % round(100*mesh/menge) if menge else ''))
     if t['fehlen'] or t['ohne']:
         z.append('Without a time: %d passes and %d orders.' % (t['fehlen'], t['ohne']))
     if t['uhr']:
@@ -173,7 +195,9 @@ def text(t, s):
           '"-" is work of its own or of no program.', '',
           '1. Passes, as they run in the game. A pass goes by its first program, one that draws goes by the size and the number of its targets.',
           '   The programs of a pass run side by side, so only the whole pass has a time. Where one compute pass ends and the next begins depends on how busy',
-          '   the chip is. To compare compute with another Mac, take its sum above and part 2.', '', *liste(t['durchgaenge'], t['summe_ms'], 'all passes')]
+          '   the chip is. To compare compute with another Mac, take its sum above and part 2.',
+          *['   Draws are those the chip was given; one that takes its numbers from memory counts as often as it may draw. An M1 or M2 has no hardware of its own for mesh programs.']*bool(t['gezeichnet']),
+          '', *liste(t['durchgaenge'], t['summe_ms'], 'all passes', t['gezeichnet'])]
     if t['programme']:
         z += ['', '2. Compute programs, each on its own, from every %s frame.' % wievielte(t['jedes']),
               '   Nothing runs side by side there, so together they take much longer than in the game. Compare a program with the same one on another Mac.', '',

@@ -418,10 +418,11 @@ OBJC
 clang -Wall -Wno-unused-function -Wno-unused-variable -Wno-unguarded-availability-new -Wno-format -Wno-objc-protocol-method-implementation -Wno-incompatible-pointer-types \
     -fobjc-arc -mmacosx-version-min=26.0 -framework Foundation -framework Metal "$tmp/check.m" -o "$tmp/check"
 export WINMAC_M4_RESID_WARTEN=5 WINMAC_M4_FLUG=1 WINMAC_M4_NOTBREMSE=6 WINMAC_M4_WEITER=5 WINMAC_M4_NEW_QUEUE_TEST=9000
-run() { "$tmp/check" 2> "$tmp/said" || { tail -n 20 "$tmp/said"; rm -f "$tmp/said"; exit 1; }; rm -f "$tmp/said"; }
+# env, and not `A=1 run`: this shell keeps what stands in front of a function for the calls after it.
+run() { env "$@" "$tmp/check" 2> "$tmp/said" || { tail -n 20 "$tmp/said"; rm -f "$tmp/said"; exit 1; }; rm -f "$tmp/said"; }
 run
-WINMAC_M4_NEW_QUEUE=2 run
-WINMAC_M4_NEW_QUEUE=2 WINMAC_M4_HANDOFF_GATE=2 run
-WINMAC_M4_NEW_QUEUE=2 WINMAC_M4_HANDOFF_GATE=2 WINMAC_M4_TURNS=1 run
-WINMAC_M4_NEW_QUEUE=2 WINMAC_M4_HANDOFF_GATE=2 WINMAC_M4_TURNS=2 run
-WINMAC_M4_HANDOFF_GATE=2 run
+run WINMAC_M4_NEW_QUEUE=2
+run WINMAC_M4_NEW_QUEUE=2 WINMAC_M4_HANDOFF_GATE=2
+run WINMAC_M4_NEW_QUEUE=2 WINMAC_M4_HANDOFF_GATE=2 WINMAC_M4_TURNS=1
+run WINMAC_M4_NEW_QUEUE=2 WINMAC_M4_HANDOFF_GATE=2 WINMAC_M4_TURNS=2
+run WINMAC_M4_HANDOFF_GATE=2

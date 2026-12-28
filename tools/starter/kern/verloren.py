@@ -31,6 +31,8 @@ class Verloren:
                                            minute=minute, words='', marks=''))
             return
         m = KOPF.search(z)
+        if m and b' err_dump=#0(' in z:     # Der hintere Teil einer Abgabe, der nie lief (NIE_GELAUFEN). Er hat dieselbe Nummer wie der, der hing
+            return
         if m:       # Die Zeile vor den Worten. Eine Bruecke von frueher hat nur sie
             zeichnen, rechnen, cs, rs = (int(x) for x in m.groups()[:4])
             self.dazu(m[5], m[6], 'words', '%d drawing passes, %d computing passes; %d drawing programs, %d computing programs' % (zeichnen, rechnen, rs, cs))

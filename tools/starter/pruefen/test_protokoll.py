@@ -699,6 +699,15 @@ class Teilen(MitLauf):
         '[winmac-hang] order of submission 161460 (main queue): every pass had ended: all 9 have the mark at their end; the longest was pass 5 (compute, 30 programs, the first 00000000000000cc, the last of the first 64 00000000000000dd) with 130.26 ms',
         '[winmac-hang] order of submission 161460 (main queue): the longest step from one mark to the next is 130.26 ms, with 0 marks missing in it')
 
+    def test_ein_teil_der_nie_lief_sagt_nichts_ueber_den_der_hing(self):
+        """Eine Abgabe kann aus mehreren Teilen mit derselben Nummer bestehen. Haengt der vordere, laesst macOS den hinteren nicht mehr rechnen, und die Bruecke schreibt fuer ihn nur die Kopfzeile"""
+        v = verloren.Verloren()
+        for z in (*self.BRUECKE[:5], self.BRUECKE[6].replace('161342', '161340'),
+                  '[winmac-m4-slow-cb] serial=161340 status=ERR(1) err_dump=#0(header-only,cap=16) prof=none final=1 split=1 gpu_ms=0.00 words=40 done_serial=161339 inflight=3 encs(render=1,comp=0)'
+                  ' pipes(cs=0,cs_ovf=0,rs=1,rs_ovf=0) last_cs=0x0(dxil=0000000000000000) last_rs=0x2(dxil=00000000000000bb) submission=161340 queue=main ind_splits=0'):
+            v.zeile(z.encode())
+        self.assertEqual([(a['submission'], a['reason'], a['words'][:59]) for a in v.auftraege], [(161340, 'hang', '4 drawing passes with 16 calls, 5 computing passes with 223')])
+
     def test_die_meldung_sagt_selbst_was_hing(self):
         """Eine kam ohne ihre Datei an (Issue 52). Dann soll wenigstens dastehen, welcher Auftrag es war, warum er endete, was er tat und wo die Karte stand"""
         run = self.lauf(bilder=1000)

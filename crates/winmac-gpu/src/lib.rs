@@ -119,6 +119,8 @@ pub mod title_programs;
 pub mod title_events;
 #[cfg(windows)]
 pub mod external;
+#[cfg(windows)]
+pub mod fault_report;
 pub mod fence;
 // mac: `WINMAC_FILE_CACHE_LEAN`: what the title streams does not stay in
 // macOS's file cache, nor do our own files; the switch is plain std, so its

@@ -84,10 +84,11 @@ another slot, so the loader redirects those loads (`winmac-loader::tls`).
 (`winmac-loader::crash`). Threads that fault together report one after
 the other. Behind the frames each report says which thread it was, whether
 a breakpoint has the shape of a pool without a free element, and for every
-address in the registers where it lies and what happened to that memory
-lately (released, loaded over), then what memory the host refused
-(`winmac-loader::details`). It names addresses, sizes, times and states,
-never what is in the title's memory.
+address in the registers where it lies, what happened to that memory
+lately (released, loaded over) and whether the GPU can reach it; then what
+memory the host refused, and how loading, streamed memory and pictures
+stood (`winmac-loader::details`). It names addresses, sizes, times and
+states, never what is in the title's memory.
 
 `winmac census` shows this classification without running anything (it
 does not map title DLLs; `winmac run` without `--execute` does).

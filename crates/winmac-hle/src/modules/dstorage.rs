@@ -526,10 +526,40 @@ struct Job {
 // SAFETY: as for `Lane`.
 unsafe impl Send for Job {}
 
+static SCHEDULER: OnceLock<Option<Scheduler>> = OnceLock::new();
+
+/// mac: for a crash report ([`winmac_loader::Witness`]): how loading stands. Waits for nobody and starts nothing.
+pub fn stands() -> Vec<String> {
+    let mut said = Vec::new();
+    if let Some(scheduler) = SCHEDULER.get().and_then(Option::as_ref) {
+        let lanes = match scheduler.lanes.try_lock() {
+            Ok(lanes) => Some(lanes),
+            Err(std::sync::TryLockError::Poisoned(e)) => Some(e.into_inner()),
+            Err(std::sync::TryLockError::WouldBlock) => None,
+        };
+        said.push(lanes.map_or("loading: busy right now".into(), |lanes| {
+            let sum = |n: fn(&Lane) -> usize| lanes.lanes.values().map(n).sum::<usize>();
+            format!(
+                "loading: {} requests ready, {} running, {} not submitted, {} held for the title's Submit, {} failed since the start",
+                sum(|l| l.reads.len()),
+                sum(|l| l.running.len()),
+                sum(|l| l.unsubmitted.len()),
+                sum(|l| l.held.len()),
+                FAILED.load(Ordering::Relaxed),
+            )
+        }));
+    }
+    let n = AUTO_SUBMITS.load(Ordering::Relaxed);
+    if n != 0 {
+        let ago = winmac_loader::recent::now().saturating_sub(AUTO_SUBMITTED.load(Ordering::Relaxed));
+        said.push(format!("loading: {n} times a half full queue submitted itself, the last {ago} ms ago"));
+    }
+    said
+}
+
 /// The scheduler, with its workers started on first use; `None` if not
 /// even one worker could start.
 fn scheduler() -> Option<&'static Scheduler> {
-    static SCHEDULER: OnceLock<Option<Scheduler>> = OnceLock::new();
     static STARTED: std::sync::Once = std::sync::Once::new();
     let scheduler = SCHEDULER
         .get_or_init(|| {
@@ -657,6 +687,9 @@ fn work(scheduler: &'static Scheduler) {
             }
             // mac: for a crash report.
             winmac_loader::recent::note(if result.is_ok() { What::Loaded } else { What::NotLoaded }, at, len);
+        }
+        if result.is_err() {
+            FAILED.fetch_add(1, Ordering::Relaxed);
         }
         lanes = scheduler.lock();
         lanes.finish(&job, result);
@@ -1250,6 +1283,7 @@ fn queue(this: QueueRef, command: Command) {
         scheduler.work.notify_all();
         let held = lanes.lanes.get(&id).map_or(0, |l| l.held.len());
         let n = AUTO_SUBMITS.fetch_add(1, Ordering::Relaxed) + 1;
+        AUTO_SUBMITTED.store(winmac_loader::recent::now(), Ordering::Relaxed);
         if n.is_power_of_two() {
             tracing::info!(
                 n,
@@ -1736,8 +1770,11 @@ fn source_name(request: &Request) -> &str {
     &unsafe { &*request.source.cast::<Instance<File>>() }.state.path
 }
 
-/// Queues that submitted themselves, half full (diagnostics).
+/// Queues that submitted themselves, half full (diagnostics), and when one last did.
 static AUTO_SUBMITS: AtomicU32 = AtomicU32::new(0);
+static AUTO_SUBMITTED: AtomicU64 = AtomicU64::new(0);
+/// Requests that failed (each is in the log, of which a long run keeps only its two ends).
+static FAILED: AtomicU64 = AtomicU64::new(0);
 
 /// Milliseconds a page list naming page 0 is read again for.
 const LATE_LIST_TRIES: u32 = 8;
@@ -2057,6 +2094,13 @@ mod tests {
         assert_eq!(result(array, 1), S_OK);
         assert_eq!(buffers[2], contents[100..116]);
         assert_eq!(buffers[3], contents[..16]);
+
+        // What a crash report has of it (other tests load meanwhile): it is asked at any time, and the failures are counted.
+        let said = std::iter::repeat_with(stands).find(|s| !s[0].contains("busy right now")).unwrap();
+        let failed = said[0].strip_prefix("loading: ").and_then(|s| s.strip_suffix(" failed since the start")?.rsplit(' ').next()?.parse().ok());
+        assert!(failed.is_some_and(|n: u64| n >= 2), "{said:?}");
+        let _held = SCHEDULER.get().unwrap().as_ref().unwrap().lanes.lock();
+        assert_eq!(stands()[0], "loading: busy right now");
     }
 
     #[test]

@@ -598,6 +598,9 @@ pub fn run(
     crate::prompts::install(image.base(), image.info());
     winmac_loader::report_crashes();
     winmac_loader::log_crashes_to(temp.with_file_name("crashes.log"));
+    // mac: what the report on a fault says of the layers above the loader.
+    winmac_loader::call_witness(winmac_loader::Witness { at: winmac_gpu::fault_report::at, state: winmac_gpu::fault_report::state });
+    winmac_loader::call_witness(winmac_loader::Witness { at: |_| None, state: winmac_hle::modules::dstorage::stands });
     winmac_hle::runtime::use_console_timers();
     if guard_lookup {
         winmac_loader::probe_guard::watch();

@@ -757,6 +757,8 @@ struct Step {
     committed: bool,
     inflight: Option<Arc<InflightCommit>>,
     idle: Option<std::time::Instant>,
+    /// When it last went back to the system ([`known_at`]).
+    gone: Option<std::time::Instant>,
 }
 
 struct State {
@@ -897,6 +899,26 @@ impl State {
         let off = address.checked_sub(self.base)?;
         let page = (off / PAGE) as u32;
         (page < self.pages).then_some(page)
+    }
+
+    /// [`known_at`] for an address of the arena.
+    fn known_at(&self, address: usize) -> Option<String> {
+        let page = self.page_of(address)?;
+        let slot = (address - self.address(page)) / SLOT;
+        let block = self.blocks.range(..=page).next_back().filter(|&(&first, b)| page - first < self.block_span(*b));
+        let rests = || self.resting.iter().any(|&(first, _, pages)| (first..first + pages).contains(&page));
+        let held = match (self.small.get(&page), block) {
+            (Some(s), _) if s.used >> slot & 1 != 0 => "handed out",
+            (Some(s), _) if s.resting >> slot & 1 != 0 => "given back while it was still loaded",
+            (None, Some((&first, b))) if page - first < b.committed => "handed out",
+            (None, Some(_)) => "behind the end of what was handed out",
+            (None, None) if rests() => "given back while it was still loaded",
+            _ => "not handed out",
+        };
+        let step = &self.steps[(page / STEP_PAGES) as usize];
+        let state = if step.committed { "" } else { ", its step is not committed" };
+        let gone = step.gone.map_or(String::new(), |t| format!(", the step last went back to the system {} ms ago", t.elapsed().as_millis()));
+        Some(format!("streamed memory, {held}{state}{gone}"))
     }
 
     /// Whether a storage read still writes the block's exact `committed` pages
@@ -1126,7 +1148,7 @@ impl State {
                 continue;
             }
             let was_idle = self.steps[step].idle.is_some();
-            self.steps[step] = Step::default();
+            self.steps[step] = Step { gone: Some(std::time::Instant::now()), ..Step::default() };
             empty[half_idx] = empty[half_idx].saturating_sub(1);
             if was_idle {
                 IDLE_STEPS.fetch_sub(1, Relaxed);
@@ -1603,9 +1625,42 @@ fn add(i: usize, n: u64) {
     FRAME[i].fetch_add(n, Relaxed);
 }
 
+/// Hand-outs refused since the start: for the title's budget, for room.
+static REFUSED_SO_FAR: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
+
+/// mac: for a fault's report ([`crate::fault_report`]): what the allocator holds the memory at `address` for, if it is its own.
+pub(crate) fn known_at(address: usize) -> Option<String> {
+    if !in_arena(address, 1) {
+        return None;
+    }
+    let Some(state) = crate::fault_report::free(STATE.try_lock()) else { return Some("streamed memory (busy right now)".into()) };
+    let said = state.as_ref()?.known_at(address)?;
+    let reads = crate::fault_report::free(READS.try_lock());
+    let read = reads.is_some_and(|r| r.iter().any(|&(at, n)| address.wrapping_sub(at) < n));
+    Some(if read { format!("{said}, a loading request for it is on its way") } else { said })
+}
+
+/// mac: likewise, how the allocator stands. The counters are the title's, read without its lock.
+pub(crate) fn stands() -> Option<String> {
+    if ARENA[1].load(Relaxed) == 0 {
+        return None;
+    }
+    let mb = |b: u64| b >> 20;
+    let (used, budget) = title_use();
+    let [refused, no_room] = [0, 1].map(|i| REFUSED_SO_FAR[i].load(Relaxed));
+    Some(format!(
+        "streamed memory: {} of {} MB in use, {} MB committed; refused since the start {refused} for the budget and {no_room} for room; {} broken invariants",
+        mb(used),
+        mb(budget),
+        mb(COMMITTED.load(Relaxed)),
+        BREACHES.load(Relaxed)
+    ))
+}
+
 /// A hand-out of `bytes` refused for the reason `i` ([`REFUSED_BUDGET`] or
 /// [`REFUSED_ROOM`]): counted, and its bytes summed.
 fn refuse(i: usize, bytes: u64) {
+    REFUSED_SO_FAR[usize::from(i != REFUSED_BUDGET)].fetch_add(1, Relaxed);
     add(i, 1);
     add(if i == REFUSED_BUDGET { REFUSED_BUDGET_BYTES } else { REFUSED_ROOM_BYTES }, bytes);
 }
@@ -2159,6 +2214,11 @@ fn in_window_b(at: usize) -> Option<usize> {
     (b != 0).then(|| b + (at - ARENA[0].load(Relaxed)))
 }
 
+/// mac: [`in_window_b`] for any address.
+pub(crate) fn second_address(at: usize) -> Option<usize> {
+    if in_arena(at, 1) { in_window_b(at) } else { None }
+}
+
 /// mac: the Metal buffers whose pages the committed steps of the GPU's half
 /// show, by the step's address.
 static HEAPS: Mutex<BTreeMap<usize, crate::alias::MetalPhysicalHeap>> = Mutex::new(BTreeMap::new());
@@ -2438,6 +2498,45 @@ mod tests {
         assert!(unsafe { alloc_map_locked(d.as_mut_ptr(), Locked::of(title)) });
         assert_eq!(destination(&d, 0), half, "free again once the read is done");
         assert_eq!(BREACHES.load(Relaxed), 0);
+        *state() = None;
+        ARENA[1].store(0, Relaxed);
+    }
+
+    /// What a fault's report says of an address in the arena, from its hand-out until its step has gone.
+    #[test]
+    fn a_report_says_what_streamed_memory_is_held_for() {
+        let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
+        let (title, base) = arena(8 << 20);
+        let half = base + (512 << 20);
+        let known = |at: usize| known_at(at).unwrap();
+        assert_eq!((known_at(base - 1), known_at(base + (1 << 30))), (None, None), "not the arena's");
+        assert_eq!(known(half), "streamed memory, not handed out, its step is not committed");
+        let mut m = map(&[8 << 10], &[1 << 20]);
+        // SAFETY: a map of the title's shape, ours.
+        assert!(unsafe { alloc_map_locked(m.as_mut_ptr(), Locked::of(title)) });
+        let small = destination(&m, 0);
+        assert_eq!((known(small).as_str(), known(small + 0x1fff).as_str()), ("streamed memory, handed out", "streamed memory, handed out"));
+        assert_eq!(known(small + 0x2000), "streamed memory, not handed out");
+        assert_eq!((known(half + 0xf_ffff).as_str(), known(half + (1 << 20)).as_str()), ("streamed memory, handed out", "streamed memory, not handed out"));
+        read_enqueued(half + 4096, 4096);
+        assert_eq!(known(half + 4096), "streamed memory, handed out, a loading request for it is on its way");
+        // SAFETY: as above.
+        unsafe { free_map_locked(m.as_mut_ptr(), Locked::of(title)) };
+        assert_eq!(known(half), "streamed memory, given back while it was still loaded");
+        read_finished(half + 4096, 4096);
+        state().as_mut().unwrap().settle();
+        assert_eq!(known(half), "streamed memory, not handed out");
+        state().as_mut().unwrap().reap(Instant::now() + Duration::from_secs(1));
+        assert!(known(half).starts_with("streamed memory, not handed out, its step is not committed, the step last went back to the system "));
+        let before = REFUSED_SO_FAR[0].load(Relaxed);
+        let mut over = map(&[], &[9 << 20]);
+        // SAFETY: as above.
+        assert!(!unsafe { alloc_map_locked(over.as_mut_ptr(), Locked::of(title)) });
+        assert_eq!(REFUSED_SO_FAR[0].load(Relaxed), before + 1);
+        // While another thread has the allocator, a report does not wait for it.
+        let held = state();
+        assert_eq!(std::thread::spawn(move || known_at(half)).join().unwrap().unwrap(), "streamed memory (busy right now)");
+        drop(held);
         *state() = None;
         ARENA[1].store(0, Relaxed);
     }

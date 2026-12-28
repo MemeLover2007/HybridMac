@@ -2903,6 +2903,17 @@ pub(crate) fn wraps_in(at: usize, len: usize) -> Vec<(usize, usize)> {
     map.range(..at + len).filter(|&(&s, w)| s + w.len > at).map(|(&s, w)| (s, w.len)).collect()
 }
 
+/// mac: for a fault's report ([`crate::fault_report`]): whether the GPU can reach the title address `va` (`None`: the tables
+/// are in use right now). It can where a buffer over it is resident, and one of the title's own pages is from its first use on.
+/// A view of a physical section counts as reached: the section may be resident for another view.
+pub(crate) fn gpu_reaches(va: usize) -> Option<bool> {
+    let (wraps, spans) = (crate::fault_report::free(WRAPS.try_read())?, crate::fault_report::free(SPANS.try_read())?);
+    let holds = |at: usize, w: &Wrap| va.wrapping_sub(at) < w.len;
+    let unused = |w: &Wrap| w.owned && w.is_lazy_unresident() && w.backing.as_ref().is_none_or(|b| b.is_lazy_step());
+    let wrapped = wraps.range(..=va).next_back().is_some_and(|(&at, w)| holds(at, w) && !unused(w));
+    Some(wrapped || spans.iter().any(|(&(at, _), w)| holds(at, w)))
+}
+
 /// mac (`crate::pager`): whether the wrap that starts at `at` is one, and
 /// its buffer still not resident (nothing has handed it to GPU work).
 pub(crate) fn step_waits(at: usize) -> bool {
@@ -4560,6 +4571,44 @@ mod tests {
                 )
             })
             .collect()
+    }
+
+    /// What a fault's report says of an address (`crate::fault_report`): a step of the title's memory is within the GPU's reach
+    /// once something has used it, and while the tables are in use the report does not wait for them.
+    #[test]
+    fn a_fault_report_says_whether_the_gpu_can_reach_an_address() {
+        const AT: usize = 0x5e57_0000_0000;
+        const LEN: usize = 0x1_0000;
+        let wrap = |owned, lazy| Wrap {
+            len: LEN,
+            handle: 0,
+            base_offset: 0,
+            gpu: 0,
+            id: None,
+            wrap_id: 0,
+            owned,
+            touched: AtomicBool::new(false),
+            lazy: AtomicBool::new(lazy),
+            backing: None,
+            census_gpu_noted: AtomicBool::new(false),
+        };
+        let table = || WRAPS.write().unwrap_or_else(|e| e.into_inner());
+        // A step nothing has used, one in use, a view of a physical section.
+        table().extend([(AT, wrap(true, true)), (AT + LEN, wrap(true, false)), (AT + 2 * LEN, wrap(false, false))]);
+        // Other tests have the table for moments.
+        let reached = |at| std::iter::repeat_with(|| gpu_reaches(at)).flatten().next().unwrap();
+        assert_eq!([AT - 1, AT, AT + LEN - 1].map(reached), [false; 3]);
+        assert_eq!([AT + LEN, AT + 2 * LEN - 1, AT + 2 * LEN, AT + 3 * LEN - 1].map(reached), [true; 4]);
+        assert!(!reached(AT + 3 * LEN));
+        let said = |at| crate::fault_report::at(at).unwrap();
+        let known = |at| std::iter::repeat_with(|| said(at)).find(|t| !t.contains("busy right now")).unwrap();
+        assert_eq!((known(AT).as_str(), known(AT + LEN).as_str()), ("the GPU cannot reach it", "the GPU can reach it"));
+        let mut held = table();
+        assert_eq!(said(AT), "whether the GPU can reach it is not known (busy right now)");
+        held.retain(|at, _| !(AT..AT + 3 * LEN).contains(at));
+        drop(held);
+        let stands = crate::fault_report::state();
+        assert!(stands[0].starts_with("pictures: ") && stands[0].ends_with(" command buffers of the GPU ended in an error"), "{stands:?}");
     }
 
     /// The views of one unmap are joined into runs.

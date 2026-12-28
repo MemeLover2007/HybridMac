@@ -109,7 +109,7 @@ pub(crate) fn anti_lag(told: crate::anti_lag::Told) {
 /// command buffers ended in an error (with `WINMAC_M4_ERHOLUNG`, behind that
 /// word, which: [`recovery`]).
 static COMPLETED: AtomicU64 = AtomicU64::new(0);
-static ERRORS: [AtomicU64; recovery::WORDS] = [const { AtomicU64::new(0) }; recovery::WORDS];
+pub(crate) static ERRORS: [AtomicU64; recovery::WORDS] = [const { AtomicU64::new(0) }; recovery::WORDS];
 /// The GPU's time running command buffers, summed (ns; the library adds).
 static GPU_NS: AtomicU64 = AtomicU64::new(0);
 
@@ -745,6 +745,12 @@ static SUBMIT_ALL_NS: AtomicU64 = AtomicU64::new(0);
 
 /// When the last frame was presented, in nanoseconds since [`epoch`] (0: none yet).
 static LAST_PRESENT_NS: AtomicU64 = AtomicU64::new(0);
+
+/// How long ago that was.
+pub(crate) fn since_present() -> Option<Duration> {
+    let last = LAST_PRESENT_NS.load(Ordering::Relaxed);
+    (last != 0).then(|| epoch().elapsed().saturating_sub(Duration::from_nanos(last)))
+}
 
 fn epoch() -> Instant {
     static EPOCH: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();

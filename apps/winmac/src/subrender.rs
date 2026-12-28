@@ -204,7 +204,7 @@ unsafe extern "C" {
 // the slot and the kind on the stack, returns the cell in rax and keeps
 // every other register and the flags; the two that clear keep the flags
 // themselves, the others stand before a `test` or a `cmp`.
-// ARM64EC: the same text, assembled as an x86-64 object (tools/macos/arm64ec/stubs.py).
+// ARM64EC: the same text, assembled as an x86-64 object (tools/macos/arm64ec/subrender.s).
 #[cfg(target_arch = "x86_64")]
 std::arch::global_asm!(
     "

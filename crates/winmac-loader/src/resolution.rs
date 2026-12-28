@@ -463,6 +463,7 @@ mod plane {
     pub static ASKED: OnceLock<Asked> = OnceLock::new();
 
     /// Called by the title's output block with its settings in `rsi`: keeps every register the block may still read.
+    #[cfg(target_arch = "x86_64")]
     #[unsafe(naked)]
     pub unsafe extern "system" fn enter() {
         core::arch::naked_asm!(
@@ -493,6 +494,62 @@ mod plane {
             "ret",
             write = sym write,
         )
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    pub(super) fn enter_addr() -> u64 {
+        enter as *const () as u64
+    }
+
+    /// ARM64EC: emits the x86-64 register-saving stub into executable memory so the title's x86-64 output block
+    /// passes `rsi` and preserves volatile registers before entering `write` through its entry thunk.
+    #[cfg(not(target_arch = "x86_64"))]
+    pub(super) fn enter_addr() -> u64 {
+        use windows_sys::Win32::System::Memory::{MEM_COMMIT, MEM_RESERVE, PAGE_EXECUTE_READ, PAGE_READWRITE, VirtualAlloc, VirtualProtect};
+
+        static CODE: OnceLock<u64> = OnceLock::new();
+        *CODE.get_or_init(|| {
+            let write_fn: unsafe extern "system" fn(*mut u8) = write;
+            let write_addr = (write_fn as *const () as u64).to_le_bytes();
+            let mut stub = [
+                0x41, 0x50, // push r8
+                0x41, 0x51, // push r9
+                0x41, 0x52, // push r10
+                0x41, 0x53, // push r11
+                0x48, 0x81, 0xEC, 0x88, 0x00, 0x00, 0x00, // sub rsp, 0x88
+                0x0F, 0x29, 0x44, 0x24, 0x20, // movaps [rsp + 0x20], xmm0
+                0x0F, 0x29, 0x4C, 0x24, 0x30, // movaps [rsp + 0x30], xmm1
+                0x0F, 0x29, 0x54, 0x24, 0x40, // movaps [rsp + 0x40], xmm2
+                0x0F, 0x29, 0x5C, 0x24, 0x50, // movaps [rsp + 0x50], xmm3
+                0x0F, 0x29, 0x64, 0x24, 0x60, // movaps [rsp + 0x60], xmm4
+                0x0F, 0x29, 0x6C, 0x24, 0x70, // movaps [rsp + 0x70], xmm5
+                0x48, 0x89, 0xF1, // mov rcx, rsi
+                0x48, 0xB8, 0, 0, 0, 0, 0, 0, 0, 0, // mov rax, write
+                0xFF, 0xD0, // call rax
+                0x0F, 0x28, 0x44, 0x24, 0x20, // movaps xmm0, [rsp + 0x20]
+                0x0F, 0x28, 0x4C, 0x24, 0x30, // movaps xmm1, [rsp + 0x30]
+                0x0F, 0x28, 0x54, 0x24, 0x40, // movaps xmm2, [rsp + 0x40]
+                0x0F, 0x28, 0x5C, 0x24, 0x50, // movaps xmm3, [rsp + 0x50]
+                0x0F, 0x28, 0x64, 0x24, 0x60, // movaps xmm4, [rsp + 0x60]
+                0x0F, 0x28, 0x6C, 0x24, 0x70, // movaps xmm5, [rsp + 0x70]
+                0x48, 0x81, 0xC4, 0x88, 0x00, 0x00, 0x00, // add rsp, 0x88
+                0x41, 0x5B, // pop r11
+                0x41, 0x5A, // pop r10
+                0x41, 0x59, // pop r9
+                0x41, 0x58, // pop r8
+                0xC3, // ret
+            ];
+            stub[50..58].copy_from_slice(&write_addr);
+            // SAFETY: allocates a private page, writes complete x86-64 stub bytes, then marks it RX.
+            unsafe {
+                let mem = VirtualAlloc(std::ptr::null(), stub.len(), MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE).cast::<u8>();
+                assert!(!mem.is_null(), "VirtualAlloc failed for plane::enter stub");
+                std::ptr::copy_nonoverlapping(stub.as_ptr(), mem, stub.len());
+                let mut old = 0;
+                assert_ne!(VirtualProtect(mem.cast(), stub.len(), PAGE_EXECUTE_READ, &mut old), 0);
+                mem as u64
+            }
+        })
     }
 
     /// Writes the output size into the title's settings and says yes to its second plane.
@@ -616,7 +673,7 @@ pub fn patch_with_plane(base: u64, info: &ImageInfo, width: u32, height: u32, ta
     sites.extend(room);
     let asked = plane::Asked { size: [width, height], at: [b.width_field, b.height_field], plane };
     plane::ASKED.set(asked).map_err(|_| "asked for twice")?;
-    sites[0].2 = calling_code(table.output.0, b, plane::enter as *const () as u64);
+    sites[0].2 = calling_code(table.output.0, b, plane::enter_addr());
     place(base, &sites)?;
     Ok(bytes >> 20)
 }

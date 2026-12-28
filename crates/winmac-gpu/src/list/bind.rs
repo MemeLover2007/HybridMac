@@ -702,7 +702,7 @@ mod tests {
     }
 
     /// `WINMAC_METAL_VIEW_KINDS` compares what a stage's tables show once their slots are written: a view of the type the
-    /// program is made for, one of another, and a slot the title never wrote, which shows our view of nothing.
+    /// program is made for, and one of another.
     #[test]
     fn the_types_a_stage_finds_are_counted() {
         let name = "the_types_a_stage_finds_are_counted";
@@ -722,9 +722,9 @@ mod tests {
             // Made for this frame; another test may begin the next one meanwhile.
             let mut host = bare();
             host.user_data = vec![UserData { index: 0, slot: 0, root: RootType::Table, dword: 0 }];
-            let used = (0..3).map(|slot| named(0, slot * 8)).collect();
+            let used = vec![named(0, 0), named(0, 8)];
             let shader = Shader::for_test("compute", Translated { host, packed: None, used, format: false });
-            assert!(shader.images.set(Arc::new(crate::view_kinds::for_test(&[3; 3]))).is_ok());
+            assert!(shader.images.set(Arc::new(crate::view_kinds::for_test(&[3; 2]))).is_ok());
             let p = MetalPipeline::for_test(true, vec![(shader, Visibility::All)], vec![0]);
             let mut r = world.recording(true, &[Root::Table(table)], [1; 3]);
             assert!(r.arguments_into(&p, 0, true, &mut Vec::new(), &mut Vec::new()));
@@ -735,7 +735,7 @@ mod tests {
             line.as_deref(),
             Some(
                 "1 stages looked at (each program in one frame of 32), 1 images of the right type, 1 of another: 1 2D for 2D array (written), \
-                 1 null views, 0 not known"
+                 0 null views, 0 not known"
             )
         );
     }

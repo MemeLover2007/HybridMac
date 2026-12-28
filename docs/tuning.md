@@ -259,7 +259,8 @@ Some switches for the graphics chip depend on which one it is. HybridMac's windo
 | `WINMAC_HAIR_ATOMIC64` | not set | `1` | `1` | Whether hair, leaves and fences are drawn with an instruction of the chip instead of locks |
 | `WINMAC_M4_HANDOFF_GATE` | `2` | `2` | `2` | Whether the queues of the chip wait there for each other, or get their work only when what it waits for is done (section 6) |
 
-A chip that HybridMac does not know gets what an M5 gets, but the locks for hair. Shaders that are ready stay valid with every value.
+A chip that HybridMac does not know gets what an M5 gets, but the locks for hair. Shaders that are ready stay valid with every value, except that "Make native" makes those for hair once more
+when `WINMAC_HAIR_ATOMIC64` changes.
 
 ### Memory with two addresses (`WINMAC_M4_VIS_ALIAS`)
 

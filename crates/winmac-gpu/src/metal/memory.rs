@@ -2743,6 +2743,10 @@ pub(crate) fn wrap_mach_vm_slice(at: usize, len: usize, section: Arc<MachVmSecti
     if super::metal().is_none() || len == 0 {
         return;
     }
+    if super::given::on() {
+        // (Which buffers show these pages, and where, is known only once each is made.)
+        super::given::distrust("mapped pages whose buffers are made late", 0);
+    }
     let sid = section.id();
     alias_pool_census_note_mapped(CensusKey::MachVm(sid), base_offset, len);
     let sb = section.slice_bytes();

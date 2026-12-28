@@ -1802,6 +1802,7 @@ static id<MTLFence> nq_fence;
 static id<MTLSharedEvent> nq_vor, nq_nach;          // one signalled by the main queue only, one by the second queue only: their values rise in order
 static u64 nq_vor_n, nq_nach_n;                     // values given out. This line and the next one: under submit_lock
 static int nq_offen, nq_block_jetzt;                // the main queue has not waited for nq_nach_n yet; m4_commit_cb gets a block: its place in nq_b + 1
+static int nq_hier;                                 // the blocks of this submission go to the main queue, as with 2 (ray-start.h, "cut"). Under submit_lock
 static os_unfair_lock nq_lock = OS_UNFAIR_LOCK_INIT;
 static u64 nq_haupt;                                // newest number the main queue has finished
 static struct { u64 serie, wert, nr, seit; int offen, platz; } nq_b[64];   // blocks, with the number of their submission and the value of nq_nach behind them. offen: 1 open, 2 its report is here. The rest: nq_nachsehen()
@@ -15164,7 +15165,7 @@ static void nq_haupt_meldet(void) API_AVAILABLE(macos(26.0))
 static void nq_block_ab(id<MTL4CommandAllocator> al, id<MTL4CommandBuffer> cb, id<MTLBuffer> keep_scratch, id<MTLBuffer> keep_tlab, id<MTLBuffer> keep_rt,
                         NSMutableArray *keep_arr, int prof_slot, int bb_slot) API_AVAILABLE(macos(26.0))
 {
-    const int p = nq_schalter() == 1 ? nq_platz(last_serial + 1, nq_nach_n + 1) : -1;
+    const int p = nq_schalter() == 1 && !nq_hier ? nq_platz(last_serial + 1, nq_nach_n + 1) : -1;
     nq_z_block++;
     if (p < 0) {
         nq_haupt_wartet();
@@ -15379,7 +15380,8 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
         const int use_qbar = m4_use_queue_barrier();
         const int tbdr_ov = m4_tbdr_overlap_on() && !use_qbar;
         const int blit_ov = m4_blit_overlap_on();
-        const int rt_mega = m4_rt_batch_mega_on();
+        const int rt_alone = (rs_bits & TR_NO_BATCH) != 0;              // ray-start.h
+        const int rt_mega = !rt_alone && m4_rt_batch_mega_on();
         const int tlas_end_enc = m4_tlas_end_enc_on();
         const int clamp_hoist = m4_clamp_hoist_on();
         const int clamp_hoist_diag = m4_clamp_hoist_diag_on();
@@ -15388,10 +15390,10 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
         const int fsr4_pack_opt = m4_fsr4_pack_opt_on();
         const int early_comp_opt = m4_early_compute_opt_val() > 0;
         const int shadow_band_clamp = m4_shadow_band_clamp_on();
-        const int rt_batch_v2 = m4_rt_batch_v2_on();
+        const int rt_batch_v2 = !rt_alone && m4_rt_batch_v2_on();
         const int blit_elide = m4_blit_elide_on();
         const int root_tlab_dedup = m4_root_tlab_dedup_on();
-        const int lazy_bar = m4_lazy_barrier_on();
+        const int lazy_bar = !(rs_bits & TR_NO_LAZY) && m4_lazy_barrier_on();
         const int tbdr_r2r = m4_tbdr_r2r_on() && tbdr_ov;
         const int fast_submit = m4_fast_submit_on();
         const int tex_blit_ov = m4_tex_blit_ov_on();
@@ -15399,14 +15401,15 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
         const int rt_refit_vtx = m4_rt_refit_vtx_on();
         const int blit_cap = (blit_elide || tex_blit_ov) ? 128 : 32;
         int m4_c_last_no_auto = 0;
-        const unsigned nb_ph = nb_phase & ~((rs_bits & TR_ONE_QUEUE ? 4u : 0) | (rs_bits & TR_ONE_ENCODER ? 1u : 0) | (rs_bits & TR_NO_CHAIN ? 2u : 0));
-        struct nb_lauf nb_l = { .an = !use_qbar && !clear_compute && m4_fence_as ? nb_schalter() : 0, .tops = lazy_bar && (nb_ph & 2) ? nb_tops_an() : 0 };
+        const unsigned nb_ph = nb_phase & ~((rs_bits & TR_ONE_QUEUE && !(rs_bits & TR_CUT) ? 4u : 0) | (rs_bits & TR_ONE_ENCODER ? 1u : 0) | (rs_bits & TR_NO_CHAIN ? 2u : 0));
+        struct nb_lauf nb_l = { .an = !use_qbar && !clear_compute && m4_fence_as ? (nb_schalter() && rs_bits & TR_STRICT ? 2 : nb_schalter()) : 0, .tops = lazy_bar && (nb_ph & 2) ? nb_tops_an() : 0 };
         tr_rebuild = (rs_bits & TR_REBUILD) != 0;
         nb_l.eigen = nb_l.an && (nb_ph & 1) && !atomic_load(&nb_zeichen);
         const int nb_aktiv = nb_l.an || nb_l.tops;
         int nb_enc = 0, nb_ziel = 0, nb_muss = 1, nb_oben = 0;
         const u64 *nb_g = NULL;
         const int nq_an = nb_l.eigen && nq_da && (nb_ph & 4);
+        nq_hier = (rs_bits & TR_CUT) != 0;
         int nq_im = 0;
         if (!nq_an) nq_haupt_wartet();
         int m4_c_bar_pending = 0;
@@ -15477,7 +15480,7 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
                 MTLStages _cst = m4_c_used ? m4_c_used : M4_COMP_STAGES; \
                 if (use_qbar) { if (m4_c_used) m4_queue_dirty |= m4_c_used; } \
                 else if (nb_enc) { \
-                    [ce4 updateFence:(nq_im ? nq_fence : m4_fence_as) afterEncoderStages:m4_compute_stages(_cst)]; \
+                    [ce4 updateFence:(nq_im && !nq_hier ? nq_fence : m4_fence_as) afterEncoderStages:m4_compute_stages(_cst)]; \
                     nb_enc = 0; nb.offen = 1; nb.z_abs++; \
                     if (m4_alias == 3) va_c |= va_vor; \
                     if (tbdr_ov) { m4_r_comp_synced = 0; M4_TBDR_RESET(); } \
@@ -15632,7 +15635,8 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
                         m4_queue_dirty = 0; \
                     } \
                 } else if (nq_im) { \
-                    [ce4 waitForFence:nq_fence beforeEncoderStages:M4_COMP_STAGES]; \
+                    if (!nq_hier) [ce4 waitForFence:nq_fence beforeEncoderStages:M4_COMP_STAGES]; \
+                    else { [ce4 waitForFence:m4_fence beforeEncoderStages:M4_COMP_STAGES]; [ce4 waitForFence:m4_fence_as beforeEncoderStages:M4_COMP_STAGES]; } \
                     if (m4_alias == 3) VA_BLOCK(); \
                     else if (m4_alias) { va_c = 1; VA_ANFANG(); va_c = 1; } /* on the second queue: it says nothing about the work on the main one */ \
                     nb_enc = 1; \
@@ -16961,7 +16965,7 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
                                     if (prof_slot >= 0) { prof_c_ops++; prof_c_other++; }
                                     m4_c_dirty |= MTLStageDispatch;
                                     m4_c_used |= MTLStageDispatch;
-                                    if (lazy_bar)
+                                    if (m4_lazy_barrier_on())          // "nolazy" is about the title's barriers: the one below is for programs only
                                         m4_c_bar_pending = 1;
                                     else if (!(fsr4_pack_opt && at + len < a->words && (w[at + len] & 0xffff) == K_BARRIER))
                                         M4_C_BARRIER(MTLStageDispatch);
@@ -18658,11 +18662,11 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
                 M4_COMPUTE;
                 M4_FLUSH_PENDING_BAR();
                 u64 sout_hi = o[4] + 12 * dthreads;
-                int s_alias = rt_batch_v2 && (sout_hi < o[4] || dsrc == dout || m4_buf_aliasable(dsrc) || m4_buf_aliasable(dout));
+                int s_alias = (rt_batch_v2 || rt_alone) && (sout_hi < o[4] || dsrc == dout || m4_buf_aliasable(dsrc) || m4_buf_aliasable(dout));
                 int rtp_ok = (!rt_batch_v2 || m4_c_wave_kind != M4_WAVE_RT_PREP) ||
                              (!s_alias && !m4_rtp_job_conflicts(m4_rtp_w, m4_rtp_wn, m4_rtp_r, m4_rtp_rn,
                                                                 o[3], o[4], sout_hi, o[1], 0, 0));
-                int join = rtp_ok && serial_compute == 3 && (rt_batch_mode() & RT_BATCH_DECODE) &&
+                int join = rtp_ok && !(rt_alone && s_alias) && serial_compute == 3 && (rt_batch_mode() & RT_BATCH_DECODE) &&
                     dlimit && dsrc != dout && dthreads <= UINT32_MAX / 3 &&
                     rt_continue(&rt_run, at, len, o[0], o[3], o[4], 12 * dthreads) && (m4_c_dirty == MTLStageDispatch);
                 if (!join) {
@@ -19117,13 +19121,13 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
                 M4_FLUSH_PENDING_BAR();
                 u64 ps0 = g[0], ps1 = pib ? g[4] : 0, ps2 = g[9] ? g[9] : 0;
                 u64 pout_lo = o[1] + o[2] + 36 * o[3], pout_hi = pout_lo + 36 * ptriangles;
-                int p_alias = rt_batch_v2 && (pout_hi < pout_lo || ps0 == o[0] || ps1 == o[0] || ps2 == o[0] ||
+                int p_alias = (rt_batch_v2 || rt_alone) && (pout_hi < pout_lo || ps0 == o[0] || ps1 == o[0] || ps2 == o[0] ||
                     m4_buf_aliasable(pvb) || m4_buf_aliasable(pib) || m4_buf_aliasable(ppool) || (g[9] && m4_buf_aliasable(OBJ(g[9]))));
                 int p_nsrc = 1 + (ps1 != 0) + (ps2 != 0);
                 int rtp_ok = (!rt_batch_v2 || m4_c_wave_kind != M4_WAVE_RT_PREP) ||
                              (!p_alias && !m4_rtp_job_conflicts(m4_rtp_w, m4_rtp_wn, m4_rtp_r, m4_rtp_rn,
                                                                 o[0], pout_lo, pout_hi, ps0, ps1, ps2));
-                int join = rtp_ok && serial_compute == 3 && (rt_batch_mode() & RT_BATCH_COPY) &&
+                int join = rtp_ok && !(rt_alone && p_alias) && serial_compute == 3 && (rt_batch_mode() & RT_BATCH_COPY) &&
                     !pgone && g[0] != o[0] && g[4] != o[0] && g[9] != o[0] &&
                     o[2] <= UINT32_MAX && o[3] <= UINT32_MAX && ptriangles <= UINT32_MAX &&
                     o[2] + 36 * (o[3] + ptriangles) <= UINT32_MAX && o[1] < ppool.length &&

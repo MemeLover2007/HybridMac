@@ -21,12 +21,21 @@
 //   option       every barrier has the option, as with WINMAC_M4_VIS_ALIAS=1. For a run with 3, where hardly any has it
 //   nooption     every barrier stays where it is, but none has the option. Memory with two addresses may then show old bytes, so pictures can be wrong
 //   onequeue     ray tracing structures are built on the main queue, in an encoder of their own
+//   cut          the same, but in an order of their own, as on the second queue: it begins when all before it is done, and what comes behind it waits for its end. An order that is lost with the rays in it
+//                takes no structures with it then. Needs WINMAC_M4_RT_QUEUE2, without which there are no such cuts
 //   oneencoder   the same, and everything behind them waits for them
 //   nochain      every call of the title's gets its builds in a block of its own, with its barriers between them (WINMAC_M4_RT_KETTE and WINMAC_M4_RT_TOPS off)
 //   rebuild      a structure that would be refitted is built anew in its place, if it has the room. Costs time
+//   strict       every compute encoder behind a build waits for it, whatever it does, as with WINMAC_M4_RT_NEBEN=2. Implies nochain, but for the top levels
+//   nobatch      every copy and every decoding of positions is a program of its own (WINMAC_M4_RT_BATCH_MEGA and WINMAC_M4_RT_BATCH_V2 off)
+//   nolazy       a barrier of the title's goes to the GPU where the title has it, not only when something comes behind it (WINMAC_M4_LAZY_BARRIER off)
+//   turns        an order goes to the main queue when the one before it is done, noturns: at once (WINMAC_M4_TURNS, handoff-gate.h)
+//   calm         all of them that only add waiting to how structures are built: onequeue+cut+strict+nochain+nobatch+nolazy+rebuild
+// But for "nooption", "noturns" and a "start" below that of WINMAC_M4_RAY_START none of them takes away a wait that anything needs. What an earlier way has built stays, and the next one goes on with it.
 // Their order is another one in every round, so that what a loss leaves behind does not always meet the same way. The first way stays in to the end. Another one is out once it has lost three orders
 // (WINMAC_M4_TRIAL_OUT, 0: never). Time counts only while rays are traced, and not in the two seconds behind a loss.
-enum { RS_BITS = 7, RS_MOST = 5, TR_NO_OPTION = 8, TR_ONE_QUEUE = 16, TR_ONE_ENCODER = 32, TR_START = 64, TR_NO_CHAIN = 128, TR_REBUILD = 256, TR_OPTION = 512, TR_WAYS = 12 };
+enum { RS_BITS = 7, RS_MOST = 5, TR_NO_OPTION = 8, TR_ONE_QUEUE = 16, TR_ONE_ENCODER = 32, TR_START = 64, TR_NO_CHAIN = 128, TR_REBUILD = 256, TR_OPTION = 512, TR_CUT = 1024, TR_STRICT = 2048,
+       TR_NO_BATCH = 4096, TR_NO_LAZY = 8192, TR_TURNS = 16384, TR_NO_TURNS = 32768, TR_WAYS = 12 };
 
 static int rs_set(void)
 {
@@ -41,6 +50,7 @@ static int rs_set(void)
 }
 
 static void hf_sag(const char *form, ...) __attribute__((format(printf, 1, 2)));
+static void hg_turns_set(int on);                   // handoff-gate.h
 // ---- the ways in turns. Everything here under submit_lock, but for what is atomic ----
 static struct tr_way {
     char name[48];
@@ -74,13 +84,15 @@ static void tr_read(void)
     static const struct { const char *name; unsigned bits; } words[] = {
         { "asis", 0 }, { "start0", TR_START }, { "start1", TR_START | 1 }, { "start2", TR_START | 2 }, { "start3", TR_START | 3 }, { "start4", TR_START | 4 },
         { "start5", TR_START | 5 }, { "option", TR_OPTION }, { "nooption", TR_NO_OPTION }, { "onequeue", TR_ONE_QUEUE }, { "oneencoder", TR_ONE_QUEUE | TR_ONE_ENCODER },
-        { "nochain", TR_NO_CHAIN }, { "rebuild", TR_REBUILD },
+        { "cut", TR_ONE_QUEUE | TR_CUT }, { "nochain", TR_NO_CHAIN }, { "rebuild", TR_REBUILD }, { "strict", TR_STRICT }, { "nobatch", TR_NO_BATCH }, { "nolazy", TR_NO_LAZY },
+        { "turns", TR_TURNS }, { "noturns", TR_NO_TURNS }, { "calm", TR_ONE_QUEUE | TR_CUT | TR_STRICT | TR_NO_CHAIN | TR_NO_BATCH | TR_NO_LAZY | TR_REBUILD },
     };
     char text[512];
     snprintf(text, sizeof text, "%s", getenv("WINMAC_M4_TRIAL"));
     char *list = strchr(text, ':'), *next = NULL;
     const double seconds = atof(text);
     int bad = !list || !(seconds >= 1 && seconds <= 3600);
+    unsigned all = 0;
     for (char *one = bad ? NULL : strtok_r(list + 1, ",", &next); one && !bad; one = strtok_r(NULL, ",", &next)) {
         if (tr_n == TR_WAYS) { bad = 1; break; }
         struct tr_way *const way = &tr_ways[tr_n++];
@@ -91,6 +103,8 @@ static void tr_read(void)
             for (size_t i = 0; i < sizeof words / sizeof *words; i++) if (!strcmp(word, words[i].name)) { way->bits |= words[i].bits; known = 1; }
             if (!known) bad = 1;
         }
+        if (way->bits & TR_TURNS && way->bits & TR_NO_TURNS) bad = 1;
+        all |= way->bits;
     }
     if (bad || !tr_n) {
         tr_n = 0;
@@ -101,6 +115,9 @@ static void tr_read(void)
     for (int i = 0; i < tr_n; i++) tr_order[i] = i;
     tr_dice = (uint32_t)(now_ns() >> 10);
     hf_sag("[winmac-trial] %d ways in turns of %g s, the first one is %s. The order of the rounds behind the first comes from %u\n", tr_n, seconds, tr_ways[0].name, tr_dice);
+    if (all & TR_CUT && !nq_da) hf_sag("[winmac-trial] \"cut\" and \"calm\" need WINMAC_M4_RT_QUEUE2: structures are built on the main queue then, but in no order of their own\n");
+    const char *const gate = getenv("WINMAC_M4_HANDOFF_GATE");
+    if (all & TR_TURNS && !(gate && atoi(gate) >= 2)) hf_sag("[winmac-trial] \"turns\" needs WINMAC_M4_HANDOFF_GATE=2: it changes nothing here\n");
 }
 static void tr_table(void)
 {
@@ -115,6 +132,13 @@ static void tr_table(void)
                way->first, i && tr_out() && lost >= tr_out() ? " | out" : "");
     }
 }
+static void tr_turns(unsigned bits)                 // whether orders take turns from here on: as the way says, or as WINMAC_M4_TURNS does
+{
+    static int usual = -1, is;
+    if (usual < 0) { const char *e = getenv("WINMAC_M4_TURNS"); is = usual = e && atoi(e) > 0; }
+    const int now = bits & TR_NO_TURNS ? 0 : bits & TR_TURNS ? 1 : usual;
+    if (now != is) hg_turns_set(is = now);
+}
 // Once for every submission, as it is begun: the bits of the way it goes.
 static unsigned tr_begin(u64 submission)
 {
@@ -124,6 +148,7 @@ static unsigned tr_begin(u64 submission)
         tr_table();
         hf_sag("[winmac-trial] rays are switched off since the last loss, so the trial ends here\n");
         tr_n = 0;
+        tr_turns(0);
         return (unsigned)rs_set();
     }
     const u64 now = now_ns(), step = tr_seen ? now - tr_seen : 0;
@@ -150,6 +175,7 @@ static unsigned tr_begin(u64 submission)
     atomic_store_explicit(&tr_of[submission & 1023].into, tr_turn, memory_order_relaxed);
     atomic_store_explicit(&tr_of[submission & 1023].submission, submission, memory_order_release);
     const unsigned bits = tr_ways[tr_at].bits;
+    tr_turns(bits);
     return bits & TR_START ? bits : (bits & ~(unsigned)RS_BITS) | (unsigned)rs_set();
 }
 // Such a program is about to be encoded.

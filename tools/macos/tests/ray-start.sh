@@ -5,7 +5,7 @@ set -eu
 root="$(cd "$(dirname "$0")/../../.." && pwd)"
 bridge="$root/tools/macos/metal-bridge.sh"
 tmp="$(mktemp -d "${TMPDIR:-/tmp}/winmac-ray-start.XXXXXX")"
-trap 'rm -f "$tmp/check.m" "$tmp/check"; rmdir "$tmp"' EXIT
+trap 'rm -f "$tmp"/check* "$tmp"/order* "$tmp"/batch*; rmdir "$tmp"' EXIT
 
 {
     cat <<'OBJC'
@@ -16,6 +16,7 @@ trap 'rm -f "$tmp/check.m" "$tmp/check"; rmdir "$tmp"' EXIT
 #include <stdatomic.h>
 typedef unsigned long long u64;
 static u64 now = 1000000000000ull;
+static int nq_da = 1;
 static u64 now_ns(void) { return now; }
 static _Atomic int hf_ohne_strahlen;
 static const char *er_name(long code) { return code == 3 ? "hang" : NULL; }
@@ -112,6 +113,8 @@ static int right_behind(void)
     }
     return 0;
 }
+static int turns_set = -1, turns_n;                 // what the trial told handoff-gate.h last, and how often
+static void hg_turns_set(int on) { turns_set = on; turns_n++; }
 static uint32_t dice = 7;
 static uint32_t any(uint32_t below) { dice = dice * 1664525 + 1013904223; return (dice >> 8) % below; }
 
@@ -212,3 +215,464 @@ unset WINMAC_M4_RAY_START WINMAC_M4_TRIAL WINMAC_M4_TRIAL_OUT
 WINMAC_M4_TRIAL=2:asis,start1,nooption "$tmp/check" trial
 WINMAC_M4_TRIAL=2:asis,option+start5,start1+nochain "$tmp/check" ways
 for bad in 5 0:asis 5:asis,nonsense 5:start9 x:asis; do WINMAC_M4_TRIAL=$bad "$tmp/check" bad; done
+
+# The ways that change where structures are built: the bridge's own text once more, from the levers to the queues, with encoders, fences, events and queues that only write down what they are told. From that
+# follows what the GPU must have ended before each encoder begins, and that is compared.
+{
+    cat <<'OBJC'
+#import <Foundation/Foundation.h>
+#import <Metal/Metal.h>
+#include <assert.h>
+#include <os/lock.h>
+#include <stdatomic.h>
+typedef unsigned long long u64;
+#undef API_AVAILABLE
+#define API_AVAILABLE(...)
+static int nq_schalter(void) { return 1; }
+static int nb_schalter(void) { return 1; }
+static int nb_tops_an(void) { return 1; }
+static int m4_rt_batch_mega_on(void) { return 1; }
+static int m4_rt_batch_v2_on(void) { return 1; }
+static int m4_lazy_barrier_on(void) { return 1; }
+static u64 last_serial;
+static uint32_t dice = 7;
+static uint32_t any(uint32_t below) { dice = dice * 1664525 + 1013904223; return (dice >> 8) % below; }
+
+// ---- what is written down ----
+enum { MOST = 640, SET = MOST / 64 };
+typedef struct { u64 w[SET]; } set;                 // of encoders
+static void put(set *s, int i) { s->w[i / 64] |= 1ull << i % 64; }
+static int has(const set *s, int i) { return s->w[i / 64] >> i % 64 & 1; }
+static void join(set *s, const set *t) { for (int i = 0; i < SET; i++) s->w[i] |= t->w[i]; }
+@interface Fence : NSObject { @public set done[2]; } @end                      // by queue: a fence holds only within one
+@implementation Fence @end
+@interface Event : NSObject { @public set done[256]; int given[256]; u64 most; } @end
+@implementation Event @end
+@interface Queue : NSObject { @public set got, before; int number; } @end      // all it got so far with what came before that; what an order it gets now has to wait for
+@implementation Queue @end
+@interface Encoder : NSObject { @public int number; NSMutableArray<Fence *> *waits, *tells; } @end
+static int encoders;
+@implementation Encoder
+- (instancetype)init { if ((self = [super init])) { waits = [NSMutableArray new]; tells = [NSMutableArray new]; number = encoders++; assert(number < MOST); } return self; }
+- (void)waitForFence:(Fence *)f beforeEncoderStages:(MTLStages)b { assert(f && b); [waits addObject:f]; }
+- (void)updateFence:(Fence *)f afterEncoderStages:(MTLStages)a { assert(f && a); [tells addObject:f]; }
+- (void)barrierAfterEncoderStages:(MTLStages)a beforeEncoderStages:(MTLStages)b visibilityOptions:(MTL4VisibilityOptions)v { (void)a; (void)b; (void)v; }
+- (void)barrierAfterQueueStages:(MTLStages)a beforeStages:(MTLStages)b visibilityOptions:(MTL4VisibilityOptions)v { (void)a; (void)b; (void)v; assert(0); }
+- (void)setArgumentTable:(id)t { (void)t; }
+- (void)endEncoding { }
+@end
+@interface Order : NSObject { @public NSMutableArray<Encoder *> *all; int ended; } @end
+@implementation Order
+- (instancetype)init { if ((self = [super init])) all = [NSMutableArray new]; return self; }
+- (Encoder *)computeCommandEncoder { assert(!ended); Encoder *const e = [Encoder new]; [all addObject:e]; return e; }
+- (void)endCommandBuffer { ended = 1; }
+- (void)beginCommandBufferWithAllocator:(id)a { (void)a; }
+@end
+static set before[MOST];                            // of an encoder: all that has ended when it begins
+static int order_of[MOST], queue_of[MOST], orders;
+static Queue *m4_queue, *second;
+static Event *m4_handoff_event;
+static u64 m4_handoff_val;
+static int m4_need_wait_m3;
+static uint8_t nh_mine_nach[256];
+static void hg_wait(Queue *q, Event *e, u64 v) { assert(v && v < 256 && e->given[v]); join(&q->before, &e->done[v]); }       // told already, or it would never come
+static void hg_tell(Queue *q, Event *e, u64 v)
+{
+    assert(v == e->most + 1 && v < 256);
+    e->most = v; e->given[v] = 1;
+    e->done[v] = q->got;
+    join(&e->done[v], &q->before);
+}
+OBJC
+    sed -n '/^\/\/ ---- begin schlange_kopf.inc.m/,/^\/\/ ---- end schlange_kopf.inc.m/p' "$bridge" | sed '/^static int nq_schalter(void)$/,/^}$/d; s/id<MTL4CommandQueue> nq_queue/Queue *nq_queue/; s/id<MTLFence>/Fence */; s/id<MTLSharedEvent> nq_vor, nq_nach/Event *nq_vor, *nq_nach/'
+    cat <<'OBJC'
+static void m4_note_completed_serial(u64 serial) { (void)serial; }
+static Fence *m4_fence, *m4_fence_comp, *m4_fence_r[2], *m4_fence_as;
+static void m4_commit_cb(id al, Order *o, u64 serial, int is_final, int fsr4, id scratch, id tlab, id rt, int unres, NSMutableArray *keep, int prof, int bb)
+{
+    (void)al; (void)serial; (void)is_final; (void)fsr4; (void)scratch; (void)tlab; (void)rt; (void)unres; (void)keep; (void)prof; (void)bb;
+    Queue *const q = nq_block_jetzt ? second : m4_queue;
+    nq_block_jetzt = 0;
+    assert(o->ended == 1);
+    o->ended = 2;
+    const set at_start = q->before;
+    for (Encoder *e in o->all) {
+        const int n = e->number;
+        before[n] = at_start; order_of[n] = orders; queue_of[n] = q->number;
+        for (Fence *f in e->waits) join(&before[n], &f->done[q->number]);
+        set with = before[n];
+        put(&with, n);
+        for (Fence *f in e->tells) join(&f->done[q->number], &with);
+        join(&q->got, &with);
+    }
+    orders++;
+}
+OBJC
+    sed -n '/^\/\/ ---- begin schlange.inc.m/,/^\/\/ ---- end schlange.inc.m/p' "$bridge" | sed 's/id<MTL4CommandAllocator>/id/; s/id<MTL4CommandBuffer>/Order */; s/id<MTLBuffer>/id/g'
+    sed -n '/^enum { RS_BITS = /,/ TR_WAYS = /p' "$root/tools/metal/bridge/ray-start.h"
+    cat <<'OBJC'
+enum { NB_BAU = 1, NB_LAUF = 2, NB_AUS = 4, NB_MUSS = 8, M4_WAVE_NONE = 0 };
+static struct { int offen, voll, n; u64 z_abs, z_frei, z_warte[5], z_teil; } nb;
+struct nb_lauf { int an, eigen, tops, grund; };
+static struct { u64 z_wer[64]; } kt_d;
+static void kt_weg(void) { }
+static unsigned nb_phase = 7;
+static _Atomic int nb_zeichen, enc_compute;
+static uint32_t m4_cb_bb_ring;
+static u64 m4_pres_val, m4_pres_done_val, m4_q4_pres_waited;
+struct bb { u64 pres_val, pres_done_val, q4_pres_waited, words; int is_split, n_render, n_comp_enc; };
+static struct bb m4_cb_bb[64];
+static MTLStages m4_queue_dirty;
+#define gc_close(place) (void)(place)
+#define op_close(place) (void)(place)
+#define GL_CLOSE(place) (void)(place)
+#define m4_prof_acquire() -1
+#define M4_PROF_OFF -1
+#define m4_compute_stages(some) (some)
+#define M4_TBDR_RESET() do { } while (0)
+#define M4_RESET_COMPUTE_CACHE() do { } while (0)
+#define m4_acquire_pair(al, cb) do { *(al) = nil; *(cb) = [Order new]; } while (0)
+#define RS_FRESH() do { } while (0)
+#define VA_GEWARTET() do { } while (0)
+#define VA_BLOCK() do { } while (0)
+#define VA_ANFANG() do { } while (0)
+#define VA_ZAEHLE(place, vis) do { } while (0)
+#define M4_END_RENDER do { } while (0)
+static _Atomic u64 m4_lazy_bar_elided_n;
+OBJC
+    # The macros without what is only for time marks
+    sed -n '/^#define M4_END_COMPUTE do {/,/^        } while (0)$/p; /^#define M4_COMPUTE do {/,/^        } while (0)$/p; /^#define NQ_ENDE(/,/^        } while (0)$/p; /^#define NQ_TEILEN(/,/^        } while (0)$/p; /^#define NQ_BEGINN(/,/^        } while (0)$/p' "$bridge" |
+        sed '/if (prof_slot >= 0.*{ \\$/,/^                } \\$/d; /^            prof_c_/d; s/^\(.*\)uint8_t _nb_a.*$/            (void)0; \\/; /prof_c_orig_pipe = _nb_o/d; s/^                u64 _nb_o.*$/                (void)0; \\/'
+    cat <<'OBJC'
+// A stream: B a build, C a copy of positions for one, D a program that traces no rays, R one that does, P a pass that draws, ";" the end of a submission. ways: of each submission. free: the chain lets
+// copies go without a wait (kt_frei), and here none of them ever needs one.
+static int op_encoder[MOST], op_submission[MOST], ops;
+static char op_kind[MOST];
+static void run(const char *s, const unsigned *ways)
+{
+    encoders = orders = ops = 0;
+    memset(before, 0, sizeof before);
+    memset(&nb, 0, sizeof nb);
+    m4_queue = [Queue new]; second = [Queue new]; second->number = 1;
+    nq_queue = second; nq_da = 1; nq_offen = nq_block_jetzt = nq_hier = 0; nq_vor_n = nq_nach_n = 0; memset(nq_b, 0, sizeof nq_b);
+    nq_vor = [Event new]; nq_nach = [Event new]; nq_fence = [Fence new];
+    m4_fence = [Fence new]; m4_fence_comp = [Fence new]; m4_fence_r[0] = [Fence new]; m4_fence_r[1] = [Fence new]; m4_fence_as = [Fence new];
+    last_serial = 0;
+    for (int submission = 0; *s; submission++) {
+        const unsigned rs_bits = ways[submission];
+        const int use_qbar = 0, tbdr_ov = 0, m4_alias = 3, clear_compute = 0;
+        const MTLStages M4_COMP_STAGES = MTLStageDispatch | MTLStageBlit | MTLStageAccelerationStructure;
+        const MTL4VisibilityOptions M4_VIS = MTL4VisibilityOptionDevice;
+        Order *m4_cb = [Order new];
+        id m4_al = nil, scratch = nil, tlab = nil, rt_scratch = nil, m4_arg_c = nil;
+        NSMutableArray *cb_retain = nil;
+        Encoder *ce4 = nil;
+        struct { u64 words; } args = { 0 }, *a = &args;
+        struct bb bb = { 0 };
+        MTLStages m4_c_dirty = 0, m4_c_used = 0, va_ohne = 0;
+        int prof_slot = -1, prof_mode = 0, cb_had_fsr4 = 0, ok = 1, m4_r_comp_synced = 0, so_offen = 0, so_fi = 0, m4_c_bar_pending = 0, m4_ind_bar = 0;
+        int va_c = 0, va_r = 0, va_nb = 0, va_vor = 0, m4_as_seen_n = 0, m4_as_read_n = 0, m4_rt_sz_n = 0, m4_as_blas_dirty = 0, m4_as_tlas_dirty = 0, m4_as_tlas_src_n = 0, m4_bw_n = 0, m4_br_n = 0;
+        u64 m4_bw_bloom = 0, m4_br_bloom = 0, so_bis = 0, kind = 0, at = 0;
+        int m4_rtp_wn = 0, m4_rtp_rn = 0, m4_uav_wn = 0, cur_uav_clr_mode = 0, m4_c_wave_kind = 0;
+OBJC
+    sed -n '/^        const int rt_alone = /p; /^        const int rt_mega = /p; /^        const int rt_batch_v2 = /p; /^        const int lazy_bar = /p; /^        const unsigned nb_ph = /,/^        if (!nq_an) nq_haupt_wartet();/p' "$bridge" |
+        sed '/tr_rebuild = /d; /const u64 \*nb_g = /d; s/, nb_oben = 0//'
+    cat <<'OBJC'
+        assert(rt_mega == !(rs_bits & TR_NO_BATCH) && rt_batch_v2 == rt_mega && rt_alone == !rt_mega && lazy_bar == !(rs_bits & TR_NO_LAZY));
+        assert(nb_l.an == (rs_bits & TR_STRICT ? 2 : 1) && nb_l.tops == (lazy_bar && !(rs_bits & TR_NO_CHAIN)) && nb_l.eigen == !(rs_bits & TR_ONE_ENCODER));
+        assert(nq_an == (nb_l.eigen && (!(rs_bits & TR_ONE_QUEUE) || rs_bits & TR_CUT)));
+        const int chain = nb_l.eigen && nb_l.an == 1 && !(rs_bits & TR_NO_CHAIN);
+        for (; *s && *s != ';'; s++) {
+            const char c = *s;
+            if (c == 'P') {                         // K_PASS: what the bridge does there with all stages, but for its programs
+                M4_END_COMPUTE;
+                Encoder *const e = [Encoder new];
+                [m4_cb->all addObject:e];
+                [e waitForFence:m4_fence beforeEncoderStages:MTLStageVertex];
+                if (nb.offen && !nb_l.eigen) [e waitForFence:m4_fence_as beforeEncoderStages:MTLStageVertex];
+                [e updateFence:m4_fence afterEncoderStages:MTLStageFragment];
+                bb.n_render++;
+                op_encoder[ops] = e->number;
+            } else {                                // what nb_befehl() says to it
+                const int nb_r = c == 'B' ? NB_BAU | NB_MUSS : c == 'R' ? NB_MUSS : c == 'C' ? (chain ? 0 : NB_MUSS) : 0;
+                (void)kind;
+OBJC
+    sed -n '/^                    nb_ziel = nb_l.eigen && (nb_r & NB_BAU);/,/^                    if (!nb_muss && nb_l.an == 2)/p' "$bridge"
+    cat <<'OBJC'
+                M4_COMPUTE;
+                m4_c_dirty |= MTLStageDispatch; m4_c_used |= MTLStageDispatch;
+                op_encoder[ops] = ce4->number;
+            }
+            op_kind[ops] = c; op_submission[ops++] = submission;
+            assert(ops < MOST);
+        }
+        M4_END_COMPUTE;
+        [m4_cb endCommandBuffer];
+        // The last order of a submission: when it has ended, the memory of all of it is given back. Blocks on the second queue have a book of their own for that (nq_melde).
+        const set at_start = m4_queue->before;
+        for (int i = 0; i < ops; i++) if (op_submission[i] == submission && op_kind[i] == 'B' && order_of[op_encoder[i]] < orders && nq_hier && nq_an) assert(has(&at_start, op_encoder[i]));
+        m4_commit_cb(m4_al, m4_cb, ++last_serial, 1, 0, nil, nil, nil, 0, nil, -1, 0);
+        if (*s) s++;
+        (void)m4_r_comp_synced; (void)va_r; (void)va_c; (void)va_ohne; (void)va_vor; (void)m4_c_dirty; (void)m4_as_seen_n; (void)m4_as_read_n; (void)m4_rt_sz_n; (void)m4_as_blas_dirty; (void)m4_as_tlas_dirty;
+        (void)m4_as_tlas_src_n; (void)m4_bw_n; (void)m4_br_n; (void)m4_bw_bloom; (void)m4_br_bloom; (void)m4_rtp_wn; (void)m4_rtp_rn; (void)m4_uav_wn; (void)cur_uav_clr_mode; (void)m4_c_wave_kind; (void)so_fi;
+        (void)m4_ind_bar; (void)M4_VIS; (void)nb_aktiv; (void)nq_im; (void)bb;
+    }
+}
+static int after(int i, int j) { return has(&before[op_encoder[j]], op_encoder[i]); }          // the j-th begins when the i-th has ended
+int main(void)
+{
+    @autoreleasepool {
+        static const unsigned calm = TR_ONE_QUEUE | TR_CUT | TR_STRICT | TR_NO_CHAIN | TR_NO_BATCH | TR_NO_LAZY | TR_REBUILD;
+        static const unsigned words[] = { 0, TR_ONE_QUEUE | TR_CUT, TR_STRICT, TR_NO_CHAIN, TR_NO_BATCH | TR_NO_LAZY, TR_ONE_QUEUE, TR_ONE_QUEUE | TR_ONE_ENCODER, calm };
+        enum { WORDS = sizeof words / sizeof *words };
+        static unsigned char was[MOST][MOST];
+        long more[WORDS + 1] = { 0 }, blocks = 0;
+        for (int round = 0; round < 6000; round++) { @autoreleasepool {
+            char s[100];
+            const int n = 8 + (int)any(80);
+            for (int i = 0; i < n; i++) s[i] = "CCBBDDRPP;"[any(10)];
+            s[n] = 0;
+            for (int way = -1; way <= WORDS; way++) {                           // -1: as ever, to compare with; the last: another one for every submission
+                unsigned ways[101];
+                for (int i = 0; i <= n; i++) ways[i] = way < 0 ? 0 : way < WORDS ? words[way] : words[any(WORDS)];
+                run(s, ways);
+                for (int j = 0; j < ops; j++) for (int i = 0; i < j; i++) {
+                    const int a = after(i, j), same = op_encoder[i] == op_encoder[j];
+                    const char x = op_kind[i], y = op_kind[j];
+                    // What must hold whatever the way: a build behind all before it, rays behind all builds, and all that is not a build in its order. (Within one encoder the barriers of the title see to that.)
+                    if (y == 'B' || x != 'B' || y == 'R') if (!a && !same) { printf("%s: %d (%c) does not wait for %d (%c), way %d\n", s, j, y, i, x, way); return 1; }
+                    if (way < 0) was[i][j] = (unsigned char)a;
+                    else if (was[i][j] && !a && !same) { printf("%s: %d (%c) waited for %d (%c), and with way %d it does not\n", s, j, y, i, x, way); return 1; }
+                    else if (a && !was[i][j]) more[way]++;
+                }
+                for (int j = 0; j < ops; j++) {
+                    const unsigned w = ways[op_submission[j]];
+                    const int e = op_encoder[j];
+                    if (op_kind[j] != 'B') { assert(!queue_of[e]); continue; }
+                    assert(queue_of[e] == !(w & TR_ONE_QUEUE));                 // on the second queue, unless the way says otherwise
+                    if (!(w & TR_CUT)) continue;
+                    blocks++;
+                    for (int i = 0; i < ops; i++) if (order_of[op_encoder[i]] == order_of[e]) assert(op_kind[i] == 'B' && op_encoder[i] == e);      // an order of its own, with nothing else in it
+                    for (int i = 0; i < ops; i++) if (i < j ? op_encoder[i] != e : order_of[op_encoder[i]] > order_of[e]) assert(i < j ? after(i, j) : after(j, i));      // and in full order
+                }
+            }
+        } }
+        assert(!more[0] && more[1] > 1000 && more[2] > 1000 && more[WORDS - 1] >= more[1] && blocks > 10000);
+        printf("ok: 6000 made-up streams: no way waits less than asis, also when they take turns; calm adds %ld waits, cut %ld, strict %ld, nochain %ld\n", more[WORDS - 1], more[1], more[2], more[3]);
+    }
+    return 0;
+}
+OBJC
+} > "$tmp/order.m"
+xcrun clang -fobjc-arc -Wall -Wextra -Wno-unused-function -Wno-unused-parameter -Wno-unused-variable -Wno-objc-method-access -Wno-unguarded-availability-new -O1 -framework Foundation -framework Metal "$tmp/order.m" -o "$tmp/order"
+"$tmp/order"
+
+# "nobatch" and "nolazy": the bridge's own text for copies and decodings of positions and for the title's barriers, with an encoder that only writes down its barriers. What waited for what must still do so.
+sed -n '/^static NTSTATUS submit_metal4_impl(/,/^static NTSTATUS submit_metal4(/p' "$bridge" > "$tmp/batch.text"
+{
+    cat <<'OBJC'
+#import <Foundation/Foundation.h>
+#import <Metal/Metal.h>
+#include <assert.h>
+#include <stdatomic.h>
+typedef unsigned long long u64;
+static uint32_t dice = 7;
+static uint32_t any(uint32_t below) { dice = dice * 1664525 + 1013904223; return (dice >> 8) % below; }
+OBJC
+    sed -n '/^#define RT_GEOMETRY_WORDS /p; /^struct m4_blit_rng {/p; /^enum { RT_BATCH_DECODE = /p; /^struct rt_run {/p; /^static inline int rt_continue(/,/^}/p; /^static inline int m4_rtp_job_conflicts(/,/^}/p' "$bridge"
+    sed -n '/^struct rt_decode_args {/p; /^struct rt_decode_batch_job {/,/^};/p; /^struct rt_positions_args {/p; /^struct rt_pos_batch_job {/,/^};/p' "$bridge"
+    grep -o '^    K_[A-Z0-9_]* = [0-9]*' "$bridge" | sed 's/^    \(.*\)$/enum { \1 };/' | sort -u
+    sed -n '/^static int va_spiel(u64 kind)$/,/^}/p; /^static int va_fremd(const u64 \*w)$/,/^}/p; /^static int va_vorbei(/,/^}/p' "$bridge"
+    sed -n '/^enum { RS_BITS = /,/ TR_WAYS = /p' "$root/tools/metal/bridge/ray-start.h"
+    cat <<'OBJC'
+@class Memory;
+typedef Memory *Buffer;
+#define OBJ(handle) ((__bridge Buffer)(void *)(uintptr_t)(handle))
+@interface Memory : NSObject { @public int twice; u64 at; } @property (readonly) NSUInteger length; @property (readonly) u64 gpuAddress; @end
+@implementation Memory - (NSUInteger)length { return 1 << 20; } - (u64)gpuAddress { return at; } @end
+static int m4_buf_aliasable(id b) { return b && ((Memory *)b)->twice; }
+// ---- the encoder: where its barriers are among the commands, for which stages, and whether with the option ----
+enum { MOST = 64 };
+static struct { int at; MTLStages after, before; int option; } bars[MOST * 4];
+static int n_bars, ops;
+static MTLStages stage[MOST];
+@interface Encoder : NSObject @end
+@implementation Encoder
+- (void)barrierAfterEncoderStages:(MTLStages)a beforeEncoderStages:(MTLStages)b visibilityOptions:(MTL4VisibilityOptions)v
+{
+    assert(a && b && n_bars < MOST * 4);
+    bars[n_bars].at = ops; bars[n_bars].after = a; bars[n_bars].before = b; bars[n_bars++].option = (v & MTL4VisibilityOptionResourceAlias) != 0;
+}
+- (void)setComputePipelineState:(id)p { (void)p; }
+- (void)dispatchThreadgroups:(MTLSize)a threadsPerThreadgroup:(MTLSize)b { (void)a; (void)b; }
+@end
+@interface Table : NSObject @end
+@implementation Table - (void)setAddress:(u64)a atIndex:(NSUInteger)i { (void)a; (void)i; } @end
+static int rt_batch_mode(void) { return RT_BATCH_DECODE | RT_BATCH_COPY; }
+static int m4_rt_batch_mega_on(void) { return 1; }
+static int m4_rt_batch_v2_on(void) { return 1; }
+static int m4_lazy_barrier_on(void) { return 1; }
+static NSObject *some;
+#define rt_decode_batch_pipeline(kind) ((void)(kind), some)
+#define rt_decode_pipeline(kind) ((void)(kind), some)
+#define rt_positions_batch_pipeline() some
+#define rt_positions_pipeline() some
+#define m4_tlab_push(...) 4096
+#define m4_inval_arg_c() do { } while (0)
+#define m4_compute_stages(some) (some)
+#define M4_PROF3_SPLIT_NON_TARGET() do { } while (0)
+#define M4_COMPUTE do { } while (0)
+#define M4_RESET_COMPUTE_CACHE() do { } while (0)
+#define VA_ZAEHLE(place, vis) do { } while (0)
+#define MTLGPUAddress u64
+static Buffer rt_ecken_buf;
+static _Atomic u64 m4_rt_prep_conc_n, m4_rt_mega_n, m4_rt_mega_jobs, bar_sent;
+OBJC
+    for name in VA_VIS VA_ERLEDIGT 'VA_ZUSATZ' VA_MEHRERE M4_C_BARRIER_VA M4_C_BARRIER M4_FLUSH_PENDING_BAR VA_SPUELEN VA_WEIT; do
+        sed -n "/^#define $name(.*[^\\\\]\$/p; /^#define $name(.*\\\\\$/,/[^\\\\]\$/p" "$bridge"
+    done
+    cat <<'OBJC'
+static int joined;
+enum { AW_ZEICHEN = 33 };
+static void aw_frei(void) { }
+static void run(const u64 *w, u64 words, unsigned rs_bits, int m4_alias)
+{
+    struct { u64 words; } args = { words }, *a = &args;
+    Encoder *const ce4 = [Encoder new];
+    Table *const m4_arg_c = [Table new];
+    id re4 = nil;
+    const MTLStages M4_COMP_STAGES = MTLStageDispatch | MTLStageBlit | MTLStageAccelerationStructure;
+    const MTL4VisibilityOptions M4_VIS = MTL4VisibilityOptionDevice | (m4_alias ? MTL4VisibilityOptionResourceAlias : 0), disp_vis = MTL4VisibilityOptionDevice;
+    MTLStages m4_c_dirty = 0, m4_c_used = 0, va_ohne = 0;
+    int va_c = 1, va_r = 1, va_b = 1, va_nb = 1, va_vor = 0, va_eigen = 0, so_offen = 0, m4_c_bar_pending = 0, m4_ind_bar = 0, m4_c_last_no_auto = 0, prof_slot = -1;
+    int m4_as_seen_n = 0, m4_as_read_n = 0, m4_rt_sz_n = 0, m4_as_blas_dirty = 0, m4_as_tlas_dirty = 0, m4_as_tlas_src_n = 0, m4_bw_n = 0, m4_br_n = 0, m4_uav_wn = 0, cur_uav_clr_mode = -1;
+    u64 m4_bw_bloom = 0, m4_br_bloom = 0, va_wer[64] = { 0 };
+    struct m4_blit_rng m4_rtp_w[256];
+    u64 m4_rtp_r[512];
+    int m4_rtp_wn = 0, m4_rtp_rn = 0;
+    enum { M4_WAVE_NONE = 0, M4_WAVE_RT_PREP = 1 };
+    int m4_c_wave_kind = M4_WAVE_NONE;
+    const int serial_compute = 3;
+    id tlab = nil; uint8_t *tlab_ptr = NULL; u64 tlab_used = 0, tlab_cap = 0;
+    u64 prof_c_ops = 0, prof_c_dec = 0, prof_c_pos_cp = 0;
+    struct { u64 n_rt_dec, n_rt_pos; } bb = { 0 };
+OBJC
+    sed -n '/^        const int rt_alone = /p; /^        const int rt_mega = /p; /^        const int rt_batch_v2 = /p; /^        const int lazy_bar = /p; /^        struct rt_run rt_run = /p' "$tmp/batch.text"
+    cat <<'OBJC'
+    n_bars = ops = joined = 0;
+    u64 at = 0;
+    int ok = 1;
+    while (at < a->words) {
+        const u64 header = w[at], kind = header & 0xffff, *o = w + at + 1, first = at;
+        u64 len = (header >> 16) & 0xffff;
+OBJC
+    sed -n '/^            if (m4_alias >= 2) {$/,/^            }$/p' "$tmp/batch.text"
+    cat <<'OBJC'
+        const int bars_before = n_bars;
+        MTLStages its = MTLStageDispatch;
+        switch (kind) {
+        case K_DISPATCH: VA_SPUELEN(); m4_c_dirty |= MTLStageDispatch; m4_c_used |= MTLStageDispatch; m4_c_wave_kind = M4_WAVE_NONE; break;
+        case K_FILL: M4_FLUSH_PENDING_BAR(); M4_C_BARRIER(MTLStageBlit); m4_c_dirty |= MTLStageBlit; m4_c_used |= MTLStageBlit; its = MTLStageBlit; m4_c_wave_kind = M4_WAVE_NONE; break;
+OBJC
+    sed -n '/^            case K_RT_DECODE: {$/,/^            case K_RT_DIAG: {$/p; /^            case K_RT_POSITIONS: {$/,/^            case K_EXPAND_RECTS_INDIRECT: {$/p' "$tmp/batch.text" | sed '/case K_RT_DIAG: {$/d; /case K_EXPAND_RECTS_INDIRECT: {$/d; s/id<MTLBuffer>/Buffer/g; s/id<MTLComputePipelineState>/id/g'
+    sed -n '/^            case K_BARRIER: {$/,/^                if (re4 && va_mit/p' "$tmp/batch.text" | sed '$d'
+    cat <<'OBJC'
+                break;
+            }
+        }
+        assert(ok);
+        const u64 done = at + ((w[at] >> 16) & 0xffff);         // a row that went in one piece ends behind its last command
+        int row = 0;
+        if (kind != K_BARRIER) for (u64 p = first; p < done; p += (w[p] >> 16) & 0xffff) { stage[ops++] = its; row++; }
+        if (row > 1 || (kind != K_BARRIER && n_bars == bars_before)) joined++;
+        at = done;
+    }
+    (void)m4_as_seen_n; (void)m4_as_read_n; (void)m4_rt_sz_n; (void)m4_as_blas_dirty; (void)m4_as_tlas_dirty; (void)m4_as_tlas_src_n; (void)m4_bw_n; (void)m4_br_n; (void)m4_uav_wn; (void)cur_uav_clr_mode;
+    (void)m4_bw_bloom; (void)m4_br_bloom; (void)va_wer; (void)va_r; (void)va_b; (void)va_nb; (void)va_vor; (void)m4_ind_bar; (void)m4_c_last_no_auto; (void)tlab_ptr; (void)tlab_used; (void)tlab_cap; (void)tlab;
+    (void)re4; (void)prof_c_ops; (void)prof_c_dec; (void)prof_c_pos_cp; (void)bb; (void)m4_c_used; (void)rt_mega;
+}
+// waits[i][j]: the j-th command begins when the i-th has ended. 2: and with the option in between. Over others too.
+static void what_waits(unsigned char waits[MOST][MOST])
+{
+    memset(waits, 0, MOST * MOST);
+    for (int b = 0; b < n_bars; b++) for (int i = 0; i < bars[b].at; i++) for (int j = bars[b].at; j < ops; j++)
+        if (stage[i] & bars[b].after && stage[j] & bars[b].before && waits[i][j] < 1 + bars[b].option) waits[i][j] = (unsigned char)(1 + bars[b].option);
+    for (int k = 0; k < ops; k++) for (int i = 0; i < k; i++) if (waits[i][k]) for (int j = k + 1; j < ops; j++) if (waits[k][j]) {
+        const unsigned char m = waits[i][k] > waits[k][j] ? waits[i][k] : waits[k][j];
+        if (waits[i][j] < m) waits[i][j] = m;
+    }
+}
+int main(void)
+{
+    @autoreleasepool {
+        some = [NSObject new];
+        static Memory *buffers[10];
+        u64 handle[10];
+        for (int i = 0; i < 10; i++) { buffers[i] = [Memory new]; buffers[i]->twice = i == 3 || i == 7; buffers[i]->at = (u64)(i + 1) << 24; handle[i] = (u64)(uintptr_t)(__bridge void *)buffers[i]; }
+        static const unsigned ways[] = { TR_NO_BATCH, TR_NO_LAZY, TR_NO_BATCH | TR_NO_LAZY };
+        long more[3] = { 0 }, rows = 0, options = 0, clashes = 0;
+        for (int round = 0; round < 60000; round++) { @autoreleasepool {
+            u64 w[MOST * 24], n = 0, next = 0;
+            struct { int from, to, asks, part; u64 lo, hi; } touch[MOST];         // from -1: no copy. asks: for the option. part: how many of the title's barriers are ahead of it
+            int count = 0, part = 0, from = 0, to = 6, kind = K_RT_DECODE;
+            const int commands = 4 + (int)any(24);
+            for (int c = 0; c < commands; c++) {
+                const uint32_t what = any(20);
+                if (!any(4)) { from = (int)any(10); if (!any(3)) to = 5 + (int)any(4); if (!any(4)) next = 256 * any(4); if (!any(4)) kind = any(2) ? K_RT_DECODE : K_RT_POSITIONS; }
+                const u64 near = (u64)any(2) << 36, list = (u64)!any(30) << 37;
+                u64 *const s = w + n;
+                touch[count].part = part;
+                if (what < 2) { memset(s, 0, 96); s[0] = K_DISPATCH | 12 << 16 | list; s[11] = (u64)!any(6) << 33; n += 12; touch[count].asks = s[11] != 0; touch[count++].from = -1; continue; }
+                if (what < 3) { memset(s, 0, 40); s[0] = K_FILL | 5 << 16 | near | list; n += 5; touch[count].asks = !near; touch[count++].from = -1; continue; }
+                if (what < 6) { s[0] = K_BARRIER | 1 << 16 | (u64)any(2) << 35 | near; n += 1; part++; continue; }
+                if (from == to) from = (to + 1) % 10;
+                touch[count].from = from; touch[count].to = to; touch[count].asks = !near;
+                if (kind == K_RT_DECODE) {
+                    const u64 threads = 8 + any(3);
+                    const u64 words[10] = { K_RT_DECODE | 10 << 16 | near, 1, handle[from], 0, handle[to], next, threads, 12, 0, 0 };
+                    memcpy(s, words, sizeof words); n += 10;
+                    touch[count].lo = next; touch[count++].hi = next + 12 * threads;
+                    next += 12 * threads;
+                } else {
+                    const u64 triangles = 4 + any(3), at = next / 16 * 16, header = next - at;
+                    const u64 words[7 + RT_GEOMETRY_WORDS] = { K_RT_POSITIONS | (7 + RT_GEOMETRY_WORDS) << 16 | near, handle[to], at, header, 0, 100, 0, handle[from], 0, 12, 30, 0, 0, 0, triangles, 100 };
+                    memcpy(s, words, sizeof words); n += 7 + RT_GEOMETRY_WORDS;
+                    touch[count].lo = next; touch[count++].hi = next + 36 * triangles;
+                    next += 36 * triangles;
+                }
+            }
+            for (int alias = 0; alias < 4; alias++) {
+                static unsigned char was[MOST][MOST], is[MOST][MOST];
+                run(w, n, 0, alias);
+                assert(ops == count);
+                rows += joined;
+                what_waits(was);
+                for (int k = 0; k < 3; k++) {
+                    run(w, n, ways[k], alias);
+                    assert(ops == count);
+                    what_waits(is);
+                    for (int j = 0; j < ops; j++) for (int i = 0; i < j; i++) {
+                        const int copies = touch[i].from >= 0 && touch[j].from >= 0, clash = copies && (touch[i].to == touch[j].from || touch[i].from == touch[j].to ||
+                                                                                                        (touch[i].to == touch[j].to && touch[i].lo < touch[j].hi && touch[j].lo < touch[i].hi));
+                        const int twice = copies && (buffers[touch[i].from]->twice || buffers[touch[i].to]->twice) && (buffers[touch[j].from]->twice || buffers[touch[j].to]->twice);
+                        // Two that have nothing to do with each other, with no barrier of the title's between them, need no wait: they had one where a third one needed it, and that may be elsewhere now.
+                        // And the option where neither of the two asks for it came with a neighbour that went in the same piece. That one still has it.
+                        const int apart = !clash && !twice && touch[i].part == touch[j].part;
+                        const int least = apart ? 0 : ways[k] & TR_NO_BATCH && !touch[i].asks && !touch[j].asks && was[i][j] ? 1 : was[i][j];
+                        if (is[i][j] < least) { printf("round %d, option %d, way %d: command %d waited for %d (%d), and now it does so less (%d)\n", round, alias, k, j, i, was[i][j], is[i][j]); return 1; }
+                        more[k] += !was[i][j] && is[i][j];
+                        options += is[i][j] == 2;
+                        if (clash) { clashes++; assert(is[i][j]); }
+                    }
+                }
+            }
+        } }
+        assert(more[0] > 1000 && rows > 1000 && options > 1000 && clashes > 1000);
+        printf("ok: 60000 made-up streams of copies, programs and barriers: no wait that anything needs is gone with nobatch (%ld more), with nolazy (%ld more) or with both\n", more[0], more[1]);
+    }
+    return 0;
+}
+OBJC
+} > "$tmp/batch.m"
+xcrun clang -fobjc-arc -Wall -Wextra -Wno-unused-function -Wno-unused-parameter -Wno-unused-value -Wno-unused-variable -Wno-unused-but-set-variable -Wno-objc-method-access -mmacosx-version-min=26.0 -O1 -framework Foundation -framework Metal "$tmp/batch.m" -o "$tmp/batch"
+"$tmp/batch"

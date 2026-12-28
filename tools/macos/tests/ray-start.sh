@@ -235,13 +235,13 @@ int main(int count, char **word)
             assert(so_far == 4);
             back(n, 1, 2, .1);
             assert(all_lost() == 5);
-            // A table every five minutes
+            // A table every minute
             const int before = tables();
             now += 3000000000ull;
             for (int i = 0; i < 40 * 625 / 10; i++) submission(++n, 16, 3);
             const int soon = tables();
-            for (int i = 0; i < 300 * 63; i++) submission(++n, 16, 3);
-            assert(soon <= before + 1 && tables() >= before + 1 && tables() <= before + 2 && strstr(said, "(every five minutes)"));
+            for (int i = 0; i < 60 * 63; i++) submission(++n, 16, 3);
+            assert(soon <= before + 1 && tables() >= before + 1 && tables() <= before + 2 && strstr(said, "(every minute)"));
             // The emergency brake: the order that never came back counts, but not if it is the dropout that was just told
             n = until(n, 1, 2000000000ull);
             tr_brake(n);

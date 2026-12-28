@@ -760,7 +760,7 @@ class Benchmark(MitLauf):
             return protokoll.lesen(Path(protokoll.packen(run, self.orte)['path']))[0]
         self.vorher = (run/'Spiel.log').read_text()
         self.assertEqual(ergebnis('')['trial_result'], {})
-        s = ergebnis(tabelle(1, 'every five minutes', ('asis', 0, 0, 140., 4000, 0, 0, 5., 150, ''), ('calm', 0, 0, 140., 4000, 0, 0, 5., 150, ''))+
+        s = ergebnis(tabelle(1, 'every minute', ('asis', 0, 0, 140., 4000, 0, 0, 5., 150, ''), ('calm', 0, 0, 140., 4000, 0, 0, 5., 150, ''))+
                      tabelle(2, 'a dropout', ('asis', 2, 1, 231.9, 14496, 1, 0, 8.1, 504, ''), ('calm', 0, 0, 291.9, 12746, 0, 0, 8.1, 504, ' | out'))+
                      tabelle(3, 'the end', ('asis', 9, 9, 1., 1, 9, 9, 1., 1, ''), ganz=False))
         self.assertEqual(s['trial_result'], dict(when='a dropout', ways=[

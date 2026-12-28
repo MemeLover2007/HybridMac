@@ -42,7 +42,7 @@
 enum { RS_BITS = 7, RS_MOST = 5, TR_NO_OPTION = 8, TR_ONE_QUEUE = 16, TR_ONE_ENCODER = 32, TR_START = 64, TR_NO_CHAIN = 128, TR_REBUILD = 256, TR_OPTION = 512, TR_CUT = 1024, TR_STRICT = 2048,
        TR_NO_BATCH = 4096, TR_NO_LAZY = 8192, TR_TURNS = 16384, TR_NO_TURNS = 32768, TR_WAYS = 12 };
 #define TR_STOOD .25                                 // s
-#define TR_EVERY 300000000000ull                     // ns from one table to the next
+#define TR_EVERY 60000000000ull                      // ns from one table to the next. The game often ends without a last one: then no more than this is missing
 
 static int rs_set(void)
 {
@@ -214,7 +214,7 @@ static unsigned tr_begin(u64 submission)
         } while (tr_is_out(tr_at));
         hf_sag("[winmac-trial] from submission %llu on: %s\n", (unsigned long long)submission, tr_ways[tr_at].name);
     }
-    if (now - tr_said >= TR_EVERY) tr_table("every five minutes");
+    if (now - tr_said >= TR_EVERY) tr_table("every minute");
     tr_of[submission & 1023] = (typeof(*tr_of)){ submission, tr_at, tr_turn < 1000000000ull, counts };
     const unsigned bits = tr_ways[tr_at].bits;
     os_unfair_lock_unlock(&tr_lock);

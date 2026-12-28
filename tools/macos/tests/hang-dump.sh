@@ -266,7 +266,7 @@ static void hangs(void)
     get(number, ".txt");
     SAYS_F("==== submission %llu, part 3, main queue: not over for ", number);
     SAYS("ms, the driver says 87 % busy ====");
-    SAYS("Made-up GPU, Version "); SAYS("\nin use: WINMAC_METAL_DIRECT_INDIRECT_COMPUTE=2 WINMAC_M4_ROW_WAIT=1 WINMAC_M4_COUNTS_CLEAR=0\n");
+    SAYS("Made-up GPU, Version "); SAYS("\nin use: WINMAC_METAL_DIRECT_INDIRECT_COMPUTE=2 WINMAC_M4_ROW_WAIT=1 WINMAC_M4_COUNTS_CLEAR=0 WINMAC_M4_RAY_START=0\n");
     SAYS("\nWINMAC_M4_PLAIN=7\n"); SAYS("\nWINMAC_A_FOLDER=<path>\n"); SAYS("\nWINMAC_ANOTHER_FOLDER=<path>\n"); SAYS("\nWINMAC_M4_DUMP_DIR=<path>\n"); SAYS_NOT("somebody");
     SAYS("kind 4 (4 the last part"); SAYS("dispatches 375 and 1125 indirect, draws 4 and 2 indirect");
     // Every call, more than the 1024 that the log keeps: 1500 that calculate and the two draws.

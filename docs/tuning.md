@@ -446,7 +446,8 @@ None of them leaves out a barrier, they only add waiting.
 
 `WINMAC_M4_TRIAL=<seconds>:<way>,<way>,…` finds out in one run what helps. The ways take turns of so many seconds, and the log says for each how long it ran and how often the chip lost an order meanwhile, in
 lines with `[winmac-trial]`. A way is one of these words, or several with `+` between them: `asis` (whatever the other switches say), `start0` to `start4` (the table above), `nooption` (no barrier has the
-option, so things may flicker or lack their shadow), `onequeue` and `oneencoder` (structures for ray tracing are built on the main queue). For example `10:asis,start1,start4,start3,nooption`. The first way
+option, so things may flicker or lack their shadow), `onequeue` and `oneencoder` (structures for ray tracing are built on the main queue), `nochain` (in more and smaller blocks) and `rebuild` (anew
+instead of refitted). For example `10:asis,start1,start4,start3,nooption`. The first way
 stays in to the end, another one is out after three losses (`WINMAC_M4_TRIAL_OUT=<number>`, `0`: never). `tools/macos/tests/ray-start.sh` checks all this without the graphics chip.
 
 After an order that failed, the hang log now also says in which pass the time went, even if that pass has no mark at its end: `the longest step from one mark to the next`.

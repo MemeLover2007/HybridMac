@@ -11664,6 +11664,7 @@ static int nb_unten(struct nb_lauf *l, const u64 *w, u64 at, u64 len, u64 scratc
     const u64 form = nb_form(o[0]);
     l->voll = 0;
     if (auffr && !form && rt_nie_an() && !rt_gebaut(o[0])) { auffr = 0; l->voll = 1; }
+    else if (auffr && form && tr_rebuild) { auffr = 0; l->voll = 2; }           // ray-start.h
     if (auffr && !form) { nb.z_alt++; return NB_MUSS; }
     if (l->pos_ab && !l->tafel) l->tafel = nb_sammle(l, w, at) > 0 ? 1 : -1;
     l->gebaut = 1;
@@ -11683,6 +11684,11 @@ static int nb_unten(struct nb_lauf *l, const u64 *w, u64 at, u64 len, u64 scratc
         if (q) { kt_liest(q[0], neu[1], 36 * g[7]); nb.pool = q[0]; }
     }
     u64 braucht = o[2];
+    if (l->voll == 2) {                                                     // a compacted one has no room for it, and neither has the scratch memory now and then: then it is refitted as ever
+        const MTLAccelerationStructureSizes s = da ? [device accelerationStructureSizesWithDescriptor:rt_bottom_m4(nb_worte, n, o[1], 0, 0)] : (MTLAccelerationStructureSizes){ 0 };
+        if (!da || !s.accelerationStructureSize || s.accelerationStructureSize > ((id<MTLAccelerationStructure>)OBJ(o[0])).size || ((s.buildScratchBufferSize + 255) & ~255ull) > scratch_len) { auffr = 1; l->voll = 0; tr_kept++; }
+        else tr_built++;
+    }
     if (auffr) {
         if (form - 1 > braucht) braucht = form - 1;
         // No copy for a structure that was built from one: it cannot be refitted from another layout. It keeps its last shape.
@@ -11695,7 +11701,7 @@ static int nb_unten(struct nb_lauf *l, const u64 *w, u64 at, u64 len, u64 scratc
             da = s.accelerationStructureSize && s.accelerationStructureSize <= ((id<MTLAccelerationStructure>)OBJ(o[0])).size && ((braucht + 255) & ~255ull) <= scratch_len;
             if (da) nb_form_setze(o[0], s.refitScratchBufferSize + 1);
         }
-        if (l->voll) { rt_nie_sagen(!da); if (!da) return NB_AUS; }
+        if (l->voll == 1) { rt_nie_sagen(!da); if (!da) return NB_AUS; }
         if (!da) { nb_form_setze(o[0], 0); rt_gebaut_setze(o[0]); nb.z_alt++; return NB_MUSS; }
         nb.z_neu++;
     }
@@ -15305,8 +15311,9 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
         const int rt_refit_vtx = m4_rt_refit_vtx_on();
         const int blit_cap = (blit_elide || tex_blit_ov) ? 128 : 32;
         int m4_c_last_no_auto = 0;
-        const unsigned nb_ph = nb_phase & ~((rs_bits & TR_ONE_QUEUE ? 4u : 0) | (rs_bits & TR_ONE_ENCODER ? 1u : 0));
+        const unsigned nb_ph = nb_phase & ~((rs_bits & TR_ONE_QUEUE ? 4u : 0) | (rs_bits & TR_ONE_ENCODER ? 1u : 0) | (rs_bits & TR_NO_CHAIN ? 2u : 0));
         struct nb_lauf nb_l = { .an = !use_qbar && !clear_compute && m4_fence_as ? nb_schalter() : 0, .tops = lazy_bar && (nb_ph & 2) ? nb_tops_an() : 0 };
+        tr_rebuild = (rs_bits & TR_REBUILD) != 0;
         nb_l.eigen = nb_l.an && (nb_ph & 1) && !atomic_load(&nb_zeichen);
         const int nb_aktiv = nb_l.an || nb_l.tops;
         int nb_enc = 0, nb_ziel = 0, nb_muss = 1, nb_oben = 0;
@@ -15940,7 +15947,7 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
         struct rt_run rt_run = {0};
         const u64 nb_scratch = nb_aktiv && rt_scratch ? rt_scratch.length : 0;
         struct kt_lauf kt;
-        kt_anfang(&kt, nb_l.eigen && nb_l.an == 1);
+        kt_anfang(&kt, nb_l.eigen && nb_l.an == 1 && !(rs_bits & TR_NO_CHAIN));
         aw_abgabe(nq_an);
         int aw_zaun = 0;
         while (at < a->words || kt.um >= 0) {

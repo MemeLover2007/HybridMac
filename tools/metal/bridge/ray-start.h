@@ -18,8 +18,10 @@
 //   nooption     every barrier stays where it is, but none has the option. Memory with two addresses may then show old bytes, so pictures can be wrong
 //   onequeue     ray tracing structures are built on the main queue, in an encoder of their own
 //   oneencoder   the same, and everything behind them waits for them
+//   nochain      every call of the title's gets its builds in a block of its own, with its barriers between them (WINMAC_M4_RT_KETTE and WINMAC_M4_RT_TOPS off)
+//   rebuild      a structure that would be refitted is built anew in its place, if it has the room. Costs time
 // The first way stays in to the end. Another one is out once it has lost three orders (WINMAC_M4_TRIAL_OUT, 0: never). Time counts only while rays are traced, and not in the two seconds behind a loss.
-enum { RS_BITS = 7, RS_MOST = 4, TR_NO_OPTION = 8, TR_ONE_QUEUE = 16, TR_ONE_ENCODER = 32, TR_START = 64, TR_WAYS = 12 };
+enum { RS_BITS = 7, RS_MOST = 4, TR_NO_OPTION = 8, TR_ONE_QUEUE = 16, TR_ONE_ENCODER = 32, TR_START = 64, TR_NO_CHAIN = 128, TR_REBUILD = 256, TR_WAYS = 12 };
 
 static int rs_set(void)
 {
@@ -42,6 +44,8 @@ static struct tr_way {
     _Atomic int lost;
 } tr_ways[TR_WAYS];
 static int tr_n, tr_at;
+static int tr_rebuild;                              // the submission that is being made goes that way
+static u64 tr_built, tr_kept;                       // refits it built anew, and those it could not
 static u64 tr_beat, tr_turn, tr_seen, tr_rays_at;   // the length of a turn; what this one has had; when a submission was last made, and when one traced rays
 static _Atomic u64 tr_quiet;                        // nothing counts until then
 static struct { _Atomic u64 submission; _Atomic int way; } tr_of[1024];
@@ -63,6 +67,7 @@ static void tr_read(void)
     static const struct { const char *name; unsigned bits; } words[] = {
         { "asis", 0 }, { "start0", TR_START }, { "start1", TR_START | 1 }, { "start2", TR_START | 2 }, { "start3", TR_START | 3 }, { "start4", TR_START | 4 },
         { "nooption", TR_NO_OPTION }, { "onequeue", TR_ONE_QUEUE }, { "oneencoder", TR_ONE_QUEUE | TR_ONE_ENCODER },
+        { "nochain", TR_NO_CHAIN }, { "rebuild", TR_REBUILD },
     };
     char text[512];
     snprintf(text, sizeof text, "%s", getenv("WINMAC_M4_TRIAL"));
@@ -92,7 +97,8 @@ static void tr_table(void)
 {
     u64 all = 0;
     for (int i = 0; i < tr_n; i++) all += tr_ways[i].ns;
-    hf_sag("[winmac-trial] after %.0f s that count:\n", all / 1e9);
+    if (tr_built + tr_kept) hf_sag("[winmac-trial] after %.0f s that count (rebuild: %llu built anew, %llu refitted as ever for want of room):\n", all / 1e9, tr_built, tr_kept);
+    else hf_sag("[winmac-trial] after %.0f s that count:\n", all / 1e9);
     for (int i = 0; i < tr_n; i++) {
         const struct tr_way *const way = &tr_ways[i];
         const int lost = atomic_load(&way->lost);

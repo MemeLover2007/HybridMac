@@ -457,10 +457,6 @@ def bauen(wahl, lage, lauf=None):
         if familie(lage) < 1010:            # Apple 7 bis 9 behalten die Grenzpruefung in den Shadern. Auf M3 und M4 darf man sie herausnehmen
             e['WINMAC_METAL_BOUNDS'] = '0' if wahl['m5_shaders'] == 'on' else '1'
             e.setdefault('WINMAC_METAL_ATOMIC_ROOM', platz_dahinter(lage.geraet.get('ram_gib')))
-            # Mit 2 teilt die Bruecke den Durchgang vor jedem Programm, das erst auf der Karte erfaehrt, wie viel es zu rechnen hat. Seit alle Macs das taten, setzte die Karte
-            # auf einem M4 Max viel oefter aus, und auf einem M1 Max zum ersten Mal, von dem wir wissen. Dass es daran liegt, ist ein Verdacht und nicht bewiesen, und auch mit
-            # 1 setzte sie auf dem M4 Max ab und zu aus. Auf dem M5 haben wir es nie gesehen, er bleibt bei 2 (docs/tuning.md)
-            e['WINMAC_METAL_DIRECT_INDIRECT_COMPUTE'] = '1'
         if familie(lage) == 1009:
             # M3 und M4 leeren die Zwischenspeicher der Karte nur noch, wo dieselben Bytes ueber eine Adresse geschrieben und ueber die andere benutzt werden. Auf M3 Max
             # und M4 Max stand die Karte nach ein paar Minuten still, auf dem M5 haben wir das nie gesehen. Dass es daran liegt, ist ein Verdacht und nicht bewiesen, darum

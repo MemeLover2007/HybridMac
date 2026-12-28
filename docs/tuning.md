@@ -371,6 +371,28 @@ draw, and the instances of a draw without a whole triangle. More than 67,108,864
 log says the same for that one (`the most that memory told a draw of the whole submission`). It costs the graphics chip about 0.3 ns for each such draw (measured on an M5 Pro).
 `tools/macos/tests/draw-told.sh` checks all of it.
 
+### Full waits between passes (`WINMAC_METAL4_TBDR_OVERLAP=0`)
+
+A frame is drawn in many passes, and each has two steps: first the corners of its triangles, then their pixels. With `1` a pass waits with only one of them where that is enough. With `0`
+everything that we hand to the chip through Metal 4 waits with every step it has, for every step of what came before: passes that draw, programs, copies, the structures for ray tracing, and the
+passes of our own that put the picture on the screen. Until now those last ones, and what programs signal when they are done, named single steps with `0`, too. No wait goes away with `0`.
+
+Three things stay as they are. Structures for ray tracing may still be built beside the rest (`WINMAC_M4_RT_NEBEN`, `WINMAC_M4_RT_QUEUE2`). MetalFX waits with its pixels only when it enlarges the
+picture for the window (seen on macOS 27.2): that is Apple's code, and `WINMAC_METAL_PRESENT_FILTER=linear` does without it. And with generated frames, or with the frame rate in the picture, the
+picture goes to the screen through Metal 3, which has no such switch.
+
+What it costs, measured on an M5 Pro with rows of passes made up for it (`tools/macos/tests/stages.sh cost`):
+
+| | `1` | `0` |
+|---|---|---|
+| 24 passes that may all overlap, with `WINMAC_M4_VIS_ALIAS=1` (what M1, M2 and M5 get) | 4.75 ms | 4.72 ms |
+| The same with `WINMAC_M4_VIS_ALIAS=3` (what M3 and M4 get) | 2.75 ms | 4.71 ms |
+| 138 passes of which 3 may overlap, with `3` | 17.6 ms | 17.6 ms |
+
+With `WINMAC_M4_VIS_ALIAS=1` the chip does not begin early anyway. The last row is like the game: there, 3 of the 138 passes of a frame may overlap (calculated from two recorded frames). `0` also turns
+off `WINMAC_M4_SHADOW_OVERLAP`. That saves about 0.4 ms of the chip a frame on an M5 Pro once "Make native" has made its list; an M3 or M4 does not use one. **What `0` costs in the game, on an M1 to M4
+above all, nobody has measured yet.** The log says `passes wait for each other with every stage`.
+
 ### Waiting before the chip works out what is out of sight (`WINMAC_DRAIN_BEFORE`)
 
 Twice a frame a program on the graphics chip works out which objects are out of sight. Right before it, the processor hands over everything it has got so far.

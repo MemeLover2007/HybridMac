@@ -54,8 +54,9 @@ static int nx_made;                                  // how many there were. Wri
 @implementation WinMacTop
 @end
 
-// What the open blocks have in them, by their place in nq_b. order: the command buffer, only to be compared. given: the queue has got it. marks: its place in m4_prof_slots.
-static struct { u64 value; const void *order; int given, marks; id scratch; NSArray<WinMacTop *> *tops; } nx_b[64];
+// What the open blocks have in them, by their place in nq_b. needs: the value of nq_vor that it waits for. order: the command buffer, only to be compared. given: the queue has got it. marks: its place in
+// m4_prof_slots.
+static struct { u64 value, needs; const void *order; int given, marks; id scratch; NSArray<WinMacTop *> *tops; } nx_b[64];
 static NSMutableArray *nx_kept;                      // the queues that were given up, and the scratch of what they still had
 static _Atomic(const void *) nx_gone;                // the queue that gets nothing more
 static u64 nx_lost[64], nx_lost_n, nx_lost_ns;       // the values of the blocks that it had, and since when they count as over
@@ -102,7 +103,7 @@ static void nx_block(int place, u64 value, id order, id scratch, int marks)
         nx_b[i].value = 0; nx_b[i].order = NULL; nx_b[i].tops = nil; nx_b[i].scratch = nil;
     }
     os_unfair_lock_unlock(&nq_lock);
-    nx_b[place].value = value; nx_b[place].order = (__bridge const void *)order; nx_b[place].given = 0; nx_b[place].marks = marks;
+    nx_b[place].value = value; nx_b[place].needs = nq_vor_n; nx_b[place].order = (__bridge const void *)order; nx_b[place].given = 0; nx_b[place].marks = marks;
     nx_b[place].scratch = scratch; nx_b[place].tops = tops;
     os_unfair_lock_unlock(&nx_lock);
 }
@@ -380,17 +381,20 @@ static void nx_look(u64 t)
     last = t;
     if (!hg_instead || atomic_load(&nx_state) != NX_WELL) { value = 0; return; }
     if (!atomic_load(&hf_fehler_n) && !nx_test.plays) return;
-    u64 first = 0, submission = 0;
-    int line = -1;
+    u64 first = 0, submission = 0, needs = 0;
+    int given = 0;                                   // not from hf_tab: with 128 orders open those that follow have no place there. On that M4 82 were
+    os_unfair_lock_lock(&nx_lock);
     os_unfair_lock_lock(&nq_lock);
     for (int i = 0; i < 64; i++) {
         if (nq_b[i].offen != 1 || (first && nq_b[i].wert >= first)) continue;
         first = nq_b[i].wert;
         submission = nq_b[i].serie;
-        line = nq_b[i].platz;
+        given = nx_b[i].value == first && nx_b[i].given;
+        needs = nx_b[i].needs;
     }
     os_unfair_lock_unlock(&nq_lock);
-    const int may = first && line >= 0 && !atomic_load(&hf_tab[line].halt) && nq_vor.signaledValue >= hf_tab[line].naht && nq_nach.signaledValue < first;
+    os_unfair_lock_unlock(&nx_lock);
+    const int may = given && nq_vor.signaledValue >= needs && nq_nach.signaledValue < first;
     if (!may || hg_works(t) || wk_stands(t) || t > before + 1000000000ull) { value = 0; return; }      // the last: the process or the Mac stood still
     if (value != first) { value = first; since = t; return; }
     if (t < since + NX_AFTER) return;

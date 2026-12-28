@@ -588,6 +588,7 @@ OBJC
     cat "$root/tools/metal/bridge/handoff-gate.h" "$root/tools/metal/bridge/new-queue.h" "$root/tools/metal/bridge/ray-queue.h"
     cat <<'OBJC'
 static _Atomic int twin;                             // the command buffer of the next block came from an older one, whose report is not all done yet: m4_return_pair comes before nq_melde
+static int unlisted;                                 // the list of the open orders has no room for a block, as when hf_neu() finds 128 of them
 // As in the bridge, without the log and the times: an order of the main queue, or a block.
 static void m4_commit_cb(id al, id cb, u64 serial, int is_final, int had_fsr4, id keep_scratch, id keep_tlab, id keep_rt, int unres_rt, NSMutableArray *keep_arr, int prof_slot, int bb_slot)
 {
@@ -595,7 +596,8 @@ static void m4_commit_cb(id al, id cb, u64 serial, int is_final, int had_fsr4, i
     const u64 value = nq_nach_n, of = serial ? serial : last_serial + 1;
     nq_block_jetzt = 0;
     hf_dazu = (struct hf_zusatz){ nq_block ? nq_vor_n : nq_nach_n };
-    const int place = hf_neu(nq_block ? 'b' : is_final ? '4' : 'i', nq_block ? 1 : 0, of, -1, 0, 0, 0);
+    if (nq_block && unlisted) hf_ohne = ++hf_nr;
+    const int place = nq_block && unlisted ? -1 : hf_neu(nq_block ? 'b' : is_final ? '4' : 'i', nq_block ? 1 : 0, of, -1, 0, 0, 0);
     if (nq_block) nq_liste(nq_block - 1, place);
     MTL4CommitOptions *co = nh_options(!nq_block);
     [co addFeedbackHandler:^(Report *fb) {
@@ -825,6 +827,16 @@ int main(int argc, char **argv)
         assert(play(10, 3 * LONG));
         nq_b[63].offen = 0;
         assert(!twin && through() && nx_made == 1);
+        old->stops = 0;
+
+        // So many orders are open that the list of them has no room for the blocks. The watcher sees all the same which one the queue has got.
+        begin(1);
+        assert(through());
+        old = rays();
+        unlisted = 1;
+        old->stops = 1;
+        assert(play(10, 3 * LONG) && through() && nx_made == 1);
+        unlisted = 0;
         old->stops = 0;
 
         // More blocks are open than there are places for (nq_b). One without a place goes to the main queue, which would come to it behind all those that never ran: so it waits for a place here.

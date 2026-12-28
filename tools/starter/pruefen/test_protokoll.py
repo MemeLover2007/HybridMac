@@ -45,7 +45,8 @@ KOEDER = [HAUS+'/Library', 'Z:'+HAUS.replace('/', '\\')+'\\Desktop\\x', 'Z:'+HAU
           '_a4:83:e7:00:11:22_', '/users/'+'anderer/Bilder', 'C:\\users\\'+'anderer\\x']
 DUERFEN = ['WINMAC_OUTPUT=1920x1080', 'frame=1234 ms=52', '27.2.1', 'd3d12.dll', '0.1.1', 'https://github.com/sahib453/WinMac', '12:34:56', 'C:\\users\\crossover\\AppData',
            '/Users/Shared/x', '16.9 GB', '16:9', 'winmac_gpu::pipeline::make', 'abc::def', 'std::fmt::Debug for a::b', 'Version 27.2.1.', '12:34:56.789',
-           '1.2.3.4.5', '0x12:0x34', 'frames 10..20']
+           '1.2.3.4.5', '0x12:0x34', 'frames 10..20',
+           '  #0  ucrtbase.dll+0xf5d04 [_strtod_l+0x644]', '    272 280 "worker": <GAME EXE>+0x1b3b0 < ntdll.dll+0xcab88 [NtWaitForAlertByThreadId+0x14] < kernel32.dll+0x543a4 [BaseThreadInitThunk+0x24]']
 
 
 class Privat(unittest.TestCase):

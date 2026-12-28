@@ -1113,8 +1113,14 @@ unsafe fn report(what: &str, info: *const EXCEPTION_POINTERS, to_file: bool) {
         context.R15
     ));
     let frames = unwind(*context);
+    let mut named = false;
     for (i, &pc) in frames.iter().enumerate() {
-        line(format!("  #{i:<2} {}", locate(pc as usize)));
+        let place = locate(pc as usize);
+        named |= place.ends_with(']');
+        line(format!("  #{i:<2} {place}"));
+    }
+    if named {
+        line("  in brackets: the nearest name ahead of the place that Wine's library gives out. Functions without one can lie in between".into());
     }
     // Last, and with the lines above in the file already: a fault in there costs none of them, and neither does another thread
     // that ends the process meanwhile. That fault's own report has no details.
@@ -1281,8 +1287,13 @@ fn frame_register_inside(
 }
 
 /// `module+rva`, the wide store trampoline it is in, or the bare address.
+/// mac: in one of Wine's own libraries with the nearest name behind it, in brackets (`crate::names`).
 pub fn locate(address: usize) -> String {
     module_of(address)
+        .map(|at| match crate::names::of(address) {
+            Some(name) => format!("{at} [{name}]"),
+            None => at,
+        })
         .or_else(|| in_wide_pool(address))
         .unwrap_or_else(|| format!("{address:#x}"))
 }
@@ -1309,6 +1320,13 @@ fn in_wide_pool(address: usize) -> Option<String> {
 }
 
 fn module_of(address: usize) -> Option<String> {
+    let (module, path) = module_at(address)?;
+    let name = path.rsplit('\\').next().unwrap_or(&path);
+    Some(format!("{name}+{:#x}", address - module))
+}
+
+/// Where the module that holds `address` begins, and its file.
+pub(crate) fn module_at(address: usize) -> Option<(usize, String)> {
     let mut module: HMODULE = std::ptr::null_mut();
     // SAFETY: looks up the module containing `address`; no reference taken.
     let found = unsafe {
@@ -1324,9 +1342,7 @@ fn module_of(address: usize) -> Option<String> {
     let mut path = [0u16; 260];
     // SAFETY: `module` is a loaded module; the buffer length is passed.
     let len = unsafe { GetModuleFileNameW(module, path.as_mut_ptr(), path.len() as u32) };
-    let path = String::from_utf16_lossy(&path[..len as usize]);
-    let name = path.rsplit('\\').next().unwrap_or(&path);
-    Some(format!("{name}+{:#x}", address - module as usize))
+    Some((module as usize, String::from_utf16_lossy(&path[..len as usize])))
 }
 
 /// What is at `address`, for an access violation there: nothing, memory

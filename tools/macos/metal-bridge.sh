@@ -2023,6 +2023,7 @@ static __thread u64 zt_nr_neu;                      // the number zt_neu() gave 
 static _Atomic int zt_noch;                         // so many orders until the table is said once more
 static os_unfair_lock zt_lock = OS_UNFAIR_LOCK_INIT;        // taken after an error only, for the next line
 static void (*_Atomic zt_auch)(int schlange, u64 nr, double von, double bis, int fehler);     // who else wants the times of every order (handoff-gate.h). NULL: nobody
+static void (*_Atomic zt_drain)(int schlange, u64 nr, double von, double bis, int fehler);    // and drain-cost.h
 static struct { double null; int ohne, gesagt, kurz; } zt;  // null, ohne: what the table counts from, and that it is the hand-over
 static void hf_sag(const char *form, ...) __attribute__((format(printf, 1, 2)));
 static const char *zt_schlange(int s) { return s == 0 ? "main" : s == 1 ? "second" : "other"; }
@@ -2223,6 +2224,8 @@ static void zt_ende(u64 nr, double von, double bis, NSError *e)
     }
     void (*const auch)(int, u64, double, double, int) = atomic_load_explicit(&zt_auch, memory_order_relaxed);
     if (auch && schlange >= 0) auch(schlange, nr, von, zt_ende_um(von, bis, jetzt), e != nil);
+    void (*const drain)(int, u64, double, double, int) = atomic_load_explicit(&zt_drain, memory_order_relaxed);
+    if (drain && schlange >= 0) drain(schlange, nr, von, zt_ende_um(von, bis, jetzt), e != nil);
     if (e || atomic_load_explicit(&zt_noch, memory_order_relaxed)) zt_melden(nr, von > 0 ? von : ab > 0 ? ab : jetzt, von <= 0, e != nil);
 }
 // The emergency brake ends the game: the last orders, also when none of them reported an error. Takes no lock.
@@ -3552,6 +3555,7 @@ static void m4_finish_m3_handoff(id<MTLCommandBuffer> cb)
     hg_gives = v;
 }
 #include "handoff-gate.h"
+#include "drain-cost.h"
 #else
 static void hg_commit(id<MTLCommandBuffer> order, u64 value) { (void)value; [order commit]; }
 #endif
@@ -19093,6 +19097,7 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
                     static int spaet;
                     const u64 since = now_ns();
                     const int through = hg_drained(m4_drain_event, dv, 5000000000ull);
+                    dc_waited(now_ns() - since);        // only counts it, for a line a minute
                     if (through != 1 && spaet++ < 8)
                         fprintf(stderr, through ? "winmac_metal: WINMAC_DRAIN_BEFORE: the GPU has done all it got, but the signal behind it got lost with an error (the event is at %llu, it waits for %llu), %.1f s: the work goes on\n"
                                                 : "winmac_metal: WINMAC_DRAIN_BEFORE: the GPU was not through (the event is at %llu, it waits for %llu) after %.1f s: the work goes on all the same\n",

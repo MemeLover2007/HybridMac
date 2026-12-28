@@ -504,6 +504,9 @@ Twice a frame a program on the graphics chip works out which objects are out of 
 The wait takes nothing away and changes no shader. On an M5 Pro it costs 0.97 ± 0.12 ms from one frame to the next, about 3 %, and a drive of ten minutes with it, ray
 tracing and generated frames (calculated, not shown) went without a standstill. We have no M3 or M4 to measure it on.
 
+Where the processor waits, the log says once a minute what it costs, in a line that begins with `winmac_metal: WINMAC_DRAIN_BEFORE (60 s)`: how many times a picture it waited, for how long,
+and for how long the graphics chip had nothing to do because of it. That is the most a picture could gain without the wait.
+
 **Why M3 and M4 wait:** some of them drop out for half a second now and then (next heading). The original WinMac can wait at the same place (`WINMAC_WAIT_FOR_CULL=1`), and it
 did in the longest sessions without a dropout that people with an M3 or M4 reported there. Other settings were different as well. So this is **a guess, not proven**, and
 `./Start.command trial no-wait` turns it off.

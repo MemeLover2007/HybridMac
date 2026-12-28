@@ -512,6 +512,7 @@ static Fence *m4_fence, *m4_fence_comp, *m4_fence_r[2], *m4_fence_as;
 static set over;                                    // what the processor has waited for (WINMAC_DRAIN_BEFORE), and how often it did
 static int drains;
 static int hg_drained(Event *e, u64 v, u64 limit) { assert(v && v < 256 && e->given[v] && limit >= 1000000000ull); join(&over, &e->done[v]); drains++; return 1; }
+static void dc_waited(u64 took) { (void)took; }        // drain-cost.h
 static void m4_commit_cb(id al, Order *o, u64 serial, int is_final, int fsr4, id scratch, id tlab, id rt, int unres, NSMutableArray *keep, int prof, int bb)
 {
     (void)al; (void)serial; (void)is_final; (void)fsr4; (void)scratch; (void)tlab; (void)rt; (void)unres; (void)keep; (void)prof; (void)bb;

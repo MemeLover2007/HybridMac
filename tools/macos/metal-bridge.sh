@@ -13529,6 +13529,10 @@ static void m4_prof_finish(int slot, u64 serial, int schlange, int bb, double cb
     double cb_gpu_ms = (cb_gpu_start_s > 0.0 && cb_gpu_end_s > cb_gpu_start_s)
         ? (cb_gpu_end_s - cb_gpu_start_s) * 1000.0 : 0.0;
     int valid_time = (!is_err && cb_gpu_ms > 0.0 && cb_gpu_ms < 60000.0);
+    if (is_err == 2) {                              // macOS never let it run: no mark to tell of, and the 16 places below are for those that hung
+        m4_prof_frei(s);
+        return;
+    }
     if (is_err) {
         static _Atomic u64 dumps;
         const u64 nr = atomic_fetch_add_explicit(&dumps, 1, memory_order_relaxed);
@@ -15067,7 +15071,7 @@ static void m4_commit_cb(id<MTL4CommandAllocator> al, id<MTL4CommandBuffer> cb, 
         }
         hd_end(bb_slot, teil_von, verloren, start, end, fb.error, prof_slot);
         if (prof_slot >= 0) {
-            m4_prof_finish(prof_slot, teil_von, nq_block ? 1 : 0, bb_slot, (start > 0.0 && end > start) ? start : 0.0, (start > 0.0 && end > start) ? end : 0.0, is_err ? 1 : 0);
+            m4_prof_finish(prof_slot, teil_von, nq_block ? 1 : 0, bb_slot, (start > 0.0 && end > start) ? start : 0.0, (start > 0.0 && end > start) ? end : 0.0, is_err ? er_code(fb.error) == 4 ? 2 : 1 : 0);
         } else if (prof_slot != M4_PROF_OFF) {
             atomic_fetch_add_explicit(&m4_prof_no_slot_cbs, 1, memory_order_relaxed);
             atomic_fetch_add_explicit(&pt_ohne, 1, memory_order_relaxed);

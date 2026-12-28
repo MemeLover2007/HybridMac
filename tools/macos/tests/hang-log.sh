@@ -721,6 +721,9 @@ OBJC
 # The program file and the bridge must mean the same bit, and both makers of pipelines must pass it on.
 [ "$(sed -n 's/^#define HOLDS_LOCKS (1ull << \([0-9]*\)).*/\1/p' "$root/tools/metal/bridge/program-marks.h")" = "$(sed -n 's/^pub(crate) const HOLDS_LOCKS: u64 = 1 << \([0-9]*\);/\1/p' "$root/crates/winmac-gpu/src/metal/bridge.rs")" ]
 [ "$(grep -c 'm4_ph_mark(a->handle, pm_container(a->' "$bridge")" = 2 ] && [ "$(grep -c 'const uint32_t locks = a->kind & HOLDS_LOCKS ? PM_LOCKS : 0;' "$bridge")" = 2 ]
+# An order that macOS never let run (inner 4) takes none of the few places for what the time marks say: on an M1 Max all 16 went to such orders.
+awk '/^static void m4_prof_finish\(int slot/ { in_it = 1 } in_it && /if \(is_err == 2\)/ { first = NR } in_it && /_Atomic u64 dumps/ { exit !(first && first < NR) }' "$bridge"
+[ "$(grep -c 'is_err ? er_code(fb.error) == 4 ? 2 : 1 : 0);' "$bridge")" = 1 ]
 # An order that cannot be read to its end leaves its passes and programs behind: the next one empties both lists before its own.
 grep -A1 'for (int k = 0; k < OP_KINDS; k++) op_open\[k\].n = op_open\[k\].all = 0;' "$bridge" | grep -q 'pl_open.n = pl_open.all = 0;'
 

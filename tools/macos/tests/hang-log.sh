@@ -721,6 +721,8 @@ OBJC
 # The program file and the bridge must mean the same bit, and both makers of pipelines must pass it on.
 [ "$(sed -n 's/^#define HOLDS_LOCKS (1ull << \([0-9]*\)).*/\1/p' "$root/tools/metal/bridge/program-marks.h")" = "$(sed -n 's/^pub(crate) const HOLDS_LOCKS: u64 = 1 << \([0-9]*\);/\1/p' "$root/crates/winmac-gpu/src/metal/bridge.rs")" ]
 [ "$(grep -c 'm4_ph_mark(a->handle, pm_container(a->' "$bridge")" = 2 ] && [ "$(grep -c 'const uint32_t locks = a->kind & HOLDS_LOCKS ? PM_LOCKS : 0;' "$bridge")" = 2 ]
+# An order that cannot be read to its end leaves its passes and programs behind: the next one empties both lists before its own.
+grep -A1 'for (int k = 0; k < OP_KINDS; k++) op_open\[k\].n = op_open\[k\].all = 0;' "$bridge" | grep -q 'pl_open.n = pl_open.all = 0;'
 
 clang -Wall -Wno-unused-function -Wno-unused-variable -Wno-unguarded-availability-new -Wno-format -fobjc-arc -fsanitize=address,undefined -mmacosx-version-min=26.0 \
     -framework Foundation -framework Metal "$tmp/check.m" -o "$tmp/check"

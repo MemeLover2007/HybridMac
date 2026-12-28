@@ -429,7 +429,8 @@ why and how long it takes, and right after the update a window tells you once. O
 later. When it is done, the button is **Start game** again; the game does not start by itself.
 
 If the disk is too full for that, the window says how much space it needs, how much is free, and how much more you have to free up. Make room and come back
-to the window: then the button works, and you need not open HybridMac anew. The game itself needs 17 GB of free space to start.
+to the window: then the button works, and you need not open HybridMac anew. The game itself needs 17 GB of free space to start. The Finder can show more free
+space than HybridMac, because it also counts space that macOS has not freed yet.
 
 Should **Make native** stop twice in a row because of an error of HybridMac, the game starts without it, and the window says so. Then the game makes what is
 missing while you play, and that can stutter. Please report the error.

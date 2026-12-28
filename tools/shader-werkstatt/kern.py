@@ -49,6 +49,7 @@ NUR_FAHRT = re.compile(r'WINMAC_(OFFSCREEN\w*|PROBE_FINISH|KEYS|PAD_SCRIPT|HOST_
                        r'M4_LODBIAS|'         # wie scharf die Texturen sind: steht ab dem M5 in den Samplern und in keinem Shader
                        r'M4_RT_ECKEN|M4_RT_NIE|'       # was von kaputten Ecken in die Raytracing-Strukturen kommt: eigene Programme der Bruecke, die hier nicht vorbereitet werden
                        r'WATER_FLOW|M4_WAKE|M4_HANDOFF_GATE|'       # was der Prozessor vom Wasser liest, der Weckruf fuer die Karte, wann ein Bild zu ihr geht
+                       r'NO_DEPTH_WRITE|'             # der Tiefenzustand gehoert in Metal nicht zum Shader
                        r'CLOUD_MOTION\w*)')         # was der Hochrechner von den Wolken weiss
 
 # Die Maus, die Zwischenbilder, die 4-KiB-Seiten, die Art der Schranken und worauf ein Durchgang wartet aendern keinen Shader. In den ersten Fassungen standen ihre Schalter

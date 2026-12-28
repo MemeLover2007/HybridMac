@@ -328,12 +328,13 @@ BILDER = 'frame t_s interval_ms gpu_busy_ms gpu_idle_ms queue_ms buffers cause g
 
 
 def kennzahlen(bilder, fuenfer=(), ziel=30, ab=None):
-    """Aus allen Bildern ab dem Bild, an dem die Welt geladen ist. Das Original schreibt keine Zeile je Bild, dort bleibt nur das
-    Mittel seiner eigenen Fuenf-Sekunden-Zeilen."""
-    b = bilder[wache.GELADEN:]
-    if not b and len(fuenfer) >= 6:
+    """Aus allen Bildern der Welt, sobald sie geladen ist. Menues zaehlen nicht (bericht.in_der_welt), wie lange sie offen waren, steht daneben. Das Original
+    schreibt keine Zeile je Bild, dort bleibt nur das Mittel seiner eigenen Fuenf-Sekunden-Zeilen."""
+    alle = bilder[wache.GELADEN:]
+    if not alle and len(fuenfer) >= 6:
         return dict(seconds=5*len(fuenfer), average_fps=round(sum(fuenfer)/len(fuenfer), 2), from_5s_averages=True)
-    return werte(b, ziel, ab) if len(b) >= 300 else {}
+    b = bericht.in_der_welt(bilder[wache.GELADEN-1:])
+    return dict(werte(b, ziel, ab), menu_seconds=round((sum(x[2] for x in alle)-sum(x[2] for x in b))/1000)) if len(b) >= 300 else {}
 
 
 GRENZE = '%d FPS limit'
@@ -357,6 +358,9 @@ def bremse(b, ziel=30, ab=None):
     if not ziel and last < 88 and any(abs(fps-hz) <= 1 and mitte < 34*30/hz for hz in (60, 120)):
         return GRENZE_SCHIRM
     return 'graphics chip' if last >= 88 else 'processor'
+
+
+MENUE_S = 10        # von hier an steht im Text, wie lange Menues und Ladebilder zu sehen waren
 
 
 def werte(b, ziel=30, ab=None):
@@ -522,16 +526,18 @@ def als_text(s):
     if p.get('from_5s_averages'):
         z.append('Speed after loading: %.1f FPS on average (from its own 5-second lines)' % p['average_fps'])
     elif p:
-        wo = 'in the benchmark' if (s.get('benchmark_run') or {}).get('finished') else 'after loading'
+        wo = 'in the benchmark' if (s.get('benchmark_run') or {}).get('finished') else 'in the game world' if 'menu_seconds' in p else 'after loading'
         z += ['Speed %s (%d min %02d s)' % (wo, *divmod(dauer, 60)),
               '  %.1f FPS on average, the slowest 1 %% at %.1f FPS' % (p['average_fps'], p['slowest_1pct_fps']),
               '  half of all frames within %s ms, 95 %% within %s ms, 99 %% within %s ms, longest %s ms' % (p['median_ms'], p['p95_ms'], p['p99_ms'], p['worst_ms']),
               '  graphics chip busy %s %%, limited by: %s' % (p['gpu_busy_pct'], p['limited_by']),
               *('  '+satz for satz in bericht.andere_grenze(s['settings'])), *['  '+bericht.ANFANG]*((bericht.ziel(s['settings']) or 99) > 30)]
+        if p.get('menu_seconds', 0) >= MENUE_S:
+            z.append('  Menus and loading screens took %d min %02d s more. They do not count.' % divmod(p['menu_seconds'], 60))
         if p.get('generated_fps'):
             z.append('  These are real frames. Frame generation showed %.1f more per second in between.' % p['generated_fps'])
     else:
-        z.append('Speed: the game did not run long enough after loading.')
+        z.append('Speed: the game did not run long enough in its world. Menus do not count.')
     if s.get('slowed_down'):
         z.append('  Slowed down: from minute %d on the graphics chip needed %.1f times as long for the same work.' % (s['slowed_down']['ab_s']//60+1, s['slowed_down']['mal']))
     if s.get('left_out_MB'):
@@ -733,7 +739,7 @@ def angaben(p):
         tag = dt.datetime.fromisoformat(s['started_utc']).astimezone().strftime('%-d %b %Y, %H:%M')
     except ValueError:
         tag = 'unknown day'
-    return dict(path=str(p), name=p.name, day=tag, bytes=p.stat().st_size, seconds=lauf.get('seconds') or dauer_s(s), fps=lauf.get('average_fps'),
+    return dict(path=str(p), name=p.name, day=tag, bytes=p.stat().st_size, seconds=(lauf.get('seconds') or 0)+(lauf.get('menu_seconds') or 0) or dauer_s(s), fps=lauf.get('average_fps'),
                 ended=s['ended'], version=s['version']['name'], level=s['level'], note=s['note'], summary=text, hours=s.get('deleted_after_h') or 0,
                 files=[dict(name=n, bytes=b) for n, b in dateien],
                 benchmark=dict(reason=bericht.warum_nicht(s, [n for n, _ in dateien]), scenes=[dict(id=k, name=v) for k, v in bericht.SZENEN.items()],

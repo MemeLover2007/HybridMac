@@ -64,8 +64,8 @@ h="${WINMAC_M4_DUMP_DIR:-}"
 [ -z "$h" ] || { echo "hang folder: $(ls "$h" | wc -l | tr -d ' ') files before"; echo aus dem Spiel | tee "$h/hang-7.stream" "$h/hang-7.pages" >"$h/hang-7-after.pages"
   printf '%s\n' '==== submission 7, part 1, main queue: LOST, error 1 ==== 2026-12-24T10:00:00.000Z' 'call 1 | 5 | 1 | 1 | abababababababab | groups 1 1 1 | 8 8 1 | 0 (0) | - | feedfeedfeedfeed' >"$h/hang-7.txt"; }
 for i in 1 2 3; do echo "GPUCLOCK p $i"; sleep 0.1; done
-bilder() { for i in $(seq $1 $2); do echo "GPUCLOCK p $i $((i*35))000000 $((i*35+1))000000 $((i*35+30))000000 $((i*35+31))000000 1"; done; }
-# Bilder $1 bis $2 mit je $3 Auftraegen: 1 wie im Menue, 5 wie in der Welt
+bilder() { welt $1 $2 8; }
+# Bilder $1 bis $2 mit je $3 Auftraegen: 2 wie im Menue, 8 wie in der Welt
 welt() { /usr/bin/awk -v a=$1 -v b=$2 -v n=$3 'BEGIN { for (i = a; i <= b; i++) for (k = n; k; k--)
   printf "GPUCLOCK %s %d %d000000 %d000000 %d000000 %d000000 1\n", (k == 1 ? "p" : "4"), i, i*35, i*35+1, i*35+30, i*35+31 }'; }
 case "$art" in
@@ -73,9 +73,9 @@ case "$art" in
   falle) bilder 1 1500; echo "WinMac: first-chance exception 0xc000001d at title.dll+0x1000 (code 0f 0b cc)"
     echo '2026-12-24T10:00:01.000001Z  WARN winmac_loader::trap_returns: the title called a function that is nothing but a trap, as `delete` calls; the call returns 0 and the title goes on (WINMAC_TRAP_RETURNS) n=1 limit=32'; exit 0 ;;
   benchmark|kurz) ( cd "$stand" && /usr/bin/find . -type f -exec /usr/bin/stat -f 'save: %N %z %m' {} + )
-    welt 1 400 1; welt 401 3000 5
+    welt 1 400 2; welt 401 3000 8
     [ "$art" = kurz ] && exit 0
-    welt 3001 9500 5; while :; do sleep 0.2; done ;;
+    welt 3001 9500 8; while :; do sleep 0.2; done ;;
   lang) bilder 1600 2400; exit 0 ;;
   gebremst) bilder 1 1800; for i in $(seq 901 1800); do echo "GPUCLOCK p $i $((i*70))000000 $((i*70+1))000000 $((i*70+59))000000 $((i*70+60))000000 1"; done; exit 0 ;;
   viel) for k in 1 2 3 4 5 6 7 8; do bilder $((k*5000)) $((k*5000+4999)); sleep .3; done; exit 0 ;;
@@ -276,7 +276,7 @@ if __name__ == '__main__':
     if os.environ.get('WINMAC_PRUEFUNG_TAKT'):          # der Takt der Karte: eine Minute lang 1.400 MHz, danach so viele
         protokoll.takte = lambda run: [(s*10**9+10**8, 1400 if s < 60 else int(os.environ['WINMAC_PRUEFUNG_TAKT'])) for s in range(140)]
     if os.environ.get('WINMAC_PRUEFUNG_ROHLOG'):
-        rohlog.HOECHSTENS, rohlog.KOPF, rohlog.ENDE, rohlog.TAKT = 2**20, 2**18, 2**18, .1
+        rohlog.HOECHSTENS, rohlog.KOPF, rohlog.ENDE, rohlog.TAKT = 2**22, 2**20, 2**20, .1       # vorn mehr als wache.GELADEN Bilder der Welt
     if os.environ.get('WINMAC_PRUEFUNG_M4'):
         GERAET.update(chip='Apple M4 Max', klasse='max', familie=1009)
     nebenbei.Fremdlast.pruefung_holen = lambda self: None

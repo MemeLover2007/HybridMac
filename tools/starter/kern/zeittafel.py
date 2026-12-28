@@ -86,8 +86,10 @@ def strecke(bilder, fest, zaehlt):
 
 def rechnen(sammler, bilder, fest=False, zaehlt=()):
     """Die Zahlen der Tafel. `bilder`: protokoll.Auftraege.bilder ab der geladenen Welt, `fest`: der eingebaute Benchmark. {} = es gibt keine."""
+    from .wache import WELT
     von, bis, wo = strecke(bilder, fest, zaehlt)
-    f = [x for x in map(lesen, sammler.fenster) if x and x['ab'] >= von-RAND_NS and x['bis'] <= bis+RAND_NS]
+    menue = [b[1] for b in bilder if b[6] < WELT]*(not zaehlt)       # ein Fenster, in dem ein Menue offen war, zaehlt nicht: Dort fehlen die meisten Durchgaenge
+    f = [x for x in map(lesen, sammler.fenster) if x and x['ab'] >= von-RAND_NS and x['bis'] <= bis+RAND_NS and bisect.bisect(menue, x['ab']) == bisect.bisect(menue, x['bis'])]
     if not f:
         return {}
     if sammler.weg and not zaehlt:

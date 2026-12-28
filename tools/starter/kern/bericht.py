@@ -63,6 +63,12 @@ def welt(bilder, von=0):
     return None
 
 
+def in_der_welt(bilder):
+    """Nur die Bilder der Spielwelt, ab dem zweiten. In einem Menue schafft fast jeder Mac die 30: Wer lange in der Pause war, las sonst 26 Bilder je Sekunde, wo es im
+    Spiel 20 waren. Das erste nach einem Menue bleibt auch weg, denn sein Abstand begann noch dort."""
+    return [b for a, b in zip(bilder, bilder[1:]) if min(a[6], b[6]) >= wache.WELT]
+
+
 def strecke(bilder):
     """Die Bilder, die im eingebauten Benchmark zaehlen, [] = er wurde nicht fertig. Ein Menue und ein verdecktes Fenster (dann kommt kein Bild) sind kein
     Spiel: Neun Zehntel der Zeit muessen Bilder der Welt sein, und ein einzelnes Bild zaehlt dafuer hoechstens eine Sekunde."""
@@ -75,9 +81,9 @@ def strecke(bilder):
 
 
 def messen(bilder, takt=(), ziel=30):
-    """Die Zahlen aus allen Bildern eines gewoehnlichen Laufs (protokoll.Auftraege.bilder) und dem Takt der Grafikkarte: (Zeit in ns, MHz).
+    """Die Zahlen aus allen Bildern der Welt eines gewoehnlichen Laufs (protokoll.Auftraege.bilder) und dem Takt der Grafikkarte: (Zeit in ns, MHz).
     {} = zu kurz gespielt."""
-    b, ms = bilder[wache.GELADEN:], 0.
+    b, ms = in_der_welt(bilder[wache.GELADEN-1:]), 0.
     for i, x in enumerate(b):
         if ms >= AUFWAERMEN_S*1000:
             b = b[i:]
@@ -107,7 +113,8 @@ def zaehlen(b, takt=(), ziel=30):
     ab = lambda grenze: round(100*sum(round(x, 1) >= grenze for x in f)/len(f))        # gerundet wie die Zahlen daneben, sonst faellt 29.99 durch
 
     def mhz(teil):
-        w = [m for z, m in takt if teil[0][1] <= z <= teil[-1][1]]
+        da = {int(x[1]//1e9) for x in teil}         # Sekunden mit einem dieser Bilder: Ein Menue dazwischen zaehlt nicht, dort taktet die Karte herunter
+        w = [m for z, m in takt if int(z//1e9) in da]
         return [round(st.mean(w))] if w else []
     return dict(werte(b, ziel), median_fps=round(1000/st.median(x[2] for x in b), 2), gpu_ms=round(st.median(x[3] for x in b), 1),
                 windows=dict(n=len(f), min=round(f[0], 1), p5=round(f[int(len(f)*.05)], 1), p10=round(f[int(len(f)*.1)], 1), median=round(st.median(f), 1),
@@ -247,8 +254,8 @@ def text(s, b, szene, notiz=''):
         stand += ' (its save works until %s)' % benchmark.gueltig_bis()
     nochmal = stand+(', shaders prepared with "Make native", then Benchmark in the window or ./Start.command start --benchmark %s' % fest['profile'] if fest else
                      ', these settings, shaders prepared with "Make native", this scene for 5 minutes or more with the session log on')
-    return '\n'.join(z+['', 'Measured: every real frame the graphics chip finished, %s, nothing picked out.%s' % (
-                            wann, ' Menus count too, and they always run at 30.' if (ziel(w) or 99) > 30 else ''),
+    return '\n'.join(z+['', 'Measured: every real frame %sthe graphics chip finished, %s, %s.' % (
+                            ('', wann, 'nothing picked out') if fest else ('of the game world ', wann, 'without menus')),
                         'n, min, p5, p10, med and mean are windows of %d seconds. native_fps is frames by time, median_fps the median frame time.' % FENSTER_S,
                         'To repeat it: %s.' % nochmal])+'\n'
 
@@ -305,7 +312,8 @@ def machen(p, orte, szene, notiz=''):
     muss(not grund, grund)
     szene = 'world' if s.get('benchmark_run') else szene
     muss(szene in SZENEN, 'Say which scene it was: '+', '.join(SZENEN)+'.')
-    b = s.get('benchmark') or nachmessen(p, ziel(s['settings']))
+    # Logs der Fassungen davor zaehlten die Menues noch mit: dann aus den Bildern neu
+    b = (s.get('benchmark') if s.get('benchmark_run') or 'menu_seconds' in s['performance'] else {}) or nachmessen(p, ziel(s['settings']))
     muss(b, warum_nicht(dict(s, benchmark={})))
     sauber = privat.Sauber(orte)
     notiz = sauber(' '.join(notiz.split())[:200])

@@ -2,6 +2,7 @@
 # SPDX-FileCopyrightText: 2026 bobaknabe (https://github.com/TheHandsomeShr3k). Additional terms: NOTICE
 """Nach dem Spiel: Bildrate, was das Protokoll über die gewählten Optionen beweist, und der Blick auf die Karte nach einem
 Hänger. Eine Einstellung zu verlangen beweist nicht, dass sie gewirkt hat; deshalb wird hier nachgesehen."""
+import collections
 import heapq
 import mmap
 import re
@@ -11,8 +12,9 @@ import time
 from . import haengt, optionen as o, rohlog, wache
 
 FARBE = re.compile(rb'\x1b\[[0-9;]*m')
-FERTIG = re.compile(rb'(?m)^(?:GPUCLOCK p \d+ \d+ \d+ (\d+) |'+b'|'.join(map(re.escape, rohlog.LUECKEN))+rb')')
-ERZEUGT = re.compile(rb'(?m)^GPUCLOCK g ')      # Zwischenbilder (Frame generation), nie Teil der Bildrate
+FERTIG = re.compile(rb'(?m)^(?:GPUCLOCK p (\d+) \d+ \d+ (\d+) |GPUCLOCK (g) |'+b'|'.join(map(re.escape, rohlog.LUECKEN))+rb')')     # g: Zwischenbilder (Frame generation), nie Teil der Bildrate
+ERZEUGT = re.compile(rb'(?m)^GPUCLOCK g ')
+JEDER = re.compile(rb'(?m)^GPUCLOCK \w (\d+) \d+ [1-9]')          # jeder Auftrag, der auf der Karte lief, mit seinem Bild
 KEIN_HDR = re.compile(rb'(?m)^winmac_metal: HDR: off, (.+)$')
 REDSTONE = b'winmac_metal: first Redstone '       # so beginnt die Zeile der Bruecke, wenn das erste Zwischenbild von AMDs Verfahren fertig ist
 KEINES = re.compile(rb'(?m)^winmac_metal: frame generation makes no frame: (.+)$')
@@ -22,17 +24,22 @@ HEISS = 2       # so sagt macOS, dass es den Mac bremst (thermal in ram.tsv: 0 a
 
 
 def bildrate(protokoll, ab=wache.GELADEN):
-    """Bilder je Sekunde aus den Zeilen, die die Brücke zu jedem Bild schreibt, ab dem Bild, an dem die Welt geladen ist.
-    Gemessen am 24.12.2026 an zwei Fahrten: gleicher Mittelwert wie die echten Anzeigezeiten (26,53 und 26,31).
+    """Bilder je Sekunde aus den Zeilen, die die Brücke zu jedem Bild schreibt, ab dem Bild, an dem die Welt geladen ist, und nur in ihr: Menues zaehlen nicht
+    (bericht.in_der_welt). {} = keine 300 davon. Gemessen am 24.12.2026 an zwei Fahrten: gleicher Mittelwert wie die echten Anzeigezeiten (26,53 und 26,31).
     Erzeugte Bilder zaehlen nicht mit, `erzeugt` sagt, wie viele in derselben Zeit dazukamen."""
     with protokoll.open('rb') as h:
         if not h.seek(0, 2):
             return {}
         with mmap.mmap(h.fileno(), 0, access=mmap.ACCESS_READ) as m:
-            stellen = [(int(x[1] or 0), x.start()) for x in FERTIG.finditer(m)][ab:]      # 0 = hier fehlt ein Stueck
-            fertig = [zeit for zeit, _ in stellen]
-            erzeugt = sum(1 for _ in ERZEUGT.finditer(m, stellen[0][1])) if stellen else 0
-    abstand = sorted(b-a for a, b in zip(fertig, fertig[1:]) if b > a > 0)
+            menge, stellen, dazu = collections.Counter(int(x[1]) for x in JEDER.finditer(m)), [], 0
+            for x in FERTIG.finditer(m):
+                if x[3]:
+                    dazu += 1
+                else:           # (fertig, in der Welt?, Zwischenbilder davor), fertig 0 = hier fehlt ein Stueck
+                    stellen.append((int(x[2] or 0), menge[int(x[1] or 0)] >= wache.WELT, dazu))
+                    dazu = 0
+    paare = [(b[0]-a[0], b[2]) for a, b in zip(stellen[ab:], stellen[ab+1:]) if b[0] > a[0] > 0 and a[1] and b[1]]
+    abstand, erzeugt = sorted(x for x, _ in paare), sum(x for _, x in paare)
     if len(abstand) < 300:
         return {}
     ms = lambda anteil: round(abstand[int((len(abstand)-1)*anteil)]/1e6, 1)

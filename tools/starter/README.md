@@ -140,9 +140,9 @@ earlier version wrote. Besides that only the ten newest logs are kept, and the t
 While you play, the raw log takes at most 200 MB (it grows by about 2.5 MB per minute). In a session of more than about 70 minutes its middle is
 left out, and the summary says so. After a clean end it is deleted.
 
-`logs report --scene world` turns a session log into a short text for comparing: real frames only, from 2 minutes after loading to the end. It is
-written the way the log analyzer of [MetalWatch VI](https://metalwatch-vi.github.io/bench/) reads it, and comes with two links, filled in: a message to
-this project and their form. **Share result…** in the window opens both. Their form takes text only, and at its end there are two boxes to tick.
+`logs report --scene world` turns a session log into a short text for comparing: real frames only, from 2 minutes after loading to the end, without the time
+in menus. It is written the way the log analyzer of [MetalWatch VI](https://metalwatch-vi.github.io/bench/) reads it, and comes with two links, filled in: a
+message to this project and their form. **Share result…** in the window opens both. Their form takes text only, and at its end there are two boxes to tick.
 
 ## Benchmark
 

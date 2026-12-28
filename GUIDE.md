@@ -368,7 +368,7 @@ what takes how long on your graphics chip. Then please drag the file into the me
 ## Share how fast it runs
 
 A session of your own can be shared too, as long as the **Session log** on the tab **Performance** is on. Play one kind of scene for at least
-5 minutes, without a break in the menu: the first 2 minutes after loading do not count. Then quit the game. In the window that comes, open
+5 minutes. The first 2 minutes after loading and the time in menus do not count. Then quit the game. In the window that comes, open
 **Share the frame rate** and choose the scene.
 
 | Button | What it does |

@@ -326,7 +326,7 @@ def abschluss(run, wahl, end):
         if end.get('benchmark'):
             wache.sagen(benchmark.satz(end['benchmark']), 'note')
         elif r:
-            wache.sagen('%d minutes played, %.1f frames per second on average. 99 of 100 frames were there within %s ms.' % (
+            wache.sagen('%d minutes in the game world, %.1f frames per second on average. 99 of 100 frames were there within %s ms. Menus do not count.' % (
                 round(r['sekunden']/60), r['fps'], r['p99_ms']), 'note')
             if r.get('erzeugt'):
                 wache.sagen('Frame generation showed %.1f more per second in between. They are not in this number.' % r['erzeugt_fps'], 'note')

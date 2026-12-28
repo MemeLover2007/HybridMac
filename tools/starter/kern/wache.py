@@ -43,6 +43,9 @@ FLUG = re.compile(rb'winmac_metal: FLUG seit [\d.]+ s kein Auftrag fertig, \d+ o
 # Bild 1800 (frame.rs, pace). Was danach kommt, rechnet mit Zeit: Ruckler je Minute, die Fenster zu 5 s, die 4 Minuten des
 # Benchmarks. Nur bericht.welt zählt noch Bilder, und der Benchmark läuft immer mit 30.
 GELADEN = 1500
+# So viele Aufträge an die Karte hat ein Bild der Spielwelt mindestens. Menü, Karte, Pause und Ladebild haben zwei bis sechs, die Welt acht bis sechzig, mit und ohne
+# Raytracing, von M1 bis M6: Von 700.000 Bildern aus 26 Logs lagen 28 dazwischen (28.12.2026).
+WELT = 7
 OHNE_BILD = 20      # gesunde Pausen dauern bis 15,4 s
 FRUEH = 600         # s nach dem Start, mit dem Laden: Hängt die Karte schon so bald, kommt man mit "M3/M4 Experimental Shader Speedup" nicht zum Spielen
 FUER_APP = False    # die App bekommt jede Meldung als JSON-Zeile

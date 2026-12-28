@@ -346,8 +346,35 @@ def mit_speedlog(schalter):
 # bis die Karte damit fertig ist
 ABGEBEN = GRUND['grund']['WINMAC_DRAIN_BEFORE']
 WARTEN = ABGEBEN.partition(':')[0]
-# Ab dieser Apple-Familie (M3) hat die Grafikkarte einen eigenen Befehl fuer den naechsten Wert je Bildpunkt. Dieselbe Zahl steht in hair_atomic.rs und in der Bruecke (atomics_refused)
-OHNE_SCHLOSS = 1009
+# Was die Grafikkarte je nach Chip bekommt, hier und an keiner zweiten Stelle. Einen Wert zu aendern genuegt: Die fertigen Shader bleiben mit jedem gueltig (shader-werkstatt/kern.py), und
+# test_karte sagt, welche Zeile der Tabelle in docs/tuning.md (Abschnitt 5) dann noch fehlt. Ein Chip, den der Starter nicht kennt, bekommt grundschalter.json, und dort steht dasselbe wie
+# rechts. None: Der Schalter fehlt. Warum die Werte so sind:
+# VIS_ALIAS      M3 und M4 leeren die Zwischenspeicher der Karte nur noch, wo dieselben Bytes ueber eine Adresse geschrieben und ueber die andere benutzt werden. Auf M3 Max und M4 Max stand
+#                die Karte nach ein paar Minuten still, auf dem M5 haben wir das nie gesehen. Dass es daran liegt, ist ein Verdacht und nicht bewiesen, darum bleiben alle anderen Chips bei 1.
+#                Es bleibt auch nach einem Aussetzer dabei (alias_von_frueher)
+# DRAIN_BEFORE   Dort wartet der Prozessor. Auch das ist ein Verdacht: Im urspruenglichen Projekt war es in den laengsten Sitzungen ohne Aussetzer an, von denen jemand mit einem M3 oder M4
+#                berichtete. Es laesst nichts weg und kostet auf einem M5 Pro rund 1 ms je Bild
+# TBDR_OVERLAP   1: Die Ecken eines Durchgangs warten nur auf das Rechnen davor, erst seine Pixel auf den Durchgang davor. 0: Alles wartet auf alles
+# SHADOW_OVERLAP Hinter manchen Durchgaengen wartet auch das Rechnen nur auf die Ecken. Ohne die 1 darueber tut es nichts
+# HAIR_ATOMIC64  Haar, Blaetter und Zaeune behalten je Bildpunkt den naechsten Wert. Unsere Programme stellten sich dafuer je Bildpunkt vor einem Schloss an, und Apple sagt auf keinem Chip
+#                vor dem M6 zu, dass so eine Schlange weiterkommt. Auf M4 Max gaben dort in 8 von 10 Protokollen Programme auf. Im urspruenglichen Projekt stand ein M3 Max damit 5 bis 20 s
+#                still, ohne die Schloesser hoechstens 0,55 s. Ab M3 nimmt unser Programm den Befehl der Karte dafuer (hair_atomic.rs), das Ergebnis ist dasselbe
+KARTE = {
+    #                                        M1, M2   M3, M4   M5, M6
+    'WINMAC_METAL_DIRECT_INDIRECT_COMPUTE': ('1',     '1',     '1'),
+    'WINMAC_M4_VIS_ALIAS':                  ('1',     '3',     '1'),
+    'WINMAC_DRAIN_BEFORE':                  (ABGEBEN, WARTEN,  ABGEBEN),
+    'WINMAC_METAL4_TBDR_OVERLAP':           ('1',     '1',     '1'),
+    'WINMAC_M4_SHADOW_OVERLAP':             ('2',     '2',     '2'),
+    'WINMAC_HAIR_ATOMIC64':                 (None,    '1',     '1'),
+    'WINMAC_M4_HANDOFF_GATE':               ('1',     '1',     '1')}
+
+
+def karte(familie):
+    """Die Spalte aus KARTE fuer diesen Chip, {} = der Starter kennt ihn nicht"""
+    return {n: w[(familie >= 1009)+(familie >= 1010)] for n, w in KARTE.items()} if familie else {}
+
+
 # Fuer jemanden, dessen Grafikkarte ab und zu aussetzt: `starter.py trial NAME` stellt ab dem naechsten Start genau das hier anders, bis `trial off`. Ob etwas davon hilft, weiss
 # niemand: Auf unserem M5 Pro setzt die Karte nicht aus. Warum gerade diese, steht in docs/tuning.md. Name: ({Schalter: Wert}, was dann anders ist, was es kostet, gemessen
 # auf einem M5 Pro). Die ersten vier konnte die Bruecke schon vorher, die Arbeit der Karte bleibt in ihrer Reihenfolge, und kein Shader aendert sich. Die Karte wartet nur dann
@@ -498,19 +525,7 @@ def bauen(wahl, lage, lauf=None):
         if familie(lage) < 1010:            # Apple 7 bis 9 behalten die Grenzpruefung in den Shadern. Auf M3 und M4 darf man sie herausnehmen
             e['WINMAC_METAL_BOUNDS'] = '0' if wahl['m5_shaders'] == 'on' else '1'
             e.setdefault('WINMAC_METAL_ATOMIC_ROOM', platz_dahinter(lage.geraet.get('ram_gib')))
-        if familie(lage) == 1009:
-            # M3 und M4 leeren die Zwischenspeicher der Karte nur noch, wo dieselben Bytes ueber eine Adresse geschrieben und ueber die andere benutzt werden. Auf M3 Max
-            # und M4 Max stand die Karte nach ein paar Minuten still, auf dem M5 haben wir das nie gesehen. Dass es daran liegt, ist ein Verdacht und nicht bewiesen, darum
-            # bleiben alle anderen Chips bei 1. Es bleibt auch nach einem Aussetzer dabei (alias_von_frueher)
-            e['WINMAC_M4_VIS_ALIAS'] = '3'
-            # Und hier wartet der Prozessor. Auch das ist ein Verdacht: Im urspruenglichen Projekt war es in den laengsten Sitzungen ohne Aussetzer an, von denen jemand mit
-            # einem M3 oder M4 berichtete. Es laesst nichts weg und kostet auf einem M5 Pro rund 1 ms je Bild
-            e['WINMAC_DRAIN_BEFORE'] = WARTEN
-        if familie(lage) >= OHNE_SCHLOSS:
-            # Haar, Blaetter und Zaeune behalten je Bildpunkt den naechsten Wert. Unsere Programme stellten sich dafuer je Bildpunkt vor einem Schloss an, und Apple sagt auf keinem Chip vor
-            # dem M6 zu, dass so eine Schlange weiterkommt. Auf M4 Max gaben dort in 8 von 10 Protokollen Programme auf. Im urspruenglichen Projekt stand ein M3 Max damit 5 bis 20 s still,
-            # ohne die Schloesser hoechstens 0,55 s. Die Grafikkarte hat dafuer einen eigenen Befehl, das Ergebnis ist dasselbe
-            e['WINMAC_HAIR_ATOMIC64'] = '1'
+    e = {n: w for n, w in {**e, **karte(familie(lage))}.items() if w is not None}
     e['WINMAC_M4_VIS_ALIAS'] = eigener_wert or e['WINMAC_M4_VIS_ALIAS']
     versuch = versuch_gewaehlt(lage.orte)
     # Ohne Raytracing gibt es die zweite Schlange und seine Ecken nicht, und manches hat ein Mac ohnehin. Zwei stehen sonst nirgends in der Umgebung, dann sind sie aus

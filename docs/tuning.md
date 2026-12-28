@@ -241,6 +241,22 @@ If memory is tight or textures turn to coloured noise:
 
 ---
 
+### What each chip gets
+
+Some switches for the graphics chip depend on which one it is. HybridMac's window and `Start.command` take them from one table (`KARTE` in `tools/starter/kern/umgebung.py`):
+
+| Switch | M1, M2 | M3, M4 | M5, M6 | What it decides |
+|---|---|---|---|---|
+| `WINMAC_METAL_DIRECT_INDIRECT_COMPUTE` | `1` | `1` | `1` | How a program learns how much it has to calculate (below) |
+| `WINMAC_M4_VIS_ALIAS` | `1` | `3` | `1` | Which barriers empty the caches of the chip (next heading) |
+| `WINMAC_DRAIN_BEFORE` | `4fb41636:cut` | `4fb41636` | `4fb41636:cut` | Whether the processor waits for the chip twice a frame (below) |
+| `WINMAC_METAL4_TBDR_OVERLAP` | `1` | `1` | `1` | What a pass that draws waits for. `1`: often only its pixels wait for the pass ahead of it, and its corners are worked out while that one still draws. `0`: all of it waits |
+| `WINMAC_M4_SHADOW_OVERLAP` | `2` | `2` | `2` | Whether the programs that pick what to draw next wait only for the corners of the pass ahead of them: behind shadow maps with `1`, behind others too with `2`. It does something only with a `1` in the row above and a list of passes where this is safe. "Make native" makes that list, but not on an M3 or M4 |
+| `WINMAC_HAIR_ATOMIC64` | not set | `1` | `1` | Whether hair, leaves and fences are drawn with an instruction of the chip instead of locks |
+| `WINMAC_M4_HANDOFF_GATE` | `1` | `1` | `1` | Whether a picture goes to the chip only when its frame is done (section 6) |
+
+A chip that HybridMac does not know gets what an M5 gets, but the locks for hair. Shaders that are ready stay valid with every value.
+
 ### Memory with two addresses (`WINMAC_M4_VIS_ALIAS`)
 
 Some of the game's memory has two addresses on the graphics chip. What is written through one address must be read the same through the other. Metal does

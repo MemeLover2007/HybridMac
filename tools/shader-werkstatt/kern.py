@@ -48,10 +48,11 @@ NUR_FAHRT = re.compile(r'WINMAC_(OFFSCREEN\w*|PROBE_FINISH|KEYS|PAD_SCRIPT|HOST_
                        r'WATER_FLOW|M4_WAKE|M4_HANDOFF_GATE|'       # was der Prozessor vom Wasser liest, der Weckruf fuer die Karte, wann ein Bild zu ihr geht
                        r'CLOUD_MOTION\w*)')         # was der Hochrechner von den Wolken weiss
 
-# Die Maus, die Zwischenbilder, die 4-KiB-Seiten und die Art der Schranken aendern keinen Shader. In den ersten Fassungen standen ihre Schalter fest auf 0, 0, 0,
-# 1 und 1 und zaehlten so mit. So zaehlen sie weiter, gleich was der Starter heute dazu sagt: Sonst muesste nach einem Update jeder Mac alle Shader noch einmal vorbereiten.
+# Die Maus, die Zwischenbilder, die 4-KiB-Seiten, die Art der Schranken und worauf ein Durchgang wartet aendern keinen Shader. In den ersten Fassungen standen ihre Schalter
+# fest auf diesen Werten und zaehlten so mit. So zaehlen sie weiter, gleich was der Starter heute dazu sagt: Sonst muesste nach einem Update jeder Mac alle Shader noch einmal
+# vorbereiten. Der Starter hat fuer jeden Chip eine Tabelle solcher Schalter (umgebung.py, KARTE). Jeder daraus steht hier oder eine Zeile weiter in WIE_SONST, oder er zaehlt gar nicht
 WIE_FRUEHER = {'WINMAC_MOUSE_PAD': '0', 'WINMAC_METALFX_FG': '0', 'WINMAC_METALFX_FG_CLEAN': '0', 'WINMAC_WATCH_SUBPAGES': '1',
-               'WINMAC_M4_VIS_ALIAS': '1', 'WINMAC_METAL_DIRECT_INDIRECT_COMPUTE': '1'}
+               'WINMAC_M4_VIS_ALIAS': '1', 'WINMAC_METAL_DIRECT_INDIRECT_COMPUTE': '1', 'WINMAC_METAL4_TBDR_OVERLAP': '1', 'WINMAC_M4_SHADOW_OVERLAP': '2'}
 # Ebenso wenig, wo und in welcher Folge die Karte die Raytracing-Strukturen baut und wie gross die Haufen fuer Puffer sind. Auf M3 und M4 stellten Fassungen bis
 # 2026-12-26-6 das nach zwei Aussetzern der Karte um, und "./Start.command trial" stellt den ersten oder einen der letzten zwei um: ob vor der Objektauswahl der Prozessor
 # oder die Karte wartet. Und einer misst nur (`hanglog on` und `speedlog on`). Hier nur, wo es den Schalter gibt: Ohne Raytracing fehlen die ersten vier, und so zaehlten sie auch

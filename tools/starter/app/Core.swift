@@ -31,6 +31,7 @@ struct Message: Decodable, Sendable, Identifiable {
     var yes: String?
     var no: String?
     var setup: Bool?        // Setup has to run once more
+    var must: Bool?         // of an error: the game waits for "Make native"
     var teil: String?       // to which part of the plan a step of Setup belongs
     var teile: [Part]?      // the plan
     var posten: [Download]? // what a question about downloads is about
@@ -40,7 +41,7 @@ struct Message: Decodable, Sendable, Identifiable {
     struct Part: Decodable, Sendable { let id, text: String }
 
     enum CodingKeys: String, CodingKey {
-        case art, text, code, log, offer, now, fertig, gesamt, rest_s, state, subjects, newest, installed, title, yes, no, setup, teil, teile, posten, protokoll, datei
+        case art, text, code, log, offer, now, fertig, gesamt, rest_s, state, subjects, newest, installed, title, yes, no, setup, must, teil, teile, posten, protokoll, datei
         case version = "id"
     }
 }

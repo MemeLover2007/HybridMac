@@ -73,6 +73,14 @@ final class Starter {
         return !status.start.ok && status.start.reason != status.game.reason
     }
 
+    /// This version needs new shaders before the game starts, and the big button makes them. The original WinMac has its own.
+    var mustPrepare: Bool { shaders?.must == true && !isOriginal }
+    /// It should be so, but "Make native" failed again and again because of us. Then the game starts all the same, and this says so.
+    var playsAnyway: String { shaders?.must == true || isOriginal ? "" : shaders?.why ?? "" }
+    /// "Make native" cannot begin: the disk is too full. How much it needs says the strip.
+    var noRoom: Bool { shaders?.fix == "space" }
+    private var isOriginal: Bool { status?.choice["version"]?.name == "original" }
+
     // MARK: Settings
 
     /// The choice of the option "Controller" that needs an explanation
@@ -140,6 +148,14 @@ final class Starter {
         lookForUpdates()
     }
 
+    /// The app is in front again. Meanwhile somebody may have started something in Terminal, made the shaders there, or made room for them on the disk.
+    func comeBack() async {
+        guard status != nil, !busy else { return }
+        await load()
+        if mustPrepare { await loadShaders() }
+        lookForUpdates()
+    }
+
     func load(_ more: [String] = []) async {
         guard let core else { return }
         reading += 1
@@ -156,6 +172,8 @@ final class Starter {
 
     func loadShaders() async {
         guard let core else { return }
+        reading += 1
+        defer { reading -= 1 }
         shaders = try? await core.ask(["shaders", "status", "--json"], as: Shaders.self)
     }
 
@@ -183,7 +201,7 @@ final class Starter {
     func play(benchmark console: String) { start(["--benchmark", console]) }
 
     private func start(_ more: [String]) {
-        guard popup == nil else { return }      // nothing starts under a popup, whatever key got here
+        guard popup == nil, !mustPrepare else { return }        // nothing starts under a popup or before "Make native", whatever key got here
         Task {
             saving?.cancel()
             await save()
@@ -253,7 +271,6 @@ final class Starter {
     func prepareShaders(all: Bool) {
         Task {
             await perform(.shaders, .starter, ["shaders", all ? "all" : "warm", "--json"])
-            await loadShaders()
         }
     }
 
@@ -376,7 +393,6 @@ final class Starter {
                 default: break
                 }
             }
-            await loadShaders()
         }
     }
 
@@ -425,7 +441,6 @@ final class Starter {
             if messages.last?.art == "you" {        // it stopped at something only you can do
                 notice = Notice(title: "Your turn", text: messages.filter { $0.art == "you" }.compactMap(\.text).joined(separator: "\n\n"))
             }
-            await loadShaders()
         }
     }
 
@@ -447,6 +462,7 @@ final class Starter {
         } catch { show("That did not work", error) }
         (job, question) = (nil, nil)
         await load()            // before the buttons work again, so that they already know what has changed
+        if kind != .starting || messages.last?.must == true { await loadShaders() }     // a start that was refused for them: the core knew more than this window
         (work, progress) = (.none, nil)
     }
 

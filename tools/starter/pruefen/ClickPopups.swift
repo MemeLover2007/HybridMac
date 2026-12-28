@@ -32,7 +32,7 @@ extension Click {
             text: "M3/M4 Experimental Shader Speedup leaves out a safety check that costs your graphics chip time. We recommend it for M3 and M4. We know of only one Mac that ran it so far, an M4 Max, so please watch the picture.",
             points: ["Play with the session log on Medium while you try it. \"Turn it on\" sets that too.", "If the picture looks wrong, take a screenshot and share it together with the log.",
                      "If the graphics chip hangs so that you have to restart the Mac, the setting turns itself off.",
-                     "It needs a second set of shaders: up to 6 GB, and about as long as the first time."], advice: .init(text: "Recommended for your M3 Ultra."), wait: 3)
+                     "It needs a second set of shaders: up to 6 GB, and about as long as the first time. The game waits for them unless you turn it off again."], advice: .init(text: "Recommended for your M3 Ultra."), wait: 3)
         let update = Script.Popup(id: "update", title: "There is an update", points: ["One", "Two"], advice: .init(text: "Recommended for your M3 Ultra."),
                                   buttons: [.init(id: "now", title: "Update now", main: true, go: "update"), .init(id: "later", title: "Later")])
         /// A window that is never shown, with the sheet in it

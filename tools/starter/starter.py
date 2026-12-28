@@ -239,6 +239,8 @@ def lage_zeigen(args):
         popups.gefragt(lage.orte).touch()
     if args.popup == 'redstone':        # bei beiden Knoepfen: Danach steht er noch unter der Option
         popups.redstone_gezeigt(lage.orte).touch()
+    if (args.popup or '').startswith(popups.NATIVE):        # auch hier: Solange es Pflicht ist, steht es danach beim grossen Knopf
+        popups.native_gezeigt(lage.orte).write_text(args.popup, encoding='utf-8')
     lauf.aufraeumen(lage.orte)          # Logs, deren 72 Stunden um sind
     if args.popup == 'update':          # auch bei "Update now": Bricht es ab, soll das Fenster nicht gleich wieder dastehen
         update.spaeter(lage.orte)
@@ -329,7 +331,7 @@ def shader(args):
     if args.what == 'status':
         z = werkstatt.stand(orte)
         if args.json:
-            json_zeile(z)
+            json_zeile(dict(z, popups=popups.native(orte, z)))
         else:
             sagen(z['text'] or '%d of %d ready for this graphics chip' % (z['ready'], z['total']))
             if z['why']:

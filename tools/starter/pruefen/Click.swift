@@ -17,9 +17,9 @@ extension GuidePage.Kind {
 
 extension Status {
     /// The same Mac with something else about it
-    func but(mac: Mac? = nil, setup: Setup? = nil, options: [Option]? = nil, saves: Saves? = nil, start: Start? = nil, blocked: String? = nil,
+    func but(mac: Mac? = nil, setup: Setup? = nil, choice: [String: Setting]? = nil, options: [Option]? = nil, saves: Saves? = nil, start: Start? = nil, blocked: String? = nil,
              updates: Updates? = nil) -> Status {
-        Status(mac: mac ?? self.mac, setup: setup ?? self.setup, profile: profile, recommended: recommended, recommendation: recommendation, profiles: profiles, game: game, choice: choice,
+        Status(mac: mac ?? self.mac, setup: setup ?? self.setup, profile: profile, recommended: recommended, recommendation: recommendation, profiles: profiles, game: game, choice: choice ?? self.choice,
                notes: notes, options: options ?? self.options, size: size, saves: saves ?? self.saves, guard: self.guard, start: start ?? self.start, benchmark: benchmark, blocked: blocked ?? self.blocked,
                running: running, logs: logs, keys: keys, updates: updates ?? self.updates)
     }
@@ -484,6 +484,7 @@ struct Click {
         starter.stop()
         await wait("Stop ends it") { !starter.busy }
         try await popups(starter, act: script, check: check) { await wait($0, until: $1) }
+        try await native(starter, act: script, check: check) { await wait($0, until: $1) }
 
         // FSR 4: nothing to offer while its runtime is there; a click takes the one of WinMac, the other one asks for a folder first
         check("no button without a reason", starter.status?.options.allSatisfy { $0.buttons.isEmpty && ($0.get == nil || $0.id == "frame_generation") } == true)
@@ -699,6 +700,15 @@ extension Click {
                 PageName.allCases.flatMap { hidden($0, status, due, size) } + hidden(.game, status, done, size) + hidden(.shaders, status, done, size)
             }
             check("\(name): every page fits into every window \(missing.prefix(4).joined(separator: ", "))", missing.isEmpty)
+        }
+        // Why the game waits for "Make native", in the longest words there are, and with a button beside them
+        let why = "\"Make native\" stopped. Apple's shader converter did not load. It is a part of Apple's toolkit, and every shader needs it. Restart the Mac and click \"Make native\" again. "
+            + "If that does not help, the guide says how to get Apple's toolkit once more."
+        let waits = try JSONDecoder().decode(Shaders.self, from: JSONSerialization.data(withJSONObject: [
+            "ok": true, "done": false, "running": false, "ready": 9, "total": 12, "text": why, "must": true, "why": why, "fix": "setup"] as [String: Any]))
+        for (name, status) in [states[0], states[1], states.last!] {
+            let missing = sizes.flatMap { size in PageName.allCases.flatMap { hidden($0, status, waits, size) } }
+            check("\(name), waiting for Make native: every page fits into every window \(missing.prefix(4).joined(separator: ", "))", missing.isEmpty)
         }
         for (name, status) in fuller {
             let missing = sizes.flatMap { hidden(.game, status, due, $0) + hidden(.game, status, done, $0) }

@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # SPDX-FileCopyrightText: 2026 bobaknabe (https://github.com/TheHandsomeShr3k). Additional terms: NOTICE
-"""Bedient das Fenster ohne Fenster (Click.swift, ClickPopups.swift): jeder Klick mit dem echten Starter, aber an einem kleinen nachgebauten Mac mit
+"""Bedient das Fenster ohne Fenster (Click.swift und die anderen Click*.swift): jeder Klick mit dem echten Starter, aber an einem kleinen nachgebauten Mac mit
 einem Scheinprogramm statt Wine. Liest auch, was die Seiten und die Menues zeigen, hier und auf anderen Macs. Baut dafuer die Quellen
 der App, braucht also die Command Line Tools und ein paar Minuten: Jede Seite wird in vielen Groessen ausgelegt.
    /usr/bin/python3 -I -B test_fenster.py [Klasse]"""
@@ -16,7 +16,7 @@ from pathlib import Path
 
 HIER = Path(__file__).resolve().parent
 sys.path[:0] = [str(HIER), str(HIER.parent)]
-from bausteine import STARTER, mac_bauen, platz_bauen, programm_bauen, redstone_legen, uebrig      # noqa: E402
+from bausteine import STARTER, WERKSTATT, mac_bauen, platz_bauen, programm_bauen, redstone_legen, uebrig      # noqa: E402
 from kern import fenster                                                         # noqa: E402
 from kern.lauf import WIR                                                        # noqa: E402
 from kern.optionen import AUSGABE, STANDARD                                      # noqa: E402
@@ -195,6 +195,7 @@ class Fenster(unittest.TestCase):
             for name, text in (('starter/starter.py', RUFEN % (str(HIER/'bausteine.py'), str(STARTER))), ('update/update.py', UPDATE)):
                 (w/'repo/tools'/name).parent.mkdir(parents=True)
                 (w/'repo/tools'/name).write_text(text)
+            (w/'werkstatt.py').write_text(WERKSTATT)          # ClickNative.swift legt sie zwischendurch auf den nachgebauten Mac
             for ort, text in ((pfade.parent/'nur-lokal/titel.toml', 'hier'), (w/'Andere Macs/WinMac-Hybrid/nur-lokal/titel.toml', 'dort'), (w/'Andere Macs/WinMac-Hybrid/nur-lokal/schattenliste.txt', 'dort')):
                 ort.parent.mkdir(parents=True, exist_ok=True)
                 ort.write_text(text)

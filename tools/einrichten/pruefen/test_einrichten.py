@@ -1337,20 +1337,21 @@ class FSR4(Ausgedacht):
         self.assertEqual((self.proben[-1], self.mit_fsr4), ('4.8', self.ziel.resolve()))
 
     def test_die_probe_bricht_ab(self):
-        """Code 134: Metal beendet die Probe mittendrin, und fangen kann das niemand. Ein Satz sagt, bei welchem Bild und warum, und alles andere wird fertig"""
+        """Code 134: Metal beendet die Probe mittendrin, und fangen kann das niemand. Ein Satz sagt, bei welchem Bild und warum, und alles andere wird fertig. Hier endet nur die Shell
+        mit dieser Zahl: Ein echter Abbruch legte bei jedem Lauf Absturzberichte in ~/Library/Logs ab. Den gibt es in tools/macos/tests/fsr4-probe.sh"""
         self.assertIn('#define NOT_HERE "%s"' % e.FSR4_NEIN, e.FSR4_PROBE.read_text(encoding='utf-8'))
         probe, gemalt, nein = self.heim/'smoke.sh', 'frame 1 dark/bright samples (binary16) = 3000/3c00', e.FSR4_NEIN+'picture 3 of 6, '
         metall = ("-[X validate]:12: failed assertion `Texture Descriptor Validation", 'MTLTextureDescriptor has width of zero.', "'", nein+'Metal or macOS ended the test (code 134)')
         self.eingerichtet()
         self.laufzeit(self.port)
         for zeilen, ende, soll in (
-                ((gemalt, *metall), "sh -c 'kill -ABRT $$'", "graphics chip: picture 3 of 6, Metal or macOS ended the test (code 134) "
-                                                             "(-[X validate]:12: failed assertion `Texture Descriptor Validation MTLTextureDescriptor has width of zero. '). The whole output is in "),
+                ((gemalt, *metall), 'exit 134', "graphics chip: picture 3 of 6, Metal or macOS ended the test (code 134) "
+                                                "(-[X validate]:12: failed assertion `Texture Descriptor Validation MTLTextureDescriptor has width of zero. '). The whole output is in "),
                 ((gemalt, 'winmac_fsr4: fallback (no such thing)', nein+'FSR 4 did not take it'), 'exit 1', 'graphics chip: picture 3 of 6, FSR 4 did not take it (winmac_fsr4: fallback (no such thing)). The'),
                 ((e.FSR4_NEIN+'before the first picture, there is no graphics chip',), 'exit 1', 'graphics chip: before the first picture, there is no graphics chip. The'),
                 (("*** Terminating app due to uncaught exception 'X', reason: 'no such thing'", '(', '0 CoreFoundation 0x1 y + 1', ')', nein+'X: no such thing'), 'exit 1',
                  'graphics chip: picture 3 of 6, X: no such thing. The whole'),
-                (('dyld[7]: Symbol not found: _x',), "sh -c 'kill -ABRT $$'", 'Step "fsr4-test" failed (code 134): dyld[7]: Symbol not found: _x')):       # so weit, dass sie etwas sagen koennte, kam sie nicht
+                (('dyld[7]: Symbol not found: _x',), 'exit 134', 'Step "fsr4-test" failed (code 134): dyld[7]: Symbol not found: _x')):       # so weit, dass sie etwas sagen koennte, kam sie nicht
             probe.write_text('set -e\ncat >&2 <<"ENDE"\n%s\nENDE\n%s\n' % ('\n'.join(zeilen), ende))
             with self.subTest(soll), mock.patch.object(FSR4, 'rufe', RUFE), mock.patch.object(e, 'FSR4_PROBE', probe):
                 code, z, gebaut = self.lauf(tun='run')

@@ -1,6 +1,6 @@
 #!/bin/sh
 # What the bridge says when an order of the GPU has failed (lines with [winmac-hang]): the table of the last orders of all queues, the last
-# programs, what the time marks say about the pass it stopped in, and when they come on (WINMAC_M4_PASS_PROFILE=1, WINMAC_M4_MARKS_AFTER_ERROR).
+# programs and what they do, the passes, what the time marks say about the pass it stopped in, and when they come on (WINMAC_M4_PASS_PROFILE=1, WINMAC_M4_MARKS_AFTER_ERROR).
 # The bridge's own text with made-up orders and made-up marks. No GPU is asked for anything.
 set -eu
 root="$(cd "$(dirname "$0")/../../.." && pwd)"
@@ -28,6 +28,9 @@ static double tl_now(void) { return now; }
 static id<MTLSharedEvent> nq_vor, nq_nach, m4_pres_done_event;
 #define P "abc0" "0000" "0000"        // how the made-up programs begin, each with four more digits
 static u64 m4_ph_get(u64 h) { return h > 9000 ? 0 : ((u64)0xabc << 52) + h; }     // the pipelines of this library's own programs have no hash
+static uint32_t m4_ph_marks(u64 h);
+static _Atomic u64 m4_done_serial;
+static _Atomic int cb_inflight;
 static char said[1 << 18];
 static ssize_t took(int fd, const void *p, size_t n)
 {
@@ -51,8 +54,10 @@ OBJC
     sed -n '/^#define M4_PROF_PASS_MAX_PIPES/p; /^struct m4_prof_pass {/,/^};/p' "$bridge"
     sed -n '/^\/\/ ---- begin marken/,/^\/\/ ---- end marken/p' "$bridge"
     cat "$root/tools/metal/bridge/group-counts.h"
+    cat "$root/tools/metal/bridge/program-marks.h"
     cat "$root/tools/metal/bridge/order-programs.h"
     sed -n '/^struct m4_cb_blackbox {/,/^static struct m4_cb_blackbox/p; /^static inline void m4_bb_note_[cr]s/,/^}/p' "$bridge"
+    sed -n '/^static _Atomic u64 m4_bb_err_dumps/p; /^static void m4_dump_slow_cb_blackbox(/,/^}/p' "$bridge"
     sed -n '/^static void hf_programme(/,/^}/p; /^static void hf_letzte(/,/^}/p' "$bridge"
     cat <<'OBJC'
 #undef fprintf
@@ -515,12 +520,18 @@ static struct m4_cb_blackbox b;
 static void begin(void) { memset(&b, 0, sizeof b); said[0] = 0; }
 static void compute(u64 program, uint32_t direct, uint32_t told) { m4_bb_note_cs(&b, program); b.n_disp += direct; b.n_ind_c += told; }
 static void draw(u64 program, uint32_t direct, uint32_t told) { m4_bb_note_rs(&b, program); b.n_draw_direct += direct; b.n_ind_d += told; }
+static struct pl_pass *section(int kind, int w, int h, int waits, int format)
+{
+    struct pl_pass *const p = pl_begin(kind, m4_bb_counts(&b, kind));
+    p->w = (uint16_t)w; p->h = (uint16_t)h; p->waits = (uint8_t)waits; p->format[0] = (uint16_t)format;
+    return p;
+}
 static void ended(int place)
 {
     m4_cb_bb[place] = b;
     op_close(place);
-    op_say("slow-cb-cs", &op_orders[place][OP_COMPUTE], m4_bb_rufe(&b, OP_COMPUTE));
-    op_say("slow-cb-rs", &op_orders[place][OP_DRAW], m4_bb_rufe(&b, OP_DRAW));
+    op_say("slow-cb-cs", &op_orders[place][OP_COMPUTE], m4_bb_rufe(&b, OP_COMPUTE), m4_bb_told(&b, OP_COMPUTE));
+    op_say("slow-cb-rs", &op_orders[place][OP_DRAW], m4_bb_rufe(&b, OP_DRAW), m4_bb_told(&b, OP_DRAW));
 }
 static void programs(void)
 {
@@ -530,7 +541,7 @@ static void programs(void)
     compute(3, 1, 0);
     draw(7, 0, 0);                                      // set, and nothing drawn
     ended(3);
-    assert(!strcmp(said, "  [slow-cb-cs each once, with its calls 1-4/4] " P "0001 x11 pipe:0x270f x26 " P "0003 x15 " P "0005 x15\n"
+    assert(!strcmp(said, "  [slow-cb-cs each once, with its calls 1-4/4] " P "0001 x11:I pipe:0x270f x26:I " P "0003 x15:I " P "0005 x15:I\n"
                          "  [slow-cb-cs in order 1-6/6] " P "0001 pipe:0x270f " P "0003 pipe:0x270f " P "0005 " P "0003\n"
                          "  [slow-cb-rs each once, with its calls 1-1/1] " P "0007 x0\n"
                          "  [slow-cb-rs in order 1-1/1] " P "0007\n"));
@@ -540,8 +551,8 @@ static void programs(void)
     for (int round = 0; round < 2; round++) for (u64 i = 1; i <= 700; i++) { compute(i, i % 50 == 0 ? 3 : 0, i % 50 == 0 ? 4 : 0); if (i <= 300) draw(1 + i % 3, 1, 0); }
     ended(3);
     SAYS("[slow-cb-cs each once, with its calls 1-8/700] " P "0001 x0 " P "0002 x0 ");
-    SAYS("[slow-cb-cs each once, with its calls 345-352/700] " P "0159 x0 " P "015a x0 " P "015b x0 " P "015c x0 " P "015d x0 " P "015e x14 " P "015f x0 " P "0160 x0\n");
-    SAYS("[slow-cb-cs each once, with its calls 697-700/700] " P "02b9 x0 " P "02ba x0 " P "02bb x0 " P "02bc x14\n");
+    SAYS("[slow-cb-cs each once, with its calls 345-352/700] " P "0159 x0 " P "015a x0 " P "015b x0 " P "015c x0 " P "015d x0 " P "015e x14:I " P "015f x0 " P "0160 x0\n");
+    SAYS("[slow-cb-cs each once, with its calls 697-700/700] " P "02b9 x0 " P "02ba x0 " P "02bb x0 " P "02bc x14:I\n");
     SAYS("[slow-cb-cs in order 1273-1280/1400] " P "023d ");
     SAYS("[slow-cb-cs in order 1393-1400/1400] ");
     SAYS("[slow-cb-rs each once, with its calls 1-3/3] " P "0002 x200 " P "0003 x200 " P "0001 x200\n");
@@ -551,14 +562,14 @@ static void programs(void)
 
     // The flight recorder says it of an order that is still open: all of them, or the first four and the last six.
     said[0] = 0;
-    hf_programme("Rechnen", &op_orders[3][OP_COMPUTE], m4_bb_rufe(&b, OP_COMPUTE), 1);
+    hf_programme("Rechnen", &op_orders[3][OP_COMPUTE], m4_bb_rufe(&b, OP_COMPUTE), m4_bb_told(&b, OP_COMPUTE), 1);
     hf_letzte("Rechnen", &op_orders[3][OP_COMPUTE], OP_LAST);
     SAYS("FLUG   Rechnen, 700 Programme, jedes mit der Zahl seiner Aufrufe, 1 bis 64: " P "0001 x0 ");
     SAYS(", 641 bis 700: " P "0281 x0 ");
     SAYS("FLUG   Rechnen, die letzten in ihrer Reihenfolge, 128 Programme: " P "023d ");
     assert(count("\n") == 12 && count(" x14") == 14 && said[strlen(said) - 2] == 'c');
     said[0] = 0;
-    hf_programme("Rechnen", &op_orders[3][OP_COMPUTE], m4_bb_rufe(&b, OP_COMPUTE), 0);
+    hf_programme("Rechnen", &op_orders[3][OP_COMPUTE], m4_bb_rufe(&b, OP_COMPUTE), m4_bb_told(&b, OP_COMPUTE), 0);
     assert(count(" x") == 10 && count("\n") == 1);
     SAYS(P "0004 x0 .. " P "02b7 x0 ");
 
@@ -575,17 +586,108 @@ static void programs(void)
     ended(63);
     assert(count(" x2") == 1500 && !op_orders[63][OP_DRAW].n);
 
-    // What it costs a frame: 2700 changes in 17 orders.
+    // What it costs a frame: 2700 changes in 17 orders of 12 passes.
     const u64 from = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
     for (int frame = 0; frame < 1000; frame++)
         for (int k = 0; k < 17; k++) {
             memset(&b, 0, sizeof b);
-            for (u64 i = 1; i <= 80; i++) { compute(1 + (i * 7 + (u64)k) % 400, 1, 0); draw(1 + (i * 5 + (u64)k) % 300, 1, 0); }
+            for (u64 i = 1; i <= 80; i++) { if (i % 7 == 0) section((int)i % 2, 1920, 1080, PL_ALL, 115); compute(1 + (i * 7 + (u64)k) % 400, 1, 0); draw(1 + (i * 5 + (u64)k) % 300, 1, 0); }
             m4_cb_bb[(frame * 17 + k) & 63] = b;
             op_close((frame * 17 + k) & 63);
         }
     const double us = (clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - from) / 1e6;
     assert(us < 500);                                   // with the checks of the sanitizers on
+}
+
+// ---- what the programs do, and the passes ----
+// Made-up marks: up to 700 nothing special, 801 to 806 one each, 807 is not known.
+static uint32_t m4_ph_marks(u64 h) { return h > 9000 || h == 807 ? 0 : PM_KNOWN | (h > 800 && h < 807 ? 2u << (h - 801) : 0); }
+static void container(void)
+{
+    // A container as the translator writes it: a head of 32 bytes, the places of the parts, the parts.
+    uint8_t c[96] = "DXBC";
+    const uint32_t parts = 2, at[2] = { 40, 56 }, size = 8;
+    memcpy(c + 28, &parts, 4); memcpy(c + 32, at, 8);
+    memcpy(c + 40, "HASH", 4); memcpy(c + 44, &size, 4);
+    memcpy(c + 56, "SFI0", 4); memcpy(c + 60, &size, 4);
+    static const struct { u64 needs; uint32_t marks; } all[] = { { 0, 0 }, { 0x4000, 0 }, { 0x1800, PM_ORDER }, { 0x400000, PM_OWN64 }, { 0x10000000, PM_OWN64 }, { 0x100000, PM_RAYS }, { 0x501000, PM_ORDER | PM_OWN64 | PM_RAYS } };
+    for (size_t i = 0; i < sizeof all / sizeof all[0]; i++) {
+        memcpy(c + 64, &all[i].needs, 8);
+        assert(pm_container((u64)(uintptr_t)c, 72) == (PM_KNOWN | all[i].marks));
+    }
+    for (u64 n = 0; n < 72; n++) {                      // cut off anywhere it reads no further. The sanitizer looks at that
+        uint8_t *const cut = malloc(n ? n : 1);
+        memcpy(cut, c, n);
+        assert(!(pm_container((u64)(uintptr_t)cut, n) & ~(uint32_t)PM_KNOWN));
+        free(cut);
+    }
+    memcpy(c + 56, "RTS0", 4);
+    assert(pm_container((u64)(uintptr_t)c, 72) == PM_KNOWN);
+    assert(!pm_container(0, 0) && !pm_container((u64)(uintptr_t)"METAL source is no container at all", 35));
+}
+static void lost_order(int place, u64 submission)
+{
+    m4_cb_bb[place] = b;
+    op_close(place);
+    m4_dump_slow_cb_blackbox(place, submission, submission, 0, 1, 92.55, -1, 1, 1);
+}
+static void in_words(void)
+{
+    // As on an M1 Max: hair with locks in the pass of the scene. Rays are off there.
+    begin();
+    section(OP_COMPUTE, 0, 0, PL_ALL, 0);
+    compute(11, 5, 0); compute(12, 0, 7);
+    section(OP_DRAW, 1280, 720, PL_ALL, 0)->format[8] = 252;
+    b.n_blit = 2;
+    draw(21, 0, 30);
+    section(OP_DRAW, 1280, 720, PL_PARTS, 115)->format[8] = 260;
+    draw(21, 1, 0); draw(801, 0, 100); draw(22, 4, 0); draw(801, 3, 0); draw(805, 0, 2);
+    section(OP_COMPUTE, 0, 0, PL_ALL | PL_BLOCK, 0);
+    compute(12, 0, 1); compute(804, 4, 8); b.n_blas = 3; b.n_tlas = 1;
+    section(OP_COMPUTE, 0, 0, PL_PARTED, 0);
+    compute(9999, 1, 0); compute(807, 2, 0);
+    section(OP_DRAW, 2048, 1024, PL_ALL, 0)->layers = 3;           // nothing is drawn in it
+    lost_order(5, 8907);
+    SAYS("[winmac-m4-slow-cb] serial=8907 status=ERR(1) prof=none final=1 ");
+    SAYS("[winmac-hang] order of submission 8907 (main queue) in words: 3 drawing passes with 140 calls, 3 computing passes with 28 calls (16 told by memory how much to do); "
+         "of 4 drawing programs 1 uses locks (103 calls), 1 is a mesh program (2 calls); of 5 computing programs 0 use locks, 1 traces rays (12 calls), of 1 nothing is known; 4 builds of ray tracing structures\n");
+    SAYS("  [slow-cb-pass] 6 passes in their order. Each waits for all before it, if it says nothing else\n"
+         "  [slow-cb-pass 1] compute, 12 calls (7 told by memory), 2 copies, 2 programs from " P "000b on\n"
+         "  [slow-cb-pass 2] draw 1280x720 depth32, 30 calls (30 told by memory), 1 program from " P "0015 on\n"
+         "  [slow-cb-pass 3] draw 1280x720 RGBA16Float depth32+stencil8, 110 calls (102 told by memory), 4 programs from " P "0015 on: 1 uses locks (103 calls), 1 is a mesh program (2 calls)"
+         "; its vertices wait for the last computing pass, its pixels for the last drawing pass\n"
+         "  [slow-cb-pass 4] compute, 13 calls (9 told by memory), 4 builds of ray tracing structures, 2 programs from " P "000c on: 1 traces rays (12 calls); waits for all before it and for ray tracing structures\n"
+         "  [slow-cb-pass 5] compute, 3 calls, 2 programs from pipe:0x270f on: of 1 nothing is known; goes on where the pass before was parted\n"
+         "  [slow-cb-pass 6] draw 2048x1024x3, 0 calls\n");
+    SAYS("the letters behind the calls of a program: L uses locks, ");
+    SAYS(" " P "0321 x103:LI " P "0016 x4 " P "0325 x2:MI\n");
+    SAYS(" " P "0324 x12:RI pipe:0x270f x1 " P "0327 x2\n");
+
+    // The letters are explained once.
+    for (int i = 2; i <= 18; i++) {
+        begin();
+        section(OP_COMPUTE, 0, 0, PL_ALL, 0);
+        compute(804, 1, 0);
+        lost_order(6, 9100 + (u64)i);
+        SAYS(" in words: 0 drawing passes with 0 calls, 1 computing pass with 1 call (0 told by memory how much to do); of 0 drawing programs 0 use locks; of 1 computing program 0 use locks, 1 traces rays (1 call)\n");
+        SAYS_NOT("the letters");
+        assert(count("[slow-cb-pass 1] compute, 1 call, 1 program from " P "0324 on: 1 traces rays (1 call)\n") == (i <= 16) && count("header-only") == (i > 16));
+    }
+
+    // More passes than there is room for, and more programs: nothing is written past the lists, and it is said.
+    begin();
+    for (int i = 0; i < PL_MOST + 5; i++) { section(i % 2, 16, 16, PL_ALL, 70); if (i % 2) draw(21, 1, 0); else compute(11, 1, 0); }
+    said[0] = 0;
+    m4_cb_bb[7] = b;
+    op_close(7);
+    const struct pl_counts all[OP_KINDS] = { m4_bb_counts(&b, OP_COMPUTE), m4_bb_counts(&b, OP_DRAW) };
+    pl_say(7, all);
+    SAYS("  [slow-cb-pass] 197 passes in their order.");
+    SAYS("  [slow-cb-pass] no room for the last 5 of them\n");
+    SAYS("  [slow-cb-pass 190] draw 16x16 RGBA8, 1 call, 1 program from " P "0015 on\n");
+    assert(count("\n") == PL_MOST + 2 && !pl_open.n && !pl_open.all);
+    pl_words(7, 1, "main", all);
+    SAYS("; there was more than the lists have room for\n");
 }
 
 int main(int argc, char **argv)
@@ -599,12 +701,18 @@ int main(int argc, char **argv)
         threads();
         passes();
         programs();
+        container();
+        in_words();
         printf("ok\n");
     }
     return 0;
 }
 OBJC
 } > "$tmp/check.m"
+
+# The program file and the bridge must mean the same bit, and both makers of pipelines must pass it on.
+[ "$(sed -n 's/^#define HOLDS_LOCKS (1ull << \([0-9]*\)).*/\1/p' "$root/tools/metal/bridge/program-marks.h")" = "$(sed -n 's/^pub(crate) const HOLDS_LOCKS: u64 = 1 << \([0-9]*\);/\1/p' "$root/crates/winmac-gpu/src/metal/bridge.rs")" ]
+[ "$(grep -c 'm4_ph_mark(a->handle, pm_container(a->' "$bridge")" = 2 ] && [ "$(grep -c 'const uint32_t locks = a->kind & HOLDS_LOCKS ? PM_LOCKS : 0;' "$bridge")" = 2 ]
 
 clang -Wall -Wno-unused-function -Wno-unused-variable -Wno-unguarded-availability-new -Wno-format -fobjc-arc -fsanitize=address,undefined -mmacosx-version-min=26.0 \
     -framework Foundation -framework Metal "$tmp/check.m" -o "$tmp/check"

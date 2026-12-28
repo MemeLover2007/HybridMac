@@ -32,6 +32,7 @@ use super::layout::{Layout, layout};
 pub(crate) use super::order::called;
 use super::order::{by_change, changed, named_in};
 use super::targets::{Formats, Made, listed, packed, version};
+use crate::metal::bridge::{HOLDS_LOCKS, KEEP_BOUNDS};
 use crate::metal::format::{self, mtl};
 use crate::metal::stream::GeometrySizes;
 use crate::metal::{DepthArgs, Handle, Program, RenderTargets, VertexInput, blend_word};
@@ -691,6 +692,9 @@ impl MetalPipeline {
         let host: Vec<(&winmac_shader::emit::HostShader, Visibility)> =
             stages.iter().map(|(s, v)| Some((&s.translated()?.host, *v))).collect::<Option<_>>()?;
         let layout = layout(&host, compute.is_some(), true);
+        // Nothing but locks sets `view_marks` on Metal (`shader_cache::runtime_options`).
+        let flags = if super::keep_bounds::keeps(shaders.iter().map(|s| s.hash.as_str())) { KEEP_BOUNDS } else { 0 }
+            | if host.iter().any(|(h, _)| h.view_marks) { HOLDS_LOCKS } else { 0 };
         let stage_samplers = |v: Visibility| {
             let s = layout.root.for_stage(v).samplers;
             if s.is_empty() { 0 } else { crate::descriptor::metal::static_sampler_table(&s).unwrap_or(0) }
@@ -709,7 +713,7 @@ impl MetalPipeline {
             dump_compute(&shaders[0].hash, &c, host[0].0);
             let cs_hash = u64::from_str_radix(&shaders[0].hash, 16).unwrap_or(0);
             let begun = Instant::now();
-            let pipeline = m.compute_pipeline_tagged(&c, cs_hash, super::keep_bounds::keeps(shaders.iter().map(|s| s.hash.as_str())));
+            let pipeline = m.compute_pipeline_tagged(&c, cs_hash, flags);
             step(|s| s.metal = begun.elapsed());
             return match pipeline {
                 Ok(p) => {
@@ -829,7 +833,7 @@ impl MetalPipeline {
             .and_then(|s| u64::from_str_radix(&s.hash, 16).ok())
             .unwrap_or(0);
         let started = Instant::now();
-        let pipeline = m.render_pipeline_tagged(first, fragment, &targets, &inputs, r_hash, super::keep_bounds::keeps(shaders.iter().map(|s| s.hash.as_str())));
+        let pipeline = m.render_pipeline_tagged(first, fragment, &targets, &inputs, r_hash, flags);
         step(|s| s.metal = started.elapsed());
         let pipeline = match pipeline {
             Ok(p) => p,

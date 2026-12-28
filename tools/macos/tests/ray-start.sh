@@ -76,6 +76,12 @@ static _Atomic u64 enc_compute;
 #define M4_RESET_COMPUTE_CACHE() do { cur_cpipe = 0; } while (0)
 OBJC
     sed -n '/^#define VA_ZAEHLE(/,/^#define RS_FRESH(/p' "$bridge"
+    cat <<'OBJC'
+enum { OP_COMPUTE, PL_ALL = 1, PL_VERTICES = 4, PL_BLOCK = 8, PL_PARTED = 16, PL_SECOND = 32 };       // what the log says about a pass (order-programs.h) is not looked at here
+static struct { int waits; } pl_none;
+#define m4_bb_counts(b, kind) 0
+#define pl_begin(kind, so_far) (&pl_none)
+OBJC
     sed -n '/^#define M4_RAY_START(/,/^        } while (0)$/p' "$bridge"
     cat <<'OBJC'
 // One submission. D a program, R one that traces rays (r: another one, of which nothing is known), | a barrier of the title's, P a pass that draws: the encoder ends and the next one begins behind a barrier.
@@ -543,6 +549,10 @@ static struct bb m4_cb_bb[64];
 static MTLStages m4_queue_dirty;
 #define gc_close(place) (void)(place)
 #define op_close(place) (void)(place)
+enum { OP_COMPUTE, PL_ALL = 1, PL_VERTICES = 4, PL_BLOCK = 8, PL_PARTED = 16, PL_SECOND = 32 };       // what the log says about a pass (order-programs.h) is not looked at here
+static struct { int waits; } pl_none;
+#define m4_bb_counts(b, kind) 0
+#define pl_begin(kind, so_far) (&pl_none)
 #define GL_CLOSE(place) (void)(place)
 #define m4_prof_acquire() -1
 #define M4_PROF_OFF -1

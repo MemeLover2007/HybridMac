@@ -338,8 +338,10 @@ with nothing but programs that memory told to run zero groups lacks the mark at 
 **Without it the marks come on by themselves** once the chip has lost an order and the game goes on, so that the next error can say its place. They end ten minutes after
 the last error. The log says both, in lines with `time mark`. `WINMAC_M4_MARKS_AFTER_ERROR=<minutes>` is another time, `0`: never.
 
-Even without any marks the log has the last 20 orders of all queues with begin, end and what they waited for, every program of the order that failed with the number of
-its calls, and how many groups of threads memory had told its programs to run (next heading), with every number that cannot be meant.
+Even without any marks the log has the last 20 orders of all queues with begin, end and what they waited for. Of the order that failed it has every program with the number
+of its calls and letters for what it does (`L` uses locks, `R` traces rays, all of them are explained there), the same in one line of words, and the passes in their order,
+each with its size, its targets, its calls and what it waits for. It also says how many groups of threads memory had told its programs to run (next heading), with every number
+that cannot be meant.
 
 **With the hang log on, the session log also has a file about every order the chip stood in or lost** (from macOS 26 on), in `hangs/`: those of lost orders first, up to 1 MB of
 each and 16 MB of all together. The launcher sets the switch below for it, with a new folder at each start. What the game handed to its programs stands there at the end of their

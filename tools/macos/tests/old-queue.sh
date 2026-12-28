@@ -49,12 +49,14 @@ static u64 nq_vor_n, nq_nach_n, m4_handoff_val, m4_pres_done_val;
 static id nq_queue, m4_present_queue;
 static id<MTL4CommandQueue> m4_queue;
 static u64 m4_ph_get(u64 h) { return h; }
+static uint32_t m4_ph_marks(u64 h) { (void)h; return 0; }
 static uint32_t m4_cb_bb_ring;
 static __weak id<MTLResidencySet> hw_ebene;
 static int hf_auslastung(void) { return 0; }         // as the driver said while the pictures stood still
 static u64 hf_gezeigt(void) { return ~0ull; }
 OBJC
     # The Objective-C source is embedded in the bridge's build script.
+    cat "$root/tools/metal/bridge/program-marks.h"
     cat "$root/tools/metal/bridge/order-programs.h"
     sed -n '/^struct m4_cb_blackbox {/,/^static struct m4_cb_blackbox/p' "$root/tools/macos/metal-bridge.sh"
     cat "$root/tools/metal/bridge/error-reason.h"

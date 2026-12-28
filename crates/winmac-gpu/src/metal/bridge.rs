@@ -28,6 +28,9 @@ pub(crate) const WIRE_OVERLAY: u64 = 1 << 34;
 /// `PipelineArgs::kind` and `GraphicsArgs::kind` flag: the programs are converted with bounds checks, also where the others go without
 /// (`crate::pipeline::keep_bounds`).
 pub(crate) const KEEP_BOUNDS: u64 = 1 << 35;
+/// `PipelineArgs::kind` and `GraphicsArgs::kind` flag: one of the programs holds locks (`winmac_shader::emit::Options::atomic_locks`). Nothing is made in another
+/// way for it. If the GPU stops in an order, the log then says which of its programs have them (tools/metal/bridge/program-marks.h).
+pub(crate) const HOLDS_LOCKS: u64 = 1 << 36;
 
 
 /// The library's entries, by their index in `__wine_unix_call_funcs`.

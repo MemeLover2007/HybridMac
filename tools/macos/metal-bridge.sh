@@ -8031,6 +8031,7 @@ static void keep_heaps(NSUInteger out[3]);
 struct release_args { u64 handle; };
 static void conc_drop(u64 handle);
 static void m4_ph_set(u64 h, u64 sh);
+static void m4_ph_mark(u64 h, uint32_t marks);
 static void so_pipe_neu(u64 h, u64 hash, int hat_pixel);
 static void so_tiefe_neu(u64 h, int schreibt);
 static NTSTATUS release_handle(void *p)
@@ -8580,13 +8581,15 @@ static int ir_only(void)
 }
 
 #include "compute-tuning.h"
+#include "program-marks.h"
 static NTSTATUS make_pipeline(void *p)
 {
     struct pipeline_args *a = p;
     u64 in_hash = a->ok;
     a->ok = 0;
     keep_bounds = (a->kind & KEEP_BOUNDS) != 0;
-    a->kind &= ~KEEP_BOUNDS;
+    const uint32_t locks = a->kind & HOLDS_LOCKS ? PM_LOCKS : 0;
+    a->kind &= ~(KEEP_BOUNDS | HOLDS_LOCKS);
     if (a->kind != 0) {
         SAY(a->err, "pipeline kind %llu: use the graphics entry", a->kind);
         return 0;
@@ -8631,7 +8634,7 @@ static NTSTATUS make_pipeline(void *p)
         }
         a->handle = hand_out(pipeline);
         tune_say(pipeline, in_hash);
-        if (in_hash) m4_ph_set(a->handle, in_hash);
+        if (in_hash) { m4_ph_set(a->handle, in_hash); m4_ph_mark(a->handle, pm_container(a->dxil, a->len) | locks); }
         nb_pipe_neu(pipeline);
         const char *conc_list = getenv("WINMAC_METAL_CONCURRENT_PIPES");
         if (conc_list || getenv("WINMAC_METAL_GPU_TIMES")) {
@@ -8684,7 +8687,8 @@ static NTSTATUS make_graphics(void *p)
     struct graphics_args *a = p;
     int wire = (a->kind & WIRE_OVERLAY) != 0;
     keep_bounds = (a->kind & KEEP_BOUNDS) != 0;
-    a->kind &= ~(WIRE_OVERLAY | KEEP_BOUNDS);
+    const uint32_t locks = a->kind & HOLDS_LOCKS ? PM_LOCKS : 0;
+    a->kind &= ~(WIRE_OVERLAY | KEEP_BOUNDS | HOLDS_LOCKS);
     u64 in_hash = a->ok;
     a->ok = 0;
     @autoreleasepool {
@@ -8890,7 +8894,11 @@ static NTSTATUS make_graphics(void *p)
                 return 0;
             }
             a->handle = hand_out(pipeline);
-            if (in_hash) m4_ph_set(a->handle, in_hash);
+            if (in_hash) {
+                m4_ph_set(a->handle, in_hash);
+                m4_ph_mark(a->handle, pm_container(a->first, a->first_len) | pm_container(a->fragment, a->fragment_len) | pm_container(a->geometry, a->geometry_len) | locks |
+                                      (a->kind == 2 ? PM_MESH : a->kind == 3 ? PM_GEOMETRY : 0));
+            }
             so_pipe_neu(a->handle, in_hash, a->fragment_len != 0);
             a->ok = 1;
         }
@@ -12398,7 +12406,7 @@ static double m4_slow_cb_ms(void)
     return (double)cached;
 }
 
-static struct { u64 h, sh; } m4_ph[8192];
+static struct { u64 h, sh; uint32_t marks; } m4_ph[8192];       // marks: program-marks.h
 static _Atomic u64 m4_ph_gen = 0;
 static os_unfair_lock m4_ph_lk = OS_UNFAIR_LOCK_INIT;
 static void m4_ph_set(u64 h, u64 sh)
@@ -12447,6 +12455,25 @@ static u64 m4_ph_get(u64 h)
     }
     os_unfair_lock_unlock(&m4_ph_lk);
     return r;
+}
+static uint32_t *m4_ph_place(u64 h)                  // of its marks, m4_ph_lk held. NULL: it is not in the table
+{
+    for (u64 i = (h >> 4) & 8191, n = 0; h && n < 8192 && m4_ph[i].h; i = (i + 1) & 8191, n++) if (m4_ph[i].h == h) return &m4_ph[i].marks;
+    return NULL;
+}
+static void m4_ph_mark(u64 h, uint32_t marks)        // right behind m4_ph_set
+{
+    os_unfair_lock_lock(&m4_ph_lk);
+    uint32_t *const p = m4_ph_place(h);
+    if (p) *p = marks;
+    os_unfair_lock_unlock(&m4_ph_lk);
+}
+static uint32_t m4_ph_marks(u64 h)
+{
+    os_unfair_lock_lock(&m4_ph_lk);
+    const uint32_t *const p = m4_ph_place(h), marks = p ? *p : 0;
+    os_unfair_lock_unlock(&m4_ph_lk);
+    return marks;
 }
 
 // WINMAC_M4_SHADOW_OVERLAP (default 0): the compute encoder that picks the draws of the next pass waits for the geometry of the pass before it (m4_fence_comp), not
@@ -14309,6 +14336,11 @@ struct m4_cb_blackbox {
     int marken;                                     // the place of its time marks (m4_prof_slots) + 1, below 1: it has none
 };
 static uint32_t m4_bb_rufe(const struct m4_cb_blackbox *b, int art) { return art == OP_COMPUTE ? b->n_disp + b->n_ind_c : b->n_draw_direct + b->n_ind_d; }      // the calls of a kind
+static uint32_t m4_bb_told(const struct m4_cb_blackbox *b, int art) { return art == OP_COMPUTE ? b->n_ind_c : b->n_ind_d; }                                     // those that memory told how much to do
+static inline struct pl_counts m4_bb_counts(const struct m4_cb_blackbox *b, int art)
+{
+    return (struct pl_counts){ m4_bb_rufe(b, art), m4_bb_told(b, art), b->n_blas + b->n_tlas + b->n_as_cp, b->n_blit + b->n_rt_dec + b->n_rt_pos };
+}
 static struct m4_cb_blackbox m4_cb_bb[64];
 static uint32_t m4_cb_bb_ring = 0;
 
@@ -14317,13 +14349,13 @@ static inline void m4_bb_note_cs(struct m4_cb_blackbox *b, u64 pipe_h)
 {
     if (!pipe_h || b->last_cs_pipe == pipe_h) return;
     b->last_cs_pipe = pipe_h;
-    op_note(OP_COMPUTE, pipe_h, b->n_disp + b->n_ind_c);
+    op_note(OP_COMPUTE, pipe_h, b->n_disp + b->n_ind_c, b->n_ind_c);
 }
 static inline void m4_bb_note_rs(struct m4_cb_blackbox *b, u64 pipe_h)
 {
     if (!pipe_h || b->last_rs_pipe == pipe_h) return;
     b->last_rs_pipe = pipe_h;
-    op_note(OP_DRAW, pipe_h, b->n_draw_direct + b->n_ind_d);
+    op_note(OP_DRAW, pipe_h, b->n_draw_direct + b->n_ind_d, b->n_ind_d);
 }
 
 static _Atomic u64 m4_bb_err_dumps = 0;
@@ -14336,7 +14368,8 @@ static void m4_dump_slow_cb_blackbox(int bb_slot, u64 serial, u64 teil_von, int 
     const struct m4_cb_blackbox *b = &m4_cb_bb[bb_slot];
     const struct op_list *const l = op_orders[bb_slot];
     uint32_t cs, rs;                                 // how many programs there are
-    { struct op_program p[OP_MOST]; cs = op_each(&l[OP_COMPUTE], 0, p); rs = op_each(&l[OP_DRAW], 0, p); }
+    { struct op_program p[OP_MOST]; cs = op_each(&l[OP_COMPUTE], 0, 0, p); rs = op_each(&l[OP_DRAW], 0, 0, p); }
+    const struct pl_counts all[OP_KINDS] = { m4_bb_counts(b, OP_COMPUTE), m4_bb_counts(b, OP_DRAW) };
     u64 done_s = atomic_load_explicit(&m4_done_serial, memory_order_relaxed);
     int infl = (int)atomic_load_explicit(&cb_inflight, memory_order_relaxed);
     char prof_str[24];
@@ -14360,6 +14393,7 @@ static void m4_dump_slow_cb_blackbox(int bb_slot, u64 serial, u64 teil_von, int 
                     (unsigned long long)b->last_cs_pipe, (unsigned long long)m4_ph_get(b->last_cs_pipe),
                     (unsigned long long)b->last_rs_pipe, (unsigned long long)m4_ph_get(b->last_rs_pipe),
                     (unsigned long long)teil_von, zt_schlange(schlange), b->n_ind_split);
+            pl_words(bb_slot, teil_von, zt_schlange(schlange), all);
             return;
         }
     }
@@ -14379,8 +14413,15 @@ static void m4_dump_slow_cb_blackbox(int bb_slot, u64 serial, u64 teil_von, int 
             (unsigned long long)b->last_cs_pipe, (unsigned long long)m4_ph_get(b->last_cs_pipe),
             (unsigned long long)b->last_rs_pipe, (unsigned long long)m4_ph_get(b->last_rs_pipe),
             (unsigned long long)teil_von, zt_schlange(schlange), b->n_ind_split);
-    op_say("slow-cb-cs", &l[OP_COMPUTE], m4_bb_rufe(b, OP_COMPUTE));
-    op_say("slow-cb-rs", &l[OP_DRAW], m4_bb_rufe(b, OP_DRAW));
+    pl_words(bb_slot, teil_von, zt_schlange(schlange), all);
+    static _Atomic int slow_ones;                    // on a slow Mac there are many
+    if (is_err || atomic_fetch_add(&slow_ones, 1) < 8) pl_say(bb_slot, all);
+    static _Atomic int letters_said;
+    if (!atomic_exchange(&letters_said, 1))
+        fprintf(stderr, "  [slow-cb] the letters behind the calls of a program: L uses locks, O draws in the GPU's order, A uses the GPU's own 64-bit maximum, R traces rays, M a mesh program, "
+                        "G with a geometry program, I at least one call was told by memory how much to do\n");
+    op_say("slow-cb-cs", &l[OP_COMPUTE], all[OP_COMPUTE].calls, all[OP_COMPUTE].told);
+    op_say("slow-cb-rs", &l[OP_DRAW], all[OP_DRAW].calls, all[OP_DRAW].told);
 }
 
 #include "group-counts.h"
@@ -14465,10 +14506,10 @@ static u64 hf_gemeldet(int schlange, u64 *vergeben)
 }
 #endif
 // The programs of an order, each once with its calls; if not `alle`, the first four and the last six.
-static void hf_programme(const char *art, const struct op_list *l, uint32_t rufe, int alle)
+static void hf_programme(const char *art, const struct op_list *l, uint32_t rufe, uint32_t told, int alle)
 {
     struct op_program p[OP_MOST];
-    const uint32_t n = op_each(l, rufe, p);
+    const uint32_t n = op_each(l, rufe, told, p);
     for (uint32_t i = 0; i < n;) {
         char s[2600];
         int k = 0;
@@ -14477,6 +14518,7 @@ static void hf_programme(const char *art, const struct op_list *l, uint32_t rufe
             if (!alle && i == 4 && n > 10) { k += snprintf(s + k, sizeof s - (size_t)k, " .."); i = n - 6; }
             k += op_name(s + k, sizeof s - (size_t)k, p[i].program);
             k += snprintf(s + k, sizeof s - (size_t)k, " x%u", p[i].calls);
+            k += op_letters(s + k, sizeof s - (size_t)k, &p[i]);
         }
         hf_sag("winmac_metal: FLUG   %s, %u Programme, jedes mit der Zahl seiner Aufrufe, %u bis %u%s:%s\n", art, n, von + 1, i, l->all > l->n ? " (Liste voll)" : "", s);
     }
@@ -14558,8 +14600,8 @@ static void hf_flug(const struct hf_auftrag *o, int n, u64 t, int last, int alle
         const struct m4_cb_blackbox *b = &m4_cb_bb[a->bb];
         const struct op_list *const l = op_orders[a->bb];
         hf_sag("winmac_metal: FLUG %s, Abgabe %llu:\n", hf_name[q], (unsigned long long)a->serie);
-        hf_programme("Rechnen", &l[OP_COMPUTE], m4_bb_rufe(b, OP_COMPUTE), alle);
-        hf_programme("Zeichnen", &l[OP_DRAW], m4_bb_rufe(b, OP_DRAW), alle);
+        hf_programme("Rechnen", &l[OP_COMPUTE], m4_bb_rufe(b, OP_COMPUTE), m4_bb_told(b, OP_COMPUTE), alle);
+        hf_programme("Zeichnen", &l[OP_DRAW], m4_bb_rufe(b, OP_DRAW), m4_bb_told(b, OP_DRAW), alle);
         hf_letzte("Rechnen", &l[OP_COMPUTE], alle ? OP_LAST : 8);
         hf_letzte("Zeichnen", &l[OP_DRAW], alle ? OP_LAST : 8);
     }
@@ -15688,6 +15730,7 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
                 ce4 = [m4_cb computeCommandEncoder]; \
                 atomic_fetch_add(&enc_compute, 1); \
                 bb.n_comp_enc++; \
+                pl_begin(OP_COMPUTE, m4_bb_counts(&bb, OP_COMPUTE))->waits = nq_im ? PL_SECOND : (so_offen == 1 && at <= so_bis ? PL_VERTICES : PL_ALL) | (nb.offen && (nb_ziel || nb_muss) ? PL_BLOCK : 0); \
                 RS_FRESH(); \
                 VA_GEWARTET(); \
                 if (use_qbar) { \
@@ -15762,6 +15805,7 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
                 ce4 = [m4_cb computeCommandEncoder]; \
                 atomic_fetch_add(&enc_compute, 1); \
                 bb.n_comp_enc++; \
+                pl_begin(OP_COMPUTE, m4_bb_counts(&bb, OP_COMPUTE))->waits = PL_PARTED; \
                 RS_FRESH(); \
                 [ce4 waitForFence:m4_ind_fence beforeEncoderStages:M4_COMP_STAGES]; \
                 if (m4_alias) { if (m4_alias != 3) va_c = 1; VA_ANFANG(); } \
@@ -15791,6 +15835,7 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
                         ce4 = [m4_cb computeCommandEncoder]; \
                         atomic_fetch_add(&enc_compute, 1); \
                         bb.n_comp_enc++; \
+                        pl_begin(OP_COMPUTE, m4_bb_counts(&bb, OP_COMPUTE))->waits = PL_PARTED; \
                         RS_FRESH(); \
                         [ce4 waitForFence:m4_ind_fence beforeEncoderStages:M4_COMP_STAGES]; \
                         [ce4 barrierAfterEncoderStages:M4_COMP_STAGES beforeEncoderStages:M4_COMP_STAGES visibilityOptions:MTL4VisibilityOptionDevice]; \
@@ -16265,6 +16310,7 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
                                 ce4 = [m4_cb computeCommandEncoder];
                                 atomic_fetch_add(&enc_compute, 1);
                                 bb.n_comp_enc++;
+                                pl_begin(OP_COMPUTE, m4_bb_counts(&bb, OP_COMPUTE))->waits = PL_PARTED;
                                 bb.n_ind_split++;
                                 RS_FRESH();
                                 [ce4 waitForFence:m4_ind_fence beforeEncoderStages:M4_COMP_STAGES];
@@ -17696,6 +17742,11 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
                 re4 = [m4_cb renderCommandEncoderWithDescriptor:pass];
                 if (!re4) { ok = 0; break; }
                 bb.n_render++;
+                struct pl_pass *const pl = pl_begin(OP_DRAW, m4_bb_counts(&bb, OP_DRAW));       // for the log, if the order fails
+                pl->w = (uint16_t)o[48]; pl->h = (uint16_t)pass_rt_h; pl->samples = (uint8_t)o[50]; pl->layers = (uint8_t)MIN(o[51], 255ull);
+                for (int i = 0; i < 8; i++) if (o[5 * i]) pl->format[i] = (uint16_t)((__bridge id<MTLTexture>)(void *)(uintptr_t)o[5 * i]).pixelFormat;
+                if (dp[0] || st[0]) pl->format[8] = (uint16_t)((__bridge id<MTLTexture>)(void *)(uintptr_t)(dp[0] ? dp[0] : st[0])).pixelFormat;
+                if (nb.offen && (!nb_l.eigen || aw_zaun)) pl->waits |= PL_BLOCK;
                 M4_RESET_RENDER_CACHE();
                 mc_new = 1;
                 if (nb.offen && (!nb_l.eigen || aw_zaun)) { [re4 waitForFence:m4_fence_as beforeEncoderStages:m4_render_stages(M4_RENDER_ALL)]; va_r = m4_alias == 3 ? va_r | va_nb : 1; }
@@ -17757,6 +17808,7 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
                     if (m4_r_has_prev && m4_r_frag_only && m4_r_comp_synced) {
                         // Tier 1B: K_BARRIER(bit32=1, no_vertex_read) or barrier-free R->R (WINMAC_M4_TBDR_R2R=1)
                         // -> TA waits ONLY on m4_fence_comp (last Compute / full barrier); Fragment waits on prior Render!
+                        pl->waits = (uint8_t)((pl->waits & ~PL_ALL) | PL_PARTS);
                         [re4 waitForFence:m4_fence_comp beforeEncoderStages:m4_render_stages(M4_RENDER_GEOM)];
                         [re4 waitForFence:m4_fence_r[(m4_r_gen ^ 1) & 1] beforeEncoderStages:m4_render_stages(MTLStageFragment)];
                         if (m4_alias) {

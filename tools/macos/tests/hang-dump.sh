@@ -41,6 +41,7 @@ static id<MTLSharedEvent> nq_vor, nq_nach, m4_pres_done_event, m4_handoff_event;
 static u64 nq_vor_n, nq_nach_n, m4_handoff_val;
 #define P "abc0" "0000" "0000"        // how the made-up programs begin, each with four more digits
 static u64 m4_ph_get(u64 h) { return h > 0x7000 ? 0 : ((u64)0xabc << 52) + h; }   // the pipelines of this library's own programs have no hash
+static uint32_t m4_ph_marks(u64 h) { (void)h; return 0; }
 // The handle of a buffer is where the processor sees it, and the GPU sees it somewhere else.
 #define THERE 0x100000000000ull
 static u64 m4_bmeta_lookup(u64 h, u64 *len) { (void)len; return h ? h + THERE : 0; }
@@ -66,6 +67,7 @@ OBJC
     sed -n '/^static void hf_sag(.*)  *\/\/ past/,/^}/p; /^static u64 hf_gezeigt(/p; /^static u64 hf_gemeldet(/,/^}/p' "$bridge"
     sed -n '/^#define M4_PROF_SLOTS/,/^#define M4_PROF_PASS_MAX_PIPES/p; /^struct m4_prof_pass {/,/^};/p; /^struct m4_prof_slot {/,/^};/p; /^static struct m4_prof_slot m4_prof_slots/p' "$bridge"
     sed -n '/^static inline int m4_marke_da(/p' "$bridge"
+    cat "$root/tools/metal/bridge/program-marks.h"
     cat "$root/tools/metal/bridge/order-programs.h"
     sed -n '/^struct m4_cb_blackbox {/,/^static uint32_t m4_cb_bb_ring/p; /^static inline void m4_bb_note_[cr]s/,/^}/p' "$bridge"
     sed -n '/^enum { VA_RECHNEN, /p; /^static u64 va_n\[4\]/p' "$bridge"

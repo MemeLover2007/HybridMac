@@ -2561,8 +2561,8 @@ class Strahlen(Ausgedacht):
                 ('uint n = load(0u);\nfor (uint i = t; i < n; i += 256u)\n{\n}\nfor (uint i = t; i < n; i += 256u)\n    x += i;\n',
                  'uint n = min(load(0u), 1048576u);\nfor (uint i = t; i < n; i += 256u)\n{\n}\nfor (uint i = t; i < n; i += 256u)\n    x += i;\n', {'limit from memory': 1}),
                 ('uint n = t >> 4u;\nfor (uint i = 0u; i < n; ++i)\n    x += i;\n', 'uint n = min(t >> 4u, 4096u);\nfor (uint i = 0u; i < n; ++i)\n    x += i;\n', {'limit from memory': 1}),
-                (self.REIHUM*2, ''.join('    uint winmac_rounds_%d = 0u;\n' % i+self.REIHUM.replace('    } while (WaveActiveAnyTrue(open));', '        ++winmac_rounds_%d;\n    } while (WaveActiveAnyTrue(open) && '
-                 'winmac_rounds_%d < 64u);' % (i, i)) for i in (0, 1)), {'no limit': 2})):
+                (self.REIHUM*2, ''.join('    uint winmac_rounds_%d = 0u;\n' % i+self.REIHUM.replace('    } while (WaveActiveAnyTrue(open));', '        ++winmac_rounds_%d;\n    } while (any(WaveActiveBallot(open) '
+                 '!= 0u) && winmac_rounds_%d < 64u);' % (i, i)) for i in (0, 1)), {'no limit': 2})):
             self.assertEqual(strahlen.begrenzt(alt), (neu, zahl))
 
     def test_unbekannte_schleife_ist_ein_fehler(self):
@@ -2588,7 +2588,7 @@ class Strahlen(Ausgedacht):
         c = self.heim/'schleife.c'
         c.write_text('#include <stdbool.h>\ntypedef unsigned uint;\nstatic uint left, limit;\nstatic bool more(void) { return left ? left != ~0u ? left-- : true : false; }\nstatic void stop(void) { left = 0; }\n'
                      'static const struct { bool (*Proceed)(void); void (*Abort)(void); } q = { more, stop };\nstatic uint load(void) { return limit; }\nstatic bool turn(void) { return more(); }\n'
-                     '#define min(a, b) ((a) < (b) ? (a) : (b))\n#define WaveActiveAnyTrue(x) (x)\n'
+                     '#define min(a, b) ((a) < (b) ? (a) : (b))\n#define any(x) (x)\n#define WaveActiveBallot(x) (x)\n#define WaveActiveAnyTrue(x) (x)\n'
                      +''.join('void %s_%s(uint hits, uint to, uint *out) { uint n = 0u, capped = 0u, late = 0u; left = hits; limit = to; %s out[0] = n; out[1] = capped; out[2] = late; }\n' % (n, w, x)
                               for n, y in t.items() for w, x in (('alt', y), ('neu', strahlen.begrenzt(y)[0]))))
         sp.run(['/usr/bin/clang', '-O1', '-dynamiclib', '-o', str(c.with_suffix('.dylib')), str(c)], check=True, capture_output=True)

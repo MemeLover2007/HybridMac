@@ -165,8 +165,10 @@ def begrenzt(t):
             elif int(reihe[2].rstrip('u')) > hoechstens:
                 raise Fehler(UNKLAR)
         elif art == 'do' and bahnen:
+            # Auch die Frage selbst wird eine andere: Auf einem M1 Max kam eine Schleife, die mit WaveActiveAnyTrue fragte, nicht zu Ende. crates/winmac-shader fragt
+            # darum schon so
             ein, z = nackt[nackt.rfind('\n', 0, stelle)+1:stelle], 'winmac_rounds_%d' % zahl['no limit']
-            neu += [(stelle, stelle, 'uint %s = 0u;\n%s' % (z, ein)), (bis, bis, '    ++%s;\n%s' % (z, ein)), (e, e, ' && %s < %du' % (z, REIHUM))]
+            neu += [(stelle, stelle, 'uint %s = 0u;\n%s' % (z, ein)), (bis, bis, '    ++%s;\n%s' % (z, ein)), (a, e, 'any(WaveActiveBallot(%s) != 0u) && %s < %du' % (bahnen[1], z, REIHUM))]
             zahl['no limit'] += 1
         else:
             raise Fehler(UNKLAR)

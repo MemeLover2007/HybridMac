@@ -457,9 +457,11 @@ def als_text(s):
     if s['audio']:
         z.append('Audio: %d missing blocks, longest gap %.1f ms' % (s['audio']['missing'], s['audio']['longest_gap_ms']))
     k = s['memory']
-    z.append('Memory: game up to %.1f GB, graphics chip up to %.1f GB, swap up to %.1f GB, %d s under pressure' % (
-        k['peak_GB'], k['device_GB'], k['swap_GB'], k['seconds_under_pressure']))
-    z.append('Heat level of macOS: %d at most (0 = normal)' % s['thermal_max'])
+    if k['peak_GB']:
+        z += ['Memory: game up to %.1f GB, graphics chip up to %.1f GB, swap up to %.1f GB, %d s under pressure' % (
+            k['peak_GB'], k['device_GB'], k['swap_GB'], k['seconds_under_pressure']), 'Heat level of macOS: %d at most (0 = normal)' % s['thermal_max']]
+    else:
+        z.append('Memory: graphics chip up to %.1f GB. %s' % (k['device_GB'], bericht.nicht_gemessen(s)))
     z += ['Power: '+t for t in [bericht.strom_text(s)] if t]
     ohne = [o.NACH_ID[n].titel for n, ok in s['confirmed_by_log'].items() if not ok and n in o.NACH_ID]
     if ohne:

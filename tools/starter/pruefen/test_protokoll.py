@@ -246,6 +246,27 @@ class Paket(MitLauf):
         daten = json.loads(self.auswerten('--json', a['path']))[0]
         self.assertEqual(daten['notable'], [])
 
+    def test_ohne_session_log_ist_unbekannt_nicht_null(self):
+        """War das Session log aus, wird nach dem Spiel trotzdem eins gespeichert, wenn jemand es will. Speicher und Waerme hat dann niemand gemessen, und genau das steht da"""
+        run = self.lauf()
+        with (run/'Spiel.log').open('a') as log:
+            log.write('2026-12-24T10:00:02Z  INFO memory at periodic: device 11.5 GiB\n')
+        mit = json.loads(self.auswerten('--json', protokoll.packen(run, self.orte)['path']))[0]
+        (run/'ram.tsv').unlink()
+        start = json.loads((run/'Start.json').read_text())
+        for an, satz in (('on', 'The game, swap and heat were not measured'), ('off', 'The game, swap and heat were not measured (session log off)')):
+            (run/'Start.json').write_text(json.dumps(dict(start, wahl=dict(start['wahl'], log=an))))
+            a = protokoll.packen(run, self.orte)
+            with zipfile.ZipFile(a['path']) as z:
+                kurz = '\n'.join(bericht.eckdaten(json.loads(z.read('summary.json'))))
+            self.assertIn('\nMemory: graphics chip up to 11.5 GB. %s\n' % satz, a['summary'])
+            self.assertIn('\nMemory     graphics chip up to 11.5 GB. %s\n' % satz, kurz+'\n')
+            for text in (a['summary'], kurz):
+                self.assertNotRegex(text, r'swap up to|under pressure|(?i:heat) .*level')
+            ohne = json.loads(self.auswerten('--json', a['path']))[0]
+            self.assertEqual([(x['memory_GB'], x['swap_GB'], x['graphics_GB']) for x in (mit, ohne)], [(16.0, 0.0, 11.5), (None, None, 11.5)])
+            self.auswerten(a['path'])
+
     def test_warten_auf_eine_pipeline(self):
         """Stand ein Faden des Spiels fuer eine Pipeline still, heisst der Ruckler auch so, aber nur der des Bildes, das danach als naechstes kam: Die Nummern in beiden
         Zeilen liegen manchmal um eins auseinander. Ein Warten ohne Ruckler zaehlt mit, und fehlte die Pipeline danach noch, steht es da. Alle Zeilen hier sind erfunden"""

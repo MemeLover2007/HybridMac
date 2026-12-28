@@ -113,7 +113,7 @@ class Log:
         return dict(fps=p.get('average_fps'), generated_fps=p.get('generated_fps'), slowest_1pct=p.get('slowest_1pct_fps'), p99_ms=p.get('p99_ms'), minutes=round(minuten, 1),
                     limited_by=p.get('limited_by', ''), frame_limit=self.ziel(), gpu_busy_pct=p.get('gpu_busy_pct'),
                     stutters_per_minute=je_minute(st_.get('count')), stutters=st_.get('by_cause') or {},
-                    missing_audio_per_minute=je_minute(s['audio'].get('missing')), memory_GB=k['peak_GB'], graphics_GB=k['device_GB'], swap_GB=k['swap_GB'],
+                    missing_audio_per_minute=je_minute(s['audio'].get('missing')), memory_GB=k['peak_GB'] or None, graphics_GB=k['device_GB'], swap_GB=k['swap_GB'] if k['peak_GB'] else None,
                     short_of_memory_pct=round(100*k['seconds_under_pressure']/len(self.sek)) if self.sek else None, gpu_mhz=round(takt['gpu_mhz']) if 'gpu_mhz' in takt else None,
                     cpu_mhz=round(takt['game_cpu_mhz']) if 'game_cpu_mhz' in takt else None, notable=self.auffaellig())
 

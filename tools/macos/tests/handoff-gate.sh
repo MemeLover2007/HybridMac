@@ -70,7 +70,8 @@ static _Atomic u64 hf_fehler_ns, hf_abgewiesen;
 // The list of open orders, as the bridge keeps it (hf_neu(), hf_ende()).
 struct hf_auftrag { _Atomic u64 seit; u64 nr; int schlange; _Atomic int halt; _Atomic u64 weg; };
 static struct hf_auftrag hf_tab[128];
-static _Atomic u64 hf_nr, hf_ohne, hf_hoch[3], hf_fertig_ns, hf_fehler_n;
+static _Atomic u64 hf_nr, hf_ohne, hf_hoch[3], hf_fertig_ns, hf_fehler_n, hf_bild;
+static void (*_Atomic zt_auch)(int queue, u64 line, double from, double to, int lost);
 static int hf_an(void) { return 1; }
 static _Atomic int held;
 static int hf_letzter(void) { return 7; }
@@ -255,7 +256,8 @@ static _Atomic u64 hf_fehler_ns, hf_abgewiesen;
 // The list of open orders, as the bridge keeps it (hf_neu(), hf_ende()).
 struct hf_auftrag { _Atomic u64 seit; u64 nr; int schlange; _Atomic int halt; _Atomic u64 weg; };
 static struct hf_auftrag hf_tab[128];
-static _Atomic u64 hf_nr, hf_ohne, hf_hoch[3], hf_fertig_ns, hf_fehler_n;
+static _Atomic u64 hf_nr, hf_ohne, hf_hoch[3], hf_fertig_ns, hf_fehler_n, hf_bild;
+static void (*_Atomic zt_auch)(int queue, u64 line, double from, double to, int lost);
 static int enter(int queue)
 {
     const u64 nr = atomic_fetch_add(&hf_nr, 1) + 1;
@@ -646,6 +648,45 @@ static void take_turns(void)
     assert(hg_through(400000000ull) && now_ns() - closed < 50000000ull && atomic_load(&beside) == 2 && !atomic_load(&hg_late));
     hf_fehler_ns = hf_abgewiesen = hf_fehler_n = 0;
     assert(!end(5));
+
+    // What it costs, by the reports of the GPU (milliseconds after `t`). Only the time in which nothing at all ran counts, and only for an order that was ready.
+    assert(atomic_load(&zt_auch) == hg_ran);
+    u64 line = 1000;
+    double t = 5000;
+#define RAN(queue, from, to) hg_ran(queue, ++line, t + (from) * 1e-3, t + (to) * 1e-3, 0)
+#define READY(at) do { atomic_store(&hg_ready[(line + 1) & 127].from, (u64)((t + (at) * 1e-3) * 1e9)); atomic_store(&hg_ready[(line + 1) & 127].line, line + 1); } while (0)
+#define LATER() do { t += 100; for (int i = 0; i < HG_LATER; i++) RAN(2, i, i + .5); t += 100; } while (0)
+#define COST(orders, ms) do { LATER(); const double sum = hg_cost.sum / 1e6; if (hg_cost.n != orders || sum < ms - .002 || sum > ms + .002) { printf("line %d: %d orders, %.3f ms\n", __LINE__, (int)hg_cost.n, sum); exit(1); } \
+        hg_cost.n = hg_cost.sum = 0; } while (0)
+    hg_cost.n = hg_cost.sum = hg_cost.left = 0;
+    RAN(0, 0, 5); READY(2); RAN(0, 5.2, 9); COST(1, .2);                          // from the end of the one before to its begin
+    RAN(0, 0, 5); READY(5.1); RAN(0, 5.2, 9); COST(1, .1);                        // it was ready only later
+    RAN(0, 0, 5); RAN(0, 7, 9); COST(0, 0);                                       // it did not wait for a turn: nothing was there to be done
+    RAN(0, 0, 5); RAN(1, 3, 5.5); READY(2); RAN(0, 5.2, 9); COST(1, 0);           // a block ran meanwhile
+    RAN(0, 0, 5); READY(2); RAN(0, 6, 9); RAN(1, 5.1, 5.4); RAN(2, 5.3, 5.6); RAN(2, 5.9, 8); COST(1, .4);     // others for a part of it, some reported later: before, between and up to its begin
+    RAN(0, 0, 5); READY(2); RAN(0, 90, 95); COST(0, 0);                           // a standstill is none of its cost
+    assert(hg_cost.left == 1);
+    hg_ran(0, ++line, 0, 0, 1);                                                   // no times
+    RAN(0, 0, 5); READY(2); hg_ran(0, ++line, t + .0052, t + .009, 1); COST(0, 0);        // a lost order: its times say nothing
+    for (int i = 0; i < 300; i++) { RAN(0, 0, 5); READY(2); RAN(0, 5.2, 9); t += .02; }   // many, and none is counted twice or left out but the last few
+    COST(300, 60);
+    hg_cost.told = now_ns() - HG_MINUTE;             // once a minute it is said, by the picture
+    hg_cost.pictures = 0;
+    hg_cost.n = 800; hg_cost.sum = 96000000; hg_cost.most = 610000; hg_cost.left = 0;
+    hf_bild = 100;
+    char *text = NULL;
+    size_t size = 0;
+    FILE *const before = stderr;
+    stderr = open_memstream(&text, &size);
+    RAN(0, 0, 5); RAN(0, 5, 9);
+    fclose(stderr);
+    stderr = before;
+    if (!strstr(text, "for 0.96 ms a picture the GPU had nothing to do") || !strstr(text, "(8.0 orders a picture waited for their turn, 0.12 ms each, 0.61 ms at most; 100 pictures, 0 standstills left out)\n") || strchr(text, '\n')[1]) {
+        printf("%s", text);
+        exit(1);
+    }
+    free(text);
+    assert(!hg_cost.n && !hg_cost.sum && hg_cost.pictures == 100);
 }
 int main(int argc, char **argv)
 {

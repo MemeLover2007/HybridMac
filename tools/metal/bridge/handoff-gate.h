@@ -38,7 +38,8 @@
 // lying there behind it. On an M3 or M4 the GPU stops now and then in the order with the programs that trace rays, or in the one after that (57 of 59 times in the logs of players), and nobody knows
 // why. A small program of another project, with nothing of a game in it, stops an M4 Max in the same way, and of all that was tried there only this came near a cure: 1 of 94 runs stopped instead of 4 to
 // 8 of 60. Whether it helps here is not known yet. What it does for certain: an order that is lost has none behind it on the GPU that macOS takes back along with it, and it is several errors in a row
-// after which macOS runs nothing more of a queue. The price is the way over the processor (above) between two orders, and a frame has 7 to 9 of them.
+// after which macOS runs nothing more of a queue. The price is the way over the processor (above) between two orders, and a frame has 7 to 9 of them. What it really is stands in the log once a minute
+// (hg_ran), from the times that the GPU reports.
 // An order that is lost may take the signal of its turn with it. But whether it is done does not hang on that signal: its own report says so too, and then the next one goes.
 static int hg_mode(void)
 {
@@ -232,7 +233,7 @@ static void hg_real_time(void)                       // up at once when the even
 // A step of row `r` was held back for `took` ns. The log says once a minute how that was. Only the row's own thread comes here.
 static void hg_count(int r, u64 took, u64 now)
 {
-    static struct { u64 n, sum, most, told; } rows[HG_ROWS + 1];         // the last: orders that waited for their turn
+    static struct { u64 n, sum, most, told; } rows[HG_ROWS];
     typeof(*rows) *const s = &rows[r];
     if (!s->told) s->told = now;
     s->n++;
@@ -241,12 +242,75 @@ static void hg_count(int r, u64 took, u64 now)
     if (now - s->told < 60000000000ull) return;
     const double each = s->sum / 1e6 / (double)s->n, most = s->most / 1e6;
     const unsigned long long late = atomic_load(&hg_late);
-    if (r == HG_ROWS) fprintf(stderr, "winmac_metal: WINMAC_M4_TURNS (60 s): %llu orders of the main queue waited here until the one before them was done, %.1f ms on average, %.1f ms at most\n", s->n, each, most);
-    else if (r == HG_OLD) fprintf(stderr, "winmac_metal: WINMAC_M4_HANDOFF_GATE (60 s): %llu orders of the old queue held back until their frame was done, %.1f ms on average, %.1f ms at most; %llu went without it since the start\n",
+    if (r == HG_OLD) fprintf(stderr, "winmac_metal: WINMAC_M4_HANDOFF_GATE (60 s): %llu orders of the old queue held back until their frame was done, %.1f ms on average, %.1f ms at most; %llu went without it since the start\n",
                              s->n, each, most, late);
     else fprintf(stderr, "winmac_metal: WINMAC_M4_HANDOFF_GATE (60 s): held back here instead of waiting on the GPU: the %s %llu times, %.1f ms on average, %.1f ms at most; %llu went without it since the start\n",
                  hg_name[r], s->n, each, most, late);
     *s = (typeof(*rows)){ .told = now };
+}
+// What WINMAC_M4_TURNS costs. In the reports of the GPU stands when each order began and ended there. Between two of the main queue lies the way over the processor. That is a cost only as long as the chip
+// has nothing else to do, no order of any queue, and as the next one has nothing to wait for but its turn (hg_ready). So for each order that waited for its turn: how much of the time from there to its
+// begin no order at all was running. That can only be said when all that may have run then has been reported: HG_LATER orders later.
+enum { HG_RAN = 64, HG_LATER = 24 };
+#ifndef HG_MINUTE
+#define HG_MINUTE 60000000000ull
+#endif
+#define HG_STILL 50000000ull                         // ns: longer than that is a standstill or an order without times, not the way over the processor
+static struct { _Atomic u64 line, from; } hg_ready[128];       // by their number in the table for the log: since when an order waited for nothing but its turn
+struct hg_time { u64 from, to; };
+static struct {
+    os_unfair_lock lock;
+    struct hg_time ran[HG_RAN], gap[HG_RAN];         // the latest orders; from when an order was ready to its begin
+    u64 at[HG_RAN], rans, gaps, looked;              // at: how many orders there had been then. looked: how many of `gap` are counted
+    u64 told, pictures, n, left, sum, most;          // of this minute. left: longer than HG_STILL
+} hg_cost = { .lock = OS_UNFAIR_LOCK_INIT };
+static u64 hg_nothing(struct hg_time gap)            // for how many ns of it no order was running. The lock is held
+{
+    u64 sum = 0;
+    for (u64 t = gap.from; t < gap.to;) {
+        u64 next = gap.to, over = t;
+        for (int i = 0; i < HG_RAN; i++) {
+            const struct hg_time o = hg_cost.ran[i];
+            if (o.from <= t && o.to > over) over = o.to;
+            if (o.from > t && o.from < next) next = o.from;
+        }
+        if (over == t) { sum += next - t; over = next; }
+        t = over;
+    }
+    return sum;
+}
+// An order has been reported (zt_ende()): of queue `queue`, with the number `line`; from, to: seconds by the GPU's clock.
+static void hg_ran(int queue, u64 line, double from, double to, int lost)
+{
+    if (from <= 0 || to < from) return;
+    const struct hg_time this = { (u64)(from * 1e9), (u64)(to * 1e9) };
+    const u64 ready = !queue && !lost && atomic_load(&hg_ready[line & 127].line) == line ? atomic_load(&hg_ready[line & 127].from) : 0, now = now_ns(), pictures = atomic_load(&hf_bild);
+    char said[400] = "";
+    os_unfair_lock_lock(&hg_cost.lock);
+    typeof(hg_cost) *const c = &hg_cost;
+    c->ran[c->rans++ % HG_RAN] = this;
+    if (ready && c->gaps - c->looked < HG_RAN) { c->at[c->gaps % HG_RAN] = c->rans; c->gap[c->gaps++ % HG_RAN] = (struct hg_time){ ready, this.from }; }
+    for (; c->looked < c->gaps && c->rans - c->at[c->looked % HG_RAN] >= HG_LATER; c->looked++) {
+        const u64 idle = hg_nothing(c->gap[c->looked % HG_RAN]);
+        if (idle > HG_STILL) { c->left++; continue; }
+        c->n++;
+        c->sum += idle;
+        if (idle > c->most) c->most = idle;
+    }
+    if (!c->told) { c->told = now; c->pictures = pictures; }
+    if (now - c->told >= HG_MINUTE) {
+        const u64 shown = pictures - c->pictures;
+        const double each = shown ? 1.0 / (double)shown : 0;
+        if (c->n + c->left)
+            snprintf(said, sizeof said, "winmac_metal: WINMAC_M4_TURNS (%.0f s): for %.2f ms a picture the GPU had nothing to do although the next order of the main queue was ready (%.1f orders a picture waited for "
+                     "their turn, %.2f ms each, %.2f ms at most; %llu pictures, %llu standstills left out)\n", (now - c->told) / 1e9, c->sum / 1e6 * each, (double)(c->n + c->left) * each,
+                     c->n ? c->sum / 1e6 / (double)c->n : 0.0, c->most / 1e6, (unsigned long long)shown, (unsigned long long)c->left);
+        c->told = now;
+        c->pictures = pictures;
+        c->n = c->left = c->sum = c->most = 0;
+    }
+    os_unfair_lock_unlock(&hg_cost.lock);
+    if (*said) fputs(said, stderr);
 }
 // The first step of row `r` waits. Returns when its value is there, or got lost and has been told, or after HG_LIMIT or HG_LONG, or when the main queue does nothing more.
 static void hg_hold(int r, const struct hg_step *s)
@@ -257,6 +321,7 @@ static void hg_hold(int r, const struct hg_step *s)
     atomic_store(&hg_for[r], s->value);
     atomic_store(&hg_at[r], s->event.signaledValue);
     atomic_store(&hg_since[r], from);
+    if (turn && s->line) { atomic_store(&hg_ready[s->line & 127].line, 0); atomic_store(&hg_ready[s->line & 127].from, from); atomic_store(&hg_ready[s->line & 127].line, s->line); }
     while (hg_waits(s) && !(r == HG_MAIN && hg_refused(turn))) {
         const u64 now = now_ns(), since = from;
         atomic_store(&hg_at[r], s->event.signaledValue);
@@ -297,7 +362,7 @@ static void hg_hold(int r, const struct hg_step *s)
     }
     atomic_store(&hg_since[r], 0);
     const u64 done = now_ns();
-    hg_count(turn ? HG_ROWS : r, done - from, done);
+    if (!turn) hg_count(r, done - from, done);
 }
 // Does all there is in row `r`, in its order.
 static void hg_serve(int r) API_AVAILABLE(macos(26.0))
@@ -366,7 +431,11 @@ static void hg_tell(id queue, id<MTLSharedEvent> event, u64 value) { hg_give(hg_
 static _Atomic int hg_turns = -1;
 static id<MTLSharedEvent> hg_turn;                   // the main queue signals it behind each order that has a turn
 static u64 hg_turn_n;                                // how far it was told to. submit_lock held
-static void hg_turns_set(int on) { atomic_store(&hg_turns, on && hg_mode() > 1); }
+static void hg_turns_set(int on)
+{
+    atomic_store(&hg_turns, on && hg_mode() > 1);
+    if (atomic_load(&hg_turns)) atomic_store(&zt_auch, hg_ran);
+}
 static int hg_turns_on(void)
 {
     if (atomic_load(&hg_turns) < 0) {

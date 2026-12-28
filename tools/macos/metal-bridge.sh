@@ -2018,6 +2018,7 @@ static u64 zt_naht;                                 // the newest value the main
 static __thread u64 zt_nr_neu;                      // the number zt_neu() gave out last on this thread, for the commit that follows
 static _Atomic int zt_noch;                         // so many orders until the table is said once more
 static os_unfair_lock zt_lock = OS_UNFAIR_LOCK_INIT;        // taken after an error only, for the next line
+static void (*_Atomic zt_auch)(int schlange, u64 nr, double von, double bis, int fehler);     // who else wants the times of every order (handoff-gate.h). NULL: nobody
 static struct { double null; int ohne, gesagt, kurz; } zt;  // null, ohne: what the table counts from, and that it is the hand-over
 static void hf_sag(const char *form, ...) __attribute__((format(printf, 1, 2)));
 static const char *zt_schlange(int s) { return s == 0 ? "main" : s == 1 ? "second" : "other"; }
@@ -2208,12 +2209,16 @@ static void zt_ende(u64 nr, double von, double bis, NSError *e)
     _Atomic u64 *const stand = &zt_stand[nr % ZT_ZEILEN];
     const double jetzt = tl_now();
     double ab = 0;
+    int schlange = -1;
     if (zt_nimm(stand, 2 * nr + 1)) {                // else a newer one has its line
         ab = z->ab;
+        schlange = z->schlange;
         z->von = von; z->bis = zt_ende_um(von, bis, jetzt); z->fehler = e ? (e.code ? (long)e.code : -1) : 0; z->grund = er_code(e);
         z->ohne_ende = z->bis != bis;
         atomic_store_explicit(stand, 2 * nr, memory_order_release);
     }
+    void (*const auch)(int, u64, double, double, int) = atomic_load_explicit(&zt_auch, memory_order_relaxed);
+    if (auch && schlange >= 0) auch(schlange, nr, von, zt_ende_um(von, bis, jetzt), e != nil);
     if (e || atomic_load_explicit(&zt_noch, memory_order_relaxed)) zt_melden(nr, von > 0 ? von : ab > 0 ? ab : jetzt, von <= 0, e != nil);
 }
 // The emergency brake ends the game: the last orders, also when none of them reported an error. Takes no lock.

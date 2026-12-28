@@ -5,6 +5,7 @@
 
   /usr/bin/python3 -I -B tools/shader-werkstatt/pruefen/test_werkstatt.py"""
 import contextlib
+import errno
 import hashlib
 import io
 import json
@@ -493,11 +494,12 @@ class Ablauf(unittest.TestCase):
         self.bewiesen()
         self.bau('k1', 'c2')
         self.korrigiert(c3=1, g7=1)
-        self.assertEqual(gilt(), (False, False, True, 90, 90, werkstatt.SCHNELLER))
+        ohne = werkstatt.SCHNELLER_OHNE % werkstatt.EINZELN['korrekturen']
+        self.assertEqual(gilt(), (False, False, True, 90, 90, ohne))
         with unittest.mock.patch.dict(os.environ, self.env), contextlib.redirect_stdout(io.StringIO()):
             with unittest.mock.patch.object(werkstatt.Lauf, 'native', side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
                 werkstatt.Lauf(True).los()
-        self.assertEqual((gilt(), self.aufrufe(), inhalt() == vorher), ((False, False, True, 90, 90, werkstatt.SCHNELLER), ['index', 'shaders 0/256', 'convert 2'], True))
+        self.assertEqual((gilt(), self.aufrufe(), inhalt() == vorher), ((False, False, True, 90, 90, ohne), ['index', 'shaders 0/256', 'convert 2'], True))
         self.assertEqual((self.ruf('all')[0], self.aufrufe()), (0, ['warm 90', 'warm 90']))
         self.assertEqual((len(self.archive()-alt), alt-self.archive(), gilt()), (1, set(), (True, False, False, 90, 90, werkstatt.FERTIG)))
         self.assertNotIn('hoechstens', self.stand())
@@ -833,7 +835,7 @@ class Ablauf(unittest.TestCase):
         self.satz(c1='b', c2='a')
         self.korrigiert(c3=1)
         s = self.stand()
-        self.assertEqual([s[n] for n in ('bereit', 'klein', 'schneller', 'text')], [False, False, True, werkstatt.SCHNELLER])
+        self.assertEqual([s[n] for n in ('bereit', 'klein', 'schneller', 'text')], [False, False, True, werkstatt.SCHNELLER_OHNE % ' and '.join(werkstatt.EINZELN.values())])
         self.assertEqual((self.ruf('all')[0], self.lage()), (0, (True, False, 90, 90)))
         self.satz(c1='b', c2='b')                                      # danach zaehlt wieder jedes Programm einzeln, auch im Text
         self.assertEqual((self.lage()[:2], self.stand()['text']), ((False, True), werkstatt.KLEIN % werkstatt.EINZELN['raytracing']))
@@ -1317,6 +1319,309 @@ class Ablauf(unittest.TestCase):
                 self.assertFalse([x for x in z if 'graphics chip' in x['text']], z)
             self.assertIn(satz, self.stand()['text'])
         self.assertFalse((self.speicher/'beweis.json').exists())
+
+    # ---- wann "Make native" Pflicht ist, und wann nicht -----------------------------------------------------------
+    def stellt(self, **schalter):
+        """Schalter des Starters aendern, etwa was ein Update mitbringt"""
+        p = self.o/'schalter.json'
+        p.write_text(json.dumps(dict(json.loads(p.read_text()), **schalter)))
+
+    def pflicht(self, warum='', s=None):
+        """(Pflicht?, was der Spieler zuerst selbst tun muss). Der Satz dazu muss `warum` enthalten, und ohne Pflicht darf keiner da stehen, ausser `warum` nennt ihn"""
+        s = s or self.stand()
+        self.assertIn(warum, s['warum'])
+        self.assertEqual(bool(s['warum']), s['noetig'] or bool(warum), s)
+        self.assertLessEqual(len(s['warum']), 260)                      # er steht unter dem grossen Knopf
+        return s['noetig'], s['hilft']
+
+    def auf_der_platte(self, frei, *worte):
+        """`worte` in diesem Prozess, als waeren `frei` GB frei. Rueckgabe wie ruf()"""
+        gb = lambda ordner: frei
+        with unittest.mock.patch.object(kern, 'frei_gb', gb), unittest.mock.patch.object(werkstatt, 'frei_gb', gb), unittest.mock.patch.dict(os.environ, self.env), \
+                unittest.mock.patch.object(sys, 'argv', ['werkstatt.py', *worte, '--json']), contextlib.redirect_stdout(io.StringIO()) as aus:
+            code = werkstatt.main()
+        return code, [json.loads(z) for z in aus.getvalue().splitlines()]
+
+    def anderes_macos(self):
+        """Als haette ein anderes macOS alles gebaut"""
+        s, w = self.speicher/'werkstatt/stand.json', self.speicher/'Warmcache/WERKSTATT.json'
+        d = json.loads(s.read_text())
+        d.update(archiv='altes macOS', schritte={n: dict(x, kennung='alt') if n in ('warm', 'check', 'publish') else x for n, x in d['schritte'].items()})
+        s.write_text(json.dumps(d))
+        w.write_text(json.dumps(dict(json.loads(w.read_text()), kennung='alt', basis='alt', grund='alt', build='alt')))
+        for n in ('warm.fertig', 'check.fertig'):
+            (s.parent/n).write_text('# alt\n')
+
+    def test_pflicht_beim_ersten_mal_nie(self):
+        """Wer noch nie fertig war, dem wird es nur empfohlen: davor, mittendrin und mit einer halben Vorbereitung"""
+        self.assertEqual(self.pflicht(), (False, ''))
+        self.schein(absturz=self.ALLE)
+        for _ in range(3):
+            self.abbruch()
+            self.assertEqual(self.pflicht(), (False, ''))
+        self.schein(absturz=[])
+        self.assertEqual((self.ruf('all')[0], self.pflicht()), (0, (False, '')))
+
+    def test_pflicht_wenn_ein_kleiner_teil_fehlt(self):
+        """Korrekturen und die Raytracing-Programme, die ein Update neu baut: Das Spiel baute sie erst beim Spielen"""
+        self.satz(c1='a', c2='a')
+        self.assertEqual((self.ruf('all')[0], self.pflicht()), (0, (False, '')))
+        self.satz(c1='a', c2='b')
+        self.assertEqual(self.pflicht('Before you play, this Mac has to make %s. It takes about ' % werkstatt.EINZELN['raytracing']), (True, ''))
+        self.bau('k1', 'c2')                                           # so kommt ein Update an: Wie viele es sind, weiss sie noch nicht
+        self.assertEqual(self.pflicht('It takes a few minutes.'), (True, ''))
+        self.assertEqual((self.ruf('all')[0], self.pflicht()), (0, (False, '')))
+        self.korrigiert(c3=1)
+        self.assertEqual(self.pflicht(werkstatt.EINZELN['korrekturen']), (True, ''))
+        self.assertEqual((self.ruf('all')[0], self.pflicht()), (0, (False, '')))
+
+    def test_pflicht_wenn_alles_neu_muss(self):
+        """Ein anderes Programm, ein anderes macOS, und wenn davon erst die Haelfte getan ist"""
+        self.assertEqual(self.ruf('all')[0], 0)
+        self.bau('k2')
+        self.assertEqual(self.pflicht('The program or the game changed. Before you play, this Mac has to make its shaders again. It takes about '), (True, ''))
+        self.bau('k1')
+        self.anderes_macos()
+        self.assertEqual(self.pflicht('macOS was updated. Before you play, '), (True, ''))
+        self.assertEqual((self.ruf('all')[0], self.pflicht()), (0, (False, '')))
+        p = self.speicher/'werkstatt/warm.fertig'
+        alles = p.read_text()
+        p.write_text('\n'.join(z for z in alles.splitlines() if not z.startswith(self.eins()))+'\n')
+        self.bau('k1', 'c2')
+        self.schein(zeichnen=65)                                       # die neue Fassung kennt mehr, und jemand hat angehalten, als sie die Liste schon gelesen hatte
+        with unittest.mock.patch.dict(os.environ, self.env):
+            l = werkstatt.Lauf(True)
+            l.merke('collect', kennung=l.kennungen()['collect'], ende='jetzt')
+            l.collect(l.kennungen()['collect'])
+        self.assertEqual(self.pflicht('Before you play, "Make native" has to finish. It goes on where it stopped.'), (True, ''))
+
+    def test_pflicht_wenn_haar_fehlt(self):
+        """Haar, Blaetter und Zaeune, allein und zusammen mit etwas anderem"""
+        self.assertEqual(self.ruf('all')[0], 0)
+        self.stellt(**{kern.HAAR: '1'})
+        self.assertEqual(self.pflicht('the shaders for hair, leaves and fences once more. The old ones can stop the graphics chip for seconds. It takes at most about '), (True, ''))
+        self.stellt(WINMAC_SHADER_STEPS_OFF='maske')                     # auch wenn jemand gerade etwas ausprobiert
+        self.assertEqual((self.pflicht('for hair, leaves'), self.stand()['text']), ((True, ''), werkstatt.OHNE_HAAR))
+        self.stellt(WINMAC_SHADER_STEPS_OFF='')
+        self.korrigiert(c3=1)
+        self.assertEqual(self.pflicht('new shaders, above all those for hair, leaves and fences.'), (True, ''))
+        self.korrigiert()
+        self.assertEqual((self.ruf('all')[0], self.pflicht()), (0, (False, '')))
+        self.stellt(**{kern.HAAR: '0'})                                 # "trial locks" will die alten zurueck
+        self.assertEqual((self.pflicht(), self.stand()['bereit']), ((False, ''), False))
+
+    def test_haar_auf_einem_m2_ist_nur_ein_versuch(self):
+        """Dort schaltet es nur "trial atomic64" ein, und ein Versuch ist nie Pflicht"""
+        self.schein(familie=1008)
+        echt = kern.geraet()
+        with unittest.mock.patch.object(kern, 'geraet', lambda: dict(echt, familie=1008)):
+            self.assertEqual(self.auf_der_platte(500, 'all')[0], 0)
+            self.stellt(**{kern.HAAR: '1'})
+            s = self.auf_der_platte(500, 'status')[1][0]
+        self.assertEqual((s['text'], self.pflicht(s=s)), (werkstatt.OHNE_HAAR, (False, '')))
+
+    def test_keine_pflicht_wenn_es_nur_schneller_ginge(self):
+        """Neue Optimierer und ein Versuch: Das Spiel nimmt, was da ist. Bringt dasselbe Update aber auch neue Programme, fehlen die wirklich"""
+        self.assertEqual(self.ruf('all')[0], 0)
+        self.stellt(WINMAC_SHADER_STEPS_OFF='maske')
+        self.assertEqual((self.stand()['text'], self.pflicht()), (werkstatt.VERSUCH, (False, '')))
+        self.stellt(WINMAC_SHADER_STEPS_OFF='')
+        self.wie_frueher()
+        self.assertEqual((self.stand()['text'], self.pflicht()), (werkstatt.SCHNELLER, (False, '')))
+        self.korrigiert(c3=1)
+        self.assertEqual(self.stand()['text'], werkstatt.SCHNELLER_OHNE % werkstatt.EINZELN['korrekturen'])
+        self.assertEqual(self.pflicht(werkstatt.EINZELN['korrekturen']), (True, ''))
+        self.assertEqual((self.ruf('all')[0], self.pflicht()), (0, (False, '')))
+
+    def test_keine_pflicht_fuer_das_paket_oder_eine_neue_liste(self):
+        """Beides aendert kein Bild: die gepackte Datei, und dass eine neue Fassung vielleicht mehr kennt"""
+        self.assertEqual(self.ruf('all')[0], 0)
+        (self.speicher/'code.pack').unlink()
+        self.assertEqual((self.stand()['klein'], self.pflicht()), (True, (False, '')))
+        self.bau('k1', 'c2')
+        self.assertEqual((self.stand()['text'], self.pflicht()), (werkstatt.OHNE_PAKET_NEU, (False, '')))
+        self.assertEqual(self.ruf('all')[0], 0)
+        self.bau('k1', 'c3')
+        self.assertEqual((self.stand()['text'], self.pflicht()), (werkstatt.FERTIG_NEU, (False, '')))
+
+    def test_pflicht_auch_mit_dem_zweiten_satz(self):
+        """Mit "M3/M4 Experimental Shader Speedup" liegen zwei Saetze da. Es zaehlt der, den das Spiel nimmt, auch bei Haar und bei Versuchen"""
+        for wert in '10':
+            self.um(wert)
+            self.assertEqual((self.ruf('all')[0], self.pflicht()), (0, (False, '')))
+        self.stellt(**{kern.HAAR: '1'})
+        self.assertEqual([(self.um(x)[0], self.pflicht('for hair, leaves')) for x in '01'], [(False, (True, ''))]*2)
+        self.assertEqual((self.ruf('all')[0], self.pflicht()), (0, (False, '')))
+        self.assertEqual((self.um('0')[0], self.pflicht('Before you play')), (False, (True, '')))
+        self.assertEqual((self.ruf('all')[0], self.pflicht(), self.um('1')[0], self.pflicht()), (0, (False, ''), True, (False, '')))
+
+    # ---- der Platz, den es dafuer braucht ---------------------------------------------------------------------------
+    def braucht(self):
+        """GB, die sie jetzt verlangt"""
+        s = self.auf_der_platte(0, 'status')[1][0]
+        self.assertEqual((s['noetig'], s['hilft'], s['platz']['frei'], s['platz']['fehlt']), (True, 'platz', 0, s['platz']['braucht']), s)
+        return s['platz']['braucht']
+
+    def test_eine_volle_platte_bleibt_gesperrt(self):
+        """Wer keinen Platz hat, macht welchen: Der Satz nennt, was es braucht, was frei ist und was fehlt. Ist es frei, geht es ohne Weiteres los. Wie oft auch immer
+        jemand es vorher versucht, es zaehlt nicht als Fehler"""
+        self.assertEqual(self.ruf('all')[0], 0)
+        self.aufrufe()
+        self.korrigiert(c3=1)
+        satz = r'its disk is too full\. That needs ([\d.]+) GB of free space, and 1\.2 GB are free\. Please free up ([\d.]+) GB more\.$'
+        for _ in range(3):
+            s = self.auf_der_platte(1.26, 'status')[1][0]
+            self.assertEqual(self.pflicht('free space', s), (True, 'platz'))
+            braucht, fehlt = map(float, re.search(satz, s['warum']).groups())
+            self.assertEqual((s['platz'], round(1.2+fehlt, 1)), (dict(braucht=braucht, frei=1.2, fehlt=fehlt), braucht))
+            code, z = self.auf_der_platte(1.26, 'all')
+            self.assertEqual((code, z[-1]['art']), (1, 'error'))
+            self.assertIn('It needs %g GB, and 1.2 GB are free. Please free up %g GB more.' % (braucht, fehlt), z[-1]['text'])
+            self.assertEqual(self.aufrufe(), [])                       # sie faengt gar nicht erst an
+        s = self.auf_der_platte(1.2+fehlt, 'status')[1][0]             # genau so viel reicht dann auch
+        self.assertEqual((s['platz'], self.pflicht('It takes about ', s)), (None, (True, '')))
+        self.assertEqual((self.auf_der_platte(1.2+fehlt, 'all')[0], self.pflicht()), (0, (False, '')))
+
+    def test_ein_kleiner_rest_braucht_wenig_platz(self):
+        """Fruehere Fassungen verlangten fuer jeden Rest 8 GB. Was es wirklich braucht, haengt daran, was fehlt"""
+        self.assertEqual(self.ruf('all')[0], 0)
+        self.korrigiert(c3=1)
+        klein = self.braucht()
+        self.korrigiert()
+        self.stellt(**{kern.HAAR: '1'})
+        haar = self.braucht()
+        self.stellt(**{kern.HAAR: '0'})
+        self.bau('k2')
+        alles = self.braucht()
+        self.bau('k1')
+        self.anderes_macos()
+        macos = self.braucht()
+        self.assertTrue(2 < klein < haar < 3 < macos < 5 < alles <= 8, (klein, haar, macos, alles))
+
+    def test_beim_ersten_mal_braucht_es_viel_platz(self):
+        code, z = self.auf_der_platte(14, 'all')
+        self.assertEqual((code, z[-1]['text']), (1, 'There is not enough free space for "Make native". It needs 15 GB, and 14 GB are free. Please free up 1 GB more.'))
+        self.assertEqual(self.auf_der_platte(15, 'all')[0], 0)
+
+    # ---- wenn sie an uns scheitert ----------------------------------------------------------------------------------
+    def scheitert(self, mal=1, **womit):
+        """`mal` Durchgaenge, die an unserem Programm scheitern, und danach ist das Programm wieder heil"""
+        self.schein(**(womit or dict(absturz=self.ALLE)))
+        for _ in range(mal):
+            self.abbruch()
+        self.schein(absturz=[], geht_nicht=[], warum='', vorweg='')
+
+    def zettel(self):
+        return len(list((self.speicher/'werkstatt').glob('gescheitert-*')))
+
+    TROTZDEM = 'You can play without "Make native": it stopped with an error of HybridMac twice in a row.'
+
+    def test_nach_zwei_fehlern_von_uns_geht_das_spiel_wieder(self):
+        """Einer reicht nicht. Danach zaehlt es von vorn: nach einem guten Ende, mit einer neuen Fassung und mit einem neuen macOS"""
+        self.assertEqual(self.ruf('all')[0], 0)
+        self.bau('k2', 'c2')
+        self.scheitert()
+        self.assertEqual(self.pflicht('"Make native" stopped with an error the last time. Please click it once more'), (True, ''))
+        self.scheitert()
+        s = self.stand()
+        self.assertEqual((self.pflicht(self.TROTZDEM, s), s['bereit'], s['platz']), ((False, ''), False, None))
+        self.scheitert()
+        self.assertEqual(self.pflicht('3 times in a row'), (False, ''))
+        self.bau('k2', 'c3')                                           # das naechste Update hat den Fehler vielleicht nicht mehr
+        self.assertEqual(self.pflicht('Before you play'), (True, ''))
+        self.scheitert(2)
+        self.assertEqual((self.pflicht(self.TROTZDEM), self.zettel()), ((False, ''), 2))      # und die Zettel der alten Fassung sind weg
+        self.assertEqual((self.ruf('all')[0], self.zettel(), self.pflicht()), (0, 0, (False, '')))
+        self.bau('k3', 'c3')
+        self.scheitert()
+        self.assertEqual(self.pflicht('Please click it once more'), (True, ''))
+
+    def test_mit_einer_zeile_bleibt_es_immer_pflicht(self):
+        """FREI_NACH = 0 in werkstatt.py nimmt die Ausnahme zurueck, sonst aendert sich nichts"""
+        self.assertEqual(self.ruf('all')[0], 0)
+        self.bau('k2')
+        self.scheitert(3)
+        self.assertEqual(self.pflicht('3 times in a row'), (False, ''))
+        with unittest.mock.patch.object(werkstatt, 'FREI_NACH', 0):
+            self.assertEqual(self.pflicht('Please click it once more', self.auf_der_platte(500, 'status')[1][0]), (True, ''))
+
+    def test_was_nicht_als_fehler_zaehlt(self):
+        """Anhalten, das Terminalfenster schliessen, die App beenden, eine volle Platte und ein laufendes Spiel: Es bleibt Pflicht, wie oft es auch vorkommt"""
+        self.assertEqual(self.ruf('all')[0], 0)
+        self.bau('k2')
+        for signal_ in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT, None):      # None: niemand hoert mehr zu
+            self.schein(langsam=.05)
+            p = sp.Popen([sys.executable, '-I', '-B', '-S', str(WERK/'werkstatt.py'), 'all', '--json'], env=self.env, stdout=sp.PIPE, stderr=sp.PIPE, text=True)
+            while '"art": "progress"' not in p.stdout.readline():
+                self.assertIsNone(p.poll())
+            self.assertEqual((self.zettel(), self.pflicht('Before you play')), (1, (True, '')))      # solange sie arbeitet, zaehlt ihr Zettel nicht
+            if signal_:
+                p.send_signal(signal_)
+            else:
+                p.stdout.close()
+            p.wait(timeout=60)
+            p.stderr.close()
+            p.stdout.close()
+            self.assertEqual((p.returncode == 3, self.zettel(), self.pflicht('Before you play')), (bool(signal_), 0, (True, '')), signal_)
+        self.schein(langsam=0, geht_nicht=self.ALLE, warum='x', vorweg='[archive-save] error mode=sidecar err=No space left on device')
+        for _ in range(3):
+            self.assertIn('The disk is full.', self.abbruch())
+        self.assertEqual((self.zettel(), self.pflicht('Before you play')), (0, (True, '')))
+        self.schein(geht_nicht=[], warum='', vorweg='')
+        self.bau('k3')
+        with unittest.mock.patch.object(werkstatt.Lauf, 'translate', side_effect=OSError(errno.ENOSPC, 'No space left on device')):
+            for _ in range(3):
+                self.assertIn('No space left', self.auf_der_platte(500, 'all')[1][-1]['text'])
+        self.assertEqual((self.zettel(), self.pflicht('Before you play')), (0, (True, '')))
+
+    def test_ein_absturz_der_werkstatt_zaehlt(self):
+        """Auch wenn sie keine Zeit mehr hat, etwas aufzuschreiben, und wenn der Fehler in ihr selbst steckt: Dann steht er in einem Satz da und im Protokoll, wo"""
+        self.assertEqual(self.ruf('all')[0], 0)
+        self.bau('k2')
+        self.schein(langsam=.05)
+        p = sp.Popen([sys.executable, '-I', '-B', '-S', str(WERK/'werkstatt.py'), 'all', '--json'], env=self.env, stdout=sp.PIPE, stderr=sp.PIPE, text=True)
+        while '"art": "progress"' not in p.stdout.readline():
+            self.assertIsNone(p.poll())
+        p.kill()
+        p.communicate(timeout=60)
+        self.schein(langsam=0)
+        self.assertEqual(self.pflicht('Please click it once more'), (True, ''))
+        with unittest.mock.patch.object(werkstatt.Lauf, 'translate', side_effect=KeyError('unbedacht')):
+            code, z = self.auf_der_platte(500, 'all')
+        self.assertEqual((code, z[-1]['art']), (1, 'error'))
+        self.assertRegex(z[-1]['text'], r"^HybridMac made an error \(KeyError\('unbedacht'\)\)\. .* Log: /.*/error\.log$")
+        self.assertIn('KeyError', Path(z[-1]['text'].partition('Log: ')[2]).read_text())
+        self.assertEqual(self.pflicht(self.TROTZDEM), (False, ''))
+
+    def test_fertig_und_trotzdem_nicht_fertig(self):
+        """Sagte sie jedes Mal "fertig" und der Speicher passte doch nicht, kaeme sonst niemand mehr ins Spiel"""
+        self.assertEqual(self.ruf('all')[0], 0)
+        self.bau('k2')
+        with unittest.mock.patch.object(werkstatt.Lauf, 'publish', lambda l, k: (90, 90)), unittest.mock.patch.object(werkstatt.Lauf, 'pack', lambda l, k: (90, 90)):
+            for _ in range(2):
+                self.assertEqual(self.auf_der_platte(500, 'all')[0], 0)
+        self.assertEqual(self.pflicht(self.TROTZDEM), (False, ''))
+
+    def test_was_setup_richten_kann(self):
+        """Laedt Apples Umwandler nicht, bleibt es Pflicht, mit dem Weg dorthin, egal wie oft jemand es versucht. Lief Setup seitdem, geht der Knopf wieder. Liegt es
+        danach noch immer daran, kann der Spieler nichts mehr tun"""
+        self.assertEqual(self.ruf('all')[0], 0)
+        self.bau('k2')
+        kaputt = dict(geht_nicht=self.ALLE, warum=('dlopen %s: %s' % (self.LANG, self.LADEN))[:255], vorweg='winmac_metal: the shader converter did not load: '+self.LADEN)
+        self.scheitert(3, **kaputt)
+        self.assertEqual(self.pflicht('"Make native" stopped. Apple\'s shader converter did not load.'), (True, 'setup'))
+        p = self.o/'zustand/pfade.json'
+        os.utime(p, ns=(time.time_ns(),)*2)                            # Setup lief
+        self.assertEqual(self.pflicht('Before you play'), (True, ''))
+        self.scheitert(1, **kaputt)
+        self.assertEqual(self.pflicht('in a row'), (False, ''))
+        self.assertEqual((self.ruf('all')[0], self.zettel(), self.pflicht()), (0, 0, (False, '')))
+
+    def test_im_terminal_steht_es_auch(self):
+        self.assertEqual(self.ruf('all')[0], 0)
+        self.korrigiert(c3=1)
+        r = sp.run([sys.executable, '-I', '-B', '-S', str(WERK/'werkstatt.py'), 'status'], env=self.env, capture_output=True, text=True)
+        self.assertRegex(r.stdout, r'Before you play, this Mac has to make .*\n89 of 90 pipelines ready\.')
 
 
 WAEHLT = ['atomicBinOp.i32', 'bufferStore.f32', 'bufferStore.i32', 'getDimensions', 'textureLoad.f32', 'rawBufferLoad.f32', 'cbufferLoadLegacy.i32']

@@ -18,15 +18,16 @@ GESAGT = re.compile(r"tried: '[^']*' \((.*?)\)(?:, '|$)")             # dlopen: 
 TOOLKIT = ('Restart the Mac and click "Make native" again. If that does not help, get Apple\'s toolkit once more: In the Finder choose Go > Go to Folder, '
            'enter ~/Library/Application Support/WinMac-Hybrid/apple and put the folder "gptk" in the Trash. Put the toolkit file in Downloads there too. '
            'Then run Setup. It asks for the newest toolkit.')
-# (what the line says, does it stop every pipeline?, in plain words, what to do). The first that fits counts
+# (what the line says, does it stop every pipeline?, in plain words, what to do, and what of it the player can do: kern.py, Abbruch). The first that fits counts
 ARTEN = [(re.compile(x), *rest) for x, *rest in (
-    (r'^the shader converter did not load|^dlopen |^missing IR', True, "Apple's shader converter did not load. It is a part of Apple's toolkit, and every shader needs it.", TOOLKIT),
-    (r'^the library has ABI ', True, 'Two parts of HybridMac do not belong together.', 'Run Setup again. It puts them right.'),
-    (r'no Metal device|did not load|unix library|__wine_unix_call', True, 'HybridMac could not reach the graphics chip.', 'Restart the Mac and click "Make native" again. If that does not help, run Setup.'),
-    (r'No space left|not enough space|[Dd]isk full', True, 'The disk is full.', 'Make room on the disk and click "Make native" again.'),
-    (r'^the converter refused it', False, "Apple's shader converter did not take a single shader.", TOOLKIT),
-    (r'^newLibraryWithData', False, "macOS could not read what Apple's shader converter made.", 'Install the newest macOS. '+TOOLKIT))]
-SONST = (False, '', 'Restart the Mac and click "Make native" again. If it stops at the same place, please report it and add the log.')
+    (r'^the shader converter did not load|^dlopen |^missing IR', True, "Apple's shader converter did not load. It is a part of Apple's toolkit, and every shader needs it.", TOOLKIT, 'setup'),
+    (r'^the library has ABI ', True, 'Two parts of HybridMac do not belong together.', 'Run Setup again. It puts them right.', 'setup'),
+    (r'no Metal device|did not load|unix library|__wine_unix_call', True, 'HybridMac could not reach the graphics chip.', 'Restart the Mac and click "Make native" again. If that does not help, run Setup.', 'setup'),
+    (r'No space left|not enough space|[Dd]isk full', True, 'The disk is full.', 'Make room on the disk and click "Make native" again.', 'platz'),
+    (r'^the converter refused it', False, "Apple's shader converter did not take a single shader.", TOOLKIT, 'setup'),
+    (r'^newLibraryWithData', False, "macOS could not read what Apple's shader converter made.", 'Install the newest macOS. '+TOOLKIT, 'setup'))]
+KURZ = 'Restart the Mac and click "Make native" again. If that does not help, the guide says how to get Apple\'s toolkit once more.'      # statt TOOLKIT, wo wenig Platz ist
+SONST = (False, '', 'Restart the Mac and click "Make native" again. If it stops at the same place, please report it and add the log.', '')
 
 
 class Gruende:
@@ -52,7 +53,11 @@ class Gruende:
         # a cause that stops every pipeline comes first, however often its line is there: some are written only once
         zaehlt = [z for z in je if einzelne or arten[z][0] or z not in nur_eine]
         self.zeile = max(zaehlt, key=lambda z: (arten[z][0], z not in nur_eine, je[z]), default='')
-        self.alle, self.satz, self.rat = arten.get(self.zeile, SONST)
+        self.alle, self.satz, self.rat, self.hilft = arten.get(self.zeile, SONST)
+
+    def kurz(self):
+        """What happened and what to do, in two or three sentences"""
+        return ('%s %s' % (self.satz, KURZ if TOOLKIT in self.rat else self.rat)).strip()
 
     def wortlaut(self):
         """The line itself, short and without the name of the home folder"""

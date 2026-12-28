@@ -14,6 +14,7 @@ import fcntl
 import hashlib
 import importlib.util
 import json
+import math
 import os
 import re
 import shutil
@@ -74,7 +75,13 @@ METAL_ORDNER = {'klassisch': 'winmac-werkstatt', 'hybrid': 'winmac-werkstatt-arm
 
 
 class Abbruch(Exception):
-    """Ein Grund in einem Satz, der so angezeigt werden kann."""
+    """Ein Grund in einem Satz, der so angezeigt werden kann. `hilft`: was der Mensch vor dem Mac selbst dagegen tun kann: 'platz' (auf der Platte aufraeumen),
+    'setup' (Setup noch einmal), 'spiel' (es waehlen) oder 'warten' (etwas anderes laeuft gerade). '' = nichts davon, dann liegt es an uns: Nur das zaehlt
+    werkstatt.py (scheitert) mit. `kurz`: derselbe Grund fuer eine Stelle mit wenig Platz."""
+
+    def __init__(self, text, hilft='', kurz=''):
+        super().__init__(text)
+        self.hilft, self.kurz = hilft, kurz or text
 
 
 class Pause(Exception):
@@ -234,14 +241,14 @@ class Werkstatt:
             exe, br = Path(f['exe']).expanduser(), Path(f['bruecke']).expanduser()
             if wine.is_file() and exe.is_file() and (br/'x86_64-windows/winmac_metal.dll').is_file():
                 return wine, exe, br, name
-        raise Abbruch('HybridMac is not built on this Mac yet. Run Setup first (tools/einrichten/einrichten.py).')
+        raise Abbruch('HybridMac is not built on this Mac yet. Run Setup first (tools/einrichten/einrichten.py).', 'setup')
 
     def paket(self):
         """Das Shader-Paket der eigenen Spielkopie. Es wird nur gelesen."""
         s = self.pfade.get('spiel')
         p = Path(s).expanduser()/'shaders.rpf' if s else None
         if p is None or not p.is_file():
-            raise Abbruch('Your copy of the game was not found (no shaders.rpf in the chosen game folder). Choose the game in the starter first.')
+            raise Abbruch('Your copy of the game was not found (no shaders.rpf in the chosen game folder). Choose the game in the starter first.', 'spiel')
         return p
 
     def pruefe_programm(self):
@@ -252,7 +259,7 @@ class Werkstatt:
             inhalt = datei.read_bytes() if datei.is_file() else b''
             for n in namen:
                 if n not in inhalt:
-                    raise Abbruch('%s is too old for the workshop (%s is missing). Please build again.' % (datei.name, n.decode()))
+                    raise Abbruch('%s is too old for the workshop (%s is missing). Please build again.' % (datei.name, n.decode()), 'setup')
         return wine, exe, br, art
 
     def schalter(self):
@@ -338,9 +345,10 @@ class Werkstatt:
             return {}
 
     def platz(self, gb):
+        """{braucht, frei, fehlt} in GB, wenn weniger als `gb` frei sind, sonst None. Gerundet so, dass die Rechnung aufgeht und das Fehlende danach wirklich reicht"""
         f = frei_gb(self.ordner)
-        if f < gb:
-            raise Abbruch('Not enough disk space: %.0f GB free, %.0f GB needed.' % (f, gb))
+        braucht, frei = math.ceil(round(gb*10, 6))/10, math.floor(f*10)/10
+        return dict(braucht=braucht, frei=frei, fehlt=round(braucht-frei, 1)) if f < gb else None
 
     # --- Aufruf unter Wine --------------------------------------------------------------------------------------
     def wine(self, name, worte, extra, zeile=None, stille=STILLE, jobs=4):
@@ -356,7 +364,7 @@ class Werkstatt:
             if (vorlage/'user.reg').is_file() and (vorlage/'drive_c/windows').is_dir():
                 klon(vorlage, pre)
             elif art == 'hybrid':
-                raise Abbruch('The Wine profile for Hybrid is missing. Please run Setup again.')
+                raise Abbruch('The Wine profile for Hybrid is missing. Please run Setup again.', 'setup')
             else:
                 pre.mkdir(parents=True)
                 (pre/'user.reg').write_text('WINE REGISTRY Version 2\n', encoding='utf-8')
@@ -449,7 +457,7 @@ def allein(w):
             try:
                 fcntl.flock(h, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError as e:
-                raise Abbruch(grund) from e
+                raise Abbruch(grund, 'warten') from e
         yield
 
 

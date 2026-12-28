@@ -17,6 +17,7 @@ uploaded. The result stays on this Mac, outside this repository, in one folder p
 import argparse
 import collections
 import contextlib
+import errno
 import hashlib
 import json
 import multiprocessing as mp
@@ -29,6 +30,7 @@ import signal
 import subprocess as sp
 import sys
 import time
+import traceback
 from pathlib import Path
 
 HIER = Path(__file__).resolve().parent
@@ -51,7 +53,12 @@ AUSLASSEN_MAX = 20                                                    # so viele
 # Lehnt das Programm einen ganzen Block ab, liegt es bis zu dieser Zahl an den Pipelines, darueber an etwas anderem. Einzelne gehen auf jedem Mac nicht, aber nie
 # viele hintereinander. So wenige sind nur offen, wenn ein Update oder eine Korrektur ein paar neue bringt; der erste Block eines Macs ist immer viel groesser.
 WENIGE = 256
-PLATZ_NEU, PLATZ_WEITER = 15, 8                                       # GB
+PLATZ_NEU, PLATZ_WEITER = 15, 8                                       # GB: beim ersten Mal, und spaeter hoechstens. Was ein Rest wirklich braucht, sagt braucht()
+# So viele GB schreibt ein Schritt, wenn er alles neu macht (gemessen am Speicher eines M5 Pro, 31.161 Pipelines: 1,70, 0,82, 0,62 und 1,95), IR_GB je Datei
+SATZ_GB, IR_GB = dict(translate=1.8, convert=0.9, improve=0.7, warm=2.1), 4.5e-5
+DAZU_GB = 0.3                                                         # Listen, Protokolle, die Verzeichnisse der Kopie und ein paar sehr grosse Programme
+HAAR_TEIL = 0.05                                                      # Haar, Blaetter und Zaeune: 1.373 von 36.206 Dateien, zusammen 0,2 GB und 6 Minuten (gemessen)
+FREI_NACH = 2                                                         # siehe scheitert(). 0 = nie: Dann bleibt "Make native" Pflicht, was auch geschieht
 FENSTER = 45                                                          # Sekunden, aus denen die Restzeit gerechnet wird
 KLEIN = 'Only a small part is missing: %s. Everything else is ready. "Make native" does just this part.'
 KLEIN_NEU = 'Only what is new is missing: %s, and any that only this version of HybridMac knows. "Make native" adds just these.'
@@ -67,10 +74,24 @@ OHNE_PAKET_NEU = ('Your shaders are ready. This version of HybridMac can also pa
                   'a minute on an M5 Pro.')
 VERSUCH = ('The shaders are ready, but not built for the trial you have chosen ("./Start.command trial"). "Make native" does that once. The game uses the ones you have '
            'until then.')
-OHNE_HAAR = ('The shaders are ready. "Make native" makes those for hair, leaves and fences once more: the old ones could stop the graphics chip for seconds. Until then '
-             'the game makes the new ones while you play, and that can stutter.')
+OHNE_HAAR = ('The shaders are ready, but those for hair, leaves and fences are made in another way now: the old ones could stop the graphics chip for seconds. "Make native" '
+             'makes the new ones.')
+SCHNELLER_OHNE = 'Some shaders are missing: %s. "Make native" adds them, and it can make some of the others faster.'
+# Warum das Spiel erst nach "Make native" startet (`warum` in status): steht im Fenster unter dem grossen Knopf und im Terminal, darum kurz
+PFLICHT = 'Before you play, this Mac has to make %s.'
+PFLICHT_HAAR, PFLICHT_MEHR = 'the shaders for hair, leaves and fences once more', 'new shaders, above all those for hair, leaves and fences'
+PFLICHT_WEIL = ' The old ones can stop the graphics chip for seconds.'
+PFLICHT_ALLES = '%s Before you play, this Mac has to make its shaders again.'
+PFLICHT_REST = 'Before you play, "Make native" has to finish. It goes on where it stopped.'
+PFLICHT_PLATZ = ('Before you play, this Mac has to make new shaders, but its disk is too full. That needs %(braucht)g GB of free space, and %(frei)g GB are free. Please free up '
+                 '%(fehlt)g GB more.')
+PFLICHT_SETUP = '"Make native" stopped. %s'
+PFLICHT_NOCHMAL = '"Make native" stopped with an error the last time. Please click it once more: before you play, it has to finish.'
+TROTZDEM = ('You can play without "Make native": it stopped with an error of HybridMac %s in a row. The game now makes what is missing while you play, and that can stutter. '
+            'Please report the error.')
 SCHLUESSEL = re.compile(r'[0-9a-f]{32}')
 PROGRAMM = re.compile(r'\b(?:compute|vertex|mesh|pixel) [0-9a-f]{16}\b')
+VOLL = errno.ENOSPC, errno.EDQUOT
 
 
 def kurz(*teile):
@@ -194,7 +215,7 @@ class Lauf:
         paket, bau = w.paket(), lies_json(exe.parent/'fassung.json', {}) or {}
         msc = w.pfade.get('msc')
         if msc and not Path(msc).expanduser().is_file():
-            raise Abbruch("Apple's shader converter is missing. It is a part of Apple's toolkit. Run Setup, it asks for the toolkit.")
+            raise Abbruch("Apple's shader converter is missing. It is a part of Apple's toolkit. Run Setup, it asks for the toolkit.", 'setup')
         from verbessern import optimierer_kennung
         teile, war = (enden(paket), bau.get('shader_schluessel') or datei_kennung(exe)), self.schritt_stand('translate').get('kennung')
         schalter = w.schalter_kennung()
@@ -280,19 +301,24 @@ class Lauf:
         if arbeit and not self.probe and n >= max(20, alle/10):
             schreib_json(self.w.ordner/'tempo.json', dict(self.tempo(), **{name: uhr.messung(self.faeden)}))
 
-    def schaetzung(self, pipelines, fertig=None):
-        """(Schritt, Sekunden) fuer das, was noch offen ist. Nur aus eigenen Messungen dieses Macs, sonst None."""
+    def schaetzung(self, pipelines, fertig=None, teil=None):
+        """(Schritt, Sekunden) fuer das, was noch offen ist. Nur aus eigenen Messungen dieses Macs, sonst None. `teil`: siehe anteil()"""
         t, s, fertig, aus = self.tempo(), self.w.stand(), fertig or {}, []
         programme, b = s.get('programme') or 0, lies_json(self.w.ordner/'beweis.json', {}) or {}
         if b.get('gilt') != self.beweis_gilt():                        # neue Rechenproben laufen einmal, vor allem anderen
             aus.append(('improve', b.get('sekunden') or 120))
         for name, menge, block in (('translate', programme, 0), ('convert', pipelines, UMWANDELN_BLOCK), ('improve', s.get('dateien') or programme, 0),
                                    ('warm', pipelines, WAERMEN_BLOCK), ('check', pipelines, PRUEFEN_BLOCK)):
-            offen = max(0, menge-fertig.get(name, 0))
+            offen = max(0, menge-fertig.get(name, 0))*(teil or {}).get(name, 1)
             if name not in t:
                 return None
             aus.append((name, offen*t[name]['je_stueck']+(-(-offen//block) if block else 1 if offen else 0)*t[name].get('anlauf', 0)))
         return aus
+
+    def anteil(self, fertig):
+        """{Schritt: welcher Teil seiner Arbeit hoechstens neu ist}, wenn der fertige Speicher sonst passt (passt(): schneller). Anders uebersetzt wird dann nur Haar, und mit
+        denselben Optimierern ist auch nur das zu verbessern"""
+        return dict(translate=HAAR_TEIL, improve=HAAR_TEIL if self.eigener(fertig).get('optik') == self.k['optik'] else 1)
 
     def offen(self):
         """Pipelines, die noch nicht im Archiv liegen. Was hier gar nicht geht, ist erledigt."""
@@ -329,10 +355,10 @@ class Lauf:
             return Abbruch('%s: the program said nothing for %s and was ended. Log: %s' % (NAME[name], dauer(STILLE), log))
         g = Gruende(log, abgelehnt)
         if frei_gb(self.w.ordner) < 2:
-            return Abbruch('%s did not finish. The disk is almost full. Make room on it and click "Make native" again. Log: %s' % (NAME[name], log))
+            return Abbruch('%s did not finish. The disk is almost full. Make room on it and click "Make native" again. Log: %s' % (NAME[name], log), 'platz')
         if g.zeile:
             return Abbruch(' '.join(filter(None, ('%s did not finish.' % NAME[name], g.satz, g.rat, 'The program said: "%s".' % g.wortlaut().rstrip('.'),
-                                                  self.toolkit(), 'Log: %s' % log))))
+                                                  self.toolkit(), 'Log: %s' % log))), g.hilft, g.kurz())
         ende = [z for z in Path(log).read_text(encoding='utf-8', errors='replace').splitlines() if z.strip()][-3:]
         return Abbruch('%s did not finish (code %s). %s Last lines: %s  Log: %s' % (NAME[name], r, g.rat, ' | '.join(z[:200] for z in ende), log))
 
@@ -706,7 +732,7 @@ class Lauf:
         von vorher sofort wieder: Beide Saetze liegen nebeneinander, und keine Datei des einen heisst wie eine des anderen. Mit neuen Optimierern gilt das nicht mehr:
         "improve" rechnet beide neu, gebaut wird nur der eine."""
         alt = lies_json(self.w.fertig/'WERKSTATT.json', {}) or {}
-        andere = [{f: x.get(f) for f in ('basis', 'kennung', 'ohne', 'mit', 'grund', 'optik')} for x in (alt, *(alt.get('auch') or ()))
+        andere = [{f: x.get(f) for f in ('basis', 'kennung', 'ohne', 'mit', 'grund', 'optik', 'haar', 'ohne_schritte')} for x in (alt, *(alt.get('auch') or ()))
                   if gilt_fuer(x) not in (None, basis) and x.get('grund') != self.k['grund'] and x.get('optik') == self.k['optik']]
         namen = lambda ordner: {p.relative_to(ordner) for p in ordner.rglob('*') if p.suffix in ('.dxil', '.ir', '.metallib')}
         return andere[:1] if andere and namen(self.w.fertig) <= namen(neu) else []
@@ -724,10 +750,18 @@ class Lauf:
         fertig = next((x for x in saetze if gilt_fuer(x) == self.basis['publish']), None)
         if fertig is None:
             return False, False, any(self.gehoert(x) and (x.get('optik', self.optik_von_frueher()), bool(x.get('haar'))) != (self.k['optik'], self.haar) for x in saetze)
-        v, ohne, mit = self.varianten, set(fertig.get('ohne') or ()), set(fertig.get('mit') or ())
+        ganz = not self.fehlt_einzeln(fertig)
+        return ganz, not ganz and set(self.offen()) <= set(fertig.get('ohne') or ()) | set(self.varianten or ()), False
+
+    def fehlt_einzeln(self, satz):
+        """Fehlt diesem Satz etwas von dem, was einzeln zaehlt (varianten)? Welche Pipelines es sind, steht danach in `fehlt`, fuer was_fehlt()"""
+        v, mit = self.varianten, set(satz.get('mit') or ())
         self.fehlt = [x for x in v or () if self.marke(x) not in mit]
-        ganz = v is not None and ohne <= set(v) and not self.fehlt
-        return ganz, not ganz and set(self.offen()) <= ohne | set(v or ()), False
+        return v is None or bool(self.fehlt) or not set(satz.get('ohne') or ()) <= set(v)
+
+    def eigener(self, fertig):
+        """Der Satz im fertigen Speicher (siehe auch()), der zu diesem Programm, diesem macOS und dieser Grafikkarte gehoert, {} = keiner"""
+        return next(filter(self.gehoert, (fertig, *(fertig.get('auch') or ()))), {})
 
     def gehoert(self, fertig):
         """Gehoert der fertige Speicher zu diesem Programm, diesem macOS und dieser Grafikkarte, gleich mit welchen Optimierern? Frueher stand das nur in der
@@ -784,14 +818,92 @@ class Lauf:
         if neu:
             schreib_json(p, d)
 
+    # ---- was sie braucht, und woran sie scheitert ------------------------------------------------------------------
+    def braucht(self):
+        """GB, die frei sein muessen, nach kennungen(). Beim ersten Mal und fuer die Probe eine feste Zahl. Danach nur, was die offenen Schritte hier noch schreiben, und
+        was neben ihnen frei bleiben muss: Fehlen ein paar Programme, sind das gut 2 GB. Fruehere Fassungen verlangten auch dafuer 8."""
+        w, alle, fertig = self.w, self.alle_pipelines(), lies_json(self.w.fertig/'WERKSTATT.json', {}) or {}
+        if self.probe or not alle or not self.schritt_stand('convert').get('kennung'):
+            return PLATZ_WEITER if self.probe else PLATZ_NEU
+
+        def offen(name, gilt):                                         # Anteil der Pipelines, die dieser Schritt noch vor sich hat
+            da = set() if Merkliste.kopf(w.werk/(name+'.fertig')) != gilt else {z.split('\t', 1)[0] for z in zeilen(w.werk/(name+'.fertig'))[1:]}
+            return sum(self.marke(x) not in da for x in alle)/len(alle)
+        aktuell, klein, schneller = self.passt(fertig)
+        gb = packen.FREI_BLEIBT/1e9+DAZU_GB
+        if not aktuell and not klein:
+            teil, liste = self.anteil(fertig) if schneller else dict(translate=1, improve=1), w.werk/'verbessert.tsv'
+            dateien = sum(n.endswith('.ir') for n in os.listdir(w.ir)) if w.ir.is_dir() else 0
+            alt = 0 if Merkliste.kopf(liste) == self.k['optik'] else IR_GB*dateien      # andere Optimierer schreiben jede Datei neu, und nach "tidy" fehlen dafuer die Originale
+            gb += (SATZ_GB['translate']*teil['translate']*(not self.erledigt('translate')) + (SATZ_GB['convert']+SATZ_GB['improve'])*teil['translate']*offen('convert', self.k['umgewandelt'])
+                   + alt+SATZ_GB['convert']*(alt > 0 and not w.original.is_dir()) + SATZ_GB['warm']*teil['improve']*offen('warm', self.k['gewaermt']))
+        return min(PLATZ_WEITER, gb)
+
+    def zu_voll(self):
+        """{braucht, frei, fehlt} in GB, wenn die Platte dafuer zu voll ist, sonst None. Nach kennungen()"""
+        return self.w.platz(self.braucht()) if frei_gb(self.w.ordner) < PLATZ_NEU else None      # sonst reicht es fuer alles
+
+    def fassung(self):
+        """Wofuer ein Fehler gilt: diese Fassung auf diesem macOS. Mit der naechsten faengt das Zaehlen von vorn an"""
+        exe = self.w.programm()[1]
+        return kurz((lies_json(exe.parent/'fassung.json', {}) or {}).get('commit') or datei_kennung(exe), self.w.geraet.get('build'))
+
+    def setup_lief(self):
+        """Setup schreibt pfade.json jedes Mal neu, zuallerletzt: Daran ist zu sehen, ob es seit einem Fehler lief"""
+        with contextlib.suppress(OSError):
+            return (self.w.heim/'pfade.json').stat().st_mtime_ns
+
+    def gescheitert(self):
+        return sorted(self.w.werk.glob('gescheitert-*.json'))
+
+    @contextlib.contextmanager
+    def merkt_fehler(self):
+        """Um einen ganzen Durchgang. Der Zettel liegt schon vorher da: Stuerzt alles ab, die Werkstatt oder der Mac, bleibt er liegen und zaehlt. Loeschen geht auch auf
+        einer vollen Platte. Wer anhaelt oder selbst etwas dagegen tun kann, scheitert nicht. Ein gutes Ende raeumt alle weg, aber nur, wenn der fertige Speicher danach
+        auch passt: Sonst bliebe es Pflicht, obwohl sie jedes Mal "fertig" sagt."""
+        gilt, p = self.fassung(), self.w.werk/('gescheitert-%d.json' % time.time_ns())
+        for q in self.gescheitert():
+            if (lies_json(q, {}) or {}).get('fassung') != gilt:
+                q.unlink()
+        with contextlib.suppress(OSError):
+            schreib_json(p, dict(fassung=gilt))
+        try:
+            yield
+        except BaseException as e:
+            voll = getattr(e, 'errno', None) in VOLL or frei_gb(self.w.ordner) < packen.FREI_BLEIBT/1e9
+            hilft = 'platz' if voll else getattr(e, 'hilft', '')
+            if isinstance(e, (Pause, KeyboardInterrupt, BrokenPipeError)) or hilft not in ('', 'setup'):
+                p.unlink(missing_ok=True)
+            else:
+                with contextlib.suppress(OSError):
+                    schreib_json(p, dict(fassung=gilt, hilft=hilft, kurz=getattr(e, 'kurz', repr(e)), setup=self.setup_lief(), am=time.strftime('%Y-%m-%d %H:%M')))
+            raise
+        self.kennungen()                                               # damit rechnet auch status()
+        if self.passt(lies_json(self.w.fertig/'WERKSTATT.json', {}) or {})[0]:
+            for q in self.gescheitert():
+                q.unlink()
+
+    def scheitert(self, laeuft):
+        """(Wie oft hintereinander hat ein Fehler sie beendet, gegen den hier niemand etwas tun kann?, der letzte Fehler oder {}). Gemeint sind Fehler von uns: Ab
+        FREI_NACH von ihnen laesst status() das Spiel trotzdem starten, sonst kaeme jemand deswegen gar nicht mehr hinein. Was Setup richten kann, zaehlt nur, wenn Setup
+        danach lief und es wieder daran lag."""
+        gilt = self.fassung()
+        alle = [x for x in (lies_json(p) for p in self.gescheitert()) if isinstance(x, dict) and x.get('fassung') == gilt]
+        alle = alle[:-1] if laeuft else alle                           # der letzte Zettel gehoert dem, der gerade arbeitet
+        danach = len({x.get('setup') for x in alle if x.get('hilft') == 'setup'}) > 1
+        return sum(danach or x.get('hilft') != 'setup' for x in alle), alle[-1] if alle else {}
+
     # ---- alles der Reihe nach -------------------------------------------------------------------------------------
     def los(self, ab=''):
         w = self.w
         w.paket()                                                      # erst nachsehen, ob Spiel und Programm da sind: Die Pruefung der Grafikkarte dauert zwei Minuten
         w.pruefe_programm()
-        w.platz(PLATZ_WEITER if self.probe or self.schritt_stand('convert').get('kennung') else PLATZ_NEU)
-        self.beweis()
         w.fest = w.schalter()                                          # bis zum Ende dieselben: Stellt inzwischen jemand "M3/M4 Experimental Shader Speedup" um, mischten sich sonst zwei Saetze
+        self.kennungen()
+        voll = self.zu_voll()
+        if voll:
+            raise Abbruch('There is not enough free space for "Make native". It needs %(braucht)g GB, and %(frei)g GB are free. Please free up %(fehlt)g GB more.' % voll, 'platz')
+        self.beweis()
         k, t0 = self.kennungen(), time.monotonic()
         self.von_frueher()
         offen = bool(ab)
@@ -878,6 +990,7 @@ def status(l):
     laeuft = gesperrt(w.sperre) if w.sperre.exists() else False
     fertig_da, gesamt, text = lies_json(w.fertig/'WERKSTATT.json', {}) or {}, s.get('pipelines') or 0, ''
     aus = dict(v=1, gpu=w.kennung, laeuft=laeuft, fertig=0, gesamt=gesamt, bereit=False, klein=False, schneller=False, ungelesen=False, ungepackt=False, text='', ordner=str(w.fertig),
+               noetig=False, warum='', hilft='', platz=None, fassung='',      # siehe pflicht()
                schritte=[dict(id=n, name=t, fertig=x.get('fertig') or 0, gesamt=x.get('gesamt') or 0, sekunden=x.get('voll') or x.get('sekunden'), ende=x.get('ende'))      # voll: der letzte echte Durchgang
                          for n, t in SCHRITTE for x in [l.schritt_stand(n)] if n != 'native' or (HIER/'nativ.py').is_file()])
     try:
@@ -885,7 +998,8 @@ def status(l):
     except Abbruch as e:
         k, text = None, str(e)
     if k:
-        aktuell, aus['klein'], aus['schneller'] = l.passt(fertig_da)
+        aktuell, klein, aus['schneller'] = l.passt(fertig_da)
+        aus['klein'], grund = klein, ''
         liste = l.schritt_stand('collect')
         aus['ungelesen'] = liste.get('kennung') != k['collect'] or not liste.get('ende')      # eine neue Fassung kennt vielleicht mehr Pipelines, das sagt erst das Paket
         im_bau = Merkliste.kopf(w.werk/'warm.fertig') == k['gewaermt']      # was je Pipeline erledigt ist, zaehlt auch mit neuen Korrekturen und mit einer laengeren Liste
@@ -904,11 +1018,15 @@ def status(l):
         elif aus['klein']:
             text = (KLEIN_NEU if aus['ungelesen'] else KLEIN) % l.was_fehlt()
         elif aus['schneller']:
-            text = VERSUCH if l.ohne and l.ohne != fertig_da.get('ohne_schritte') else OHNE_HAAR if l.haar and not fertig_da.get('haar') else SCHNELLER
+            haar, einzeln = fehlt_noch(l, fertig_da)
+            text = (OHNE_HAAR if haar else SCHNELLER_OHNE % l.was_fehlt() if einzeln else
+                    VERSUCH if l.ohne and l.ohne != l.eigener(fertig_da).get('ohne_schritte') else SCHNELLER)
         elif fertig_da and fertig_da.get('build') != w.geraet.get('build'):
-            text = 'macOS was updated. The pipelines have to be prepared again.'
+            grund = 'macOS was updated.'
+            text = grund+' The pipelines have to be prepared again.'
         elif fertig_da and not warm:
-            text = 'The program%s changed. The shaders have to be prepared again.' % (', the game or "M3/M4 Experimental Shader Speedup"' if w.familie == 1009 else ' or the game')
+            grund = 'The program%s changed.' % (', the game or "M3/M4 Experimental Shader Speedup"' if w.familie == 1009 else ' or the game')
+            text = grund+' The shaders have to be prepared again.'
         else:
             text = 'Preparation is running.' if laeuft else 'Preparation was stopped and can continue.' if s.get('schritte') else 'Shaders are not prepared for this graphics chip yet.'
     aus['text'] = text
@@ -919,10 +1037,47 @@ def status(l):
             aus['rest_s'] = round(rest)
     elif k and not aus['bereit'] and gesamt:
         da = {n: 1 << 40 for n, _ in SCHRITTE if l.erledigt(n)}
-        rest = l.schaetzung(aus['gesamt'], dict(da, warm=max(da.get('warm', 0), warm)))
+        rest = l.schaetzung(aus['gesamt'], dict(da, warm=max(da.get('warm', 0), warm)), l.anteil(fertig_da) if aus['schneller'] else None)
         if rest:
             aus.update(rest_s=round(sum(x for _, x in rest)), hoechstens=aus['schneller'])      # wie viele Pipelines gleich bleiben, weiss erst "improve"
+    if k and not aktuell:
+        aus.update(pflicht(l, aus, fertig_da, klein, grund), fassung=l.fassung())
     return aus
+
+
+def pflicht(l, aus, fertig, klein, grund):
+    """Startet das Spiel erst nach "Make native"? NUR hier faellt die Entscheidung. Ja, wenn auf diesem Mac schon einmal alles fertig war und jetzt Shader fehlen, die das
+    Spiel sonst erst beim Spielen baut, oder deren alte Fassung schaden kann: ein kleiner Teil, die fuer Haar oder alle. Nein beim ersten Mal, und wenn es nur schneller
+    ginge, nur die gepackte Datei fehlt, eine neue Fassung vielleicht mehr kennt oder jemand etwas ausprobiert ("trial").
+    `aus`: was status() schon weiss, `klein`: es fehlen nur Shader, die einzeln zaehlen, `grund`: warum alle neu sein muessen, wenn sie es muessen.
+    Rueckgabe: {noetig, warum, hilft, platz}. `hilft`: was der Spieler zuerst selbst tun muss (kern.py, Abbruch)"""
+    haar, einzeln = fehlt_noch(l, fertig) if aus['schneller'] else (False, klein)
+    haar = haar and l.w.familie != 1008                                # auf einem M2 gibt es das nur als Versuch ("trial atomic64")
+    if not fertig or aus['schneller'] and not haar and not einzeln:
+        return {}
+    oft, letzter = l.scheitert(aus['laeuft'])
+    if FREI_NACH and oft >= FREI_NACH:
+        return dict(warum=TROTZDEM % ('twice' if oft == 2 else '%d times' % oft))
+    platz = None if aus['laeuft'] else l.zu_voll()
+    if platz:
+        return dict(noetig=True, hilft='platz', platz=platz, warum=PFLICHT_PLATZ % platz)
+    if letzter.get('hilft') == 'setup' and letzter.get('setup') == l.setup_lief():
+        return dict(noetig=True, hilft='setup', warum=PFLICHT_SETUP % letzter['kurz'])
+    if letzter and letzter.get('hilft') != 'setup':
+        return dict(noetig=True, warum=PFLICHT_NOCHMAL)
+    was = (PFLICHT % (PFLICHT_MEHR if einzeln else PFLICHT_HAAR)+PFLICHT_WEIL if haar else PFLICHT % l.was_fehlt() if einzeln else
+           PFLICHT_ALLES % grund if grund else PFLICHT_REST)
+    if aus.get('rest_s'):
+        was += ' It takes %sabout %d min on this Mac.' % ('at most '*bool(aus.get('hoechstens')), max(1, round(aus['rest_s']/60)))
+    elif klein:                                                        # wie viele es sind, sagt erst das Paket
+        was += ' It takes a few minutes.'
+    return dict(noetig=True, warum=was)
+
+
+def fehlt_noch(l, fertig):
+    """(Fehlen dem fertigen Speicher, der sonst passt, die Shader fuer Haar? Fehlt ihm etwas, das einzeln zaehlt?)"""
+    satz = l.eigener(fertig)
+    return l.haar and not satz.get('haar'), l.fehlt_einzeln(satz)
 
 
 def bericht(l):
@@ -944,13 +1099,15 @@ def main():
     args = ap.parse_args()
     tun = {'stand': 'status', 'alles': 'all', 'vorwaermen': 'warm'}.get(args.tun, args.tun)
     signal.signal(signal.SIGTERM, signal.default_int_handler)
+    if signal.getsignal(signal.SIGHUP) == signal.SIG_DFL:              # das Terminalfenster geht zu: wie angehalten. Mit nohup laeuft sie weiter
+        signal.signal(signal.SIGHUP, signal.default_int_handler)
     a = Anzeige(args.json)
     try:
         l = Lauf(args.json, probe=max(20, args.count) if tun == 'trial' else 0)
         if tun == 'status':
             x = status(l)
-            print(json.dumps(x, ensure_ascii=False) if args.json else '%s: %s\n%s of %s pipelines ready.%s\nFolder: %s' % (
-                l.w.geraet.get('chip'), x['text'], 'All but a few' if x['fertig'] is None else zahl(x['fertig']), zahl(x['gesamt']),
+            print(json.dumps(x, ensure_ascii=False) if args.json else '%s: %s\n%s%s of %s pipelines ready.%s\nFolder: %s' % (
+                l.w.geraet.get('chip'), x['text'], x['warum'] and x['warum']+'\n', 'All but a few' if x['fertig'] is None else zahl(x['fertig']), zahl(x['gesamt']),
                 ' %s %s of work left, measured on this Mac.' % ('At most about' if x.get('hoechstens') else 'About', dauer(x['rest_s'])) if x.get('rest_s') else '', x['ordner']))
             return 0
         with allein(l.w):
@@ -972,7 +1129,8 @@ def main():
                 l.aufraeumen()
                 a.sag('done', 'Freed about %.1f GB. The finished shaders are untouched. The next "all" makes the originals again.' % max(0, frei_gb(l.w.ordner)-vorher))
                 return 0
-            sek = l.los('warm' if tun == 'warm' else '')
+            with l.merkt_fehler() if tun != 'trial' else contextlib.nullcontext():
+                sek = l.los('warm' if tun == 'warm' else '')
             teile, extra = bericht(l)
             if tun == 'all' and l.overlap_offen():
                 try:
@@ -995,6 +1153,14 @@ def main():
         raise
     except OSError as e:                                             # voller Datentraeger, fehlende Rechte
         a.sag('error', 'A file could not be read or written: %s%s' % (e.strerror or e, ' (%s)' % e.filename if e.filename else ''))
+        return 1
+    except Exception as e:                                             # ein Fehler von uns: auch er in einem Satz, und wo es war, steht im Protokoll
+        wo = ''
+        with contextlib.suppress(Exception):
+            l.w.logs.mkdir(parents=True, exist_ok=True)
+            (l.w.logs/'error.log').write_text(traceback.format_exc(), encoding='utf-8')
+            wo = ' Log: %s' % (l.w.logs/'error.log')
+        a.sag('error', 'HybridMac made an error (%r). Click "Make native" again. If it stops at the same place, please report it and add the log.%s' % (e, wo))
         return 1
 
 

@@ -1836,6 +1836,7 @@ static void nq_haupt_wartet(void) API_AVAILABLE(macos(26.0))
     nq_z_warte++;
 }
 // ---- end schlange_kopf.inc.m ----
+#include "ray-start.h"
 // ---- begin neben_kopf.inc.m (agenten/strahlen/patch/neben.py) ----
 // WINMAC_M4_RT_NEBEN (default 0): see neben.inc.m. Here: its fence, its switch, and which programs trace no rays.
 #include <objc/runtime.h>
@@ -1856,15 +1857,15 @@ static int nb_schalter(void)
 // The converter's reflection of a program (the last lines of convert_as).
 static void nb_programm(NSString *json)
 {
-    if (!nb_schalter()) return;
+    if (!nb_schalter() && !rs_watch()) return;
     nb_tl = json && [json containsString:@"\"UsesRayQuery\":false"] && [json containsString:@"\"UsesTraceRay\":false"];
-    if (!nb_tl && !(json && [json containsString:@"\"ShaderType\":\"Compute\""]) && !atomic_exchange(&nb_zeichen, 1))
+    if (nb_schalter() && !nb_tl && !(json && [json containsString:@"\"ShaderType\":\"Compute\""]) && !atomic_exchange(&nb_zeichen, 1))
         fprintf(stderr, "winmac_metal: WINMAC_M4_RT_NEBEN: off from here on, a drawing program traces rays (or says nothing about it)\n");
 }
 // The bridge's own Metal source for a program (native shaders): nothing in it that could name a structure.
 static void nb_quelltext(NSString *s)
 {
-    if (nb_schalter()) nb_tl = s && ![s containsString:@"acceleration_structure"] && ![s containsString:@"intersect"] && ![s containsString:@"raytracing"];
+    if (nb_schalter() || rs_watch()) nb_tl = s && ![s containsString:@"acceleration_structure"] && ![s containsString:@"intersect"] && ![s containsString:@"raytracing"];
 }
 static void nb_pipe_neu(id pipeline)
 {
@@ -13140,6 +13141,30 @@ static int m4_marken_rufe(char *s, size_t n, const struct m4_prof_pass *p, int b
     else if (gelesen) snprintf(s + k, n - (size_t)k, ", %u of them told %.0f groups together", gelesen, gruppen);
     return nur && !(gruppen > 0);
 }
+// Where the time went: the longest step from one mark that is there to the next one that is there. A program that the chip had to stop leaves no mark at its end, and neither do those that were on their way behind
+// it, so the pass that took so long is none of those with both marks, which is all the line above can name. It is the one whose begin is the last mark ahead of the gap.
+static void m4_marken_schritt(const char *kopf, const struct m4_prof_pass *pass, int n, const u64 *ts, int marken)
+{
+    int vor = -1, von = -1, bis = -1;
+    u64 weit = 0;
+    for (int i = 0; i < marken; i++) {
+        if (!m4_marke_da(ts[i])) continue;
+        if (vor >= 0 && ts[i] > ts[vor] && ts[i] - ts[vor] > weit) { weit = ts[i] - ts[vor]; von = vor; bis = i; }
+        vor = i;
+    }
+    if (von < 0) return;
+    char s[900] = "";
+    int k = 0, mal = 0, mehr = 0;
+    for (int i = 0; i < n; i++) {
+        if ((int)pass[i].e_idx <= von || (int)pass[i].s_idx >= bis) continue;       // over before the step, or begun behind it
+        if (mal == 8) { mehr++; continue; }
+        char was[200];
+        m4_marken_pass(was, sizeof was, &pass[i]);
+        const int a = (int)pass[i].s_idx < marken && m4_marke_da(ts[pass[i].s_idx]), b = (int)pass[i].e_idx < marken && m4_marke_da(ts[pass[i].e_idx]);
+        if (k < (int)sizeof s) k += snprintf(s + k, sizeof s - (size_t)k, "%spass %d (%s; %s)", mal++ ? ", " : "", i + 1, was, a && b ? "both marks" : a ? "a begin and no end" : b ? "an end and no begin" : "no mark");
+    }
+    hf_sag("%s: the longest step from one mark to the next is %.2f ms, with %d marks missing in it. In it: %s%s\n", kopf, weit / 24000.0, bis - von - 1, mal ? s : "nothing, it lies between two passes", mehr ? " and more" : "");
+}
 // `bb`: the place of the order in m4_cb_bb, for what memory told its programs.
 static void m4_marken(const struct m4_prof_pass *pass, int n, const u64 *ts, int marken, int fehlen, u64 serie, const char *schlange, double von_s, int offen, int kurz, int bb)
 {
@@ -13189,6 +13214,7 @@ static void m4_marken(const struct m4_prof_pass *pass, int n, const u64 *ts, int
     if (fehlen) SATZ("; %d passes more got no marks, there was no room", fehlen);
 #undef SATZ
     hf_sag("%s: %s%s\n", kopf, offen ? "not finished, and read while the GPU had it, so there may be more marks. So far: " : "", satz);
+    if (!offen && da > 1) m4_marken_schritt(kopf, pass, n, ts, marken);
     if (kurz || !n) return;
     static _Atomic int gesagt;
     if (!atomic_exchange(&gesagt, 1))
@@ -14809,6 +14835,7 @@ static void m4_commit_cb(id<MTL4CommandAllocator> al, id<MTL4CommandBuffer> cb, 
         hf_ende(hf_platz, !verloren);
         if (verloren) {
             hf_fehler(teil_von, fb.error);
+            tr_lost(teil_von, er_code(fb.error));
             if (hf_weiter()) mk_lost(teil_von);
             if (hf_bau && hf_weiter() && !atomic_exchange(&hf_ohne_strahlen, 1))
                 fprintf(stderr, "winmac_metal: WEITER: rays hit nothing from now on, until the game is started again: submission %llu was lost, and it built ray tracing structures\n", teil_von);
@@ -15169,7 +15196,11 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
         }
         [m4_cb beginCommandBufferWithAllocator:m4_al];
         const int va_stufe = m4_vis_alias_now(), m4_alias = va_stufe >= 2 && m4_use_queue_barrier() ? 1 : va_stufe;
-        const MTL4VisibilityOptions M4_VIS = MTL4VisibilityOptionDevice | (m4_alias ? MTL4VisibilityOptionResourceAlias : 0);
+        const unsigned rs_bits = tr_begin(last_serial + 1), rs_way = rs_bits & RS_BITS;     // ray-start.h
+        const int rs_on = rs_watch();
+        int rs_last = 0;                                                // the last barrier of the open compute encoder: 1 it has the option, 2 the same and a program that traces rays has dealt with it
+        u64 rs_empty = 0;                                               // RS_WORK() as that encoder began
+        const MTL4VisibilityOptions M4_VIS = MTL4VisibilityOptionDevice | (m4_alias && !(rs_bits & TR_NO_OPTION) ? MTL4VisibilityOptionResourceAlias : 0);
         // For 2: whether the next barrier of compute and of drawing needs the option. Set by whatever may have two addresses; compute's is cleared by a barrier with
         // the option that comes after all work before it, drawing's by such a one at the start of a pass. va_ohne: the stages of the open compute encoder whose work,
         // or work before it, has only met barriers without the option since; the next one with it holds for them too. va_r_ohne: the same of the open pass.
@@ -15274,7 +15305,7 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
         const int rt_refit_vtx = m4_rt_refit_vtx_on();
         const int blit_cap = (blit_elide || tex_blit_ov) ? 128 : 32;
         int m4_c_last_no_auto = 0;
-        const unsigned nb_ph = nb_phase;
+        const unsigned nb_ph = nb_phase & ~((rs_bits & TR_ONE_QUEUE ? 4u : 0) | (rs_bits & TR_ONE_ENCODER ? 1u : 0));
         struct nb_lauf nb_l = { .an = !use_qbar && !clear_compute && m4_fence_as ? nb_schalter() : 0, .tops = lazy_bar && (nb_ph & 2) ? nb_tops_an() : 0 };
         nb_l.eigen = nb_l.an && (nb_ph & 1) && !atomic_load(&nb_zeichen);
         const int nb_aktiv = nb_l.an || nb_l.tops;
@@ -15450,7 +15481,9 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
             } \
         } while (0)
 #define VA_VIS(mit) (m4_alias >= 2 && !(mit) ? MTL4VisibilityOptionDevice : M4_VIS)
-#define VA_ZAEHLE(wo, vis) (va_n[m4_alias][wo][((vis) & MTL4VisibilityOptionResourceAlias) != 0]++)
+#define VA_ZAEHLE(wo, vis) (rs_last = (wo) > VA_RECHNEN_ANFANG ? rs_last : ((vis) & MTL4VisibilityOptionResourceAlias) != 0, va_n[m4_alias][wo][((vis) & MTL4VisibilityOptionResourceAlias) != 0]++)
+#define RS_WORK() ((u64)bb.n_disp + bb.n_ind_c + bb.n_blas + bb.n_tlas + bb.n_rt_dec + bb.n_rt_pos + bb.n_as_cp + bb.n_blit)
+#define RS_FRESH() do { rs_last = 0; rs_empty = RS_WORK(); } while (0)
         // A barrier with the option has gone out behind all of compute's work; the pixels of a pass this encoder did not wait for (so_offen) are not in it.
 #define VA_ERLEDIGT() do { if (m4_alias >= 2) { va_ohne = 0; va_c = so_offen != 0; } } while (0)
         // For 3: one more, for work that has only met barriers without the option. What the others go by (what is unfinished, which places were written) stays as it is.
@@ -15495,6 +15528,7 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
                 ce4 = [m4_cb computeCommandEncoder]; \
                 atomic_fetch_add(&enc_compute, 1); \
                 bb.n_comp_enc++; \
+                RS_FRESH(); \
                 VA_GEWARTET(); \
                 if (use_qbar) { \
                     if (m4_queue_dirty) { \
@@ -15567,6 +15601,7 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
                 ce4 = [m4_cb computeCommandEncoder]; \
                 atomic_fetch_add(&enc_compute, 1); \
                 bb.n_comp_enc++; \
+                RS_FRESH(); \
                 [ce4 waitForFence:m4_ind_fence beforeEncoderStages:M4_COMP_STAGES]; \
                 if (m4_alias) { if (m4_alias != 3) va_c = 1; VA_ANFANG(); } \
                 [ce4 setArgumentTable:m4_arg_c]; \
@@ -15578,6 +15613,34 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
             m4_ind_bar = 0; \
             bb.n_ind_split++; \
             if (stats_on) atomic_fetch_add(&ind_direct_splits, 1); \
+        } while (0)
+        // ray-start.h. Behind the barriers of the program that comes next, before its pipeline is set. What the books of the barriers say stays as it is: this only adds waiting.
+#define M4_RAY_START(pipe) do { \
+            if (rs_on && !nb_ohne_strahlen(pipe)) { \
+                tr_ray(rs_last == 1, RS_WORK() == rs_empty); \
+                if (rs_way && rs_last == 1 && ((m4_c_dirty && rs_way != 4) || rs_step(ce4, m4_arg_c, rs_way == 4))) { \
+                    if (rs_way != 3 || use_qbar || !m4_ind_fence || nb_enc || nq_im) { \
+                        [ce4 barrierAfterEncoderStages:(m4_c_dirty | MTLStageDispatch) beforeEncoderStages:MTLStageDispatch visibilityOptions:(rs_way == 2 ? M4_VIS : MTL4VisibilityOptionDevice)]; \
+                        cur_cpipe = 0; \
+                    } else { \
+                        const MTLStages _pu = m4_c_used | MTLStageDispatch; \
+                        [ce4 updateFence:m4_ind_fence afterEncoderStages:_pu]; \
+                        [ce4 endEncoding]; \
+                        ce4 = [m4_cb computeCommandEncoder]; \
+                        atomic_fetch_add(&enc_compute, 1); \
+                        bb.n_comp_enc++; \
+                        RS_FRESH(); \
+                        [ce4 waitForFence:m4_ind_fence beforeEncoderStages:M4_COMP_STAGES]; \
+                        [ce4 barrierAfterEncoderStages:M4_COMP_STAGES beforeEncoderStages:M4_COMP_STAGES visibilityOptions:MTL4VisibilityOptionDevice]; \
+                        [ce4 setArgumentTable:m4_arg_c]; \
+                        if (m4_alias >= 2) va_ohne = M4_COMP_STAGES; \
+                        m4_c_dirty = 0; m4_c_used = _pu; m4_as_seen_n = 0; m4_as_read_n = 0; m4_rt_sz_n = 0; m4_as_blas_dirty = 0; m4_as_tlas_dirty = 0; m4_as_tlas_src_n = 0; \
+                        m4_bw_n = 0; m4_br_n = 0; m4_bw_bloom = 0; m4_br_bloom = 0; m4_rtp_wn = 0; m4_rtp_rn = 0; m4_uav_wn = 0; cur_uav_clr_mode = -1; m4_c_wave_kind = M4_WAVE_NONE; \
+                        M4_RESET_COMPUTE_CACHE(); \
+                    } \
+                    rs_last = 2; \
+                } \
+            } \
         } while (0)
 #define M4_BW_PUSH(bh, blo, bhi) do { \
             if (m4_bw_n < blit_cap) { \
@@ -16040,6 +16103,7 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
                                 atomic_fetch_add(&enc_compute, 1);
                                 bb.n_comp_enc++;
                                 bb.n_ind_split++;
+                                RS_FRESH();
                                 [ce4 waitForFence:m4_ind_fence beforeEncoderStages:M4_COMP_STAGES];
                                 [ce4 setArgumentTable:m4_arg_c];
                                 m4_c_dirty = 0;
@@ -16075,6 +16139,7 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
                             atomic_fetch_add(&bar_auto, 1);
                         }
                     }
+                    M4_RAY_START(o[8]);
                     if (cur_cpipe != o[8]) { [ce4 setComputePipelineState:OBJ(o[8])]; cur_cpipe = o[8]; m4_bb_note_cs(&bb, o[8]); }
                     bb.n_ind_c++;
                     if (prof_slot >= 0) {
@@ -16273,6 +16338,7 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
                         atomic_fetch_add(&bar_auto, 1);
                     }
                 }
+                M4_RAY_START(o[0]);
                 if (cur_cpipe != o[0]) { [ce4 setComputePipelineState:OBJ(o[0])]; cur_cpipe = o[0]; m4_bb_note_cs(&bb, o[0]); }
                 bb.n_disp++;
                 M4_SET_HEAP(m4_arg_c, 4, 0, o[1]);

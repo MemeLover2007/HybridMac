@@ -428,6 +428,29 @@ With `WINMAC_M4_VIS_ALIAS=1` the chip does not begin early anyway. The last row 
 off `WINMAC_M4_SHADOW_OVERLAP`. That saves about 0.4 ms of the chip a frame on an M5 Pro once "Make native" has made its list; an M3 or M4 does not use one. **What `0` costs in the game, on an M1 to M4
 above all, nobody has measured yet.** The log says `passes wait for each other with every stage`.
 
+### What a program that traces rays starts behind (`WINMAC_M4_RAY_START`, `WINMAC_M4_TRIAL`)
+
+On an M4 Pro somebody ran the game with time marks until the chip had stopped often enough to say where. Every time it stood at a program that traces rays, and that program was the first one of its pass,
+right behind a barrier with the option of `WINMAC_M4_VIS_ALIAS`. The option has the chip write its caches back to memory. The original WinMac no longer uses it on an M3 and M4, and its hangs with ray tracing
+were gone there. So the guess is that such a chip must not start tracing rays while it is still busy with that. **Nobody has tried any of this on an M3 or M4 yet**, and all of it is off.
+
+| `WINMAC_M4_RAY_START` | Between such a barrier and the program |
+|---|---|
+| `0` | Nothing more, as it always was |
+| `1` | A tiny program of the bridge's own, and an ordinary barrier behind it |
+| `2` | The same, but the second barrier has the option too. Only for comparing: the program is no longer the first of its pass, but still right behind the option |
+| `3` | The tiny program, then a new pass that begins without the option |
+| `4` | As `1`, with a program that takes a little longer |
+
+None of them leaves out a barrier, they only add waiting.
+
+`WINMAC_M4_TRIAL=<seconds>:<way>,<way>,…` finds out in one run what helps. The ways take turns of so many seconds, and the log says for each how long it ran and how often the chip lost an order meanwhile, in
+lines with `[winmac-trial]`. A way is one of these words, or several with `+` between them: `asis` (whatever the other switches say), `start0` to `start4` (the table above), `nooption` (no barrier has the
+option, so things may flicker or lack their shadow), `onequeue` and `oneencoder` (structures for ray tracing are built on the main queue). For example `10:asis,start1,start4,start3,nooption`. The first way
+stays in to the end, another one is out after three losses (`WINMAC_M4_TRIAL_OUT=<number>`, `0`: never). `tools/macos/tests/ray-start.sh` checks all this without the graphics chip.
+
+After an order that failed, the hang log now also says in which pass the time went, even if that pass has no mark at its end: `the longest step from one mark to the next`.
+
 ### Waiting before the chip works out what is out of sight (`WINMAC_DRAIN_BEFORE`)
 
 Twice a frame a program on the graphics chip works out which objects are out of sight. Right before it, the processor hands over everything it has got so far.

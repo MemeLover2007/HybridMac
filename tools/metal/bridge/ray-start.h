@@ -1,0 +1,189 @@
+// ray-start.h: what a program that traces rays starts behind, and several ways to start it in turns within one run. Included by metal-bridge.sh.
+//
+// On an M4 Pro every hang that the time marks could place began at a program that traces rays. It was the first command of its encoder, right behind a barrier with MTL4VisibilityOptionResourceAlias. That
+// option has the chip write its caches back to memory, and a barrier orders work, not other barriers (MTL4CommandEncoder.h). On an M5 nothing of the kind was ever seen.
+//
+// WINMAC_M4_RAY_START, where the last barrier ahead of such a program has the option:
+//   0  nothing more, as it always was
+//   1  a program of the bridge's own goes ahead, one thread that writes one word, and behind it an ordinary barrier: the barrier with the option is over before rays are traced
+//   2  the same with the option on the second barrier too: the program is no longer the first of its encoder, but still right behind the option. Only for comparing
+//   3  the small program, then a new encoder, whose barrier goes without the option: the program is the first of its encoder, but not behind the option
+//   4  as 1, but the small program takes some 40 us (4,096 steps of one thread, one behind the other): time for whatever may still be going on behind the barrier
+// No barrier is ever left out, there is only more waiting.
+//
+// WINMAC_M4_TRIAL=SECONDS:WAY,WAY,... for a chip that loses orders: the ways take turns of so many seconds within one run, and the log counts for each how often the GPU lost an order. So all of them see the
+// same place, the same picture and the same state of the Mac. A way is one word, or several with "+" between them:
+//   asis         as the other switches have it
+//   start0 to 4  WINMAC_M4_RAY_START for this turn
+//   nooption     every barrier stays where it is, but none has the option. Memory with two addresses may then show old bytes, so pictures can be wrong
+//   onequeue     ray tracing structures are built on the main queue, in an encoder of their own
+//   oneencoder   the same, and everything behind them waits for them
+// The first way stays in to the end. Another one is out once it has lost three orders (WINMAC_M4_TRIAL_OUT, 0: never). Time counts only while rays are traced, and not in the two seconds behind a loss.
+enum { RS_BITS = 7, RS_MOST = 4, TR_NO_OPTION = 8, TR_ONE_QUEUE = 16, TR_ONE_ENCODER = 32, TR_START = 64, TR_WAYS = 12 };
+
+static int rs_set(void)
+{
+    static int set = -1;
+    if (set < 0) {
+        const char *e = getenv("WINMAC_M4_RAY_START");
+        const int n = e ? atoi(e) : 0;
+        set = n < 0 || n > RS_MOST ? 0 : n;
+        if (set) fprintf(stderr, "winmac_metal: WINMAC_M4_RAY_START=%d: a program that traces rays does not start right behind a barrier with ResourceAlias\n", set);
+    }
+    return set;
+}
+
+static void hf_sag(const char *form, ...) __attribute__((format(printf, 1, 2)));
+// ---- the ways in turns. Everything here under submit_lock, but for what is atomic ----
+static struct tr_way {
+    char name[48];
+    unsigned bits;
+    u64 ns, rays, behind, first;                    // time that counts; programs that trace rays; those right behind the option; those that were the first of their encoder
+    _Atomic int lost;
+} tr_ways[TR_WAYS];
+static int tr_n, tr_at;
+static u64 tr_beat, tr_turn, tr_seen, tr_rays_at;   // the length of a turn; what this one has had; when a submission was last made, and when one traced rays
+static _Atomic u64 tr_quiet;                        // nothing counts until then
+static struct { _Atomic u64 submission; _Atomic int way; } tr_of[1024];
+
+static int tr_out(void)
+{
+    static int n = -1;
+    if (n < 0) { const char *e = getenv("WINMAC_M4_TRIAL_OUT"); n = e && e[0] ? atoi(e) : 3; if (n < 0) n = 0; }
+    return n;
+}
+static int tr_asked(void) { static int on = -1; if (on < 0) { const char *e = getenv("WINMAC_M4_TRIAL"); on = e && e[0]; } return on; }
+static int rs_watch(void) { return rs_set() || tr_asked(); }
+
+static void tr_read(void)
+{
+    static int done;
+    if (done || !tr_asked()) return;
+    done = 1;
+    static const struct { const char *name; unsigned bits; } words[] = {
+        { "asis", 0 }, { "start0", TR_START }, { "start1", TR_START | 1 }, { "start2", TR_START | 2 }, { "start3", TR_START | 3 }, { "start4", TR_START | 4 },
+        { "nooption", TR_NO_OPTION }, { "onequeue", TR_ONE_QUEUE }, { "oneencoder", TR_ONE_QUEUE | TR_ONE_ENCODER },
+    };
+    char text[512];
+    snprintf(text, sizeof text, "%s", getenv("WINMAC_M4_TRIAL"));
+    char *list = strchr(text, ':'), *next = NULL;
+    const double seconds = atof(text);
+    int bad = !list || !(seconds >= 1 && seconds <= 3600);
+    for (char *one = bad ? NULL : strtok_r(list + 1, ",", &next); one && !bad; one = strtok_r(NULL, ",", &next)) {
+        if (tr_n == TR_WAYS) { bad = 1; break; }
+        struct tr_way *const way = &tr_ways[tr_n++];
+        snprintf(way->name, sizeof way->name, "%s", one);
+        char *more = NULL;
+        for (char *word = strtok_r(one, "+", &more); word && !bad; word = strtok_r(NULL, "+", &more)) {
+            int known = 0;
+            for (size_t i = 0; i < sizeof words / sizeof *words; i++) if (!strcmp(word, words[i].name)) { way->bits |= words[i].bits; known = 1; }
+            if (!known) bad = 1;
+        }
+    }
+    if (bad || !tr_n) {
+        tr_n = 0;
+        hf_sag("[winmac-trial] WINMAC_M4_TRIAL=%s cannot be read, so there is no trial (ray-start.h)\n", getenv("WINMAC_M4_TRIAL"));
+        return;
+    }
+    tr_beat = (u64)(seconds * 1e9);
+    hf_sag("[winmac-trial] %d ways in turns of %g s, the first one is %s\n", tr_n, seconds, tr_ways[0].name);
+}
+static void tr_table(void)
+{
+    u64 all = 0;
+    for (int i = 0; i < tr_n; i++) all += tr_ways[i].ns;
+    hf_sag("[winmac-trial] after %.0f s that count:\n", all / 1e9);
+    for (int i = 0; i < tr_n; i++) {
+        const struct tr_way *const way = &tr_ways[i];
+        const int lost = atomic_load(&way->lost);
+        hf_sag("[winmac-trial]   %-24s lost %d in %.1f s | %llu programs traced rays, %llu right behind the option, %llu first of their encoder%s\n", way->name, lost, way->ns / 1e9, way->rays, way->behind,
+               way->first, i && tr_out() && lost >= tr_out() ? " | out" : "");
+    }
+}
+// Once for every submission, as it is begun: the bits of the way it goes.
+static unsigned tr_begin(u64 submission)
+{
+    tr_read();
+    if (!tr_n) return (unsigned)rs_set();
+    if (atomic_load(&hf_ohne_strahlen)) {           // an order that built structures was lost, and rays hit nothing from then on: every way would look clean
+        tr_table();
+        hf_sag("[winmac-trial] rays are switched off since the last loss, so the trial ends here\n");
+        tr_n = 0;
+        return (unsigned)rs_set();
+    }
+    const u64 now = now_ns(), step = tr_seen ? now - tr_seen : 0;
+    tr_seen = now;
+    if (now - tr_rays_at < 250000000ull && step < 250000000ull && now >= atomic_load(&tr_quiet)) { tr_ways[tr_at].ns += step; tr_turn += step; }
+    if (tr_turn >= tr_beat) {
+        tr_turn = 0;
+        int i = tr_at;
+        do i = (i + 1) % tr_n; while (i && tr_out() && atomic_load(&tr_ways[i].lost) >= tr_out());
+        tr_table();
+        tr_at = i;
+    }
+    atomic_store_explicit(&tr_of[submission & 1023].way, tr_at, memory_order_relaxed);
+    atomic_store_explicit(&tr_of[submission & 1023].submission, submission, memory_order_release);
+    const unsigned bits = tr_ways[tr_at].bits;
+    return bits & TR_START ? bits : (bits & ~(unsigned)RS_BITS) | (unsigned)rs_set();
+}
+// Such a program is about to be encoded.
+static void tr_ray(int behind, int first)
+{
+    if (!tr_n) return;
+    struct tr_way *const way = &tr_ways[tr_at];
+    way->rays++;
+    way->behind += behind != 0;
+    way->first += first != 0;
+    tr_rays_at = tr_seen;
+}
+static const char *tr_name(u64 submission)          // the way it went, for the log
+{
+    if (!tr_n || atomic_load_explicit(&tr_of[submission & 1023].submission, memory_order_acquire) != submission) return "none";
+    return tr_ways[atomic_load_explicit(&tr_of[submission & 1023].way, memory_order_relaxed)].name;
+}
+// The GPU has lost an order of this submission. On a handler's thread. Several fall together, so what comes within two seconds is the same loss.
+static void tr_lost(u64 submission, long reason)
+{
+    if (!tr_n) return;
+    const u64 now = now_ns(), quiet = atomic_exchange(&tr_quiet, now + 2000000000ull);
+    if (now < quiet) return;
+    const int known = atomic_load_explicit(&tr_of[submission & 1023].submission, memory_order_acquire) == submission, i = known ? atomic_load_explicit(&tr_of[submission & 1023].way, memory_order_relaxed) : -1;
+    if (i < 0) { hf_sag("[winmac-trial] lost: submission %llu, too long ago to say which way it went\n", submission); return; }
+    const int lost = atomic_fetch_add(&tr_ways[i].lost, 1) + 1;
+    hf_sag("[winmac-trial] lost: submission %llu, the way was %s, its number %d (%s)\n", submission, tr_ways[i].name, lost, er_name(reason) ?: "no reason given");
+}
+
+// ---- the small program ----
+static int rs_step(id<MTL4ComputeCommandEncoder> encoder, id<MTL4ArgumentTable> usual, int large) API_AVAILABLE(macos(26.0))      // submit_lock held. 0: there is none
+{
+    static id<MTLComputePipelineState> pipeline, longer;
+    static id<MTL4ArgumentTable> table;
+    static id<MTLBuffer> word;
+    static int asked;
+    if (!asked) {
+        asked = 1;
+        NSError *e = nil;
+        id<MTLLibrary> library = [device newLibraryWithSource:@"#include <metal_stdlib>\nusing namespace metal;\nkernel void ray_start(device uint *word [[buffer(0)]]) { word[0] = 1; }\n"
+            "kernel void ray_start_longer(device uint *word [[buffer(0)]]) { uint x = word[1] | 1; for (uint i = 0; i < 4096; i++) x = (x * 1664525u + 1013904223u) ^ (x >> 7); word[1] = x; }" options:nil error:&e];
+        id<MTLFunction> function = [library newFunctionWithName:@"ray_start"], second = [library newFunctionWithName:@"ray_start_longer"];
+        pipeline = function ? [device newComputePipelineStateWithFunction:function error:&e] : nil;
+        longer = second ? [device newComputePipelineStateWithFunction:second error:&e] : nil;
+        word = [device newBufferWithLength:256 options:MTLResourceStorageModePrivate | MTLResourceHazardTrackingModeUntracked];
+        MTL4ArgumentTableDescriptor *d = [MTL4ArgumentTableDescriptor new];
+        d.maxBufferBindCount = 1;
+        table = [device newArgumentTableWithDescriptor:d error:&e];
+        if (!pipeline || !longer || !word || !table) {
+            fprintf(stderr, "winmac_metal: WINMAC_M4_RAY_START: the small program did not build, so programs that trace rays start as before: %s\n", e.localizedDescription.UTF8String ?: "?");
+            pipeline = nil;
+        } else {
+            make_resident(word);
+            [table setAddress:word.gpuAddress atIndex:0];
+        }
+    }
+    if (!pipeline) return 0;
+    [encoder setComputePipelineState:large ? longer : pipeline];
+    [encoder setArgumentTable:table];
+    [encoder dispatchThreadgroups:MTLSizeMake(1, 1, 1) threadsPerThreadgroup:MTLSizeMake(1, 1, 1)];
+    [encoder setArgumentTable:usual];
+    return 1;
+}

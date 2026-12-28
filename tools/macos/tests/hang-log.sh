@@ -396,6 +396,21 @@ static void passes(void)
     judge(began);
     SAYS("every pass had ended: the last of all 34 has the mark at its end, and 1 before it lack one; the longest was pass ");
 
+    // The chip stood in pass 5 for half a second, and macOS took it away: no mark at its end and none of the next six passes, then the order goes on. No pass with both marks took long.
+    marks(2 * PASSES);
+    for (int i = 9; i < 22; i++) ts[i] = 0;
+    for (int i = 22; i < 2 * PASSES; i++) ts[i] += 12000000;
+    judge(began);
+    SAYS("every pass had ended: the last of all 34 has the mark at its end, and 7 before it lack one; the longest was pass ");
+    SAYS("order of submission 7 (main queue): the longest step from one mark to the next is 510.50 ms, with 13 marks missing in it. In it: pass 5 (compute, 5 programs, the first " P "0191, the last " P "0195; a begin and no end), pass 6 (");
+    SAYS("; no mark), pass 11 (");
+    marks(1);
+    judge(began);
+    SAYS_NOT("the longest step");                       // one mark makes no step
+    marks(33);
+    judge(began);
+    SAYS("the longest step from one mark to the next is 1.00 ms, with 0 marks missing in it. In it: pass ");
+
     // A pass with nothing but indirect calls that were told zero groups looks as if it had not ended.
     static uint32_t told[8][3];
     for (int i = 0; i < 8; i++) gc_note((const uint8_t *)told[i], (u64)i, 1, 65535);

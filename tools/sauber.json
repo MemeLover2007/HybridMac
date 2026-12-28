@@ -95,6 +95,10 @@
    "sum": "550249de8b8d",
    "why": "our own two programs of the check of what Metal is told about compute programs: one writes numbers, one takes a lock. They are compiled and never run"
   },
+  "tools/metal/bridge/ray-start.h": {
+   "sum": "c8b2ca47b228",
+   "why": "our own two programs that do next to nothing: they stand between a barrier and a program that traces rays"
+  },
   "tools/macos/tests/resource-alias.sh": {
    "sum": "3bda704f2143",
    "why": "our own programs of the check of memory with two addresses: they write numbers and count the wrong ones"

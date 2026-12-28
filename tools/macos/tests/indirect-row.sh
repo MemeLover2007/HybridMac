@@ -30,6 +30,7 @@ struct seen { int waits, first_open, rows_open; };      // what a run came to: r
 static const char *kinds = "?DIBCP";
 static void show(void) { for (u64 i = 0; i < words; i += w[i] >> 16 & 0xffff) putchar(kinds[w[i] & 0xffff]); putchar('\n'); }
 #define M4_COMP_STAGES (MTLStageDispatch | MTLStageBlit | MTLStageAccelerationStructure)
+#define M4_RAY_START(pipe) ((void)0)                    // it only adds waiting (ray-start.sh)
 #define M4_C_BARRIER(before) do { (void)(before); barrier(); m4_c_dirty = 0; m4_c_last_no_auto = 0; } while (0)
 // One run. older: the way without Metal 4. told: WINMAC_METAL_DIRECT_INDIRECT_COMPUTE. serial_compute as there. row_waits: what is tested here, off for the comparison.
 static struct seen run(int older, int direct_ind_c, int serial_compute, int row_waits)

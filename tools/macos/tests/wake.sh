@@ -31,6 +31,9 @@ static _Atomic u64 hg_done;                          // orders of the old queue 
 static struct { _Atomic u64 seit; u64 nr; int schlange; _Atomic u64 weg; } hf_tab[128];
 static _Atomic u64 hf_fertig, hf_fertig_ns, hf_hoch[3];
 static int hf_an(void) { return 1; }
+static void hw_hoch(_Atomic u64 *high, u64 v) { if (v > atomic_load(high)) atomic_store(high, v); }
+static int load;                                     // what the driver calls the chip's
+static int hf_auslastung(void) { return load; }
 static char said[1 << 14];
 static void hf_sag(const char *form, ...) __attribute__((format(printf, 1, 2)));
 static void hf_sag(const char *form, ...)
@@ -92,6 +95,12 @@ static int filled;
 OBJC
     cat "$root/tools/metal/bridge/wake.h"
     cat <<'OBJC'
+static int lines(const char *what)
+{
+    int n = 0;
+    for (const char *p = said; (p = strstr(p, what)); p++) n++;
+    return n;
+}
 static struct wk_state s;
 static u64 orders;
 static int places[128];
@@ -170,12 +179,6 @@ static void lies(int has)
     given.value = has ? 8 : 0;
     given.ns = now;
 }
-static int lines(const char *what)
-{
-    int n = 0;
-    for (const char *p = said; (p = strstr(p, what)); p++) n++;
-    return n;
-}
 int main(void)
 {
     assert(wk_ms() == 50);
@@ -196,7 +199,9 @@ int main(void)
     assert(pass(100) == 2 && last == 70);           // 60 and 120 ms after the first
     assert(pass(3800) == 9);
     assert(filled == 9 && !out[0].count && !out[1].count);      // of each four one only tells the events again
-    assert(pass(10000) == 0 && !said[0]);
+    assert(pass(10000) == 0 && lines("\n") == 1);     // one line says what it is, and no more
+    assert(strstr(said, "2 orders are open and none has finished for 300 ms") && strstr(said, "of the old queue came back after 0.5 ms, the one of a Metal 4 queue of its own came back after 0.5 ms, the one behind an event came back after 0.5 ms"));
+    assert(strstr(said, "0 % busy: a queue waits, the chip is free") && !wk_stands(now));
     done();                                         // one finishes: a line, and it may wake again
     assert(pass(10) == 0 && strstr(said, "2 orders were open") && strstr(said, "12 wake-ups"));
     assert(pass(90) == 1 && first == 40);
@@ -231,6 +236,65 @@ int main(void)
     pass(10);
     assert(strstr(said, "4 wake-ups"));
 
+    // What it is: by which of the wake-ups' own orders are back.
+    static const char *const what[] = { "a queue waits, the chip is free", "a queue waits, the chip does work of others", "a queue waits, the chip does work of others", "the chip stands" };
+    for (int way = 0; way < 4; way++) for (load = 0; load <= 100; load += 100) {
+        begin();
+        order(0);
+        gpu[0] = way & 1 ? BUSY : FREE;
+        gpu[1] = way & 2 ? BUSY : FREE;
+        pass(290);
+        assert(!said[0] && wk_stands(now) == !!way);
+        pass(20);
+        if (lines("\n") != 1 || !strstr(said, !way && load ? "100 % busy: the chip works\n" : what[way])) { printf("%d %d: %s", way, load, said); return 1; }
+        assert(!!strstr(said, "of the old queue has been out for") == (way & 1) && !!strstr(said, "of its own has been out for") == !!(way & 2));
+        pass(3000);
+        assert(lines("are open and none") == 1);
+        gpu[0] = gpu[1] = FREE;                     // it goes on
+        reports();
+        assert(!wk_stands(now) && !wk_outs());
+        done();
+        pass(500);
+    }
+    load = 0;
+    begin();                                        // shorter ones do not get it
+    order(0);
+    pass(290);
+    done();
+    order(0);
+    pass(290);
+    assert(!lines("are open and none"));
+    begin();                                        // cannot be made: nobody knows
+    order(0);
+    gpu[0] = gpu[1] = FULL;
+    pass(400);
+    assert(strstr(said, "of the old queue could not be made") && strstr(said, "nobody knows what it does") && !wk_stands(now));
+    // How long it counts as standing: from 40 ms after the first of them went out until nothing has finished for 11 s, and not when they come back. A report that got lost is made up for by the next one.
+    begin();
+    order(0);
+    gpu[0] = gpu[1] = BUSY;
+    pass(110);
+    assert(!wk_stands(now) && wk_outs() == 1);
+    pass(40);
+    assert(wk_stands(now) == 1);
+    pass(10800);
+    assert(wk_stands(now) == 1);
+    pass(60);
+    assert(wk_stands(now) == 2);
+    [out[0] removeObjectAtIndex:0];                 // this one macOS forgets
+    gpu[0] = gpu[1] = FREE;
+    reports();
+    assert(!wk_stands(now) && !wk_outs());
+    done();
+    order(0);
+    gpu[0] = BUSY;
+    pass(150);
+    assert(wk_stands(now) == 1);                    // the next standstill counts from its own begin
+    begin();
+    order(0);                                       // a block that is over although nobody reported it is not open (nq_nachsehen)
+    hf_tab[places[0]].weg = hf_tab[places[0]].nr;
+    assert(pass(5000) == 0);
+
     // An order of the old queue may begin and does not: after 300 ms what it was to signal is told in its place, once all orders of the wake-ups have come back.
     m4_handoff_event = (id)[Event new];
     lies(0);                                        // the GPU does not have the order that signals next (it is held back, or the main queue signals next)
@@ -240,7 +304,7 @@ int main(void)
     // The GPU is busy, or worse: they do not come back, and nothing is told, however often the events are told once more. The log says so once.
     lies(1);
     gpu[0] = gpu[1] = BUSY;
-    assert(!wait_told(10000) && wk_out == 9 && lines("still out") == 1 && strstr(said, "orders 3 are still out: the GPU may be busy, so value 8 is not told"));
+    assert(!wait_told(10000) && wk_outs() == 9 && lines("still out") == 1 && strstr(said, "orders 3 are still out: the GPU may be busy, so value 8 is not told"));
     // When it is through with them, it is told all the same.
     gpu[0] = gpu[1] = FREE;
     assert(wait_told(20) == 1);

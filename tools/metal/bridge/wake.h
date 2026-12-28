@@ -20,6 +20,10 @@
 // main queue hung, and then it is not the old queue's turn to signal. What the driver calls its load is not asked, although it was 0 % on an M6 that had not done such an order after two seconds: it was
 // 0 % as well for 41 s on an M5 Pro whose frozen GPU drew 11 to 23 W, and on an M3 Pro right ahead of errors of the GPU.
 //
+// After 300 ms the log says once what this standstill is (wk_say). None of our own three orders is back: "the chip stands", and macOS will let go of it after 10.0 s at the latest. Some are: "a queue
+// waits". All are, and the driver says that the chip is busy: "the chip works", on something that takes long; it is not: "a queue waits", while the chip is free. The load stands beside it, for it can be
+// wrong (above). As long as the chip stands (wk_stands), handing it more changes nothing: the gate and the processor's own wait give it time then (handoff-gate.h), and so does the emergency brake.
+//
 // Each time it says what it did and how long the next order took from there. An order that macOS reported long after its end is told with or without a wake-up. By itself
 // that says little: macOS reports the last order before a wait of its queue only when that wait is over (measured).
 static int wk_ms(void)
@@ -42,7 +46,30 @@ static id<MTLSharedEvent> wk_event;
 static id<MTLBuffer> wk_room;
 static u64 wk_value;                                 // of wk_event, only the thread below counts it
 static _Atomic u64 wk_number, wk_sent, wk_back;      // the latest wake-up: which one, when it went out, when the GPU was through with it (0: not yet)
-static _Atomic int wk_out, wk_failed;                // of all orders of the wake-ups: how many have not come back; whether the last one failed, which is an error or that there was no room to make it
+static _Atomic int wk_failed;                        // whether the last order of the wake-ups failed, which is an error or that there was no room to make it
+// The orders of each kind: how many were sent, up to which they are back (each kind has one queue, so none comes back ahead of the one before it, and a report that got lost is made up for by the next),
+// since when the oldest that is not has been out, when the latest one was sent and how long the latest one took that is back.
+static struct { _Atomic u64 sent, back, since, at, took; } wk_kind[WK_KINDS];
+static _Atomic u64 wk_still;                         // since when nothing has finished, at the latest wake-up
+#ifndef WK_LONGEST
+#define WK_LONGEST 11000000000ull                    // ns that nothing has finished. macOS lets go after 10.0 s, the emergency brake ends the game after 12
+#endif
+static int wk_outs(void)                             // how many orders of the wake-ups have not come back
+{
+    u64 n = 0;
+    for (int k = 1; k < WK_KINDS; k++) { const u64 back = atomic_load(&wk_kind[k].back); n += atomic_load(&wk_kind[k].sent) - back; }
+    return (int)n;
+}
+// Whether the chip stands at the time `now`: one of our own orders has been out for longer than any takes on a chip that does something. 2: and nothing has finished for WK_LONGEST. 0: no, or nobody knows.
+static int wk_stands(u64 now)
+{
+    for (int k = 1; k < WK_KINDS; k++) {
+        const u64 back = atomic_load(&wk_kind[k].back);
+        if (atomic_load(&wk_kind[k].sent) == back || now < atomic_load(&wk_kind[k].since) + WK_LATE) continue;
+        return now < atomic_load(&wk_still) + WK_LONGEST ? 1 : 2;
+    }
+    return 0;
+}
 
 // The report of an order of the game's: `end` is its end by the GPU's clock in seconds, `seen` when the handler ran.
 static void wk_report(char kind, u64 frame, double end, u64 seen)
@@ -70,10 +97,18 @@ static void wk_wake(int kind) API_AVAILABLE(macos(26.0))
         atomic_store(&wk_back, now_ns());
         return;
     }
+    const u64 mine = atomic_load(&wk_kind[kind].sent) + 1, at = now_ns();
     void (^back)(NSError *) = ^(NSError *e) {
+        const u64 t = now_ns();
         atomic_store(&wk_failed, e != nil);
-        atomic_fetch_sub(&wk_out, 1);
-        if (atomic_load(&wk_number) == number) atomic_store(&wk_back, now_ns());
+        atomic_store(&wk_kind[kind].took, t > at ? t - at : 0);
+        hw_hoch(&wk_kind[kind].back, mine);
+        if (atomic_load(&wk_number) == number) atomic_store(&wk_back, t);
+    };
+    void (^goes)(void) = ^{                          // right before the commit
+        if (atomic_load(&wk_kind[kind].back) == mine - 1) atomic_store(&wk_kind[kind].since, at);
+        atomic_store(&wk_kind[kind].at, at);
+        atomic_store(&wk_kind[kind].sent, mine);
     };
     const NSRange here = NSMakeRange((NSUInteger)kind * 16, 16);
     if (kind == 2 && wk_new) {
@@ -88,7 +123,7 @@ static void wk_wake(int kind) API_AVAILABLE(macos(26.0))
         MTL4CommitOptions *options = [MTL4CommitOptions new];
         [options addFeedbackHandler:^(id<MTL4CommitFeedback> feedback) { (void)memory; (void)cb; back(feedback.error); }];
         const id<MTL4CommandBuffer> one[1] = { cb };
-        atomic_fetch_add(&wk_out, 1);
+        goes();
         [wk_new commit:one count:1 options:options];
         return;
     }
@@ -99,12 +134,12 @@ static void wk_wake(int kind) API_AVAILABLE(macos(26.0))
     [fill fillBuffer:wk_room range:here value:(uint8_t)number];
     [fill endEncoding];
     [cb addCompletedHandler:^(id<MTLCommandBuffer> done) { back(done.error); }];
-    atomic_fetch_add(&wk_out, 1);
+    goes();
     [cb commit];
     if (kind == 3) wk_event.signaledValue = wk_value;
 }
 // What one look remembers for the next.
-struct wk_state { u64 last, base, finished, since, open, value, value_ns, done, kept; int sent, told; };
+struct wk_state { u64 last, base, finished, since, open, value, value_ns, done, kept; int sent, told, said; };
 // One look at time `t`: whether the next wake-up is due.
 static int wk_look(struct wk_state *s, u64 t)
 {
@@ -121,7 +156,7 @@ static int wk_look(struct wk_state *s, u64 t)
                    (unsigned long long)s->open, at > s->since ? (at - s->since) / 1e6 : 0.0, s->sent, at > sent ? (at - sent) / 1e6 : 0.0, wk_name[(s->sent - 1) % WK_KINDS], own);
         }
         s->finished = finished;
-        s->sent = 0;
+        s->sent = s->said = 0;
     }
     const u64 wait = (u64)wk_ms() * 1000000ull;
     if (s->sent >= WK_ALL || t < at + wait) return 0;
@@ -138,9 +173,34 @@ static int wk_look(struct wk_state *s, u64 t)
     if (t < since + wait + wk_after[s->sent] * 1000000ull) return 0;
     s->since = since;
     s->open = open;
+    atomic_store(&wk_still, since);
     return 1;
 }
 #define WK_STUCK 300000000ull                        // ns
+// Behind wk_look, at the same time `t`: once for each standstill, what it is.
+static void wk_say(struct wk_state *s, u64 t)
+{
+    if (s->said || s->sent < WK_KINDS || t < s->since + WK_STUCK) return;
+    s->said = 1;
+    static const char *const who[WK_KINDS] = { "", "of the old queue", "of a Metal 4 queue of its own", "behind an event" };
+    char own[300] = "";
+    int back = 0, all = 0, k = 0;
+    for (int i = 1; i < WK_KINDS; i++) {
+        const char *const name = i == 2 && !wk_new ? "of the old queue again" : who[i];
+        const u64 at = atomic_load(&wk_kind[i].at);
+        if (at < s->since) { k += snprintf(own + k, sizeof own - (size_t)k, "%sthe one %s could not be made", k ? ", " : "", name); continue; }
+        all++;
+        if (atomic_load(&wk_kind[i].back) == atomic_load(&wk_kind[i].sent)) {
+            back++;
+            k += snprintf(own + k, sizeof own - (size_t)k, "%sthe one %s came back after %.1f ms", k ? ", " : "", name, atomic_load(&wk_kind[i].took) / 1e6);
+        } else k += snprintf(own + k, sizeof own - (size_t)k, "%sthe one %s has been out for %.0f ms", k ? ", " : "", name, t > at ? (t - at) / 1e6 : 0.0);
+    }
+    const int load = hf_auslastung();
+    static int lines;
+    if (lines++ < 100)
+        hf_sag("winmac_metal: WINMAC_M4_WAKE: %llu orders are open and none has finished for %.0f ms. Of our own orders %s; the driver calls the chip %d %% busy: %s\n", (unsigned long long)s->open,
+               (t - s->since) / 1e6, own, load, !all ? "nobody knows what it does" : !back ? "the chip stands" : back < all ? "a queue waits, the chip does work of others" : load >= 50 ? "the chip works" : "a queue waits, the chip is free");
+}
 // Behind wk_look, at the same time `t`: the value of m4_handoff_event to tell in the place of an order of the old queue that does not begin, 0: none.
 static u64 wk_stuck(struct wk_state *s, u64 t)
 {
@@ -156,7 +216,7 @@ static u64 wk_stuck(struct wk_state *s, u64 t)
     const u64 done = atomic_load(&hg_done);
     if (done != s->done) { s->done = done; s->told = 0; }
     if (s->told >= 3) return 0;
-    const int out = atomic_load(&wk_out);
+    const int out = wk_outs();
     if (out || atomic_load(&wk_failed)) {
         static int lines;
         char why[80] = "the last order of the wake-ups failed";
@@ -183,6 +243,7 @@ static void wk_tell(u64 value, u64 t)
 static void wk_turn(struct wk_state *s, u64 t) API_AVAILABLE(macos(26.0))
 {
     const int due = wk_look(s, t);
+    wk_say(s, t);
     const u64 value = wk_stuck(s, t);
     if (value) wk_tell(value, t);
     if (due) wk_wake(s->sent++ % WK_KINDS);

@@ -1216,6 +1216,34 @@ class Benchmark(MitLauf):
         # Wer vorher aufhoert, den haben noch die 30 des Spiels gebremst und nicht der Prozessor
         self.assertEqual([protokoll.werte(bilder(ms, 20, 3700), ziel)['limited_by'] for ms in (33.34, 40) for ziel in (40, 60, None)], ['30 FPS limit']*3+['processor']*3)
 
+    def test_die_karte_wartet_auf_den_bildschirm(self):
+        """Mit Zwischenbildern kann das Fenster bremsen, weit unter 60 Bildern: Die Karte hat Zeit, und der Prozessor kann nichts dafuer. Gesagt wird es nur, wenn die Bruecke es bei
+        der Haelfte der Bilder zaehlte. Ihre Zeile kommt aus dem Quelltext, damit es auffaellt, wenn sie sie einmal anders schreibt."""
+        q = (HIER.parents[2]/'tools/macos/metal-bridge.sh').read_text(encoding='utf-8')
+        teile = [re.search(r'"(%s[^\n]*?)(?:\\n)?",' % re.escape(anfang), q)[1] for anfang in ('winmac_metal: frame generation (5 s): ', "; planned: %d of", "; %d by the chip's pace", '; %d real ones alone')]
+        def zeile(paare, wartete, allein=0):
+            zahlen = iter((paare, 33.3, 16.7, 16.7, 0, '', paare, paare, .1, 8.3, 50., 41., 28.4, paare, 47., wartete, allein, ''))
+            t = teile[0][:-2]+teile[1]+teile[2]+teile[3]*bool(allein)
+            return re.sub(r'%[.\d]*[dfs]', lambda m: m[0] % next(zahlen), t.replace('not shown', 'not shown%s', 1))+'\n'
+        self.assertTrue(protokoll.WARTETE.search(zeile(99, 97).encode()), zeile(99, 97))
+        bilder = lambda karte: [(i, i*50*10**6, 50., karte, 50-karte, 0, 9, 1) for i in range(1, 2001)]
+        for wartete, allein, karte, soll in ((97, 0, 35., protokoll.GRENZE_ZWISCHEN), (45, 0, 35., 'processor'), (55, 50, 35., protokoll.GRENZE_ZWISCHEN), (97, 0, 47., 'graphics chip')):
+            a = protokoll.Auftraege()
+            for a.vorher in range(5*10**9, 101*10**9, 5*10**9):         # 100 Bilder je Zeile, das letzte ist gerade fertig
+                a.zeile(zeile(100-allein, wartete, allein).encode())
+            self.assertEqual(protokoll.bremse(bilder(karte), 30, None, a.fenster), soll, (wartete, allein, karte))
+            self.assertEqual(protokoll.bremse([(*x[:1], x[1]+10**12, *x[2:]) for x in bilder(karte)], 30, None, a.fenster), 'graphics chip' if karte > 44 else 'processor')      # dann war es im Menue davor
+        for nr, da in enumerate((True, False)):
+            run = self.lauf(bilder=6500, jedes=51, leer=.3, zwischen=1, name='20261224-10000%d-000001_Hybrid_1' % nr, frame_generation='on')
+            neu = [z+(zeile(100, 97) if da and z.startswith('GPUCLOCK p') and int(z.split()[2]) % 100 == 0 else '') for z in (run/'Spiel.log').read_text().splitlines(True)]
+            (run/'Spiel.log').write_text(''.join(neu))
+            p = protokoll.packen(run, self.orte)['path']
+            (s, text, _), soll = protokoll.lesen(Path(p)), protokoll.GRENZE_ZWISCHEN if da else 'processor'
+            self.assertEqual((s['performance']['limited_by'], s['benchmark']['limited_by']), (soll,)*2)
+            self.assertEqual('waited for the screen' in text, da)
+            self.assertIn('limited by: '+soll, '\n'.join(bericht.eckdaten(s)))
+            self.assertIn('Limited by the screen, with frame generation.' if da else 'Limited by the processor.', self.auswerten(p))
+
     def test_alte_logs_sind_30(self):
         for wahl, soll in (({}, 30), (dict(frame_rate='30'), 30), (dict(frame_rate='40'), 40), (dict(frame_rate='60'), 60), (dict(frame_rate='max'), None),
                            (dict(frame_rate='60', version='original'), 30)):       # das Original hat die Einstellung nicht

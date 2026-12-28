@@ -47,6 +47,9 @@ GERAET = re.compile(rb'memory at periodic: device ([\d.]+) GiB')
 ZAHL = re.compile(r'\b0x[0-9a-f]+\b|\b(?=[a-f]*\d)[0-9a-f]{8,}\b|\d+')
 # Warum die Karte einen Auftrag beendet hat: die Nummer hinter der 0 am Ende seiner Zeile (tools/metal/bridge/error-reason.h, er_name)
 GRUND = {2: 'timeout', 3: 'hang', 4: 'submissions ignored', 5: 'innocent victim', 8: 'out of memory', 9: 'invalid resource', 11: 'page fault', 14: 'impacting interactivity'}
+# Alle 5 s, solange es Zwischenbilder gibt (metal-bridge.sh, fg_tell): So viele echte Bilder waren es, und so oft hatte die Karte nichts mehr zu tun, weil das Fenster keins zurueckgab (fg-pacing.h, plan_idle)
+ZWISCHEN = b'winmac_metal: frame generation (5 s): '
+WARTETE = re.compile(rb'; planned: \d+ of (\d+),.*, which waited for the window (\d+) times(?:; (\d+) real ones alone)?')
 TON = re.compile(rb'audio watch: [\d.]+ s; mixer [\d.]+ blocks/s, (\d+) missing, longest gap ([\d.]+)')
 # Diese Zeilen bleiben auch aus der Mitte einer langen Sitzung: Pausen und die halbe Minute danach (sound_picture.rs), verlorene Auftraege, Bildschirme und Fenster (Bruecke), Wechsel im Menue,
 # und woran es lag, dass die Bilder auf einmal langsam waren
@@ -86,8 +89,18 @@ class Auftraege:
         self.erste, self.letzte = {}, collections.deque(maxlen=5000)
         self.vorher, self.luecken = None, []        # Luecken: [letztes Bild davor, erstes danach]
         self.fehler, self.gruende = 0, collections.Counter()        # Auftraege, die die Grafikkarte mit einem Fehler beendet hat, und warum
+        self.fenster = []       # (von, bis, so oft wartete die Karte in dieser Zeit auf das Fenster), eine je Zeile mit ZWISCHEN
+
+    def zwischen(self, z):
+        m = WARTETE.search(z)
+        if m and self.vorher:
+            von = self.vorher-6*10**9
+            self.fenster.append((max(von, self.fenster[-1][1]) if self.fenster else von, self.vorher, min(int(m[2]), int(m[1])+int(m[3] or 0))))
 
     def zeile(self, z):
+        if z.startswith(ZWISCHEN):
+            self.zwischen(z)
+            return
         w = z.split()
         if len(w) not in (8, 9):        # 9: Hinter der 0 eines Fehlers steht noch der Grund (0: nicht gesagt)
             return
@@ -192,6 +205,8 @@ def protokoll_lesen(quelle, ziel, sauber, grenze):
             if z.startswith(b'GPUTIME '):
                 zeiten.zeile(z)
                 continue
+            if z.startswith(ZWISCHEN):
+                a.zwischen(z)
             if z.startswith(rohlog.LUECKEN):
                 a.luecke()
                 zeiten.luecke()
@@ -281,7 +296,7 @@ def protokoll_lesen(quelle, ziel, sauber, grenze):
     im_bild = lambda ms, bis: bisect_right(uebersetzt, bis)-bisect_right(uebersetzt, bis-ms) if bis else 0
     minuten = collections.Counter(int((t-erste)/6e4)+1 for t in uebersetzt if t and erste).most_common(1)
     hitch = {b: (ms, gpu, ursache(ms, gpu, hoch, neu, im_bild(ms, bis), hielt_auf(b, ms, bis)), neu) for b, (ms, gpu, hoch, neu, bis) in hitch.items()}
-    return dict(bilder=a.schluss(), letzte=list(a.letzte), hitch=hitch, gewartet=gewartet, meldungen=meldungen, ton=ton, geraet_GB=geraet, fuenfer=fuenfer, luecken=a.luecken, fehlt_MB=fehlt,
+    return dict(bilder=a.schluss(), letzte=list(a.letzte), hitch=hitch, gewartet=gewartet, meldungen=meldungen, ton=ton, geraet_GB=geraet, fuenfer=fuenfer, luecken=a.luecken, fenster=a.fenster, fehlt_MB=fehlt,
                 fehler=a.fehler, gruende=a.gruende, schneller_ab=ab, zeiten=zeiten, vergleich=vergleich.letzte, verloren=karte.ergebnis(),
                 schirme=schirm.ergebnis(uhr(zuletzt)), menue=umgestellt.wechsel[-40:], langsam=traege.mal, klang=klang.ergebnis(),
                 shader=dict(translated=len(uebersetzt), minute=minuten[0][0], most=minuten[0][1]) if minuten else dict(translated=0))
@@ -346,24 +361,32 @@ SEKUNDEN = ('t_s fps worst_ms gpu_busy_pct memory_GB swap_GB compressed_GB press
 BILDER = 'frame t_s interval_ms gpu_busy_ms gpu_idle_ms queue_ms buffers cause generated pipeline_wait_ms pipeline_waits_open'.split()
 
 
-def kennzahlen(bilder, fuenfer=(), ziel=30, ab=None):
+def kennzahlen(bilder, fuenfer=(), ziel=30, ab=None, fenster=()):
     """Aus allen Bildern der Welt, sobald sie geladen ist. Menues zaehlen nicht (bericht.in_der_welt), wie lange sie offen waren, steht daneben. Das Original
     schreibt keine Zeile je Bild, dort bleibt nur das Mittel seiner eigenen Fuenf-Sekunden-Zeilen."""
     alle = bilder[wache.GELADEN:]
     if not alle and len(fuenfer) >= 6:
         return dict(seconds=5*len(fuenfer), average_fps=round(sum(fuenfer)/len(fuenfer), 2), from_5s_averages=True)
     b = bericht.in_der_welt(bilder[wache.GELADEN-1:])
-    return dict(werte(b, ziel, ab), menu_seconds=round((sum(x[2] for x in alle)-sum(x[2] for x in b))/1000)) if len(b) >= 300 else {}
+    return dict(werte(b, ziel, ab, fenster), menu_seconds=round((sum(x[2] for x in alle)-sum(x[2] for x in b))/1000)) if len(b) >= 300 else {}
 
 
 GRENZE = '%d FPS limit'
-GRENZE_SPIEL, GRENZE_SCHIRM = GRENZE % 30, 'the screen'
+GRENZE_SPIEL, GRENZE_SCHIRM, GRENZE_ZWISCHEN = GRENZE % 30, 'the screen', 'the screen, with frame generation'
 SCHNELLER_AB = 3600     # spaetestens ab diesem Bild gilt die andere Grenze, vorher bleibt es auch in der Welt bei 30 (frame.rs, pace; metal/memory.rs, COLD_REAP_END_FRAME)
 
 
-def bremse(b, ziel=30, ab=None):
+def gewartet_aufs_fenster(b, fenster):
+    """Wartete die Karte bei mindestens der Haelfte dieser Bilder auf das Fenster? Nur mit Zwischenbildern, sonst sagt es niemand. Auf einem M6 mit einem Bildschirm von 60 Hz waren es
+    97 von 100, in 18 anderen Logs mit Zwischenbildern hoechstens 14 (28.12.2026)."""
+    enden = [x[1] for x in b]
+    return 2*sum(min(n, bisect_right(enden, bis)-bisect_right(enden, von)) for von, bis, n in fenster) >= len(b)
+
+
+def bremse(b, ziel=30, ab=None, fenster=()):
     """Was bei diesen Bildern gebremst hat. Das Spiel verlangt selbst hoechstens 30 Bilder je Sekunde, im Starter laesst sich eine andere Grenze waehlen (`ziel`,
-    None = keine). Wer sie alle macht, den bremst nichts anderes, auch wenn die Karte fast voll ist. Ohne Grenze ist beim Bildschirm Schluss, bei 60 oder 120."""
+    None = keine). Wer sie alle macht, den bremst nichts anderes, auch wenn die Karte fast voll ist. Ohne Grenze ist beim Bildschirm Schluss, bei 60 oder 120. Und mit
+    Zwischenbildern kann er schon weit darunter bremsen (`fenster`: Auftraege.fenster). Wo das Protokoll davon nichts sagt, bleiben Karte und Prozessor."""
     kurz = False
     if ziel != 30:      # gilt nur in der Welt und nicht gleich am Anfang: Menues bleiben bei 30, und wie lange jemand darin war, sagt nichts ueber den Mac
         welt = [x for x in b if x[0] >= (ab or SCHNELLER_AB) and x[6] >= bericht.AUFTRAEGE]
@@ -376,14 +399,14 @@ def bremse(b, ziel=30, ab=None):
             return GRENZE % grenze
     if not ziel and last < 88 and any(abs(fps-hz) <= 1 and mitte < 34*30/hz for hz in (60, 120)):
         return GRENZE_SCHIRM
-    return 'graphics chip' if last >= 88 else 'processor'
+    return 'graphics chip' if last >= 88 else GRENZE_ZWISCHEN if gewartet_aufs_fenster(b, fenster) else 'processor'
 
 
 MENUE_S = 10        # von hier an steht im Text, wie lange Menues und Ladebilder zu sehen waren
 
 
-def werte(b, ziel=30, ab=None):
-    """Bildrate, Bildabstaende und Auslastung aus genau diesen Bildern. `ziel`: die eingestellte Grenze (bericht.ziel)."""
+def werte(b, ziel=30, ab=None, fenster=()):
+    """Bildrate, Bildabstaende und Auslastung aus genau diesen Bildern. `ziel`: die eingestellte Grenze (bericht.ziel), `fenster`: Auftraege.fenster."""
     ms = sorted(x[2] for x in b)
     summe, voll = sum(ms), sum(x[3] for x in b)
     stelle = lambda anteil: ms[int((len(ms)-1)*anteil)]
@@ -392,7 +415,7 @@ def werte(b, ziel=30, ab=None):
     dazu = sum(x[7] for x in b)
     return dict(dict(generated_frames=dazu, generated_fps=round(1000*dazu/summe, 2)) if dazu else {}, frames=len(b), seconds=round(summe/1000), average_fps=round(fps, 2), slowest_1pct_fps=round(1000*len(langsam)/sum(langsam), 2),
                 median_ms=round(stelle(.5), 1), p95_ms=round(stelle(.95), 1), p99_ms=round(stelle(.99), 1), worst_ms=round(ms[-1], 1),
-                gpu_busy_pct=round(last, 1), limited_by=bremse(b, ziel, ab))
+                gpu_busy_pct=round(last, 1), limited_by=bremse(b, ziel, ab, fenster))
 
 
 def fassung_text(orte, name):
@@ -449,7 +472,8 @@ def zusammenfassung(run, orte, d, notiz):
     programm, starter = f.get('programm') or fassung_text(orte, wahl['version']), f.get('starter') or {}
     geladen = sorted(((ms, bild, gpu, warum, neu) for bild, (ms, gpu, warum, neu) in d['hitch'].items() if ms >= RUCKELER_MS and zaehlt(bild)), reverse=True)
     ziel = 30 if (end.get('belege') or {}).get('frame_rate') is False else bericht.ziel(wahl)       # eine Grenze, die nie stieg, hat nichts gebremst
-    messung = bericht.zaehlen(strecke, takte(run), ziel) if strecke else {} if bench else bericht.messen(d['bilder'], takte(run), ziel)
+    fenster = d.get('fenster') or ()
+    messung = bericht.zaehlen(strecke, takte(run), ziel, fenster) if strecke else {} if bench else bericht.messen(d['bilder'], takte(run), ziel, fenster)
     return dict(
         format=FORMAT, app='HybridMac', deleted_after_h=None if strecke else STUNDEN, note=notiz, level=wahl['log_level'] if wahl['log'] == 'on' else 'off',
         version=programm, launcher=dict(starter, note=verschieden(programm, starter) if wahl['version'] != 'original' else '', window=f.get('fenster') or ''), started_utc=start.get('start_utc', ''), ended_utc=end.get('exit_utc', ''),
@@ -458,7 +482,7 @@ def zusammenfassung(run, orte, d, notiz):
                  memory_GB=g.get('ram_gib'), macos=g.get('macos'), build=g.get('build'), gpu_family=g.get('familie')),
         profile=profile.name(profile.profil_von(wahl)), settings={n: x for n, x in wahl.items() if o.gibt_es(n, g.get('familie'))}, rendered=p.get('innen') or angaben.get('innen'),
         output=angaben.get('ausgabe'), upscaler=p.get('skalierer', ''), screens=d.get('schirme') or {}, menu_changes=d.get('menue') or [], fsr4_measured=str(angaben.get('fsr4_gemessen') or ''), confirmed_by_log=end.get('belege') or {},
-        performance=werte(strecke, ziel) if strecke else kennzahlen(d['bilder'], d['fuenfer'], ziel, d.get('schneller_ab')), benchmark=messung,
+        performance=werte(strecke, ziel, None, fenster) if strecke else kennzahlen(d['bilder'], d['fuenfer'], ziel, d.get('schneller_ab'), fenster), benchmark=messung,
         benchmark_run=dict(bench, finished=bool(strecke), front_pct=(end.get('benchmark') or {}).get('vorn_pct')) if bench else {},
         gpu_errors=d['fehler'], gpu_error_reasons=dict(d['gruende'].most_common()), lost_orders=d.get('verloren') or [], left_out_MB=round(d['fehlt_MB'], 1), slowed_down=end.get('gebremst') or {},
         stutters=dict(over_ms=RUCKELER_MS, count=len(geladen), by_cause=dict(collections.Counter(x[3] for x in geladen).most_common()),
@@ -571,6 +595,7 @@ def als_text(s):
               '  %.1f FPS on average, the slowest 1 %% at %.1f FPS' % (p['average_fps'], p['slowest_1pct_fps']),
               '  half of all frames within %s ms, 95 %% within %s ms, 99 %% within %s ms, longest %s ms' % (p['median_ms'], p['p95_ms'], p['p99_ms'], p['worst_ms']),
               '  graphics chip busy %s %%, limited by: %s' % (p['gpu_busy_pct'], p['limited_by']),
+              *['  The graphics chip had nothing to do while it waited for the screen. Without frame generation there may be more real frames here.']*(p['limited_by'] == GRENZE_ZWISCHEN),
               *('  '+satz for satz in bericht.andere_grenze(s['settings'])), *['  '+bericht.ANFANG]*((bericht.ziel(s['settings']) or 99) > 30)]
         if p.get('menu_seconds', 0) >= MENUE_S:
             z.append('  Menus and loading screens took %d min %02d s more. They do not count.' % divmod(p['menu_seconds'], 60))

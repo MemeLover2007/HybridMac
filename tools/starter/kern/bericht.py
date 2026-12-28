@@ -80,7 +80,7 @@ def strecke(bilder):
     return s if sum(min(x[2], 1000) for x in s if x[6] >= AUFTRAEGE) >= .9*MESSEN_S*1000 else []
 
 
-def messen(bilder, takt=(), ziel=30):
+def messen(bilder, takt=(), ziel=30, fenster=()):
     """Die Zahlen aus allen Bildern der Welt eines gewoehnlichen Laufs (protokoll.Auftraege.bilder) und dem Takt der Grafikkarte: (Zeit in ns, MHz).
     {} = zu kurz gespielt."""
     b, ms = in_der_welt(bilder[wache.GELADEN-1:]), 0.
@@ -91,11 +91,11 @@ def messen(bilder, takt=(), ziel=30):
         ms += x[2]
     else:
         return {}
-    return zaehlen(b, takt, ziel) if sum(x[2] for x in b) >= MINDESTENS_S*1000 else {}
+    return zaehlen(b, takt, ziel, fenster) if sum(x[2] for x in b) >= MINDESTENS_S*1000 else {}
 
 
-def zaehlen(b, takt=(), ziel=30):
-    """Die Zahlen aus genau diesen Bildern. Alle Fenster und Minuten sind Zeit, keine Bilderzahl: Sie stimmen bei jeder Bildrate."""
+def zaehlen(b, takt=(), ziel=30, gewartet=()):
+    """Die Zahlen aus genau diesen Bildern. Alle Fenster und Minuten sind Zeit, keine Bilderzahl: Sie stimmen bei jeder Bildrate. `gewartet`: Auftraege.fenster."""
     from .protokoll import werte
     schritt = -(-sum(x[2] for x in b)//(ZEILEN*60000))         # Minuten je Zeile im Verlauf, aufgerundet
     fenster, verlauf = [], []
@@ -116,7 +116,7 @@ def zaehlen(b, takt=(), ziel=30):
         da = {int(x[1]//1e9) for x in teil}         # Sekunden mit einem dieser Bilder: Ein Menue dazwischen zaehlt nicht, dort taktet die Karte herunter
         w = [m for z, m in takt if int(z//1e9) in da]
         return [round(st.mean(w))] if w else []
-    return dict(werte(b, ziel), median_fps=round(1000/st.median(x[2] for x in b), 2), gpu_ms=round(st.median(x[3] for x in b), 1),
+    return dict(werte(b, ziel, None, gewartet), median_fps=round(1000/st.median(x[2] for x in b), 2), gpu_ms=round(st.median(x[3] for x in b), 1),
                 windows=dict(n=len(f), min=round(f[0], 1), p5=round(f[int(len(f)*.05)], 1), p10=round(f[int(len(f)*.1)], 1), median=round(st.median(f), 1),
                              mean=round(st.mean(f), 1), from_20_pct=ab(20), from_25_pct=ab(25), from_30_pct=ab(30)),
                 minutes_per_row=int(schritt), rows=[[round(1000*len(t)/ms, 1), round(st.median(x[2] for x in t), 1), round(100*sum(x[3] for x in t)/ms), *mhz(t)]
@@ -162,13 +162,14 @@ def ergebnis(b):
 def zahlen(s):
     """Fuer die Seite mit dem Ergebnis im Fenster: wie lange die Karte an einem Bild rechnet, wie viel Zeit von einem zum naechsten vergeht, was das heisst
     (die wichtigste Zahl zwischen **), und der Verlauf in Minuten. None = kein eingebauter Benchmark oder kein Ergebnis."""
+    from .protokoll import GRENZE_ZWISCHEN
     b = s.get('benchmark')
     if not b or not s.get('benchmark_run'):
         return None
     zahl = 'The graphics chip needed **%.1f of the %.1f ms** ' % (b['gpu_ms'], b['median_ms'])
     grenze = anschlag(b)        # hier immer die des Spiels: Der eingebaute Benchmark laeuft nur mit 30
     satz = (grenze[2][0].upper()+grenze[2][1:]+'. ' + zahl + 'it has for each.' if grenze else
-            zahl + 'from one frame to the next. '+('It' if b['limited_by'] == 'graphics chip' else 'The processor')+' is what limits the speed here.')
+            zahl + 'from one frame to the next. '+{'graphics chip': 'It', GRENZE_ZWISCHEN: 'The screen, with frame generation,'}.get(b['limited_by'], 'The processor')+' is what limits the speed here.')
     return dict(text=satz, chip=b['gpu_ms'], next=b['median_ms'], rows=[x[:3] for x in b['rows']])
 
 

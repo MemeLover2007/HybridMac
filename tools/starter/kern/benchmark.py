@@ -162,7 +162,7 @@ class Ablauf:
         self.ab, self.da, self.stufe, self.vorn = 0, None, 0, []
 
     def zeile(self, z):
-        if z.startswith(b'GPUCLOCK '):
+        if z.startswith((b'GPUCLOCK ', protokoll.ZWISCHEN)):
             self.zaehler.zeile(z)
 
     def blick(self):
@@ -195,7 +195,7 @@ class Ablauf:
         alle = self.zaehler.schluss()
         b, da = bericht.strecke(alle), bericht.welt(alle)
         if b:
-            z = bericht.zaehlen(b)
+            z = bericht.zaehlen(b, gewartet=self.zaehler.fenster)
             return dict(fertig=True, sekunden=bericht.MESSEN_S, average_fps=z['average_fps'], median_fps=z['median_fps'], gpu_ms=z['gpu_ms'], limited_by=z['limited_by'],
                         vorn_pct=round(100*sum(self.vorn)/len(self.vorn)) if self.vorn else None)
         return dict(fertig=False, sekunden=0 if da is None else max(0, int((alle[-1][1]-alle[da][1])/1e9-bericht.WEG_S)))

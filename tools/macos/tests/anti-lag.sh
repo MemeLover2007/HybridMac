@@ -297,6 +297,32 @@ int main(void)
     is(!al_done(&s, &p) && s.needs == needs && s.nr == 61, "nothing is learned of a picture that is not whole");
     p = (ALFrame){ .nr = 75, .from = 75 * .035, .to = 75 * .035 + .004 };
     is(!al_done(&s, &p) && !al_knows(&s) && al_hold(&s, 76, 75 * .035 + .001, NULL, 0) == 0, "after a gap it learns anew");
+    // The window keeps the pair back for 20 of 55 ms: the pictures come 55 ms apart, but the title and the chip take 35 of them. Where the chip still works on the picture meanwhile, or the
+    // title is what everything waits for, nothing is taken off.
+    static const struct { const char *what; double kept, work_to, own; } waits[] = {
+        { "what the window kept the chip waiting for is not the title's pace", .020, .0205, .035 },
+        { "the chip had work meanwhile",                                       .020, .0002, .0548 },
+        { "nobody was kept waiting",                                           0,    .0205, .055 },
+    };
+    for (unsigned w = 0; w < sizeof waits / sizeof *waits; w++) {
+        memset(&s, 0, sizeof s);
+        for (unsigned k = 1; k <= 40; k++) {
+            const double from = 1 + k * .055;
+            const ALFrame q = { .nr = k, .asked = from - .070, .origin = from - .070, .ready = from - .030, .called = from - .0005 - waits[w].kept, .got = from - .0005, .sent = from - .0003, .from = from, .made = from + .003,
+                                .to = from + .004, .parts = 1, .part = { { from - .049, from - .049, from - .0489, from - .0488, from - waits[w].work_to } } };
+            al_done(&s, &q);
+        }
+        near(al_own(&s), waits[w].own, 1e-6, waits[w].what);
+        near(al_pace(&s), .055, 1e-6, "and the pictures come 55 ms apart all the same");
+        // This is what the plan of made pictures gets to hear.
+        const double last = 1 + 40 * .055;
+        double took = 0;
+        al_state = s;
+        al_ring[41 % AL_RING] = (struct al_picture){ .f = { .nr = 41, .parts = 1, .part = { { last, last, last + .0001, last + .0045, 0 } } } };
+        is(al_turn(1) == 1 && al_forecast(41, (u64)((last + .030) * 1e9), &took) > last + .030, "the plan hears when the chip will be done");
+        near(took, waits[w].own, 1e-6, "and the title's own pace");
+        is(al_turn(-1) == 3, "back to what the environment says");
+    }
     if (bad) return 1;
     puts("Anti-lag checks passed");
     return 0;

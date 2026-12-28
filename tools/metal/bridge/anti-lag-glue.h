@@ -210,7 +210,7 @@ static double al_forecast(u64 frame, u64 now, double *took)
     const struct al_picture *p = al_of((unsigned)frame);
     if (p && al_side(now * 1e-9, &settled) && (done = al_ready(&al_state, &p->f, now * 1e-9)) > 0) {
         done += al_sorted(al_state.made, AL_WORKS, AL_WORKS / 2);
-        *took = al_pace(&al_state);
+        *took = al_own(&al_state);
     }
     os_unfair_lock_unlock(&al_lock);
     return done;

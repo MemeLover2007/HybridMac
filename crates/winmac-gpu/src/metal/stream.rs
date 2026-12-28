@@ -1654,7 +1654,7 @@ impl Stream {
             self.words[word] = base + at as u64 * 16;
         }
         // (A list is asked again as it is submitted, with all it is submitted with; a stream of uploads is not.)
-        if self.near_since.is_some_and(|since| since != given::changed()) {
+        if self.near_since.is_some_and(|since| since != given::changed()) && !given::none() {
             given::widen(&mut self.words);
             self.near_since = None;
         }

@@ -14990,6 +14990,7 @@ static void m4_commit_cb(id<MTL4CommandAllocator> al, id<MTL4CommandBuffer> cb, 
 // WINMAC_M4_VIS_ALIAS_ALT=SECONDS:BEAT, for measurements in one run: the value above for SECONDS, then in turn with the value below it, BEAT seconds each.
 enum { VA_RECHNEN, VA_RECHNEN_ANFANG, VA_ZEICHNEN, VA_ZEICHNEN_ANFANG, VA_STELLEN };
 static u64 va_n[4][VA_STELLEN][2], va_bilder[4], va_bild, va_zeit;      // sent without and with the option, by switch and place; frames. Under submit_lock.
+static u64 va_wer[64], va_ansage;               // for 3: what asked for the option: this library's commands and programs that find memory, by kind; submissions that did not say bit 38
 static int va_gesetzt;
 static struct { int stufe, c, r, b, nb, nq; } va_stand = { 0, 1, 1, 1, 1, 1 };  // for 3: what the last submission left open (va_c, va_r, va_b, va_nb, va_nq), and the value it ran with
 static int m4_vis_alias_now(void) {            // nur unter submit_lock aufrufen
@@ -15030,6 +15031,12 @@ static void va_bericht(int stufe, u64 bild)
                 " (compute %.1f/%.1f, start of compute %.1f/%.1f, drawing %.1f/%.1f, start of drawing %.1f/%.1f)\n", (jetzt - va_zeit) / 1e9, s, mit, ohne, va_bilder[s], mit / b, ohne / b,
                 va_n[s][0][1] / b, va_n[s][0][0] / b, va_n[s][1][1] / b, va_n[s][1][0] / b, va_n[s][2][1] / b, va_n[s][2][0] / b, va_n[s][3][1] / b, va_n[s][3][0] / b);
     }
+    char wer[400] = "";
+    for (int k = 0, n = 0; k < 64 && n < (int)sizeof wer - 40; k++) if (va_wer[k]) n += snprintf(wer + n, sizeof wer - n, " kind %d: %llu;", k, va_wer[k]);
+    if (wer[0] || va_ansage)
+        fprintf(stderr, "winmac_metal: WINMAC_M4_VIS_ALIAS=3 in %.0f s: what asked for the option:%s submissions that did not say whether any bytes need it: %llu\n", (jetzt - va_zeit) / 1e9, wer, va_ansage);
+    memset(va_wer, 0, sizeof va_wer);
+    va_ansage = 0;
     fprintf(stderr, "winmac_metal: in %.0f s %llu rows of indirect compute calls waited for work ahead of them that the title had put no barrier behind\n", (jetzt - va_zeit) / 1e9,
             atomic_exchange_explicit(&ir_waits, 0, memory_order_relaxed));
     mc_report((jetzt - va_zeit) / 1e9);
@@ -15217,7 +15224,9 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
         // which holds again when it ends. va_nq: the main queue had not waited for the second one's last block when this was last looked at.
         int va_c = 1, va_r = 1, va_r_ohne = 0, va_eigen = 0, va_pix = 0, va_b = 1, va_vor = 0, va_nb = 1, va_nq = nq_offen;
         MTLStages va_ohne = 0;
-        if (m4_alias == 3 && va_stand.stufe == 3 && a->words && (((const u64 *)a->stream)[0] >> 38 & 1)) { va_c = va_stand.c; va_r = va_stand.r; va_b = va_stand.b; va_nb = va_stand.nb; va_nq = va_stand.nq; }
+        const int va_nah = !a->words || (((const u64 *)a->stream)[0] >> 38 & 1);    // (one without commands leaves the books as they are)
+        if (m4_alias == 3 && !va_nah) va_ansage++;
+        if (m4_alias == 3 && va_stand.stufe == 3 && va_nah) { va_c = va_stand.c; va_r = va_stand.r; va_b = va_stand.b; va_nb = va_stand.nb; va_nq = va_stand.nq; }
         va_stand.stufe = 0;                                             // until this one is through
 #define VA_WEIT() (va_c = va_r = va_b = va_vor = va_nb = 1)
 #define VA_GEWARTET() do { if (m4_alias == 3) { if (va_nq && !nq_offen && va_nb) { va_c = va_r = 1; va_nb = 0; } va_nq = nq_offen; } } while (0)
@@ -15965,6 +15974,7 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
             if (m4_alias >= 2) {
                 // Before the library's own work, and before what comes next after it, barriers have the option: nobody says what that work is about. For 3 it does.
                 const int eigen = m4_alias == 3 ? va_fremd(w + at) : !va_spiel(kind), liste = m4_alias == 3 && (header >> 37 & 1);
+                if (eigen && m4_alias == 3) va_wer[kind & 63]++;
                 if (eigen || va_eigen || liste) VA_WEIT();
                 if (m4_alias == 3) { if (eigen || liste) VA_ZUSATZ(); }
                 else if (eigen && ce4 && va_ohne) m4_c_bar_pending = 1;

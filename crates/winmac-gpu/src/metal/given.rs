@@ -779,12 +779,15 @@ pub(crate) fn submission(words: &mut [u64], since: Option<u64>) {
     // Who finds a mark set does not wait for the thread that has just set it, and that may still look for what clashes with it
     // ([`set_new`]). It does so with the lock.
     drop(twice());
-    if since.is_some_and(|since| since != changed()) {
+    // (A list the title submits again and again was recorded long ago. With no clash at all, what it says holds.)
+    if since.is_some_and(|since| since != changed()) && !none() {
         widen(words);
         WIDENED.fetch_add(1, Ordering::Relaxed);
     }
-    if GONE.swap(false, Ordering::SeqCst) || !none() {
+    let gone = GONE.swap(false, Ordering::SeqCst);
+    if gone || !none() {
         words[0] |= Stream::START_WIDE;
+        WIDE[usize::from(gone)].fetch_add(1, Ordering::Relaxed);
     }
 }
 
@@ -797,8 +800,9 @@ pub(crate) fn start(words: &mut [u64]) {
     }
 }
 
-/// Commands of this library's that name nothing but what is marked, textures and buffers of its own. (The title's own draws
-/// and dispatches are not asked for: their views are marked. A trace into a debug view, an audit and a drain are left out.)
+/// Commands of this library's that name nothing but what is marked, textures and buffers of its own, or nothing at all, as a
+/// drain. (The title's own draws and dispatches are not asked for: their views are marked. A trace into a debug view and an audit
+/// are left out.)
 pub(super) const fn named(kind: Kind) -> bool {
     matches!(
         kind,
@@ -819,7 +823,10 @@ pub(super) const fn named(kind: Kind) -> bool {
             | Kind::RtPositions
             | Kind::RtCopy
             | Kind::RtSize
+            | Kind::Drain
             | Kind::WireResolve
+            | Kind::KeepWorld
+            | Kind::CloudMotion
     )
 }
 
@@ -842,6 +849,8 @@ static OURS: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
 static ANYWHERE: AtomicU64 = AtomicU64::new(0);
 static OWN_CLASH: AtomicU64 = AtomicU64::new(0);
 static WIDENED: AtomicU64 = AtomicU64::new(0);
+/// Submissions that begin with the option: because some bytes clash, because an address is gone.
+static WIDE: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
 
 /// Counts a barrier of the title's.
 pub(crate) fn count(needs: u32) {
@@ -893,10 +902,13 @@ pub(crate) fn log() {
     let homes = super::memory::homes();
     tracing::info!(
         target: "winmac_gpu::metal",
-        "metal barriers by use (WINMAC_M4_VIS_ALIAS=3), as recorded: {with} of the title's are about bytes written through one GPU address and used through another, or may be:{needs}; {without} are not; this library's about everything: {ours} with, {ours_near} without; its commands on such bytes: {}; dispatches at computed addresses: {}; submissions with all as before because of a new clash: {}",
+        "metal barriers by use (WINMAC_M4_VIS_ALIAS=3), as recorded: {with} of the title's are about bytes written through one GPU address and used through another, or may be:{needs}; {without} are not; this library's about everything: {ours} with, {ours_near} without; its commands on such bytes: {}; dispatches at computed addresses: {}; submissions with all as before because of a new clash: {}, beginning with it because bytes clash: {}, because an address is gone: {}; rows with marks by 16 bytes: {}",
         take(&OWN_CLASH),
         take(&ANYWHERE),
         take(&WIDENED),
+        take(&WIDE[0]),
+        take(&WIDE[1]),
+        FINES.load(Ordering::Relaxed),
     );
     let mut pairs: Vec<((u32, u32, bool), u64)> = twice().as_ref().map_or_else(Vec::new, |t| t.pairs.iter().map(|(&k, &n)| (k, n)).collect());
     pairs.sort_by_key(|&(_, n)| std::cmp::Reverse(n));
@@ -1298,11 +1310,17 @@ mod tests {
                 words
             });
             std::thread::sleep(Duration::from_millis(50));
+            CLASHES.fetch_add(1, Ordering::SeqCst);
             CHANGED.fetch_add(1, Ordering::SeqCst);
             drop(looking);
             other.join().unwrap()
         });
         assert_eq!(words[1], Stream::BARRIER_WORD);
+        // A list recorded long ago: a span has come since, and nothing clashes.
+        CLASHES.store(0, Ordering::SeqCst);
+        let mut words = [Stream::BARRIER_WORD | Stream::NEAR; 2];
+        submission(&mut words, Some(since));
+        assert_eq!(words, [Stream::BARRIER_WORD | Stream::NEAR; 2]);
     }
 
     #[test]

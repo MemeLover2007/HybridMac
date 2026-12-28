@@ -9,11 +9,12 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 STARTER = Path(__file__).resolve().parents[1]
 REPO = STARTER.parents[1]
 sys.path.insert(0, str(STARTER))
-from kern import f10, optionen as o, spiel, umgebung, umstieg       # noqa: E402
+from kern import f10, fenster, optionen as o, spiel, umgebung, umstieg       # noqa: E402
 from kern.lage import Lage                                          # noqa: E402
 from kern.orte import Orte                                          # noqa: E402
 
@@ -132,12 +133,30 @@ class F10(unittest.TestCase):
     def test_nach_einem_haenger(self):
         """Zwischenbilder, die in dieser Sitzung erst angingen, kommen nicht mit: Vielleicht lag es an ihnen. Alles andere schon, auch wer sie dabei ausschaltet"""
         satz = self.sitzung(sauber=False, frame_generation='metalfx', mouse_speed='2x')[1]
-        self.assertIn('Frame generation, which you turned on there, does not', satz)
+        self.assertIn('The frame generation you chose in the F10 menu is not kept: the session did not end cleanly.', satz)
         self.assertNotIn('Apple MetalFX', satz)
         self.assertEqual((self.auswahl()['frame_generation'], self.sitzung()[0]), ('off', dict(mouse_speed='2x')))
         self.fenster(frame_generation='on')
         self.sitzung(sauber=False, frame_generation='off')
         self.assertEqual(self.auswahl()['frame_generation'], 'off')
+        # Ein anderer Hochrechner auch nicht: Haengt das Spiel damit gleich am Anfang, kaeme ohne FSR 4 niemand mehr davon weg. War er schon einmal gut zu Ende gegangen, bleibt er
+        self.assertEqual(self.sitzung(sauber=False, upscaler='spatial')[1], 'The upscaler you chose in the F10 menu is not kept: the session did not end cleanly. You can choose it there again.')
+        self.assertEqual(self.sitzung(upscaler='spatial')[0], dict(mouse_speed='2x'))
+        self.assertEqual(self.sitzung(sauber=False, upscaler='bilinear')[0], dict(mouse_speed='2x', upscaler='spatial'))
+        self.sitzung(sauber=False, mouse_speed='3x')
+        self.assertEqual(self.sitzung(sauber=False, upscaler='default')[0], dict(mouse_speed='3x', upscaler='spatial'))
+        self.assertEqual(self.sitzung()[0], dict(mouse_speed='3x'))
+
+    def test_das_fenster_nennt_nur_wege_die_es_gibt(self):
+        """Ohne AMDs Modell steht FSR 4 im Fenster fest auf Off: Es dort umzustellen ist dann kein Weg zurueck"""
+        self.sitzung(upscaler='spatial')
+        lage = Lage(self.orte, dict(geraet=dict(familie=1010, ram_gib=24), optionen={}))
+        wahl = o.angepasst(o.STANDARD, lage)[0]
+        for da in (False, True):
+            with mock.patch.object(o, 'sperre', (lambda *_: '') if da else o.sperre):
+                z = fenster.option(o.NACH_ID['fsr4'], wahl, lage)
+            text = next(w['text'] for w in z['values'] if w['id'] == z['value'])
+            self.assertEqual((z['value'], 'choose "default" there' in text, 'or switch FSR 4 here' in text), ('off', True, da))
 
     def test_ein_versuch_aendert_die_auswahl_nicht(self):
         """Mit "trial as-before" beginnt das Spiel ohne Anti-lag. Aus zu lassen, was aus ist, ist keine Wahl"""

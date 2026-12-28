@@ -286,7 +286,7 @@ in the game's own settings and lower the mouse's here. And if aiming feels uneve
 What you choose under F10 also counts for the next start. **Frame generation**, **Anti-lag** and **First person** are in HybridMac's window too, and it shows them the way you left them in
 the game; change them at either place, the last choice counts. The other lines are only in the menu. To take one back, choose `default` there. If you pick another upscaler
 than FSR 4 or MetalFX there, the window says so under **FSR 4**, and switching FSR 4 there takes it back as well. The benchmark always runs without any of it. If a session does
-not end cleanly, frame generation that you turned on during it is not kept.
+not end cleanly, frame generation that you turned on during it is not kept, and neither is another upscaler.
 
 **Quit game** is in the same menu, on its page **Game**: press F10, the left arrow, the up arrow and Enter. It asks you first, and the cursor starts on Cancel. To quit, go to **Quit game** with the right arrow and press Enter again.
 Save in the game before, because what you did since the last save may be lost. It ends the game the same way as closing its window. With a controller,

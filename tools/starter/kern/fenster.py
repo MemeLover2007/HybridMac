@@ -28,8 +28,9 @@ def option(x, wahl, lage):
     statt = {wert: umstieg.LOG_AN if x.id == 'log' else s for s in [umstieg.satz(lage, wahl, x.id)] if s}      # beim Log steht der Schalter schon daneben
     if x.id == 'controller' and wahl['version'] != 'original' and umstieg.aelter(lage):
         statt = dict(dualsense=umstieg.NUR_DUALSENSE)
-    if wahl['version'] != 'original' and f10.neben(lage.orte, x.id):
-        statt = {wert: f10.neben(lage.orte, x.id)}
+    aus_f10 = f10.neben(lage.orte, x.id, x.id != 'fsr4' or not o.sperre('fsr4', 'on', wahl, lage)) if wahl['version'] != 'original' else ''
+    if aus_f10:
+        statt = {wert: aus_f10}
     r = x.regler
     # `rule`: gesperrt nur wegen der uebrigen Einstellung (z. B. eine innere Groesse ueber der Ausgabe), nicht wegen dieses Macs
     return dict(id=x.id, title=x.titel, card=x.karte, text=text, value=wert, shown=o.zeigen(x.id, wert), badge=o.marke(x.id, wert, wahl, lage), remark=satz,

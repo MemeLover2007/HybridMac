@@ -1028,13 +1028,19 @@ unsafe fn thrown(p: &[usize]) -> String {
     }
 }
 
+thread_local! {
+    /// The fault of this thread whose details are in the log.
+    static DETAILED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// This thread goes on: a fault at the same place is another one, with details of its own.
+pub(crate) fn fault_is_over() {
+    DETAILED.set(0);
+}
+
 /// # Safety
 /// See [`report_unhandled`].
 unsafe fn report(what: &str, info: *const EXCEPTION_POINTERS, to_file: bool) {
-    thread_local! {
-        /// The fault of this thread whose details are in the log.
-        static DETAILED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-    }
     // SAFETY: a plain query, before anything here can change it.
     let last_error = unsafe { GetLastError() };
     let turn = crate::turn::Turn::take();

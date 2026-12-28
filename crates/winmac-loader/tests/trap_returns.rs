@@ -72,7 +72,8 @@ fn a_call_of_a_trap_returns_nothing_and_changes_nothing_else() {
             assert_eq!(field(line, "object_table").contains(".dll+0x"), i < 4, "{line}");
             assert!(i == WAYS.len() || field(line, "rdx") == "0x1", "{line}");
         }
-        // Nothing is said of an end.
+        // Each fault has a report with all its details, and nothing is said of an end.
+        assert_eq!(said.matches("  the trap: a function that is nothing but a trap, called through a pointer").count(), lines.len(), "{said}");
         assert!(!said.contains("unhandled exception"), "{said}");
     }
 }
@@ -107,7 +108,7 @@ fn threads_in_the_same_trap_all_come_back() {
     assert_eq!(counted, (1..=calls).collect::<Vec<_>>());
 }
 
-/// The run ends at the limit, as it would have without the switch.
+/// The run ends at the limit, as it would have without the switch, and the report on that says what was before.
 #[test]
 fn the_title_ends_at_the_limit() {
     if let Some(title) = in_child() {
@@ -121,6 +122,7 @@ fn the_title_ends_at_the_limit() {
     assert_eq!((said.matches(". time, Ok(())").count(), returns(&said).len()), (3, 3), "{said}");
     assert_eq!(said.matches("WINMAC_TRAP_RETURNS has returned from as many as it may").count(), 1, "{said}");
     assert_eq!(said.matches("unhandled exception 0xc000001d").count(), 1, "{said}");
+    assert!(said.contains("before this, WINMAC_TRAP_RETURNS returned from 3 calls of functions that are nothing but a trap, the last "), "{said}");
 }
 
 /// Traps that are no called function by themselves end the title, whatever the switch says.

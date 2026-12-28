@@ -21,10 +21,12 @@
 //!
 //! **What may go wrong.** The caller goes on without what the function should have done. It can fault on the 0, wait for something
 //! that never comes, or go on in a state that is not right, and the title can save that. A title that means to end by such a call
-//! goes on, too. A loop around one ends at the limit. Each time is a warning in the log.
+//! goes on, too. A loop around one ends at the limit. Each time is a warning in the log, and the report on a later fault says
+//! how often it was.
 
-use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
+use std::sync::{Mutex, OnceLock};
+use std::time::Instant;
 
 use windows_sys::Win32::Foundation::EXCEPTION_ILLEGAL_INSTRUCTION;
 use windows_sys::Win32::System::Diagnostics::Debug::{EXCEPTION_POINTERS, M128A};
@@ -39,6 +41,8 @@ const EXCEPTION_NONCONTINUABLE: u32 = 1;
 
 static LIMIT: OnceLock<u32> = OnceLock::new();
 static TIMES: AtomicU32 = AtomicU32::new(0);
+/// When the last one was, and where its call returned to.
+static LAST: Mutex<Option<(Instant, usize)>> = Mutex::new(None);
 
 /// Reads the switch, before any code of the title's runs.
 pub(crate) fn prepare() {
@@ -86,11 +90,13 @@ pub(crate) unsafe fn go_on(info: *const EXCEPTION_POINTERS) -> bool {
         tracing::warn!(at, limit, "a trap of the title's ends it: WINMAC_TRAP_RETURNS has returned from as many as it may");
         return false;
     };
+    let back = found.back as usize;
+    *LAST.lock().unwrap_or_else(|e| e.into_inner()) = Some((Instant::now(), back));
     tracing::warn!(
         n = before + 1,
         limit,
         at,
-        back_to = locate(found.back as usize),
+        back_to = locate(back),
         rax = format_args!("{:#x}", context.Rax),
         rcx = format_args!("{:#x}", context.Rcx),
         rdx = format_args!("{:#x}", context.Rdx),
@@ -105,7 +111,16 @@ pub(crate) unsafe fn go_on(info: *const EXCEPTION_POINTERS) -> bool {
     context.Rsp += 8;
     context.Rax = 0;
     context.Anonymous.Anonymous.Xmm0 = M128A { Low: 0, High: 0 };
+    crate::crash::fault_is_over();
     true
+}
+
+/// For a crash report: how often the title went on like this before.
+pub(crate) fn so_far() -> Option<String> {
+    let n = TIMES.load(Relaxed);
+    let last = LAST.try_lock().ok().and_then(|last| *last);
+    let last = last.map_or(String::new(), |(when, back)| format!(", the last {:.1} s ago, back to {}", when.elapsed().as_secs_f32(), locate(back)));
+    (n != 0).then(|| format!("before this, WINMAC_TRAP_RETURNS returned from {n} calls of functions that are nothing but a trap{last}"))
 }
 
 #[cfg(test)]

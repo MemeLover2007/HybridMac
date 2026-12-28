@@ -9,7 +9,7 @@
 
 use std::sync::OnceLock;
 
-use windows_sys::Win32::Foundation::{EXCEPTION_BREAKPOINT, EXCEPTION_STACK_OVERFLOW};
+use windows_sys::Win32::Foundation::{EXCEPTION_BREAKPOINT, EXCEPTION_ILLEGAL_INSTRUCTION, EXCEPTION_STACK_OVERFLOW};
 use windows_sys::Win32::System::Diagnostics::Debug::{CONTEXT, EXCEPTION_RECORD};
 use windows_sys::Win32::System::Memory::{
     MEM_COMMIT, MEM_FREE, MEM_IMAGE, MEM_RESERVE, MEMORY_BASIC_INFORMATION, PAGE_EXECUTE, PAGE_EXECUTE_READ, PAGE_EXECUTE_READWRITE,
@@ -66,6 +66,11 @@ pub(crate) fn say(record: &EXCEPTION_RECORD, context: &CONTEXT, caller: Option<u
     {
         line(format!("  the breakpoint: {stop}"));
     }
+    if record.ExceptionCode == EXCEPTION_ILLEGAL_INSTRUCTION
+        && let Some(trap) = crate::traps::told(context)
+    {
+        line(format!("  the trap: {trap}"));
+    }
     let mut stack = (0, 0);
     // SAFETY: writes the current thread's stack bounds.
     unsafe { GetCurrentThreadStackLimits(&mut stack.0, &mut stack.1) };
@@ -90,6 +95,9 @@ pub(crate) fn say(record: &EXCEPTION_RECORD, context: &CONTEXT, caller: Option<u
         line(format!("  in images: {}", images.join(", ")));
     }
     line(format!("  {}", crate::recent::refusals()));
+    if let Some(before) = crate::trap_returns::so_far() {
+        line(format!("  {before}"));
+    }
     for text in WITNESSES.iter().filter_map(OnceLock::get).flat_map(|w| (w.state)()) {
         line(format!("  {text}"));
     }

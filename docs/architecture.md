@@ -83,7 +83,8 @@ another slot, so the loader redirects those loads (`winmac-loader::tls`).
 `module+rva` and unwinds the faulting thread's stack
 (`winmac-loader::crash`). Threads that fault together report one after
 the other. Behind the frames each report says which thread it was, whether
-a breakpoint has the shape of a pool without a free element, and for every
+a breakpoint has the shape of a pool without a free element or an `ud2` is
+a function that is nothing but a trap, and for every
 address in the registers where it lies, what happened to that memory
 lately (released, loaded over) and whether the GPU can reach it; then what
 memory the host refused, and how loading, streamed memory and pictures

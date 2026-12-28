@@ -173,7 +173,7 @@ fn target(ins: &Instruction, sp: u64, thread: &Thread, memory: &dyn Memory) -> O
 }
 
 #[cfg(windows)]
-pub(crate) use process::{of, table_text};
+pub(crate) use process::{of, table_text, told};
 
 #[cfg(windows)]
 mod process {
@@ -240,6 +240,17 @@ mod process {
         let (table, places) = found.table.as_ref()?;
         let places: Vec<String> = places.iter().map(u64::to_string).collect();
         Some(format!("{} at {}", locate(*table as usize), places.join(" ")))
+    }
+
+    /// For a crash report: what an `ud2` of the title's is. `None` for any other fault.
+    pub(crate) fn told(context: &CONTEXT) -> Option<String> {
+        Some(match of(context)? {
+            Ok(found) => {
+                let table = table_text(&found).map_or(String::new(), |t| format!("; the object in rcx has it in its table, {t}"));
+                format!("a function that is nothing but a trap, called through a pointer (WINMAC_TRAP_RETURNS){table}")
+            }
+            Err(why) => format!("no called function that is nothing but a trap: {why}"),
+        })
     }
 }
 

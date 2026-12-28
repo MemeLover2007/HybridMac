@@ -81,7 +81,7 @@ print(json.dumps(dict(v=1, art='done', id=commit, text='built')))
 
 
 def git(ort, *worte):
-    return sp.run(['/usr/bin/git', '-c', 'user.name=t', '-c', 'user.email=t@localhost', '-c', 'init.defaultBranch=main', '-c', 'commit.gpgsign=false',
+    return sp.run(['/usr/bin/git', '-c', 'user.name=t', '-c', 'user.email=t@localhost', '-c', 'init.defaultBranch=main', '-c', 'commit.gpgsign=false', '-c', 'maintenance.auto=false',
                    '-C', str(ort), *worte], check=True, capture_output=True, text=True).stdout.strip()
 
 

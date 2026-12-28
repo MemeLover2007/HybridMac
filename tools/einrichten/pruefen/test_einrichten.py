@@ -2406,7 +2406,7 @@ class Haken(unittest.TestCase):
             self.addCleanup(m.stop)
 
     def git(self, *worte, ort=None, ok=True):
-        r = sp.run(['/usr/bin/git', '-c', 'user.name=WinMac-Hybrid', '-c', 'user.email=winmac-hybrid@localhost', '-c', 'commit.gpgsign=false', '-C', str(ort or self.klon), *worte],
+        r = sp.run(['/usr/bin/git', '-c', 'user.name=WinMac-Hybrid', '-c', 'user.email=winmac-hybrid@localhost', '-c', 'commit.gpgsign=false', '-c', 'maintenance.auto=false', '-C', str(ort or self.klon), *worte],
                    env=self.env, capture_output=True, text=True, stdin=sp.DEVNULL)
         self.assertEqual(r.returncode == 0, ok, (worte, r.stdout, r.stderr))
         return (r.stdout if ok else r.stdout+r.stderr).strip()

@@ -47,6 +47,10 @@ static int hdr_screen_forced(void)
     return forced;
 }
 
+// The title asks for the first time before its window is on a screen, and what it hears then it draws for the whole session. So the answer is for the screen the window will come up on, the first one,
+// which has the menu bar. `mainScreen` is another one: it has the keyboard. With a second screen next to a MacBook Pro the title heard about that, and the game stayed without HDR.
+static NSScreen *hdr_screen_of(NSWindow *window) { return window.screen ?: NSScreen.screens.firstObject; }
+
 // On the main thread: what the screen with the game's window gives above white, now and at most. Asks to hear of every change.
 static void hdr_screen_main(void)
 {
@@ -59,7 +63,7 @@ static void hdr_screen_main(void)
     }
     NSView *view = (__bridge NSView *)metal_view;
     NSWindow *window = [view isKindOfClass:[NSView class]] ? view.window : nil;
-    NSScreen *screen = window.screen ?: NSScreen.mainScreen;
+    NSScreen *screen = hdr_screen_of(window);
     if (!screen) return;
     const double now = fmax(1.0, screen.maximumExtendedDynamicRangeColorComponentValue);
     const double possible = fmax(now, screen.maximumPotentialExtendedDynamicRangeColorComponentValue);

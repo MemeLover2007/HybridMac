@@ -423,8 +423,9 @@ pub(crate) fn share() -> bool {
 /// through a span, a second GPU address of the same bytes. So bytes were written through one address and read through another
 /// all the time, and every barrier about them had to empty the GPU's caches (`MTL4VisibilityOptionResourceAlias`,
 /// [`super::given`]). With this switch no physical page is shown in the pool: the memory the reservation was committed with
-/// stays there, wrapped once as every other large commit is ([`super::memory::wrap_own`]). What a buffer of the pool holds is
-/// undefined once another one on its pages was written (module comment, "The design"), so the title cannot tell.
+/// stays there, wrapped once as every other large commit is ([`super::memory::wrap_own`]). A buffer of the pool then never holds
+/// what another one on its pages left. The rule in the module comment is one for targets: D3D12 lets buffers hand on their bytes.
+/// This title does not count on that as far as it was tried (the pool cleared between two frames, one drive as a Series S).
 pub fn own() -> bool {
     #[cfg(test)]
     if let Some(on) = OWN_HERE.get() {

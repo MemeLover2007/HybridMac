@@ -130,6 +130,14 @@ class Belege(unittest.TestCase):
         self.assertEqual([n for n in (*SCHUTZ, *u.WEITER, 'WINMAC_SHADER_HINWEIS', *(z.decode() for z in (wache.URTEILT, wache.WEITER, wache.OHNE_STRAHLEN))) if n not in text], [])
         self.assertIn('WINMAC_M4_ERHOLUNG', lesen('crates/winmac-gpu/src/metal', endung='recovery.rs'))
 
+    def test_neue_schlange_steht_im_protokoll(self):
+        """Die Zeilen der Bruecke, wie sie dasteht, auch wenn es keine neue gab: Dann zaehlt sie nicht"""
+        for datei, schlange in (('new-queue.h', b'main'), ('ray-queue.h', b'second')):
+            text = re.sub(r'"\s*\n\s*"', '', lesen('tools/metal/bridge', endung=datei))
+            zeilen = [z.replace('%d', '3').encode() for z in re.findall(r'"(winmac_metal: WINMAC_M4_NEW_QUEUE: macOS [^"]*)"', text)]
+            self.assertEqual([m and (m[1], m[2]) for m in map(wache.NEUE_SCHLANGE.search, zeilen) if m], [(schlange, b'3')], datei)
+            self.assertGreater(len(zeilen), 1, datei)
+
     def test_jeder_kartenfehler_kommt_an(self):
         """Scheitert Arbeit an der Grafikkarte, steht es im Protokoll, sonst merken Notbremse und Wache nichts davon, und das Bild bleibt einfach stehen.
         Geprueft wird jede Stelle der Bruecke, an der sie Arbeit abgibt."""

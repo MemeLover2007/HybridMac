@@ -504,7 +504,7 @@ def zusammenfassung(run, orte, d, notiz):
                     seconds_under_pressure=sum(z['pressure'] not in ('1', '-1') for z in ram)),
         thermal_max=max((int(z['thermal']) for z in ram), default=0), power=dict(start=start.get('strom') or {}, end=end.get('strom') or {}),
         other_programs=ohne_namen(start.get('fremdlast')), chip_shared=mitrechner.ergebnis(tafel(run/'karte.tsv'), start.get('monotonic_ns') or 0),
-        earlier=bisher(run, orte), guard=dict(confirmed=bool(p.get('schutz')), longest_gap_s=w.get('laengste_pause_s'), finished_buffers=w.get('auftraege'), dropouts_survived=w.get('weiter', 0), restarts=neustarts(start, end), without_rays=bool(w.get('ohne_strahlen')), at_the_end=bool(w.get('zuletzt')),
+        earlier=bisher(run, orte), guard=dict(confirmed=bool(p.get('schutz')), longest_gap_s=w.get('laengste_pause_s'), finished_buffers=w.get('auftraege'), dropouts_survived=w.get('weiter', 0), restarts=neustarts(start, end), without_rays=bool(w.get('ohne_strahlen')), new_queues=w.get('schlangen') or {}, at_the_end=bool(w.get('zuletzt')),
                    step=angaben.get('vorsicht'), trial=angaben.get('versuch') or ''),
         trial_result=d.get('vergleich') or {}, went_on=p.get('fallen', 0),
         messages=[dict(count=n, text=t) for t, n in d['meldungen'].most_common(40)], switches=schalter)
@@ -569,6 +569,7 @@ def als_text(s):
             s['guard']['dropouts_survived'], 'the last one right before the game was quit' if s['guard'].get('at_the_end') else 'the game went on', ', from one on without ray tracing' if s['guard'].get('without_rays') else ''))
     if s.get('went_on'):
         z.append('Went on    after %d error%s of the game itself that would have ended it (WINMAC_TRAP_RETURNS)' % (s['went_on'], 's'*(s['went_on'] != 1)))
+    z += ['Queues     '+x for x in [bericht.schlangen_text(s)] if x]
     z += ['GPU errors '+x for x in [bericht.fehler_text(s)] if x]
     z += verloren.zeilen(s.get('lost_orders'))
     z += ['Restarts   '+x for x in [bericht.neustarts_text(s)] if x]

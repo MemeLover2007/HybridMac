@@ -757,8 +757,10 @@ class Weiter(Basis):
         self.assertEqual((code, self.art(zeilen, 'end'), self.art(zeilen, 'hang')), (0, ['The game has ended.'], []), zeilen)
         self.assertEqual([(z.split(' in this session')[0], 'without ray tracing' in z) for z in self.art(zeilen, 'dropout')], [('It dropped out 2 times', True)])
         w = json.loads((run/'Ende.json').read_text())['wache']
-        self.assertEqual((w['weiter'], w['ohne_strahlen'], w['haenger']), (2, True, None))
-        self.assertIn('Dropouts   2 of the graphics chip, the game went on, from one on without ray tracing', json.loads(self.rufen('logs', 'pack', '--json')[1])['summary'])
+        self.assertEqual((w['weiter'], w['ohne_strahlen'], w['schlangen'], w['haenger']), (2, True, {'second': 1}, None))
+        text = json.loads(self.rufen('logs', 'pack', '--json')[1])['summary']
+        self.assertIn('Dropouts   2 of the graphics chip, the game went on, from one on without ray tracing', text)
+        self.assertIn('Queues     macOS did nothing more of the second queue of the graphics chip, so a new one took its place', text)
 
     def test_beendet_bevor_die_bruecke_urteilt(self):
         """Der Mensch beendet das Spiel in der ersten Sekunde nach einem Aussetzer: Dann hat nicht der Schutz es geschlossen, und das steht auch nicht da. Gesperrt bleibt es

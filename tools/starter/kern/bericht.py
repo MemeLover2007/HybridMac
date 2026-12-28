@@ -368,6 +368,13 @@ def neustarts_text(s):
     return '%d of the graphics chip meanwhile, counted by macOS, other programs included' % n if n else ''
 
 
+def schlangen_text(s):
+    """Macht macOS nach einem Fehler mit einer Schlange der Karte nichts mehr, nimmt die Bruecke eine neue (WINMAC_M4_NEW_QUEUE). Leer, wenn das nicht vorkam."""
+    n = s['guard'].get('new_queues') or {}
+    return 'macOS did nothing more of %s of the graphics chip, so a new one took its place' % ' and '.join(
+        'the %s queue%s' % (q, ' (%d times)' % k if k > 1 else '') for q, k in n.items()) if n else ''
+
+
 def fehler_text(s):
     """Wie viele Auftraege die Grafikkarte mit einem Fehler beendet hat, und warum: '983 (submissions ignored 981, hang 2)'. Leer, wenn keinen. Aeltere Logs nennen keinen Grund."""
     n, warum = s.get('gpu_errors') or 0, s.get('gpu_error_reasons') or {}
@@ -434,6 +441,7 @@ def eckdaten(s):
          *['Hang       '+auf_englisch(s['hang'])]*bool(s['hang']),
          *['Dropouts   %d of the graphics chip%s%s' % (n, ', the last one right before the game was quit' if g.get('at_the_end') else '',
                                                       ', from one on without ray tracing' if g.get('without_rays') else '')]*bool(n),
+         *['Queues     '+x for x in [schlangen_text(s)] if x],
          *['GPU errors '+x for x in [fehler_text(s)] if x],
          *verloren.zeilen(s.get('lost_orders')),
          *['Restarts   '+x for x in [neustarts_text(s)] if x],

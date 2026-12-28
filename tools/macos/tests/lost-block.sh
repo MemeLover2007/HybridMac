@@ -79,6 +79,11 @@ static void tr_back(u64 submission, int lost, long reason, double begun, double 
 static void (^within)(void);                                   // happens in the middle of a report
 static void m4_return_pair(id al, id cb) { (void)al; (void)cb; if (within) within(); }
 static u64 finished;                                           // the number that counts as finished
+// ray-queue.h (new-queue.sh): only that it hears of a report that comes after all
+static int after_all;
+static void nx_block(int place, u64 value, id order, id scratch, int marks) { (void)place; (void)value; (void)order; (void)scratch; (void)marks; }
+static void nx_look(u64 t) { (void)t; }
+static void nx_back(u64 value, u64 submission, int error) { (void)value; (void)submission; (void)error; after_all++; }
 static void m4_note_completed_serial(u64 serial) { if (serial > finished) finished = serial; }
 OBJC
     sed -n '/^\/\/ ---- begin schlange_kopf/,/^\/\/ ---- end schlange_kopf/p; /^\/\/ ---- begin verlorener block/,/^\/\/ ---- end verlorener block/p' "$bridge"
@@ -170,8 +175,9 @@ int main(void)
     int b = block();
     assert(nq_b[0].offen == 1 && nq_b[0].wert == 2);
     back(end(), nil);
+    const int came = after_all;
     back(a, nil);
-    assert(finished == 1 && cb_inflight == 1 && open_blocks() == 1);
+    assert(finished == 1 && cb_inflight == 1 && open_blocks() == 1 && after_all == came + 1);
     signal_nach(2);
     back(b, nil);
     assert(finished == 2 && !cb_inflight && !set_aside());

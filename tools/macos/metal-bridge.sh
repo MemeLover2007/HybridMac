@@ -1866,6 +1866,10 @@ static void nq_haupt_wartet(void) API_AVAILABLE(macos(26.0))
     nq_z_warte++;
 }
 // ---- end schlange_kopf.inc.m ----
+// ray-queue.h: when macOS begins nothing more of the second queue. What a block has in it, the watcher's look, and a report that comes after all.
+static void nx_block(int place, u64 value, id order, id scratch, int marks);
+static void nx_look(u64 t);
+static void nx_back(u64 value, u64 submission, int error);
 #include "ray-start.h"
 // ---- begin neben_kopf.inc.m (agenten/strahlen/patch/neben.py) ----
 // WINMAC_M4_RT_NEBEN (default 0): see neben.inc.m. Here: its fence, its switch, and which programs trace no rays.
@@ -14875,6 +14879,7 @@ static void *hf_waechter(void *arg)
         usleep(250000);
         if (hf_blick(&s, now_ns(), hw_uhr(), hf_auslastung)) _exit(97);
         nq_nachsehen(now_ns());
+        nx_look(now_ns());
         atomic_fetch_add(&hf_takt, 1);
     }
     return NULL;
@@ -15068,6 +15073,7 @@ static void m4_commit_cb(id<MTL4CommandAllocator> al, id<MTL4CommandBuffer> cb, 
         tm_zeit(is_final ? '4' : 'i', tm_n, tm_ab, fb.GPUStartTime, fb.GPUEndTime, now_ns(), !fb.error, fb.error);
         al_part_over(al_which, fb.GPUStartTime, fb.GPUEndTime, !fb.error);
         if (!nq_block || nq_kommt(nq_block - 1, nq_wert)) m4_cb_inflight_dec();
+        else nx_back(nq_wert, teil_von, fb.error != nil);
         atomic_store(&cb_last_done_ns, now_ns());
         (void)keep_scratch;
         (void)keep_tlab;
@@ -15327,6 +15333,7 @@ static void nq_block_ab(id<MTL4CommandAllocator> al, id<MTL4CommandBuffer> cb, i
                         NSMutableArray *keep_arr, int prof_slot, int bb_slot) API_AVAILABLE(macos(26.0))
 {
     const int p = nq_schalter() == 1 && !nq_hier ? nq_platz(last_serial + 1, nq_nach_n + 1) : -1;
+    nx_block(p, nq_nach_n + 1, cb, keep_rt, prof_slot);
     nq_z_block++;
     if (p < 0) {
         nq_haupt_wartet();
@@ -15432,6 +15439,7 @@ static void ra_takt(void)
 }
 // ---- end rang.inc.m ----
 #include "new-queue.h"
+#include "ray-queue.h"
 static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26.0))
 {
     m4_pin_submit_qos();
@@ -15441,6 +15449,7 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
         const int stats_on = m4_stats_on();
         pthread_mutex_lock(&submit_lock);
         nh_look(last_serial + 1);
+        nx_swap(last_serial + 1);
         id<MTL4CommandAllocator> m4_al = nil;
         id<MTL4CommandBuffer> m4_cb = nil;
         m4_acquire_pair(&m4_al, &m4_cb);
@@ -15998,6 +16007,10 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
             m4_acquire_pair(&m4_al, &m4_cb); \
             [m4_cb beginCommandBufferWithAllocator:m4_al]; \
         } while (0)
+        // A block holds the structures that it writes and copies from until it is reported (ray-queue.h): should its queue stop, their memory is not given to others.
+#define NX_KEEP(structure) do { \
+            if (nq_im && hg_instead) { if (!cb_retain) cb_retain = [NSMutableArray new]; [cb_retain addObject:OBJ(structure)]; } \
+        } while (0)
         // Cuts the main queue here, if its open command buffer holds anything.
 #define NQ_TEILEN() do { \
             if (bb.n_render || bb.n_comp_enc || cb_had_fsr4) { \
@@ -16071,6 +16084,7 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
         if (rt_scratch_bytes) {
             static u64 m4_rt_serial[16];
             static __strong id<MTLBuffer> m4_rt_buf[16];
+            nx_ring(m4_rt_buf, 16);
             const u64 scratch_most = m4_rt_scratch_most_bytes();
             static int force_sa = -1;
             if (force_sa < 0) { const char *e = getenv("WINMAC_TEST_FORCE_RT_SCRATCH_STANDALONE"); force_sa = (e && e[0] && strcmp(e, "0") != 0) ? 1 : 0; }
@@ -18665,6 +18679,7 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
                 }
                 if ((m4_c_dirty & ~MTLStageAccelerationStructure) || as_haz) M4_C_BARRIER(MTLStageAccelerationStructure);
                 if (m4_as_seen_n < 256) m4_as_seen[m4_as_seen_n++] = o[0];
+                NX_KEEP(o[0]);
                 MTL4PrimitiveAccelerationStructureDescriptor *bd = rt_bottom_m4(nb_g ? nb_g : o + 5, o[3], o[1], nb_g ? 0 : o[4], fast_submit);
                 MTL4BufferRange srange = MTL4BufferRangeMake((rt_scratch_gpu ? rt_scratch_gpu : rt_scratch.gpuAddress) + rt_at, rt_need);
                 if ((o[1] & 0x100) && !(nb_g && nb_l.voll)) {
@@ -18703,6 +18718,8 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
                 if (leer) m4_ensure_resident(rt_null);
                 MTL4AccelerationStructureDescriptor *td = rt_top_m4(o[3], o[4], leer ? (u64)(uintptr_t)(__bridge void *)rt_null : o[5], leer ? 0 : o[6], o[7], o[1], fast_submit, rt_v6);
                 [ce4 buildAccelerationStructure:OBJ(o[0]) descriptor:td scratchBuffer:MTL4BufferRangeMake((rt_scratch_gpu ? rt_scratch_gpu : rt_scratch.gpuAddress) + rt_at, rt_need)];
+                NX_KEEP(o[0]);
+                if (nq_im) nx_top(OBJ(o[0]), OBJ(o[3]), o[4], o[7], o[1], rt_need);
                 if (m4_as_tlas_src_n <= 32) {
                     u64 srcs[2] = { o[3], o[5] };
                     for (int si = 0; si < 2; si++) {
@@ -19086,6 +19103,7 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
                 if (m4_as_read_n < 256) m4_as_read[m4_as_read_n++] = o[1];
                 if (o[2]) [ce4 copyAndCompactAccelerationStructure:OBJ(o[1]) toAccelerationStructure:OBJ(o[0])];
                 else [ce4 copyAccelerationStructure:OBJ(o[1]) toAccelerationStructure:OBJ(o[0])];
+                NX_KEEP(o[0]); NX_KEEP(o[1]);
                 m4_as_blas_dirty = 1;
                 bb.n_as_cp++;
                 if (prof_slot >= 0) { prof_c_ops++; prof_c_as_cp++; }

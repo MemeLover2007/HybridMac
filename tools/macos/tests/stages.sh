@@ -237,6 +237,8 @@ int main(int argc, char **argv)
     struct init_args i = { ABI, 0, (u64)(uintptr_t)&completion, (u64)(uintptr_t)&errors, (u64)(uintptr_t)&gpu_ns };
     init(&i);
     if (!i.ok || !metal4_active()) { printf("skipped: no Metal 4 here (%s)\n", i.err); return 77; }
+    // Everything below goes by what the bridge says, so it has to say what it was told.
+    if (m4_tbdr_overlap_on() != atoi(getenv("WINMAC_METAL4_TBDR_OVERLAP") ?: "0")) { printf("the bridge does not go by WINMAC_METAL4_TBDR_OVERLAP\n"); return 1; }
     show = getenv("STAGES_TRACE") != NULL;
     const MTLResourceOptions how = MTLResourceStorageModeShared | MTLResourceHazardTrackingModeUntracked;
     some = [device newBufferWithLength:65536 options:how]; told_by = [device newBufferWithLength:256 options:how]; corners = [device newBufferWithLength:256 options:how]; indices = [device newBufferWithLength:256 options:how];

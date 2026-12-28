@@ -3,7 +3,7 @@
 #
 # First the bridge's own program that looks at such numbers (CLAMP_SOURCE), both kernels of it, with thousands of made-up records against a sum of the same on the processor: a draw without a whole
 # primitive and one that is left out for the budget have 0 vertices and 0 instances, everything else is as it always was, and the first bytes hold the most that was told. Then a few small draws
-# through the real submit, by Metal 4 and by Metal 3: how often the vertex program ran, and the line in the log. All of it again with WINMAC_METAL_WHOLE_PRIMITIVES=0, and the first part
+# through the real submit, by Metal 4 and by Metal 3: how often the vertex program ran, which direct ones Metal got, and the line in the log. All of it again with WINMAC_METAL_WHOLE_PRIMITIVES=0, and the first part
 # with WINMAC_METAL_DIRECT_INDIRECT_COMPUTE=3, whose limit has these bytes for itself.
 set -eu
 root="$(cd "$(dirname "$0")/../../.." && pwd)"
@@ -132,6 +132,24 @@ static int programs(int limit, int rounds)
 }
 
 // ---- small draws through the real submit ----
+// Whether Metal gets a draw at all: a GPU may run no vertex program for one without a whole primitive (an M5 Pro does not), and then nothing else tells.
+static int handed, less;                                // direct draws that Metal got, and those of them that have no whole primitive
+static void got(MTLPrimitiveType p, NSUInteger n) { handed++; less += n < (p == MTLPrimitiveTypePoint ? 1 : p <= MTLPrimitiveTypeLineStrip ? 2 : 3); }
+static void count_draws(id encoder, SEL indexed)
+{
+    const Class c = object_getClass(encoder);
+    const SEL plain = @selector(drawPrimitives:vertexStart:vertexCount:instanceCount:baseInstance:);
+    Method m = class_getInstanceMethod(c, plain);
+    IMP was = method_getImplementation(m);
+    IMP now = imp_implementationWithBlock(^(id e, MTLPrimitiveType p, NSUInteger a, NSUInteger n, NSUInteger i, NSUInteger b) {
+        got(p, n); ((void (*)(id, SEL, MTLPrimitiveType, NSUInteger, NSUInteger, NSUInteger, NSUInteger))was)(e, plain, p, a, n, i, b); });
+    if (!class_addMethod(c, plain, now, method_getTypeEncoding(m))) method_setImplementation(m, now);
+    m = class_getInstanceMethod(c, indexed);            // the buffer is an object or an address, and behind it comes an offset or a length: a word each
+    was = method_getImplementation(m);
+    now = imp_implementationWithBlock(^(id e, MTLPrimitiveType p, NSUInteger n, MTLIndexType t, void *buffer, NSUInteger x, NSUInteger i, NSInteger v, NSUInteger b) {
+        got(p, n); ((void (*)(id, SEL, MTLPrimitiveType, NSUInteger, MTLIndexType, void *, NSUInteger, NSUInteger, NSInteger, NSUInteger))was)(e, indexed, p, n, t, buffer, x, i, v, b); });
+    if (!class_addMethod(c, indexed, now, method_getTypeEncoding(m))) method_setImplementation(m, now);
+}
 static u64 words[4096], n_words;
 static u64 handle(id o) { return (u64)(uintptr_t)(__bridge void *)o; }
 static void word(u64 kind, int n, const u64 *o) { words[n_words++] = kind | (u64)(n + 1) << 16; for (int i = 0; i < n; i++) words[n_words++] = o[i]; }
@@ -156,6 +174,22 @@ static int draws(void)
     for (id<MTLAllocation> a in @[ ran, told, indices, target ]) make_resident(a);
     memset(ran.contents, 0, ran.length);
     for (int i = 0; i < 32; i++) ((uint16_t *)indices.contents)[i] = (uint16_t)i;
+    if (@available(macOS 26.0, *)) if (metal4_active()) {
+        id<MTL4CommandBuffer> cb = [device newCommandBuffer];
+        [cb beginCommandBufferWithAllocator:[device newCommandAllocator]];
+        MTL4RenderPassDescriptor *p = [MTL4RenderPassDescriptor new];
+        p.colorAttachments[0].texture = target;
+        id<MTL4RenderCommandEncoder> look = [cb renderCommandEncoderWithDescriptor:p];
+        count_draws(look, @selector(drawIndexedPrimitives:indexCount:indexType:indexBuffer:indexBufferLength:instanceCount:baseVertex:baseInstance:));
+        [look endEncoding]; [cb endCommandBuffer];
+    }
+    if (!metal4_active()) {
+        MTLRenderPassDescriptor *p = [MTLRenderPassDescriptor new];
+        p.colorAttachments[0].texture = target;
+        id<MTLRenderCommandEncoder> look = [[queue commandBuffer] renderCommandEncoderWithDescriptor:p];
+        count_draws(look, @selector(drawIndexedPrimitives:indexCount:indexType:indexBuffer:indexBufferOffset:instanceCount:baseVertex:baseInstance:));
+        [look endEncoding];
+    }
     static u64 args[4 * 25];
     u64 pass[52] = { handle(target), 0, 0, 0, 0 };
     pass[48] = pass[49] = 16; pass[50] = pass[51] = 1;
@@ -184,6 +218,7 @@ static int draws(void)
         wait_serial(&wait);
         if (wait.done < serial || atomic_load(&errors)) { printf("the GPU did not finish, or reported an error\n"); return 2; }
     }
+    if (handed != (dt_on() ? 28 : 50) || less != (dt_on() ? 0 : 22)) { printf("Metal got %d of the 50 direct draws, %d of them without a whole primitive\n", handed, less); return 1; }
     int ran_whole = 0, ran_less = 0;
     for (int i = 0; i < 4 * 25; i++) {
         const uint32_t n = (uint32_t)i % 5, primitive = (uint32_t)i / 5 % 5, times = ((uint32_t *)ran.contents)[i];

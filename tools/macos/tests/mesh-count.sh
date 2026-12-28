@@ -101,6 +101,7 @@ int main(int argc, char **argv)
     struct init_args i = { ABI, 0, (u64)(uintptr_t)&completion, (u64)(uintptr_t)&errors, (u64)(uintptr_t)&gpu_ns };
     init(&i);
     if (!i.ok || !metal4_active()) { printf("skipped: no Metal 4 here (%s)\n", i.err); return 77; }
+    if (mc_on() == off) { printf("the bridge does not go by WINMAC_M4_MESH_OWN_COUNT\n"); return 1; }
     const MTLResourceOptions how = MTLResourceStorageModeShared | MTLResourceHazardTrackingModeUntracked;
     run = [device newBufferWithLength:4 * 256 options:how];
     records = [device newBufferWithLength:16 * 256 options:how];

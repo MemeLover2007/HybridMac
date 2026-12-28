@@ -64,7 +64,7 @@ VORHER = 'refs/hybridmac/before'                        # der Stand vor dem letz
 ABLAGE = 'aus/zurueck'                                   # hier liegt bereit, was beim Rueckweg an seinen Platz kommt. Im Projektordner, also auf derselben Platte
 TEIL = 'tools'                                          # was beim Oeffnen und beim Starten laeuft, liegt alles darin. Es kommt beim Rueckweg zuletzt, in einem Zug
 WEG = '.left'                                           # so endet der Ordner einer Fassung, von der jemand zurueckgegangen ist. Setup nimmt ihn beim Update wieder
-FRUEHERE = 5                                            # so viele fruehere Versionen bietet "Go back" an
+FRUEHERE = 5                                            # so viele fruehere Versionen bietet "Go back" an, und so viele bleiben nach einem Update gebaut hier
 BAUBAR_AB = '2026-12-27-001'                            # ein Setup von davor kennt nicht alles, was heute in nur-lokal liegt, und schriebe es beim Bauen um. Darum
 ZU_ALT = "Some older versions are not offered: their Setup does not know all of today's files."      # gibt es die davor nur, solange sie hier noch gebaut liegen
 UNLESBAR = (OSError, ValueError, LookupError, TypeError, AttributeError, RecursionError, sp.SubprocessError)      # changes.json fehlt, oder es steht etwas Unerwartetes darin
@@ -642,12 +642,28 @@ def vollenden(orte, repo, kennung, ja=False):
         fenster = ' Please quit and reopen HybridMac.' if code == 0 else ' The window could not be rebuilt, the old one keeps working.'
         if code or letzte[:-1]:
             melden('note', ' '.join(letzte[:-1]) if code == 0 else fenster.strip()[:-1]+': '+(letzte[-1] if letzte else ''))
-    return umschalten(orte, kennung, ja, repo, fenster)
+    code = umschalten(orte, kennung, ja, repo, fenster)
+    if code == 0:
+        aufraeumen(orte, repo)
+    return code
 
 
 def aelter(repo, a, b):
     """Steckt der Commit `a` schon ganz in `b`? Nein auch, wenn git einen von beiden nicht kennt"""
     return git('rev-list', '--count', '%s..%s' % (b, a), '--', ort=repo, ok=(0, 128)) == '0'
+
+
+def aufraeumen(orte, repo):
+    """Nach einem Update: Gebaut bleiben die Fassung in Benutzung und die, zu denen "Go back" fuehrt. Die aelteren nimmt Setup weg, jede hat rund 200 MB. Es bleibt
+    auch, was sich nicht genau so noch einmal bauen liesse: mit eigenen Aenderungen, aus einem Commit, der nicht zu diesem Stand gehoert, oder noch mit Classic.
+    Klappt es nicht, ist das Update trotzdem fertig"""
+    with ungestoert(), contextlib.suppress(RuntimeError, *UNLESBAR):
+        liste = [x['id'] for x in fruehere(orte, repo)[0]]
+        for p in sorted((orte.ordner/'fassungen').glob('*/fassung.json')) if len(liste) == FRUEHERE else ():
+            k = p.parent.name[:-len(WEG)] if p.parent.name.endswith(WEG) else p.parent.name
+            if KENNUNG.fullmatch(k) and k not in (aktuelle(orte), *liste) and aelter(repo, k, 'HEAD'):
+                if not json.loads(p.read_text(encoding='utf-8')).get('klassisch'):
+                    einrichten(repo, orte, 'remove', p.parent.name)
 
 
 def nehmen(orte, repo, kennung, ja=False):

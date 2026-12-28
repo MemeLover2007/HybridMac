@@ -95,7 +95,8 @@ Everything lives outside this repository, so nothing of Apple, CodeWeavers or a 
 
 Each version has its own folder, named after its commit. `build` makes a new one and leaves the one in use alone, `switch` only changes
 `pfade.json`, and the old version and its Wine stay until you `remove` it. An update uses `build` too. If it built the ray tracing programs again,
-they wait in `nur-lokal/ersatz.neu` until `switch` puts them in the place of the old ones, so an update that stops halfway changes nothing.
+they wait in `nur-lokal/ersatz.neu` until `switch` puts them in the place of the old ones, so an update that stops halfway changes nothing. When it is
+done, it removes the versions that are older than the last five. Those with changes of your own or with Classic in them stay.
 
 `switch` changes only the program. To get everything back as it was in one of the last five versions, with the source and the window, use **Go back to
 previous version…** in the window or `tools/update/update.py versions` and `back`. If that version is not built any more, its own Setup builds it first. The

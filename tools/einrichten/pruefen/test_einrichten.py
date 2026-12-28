@@ -189,6 +189,16 @@ class Einrichten(unittest.TestCase):
         da = sorted(str(p.relative_to(self.o)) for d in ('fassungen', 'wine', 'wine-arm', 'prefix') for p in (self.o/d).iterdir())
         self.assertEqual(da, ['fassungen/bb', 'prefix/hybrid-beide', 'prefix/klassisch-neu', 'wine-arm/beide', 'wine/neu'])
 
+    def test_entfernen_bricht_ab(self):
+        """Faellt dabei der Strom aus, gilt sie nicht mehr als fertig gebaut, und Setup raeumt den Rest beim naechsten Mal weg"""
+        self.fassung('a', '11')
+        self.fassung('bb', '11')
+        self.ruf('switch', 'bb')
+        with mock.patch.object(e.shutil, 'rmtree', side_effect=OSError(5, 'x')):
+            self.assertEqual(self.ruf('remove', 'a')[0], 1)
+        self.assertEqual([x['id'] for x in e.fassungen(e.Mac())], ['bb'])
+        self.assertEqual([p.name for p in (self.o/'fassungen').iterdir() if p.name != 'bb'], ['a.wird'])
+
     def test_von_frueher_auf_neu_und_zurueck(self):
         """Eine neue Fassung hat kein Classic mehr, also faellt es aus pfade.json heraus. Zurueck auf die alte geht es weiter wie bisher, und wird sie geloescht,
         gehen ihr Wine und ihr Profil mit"""

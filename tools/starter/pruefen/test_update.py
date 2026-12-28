@@ -46,6 +46,10 @@ if sys.argv[1] == 'umschalten':
     (heim/'pfade.json').write_text(json.dumps(pfade))
     print(json.dumps(dict(v=1, art='done', text='switched', shaders_again=False)))
     sys.exit()
+if sys.argv[1] == 'remove':
+    shutil.rmtree(heim/'fassungen'/sys.argv[2])
+    print(json.dumps(dict(v=1, art='done', text='deleted', id=sys.argv[2])))
+    sys.exit()
 commit = subprocess.run(['/usr/bin/git', 'rev-parse', 'HEAD'], cwd=hier, capture_output=True, text=True).stdout.strip()[:12]
 f = heim/'fassungen'/commit
 if f.with_name(commit+'.left').is_dir():
@@ -1536,6 +1540,29 @@ class Fruehere(Basis):
             self.assertEqual(self.zeilen('id', 'cost', 'shaders_again'), [('2026-12-29', 'Built first', False), ('2026-12-28', 'On this Mac + Make native', True), ('2026-12-27', 'Built first + Make native', True)])
             self.assertEqual(self.zeilen('note')[1], 'Your settings and saves stay. Click "Make native" afterwards: the shaders have to be prepared again, about 25 minutes on this Mac.')
 
+    def test_nach_einem_update_bleiben_die_letzten_fuenf(self):
+        """Und die laufende. Was sich nicht genau so wieder bauen liesse, bleibt auch: mit eigenen Aenderungen, mit Classic, aus einem fremden Commit"""
+        self.veroeffentlichen('2026-12-27', '2026-12-28', '2026-12-29', '2026-12-30', '2026-12-31')
+        eigen, fremd, dazwischen = self.war['2026-12-27']+'-abcdef', 'f'*12, git(self.repo, 'rev-parse', '--short=12', self.war['2026-12-28']+'~1')
+        self.gebaut(eigen, benutzt=False)
+        self.gebaut(fremd, benutzt=False)
+        self.gebaut(dazwischen, benutzt=False)
+        self.gebaut(git(self.repo, 'rev-parse', '--short=12', self.war['2026-12-27']+'~1'), benutzt=False, klassisch=True)
+        da = lambda: {p.name for p in (self.w/'heim/fassungen').iterdir()}
+        vorher = da()
+        update.aufraeumen(self.orte, self.repo)
+        self.assertEqual(da(), vorher)                                      # erst vier fruehere
+        self.veroeffentlichen('2027-01-01')
+        update.aufraeumen(self.orte, self.repo)
+        self.assertEqual(vorher-da(), {dazwischen})                         # jetzt sind es fuenf, und dieser Stand gehoert nicht dazu
+        self.veroeffentlichen('2027-01-02', '2027-01-03')
+        (self.w/'heim/fassungen'/self.war['2026-12-28']).rename(self.w/'heim/fassungen'/(self.war['2026-12-28']+'.left'))
+        with mock.patch.object(update, 'einrichten', side_effect=ValueError('x')):
+            update.aufraeumen(self.orte, self.repo)                         # klappt es nicht, haelt es niemanden auf
+        update.aufraeumen(self.orte, self.repo)
+        self.assertEqual((self.zeilen('id'), {k for k, x in self.war.items() if x not in da()}), (['2027-01-02', '2027-01-01', '2026-12-31', '2026-12-30', '2026-12-29'], {'2026-12-27', '2026-12-28'}))
+        self.assertEqual((set(self.zeilen('cost')), eigen in da(), fremd in da(), len(da())), ({'On this Mac'}, True, True, 9))
+
     def test_eine_aeltere_ist_keine_neue(self):
         """Das Fenster bietet die zuletzt gebaute als "Use the new version" an. Wurde sie nur fuer den Rueckweg gebaut, und dann ging etwas schief, ist sie das nicht"""
         self.veroeffentlichen('2026-12-27', '2026-12-28', '2026-12-29')
@@ -1697,6 +1724,12 @@ class Auswahl(MitZweiUpdates):
         self.assertEqual(update.einbauen(self.orte, repo=self.repo), 0, self.sagt)
         self.assertEqual(((self.repo/'oben').read_text(), self.wahl(), set(self.wahl('cost')), suchen(120)),
                          ('6', ['2026-12-29', '2026-12-28-3', '2026-12-28-2', '2026-12-28'], {'On this Mac'}, ('current', False)))
+
+    def test_aufgeraeumt_wird_erst_wenn_die_neue_laeuft(self):
+        with mock.patch.object(update, 'aufraeumen') as weg:
+            self.neue_version(6, baustoff='gut key2')
+            self.assertEqual((update.einbauen(self.orte, repo=self.repo), weg.call_count), (4, 0))      # "Later": Es fragt erst wegen der Shader
+            self.assertEqual((update.einbauen(self.orte, ja=True, repo=self.repo), weg.call_count), (0, 1))
 
 
 def bekannt(commit):

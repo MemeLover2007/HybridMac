@@ -169,9 +169,8 @@ class MitLauf(unittest.TestCase):
         q = (HIER.parents[2]/'tools/macos/patches-arm64/80-sound.patch').read_text(encoding='utf-8')
         q = q[q.index('"winmac_ton zeit='):]
         vorn, hinten = ''.join(re.findall(r'"(.*?)"', q[:q.index(',\n')])).split(' | gesamt ')
-        werte = dict(zeit=zeit, strom=strom, sek='%.2f' % sek, holen=geholt, takte=geholt, geraet=81, **mehr)
-        fuell = lambda t, w: re.sub(r'(\w+)=%[.\d]*l?[sudf](/%lu)?', lambda m: '%s=%s' % (m[1], w.get(m[1], 0)), t)
-        z = fuell(vorn, werte)+' | gesamt '+fuell(hinten, dict(sek=round(sek if gesamt is None else gesamt))).replace('%s\\n', ' ENDE'*ende)
+        fuell = lambda t, w: re.sub(r'(\w+)=(%[.\d]*l?[sudf])(/%lu)?', lambda m: m[1]+'='+m[2] % w.get(m[1], 0)+'/0'*bool(m[3]), t)
+        z = fuell(vorn, dict(zeit=zeit, strom=strom, sek=sek, holen=geholt, takte=geholt, geraet=81, **mehr))+' | gesamt '+fuell(hinten, dict(sek=sek if gesamt is None else gesamt)).replace('%s\\n', ' ENDE'*ende)
         self.assertNotIn('%', z)
         return z
 
@@ -869,9 +868,9 @@ class Teilen(MitLauf):
         bild = lambda zeit, text: uhr(zeit, 'winmac_hle::modules::sound_picture: sound and picture: '+text)
         nach = lambda zeit, s, p, t: bild(zeit, "1.05 s: 63 frames in 63 steps, longest 17 ms, the picture's clock 1.05 s; 197 of 197 blocks, the sound's clock 1.05 s, 30 packets a block; %.1f s after it: picture %+.2f s, sound %+.2f s" % (s, p, t))
         gut = [uhr('10:20:00'), self.AUF % 1, uhr('10:20:01'), self.ton('10:20:05.110', 1, 5.01, 490, spielt=1), uhr('10:20:30'), self.ton('10:20:32.000', 1, 26.89, 2689, 32, True), self.AUF % 2,
-               uhr('10:20:33'), self.ton('10:20:37.050', 2, 5.01, 500), self.ton('10:22:40.000', 2, 5, 490, 128, luecken=3, leer_ms='24.50'), self.ton('10:22:45.000', 2, 5, 480, 133, luecken=1, leer_ms='11.25', zu_voll=7),
+               uhr('10:20:33'), self.ton('10:20:37.050', 2, 5.01, 500), self.ton('10:22:40.000', 2, 5, 490, 128, luecken=3, leer_ms=24.50), self.ton('10:22:45.000', 2, 5, 480, 133, luecken=1, leer_ms=11.25, zu_voll=7),
                bild('10:22:41', 'the pause ends after 17.5 s; the voices came back 2.90 s before the picture'), nach('10:22:42', 1.1, 0, 0), nach('10:22:51', 9.9, -.5, -.02), nach('10:22:52', 10.9, -2.16, -.53), nach('10:22:53', 12, -9, -9),
-               self.ton('10:22:51.500', 2, 5, 500, 140, luecken=1, leer_ms='11.25'), self.ton('10:23:30.000', 2, 5, 500, 178, luecken=1, leer_ms='11.25')]
+               self.ton('10:22:51.500', 2, 5, 500, 140, luecken=1, leer_ms=11.25), self.ton('10:23:30.000', 2, 5, 500, 178, luecken=1, leer_ms=11.25)]
         soll = ['', 'Sound output and pauses (UTC, as in game.log)', '  10:20:00  the game opened its sound output, first sound after 0.11 s', '  10:20:32  the game closed its sound output after 32 s (on its own)',
                 '  10:20:32  the game opened its sound output, first sound after 0.01 s',
                 '  10:22:41  a pause of 17.5 s ended; the voices came back 2.90 s before the picture; in the 11 s after it the mixer made 0.53 s of sound too little, the picture fell 1.63 s behind the sound, '
@@ -934,6 +933,12 @@ class Teilen(MitLauf):
         viele = saetze(*[bild('10:%02d:%02d' % (i//60, i % 60), 'the pause ends after %d.0 s in a loading screen' % i) for i in range(260)])
         self.assertEqual((len(viele), viele[0], viele[1], viele[-1]), (41, '220 earlier ones are left out here', '10:03:40  a pause of 220.0 s ended in a loading screen', '10:04:19  a pause of 259.0 s ended in a loading screen'))
         self.assertEqual((tonausgabe.zeilen(None), tonausgabe.zeilen({}), tonausgabe.Tonausgabe().ergebnis(), saetze(nach('10:00:10', 10.2, 0, 0))), ([], [], {}, []))
+        # Mehrere Faeden schreiben zugleich ins Log: Eine zerrissene Zeile haelt das Packen nicht auf, und was hineingeriet, steht nicht in der Zusammenfassung
+        ganz = [self.AUF % 1, self.ton('10:00:05.000', 1, 5, 500), bild('10:00:06', 'the pause ends after 9.0 s; the voices came back 0.10 s after the picture'), nach('10:00:16', 10.2, 0, -.3)]
+        for z in ganz:
+            for i in range(len(z)):
+                saetze(uhr('10:00:00'), *ganz[:3], z[:i]+'.0'+z[i:], z[:i]+' fremd '+z[i:], z[:i], z[i:], z.replace('48000', '0'))
+        self.assertEqual(saetze(bild('10:00:06', 'the pause ends after 9.0 s; the voi'+uhr('10:00:06', 'x: fremd'))), ['10:00:06  a pause of 9.0 s ended'])
         # So schreiben es das Programm und der Treiber
         q = (HIER.parents[2]/'crates/winmac-hle/src/modules/sound_picture.rs').read_text(encoding='utf-8')
         for teil in ('"sound and picture: {line}"', '"the pause ends after {long:.1} s"', '"the pause ends after {:.1} s in a loading screen"', '"no voice for {long:.1} s', '{since:.1} s after it: picture {picture:+.2} s, sound {sound:+.2} s"'):

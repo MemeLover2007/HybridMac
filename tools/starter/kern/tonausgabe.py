@@ -7,10 +7,11 @@ import datetime as dt
 import re
 
 TREIBER, BILD = b'winmac_ton', b'sound and picture: '
-STROM = re.compile(rb'winmac_ton strom=(\d+) (angelegt: (\d+) Hz.*? Takt (\d+) Bilder|holt keinen Ton mehr, neu gestartet: (-?\d+)|geparkt|wieder gebraucht)')
-STAND = re.compile(rb'winmac_ton zeit=(\d+):(\d+):([\d.]+) strom=(\d+) sek=([\d.]+) .*?luecken=(\d+) leer_ms=([\d.]+) .*?holen=(\d+) .*?zu_voll=(\d+) .*?wechsel=(\d+) .*?geraet=(\d+) \| gesamt sek=(\d+)(.*)')
-PAUSE = re.compile(rb'sound and picture: (the pause ends after|no voice for) ([\d.]+) s(.*)')
-DANACH = re.compile(rb' ([\d.]+) s after it: picture ([+-][\d.]+) s, sound ([+-][\d.]+) s')
+# Genau wie geschrieben: Mehrere Faeden schreiben ins Log, und eine zerrissene Zeile darf das Packen nicht aufhalten
+STROM = re.compile(rb'winmac_ton strom=(\d+) (angelegt: ([1-9]\d*) Hz.*? Takt (\d+) Bilder|holt keinen Ton mehr, neu gestartet: (-?\d+)|geparkt|wieder gebraucht)')
+STAND = re.compile(rb'winmac_ton zeit=(\d\d):(\d\d):(\d\d\.\d+) strom=(\d+) sek=(\d+\.\d+) .*?luecken=(\d+) leer_ms=(\d+\.\d+) .*?holen=(\d+) .*?zu_voll=(\d+) .*?wechsel=(\d+) .*?geraet=(\d+) \| gesamt sek=(\d+)(.*)')
+PAUSE = re.compile(rb'sound and picture: (the pause ends after|no voice for) (\d+\.\d+) s\b.*?(in a loading screen|the voices came back \d+\.\d+ s (?:before|after) the picture|the (?:voices are|picture is) back, [a-z ]+|$)', re.M)
+DANACH = re.compile(rb' (\d+\.\d+) s after it: picture ([+-]\d+\.\d+) s, sound ([+-]\d+\.\d+) s')
 TAG, GLEICH, SO_LANGE = 86400e3, 3000, 10      # ms, ms, s: So kurz nach einem Halt des Geraets schliesst das Spiel deswegen, und so lange nach einer Pause wird verglichen
 ZEILEN, MERKEN = 40, 200
 KOPF = 'Sound output and pauses (UTC, as in game.log)'
@@ -51,7 +52,7 @@ class Tonausgabe:
             return
         m = PAUSE.search(z)
         if m:
-            self.dazu(jetzt, 'pause', sure=m[1] != b'no voice for', s=float(m[2]), how=m[3].split(b';')[-1].decode('utf-8', 'replace').strip(), after_s=None, picture_s=None, sound_s=None, empty_ms=0.)
+            self.dazu(jetzt, 'pause', sure=m[1] != b'no voice for', s=float(m[2]), how=m[3].decode(), after_s=None, picture_s=None, sound_s=None, empty_ms=0.)
             return
         m = DANACH.search(z)
         if m:
@@ -100,7 +101,7 @@ def satz(x):
         return 'the sound device took no more sound'+(', starting it again failed (error %d)' % x['error'] if x['error'] else ' and was started again')
     if was != 'pause':
         return dict(device='the Mac had changed its sound device within the last %d s' % x.get('s', 0), parked='the game gave its sound output nothing any more, it was stopped', used='the game used its sound output again')[was]
-    z = ('a pause of %.1f s ended' if x['sure'] else 'no voice for %.1f s, a short pause or a cut of the game\'s own') % x['s']+('; ' if x['how'].startswith('the ') else ' ')+x['how']
+    z = ('a pause of %.1f s ended' if x['sure'] else 'no voice for %.1f s, a short pause or a cut of the game\'s own') % x['s']+('; ' if x['how'].startswith('the ') else ' '*bool(x['how']))+x['how']
     if x['after_s']:
         t, vor = x['sound_s'], x['picture_s']-x['sound_s']
         z += '; in the %.0f s after it the mixer made %s, %s%s' % (

@@ -403,7 +403,8 @@ DAVOR = {'WINMAC_M4_VIS_ALIAS': '2', 'WINMAC_DRAIN_BEFORE': ABGEBEN, 'WINMAC_MET
          SCHRITTE: 'fest,grenze,halb,licht,maske,netz,raute,spur', 'WINMAC_FSR4_WAYS': '',
          **dict.fromkeys(('WINMAC_METAL_ATOMIC_ROOM', 'WINMAC_HAIR_ATOMIC64', 'WINMAC_M4_HANDOFF_GATE', 'WINMAC_M4_WAKE', 'WINMAC_M4_ROW_WAIT', 'WINMAC_M4_COUNTS_CLEAR',
                           'WINMAC_M4_MARKS_AFTER_ERROR', 'WINMAC_SLOT_BULK', 'WINMAC_SLOT_LATE', 'WINMAC_CONSERVATIVE_RASTER', 'WINMAC_CLOUD_MOTION', 'WINMAC_WATER_FLOW',
-                          'WINMAC_METALFX_FG_DISPLAYS', 'WINMAC_METALFX_FG_MARKS', 'WINMAC_METALFX_FG_PACING'), '0')}
+                          'WINMAC_METALFX_FG_DISPLAYS', 'WINMAC_METALFX_FG_MARKS', 'WINMAC_METALFX_FG_PACING',
+                          'WINMAC_M4_MESH_OWN_COUNT', 'WINMAC_METAL_WHOLE_PRIMITIVES', 'WINMAC_METAL_ATOMIC_LAYERS', 'WINMAC_M4_LODBIAS'), '0')}
 VERSUCHE = {
     'wait': ({'WINMAC_DRAIN_BEFORE': WARTEN}, 'twice a frame the processor waits until the graphics chip has done everything it was given so far', 'about 1 ms a frame'),
     'no-wait': ({'WINMAC_DRAIN_BEFORE': ABGEBEN}, 'the processor does not wait for the graphics chip twice a frame', 'nothing, it saves about 1 ms a frame'),
@@ -434,7 +435,8 @@ NUR_FUER = {'mesh-passes': ((1007, 1008), 'M1 and M2', lambda exe: kennt(exe, 'W
             'atomic64': ((1008,), 'M2', lambda exe: not kennt(exe, 'the GPU family is below Apple9'))}
 # Was Bruecke, Programm und Werkstatt von selbst tun, wenn einer der Schalter aus VERSUCHE nicht in der Umgebung steht
 VON_SELBST = {SCHRITTE: '', 'WINMAC_M4_MESH_PASSES': '0', 'WINMAC_HAIR_ATOMIC64': '0', 'WINMAC_M4_ROW_WAIT': '1', 'WINMAC_M4_COUNTS_CLEAR': '1', 'WINMAC_M4_MARKS_AFTER_ERROR': '10',
-              'WINMAC_METALFX_FG_DISPLAYS': '1', 'WINMAC_METALFX_FG_MARKS': '1', 'WINMAC_METALFX_FG_PACING': '1'}
+              'WINMAC_METALFX_FG_DISPLAYS': '1', 'WINMAC_METALFX_FG_MARKS': '1', 'WINMAC_METALFX_FG_PACING': '1',
+              'WINMAC_M4_MESH_OWN_COUNT': '1', 'WINMAC_METAL_WHOLE_PRIMITIVES': '1', 'WINMAC_METAL_ATOMIC_LAYERS': '1', 'WINMAC_M4_LODBIAS': '0'}
 
 
 def versuch_datei(orte):

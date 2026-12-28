@@ -71,9 +71,11 @@ class Belege(unittest.TestCase):
         tuning = (REPO/'docs/tuning.md').read_text(encoding='utf-8')
         schalter = sorted({*u.KARTE, *u.SPEEDLOG, u.HANGORDNER, *(n for x in u.VERSUCHE.values() for n in x[0])})
         offen = [n for n in schalter if n not in text]
-        if offen == ['WINMAC_M4_MESH_PASSES']:      # die Seite des Programms dazu kommt aus einem anderen Zweig. Bis dahin sagt der Starter, dass es hier noch nicht geht (NUR_FUER)
-            print('nobody reads it yet, not checked: '+offen.pop())
-        self.assertEqual(offen, [])
+        spaeter = {'WINMAC_M4_MESH_PASSES', 'WINMAC_M4_MESH_OWN_COUNT', 'WINMAC_METAL_WHOLE_PRIMITIVES', 'WINMAC_METAL_ATOMIC_LAYERS'}.intersection(offen)      # was sie liest, kommt aus anderen Zweigen
+        if spaeter:
+            print('nobody reads them yet, not checked: '+', '.join(sorted(spaeter)))
+        self.assertEqual([n for n in offen if n not in spaeter], [])
+        self.assertIn('| `as-before` | %d of them,' % len(u.DAVOR), tuning)
         self.assertEqual([n for n in schalter if '`'+n not in tuning], [])
         beispiel = re.search(r'(?m)^\./Start\.command trial (\S+) +# or (.*)$', tuning)
         self.assertEqual(sorted([beispiel[1], *beispiel[2].split(', ')]), sorted(u.VERSUCHE))

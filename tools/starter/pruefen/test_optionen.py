@@ -1555,7 +1555,8 @@ class Werkstatt(unittest.TestCase):
         ganz, halb = ({'WINMAC_METAL4_TBDR_OVERLAP': w} for w in '01')
         davor = dict(schranken, **weiter, **tafeln, **gruppen, **halb, WINMAC_M4_SHADOW_OVERLAP='2', WINMAC_SHADER_STEPS_OFF='fest,grenze,halb,licht,maske,netz,raute,spur', WINMAC_FSR4_WAYS='',
                      **{'WINMAC_'+n: '0' for n in ('METAL_ATOMIC_ROOM', 'HAIR_ATOMIC64', 'M4_HANDOFF_GATE', 'M4_WAKE', 'M4_ROW_WAIT', 'M4_COUNTS_CLEAR', 'M4_MARKS_AFTER_ERROR', 'CLOUD_MOTION',
-                                                   'WATER_FLOW', 'CONSERVATIVE_RASTER', 'METALFX_FG_DISPLAYS', 'METALFX_FG_MARKS', 'METALFX_FG_PACING')})
+                                                   'WATER_FLOW', 'CONSERVATIVE_RASTER', 'METALFX_FG_DISPLAYS', 'METALFX_FG_MARKS', 'METALFX_FG_PACING',
+                                                   'M4_MESH_OWN_COUNT', 'METAL_WHOLE_PRIMITIVES', 'METAL_ATOMIC_LAYERS', 'M4_LODBIAS')})
         self.assertEqual({n: schalter for n, (schalter, _, _) in u.VERSUCHE.items()},
                          {'wait': warten, 'no-wait': weiter, 'wait-gpu': dict(weiter, WINMAC_M4_K_DRAIN_EVENT='1'), 'one-queue': {'WINMAC_M4_RT_QUEUE2': '0'},
                           'counts': gruppen, 'clean': dict(gruppen, **warten, WINMAC_M4_VIS_ALIAS='0', WINMAC_METAL_BUF_HEAP_MB='256', WINMAC_M4_RT_ECKEN='1'),
@@ -1590,7 +1591,7 @@ class Werkstatt(unittest.TestCase):
                     # bekommt erst seitdem, wer weniger als 24 GB hat
                     eigene = {n: w for n, w in schalter.items() if (familie == M3 or (n, w) != ('WINMAC_M4_VIS_ALIAS', '2')) and (strahlen == 'on' or n != 'WINMAC_M4_RT_ECKEN') and
                               n != 'WINMAC_FSR4_WAYS' and (n != 'WINMAC_METAL_ATOMIC_ROOM' or familie and familie < M5 and gb < 24) and
-                              ((n, w) != ('WINMAC_HAIR_ATOMIC64', '0') or n in dict(vorher[0]))}
+                              ((n, w) not in (('WINMAC_HAIR_ATOMIC64', '0'), ('WINMAC_M4_LODBIAS', '0')) or n in dict(vorher[0]))}      # 0 ist hier, was ohne den Schalter gilt
                     voll = versuch+(', but the shaders are not made for it yet' if 'WINMAC_SHADER_STEPS_OFF' in schalter else '')
                     sonst = {n: w for n, w in vorher[0] if versuch != 'as-before' or not n.startswith('WINMAC_HDR')}      # HDR und Anti-lag sind dann aus, gleich was gewaehlt ist
                     sonst.update({'WINMAC_ANTI_LAG': '0'} if versuch == 'as-before' else {})
@@ -1633,7 +1634,7 @@ class Werkstatt(unittest.TestCase):
 
     def test_wie_am_26_dezember(self):
         """"trial as-before" gibt der Karte auf jedem Mac, was sie in 2026-12-26-6 bekam. Die Summen kommen aus dem Starter jener Fassung (9921af4): je Mac vier Umgebungen, mit und ohne
-        Raytracing und Zwischenbilder. Was es damals nicht gab, steht auf 0. Sonst sind nur der Ton und eine Zeile fuer das Protokoll anders, und die Werkstatt laesst jeden Schritt weg, den es
+        Raytracing und Zwischenbilder. Was es damals nicht gab, steht auf 0. Sonst sind nur Ton, Sprache und eine Zeile fuer das Protokoll anders, und die Werkstatt laesst jeden Schritt weg, den es
         damals nicht gab. Was seitdem ohne Schalter repariert ist, bleibt"""
         neu = {n for n, w in u.DAVOR.items() if w == '0' and n != 'WINMAC_METAL_ATOMIC_ROOM'} | {'WINMAC_ANTI_LAG'}
         for name, soll in (('M1 16', 20906), ('M2 Max 32', 48151), ('M3 Pro 18', 27449), ('M4 16', 6196), ('M4 Max 48', 38442), ('M5 Pro 24', 27040)):
@@ -1645,7 +1646,7 @@ class Werkstatt(unittest.TestCase):
                     self.assertEqual({n: e.pop(n, '0') for n in neu}, dict.fromkeys(neu, '0'), name)
                     self.assertEqual(e.pop('WINMAC_SHADER_STEPS_OFF'), u.DAVOR[u.SCHRITTE])
                     ist.append({n: 'Ort' if v[:2] == 'Z:' or v.startswith('/') else v for n, v in e.items()
-                                if n not in ('USER', 'LOGNAME', 'WINMAC_LOG', 'WINMAC_ANTI_LAG_EXPLICIT') and not n.startswith('WINMAC_TON_')})
+                                if n not in ('USER', 'LOGNAME', 'LC_ALL', 'WINMAC_LOG', 'WINMAC_ANTI_LAG_EXPLICIT') and not n.startswith('WINMAC_TON_')})
                 self.assertEqual(int(hashlib.sha256(json.dumps(ist, sort_keys=True).encode()).hexdigest(), 16) % 99991, soll, name)
         kette = (HIER.parents[2]/'tools/shader-werkstatt/optimierer/kette.py').read_text(encoding='utf-8')
         schritte = {*re.findall(r"(?m)^    '(\w+)': ", re.search(r'(?s)\nSCHRITTE = \{(.*?)\n\}', kette)[1])}

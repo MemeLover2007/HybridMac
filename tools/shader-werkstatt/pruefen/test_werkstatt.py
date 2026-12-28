@@ -859,6 +859,36 @@ class Ablauf(unittest.TestCase):
             for ordner in (w, self.speicher/'werkstatt'):              # fuer den zweiten Durchgang von vorn
                 shutil.rmtree(ordner)
 
+    def test_ein_versuch_laesst_schritte_weg(self):
+        """Ohne Versuch gilt die Kennung von immer. Mit einem fehlen die genannten Schritte, auch in den Prozessen, die rechnen, und der Stand sagt, dass "Make native" dafuer
+        einmal noetig ist. Danach steht im Speicher, welche fehlen, und zurueck geht es genauso"""
+        import kette
+        import verbessern
+
+        def stand(schritte):
+            p = self.o/'schalter.json'
+            p.write_text(json.dumps(dict(json.loads(p.read_text()), WINMAC_SHADER_STEPS_OFF=schritte)))
+            s = self.stand()
+            return s['bereit'], s['schneller'], s['text']
+        self.assertEqual(self.ruf('all')[0], 0)
+        with unittest.mock.patch.dict(os.environ, self.env):
+            l = werkstatt.Lauf(True)
+            k = l.kennungen()
+            self.assertEqual((k['optik'], l.ohne), (werkstatt.kurz(k['umwandler'], verbessern.optimierer_kennung(), sorted(l.beweise())), []))
+        fertig = (True, False, werkstatt.FERTIG)
+        for schritte, vorher in (('maske,raute', werkstatt.VERSUCH), ('raute,maske', None), ('', werkstatt.SCHNELLER)):
+            if vorher:
+                self.assertEqual(stand(schritte), (False, True, vorher), schritte)
+                self.assertEqual(self.ruf('all')[0], 0)
+            self.assertEqual(stand(schritte), fertig, schritte)
+            self.assertEqual(json.loads((self.speicher/'Warmcache/WERKSTATT.json').read_text())['ohne_schritte'], sorted(filter(None, schritte.split(','))))
+        rezept, beweise = verbessern.REZEPTE['full']['Compute'], (*set(kette.BEWEIS.values()), *kette.CHIP.values())
+        namen = lambda r: [s.partition('=')[0].partition('+')[0] for s in r.split(',')]
+        self.assertLessEqual({'maske', 'raute'}, set(namen(rezept)))
+        for ohne in ([], ['maske', 'raute']):
+            with werkstatt.mp.get_context('spawn').Pool(1, initializer=werkstatt.schritte_aus.start, initargs=(ohne, werkstatt.still)) as pool:
+                self.assertEqual(namen(pool.apply(kette.rezept_fuer, (rezept, beweise))), [n for n in namen(rezept) if n not in ohne])
+
     def test_zwei_saetze_und_neue_optimierer(self):
         """Beide Saetze passen weiter zum Spiel, bis einer neu gemacht ist. "improve" rechnet dann beide neu, gebaut wird nur der eine: Der andere fehlt wieder, und
         das steht auch da"""

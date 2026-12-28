@@ -276,16 +276,17 @@ class Werkstatt:
                 if (k.startswith('WINMAC_') and not NUR_FAHRT.fullmatch(k)) or k in ('RAYS', 'RAYS_PLUS')}
 
     def schalter_kennung(self, alle=False, **anders):
-        """Dieselben Schalter als Kennung: Bei Dateien und Ordnern zaehlt der Inhalt, nicht der Ort. Programm, Spiel, Umwandler und Korrekturen haben
-        ihre eigene. Versteckte Dateien in einem Ordner zaehlen nur mit `alle`: Legt der Finder eine .DS_Store dazu, aendert das keinen Shader. Hat Setup
-        die Raytracing-Programme neu gebaut, steht hier weiter der Satz von vorher: Was seitdem anders ist, zaehlt einzeln (raytracing)."""
+        """Dieselben Schalter als Kennung: Bei Dateien und Ordnern zaehlt der Inhalt, nicht der Ort. Programm, Spiel, Umwandler, Korrekturen und die
+        Schritte, die ein Versuch weglaesst, haben ihre eigene. Versteckte Dateien in einem Ordner zaehlen nur mit `alle`: Legt der Finder eine .DS_Store dazu,
+        aendert das keinen Shader. Hat Setup die Raytracing-Programme neu gebaut, steht hier weiter der Satz von vorher: Was seitdem anders ist, zaehlt einzeln
+        (raytracing)."""
         aus = {}
         alles = {**self.schalter(), **WIE_FRUEHER}
         alles.update({n: v for n, v in WIE_SONST.items() if n in alles})
         if 'WINMAC_METAL_SERIAL_COMPUTE' in alles and 'WINMAC_TITLE_PROFILE' not in alles:
             alles['WINMAC_METAL_SERIAL_COMPUTE'] = '1'      # auch die Reihenfolge der Rechenschritte zaehlt wie frueher: Ohne eigene Angaben zum Spiel stand sie auf 1
         for n, v in {**alles, **anders}.items():
-            if n in ('WINMAC_BIN', 'WINMAC_GAME_DIR', 'WINMAC_MSC_LIB', 'WINMAC_CODE_FIXES'):
+            if n in ('WINMAC_BIN', 'WINMAC_GAME_DIR', 'WINMAC_MSC_LIB', 'WINMAC_CODE_FIXES', 'WINMAC_SHADER_STEPS_OFF'):
                 continue
             p = mac_pfad(v)
             if p.is_absolute() and p.exists():

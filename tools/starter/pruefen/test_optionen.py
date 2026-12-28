@@ -1383,7 +1383,7 @@ class Werkstatt(unittest.TestCase):
                 self.assertNotIn(n, kennung(dict(WINMAC_GPU='metal')))        # ohne Raytracing fehlen sie, und so bleibt es
             # Auch nicht, was jemand mit "trial" ausprobiert
             for schalter, *_ in u.VERSUCHE.values():
-                self.assertEqual(kennung(dict(WINMAC_GPU='metal', **schalter)), kennung(dict(WINMAC_GPU='metal', **{n: grund[n] for n in schalter})), schalter)
+                self.assertEqual(kennung(dict(WINMAC_GPU='metal', **schalter)), kennung(dict(WINMAC_GPU='metal', **{n: grund[n] for n in schalter if n in grund})), schalter)
             # Auch nicht, dass ein Mac mit 24 GB die Programme des Spiels auf der Platte haelt. Unter 20 GB zaehlte der Schalter immer schon, dort bleibt er
             self.assertEqual(kennung(dict(WINMAC_GPU='metal')), kennung(dict(WINMAC_GPU='metal', WINMAC_SPILL_SHADERS='1')))
             self.assertIn('WINMAC_SPILL_SHADERS', kennung(dict(WINMAC_GPU='metal', **u.WENIG_SPEICHER)))
@@ -1523,8 +1523,13 @@ class Werkstatt(unittest.TestCase):
         """M3 und M4 warten ab Werk im Prozessor, sonst niemand. Mit "trial" stellt ein Tester auf jedem Mac genau das um, was dabeisteht, der naechste Name ersetzt den vorigen,
         und "off" nimmt es zurueck. Dann ist die Umgebung wieder Zeichen fuer Zeichen die alte, und weder das Fenster noch der Benchmark sagen etwas davon"""
         weiter, warten = ({'WINMAC_DRAIN_BEFORE': w} for w in ('4fb41636:cut', '4fb41636'))
+        schranken, tafeln, gruppen = {'WINMAC_M4_VIS_ALIAS': '2'}, {'WINMAC_SLOT_BULK': '0', 'WINMAC_SLOT_LATE': '0'}, {'WINMAC_METAL_DIRECT_INDIRECT_COMPUTE': '1'}
+        davor = dict(schranken, **weiter, **tafeln, **gruppen, WINMAC_M4_WAKE='0', WINMAC_M4_HANDOFF_GATE='0', WINMAC_CONSERVATIVE_RASTER='0',
+                     WINMAC_CLOUD_MOTION='0', WINMAC_WATER_FLOW='0', WINMAC_SHADER_STEPS_OFF='fest,grenze,halb,licht,maske,netz,raute,spur')
         self.assertEqual({n: schalter for n, (schalter, _, _) in u.VERSUCHE.items()},
-                         {'wait': warten, 'no-wait': weiter, 'wait-gpu': dict(weiter, WINMAC_M4_K_DRAIN_EVENT='1'), 'one-queue': {'WINMAC_M4_RT_QUEUE2': '0'}})
+                         {'wait': warten, 'no-wait': weiter, 'wait-gpu': dict(weiter, WINMAC_M4_K_DRAIN_EVENT='1'), 'one-queue': {'WINMAC_M4_RT_QUEUE2': '0'},
+                          'counts': gruppen, 'clean': dict(gruppen, **warten, WINMAC_M4_VIS_ALIAS='0', WINMAC_METAL_BUF_HEAP_MB='256', WINMAC_M4_RT_ECKEN='1'),
+                          'as-before': davor, 'alias': schranken, 'tables': tafeln, 'rules': {'WINMAC_SHADER_STEPS_OFF': 'grenze,licht,maske,raute'}})
         for (name, (_, familie, _, _)), strahlen in itertools.product(MACS.items(), ('on', 'off')):
             with tempfile.TemporaryDirectory() as d:
                 lage, wahl = mac(name, ordner=d), dict(o.STANDARD, raytracing=strahlen, fsr4='off')
@@ -1536,19 +1541,24 @@ class Werkstatt(unittest.TestCase):
                     e, a = u.bauen(wahl, lage)
                     return list(e.items()), a['versuch'], [s for s in u.unterschiede(lage, a) if 'trial' in s], [s for s in benchmark.dazu(lage, a) if 'trial' in s], aus.getvalue()
                 *vorher, text = stelle()
-                self.assertEqual((vorher[1:], text.startswith('Nothing is on trial.\n'), [n+' ' in text for n in u.VERSUCHE]), (['', [], []], True, [True]*4), name)
+                self.assertEqual((vorher[1:], text.startswith('Nothing is on trial.\n'), [n+' ' in text for n in u.VERSUCHE]), (['', [], []], True, [True]*10), name)
                 self.assertEqual([dict(vorher[0]).get(n) for n in ('WINMAC_DRAIN_BEFORE', 'WINMAC_M4_K_DRAIN_EVENT', 'WINMAC_M4_RT_QUEUE2')],
                                  [(warten if familie == M3 else weiter)['WINMAC_DRAIN_BEFORE'], '0', '1' if strahlen == 'on' else None])
                 # Was ein Mac ohnehin hat und was es ohne Raytracing nicht gibt, aendert nichts, und der Satz sagt es
-                nichts = {'wait' if familie == M3 else 'no-wait': 'nothing, this Mac does that anyway', **({'one-queue': 'nothing while ray tracing is off'} if strahlen == 'off' else {})}
+                nichts = {'wait' if familie == M3 else 'no-wait': 'nothing, this Mac does that anyway', **({'one-queue': 'nothing while ray tracing is off'} if strahlen == 'off' else {}),
+                          **({} if familie == M3 else {'alias': 'nothing, this Mac does that anyway'}),
+                          **({'counts': 'nothing, this Mac does that anyway'} if dict(vorher[0])['WINMAC_METAL_DIRECT_INDIRECT_COMPUTE'] == '1' else {})}
                 for versuch, (schalter, was, _) in u.VERSUCHE.items():
                     e, gilt, fenstersatz, benchmarksatz, text = stelle(versuch)
-                    self.assertEqual(dict(e), {**dict(vorher[0]), **(schalter if versuch not in nichts else {})}, (name, versuch))
-                    self.assertEqual((gilt, benchmarksatz), ('', []) if versuch in nichts else (versuch, ['"%s" on trial' % versuch]))
-                    self.assertEqual([nichts.get(versuch, was) in s for s in fenstersatz], [True])
+                    # Die Schranken sind auf jedem anderen Chip noch die von davor, und die Ecken gibt es nur mit Raytracing
+                    eigene = {n: w for n, w in schalter.items() if (familie == M3 or (n, w) != ('WINMAC_M4_VIS_ALIAS', '2')) and (strahlen == 'on' or n != 'WINMAC_M4_RT_ECKEN')}
+                    voll = versuch+(', but the shaders are not made for it yet' if 'WINMAC_SHADER_STEPS_OFF' in schalter else '')
+                    self.assertEqual(dict(e), {**dict(vorher[0]), **(eigene if versuch not in nichts else {})}, (name, versuch))
+                    self.assertEqual((gilt, benchmarksatz), ('', []) if versuch in nichts else (voll, ['"%s" on trial' % voll]))
+                    self.assertEqual([nichts.get(versuch, was) in s and ('Click "Make native" once' in s) == (voll != versuch) for s in fenstersatz], [True])
                     self.assertEqual(text, fenstersatz[0]+'\nThis counts from the next start of the game.\n')
                     self.assertTrue(stelle()[-1].startswith(fenstersatz[0]+'\n\n'))
-                    self.assertEqual(u.versuch_text(gilt, dict(e)), '' if versuch in nichts else versuch+': '+', '.join(map('='.join, schalter.items())))
+                    self.assertEqual(u.versuch_text(gilt, dict(e)), '' if versuch in nichts else voll+': '+', '.join('%s=%s' % (n, dict(e).get(n, 'unknown')) for n in schalter))
                 u.versuch_datei(lage.orte).write_text('something else')
                 self.assertEqual(list(stelle()[:4]), vorher)
                 stelle('wait')
@@ -1557,6 +1567,17 @@ class Werkstatt(unittest.TestCase):
                 self.assertFalse(u.versuch_datei(lage.orte).exists())
                 with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
                     stelle('both')
+        with tempfile.TemporaryDirectory() as d:        # sind die Shader fuer den Versuch gemacht, sagt es niemand mehr. Danach muss die Werkstatt noch einmal heran
+            lage, speicher = mac('M4 Max 48', ordner=d), Path(d)/'Warmcache'
+            lage.orte.hybrid.warmcache = speicher
+            speicher.mkdir()
+            for da, name, soll in (([], 'rules', False), (['grenze', 'licht', 'maske', 'raute'], 'rules', True), (['grenze', 'licht', 'maske', 'raute'], 'as-before', False),
+                                   (['grenze', 'licht', 'maske', 'raute'], 'alias', False), ([], 'alias', True), (['grenze', 'licht', 'maske', 'raute'], '', False), ([], '', True)):
+                (speicher/'WERKSTATT.json').write_text(json.dumps(dict(ohne_schritte=da)))
+                u.versuch_datei(lage.orte).write_text(name)
+                a = u.bauen(o.STANDARD, lage)[1]
+                self.assertEqual((u.versuch_shader(name, lage.orte), a['versuch'], 'Make native' in u.versuch_satz(lage, a)),
+                                 (soll, name and name+('' if soll else u.NOCH_NICHT), bool(name) and not soll), (da, name))
 
     def test_platz_hinter_kleinen_texturen(self):
         """Nur bis M4, unter 24 GB gar nicht, und an fertigen Shadern vorbei: Mit und ohne den Schalter ist die Kennung der Werkstatt dieselbe. M5 und

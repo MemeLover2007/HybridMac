@@ -350,7 +350,7 @@ cause, and our M5 Pro does not do it. If yours does, or did with an earlier vers
 see whether it matters.
 
 ```bash
-./Start.command trial no-wait    # or wait, wait-gpu, one-queue
+./Start.command trial no-wait    # or wait, wait-gpu, one-queue, counts, clean, as-before, alias, tables, rules
 ./Start.command trial            # says what holds, and what there is to try
 ./Start.command trial off        # back to what this Mac gets
 ```
@@ -361,9 +361,16 @@ see whether it matters.
 | `wait` | `WINMAC_DRAIN_BEFORE` without `:cut` | The processor waits at the place above | An M3 or M4 does that anyway. For another Mac that drops out | 0.97 ± 0.12 ms from one frame to the next, about 3 % |
 | `wait-gpu` | `WINMAC_DRAIN_BEFORE` with `:cut`, `WINMAC_M4_K_DRAIN_EVENT=1` | The same wait, but on the chip: it begins nothing new in the main queue before it is through with what it had there. The processor goes on | If `wait` helps, this may do as well, for nothing. In the original project it was not enough by itself: with it on, an M4 Max still dropped out | Nothing we could measure |
 | `one-queue` | `WINMAC_M4_RT_QUEUE2=0` | The ray tracing structures are built in the same queue of the chip as the rest of the frame. Otherwise a second queue builds them, and the two wait for each other | If your Mac still drops out with the wait. Another project had hangs on an M3 Ultra with two busy queues, and none with one. We do not expect much from it: in the dropouts we have looked at, only work of the main queue was lost | 0.85 ± 0.09 ms of the chip a frame |
+| `counts` | `WINMAC_METAL_DIRECT_INDIRECT_COMPUTE=1` | The pass is no longer parted before the chip reads how many groups a program has (see above) | M1 to M4 do that anyway, for the reason above. An M5 or newer, to compare | Nothing we could measure |
+| `clean` | `WINMAC_M4_VIS_ALIAS=0`, `WINMAC_METAL_DIRECT_INDIRECT_COMPUTE=1`, `WINMAC_DRAIN_BEFORE` without `:cut`, `WINMAC_METAL_BUF_HEAP_MB=256`, and with ray tracing `WINMAC_M4_RT_ECKEN=1` | No barrier empties the caches of the chip any more, the processor waits at the place above, buffers lie together in larger pieces, and broken corners of ray tracing triangles are repaired before they go into a structure | On an M4 Max the original WinMac had 29 errors of the chip in 2.8 minutes with the first switch at `1`, and none in 3.2 minutes with `0` (counted by a player there). **Nobody has played with all five together yet.** Parts of the picture may show old data, see the table for `WINMAC_M4_VIS_ALIAS` above | About 1 ms from one frame to the next, for the wait |
+| `as-before` | the three below, `WINMAC_DRAIN_BEFORE` with `:cut`, and `WINMAC_METAL_DIRECT_INDIRECT_COMPUTE=1`; `0` for `WINMAC_M4_WAKE`, `WINMAC_M4_HANDOFF_GATE`, `WINMAC_CONSERVATIVE_RASTER`, `WINMAC_CLOUD_MOTION` and `WINMAC_WATER_FLOW`; and four more steps of the optimizers are left out | The graphics chip gets its work as in version 2026-12-26-6, all of what came for it since is off | An M4 Max dropped out far more often with version 2026-12-27 than before (the numbers stand above). If it is not calmer with this, the reason is not in what came with that version | Up to about 1 ms of the chip a frame, and 2 ms of processor time |
+| `alias` | `WINMAC_M4_VIS_ALIAS=2` | More barriers empty the caches of the chip, as M3 and M4 had it before | One of three things that are new since then, to see which one it is. Only for M3 and M4, the others never had anything else | Nothing, an M5 does that anyway |
+| `tables` | `WINMAC_SLOT_BULK=0`, `WINMAC_SLOT_LATE=0` | Every draw writes the tables of the shaders itself again | The second of the three | About 2 ms of processor time a frame |
+| `rules` | `WINMAC_SHADER_STEPS_OFF` | "Make native" leaves out four steps of the optimizers: `grenze`, `licht`, `maske`, `raute` | The third of the three | Up to about 1 ms of the chip a frame |
 
 It holds from the next start on, also for the app, and changes no file in this folder. A new name takes the place of the one before. If a name changes nothing on your Mac, the
-answer says so. Shaders stay valid. The summary of the session log, the report and the benchmark say when something was on trial.
+answer says so. Shaders stay valid, but for `rules` and `as-before` "Make native" has to run once, and once more after `trial off`: the window says so, and so does the log as long as the shaders
+are not the ones of the trial. The summary of the session log, the report and the benchmark say when something was on trial.
 
 **How long is long enough?** That depends on how often it happened before, so play 20 minutes without `trial` first, then 20 minutes with it, in the same part of the city and
 with the same settings. The line `Dropouts` in the summary of the session log has the number. Where it happened every three minutes, 10 minutes without one are still chance one

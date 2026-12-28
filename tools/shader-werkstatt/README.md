@@ -214,6 +214,7 @@ Exit codes: 0 finished, 1 error, 3 stopped. The workshop holds `werkstatt/sperre
 | `kern.py` | places, settings, and the call of our program under Wine: without a window, without network, writing only into the workshop folder |
 | `gruende.py` | why our program refused pipelines, from its log, in plain words and with what to do |
 | `verbessern.py`, `rezepte.json`, `optimierer/` | the optimizers |
+| `schritte_aus.py` | leaves out some of their steps while `./Start.command trial rules` or `as-before` is on |
 | `ueberlappung.py` | which programs the next work need not wait for |
 | `ueberlappung_chips.py` | on which graphics chips the game uses that list |
 | `packen.py` | writes `code.pack` |

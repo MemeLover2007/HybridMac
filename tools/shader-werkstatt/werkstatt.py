@@ -35,6 +35,7 @@ HIER = Path(__file__).resolve().parent
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(HIER))
 import packen                                                        # noqa: E402
+import schritte_aus                                                   # noqa: E402
 import ueberlappung                                                   # noqa: E402
 import ueberlappung_chips                                             # noqa: E402
 from gruende import Gruende                                           # noqa: E402
@@ -64,6 +65,8 @@ OHNE_PAKET = ('Your shaders are ready. One file of 1.1 GB is still missing: the 
 OHNE_PAKET_NEU = ('Your shaders are ready. This version of HybridMac can also pack them into one file of 1.1 GB, which saves memory while you play, and it may '
                   'know more shaders than the one before. Click "Make native" once: it adds just what is missing. Without new shaders that takes about half '
                   'a minute on an M5 Pro.')
+VERSUCH = ('The shaders are ready, but not built for the trial you have chosen ("./Start.command trial"). "Make native" does that once. The game uses the ones you have '
+           'until then.')
 SCHLUESSEL = re.compile(r'[0-9a-f]{32}')
 PROGRAMM = re.compile(r'\b(?:compute|vertex|mesh|pixel) [0-9a-f]{16}\b')
 
@@ -200,7 +203,8 @@ class Lauf:
         liste = kurz(*teile, dict(schalter, WINMAC_METAL_BOUNDS='1'), self.probe) if schalter.get('WINMAC_METAL_BOUNDS') == '0' else k['translate']
         k['collect'] = kurz(liste, bau.get('commit') or datei_kennung(exe))      # jede neue Fassung liest die Liste neu (15 s); bleibt sie gleich, ist der Rest noch gut
         k['umwandler'] = kurz(w.familie, datei_kennung(Path(msc).expanduser()) if msc else '')
-        k['optik'] = kurz(k['umwandler'], optimierer_kennung(), sorted(self.beweise()))
+        self.ohne = schritte_aus.wanted(w.schalter())
+        k['optik'] = kurz(k['umwandler'], optimierer_kennung(), sorted(self.beweise()), *([self.ohne] if self.ohne else ()))      # fehlt nichts, bleibt sie, wie sie war
         k['archiv'] = kurz(k['umwandler'], w.geraet.get('build'), w.kennung)      # ohne die Optimierer: Eine Pipeline, deren Dateien gleich bleiben, steht weiter darin
         k['umgewandelt'] = kurz(k['translate'], k['umwandler'])        # was je Pipeline erledigt ist, gilt auch bei einer anderen Liste
         k['grund'] = kurz(k['umgewandelt'], k['archiv'])               # dazu passt ein fertiger Speicher, gleich wie schnell seine Shader sind und wie viele er kennt
@@ -557,7 +561,7 @@ class Lauf:
         beweise = self.beweise()
         if offen:
             uhr.aufruf()
-            pool = mp.get_context('spawn').Pool(self.faeden, initializer=still)
+            pool = mp.get_context('spawn').Pool(self.faeden, initializer=schritte_aus.start, initargs=(self.ohne, still))
             try:
                 for i, x in enumerate(pool.imap_unordered(eine, [(n, str(w.original), str(w.ir), beweise, frueher.get(n, ())) for n in offen]), 1):
                     if x.get('fehler'):
@@ -655,7 +659,7 @@ class Lauf:
                                                 grund=self.k['grund'], optik=self.k['optik'],
                                                 basis=basis, ohne=ohne, mit=sorted(x for x in da if '.' in x), pipelines=n,      # siehe passt()
                                                 gelernt=dazu, am=time.strftime('%Y-%m-%d %H:%M'), beweise=list(self.beweise()),
-                                                verbessert=s.get('verbessert'), auch=self.auch(neu, basis)))
+                                                verbessert=s.get('verbessert'), ohne_schritte=self.ohne, auch=self.auch(neu, basis)))
         w.gepackt.unlink(missing_ok=True)                              # gehoert zum alten Speicher; das neue macht der naechste Schritt
         if w.fertig.exists():
             os.replace(w.fertig, alt)
@@ -891,7 +895,7 @@ def status(l):
         elif aus['klein']:
             text = (KLEIN_NEU if aus['ungelesen'] else KLEIN) % l.was_fehlt()
         elif aus['schneller']:
-            text = SCHNELLER
+            text = VERSUCH if l.ohne and l.ohne != fertig_da.get('ohne_schritte') else SCHNELLER
         elif fertig_da and fertig_da.get('build') != w.geraet.get('build'):
             text = 'macOS was updated. The pipelines have to be prepared again.'
         elif fertig_da and not warm:

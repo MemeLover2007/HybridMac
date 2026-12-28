@@ -314,7 +314,8 @@ def versuch_waehlen(args):
     elif args.value:
         datei.parent.mkdir(parents=True, exist_ok=True)
         datei.write_text(args.value+'\n', encoding='utf-8')
-    sagen(umgebung.versuch_satz(lage, umgebung.bauen(auswahl_lesen(lage), lage)[1]) or 'Nothing is on trial.')
+    sagen(umgebung.versuch_satz(lage, umgebung.bauen(auswahl_lesen(lage), lage)[1]) or 'Nothing is on trial.'+(
+        '' if umgebung.versuch_shader('', lage.orte) else ' The shaders are still the ones for a trial. Click "Make native" once more.'))
     if args.value:
         sagen('This counts from the next start of the game.')
         return 0

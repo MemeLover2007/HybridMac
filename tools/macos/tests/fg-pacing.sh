@@ -12,14 +12,17 @@ clang -std=c11 -O1 -Wall -Werror -x c -o "$check" - <<'C'
 #include "tools/metal/bridge/fg-pacing.h"
 
 // `step`, `least`: what macOS says of a screen. What it does: it changes at multiples of `real` (0: at any time), a picture shows `way` after it is done at
-// the soonest, and is given back `back` before the one after it shows. `later`: a time asked for comes one whole picture later (in a window).
-typedef struct { const char *name; double step, least, real, way, back; int later; } Screen;
+// the soonest, and is given back `back` before the one after it shows. `later`: a time asked for comes one whole picture later (in a window). `asked`: that long
+// before instead of `back`, if the one after it shows at a time asked for (0: as `back`).
+typedef struct { const char *name; double step, least, real, way, back; int later; double asked; } Screen;
 static const Screen whole = { "MacBook Pro, whole screen", 1 / 240.0, 1 / 120.0, 1 / 240.0, .0038, -.0004, 0 };
 static const Screen window = { "MacBook Pro, window", 1 / 240.0, 1 / 120.0, 1 / 120.0, .0168, .0165, 1 };
 static const Screen slow = { "", 1 / 240.0, 1 / 120.0, 1 / 120.0, .0232, -.0004, 0 };           // that one, whole, for two seconds at times
 static const Screen sixty = { "60 Hz, whole screen", 1 / 60.0, 1 / 60.0, 1 / 60.0, .0045, -.0004, 0 };
 static const Screen sixty_window = { "60 Hz, window", 1 / 60.0, 1 / 60.0, 1 / 60.0, .0335, .0330, 1 };
 static const Screen saving = { "MacBook Pro that saves power", 1 / 240.0, 1 / 120.0, 1 / 60.0, .0045, -.0004, 0 };      // macOS says what it could do
+static const Screen mini = { "60 Hz, Mac mini", 1 / 60.0, 1 / 60.0, 1 / 60.0, .0135, .0161, 0, -.0004 };               // measured on an M6 with AMD Redstone
+static const Screen steps = { "120 Hz, whole steps", 1 / 120.0, 1 / 120.0, 1 / 120.0, .0060, .0080, 0, -.0004 };
 static const Screen any = { "Adaptive-Sync up to 144 Hz", 0, 1 / 144.0, 0, .0038, -.0004, 0 };
 
 static double at(double from, Screen s) { return s.real > 0 ? ceil(from / s.real - 1e-6) * s.real : from; }
@@ -43,6 +46,7 @@ static Result run(double took, double then, double limit, Screen screen, int rul
 {
     enum { ALL = 1200, FROM = 60 };
     static double shown[2 * ALL + 2], call[ALL];
+    static char timed[2 * ALL + 2];
     static struct { FGPair pair; } way[ALL];
     FGPlan plan = { .least = screen.least, .fine = screen.step, .limit = limit };
     double done = 1, returned = 1, real = 0, mean = took, began = 0, ended = 0, off = 0, delay = 0;
@@ -58,7 +62,7 @@ static Result run(double took, double then, double limit, Screen screen, int rul
         const int two = rule == REAL_ONLY ? 0 : rule != PLANNED || plan_two(&plan, called);
         // Three pictures to go round: all but one, or all but two, have to be back.
         const int needed = count - (two ? 1 : 2);
-        returned = needed >= 0 ? fmax(called, shown[needed] - s.back) : called;
+        returned = needed >= 0 ? fmax(called, shown[needed] - (timed[needed] && s.asked ? s.asked : s.back)) : called;
         for (; known < i && way[known].pair.ready + .0005 < returned; known++) if (!deaf) plan_done(&plan, &way[known].pair);
         done = fmax(ready, returned + make);
         if (i) mean = .85 * mean + .15 * (called - call[i - 1]);
@@ -84,7 +88,8 @@ static Result run(double took, double then, double limit, Screen screen, int rul
         p->ready = done;
         p->shown_made = two ? made : 0;
         p->shown_real = real = second;
-        if (two) shown[count++] = made;
+        if (two) timed[count] = planned, shown[count++] = made;
+        timed[count] = planned;
         shown[count++] = second;
         if (i == FROM) began = done;
         ended = done;
@@ -163,6 +168,18 @@ int main(void)
         check(r.off < 2.4 && r.off < once.off * .6, "uneven with the graphics chip busy", whole.name, rates[i], r, once);
         check(w.off < 4.8, "uneven with the graphics chip busy", window.name, rates[i], w, single);
         check(before.off > r.off * 1.4, "the stand-in does not see what the chip's pace is good for", whole.name, rates[i], before, r);
+    }
+    // A picture shown at a time asked for gives the one before it back later. On a screen of 60 that held a title at 20 a second for 44 minutes, the graphics chip idle for a
+    // fifth of the time: a heavier place brought it there, and it stayed at the lighter ones after it. On one of 120 the same rule keeps the gaps even and must stay as it is.
+    for (int ms = 30; ms < 47; ms += 4) {
+        const double took = ms * 1e-3;
+        busy = .005;
+        const Result r = run(.050, took, 1 / 30.0, mini, PLANNED, 0, 0), once = run(.050, took, 1 / 30.0, mini, AT_ONCE, 0, 0), even = run(took, took, 1 / 30.0, steps, PLANNED, 0, 0),
+                     single = run(took, took, 1 / 30.0, steps, AT_ONCE, 0, 0);
+        busy = 0;
+        if (getenv("SHOW")) printf("%d ms: 60 Hz %.1f (at once %.1f), uneven %.1f (%.1f) | 120 Hz %.1f (%.1f), uneven %.1f (%.1f)\n", ms, r.rate, once.rate, r.off, once.off, even.rate, single.rate, even.off, single.off);
+        check(r.rate > once.rate * .95, "it holds the title at three pictures of the screen", mini.name, 1 / took, r, once);
+        check(even.rate > single.rate * .98 && even.off < (ms < 36 ? 2.5 : 4.6), "less even on a screen that has room", steps.name, 1 / took, even, single);
     }
     // A fast graphics chip and a title whose own work takes the time: whatever it waits for the window is lost.
     for (int i = 7; i < 11; i++) for (int s = 0; s < 2; s++) for (int share = 5; share < 10; share += 2) {

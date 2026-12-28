@@ -331,6 +331,9 @@ fn numbered(shape: Shape) -> Option<u32> {
             BUFFER_SHAPES[word].fetch_or(1u64 << (at & 63), std::sync::atomic::Ordering::Relaxed);
         }
     }
+    // What the title asks of its textures, for the session log: the view's last four words.
+    #[cfg(any(windows, test))]
+    crate::title_samplers::note_placed(shape.0, &shape.1, [shape.2[10], shape.2[11], shape.2[12], shape.2[13]]);
     shapes.list.push(shape);
     shapes.index.insert(shape, at);
     Some(at)

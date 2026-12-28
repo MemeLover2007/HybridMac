@@ -323,6 +323,9 @@ mod clear_values;
 // (`WINMAC_METAL_VIEW_KINDS`).
 #[cfg(any(windows, test))]
 mod view_kinds;
+// mac: what the title asks of its samplers, counted for the session log.
+#[cfg(any(windows, test))]
+mod title_samplers;
 // mac: title ranges carved out of aliasing for withheld writes
 // (`WINMAC_WITHHELD_COPIES`); plain std, so its tests run everywhere.
 #[cfg(any(windows, test))]

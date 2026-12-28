@@ -1146,6 +1146,7 @@ impl Metal {
             crate::descriptor::metal::null_views_log(frames);
             crate::descriptor::metal::make_kinds_log(frames);
             crate::view_kinds::log();
+            crate::title_samplers::log();
             crate::descriptor::metal::buffer_cache_log(frames);
             again::log(frames);
             crate::list::metal::bind::check_log();

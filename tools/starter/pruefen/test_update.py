@@ -854,6 +854,21 @@ class LetzteMeldung(MitZweiUpdates):
         self.assertRegex(self.sagt[-1]['text'], r'^Version \w+ is in use now\. The window could not be rebuilt, the old one keeps working\.$')
         self.assertRegex(self.sagt[-2]['text'], r'^The window could not be rebuilt, the old one keeps working: .')
 
+    def test_erst_make_native(self):
+        """Startet das Spiel danach erst nach "Make native", nennt sie den Knopf, auch nach dem Ja zu neuen Shadern. Gefragt wird die Werkstatt, wenn alles andere schon das
+        neue ist"""
+        zuerst, gefragt = r' Please click "Make native" next: before you play, this Mac has to make new shaders\.$', []
+
+        def werkstatt(orte):
+            gefragt.append(self.fassung())
+            return dict(must=muss)
+        with mock.patch.object(update.werkstatt, 'vor_dem_spiel', werkstatt):
+            for n, muss, bau, soll in ((2, True, 'gut key1', zuerst), (3, False, 'gut key1', '$'), (4, True, 'gut key2', zuerst), (5, False, 'gut key3', r' Please prepare the shaders again\.$')):
+                self.neue_version(n, baustoff=bau)
+                self.assertEqual(update.einbauen(self.orte, True, self.repo), 0, self.sagt)
+                self.assertRegex(self.sagt[-1]['text'], r'^Version \w+ is in use now\. Please quit and reopen HybridMac\.'+soll)
+                self.assertEqual(gefragt.pop(), git(self.repo, 'rev-parse', '--short=12', 'HEAD'))
+
     def test_auch_wenn_es_im_terminal_fragt(self):
         """Dort fragt es selbst, ob es umschalten soll. Der Satz zum Fenster steht auch dann in der letzten Meldung"""
         self.neue_version(2, baustoff='gut key2')

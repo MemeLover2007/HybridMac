@@ -3236,6 +3236,9 @@ class Korrekturen(Ausgedacht):
             z = json.dumps({'v': 1, 'art': 'status', 'text': 'There is something to do.', art: True})
             self.assertEqual(sage(z), ([('you', 'shaders', 'There is something to do.')], ['werkstatt.py']))
             self.assertEqual(sage(z, da=False), ([], []))              # ohne einen fertigen Speicher gibt es nichts zu ergaenzen
+            # startet das Spiel erst danach, sagt es das, und welcher Knopf es ist
+            z = json.dumps({'v': 1, 'art': 'status', 'text': 'There is something to do.', art: True, 'noetig': True, 'warum': 'Before you play, this Mac has to make new shaders.'})
+            self.assertEqual(sage(z)[0], [('you', 'shaders', 'Before you play, this Mac has to make new shaders. Please click "Make native".')])
         for aus in (json.dumps(dict(v=1, text='x', klein=False)), json.dumps(dict(v=1, text='x')), '', 'kein JSON', '[1]'):
             self.assertEqual(sage(aus)[0], [], aus)
 

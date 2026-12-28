@@ -1886,14 +1886,15 @@ class Setup:
 
     def rest_der_shader(self):
         """Sagt es, wenn die fertigen Shader passen und die Werkstatt trotzdem etwas dazutun kann: Es fehlen nur die wenigen Programme mit Korrekturen, die
-        Raytracing-Programme, die Setup neu gebaut hat, oder die gepackte Datei, oder sie macht manche jetzt schneller. Den Stand kennt allein sie."""
+        Raytracing-Programme, die Setup neu gebaut hat, oder die gepackte Datei, oder sie macht manche jetzt schneller. Den Stand kennt allein sie, auch, ob das Spiel erst
+        danach startet (`noetig`)."""
         p = REPO/'tools/shader-werkstatt/werkstatt.py'
         if (self.m.pfade.get('hybrid') or {}).get('warmcache') and p.is_file():
             r = lauf(sys.executable, '-I', '-B', p, 'status', '--json', env=dict(os.environ, WINMAC_HYBRID_PFADE=str(self.heim/'pfade.json')), timeout=120)
             with contextlib.suppress(ValueError, IndexError, AttributeError):
                 z = json.loads(r.stdout.strip().splitlines()[-1])
                 if z.get('klein') or z.get('schneller'):
-                    self.r.sag('you', z['text'], id='shaders')
+                    self.r.sag('you', '%s Please click "Make native".' % z['warum'] if z.get('noetig') else z['text'], id='shaders')
 
     # -- Eintragen --
     def umschalten(self, k):

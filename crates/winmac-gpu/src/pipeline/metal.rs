@@ -793,6 +793,14 @@ impl MetalPipeline {
             Ok(p) => p,
             Err(e) => {
                 tracing::warn!(error = %e, ?shaders, "metal: render pipeline refused");
+                // Why, if its mesh program hands on too much although it was linked, or because it could not be. A line
+                // of its own: the shader workshop reads the one above (`gruende.py`).
+                let over = is_mesh
+                    .then(|| super::over_metals_limit(winmac_shader::emit::mesh_outputs(stages[0].0.translated()?.dxil())))
+                    .flatten();
+                if let Some(over) = over {
+                    tracing::warn!(metal_bytes = over.metal_bytes(), "metal: its mesh program hands on more than 32768 bytes");
+                }
                 return refuse(2, "render pipeline", shaders);
             }
         };

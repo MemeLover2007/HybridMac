@@ -221,6 +221,7 @@ OBJC
 #include <assert.h>
 #include <mach/mach.h>
 #include <mach/mach_time.h>
+#include <os/lock.h>
 #include <pthread.h>
 #include <stdatomic.h>
 #include <unistd.h>
@@ -260,6 +261,13 @@ static _Atomic int gone, bad_order, waited, early, handed;
 @end
 @interface Queue : NSObject { @public struct told *told; _Atomic int in, out; int us; _Atomic int stop, mute, inside; Event *needs; u64 value; }
 @end
+@interface Memory : NSObject { @public int resets; }
+@end
+@implementation Memory
+- (void)reset { resets++; }
+@end
+static Memory *memory;                               // set: an order comes back while its commit still lasts, and this is what it was recorded in
+static void m4_return_pair(id<MTL4CommandAllocator> al, id<MTL4CommandBuffer> cb) API_AVAILABLE(macos(26.0));
 @implementation Queue
 - (void)add:(struct told)t                          // two threads in here at once, or an order ahead of its event: that is what must not be
 {
@@ -277,6 +285,7 @@ static _Atomic int gone, bad_order, waited, early, handed;
     Order *o = orders[0];
     assert(n == 1 && options.intValue == o->number);
     [self add:(struct told){ HAND, o->number, nil, (u64)o->us }];
+    if (memory) m4_return_pair((id)memory, (id)o);
     atomic_fetch_add(&handed, 1);
 }
 - (void)addResidencySet:(NSNumber *)set { [self add:(struct told){ REACH, set.intValue }]; }
@@ -332,8 +341,14 @@ static _Atomic int back[PLACES];
 static int place_now = -1;
 static int hf_letzter(void) { const int p = place_now; place_now = -1; return p; }
 static void hf_zurueck(int place, int yes) { if (place >= 0) assert(atomic_exchange(&back[place], yes) == !yes); }
+static os_unfair_lock m4_pool_lock = OS_UNFAIR_LOCK_INIT;
+static int m4_pool_n;
+static id m4_pool_alloc[64], m4_pool_cb[64];
+static u64 m4_ring_trim_ns(void) { return 0; }
+static void m4_pool_trim(u64 after) { (void)after; }
 OBJC
     cat "$root/tools/metal/bridge/handoff-gate.h"
+    sed -n '/^static void m4_return_pair(/,/^}/p' "$root/tools/macos/metal-bridge.sh"
     cat <<'OBJC'
 static pthread_mutex_t submit_lock = PTHREAD_MUTEX_INITIALIZER;
 static unsigned seed;
@@ -502,6 +517,19 @@ int main(int argc, char **argv)
         e.signaledValue = 5;
         while (atomic_load(&((Queue *)old)->out) < 3 && now_ns() - then < 1000000000ull) usleep(50);
         assert(now_ns() - then < 100000000ull);
+        // An order comes back before its commit has returned. On this thread its pair may be used again, for nobody else makes a new order meanwhile. On the gate's it may not.
+        Event *go = [Event new];
+        for (int held = 0; held <= on; held++) {
+            memory = [Memory new];
+            if (held) wait_for(0, go, 1);
+            hand(0, 0);
+            assert(m4_pool_n == !held && memory->resets == !held);
+            if (held) go.signaledValue = 1;
+            assert(hg_through(1000000000ull) && atomic_load(&handed) == orders && m4_pool_n == !held && memory->resets == !held && !atomic_load(&hg_handing));
+            m4_pool_n = 0;
+            m4_pool_alloc[0] = m4_pool_cb[0] = nil;
+        }
+        memory = nil;
         assert(end(5) == 2 - hg_mode());
         if (!on) { printf("ok: WINMAC_M4_HANDOFF_GATE=%d, the queues of Metal 4 get all of it at once\n", hg_mode()); return 0; }
 

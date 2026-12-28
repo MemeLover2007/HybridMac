@@ -1774,6 +1774,7 @@ static void hg_reach(id queue, id<MTLResidencySet> set) API_AVAILABLE(macos(26.0
 static void hg_picture(id queue, id<MTLDrawable> picture) API_AVAILABLE(macos(26.0));
 static void hg_show(id queue, id<MTLDrawable> picture, int least_ms) API_AVAILABLE(macos(26.0));
 static u64 hg_gives;
+static _Atomic(const void *) hg_handing;
 static id<MTLFence> m4_fence;
 static id<MTLFence> m4_fence_comp;
 static id<MTLFence> m4_fence_r[2];
@@ -2852,6 +2853,7 @@ static void m4_pool_trim(u64 after) API_AVAILABLE(macos(26.0))
 static void m4_return_pair(id<MTL4CommandAllocator> al, id<MTL4CommandBuffer> cb) API_AVAILABLE(macos(26.0))
 {
     if (!al || !cb) return;
+    if (atomic_load(&hg_handing) == (__bridge const void *)cb) return;       // the thread that committed it is still at that (handoff-gate.h): these two are not used again
     [al reset];
     os_unfair_lock_lock(&m4_pool_lock);
     if (m4_pool_n < 64) {

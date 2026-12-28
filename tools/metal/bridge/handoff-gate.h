@@ -52,6 +52,9 @@ static _Atomic u64 hg_since[HG_ROWS], hg_for[HG_ROWS], hg_at[HG_ROWS];      // f
 static _Atomic u64 hg_late;                          // waits that were handed over without their value, after HG_LIMIT
 static struct { _Atomic u64 value, ns; } hg_given[256];
 static u64 hg_gives;                                 // the value of m4_handoff_event that the next order of the old queue signals (0: none). submit_lock held
+// The order that the thread gives to a queue of Metal 4 just now. It may come back before that is over, and the game's thread, which does not wait for this one, would begin it anew meanwhile
+// (m4_return_pair). Never seen: of 24,500 on an M5 Pro none came back sooner than 0.09 ms after it was handed over, and no commit took longer than 0.05 ms.
+static _Atomic(const void *) hg_handing;
 static dispatch_semaphore_t hg_there;
 
 // Whether `event` comes as far as `value` within `limit` ns. Many short waits, and after each the event is read: should macOS forget to wake this thread, that costs two milliseconds.
@@ -178,7 +181,9 @@ static int hg_serve(int r, MTLSharedEventListener *listener) API_AVAILABLE(macos
             hf_zurueck(s->place, 0);                 // before: it may come back, and its place be taken by another, before the commit returns
             atomic_fetch_sub(&hg_orders[r], 1);
         }
+        if (s->kind == HG_HAND) atomic_store(&hg_handing, (__bridge const void *)s->what);
         hg_do(s);
+        atomic_store(&hg_handing, NULL);
         *s = (struct hg_step){0};
         atomic_store(&hg_out[r], at + 1);
     }

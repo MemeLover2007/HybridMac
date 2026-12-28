@@ -342,7 +342,8 @@ written to memory that begins empty, so a call that comes too early has nothing 
 graphics chip stopped 13 times in five minutes, and four times it did not come back. In five logs of the two versions before it, from the same kind of Mac, it was 29 times in 91
 minutes, and three times for good. An M1 Max stopped at its first pictures of the city, which we had not heard of before. That version changed more than this, so `2` is
 **suspected, not proven**. Another project reports something alike from an M4 Max: with a copy ahead of these programs, as with `0`, five runs out of five had errors, and with `1`
-none of five. It happened with `1` as well, so this can only make it rare again. On an M5 we have never seen it, with either; an M6 stood still once with `2`, after two hours.
+none of five. It happened with `1` as well, so this can only make it rare again. An M5 is far safer, but not free of it: our M5 Pro once lost an order in the original WinMac, with `0`, and once
+it stood still for good with `2`, at a moment when macOS was short of memory. An M6 stood still once with `2`, after two hours.
 `3` makes the same copies as `0` ahead of all these programs and parts the pass behind them. That is the pattern with the most errors on that M4 Max, whatever else it leaves out.
 
 ### Waiting before the chip works out what is out of sight (`WINMAC_DRAIN_BEFORE`)
@@ -364,7 +365,7 @@ did in the longest sessions without a dropout that people with an M3 or M4 repor
 ### What to try when the graphics chip drops out (`trial`)
 
 On some Macs with an M3 or M4 the picture stands still for half a second now and then, and the game goes on. The session log counts that as a dropout. Nobody knows the
-cause, and our M5 Pro does not do it. If yours does, or did with an earlier version, and you want to help: `trial` changes one thing and nothing else, so that you and we can
+cause, and our M5 Pro does it far too rarely for us to look for it here. If yours does, or did with an earlier version, and you want to help: `trial` changes one thing and nothing else, so that you and we can
 see whether it matters.
 
 ```bash

@@ -653,6 +653,7 @@ static void take_turns(void)
     assert(!end(5));
 
     // The processor's own waits (WINMAC_DRAIN_BEFORE without ":cut"): the time in which the chip stands does not count, but for 11 s at most (2).
+    hf_fehler_n = 0;
     for (int way = 0; way < 2; way++) for (int how = 0; how < 3; how++) {
         Event *const e = [Event new];
         pthread_t th;
@@ -852,7 +853,7 @@ int main(int argc, char **argv)
             hf_fehler_n = which != 2;
             Event *const drain = [Event new];
             hand(0, 60000);                         // what the wait is for
-            if (which == 1) { hand(1, 150000); wait_for(0, e, e.signaledValue + 1); }       // 1: the signal is held back here, for something else
+            if (which == 1) { hand(1, 190000); wait_for(0, e, e.signaledValue + 1); }       // 1: the signal is held back here, for something else
             ((Queue *)m4_queue)->mute = which != 1;
             tell(0, drain, 1);
             const u64 began = now_ns();

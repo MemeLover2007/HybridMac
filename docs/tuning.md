@@ -598,6 +598,9 @@ macOS ends a draw whose pixels take about 50 ms ([macos.md](macos.md)). With loc
 up waiting with locks, and what such a program draws can be missing. One after the other neither happened. No pixel was wrong in the pictures the apps checked (every seventh in the long tests), and no chip
 reported an error.
 
+A third small app drew two programs of ours, each once with this order and once without it. Without it nearly every picture had wrong pixels, on both chips. With it none had, on the M1 with Metal 4 as well. This,
+too, was outside the game and on no Mac with an M1 or M2.
+
 **It can be tried on every chip** with `WINMAC_HAIR_ORDER=1` and `WINMAC_HAIR_ATOMIC64=0`. Where the instruction is in use, `WINMAC_HAIR_ORDER` does nothing. The log says once whether it is on, then how many
 programs go in order and how many keep their locks. A few keep them: programs that calculate and do not draw, one that needs the old value, and draws with several samples a pixel or into several layers.
 

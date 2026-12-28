@@ -1379,6 +1379,18 @@ class Ablauf(unittest.TestCase):
             self.assertEqual(z['art'], 'done', z)
             self.assertRegex(z['text'], r'^Shaders ready(?s:.*)There is no list of programs .*Why it failed\.')
 
+    def test_solange_sie_arbeitet_schlaeft_der_mac_nicht(self):
+        """Wer sie anklickt und weggeht, findet sie fertig vor. Danach darf er wieder"""
+        self.schein(langsam=.5)
+        p = sp.Popen([sys.executable, '-I', '-B', '-S', str(WERK/'werkstatt.py'), 'all', '--json'], env=self.env, stdout=sp.PIPE, stderr=sp.PIPE, text=True)
+        while '"art": "progress"' not in p.stdout.readline():
+            self.assertIsNone(p.poll())
+        wach = lambda: '/usr/bin/caffeinate -i -w %d' % p.pid in sp.run(['/bin/ps', '-axo', 'command='], capture_output=True, text=True).stdout.splitlines()
+        self.assertTrue(wach())
+        p.send_signal(signal.SIGTERM)
+        p.communicate(timeout=60)
+        self.assertEqual((p.returncode, wach()), (3, False))
+
     def test_nie_zweimal_und_nie_neben_dem_spiel(self):
         for sperre, text in ((self.speicher/'werkstatt/sperre', 'already running'), (self.o/'zustand/starter.lock', 'game is running')):
             sperre.parent.mkdir(parents=True, exist_ok=True)

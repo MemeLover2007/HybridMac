@@ -991,6 +991,21 @@ class Lauf:
                 shutil.rmtree(Path(o)/name, ignore_errors=True)
 
 
+@contextlib.contextmanager
+def wach():
+    """Solange sie arbeitet, schlaeft der Mac nicht ein, wie beim Spiel (starter/kern/wache.py). Nur der Bildschirm darf ausgehen. Das aendert keine Einstellung und endet mit
+    ihr, auch wenn sie abstuerzt"""
+    p = None
+    with contextlib.suppress(OSError):
+        p = sp.Popen(['/usr/bin/caffeinate', '-i', '-w', str(os.getpid())], env=SYSENV, stdin=sp.DEVNULL, stdout=sp.DEVNULL, stderr=sp.DEVNULL, start_new_session=True)
+    try:
+        yield
+    finally:
+        if p:
+            p.kill()
+            p.wait()
+
+
 def still():
     signal.signal(signal.SIGINT, signal.SIG_IGN)
     signal.signal(signal.SIGTERM, signal.SIG_DFL)
@@ -1200,7 +1215,7 @@ def main():
                 l.aufraeumen()
                 a.sag('done', 'Freed about %.1f GB. The finished shaders are untouched. The next "all" makes the originals again.' % max(0, frei_gb(l.w.ordner)-vorher))
                 return 0
-            with l.merkt_fehler() if tun != 'trial' else contextlib.nullcontext():
+            with l.merkt_fehler() if tun != 'trial' else contextlib.nullcontext(), wach():
                 sek = l.los('warm' if tun == 'warm' else '')
             teile, extra = bericht(l)
             if tun == 'all' and l.overlap_offen():

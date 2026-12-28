@@ -12,7 +12,7 @@ import statistics as st
 import urllib.parse
 import zipfile
 
-from . import langsam, menue, mitrechner, optionen as o, privat, profile, schirme, speicher, umgebung, verloren, wache, zeittafel
+from . import langsam, menue, mitrechner, optionen as o, privat, profile, ruckler, schirme, speicher, umgebung, verloren, wache, zeittafel
 from .kopie import muss
 
 QUELLE = 'https://github.com/TheHandsomeShr3k/HybridMac'
@@ -471,7 +471,7 @@ def eckdaten(s):
         z.append('Slowed     from minute %d on the graphics chip needed %.1f times as long for the same work' % (s['slowed_down']['ab_s']//60+1, s['slowed_down']['mal']))
     z += [('' if t.startswith(' ') else 'Slow').ljust(11)+t.strip() for t in langsam.zeilen(s.get('suddenly_slow'), 3)]
     if st_:
-        z.append('Stutters   %d over %d ms%s' % (st_['count'], st_['over_ms'], ' ('+', '.join('%s %d' % x for x in st_['by_cause'].items())+')' if st_['count'] else ''))
+        z.append('Stutters   %d over %s%s%s' % (st_['count'], ruckler.grenze_text(st_), ', twice the usual frame'*bool(st_.get('long')), ruckler.ursachen_text(st_)))
     z += ['Shaders    '+x for x in [shader_text(s.get('shaders'), 200)] if x]
     if k['peak_GB']:
         z += ['Memory     game up to %.1f GB, graphics chip up to %.1f GB, swap up to %.1f GB, %d s under pressure' % (k['peak_GB'], k['device_GB'], k['swap_GB'], k['seconds_under_pressure']),

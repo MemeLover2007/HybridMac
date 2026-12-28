@@ -19,7 +19,7 @@ import zipfile
 from bisect import bisect_right
 from pathlib import Path
 
-from . import bericht, langsam, menue, mitrechner, optionen as o, original, privat, profile, quelle, rohlog, schirme, speicher, tonausgabe, umgebung, verloren, wache, zeittafel
+from . import bericht, langsam, menue, mitrechner, optionen as o, original, privat, profile, quelle, rohlog, ruckler, schirme, speicher, tonausgabe, umgebung, verloren, wache, zeittafel
 from .kopie import SYSENV, muss
 from .nachher import FARBE
 from .orte import dieses_update, nummer
@@ -34,7 +34,6 @@ HAENGER = 'hangs/'      # und hier, was die Bruecke zu den Auftraegen schrieb, i
 HANG_JE, HANG_ALLE = 2**20, 16*2**20        # Zeichen. In der Welt hat ein Auftrag 120.000 bis 540.000 (M5 Pro), und gepackt bleibt davon ein Fuenftel
 MITGABE = re.compile(r'(?m)^(call \d+ \|.*\| )([0-9a-f]{2,})$')
 LAUF = re.compile(r'\d{8}-\d{6}-\d{6}_[A-Za-z]+_\d+')
-RUCKELER_MS = 50
 HITCH = re.compile(rb'metal hitch: .*? frame=(\d+) ms=(\d+) guard_wait_ms=(\d+) submit_ms=(\d+) gpu_ms=(\d+) upload_ms=(\d+) '
                    rb'new_pipelines=\[([\d, ]+)\]')
 # Ein Faden des Spiels stand still, bis eine Pipeline da war oder die Zeit dafuer um (pipeline/make.rs, say_wait). made=false: Danach fehlte sie noch
@@ -483,7 +482,8 @@ def zusammenfassung(run, orte, d, notiz):
     zaehlt = lambda bild: strecke[0][0] <= bild <= strecke[-1][0] if strecke else bild > wache.GELADEN
     f = start.get('fassungen') or {}
     programm, starter = f.get('programm') or fassung_text(orte, wahl['version']), f.get('starter') or {}
-    geladen = sorted(((ms, bild, gpu, warum, neu) for bild, (ms, gpu, warum, neu) in d['hitch'].items() if ms >= RUCKELER_MS and zaehlt(bild)), reverse=True)
+    stockt, geruckelt = ruckler.zaehlen(((x[0], x[2]) for x in bericht.in_der_welt(d['bilder'][wache.GELADEN-1:])), ((bild, x[0], x[2]) for bild, x in d['hitch'].items()), zaehlt)
+    schlimmste = sorted(((ms, bild, d['hitch'][bild][1], warum, d['hitch'][bild][3], ab) for bild, ms, warum, ab in geruckelt), reverse=True)[:20]
     ziel = 30 if (end.get('belege') or {}).get('frame_rate') is False else bericht.ziel(wahl)       # eine Grenze, die nie stieg, hat nichts gebremst
     fenster = d.get('fenster') or ()
     messung = bericht.zaehlen(strecke, takte(run), ziel, fenster) if strecke else {} if bench else bericht.messen(d['bilder'], takte(run), ziel, fenster)
@@ -498,8 +498,7 @@ def zusammenfassung(run, orte, d, notiz):
         performance=werte(strecke, ziel, None, fenster) if strecke else kennzahlen(d['bilder'], d['fuenfer'], ziel, d.get('schneller_ab'), fenster), benchmark=messung,
         benchmark_run=dict(bench, finished=bool(strecke), front_pct=(end.get('benchmark') or {}).get('vorn_pct')) if bench else {},
         gpu_errors=d['fehler'], gpu_error_reasons=dict(d['gruende'].most_common()), lost_orders=d.get('verloren') or [], left_out_MB=round(d['fehlt_MB'], 1), slowed_down=end.get('gebremst') or {},
-        stutters=dict(over_ms=RUCKELER_MS, count=len(geladen), by_cause=dict(collections.Counter(x[3] for x in geladen).most_common()),
-                      worst=[dict(zip(('ms', 'frame', 'gpu_ms', 'cause', 'new_pipelines'), x)) for x in geladen[:20]],
+        stutters=dict(stockt, worst=[dict(zip(('ms', 'frame', 'gpu_ms', 'cause', 'new_pipelines', 'over_ms'), x)) for x in schlimmste],
                       pipeline_waits=warten([x for b, x in d['gewartet'].items() if zaehlt(b)], schalter.get('WINMAC_PIPELINE_WAITS', '')))
         if wahl['log'] == 'on' and wahl['log_level'] != 'low' else {},
         suddenly_slow=d.get('langsam') or [] if wahl['log'] == 'on' else [], shaders=d.get('shader') or {} if wahl['log'] == 'on' else {}, audio=d['ton'] if wahl['log'] == 'on' and wahl['log_level'] != 'low' else {},
@@ -624,7 +623,7 @@ def als_text(s):
         z.append('  A long session: %.0f MB from the middle of its log were left out, so these numbers are from its beginning and its end.' % s['left_out_MB'])
     z += ['Shaders: '+x for x in [bericht.shader_text(s.get('shaders'))] if x]
     if st:
-        z.append('Stutters over %d ms: %d%s' % (st['over_ms'], st['count'], ' ('+', '.join('%s %d' % x for x in st['by_cause'].items())+')' if st['count'] else ''))
+        z += ruckler.zeilen(st)
         w = st.get('pipeline_waits') or {}
         if w.get('count'):
             z.append('  Waits for a pipeline of %d ms or more: %d in %d frames, the longest %.1f ms%s' % (

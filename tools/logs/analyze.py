@@ -14,8 +14,13 @@ import re
 import statistics as st
 import sys
 import zipfile
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]/'starter'))
+from kern import ruckler                                        # noqa: E402
 
 FORMAT = 1
+GELADEN = 1500      # nach diesem Bild beginnt, was zaehlt (tools/starter/kern/wache.py)
 WELT = 7            # so viele Auftraege hat ein Bild der Spielwelt mindestens, ein Menue hat hoechstens sechs (tools/starter/kern/wache.py)
 
 
@@ -43,6 +48,7 @@ class Log:
         self.s['settings'].setdefault('frame_rate_shown', 'max')
         if self.s['mac'].get('gpu_family') == 1009:             # ebenso, und nur M3 und M4 haben sie
             self.s['settings'].setdefault('m5_shaders', 'off')
+        self.stockt = self.ruckler()
 
     @staticmethod
     def tafel(z, name):
@@ -56,6 +62,19 @@ class Log:
             return 30
         beide = w['frame_rate_shown'] if w.get('frame_generation', 'off') != 'off' else 'max'
         return min((int(g)//n for g, n in ((str(w['frame_rate']), 1), (str(beide), 2)) if g.isdigit()), default=None)
+
+    def ruckler(self):
+        """Die Ruckler nach der Regel von heute (kern/ruckler.py), auch bei einem Log von frueher. Dort zaehlte jedes Bild ab 50 ms, und neben einem von heute saehe derselbe Mac
+        tausendmal schlechter aus. Nachgezaehlt wird aus seinen Bildern, denn die langen nennen dort ihre Ursache."""
+        st_ = self.s['stutters']
+        if not st_ or 'long' in st_:
+            return st_
+        bilder = [(int(b['frame']), zahl(b['interval_ms']) or 0, zahl(b.get('buffers')) or 0, zahl(b['t_s']), b.get('cause')) for b in self.bilder if int(b['frame']) > GELADEN]
+        fest = (self.s.get('benchmark_run') or {}).get('finished')          # dann zaehlen nur seine Minuten, und zwei Sekunden danach schloss es das Spiel
+        ab = bilder[-1][3]-self.s['performance']['seconds']-2 if bilder and fest else 0
+        welt = [b[:2] for a, b in zip(bilder, bilder[1:]) if min(a[2], b[2]) >= WELT]
+        neu = ruckler.zaehlen(welt, [(n, ms, warum) for n, ms, _, t, warum in bilder if warum and t >= ab])[0] if bilder else {}
+        return dict(neu, long=dict(over_ms=st_['over_ms'], count=st_['count'], by_cause=st_['by_cause']))
 
     def spiel(self):
         """Nur die Sekunden, in denen wirklich gespielt wurde: ab der ersten nach dem Laden bis zur letzten mit Bildern, ohne die mit einem Menue."""
@@ -96,7 +115,7 @@ class Log:
             aus.append('%.1f GB were swapped to the disk.' % k['swap_GB'])
         if (s['guard'].get('longest_gap_s') or 0) > 3:
             aus.append('Once there was no new picture for %.1f s.' % s['guard']['longest_gap_s'])
-        neu = (s['stutters'].get('by_cause') or {})
+        neu = (self.stockt.get('long') or {}).get('by_cause') or {}      # auf einem langsamen Mac ist kaum eines davon ein Ruckler, gebaut wurde trotzdem
         if sum(neu.get(n, 0) for n in ('new pipeline', 'new shader', 'waiting for a pipeline')) > 50:
             aus.append('Many shaders were built while playing. "Make native" in the starter prepares them.')
         if s['audio'].get('missing', 0) > 20:
@@ -107,13 +126,14 @@ class Log:
         return aus
 
     def kurz(self):
-        s, p, st_, k = self.s, self.s['performance'], self.s['stutters'], self.s['memory']
+        s, p, st_, k = self.s, self.s['performance'], self.stockt, self.s['memory']
         minuten, alle = (p.get('seconds') or 0)/60, ((p.get('seconds') or 0)+(p.get('menu_seconds') or 0))/60
         je_minute = lambda n: round(n/alle, 1) if n is not None and alle else None          # Ruckler und Ton zaehlen auch in Menues
         takt = {n: st.mean(w) for n in ('gpu_mhz', 'game_cpu_mhz') for w in [[x for z in self.spiel() for x in [zahl(z.get(n))] if x]] if w}
         return dict(fps=p.get('average_fps'), generated_fps=p.get('generated_fps'), slowest_1pct=p.get('slowest_1pct_fps'), p99_ms=p.get('p99_ms'), minutes=round(minuten, 1),
                     limited_by=p.get('limited_by', ''), frame_limit=self.ziel(), gpu_busy_pct=p.get('gpu_busy_pct'),
-                    stutters_per_minute=je_minute(st_.get('count')), stutters=st_.get('by_cause') or {},
+                    stutters_per_minute=je_minute(st_.get('count')), stutters=st_.get('by_cause') or {}, stutter_over_ms=st_.get('over_ms'),
+                    frames_over_50_per_minute=je_minute((st_.get('long') or {}).get('count')),
                     missing_audio_per_minute=je_minute(s['audio'].get('missing')), memory_GB=k['peak_GB'] or None, graphics_GB=k['device_GB'], swap_GB=k['swap_GB'] if k['peak_GB'] else None,
                     short_of_memory_pct=round(100*k['seconds_under_pressure']/len(self.sek)) if self.sek else None, gpu_mhz=round(takt['gpu_mhz']) if 'gpu_mhz' in takt else None,
                     cpu_mhz=round(takt['game_cpu_mhz']) if 'game_cpu_mhz' in takt else None, notable=self.auffaellig())
@@ -126,7 +146,8 @@ class Log:
 
 
 ZEILEN = (('fps', 'Average FPS', '%.1f'), ('generated_fps', 'Generated on top, not real (FPS)', '%.1f'), ('slowest_1pct', 'Slowest 1 % (FPS)', '%.1f'), ('p99_ms', '99 % within (ms)', '%.1f'),
-          ('gpu_busy_pct', 'Graphics chip busy (%)', '%.0f'), ('stutters_per_minute', 'Stutters over 50 ms per minute', '%.1f'),
+          ('gpu_busy_pct', 'Graphics chip busy (%)', '%.0f'), ('stutters_per_minute', 'Stutters per minute', '%.1f'),
+          ('stutter_over_ms', 'A stutter is a frame over (ms)', '%.0f'), ('frames_over_50_per_minute', 'Frames over 50 ms per minute', '%.1f'),
           ('missing_audio_per_minute', 'Missing sound blocks per minute', '%.1f'), ('memory_GB', 'Memory of the game (GB)', '%.1f'), ('graphics_GB', 'Memory of the graphics (GB)', '%.1f'),
           ('swap_GB', 'Swap (GB)', '%.1f'), ('short_of_memory_pct', 'Time short of memory (%)', '%d'), ('gpu_mhz', 'Graphics clock (MHz)', '%d'),
           ('cpu_mhz', 'CPU clock of the game (MHz)', '%d'), ('minutes', 'Minutes in the game world', '%.1f'))
@@ -161,6 +182,9 @@ def vergleich(a, b):
             unterschied = ('%+.1f' if '.1' in form else '%+.0f') % (y[feld]-x[feld]) if None not in (x[feld], y[feld]) else ''
             z.append('  %-32s %10s %10s %10s' % (name, *(form % v if v is not None else '-' for v in (x[feld], y[feld])), unterschied))
     z.append('  %-32s %10s   %s' % ('Limited by', x['limited_by'] or '-', y['limited_by'] or '-'))
+    grenzen = x['stutter_over_ms'], y['stutter_over_ms']
+    if None not in grenzen and max(grenzen) > 1.1*min(grenzen):
+        z += ['', 'Stutters are counted from %.0f ms on in A and from %.0f ms on in B, each time twice its own usual frame. "Frames over 50 ms" is the same measure for both.' % grenzen]
     anders = ['  %-32s %s -> %s' % (n, a.s['settings'].get(n), v) for n, v in b.s['settings'].items() if a.s['settings'].get(n) != v]
     alle = set(a.s['switches']) | set(b.s['switches'])
     ort = re.compile(r'~|/|[A-Z]:[\\~]')              # Pfade sind bei jedem Start andere und sagen nichts

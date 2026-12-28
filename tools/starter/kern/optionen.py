@@ -112,7 +112,7 @@ OPTIONEN = (
            'scaled up, and FSR 4 or MetalFX only smooths the edges. More pixels show more and cost time: 1920 × 1080 has 2.25 times as many as 1280 × 720, and '
            "2560 × 1440 has 4 times as many. That is the game's own largest size, native 4K makes it quit while it loads. Its own choice is two thirds of the output. "
            'The three sizes below 1280 × 720 are for a Mac whose graphics chip cannot keep up: the picture gets softer, and 960 × 544 has 43 % '
-           'fewer pixels to work on. Where the processor holds the game back they bring nothing. The session log counts the slow frames of both, behind "Stutters". '
+           'fewer pixels to work on. Where the processor holds the game back they bring nothing. The session log counts the slow frames of both, behind "Frames of 50 ms or more". '
            'Every size goes with every output that is not smaller, with FSR 4, with MetalFX and with frame generation. One exception: at 4K, frame generation by Apple '
            'MetalFX needs 1280 × 720 or less. What is rendered at 1280 × 720 or less for 4K is made 2560 × 1440 first, and scaled to the screen from there.',
            (Beleg('WINMAC_RENDER_AT', HOOKS, 'fn render_at'),

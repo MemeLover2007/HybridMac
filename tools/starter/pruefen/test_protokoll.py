@@ -24,7 +24,7 @@ from unittest import mock
 HIER = Path(__file__).resolve().parent
 sys.path[:0] = [str(HIER), str(HIER.parent)]
 from bausteine import GERAET, STARTER, mac_bauen, spiel_bauen          # noqa: E402
-from kern import bericht, haengt, langsam, lauf, menue, mitrechner, monitor, nachher, nebenbei, optionen as o, privat, protokoll, rohlog, schirme, speicher, tonausgabe, umgebung, verloren, zeittafel      # noqa: E402
+from kern import bericht, haengt, langsam, lauf, menue, mitrechner, monitor, nachher, nebenbei, optionen as o, privat, protokoll, rohlog, ruckler, schirme, speicher, tonausgabe, umgebung, verloren, zeittafel      # noqa: E402
 from kern.orte import Orte                                     # noqa: E402
 
 AUSWERTER = HIER.parents[1]/'logs/analyze.py'
@@ -177,8 +177,8 @@ class MitLauf(unittest.TestCase):
     AUF = 'winmac_ton strom=%d angelegt: 48000 Hz, 2 Kanaele, 32 Bit, Ereignis 1, Takt 480 Bilder, Ring 6496 Bilder (dem Kunden gemeldet 1440)'
     HALT = 'winmac_ton strom=%d holt keinen Ton mehr, neu gestartet: %d (Geraet 81)'
 
-    def lauf(self, bilder=6000, mhz=(1600, 1600), code=0, stufe='high', name='20261224-100000-000001_Hybrid_1', muell=0, menge=6, zwischen=10**9, jedes=50, leer=.1, gehoben=0, menue=range(0), **mehr):
-        """Ein Laufordner, wie ihn eine Fahrt hinterlaesst: 20 Bilder je Sekunde, jedes 100. dauert 80 ms, die Karte rechnet 90 %, in `menge` Auftraegen je
+    def lauf(self, bilder=6000, mhz=(1600, 1600), code=0, stufe='high', name='20261224-100000-000001_Hybrid_1', muell=0, menge=6, zwischen=10**9, jedes=50, leer=.1, gehoben=0, menue=range(0), lang=80, **mehr):
+        """Ein Laufordner, wie ihn eine Fahrt hinterlaesst: 20 Bilder je Sekunde, jedes 100. dauert `lang` ms, die Karte rechnet 90 %, in `menge` Auftraegen je
         Bild. Ab dem Bild `zwischen` steht vor jedem echten Bild ein erzeugtes (Frame generation). `jedes`: ms je Bild, ausser 50 ohne Ausreisser, `leer`: so lange davon wartet die Karte,
         `gehoben`: nach diesem Bild sagt das Programm, dass die gewaehlte Grenze jetzt gilt, `menue`: Bilder eines Menues, mit 30 je Sekunde, zwei Auftraegen und fast ohne
         Arbeit, `mehr`: andere Einstellungen."""
@@ -188,7 +188,7 @@ class MitLauf(unittest.TestCase):
         z = random.Random(1)
         with (run/'Spiel.log').open('w') as log:
             for i in range(1, bilder+1):
-                ms = 33.34 if i in menue else 80 if i % 100 == 0 and jedes == 50 else jedes
+                ms = 33.34 if i in menue else lang if i % 100 == 0 and jedes == 50 else jedes
                 log.write((1 if i in menue else menge)*('GPUCLOCK 4 %d %d %d %d %d 1\n' % (i, t+10**6, t+int(ms*(.95 if i in menue else leer)*1e6), t+int(ms*1e6)-1000, t+int(ms*1e6))))
                 t += int(ms*1e6)
                 if i >= zwischen:
@@ -196,9 +196,9 @@ class MitLauf(unittest.TestCase):
                 log.write('GPUCLOCK p %d %d %d %d %d 1\n' % (i, t-2000, t-900, t, t+10))
                 if i == gehoben:
                     log.write('2026-12-24T10:00:00Z  INFO \x1b[2mwinmac_gpu::frame\x1b[0m\x1b[2m:\x1b[0m frame interval raised \x1b[3minterval\x1b[0m\x1b[2m=\x1b[0m8.333ms\n')
-                if ms == 80:
-                    log.write('2026-12-24T10:00:00Z  WARN \x1b[2mm\x1b[0m: metal hitch: lange frame=%d ms=80 guard_wait_ms=1 submit_ms=2 gpu_ms=70 upload_ms=1 '
-                              'new_pipelines=[0, 0]\n' % i)
+                if ms == lang:
+                    log.write('2026-12-24T10:00:00Z  WARN \x1b[2mm\x1b[0m: metal hitch: lange frame=%d ms=%d guard_wait_ms=1 submit_ms=2 gpu_ms=%d upload_ms=1 '
+                              'new_pipelines=[0, 0]\n' % (i, lang, lang*7//8))
             log.write('2026-12-24T10:00:01Z  WARN x: nicht da %s/geheim und %s\n' % (HAUS, self.orte.spiel))
             for _ in range(muell):
                 log.write('%030x\n' % z.getrandbits(120)*32)
@@ -261,7 +261,7 @@ class Paket(MitLauf):
         self.assertEqual(namen, {'summary.txt', 'summary.json', 'seconds.csv', 'frames.csv', 'threads.csv', 'buffers.csv', 'game.log'})
         self.assertAlmostEqual(s['performance']['average_fps'], 1000/50.3, 1)
         self.assertAlmostEqual(s['performance']['slowest_1pct_fps'], 12.5, 1)
-        self.assertEqual((s['performance']['limited_by'], s['stutters']['by_cause']), ('graphics chip', {'graphics chip': 45}))
+        self.assertEqual((s['performance']['limited_by'], s['stutters']['long']), ('graphics chip', dict(over_ms=50, count=45, by_cause={'graphics chip': 45})))
         self.assertEqual({b['cause'] for b in bilder if float(b['interval_ms']) > 70}, {'graphics chip'})
         for verraeter in (b'kkoeder', b'ghp_', str(self.w/'spiel').encode()):
             self.assertNotIn(verraeter, alles)
@@ -336,11 +336,65 @@ class Paket(MitLauf):
             '2100': ('new pipeline', '80.8', '1'), '2200': ('graphics chip', '45.0', '0'), '2300': ('loading', '45.0', '0'), '2400': (w, '', ''), '2401': ('', '44.0', '0'),
             '2500': ('', '81.0', '0'), '2501': (w, '', ''), '2600': (p, '44.0', '0'), '2700': (p, '', ''), '2701': ('', '44.0', '0'),
             '2800': ('', '44.0', '0'), '2801': (p, '', '')})
-        self.assertEqual((s['stutters']['count'], s['stutters']['by_cause']), (12, {p: 5, w: 4, 'new pipeline': 1, 'graphics chip': 1, 'loading': 1}))
+        self.assertEqual(s['stutters']['long'], dict(over_ms=50, count=12, by_cause={p: 5, w: 4, 'new pipeline': 1, 'graphics chip': 1, 'loading': 1}))
+        self.assertEqual({x['frame']: x['cause'] for x in s['stutters']['worst']}, {1600: w, 1800: p, 2000: p})        # doppelt so lang wie die anderen, die 40 ms dauern
         self.assertEqual(s['stutters']['pipeline_waits'], dict(from_ms=40, count=13, frames=12, longest_ms=81.0, open=2))
         self.assertIn('\n  Waits for a pipeline of 40 ms or more: 13 in 12 frames, the longest 81.0 ms. After 2 of them it was still not there\n', a['summary'])
-        self.assertIn('waiting for a pipeline 4', '\n'.join(bericht.eckdaten(s)))
+        self.assertIn('waiting for a pipeline 4', a['summary'])
+        self.assertIn('waiting for a pipeline 1', '\n'.join(bericht.eckdaten(s)))
         self.assertNotIn('Waits for a pipeline', ohne['summary'])                   # ohne den Schalter schreibt das Programm nichts davon, dann sagt auch das Log nichts
+
+    def test_was_ein_ruckler_ist(self):
+        """Doppelt so lang wie das gewoehnliche Bild der letzten Minute, und nie unter 50 ms. Bis 2026-12-28-6 war es jedes ab 50 ms, bei 20 Bildern je Sekunde also jedes zweite"""
+        def reihe(*teile):          # (ms, so viele Bilder), jedes 100. ein Viertel laenger
+            alle = [ms*(1.25 if i % 100 == 99 else 1) for ms, n in teile for i in range(n)]
+            return list(enumerate(alle, 1))
+        langsam = ruckler.Grenze(reihe((55, 5000)))
+        self.assertEqual({langsam(n) for n in (0, 1, 700, 5000, 9999)}, {110})
+        self.assertEqual(ruckler.zaehlen(reihe((55, 5000)), [(n, ms, 'x') for n, ms in reihe((55, 5000))])[0]['count'], 0)
+        self.assertEqual(ruckler.Grenze(reihe((9, 20000)))(15000), 50)                       # ein schneller Mac: nie unter 50 ms
+        self.assertEqual([ruckler.Grenze(reihe((900, n)))(n) for n in (299, 300)], [50, 1800])
+        self.assertEqual(ruckler.Grenze([])(5), 50)
+        # Wird ein Mac langsam, bleiben die Ruckler von davor Ruckler, und danach ist nicht jedes Bild einer: nur, bis es in der letzten Minute mehr langsame gibt als andere (44 s)
+        welt = reihe((33, 20000), (90, 5000))
+        g = ruckler.Grenze(welt)
+        self.assertEqual([g(n) for n in (1, 19999, 20001, 25000)], [66, 66, 66, 180])
+        self.assertEqual(sum(ms >= g(n) for n, ms in welt), 488)
+        self.assertEqual(g.angaben(), dict(over_ms=66, over_ms_from=66, over_ms_to=180))
+        # War das Fenster zwei Minuten lang verdeckt, ist das kein gewoehnliches Bild
+        welt[10000] = 10001, 120000.
+        self.assertEqual(ruckler.Grenze(welt)(10002), 66)
+        for st, soll in ((dict(over_ms=50), '50 ms'), (dict(over_ms=66.7, over_ms_from=66.6, over_ms_to=67.9), '67 ms'), (dict(over_ms=130.2, over_ms_from=93., over_ms_to=182.4), '93 to 182 ms')):
+            self.assertEqual(ruckler.grenze_text(st), soll)
+
+    def test_ruckler_im_log(self):
+        """Die Grenze, die galt, steht dabei. Wer nur langsam ist, hat keine Ruckler, und beim Vergleich mit einem Log von frueher zaehlt fuer beide dasselbe"""
+        a, b = (protokoll.packen(self.lauf(lang=lang, name='20261224-1%d0000-000001_Hybrid_1' % n), self.orte) for n, lang in enumerate((80, 150)))
+        self.assertIn('\nStutters over 100 ms: 0\n  A stutter takes at least twice as long as the usual frame of the minute before it, and never less than 50 ms.\n'
+                      '  Frames of 50 ms or more: 45 (graphics chip 45)\n', a['summary'])
+        self.assertIn('\nStutters over 100 ms: 45 (graphics chip 45)\n', b['summary'])
+        s = protokoll.lesen(Path(b['path']))[0]
+        self.assertIn('Stutters   45 over 100 ms, twice the usual frame (graphics chip 45)', bericht.eckdaten(s))
+        self.assertEqual(s['stutters']['worst'][0], dict(ms=150, frame=6000, gpu_ms=131, cause='graphics chip', new_pipelines=0, over_ms=100.))
+        neu = [json.loads(self.auswerten('--json', x['path']))[0] for x in (a, b)]
+        self.assertEqual([(x['stutter_over_ms'], x['stutters']) for x in neu], [(100., {}), (100., {'graphics chip': 45})])
+
+        def frueher(s, teile):
+            lang = s['stutters'].pop('long')
+            s['stutters'].update(lang, worst=[{k: v for k, v in x.items() if k != 'over_ms'} for x in s['stutters']['worst']])
+            del s['stutters']['over_ms_from'], s['stutters']['over_ms_to']
+        for x in (a, b):
+            self.zip_aendern(x['path'], frueher)
+            alt = protokoll.lesen(Path(x['path']))[0]
+            self.assertIn('\nStutters over 50 ms: 45 (graphics chip 45)\n', protokoll.als_text(alt))       # so zaehlte es damals, und so steht es weiter da
+            self.assertIn('Stutters   45 over 50 ms (graphics chip 45)', bericht.eckdaten(alt))
+        self.assertEqual([json.loads(self.auswerten('--json', x['path']))[0] for x in (a, b)], neu)
+        self.zip_aendern(a['path'], lambda s, teile: teile.pop('frames.csv'))        # ohne seine Bilder laesst es sich nicht nachzaehlen: Dann ist es unbekannt
+        x = json.loads(self.auswerten('--json', a['path']))[0]
+        self.assertEqual((x['stutters_per_minute'], x['stutters'], x['frames_over_50_per_minute']), (None, {}, neu[0]['frames_over_50_per_minute']))
+        schnell = protokoll.packen(self.lauf(jedes=33.34, name='20261224-130000-000001_Hybrid_1'), self.orte)
+        self.assertIn('counted from 100 ms on in A and from 67 ms on in B', self.auswerten(b['path'], schnell['path']))
+        self.assertNotIn('Stutters are counted', self.auswerten(b['path'], b['path']))
 
     def test_neuer_shader_nur_in_seinem_bild(self):
         """Ein Shader, der Sekunden vor einem Ruckler fertig war, hat ihn nicht gemacht. Bis zum 28.12.2026 zaehlte alles seit dem Ruckler davor"""

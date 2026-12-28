@@ -19,7 +19,7 @@ import zipfile
 from bisect import bisect_right
 from pathlib import Path
 
-from . import bericht, optionen as o, original, privat, profile, quelle, rohlog, umgebung, verloren, wache, zeittafel
+from . import bericht, optionen as o, original, privat, profile, quelle, rohlog, schirme, umgebung, verloren, wache, zeittafel
 from .kopie import SYSENV, muss
 from .nachher import FARBE
 from .orte import dieses_update, nummer
@@ -48,7 +48,8 @@ ZAHL = re.compile(r'\b0x[0-9a-f]+\b|\b(?=[a-f]*\d)[0-9a-f]{8,}\b|\d+')
 # Warum die Karte einen Auftrag beendet hat: die Nummer hinter der 0 am Ende seiner Zeile (tools/metal/bridge/error-reason.h, er_name)
 GRUND = {2: 'timeout', 3: 'hang', 4: 'submissions ignored', 5: 'innocent victim', 8: 'out of memory', 9: 'invalid resource', 11: 'page fault', 14: 'impacting interactivity'}
 TON = re.compile(rb'audio watch: [\d.]+ s; mixer [\d.]+ blocks/s, (\d+) missing, longest gap ([\d.]+)')
-TON_BILD = b'sound and picture: '       # Pausen und die halbe Minute danach (sound_picture.rs): Diese Zeilen bleiben auch aus der Mitte einer langen Sitzung
+# Diese Zeilen bleiben auch aus der Mitte einer langen Sitzung: Pausen und die halbe Minute danach (sound_picture.rs), verlorene Auftraege, Bildschirme und Fenster (Bruecke)
+BLEIBT, BLEIBT_HOECHSTENS = (b'sound and picture: ', b'[winmac-hang]', b'[winmac-m4-slow-cb]', b'[slow-cb', b'[winmac-screen]'), 4*2**20
 
 # Die Tabelle, mit der die Bruecke mehrere Arten vergleicht, Strahlen zu verfolgen (tools/metal/bridge/ray-start.h, tr_table)
 VERGLEICH = re.compile(rb'\[winmac-trial\] (?:table \d+ \(([^)]*)\):|(table \d+ ends)|  ([a-z0-9+]+): dropouts (\d+) \((\d+) without an error\) in (\d+\.\d+) s and (\d+) pictures; '
@@ -171,8 +172,8 @@ def protokoll_lesen(quelle, ziel, sauber, grenze):
     gewartet = {}   # Bild, in dem es begann -> (wie oft auf eine Pipeline gewartet wurde, das laengste Mal in ms, wie oft sie danach noch fehlte)
     still = collections.defaultdict(list)       # und jedes Mal: wann es zu Ende war, und wie lange
     neu, uebersetzt, geraet, fuenfer, fehlt = 0, [], 0., [], 0.       # uebersetzt: wann jeder Shader fertig war, der nicht aus dem Speicher kam
-    karte, erste, zuletzt = verloren.Verloren(), None, b''      # die Zeilen der Bruecke haben keine Uhrzeit: Es gilt die der letzten Zeile unseres Programms davor
-    text, laenge, schwanz, mitte, ausgelassen, ab = [], 0, collections.deque(), [], 0, None
+    karte, schirm, erste, zuletzt = verloren.Verloren(), schirme.Schirme(), None, b''       # die Zeilen der Bruecke haben keine Uhrzeit: Es gilt die der letzten Zeile unseres Programms davor
+    text, laenge, schwanz, mitte, gross, ausgelassen, ab = [], 0, collections.deque(), [], 0, 0, None
     with quelle.open('rb') as h, ziel.open('w', encoding='utf-8') as aus:
         def schreiben(stueck):
             aus.write(sauber(FARBE.sub(b'', b''.join(stueck)).decode('utf-8', 'replace')))
@@ -197,6 +198,8 @@ def protokoll_lesen(quelle, ziel, sauber, grenze):
             elif b'[winmac-hang]' in z or b'[winmac-m4-slow-cb]' in z:
                 jetzt = uhr(zuletzt)
                 karte.zeile(z, int((jetzt-erste)/6e4) if jetzt and erste else None)
+            elif b'[winmac-screen]' in z:
+                schirm.zeile(z)
             elif b'metal hitch' in z:
                 m = HITCH.search(FARBE.sub(b'', z))
                 if m:
@@ -244,8 +247,9 @@ def protokoll_lesen(quelle, ziel, sauber, grenze):
                 while ausgelassen > grenze[1] and len(schwanz) > 1:
                     alt = schwanz.popleft()
                     ausgelassen -= len(alt)
-                    if TON_BILD in alt:
+                    if gross < BLEIBT_HOECHSTENS and any(b in alt for b in BLEIBT):
                         mitte.append(alt)
+                        gross += len(alt)
         schreiben(text)
         weg = laenge-min(laenge, grenze[0])-ausgelassen-sum(map(len, mitte))
         if weg > 1000:
@@ -262,7 +266,8 @@ def protokoll_lesen(quelle, ziel, sauber, grenze):
     im_bild = lambda ms, bis: bisect_right(uebersetzt, bis)-bisect_right(uebersetzt, bis-ms) if bis else 0
     hitch = {b: (ms, gpu, ursache(ms, gpu, hoch, neu, im_bild(ms, bis), hielt_auf(b, ms, bis)), neu) for b, (ms, gpu, hoch, neu, bis) in hitch.items()}
     return dict(bilder=a.schluss(), letzte=list(a.letzte), hitch=hitch, gewartet=gewartet, meldungen=meldungen, ton=ton, geraet_GB=geraet, fuenfer=fuenfer, luecken=a.luecken, fehlt_MB=fehlt,
-                fehler=a.fehler, gruende=a.gruende, schneller_ab=ab, zeiten=zeiten, vergleich=vergleich.letzte, verloren=karte.ergebnis())
+                fehler=a.fehler, gruende=a.gruende, schneller_ab=ab, zeiten=zeiten, vergleich=vergleich.letzte, verloren=karte.ergebnis(),
+                schirme=schirm.ergebnis(uhr(zuletzt)))
 
 
 def tafel(p):
@@ -424,7 +429,7 @@ def zusammenfassung(run, orte, d, notiz):
         mac=dict(chip=g.get('chip'), model=g.get('modell_kurz') or g.get('modell'), model_id=g.get('modell_id') or '', gpu_cores=g.get('gpu_kerne'), cpu_cores=g.get('cpu_kerne'),
                  memory_GB=g.get('ram_gib'), macos=g.get('macos'), build=g.get('build'), gpu_family=g.get('familie')),
         profile=profile.name(profile.profil_von(wahl)), settings={n: x for n, x in wahl.items() if o.gibt_es(n, g.get('familie'))}, rendered=p.get('innen') or angaben.get('innen'),
-        output=angaben.get('ausgabe'), upscaler=p.get('skalierer', ''), fsr4_measured=str(angaben.get('fsr4_gemessen') or ''), confirmed_by_log=end.get('belege') or {},
+        output=angaben.get('ausgabe'), upscaler=p.get('skalierer', ''), screens=d.get('schirme') or {}, fsr4_measured=str(angaben.get('fsr4_gemessen') or ''), confirmed_by_log=end.get('belege') or {},
         performance=werte(strecke, ziel) if strecke else kennzahlen(d['bilder'], d['fuenfer'], ziel, d.get('schneller_ab')), benchmark=messung,
         benchmark_run=dict(bench, finished=bool(strecke), front_pct=(end.get('benchmark') or {}).get('vorn_pct')) if bench else {},
         gpu_errors=d['fehler'], gpu_error_reasons=dict(d['gruende'].most_common()), lost_orders=d.get('verloren') or [], left_out_MB=round(d['fehlt_MB'], 1), slowed_down=end.get('gebremst') or {},
@@ -505,6 +510,7 @@ def als_text(s):
     z += ['  %-20s %s' % x for x in o.zeilen(s['settings'])]
     if s['rendered'] and s['output']:
         z.append('  %-20s %d x %d, shown at %d x %d, upscaler %s' % ('Picture', *s['rendered'], *s['output'], s['upscaler'] or 'unknown'))
+    z += ['  %-20s %s' % x for x in schirme.saetze(s.get('screens'))]
     if s.get('fsr4_measured'):
         z.append('  %-20s %s' % ('FSR 4 on this chip', s['fsr4_measured']))
     z.append('')

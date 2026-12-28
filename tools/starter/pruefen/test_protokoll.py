@@ -22,7 +22,7 @@ from unittest import mock
 HIER = Path(__file__).resolve().parent
 sys.path[:0] = [str(HIER), str(HIER.parent)]
 from bausteine import GERAET, STARTER, mac_bauen, spiel_bauen          # noqa: E402
-from kern import bericht, haengt, lauf, nachher, nebenbei, optionen as o, privat, protokoll, rohlog, umgebung, verloren, zeittafel      # noqa: E402
+from kern import bericht, haengt, lauf, nachher, nebenbei, optionen as o, privat, protokoll, rohlog, schirme, umgebung, verloren, zeittafel      # noqa: E402
 from kern.orte import Orte                                     # noqa: E402
 
 AUSWERTER = HIER.parents[1]/'logs/analyze.py'
@@ -410,6 +410,46 @@ class Paket(MitLauf):
         self.assertIn(' MB left out here ...]\n'+zeile % 17+zeile % 18+'2026-', text)
         self.assertEqual((text.count('sound and picture'), text.endswith(zeile % 19), 'number 0\n' in text, 'number 250\n' in text, 'number 599\n' in text), (3, True, True, False, True))
         self.assertLess(len(text), 7000)
+
+    def test_ein_haenger_bleibt_auch_aus_der_mitte(self):
+        """Dasselbe gilt fuer alles ueber verlorene Auftraege und fuer Bildschirm und Fenster, bis zu einer Grenze: Haengt es hundertmal, soll das Log nicht nur davon handeln"""
+        zeilen = ['[winmac-hang] order of submission 7 (main queue, kind 4) ended with error 1, inner 3, hang: it began\n', '[winmac-m4-slow-cb] serial=7 status=ERR(1)\n', '  [slow-cb-pass 1] compute, 12 calls\n',
+                  '[winmac-screen] 2026-12-28T10:00:00Z window on no screen, 0x0 points\n']
+        fuell = ['2026-12-28T10:00:00.000000Z  INFO winmac_gpu::metal: number %d\n' % i for i in range(600)]
+        lang, kurz = self.w/'lang.log', self.w/'kurz.log'
+        lang.write_text(''.join(fuell[:200]+zeilen+fuell[200:]))
+        protokoll.protokoll_lesen(lang, kurz, str, (3000, 3000))
+        self.assertIn(' MB left out here ...]\n'+''.join(zeilen)+'2026-', kurz.read_text())
+        self.addCleanup(setattr, protokoll, 'BLEIBT_HOECHSTENS', protokoll.BLEIBT_HOECHSTENS)
+        protokoll.BLEIBT_HOECHSTENS = 1000
+        lang.write_text(''.join(fuell[:200]+zeilen[:1]*500+fuell[200:]))
+        protokoll.protokoll_lesen(lang, kurz, str, (3000, 3000))
+        self.assertEqual(kurz.read_text().count('[winmac-hang]'), 1000//len(zeilen[0])+1)
+
+    def test_bildschirme_und_fenster(self):
+        """Issue 29: Das Vollbild fuellte den zweiten Bildschirm nicht, und niemand konnte sagen, welcher das war und wie gross das Fenster. Es zaehlt, was am laengsten galt"""
+        eins = '1 built-in with the menu bar, 1512x982 points at 2x, 24 to 120 Hz, HDR up to 16.0 times white, 32 points of it beside the camera'
+        zwei = eins+'; 2 external, 3840x2160 points at 1x, 60 Hz, no HDR'
+        wo = 'on screen 2, 3840x2080 points at 0,25, 100 % of its width and 96 % of its height, with a title bar; its picture has 3840x2052 pixels; in front'
+        run = self.lauf(bilder=1000)
+        with (run/'Spiel.log').open('a') as h:
+            h.write('2026-12-24T10:00:01Z  INFO x: start\n[winmac-screen] 2026-12-24T10:00:02Z 1 screen: %s\n[winmac-screen] 2026-12-24T10:00:02Z window on screen 1, covers it\n'
+                    '[winmac-screen] 2026-12-24T10:00:30Z 2 screens: %s\n[winmac-screen] 2026-12-24T10:00:31Z window %s\n'
+                    '[winmac-screen] 2026-12-24T10:20:00Z window on screen 1, covers it\n2026-12-24T10:20:09Z  INFO x: end\n' % (eins, zwei, wo))
+        p = Path(protokoll.packen(run, self.orte)['path'])
+        s, summe, _ = protokoll.lesen(p)
+        self.assertEqual(s['screens'], dict(screens=zwei, window=wo, changes=3))
+        self.assertIn('  Screens              %s\n  Window               %s (3 changes)\n' % (zwei, wo), summe)
+        self.assertIn('\nScreens    %s\nWindow     %s (3 changes)\n' % (zwei, wo), bericht.teilen(p, self.orte)['text'])
+        # nichts davon bei einem Log von frueher, und das Fenster allein sagt nichts
+        self.assertEqual((schirme.saetze({}), schirme.saetze(None), schirme.Schirme().ergebnis()), ([], [], {}))
+        x = schirme.Schirme()
+        x.zeile(b'[winmac-screen] 2026-12-24T10:00:02Z 1 screen: 1 built-in (no more of these lines)\n')
+        self.assertEqual((x.ergebnis(), schirme.saetze(x.ergebnis())), (dict(screens='1 built-in', window='', changes=0), [('Screens', '1 built-in')]))
+        # Die Bruecke schreibt genau diese Zeilen (tools/macos/tests/screens.sh prueft ihre Worte)
+        kopf = (HIER.parents[1]/'metal/bridge/screens.h').read_text(encoding='utf-8')
+        for stueck in ('"[winmac-screen] %s %s%s\\n"', '"%d screen%s"', '"window on screen %d, ', '" (no more of these lines)"', '"%Y-%m-%dT%H:%M:%SZ"'):
+            self.assertIn(stueck, kopf)
 
     def test_bleibt_klein_und_nur_zehn(self):
         self.assertEqual(protokoll.ZIP_MAX, 25*2**20)

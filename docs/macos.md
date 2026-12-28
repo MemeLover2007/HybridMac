@@ -556,6 +556,8 @@ All of these are off by default and only log; they change nothing else.
 
 ### Windows and sound
 
+The session log says which screens the Mac has and where the title's window is, in lines with `[winmac-screen]`: once at the start, and again half a second after each change (`tools/metal/bridge/screens.h`). Of a screen it has the size, the refresh rate, whether it shows HDR and whether it is built in, never its name.
+
 | Switch | What it does |
 | --- | --- |
 | `WINMAC_WINDOW_SECONDARY=1` | Opens the title's window on the only non-primary display. |

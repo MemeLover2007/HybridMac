@@ -12,7 +12,7 @@ import statistics as st
 import urllib.parse
 import zipfile
 
-from . import optionen as o, privat, profile, umgebung, verloren, wache, zeittafel
+from . import optionen as o, privat, profile, schirme, umgebung, verloren, wache, zeittafel
 from .kopie import muss
 
 QUELLE = 'https://github.com/TheHandsomeShr3k/HybridMac'
@@ -410,7 +410,8 @@ def eckdaten(s):
          *verloren.zeilen(s.get('lost_orders')),
          *['Restarts   '+x for x in [neustarts_text(s)] if x],
          'Settings   '+(', '.join(anders) or 'all as they come'),
-         *['Picture    %d x %d, shown at %d x %d, upscaler %s' % (*s['rendered'], *s['output'], s['upscaler'] or 'unknown')]*bool(s['rendered'] and s['output'])]
+         *['Picture    %d x %d, shown at %d x %d, upscaler %s' % (*s['rendered'], *s['output'], s['upscaler'] or 'unknown')]*bool(s['rendered'] and s['output']),
+         *(n.ljust(11)+x for n, x in schirme.saetze(s.get('screens')))]
     z += [n.ljust(11)+x for n, x in (('Precaution', umgebung.stufe_text(g.get('step'), s['switches'])), ('On trial', umgebung.versuch_text(g.get('trial'), s['switches']))) if x]
     z += ['Result     '+x for x in vergleich_text(s)]
     z += [n.ljust(11)+'on, it costs '+x for n, x in (('Hang log', umgebung.HANGLOG_KOSTET*umgebung.mit_hanglog(s['switches'])), ('Speed log', umgebung.SPEEDLOG_KOSTET*bool(s.get('speed_log')))) if x]

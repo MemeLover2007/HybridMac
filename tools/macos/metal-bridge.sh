@@ -3689,6 +3689,8 @@ static void screen_steps_main(void)
     atomic_store(&screen_least_ns, (u64)llround(fmax(0, screen.minimumRefreshInterval) * 1e9));
 }
 
+#include "screens.h"
+
 // The layer's size in pixels from its bounds and its window's scale (must run on the main thread).
 static CGSize fit_layer_main(void)
 {
@@ -3698,6 +3700,7 @@ static CGSize fit_layer_main(void)
     if (layer.maximumDrawableCount < 3)
         layer.maximumDrawableCount = 3;
     screen_steps_main();
+    sc_watch_main();
     CGSize points = layer.bounds.size;
     CGFloat scale = window_scale();
     if (layer.contentsScale != scale) layer.contentsScale = scale;

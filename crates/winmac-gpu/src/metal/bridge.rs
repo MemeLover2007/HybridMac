@@ -25,6 +25,9 @@ pub(crate) const ABI: u64 = 3505;
 /// (`WINMAC_WIRE_OVERLAY`, tools/metal/bridge/wire-overlay.h); not cached in binary archives.
 #[cfg_attr(not(windows), allow(dead_code))]
 pub(crate) const WIRE_OVERLAY: u64 = 1 << 34;
+/// `PipelineArgs::kind` and `GraphicsArgs::kind` flag: the programs are converted with bounds checks, also where the others go without
+/// (`crate::pipeline::keep_bounds`).
+pub(crate) const KEEP_BOUNDS: u64 = 1 << 35;
 
 
 /// The library's entries, by their index in `__wine_unix_call_funcs`.

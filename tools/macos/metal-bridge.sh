@@ -8036,6 +8036,10 @@ static int load_converter(char *err, size_t errlen)
 // samples to the converter); off until measured. WINMAC_METAL_IR_FLAGS (a
 // number, 0x... allowed) replaces the whole set, for diagnostics. The IR cache
 // keys on the flags (ir_cache_key).
+// KEEP_BOUNDS in the kind of a pipeline: its programs read past the end of what they were given and count on the 0 that the console gives there
+// (crates/winmac-gpu/src/pipeline/keep_bounds.rs). Set anew by every call that makes a pipeline, on the thread that converts.
+#define KEEP_BOUNDS (1ull << 35)
+static __thread int keep_bounds;
 static uint64_t ir_compat_flags(void)
 {
     static int native_samples = -1;
@@ -8056,7 +8060,7 @@ static uint64_t ir_compat_flags(void)
     // tenth percentile 13.0-13.6 to 14.1-14.7; no GPU errors in six runs. Apple 7 to 9 keep them.
     static int bounds = -1;
     if (bounds < 0) { const char *e = getenv("WINMAC_METAL_BOUNDS"); bounds = e ? strcmp(e, "0") != 0 : family < 1010; }
-    if (!bounds) flags &= ~(uint64_t)1;
+    if (!bounds && !keep_bounds) flags &= ~(uint64_t)1;
     return flags;
 }
 
@@ -8439,6 +8443,8 @@ static NTSTATUS make_pipeline(void *p)
     struct pipeline_args *a = p;
     u64 in_hash = a->ok;
     a->ok = 0;
+    keep_bounds = (a->kind & KEEP_BOUNDS) != 0;
+    a->kind &= ~KEEP_BOUNDS;
     if (a->kind != 0) {
         SAY(a->err, "pipeline kind %llu: use the graphics entry", a->kind);
         return 0;
@@ -8533,7 +8539,8 @@ static NTSTATUS make_graphics(void *p)
 {
     struct graphics_args *a = p;
     int wire = (a->kind & WIRE_OVERLAY) != 0;
-    a->kind &= ~WIRE_OVERLAY;
+    keep_bounds = (a->kind & KEEP_BOUNDS) != 0;
+    a->kind &= ~(WIRE_OVERLAY | KEEP_BOUNDS);
     u64 in_hash = a->ok;
     a->ok = 0;
     @autoreleasepool {

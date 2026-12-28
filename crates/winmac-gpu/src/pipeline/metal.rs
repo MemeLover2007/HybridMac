@@ -673,7 +673,7 @@ impl MetalPipeline {
             dump_compute(&shaders[0].hash, &c, host[0].0);
             let cs_hash = u64::from_str_radix(&shaders[0].hash, 16).unwrap_or(0);
             let begun = Instant::now();
-            let pipeline = m.compute_pipeline_tagged(&c, cs_hash);
+            let pipeline = m.compute_pipeline_tagged(&c, cs_hash, super::keep_bounds::keeps(shaders.iter().map(|s| s.hash.as_str())));
             step(|s| s.metal = begun.elapsed());
             return match pipeline {
                 Ok(p) => {
@@ -787,7 +787,7 @@ impl MetalPipeline {
             .and_then(|s| u64::from_str_radix(&s.hash, 16).ok())
             .unwrap_or(0);
         let started = Instant::now();
-        let pipeline = m.render_pipeline_tagged(first, fragment, &targets, &inputs, r_hash);
+        let pipeline = m.render_pipeline_tagged(first, fragment, &targets, &inputs, r_hash, super::keep_bounds::keeps(shaders.iter().map(|s| s.hash.as_str())));
         step(|s| s.metal = started.elapsed());
         let pipeline = match pipeline {
             Ok(p) => p,

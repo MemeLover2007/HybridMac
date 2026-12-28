@@ -439,6 +439,11 @@ pub fn own_at(base: usize, len: usize) -> bool {
     own() && range_of(base).is_some_and(|(_, end)| base.checked_add(len).is_some_and(|to| to <= end))
 }
 
+/// The addresses of the pool, if [`own`]: for the log.
+pub(crate) fn own_ranges() -> Vec<(usize, usize)> {
+    if own() { RANGES.read().unwrap_or_else(|e| e.into_inner()).clone() } else { Vec::new() }
+}
+
 /// The title has reserved `[base, base + len)`, for which [`own_at`] is true. (What is wrapped goes with the reservation, as a
 /// commit's does.)
 pub fn own_reserved(base: usize, len: usize) {

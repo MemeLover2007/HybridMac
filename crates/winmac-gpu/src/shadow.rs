@@ -2774,6 +2774,11 @@ pub(crate) fn buffer_behind(address: u64) -> Option<u64> {
     buffers_read().range((address + 1, 0)..).next().map(|(&(start, _), _)| start)
 }
 
+/// The title's buffers that begin in `[from, to)`, as `(start, end)`: for the log.
+pub(crate) fn buffers_between(from: u64, to: u64) -> Vec<(u64, u64)> {
+    buffers_read().range((from, 0)..(to, 0)).map(|(&(start, _), buffer)| (start, buffer.end)).collect()
+}
+
 /// The innermost title buffer `(start, len)` holding `[address, address + len)`.
 pub(crate) fn buffer_holding(address: u64, len: u64) -> Option<(u64, u64)> {
     let end = address.checked_add(len.max(1))?;

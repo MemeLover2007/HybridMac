@@ -680,6 +680,46 @@ pub(crate) fn seen(gpu: u64) -> bool {
     })
 }
 
+/// Of `len` bytes that have the addresses `gpus` (each at the same place in its row, and `len` no further than the row's end): how
+/// many work was given for reading through any of them, and how many of those for writing through none.
+pub(crate) fn uses_of(gpus: impl Iterator<Item = u64>, len: u64) -> (u64, u64) {
+    let marked: Vec<(u64, &'static Row)> = gpus.filter_map(|gpu| row(gpu).map(|r| (gpu, r))).collect();
+    let Some(&(gpu, _)) = marked.first() else { return (0, 0) };
+    let (mut read, mut unwritten) = (0, 0);
+    let mut at = gpu % ROW;
+    let end = at + len;
+    while at < end {
+        let next = end.min((at / LINE + 1) * LINE);
+        let of_line = |t: (u16, u16), &(_, r): &(u64, &'static Row)| {
+            let p = r.parts((at / LINE) as usize);
+            (t.0 | p.0, t.1 | p.1)
+        };
+        let (r, w) = marked.iter().fold((0, 0), of_line);
+        let touched = (!0u16 >> (15 - (next - 1) % LINE / PART)) & (!0u16 << (at % LINE / PART));
+        read += u64::from((r & touched).count_ones()) * PART;
+        unwritten += u64::from((r & !w & touched).count_ones()) * PART;
+        at = next;
+    }
+    (read, unwritten)
+}
+
+/// `WINMAC_METAL_ALIAS_OWN`: says once a minute whether the title's buffers in its alias pool hold what they are read for, and names
+/// those of them that do not.
+fn look_at_the_pool() {
+    for (from, to) in super::poolheap::own_ranges() {
+        let (read, mut missing) = super::memory::unwritten(from, to);
+        let bytes: u64 = missing.iter().map(|m| m.2).sum();
+        missing.sort_by_key(|m| std::cmp::Reverse(m.2));
+        let first: String = missing.iter().take(12).map(|&(at, len, n)| format!(" [{:#x}, {len} bytes: {n}]", at - from as u64)).collect();
+        tracing::info!(
+            target: "winmac_gpu::metal",
+            "metal alias pool with memory of its own: its buffers were read through {} KiB, and {bytes} bytes of these nothing had been given for writing, in {} buffers:{first}",
+            read >> 10,
+            missing.len(),
+        );
+    }
+}
+
 /// Addresses the watch asked about, in heaps and in arguments.
 static WATCHED: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
 
@@ -730,6 +770,9 @@ pub(crate) fn watch() {
                 WATCHED[0].fetch_add(looked, Ordering::Relaxed);
                 if round % 6 == 0 {
                     survey();
+                }
+                if round % 12 == 5 {
+                    look_at_the_pool();
                 }
             }
         });

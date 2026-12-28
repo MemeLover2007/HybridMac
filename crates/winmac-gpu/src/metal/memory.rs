@@ -1557,6 +1557,45 @@ fn takes_home(w: &Wrap) -> bool {
     w.owned || super::poolheap::own()
 }
 
+/// For the log (`WINMAC_METAL_ALIAS_OWN`): of the title's buffers in `[from, to)`, the bytes that work was given for reading, and
+/// by buffer (start, length) how many of these no work was ever given for writing. Such a buffer may count on what another one
+/// left on its pages, and with memory of its own it does not get that.
+pub(crate) fn unwritten(from: usize, to: usize) -> (u64, Vec<(u64, u64, u64)>) {
+    const ROW: u64 = 16 << 10;
+    // Locks are held for the addresses alone; marks stay.
+    let buffers = crate::shadow::buffers_between(from as u64, to as u64);
+    let mut rows: Vec<(usize, [u64; 6], u64)> = Vec::new();
+    {
+        let map = WRAPS.read().unwrap_or_else(|e| e.into_inner());
+        let spans: Vec<(u64, u64, u64)> = {
+            let spans = SPANS.read().unwrap_or_else(|e| e.into_inner());
+            spans.iter().filter(|&(&(s, l), _)| s < to && from < s + l).map(|(&(s, l), w)| (s as u64, (s + l) as u64, w.gpu)).collect()
+        };
+        for (n, &(start, end)) in buffers.iter().enumerate() {
+            let its: Vec<_> = spans.iter().filter(|&&(s, e, _)| s < end && start < e).collect();
+            let mut at = start;
+            while at < end {
+                let next = end.min((at / ROW + 1) * ROW);
+                let step = map.range(..=at as usize).next_back().filter(|&(&s, w)| at as usize - s < w.len).map(|(&s, w)| w.gpu + (at - s as u64));
+                let through = its.iter().filter(|&&&(s, e, _)| s <= at && at < e).map(|&&(s, _, gpu)| gpu + (at - s));
+                let mut gpus = [0; 6];
+                for (to, gpu) in gpus.iter_mut().zip(step.into_iter().chain(through)) {
+                    *to = gpu;
+                }
+                rows.push((n, gpus, next - at));
+                at = next;
+            }
+        }
+    }
+    let (mut read, mut missing) = (0, vec![0; buffers.len()]);
+    for (n, gpus, len) in rows {
+        let (r, none) = super::given::uses_of(gpus.into_iter().filter(|&gpu| gpu != 0), len);
+        read += r;
+        missing[n] += none;
+    }
+    (read, buffers.iter().zip(missing).filter(|&(_, none)| none != 0).map(|(&(start, end), none)| (start, end - start, none)).collect())
+}
+
 /// The steps `[from, to)` runs over, if they are several that follow each other and all [`takes_home`]: the first one's start
 /// and the last one's end.
 fn steps_under(map: &BTreeMap<usize, Wrap>, from: usize, to: usize) -> Option<(usize, usize)> {

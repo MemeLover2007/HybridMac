@@ -53,6 +53,8 @@ static void note(char c) { if (written < (int)sizeof book - 1) { book[written++]
 static int rs_step(Encoder *e, id table, int large) { (void)e; (void)table; note(large ? 's' : 'S'); return 1; }
 static int nb_ohne_strahlen(u64 pipe) { return pipe < 100; }
 static int hg_rays;                                  // handoff-gate.h: the order that is being made has a program that traces rays (WINMAC_M4_TURNS=2)
+static int hg_turns_on(void) { return atoi(getenv("WINMAC_M4_TURNS") ?: "0"); }
+static int asked = 1;                                // whether anybody asks which orders those are
 static MTLStages m4_compute_stages(MTLStages some) { return some; }      // as with WINMAC_METAL4_TBDR_OVERLAP=1; stages.sh looks at 0
 enum { VA_RECHNEN, VA_RECHNEN_ANFANG, VA_ZEICHNEN, VA_ZEICHNEN_ANFANG, VA_STELLEN };
 static u64 va_n[4][VA_STELLEN][2];
@@ -65,7 +67,10 @@ OBJC
 // One submission. D a program, R one that traces rays (r: another one), | a barrier of the title's, P a pass that draws: the encoder ends and the next one begins behind a barrier.
 static void run(const char *s, unsigned rs_way, int option)
 {
-    const int rs_on = 1, m4_alias = option ? 1 : 0, use_qbar = 0, nb_enc = 0, nq_im = 0;
+OBJC
+    sed -n '/^        const int rs_on = /p; /^        const int rs_marks = /p' "$bridge"
+    cat <<'OBJC'
+    const int m4_alias = option ? 1 : 0, use_qbar = 0, nb_enc = 0, nq_im = 0;
     const MTLStages M4_COMP_STAGES = MTLStageDispatch | MTLStageBlit | MTLStageAccelerationStructure;
     const MTL4VisibilityOptions M4_VIS = MTL4VisibilityOptionDevice | (option ? MTL4VisibilityOptionResourceAlias : 0);
     struct { unsigned n_disp, n_ind_c, n_blas, n_tlas, n_rt_dec, n_rt_pos, n_as_cp, n_blit, n_comp_enc; } bb = { 0 };
@@ -77,7 +82,7 @@ static void run(const char *s, unsigned rs_way, int option)
     int rs_last = 0, m4_as_seen_n = 0, m4_as_read_n = 0, m4_rt_sz_n = 0, m4_as_blas_dirty = 0, m4_as_tlas_dirty = 0, m4_as_tlas_src_n = 0, m4_bw_n = 0, m4_br_n = 0, m4_rtp_wn = 0, m4_rtp_rn = 0, m4_uav_wn = 0,
         cur_uav_clr_mode = -1;
     enum { M4_WAVE_NONE = 0 } m4_c_wave_kind = M4_WAVE_NONE;
-    const int rs_marks = 1, rays = strchr(s, 'R') || strchr(s, 'r');
+    const int rays = strchr(s, 'R') || strchr(s, 'r');
     hg_rays = 0;
     written = 0; book[0] = 0;
     for (; *s; s++) {
@@ -100,7 +105,7 @@ static void run(const char *s, unsigned rs_way, int option)
         m4_c_used |= MTLStageDispatch;
     }
     if (ce4) [ce4 endEncoding];
-    assert(hg_rays == rays);
+    assert(hg_rays == (rays && asked));
     (void)m4_c_wave_kind; (void)m4_as_seen_n; (void)m4_as_read_n; (void)m4_rt_sz_n; (void)m4_as_blas_dirty; (void)m4_as_tlas_dirty; (void)m4_as_tlas_src_n; (void)m4_bw_n; (void)m4_br_n; (void)m4_bw_bloom; (void)m4_br_bloom;
     (void)m4_rtp_wn; (void)m4_rtp_rn; (void)m4_uav_wn; (void)cur_uav_clr_mode; (void)va_ohne; (void)cur_cpipe;
 }
@@ -276,6 +281,11 @@ int main(int count, char **word)
             printf("ok: calm, and orders take turns %s\n", usual ? "but in noturns" : "never");
             return 0;
         }
+        if (count > 2 && !strcmp(word[1], "asks")) {        // an order with rays is known as one if anybody asks, and then no other one is. Nothing else changes
+            asked = atoi(word[2]);
+            IS("R", 0, 1, "NFORE"); IS("D|R", 0, 1, "NFODORE"); IS("DPr", 0, 0, "NFDENFRE"); IS("D|D", 0, 1, "NFODODE");
+            return 0;
+        }
         if (count > 1) {                                    // a list nobody can read
             submission(1, 0, 0);
             assert(!tr_n && strstr(said, "cannot be read"));
@@ -319,8 +329,18 @@ int main(int count, char **word)
 OBJC
 } > "$tmp/check.m"
 xcrun clang -fobjc-arc -Wall -Wextra -Wno-unused-function -Wno-unused-parameter -Wno-objc-method-access -mmacosx-version-min=26.0 -O1 -framework Foundation -framework Metal "$tmp/check.m" -o "$tmp/check"
-unset WINMAC_M4_RAY_START WINMAC_M4_TRIAL WINMAC_M4_TRIAL_OUT
-"$tmp/check"
+unset WINMAC_M4_RAY_START WINMAC_M4_TRIAL WINMAC_M4_TRIAL_OUT WINMAC_M4_TURNS
+WINMAC_M4_RAY_START=1 "$tmp/check"
+"$tmp/check" asks 0
+WINMAC_M4_TURNS=1 "$tmp/check" asks 0
+WINMAC_M4_TURNS=2 "$tmp/check" asks 1
+WINMAC_M4_RAY_START=5 "$tmp/check" asks 1
+WINMAC_M4_TRIAL=30:asis,calm "$tmp/check" asks 1
+# The bridge starts a program of the title's at two places, one with a size of its own (o[0]) and one that reads it from memory (o[8]). M4_RAY_START is right ahead of both.
+for at in 0 8; do
+    sed -n "/^ *M4_RAY_START(o\[$at\]);\$/{n;p;}" "$bridge" | grep -q "^ *if (cur_cpipe != o\[$at\]) { \[ce4 setComputePipelineState:OBJ(o\[$at\])\]" || { echo "a program that traces rays is not known as one where o[$at] starts"; exit 1; }
+done
+[ "$(grep -c 'ce4 setComputePipelineState:OBJ(o\[' "$bridge")" = 2 ] || { echo "the title's programs start at another place too: does it have M4_RAY_START?"; exit 1; }
 WINMAC_M4_TRIAL=2:asis,start1,nooption "$tmp/check" trial
 WINMAC_M4_TRIAL=2:asis,option+start5,start1+nochain "$tmp/check" ways
 WINMAC_M4_TRIAL=30:asis,calm WINMAC_M4_TRIAL_OUT=0 "$tmp/check" count

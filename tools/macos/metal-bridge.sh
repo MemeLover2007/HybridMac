@@ -1272,7 +1272,7 @@ static int hf_neu(char art, int schlange, u64 serie, int bb, uint32_t ring, u64 
     return -1;                                      // 128 open: not watched
 }
 static int hf_letzter(void) { const int platz = hf_platz_neu; hf_platz_neu = -1; return platz; }
-static _Atomic u64 hf_gut, hf_gut_ns;               // the highest number of the main queue that finished without an error, and when
+static _Atomic u64 hf_gut, hf_gut_ns, hf_gut_block; // the highest number of the main queue that finished without an error, and when; the highest of the second queue that did
 // The GPU has reported an error: bit 4 asks for the memory again, and the emergency brake counts from the first one on.
 static _Atomic u64 hf_fehler_ns, hf_fehler_serie;
 static _Atomic long hf_fehler_code, hf_fehler_grund;    // the code of a Metal 4 queue says "timeout" for almost everything; why is in error-reason.h
@@ -1295,7 +1295,7 @@ static void hf_ende(int platz, int gut)
     if (!hf_tab[platz].schlange) {
         if (gut) { hw_hoch(&hf_gut, nr); atomic_store(&hf_gut_ns, now_ns()); atomic_store(&hf_abgewiesen, 0); }
         else if (atomic_load(&hf_fehler_ns) && (nr > atomic_load(&hf_fehler_ab) || atomic_load(&hf_tab[platz].danach))) atomic_fetch_add(&hf_abgewiesen, 1);
-    }
+    } else if (gut && hf_tab[platz].schlange == 1) hw_hoch(&hf_gut_block, nr);
     atomic_store_explicit(&hf_tab[platz].seit, 0, memory_order_release);
     atomic_store(&hf_fertig_ns, now_ns());
     atomic_fetch_add(&hf_fertig, 1);
@@ -2327,19 +2327,36 @@ static u64 m4_cut_val;
 // ---- begin verlorener block ----
 // macOS can lose the report of a block after an error of the GPU: the block has run, the second queue has signalled the value behind it and the main queue has gone on, but its handler is never called.
 // Its submission then never counts as finished, and the game waits for that for ever (four times on an M4 Pro). So after an error the watcher looks four times a second for a block whose end is certain
-// without a report: a later order of the second queue has been reported, or the value behind it has come and no value from there on is one that the main queue signals in its place (nh_mine_nach), for
-// those can also come because somebody gave up on a wait. If its report is still missing NQ_SPAET later, it counts as over. What a report says besides is not known then: whether the block had an error.
+// without a report: a later order of the second queue has come back without an error, or the value behind it has come and no value from there on is one that the main queue signals in its place
+// (nh_mine_nach), for those can also come because somebody gave up on a wait. If its report is still missing NQ_SPAET later, it counts as over. What a report says besides is not known then: whether the
+// block had an error.
+// A later one that comes back with an error says nothing about those before it: macOS may report it first, while one of them still runs. Nor does the value behind it, if the processor has said that
+// (nq_sagt): then it counts how far the queues themselves had come until then, and what they signal after it.
 #define NQ_SPAET 200000000ull                       // ns
+static u64 nq_echt, nq_gesagt;                      // under nq_lock: the last value of nq_nach that is known to come from a queue; the last one that the processor said in its place
+static u64 nq_stand(void)                           // how far the queues have come. nq_lock held
+{
+    const u64 da = nq_nach.signaledValue;
+    if (da > nq_gesagt) nq_echt = da;
+    return nq_echt;
+}
+// The block with the value `wert` has come back with an error, and the signal behind it may be lost with it. The main queue must not wait for that for ever.
+static void nq_sagt(u64 wert)
+{
+    os_unfair_lock_lock(&nq_lock);
+    if (nq_stand() < wert && nq_gesagt < wert) nq_nach.signaledValue = nq_gesagt = wert;
+    os_unfair_lock_unlock(&nq_lock);
+}
 static void nq_nachsehen(u64 t)
 {
     if (!nq_da || !atomic_load(&hf_fehler_n)) return;
-    const u64 da = nq_nach.signaledValue;
     u64 fertig = 0, wert = 0, serie = 0;
     int n = 0;
     os_unfair_lock_lock(&nq_lock);
+    const u64 da = nq_stand();
     for (int i = 0; i < 64; i++) {
         if (nq_b[i].offen != 1) continue;
-        int vorbei = nq_b[i].nr && nq_b[i].nr < atomic_load(&hf_hoch[1]);
+        int vorbei = nq_b[i].nr && nq_b[i].nr < atomic_load(&hf_gut_block);
         if (!vorbei && nq_b[i].wert && nq_b[i].wert <= da && da - nq_b[i].wert < 256) {
             vorbei = 1;
             for (u64 w = nq_b[i].wert; w <= da; w++) if (nh_mine_nach[w & 255]) vorbei = 0;
@@ -14966,9 +14983,9 @@ static void m4_commit_cb(id<MTL4CommandAllocator> al, id<MTL4CommandBuffer> cb, 
         BOOL is_slow = (is_err || (timed && raw_ms >= pt_langsam_ms(prof_slot)));
         if (nq_block) {                             // runs beside the main queue: not part of its time
             if (timed) atomic_fetch_add(&nq_ns, (u64)((end - start) * 1e9));
-            if (is_err) {                           // the main queue must not wait for ever
+            if (is_err) {
                 fprintf(stderr, "winmac_metal: that was a block of ray tracing structures on the second queue\n");
-                if (nq_nach.signaledValue < nq_wert) nq_nach.signaledValue = nq_wert;
+                nq_sagt(nq_wert);
             }
         } else if (gpu_word && timed) atomic_fetch_add(gpu_word, (u64)((end - start) * 1e9));
         zt_ende(zt_nr, start, fb.GPUEndTime, is_err ? fb.error : nil);

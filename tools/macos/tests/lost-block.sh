@@ -128,8 +128,8 @@ static void begin(int error)                                   // error: an orde
     memset(nh_mine_nach, 0, sizeof nh_mine_nach);
     for (int e = 0; e < 2; e++) told[e].last = 0;
     memset(hf_hoch, 0, sizeof hf_hoch);
-    hf_nr = hf_fertig = hf_fehler_n = hf_fehler_bis = hf_fehler_ns = hf_abgewiesen = hf_gut = 0;
-    nq_haupt = nq_nach_n = nq_vor_n = last_serial = finished = 0;
+    hf_nr = hf_fertig = hf_fehler_n = hf_fehler_bis = hf_fehler_ns = hf_abgewiesen = hf_gut = hf_gut_block = 0;
+    nq_haupt = nq_nach_n = nq_vor_n = nq_echt = nq_gesagt = last_serial = finished = 0;
     nq_offen = nq_block_jetzt = nq_hier = orders = cb_inflight = 0;
     nq_vor = (id)[Event new];
     nq_nach = (id)[Event new];
@@ -202,6 +202,47 @@ int main(void)
         look(2);
         if (by_order && !list) { assert(finished == 4); signal_nach(3); look(2); }             // without the list there is only the value
         assert(finished == 6 && !cb_inflight && !open_blocks());
+    }
+
+    // Later blocks come back with an error, and macOS reports them first, in this order or in the other. The processor says the value behind them, so that the main queue does not wait for ever. None of
+    // that says that the one before them is over: its memory must not be used again while it still runs.
+    for (int turned = 0; turned < 2; turned++) {
+        begin(1);
+        a = block();
+        back(end(), nil);
+        b = block();
+        const int c = block();
+        back(end(), nil);
+        back(turned ? c : b, hung());
+        assert(nq_nach.signaledValue == (turned ? 3 : 2));
+        back(turned ? b : c, hung());
+        assert(nq_nach.signaledValue == 3);
+        look(40);
+        assert(!finished && cb_inflight == 1 && open_blocks() == 1);
+        back(a, nil);
+        assert(finished == 2 && !cb_inflight);
+    }
+    // Its own report is lost as well. It is over if the queue itself had come so far before the processor said more (0), if it goes on behind that (1), or if a later block is done without an error (2).
+    for (int by = 0; by < 3; by++) {
+        begin(1);
+        a = block();
+        back(end(), nil);
+        if (!by) signal_nach(1);
+        b = block();
+        back(end(), nil);
+        back(b, hung());
+        assert(nq_nach.signaledValue == 2);
+        if (by) {
+            look(8);
+            assert(!finished);
+            const int c = block();
+            back(end(), nil);
+            if (by == 1) signal_nach(3); else back(c, nil);
+            look(2);
+            if (by == 2 && !list) { assert(!finished); signal_nach(3); }
+        }
+        look(2);
+        assert(finished == last_serial && !cb_inflight && !open_blocks());
     }
 
     // No room for one more block on the second queue: it goes to the main one, which signals the value in its place. That one may have gone past a wait that macOS gave up on, so it proves nothing.

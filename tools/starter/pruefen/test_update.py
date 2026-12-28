@@ -1748,7 +1748,7 @@ def bekannt(commit):
 
 
 # Zu diesen geht jemand zurueck. Ab 9921af4 kennen sie den ganzen Rueckweg schon, von den anderen steht die neueste vorn; sie sucht schon selbst nach Updates
-ALTE = [v for v in ('8ee2ec4', '0ea09ef', 'e831103', '8ed66eb', 'd853e39', '9921af4', '5e62c75', '7289e16', '433cb1f', 'd3f2f73', 'dfe6a07', '25b3de5') if bekannt(v)]
+ALTE = [v for v in ('8ee2ec4', '0ea09ef', 'e831103', '8ed66eb', 'd853e39', '9921af4', '5e62c75', '7289e16', '433cb1f', 'd3f2f73', 'dfe6a07', '25b3de5', 'fd14518') if bekannt(v)]
 
 
 OHNE_LISTE = '0ea09ef', 'e831103', '8ed66eb', 'd853e39'      # von vor changes.json

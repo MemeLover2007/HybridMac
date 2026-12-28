@@ -122,7 +122,7 @@ class Belege(unittest.TestCase):
             v.zeile(z.encode())
         self.assertEqual(v.letzte, dict(when='the end', ways=[dict(way='start1+nochain', dropouts=3, without_error=1, seconds=12.5, pictures=700, out=True,
                                                                    first_seconds=dict(dropouts=2, without_error=1, seconds=1.5, pictures=40))]))
-        for wort in u.VERSUCHE['compare'][0]['WINMAC_M4_TRIAL'].partition(':')[2].split(','):
+        for wort in re.split('[,+]', u.VERSUCHE['compare'][0]['WINMAC_M4_TRIAL'].partition(':')[2]):
             self.assertIn('{ "%s", ' % wort, text)
 
     def test_schutz_steht_in_der_bruecke(self):

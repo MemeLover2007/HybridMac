@@ -459,12 +459,13 @@ typedef unsigned long long u64;
 #define assert(what) do { if (!(what)) { printf("line %d: %s\n", __LINE__, #what); fflush(stdout); _exit(1); } } while (0)
 static u64 now_ns(void) { return clock_gettime_nsec_np(CLOCK_UPTIME_RAW); }
 
+static void (*tells)(id event);                      // before an event is set
 // An event that never goes back, as Metal's.
 @interface Event : NSObject
 @end
 @implementation Event { _Atomic u64 at; }
 - (uint64_t)signaledValue { return atomic_load(&at); }
-- (void)setSignaledValue:(uint64_t)v { u64 was = atomic_load(&at); while (was < v && !atomic_compare_exchange_weak(&at, &was, v)) { } }
+- (void)setSignaledValue:(uint64_t)v { if (tells) tells(self); u64 was = atomic_load(&at); while (was < v && !atomic_compare_exchange_weak(&at, &was, v)) { } }
 - (BOOL)waitUntilSignaledValue:(uint64_t)v timeoutMS:(uint64_t)ms { for (u64 i = 0; i < ms * 10 && self.signaledValue < v; i++) usleep(100); return self.signaledValue >= v; }
 @end
 // What an order gives back, and who wants to hear of it
@@ -693,12 +694,15 @@ static void begin(int error)                         // error: an order of the m
     assert(play(6, 1000));
     if (error) { ((Queue *)m4_queue)->fails = 1; assert(play(3, 1000) && hf_fehler_n == 1); }
 }
+// The end of a block that nobody did is told. The gate must not take the GPU for one that has had nothing to do ever since the queue stopped: it would hand over waits without their values (HG_LIMIT).
+static void lost(id event) { if (event == (id)nq_nach && nx_state == NX_STOPS) assert(hg_idle(3, 1, now_ns()) < NX_AFTER); }
 #define LONG (NX_AFTER / 1000000ull)                 // ms
 static void stopped(Queue *old, NSObject *fence)     // the second queue `old` stopped, and the game has gone on with the next one
 {
     assert(nx_made == 1 && nx_state == NX_WELL && nq_queue != (id)old && queues == 3 && rays()->number == 3 && nq_fence && (NSObject *)nq_fence != fence);
     assert([rays()->sets containsObject:residency] && [rays()->sets containsObject:nx_room] && rays()->done >= 10);
     assert(hf_ohne_strahlen == 1 && met_empty >= 1 && lost_n >= 1 && atomic_load(&hg_late) == 0);
+    for (int i = 0; i < 128; i++) assert(hf_tab[i].schlange != 1 || hf_tab[i].seit < 2 || hf_tab[i].weg == hf_tab[i].nr);       // what the old one still has is over for the brake (hf_blick)
 }
 
 int main(int argc, char **argv)
@@ -707,6 +711,7 @@ int main(int argc, char **argv)
         device = [Device new];
         residency = (id)@"all of it";
         nq_vor = (id)[Event new]; nq_nach = (id)[Event new]; m4_handoff_event = (id)[Event new];
+        tells = lost;
         const int times = nh_times(), played = getenv("WINMAC_M4_NEW_QUEUE_RAYS_TEST") != NULL;
         Queue *old;
         NSObject *fence;

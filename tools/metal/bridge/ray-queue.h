@@ -159,6 +159,8 @@ static int nx_over(int place, u64 value, int given, int marks) API_AVAILABLE(mac
     if (open) {
         nq_b[place].offen = 0;
         line = nq_b[place].platz;
+        // The GPU had it until now. Without this the gate would think that there had been nothing to do ever since the queue stopped (hg_idle), and hand over waits without their values.
+        if (given) atomic_store(&hf_fertig_ns, now_ns());
         if (given && line >= 0) atomic_store(&hf_tab[line].weg, nq_b[place].nr);
         done = nq_fertig();
     }

@@ -1,12 +1,14 @@
 // ray-start.h: what a program that traces rays starts behind, and several ways to start it in turns within one run. Included by metal-bridge.sh.
 //
-// On an M4 Pro every hang that the time marks could place began at a program that traces rays. It was the first command of its encoder, right behind a barrier with MTL4VisibilityOptionResourceAlias. That
-// option has the chip write its caches back to memory, and a barrier orders work, not other barriers (MTL4CommandEncoder.h). On an M5 nothing of the kind was ever seen.
+// On an M4 Pro every hang that the time marks could place began at a program that traces rays, and how often it hung went with where an encoder begins (22 starts of one player): 1.25 hangs in 1,000 frames with
+// the encoder parted ahead of many of these programs, 0.09 without that, 0.96 with an encoder for every program. An encoder begins with a fence and a barrier with MTL4VisibilityOptionResourceAlias. That
+// option has the chip write its caches back to memory, and a barrier orders work, not other barriers (MTL4CommandEncoder.h). Whether it is the option, or that rays are the first work of an encoder, is not known:
+// 2, 3 and "nooption" below tell the two apart. On an M5 nothing of the kind was ever seen.
 //
 // WINMAC_M4_RAY_START, where the last barrier ahead of such a program has the option:
 //   0  nothing more, as it always was
 //   1  a program of the bridge's own goes ahead, one thread that writes one word, and behind it an ordinary barrier: the barrier with the option is over before rays are traced
-//   2  the same with the option on the second barrier too: the program is no longer the first of its encoder, but still right behind the option. Only for comparing
+//   2  the same with the option on the second barrier too: the program is no longer the first of its encoder, but still right behind the option. For telling the two apart
 //   3  the small program, then a new encoder, whose barrier goes without the option: the program is the first of its encoder, but not behind the option
 //   4  as 1, but the small program takes some 40 us (4,096 steps of one thread, one behind the other): time for whatever may still be going on behind the barrier
 // No barrier is ever left out, there is only more waiting.
@@ -20,7 +22,8 @@
 //   oneencoder   the same, and everything behind them waits for them
 //   nochain      every call of the title's gets its builds in a block of its own, with its barriers between them (WINMAC_M4_RT_KETTE and WINMAC_M4_RT_TOPS off)
 //   rebuild      a structure that would be refitted is built anew in its place, if it has the room. Costs time
-// The first way stays in to the end. Another one is out once it has lost three orders (WINMAC_M4_TRIAL_OUT, 0: never). Time counts only while rays are traced, and not in the two seconds behind a loss.
+// Their order is another one in every round, so that what a loss leaves behind does not always meet the same way. The first way stays in to the end. Another one is out once it has lost three orders
+// (WINMAC_M4_TRIAL_OUT, 0: never). Time counts only while rays are traced, and not in the two seconds behind a loss.
 enum { RS_BITS = 7, RS_MOST = 4, TR_NO_OPTION = 8, TR_ONE_QUEUE = 16, TR_ONE_ENCODER = 32, TR_START = 64, TR_NO_CHAIN = 128, TR_REBUILD = 256, TR_WAYS = 12 };
 
 static int rs_set(void)
@@ -43,12 +46,14 @@ static struct tr_way {
     u64 ns, rays, behind, first;                    // time that counts; programs that trace rays; those right behind the option; those that were the first of their encoder
     _Atomic int lost;
 } tr_ways[TR_WAYS];
-static int tr_n, tr_at;
+static int tr_n, tr_at, tr_order[TR_WAYS], tr_pos;  // how many; the one whose turn it is; the order of this round, and how far it is
+static uint32_t tr_dice;                            // what the order of the next round comes from
 static int tr_rebuild;                              // the submission that is being made goes that way
 static u64 tr_built, tr_kept;                       // refits it built anew, and those it could not
 static u64 tr_beat, tr_turn, tr_seen, tr_rays_at;   // the length of a turn; what this one has had; when a submission was last made, and when one traced rays
 static _Atomic u64 tr_quiet;                        // nothing counts until then
-static struct { _Atomic u64 submission; _Atomic int way; } tr_of[1024];
+static struct { _Atomic u64 submission, into; _Atomic int way; } tr_of[1024];      // into: how much of its turn was over
+static _Atomic int tr_told;                         // the table is due
 
 static int tr_out(void)
 {
@@ -91,7 +96,9 @@ static void tr_read(void)
         return;
     }
     tr_beat = (u64)(seconds * 1e9);
-    hf_sag("[winmac-trial] %d ways in turns of %g s, the first one is %s\n", tr_n, seconds, tr_ways[0].name);
+    for (int i = 0; i < tr_n; i++) tr_order[i] = i;
+    tr_dice = (uint32_t)(now_ns() >> 10);
+    hf_sag("[winmac-trial] %d ways in turns of %g s, the first one is %s. The order of the rounds behind the first comes from %u\n", tr_n, seconds, tr_ways[0].name, tr_dice);
 }
 static void tr_table(void)
 {
@@ -111,7 +118,7 @@ static unsigned tr_begin(u64 submission)
 {
     tr_read();
     if (!tr_n) return (unsigned)rs_set();
-    if (atomic_load(&hf_ohne_strahlen)) {           // an order that built structures was lost, and rays hit nothing from then on: every way would look clean
+    if (atomic_load(&hf_ohne_strahlen)) {           // an order that built structures was lost. The programs run on, but there is nothing for a ray to hit any more: no longer what is to be compared
         tr_table();
         hf_sag("[winmac-trial] rays are switched off since the last loss, so the trial ends here\n");
         tr_n = 0;
@@ -122,12 +129,23 @@ static unsigned tr_begin(u64 submission)
     if (now - tr_rays_at < 250000000ull && step < 250000000ull && now >= atomic_load(&tr_quiet)) { tr_ways[tr_at].ns += step; tr_turn += step; }
     if (tr_turn >= tr_beat) {
         tr_turn = 0;
-        int i = tr_at;
-        do i = (i + 1) % tr_n; while (i && tr_out() && atomic_load(&tr_ways[i].lost) >= tr_out());
-        tr_table();
-        tr_at = i;
+        atomic_store(&tr_told, 1);
+        do {
+            if (++tr_pos == tr_n) {
+                tr_pos = 0;
+                for (int i = tr_n - 1; i > 0; i--) {
+                    tr_dice = tr_dice * 1664525u + 1013904223u;
+                    const int k = (int)((tr_dice >> 8) % (uint32_t)(i + 1)), other = tr_order[i];
+                    tr_order[i] = tr_order[k];
+                    tr_order[k] = other;
+                }
+            }
+            tr_at = tr_order[tr_pos];
+        } while (tr_at && tr_out() && atomic_load(&tr_ways[tr_at].lost) >= tr_out());
     }
+    if (atomic_exchange(&tr_told, 0)) tr_table();
     atomic_store_explicit(&tr_of[submission & 1023].way, tr_at, memory_order_relaxed);
+    atomic_store_explicit(&tr_of[submission & 1023].into, tr_turn, memory_order_relaxed);
     atomic_store_explicit(&tr_of[submission & 1023].submission, submission, memory_order_release);
     const unsigned bits = tr_ways[tr_at].bits;
     return bits & TR_START ? bits : (bits & ~(unsigned)RS_BITS) | (unsigned)rs_set();
@@ -156,7 +174,9 @@ static void tr_lost(u64 submission, long reason)
     const int known = atomic_load_explicit(&tr_of[submission & 1023].submission, memory_order_acquire) == submission, i = known ? atomic_load_explicit(&tr_of[submission & 1023].way, memory_order_relaxed) : -1;
     if (i < 0) { hf_sag("[winmac-trial] lost: submission %llu, too long ago to say which way it went\n", submission); return; }
     const int lost = atomic_fetch_add(&tr_ways[i].lost, 1) + 1;
-    hf_sag("[winmac-trial] lost: submission %llu, the way was %s, its number %d (%s)\n", submission, tr_ways[i].name, lost, er_name(reason) ?: "no reason given");
+    hf_sag("[winmac-trial] lost: submission %llu, the way was %s, its number %d (%s), %.1f s into its turn\n", submission, tr_ways[i].name, lost, er_name(reason) ?: "no reason given",
+           atomic_load_explicit(&tr_of[submission & 1023].into, memory_order_relaxed) / 1e9);
+    atomic_store(&tr_told, 1);
 }
 
 // ---- the small program ----

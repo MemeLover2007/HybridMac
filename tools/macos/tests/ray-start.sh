@@ -121,22 +121,32 @@ int main(int count, char **word)
     @autoreleasepool {
         if (count > 1 && !strcmp(word[1], "trial")) {       // asis, start1 and nooption, two seconds each
             u64 n = 0;
-            int turns[3] = { 0 }, last = -1, lost_in = 0;
+            int turns[3] = { 0 }, last = -1, lost_in = 0, orders = 0;       // last: the place in the round, another one with every turn
+            char order[8] = "", before[8] = "";
             submission(++n, 0, 0);
             for (int i = 0; i < 40; i++) submission(++n, 16, 0);     // a menu: no rays, no time
             assert(tr_n == 3 && tr_ways[0].ns == 0 && tr_at == 0);
             for (int i = 0; i < 3000; i++) {
                 submission(++n, 16, 3);
-                if (tr_at != last) { turns[tr_at]++; last = tr_at; }
+                if (tr_pos != last) {
+                    last = tr_pos;
+                    turns[tr_at]++;
+                    if (tr_ways[2].lost < 3) {              // every round has each way once, and not always in the same order
+                        const size_t k = strlen(order);
+                        order[k] = (char)('0' + tr_at); order[k + 1] = 0;
+                        if (k == 2) { assert(strchr(order, '0') && strchr(order, '1') && strchr(order, '2')); orders += before[0] && strcmp(order, before); strcpy(before, order); order[0] = 0; }
+                    }
+                }
                 if (tr_at == 0 && i % 400 == 50) { tr_lost(n, 3); tr_lost(n, 5); tr_lost(n - 1, 5); }   // three orders fall together: one loss
                 if (tr_at == 2 && lost_in != turns[2]) { lost_in = turns[2]; now += 2100000000ull; tr_lost(n, 3); }        // one a turn
             }
             assert(tr_ways[2].lost == 3 && turns[2] == 3);          // out after the third, and it gets no more turns
-            assert(tr_ways[1].lost == 0 && turns[1] > 4 && turns[0] >= turns[1]);
+            assert(orders > 0);
+            assert(tr_ways[1].lost == 0 && turns[1] > 4 && turns[0] > 4);
             assert(tr_ways[0].lost > 1 && tr_ways[0].lost < 9);     // the first one stays, whatever it loses
             const double all = (tr_ways[0].ns + tr_ways[1].ns + tr_ways[2].ns) / 1e9;
             assert(all < 48.1 && all > 48 - 2.1 * (tr_ways[0].lost + 3));   // the two seconds behind a loss do not count
-            assert(strstr(said, "nooption") && strstr(said, "| out") && strstr(said, "the way was asis, its number 1 (hang)"));
+            assert(strstr(said, "nooption") && strstr(said, "| out") && strstr(said, "the way was asis, its number 1 (hang), ") && strstr(said, " s into its turn"));
             tr_lost(n - 5000, 3);
             now += 3000000000ull;
             tr_lost(n - 5000, 3);

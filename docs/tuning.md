@@ -430,16 +430,18 @@ above all, nobody has measured yet.** The log says `passes wait for each other w
 
 ### What a program that traces rays starts behind (`WINMAC_M4_RAY_START`, `WINMAC_M4_TRIAL`)
 
-On an M4 Pro somebody ran the game with time marks until the chip had stopped often enough to say where. Every time it stood at a program that traces rays, and that program was the first one of its pass,
-right behind a barrier with the option of `WINMAC_M4_VIS_ALIAS`. The option has the chip write its caches back to memory. The original WinMac no longer uses it on an M3 and M4, and its hangs with ray tracing
-were gone there. So the guess is that such a chip must not start tracing rays while it is still busy with that. **Nobody has tried any of this on an M3 or M4 yet**, and all of it is off.
+On an M4 Pro somebody ran the game 22 times, most of them with time marks, until the chip had stopped often enough to say where. Every time that could be told it was a program that traces rays. How often it
+happened went with where a pass begins: 1.25 times in 1,000 frames when the pass was parted ahead of many of these programs, 0.09 times when it was not, and 0.96 times when every program had a pass of its own.
+A pass begins with a wait and a barrier with the option of `WINMAC_M4_VIS_ALIAS`, which has the chip write its caches back to memory. In the original WinMac such chips stop far more often with that option than
+without it, but now and then without it too. So either they must not start tracing rays while they are still busy with that, or rays must not be the first work of a pass. **Nobody has tried any of this on an M3 or
+M4 yet**, and all of it is off.
 
 | `WINMAC_M4_RAY_START` | Between such a barrier and the program |
 |---|---|
 | `0` | Nothing more, as it always was |
 | `1` | A tiny program of the bridge's own, and an ordinary barrier behind it |
-| `2` | The same, but the second barrier has the option too. Only for comparing: the program is no longer the first of its pass, but still right behind the option |
-| `3` | The tiny program, then a new pass that begins without the option |
+| `2` | The same, but the second barrier has the option too: the program is no longer the first of its pass, but still right behind the option |
+| `3` | The tiny program, then a new pass that begins without the option: the program is the first of its pass, but not behind the option |
 | `4` | As `1`, with a program that takes a little longer |
 
 None of them leaves out a barrier, they only add waiting.
@@ -447,7 +449,7 @@ None of them leaves out a barrier, they only add waiting.
 `WINMAC_M4_TRIAL=<seconds>:<way>,<way>,…` finds out in one run what helps. The ways take turns of so many seconds, and the log says for each how long it ran and how often the chip lost an order meanwhile, in
 lines with `[winmac-trial]`. A way is one of these words, or several with `+` between them: `asis` (whatever the other switches say), `start0` to `start4` (the table above), `nooption` (no barrier has the
 option, so things may flicker or lack their shadow), `onequeue` and `oneencoder` (structures for ray tracing are built on the main queue), `nochain` (in more and smaller blocks) and `rebuild` (anew
-instead of refitted). For example `10:asis,start1,start4,start3,nooption`. The first way
+instead of refitted). For example `10:asis,start1,start2,start3,nooption`. Every round has them in another order. The first way
 stays in to the end, another one is out after three losses (`WINMAC_M4_TRIAL_OUT=<number>`, `0`: never). `tools/macos/tests/ray-start.sh` checks all this without the graphics chip.
 
 After an order that failed, the hang log now also says in which pass the time went, even if that pass has no mark at its end: `the longest step from one mark to the next`.

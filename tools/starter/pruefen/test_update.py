@@ -1396,7 +1396,7 @@ def bekannt(commit):
 
 
 # Von diesen kommen die ersten, die zurueckgehen koennen. Nur die letzte kennt den ganzen Rueckweg schon, von den anderen steht die neueste vorn; sie sucht schon selbst nach Updates
-ALTE = [v for v in ('8ee2ec4', '0ea09ef', 'e831103', '8ed66eb', 'd853e39', '9921af4', '5e62c75') if bekannt(v)]
+ALTE = [v for v in ('8ee2ec4', '0ea09ef', 'e831103', '8ed66eb', 'd853e39', '9921af4', '5e62c75', '7289e16') if bekannt(v)]
 
 
 @unittest.skipUnless(ALTE, 'this copy does not have the versions of before in its history')
@@ -1512,10 +1512,12 @@ class AlteVersionen(MitAlten):
                 kennt_ihn = "'m5_shaders'" in git(update.REPO, 'show', version+':tools/starter/kern/optionen.py')      # "M3/M4 Experimental Shader Speedup", hier an. Die ersten haben ihn noch nicht
                 self.assertEqual((z['version'], z['previous'], 'with version '+alt[:7] in z['note'], 'Make native' in z['note']), (neu, alt, True, not kennt_ihn))
                 (self.heim/'speicher/karte/Warmcache').mkdir(parents=True)
-                (self.heim/'speicher/karte/Warmcache/WERKSTATT.json').write_text('{"grund": "x"}')                     # seit dem Update vorbereitet: Das kennt keine von ihnen
-                self.assertIn('Click "Make native" afterwards', json.loads(self.starter('state', '--json'))['updates']['note'])
+                (self.heim/'speicher/karte/Warmcache/WERKSTATT.json').write_text('{"grund": "x"}')                     # seit dem Update vorbereitet: Das kennen erst die ab 5e62c75
+                noch_einmal = "'grund'" not in git(update.REPO, 'show', version+':tools/shader-werkstatt/werkstatt.py')
+                self.assertEqual('Click "Make native" afterwards' in json.loads(self.starter('state', '--json'))['updates']['note'], noch_einmal)
                 aus = self.starter('back', skript='tools/update/update.py')
-                self.assertRegex(aus, 'You are back on version '+alt[:7]+'.*Please click "Make native" once')
+                self.assertRegex(aus, 'You are back on version '+alt[:7])
+                self.assertEqual('Please click "Make native" once' in aus, noch_einmal)
                 self.heil(alt)
 
 

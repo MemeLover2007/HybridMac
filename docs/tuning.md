@@ -351,6 +351,16 @@ none of five. It happened with `1` as well, so this can only make it rare again.
 it stood still for good with `2`, at a moment when macOS was short of memory. An M6 stood still once with `2`, after two hours.
 `3` makes the same copies as `0` ahead of all these programs and parts the pass behind them. That is the pattern with the most errors on that M4 Max, whatever else it leaves out.
 
+### How much a draw has to do (`WINMAC_M4_MESH_OWN_COUNT`)
+
+Memory also says thousands of times a frame how much is drawn.
+
+**A mesh draw could run the number of another.** Under Metal 4 such a draw, told by memory how many groups to run, takes over the number of the mesh draw ahead of it if nothing was set
+between the two. On an M5 Pro with macOS 27.2.1 a small test of ours got every such row of draws wrong, and with Metal 3 or with a value set in between none. So our library sets one
+value again ahead of every mesh draw, and then the same test is right (`tools/macos/tests/mesh-count.sh`). That takes the processor 2 to 4 ns a draw (measured) and the graphics
+chip nothing we could see. How often the game draws like that is not known yet: the log says it once a minute (`indirect mesh draws came right behind another mesh draw`).
+`WINMAC_M4_MESH_OWN_COUNT=0` turns it off, only for finding out what stops a graphics chip.
+
 ### Waiting before the chip works out what is out of sight (`WINMAC_DRAIN_BEFORE`)
 
 Twice a frame a program on the graphics chip works out which objects are out of sight. Right before it, the processor hands over everything it has got so far.

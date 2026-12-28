@@ -2652,10 +2652,12 @@ static inline int m4_pass_can_merge(const u64 *cur_o, const u64 *nxt_o)
     }
     return 1;
 }
+#include "mesh-count.h"
 static inline void m4_set_addr(id<MTL4ArgumentTable> tbl, int stg, NSUInteger idx, u64 addr) API_AVAILABLE(macos(26.0))
 {
     if (m4_tbl_addr[stg][idx] != addr) {
         m4_tbl_addr[stg][idx] = addr;
+        if (stg == 2) mc_new = 1;
         [tbl setAddress:addr atIndex:idx];
     }
 }
@@ -14913,6 +14915,7 @@ static void va_bericht(int stufe, u64 bild)
     }
     fprintf(stderr, "winmac_metal: in %.0f s %llu rows of indirect compute calls waited for work ahead of them that the title had put no barrier behind\n", (jetzt - va_zeit) / 1e9,
             atomic_exchange_explicit(&ir_waits, 0, memory_order_relaxed));
+    mc_report((jetzt - va_zeit) / 1e9);
     memset(va_n, 0, sizeof va_n);
     memset(va_bilder, 0, sizeof va_bilder);
     va_zeit = jetzt;
@@ -16121,6 +16124,7 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
                                  indexBufferLength:ib_len
                                     indirectBuffer:(sbase + rec)];
                     } else {
+                        mc_draw(m4_arg_m, 1);
                         [re4 drawMeshThreadgroupsWithIndirectBuffer:(sbase + rec)
                                         threadsPerObjectThreadgroup:MTLSizeMake(1, 1, 1)
                                           threadsPerMeshThreadgroup:MTLSizeMake(o[8], o[9], o[10])];
@@ -17380,6 +17384,7 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
                 if (!re4) { ok = 0; break; }
                 bb.n_render++;
                 M4_RESET_RENDER_CACHE();
+                mc_new = 1;
                 if (nb.offen && (!nb_l.eigen || aw_zaun)) { [re4 waitForFence:m4_fence_as beforeEncoderStages:M4_RENDER_ALL]; va_r = m4_alias == 3 ? va_r | va_nb : 1; }
                 VA_GEWARTET();
                 const MTL4VisibilityOptions va_pv = VA_VIS(va_r);
@@ -17560,7 +17565,7 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
                         prof_r_flags |= 4u;
                     }
                 }
-                if (cur_rpipe != o[0]) { [re4 setRenderPipelineState:OBJ(o[0])]; cur_rpipe = o[0]; m4_bb_note_rs(&bb, o[0]); }
+                if (cur_rpipe != o[0]) { [re4 setRenderPipelineState:OBJ(o[0])]; cur_rpipe = o[0]; mc_new = 1; m4_bb_note_rs(&bb, o[0]); }
                 if (cur_rdstate != o[1]) { [re4 setDepthStencilState:o[1] ? OBJ(o[1]) : m4_default_depth]; cur_rdstate = o[1]; }
                 break;
             case K_RASTER:
@@ -17833,6 +17838,7 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
                     prof_r_mesh_draws++;
                     prof_r_mesh_groups += o[0] * o[1] * o[2];
                 }
+                mc_draw(m4_arg_m, 0);
                 [re4 drawMeshThreadgroups:MTLSizeMake(o[0], o[1], o[2])
               threadsPerObjectThreadgroup:MTLSizeMake(1, 1, 1)
                 threadsPerMeshThreadgroup:MTLSizeMake(o[3], o[4], o[5])];

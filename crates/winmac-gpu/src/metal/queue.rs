@@ -1266,6 +1266,13 @@ fn coalesce_batches_unlocked(
     (seq, words, keep_bytes, owed)
 }
 
+/// Since when what a batch says for `WINMAC_M4_VIS_ALIAS=3` is known to be right (`super::given`), with the words of `list` behind what
+/// it had, of which that was `since`. `moved`: they are the ones with other addresses (`Stream::resolved`), and say nothing for it any
+/// more, or nothing clashed since the start.
+fn near_after(since: Option<u64>, list: &super::Stream, moved: bool) -> Option<u64> {
+    if moved { since } else { since.into_iter().chain(list.near_stands()).min() }
+}
+
 fn pump_with_prefix(s: &mut State, mut prefix: Option<SubmitJob>) -> u32 {
     if super::metal().is_none() {
         return 0;
@@ -1380,10 +1387,7 @@ fn pump_with_prefix(s: &mut State, mut prefix: Option<SubmitJob>) -> u32 {
             }
             open.place(&segment.stream, &mut batch_words, from, crate::list::metal::named_bytes);
             narrow_since = narrow_since.into_iter().chain(segment.stream.narrow_since()).min();
-            // (With other addresses it says nothing for this any more, or nothing clashed since the start: `Stream::resolved`.)
-            if !from_kept {
-                near_since = near_since.into_iter().chain(segment.stream.near_stands()).min();
-            }
+            near_since = near_after(near_since, &segment.stream, from_kept);
             if watched {
                 let resolved = if from_kept { keep_bytes.last().map(|b| &b[..]) } else { None };
                 super::given::watch_arguments(segment.stream.addresses(resolved));
@@ -2395,6 +2399,35 @@ fn can_pay_immediately(owed: &VecDeque<(u64, Owed)>, completed: u64, last: u64) 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A list recorded before a clash of what its own copy writes takes what the batch says back to when it was recorded; not if it
+    /// has other addresses now, and not one the clash has nothing to do with.
+    #[test]
+    fn a_batch_says_as_of_its_oldest_list_that_stands_where_it_was() {
+        use super::super::{Stream, given};
+        let _one = given::alone();
+        let (a, span) = (0xa05_0000_0000u64, 0xa05_2000_0000u64);
+        given::fresh(a, 0x1_0000);
+        given::fresh(span, 0x1_0000);
+        given::shown_twice(783, span, std::iter::once((a, 0x1_0000)));
+        let copy = |at: u64| {
+            let mut list = Stream::default();
+            list.barrier_own();
+            list.copy((1, 0), (2, 0), 0x100);
+            list.fix_place_for(2, 3, 0x9000, 0x100, a + at, given::Use::To);
+            list
+        };
+        let (its, beside, recorded) = (copy(0x100), copy(0x4000), given::changed());
+        assert_eq!(near_after(None, &Stream::default(), false), None, "one that says nothing");
+        given::mark(span + 0x100, 0x100, given::Use::Root);
+        let now = given::changed();
+        assert!(now > recorded && given::none());
+        assert_eq!(near_after(Some(now), &its, false), Some(recorded));
+        assert_eq!(near_after(Some(now), &its, true), Some(now));
+        assert_eq!(near_after(Some(now), &beside, false), Some(now));
+        assert_eq!(near_after(Some(recorded), &beside, false), Some(recorded), "an older one counts");
+        given::shown_once(783);
+    }
 
     #[test]
     fn empty_segment_carries_barrier_to_next_non_empty_segment() {

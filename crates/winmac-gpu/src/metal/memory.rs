@@ -5338,6 +5338,42 @@ mod tests {
         free_steps(base);
     }
 
+    /// A span goes with one of its steps, and is the home of nothing from then on: the next one there is a home of its own.
+    #[test]
+    fn a_home_in_no_buffer_goes_with_its_span() {
+        kept_or_not(a_home_goes_with_its_span);
+    }
+
+    fn a_home_goes_with_its_span() {
+        use super::super::given;
+        let _one = given::alone();
+        let Some(base) = four_steps("a_home_in_no_buffer_goes_with_its_span", 4) else { return };
+        let va = |at: u64| base as u64 + at;
+        let before = bare_homes();
+        let first = seen_from(va(0x80));
+        assert_eq!((bare_homes(), copied_to(va(0x1_8000), 0x100).handle), (before + (4 << 16), first.handle));
+        unwrap(base + (3 << 16), 1 << 16);
+        assert_eq!(bare_homes(), before);
+        // A shorter one, and after that one as long as the first.
+        for steps in [3usize, 4] {
+            if steps == 4 {
+                unwrap(base + (2 << 16), 1 << 16);
+                assert_eq!(bare_homes(), before);
+                wrap(base + (2 << 16), 1 << 16);
+                wrap(base + (3 << 16), 1 << 16);
+            }
+            let root = seen_from(va(0x80));
+            assert_eq!((root.left, bare_homes()), ((steps << 16) - 0x80, before + (steps << 16)));
+            for at in [0x1_8000u64, 0x2_1000, ((steps as u64) << 16) - 0x100] {
+                let copy = copied_to(va(at), 0x100);
+                assert_eq!((copy.handle, copy.gpu), (root.handle, root.gpu - 0x80 + at), "{steps} steps: {at:#x}");
+            }
+            assert!(given::no_clash(), "{steps} steps");
+        }
+        free_steps(base);
+        assert_eq!(bare_homes(), before);
+    }
+
     /// Buffers of the title's that begin before the span: what it covers of them stays where their views were made, be they short or
     /// long.
     #[test]

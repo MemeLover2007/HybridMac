@@ -5630,6 +5630,14 @@ void main(uint3 id : SV_DispatchThreadID) {
                     crate::metal::kept::FORCED.set(None);
                     assert_eq!(old, wanted, "as before: {at:#x} + {len:#x}");
                     assert_eq!(new, wanted, "kept: {at:#x} + {len:#x}");
+                    // And all that have any byte there, wherever they begin.
+                    let mut over = buffers_over(at, at + len);
+                    over.sort_unstable();
+                    over.dedup();
+                    let mut all: Vec<_> = there.iter().filter(|b| b.0 < at + len && at < b.2).map(|b| (b.0, b.2)).collect();
+                    all.sort_unstable();
+                    all.dedup();
+                    assert_eq!(over, all, "over {at:#x} + {len:#x}");
                     same += 1;
                     found += u32::from(wanted.is_some());
                 }

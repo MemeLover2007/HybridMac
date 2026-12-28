@@ -366,6 +366,9 @@ WARTEN = ABGEBEN.partition(':')[0]
 #                ist noch nicht bewiesen, darum bleiben M5 und M6 vorerst, wie sie waren
 # RT_ECKEN       Dreiecke mit unmoeglichen Ecken kommen nicht in die Raytracing-Strukturen. An so etwas koennte das Suchen eines Strahls haengen. Auf dem M5 Pro kam in zwei Minuten keins vor
 # RT_NIE         Und eine Struktur, die nie gebaut wurde, wird ganz gebaut statt aufgefrischt: In ihrem Speicher liegt sonst, was vorher dort war. Beide kosten nichts, was man messen kann
+# RAY_START      Strahlen sind nie die erste Arbeit eines Abschnitts und folgen nie gleich auf eine Schranke, die die Zwischenspeicher leert: Dort laeuft vorher ein winziges Programm von uns,
+#                und dahinter wartet eine gewoehnliche Schranke. An diesen zwei Stellen stand die Karte jenes M4 Pro, und welche davon es war, weiss noch niemand. Es kommt nur Warten dazu.
+#                M1 und M2 verfolgen bei uns keine Strahlen
 # DRAIN_BEFORE   Dort wartet der Prozessor. Auch das ist ein Verdacht: Im urspruenglichen Projekt war es in den laengsten Sitzungen ohne Aussetzer an, von denen jemand mit einem M3 oder M4
 #                berichtete. Es laesst nichts weg und kostet auf einem M5 Pro rund 1 ms je Bild
 # TBDR_OVERLAP   1: Die Ecken eines Durchgangs warten nur auf das Rechnen davor, erst seine Pixel auf den Durchgang davor. 0: Alles wartet auf alles, so auf M1 bis M4. In einer anderen
@@ -384,6 +387,7 @@ KARTE = {
     'WINMAC_METAL_ALIAS_OWN':               ('1',     '1',     None),
     'WINMAC_M4_RT_ECKEN':                   ('1',     '1',     None),
     'WINMAC_M4_RT_NIE':                     ('1',     '1',     None),
+    'WINMAC_M4_RAY_START':                  (None,    '5',     None),
     'WINMAC_DRAIN_BEFORE':                  (ABGEBEN, WARTEN,  ABGEBEN),
     'WINMAC_METAL4_TBDR_OVERLAP':           ('0',     '0',     '1'),
     'WINMAC_M4_SHADOW_OVERLAP':             ('2',     '2',     '2'),
@@ -414,7 +418,7 @@ DAVOR = {'WINMAC_M4_VIS_ALIAS': '2', 'WINMAC_DRAIN_BEFORE': ABGEBEN, 'WINMAC_MET
                           'WINMAC_M4_MARKS_AFTER_ERROR', 'WINMAC_SLOT_BULK', 'WINMAC_SLOT_LATE', 'WINMAC_CONSERVATIVE_RASTER', 'WINMAC_CLOUD_MOTION', 'WINMAC_WATER_FLOW',
                           'WINMAC_METALFX_FG_DISPLAYS', 'WINMAC_METALFX_FG_MARKS', 'WINMAC_METALFX_FG_PACING',
                           'WINMAC_M4_MESH_OWN_COUNT', 'WINMAC_METAL_WHOLE_PRIMITIVES', 'WINMAC_METAL_ATOMIC_LAYERS', 'WINMAC_M4_LODBIAS',
-                          'WINMAC_METAL_ALIAS_OWN', 'WINMAC_M4_RT_ECKEN', 'WINMAC_M4_RT_NIE'), '0')}
+                          'WINMAC_METAL_ALIAS_OWN', 'WINMAC_M4_RT_ECKEN', 'WINMAC_M4_RT_NIE', 'WINMAC_M4_RAY_START'), '0')}
 VERSUCHE = {
     'wait': ({'WINMAC_DRAIN_BEFORE': WARTEN}, 'twice a frame the processor waits until the graphics chip has done everything it was given so far', 'about 1 ms a frame'),
     'no-wait': ({'WINMAC_DRAIN_BEFORE': ABGEBEN}, 'the processor does not wait for the graphics chip twice a frame', 'nothing, it saves about 1 ms a frame'),
@@ -450,7 +454,7 @@ NUR_FUER = {'mesh-passes': ((1007, 1008), 'M1 and M2', lambda exe: kennt(exe, 'W
 VON_SELBST = {SCHRITTE: '', 'WINMAC_M4_MESH_PASSES': '0', 'WINMAC_HAIR_ATOMIC64': '0', 'WINMAC_M4_ROW_WAIT': '1', 'WINMAC_M4_COUNTS_CLEAR': '1', 'WINMAC_M4_MARKS_AFTER_ERROR': '10',
               'WINMAC_METALFX_FG_DISPLAYS': '1', 'WINMAC_METALFX_FG_MARKS': '1', 'WINMAC_METALFX_FG_PACING': '1',
               'WINMAC_M4_MESH_OWN_COUNT': '1', 'WINMAC_METAL_WHOLE_PRIMITIVES': '1', 'WINMAC_METAL_ATOMIC_LAYERS': '1', 'WINMAC_M4_LODBIAS': '0',
-              'WINMAC_METAL_ALIAS_OWN': '0', 'WINMAC_M4_RT_NIE': '0'}
+              'WINMAC_METAL_ALIAS_OWN': '0', 'WINMAC_M4_RT_NIE': '0', 'WINMAC_M4_RAY_START': '0'}
 
 
 def versuch_datei(orte):

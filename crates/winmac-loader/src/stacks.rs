@@ -232,6 +232,83 @@ fn dump_stacks() {
     }
 }
 
+/// What one thread is doing: its number, its name, and its innermost places.
+type Doing = (u32, String, Vec<String>);
+
+/// mac: what all other threads were doing when the title fell, for the end of a crash report. A fault is often the work of two threads,
+/// and a report told of the one that fell only. Those that stand at the same places have one line, and those that wait for something
+/// come last.
+///
+/// They are asked on a thread of its own, and the one that fell goes on after [`PATIENCE`] in any case: it may hold what the
+/// question needs, the loader's lock or that of the heap.
+pub(crate) fn others(line: &mut dyn FnMut(String)) {
+    const PATIENCE: std::time::Duration = std::time::Duration::from_secs(1);
+    const PLACES: usize = 8;
+    const LINES: usize = 48;
+    // SAFETY: a plain query.
+    let fell = unsafe { GetCurrentThreadId() };
+    let (tell, told) = std::sync::mpsc::channel::<Doing>();
+    let ask = move || {
+        let mut ids = Vec::new();
+        other_threads(&mut ids, usize::MAX);
+        for id in ids.into_iter().filter(|&id| id != fell) {
+            // SAFETY: opens a thread of our own process.
+            let thread = unsafe { OpenThread(THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT | THREAD_QUERY_INFORMATION, 0, id) };
+            if thread.is_null() {
+                continue;
+            }
+            let frames = frames_of(thread).0;
+            let doing = (id, name_of(thread), frames.iter().take(PLACES).map(|&pc| locate(pc as usize)).collect());
+            // SAFETY: we opened it.
+            unsafe { CloseHandle(thread) };
+            if tell.send(doing).is_err() {
+                return; // nobody waits for it any more
+            }
+        }
+    };
+    if std::thread::Builder::new().name("winmac-others".into()).spawn(ask).is_err() {
+        return;
+    }
+    let until = std::time::Instant::now() + PATIENCE;
+    let mut all = Vec::new();
+    let late = loop {
+        match told.recv_timeout(until.saturating_duration_since(std::time::Instant::now())) {
+            Ok(doing) => all.push(doing),
+            Err(end) => break end == std::sync::mpsc::RecvTimeoutError::Timeout,
+        }
+    };
+    line(format!("  {} other threads{}, the innermost place first, those that wait for something last:", all.len(), if late { ", and some that did not answer in time" } else { "" }));
+    let lines = together(all);
+    let more = lines.len().saturating_sub(LINES);
+    lines.into_iter().take(LINES).for_each(|l| line(format!("    {l}")));
+    if more > 0 {
+        line(format!("    and {more} more lines"));
+    }
+}
+
+/// A line for all threads that stand at the same places, by where they are: at work first, then waiting, the most of a kind ahead.
+fn together(all: Vec<Doing>) -> Vec<String> {
+    let waits = |places: &[String]| places.first().is_none_or(|p| ["[NtWait", "[NtDelay", "[NtRemoveIo", "[NtUser", "[NtSignalAndWait"].iter().any(|w| p.contains(w)));
+    let mut kinds: Vec<(Vec<String>, Vec<(u32, String)>)> = Vec::new();
+    for (id, name, places) in all {
+        match kinds.iter_mut().find(|(p, _)| *p == places) {
+            Some((_, who)) => who.push((id, name)),
+            None => kinds.push((places, vec![(id, name)])),
+        }
+    }
+    kinds.sort_by_key(|(places, who)| (waits(places), std::cmp::Reverse(who.len())));
+    let one = |(places, who): (Vec<String>, Vec<(u32, String)>)| {
+        let mut names: Vec<&str> = who.iter().map(|(_, name)| name.as_str()).collect();
+        names.sort_unstable();
+        names.dedup();
+        let names: Vec<String> = names.iter().take(4).map(|n| format!("\"{n}\"")).collect();
+        let ids: Vec<String> = who.iter().take(4).map(|(id, _)| id.to_string()).collect();
+        let more = if who.len() > 4 { format!(" and {} more", who.len() - 4) } else { String::new() };
+        format!("{}{more} {}: {}", ids.join(" "), names.join(" "), if places.is_empty() { "nothing known".into() } else { places.join(" < ") })
+    };
+    kinds.into_iter().map(one).collect()
+}
+
 /// The thread's frames and its current and base scheduling priority (0-31).
 fn frames_of(thread: HANDLE) -> (Vec<u64>, (i32, i32)) {
     let mut frames = Vec::with_capacity(MAX_FRAMES);
@@ -369,6 +446,19 @@ mod tests {
         dump_stacks();
         stop_tx.send(()).unwrap();
         parked.join().unwrap();
+    }
+
+    /// Threads at the same places share a line, and those that wait for something come behind the others.
+    #[test]
+    fn threads_at_the_same_places_share_a_line() {
+        let doing = |id: u32, name: &str, places: &[&str]| (id, name.to_owned(), places.iter().map(|&p| p.to_owned()).collect());
+        let waits = ["ntdll.dll+0x10 [NtWaitForSingleObject+0x4]", "title+0x20"];
+        let mut all: Vec<Doing> = (1..=6).map(|id| doing(id, "Job", &waits)).collect();
+        all.push(doing(7, "Sound", &waits));
+        all.push(doing(8, "Main", &["ucrtbase.dll+0x30 [setlocale+0x8]", "title+0x40"]));
+        all.push(doing(9, "", &[]));
+        assert_eq!(together(all), ["8 \"Main\": ucrtbase.dll+0x30 [setlocale+0x8] < title+0x40",
+            "1 2 3 4 and 3 more \"Job\" \"Sound\": ntdll.dll+0x10 [NtWaitForSingleObject+0x4] < title+0x20", "9 \"\": nothing known"]);
     }
 
     /// Times no `Duration` holds are left out instead of panicking the dump

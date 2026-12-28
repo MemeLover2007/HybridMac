@@ -91,7 +91,9 @@ a function that is nothing but a trap, and for every
 address in the registers where it lies, what happened to that memory
 lately (released, loaded over) and whether the GPU can reach it; then what
 memory the host refused, and how loading, streamed memory and pictures
-stood (`winmac-loader::details`). It names addresses, sizes, times and
+stood (`winmac-loader::details`). The report on the end of the process has
+a line for every other thread, too, or for all that stood at the same
+places: a fault is often the work of two (`winmac-loader::stacks`). It names addresses, sizes, times and
 states, never what is in the title's memory.
 
 `winmac census` shows this classification without running anything (it

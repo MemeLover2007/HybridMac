@@ -1145,6 +1145,17 @@ unsafe fn report(what: &str, info: *const EXCEPTION_POINTERS, to_file: bool) {
         eprint!("{end}");
         text.push_str(&end);
         append_to_log(&text);
+        // Last of all, with everything else in the file already. Once: what the others do in the report on a fault in this one is no news.
+        static OTHERS: AtomicBool = AtomicBool::new(false);
+        if !turn.inside() && !OTHERS.swap(true, Ordering::Relaxed) {
+            text.clear();
+            crate::stacks::others(&mut |l| {
+                eprintln!("{l}");
+                text.push_str(&l);
+                text.push('\n');
+            });
+            append_to_log(&text);
+        }
     }
     #[cfg(feature = "diagnostics")]
     for (address, len, file) in SAVE.get().into_iter().flatten() {

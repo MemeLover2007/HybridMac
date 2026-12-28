@@ -2,6 +2,7 @@
     mov rax, rcx
 2:  cmp r8, 16
     jb 4f
+    je 22f
     cmp r8, 32
     ja 5f
     movups xmm0, [rdx]
@@ -9,31 +10,46 @@
     movups [rcx], xmm0
     movups [rcx + r8 - 16], xmm1
     ret
+# 16, 8, 4, 2 and 1 are written with one store: an element of that size is another thread's as soon as it is there, and a second
+# store of the same bytes would undo what that thread writes in its place.
+22: movups xmm0, [rdx]
+    movups [rcx], xmm0
+    ret
 # Under 16: 8 and more, 4 and more, 1 to 3, none.
 4:  cmp r8d, 8
     jb 3f
     mov r9, [rdx]
+    je 22f
     mov r10, [rdx + r8 - 8]
     mov [rcx], r9
     mov [rcx + r8 - 8], r10
     ret
+22: mov [rcx], r9
+    ret
 3:  cmp r8d, 4
     jb 3f
     mov r9d, [rdx]
+    je 22f
     mov r10d, [rdx + r8 - 4]
     mov [rcx], r9d
     mov [rcx + r8 - 4], r10d
     ret
+22: mov [rcx], r9d
+    ret
+3:  cmp r8d, 2
+    jb 3f
+    movzx r9d, word ptr [rdx]
+    je 22f
+    movzx r10d, byte ptr [rdx + 2]
+    mov [rcx], r9w
+    mov [rcx + 2], r10b
+    ret
+22: mov [rcx], r9w
+    ret
 3:  test r8d, r8d
     je 3f
-    mov r11d, r8d
-    shr r11d, 1
     movzx r9d, byte ptr [rdx]
-    movzx r10d, byte ptr [rdx + r8 - 1]
-    movzx edx, byte ptr [rdx + r11]
     mov [rcx], r9b
-    mov [rcx + r11], dl
-    mov [rcx + r8 - 1], r10b
 3:  ret
 # 33 to 64.
 5:  cmp r8, 64

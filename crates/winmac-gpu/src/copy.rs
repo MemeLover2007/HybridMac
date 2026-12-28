@@ -4,7 +4,9 @@
 //! `movsd` and then takes a branch for every bit of the length. Under Rosetta that is 20 to 24 cycles a call at any
 //! length up to 256 bytes, and 15 to 20 ns a call once lengths and places change from call to call. The own one
 //! (`copy.s`) reads the head and the tail of a short source whole and writes them: 1.2 to 3 ns, 4 to 6 ns with changing
-//! lengths; from 2 KiB on both are the same. It takes overlapping memory like `memmove`, as Wine's `memcpy` does.
+//! lengths; from 2 KiB on both are the same. It takes overlapping memory like `memmove`, as Wine's `memcpy` does. Like that one it
+//! writes no byte twice where an element is copied (1, 2, 4, 8 or 16 bytes, here with one store): another thread may have
+//! taken the element by then and have something else in its place.
 //!
 //! The names are defined here, so the linker takes them for every crate and library of the program. While the switch is
 //! off they go on to the C runtime's (from [`choose`] on, which `main` calls first).

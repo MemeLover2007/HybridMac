@@ -9,10 +9,10 @@
 // which programs, the lists above say. A pass costs one record of 48 bytes, and an order has 10 to 60.
 enum { OP_COMPUTE, OP_DRAW, OP_KINDS, OP_ORDERS = 64, OP_MOST = 2048, OP_LAST = 128, PL_MOST = 192 };
 enum { PL_ALL = 1, PL_PARTS = 2, PL_VERTICES = 4, PL_BLOCK = 8, PL_PARTED = 16, PL_SECOND = 32 };       // what a pass waits for (pl_waits)
-struct op_list { uint32_t n, all, before[OP_MOST], told[OP_MOST]; u64 program[OP_MOST]; };              // `all` can be more than `n`, if there was no room
+struct op_list { uint32_t n, all, before[OP_MOST], told[OP_MOST], cut, cut_told; u64 program[OP_MOST]; };          // `all` can be more than `n`, if there was no room. cut: the calls ahead of the first one without
 struct pl_counts { uint32_t calls, told, builds, copies; };                         // of the order so far. told: calls whose groups or vertices are read from memory. builds: of ray tracing structures
 struct pl_pass { uint8_t kind, waits, samples, layers; uint16_t w, h, format[9]; struct pl_counts so_far; };        // format: MTLPixelFormat of the colours and of the depth
-struct pl_list { uint32_t n, all; struct pl_pass pass[PL_MOST]; };
+struct pl_list { uint32_t n, all; int is_cut[OP_KINDS]; struct pl_counts cut[OP_KINDS]; struct pl_pass pass[PL_MOST]; };      // cut: what the order had made of each kind when the first pass of it without room began
 static struct op_list op_open[OP_KINDS], op_orders[OP_ORDERS][OP_KINDS];           // the order that is being made (submit_lock held), and the last ones by their place in m4_cb_bb
 static struct pl_list pl_open, pl_orders[OP_ORDERS];
 struct op_program { u64 program; uint32_t calls, told; };
@@ -20,7 +20,10 @@ struct op_program { u64 program; uint32_t calls, told; };
 static inline void op_note(int kind, u64 program, uint32_t before, uint32_t told)   // `before`: the calls of this kind so far, `told`: those of them that memory told how much to do
 {
     struct op_list *const l = &op_open[kind];
-    if (l->all++ >= OP_MOST) return;
+    if (l->all++ >= OP_MOST) {
+        if (l->all == OP_MOST + 1) { l->cut = before; l->cut_told = told; }
+        return;
+    }
     l->program[l->n] = program;
     l->told[l->n] = told;
     l->before[l->n++] = before;
@@ -28,7 +31,10 @@ static inline void op_note(int kind, u64 program, uint32_t before, uint32_t told
 static inline struct pl_pass *pl_begin(int kind, struct pl_counts so_far)           // a pass begins. The caller fills in the rest
 {
     static struct pl_pass none;                                                     // for those there is no room for
-    struct pl_pass *const p = pl_open.all++ < PL_MOST ? &pl_open.pass[pl_open.n++] : &none;
+    const int room = pl_open.all++ < PL_MOST;
+    if (pl_open.all == 1) memset(pl_open.is_cut, 0, sizeof pl_open.is_cut);
+    if (!room && !pl_open.is_cut[kind]) { pl_open.is_cut[kind] = 1; pl_open.cut[kind] = so_far; }
+    struct pl_pass *const p = room ? &pl_open.pass[pl_open.n++] : &none;
     *p = (struct pl_pass){ .kind = (uint8_t)kind, .waits = PL_ALL, .so_far = so_far };
     return p;
 }
@@ -42,6 +48,10 @@ static void op_close(int place)                                                 
         memcpy(l->told, o->told, o->n * sizeof *l->told);
         l->n = o->n;
         l->all = o->all;
+        l->cut = o->cut;
+        l->cut_told = o->cut_told;
+        pl_orders[place].is_cut[k] = pl_open.all > PL_MOST && pl_open.is_cut[k];
+        pl_orders[place].cut[k] = pl_open.cut[k];
         op_open[k].n = op_open[k].all = 0;
     }
     memcpy(pl_orders[place].pass, pl_open.pass, pl_open.n * sizeof *pl_open.pass);
@@ -60,8 +70,8 @@ static uint32_t op_each(const struct op_list *l, uint32_t calls, uint32_t told, 
         uint32_t at = (uint32_t)((p ^ p >> 13) >> 4) & (2 * OP_MOST - 1);
         while (seen[at] && to[seen[at] - 1].program != p) at = (at + 1) & (2 * OP_MOST - 1);
         if (!seen[at]) { to[each].program = p; to[each].calls = to[each].told = 0; seen[at] = (uint16_t)++each; }
-        to[seen[at] - 1].calls += (i + 1 < n ? l->before[i + 1] : l->all > n ? l->before[i] : calls) - l->before[i];       // of the last one that had room nobody knows
-        to[seen[at] - 1].told += (i + 1 < n ? l->told[i + 1] : l->all > n ? l->told[i] : told) - l->told[i];
+        to[seen[at] - 1].calls += (i + 1 < n ? l->before[i + 1] : l->all > n ? l->cut : calls) - l->before[i];
+        to[seen[at] - 1].told += (i + 1 < n ? l->told[i + 1] : l->all > n ? l->cut_told : told) - l->told[i];
     }
     return each;
 }
@@ -191,7 +201,7 @@ static void pl_say(int place, const struct pl_counts all[OP_KINDS])
     if (n) fprintf(stderr, "  [slow-cb-pass] %u pass%s in their order. Each waits for all before it, if it says nothing else\n", l->all, l->all == 1 ? "" : "es");
     for (uint32_t i = 0; i < n; i++) {
         const struct pl_pass *const a = &l->pass[i];
-        struct pl_counts to = all[a->kind];
+        struct pl_counts to = l->is_cut[a->kind] ? l->cut[a->kind] : all[a->kind];
         for (uint32_t j = i + 1; j < n; j++) if (l->pass[j].kind == a->kind) { to = l->pass[j].so_far; break; }
         const struct pl_counts from = a->so_far;
         const struct op_list *const o = &op_orders[place][a->kind];
@@ -199,13 +209,16 @@ static void pl_say(int place, const struct pl_counts all[OP_KINDS])
         const uint32_t most = o->n < OP_MOST ? o->n : OP_MOST;
         while (e + 1 < most && o->before[e + 1] <= from.calls) e++;                 // the one that is set when the first call comes
         part.n = part.all = 0;
-        for (; e < most && o->before[e] < to.calls; e++) {
+        // Behind the last change of the program that had room nobody knows which programs ran.
+        const int cut = o->all > most && o->cut < to.calls;
+        const uint32_t known = !cut ? to.calls : o->cut > from.calls ? o->cut : from.calls, known_told = !cut ? to.told : o->cut_told > from.told ? o->cut_told : from.told;
+        for (; e < most && o->before[e] < known; e++) {
             part.program[part.n] = o->program[e];
             part.before[part.n] = o->before[e] > from.calls ? o->before[e] - from.calls : 0;
             part.told[part.n++] = o->told[e] > from.told ? o->told[e] - from.told : 0;
         }
         part.all = part.n;
-        if (to.calls > from.calls) each = op_each(&part, to.calls - from.calls, to.told - from.told, p);
+        if (known > from.calls) each = op_each(&part, known - from.calls, known_told - from.told, p);
         const struct pl_sum is = pl_add(p, each);
         char s[1200];
         int k = 0;
@@ -228,6 +241,8 @@ static void pl_say(int place, const struct pl_counts all[OP_KINDS])
             char m[700];
             if (pl_marks(m, sizeof m, &is, 0)) k += snprintf(s + k, sizeof s - (size_t)k, ": %s", m);
         }
+        if (each && known < to.calls) k += snprintf(s + k, sizeof s - (size_t)k, ", and %u call%s of programs that are not known", to.calls - known, pl_end(to.calls - known));
+        else if (known < to.calls) k += snprintf(s + k, sizeof s - (size_t)k, ", of programs that are not known");
         fprintf(stderr, "  [slow-cb-pass %u] %s%s\n", i + 1, s, pl_waits(a->waits));
     }
     if (l->all > n) fprintf(stderr, "  [slow-cb-pass] no room for the last %u of them\n", l->all - n);

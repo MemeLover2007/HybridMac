@@ -578,7 +578,7 @@ static void programs(void)
     for (u64 i = 0; i < OP_MOST + 60; i++) compute(1 + i % 90, 1, 0);
     ended(4);
     SAYS("[slow-cb-cs each once, with its calls 1-8/90] " P "0001 x23 ");
-    SAYS(" " P "0043 x23 " P "0044 x22 " P "0045 x22 ");    // 0044 is the last one that had room
+    SAYS(" " P "0043 x23 " P "0044 x23 " P "0045 x22 ");    // 0044 is the last one that had room
     SAYS("[slow-cb-cs] no room for the last 60 changes of the program, so there may be more programs, and the last calls are not counted\n");
     SAYS("[slow-cb-cs in order 2041-2048/2108] ");
     begin();                                            // and programs whose names meet in the same place
@@ -694,8 +694,30 @@ static void in_words(void)
     SAYS("  [slow-cb-pass] no room for the last 5 of them\n");
     SAYS("  [slow-cb-pass 190] draw 16x16 RGBA8, 1 call, 1 program from " P "0015 on\n");
     assert(count("\n") == PL_MOST + 2 && !pl_open.n && !pl_open.all);
+    SAYS("  [slow-cb-pass 191] compute, 1 call, 1 program from " P "000b on\n");     // the last of each kind has its own calls, not those of all behind it
+    SAYS("  [slow-cb-pass 192] draw 16x16 RGBA8, 1 call, 1 program from " P "0015 on\n");
     pl_words(7, 1, "main", all);
     SAYS("; there was more than the lists have room for\n");
+    begin();                                            // the next one, as long as that, has its own numbers
+    for (int i = 0; i < PL_MOST + 5; i++) { section(i % 2, 16, 16, PL_ALL, 70); if (i % 2) draw(21, 3, 0); else compute(11, 3, 0); }
+    said[0] = 0;
+    m4_cb_bb[7] = b;
+    op_close(7);
+    pl_say(7, (struct pl_counts[]){ m4_bb_counts(&b, OP_COMPUTE), m4_bb_counts(&b, OP_DRAW) });
+    SAYS("  [slow-cb-pass 191] compute, 3 calls, 1 program from " P "000b on\n");
+    SAYS("  [slow-cb-pass 192] draw 16x16 RGBA8, 3 calls, 1 program from " P "0015 on\n");
+
+    // More changes of the program than there is room for: a pass behind the last one that is known does not get that one's program.
+    begin();
+    for (u64 i = 0; i < OP_MOST + 60; i++) { if (i % 100 == 0) section(OP_COMPUTE, 0, 0, PL_ALL, 0); compute(1 + i % 90, 1, i % 100 == 99); }
+    said[0] = 0;
+    m4_cb_bb[8] = b;
+    op_close(8);
+    const struct pl_counts many[OP_KINDS] = { m4_bb_counts(&b, OP_COMPUTE), m4_bb_counts(&b, OP_DRAW) };
+    pl_say(8, many);
+    SAYS("  [slow-cb-pass 20] compute, 101 calls (1 told by memory), 90 programs from " P "000b on\n");
+    SAYS("  [slow-cb-pass 21] compute, 101 calls (1 told by memory), 48 programs from " P "0015 on, and 53 calls of programs that are not known\n");
+    SAYS("  [slow-cb-pass 22] compute, 8 calls, of programs that are not known\n");
 }
 
 int main(int argc, char **argv)

@@ -24,6 +24,7 @@ use windows_sys::Win32::System::Threading::CreateEventW;
 
 use super::audio::short_locks;
 use super::audio_watch::{self, Ours, Shared};
+use super::sound_picture;
 use super::xasync::{E_INVALIDARG, E_NOTIMPL, E_OUTOFMEMORY};
 use super::xgameruntime::{HRESULT, S_OK};
 use crate::{HleModule, hle_export};
@@ -962,6 +963,9 @@ pub extern "system" fn XApuEnqueueCommand(
         state.commands = state.commands.wrapping_add(1);
         state.commands
     };
+    if is_process {
+        sound_picture::packet();
+    }
 
     if !connection.workers.is_empty() {
         let idx = stream % connection.workers.len();
@@ -1095,6 +1099,7 @@ pub extern "system" fn XApuGetResultCount(handle: *mut Connection, total: *mut u
     }
     promote_audio_thread("apu-mixer");
     audio_watch::mixer_block();
+    sound_picture::mixed();
     let _ours = Ours::enter();
     if audio_diag_on() {
         let tid = current_tid();

@@ -44,6 +44,7 @@ pub mod fmodf_direct;
 #[cfg(all(windows, target_arch = "x86_64"))]
 pub mod crt_direct;
 pub mod sleep_direct;
+pub mod sound_picture;
 pub mod read_stats;
 pub mod rpcrt4;
 pub mod speech;

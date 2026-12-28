@@ -433,9 +433,12 @@ pub fn run(
             Ok((table, origin)) => {
                 if let Some(seconds) = winmac_loader::time_step::wanted(Some(&asked), &table) {
                     match winmac_loader::time_step::patch(image.base() as u64, seconds, &table) {
-                        Ok(step) => println!(
-                            "time step      on: the title's clamped timers step up to {step} s a frame (the title's 1/15 s; asked for {seconds}; {origin})"
-                        ),
+                        Ok(step) => {
+                            winmac_hle::modules::sound_picture::longest_step(step);
+                            println!(
+                                "time step      on: the title's clamped timers step up to {step} s a frame (the title's 1/15 s; asked for {seconds}; {origin})"
+                            );
+                        }
                         Err(why) => println!("time step      not applied: {why} ({origin})"),
                     }
                 }

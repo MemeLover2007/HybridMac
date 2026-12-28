@@ -561,6 +561,7 @@ All of these are off by default and only log; they change nothing else.
 | `WINMAC_WINDOW_SECONDARY=x,y` | Opens the title's window on the display that holds the desktop point `x,y`, for layouts with more than one extra display (a Sidecar iPad beside two monitors, say). |
 | `WINMAC_AUDIO_FOLLOW_DEFAULT=0` | Pins each playback stream to the output device that was the default when it started, as CrossOver's Wine does, instead of following the Mac's default output when it changes (EarPods, AirPods, speakers). See "`coreaudio-follow-default-output.patch`". |
 | `WINMAC_SILENT_AUDIO=1` | Routes title playback to WinMac's silent spatial-audio endpoint even when the host has an active output device, keeping the title's playback clock running during muted or automated runs. Hosts without an active render device use the silent endpoint automatically. |
+| `WINMAC_SOUND_PICTURE=1` | Off by default; the starter sets it with a session log of Medium or High. Lines with `sound and picture:` say whether the two keep together: when a pause begins and ends (told by the music of the menu; a shorter silence is only called that), for 30 seconds after it once a second what both clocks did and how far each is from the wall clock since the pause (`-1.20 s`: behind it), else once a minute. The sound's clock is counted: the mixer's blocks. The picture's is worked out from the title's frames by its own rule, 1/30 to 1/15 s for each. It costs a few counters and a thread that looks at them twenty times a second. |
 
 ## Checks against your own copy of the Microsoft GDK
 

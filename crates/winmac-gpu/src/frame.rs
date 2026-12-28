@@ -119,6 +119,16 @@ pub unsafe fn title_least_step(at: usize) {
     LEAST_STEP.store(at, Ordering::Release);
 }
 
+/// The shortest step the title's timers take in a frame now, in seconds: what stands there, or its own
+/// 1/30 where the place is not known.
+pub fn least_step() -> f32 {
+    match LEAST_STEP.load(Ordering::Acquire) {
+        0 => 1.0 / 30.0,
+        // SAFETY: `title_least_step`'s global; read as the 32 bits the title stores.
+        at => f32::from_bits(unsafe { (at as *const u32).read_volatile() }),
+    }
+}
+
 /// The shortest step the title gets, a rate it could have on its own.
 const SHORTEST_STEP: Duration = Duration::from_micros(8_333);
 

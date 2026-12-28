@@ -54,6 +54,7 @@ NUR_FAHRT = re.compile(r'WINMAC_(OFFSCREEN\w*|PROBE_FINISH|KEYS|PAD_SCRIPT|HOST_
                        r'NO_DEPTH_WRITE|'             # der Tiefenzustand gehoert in Metal nicht zum Shader
                        r'METAL_ALIAS_OWN|'             # wo die kurzlebigen Puffer des Spiels liegen
                        r'TRAP_RETURNS|'                # ob das Spiel hinter einem Aufruf weiterlaeuft, der es sonst beendet
+                       r'SOUND_PICTURE|'               # nur Zeilen im Protokoll: ob Ton und Bild nach einer Pause zusammenbleiben
                        r'CLOUD_MOTION\w*)')         # was der Hochrechner von den Wolken weiss
 
 # Die Maus, die Zwischenbilder, die 4-KiB-Seiten, die Art der Schranken und worauf ein Durchgang wartet aendern keinen Shader. In den ersten Fassungen standen ihre Schalter

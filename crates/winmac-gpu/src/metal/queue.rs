@@ -1380,7 +1380,10 @@ fn pump_with_prefix(s: &mut State, mut prefix: Option<SubmitJob>) -> u32 {
             }
             open.place(&segment.stream, &mut batch_words, from, crate::list::metal::named_bytes);
             narrow_since = narrow_since.into_iter().chain(segment.stream.narrow_since()).min();
-            near_since = near_since.into_iter().chain(segment.stream.near_since()).min();
+            // (With other addresses it says nothing for this any more, or nothing clashed since the start: `Stream::resolved`.)
+            if !from_kept {
+                near_since = near_since.into_iter().chain(segment.stream.near_stands()).min();
+            }
             if watched {
                 let resolved = if from_kept { keep_bytes.last().map(|b| &b[..]) } else { None };
                 super::given::watch_arguments(segment.stream.addresses(resolved));

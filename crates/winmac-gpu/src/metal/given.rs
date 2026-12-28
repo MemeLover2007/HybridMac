@@ -917,6 +917,23 @@ pub(crate) fn submission(words: &mut [u64], since: Option<u64>) {
     }
 }
 
+/// What words of a list say that was right when [`changed`] said `since` is right now too, if nothing clashes, or only bytes that no
+/// program may write and none of the commands with [`Stream::NEAR`] name (`given`: their addresses and lengths). As of when it is known
+/// to be: now, or as of `since` still.
+pub(super) fn stands(since: u64, given: &[(u64, u64)]) -> u64 {
+    if since == changed() || no_clash() {
+        return since;
+    }
+    // (As in [`submission`].)
+    drop(twice());
+    let now = changed();
+    if !none() || given.iter().any(|&(gpu, len)| clash(gpu, len)) {
+        return since;
+    }
+    STOOD.fetch_add(1, Ordering::Relaxed);
+    now
+}
+
 /// Before `words` go to the library as a submission.
 pub(crate) fn start(words: &mut [u64]) {
     if on()
@@ -975,6 +992,8 @@ static OURS: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
 static ANYWHERE: AtomicU64 = AtomicU64::new(0);
 static OWN_CLASH: AtomicU64 = AtomicU64::new(0);
 static WIDENED: AtomicU64 = AtomicU64::new(0);
+/// Lists recorded before a new clash that had nothing to do with it ([`stands`]).
+static STOOD: AtomicU64 = AtomicU64::new(0);
 /// Submissions that begin with the option: because some bytes clash, because an address is gone.
 static WIDE: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
 

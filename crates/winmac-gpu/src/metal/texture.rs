@@ -4917,6 +4917,7 @@ mod tests {
     #[test]
     fn atomics_are_asked_for_with_no_format_that_has_none() {
         use crate::hair_atomic::ATOMIC;
+        let on = usage_for(&of_shape(TEXTURE_3D, 42, 2, 1, 1, 4)) & ATOMIC != 0;
         let (mut with, mut all) = (0, 0);
         for (dimension, samples) in [(TEXTURE_1D, 1), (TEXTURE_2D, 1), (TEXTURE_2D, 0), (TEXTURE_2D, 4), (TEXTURE_3D, 1)] {
             for (dxgi, slices, levels) in (1..=191).flat_map(|f| [(f, 1, 1), (f, 6, 1), (f, 1, 3), (f, 4, 2)]) {
@@ -4939,12 +4940,12 @@ mod tests {
                     }
                     if more == 0 && layered && samples <= 1 && flags & 4 != 0 && matches!(dxgi, 42 | 43) {
                         // `usage_for` asks and `described` keeps, else it would be made again at every look.
-                        assert_eq!(made.usage & ATOMIC, usage_for(&d) & ATOMIC, "{what}");
+                        assert_eq!((made.usage & ATOMIC != 0, usage_for(&d) & ATOMIC != 0), (on, on), "{what}");
                     }
                 }
             }
         }
-        println!("{with} of {all} textures with atomics");
+        println!("{with} of {all} textures with atomics; asked for: {on}");
     }
 
     /// The textures `WINMAC_METAL_ATOMIC_LAYERS` asks atomics for are made by both ways a title texture is, alone and at a place in a

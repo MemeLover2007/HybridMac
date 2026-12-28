@@ -55,6 +55,10 @@ const LOG: &str = "winmac_gpu::metal::view_kinds";
 /// `WINMAC_METAL_VIEW_KINDS`.
 #[inline]
 pub(crate) fn on() -> bool {
+    #[cfg(test)]
+    if let Some(on) = FORCED.get() {
+        return on;
+    }
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| {
         let on = crate::switch::on("WINMAC_METAL_VIEW_KINDS");
@@ -63,6 +67,12 @@ pub(crate) fn on() -> bool {
         }
         on
     })
+}
+
+#[cfg(test)]
+thread_local! {
+    /// [`on`] as a test has it, on its own thread.
+    pub(crate) static FORCED: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
 }
 
 /// A program is looked at in one frame of so many, each in a frame of its own.
@@ -330,6 +340,20 @@ pub(crate) fn log() {
     }
 }
 
+/// A program that writes images of these Metal types, one a slot from the start of the table of root parameter 0 on, and is
+/// looked at in this frame.
+#[cfg(all(test, windows))]
+pub(crate) fn for_test(kinds: &[u8]) -> Program {
+    let images = kinds.iter().enumerate().map(|(k, &kind)| Image { slot: 0, offset: 0x20 * k as u32, kind, writes: true }).collect();
+    Program { images, turn: crate::frame::current() % EVERY, told: AtomicBool::new(false) }
+}
+
+/// The counts since the last call, for a test.
+#[cfg(all(test, windows))]
+pub(crate) fn line_for_test() -> Option<String> {
+    COUNTS.line()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -383,6 +407,17 @@ mod tests {
         // The second one from the first one's place.
         p.code[4 * 6..4 * 7].copy_from_slice(&0xFA00_0000u32.to_le_bytes());
         assert_eq!(images(&p).expect("understood"), (vec![image(0, ARRAY, true)], 0));
+    }
+
+    #[test]
+    fn two_images_of_one_load_have_a_place_each() {
+        let mut p = program(&[(LOAD, 1), (STORE, 5)]);
+        // One load of both, sixteen words from 0x40 on, in place of the first (into the registers from 8 on), two s_nop in place of
+        // the second, and the second image from the registers from 16 on.
+        for (at, word) in [(1, 0xF410_0202u32), (2, 0xFA00_0040), (5, 0xBF80_0000), (6, 0xBF80_0000), (8, 4 << 8 | (16 >> 2) << 16)] {
+            p.code[4 * at..4 * at + 4].copy_from_slice(&word.to_le_bytes());
+        }
+        assert_eq!(images(&p).expect("understood"), (vec![image(2, FLAT, false), image(3, ARRAY, true)], 0));
     }
 
     #[test]

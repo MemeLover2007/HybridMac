@@ -8099,17 +8099,24 @@ mod tests {
             (24, 4, &[10, 10, 10, 2], false),
         ];
         for (dxgi, bytes, bits, signed) in formats {
-            let t = crate::metal::texture::texture(test_texture_for(16, 16, dxgi, 1, 4)).expect("a texture");
-            let view = t.view((t.format, crate::metal::texture::kind::TWO, 0, 1, 0, 1, 0)).expect("a view");
+            let title = test_texture_for(16, 16, dxgi, 1, 4);
+            let slot = Box::leak(Box::new([0u64; 16])).as_mut_ptr() as u64;
+            crate::descriptor::create_uav(std::ptr::null(), title, std::ptr::null(), std::ptr::null(), slot);
             let values = |i: u32| [i.wrapping_mul(0x0101_0101), !i, i.wrapping_mul(0x9e37_79b9), i >> 3];
-            let mut s = Stream::default();
+            // By the title's own call, a texel a time.
+            let this = crate::list::for_test();
             for i in 0..256u32 {
-                let floats = crate::clear_values::normalized(t.format, values(i)).expect("a normalized format");
-                s.clear_uav(1, view.handle, u64::from(i % 16) | u64::from(i / 16) << 32, 1 | 1 << 32, 1, floats);
+                let (left, top) = ((i % 16) as i32, (i / 16) as i32);
+                clear_unordered_uint(this, 0, slot, title, &values(i), 1, &RECT { left, top, right: left + 1, bottom: top + 1 });
             }
-            s.barrier();
-            s.download(t.handle, 0, 0, [0, 0, 0], [16, 16, 1], out.handle, 0, 256, 256 * 16);
-            let serial = m.submit(&mut s).expect("submit");
+            let t = crate::metal::texture::texture(title).expect("a texture");
+            let mut serial = 0;
+            with_state(this, |r| {
+                let s = &mut r.current.stream;
+                s.barrier();
+                s.download(t.handle, 0, 0, [0, 0, 0], [16, 16, 1], out.handle, 0, 256, 256 * 16);
+                serial = m.submit(s).expect("submit");
+            });
             assert!(m.wait(serial, std::time::Duration::from_secs(5)) >= serial, "the GPU did not finish");
             assert_eq!(m.errors(), 0, "a GPU error for dxgi={dxgi}");
             for i in 0..256u32 {

@@ -458,6 +458,7 @@ class Alle(unittest.TestCase):
             self.assertEqual(e.pop('LC_ALL'), 'C', name)       # ueberall: Englisch, solange der Spielstand nichts anderes sagt. Fuer die Shader zaehlen nur WINMAC_ und RAYS
             self.assertEqual([e.pop('WINMAC_HDR'+n) for n in ('', '_FG', '_LOOK', '_HINT')], ['1']*4, name)       # ueberall: HDR, wo der Schirm es zeigt
             familie, gb = MACS[name][1], MACS[name][3]
+            self.assertEqual(e.pop('WINMAC_M4_LODBIAS', None), '1' if familie >= M5 else None, name)       # ab M5: Texturen so scharf, wie das Spiel sie will
             self.assertEqual(e.pop('WINMAC_METAL_ATOMIC_ROOM', None), None if familie >= M5 else platz(gb), name)
             self.assertEqual({n: e.pop(n, None) for n in u.KARTE}, u.karte(familie), name)
             e.update({n: grund[n] for n in u.KARTE if n in grund}, WINMAC_METAL_DIRECT_INDIRECT_COMPUTE='2')
@@ -1347,6 +1348,15 @@ class Werkstatt(unittest.TestCase):
         ordner = Path(u.__file__).resolve().parents[3]/'crates/winmac-gpu/src'
         soll = {'shader_cache.rs': 60423, 'pipeline/host.rs': 57011, 'pipeline/library.rs': 90884}
         self.assertEqual({n: int(hashlib.sha256((ordner/n).read_bytes()).hexdigest(), 16) % 99991 for n in soll}, soll)
+
+    def test_texturen_ab_m5(self):
+        """Ab dieser Familie laesst die Bruecke in den Shadern weg, um wie viel schaerfer das Spiel seine Texturen haben will, und der Sampler bekommt es gesagt. Der Starter, die
+        Bruecke und unser Programm (fuer sein Protokoll) muessen dieselbe Grenze haben, sonst waeren die Texturen auf einem Chip wieder weich"""
+        for name, (_, familie, _, _) in MACS.items():
+            e = u.bauen(dict(o.STANDARD, raytracing='off', fsr4='off'), mac(name))[0]
+            self.assertEqual(e.get('WINMAC_M4_LODBIAS'), '1' if familie and familie >= M5 else None, name)
+        for datei, zeile in (('tools/macos/metal-bridge.sh', 'if (family < %d) flags |= 8 | 32;'), ('crates/winmac-gpu/src/descriptor/metal.rs', 'Some(..%d) => "the shaders"')):
+            self.assertIn(zeile % M5, (HIER.parents[2]/datei).read_text(encoding='utf-8'))
 
     def test_fertige_shader_gelten_nach_dem_update_weiter(self):
         """Die Shader-Werkstatt merkt sich, mit welchen Schaltern des Starters sie uebersetzt hat (kern.py, schalter_kennung). Kommt einer dazu oder aendert sich

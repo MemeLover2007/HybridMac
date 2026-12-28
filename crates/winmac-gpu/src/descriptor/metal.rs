@@ -5420,10 +5420,11 @@ fn shared_sampler_id(key: SamplerKey) -> Option<u64> {
     Some(s.resource_id)
 }
 
-/// mac (`WINMAC_M4_LODBIAS=1`, off by default): from Apple10 on the bridge
-/// converts shaders without `IRCompatibilityFlagSamplerLODBias`, so they
-/// never read the bias this file writes beside each heap entry, and the
-/// title's `MipLODBias` is lost (softer textures). With the switch the bias
+/// mac (`WINMAC_M4_LODBIAS=1`; HybridMac's starter sets it on an M5 and
+/// later): from Apple10 on the bridge converts shaders without
+/// `IRCompatibilityFlagSamplerLODBias`, so they never read the bias this
+/// file writes beside each heap entry, and the title's `MipLODBias` is lost
+/// (softer textures). With the switch the bias
 /// goes into the Metal sampler itself (`MTLSamplerDescriptor.lodBias`, macOS
 /// 26; Apple keeps 6 fraction bits, range -16 to 15.98) and the entry's own
 /// is 0. That holds for static samplers too: a converted shader reads them

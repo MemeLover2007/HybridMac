@@ -121,12 +121,9 @@ struct ImportSheet: View {
                             .fontWeight(.bold).multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
                     }
                     .frame(maxWidth: .infinity).padding(.top, 30.pt).padding(.bottom, 26.pt)
-                } else {        // as high as what is in it, but the sheet has to fit on a small screen
-                    let ring = 2 * Look.focusLine           // room for the ring around what the keyboard is on
+                } else {
                     ScrollViewReader { list in
-                        ScrollView { rows(saves).padding(.horizontal, ring) }.contentMargins(.vertical, ring, for: .scrollContent)
-                            .frame(maxHeight: Look.Sheet.list + 2 * ring).fixedSize(horizontal: false, vertical: true)
-                            .scrollIndicatorsFlash(onAppear: true).padding(-ring)
+                        Rolling(most: Look.Sheet.list) { rows(saves) }
                             .onChange(of: model.chosen?.id) { _, id in if let id { list.scrollTo(id) } }        // the arrow keys can leave what is in sight
                     }
                 }

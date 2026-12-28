@@ -19,13 +19,14 @@ final class Starter {
     private(set) var progress: Message?
     private(set) var stopping = false
     private(set) var update: Message?               // answers of the two update checks
-    private(set) var checking = false
+    private(set) var checking = false               // the core looks for updates, or for versions to go back to
     private(set) var uploads = false                // may logs go to the own private repo?
     var page = PageName.game { didSet { showingKeys = false } }     // the open tab. It is not kept: the window opens with the game
     var openLog: SessionLog? { didSet { if openLog == nil { trouble = nil } } }
     private(set) var trouble: Notice?               // what went wrong in the session whose log is open. It stands on top of that log
     var notice: Notice?
     var importing: SaveImport?                      // the sheet "Import a save" is open
+    var goingBack: Versions?                        // the sheet "Go back to previous version" is open
     var switchTo: Message?                          // a built version that waits for a yes
     var question: Message?                          // waits for a yes, mostly about a download
     var showingKeys = false                         // the popover beside the controller is open
@@ -381,7 +382,21 @@ final class Starter {
 
     func install() { change(["--json", "install"]) }
     func use(version: String, agreed: Bool = false) { change(["--json", "switch", version] + (agreed ? ["--yes"] : [])) }
-    func goBack() { change(["--json", "back"]) }
+
+    /// It takes a moment to find the versions there are, so the core is only asked when somebody wants to see them.
+    func chooseVersion() {
+        guard let core, !checking else { return }
+        checking = true
+        Task {
+            do { goingBack = try await core.ask(["--json", "versions"], as: Versions.self, of: .update) } catch { show("That did not work", error) }
+            checking = false
+        }
+    }
+
+    func goBack(to version: String) {
+        goingBack = nil
+        change(["--json", "back", version])
+    }
 
     private func change(_ words: [String]) {
         Task {

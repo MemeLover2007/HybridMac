@@ -378,6 +378,7 @@ enum Units {
         let width: CGFloat = 560, side: CGFloat = 24, gap: CGFloat = 14, title: CGFloat = 15, top: CGFloat = 8
         let between: CGFloat = 10                           // between two buttons or fields, and between two steps
         let list: CGFloat = 240, log: CGFloat = 196         // a longer list of saves rolls inside the sheet, and the text of a log
+        let around: CGFloat = 290                           // around the versions to go back to, with the longest note under them
         let steps = EdgeInsets(top: 14, leading: 17.5, bottom: 14, trailing: 17.5)
     }
 

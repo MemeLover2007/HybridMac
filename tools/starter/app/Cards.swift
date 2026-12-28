@@ -526,15 +526,15 @@ struct UpdateCard: View {
             if starter.work == .updating { Working().padding(.top, Look.Card.note) } else {
                 if !unfinished.isEmpty { Text(unfinished).lines(.strong) }
                 if let update = starter.update, unfinished.isEmpty || update.state != "new" { Findings(message: update) }
-                if isNew || unused != nil || !updates.previous.isEmpty {
+                if isNew || unused != nil || updates.earlier == true {
                     Flow {
                         if isNew { Button("Update", action: starter.install).buttonStyle(.push(.main)) }
                         if let unused { Button("Use the new version") { starter.use(version: unused.id) }.help("Built \(unused.built), not in use yet") }
-                        if !updates.previous.isEmpty { Button("Go back to previous version", action: starter.goBack) }
+                        if updates.earlier == true { Button("Go back to previous version…", action: starter.chooseVersion) }
                     }
                     .padding(.top, Look.Card.part)
                 }
-                if let note = updates.note, !note.isEmpty { Caption(note).padding(.top, Look.Card.note) }
+                if updates.previous.isEmpty, let note = updates.note, !note.isEmpty { Caption(note).padding(.top, Look.Card.note) }      // of a version before the sheet says it
             }
             if let auto = updates.auto { LooksByItself(on: auto) }
             Line().padding(.top, Look.Card.gap).padding(.bottom, Look.Card.part)

@@ -486,11 +486,25 @@ struct Click {
         starter.use(version: starter.switchTo!.version!, agreed: true)
         starter.switchTo = nil
         await wait("the new version is used") { !starter.busy && starter.update?.text == "switched" }
-        starter.goBack()
-        await wait("a longer step shows how far it is") { starter.work == .updating && starter.progress?.fertig == 1 }
-        check("on every page but its own", starter.share == 0.5 && PageName.allCases.map(starter.topic) == [.working, .working, .working, .working, nil])
-        starter.stop()
-        await wait("Stop ends it") { !starter.busy }
+        for (pick, version) in [(nil, "2026-12-28-2"), ("28 Dec 2026 · version 3", "2026-12-28-3")] {
+            starter.chooseVersion()
+            check("while the core looks for the versions there are, the card waits", starter.checking && starter.goingBack == nil)
+            await wait("they come with their days") { !starter.checking && starter.goingBack?.versions.map(\.title) == ["28 Dec 2026 · version 3", "28 Dec 2026 · version 2"] }
+            let sheet = Lines(BackSheet(choice: starter.goingBack!), starter)
+            check("the sheet says which one is in use \(sheet.texts)", sheet.texts.contains("You have 28 Dec 2026 · version 4. Which one do you want back?"))
+            if let pick {
+                sheet.press(pick)
+                try await Task.sleep(for: .milliseconds(100))           // the button learns of it with the next turn of the window
+            }
+            sheet.press("Go back")
+            await wait("\(pick == nil ? "without a choice it is the one the core suggests" : "or the one that was clicked"), and a longer step shows how far it is") {
+                starter.goingBack == nil && starter.work == .updating && starter.progress?.text == "Back to \(version)" && starter.progress?.fertig == 1
+            }
+            check("on every page but its own", starter.share == 0.5 && PageName.allCases.map(starter.topic) == [.working, .working, .working, .working, nil])
+            starter.stop()
+            await wait("Stop ends it") { !starter.busy }
+        }
+        check("without an earlier one the sheet says so", Lines(BackSheet(choice: Versions(now: "", chosen: "", missing: "Why.", versions: [])), starter).texts.contains("There is no earlier version to go back to."))
         try await popups(starter, act: script, check: check) { await wait($0, until: $1) }
 
         // FSR 4: nothing to offer while its runtime is there; a click takes the one of WinMac, the other one asks for a folder first
@@ -624,6 +638,18 @@ extension Click {
         check("while a window is dragged higher the head becomes tall once", ways.allSatisfy { turns($0, \.flat) <= 1 && turns($0, \.low) <= 3 && !$0.last!.flat })
         check("the first window fits on the screen, and there everything has its full size", zip(screens, first).allSatisfy { $1.width <= $0.width && $1.height <= $0.height }
             && first.prefix(3).allSatisfy { Fit(window: $0).percent == 100 } && !Fit(window: first[0]).flat)
+        // The versions to go back to, with the most the core can say about them
+        let bad = "28 Dec 2026 · version 12 is not offered any more. It can stop the graphics chip of an M1 or M2, and then only a restart helps."
+        let wordy = Versions(now: "28 Dec 2026 · version 12", chosen: "0", missing: Array(repeating: bad, count: 4).joined(separator: " "), versions: (0..<5).map {
+            .init(id: "\($0)", title: "28 Dec 2026 · version 1\($0)", text: String(repeating: "Some word ", count: 14), cost: "Built first, about 12 min + Make native",
+                  note: "This Mac builds it first. Until then the version you have stays in use. Your settings and saves stay. Click \"Make native\" afterwards: the shaders have to be prepared again, about 125 minutes on this Mac.")
+        })
+        let left = zip(screens, first).map { screen, window in
+            Look.fit = Fit(window: window)
+            let sheet = NSHostingController(rootView: BackSheet(choice: wordy, screen: screen.height).environment(Starter(core: nil)))
+            return screen.height - Look.titleBar - sheet.sizeThatFits(in: CGSize(width: Look.Sheet.width, height: CGFloat.infinity)).height
+        }
+        check("the sheet with them fits on every screen \(left)", left.allSatisfy { (0..<40).contains($0) })
 
         // The states: what the core says about other choices, about a Mac without the parts of FSR 4, like most after the first setup, and about one without the title notes too
         var parts = try JSONSerialization.jsonObject(with: Data(contentsOf: URL(filePath: core.paths!))) as! [String: Any]
@@ -721,25 +747,34 @@ extension Click {
             let missing = sizes.flatMap { hidden(.game, status, due, $0) + hidden(.game, status, done, $0) }
             check("\(name): the page Game fits into every window \(missing.prefix(4).joined(separator: ", "))", missing.isEmpty)
         }
-        // A version to go back to: its sentence stands on the card with every other line it can have. Beside it is the longest of the buttons that get FSR 4 and Redstone
+        // A version to go back to, and somebody went back already: that stands on the card with every other line it can have. Beside it is the longest of the buttons that get FSR 4 and Redstone
         let again = Status.Makers(title: "Reinstall FSR 4 and Redstone", again: true), setup = states[0].1.setup
         check("who has both can get them anew", states.contains { $0.1.setup.amd?.title == again.title && $0.1.setup.amd?.again == true } && setup.amd?.again == false)
         let large = states[0].1.but(setup: .init(done: setup.done, possible: setup.possible, own: setup.own, amd: again)), now = large.updates!, was = Status.Built(id: "before", commit: "0123456", built: "2026-12-24 10:00")
         let back = "\"Go back\" makes everything as it was with version 0123456 of 24 Dec 2026. Your settings and saves stay. Click \"Make native\" afterwards: the shaders have to be prepared again."
-        let older = large.but(updates: .init(commit: now.commit, date: now.date, base: now.base, version: now.version, previous: was.id, versions: [was], original: now.original, auto: true, note: back, unfinished: ""))
+        let went = "You went back to an older version. HybridMac does not offer you the one you left again. \"Check for updates\" gets you the newest one."
+        func older(_ previous: String, _ note: String, _ earlier: Bool?) -> Status {
+            large.but(updates: .init(commit: now.commit, date: now.date, base: now.base, version: now.version, previous: previous, versions: previous.isEmpty ? [] : [was], original: now.original, auto: true, note: note, unfinished: "", earlier: earlier))
+        }
+        let button = "Go back to previous version…"
+        let shown = [older(was.id, back, true), older("", went, true), older("", went, nil), older("", "", false)].map { status in
+            let texts = Lines(MacPage(), Starter(status: status, shaders: done)).texts
+            return [button, back, went].map(texts.contains)
+        }
+        check("what going back does says the sheet, and that somebody went back the card \(shown)", shown == [[true, false, false], [true, false, true], [false, false, true], [false, false, false]])
         let news = Message(text: "4 new changes.", state: "new", subjects: Array(repeating: "The shaders are ready sooner, and the game no longer stops for a moment", count: 4))
         // Stopped before its end: the card says so whatever a look before has found, and only "Update" is offered, which finishes it
         let halfway = "The update is not finished yet. \"Update\" finishes it, and nothing has to be loaded again."
         let next = Status.Built(id: "next", commit: "89abcde", built: "2026-12-26 10:00")
         func built(_ unfinished: String) -> Status {
-            large.but(updates: .init(commit: now.commit, date: now.date, base: now.base, version: now.version, previous: was.id, versions: [next, was], original: now.original, auto: true, note: back, unfinished: unfinished))
+            large.but(updates: .init(commit: now.commit, date: now.date, base: now.base, version: now.version, previous: was.id, versions: [next, was], original: now.original, auto: true, note: back, unfinished: unfinished, earlier: true))
         }
         for (name, update) in [("without a look", nil), ("after a look", news)] {
             let texts = Lines(MacPage(), Starter(status: built(halfway), shaders: done, update: update)).texts
             check("an update that is not finished says so, \(name) \(texts)", texts.contains(halfway) && texts.count { $0 == "Update" } == 1 && !texts.contains("Use the new version") && !texts.contains("4 new changes."))
         }
         check("a version that waits for its use is offered as before", Lines(MacPage(), Starter(status: built(""), shaders: done)).texts.contains("Use the new version"))
-        for (name, older, update) in [("a way back", older, nil), ("a way back and an update", older, news), ("an update that is not finished", built(halfway), nil)] {
+        for (name, older, update) in [("a way back", older("", went, true), nil), ("a way back and an update", older("", went, true), news), ("an update that is not finished", built(halfway), nil)] {
             let missing = sizes.flatMap { size in
                 let starter = Starter(status: older, shaders: done, messages: [long, long], update: update)
                 starter.page = .mac

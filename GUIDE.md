@@ -406,7 +406,7 @@ In Terminal: `./Start.command logs report --scene world` (or `water`, `street`, 
 | The mouse does nothing in the game | Click into the picture once. **F8** (fn+F8 on a MacBook) gives the pointer back. If you play with a controller, **Mouse beside the controller** on the tab **Game** has to be on. |
 | The game is slow, has faults or closes | After the game a window comes with the session log. Write in a few words what happened and click **Share log…**. A message to this project opens in your browser, filled in, and Finder shows the file: drag it into the message and send it. Only you can send it, with your GitHub account, and then everyone can read it. Names, addresses, serial numbers, private paths and the names of the game's files are replaced in it. **What's inside** shows its summary, and if you want to read all of it first, open the file: **Show in Finder** finds it. You find the log later on the tab **Performance**, on the card **Session log**, for 72 hours. |
 | The game runs well and gets slower after some minutes, and the Mac is hot | macOS slows the chips down then. Most MacBook Pros with a Pro or Max chip have a High Power Mode, in which the fans may run faster: **System Settings > Battery > Energy Mode**, "On power adapter". [Apple says](https://support.apple.com/101613) which Macs have it. In two logs of an M4 Max without it the game went from 30 to about 25 frames a second after four minutes. How much the mode helps there, nobody has told us yet. |
-| It ran better before the last update | **Go back to previous version** on the tab **This Mac** makes everything as it was before (see "Updates"). |
+| It ran better before the last update | **Go back to previous version…** on the tab **This Mac** brings back one of the last five versions, as it was (see "Updates"). |
 | You cannot find a button | The window has five tabs. The benchmark and the session log are on **Performance**, **Make native** is always on **Shaders**, and **Run Setup**, **Private folder…** and the updates are on **This Mac**. |
 | The words in the window are too small | Make the window larger: everything in it grows with it. |
 
@@ -449,14 +449,20 @@ That should save about 0.5 GB of memory (an estimate, not measured yet).
 Sometimes a new version can also make some of the shaders you have faster. Then the window says so, and how long it takes at most. That is up to you: until
 **Make native** has finished, the game uses the ones you have.
 
-**Go back to previous version** on the tab **This Mac** makes everything as it was before the last update: the program, the files of HybridMac and its
-window. Your settings, saves, shaders and your private folder stay. It works without a network, because the version before is still on your Mac. Quit and
-reopen HybridMac afterwards. If the shaders have to be prepared again, the window says so before you click. HybridMac does not offer you the update you
-left again by itself, only a newer one. An earlier version that does not know this yet can offer it again after a day; **Later** puts it off.
-**Check for updates** gets you the newest version at any time.
+**Go back to previous version…** on the tab **This Mac** shows the last five versions before yours, each with its day and with what was new in it. The one
+you choose comes back as it was then: the program, the files of HybridMac and its window. Your settings, saves, shaders and your private folder stay. If the
+shaders have to be prepared again, the window says so before you click. Quit and reopen HybridMac afterwards.
+
+A version that is "On this Mac" needs no network. One that is not there any more is built again first, as with an update, and the version you have stays in
+use until that is done and tested. After an update HybridMac keeps the last five versions and deletes older ones; each takes about 200 MB.
+
+HybridMac does not offer you the version you left again by itself, only a newer one. An earlier version that does not know this yet can offer it again after
+a day; **Later** puts it off. **Check for updates** gets you the newest version at any time. An earlier version comes with the window of its time, and that
+may not have this list yet. To go to another one from there, update first.
 
 If you have changed files in the folder of HybridMac, it says so and changes nothing. If your Mac goes off in the middle, just open HybridMac again: it
-finishes that first. In Terminal, `./Start.command update back` does the same.
+finishes that first. In Terminal, `./Start.command update versions` shows the same list, and `./Start.command update back` with the name of a version goes
+to it. Without a name it goes to the version before the last update.
 
 Up to 25 December 2026 there was a second version, **Classic**. It is no longer part of HybridMac. Whoever had it chosen plays with the Hybrid after the
 update, with all other settings as they were; saves and prepared shaders stay too. A Mac that only had Classic gets the Hybrid with the update or with

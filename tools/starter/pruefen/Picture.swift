@@ -6,10 +6,11 @@
 //   SIZE of the window, for example 900x600. Without one it is the first window of a new user. A sheet is as large as it is over such a window.
 //   TAB: game, picture, shaders, performance or mac. A scene without one is on the tab where it happens.
 //   SCENE of the window: idle, loading, starting, playing, preparing (the shaders), paused, setup, updating, update (one was found), result
-//   SCENE for a sheet or another window: benchmark, log, hung (the log after the graphics chip hung), share, inside, messages, keys, signs, ways, guide=REPO, import=FOUND.json, install=NAME
+//   SCENE for a sheet or another window: benchmark, log, hung (the log after the graphics chip hung), share, inside, messages, keys, signs, ways, guide=REPO, import=FOUND.json, back=VERSIONS.json, install=NAME
 //   NAME, the pages of the first start: question, full, begin, build, wait, failed, stopped, log=FILE. For these the two JSON files may be missing.
 // In a dark picture the guide's list on the left comes out black. Only here: macOS colours a sidebar on the screen, after it was drawn.
-// The scene import=FOUND.json draws the sheet "Import a save" with what `starter.py saves list --json` has said.
+// The scene import=FOUND.json draws the sheet "Import a save" with what `starter.py saves list --json` has said, and
+// back=VERSIONS.json the sheet "Go back to previous version" with what `update.py --json versions` has said.
 // The scene popup=ID draws one of the "popups" in STATUS.json or SHADERS.json over the window, about where macOS puts it.
 import SwiftUI
 
@@ -77,6 +78,8 @@ struct Picture {
         let root: AnyView = switch scene {
         case _ where scene.hasPrefix("import="):
             AnyView(ImportSheet(model: SaveImport(try JSONDecoder().decode(SaveImport.Answer.self, from: Data(contentsOf: URL(filePath: String(scene.dropFirst(7))))))))
+        case _ where scene.hasPrefix("back="):
+            AnyView(BackSheet(choice: try JSONDecoder().decode(Versions.self, from: Data(contentsOf: URL(filePath: String(scene.dropFirst(5)))))))
         case _ where scene.hasPrefix("popup="):
             AnyView(MainWindow().overlay {
                 GeometryReader { window in
@@ -98,7 +101,7 @@ struct Picture {
         case _ where scene.hasPrefix("guide="): AnyView(GuideWindow(repo: URL(filePath: String(scene.dropFirst(6)))))
         default: AnyView(MainWindow())
         }
-        let sheet = ["log", "hung", "inside", "share", "benchmark", "messages", "import=", "install=log="].contains { scene.hasPrefix($0) }, looks = root.look().environment(starter).environment(\.controlActiveState, .key)
+        let sheet = ["log", "hung", "inside", "share", "benchmark", "messages", "import=", "back=", "install=log="].contains { scene.hasPrefix($0) }, looks = root.look().environment(starter).environment(\.controlActiveState, .key)
         let panel = ["keys", "signs", "ways"].contains(scene)
         var size = scene.hasPrefix("guide=") ? CGSize(width: 980.pt, height: 820.pt) : behind
         if sheet || panel { size = NSHostingView(rootView: looks.fixedSize()).fittingSize }

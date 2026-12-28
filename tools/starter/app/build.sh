@@ -22,6 +22,8 @@ $swift -o "$work/icon" "$HERE/icon/Icon.swift"
 iconutil -c icns -o "$new/Resources/WinMac.icns" "$work/WinMac.iconset"
 cp "$HERE/Info.plist" "$new/Info.plist"
 /usr/bin/python3 -I -B "$ROOT/tools/einrichten/einrichten.py" downloads --json > "$new/Resources/downloads.json"      # what Setup loads, for the question on an empty Mac
+# Which source this window is from: the session log says if it does not fit the starter (kern/quelle.py)
+plutil -insert HybridMacSource -string "$(/usr/bin/python3 -I -B -S "$ROOT/tools/starter/kern/quelle.py")" "$new/Info.plist"
 [[ -n "${HYBRIDMAC_PACKAGE:-}" ]] || plutil -insert WinMacRepo -string "$ROOT" "$new/Info.plist"
 codesign --force --sign - "$work/HybridMac.app" 2> /dev/null
 rm -rf "$APP"

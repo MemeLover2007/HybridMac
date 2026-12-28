@@ -382,6 +382,18 @@ def vergleich_text(s):
     return aus
 
 
+def fassungs_zeilen(s):
+    """Programm, Starter und Fenster, jedes mit seinem Stand, und davor ein deutlicher Satz, wenn sie nicht zusammengehoeren: Ein alter Starter vor einem neuen Programm setzt dessen
+    Schalter falsch, und das sah lange aus wie ein Fehler des Programms (Issue 47). Aeltere Logs kennen den Starter oder das Fenster nicht."""
+    v, x = s['version'], s.get('launcher') or {}
+    stand = lambda d: ', '.join(n+' '+d[k] for n, k in (('build', 'commit'), ('update', 'update')) if d.get(k))
+    anders = x.get('window') == 'other'
+    return [*['NOT A PAIR '+t for t in [x.get('note')] if t],
+            *['NOT A PAIR The window (HybridMac.app) is from another version than the launcher, so it may lack settings or messages. Quit HybridMac and open Start.command once.']*anders,
+            'Version    '+', '.join(t for t in (v['name'], stand(v)) if t),
+            *['Launcher   '+stand(x)+{'same': ', with its own window', 'other': ', with a window of another version'}.get(x.get('window'), '')]*bool(stand(x))]
+
+
 def eckdaten(s):
     """Was man als Erstes wissen will, eine Angabe je Zeile, das Wichtigste vorn: Wird der Link zu lang, faellt es von hinten weg."""
     from .protokoll import dauer_s
@@ -389,8 +401,7 @@ def eckdaten(s):
     anders = ['%s %s' % (o.NACH_ID[n].titel, o.zeigen(n, x)) for n, x in w.items() if n in o.NACH_ID and n != 'log' and x != o.STANDARD.get(n)]
     n, dauer = g.get('dropouts_survived') or 0, dauer_s(s)
     z = ['Mac        %s, %s GPU cores, %s GB, macOS %s%s (%s)' % (m['chip'], m['gpu_cores'], m['memory_GB'], m['macos'], ' '+m['build'] if m.get('build') else '', m['model'] or 'model unknown'),
-         'Version    %s%s' % (s['version']['name'], ', build '+s['version']['commit'] if s['version']['commit'] else ''),
-         *('Launcher   build %s. %s' % (x['commit'], x['note']) for x in [s.get('launcher') or {}] if x.get('note')),
+         *fassungs_zeilen(s),
          'Ended      %s%s%s' % (s['ended'], '' if s['exit_code'] in (0, None) or s['ended'] == 'benchmark finished' else ' (code %s)' % s['exit_code'], ', after %d min' % (dauer//60) if dauer >= 60 else ''),
          *['Hang       '+auf_englisch(s['hang'])]*bool(s['hang']),
          *['Dropouts   %d of the graphics chip%s%s' % (n, ', the last one right before the game was quit' if g.get('at_the_end') else '',

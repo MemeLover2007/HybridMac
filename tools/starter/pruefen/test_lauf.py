@@ -22,7 +22,7 @@ from unittest import mock
 HIER = Path(__file__).resolve().parent
 sys.path[:0] = [str(HIER), str(HIER.parent)]
 from bausteine import GERAET, NAMEN, STARTER, bruecke_bauen, mac_bauen, original_bauen, redstone_legen, uebrig, werkstatt_legen      # noqa: E402
-from kern import benchmark, bericht, fenster, haengt, kopie, lauf, nachher, optionen as o, popups, umgebung, umstieg, wache, zaun     # noqa: E402
+from kern import benchmark, bericht, fenster, haengt, kopie, lauf, nachher, optionen as o, popups, quelle, umgebung, umstieg, wache, zaun     # noqa: E402
 from kern.lage import Lage, laufzeit, redstone                                          # noqa: E402
 from kern.orte import AELTER, OHNE_REDSTONE, SCHUTZ, Orte                               # noqa: E402
 
@@ -1804,8 +1804,36 @@ class ZweiOrdner(Basis):
             s, text = json.loads(paket.read('summary.json')), paket.read('summary.txt').decode()
         self.assertEqual((s['version']['commit'], s['version']['update'], s['launcher']['update']), ('a'*12+'-123456', '2099-01-01-2', self.hier))
         if s['launcher']['commit']:                             # sonst kam dieser Ordner ohne Git-Daten
-            self.assertRegex(text, r'\nLauncher   build [0-9a-f]{12,}\. The launcher is older than the program, so it may have set wrong switches\.\n')
-            self.assertIn('The launcher is older', '\n'.join(bericht.eckdaten(s)))
+            for was in (text, '\n'.join(bericht.eckdaten(s))):
+                self.assertRegex(was, r'\nNOT A PAIR The launcher is older than the program, so it may have set wrong switches\.\n'
+                                      r'Version    Hybrid, build a{12}-123456, update 2099-01-01-2\nLauncher   build [0-9a-f]{12,}, update '+re.escape(self.hier)+r'\n')
+
+    def test_ein_fenster_aus_einer_anderen_fassung(self):
+        """/Applications/HybridMac.app kann aelter sein als der Ordner, zu dem es gehoert. Das Fenster sagt, aus welchem Quelltext es ist, und das Log, ob das passt"""
+        ort = self.w/'app'
+        ort.mkdir()
+        (ort/'A.swift').write_text('1')
+        summe = quelle.quelle(ort)
+        self.assertRegex(summe, r'^[0-9a-f]{12}$')
+        wie = lambda **e: quelle.vom_fenster(dict(e, HOME='x'), ort)
+        self.assertEqual([wie(), wie(WINMAC_HYBRID_BUTTONS='amd'), wie(WINMAC_HYBRID_BUTTONS='amd', WINMAC_HYBRID_WINDOW=summe), wie(WINMAC_HYBRID_BUTTONS='amd', WINMAC_HYBRID_WINDOW='')],
+                         ['', 'other', 'same', 'other'])
+        for tun in (lambda: (ort/'A.swift').write_text('2'), lambda: (ort/'A.swift').write_text('1') and (ort/'B.swift').write_text(''), lambda: (ort/'B.swift').rename(ort/'C.swift')):
+            tun()
+            self.assertEqual(wie(WINMAC_HYBRID_WINDOW=summe), 'other')
+            self.assertNotEqual(quelle.quelle(ort), summe)
+        app = Path(quelle.__file__).resolve().parents[1]/'app'
+        self.assertIn('plutil -insert HybridMacSource -string "$(/usr/bin/python3 -I -B -S "$ROOT/tools/starter/kern/quelle.py")"', (app/'build.sh').read_text())
+        kern = (app/'Core.swift').read_text()
+        self.assertIn('forInfoDictionaryKey: "HybridMacSource"', kern)
+        self.assertIn('"WINMAC_HYBRID_WINDOW": Core.source', kern)
+        self.assertEqual(sp.run([sys.executable, '-I', '-B', '-S', quelle.__file__], capture_output=True, text=True).stdout, quelle.quelle()+'\n')
+        s = dict(version=dict(name='Hybrid', commit='a'*12, update='2026-12-28'))
+        zeilen = lambda **x: [z for z in bericht.fassungs_zeilen(dict(s, launcher=x))]
+        self.assertEqual(zeilen(commit='a'*12, update='2026-12-28', note='', window='same'),
+                         ['Version    Hybrid, build aaaaaaaaaaaa, update 2026-12-28', 'Launcher   build aaaaaaaaaaaa, update 2026-12-28, with its own window'])
+        self.assertEqual([z[:21] for z in zeilen(commit='', update='', note='', window='other')], ['NOT A PAIR The window', 'Version    Hybrid, bu'])
+        self.assertEqual(bericht.fassungs_zeilen(dict(version=dict(name='Hybrid', commit=''))), ['Version    Hybrid'])       # ein Log von frueher
 
     def test_was_das_log_dazu_sagt(self):
         p, sagt = lauf.protokoll, lambda *x: lauf.protokoll.verschieden(*(dict(commit=c, update=u) for c, u in x))

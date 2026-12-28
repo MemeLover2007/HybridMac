@@ -69,6 +69,7 @@ struct Core: Sendable {
 
     /// The place noted when this app was built. An app that was downloaded has none: it only installs, and then hands over to the one built here.
     static let noted = (Bundle.main.object(forInfoDictionaryKey: "WinMacRepo") as? String).map { URL(filePath: $0) }
+    static let source = Bundle.main.object(forInfoDictionaryKey: "HybridMacSource") as? String ?? ""
 
     static func isIn(_ folder: URL) -> Bool { FileManager.default.fileExists(atPath: folder.appending(path: Script.starter.rawValue).path) }
 
@@ -94,7 +95,8 @@ struct Core: Sendable {
 
     private func process(_ script: Script, _ words: [String], _ more: [String: String] = [:]) -> Process {
         let p = Process()
-        let buttons = ["WINMAC_HYBRID_BUTTONS": "amd"]      // where a popup can lead to that the first window did not know (kern/popups.py)
+        // Where a popup can lead to that the first window did not know (kern/popups.py), and which source this window is from (kern/quelle.py)
+        let buttons = ["WINMAC_HYBRID_BUTTONS": "amd", "WINMAC_HYBRID_WINDOW": Core.source]
         p.environment = ProcessInfo.processInfo.environment.merging(buttons) { $1 }.merging(more) { $1 }
         p.executableURL = URL(filePath: "/usr/bin/python3")
         p.arguments = ["-I", "-B", "-S", "-u", repo.appending(path: script.rawValue).path] + (paths.map { ["--pfade", $0] } ?? []) + words

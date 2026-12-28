@@ -824,8 +824,11 @@ class Abbruch(Basis):
         self.assertFalse(wache.merkdatei(self.lage.orte).exists())
         self.assertIn('has ended', self.art(zeilen, 'end')[0])
         s = json.loads(zipfile.ZipFile(next(z for z in zeilen if z['art'] == 'log')['log']['path']).read('summary.json'))
-        self.assertEqual(s['hang'], '')
+        self.assertEqual((s['hang'], s['ended']), ('', 'stopped by you'))
+        self.assertNotEqual(s['exit_code'], 0)
         self.assertEqual((self.stand_ordner/'current/Slot~1/daten').read_text().count('gespielt'), 1)
+        gelernt = kopie.gelernt_ordner(self.lage.orte, 1010)        # so hoeren fast alle auf: Der naechste Start hat die neuen Shader, und nichts halb Geschriebenes
+        self.assertEqual({p.name for p in gelernt.rglob('*') if p.is_file()}, {'early-pipelines.txt', 'neues', 'pipelines-delta-late-1-2.metallib'})
 
     def test_macos_haelt_den_prozess_fest(self):
         """Auf einem M4 Pro blieb das Spiel nach dem Beenden in macOS haengen, auch nach SIGKILL. Der Starter wartete ohne Ende, und es gab kein Protokoll"""
@@ -1037,6 +1040,17 @@ class Benchmark(Basis):
         with mock.patch.object(kopie, 'lernen', side_effect=AssertionError('learned')), mock.patch.object(lauf, 'Staende', side_effect=AssertionError('read')):
             lauf.lernen(self.w, self.lage, self.wahl, meta, ende)
             lauf.vorbedingungen(self.lage, self.wahl, 'x')
+
+    def test_wann_shader_bleiben(self):
+        """Nach jedem guten Ende, auch wenn der Spieler das Spiel schliesst (Code 58 oder -9). Nach einem Haenger, einem Absturz oder einem Benchmark nicht."""
+        gut = dict(game_exit=0, protokoll=dict(schutz=True), wache={})
+        for bleibt, ende, mehr in ((1, {}, {}), (1, dict(game_exit=58, abbruch='22:00:00'), {}), (1, dict(game_exit=-9, abbruch='22:00:00'), {}), (0, dict(game_exit=58), {}), (0, dict(game_exit=None), {}),
+                                   (0, dict(game_exit=97, abbruch='22:00:00', wache=dict(haenger='x')), {}), (0, dict(game_exit=-9, abbruch='22:00:00', rest_laeuft=True), {}),
+                                   (0, dict(game_exit=-9, abbruch='22:00:00', protokoll=dict(absturz_programm=True)), {}), (0, dict(game_exit=-9, abbruch='22:00:00', protokoll=None), {}),
+                                   (0, dict(game_exit=58, abbruch='22:00:00'), dict(benchmark=dict(profile='x')))):
+            with self.subTest(ende=ende, mehr=mehr), mock.patch.object(kopie, 'lernen', return_value=(0, '')) as gemerkt:
+                lauf.lernen(self.w, self.lage, self.wahl, dict(kopie=dict(vorgewaermt=True), **mehr), dict(gut, **ende))
+                self.assertEqual(gemerkt.call_count, bleibt)
 
     def test_haenger_beim_schliessen(self):
         """Haengt die Grafikkarte, waehrend der fertige Benchmark das Spiel schliesst, bleibt es ein Haenger und wird kein gutes Ende."""

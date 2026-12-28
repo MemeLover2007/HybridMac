@@ -375,10 +375,11 @@ def sauber_zu_ende(end):
 
 
 def lernen(run, lage, wahl, meta, end):
-    """Neu gebaute Grafikprogramme für den nächsten Start, nur nach einem guten Ende. Hat die Grafikkarte zwischendurch ausgesetzt, gelten sie genauso:
-    Übersetzer und Metal bauen sie auf dem Prozessor, und jede Datei bekommt ihren Namen erst, wenn sie ganz geschrieben ist. Ein Benchmark lernt nichts,
-    damit der nächste genauso beginnt."""
-    if (end.get('game_exit') != 0 or not sauber_zu_ende(end) or not end.get('protokoll') or not (meta.get('kopie') or {}).get('vorgewaermt')
+    """Neu gebaute Grafikprogramme für den nächsten Start, nur nach einem guten Ende. Ein gutes Ende ist auch, wenn der Spieler es schließt: Das Spiel geht dann mit
+    Code 58 oder -9 zu, und so hören fast alle auf (16 von 17 guten Enden in den Protokollen). Seine Liste schreibt es alle 20 s. Hat die Grafikkarte zwischendurch
+    ausgesetzt, gelten sie genauso: Übersetzer und Metal bauen sie auf dem Prozessor, und jede Datei bekommt ihren Namen erst, wenn sie ganz geschrieben ist (was noch
+    einen vorläufigen trägt, nimmt kopie.NEU nicht). Ein Benchmark lernt nichts, damit der nächste genauso beginnt."""
+    if (not sauber_zu_ende(end) or not end.get('protokoll') or not (meta.get('kopie') or {}).get('vorgewaermt')
             or meta.get('benchmark')):
         return
     f = lage.orte.hybrid

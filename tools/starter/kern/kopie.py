@@ -12,7 +12,8 @@ from pathlib import Path
 SYSENV = dict(PATH='/usr/bin:/bin:/usr/sbin:/sbin', LC_ALL='C')
 LISTE = 'pipelines/early-pipelines.txt'
 LISTE_MAX = 8192        # so viele Einträge liest das Spiel (library.rs, EARLY_MAX)
-NEU = re.compile(r'metal-cache-v1-f\d+/pipelines-delta-late-\d+-\d+\.metallib|metal-cache-v1-f\d+/ir/.+|shaders/.+')
+# Nur fertige Dateien: Solange eine geschrieben wird, steht .tmp in ihrem Namen (metal-bridge.sh, library.rs, cache.rs), und nach einem harten Ende bleibt so etwas liegen
+NEU = re.compile(r'(?!.*\.tmp(?:[.-]|$))(metal-cache-v1-f\d+/pipelines-delta-late-\d+-\d+\.metallib|metal-cache-v1-f\d+/ir/.+|shaders/.+)')
 GELERNT_MAX = 40000, 4*2**30        # Dateien und Bytes
 LIB = ctypes.CDLL('/usr/lib/libSystem.B.dylib', use_errno=True)
 

@@ -57,7 +57,7 @@ r="${WINMAC_REDSTONE_ROOT:-}"
 [ -z "$r" ] || { /bin/cat "$r/plan.json" "$r/amd/model.bin" >/dev/null 2>&1 && echo "redstone: read" || echo "redstone: not readable"; /bin/cat "$r/../daneben" >/dev/null 2>&1 && echo "ZAUN OFFEN: Lesen"; }
 [ "${WINMAC_REDSTONE_FG:-0}" = 0 ] || { echo "winmac_metal: first Redstone intermediate completed on GPU"; echo "GPUCLOCK g 1 1 2 3 4 1"; }
 c="$WINMAC_METAL_CACHE/metal-cache-v1-f1010"; mkdir -p "$c/ir" "$WINMAC_METAL_CACHE/pipelines"
-echo neu > "$c/pipelines-delta-late-1-2.metallib"; echo neu > "$c/ir/neues"
+echo neu > "$c/pipelines-delta-late-1-2.metallib"; echo neu > "$c/ir/neues"; echo halb > "$c/ir/halb.ir.tmp.77.1"
 l="$WINMAC_METAL_CACHE/pipelines/early-pipelines.txt"; { printf '%032d\n' 7; cat "$l" 2>/dev/null; } > "$l.neu"; mv "$l.neu" "$l"
 [ -z "${WINMAC_M4_WEITER:-}" ] || echo "@URTEILT@$WINMAC_M4_WEITER: after an error of the GPU the game goes on if the GPU does"
 h="${WINMAC_M4_DUMP_DIR:-}"

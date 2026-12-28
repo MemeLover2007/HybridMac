@@ -130,7 +130,8 @@ After `hanglog on` it also has a file in `hangs/` for [every order the graphics 
 Until 26 December 2026 the log was off by default, and every `auswahl.json` of that time says so. Once per Mac it is switched on, with a sentence about it.
 After that it stays the way you set it. The original WinMac keeps the setting it had.
 
-After a game the window shows the log, and on top of it what went wrong. **Share log…**, or `logs share [LOG] [--text="what happened"]`, fills in a message to
+After a game the window shows the log, and on top of it what went wrong. "Where was it?" (driving, on foot, a cutscene, loading, the menu) puts one word ahead
+of your own: no log knows that, because nothing here looks into the game. **Share log…**, or `logs share [LOG] [--text="what happened"]`, fills in a message to
 this project: the title says what happened on which Mac, then come your words and the most important numbers. A link cannot attach a file, so the ZIP file
 has to be dragged into it. Nothing is sent by itself: the message opens in your browser, and only you can send it, with your GitHub account.
 

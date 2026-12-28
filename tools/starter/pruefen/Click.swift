@@ -373,6 +373,18 @@ struct Click {
         check("a clean end only shows the log, and it is on from the start", starter.notice == nil && starter.openLog?.level == "medium" && starter.trouble == nil)
         let noted = await starter.note("It ran fine.", on: starter.openLog!)
         check("a note goes into the log", noted?.note == "It ran fine." && noted?.summary.contains("It ran fine.") == true)
+        // Where it was: a click on the sheet, and one on Done. It is taken out of the note when the sheet opens again, and a second click takes it back
+        for (word, before, after) in [("Cutscene", "It ran fine.", "Cutscene: It ran fine."), ("Driving", "Cutscene: It ran fine.", "Driving: It ran fine."), ("Driving", "Driving: It ran fine.", "It ran fine."),
+                                      ("Menu", "", "Menu"), ("On foot", "Menus were fine", "On foot: Menus were fine")] {
+            let log = await starter.note(before, on: starter.openLog ?? noted!)!, sheet = Lines(LogSheet(log: log), starter)
+            starter.openLog = log
+            sheet.press(word)
+            sheet.press("Done")
+            await wait("“\(word)” is chosen, and the sheet closes") { starter.openLog == nil }
+            await starter.load()
+            check("the log says “\(after)”", starter.status?.logs.list.first?.note == after)
+        }
+        starter.openLog = await starter.note("It ran fine.", on: noted!)
         check("a short session says why it makes no benchmark", noted?.benchmark.reason.hasPrefix("Too short") == true && noted?.benchmark.scenes.count == 6)
         let report = await starter.report("world", "- fine", on: starter.openLog!)
         check("and it was not the built-in one", noted?.benchmark.builtin == "" && noted?.benchmark.result == "")

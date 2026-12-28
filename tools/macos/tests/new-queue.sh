@@ -864,6 +864,16 @@ int main(int argc, char **argv)
         many = 4;
         old->stops = 0;
 
+        // The main queue is closed (hg_refused): no block can end then, so none waits for a place. The next submission sees to it (nh_look).
+        begin(1);
+        assert(through());
+        for (int i = 0; i < 64; i++) nq_b[i] = (typeof(*nq_b)){ .serie = ~0ull, .wert = 1, .offen = 2, .platz = -1 };
+        hf_abgewiesen = HG_CLOSED;
+        const u64 asked = now_ns();
+        assert(nx_place(1, 1) < 0 && now_ns() - asked < NX_AFTER);
+        hf_abgewiesen = 0;
+        for (int i = 0; i < 64; i++) nq_b[i].offen = 0;
+
         // The new one does nothing either: nothing is told and nothing is taken from the old one, so the game stands still as before, and goes on if that one does.
         // Nor does the game hang in the wait for a place: it waits for one of them, and not again for each block behind it.
         begin(1);

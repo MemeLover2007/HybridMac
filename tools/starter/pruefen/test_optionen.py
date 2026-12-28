@@ -1483,7 +1483,7 @@ class Werkstatt(unittest.TestCase):
                     self.assertIn('WINMAC_M4_VIS_ALIAS=%s, the value for this Mac.' % u.karte(M3)['WINMAC_M4_VIS_ALIAS'], text)
                     self.assertEqual((u.bauen(wahl, lage), {p.name: p.read_text() for p in ordner.iterdir()}), (normal, da), (liegt, wert))
             for versuch, wert in (('one-address', '3'), ('alias', '2'), ('clean', '0')):        # was auf Probe steht, gilt weiter, und der Satz sagt es
-                u.versuch_datei(lage.orte).write_text(versuch)
+                u.versuch_merken(versuch, lage.orte)
                 self.assertEqual(u.bauen(wahl, lage)[0]['WINMAC_M4_VIS_ALIAS'], wert)
                 self.assertIn('WINMAC_M4_VIS_ALIAS=%s, as "trial %s" sets it.' % (wert, versuch), sagt('1'))
             with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
@@ -1652,7 +1652,7 @@ class Werkstatt(unittest.TestCase):
                 exe.write_text(text)
                 for name in ('mesh-passes', 'atomic64'):
                     lage = Lage(Orte(dict(hybrid=dict(exe=str(exe))), Path(d)), dict(geraet=geraet('M2 Max 32'), optionen={}))
-                    u.versuch_datei(lage.orte).write_text(name)
+                    u.versuch_merken(name, lage.orte)
                     a = u.bauen(dict(o.STANDARD, raytracing='off', fsr4='off'), lage)[1]
                     self.assertEqual('nothing, the version in use cannot do it on this Mac.' in u.versuch_satz(lage, a), not a['versuch'])
                     ist.append(a['versuch'])
@@ -1664,10 +1664,35 @@ class Werkstatt(unittest.TestCase):
             for da, name, soll in (([], 'rules', False), (['grenze', 'licht', 'maske', 'raute'], 'rules', True), (['grenze', 'licht', 'maske', 'raute'], 'as-before', False),
                                    (['grenze', 'licht', 'maske', 'raute'], 'alias', False), ([], 'alias', True), (['grenze', 'licht', 'maske', 'raute'], '', False), ([], '', True)):
                 (speicher/'WERKSTATT.json').write_text(json.dumps(dict(ohne_schritte=da)))
-                u.versuch_datei(lage.orte).write_text(name)
+                u.versuch_merken(name, lage.orte)
                 a = u.bauen(o.STANDARD, lage)[1]
                 self.assertEqual((u.versuch_shader(name, lage.orte), a['versuch'], 'Make native' in u.versuch_satz(lage, a)),
                                  (soll, name and name+('' if soll else u.NOCH_NICHT), bool(name) and not soll), (da, name))
+
+    def test_versuch_endet_mit_dem_update(self):
+        """Er gilt bis zum naechsten Update. Danach ist er aus, auch wenn die Datei von einem Starter ist, der das Update noch nicht dazuschrieb, und ein Satz sagt es"""
+        self.assertRegex(u.neuestes_update(), r'^\d{4}-\d\d-\d\d(-\d+)?$')
+        with tempfile.TemporaryDirectory() as d:
+            lage, wahl, neu = mac('M4 Max 48', ordner=d), dict(o.STANDARD, raytracing='on', fsr4='off'), Path(d)/'changes.json'
+            datei, normal = u.versuch_datei(lage.orte), u.bauen(wahl, lage)[0]
+            def gilt():
+                e, a = u.bauen(wahl, lage)
+                return u.versuch_gewaehlt(lage.orte), a['versuch'], e == normal, [s for s in u.unterschiede(lage, a) if 'trial' in s], u.versuch_wahl(dict(wahl, hdr='on'), lage.orte)['hdr']
+            with mock.patch.object(u, 'AENDERUNGEN', neu):
+                neu.write_text('{"v": 1, "updates": [{"id": "2026-12-28-9"}, {"id": "2026-12-28-10"}]}')
+                self.assertEqual(u.neuestes_update(), '2026-12-28-10')
+                u.versuch_merken('wait-gpu', lage.orte)
+                self.assertEqual((datei.read_text(), gilt()[:3]), ('wait-gpu 2026-12-28-10\n', ('wait-gpu', 'wait-gpu', False)))
+                neu.write_text('{"v": 1, "updates": [{"id": "2026-12-29"}, {"id": "2026-12-28-10"}]}')
+                for text in ('wait-gpu 2026-12-28-10\n', 'wait-gpu\n', 'as-before'):
+                    datei.write_text(text)
+                    ende = '"%s" is no longer on trial: that ended with the update. "./Start.command trial %s" chooses it again.' % ((text.split()[0],)*2)
+                    self.assertEqual(gilt(), ('', '', True, [ende], 'on'), text)
+                datei.write_text('something else')
+                self.assertEqual((gilt(), u.versuch_beendet(lage.orte)), (('', '', True, [], 'on'), ''))
+                neu.write_text('nonsense')          # ohne die Liste haelt er, bis es wieder eine gibt
+                u.versuch_merken('wait-gpu', lage.orte)
+                self.assertEqual((datei.read_text(), gilt()[0]), ('wait-gpu\n', 'wait-gpu'))
 
     def test_wie_am_26_dezember(self):
         """"trial as-before" gibt der Karte auf jedem Mac, was sie in 2026-12-26-6 bekam. Die Summen kommen aus dem Starter jener Fassung (9921af4): je Mac vier Umgebungen, mit und ohne
@@ -1677,7 +1702,7 @@ class Werkstatt(unittest.TestCase):
         for name, soll in (('M1 16', 20906), ('M2 Max 32', 48151), ('M3 Pro 18', 27449), ('M4 16', 6196), ('M4 Max 48', 38442), ('M5 Pro 24', 27040)):
             with tempfile.TemporaryDirectory() as d:
                 lage, ist = mac(name, ordner=d), []
-                u.versuch_datei(lage.orte).write_text('as-before')
+                u.versuch_merken('as-before', lage.orte)
                 for strahlen, bilder in itertools.product(('on', 'off'), repeat=2):
                     e = u.bauen(dict(o.STANDARD, output='1440p', inner='game', raytracing=strahlen, frame_generation=bilder, log='off'), lage)[0]
                     self.assertEqual({n: e.pop(n, '0') for n in neu}, dict.fromkeys(neu, '0'), name)
@@ -1693,7 +1718,7 @@ class Werkstatt(unittest.TestCase):
             lage = mac('M4 Max 48', ordner=d)
             wahl = dict(o.STANDARD, hdr='on', anti_lag='on')
             for name in u.VERSUCHE:
-                u.versuch_datei(lage.orte).write_text(name)
+                u.versuch_merken(name, lage.orte)
                 for art in ('off', 'on', 'redstone'):
                     ist = u.versuch_wahl(dict(wahl, frame_generation=art), lage.orte)
                     self.assertEqual(ist, dict(wahl, frame_generation=art) if name != 'as-before' else dict(wahl, hdr='off', anti_lag='off', frame_generation='on' if art == 'on' else 'off'))
@@ -1711,7 +1736,7 @@ class Werkstatt(unittest.TestCase):
             ist = []
             with mock.patch.object(messlauf, 'satz', lambda _: ''):
                 for name in ('', 'as-before', 'tables'):
-                    u.versuch_datei(lage.orte).write_text(name)
+                    u.versuch_merken(name, lage.orte)
                     e, a = u.bauen(o.STANDARD, lage)
                     ist.append((e.get('WINMAC_FSR4_WAYS'), 'WINMAC_SLOT_BULK' in e, bool(a['versuch'])))
             self.assertEqual(ist, [('in_once,net7', False, False), ('', False, True), ('in_once,net7', False, False)])

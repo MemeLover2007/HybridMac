@@ -15,7 +15,7 @@ start goes through `starter.py`, so the terminal can do exactly the same. Until 
 ./Start.command game "/path/to/the game.exe"  # choose your own copy of the game
 ./Start.command shaders all                   # prepare the shaders for exactly this graphics chip
 ./Start.command saves list                    # your saves, and those of other ports on this Mac
-./Start.command trial wait                    # only for testing when the graphics chip drops out now and then: no-wait, wait-gpu, one-queue, full-waits and more, or off. Without a name it lists them
+./Start.command trial wait                    # only for testing when the graphics chip drops out now and then: no-wait, one-queue and more, or off. It ends with the next update. Without a name it lists them
 ./Start.command hanglog on                    # if the graphics chip hangs now and then: the session log says where it stopped (or off)
 ./Start.command speedlog on                   # if this Mac is slower than it should be: the session log gets a table of GPU times (or off)
 ./Start.command update check                  # look for changes; nothing is built or switched without "install"
@@ -142,7 +142,7 @@ save (`WINMAC_CLOCK_START`), on every day and every Mac. With a `winmac.exe` of 
 
 ## Where things are
 
-`~/Library/Application Support/WinMac-Hybrid/`: `pfade.json` (written by Setup), `trial` (only after `trial`), `hanglog` and `speedlog` (empty files, only after `hanglog on` and `speedlog on`), `vis-alias` (a value set by hand with a version up to 2026-12-28-3), `vis-alias-dropout` and `vis-alias-dropout-2` (left by versions up to 2026-12-26-6 on an M3 or M4; the next start removes all three), `auswahl.json` (your settings), `tasten-gezeigt` (an empty file: the window
+`~/Library/Application Support/WinMac-Hybrid/`: `pfade.json` (written by Setup), `trial` (only after `trial`: the name, and the update it was chosen for), `hanglog` and `speedlog` (empty files, only after `hanglog on` and `speedlog on`), `vis-alias` (a value set by hand with a version up to 2026-12-28-3), `vis-alias-dropout` and `vis-alias-dropout-2` (left by versions up to 2026-12-26-6 on an M3 or M4; the next start removes all three), `auswahl.json` (your settings), `tasten-gezeigt` (an empty file: the window
 has shown the keys on its own once), `controller-umgestellt` (an empty file: a choice **Xbox** of an earlier version has become **Controller**, or there was
 none), `log-umgestellt` (an empty file: the session log an earlier version had off has been switched on, or there was none to switch), `redstone-umgestellt` (an empty file: frame generation has turned itself on with AMD Redstone, or you have set it yourself),
 `redstone-gezeigt` (an empty file: the window has told you about AMD Redstone, or you chose it yourself), `m5-gefragt` (an empty file: on an M3 or M4 the window has asked about **M3/M4 Experimental Shader Speedup** once, or you turned it on yourself), `update.json` (the

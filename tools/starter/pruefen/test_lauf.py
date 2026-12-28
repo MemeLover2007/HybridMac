@@ -627,6 +627,20 @@ class Weiter(Basis):
         wie_immer = ('1', '1', *['on']*4)
         self.assertEqual(wahl, [wie_immer, wie_immer, ('0', '0', 'off', 'off', 'on', 'on'), wie_immer])
 
+    def test_versuch_endet_mit_dem_update(self):
+        """Der erste Start nach einem Update sagt einmal, dass er zu Ende ist, und spielt ohne ihn"""
+        datei, ist = self.w/'zustand/trial', []
+        self.assertEqual(self.rufen('trial', 'wait')[0], 0)
+        name, update = datei.read_text().split()
+        for text in (datei.read_text(), 'wait 2020-01-01\n', None):
+            if text:
+                datei.write_text(text)
+            code, zeilen, run = self.starten(art='weiter')
+            self.assertEqual(code, 0, zeilen)
+            ist.append((json.loads((run/'env.json').read_text())['WINMAC_DRAIN_BEFORE'], sum('is no longer on trial' in z for z in self.art(zeilen, 'note')), datei.exists()))
+            self.rufen('logs', 'pack', '--json')
+        self.assertEqual((name, ist), ('wait', [('4fb41636', 0, True), ('4fb41636:cut', 1, False), ('4fb41636:cut', 0, False)]))
+
     def test_dateien_zu_einem_haenger(self):
         """`hanglog on`: Die Bruecke schreibt durch den Zaun in einen Ordner, den jeder Start neu bekommt. Ins Protokoll kommen nur die Texte, ohne das, was das Spiel seinen Programmen mitgab, auch wenn es
         das Protokoll erst spaeter gibt. Was sonst dabeilag, ist gleich nach dem Spiel weg. Ohne `hanglog on` gibt es keinen Ordner"""

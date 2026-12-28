@@ -299,20 +299,20 @@ def speedlog(args):
 
 
 def versuch_waehlen(args):
-    """Für jemanden, dessen Grafikkarte ab und zu aussetzt: gilt ab dem nächsten Start, auch aus dem Fenster, bis `off`."""
+    """Für jemanden, dessen Grafikkarte ab und zu aussetzt: gilt ab dem nächsten Start, auch aus dem Fenster, bis `off` oder bis zum nächsten Update."""
     lage = Lage.lesen(args.pfade)
     datei = umgebung.versuch_datei(lage.orte)
     if args.value == 'off':
         datei.unlink(missing_ok=True)
     elif args.value:
         datei.parent.mkdir(parents=True, exist_ok=True)
-        datei.write_text(args.value+'\n', encoding='utf-8')
-    sagen(umgebung.versuch_satz(lage, umgebung.bauen(auswahl_lesen(lage), lage)[1]) or 'Nothing is on trial.'+(
+        umgebung.versuch_merken(args.value, lage.orte)
+    sagen(umgebung.versuch_satz(lage, umgebung.bauen(auswahl_lesen(lage), lage)[1]) or umgebung.versuch_beendet(lage.orte) or 'Nothing is on trial.'+(
         '' if umgebung.versuch_shader('', lage.orte) else ' The shaders are still the ones for a trial. Click "Make native" once more.'))
     if args.value:
         sagen('This counts from the next start of the game.')
         return 0
-    sagen('\nIf the graphics chip drops out now and then, you can try one of these. Nobody knows yet whether it helps.')
+    sagen('\nIf the graphics chip drops out now and then, you can try one of these until the next update. Nobody knows yet whether it helps.')
     for name, (schalter, was, kosten) in umgebung.VERSUCHE.items():
         nur = ' Only for %s.' % umgebung.NUR_FUER[name][1] if name in umgebung.NUR_FUER else ''
         sagen('  ./Start.command trial %-11s %s.%s %s. (%s)' % (name, was[0].upper()+was[1:], nur, 'On an M5 Pro it costs '+kosten if kosten else 'Nobody has measured what it costs',
@@ -488,7 +488,7 @@ def parser():
     q = u.add_parser('speedlog', help='for someone whose Mac is slower than it should be: the session log gets a table of what takes how long on the graphics chip. on, off, or nothing to see what holds')
     q.add_argument('value', choices=('on', 'off'), nargs='?')
     q.set_defaults(los=speedlog)
-    q = u.add_parser('trial', help='for a test when the graphics chip drops out now and then: one thing different, until off. Without a name it says what holds and what there is')
+    q = u.add_parser('trial', help='for a test when the graphics chip drops out now and then: one thing different, until off or the next update. Without a name it says what holds and what there is')
     q.add_argument('value', choices=(*umgebung.VERSUCHE, 'off'), nargs='?')
     q.set_defaults(los=versuch_waehlen)
     q = u.add_parser('shaders', help='shaders for this graphics chip')

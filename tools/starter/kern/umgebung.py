@@ -14,6 +14,7 @@ from pathlib import Path
 from . import messlauf, optionen as o, umstieg
 from .orte import kennt
 
+AENDERUNGEN = Path(__file__).resolve().parents[2]/'update/changes.json'
 GRUND = json.loads((Path(__file__).resolve().parent/'grundschalter.json').read_text(encoding='utf-8'))
 # Gegen Haenger der Grafikkarte. Immer an, in keiner Oberflaeche abwaehlbar, vor jedem Start noch einmal geprueft.
 SCHUTZ = {'WINMAC_M4_RESID_WARTEN': '5', 'WINMAC_M4_FLUG': '1', 'WINMAC_M4_NOTBREMSE': '6'}
@@ -440,9 +441,9 @@ VERSUCHE = {
     'locks': ({'WINMAC_HAIR_ATOMIC64': '0'}, 'hair, leaves and fences are drawn with locks, as up to version 2026-12-28',
               'stops of up to half a second where many people are close, and it can stop the graphics chip'),
     'atomic64': ({'WINMAC_HAIR_ATOMIC64': '1'}, 'hair, leaves and fences are drawn with an instruction of the graphics chip instead of locks', None)}
-# Zwei davon sind nur fuer manche Chips, und winmac.exe muss es dort koennen: Familien, fuer wen, und woran man es dem Programm ansieht (hair_atomic.rs sagt, wem es das nicht gibt)
-NUR_FUER = {'mesh-passes': ((1007, 1008), 'M1 and M2', lambda exe: kennt(exe, 'WINMAC_M4_MESH_PASSES')),
-            'atomic64': ((1008,), 'M2', lambda exe: not kennt(exe, 'the GPU family is below Apple9'))}
+# Manche sind nur fuer manche Chips, und die Fassung muss es koennen: Familien, fuer wen, und woran man es winmac.exe oder der Bruecke ansieht (hair_atomic.rs sagt, wem es das nicht gibt)
+NUR_FUER = {'mesh-passes': ((1007, 1008), 'M1 and M2', lambda f: kennt(f.exe, 'WINMAC_M4_MESH_PASSES')),
+            'atomic64': ((1008,), 'M2', lambda f: not kennt(f.exe, 'the GPU family is below Apple9'))}
 # Was Bruecke, Programm und Werkstatt von selbst tun, wenn einer der Schalter aus VERSUCHE nicht in der Umgebung steht
 VON_SELBST = {SCHRITTE: '', 'WINMAC_M4_MESH_PASSES': '0', 'WINMAC_HAIR_ATOMIC64': '0', 'WINMAC_M4_ROW_WAIT': '1', 'WINMAC_M4_COUNTS_CLEAR': '1', 'WINMAC_M4_MARKS_AFTER_ERROR': '10',
               'WINMAC_METALFX_FG_DISPLAYS': '1', 'WINMAC_METALFX_FG_MARKS': '1', 'WINMAC_METALFX_FG_PACING': '1',
@@ -455,13 +456,43 @@ def versuch_datei(orte):
     return orte.ordner/'trial'
 
 
-def versuch_gewaehlt(orte):
-    """Ein Name aus VERSUCHE. '' = keiner, wie so gut wie ueberall."""
+def neuestes_update():
+    """Das neueste Update, von dem dieser Starter weiss: die oberste Kennung in changes.json (tools/update). '' = die Datei fehlt oder ist nicht zu lesen"""
     try:
-        name = versuch_datei(orte).read_text(encoding='utf-8').strip()
-    except (OSError, ValueError):
+        return max((x['id'] for x in json.loads(AENDERUNGEN.read_text(encoding='utf-8'))['updates']), key=lambda k: [int(x) for x in k.split('-')])
+    except (OSError, ValueError, LookupError, TypeError, AttributeError):
         return ''
-    return name if name in VERSUCHE else ''
+
+
+def versuch_merken(name, orte):
+    """Hinter dem Namen steht, fuer welches Update er gewaehlt wurde: Mit dem naechsten endet er. Was er pruefen sollte, ist dann vielleicht schon anders, und niemand soll monatelang mit
+    einem Versuch spielen, den er vergessen hat"""
+    versuch_datei(orte).write_text(('%s %s' % (name, neuestes_update())).strip()+'\n', encoding='utf-8')
+
+
+def versuch_steht(orte):
+    """(Name, fuer welches Update) aus der Datei. Ein frueherer Starter schrieb nur den Namen. ('', '') = es gibt sie nicht, oder darin steht etwas anderes"""
+    try:
+        name, _, update = versuch_datei(orte).read_text(encoding='utf-8').strip().partition(' ')
+    except (OSError, ValueError):
+        return '', ''
+    return (name, update) if name in VERSUCHE else ('', '')
+
+
+def versuch_gewaehlt(orte):
+    """Ein Name aus VERSUCHE. '' = keiner, wie so gut wie ueberall, oder er war fuer ein frueheres Update gewaehlt."""
+    name, update = versuch_steht(orte)
+    return name if update == neuestes_update() else ''
+
+
+def versuch_beendet(orte):
+    """Der Satz dazu, dass ein Versuch mit dem Update geendet hat, sonst ''. Das Fenster zeigt ihn bis zum naechsten Start, und der sagt ihn noch einmal und raeumt die Datei weg
+    (lauf.py, nachholen)"""
+    name = versuch_steht(orte)[0]
+    if not name or versuch_gewaehlt(orte):
+        return ''
+    return '"%s" is no longer on trial: that ended with the update. "./Start.command trial %s" chooses it again.%s' % (
+        name, name, '' if versuch_shader('', orte) else ' The shaders are still the ones for a trial. Click "Make native" once more.')
 
 
 def versuch_geht_nicht(name, lage):
@@ -469,8 +500,9 @@ def versuch_geht_nicht(name, lage):
     familien, wer, kann = NUR_FUER.get(name, ((familie(lage),), '', None))
     if familie(lage) not in familien:
         return ', it is only for '+wer
-    exe = lage.orte.hybrid.exe
-    return ', the version in use cannot do it on this Mac' if kann and exe and exe.is_file() and not lage.einmal(name, lambda: bool(kann(exe))) else ''
+    f = lage.orte.hybrid
+    da = f.exe and f.exe.is_file()
+    return ', the version in use cannot do it on this Mac' if kann and da and not lage.einmal(name, lambda: bool(kann(f))) else ''
 
 
 def versuch_schalter(name, lage):
@@ -523,7 +555,7 @@ def versuch_satz(lage, angaben):
         was = 'it changes nothing'+(versuch_geht_nicht(name, lage) or (' while ray tracing is off' if schalter.keys() <= GRUND['strahlen'].keys() else ', this Mac does that anyway'))
     elif angaben['versuch'].endswith(NOCH_NICHT):
         was += '. Click "Make native" once for that: until then the game uses the shaders you have'
-    return 'You are trying "%s" against dropouts of the graphics chip: %s. "./Start.command trial off" goes back to what this Mac gets.' % (name, was)
+    return 'You are trying "%s" against dropouts of the graphics chip: %s. "./Start.command trial off" goes back to what this Mac gets, and so does the next update.' % (name, was)
 
 
 def knopfsymbole(wahl, lage):
@@ -651,7 +683,7 @@ def befehl(wahl, orte, konsole):
 def unterschiede(lage, angaben):
     """Was hier trotz gleicher Einstellung anders ist als in unseren Testfahrten."""
     saetze = [lage.ungeprueft()] if lage.ungeprueft() else []
-    saetze += [satz for satz in [versuch_satz(lage, angaben)] if satz]
+    saetze += [satz for satz in [versuch_satz(lage, angaben) or versuch_beendet(lage.orte)] if satz]
     x = angaben['konsole'] == 'series-x'
     if lage.orte.da and not angaben['titel']:
         saetze.append('Without title notes (numbers from the game, not part of this project) '+(

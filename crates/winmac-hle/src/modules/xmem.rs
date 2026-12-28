@@ -292,7 +292,7 @@ pub extern "system" fn XMemVirtualAlloc(
     // (`winmac_gpu::metal::poolheap`).
     if !at.is_null() {
         winmac_gpu::alias_pool_reservation(at as usize, size, asked_kind, flags, asked, !base.is_null());
-        if own_memory(at as usize, size) {
+        if direct_metal {
             winmac_gpu::alias_pool_own_reserved(at as usize, size);
         }
     }
@@ -1509,7 +1509,7 @@ pub extern "system" fn XMemMapPhysicalPages(
 /// mac (`WINMAC_METAL_ALIAS_OWN`): whether the title's pages are only noted at `[base, base + len)`, and what is there is memory
 /// of its own: in the alias pool, where its reservation is committed whole.
 fn own_memory(base: usize, len: usize) -> bool {
-    winmac_gpu::alias_pool_own_at(base, len) && in_direct_reservation(base, len)
+    winmac_gpu::alias_pool_own_at(base, len)
 }
 
 /// mac (`WINMAC_METAL_ALIAS_OWN`): what [`own_memory`] does not give the title. Bytes written at one address of a physical page are
@@ -2310,6 +2310,7 @@ extern "system" fn title_virtual_free(address: *mut c_void, size: usize, kind: u
                 unmap(&mut physical(), address as usize, res_len, false, true);
                 let _ = take_direct_reservation(address as usize);
                 winmac_gpu::metal_physical_released(address as usize);
+                winmac_gpu::alias_pool_own_released(address as usize);
             }
         }
         let len = if kind & MEM_RELEASE != 0 { 0 } else { size };

@@ -135,6 +135,7 @@ extern "C" fn ffxCreateContext(context: *mut *mut c_void, desc: *mut Header, mem
         once!(
             info,
             mode = ?mode(),
+            launcher_asked = ?launched(), // also how the launcher knows a program that starts by it (orte.py, hochrechner_bleibt)
             flags = format_args!("{:#x}", config.flags),
             max_render = ?config.max_render,
             max_output = ?config.max_output,

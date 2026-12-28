@@ -204,6 +204,22 @@ class F10(unittest.TestCase):
         self.assertIn('upscaler_asked', rumpf('mode'))              # was hochrechnet, geht weiter nach ihr
         start = (REPO/'apps/winmac/src/run.rs').read_text(encoding='utf-8')
         self.assertLess(start.index('settings::load('), start.index('hooks::render_mode('))
+        self.assertIn('launcher_asked = ?launched()', q)            # daran erkennt der Starter so ein Programm
+
+    def test_ein_aelteres_programm(self):
+        """Nach einem Update mit "Later" startet dieser Starter noch das alte Programm, und das begaenne das Spiel mit einem anderen Hochrechner ohne unsere Groesse und ohne FSR 4.
+        Dort bleibt es bei der Vorgabe, bis das neue da ist"""
+        def programm(inhalt):
+            (self.w/'probe.exe').write_text(inhalt)
+            self.orte = Orte(dict(hybrid=dict(exe=str(self.w/'probe.exe'))), self.w)
+        self.sitzung(upscaler='spatial', mouse_speed='2x')
+        programm('exe')
+        self.assertEqual((f10.satz(self.orte), f10.neben(self.orte, 'fsr4')), ('Still set from the F10 menu in the game: Mouse look speed 2x. Choose "default" there to take it back.', ''))
+        self.assertEqual(self.sitzung(mouse_speed='3x')[0], dict(mouse_speed='2x'))
+        self.assertEqual(self.sitzung(upscaler='bilinear'), (dict(mouse_speed='3x'), 'The upscaler you chose in the F10 menu is not kept: the version in use cannot do that yet. Run Setup once.'))
+        programm('exe launcher_asked')
+        self.assertEqual(self.sitzung()[0], dict(mouse_speed='3x', upscaler='spatial'))
+        self.assertIn('"Upscaler: spatial"', f10.neben(self.orte, 'fsr4'))
 
 
 if __name__ == '__main__':

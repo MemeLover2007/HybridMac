@@ -130,6 +130,7 @@ class Lauf(Basis):
     def test_f10_gilt_auch_beim_naechsten_start(self):
         """Was das Spiel nach settings.ini schreibt, ist beim naechsten Start im Fenster oder wieder dort"""
         menue, ist, auswahl = self.w/'spiel/f10', [], lambda: json.loads((self.w/'zustand/auswahl.json').read_text())
+        (self.w/'hybrid/probe.exe').write_text('exe WINMAC_CLOCK_START launcher_asked')       # ein aelteres bekaeme den Hochrechner nicht (orte.py, hochrechner_bleibt)
 
         def start(*mehr, **wie):
             code, zeilen, _ = self.starten(*mehr, **wie)

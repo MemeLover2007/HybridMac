@@ -62,6 +62,12 @@ def _gemerkt(orte):
     return {}, {}
 
 
+def _gilt(orte):
+    """{Name: Wert}, womit der naechste Start beginnt. Bei einem aelteren Programm (nach einem Update mit "Later") bleibt ein anderer Hochrechner so lange liegen: orte.py, hochrechner_bleibt"""
+    zeilen = _gemerkt(orte)[0]
+    return {n: w for n, w in zeilen.items() if n != 'upscaler'} if ohne_fsr4(zeilen) and not orte.hybrid.hochrechner_bleibt else zeilen
+
+
 def _merken(orte, zeilen, neben):
     if zeilen:
         wache.ablegen(datei(orte), dict(lines=zeilen, beside={n: w for n, w in neben.items() if n in zeilen}))
@@ -71,7 +77,7 @@ def _merken(orte, zeilen, neben):
 
 def dazu(orte, profil, ziel):
     """Vor dem Start nach settings.ini. Zurueck kommt, womit das Spiel beginnt, fuer den Vergleich danach"""
-    zeilen, auswahl = _gemerkt(orte)[0], _auswahl(orte)
+    zeilen, auswahl = _gilt(orte), _auswahl(orte)
     try:
         if zeilen:
             p = ini(profil, ziel)
@@ -109,13 +115,13 @@ def aufheben(orte, profil, ziel, wahl, davor, sauber):
             umstieg.steht(umstieg.redstone_merker(orte))        # selbst gewaehlt: Von allein geht Redstone jetzt nicht mehr an
     zeilen, neben = _gemerkt(orte)
     anders = {n: jetzt.get(n) for n, (_, _, option, _) in ALLEIN.items() if jetzt.get(n) != alt.get(n) and not ueberholt(option)}
-    zurueck = not sauber and anders.get('upscaler') and anders.pop('upscaler')
+    zurueck = anders.get('upscaler') and not (sauber and orte.hybrid.hochrechner_bleibt) and anders.pop('upscaler')
     if anders:
         _merken(orte, {n: w for n, w in dict(zeilen, **anders).items() if w}, dict(neben, **{n: auswahl.get(ALLEIN[n][2]) for n in anders if ALLEIN[n][2]}))
     was = ['%s: %s' % (o.NACH_ID[n].titel, o.zeigen(n, w)) for n, w in neu.items()]+['%s: %s' % (ALLEIN[n][1], w or 'default') for n, w in anders.items()]
     return ' '.join(['What you changed in the F10 menu also counts for the next start. %s.' % ', '.join(was)]*bool(was)+[
         'The frame generation you chose in the F10 menu is not kept: the session did not end cleanly. You can choose it in the window.']*bool(ohne)+[
-        'The upscaler you chose in the F10 menu is not kept: the session did not end cleanly. You can choose it there again.']*bool(zurueck))
+        'The upscaler you chose in the F10 menu is not kept: %s' % ('the version in use cannot do that yet. Run Setup once.' if sauber else 'the session did not end cleanly. You can choose it there again.')]*bool(zurueck))
 
 
 def abgleichen(orte, wunsch):
@@ -129,7 +135,7 @@ def abgleichen(orte, wunsch):
 
 def satz(orte):
     """Vor dem Start und in `show`, '' = es gibt nichts"""
-    zeilen = _gemerkt(orte)[0]
+    zeilen = _gilt(orte)
     return 'Still set from the F10 menu in the game: %s. Choose "default" there to take it back.' % ', '.join('%s %s' % (ALLEIN[n][1], w) for n, w in zeilen.items()) if zeilen else ''
 
 
@@ -140,7 +146,7 @@ def ohne_fsr4(zeilen):
 
 def neben(orte, option, geht=True):
     """Der Satz im Fenster bei der Option, der eine Wahl unter F10 vorgeht, sonst ''. `geht`: laesst sie sich dort umstellen? Ohne AMDs Modell steht FSR 4 fest auf Off."""
-    zeilen = _gemerkt(orte)[0] if option in ('fsr4', 'hud') else {}
+    zeilen = _gilt(orte) if option in ('fsr4', 'hud') else {}
     if option == 'fsr4' and ohne_fsr4(zeilen):
         return 'In the game you chose "Upscaler: %s" in the F10 menu, and that goes first. To take it back choose "default" there%s.' % (zeilen['upscaler'], ', or switch FSR 4 here'*geht)
     if option == 'hud' and zeilen.get('frame_counter') == 'on':

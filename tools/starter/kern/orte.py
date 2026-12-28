@@ -3,6 +3,7 @@
 """Wo auf diesem Mac alles liegt. Die Orte stehen in EINER Datei ausserhalb des Repos, geschrieben von tools/einrichten:
    ~/Library/Application Support/WinMac-Hybrid/pfade.json
 Hier wird nur gelesen und geprueft. Der Ordner der Datei ist auch der Ablageort fuer Auswahl, Spielstaende, Sperre und Merkdatei."""
+import functools
 import hashlib
 import importlib.util
 import json
@@ -249,6 +250,12 @@ class Fassung:
     def nur_dualsense(self):
         """Ein aelteres Programm nimmt mit der Wahl "Controller" allein einen DualSense, und ein anderer taete ohne ein Wort nichts."""
         return self.exe is not None and not kennt(self.exe, 'WINMAC_NATIVE_PADS')
+
+    @functools.cached_property
+    def hochrechner_bleibt(self):
+        """Beginnt das Spiel auch mit einem anderen Hochrechner aus dem F10-Menue so wie sonst? Ein aelteres Programm liesse dann unsere Groesse weg und als Series X auch FSR 4, MetalFX und
+        Zwischenbilder (spatial.rs, launched). Es ist ueber 100 MB gross, darum sieht der Starter nur einmal nach."""
+        return self.exe is None or bool(kennt(self.exe, 'launcher_asked'))
 
     def ohne_bildrate(self):
         """WINMAC_FRAME_HZ kannte schon ein aelteres, dort galt er aber auch in Menues und beim Laden. Erst das neue kennt den zweiten Namen."""

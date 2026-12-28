@@ -68,7 +68,10 @@ def groessentext(wahl):
 
 def groessenhinweis(wahl):
     """Der Satz unter der inneren Groesse: welche es sind, und was sie kosten. Eine Zahl steht nur dort, wo es eine Fahrt gab."""
-    bilder = o.probe(wahl)
+    bilder, (b, h) = o.probe(wahl), o.groesse(wahl)[1]
+    if o.kleiner((b, h)):
+        weniger = 100-round(100*b*h/(o.KLEINSTES_BILD[0]*o.KLEINSTES_BILD[1]))
+        return '%s. Softer, with %d %% fewer pixels than 1280 × 720. Faster only where the graphics chip is what holds the game back.' % (groessentext(wahl), weniger)
     return '%s. %s' % (groessentext(wahl), 'On an M5 Pro that was about %d frames per second, standing still.' % bilder if bilder else
                        'More pixels show more and cost time.')
 

@@ -252,14 +252,15 @@ struct Click {
         // Every size and every frame rate. A new output brings its own inner size, and what does not go with them is grey, with the reason
         func reason(_ option: String, _ value: String) -> String { starter.status?.option(option)?.values.first { $0.id == value }?.blocked ?? "?" }
         for (output, first, others) in [("4k", "1472x828", ["1664x936", "1920x1080", "2560x1440", "game"]), ("1440p", "1472x828", ["1280x720", "1664x936", "1920x1080", "2560x1440", "game"]),
-                                        ("1080p", "1280x720", ["1472x828", "1664x936", "1920x1080"])] {
+                                        ("1080p", "1280x720", ["960x544", "992x560", "1120x624", "1472x828", "1664x936", "1920x1080"])] {
             starter.set("output", to: .name(output))
             await wait("\(output) begins with \(first)") { starter.status?.choice["output"] == .name(output) && starter.status?.choice["inner"] == .name(first) }
             for inner in others {
                 starter.set("inner", to: .name(inner))
                 await wait("\(inner) goes with it") { starter.status?.choice["inner"] == .name(inner) }
             }
-            check("the others are grey", reason("inner", "1280x720").isEmpty == (output != "4k") && reason("inner", "2560x1440").isEmpty == (output != "1080p"))
+            check("the others are grey", reason("inner", "1280x720").isEmpty == (output != "4k") && reason("inner", "2560x1440").isEmpty == (output != "1080p")
+                && ["960x544", "992x560", "1120x624"].allSatisfy { reason("inner", $0).isEmpty == (output == "1080p") })
             check("one of them is native", starter.status?.option("inner")?.values.filter { $0.name.hasSuffix(", native") }.map(\.id) == ["1080p": ["1920x1080"], "1440p": ["2560x1440"], "4k": []][output])
             check("FSR 4 is off where its runtime has no parts for it", (starter.status?.choice["fsr4"] == .name("on")) == (output == "1080p") && reason("fsr4", "on").contains("only has the parts for 1080p") == (output != "1080p"))
         }
@@ -276,7 +277,7 @@ struct Click {
         // Series S has the same sizes to choose from as Series X
         func free(_ option: String) -> [String] { starter.status?.option(option)?.values.filter(\.blocked.isEmpty).map(\.id) ?? [] }
         starter.set("console", to: .name("s"))
-        await wait("with Series S there are the same sizes") { starter.status?.choice["console"] == .name("s") && free("output").count == 3 && free("inner").count == 4 }
+        await wait("with Series S there are the same sizes") { starter.status?.choice["console"] == .name("s") && free("output").count == 3 && free("inner").count == 7 }
         let trouble = faults(starter.status!, Lines.pages(starter))
         check("and nothing is wrong with the page \(trouble)", trouble.isEmpty)
         starter.set("console", to: .name("x"))

@@ -698,8 +698,8 @@ def pruefen(e, konsole, gewollt='off'):
     muss(e.get('WINMAC_METALFX_FG') == str(int(gewollt == 'on')) and e.get('WINMAC_METALFX_FG_EXPLICIT') == '1' and
          e.get('WINMAC_REDSTONE_FG', '0') == str(int(gewollt == 'redstone')), 'Generated frames are not switched the way you chose.')
     b, h = gerechnet(e, konsole)
-    muss(b >= o.KLEINSTES_BILD[0] and h >= o.KLEINSTES_BILD[1], 'The game would render below 1280 × 720 (%d × %d).' % (b, h))
     innen, takt = e.get('WINMAC_RENDER_AT'), e.get('WINMAC_FRAME_HZ')
+    muss(innen is not None or b >= o.KLEINSTES_BILD[0] and h >= o.KLEINSTES_BILD[1], 'The game would render below 1280 × 720 (%d × %d).' % (b, h))
     muss(innen is None or o.INNEN.get(innen) == (b, h), 'The game cannot render at %s for this output.' % innen)
     muss(takt in (None, '40', '60', 'max'), 'There is no such frame rate: %s.' % takt)
     muss(e.get('WINMAC_FRAME_HZ_SHOWN', 'max') in [w.id for w in o.NACH_ID['frame_rate_shown'].werte], 'There is no such limit with frame generation.')

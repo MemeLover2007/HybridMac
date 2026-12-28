@@ -132,7 +132,8 @@ def belege(protokoll, wahl):
             if bild:
                 b, h_ = int(bild[1]), int(bild[2])
                 mehr['innen'] = [b, h_]
-                mehr['zu_klein'] = b < o.KLEINSTES_BILD[0] or h_ < o.KLEINSTES_BILD[1]
+                gewollt = min(o.KLEINSTES_BILD, o.INNEN.get(wahl['inner'], o.KLEINSTES_BILD))      # darunter nur, wenn jemand es so gewaehlt hat
+                mehr['zu_klein'] = b < gewollt[0] or h_ < gewollt[1]
                 ja['inner'] = not mehr['zu_klein'] if wahl['inner'] == 'game' else wahl['inner'] == '%dx%d' % (b, h_)
             if wahl['frame_rate'] != '30' and (o.echte_bilder(wahl) or 99) > 30:        # die Grenze steigt erst, wenn die Welt da ist (frame.rs)
                 ja['frame_rate'] = da(b'frame interval raised')

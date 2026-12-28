@@ -32,6 +32,8 @@ int main(int argc, char **argv)
     // Clouds of three sixteenths of the picture, with their height rounded up, of a half and of all of it. Not those of a square view, nor any larger or far smaller.
     assert(cloud_shape(240, 136, 1280, 720) && cloud_shape(276, 156, 1472, 828) && cloud_shape(480, 270, 2560, 1440) && cloud_shape(480, 272, 2560, 1440));
     assert(cloud_shape(640, 360, 1280, 720) && cloud_shape(1280, 720, 1280, 720) && cloud_shape(240, 135, 1280, 720));
+    // The sizes below that are not 16:9 to the pixel, and neither are their clouds.
+    assert(cloud_shape(180, 104, 960, 544) && cloud_shape(188, 108, 992, 560) && cloud_shape(212, 120, 1120, 624) && !cloud_shape(256, 256, 960, 544));
     assert(!cloud_shape(256, 256, 1280, 720) && !cloud_shape(240, 160, 1280, 720) && !cloud_shape(240, 126, 1280, 720) && !cloud_shape(260, 136, 1280, 720));
     assert(!cloud_shape(0, 0, 1280, 720) && !cloud_shape(1920, 1080, 1280, 720) && !cloud_shape(64, 36, 1280, 720));
     // It never jumps: a little more cloud is a little more of its motion, up to all of it.

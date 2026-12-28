@@ -187,6 +187,12 @@ class Belege(unittest.TestCase):
                 ja = nachher.belege(p, gross)[0]
                 self.assertEqual(tuple(ja.get(n) for n in ('output', 'inner', 'frame_rate')), soll, text)
             self.assertNotIn('frame_rate', nachher.belege(p, o.STANDARD)[0])
+            # Unter 1280x720 ist nur dann nichts zu sagen, wenn es so gewaehlt war
+            for wahl, lief, soll in (('1280x720', '1280x720', (True, False)), ('1280x720', '1120x624', (False, True)), ('game', '1120x624', (False, True)), ('960x544', '960x544', (True, False)),
+                                     ('1120x624', '1120x624', (True, False)), ('1120x624', '960x544', (False, True)), ('960x544', '1280x720', (False, False))):
+                p.write_text((aus+fsr % lief).replace('3840x2160', '1920x1080'))
+                ja, mehr = nachher.belege(p, dict(o.STANDARD, inner=wahl))
+                self.assertEqual((ja['inner'], mehr['zu_klein']), soll, (wahl, lief))
 
     def test_hdr_steht_im_protokoll(self):
         """Nach dem Spiel steht da, ob es HDR gab, und wenn nicht, warum: mit den Worten der Bruecke. Ohne die Option fragt niemand danach"""

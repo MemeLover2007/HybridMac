@@ -240,6 +240,8 @@ class Lage:
         if name == 'version':
             return self.einmal('version', teile.hybrid.fehlt)
         s = wahl['console'] == 's'
+        if name == 'inner' and o.kleiner(o.INNEN.get(wert, o.KLEINSTES_BILD)):
+            return self.einmal('groessen_klein', lambda: teile.hybrid.ohne_groessen(klein=True))
         if name == 'output' and (wert == '4k' or s and wert != '1080p') or name == 'inner' and o.neue_groesse(dict(wahl, inner=wert)):
             return self.einmal('groessen_s' if s else 'groessen', lambda: teile.hybrid.ohne_groessen(s))
         if (name, wert) == ('fsr4', 'on'):

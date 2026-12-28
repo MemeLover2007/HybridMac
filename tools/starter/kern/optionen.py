@@ -9,11 +9,11 @@ Alles, was ein Mensch zu sehen bekommt, ist Englisch."""
 from typing import NamedTuple, Optional, Tuple
 
 TESTED, OLDER, UNTESTED = 'tested', 'older', 'untested'
-KLEINSTES_BILD = (1280, 720)     # innen nie kleiner, gleich mit welcher Wahl
+KLEINSTES_BILD = (1280, 720)     # innen nie kleiner, ausser jemand waehlt selbst eine der drei kleineren Groessen aus INNEN
 GEHOLTE_NOTIZEN_GEFAHREN = True       # lief FSR 4 bei Series X schon mit den Angaben zum Spiel, die Setup holt? Ja, am 25.12.2026 auf einem M5 Pro
 EIGENES_WINE_GEFAHREN = False    # ist das ARM64-Wine, das Setup selbst baut, im Spiel so gut geprueft wie das aus CrossOver? Bis dahin sagt es der Starter dazu
 AUSGABE = {'1080p': (1920, 1080), '1440p': (2560, 1440), '4k': (3840, 2160)}
-INNEN = {'%dx%d' % p: p for p in ((1280, 720), (1472, 828), (1664, 936), (1920, 1080), (2560, 1440))}      # dieselbe Liste wie in hooks.rs, render_at
+INNEN = {'%dx%d' % p: p for p in ((960, 544), (992, 560), (1120, 624), (1280, 720), (1472, 828), (1664, 936), (1920, 1080), (2560, 1440))}      # dieselbe Liste wie in hooks.rs, render_at
 VORGABE_INNEN = {'1080p': '1280x720', '1440p': '1472x828', '4k': '1472x828'}      # solange niemand eine andere waehlt. Bei 4K die billigste
 REDSTONE_GEFAHREN = ('1080p', '1280x720')     # nur so lief AMD Redstone im Spiel, darum empfehlen wir es nur dort. Rechnen kann es jede Ausgabe aus jeder Groesse, die hier steht
 REDSTONE_ZEIT = {'1080p': '2.0', '1440p': '3.2', '4k': '6.5'}      # ms je gemachtem Bild, gemessen am 28.12.2026 auf einem M5 Pro mit gemalten Bildern, ohne Spiel
@@ -107,9 +107,11 @@ OPTIONEN = (
            (Beleg('WINMAC_OUTPUT', 'crates/winmac-loader/src/resolution.rs', 'pub const SWITCH: &str = "WINMAC_OUTPUT"'),)),
     Option('inner', 'Rendered at', 'picture',
            (*(Wert(n, '%d × %d' % p) for n, p in INNEN.items()), Wert('game', "The game's choice")),
-           'The size the game renders at before upscaling, never below 1280 × 720 and never above the output. The size of the output itself is native: nothing is '
+           'The size the game renders at before upscaling, never above the output. The size of the output itself is native: nothing is '
            'scaled up, and FSR 4 or MetalFX only smooths the edges. More pixels show more and cost time: 1920 × 1080 has 2.25 times as many as 1280 × 720, and '
-           "2560 × 1440 has 4 times as many. That is the game's own largest size, native 4K makes it quit while it loads. Its own choice is two thirds of the output.",
+           "2560 × 1440 has 4 times as many. That is the game's own largest size, native 4K makes it quit while it loads. Its own choice is two thirds of the output. "
+           'The three sizes below 1280 × 720 go with 1080p and are for a Mac whose graphics chip cannot keep up: the picture gets softer, and 960 × 544 has 43 % '
+           'fewer pixels to work on. Where the processor holds the game back they bring nothing. The session log counts the slow frames of both, behind "Stutters".',
            (Beleg('WINMAC_RENDER_AT', HOOKS, 'fn render_at'),
             Beleg('WINMAC_UPSCALER_MODE', HOOKS, 'fn render_dimensions'),
             Beleg('WINMAC_SERIES_X_TEMPORAL', HOOKS, 'fn series_x_temporal_scale'),
@@ -305,10 +307,15 @@ def groesse(wahl):
     return aus, (round(aus[0] * 2 / 3), round(aus[1] * 2 / 3)) if wahl['inner'] == 'game' else INNEN[wahl['inner']]
 
 
+def kleiner(innen):
+    """Ist das weniger, als das Spiel bei 1080p selbst nimmt?"""
+    return innen < KLEINSTES_BILD
+
+
 def paar(aussen, innen):
     """Geht `innen` mit dieser Ausgabe (beides in Pixeln)? Dieselbe Regel wie render_at in hooks.rs: nie groesser als die Ausgabe und je Seite weniger als
-    dreifach vergroessert. Darueber braucht FSR 4 Gewichte, die es hier nicht gibt."""
-    return all(i <= a < 3*i for a, i in zip(aussen, innen))
+    dreifach vergroessert. Darueber braucht FSR 4 Gewichte, die es hier nicht gibt. Die drei kleinen hoechstens doppelt, also nur bei 1080p."""
+    return all(i <= a and (a <= 2*i if kleiner(innen) else a < 3*i) for a, i in zip(aussen, innen))
 
 
 def neue_groesse(wahl):
@@ -337,7 +344,7 @@ def sperre(name, wert, wahl, lage=None):
         if wert == 'game' and wahl['output'] == '1080p':
             return 'At 1080p the game chooses 1280 × 720 anyway.'
         if wert != 'game' and not paar(aus, INNEN[wert]):
-            return 'Larger than the output.' if INNEN[wert] > aus else 'Too small for 4K.'
+            return 'Larger than the output.' if INNEN[wert] > aus else 'Only with 1080p.' if kleiner(INNEN[wert]) else 'Too small for 4K.'
     hier = lage.sperre(name, wert, wahl) if lage else ''
     if name == 'frame_generation' and wert != 'off' and not hier:
         if wert == 'redstone' and wahl['fsr4'] != 'on':
@@ -414,6 +421,7 @@ def fehler(wahl, lage=None):
 PROBEN = dict(x={('1080p', '1472x828'): 29, ('1080p', '1920x1080'): 24, ('1440p', '1280x720'): 30, ('1440p', '2560x1440'): 17,
                  ('4k', '1472x828'): 24, ('4k', '1920x1080'): 20, ('4k', '2560x1440'): 15},
               s={('1440p', '1472x828'): 28, ('4k', '1472x828'): 25, ('4k', '2560x1440'): 13})
+FRUEHER_GEFAHREN = ('s', '1080p', '1120x624')       # von den kleinen Groessen nur diese, am 21. und 22.12.2026: mit Fassungen von damals hiess sie "balanced"
 
 
 def probe(wahl):
@@ -455,6 +463,8 @@ def stand(name, wert, wahl, lage=None):
         neu = dict(wahl, **{name: wert})
         if name == 'output' and neu['inner'] not in moeglich('inner', neu):      # so kaeme sie dann mit (mitziehen)
             neu['inner'] = VORGABE_INNEN[wert]
+        if (neu['console'], neu['output'], neu['inner']) == FRUEHER_GEFAHREN:
+            return OLDER, 'It ran on 21 and 22 Dec 2026 with an older build, not with this one yet.'
         if neu['output'] == '4k' or neue_groesse(neu):
             return UNTESTED, probiert(neu)
     if name == 'frame_rate' and wert != '30':

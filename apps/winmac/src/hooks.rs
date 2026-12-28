@@ -355,25 +355,45 @@ fn series_x_temporal_scale(output: &str, mode: &str, trial_1440: bool) -> Option
     }
 }
 
-/// The sizes `WINMAC_RENDER_AT` takes, all of them 16:9, and the outputs they go behind. 2560x1440 is the
-/// largest the title itself has. Told to render at 3840x2160 it stopped itself while it loaded.
-const RENDER_SIZES: [(i32, i32); 5] = [(1280, 720), (1472, 828), (1664, 936), (1920, 1080), (2560, 1440)];
+/// The sizes `WINMAC_RENDER_AT` takes, and the outputs they go behind. 2560x1440 is the largest the title itself has.
+/// Told to render at 3840x2160 it stopped itself while it loaded. From `OWN_SIZE` on they are 16:9 to the pixel, the three
+/// below it as nearly as the title's tiles of 16 allow. None of these is a multiple of 64 high: two such sizes went wrong in
+/// the original, 1536x960 with black skin and 1332x832 with coloured water, and nobody knows why.
+const RENDER_SIZES: [(i32, i32); 8] =
+    [(960, 544), (992, 560), (1120, 624), (1280, 720), (1472, 828), (1664, 936), (1920, 1080), (2560, 1440)];
 const RENDER_OUTPUTS: [(i32, i32); 3] = [(1920, 1080), (2560, 1440), (3840, 2160)];
+
+/// What the title renders at by itself for a 1080p output, as a Series S and as a Series X.
+const OWN_SIZE: (i32, i32) = (1280, 720);
 
 /// `WINMAC_RENDER_AT=<w>x<h>` (off when unset): the size the title renders at behind `WINMAC_OUTPUT`
 /// on the Series X profile's temporal path and on the Series S profile, one of `RENDER_SIZES`. The title
 /// itself takes two thirds of its output a side. Here it may be anything up to the output, as long as the
-/// upscaler makes less than three times as much a side: FSR 4 has other weights from there on.
+/// upscaler makes less than three times as much a side: FSR 4 has other weights from there on. A size below
+/// `OWN_SIZE` goes behind 1920x1080 only, twice a side at most: past that the finer textures the title asks
+/// for with it (`WINMAC_SECOND_LODBIAS`) are more than a sampler of the console's can say.
 fn render_at(output: &str, asked: &str) -> Option<RenderScale> {
     let named = |sizes: &[(i32, i32)], text: &str| sizes.iter().copied().find(|(w, h)| text.trim() == format!("{w}x{h}"));
     let (output, render) = (named(&RENDER_OUTPUTS, output)?, named(&RENDER_SIZES, asked)?);
-    (render.0 <= output.0 && output.0 < 3 * render.0).then_some(RenderScale::At { output, render })
+    let fits = if render < OWN_SIZE { output.0 <= 2 * render.0 } else { output.0 < 3 * render.0 };
+    (render.0 <= output.0 && fits).then_some(RenderScale::At { output, render })
+}
+
+/// For the log. HybridMac's window looks for these words in the program: one without them takes no size below the title's own.
+fn tell_smaller(scale: RenderScale) {
+    if matches!(scale, RenderScale::At { render, .. } if render < OWN_SIZE) {
+        tracing::info!("WINMAC_RENDER_AT: that is a smaller picture than the title's own 1280x720");
+    }
 }
 
 /// Whether `WINMAC_RENDER_AT` asks for more than the title renders at as a Series S.
 pub fn renders_larger() -> bool {
     let switch = |name: &str| std::env::var(name).unwrap_or_default();
-    matches!(render_at(&switch("WINMAC_OUTPUT"), &switch("WINMAC_RENDER_AT")), Some(RenderScale::At { render, .. }) if render > RENDER_SIZES[0])
+    larger(render_at(&switch("WINMAC_OUTPUT"), &switch("WINMAC_RENDER_AT")))
+}
+
+fn larger(scale: Option<RenderScale>) -> bool {
+    matches!(scale, Some(RenderScale::At { render, .. }) if render > OWN_SIZE)
 }
 
 pub fn render_mode(base: usize, hash: &str) {
@@ -409,6 +429,7 @@ pub fn render_mode(base: usize, hash: &str) {
         if group_matches(base, &group) && RENDER_SCALE.set(scale).is_ok() && place_group(base, &group) {
             let output = output.trim();
             tracing::info!("WINMAC_RENDER_AT={asked}: requested the {asked} to {output} FidelityFX path as a Series S");
+            tell_smaller(scale);
         }
         return;
     }
@@ -569,6 +590,7 @@ fn match_series_x(base: usize, scale: RenderScale) {
             tracing::info!("WINMAC_TEST_SERIES_X_1440=1: requested the 1472x828 to 2560x1440 FidelityFX path");
         } else if let RenderScale::At { output: (ow, oh), render: (w, h) } = scale {
             tracing::info!("WINMAC_RENDER_AT={w}x{h}: requested the {w}x{h} to {ow}x{oh} FidelityFX path");
+            tell_smaller(scale);
         } else {
             tracing::info!("WINMAC_SERIES_X_TEMPORAL=1: requested the 720p to 1080p FidelityFX path");
         }
@@ -636,7 +658,6 @@ fn a_render_size_by_hand_is_one_of_a_fixed_list() {
     for output in RENDER_OUTPUTS {
         for render in RENDER_SIZES {
             let (out, asked) = (format!("{}x{}", output.0, output.1), format!(" {}x{} ", render.0, render.1));
-            assert_eq!(render.0 * 9, render.1 * 16, "{asked} is not 16:9");
             let Some(scale) = render_at(&out, &asked) else { continue };
             pairs.push((output.1, render.1));
             assert_eq!(render_dimensions(scale, output.0, output.1), render);
@@ -649,12 +670,32 @@ fn a_render_size_by_hand_is_one_of_a_fixed_list() {
         }
     }
     let behind = |output: i32| pairs.iter().filter(|p| p.0 == output).map(|p| p.1).collect::<Vec<_>>();
-    assert_eq!(behind(1080), [720, 828, 936, 1080]);
+    assert_eq!(behind(1080), [544, 560, 624, 720, 828, 936, 1080]);
     assert_eq!(behind(1440), [720, 828, 936, 1080, 1440]);
     assert_eq!(behind(2160), [828, 936, 1080, 1440]);
-    for (output, asked) in [("1920x1080", ""), ("1920x1080", "1120x624"), ("1920x1080", "1280X720"), ("1280x720", "1280x720"), ("", "1280x720"), ("3840x2160", "3840x2160")] {
+    for (output, asked) in [("1920x1080", ""), ("1920x1080", "1024x576"), ("1920x1080", "1280X720"), ("1280x720", "1280x720"), ("", "1280x720"), ("3840x2160", "3840x2160")] {
         assert!(render_at(output, asked).is_none(), "{asked} behind {output}");
     }
+}
+
+#[test]
+fn a_smaller_render_size_is_on_the_titles_tiles_and_nearly_as_wide() {
+    let (small, rest) = RENDER_SIZES.split_at(3);
+    assert!(small.iter().all(|size| *size < OWN_SIZE) && rest[0] == OWN_SIZE);
+    assert!(rest.iter().all(|(w, h)| w * 9 == h * 16));
+    for &(w, h) in small {
+        assert!(w % 16 == 0 && h % 16 == 0 && h % 64 != 0, "{w}x{h}");
+        // Within a hundredth of 16:9, and a tile more or less in height is further from it.
+        let off = |h: i32| (w * 9 - h * 16).abs();
+        assert!(off(h) * 100 < h * 16 && off(h - 16) > off(h) && off(h + 16) > off(h), "{w}x{h}");
+    }
+}
+
+#[test]
+fn only_a_larger_render_size_than_the_titles_own_takes_more_memory() {
+    let sizes: Vec<_> = RENDER_SIZES.into_iter().filter(|(w, h)| larger(render_at("1920x1080", &format!("{w}x{h}")))).collect();
+    assert_eq!(sizes, [(1472, 828), (1664, 936), (1920, 1080)]);
+    assert!(larger(render_at("2560x1440", "2560x1440")) && !larger(render_at("2560x1440", "1280x720")) && !larger(None));
 }
 
 #[test]

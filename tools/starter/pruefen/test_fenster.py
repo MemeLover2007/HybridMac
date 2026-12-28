@@ -21,7 +21,7 @@ from bausteine import STARTER, WERKSTATT, mac_bauen, platz_bauen, programm_bauen
 from kern import fenster                                                         # noqa: E402
 from kern.lauf import WIR                                                        # noqa: E402
 from kern.optionen import AUSGABE, STANDARD                                      # noqa: E402
-from kern.orte import Orte                                                       # noqa: E402
+from kern.orte import KLEINER, Orte                                              # noqa: E402
 from kern.spiel import spielstand_ort                                            # noqa: E402
 from test_optionen import MACS, mac, redstone_ordner                             # noqa: E402
 
@@ -201,7 +201,7 @@ class Klicks(unittest.TestCase):
             w, (klick, fehler) = Path(d).resolve(), uebersetzt()
             self.assertEqual(fehler, '')
             pfade = mac_bauen(w/'mac')
-            (w/'mac/hybrid/probe.exe').write_text('exe WINMAC_CLOCK_START WINMAC_RENDER_AT path as a Series S WINMAC_FRAME_HZ_NOW WINMAC_FRAME_HZ_SHOWN WINMAC_HDR WINMAC_INPUT_FRESH')      # kennt auch die neuen Groessen, Bildraten und HDR
+            (w/'mac/hybrid/probe.exe').write_text('exe WINMAC_CLOCK_START WINMAC_RENDER_AT path as a Series S '+KLEINER+' WINMAC_FRAME_HZ_NOW WINMAC_FRAME_HZ_SHOWN WINMAC_HDR WINMAC_INPUT_FRESH')      # kennt auch die neuen Groessen, Bildraten und HDR
             alles = json.loads(pfade.read_text())
             spiel = Path(alles.pop('spiel'))/alles.pop('spiel_exe')         # das Spiel waehlt erst der Klick
             pfade.write_text(json.dumps(alles))

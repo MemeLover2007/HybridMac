@@ -25,7 +25,7 @@ use windows_sys::Win32::System::Diagnostics::Debug::{
 };
 use windows_sys::Win32::System::LibraryLoader::{
     GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
-    GetModuleFileNameW, GetModuleHandleExW,
+    GetModuleFileNameW, GetModuleHandleA, GetModuleHandleExW, GetProcAddress,
 };
 use windows_sys::Win32::System::Threading::GetCurrentThreadStackLimits;
 
@@ -217,16 +217,20 @@ pub(crate) mod x64 {
     }
 }
 
-/// Whether `pc` lies in ARM64 code: only in an ARM64EC build, where the
-/// title's x86-64 code and ours share the stacks.
-#[cfg(target_arch = "arm64ec")]
+/// Whether `pc` lies in ARM64 code, which shares the stacks with the title's x86-64 code: Wine's own in an ARM64 Wine, and ours
+/// in an ARM64EC build. Nowhere else has ntdll the function that tells.
 pub(crate) fn native_code(pc: u64) -> bool {
-    #[link(name = "ntdll", kind = "raw-dylib")]
-    unsafe extern "system" {
-        fn RtlIsEcCode(pc: u64) -> u8;
-    }
+    type IsEcCode = unsafe extern "system" fn(u64) -> u8;
+    static IS_EC_CODE: std::sync::OnceLock<Option<IsEcCode>> = std::sync::OnceLock::new();
+    let is_ec_code = IS_EC_CODE.get_or_init(|| {
+        // SAFETY: ntdll is always loaded, both names end with a NUL, and its function of this name has this signature.
+        unsafe {
+            let found = GetProcAddress(GetModuleHandleA(c"ntdll.dll".as_ptr().cast()), c"RtlIsEcCode".as_ptr().cast())?;
+            Some(std::mem::transmute::<unsafe extern "system" fn() -> isize, IsEcCode>(found))
+        }
+    });
     // SAFETY: a look at the process's map of ARM64 pages, which reaches up to `CODE_END`.
-    pc < CODE_END && unsafe { RtlIsEcCode(pc) != 0 }
+    pc < CODE_END && is_ec_code.is_some_and(|f| unsafe { f(pc) } != 0)
 }
 
 /// The CPU's brand string, e.g. `AMD Ryzen 7 5700X3D 8-Core Processor`.
@@ -422,6 +426,7 @@ pub fn report_crashes() {
         std::env::var("WINMAC_SKIP_TITLE_INT3").map(|v| skip_list(&v)).unwrap_or_default()
     });
     crate::raise_again::prepare();
+    native_code(0); // looked up now, not with a thread stopped that may hold the loader's lock
     // SAFETY: registers handlers that only read the exception they are
     // given; the title's own filter, once it sets one, takes the place of
     // ours and calls `report_unhandled` first.
@@ -1136,10 +1141,12 @@ pub(crate) fn unwind_into(context: CONTEXT, low: usize, high: usize, frames: &mu
         if rsp < low || rsp + 8 > high {
             break;
         }
+        let native = native_code(context.Rip);
+        // In ARM64 code the call before the return address: behind it may be the function's end, which is unwound another way.
+        let pc = if native && frames.len() > 1 { context.Rip - 4 } else { context.Rip };
         let mut image = 0;
-        let entry = entry_at(context.Rip, &mut image);
-        #[cfg(target_arch = "arm64ec")]
-        if entry.is_null() && native_code(context.Rip) {
+        let entry = entry_at(pc, &mut image);
+        if entry.is_null() && native {
             // ARM64 code without unwind data keeps its return address in the link register, which an
             // x86-64 `CONTEXT` holds in the first x87 register.
             // SAFETY: plain data of our copy.
@@ -1166,7 +1173,7 @@ pub(crate) fn unwind_into(context: CONTEXT, low: usize, high: usize, frames: &mu
                 RtlVirtualUnwind(
                     UNW_FLAG_NHANDLER,
                     image,
-                    context.Rip,
+                    pc,
                     entry,
                     context,
                     &mut data,
@@ -1193,7 +1200,6 @@ fn frame_register_inside(
     high: usize,
 ) -> bool {
     // ARM64 code: the frame pointer is x29, which the context holds as rbp.
-    #[cfg(target_arch = "arm64ec")]
     if native_code(context.Rip) {
         return (low..high).contains(&(context.Rbp as usize));
     }
@@ -1417,6 +1423,45 @@ mod tests {
         assert_eq!(frames, [CODE_END, words[0], words[1], words[2], words[3]]);
     }
 
+    /// The system calls the title back (here `qsort` its comparison): the walk goes on behind the system's own code, which in an
+    /// ARM64 Wine is ARM64 code.
+    #[test]
+    fn a_walk_goes_on_behind_the_systems_code() {
+        use std::ffi::{c_int, c_void};
+        type Compare = unsafe extern "C" fn(*const c_void, *const c_void) -> c_int;
+        unsafe extern "C" {
+            fn qsort(base: *mut c_void, count: usize, size: usize, compare: Compare);
+        }
+        static FRAMES: std::sync::Mutex<Vec<u64>> = std::sync::Mutex::new(Vec::new());
+        #[inline(never)]
+        unsafe extern "C" fn compare(a: *const c_void, b: *const c_void) -> c_int {
+            // SAFETY: a zeroed CONTEXT is valid, and the call writes ours.
+            let mut context = Aligned16(unsafe { std::mem::zeroed() });
+            // SAFETY: as above.
+            unsafe { RtlCaptureContext(&mut context.0) };
+            *FRAMES.lock().unwrap() = unwind(context.0);
+            // SAFETY: two of the numbers sorted below.
+            unsafe { a.cast::<i32>().read().cmp(&b.cast::<i32>().read()) as c_int }
+        }
+        #[inline(never)]
+        fn sorts(numbers: &mut [i32]) {
+            // SAFETY: the numbers, how many, the size of one, and a function that compares two.
+            unsafe { qsort(numbers.as_mut_ptr().cast(), numbers.len(), 4, compare) };
+            std::hint::black_box(numbers);
+        }
+        let mut numbers = [3, 1, 2];
+        sorts(&mut numbers);
+        assert_eq!(numbers, [1, 2, 3]);
+        let frames = std::mem::take(&mut *FRAMES.lock().unwrap());
+        let said: Vec<String> = frames.iter().map(|&pc| locate(pc as usize)).collect();
+        let starts: Vec<Option<u64>> = frames.iter().map(|&pc| entry_start_at(pc)).collect();
+        let at = |function: usize| starts.iter().position(|&s| s.is_some() && s == entry_start_at(function as u64));
+        let (inner, outer) = (at(compare as *const () as usize), at(sorts as *const () as usize));
+        assert_eq!(inner, Some(0), "{said:?}");
+        assert!(outer.is_some_and(|i| i > 1), "{said:?}");
+        assert!(said[1..outer.unwrap()].iter().all(|f| !f.starts_with("winmac_loader-")), "{said:?}");
+    }
+
     #[test]
     fn unwinds_like_the_system_walk() {
         // Asking the system's own walk whether the stack looks right is not
@@ -1445,6 +1490,9 @@ mod tests {
         distinct.sort_unstable();
         distinct.dedup();
         assert_eq!(distinct.len(), helpers.len(), "repeated: {frames:?}");
+        // The ARM64 Wine's walk begins with a frame of its own.
+        let ours = |f: &usize| entry_start_at(*f as u64) == entry_start_at(capture_frames as *const () as u64);
+        let walked = &walked[walked.iter().position(ours).unwrap_or(walked.len())..];
         // Where the system's walk does return frames, it must still agree with
         // ours: frame 0 differs (both are in `capture_frames`, at different
         // call sites), and the callers above are the same.

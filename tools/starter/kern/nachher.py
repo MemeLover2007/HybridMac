@@ -19,7 +19,7 @@ JEDER = re.compile(rb'(?m)^GPUCLOCK \w (\d+) \d+ [1-9]')          # jeder Auftra
 KEIN_HDR = re.compile(rb'(?m)^winmac_metal: HDR: off, (.+)$')
 REDSTONE = b'winmac_metal: first Redstone '       # so beginnt die Zeile der Bruecke, wenn das erste Zwischenbild von AMDs Verfahren fertig ist
 KEINES = re.compile(rb'(?m)^winmac_metal: frame generation makes no frame: (.+)$')
-AUFTRAG = re.compile(rb'(?m)^GPUCLOCK (\w) \d+ \d+ (\d+) (\d+) \d+ 1$')
+AUFTRAG = re.compile(rb'(?m)^GPUCLOCK (?:(\w) \d+ \d+ (\d+) (\d+) \d+ 1|mfx \d+ \d+ (\d+) (\d+) \d+)$')       # mfx: MetalFX' Hochrechnen, Arbeit der Karte, aber fuer JEDER kein Auftrag
 FENSTER, VORRAT = 10*10**9, 256
 HEISS = 2       # so sagt macOS, dass es den Mac bremst (thermal in ram.tsv: 0 alles gut, 1 warm)
 
@@ -56,7 +56,7 @@ def auftraege(protokoll):
         with mmap.mmap(h.fileno(), 0, access=mmap.ACCESS_READ) as m:
             vorrat = []
             for x in AUFTRAG.finditer(m):
-                a = int(x[2]), int(x[3]), x[1] == b'p'
+                a = int(x[2] or x[4]), int(x[3] or x[5]), x[1] == b'p'
                 if a[1] > a[0] > 0:
                     if len(vorrat) < VORRAT:
                         heapq.heappush(vorrat, a)

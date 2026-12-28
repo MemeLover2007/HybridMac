@@ -23,6 +23,7 @@ trap 'rm -f "$tmp/check.m" "$tmp/check"; rmdir "$tmp"' EXIT
 typedef unsigned long long u64;
 static double now = 1000;
 static double tl_now(void) { return now; }
+static u64 now_ns(void) { return (u64)(now * 1e9); }
 @interface Event : NSObject { @public u64 value; } @end
 @implementation Event - (uint64_t)signaledValue { return value; } @end
 static id<MTLSharedEvent> nq_vor, nq_nach, m4_pres_done_event;
@@ -51,6 +52,7 @@ OBJC
     cat "$root/tools/metal/bridge/marks-after-error.h"
     sed -n '/^\/\/ ---- begin zeittafel/,/^\/\/ ---- end zeittafel/p' "$bridge"
     sed -n '/^static void tm_zeit(/,/^}/p' "$bridge"
+    sed -n '/^static void tm_mfx(/,/^}/p' "$bridge"
     sed -n '/^static void hf_sag(.*)  *\/\/ past/,/^}/p' "$bridge"
     sed -n '/^#define M4_PROF_PASS_MAX_PIPES/p; /^struct m4_prof_pass {/,/^};/p' "$bridge"
     sed -n '/^\/\/ ---- begin marken/,/^\/\/ ---- end marken/p' "$bridge"
@@ -223,6 +225,15 @@ static void orders(void)
     tm_zeit('p', 7, 1, 2, 3, 4000000000ull, 0, nil);
     assert(!strcmp(said, "GPUCLOCK 4 7 1 2000000000 3000000000 4000000000 1\nGPUCLOCK 4 7 1 2000000000 3000000000 4000000000 0 3\n"
                          "GPUCLOCK p 7 1 2000000000 3000000000 4000000000 0 0\nGPUCLOCK p 7 1 2000000000 3000000000 4000000000 0 0\n"));
+    // MetalFX' own order: work of the chip, but in a line that no launcher takes for an order of the picture (a kind of three letters, a word less). Without times there is none.
+    said[0] = 0;
+    const double then = now;
+    now = 4;
+    tm_mfx(7, 1, 2, 3);
+    tm_mfx(7, 1, 0, 3);
+    tm_mfx(7, 1, 3, 3);
+    assert(!strcmp(said, "GPUCLOCK mfx 7 1 2000000000 3000000000 4000000000\n"));
+    now = then;
 
     // The brake: no error at all, one order stays open.
     fresh();

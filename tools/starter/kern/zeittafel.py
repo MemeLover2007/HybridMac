@@ -163,7 +163,7 @@ def text(t, s):
         z.append('The passes below take %.1f ms a frame.' % t['summe_ms'])
     else:
         z.append('The graphics chip is busy for %.1f ms a frame. The passes below are %.1f ms, %d %% of that%s.' % (
-            t['voll_ms'], t['summe_ms'], hat, '. It is more than all, because two queues run side by side' if hat > 100 else ', the rest is the time between them and showing the picture'))
+            t['voll_ms'], t['summe_ms'], hat, '. It is more than all, because two queues run side by side' if hat > 100 else ', the rest is the time between them%s and showing the picture' % (', MetalFX'*(s.get('upscaler') == 'MetalFX'))))
     z.append('By kind: '+', '.join('%s %.1f' % (ART[a], ms) for a, ms in t['arten'].items())+' ms.')
     if t['fehlen'] or t['ohne']:
         z.append('Without a time: %d passes and %d orders.' % (t['fehlen'], t['ohne']))

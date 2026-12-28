@@ -82,7 +82,9 @@ class Vergleich:
 class Auftraege:
     """Rechnet aus den GPUCLOCK-Zeilen je Bild: Abstand zum vorigen, wie lange die Grafikkarte dabei gerechnet und wie lange sie
     auf neue Arbeit gewartet hat. Die Zeilen kommen fast in der Reihenfolge ihres Endes, darum rechnet es drei Bilder verzoegert.
-    Ein Bild ist nur ein echtes (p). Erzeugte (g, Frame generation) zaehlt es daneben, ihre Rechenzeit gehoert zum naechsten echten."""
+    Ein Bild ist nur ein echtes (p). Erzeugte (g, Frame generation) zaehlt es daneben, ihre Rechenzeit gehoert zum naechsten echten. MetalFX' Hochrechnen (mfx) ist Arbeit wie jede
+    andere, zaehlt aber nicht zu den Auftraegen eines Bildes: An ihrer Zahl haengt, was die Welt ist und was ein Menue (wache.WELT). Protokolle bis 2026-12-28-6 haben keine Zeile
+    davon, dort sieht die Karte mit MetalFX etwas weniger beschaeftigt aus, als sie war."""
 
     def __init__(self):
         self.offen, self.enden, self.bilder, self.erzeugt = [], collections.deque(), [], []
@@ -102,6 +104,13 @@ class Auftraege:
             self.zwischen(z)
             return
         w = z.split()
+        if len(w) == 7 and w[1] == b'mfx':
+            with contextlib.suppress(ValueError):
+                bild, gab, an, aus = map(int, w[2:6])
+                if 0 < an <= aus:
+                    self.letzte.append(('mfx', bild, gab, an, aus, 1))
+                    self.offen.append((an, aus))
+            return
         if len(w) not in (8, 9):        # 9: Hinter der 0 eines Fehlers steht noch der Grund (0: nicht gesagt)
             return
         art = w[1]

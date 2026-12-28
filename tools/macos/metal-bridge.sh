@@ -2252,6 +2252,13 @@ static void tm_zeit(char art, u64 bild, u64 abgabe, double von, double bis, u64 
     if (!gut) snprintf(grund, sizeof grund, "0 %ld", er_code(fehler));
     fprintf(stderr, "GPUCLOCK %c %llu %llu %llu %llu %llu %s\n", art, (unsigned long long)bild, (unsigned long long)abgabe, (unsigned long long)(von * 1e9), (unsigned long long)(bis * 1e9), (unsigned long long)gesehen, grund);
 }
+// MetalFX making the title's picture larger is an order of its own on the old queue. The chip works on it, 0.6 to 2.3 ms a picture, and without a line that passed for time with nothing to do.
+// The line is of a kind of its own: the launcher tells a picture of the world from one of a menu by how many orders the others make (wache.py, WELT), so this one must not add to them. A
+// launcher from before it leaves it out as well: no single letter behind GPUCLOCK, and a word less than the others.
+static void tm_mfx(u64 bild, u64 abgabe, double von, double bis)
+{
+    if (von > 0 && bis > von) fprintf(stderr, "GPUCLOCK mfx %llu %llu %llu %llu %llu\n", (unsigned long long)bild, (unsigned long long)abgabe, (unsigned long long)(von * 1e9), (unsigned long long)(bis * 1e9), (unsigned long long)now_ns());
+}
 // An order on the old Metal 3 queue, timed and watched like those of Metal 4: without it a picture that goes this way (the counter in the
 // picture, the settings menu, frame generation) was missing in every frame rate, and the emergency brake did not hear of its errors.
 // `art` p: a picture of the title, g: one that frame generation made between two of them, k: what was done for one that was then not made. `wartet`: the value of m4_handoff_event it waits for, 0: none.
@@ -17068,7 +17075,7 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
                                 [mfx_cb encodeWaitForEvent:m4_handoff_event value:wait_v];
                                 [mfx_temporal encodeToCommandBuffer:mfx_cb];
                                 m4_finish_m3_handoff(mfx_cb);
-                                const u64 zt_nr = zt_neu('m', 2, last_serial + 1, (struct zt_warten){0}, 0);
+                                const u64 zt_nr = zt_neu('m', 2, last_serial + 1, (struct zt_warten){0}, 0), tm_n = atomic_load_explicit(&tm_bild, memory_order_relaxed), tm_ab = now_ns();
                                 [mfx_cb addCompletedHandler:^(id<MTLCommandBuffer> done) { WM_X86_ORDER
                                     m4_cb_inflight_dec();
                                     const double von = done.GPUStartTime, bis = done.GPUEndTime;
@@ -17079,6 +17086,7 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
                                     } else {
                                         zt_ende(zt_nr, von, bis, nil);
                                         sp_order('m', 0, von, bis, 1);
+                                        tm_mfx(tm_n, tm_ab, von, bis);
                                         if (gpu_word && done.status == MTLCommandBufferStatusCompleted && bis > von && (bis - von) < 60.0)
                                             atomic_fetch_add(gpu_word, (u64)((bis - von) * 1e9));
                                     }
@@ -17245,7 +17253,7 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
                             [mfx_cb encodeWaitForEvent:m4_handoff_event value:wait_v];
                             [mfx_spatial encodeToCommandBuffer:mfx_cb];
                             m4_finish_m3_handoff(mfx_cb);
-                            const u64 zt_nr = zt_neu('m', 2, last_serial + 1, (struct zt_warten){0}, 0);
+                            const u64 zt_nr = zt_neu('m', 2, last_serial + 1, (struct zt_warten){0}, 0), tm_n = atomic_load_explicit(&tm_bild, memory_order_relaxed), tm_ab = now_ns();
                             [mfx_cb addCompletedHandler:^(id<MTLCommandBuffer> done) { WM_X86_ORDER
                                 m4_cb_inflight_dec();
                                 const double von = done.GPUStartTime, bis = done.GPUEndTime;
@@ -17256,6 +17264,7 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
                                 } else {
                                     zt_ende(zt_nr, von, bis, nil);
                                     sp_order('m', 0, von, bis, 1);
+                                    tm_mfx(tm_n, tm_ab, von, bis);
                                     if (gpu_word && done.status == MTLCommandBufferStatusCompleted && bis > von && (bis - von) < 60.0)
                                         atomic_fetch_add(gpu_word, (u64)((bis - von) * 1e9));
                                 }

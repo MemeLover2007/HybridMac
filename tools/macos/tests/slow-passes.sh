@@ -229,6 +229,7 @@ for times in 0 1 3 5; do WINMAC_M4_SLOW_PASSES=$times "$tmp/check"; done
 # In the bridge: every order that has ended is counted, the upscaling's own too, the submission asks, and marks that are there for this alone are not looked at for anything else.
 sed -n '/^static void tm_zeit(/,/^}/p' "$bridge" | grep -q '^    sp_order(art, bild, von, bis, gut);'
 [ "$(grep -c "sp_order('m', 0, von, bis, 1);" "$bridge")" = "$(grep -c "zt_neu('m'" "$bridge")" ]
+[ "$(grep -c "tm_mfx(tm_n, tm_ab, von, bis);" "$bridge")" = "$(grep -c "zt_neu('m'" "$bridge")" ]
 grep -q 'int prof_mode = sp_now(atomic_load_explicit(&tm_bild, memory_order_relaxed), pt_modus(mk_now(now_ns())));' "$bridge"
 [ "$(grep -c 'm4_prof_slots\[i\].sp_how = sp_how;' "$bridge")" = 1 ]
 sed -n '/^static void m4_prof_finish(/,/^}/p' "$bridge" | grep -q '    if (s->sp_only || (!m4_prof_log() && cb_gpu_ms < pt_langsam_ms(slot))) { m4_prof_frei(s); return; }'

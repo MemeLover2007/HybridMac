@@ -1244,6 +1244,34 @@ class Benchmark(MitLauf):
             self.assertIn('limited by: '+soll, '\n'.join(bericht.eckdaten(s)))
             self.assertIn('Limited by the screen, with frame generation.' if da else 'Limited by the processor.', self.auswerten(p))
 
+    def test_metalfx_ist_arbeit(self):
+        """Hochrechnen mit MetalFX hat eine eigene Zeile. Seine Zeit zaehlt als Arbeit der Karte, aber nicht als Auftrag des Bildes: Sonst waere ein Menue mit sechs die Welt. Das Muster
+        kommt aus dem Quelltext der Bruecke."""
+        muster = re.search(r'"(GPUCLOCK mfx [^"]*)\\n"', (HIER.parents[2]/'tools/macos/metal-bridge.sh').read_text(encoding='utf-8'))[1]
+        def mit(run):
+            """Vor jedem echten Bild 2 ms Hochrechnen, in der Zeit, in der sonst nichts lief"""
+            neu = []
+            for z in (run/'Spiel.log').read_text().splitlines(True):
+                w = z.split()
+                if w[:2] == ['GPUCLOCK', 'p']:
+                    ab = int(erster[3])+10**5            # gleich nachdem der erste Auftrag des Bildes abgegeben war
+                    neu.append(re.sub('%llu', '%d', muster) % (int(w[2]), ab, ab+10**5, ab+21*10**5, ab+3*10**6)+'\n')
+                erster = w if w[0] == 'GPUCLOCK' and w[1] == '4' else ['']*9
+                neu.append(z)
+            (run/'Spiel.log').write_text(''.join(neu))
+            return run
+        zahlen = []
+        for nr, (menge, dazu) in enumerate(((6, False), (6, True), (5, False), (5, True))):
+            run = self.lauf(bilder=2500, jedes=50.1, leer=.3, menge=menge, name='20261224-10000%d-000001_Hybrid_1' % nr)
+            run = mit(run) if dazu else run
+            s = protokoll.lesen(Path(protokoll.packen(run, self.orte)['path']))[0]
+            zahlen.append((s['performance'], nachher.bildrate(run/'Spiel.log'), len(list(nachher.auftraege(run/'Spiel.log')))))
+        ohne, dazu, *menue = zahlen
+        self.assertEqual((ohne[1], ohne[0]['average_fps'], menue[0][0], menue[0][1]), (dazu[1], dazu[0]['average_fps'], menue[1][0], menue[1][1]))
+        self.assertEqual(menue[1][:2], ({}, {}))                 # sechs Auftraege und MetalFX: ein Menue
+        self.assertAlmostEqual(dazu[0]['gpu_busy_pct']-ohne[0]['gpu_busy_pct'], 100*2/50.1, 1)
+        self.assertEqual(dazu[2]-ohne[2], 2500)
+
     def test_alte_logs_sind_30(self):
         for wahl, soll in (({}, 30), (dict(frame_rate='30'), 30), (dict(frame_rate='40'), 40), (dict(frame_rate='60'), 60), (dict(frame_rate='max'), None),
                            (dict(frame_rate='60', version='original'), 30)):       # das Original hat die Einstellung nicht

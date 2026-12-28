@@ -3077,7 +3077,7 @@ impl Recording {
     /// Metal staging buffers for a triangle-list draw of `rects * 6` vertices from 0.
     fn bind_draw_rects(&mut self, expand: Option<(u32, u32)>) -> Option<&'static crate::pipeline::metal::MetalPipeline> {
         let p = crate::pipeline::metal_pipeline(self.pipeline as This).filter(|p| !p.compute)?;
-        if given::on() && p.layout.stages.iter().any(|s| s.memory.is_some()) {
+        if given::on() && p.finds_memory {
             // None has so far.
             given::distrust("a drawing program that finds memory through the page table", 0);
         }
@@ -3916,7 +3916,7 @@ extern "system" fn dispatch_mesh_x(this: This, x: u32, _flags: u64, _indirect: u
 /// `WINMAC_M4_VIS_ALIAS=3`: [`crate::metal::Stream::ANY_MEMORY`] for a dispatch of `p`, if its program finds title memory
 /// through the page table.
 fn any_memory(p: &crate::pipeline::metal::MetalPipeline) -> u64 {
-    if !given::on() || p.layout.stages.iter().all(|s| s.memory.is_none()) {
+    if !given::on() || !p.finds_memory {
         return 0;
     }
     given::count_anywhere();

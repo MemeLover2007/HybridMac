@@ -429,7 +429,7 @@ VERSUCHE = {
                 'each. So the speed changes every 30 seconds, and a dropout can still end the game: save more often. If ray tracing goes off after a dropout, start the game again, the comparison has ended then. '
                 'About 25 minutes in the city help us most, then send us the log', None),
     'overlap': ({'WINMAC_M4_TURNS': '0'}, 'the graphics chip gets the work with ray tracing before it is done with what comes before it, as up to version 2026-12-28-4',
-                'nothing, it saves about 0.5 to 1 ms a frame'),
+                'nothing, it saves about 1 ms a frame'),
     'wait': ({'WINMAC_DRAIN_BEFORE': WARTEN}, 'twice a frame the processor waits until the graphics chip has done everything it was given so far', 'about 1 ms a frame'),
     'no-wait': ({'WINMAC_DRAIN_BEFORE': ABGEBEN}, 'the processor does not wait for the graphics chip twice a frame', 'nothing, it saves about 1 ms a frame'),
     # Mit WINMAC_M4_HANDOFF_GATE=2 haelt die Bruecke zurueck, was danach kommt, statt dass die Karte wartet. Die Kosten sind gerechnet: zwei Uebergaben mehr je Bild

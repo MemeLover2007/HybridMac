@@ -1048,6 +1048,7 @@ static os_unfair_lock m4_nursery_lock = OS_UNFAIR_LOCK_INIT;
 static _Atomic int m4_nursery_on, m4_nursery_pending;
 static NSMutableSet *m4_bulk_add, *m4_bulk_rem;
 static void res_kick(void);
+#include "error-reason.h"
 // ---- begin haenger_kopf.inc.m (agenten/haenger/abhilfe/haenger.py) ----
 // Two runs ended with the GPU at 100 % for 30 s and no frame. S19-01 (23 December) is explained: the process had been stopped for 2 s, macOS had taken memory back, and work was submitted before
 // the answer to the next request was there (macOS wrote a report of a page fault). SM4 (24 December) is NOT explained: no error, no report, the memory was there. WINMAC_M4_RESID_WARTEN is against
@@ -1264,7 +1265,7 @@ static int hf_neu(char art, int schlange, u64 serie, int bb, uint32_t ring, u64 
 static _Atomic u64 hf_gut, hf_gut_ns;               // the highest number of the main queue that finished without an error, and when
 // The GPU has reported an error: bit 4 asks for the memory again, and the emergency brake counts from the first one on.
 static _Atomic u64 hf_fehler_ns, hf_fehler_serie;
-static _Atomic long hf_fehler_code;
+static _Atomic long hf_fehler_code, hf_fehler_grund;    // the code of a Metal 4 queue says "timeout" for almost everything; why is in error-reason.h
 // Orders of the main queue that came back with an error, one after the other and with none in between that was done. Only those handed over after the first error was reported (hf_fehler_ab) count: what
 // was on its way by then may fall with it. On an M1 Max macOS had stopped two orders within a fifth of a second. From then on it ran nothing more of this queue: 981 orders in ten seconds, each with the
 // code of a timeout, as the first one had. Their times do not tell them apart: they are 0, and those of the first two were garbage. An order of the older queue beside it had still run after the second one.
@@ -1298,6 +1299,7 @@ static void hf_fehler(u64 serie, NSError *e)        // e: nil for one that is on
         atomic_store(&hf_fehler_ab, atomic_load(&hf_nr));
         atomic_store_explicit(&hf_fehler_serie, serie, memory_order_relaxed);
         atomic_store_explicit(&hf_fehler_code, code, memory_order_relaxed);
+        atomic_store_explicit(&hf_fehler_grund, er_code(e), memory_order_relaxed);
         atomic_store_explicit(&hf_fehler_ns, now_ns(), memory_order_release);
     }
     hw_hoch(&hf_fehler_bis, atomic_load(&hf_nr));
@@ -1959,7 +1961,7 @@ static id<MTLSharedEvent> m4_pres_done_event;
 // The kinds are those of the GPUCLOCK lines: 4 the last part of a submission, i a part before it, b a block of ray tracing structures, p a picture, g one that frame generation made; m is MetalFX.
 enum { ZT_ZEILEN = 128, ZT_ZEIGEN = 20, ZT_DANACH = 10, ZT_FEHLER = 4 };
 struct zt_warten { u64 naht, anzeige, alt; };       // a value of the other queue's event, a present, a value of the Metal 3 queue. 0: no new wait
-struct zt_zeile { u64 nr, serie, meldet; struct zt_warten w; double ab, von, bis; long fehler; int schlange, offen, ohne_ende; char art; };
+struct zt_zeile { u64 nr, serie, meldet; struct zt_warten w; double ab, von, bis; long fehler, grund; int schlange, offen, ohne_ende; char art; };
 struct zt_bild { struct zt_zeile z[ZT_ZEILEN]; int n, ohne; double null; };
 static struct zt_zeile zt_tab[ZT_ZEILEN];
 static _Atomic u64 zt_nr, zt_stand[ZT_ZEILEN];      // of each line: its number twice, and 1 more while the order is open. 0: never used, 1: somebody writes to it, and nobody else does
@@ -2051,8 +2053,8 @@ static void zt_tafel(struct zt_bild *b)
             hf_sag("[winmac-hang]    not finished, handed over %9.2f  %-6s %11llu  %c  open%s\n", (z->ab - b->null) * 1e3, zt_schlange(z->schlange), (unsigned long long)z->serie, z->art, dazu);
             continue;
         }
-        char wie[80] = "ok";
-        if (z->fehler) snprintf(wie, sizeof wie, "ERROR %ld%s", z->fehler, z->ohne_ende ? ", its end is not known: reported then" : "");
+        char wie[80 + ER_TEXT] = "ok", grund[ER_TEXT];
+        if (z->fehler) snprintf(wie, sizeof wie, "ERROR %ld%s%s", z->fehler, er_text(z->grund, grund), z->ohne_ende ? ", its end is not known: reported then" : "");
         if (!zt_zeiten(z)) {
             if (zeigen) hf_sag("[winmac-hang]    no times from the GPU, handed over %.2f  %-6s %llu  %c  %s%s\n", (z->ab - b->null) * 1e3, zt_schlange(z->schlange), (unsigned long long)z->serie, z->art, wie, dazu);
             continue;
@@ -2083,13 +2085,15 @@ static void zt_kopf(const struct zt_bild *b, u64 nr, double jetzt)
         if (z->schlange == a->schlange && z->nr < a->nr && (!vor || z->nr > vor->nr)) vor = z;
         if (zt_zeiten(z) && z->von <= a->von && z->bis > bis) bis = z->bis;
     }
-    if (da && a->ohne_ende) hf_sag("[winmac-hang] order of submission %llu (%s queue, kind %c) ended with error %ld: it began on the GPU %.2f ms after it was handed over and was reported %.2f ms later; "
+    char grund[ER_TEXT];
+    er_text(a->grund, grund);
+    if (da && a->ohne_ende) hf_sag("[winmac-hang] order of submission %llu (%s queue, kind %c) ended with error %ld%s: it began on the GPU %.2f ms after it was handed over and was reported %.2f ms later; "
                                    "the GPU did not say when it ended\n",
-                                   (unsigned long long)a->serie, zt_schlange(a->schlange), a->art, a->fehler, (a->von - a->ab) * 1e3, (a->bis - a->von) * 1e3);
-    else if (da) hf_sag("[winmac-hang] order of submission %llu (%s queue, kind %c) ended with error %ld: it began on the GPU %.2f ms after it was handed over and ended %.2f ms later; reported %.2f ms after that\n",
-                   (unsigned long long)a->serie, zt_schlange(a->schlange), a->art, a->fehler, (a->von - a->ab) * 1e3, (a->bis - a->von) * 1e3, (jetzt - a->bis) * 1e3);
-    else hf_sag("[winmac-hang] order of submission %llu (%s queue, kind %c) ended with error %ld: the GPU gave no times for it; it was handed over %.2f ms ago\n",
-                (unsigned long long)a->serie, zt_schlange(a->schlange), a->art, a->fehler, (jetzt - a->ab) * 1e3);
+                                   (unsigned long long)a->serie, zt_schlange(a->schlange), a->art, a->fehler, grund, (a->von - a->ab) * 1e3, (a->bis - a->von) * 1e3);
+    else if (da) hf_sag("[winmac-hang] order of submission %llu (%s queue, kind %c) ended with error %ld%s: it began on the GPU %.2f ms after it was handed over and ended %.2f ms later; reported %.2f ms after that\n",
+                   (unsigned long long)a->serie, zt_schlange(a->schlange), a->art, a->fehler, grund, (a->von - a->ab) * 1e3, (a->bis - a->von) * 1e3, (jetzt - a->bis) * 1e3);
+    else hf_sag("[winmac-hang] order of submission %llu (%s queue, kind %c) ended with error %ld%s: the GPU gave no times for it; it was handed over %.2f ms ago\n",
+                (unsigned long long)a->serie, zt_schlange(a->schlange), a->art, a->fehler, grund, (jetzt - a->ab) * 1e3);
     if (da && vor && a->schlange < 2) {              // "other" is more than one queue
         if (!zt_zeiten(vor)) hf_sag("[winmac-hang]   the order before it on this queue (submission %llu) %s\n", (unsigned long long)vor->serie, vor->offen ? "is not finished" : "has no times from the GPU");
         else hf_sag("[winmac-hang]   the order before it on this queue (submission %llu) ended %.2f ms %s\n", (unsigned long long)vor->serie, fabs(a->von - vor->bis) * 1e3,
@@ -2144,7 +2148,7 @@ static void zt_ende(u64 nr, double von, double bis, NSError *e)
     double ab = 0;
     if (zt_nimm(stand, 2 * nr + 1)) {                // else a newer one has its line
         ab = z->ab;
-        z->von = von; z->bis = zt_ende_um(von, bis, jetzt); z->fehler = e ? (e.code ? (long)e.code : -1) : 0;
+        z->von = von; z->bis = zt_ende_um(von, bis, jetzt); z->fehler = e ? (e.code ? (long)e.code : -1) : 0; z->grund = er_code(e);
         z->ohne_ende = z->bis != bis;
         atomic_store_explicit(stand, 2 * nr, memory_order_release);
     }
@@ -2165,12 +2169,15 @@ static void zt_bremse(void)
 static _Atomic u64 tm_bild;
 static void wk_report(char kind, u64 frame, double end, u64 seen);       // wake.h
 static void al_pair_over(char art, u64 count, double from, double to, int well);        // anti-lag-glue.h
-static void tm_zeit(char art, u64 bild, u64 abgabe, double von, double bis, u64 gesehen, int gut)
+// `fehler`: nil for an order that was done. One that was not has the reason behind the 0, as a number of its own (error-reason.h; 0: not said).
+static void tm_zeit(char art, u64 bild, u64 abgabe, double von, double bis, u64 gesehen, int gut, NSError *fehler)
 {
     bis = zt_ende_um(von, bis, gesehen / 1e9);
     wk_report(art, bild, bis, gesehen);
     if (art == 'g' || art == 'k' || art == 'p') al_pair_over(art, bild, von, bis, gut);
-    fprintf(stderr, "GPUCLOCK %c %llu %llu %llu %llu %llu %d\n", art, (unsigned long long)bild, (unsigned long long)abgabe, (unsigned long long)(von * 1e9), (unsigned long long)(bis * 1e9), (unsigned long long)gesehen, gut);
+    char grund[24] = "1";
+    if (!gut) snprintf(grund, sizeof grund, "0 %ld", er_code(fehler));
+    fprintf(stderr, "GPUCLOCK %c %llu %llu %llu %llu %llu %s\n", art, (unsigned long long)bild, (unsigned long long)abgabe, (unsigned long long)(von * 1e9), (unsigned long long)(bis * 1e9), (unsigned long long)gesehen, grund);
 }
 // An order on the old Metal 3 queue, timed and watched like those of Metal 4: without it a picture that goes this way (the counter in the
 // picture, the settings menu, frame generation) was missing in every frame rate, and the emergency brake did not hear of its errors.
@@ -2184,7 +2191,7 @@ static void tm_alt(id<MTLCommandBuffer> cb, char art, u64 serie)
         const int gut = done.status != MTLCommandBufferStatusError;
         const double von = done.GPUStartTime, bis = done.GPUEndTime;
         NSError *const fehler = gut ? nil : done.error;
-        tm_zeit(art, bild, abgabe, von, bis, now_ns(), gut);
+        tm_zeit(art, bild, abgabe, von, bis, now_ns(), gut, fehler);
         hf_ende(platz, gut);
         if (!gut) hf_fehler(serie, fehler);
         zt_ende(zt_nr, von, bis, fehler);
@@ -4983,8 +4990,8 @@ static void fg_count(id<MTLCommandBuffer> cb, int made, NSMutableArray *keep)
             atomic_store(&erh_fg_anew, 1);           // what it leaves is no history to go on from
             static _Atomic u64 fgsaid;
             if (atomic_fetch_add(&fgsaid, 1) < 4)
-                fprintf(stderr, "winmac_metal: fg interp command buffer failed: code %ld, %s\n",
-                        (long)done.error.code, done.error.localizedDescription.UTF8String ?: "?");
+                fprintf(stderr, "winmac_metal: fg interp command buffer failed: code %ld, %s%s\n",
+                        (long)done.error.code, done.error.localizedDescription.UTF8String ?: "?", er_whole(done.error, (char[ER_TEXT]){0}));
         } else if (done.status == MTLCommandBufferStatusCompleted && done.GPUEndTime > done.GPUStartTime && done.GPUEndTime - done.GPUStartTime < 60.0) {
             const double took = done.GPUEndTime - done.GPUStartTime;
             if (gpu_word) atomic_fetch_add(gpu_word, (u64)(took * 1e9));
@@ -6622,7 +6629,7 @@ static int m4_present_native_impl(id<MTLTexture> target, id<MTLTexture> plane, i
     [co addFeedbackHandler:^(id<MTL4CommitFeedback> fb) { WM_X86_ORDER
         const double zt_von = fb.GPUStartTime, zt_bis = fb.GPUEndTime;
         NSError *const zt_fehler = fb.error;
-        tm_zeit('p', tm_n, tm_ab, zt_von, zt_bis, now_ns(), !zt_fehler);
+        tm_zeit('p', tm_n, tm_ab, zt_von, zt_bis, now_ns(), !zt_fehler, zt_fehler);
         m4_return_pair(al, cb);
         const double pres_hdl_t = tl_now();
         hf_ende(hf_platz, !zt_fehler);
@@ -6655,8 +6662,8 @@ static int m4_present_native_impl(id<MTLTexture> target, id<MTLTexture> plane, i
                 fprintf(stderr, "winmac_metal: direct MTL4FX spatial present disabled after a present error\n");
             static _Atomic u64 m4_psaid;
             if (atomic_fetch_add(&m4_psaid, 1) < 4)
-                fprintf(stderr, "winmac_metal: MTL4 present failed: code %ld, %s\n",
-                        (long)fb.error.code, fb.error.localizedDescription.UTF8String ?: "?");
+                fprintf(stderr, "winmac_metal: MTL4 present failed: code %ld, %s%s\n",
+                        (long)fb.error.code, fb.error.localizedDescription.UTF8String ?: "?", er_whole(fb.error, (char[ER_TEXT]){0}));
         } else if (lv_out) {
             const uint8_t *px = lv_out.contents;
             u64 sum = 0;
@@ -7409,8 +7416,8 @@ static NTSTATUS present(void *p)
                     fprintf(stderr, "winmac_metal: direct spatial input disabled after a present error\n");
                 static _Atomic u64 psaid;
                 if (atomic_fetch_add(&psaid, 1) < 4)
-                    fprintf(stderr, "winmac_metal: present command buffer failed: code %ld, %s\n",
-                            (long)done.error.code, done.error.localizedDescription.UTF8String ?: "?");
+                    fprintf(stderr, "winmac_metal: present command buffer failed: code %ld, %s%s\n",
+                            (long)done.error.code, done.error.localizedDescription.UTF8String ?: "?", er_whole(done.error, (char[ER_TEXT]){0}));
             }
             const int gut = done.status != MTLCommandBufferStatusError;
             pres_fertig(gut ? done.GPUStartTime : 0, gut ? done.GPUEndTime : 0);
@@ -9971,8 +9978,8 @@ static void report_error(id<MTLCommandBuffer> done, u64 serial, NSDictionary<NSS
         return;
     }
     say_memory("a GPU error");
-    fprintf(stderr, "winmac_metal: command buffer %llu failed: code %ld, %s\n", serial, (long)e.code,
-            e.localizedDescription.UTF8String ?: "?");
+    fprintf(stderr, "winmac_metal: command buffer %llu failed: code %ld, %s%s\n", serial, (long)e.code,
+            e.localizedDescription.UTF8String ?: "?", er_whole(e, (char[ER_TEXT]){0}));
     if (!error_encoders() || e.code == 1) return;
     NSArray<id<MTLCommandBufferEncoderInfo>> *infos = e.userInfo[MTLCommandBufferEncoderInfoErrorKey];
     u64 states[5] = {0};
@@ -14378,7 +14385,7 @@ static int hf_aus(const struct hf_auftrag *o, int n, u64 t, int v)   // the repo
     return 1;
 }
 // What the watcher remembers from one look to the next.
-struct hf_fall { u64 ab, bis, serie, zahl; long code; const char *ende; };       // an error of the GPU, or several, that nothing has been said about: since when, and why it is the end
+struct hf_fall { u64 ab, bis, serie, zahl; long code, grund; const char *ende; };       // an error of the GPU, or several, that nothing has been said about: since when, and why it is the end
 struct hf_stand { u64 t, w, basis, frei_ab, voll_seit, voll_nr, gesagt, zeile; int male; struct hf_fall fall; u64 nichts, gelesen, wann[32]; int fehler; };
 // Can the GPU work on the open orders at all? A covered window gets no drawable: the present waits, the title's orders wait for the present, and the load is another program's. x: the oldest other one.
 static int hf_wartet(struct hf_auftrag *o, int n, struct hf_auftrag **x)
@@ -14398,7 +14405,7 @@ static int hf_urteil(struct hf_stand *s, u64 t, struct hf_auftrag *o, int n, con
     const u64 sek = 1000000000ull, alle = atomic_load_explicit(&hf_fehler_n, memory_order_acquire);
     struct hf_fall *f = &s->fall;
     if (alle != s->gelesen) {
-        if (!f->ab) *f = (struct hf_fall){ .ab = t, .serie = atomic_load(&hf_fehler_serie), .code = atomic_load(&hf_fehler_code) };
+        if (!f->ab) *f = (struct hf_fall){ .ab = t, .serie = atomic_load(&hf_fehler_serie), .code = atomic_load(&hf_fehler_code), .grund = atomic_load(&hf_fehler_grund) };
         f->zahl += alle - s->gelesen;
         f->bis = atomic_load(&hf_fehler_bis);
         s->gelesen = alle;
@@ -14417,8 +14424,8 @@ static int hf_urteil(struct hf_stand *s, u64 t, struct hf_auftrag *o, int n, con
     u64 ab = f->ab > s->basis ? f->ab : s->basis;
     if (gut > f->bis && gut_ns > ab) ab = gut_ns;
     if (gut >= f->bis + HF_NEUE || (!a && gut > f->bis && t >= ab + 2 * sek)) {
-        hf_sag("winmac_metal: WEITER: the GPU goes on after an error (submission %llu, code %ld, %llu lost; number %d of this session): %.1f s later it is %llu orders further%s\n",
-               (unsigned long long)f->serie, f->code, (unsigned long long)f->zahl, s->fehler, (t - f->ab) / 1e9, (unsigned long long)(gut > f->bis ? gut - f->bis : 0),
+        hf_sag("winmac_metal: WEITER: the GPU goes on after an error (submission %llu, code %ld%s, %llu lost; number %d of this session): %.1f s later it is %llu orders further%s\n",
+               (unsigned long long)f->serie, f->code, er_text(f->grund, (char[ER_TEXT]){0}), (unsigned long long)f->zahl, s->fehler, (t - f->ab) / 1e9, (unsigned long long)(gut > f->bis ? gut - f->bis : 0),
                a ? "" : " and has nothing left to do");
         *f = (struct hf_fall){0};
         atomic_store(&hf_fehler_ns, 0);              // the next one is told with its own number
@@ -14456,11 +14463,11 @@ static int hf_blick(struct hf_stand *s, u64 t, u64 w, int (*last)(void))
     const u64 schlimm = atomic_load_explicit(&hf_fehler_ns, memory_order_acquire);
     if (hf_weiter() ? hf_urteil(s, t, o, n, a) : grenze && schlimm > 1 && t > schlimm && t - schlimm >= 1000000000ull) {
         atomic_store(&hf_sicher, 1);
-        struct hf_fall f = { .ab = schlimm, .serie = atomic_load(&hf_fehler_serie), .code = atomic_load(&hf_fehler_code) };
+        struct hf_fall f = { .ab = schlimm, .serie = atomic_load(&hf_fehler_serie), .code = atomic_load(&hf_fehler_code), .grund = atomic_load(&hf_fehler_grund) };
         if (hf_weiter()) f = s->fall;
         if (f.ende) hf_sag("winmac_metal: WEITER: this error ends the game: %s\n", f.ende);
-        hf_sag("WINMAC-NOTBREMSE: Seit %.1f s liegt ein Fehler der Grafikkarte vor (Code %ld, Abgabe %llu). Das Spiel wird beendet (Code 97).\n",
-               (t - f.ab) / 1e9, f.code, (unsigned long long)f.serie);
+        hf_sag("WINMAC-NOTBREMSE: Seit %.1f s liegt ein Fehler der Grafikkarte vor (Code %ld%s, Abgabe %llu). Das Spiel wird beendet (Code 97).\n",
+               (t - f.ab) / 1e9, f.code, er_text(f.grund, (char[ER_TEXT]){0}), (unsigned long long)f.serie);
         return hf_aus(o, n, t, last());
     }
     if (!a) { s->voll_seit = 0; return 0; }
@@ -14684,7 +14691,7 @@ static void m4_commit_cb(id<MTL4CommandAllocator> al, id<MTL4CommandBuffer> cb, 
     const u64 al_which = nq_block ? 0 : al_part();                      // a block runs beside the main queue: where that waits for it, it shows there
     MTL4CommitOptions *co = nh_options(!nq_block);
     [co addFeedbackHandler:^(id<MTL4CommitFeedback> fb) { WM_X86_ORDER
-        tm_zeit(is_final ? '4' : 'i', tm_n, tm_ab, fb.GPUStartTime, fb.GPUEndTime, now_ns(), !fb.error);
+        tm_zeit(is_final ? '4' : 'i', tm_n, tm_ab, fb.GPUStartTime, fb.GPUEndTime, now_ns(), !fb.error, fb.error);
         al_part_over(al_which, fb.GPUStartTime, fb.GPUEndTime, !fb.error);
         m4_cb_inflight_dec();
         atomic_store(&cb_last_done_ns, now_ns());
@@ -14709,8 +14716,8 @@ static void m4_commit_cb(id<MTL4CommandAllocator> al, id<MTL4CommandBuffer> cb, 
             static _Atomic u64 m4_err_said;
             if (is_err && atomic_fetch_add(&m4_err_said, 1) < 10) {
                 say_memory("a Metal 4 GPU error");
-                fprintf(stderr, "winmac_metal: MTL4 command buffer %llu failed: code %ld, %s\n",
-                        serial, (long)fb.error.code, fb.error.localizedDescription.UTF8String ?: "?");
+                fprintf(stderr, "winmac_metal: MTL4 command buffer %llu failed: code %ld, %s%s\n",
+                        serial, (long)fb.error.code, fb.error.localizedDescription.UTF8String ?: "?", er_whole(fb.error, (char[ER_TEXT]){0}));
             }
         }
         aw_ende(nq_block != 0, aw_nr, end);
@@ -19807,8 +19814,8 @@ static NTSTATUS submit(void *p)
                                     static _Atomic u64 mfx_err_said;
                                     if (atomic_fetch_add(&mfx_err_said, 1) < 8) {
                                         say_memory(encoded_fsr4 ? "an FSR 4 GPU error" : "a MetalFX temporal GPU error");
-                                        fprintf(stderr, "winmac_metal: %s command buffer failed: code %ld, %s\n", encoded_fsr4 ? "FSR 4" : "MetalFX temporal",
-                                                (long)done.error.code, done.error.localizedDescription.UTF8String ?: "?");
+                                        fprintf(stderr, "winmac_metal: %s command buffer failed: code %ld, %s%s\n", encoded_fsr4 ? "FSR 4" : "MetalFX temporal",
+                                                (long)done.error.code, done.error.localizedDescription.UTF8String ?: "?", er_whole(done.error, (char[ER_TEXT]){0}));
                                     }
                                 } else if (gpu_word && done.status == MTLCommandBufferStatusCompleted
                                            && done.GPUEndTime > done.GPUStartTime && (done.GPUEndTime - done.GPUStartTime) < 60.0) {
@@ -19955,8 +19962,8 @@ static NTSTATUS submit(void *p)
                                     static _Atomic u64 mfx_sp_err_said;
                                     if (atomic_fetch_add(&mfx_sp_err_said, 1) < 8) {
                                         say_memory("a MetalFX spatial GPU error");
-                                        fprintf(stderr, "winmac_metal: MetalFX spatial command buffer failed: code %ld, %s\n",
-                                                (long)done.error.code, done.error.localizedDescription.UTF8String ?: "?");
+                                        fprintf(stderr, "winmac_metal: MetalFX spatial command buffer failed: code %ld, %s%s\n",
+                                                (long)done.error.code, done.error.localizedDescription.UTF8String ?: "?", er_whole(done.error, (char[ER_TEXT]){0}));
                                     }
                                 } else if (gpu_word && done.status == MTLCommandBufferStatusCompleted
                                            && done.GPUEndTime > done.GPUStartTime && (done.GPUEndTime - done.GPUStartTime) < 60.0) {

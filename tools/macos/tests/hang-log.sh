@@ -38,8 +38,12 @@ static ssize_t took(int fd, const void *p, size_t n)
 #define write took
 #define fprintf(where, ...) snprintf(said + strlen(said), sizeof said - strlen(said), __VA_ARGS__)
 static int m4_leicht_on(void) { return 0; }
+static void wk_report(char kind, u64 frame, double end, u64 seen) { (void)kind; (void)frame; (void)end; (void)seen; }
+static void al_pair_over(char art, u64 count, double from, double to, int well) { (void)art; (void)count; (void)from; (void)to; (void)well; }
 OBJC
+    cat "$root/tools/metal/bridge/error-reason.h"
     sed -n '/^\/\/ ---- begin zeittafel/,/^\/\/ ---- end zeittafel/p' "$bridge"
+    sed -n '/^static void tm_zeit(/,/^}/p' "$bridge"
     sed -n '/^static void hf_sag(.*)  *\/\/ past/,/^}/p' "$bridge"
     sed -n '/^#define M4_PROF_PASS_MAX_PIPES/p; /^struct m4_prof_pass {/,/^};/p' "$bridge"
     sed -n '/^\/\/ ---- begin marken/,/^\/\/ ---- end marken/p' "$bridge"
@@ -59,6 +63,7 @@ static int count(const char *what)
 
 // ---- the orders ----
 static NSError *lost(long code) { return [NSError errorWithDomain:MTL4CommandQueueErrorDomain code:code userInfo:nil]; }
+static NSError *because(long code) { return [NSError errorWithDomain:MTL4CommandQueueErrorDomain code:1 userInfo:@{NSUnderlyingErrorKey: [NSError errorWithDomain:@"IOGPUCommandQueueErrorDomain" code:code userInfo:nil]}]; }
 static void fresh(void)
 {
     memset(zt_tab, 0, sizeof zt_tab);
@@ -189,6 +194,25 @@ static void orders(void)
         SAYS_NOT("6148");
     }
     assert(zt_ende_um(5, 6, 7) == 6 && zt_ende_um(5, 6, 5.9) == 6 && zt_ende_um(5, 0, 7) == 7 && zt_ende_um(5, 9, 7) == 7 && zt_ende_um(5, 0, 4) == 5 && zt_ende_um(0, 0, 7) == 0);
+
+    // Why it was, behind the code: in the line of the order, in the table, and as a number of its own in the GPUCLOCK line.
+    fresh();
+    t = now;
+    bad = picture(1, t, 1);
+    now = t + .100;
+    zt_ende(bad, t + .015, t + .090, because(3));
+    SAYS("order of submission 1 (main queue, kind 4) ended with error 1, inner 3, hang: it began on the GPU 15.00 ms after it was handed over and ended 75.00 ms later;");
+    SAYS("        0.00      75.00      75.00  main             1  4  ERROR 1, inner 3, hang, waits for 101 of the second queue\n");
+    bad = zt_neu('4', 0, 2, (struct zt_warten){0}, 0);
+    zt_ende(bad, 0, 0, because(4));
+    SAYS("order of submission 2 (main queue, kind 4) ended with error 1, inner 4, submissions ignored: the GPU gave no times for it; it was handed over 0.00 ms ago\n");
+    said[0] = 0;
+    tm_zeit('4', 7, 1, 2, 3, 4000000000ull, 1, nil);
+    tm_zeit('4', 7, 1, 2, 3, 4000000000ull, 0, because(3));
+    tm_zeit('p', 7, 1, 2, 3, 4000000000ull, 0, lost(1));
+    tm_zeit('p', 7, 1, 2, 3, 4000000000ull, 0, nil);
+    assert(!strcmp(said, "GPUCLOCK 4 7 1 2000000000 3000000000 4000000000 1\nGPUCLOCK 4 7 1 2000000000 3000000000 4000000000 0 3\n"
+                         "GPUCLOCK p 7 1 2000000000 3000000000 4000000000 0 0\nGPUCLOCK p 7 1 2000000000 3000000000 4000000000 0 0\n"));
 
     // The brake: no error at all, one order stays open.
     fresh();

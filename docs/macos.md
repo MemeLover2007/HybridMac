@@ -293,6 +293,8 @@ So every submission ends with a small list that copies the submission's number i
 
 The bridge's own Metal 4 queue can be closed the same way. On an M1 Max with macOS 27.3.1 two orders of it failed within a fifth of a second, and from then on all of them came back at once with the code of a timeout. Its events stayed where they were as well: ten of 178 signals had been told, so the older queue waited for the rest. `WINMAC_M4_NEW_QUEUE=<times a session>` (off) replaces that queue too and tells the events it still owed (`tools/metal/bridge/new-queue.h`). It has only been run with made-up queues; `WINMAC_M4_NEW_QUEUE_TEST=<submission>` plays a closed queue in the game without an error of the GPU.
 
+A Metal 4 queue has one code, that of a timeout, for an order that hung, for one that fell with another and for all it no longer runs. The reason is in the error underneath, if macOS gives one. The log says it behind the code (`inner 3, hang`, `inner 4, submissions ignored`), the `GPUCLOCK` line of an order that failed has it as its last number, and the summary of a session log counts the errors by it (`tools/metal/bridge/error-reason.h`).
+
 The same recovery covers GPU page faults (`gpuEvent-wine` reports with `MMU interrupt`, signature 675, as opposed to lockups with signature 579): in one run the queue was replaced 8 times in 1 min 44 s, each new queue ran work, and the picture kept updating. The warning names both causes.
 
 ### Deferred UAV-to-SRV transitions

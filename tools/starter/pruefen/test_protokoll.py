@@ -858,6 +858,26 @@ class Benchmark(MitLauf):
         self.zip_aendern(pfade[1], lambda s, teile: s['settings'].pop('m5_shaders'))
         self.assertRegex(self.auswerten(*pfade[1:]), r'm5_shaders +off -> on')
 
+    def test_fehler_der_karte_mit_grund(self):
+        """Der Code einer Metal-4-Schlange heisst fuer fast alles \"timeout\". Warum, steht als Nummer hinter der 0; aeltere Bruecken schreiben sie nicht."""
+        run = self.lauf(bilder=900)
+        with (run/'Spiel.log').open('a') as h:
+            for ende in ('0', '0 0', '0 3', '0 4', '0 4', '0 77', '0 3 1', '0 x'):          # die letzten beiden sind keine solche Zeile
+                h.write('GPUCLOCK 4 901 5 0 0 5 %s\n' % ende)
+        a = protokoll.packen(run, self.orte)
+        s = protokoll.lesen(Path(a['path']))[0]
+        self.assertEqual((s['gpu_errors'], s['gpu_error_reasons']), (6, {'submissions ignored': 2, 'hang': 1, 'reason 77': 1}))
+        text = 'GPU errors 6 (submissions ignored 2, hang 1, reason 77 1)'
+        self.assertIn('\n'+text+'\n', a['summary'])
+        self.assertIn(text, bericht.eckdaten(s))
+        # Logs von frueher: ohne Gruende, und die aeltesten ohne die Zahl
+        self.assertIn('GPU errors 6', bericht.eckdaten(dict(s, gpu_error_reasons=None)))
+        self.assertFalse([z for z in bericht.eckdaten({k: v for k, v in s.items() if k != 'gpu_errors'}) if z.startswith('GPU errors')])
+
+    def test_die_gruende_heissen_wie_in_der_bruecke(self):
+        kopf = (Path(__file__).resolve().parents[2]/'metal/bridge/error-reason.h').read_text()
+        self.assertEqual({int(n): name for n, name in re.findall(r'case (\d+): return "([^"]+)";', kopf)}, protokoll.GRUND)
+
     def test_logs_der_fassung_davor(self):
         """Sie haben die Zahlen nicht in der Zusammenfassung und keine Spalte fuer erzeugte Bilder, aber eine Zeile je Bild."""
         a = protokoll.packen(self.lauf(bilder=9000, stufe='medium', mhz=(1600, 800)), self.orte)
@@ -865,7 +885,7 @@ class Benchmark(MitLauf):
         neu = bericht.machen(p, self.orte, 'cell')
 
         def frueher(s, teile):
-            del s['benchmark'], s['gpu_errors'], s['mac']['model_id']
+            del s['benchmark'], s['gpu_errors'], s['gpu_error_reasons'], s['mac']['model_id']
             teile['frames.csv'] = b'\n'.join(z.rsplit(b',', 1)[0] for z in teile['frames.csv'].split(b'\n'))
         self.zip_aendern(p, frueher)
         self.assertEqual(protokoll.angaben(p)['benchmark']['reason'], '')

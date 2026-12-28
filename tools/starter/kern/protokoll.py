@@ -37,6 +37,8 @@ ZEIT = re.compile(rb'^\S+T\S+Z\s+(WARN|ERROR)\s+(.*)')
 FUENFER = re.compile(rb'metal frame summary frame=(\d+) fps=([\d.]+)')
 GERAET = re.compile(rb'memory at periodic: device ([\d.]+) GiB')
 ZAHL = re.compile(r'\b0x[0-9a-f]+\b|\b(?=[a-f]*\d)[0-9a-f]{8,}\b|\d+')
+# Warum die Karte einen Auftrag beendet hat: die Nummer hinter der 0 am Ende seiner Zeile (tools/metal/bridge/error-reason.h, er_name)
+GRUND = {2: 'timeout', 3: 'hang', 4: 'submissions ignored', 5: 'innocent victim', 8: 'out of memory', 9: 'invalid resource', 11: 'page fault', 14: 'impacting interactivity'}
 TON = re.compile(rb'audio watch: [\d.]+ s; mixer [\d.]+ blocks/s, (\d+) missing, longest gap ([\d.]+)')
 
 
@@ -49,18 +51,24 @@ class Auftraege:
         self.offen, self.enden, self.bilder, self.erzeugt = [], collections.deque(), [], []
         self.erste, self.letzte = {}, collections.deque(maxlen=5000)
         self.vorher, self.luecken = None, []        # Luecken: [letztes Bild davor, erstes danach]
-        self.fehler = 0         # Auftraege, die die Grafikkarte mit einem Fehler beendet hat
+        self.fehler, self.gruende = 0, collections.Counter()        # Auftraege, die die Grafikkarte mit einem Fehler beendet hat, und warum
 
     def zeile(self, z):
+        w = z.split()
+        if len(w) not in (8, 9):        # 9: Hinter der 0 eines Fehlers steht noch der Grund (0: nicht gesagt)
+            return
+        art = w[1]
         try:
-            _, art, bild, gab, an, aus, _, gut = z.split()
-            bild, gab, an, aus = int(bild), int(gab), int(an), int(aus)
+            bild, gab, an, aus, gut, grund = map(int, [*w[2:6], *w[7:], 0][:6])
         except ValueError:
             return
-        self.fehler += gut == b'0'
+        if not gut:
+            self.fehler += 1
+            if grund:
+                self.gruende[GRUND.get(grund, 'reason %d' % grund)] += 1
         if aus < an or not an:
             return
-        self.letzte.append((art.decode(), bild, gab, an, aus, int(gut)))
+        self.letzte.append((art.decode(), bild, gab, an, aus, gut))
         self.offen.append((an, aus))
         e = self.erste.setdefault(bild, [gab, an, 0])
         e[0], e[1], e[2] = min(e[0], gab), min(e[1], an), e[2]+1
@@ -184,7 +192,7 @@ def protokoll_lesen(quelle, ziel, sauber, grenze):
         for i in range(0, len(schwanz), 4096):
             schreiben(schwanz[i:i+4096])
     return dict(bilder=a.schluss(), letzte=list(a.letzte), hitch=hitch, meldungen=meldungen, ton=ton, geraet_GB=geraet, fuenfer=fuenfer, luecken=a.luecken, fehlt_MB=fehlt,
-                fehler=a.fehler, schneller_ab=ab, zeiten=zeiten)
+                fehler=a.fehler, gruende=a.gruende, schneller_ab=ab, zeiten=zeiten)
 
 
 def tafel(p):
@@ -326,7 +334,7 @@ def zusammenfassung(run, orte, d, notiz):
         output=angaben.get('ausgabe'), upscaler=p.get('skalierer', ''), fsr4_measured=str(angaben.get('fsr4_gemessen') or ''), confirmed_by_log=end.get('belege') or {},
         performance=werte(strecke, ziel) if strecke else kennzahlen(d['bilder'], d['fuenfer'], ziel, d.get('schneller_ab')), benchmark=messung,
         benchmark_run=dict(bench, finished=bool(strecke), front_pct=(end.get('benchmark') or {}).get('vorn_pct')) if bench else {},
-        gpu_errors=d['fehler'], left_out_MB=round(d['fehlt_MB'], 1), slowed_down=end.get('gebremst') or {},
+        gpu_errors=d['fehler'], gpu_error_reasons=dict(d['gruende'].most_common()), left_out_MB=round(d['fehlt_MB'], 1), slowed_down=end.get('gebremst') or {},
         stutters=dict(over_ms=RUCKELER_MS, count=len(geladen), by_cause=dict(collections.Counter(x[3] for x in geladen).most_common()),
                       worst=[dict(zip(('ms', 'frame', 'gpu_ms', 'cause', 'new_pipelines'), x)) for x in geladen[:20]])
         if wahl['log'] == 'on' and wahl['log_level'] != 'low' else {},
@@ -364,6 +372,7 @@ def als_text(s):
     if s['guard'].get('dropouts_survived'):
         z.append('Dropouts   %d of the graphics chip, %s%s' % (
             s['guard']['dropouts_survived'], 'the last one right before the game was quit' if s['guard'].get('at_the_end') else 'the game went on', ', from one on without ray tracing' if s['guard'].get('without_rays') else ''))
+    z += ['GPU errors '+x for x in [bericht.fehler_text(s)] if x]
     vorsicht = umgebung.stufe_text(s['guard'].get('step'), s['switches'])
     if vorsicht:
         z.append('Precaution '+vorsicht)

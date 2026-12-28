@@ -48,6 +48,7 @@ static ssize_t took(int fd, const void *p, size_t n)
 OBJC
     # The Objective-C source is embedded in the bridge's build script.
     sed -n '/^#define M4_BB_MAX_CS_PIPES/,/^static struct m4_cb_blackbox/p' "$root/tools/macos/metal-bridge.sh"
+    cat "$root/tools/metal/bridge/error-reason.h"
     sed -n '/^\/\/ ---- begin haenger_kopf/,/^\/\/ ---- end haenger_kopf/p' "$root/tools/macos/metal-bridge.sh"
     echo 'static void keep_resident(void) { }'
     sed -n '/^\/\/ ---- begin haenger_waechter/,/^\/\/ ---- end haenger_waechter/p' "$root/tools/macos/metal-bridge.sh" |
@@ -61,6 +62,27 @@ static int refuse;                                  // macOS runs nothing more: 
 
 static NSError *metal4(long code) { return [NSError errorWithDomain:MTL4CommandQueueErrorDomain code:code userInfo:nil]; }
 static NSError *metal3(long code) { return [NSError errorWithDomain:MTLCommandBufferErrorDomain code:code userInfo:nil]; }
+static NSError *around(NSError *inner) { return [NSError errorWithDomain:MTL4CommandQueueErrorDomain code:1 userInfo:@{NSUnderlyingErrorKey: inner}]; }
+static NSError *driver(long code) { return [NSError errorWithDomain:@"IOGPUCommandQueueErrorDomain" code:code userInfo:nil]; }
+static NSError *older(NSString *text) { return [NSError errorWithDomain:MTLCommandBufferErrorDomain code:2 userInfo:@{NSLocalizedDescriptionKey: text}]; }
+
+// Why it was, from every place it can stand in.
+static void reasons(void)
+{
+    char text[ER_TEXT];
+    assert(!er_code(nil) && !er_code(metal4(1)) && !er_code(metal3(2)));
+    assert(er_code(around(driver(3))) == 3 && er_code(around(around(driver(4)))) == 4 && er_code(driver(5)) == 5);
+    assert(er_code(older(@"Caused GPU Timeout Error (00000002:kIOGPUCommandBufferCallbackErrorTimeout)")) == 2);
+    assert(er_code(around(older([NSString stringWithFormat:@"Caused GPU Address Fault Error (%08x:kIOGPUCommandBufferCallbackErrorPageFault)", 11]))) == 11);
+    // Nothing that only looks like it, and not the numbers of another part of macOS.
+    assert(!er_code(older(@":kIOGPU")) && !er_code(older(@"(2:kIOGPU)")) && !er_code(older(@"00000002:kIOGPU")) && !er_code(older(@"(0000000x:kIOGPU")) && !er_code(older(@"")));
+    NSError *const other = [NSError errorWithDomain:NSPOSIXErrorDomain code:3 userInfo:nil];
+    assert(!er_code(around(other)));
+    assert(!er_code(around(around(around(around(driver(3)))))));                 // it does not look for ever
+    assert(!strcmp(er_whole(around(driver(3)), text), ", inner 3, hang") && !strcmp(er_whole(around(driver(77)), text), ", inner 77"));
+    assert(!strcmp(er_whole(around(other), text), ", inner NSPOSIXErrorDomain 3") && !strcmp(er_whole(metal4(1), text), ", no inner error"));
+    assert(!strcmp(er_text(4, text), ", inner 4, submissions ignored") && !er_text(0, text)[0]);
+}
 
 static int order(char kind, int queue, u64 needs)
 {
@@ -182,6 +204,17 @@ int main(void)
         t = play(120, 1);
         if (on) { goes_on(t, 1); assert(strstr(said, "1 lost")); } else ended(t, 1, 1.25, "");
 
+        // Why it was goes with the code, on both ways.
+        reasons();
+        begin();
+        const u64 which = hf_tab[open_orders[0]].serie;
+        done(around(driver(3)));
+        t = play(120, 1);
+        if (on) goes_on(t, 1); else ended(t, 1, 1.25, "");
+        char wanted[200];
+        snprintf(wanted, sizeof wanted, on ? "after an error (submission %llu, code 1, inner 3, hang, 1 lost;" : "ein Fehler der Grafikkarte vor (Code 1, inner 3, hang, Abgabe %llu).", which);
+        if (!strstr(said, wanted)) { printf("\"%s\" is missing in\n%s", wanted, said); exit(1); }
+
         // An error that is only played has none of Metal's.
         begin();
         hf_fehler(7, nil);
@@ -198,7 +231,7 @@ int main(void)
         done(metal4(1));
         refuse = 1;
         ended(play(60, 1), .75, 1.25, REFUSED);
-        assert(!strstr(said, "the GPU goes on"));
+        assert(!strstr(said, "the GPU goes on") && !strstr(said, "inner"));
 
         // Every other rule is only there with the switch.
         if (on) {

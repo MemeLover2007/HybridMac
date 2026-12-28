@@ -2191,6 +2191,17 @@ mod tests {
         other.append(&s);
         assert!(other.sealed().iter().all(|w| w & 0xffff != Kind::Copy as u64 || w & near == 0));
         assert_eq!(other.sealed()[0], word);
+        // A third address the bytes get only now: a copy that is given it names them all the same.
+        let third = 0xa00_4000_0000u64;
+        given::fresh(third, 0x1_0000);
+        given::shown_twice(778, third, std::iter::once((a, 0x1_0000)));
+        for (at, bit) in [(0x300u64, 0), (0x500, near)] {
+            let mut s = Stream::default();
+            s.copy((1, 0), (2, 0), 0x100);
+            s.fix_place_for(0, 1, 0x9100, 0x100, third + at, Use::From);
+            assert_eq!(head(&s, 0), bit, "{at:#x}");
+        }
+        given::shown_once(778);
         given::shown_once(777);
     }
 

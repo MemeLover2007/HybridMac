@@ -362,6 +362,11 @@ within 30 seconds after such a change.
 of the time, from 2 % on. macOS counts that for every program anyway, and reading it takes 17 ms of one core (measured on an M5 Pro). Programs of macOS stand there by name; of all others
 the log only says what kind it was, such as `a web browser`.
 
+**Does the sound run beside the picture?** The last part of `summary.txt` is `Sound output and pauses`. It has a line for every time the game opened or closed its sound output, with the time, the
+reason (the game's own wish, another sound device on the Mac, or a device that took no more sound) and how long the new one waited for its first sound. With a log of Medium or High
+it also has a line for each pause: whether the voices came back before or after the picture, how much sound the mixer made too much or too little in the ten seconds after it, and
+which of the two fell behind. All of it is made after the game, from lines that `game.log` has anyway, so it costs nothing while you play.
+
 **With the hang log on, the session log also has a file about every order the chip stood in or lost** (from macOS 26 on), in `hangs/`: those of lost orders first, up to 1 MB of
 each and 16 MB of all together. The launcher sets the switch below for it, with a new folder at each start. What the game handed to its programs stands there at the end of their
 lines. In the session log only its length is left. All else in that folder is data of the game: it goes into no log, and the launcher deletes it when the game is over.

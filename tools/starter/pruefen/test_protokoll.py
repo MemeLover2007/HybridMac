@@ -24,7 +24,7 @@ from unittest import mock
 HIER = Path(__file__).resolve().parent
 sys.path[:0] = [str(HIER), str(HIER.parent)]
 from bausteine import GERAET, STARTER, mac_bauen, spiel_bauen          # noqa: E402
-from kern import bericht, haengt, langsam, lauf, menue, mitrechner, monitor, nachher, nebenbei, optionen as o, privat, protokoll, rohlog, schirme, umgebung, verloren, zeittafel      # noqa: E402
+from kern import bericht, haengt, langsam, lauf, menue, mitrechner, monitor, nachher, nebenbei, optionen as o, privat, protokoll, rohlog, schirme, tonausgabe, umgebung, verloren, zeittafel      # noqa: E402
 from kern.orte import Orte                                     # noqa: E402
 
 AUSWERTER = HIER.parents[1]/'logs/analyze.py'
@@ -163,6 +163,20 @@ class MitLauf(unittest.TestCase):
         self.w = Path(d.name).resolve()
         self.pfade = mac_bauen(self.w)
         self.orte = Orte.lesen(self.pfade)
+
+    def ton(self, zeit, strom, sek, geholt, gesamt=None, ende=False, **mehr):
+        """Eine Zeile des Tontreibers. Ihr Muster kommt aus seinem Quelltext, damit es auffaellt, wenn er sie einmal anders schreibt"""
+        q = (HIER.parents[2]/'tools/macos/patches-arm64/80-sound.patch').read_text(encoding='utf-8')
+        q = q[q.index('"winmac_ton zeit='):]
+        vorn, hinten = ''.join(re.findall(r'"(.*?)"', q[:q.index(',\n')])).split(' | gesamt ')
+        werte = dict(zeit=zeit, strom=strom, sek='%.2f' % sek, holen=geholt, takte=geholt, geraet=81, **mehr)
+        fuell = lambda t, w: re.sub(r'(\w+)=%[.\d]*l?[sudf](/%lu)?', lambda m: '%s=%s' % (m[1], w.get(m[1], 0)), t)
+        z = fuell(vorn, werte)+' | gesamt '+fuell(hinten, dict(sek=round(sek if gesamt is None else gesamt))).replace('%s\\n', ' ENDE'*ende)
+        self.assertNotIn('%', z)
+        return z
+
+    AUF = 'winmac_ton strom=%d angelegt: 48000 Hz, 2 Kanaele, 32 Bit, Ereignis 1, Takt 480 Bilder, Ring 6496 Bilder (dem Kunden gemeldet 1440)'
+    HALT = 'winmac_ton strom=%d holt keinen Ton mehr, neu gestartet: %d (Geraet 81)'
 
     def lauf(self, bilder=6000, mhz=(1600, 1600), code=0, stufe='high', name='20261224-100000-000001_Hybrid_1', muell=0, menge=6, zwischen=10**9, jedes=50, leer=.1, gehoben=0, menue=range(0), **mehr):
         """Ein Laufordner, wie ihn eine Fahrt hinterlaesst: 20 Bilder je Sekunde, jedes 100. dauert 80 ms, die Karte rechnet 90 %, in `menge` Auftraegen je
@@ -418,14 +432,14 @@ class Paket(MitLauf):
         self.assertLess(len(text), 7000)
 
     def test_ein_haenger_bleibt_auch_aus_der_mitte(self):
-        """Dasselbe gilt fuer alles ueber verlorene Auftraege, fuer Bildschirm und Fenster und fuer Wechsel im Menue, bis zu einer Grenze: Haengt es hundertmal, soll das Log nicht nur
-        davon handeln"""
+        """Dasselbe gilt fuer alles ueber verlorene Auftraege, fuer Bildschirm und Fenster, fuer Wechsel im Menue und fuer die Tonausgabe, bis zu einer Grenze: Haengt es hundertmal, soll
+        das Log nicht nur davon handeln"""
         zeilen = ['[winmac-hang] order of submission 7 (main queue, kind 4) ended with error 1, inner 3, hang: it began\n', '[winmac-m4-slow-cb] serial=7 status=ERR(1)\n', '  [slow-cb-pass 1] compute, 12 calls\n',
                   '[winmac-screen] 2026-12-28T10:00:00Z window on no screen, 0x0 points\n', 'settings       menu: upscaler default -> temporal, at once; written to C:\\x.ini\n',
-                  '[winmac-slow] over after 65 s and 271 pictures: picture 1861 took the GPU 30 ms\n']
+                  '[winmac-slow] over after 65 s and 271 pictures: picture 1861 took the GPU 30 ms\n', self.AUF % 2+'\n', self.ton('10:00:00.000', 1, 5, 500, ende=True)+'\n']
         fuell = ['2026-12-28T10:00:00.000000Z  INFO winmac_gpu::metal: number %d\n' % i for i in range(600)]
         lang, kurz = self.w/'lang.log', self.w/'kurz.log'
-        lang.write_text(''.join(fuell[:200]+zeilen+fuell[200:]))
+        lang.write_text(''.join(fuell[:200]+zeilen+[self.ton('10:00:00.000', 2, 5, 500)+'\n']+fuell[200:]))
         protokoll.protokoll_lesen(lang, kurz, str, (3000, 3000))
         self.assertIn(' MB left out here ...]\n'+''.join(zeilen)+'2026-', kurz.read_text())
         self.addCleanup(setattr, protokoll, 'BLEIBT_HOECHSTENS', protokoll.BLEIBT_HOECHSTENS)
@@ -848,6 +862,85 @@ class Teilen(MitLauf):
         self.assertEqual(x.mal, [])
         x.zeile(self.LANGSAM.encode().split(b'\n')[0])
         self.assertEqual(langsam.zeilen(x.mal)[0], 'the pictures suddenly took the graphics chip 240 ms instead of 30 ms, and it was not over when the log ended')
+
+    def test_tonausgabe_und_pausen(self):
+        """Spieler hoerten nach dem Pausenmenue den Ton neben dem Bild. Wann das Spiel seine Tonausgabe schloss und warum, und was nach jeder Pause fehlte, steht unter einer Ueberschrift"""
+        uhr = lambda zeit, text='x: weiter': '2026-12-24T%s.000000Z  INFO %s' % (zeit, text)
+        bild = lambda zeit, text: uhr(zeit, 'winmac_hle::modules::sound_picture: sound and picture: '+text)
+        nach = lambda zeit, s, p, t: bild(zeit, "1.05 s: 63 frames in 63 steps, longest 17 ms, the picture's clock 1.05 s; 197 of 197 blocks, the sound's clock 1.05 s, 30 packets a block; %.1f s after it: picture %+.2f s, sound %+.2f s" % (s, p, t))
+        gut = [uhr('10:20:00'), self.AUF % 1, uhr('10:20:01'), self.ton('10:20:05.110', 1, 5.01, 490, spielt=1), uhr('10:20:30'), self.ton('10:20:32.000', 1, 26.89, 2689, 32, True), self.AUF % 2,
+               uhr('10:20:33'), self.ton('10:20:37.050', 2, 5.01, 500), self.ton('10:22:40.000', 2, 5, 490, 128, luecken=3, leer_ms='24.50'), self.ton('10:22:45.000', 2, 5, 480, 133, luecken=1, leer_ms='11.25', zu_voll=7),
+               bild('10:22:41', 'the pause ends after 17.5 s; the voices came back 2.90 s before the picture'), nach('10:22:42', 1.1, 0, 0), nach('10:22:51', 9.9, -.5, -.02), nach('10:22:52', 10.9, -2.16, -.53), nach('10:22:53', 12, -9, -9),
+               self.ton('10:22:51.500', 2, 5, 500, 140, luecken=1, leer_ms='11.25'), self.ton('10:23:30.000', 2, 5, 500, 178, luecken=1, leer_ms='11.25')]
+        soll = ['', 'Sound output and pauses (UTC, as in game.log)', '  10:20:00  the game opened its sound output, first sound after 0.11 s', '  10:20:32  the game closed its sound output after 32 s (on its own)',
+                '  10:20:32  the game opened its sound output, first sound after 0.01 s',
+                '  10:22:41  a pause of 17.5 s ended; the voices came back 2.90 s before the picture; in the 11 s after it the mixer made 0.53 s of sound too little, the picture fell 1.63 s behind the sound, '
+                'the output ran empty for 22 ms', '  the output ran empty 6 times, 58 ms in all, and had no room for 7 blocks']
+        for n, stufe in enumerate(('low', 'medium')):
+            run = self.lauf(bilder=3000, stufe=stufe, name='20261224-100000-00000%d_Hybrid_1' % (n+1))
+            p = run/'Spiel.log'
+            p.write_text(p.read_text()+'\n'.join(gut)+'\n')
+            a = protokoll.packen(run, self.orte)
+            self.assertTrue(a['summary'].endswith('\n'.join(soll)+'\n'), a['summary'][-900:])
+            s = protokoll.lesen(Path(a['path']))[0]['sound']
+            self.assertEqual(([x['what'] for x in s['events']], s['events'][0], s['empty']), (['opened', 'closed', 'opened', 'pause'], dict(at='10:20:00', what='opened', first_s=.11), dict(times=6, ms=58.2, no_room=7)))
+
+        def saetze(*zeilen, kopf=True):
+            x, zuletzt = tonausgabe.Tonausgabe(), b''
+            for z in zeilen:
+                z = z.encode()+b'\n'
+                zuletzt = z if z[:2] == b'20' else zuletzt
+                x.zeile(z, protokoll.uhr(zuletzt))
+            return [z[2:] for z in tonausgabe.zeilen(x.ergebnis())[2:]]
+        auf, zu, nie = 'the game opened its sound output', 'the game closed its sound output after ', 'the output never ran empty'
+        for zeilen, soll in (
+                # Das Geraet gewechselt: mitten im Strom, und das Spiel schliesst ihn deswegen. Um Mitternacht, denn der Treiber nennt keinen Tag
+                ([uhr('23:59:50'), self.AUF % 1, self.ton('23:59:55.000', 1, 5, 500), self.ton('00:00:00.000', 1, 5, 500, 10, wechsel=1), self.ton('00:00:03.000', 1, 3, 300, 13, True, wechsel=2)],
+                 ['23:59:50  '+auf+', first sound after 0.00 s', '00:00:00  the Mac had changed its sound device within the last 5 s', '00:00:03  '+zu+'13 s (the Mac had just changed its sound device)', nie]),
+                ([uhr('10:00:00'), self.AUF % 1, self.ton('10:00:05.000', 1, 5, 500), self.ton('10:00:10.000', 1, 5, 500, 10).replace('geraet=81', 'geraet=99')],
+                 ['10:00:00  '+auf+', first sound after 0.00 s', '10:00:10  the Mac had changed its sound device within the last 5 s', nie]),
+                # Es nahm keinen Ton mehr: Dann schliesst das Spiel den Strom, oder es ging nach dem Neustart weiter
+                ([uhr('10:00:00'), self.AUF % 1, uhr('10:00:01'), self.HALT % (1, 0), uhr('10:00:02'), self.ton('10:00:02.000', 1, 2, 0, 2, True)],
+                 ['10:00:00  '+auf, '10:00:02  '+zu+'2 s (the sound device had stopped taking sound)', nie]),
+                ([uhr('10:00:00'), self.AUF % 1, uhr('10:00:01'), self.HALT % (1, 0), self.HALT % (1, -66681), self.ton('10:00:05.000', 1, 5, 300), self.ton('10:00:09.000', 1, 4, 400, 9, True)],
+                 ['10:00:00  '+auf+', first sound after 2.00 s', '10:00:01  the sound device took no more sound and was started again',
+                  '10:00:01  the sound device took no more sound, starting it again failed (error -66681)', '10:00:09  '+zu+'9 s (on its own)', nie]),
+                # Der neue Strom steht vor dem Ende des alten im Log, und die Zeile unseres Programms davor ist alt. Ohne Zahlen vom neuen gilt die Uhrzeit vom Ende des alten
+                ([uhr('10:00:00'), self.AUF % 1, self.AUF % 2, self.ton('10:00:08.000', 1, 5, 500, 5, True), self.ton('10:00:13.500', 2, 5, 500)],
+                 ['10:00:03  '+auf+', first sound after 0.00 s', '10:00:08  '+zu+'5 s (on its own)', '10:00:08  '+auf+', first sound after 0.00 s', nie]),
+                ([uhr('10:00:00'), self.AUF % 1, self.ton('10:00:08.000', 1, 5, 500, 5, True), self.AUF % 2],
+                 ['10:00:03  '+auf+', first sound after 0.00 s', '10:00:08  '+zu+'5 s (on its own)', '10:00:08  '+auf, nie]),
+                # Der erste Ton kam erst in der zweiten Zeile; ein Stueck des Logs fehlt; der Anfang des Stroms fehlt
+                ([uhr('10:00:00'), self.AUF % 1, self.ton('10:00:05.500', 1, 5.5, 0), self.ton('10:00:10.500', 1, 5, 300, 10)], ['10:00:00  '+auf+', first sound after 7.50 s', nie]),
+                ([uhr('10:00:00'), self.AUF % 1, uhr('10:20:00'), self.ton('10:20:00.000', 1, 5, 500, 1200)], ['10:00:00  '+auf, nie]),
+                ([uhr('10:00:00'), self.ton('10:00:05.000', 4, 5, 500, 900, True)], ['10:00:05  '+zu+'900 s (on its own)', nie]),
+                # Ein neues Programm zaehlt die Wechsel des Geraets von vorn
+                ([uhr('10:00:00'), self.AUF % 1, self.ton('10:00:05.000', 1, 5, 500, wechsel=3), uhr('10:01:00'), self.AUF % 1, self.ton('10:01:05.000', 1, 5, 500, wechsel=1)],
+                 ['10:00:00  '+auf+', first sound after 0.00 s', '10:00:05  the Mac had changed its sound device within the last 5 s', '10:01:00  '+auf+', first sound after 0.00 s',
+                  '10:01:05  the Mac had changed its sound device within the last 5 s', nie]),
+                ([uhr('10:00:00'), 'winmac_ton strom=3 geparkt (niemand schreibt), offen 1, davon geparkt 1', uhr('10:00:09'), 'winmac_ton strom=3 wieder gebraucht: 0'],
+                 ['10:00:00  the game gave its sound output nothing any more, it was stopped', '10:00:09  the game used its sound output again']),
+                # Pausen: beim Laden, nur eine Stille, und was die beiden Uhren danach taten
+                ([bild('10:00:00', 'a pause began 6.7 s ago, the voices (20 packets a block) stopped while the world was drawn, and still is: 1756 draws'), bild('10:00:06', 'the pause ends after 12.5 s in a loading screen'),
+                  bild('10:00:30', "no voice for 2.5 s, a short pause or a cut of the title's own; the voices are back, the world was drawn all the time"), nach('10:00:33', 3, .02, .31),
+                  bild('10:00:40', "no voice for 4.2 s and a page with 889 draws, a short pause or a cut of the title's own; the voices came back 0.80 s before the picture"), nach('10:00:51', 10, .05, 0)],
+                 ['10:00:06  a pause of 12.5 s ended in a loading screen',
+                  "10:00:30  no voice for 2.5 s, a short pause or a cut of the game's own; the voices are back, the world was drawn all the time; in the 3 s after it the mixer made 0.31 s of sound too much, "
+                  'the picture fell 0.29 s behind the sound',
+                  "10:00:40  no voice for 4.2 s, a short pause or a cut of the game's own; the voices came back 0.80 s before the picture; in the 10 s after it the mixer made just what was needed, picture and sound stayed together"]),
+                ([bild('10:00:00', 'the pause ends after 9.0 s; the voices came back 0.00 s after the picture'), nach('10:00:10', 10.2, 0, -.3)],
+                 ['10:00:00  a pause of 9.0 s ended; the voices came back 0.00 s after the picture; in the 10 s after it the mixer made 0.30 s of sound too little, the sound fell 0.30 s behind the picture'])):
+            self.assertEqual(saetze(*zeilen), soll)
+        viele = saetze(*[bild('10:%02d:%02d' % (i//60, i % 60), 'the pause ends after %d.0 s in a loading screen' % i) for i in range(260)])
+        self.assertEqual((len(viele), viele[0], viele[1], viele[-1]), (41, '220 earlier ones are left out here', '10:03:40  a pause of 220.0 s ended in a loading screen', '10:04:19  a pause of 259.0 s ended in a loading screen'))
+        self.assertEqual((tonausgabe.zeilen(None), tonausgabe.zeilen({}), tonausgabe.Tonausgabe().ergebnis(), saetze(nach('10:00:10', 10.2, 0, 0))), ([], [], {}, []))
+        # So schreiben es das Programm und der Treiber
+        q = (HIER.parents[2]/'crates/winmac-hle/src/modules/sound_picture.rs').read_text(encoding='utf-8')
+        for teil in ('"sound and picture: {line}"', '"the pause ends after {long:.1} s"', '"the pause ends after {:.1} s in a loading screen"', '"no voice for {long:.1} s', '{since:.1} s after it: picture {picture:+.2} s, sound {sound:+.2} s"'):
+            self.assertIn(teil, q)
+        q = (HIER.parents[2]/'tools/macos/patches-arm64/80-sound.patch').read_text(encoding='utf-8')
+        for teil in ('"winmac_ton strom=%u angelegt: %u Hz, %u Kanaele, %u Bit, Ereignis %d, Takt %u Bilder,', '"winmac_ton strom=%u holt keinen Ton mehr, neu gestartet: %d (Geraet %u)', '"winmac_ton strom=%u geparkt (', '"winmac_ton strom=%u wieder gebraucht: '):
+            self.assertIn(teil, q)
 
     def test_was_im_menue_umgestellt_wurde(self):
         """Womit das Spiel anfing, steht bei den Einstellungen. Was danach kam, stand nur mitten im Protokoll, auch wenn die Karte gleich darauf stehen blieb"""

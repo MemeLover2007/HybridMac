@@ -308,6 +308,13 @@ the last error. The log says both, in lines with `time mark`. `WINMAC_M4_MARKS_A
 Even without any marks the log has the last 20 orders of all queues with begin, end and what they waited for, every program of the order that failed with the number of
 its calls, and how many groups of threads memory had told its programs to run (next heading), with every number that cannot be meant.
 
+**Everything about one hang** goes into a folder with `WINMAC_M4_DUMP_DIR=<folder>` (unset: off), for somebody who has only one try. Every order that the chip has been at for
+more than 150 ms gets a file there while the chip still stands, and so does every order that is lost: the settings, all of its programs in their order with their groups and
+the barriers ahead of them, what memory said about those groups at that moment and again afterwards, the same of the last order like it that went well, the orders of
+all queues in the three seconds before, and every pass with its time marks if they are on. Take a new folder for each session. Beside the text lie the commands of the order
+(`.stream`) and the memory around those numbers (`.pages`). Both are data of the game, so do not post them in public. It costs the processor about 0.01 ms for each
+frame that the game hands over (measured without the game) and the graphics chip nothing.
+
 Without the launcher, the variable is not set and nothing asks for it. `WINMAC_M4_VIS_ALIAS_ALT=<seconds>:<beat>` is for measuring in one run: the value for that
 many seconds, then in turn with the value below it, `beat` seconds each. `tools/macos/tests/resource-alias.sh` checks `1`, `2` and `3` on this Mac without the game.
 

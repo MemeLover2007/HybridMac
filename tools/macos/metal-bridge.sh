@@ -14156,7 +14156,10 @@ static void m4_dump_slow_cb_blackbox(int bb_slot, u64 serial, u64 teil_von, int 
 
 #include "group-counts.h"
 #define HF_MEHR(bb, ring, schlange) do { gc_say(bb, a->serie, zt_schlange(schlange)); gl_say(bb, a->serie, zt_schlange(schlange)); m4_marken_offen(m4_cb_bb[bb].marken - 1, bb, a->nr, a->serie, schlange); } while (0)
-#define HF_SCHLUSS() zt_bremse()
+static int hd_is;                                    // hang-dump.h, which comes behind this
+static void hd_finish(void);
+#define HF_SCHLUSS() do { zt_bremse(); hd_finish(); } while (0)
+#define HF_SCHLUSS_MS (hd_is > 0 ? 1000 : 0)
 #define HF_ZWEITE 1
 #define HF_BYTE 1
 // ---- begin haenger_waechter.inc.m (agenten/haenger/abhilfe/haenger.py) ----
@@ -14660,6 +14663,8 @@ static void m4_norm_cb_note(BOOL timed, BOOL is_err_or_slow, double raw_ms, uint
     os_unfair_lock_unlock(&m4_norm_cb_print_lock);
 }
 
+static void hd_commit(int place, int number, u64 submission, char kind, int queue, struct zt_warten wait);
+static void hd_end(int place, u64 submission, int lost, double from, double to, NSError *e, int marks) API_AVAILABLE(macos(26.0));
 static void m4_commit_cb(id<MTL4CommandAllocator> al, id<MTL4CommandBuffer> cb, u64 serial, int is_final,
                          int had_fsr4, id<MTLBuffer> keep_scratch, id<MTLBuffer> keep_tlab, id<MTLBuffer> keep_rt,
                          int unres_rt, NSMutableArray *keep_arr, int prof_slot, int bb_slot) API_AVAILABLE(macos(26.0))
@@ -14695,6 +14700,7 @@ static void m4_commit_cb(id<MTL4CommandAllocator> al, id<MTL4CommandBuffer> cb, 
     const int hf_platz = hf_neu(nq_block ? 'b' : is_final ? '4' : 'i', nq_block ? 1 : 0, teil_von, bb_slot, m4_cb_bb_ring, nq_block ? 0 : m4_q4_pres_waited, 0);
     struct m4_cb_blackbox *const inhalt = bb_slot >= 0 && bb_slot < 64 ? &m4_cb_bb[bb_slot] : NULL;
     if (inhalt) inhalt->marken = prof_slot + 1;
+    hd_commit(bb_slot, hf_platz, teil_von, nq_block ? 'b' : is_final ? '4' : 'i', nq_block != 0, zt_w);
     const int hf_bau = nq_block || !inhalt || inhalt->n_blas || inhalt->n_tlas || inhalt->n_as_cp;      // it writes ray tracing structures
     const u64 zt_nr = zt_neu(nq_block ? 'b' : is_final ? '4' : 'i', nq_block ? 1 : 0, teil_von, zt_w, nq_block ? nq_wert : 0);
     // Fresh MTL4CommitOptions per commit (matches D3DMetal 4.0b4 MPLCommandQueueMTL4::CommitSubmission).
@@ -14751,6 +14757,7 @@ static void m4_commit_cb(id<MTL4CommandAllocator> al, id<MTL4CommandBuffer> cb, 
         if (bb_slot >= 0) {
             m4_norm_cb_note(timed, is_slow, raw_ms, cb_rt_pos, cb_blas);
         }
+        hd_end(bb_slot, teil_von, verloren, start, end, fb.error, prof_slot);
         if (prof_slot >= 0) {
             m4_prof_finish(prof_slot, teil_von, nq_block ? 1 : 0, bb_slot, (start > 0.0 && end > start) ? start : 0.0, (start > 0.0 && end > start) ? end : 0.0, is_err ? 1 : 0);
         } else if (prof_slot != M4_PROF_OFF) {
@@ -14910,6 +14917,7 @@ static void va_bericht(int stufe, u64 bild)
     memset(va_bilder, 0, sizeof va_bilder);
     va_zeit = jetzt;
 }
+#include "hang-dump.h"
 // The title's own commands, whose barriers name what they are about. All others are this library's work for them (copies, structures, scaling and so on).
 static int va_spiel(u64 kind)
 {
@@ -15242,6 +15250,7 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
         struct m4_cb_blackbox bb = { .words = a->words };
         gc_open.n = gc_open.all = 0;
         for (int k = 0; k < OP_KINDS; k++) op_open[k].n = op_open[k].all = 0;
+        hd_begin(a->stream, a->words);
 
 #define M4_RESET_COMPUTE_CACHE() do { cur_cpipe = 0; m4_c_last_no_auto = 0; } while (0)
 #define M4_RESET_RENDER_CACHE() do { cur_rpipe = 0; cur_rdstate = ~0ull; cur_has_raster = 0; cur_has_blend = 0; cur_has_sref = 0; cur_has_vp = 0; cur_has_sc = 0; } while (0)
@@ -16026,6 +16035,7 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
                         }
                         m4_set_addr(m4_arg_c, 4, 2, ga);
                     }
+                    if (hd_is > 0) hd_told(at, o, &bb, prof_slot, direct ? NULL : (const uint8_t *)scratch.contents + off);
                     if (direct) {
                         MTLGPUAddress ia = m4_bmeta_lookup(o[1], NULL) + o[2];
                         const uint8_t *const here = m4_bmeta_cpu(o[1]);
@@ -16057,6 +16067,7 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
                 }
                 bb.n_ind_d++;
                 bb.n_ind_d_recs += (uint32_t)records;
+                if (hd_is > 0) hd_told(at, o, &bb, prof_slot, (const uint8_t *)scratch.contents + off);
                 if (prof_slot >= 0) {
                     prof_r_ops++;
                     prof_r_ind_draws++;
@@ -16196,6 +16207,7 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
                     }
                     m4_set_addr(m4_arg_c, 4, 2, ga);
                 }
+                if (hd_is > 0) hd_direct(at, o, &bb, prof_slot);
                 [ce4 dispatchThreadgroups:MTLSizeMake(o[5], o[6], o[7])
                     threadsPerThreadgroup:MTLSizeMake(o[8], o[9], disp_tz)];
                 m4_c_last_no_auto = m4_c_dirty ? (m4_c_last_no_auto && cur_no_auto) : cur_no_auto;

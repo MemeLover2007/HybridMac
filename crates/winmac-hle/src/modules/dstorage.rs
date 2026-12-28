@@ -350,6 +350,8 @@ struct Scheduler {
 /// Priority weights per class (low, normal, high and real-time), as the
 /// console's: about 10x per level, counted against request sizes.
 const COST: [u64; 3] = [100, 10, 1];
+/// mac: a frame at 60. A read that lay ready for longer started late.
+const LATE: std::time::Duration = std::time::Duration::from_micros(16_667);
 /// The console's default staging buffer (can be raised via `WINMAC_DSTORAGE_STAGING_MB=32..512`).
 const STAGING: u64 = 32 << 20;
 
@@ -388,6 +390,10 @@ struct Lanes {
     /// running them.
     done: (u64, u64, std::time::Duration),
     refused: u64,
+    /// mac: of the same requests, how long they lay ready before a worker took
+    /// them: together, the longest, and how many longer than [`LATE`]. A read
+    /// held for the title's Submit is not ready before that.
+    waited: (std::time::Duration, std::time::Duration, u64),
     /// BCPack bytes written and time spent on them.
     bcpack: (u64, std::time::Duration),
     /// Requests into physical pages.
@@ -489,9 +495,10 @@ struct Lane {
     /// mac: a read was numbered while this lane held a read (queued later
     /// than it), since the last Submit that released the held ones.
     overtaken: bool,
-    /// Submitted, by sequence number: reads not started, status entries
-    /// not written, reads running, and failures not yet reported.
-    reads: BTreeMap<u64, Request>,
+    /// Submitted, by sequence number: reads not started (with the time from
+    /// which they could), status entries not written, reads running, and
+    /// failures not yet reported.
+    reads: BTreeMap<u64, (Request, std::time::Instant)>,
     statuses: BTreeMap<u64, Status>,
     running: BTreeSet<u64>,
     failures: BTreeMap<u64, HRESULT>,
@@ -511,6 +518,7 @@ struct Job {
     lane: u64,
     seq: u64,
     request: Request,
+    ready: std::time::Instant,
     staging: u64,
 }
 
@@ -537,6 +545,7 @@ fn scheduler() -> Option<&'static Scheduler> {
                     lane_now: [0; 3],
                     done: Default::default(),
                     refused: 0,
+                    waited: Default::default(),
                     bcpack: Default::default(),
                     pages: 0,
                     since: None,
@@ -659,6 +668,11 @@ impl Lanes {
         if super::read_stats::on() {
             super::read_stats::add(source_name(&job.request), u64::from(job.request.source_size));
         }
+        let lay = started.saturating_duration_since(job.ready);
+        let (together, longest, late) = &mut self.waited;
+        *together += lay;
+        *longest = lay.max(*longest);
+        *late += u64::from(lay > LATE);
         let (requests, bytes, busy) = &mut self.done;
         *requests += 1;
         *bytes += u64::from(job.request.destination_size);
@@ -674,6 +688,8 @@ impl Lanes {
         let elapsed = since.elapsed();
         if elapsed.as_secs() >= 5 {
             let waiting: usize = self.lanes.values().map(|l| l.reads.len()).sum();
+            let oldest = self.lanes.values().flat_map(|l| l.reads.values()).map(|&(_, ready)| ready).min();
+            let (together, longest, late) = std::mem::take(&mut self.waited);
             let reading = READING.swap(0, Ordering::Relaxed) as f64 / 1e9;
             tracing::info!(
                 requests = *requests,
@@ -692,7 +708,11 @@ impl Lanes {
                 page_destinations = std::mem::take(&mut self.pages),
                 libz_ok = LIBZ_OK_COUNT.swap(0, Ordering::Relaxed),
                 libz_fallback = LIBZ_FALLBACK_COUNT.swap(0, Ordering::Relaxed),
+                start_delay_ms = format_args!("{:.2}", together.as_secs_f64() * 1e3 / *requests as f64),
+                longest_start_delay_ms = format_args!("{:.1}", longest.as_secs_f64() * 1e3),
+                late_starts = late,
                 waiting,
+                oldest_waiting_ms = format_args!("{:.1}", oldest.map_or(0., |ready| ready.elapsed().as_secs_f64() * 1e3)),
                 "dstorage: last {:.1} s",
                 elapsed.as_secs_f64()
             );
@@ -712,7 +732,7 @@ impl Lanes {
             .filter(|(_, l)| l.class == class)
             .filter_map(|(&id, l)| Some((l.clock, *l.reads.keys().next()?, id)))
             .min()?;
-        let (&seq, &request) = self.lanes.get(&id)?.reads.first_key_value()?;
+        let (&seq, &(request, _)) = self.lanes.get(&id)?.reads.first_key_value()?;
         let staging = staging_bytes(&request);
         if self.staged > 0 && self.staged + staging > self.staging {
             self.starved = true;
@@ -735,7 +755,7 @@ impl Lanes {
         self.lanes
             .iter()
             .filter_map(|(&id, l)| {
-                let (&seq, _) = l.reads.iter().take(UNSTAGED_SCAN).find(|(_, r)| staging_bytes(r) == 0)?;
+                let (&seq, _) = l.reads.iter().take(UNSTAGED_SCAN).find(|(_, (r, _))| staging_bytes(r) == 0)?;
                 Some(((self.clock[l.class], l.clock, seq), id, seq))
             })
             .min()
@@ -745,7 +765,7 @@ impl Lanes {
     /// Starts read `seq` of lane `id`, holding `staging` bytes of staging.
     fn begin(&mut self, id: u64, seq: u64, staging: u64) -> Option<Job> {
         let lane = self.lanes.get_mut(&id)?;
-        let request = lane.reads.remove(&seq)?;
+        let (request, ready) = lane.reads.remove(&seq)?;
         let class = lane.class;
         lane.running.insert(seq);
         self.staged += staging;
@@ -758,6 +778,7 @@ impl Lanes {
             lane: id,
             seq,
             request,
+            ready,
             staging,
         })
     }
@@ -830,6 +851,7 @@ impl Lanes {
             });
             commands.push((seq, command));
         }
+        let ready = std::time::Instant::now();
         for (seq, command) in commands {
             let hold = !explicit
                 && match &command {
@@ -853,7 +875,7 @@ impl Lanes {
                     if lane.held.iter().any(|(_, c)| matches!(c, Command::Read(_))) {
                         lane.overtaken = true;
                     }
-                    lane.reads.insert(seq, request);
+                    lane.reads.insert(seq, (request, ready));
                 }
                 Command::Status(status) => {
                     lane.statuses.insert(seq, status);
@@ -1010,7 +1032,7 @@ fn close_lane(id: u64) {
             dropped.push(r);
         }
     }
-    dropped.extend(std::mem::take(&mut lane.reads).into_values());
+    dropped.extend(std::mem::take(&mut lane.reads).into_values().map(|(request, _)| request));
     lane.statuses.clear(); // releases their arrays
     while lanes.lanes.get(&id).is_some_and(|l| !l.running.is_empty()) {
         lanes = scheduler.wait_finished(lanes);
@@ -2075,6 +2097,7 @@ mod tests {
             lane_now: [0; 3],
             done: Default::default(),
             refused: 0,
+            waited: Default::default(),
             bcpack: Default::default(),
             pages: 0,
             since: None,
@@ -2119,6 +2142,36 @@ mod tests {
         let mut seqs: Vec<u64> = l.lanes.values().flat_map(|lane| lane.reads.keys().copied()).collect();
         seqs.sort_unstable();
         assert_eq!(seqs, (0..12).collect::<Vec<_>>());
+    }
+
+    /// A read waits from the moment it could start: a plain one from its own
+    /// Submit, one held for the title's Submit only from that one. What is
+    /// counted is what a worker took, and the summary begins anew.
+    #[test]
+    fn counts_how_long_reads_lay_ready() {
+        let mut l = lanes(STAGING);
+        l.lanes.insert(1, Lane::new(0, 64));
+        read(&mut l, 1, PAGE_DESTINATION, 16);
+        read(&mut l, 1, 0, 16);
+        let filled = Instant::now();
+        l.submit_as(1, false); // half full: the read into physical pages stays held
+        let before = Duration::from_millis(80);
+        for (_, ready) in l.lanes.get_mut(&1).unwrap().reads.values_mut() {
+            *ready -= before;
+        }
+        let plain = l.start().unwrap();
+        assert!(plain.request.options & PAGE_DESTINATION == 0 && l.start().is_none());
+        let asked = Instant::now();
+        l.submit(1);
+        let held = l.start().unwrap();
+        for job in [&plain, &held] {
+            l.count(job, job.ready + if job.seq == plain.seq { before } else { LATE });
+        }
+        assert_eq!((l.waited, l.done.0), ((before + LATE, before, 1), 2));
+        assert!(plain.ready + before >= filled && held.ready >= asked);
+        l.since = Some(Instant::now() - Duration::from_secs(6));
+        l.count(&held, held.ready);
+        assert_eq!((l.waited, l.done.0), (Default::default(), 0));
     }
 
     #[test]
@@ -2851,6 +2904,7 @@ mod tests {
                 lane_now: [0; 3],
                 done: Default::default(),
                 refused: 0,
+                waited: Default::default(),
                 bcpack: Default::default(),
                 pages: 0,
                 since: None,

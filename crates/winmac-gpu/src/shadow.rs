@@ -2769,6 +2769,11 @@ fn buffer_kept(address: u64, end: u64, epoch: u64) -> Option<(u64, u64)> {
     found.map(|((start, _), end)| (start, end - start))
 }
 
+/// Where the next title buffer behind `address` begins.
+pub(crate) fn buffer_behind(address: u64) -> Option<u64> {
+    buffers_read().range((address + 1, 0)..).next().map(|(&(start, _), _)| start)
+}
+
 /// The innermost title buffer `(start, len)` holding `[address, address + len)`.
 pub(crate) fn buffer_holding(address: u64, len: u64) -> Option<(u64, u64)> {
     let end = address.checked_add(len.max(1))?;

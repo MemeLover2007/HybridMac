@@ -6,8 +6,10 @@
 //!
 //! **Marks.** Every GPU address of title memory that leaves the layer (a buffer view, a root view, a command's buffer and
 //! offset) is noted first, with whether work reads or writes through it ([`mark`]): one bit for 256 bytes, by GPU address, so
-//! the buffer over some memory and each span over it have marks of their own. A mark stays as long as the Metal buffer. Where a
-//! length is not known, it runs to the end of the title's buffer, and where none is known, of what holds the address.
+//! the buffer over some memory and each span over it have marks of their own. Where a range ends inside such a line, the marks
+//! are for 16 bytes there ([`Fine`]): two of the title's buffers side by side, one of them seen through a span, share a line but
+//! no byte. A mark stays as long as the Metal buffer. Where a length is not known, it runs to the end of the title's buffer, and
+//! where none is known, to where the next one begins, or to the end of what holds the address.
 //!
 //! **Clash.** Bytes that one address was given for writing and another one for anything are marked as such, for all their
 //! addresses. A barrier needs the option if what it names has such bytes ([`clash`]), or if it is about everything and there are
@@ -20,7 +22,7 @@
 //!
 //! **Addresses that go.** A buffer over title memory, or a span, may go while the title goes on with what was written through
 //! it: from then on that has another address, and the marks of the old one are nobody's. If it was given for writing, the next
-//! batch of lists begins with the option ([`gone`]).
+//! batch of lists begins with the option ([`gone`]); what clashed with nothing but that address does no longer ([`shown_once`]).
 //!
 //! **Computed addresses.** A program that finds title memory through the page table may reach any page of it, always through the
 //! wrap's own address. It has no marks: the library keeps the option before and after it ([`Stream::ANY_MEMORY`]).
@@ -32,7 +34,7 @@
 use super::stream::{Kind, Stream};
 use std::cell::RefCell;
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicU16, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -132,8 +134,9 @@ impl Use {
 
 /// Bytes a row stands for: a page of the GPU's, to which every buffer over title memory is aligned.
 const ROW: u64 = 16 << 10;
-/// Bytes a bit of a row stands for.
+/// Bytes a bit of a row stands for, and one of [`Fine`].
 const LINE: u64 = 256;
+const PART: u64 = LINE / 16;
 /// Bytes of a chunk of the table, and of a block of a chunk whose marks are known together.
 const CHUNK: u64 = 256 << 20;
 const BLOCK: u64 = 4 << 20;
@@ -153,6 +156,67 @@ struct Row {
     twice: AtomicU32,
     /// The [`Use`]s it was given for, as bits; for the log.
     uses: AtomicU32,
+    /// The marks of lines a range ended in; null as long as there are none.
+    fine: AtomicPtr<Fine>,
+}
+
+/// The marks of a row's lines that a range covers in part: a bit for 16 bytes. A line's own bit ([`Row::read`], [`Row::write`])
+/// stands for all of them.
+#[repr(C)]
+struct Fine {
+    read: [AtomicU16; (ROW / LINE) as usize],
+    write: [AtomicU16; (ROW / LINE) as usize],
+}
+
+impl Fine {
+    /// The lines with any marks.
+    fn lines(&self) -> u64 {
+        let marked = |k: &usize| (self.read[*k].load(Ordering::SeqCst) | self.write[*k].load(Ordering::SeqCst)) != 0;
+        (0..self.read.len()).filter(marked).fold(0, |l, k| l | 1 << k)
+    }
+}
+
+impl Row {
+    #[inline]
+    fn fine(&self) -> Option<&'static Fine> {
+        // SAFETY: null, or marks that are never freed.
+        unsafe { self.fine.load(Ordering::Acquire).as_ref() }
+    }
+
+    /// [`Row::fine`], made if there are none.
+    fn fine_made(&self) -> &'static Fine {
+        if let Some(fine) = self.fine() {
+            return fine;
+        }
+        let none = || std::array::from_fn(|_| AtomicU16::new(0));
+        let new = Box::into_raw(Box::new(Fine { read: none(), write: none() }));
+        match self.fine.compare_exchange(std::ptr::null_mut(), new, Ordering::AcqRel, Ordering::Acquire) {
+            Ok(_) => {
+                FINES.fetch_add(1, Ordering::Relaxed);
+                // SAFETY: just made, never freed from here on.
+                unsafe { &*new }
+            }
+            Err(there) => {
+                // SAFETY: `new` was seen by nobody; the other one is never freed.
+                unsafe {
+                    drop(Box::from_raw(new));
+                    &*there
+                }
+            }
+        }
+    }
+
+    /// Which 16 bytes of line `line` work reads through this address, and which it writes.
+    fn parts(&self, line: usize) -> (u16, u16) {
+        let whole = |word: &AtomicU64| if word.load(Ordering::SeqCst) >> line & 1 != 0 { !0 } else { 0 };
+        let (read, write) = self.fine().map_or((0, 0), |f| (f.read[line].load(Ordering::SeqCst), f.write[line].load(Ordering::SeqCst)));
+        (whole(&self.read) | read, whole(&self.write) | write)
+    }
+
+    /// Whether anything was given through this address for writing.
+    fn written(&self) -> bool {
+        self.write.load(Ordering::SeqCst) != 0 || self.fine().is_some_and(|f| f.write.iter().any(|w| w.load(Ordering::SeqCst) != 0))
+    }
 }
 
 #[repr(C)]
@@ -162,6 +226,8 @@ struct Chunk {
     full: [AtomicU32; BLOCKS],
 }
 
+/// How many rows have [`Fine`] marks; for the log.
+static FINES: AtomicU64 = AtomicU64::new(0);
 static TABLE: [AtomicPtr<Chunk>; CHUNKS] = [const { AtomicPtr::new(std::ptr::null_mut()) }; CHUNKS];
 
 /// The chunk of `gpu`, none if nothing in it was marked yet.
@@ -203,6 +269,17 @@ fn lines(from: u64, to: u64) -> u64 {
     (!0u64 >> (63 - last)) & (!0u64 << first)
 }
 
+/// Of [`lines`], the first and the last if `[from, to)` covers it in part, with the 16 bytes of it that it touches.
+#[inline]
+fn part_lines(from: u64, to: u64) -> [Option<(usize, u16)>; 2] {
+    let part = |from: u64, to: u64| {
+        let touched = (!0u16 >> (15 - (to - 1) % LINE / PART)) & (!0u16 << (from % LINE / PART));
+        (touched != !0).then_some(((from % ROW / LINE) as usize, touched))
+    };
+    let last = (to - 1) / LINE * LINE;
+    if from >= last { [part(from, to), None] } else { [part(from, (from / LINE + 1) * LINE), part(last, to)] }
+}
+
 /// Goes through the rows `[gpu, gpu + len)` touches: the address each part starts at, and its lines.
 fn rows_of(gpu: u64, len: u64) -> impl Iterator<Item = (u64, u64)> {
     let end = gpu.saturating_add(len);
@@ -232,7 +309,7 @@ struct Twice {
 static TWICE: Mutex<Option<Twice>> = Mutex::new(None);
 /// Counts up with every new clash.
 static CHANGED: AtomicU64 = AtomicU64::new(1);
-/// Lines that clash now or did.
+/// Lines that clash.
 static CLASHES: AtomicU64 = AtomicU64::new(0);
 /// Nothing here is relied on any more ([`distrust`]).
 static BROKEN: AtomicBool = AtomicBool::new(false);
@@ -252,25 +329,51 @@ fn numbered(number: u64) -> Option<&'static Row> {
 }
 
 impl Twice {
-    /// Looks at the marks of all addresses of the bytes of row `number`, and notes the lines that clash.
-    fn settle(&mut self, number: u64) {
-        let first = self.under.get(&number).copied().unwrap_or(number);
-        let Some(others) = self.spans.get(&first) else { return };
-        let all: Vec<(&Row, bool)> =
-            std::iter::once((first, false)).chain(others.iter().map(|&n| (n, true))).filter_map(|(n, span)| Some((numbered(n)?, span))).collect();
+    /// The rows of all addresses of the bytes of row `first`, of a buffer over the memory itself, and whether each is a span's;
+    /// none if there is only the one.
+    fn rows(&self, first: u64) -> Vec<(&'static Row, bool)> {
+        let Some(others) = self.spans.get(&first) else { return Vec::new() };
+        std::iter::once((first, false)).chain(others.iter().map(|&n| (n, true))).filter_map(|(n, span)| Some((numbered(n)?, span))).collect()
+    }
+
+    /// The lines of `all`, the rows of the same bytes, that clash, but for those in `known`. `each`: what is said of them.
+    fn clashing(all: &[(&'static Row, bool)], known: u64, mut each: impl FnMut(usize, usize, u64)) -> u64 {
         let marks: Vec<(u64, u64)> = all.iter().map(|(r, _)| (r.read.load(Ordering::SeqCst), r.write.load(Ordering::SeqCst))).collect();
-        let known = all.iter().fold(0, |c, (r, _)| c | r.clash.load(Ordering::Relaxed));
         let mut new = 0;
         for (i, &(_, wrote)) in marks.iter().enumerate() {
             for (j, &(read, written)) in marks.iter().enumerate().filter(|&(j, _)| j != i) {
                 let lines = wrote & (read | written) & !known;
                 if lines != 0 {
                     new |= lines;
-                    let uses = |k: usize| all[k].0.uses.load(Ordering::Relaxed);
-                    *self.pairs.entry((uses(i), uses(j), all[i].1)).or_default() += u64::from(lines.count_ones());
+                    each(i, j, lines);
                 }
             }
         }
+        // The lines a range ended in, by 16 bytes.
+        let ends = all.iter().filter_map(|(r, _)| r.fine()).fold(0, |l, f| l | f.lines()) & !known & !new;
+        for line in (0..64).filter(|&l| ends >> l & 1 != 0) {
+            for (i, (a, _)) in all.iter().enumerate() {
+                for (j, (b, _)) in all.iter().enumerate().filter(|&(j, _)| j != i) {
+                    let (read, written) = b.parts(line);
+                    if a.parts(line).1 & (read | written) != 0 {
+                        new |= 1 << line;
+                        each(i, j, 1 << line);
+                    }
+                }
+            }
+        }
+        new
+    }
+
+    /// Looks at the marks of all addresses of the bytes of row `number`, and notes the lines that clash.
+    fn settle(&mut self, number: u64) {
+        let first = self.under.get(&number).copied().unwrap_or(number);
+        let all = self.rows(first);
+        let known = all.iter().fold(0, |c, (r, _)| c | r.clash.load(Ordering::Relaxed));
+        let new = Self::clashing(&all, known, |i, j, lines| {
+            let uses = |k: usize| all[k].0.uses.load(Ordering::Relaxed);
+            *self.pairs.entry((uses(i), uses(j), all[i].1)).or_default() += u64::from(lines.count_ones());
+        });
         if new != 0 {
             for (r, _) in &all {
                 r.clash.fetch_or(new | known, Ordering::SeqCst);
@@ -278,6 +381,21 @@ impl Twice {
             CLASHES.fetch_add(u64::from(new.count_ones()), Ordering::SeqCst);
             CHANGED.fetch_add(1, Ordering::SeqCst);
         }
+    }
+
+    /// One of the addresses of the bytes of row `first` is gone: what clashed with nothing but that does no longer.
+    fn settle_again(&mut self, first: u64) {
+        let Some(own) = numbered(first) else { return };
+        let before = own.clash.load(Ordering::SeqCst);
+        if before == 0 {
+            return;
+        }
+        let all = self.rows(first);
+        let left = Self::clashing(&all, 0, |_, _, _| {}) & before;
+        for r in all.iter().map(|&(r, _)| r).chain([own]) {
+            r.clash.store(left, Ordering::SeqCst);
+        }
+        CLASHES.fetch_sub(u64::from((before & !left).count_ones()), Ordering::SeqCst);
     }
 }
 
@@ -320,7 +438,7 @@ fn mark_rows(gpu: u64, len: u64, what: Use) {
             continue;
         }
         let to = end.min((at / ROW + 1) * ROW);
-        set(&chunk.rows[(at % CHUNK / ROW) as usize], at / ROW, lines(at, to), what);
+        set(&chunk.rows[(at % CHUNK / ROW) as usize], at, to, what);
         if to % BLOCK == 0 && to - gpu >= BLOCK {
             block.fetch_or(needs, Ordering::SeqCst);
             // (A range may run on into a buffer that is being made: then its rows may be wiped by now.)
@@ -332,23 +450,46 @@ fn mark_rows(gpu: u64, len: u64, what: Use) {
     }
 }
 
+/// Marks `[from, to)`, which is in `row`.
 #[inline]
-fn set(row: &Row, number: u64, lines: u64, what: Use) {
+fn set(row: &Row, from: u64, to: u64, what: Use) {
+    let (lines, parts) = (lines(from, to), part_lines(from, to));
     let read = if what.reads() { lines & !row.read.load(Ordering::Acquire) } else { 0 };
     let written = if what.writes() { lines & !row.write.load(Ordering::Acquire) } else { 0 };
-    if read | written != 0 {
-        set_new(row, number, read, written, what);
+    let mut new = read | written;
+    if new != 0
+        && let Some(fine) = row.fine()
+    {
+        for (line, touched) in parts.into_iter().flatten() {
+            let has = |asked: u64, marks: &AtomicU16| asked >> line & 1 == 0 || marks.load(Ordering::Acquire) & touched == touched;
+            if has(read, &fine.read[line]) && has(written, &fine.write[line]) {
+                new &= !(1 << line);
+            }
+        }
+    }
+    if new != 0 {
+        set_new(row, from / ROW, read, written, parts, what);
     }
 }
 
 #[cold]
 #[inline(never)]
-fn set_new(row: &Row, number: u64, read: u64, written: u64, what: Use) {
+fn set_new(row: &Row, number: u64, read: u64, written: u64, parts: [Option<(usize, u16)>; 2], what: Use) {
     // With a second address the marks and what follows from them appear together: who finds them set need not ask.
     let held = (row.twice.load(Ordering::SeqCst) != 0).then(twice);
     row.uses.fetch_or(1 << what as u32, Ordering::Relaxed);
-    row.read.fetch_or(read, Ordering::SeqCst);
-    row.write.fetch_or(written, Ordering::SeqCst);
+    let mut whole = !0;
+    for (line, touched) in parts.into_iter().flatten() {
+        whole &= !(1 << line);
+        let fine = row.fine_made();
+        for (asked, marks) in [(read, &fine.read[line]), (written, &fine.write[line])] {
+            if asked >> line & 1 != 0 {
+                marks.fetch_or(touched, Ordering::SeqCst);
+            }
+        }
+    }
+    row.read.fetch_or(read & whole, Ordering::SeqCst);
+    row.write.fetch_or(written & whole, Ordering::SeqCst);
     // A second one may have come meanwhile.
     let mut held = match held {
         Some(held) => held,
@@ -377,6 +518,9 @@ pub(crate) fn fresh(gpu: u64, len: u64) {
             for word in [&row.read, &row.write, &row.clash] {
                 word.store(0, Ordering::SeqCst);
             }
+            for word in row.fine().iter().flat_map(|f| f.read.iter().chain(&f.write)) {
+                word.store(0, Ordering::SeqCst);
+            }
             row.uses.store(0, Ordering::Relaxed);
             row.twice.store(0, Ordering::SeqCst);
             chunk.full[(at % CHUNK / BLOCK) as usize].store(0, Ordering::SeqCst);
@@ -390,7 +534,7 @@ pub(crate) fn fresh(gpu: u64, len: u64) {
 /// writing, the next batch of lists begins with the option ([`submission`]), behind all work that has the old address: this is
 /// called while no batch is built ([`super::memory::BUILDING`]).
 pub(crate) fn gone(gpu: u64, len: u64) {
-    if on() && rows_of(gpu, len).any(|(at, _)| row(at).is_some_and(|r| r.write.load(Ordering::SeqCst) != 0)) {
+    if on() && rows_of(gpu, len).any(|(at, _)| row(at).is_some_and(Row::written)) {
         GONE.store(true, Ordering::SeqCst);
     }
 }
@@ -427,7 +571,9 @@ pub(crate) fn shown_twice(id: u64, gpu: u64, pieces: impl Iterator<Item = (u64, 
     CHANGED.fetch_add(1, Ordering::SeqCst);
 }
 
-/// The span `id` is gone.
+/// The span `id` is gone. Bytes that clashed only because of its address do no longer: if it was given for writing, all work
+/// that comes from here on is behind a barrier with the option ([`gone`], asked before), and if not, nothing is read that was
+/// written through it.
 pub(crate) fn shown_once(id: u64) {
     if !on() {
         return;
@@ -445,12 +591,12 @@ pub(crate) fn shown_once(id: u64) {
                 left.retain(|&n| n != own + k);
                 if left.is_empty() {
                     t.spans.remove(&root);
-                    // (Lines that clashed stay so: work with the old address may still be about.)
                     if let Some(row) = numbered(root) {
                         row.twice.store(0, Ordering::SeqCst);
                     }
                 }
             }
+            t.settle_again(root);
         }
     }
 }
@@ -529,7 +675,8 @@ pub(crate) fn distrust(why: &str, at: u64) {
 /// what is no title memory, needs none.
 pub(crate) fn seen(gpu: u64) -> bool {
     row(gpu).is_none_or(|r| {
-        r.twice.load(Ordering::SeqCst) == 0 || (r.read.load(Ordering::SeqCst) | r.write.load(Ordering::SeqCst)) & lines(gpu, gpu + 1) != 0
+        let (read, written) = r.parts((gpu % ROW / LINE) as usize);
+        r.twice.load(Ordering::SeqCst) == 0 || (read | written) >> (gpu % LINE / PART) & 1 != 0
     })
 }
 
@@ -834,7 +981,9 @@ mod tests {
         mark(span + 0xf00, 0x100, Use::ViewWrites);
         assert!(none() && changed() == before);
         assert!(!clash(a, 0x8000) && !clash(span, 0x1_0000));
-        // The last byte of the first line that was written.
+        // The last byte before what was written, in a line of its own, and the last one of the first line that was.
+        mark(span + 0xfff, 1, Use::Counts);
+        assert!(none() && changed() == before);
         mark(span + 0x10ff, 1, Use::Counts);
         assert!(!none() && changed() > before);
         assert!(clash(a + 0x1000, 0x100) && clash(span + 0x1000, 0x100) && clash(a, 0x8000) && clash(span + 0x10ff, 0x9000));
@@ -850,14 +999,75 @@ mod tests {
         mark(span + 0xc000, 0x100, Use::RootWrites);
         mark(b, 0x8000, Use::View);
         assert_eq!(changed(), before);
-        // It stays so when the span goes; a new buffer at its address has none of its marks.
+        // It ends with the span; a new buffer at its address has none of its marks.
         shown_once(1);
-        assert!(clash(b + 0x4000, 0x1000));
+        assert!(none() && !clash(a, 0x8000) && !clash(b, 0x8000));
+        assert_eq!(CLASHES.load(Ordering::SeqCst), 0);
         fresh(span, 0x1_0000);
         assert!(!clash(span, 0x1_0000));
         fresh(b, 0x8000);
         mark(b, 0x8000, Use::ViewWrites);
         assert!(!clash(b, 0x8000), "memory with one address");
+    }
+
+    #[test]
+    fn a_range_covers_the_lines_at_its_ends_in_part() {
+        for (from, to, want) in [
+            (0, 0x100, [None, None]),
+            (0x100, 0x4000, [None, None]),
+            (0, 1, [Some((0, 0x1)), None]),
+            (0x1ff, 0x200, [Some((1, 0x8000)), None]),
+            (0x210, 0x231, [Some((2, 0xe)), None]),
+            (0x2f0, 0x310, [Some((2, 0x8000)), Some((3, 0x1))]),
+            (0x300, 0x5c1, [None, Some((5, 0x1fff))]),
+            (0x380, 0x600, [Some((3, 0xff00)), None]),
+            (0x3f01, 0x4000, [None, None]),
+            (0x3f10, 0x4000, [Some((63, 0xfffe)), None]),
+        ] {
+            let got = part_lines(at(30) + from, at(30) + to);
+            assert_eq!(got, want, "{from:#x}..{to:#x}");
+            for (line, _) in got.into_iter().flatten() {
+                assert!(lines(at(30) + from, at(30) + to) >> line & 1 != 0);
+            }
+        }
+    }
+
+    /// The title's buffers lie side by side, and one that runs over the end of a Metal buffer is seen through a span: neighbours
+    /// share a line, and no byte.
+    #[test]
+    fn buffers_side_by_side_do_not_clash() {
+        let _one = alone();
+        let (a, span) = (at(26), at(27));
+        fresh(a, 0x8000);
+        fresh(span, 0x8000);
+        shown_twice(970, span, std::iter::once((a, 0x8000)));
+        // One through the span up to 0x1234, the next from 0x1240 on; one more that ends in the same line it began in.
+        mark(span + 0x200, 0x1034, Use::ViewWrites);
+        mark(a + 0x1240, 0x40, Use::ViewWrites);
+        mark(a + 0x1280, 0x2000, Use::ViewWrites);
+        mark(a + 0x1f0, 0x10, Use::To);
+        assert!(none() && !clash(a, 0x8000));
+        assert!(seen(a + 0x1240) && seen(span + 0x1233) && !seen(span + 0x1240) && !seen(a + 0x1230));
+        // The same again changes nothing, and asks nobody.
+        let before = (changed(), FINES.load(Ordering::SeqCst));
+        mark(span + 0x200, 0x1034, Use::ViewWrites);
+        mark(a + 0x1240, 0x40, Use::ViewWrites);
+        assert_eq!((changed(), FINES.load(Ordering::SeqCst)), before);
+        // 16 bytes both have.
+        mark(a + 0x1230, 0x10, Use::View);
+        assert!(!none() && clash(a + 0x1200, 1) && clash(span + 0x12ff, 1) && !clash(a + 0x1100, 0x100) && !clash(a + 0x1300, 0x100));
+        assert_eq!(CLASHES.load(Ordering::SeqCst), 1);
+        // What was written in part goes with its address as well.
+        gone(span, 0x8000);
+        shown_once(970);
+        assert!(gone_since() && none());
+        fresh(span, 0x8000);
+        assert!(!row(span + 0x1200).unwrap().written() && row(a + 0x1200).unwrap().written());
+        // A line written whole through one address, and the end of a range through the other.
+        shown_twice(971, span, std::iter::once((a, 0x8000)));
+        mark(span + 0x1200, 0x100, Use::View);
+        assert_eq!(CLASHES.load(Ordering::SeqCst), 1);
+        shown_once(971);
     }
 
     #[test]
@@ -900,7 +1110,8 @@ mod tests {
             /// Its first buffer, how many.
             first: u64,
             n: u64,
-            given: Vec<(usize, bool, bool)>,
+            /// Lines, and the 16 bytes of each it was given for reading and for writing.
+            given: Vec<(usize, u16, u16)>,
         }
         let mut seed = 0x1234_5678_9abc_def1u64;
         let mut roll = move |n: u64| {
@@ -916,7 +1127,6 @@ mod tests {
             }
             // Address 0 is that of the buffers themselves.
             let mut spans = vec![Span { id: 0, gpu: 0, first: 0, n: BUFFERS, given: Vec::new() }];
-            let mut clashes = vec![false; LINES];
             let mut next = round * 1000 + 100;
             for _ in 0..250 {
                 match roll(20) {
@@ -935,7 +1145,7 @@ mod tests {
                         let old = spans.swap_remove(1 + roll(spans.len() as u64 - 1) as usize);
                         gone_since();
                         gone(old.gpu, old.n * LEN);
-                        assert_eq!(gone_since(), old.given.iter().any(|&(_, _, writes)| writes), "round {round}");
+                        assert_eq!(gone_since(), old.given.iter().any(|&(_, _, written)| written != 0), "round {round}");
                         shown_once(old.id);
                     }
                     _ => {
@@ -953,22 +1163,24 @@ mod tests {
                         let len = 1 + roll(most);
                         let what = Use::ALL[roll(13) as usize];
                         mark(base + start, len, what);
-                        for line in (from + start) / LINE..=(from + start + len - 1) / LINE {
-                            s.given.push((line as usize, what.reads(), what.writes()));
+                        for part in (from + start) / PART..=(from + start + len - 1) / PART {
+                            let (line, bit) = ((part * PART / LINE) as usize, 1u16 << (part % (LINE / PART)));
+                            s.given.push((line, if what.reads() { bit } else { 0 }, if what.writes() { bit } else { 0 }));
                         }
                     }
                 }
                 // Two addresses, one of them given for writing.
-                let mut by = vec![vec![(false, false); spans.len()]; LINES];
+                let mut by = vec![vec![(0u16, 0u16); spans.len()]; LINES];
                 for (k, s) in spans.iter().enumerate() {
-                    for &(line, reads, writes) in &s.given {
-                        by[line][k].0 |= reads;
-                        by[line][k].1 |= writes;
+                    for &(line, read, written) in &s.given {
+                        by[line][k].0 |= read;
+                        by[line][k].1 |= written;
                     }
                 }
-                for (line, each) in by.iter().enumerate() {
-                    clashes[line] |= (0..each.len()).any(|i| each[i].1 && (0..each.len()).any(|j| j != i && (each[j].0 || each[j].1)));
-                }
+                let clashing = |each: &Vec<(u16, u16)>| (0..each.len()).any(|i| (0..each.len()).any(|j| j != i && each[i].1 & (each[j].0 | each[j].1) != 0));
+                let clashes: Vec<bool> = by.iter().map(clashing).collect();
+                assert_eq!(CLASHES.load(Ordering::SeqCst), clashes.iter().filter(|&&c| c).count() as u64, "round {round}");
+                assert_eq!(none(), !clashes.contains(&true), "round {round}");
                 for line in 0..LINES {
                     let (k, off) = (line as u64 * LINE / LEN, line as u64 * LINE % LEN);
                     assert_eq!(clash(buffer(k) + off, LINE), clashes[line], "round {round}, line {line} of the buffers");
@@ -1036,6 +1248,7 @@ mod tests {
             });
             assert!(clash(a + 0x4000, 1) && !clash(a + 0x4100, 0x4000 - 0x100) && changed() > since, "round {round}");
             shown_once(500 + round);
+            assert!(none(), "round {round}");
         }
     }
 
@@ -1151,11 +1364,12 @@ mod tests {
         shown_twice(901, span, std::iter::once((a, ROW as usize)));
         assert!(!seen(a) && !seen(span + 0x100));
         mark(span + 0x100, 1, Use::View);
-        assert!(seen(span + 0x180) && !seen(span + 0x200) && !seen(a + 0x100));
+        mark(span + 0x200, 0x100, Use::View);
+        assert!(seen(span + 0x10f) && !seen(span + 0x110) && seen(span + 0x2ff) && !seen(span + 0x300) && !seen(a + 0x100));
         assert!(none());
         watch_arguments([span + 0x100, 0, at(18)].into_iter());
         assert!(none());
-        watch_arguments([span + 0x200].into_iter());
+        watch_arguments([span + 0x300].into_iter());
         assert!(!none() && clash(at(18), 1), "nothing is relied on any more");
         shown_once(901);
         assert!(seen(span + 0x300) && seen(a), "whoever has the address now");

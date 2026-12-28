@@ -1178,11 +1178,15 @@ pub(crate) fn clashes(va: u64, len: u64) -> u32 {
     0
 }
 
-/// How many bytes a program that is given a root view of `va` may reach: to the end of the title's buffer, or of what holds it.
+/// How many bytes a program that is given a root view of `va` may reach: to the end of the title's buffer. Memory the title made no
+/// buffer of ends where its next buffer begins, or with what holds it.
 fn reach(va: u64) -> u64 {
     match crate::shadow::buffer_holding(va, 1) {
         Some((start, len)) => start + len - va,
-        None => translate_root_view(va).map_or(1, |p| p.left as u64),
+        None => {
+            let left = translate_root_view(va).map_or(1, |p| p.left as u64);
+            crate::shadow::buffer_behind(va).map_or(left, |next| left.min(next - va))
+        }
     }
 }
 

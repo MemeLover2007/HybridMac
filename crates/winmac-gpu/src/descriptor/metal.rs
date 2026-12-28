@@ -5482,7 +5482,7 @@ fn sampler_entry(mut words: SamplerKey) -> Entry {
 /// when it has static samplers (its reflection: a `Table` of slot and space
 /// −1 at the end of the top-level argument buffer): a sampler entry per
 /// static sampler, in the root signature's order, as heap entries are. The
-/// shaders read it for the samplers they do not make constant; without it
+/// shaders read every static sampler from it, none is built in; without it
 /// they read a pointer from past the arguments (shader validation: a load
 /// at offset 32 of a 32-byte argument buffer). Tables are shared by every
 /// pipeline with the same samplers; their GPU address.

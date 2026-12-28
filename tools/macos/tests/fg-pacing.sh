@@ -191,6 +191,14 @@ int main(void)
         check(r.rate > once.rate * .95, "it holds the title at three pictures of the screen", mini.name, 1 / took, r, once);
         check(even.rate > single.rate * .98 && even.off < (ms < 36 ? 2.5 : 4.6), "less even on a screen that has room", steps.name, 1 / took, even, single);
     }
+    // Three pictures of the one of 120, where a title of 40 a second is: letting go there as on one of 60 makes the gaps a quarter less even, for about one picture a second.
+    for (int ms = 23; ms < 26; ms++) {
+        busy = .005;
+        const Result r = run(.030, ms * 1e-3, 0, steps, PLANNED, 0, 0), once = run(.030, ms * 1e-3, 0, steps, AT_ONCE, 0, 0);
+        busy = 0;
+        if (getenv("SHOW")) printf("%d ms: 120 Hz %.1f (at once %.1f), uneven %.2f (%.2f)\n", ms, r.rate, once.rate, r.off, once.off);
+        check(r.off < 4.7, "less even on a screen that has room", steps.name, 1e3 / ms, r, once);
+    }
     // With anti-lag it is the chip's own pace that counts. While that had the wait for the window in it, a heavier place kept the title slow for good: 10 pictures a second for 15 seconds,
     // the chip idle for four tenths of them (measured on an M5). The stand-in shows it, too.
     for (int ms = 34; ms < 51; ms += 8) {

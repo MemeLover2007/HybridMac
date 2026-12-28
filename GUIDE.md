@@ -224,8 +224,10 @@ A save is always copied, and what you choose is never changed. If you had copied
 another save, your own progress or a copied one, stays there for good. Beside it are your last ten sessions.
 
 Every slot keeps its time. Which one the game offers first when an added one is newer than yours is not tested yet, so look at the name before you load.
-A whole save from somebody else also has their settings in it, for example their language. You can change that in the game. Saves of a PlayStation or of the
-Xbox app for Windows do not work. A RAR file has to be unpacked first.
+The game starts in English, whatever the language of your Mac is. A whole save you import brings the settings of its player along, and the game takes its
+language from there. You can change it in the game. Single slots come without settings, so yours stay.
+
+Saves of a PlayStation or of the Xbox app for Windows do not work. A RAR file has to be unpacked first.
 
 ## Keyboard and mouse
 

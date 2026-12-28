@@ -354,6 +354,7 @@ class Uebernehmen(Basis):
         satz = self.s.uebernehmen(self.winmac(self.w/'eins', 'eins'), gleich=True)
         self.assertTrue(satz.endswith('The next start begins with it. Your own session is not lost, you can go back to it at any time.'), satz)
         self.assertEqual((self.s.quelle()[1], lies(self.s.quelle()[0]), len(self.s.liste())), ('original', 'eins', 1))
+        self.assertEqual(lies(self.s.quelle()[0], einfuhr.behaelter('Settings')), 'eins')       # seine Einstellungen auch: Von dort nimmt das Spiel die Sprache
         self.s.holen(self.s.liste()[0])
         self.assertEqual((self.s.quelle()[1], lies(self.s.quelle()[0])), ('session', 'hier gespielt'))
 

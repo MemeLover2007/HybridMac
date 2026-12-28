@@ -143,7 +143,7 @@ class Alle(unittest.TestCase):
         self.assertEqual(e['WINMAC_SHADER_HINWEIS'], '1')
         self.assertEqual([e['WINMAC_METALFX_FG'+n] for n in ('', '_CLEAN')], [str(int(wahl['frame_generation'] == 'on')), '1'])      # der zweite immer
         self.assertEqual([e['WINMAC_METALFX_FG%s_EXPLICIT' % n] for n in ('', '_CLEAN')], ['1']*2)      # die Wahl hier vor settings.ini
-        self.assertEqual((e['LANG'], [n for n in e if n.startswith('LC_')]), ('C', []))      # die Sprache des Macs, Zahlen mit Punkt
+        self.assertEqual({n: e[n] for n in e if n == 'LANG' or n.startswith('LC_')}, dict(LANG='C', LC_ALL='C'))      # Englisch auf jedem Mac, Zahlen mit Punkt
         for nie in ('WINMAC_M4_PASS_PROFILE', 'WINMAC_METAL_GPU_TIMES'):
             self.assertEqual(e.get(nie, '0'), '0')
         self.assertEqual(a['konsole'], 'series-'+wahl['console'])
@@ -433,6 +433,7 @@ class Alle(unittest.TestCase):
             self.assertEqual([e.pop('WINMAC_ANTI_LAG'+n) for n in ('', '_EXPLICIT')], ['1', '1'], name)      # ueberall: Anti-lag, ab Werk an
             self.assertEqual({n: e.pop(n) for n in [*e] if n.startswith('WINMAC_TON_')}, u.GRUND['ton'], name)       # ueberall: der Ton
             self.assertEqual(e.pop('WINMAC_CLOUD_MOTION'), '1', name)       # ueberall: die Bewegung naher Wolken fuer den Hochrechner
+            self.assertEqual(e.pop('LC_ALL'), 'C', name)       # ueberall: Englisch, solange der Spielstand nichts anderes sagt. Fuer die Shader zaehlen nur WINMAC_ und RAYS
             self.assertEqual([e.pop('WINMAC_HDR'+n) for n in ('', '_FG', '_LOOK', '_HINT')], ['1']*4, name)       # ueberall: HDR, wo der Schirm es zeigt
             familie, gb = MACS[name][1], MACS[name][3]
             self.assertEqual(e.pop('WINMAC_METAL_ATOMIC_ROOM', None), None if familie >= M5 else platz(gb), name)

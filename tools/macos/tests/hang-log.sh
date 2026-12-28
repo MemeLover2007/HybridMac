@@ -599,6 +599,71 @@ static void programs(void)
     assert(us < 500);                                   // with the checks of the sanitizers on
 }
 
+// ---- beside one that went well ----
+static void beside(void)
+{
+    for (int i = 0; i < OP_ORDERS; i++) op_forget(i);
+    begin();
+    section(OP_COMPUTE, 0, 0, PL_ALL, 0);
+    for (u64 i = 1; i <= 8; i++) compute(i, 1, 0);
+    m4_cb_bb[10] = b; op_close(10);
+    const struct pl_counts lost[OP_KINDS] = { m4_bb_counts(&b, OP_COMPUTE), m4_bb_counts(&b, OP_DRAW) };
+    said[0] = 0;
+    op_beside(10, 50, 0, "main", lost);
+    assert(!strcmp(said, "[winmac-hang] order of submission 50 (main queue), beside others: none of the last 63 that went well is like it\n"));
+
+    // Orders that went well: one with the same programs on the other queue, one that shares too few, two with 8 of 10, of which the later one counts, and one more of the same that hung itself.
+    for (int i = 0; i < 5; i++) {
+        begin();
+        section(OP_COMPUTE, 0, 0, PL_ALL, 0);
+        for (u64 k = 1; k <= (i == 1 ? 2 : 8); k++) compute(k, 1, 0);
+        if (i == 1) for (u64 k = 0; k < 6; k++) compute(100 + k, 1, 0);
+        section(OP_DRAW, 8, 8, PL_ALL, 70);
+        if (i >= 2) { draw(21, 3, 0); compute(9999, 2, 0); }
+        m4_cb_bb[11 + i] = b; op_close(11 + i);
+        if (i != 4) op_went_well(11 + i, 40 + (u64)i, i == 0, 12.345, m4_bb_counts(&b, OP_COMPUTE), m4_bb_counts(&b, OP_DRAW));
+    }
+    said[0] = 0;
+    op_beside(10, 50, 0, "main", lost);
+    assert(!strcmp(said, "[winmac-hang] order of submission 50 (main queue), beside submission 43, which went well in 12.35 ms (80 % of the programs of both are the same): 1 passes, there 2; 0 drawing calls, there 3; "
+                         "8 computing calls, there 10\n"
+                         "  [slow-cb-beside] only in that one: 1 drawing program: " P "0015 x3; 1 computing program: pipe:0x270f x2\n"));
+
+    // The other way round: what only the one that hung had, no more than eight of a kind by name. A place that another order has got counts no more.
+    begin();
+    section(OP_COMPUTE, 0, 0, PL_ALL, 0);
+    for (u64 i = 1; i <= 19; i++) compute(i, 0, 2);
+    draw(801, 7, 0);
+    m4_cb_bb[14] = b; op_close(14);
+    assert(!op_is_well[14]);
+    const struct pl_counts more[OP_KINDS] = { m4_bb_counts(&b, OP_COMPUTE), m4_bb_counts(&b, OP_DRAW) };
+    for (int i = 12; i < 14; i++) op_forget(i);
+    begin();
+    section(OP_COMPUTE, 0, 0, PL_ALL, 0);
+    for (u64 i = 1; i <= 9; i++) compute(i, 1, 0);
+    m4_cb_bb[12] = b; op_close(12);
+    op_went_well(12, 60, 0, 1, m4_bb_counts(&b, OP_COMPUTE), m4_bb_counts(&b, OP_DRAW));
+    said[0] = 0;
+    op_beside(14, 61, 0, "main", more);
+    SAYS("beside submission 60, which went well in 1.00 ms (45 % of the programs of both are the same): 1 passes, there 1; 7 drawing calls, there 0; 38 computing calls, there 9\n");
+    SAYS("  [slow-cb-beside] only in this one: 1 drawing program: " P "0321 x7:L; 10 computing programs: " P "000a x2:I " P "000b x2:I ");
+    SAYS(" " P "0011 x2:I and 2 more\n");
+    assert(count("\n") == 2);
+
+    // The longest there can be: nothing is written past the line.
+    for (int i = 0; i < OP_ORDERS; i++) {
+        begin();
+        for (u64 k = 0; k < OP_MOST; k++) { compute(0xfffffffffffe0000 + k + (i == 7) * 9 * 65536, 4000000, 0); draw(0xffffffffffff0000 + k, 4000000, 0); }
+        m4_cb_bb[i] = b; op_close(i);
+        if (i != 7) op_went_well(i, (u64)i, 0, 1, m4_bb_counts(&b, OP_COMPUTE), m4_bb_counts(&b, OP_DRAW));
+    }
+    said[0] = 0;
+    const struct pl_counts most[OP_KINDS] = { m4_bb_counts(&m4_cb_bb[7], OP_COMPUTE), m4_bb_counts(&m4_cb_bb[7], OP_DRAW) };
+    op_beside(7, 70, 0, "main", most);
+    SAYS("2048 computing programs: ");
+    for (int i = 0; i < OP_ORDERS; i++) op_forget(i);
+}
+
 // ---- what the programs do, and the passes ----
 // Made-up marks: up to 700 nothing special, 801 to 806 one each, 807 is not known.
 static uint32_t m4_ph_marks(u64 h) { return h > 9000 || h == 807 ? 0 : PM_KNOWN | (h > 800 && h < 807 ? 2u << (h - 801) : 0); }
@@ -731,6 +796,7 @@ int main(int argc, char **argv)
         threads();
         passes();
         programs();
+        beside();
         container();
         in_words();
         printf("ok\n");

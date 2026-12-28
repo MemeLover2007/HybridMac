@@ -14351,6 +14351,10 @@ static inline struct pl_counts m4_bb_counts(const struct m4_cb_blackbox *b, int 
 }
 static struct m4_cb_blackbox m4_cb_bb[64];
 static uint32_t m4_cb_bb_ring = 0;
+static void m4_went_well(int place, u64 submission, int queue, double ms)       // for the comparison with one that does not (op_beside)
+{
+    op_went_well(place, submission, queue, ms, m4_bb_counts(&m4_cb_bb[place], OP_COMPUTE), m4_bb_counts(&m4_cb_bb[place], OP_DRAW));
+}
 
 // `b` is the order that is being made: a change of its program goes into the list.
 static inline void m4_bb_note_cs(struct m4_cb_blackbox *b, u64 pipe_h)
@@ -14427,6 +14431,7 @@ static void m4_dump_slow_cb_blackbox(int bb_slot, u64 serial, u64 teil_von, int 
     pl_words(bb_slot, teil_von, zt_schlange(schlange), all);
     static _Atomic int slow_ones;                    // on a slow Mac there are many
     if (is_err || atomic_fetch_add(&slow_ones, 1) < 8) pl_say(bb_slot, all);
+    if (is_err) op_beside(bb_slot, teil_von, schlange, zt_schlange(schlange), all);
     static _Atomic int letters_said;
     if (!atomic_exchange(&letters_said, 1))
         fprintf(stderr, "  [slow-cb] the letters behind the calls of a program: L uses locks, O draws in the GPU's order, A uses the GPU's own 64-bit maximum, R traces rays, M a mesh program, "
@@ -15063,6 +15068,7 @@ static void m4_commit_cb(id<MTL4CommandAllocator> al, id<MTL4CommandBuffer> cb, 
             }
         } else if (gpu_word && timed) atomic_fetch_add(gpu_word, (u64)((end - start) * 1e9));
         zt_ende(zt_nr, start, fb.GPUEndTime, is_err ? fb.error : nil);
+        if (!verloren && timed && inhalt) m4_went_well(bb_slot, teil_von, nq_block != 0, raw_ms);
         if (is_slow && bb_slot >= 0) {
             m4_dump_slow_cb_blackbox(bb_slot, serial, teil_von, nq_block ? 1 : 0, is_final, raw_ms, prof_slot, is_err ? 1 : 0, is_err ? (long)fb.error.code : 0L, is_err ? er_code(fb.error) : 0L);
         }

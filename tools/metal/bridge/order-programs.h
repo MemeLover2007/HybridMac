@@ -38,8 +38,10 @@ static inline struct pl_pass *pl_begin(int kind, struct pl_counts so_far)       
     *p = (struct pl_pass){ .kind = (uint8_t)kind, .waits = PL_ALL, .so_far = so_far };
     return p;
 }
+static void op_forget(int place);
 static void op_close(int place)                                                     // the open order gets its place among the last ones
 {
+    op_forget(place);
     for (int k = 0; k < OP_KINDS; k++) {
         const struct op_list *const o = &op_open[k];
         struct op_list *const l = &op_orders[place][k];
@@ -246,4 +248,81 @@ static void pl_say(int place, const struct pl_counts all[OP_KINDS])
         fprintf(stderr, "  [slow-cb-pass %u] %s%s\n", i + 1, s, pl_waits(a->waits));
     }
     if (l->all > n) fprintf(stderr, "  [slow-cb-pass] no room for the last %u of them\n", l->all - n);
+}
+
+// ---- beside one that went well ----
+// What was special about the order that hung? No log could say it, for it had no other one to compare. The lists of the last 64 orders are here anyway, so the last one like it that went well is laid beside
+// it: how much more or less it did, and the programs that only one of the two had. An order that ends well costs the note that it did.
+struct op_well { u64 submission; double ms; int queue; struct pl_counts all[OP_KINDS]; };
+static struct op_well op_wells[OP_ORDERS];                                          // by their place
+static _Atomic int op_is_well[OP_ORDERS];                                           // 0: that place has no order that went well, or its lists are being written
+static void op_forget(int place) { atomic_store(&op_is_well[place], 0); }
+static void op_went_well(int place, u64 submission, int queue, double ms, struct pl_counts computes, struct pl_counts draws)    // on a handler's thread
+{
+    op_wells[place] = (struct op_well){ submission, ms, queue, { computes, draws } };
+    atomic_store(&op_is_well[place], 1);
+}
+static int op_by_program(const void *a, const void *b) { const u64 x = ((const struct op_program *)a)->program, y = ((const struct op_program *)b)->program; return x < y ? -1 : x > y; }
+static uint32_t op_sorted(int place, int kind, const struct pl_counts *all, struct op_program *to)      // its programs once, by their handles
+{
+    const uint32_t n = op_each(&op_orders[place][kind], all[kind].calls, all[kind].told, to);
+    qsort(to, n, sizeof *to, op_by_program);
+    return n;
+}
+// Takes out of `a` what is in `b` as well, returns how many are left.
+static uint32_t op_only(struct op_program *a, uint32_t n, const struct op_program *b, uint32_t m)
+{
+    uint32_t left = 0;
+    for (uint32_t i = 0, k = 0; i < n; i++) {
+        while (k < m && b[k].program < a[i].program) k++;
+        if (k == m || b[k].program != a[i].program) a[left++] = a[i];
+    }
+    return left;
+}
+static int op_names(char *s, size_t n, const struct op_program *p, uint32_t have, const char *what)     // "9 drawing programs: abc x3:L ... and 1 more"
+{
+    int k = snprintf(s, n, "%u %s program%s:", have, what, pl_end(have));
+    for (uint32_t i = 0; i < have && i < 8; i++) {
+        k += op_name(s + k, n - (size_t)k, p[i].program);
+        k += snprintf(s + k, n - (size_t)k, " x%u", p[i].calls);
+        k += op_letters(s + k, n - (size_t)k, &p[i]);
+    }
+    if (have > 8) k += snprintf(s + k, n - (size_t)k, " and %u more", have - 8);
+    return k;
+}
+static void op_beside(int place, u64 submission, int queue, const char *name, const struct pl_counts all[OP_KINDS])
+{
+    struct op_program mine[OP_MOST], its[OP_MOST];
+    uint32_t have[OP_KINDS], same[OP_ORDERS] = { 0 }, more[OP_ORDERS] = { 0 };      // more: how many programs both have together, without the same ones
+    for (int k = 0; k < OP_KINDS; k++) {
+        have[k] = op_sorted(place, k, all, mine);
+        for (int i = 0; i < OP_ORDERS; i++) {
+            if (i == place || !atomic_load(&op_is_well[i]) || op_wells[i].queue != queue) continue;
+            const uint32_t n = op_sorted(i, k, op_wells[i].all, its), only = op_only(its, n, mine, have[k]);
+            same[i] += n - only;
+            more[i] += have[k] + only - (n - only);
+        }
+    }
+    int best = -1;
+    double part = 0;
+    for (int i = 0; i < OP_ORDERS; i++) {
+        const double is = same[i] && atomic_load(&op_is_well[i]) ? (double)same[i] / (same[i] + more[i]) : 0;
+        if (is >= .3 && (is > part || (is == part && op_wells[i].submission > op_wells[best].submission))) { part = is; best = i; }
+    }
+    if (best < 0) { fprintf(stderr, "[winmac-hang] order of submission %llu (%s queue), beside others: none of the last %d that went well is like it\n", (unsigned long long)submission, name, OP_ORDERS - 1); return; }
+    const struct op_well w = op_wells[best];
+    const uint32_t passes = pl_orders[best].all;
+    char s[2][OP_KINDS][8 * 60 + 80] = { 0 };                                       // what only this one has, and what only that one
+    for (int k = 0; k < OP_KINDS; k++) for (int there = 0; there < 2; there++) {
+        const uint32_t a = op_sorted(place, k, all, mine), b = op_sorted(best, k, w.all, its), only = there ? op_only(its, b, mine, a) : op_only(mine, a, its, b);
+        if (only) op_names(s[there][k], sizeof s[there][k], there ? its : mine, only, k == OP_DRAW ? "drawing" : "computing");
+    }
+    if (!atomic_load(&op_is_well[best])) return;                                    // its place went to a new order while this looked: nothing of it is sure
+    fprintf(stderr, "[winmac-hang] order of submission %llu (%s queue), beside submission %llu, which went well in %.2f ms (%.0f %% of the programs of both are the same): %u passes, there %u; %u drawing calls, "
+            "there %u; %u computing calls, there %u\n", (unsigned long long)submission, name, (unsigned long long)w.submission, w.ms, 100 * part, pl_orders[place].all, passes, all[OP_DRAW].calls,
+            w.all[OP_DRAW].calls, all[OP_COMPUTE].calls, w.all[OP_COMPUTE].calls);
+    for (int there = 0; there < 2; there++) {
+        const char *const draws = s[there][OP_DRAW], *const computes = s[there][OP_COMPUTE];
+        if (*draws || *computes) fprintf(stderr, "  [slow-cb-beside] only in %s: %s%s%s\n", there ? "that one" : "this one", draws, *draws && *computes ? "; " : "", computes);
+    }
 }

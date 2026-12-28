@@ -346,7 +346,8 @@ these are left out.
 Even without any marks the log has the last 20 orders of all queues with begin, end and what they waited for. Of the order that failed it has every program with the number
 of its calls and letters for what it does (`L` uses locks, `R` traces rays, all of them are explained there), the same in one line of words, and the passes in their order,
 each with its size, its targets, its calls and what it waits for. It also says how many groups of threads memory had told its programs to run (next heading), with every number
-that cannot be meant.
+that cannot be meant. And it lays the order beside the one that had the most programs in common with it and went well: how much each of
+the two had to do, and up to eight programs of a kind that only one of them ran. That takes the processor some milliseconds for an order that is lost, and nothing for all others.
 
 **Was it a change in the menu?** The summary and the report list what was changed in our menu while the game ran, with the minute, and a lost order says if it came
 within 30 seconds after such a change.

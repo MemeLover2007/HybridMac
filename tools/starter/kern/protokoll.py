@@ -448,7 +448,7 @@ def fassungen(orte, name):
     with contextlib.suppress(OSError, ValueError, sp.SubprocessError):
         commit = (sp.run(['/usr/bin/git', '--no-optional-locks', '-C', str(privat.REPO), 'rev-parse', '--short=12', 'HEAD'], env=SYSENV, capture_output=True, text=True, timeout=5).stdout.strip()
                   if (privat.REPO/'.git').exists() else (privat.REPO/'tools/update/archiv.txt').read_text(encoding='utf-8')[:12])
-    return dict(programm=fassung_text(orte, name), starter=dict(commit=commit if re.fullmatch('[0-9a-f]{12,40}', commit) else '', update=dieses_update()), fenster=quelle.vom_fenster(os.environ))
+    return dict(programm=fassung_text(orte, name), starter=dict(commit=commit if re.fullmatch('[0-9a-f]{12,40}', commit) else '', update=dieses_update()), fenster=quelle.vom_fenster(os.environ), fenster_warum=quelle.warum(os.environ))
 
 
 def verschieden(programm, starter):
@@ -485,7 +485,7 @@ def zusammenfassung(run, orte, d, notiz):
     messung = bericht.zaehlen(strecke, takte(run), ziel, fenster) if strecke else {} if bench else bericht.messen(d['bilder'], takte(run), ziel, fenster)
     return dict(
         format=FORMAT, app='HybridMac', deleted_after_h=None if strecke else STUNDEN, note=notiz, level=wahl['log_level'] if wahl['log'] == 'on' else 'off',
-        version=programm, launcher=dict(starter, note=verschieden(programm, starter) if wahl['version'] != 'original' else '', window=f.get('fenster') or ''), started_utc=start.get('start_utc', ''), ended_utc=end.get('exit_utc', ''),
+        version=programm, launcher=dict(starter, note=verschieden(programm, starter) if wahl['version'] != 'original' else '', window=f.get('fenster') or '', window_why=f.get('fenster_warum') or ''), started_utc=start.get('start_utc', ''), ended_utc=end.get('exit_utc', ''),
         ended=wie, exit_code=code, held_by_macos=bool(end.get('haelt_fest')), hang=w.get('haenger') or '',
         mac=dict(chip=g.get('chip'), model=g.get('modell_kurz') or g.get('modell'), model_id=g.get('modell_id') or '', gpu_cores=g.get('gpu_kerne'), cpu_cores=g.get('cpu_kerne'),
                  memory_GB=g.get('ram_gib'), macos=g.get('macos'), build=g.get('build'), gpu_family=g.get('familie')),

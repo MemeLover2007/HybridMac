@@ -1882,6 +1882,16 @@ class ZweiOrdner(Basis):
                 self.assertRegex(was, r'\nNOT A PAIR The launcher is older than the program, so it may have set wrong switches\.\n'
                                       r'Version    Hybrid, build a{12}-123456, update 2099-01-01-2\nLauncher   build [0-9a-f]{12,}, update '+re.escape(self.hier)+r'\n')
 
+    def test_das_log_eines_alten_fensters(self):
+        """Von der Umgebung des Fensters bis in das Log: dass es nicht passt, und warum nicht. Ob hier gerade ein richtiges liegt, haengt an diesem Mac"""
+        for umgebung, soll in ((dict(WINMAC_HYBRID_WINDOW='a'*12), ('other', quelle.warum(dict(WINMAC_HYBRID_WINDOW='a'*12)))), (dict(WINMAC_HYBRID_WINDOW=quelle.quelle()), ('same', ''))):
+            with mock.patch.dict(os.environ, umgebung):
+                zeilen = self.starten('--log', 'on')[1]
+            with zipfile.ZipFile(next(z for z in zeilen if z['art'] == 'log')['log']['path']) as paket:
+                s, text = json.loads(paket.read('summary.json'))['launcher'], paket.read('summary.txt').decode()
+            self.assertEqual((s['window'], s['window_why'], 'NOT A PAIR The window' in text), (*soll, soll[0] == 'other'))
+            self.assertIn(soll[1], ('open', 'disk') if soll[0] == 'other' else ('',))
+
     def test_ein_fenster_aus_einer_anderen_fassung(self):
         """/Applications/HybridMac.app kann aelter sein als der Ordner, zu dem es gehoert. Das Fenster sagt, aus welchem Quelltext es ist, und das Log, ob das passt"""
         ort = self.w/'app'

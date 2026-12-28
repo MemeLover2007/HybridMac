@@ -8,12 +8,13 @@ import itertools
 import os
 import re
 
-from . import optionen as o, umstieg
+from . import optionen as o, quelle, umstieg
 from .profile import NEUESTE
 
 KNOEPFE = 'WINMAC_HYBRID_BUTTONS'       # Ziele (`go`), die es im ersten Fenster nicht gab. Nur das Fenster, das fragt, weiss, ob es sie kennt (app/Core.swift)
 
 NATIVE = 'native-'       # so beginnt die Kennung des einen Fensters, das nicht in alle() steht
+NEU, ALT = 'updated', 'old-window'       # die beiden aus wechsel.py. Auch sie stehen dort nicht. Den ersten Namen kennt die App (Popups.swift)
 ZEILEN, BREIT = 8, 72       # so viele Punkte passen auch bei der kleinsten Groesse hinein, ohne dass jemand rollen muss
 STELLT_EIN = {('m5_shaders', 'on'): dict(m5_shaders='on', log='on', log_level='medium')}      # Fenster und Knopf -> Einstellungen, die er dabei macht
 
@@ -45,6 +46,22 @@ def native(orte, s):
         return []
     return [dict(id=kennung, title='Your Mac needs new shaders', text=s['why'], points=[], advice=None, wait=0,
                  buttons=[knopf('no', 'OK', main=True)] if s['fix'] else [knopf('now', 'Make native', 'native', main=True), knopf('no', 'Not now')])]
+
+
+def neu_da(lage, updates):
+    """Dieses Fenster hat gerade ein altes abgeloest (wechsel.py): warum es zu- und wieder aufging, und was neu ist. Die App zeigt es vor allen anderen. Braucht das Spiel erst
+    "Make native", kommt danach das Fenster dazu. `updates`: update.gebracht()"""
+    return dict(id=NEU, title='HybridMac was updated', text='It closed and opened again by itself, because the update brings a new window too.', points=knapp(punkte(lage, updates)[0]), advice=None,
+                wait=0, buttons=[knopf('ok', 'OK', main=True)])
+
+
+def altes_fenster(grund):
+    """`grund`: wechsel.bleibt_alt()"""
+    app = quelle.auf_der_platte() if grund == 'open' else None
+    return dict(id=ALT, title='This window is from an older version', points=[], advice=None, wait=0, buttons=[knopf('ok', 'OK', main=True)],
+                text='It may lack buttons and messages. Quit HybridMac with ⌘Q, then open the one in %s.' % quelle.wo(app) if app else
+                'It may lack buttons and messages, and the new one could not be built or put in its place. Quit HybridMac with ⌘Q, then open Start.command in %s once.' %
+                quelle.kurz(quelle.REPO))
 
 
 def redstone_gezeigt(orte):
@@ -96,19 +113,25 @@ def update(lage, neu):
     """Was sich geaendert hat und ob es sich fuer diesen Chip lohnt. Ohne Eintraege in changes.json (tools/update) die Titel der Commits, ohne Rat."""
     if not neu:
         return None
-    chip = (re.match(r'Apple (M\d+)\b', lage.chip) or ['', ''])[1]
-    punkte, rat = [c for x in neu['updates'] for c in x['changes']], None
-
-    def betrifft(chips):
-        return chips == 'all' or bool(chip) and chip in chips
+    texte, alle_punkte, betrifft = punkte(lage, neu['updates'])
+    rat = None
     gruende = [x['recommended']['why'] for x in neu['updates'] if betrifft(x['recommended']['chips'])]
     if gruende:
         rat = dict(level='yes', text=('Recommended for your %s. %s' % (heisst(lage), gruende[0])).strip())
-    elif punkte and not any(betrifft(c['chips']) for c in punkte) and 0 < (lage.familie or 0) <= NEUESTE:       # von einem neueren Chip weiss die Liste nichts
+    elif alle_punkte and not any(betrifft(c['chips']) for c in alle_punkte) and 0 < (lage.familie or 0) <= NEUESTE:       # von einem neueren Chip weiss die Liste nichts
         rat = dict(level='no', text='Nothing in it is for your %s. You can skip it.' % heisst(lage))
-    texte = [c['text'] for c in sorted(punkte, key=lambda c: 1 if c['chips'] == 'all' else 0 if betrifft(c['chips']) else 2)]      # was nur manche angeht, zuerst
     return dict(id='update', title='There is an update', text='It is built next to the version you have now. Your settings, saves and shaders stay, and you can go back.',
                 points=knapp(texte or neu['subjects']), advice=rat, wait=0, buttons=[knopf('now', 'Update now', 'update', main=True), knopf('later', 'Later')])
+
+
+def punkte(lage, updates):
+    """(Die Texte, alle Eintraege, eine Funktion, die sagt, ob einer diesen Chip betrifft). Was nur manche angeht, zuerst"""
+    chip = (re.match(r'Apple (M\d+)\b', lage.chip) or ['', ''])[1]
+    alle_ = [c for x in updates for c in x['changes']]
+
+    def betrifft(chips):
+        return chips == 'all' or bool(chip) and chip in chips
+    return [c['text'] for c in sorted(alle_, key=lambda c: 1 if c['chips'] == 'all' else 0 if betrifft(c['chips']) else 2)], alle_, betrifft
 
 
 def heisst(lage):

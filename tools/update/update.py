@@ -388,6 +388,15 @@ def dazugekommen(repo, commit):
         return []
 
 
+def gebracht(orte, repo=REPO):
+    """Was das letzte Update gebracht hat, neueste zuerst: die Eintraege aus changes.json, die es am Stand davor (VORHER) noch nicht gab. Leer auch, wenn jemand zurueckgegangen ist"""
+    with contextlib.suppress(*UNLESBAR):
+        if not verlassen(orte):
+            vorher = {x['id'] for x in liste_von(repo, VORHER)}
+            return [x for x in aenderungen((repo/NEUES).read_text(encoding='utf-8')) if x['id'] not in vorher]
+    return []
+
+
 def liste_von(repo, commit):
     """Die Updates aus changes.json, wie sie in diesem Commit steht"""
     return aenderungen(git('cat-file', 'blob', '%s:%s' % (commit, NEUES), ort=repo, GIT_NO_LAZY_FETCH='1'))

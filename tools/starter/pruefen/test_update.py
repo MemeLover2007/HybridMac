@@ -1621,6 +1621,19 @@ class Auswahl(MitZweiUpdates):
     def wahl(self, feld='id'):
         return [x[feld] for x in update.zur_wahl(self.orte, self.repo)['versions']]
 
+    def test_was_das_letzte_update_gebracht_hat(self):
+        """Das sagt das neue Fenster, wenn es von selbst aufgegangen ist (wechsel.py). Nach einem Rueckweg gibt es nichts zu sagen"""
+        neu = lambda: [x['id'] for x in update.gebracht(self.orte, self.repo)]
+        self.assertEqual(neu(), [update.lang('2026-12-29')])
+        self.eintraege.insert(0, eintrag('2026-12-30', 'Eins'))
+        self.update(7, '2026-12-31')
+        self.assertEqual(neu(), [update.lang('2026-12-31'), update.lang('2026-12-30')])
+        self.waehlen('2026-12-28-3')
+        self.assertEqual(neu(), [])
+        git(self.repo, 'update-ref', '-d', update.VORHER)
+        with mock.patch.object(update, 'verlassen', lambda orte: ''):
+            self.assertEqual(neu(), [])         # der Stand davor ist unbekannt
+
     def test_auf_die_drittletzte_ohne_netz(self):
         """Alles ist wie damals, und nichts wird gebaut. Danach geht es wie immer nach vorn, und die Liste ist wieder dieselbe"""
         neu, bauten, wahl = self.war['2026-12-29'], self.bauten(), self.wahl()

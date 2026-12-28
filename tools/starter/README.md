@@ -184,6 +184,7 @@ a running game, removed afterwards), `Gelernt.noindex/` (shaders the game built 
 | `kern/umstieg.py` | once per Mac: from the choice **Xbox** of an earlier version to **Controller**, the session log from off to on, and the sentences about it |
 | `kern/werkstatt.py` | asks the shader workshop how far it is, and whether the game waits for it |
 | `kern/popups.py` | the windows that open by themselves: which one, for which chip, and what is in it. What an update changed comes from `../update/changes.json` |
+| `kern/quelle.py`, `kern/wechsel.py` | whether the window belongs to these files. A window from before an update is closed and the new one opened, as soon as nothing runs and nothing is open in it |
 | `kern/lauf.py`, `kern/wache.py`, `kern/haengt.py`, `kern/nachher.py` | start, guard, and the look at the graphics chip afterwards |
 | `kern/kopie.py`, `kern/staende.py`, `kern/einfuhr.py`, `kern/zaun.py` | copies, saves, saves from somewhere else, the fence around the game |
 | `kern/protokoll.py`, `kern/privat.py`, `kern/monitor.py`, `kern/takt.py`, `kern/rohlog.py` | session logs |
@@ -208,7 +209,8 @@ for t in test_*.py; do /usr/bin/python3 -I -B $t; done
 `test_lauf.py` plays whole sessions with a stand-in for Wine: a clean end, a crash, a hang, a full emergency stop, the app closed in the middle.
 `test_fenster.py` clicks through the window without showing it, with the same stand-in, reads what its pages and menus say, and looks whether every page
 fits into every size of it. `test_erststart.py` does the same with the first start, on a Mac made of stand-ins: every step missing, the network or the
-power gone, a wrong signature, no room. `test_paket.py` packs the `.dmg` from the last commit and looks into it. `test_belege.py` looks up every switch in
+power gone, a wrong signature, no room. `test_wechsel.py` puts a new window in the place of
+an old one, and looks that nothing else is ever closed. `test_paket.py` packs the `.dmg` from the last commit and looks into it. `test_belege.py` looks up every switch in
 the source of this repo. `test_optionen.py` calculates every allowed combination. `bilder.sh` builds a small tool that draws the window into a picture
 file: every tab, sheet and page, light or dark, in any size. `Picture.swift` names them all. A change that makes a page higher needs a look at the table
 in `Fit` (`app/Look.swift`): `test_fenster.py` says so if a page no longer fits.

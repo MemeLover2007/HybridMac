@@ -223,7 +223,7 @@ def umgebung_zeigen(args):
 
 def lage_zeigen(args):
     """Alles, was die App auf einen Blick braucht, als eine JSON-Zeile. Mit --popup hat jemand auf eines der Fenster aus kern/popups.py geantwortet."""
-    from kern import fenster, lauf, tasten
+    from kern import fenster, lauf, tasten, wechsel
     sys.path.insert(0, str(UPDATE.parent))
     import update
     lage, knopf = Lage.lesen(args.pfade), popups.STELLT_EIN.get((args.popup, args.button), {})
@@ -245,8 +245,24 @@ def lage_zeigen(args):
     lauf.aufraeumen(lage.orte)          # Logs, deren 72 Stunden um sind
     if args.popup == 'update':          # auch bei "Update now": Bricht es ab, soll das Fenster nicht gleich wieder dastehen
         update.spaeter(lage.orte)
-    json_zeile(fenster.aufbauen(lage, wunsch, update.stand(lage.orte), update.wartet(lage.orte)))
+    if args.popup in (popups.NEU, popups.ALT) or wechsel.gewechselt(lage.orte) and update.verlassen(lage.orte):      # was "Go back" macht, sagte schon das Fenster davor
+        wechsel.gelesen(lage.orte)
+    z, gleich = fenster.aufbauen(lage, wunsch, update.stand(lage.orte), update.wartet(lage.orte)), wechsel.steht_an(lage.orte)
+    if gleich:          # Ein altes Fenster fragt, und das neue liegt schon da. Der Tausch wartet, bis nichts offen ist, und was es zu sagen gibt, sagt dann das neue
+        z['popups'] = []
+    elif not z['running'] and not z['blocked']:
+        alt = wechsel.bleibt_alt(lage.orte, gleich)
+        z['popups'] = [popups.altes_fenster(alt)]*bool(alt)+[popups.neu_da(lage, update.gebracht(lage.orte)) for _ in range(wechsel.gewechselt(lage.orte))]+z['popups']
+    json_zeile(z)
+    if gleich:
+        wechsel.anstossen(HIER/'starter.py', args.pfade, gleich)
     return 0
+
+
+def fenster_tauschen(args):
+    """Ruft nur lage_zeigen auf, siehe kern/wechsel.py"""
+    from kern import wechsel
+    return 0 if wechsel.tauschen(Orte.lesen(args.pfade), args.pid, args.since) else 1
 
 
 def eingerichtet(args):
@@ -335,7 +351,8 @@ def shader(args):
     if args.what == 'status':
         z = werkstatt.stand(orte)
         if args.json:
-            json_zeile(dict(z, popups=popups.native(orte, z)))
+            from kern import wechsel
+            json_zeile(dict(z, popups=popups.native(orte, z) if z['must'] and not wechsel.steht_an(orte) else []))      # das alte Fenster ist gleich weg, das neue fragt
         else:
             sagen(z['text'] or '%d of %d ready for this graphics chip' % (z['ready'], z['total']))
             if z['why']:
@@ -489,6 +506,10 @@ def parser():
     q.add_argument('--popup', metavar='ID')
     q.add_argument('--button', metavar='ID')
     q.set_defaults(los=lage_zeigen)
+    q = u.add_parser('renew')
+    q.add_argument('pid', type=int)
+    q.add_argument('since')
+    q.set_defaults(los=fenster_tauschen)
     q = u.add_parser('game', help='show or choose your copy of the game')
     q.add_argument('path', nargs='?')
     q.set_defaults(los=spiel_waehlen)

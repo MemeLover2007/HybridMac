@@ -433,7 +433,9 @@ def fassungs_zeilen(s):
     stand = lambda d: ', '.join(n+' '+d[k] for n, k in (('build', 'commit'), ('update', 'update')) if d.get(k))
     anders = x.get('window') == 'other'
     return [*['NOT A PAIR '+t for t in [x.get('note')] if t],
-            *['NOT A PAIR The window (HybridMac.app) is from another version than the launcher, so it may lack settings or messages. Quit HybridMac and open Start.command once.']*anders,
+            *['NOT A PAIR The window (HybridMac.app) is from another version than the launcher, so it may lack settings or messages. '+(
+                'The new one could not be built or put in its place. Quit HybridMac with ⌘Q, then open Start.command once.' if x.get('window_why') == 'disk' else
+                'The one from before an update was still open. Quit HybridMac with ⌘Q, then open it again.')]*anders,
             'Version    '+', '.join(t for t in (v['name'], stand(v)) if t),
             *['Launcher   '+stand(x)+{'same': ', with its own window', 'other': ', with a window of another version'}.get(x.get('window'), '')]*bool(stand(x))]
 

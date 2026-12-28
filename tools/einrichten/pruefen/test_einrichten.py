@@ -2562,7 +2562,11 @@ class Strahlen(Ausgedacht):
                  'uint n = min(load(0u), 1048576u);\nfor (uint i = t; i < n; i += 256u)\n{\n}\nfor (uint i = t; i < n; i += 256u)\n    x += i;\n', {'limit from memory': 1}),
                 ('uint n = t >> 4u;\nfor (uint i = 0u; i < n; ++i)\n    x += i;\n', 'uint n = min(t >> 4u, 4096u);\nfor (uint i = 0u; i < n; ++i)\n    x += i;\n', {'limit from memory': 1}),
                 (self.REIHUM*2, ''.join('    uint winmac_rounds_%d = 0u;\n' % i+self.REIHUM.replace('    } while (WaveActiveAnyTrue(open));', '        ++winmac_rounds_%d;\n    } while (any(WaveActiveBallot(open) '
-                 '!= 0u) && winmac_rounds_%d < 64u);' % (i, i)) for i in (0, 1)), {'no limit': 2})):
+                 '!= 0u) && winmac_rounds_%d < 64u);' % (i, i)) for i in (0, 1)), {'no limit': 2}),
+                ('const int  best = select(a != -1, a, b);\nint id = select(k == 0u, top.x,\n    select(k == 1u, top.y, best));\nfloat w = 0.0f;\nbool use = select(k == 2u, s == 0.0f, w > 0.0f);\n'
+                 'far = asuint(best) << 3u;\n    raw = list.Load3(raw_off(base, asuint(best) * 12u));\n',
+                 'const int  best = select(a != -1, a, b);\nint id = select(k == 0u, top.x,\n    select(k == 1u, top.y, best));\nfloat w = 0.0f;\nbool use = (id != -1) & select(k == 2u, s == 0.0f, w > 0.0f);\n'
+                 'far = asuint(best) << 3u;\n    if (best != -1) raw = list.Load3(raw_off(base, asuint(best) * 12u));\n', {'no probe': 2})):
             self.assertEqual(strahlen.begrenzt(alt), (neu, zahl))
 
     def test_unbekannte_schleife_ist_ein_fehler(self):
@@ -2611,7 +2615,7 @@ class Strahlen(Ausgedacht):
         """Der ganze Ordner: Die Hilfe steht einmal in der gemeinsamen Kopfdatei, das Original bleibt, wie es ist, und die schnellere Fassung ist dieselbe Umschreibung"""
         o, vorher = self.heim/'kopie', ersatz.git_summe(self.q)
         (self.q/('rt/%s.hlsl' % ('c'*16+'.compute'))).write_text(self.STRAHL*2+'n = %s;\n' % ersatz.ZAEHLEN+self.REIHUM)
-        for i, falsch in enumerate(({}, {'no limit': 2}, {'no limit': 1, 'limit too high': 1})):            # eine Stelle mehr oder weniger als gezaehlt: laut
+        for i, falsch in enumerate(({}, {'no limit': 2}, {'no limit': 1, 'no probe': 1})):                  # eine Stelle mehr oder weniger als gezaehlt: laut
             with mock.patch.object(strahlen, 'STELLEN', falsch), self.assertRaisesRegex(ersatz.Fehler, r'other limits than expected \(no limit 1 instead of '):
                 strahlen.absichern(self.q, self.heim/('falsch%d' % i))
         with mock.patch.object(strahlen, 'STELLEN', {'no limit': 1}):

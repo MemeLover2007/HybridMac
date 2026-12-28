@@ -10,7 +10,8 @@ to such a ray or loop so far.
 
 This makes a copy of the checked source in which each TraceRayInline takes its ray through one small function, and every loop has a
 fixed limit. A ray that can be used stays as it is, bit for bit. Any other becomes a ray that ends at the first box and hits nothing.
-The limits are far above what a scene needs, so a loop that ends by itself ends in the same round as before."""
+The limits are far above what a scene needs, so a loop that ends by itself ends in the same round as before. And two programs that look
+for a probe near a point no longer read from the list of probes when they found none."""
 import collections
 import re
 import shutil
@@ -49,8 +50,9 @@ GEZAEHLT = re.compile(r'\b(\w+) = (\w+) \+ 1u;.*?\b\1 (?:>=|<) %du\b.*?\b\2 = \1
 VON_BIS = re.compile(r'u?int (\w+) = \w+; \1 < (\w+); (?:\+\+\1|\1 \+= (\d+)u)')
 HALT = re.compile(r'if \(((?:!\()?([\w.]+) (?:<=?|>|==) ([\w.]+)\)?)\)\s*\{[^{}]*\.Abort\(\);[^{}]*\bbreak;\s*\}')
 SETZT = r'(?<![\w.])%s +[-+*/%%&|^]?=(?!=)[^;]*;'                      # ein Befehl, der diesen Wert setzt
+SONDE = re.compile(r'\bconst int +(\w+) = select\((\w+) != -1, \2, \w+\);')
 # So viele Stellen hat der Quelltext, den ersatz.BAUM nennt. Bei einer anderen Zahl ist er ein anderer, und jemand muss seine Schleifen erst lesen
-STELLEN = {'limit from memory': 17, 'limit too high': 6, 'no limit': 12}
+STELLEN = {'limit from memory': 17, 'limit too high': 6, 'no limit': 12, 'no probe': 5}
 UNKLAR = 'A loop in the source does not look as expected. The ray tracing programs are not built.'
 
 
@@ -182,6 +184,11 @@ def begrenzt(t):
             zahl['limit from memory'] += 1
         elif not fest or int(fest[1]) > hoechstens:
             raise Fehler(UNKLAR)
+    for m in SONDE.finditer(nackt):                                  # ohne Sonde in der Naehe bleibt die Wahl -1, und damit laese das Programm weit hinter der Liste
+        wahl = [(x.end(), x[1]) for x in re.finditer(r'\bint (\w+) = select\([^;]*\b%s\)+;[^{}]*?\bbool \w+ = (?=select\()' % m[1], nackt)]
+        lesen = [x.start() for x in re.finditer(r'\b\w+ = \w+\.Load3\(raw_off\(\w+, asuint\(%s\) \* 12u\)\);' % m[1], nackt)]
+        neu += [(x, x, '(%s != -1) & ' % s) for x, s in wahl]+[(x, x, 'if (%s != -1) ' % m[1]) for x in lesen]
+        zahl['no probe'] += len(wahl)+len(lesen)
     aus, ab = [], 0
     for a, e, x in sorted(neu):
         aus += [t[ab:a], x]

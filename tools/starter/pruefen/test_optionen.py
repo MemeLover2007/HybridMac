@@ -559,6 +559,15 @@ class Alle(unittest.TestCase):
         listen = [[(int(b), int(h)) for b, h in re.findall(r'\((\d+), (\d+)\)', x)] for x in re.findall(r'\bconst \w+: [^;=]*\(i32, i32\)[^=]*=\s*&?\[(.*?)\];', rust, re.S)]
         self.assertIn([*o.INNEN.values()], listen)
         self.assertIn([*o.AUSGABE.values()], listen)
+        # Und dieselben Paare. Die Tests in hooks.rs laufen nur unter Wine (tools/macos/test-wine.sh), dieser jedes Mal
+        eigene = re.search(r'const OWN_SIZE: \(i32, i32\) = \((\d+), (\d+)\);', rust)
+        regel = re.search(r'let fits = if render < OWN_SIZE \{ output\.0 <= (\d) \* render\.0 \} else \{ output\.0 < (\d) \* render\.0 \};\s*'
+                          r'\(render\.0 <= output\.0 && fits\)\.then_some', rust)
+        self.assertTrue(eigene and regel, 'render_at in hooks.rs has another rule now: paar() in optionen.py must say the same')
+        self.assertEqual(tuple(map(int, eigene.groups())), o.KLEINSTES_BILD)
+        klein, sonst = map(int, regel.groups())
+        for aus, innen in itertools.product(o.AUSGABE.values(), o.INNEN.values()):
+            self.assertEqual(o.paar(aus, innen), innen[0] <= aus[0] and (aus[0] <= klein*innen[0] if innen < o.KLEINSTES_BILD else aus[0] < sonst*innen[0]), (aus, innen))
 
 
 def texte(datei):

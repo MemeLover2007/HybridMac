@@ -1396,7 +1396,7 @@ def bekannt(commit):
 
 
 # Von diesen kommen die ersten, die zurueckgehen koennen. Nur die letzte kennt den ganzen Rueckweg schon, von den anderen steht die neueste vorn; sie sucht schon selbst nach Updates
-ALTE = [v for v in ('8ee2ec4', '0ea09ef', 'e831103', '8ed66eb', 'd853e39', '9921af4') if bekannt(v)]
+ALTE = [v for v in ('8ee2ec4', '0ea09ef', 'e831103', '8ed66eb', 'd853e39', '9921af4', '5e62c75') if bekannt(v)]
 
 
 @unittest.skipUnless(ALTE, 'this copy does not have the versions of before in its history')

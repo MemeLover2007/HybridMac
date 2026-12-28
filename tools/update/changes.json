@@ -1,4 +1,11 @@
 {"v": 1, "updates": [
+ {"id": "2026-12-28",
+  "changes": [
+   {"text": "Anti-lag, on by itself: what you press shows up to 45 ms sooner on our M5 Pro.", "chips": "all"},
+   {"text": "AMD Redstone makes pictures at 1440p and 4K too, not only at 1080p.", "chips": "all"},
+   {"text": "Sound with AirPods should no longer break up.", "chips": "all"},
+   {"text": "This Mac: a button gets FSR 4 and Redstone again if one does not work.", "chips": "all"}],
+  "recommended": {"chips": "all", "why": "The game answers your hands sooner, and Redstone works at 1440p and 4K."}},
  {"id": "2026-12-27",
   "changes": [
    {"text": "New: AMD Redstone and FSR 4, with one click in Setup.", "chips": "all"},

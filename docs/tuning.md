@@ -506,6 +506,9 @@ With `WINMAC_M4_VIS_ALIAS=1` the chip does not begin early anyway. The last row 
 off `WINMAC_M4_SHADOW_OVERLAP`. That saves about 0.4 ms of the chip a frame on an M5 Pro once "Make native" has made its list; an M3 or M4 does not use one. **What `0` costs in the game, on an M1 to M4
 above all, nobody has measured yet.**
 
+An M1 in an iPad drew a picture made up for it, with 24 passes that may overlap, in 59.5 ms with `0` and in 53.7 ms with `1`, 16 runs of a minute in all. Nothing stood still with either. With 3 such
+passes a frame, as in the game, that would be about 0.7 ms (calculated).
+
 ### What to try when the graphics chip drops out (`trial`)
 
 On some Macs with an M3 or M4 the picture stands still for half a second now and then, and the game goes on. The session log counts that as a dropout. Nobody knows the

@@ -218,7 +218,7 @@ static double al_forecast(u64 frame, u64 now, double *took)
 static void al_shown(u64 frame, int real, double time)     // when the window really showed it
 {
     if (!al_mode() || !(time > 0)) return;
-    char line[2][420];
+    char line[2][480];
     int lines = 0;
     os_unfair_lock_lock(&al_lock);
     struct al_picture *p = al_of((unsigned)frame);
@@ -244,9 +244,10 @@ static void al_shown(u64 frame, int real, double time)     // when the window re
             const struct al_sum *s = &al_sums[i];
             if (!s->n || !s->shown) continue;
             snprintf(line[lines++], sizeof line[0], "winmac_metal: anti-lag %s: %d pictures; from the title's look at the controller to its picture on the screen %.1f ms, to the made one ahead of it %.1f, "
-                     "to the graphics chip done with both %.1f; held %.1f ms a picture (%d of them, %.1f at most), %.1f ms ahead of the chip, which waited %.2f ms for it; reserve %.1f ms",
+                     "to the graphics chip done with both %.1f; held %.1f ms a picture (%d of them, %.1f at most), %.1f ms ahead of the chip, which waited %.2f ms for it; reserve %.1f ms; "
+                     "the screen showed %d pictures and %d made ones",      // the first two times are over these; nothing need be known of what the chip did for them
                      i ? "on" : "off (measured only)", s->n, s->real * 1e3 / s->shown, s->made_n ? s->made * 1e3 / s->made_n : 0.0, s->done * 1e3 / s->n, s->held * 1e3 / s->n, s->held_n, s->most * 1e3,
-                     s->lead * 1e3 / s->n, s->lost * 1e3 / s->n, al_state.reserve * 1e3);
+                     s->lead * 1e3 / s->n, s->lost * 1e3 / s->n, al_state.reserve * 1e3, s->shown, s->made_n);
         }
         memset(al_sums, 0, sizeof al_sums);
         al_told = time;

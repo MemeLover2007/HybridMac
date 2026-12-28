@@ -265,6 +265,21 @@ int main(void)
     al_pair_over('p', 1, from, from + .004, 1);
     is(sum->n == n + 2 && al_state.nr == late + 1, "both once its end is told");
     near(sum->lost, lost + 2 * .020, 1e-6, "each with its own wait");
+    // The screen shows pictures nothing was learned from as well, so the line says how many that were, and how many had a made one ahead
+    const unsigned gap = picture(.250, 1, 1, 0);
+    const double look = al_titles[gap % AL_RING].origin;
+    al_shown(gap - 1, 1, al_titles[(gap - 1) % AL_RING].origin + .096);
+    al_shown(gap, 0, look + .080);
+    FILE *said = tmpfile(), *errors = stderr;
+    char line[600] = "";
+    al_told = look - 1000;
+    stderr = said;
+    al_shown(gap, 1, look + .100);
+    stderr = errors;
+    rewind(said);
+    is(fgets(line, sizeof line, said) && strstr(line, "anti-lag off (measured only): 8 pictures; ") && strstr(line, "on the screen 98.0 ms, to the made one ahead of it 80.0, ")
+       && strstr(line, "; the screen showed 2 pictures and 1 made ones\n") && fgetc(said) == EOF, "the line of the log says over how many pictures its times are");
+    fclose(said);
 
     // Nothing is held before enough is known, after a gap, or with a picture that is not whole
     ALState s;

@@ -8837,6 +8837,7 @@ enum {
 
 #include "group-limit.h"
 #include "count-memory.h"
+#include "indirect-row.h"
 
 // Indirect records are clamped on the GPU before they run, as the D3D12
 // path clamps them (src/indirect-clamp.hlsl, the same rules): vertex and
@@ -14903,6 +14904,8 @@ static void va_bericht(int stufe, u64 bild)
                 " (compute %.1f/%.1f, start of compute %.1f/%.1f, drawing %.1f/%.1f, start of drawing %.1f/%.1f)\n", (jetzt - va_zeit) / 1e9, s, mit, ohne, va_bilder[s], mit / b, ohne / b,
                 va_n[s][0][1] / b, va_n[s][0][0] / b, va_n[s][1][1] / b, va_n[s][1][0] / b, va_n[s][2][1] / b, va_n[s][2][0] / b, va_n[s][3][1] / b, va_n[s][3][0] / b);
     }
+    fprintf(stderr, "winmac_metal: in %.0f s %llu rows of indirect compute calls waited for work ahead of them that the title had put no barrier behind\n", (jetzt - va_zeit) / 1e9,
+            atomic_exchange_explicit(&ir_waits, 0, memory_order_relaxed));
     memset(va_n, 0, sizeof va_n);
     memset(va_bilder, 0, sizeof va_bilder);
     va_zeit = jetzt;
@@ -15188,6 +15191,7 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
         if (!nq_an) nq_haupt_wartet();
         int m4_c_bar_pending = 0;
         int m4_ind_bar = 0;                                             // the title put a barrier behind work of the open compute encoder (M4_IND_SPLIT)
+        u64 ind_row_end = 0;                                            // indirect-row.h
         u64 cur_heap_h[5][2] = {{0}};
         const MTL4VisibilityOptions disp_vis = m4_dispatch_vis();
         // WINMAC_METAL_DIRECT_INDIRECT_COMPUTE as in submit below; `2` parts the encoder behind a barrier of the title (M4_IND_SPLIT). `3` is 0 with garbage left out
@@ -15867,6 +15871,7 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
                     } else {
                         M4_COMPUTE;
                     }
+                    const int row_first = ir_first(w, a->words, at, &ind_row_end);
                     int direct = direct_ind_c > 0 && o[5] == 0 && records == 1 && o[1];
                     if (direct) {
                         off = 0;
@@ -15963,6 +15968,9 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
                     if ((m4_c_dirty & ~MTLStageDispatch) || (m4_c_dirty && serial_compute == 1)) {
                         M4_C_BARRIER(MTLStageDispatch);
                         atomic_fetch_add(&bar_auto, 1);
+                    } else if (row_first && m4_c_dirty) {
+                        M4_C_BARRIER(M4_COMP_STAGES);
+                        atomic_fetch_add_explicit(&ir_waits, 1, memory_order_relaxed);
                     } else if (m4_c_dirty && serial_compute == 2 && cur_cpipe && cur_cpipe != o[8]) {
                         if (m4_c_last_no_auto && cur_ind_no_auto) {
                             atomic_fetch_add(&m4_bar_auto_elided_n, 1);
@@ -19081,6 +19089,7 @@ static NTSTATUS submit(void *p)
                 fprintf(stderr, "winmac_metal: single uncounted indirect dispatches run from the title's arguments (WINMAC_METAL_DIRECT_INDIRECT_COMPUTE=%d)\n", direct_ind_c);
         }
         int compute_wrote_since_enc = 0, ind_c_saw_barrier = 0;
+        u64 ind_row_end = 0;                                            // indirect-row.h
         static id<MTLDepthStencilState> default_depth = nil;
         if (!default_depth) {
             MTLDepthStencilDescriptor *dd = [MTLDepthStencilDescriptor new];
@@ -19315,6 +19324,7 @@ static NTSTATUS submit(void *p)
                 u64 off = ~0ull;
                 if (o[0] == 2) {
                     COMPUTE
+                    const int row_first = ir_first(w, a->words, at, &ind_row_end);
                     int direct = direct_ind_c > 0 && o[5] == 0 && records == 1 && o[1];
                     if (direct) {
                         if (direct_ind_c == 2 && compute_wrote_since_enc && (ind_c_saw_barrier || (cur_cpipe && cur_cpipe != o[8]))) {
@@ -19406,7 +19416,11 @@ static NTSTATUS submit(void *p)
                         } else if (gt_cur->last_pipe != o[8]) { gt_cur->pipes++; gt_cur->last_pipe = o[8]; }
                         gt_cur->calls += (uint32_t)records;
                     }
-                    if (compute_dirty && serial_compute == 2 && cur_cpipe && cur_cpipe != o[8]) {
+                    if (row_first && compute_dirty && compute.dispatchType == MTLDispatchTypeConcurrent) {
+                        [compute memoryBarrierWithScope:MTLBarrierScopeBuffers | MTLBarrierScopeTextures];
+                        atomic_fetch_add_explicit(&ir_waits, 1, memory_order_relaxed);
+                        compute_dirty = 0;
+                    } else if (compute_dirty && serial_compute == 2 && cur_cpipe && cur_cpipe != o[8]) {
                         [compute memoryBarrierWithScope:MTLBarrierScopeBuffers | MTLBarrierScopeTextures];
                         atomic_fetch_add(&bar_auto, 1);
                         compute_dirty = 0;

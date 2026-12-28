@@ -173,7 +173,7 @@ the repository first.
 ## The shaders
 
 **Make native** on the tab **Shaders** lets your Mac translate the shaders of your copy for exactly its own graphics chip. You can click **Pause**,
-close the window, or restart the Mac, and go on later. Best plugged in, and with other programs closed.
+close the window, or restart the Mac, and go on later. While it works, your Mac does not fall asleep. Best plugged in, and with other programs closed.
 
 This is needed once per Mac, and after an update once more for what is new. Where the game needs the new ones it waits for them (see "Updates"). Results
 from another Mac do not help, because they only fit the graphics chip they were made on.
@@ -433,7 +433,8 @@ to the window: then the button works, and you need not open HybridMac anew. The 
 space than HybridMac, because it also counts space that macOS has not freed yet.
 
 Should **Make native** stop twice in a row because of an error of HybridMac, the game starts without it, and the window says so. Then the game makes what is
-missing while you play, and that can stutter. Please report the error.
+missing while you play, and that can stutter. Please report the error. The game also starts if **Make native** may not write into its folder, for example after
+a command with `sudo`. Then the window names the folder.
 
 After any other update you can play at once. But a new version can know more shaders than the one before, so click **Make native** once, on the tab
 **Shaders**; a dot there reminds you. How long it takes depends on how much is new.

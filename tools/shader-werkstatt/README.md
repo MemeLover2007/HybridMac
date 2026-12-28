@@ -86,7 +86,7 @@ If everything was ready on this Mac once, and now shaders are missing that the g
 | the shaders for hair, leaves and fences, which this version makes in another way | yes: the old ones can stop the graphics chip for seconds. Not on an M2, there it is only a trial |
 | only programs with a fix, or ray tracing programs that Setup built again | yes |
 | nothing, but better optimizers could make some faster | no |
-| only the packed file, or this version has not read the shader pack yet | no |
+| only the packed file, or pipelines that no version before knew | no, also not if somebody began to add them and stopped |
 | what a trial makes in another way (`./Start.command trial`) | no |
 | the intermediate files in `werkstatt/`, because somebody deleted them | no, the finished store is still good |
 
@@ -96,7 +96,12 @@ Setup can put it right, for example a converter that does not load, it says that
 Only when `all` or `warm` stops twice in a row with an error of ours does the game start without it, and a sentence says so. Each run puts a note into
 `werkstatt/gescheitert-*.json` before it begins. It takes the note away again if you stopped it, if the disk was full, or if something else was running, and a
 good end removes all of them. So a crash counts, too. Another version of HybridMac or macOS counts from the start. An error that Setup can put right counts only
-if Setup has run since and it came back. The number is `FREI_NACH = 2` in `werkstatt.py`; with `0` there is no exception.
+if Setup has run since and it came back. The number is `FREI_NACH = 2` in `werkstatt.py`; with `0` there is no exception. Where the workshop may not write into
+`werkstatt/`, for example after a call with sudo, it cannot count anything. Then the game starts, too.
+
+**What stands still ends by itself.** If our program says nothing for 15 minutes, the workshop ends it and looks for the pipeline it was at. That takes a minute for each
+step of the search, and the pipeline is left out. If a helper process dies while it improves shaders, the work ends at once with a sentence. While it works, the Mac does
+not fall asleep; only the display may go off.
 
 **How much space it needs.** The first time 15 GB have to be free. After that it is what the open steps still write here, and what has to stay free beside them:
 2.3 GB where a few programs are missing, 2.6 GB for hair, leaves and fences, 4.4 GB after an update of macOS, and 7.8 GB where everything is made again

@@ -1,6 +1,7 @@
 #!/bin/sh
 # When the bridge hands something over to the queues of the GPU (WINMAC_M4_HANDOFF_GATE, tools/metal/bridge/handoff-gate.h): its own text
-# with made-up queues, orders and events. No GPU is asked for anything. The first part is about the old queue alone, the second (value 2) about all of them.
+# with made-up queues, orders and events. No GPU is asked for anything. The first part is about the old queue alone, the second (value 2) about all of them,
+# also with orders of the main queue that take turns (WINMAC_M4_TURNS).
 set -eu
 root="$(cd "$(dirname "$0")/../../.." && pwd)"
 tmp="$(mktemp -d "${TMPDIR:-/tmp}/winmac-gate.XXXXXX")"
@@ -283,8 +284,10 @@ static void leave(int slot)
 @implementation Order
 - (void)dealloc { atomic_fetch_add(&gone, 1); }
 @end
-@interface Queue : NSObject { @public struct told *told; _Atomic int in, out; int us; _Atomic int stop, mute, inside; Event *needs; u64 value; }
+@interface Queue : NSObject { @public struct told *told; _Atomic int in, out; int us, last; _Atomic int stop, mute, inside; Event *needs; u64 value; }
 @end
+static _Atomic int beside;                           // orders that came to the main queue while the one before was not done
+static id m4_queue, nq_queue, m4_present_queue, old;
 @interface Memory : NSObject { @public int resets; }
 @end
 @implementation Memory
@@ -293,6 +296,8 @@ static void leave(int slot)
 static Memory *memory;                               // set: an order comes back while its commit still lasts, and this is what it was recorded in
 static void m4_return_pair(id<MTL4CommandAllocator> al, id<MTL4CommandBuffer> cb) API_AVAILABLE(macos(26.0));
 @implementation Queue
+- (id)device { return self; }
+- (id)newSharedEvent { return [Event new]; }
 - (void)add:(struct told)t                          // two threads in here at once, or an order ahead of its event: that is what must not be
 {
     if (atomic_fetch_add(&inside, 1)) atomic_store(&bad_order, 1);
@@ -308,6 +313,8 @@ static void m4_return_pair(id<MTL4CommandAllocator> al, id<MTL4CommandBuffer> cb
 {
     Order *o = orders[0];
     assert(n == 1 && options.intValue == o->number);
+    if (self == m4_queue && atomic_load(&in) && atomic_load(&out) <= last) atomic_fetch_add(&beside, 1);
+    last = atomic_load(&in);
     [self add:(struct told){ HAND, o->number, nil, (u64)o->us, 0, o->slot }];
     if (memory) m4_return_pair((id)memory, (id)o);
     atomic_fetch_add(&handed, 1);
@@ -341,7 +348,6 @@ static void *gpu(void *arg)
         atomic_store(&q->out, i + 1);
     }
 }
-static id m4_queue, nq_queue, m4_present_queue, old;
 // The old queue's orders bring their wait and their signal with them.
 @interface OldOrder : Order { @public Event *tells; u64 tell; int place; void (^done)(id); }
 @end
@@ -405,6 +411,7 @@ static void hand(int q, int us)
         slot_of[place_now] = o->slot = enter(q);
         ask(q, HAND, number, nil, (u64)us);
         hg_hand(queues[q], (id)o, (id)@(number));
+        if (!q && hg_turns_on()) ask(q, TELL, 0, hg_turn, hg_turn_n);
     }
 }
 static int unlisted;                                 // the next order of the old queue is not in hf_tab, as MetalFX's
@@ -437,8 +444,10 @@ static void begin(void)
     }
     m4_queue = queues[0]; nq_queue = queues[1]; m4_present_queue = queues[2]; old = queues[3];
     orders = 0;
-    waited = early = handed = gone = shown = 0;
+    waited = early = handed = gone = shown = beside = 0;
     hg_late = hg_told = 0;
+    hg_turn = nil;
+    hg_turn_n = 0;
     for (int i = 0; i < 16; i++) hg_open[i].event = nil;
     memset(hg_sent, 0, sizeof hg_sent);              // the events are new ones and begin at 0 again
     memset(hg_given, 0, sizeof hg_given);
@@ -540,11 +549,99 @@ static void frames(int n, int lost, int slow, int cpu)
         if (!any(60)) usleep(8000);                 // all of it comes to rest: then nothing takes the long way
     }
 }
+// Many frames in any order there is, and then with signals that get lost.
+static void many(void)
+{
+    int all = 0;
+    for (int round = 0; round < 6; round++) {
+        begin();
+        hf_fehler_n = round & 1;                // there has been an error some time ago: nothing is taken for lost that is not
+        atomic_store(&deaf, round == 2);        // macOS wakes nobody: it is found by looking
+        frames(round == 2 ? 80 : 160, 0, round & 1, 1);
+        // Not one wait was handed over ahead of its value but after the limit, and then not one lasted on the GPU. A value may come right after the limit: too late for the bridge, in time for the queue.
+        const int before = end(30), late = (int)atomic_load(&hg_late);
+        if (before > late || (!late && atomic_load(&waited))) printf("round %d: %d early, %d after the limit, %d lasted on the GPU\n", round, before, late, atomic_load(&waited));
+        assert(before <= late && (late || (!atomic_load(&waited) && !atomic_load(&hg_told) && !drains)));
+        assert(!hg_turns_on() || late || !atomic_load(&beside));                             // with turns not one lay behind another
+        all += orders;
+    }
+    atomic_store(&deaf, 0);
+    // Signals get lost. Without an error nothing hangs, the order stays, and only what was over the limit went ahead of its value. With one they are told, and not one wait goes ahead.
+    int with[2], ahead = 0;
+    u64 told = 0, took = 0;
+    for (int error = 0; error < 2; error++) {
+        begin();
+        hf_fehler_n = error;
+        const u64 since = now_ns();
+        frames(error ? 120 : 40, 25, 1, error);
+        const int before = end(120), late = (int)atomic_load(&hg_late);
+        if (error && (before || late)) printf("%d went ahead, %d after the limit, %llu told\n", before, late, (unsigned long long)atomic_load(&hg_told));
+        assert(error ? !before && !late && !atomic_load(&waited) && atomic_load(&hg_told) : before <= late && !atomic_load(&hg_told));
+        assert(!hg_turns_on() || late || !atomic_load(&beside));
+        with[error] = orders;
+        if (error) { told = atomic_load(&hg_told); took = now_ns() - since; } else ahead = before;
+    }
+    printf("ok: WINMAC_M4_HANDOFF_GATE=2%s (%d orders in any order; %d more with lost signals, %d waits went ahead then; %d with lost signals after an error, %llu and %d for the processor were told, none went ahead, %.1f s)\n",
+           hg_turns_on() ? " WINMAC_M4_TURNS=1" : "", all, with[0], ahead, with[1], (unsigned long long)told, drains, took / 1e9);
+}
+// WINMAC_M4_TURNS: an order goes to the main queue when the one before it is done, and not sooner.
+static void take_turns(void)
+{
+    Queue *q;
+    begin();
+    q = m4_queue;
+    const u64 since = now_ns();
+    hand(0, 60000);                                  // nothing before it: at once, on this thread
+    assert(atomic_load(&q->in) == 2 && !hg_there[HG_MAIN]);
+    hand(0, 0); hand(0, 0);                          // the other queues do not notice
+    hand(1, 0); old_order(0, nil, 0, 0);
+    usleep(20000);
+    assert(atomic_load(&q->in) == 2 && atomic_load(&hg_orders[HG_MAIN]) == 2 && atomic_load(&((Queue *)nq_queue)->in) == 1 && atomic_load(&((Queue *)old)->in) == 1);
+    assert(hg_through(1000000000ull) && now_ns() - since >= 60000000ull && now_ns() - since < 160000000ull);
+    assert(!end(5) && !atomic_load(&beside) && !atomic_load(&hg_late) && !atomic_load(&hg_told));
+
+    begin();                                         // the trial turns it off and on again while the game runs
+    q = m4_queue;
+    hand(0, 60000);
+    hg_turns_set(0);
+    hand(0, 0);
+    assert(atomic_load(&q->in) == 3 && atomic_load(&beside) == 1);      // at once, behind the first
+    hg_turns_set(1);
+    hand(0, 0);
+    assert(atomic_load(&q->in) == 3);
+    assert(!end(5) && !atomic_load(&hg_late));
+
+    for (int error = 0; error < 2; error++) {        // the signal of a turn gets lost: told soon after the GPU is through if there was an error, else the next order goes after the limit
+        begin();
+        hf_fehler_n = error;
+        q = m4_queue;
+        q->mute = 1;
+        const u64 from = now_ns();
+        hand(0, 20000); hand(0, 50000); hand(0, 0);
+        for (int i = 0; !error && i < 2000 && !atomic_load(&hg_late); i++) usleep(500);
+        assert(error || (atomic_load(&hg_late) == 1 && !hg_lasting(nil, 0)));       // the second is on its way, and no queue waits on the GPU for the lost signal
+        assert(hg_through(1000000000ull));
+        const u64 took = now_ns() - from;
+        if (error) assert(atomic_load(&hg_told) == 1 && !atomic_load(&hg_late) && took >= 70000000ull + HG_LOST && took < 300000000ull);
+        else assert(!atomic_load(&hg_told) && atomic_load(&hg_late) == 1 && took >= HG_LIMIT && took < HG_LIMIT + 300000000ull);
+        assert(!end(5));
+    }
+
+    begin();                                         // macOS runs nothing more of the main queue: nothing is kept for it
+    q = m4_queue;
+    hf_fehler_ns = 6; hf_abgewiesen = 1;
+    const u64 closed = now_ns();
+    hand(0, 100000); hand(0, 0); hand(0, 0);
+    assert(hg_through(400000000ull) && now_ns() - closed < 50000000ull && atomic_load(&beside) == 2 && !atomic_load(&hg_late));
+    hf_fehler_ns = hf_abgewiesen = hf_fehler_n = 0;
+    assert(!end(5));
+}
 int main(int argc, char **argv)
 {
     @autoreleasepool {
         seed = argc > 1 ? (unsigned)atoi(argv[1]) : 1;
         const int on = hg_mode() == 2;
+        if (hg_turns_on()) { take_turns(); many(); return 0; }
         // One by one. Nothing in front and nothing to wait for: at once, on this thread.
         begin();
         Event *e = [Event new];
@@ -685,36 +782,7 @@ int main(int argc, char **argv)
             assert(end(5) == 0);
         }
 
-        // Many frames in any order there is.
-        int all = 0;
-        for (int round = 0; round < 6; round++) {
-            begin();
-            hf_fehler_n = round & 1;                // there has been an error some time ago: nothing is taken for lost that is not
-            atomic_store(&deaf, round == 2);        // macOS wakes nobody: it is found by looking
-            frames(round == 2 ? 80 : 160, 0, round & 1, 1);
-            // Not one wait was handed over ahead of its value but after the limit, and then not one lasted on the GPU. A value may come right after the limit: too late for the bridge, in time for the queue.
-            const int before = end(30), late = (int)atomic_load(&hg_late);
-            if (before > late || (!late && atomic_load(&waited))) printf("round %d: %d early, %d after the limit, %d lasted on the GPU\n", round, before, late, atomic_load(&waited));
-            assert(before <= late && (late || (!atomic_load(&waited) && !atomic_load(&hg_told) && !drains)));
-            all += orders;
-        }
-        atomic_store(&deaf, 0);
-        // Signals get lost. Without an error nothing hangs, the order stays, and only what was over the limit went ahead of its value. With one they are told, and not one wait goes ahead.
-        int with[2], ahead = 0;
-        u64 told = 0, took = 0;
-        for (int error = 0; error < 2; error++) {
-            begin();
-            hf_fehler_n = error;
-            const u64 since = now_ns();
-            frames(error ? 120 : 40, 25, 1, error);
-            const int before = end(120), late = (int)atomic_load(&hg_late);
-            if (error && (before || late)) printf("%d went ahead, %d after the limit, %llu told\n", before, late, (unsigned long long)atomic_load(&hg_told));
-            assert(error ? !before && !late && !atomic_load(&waited) && atomic_load(&hg_told) : before <= late && !atomic_load(&hg_told));
-            with[error] = orders;
-            if (error) { told = atomic_load(&hg_told); took = now_ns() - since; } else ahead = before;
-        }
-        printf("ok: WINMAC_M4_HANDOFF_GATE=2 (%d orders in any order; %d more with lost signals, %d waits went ahead then; %d with lost signals after an error, %llu and %d for the processor were told, none went ahead, %.1f s)\n",
-               all, with[0], ahead, with[1], (unsigned long long)told, drains, took / 1e9);
+        many();
     }
     return 0;
 }
@@ -728,5 +796,6 @@ WINMAC_M4_HANDOFF_GATE=1 "$tmp/check"
 clang -Wall -Wno-unused-function -Wno-incomplete-implementation -Wno-objc-protocol-method-implementation -Wno-unguarded-availability-new -fobjc-arc -mmacosx-version-min=26.0 -DHG_LIMIT=60000000ull -DHG_LONG=400000000ull -DHG_LOST=20000000ull \
     -framework Foundation -framework Metal "$tmp/rows.m" -o "$tmp/rows"
 for seed in ${SEEDS:-1 2}; do WINMAC_M4_HANDOFF_GATE=2 "$tmp/rows" "$seed" 2> /dev/null; done
-WINMAC_M4_HANDOFF_GATE=1 "$tmp/rows" 2> /dev/null
+for seed in ${SEEDS:-1 2}; do WINMAC_M4_HANDOFF_GATE=2 WINMAC_M4_TURNS=1 "$tmp/rows" "$seed" 2> /dev/null; done
+WINMAC_M4_HANDOFF_GATE=1 WINMAC_M4_TURNS=1 "$tmp/rows" 2> /dev/null        # it needs 2: as without it
 "$tmp/rows"

@@ -33,6 +33,12 @@
 // Nothing in here can shorten most of that: from the commit to the begin on the GPU it is 0.15 ms and more, and a thread that never slept would see the end 0.02 to 0.03 ms sooner than this one.
 // With 10 or 32 threads that calculate beside it, it is 0.2 ms on average and under 0.4 ms in 19 of 20. It was 0.33 and 1.2 ms when an MTLSharedEventListener had to wake one thread for all rows.
 // That a freeze is gone can only be seen in many hours of play: none could be made with orders of its own.
+//
+// WINMAC_M4_TURNS=1 (unset: off; needs WINMAC_M4_HANDOFF_GATE=2, whose thread does it): the orders of the main queue take turns. Each goes to the GPU only when the one before it is done, instead of
+// lying there behind it. On an M3 or M4 the GPU stops now and then in the order with the programs that trace rays, or in the one after that (57 of 59 times in the logs of players), and nobody knows
+// why. A small program of another project, with nothing of a game in it, stops an M4 Max in the same way, and of all that was tried there only this came near a cure: 1 of 94 runs stopped instead of 4 to
+// 8 of 60. Whether it helps here is not known yet. What it does for certain: an order that is lost has none behind it on the GPU that macOS takes back along with it, and it is several errors in a row
+// after which macOS runs nothing more of a queue. The price is the way over the processor (above) between two orders, and a frame has 7 to 9 of them.
 static int hg_mode(void)
 {
     static int mode = -1;
@@ -53,7 +59,7 @@ enum { HG_ROOM = 512 };
 enum { HG_MAIN, HG_RAYS, HG_PRESENT, HG_OLD, HG_ROWS };
 static const char *const hg_name[HG_ROWS] = { "main queue", "ray queue", "present queue", "old queue" };
 enum { HG_WAIT, HG_TELL, HG_HAND, HG_ORDER, HG_REACH, HG_PICTURE, HG_SHOW };
-// One step. event, value: what HG_WAIT and HG_TELL are about, and what HG_ORDER waits for (0: nothing). what: the order, the residency set or the drawable. place: the order's in hf_tab, -1: none.
+// One step. event, value: what HG_WAIT and HG_TELL are about, and what HG_ORDER, or HG_HAND with WINMAC_M4_TURNS, waits for (0: nothing). what: the order, the residency set or the drawable. place: the order's in hf_tab, -1: none.
 // line: its number in the table for the log ([winmac-hang]), 0: none. number: the value of m4_handoff_event that an HG_ORDER signals (0: none); for how many ms at least HG_SHOW shows the picture.
 struct hg_step { int kind, place; id queue, what, options; id<MTLSharedEvent> event; u64 value, number, line; };
 static struct hg_step hg_row[HG_ROWS][HG_ROOM];
@@ -64,7 +70,7 @@ static _Atomic u64 hg_orders[HG_ROWS];               // orders held back just no
 static _Atomic u64 hg_since[HG_ROWS], hg_for[HG_ROWS], hg_at[HG_ROWS];      // for the flight recorder, of the first step of a row that waits: since when (0: none does), for which value, how far its event was
 static _Atomic u64 hg_late;                          // waits that were handed over without their value, after HG_LIMIT or HG_LONG
 static _Atomic u64 hg_told;                          // signals that got lost with an error and were told here
-// Up to which value the queues have got the signals of each event. Seven events at most (handoff, both of the second queue, both of the presents, drain, cut).
+// Up to which value the queues have got the signals of each event. Eight events at most (handoff, both of the second queue, both of the presents, drain, cut, turn).
 static struct { _Atomic(const void *) event; _Atomic u64 value; } hg_sent[12];
 // Those waits, as long as they last. With no room for one more they are all taken to last.
 static struct { id<MTLSharedEvent> event; u64 value; } hg_open[16];
@@ -198,7 +204,7 @@ static int hg_lost(const struct hg_step *s, u64 from, u64 now)
     for (int i = 0; !sent && i < 12; i++) sent = atomic_load(&hg_sent[i].event) == (__bridge const void *)s->event && atomic_load(&hg_sent[i].value) >= s->value;
     return sent && hg_idle(3, from, now) >= HG_LOST && !hg_lasting(nil, 0);
 }
-static int hg_waits(const struct hg_step *s) { return (s->kind == HG_WAIT || s->kind == HG_ORDER) && s->value && s->event.signaledValue < s->value; }
+static int hg_waits(const struct hg_step *s) { return (s->kind == HG_WAIT || s->kind == HG_ORDER || s->kind == HG_HAND) && s->value && s->event.signaledValue < s->value; }
 
 static void hg_real_time(void)                       // up at once when the event comes, whatever the game's threads do; it runs for a few microseconds
 {
@@ -213,7 +219,7 @@ static void hg_real_time(void)                       // up at once when the even
 // A step of row `r` was held back for `took` ns. The log says once a minute how that was. Only the row's own thread comes here.
 static void hg_count(int r, u64 took, u64 now)
 {
-    static struct { u64 n, sum, most, told; } rows[HG_ROWS];
+    static struct { u64 n, sum, most, told; } rows[HG_ROWS + 1];         // the last: orders that waited for their turn
     typeof(*rows) *const s = &rows[r];
     if (!s->told) s->told = now;
     s->n++;
@@ -222,7 +228,8 @@ static void hg_count(int r, u64 took, u64 now)
     if (now - s->told < 60000000000ull) return;
     const double each = s->sum / 1e6 / (double)s->n, most = s->most / 1e6;
     const unsigned long long late = atomic_load(&hg_late);
-    if (r == HG_OLD) fprintf(stderr, "winmac_metal: WINMAC_M4_HANDOFF_GATE (60 s): %llu orders of the old queue held back until their frame was done, %.1f ms on average, %.1f ms at most; %llu went without it since the start\n",
+    if (r == HG_ROWS) fprintf(stderr, "winmac_metal: WINMAC_M4_TURNS (60 s): %llu orders of the main queue waited here until the one before them was done, %.1f ms on average, %.1f ms at most\n", s->n, each, most);
+    else if (r == HG_OLD) fprintf(stderr, "winmac_metal: WINMAC_M4_HANDOFF_GATE (60 s): %llu orders of the old queue held back until their frame was done, %.1f ms on average, %.1f ms at most; %llu went without it since the start\n",
                              s->n, each, most, late);
     else fprintf(stderr, "winmac_metal: WINMAC_M4_HANDOFF_GATE (60 s): held back here instead of waiting on the GPU: the %s %llu times, %.1f ms on average, %.1f ms at most; %llu went without it since the start\n",
                  hg_name[r], s->n, each, most, late);
@@ -247,8 +254,13 @@ static void hg_hold(int r, const struct hg_step *s)
             break;
         }
         if (now - from >= HG_LIMIT && (now - from >= HG_LONG || hg_idle(3, from, now) >= HG_LIMIT)) {
-            if (r != HG_OLD) hg_lasting(s->event, s->value);     // the old queue's is part of its order, which is not back then
+            if (r != HG_OLD && s->kind != HG_HAND) hg_lasting(s->event, s->value);     // the old queue's is part of its order, which is not back then, and a turn is no wait of a queue
             if (atomic_fetch_add(&hg_late, 1) >= 8) break;
+            if (s->kind == HG_HAND) {
+                fprintf(stderr, "winmac_metal: WINMAC_M4_TURNS: the order before one of the main queue was not done after %.0f ms (the event is at %llu, it waits for %llu): handed over all the same\n",
+                        (now - from) / 1e6, (unsigned long long)s->event.signaledValue, (unsigned long long)s->value);
+                break;
+            }
             if (r == HG_OLD)
                 fprintf(stderr, "winmac_metal: WINMAC_M4_HANDOFF_GATE: the frame before an order of the old queue was not done after %.0f ms (the event is at %llu, it waits for %llu): committed all the same\n",
                         (now - from) / 1e6, (unsigned long long)s->event.signaledValue, (unsigned long long)s->value);
@@ -261,7 +273,7 @@ static void hg_hold(int r, const struct hg_step *s)
     }
     atomic_store(&hg_since[r], 0);
     const u64 over = now_ns();
-    hg_count(r, over - from, over);
+    hg_count(s->kind == HG_HAND ? HG_ROWS : r, over - from, over);
 }
 // Does all there is in row `r`, in its order.
 static void hg_serve(int r) API_AVAILABLE(macos(26.0))
@@ -326,7 +338,34 @@ static void hg_give(int r, struct hg_step s) API_AVAILABLE(macos(26.0))
 static int hg_row_of(id queue) { return queue == (id)nq_queue ? HG_RAYS : queue == (id)m4_present_queue ? HG_PRESENT : HG_MAIN; }
 static void hg_wait(id queue, id<MTLSharedEvent> event, u64 value) { hg_give(hg_row_of(queue), (struct hg_step){ .kind = HG_WAIT, .queue = queue, .event = event, .value = value }); }
 static void hg_tell(id queue, id<MTLSharedEvent> event, u64 value) { hg_give(hg_row_of(queue), (struct hg_step){ .kind = HG_TELL, .queue = queue, .event = event, .value = value }); }
-static void hg_hand(id queue, id<MTL4CommandBuffer> order, MTL4CommitOptions *options) { hg_give(hg_row_of(queue), (struct hg_step){ .kind = HG_HAND, .queue = queue, .what = order, .options = options }); }
+// WINMAC_M4_TURNS. The trial changes it while the game runs (hg_turns_set): the first order after that waits for the last one that had a turn, which is done long since.
+static _Atomic int hg_turns = -1;
+static id<MTLSharedEvent> hg_turn;                   // the main queue signals it behind each order that has a turn
+static u64 hg_turn_n;                                // how far it was told to. submit_lock held
+static void hg_turns_set(int on) { atomic_store(&hg_turns, on && hg_mode() > 1); }
+static int hg_turns_on(void)
+{
+    if (atomic_load(&hg_turns) < 0) {
+        const char *e = getenv("WINMAC_M4_TURNS");
+        const int wanted = e && atoi(e) > 0;
+        hg_turns_set(wanted);
+        if (wanted) fprintf(stderr, atomic_load(&hg_turns) ? "winmac_metal: WINMAC_M4_TURNS=1: an order goes to the main queue when the one before it is done\n"
+                                                           : "winmac_metal: WINMAC_M4_TURNS=1: off, it needs WINMAC_M4_HANDOFF_GATE=2\n");
+    }
+    return atomic_load(&hg_turns);
+}
+static void hg_hand(id queue, id<MTL4CommandBuffer> order, MTL4CommitOptions *options) API_AVAILABLE(macos(26.0))
+{
+    const int r = hg_row_of(queue);
+    struct hg_step s = { .kind = HG_HAND, .queue = queue, .what = order, .options = options };
+    if (r == HG_MAIN && hg_turns_on()) {
+        if (!hg_turn) hg_turn = [[(id<MTL4CommandQueue>)queue device] newSharedEvent];
+        s.event = hg_turn;
+        s.value = hg_turn ? hg_turn_n : 0;
+    }
+    hg_give(r, s);
+    if (s.event) hg_tell(queue, hg_turn, ++hg_turn_n);
+}
 static void hg_reach(id queue, id<MTLResidencySet> set) { hg_give(hg_row_of(queue), (struct hg_step){ .kind = HG_REACH, .queue = queue, .what = set }); }
 static void hg_picture(id queue, id<MTLDrawable> picture) { hg_give(hg_row_of(queue), (struct hg_step){ .kind = HG_PICTURE, .queue = queue, .what = picture }); }
 static void hg_show(id queue, id<MTLDrawable> picture, int least_ms) { hg_give(hg_row_of(queue), (struct hg_step){ .kind = HG_SHOW, .queue = queue, .what = picture, .number = least_ms > 0 ? (u64)least_ms : 0 }); }

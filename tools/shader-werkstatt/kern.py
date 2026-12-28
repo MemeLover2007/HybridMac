@@ -39,7 +39,7 @@ SYSENV = dict(PATH='/usr/bin:/bin:/usr/sbin:/sbin', LC_ALL='C')
 NUR_FAHRT = re.compile(r'WINMAC_(OFFSCREEN\w*|PROBE_FINISH|KEYS|PAD_SCRIPT|HOST_\w+|LOG|LOG_FILE|DATA_DIR|CACHE_DIR|METAL_CACHE|METAL_DLL|'
                        r'METAL_FRAME_\w+|METAL_FPS_OVERLAY|METALFX_FG\w*_EXPLICIT|METALFX_EXPOSURE|REDSTONE_\w+|RC_PTS|DXIL_PACK|FSR4\w*|FULLSCREEN|SAVE\w*|\w*SPLASH\w*|'
                        r'METALFX_FG_(DISPLAYS|SPACING|PACING|GUARD|MARKS|PRESERVE|MV_SCALE)|WIRE_MOTION|'      # wie die Bruecke Zwischenbilder macht und zeigt
-                       r'SHADER_HINWEIS|M4_FLUG\w*|M4_NOTBREMSE|M4_RESID_WARTEN|M4_WEITER|M4_ERHOLUNG\w*|TON_\w+|NATIVE_MSL\w*|'
+                       r'SHADER_HINWEIS|M4_FLUG\w*|M4_NOTBREMSE|M4_RESID_WARTEN|M4_WEITER|M4_NEW_QUEUE\w*|M4_ERHOLUNG\w*|TON_\w+|NATIVE_MSL\w*|'
                        r'PIPELINE_LOG|PREWARM|PREBUILD\w*|WARM_\w+|METAL_IR_ONLY|METAL_COMPILE_MAX|M4_IR_CACHE_CAP|'
                        r'FENCE_SLEEP|OWN_EVENTS|METAL_LAZY_STEP_MB|VIEWED_ROLL|DRAW_LEAN|STREAM_ROOM|'      # weniger Arbeit fuer den Prozessor
                        r'SLOT_BULK|SLOT_LATE|'         # wann und wie die Tabellen der Shader geschrieben werden, nicht was darin steht

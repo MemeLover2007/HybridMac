@@ -19,8 +19,11 @@ GRUND = json.loads((Path(__file__).resolve().parent/'grundschalter.json').read_t
 # Gegen Haenger der Grafikkarte. Immer an, in keiner Oberflaeche abwaehlbar, vor jedem Start noch einmal geprueft.
 SCHUTZ = {'WINMAC_M4_RESID_WARTEN': '5', 'WINMAC_M4_FLUG': '1', 'WINMAC_M4_NOTBREMSE': '6'}
 # Arbeitet die Karte nach einem Fehler weiter, geht auch das Spiel weiter: Die Bruecke urteilt (WEITER, bis zu so viele in einer Minute), und winmac.exe
-# raeumt hinter dem verlorenen Auftrag auf (ERHOLUNG, metal/recovery.rs). Das eine ohne das andere gibt es hier nicht
-WEITER = {'WINMAC_M4_WEITER': '5', 'WINMAC_M4_ERHOLUNG': '1'}
+# raeumt hinter dem verlorenen Auftrag auf (ERHOLUNG, metal/recovery.rs). Das eine ohne das andere gibt es hier nicht.
+# Folgen zwei Fehler dicht aufeinander, fuehrt macOS manchmal gar nichts mehr aus der Hauptschlange aus. So endeten Sitzungen auf M1 Max, M4 Pro, M4 Max und M6. Dann nimmt die Bruecke eine neue
+# (NEW_QUEUE, hoechstens so oft je Sitzung). Hinter einem echten Fehler hat das noch niemand gesehen, nur mit gespielten. 10 Fehler in einer Minute statt 5: Ein M4 Pro hatte 11 in 3,3 Minuten,
+# spielte dazwischen weiter und wurde nur wegen der 5 beendet
+WEITER = {'WINMAC_M4_WEITER': '10', 'WINMAC_M4_NEW_QUEUE': '20', 'WINMAC_M4_ERHOLUNG': '1'}
 # Von sich aus nur echte Bilder. Das Original haette Zwischenbilder an, bei ihm bleiben sie immer aus (original.py)
 NUR_ECHTE = {'WINMAC_METALFX_FG': '0', 'WINMAC_METALFX_FG_CLEAN': '0'}
 LOG = ('warn,winmac::hooks=info,winmac_gpu::pipeline=info,winmac_gpu::metal=info,winmac_gpu::pipeline::make=info,'

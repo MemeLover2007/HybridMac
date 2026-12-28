@@ -564,7 +564,7 @@ class Weiter(Basis):
         self.assertEqual(len([z for z in self.art(zeilen, 'note') if 'dropped out for a moment' in z]), 1)
         self.assertEqual([(z.split(' in this session')[0], 'ray tracing' in z) for z in self.art(zeilen, 'dropout')], [('It dropped out once', False)])
         self.assertFalse(wache.gesperrt(self.lage.orte))
-        self.assertEqual({n: json.loads((run/'env.json').read_text()).get(n) for n in umgebung.WEITER}, dict(WINMAC_M4_WEITER='5', WINMAC_M4_ERHOLUNG='1'))
+        self.assertEqual({n: json.loads((run/'env.json').read_text()).get(n) for n in umgebung.WEITER}, dict(WINMAC_M4_WEITER='10', WINMAC_M4_NEW_QUEUE='20', WINMAC_M4_ERHOLUNG='1'))
         self.assertIn(wache.WEITER.decode(), (run/'Wache.txt').read_text())
         self.assertEqual(json.loads((run/'Ende.json').read_text())['wache']['weiter'], 1)
         gelernt = kopie.gelernt_ordner(self.lage.orte, 1010)                 # danach ging es weiter wie sonst: Die neuen Shader bleiben, und das Protokoll auch

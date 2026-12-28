@@ -126,7 +126,7 @@ class Belege(unittest.TestCase):
             self.assertIn('{ "%s", ' % wort, text)
 
     def test_schutz_steht_in_der_bruecke(self):
-        text = lesen('tools/macos', endung='metal-bridge.sh')
+        text = lesen('tools/macos', endung='metal-bridge.sh')+lesen('tools/metal/bridge', endung='new-queue.h')
         self.assertEqual([n for n in (*SCHUTZ, *u.WEITER, 'WINMAC_SHADER_HINWEIS', *(z.decode() for z in (wache.URTEILT, wache.WEITER, wache.OHNE_STRAHLEN))) if n not in text], [])
         self.assertIn('WINMAC_M4_ERHOLUNG', lesen('crates/winmac-gpu/src/metal', endung='recovery.rs'))
 

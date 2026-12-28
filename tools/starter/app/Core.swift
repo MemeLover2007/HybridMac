@@ -120,7 +120,7 @@ struct Core: Sendable {
                     throw Trouble(text: line.first == UInt8(ascii: "{") || line.first == UInt8(ascii: "[") ?
                         "This window is older than its files. Please quit HybridMac and open Start.command in \(repo.path) once." :
                         "The files in \(repo.path) do not answer. If macOS asked for access to this folder, allow it in System Settings, "
-                        + "Privacy & Security, Files and Folders.\n\n\(String(decoding: line.prefix(300), as: UTF8.self))")
+                        + "Privacy & Security, Files & Folders.\n\n\(String(decoding: line.prefix(300), as: UTF8.self))")
                 })
             }
         }

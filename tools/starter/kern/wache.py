@@ -25,7 +25,7 @@ import threading
 import time
 from pathlib import Path
 
-from . import haengt, umgebung
+from . import haengt, spiel, umgebung
 
 BERICHTE = Path('/Library/Logs/DiagnosticReports')      # hier legt macOS seine Berichte über Fehler der Grafikkarte ab
 SYSENV = dict(PATH='/usr/bin:/bin:/usr/sbin:/sbin', LC_ALL='C')
@@ -478,7 +478,7 @@ def klartext(err):
     if isinstance(err, FileNotFoundError):
         return 'A file is missing: '+str(err.filename)
     if isinstance(err, PermissionError):
-        return ('No access to %s. Allow it in System Settings, Privacy & Security, Files and Folders.' % err.filename)
+        return 'No access to %s. %s' % (err.filename, spiel.verwehrt(err))
     if isinstance(err, OSError) and err.errno == 28:
         return 'The disk is full.'
     return str(err)

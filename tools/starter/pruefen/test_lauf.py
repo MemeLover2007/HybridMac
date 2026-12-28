@@ -3,6 +3,7 @@
 """Der ganze Weg eines Starts mit einem Scheinprogramm statt Wine: Kopien, Zaun, Wache, Notbremse, Abbruch, Spielstand, Session
 log, Aufraeumen, Rettung nach einem Stromausfall und das Original.   /usr/bin/python3 -I -B test_lauf.py [Klasse]"""
 import contextlib
+import errno
 import json
 import os
 import pty
@@ -21,7 +22,7 @@ from unittest import mock
 HIER = Path(__file__).resolve().parent
 sys.path[:0] = [str(HIER), str(HIER.parent)]
 from bausteine import GERAET, NAMEN, STARTER, bruecke_bauen, mac_bauen, original_bauen, redstone_legen, uebrig      # noqa: E402
-from kern import benchmark, bericht, fenster, haengt, kopie, lauf, nachher, optionen as o, umgebung, umstieg, wache, zaun     # noqa: E402
+from kern import benchmark, bericht, fenster, haengt, kopie, lauf, nachher, optionen as o, popups, umgebung, umstieg, wache, zaun     # noqa: E402
 from kern.lage import Lage, laufzeit, redstone                                          # noqa: E402
 from kern.orte import AELTER, OHNE_REDSTONE, SCHUTZ, Orte                               # noqa: E402
 
@@ -1493,9 +1494,46 @@ class Merker(Basis):
         run = self.w/'lauf'
         (run/'Spielkopie').mkdir(parents=True)
         (self.w/'spiel/probe_titel.exe').chmod(0)
-        with self.assertRaisesRegex(ValueError, r"does not let the game read the game's own program \(probe_titel\.exe\), so nothing starts \(code 6\)"):
+        with self.assertRaisesRegex(ValueError, r"cannot read the game's own program \(probe_titel\.exe\), so nothing starts \(code 6\)"):
             zaun.bauen(run, self.lage, self.wahl)
         self.assertIn('does not let the starter read', self.lage.start_fehlt(self.wahl))
+
+    def test_code_6_sagt_woran_es_liegt(self):
+        """Der Rat muss zum Grund passen: Weg ist weg, Rechte sind Rechte, und nur bei einer Sperre von macOS helfen dessen Einstellungen, dort fuer das Programm, von dem alles ausging"""
+        def grund(p):
+            run = self.w/'lauf'
+            shutil.rmtree(run, ignore_errors=True)
+            (run/'Spielkopie').mkdir(parents=True)
+            with self.assertRaisesRegex(ValueError, r'%s\), so nothing starts \(code 6\)\. ' % re.escape(p.name)) as fehler:
+                zaun.bauen(run, self.lage, self.wahl)
+            return str(fehler.exception).split('(code 6). ')[1]
+        exe, so = self.lage.orte.spiel_exe, self.lage.orte.hybrid.so
+        exe.chmod(0)
+        self.assertIn('Sharing & Permissions', grund(exe))
+        with mock.patch.object(zaun, 'open', mock.Mock(side_effect=PermissionError(errno.EPERM, 'x')), create=True):
+            for umgebung_, wer in (({popups.KNOEPFE: 'amd'}, 'HybridMac'), ({}, 'Terminal')):
+                with mock.patch.dict(os.environ, umgebung_):
+                    self.assertRegex(grund(exe), r'^Give %s .*access to it: System Settings, Privacy & Security, Files & Folders\.' % wer)
+        exe.chmod(0o600)
+        so.rename(so.with_name('weg'))
+        self.assertIn('not there any more', grund(so))
+        so.with_name('weg').rename(so)
+        pfade = json.loads(self.pfade.read_text())
+        self.pfade.write_text(json.dumps(dict(pfade, spiel=str(Path('/System/Volumes')/'Data')+pfade['spiel'])))     # derselbe Ordner, aber so schreibt ihn der Zaun nicht
+        self.neu_lesen()
+        self.assertEqual(self.lage.start_fehlt(self.wahl), '')
+        self.assertIn('not from inside the sandbox', grund(exe))
+
+    def test_der_zaun_kennt_jede_schreibweise(self):
+        """Ein Umlaut in einem Stueck oder zerlegt, gross statt klein, Leerzeichen und Klammern: macOS meint damit denselben Ordner, und der Zaun auch"""
+        for auf_der_platte, gewaehlt in (('M\xfcll', 'Mu\u0308ll'), ('Mu\u0308ll', 'M\xfcll'), ('Mein Spiel (1)', 'MEIN SPIEL (1)')):
+            with self.subTest(gewaehlt):
+                ordner, run = self.lage.orte.spiel.rename(self.w/auf_der_platte), self.w/'lauf'
+                shutil.rmtree(run, ignore_errors=True)
+                (run/'Spielkopie').mkdir(parents=True)
+                self.pfade.write_text(json.dumps(dict(json.loads(self.pfade.read_text()), spiel=str(ordner.with_name(gewaehlt)))))
+                self.neu_lesen()
+                self.assertEqual((self.lage.start_fehlt(self.wahl), zaun.bauen(run, self.lage, self.wahl)[0]), ('', '/usr/bin/sandbox-exec'))
 
     def test_nicht_lesbare_korrekturen_halten_den_start_auf(self):
         """Das Spiel liefe sonst ohne sie, und niemand merkte es: Die Probe im Zaun liest auch diese Datei, bevor etwas startet"""

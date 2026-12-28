@@ -2,6 +2,7 @@
 # SPDX-FileCopyrightText: 2026 bobaknabe (https://github.com/TheHandsomeShr3k). Additional terms: NOTICE
 """Die eigene Spielkopie. Der Mensch waehlt die exe selbst, hier wird sie nur gelesen und geprueft: nie gesucht, nie
 kopiert, nie veraendert, nie hochgeladen. Einen eingebauten Ordner- oder Dateinamen gibt es nicht."""
+import errno
 import json
 import mmap
 import os
@@ -17,6 +18,16 @@ BENUTZER = '0009000000000001'           # der eine Benutzer, den unser Programm 
 
 class Ungeeignet(ValueError):
     """Diese Datei kann nicht das Spiel sein, mit dem Grund in einem Satz."""
+
+
+def verwehrt(err):
+    """Was gegen einen verweigerten Zugriff hilft. EACCES sind die Rechte der Datei oder eines Ordners darueber, da hilft keine Einstellung von macOS. EPERM ist macOS selbst:
+    An Schreibtisch, Dokumente, Downloads und andere Laufwerke laesst es nur, wem man es erlaubt hat. In der Liste dort steht das Programm, von dem alles ausging, also das Fenster
+    oder das Terminal, und nie Python oder das Spiel. Nach einem Update ist das Fenster fuer macOS ein anderes Programm, und der alte Eintrag gilt vielleicht nicht mehr."""
+    if err.errno == errno.EACCES:
+        return 'The permissions of the file or its folder do not allow it. In Finder, select it and choose File, Get Info: they are under Sharing & Permissions.'
+    return 'Give %s access to it: System Settings, Privacy & Security, Files & Folders. If it is on there already, switch it off and on again, and restart that app.' % (
+        'HybridMac' if 'WINMAC_HYBRID_BUTTONS' in os.environ else 'Terminal (or the app you typed this into)')      # nur unser Fenster setzt sie (popups.KNOEPFE)
 
 
 def neben(ordner, name):
@@ -97,8 +108,8 @@ def pruefen(exe):
             fehlt.append(ARCHIV)
     except Ungeeignet as err:
         return str(err)
-    except PermissionError:
-        return 'macOS does not let the starter read this folder. Allow it in System Settings, Privacy & Security, Files and Folders.'
+    except PermissionError as err:
+        return 'macOS does not let the starter read this folder. '+verwehrt(err)
     except OSError as err:
         return 'The file cannot be read (%s).' % (err.strerror or err)
     if not set(laedt) & set(KONSOLE):

@@ -1,17 +1,21 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-3.0-or-later
 # How well AMD Redstone's camera is found (tools/metal/bridge/redstone-camera.h): the graphics chip's own text on the processor, in made-up streets
-# whose camera is known, with traffic, one's own car and people in them. No graphics chip, no file of a game.
+# whose camera is known, with traffic, one's own car and people in them. No graphics chip, no file of a game. How wide the title sees is what the line in
+# redstone-glue.h says.
 #   camera-test.sh [ROUNDS [NOISE_IN_PIXELS [WRONG_VIEW_FACTOR]]]
 set -e
 here="$(cd "$(dirname "$0")" && pwd)"
 work="$(mktemp -d)"
 trap 'rm -r "$work"' EXIT
+wide="$(sed -n 's/^ *const float ty = .*, tx = \(.*\);$/\1/p' "$here/../bridge/redstone-glue.h")"
+case "$wide" in *ty*c.*) ;; *) echo "redstone-glue.h: the line with how wide the title sees is another one"; exit 1 ;; esac
 cat > "$work/test.cpp" <<'CPP'
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <random>
+#include <string>
 #include <vector>
 #include <algorithm>
 using namespace std;
@@ -75,26 +79,33 @@ static bool strahl(const Szene &s, const Cam &c, double x, double y, V &p, V &ge
 }
 static float halb(double v) { return (float)(_Float16)v; }
 
+static int W = 1280, H = 720;          // rendered, behind a picture of 1920x1080
+static float weit(float ty)
+{
+    const struct { unsigned width, height, render_width, render_height; } c = { 1920, 1080, unsigned(W), unsigned(H) };
+    return WIDE;
+}
+
 struct Ergebnis { double anteil, fehler_still, p95, zurueck, p95z; bool gut; };
 static Ergebnis lauf(const Szene &s, const Cam &jetzt, const Cam &davor, int runden, double rausch, unsigned saat, double falsch)
 {
     mt19937 g(saat);
     normal_distribution<double> n(0, 1);
     // What the title says it sees, `falsch` times what it does.
-    const float ty = tan(jetzt.fov / 2) * falsch, Ty = tan(davor.fov / 2) * falsch, tx = ty * 16 / 9, Tx = Ty * 16 / 9;
-    const float pixels = 360 / Ty;
+    const float ty = tan(jetzt.fov / 2) * falsch, Ty = tan(davor.fov / 2) * falsch, tx = weit(ty), Tx = weit(Ty);
+    const float pixels = H / 2.0f / Ty;
     vector<RsPoint> pp(RS_POINTS);
     double d2 = 0; int da = 0;
     for (int i = 0; i < RS_POINTS; i++) {
-        const int px = (2 * (i % RS_COLUMNS) + 1) * 1280 / (2 * RS_COLUMNS), py = (2 * (i / RS_COLUMNS) + 1) * 720 / (2 * RS_ROWS);
-        const double x = (px + 0.5) / 640 - 1, y = 1 - (py + 0.5) / 360;
+        const int px = (2 * (i % RS_COLUMNS) + 1) * W / (2 * RS_COLUMNS), py = (2 * (i / RS_COLUMNS) + 1) * H / (2 * RS_ROWS);
+        const double x = (px + 0.5) / (W / 2) - 1, y = 1 - (py + 0.5) / (H / 2);
         V p, geht; double X, Y, D;
         RsPoint q{float(x) * tx, float(y) * ty, -1, 0, 0};
         if (strahl(s, jetzt, x, y, p, geht) && project(davor, p - geht, X, Y, D)) {
             double x0, y0, d0; project(jetzt, p, x0, y0, d0);
             // Motion as the title writes it: pixels of the render size, half floats.
-            const float mx = halb((X - x) * 640 + rausch * n(g)), my = halb((y - Y) * 360 + rausch * n(g));
-            if (fabs(mx) < 1280 && fabs(my) < 720) { q.d = d0; q.X = (x + mx / 640) * Tx; q.Y = (y - my / 360) * Ty; }
+            const float mx = halb((X - x) * (W / 2) + rausch * n(g)), my = halb((y - Y) * (H / 2) + rausch * n(g));
+            if (fabs(mx) < W && fabs(my) < H) { q.d = d0; q.X = (x + mx / (W / 2)) * Tx; q.Y = (y - my / (H / 2)) * Ty; }
         }
         if (q.d >= 0) { d2 += q.d * q.d; da++; }
         pp[i] = q;
@@ -206,9 +217,16 @@ int main(int argc, char **argv)
     sag("the sky alone", h, c, um(c, {0, 0, 1.1}, 1, 0.5), 0.6);
     Szene l = s; Cam o = c; o.pos.y = 120; o.pitch = -35 * G;
     sag("from above", l, o, um(o, {0, 0.3, 1.5}, 0.8, 0.2), 0.6);
+    // Rendered in tiles of 16 the picture is not quite 16:9, and what the title sees still is.
+    for (const auto &[w, h] : {pair{960, 544}, pair{992, 560}, pair{1120, 624}}) {
+        W = w; H = h;
+        const string groesse = to_string(w) + "x" + to_string(h);
+        sag((groesse + ", fast turn of 6 degrees").c_str(), s, c, um(c, {0, 0, 0}, 6, 0.5), 0.1);
+        sag((groesse + ", drive in a bend, traffic").c_str(), a, c, um(c, {0.05, 0, 1.0}, 1.8, 0, 0.3), 0.1);
+    }
     printf("%d bad\n", schlecht);
     return schlecht != 0;
 }
 CPP
-c++ -std=c++20 -O2 -Wall -Wno-unused-function -I"$here/../bridge" -o "$work/test" "$work/test.cpp"
+c++ -std=c++20 -O2 -Wall -Wno-unused-function -I"$here/../bridge" "-DWIDE=$wide" -o "$work/test" "$work/test.cpp"
 "$work/test" "$@"

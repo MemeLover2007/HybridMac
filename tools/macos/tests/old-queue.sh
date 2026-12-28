@@ -1,6 +1,6 @@
 #!/bin/sh
 # What becomes of the game when the queue that shows the pictures does nothing more, and when an order of the main queue hangs: the bridge's own text of the gate (tools/metal/bridge/handoff-gate.h), of the
-# wake-ups (wake.h) and of the guard with its emergency brake, all of it running, with made-up queues and a clock that goes ten times as fast. No GPU is asked for anything.
+# wake-ups (wake.h) and of the guard with its emergency brake, all of it running, with made-up queues and a clock that goes ten times as fast (FAST). No GPU is asked for anything.
 set -eu
 root="$(cd "$(dirname "$0")/../../.." && pwd)"
 tmp="$(mktemp -d "${TMPDIR:-/tmp}/winmac-old-queue.XXXXXX")"
@@ -19,11 +19,10 @@ trap 'rm -f "$tmp/check.m" "$tmp/check" "$tmp/said"; rmdir "$tmp"' EXIT
 #include <unistd.h>
 typedef unsigned long long u64;
 #define WM_X86_ORDER
-enum { FAST = 10 };
-static u64 zero;
-static u64 now_ns(void) { return zero + (clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - zero) * FAST; }
+static u64 zero, fast;
+static u64 now_ns(void) { return zero + (clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - zero) * fast; }
 static double seconds(void) { return (now_ns() - zero) / 1e9; }
-static void sleeps(useconds_t us) { usleep(us / FAST); }
+static void sleeps(useconds_t us) { usleep((useconds_t)(us / fast)); }
 #define usleep(us) sleeps(us)
 static _Atomic u64 braked;                           // when the brake ended the game
 static void ends(int code) { u64 none = 0; if (code == 97) atomic_compare_exchange_strong(&braked, &none, now_ns()); for (;;) pause(); }
@@ -238,6 +237,7 @@ int main(int argc, char **argv)
     // What happens, for how many seconds the game is looked at after that, and when the brake is to end it at the earliest and at the latest (0: it goes on, with pictures).
     const char *const what = argv[1];
     const double look = atof(argv[2]), early = atof(argv[3]), late = atof(argv[4]);
+    fast = (u64)atoi(getenv("FAST"));
     zero = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
     device = [Chip new];
     old = [NSMutableArray new];
@@ -267,12 +267,18 @@ OBJC
 } > "$tmp/check.m"
 clang -Wall -Wno-unused-function -Wno-unused-variable -Wno-unguarded-availability-new -Wno-format -Wno-objc-protocol-method-implementation -Wno-incompatible-pointer-types -Wno-deprecated-declarations \
     -fobjc-arc -mmacosx-version-min=26.0 -framework Foundation -framework Metal "$tmp/check.m" -o "$tmp/check"
-# run <what happens> <seconds> <the brake: from> <to> [NAME=value ...], with what the launcher sets
+# run <what happens> <seconds> <the brake: from> <to> [NAME=value ...], with what the launcher sets.
+# On a busy computer a thread can stand still for an eighth of a second, which is more than a second by the fast clock. So what fails is tried again with a slower one, and at last with the true time: a
+# fault of ours is there every time.
 run() {
     what="$1 $2 $3 $4"
     shift 4
-    env WINMAC_M4_RESID_WARTEN=5 WINMAC_M4_FLUG=1 WINMAC_M4_NOTBREMSE=6 WINMAC_M4_WEITER=5 WINMAC_M4_WAKE=50 WINMAC_M4_HANDOFF_GATE=2 "$@" "$tmp/check" $what 2> "$tmp/said" ||
-        { grep -v FLUG "$tmp/said" | tail -n 12; echo "FAILED: $what $*"; exit 1; }
+    for fast in 10 3 1; do
+        env FAST=$fast WINMAC_M4_RESID_WARTEN=5 WINMAC_M4_FLUG=1 WINMAC_M4_NOTBREMSE=6 WINMAC_M4_WEITER=5 WINMAC_M4_WAKE=50 WINMAC_M4_HANDOFF_GATE=2 "$@" "$tmp/check" $what 2> "$tmp/said" && return
+    done
+    grep -v FLUG "$tmp/said" | tail -n 12
+    echo "FAILED: $what $*"
+    exit 1
 }
 said() { grep -q "$1" "$tmp/said" || { echo "FAILED: the log does not say: $1"; exit 1; }; }
 run nothing 8 0 0

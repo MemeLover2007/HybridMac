@@ -447,9 +447,16 @@ None of them leaves out a barrier, they only add waiting.
 
 `WINMAC_M4_TRIAL=<seconds>:<way>,<way>,…` finds out in one run what helps. The ways take turns of so many seconds, and the log says for each how long it ran and how often the chip lost an order meanwhile, in
 lines with `[winmac-trial]`. A way is one of these words, or several with `+` between them: `asis` (whatever the other switches say), `start0` to `start5` (the table above), `option` (every barrier has the option, as with `WINMAC_M4_VIS_ALIAS=1`), `nooption` (no barrier has the
-option, so things may flicker or lack their shadow), `onequeue` and `oneencoder` (structures for ray tracing are built on the main queue), `nochain` (in more and smaller blocks) and `rebuild` (anew
-instead of refitted). For example `10:asis,start1,start2,start3,nooption`. Every round has them in another order. The first way
-stays in to the end, another one is out after three losses (`WINMAC_M4_TRIAL_OUT=<number>`, `0`: never). `tools/macos/tests/ray-start.sh` checks all this without the graphics chip,
+option, so things may flicker or lack their shadow), `onequeue` and `oneencoder` (structures for ray tracing are built on the main queue), `cut` (there too, but as a piece of work of its own: it begins when all before it is done, and
+all behind it waits for its end), `nochain` (in more and smaller blocks), `strict` (every program behind a build waits for it), `rebuild` (anew instead of refitted), `nobatch` (every copy for them is a
+program of its own), `nolazy` (a barrier goes to the chip where the game has it, not only when something comes behind it), `turns` and `noturns` (`WINMAC_M4_TURNS`) and `calm`, which is
+`onequeue+cut+strict+nochain+nobatch+nolazy+rebuild`. For example `10:asis,start1,start2,start3,nooption`. Every round has them in another order. The first way
+stays in to the end, another one is out after three losses (`WINMAC_M4_TRIAL_OUT=<number>`, `0`: never).
+
+A dropout counts for the way of the piece of work the chip stood in, also if the log only hears of it after the change. One that comes back more than 250 ms late without an error counts too and is named as
+such, and what is lost behind it is the same dropout. The first second after each change has numbers of its own, because the chip may still be busy with the other way. Structures that one way has built stay when the next one begins.
+The table comes every five minutes, after each dropout and at the end. What `calm` costs, nobody has measured.
+`tools/macos/tests/ray-start.sh` checks all this without the graphics chip,
 and `tools/macos/tests/option-places.sh` checks `5` with real orders.
 
 After an order that failed, the hang log now also says in which pass the time went, even if that pass has no mark at its end: `the longest step from one mark to the next`.

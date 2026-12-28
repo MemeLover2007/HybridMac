@@ -810,23 +810,26 @@ static void take_turns(void)
     RAN(0, 0, 5); READY(2); hg_ran(0, ++line, t + .0052, t + .009, 1); COST(0, 0);        // a lost order: its times say nothing
     for (int i = 0; i < 300; i++) { RAN(0, 0, 5); READY(2); RAN(0, 5.2, 9); t += .02; }   // many, and none is counted twice or left out but the last few
     COST(300, 60);
-    hg_cost.told = now_ns() - HG_MINUTE;             // once a minute it is said, by the picture
-    hg_cost.pictures = 0;
-    hg_cost.n = 800; hg_cost.sum = 96000000; hg_cost.most = 610000; hg_cost.left = 0;
-    hf_bild = 100;
-    char *text = NULL;
-    size_t size = 0;
-    FILE *const before = stderr;
-    stderr = open_memstream(&text, &size);
-    RAN(0, 0, 5); RAN(0, 5, 9);
-    fclose(stderr);
-    stderr = before;
-    if (!strstr(text, "for 0.96 ms a picture the GPU had nothing to do") || !strstr(text, "(8.0 orders a picture waited for their turn, 0.12 ms each, 0.61 ms at most; 100 pictures, 0 standstills left out)\n") || strchr(text, '\n')[1]) {
-        printf("%s", text);
-        exit(1);
+    for (int off = 0; off < 2; off++) {              // once a minute it is said, by the picture. 1: the trial turned the turns off in between, and those pictures do not count
+        const int on = hg_turns_on();
+        hg_cost.told = now_ns() - HG_MINUTE;
+        hg_cost.n = 800; hg_cost.sum = 96000000; hg_cost.most = 610000; hg_cost.left = 0;
+        hf_bild += 100 - 70 * off;
+        if (off) { hg_turns_set(0); hf_bild += 900; hg_turns_set(0); hg_turns_set(on); hf_bild += 70; }
+        char *text = NULL;
+        size_t size = 0;
+        FILE *const before = stderr;
+        stderr = open_memstream(&text, &size);
+        RAN(0, 0, 5); RAN(0, 5, 9);
+        fclose(stderr);
+        stderr = before;
+        if (!strstr(text, "for 0.96 ms a picture the GPU had nothing to do") || !strstr(text, "(8.0 orders a picture waited for their turn, 0.12 ms each, 0.61 ms at most; 100 pictures, 0 standstills left out)\n") || strchr(text, '\n')[1]) {
+            printf("line %d: way %d: %s", __LINE__, off, text);
+            exit(1);
+        }
+        free(text);
+        assert(!hg_cost.n && !hg_cost.sum && !hg_cost.pictures && hg_turns_on() == on);
     }
-    free(text);
-    assert(!hg_cost.n && !hg_cost.sum && hg_cost.pictures == 100);
 }
 int main(int argc, char **argv)
 {

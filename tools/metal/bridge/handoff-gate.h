@@ -319,8 +319,17 @@ static struct {
     os_unfair_lock lock;
     struct hg_time ran[HG_RAN], gap[HG_RAN];         // the latest orders; from when an order was ready to its begin
     u64 at[HG_RAN], rans, gaps, looked;              // at: how many orders there had been then. looked: how many of `gap` are counted
-    u64 told, pictures, n, left, sum, most;          // of this minute. left: longer than HG_STILL
+    u64 told, pictures, since, n, left, sum, most;   // of this minute. left: longer than HG_STILL. pictures: only while orders take turns (the trial turns that off in between); since: at which one that began
+    int on;                                          // orders take turns now
 } hg_cost = { .lock = OS_UNFAIR_LOCK_INIT };
+// Counts the pictures up to now; from here on orders take turns, or they do not. The lock is held.
+static void hg_pictures(int on)
+{
+    const u64 now = atomic_load(&hf_bild);
+    if (hg_cost.on) hg_cost.pictures += now - hg_cost.since;
+    hg_cost.since = now;
+    hg_cost.on = on;
+}
 static u64 hg_nothing(struct hg_time gap)            // for how many ns of it no order was running. The lock is held
 {
     u64 sum = 0;
@@ -341,7 +350,7 @@ static void hg_ran(int queue, u64 line, double from, double to, int lost)
 {
     if (from <= 0 || to < from) return;
     const struct hg_time this = { (u64)(from * 1e9), (u64)(to * 1e9) };
-    const u64 ready = !queue && !lost && atomic_load(&hg_ready[line & 127].line) == line ? atomic_load(&hg_ready[line & 127].from) : 0, now = now_ns(), pictures = atomic_load(&hf_bild);
+    const u64 ready = !queue && !lost && atomic_load(&hg_ready[line & 127].line) == line ? atomic_load(&hg_ready[line & 127].from) : 0, now = now_ns();
     char said[400] = "";
     os_unfair_lock_lock(&hg_cost.lock);
     typeof(hg_cost) *const c = &hg_cost;
@@ -354,17 +363,17 @@ static void hg_ran(int queue, u64 line, double from, double to, int lost)
         c->sum += idle;
         if (idle > c->most) c->most = idle;
     }
-    if (!c->told) { c->told = now; c->pictures = pictures; }
+    if (!c->told) { hg_pictures(c->on); c->told = now; c->pictures = 0; }
     if (now - c->told >= HG_MINUTE) {
-        const u64 shown = pictures - c->pictures;
+        hg_pictures(c->on);
+        const u64 shown = c->pictures;
         const double each = shown ? 1.0 / (double)shown : 0;
         if (c->n + c->left)
             snprintf(said, sizeof said, "winmac_metal: WINMAC_M4_TURNS (%.0f s): for %.2f ms a picture the GPU had nothing to do although the next order of the main queue was ready (%.1f orders a picture waited for "
                      "their turn, %.2f ms each, %.2f ms at most; %llu pictures, %llu standstills left out)\n", (now - c->told) / 1e9, c->sum / 1e6 * each, (double)(c->n + c->left) * each,
                      c->n ? c->sum / 1e6 / (double)c->n : 0.0, c->most / 1e6, (unsigned long long)shown, (unsigned long long)c->left);
         c->told = now;
-        c->pictures = pictures;
-        c->n = c->left = c->sum = c->most = 0;
+        c->pictures = c->n = c->left = c->sum = c->most = 0;
     }
     os_unfair_lock_unlock(&hg_cost.lock);
     if (*said) fputs(said, stderr);
@@ -498,6 +507,9 @@ static void hg_turns_set(int on)
 {
     atomic_store(&hg_turns, hg_mode() < 2 || on < 1 ? 0 : on > 1 ? 2 : 1);
     if (atomic_load(&hg_turns)) atomic_store(&zt_auch, hg_ran);
+    os_unfair_lock_lock(&hg_cost.lock);
+    hg_pictures(atomic_load(&hg_turns) > 0);
+    os_unfair_lock_unlock(&hg_cost.lock);
 }
 static int hg_turns_on(void)
 {

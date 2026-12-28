@@ -1150,6 +1150,36 @@ mod tests {
         (CHUNKS as u64 / 2 + k) * CHUNK
     }
 
+    /// The bytes of a stretch that work was given for reading, and those of them for writing through no address: 16 bytes
+    /// exactly, whichever address either was.
+    #[test]
+    fn what_was_read_and_never_written_is_counted_over_all_addresses() {
+        let _one = alone();
+        let (a, b) = (at(40), at(41));
+        fresh(a, 2 * ROW);
+        fresh(b, 2 * ROW);
+        let uses = |from: u64, len: u64| uses_of([a + from, b + from].into_iter(), len);
+        assert_eq!(uses(0, ROW), (0, 0));
+        assert_eq!(uses_of(std::iter::empty(), ROW), (0, 0));
+        // Read through the one, written through the other, beside it, and partly over it.
+        mark(a + 0x100, 0x300, Use::View);
+        assert_eq!(uses(0, ROW), (0x300, 0x300));
+        mark(b + 0x100, 0x110, Use::To);
+        assert_eq!(uses(0, ROW), (0x300, 0x1f0));
+        mark(a + 0x3f0, 0x200, Use::ViewWrites);
+        assert_eq!((uses(0, ROW).1, uses(0x100, 0x110).1, uses(0x200, 0x20).1), (0x1e0, 0, 0x10));
+        // Written alone: nobody misses anything.
+        mark(b + 0x2000, 0x1000, Use::To);
+        assert_eq!(uses(0x2000, 0x1000), (0, 0));
+        // To the last byte of the stretch, and no further.
+        mark(a + ROW - 0x20, 0x40, Use::Vertices);
+        assert_eq!((uses(ROW - 0x100, 0x100), uses(ROW, 0x100), uses(ROW - 0x10, 0x10)), ((0x20, 0x20), (0x20, 0x20), (0x10, 0x10)));
+        // What was made there anew has no marks.
+        fresh(a, 2 * ROW);
+        fresh(b, 2 * ROW);
+        assert_eq!(uses(0, ROW), (0, 0));
+    }
+
     #[test]
     fn bytes_need_the_option_once_written_through_one_address_and_used_through_the_other() {
         let _one = alone();

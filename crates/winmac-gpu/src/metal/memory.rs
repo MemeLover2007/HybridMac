@@ -1577,38 +1577,36 @@ fn takes_home(w: &Wrap) -> bool {
 /// left on its pages, and with memory of its own it does not get that.
 pub(crate) fn unwritten(from: usize, to: usize) -> (u64, Vec<(u64, u64, u64)>) {
     const ROW: u64 = 16 << 10;
-    // Locks are held for the addresses alone; marks stay.
     let buffers = crate::shadow::buffers_between(from as u64, to as u64);
-    let mut rows: Vec<(usize, [u64; 6], u64)> = Vec::new();
-    {
+    // (start, end, GPU address now), in order. The locks are held for this alone: behind a thread that waits to wrap memory
+    // wait all that record.
+    let (steps, spans): (Vec<(u64, u64, u64)>, Vec<(u64, u64, u64)>) = {
         let map = WRAPS.read().unwrap_or_else(|e| e.into_inner());
-        let spans: Vec<(u64, u64, u64)> = {
-            let spans = SPANS.read().unwrap_or_else(|e| e.into_inner());
-            spans.iter().filter(|&(&(s, l), _)| s < to && from < s + l).map(|(&(s, l), w)| (s as u64, (s + l) as u64, w.gpu)).collect()
-        };
-        for (n, &(start, end)) in buffers.iter().enumerate() {
-            let its: Vec<_> = spans.iter().filter(|&&(s, e, _)| s < end && start < e).collect();
-            let mut at = start;
-            while at < end {
-                let next = end.min((at / ROW + 1) * ROW);
-                let step = map.range(..=at as usize).next_back().filter(|&(&s, w)| at as usize - s < w.len).map(|(&s, w)| w.gpu + (at - s as u64));
-                let through = its.iter().filter(|&&&(s, e, _)| s <= at && at < e).map(|&&(s, _, gpu)| gpu + (at - s));
-                let mut gpus = [0; 6];
-                for (to, gpu) in gpus.iter_mut().zip(step.into_iter().chain(through)) {
-                    *to = gpu;
-                }
-                rows.push((n, gpus, next - at));
-                at = next;
-            }
+        let spans = SPANS.read().unwrap_or_else(|e| e.into_inner());
+        let place = |s: usize, len: usize, w: &Wrap| w.current_gpu().map(|gpu| (s as u64, (s + len) as u64, gpu));
+        (
+            map.iter().filter(|&(&s, w)| s < to && from < s + w.len).filter_map(|(&s, w)| place(s, w.len, w)).collect(),
+            spans.iter().filter(|&(&(s, l), _)| s < to && from < s + l).filter_map(|(&(s, l), w)| place(s, l, w)).collect(),
+        )
+    };
+    let (mut read, mut missing) = (0, Vec::new());
+    for (start, end) in buffers {
+        let its: Vec<_> = spans.iter().filter(|&&(s, e, _)| s < end && start < e).collect();
+        let (mut at, mut none) = (start, 0);
+        while at < end {
+            let next = end.min((at / ROW + 1) * ROW);
+            let step = steps[..steps.partition_point(|s| s.0 <= at)].last();
+            let places = step.into_iter().chain(its.iter().copied()).filter(|&&(s, e, _)| s <= at && at < e);
+            let (given, unwritten) = super::given::uses_of(places.map(|&(s, _, gpu)| gpu + (at - s)), next - at);
+            read += given;
+            none += unwritten;
+            at = next;
+        }
+        if none != 0 {
+            missing.push((start, end - start, none));
         }
     }
-    let (mut read, mut missing) = (0, vec![0; buffers.len()]);
-    for (n, gpus, len) in rows {
-        let (r, none) = super::given::uses_of(gpus.into_iter().filter(|&gpu| gpu != 0), len);
-        read += r;
-        missing[n] += none;
-    }
-    (read, buffers.iter().zip(missing).filter(|&(_, none)| none != 0).map(|(&(start, end), none)| (start, end - start, none)).collect())
+    (read, missing)
 }
 
 /// The steps `[from, to)` runs over, if they are several that follow each other and all [`takes_home`]: the first one's start

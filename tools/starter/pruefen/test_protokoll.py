@@ -1480,6 +1480,9 @@ class Benchmark(MitLauf):
         self.assertIn('native_fps=19.88', bericht.machen(leise, self.orte, 'water')['text'])
         with self.assertRaisesRegex(ValueError, 'which scene'):
             bericht.machen(leise, self.orte, '')
+        self.zip_aendern(leise, lambda s, teile: s['performance'].pop('menu_seconds'))         # von einer Fassung, die Menues noch mitzaehlte: das Fenster bietet es an, also muss es gehen
+        self.assertEqual(protokoll.angaben(leise)['benchmark']['reason'], '')
+        self.assertIn('native_fps=19.88', bericht.machen(leise, self.orte, 'water')['text'])
 
     def test_formular(self):
         """Der Link fuellt jedes Feld aus und bleibt kurz genug fuer GitHub, auch nach Stunden und mit einer Notiz voller Bildchen."""

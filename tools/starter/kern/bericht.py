@@ -308,12 +308,14 @@ def machen(p, orte, szene, notiz=''):
     steht die Szene fest."""
     from .protokoll import lesen
     s, _, dateien = lesen(p)
-    grund = warum_nicht(s, [n for n, _ in dateien])
+    namen = [n for n, _ in dateien]
+    grund = warum_nicht(s, namen)
     muss(not grund, grund)
     szene = 'world' if s.get('benchmark_run') else szene
     muss(szene in SZENEN, 'Say which scene it was: '+', '.join(SZENEN)+'.')
-    # Logs der Fassungen davor zaehlten die Menues noch mit: dann aus den Bildern neu
-    b = (s.get('benchmark') if s.get('benchmark_run') or 'menu_seconds' in s['performance'] else {}) or nachmessen(p, ziel(s['settings']))
+    # Logs der Fassungen davor zaehlten die Menues noch mit: dann aus den Bildern neu. In der Stufe Low sind keine darin, da bleibt es bei der Zahl von damals
+    fertig = s.get('benchmark_run') or 'menu_seconds' in s['performance'] or 'frames.csv' not in namen
+    b = (s.get('benchmark') if fertig else {}) or nachmessen(p, ziel(s['settings']))
     muss(b, warum_nicht(dict(s, benchmark={})))
     sauber = privat.Sauber(orte)
     notiz = sauber(' '.join(notiz.split())[:200])

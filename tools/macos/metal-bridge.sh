@@ -21545,6 +21545,16 @@ static void m5_apply_lossless_compress(MTLTextureDescriptor *d, int in_placed)
     }
 }
 
+// WINMAC_HAIR_ATOMIC64: whether a texture asks for atomics (MTLTextureUsageShaderAtomic, 0x20) it cannot have here. Metal gives no error for one, it ends the
+// process. 64-bit minima and maxima are on RG32Uint alone and from Apple family 9 on, 32-bit ones on R32Uint and R32Sint.
+static int atomics_refused(u64 format, u64 usage, u64 samples)
+{
+    if (!(usage & MTLTextureUsageShaderAtomic)) return 0;
+    if (samples > 1) return 1;
+    if (format == MTLPixelFormatR32Uint || format == MTLPixelFormatR32Sint) return 0;
+    return format != MTLPixelFormatRG32Uint || gpu_family < 1009;
+}
+
 struct placed_args { u64 op, heap, offset, size, align, type, format, width, height, depth, layers, levels, samples, usage, ok, handle, resource_id; };
 static NTSTATUS placed(void *p)
 {
@@ -21569,6 +21579,7 @@ static NTSTATUS placed(void *p)
             a->ok = 1;
             return 0;
         }
+        if (atomics_refused(a->format, a->usage, a->samples)) return 0;
         MTLTextureDescriptor *d = [MTLTextureDescriptor new];
         d.textureType = (MTLTextureType)a->type;
         d.pixelFormat = (MTLPixelFormat)a->format;
@@ -21616,6 +21627,7 @@ static NTSTATUS make_texture(void *p)
 {
     struct texture_args *a = p;
     @autoreleasepool {
+        if (atomics_refused(a->format, a->usage, a->samples)) return 0;
         MTLTextureDescriptor *d = [MTLTextureDescriptor new];
         d.textureType = (MTLTextureType)a->type;
         d.pixelFormat = (MTLPixelFormat)a->format;

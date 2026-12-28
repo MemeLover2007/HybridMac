@@ -538,6 +538,30 @@ class Ablauf(unittest.TestCase):
             self.assertEqual((sum(geprueft), s['veraltet'], alt <= self.archive(), self.aufrufe()), (neue, summe, bleibt, ['warm 90', 'warm 90']), kennung)
         self.assertFalse((self.speicher/'werkstatt/verbessert.alt.tsv').exists())
 
+    def test_haar_und_blaetter_ohne_schloesser(self):
+        """Der Schalter kommt mit einem Update dazu. Der fertige Speicher bleibt spielbar und sagt, was "Make native" bringt. Danach geht jeder Schritt noch einmal
+        ueber alles, denn welche Programme Schloesser haben, weiss erst der Uebersetzer; was gleich bleibt, liegt bereit. Ohne den Schalter gilt alles wie vorher"""
+        def haar(wert):
+            p = self.o/'schalter.json'
+            p.write_text(json.dumps(dict(json.loads(p.read_text()), **{kern.HAAR: wert})))
+            with unittest.mock.patch.dict(os.environ, self.env):
+                l = werkstatt.Lauf(True)
+                return l.kennungen(), l.w.schalter_kennung()
+        lage = lambda: tuple(self.stand()[n] for n in ('bereit', 'klein', 'schneller', 'fertig', 'gesamt', 'text'))
+        self.assertEqual(self.ruf('all')[0], 0)
+        self.aufrufe()
+        (ohne, schalter), (mit, auch) = haar('0'), haar('1')
+        self.assertEqual({n for n in ohne if ohne[n] == mit[n]}, {'collect', 'umwandler', 'optik', 'archiv', 'grund'})
+        self.assertEqual((schalter, kern.HAAR in schalter), (auch, False))
+        self.assertEqual(lage(), (False, False, True, 90, 90, werkstatt.OHNE_HAAR))
+        alt = self.archive()
+        self.assertEqual((self.ruf('all')[0], self.aufrufe()), (0, ['shaders all', 'convert 90', 'warm 90', 'warm 90']))
+        self.assertEqual((lage(), alt <= self.archive()), ((True, False, False, 90, 90, werkstatt.FERTIG), True))
+        self.assertEqual((self.ruf('all')[0], self.aufrufe()), (0, []))
+        self.assertEqual(haar('0'), (ohne, schalter))                  # jemand will sie zurueck, siehe "./Start.command trial"
+        self.assertEqual(lage(), (False, False, True, 90, 90, werkstatt.SCHNELLER))
+        self.assertEqual((self.ruf('all')[0], lage()[0]), (0, True))
+
     def test_neue_fassung_liest_nur_die_liste_neu(self):
         """Jede Fassung koennte die Pipelines des Pakets anders beschreiben. Gebaut wird aber nur, was in ihrer Liste neu ist. Bis dahin sagt der Stand, dass ein
         Klick noch etwas bringen kann, denn ob es so ist, weiss sie erst danach."""

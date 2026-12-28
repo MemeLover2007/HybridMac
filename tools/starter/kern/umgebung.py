@@ -346,6 +346,8 @@ def mit_speedlog(schalter):
 # bis die Karte damit fertig ist
 ABGEBEN = GRUND['grund']['WINMAC_DRAIN_BEFORE']
 WARTEN = ABGEBEN.partition(':')[0]
+# Ab dieser Apple-Familie (M3) hat die Grafikkarte einen eigenen Befehl fuer den naechsten Wert je Bildpunkt. Dieselbe Zahl steht in hair_atomic.rs und in der Bruecke (atomics_refused)
+OHNE_SCHLOSS = 1009
 # Fuer jemanden, dessen Grafikkarte ab und zu aussetzt: `starter.py trial NAME` stellt ab dem naechsten Start genau das hier anders, bis `trial off`. Ob etwas davon hilft, weiss
 # niemand: Auf unserem M5 Pro setzt die Karte nicht aus. Warum gerade diese, steht in docs/tuning.md. Name: ({Schalter: Wert}, was dann anders ist, was es kostet, gemessen
 # auf einem M5 Pro). Die ersten vier konnte die Bruecke schon vorher, die Arbeit der Karte bleibt in ihrer Reihenfolge, und kein Shader aendert sich. Die Karte wartet nur dann
@@ -373,7 +375,9 @@ VERSUCHE = {
     'alias': ({'WINMAC_M4_VIS_ALIAS': '2'}, 'more barriers empty the caches of the graphics chip, as before version 2026-12-27', 'nothing, an M5 does that anyway'),
     'tables': ({'WINMAC_SLOT_BULK': '0', 'WINMAC_SLOT_LATE': '0'}, 'every draw writes the tables of the shaders itself, as before version 2026-12-27',
                'about 2 ms of processor time a frame'),
-    'rules': ({SCHRITTE: 'grenze,licht,maske,raute'}, 'the shaders are made without four steps that came with version 2026-12-27', 'up to about 1 ms a frame')}
+    'rules': ({SCHRITTE: 'grenze,licht,maske,raute'}, 'the shaders are made without four steps that came with version 2026-12-27', 'up to about 1 ms a frame'),
+    'locks': ({'WINMAC_HAIR_ATOMIC64': '0'}, 'hair, leaves and fences are drawn with locks again, as before version 2026-12-28-2',
+              'stops of up to half a second where many people are close, and it can stop the graphics chip')}
 
 
 def versuch_datei(orte):
@@ -502,6 +506,11 @@ def bauen(wahl, lage, lauf=None):
             # Und hier wartet der Prozessor. Auch das ist ein Verdacht: Im urspruenglichen Projekt war es in den laengsten Sitzungen ohne Aussetzer an, von denen jemand mit
             # einem M3 oder M4 berichtete. Es laesst nichts weg und kostet auf einem M5 Pro rund 1 ms je Bild
             e['WINMAC_DRAIN_BEFORE'] = WARTEN
+        if familie(lage) >= OHNE_SCHLOSS:
+            # Haar, Blaetter und Zaeune behalten je Bildpunkt den naechsten Wert. Unsere Programme stellten sich dafuer je Bildpunkt vor einem Schloss an, und Apple sagt auf keinem Chip vor
+            # dem M6 zu, dass so eine Schlange weiterkommt. Auf M4 Max gaben dort in 8 von 10 Protokollen Programme auf. Im urspruenglichen Projekt stand ein M3 Max damit 5 bis 20 s still,
+            # ohne die Schloesser hoechstens 0,55 s. Die Grafikkarte hat dafuer einen eigenen Befehl, das Ergebnis ist dasselbe
+            e['WINMAC_HAIR_ATOMIC64'] = '1'
     e['WINMAC_M4_VIS_ALIAS'] = eigener_wert or e['WINMAC_M4_VIS_ALIAS']
     versuch = versuch_gewaehlt(lage.orte)
     # Ohne Raytracing gibt es die zweite Schlange und seine Ecken nicht, und manches hat ein Mac ohnehin. Zwei stehen sonst nirgends in der Umgebung, dann sind sie aus

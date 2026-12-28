@@ -355,7 +355,7 @@ cause, and our M5 Pro does not do it. If yours does, or did with an earlier vers
 see whether it matters.
 
 ```bash
-./Start.command trial no-wait    # or wait, wait-gpu, one-queue, counts, clean, as-before, alias, tables, rules
+./Start.command trial no-wait    # or wait, wait-gpu, one-queue, counts, clean, as-before, alias, tables, rules, locks
 ./Start.command trial            # says what holds, and what there is to try
 ./Start.command trial off        # back to what this Mac gets
 ```
@@ -372,6 +372,7 @@ see whether it matters.
 | `alias` | `WINMAC_M4_VIS_ALIAS=2` | More barriers empty the caches of the chip, as M3 and M4 had it before | One of three things that are new since then, to see which one it is. Only for M3 and M4, the others never had anything else | Nothing, an M5 does that anyway |
 | `tables` | `WINMAC_SLOT_BULK=0`, `WINMAC_SLOT_LATE=0` | Every draw writes the tables of the shaders itself again | The second of the three | About 2 ms of processor time a frame |
 | `rules` | `WINMAC_SHADER_STEPS_OFF` | "Make native" leaves out four steps of the optimizers: `grenze`, `licht`, `maske`, `raute` | The third of the three | Up to about 1 ms of the chip a frame |
+| `locks` | `WINMAC_HAIR_ATOMIC64=0` | Hair, leaves and fences are drawn with locks again (next heading) | If hair is missing on your Mac, or leaves and fences have holes. We have not seen that | The chip can stand still again |
 
 It holds from the next start on, also for the app, and changes no file in this folder. A new name takes the place of the one before. If a name changes nothing on your Mac, the
 answer says so. Shaders stay valid, but for `rules` and `as-before` "Make native" has to run once, and once more after `trial off`: the window says so, and so does the log as long as the shaders

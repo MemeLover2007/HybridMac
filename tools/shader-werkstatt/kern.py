@@ -58,6 +58,8 @@ WIE_FRUEHER = {'WINMAC_MOUSE_PAD': '0', 'WINMAC_METALFX_FG': '0', 'WINMAC_METALF
 WIE_SONST = {'WINMAC_M4_RT_QUEUE2': '1', 'WINMAC_M4_RT_NEBEN': '1', 'WINMAC_M4_RT_TOPS': '1', 'WINMAC_M4_RT_KETTE': '59', 'WINMAC_METAL_BUF_HEAP_MB': '32',
              'WINMAC_M4_PASS_PROFILE': '0', 'WINMAC_DRAIN_BEFORE': '4fb41636:cut', 'WINMAC_M4_K_DRAIN_EVENT': '0'}
 
+HAAR = 'WINMAC_HAIR_ATOMIC64'
+
 
 STILLE = 900         # Sekunden: Sagt unser Programm so lange nichts, haengt es und wird beendet
 # Eigene Ordner fuer Apples Metal-Zwischenspeicher. Programme unter Rosetta und native duerfen sich keinen teilen, sie werfen ihn sich weg.
@@ -277,7 +279,7 @@ class Werkstatt:
 
     def schalter_kennung(self, alle=False, **anders):
         """Dieselben Schalter als Kennung: Bei Dateien und Ordnern zaehlt der Inhalt, nicht der Ort. Programm, Spiel, Umwandler, Korrekturen und die
-        Schritte, die ein Versuch weglaesst, haben ihre eigene. Versteckte Dateien in einem Ordner zaehlen nur mit `alle`: Legt der Finder eine .DS_Store dazu,
+        Schritte, die ein Versuch weglaesst, haben ihre eigene, und Haar und Blaetter ohne Schloesser auch (haar). Versteckte Dateien in einem Ordner zaehlen nur mit `alle`: Legt der Finder eine .DS_Store dazu,
         aendert das keinen Shader. Hat Setup die Raytracing-Programme neu gebaut, steht hier weiter der Satz von vorher: Was seitdem anders ist, zaehlt einzeln
         (raytracing)."""
         aus = {}
@@ -286,7 +288,7 @@ class Werkstatt:
         if 'WINMAC_METAL_SERIAL_COMPUTE' in alles and 'WINMAC_TITLE_PROFILE' not in alles:
             alles['WINMAC_METAL_SERIAL_COMPUTE'] = '1'      # auch die Reihenfolge der Rechenschritte zaehlt wie frueher: Ohne eigene Angaben zum Spiel stand sie auf 1
         for n, v in {**alles, **anders}.items():
-            if n in ('WINMAC_BIN', 'WINMAC_GAME_DIR', 'WINMAC_MSC_LIB', 'WINMAC_CODE_FIXES', 'WINMAC_SHADER_STEPS_OFF'):
+            if n in ('WINMAC_BIN', 'WINMAC_GAME_DIR', 'WINMAC_MSC_LIB', 'WINMAC_CODE_FIXES', 'WINMAC_SHADER_STEPS_OFF', HAAR):
                 continue
             p = mac_pfad(v)
             if p.is_absolute() and p.exists():
@@ -295,6 +297,12 @@ class Werkstatt:
                      b.get('alle') or b['kennung'] if alle else b['kennung'])
             aus[n] = v
         return aus
+
+    def haar(self, schalter=None):
+        """Werden 64-Bit-Maxima je Bildpunkt (Haar, Blaetter, Zaeune) mit dem Befehl der Grafikkarte uebersetzt statt mit Schloessern (winmac-gpu,
+        hair_atomic.rs)? Nur Programme, die sonst Schloesser haetten, bekommen dann eine zweite Uebersetzung unter eigenem Schluessel. Alles andere
+        bleibt gueltig, darum steht der Schalter nicht in schalter_kennung."""
+        return (self.schalter() if schalter is None else schalter).get(HAAR) == '1'
 
     def raytracing(self, schalter=None):
         """{Programm: Kennung} der Raytracing-Programme, die anders sind als in dem Satz, zu dem die vorbereiteten Shader gehoeren (satz_basis), {} = keine. In

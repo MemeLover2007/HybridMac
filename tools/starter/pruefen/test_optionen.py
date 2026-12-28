@@ -161,6 +161,7 @@ class Alle(unittest.TestCase):
         self.assertEqual((e['WINMAC_M4_VIS_ALIAS'], e['WINMAC_DRAIN_BEFORE']), ('3', '4fb41636') if lage.familie == M3 else ('1', '4fb41636:cut'))
         self.assertEqual(e['WINMAC_METAL_DIRECT_INDIRECT_COMPUTE'], '1')
         self.assertEqual(e.get('WINMAC_METAL_ATOMIC_ROOM'), None if lage.familie >= M5 else platz(lage.geraet['ram_gib']))
+        self.assertEqual(e.get('WINMAC_HAIR_ATOMIC64'), '1' if lage.familie >= M3 else None)
         self.assertEqual(e.get('WINMAC_METAL_FRAME_LEVELS') == '1', wahl['log'] == 'on' and wahl['log_level'] == 'high')
         self.assertEqual(float(e['WINMAC_CROWD_DENSITY']), wahl['pedestrians'])
         self.assertEqual(e.get('WINMAC_METAL_BUDGET_GB'), {24: '12', 16: '7.2', 48: None}[lage.geraet['ram_gib']])
@@ -437,6 +438,7 @@ class Alle(unittest.TestCase):
             self.assertEqual([e.pop('WINMAC_HDR'+n) for n in ('', '_FG', '_LOOK', '_HINT')], ['1']*4, name)       # ueberall: HDR, wo der Schirm es zeigt
             familie, gb = MACS[name][1], MACS[name][3]
             self.assertEqual(e.pop('WINMAC_METAL_ATOMIC_ROOM', None), None if familie >= M5 else platz(gb), name)
+            self.assertEqual(e.pop('WINMAC_HAIR_ATOMIC64', None), '1' if familie >= u.OHNE_SCHLOSS else None, name)       # ab M3: Haar und Blaetter ohne Schloesser
             self.assertEqual((e['WINMAC_M4_VIS_ALIAS'], e['WINMAC_DRAIN_BEFORE']), ('3', '4fb41636') if familie == 1009 else ('1', '4fb41636:cut'), name)
             self.assertEqual(e['WINMAC_METAL_DIRECT_INDIRECT_COMPUTE'], '1', name)
             e.update(WINMAC_M4_VIS_ALIAS='1', WINMAC_DRAIN_BEFORE='4fb41636:cut', WINMAC_METAL_DIRECT_INDIRECT_COMPUTE='2')
@@ -1402,6 +1404,16 @@ class Werkstatt(unittest.TestCase):
                     with mock.patch.object(u, 'versuch_gewaehlt', lambda _, v=versuch: v), mock.patch.object(u, 'alias_gewaehlt', lambda _: '2'):
                         self.assertEqual(u.bauen(wahl, mac(name))[0][n], schalter.get(n, soll), (name, strahlen, versuch))
 
+    def test_haar_ohne_schloesser(self):
+        """Ab M3 kann die Grafikkarte den naechsten Wert je Bildpunkt mit einem Befehl, auf M1 und M2 bleiben die Schloesser. Der Starter, unser Programm und die Bruecke
+        muessen dieselbe Grenze haben: Die Bruecke macht sonst keine Textur dafuer, oder Metal beendet das Spiel. Und an der Kennung der Werkstatt aendert es nichts"""
+        for name, (_, familie, _, _) in MACS.items():
+            e = u.bauen(dict(o.STANDARD, raytracing='off', fsr4='off'), mac(name))[0]
+            self.assertEqual(e.get('WINMAC_HAIR_ATOMIC64'), '1' if familie and familie >= M3 else None, name)
+        self.assertEqual(u.OHNE_SCHLOSS, M3)
+        self.assertIn('const FAMILY: u32 = %d;' % u.OHNE_SCHLOSS, (HIER.parents[2]/'crates/winmac-gpu/src/hair_atomic.rs').read_text(encoding='utf-8'))
+        self.assertIn('format != MTLPixelFormatRG32Uint || gpu_family < %d;' % u.OHNE_SCHLOSS, (HIER.parents[2]/'tools/macos/metal-bridge.sh').read_text(encoding='utf-8'))
+
     def test_alias(self):
         """Nur M3 und M4 bekommen die 3. Mit "alias" stellt ein Tester um, ohne eine Datei im Repo zu aendern; der naechste Start gilt, "auto" nimmt es zurueck."""
         for name, (_, familie, _, _) in MACS.items():
@@ -1529,7 +1541,8 @@ class Werkstatt(unittest.TestCase):
         self.assertEqual({n: schalter for n, (schalter, _, _) in u.VERSUCHE.items()},
                          {'wait': warten, 'no-wait': weiter, 'wait-gpu': dict(weiter, WINMAC_M4_K_DRAIN_EVENT='1'), 'one-queue': {'WINMAC_M4_RT_QUEUE2': '0'},
                           'counts': gruppen, 'clean': dict(gruppen, **warten, WINMAC_M4_VIS_ALIAS='0', WINMAC_METAL_BUF_HEAP_MB='256', WINMAC_M4_RT_ECKEN='1'),
-                          'as-before': davor, 'alias': schranken, 'tables': tafeln, 'rules': {'WINMAC_SHADER_STEPS_OFF': 'grenze,licht,maske,raute'}})
+                          'as-before': davor, 'alias': schranken, 'tables': tafeln, 'rules': {'WINMAC_SHADER_STEPS_OFF': 'grenze,licht,maske,raute'},
+                          'locks': {'WINMAC_HAIR_ATOMIC64': '0'}})
         for (name, (_, familie, _, _)), strahlen in itertools.product(MACS.items(), ('on', 'off')):
             with tempfile.TemporaryDirectory() as d:
                 lage, wahl = mac(name, ordner=d), dict(o.STANDARD, raytracing=strahlen, fsr4='off')
@@ -1541,12 +1554,13 @@ class Werkstatt(unittest.TestCase):
                     e, a = u.bauen(wahl, lage)
                     return list(e.items()), a['versuch'], [s for s in u.unterschiede(lage, a) if 'trial' in s], [s for s in benchmark.dazu(lage, a) if 'trial' in s], aus.getvalue()
                 *vorher, text = stelle()
-                self.assertEqual((vorher[1:], text.startswith('Nothing is on trial.\n'), [n+' ' in text for n in u.VERSUCHE]), (['', [], []], True, [True]*10), name)
+                self.assertEqual((vorher[1:], text.startswith('Nothing is on trial.\n'), [n+' ' in text for n in u.VERSUCHE]), (['', [], []], True, [True]*11), name)
                 self.assertEqual([dict(vorher[0]).get(n) for n in ('WINMAC_DRAIN_BEFORE', 'WINMAC_M4_K_DRAIN_EVENT', 'WINMAC_M4_RT_QUEUE2')],
                                  [(warten if familie == M3 else weiter)['WINMAC_DRAIN_BEFORE'], '0', '1' if strahlen == 'on' else None])
                 # Was ein Mac ohnehin hat und was es ohne Raytracing nicht gibt, aendert nichts, und der Satz sagt es
                 nichts = {'wait' if familie == M3 else 'no-wait': 'nothing, this Mac does that anyway', **({'one-queue': 'nothing while ray tracing is off'} if strahlen == 'off' else {}),
                           **({} if familie == M3 else {'alias': 'nothing, this Mac does that anyway'}),
+                          **({} if familie and familie >= M3 else {'locks': 'nothing, this Mac does that anyway'}),
                           **({'counts': 'nothing, this Mac does that anyway'} if dict(vorher[0])['WINMAC_METAL_DIRECT_INDIRECT_COMPUTE'] == '1' else {})}
                 for versuch, (schalter, was, _) in u.VERSUCHE.items():
                     e, gilt, fenstersatz, benchmarksatz, text = stelle(versuch)

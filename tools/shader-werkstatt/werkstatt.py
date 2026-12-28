@@ -67,6 +67,8 @@ OHNE_PAKET_NEU = ('Your shaders are ready. This version of HybridMac can also pa
                   'a minute on an M5 Pro.')
 VERSUCH = ('The shaders are ready, but not built for the trial you have chosen ("./Start.command trial"). "Make native" does that once. The game uses the ones you have '
            'until then.')
+OHNE_HAAR = ('The shaders are ready. "Make native" makes those for hair, leaves and fences once more: the old ones could stop the graphics chip for seconds. Until then '
+             'the game makes the new ones while you play, and that can stutter.')
 SCHLUESSEL = re.compile(r'[0-9a-f]{32}')
 PROGRAMM = re.compile(r'\b(?:compute|vertex|mesh|pixel) [0-9a-f]{16}\b')
 
@@ -197,8 +199,12 @@ class Lauf:
         teile, war = (enden(paket), bau.get('shader_schluessel') or datei_kennung(exe)), self.schritt_stand('translate').get('kennung')
         schalter = w.schalter_kennung()
         k = {'translate': kurz(*teile, schalter, self.probe)}
-        if war not in (None, k['translate']) and war in [kurz(*teile, w.schalter_kennung(**s), self.probe) for s in (dict(alle=True), dict(WINMAC_MOUSE_PAD='1'))]:
-            k['translate'] = war                                       # vorbereitet, als versteckte Dateien oder der Schalter der Maus noch mitzaehlten: Das gilt weiter
+        # Haar und Blaetter ohne Schloesser: eine zweite Uebersetzung nur fuer Programme, die Schloesser haben. Jeder Schritt geht noch einmal ueber alles und findet
+        # den Rest vor. Der fertige Speicher bleibt spielbar (`grund`), auch wenn sie ihm noch fehlen
+        self.haar, haar = w.haar(), lambda x: kurz(x, 'hair')
+        if war not in (None, k['translate'], haar(k['translate'])):
+            frueher = (kurz(*teile, w.schalter_kennung(**s), self.probe) for s in (dict(alle=True), dict(WINMAC_MOUSE_PAD='1')))
+            k['translate'] = next((x for x in frueher if war in (x, haar(x))), k['translate'])      # vorbereitet, als versteckte Dateien oder der Schalter der Maus noch mitzaehlten: Das gilt weiter
         # Die Liste gilt mit und ohne "M3/M4 Experimental Shader Speedup": Es aendert die Shader, nicht, welche Pipelines das Paket beschreibt
         liste = kurz(*teile, dict(schalter, WINMAC_METAL_BOUNDS='1'), self.probe) if schalter.get('WINMAC_METAL_BOUNDS') == '0' else k['translate']
         k['collect'] = kurz(liste, bau.get('commit') or datei_kennung(exe))      # jede neue Fassung liest die Liste neu (15 s); bleibt sie gleich, ist der Rest noch gut
@@ -206,9 +212,10 @@ class Lauf:
         self.ohne = schritte_aus.wanted(w.schalter())
         k['optik'] = kurz(k['umwandler'], optimierer_kennung(), sorted(self.beweise()), *([self.ohne] if self.ohne else ()))      # fehlt nichts, bleibt sie, wie sie war
         k['archiv'] = kurz(k['umwandler'], w.geraet.get('build'), w.kennung)      # ohne die Optimierer: Eine Pipeline, deren Dateien gleich bleiben, steht weiter darin
+        k['grund'] = kurz(kurz(k['translate'], k['umwandler']), k['archiv'])      # dazu passt ein fertiger Speicher, gleich wie schnell seine Shader sind und wie viele er kennt
+        k['translate'] = haar(k['translate']) if self.haar else k['translate']
         k['umgewandelt'] = kurz(k['translate'], k['umwandler'])        # was je Pipeline erledigt ist, gilt auch bei einer anderen Liste
-        k['grund'] = kurz(k['umgewandelt'], k['archiv'])               # dazu passt ein fertiger Speicher, gleich wie schnell seine Shader sind und wie viele er kennt
-        k['gewaermt'] = kurz(k['grund'], k['optik'])
+        k['gewaermt'] = haar(kurz(k['grund'], k['optik'])) if self.haar else kurz(k['grund'], k['optik'])
         k['convert'] = kurz(k['umgewandelt'], self.alle_pipelines())
         k['improve'] = k['native'] = kurz(k['convert'], k['optik'])
         k['warm'] = k['check'] = k['publish'] = kurz(k['improve'], k['archiv'])
@@ -656,7 +663,7 @@ class Lauf:
         s, basis, da = w.stand(), self.basis['publish'], self.geprueft()
         ohne = [x for x in self.alle_pipelines() if x not in da]
         schreib_json(neu/'WERKSTATT.json', dict(v=1, gpu=w.kennung, familie=w.familie, build=w.geraet.get('build'), kennung=k if ohne else basis,
-                                                grund=self.k['grund'], optik=self.k['optik'],
+                                                grund=self.k['grund'], optik=self.k['optik'], haar=self.haar,
                                                 basis=basis, ohne=ohne, mit=sorted(x for x in da if '.' in x), pipelines=n,      # siehe passt()
                                                 gelernt=dazu, am=time.strftime('%Y-%m-%d %H:%M'), beweise=list(self.beweise()),
                                                 verbessert=s.get('verbessert'), ohne_schritte=self.ohne, auch=self.auch(neu, basis)))
@@ -714,7 +721,7 @@ class Lauf:
         saetze = (fertig, *(fertig.get('auch') or ()))
         fertig = next((x for x in saetze if gilt_fuer(x) == self.basis['publish']), None)
         if fertig is None:
-            return False, False, any(self.gehoert(x) and x.get('optik', self.optik_von_frueher()) != self.k['optik'] for x in saetze)
+            return False, False, any(self.gehoert(x) and (x.get('optik', self.optik_von_frueher()), bool(x.get('haar'))) != (self.k['optik'], self.haar) for x in saetze)
         v, ohne, mit = self.varianten, set(fertig.get('ohne') or ()), set(fertig.get('mit') or ())
         self.fehlt = [x for x in v or () if self.marke(x) not in mit]
         ganz = v is not None and ohne <= set(v) and not self.fehlt
@@ -895,7 +902,7 @@ def status(l):
         elif aus['klein']:
             text = (KLEIN_NEU if aus['ungelesen'] else KLEIN) % l.was_fehlt()
         elif aus['schneller']:
-            text = VERSUCH if l.ohne and l.ohne != fertig_da.get('ohne_schritte') else SCHNELLER
+            text = VERSUCH if l.ohne and l.ohne != fertig_da.get('ohne_schritte') else OHNE_HAAR if l.haar and not fertig_da.get('haar') else SCHNELLER
         elif fertig_da and fertig_da.get('build') != w.geraet.get('build'):
             text = 'macOS was updated. The pipelines have to be prepared again.'
         elif fertig_da and not warm:

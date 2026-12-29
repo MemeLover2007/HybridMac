@@ -2166,6 +2166,22 @@ class LangeSitzung(MitLauf):
         self.assertEqual(nummern(danach), list(range(200000-len(danach), 200000)))
         self.assertEqual(rohlog.glaetten(p), 0)         # jetzt ist es eine gewoehnliche Datei
 
+    def test_was_in_den_speicher_zurueckkam(self):
+        """monitor.py zaehlt es seit jeher, aber im Protokoll fehlte es. Je Sekunde, was dazukam, und zwar hinten: Wer die Spalten nach ihrer Stelle liest, liest weiter dasselbe. Ein
+        Lauf ohne diese Zaehler hat dort leere Felder"""
+        run = self.lauf(bilder=600)
+        lesen = lambda: [dict(zip(protokoll.SEKUNDEN, z)) for z in protokoll.sekunden(run, [], 10**12)]
+        self.assertEqual({(z['game_page_ins'], z['decompressed_MB'], z['swapped_in_MB']) for z in lesen()}, {('', '', '')})
+        vorher = [list(z.values())[:-3] for z in lesen()]
+        kopf, *zeilen = (run/'ram.tsv').read_text().splitlines()
+        zaehler = [(7, 5*2**20, 2**30), (7, 8*2**20, 2**30), (107, 8*2**20, 2**30+3*2**19), (3, 9*2**20, 2**30+3*2**19)]        # zuletzt laeuft einer rueckwaerts: Das waere ein anderer Prozess
+        self.assertGreater(len(zeilen), len(zaehler))
+        (run/'ram.tsv').write_text('\n'.join([kopf+'\tpageins\tdecompressed_B\tswapin_B', *('%s\t%d\t%d\t%d' % (z, *zaehler[min(i, 3)]) for i, z in enumerate(zeilen))])+'\n')
+        self.assertEqual([(z['game_page_ins'], z['decompressed_MB'], z['swapped_in_MB']) for z in lesen()][:4], [('', '', ''), (0, 3, 0), (100, 0, 1.5), (0, 1, 0)])
+        self.assertEqual([list(z.values())[:-3] for z in lesen()], vorher)
+        self.assertEqual(protokoll.SEKUNDEN[-4:], ['generated_fps', 'game_page_ins', 'decompressed_MB', 'swapped_in_MB'])
+        self.assertTrue({'pageins', 'decompressed_B', 'swapin_B'} <= {*monitor.SPALTEN})
+
     def test_die_zahlen_bleiben_richtig(self):
         run = self.lauf(bilder=20000)
         self.assertTrue(rohlog.kuerzen(run/'Spiel.log'))

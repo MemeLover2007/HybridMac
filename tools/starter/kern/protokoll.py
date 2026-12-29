@@ -369,9 +369,11 @@ def tabelle(kopf, zeilen):
 
 
 def sekunden(run, bilder, anfang, luecken=()):
-    """Je Sekunde eine Zeile: Bildrate, Karte, CPU, Speicher, Takt. Wo das Protokoll fehlt, bleiben die Bilder leer statt 0."""
+    """Je Sekunde eine Zeile: Bildrate, Karte, CPU, Speicher, Takt. Wo das Protokoll fehlt, bleiben die Bilder leer statt 0. Hinten steht, was seit der Zeile davor in den Speicher
+    zurueckkam: Seiten des Spiels von der Platte, und auf dem ganzen Mac ausgepackt und aus der Auslagerung geholt. Daran sieht man, ob ein Ruckler vom Speicher kam"""
     zahl = lambda z, n, teiler=1, stellen=2: round(float(z[n])/teiler, stellen) if z.get(n) not in (None, '', '-1', '-1.000000') else ''
-    takt, aus, i, j, vorher = tafel(run/'takt.tsv'), [], 0, 0, None
+    takt, aus, i, j, vorher, davor = tafel(run/'takt.tsv'), [], 0, 0, None, {}
+    mehr = lambda z, n, teiler: round(max(int(z[n])-int(davor[n]), 0)/teiler/dauer, 1) if z.get(n) and davor.get(n) else ''        # die Zaehler laufen seit dem Start des Spiels oder des Macs
     for z in tafel(run/'ram.tsv'):
         t = int(z['monotonic_ns'])
         hier = []
@@ -390,12 +392,14 @@ def sekunden(run, bilder, anfang, luecken=()):
                     zahl(z, 'compressor_B', 2**30), z['pressure'], z['thermal'], zahl(z, 'game_cores'), zahl(z, 'background_cores'),
                     zahl(z, 'busy_pct', 1, 1), *(k.get(n, '') for n in ('game_cpu_mhz', 'game_fast_core_pct', 'game_cpu_W', 'gpu_mhz',
                                                                     'gpu_active_pct', 'gpu_W')),
-                    round(sum(b[7] for b in hier)/dauer, 1) if da else ''])
+                    round(sum(b[7] for b in hier)/dauer, 1) if da else '',
+                    mehr(z, 'pageins', 1), mehr(z, 'decompressed_B', 2**20), mehr(z, 'swapin_B', 2**20)])
+        davor = z
     return aus
 
 
 SEKUNDEN = ('t_s fps worst_ms gpu_busy_pct memory_GB swap_GB compressed_GB pressure thermal game_cores other_cores cpu_busy_pct '
-            'game_cpu_mhz game_fast_core_pct game_cpu_W gpu_mhz gpu_active_pct gpu_W generated_fps').split()
+            'game_cpu_mhz game_fast_core_pct game_cpu_W gpu_mhz gpu_active_pct gpu_W generated_fps game_page_ins decompressed_MB swapped_in_MB').split()
 BILDER = 'frame t_s interval_ms gpu_busy_ms gpu_idle_ms queue_ms buffers cause generated pipeline_wait_ms pipeline_waits_open'.split()
 
 

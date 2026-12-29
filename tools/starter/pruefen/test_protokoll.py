@@ -445,6 +445,17 @@ class Paket(MitLauf):
         x = json.loads(self.auswerten('--json', a['path']))[0]
         self.assertEqual((x['sound_gaps_per_minute'], x['longest_sound_gap_ms'], x['missing_sound_s'], x['notable']), (None, 25., None, []))
 
+    def test_der_auswerter_laesst_nichts_liegen(self):
+        """Homebrews Python legt neben jede importierte Datei eine uebersetzte, Apples nicht: So ist es hier auch mit Apples. Setup hielte den Quelltext danach fuer geaendert und baute alles neu
+        (einrichten.py, baum_kennung). Und mehr als diese zwei Dateien braucht er nicht"""
+        z = self.w/'kopie/tools'
+        for n in ('logs/analyze.py', 'starter/kern/ruckler.py', 'starter/kern/tonausgabe.py'):
+            (z/n).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy(HIER.parents[1]/n, z/n)
+        r = sp.run([sys.executable, '-I', '-c', 'import runpy, sys; sys.pycache_prefix, sys.dont_write_bytecode = None, False; del sys.argv[0]; runpy.run_path(sys.argv[0], run_name="__main__")', str(z/'logs/analyze.py'), '--help'],
+                   capture_output=True, text=True)
+        self.assertEqual((r.returncode, [p.name for p in z.rglob('*.pyc')]), (0, []), r.stderr)
+
     def test_neuer_shader_nur_in_seinem_bild(self):
         """Ein Shader, der Sekunden vor einem Ruckler fertig war, hat ihn nicht gemacht. Bis zum 28.12.2026 zaehlte alles seit dem Ruckler davor"""
         zeile = lambda ms, text: '2026-12-24T10:00:%09.6fZ  INFO %s\n' % (ms/1e3, text)

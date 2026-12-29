@@ -16,6 +16,7 @@ import sys
 import zipfile
 from pathlib import Path
 
+sys.dont_write_bytecode = True      # sonst laegen danach uebersetzte Dateien neben dem Quelltext, und Setup hielte ihn fuer geaendert (einrichten.py, baum_kennung)
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]/'starter'))
 from kern import ruckler, tonausgabe                            # noqa: E402
 

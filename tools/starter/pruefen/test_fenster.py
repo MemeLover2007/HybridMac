@@ -124,6 +124,7 @@ def andere_macs():
     zeigt, nur einmal. Dazu ein M1 und ein M4 Max mit AMDs Zwischenbildern: Dort steht der Hinweis dabei, dass es laenger dauert"""
     alle = (fenster.aufbauen(mac(name, privat=privat), dict(STANDARD, console=konsole, output=ausgabe))
             for name, privat, konsole, ausgabe in itertools.product(MACS, (True, False), 'xs', AUSGABE))
+    alle = itertools.chain(alle, [fenster.aufbauen(mac('M5 Max 64'), dict(STANDARD, draw_distance=1.0))])        # dann steht auf der Karte World ein anderer Satz
     with tempfile.TemporaryDirectory() as d:
         ort = redstone_ordner(Path(d).resolve())
         mit = [fenster.aufbauen(mac(name, ordner=ort), dict(STANDARD, console=konsole, frame_generation='redstone', raytracing='off' if konsole == 's' else 'on'))

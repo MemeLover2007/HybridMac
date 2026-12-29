@@ -184,7 +184,7 @@ OPTIONEN = (
             Beleg('WINMAC_AMBIENT', 'crates/winmac-gpu/src/ambient.rs', 'WINMAC_AMBIENT=estimate'),
             Beleg('WINMAC_SHADER_REPLACE', 'crates/winmac-gpu/src/shader_replace.rs', 'WINMAC_SHADER_REPLACE'))),
     Option('draw_distance', 'Draw distance', 'picture', (),
-           "How far away the world keeps its detail. 100 % is the game's own setting.",
+           "How far away the world keeps its detail. 100 % is the game's own setting: it draws some houses and signs far away more finely, and takes the graphics chip of an M5 Pro about 4 % longer for each frame (measured).",
            (Beleg('WINMAC_DRAW_SCALE', POP, 'pub fn draw_scale'),), Regler(0.2, 1.5, 0.05)),
     Option('pedestrians', 'Pedestrians', 'picture', (),
            "How many people are out. 100 % is the game's own setting. Costs CPU time above all.",
@@ -544,7 +544,7 @@ def stand(name, wert, wahl, lage=None):
         return UNTESTED, ('Every run used ray tracing. Some shaders are only needed without it. If they are not prepared yet, the game '
                           'builds them while you play.')
     if name == 'draw_distance' and wert != 0.7:
-        return UNTESTED, 'Every run used 70 %.'
+        return UNTESTED, 'I nearly always play with 70 %. 100 % ran for a few minutes only so far, on one M5 Pro.' if wert == 1.0 else 'I have only used 70 % and 100 % so far.'
     if name in ('pedestrians', 'traffic') and wert != 0.5:
         if wert == 1.0:
             return OLDER, 'Run at 100 % on 24 and 25 Dec 2026 with an older build, with this one only at 50 %.'

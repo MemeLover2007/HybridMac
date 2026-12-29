@@ -1071,6 +1071,13 @@ class Regeln(unittest.TestCase):
         rust = (HIER.parents[2]/'crates/winmac-loader/src/resolution.rs').read_text(encoding='utf-8')
         self.assertRegex(rust, r'if more \|\| larger')
 
+    def test_sichtweite(self):
+        """100 % ist gemessen, und was es kostet, steht an der Zeile"""
+        [x] = [x for x in o.OPTIONEN if x.id == 'draw_distance']
+        self.assertRegex(x.text, r'about 4 % longer for each frame \(measured\)')
+        self.assertEqual([o.stand('draw_distance', w, dict(o.STANDARD, draw_distance=w))[0] for w in (0.7, 1.0, 1.5)], [o.TESTED, o.UNTESTED, o.UNTESTED])
+        self.assertIn('100 % ran for a few minutes', o.stand('draw_distance', 1.0, o.STANDARD)[1])
+
     def test_kleiner_als_das_spiel_selbst(self):
         """Weniger als 1280x720 gibt es nur mit einem Profil fuer kleine Grafikkarten, oder wenn jemand es selbst waehlt: keine Vorgabe und nichts, was HybridMac von sich aus umstellt. Es
         steht da, was es kostet, und wie viel es so schon lief: 960x544 ein paar Minuten, 1120x624 mit Series S frueher, sonst nichts"""

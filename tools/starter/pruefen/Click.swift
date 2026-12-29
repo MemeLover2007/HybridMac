@@ -256,6 +256,11 @@ struct Click {
         starter.set("traffic", to: .number(0.8))
         check("a slider moves at once", starter.status?.option("traffic").map { starter.value($0) } == .number(0.8))
         await wait("a change makes the profile Custom") { starter.status?.choice["traffic"] == .number(0.8) && starter.status?.profile == "custom" }
+        let far = "Far houses are finer at 100 %, for about 4 % graphics time.", card = { Lines(PicturePage(), starter).texts.contains(far) }
+        check("nothing about the full draw distance yet", !card())
+        starter.set("draw_distance", to: .number(1))
+        check("the card says at once what the full draw distance brings and costs", card())
+        await wait("and it is kept") { starter.status?.choice["draw_distance"] == .number(1) && card() }
         starter.use(profile: "standard")
         await wait("a profile brings its settings back") { starter.status?.profile == "standard" && starter.status?.choice["traffic"] == .number(0.5) }
         // Every size and every frame rate. A new output brings its own inner size, and only what is larger than the output is grey, with the reason

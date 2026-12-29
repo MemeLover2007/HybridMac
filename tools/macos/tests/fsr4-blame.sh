@@ -121,6 +121,15 @@ int main(int count, char **word)
         for (int i = 0; i < 2; i++) { IS(!off()); marks(4, 2, in_fsr4); lost(1, 0, 3, 100); frames(900); }
         for (int i = 0; i < 100; i++) frames(1800);
         IS(off());
+        // They named it once only, or once long before: it comes back
+        for (int long_before = 0; long_before < 2; long_before++) {
+            anew();
+            for (int i = 0; i < 1 + long_before; i++) { marks(4, 2, in_fsr4); lost(1, 0, 3, 100); frames(i < long_before ? 3700 : 900); }
+            for (int i = 0; i < 2; i++) { IS(!off()); lost(1, 0, 3, 100); frames(900); }
+            IS(off());
+            frames(20000);
+            IS(!off());
+        }
         }
         if (part == 3) {
         // Nobody knows more than that nothing in it traces rays: off at the third as well, but it comes back once
@@ -129,14 +138,14 @@ int main(int count, char **word)
         IS(strstr(the_log, "winmac_metal: MetalFX takes the place of FSR 4 (WINMAC_M4_FSR4_BLAME): FSR 4 is off for ten minutes, and it comes back once"));
         SAYS("(with FSR 4 in it, 3 such so far): FSR 4 is off for ten minutes");
         IS(off());
-        frames(15000);                                      // 8 minutes and a bit
+        frames(17000);                                      // 9 minutes and a bit
         IS(off());
         lost(0, 1, 3, 100);                                 // right before it would come back an order is lost: not in that minute
-        frames(1200); frames(500);
-        IS(off());
-        frames(3000);
+        frames(1500);                                       // the ten minutes are over
+        IS(off() && now > fb_since + FB_AWAY);
+        frames(500);
         IS(!off() && erh_fsr4_anew);
-        SAYS("FSR 4 is back: it was off for ");
+        SAYS("FSR 4 is back: it was off for 10 minutes");
         lost(1, 1, 3, 100); frames(900);                    // not its fault
         IS(!off());
         lost(1, 0, 3, 100);                                 // and the next one that counts is the last
@@ -155,7 +164,9 @@ int main(int count, char **word)
         IS(erh_fsr4_errors == 1);
         marks(4, 2, in_fsr4); lost(1, 0, 3, 100);
         IS(erh_fsr4_errors == 2 && fb_proven == 1);
-
+        // It has begun with an order without FSR 4: the same. An order that never ran begins no dropout
+        anew(); lost(0, 1, 3, 100); now += 1000000; lost(1, 0, 3, 2); IS(!erh_fsr4_errors);
+        anew(); lost(0, 1, 4, 0); now += 1000000; lost(1, 0, 3, 100); IS(erh_fsr4_errors == 1);
         }
         if (part < 5) return 0;
         // Where the marks say that the GPU stood

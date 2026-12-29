@@ -50,10 +50,15 @@ static int kind_of[MOST], n_work, waited[3][MOST];      // which commands the ne
     for (int k = 0; k < 3; k++) if (before & kinds[k]) for (int i = 0; i < n_work; i++) if (after & kinds[kind_of[i]]) waited[k][i] = 1;
 }
 @end
-// Chains of work: before some of it the bridge puts a barrier of its own for that kind, and some of it comes behind one of the title's. How many did not wait for what is ahead of the title's?
+@interface Scratch : NSObject @end
+@implementation Scratch - (NSUInteger)length { return 1024; } @end
+// Chains of work: before some of it the bridge puts a barrier of its own for that kind, also where the builds have used up their memory and begin it again, and some of it comes behind one of the title's.
+// How many did not wait for what is ahead of the title's?
 static int chains(int m4_alias)
 {
-    static _Atomic u64 bar_sent;
+    static _Atomic u64 bar_sent, m4_rt_scratch_splits_n;
+    static u64 hf_bau_byte;
+    Scratch *const rt_scratch = [Scratch new];
     const MTL4VisibilityOptions disp_vis = MTL4VisibilityOptionNone;
     Encoder *const ce4 = [Encoder new];
     int wrong = 0;
@@ -62,16 +67,18 @@ static int chains(int m4_alias)
         int m4_c_bar_pending = 0, va_c = m4_alias == 1, so_offen = 0, ahead = 0;
         int m4_c_last_no_auto, m4_as_seen_n, m4_as_read_n, m4_rt_sz_n, m4_as_blas_dirty, m4_as_tlas_dirty, m4_as_tlas_src_n, m4_bw_n, m4_br_n, m4_bw_bloom, m4_br_bloom, m4_rtp_wn, m4_rtp_rn, m4_uav_wn,
             cur_uav_clr_mode, m4_c_wave_kind;
+        u64 rt_scratch_used = 0;
         n_work = 0;
         memset(waited, 0, sizeof waited);
 OBJC
-    sed -n '/^#define VA_VIS(/p; /^#define VA_ERLEDIGT(/p; /^#define M4_C_BARRIER_VA(/,/^#define M4_C_BARRIER(/p' "$bridge"
+    sed -n '/^#define VA_VIS(/p; /^#define VA_ERLEDIGT(/p; /^#define M4_C_BARRIER_VA(/,/^#define M4_C_BARRIER(/p; /^#define M4_RT_SCRATCH(/,/[^\\]$/p' "$bridge"
     cat <<'OBJC'
         while (n_work < MOST) {
             if (any(4) == 0) { if (m4_c_dirty) m4_c_bar_pending = 1; ahead = n_work; }          // the title's (K_BARRIER)
             const int k = (int)any(3);
             if (m4_c_bar_pending) M4_C_BARRIER(M4_COMP_STAGES);
             else if (any(3) == 0) M4_C_BARRIER(kinds[k]);
+            if (k == 2) { M4_RT_SCRATCH(200) (void)rt_at; }
             for (int i = 0; i < ahead; i++) if (!waited[k][i]) { wrong++; break; }
             kind_of[n_work++] = k;
             m4_c_dirty |= kinds[k];
@@ -104,6 +111,7 @@ static void cuts(int block, int closed)
     id m4_al = nil;
     Order *const m4_cb = [Order new];
     __weak id before, own, late;
+    NSArray *rest;
     parts = [NSMutableArray new];
     @autoreleasepool {
         NSMutableArray *cb_retain = nil;
@@ -125,11 +133,14 @@ OBJC
         IS(parts.count, 2);
         IS([parts[0] count], 2);                        // the first part holds what it did up to now
         [parts removeObjectAtIndex:0];                  // it is done
+        rest = cb_retain;
     }
     IS(before == nil, 1);                               // and what belonged to it alone is free
     IS(own != nil, closed);                             // what the rest still uses is not
     IS(late != nil, 1);
-    parts = nil;
+    parts = nil;                                        // the second one is done as well, and the third has only begun
+    IS(own != nil, closed); IS(late != nil, closed);
+    rest = nil;
     IS(own == nil && late == nil, 1);
 }
 

@@ -34,24 +34,25 @@ OBJC
 static uint32_t dice = 5;
 static uint32_t any(uint32_t below) { dice = dice * 1664525 + 1013904223; return (dice >> 8) % below; }
 enum { MOST = 300, NAMES = 24 };
-static int encoders, same_fence, lost;                  // how many there were; those that waited for the fence they update; those that begin before the one ahead of them is done
-@interface Encoder : NSObject { @public int number, up_to; id waited; } @end
+static int encoders, same_fence, lost, needless;        // how many there were; those that waited for the fence they update; those that begin before the one ahead of them is done; those begun for nothing
+@interface Encoder : NSObject { @public int number, up_to; id waited; } @end    // up_to: it begins behind all encoders up to this one; -1: it waits for none
 @implementation Encoder
-- (void)waitForFence:(id)f { waited = f; up_to = ((Fence *)f)->behind; if (up_to != number - 1) lost++; }
+- (void)waitForFence:(id)f { waited = f; up_to = ((Fence *)f)->behind; }
 - (void)updateFence:(id)f { if (waited == f) same_fence++; ((Fence *)f)->behind = number; }
 - (void)fillBuffer:(id)b range:(NSRange)r value:(uint8_t)v { (void)b; (void)r; (void)v; }
 - (void)setLabel:(NSString *)s { (void)s; }
-- (void)endEncoding {}
+- (void)endEncoding { if (up_to != number - 1) lost++; }
 @end
 @interface Order : NSObject @end
 @implementation Order
-- (id)encoder { Encoder *e = [Encoder new]; e->number = ++encoders; return e; }
+- (id)encoder { Encoder *e = [Encoder new]; e->number = ++encoders; e->up_to = -1; return e; }
 - (id)blitCommandEncoder { return [self encoder]; }
 - (id)accelerationStructureCommandEncoder { return [self encoder]; }
 @end
 struct command { u64 kind, r, s; int encoder; };
 enum { K_BUILD_BOTTOM = 29, K_BUILD_TOP, K_RT_COPY = 34, K_RT_SIZE };
 
+static int touch(const struct command *a, const struct command *b) { return a->s == b->s || a->s == b->r || (a->r && a->r == b->s); }
 // Commands on a few structures, some with work of another kind between them. Returns how many pairs of one encoder touch the same thing, one of them writing.
 static int run(int commands_n, int names, int *parts)
 {
@@ -60,7 +61,7 @@ static int run(int commands_n, int names, int *parts)
     id<MTLAccelerationStructureCommandEncoder> accel = nil;
     struct bo_enc bo_enc = {0};
     id gt_cur = nil, enc_notes = nil;
-    int wrong = 0;
+    int wrong = 0, other = 0;                           // other: work of another kind came ahead of this command
     encoders = same_fence = lost = 0;
     ((Fence *)(id)fence)->behind = 0;
 #define ACCEL if (!accel) { accel = [commands accelerationStructureCommandEncoder]; [accel waitForFence:fence]; }
@@ -74,9 +75,14 @@ OBJC
         ACCEL_ORDER(c[i].r, c[i].s)
         ACCEL
         c[i].encoder = ((Encoder *)(id)accel)->number;
-        for (int j = i - 1; j >= 0 && c[j].encoder == c[i].encoder; j--)
-            wrong += c[j].s == c[i].s || c[j].s == c[i].r || (c[j].r && c[j].r == c[i].s);
-        if (any(9) == 0) { END_ACCEL }
+        for (int j = i - 1; j >= 0 && c[j].encoder == c[i].encoder; j--) wrong += touch(&c[j], &c[i]);
+        if (i && !other && c[i].encoder != c[i - 1].encoder) {                  // did it have to begin another one?
+            int need = c[i].kind != c[i - 1].kind, held = 0;
+            for (int j = i - 1; j >= 0 && c[j].encoder == c[i - 1].encoder; j--) { need |= touch(&c[j], &c[i]); held += 1 + (c[j].r != 0); }
+            needless += !need && held <= 126;
+        }
+        other = any(9) == 0;
+        if (other) { END_ACCEL }
     }
     END_ACCEL
     (void)gt_cur; (void)enc_notes;
@@ -102,6 +108,7 @@ int main(void)
     }
     if (on) IS(wrong, 0);
     else IS(wrong > 1000, 1);
+    IS(needless, 0);                                    // each one costs time
     if (on) {                                           // what does not depend on each other stays in one encoder, up to what the list holds; and none is written behind its end
         struct bo_enc e = {0};
         for (u64 i = 1; i <= 100; i++) { IS(bo_ends(&e, K_BUILD_BOTTOM, 0, i), 0); bo_note(&e, K_BUILD_BOTTOM, 0, i); }

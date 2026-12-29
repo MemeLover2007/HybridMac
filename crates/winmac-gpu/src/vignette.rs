@@ -391,6 +391,10 @@ mod tests {
         assert_eq!((percent(), whole()), (35, false));
         ask(Some(0.0));
         assert_eq!((percent(), whole()), (0, false));
+        for n in 0..=100 {
+            ask(Some(f64::from(n) / 100.0));
+            assert_eq!((percent(), whole()), (n, n == 100));
+        }
         for all in [Some(1.0), Some(7.0), Some(f64::NAN), None] {
             ask(Some(0.5));
             ask(all);
@@ -541,6 +545,8 @@ mod tests {
         once("self.lent = ");
         in_order("fn vignette(", &[
             "if whole() { return look_after(m.errors()); }",
+            "let (start, end, step, heap) = self.heap_spans[0]?; let &Root::Table(table) = self.roots[0].get(TABLE)? else { return None };",
+            "let at = table + u64::from(BLOCK) * 4; let slot = (start..end).contains(&at).then_some(((at - start) / step) as u32)?;",
             "if self.lent.as_ref().is_some_and(|lent| lent.serves(heap.handle(), slot, block)) && self.pass == Some(self.pass_key()) { return; }",
             "let Some(less) = less(m.errors(), std::ptr::from_ref(heap) as usize, slot, block, len) else { return };",
             "self.translate_cached(block, less.bytes).filter(|p| p.left as u64 >= less.bytes)",
@@ -550,6 +556,14 @@ mod tests {
         // The colours are put in before the commands go to the graphics chip.
         in_order("pub(crate) fn expand_rects(", &["for v in &self.vignettes { v.fill(); }"]);
         assert!(include_str!("metal/queue.rs").split_once("segment.expand_rects();").unwrap().1.contains("batch_words.extend_from_slice(segment.stream.words());"));
+        // What the window chose counts from the start.
+        assert!(include_str!("metal/mod.rs").contains("\n    crate::vignette::announce();\n"));
+    }
+
+    /// Read from the title's twelve programs, which are not here to compare them with. Another number is another place in its constants.
+    #[test]
+    fn the_block_is_where_the_titles_programs_have_it() {
+        assert_eq!((TABLE, BLOCK, COLOUR, COLOUR_BYTES, NEEDED), (1, 336, 608, 12, 1352));
     }
 
     #[test]
@@ -558,6 +572,7 @@ mod tests {
         assert_eq!([0, NEEDED - 1, NEEDED, 1355, COPIED, 1 << 16].map(copied), [None, None, Some(NEEDED), Some(NEEDED), Some(COPIED), Some(COPIED)]);
         let starts: BTreeSet<u64> = (0..PLACES).map(|turn| places(SLOT, ENTRY, turn).1).collect();
         assert_eq!(starts.len(), PLACES);
+        const { assert!(PLACES >= 2 * 4 * 16, "two draws a picture, four pictures on their way, and sixteen times as much") };
         assert!(starts.iter().all(|s| s % PLACE == 0 && s + PLACE <= MEMORY as u64));
         assert_eq!(places(SLOT, ENTRY, 0), places(SLOT, ENTRY, PLACES), "and nothing piles up");
         assert_eq!(places(3, ENTRY, 0).0, Place::Table(72));

@@ -171,7 +171,11 @@ pub(crate) fn off() -> u8 {
 
 /// What a new pipeline with the programs `hashes` does.
 pub(crate) fn part<'a>(hashes: impl IntoIterator<Item = &'a str>) -> Part {
-    let part = part_of(&KNOWN, hashes);
+    noted(part_of(&KNOWN, hashes))
+}
+
+/// This version of the title has a program for `part`.
+fn noted(part: Part) -> Part {
     match part {
         Part::Corners => crate::vignette::found(),
         _ => {
@@ -300,6 +304,16 @@ mod tests {
         assert_eq!(part_of(&known, ["ffffffffffffffff"]), Part::None);
         assert_eq!(part_of(&known, []), Part::None);
         assert!(crate::vignette::PROGRAMS.iter().all(|&m| marked(&known, m) == Some(Part::Corners)));
+    }
+
+    /// Else the menu says that this version of the game has other programs, and offers nothing.
+    #[test]
+    fn a_program_that_was_found_is_noted() {
+        let found = || (FOUND.load(Ordering::Relaxed), crate::vignette::known());
+        assert_eq!((noted(Part::None), found()), (Part::None, (0, false)));
+        assert_eq!((noted(Part::Haze), found()), (Part::Haze, (HAZE, false)));
+        assert_eq!((noted(Part::Lays), found()), (Part::Lays, (HAZE | LAYS, false)));
+        assert_eq!((noted(Part::Corners), found()), (Part::Corners, (HAZE | LAYS, true)));
     }
 
     #[test]

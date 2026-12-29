@@ -131,7 +131,7 @@ struct KeyField: View {
                     }
                 }
                 HStack(spacing: Look.Card.gap) {
-                    Caption("What it did before gets the key that is free then.")
+                    Caption("The two swap: what it did before gets the other key.")
                     Spacer(minLength: 0)
                     Button("Nothing") { done { controls.keys.take(key, from: now?.id ?? "") } }.disabled(now == nil || known?.stays == true)
                 }

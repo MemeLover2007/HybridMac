@@ -63,14 +63,14 @@ private struct KeySign {
     }
 }
 
-/// What it does in a word that fits on a key: an arrow instead of left and right, and so on
-private func tight(_ words: String) -> String {
-    let own = ["Walk forward": "Walk ↑", "Walk back": "Walk ↓", "Walk slowly": "Slow", "Steer gently": "Slow", "Look behind": "Behind", "Weapon wheel": "Weapons", "Driving keys": "Driving"]
-    if let short = own[words] { return short }
-    return [("Camera", "Cam"), (" left", " ←"), (" right", " →"), (" up", " ↑"), (" down", " ↓")].reduce(words) { $0.replacing($1.0, with: $1.1) }
-}
-
 extension KeyCap {
+    /// What it does in words that fit on a key: an arrow instead of left and right, of two things the first one, and so on. The space before an arrow does not break the line.
+    static func tight(_ words: String) -> String {
+        let own = ["Walk forward": "Walk\u{a0}↑", "Walk back": "Walk\u{a0}↓", "Walk slowly": "Slow", "Steer gently": "Slow", "Look behind": "Behind", "Weapon wheel": "Weapons", "Driving keys": "Driving",
+                   "Put weapon away": "Weapon away", "Set off explosives": "Blow up", "Open the phone": "Phone", "Other character": "Switch", "Swim faster": "Faster"]
+        let first = String(words.prefix { $0 != "," })
+        return own[first] ?? [("Camera", "Cam"), (" left", "\u{a0}←"), (" right", "\u{a0}→"), (" up", "\u{a0}↑"), (" down", "\u{a0}↓")].reduce(first) { $0.replacing($1.0, with: $1.1) }
+    }
     fileprivate var face: Paint {
         switch state {
         case .free: .hover
@@ -96,16 +96,16 @@ extension KeyCap {
 /// What it does, in one or two words: below each other on a key, side by side in a line of the mouse
 private struct Does: View {
     let cap: KeyCap, lit: Bool
-    var align = HorizontalAlignment.leading, beside = false
+    var align = HorizontalAlignment.leading, beside = false, low = false            // `low`: there is room for one line only
 
     var body: some View {
-        let foot = tight(cap.foot), car = tight(cap.car)
+        let foot = KeyCap.tight(cap.foot), car = KeyCap.tight(cap.car)
         let row = beside ? AnyLayout(HStackLayout(spacing: Look.Board.side)) : AnyLayout(VStackLayout(alignment: align, spacing: 0))
         row {
-            if !foot.isEmpty { Text(foot).foregroundStyle(lit ? .padLine : foot == car ? .text : .onFoot) }
-            if !car.isEmpty, car != foot { Text(car).foregroundStyle(lit ? .padLine : .inCar) }
+            if !foot.isEmpty { Text(foot).foregroundStyle(lit ? .padLine : foot == car ? .text : .onFoot).lineLimit(foot == car && !low && !beside && foot.contains(" ") ? 2 : 1) }
+            if !car.isEmpty, car != foot { Text(car).foregroundStyle(lit ? .padLine : .inCar).lineLimit(1) }
         }
-        .lettering(.does).lineLimit(1).minimumScaleFactor(0.7)
+        .lettering(.does).multilineTextAlignment(align == .leading ? .leading : .center).minimumScaleFactor(0.7)
     }
 }
 
@@ -129,14 +129,14 @@ private struct KeyFace: View {
 
     var body: some View {
         let m = Look.Board.self, depth = m.depth, thick = cap.state == .chosen || cap.state == .changed ? Look.focusLine : Look.line
-        let shape = KeyShape(radius: m.radius, notch: notch, inset: thick / 2), lines = small && tight(cap.foot) != tight(cap.car) ? AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: m.next)) : AnyLayout(VStackLayout(alignment: .leading, spacing: 0))
+        let shape = KeyShape(radius: m.radius, notch: notch, inset: thick / 2), lines = small && KeyCap.tight(cap.foot) != KeyCap.tight(cap.car) ? AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: m.next)) : AnyLayout(VStackLayout(alignment: .leading, spacing: 0))
         Clicked(id: id, spoken: cap.spoken(sign.spoken), choose: choose) {
             lines {
                 Group {
                     if let symbol = sign.symbol { Image(systemName: symbol).lettering(m.sign).frame(height: 15.pt) } else { Text(sign.word).lettering(.cap).fixedSize() }
                 }
                 .foregroundStyle(down ? .padLine : cap.state == .free ? .field : .textSoft)
-                Does(cap: cap, lit: down)
+                Does(cap: cap, lit: down, low: small)
             }
             .padding(.leading, side).padding(.trailing, side / 2).padding(.top, small ? m.top / 2 : m.top)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)

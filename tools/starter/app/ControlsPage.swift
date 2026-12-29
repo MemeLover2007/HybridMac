@@ -78,7 +78,7 @@ struct ControlsCard: View {
     }
 
     private var connection: String {
-        guard case .pad(let kind) = controls.shown else { return "As the keyboard of a MacBook" }
+        guard case .pad(let kind) = controls.shown else { return "The keys of a MacBook" }
         guard let pad = controls.hub.pad(kind) else { return "Not connected" }
         return ["Connected", pad.battery.map { "battery \($0) %" + (pad.charging ? ", charging" : "") }].compactMap(\.self).joined(separator: " · ")
     }

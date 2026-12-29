@@ -136,9 +136,23 @@ extension Click {
         controls.set(asPrinted: false)
         await wait("and by their place again") { !controls.asPrinted && controls.settings(.nintendo)?.changed == 0 }
 
+        // A key of the keyboard has room for two lines with ten letters each, in the smallest window too
+        func tooLong() -> [String] {
+            defer { controls.situation = "foot" }
+            return (controls.status?.situations ?? []).flatMap { place in
+                controls.situation = place.id
+                return controls.caps.values.map { KeyCap.tight($0.foot) }.filter { words in
+                    let parts = words.split(separator: " ")
+                    return !(1...4).contains { cut in [Array(parts.prefix(cut)), Array(parts.dropFirst(cut))].allSatisfy { $0.joined(separator: " ").count <= 10 } } || words.isEmpty
+                }
+            }
+        }
+        check("the words on the keys fit \(tooLong())", controls.caps.count > 30 && tooLong().isEmpty)
+
         // The control scheme of the game
         controls.set(scheme: "classic")
         await wait("the scheme Classic has other buttons") { controls.status?.scheme == "classic" && says(south) == "Run" && says(west) == "Jump, climb" }
+        check("the words on the keys fit there as well \(tooLong())", tooLong().isEmpty)
         controls.set(scheme: "default")
         await wait("back to Default") { controls.status?.scheme == "default" && says(south) == "Jump, climb" }
 

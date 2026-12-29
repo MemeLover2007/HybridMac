@@ -132,7 +132,7 @@
    "why": "a colour copy of the layer around the FSR 4 runtime (winmac_color), from the public WinMac v0.1.4 and later"
   },
   "tools/macos/tests/fg-marks.sh": {
-   "sum": "cd0a647afdc5",
+   "sum": "cd0a647afdc5 fd9f4c3bebc3",
    "why": "the check of our own search for marks: it takes the steps out of fg-marks.h and runs them as C++, no program of its own but a stand-in"
   },
   "tools/macos/tests/sampler-bias.sh": {

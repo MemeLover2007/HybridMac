@@ -4,9 +4,9 @@
 // What stands still, what only changes, and what is part of something large (the map, a menu), is drawn as it is.
 // Included twice by tools/macos/metal-bridge.sh: with FG_MARKS_LINES as the lines of the program it makes for frame generation, then as code.
 #ifdef FG_MARKS_LINES
-// The plane is looked at in tiles, 120 across and as many down as it is high: 68 in 16:9, 75 in 16:10, 51 in 21:9. A mark is what stands alone: tiles that touch each other and nothing else, less than 12
-// down and less than 32 across. That wide, for a mark is also a button with some words beside it, at the thing it belongs to. Reading all of a 4K plane is
-// what this costs, so most of it is only glanced at.
+// The plane is looked at in tiles, at most 120 across and as many down as it is high: 68 in 16:9, 75 in 16:10, 50 in 21:9. A mark is what stands alone: tiles that
+// touch each other and nothing else, less than 12 down and less than 32 across. That wide, for a mark is also a button with some words beside it, at the thing it
+// belongs to. Reading all of a 4K plane is what this costs, so most of it is only glanced at.
 @"constant int MK_ACROSS = 120, MK_MOST = 64, MK_WIDE = 32, MK_HIGH = 12, MK_PIECES = 128;\n"
 // `size`: the plane's; `motion`: its pixels for one of the motion's; `view`: the size of the motion's picture; `side`: a tile's; `part`: how far back a mark
 // goes, of the way it came; `anew`: the picture before is not known; `down`: how many rows of tiles there are.
@@ -18,8 +18,8 @@
 @"struct MkGo { float left, top, right, bottom, dx, dy; uint id; };\n"
 @"struct MkGoing { uint corners, count, first, base; MkGo at[64]; };\n"
 // 1: whether there may be something in a tile. 32 looks, two in each of 16 blocks of 4 x 4 pixels: every column and every row of blocks has some, and a disc of
-// 10 pixels cannot lie between them (counted, for tiles of 32). Something flat or thin still can, up to 20 pixels across, if it has no edge around it: such a
-// mark is missed for a picture now and then, and is drawn as it is. Each look is where four pixels meet, and takes all four in.
+// 10 pixels cannot lie between them (counted, for tiles of 32; one of 12 for tiles of 44). Something flat or thin still can, up to 20 pixels across, if it has no
+// edge around it: such a mark is missed for a picture now and then, and is drawn as it is. Each look is where four pixels meet, and takes all four in.
 @"kernel void mk_glance(texture2d<half> plane [[texture(0)]], constant MkAsk &a [[buffer(0)]], device uchar *hint [[buffer(1)]],\n"
 @"    device uchar *goes [[buffer(2)]], device MkMarks &now [[buffer(3)]], device MkGoing &going [[buffer(4)]], device uint *bits [[buffer(5)]],\n"
 @"    uint2 at [[thread_position_in_grid]]) {\n"
@@ -158,8 +158,7 @@
 @"    device MkMarks &now [[buffer(3)]], device MkGoing &going [[buffer(4)]],\n"
 @"    device const MkMarks &before [[buffer(6)]], device atomic_uint *told [[buffer(7)]], uint me [[thread_position_in_grid]]) {\n"
 @"    int i = int(me), n = int(min(now.count, uint(MK_MOST))), was = a.anew != 0u ? 0 : int(min(before.count, uint(MK_MOST)));\n"
-// With tiles that are no whole number of pixels, a line one pixel wide at a tile's end can be found and not be in the sums. There is nothing to go by then, only
-// a division by nothing: no mark, and it stays where it is.
+// One with nothing in its sums has nothing to go by, only a division by nothing: no mark, and it stays where it is.
 @"    if (i >= n || now.at[i].mass <= 0.0f) return;\n"
 @"    atomic_fetch_add_explicit(&told[0], 1u, memory_order_relaxed);\n"
 @"    MkMark m = now.at[i];\n"
@@ -255,8 +254,9 @@ static int marks_on(void)
 static int marks_find(id<MTLCommandBuffer> cb, id<MTLTexture> plane, id<MTLTexture> motion, float mx, float my, NSUInteger view_w, NSUInteger view_h, u64 frame, int fresh)
 {
     if (!marks_on() || mk.refused || !mk_run[MK_STEPS - 1] || !motion || !view_w || !view_h || motion.width < view_w || motion.height < view_h) return 0;
-    const float side = (float)plane.width / MK_ACROSS;
-    const NSUInteger down = plane.width ? (plane.height * MK_ACROSS + plane.width - 1) / plane.width : 0;
+    // An even number of pixels: 32 in 16:9 and 16:10, 44 in 21:9. Each look at a mark is where four pixels meet, two pixels from the next. So all of them count, and
+    // once, wherever the mark stands. In tiles of 42.7 some counted more than others, and a text that moved seemed to have changed.
+    const NSUInteger side = (plane.width + 2 * MK_ACROSS - 1) / (2 * MK_ACROSS) * 2, down = side ? (plane.height + side - 1) / side : 0;
     if (side < 8 || !down || down > MK_DOWN || !(plane.usage & MTLTextureUsageShaderRead)) return 0;
     if (!mk.marks[1]) {
         const MTLResourceOptions own = MTLResourceStorageModePrivate | MTLResourceHazardTrackingModeUntracked, both = MTLResourceStorageModeShared | MTLResourceHazardTrackingModeUntracked;

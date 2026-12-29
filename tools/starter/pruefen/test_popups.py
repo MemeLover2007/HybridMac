@@ -363,11 +363,30 @@ class Bildformat(unittest.TestCase):
             del os.environ[bildformat.SCHIRME]
             self.assertEqual((self.ids(), self.dateien()), ([], []))
 
+    def test_nur_was_wirklich_passt(self):
+        """"Fills the whole screen" steht genau dort, wo hoechstens 2 % des Schirms schwarz bleiben. Einer mit 4:3 oder 3:2, so auch ein iPad, ist hoeher als 16:10: Dort werden die
+        Balken nur kleiner, und die Zeichnung zeigt ihn in seiner Form, also mit ihnen"""
+        for schirm in ('1920x1200', '2560x1600', '1680x1050', '2560x1080', '3440x1440', '3840x1600', '5120x2160', '5120x1440', '3840x2560', '2160x1440', '1600x1200', '1280x1024', '1366x1024', '1194x834'):
+            b, h = map(int, schirm.split('x'))
+            z = self.fenster('external '+schirm)['shapes']
+            for w in z['values']:
+                rest = 1-min(b/h/w['ratio'], w['ratio']*h/b)
+                self.assertEqual(w['lead'] == 'Fills the whole screen', rest < .02, (schirm, w['name']))
+                self.assertEqual('stay' in w['text'], rest >= .02, (schirm, w['name']))
+            [gezeichnet] = z['screens']
+            self.assertLess(abs(gezeichnet['ratio']*h/b-1), .02, schirm)
+        hoch = self.fenster('external 1600x1200')['shapes']['values']
+        self.assertEqual([(w['lead'], w['text']) for w in hoch], [('Taller than 16:9', 'It has more pixels than 16:9. Smaller black bars stay above and below.'),
+                                                                  ("The game's own shape", 'Black bars stay above and below. It is less work for the graphics chip.')])
+        ipad = self.fenster(MACBOOK, 'external 1366x1024')['shapes']
+        self.assertEqual((ipad['screens'], [(w['lead'], w['text']) for w in ipad['values']]), ([dict(laptop=True, ratio=1.6)], [
+            ('Fills the MacBook', 'It has more pixels than 16:9. On the squarer screen smaller black bars stay.'), ("The game's own shape", 'Black bars stay on both screens. It is less work for the graphics chip.')]))
+
     def test_saetze_stimmen(self):
         """Fuer jede Mischung von Schirmen: Balken nennt der Satz genau dort, wo welche bleiben, und "fills" nur, wo keine bleiben"""
         namen, voll = bildformat.NAMEN, bildformat.FUELLT
-        for n in range(1, 6):
-            for da in itertools.combinations(('macbook', 'high', 'wide', 'ultra', 'flat'), n):
+        for n in range(1, 7):
+            for da in itertools.combinations(('macbook', 'high', 'square', 'wide', 'ultra', 'flat'), n):
                 for k in o.FORMATE if da != ('flat',) else ():          # dort fragt niemand (lohnt)
                     kurz, satz = bildformat.saetze(k, da)
                     fuellt, balken = {a for a in da if a in voll[k]}, {a for a in da if a not in voll[k]}

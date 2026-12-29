@@ -13,6 +13,7 @@ from . import optionen as o
 SCHIRME = 'WINMAC_HYBRID_SCREENS'
 BREIT, HOCH = 2.2, 1.69         # Breite durch Hoehe: Ab hier fuellt 21:9 mehr als 16:9 (2,37 gegen 1,78), und darunter 16:10 (1,6). Ein MacBook hat mit dem Rand neben der Kamera 1,54
 SEHR_BREIT = 2.6                # ab hier (32:9 hat 3,56) bleiben auch bei 21:9 Balken links und rechts
+SEHR_HOCH = 1.55                # darunter (3:2, 4:3, 5:4, so auch ein iPad neben dem Mac) bleiben auch bei 16:10 Balken oben und unten, aber kleinere als bei 16:9
 FRAGE, SPAETER = 'How should the game fill your screen?', 'You can change this later on the tab Picture.'
 MEHR = 'It has more pixels than 16:9, so the graphics chip needs more time for each picture.'
 WENIGER = 'It is less work for the graphics chip.'
@@ -36,15 +37,18 @@ def schirme(umgebung):
     return [s for s in aus if s.form > 1 and (s.eingebaut or not s.gespiegelt)]
 
 
-def arten(umgebung):
-    """Was da ist, das MacBook zuerst: 'macbook' (der eingebaute Schirm), 'high' (ein anderer, der etwa 16:10 hat), 'wide', 'ultra' (32:9) und 'flat' (16:9, so auch der
+def art(s):
+    """'macbook' (der eingebaute Schirm), 'high' (ein anderer, der etwa 16:10 hat), 'square' (einer, der noch hoeher ist), 'wide', 'ultra' (32:9) oder 'flat' (16:9, so auch der
     eines iMac)"""
-    def art(s):
-        if s.form >= BREIT and not s.eingebaut:
-            return 'ultra' if s.form >= SEHR_BREIT else 'wide'
-        return 'flat' if s.form >= HOCH else 'macbook' if s.eingebaut else 'high'
+    if s.form >= BREIT and not s.eingebaut:
+        return 'ultra' if s.form >= SEHR_BREIT else 'wide'
+    return 'flat' if s.form >= HOCH else 'macbook' if s.eingebaut else 'high' if s.form >= SEHR_HOCH else 'square'
+
+
+def arten(umgebung):
+    """Was da ist, das MacBook zuerst"""
     da = {art(s) for s in schirme(umgebung)}
-    return [a for a in ('macbook', 'high', 'wide', 'ultra', 'flat') if a in da]
+    return [a for a in ('macbook', 'high', 'square', 'wide', 'ultra', 'flat') if a in da]
 
 
 def breit(umgebung):
@@ -66,7 +70,7 @@ def lohnt(umgebung):
     return bool({*arten(umgebung)}-{'flat'})
 
 
-NAMEN = dict(macbook='the MacBook', high='the taller screen', wide='the wide screen', ultra='the very wide screen', flat='the other screen')
+NAMEN = dict(macbook='the MacBook', high='the taller screen', square='the squarer screen', wide='the wide screen', ultra='the very wide screen', flat='the other screen')
 FUELLT = {'16x10': ('macbook', 'high'), '16x9': ('flat',), '21x9': ('wide',)}
 
 
@@ -82,23 +86,25 @@ def saetze(kennung, da):
         return "The game's own shape", 'Black bars stay %s. %s' % (wo, WENIGER)
     if not balken:
         return 'Fills the whole screen' if len(da) == 1 else 'Fills both screens', MEHR
-    dick = kennung == '21x9' or bool({'wide', 'ultra'} & {*balken})          # auf einem Schirm mit 16:9 sind sie neben 16:10 duenn, je 5 % der Breite
+    # Neben 16:10 sind sie auf einem Schirm mit 16:9 duenn, je 5 % der Breite, und auf einem mit 4:3 kleiner als bei 16:9 (je 8 statt 13 % der Hoehe)
+    dick = kennung == '21x9' or bool({'wide', 'ultra'} & {*balken})
+    wie = 'thick ' if dick else 'smaller ' if balken == ['square'] else '' if 'square' in balken else 'thin '
     if len(da) == 1:
-        satz = '%s black bars stay %s.' % ('Thick' if dick else 'Thin', allein)
+        satz = '%sblack bars stay %s.' % (wie.capitalize(), allein)
     else:
-        satz = 'On %s %s black bars stay.' % (NAMEN[balken[0]] if len(balken) == 1 else 'the other screens' if voll else 'every screen', 'thick' if dick else 'thin')
+        satz = 'On %s %sblack bars stay.' % (NAMEN[balken[0]] if len(balken) == 1 else 'the other screens' if voll else 'every screen', wie)
     kurz = 'Fills '+NAMEN[voll[0]] if voll else 'Wider than 16:9' if kennung == '21x9' else 'Taller than 16:9'
     return kurz, 'It has more pixels than 16:9%s. %s' % (' too'*(kennung == '21x9' and len(da) > 1), satz)
 
 
 def gezeichnet(umgebung):
-    """Die Schirme, die das Fenster zeichnet, hoechstens zwei: das MacBook und den breitesten, ohne beide den hoeheren. Ein MacBook hat unter der Kamera 16:10, und ein breiter
-    Schirm genau 21:9: Die paar Pixel, die einem davon fehlen, saehen in der Zeichnung wie ein Fehler aus."""
+    """Die Schirme, die das Fenster zeichnet, hoechstens zwei: das MacBook und den breitesten, ohne beide den mit 16:10 oder den hoeheren. Ein MacBook hat unter der Kamera
+    16:10, und ein breiter Schirm genau 21:9: Die paar Pixel, die einem davon fehlen, saehen in der Zeichnung wie ein Fehler aus."""
     da, form = arten(umgebung), {k: f.ausgabe['1080p'][1][0]/f.ausgabe['1080p'][1][1] for k, f in o.FORMATE.items()}
     aus = [dict(laptop=True, ratio=form['16x10'])]*('macbook' in da)
     if breit(umgebung):
         aus.append(dict(laptop=False, ratio=min(3.6, max(s.form for s in schirme(umgebung))) if 'ultra' in da else form['21x9']))
-    return aus or [dict(laptop=False, ratio=form['16x10'])]
+    return aus or [dict(laptop=False, ratio=form['16x10'] if 'high' in da else max(1.25, *(s.form for s in schirme(umgebung) if art(s) == 'square')))]
 
 
 def frage(umgebung, statt=''):

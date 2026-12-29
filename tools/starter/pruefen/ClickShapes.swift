@@ -112,7 +112,8 @@ extension Click {
         starter.set("aspect", to: .name("16x9"))
         await wait("16:9 once more") { aspect() == .name("16x9") }
         try FileManager.default.removeItem(at: asked)
-        for (name, screens) in [("a MacBook", macbook), ("both", both), ("a very wide screen", macbook + ";external 5120x1440"), ("a wide screen alone", "external 3440x1440")] {
+        for (name, screens) in [("a MacBook", macbook), ("both", both), ("a very wide screen", macbook + ";external 5120x1440"), ("a wide screen alone", "external 3440x1440"),
+                                ("a screen of 4:3", "external 1600x1200")] {
             plugged.now = screens
             await starter.load()
             let popup = starter.due!, plain = popup.shapes!

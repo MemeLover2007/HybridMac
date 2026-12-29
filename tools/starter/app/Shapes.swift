@@ -111,7 +111,7 @@ private struct Desk: View {
             Rectangle().fill(.room)
             Rectangle().fill(.desk).frame(height: (both ? 178 : wide ? 118 : 58).pt)
             if let other {
-                Monitor(width: both ? 432 : wide ? 472 : 344, ratio: other.ratio, picture: picture).overlay(alignment: .topTrailing) { full(other) }
+                Monitor(width: both ? 432 : wide ? 472 : min(344, 215 * other.ratio), ratio: other.ratio, picture: picture).overlay(alignment: .topTrailing) { full(other) }
                     .padding(.bottom, (both ? 160 : wide ? 88 : 40).pt)
             }
             if both { Pad().padding(.bottom, 32.pt).padding(.leading, 78.pt).frame(maxWidth: .infinity, alignment: .leading) }

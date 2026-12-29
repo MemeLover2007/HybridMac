@@ -172,11 +172,10 @@ fn with_pad(now: &PadPrompts) -> Input {
     });
     let buttons = now.buttons.iter().filter_map(|(word, button)| Some((Control::from_word(word)?, button.and_then(|b| Button::from_word(b.word())))));
     let mut pad: BTreeMap<_, _> = buttons.collect();
-    // Only what is not where it comes. The touchpad's click is View too, and that is the picture there always was: that Create is
-    // named says that the touchpad does something else only where the player has moved something.
-    let moved = pad.iter().any(|(&control, &button)| button.is_none_or(|button| button.home() != Some(control)));
+    // Only what is not where it comes. On a PlayStation controller the touchpad's click is View, and that is the picture there
+    // always was: Create is named where the touchpad does something else now.
     pad.retain(|&control, &mut button| match button {
-        Some(Button::Create) if control == Control::View => moved && family == Some(Family::PlayStation),
+        Some(Button::Create) if control == Control::View => family == Some(Family::PlayStation),
         Some(button) => button.home() != Some(control),
         None => true,
     });
@@ -843,8 +842,16 @@ mod tests {
     fn a_controller_as_it_comes_changes_nothing() {
         let factory = PadPrompts::default();
         assert_eq!(factory.buttons.map(|b| b.0), ["a", "b", "x", "y", "lb", "rb", "lt", "rt", "ls", "rs", "up", "down", "left", "right", "view", "menu"]);
-        let changed = |changes: &[(&str, &str)]| {
-            let mut now = factory.clone();
+        // As the layer names them: View is the touchpad's where there is one.
+        let comes = |kind: Option<PadKind>| {
+            let mut now = PadPrompts { kind, ..factory.clone() };
+            if matches!(kind, Some(PadKind::DualSense | PadKind::DualShock4)) {
+                now.buttons.iter_mut().find(|b| b.0 == "view").unwrap().1 = Some(PadInput::Touchpad);
+            }
+            now
+        };
+        let changed = |kind, changes: &[(&str, &str)]| {
+            let mut now = comes(kind);
             for (button, on) in changes {
                 let input = PadInput::ALL.into_iter().find(|i| i.word() == *on);
                 now.buttons.iter_mut().find(|b| b.0 == *button).unwrap().1 = input;
@@ -855,21 +862,22 @@ mod tests {
         let kinds = [None, Some(PadKind::DualSense), Some(PadKind::DualShock4), Some(PadKind::Xbox), Some(PadKind::Nintendo), Some(PadKind::Other)];
         let families = [None, Some(Family::PlayStation), Some(Family::PlayStation), Some(Family::Xbox), Some(Family::Nintendo), Some(Family::Xbox)];
         for (kind, family) in kinds.into_iter().zip(families) {
-            let input = with_pad(&PadPrompts { kind, ..factory.clone() });
+            let input = with_pad(&comes(kind));
             assert_eq!((input.family, input.keyboard, input.pad.len()), (family, None, 0));
             for style in [None, PLAYSTATION, Some(Style::Pad(Family::Nintendo))] {
-                let hands = wish(style, false).hands(with_pad(&PadPrompts { kind, ..factory.clone() }), 0).unwrap();
+                let hands = wish(style, false).hands(with_pad(&comes(kind)), 0).unwrap();
                 assert!(hands.as_it_comes(), "{kind:?} {style:?}");
                 assert_eq!(hands.is_the_title_s(), style.is_none());
             }
-            let input = with_pad(&PadPrompts { kind, ..changed(&[("rt", "R1"), ("rb", "R2"), ("ls", "")]) });
+            let input = with_pad(&changed(kind, &[("rt", "R1"), ("rb", "R2"), ("ls", "")]));
             let get = |control| input.pad.get(&control).copied();
             assert_eq!((get(Control::Rt), get(Control::Rb), get(Control::Ls), get(Control::Lb)), (Some(Some(Button::R1)), Some(Some(Button::R2)), Some(None), None));
-            // Now Create stands for itself, where there is a touchpad that could be meant.
-            assert_eq!(get(Control::View), (family == Some(Family::PlayStation)).then_some(Some(Button::Create)));
+            // What the player leaves alone keeps its picture. Create stands for itself where the touchpad does something else now,
+            // also when that is all there is.
+            assert_eq!(get(Control::View), None);
+            let only = with_pad(&changed(kind, &[("view", "Create")])).pad;
+            assert_eq!(only, if family == Some(Family::PlayStation) { BTreeMap::from([(Control::View, Some(Button::Create))]) } else { BTreeMap::new() });
         }
-        // The touchpad named for View is what there always was.
-        assert!(with_pad(&PadPrompts { kind: Some(PadKind::DualSense), ..changed(&[("view", "Touchpad")]) }).pad.is_empty());
         for (used, keyboard) in [(LastUsed::Pad, false), (LastUsed::Keys, true)] {
             assert_eq!(with_pad(&PadPrompts { used: Some(used), ..factory.clone() }).keyboard, Some(keyboard));
         }

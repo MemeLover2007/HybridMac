@@ -559,11 +559,10 @@ impl Seen {
     /// How often the symbols ask, a line for every ten seconds with a question. While the same is on the screen it must not grow:
     /// else symbols that are gone from it go on asking.
     fn count(&self, folder: &std::path::Path, seconds: u64) {
-        use std::io::Write;
         let (at, mut counted) = (seconds / 10, lock(&self.counted));
         if counted.0 != at {
-            if counted.1 > 0 && let Ok(mut list) = std::fs::OpenOptions::new().create(true).append(true).open(folder.join("questions.tsv")) {
-                let _ = writeln!(list, "{}\t{}", counted.0 * 10, counted.1);
+            if counted.1 > 0 {
+                add_line(folder, "questions.tsv", format!("{}\t{}", counted.0 * 10, counted.1));
             }
             *counted = (at, 0);
         }
@@ -571,18 +570,13 @@ impl Seen {
     }
 
     fn dump_answer(&self, folder: &std::path::Path, number: usize, answer: u16, name: &str) {
-        use std::io::Write;
-        if lock(&self.told).insert(number, answer) == Some(answer) {
-            return;
-        }
-        if let Ok(mut list) = std::fs::OpenOptions::new().create(true).append(true).open(folder.join("answers.tsv")) {
-            let _ = writeln!(list, "{}\t{number}\t{}", since_start().as_millis(), name.trim_end_matches('\0'));
+        if lock(&self.told).insert(number, answer) != Some(answer) {
+            add_line(folder, "answers.tsv", format!("{}\t{number}\t{}", since_start().as_millis(), name.trim_end_matches('\0')));
         }
     }
 
     /// For the diagnosis only: every movie that passes by, once each time.
     fn dump(&self, folder: &std::path::Path, purpose: u32, name: &str, answer: &str, movie: Option<&[u8]>) {
-        use std::io::Write;
         let number = self.dumped.fetch_add(1, Ordering::Relaxed);
         if number >= DUMPS {
             return;
@@ -592,9 +586,15 @@ impl Seen {
             let _ = std::fs::write(folder.join(&file), movie);
             file
         });
-        if let Ok(mut list) = std::fs::OpenOptions::new().create(true).append(true).open(folder.join("movies.tsv")) {
-            let _ = writeln!(list, "{number}\t{purpose}\t{name}\t{answer}\t{}", file.unwrap_or_default());
-        }
+        add_line(folder, "movies.tsv", format!("{number}\t{purpose}\t{name}\t{answer}\t{}", file.unwrap_or_default()));
+    }
+}
+
+/// A line of a list of the diagnosis, written in one piece: several threads of the game ask at once.
+fn add_line(folder: &std::path::Path, list: &str, line: String) {
+    use std::io::Write;
+    if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(folder.join(list)) {
+        let _ = file.write_all((line + "\n").as_bytes());
     }
 }
 
@@ -1199,6 +1199,27 @@ mod tests {
         assert!(seen.answer(&way, format!("{ASKS}208").as_bytes()).is_some() && seen.answer(&way, b"winmac.Pad208").is_none());
         assert_ne!(*lock(&seen.counted), before);
         std::fs::remove_dir_all(&folder).unwrap();
+    }
+
+    /// Threads that ask at once leave whole lines in the lists of the diagnosis.
+    #[test]
+    fn a_diagnosis_writes_whole_lines() {
+        let folder = std::env::temp_dir().join(format!("winmac-prompts-lines-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let (seen, _) = game(&whole(), wish(PLAYSTATION, false), true, Input::default, || 0);
+        std::thread::scope(|threads| {
+            for thread in 0..8_usize {
+                let (seen, folder) = (&seen, &folder);
+                threads.spawn(move || (0..300).for_each(|n| seen.dump_answer(folder, thread, n, "winmac.Pad208\0")));
+            }
+        });
+        let list = std::fs::read_to_string(folder.join("answers.tsv")).unwrap();
+        std::fs::remove_dir_all(&folder).unwrap();
+        assert_eq!(list.lines().count(), 2400);
+        for line in list.lines() {
+            let [time, number, class] = line.split('\t').collect::<Vec<_>>()[..] else { panic!("{line}") };
+            assert!(time.parse::<u64>().is_ok() && number.parse::<usize>().is_ok_and(|n| n < 8) && class == "winmac.Pad208", "{line}");
+        }
     }
 
     /// Every symbol that asks gets an answer from the start: a name that the interface does not find is an error in the middle of

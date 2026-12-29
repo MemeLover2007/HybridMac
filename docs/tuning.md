@@ -214,7 +214,7 @@ On a drive through the city without generated pictures it was 97 ms without and 
 | `WINMAC_MOUSE_PAD` | on | `0` turns mouse look and the mouse buttons off (gas and brake are then only on O and U) and leaves the pointer alone. `pointer`: they are off too, but a click into the game still hides the pointer, and F8 gives it back. HybridMac's window sets that with **Mouse beside the controller** off |
 | `WINMAC_MOUSE_SENS`, `WINMAC_MOUSE_DEADZONE` | | Mouse look speed and dead zone |
 | `WINMAC_STEER_RAMP` | on | A / D steering ramps to full lock in about 110 ms; `0` is instant |
-| `WINMAC_MAP_MOUSE` | off | The mouse on the game's map: `1` lets it move the crosshair, a left click sets a destination, and the wheel zooms with the triggers. `stick` is the same with the right stick for the zoom. Which of the two the game zooms with nobody has looked up yet, and neither was tried in the game. Only with the PC layout |
+| `WINMAC_MAP_MOUSE` | off | The mouse on the game's map: `1` lets it move the crosshair, a left click sets a destination, and the wheel zooms with the triggers. `stick` is the same with the right stick for the zoom. The original WinMac zooms the map with the triggers, so `1` should be the right one. Neither was tried in the game with HybridMac yet. Only with the PC layout |
 | `WINMAC_STICK_DEADZONE` | `0.15` | A pad's stick dead zone |
 | `WINMAC_PAD_RUMBLE` | `0` | `1` turns pad rumble on |
 | `WINMAC_ONE_PAD` | `leaves` | The game sees one pad, driven by the controllers, the keyboard and the mouse. It goes while the controller you play with is gone, so that the game can pause; with `1` it never goes. `0` gives each its own |

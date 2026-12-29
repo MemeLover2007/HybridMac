@@ -38,6 +38,8 @@ pub enum Target {
     /// One of the title's effects that make the distance soft
     /// (`winmac_gpu::screen_effects`): 0 left out, 1 there.
     Effect(Effect),
+    /// How much of the title's darker corners there is (`winmac_gpu::vignette`): a share, 0 none, 1 as the title does it.
+    Vignette,
     /// One of the mouse and keyboard controls (`crate::modules::gameinput`, its
     /// `controls`; the Controls page).
     Control(Control),
@@ -97,6 +99,7 @@ const fn c(text: &'static str, value: f64) -> Choice {
 }
 
 const SWITCH: &[Choice] = &[c("off", 0.0), c("on", 1.0)];
+const SHARES: &[Choice] = &[c("0%", 0.0), c("10%", 0.1), c("20%", 0.2), c("30%", 0.3), c("40%", 0.4), c("50%", 0.5), c("60%", 0.6), c("70%", 0.7), c("80%", 0.8), c("90%", 0.9), c("100%", 1.0)];
 const MADE_BY: &[Choice] = &[c("off", 0.0), c("metalfx", 1.0), c("redstone", 2.0)];
 
 /// Every option, in the file's and the menu's order.
@@ -183,6 +186,15 @@ pub const SETTINGS: &[Setting] = &[
         when: When::Now,
     },
     Setting {
+        key: "vignette",
+        page: Page::Picture,
+        label: "Vignette",
+        about: "How dark the game makes the corners of the picture. 100% is as the game does it, 0% leaves it out.",
+        target: Target::Vignette,
+        choices: SHARES,
+        when: When::Now,
+    },
+    Setting {
         key: "mouse_speed",
         page: Page::Controls,
         label: "Mouse look speed",
@@ -248,5 +260,17 @@ mod tests {
             assert_eq!(s.choices.iter().map(|c| (c.text, c.value)).collect::<Vec<_>>(), [("off", 0.0), ("on", 1.0)], "{key}");
             assert!(s.about.contains("Off") && s.page == Page::Picture, "{key}");
         }
+    }
+
+    /// The darker corners: from none to all in even steps, and what each step is called is what it does.
+    #[test]
+    fn the_vignette_goes_from_none_to_all() {
+        let s = SETTINGS.iter().find(|s| s.target == Target::Vignette).unwrap();
+        assert_eq!((s.key, s.page, s.choices.len()), ("vignette", Page::Picture, 11));
+        for (i, c) in s.choices.iter().enumerate() {
+            assert_eq!(c.text, format!("{}%", i * 10));
+            assert!((c.value - i as f64 / 10.0).abs() < 1e-9, "{}", c.text);
+        }
+        assert!(s.about.contains("0% leaves it out") && s.about.contains("100% is as the game does it"));
     }
 }

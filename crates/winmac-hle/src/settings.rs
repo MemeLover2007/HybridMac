@@ -152,6 +152,7 @@ fn ours(target: Target, value: Option<f64>) {
         Target::HdrLook => live::ask(Live::HdrLook, number),
         Target::AntiLag => live::ask(Live::AntiLag, number),
         Target::Effect(effect) => winmac_gpu::screen_effects::ask(effect, number.map(|n| n != 0)),
+        Target::Vignette => winmac_gpu::vignette::ask(value),
         Target::Control(control) => crate::modules::gameinput::controls::set(control, value),
     }
 }
@@ -192,6 +193,12 @@ fn ours_status(target: Target) -> String {
             (true, false) => "Off.",
         }
         .to_owned(),
+        Target::Vignette => match (winmac_gpu::vignette::known(), winmac_gpu::vignette::percent()) {
+            (false, _) => "Not here: this version of the game has other programs for it.".to_owned(),
+            (true, 0) => "None.".to_owned(),
+            (true, 100) => "As the game does it.".to_owned(),
+            (true, percent) => format!("{percent}% of what the game does."),
+        },
         Target::AntiLag => match live::state(Live::AntiLag) {
             Some((0, _)) => "Off.".to_owned(),
             Some((_, _)) => "On, while the world is drawn.".to_owned(),

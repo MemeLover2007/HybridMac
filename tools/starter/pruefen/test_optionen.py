@@ -30,7 +30,7 @@ from kern.orte import AELTER, ALT_REDSTONE, DURCHGEFALLEN_REDSTONE, OHNE_GROESSE
 from kern.orte import OHNE_REDSTONE as SATZ             # noqa: E402
 
 OHNE_REDSTONE = SATZ % 'Get FSR 4 and Redstone'             # in diesen Ordnern ist auch FSR 4 nicht fertig
-REGLER = {'draw_distance': (0.2, 0.7, 1.0, 1.5), 'pedestrians': (0.0, 0.5, 1.5), 'traffic': (0.0, 1.0, 1.5), 'sharpness': (0, 50, 100)}
+REGLER = {'draw_distance': (0.2, 0.7, 1.0, 1.5), 'pedestrians': (0.0, 0.5, 1.5), 'traffic': (0.0, 1.0, 1.5), 'sharpness': (0, 50, 100), 'vignette': (0, 50, 100)}
 # Chip, GPU-Familie, Klasse, GB
 MACS = {'M1 16': ('Apple M1', 1007, 'base', 16), 'M2 Max 32': ('Apple M2 Max', 1008, 'max', 32), 'M3 Pro 18': ('Apple M3 Pro', 1009, 'pro', 18),
         'M4 16': ('Apple M4', 1009, 'base', 16), 'M4 Max 48': ('Apple M4 Max', 1009, 'max', 48), 'M5 16': ('Apple M5', 1010, 'base', 16),
@@ -2051,6 +2051,31 @@ class Werkstatt(unittest.TestCase):
                 exe.write_bytes(inhalt)
                 self.assertEqual(Fassung(dict(exe=str(exe))).ohne_schaerfe(), soll)
         self.assertEqual(Fassung({}).ohne_schaerfe(), '')
+
+    def test_dunkle_ecken(self):
+        """Ab Werk 100 %, und dann steht kein Schalter da. Sonst genau der eine, mit dem Anteil. Ein aelteres Programm bekommt den Regler nicht. In keinem Profil, und der Benchmark misst wie bisher"""
+        self.assertEqual((o.STANDARD['vignette'], benchmark.FEST['vignette']), (100, 100))
+        self.assertEqual([k for k, p in profile.PROFILE.items() if 'vignette' in p['settings']], [])
+        for name in MACS:
+            grund = dict(o.STANDARD, raytracing='off', fsr4='off')
+            ohne = u.bauen(grund, mac(name))[0]
+            self.assertNotIn('WINMAC_VIGNETTE', ohne)
+            for wert, soll in ((0, '0.00'), (5, '0.05'), (50, '0.50'), (95, '0.95')):
+                mit = u.bauen(dict(grund, vignette=wert), mac(name))[0]
+                self.assertEqual({k: w for k, w in mit.items() if ohne.get(k) != w}, {'WINMAC_VIGNETTE': soll}, (name, wert))
+        self.assertEqual([o.wert_lesen('vignette', x) for x in ('0', '35', '40%', 100)], [0, 35, 40, 100])
+        for falsch in ('-1', '101', 'off', 'nan'):
+            self.assertRaises(ValueError, o.wert_lesen, 'vignette', falsch)
+        self.assertEqual([o.marke('vignette', x, dict(o.STANDARD, vignette=x)) for x in (0, 95, 100)], ['untested', 'untested', ''])
+        with tempfile.TemporaryDirectory() as ort:
+            exe = Path(ort)/'winmac.exe'
+            for inhalt, soll in ((b'WINMAC_VIGNETTE', ''), (b'WINMAC_DISTANCE_BLUR', AELTER)):
+                exe.write_bytes(inhalt)
+                self.assertEqual(Fassung(dict(exe=str(exe))).ohne_vignette(), soll)
+        lage = mac('M5 Pro 24')
+        for fehlt, da in (('', True), (AELTER, False)):
+            lage.merker['ohne_vignette'] = fehlt
+            self.assertEqual((lage.bietet('vignette', o.STANDARD), lage.bietet('heat_haze', o.STANDARD)), (da, True))
 
     def test_filter_der_texturen(self):
         """Ab Werk bekommt jeder Chip seine eigene Zahl, und die ist ein Mindestes: Wo das Spiel mehr will, bleibt es dabei. Eine Zahl, die jemand waehlt, gilt ueberall, und mit der Wahl

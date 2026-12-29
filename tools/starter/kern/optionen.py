@@ -192,6 +192,9 @@ OPTIONEN = (
     Option('depth_of_field', 'Depth of field', 'picture', AN_AUS,
            'What the camera is not focused on is blurred. Off leaves that out, in cutscenes too.',
            (Beleg('WINMAC_DEPTH_OF_FIELD', EFFEKTE, 'Effect::DepthOfField => "WINMAC_DEPTH_OF_FIELD"'),)),
+    Option('vignette', 'Vignette', 'picture', (),
+           "The game makes the corners of the picture darker, as a lens does. 100 % is the game's own setting, 0 % leaves it out. An edge with a colour of its own, such as red, stays.",
+           (Beleg('WINMAC_VIGNETTE', 'crates/winmac-gpu/src/vignette.rs', 'const NAME: &str = "WINMAC_VIGNETTE"'),), Regler(0, 100, 5)),
     Option('frame_rate', 'Frame rate', 'picture', (Wert('30', '30'), Wert('40', '40'), Wert('60', '60'), Wert('max', 'No limit')),
            'The game asks for 30. A higher limit makes nothing faster, that depends on your Mac. Menus and the first minute in the world stay at 30. 40 is '
            'only even at 120 Hz.',
@@ -279,7 +282,7 @@ FRUEHERE_OPTIONEN = {'frame_generation_cleanup': Option('frame_generation_cleanu
 # So lief der Hybrid am 24.12.2026 ab 11:27, auch die Aufzeichnung lief dort mit. Bis zum 26.12.2026 war sie hier trotzdem aus. Jetzt ist sie an: Geht etwas
 # schief, gibt es das Log schon, und niemand muss den Fehler noch einmal herbeispielen. Wer eine Fassung von vorher hat, kommt einmal darauf (umstieg.py)
 STANDARD = dict(version='hybrid', console='x', controller='dualsense', mouse='on', input_guide='off', button_symbols='auto', first_person='off', display='gamemode', aspect=NORMAL, output='1080p', inner='1280x720',
-                fsr4='on', metalfx_direct='off', sharpness='game', texture_filter='auto', heat_haze='on', distance_blur='on', depth_of_field='on', frame_rate='30', frame_generation='off', frame_rate_shown='max', anti_lag='on', hdr='on', raytracing='on', draw_distance=0.7, pedestrians=0.5,
+                fsr4='on', metalfx_direct='off', sharpness='game', texture_filter='auto', heat_haze='on', distance_blur='on', depth_of_field='on', vignette=100, frame_rate='30', frame_generation='off', frame_rate_shown='max', anti_lag='on', hdr='on', raytracing='on', draw_distance=0.7, pedestrians=0.5,
                 traffic=0.5, prewarmed='on', m5_shaders='off', hud='apple', log='on', log_level='medium')
 
 
@@ -549,7 +552,7 @@ def moeglich(name, wahl, lage=None):
 
 
 # Was von was abhaengt: zuerst die Fassung und die Konsole, dann das Bildformat, die Ausgabe und die innere Groesse
-REIHE = ('version', 'console', 'aspect', 'output', 'inner', 'fsr4', 'metalfx_direct', 'frame_rate', 'frame_generation', 'frame_rate_shown', 'anti_lag', 'hdr', 'raytracing', 'sharpness', 'texture_filter', *WEICH, 'controller', 'mouse', 'input_guide', 'button_symbols',
+REIHE = ('version', 'console', 'aspect', 'output', 'inner', 'fsr4', 'metalfx_direct', 'frame_rate', 'frame_generation', 'frame_rate_shown', 'anti_lag', 'hdr', 'raytracing', 'sharpness', 'texture_filter', *WEICH, 'vignette', 'controller', 'mouse', 'input_guide', 'button_symbols',
          'first_person', 'display', 'prewarmed', 'm5_shaders', 'draw_distance', 'pedestrians', 'traffic', 'hud', 'log', 'log_level')
 
 
@@ -664,7 +667,7 @@ def stand(name, wert, wahl, lage=None):
         return UNTESTED, 'It ran for a few minutes only so far, on one M5 Pro. How much time it takes nobody has measured yet.'
     if name == 'texture_filter' and wert != 'game':
         return UNTESTED, 'Nobody has played with it yet.'
-    if name in WEICH and wert == 'off':
+    if name in WEICH and wert == 'off' or name == 'vignette' and wert != 100:
         return UNTESTED, 'Nobody has played with it yet.'
     if (name, wert) == ('frame_generation', 'redstone'):
         laenger = lage.redstone_laenger(skaliert_auf(wahl), normal(wahl)) if lage is not None else ''

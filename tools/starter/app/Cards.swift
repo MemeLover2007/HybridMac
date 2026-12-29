@@ -219,14 +219,14 @@ struct SizeCard: View {
 struct WorldCard: View {
     @Environment(Starter.self) private var starter
     let options: [Status.Option]
-    let far: [Status.Option]
+    let effects: [Status.Option]
     let fixed: String
     /// The sentence below has one line, so what the full distance brings and costs takes its place while it is chosen
     private var allTheWay: Bool { options.contains { $0.id == "draw_distance" && starter.value($0).number ?? 0 >= 1 } }
 
     var body: some View {
         Card(title: "World") {
-            FarMenu(options: far)
+            Effects(options: effects)
         } content: {
             Grid(alignment: .leading, horizontalSpacing: Look.Card.beside, verticalSpacing: Look.Card.gap) {
                 ForEach(options) { option in
@@ -245,10 +245,24 @@ struct WorldCard: View {
     }
 }
 
-/// What the game draws soft in the distance, a switch each. The page has no line left for them, so they are in a menu beside a title. The question
-/// mark says what each of them is.
-struct FarMenu: View {
-    @Environment(Starter.self) private var starter
+/// What the game does to the finished picture: a switch each for what it draws soft, a slider for how dark it makes the corners. The page has no
+/// line left for them, so a button beside a title shows them. The question mark says what each of them is.
+struct Effects: View {
+    @Held private var showing = false
+    let options: [Status.Option]
+
+    var body: some View {
+        if !options.isEmpty {
+            Spacer(minLength: 0)
+            Explained(options: options)
+            Button("Effects") { showing = true }
+                .disabled(!options.contains(where: \.applies)).fixedSize()
+                .popover(isPresented: $showing, arrowEdge: .bottom) { EffectsPanel(options: options) }
+        }
+    }
+}
+
+struct EffectsPanel: View {
     let options: [Status.Option]
     /// Why a line is grey, once for all of them: mostly they lack the same
     private var reasons: [String] {
@@ -256,20 +270,12 @@ struct FarMenu: View {
     }
 
     var body: some View {
-        if !options.isEmpty {
-            Spacer(minLength: 0)
-            Explained(options: options)
-            Menu("Far away") {
-                ForEach(options) { option in
-                    let on = starter.value(option).name == "on"
-                    Toggle(option.title, isOn: Binding { on } set: { starter.set(option.id, to: .name($0 ? "on" : "off")) })
-                        .disabled(option.values.contains { $0.id == (on ? "off" : "on") && !$0.blocked.isEmpty })
-                }
-                ForEach(reasons, id: \.self) { Text($0) }
-            }
-            .toggleStyle(.automatic)            // the menu ticks its lines itself, see PopUp
-            .disabled(!options.contains(where: \.applies)).fixedSize()
+        VStack(alignment: .leading, spacing: Look.Card.gap) {
+            ForEach(options) { OptionRow(option: $0, reasons: false).disabled($0.isFixed) }
+            ForEach(reasons, id: \.self) { Caption($0) }
         }
+        .padding(Look.Popover.inside).frame(width: Look.Popover.width, alignment: .leading)
+        .look(on: .popover).presentationBackground(.popover)
     }
 }
 

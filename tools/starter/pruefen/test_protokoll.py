@@ -711,9 +711,10 @@ class Paket(MitLauf):
 
     def test_was_mit_der_ferne_ist(self):
         """Ob das Spiel fuer den Dunst der Ferne das ganze Bild findet, sagt unser Programm einmal je Bildgroesse (air_whole.rs), und welche Weichzeichner fehlen, am Anfang (screen_effects.rs).
+        Was es mit den dunklen Ecken macht, sagt es, solange es sie aendert (vignette.rs).
         Der Starter laesst Hinweise nur von den Teilen durch, die in LOG stehen. Wechselt die Groesse mitten in einer langen Sitzung, bleibt die Zeile trotzdem im Paket"""
         durch = tuple(x[:-len('=info')]+'::' for x in umgebung.LOG.split(',') if x.endswith('=info'))
-        for name in ('air_whole.rs', 'screen_effects.rs'):
+        for name in ('air_whole.rs', 'screen_effects.rs', 'vignette.rs'):
             quelle = (HIER.parents[2]/'crates/winmac-gpu/src'/name).read_text(encoding='utf-8')
             self.assertEqual(re.findall(r'tracing::info!\(\s*(.{12})', quelle), ['target: LOG,']*quelle.count('tracing::info!('), name)
             self.assertTrue(re.search(r'const LOG: &str = "(.*?)";', quelle)[1].startswith(durch), name)

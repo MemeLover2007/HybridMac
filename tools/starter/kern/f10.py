@@ -19,12 +19,13 @@ from . import kopie, optionen as o, umstieg, wache
 # Name in settings.ini: (Option im Fenster, {Wert unter F10: Wert im Fenster})
 AN_AUS = {'on': 'on', 'off': 'off'}
 IM_FENSTER = {'frame_generation': ('frame_generation', {'off': 'off', 'metalfx': 'on', 'redstone': 'redstone'}), 'anti_lag': ('anti_lag', AN_AUS),
-              'first_person': ('first_person', AN_AUS), **{n: (n, AN_AUS) for n in o.WEICH}}
+              'first_person': ('first_person', AN_AUS), **{n: (n, AN_AUS) for n in o.WEICH},
+              'vignette': ('vignette', {'%d%%' % n: n for n in range(0, 101, 10)})}
 # Name in settings.ini: (Abschnitt, wie es unter F10 heisst, Option im Fenster, der es vorgeht, was ohnehin gilt: Das zu waehlen ist wie "default")
 ALLEIN = {'upscaler': ('picture', 'Upscaler', 'fsr4', 'temporal'), 'present_filter': ('picture', 'Window scaling', '', 'metalfx'),
           'frame_counter': ('picture', 'Frame-rate counter', 'hud', 'off'), 'hdr_look': ('picture', 'HDR: dark tones, colours', '', 'like SDR'),
           'mouse_speed': ('controls', 'Mouse look speed', '', '1x'), 'control_scheme': ('controls', 'Control scheme in the game', '', '')}
-WERT = re.compile(r'[\w.+-][\w .+-]{0,31}')
+WERT = re.compile(r'[\w.+-][\w .+%-]{0,31}')
 
 
 def datei(orte):

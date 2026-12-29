@@ -56,6 +56,8 @@ fn inherited(opt: &Opt) -> String {
         Target::AntiLag => now(Live::AntiLag),
         Target::FirstPerson => Some(u32::from(crate::first_person::on())),
         Target::Effect(effect) => Some(u32::from(winmac_gpu::screen_effects::there(effect))),
+        // (The window has more steps than the menu.)
+        Target::Vignette => return format!("{}%", winmac_gpu::vignette::percent()),
         Target::Upscaler | Target::Control(_) => None,
     };
     value

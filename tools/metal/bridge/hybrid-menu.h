@@ -313,6 +313,19 @@ static void hm_symbol(CGContextRef c, NSString *key, CGFloat x, CGFloat y, unsig
             const CGFloat a = i * M_PI / 3;
             hm_segment(c, 4.4 * cos(a), 4.4 * sin(a), 9.6 * cos(a + M_PI / 2.6), 9.6 * sin(a + M_PI / 2.6));
         }
+    } else if ([key isEqual:@"vignette"]) {
+        // A picture with dark corners.
+        CGContextAddRect(c, CGRectMake(-10.5, -8, 21, 16));
+        CGContextStrokePath(c);
+        hm_fill(c, colour);
+        for (int i = 0; i < 4; ++i) {
+            const CGFloat x = i % 2 ? 10.5 : -10.5, y = i / 2 ? 8 : -8;
+            CGContextMoveToPoint(c, x, y);
+            CGContextAddLineToPoint(c, x * .2, y);
+            CGContextAddQuadCurveToPoint(c, x * .82, y * .82, x, y * .1);
+            CGContextClosePath(c);
+        }
+        CGContextFillPath(c);
     } else if ([key isEqual:@"first_person"]) {
         CGContextMoveToPoint(c, -11, 0);
         CGContextAddCurveToPoint(c, -5, -9, 5, -9, 11, 0);

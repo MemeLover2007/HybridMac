@@ -19,7 +19,7 @@ from kern.lage import Lage                                          # noqa: E402
 from kern.orte import Orte                                          # noqa: E402
 
 ZIEL = Path('0000BEEF/saves')/spiel.BENUTZER/'00000000-0000-0000-0000-00000000beef'
-VORGABE = '; Kommentar\n[picture]\nupscaler = default\nframe_generation = default\nanti_lag = default\npresent_filter = default\nframe_counter = default\nhdr_look = default\nheat_haze = default\ndistance_blur = default\ndepth_of_field = default\n' \
+VORGABE = '; Kommentar\n[picture]\nupscaler = default\nframe_generation = default\nanti_lag = default\npresent_filter = default\nframe_counter = default\nhdr_look = default\nheat_haze = default\ndistance_blur = default\ndepth_of_field = default\nvignette = default\n' \
           '\n[controls]\nmouse_speed = default\ncontrol_scheme = default\n\n[game]\nfirst_person = default\n'
 
 
@@ -90,6 +90,19 @@ class F10(unittest.TestCase):
             self.assertTrue(self.sitzung(**{n: 'on'})[1].endswith(": On."), n)
             self.assertEqual([self.auswahl()[x] for x in o.WEICH], ['on']*3)
         self.assertEqual(self.sitzung(heat_haze='default')[1], '')
+
+    def test_dunkle_ecken(self):
+        """Unter F10 in Zehnern, im Fenster in Fuenfern: Jeder Schritt von dort kommt hier an"""
+        for n in range(0, 100, 10):
+            self.assertEqual(self.sitzung(vignette='%d%%' % n)[1], 'What you changed in the F10 menu also counts for the next start. Vignette: %d %%.' % n)
+            self.assertEqual(self.auswahl()['vignette'], n)
+        self.fenster(vignette=35)
+        self.sitzung()
+        self.assertEqual(self.auswahl()['vignette'], 35)
+        self.sitzung(vignette='100%')
+        self.assertEqual(self.auswahl(), o.STANDARD)
+        quelle = (REPO/'crates/winmac-hle/src/settings/options.rs').read_text(encoding='utf-8').split('const SHARES: &[Choice] = &[')[1].split('];')[0]
+        self.assertEqual({t: round(float(w)*100) for t, w in re.findall(r'c\("(.*?)", ([\d.]+)\)', quelle)}, f10.IM_FENSTER['vignette'][1])
 
     def test_was_es_nur_unter_f10_gibt(self):
         self.assertIn('Mouse look speed: 1.5x', self.sitzung(mouse_speed='1.5x', hdr_look='as sent')[1])
@@ -193,7 +206,7 @@ class F10(unittest.TestCase):
         self.assertEqual(set(menue), {*f10.IM_FENSTER, *f10.ALLEIN})
         werte = {k: re.findall(r'c\("([^"]+)"', re.search(r'const %s: &\[Choice\] = (.*?);' % w, text)[1] if w.isupper() or '_' in w and w.replace('_', '').isupper() else w) for k, (_, _, w) in menue.items()}
         for name, (option, dort) in f10.IM_FENSTER.items():
-            self.assertEqual((set(werte[name]), set(dort.values())), (set(dort), {w.id for w in o.NACH_ID[option].werte}), name)
+            self.assertEqual((set(werte[name]), set(dort.values())), (set(dort), {w.id for w in o.NACH_ID[option].werte} or {o.wert_lesen(option, w) for w in dort}), name)
         e = umgebung.bauen(dict(o.STANDARD, hdr='on'), Lage(self.orte, dict(geraet=dict(familie=1010, ram_gib=24), optionen={})))[0]
         self.assertEqual((e['WINMAC_FIDELITYFX_METALFX'], e['WINMAC_METAL_PRESENT_FILTER'], e['WINMAC_METAL_FPS_OVERLAY'], e['WINMAC_HDR_LOOK'], e.get('WINMAC_MOUSE_SENS')),
                          ('temporal', 'metalfx', '0', '1', None))

@@ -44,6 +44,10 @@ extension SessionLog {
     }
 }
 
+@MainActor private extension Starter {
+    var effects: [Status.Option] { ["heat_haze", "distance_blur", "depth_of_field", "vignette"].compactMap { status?.option($0) } }
+}
+
 /// What a view shows and offers, without a window: SwiftUI makes a menu of it (NSHostingMenu), and nobody opens that. Every text and button is a line in it, and a
 /// menu a line with those a click would show. What draws itself lazily stays empty.
 @MainActor
@@ -61,7 +65,8 @@ struct Lines {
     }
 
     static func pages(_ starter: Starter) -> [Lines] {
-        [Lines(GamePage(), starter), Lines(PicturePage(), starter), Lines(ShadersPage(), starter), Lines(PerformancePage(), starter), Lines(MacPage(), starter)]
+        [Lines(GamePage(), starter), Lines(PicturePage(), starter), Lines(ShadersPage(), starter), Lines(PerformancePage(), starter), Lines(MacPage(), starter),
+         Lines(EffectsPanel(options: starter.effects), starter)]
     }
 
     var texts: [String] { Self.texts(root) }
@@ -102,14 +107,13 @@ struct Click {
             while !done(), .now < end { try? await Task.sleep(for: .milliseconds(20)) }
             check(what, done())
         }
-        let far = ["Heat haze", "Distance blur", "Depth of field"]      // one menu of switches, so each can have its tick
         /// What is wrong with the options and menus on these pages
         func faults(_ status: Status, _ pages: [Lines]) -> [String] {
             let texts = pages.flatMap(\.texts), values = status.options.filter(\.applies).flatMap(\.values)
             // Whatever is grey says why: with its name in front, or alone where one reason is meant for all
             let silent = values.filter { value in !value.blocked.isEmpty && !texts.contains { $0 == value.blocked || $0.contains(value.name) && $0.hasSuffix(": \(value.blocked)") } }
             // macOS ticks the chosen line itself. A picture in a line is a second tick: once the style for the tick boxes of the window put one there
-            let twice = pages.flatMap(\.menus).filter { lines in lines.contains { $0.image != nil } || lines.count { $0.state == .on } > (far.allSatisfy(lines.map(\.title).contains) ? far.count : 1) }
+            let twice = pages.flatMap(\.menus).filter { lines in lines.contains { $0.image != nil } || lines.count { $0.state == .on } > 1 }
             let unseen = status.options.compactMap(\.get).filter { !texts.contains($0) }
             return silent.map { "\($0.name) is grey without a reason" } + unseen.map { "the button \($0) is not on the page" } + twice.map { "a second tick in the menu \($0.map(\.title))" }
         }
@@ -345,15 +349,21 @@ struct Click {
         // Anti-lag is on by itself. Its switch is a line in the card of the generated pictures, whether there are any or not
         check("anti-lag starts on, and says to leave it so", starter.status?.choice["anti_lag"] == .name("on") && starter.status?.option("frame_generation") != nil
             && Lines(PicturePage(), starter).texts.contains("Anti-lag") && told("anti_lag").contains { $0.contains("Leave it on.") })
-        // What makes the distance soft is one menu of three switches beside "World". All of them begin as the game has them
-        func soft() -> [Bool] { Lines(PicturePage(), starter).menus.first { $0.map(\.title) == far }?.map { $0.state == .on } ?? [] }
-        check("the distance is as the game draws it", soft() == [true, true, true])
+        // What the game does to the finished picture is behind a button beside "World": three switches and a slider. All of them begin as the game has them
+        let effects = ["Heat haze", "Distance blur", "Depth of field", "Vignette"], shown = Lines(EffectsPanel(options: starter.effects), starter).texts
+        func soft() -> [Bool] { starter.effects.map { starter.value($0) == .name("on") } }
+        check("the button is on the page, and what it opens has a line for each \(shown)", Lines(PicturePage(), starter).texts.contains("Effects") && effects.allSatisfy(shown.contains))
+        check("the picture is as the game draws it", soft() == [true, true, true, false] && starter.status?.choice["vignette"] == .number(100))
+        starter.set("vignette", to: .number(40))
+        await wait("the corners are less dark, and it is still Standard") { starter.status?.choice["vignette"] == .number(40) && starter.status?.profile == "standard" }
+        starter.set("vignette", to: .number(100))
+        await wait("and as before") { starter.status?.choice["vignette"] == .number(100) }
         starter.set("distance_blur", to: .name("off"))
-        await wait("one of them is off, and it is still Standard") { starter.status?.choice["distance_blur"] == .name("off") && starter.status?.profile == "standard" && soft() == [true, false, true] }
+        await wait("one of them is off, and it is still Standard") { starter.status?.choice["distance_blur"] == .name("off") && starter.status?.profile == "standard" && soft() == [true, false, true, false] }
         starter.set("distance_blur", to: .name("on"))
-        await wait("and on again") { starter.status?.choice["distance_blur"] == .name("on") && soft() == [true, true, true] }
-        let hazy = told("heat_haze", "distance_blur", "depth_of_field")
-        check("the question mark says what each of them is \(hazy)", far.allSatisfy(hazy.contains) && hazy.count { $0.contains("Off ") } == 3)
+        await wait("and on again") { starter.status?.choice["distance_blur"] == .name("on") && soft() == [true, true, true, false] }
+        let hazy = told("heat_haze", "distance_blur", "depth_of_field", "vignette")
+        check("the question mark says what each of them is \(hazy)", effects.allSatisfy(hazy.contains) && hazy.count { $0.contains("Off ") } == 3 && hazy.contains { $0.contains("0 % leaves it out") })
         check("which way for a controller is the best \(ways)", ways.contains("Controller (backup)") && ways.contains { $0.hasPrefix("Only if yours does not work") })
         check("the button guide starts off", starter.status?.choice["input_guide"] == .name("off"))
         starter.set("input_guide", to: .name("on"))
@@ -508,7 +518,7 @@ struct Click {
         // By now every menu of the window has something in it. The one for the scene is in the sheet of a log
         let pages = Lines.pages(starter) + [Lines(BenchmarkPart(log: noted!.long), starter)], wrongs = faults(starter.status!, pages)
         let ticked = Set(pages.flatMap(\.menus).joined().filter { $0.state == .on }.map(\.title))
-        check("the menus tick what is chosen \(ticked.sorted())", ticked == Set(far + ["Standard", "Keyboard and mouse", "Full screen, Game Mode", "1280 × 720", "Off", "Automatic", "Automatic, 16×", "Choose where you played"]))
+        check("the menus tick what is chosen \(ticked.sorted())", ticked == Set(["Standard", "Keyboard and mouse", "Full screen, Game Mode", "1280 × 720", "Off", "Automatic", "Automatic, 16×", "Choose where you played"]))
         check("only once, and nothing else is wrong \(wrongs)", wrongs.isEmpty && Set(pages.flatMap(\.texts)).isSuperset(of: ["Go back…", "To your original save", "Delete logs…", "Share result…", "Copy text"]))
         (starter.openLog, starter.notice) = (nil, nil)
 

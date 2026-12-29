@@ -25,12 +25,12 @@ struct GamePage: View {
 struct PicturePage: View {
     @Environment(Starter.self) private var starter
     private let world = ["draw_distance", "pedestrians", "traffic"], own = ["raytracing", "frame_rate", "frame_generation", "frame_rate_shown", "anti_lag", "hdr"]
-    private let far = ["heat_haze", "distance_blur", "depth_of_field"]
+    private let effects = ["heat_haze", "distance_blur", "depth_of_field", "vignette"]
 
     var body: some View {
         Page { status in
-            SizeCard(status: status, options: status.options(on: "picture", but: world + own + far)).column(0, ofThree: 0)
-            WorldCard(options: world.compactMap(status.option), far: far.compactMap(status.option), fixed: status.fixed).column(1, ofThree: 1)
+            SizeCard(status: status, options: status.options(on: "picture", but: world + own + effects)).column(0, ofThree: 0)
+            WorldCard(options: world.compactMap(status.option), effects: effects.compactMap(status.option), fixed: status.fixed).column(1, ofThree: 1)
             if let rays = status.option("raytracing") { SwitchCard(option: rays, fixed: status.fixed).column(1, ofThree: 1) }
             if let hdr = status.option("hdr") { SwitchCard(option: hdr, fixed: status.fixed).column(1, ofThree: 1) }
             if let rate = status.option("frame_rate") { ChoiceCard(option: rate, fixed: status.fixed).column(0, ofThree: 2) }

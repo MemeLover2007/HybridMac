@@ -78,9 +78,8 @@ def vorgewaehlt(da, geht, gb=0):
 def saetze(kennung, da):
     """(In wenigen Worten, der Satz darunter) zu einem Format mit diesen Schirmen (arten): was man sieht, und wo Balken bleiben.
 
-    Gemessen im Spiel am 29.12.2026: In 16:10 zeigt es nach oben und unten genauso viel wie in 16:9 und an den Seiten rund ein Zehntel weniger. Wo die Breite des Schirms das Bild
-    begrenzt, ist alles rund ein Zehntel groesser, auf einem mit 16:9 aber nicht: Dort ist es nur schmaler. In 21:9 ist das Bild ein Drittel breiter. Ob dort an den Seiten mehr zu
-    sehen ist, hat noch niemand gemessen, darum steht davon nichts da."""
+    Gemessen im Spiel am 29.12.2026, dieselbe Stelle in allen dreien: Nach oben und unten zeigt es immer genauso viel wie in 16:9, in 16:10 an den Seiten ein Zehntel weniger und in
+    21:9 ein Drittel mehr. Wo die Breite des Schirms das Bild begrenzt, ist in 16:10 alles ein Neuntel groesser, auf einem mit 16:9 aber nicht: Dort ist es nur schmaler."""
     voll, balken = [a for a in da if a in FUELLT[kennung]], [a for a in da if a not in FUELLT[kennung]]
     allein = 'left and right' if da[0] in ('wide', 'ultra') or kennung == '16x10' and da[0] == 'flat' else 'above and below'
     if kennung == o.NORMAL:
@@ -92,7 +91,7 @@ def saetze(kennung, da):
             wo = allein if len(da) == 1 else 'on both screens' if len(da) == 2 else 'on all screens'
         return "The game's own shape", 'Black bars stay %s. %s' % (wo, WENIGER)
     groesser = kennung == '16x10' and HOEHER & {*da}
-    sicht = 'A third wider than 16:9.' if kennung == '21x9' else 'A tenth larger, with a tenth less at the sides.' if groesser else 'You see a tenth less at the sides.'
+    sicht = 'Shows a third more at the sides.' if kennung == '21x9' else 'A ninth larger, with a tenth less at the sides.' if groesser else 'You see a tenth less at the sides.'
     if not balken:
         return 'Fills the whole screen' if len(da) == 1 else 'Fills both screens', sicht
     # Neben 16:10 sind sie auf einem Schirm mit 16:9 duenn, je 5 % der Breite, und auf einem mit 4:3 kleiner als bei 16:9 (je 8 statt 13 % der Hoehe)
@@ -102,7 +101,7 @@ def saetze(kennung, da):
         satz = '%sblack bars stay %s.' % (wie.capitalize(), allein)
     else:
         satz = 'On %s %sblack bars stay.' % (NAMEN[balken[0]] if len(balken) == 1 else 'the others' if voll else 'every screen', wie)
-    kurz = 'Fills '+NAMEN[voll[0]] if voll else 'Wider than 16:9' if kennung == '21x9' else 'Taller than 16:9' if groesser else 'Narrower than 16:9'
+    kurz = 'Fills '+NAMEN[voll[0]] if voll else 'Wider than 16:9' if kennung == '21x9' else 'Larger than 16:9' if groesser else 'Narrower than 16:9'
     return kurz, sicht+' '+satz
 
 

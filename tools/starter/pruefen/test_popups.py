@@ -962,14 +962,14 @@ class Bildformat(unittest.TestCase):
         self.assertEqual([(b['id'], b['title'], b['main'], b['go']) for b in z['buttons']],
                          [('16x10', 'Use 16:10', True, ''), ('16x9', 'Use 16:9', False, ''), ('no', 'Keep 16:9', False, '')])
         self.assertEqual(z['shapes'], dict(screens=[dict(laptop=True, ratio=1.6)], chosen='16x10', note=eins, values=[
-            dict(id='16x10', name='16:10', ratio=1.6, lead='Fills the whole screen', text='A tenth larger, with a tenth less at the sides.'),
+            dict(id='16x10', name='16:10', ratio=1.6, lead='Fills the whole screen', text='A ninth larger, with a tenth less at the sides.'),
             dict(id='16x9', name='16:9', ratio=16/9, lead="The game's own shape", text='Black bars stay above and below. It is less work for the graphics chip.')]))
         z = self.fenster(MACBOOK, BREIT)
         self.assertEqual([(b['title'], b['main']) for b in z['buttons']], [('Use 16:10', False), ('Use 16:9', False), ('Use 21:9', True), ('Keep 16:9', False)])
         self.assertEqual(z['shapes'], dict(screens=[dict(laptop=True, ratio=1.6), dict(laptop=False, ratio=64/27)], chosen='21x9', note=zwei, values=[
-            dict(id='16x10', name='16:10', ratio=1.6, lead='Fills the MacBook', text='A tenth larger, with a tenth less at the sides. On the wide screen thick black bars stay.'),
+            dict(id='16x10', name='16:10', ratio=1.6, lead='Fills the MacBook', text='A ninth larger, with a tenth less at the sides. On the wide screen thick black bars stay.'),
             dict(id='16x9', name='16:9', ratio=16/9, lead="The game's own shape", text='Black bars stay on both screens. It is less work for the graphics chip.'),
-            dict(id='21x9', name='21:9', ratio=64/27, lead='Fills the wide screen', text='A third wider than 16:9. On the MacBook thick black bars stay.')]))
+            dict(id='21x9', name='21:9', ratio=64/27, lead='Fills the wide screen', text='Shows a third more at the sides. On the MacBook thick black bars stay.')]))
 
     def test_auf_einem_imac(self):
         """Sein Schirm ist 16:9. Gefragt wird auch dort, hervorgehoben ist 16:9, und bei 16:10 stehen die Balken links und rechts und nicht oben und unten"""
@@ -1017,8 +1017,8 @@ class Bildformat(unittest.TestCase):
         self.assertEqual([gezeichnet(*x) for x in ([MACBOOK, FLACH], [BREIT, MACBOOK, hoch], [BREIT], [hoch, FLACH], [MACBOOK, 'external 5120x1440'], ['external 9000x1000'], [FLACH], [hochkant])],
                          [[(True, 1.6)], [(True, 1.6), (False, 2.37)], [(False, 2.37)], [(False, 1.6)], [(True, 1.6), (False, 3.56)], [(False, 3.6)], [(False, 1.78)], [(False, 1.25)]])
         self.assertEqual([self.fenster(*x)['shapes']['values'][-1] for x in (['external 5120x1440'], [MACBOOK, 'external 5120x1440'])], [
-            dict(id='21x9', name='21:9', ratio=64/27, lead='Wider than 16:9', text='A third wider than 16:9. Thick black bars stay left and right.'),
-            dict(id='21x9', name='21:9', ratio=64/27, lead='Wider than 16:9', text='A third wider than 16:9. On every screen thick black bars stay.')])
+            dict(id='21x9', name='21:9', ratio=64/27, lead='Wider than 16:9', text='Shows a third more at the sides. Thick black bars stay left and right.'),
+            dict(id='21x9', name='21:9', ratio=64/27, lead='Wider than 16:9', text='Shows a third more at the sides. On every screen thick black bars stay.')])
         with mock.patch.dict(os.environ):
             del os.environ[bildformat.SCHIRME]
             self.assertEqual((self.ids(), self.dateien()), ([], []))
@@ -1046,11 +1046,11 @@ class Bildformat(unittest.TestCase):
             [gezeichnet] = z['screens']
             self.assertLess(abs(gezeichnet['ratio']*h/b-1), .02, schirm)
         hoch = self.fenster('external 1600x1200')['shapes']['values']
-        self.assertEqual([(w['lead'], w['text']) for w in hoch], [('Taller than 16:9', 'A tenth larger, with a tenth less at the sides. Smaller black bars stay above and below.'),
+        self.assertEqual([(w['lead'], w['text']) for w in hoch], [('Larger than 16:9', 'A ninth larger, with a tenth less at the sides. Smaller black bars stay above and below.'),
                                                                   ("The game's own shape", 'Black bars stay above and below. It is less work for the graphics chip.')])
         ipad = self.fenster(MACBOOK, 'external 1366x1024')['shapes']
         self.assertEqual((ipad['screens'], [(w['lead'], w['text']) for w in ipad['values']]), ([dict(laptop=True, ratio=1.6)], [
-            ('Fills the MacBook', 'A tenth larger, with a tenth less at the sides. On the squarer screen smaller black bars stay.'), ("The game's own shape", 'Black bars stay on both screens. It is less work for the graphics chip.')]))
+            ('Fills the MacBook', 'A ninth larger, with a tenth less at the sides. On the squarer screen smaller black bars stay.'), ("The game's own shape", 'Black bars stay on both screens. It is less work for the graphics chip.')]))
 
     def test_saetze_stimmen(self):
         """Fuer jede Mischung von Schirmen: Balken nennt der Satz genau dort, wo welche bleiben, und "fills" nur, wo keine bleiben"""

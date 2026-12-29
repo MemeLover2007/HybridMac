@@ -1262,7 +1262,7 @@ impl Hub {
         let frame = self.state().mac.frame();
         let extra: [padmap::Extra; PADS];
         let adaptive;
-        let (pads, keys, script_keys, mouse, hidden, seat, scripted) = {
+        let (pads, keys, script_keys, mouse, sides, hidden, seat, scripted) = {
             let mut source = lock(&self.source);
             let mut pads: [_; PADS] = std::array::from_fn(|slot| source.pad(slot));
             source.rescue(&mut pads);

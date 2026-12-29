@@ -349,7 +349,7 @@ class Umwandeln(unittest.TestCase):
         """Die Werkstatt laesst diese Notiz weg (shader-werkstatt/kern.py). Das gilt nur, solange nichts darin einen Shader betrifft: also nie [shaders] oder
         [console_sync], und aus [compute] nur barrier_after. Damit setzt unser Programm beim Spielen eine Schranke mehr (pipeline/metal.rs, ordered_after)."""
         t = n.umwandeln(*DATEIEN, BLAKE3)
-        self.assertEqual(re.findall(r'(?m)^\[(\w+)', t), ['image', 'functions', 'globals', 'patches', 'range_fix', 'rain_fix', 'series_x_temporal', 'first_person', 'prompts', 'seat', 'pad_effects', 'compute'])
+        self.assertEqual(re.findall(r'(?m)^\[(\w+)', t), ['image', 'functions', 'globals', 'patches', 'range_fix', 'rain_fix', 'series_x_temporal', 'first_person', 'prompts', 'prompts_live', 'seat', 'pad_effects', 'compute'])
         self.assertEqual(re.findall(r'(?m)^(\w+) = ', t.split('[compute]')[1]), ['barrier_after'])
 
     def test_schranken_aus_dem_startskript(self):
@@ -515,7 +515,7 @@ class Form(unittest.TestCase):
     """Unser Programm lehnt die ganze Notiz ab, sobald ein Name darin nicht stimmt. Darum hier dieselben Namen wie in seinem Quelltext"""
     def test_dieselben_namen_wie_im_programm(self):
         rust = (HIER.parents[2]/'crates/winmac-game/src/profile.rs').read_text(encoding='utf-8')
-        for abschnitt, art in (('range_fix', 'RangeFix'), ('rain_fix', 'RainFix'), ('series_x_temporal', 'SeriesXTemporal'), ('first_person', 'FirstPerson'), ('prompts', 'Prompts'), ('seat', 'Seat'), ('pad_effects', 'PadEffects')):
+        for abschnitt, art in (('range_fix', 'RangeFix'), ('rain_fix', 'RainFix'), ('series_x_temporal', 'SeriesXTemporal'), ('first_person', 'FirstPerson'), ('prompts', 'Prompts'), ('prompts_live', 'PromptsLive'), ('seat', 'Seat'), ('pad_effects', 'PadEffects')):
             felder = re.findall(r'(?m)^    pub (\w+):', re.search(r'pub struct %s \{\n(.*?)\n\}' % art, rust, re.S)[1])
             hier = re.findall(r'(?m)^(\w+) = ', re.search(r'(?s)\n\[%s\]\n(.*?)(?:\n\n|$)' % abschnitt, NOTIZ)[1])
             self.assertEqual(hier, felder, abschnitt)

@@ -38,7 +38,7 @@ QUELLEN = (('apps/winmac/src/title_fixes.rs', 9451, '81638b062e7b1f2781b580d0d0c
            ('crates/winmac-game/src/prompts.rs', 98436, '9d5caf8558c28dc682c3b69a4f82f6054cf3cb2992eaef7057873d5de496f074'),
            ('crates/winmac-hle/src/modules/title_controls.rs', 35225, 'c4761eef5d7e050a6b0650c31e4da5c26cecab5d686032215861db3283450812'),
            ('apps/winmac/src/vehicle_brake.rs', 16724, '3a61aaf2e22188893f205011bfd2a023bc39fef2447b75082f44d6b01632d640'))
-ERGEBNIS = 'c765b2d90941a84f81f961e56ab5ef39217e085b5e8c7a24ee8e1dc3e2a60d38'
+ERGEBNIS = '80b3243f091dfec9bbc7df7541e5bd6e943bc77f3c441b56cd3ae9ed4aba8463'
 BAU = HIER.parents[1]/'apps/winmac/src/hooks.rs'                      # hier nennt unser Programm die eine Fassung des Spiels, fuer die seine Eingriffe gemacht sind
 # Die Knoepfe, fuer die unser Programm ein eigenes Bild hat: wie das Original sie nennt, und wie sie in der Notiz heissen (winmac-game, prompts/mod.rs, from_word)
 KNOEPFE = dict(A='a', B='b', X='x', Y='y', LeftShoulder='lb', RightShoulder='rb', LeftTrigger='lt', RightTrigger='rt', LeftStick='ls', RightStick='rs', View='view', Menu='menu')
@@ -391,7 +391,8 @@ barrier_after = [%(schranken)s]
            merkmal=ort_merkmal, knoten=stelle('FREE_NODE_HEAD', 'u32'), alt=folge('FREE_NODE_OLD', 9), neu=folge('FREE_NODE_NEW', 9),
            lesungen=', '.join('{ rva = 0x%x, bytes = %s }' % (ort(str(lesungen[i]), 'RAIN_READS'), kette(zahlen(str(lesungen[i+1:i+6]), 'RAIN_READS', 5))) for i in (0, 6)),
            waehlt=waehlt, waehlt_anfang=kette(waehlt_anfang), waehlt_abstaende=waehlt_abstaende, zustand=zustand, nummer_bei=nummer_bei, nummer=nummer,
-           film=film, zuweisen=zuweisen, bilder=', '.join('%d = "%s"' % x for x in bilder.items()), sitz=sitzplatz(tasten), trigger=trigger(bremse),
+           film=film, zuweisen=zuweisen, suche=suche, suche_anfang=kette(suche_anfang), bilder=', '.join('%d = "%s"' % x for x in bilder.items()),
+           wege=', '.join('%d = "%s"' % x for x in wege.items()), sitz=sitzplatz(tasten), trigger=trigger(bremse),
            bereich=zahlen(wert('RANGE_AT', 'usize'), 'RANGE_AT', 1, 0xffff)[0], bit=bit, von=wahl['own'], nach=wahl['fsr'])
 
 

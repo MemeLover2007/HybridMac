@@ -300,10 +300,18 @@ mod tests {
         for class in [0, 1, 8, title.base() + class(13) + 4, title.base() + 0x3000, title.base() + 0x2FF8, usize::MAX - 7] {
             assert_eq!(title.hears(&[Some(&[class as u64, 5, 0, 0])], 1), [], "{class:#x}");
         }
+        // It looks like a class, but it is in the data that changes.
+        title.point(0x3008, says(13));
+        assert_eq!(title.hears(&[Some(&[(title.base() + 0x3000) as u64, 5, 0, 0])], 1), []);
         // A class whose second function is elsewhere, or does anything but say a number.
         for elsewhere in [0x3000, 0x1100] {
             title.point(class(13) + 8, elsewhere);
             assert_eq!(title.hears(&[Some(&good)], 1), []);
+        }
+        title.point(class(13) + 8, says(13));
+        for other in [[0xB8, 13, 0, 0, 0, 0x90], [0xB9, 13, 0, 0, 0, 0xC3]] {
+            title.put(says(13), &other);
+            assert_eq!(title.hears(&[Some(&good)], 1), [], "{other:x?}");
         }
     }
 

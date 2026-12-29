@@ -165,7 +165,7 @@ def inhalt(p, alle=False):
     return h.hexdigest()
 
 
-OHNE_SHADER = re.compile(rb'(?m)^\[(?:first_person|prompts|seat|pad_effects|functions\.(?:choose_camera|view_state|assign_text))\]\n(?:(?![ \t]*\[).*(?:\n|\Z))*|^movie_address = .*\n')
+OHNE_SHADER = re.compile(rb'(?m)^\[(?:first_person|prompts|prompts_live|seat|pad_effects|functions\.(?:choose_camera|view_state|assign_text))\]\n(?:(?![ \t]*\[).*(?:\n|\Z))*|^movie_address = .*\n')
 
 
 def angaben(p):

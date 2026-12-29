@@ -117,7 +117,7 @@ const ICONS: &[(u32, &[PadControl])] = {
         C::LeftStickDown,
     ];
     &[
-        (1, &[C::Up]),
+        (1, &[C::LeftStickUp]),
         (2, LEFT),
         (3, &[C::Up, C::Down]),
 %s
@@ -259,7 +259,8 @@ number = 7
 [prompts]
 address = "movie_address"
 assign = "assign_text"
-icons = { 1 = "other", 2 = "other", 3 = "other", 49 = "menu", 50 = "view", 51 = "rs", 52 = "ls", 53 = "rt", 54 = "lt", 55 = "rb", 56 = "lb", 57 = "y", 58 = "x", 59 = "b", 60 = "a" }
+icons = { 1 = "other", 2 = "other", 3 = "other", 45 = "right", 46 = "left", 47 = "down", 48 = "up", 49 = "menu", 50 = "view", 51 = "rs", 52 = "ls", 53 = "rt", 54 = "lt", 55 = "rb", 56 = "lb", 57 = "y", 58 = "x", 59 = "b", 60 = "a" }
+search = { rva = 0x22000, bytes = [0x51, 0x52, 0x53, 0x54, 0x55] }
 
 [seat]
 map = { rva = 0x24000, bytes = [0x41, 0x55, 0x53, 0x56, 0x57, 0x55, 0x41, 0x54] }
@@ -352,10 +353,13 @@ class Umwandeln(unittest.TestCase):
                 n.kamera(STELLEN, falsch)
 
     def test_die_knopfsymbole(self):
-        """Zwoelf Knoepfe, jeder einmal. Fehlt einer oder steht die Liste anders da, gibt es keine Notiz"""
-        self.assertEqual(n.symbole(LAUF, LISTE)[:2], (0x20008, 0x21000))
+        """Sechzehn Knoepfe, jeder einmal. Fehlt einer oder steht die Liste anders da, gibt es keine Notiz"""
+        self.assertEqual((n.symbole(LAUF, LISTE)[:2], n.symbole(LAUF, LISTE)[3:]), ((0x20008, 0x21000), (0x22000, [0x51, 0x52, 0x53, 0x54, 0x55])))
+        self.assertEqual(n.symbole(LAUF.replace('0x54, 0x55]', '0x41, 0x54, 0x48, 0x83, 0xec, 0x20]'), LISTE)[4][3:], [0x41, 0x54, 0x48, 0x83, 0xec, 0x20])
         for alt, neu, satz in (('let offsets = prompts::HookOffsets', 'let offsets = prompts::Places', 'found 0 times'), ('fn run() {\n', 'fn run() {\n'+LAUF, 'found 2 times'),
-                               ('0x2_0008', '0x2', 'movie_address_builder: not 1'), ('0x2_1000', '0x80000000', 'string_assign: not 1'), ('string_assign', 'string_give', 'found 0 times')):
+                               ('0x2_0008', '0x2', 'movie_address_builder: not 1'), ('0x2_1000', '0x80000000', 'string_assign: not 1'), ('string_assign', 'string_give', 'found 0 times'),
+                               ('class_lookup:', 'class_find:', 'found 0 times'), ('0x2_2000', '0x22', 'class_lookup: not 1'), ('0x54, 0x55]', '0x54]', 'begins with an instruction'), ('0x55]', '0x155]', 'class_lookup: not 5'),
+                               ('0x54, 0x55]', '0x54, 0x41]', 'begins with an instruction'), ('0x51, 0x52', '0x48, 0x8b', 'begins with an instruction'), ('0x51, 0x52', '0x51, '*16+'0x52', 'begins with an instruction')):
             with self.subTest(neu=neu), self.assertRaisesRegex(n.Fehler, satz):
                 self.assertNotEqual(LAUF.replace(alt, neu), LAUF)
                 n.symbole(LAUF.replace(alt, neu), LISTE)

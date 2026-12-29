@@ -1,8 +1,9 @@
-//! mac: the mouse on the title's map, `WINMAC_MAP_MOUSE` (off unless set): it moves the crosshair as the left stick does, its
+//! mac: the mouse on the title's map (`WINMAC_MAP_MOUSE`, on unless it is 0): it moves the crosshair as the left stick does, its
 //! left button is A, which sets a destination, and the wheel zooms, with the triggers (`1`) or with the right stick (`stick`).
 //!
 //! Whether the map is open says the same table of the title profile that says who sits at the wheel (`crate::seat::map_open`).
-//! Without it nothing the title gives away does, but the draws of its frames do. In two runs the world had about 6000, the map
+//! Without it nothing the title gives away does, but the draws of its frames do, and only somebody who has set the switch goes
+//! by them. In two runs the world had about 6000, the map
 //! 870, the pause menu 80 and loading 10, and the settings as many as the world, which goes on behind them. In play the world
 //! went down to 1200. So the map is what comes, after a button that leads to it, with more draws than a menu and clearly fewer
 //! than the world. Where that does not hold the mouse stays what it was.
@@ -17,18 +18,23 @@ pub(super) enum Zoom {
     Stick,
 }
 
-fn mode_of(value: Option<&str>) -> Option<Zoom> {
+/// How the mouse plays on the map: what its wheel moves, and whether the draws of the frames may say that the map is there.
+type Mode = (Zoom, bool);
+
+fn mode_of(value: Option<&str>) -> Option<Mode> {
     match value.map_or("", str::trim) {
-        "" | "0" => None,
-        "stick" => Some(Zoom::Stick),
-        _ => Some(Zoom::Triggers),
+        "" => Some((Zoom::Triggers, false)),
+        "0" => None,
+        "stick" => Some((Zoom::Stick, true)),
+        _ => Some((Zoom::Triggers, true)),
     }
 }
 
-/// `WINMAC_MAP_MOUSE`
-pub(super) fn mode() -> Option<Zoom> {
-    static MODE: OnceLock<Option<Zoom>> = OnceLock::new();
-    *MODE.get_or_init(|| mode_of(std::env::var("WINMAC_MAP_MOUSE").ok().as_deref()))
+/// `WINMAC_MAP_MOUSE`, where `open` is what this run can see of the map.
+pub(super) fn mode(open: Option<bool>) -> Option<Zoom> {
+    static MODE: OnceLock<Option<Mode>> = OnceLock::new();
+    let mode = *MODE.get_or_init(|| mode_of(std::env::var("WINMAC_MAP_MOUSE").ok().as_deref()));
+    mode.filter(|&(_, guesses)| guesses || open.is_some()).map(|(zoom, _)| zoom)
 }
 
 /// A frame of the pause menu or of loading has fewer draws than the first, one of the world no fewer than the second.
@@ -54,6 +60,8 @@ pub(super) struct MapMouse {
     frame: u64,
     row: [u32; 3],
     there: bool,
+    /// The left button is down since before the map was there: that was a shot and is no destination.
+    shot: bool,
     /// Until when the wheel zooms, and whether in.
     zoom: (u64, bool),
 }
@@ -61,7 +69,14 @@ pub(super) struct MapMouse {
 impl MapMouse {
     /// Whether the title shows its map: `open`, where this run can see it, else by the frames so far and the draws of the
     /// last one (`winmac_gpu::queue::last_presented`).
-    pub(super) fn step(&mut self, open: Option<bool>, (frame, draws): (u64, u64)) -> bool {
+    pub(super) fn step(&mut self, open: Option<bool>, last: (u64, u64)) -> bool {
+        let was = self.there;
+        let there = self.look(open, last);
+        self.shot |= there && !was;
+        there
+    }
+
+    fn look(&mut self, open: Option<bool>, (frame, draws): (u64, u64)) -> bool {
         if let Some(open) = open {
             if std::mem::replace(&mut self.there, open) != open {
                 tracing::info!(there = open, draws, "WINMAC_MAP_MOUSE: the title's map");
@@ -98,8 +113,9 @@ impl MapMouse {
         if wheel != 0 {
             self.zoom = (now + NOTCH, wheel & RIGHT_SHOULDER != 0);
         }
+        self.shot &= mouse.right_trigger > 0.0;
         let mut pad = PadState {
-            buttons: mouse.buttons & !wheel | if mouse.right_trigger > 0.0 { A } else { 0 },
+            buttons: mouse.buttons & !wheel | if mouse.right_trigger > 0.0 && !self.shot { A } else { 0 },
             left_trigger: mouse.left_trigger,
             left_x: mouse.right_x,
             left_y: mouse.right_y,
@@ -231,8 +247,26 @@ mod tests {
         assert_eq!(map.pad(out, Zoom::Triggers, 5_000_000), PadState { left_trigger: 1.0, ..PadState::default() });
     }
 
+    /// Whoever opens the map with the left button down has shot, and sets no destination with it.
     #[test]
-    fn it_is_off_unless_asked_for() {
-        assert_eq!([None, Some(""), Some("0"), Some("1"), Some(" stick ")].map(mode_of), [None, None, None, Some(Zoom::Triggers), Some(Zoom::Stick)]);
+    fn a_button_from_before_the_map_is_no_click_on_it() {
+        let mut map = MapMouse::default();
+        let (up, down) = (PadState::default(), PadState { right_trigger: 1.0, ..PadState::default() });
+        for (n, (mouse, clicks)) in [(down, false), (down, false), (up, false), (down, true), (down, true)].into_iter().enumerate() {
+            assert!(map.step(Some(true), (n as u64, 6000)));
+            assert_eq!(map.pad(mouse, Zoom::Triggers, 1_000_000).buttons == A, clicks, "{n}");
+        }
+        assert!(!map.step(Some(false), (9, 6000)));
+        assert!(map.step(Some(true), (10, 6000)));
+        assert_eq!(map.pad(up, Zoom::Triggers, 1_000_000).buttons, 0);
+        assert_eq!(map.pad(down, Zoom::Triggers, 1_000_000).buttons, A);
+    }
+
+    #[test]
+    fn it_is_on_and_guesses_only_when_asked_for() {
+        let is = [Some((Zoom::Triggers, false)), Some((Zoom::Triggers, false)), None, Some((Zoom::Triggers, true)), Some((Zoom::Stick, true))];
+        assert_eq!([None, Some(""), Some("0"), Some("1"), Some(" stick ")].map(mode_of), is);
+        // Not set, as in the tests: where this run cannot see the map, the mouse stays the camera.
+        assert_eq!([mode(None), mode(Some(false)), mode(Some(true))], [None, Some(Zoom::Triggers), Some(Zoom::Triggers)]);
     }
 }

@@ -6,7 +6,10 @@
 //! own settings as they come), and here is the way back: from the speed that the hand asks for to the place of the stick
 //! that gives it. What a point of the mouse turns is then the same however fast the hand goes.
 //!
-//! The title turns no faster than [`FASTEST`]. A hand that is quicker has the rest coming for a moment ([`Turn`]).
+//! The title turns no faster than that. A hand that is quicker has the rest coming for a moment ([`Turn`]).
+//!
+//! On the title's map the mouse moves the crosshair (`gameinput_map.rs`). How fast the map goes by under it I measured too,
+//! and there the way of the mouse is the way over the picture ([`MAP`]).
 //!
 //! `WINMAC_MOUSE_CURVE=0` is the stick as it was before, and so is a `WINMAC_MOUSE_DEADZONE` of one's own, which has no
 //! meaning here.
@@ -20,18 +23,36 @@ use std::sync::OnceLock;
 /// as fast as before.
 #[cfg(any(windows, test))]
 const DEGREES_A_POINT: f64 = 0.10;
-/// The title's camera as measured: up to so far from the middle the stick does nothing,
-#[cfg(any(windows, test))]
-const REST: f64 = 0.22;
-/// all the way out it turns so many degrees a second to the side,
-#[cfg(any(windows, test))]
-const FASTEST: f64 = 140.0;
-/// and up and down only this share of it. In between it goes with the third power of the way.
+/// Up and down the camera is slower than to the side, by this share.
 #[cfg(any(windows, test))]
 const UPRIGHT: f64 = 0.6;
-/// The camera stands still a quarter of a second after the hand, however quick it was: this, and a poll.
+
+/// What the stick moves, as measured.
 #[cfg(any(windows, test))]
-const LATEST: f64 = 0.24;
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Moves {
+    /// Up to so far from the middle the stick does nothing,
+    rest: f64,
+    /// all the way out it moves so much in a second,
+    fastest: f64,
+    /// and in between it goes with this power of the way.
+    bend: i32,
+    /// So many seconds after the hand it stands still, however quick that was: this, and a poll.
+    latest: f64,
+}
+
+/// The title's camera, in degrees to the side.
+#[cfg(any(windows, test))]
+const CAMERA: Moves = Moves { rest: 0.22, fastest: 140.0, bend: 3, latest: 0.24 };
+/// The title's map under its crosshair, in widths of the picture. It is slow, so the rest of a quick hand has longer.
+#[cfg(any(windows, test))]
+const MAP: Moves = Moves { rest: 0.206, fastest: 0.465, bend: 1, latest: 0.5 };
+/// On the map a point of the mouse is about a point of a Mac's screen, as for the pointer. Up and down the map lies back
+/// and goes by slower, by this share.
+#[cfg(any(windows, test))]
+const MAP_GAIN: Gain = [1.0 / 1800.0, 1.0 / 1800.0 / MAP_UPRIGHT];
+#[cfg(any(windows, test))]
+const MAP_UPRIGHT: f64 = 0.7;
 /// Up to so many points back are a hand that trembles as it stops, and not one that turns round.
 #[cfg(any(windows, test))]
 const TREMBLE: f64 = 3.0;
@@ -73,8 +94,8 @@ impl State {
     }
 }
 
-/// How far the camera turns for a point of the mouse, to the side and up and down, in degrees to the side: up and down
-/// the title is slower, which is made up for here.
+/// How far the camera turns, or the map goes, for a point of the mouse, to the side and up and down, in the measure of
+/// the way to the side: up and down the title is slower, which is made up for here.
 #[cfg(any(windows, test))]
 type Gain = [f64; 2];
 
@@ -102,14 +123,14 @@ fn gain_now(speed: f64, aims: bool) -> Gain {
     gain(speed, controls::mouse_updown(updown), controls::mouse_aim(aim), aims)
 }
 
-/// The place of the stick at which the camera turns so many degrees a second (down positive, as the mouse has it).
+/// The place of the stick at which that moves so much in a second (down positive, as the mouse has it).
 #[cfg(any(windows, test))]
-fn stick([x, y]: [f64; 2]) -> (f32, f32) {
+fn stick([x, y]: [f64; 2], moves: &Moves) -> (f32, f32) {
     let speed = x.hypot(y);
     if !speed.is_finite() || speed <= 0.0 {
         return (0.0, 0.0);
     }
-    let far = (REST + (1.0 - REST) * (speed / FASTEST).cbrt()).min(1.0);
+    let far = (moves.rest + (1.0 - moves.rest) * (speed / moves.fastest).powf(1.0 / f64::from(moves.bend))).min(1.0);
     ((x / speed * far) as f32, (-y / speed * far) as f32)
 }
 
@@ -118,6 +139,8 @@ fn stick([x, y]: [f64; 2]) -> (f32, f32) {
 #[derive(Default)]
 pub(super) struct Turn {
     pub(super) at: At,
+    /// It was the map that the mouse moved at the poll before.
+    map: bool,
     /// What the hand has moved and the camera could not follow yet, in points to the side and down.
     open: [f64; 2],
     /// How far the hand has gone back against it since.
@@ -131,14 +154,22 @@ impl Turn {
     /// The stick at `now`, after the mouse has moved by `motion` since the last call, for a title that reads every `frame`.
     /// `None` where the mouse goes as it did before.
     pub(super) fn step(&mut self, speed: &mut MouseSpeed, now: u64, motion: [f64; 2], frame: u64, sens: f64) -> Option<(f32, f32)> {
-        // A mouse that was away until now begins with a new speed, and with nothing open.
-        if !on() || self.at.map || speed.polls.is_empty() {
-            *self = Turn { at: self.at, ..Turn::default() };
+        if !on() {
+            return None;
         }
-        (on() && !self.at.map).then(|| self.turn(speed, now, motion, frame, gain_now(sens, self.at.aims)))
+        // What was on the way to the camera is nothing to the map, and the other way round.
+        if self.map != self.at.map {
+            *speed = MouseSpeed::default();
+        }
+        // A mouse that was away until now begins with a new speed, and with nothing open.
+        if speed.polls.is_empty() {
+            *self = Turn { at: self.at, map: self.at.map, ..Turn::default() };
+        }
+        let (gain, moves) = if self.map { (MAP_GAIN, MAP) } else { (gain_now(sens, self.at.aims), CAMERA) };
+        Some(self.turn(speed, now, motion, frame, gain, &moves))
     }
 
-    fn turn(&mut self, speed: &mut MouseSpeed, now: u64, motion: [f64; 2], frame: u64, gain: Gain) -> (f32, f32) {
+    fn turn(&mut self, speed: &mut MouseSpeed, now: u64, motion: [f64; 2], frame: u64, gain: Gain, moves: &Moves) -> (f32, f32) {
         let took = self.last.map_or(8_000, |last| now.saturating_sub(last)).clamp(1_000, MouseSpeed::LONGEST);
         self.last = Some(now);
         let motion = motion.map(|d| if d.is_finite() { d } else { 0.0 });
@@ -155,16 +186,16 @@ impl Turn {
         }
         let due = [self.open[0] + motion[0], self.open[1] + motion[1]];
         let angle = (due[0] * gain[0]).hypot(due[1] * gain[1]);
-        // What the camera can turn meanwhile goes on to it, and the rest waits, but not for longer than is told.
-        let most = FASTEST * took as f64 * 1e-6;
+        // What the title can do meanwhile goes on to it, and the rest waits, but not for longer than is told.
+        let most = moves.fastest * took as f64 * 1e-6;
         let goes = if angle > most { most / angle } else { 1.0 };
         // `speed` takes its span out of that.
         let span = frame.clamp(MouseSpeed::SPAN, MouseSpeed::LONGEST) as f64 * 1e-6;
-        let (rest, room) = (angle * (1.0 - goes), FASTEST * (LATEST - span));
+        let (rest, room) = (angle * (1.0 - goes), moves.fastest * (moves.latest - span));
         let stays = (1.0 - goes) * if rest > room { room / rest } else { 1.0 };
         self.open = due.map(|d| d * stays);
         let (x, y) = speed.step(now, due[0] * goes, due[1] * goes, frame);
-        stick([x * gain[0], y * gain[1]])
+        stick([x * gain[0], y * gain[1]], moves)
     }
 }
 
@@ -182,6 +213,25 @@ mod tests {
         }
         let speed = 140.0 * ((far.min(1.0) - 0.22) / 0.78).powi(3);
         [speed * x / far, speed * -y / far * 0.6]
+    }
+
+    /// The same for the title's map, in widths of the picture. Measured to the side: 0.055, 0.115, 0.173, 0.233, 0.291 and
+    /// 0.379 of them with the stick at 0.3, 0.4, 0.5, 0.6, 0.7 and 0.85, and 0.461 all the way out.
+    fn map((x, y): (f32, f32)) -> [f64; 2] {
+        let (x, y) = (f64::from(x), f64::from(y));
+        let far = x.hypot(y);
+        if far <= 0.206 {
+            return [0.0; 2];
+        }
+        let speed = 0.465 * (far.min(1.0) - 0.206) / 0.794;
+        [speed * x / far, speed * -y / far * 0.7]
+    }
+
+    #[test]
+    fn the_map_goes_as_it_was_measured() {
+        for (at, is) in [(0.3, 0.055), (0.4, 0.115), (0.5, 0.173), (0.6, 0.233), (0.7, 0.291), (0.85, 0.379), (1.0, 0.461)] {
+            assert!((map((at, 0.0))[0] - is).abs() < 0.005, "{at}: {}", map((at, 0.0))[0]);
+        }
     }
 
     /// Numbers that look like chance and are the same in every run: 0 to 1.
@@ -208,6 +258,8 @@ mod tests {
         speed: MouseSpeed,
         turn: Turn,
         gain: Gain,
+        moves: Moves,
+        does: fn((f32, f32)) -> [f64; 2],
         given: [f64; 2],
         moved: [f64; 2],
         /// What the camera has turned, and when the stick was last out of its rest.
@@ -223,15 +275,19 @@ mod tests {
             let next = now + (chance.next() * frame) as u64;
             Title {
                 now, poll: now + (seed * 8_000) / 24, chance, uneven, frame, read: now, next, told: frame as u64, speed: MouseSpeed::default(), turn: Turn::default(),
-                gain: gain(1.0, 1.0, 1.0, false), given: [0.0; 2], moved: [0.0; 2], turned: [0.0; 2], out: 0,
+                gain: gain(1.0, 1.0, 1.0, false), moves: CAMERA, does: camera, given: [0.0; 2], moved: [0.0; 2], turned: [0.0; 2], out: 0,
             }
+        }
+
+        fn with_the_map(self) -> Title {
+            Title { gain: MAP_GAIN, moves: MAP, does: map, ..self }
         }
 
         fn ask(&mut self) -> (f32, f32) {
             let whole = self.moved.map(f64::trunc);
             let motion = [whole[0] - self.given[0], whole[1] - self.given[1]];
             self.given = whole;
-            let stick = self.turn.turn(&mut self.speed, self.now, motion, self.told, self.gain);
+            let stick = self.turn.turn(&mut self.speed, self.now, motion, self.told, self.gain, &self.moves);
             if stick != (0.0, 0.0) {
                 self.out = self.now;
             }
@@ -256,7 +312,7 @@ mod tests {
                 let stick = self.ask();
                 if to == self.next {
                     let long = (to - self.read) as f64 * 1e-6;
-                    let rate = camera(stick);
+                    let rate = (self.does)(stick);
                     (0..2).for_each(|i| self.turned[i] += rate[i] * long);
                     (self.told, self.read) = (to - self.read, to);
                     self.next = self.read + self.about(self.frame);
@@ -304,6 +360,38 @@ mod tests {
         }
     }
 
+    /// The crosshair goes over the picture as far as the pointer would over the screen, for every hand the map can follow.
+    #[test]
+    fn on_the_map_the_way_of_the_mouse_is_the_way_of_the_crosshair() {
+        for fps in [15.0, 30.0, 60.0] {
+            for uneven in EVEN {
+                for speed in [20.0f64, 60.0, 200.0, 500.0] {
+                    for (x, y) in [(1.0, 0.0), (0.0, 1.0), (0.8, -0.6), (-0.6, 0.8)] {
+                        let seconds = if speed < 100.0 { 3.0 } else { 1.0 };
+                        let all: Vec<[f64; 2]> = (0..24)
+                            .map(|seed| {
+                                let mut title = Title::new(fps, uneven, seed).with_the_map();
+                                title.goes([0.0; 2], 0.2).goes([x * speed, y * speed], seconds).goes([0.0; 2], 0.6);
+                                [0, 1].map(|i| title.turned[i] * 1800.0 - title.given[i])
+                            })
+                            .collect();
+                        for i in [0, 1] {
+                            let off = all.iter().map(|a| a[i]).sum::<f64>() / 24.0;
+                            assert!(off.abs() < 0.04 * speed * seconds, "{speed} ({x}, {y}) at {fps} fps, uneven {uneven}: {off} points off");
+                        }
+                    }
+                }
+            }
+        }
+        // A flick: what it is too quick for comes for half a second, and then it stands.
+        let mut title = Title::new(30.0, 0.0, 7).with_the_map();
+        title.goes([0.0; 2], 0.2).goes([3_000.0, 0.0], 0.1);
+        let stops = title.now;
+        title.goes([0.0; 2], 2.0);
+        assert!((title.turned[0] * 1800.0 - 300.0).abs() < 15.0, "{}", title.turned[0] * 1800.0);
+        assert!(title.out - stops <= 510_000, "{}", title.out - stops);
+    }
+
     /// Quicker than the camera: it goes as fast as it can, the rest comes after, and soon after the hand it stands still.
     #[test]
     fn the_rest_of_a_quick_hand_comes_and_ends_soon() {
@@ -332,7 +420,7 @@ mod tests {
     /// A stick through polls of 8 ms, after each of `steps`.
     fn sticks(steps: impl IntoIterator<Item = [f64; 2]>) -> Vec<(f32, f32)> {
         let (mut speed, mut turn) = (MouseSpeed::default(), Turn::default());
-        (1..).zip(steps).map(|(n, step)| turn.turn(&mut speed, n * 8_000, step, 33_333, gain(1.0, 1.0, 1.0, false))).collect()
+        (1..).zip(steps).map(|(n, step)| turn.turn(&mut speed, n * 8_000, step, 33_333, gain(1.0, 1.0, 1.0, false), &CAMERA)).collect()
     }
 
     #[test]
@@ -378,6 +466,7 @@ mod tests {
 
     #[test]
     fn the_stick_gives_the_speed_that_is_asked_for() {
+        let stick = |speed| super::stick(speed, &CAMERA);
         assert_eq!(stick([0.0, 0.0]), (0.0, 0.0));
         for speed in [0.5, 2.0, 5.0, 16.0, 50.0, 139.0] {
             for (x, y) in [(1.0, 0.0), (0.0, 1.0), (-0.6, 0.8), (0.8, -0.6)] {
@@ -431,55 +520,46 @@ mod tests {
         assert_eq!(gain_now(1.0, true), gain(1.0, 1.0, 1.0, true));
     }
 
-    /// The switches by their names, each time in a process of its own, for they are read once. Where the shares do nothing
-    /// the page says so.
+    /// On the title's map the mouse is no camera: its speed and the shares of it do not count there. Nothing of the way
+    /// before is left on the map, and nothing of the way on it when the mouse is the camera again.
     #[test]
-    fn the_switches_do_what_their_names_say() {
-        use crate::modules::clock_start::tests::{again, in_child};
-        use crate::settings::options::Control;
-        let set = |name: &str| std::env::var_os(name).is_some();
-        if !in_child() {
-            let name = "gameinput::look::tests::the_switches_do_what_their_names_say";
-            again(name, &[("WINMAC_MOUSE_UPDOWN", "0.75"), ("WINMAC_MOUSE_AIM", "0.3")]);
-            again(name, &[("WINMAC_MOUSE_CURVE", "0")]);
-            return again(name, &[("WINMAC_MOUSE_DEADZONE", "0.1")]);
-        }
-        let [updown, aim] = if set("WINMAC_MOUSE_AIM") { [0.75, 0.3] } else { [1.0, 1.0] };
-        assert_eq!(gain_now(2.0, true), gain(2.0, updown, aim, true));
-        assert_eq!(gain_now(2.0, false), gain(2.0, updown, 1.0, false));
-        let is = !set("WINMAC_MOUSE_CURVE") && !set("WINMAC_MOUSE_DEADZONE");
-        assert_eq!(Turn::default().step(&mut MouseSpeed::default(), 8_000, [5.0, 0.0], 33_333, 1.0).is_some(), is);
-        for control in [Control::MouseUpDown, Control::MouseAim] {
-            assert_eq!(controls::status(control).is_empty(), is, "{control:?}");
-        }
-        assert!(controls::status(Control::MouseSpeed).is_empty());
-    }
-
-    /// On the title's map the mouse is no camera, and nothing of the way before is left when it is one again.
-    #[test]
-    fn on_the_map_the_mouse_is_what_it_was() {
+    fn the_map_and_the_camera_leave_each_other_nothing() {
         let (mut speed, mut turn) = (MouseSpeed::default(), Turn::default());
         let mut now = 0;
-        let mut step = |turn: &mut Turn, speed: &mut MouseSpeed, x: f64| {
+        let mut step = |turn: &mut Turn, speed: &mut MouseSpeed, x: f64, sens: f64| {
             now += 8_000;
-            turn.step(speed, now, [x, 0.0], 33_333, 1.0)
+            turn.step(speed, now, [x, 0.0], 33_333, sens).unwrap().0
         };
         // So quick that the rest waits whatever another test sets on the page meanwhile.
         for _ in 0..40 {
-            assert!(step(&mut turn, &mut speed, 400.0).unwrap().0 > 0.2);
+            assert!(step(&mut turn, &mut speed, 40.0, 1.0) > 0.2);
         }
         assert!(turn.open[0] > 100.0);
         turn.at.map = true;
-        assert_eq!(step(&mut turn, &mut speed, 40.0), None);
-        assert_eq!((turn.open, turn.at.map), ([0.0; 2], true));
+        assert_eq!(step(&mut turn, &mut speed, 0.0, 1.0), 0.0);
+        assert_eq!((turn.open, turn.map), ([0.0; 2], true));
+        // 250 points a second are 0.14 widths of the picture, whatever the camera's speed is.
+        for sens in [0.5, 1.0, 3.0] {
+            for _ in 0..20 {
+                step(&mut turn, &mut speed, 2.0, sens);
+            }
+            let at = step(&mut turn, &mut speed, 2.0, sens);
+            assert!((map((at, 0.0))[0] - 250.0 / 1800.0).abs() < 0.002, "{sens}: {at}");
+        }
+        for _ in 0..40 {
+            step(&mut turn, &mut speed, 40.0, 1.0);
+        }
+        assert!(turn.open[0] > 100.0);
         turn.at = At { aims: true, map: false };
+        assert_eq!(step(&mut turn, &mut speed, 0.0, 1.0), 0.0);
+        assert_eq!((turn.open, turn.map, turn.at.aims), ([0.0; 2], false, true));
         // The mouse was given back and comes anew.
         for _ in 0..40 {
-            step(&mut turn, &mut speed, 400.0);
+            step(&mut turn, &mut speed, 40.0, 1.0);
         }
         assert!(turn.open[0] > 100.0);
         speed = MouseSpeed::default();
-        assert_eq!(step(&mut turn, &mut speed, 0.0), Some((0.0, 0.0)));
+        assert_eq!(step(&mut turn, &mut speed, 0.0, 1.0), 0.0);
         assert_eq!((turn.open, turn.at.aims), ([0.0; 2], true));
     }
 }

@@ -1433,14 +1433,9 @@ impl State {
         self.padmap.told(&raw, there, &keys, &mouse, now);
         self.driving.pad(pads.iter().flatten().any(PadState::pressed));
         // The mouse counts where the keys do, not beside a pad that keeps them out.
-        let zoom = map::mode().filter(|_| pc_keymap_enabled());
-        self.on_map = zoom.is_some() && self.map.step(crate::seat::map_open(now), winmac_gpu::queue::last_presented());
-        self.own.look(|| bindings::held(&keys, script_keys, &mouse, sides));
-        if self.own.on() {
-            // On the map the mouse stays what it is there: only the buttons at its side are asked.
-            let mouse = if self.on_map { PadState::default() } else { mouse };
-            self.own.hold(bindings::held(&keys, script_keys, &mouse, sides));
-        }
+        let open = crate::seat::map_open(now);
+        let zoom = map::mode(open).filter(|_| pc_keymap_enabled());
+        self.on_map = zoom.is_some() && self.map.step(open, winmac_gpu::queue::last_presented());
         let mouse = match zoom {
             _ if !one_pad && pads.iter().any(Option::is_some) => mouse,
             Some(zoom) if self.on_map => self.map.pad(mouse, zoom, now),

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-use super::super::padmap::{BUZZ, RESIST};
+use super::super::padmap::{BUZZ, RESIST, share_in};
 use super::*;
 
 const MS: u64 = 1000;
@@ -175,6 +175,13 @@ fn the_sliders_are_the_strength_and_zero_is_off() {
     assert_ne!(settled(&Seen { resist: [0.0; 2], ..at(Place::Foot) }, shot)[1], 0);
     assert_eq!(settled(&Seen { buzz: 0.0, ..at(Place::Foot) }, shot), [0, 0]);
     assert_eq!(settled(&Seen { resist: [1.0, 0.0], ..at(Place::Wheel) }, NOTHING), [0, 0]);
+}
+
+#[test]
+fn each_strength_as_it_comes_has_a_number_of_its_own() {
+    let text = "{\n \"resist\": 7,\n \"buzz\": 100\n}\n";
+    assert_eq!((share_in(text, "\"resist\":"), share_in(text, "\"buzz\":")), (0.07, 1.0));
+    assert!(std::panic::catch_unwind(|| share_in("{\"resist\": 101}", "\"resist\":")).is_err());
 }
 
 /// How strong the triggers are as they come is one number in a file, and what the title says must stay apart with it. The

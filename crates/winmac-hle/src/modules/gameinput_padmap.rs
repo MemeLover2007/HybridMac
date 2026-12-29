@@ -231,12 +231,12 @@ pub(super) struct Out {
 /// How strong a DualSense's triggers are as they come, in percent of what the title says. The starter reads the same file
 /// (`controller.py`): the numbers stand there and nowhere else.
 const TRIGGERS: &str = include_str!("../../../../tools/starter/kern/trigger.json");
-pub(super) const RESIST: f32 = as_it_comes("\"resist\":");
-pub(super) const BUZZ: f32 = as_it_comes("\"buzz\":");
+pub(super) const RESIST: f32 = share_in(TRIGGERS, "\"resist\":");
+pub(super) const BUZZ: f32 = share_in(TRIGGERS, "\"buzz\":");
 
-/// The share after `name` in there. Without one, or with one over 100, nothing is built.
-const fn as_it_comes(name: &str) -> f32 {
-    let (text, name) = (TRIGGERS.as_bytes(), name.as_bytes());
+/// The share after `name` in `text`. Without one, or with one over 100, nothing is built.
+pub(super) const fn share_in(text: &str, name: &str) -> f32 {
+    let (text, name) = (text.as_bytes(), name.as_bytes());
     let (mut at, mut same) = (0, 0);
     while same < name.len() {
         same = if text[at] == name[same] { same + 1 } else { 0 };

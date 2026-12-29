@@ -16689,11 +16689,11 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
                         }
                         m4_set_addr(m4_arg_c, 4, 2, ga);
                     }
-                    if (hd_is > 0 && told != GK_NOTHING) hd_told(at, o, &bb, prof_slot, direct ? NULL : (const uint8_t *)scratch.contents + off);
+                    if (hd_is > 0 && told != GK_NOTHING) hd_told(at, o, &bb, prof_slot, direct ? gk_given(told) : (const uint8_t *)scratch.contents + off);
                     if (direct) {
                         MTLGPUAddress ia = m4_bmeta_lookup(o[1], NULL) + o[2];
                         const uint8_t *const here = m4_bmeta_cpu(o[1]);
-                        if (told != GK_NOTHING) gc_note(here ? here + o[2] : NULL, ia, o[8], o[7]);
+                        if (told != GK_NOTHING) gc_note(told == GK_KNOWN ? gk_given(told) : here ? here + o[2] : NULL, ia, o[8], o[7]);
                         if (told == GK_AS_IT_IS) [ce4 dispatchThreadgroupsWithIndirectBuffer:ia threadsPerThreadgroup:MTLSizeMake(o[13], o[14], ind_tz)];
                         else if (told == GK_KNOWN && groups[0] && groups[1] && groups[2])
                             [ce4 dispatchThreadgroups:MTLSizeMake(groups[0], groups[1], groups[2]) threadsPerThreadgroup:MTLSizeMake(o[13], o[14], ind_tz)];

@@ -9,7 +9,7 @@ trap 'rm -f "$tmp"/out/hang-* "$tmp/check.m" "$tmp/check" "$tmp/quick" "$tmp/sai
 
 # The places where the bridge tells it something: each once, the draws and the calls that calculate each by themselves.
 for line in 'hd_begin(a->stream, a->words);' 'if (hd_is > 0) hd_direct(at, o, &bb, prof_slot);' \
-        'if (hd_is > 0 && told != GK_NOTHING) hd_told(at, o, &bb, prof_slot, direct ? NULL : (const uint8_t \*)scratch.contents + off);' \
+        'if (hd_is > 0 && told != GK_NOTHING) hd_told(at, o, &bb, prof_slot, direct ? gk_given(told) : (const uint8_t \*)scratch.contents + off);' \
         'if (hd_is > 0) hd_told(at, o, &bb, prof_slot, (const uint8_t \*)scratch.contents + off);' \
         'hd_commit(bb_slot, hf_platz, teil_von, ' 'hd_end(bb_slot, teil_von, verloren, start, end, fb.error, prof_slot);'; do
     [ "$(grep -c "^ *$line" "$bridge")" = 1 ] || { echo "not once in the bridge: $line"; exit 1; }
@@ -57,6 +57,7 @@ static int hf_auslastung(void) { return 87; }
 static void hw_hoch(_Atomic u64 *a, u64 b) { u64 is = atomic_load(a); while (is < b && !atomic_compare_exchange_weak(a, &is, b)) ; }
 static _Atomic u64 ir_waits;
 static int ir_on(void) { return 1; }
+static int gk_on(void) { return 1; }
 static int cm_whole(void) { return 0; }
 static int gl_now(u64 picture) { return 2; }
 static int rs_set(void) { return 0; }
@@ -268,7 +269,7 @@ static void hangs(void)
     get(number, ".txt");
     SAYS_F("==== submission %llu, part 3, main queue: not over for ", number);
     SAYS("ms, the driver says 87 % busy ====");
-    SAYS("Made-up GPU, Version "); SAYS("\nin use: WINMAC_METAL_DIRECT_INDIRECT_COMPUTE=2 WINMAC_M4_ROW_WAIT=1 WINMAC_M4_COUNTS_CLEAR=0 WINMAC_M4_RAY_START=0\n");
+    SAYS("Made-up GPU, Version "); SAYS("\nin use: WINMAC_METAL_DIRECT_INDIRECT_COMPUTE=2 WINMAC_M4_GROUP_CHECK=1 WINMAC_M4_ROW_WAIT=1 WINMAC_M4_COUNTS_CLEAR=0 WINMAC_M4_RAY_START=0\n");
     SAYS("\nWINMAC_M4_PLAIN=7\n"); SAYS("\nWINMAC_A_FOLDER=<path>\n"); SAYS("\nWINMAC_ANOTHER_FOLDER=<path>\n"); SAYS("\nWINMAC_M4_DUMP_DIR=<path>\n"); SAYS_NOT("somebody");
     SAYS("kind 4 (4 the last part"); SAYS("dispatches 375 and 1125 indirect, draws 4 and 2 indirect");
     // Every call, more than the 1024 that the log keeps: 1500 that calculate and the two draws.

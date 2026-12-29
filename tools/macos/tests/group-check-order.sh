@@ -456,7 +456,7 @@ static int garbage_too, zero_too;                                    // what may
 static int counted_too;                                              // calls with a second number that says whether they run at all: those the GPU has always looked at first
 static void number(uint32_t g[3])
 {
-    g[0] = 1 + any(any(2) ? 60 : 60000); g[1] = 1 + any(3); g[2] = 1;
+    g[0] = 1 + any(any(2) ? 60 : 60000); g[1] = 1 + any(3); g[2] = any(4) ? 1 : 4;
     if (zero_too && !any(6)) g[any(3)] = 0;
     if (garbage_too && !any(3)) for (int i = 0; i < 3; i++) g[i] = 2415919104u + any(1000);
 }

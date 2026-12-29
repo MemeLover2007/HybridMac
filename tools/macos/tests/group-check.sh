@@ -174,12 +174,13 @@ static struct { int waits; } pl_none;
 #define m4_compute_stages(some) (some)
 #define m4_bb_counts(b, kind) 0
 #define pl_begin(kind, so_far) (&pl_none)
-#define hd_told(at, o, bb, slot, cut) hd_n++
+#define hd_told(at, o, bb, slot, cut) (hd_n++, hd_cut = (const void *)(cut))
 #define FLUSH_PRE_MFX() do { commands = [Order new]; } while (0)
 #define END_COMPUTE do { compute = nil; put(PARTS); } while (0);
 #define COMPUTE if (!compute) compute = [Encoder new];
 enum { M4_WAVE_NONE };
 static int hd_is = 1, hd_n, noted;                                  // calls the dump of a hang knows; numbers the list of the order has (group-counts.h)
+static const uint32_t *hd_cut;                                      // what the last one of them was given after a check, NULL: the title's
 static u64 w[1 << 17], words;
 static struct { int place; uint32_t g[3]; } writes[64];             // what a program writes that is not told anything
 static int drains, scratch_most;
@@ -330,9 +331,14 @@ int main(void)
         anew(); number(7, G); writer(1, 7, 12, 3, 2); waits(1); told(2, 7); submit(1); number(7, G); gpu_runs();
         IS(endless, on ? 0 : 1);
         if (on) { IS(ran[2], 72); IS(given_n, 1); IS(told_n + looked, 0); IS(said[0], 0); if (!older) { IS(noted, 1); IS(hd_n, 1); } }
+        // What is said about a lost order names the number that the program was given, whatever stands in the title's memory by then. With none given it is the title's.
+        if (on && !older) { IS(!memcmp(hd_cut, (uint32_t[]){ 12, 3, 2 }, 12) && !memcmp(gc_orders[0].place[0].here, hd_cut, 12), 1); }
+        anew(); number(7, 5, 1, 1); told(2, 7); go();
+        if (!older) IS(!hd_cut && gc_orders[0].place[0].here == (const uint8_t *)(numbers + 21), 1);
         // How many numbers behind a wait are still the ones from before is in the line a minute: this one is new, the next one is not, and what the processor cannot see is neither.
         gk.same = 0;
         anew(); number(7, 5, 1, 1); writer(1, 7, 6, 1, 1); waits(1); told(2, 7); go(); IS(gk.same, 0);
+        anew(); number(7, 5, 1, 1); number(8, 6, 1, 1); writer(1, 7, 6, 1, 1); waits(1); told(2, 7); writer(4, 8, 5, 1, 1); waits(1); told(3, 8); go(); IS(gk.same, 0);       // each with its own
         anew(); number(7, 5, 1, 1); told(3, 7); writer(1, 8, 6, 1, 1); waits(1); told(2, 7); go(); IS(gk.same, on ? 1 : 0);
         anew(); told_in(3, 2, 0); waits(1); told_in(2, 2, 0); go(); IS(gk.same, on ? 1 : 0);
         anew(); writer(1, 7, 0, 1, 1); waits(1); told(2, 7); go();

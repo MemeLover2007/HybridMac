@@ -244,3 +244,6 @@ static int gk_told(u64 at, const u64 *o, u64 call, uint32_t g[3])
     memcpy(gk.last[gk.lasts++ % GK_LAST].g, g, 12);
     return garbage ? GK_NOTHING : GK_KNOWN;
 }
+// The numbers that such a call was given, for what is said about a lost order (group-counts.h, hang-dump.h): by then something else may stand in the title's memory, and garbage there would look like a
+// proof. They stay for GK_LAST more waits, and the order is over by the next one. NULL: the GPU takes the title's.
+static const uint8_t *gk_given(int told) { return told == GK_KNOWN ? (const uint8_t *)gk.last[(gk.lasts - 1) % GK_LAST].g : NULL; }

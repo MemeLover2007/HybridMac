@@ -123,7 +123,9 @@ inline std::shared_ptr<Engine> opened(const char *library, const char *folder, u
         return nullptr;
     }
     if (!it->there) { why = it->why; return nullptr; }
-    return std::shared_ptr<Engine>(&it->engine, [it](Engine *) mutable {
+    // Its own hold on it, which it can hand on whole: a copy left behind here could be the last one, and then whoever let go would close it after all.
+    return std::shared_ptr<Engine>(&it->engine, [it = Shared(it)](Engine *) mutable {
+        static_assert(!std::is_const_v<decltype(it)>);
         dispatch_async_f(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), new Shared(std::move(it)), [](void *of) { delete static_cast<Shared *>(of); });
     });
 }

@@ -9,6 +9,8 @@ use std::collections::{BTreeMap, HashMap};
 
 mod draw;
 mod live;
+#[cfg(test)]
+mod live_tests;
 pub mod movie;
 #[cfg(test)]
 mod sample;

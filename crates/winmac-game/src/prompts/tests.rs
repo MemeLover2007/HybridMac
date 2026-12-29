@@ -8,7 +8,7 @@ fn keys(list: &[(Control, &str)]) -> Look {
     Look::Keyboard(list.iter().map(|&(control, key)| (control, key.to_owned())).collect::<BTreeMap<_, _>>())
 }
 
-fn picture(movie: &[u8], number: u32) -> Vec<Shape> {
+pub(super) fn picture(movie: &[u8], number: u32) -> Vec<Shape> {
     let movie = Movie::read(movie).unwrap();
     let ending = format!("_{number}");
     let (id, _) = movie.names().unwrap().into_iter().find(|(_, n)| n.ends_with(ending.as_bytes())).unwrap();
@@ -16,7 +16,7 @@ fn picture(movie: &[u8], number: u32) -> Vec<Shape> {
 }
 
 /// The colour at a place of a picture, the uppermost layer first: every edge to the right of it is counted.
-fn at(shapes: &[Shape], x: f64, y: f64) -> Option<Colour> {
+pub(super) fn at(shapes: &[Shape], x: f64, y: f64) -> Option<Colour> {
     shapes.iter().rev().find_map(|shape| {
         let inside = |fill: usize| {
             let edges = shape.edges.iter().filter(|e| e.sides[0] != e.sides[1] && e.sides.contains(&Some(fill)));

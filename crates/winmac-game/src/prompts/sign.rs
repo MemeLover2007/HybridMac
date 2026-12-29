@@ -181,6 +181,9 @@ fn pad_sign(family: Family, spot: Button) -> Sign {
         // These have no touchpad: the button for the same.
         (Family::Xbox, _) if spot == Button::Touchpad => Sign::Title(Control::View),
         (Family::Nintendo, _) if spot == Button::Touchpad => Sign::Pad(family, Button::Create),
+        // What has the same sign on all of them.
+        _ if matches!(spot, Button::Paddle1 | Button::Paddle2 | Button::Paddle3 | Button::Paddle4) => Sign::Pad(Family::Xbox, spot),
+        (Family::PlayStation, _) if spot == Button::Share => Sign::Pad(Family::Xbox, spot),
         _ => Sign::Pad(family, spot),
     }
 }

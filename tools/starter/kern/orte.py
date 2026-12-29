@@ -144,8 +144,9 @@ class Fassung:
         return self.app if spielmodus else self.lader
 
     def engine_exe(self, engine):
-        if engine == 'arm64ec' and self.exe:
-            return self.exe.with_name('winmac-arm64ec.exe')
+        if engine == 'arm64ec':
+            exe = self.exe and self.exe.with_name('winmac-arm64ec.exe')
+            return exe if exe and exe.is_file() else None
         return self.exe
 
     def fehlt(self):

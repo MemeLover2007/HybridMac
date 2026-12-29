@@ -327,7 +327,7 @@ class Lage:
         if (name, wert) == ('engine', 'arm64ec'):
             grund = self.einmal('version', self.orte.hybrid.fehlt)
             exe = self.orte.hybrid.engine_exe(wert)
-            return grund or ('Run ARM64EC Setup to build and test this engine for the current version.' if not exe or not exe.is_file() else '')
+            return grund or ('Run ARM64EC Setup to build and test this engine for the current version.' if exe is None else '')
         return self._vom_chip(name, wert) or self._ohne_ordner(name, wert, wahl) or (self._von_den_teilen(name, wert, wahl) if self.orte.da else '')
 
     def start_fehlt(self, wahl):

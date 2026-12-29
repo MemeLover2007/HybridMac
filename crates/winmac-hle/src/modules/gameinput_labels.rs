@@ -393,6 +393,9 @@ mod tests {
         assert_eq!(hints(false, true), "a Space, b C, x R, y F, lb Tab, rb Q, view V, menu Esc, ls Shift, rs Z, lt S, rt W");
         assert_eq!(hints(true, false), "a Return, b R, x Space, y F, lb Tab, rb Q, view V, menu Esc, ls C, rs Z, lt Right mouse, rt Left mouse");
         assert_eq!(hints(true, true), "a Space, b R, x C, y F, lb Tab, rb Q, view V, menu Esc, ls Shift, rs Z, lt S, rt W");
+        // Where a US keyboard has Q and Z, a Dvorak one has signs that are not known here: no hint names a key by them.
+        let hints = prompts("", false, false, ["...PYFGCRL", "AOEUIDHTNS", ".QJKXBMWVZ"]).into_iter().map(|(word, key)| format!("{word} {key}")).collect::<Vec<_>>().join(", ");
+        assert_eq!(hints, "a Space, b J, x P, y U, lb Tab, rb Wheel up, view K, menu Esc, ls Shift, rs Middle mouse, lt Right mouse, rt Left mouse");
         for (classic, rows) in [false, true].into_iter().flat_map(|c| [US, GERMAN, FRENCH, OTHER].map(|r| (c, r))) {
             let both = [false, true].map(|car| prompts("", classic, car, rows));
             for (word, key) in keys_for_prompts(classic, at(rows)).into_iter().filter(|k| !["lt", "rt"].contains(&k.0)) {
@@ -442,6 +445,10 @@ mod tests {
         // Without a key for the driving keys nobody is told to press one.
         assert_eq!(with("both.driving=", false, true, US, |own| own.getting_in()), ["", ""]);
         assert_eq!(with("both.driving=\ncar.out=", false, true, US, |own| own.driving(&on))[1], "");
+        let mut by_themselves = Driving::default();
+        (0..200).for_each(|n| by_themselves.sit(crate::seat::Look::Wheel(Some(3)), n * 8_000));
+        assert_eq!(with("both.driving=", false, true, US, |own| own.driving(&by_themselves))[1], "They go on and off by themselves");
+        assert_eq!(with("both.driving=1", false, true, US, |own| own.driving(&by_themselves))[1], "They go on and off by themselves, and 1 switches them by hand");
     }
 
     /// On foot and at the wheel the same button may be on two keys. The game asks again when these change places.

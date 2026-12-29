@@ -791,6 +791,8 @@ mod tests {
         let mut desk = Desk::new("both.pause=1\nboth.confirm=2\nboth.cancel=\nfoot.jump=Escape");
         assert_eq!((desk.does("1").buttons, desk.does("P").buttons, desk.does("Escape").buttons), (MENU, 0, MENU | A));
         assert_eq!((desk.does("2").buttons, desk.does("Enter").buttons, desk.does("Backspace").buttons), (A, A, B));
+        let mut car = Desk::new("both.pause=\nboth.confirm=\nboth.cancel=\ncar.handbrake=").driving(true);
+        assert_eq!((car.does("Escape").buttons, car.does("Enter").buttons, car.does("Backspace").buttons), (MENU, A, B));
     }
 
     #[test]
@@ -844,6 +846,9 @@ mod tests {
         desk.does("W");
         assert_eq!(desk.does("E").buttons, Y);
         assert!(!desk.drives());
+        // Whoever holds it on and sits there still after a while keeps the button down, and the driving keys come back.
+        sits(&desk, Look::Wheel(Some(3)), 400);
+        assert_eq!((desk.does("E").buttons, desk.drives()), (Y, true));
         // N closes the menu, and in the car it is the way out.
         let mut desk = Desk::new("foot.crouch=N\ncar.out=N,T");
         sits(&desk, Look::Wheel(Some(3)), 30);
@@ -875,6 +880,11 @@ mod tests {
         assert_eq!(desk.does("Space X").buttons, A);
         assert_eq!(desk.does("X").buttons, A);
         assert_eq!(desk.does("Space").buttons, X);
+        // In a car it counts what the key is there.
+        let mut car = Desk::new("car.horn=N").driving(true);
+        assert_eq!(car.does("N").buttons, LEFT_STICK);
+        car.change("car.lights=N", "N");
+        assert_eq!([car.does("N"), car.does(""), car.does("N")].map(|pad| pad.buttons), [0, 0, B]);
         // And back to the keys as they come.
         desk.change("", "Space");
         assert!(desk.hub.state().own.on());
@@ -891,6 +901,15 @@ mod tests {
         assert_eq!(polls.map(|(taken, sides)| own.sides(taken, sides)), [8, 0, 0, 0, 0, 16, 24]);
         own.sides(false, 0);
         assert_eq!(own.sides(false, 8), 8);
+    }
+
+    /// On the title's map the walking keys move the crosshair, whichever keys they are, also where the driving keys are on.
+    #[test]
+    fn on_the_map_the_walking_keys_count() {
+        let mut desk = Desk::new("foot.forward=T\ncar.gas=T").driving(true);
+        assert_eq!((desk.does("T").left_y, desk.does("T").right_trigger), (0.0, 1.0));
+        desk.hub.state().on_map = true;
+        assert_eq!((desk.does("T").left_y, desk.does("T").right_trigger), (1.0, 0.0));
     }
 
     #[test]
@@ -943,6 +962,8 @@ mod tests {
         assert_eq!((bindings.keys, bindings.actions), (1, 1));
         let bindings = own("foot.jump=\nfoot.run=LeftShift,B");
         assert_eq!((bindings.keys, bindings.actions), (1, 2));
+        // The log has room for the beginning of a line, and only for signs that can be seen.
+        assert_eq!(Bindings::parse(&format!("{}\nfoot.jump=a\u{7}b", "x".repeat(200))).1, ["x".repeat(40), "ab".to_owned()]);
         // The last word counts, and the order of the keys is nothing.
         assert!(!own("foot.jump=X\nfoot.jump=Space\nfoot.run=RightShift,LeftShift").own());
     }
@@ -985,53 +1006,146 @@ mod tests {
 
     /// The whole way with the PC layout, in a process of its own because the environment is read once: from the file to the
     /// pad, and a change while it runs.
-    #[test]
-    fn a_file_reaches_the_pad() {
+    fn on_its_own(test: &str, text: &str) {
         let folder = tempfile::tempdir().unwrap();
         let path = folder.path().join("keys.txt");
-        std::fs::write(&path, "foot.jump=Mouse4,X\n").unwrap();
+        std::fs::write(&path, text).unwrap();
         let mut run = std::process::Command::new(std::env::current_exe().unwrap());
-        run.args(["--exact", "--ignored", "--test-threads=1", "modules::gameinput::bindings::tests::with_the_environment_of_the_launcher"]);
+        run.args(["--exact", "--ignored", "--test-threads=1", &format!("modules::gameinput::bindings::tests::{test}")]);
         let run = run.env("WINMAC_KEYMAP", "pc").env("WINMAC_KEY_BINDINGS", &path).output().unwrap();
         let said = String::from_utf8_lossy(&run.stdout);
         assert!(run.status.success() && said.contains("1 passed"), "{said}");
     }
 
     #[test]
+    fn a_file_reaches_the_pad() {
+        on_its_own("with_the_environment_of_the_launcher", "foot.jump=Mouse4,X\n");
+    }
+
+    #[test]
+    fn a_file_with_nothing_in_it_says_nothing_until_it_has_keys() {
+        on_its_own("with_an_empty_file", "");
+    }
+
+    /// The keys held, and the buttons at the side of the mouse.
+    #[derive(Clone, Default)]
+    struct Host(Arc<Mutex<(Vec<u8>, u32)>>);
+    impl Source for Host {
+        fn pad(&mut self, _: usize) -> Option<PadState> {
+            None
+        }
+        fn keys(&mut self) -> Vec<KeyState> {
+            lock(&self.0).0.iter().map(|&k| key(k)).collect()
+        }
+        fn mouse_sides(&self) -> u32 {
+            lock(&self.0).1
+        }
+        fn rumble(&mut self, _: usize, _: u16, _: u16) {}
+    }
+
+    /// The buttons that the title gets.
+    fn polled(hub: &Hub, host: &Host, keys: &[u8], sides: u32) -> u32 {
+        *lock(&host.0) = (keys.to_vec(), sides);
+        hub.poll();
+        match hub.state().slots[PADS].history.back().unwrap().value {
+            Value::Pad(pad) => pad.buttons,
+            Value::Keys(_) => unreachable!(),
+        }
+    }
+
+    /// Writes the file, and waits until it counts.
+    fn written(text: &str) {
+        let was = edition();
+        std::fs::write(std::env::var_os("WINMAC_KEY_BINDINGS").unwrap(), text).unwrap();
+        let until = std::time::Instant::now() + Duration::from_secs(20);
+        while edition() == was && std::time::Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert_eq!(edition(), was + 1);
+    }
+
+    #[test]
+    #[ignore = "a_file_with_nothing_in_it_says_nothing_until_it_has_keys runs it"]
+    fn with_an_empty_file() {
+        use super::super::{button_keys, controls, keys_for_prompts, keys_of_buttons, prompt_keys};
+        use crate::settings::options::Control;
+        static NOTICES: Mutex<Vec<String>> = Mutex::new(Vec::new());
+        struct Log;
+        impl tracing::Subscriber for Log {
+            fn enabled(&self, _: &tracing::Metadata<'_>) -> bool {
+                true
+            }
+            fn new_span(&self, _: &tracing::span::Attributes<'_>) -> tracing::span::Id {
+                tracing::span::Id::from_u64(1)
+            }
+            fn record(&self, _: &tracing::span::Id, _: &tracing::span::Record<'_>) {}
+            fn record_follows_from(&self, _: &tracing::span::Id, _: &tracing::span::Id) {}
+            fn event(&self, event: &tracing::Event<'_>) {
+                event.record(&mut |_: &tracing::field::Field, value: &dyn std::fmt::Debug| {
+                    if let Some(notice) = format!("{value:?}").strip_prefix("notice: ") {
+                        lock(&NOTICES).push(notice.to_owned());
+                    }
+                });
+            }
+            fn enter(&self, _: &tracing::span::Id) {}
+            fn exit(&self, _: &tracing::span::Id) {}
+        }
+        tracing::subscriber::set_global_default(Log).unwrap();
+        let host = Host::default();
+        let hub = Hub::new(Box::new(host.clone()), false);
+        let pad = |keys: &[u8], sides| polled(hub, &host, keys, sides);
+        // What the layer says when these keys go down one after the other.
+        let says = |keys: &[&[u8]]| {
+            pad(b"", 0);
+            (hub.state().told, hub.state().driving) = ([true, true, false], super::super::Driving::default());
+            lock(&NOTICES).clear();
+            for keys in keys {
+                pad(keys, 0);
+                pad(b"", 0);
+                hub.state().notice.step(u64::MAX);
+            }
+            std::mem::take(&mut *lock(&NOTICES))
+        };
+        let as_ever = |classic| (keys_for_prompts(classic, |_| 0), keys_of_buttons(classic, true, false, |_| 0));
+        assert_eq!((prompt_keys(), button_keys()), as_ever(false));
+        assert_eq!(says(&[b"F"]), ["In a car press G: W is gas, S brakes, Space is the handbrake / Without G the left mouse button or O is gas, the right one or U brakes"]);
+        assert_eq!(says(&[b"G", b"G"]).len(), 2);
+        assert_eq!((pad(b"", 8), pad(b"", 0)), (0, 0), "nothing without keys of one's own");
+        // The mouse's speed has no part in it, the control scheme has.
+        controls::set(Control::MouseSpeed, Some(2.0));
+        assert_eq!(edition(), 0, "whoever draws the hints has nothing to ask for");
+        controls::set(Control::Scheme, Some(1.0));
+        assert_eq!((edition(), prompt_keys(), button_keys()), (1, as_ever(true).0, as_ever(true).1));
+        controls::set(Control::Scheme, None);
+        // Now there are some, and every place knows them.
+        written("foot.use=N\ncar.gas=I\ncar.out=N\nboth.driving=T\nfoot.jump=Mouse4\n");
+        assert_eq!(button_keys()[0], ("A", "Mouse button 4, Return".to_owned()));
+        assert_eq!(says(&[b"N"]), ["In a car press T: I is gas, S brakes, Space is the handbrake / Without T left mouse button or O is gas, right mouse button or U brakes"]);
+        assert_eq!(says(&[b"T"]), ["Driving keys: I gas, S brake, Space handbrake, left mouse button shoots / T or getting out (N) brings the walking keys back"]);
+        assert!(says(&[b"F", b"G"]).is_empty());
+        // The button at the side is nothing in the settings menu, nor after it until it has been let go.
+        let folder = tempfile::tempdir().unwrap();
+        crate::settings::load(folder.path().join("settings.txt"), true);
+        assert_eq!([pad(b"", 8), pad(b"\x79", 8), pad(b"", 8), pad(b"\x79", 8)], [A, 0, 0, 0]);
+        assert_eq!([pad(b"", 8), pad(b"", 0), pad(b"", 8)], [0, 0, A]);
+        // Another file while it is held, and while a key is.
+        written("foot.hit=Mouse4\nfoot.jump=B\n");
+        assert_eq!([pad(b"", 8), pad(b"B", 8), pad(b"", 0), pad(b"", 8), pad(b"B", 0)], [0, A, 0, X, A]);
+        written("foot.hit=B\n");
+        assert_eq!([pad(b"B", 0), pad(b"", 0), pad(b"B", 0)], [0, 0, X]);
+    }
+
+    #[test]
     #[ignore = "a_file_reaches_the_pad runs it"]
     fn with_the_environment_of_the_launcher() {
-        struct Host(Arc<Mutex<(Vec<u8>, u32)>>);
-        impl Source for Host {
-            fn pad(&mut self, _: usize) -> Option<PadState> {
-                None
-            }
-            fn keys(&mut self) -> Vec<KeyState> {
-                lock(&self.0).0.iter().map(|&k| key(k)).collect()
-            }
-            fn mouse_sides(&self) -> u32 {
-                lock(&self.0).1
-            }
-            fn rumble(&mut self, _: usize, _: u16, _: u16) {}
-        }
-        let host = Arc::new(Mutex::new((Vec::new(), 0)));
-        let hub = Hub::new(Box::new(Host(host.clone())), false);
+        let host = Host::default();
+        let hub = Hub::new(Box::new(host.clone()), false);
         assert!(current().own() && edition() == 1);
-        let pad = |keys: &[u8], sides| {
-            *lock(&host) = (keys.to_vec(), sides);
-            hub.poll();
-            match hub.state().slots[PADS].history.back().unwrap().value {
-                Value::Pad(pad) => pad.buttons,
-                Value::Keys(_) => unreachable!(),
-            }
-        };
+        let pad = |keys: &[u8], sides| polled(hub, &host, keys, sides);
         assert_eq!([pad(b"", 0), pad(b"", 8), pad(b"", 0), pad(b" ", 0), pad(b"V", 0), pad(b"X", 0)], [0, A, 0, 0, VIEW, A]);
         // The title gets the keys themselves as ever.
         assert!(matches!(&hub.state().slots[PADS + 1].history.back().unwrap().value, Value::Keys(k) if k.len() == 1 && k[0].virtual_key == b'X'));
-        std::fs::write(std::env::var_os("WINMAC_KEY_BINDINGS").unwrap(), "foot.jump=B\nfoot.hit=X\n").unwrap();
-        let until = std::time::Instant::now() + Duration::from_secs(20);
-        while edition() == 1 && std::time::Instant::now() < until {
-            std::thread::sleep(Duration::from_millis(20));
-        }
+        written("foot.jump=B\nfoot.hit=X\n");
         assert_eq!([pad(b"X", 0), pad(b"XB", 0), pad(b"", 0), pad(b"X", 0)], [0, A, 0, X]);
         // The hints name the key that counts now, and are asked for again when the driving keys go on or off.
         let hint = |word| super::super::prompt_keys().into_iter().find(|k| k.0 == word).unwrap().1;
@@ -1043,10 +1157,7 @@ mod tests {
         pad(b"G", 0);
         assert_eq!((hint("a"), edition()), ("B".to_owned(), 4));
         // With the keys as they come again they are what they always were, on foot and at the wheel.
-        std::fs::remove_file(std::env::var_os("WINMAC_KEY_BINDINGS").unwrap()).unwrap();
-        while edition() == 4 && std::time::Instant::now() < until {
-            std::thread::sleep(Duration::from_millis(20));
-        }
+        written("");
         let always = super::super::keys_for_prompts(false, |_| 0);
         for keys in [&b""[..], b"G", b"", b"G", b""] {
             pad(keys, 0);

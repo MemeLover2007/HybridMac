@@ -304,7 +304,7 @@ int main(int argc, char **argv)
         run(40, 0.0333, 0.012);
         const int made = (chip_rest(), shown(from, &late, &held));
         const char *log = heard();
-        IS(count(log, "computes on the graphics chip again, for 60 s: with the Neural Engine it was late 3 times in a row") == 1, "it says that it went back");
+        IS(count(log, "computes on the graphics chip again, for 5 s: with the Neural Engine it was late 3 times in a row") == 1, "it says that it went back");
         IS(fg_told.lost >= 3 && fg_told.made >= 70, "the log hears of %d pairs, %d of them without a made one", fg_told.made, fg_told.lost);
         // One that was left out is told once, by whoever does it first. Told twice, the title's own behind it is never waited for, and the next made one has nothing before it.
         IS(fg_told.after_n > 60 && fg_told.before_n >= fg_told.after_n - 1, "of %d made ones the log knows how long after the title's own they came for %d", fg_told.after_n, fg_told.before_n);
@@ -312,20 +312,20 @@ int main(int argc, char **argv)
         IS(to_screen < 0.060, "%.1f ms from the call to the screen", to_screen * 1e3);
         IS(held < 0.080, "the title was held up for %.1f ms", held * 1e3);             // the window itself lets go after a second
         done(name, from, made, late, held);
-    } else if (!strcmp(name, "pace")) {                 // a scene so fast that there is no time for both networks: the chip makes those, and nobody sees it change
+    } else if (!strcmp(name, "pace")) {                 // a scene so fast that there is no time for both networks, for more than the two seconds the chip has it then at the least: it makes those, and nobody sees it change
         lay = 2;
         tested = takes[0] + takes[1];
         run(40, 0.0333, 0.012);
         IS(by_chip == 0, "%u by the chip at 30 a second", by_chip);
-        run(60, 0.018, 0.008);
+        run(130, 0.018, 0.008);
         const unsigned fast = by_chip;
-        IS(fast > 50, "%u by the chip at 55 a second", fast);
+        IS(fast > 120, "%u by the chip at 55 a second", fast);
         run(60, 0.0333, 0.012);
         IS(by_chip - fast < 8, "%u by the chip when it is slow again", by_chip - fast);
         const int made = (chip_rest(), shown(from, &late, &held));
         const char *log = heard();
         IS(count(log, "computes on the graphics chip for now: both networks take ") == 1 && count(log, "has time for the Neural Engine again: ") == 1 && !strstr(log, "graphics chip again"), "each change is told once");
-        IS(made > 150 && late < 0.010, "%d made ones shown, %.1f ms behind", made, late * 1e3);
+        IS(made > 220 && late < 0.010, "%d made ones shown, %.1f ms behind", made, late * 1e3);
         IS(held < 0.080, "the title was held up for %.1f ms", held * 1e3);
         done(name, from, made, late, held);
     } else if (!strcmp(name, "limited")) {              // one that waits for its own limit of 30 a second: it could do 45, but it does not
@@ -391,7 +391,7 @@ int main(int argc, char **argv)
             present_filter_mode = i / 2 % 3;
             screen(i % 7 ? 0.004 : 0, i % 7 ? 0.004 : 0);
             takes[0] = chance(0.001, 0.006); takes[1] = chance(0.001, 0.012);
-            os_unfair_lock_lock(&fn_turn.lock); fn_turn.never = fn_turn.tries = 0; fn_turn.again = fmin(fn_turn.again, 1e-9); os_unfair_lock_unlock(&fn_turn.lock);
+            os_unfair_lock_lock(&fn_turn.lock); fn_turn.never = 0; fn_turn.rests = 0; fn_turn.again = fmin(fn_turn.again, 1e-9); os_unfair_lock_unlock(&fn_turn.lock);
             chip_commits = i % 9 == 5 ? 0.008 : 0;      // the title's order with its own picture is with the chip that late
             run(12, i & 1 ? 0.012 : 0.020, 0.004);
         }

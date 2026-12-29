@@ -375,10 +375,12 @@ static int fn_went;
 static void fn_left(id<MTLCommandBuffer> cb, u64 called)
 {
     if (!fn_on()) return;
-    const double asked = called * 1e-9, given = fn_now();
-    [cb addCompletedHandler:^(id<MTLCommandBuffer> done) { WM_X86_ORDER
-        if (done.status == MTLCommandBufferStatusCompleted && done.GPUStartTime > 0) rt_chip(&fn_turn, asked, given, done.GPUStartTime);
-    }];
+    if (redstone_neural() && !rs_own()) {           // where the Neural Engine can still have a turn. Elsewhere the order is what it was without all this
+        const double asked = called * 1e-9, given = fn_now();
+        [cb addCompletedHandler:^(id<MTLCommandBuffer> done) { WM_X86_ORDER
+            if (done.status == MTLCommandBufferStatusCompleted && done.GPUStartTime > 0) rt_chip(&fn_turn, asked, given, done.GPUStartTime);
+        }];
+    }
     if (!fn_went) return;
     fn_went = 0;
     os_unfair_lock_lock(&spacing_lock);

@@ -98,6 +98,15 @@ class Tabelle(unittest.TestCase):
         dort = re.findall(r'\("([\w.]+)", "([^"]+)", (?:"([^"]+)", )?"([\w,]+)"\)', re.search(r'const ACTIONS: .*?\n\];', quelle.read_text(encoding='utf-8'), re.S)[0])
         self.assertEqual([(a, t, k) for a, t, _, k in dort], [(a, h.text, ','.join(h.tasten)) for a, h in tasten.HANDLUNGEN.items()])
         self.assertEqual({a: kurz for a, _, kurz, _ in dort if kurz not in ('', tasten.kurztext(a))}, {})
+        namen = set(re.findall(r'\("(\w+)", (?:0x\w+|[A-Z_0-9]+)\)', re.search(r'const NAMES: .*?\];', quelle.read_text(encoding='utf-8'), re.S)[0]))
+        selbst = {*'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789', *('F%d' % n for n in (*range(1, 7), *range(11, 20))), *('Num%d' % n for n in range(10))}      # die zaehlt es dort nicht auf
+        self.assertEqual(({*tasten.NAMEN}-namen-selbst, namen-{*tasten.NAMEN}-{*tasten.FEST}), (set(), set()))      # sonst taete sie im Spiel nichts, oder hier wuesste niemand von ihr
+
+    def test_dieselben_namen_wie_im_fenster(self):
+        """Was das Fenster von macOS hoert, kennt der Kern, und sagt, was damit geht. Und nach jeder Taste, die er kennt, kann jemand im Fenster greifen."""
+        s = (REPO/'tools/starter/app/Keyboard.swift').read_text(encoding='utf-8')
+        hier = {'CapsLock'} | set(re.findall(r'k(?:VK|NX)\w+: \(?"(\w+)"', s)) | set(re.findall(r'"((?:Mouse|Wheel)\w+)"', s))
+        self.assertEqual(hier ^ {*tasten.NAMEN, *tasten.FEST}, set())
 
     def test_in_sich(self):
         """Ab Werk tut keine Taste in einem Bereich zweierlei, jede hat einen Namen, und jede Handlung steht in einer Gruppe des Fensters."""

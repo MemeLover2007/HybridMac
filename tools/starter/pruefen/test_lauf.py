@@ -261,10 +261,13 @@ class Lauf(Basis):
             self.assertEqual([n for n, text in teile.items() if n != 'game.log' and ('Mouse4' in text or 'tasten' in n)], [])
             alles = '\n'.join(teile.values())
             return [z for z in teile['game.log'].splitlines() if z.startswith('keys')], '1 action on other keys' in alles
-        self.rufen('keys', 'set', 'foot.jump', 'Mouse4')
         self.assertEqual(lesen(), ([], False))
         exe.write_text('exe WINMAC_KEY_BINDINGS')
+        self.rufen('keys', 'set', 'foot.jump', 'Mouse4')
         self.assertEqual(lesen(), (['keys: foot.jump=Mouse4 '], True))
+        exe.write_text('exe')           # nach "Go back": Die Datei liegt da, und nichts davon gilt
+        self.assertEqual(lesen(), ([], False))
+        exe.write_text('exe WINMAC_KEY_BINDINGS')
         self.rufen('keys', 'reset')
         self.assertEqual(lesen(), (['keys: '], False))
         (self.w/'zustand/tasten.json').write_text('kaputt')         # damit startet es auch

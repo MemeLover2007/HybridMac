@@ -4,8 +4,8 @@
 // picture, so it is mixed a little anew with every picture. What stands still is not. Measured on a walk, against FSR 4 on the same way: as much fine
 // detail as FSR 4 where nothing moves, a fifth to a quarter less where something does, and nearly all of that from a quarter of a point per picture on.
 // So the pass that brings MetalFX's picture into the title's target sharpens what moves, by the motion the scaler itself got, and leaves alone what
-// stands. It is the sharpening the bridge has for WINMAC_METALFX_SHARPNESS: never brighter or darker than the points next to it, so no rims. Only
-// behind MetalFX's temporal scaler; FSR 4 and the spatial scaler never get it.
+// stands. It goes by the light of the points: never lighter than the lightest or darker than the darkest of those next to it, so no rims, and the color
+// stays what it is. Only behind MetalFX's temporal scaler; FSR 4 and the spatial scaler never get it.
 
 // What decides, written once: these lines are part of the kernels below, and tools/macos/tests/mfx-motion.sh runs them on the processor.
 // The names of functions stand in brackets for the reason in cloud-motion.h.
@@ -24,12 +24,19 @@
         const float x = (fmin)((fmax)((went - 0.03f) / 0.27f, 0.0f), 1.0f); \
         return x * x * (3.0f - 2.0f * x); \
     } \
-    /* One color of a point and of the four next to it, 0 to 1: as mfx_finish does it, `much` 0 to 1. */ \
-    static float mfx_sharper(float c, float n, float s, float w, float e, float much) \
+    /* By what a point's light is to be multiplied: its own light, that of the four next to it, and `much`, 0 to 1. light / (1 + light) keeps a lamp from */ \
+    /* pulling at what is beside it. One number for all three colors, and never past the lightest or darkest of the five: with a number for each color the */ \
+    /* way back out of light / (1 + light) runs away where a lamp has a strong color, up to a thousandfold. Black stays black, and beside a light without */ \
+    /* an end, or one that is no number, everything stays what it is. */ \
+    static float mfx_gain(float c, float n, float s, float w, float e, float much) \
     { \
-        const float low = (fmin)(c, (fmin)((fmin)(n, s), (fmin)(w, e))), high = (fmax)(c, (fmax)((fmax)(n, s), (fmax)(w, e))); \
-        const float room = (sqrt)((fmin)((fmax)((fmin)(low, 1.0f - high) / (fmax)(high, 1e-5f), 0.0f), 1.0f)), by = room * -0.125f * much; \
-        return (fmin)((fmax)((c + (n + s + w + e) * by) / (1.0f + 4.0f * by), low), high); \
+        if (!(c > 0.0f) || !(c + (fabs)(n) + (fabs)(s) + (fabs)(w) + (fabs)(e) < 1e30f)) return 1.0f; \
+        n = (fmax)(n, 0.0f); s = (fmax)(s, 0.0f); w = (fmax)(w, 0.0f); e = (fmax)(e, 0.0f); \
+        const float tc = c / (1.0f + c), tn = n / (1.0f + n), ts = s / (1.0f + s), tw = w / (1.0f + w), te = e / (1.0f + e); \
+        const float low = (fmin)(tc, (fmin)((fmin)(tn, ts), (fmin)(tw, te))), high = (fmax)(tc, (fmax)((fmax)(tn, ts), (fmax)(tw, te))); \
+        const float by = (sqrt)((fmin)(low, 1.0f - high) / high) * -0.125f * much; \
+        const float t = (fmin)((fmax)((tc + (tn + ts + tw + te) * by) / (1.0f + 4.0f * by), low), high); \
+        return t / ((1.0f - t) * c); \
     }
 
 #define MFX_MOTION_TEXT2(...) #__VA_ARGS__
@@ -57,22 +64,18 @@ static const char *MFX_MOTION_SOURCE =
     "    }\n"
     "    return max(a.base, a.most * share);\n"
     "}\n"
-    "static float light(float3 v) { return dot(v, float3(0.2126f, 0.7152f, 0.0722f)); }\n"
-    "static float3 seen(float3 v) { const float3 c = max(v, 0.0f); return c / (1.0f + light(c)); }\n"
-    // A light far beyond white, or something that is no number, stays what it is, and so do the points beside it.
+    "static float light(float4 v) { return dot(v.rgb, float3(0.2126f, 0.7152f, 0.0722f)); }\n"
+    // The brightest a half can hold is the most: a strong color may lie above the light it is measured by.
     "static float4 finished(Picture from, Picture motion, uint2 p, constant Args &a)\n"
     "{\n"
     "    const float4 own = from.read(p);\n"
     "    const float much = wanted(motion, p, a);\n"
     "    if (much <= 0.001f) return own;\n"
     "    const uint2 last = a.size - 1u;\n"
-    "    const float3 n = from.read(uint2(p.x, p.y > 0u ? p.y - 1u : 0u)).rgb, s = from.read(uint2(p.x, min(p.y + 1u, last.y))).rgb;\n"
-    "    const float3 w = from.read(uint2(p.x > 0u ? p.x - 1u : 0u, p.y)).rgb, e = from.read(uint2(min(p.x + 1u, last.x), p.y)).rgb;\n"
-    "    if (!all(isfinite(own.rgb + n + s + w + e))) return own;\n"
-    "    const float3 tc = seen(own.rgb), tn = seen(n), ts = seen(s), tw = seen(w), te = seen(e);\n"
-    "    const float3 t = float3(mfx_sharper(tc.x, tn.x, ts.x, tw.x, te.x, much), mfx_sharper(tc.y, tn.y, ts.y, tw.y, te.y, much),\n"
-    "                            mfx_sharper(tc.z, tn.z, ts.z, tw.z, te.z, much));\n"
-    "    return float4(t / max(1.0f - light(t), 1e-5f), own.a);\n"
+    "    const float n = light(from.read(uint2(p.x, p.y > 0u ? p.y - 1u : 0u))), s = light(from.read(uint2(p.x, min(p.y + 1u, last.y))));\n"
+    "    const float w = light(from.read(uint2(p.x > 0u ? p.x - 1u : 0u, p.y))), e = light(from.read(uint2(min(p.x + 1u, last.x), p.y)));\n"
+    "    const float gain = mfx_gain(light(own), n, s, w, e, much);\n"
+    "    return gain == 1.0f ? own : float4(min(own.rgb * gain, float3(65504.0f)), own.a);\n"
     "}\n"
     "static uint packed(float3 v)\n"
     "{\n"

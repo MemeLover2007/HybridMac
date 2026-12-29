@@ -35,10 +35,14 @@ int main(int argc, char **argv)
         assert(share >= last && share <= 1 && share - last < 0.007f);
         last = share;
     }
-    // One color between four others: nothing without strength or beside its like, more with more, and never past the lightest or darkest of the five.
-    assert(near(mfx_sharper(0.5f, 0.4f, 0.4f, 0.4f, 0.4f, 0), 0.5, 1e-6) && near(mfx_sharper(0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 1), 0.5, 1e-6));
-    assert(mfx_sharper(0.5f, 0.6f, 0.4f, 0.52f, 0.4f, 1) > mfx_sharper(0.5f, 0.6f, 0.4f, 0.52f, 0.4f, 0.5f) && mfx_sharper(0.5f, 0.6f, 0.4f, 0.52f, 0.4f, 0.5f) > 0.5f);
-    assert(mfx_sharper(0.5f, 0.4f, 0.4f, 0.4f, 0.4f, 1) == 0.5f && mfx_sharper(0.4f, 0.5f, 0.5f, 0.5f, 0.5f, 1) == 0.4f);
+    // The light of one point between four others: nothing without strength or beside its like, more with more; the lightest and the darkest stay.
+    assert(near(mfx_gain(1, 0.8f, 0.8f, 0.8f, 0.8f, 0), 1, 1e-6) && near(mfx_gain(1, 1, 1, 1, 1, 1), 1, 1e-6));
+    assert(mfx_gain(1, 1.2f, 0.8f, 1.04f, 0.8f, 1) > mfx_gain(1, 1.2f, 0.8f, 1.04f, 0.8f, 0.5f) && mfx_gain(1, 1.2f, 0.8f, 1.04f, 0.8f, 0.5f) > 1.001f);
+    assert(near(mfx_gain(1, 0.8f, 0.8f, 0.8f, 0.8f, 1), 1, 1e-6) && near(mfx_gain(0.8f, 1, 1, 1, 1, 1), 1, 1e-6));
+    // Black, a light without an end, one that is no number: nothing changes, neither there nor beside it. Below black counts as black.
+    assert(mfx_gain(0, 1, 1, 1, 1, 1) == 1 && mfx_gain(-1, 1, 1, 1, 1, 1) == 1 && mfx_gain(1, -5, 0.5f, 2, 1, 1) == mfx_gain(1, 0, 0.5f, 2, 1, 1));
+    const float ends[] = { INFINITY, -INFINITY, NAN };
+    for (int i = 0; i < 3; i++) assert(mfx_gain(ends[i], 1, 1, 1, 1, 1) == 1 && mfx_gain(1, ends[i], 0.5f, 2, 1, 1) == 1 && mfx_gain(1, 0.5f, 2, 1, ends[i], 1) == 1);
     // The switch: on by itself, 0 is off, a number the most, and what is no number counts as not set.
     assert(mfx_motion_asked(NULL) == 1 && mfx_motion_asked("") == 1 && mfx_motion_asked("1") == 1 && mfx_motion_asked("0") == 0 && mfx_motion_asked("0.0") == 0);
     assert(near(mfx_motion_asked("0.6"), 0.6, 1e-6) && mfx_motion_asked("7") == 1 && mfx_motion_asked("-1") == 0 && mfx_motion_asked("on") == 1 && mfx_motion_asked("0.5x") == 1 && mfx_motion_asked("nan") == 1);
@@ -165,6 +169,8 @@ static void is(bool right, const char *what) { if (!right && bad++ < 20) printf(
 static bool same(const Points &a, const Points &b) { return a.w == b.w && a.h == b.h && !memcmp(a.at.data(), b.at.data(), a.at.size() * sizeof(float4)); }
 static float chance(void) { return (float)rand() / (float)RAND_MAX; }
 static Points noise(uint w, uint h, float most) { Points p(w, h); for (auto &v : p.at) v = { chance() * most, chance() * most, chance() * most, chance() }; return p; }
+static float light(const float4 &v) { return 0.2126f * v.x + 0.7152f * v.y + 0.0722f * v.z; }
+static Points gray(Points p) { for (auto &v : p.at) { const float l = light(v); v = { l, l, l, v.w }; } return p; }
 static ours::Args args(const Points &out, uint mw, uint mh, float base, float most) { return { { out.w, out.h }, { mw, mh }, { 1, -1 }, base, most }; }
 // As the graphics chip runs them: in groups of 8 by 8, so also for points beside the picture.
 static Points ran(Points &from, Points &motion, ours::Args a)
@@ -203,15 +209,16 @@ int main(void)
             for (auto &m : rest.at) m = { (chance() - 0.5f) * 0.04f, (chance() - 0.5f) * 0.04f, 0, 0 };                  // crumbs up to 0.028 points
             is(same(ran(shaken, rest, a), shaken), "what stands still stays as it is, to the last bit");
         }
-        // Everything moves the same way: just what the bridge's sharpening does at that strength, at every point and at the rim.
+        // Everything moves the same way: without color just what the bridge's sharpening does at that strength, at every point and at the rim.
+        Points bare = gray(from);
         for (float most : { 0.3f, 1.0f }) for (float base : { 0.0f, 0.2f }) {
             Points moving(iw, ih, { 3, -2, 0, 0 });
-            is(apart(ran(from, moving, args(from, iw, ih, base, most)), before(from, most)) < 1e-4, "a picture that moves as a whole is sharpened as a whole, as WINMAC_METALFX_SHARPNESS does it");
+            is(apart(ran(bare, moving, args(bare, iw, ih, base, most)), before(bare, most)) < 1e-4, "a picture that moves as a whole is sharpened as a whole, as WINMAC_METALFX_SHARPNESS does it");
         }
-        is(apart(before(from, 1), from) > 0.05, "that sharpening does something");
+        is(apart(before(bare, 1), bare) > 0.05, "that sharpening does something");
         // The player's own sharpness holds where nothing moves.
         Points still(iw, ih);
-        is(apart(ran(from, still, args(from, iw, ih, 0.4f, 1)), before(from, 0.4f)) < 1e-4, "where nothing moves the player's own sharpness stays");
+        is(apart(ran(bare, still, args(bare, iw, ih, 0.4f, 1)), before(bare, 0.4f)) < 1e-4, "where nothing moves the player's own sharpness stays");
         // What the title does not know, in a picture that stands: no number, endless, or its sign for it.
         for (float none : { NAN, INFINITY, -INFINITY, -10000.0f }) {
             Points holes(iw, ih);
@@ -247,18 +254,26 @@ int main(void)
         for (uint x : { 0u, ow / 2, ow - 1 }) for (uint y : { 0u, oh / 2, oh - 1 })
             is(ours::wanted({ &rim }, { x, y }, a) > 0.999f == (x != ow / 2 || y != oh / 2), "the rim of the picture goes by the rim of the motion picture");
     }
-    // Light far above white, as with HDR, up to the brightest a half can hold. No point leaves the range of the five it is made of, and gray stays gray.
-    for (float top : { 0.01f, 1.0f, 40.0f, 3000.0f, 65504.0f }) {
-        Points gray(96, 54), moving(64, 36, { 5, 5, 0, 0 });
-        for (auto &v : gray.at) { const float l = chance() < 0.2f ? top : chance() * top * 0.1f; v = { l, l, l, 0.5f }; }
-        const Points to = ran(gray, moving, args(gray, 64, 36, 0, 1));
+    // Light far above white, as with HDR, up to the brightest a half can hold, of every color: walls, and lamps of one strong color each beside them. No
+    // point gets lighter or darker than the five it is made of, none gets more than a half can hold, and each keeps its color.
+    for (int lamps = 0; lamps < 2; lamps++) for (float top : { 0.01f, 1.0f, 40.0f, 3000.0f, 65504.0f }) {
+        Points lit(96, 54), moving(64, 36, { 5, 5, 0, 0 });
+        for (auto &v : lit.at) {
+            const float l = chance() < 0.2f ? top : chance() * top * 0.1f, dim = lamps ? 0.002f : 1.0f;
+            const int which = rand() % 3;
+            v = { which == 0 ? l : l * dim, which == 1 ? l : l * dim, which == 2 ? l : l * dim, 0.5f };
+        }
+        const Points to = ran(lit, moving, args(lit, 64, 36, 0, 1));
         for (int y = 0; y < 54; y++) for (int x = 0; x < 96; x++) {
-            float low = gray(x, y).x, high = low;
+            const float4 was = lit(x, y), v = to.at[y * 96 + x];
+            float low = light(was), high = low;
             const int beside[4][2] = { { 0, -1 }, { 0, 1 }, { -1, 0 }, { 1, 0 } };
-            for (auto &b : beside) { const float l = gray(std::clamp(x + b[0], 0, 95), std::clamp(y + b[1], 0, 53)).x; low = std::min(low, l); high = std::max(high, l); }
-            const float4 v = to.at[y * 96 + x];
-            is(std::isfinite(v.x) && v.x >= low * 0.99f - 1e-6f && v.x <= high * 1.01f + 1e-6f, "never darker or brighter than the points next to it");
-            is(fabsf(v.x - v.z) <= 0.001f * v.x && fabsf(v.y - v.z) <= 0.001f * v.x && v.w == 0.5f, "gray stays gray, and the fourth number what it was");
+            for (auto &b : beside) { const float l = light(lit(std::clamp(x + b[0], 0, 95), std::clamp(y + b[1], 0, 53))); low = std::min(low, l); high = std::max(high, l); }
+            is(std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z) && std::max(v.x, std::max(v.y, v.z)) <= 65504.0f, "no light beyond what a half can hold");
+            is(light(v) >= low * 0.99f - 1e-6f && light(v) <= high * 1.01f + 1e-6f, "never darker or lighter than the points next to it");
+            const float by = v.y / was.y, bound = std::max(was.x, std::max(was.y, was.z)) * by > 65000.0f;
+            is(bound || (fabsf(v.x - was.x * by) <= 0.001f * v.x && fabsf(v.z - was.z * by) <= 0.001f * v.z), "the color stays what it is");
+            is(v.w == 0.5f, "and so does the fourth number");
         }
     }
     // A light that is endless, or no number: it and the four beside it stay as they are, and nothing spreads.

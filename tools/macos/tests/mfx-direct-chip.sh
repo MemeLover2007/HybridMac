@@ -8,6 +8,7 @@
 # same pictures, and all they wrote is compared. Once without what the bridge does around the scaler, and once with it (motion, raindrops). At the end how long a picture takes either way, one behind the other.
 #
 #   mfx-direct-chip.sh [PICTURES]       so many for each set of switches (default 12)
+#   WINMAC_BRIDGE_ARCH=x86_64 mfx-direct-chip.sh        under Rosetta, as the game runs it
 set -eu
 root="$(cd "$(dirname "$0")/../../.." && pwd)"
 tmp="$(mktemp -d "${TMPDIR:-/tmp}/winmac-mfx-direct.XXXXXX")"

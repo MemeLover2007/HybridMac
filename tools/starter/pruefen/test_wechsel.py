@@ -384,12 +384,30 @@ class Echt(Basis):
         ids = lambda z: [p['id'] for p in z['popups']]
         self.assertEqual(ids(self.fragen('state', '--json')), [])                    # es ist gleich weg
         self.assertEqual(ids(self.fragen('shaders', 'status', '--json')), [])
-        sperre = self.orte.ordner/'fenster.lock'
-        ende = time.monotonic()+20
-        while not sperre.exists() and time.monotonic() < ende:      # der Tausch wurde angestossen. Hier ist kein Fenster zu sehen und HybridMac nicht vorn, also hoert er gleich auf
-            time.sleep(.05)
-        self.assertTrue(sperre.exists())
-        self.unberuehrt()
+
+        def angestossen():
+            """Hier ist kein Fenster zu sehen und HybridMac nicht vorn, also hoert der Tausch gleich wieder auf. Seine Sperrdatei bleibt"""
+            sperre, ende = self.orte.ordner/'fenster.lock', time.monotonic()+20
+            while not sperre.exists() and time.monotonic() < ende:
+                time.sleep(.05)
+            sperre.unlink()
+            self.unberuehrt()
+        angestossen()
+        z = wechsel.gemerkt(self.orte)
+        self.assertEqual((z['wanted'], z['asked']), (self.neu, 1))
+        lauf.schreiben(wechsel.merker(self.orte), dict(z, since=z['since']-86400))
+        self.assertEqual(ids(self.fragen('state', '--json')), [])                    # jemand kommt nach einem Tag zurueck: Es ist immer noch gleich weg
+        lauf.schreiben(wechsel.merker(self.orte), dict(z, asked=99))
+        self.assertEqual(ids(self.fragen('state', '--json')), [])                    # viel geklickt, aber das Update ist gerade erst da
+        time.sleep(2)               # die beiden davor sind durch
+        angestossen()
+        lauf.schreiben(wechsel.merker(self.orte), dict(z, asked=99, since=z['since']-86400))
+        self.assertEqual(ids(self.fragen('state', '--json'))[0], 'old-window')       # der Augenblick kam nie. Versucht wird es trotzdem weiter
+        angestossen()
+        self.assertEqual(ids(self.fragen('shaders', 'status', '--json')), ['native-f1'])
+        self.assertTrue(wechsel.steht_an(self.orte, self.p.pid))
+        self.assertNotIn('old-window', ids(self.fragen('state', '--json', '--popup', 'old-window', '--button', 'ok')))
+        self.assertNotIn('old-window', ids(self.fragen('state', '--json')))
         lauf.schreiben(wechsel.merker(self.orte), dict(source=self.neu, at=1))
         neu = dict(WINMAC_HYBRID_WINDOW=self.neu, WINMAC_HYBRID_RENEWS='1')
         z = self.fragen('state', '--json', **neu)

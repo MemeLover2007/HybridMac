@@ -247,15 +247,16 @@ def lage_zeigen(args):
         update.spaeter(lage.orte)
     if args.popup in (popups.NEU, popups.ALT) or wechsel.gewechselt(lage.orte) and update.verlassen(lage.orte):      # was "Go back" macht, sagte schon das Fenster davor
         wechsel.gelesen(lage.orte)
-    z, gleich = fenster.aufbauen(lage, wunsch, update.stand(lage.orte), update.wartet(lage.orte)), wechsel.steht_an(lage.orte)
+    z, wer = fenster.aufbauen(lage, wunsch, update.stand(lage.orte), update.wartet(lage.orte)), wechsel.steht_an(lage.orte)
+    gleich = bool(wer) and not wechsel.dauert(lage.orte)
     if gleich:          # Ein altes Fenster fragt, und das neue liegt schon da. Der Tausch wartet, bis nichts offen ist, und was es zu sagen gibt, sagt dann das neue
         z['popups'] = []
     elif not z['running'] and not z['blocked']:
         alt = wechsel.bleibt_alt(lage.orte, gleich)
         z['popups'] = [popups.altes_fenster(alt)]*bool(alt)+[popups.neu_da(lage, update.gebracht(lage.orte)) for _ in range(wechsel.gewechselt(lage.orte))]+z['popups']
     json_zeile(z)
-    if gleich:
-        wechsel.anstossen(HIER/'starter.py', args.pfade, gleich)
+    if wer:
+        wechsel.anstossen(HIER/'starter.py', args.pfade, wer)
     return 0
 
 
@@ -352,7 +353,7 @@ def shader(args):
         z = werkstatt.stand(orte)
         if args.json:
             from kern import wechsel
-            json_zeile(dict(z, popups=popups.native(orte, z) if z['must'] and not wechsel.steht_an(orte) else []))      # das alte Fenster ist gleich weg, das neue fragt
+            json_zeile(dict(z, popups=popups.native(orte, z) if z['must'] and not (wechsel.steht_an(orte) and not wechsel.dauert(orte, False)) else []))      # das alte Fenster ist gleich weg, das neue fragt
         else:
             sagen(z['text'] or '%d of %d ready for this graphics chip' % (z['ready'], z['total']))
             if z['why']:

@@ -29,6 +29,7 @@ from .orte import ORDNER
 KENNT_ES = 'WINMAC_HYBRID_RENEWS'       # setzt ein Fenster, das sich selbst neu startet (app/Core.swift)
 RUHE, TAKT, HOECHSTENS = 3, .5, 600     # s. Nach zehn Minuten hoert es auf. Es beginnt von vorn, sobald das Fenster wieder etwas fragt
 ENDE = 30                               # so lange hat das alte Fenster Zeit, sich zu beenden
+GEDULD = 10, 1800                       # so oft gefragt und so lange her (s): Dann kam der Augenblick nie
 LEISTE = 60                             # niedriger ist kein Fenster, sondern eine Leiste von macOS
 
 
@@ -74,6 +75,19 @@ def steht_an(orte, pid=0):
         if f and quelle.auf_der_platte() and gemerkt(orte).get('source') != quelle.quelle() and not lauf.belegt(orte):
             return pid, f[0]
     return None
+
+
+def dauert(orte, zaehlen=True):
+    """Zaehlt mit, wie oft das alte Fenster schon fragte, waehrend der Tausch ansteht. True: Er findet seinen Augenblick nicht, also sagt es selbst, was hilft. Wer nach einem Update
+    weggeht und erst nach Stunden zurueckkommt, hat erst zweimal gefragt"""
+    z, summe = gemerkt(orte), quelle.quelle()
+    if z.get('wanted') != summe:
+        z = dict(z, wanted=summe, since=int(time.time()), asked=0)
+    if zaehlen:
+        z['asked'] += 1
+        with contextlib.suppress(OSError):
+            lauf.schreiben(merker(orte), z)
+    return z['asked'] >= GEDULD[0] and time.time()-z['since'] >= GEDULD[1]
 
 
 def anstossen(starter, pfade, wer):

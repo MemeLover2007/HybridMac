@@ -15,6 +15,10 @@ grep -q '        tm_look(a->target, a->allocated, voll);' "$bridge"
 grep -q '            a->detail = tm_answer(voll);' "$bridge"
 grep -q 'const int drop = tm_drop(m4_pool_n, m4_pool_low, now || atomic_load(&tm_over));' "$bridge"
 grep -q 'const u64 after = tm_every(m4_ring_trim_ns());' "$bridge"
+# Every pass over the textures asks for the look at the memory, and sample_heaps alone decides whether anybody goes by it. With a condition of its own before that, a start with
+# WINMAC_METAL_TIGHT but without WINMAC_TEX_HEAPS_RECLAIM (play-main-mac.sh) never looked before work was lost.
+grep -q '^    super::governor::sample_heaps(frame);$' "$root/crates/winmac-gpu/src/metal/texture.rs"
+grep -q '^    if (!tex_heaps_reclaim_on() && !footprint_brake_on() && !super::tight::on()) || frame == 0 {$' "$root/crates/winmac-gpu/src/metal/governor.rs"
 
 cat > "$tmp/check.c" <<'C'
 #include <assert.h>

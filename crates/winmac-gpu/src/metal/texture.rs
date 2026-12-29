@@ -819,9 +819,7 @@ pub(crate) fn evict_unused(frame: u64) {
     super::poolheap::frame(frame);
     super::room::frame(frame);
     let reclaim = super::governor::tex_heaps_reclaim_on();
-    if reclaim || super::governor::footprint_brake_on() {
-        super::governor::sample_heaps(frame);
-    }
+    super::governor::sample_heaps(frame);
     let pressure = super::governor::footprint_pressure_level();
     let (unused_high, unused_low, min_age) = evict_thresholds_with_pressure(reclaim, pressure);
     const TOTAL_HIGH: u64 = 3 << 30;

@@ -204,6 +204,10 @@ class Quellen(unittest.TestCase):
         alles = ''.join(p.read_text(encoding='utf-8') for p in (HIER.parent/'app').glob('*.swift'))
         self.assertEqual((alles.count('.modifier(OpenPopup())'), len(re.findall(r'(?<!func )\blookForUpdates\(\)', alles))), (1, 2))
 
+    def test_das_schnellere_metalfx_hat_seine_zeile_nur_ohne_fsr4(self):
+        """Mit FSR 4 tut die Option nichts. Der Kern nennt sie trotzdem, denn mit F10 zaehlt sie, und ohne diese Bedingung stuende sie grau in einem kleinen Fenster"""
+        self.assertEqual((HIER.parent/'app/Cards.swift').read_text(encoding='utf-8').count('$0.id != "metalfx_direct" || $0.applies'), 1)
+
 
 @functools.lru_cache(None)
 def uebersetzt():

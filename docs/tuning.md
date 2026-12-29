@@ -445,14 +445,6 @@ wait for each other. The log says once a minute how often that was (`rows of ind
 written to memory that begins empty, so a call that comes too early has nothing to do. Both are only there to be turned off when you look for what stops a graphics chip:
 `WINMAC_M4_ROW_WAIT=0` and `WINMAC_M4_COUNTS_CLEAR=0`.
 
-The bridge puts commands of its own between the game's: copies, enlarging the picture, structures for ray tracing. In four places these did not wait for all that they need, or gave memory back while
-the chip could still be reading it. All four are closed (`WINMAC_M4_ALTE_LUECKEN=0` opens them again, for looking). A model that runs the bridge's own text without a graphics chip found them: in 60
-made-up sequences with 158,000 commands it counted 39 pairs without an order and 40 images given back too early, and now it counts none. Nobody has seen this in the game, and we do not know whether it ever
-stopped a chip.
-
-On an M3 or M4 with macOS 15, and wherever Metal 4 cannot be set up, structures for ray tracing go to the chip on an older way. There they were built, copied and measured side by side, so one could be copied
-before it was there. Now a step that needs an earlier one waits for it. `WINMAC_RT_FENCE_SPLIT=0` is as it was, for looking. With Metal 4 this changes nothing.
-
 **Why it is `1` again:** version 2026-12-27 gave every Mac `2`, which parts passes at some 120 places a frame. In four session logs of it from an M4 Max with 36 GB the
 graphics chip stopped 13 times in five minutes, and four times it did not come back. In five logs of the two versions before it, from the same kind of Mac, it was 29 times in 91
 minutes, and three times for good. An M1 Max stopped at its first pictures of the city, which we had not heard of before. That version changed more than this, so `2` is
@@ -460,6 +452,17 @@ minutes, and three times for good. An M1 Max stopped at its first pictures of th
 none of five. It happened with `1` as well, so this can only make it rare again. An M5 is far safer, but not free of it: our M5 Pro once lost an order in the original WinMac, with `0`, and once
 it stood still for good with `2`, at a moment when macOS was short of memory. An M6 stood still once with `2`, after two hours.
 `3` makes the same copies as `0` ahead of all these programs and parts the pass behind them. That is the pattern with the most errors on that M4 Max, whatever else it leaves out.
+
+### What the bridge's own commands wait for (`WINMAC_M4_ALTE_LUECKEN`, `WINMAC_RT_FENCE_SPLIT`)
+
+The bridge puts commands of its own between the game's: copies, enlarging the picture, structures for ray tracing. In four places these did not wait for all that they need, or gave memory back while
+the chip could still be reading it. All four are closed for everybody. A model that runs the bridge's own text without a graphics chip found them. In 60 made-up sequences with 158,000 commands, and with the
+switches of an M5, it counted 39 pairs of commands without an order and 40 images given back too early. With those of an M3 or M4 it was the 40 images alone, and with those of an M1 or M2, which run
+without ray tracing, nothing. Now it counts none anywhere. **Nobody has seen any of this in the game**, and we do not know whether it ever stopped a chip. The log says once a minute what is different now
+(`old gaps closed so far`), if anything is. `WINMAC_M4_ALTE_LUECKEN=0` opens all four again, only for finding out what stops a graphics chip.
+
+On an M3 or M4 with macOS 15, and wherever Metal 4 cannot be set up, structures for ray tracing go to the chip on an older way. There they were built, copied and measured side by side, so one could be copied
+before it was there. Now a step that needs an earlier one waits for it. With Metal 4 this changes nothing. We have not tried it on macOS 15 yet. `WINMAC_RT_FENCE_SPLIT=0` is as it was, for finding out as well.
 
 ### How much a draw has to do (`WINMAC_M4_MESH_OWN_COUNT`, `WINMAC_METAL_WHOLE_PRIMITIVES`)
 

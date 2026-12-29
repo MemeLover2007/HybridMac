@@ -14,7 +14,7 @@
 //!
 //! 1. A new era begins.
 //! 2. Whoever was between asking and writing its slot is waited for (`settle`). From here on a view can come into a slot
-//!    only by one who sets its mark to this era.
+//!    only by one who sets its mark to this era. If one stays for too long, nothing goes this time.
 //! 3. The views whose mark is so many eras old are looked for in the heaps (`named`), entries the GPU has yet to write
 //!    among them.
 //! 4. One that no entry names is noted. If the look an era later finds the same, it goes, if its mark still is what it was:
@@ -23,13 +23,16 @@
 //!
 //! The caller releases it once the GPU has run what was submitted (`crate::metal::memory::bury`).
 //!
+//! The picture waits for none of it: the slot writers are not held up in step 2, the heaps are read with no lock held, and
+//! the views are gone through a few at a time ([`AT_ONCE`]), with a pause between that lets in who waits for the lock.
+//!
 //! An era ends only once enough views were made in it ([`Pace`]): where no new ones come, nothing is looked at.
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::hash::Hash;
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::{Mutex, RwLock};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// How long a view stays that nobody asks for, and how often that is looked at.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -87,8 +90,8 @@ struct Free {
 }
 
 const SHARDS: usize = 16;
-/// Views judged in one hold of a shard's lock.
-const AT_ONCE: usize = 256;
+/// Views judged in one hold of a shard's lock: who makes a view meanwhile waits for so many.
+const AT_ONCE: usize = 64;
 
 type Shard<K> = RwLock<Option<HashMap<u64, HashMap<K, One>>>>;
 
@@ -104,6 +107,8 @@ pub(crate) struct Views<K, const MARKS: usize> {
     /// Gone with their wrap, and let go by [`Views::look`].
     ended: AtomicU64,
     let_go: AtomicU64,
+    /// The longest hold of a lock by a look since [`Views::held`] was last asked, in ns.
+    held: AtomicU64,
 }
 
 /// What a look came to.
@@ -126,6 +131,7 @@ impl<K: Copy + Eq + Hash, const MARKS: usize> Views<K, MARKS> {
             made: AtomicU64::new(0),
             ended: AtomicU64::new(0),
             let_go: AtomicU64::new(0),
+            held: AtomicU64::new(0),
         }
     }
 
@@ -240,33 +246,50 @@ impl<K: Copy + Eq + Hash, const MARKS: usize> Views<K, MARKS> {
     /// Begins an era and gives the handles of the views that go, for the caller to release once the GPU is done with them.
     /// Called by one thread at a time, which is not between asking and writing itself.
     ///
-    /// `settle` comes back once all who asked before have written their slot. `named` says which of some ids an entry names,
-    /// or one that is still to be written.
-    pub(crate) fn look(&self, eras: u32, settle: impl FnOnce(), named: impl FnOnce(&[u64]) -> HashSet<u64>) -> (Vec<u64>, Found) {
+    /// `settle` comes back once all who asked before have written their slot; if it says no, one of them has not, and there is
+    /// no look. `named` says which of some ids an entry names, or one that is still to be written. `pause` is called between
+    /// two holds of a lock.
+    pub(crate) fn look(
+        &self,
+        eras: u32,
+        settle: impl FnOnce() -> bool,
+        named: impl FnOnce(&[u64]) -> HashSet<u64>,
+        pause: impl Fn(),
+    ) -> Option<(Vec<u64>, Found)> {
         let now = self.era.0.fetch_add(1, Ordering::SeqCst) + 1;
-        settle();
+        if !settle() {
+            return None;
+        }
         // The word of a view's mark, if it is that old.
         let old = |one: &One| {
             let word = (one.mark != 0).then(|| self.place(one.mark).load(Ordering::Relaxed))?;
             ((word as u32).saturating_add(eras.max(1)) <= now).then_some(word)
         };
+        let holds = |since: Instant| self.held.fetch_max(since.elapsed().as_nanos() as u64, Ordering::Relaxed);
+        // (Memory is asked for before a lock is taken, not with one held.)
+        let [made, ended, let_go] = self.counts();
         // The shards one after the other, so that those of one shard lie together.
-        let mut list: Vec<(u64, K, u64)> = Vec::new();
+        let mut list: Vec<(u64, K, u64)> = Vec::with_capacity(made.saturating_sub(ended + let_go).min(1 << 16) as usize);
         for shard in &self.shards {
             let shard = shard.read().unwrap_or_else(|e| e.into_inner());
+            let since = Instant::now();
             for (&wrap, views) in shard.iter().flatten() {
                 list.extend(views.iter().filter(|(_, one)| old(one).is_some()).map(|(&key, one)| (wrap, key, one.id)));
             }
+            drop(shard);
+            holds(since);
         }
         let mut found = Found { old: list.len() as u64, ..Found::default() };
-        let (mut gone, mut marks) = (Vec::new(), Vec::new());
         if list.is_empty() {
-            return (gone, found);
+            return Some((Vec::new(), found));
         }
+        let (mut gone, mut marks) = (Vec::with_capacity(list.len()), Vec::with_capacity(list.len()));
         let named = named(&list.iter().map(|&(_, _, id)| id).collect::<Vec<u64>>());
         for run in list.chunk_by(|a, b| a.0 as usize & (SHARDS - 1) == b.0 as usize & (SHARDS - 1)) {
             for some in run.chunks(AT_ONCE) {
+                pause();
                 let mut shard = self.shard(some[0].0).write().unwrap_or_else(|e| e.into_inner());
+                let since = Instant::now();
                 let Some(shard) = shard.as_mut() else { continue };
                 for (wrap, key, id) in some {
                     // The wrap may have gone meanwhile, and its views with it.
@@ -288,11 +311,17 @@ impl<K: Copy + Eq + Hash, const MARKS: usize> Views<K, MARKS> {
                         }
                     }
                 }
+                holds(since);
             }
         }
         self.give_back(marks.into_iter());
         self.let_go.fetch_add(gone.len() as u64, Ordering::Relaxed);
-        (gone, found)
+        Some((gone, found))
+    }
+
+    /// The longest that a look has held a lock since this was last asked.
+    pub(crate) fn held(&self) -> Duration {
+        Duration::from_nanos(self.held.swap(0, Ordering::Relaxed))
     }
 
     /// Made, gone with their wrap and let go, since the start.
@@ -318,9 +347,9 @@ impl Looks {
         self.last = found;
     }
 
-    /// The line once a minute: `counts` as [`Views::counts`] has them now and had them at the last line. `goes`: views are
-    /// let go in this run.
-    pub(crate) fn line(&self, goes: bool, counts: [u64; 3], before: [u64; 3]) -> String {
+    /// The line once a minute: `counts` as [`Views::counts`] has them now and had them at the last line, `held` what
+    /// [`Views::held`] says. `goes`: views are let go in this run.
+    pub(crate) fn line(&self, goes: bool, counts: [u64; 3], before: [u64; 3], held: Duration) -> String {
         let [made, ended, let_go] = counts;
         let since: [u64; 3] = std::array::from_fn(|k| counts[k].saturating_sub(before[k]));
         let stand = made.saturating_sub(ended + let_go);
@@ -330,11 +359,12 @@ impl Looks {
         }
         let Found { old, named, waiting } = self.last;
         format!(
-            "{head}, {} let go ({let_go} since the start); {} looks, the longest {:.1} ms; at the last one {old} had not been asked for in a while, \
-             {named} of them still shown by a heap slot, {waiting} to be looked for once more",
+            "{head}, {} let go ({let_go} since the start); {} looks, the longest {:.1} ms with no lock held for more than {:.2}; at the last one \
+             {old} had not been asked for in a while, {named} of them still shown by a heap slot, {waiting} to be looked for once more",
             since[2],
             self.n,
             self.longest.as_secs_f64() * 1e3,
+            held.as_secs_f64() * 1e3,
         )
     }
 }

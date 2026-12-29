@@ -3128,7 +3128,13 @@ pub(crate) fn watch_entries(fine: &dyn Fn(u64) -> bool) -> u64 {
 /// (`texture_entry_of`), and is not looked at again while its record stays the same. A slot that is given another view while
 /// this looks is one of the two; whoever gives it one has asked for the texture in that frame.
 pub(crate) fn named_views(ids: &[u64]) -> HashSet<u64> {
-    let mut named = HashSet::new();
+    named_views_by(ids, |read| read())
+}
+
+/// [`named_views`], for a thread that wants to run the long part in another way than the rest: `run` is to call what it is
+/// given, once, which reads the heaps for some ms, holds no lock and asks for no memory.
+fn named_views_by(ids: &[u64], run: impl FnOnce(&mut dyn FnMut())) -> HashSet<u64> {
+    let mut named = HashSet::with_capacity(ids.len());
     if ids.is_empty() {
         return named;
     }
@@ -3142,15 +3148,17 @@ pub(crate) fn named_views(ids: &[u64]) -> HashSet<u64> {
         .unwrap_or_else(|e| e.into_inner())
         .as_ref()
         .map_or_else(Vec::new, |live| live.values().filter_map(Weak::upgrade).collect());
-    for heap in live.iter().filter(|h| !h.sampler) {
-        for i in 0..heap.count as usize {
-            // SAFETY: the heap has `count` entries as long as it lives; an id is one aligned word.
-            let view = unsafe { (*std::ptr::addr_of!((*heap.entries.add(i)).view).cast::<AtomicU64>()).load(Ordering::Acquire) };
-            if ids.has(view) {
-                named.insert(view);
+    run(&mut || {
+        for heap in live.iter().filter(|h| !h.sampler) {
+            for i in 0..heap.count as usize {
+                // SAFETY: the heap has `count` entries as long as it lives; an id is one aligned word.
+                let view = unsafe { (*std::ptr::addr_of!((*heap.entries.add(i)).view).cast::<AtomicU64>()).load(Ordering::Acquire) };
+                if ids.has(view) {
+                    named.insert(view);
+                }
             }
         }
-    }
+    });
     named
 }
 

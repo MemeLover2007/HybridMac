@@ -473,6 +473,43 @@ fn first(group: Group, step: Step, visit: u32) -> bool {
     true
 }
 
+/// How a thread of this layer runs that has time, but now and then holds a lock the title's threads wait for. At the normal
+/// priority the kernel may take its core away with the lock in its hands, for as long as others are ready: then the picture
+/// waits for it all the same. So it runs above the title's threads, level with the submit thread, and goes back to its own
+/// priority for long work that holds no lock ([`Above::aside`]). Whatever the switches say.
+pub(crate) struct Above {
+    /// Its own priority; `None`: it was not to be had, and the thread stays as it is.
+    own: Option<u8>,
+}
+
+impl Above {
+    /// NT's 12, macOS's 49 ([`BUILT_IN`] has the submit thread there).
+    const PRIORITY: u8 = 12;
+
+    /// The calling thread runs above the title's from here on. It is a thread of this layer, and stays one of these.
+    pub(crate) fn enter() -> Above {
+        #[cfg(windows)]
+        let own = nt::current().filter(|_| nt::set_current(Self::PRIORITY) >= 0);
+        #[cfg(not(windows))]
+        let own = None;
+        Above { own }
+    }
+
+    /// `work` at the thread's own priority. It holds no lock that others wait for.
+    pub(crate) fn aside<R>(&self, work: impl FnOnce() -> R) -> R {
+        let turn = |priority: Option<u8>| {
+            #[cfg(windows)]
+            priority.map(nt::set_current);
+            #[cfg(not(windows))]
+            let _ = priority;
+        };
+        turn(self.own);
+        let done = work();
+        turn(self.own.map(|_| Self::PRIORITY));
+        done
+    }
+}
+
 /// The two calls, on the calling thread.
 #[cfg(windows)]
 mod nt {
@@ -684,6 +721,22 @@ mod tests {
             assert_eq!(nt::current(), Some(14), "not the title's queue thread");
             set(Group::Storage, priority(5));
             assert_eq!(nt::current(), Some(5));
+        })
+        .join()
+        .unwrap();
+    }
+
+    /// Under Wine: above the title's threads, whatever the switches say, and at its own priority for long work.
+    #[cfg(windows)]
+    #[test]
+    fn a_thread_that_holds_locks_runs_above_but_for_its_long_work() {
+        std::thread::spawn(|| {
+            assert_eq!(nt::current(), Some(NORMAL));
+            let above = Above::enter();
+            assert_eq!(nt::current(), Some(12));
+            assert!(mac(12) > mac(JOBS) && mac(12) < mac(CRITICAL));
+            assert_eq!(above.aside(nt::current), Some(NORMAL));
+            assert_eq!(nt::current(), Some(12));
         })
         .join()
         .unwrap();

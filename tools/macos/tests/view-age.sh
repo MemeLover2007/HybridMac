@@ -23,8 +23,12 @@ has 'let fine = RELEASES_ALONE.load(Ordering::Relaxed);' < "$gpu/descriptor/agin
 has '    meta.mark = mark;' < "$gpu/descriptor/metal.rs"
 [ "$(grep -c 'mark: meta.mark' "$gpu/descriptor/metal.rs")" = 1 ] || { echo "an entry is kept without its mark"; exit 1; }
 # The look waits for whoever is writing a slot, and asks the heaps and the entries still to be written.
-has 'TYPED.look(pace.eras, || crate::metal::memory::BUILDING.settle(), super::named_views);' < "$gpu/descriptor/aging.rs"
-part '^pub(crate) fn named_views(' "$gpu/descriptor/metal.rs" | has 'LATE.lock()'
+has '        || crate::metal::memory::BUILDING.settle(PATIENCE),' < "$gpu/descriptor/aging.rs"
+has '        |ids| super::named_views_by(ids, |read| above.aside(read)),' < "$gpu/descriptor/aging.rs"
+part '^fn named_views_by(' "$gpu/descriptor/metal.rs" | has 'LATE.lock()'
+# Nobody waits for it: it asks whether a lane is free and never waits in one, and it is not put aside with a lock in its hands.
+part '^    fn settle_lanes(' "$gpu/metal/gate.rs" | has 'try_write()'
+has '    let above = pace.map(|_| Above::enter());' < "$gpu/descriptor/aging.rs"
 # What goes waits until the GPU is through with what was submitted.
 has 'crate::metal::memory::bury_view(view)' < "$gpu/descriptor/aging.rs"
 echo "view-age: fine"

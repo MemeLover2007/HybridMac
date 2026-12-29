@@ -25,18 +25,29 @@ fn make<const MARKS: usize>(views: &Views<u64, MARKS>, wrap: u64, n: u64) -> u32
 
 const ERAS: u32 = 4;
 
+impl<const MARKS: usize> Views<u64, MARKS> {
+    /// A look for which nobody has to be waited for too long, and with nobody there to let in between.
+    fn looks(&self, eras: u32, settle: impl FnOnce(), named: impl FnOnce(&[u64]) -> HashSet<u64>) -> (Vec<u64>, Found) {
+        let settle = || {
+            settle();
+            true
+        };
+        self.look(eras, settle, named, || {}).expect("a look")
+    }
+}
+
 #[test]
 fn a_view_goes_at_the_second_look_that_finds_it_unasked_and_unnamed() {
     let views = Few::new();
     make(&views, 3, 7);
     for _ in 0..ERAS - 1 {
-        assert_eq!(views.look(ERAS, || {}, none), (vec![], Found::default()), "asked for a moment ago");
+        assert_eq!(views.looks(ERAS, || {}, none), (vec![], Found::default()), "asked for a moment ago");
     }
-    assert_eq!(views.look(ERAS, || {}, none), (vec![], Found { old: 1, named: 0, waiting: 1 }), "the first look only notes it");
+    assert_eq!(views.looks(ERAS, || {}, none), (vec![], Found { old: 1, named: 0, waiting: 1 }), "the first look only notes it");
     assert_eq!(views.ask(3, &8), None);
-    assert_eq!(views.look(ERAS, || {}, none), (vec![1007], Found { old: 1, named: 0, waiting: 0 }));
+    assert_eq!(views.looks(ERAS, || {}, none), (vec![1007], Found { old: 1, named: 0, waiting: 0 }));
     assert_eq!((views.ask(3, &7), views.counts()), (None, [1, 0, 1]));
-    assert_eq!(views.look(ERAS, || {}, none), (vec![], Found::default()));
+    assert_eq!(views.looks(ERAS, || {}, none), (vec![], Found::default()));
     assert!(views.shards.iter().all(|s| s.read().unwrap().as_ref().is_none_or(HashMap::is_empty)), "and its wrap's table with it");
 }
 
@@ -46,7 +57,7 @@ fn a_view_that_is_asked_for_now_and_then_stays() {
     make(&views, 3, 7);
     for _ in 0..20 {
         for _ in 0..ERAS {
-            assert_eq!(views.look(ERAS, || {}, none).0, vec![]);
+            assert_eq!(views.looks(ERAS, || {}, none).0, vec![]);
         }
         assert_eq!(views.ask(3, &7).map(|(id, _)| id), Some(7));
     }
@@ -58,13 +69,13 @@ fn the_first_look_does_not_count_once_it_was_asked_for_again() {
     let views = Few::new();
     make(&views, 3, 7);
     for _ in 0..ERAS {
-        views.look(ERAS, || {}, none);
+        views.looks(ERAS, || {}, none);
     }
     views.ask(3, &7).unwrap();
     for _ in 0..ERAS {
-        assert_eq!(views.look(ERAS, || {}, none).0, vec![]);
+        assert_eq!(views.looks(ERAS, || {}, none).0, vec![]);
     }
-    assert_eq!(views.look(ERAS, || {}, none).0, vec![1007]);
+    assert_eq!(views.looks(ERAS, || {}, none).0, vec![1007]);
 }
 
 #[test]
@@ -73,12 +84,12 @@ fn a_view_that_an_entry_names_stays_however_long_nobody_asks() {
     make(&views, 3, 7);
     make(&views, 3, 8);
     for k in 0..50 {
-        let (gone, found) = views.look(ERAS, || {}, these(&[7]));
+        let (gone, found) = views.looks(ERAS, || {}, these(&[7]));
         assert_eq!(gone, if k == ERAS { vec![1008] } else { vec![] });
         assert!(k < ERAS || found.named == 1);
     }
-    assert_eq!(views.look(ERAS, || {}, none).0, vec![], "its last name went a moment ago: a list may still have it");
-    assert_eq!(views.look(ERAS, || {}, none).0, vec![1007]);
+    assert_eq!(views.looks(ERAS, || {}, none).0, vec![], "its last name went a moment ago: a list may still have it");
+    assert_eq!(views.looks(ERAS, || {}, none).0, vec![1007]);
 }
 
 /// The name was on its way through the GPU at one look and stands in an entry at the next: that takes the first look back.
@@ -87,11 +98,11 @@ fn an_entry_that_names_it_at_the_second_look_takes_the_first_back() {
     let views = Few::new();
     make(&views, 3, 7);
     for _ in 0..ERAS {
-        views.look(ERAS, || {}, none);
+        views.looks(ERAS, || {}, none);
     }
-    assert_eq!(views.look(ERAS, || {}, these(&[7])).0, vec![]);
-    assert_eq!(views.look(ERAS, || {}, none).0, vec![]);
-    assert_eq!(views.look(ERAS, || {}, none).0, vec![1007]);
+    assert_eq!(views.looks(ERAS, || {}, these(&[7])).0, vec![]);
+    assert_eq!(views.looks(ERAS, || {}, none).0, vec![]);
+    assert_eq!(views.looks(ERAS, || {}, none).0, vec![1007]);
 }
 
 /// While the heaps are looked at a thread asks for it, and writes a slot the look has passed.
@@ -100,14 +111,14 @@ fn a_view_asked_for_during_the_look_stays() {
     let views = Few::new();
     make(&views, 3, 7);
     for _ in 0..ERAS {
-        views.look(ERAS, || {}, none);
+        views.looks(ERAS, || {}, none);
     }
     let asks = |ids: &[u64]| {
         assert_eq!(ids, [7]);
         assert_eq!(views.ask(3, &7).map(|(id, _)| id), Some(7));
         HashSet::new()
     };
-    assert_eq!(views.look(ERAS, || {}, asks).0, vec![]);
+    assert_eq!(views.looks(ERAS, || {}, asks).0, vec![]);
     assert_eq!(views.ask(3, &7).map(|(id, _)| id), Some(7));
 }
 
@@ -122,7 +133,7 @@ fn a_new_era_then_the_waiting_then_the_look() {
         note("look");
         HashSet::new()
     };
-    views.look(1, || note("wait"), look);
+    views.looks(1, || note("wait"), look);
     assert_eq!(*order.lock().unwrap(), [("wait", 2), ("look", 2)]);
 }
 
@@ -134,11 +145,11 @@ fn what_was_kept_of_a_view_holds_it_and_does_not_find_the_next_one() {
     let views = Views::<u64, 2>::new();
     let mark = make(&views, 3, 7);
     for _ in 0..3 * ERAS {
-        views.look(ERAS, || {}, none);
+        views.looks(ERAS, || {}, none);
         assert!(views.again(mark), "wanted from what was kept in every era");
     }
     for _ in 0..ERAS + 1 {
-        views.look(ERAS, || {}, none);
+        views.looks(ERAS, || {}, none);
     }
     assert_eq!(views.counts(), [1, 0, 1]);
     assert!(!views.again(mark));
@@ -155,13 +166,13 @@ fn a_view_kept_and_wanted_during_the_look_stays() {
     let views = Few::new();
     let mark = make(&views, 3, 7);
     for _ in 0..ERAS {
-        views.look(ERAS, || {}, none);
+        views.looks(ERAS, || {}, none);
     }
     let asks = |_: &[u64]| {
         assert!(views.again(mark));
         HashSet::new()
     };
-    assert_eq!(views.look(ERAS, || {}, asks).0, vec![]);
+    assert_eq!(views.looks(ERAS, || {}, asks).0, vec![]);
     assert!(views.again(mark));
 }
 
@@ -171,7 +182,7 @@ fn a_mark_is_not_taken_from_who_was_told_that_it_stands() {
     let views = Few::new();
     let mark = make(&views, 3, 7);
     let word = views.place(mark).load(Ordering::Relaxed);
-    views.look(ERAS, || {}, none);
+    views.looks(ERAS, || {}, none);
     assert!(views.again(mark));
     assert!(!views.take_away(mark, word) && views.again(mark));
     let word = views.place(mark).load(Ordering::Relaxed);
@@ -186,7 +197,7 @@ fn a_view_without_a_mark_never_goes_by_age() {
     assert_eq!(marks.iter().filter(|&&m| m == 0).count(), 80 - 63);
     let mut gone = Vec::new();
     for _ in 0..3 * ERAS {
-        gone.extend(views.look(ERAS, || {}, none).0);
+        gone.extend(views.looks(ERAS, || {}, none).0);
     }
     gone.sort_unstable();
     assert_eq!(gone, (1000..1063).collect::<Vec<u64>>());
@@ -201,7 +212,7 @@ fn a_view_without_a_mark_never_goes_by_age() {
 fn a_late_note_does_not_undo_a_newer_one() {
     let views = Few::new();
     let mark = make(&views, 3, 7);
-    views.look(ERAS, || {}, none);
+    views.looks(ERAS, || {}, none);
     assert!(views.again(mark));
     let word = views.place(mark).load(Ordering::Relaxed);
     assert_eq!(word as u32, 2);
@@ -223,9 +234,9 @@ fn a_wrap_takes_its_views_with_it_and_no_others() {
     assert_eq!(views.counts(), [4, 2, 0]);
     // It goes while the heaps are looked at: nothing goes twice.
     for _ in 0..ERAS {
-        views.look(ERAS, || {}, none);
+        views.looks(ERAS, || {}, none);
     }
-    let (gone, _) = views.look(ERAS, || {}, |_| {
+    let (gone, _) = views.looks(ERAS, || {}, |_| {
         assert_eq!(views.wrap_gone(19), [1003]);
         HashSet::new()
     });
@@ -241,11 +252,53 @@ fn many_views_of_many_wraps_go_each_once() {
     let kept: Vec<u64> = (0..5000).filter(|n| n % 7 == 0).collect();
     let mut gone = Vec::new();
     for _ in 0..ERAS + 3 {
-        gone.extend(views.look(ERAS, || {}, these(&kept)).0);
+        gone.extend(views.looks(ERAS, || {}, these(&kept)).0);
     }
     gone.sort_unstable();
     assert_eq!(gone, (0..5000).filter(|n| n % 7 != 0).map(|n| n + 1000).collect::<Vec<u64>>());
     assert!((0..5000).all(|n| views.ask(n % 37, &n).is_some() == (n % 7 == 0)));
+}
+
+/// A slot writer stays inside for too long: this look is none. Nothing is looked for, nothing goes, and the next one is as good.
+#[test]
+fn a_look_that_waited_in_vain_lets_nothing_go() {
+    let views = Few::new();
+    make(&views, 3, 7);
+    for _ in 0..ERAS {
+        views.looks(ERAS, || {}, none);
+    }
+    views.held();
+    for _ in 0..3 {
+        assert_eq!(views.look(ERAS, || false, |_| panic!("the heaps are looked at"), || panic!("a lock is taken")), None);
+        assert_eq!((views.counts(), views.held()), ([1, 0, 0], Duration::ZERO));
+    }
+    assert_eq!(views.looks(ERAS, || {}, none), (vec![1007], Found { old: 1, named: 0, waiting: 0 }));
+}
+
+/// Whoever makes a view while many go gets the lock after a few of them, and what it wants meanwhile stays.
+#[test]
+fn between_a_few_views_the_others_come_in() {
+    let views = Views::<u64, 4096>::new();
+    let (wrap, all) = (3, 1000);
+    let marks: Vec<u32> = (0..all).map(|n| make(&views, wrap, n)).collect();
+    for _ in 0..ERAS {
+        views.looks(ERAS, || {}, none);
+    }
+    let left = |views: &Views<u64, 4096>| views.shard(wrap).try_write().expect("no lock is held in a pause").as_ref().unwrap()[&wrap].len();
+    let (before, wanted) = (std::cell::Cell::new(all as usize), std::cell::RefCell::new(HashSet::new()));
+    let pause = || {
+        let now = left(&views);
+        assert!(before.get() - now <= 64, "{} went in one hold", before.get() - now);
+        // One of those still there, from what a thread has kept of it.
+        let one = (0..all).find(|n| !wanted.borrow().contains(n) && views.again(marks[*n as usize])).unwrap();
+        wanted.borrow_mut().insert(one);
+        before.set(now);
+    };
+    let (gone, _) = views.look(ERAS, || true, none, pause).unwrap();
+    let wanted = wanted.into_inner();
+    assert!(wanted.len() as u64 > all / 100 && gone.len() as u64 == all - wanted.len() as u64, "{} pauses, {} gone", wanted.len(), gone.len());
+    assert!(gone.iter().all(|n| !wanted.contains(&(n - 1000))));
+    assert!(views.held() > Duration::ZERO && views.held() == Duration::ZERO, "told once");
 }
 
 #[test]
@@ -290,13 +343,14 @@ fn the_line_says_what_stands_and_what_went() {
     let mut looks = Looks::default();
     looks.add(Duration::from_micros(7300), Found { old: 9, named: 8, waiting: 1 });
     looks.add(Duration::from_micros(2100), Found { old: 5000, named: 3000, waiting: 1200 });
-    let line = looks.line(true, [90_000, 10_000, 50_000], [80_000, 9_000, 42_000]);
+    let line = looks.line(true, [90_000, 10_000, 50_000], [80_000, 9_000, 42_000], Duration::from_micros(41));
     assert_eq!(
         line,
         "metal buffer views: 30000 stand; since the last line 10000 made, 1000 gone with their memory, 8000 let go (50000 since the start); 2 looks, \
-         the longest 7.3 ms; at the last one 5000 had not been asked for in a while, 3000 of them still shown by a heap slot, 1200 to be looked for once more"
+         the longest 7.3 ms with no lock held for more than 0.04; at the last one 5000 had not been asked for in a while, 3000 of them still shown by a \
+         heap slot, 1200 to be looked for once more"
     );
-    let line = Looks::default().line(false, [90_000, 10_000, 0], [80_000, 9_000, 0]);
+    let line = Looks::default().line(false, [90_000, 10_000, 0], [80_000, 9_000, 0], Duration::ZERO);
     assert_eq!(line, "metal buffer views: 80000 stand; since the last line 10000 made, 1000 gone with their memory, none let go (WINMAC_METAL_VIEW_AGE)");
 }
 
@@ -415,7 +469,7 @@ fn no_slot_ever_names_a_view_that_went() {
                 play.stands(id);
                 play.slots[slot].store(id, Ordering::Release);
             }
-            let (gone, _) = play.views.look(2, || play.settle(), |ids| play.named(ids));
+            let (gone, _) = play.views.looks(2, || play.settle(), |ids| play.named(ids));
             looks += 1;
             let_go += gone.len();
             for id in &gone {

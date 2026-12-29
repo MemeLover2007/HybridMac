@@ -15,7 +15,8 @@
 //! - in work the GPU has: `crate::metal::memory::bury`.
 
 use crate::metal::Handle;
-use crate::view_age::{Looks, Pace, Views};
+use crate::thread_class::Above;
+use crate::view_age::{Found, Looks, Pace, Views};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
@@ -34,6 +35,8 @@ const TICK: Duration = Duration::from_secs(1);
 const LINE: Duration = Duration::from_secs(60);
 /// Views given up for release a frame: each takes the thread that releases them a microsecond or two.
 const A_FRAME: usize = 64;
+/// How long a slot writer is waited for before a look is given up. One of them is not inside for more than a few ms.
+const PATIENCE: Duration = Duration::from_secs(1);
 
 /// A view was made: starts the thread, once.
 pub(super) fn begin() {
@@ -63,23 +66,36 @@ fn run() {
             pace.every.as_secs() * u64::from(pace.eras)
         );
     }
+    let above = pace.map(|_| Above::enter());
     let mut era = (Instant::now(), crate::frame::current(), TYPED.counts()[0]);
     let (mut looks, mut said, mut before) = (Looks::default(), Instant::now(), TYPED.counts());
     loop {
         std::thread::sleep(TICK);
         let (now, frame, made) = (Instant::now(), crate::frame::current(), TYPED.counts()[0]);
-        if let Some(pace) = pace.filter(|p| p.over(now - era.0, frame.saturating_sub(era.1), made - era.2)) {
+        if let Some((pace, above)) = pace.zip(above.as_ref()).filter(|(p, _)| p.over(now - era.0, frame.saturating_sub(era.1), made - era.2)) {
             era = (now, frame, made);
-            let (gone, found) = TYPED.look(pace.eras, || crate::metal::memory::BUILDING.settle(), super::named_views);
-            looks.add(now.elapsed(), found);
-            release(&gone);
+            if let Some((gone, found)) = look(pace.eras, above) {
+                looks.add(now.elapsed(), found);
+                release(&gone);
+            }
         }
         if said.elapsed() >= LINE {
             let counts = TYPED.counts();
-            tracing::info!("{}", looks.line(pace.is_some(), counts, before));
+            tracing::info!("{}", looks.line(pace.is_some(), counts, before, TYPED.held()));
             (looks, said, before) = (Looks::default(), Instant::now(), counts);
         }
     }
+}
+
+/// One look at the views. The thread is `above` the title's while it may hold a lock they wait for, and beside them while it
+/// reads the heaps.
+fn look(eras: u32, above: &Above) -> Option<(Vec<Handle>, Found)> {
+    TYPED.look(
+        eras,
+        || crate::metal::memory::BUILDING.settle(PATIENCE),
+        |ids| super::named_views_by(ids, |read| above.aside(read)),
+        || std::thread::sleep(Duration::from_millis(1)),
+    )
 }
 
 /// Gives the views up for release once the GPU has run what is submitted by now, a few each frame.
@@ -169,6 +185,29 @@ mod tests {
             TYPED.wrap_gone(wrap);
         }
         BUFFER_CACHE.with(|c| *c.borrow_mut() = None);
+    }
+
+    /// While a look reads the heaps it holds no lock: that is the long part of it, for which the thread steps back behind the
+    /// title's. It is done once.
+    #[test]
+    fn the_heaps_are_read_with_no_lock_held() {
+        // (Other tests may hold one for a moment.)
+        let free = |what: &dyn Fn() -> bool| {
+            (0..2000).any(|_| {
+                what() || {
+                    std::thread::sleep(Duration::from_millis(1));
+                    false
+                }
+            })
+        };
+        let times = std::cell::Cell::new(0);
+        let read_by = |read: &mut dyn FnMut()| {
+            assert!(free(&|| LATE.try_lock().is_ok()) && free(&|| LIVE.try_lock().is_ok()));
+            read();
+            times.set(times.get() + 1);
+        };
+        assert_eq!((named_views_by(&[0x7777_0000_abcd], read_by), times.get()), (HashSet::new(), 1));
+        assert_eq!(named_views_by(&[], |_| panic!("nothing to look for")), HashSet::new());
     }
 
     /// An entry the GPU has yet to write names its view as one in a slot does.

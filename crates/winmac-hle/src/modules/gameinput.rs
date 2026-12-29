@@ -454,12 +454,13 @@ impl Driving {
         let (was, own) = (self.on(), self.own);
         let (switched, pressed) = (switch && !self.held, out && !self.out);
         (self.held, self.out) = (switch, out);
-        // In a menu that key is another button.
-        let out = out && !self.seat.menu();
+        // What G switched on ends with that key wherever it is pressed: should the title seem to be in a menu while it is
+        // played, W would shoot on foot.
         if out && self.own == Some(true) {
             self.own = None;
         }
-        if out && pressed && self.seat.place() == Place::Wheel {
+        // At the wheel it is another button in a menu, and nobody has got out by it.
+        if out && pressed && self.seat.place() == Place::Wheel && !self.seat.menu() {
             self.left = Some(now);
         }
         if switched && !out {
@@ -4047,21 +4048,26 @@ mod tests {
         }
     }
 
-    /// Where the seat says nothing, G does what it did before, and getting in speaks of it.
+    /// Where the seat says nothing, G does what it did before, and getting in speaks of it. So it is in a title that seems to
+    /// be in a menu all the time while it is played, also after the seat was seen: getting out ends what G switched on.
     #[test]
     fn a_seat_without_an_answer_leaves_the_keys_to_g() {
-        let mut p = Player::new();
-        for look in [Look::Unclear, Look::Away] {
+        for (look, seen) in [(Look::Unclear, false), (Look::Away, false), (Look::Away, true)] {
+            let mut p = Player::new();
+            p.hub.state().told = [true, true, false];
+            if seen {
+                p.holds(WHEEL, 1000, b"");
+                p.holds(look, 1000, b"");
+            }
             assert_eq!(p.holds(look, 20_000, b"W"), [WALKS]);
+            p.holds(look, 8, b"F");
+            assert_eq!(p.told().0, !seen);
+            p.holds(look, 8, b"G");
+            assert_eq!(p.told(), (true, true, "G or getting out (F) brings the walking keys back"));
+            assert_eq!(p.holds(look, 20_000, b"W"), [GAS]);
+            assert_eq!(p.holds(look, 1000, b"FW"), [(Y, 0.0, 0.0, 1.0)], "{look:?} {seen}");
+            assert_eq!(p.holds(look, 1000, b"W"), [WALKS]);
         }
-        p.hub.state().told = [true, true, false];
-        p.holds(Look::Unclear, 8, b"F");
-        assert_eq!(p.told(), (true, true, ""));
-        p.holds(Look::Unclear, 8, b"G");
-        assert_eq!(p.told().2, "G or getting out (F) brings the walking keys back");
-        assert_eq!(p.holds(Look::Unclear, 20_000, b"W"), [GAS]);
-        assert_eq!(p.holds(Look::Unclear, 1000, b"FW"), [(Y, 0.0, 0.0, 1.0)]);
-        assert_eq!(p.holds(Look::Unclear, 1000, b"W"), [WALKS]);
     }
 
     /// At the wheel for the first time, the one with a key down is told what the keys do: once, and not of G when getting in.

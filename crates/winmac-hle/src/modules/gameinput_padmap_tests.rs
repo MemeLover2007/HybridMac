@@ -1,8 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Tests of `gameinput_padmap.rs`.
 
+use super::super::mac::Mac;
 use super::super::{Hub, Source, Value};
 use super::*;
+use crate::modules::clock_start::tests as process;
+use crate::seat::Look;
 
 const S: u64 = 1_000_000;
 
@@ -288,6 +291,19 @@ fn a_change_while_a_button_is_held_leaves_nothing_hanging() {
     assert_eq!(one.press(RIGHT_SHOULDER), only(RIGHT_SHOULDER));
 }
 
+#[test]
+fn a_controller_that_was_away_has_let_go_of_everything() {
+    let mut one = One::new(Kind::DualSense, "dualsense.both.R2=B");
+    assert_eq!(one.turn(PadState { buttons: RIGHT_SHOULDER, right_trigger: 0.9, ..PadState::default() }), only(RIGHT_SHOULDER | B));
+    let mut none = [None; PADS];
+    one.map.apply(&[None; PADS], &mut none, 0.0, At::Foot);
+    assert_eq!(none, [None; PADS]);
+    // Back with the same held, after a change: these are presses of now. A trigger between its two limits is not down.
+    one.change("dualsense.both.R1=A\ndualsense.both.R2=X");
+    assert_eq!(one.turn(PadState { buttons: RIGHT_SHOULDER, right_trigger: 0.45, ..PadState::default() }), only(A));
+    assert_eq!(one.pull(0.0, 0.5), only(X));
+}
+
 /// Whatever is changed, held and entered in whatever order: with everything let go nothing is pressed.
 #[test]
 fn nothing_is_ever_left_pressed() {
@@ -547,6 +563,11 @@ fn the_file_comes_changes_breaks_and_goes() {
     assert!(file.news().unwrap().plain());
     folder.write(b"xbox.vibration=50\n");
     assert_eq!(file.news().unwrap().kinds[2].out.vibration, 0.5);
+    // Written twice within one tick of a coarse clock.
+    let time = std::fs::metadata(&folder.0).unwrap().modified().unwrap();
+    folder.write(b"xbox.vibration=100\nxbox.buzz=50\n");
+    std::fs::File::options().write(true).open(&folder.0).unwrap().set_modified(time).unwrap();
+    assert_eq!(file.news().unwrap().kinds[2].out.buzz, 0.5);
     std::fs::remove_file(&folder.0).unwrap();
     assert!(file.news().unwrap().plain());
     // A folder is no file.
@@ -684,6 +705,13 @@ fn what_was_used_last() {
     assert_eq!(poll(rest, 0, b"", rest), Some(Used::Pad));
     let used: Vec<_> = (0..20).map(|_| poll(rest, 0, b"", moves)).collect();
     assert_eq!((used[11], used[13]), (Some(Used::Pad), Some(Used::Keys)));
+    // The other stick and the other trigger are the controller's as well.
+    assert_eq!(poll(PadState { right_y: -0.7, ..rest }, 0, b"", rest), Some(Used::Pad));
+    assert_eq!(poll(rest, 0, b"D", rest), Some(Used::Keys));
+    assert_eq!(poll(PadState { left_trigger: 0.4, ..rest }, 0, b"D", rest), Some(Used::Keys));
+    assert_eq!(poll(PadState { left_trigger: 0.6, ..rest }, 0, b"D", rest), Some(Used::Pad));
+    assert_eq!(poll(rest, 0, b"", rest), Some(Used::Pad));
+    assert_eq!(poll(rest, 0, b"S", rest), Some(Used::Keys));
     // A paddle is a button of the controller.
     assert_eq!(poll(rest, 8, b"", rest), Some(Used::Pad));
     assert_eq!(poll(rest, 0, b"", PadState { right_trigger: 1.0, ..rest }), Some(Used::Keys));
@@ -774,4 +802,178 @@ fn the_title_gets_it_as_it_is_set() {
         hub.poll();
         assert_eq!(title_sees(hub).unwrap(), as_it_is, "one pad: {one_pad}");
     }
+}
+
+/// A host with everything a poll asks for.
+#[derive(Default)]
+struct Room {
+    pad: Option<PadState>,
+    extra: Extra,
+    /// A controller that only the rescue finds, and what it is: nobody knows that before.
+    lost: Option<(PadState, Kind)>,
+    keys: Vec<u8>,
+    mouse: PadState,
+    seat: Option<Look>,
+}
+
+struct Guest(Arc<Mutex<Room>>);
+
+impl Source for Guest {
+    fn pad(&mut self, slot: usize) -> Option<PadState> {
+        lock(&self.0).pad.filter(|_| slot == 0)
+    }
+    fn rescue(&mut self, pads: &mut [Option<PadState>; PADS]) {
+        let mut room = lock(&self.0);
+        if let Some((pad, kind)) = room.lost {
+            pads[0] = pads[0].or(Some(pad));
+            room.extra.kind = Some(kind);
+        }
+    }
+    fn extra(&self, slot: usize) -> Extra {
+        if slot == 0 { lock(&self.0).extra } else { Extra::default() }
+    }
+    fn keys(&mut self) -> Vec<KeyState> {
+        lock(&self.0).keys.iter().map(|&virtual_key| KeyState { virtual_key, ..KeyState::default() }).collect()
+    }
+    fn mouse_pad(&mut self) -> PadState {
+        lock(&self.0).mouse
+    }
+    fn seat(&mut self) -> Option<Look> {
+        lock(&self.0).seat
+    }
+    fn rumble(&mut self, _: usize, _: u16, _: u16) {}
+}
+
+/// The title with one pad and everything around it, polled every 8 ms of a clock that only goes on here.
+struct Game {
+    hub: &'static Hub,
+    room: Arc<Mutex<Room>>,
+}
+
+impl Game {
+    fn new(room: Room) -> Game {
+        super::super::tests::NOW.set(Some(100 * S));
+        let room = Arc::new(Mutex::new(room));
+        Game { hub: Hub::new(Box::new(Guest(room.clone())), true), room }
+    }
+
+    fn go_on(&self, ms: u64) {
+        for _ in 0..ms.div_ceil(8) {
+            super::super::tests::NOW.set(Some(super::super::now() + 8_000));
+            self.hub.poll();
+        }
+    }
+
+    /// `change`, and what the title reads `ms` later.
+    fn after(&self, ms: u64, change: impl FnOnce(&mut Room)) -> PadState {
+        change(&mut lock(&self.room));
+        self.go_on(ms);
+        title_sees(self.hub).unwrap()
+    }
+
+    fn hints(&self) -> PadPrompts {
+        self.hub.state().padmap.prompts.clone()
+    }
+}
+
+/// On foot, at the wheel, beside the driver and in a menu, as the title itself says where the player is.
+#[test]
+fn where_the_player_sits_decides() {
+    let game = Game::new(Room { pad: Some(only(A)), extra: Extra { kind: Some(Kind::Xbox), more: 0 }, seat: Some(Look::Foot), ..Room::default() });
+    game.hub.state().padmap = PadMap::with("xbox.both.R1=X\nxbox.foot.R1=Y\nxbox.car.R1=B\nxbox.car.East=");
+    let press = |look, seen| {
+        game.after(1_000, |room| (room.pad, room.seat) = (Some(only(0)), Some(look)));
+        assert_eq!(game.after(8, |room| room.pad = Some(only(RIGHT_SHOULDER))), only(seen), "{look:?}");
+        assert_eq!(hint(&game.hints(), "b"), Some(if seen == B { "R1" } else { "East" }), "{look:?}");
+    };
+    press(Look::Foot, Y);
+    press(Look::Wheel(Some(1)), B);
+    press(Look::Away, X);
+    press(Look::Wheel(None), B);
+    press(Look::Passenger, Y);
+    press(Look::Cockpit(15), Y);
+    press(Look::Foot, Y);
+}
+
+/// The rescue finds a controller that nobody knew before: its settings count from its first reading on.
+#[test]
+fn a_rescued_controller_has_its_settings_at_once() {
+    let game = Game::new(Room::default());
+    game.hub.state().padmap = PadMap::with("xbox.both.South=B");
+    game.go_on(8);
+    assert_eq!(game.after(8, |room| room.lost = Some((only(A), Kind::Xbox))), only(B));
+}
+
+/// What the hints go by comes from the same poll: controller, keyboard and mouse.
+#[test]
+fn hints_follow_what_is_used_in_the_game() {
+    let game = Game::new(Room { pad: Some(only(A)), extra: Extra { kind: Some(Kind::DualSense), more: 0 }, ..Room::default() });
+    game.hub.state().padmap = PadMap::with("dualsense.both.R1=RT");
+    game.go_on(8);
+    assert_eq!((game.hints().used, game.hints().kind, hint(&game.hints(), "rt")), (Some(Used::Pad), Some(Kind::DualSense), Some("R2")));
+    game.after(8, |room| room.keys = b"W".to_vec());
+    assert_eq!(game.hints().used, Some(Used::Keys));
+    game.after(8, |room| room.pad = Some(only(A | B)));
+    assert_eq!(game.hints().used, Some(Used::Pad));
+    game.after(300, |room| room.mouse = PadState { right_x: 0.5, ..PadState::default() });
+    assert_eq!(game.hints().used, Some(Used::Keys));
+}
+
+/// The whole way from the file, in a process of its own as the file is named once: it counts from the start, a change of it
+/// a second later, and the settings menu (F10) keeps what is held in it from the title.
+#[test]
+fn the_file_counts_from_the_start_and_when_it_changes() {
+    if !process::in_child() {
+        let folder = Folder::new("process");
+        folder.write(b"dualsense.vibration=50\ndualsense.dead.left=0.05\nother.buzz=0\n");
+        let variables = [("WINMAC_PAD_SETTINGS", folder.0.to_str().unwrap()), ("WINMAC_STICK_DEADZONE", "0.15")];
+        process::again("gameinput::padmap::tests::the_file_counts_from_the_start_and_when_it_changes", &variables);
+        return;
+    }
+    let path = PathBuf::from(std::env::var_os("WINMAC_PAD_SETTINGS").unwrap());
+    let change = |text: &str| {
+        let (was, new) = (settings_edition(), path.with_extension("new"));
+        std::fs::write(&new, text).unwrap();
+        std::fs::rename(&new, &path).unwrap();
+        for _ in 0..500 {
+            std::thread::sleep(Duration::from_millis(10));
+            if settings_edition() != was {
+                return;
+            }
+        }
+        panic!("nobody has seen that the file is another one");
+    };
+    assert_eq!((settings_edition(), in_use()), (0, [false; 2]), "nobody has asked yet");
+    drop(settings());
+    assert_eq!((settings_edition(), in_use()), (1, [true, false]));
+    assert_eq!((out(Some(Kind::DualSense)).vibration, out(Some(Kind::Xbox)).vibration), (0.5, 1.0));
+    assert_eq!((out(None).buzz, out(Some(Kind::Other)).buzz, out(Some(Kind::DualSense)).buzz), (0.0, 0.0, 1.0));
+
+    // One stick with a dead zone of its own, the other with the one for all, and both from the same raw reading.
+    let game = Game::new(Room { pad: Some(only(0)), extra: Extra { kind: Some(Kind::DualSense), more: 0 }, ..Room::default() });
+    game.hub.state().mac = Mac::from_env();
+    let seen = game.after(8, |room| room.pad = Some(PadState { left_x: 0.1, right_x: 0.1, right_y: -0.5, ..PadState::default() }));
+    assert_eq!((seen.left_x, seen.left_y), dead_zone(0.1, 0.0, 0.05));
+    assert_eq!((seen.right_x, seen.right_y), dead_zone(0.1, -0.5, 0.15));
+
+    change("dualsense.both.Paddle1=B\ndualsense.both.South=X\n");
+    assert_eq!(in_use(), [true, true]);
+    let held = |room: &mut Room| (room.pad, room.extra.more) = (Some(only(A)), 8);
+    assert_eq!(game.after(8, held), only(B | X));
+
+    // The settings menu opens over what is held, and closes again: nothing of it arrives before it was let go.
+    let menu = path.with_extension("toml");
+    crate::settings::load(menu.clone(), true);
+    assert_eq!(game.after(16, |room| room.keys = vec![0x79]), PadState::default());
+    assert_eq!(game.after(16, |room| room.keys.clear()), PadState::default());
+    game.after(16, |room| room.keys = vec![0x79]);
+    assert_eq!(game.after(16, |room| room.keys.clear()), PadState::default());
+    game.after(8, |room| (room.pad, room.extra.more) = (Some(only(0)), 0));
+    assert_eq!(game.after(8, held), only(B | X));
+    std::fs::remove_file(menu).unwrap();
+
+    change("");
+    assert_eq!(in_use(), [false; 2]);
+    game.after(8, |room| (room.pad, room.extra.more) = (Some(only(0)), 0));
+    assert_eq!(game.after(8, held), only(A));
 }

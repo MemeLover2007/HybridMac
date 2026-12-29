@@ -188,7 +188,7 @@ fn ours_status(target: Target) -> String {
         Target::FrameCounter => String::new(),
         Target::Effect(effect) => match (winmac_gpu::screen_effects::known(effect), winmac_gpu::screen_effects::there(effect)) {
             (false, _) => "Not here: this version of the game has other programs for it.",
-            (true, true) => "As the game draws it.",
+            (true, true) => "On.",
             (true, false) => "Off.",
         }
         .to_owned(),

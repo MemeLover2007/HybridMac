@@ -448,31 +448,13 @@ class Bildformat(unittest.TestCase):
         self.assertEqual((self.fenster(MACBOOK, version='original'), self.ids()), (None, ['aspect']))         # das Original hat seine eigenen Einstellungen
 
     def test_reihenfolge(self):
-        """Zuerst das Format, dann Redstone, denn das gibt es nur bei 16:9. Wer 16:10 waehlt, bekommt den Hinweis darauf nicht, und er wartet"""
+        """Zuerst das Format, dann alles andere, gleich was jemand waehlt"""
         popups.redstone_gezeigt(self.lage.orte).unlink()
         with mock.patch.object(update, 'wartet', return_value=neues(titel=['Neu'])):
             lage = self.mac('Apple M4 Max')
             self.assertEqual(self.ids(lage=lage), ['aspect', 'redstone', 'm5_shaders', 'update'])
-            self.assertEqual(self.ids('--popup', 'aspect', '--button', '16x10', lage=lage), ['m5_shaders', 'update'])
+            self.assertEqual(self.ids('--popup', 'aspect', '--button', '16x10', lage=lage), ['redstone', 'm5_shaders', 'update'])
             self.assertEqual(self.ids('--choice', '{"aspect": "16x9"}', '--save', lage=lage), ['redstone', 'm5_shaders', 'update'])
-
-    def test_wer_redstone_benutzt(self):
-        """erfaehrt vorher, dass es das nur bei 16:9 gibt, und was stattdessen kommt. Alle anderen lesen davon nichts"""
-        for teil in ('src', 'build'):
-            (self.d/'nur-lokal/fsr4'/teil).mkdir(parents=True)
-        lage, satz = self.mac(), 'AMD Redstone only works with 16:9. With any other choice '
-        lage.merker.update(redstone_stand='gut', **{n: '' for n in ('ohne_redstone', 'zwischenbilder', 'groessen', 'fsr4_nur_1080')})
-        p = mock.patch.object(Lage, '_fsr4', return_value=('', False))
-        p.start()
-        self.addCleanup(p.stop)
-        for schirme in ([MACBOOK], [MACBOOK, BREIT]):
-            self.assertEqual([self.fenster(*schirme, lage=lage, frame_generation=x)['shapes']['note'] for x in ('off', 'on', 'redstone')], ['', '', satz+'Apple MetalFX makes the pictures in between.'])
-        self.assertEqual(self.fenster(MACBOOK, lage=lage, frame_generation='redstone', output='4k', inner='1472x828')['shapes']['note'], satz+'there are no pictures in between.')
-        with mock.patch.object(o, 'REDSTONE_FORMATE', ('16x9', '21x9')):         # lernt es eines dazu, steht es von selbst da, und kann es alle, steht nichts mehr da
-            self.assertEqual([self.fenster(*x, lage=lage, frame_generation='redstone')['shapes']['note'].split('.')[0] for x in ([MACBOOK], [MACBOOK, BREIT])],
-                             ['AMD Redstone only works with 16:9', 'AMD Redstone only works with 16:9 or 21:9'])
-        with mock.patch.object(o, 'REDSTONE_FORMATE', (*o.FORMATE,)):
-            self.assertEqual(self.fenster(MACBOOK, BREIT, lage=lage, frame_generation='redstone')['shapes']['note'], '')
 
 
 class Native(unittest.TestCase):

@@ -101,7 +101,7 @@ def zwischenbilder(wahl, lage):
     art = wahl['frame_generation']
     e = dict(WINMAC_METALFX_FG=str(int(art == 'on')), WINMAC_METALFX_FG_CLEAN='1')
     e.update({k+'_EXPLICIT': '1' for k in e})
-    if lage.redstone and o.redstone_format(wahl):       # in einem anderen Format soll es auch F10 nicht einschalten
+    if lage.redstone:
         e.update(WINMAC_REDSTONE_FG=str(int(art == 'redstone')), WINMAC_REDSTONE_ROOT=str(lage.redstone))
     return e
 
@@ -785,8 +785,8 @@ def pruefen(e, konsole, gewollt='off'):
     muss(e.get('WINMAC_FRAME_HZ_SHOWN', 'max') in [w.id for w in o.NACH_ID['frame_rate_shown'].werte], 'There is no such limit with frame generation.')
     muss('WINMAC_HDR' not in e or gewollt == 'off' or e.get('WINMAC_HDR_FG') == '1', 'Generated frames do not go with HDR.')
     aus = tuple(map(int, e['WINMAC_OUTPUT'].split('x')))
-    muss(gewollt != 'redstone' or e.get('WINMAC_FSR4') == '412' and o.redstone_format(form) and aus in [p for _, p in o.format_von(form).ausgabe.values()] and o.paar(aus, (b, h)) and
-         e.get('WINMAC_REDSTONE_ROOT', '').startswith('/'), 'AMD Redstone only goes with FSR 4, and at 1080p, 1440p or 4K.')
+    muss(gewollt != 'redstone' or e.get('WINMAC_FSR4') == '412' and aus in [p for _, p in o.format_von(form).ausgabe.values()] and o.paar(aus, (b, h)) and
+         e.get('WINMAC_REDSTONE_ROOT', '').startswith('/'), 'AMD Redstone only goes with FSR 4, and only at the output sizes HybridMac knows.')
     fremd = sorted(k for k in e if k.startswith(('WINMAC_OFFSCREEN', 'WINMAC_CODEX_', 'WINMAC_LOCAL_REPLAY', 'DYLD_', 'MTL_CAPTURE',
                                                  'METAL_CAPTURE')) or k in ('WINMAC_KEYS', 'WINMAC_PAD_SCRIPT', 'WINMAC_M4_PROF_TARGETS'))
     muss(not fremd, 'A capture or replay mode is switched on: '+', '.join(fremd))

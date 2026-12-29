@@ -38,9 +38,8 @@ FORMATE = {
 NUR_16_9 = {'2560x1440': '1920x1080', 'game': '1280x720'}
 NORMAL = '16x9'                  # so zeigt das Spiel sein Bild von sich aus, und ohne eine andere Wahl bekommt es keinen Schalter dafuer
 AUSGABE = {stufe: pixel for stufe, (_, pixel) in FORMATE[NORMAL].ausgabe.items()}
-REDSTONE_FORMATE = (NORMAL,)     # AMD Redstone kennt nur diese drei Ausgaben (tools/macos/redstone/layout.py, DISPLAYS). Lernt es andere, genuegt es, ihr Format hier dazuzuschreiben
 ZWISCHEN = {'4k': '1440p'}       # ueber diese Ausgabe geht, was fuer 4K zu klein ist (skaliert_auf)
-REDSTONE_GEFAHREN = {('1080p', '1280x720')}     # nur so lief AMD Redstone im Spiel, darum empfehlen wir es nur dort. Rechnen kann es jede Ausgabe aus jeder Groesse, die hier steht
+REDSTONE_GEFAHREN = {('1080p', '1280x720')}     # nur so spielte jemand mit AMD Redstone, und nur in 16:9, darum empfehlen wir es nur dort. Rechnen kann es jede Ausgabe, die oben steht, und welche der Plan auf diesem Mac kennt, weiss lage.py
 REDSTONE_ZEIT = {'1080p': '2.0', '1440p': '3.2', '4k': '6.5'}      # ms je gemachtem Bild, gemessen am 28.12.2026 auf einem M5 Pro mit gemalten Bildern, ohne Spiel
 ALTE_PAARE = {('1080p', '1280x720'), ('1440p', '1472x828')}      # laufen Schalter fuer Schalter wie in unseren Fahrten, alle anderen ueber WINMAC_RENDER_AT
 ALTES_PAAR_S = {('1080p', '1280x720')}     # dasselbe fuer Series S: Dort ist es die Groesse, die das Spiel selbst nimmt
@@ -468,11 +467,6 @@ def echte_bilder(wahl):
     return min(grenzen, default=None)
 
 
-def redstone_format(wahl):
-    """Kann AMD Redstone Zwischenbilder in diesem Format machen? Die eine Stelle, an der das steht (REDSTONE_FORMATE)."""
-    return wahl.get('aspect', NORMAL) in REDSTONE_FORMATE
-
-
 # Zwischenbilder entstehen aus Tiefe und Bewegung. Die gibt das Spiel nur einem Skalierer von uns (fidelityfx/spatial.rs)
 EIGENER_SKALIERER = 'Otherwise the game uses its own upscaler, and frame generation gets no motion to work with.'
 
@@ -487,8 +481,6 @@ def sperre(name, wert, wahl, lage=None):
             return 'At 1080p the game chooses 1280 × 720 anyway.'
         if wert != 'game' and not paar(ausgabe(wahl, skaliert_auf(dict(wahl, inner=wert))), format_von(wahl).innen[wert]):
             return 'Larger than the output.'
-    if (name, wert) == ('frame_generation', 'redstone') and not redstone_format(wahl):      # vor allem anderen: Wer die Dateien dafuer erst holte, haette nichts davon
-        return 'Only with %s.' % ' or '.join(FORMATE[k].name for k in REDSTONE_FORMATE)
     hier = lage.sperre(name, wert, wahl) if lage else ''
     if name == 'frame_generation' and wert != 'off' and not hier:
         if wert == 'redstone' and wahl['fsr4'] != 'on':
@@ -587,7 +579,7 @@ NIE_SO_GESPIELT = 'Nobody has played with it at this size yet.'
 
 
 def redstone_gefahren(wahl):
-    return (wahl['output'], wahl['inner']) in REDSTONE_GEFAHREN
+    return normal(wahl) and (wahl['output'], wahl['inner']) in REDSTONE_GEFAHREN
 
 
 def stand(name, wert, wahl, lage=None):
@@ -648,14 +640,14 @@ def stand(name, wert, wahl, lage=None):
     if name in WEICH and wert == 'off':
         return UNTESTED, 'Nobody has played with it yet.'
     if (name, wert) == ('frame_generation', 'redstone'):
-        laenger = lage.redstone_laenger(skaliert_auf(wahl)) if lage is not None else ''
+        laenger = lage.redstone_laenger(skaliert_auf(wahl), normal(wahl)) if lage is not None else ''
         neu = '' if redstone_gefahren(wahl) else NIE_SO_GESPIELT
-        if neu and not laenger and wahl['output'] != '1080p':
+        if neu and not laenger and wahl['output'] != '1080p' and normal(wahl):        # gemessen sind nur die Ausgaben von 16:9
             neu += ' On an M5 Pro each made picture takes the graphics chip %s ms here, and %s ms at 1080p.' % (REDSTONE_ZEIT[skaliert_auf(wahl)], REDSTONE_ZEIT['1080p'])
         if laenger or neu:
             return UNTESTED, ' '.join(x for x in (laenger, neu) if x)
     if name == 'frame_generation' and wert != 'off':
-        rat = lage.metalfx_kostet(wahl['output'] if normal(wahl) else wahl['aspect']) if lage is not None else ''      # gemessen ist es bei 1080p
+        rat = lage.metalfx_kostet(wahl['output'], normal(wahl)) if lage is not None else ''
         neu = NIE_SO_GESPIELT if neue_groesse(wahl) else 'It was only driven with a frame rate of 30.' if wahl['frame_rate'] != '30' else ''
         return UNTESTED if neu else TESTED, ' '.join(x for x in (rat, neu) if x)
     if name == 'frame_rate_shown' and wert != 'max':

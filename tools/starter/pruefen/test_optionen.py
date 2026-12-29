@@ -812,34 +812,45 @@ class Bildformat(unittest.TestCase):
             z = fenster.aufbauen(lage, dict(o.STANDARD, aspect=k))
             self.assertEqual(({p['label'] for p in z['profiles']}, {p['tested'] for p in z['profiles']}, z['profile']), ({'Not tested yet with '+o.FORMATE[k].name}, {False}, 'standard'))
 
-    def test_redstone_kennt_nur_16_9(self):
-        """Die Regel steht an einer Stelle, und sie stimmt mit dem ueberein, was Redstone kann. Der Wunsch bleibt: Zurueck bei 16:9 ist es wieder da"""
-        spec = importlib.util.spec_from_file_location('redstone_layout', HIER.parents[1]/'macos/redstone/layout.py')
-        layout = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(layout)
-        for k, f in o.FORMATE.items():      # von jedem Format alle Ausgaben oder keine
-            self.assertEqual({p for _, p in f.ausgabe.values()} & {*layout.DISPLAYS}, {p for _, p in f.ausgabe.values() if k in o.REDSTONE_FORMATE},
-                             'layout.py knows other sizes now, or the sizes of %s changed: FORMATE and REDSTONE_FORMATE in optionen.py' % k)
+    def test_redstone_in_den_anderen_formaten(self):
+        """AMD Redstone geht auch dort: Der Wunsch gilt, die Bruecke bekommt den Ordner, und ob es die Groesse gibt, sagt der Plan auf diesem Mac. Kennt er sie nicht, gilt MetalFX, und
+        der Grund steht dabei. Von selbst geht es dort nicht an"""
         with tempfile.TemporaryDirectory() as d:
-            lage, wunsch = self.mac(ordner=redstone_ordner(Path(d))), dict(o.STANDARD, frame_generation='redstone')
-            self.assertEqual((o.angepasst(wunsch, lage)[0]['frame_generation'], 'WINMAC_REDSTONE_ROOT' in u.bauen(wunsch, lage)[0]), ('redstone', True))
-            for k in ('16x10', '21x9'):
-                z = fenster.aufbauen(lage, dict(wunsch, aspect=k))
-                self.assertEqual((z['wish']['frame_generation'], z['choice']['frame_generation']), ('redstone', 'on'))
-                self.assertIn('Frame generation: Apple MetalFX. Only with 16:9.', z['notes'])
-                self.assertNotIn('WINMAC_REDSTONE_ROOT', u.bauen(z['choice'], lage)[0])      # sonst schaltete F10 es ein
-                self.assertFalse(umstieg.redstone_kommt(lage, dict(o.STANDARD, aspect=k)))
-            self.assertEqual(o.angepasst(dict(wunsch, aspect='16x10', output='4k', inner='1472x828'), lage)[0]['frame_generation'], 'off')
-            an = dict(WINMAC_REDSTONE_FG='1', WINMAC_METALFX_FG='0', WINMAC_REDSTONE_ROOT='/x')           # und die Pruefung vor dem Start liesse es auch nicht durch
-            u.pruefen(dict(u.bauen(wunsch, lage)[0], **an), 'series-x', 'redstone')
-            with self.assertRaisesRegex(ValueError, 'AMD Redstone only goes with'):
-                u.pruefen(dict(u.bauen(dict(wunsch, aspect='16x10', frame_generation='on'), lage)[0], **an), 'series-x', 'redstone')
-        # Fehlen nur seine Dateien, bietet sie hier niemand an, neben Setup aber schon
-        ohne = self.mac()
+            ordner = redstone_ordner(Path(d))
+            plan = ordner/'nur-lokal/redstone/plan.json'
+            for k, a, i, konsole in itertools.product(('16x10', '21x9'), o.AUSGABE, o.INNEN, 'xs'):
+                lage = self.mac(ordner=ordner)
+                wahl, saetze = o.angepasst(dict(o.STANDARD, aspect=k, console=konsole, output=a, inner=i, frame_generation='redstone'), lage)
+                e = u.bauen(wahl, lage)[0]
+                self.assertEqual((wahl['frame_generation'], [x for x in saetze if 'Frame' in x], e['WINMAC_REDSTONE_FG'], e['WINMAC_METALFX_FG'], e['WINMAC_PICTURE_ASPECT']), ('redstone', [], '1', '0', k))
+                self.assertFalse(lage.redstone_empfohlen(wahl) or umstieg.redstone_kommt(lage, dict(wahl, frame_generation='off')))
+            plan.write_text(json.dumps(dict(displays={'%dx%d' % p: {} for p in o.AUSGABE.values()})))         # der Plan einer Fassung, die nur 16:9 kannte
+            lage = self.mac(ordner=ordner)
+            for k, a, i, pixel, statt in (('16x10', '1080p', '1280x720', '1920 × 1200', 'on'), ('21x9', '4k', '960x544', '3440 × 1440', 'on'), ('21x9', '4k', '1472x828', '3840 × 1600', 'off')):
+                z = fenster.aufbauen(lage, dict(o.STANDARD, aspect=k, output=a, inner=i, frame_generation='redstone'))
+                [grund] = [w['blocked'] for x in z['options'] if x['id'] == 'frame_generation' for w in x['values'] if w['id'] == 'redstone']
+                self.assertEqual((z['wish']['frame_generation'], z['choice']['frame_generation'], grund), ('redstone', statt, OHNE_GROESSE_REDSTONE % tuple(map(int, pixel.split(' × ')))))
+            an = dict(WINMAC_REDSTONE_FG='1', WINMAC_METALFX_FG='0', WINMAC_REDSTONE_ROOT='/x', WINMAC_FSR4='412')
+            e = dict(u.bauen(dict(o.STANDARD, aspect='16x10', frame_generation='on'), lage)[0], **an)           # und eine Groesse, die keiner anbietet, laesst die Pruefung vor dem Start nicht durch
+            u.pruefen(e, 'series-x', 'redstone')
+            for falsch in (dict(WINMAC_FSR4='0'), dict(WINMAC_REDSTONE_ROOT='')):
+                with self.assertRaisesRegex(ValueError, 'AMD Redstone only goes with'):
+                    u.pruefen(dict(e, **falsch), 'series-x', 'redstone')
+        ohne = self.mac()          # fehlen nur seine Dateien, heisst der Knopf ueberall gleich
         with mock.patch.object(Lage, '_fsr4', return_value=('', False)):
-            self.assertEqual([ohne.amd_knopf('frame_generation', dict(o.STANDARD, aspect=k)) for k in o.FORMATE], ['Get AMD Redstone', None, None])
+            self.assertEqual([ohne.amd_knopf('frame_generation', dict(o.STANDARD, aspect=k)) for k in o.FORMATE], ['Get AMD Redstone']*3)
             ohne.orte.da = True
             self.assertEqual([ohne.amd_setup(dict(o.STANDARD, aspect=k)) for k in o.FORMATE], [dict(title='Get AMD Redstone', again=False)]*3)
+
+    def test_gemessene_zeiten_nennen_ihre_groesse(self):
+        """Auf M1 bis M4 sind die Zeiten der Zwischenbilder bei 1920 x 1080 gemessen. In einem anderen Format steht das dabei, auch wo die Ausgabe ebenfalls 1080p heisst"""
+        lage = Lage(self.mac().orte, dict(geraet=dict(von_chip('M4 Max', 40, 128), gpu_kerne=40), optionen={}))
+        for fg in ('on', 'redstone'):
+            for k in o.FORMATE:
+                satz = o.stand('frame_generation', fg, dict(o.STANDARD, aspect=k, frame_generation=fg), lage)[1]
+                if 'measured' in satz:
+                    self.assertEqual('at 1920 × 1080' in satz, k != '16x9', satz)
+                self.assertNotRegex(satz, 'At .* Redstone takes about' if k != '16x9' else 'niemals')
 
     def test_im_reiter(self):
         """21:9 steht mit einem breiten Schirm da, sobald er angesteckt ist. Zieht ihn jemand ab, bleibt die Wahl, und der Satz darunter sagt, wie es dann aussieht"""
@@ -885,7 +896,7 @@ class Bildformat(unittest.TestCase):
         self.assertIn('Careful, the game rendered below 1280 × 800 (1280 × 720).', [x.args[0] for x in sagt.call_args_list])
 
     def test_namen_des_formats(self):
-        """Auch oben im Fenster stehen seine Groessen. Und der Rat zu Apples Zwischenbildern sagt, dass seine Zahl bei 1080p gemessen ist"""
+        """Auch oben im Fenster stehen seine Groessen. Und der Rat zu Apples Zwischenbildern sagt, wo seine Zahl gemessen ist"""
         lage, wahl = self.mac(), dict(o.STANDARD, aspect='21x9', output='4k')
         lage.orte.da = True
         lage.merker['groessen'] = 'Not with this program.'
@@ -893,7 +904,7 @@ class Bildformat(unittest.TestCase):
         m4 = self.mac('M4 Max 48')
         with mock.patch.object(Lage, '_gemessen', return_value=('', '4.1')):
             self.assertEqual(['MetalFX takes 4.1 ms (measured%s)' % wo in o.stand('frame_generation', 'on', dict(o.STANDARD, aspect=k, frame_generation='on'), m4)[1]
-                              for k, wo in zip(o.FORMATE, ('', ' at 1080p', ' at 1080p'))], [True]*3)
+                              for k, wo in zip(o.FORMATE, ('', ' at 1920 × 1080', ' at 1920 × 1080'))], [True]*3)
 
 
 def texte(datei):

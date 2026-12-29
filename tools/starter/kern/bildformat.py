@@ -17,8 +17,6 @@ SEHR_HOCH = 1.55                # darunter (3:2, 4:3, 5:4, so auch ein iPad nebe
 FRAGE, SPAETER = 'How should the game fill your screen?', 'You can change this later on the tab Picture.'
 MEHR = 'It has more pixels than 16:9, so the graphics chip needs more time for each picture.'
 WENIGER = 'It is less work for the graphics chip.'
-REDSTONE = 'AMD Redstone only works with %s. With any other choice %s.'
-STATT = dict(on='Apple MetalFX makes the pictures in between', off='there are no pictures in between')
 
 
 class Schirm(NamedTuple):
@@ -107,14 +105,12 @@ def gezeichnet(umgebung):
     return aus or [dict(laptop=False, ratio=form['16x10'] if 'high' in da else max(1.25, *(s.form for s in schirme(umgebung) if art(s) == 'square')))]
 
 
-def frage(umgebung, macht):
-    """Was das Auswahlfenster zeichnet und sagt. `macht`: was in jedem Format, das es anbietet, aus der gewaehlten Frame generation wird. Bleibt AMD Redstone nur in manchen, steht es
-    dabei, und was in den anderen kommt."""
-    da, mit, statt = arten(umgebung), [o.FORMATE[k].name for k, w in macht.items() if w == 'redstone'], [w for w in macht.values() if w != 'redstone']
+def frage(umgebung):
+    """Was das Auswahlfenster zeichnet und sagt"""
+    da = arten(umgebung)
     groesse = lambda k: o.FORMATE[k].ausgabe['1080p'][1]
     werte = [dict(id=k, name=o.FORMATE[k].name, ratio=groesse(k)[0]/groesse(k)[1], lead=kurz, text=satz) for k in angebot(umgebung) for kurz, satz in [saetze(k, da)]]
-    return dict(screens=gezeichnet(umgebung), chosen=vorgewaehlt(umgebung), values=werte,
-                note=REDSTONE % (' or '.join(mit), STATT[statt[0]]) if mit and statt else '')
+    return dict(screens=gezeichnet(umgebung), chosen=vorgewaehlt(umgebung), values=werte, note='')
 
 
 def hinweis(kennung, umgebung):

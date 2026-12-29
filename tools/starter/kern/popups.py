@@ -42,7 +42,7 @@ def bildwahl(lage, wunsch):
     if (BILDWAHL not in os.environ.get(KNOEPFE, '').split() or not bildformat.lohnt(os.environ) or not o.gilt('aspect', wunsch) or not o.normal(wunsch) or
             o.sperre('aspect', bildformat.vorgewaehlt(os.environ), wunsch, lage) or format_gefragt(lage.orte).exists()):
         return None
-    z = bildformat.frage(os.environ, {k: o.angepasst(dict(wunsch, aspect=k), lage)[0]['frame_generation'] for k in bildformat.angebot(os.environ)})
+    z = bildformat.frage(os.environ)
     return dict(id=BILDWAHL, title=bildformat.FRAGE, text=bildformat.SPAETER, points=[], advice=None, wait=0, shapes=z,
                 buttons=[*(knopf(w['id'], 'Use '+w['name'], main=w['id'] == z['chosen']) for w in z['values']), knopf('no', 'Keep '+o.FORMATE[o.NORMAL].name)])
 
@@ -277,7 +277,7 @@ def redstone(lage, wunsch):
     """Einmal je Mac, beim ersten Start nach dem Update oder nach Setup: AMD Redstone gibt es jetzt, und derselbe Knopf wie unter der Option holt es. Gleich nach
     dem Update ist noch das alte Fenster offen. Es kennt das Ziel "amd" nicht, dort waere der Hinweis verbraucht, und nichts geschaehe."""
     titel = next((t for t in (lage.amd_knopf(n, wunsch) for n in ('fsr4', 'frame_generation')) if t and 'Redstone' in t), '')
-    if not titel or not o.redstone_format(wunsch) or 'amd' not in os.environ.get(KNOEPFE, '').split() or redstone_gezeigt(lage.orte).exists():
+    if not titel or 'amd' not in os.environ.get(KNOEPFE, '').split() or redstone_gezeigt(lage.orte).exists():
         return None
     laenger, fsr4 = lage.redstone_laenger(), 'FSR 4' in titel
     mit = profile.mit_fsr4(lage)[0]
@@ -292,7 +292,7 @@ def redstone(lage, wunsch):
                         'When it is ready, HybridMac uses it from the next start on.' if umstieg.redstone_kommt(lage, dann) and o.redstone_gefahren(dann) else
                         'When it is ready, choose it on the tab Picture under Frame generation.',
                         'AMD Redstone: '+laenger if empfohlen else 'The game itself gets no faster. Each made picture costs graphics time and a little input delay.',
-                        'It works at 1080p, 1440p and 4K. So far it was only played at 1080p, rendered at 1280 × 720. F10 switches it in the game.'],
+                        'It works with every output size. So far it was only played at 1080p, rendered at 1280 × 720. F10 switches it in the game.'],
                 buttons=[knopf('get', titel, 'amd', main=True), knopf('no', 'Not now')])
 
 

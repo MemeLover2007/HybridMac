@@ -176,24 +176,29 @@ class Lage:
         """(AMD Redstone, Apple MetalFX): ms je gemachtem Bild auf genau diesem Chip, '' = nicht gemessen"""
         return FG_GEMESSEN.get((self.chip.replace('Apple ', ''), self.geraet.get('gpu_kerne')), ('', ''))
 
-    def metalfx_kostet(self, ausgabe='1080p'):
+    @staticmethod
+    def _gemessen_bei(ausgabe, normal):
+        """Alle diese Zeiten sind bei 1920 x 1080 gemessen. Das steht dabei, wo jemand etwas anderes sieht. 1080p heisst auch in 21:9 eine Ausgabe, dort stehen die Pixel"""
+        return ' at 1920 × 1080' if not normal else ' at 1080p' if ausgabe != '1080p' else ''
+
+    def metalfx_kostet(self, ausgabe='1080p', normal=True):
         """Auf M1 bis M4 der Rat zu Apples Zwischenbildern, sonst ''"""
         if not self.familie or self.familie >= M5:
             return ''
         ms = self._gemessen()[1]
-        return FG_SCHNELLER % ''+' '+(FG_JE_BILD % 'MetalFX takes %s ms (measured%s)' % (ms, ' at 1080p'*(ausgabe != '1080p')) if ms else 'Each made picture takes time from the real ones.')
+        return FG_SCHNELLER % ''+' '+(FG_JE_BILD % 'MetalFX takes %s ms (measured%s)' % (ms, self._gemessen_bei(ausgabe, normal)) if ms else 'Each made picture takes time from the real ones.')
 
-    def redstone_laenger(self, ausgabe='1080p'):
+    def redstone_laenger(self, ausgabe='1080p', normal=True):
         """Dasselbe fuer AMDs: Sie gehen ab dem M1, aber nur der M5 rechnet sie mit den Tensor-Befehlen. Bei 4K gibt es keine von Apple"""
         if not self.familie or self.familie >= M5:
             return ''
         m = re.search(r'M([1-4])(?: (Max|Ultra|Pro))?', self.chip)
         mehr = REDSTONE_MEHR[int(m[1]) if m else {1007: 1, 1008: 2}.get(self.familie, 3)][2 if not m or not m[2] else 1 if m[2] == 'Pro' else 0]
-        (amd, apple), dort = self._gemessen(), ' at 1080p'*(ausgabe != '1080p')
+        (amd, apple), dort = self._gemessen(), self._gemessen_bei(ausgabe, normal)
         zeit = FG_JE_BILD % ('AMD Redstone takes %s ms%s (measured%s)' % (amd, ' and MetalFX %s ms' % apple*(bool(apple) and ausgabe != '4k'), dort) if amd else
                              'AMD Redstone takes about %d ms longer than MetalFX (estimated%s)' % (mehr, dort))
         satz = 'Made for the M5. %s %s' % (FG_SCHNELLER % (', then MetalFX'*(ausgabe != '4k')), zeit)
-        return satz+' At %s Redstone takes about %s times as long.' % (o.zeigen('output', ausgabe), REDSTONE_MAL[ausgabe]) if ausgabe in REDSTONE_MAL else satz
+        return satz+' At %s Redstone takes about %s times as long.' % (o.zeigen('output', ausgabe), REDSTONE_MAL[ausgabe]) if normal and ausgabe in REDSTONE_MAL else satz
 
     @property
     def fuer_redstone(self):
@@ -267,8 +272,8 @@ class Lage:
 
     def _ohne_ordner(self, name, wert, wahl):
         """Angaben zum Spiel, die Laufzeit fuer FSR 4 und die Dateien fuer Redstone. Ob es sie hier geben wird, weiss erst das Einrichten, darum gilt es auch schon vorher."""
-        if (name, wert) == ('frame_generation', 'redstone') and (self._ohne_redstone() or self.ohne_redstone_groesse(o.AUSGABE[o.skaliert_auf(wahl)])):
-            return self._ohne_redstone() or self.ohne_redstone_groesse(o.AUSGABE[o.skaliert_auf(wahl)])
+        if (name, wert) == ('frame_generation', 'redstone') and (self._ohne_redstone() or self.ohne_redstone_groesse(o.ausgabe(wahl, o.skaliert_auf(wahl)))):
+            return self._ohne_redstone() or self.ohne_redstone_groesse(o.ausgabe(wahl, o.skaliert_auf(wahl)))
         bilder = name == 'button_symbols' and wert in ('playstation', 'keyboard')
         if (name, wert) == ('first_person', 'on') and not self.ichperspektive or bilder and not self.knopfsymbole:
             fehlt = ['chooses its camera']*(not self.ichperspektive)+['finds its button symbols']*(not self.knopfsymbole)      # fehlt beides, ist es ein Satz fuer beide
@@ -353,12 +358,11 @@ class Lage:
         ohne = redstone.moeglich() and bool(self._ohne_redstone())
         if name == 'fsr4':
             return ('Get FSR 4 and Redstone' if ohne else 'Get FSR 4') if fsr4 else None
-        return 'Get AMD Redstone' if ohne and not fsr4 and o.redstone_format(wahl) else None        # sonst holte jemand etwas, was er dann nicht waehlen kann
+        return 'Get AMD Redstone' if ohne and not fsr4 else None
 
     def amd_setup(self, wahl):
-        """Der Knopf neben Setup: {title, again}. Fehlt etwas davon, ist es derselbe wie bei den Optionen, gleich in welchem Bildformat jemand gerade spielt. Ist beides da, holt er
-        es noch einmal ganz neu. None = dieser Chip kann es nicht, oder Setup muss erst laufen"""
-        wahl = dict(wahl, aspect=o.NORMAL)
+        """Der Knopf neben Setup: {title, again}. Fehlt etwas davon, ist es derselbe wie bei den Optionen. Ist beides da, holt er es noch einmal ganz neu.
+        None = dieser Chip kann es nicht, oder Setup muss erst laufen"""
         if self._vom_chip('version', 'hybrid') or self._vom_chip('fsr4', 'on') or not self.orte.da:
             return None
         holen = self.amd_knopf('fsr4', wahl) or self.amd_knopf('frame_generation', wahl)

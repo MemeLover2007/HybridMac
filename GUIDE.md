@@ -276,7 +276,8 @@ crosshair, **Return** sets a destination there, and **Delete** closes the map. T
 **Driving.** As soon as you sit at the wheel, **W** is gas, **S** brakes and reverses, **Space** is the handbrake, **E** the horn, and the left mouse
 button shoots. The first time a line at the top of the picture says so. That goes for everything that drives, a boat or a motorcycle too. Getting out
 brings the walking keys back. You also have them beside another driver, on the map, in the game's menus, and in a plane or helicopter: there W and S move
-the nose, and the gas is **O** or the left mouse button. **G** or **F5** switches by hand, until you get in or out the next time. All of this is new and
+the nose, and the gas is **O** or the left mouse button. **G** or **F5** (fn+F5 on a MacBook) switches by hand, until you get in or out the next time. Right
+after getting in the first press only says which keys are on, for everybody who is used to pressing G there: press it again to switch. All of this is new and
 still needs a test in the game.
 
 If W gives no gas in a car, press **G**. It is always like that when HybridMac cannot see where you sit: for that it needs the title notes that Setup can

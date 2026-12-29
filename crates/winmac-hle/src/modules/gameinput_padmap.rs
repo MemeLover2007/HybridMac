@@ -656,6 +656,12 @@ impl PadMap {
         }
     }
 
+    /// Which of the title's triggers L2 and R2 of the controller in slot 0 are where the player is now: 0 left, 1 right.
+    pub(super) fn pulls(&self) -> [Option<usize>; 2] {
+        let map = &self.settings.maps[self.extra[0].kind.unwrap_or(Kind::Other) as usize][self.at as usize];
+        [Input::L2, Input::R2].map(|input| [LT, RT].iter().position(|&trigger| trigger == map[input as usize]))
+    }
+
     /// Whether a button that the title's pad has no place for is pressed and does something: a sign of life.
     pub(super) fn pressed(&self, slot: usize) -> bool {
         let Extra { kind, more } = self.extra[slot];

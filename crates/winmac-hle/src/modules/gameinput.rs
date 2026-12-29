@@ -62,6 +62,9 @@ mod controller;
 #[path = "gameinput_padmap.rs"]
 mod padmap;
 pub use padmap::{Input as PadInput, Kind as PadKind, PadPrompts, Used as LastUsed, pad_prompts, pad_prompts_edition};
+// macOS port: what the two triggers of a DualSense do (`WINMAC_DUALSENSE_TRIGGERS`).
+#[path = "gameinput_triggers.rs"]
+pub mod triggers;
 
 /// A `WINMAC_KEYS` key: a letter, a digit, or `Enter`, `Esc`, `Tab`, `Back`,
 /// `Up`, `Down`, `Left`, `Right` (the stand-in pad's table maps them to
@@ -782,6 +785,10 @@ trait Source: Send {
     fn extra(&self, _slot: usize) -> padmap::Extra {
         padmap::Extra::default()
     }
+    /// mac: whether host slot 0 is a DualSense by the native way: only there can a trigger do anything (`triggers`).
+    fn adaptive(&self) -> bool {
+        false
+    }
     /// Keys held down; none while the title's window lacks focus.
     fn keys(&mut self) -> Vec<KeyState>;
     /// Scripted diagnostic keys (`WINMAC_KEYS`), independent of focus.
@@ -1108,6 +1115,7 @@ struct State {
     own: bindings::Own,
     /// The controllers with the player's own settings (`WINMAC_PAD_SETTINGS`).
     padmap: padmap::PadMap,
+    triggers: triggers::Triggers,
     /// The mouse on the title's map (`WINMAC_MAP_MOUSE`), and whether the map is there in this poll.
     map: map::MapMouse,
     on_map: bool,
@@ -1183,6 +1191,7 @@ impl Hub {
                 view: view::ViewKeys::default(),
                 own: bindings::Own::default(),
                 padmap: padmap::PadMap::default(),
+                triggers: triggers::Triggers::default(),
                 map: map::MapMouse::default(),
                 on_map: false,
             }),
@@ -1252,11 +1261,13 @@ impl Hub {
     fn poll(&self) {
         let frame = self.state().mac.frame();
         let extra: [padmap::Extra; PADS];
-        let (pads, keys, script_keys, mouse, sides, hidden, seat, scripted) = {
+        let adaptive;
+        let (pads, keys, script_keys, mouse, hidden, seat, scripted) = {
             let mut source = lock(&self.source);
             let mut pads: [_; PADS] = std::array::from_fn(|slot| source.pad(slot));
             source.rescue(&mut pads);
             extra = std::array::from_fn(|slot| source.extra(slot));
+            adaptive = source.adaptive();
             let keys = source.keys();
             let script_keys = source.script_keys();
             source.frame(frame);
@@ -1275,7 +1286,7 @@ impl Hub {
         let (mut pads, mut keys, taken) = menu_input(pads, keys, &extra);
         let scripted: &[KeyState] = if taken { &[] } else { &scripted };
         let mut mouse = if taken { PadState::default() } else { mouse };
-        let events = {
+        let (events, triggers) = {
             let mut state = self.state();
             state.pointer(hidden, now());
             if let Some(look) = seat {
@@ -1303,8 +1314,13 @@ impl Hub {
             if let Some(guide) = &mut state.guide {
                 guide.send(pads.iter().any(Option::is_some), used, taken, driving, &own);
             }
-            events
+            (events, state.triggers(adaptive && !taken))
         };
+        if let Some([left, right]) = triggers
+            && !triggers::tell(left, right)
+        {
+            self.state().triggers.deaf();
+        }
         self.deliver(events);
     }
 
@@ -1344,6 +1360,20 @@ impl Hub {
 }
 
 impl State {
+    /// After a poll: what the bridge is to be told of the triggers of the DualSense in slot 0. `there`: it is one, and the
+    /// title has it.
+    fn triggers(&mut self, there: bool) -> Option<[u64; 2]> {
+        let seat = &self.driving.seat;
+        let mut seen = triggers::Seen { there, place: seat.place(), leaves: seat.foot(), menu: seat.menu(), ..Default::default() };
+        if there {
+            let pad = self.mac.one_pad.raw[0].unwrap_or_default();
+            let out = padmap::out(Some(PadKind::DualSense));
+            (seen.pulled, seen.is) = ([pad.left_trigger, pad.right_trigger], self.padmap.pulls());
+            (seen.resist, seen.buzz) = (out.resist, out.buzz);
+        }
+        self.triggers.poll(&seen, now())
+    }
+
     fn poll(
         &mut self,
         devices: &[Device; DEVICES],
@@ -2079,6 +2109,7 @@ extern "system" fn set_rumble(this: *const Device, params: *const [f32; 4]) {
         // SAFETY: checked non-null; four motor levels.
         unsafe { *params }
     };
+    triggers::motors([low, high, left_trigger, right_trigger]);
     // The host pads the one pad takes in (asking the host again here would
     // move the pad watchdog's and watch's counts).
     let hosts = if one_pad {
@@ -2707,6 +2738,12 @@ mod host {
             let native = if self.rescue.stands_in() { self.rescuer.as_ref() } else { Some(&self.native) };
             let native = native.and_then(|n| n.extra(slot));
             native.unwrap_or(super::padmap::Extra { kind: self.pads.kind(), more: 0 })
+        }
+
+        fn adaptive(&self) -> bool {
+            let native = if self.rescue.stands_in() { self.rescuer.as_ref() } else { Some(&self.native) };
+            let extra = native.and_then(|n| n.extra(0));
+            !self.pad_script.on() && extra.is_some_and(|e| e.kind == Some(super::padmap::Kind::DualSense))
         }
 
         fn keys(&mut self) -> Vec<KeyState> {

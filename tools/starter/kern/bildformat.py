@@ -19,7 +19,7 @@ WENIGER = 'It is less work for the graphics chip.'
 # Was ein Bild auf einem M5 Pro laenger dauert, gerechnet und noch nicht gemessen: 8,7 ms je Million Punkte, die das Spiel mehr zeichnet, und etwa so viele ms fuer die groessere Anzeige und
 # den Skalierer. Mit den Groessen ab Werk, 1280 x 800 und 1712 x 720, sind es rund 1 und rund 3
 JE_MILLION, DAZU = 8.7, {'16x10': .25, '21x9': .6}
-SPEICHER = "%s 1.3 GB more memory, and this Mac's %d GB can run out."
+SPEICHER = '%s 1.3 GB more memory. Your %d GB can run out.'
 
 
 class Schirm(NamedTuple):
@@ -89,10 +89,10 @@ def saetze(kennung, da):
         if 'flat' in da:
             wo = 'on '+(NAMEN[balken[0]] if len(balken) == 1 else 'every screen that is not 16:9')
         else:
-            wo = allein if len(da) == 1 else 'on both screens' if len(da) == 2 else 'on every screen'
+            wo = allein if len(da) == 1 else 'on both screens' if len(da) == 2 else 'on all screens'
         return "The game's own shape", 'Black bars stay %s. %s' % (wo, WENIGER)
     groesser = kennung == '16x10' and HOEHER & {*da}
-    sicht = 'The picture is a third wider.' if kennung == '21x9' else 'Everything is a tenth larger, with a tenth less at the sides.' if groesser else 'You see a tenth less at the sides.'
+    sicht = 'A third wider than 16:9.' if kennung == '21x9' else 'A tenth larger, with a tenth less at the sides.' if groesser else 'You see a tenth less at the sides.'
     if not balken:
         return 'Fills the whole screen' if len(da) == 1 else 'Fills both screens', sicht
     # Neben 16:10 sind sie auf einem Schirm mit 16:9 duenn, je 5 % der Breite, und auf einem mit 4:3 kleiner als bei 16:9 (je 8 statt 13 % der Hoehe)
@@ -101,7 +101,7 @@ def saetze(kennung, da):
     if len(da) == 1:
         satz = '%sblack bars stay %s.' % (wie.capitalize(), allein)
     else:
-        satz = 'On %s %sblack bars stay.' % (NAMEN[balken[0]] if len(balken) == 1 else 'the other screens' if voll else 'every screen', wie)
+        satz = 'On %s %sblack bars stay.' % (NAMEN[balken[0]] if len(balken) == 1 else 'the others' if voll else 'every screen', wie)
     kurz = 'Fills '+NAMEN[voll[0]] if voll else 'Wider than 16:9' if kennung == '21x9' else 'Taller than 16:9' if groesser else 'Narrower than 16:9'
     return kurz, sicht+' '+satz
 

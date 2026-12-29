@@ -203,7 +203,7 @@ class Lage:
         mehr = REDSTONE_MEHR[int(m[1]) if m else {1007: 1, 1008: 2}.get(self.familie, 3)][2 if not m or not m[2] else 1 if m[2] == 'Pro' else 0]
         (amd, apple), dort = self._gemessen(), self._gemessen_bei(ausgabe, normal)
         zeit = FG_JE_BILD % ('AMD Redstone takes %s ms%s (measured%s)' % (amd, ' and MetalFX %s ms' % apple*(bool(apple) and ausgabe != '4k'), dort) if amd else
-                             'AMD Redstone takes about %d ms longer than MetalFX (estimated%s)' % (mehr, dort))
+                             'AMD Redstone takes about %d ms longer than MetalFX (estimated%s)' % (mehr, dort*normal))         # nur geschaetzt: Ein anderes Format aendert daran nichts, was man merkt
         satz = 'Made for the M5. %s %s' % (FG_SCHNELLER % (', then MetalFX'*(ausgabe != '4k')), zeit)
         return satz+' At %s Redstone takes about %s times as long.' % (o.zeigen('output', ausgabe), REDSTONE_MAL[ausgabe]) if normal and ausgabe in REDSTONE_MAL else satz
 

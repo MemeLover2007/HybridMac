@@ -649,7 +649,7 @@ def stand(name, wert, wahl, lage=None):
         return UNTESTED, 'Nobody has played with it yet.'
     if (name, wert) == ('frame_generation', 'redstone'):
         laenger = lage.redstone_laenger(skaliert_auf(wahl), normal(wahl)) if lage is not None else ''
-        neu = '' if redstone_gefahren(wahl) else NIE_SO_GESPIELT
+        neu = '' if redstone_gefahren(wahl) or laenger and not normal(wahl) else NIE_SO_GESPIELT        # in einem anderen Format steht "untested" schon an jeder Zeile, und dieser Satz ist lang genug
         if neu and not laenger and wahl['output'] != '1080p' and normal(wahl):        # gemessen sind nur die Ausgaben von 16:9
             neu += ' On an M5 Pro each made picture takes the graphics chip %s ms here, and %s ms at 1080p.' % (REDSTONE_ZEIT[skaliert_auf(wahl)], REDSTONE_ZEIT['1080p'])
         if laenger or neu:

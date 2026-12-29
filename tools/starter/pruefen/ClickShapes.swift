@@ -157,7 +157,7 @@ extension Click {
             plugged.now = screens
             await starter.load()
             let popup = starter.due!, plain = popup.shapes!
-            let most = Status.Popup.Shapes(screens: plain.screens, values: plain.values, chosen: plain.chosen, note: plain.note.replacing(". A slower chip needs more", with: ", here more") + " \(plain.values.count > 2 ? "Both take" : "16:10 takes") 1.3 GB more memory, and this Mac's 16 GB can run out.")
+            let most = Status.Popup.Shapes(screens: plain.screens, values: plain.values, chosen: plain.chosen, note: plain.note.replacing(". A slower chip needs more", with: ", here more") + " \(plain.values.count > 2 ? "Both take" : "16:10 takes") 1.3 GB more memory. Your 16 GB can run out.")
             let left = sizes.map { size in
                 Look.fit = Fit(window: size)
                 let sheet = NSHostingView(rootView: ShapeSheet(popup: popup, shapes: most).environment(starter)).fittingSize

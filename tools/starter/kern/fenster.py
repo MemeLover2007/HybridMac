@@ -33,7 +33,7 @@ def option(x, wahl, lage, wunsch):
     if x.id == 'controller' and wahl['version'] != 'original' and umstieg.aelter(lage):
         statt = dict(dualsense=umstieg.NUR_DUALSENSE)
     if x.id == 'aspect':
-        statt = {w.id: ' '.join(filter(None, (bildformat.hinweis(w.id, os.environ), speicherhinweis(dict(wahl, aspect=w.id), lage, 'aspect')))) for w in x.werte}
+        statt = {w.id: bildformat.hinweis(w.id, os.environ) for w in x.werte}
     aus_f10 = f10.neben(lage.orte, x.id, x.id != 'fsr4' or not o.sperre('fsr4', 'on', wahl, lage)) if wahl['version'] != 'original' else ''
     knapp = speicherhinweis(wahl, lage, 'output') if x.id == 'output' else ''
     if aus_f10 or knapp:
@@ -80,15 +80,20 @@ def groessentext(wahl):
 
 
 def speicherhinweis(wahl, lage, name):
-    """Ein Satz an der Zeile, die den Speicher eines kleinen Macs eng macht (lage.knapp), sonst ''"""
+    """Ein Satz an der Zeile, die den Speicher eines kleinen Macs eng macht (lage.knapp), sonst ''. Beim Bildformat steht er bei den Groessen, mit allem anderen, was es kostet"""
     gb = lage.knapp(wahl)
-    als = '16:9' if name == 'aspect' else '1080p rendered at 1280 × 720'
-    return 'Takes about 1.3 GB more memory than %s. This Mac has %d GB, and it can run out.' % (als, gb) if gb and name == o.holt_mehr(wahl) else ''
+    if not gb or name != o.holt_mehr(wahl):
+        return ''
+    return ('It takes 1.3 GB more memory than 16:9. Your %d GB can run out.' if name == 'aspect' else         # kurz: Mehr als zwei Zeilen haben auf der Seite keinen Platz
+            'Takes about 1.3 GB more memory than 1080p rendered at 1280 × 720. This Mac has %d GB, and it can run out.') % gb
 
 
 def groessenhinweis(wahl, lage):
     """Der Satz unter der inneren Groesse: welche es sind, und was sie kosten. Eine Zahl steht nur dort, wo es eine Fahrt gab."""
     bilder, mehr, (b, h) = o.probe(wahl), o.mehr_pixel(wahl), o.groesse(wahl)[1]
+    knapp = speicherhinweis(wahl, lage, 'inner') or speicherhinweis(wahl, lage, 'aspect')
+    if knapp:
+        return '%s. %s' % (groessentext(wahl), knapp)
     (kb, kh) = kleinstes = o.kleinstes(wahl)
     if (b, h) < kleinstes:
         weniger = 100-round(100*b*h/(kb*kh))

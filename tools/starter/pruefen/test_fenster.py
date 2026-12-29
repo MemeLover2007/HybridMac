@@ -311,6 +311,12 @@ class Steuerung(Klicks):
         self.klicken('controls')
 
 
+class Groessen(Klicks):
+    def test_jede_seite_passt_in_jedes_fenster(self):
+        """Ein eigener Lauf, weil er lange dauert und von den anderen Klicks nichts braucht"""
+        self.klicken('sizes')
+
+
 class Zeichnungen(Klicks):
     """Auch fuer sich: die gezeichneten Controller und die Tastatur"""
     def test_jeder_knopf_ist_da_und_leuchtet(self):

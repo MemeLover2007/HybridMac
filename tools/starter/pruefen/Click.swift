@@ -150,8 +150,16 @@ struct Click {
             try await controls(starter.core!, check: check) { await wait($0, until: $1) }
             return print("everything works")
         }
-        if words.last == "keys" {           // and the last one (Tastenwahl)
+        if words.last == "keys" {           // and one for the sheet with the keys (Tastenwahl)
             try await keys(starter.core!, check: check) { await wait($0, until: $1) }
+            return print("everything works")
+        }
+        let others = try String(contentsOf: URL(filePath: words[8]), encoding: .utf8).split(separator: "\n").map { try JSONDecoder().decode(Status.self, from: Data($0.utf8)) }
+        if words.last == "sizes" {          // and the last one: every page in every window (Groessen)
+            await starter.load()
+            starter.choose(game: game)
+            await wait("the game is chosen") { starter.status?.start.ok == true }
+            try await everySize(starter.core!, others: others, check: check)
             return print("everything works")
         }
 
@@ -325,7 +333,6 @@ struct Click {
         starter.set("console", to: .name("x"))
         await wait("back to Series X, and all is as it was") { starter.status?.choice["console"] == .name("x") && starter.status?.profile == "standard" }
         // The same on other Macs: with less memory, with an older chip, without the title notes
-        let others = try String(contentsOf: URL(filePath: words[8]), encoding: .utf8).split(separator: "\n").map { try JSONDecoder().decode(Status.self, from: Data($0.utf8)) }
         check("a button for Redstone alone is on the page", faults(starter.status!.withoutRedstone, Lines.pages(Starter(status: starter.status!.withoutRedstone, shaders: nil))).isEmpty)
         let bad = others.compactMap { other in faults(other, Lines.pages(Starter(status: other, shaders: nil))).first.map { "\(other.mac.line): \($0)" } }
         check("whatever is grey says why, on other Macs too \(others.count) \(bad.first ?? "")", others.count > 20 && bad.isEmpty)
@@ -627,7 +634,6 @@ struct Click {
         check("with the words about the restart, and nowhere else", starter.trouble?.text.contains("Please restart your Mac before you play again") == true && starter.notice == nil)
         starter.openLog = nil
         check("the start stays locked", starter.status?.blocked.isEmpty == false && starter.obstacle == "Restart your Mac first." && PageName.allCases.allSatisfy { starter.topic(on: $0) == .blocked })
-        try await everySize(starter.core!, others: others, check: check)
         starter.deleteLogs()
         await wait("the logs are deleted") { starter.status?.logs.list.isEmpty == true }
         print("everything works")

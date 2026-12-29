@@ -476,13 +476,15 @@ second or third direction. The most that was ever seen without garbage is 67,440
   that stands there is the one. The program gets exactly the number that was looked at, so nobody can change it in between. Garbage runs nothing: something may be missing for one frame. If the wait runs into its
   limit of 5 s, a small program of the bridge looks at the number on the chip, once it is there.
 - **All others, before each piece of work is made**, on every Mac. What stands there then is from earlier, and the chip may still write the real number. So if it is garbage, only that one call is looked at on the
-  chip first, as `0` above does it: what is too much in one direction is cut to 65,535, and more than 1,048,576 together runs nothing. In the session logs of players, none of 9,305 such numbers was garbage.
+  chip first, as `0` above does it: what is too much in one direction is cut to 65,535, and more than 1,048,576 together runs nothing. Garbage at this time is nothing special: where the game takes other memory
+  for a number with every frame, something else has left old data there. On an M1, M2, M5 or M6, which do not wait, that is to be expected for the program above, two or three times a frame.
 
 What it cannot see: a number that is fine before the work is made and that the chip itself turns into garbage, where the processor does not wait. That would still be endless.
 
 It takes the processor 0.04 to 0.1 ms a frame, measured with 800 numbers on an M5 Pro and without the game, and the chip nothing. Once a minute the log says how many numbers there were, what they cost and
-what was garbage (`WINMAC_M4_GROUP_CHECK (60 s)`). Garbage itself has lines with `[winmac-garbage]`: the program, what lies around the number, whether it has been written since the work began, what ran right before
-it, and whether the chip is told to keep that memory. Nobody knows yet how it got there. **If your log has such a line, please send it.**
+what was garbage (`WINMAC_M4_GROUP_CHECK (60 s)`). Garbage that stood there where the processor had waited is a find. It has lines with `[winmac-garbage]`: the program, what lies around the number, whether it has
+been written since the work began, what ran right before it, and whether the chip is told to keep that memory. Nobody knows yet how it got there. **If your log has such a line, please send it.**
+What stood there before a piece of work began is said once for each program, without that word. It is no error.
 
 ### What the bridge's own commands wait for (`WINMAC_M4_ALTE_LUECKEN`, `WINMAC_RT_FENCE_SPLIT`)
 

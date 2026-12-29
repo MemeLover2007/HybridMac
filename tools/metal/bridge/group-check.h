@@ -9,7 +9,12 @@
 //   before a submission   All other places are read in one go before the first command is made. What stands there is from earlier, and a program of this submission may still write the real number. So
 //                         garbage does not mean that the real one is garbage, but if nobody writes it, or the GPU fetches it too early, that is what would run. Only such a call takes the way of value 0:
 //                         behind a barrier a small program of this library copies the number, cut to what is allowed (CLAMP_SOURCE, 2^20 groups at most), and the pass is parted behind it.
-//                         Everything else goes as it always has. In the logs of 17 orders that failed or took too long, none of 9,305 such numbers was garbage, so this should next to never happen.
+//                         Everything else goes as it always has.
+//                         Garbage at this time is nothing special: where the title takes other memory for a number with every picture, something else has left old data there. In two pictures on an M5 Pro
+//                         that was so for a single program out of all, the one that an M3 and M4 wait ahead of. The other Macs have two or three such calls a picture. None of 9,305 numbers of 17 orders
+//                         in the logs of players was garbage, but those were read once the orders had gone wrong, so they say nothing about the time before an order.
+//
+// So only garbage behind a wait is a find. The log has lines with [winmac-garbage] for that alone. Garbage ahead of a submission is said once for each program.
 //
 // If the wait ran into its limit, or a place cannot be read, nobody on the processor knows the number: that call takes the way of value 0 as well.
 // What is not covered: a number that is fine before the submission and that a program in it makes garbage, where the processor does not wait.
@@ -18,7 +23,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <sys/uio.h>
-enum { GK_MOST = 1024, GK_CALLS = 1 << 16, GK_LAST = 16, GK_LINES = 24 };          // GK_MOST: no more than writev() takes at once
+enum { GK_MOST = 1024, GK_CALLS = 1 << 16, GK_LAST = 16, GK_LINES = 24, GK_NAMED = 8 };        // GK_MOST: no more than writev() takes at once
 _Static_assert(12 * GK_MOST <= 16384, "a pipe holds all that is read at once");
 enum { GK_AS_IT_IS, GK_KNOWN, GK_NOTHING, GK_LOOK };                                 // what becomes of a call: the GPU reads the number; it is this one; nothing runs; the GPU has to look at it first
 struct gk_place { const uint8_t *here; u64 program, call; uint32_t widest; int waits; };                   // waits: the processor will wait right ahead of it
@@ -36,7 +41,9 @@ static struct {                                                                 
     struct { const uint8_t *here; u64 program, picture; uint32_t g[3]; } last[GK_LAST];          // the numbers that were looked at last behind a wait
     u64 lasts;
     u64 since, bild, n_waited, n_ahead, ns, bad_waited, bad_ahead, late, unread;     // of this minute
-    int lines;
+    int lines;                                                                       // finds behind a wait that the log has told, GK_LINES at most, with up to nine lines each
+    u64 named[GK_NAMED];                                                             // the programs of which it has told what stood there ahead of a submission
+    int nameds;
 } gk = { .waited = ~0ull, .will_wait = ~0ull };
 
 static int gk_on(void)
@@ -80,6 +87,17 @@ static void gk_let_look(u64 call)
     gk.any = 1;
 }
 static u64 gk_picture(void) { return atomic_load_explicit(&tm_bild, memory_order_relaxed); }
+// Garbage ahead of a submission: a line for each program, the first time.
+static void gk_name(u64 program, const uint32_t g[3])
+{
+    for (int i = 0; i < gk.nameds; i++) if (gk.named[i] == program) return;
+    if (gk.nameds == GK_NAMED) return;
+    gk.named[gk.nameds++] = program;
+    char name[24];
+    gc_name(name, program);
+    hf_sag("winmac_metal: WINMAC_M4_GROUP_CHECK: before a submission began (picture %llu), %u x %u x %u groups stood where memory tells program %s how many to run. That can be old data, with the real number "
+           "still to come: the GPU looks at it first. This is said once for a program, and no error\n", (unsigned long long)gk_picture(), g[0], g[1], g[2], name);
+}
 static void gk_read(void)
 {
     // Where that fails, half as many, and so on: neither one place that is gone nor a pipe that holds less makes a thousand ways to the kernel out of one. That was 0.8 ms on an M5 Pro, and is 0.15 now.
@@ -101,11 +119,7 @@ static void gk_read(void)
         gk_let_look(p.call);
         if (!seen) { gk.unread++; continue; }
         gk.bad_ahead++;
-        if (gk.lines++ >= GK_LINES) continue;
-        char name[24];
-        gc_name(name, p.program);
-        hf_sag("[winmac-garbage] picture %llu: before the submission began, %u x %u x %u groups stood where memory tells program %s how many to run (at 0x%llx). A program ahead of it may still write the "
-               "real number, so the GPU looks at it first, and garbage does not run\n", (unsigned long long)gk_picture(), g[0], g[1], g[2], name, (unsigned long long)(uintptr_t)p.here);
+        gk_name(p.program, g);
     }
     gk.n = 0;
 }

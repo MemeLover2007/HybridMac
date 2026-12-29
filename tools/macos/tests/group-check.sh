@@ -312,7 +312,7 @@ int main(void)
     mach_vm_address_t held = (mach_vm_address_t)buffers[2]->bytes;                                          // and nobody else gets that place
     assert(mach_vm_map(mach_task_self(), &held, 12 * NUMBERS, 0, VM_FLAGS_FIXED, 0, 0, 0, VM_PROT_NONE, VM_PROT_NONE, VM_INHERIT_NONE) == KERN_SUCCESS);
     for (older = 0; older < 2; older++) {
-        gk.lines = 0;
+        gk.lines = gk.nameds = 0;
         // 1. Behind the processor's wait. Garbage runs nothing, and the log says all that may tell where it came from.
         anew(); number(7, 5, 1, 1); writer(1, 7, G); waits(1); told(2, 7); go();
         IS(endless, on ? 0 : 1);
@@ -363,7 +363,13 @@ int main(void)
         // Garbage from earlier, and nobody writes the number: it runs nothing. The calls beside it stay as they are.
         anew(); number(6, 3, 1, 1); number(7, G); number(8, 2, 2, 1); told(2, 6); told(3, 7); told(4, 8); go();
         IS(endless, on == 2 ? 0 : 1); IS(ran[2], 3); IS(ran[4], 4);
-        if (on == 2) { IS(ran[3], 0); IS(looked, 1); IS(parted, 1); IS(told_n, 3); SAYS("before the submission began, 2415919105 x 2415919106 x 2415919107 groups stood where memory tells program a000000000000003"); }
+        if (on == 2) { IS(ran[3], 0); IS(looked, 1); IS(parted, 1); IS(told_n, 3); SAYS("before a submission began (picture 100), 2415919105 x 2415919106 x 2415919107 groups stood where memory tells program a000000000000003"); }
+        // That can be old data and is no find: it is said once for a program, and not with the lines that players are asked for. However often it happens, a find behind a wait still has its lines.
+        SAYS_NOT("[winmac-garbage]");
+        for (int i = 0; i < 3 * GK_LINES; i++) { anew(); number(7, G); number(8, G); told(3, 7); told(20 + i % 40, 8); go(); if (!on) continue; SAYS_NOT("[winmac-garbage]"); SAYS_NOT("program a000000000000003"); }
+        if (on == 2) IS(gk.nameds, GK_NAMED);
+        anew(); writer(1, 7, G); waits(1); told(2, 7); go();
+        if (on) { SAYS("[winmac-garbage] picture 100: GARBAGE:"); }
         // Garbage from earlier, but a program writes the real number in time: that one runs.
         anew(); number(7, G); writer(1, 7, 21, 1, 1); barrier(); told(2, 7); go();
         IS(endless, 0); IS(ran[2], 21); IS(looked, on == 2);

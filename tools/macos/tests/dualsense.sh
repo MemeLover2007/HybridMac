@@ -57,6 +57,7 @@ static _Atomic int calls[PLACES], calls_on_input;       // all of them, and thos
 static _Atomic int shakes, server, engines_running, background, frame_in_front = 1, frame_asks_front, lit;
 static _Atomic int app_active = 1;
 static _Atomic int profiles;                            // how often a controller was asked for its profile
+static _Atomic int asked_for_all;                       // and for all of its buttons
 
 static void system_call(int place, BOOL gone)
 {
@@ -69,7 +70,12 @@ static void system_call(int place, BOOL gone)
 
 typedef struct Pad Pad;
 enum { NONE, GENERAL, OWN, SHOCK, XBOX, KINDS };    // the profile the system gives a controller; OWN: a DualSense's
-@interface Input : NSObject { @public _Atomic float v; Pad *pad; Input *x, *y, *up, *down, *left, *right; float seen; }
+@interface Input : NSObject {
+@public
+    _Atomic float v; Pad *pad; Input *x, *y, *up, *down, *left, *right; float seen;
+    _Atomic int mode; _Atomic float strength;       // a trigger's: 0 off, 1 it buzzes, 2 it is hard to pull
+    _Atomic float red, green, blue;                 // the light's
+}
 @end
 @interface Haptics : NSObject { @public Pad *pad; }
 @end
@@ -87,7 +93,7 @@ struct Pad {
     id controller, profile[KINDS];
     _Atomic int kind;
     _Atomic int gone;
-    Input *in[16], *lt, *rt, *ls, *rs, *dpad;
+    Input *in[21], *lt, *rt, *ls, *rs, *dpad;
     Haptics *haptics;
     NSString *_Atomic category;
     Input *light;
@@ -107,10 +113,16 @@ struct Pad {
 - (id)down { return down; }
 - (id)left { return left; }
 - (id)right { return right; }
-- (void)setModeOff { system_call(TRIGGER, pad->gone); }
-- (void)setModeVibrationWithStartPosition:(float)p amplitude:(float)a frequency:(float)f { [self setModeOff]; }
-- (void)setModeFeedbackWithStartPosition:(float)p resistiveStrength:(float)s { [self setModeOff]; }
-- (void)setColor:(id)c { system_call(LIGHT, pad->gone); lit++; }
+- (void)be:(int)m with:(float)s { system_call(TRIGGER, pad->gone); strength = s; mode = m; }
+- (void)setModeOff { [self be:0 with:0]; }
+- (void)setModeVibrationWithStartPosition:(float)p amplitude:(float)a frequency:(float)f { [self be:1 with:a]; }
+- (void)setModeFeedbackWithStartPosition:(float)p resistiveStrength:(float)s { [self be:2 with:s]; }
+- (void)setColor:(GCColor *)c
+{
+    system_call(LIGHT, pad->gone);
+    red = c.red; green = c.green; blue = c.blue;
+    lit++;
+}
 @end
 
 @implementation Haptics
@@ -203,6 +215,18 @@ static Pad *pad_of(id o) { return *(Pad **)object_getIndexedIvars(o); }
     if ([self isKindOfClass:[GCXboxGamepad class]]) [NSException raise:@"StandIn" format:@"no touchpad"];
     return pad_of(self)->in[14];
 }
+- (id)buttons
+{
+    static NSString *names[5];
+    if (!names[0]) {
+        names[4] = GCInputXboxPaddleFour; names[3] = GCInputXboxPaddleThree; names[2] = GCInputXboxPaddleTwo;
+        names[1] = GCInputXboxPaddleOne; names[0] = GCInputButtonShare;
+    }
+    asked_for_all++;
+    NSMutableDictionary *all = [NSMutableDictionary dictionary];
+    for (int i = 0; i < 5; i++) if (pad_of(self)->in[16 + i]) [all setObject:pad_of(self)->in[16 + i] forKey:names[i]];
+    return all;
+}
 - (id)dpad { return pad_of(self)->dpad; }
 - (id)leftThumbstick { return pad_of(self)->ls; }
 - (id)rightThumbstick { return pad_of(self)->rs; }
@@ -247,7 +271,7 @@ static Pad *new_pad(int kind)
     p->profile[XBOX] = make([GCXboxGamepad class], p);
     p->kind = kind;
     p->category = kind == SHOCK ? @"DualShock 4" : kind == XBOX ? @"Xbox One" : @"DualSense";
-    for (int i = 0; i < 16; i++) p->in[i] = input(p);
+    for (int i = 0; i < 21; i++) p->in[i] = input(p);
     p->lt = input(p); p->rt = input(p); p->light = input(p);
     p->ls = stick(p); p->rs = stick(p); p->dpad = stick(p);
     p->haptics = [Haptics new];
@@ -739,7 +763,10 @@ static BOOL nobody_asks(void)
 }
 
 // Any will do for good (WINMAC_NATIVE_PADS=any): DualShock 4, Xbox and whatever else macOS knows, with no DualSense about.
-static BOOL says(uint64_t what) { return within(300, ^BOOL { return latest.buttons == what; }); }
+// The title gets the lower half.
+static BOOL says(uint64_t what) { return within(300, ^BOOL { return (uint32_t)latest.buttons == what; }); }
+static BOOL also(uint64_t what) { return within(300, ^BOOL { return latest.buttons >> 32 == what; }); }
+static BOOL is_a(uint32_t kind) { return within(1500, ^BOOL { return latest.flags >> 8 == kind; }); }
 static BOOL every_part(Pad *p)
 {
     // Menu, View, A, B, X, Y, the shoulders and the sticks pressed; the bit of each is its place in the list.
@@ -802,6 +829,116 @@ static BOOL another_brand(int kind)
     NEED(!lost, "the title saw a disconnect");
     return YES;
 }
+static BOOL kinds(void)
+{
+    // What each one is, by its name or else by its profile, also while one takes over from another.
+    static const struct { int profile; NSString *name; uint32_t kind; } all[] = {
+        { OWN, @"DualSense", 1 }, { OWN, @"DualSense Edge", 1 }, { GENERAL, @"DualSense", 1 },
+        { SHOCK, @"DualShock 4", 2 }, { SHOCK, @"a name of tomorrow", 2 }, { GENERAL, @"DualShock 4", 2 },
+        { XBOX, @"Xbox One", 3 }, { GENERAL, @"Xbox Series X", 3 }, { XBOX, @"MFi", 3 },
+        { GENERAL, @"Switch Pro Controller", 4 }, { GENERAL, @"Nintendo Switch Joy-Con (L/R)", 4 },
+        { GENERAL, @"MFi", 5 }, { GENERAL, @"HID", 5 }, { GENERAL, nil, 5 },
+    };
+    any = FOR_GOOD;
+    for (int i = 0; i < (int)(sizeof all / sizeof *all); i++) {
+        Pad *p = new_pad(all[i].profile);
+        p->category = all[i].name;
+        comes(p);
+        NEED(comes_back(p, 1500), why);
+        NEED(is_a(all[i].kind), all[i].name.UTF8String ?: "no name");
+        if (i % 3 == 0) goes(p);        // the others stay beside the next one
+    }
+    // Named as what it is only while it is read.
+    Pad *late = new_pad(GENERAL);
+    late->category = @"HID";
+    comes(late);
+    NEED(comes_back(late, 1500) && is_a(5), "the last one is not read");
+    late->category = @"DualSense";
+    late->kind = OWN;
+    NEED(is_a(1), "a DualSense that is named late stays another kind");
+    return YES;
+}
+static BOOL more_buttons(void)
+{
+    // Share and the paddles beside the title's buttons, and which of the two View is.
+    any = FOR_GOOD;
+    Pad *a = new_pad(XBOX), *b = new_pad(SHOCK);
+    a->in[17] = nil;                    // it has no first paddle
+    comes(a);
+    NEED(comes_back(a, 1500), why);
+    for (int i = 16; i < 21; i++) {
+        if (!a->in[i]) continue;
+        a->in[i]->v = 1;
+        NEED(also(4ull << (i - 16)), "Share or a paddle is another one");
+        NEED(says(0), "the title gets a button that it does not know");
+        a->in[i]->v = 0;
+        NEED(also(0), "it stays down");
+    }
+    NEED(asked_for_all < 3, "its buttons are looked up again and again");
+    a->in[1]->v = 1;
+    NEED(says(2) && also(1), "View is not the button");
+    a->in[1]->v = 0;
+    comes(b);
+    NEED(comes_back(b, 1500), why);
+    b->in[14]->v = 1;
+    NEED(says(2) && also(2), "View is not the touchpad");
+    b->in[1]->v = 1;
+    NEED(says(2) && also(3), "View is not both");
+    b->in[1]->v = b->in[14]->v = 0;
+    rest(400);
+    // They are nothing: whoever presses one does not use that controller. Unless they do something (DS_POLL_MORE).
+    a->in[16]->v = 1;
+    NEED(!within(500, ^BOOL { return latest.flags >> 8 != 2; }), "Share takes over although it does nothing");
+    a->in[16]->v = 0;
+    rest(100);
+    any = FOR_GOOD | 1 << 3;
+    rest(50);
+    a->in[16]->v = 1;
+    NEED(is_a(3), "Share does something, and does not take over");
+    a->in[16]->v = 0;
+    return comes_back(a, 300);
+}
+static BOOL told_while_it_is_there(int kind)
+{
+    // A colour and how hard the triggers are count at once, and again for the next one. The title's buzz goes before that.
+    any = FOR_GOOD;
+    Pad *a = new_pad(kind), *b = new_pad(kind);
+    comes(a);
+    NEED(comes_back(a, 1500), why);
+    rest(100);
+    NEED(!calls[LIGHT] && !a->lt->mode && !a->rt->mode, "something is told unasked");
+    Args c = { .op = 3, .light_r = 1, .light_g = 0.5f, .motor_lt = 0.25f, .motor_rt = 0.75f, .flags = 3 };
+    wm_dualsense_call(&c);
+    NEED(within(100, ^BOOL { return a->light->red == 1 && a->light->green == 0.5f && a->light->blue == 0; }), "no colour, or another one");
+    if (kind == OWN) {
+        NEED(within(100, ^BOOL { return a->lt->mode == 2 && a->lt->strength == 0.25f && a->rt->mode == 2 && a->rt->strength == 0.75f; }),
+             "the triggers are not as hard as they should be");
+        Args r = { .op = 1, .motor_lt = 0.5f };
+        wm_dualsense_call(&r);
+        NEED(within(100, ^BOOL { return a->lt->mode == 1 && a->lt->strength == 0.5f && a->rt->mode == 2; }), "the title's buzz does not go first");
+        r.motor_lt = 0;
+        wm_dualsense_call(&r);
+        NEED(within(100, ^BOOL { return a->lt->mode == 2 && a->lt->strength == 0.25f; }), "after the buzz the trigger is soft");
+        c = (Args){ .op = 3, .motor_rt = 0.5f, .flags = 2 };
+        wm_dualsense_call(&c);
+        NEED(within(100, ^BOOL { return !a->lt->mode && a->rt->strength == 0.5f; }), "the triggers do not change");
+    } else {
+        NEED(!calls[TRIGGER], "asked for a DualSense's triggers");
+    }
+    c = (Args){ .op = 3, .flags = 1 };
+    wm_dualsense_call(&c);
+    NEED(within(100, ^BOOL { return a->light->red == 0 && a->light->green == 0; }), "the light does not go off");
+    goes(a);
+    rest(50);
+    const int before = lit;
+    comes(b);
+    NEED(comes_back(b, 1500), why);
+    NEED(within(100, ^BOOL { return lit > before; }), "the next one is not told of the light");
+    NEED(kind != OWN || within(100, ^BOOL { return b->rt->mode == 2 && b->rt->strength == 0.5f; }), "nor of its triggers");
+    return YES;
+}
+static BOOL told_dualsense(void) { return told_while_it_is_there(OWN); }
+static BOOL told_dualshock(void) { return told_while_it_is_there(SHOCK); }
 static BOOL dualshock(void) { return another_brand(SHOCK); }
 static BOOL xbox(void) { return another_brand(XBOX); }
 static BOOL unknown_brand(void) { return another_brand(GENERAL); }
@@ -1275,6 +1412,10 @@ static const struct { const char *name; BOOL (*run)(void); const char *text; BOO
     FROM_OFF(dualshock, "a DualShock 4, once every controller will do")
     FROM_OFF(xbox, "the same with an Xbox controller")
     FROM_OFF(unknown_brand, "the same with one of no known kind")
+    FROM_OFF(kinds, "what each one is")
+    FROM_OFF(more_buttons, "Share, the paddles and the touchpad by themselves")
+    FROM_OFF(told_dualsense, "colour and hard triggers while it is there, and for the next one")
+    FROM_OFF(told_dualshock, "the same with a DualShock 4, which has the light alone")
     CASE(parts_missing, "a controller without rumble, light, View and stick buttons")
     CASE(read_now, "asked for what the controller says now")
     CASE(another_brand_hangs, "the rumble of an Xbox controller is never answered")

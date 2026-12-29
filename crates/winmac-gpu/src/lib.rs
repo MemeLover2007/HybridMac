@@ -555,9 +555,8 @@ pub fn metal_dualsense_rumble(low: f32, high: f32, left_trigger: f32, right_trig
     m.dualsense(&mut a) && a.connected != 0
 }
 
-/// `own_light`: the light goes back to what it was before the first colour from here.
 #[cfg(windows)]
-pub fn metal_dualsense_config(light: Option<[f32; 3]>, own_light: bool, resist: Option<[f32; 2]>) -> bool {
+pub fn metal_dualsense_config(light: Option<[f32; 3]>, resist: Option<[f32; 2]>) -> bool {
     let Some(m) = metal::made() else { return false };
     let mut a = metal::bridge::DualSenseArgs { op: 3, ..Default::default() };
     if let Some([r, g, b]) = light {
@@ -570,9 +569,6 @@ pub fn metal_dualsense_config(light: Option<[f32; 3]>, own_light: bool, resist: 
         a.motor_lt = lt;
         a.motor_rt = rt;
         a.flags |= 2;
-    }
-    if own_light {
-        a.flags |= 4;
     }
     if a.flags == 0 {
         return true;

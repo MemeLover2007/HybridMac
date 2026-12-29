@@ -125,6 +125,9 @@ struct Told {
 }
 
 impl Told {
+    /// The launcher's own colour: for a light whose colour is taken back where nobody says another.
+    const USUAL: [f32; 3] = [0.0, 0.0, 0.25];
+
     /// `out`: the player's own settings, over `WINMAC_DUALSENSE_LIGHT` (`light`) and `WINMAC_DUALSENSE_RESIST`.
     fn wanted(out: &Out, light: Option<[f32; 3]>, resist: Option<[f32; 2]>) -> Told {
         let light = match out.light {
@@ -137,15 +140,12 @@ impl Told {
         Told { light, resist: if own { Some([side(0), side(1)]) } else { resist } }
     }
 
-    /// What to say to have `self` after `was`: a colour, that the light is its own again, and the triggers. `anew`: to a
-    /// controller that has just come, which has not heard anything.
-    fn news(&self, was: &Told, anew: bool) -> (Option<[f32; 3]>, bool, Option<[f32; 2]>) {
-        let light = self.light.filter(|_| anew || self.light != was.light);
-        let resist = match self.resist {
-            None => was.resist.map(|_| [0.0; 2]),
-            own => own.filter(|_| anew || self.resist != was.resist),
-        };
-        (light, self.light.is_none() && was.light.is_some(), resist)
+    /// What to say to have `self` after `was`. `anew`: to a controller that has just come and has not heard anything.
+    fn news(&self, was: &Told, anew: bool) -> Told {
+        Told {
+            light: self.light.filter(|_| anew || self.light != was.light).or(was.light.filter(|_| self.light.is_none()).and(Some(Self::USUAL))),
+            resist: self.resist.filter(|_| anew || self.resist != was.resist).or(was.resist.filter(|_| self.resist.is_none()).and(Some([0.0; 2]))),
+        }
     }
 }
 
@@ -282,10 +282,10 @@ impl NativePad {
         {
             let out = super::padmap::out(self.extra.kind);
             let wanted = Told::wanted(&out, light_from_env(), resist_from_env());
-            let (light, own_light, resist) = wanted.news(&self.told, anew);
+            let Told { light, resist } = wanted.news(&self.told, anew);
             self.told = wanted;
-            if light.is_some() || own_light || resist.is_some() {
-                let _ = winmac_gpu::metal_dualsense_config(light, own_light, resist);
+            if light.is_some() || resist.is_some() {
+                let _ = winmac_gpu::metal_dualsense_config(light, resist);
             }
             // What rumbles now does so as strongly as it is wanted from now on.
             if !anew && self.asked != [0.0; 4] {
@@ -454,16 +454,20 @@ mod tests {
         let as_it_comes = Told { light: blue, resist: None };
         let own = Told { light: Some(red), resist: Some([0.5, 0.0]) };
         // To each controller that comes the same as before there were settings; after that only what is new.
-        assert_eq!(none.news(&none, true), (None, false, None));
-        assert_eq!(as_it_comes.news(&none, true), (blue, false, None));
-        assert_eq!(as_it_comes.news(&as_it_comes, true), (blue, false, None));
-        assert_eq!(as_it_comes.news(&as_it_comes, false), (None, false, None));
-        assert_eq!(own.news(&as_it_comes, false), (Some(red), false, Some([0.5, 0.0])));
-        assert_eq!(own.news(&own, false), (None, false, None));
-        // Taken back: the triggers let go, and the light is the launcher's, or its own.
-        assert_eq!(as_it_comes.news(&own, false), (blue, false, Some([0.0; 2])));
-        assert_eq!(none.news(&own, false), (None, true, Some([0.0; 2])));
-        assert_eq!(none.news(&own, true), (None, true, Some([0.0; 2])));
+        for anew in [false, true] {
+            assert_eq!(none.news(&none, anew), none);
+        }
+        assert_eq!(as_it_comes.news(&none, true), as_it_comes);
+        assert_eq!(as_it_comes.news(&as_it_comes, true), as_it_comes);
+        assert_eq!(as_it_comes.news(&as_it_comes, false), none);
+        assert_eq!(own.news(&as_it_comes, false), own);
+        assert_eq!(own.news(&own, false), none);
+        assert_eq!(own.news(&own, true), own);
+        // Taken back: the triggers let go, and the light is the launcher's.
+        for anew in [false, true] {
+            assert_eq!(as_it_comes.news(&own, anew), Told { light: blue, resist: Some([0.0; 2]) });
+            assert_eq!(none.news(&own, anew), Told { light: Some(Told::USUAL), resist: Some([0.0; 2]) });
+        }
     }
 
     #[test]

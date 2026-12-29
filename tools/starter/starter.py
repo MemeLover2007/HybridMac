@@ -135,7 +135,7 @@ def zeigen(args):
     lage = Lage.lesen(args.pfade, frisch=True)
     wunsch, wahl, saetze = wuenschen(args, lage)
     kopf(lage, wunsch, wahl)
-    sagen(profile.fuer(lage)[1]+'\n')
+    sagen(profile.fuer(lage, wahl)[1]+'\n')
     tabelle(wahl, lage)
     for satz in saetze+[x for x in [wahl['version'] != 'original' and f10.satz(lage.orte), lage.ungeprueft(), lage.start_fehlt(wahl)] if x]:
         sagen('\n'+satz)

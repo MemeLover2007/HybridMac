@@ -1358,6 +1358,17 @@ class Profile(unittest.TestCase):
             self.assertRegex(satz('M4 Max', 40, 48, privat=False)[1], r'^Recommended for .*: MetalFX Max\. .* need title notes, which are not part of this project: Setup can get them\.$')
             self.assertIn('With FSR 4 I recommend Light', satz('M4 Pro', 16, 24, privat=False)[1])
 
+    def test_der_knopf_ist_auch_da(self):
+        """Der Satz nennt den Knopf auf der Seite Picture nur, wenn er dort gerade steht: Als Series X ohne Angaben zum Spiel und beim Original gibt es ihn nicht"""
+        lage = Lage(Orte(dict(hybrid=dict(wine='/w')), Path('/nirgends')), dict(geraet=von_chip('M4 Pro', 16, 24), optionen={}))
+        gesehen = set()
+        for mehr in (dict(console='s'), dict(console='x'), dict(version='original')):
+            z = fenster.aufbauen(lage, dict(o.STANDARD, **mehr))
+            [satz], knopf = [t for t in z.values() if isinstance(t, str) and 'With FSR 4 I recommend Light' in t], next(q for q in z['options'] if q['id'] == 'fsr4')['get']
+            self.assertEqual(satz.endswith(' With FSR 4 I recommend Light'+(': "%s" is on the tab Picture.' % knopf if knopf else '.')), True, (mehr, satz))
+            gesehen.add(bool(knopf))
+        self.assertEqual(gesehen, {True, False})
+
     def test_eine_fruehere_fassung(self):
         """"Go back to previous version" bringt vielleicht ein Programm, das die kleinen Groessen nicht kennt. Dann wird keine empfohlen"""
         for (chip, kerne, gb), (alt, neu, ohne_fsr4) in CHIPS.items():

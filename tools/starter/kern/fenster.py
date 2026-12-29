@@ -109,7 +109,7 @@ def aufbauen(lage, wunsch, updates=None, neu=None):
             return x.titel if wunsch[x.id] == 'on' else wert if x.id != 'frame_rate' else 'no frame limit' if wunsch[x.id] == 'max' else 'Frame rate '+wert
         saetze = ['Not everything you chose is possible here yet: %s. The reason is next to each.' % ', '.join(map(heisst, daneben))]+[
             s for s in saetze if not s.startswith(tuple(x.titel+': ' for x in daneben))]
-    empfohlen, warum = profile.fuer(lage)
+    empfohlen, warum = profile.fuer(lage, wahl)
     if not fuer_original:
         saetze += umgebung.unterschiede(lage, umgebung.bauen(wahl, lage)[1]) if orte.da else [s for s in [lage.ungeprueft()] if s]
     grund = spiel.pruefen(orte.spiel_exe)

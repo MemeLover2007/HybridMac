@@ -76,12 +76,14 @@ def empfehlung(geraet, notizen=True, geht=None):
     return r['profile'], 'Recommended for your %s: %s. %s%s' % (wer, name(r['profile']), warum.format(gb=gb, cores=geraet.get('gpu_kerne')), neu)
 
 
-def fuer(lage):
+def fuer(lage, wahl=None):
     """empfehlung() fuer diesen Mac, so wie er gerade eingerichtet ist. Fehlt nur FSR 4 und laesst es sich holen, steht dabei, was es dann waere und wo der Knopf ist: Nichts wird still
-    durch das Schwaechere ersetzt."""
+    durch das Schwaechere ersetzt. `wahl`: was gerade gilt. Als Series X ohne Angaben zum Spiel hat die Seite diesen Knopf nicht, dann nennt ihn auch niemand"""
     kennung, satz = empfehlung(lage.geraet, lage.notizen, lage.geht)
     dann, titel = mit_fsr4(lage)
-    return kennung, satz+' With FSR 4 I recommend %s: "%s" is on the tab Picture.' % (name(dann), titel) if dann and lage.orte.da else satz
+    if not dann or not lage.orte.da:
+        return kennung, satz
+    return kennung, satz+' With FSR 4 I recommend %s%s.' % (name(dann), ': "%s" is on the tab Picture' % titel if not wahl or lage.amd_knopf('fsr4', wahl) else '')
 
 
 def mit_fsr4(lage):

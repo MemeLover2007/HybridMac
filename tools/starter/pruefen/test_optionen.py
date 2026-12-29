@@ -84,6 +84,13 @@ def redstone_ordner(d):
     return d
 
 
+def umwandler_groessen():
+    """Die Bilder, fuer die der Umwandler Schritte macht (tools/macos/redstone/layout.py, DISPLAYS)"""
+    r = subprocess.run([sys.executable, '-I', '-B', '-c', 'import sys; sys.path.insert(0, sys.argv[1]); import layout; print(layout.DISPLAYS)', str(Path(__file__).resolve().parents[2]/'macos/redstone')],
+                       capture_output=True, text=True)
+    return set(ast.literal_eval(r.stdout))
+
+
 def werte(x):
     return [w.id for w in x.werte]+list(REGLER.get(x.id, ()))
 
@@ -849,9 +856,24 @@ class Regeln(unittest.TestCase):
                          ['Frame generation: %s. %s' % (o.zeigen('frame_generation', 'on'), OHNE_GROESSE_REDSTONE % (2560, 1440))]))
         for kaputt in ('x', '{}', '[]', '{"displays": {}}', '{"displays": 3}', '{"displays": {"gross": {}}}'):       # dann sagt es die Bruecke
             self.assertEqual(neu(kaputt).ohne_redstone_groesse((2560, 1440)), '', kaputt)
-        umwandler = Path(__file__).resolve().parents[2]/'macos/redstone'
-        r = subprocess.run([sys.executable, '-I', '-B', '-c', 'import sys; sys.path.insert(0, sys.argv[1]); import layout; print(layout.DISPLAYS)', str(umwandler)], capture_output=True, text=True)
-        self.assertLessEqual({*o.AUSGABE.values(), (1920, 1200), (2560, 1600), (3456, 2160), (2560, 1080), (3440, 1440), (3840, 1600)}, set(ast.literal_eval(r.stdout)))      # alles, was der Starter anbietet, kann der Umwandler
+        self.assertLessEqual({*o.AUSGABE.values(), (1920, 1200), (2560, 1600), (3456, 2160), (2560, 1080), (3440, 1440), (3840, 1600)}, umwandler_groessen())      # alles, was der Starter anbietet, kann der Umwandler
+
+    @unittest.skipUnless(hasattr(o, 'FORMATE'), 'this starter knows 16:9 alone')
+    def test_redstone_in_jedem_format(self):
+        """Welche Form des Bildes der Starter auch anbietet, AMDs Zwischenbilder gehen dort in jeder Ausgabe, und gefragt wird nach der Groesse dieser Form. Sonst steht im Fenster still
+        "Only with 16:9", und niemand merkt es. 3840x2400 und 5120x2160 kann der Umwandler nicht: Die groessten sind dort 3456x2160 und 3840x1600"""
+        voll, kann = self.redstone_mac(), umwandler_groessen()
+
+        def lage(groessen):
+            (voll.orte.ordner/'nur-lokal/redstone/plan.json').write_text(json.dumps(dict(displays={'%dx%d' % p: {} for p in groessen})))
+            return Lage(voll.orte, dict(geraet=voll.geraet, optionen={}))
+        for form, f in o.FORMATE.items():
+            for stufe, (_, pixel) in f.ausgabe.items():
+                wahl = dict(o.STANDARD, aspect=form, output=stufe, inner='1920x1080')
+                with self.subTest(aspect=form, output=stufe):
+                    self.assertIn(pixel, kann)
+                    self.assertEqual(o.sperre('frame_generation', 'redstone', wahl, lage(kann)), '')
+                    self.assertEqual(o.sperre('frame_generation', 'redstone', wahl, lage(kann-{pixel})), OHNE_GROESSE_REDSTONE % pixel)       # der Plan einer Fassung von vorher
 
     def test_redstone_sperren(self):
         """Wo es nicht geht, steht ein kurzer Grund dabei, und statt Redstone gilt MetalFX, wenn das geht, sonst nichts. Der Wunsch bleibt gemerkt"""

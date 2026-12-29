@@ -1,4 +1,4 @@
-//! mac (`WINMAC_METAL_ATOMIC_ROOM=1|2`, off unless set): how much memory of
+//! mac (`WINMAC_METAL_ATOMIC_ROOM=whole|1|2`, off unless set): how much memory of
 //! nobody's lies behind a texture of 8 or 16 bits a texel that shaders write.
 //!
 //! The title's programs do whole-number atomics (OR, minimum) on flat
@@ -33,16 +33,51 @@
 //! of depth textures (`crate::metal::texture::DepthTwin`): hundreds of MiB, for
 //! planes nothing is known to do atomics on.
 //!
+//! **`whole`** is for a Mac with little memory: only those the title makes as whole numbers or without a type ([`whole`]). In
+//! two minutes through the city, as a Series S, 49 of its 192 small textures were ever written as whole numbers, each of
+//! them made as such, and the room behind these is 81 MiB instead of 428 (counted on an M5 Pro). Should the title write one
+//! as whole numbers that it had made as something else, textures made from then on get room as with `1`
+//! (`crate::metal::room::written`).
+//!
 //! Plain std, so its tests run everywhere; `crate::metal::room` asks Metal.
 
-/// What `WINMAC_METAL_ATOMIC_ROOM` asks for: 0 nothing, 1 room behind the
-/// title's textures, 2 behind the writable planes of depth textures too.
-pub(crate) fn level(value: Option<&str>) -> u8 {
-    match value.map(str::trim) {
-        None | Some("" | "0") => 0,
-        Some("2") => 2,
-        Some(_) => 1,
+/// What `WINMAC_METAL_ATOMIC_ROOM` asks for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Level {
+    Off,
+    /// Room behind the title's textures of whole numbers or of no type.
+    Whole,
+    /// Behind all of the title's.
+    All,
+    /// Behind the writable planes of depth textures too.
+    Planes,
+}
+
+impl Level {
+    pub(crate) fn asked(value: Option<&str>) -> Level {
+        match value.map(str::trim) {
+            None | Some("" | "0") => Level::Off,
+            Some("whole") => Level::Whole,
+            Some("2") => Level::Planes,
+            Some(_) => Level::All,
+        }
     }
+
+    /// As the switch says it.
+    pub(crate) fn name(self) -> &'static str {
+        ["0", "whole", "1", "2"][self as usize]
+    }
+
+    /// Whether a texture the title makes in DXGI format `dxgi` gets room, if it is one that needs it ([`per_word`]).
+    pub(crate) fn gives(self, dxgi: u32) -> bool {
+        self >= Level::All || self == Level::Whole && whole(dxgi)
+    }
+}
+
+/// Whether Metal pixel format `format` is one 8- or 16-bit channel of whole numbers: a view atomics can be meant for.
+pub(crate) fn whole_view(format: u64) -> bool {
+    // R8 and R16 as UINT and SINT.
+    matches!(format, 13 | 14 | 23 | 24)
 }
 
 /// How many texels of Metal pixel format `format` go into 32 bits: 4 or 2 for
@@ -58,7 +93,7 @@ pub(crate) fn per_word(format: u64) -> u64 {
 }
 
 /// Whether DXGI format `dxgi` is one 8- or 16-bit channel of whole numbers or
-/// of no type: what a program's atomics are bound with (for the log).
+/// of no type: what a program's atomics are bound with.
 pub(crate) fn whole(dxgi: u32) -> bool {
     matches!(dxgi, 53 | 57 | 59 | 60 | 62 | 64)
 }
@@ -76,9 +111,27 @@ mod tests {
     #[test]
     fn off_unless_asked_for() {
         for off in [None, Some(""), Some("0"), Some(" 0 ")] {
-            assert_eq!(level(off), 0, "{off:?}");
+            assert_eq!(Level::asked(off), Level::Off, "{off:?}");
         }
-        assert_eq!((level(Some("1")), level(Some("on")), level(Some(" 2 "))), (1, 1, 2));
+        let asked = ["1", "on", " 2 ", "whole", " whole"].map(|v| Level::asked(Some(v)));
+        assert_eq!(asked, [Level::All, Level::All, Level::Planes, Level::Whole, Level::Whole]);
+        for level in [Level::Off, Level::Whole, Level::All, Level::Planes] {
+            assert_eq!(Level::asked(Some(level.name())), level);
+        }
+    }
+
+    /// `whole` leaves room out behind what is made as something else, and only there. A view of whole numbers that Metal
+    /// makes of such a texture is known as one, and a texture made in the format of such a view always has room.
+    #[test]
+    fn whole_gives_room_to_whole_numbers_and_to_no_type_alone() {
+        for dxgi in 0..=191 {
+            assert!(!Level::Off.gives(dxgi) && Level::All.gives(dxgi) && Level::Planes.gives(dxgi), "{dxgi}");
+            assert_eq!(Level::Whole.gives(dxgi), whole(dxgi), "{dxgi}");
+        }
+        assert!([57, 59, 62, 64].iter().all(|&dxgi| Level::Whole.gives(dxgi)), "R16 and R8 of whole numbers");
+        assert!([54, 56, 58, 61, 63, 49, 50].iter().all(|&dxgi| !Level::Whole.gives(dxgi)), "R16 and R8 of others, RG8");
+        assert_eq!((0..600).filter(|&f| whole_view(f)).collect::<Vec<_>>(), [13, 14, 23, 24]);
+        assert!((0..600).filter(|&f| whole_view(f)).all(|f| per_word(f) != 0));
     }
 
     #[test]

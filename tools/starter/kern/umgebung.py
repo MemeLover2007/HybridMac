@@ -163,9 +163,11 @@ def programme_auf_platte(gb, exe):
 def platz_dahinter(gb):
     """Leerer Speicher hinter Texturen mit 8 und 16 Bit je Punkt, in die Shader schreiben (metal/room.rs): Bis M4 kann die Karte dort hinter das Ende
     schreiben. '2' nimmt die Zwillinge der Schatten- und Tiefenbilder dazu und kostet mit ihnen rund 0,7 GB (gemessen), darum nur, wo es auch sonst keine
-    Grenze gibt. '1' kostete auf einem M1 Max mit Series S 364 MB (gelesen in seinem Protokoll). Mit 16 oder 18 GB ist das viel, aber ohne den Platz traefe es
-    dort Speicher, der zu etwas anderem gehoert. Weniger als 16 GB reichen fuer das Spiel ohnehin nicht: Dort bleibt es, wie es war."""
-    return '2' if gb and gb > 32 else '1' if gb and gb >= 16 else '0'
+    Grenze gibt. '1' kostete auf einem M1 Max mit Series S 364 MB (gelesen in seinem Protokoll). Mit 16 oder 18 GB ist das viel. Dort bekommen den Platz nur
+    Texturen mit ganzen Zahlen, denn nur die koennen gemeint sein: 81 statt 428 MB (gezaehlt auf einem M5 Pro, zwei Minuten Stadt). Beschreibt das Spiel doch
+    einmal eine andere so, bekommen ihn von da an alle. Weniger als 16 GB reichen fuer das Spiel ohnehin nicht: Dort bleibt es, wie es war. Ein aelteres
+    winmac.exe kennt 'whole' nicht und nimmt es wie '1'."""
+    return '2' if gb and gb > 32 else '1' if gb and gb >= 24 else 'whole' if gb and gb >= 16 else '0'
 
 
 OHNE_ANGABEN = 'a direct call of another program waits'        # damit sagt winmac.exe im Protokoll, dass es sich ohne solche Angaben selbst hilft (pipeline/metal.rs)
@@ -438,9 +440,16 @@ KARTE = {
     'WINMAC_METALFX_DIRECT':                ('0',     '0',     '1')}
 
 
-def karte(familie):
-    """Die Spalte aus KARTE fuer diesen Chip, {} = der Starter kennt ihn nicht"""
-    return {n: w[(familie >= 1009)+(familie >= 1010)] for n, w in KARTE.items()} if familie else {}
+# Eine Adresse fuer jedes Byte kostet Grafikspeicher: Mit allem, was ein M4 bekommt (auch dem Platz hinter kleinen Texturen), mussten auf einem M5 Pro 0,5 GB mehr bereitliegen, das
+# Spiel brauchte insgesamt rund 0,2 GB mehr, und beim Laden waren kurz 14,4 statt 11,9 GB belegt (gemessen, je eine Fahrt). Ein M1 oder M2 verfolgt bei uns keine Strahlen, dort war es nur
+# Vorsorge. Hat er weniger als 24 GB, bekommt er darum wieder, was er bis 2026-12-28-6 hatte
+KNAPP = {'WINMAC_M4_VIS_ALIAS': '1', 'WINMAC_METAL_ALIAS_OWN': None}
+
+
+def karte(familie, gb=None):
+    """Die Spalte aus KARTE fuer diesen Chip mit so viel Speicher, {} = der Starter kennt ihn nicht"""
+    spalte = {n: w[(familie >= 1009)+(familie >= 1010)] for n, w in KARTE.items()} if familie else {}
+    return {**spalte, **KNAPP} if familie and familie < 1009 and gb and gb < 24 else spalte
 
 
 # Fuer jemanden, dessen Grafikkarte ab und zu aussetzt: `starter.py trial NAME` stellt ab dem naechsten Start genau das hier anders, bis `trial off`. Ob etwas davon hilft, weiss
@@ -739,9 +748,7 @@ def bauen(wahl, lage, lauf=None):
         if familie(lage) < 1010:            # Apple 7 bis 9 behalten die Grenzpruefung in den Shadern. Auf M3 und M4 darf man sie herausnehmen
             e['WINMAC_METAL_BOUNDS'] = '0' if wahl['m5_shaders'] == 'on' else '1'
             e.setdefault('WINMAC_METAL_ATOMIC_ROOM', platz_dahinter(lage.geraet.get('ram_gib')))
-    e = {n: w for n, w in {**e, **karte(familie(lage))}.items() if w is not None}
-    if wahl['metalfx_direct'] == 'on' and o.gibt_es('metalfx_direct', familie(lage)):        # auch mit FSR 4: F10 kann mitten im Spiel auf MetalFX wechseln
-        e['WINMAC_METALFX_DIRECT'] = '1'
+    e = {n: w for n, w in {**e, **karte(familie(lage), lage.geraet.get('ram_gib'))}.items() if w is not None}
     if e.get('WINMAC_M4_RAY_START') == '6':
         e['WINMAC_M4_RAY_START'] = lage.einmal('strahlen_weg', lage.orte.hybrid.strahlen_weg)
     if wahl['texture_filter'] != 'auto':    # sonst, was der Chip bekommt: mindestens so viele Proben. Eine Zahl gilt auch dort, wo das Spiel mehr will

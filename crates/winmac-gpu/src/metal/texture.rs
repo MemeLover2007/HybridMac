@@ -2624,7 +2624,7 @@ fn make_as(memory: usize, desc: &ResourceDesc, more: u64, want: Option<u32>, car
     let shape = [desc.width as u32, desc.height.max(1), depth.max(layers), mips];
     // mac (`WINMAC_METAL_ALIAS_SHARE`): a target of the title's alias pool is placed in the pool's heap,
     // over the targets the title has share its pages (`super::poolheap`).
-    let placed = if target && drop == 0 { super::poolheap::place(memory, &args) } else { None };
+    let placed = if target && drop == 0 { super::poolheap::place(memory, &args, desc.format) } else { None };
     let placed = placed.and_then(|(heap, offset, tex_size, placement)| {
         match m.placed_texture(heap.handle(), offset, &args) {
             Some(made) => Some((made, (heap, placement, offset, tex_size))),

@@ -65,7 +65,12 @@ def ohne_werkstatt(orte):
 
 def platz(gb):
     """WINMAC_METAL_ATOMIC_ROOM bis M4"""
-    return '2' if gb > 32 else '1' if gb >= 16 else '0'
+    return '2' if gb > 32 else '1' if gb >= 24 else 'whole' if gb >= 16 else '0'
+
+
+def adressen(familie, gb):
+    """WINMAC_M4_VIS_ALIAS und WINMAC_METAL_ALIAS_OWN: Eine Adresse fuer jedes Byte haben M3 und M4, und M1 und M2 ab 24 GB"""
+    return ('3', '1') if familie and familie < M5 and (familie >= M3 or gb >= 24) else ('1', None)
 
 
 def geraet(name):
@@ -200,7 +205,7 @@ class Alle(unittest.TestCase):
         self.assertTrue(wahl['raytracing'] == 'off' or lage.familie >= M3)
         self.assertEqual('WINMAC_FULLSCREEN' in e, wahl['display'] != 'window')
         self.assertEqual(e.get('WINMAC_METAL_BOUNDS'), '1' if lage.familie < M5 else None)
-        self.assertEqual((e['WINMAC_M4_VIS_ALIAS'], e.get('WINMAC_METAL_ALIAS_OWN')), ('3', '1') if lage.familie and lage.familie < M5 else ('1', None))
+        self.assertEqual((e['WINMAC_M4_VIS_ALIAS'], e.get('WINMAC_METAL_ALIAS_OWN')), adressen(lage.familie, lage.geraet['ram_gib']))
         self.assertEqual(e['WINMAC_DRAIN_BEFORE'], '4fb41636' if lage.familie == M3 else '4fb41636:cut')
         self.assertEqual(e['WINMAC_METAL_DIRECT_INDIRECT_COMPUTE'], '1')
         self.assertEqual(e.get('WINMAC_METAL_ATOMIC_ROOM'), None if lage.familie >= M5 else platz(lage.geraet['ram_gib']))
@@ -524,7 +529,7 @@ class Alle(unittest.TestCase):
             self.assertEqual(e.pop('WINMAC_M4_LODBIAS', None), '1' if familie >= M5 else None, name)       # ab M5: Texturen so scharf, wie das Spiel sie will
             self.assertEqual(e.pop('WINMAC_SECOND_LODBIAS'), 'full', name)       # ueberall: auch das, was das Spiel an der zweiten Stelle verlangt
             self.assertEqual(e.pop('WINMAC_METAL_ATOMIC_ROOM', None), None if familie >= M5 else platz(gb), name)
-            self.assertEqual({n: e.pop(n, None) for n in u.KARTE}, u.karte(familie), name)
+            self.assertEqual({n: e.pop(n, None) for n in u.KARTE}, u.karte(familie, gb), name)
             self.assertEqual(e['WINMAC_TIME_STEP_MAX'], '0.1', name)        # ueberall: Unter 15 Bildern je Sekunde haelt die Uhr des Spiels mit. Fuer die Shader zaehlt er wie vorher, also leer (kern.py, WIE_SONST)
             e['WINMAC_TIME_STEP_MAX'] = ''
             if gb >= 48:        # ab 48 GB: mehr Platz fuer Texturen, die gerade niemand zeigt. Fuer die Shader zaehlt er nicht (kern.py, WIE_SONST)
@@ -2120,11 +2125,21 @@ class Werkstatt(unittest.TestCase):
         grundschalter.json, denn das bekommt ein Chip, den der Starter nicht kennt. Und in der Anleitung steht dieselbe Tabelle"""
         grund, text = {**u.GRUND['grund'], **u.GRUND['umbauten']}, (HIER.parents[2]/'docs/tuning.md').read_text(encoding='utf-8')
         self.assertEqual({n: w[2] for n, w in u.KARTE.items() if n in grund}, {n: grund[n] for n in u.KARTE if n in grund})
-        for (name, (_, familie, _, _)), strahlen in itertools.product(MACS.items(), ('on', 'off')):
+        for (name, (_, familie, _, gb)), strahlen in itertools.product(MACS.items(), ('on', 'off')):
             e = u.bauen(dict(o.STANDARD, raytracing=strahlen, fsr4='off'), mac(name))[0]
-            self.assertEqual({n: e.get(n) for n in u.KARTE}, {n: (w[0] if familie < M3 else w[1] if familie < M5 else w[2]) if familie else grund.get(n) for n, w in u.KARTE.items()}, name)
+            soll = {n: (w[0] if familie < M3 else w[1] if familie < M5 else w[2]) if familie else grund.get(n) for n, w in u.KARTE.items()}
+            soll.update(zip(('WINMAC_M4_VIS_ALIAS', 'WINMAC_METAL_ALIAS_OWN'), adressen(familie, gb)))      # das Einzige, was auch vom Speicher abhaengt
+            self.assertEqual({n: e.get(n) for n in u.KARTE}, soll, name)
         for n, werte in u.KARTE.items():
             self.assertIn('| `%s` | %s | ' % (n, ' | '.join('`%s`' % w if w else 'not set' for w in werte)), text)
+
+    def test_wenig_speicher(self):
+        """Ein M1 oder M2 mit weniger als 24 GB bekommt bei den Adressen wieder, was er bis 2026-12-28-6 hatte: Eine Adresse fuer jedes Byte kostet Grafikspeicher und war dort nur
+        Vorsorge, denn er verfolgt keine Strahlen (Issue 92). Sonst aendert der Speicher an der Tabelle nichts, und wo niemand weiss, wie viel es ist, gilt sie ganz"""
+        for familie, gb in itertools.product((1007, 1008, M3, M5, 1011), (None, 8, 16, 18, 23, 24, 32, 96)):
+            anders = {n: w for n, w in u.karte(familie, gb).items() if w != u.karte(familie)[n]}
+            self.assertEqual(anders, {'WINMAC_M4_VIS_ALIAS': '1', 'WINMAC_METAL_ALIAS_OWN': None} if familie < M3 and gb and gb < 24 else {}, (familie, gb))
+        self.assertEqual((u.karte(0), u.karte(0, 16)), ({}, {}))
 
     def test_alte_bilder_werden_bis_m4_nur_gezaehlt(self):
         """Dass Bilder den Grafikspeicher verlassen, hat auf M1 bis M4 noch niemand gesehen, und ein Teil davon ist dort anders gemacht als auf einem M5. Darum
@@ -2342,12 +2357,12 @@ class Werkstatt(unittest.TestCase):
     def test_selbst_gewaehlt_zaehlt_nicht_mehr(self):
         """Ein Wert, den jemand mit einer Fassung bis 2026-12-28-3 selbst gesetzt hat, aendert auf keinem Mac mehr etwas: Umgebung und Angaben sind dieselben wie ohne ihn,
         und auf M1 bis M4 gilt, was dort die Haenger beenden soll"""
-        for (name, (_, familie, _, _)), strahlen in itertools.product(MACS.items(), ('on', 'off')):
+        for (name, (_, familie, _, gb)), strahlen in itertools.product(MACS.items(), ('on', 'off')):
             wahl = dict(o.STANDARD, raytracing=strahlen, fsr4='off')
             with tempfile.TemporaryDirectory() as d:
                 lage = mac(name, ordner=d)
                 normal = u.bauen(wahl, lage)
-                self.assertEqual((normal[0]['WINMAC_M4_VIS_ALIAS'], normal[0].get('WINMAC_METAL_ALIAS_OWN')), ('3', '1') if familie and familie < M5 else ('1', None), name)
+                self.assertEqual((normal[0]['WINMAC_M4_VIS_ALIAS'], normal[0].get('WINMAC_METAL_ALIAS_OWN')), adressen(familie, gb), name)
                 for wert in u.ALIAS:
                     u.alias_datei(lage.orte).write_text(wert+'\n')
                     self.assertEqual(u.bauen(wahl, lage), normal, (name, strahlen, wert))
@@ -2397,7 +2412,7 @@ class Werkstatt(unittest.TestCase):
                 self.assertEqual(('wait' in nichts)+('no-wait' in nichts), 1)
                 self.assertEqual(('full-waits' in nichts)+('part-waits' in nichts), 1)
                 nichts.update({'one-queue': 'nothing while ray tracing is off'} if strahlen == 'off' else {})
-                nichts.update({('one-address' if familie and familie < M5 else 'alias'): 'nothing, this Mac does that anyway'})
+                nichts.update({('one-address' if adressen(familie, gb) == ('3', '1') else 'alias'): 'nothing, this Mac does that anyway'})
                 nichts.update({} if familie and familie < M3 else {'mesh-passes': 'nothing, it is only for M1 and M2'})
                 nichts.update({} if familie == 1008 else {'atomic64': 'nothing, it is only for M2'})
                 nichts.update({'overlap': 'nothing, this Mac does that anyway', **dict.fromkeys(('compare', 'whole-passes'), 'nothing, it is only for M3 and M4')} if familie != 1009 else
@@ -2642,10 +2657,10 @@ class Werkstatt(unittest.TestCase):
             self.assertEqual(ist, [('in_once,net7', False, False), ('', False, True), ('in_once,net7', False, False)])
 
     def test_platz_hinter_kleinen_texturen(self):
-        """Nur bis M4, unter 16 GB gar nicht, und an fertigen Shadern vorbei: Mit und ohne den Schalter ist die Kennung der Werkstatt dieselbe. M5 und
+        """Nur bis M4, unter 16 GB gar nicht, unter 24 GB nur hinter ganzen Zahlen, und an fertigen Shadern vorbei: Mit und ohne den Schalter ist die Kennung der Werkstatt dieselbe. M5 und
         unbekannte Chips bekommen genau die Umgebung von vorher. Wer den Schalter selbst in grundschalter.json schreibt, behaelt seinen Wert"""
-        self.assertEqual([u.platz_dahinter(gb) for gb in (None, 8, 15, 16, 18, 23, 24, 32, 33, 36, 128)], [*'00011111222'])
-        soll = {'M1 16': '1', 'M2 Max 32': '1', 'M3 Pro 18': '1', 'M4 16': '1', 'M4 Max 48': '2'}
+        self.assertEqual([u.platz_dahinter(gb) for gb in (None, 8, 15, 16, 18, 23, 24, 32, 33, 36, 128)], ['0']*3+['whole']*3+['1']*2+['2']*3)
+        soll = {'M1 16': 'whole', 'M2 Max 32': '1', 'M3 Pro 18': 'whole', 'M4 16': 'whole', 'M4 Max 48': '2'}
         self.assertEqual({n: e['WINMAC_METAL_ATOMIC_ROOM'] for n in MACS for e in [u.bauen(o.STANDARD, mac(n))[0]] if 'WINMAC_METAL_ATOMIC_ROOM' in e}, soll)
         with mock.patch.dict(u.GRUND['grund'], WINMAC_METAL_ATOMIC_ROOM='0'):
             self.assertEqual(u.bauen(o.STANDARD, mac('M4 Max 48'))[0]['WINMAC_METAL_ATOMIC_ROOM'], '0')
@@ -2655,7 +2670,7 @@ class Werkstatt(unittest.TestCase):
         for name in soll:
             e = u.bauen(o.STANDARD, mac(name))[0]
             kennung = {}
-            for wert in (None, '0', '1', '2'):
+            for wert in (None, '0', 'whole', '1', '2'):
                 with tempfile.TemporaryDirectory() as d, mock.patch.dict(os.environ, WINMAC_WERKSTATT_SCHALTER=d+'/schalter.json'):
                     (Path(d)/'schalter.json').write_text(json.dumps({**{k: v for k, v in e.items() if k != 'WINMAC_METAL_ATOMIC_ROOM'}, **({'WINMAC_METAL_ATOMIC_ROOM': wert} if wert else {})}))
                     w = object.__new__(werkstatt.Werkstatt)

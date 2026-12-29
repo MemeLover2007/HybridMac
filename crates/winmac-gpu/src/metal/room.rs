@@ -1,4 +1,4 @@
-//! mac (`WINMAC_METAL_ATOMIC_ROOM=1|2`, off unless set): the Metal side of
+//! mac (`WINMAC_METAL_ATOMIC_ROOM=whole|1|2`, off unless set): the Metal side of
 //! `crate::atomic_room`, which says why, how much and behind which textures.
 //!
 //! In the alias pool's heap the room is part of what a target takes: the
@@ -13,42 +13,65 @@
 //! "alias pool heaps".
 
 use std::sync::OnceLock;
-use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 
 use super::format::mtl;
 use super::{Handle, Metal, Object, TextureArgs};
-use crate::atomic_room;
+use crate::atomic_room::{self, Level};
 
 /// `MTLTextureUsageShaderWrite`.
 const SHADER_WRITE: u64 = 2;
 
-fn level() -> u8 {
-    static LEVEL: OnceLock<u8> = OnceLock::new();
-    *LEVEL.get_or_init(|| {
-        let level = atomic_room::level(std::env::var("WINMAC_METAL_ATOMIC_ROOM").ok().as_deref());
-        if level != 0 {
+/// The title has written a texture without room as whole numbers ([`written`]).
+static WRITTEN: AtomicBool = AtomicBool::new(false);
+
+fn level() -> Level {
+    static LEVEL: OnceLock<Level> = OnceLock::new();
+    let level = *LEVEL.get_or_init(|| {
+        let level = Level::asked(std::env::var("WINMAC_METAL_ATOMIC_ROOM").ok().as_deref());
+        if level != Level::Off {
             tracing::info!(
-                level,
+                level = level.name(),
                 "WINMAC_METAL_ATOMIC_ROOM: textures of 8 and 16 bits a texel that shaders write get memory of nobody's behind \
-                 them, as much as they would take with 32 bits a texel or more"
+                 them, as much as they would take with 32 bits a texel or more (whole: those of whole numbers and of no type)"
             );
         }
         level
-    })
+    });
+    if level == Level::Whole && WRITTEN.load(Relaxed) { Level::All } else { level }
 }
 
 /// Whether textures get room at all.
 pub(super) fn on() -> bool {
-    level() != 0
+    level() != Level::Off
 }
 
-/// The bytes to keep free behind a texture of `args` that takes `own` bytes
-/// in a heap; 0 for one that needs none.
-pub(super) fn behind(m: &Metal, args: &TextureArgs, own: u64) -> u64 {
-    if on() { behind_any(m, args, own) } else { 0 }
+/// A shader may write texture `t` as `view`, a Metal pixel format. With `whole` one of whole numbers of a texture that was
+/// made as something else has no room behind it: every texture made from here on gets some, as with `1`.
+pub(crate) fn written(t: &super::texture::MetalTexture, view: u64) {
+    if atomic_room::whole_view(view) && level() == Level::Whole && !Level::Whole.gives(t.console_format) && !WRITTEN.swap(true, Relaxed) {
+        tracing::warn!(
+            made = t.console_format,
+            view,
+            width = t.width,
+            height = t.height,
+            "WINMAC_METAL_ATOMIC_ROOM=whole: a texture of another kind is written as whole numbers: from here on all get room, as with 1"
+        );
+    }
 }
 
-/// [`behind`] with the switch on.
+/// Whether a texture the title makes in DXGI format `dxgi` gets room, if it is one that needs it.
+pub(super) fn gives(dxgi: u32) -> bool {
+    level().gives(dxgi)
+}
+
+/// The bytes to keep free behind a texture of `args`, made by the title in DXGI format `dxgi`, that takes `own` bytes
+/// in a heap; 0 for one that needs none or gets none.
+pub(super) fn behind(m: &Metal, args: &TextureArgs, dxgi: u32, own: u64) -> u64 {
+    if gives(dxgi) { behind_any(m, args, own) } else { 0 }
+}
+
+/// [`behind`] for one that gets room.
 pub(super) fn behind_any(m: &Metal, args: &TextureArgs, own: u64) -> u64 {
     let per_word = atomic_room::per_word(args.format);
     if per_word == 0 || args.usage & SHADER_WRITE == 0 {
@@ -86,7 +109,7 @@ const ALIVE: usize = 0;
 const ROOM: usize = 1;
 const WHOLE: usize = 2;
 const REFUSED: usize = 3;
-/// Writable planes of depth textures left without room (`=1`), and what it would take.
+/// Writable planes of depth textures left without room (below `=2`), and what it would take.
 const PLANES: usize = 4;
 const PLANES_ROOM: usize = 5;
 static APART: [AtomicU64; 6] = [const { AtomicU64::new(0) }; 6];
@@ -130,7 +153,7 @@ fn made(m: &Metal, args: &TextureArgs) -> Option<(Object, Option<Apart>)> {
 
 /// `super::texture`'s making of a title texture of DXGI format `dxgi` outside the alias pool.
 pub(super) fn texture(m: &Metal, args: &TextureArgs, dxgi: u32) -> Option<(Object, Option<Apart>)> {
-    if !on() {
+    if !gives(dxgi) {
         return m.texture(*args).map(|made| (made, None));
     }
     let made = made(m, args)?;
@@ -142,7 +165,7 @@ pub(super) fn texture(m: &Metal, args: &TextureArgs, dxgi: u32) -> Option<(Objec
 
 /// `super::texture`'s making of a writable plane of a depth texture.
 pub(super) fn plane(m: &Metal, args: &TextureArgs) -> Option<(Object, Option<Apart>)> {
-    if level() >= 2 {
+    if level() == Level::Planes {
         return made(m, args);
     }
     if on()
@@ -190,16 +213,17 @@ fn line(when: &str) {
     tracing::info!("{}", text(level(), when, &a, &p));
 }
 
-fn text(level: u8, when: &str, a: &[u64; 6], p: &[u64; 5]) -> String {
+fn text(level: Level, when: &str, a: &[u64; 6], p: &[u64; 5]) -> String {
     let mib = |bytes: u64| bytes as f64 / f64::from(1u32 << 20);
     // Below 0 it can be too: the packing is no exact one.
     let pool = mib(p[3]) - mib(p[4]);
     format!(
-        "metal atomic room (WINMAC_METAL_ATOMIC_ROOM={level}), {when}: {} textures of 8 or 16 bits a texel that shaders write have \
+        "metal atomic room (WINMAC_METAL_ATOMIC_ROOM={}), {when}: {} textures of 8 or 16 bits a texel that shaders write have \
          room behind them, {:.1} MiB more in all: {} targets of the alias pool ({} of whole numbers or of no type), {:.1} MiB of \
          room, the pool {:.1} instead of {:.1} MiB; {} in heaps of their own ({} of whole numbers or of no type made so far), \
          {:.1} MiB of room; made without because Metal gave no heap: {}; writable planes of depth textures without room (=2 \
          gives them some too): {} made so far, {:.1} MiB",
+        level.name(),
         p[0] + a[ALIVE],
         pool + mib(a[ROOM]),
         p[0],

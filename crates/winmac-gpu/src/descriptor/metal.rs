@@ -4428,6 +4428,9 @@ fn texture_entry_of(
         }
         return None;
     };
+    if unordered {
+        crate::metal::room::written(&t, format);
+    }
     let min_lod_bits = if unordered {
         0u32
     } else {

@@ -58,7 +58,7 @@ whole Mac, steadier sound, and a small notice in the picture while shaders are b
 have a switch.
 
 On M1 to M4 with 16 GB of memory or more, some small textures have empty memory behind them, because an M4 was seen to write past their end.
-That costs several hundred MB and changes nothing in the picture (`WINMAC_METAL_ATOMIC_ROOM` in [docs/tuning.md](docs/tuning.md)).
+That costs several hundred MB, with 16 or 18 GB about 80, and changes nothing in the picture (`WINMAC_METAL_ATOMIC_ROOM` in [docs/tuning.md](docs/tuning.md)).
 
 Frame generation is there too: Apple MetalFX or AMD Redstone makes one picture between every two real ones. The game gets no faster by it. It is off until
 you choose it. Only on an M5 or newer, at 1080p rendered at 1280 × 720, it turns itself on, once, as soon as Setup has got AMD Redstone, unless you have

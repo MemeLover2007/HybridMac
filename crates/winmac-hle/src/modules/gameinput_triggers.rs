@@ -229,12 +229,26 @@ fn title_said() -> [(u64, Option<Effect>); 2] {
     })
 }
 
+/// The bridge was told last that a trigger does something.
+static ON: AtomicBool = AtomicBool::new(false);
+
 /// Tells the bridge. False: it knows nothing of this.
-#[cfg(windows)]
-pub(super) use winmac_gpu::metal_dualsense_triggers as tell;
-#[cfg(not(windows))]
-pub(super) fn tell(_: u64, _: u64) -> bool {
+pub(super) fn tell(left: u64, right: u64) -> bool {
+    ON.store(left | right != 0, Ordering::Relaxed);
+    #[cfg(windows)]
+    return winmac_gpu::metal_dualsense_triggers(left, right);
+    #[cfg(not(windows))]
     false
+}
+
+/// The game ends, and nobody is there any more to end what a trigger does: it lets go now. That takes no time where none
+/// does anything, and half a second at the most (`DS_SHUTDOWN_MS`).
+#[cfg(windows)]
+pub(crate) fn let_go() {
+    HEARD.store(false, Ordering::Relaxed);
+    if ON.load(Ordering::Relaxed) {
+        winmac_gpu::metal_dualsense_shutdown();
+    }
 }
 
 /// What a poll knows of the player.

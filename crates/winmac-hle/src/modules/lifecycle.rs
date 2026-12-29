@@ -751,6 +751,9 @@ pub fn wait_for_previous() {
 }
 
 fn end() {
+    // mac: no trigger of a DualSense stays hard after the game.
+    #[cfg(windows)]
+    super::gameinput::triggers::let_go();
     // Compiled host pipelines kept for the next run.
     #[cfg(windows)]
     winmac_gpu::pipeline::save_pipeline_cache();

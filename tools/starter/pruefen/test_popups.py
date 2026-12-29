@@ -8,6 +8,7 @@ import json
 import os
 import re
 import shutil
+import subprocess as sp
 import sys
 import tempfile
 import unittest
@@ -386,6 +387,11 @@ class KarteVoll(tp.MitLauf):
         self.assertIn('case 8: return "%s";' % karte_voll.GRUND, quelle_)
         self.assertEqual(protokoll.GRUND[8], karte_voll.GRUND)
         self.assertIn('", inner %ld%s%s", code, name ? ", " : ""', quelle_)             # daraus wird karte_voll.ZEILE
+
+    def test_was_vorher_geht(self):
+        """Damit es nicht so weit kommt, geben winmac.exe und die Bruecke vorher her, was entbehrlich ist. Das prueft tight-memory.sh an ihrem Text und mit erfundenen Zahlen, ohne Karte"""
+        r = sp.run(['/bin/sh', REPO/'tools/macos/tests/tight-memory.sh'], capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stdout+r.stderr)
 
 
 class LangeSitzung(tp.MitLauf):

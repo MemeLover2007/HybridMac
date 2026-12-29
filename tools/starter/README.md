@@ -95,7 +95,7 @@ once more. `./Start.command check` names it too:
 |---|---|---|
 | `titel.toml`, `schattenliste.txt` | title notes | with Series X: FSR 4, MetalFX, 4K and all sizes to render at. Without them there are only 1280 × 720 at 1080p and the game's own size at 1440p. Some savings too |
 | `notizen/` | (made by Setup) | the same choices with Series X, from nine files the original's author publishes. Some savings are off. Your own `titel.toml` goes first |
-| `ersatz/` | ray tracing programs | our finer versions of them. Without it Setup builds those the original publishes |
+| `ersatz/` | ray tracing programs | finer versions of them, made for HybridMac. Without it Setup builds those the original publishes |
 | `nativ/bridge.patch.gz` | hand-written shaders | 0.7 to 1 ms less work per frame for the graphics chip (calculated). Setup builds them into the graphics bridge. If they were made for another version, the starter says so: then choose the folder of your first Mac again |
 | `korrekturen/` | fixes for water and fog | against coloured specks at the edges of water. Setup makes this file from one the original's author publishes |
 | `fsr4/` with `src` and `build` | FSR 4 runtime | FSR 4. A chip before the M5 also needs `fsr411_simd.metal` in it, which WinMac's own copy does not have. Above 1080p only if `build` has the parts for it, `fsr412_2160_…` and `fsr412_native_2160`. If it is missing, the window offers buttons below the option (with Series S, or with title notes): take it from a WinMac on this Mac, or choose its folder. If you put it there by hand, run Setup again: the graphics bridge is built with it. |
@@ -209,8 +209,9 @@ a running game, removed afterwards), `controller.json` (what you set for your co
 | `kern/optionen.py` | every option, its values, where its switch is in the source, and whether it was tested |
 | `kern/umgebung.py`, `kern/grundschalter.json` | from your choice to the switches of the program |
 | `kern/lage.py`, `kern/profile.py` | what this Mac can do, and which profile suits it |
-| `kern/messlauf.py` | which of our own ways through FSR 4 Setup measured to be faster on this chip (M1 to M4) |
+| `kern/messlauf.py` | which of HybridMac's own ways through FSR 4 Setup measured to be faster on this chip (M1 to M4) |
 | `kern/tasten.py` | every action of the game with its keys, the ones you changed, and what the window shows beside **Keyboard and mouse**. The table has to agree with `gameinput_bindings.rs` and [GUIDE.md](../../GUIDE.md), `test_tasten.py` compares them |
+| `kern/lagen.py` | what each button of the game does on foot, in a car, in the water and so on, with both control schemes, for the tab **Controls** |
 | `kern/f10.py` | keeps what you change in the game's F10 menu: in `auswahl.json` what the window has too, the rest in `f10.json` |
 | `kern/controller.py` | what you set for each kind of controller: checks it, keeps it in `controller.json` and tells the game, a running one too ([docs/macos.md](../../docs/macos.md#game-controllers)) |
 | `kern/umstieg.py` | once per Mac: from the choice **Xbox** of an earlier version to **Controller**, the session log from off to on, and the sentences about it |
@@ -225,12 +226,14 @@ a running game, removed afterwards), `controller.json` (what you set for your co
 | `kern/bericht.py` | from a session log to a text others can compare, and to a message that is filled in |
 | `kern/benchmark.py`, `benchmark/save.zip` | the built-in benchmark, and the one save it plays on |
 | `app/` | the window (SwiftUI). `build.sh` builds it, `applications.sh` puts it into Applications, `package.sh` packs it into a `.dmg` |
-| `app/Window.swift`, `app/Pages.swift`, `app/Cards.swift`, `app/Steps.swift` | the frame, the tabs **Game**, **Picture**, **Shaders**, **Performance** and **This Mac**, the cards on them, the first steps |
+| `app/Window.swift`, `app/Pages.swift`, `app/Cards.swift`, `app/Steps.swift` | the frame, the tabs **Game**, **Controls**, **Picture**, **Shaders**, **Performance** and **This Mac**, the cards on them, the first steps |
 | `app/Look.swift`, `app/Seaside.swift` | how the window looks: every colour, font and measure, how large all of it is in a window of any size, and the drawn place at the top |
 | `app/Panels.swift`, `app/Controls.swift` | the parts all pages are made of, from the card to the switch |
 | `app/Keyboard.swift`, `app/KeyBindings.swift` | what macOS calls a key, what stands on it, where it lies and which one was pressed; and the sheet that puts an action on another one |
 | `app/Pads.swift`, `app/PadArt.swift` | the drawn controllers with what the fingers do, and the sign of every button; and the shapes they are made of |
 | `app/KeyboardSketch.swift` | the drawn keyboard and mouse, with what every key does |
+| `app/ControlsPage.swift`, `app/PadBoard.swift`, `app/KeysBoard.swift` | the tab **Controls**: its cards, the controller with a line from every button to what it does, and the same for the keyboard and the mouse |
+| `app/Controller.swift`, `app/PadHub.swift` | what is chosen there and how it is changed, and how sticks are calibrated; and the controllers that are connected, with what the fingers do |
 | `app/Popups.swift` | what opens by itself: new shaders this version needs, a new setting for this chip, or an update. The core says which one, the window only when |
 | `app/Shapes.swift`, `app/Devices.swift`, `app/Drive.swift`, `app/Screens.swift` | the one that asks how the game should fill the screen, with the screens of this Mac drawn, and which screens there are |
 | `app/Renewal.swift` | the same from the side of the window: after an update or **Go back** it opens the other one and quits by itself |

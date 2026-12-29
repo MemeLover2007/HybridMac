@@ -90,8 +90,8 @@ M5, for every M3 and M4 below the Max, and for an M1 or M2 with up to 20 graphic
    what is new. Where the game needs the new ones it waits, and the big button is **Make native** until they are ready.
 4. **Start game.** The profile that suits this Mac is preselected: [tools/starter/README.md](tools/starter/README.md).
 
-The window has five tabs now instead of one long page. It opens with **Game**, where steps 2 to 4 are. The others are **Picture**, **Shaders**,
-**Performance** and **This Mac**.
+The window has six tabs. It opens with **Game**, where steps 2 to 4 are. **Controls** shows what each button of your controller and each key does, and lets
+you change it. The others are **Picture**, **Shaders**, **Performance** and **This Mac**.
 
 **Benchmark…** on the tab **Performance** measures how fast your Mac is: 4 minutes with the same save and the same settings as on every other Mac.
 [How it works](GUIDE.md#benchmark).

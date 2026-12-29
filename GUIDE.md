@@ -196,11 +196,7 @@ The profile that suits this Mac is already chosen. The game opens full screen in
 - If yours does nothing, look whether macOS knows it: System Settings has a page **Game Controllers** once macOS has seen one. If yours is listed there
   and the game still does not answer to it, try **Controller (backup)** under **Controller**, and tell me in an issue on GitHub. If it is not listed,
   HybridMac cannot use it either. With a cable macOS has a driver for some Xbox controllers only ([which](docs/macos.md#game-controllers)).
-- The triggers of a DualSense (L2 and R2) push back while the game wants it, for example with a gun in your hand, or when you press the brake far down.
-  The rest of the time they are free. One thing is mine and not the game's: while you press the gas in a car, it has a soft stop near its end. I tried this
-  with an artificial controller only, so tell me if a trigger feels wrong. In the Terminal, `./Start.command controller set dualsense.trigger off` turns all
-  of it off, and `dualsense.rumble off` does the same for the vibration in the grips. `dualsense.resist.left 50` makes L2 half as strong as the game
-  wants it, `dualsense.resist.right 50` R2. A change counts at once, in a running game too. This needs the title notes that Setup offers.
+- What every button does, and how you change it, is on the tab **Controls**, see "The tab Controls" below.
 - Without a controller you play with keyboard and mouse, see "Keyboard and mouse" below.
 - A photo you save in the game's photo mode becomes a PNG in **Pictures > HybridMac**, as large as **Output** says and without HybridMac's menu or the
   frame rate on it. A line in the game says when it is there, and after the game the window shows it to you in Finder. With HDR it is an ordinary
@@ -240,15 +236,36 @@ language from there. You can change it in the game. Single slots come without se
 
 Saves of a PlayStation or of the Xbox app for Windows do not work. A RAR file has to be unpacked first.
 
+## The tab Controls
+
+It shows a drawing of your controller, and beside it what each button does in the game. The controller that is connected is chosen by itself and has a dot. You can look at
+the others too, and at the keyboard. In the row under them you choose where you are: on foot, in a car, on a bicycle, in the water and so on. What you press lights up, a
+trigger fills as far as you pull it, and a stick moves. So you can also test a controller there, without the game. The small menu at the right is the game's own control scheme:
+choose the one that you have in the game (Pause, Settings, Control Scheme).
+
+- **Another button.** Click a line or a button of the drawing and choose what it should do, everywhere, only on foot or only in vehicles. Or press the button on your controller
+  that does it now. The two swap, so nothing gets lost. What you changed has a pink border, and its arrow takes it back. **Undo all** takes back everything for this kind of
+  controller. If no button does something any more, a red line says what is missing.
+- **Sticks.** Does the camera or the character move by itself? Click **Calibrate**, let go of both sticks for two seconds, then move each once around along the edge. If that is not
+  enough, make **Dead zone** larger. **Swap sticks** and **Up and down reversed** are there too.
+- **Triggers and vibration.** The switches turn them off, the sliders make them weaker or stronger, and **Feel it** lets you try. Only a DualSense has triggers that push back, and
+  they do so only while something happens in the game, never all the time. That needs the title notes that Setup can get.
+- **Light.** The colour of the light bar of a DualSense or DualShock 4, or off. **Automatic** leaves it to the game.
+- On a Nintendo controller the place of a button counts and not its letter: the lower one jumps. **A and B as printed** turns that round.
+- An Xbox Elite controller has up to four **Buttons on the back**, and you can give each of them something to do.
+
+Every kind of controller keeps its own settings, and a change counts at once, in a running game too. What the page says about the buttons comes from public descriptions of the
+game's controls. In Terminal `./Start.command controller` shows and changes the same.
+
 ## Keyboard and mouse
 
 They always work, beside a controller too: the game sees one controller, and all of them move it. If a controller is connected and you want to
 leave it alone, choose **Keyboard and mouse** under **Controller**. **Click into the game once.** From then on the mouse moves the camera and its
 buttons work. **F8** (fn+F8 on a MacBook) gives the pointer back. Option+Esc does so too, and it opens the pause menu. A trackpad works like a mouse.
 With a controller a click into the game hides the pointer as well, and F8 brings it back. If the mouse should do nothing else beside a controller, turn
-off **Mouse beside the controller** under **Play with**.
+off **Mouse beside the controller** at the bottom of the tab **Controls**.
 
-**Button guide** adds a small strip at the bottom of the picture. Its switch is under **Play with**, beside the small controller. It pairs the game's A, B, X, Y, LB, RB, LT and RT
+**Button guide in the game** adds a small strip at the bottom of the picture. Its switch is at the bottom of the tab **Controls**. It pairs the game's A, B, X, Y, LB, RB, LT and RT
 with the keys or the symbols on the active DualSense. Choose **Keyboard and mouse** to keep the key labels. With another
 controller the strip stays hidden. Press **F9** (fn+F9 on a MacBook) to hide or show it. Getting in and out, G and the Classic setting change
 the labels with the bindings. The letters use US key positions. This option starts off and still needs an in-game test.
@@ -276,10 +293,11 @@ When you choose **Keyboard and mouse** for the first time, HybridMac shows the m
 The letters stand for the places on a US keyboard. On a French keyboard you walk with Z Q S D, which are in the same places. On a German one look behind
 is the key with Y on it.
 
-**Your own keys.** Each action can have up to three keys, buttons of the mouse or turns of its wheel. The buttons at the side of a mouse work too, as Mouse 4 and
+**Your own keys.** On the tab **Controls**, under **Keyboard and mouse**, click a key and choose what it should do. What it did before gets the key that is free then. **All keys…** lists every action
+with its keys. Each action can have up to three keys, buttons of the mouse or turns of its wheel. The buttons at the side of a mouse work too, as Mouse 4 and
 Mouse 5. On foot and in a car the same key may do different things. If you give an action a key that another one has, that one loses it, and I tell you which.
 **Esc**, **Return** and **Delete** always pause, confirm and go back, and **F7** to **F10**, Command, Option and Caps Lock cannot be used. A change counts at once,
-in a running game too. In Terminal it goes like this:
+in a running game too. The drawing is the keyboard of a MacBook; a key that it does not have stands below it once it does something. In Terminal it goes like this:
 
 ```sh
 ./Start.command keys                             # every action with its keys, a * marks the ones you changed
@@ -288,10 +306,13 @@ in a running game too. In Terminal it goes like this:
 ./Start.command keys reset foot.jump             # back to the first key. Without a name all of them go back
 ```
 
+**The mouse.** Its card has three sliders. **Mouse look speed** is how fast the camera turns, **Up and down** how fast it goes up and down next to that, and **While aiming** how fast the mouse is
+while you aim. 1× is as it was at first. They count from the next start on. If only the first one is there, your version of the game's program does not know the other two yet.
+
 The table above, and what I say about keys elsewhere in this guide, is about the first keys.
 
 The game only knows controllers, so its hints show the buttons in the middle column, unless **Button symbols** (below) puts keys there. The right column is for the game's own control scheme **Default**,
-which it starts with. Did you choose **Classic** in the game (Pause, Settings, Control Scheme)? Then set **Control scheme in the game** to `classic` on
+which it starts with. Did you choose **Classic** in the game (Pause, Settings, Control Scheme)? Then choose it in the small menu on the tab **Controls** as well, or set **Control scheme in the game** to `classic` on
 the Controls page of HybridMac's menu (**F10**), and Shift, Space, Control, C and R do the same as before: on foot and in
 a car. There is no such setting for Left-Handed.
 
@@ -316,8 +337,8 @@ fast the mouse turns the camera, how fast it does so up and down, and how fast w
 in the game's own settings and lower the mouse's here. And if aiming feels uneven, switch **Pointer acceleration** off in macOS: System Settings,
 **Mouse**, **Advanced…**.
 
-What you choose under F10 also counts for the next start. **Frame generation**, **Anti-lag**, **Heat haze**, **Distance blur**, **Depth of field**, **Vignette** and **First person** are in HybridMac's window
-too, and it shows them the way you left them in the game; change them at either place, the last choice counts. The other lines are only in the menu. To take one back, choose `default` there. If you pick another upscaler
+What you choose under F10 also counts for the next start. **Frame generation**, **Anti-lag**, **Heat haze**, **Distance blur**, **Depth of field**, **Mouse look speed** and **First person** are in HybridMac's window
+too, and it shows them the way you left them in the game; change them at either place, the last choice counts. The control scheme is on the tab **Controls** too. The other lines are only in the menu. To take one back, choose `default` there. If you pick another upscaler
 than FSR 4 or MetalFX there, the window says so under **FSR 4**, and switching FSR 4 there takes it back as well. The benchmark always runs without any of it. If a session does
 not end cleanly, frame generation that you turned on during it is not kept, and neither is another upscaler.
 
@@ -327,17 +348,16 @@ View and Menu pressed together open and close the menu (on a DualSense the two s
 On a PlayStation controller these two are Cross and Circle, on a Nintendo one they are the buttons in the same places, B and A. The last line of the menu names
 the keys or buttons of what you pressed last.
 
-**Button symbols** under **Game** in HybridMac's window says what the game's own hints show, in its menus and while you play. **Automatic** goes by what you
-used last: the keys for keyboard and mouse, the symbols of your controller for a PlayStation or Nintendo one, otherwise the Xbox buttons the game has itself.
-Take the controller in your hand and press something, and the hints on the screen change. With one of the others they stay with what you chose.
-**Nintendo** shows the buttons of a Switch controller, where they are on it: B is below and A on the right. With keys, the hints show one key for each button, with the letter that your own keyboard
-has on it, and only a key that does the same on foot and with the driving keys. For the triggers that is
+**Button symbols** at the bottom of the tab **Controls** says what the game's own hints show, in its menus and while you play. **Automatic** goes by what you
+play with when the game starts: the keys for keyboard and mouse, PlayStation's symbols for a DualSense or DualShock 4, otherwise the Xbox buttons the game
+has itself. The symbols then stay until you end the game, also when you change between a controller and the keyboard. With keys, the hints show one key for
+each button, with the letter that your own keyboard has on it, and only a key that does the same on foot and with the driving keys. For the triggers that is
 **U** and **O**, because the mouse buttons change in a car. The D-pad and the sticks stay as they are. With `classic` so do X and the left stick pressed,
 because their keys change places in a car. If you change **Control scheme in the game**, the hints follow. All of this needs the title notes
 that Setup can get. Without them the game keeps its Xbox buttons. PlayStation's symbols and the keys were in the game in short test drives on 27 Dec 2026, and
 nobody has played longer with them yet. Nintendo's, and symbols that change while you play, have not been in the game yet.
 
-**First person** is the game's own view for it. Turn it on in HybridMac's window, under **Play with** beside the eye, and in the game press **F7** (fn+F7 on a MacBook) to switch
+**First person** is the game's own view for it. Turn it on in HybridMac's window, on the tab **Game** under **Play with**, and in the game press **F7** (fn+F7 on a MacBook) to switch
 it, or both shoulder buttons with the D-pad down (L1, R1 and down on a DualSense). It is on the page **Game** of the menu too. Off again, you get the view back
 that you had. It needs the title notes that Setup can get, like FSR 4 with Series X, and is grey without them. I tried it
 for some seconds only, on foot and in a car. On foot the picture goes black for a moment while it switches, and as long as the game leads the camera itself,
@@ -353,7 +373,7 @@ not, click into the picture once. Control with an arrow key is a shortcut too an
 A profile sets all of them at once. "Tested" on the card **Profile** means that I drove with it on an M5 Pro; every other profile says that it is an
 estimate or not tested. The card also says which one I recommend for your Mac and why, going by what players measured on each chip. If that changes with an update and you still
 have exactly what I recommended before, a window asks you once. Your settings stay until you click. Next to a single option stands "untested" or "older build" where that is so. The table follows the order of the tabs: **Version**
-to **Screen** are on **Game**, **Aspect ratio** to **Traffic** on **Picture**, **Start prewarmed** and **M3/M4 Experimental Shader Speedup** on **Shaders**, and the last three
+to **Screen** are on **Game**, but **Controller** is on **Controls**, **Aspect ratio** to **Traffic** on **Picture**, **Start prewarmed** and **M3/M4 Experimental Shader Speedup** on **Shaders**, and the last three
 on **Performance**.
 
 | Setting | What it does |
@@ -401,7 +421,7 @@ with Series X and Series S with Series S.
    Later you find the result on the tab **Performance**, on the card **Session log**, in the list of logs. It is not deleted after 72 hours.
 
 The settings are always these: 1280 × 720 shown at 1920 × 1080 with FSR 4, ray tracing on, draw distance 70 %, pedestrians and traffic 50 %. **First
-person**, **Button guide**, **HDR**, **Anti-lag**, **Frame generation** and **Experimental faster MetalFX** are off, **Texture filter**, **Heat haze**, **Distance blur**, **Depth of field** and **Vignette** are the game's own, and nothing you chose in the F10 menu
+person**, **Button guide in the game**, **HDR**, **Anti-lag**, **Frame generation** and **Experimental faster MetalFX** are off, **Texture filter**, **Heat haze**, **Distance blur** and **Depth of field** are the game's own, and nothing you chose in the F10 menu
 counts. What your Mac cannot do is left out, and the result says so. **Version**, **Controller**, **Mouse beside the controller**, **Button symbols** and **M3/M4 Experimental Shader Speedup**
 stay the way you chose them. Change nothing while it runs: the result names what you changed. Your own settings and your own save are not touched. There is no result if a menu or another window was in front of the game for long.
 
@@ -459,11 +479,11 @@ In Terminal: `./Start.command logs report --scene world` (or `water`, `street`, 
 | **Make native** is grey, and the disk is too full | Free up as much as the window says and come back to it. You need not open HybridMac anew. |
 | **Make native** stops and names Apple's shader converter | It is a part of Apple's toolkit. Restart the Mac and try again. If that does not help, get the toolkit once more: in the Finder choose **Go > Go to Folder**, enter `~/Library/Application Support/WinMac-Hybrid/apple`, and put the folder `gptk` in the Trash. Put the toolkit file in Downloads there too. Then click **Run Setup** on the tab **This Mac**: it asks for the newest toolkit. |
 | The game closes by itself and the window says the graphics chip hung or had an error | If the window says that the chip is free again, you can start the game again right away. If it asks for a restart, restart the Mac before you play again: the starter stays locked until then. |
-| The mouse does nothing in the game | Click into the picture once. **F8** (fn+F8 on a MacBook) gives the pointer back. If you play with a controller, **Mouse beside the controller** on the tab **Game** has to be on. |
+| The mouse does nothing in the game | Click into the picture once. **F8** (fn+F8 on a MacBook) gives the pointer back. If you play with a controller, **Mouse beside the controller** on the tab **Controls** has to be on. |
 | The game is slow, has faults or closes | After the game a window comes with the session log. Write in a few words what happened and click **Share log…**. A message to this project opens in your browser, filled in, and Finder shows the file: drag it into the message and send it. Only you can send it, with your GitHub account, and then everyone can read it. Names, addresses, serial numbers, private paths and the names of the game's files are replaced in it. **What's inside** shows its summary, and if you want to read all of it first, open the file: **Show in Finder** finds it. You find the log later on the tab **Performance**, on the card **Session log**, for 72 hours. |
 | The game runs well and gets slower after some minutes, and the Mac is hot | macOS slows the chips down then. Most MacBook Pros with a Pro or Max chip have a High Power Mode, in which the fans may run faster: **System Settings > Battery > Energy Mode**, "On power adapter". [Apple says](https://support.apple.com/101613) which Macs have it. In two logs of an M4 Max without it the game went from 30 to about 25 frames a second after four minutes. How much the mode helps there, nobody has told me yet. |
 | It ran better before the last update | **Go back to previous version…** on the tab **This Mac** brings back one of the last five versions, as it was (see "Updates"). |
-| You cannot find a button | The window has five tabs. The benchmark and the session log are on **Performance**, **Make native** is always on **Shaders**, and **Run Setup**, **Private folder…** and the updates are on **This Mac**. |
+| You cannot find a button | The window has six tabs. Everything about controller, keys and mouse is on **Controls**. The benchmark and the session log are on **Performance**, **Make native** is always on **Shaders**, and **Run Setup**, **Private folder…** and the updates are on **This Mac**. |
 | The words in the window are too small | Make the window larger: everything in it grows with it. |
 
 ## Updates

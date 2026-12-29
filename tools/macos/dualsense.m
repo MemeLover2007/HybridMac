@@ -175,6 +175,7 @@ typedef struct {
     BOOL          stale;        // `last` is from before it was let go: one that is gone says the same for good
     GCExtendedGamepad       *asked;             // the profile that was asked for Share and the paddles
     GCControllerButtonInput *extras[DS_EXTRAS]; // nil: it has none
+    int                      more;              // ds_more, as Share has heard of it
 }
 @end
 
@@ -983,6 +984,16 @@ static void ds_tick(void)
         ds_note(ds_current, &r, now);
     }
     if (ds_pads.count > 1 && ds_follow(now)) return;
+
+    // macOS takes a picture of the screen with Share. Not while it does something here.
+    const int more = atomic_load_explicit(&ds_more, memory_order_relaxed);
+    if (gp && ds_current->more != more) {
+        ds_current->more = more;
+        GCControllerButtonInput *share = ds_current->extras[0];
+        dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+            ds_try(^{ share.preferredSystemGestureState = more ? GCSystemGestureStateDisabled : GCSystemGestureStateEnabled; });
+        });
+    }
 
     BOOL active = atomic_load_explicit(&ds_app_active, memory_order_acquire) != 0;
     if (!active || ds_current->stale || ds_unused(ds_current)) memset(&r, 0, sizeof r);

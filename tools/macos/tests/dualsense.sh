@@ -58,6 +58,7 @@ static _Atomic int shakes, server, engines_running, background, frame_in_front =
 static _Atomic int app_active = 1;
 static _Atomic int profiles;                            // how often a controller was asked for its profile
 static _Atomic int asked_for_all;                       // and for all of its buttons
+static _Atomic int told_share, share_is = -1;           // whether macOS may take pictures with Share
 
 static void system_call(int place, BOOL gone)
 {
@@ -107,6 +108,7 @@ struct Pad {
     return seen;
 }
 - (BOOL)isPressed { return self.value > 0; }
+- (void)setPreferredSystemGestureState:(GCSystemGestureState)s { told_share++; share_is = (int)s; }
 - (id)xAxis { return x; }
 - (id)yAxis { return y; }
 - (id)up { return up; }
@@ -875,6 +877,7 @@ static BOOL more_buttons(void)
         NEED(also(0), "it stays down");
     }
     NEED(asked_for_all < 3, "its buttons are looked up again and again");
+    NEED(!told_share, "Share is taken from macOS although it does nothing");
     a->in[1]->v = 1;
     NEED(says(2) && also(1), "View is not the button");
     a->in[1]->v = 0;
@@ -895,7 +898,10 @@ static BOOL more_buttons(void)
     rest(50);
     a->in[16]->v = 1;
     NEED(is_a(3), "Share does something, and does not take over");
+    NEED(within(200, ^BOOL { return share_is == GCSystemGestureStateDisabled; }), "macOS takes a picture as well");
     a->in[16]->v = 0;
+    any = FOR_GOOD;
+    NEED(within(200, ^BOOL { return share_is == GCSystemGestureStateEnabled; }), "macOS does not get Share back");
     return comes_back(a, 300);
 }
 static BOOL told_while_it_is_there(int kind)

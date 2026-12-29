@@ -1055,6 +1055,22 @@ class Regeln(unittest.TestCase):
         self.assertEqual({o.stand('inner', x, dict(o.STANDARD, output='4k'))[1].split(' 4K')[0] for x in ('1664x936',)}, {'Nobody has run'})
         self.assertEqual(o.stand('output', '4k', o.STANDARD)[1], o.stand('inner', '1472x828', dict(o.STANDARD, output='4k', inner='1472x828'))[1])
 
+    def test_wo_der_speicher_ausgehen_kann(self):
+        """Als Series S kostet alles ueber 1080p oder ueber 1280x720 innen rund 1,3 GB mehr. Auf einem Mac mit weniger als 24 GB steht das an der Zeile, die es ausloest, und nur einmal.
+        Woran es liegt, steht in resolution.rs: Die Ausgabe allein genuegt"""
+        satz = 'Takes about 1.3 GB more memory than 1080p rendered at 1280 × 720. This Mac has %d GB, and it can run out.'
+        def zeilen(lage, **mehr):
+            z = fenster.aufbauen(lage, dict(o.STANDARD, console='s', **mehr))
+            aus = next(x for x in z['options'] if x['id'] == 'output')
+            return next(w['text'] for w in aus['values'] if w['id'] == aus['value']), z['size']
+        for name, gb in (('M4 16', 16), ('M3 Pro 18', 18), ('M5 16', 16), ('M5 24', 24), ('M5 Pro 24', 24), ('M4 Max 48', 48)):
+            for aus, innen, wo in (('1080p', '1280x720', None), ('1080p', '960x544', None), ('1080p', '1472x828', 1), ('1080p', '1920x1080', 1), ('1440p', '1280x720', 0), ('1440p', '1472x828', 0),
+                                   ('1440p', '960x544', 0), ('1440p', 'game', 0)):
+                self.assertEqual([satz % gb in t for t in zeilen(mac(name), output=aus, inner=innen)], [gb < 24 and i == wo for i in (0, 1)], (name, aus, innen))
+        self.assertEqual({fenster.speicherhinweis(dict(o.STANDARD, output='1440p', **x), mac('M4 16'), 'output') for x in (dict(console='s', version='original'), dict(console='x'))}, {''})
+        rust = (HIER.parents[2]/'crates/winmac-loader/src/resolution.rs').read_text(encoding='utf-8')
+        self.assertRegex(rust, r'if more \|\| larger')
+
     def test_kleiner_als_das_spiel_selbst(self):
         """Weniger als 1280x720 gibt es nur mit einem Profil fuer kleine Grafikkarten, oder wenn jemand es selbst waehlt: keine Vorgabe und nichts, was HybridMac von sich aus umstellt. Es
         steht da, was es kostet, und wie viel es so schon lief: 960x544 ein paar Minuten, 1120x624 mit Series S frueher, sonst nichts"""

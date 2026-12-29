@@ -4,7 +4,7 @@
 import time
 
 from . import benchmark, f10, lauf, optionen as o, original, popups, profile, protokoll, spiel, tasten, umgebung, umstieg, wache
-from .lage import REPO
+from .lage import RAM_X, REPO
 from .staende import Staende, datum
 
 
@@ -29,8 +29,9 @@ def option(x, wahl, lage):
     if x.id == 'controller' and wahl['version'] != 'original' and umstieg.aelter(lage):
         statt = dict(dualsense=umstieg.NUR_DUALSENSE)
     aus_f10 = f10.neben(lage.orte, x.id, x.id != 'fsr4' or not o.sperre('fsr4', 'on', wahl, lage)) if wahl['version'] != 'original' else ''
-    if aus_f10:
-        statt = {wert: aus_f10}
+    knapp = speicherhinweis(wahl, lage, 'output') if x.id == 'output' else ''
+    if aus_f10 or knapp:
+        statt = {wert: ' '.join(filter(None, (aus_f10, knapp)))}
     r, proben = x.regler, umgebung.karte(umgebung.familie(lage)).get('WINMAC_ANISOTROPY')
     name = lambda w: o.wertname(x.id, w, wahl)+(', %s×' % proben if (x.id, w.id) == ('texture_filter', 'auto') and proben else '')      # so viele sind es auf diesem Chip
     # `rule`: gesperrt nur wegen der uebrigen Einstellung (z. B. eine innere Groesse ueber der Ausgabe), nicht wegen dieses Macs
@@ -72,9 +73,20 @@ def groessentext(wahl):
                                                           'made %d × %d first, ' % o.AUSGABE[ueber] if ueber != wahl['output'] else '', ab, ah)
 
 
-def groessenhinweis(wahl):
+def speicherhinweis(wahl, lage, name):
+    """Als Series S gibt winmac.exe bei mehr als 1080p oder mehr als 1280x720 innen 922 MB fuer Zeichenflaechen und 413 MB an anderer Stelle mehr her (resolution.rs, patch_beside_plane).
+    Auf einem Mac mit weniger Speicher, als die Series X braucht, ist das der Rest: Mit 16 GB gingen so Auftraege der Grafikkarte verloren. Ein Satz an der Zeile, die es ausloest"""
+    gb = lage.geraet.get('ram_gib') or RAM_X
+    schuld = 'output' if wahl['output'] != '1080p' else 'inner' if o.groesse(wahl)[1] > o.KLEINSTES_BILD else ''
+    return 'Takes about 1.3 GB more memory than 1080p rendered at 1280 × 720. This Mac has %d GB, and it can run out.' % gb if (
+        name == schuld and wahl['console'] == 's' and gb < RAM_X and wahl['version'] != 'original') else ''
+
+
+def groessenhinweis(wahl, lage):
     """Der Satz unter der inneren Groesse: welche es sind, und was sie kosten. Eine Zahl steht nur dort, wo es eine Fahrt gab."""
     bilder, (b, h) = o.probe(wahl), o.groesse(wahl)[1]
+    if speicherhinweis(wahl, lage, 'inner'):
+        return '%s. %s' % (groessentext(wahl), speicherhinweis(wahl, lage, 'inner'))
     if o.kleiner((b, h)):
         weniger = 100-round(100*b*h/(o.KLEINSTES_BILD[0]*o.KLEINSTES_BILD[1]))
         return '%s. Softer, with %d %% fewer pixels than 1280 × 720. Faster only where the graphics chip is what holds the game back.' % (groessentext(wahl), weniger)
@@ -124,7 +136,7 @@ def aufbauen(lage, wunsch, updates=None, neu=None):
         profiles=[dict(id=k, name=p['name'], note=profile.notiz(k, lage.notizen), tested=schild(p)[0], label=schild(p)[1]) for k, p in profile.PROFILE.items()],
         game=dict(ok=not grund, reason=grund, folder=orte.spiel.name if orte.spiel else '', file=orte.exe_name),
         wish=wunsch, choice=wahl, notes=saetze, options=[option(x, wahl, lage) for x in o.OPTIONEN if o.gibt_es(x.id, lage.familie)],
-        size='' if fuer_original else groessenhinweis(wahl), saves=None if fuer_original else spielstaende(orte),
+        size='' if fuer_original else groessenhinweis(wahl, lage), saves=None if fuer_original else spielstaende(orte),
         guard=dict(on=not fuer_original, text=original.OHNE_SCHUTZ if fuer_original else 'Hang protection: always on'),
         start=dict(ok=not fehlt, reason=fehlt), benchmark=benchmark.anzeige(lage, wunsch), blocked=gesperrt, running=laeuft,
         logs=dict(list=logs, bytes=sum(x['bytes'] for x in logs), unsaved=offen[0] if offen else ''), keys=tasten.anzeige(orte), updates=updates,

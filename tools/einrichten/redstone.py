@@ -177,6 +177,11 @@ def neural_stand(o, groesse, g):
     return 'gut' if probe.get('ok') is True else 'nein'
 
 
+def neural_bis(ms):
+    """Bis zu wie vielen echten Bildern je Sekunde das gemachte Bild rechtzeitig kommt, wenn beide Netze im Takt eines Spiels `ms` brauchen (tools/metal/bridge/redstone-spare.h, rs_paces)"""
+    return round(0.3/(ms*1e-3+0.001))
+
+
 # ---- spirv-cross --------------------------------------------------------------------------------------------------------
 def uebersetzer(eigener):
     """Jedes spirv-cross, das schon auf diesem Mac liegt, das eigene von Setup zuerst"""

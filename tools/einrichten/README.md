@@ -209,7 +209,9 @@ macOS translates them for exactly this chip, and one translation I met was wrong
 and with this build of macOS: `tools/macos/redstone/neural.sh` holds what the Neural Engine makes against what the processor makes of the same numbers. The
 result stands in `redstone.json` in that folder. After an update of HybridMac or macOS, and on another Mac, the next run of Setup tests it again, unless the option is off in the window: then the next start with it does. If the
 test says no, the graphics chip computes all of it, as it does without this. It says no when the numbers are too far off, when macOS gives a model to the processor instead
-(it does that without a word where the Neural Engine of a chip cannot do one), and when a picture takes too long to be shown in time.
+(it does that without a word where the Neural Engine of a chip cannot do one), and when a made picture would not even be in time at 15 frames a second. For that both networks run
+30 times a second for five seconds, for a chip that rests in between gets slower. What they took then is in `redstone.json` as well, and the game goes by it: in a scene
+that is too fast for them the graphics chip makes the pictures.
 
 ## FSR 4 from a WinMac on this Mac
 

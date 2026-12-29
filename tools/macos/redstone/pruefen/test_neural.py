@@ -381,17 +381,25 @@ class Folder(unittest.TestCase):
 
     @unittest.skipUnless(CLANG and platform.machine() == 'arm64', 'needs clang++ and an Apple chip')
     def test_what_the_test_refuses(self):
-        """Setups Probe sagt nein, wenn die Zahlen falsch sind, wenn es zu lange dauert und wenn in Wahrheit der Prozessor rechnet: Core ML gibt ihm ohne ein Wort, was die Neural Engine nicht kann, und
-        die Zahlen stimmen dann. Die ersten drei sind gemessen (M5 Pro, 1080p, 1440p und 4K)"""
-        faelle = ((3.3, 5.11, 2.6, ''), (3.3, 8.48, 3.4, ''), (3.3, 19.7, 6.6, ''), (24.1, 8, 3, 'the numbers are too far off'), (0.4, 40, 160, 'macOS calculates them on the processor'),
-                  (3, 12, 11, 'macOS calculates them on the processor'), (3, 41.4, 9, 'a picture takes 41 ms, and that is too long'), (float('nan'), 5, 2, 'the numbers are too far off'))
-        program = '#include "redstone-neural.h"\n#include <cmath>\nint main() {\n'+''.join('puts(rsneural::refused(%s, %s, %s).c_str());\n' % tuple('NAN' if x != x else repr(float(x)) for x in f[:3]) for f in faelle)+'}'
+        """Setups Probe sagt nein, wenn die Zahlen falsch sind, wenn das gemachte Bild im Takt eines Spiels nicht rechtzeitig kaeme und wenn in Wahrheit der Prozessor rechnet: Core ML gibt ihm ohne ein
+        Wort, was die Neural Engine nicht kann, und die Zahlen stimmen dann. Gemessen sind die ersten drei (M5 Pro, 1080p, 1440p und 4K) und die beiden danach (iPhone 15 Pro, 1080p, kuehl und im Takt)"""
+        zeit = 'both take %.1f ms for a picture, and even at 15 frames a second there is only time for 19.0'
+        faelle = ((3.3, 4.32, 1.8, 4.44, ''), (2.7, 6.87, 2.4, 7.21, ''), (3.0, 15.33, 4.4, 15.74, ''), (3.0, 7.36, 2.05, 7.5, ''), (3.0, 7.36, 2.05, 19.23, zeit % 19.23), (3, 5, 1, 19.1, zeit % 19.1),
+                  (24.1, 8, 3, 8, 'the numbers are too far off'), (0.4, 40, 160, 40, 'macOS calculates them on the processor'), (3, 12, 11, 12, 'macOS calculates them on the processor'),
+                  (3, 5, 1, float('nan'), zeit % float('nan')), (float('nan'), 5, 2, 5, 'the numbers are too far off'))
+        program = '#include "redstone-neural.h"\n#include <cmath>\nint main() {\n'+''.join('puts(rsneural::refused(%s, %s, %s, %s).c_str());\n' % tuple('NAN' if x != x else repr(float(x)) for x in f[:4]) for f in faelle)+(
+                  'printf("%.0f %.0f %.0f\\n", rs_paces(0.009), rs_paces(0.014), rs_paces(rs_spare(1 / 42.0)));\n}')
         with tempfile.TemporaryDirectory() as d:
             r = subprocess.run([CLANG, '-arch', 'arm64', '-std=c++20', '-fobjc-arc', '-Wall', '-Wextra', '-Werror', '-mmacosx-version-min=15.0', '-I', str(BRIDGE), '-x', 'objective-c++', '-', '-framework', 'CoreML',
                                 '-framework', 'CoreVideo', '-framework', 'IOSurface', '-framework', 'Foundation', '-o', d+'/test'], input=program.encode(), stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
             self.assertEqual(r.returncode, 0, r.stdout.decode()[:2000])
-            self.assertEqual(subprocess.run([d+'/test'], stdout=subprocess.PIPE).stdout.decode().split('\n')[:-1], [f[3] for f in faelle])
-        self.assertIn('refused(square, Times::at(paced.all, .5), cost)', (HERE/'neural.sh').read_text())
+            self.assertEqual(subprocess.run([d+'/test'], stdout=subprocess.PIPE).stdout.decode().split('\n')[:-1], [f[4] for f in faelle]+['30 20 42'])
+        self.assertIn('refused(square, Times::at(fast.all, .5), cost, half)', (HERE/'neural.sh').read_text())
+        # Setup sagt es mit derselben Rechnung und schreibt sie so auf, wie die Bruecke sie liest
+        setup = (HERE.parents[1]/'einrichten/redstone.py').read_text()
+        self.assertIn('return round(0.3/(ms*1e-3+0.001))', setup)
+        self.assertIn('{ return 0.3 / (needs + 0.001); }', (BRIDGE/'redstone-spare.h').read_text())
+        self.assertIn('\\"paced\\":%.2f', (HERE/'neural.sh').read_text())
 
     @unittest.skipUnless(CLANG and platform.machine() == 'arm64', 'needs clang++ and an Apple chip')
     def test_engine(self):

@@ -3,7 +3,8 @@
 # How AMD Redstone's two networks do on this Mac's Neural Engine, without the graphics chip and without a title:
 #   tools/macos/redstone/neural.sh REDSTONE [--size 2560x1440] [--seconds 180] [--fps 30] [--processor] [--again] [--json]
 # REDSTONE is the folder Setup makes out of AMD's file. neural.py writes the five models of that size to REDSTONE/neural/SIZE, macOS compiles them, and both networks run on
-# made-up numbers as they would for a picture: first as fast as they go, then at the pace given. What the Neural Engine makes is held against what the processor makes of the same numbers.
+# made-up numbers as they would for a picture: first as fast as they go, then at the pace given, with the processor as busy as with a title: a chip that rests between two pictures gets slower. What the
+# Neural Engine makes is held against what the processor makes of the same numbers. And it says up to how many frames a second a made picture is in time (tools/metal/bridge/redstone-spare.h).
 # --again: macOS compiles the models anew, as it has to after an update of itself. --processor: everything on the processor, to compare. The graphics chip gets no work; Core ML
 # only looks up its name. 0: it works here. 1: it does not, and the line says why: the numbers are too far off, macOS gives the models to the processor instead, or it all takes too long.
 set -e
@@ -24,11 +25,13 @@ fi
 cat > "$work/neural.mm" <<'MM'
 #include "redstone-neural.h"
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <ctime>
 #include <mach/mach.h>
 #include <memory>
 #include <sys/resource.h>
+#include <thread>
 #include <unistd.h>
 using namespace rsneural;
 static double now() { return double(clock_gettime_nsec_np(CLOCK_UPTIME_RAW)) / 1e6; }
@@ -124,7 +127,9 @@ int main(int argc, char **argv)
         fill(n->in(Look));
         fill(n->in(Blend));
         Times fast, paced;
+        const double c0 = processor();
         for (int i = 0; i < 60; i++) fast.picture(*n);
+        const double cost = (processor() - c0) / 60;
         double wrong = 0, square = 0;
         const char *most = "";
         if (!on_processor) {
@@ -143,8 +148,11 @@ int main(int argc, char **argv)
                 }
             }
         }
-        const double c0 = processor(), begin = now();
-        std::vector<double> minutes;
+        // Without a title nothing keeps the processor awake, and it moves the pictures between the models: on an iPhone 15 Pro its part then took five times as long.
+        std::atomic<bool> over{ false };
+        std::thread busy[2];
+        for (std::thread &t : busy) t = std::thread([&over] { for (volatile unsigned x = 0; !over; ) x = x + 1; });
+        const double begin = now();
         for (int i = 0; now() - begin < seconds * 1e3; i++) {
             const double next = begin + i * 1e3 / fps;
             if (next > now()) usleep(useconds_t((next - now()) * 1e3));
@@ -155,15 +163,19 @@ int main(int argc, char **argv)
                 fflush(stdout);
             }
         }
-        const double cost = paced.all.empty() ? 0 : (processor() - c0) / double(paced.all.size());
-        const std::string no_good = on_processor ? "" : refused(square, Times::at(paced.all, .5), cost);
+        over = true;
+        for (std::thread &t : busy) t.join();
+        // Of three parts the best one: what else the Mac does for a moment is not the chip's, and this counts until the next update of macOS.
+        double half = 1e9;
+        for (size_t i = 0, n = paced.all.size(); i < 3; i++) if (n >= 3) half = std::min(half, Times::at({ paced.all.begin() + long(i * n / 3), paced.all.begin() + long((i + 1) * n / 3) }, .5));
+        const std::string no_good = on_processor ? "" : refused(square, Times::at(fast.all, .5), cost, half);
         const bool good = no_good.empty();
         if (as_json) printf("{\"ok\":%s,\"ms\":%.2f,\"paced\":%.2f,\"worst\":%.2f,\"processor_ms\":%.2f,\"open_s\":%.2f,\"mb\":%.0f,\"off\":%.2f,\"why\":\"%s\"}\n", good ? "true" : "false", Times::at(fast.all, .5),
-                            Times::at(paced.all, .5), Times::at(paced.all, 1), cost, opened / 1e3, memory, square, no_good.c_str());
+                            half, Times::at(paced.all, 1), cost, opened / 1e3, memory, square, no_good.c_str());
         else {
             printf("%ux%u, %s: opened in %.1f s, %.0f MB\n  one after the other: %.2f ms for a picture", w, h, on_processor ? "on the processor" : "on the Neural Engine", opened / 1e3, memory, Times::at(fast.all, .5));
-            printf(", %.2f to find the way and %.2f to blend", Times::at(fast.part[0], .5), Times::at(fast.part[1], .5));
-            printf("\n  %.0f in a second for %.0f s: %.2f ms, 99 of 100 within %.2f, the longest %.2f, %.2f ms of the processor for each\n", fps, seconds, Times::at(paced.all, .5), Times::at(paced.all, .99), Times::at(paced.all, 1), cost);
+            printf(", %.2f to find the way and %.2f to blend, %.2f ms of the processor for each", Times::at(fast.part[0], .5), Times::at(fast.part[1], .5), cost);
+            printf("\n  %.0f in a second for %.0f s: %.2f ms, 99 of 100 within %.2f, the longest %.2f: in time for a title of up to %.0f frames a second\n", fps, seconds, half, Times::at(paced.all, .99), Times::at(paced.all, 1), rs_paces(half * 1e-3));
             if (!on_processor) printf("  %.2f %% off what the processor makes of the same numbers, %.2f %% in the worst square (%s): %s\n", wrong, square, most, good ? "good" : no_good.c_str());
         }
         return good ? 0 : 1;

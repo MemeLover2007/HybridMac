@@ -137,7 +137,7 @@ class VonAmd(Ausgedacht):
         self.w = Path(t.name).resolve()
         for n, x in (('convert.py', UMWANDLER), ('stand', 'fassung 1'), ('smoke.sh', ''), ('neural.py', NEURAL), ('neural.sh', '')):
             (self.w/n).write_text(x)
-        self.probe, self.neural = dict(ok=True, way='m5', ms=2.1, build_s=3.4, why=''), dict(ok=True, ms=8.5, off=3.3, mb=73, why='')
+        self.probe, self.neural = dict(ok=True, way='m5', ms=2.1, build_s=3.4, why=''), dict(ok=True, ms=8.5, paced=9.0, off=3.3, mb=73, why='')
         self.proben, self.fsr4, self.redstone, self.fsr4_nein = [], self.heim/'nur-lokal/fsr4', self.heim/'nur-lokal/redstone', ''
         st = lambda name, d: Stueck(name, summe(d), len(d), self.netz.leg('/'+name, d))
         plan = json.dumps(dict(initializer='initializer.bin', kernels=dict(pre=dict(library='pre.metal')))).encode()
@@ -167,7 +167,7 @@ class VonAmd(Ausgedacht):
         """Steht fuer beide Proben auf der Grafikkarte und die auf der Neural Engine"""
         t = VonAmd.jetzt
         if was == 'neural-test':
-            t.assertEqual((cmd[1], cmd[3], cmd[5:], grenze), (redstone.NEURAL_PROBE, '--size', ['--seconds', 2, '--again', '--json'], e.NEURAL_PROBE_S))
+            t.assertEqual((cmd[1], cmd[3], cmd[5:], grenze), (redstone.NEURAL_PROBE, '--size', ['--seconds', 5, '--again', '--json'], e.NEURAL_PROBE_S))
             t.proben.append('neural '+cmd[4])
             n = [sys.executable, '-B', redstone.NEURAL]
             da = not e.sp.run([*n, '--check', cmd[2], cmd[4]]).returncode or not e.sp.run([*n, '--make', cmd[2], cmd[4]]).returncode
@@ -481,8 +481,8 @@ class VonAmd(Ausgedacht):
         self.assertEqual((self.proben, (self.redstone/'neural').exists()), ([], False))
         code, z, fragen = self.lauf('neural', worte=['2560x1440'], **a)
         self.assertEqual((code, fragen, self.proben, self.netz.gefragt), (0, [], ['neural 2560x1440'], []), z)
-        self.assertIn('run on the Neural Engine of this Mac, 8.5 ms for a picture of 2560 × 1440.', z[-1]['text'])
-        self.assertEqual(lesen(), dict(ok=True, chip='Apple M5 Pro', macos='27.2.1', build='26B131', ms=8.5, off=3.3, mb=73))
+        self.assertIn('run on the Neural Engine of this Mac, 9.0 ms for a picture of 2560 × 1440, in time for up to 30 real frames a second.', z[-1]['text'])
+        self.assertEqual(lesen(), dict(ok=True, chip='Apple M5 Pro', macos='27.2.1', build='26B131', ms=8.5, paced=9.0, off=3.3, mb=73))
         self.assertTrue(redstone.bereit(self.redstone))
         for tun, worte in (('neural', ['2560x1440']), ('run', ())):
             self.assertEqual(self.lauf(tun, worte=worte, **a)[0:1]+(self.proben,), (0, []))
@@ -520,7 +520,7 @@ class VonAmd(Ausgedacht):
         self.neural = {}                                              # es kam gar nicht bis zu einer Antwort
         code, z, _ = self.lauf('neural', worte=['2560x1440'], **b)
         self.assertEqual((code, redstone.lesen(redstone.neural_ort(self.redstone, '2560x1440'))['tested']['ok']), (1, False), z)
-        self.neural = dict(ok=True, ms=8.5)
+        self.neural = dict(ok=True, ms=8.5, paced=9.0)
         self.assertEqual(self.lauf('neural', worte=['2560x1440'], **b)[0], 0)
         for falsch in ('1111x1111', 'x', '../../x', '2560x1440/..', None):
             code, z, _ = self.lauf('neural', worte=[falsch] if falsch else [], **b)

@@ -21,6 +21,7 @@
 #include <vector>
 #include "redstone-engine.h"
 #include "redstone-moves.h"
+#include "redstone-spare.h"
 
 namespace rsneural {
 
@@ -109,14 +110,16 @@ inline bool proven(NSString *folder, std::string &why)
 }
 
 // And what Setup's test makes of what it saw (neural.sh): why the title is not to use the Neural Engine on this Mac, or nothing. square: how far off the worst square of a model is (%). ms, processor: what
-// a picture takes at the pace of a title, and how long the processor worked for it. Where a chip or its macOS cannot do a model, Core ML does not refuse it: it hands it to the processor without a word, the
-// numbers are right, and the title would share its processor with two networks.
-inline std::string refused(double square, double ms, double processor)
+// a picture takes one after the other, and how long the processor worked for it. Where a chip or its macOS cannot do a model, Core ML does not refuse it: it hands it to the processor without a word, the
+// numbers are right, and the title would share its processor with two networks. paced: what a picture takes at the pace of a title. How fast that may be is seen with every picture (redstone-turn.h);
+// here it has to be in time for the slowest worth playing, of 15 a second.
+inline std::string refused(double square, double ms, double processor, double paced)
 {
-    char text[100] = "";
+    char text[160] = "";
+    const double most = rs_spare(1 / 15.0) * 1e3;
     if (!(square < 8)) return "the numbers are too far off";                    // up to 3.3 on an M5 Pro, 24 with the model that was translated wrongly
-    if (processor > 0.8 * ms) return "macOS calculates them on the processor";  // a third to half of it on an M5 Pro, where the processor only moves the pictures between the models
-    if (!(ms < 30)) snprintf(text, sizeof text, "a picture takes %.0f ms, and that is too long", ms);     // with the graphics chip's part nobody waits longer than 35 (RT_MOST)
+    if (processor > 0.8 * ms) return "macOS calculates them on the processor";  // a third of it on an M5 Pro and on an iPhone 15 Pro, where the processor only moves the pictures between the models
+    if (!(paced < most)) snprintf(text, sizeof text, "both take %.1f ms for a picture, and even at 15 frames a second there is only time for %.1f", paced, most);
     return text;
 }
 

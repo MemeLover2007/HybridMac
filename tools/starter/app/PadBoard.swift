@@ -105,7 +105,7 @@ struct PadPlan {
             case .leftStick, .rightStick, .button(.l3), .button(.r3):
                 guard let box = seen(onRight ? .r3 : .l3) else { continue }
                 let press = spot == .button(.l3) || spot == .button(.r3), other = list.firstIndex { $0 != spot && [.leftStick, .rightStick, .button(.l3), .button(.r3)].contains($0) } ?? row
-                if abs(y - box.midY) < box.height * 0.36 {
+                if abs(y - box.midY) < box.height * 0.22 {
                     add(spot, [from], at(press ? box.midX : box.minX + box.width * 0.1, y))
                 } else {
                     let isFar = abs(y - box.midY) > abs(level(other) - box.midY), x = box.midX + (isFar ? 7 : -9) * unit, side: CGFloat = y > box.midY ? 1 : -1

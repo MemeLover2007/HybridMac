@@ -39,6 +39,9 @@ extension Click {
                 }
             }
             for (other, far) in over where far > ([[.l1, .l2], [.r1, .r2]].contains(Set(own + [other])) ? 20 : 0) { wrong.append("\(name) runs over \(plan.kind.label(other)) for \(Int(far))") }
+            if way.dot, let end = way.points.last, let close = plan.ways[(i + 1)...].first(where: { $0.dot && hypot($0.points.last!.x - end.x, $0.points.last!.y - end.y) < 11 * scale }) {
+                wrong.append("\(name) ends beside \(close.spots.map { plan.kind.name($0) })")
+            }
             for other in plan.ways[(i + 1)...] where Set(other.spots).isDisjoint(with: way.spots) && !(way.stub && other.stub && plan.left.contains(way.spots[0]) == plan.left.contains(other.spots[0])) {
                 if lines(way).contains(where: { one in lines(other).contains { one.insetBy(dx: -1.5, dy: -1.5).intersects($0.insetBy(dx: -1.5, dy: -1.5)) } }) {
                     wrong.append("\(name) meets \(other.spots.map { plan.kind.name($0) })")
@@ -93,9 +96,9 @@ extension Click {
         await wait("the two have swapped") { says(east) == "Hit" && says(west) == "Crouch" }
         check("both have changed, and nothing is missing", controls.changed(east, on: .dualsense) && controls.changed(west, on: .dualsense) && !controls.changed(south, on: .dualsense) && controls.missing(.dualsense).isEmpty)
         controls.situation = "car"
-        check("in a car as well", says(east) == "Hit with the door" && says(west) == "Headlights")
+        check("in a car as well", says(east) == "Hit" && says(west) == "Headlights")
         controls.reset(west, on: .dualsense)
-        await wait("one of them back, and so is the other") { says(east) == "Headlights" && says(west) == "Hit with the door" && !controls.changed(east, on: .dualsense) }
+        await wait("one of them back, and so is the other") { says(east) == "Headlights" && says(west) == "Hit" && !controls.changed(east, on: .dualsense) }
 
         // Only in vehicles, chosen while the page shows what is on foot
         controls.situation = "foot"

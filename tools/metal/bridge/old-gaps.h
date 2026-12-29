@@ -34,7 +34,7 @@ static int og_on(void)
 static inline MTLStages og_stages(MTLStages narrow, MTLStages all) API_AVAILABLE(macos(26.0))
 {
     if (narrow == all || !(og_on() & 4)) return narrow;
-    og_n[0]++;
+    if (m4_compute_stages(narrow) != all) og_n[0]++;     // an M1 to M4 names all of it anyway, and then the log does not count it
     return all;
 }
 // The open command buffer is handed over in the middle of a command. What the rest of it has to hold: everything in `held` from *own on, which is what this command has put there.

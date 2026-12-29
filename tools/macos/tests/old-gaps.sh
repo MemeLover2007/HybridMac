@@ -25,6 +25,9 @@ typedef unsigned long long u64;
 static u64 now_ns(void) { return clock_gettime_nsec_np(CLOCK_UPTIME_RAW); }
 #pragma clang diagnostic ignored "-Wunguarded-availability-new"
 #pragma clang diagnostic ignored "-Wunused-but-set-variable"
+#define M4_COMP_STAGES (MTLStageDispatch | MTLStageBlit | MTLStageAccelerationStructure)
+static int narrow_stages;                               // WINMAC_METAL4_TBDR_OVERLAP
+static MTLStages m4_compute_stages(MTLStages some) { return narrow_stages ? some : M4_COMP_STAGES; }
 OBJC
     cat "$root/tools/metal/bridge/old-gaps.h"
     cat <<'OBJC'
@@ -33,15 +36,12 @@ static uint32_t dice = 7;
 static uint32_t any(uint32_t below) { dice = dice * 1664525 + 1013904223; return (dice >> 8) % below; }
 
 // ---- 4: a barrier for one kind of work ----
-#define M4_COMP_STAGES (MTLStageDispatch | MTLStageBlit | MTLStageAccelerationStructure)
 #define M4_VIS (MTL4VisibilityOptionDevice | MTL4VisibilityOptionResourceAlias)
 #define M4_WAVE_NONE 0
 #define VA_ZAEHLE(place, vis) ((void)0)
 enum { MOST = 40 };
 static const MTLStages kinds[3] = { MTLStageDispatch, MTLStageBlit, MTLStageAccelerationStructure };
 static int kind_of[MOST], n_work, waited[3][MOST];      // which commands the next one of each kind has waited for
-static int narrow_stages;                               // WINMAC_METAL4_TBDR_OVERLAP
-static MTLStages m4_compute_stages(MTLStages some) { return narrow_stages ? some : M4_COMP_STAGES; }
 @interface Encoder : NSObject @end
 @implementation Encoder
 - (void)barrierAfterEncoderStages:(MTLStages)after beforeEncoderStages:(MTLStages)before visibilityOptions:(MTL4VisibilityOptions)vis
@@ -233,9 +233,12 @@ int main(void)
     int open = 0;
     for (int alias = 0; alias < 4; alias++) {           // WINMAC_M4_VIS_ALIAS
         narrow_stages = 0;
+        og_n[0] = 0;
         IS(chains(alias), 0);                           // on an M1 to M4 every barrier names all of it anyway
+        IS(og_n[0], 0);                                 // and the log does not say that this changes anything there
         narrow_stages = 1;
         const int wrong = chains(alias);
+        IS(og_n[0] > 100, (closed & 4) != 0);
         if (closed & 4) IS(wrong, 0);
         else IS(wrong > 100, 1);
         open += wrong;

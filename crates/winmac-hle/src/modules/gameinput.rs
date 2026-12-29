@@ -36,6 +36,9 @@ pub(crate) mod controls;
 // macOS port: the way of the mouse is the angle of the camera (`WINMAC_MOUSE_CURVE`).
 #[path = "gameinput_look.rs"]
 mod look;
+// macOS port: arrow keys that are nothing but a controller's left stick (`WINMAC_PAD_ECHO`).
+#[path = "gameinput_echo.rs"]
+mod echo;
 // macOS port: `WINMAC_KEYS=menu:<key>`, presses at the start screens by state.
 #[cfg(any(windows, test))]
 #[path = "gameinput_menu.rs"]
@@ -1124,6 +1127,7 @@ struct State {
     /// The mouse on the title's map (`WINMAC_MAP_MOUSE`), and whether the map is there in this poll.
     map: map::MapMouse,
     on_map: bool,
+    echo: echo::Echo,
 }
 
 pub struct Hub {
@@ -1199,6 +1203,7 @@ impl Hub {
                 triggers: triggers::Triggers::default(),
                 map: map::MapMouse::default(),
                 on_map: false,
+                echo: echo::Echo::from_env(),
             }),
             returned: Condvar::new(),
             wanted: Mutex::new([0; 2]),
@@ -1288,6 +1293,7 @@ impl Hub {
             let scripted: [KeyState; 0] = [];
             (pads, keys, script_keys, mouse, sides, hidden, seat, scripted)
         };
+        let keys = self.state().without_echo(&pads, keys, &script_keys);
         // The settings menu's share: while it takes the input
         // The title gets pads at rest and no keys.
         let (mut pads, mut keys, taken) = menu_input(pads, keys, &extra);

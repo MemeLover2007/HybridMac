@@ -158,6 +158,15 @@ class Speichern(Mac):
         self.json.mkdir()
         self.assertEqual(controller.lesen(self.orte), ({}, True))
 
+    def test_bricht_das_schreiben_ab_gilt_der_alte_stand(self):
+        """Ganz oder gar nicht: Wer die Datei gerade liest, auch das Spiel, sieht nie eine halbe"""
+        controller.umstellen(self.orte, ['dualsense.both.R1=RT'])
+        vorher = self.json.read_bytes()
+        with mock.patch.object(controller.os, 'replace', side_effect=OSError('no room')), self.assertRaises(OSError):
+            controller.umstellen(self.orte, ['dualsense.both.R1=A'])
+        self.assertEqual(self.json.read_bytes(), vorher)
+        self.assertEqual([p.name for p in self.json.parent.iterdir() if p.name.startswith(self.json.name)], [self.json.name])
+
     def test_viele_zufaellige(self):
         """Was gespeichert wird, kommt genauso zurueck, und das Spiel bekommt dasselbe gesagt"""
         r = random.Random(7)

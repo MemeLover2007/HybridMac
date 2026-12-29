@@ -228,6 +228,15 @@ class Umstellen(unittest.TestCase):
             tasten.mitgeben(self.orte, run)
         return run
 
+    def test_bricht_das_schreiben_ab_gilt_der_alte_stand(self):
+        """Ganz oder gar nicht: Wer die Datei gerade liest, auch das Spiel, sieht nie eine halbe"""
+        tasten.umstellen(self.orte, {'foot.jump': ['C']})
+        vorher = tasten.datei(self.orte).read_bytes()
+        with mock.patch.object(tasten.os, 'replace', side_effect=OSError('no room')), self.assertRaises(OSError):
+            tasten.umstellen(self.orte, {'foot.jump': ['Mouse4']})
+        self.assertEqual(tasten.datei(self.orte).read_bytes(), vorher)
+        self.assertEqual([p.name for p in tasten.datei(self.orte).parent.iterdir() if p.name.startswith('tasten.json')], ['tasten.json'])
+
     def test_ein_laufendes_spiel_hoert_davon(self):
         run = self.spiel()
         blatt = run/tasten.FUERS_SPIEL

@@ -19,6 +19,33 @@ PROGRAMM = (REPO/'crates/winmac-hle/src/modules/gameinput.rs').read_text(encodin
 MENUE = (REPO/'crates/winmac-hle/src/settings/options.rs').read_text(encoding='utf-8')
 VK = {'0x1B': 'Escape', '0xA0': 'LeftShift', '0xA1': 'RightShift', '0x20': 'Space', '0x0D': 'Enter', '0xA2': 'LeftControl', '0x08': 'Backspace', '0x09': 'Tab', '0x26': 'ArrowUp', '0x28': 'ArrowDown',
       '0x25': 'ArrowLeft', '0x27': 'ArrowRight'}
+# Noch einmal abgeschrieben, vom Steuerungsschema im Spiel (29.12.2026), nicht aus lagen.py: je Zeile ein Knopf in acht Lagen. "/" trennt druecken, halten und zweimal druecken, "-" tut dort nichts.
+# Nur aus Anleitungen: Heavy hit, Leave the engine on, Shout und in Classic Rest, sit down
+STEHT_IM_SPIEL = """
+          foot                              | aim                | fight                 | car                          | air                | bike                | water              | parachute
+LeftStick Walk                              | Walk               | Walk                  | Steer                        | Tilt and roll      | Steer, lean         | Swim               | Steer
+RightStick Camera                           | Camera             | Camera                | Camera                       | Camera             | Camera              | Camera             | Camera
+LS        Run                               | Run                | -                     | Horn, nitro                  | Landing gear       | Bell                | Swim faster        | -
+RS        /Look behind                      | Zoom, throw path   | -                     | Shout/Look behind            | /Look behind       | /Look behind        | /Look behind       | /Look behind
+LB        Put weapon away/Weapon wheel      | =foot              | -                     | =foot                        | =foot              | =foot               | =foot              | =foot
+RB        Cover                             | Cover/Quick throw  | -                     | Shoot                        | Shoot              | Shoot               | Dive               | Shoot
+LT        /Aim                              | /Aim               | /Lock on              | Brake, reverse               | Less thrust, sink  | Brake, back up      | /Keep in view      | Brake left
+RT        Shoot                             | Shoot              | Grab                  | Gas                          | More thrust, climb | Pedal               | Shoot              | Brake right
+A         Jump, climb                       | -                  | Block, dodge          | Handbrake                    | -                  | Sprint              | Come up            | Open
+B         Crouch/Rest, sit down             | Crouch             | -                     | Headlights/Duck              | Turn right         | Hop                 | -                  | -
+X         Hit                               | Hit                | Punch, kick/Heavy hit | Hit                          | Turn left          | Hit                 | Hit                | -
+Y         Get in, interact                  | Other weapon       | -                     | Get out//Leave the engine on | Get out            | Get off             | -                  | Let go of it
+Up        Phone/WAiNK app                   | Zoom in            | -                     | Phone/Interact               | Phone              | Phone/Interact      | -                  | =foot
+Down      Show the goal/Quick navigation    | Zoom out           | -                     | =foot                        | =foot              | =foot               | =foot              | =foot
+Left      Radio/Radio menu                  | Other shoulder     | -                     | Turn signal/Vehicle menu     | Radio/Vehicle menu | -                   | =foot              | =foot
+Right     Set off explosives/Partner        | Set off explosives | -                     | Turn signal/Partner          | /Partner           | /Partner            | /Partner           | /Partner
+View      Map                               | Map                | Map                   | Map                          | Map                | Map                 | Map                | Map
+Menu      Pause                             | Pause              | Pause                 | Pause                        | Pause              | Pause               | Pause              | Pause
+"""
+# Was in Classic anders ist
+IN_CLASSIC = {'foot': dict(A='Run', B='Hit', X='Jump, climb', LS='Crouch/Rest, sit down'), 'aim': dict(A='Run', B='Hit', X='Jump, climb', LS='Crouch'),
+              'fight': dict(A='-', X='Block, dodge', B='Punch, kick/Heavy hit'), 'car': dict(X='Headlights/Duck', B='Hit'), 'air': {},
+              'bike': dict(LT='Rear brake, back up', RT='Front brake', A='Pedal, sprint', B='Hit', X='Hop'), 'water': dict(A='Swim faster', B='Hit', X='Come up', LS='-'), 'parachute': {}}
 KNOPF = {'LEFT_STICK': 'LS', 'RIGHT_STICK': 'RS', 'LEFT_SHOULDER': 'LB', 'RIGHT_SHOULDER': 'RB', 'UP': 'Up', 'DOWN': 'Down', 'LEFT': 'Left', 'RIGHT': 'Right', 'VIEW': 'View', 'MENU': 'Menu'}
 
 
@@ -41,6 +68,23 @@ class Lagen(unittest.TestCase):
                     self.assertTrue(x and all(0 < len(text) <= 22 for text in x.values()), (k, knopf, x))
                     self.assertFalse(re.search(r'\b(we|us|our)\b', ' '.join(x.values()), re.I), x)
         self.assertEqual(list(lagen.LAGEN)[0], 'foot')          # damit beginnt das Fenster
+
+    def test_knopf_fuer_knopf_wie_im_spiel(self):
+        kopf, *zeilen = STEHT_IM_SPIEL.strip('\n').splitlines()
+        orte = [x.strip() for x in kopf.split('|')]
+        tafel = {ort: {} for ort in orte}
+        for zeile in zeilen:
+            knopf, rest = zeile.split(None, 1)
+            felder = [x.strip() for x in rest.split('|')]
+            self.assertEqual(len(felder), len(orte), zeile)
+            for ort, feld in zip(orte, felder):
+                tafel[ort][knopf] = felder[0] if feld == '=foot' else feld
+        lesbar = lambda x: '/'.join(x.get(w, '') for w in ('tap', 'hold', 'twice')).rstrip('/')
+        self.assertEqual({*orte, 'phone'}, set(lagen.LAGEN))
+        for ort in orte:
+            for schema, anders in (('default', {}), ('classic', IN_CLASSIC[ort])):
+                soll = {k: x for k, x in dict(tafel[ort], **anders).items() if x != '-'}
+                self.assertEqual({k: lesbar(x) for k, x in lagen.knoepfe(ort, schema).items()}, soll, (ort, schema))
 
     def test_im_schema_classic_geht_zu_fuss_nichts_verloren(self):
         """Dieselben Handlungen, nur auf anderen Knoepfen"""

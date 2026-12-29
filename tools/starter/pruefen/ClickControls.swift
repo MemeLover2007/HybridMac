@@ -68,6 +68,18 @@ extension Click {
             check("\(kind.name): the core knows every button of the drawing \(lost)", lost.isEmpty && controls.spots(kind).count >= 18)
         }
 
+        // Looking at everything writes nothing: whoever has changed nothing has no file of his own
+        func written() -> [String] { ["controller.json", "tasten.json"].filter { FileManager.default.fileExists(atPath: (real.paths ?? "/").replacing("/pfade.json", with: "/") + $0) } }
+        for shown in PadKind.allCases.map(Controls.Shown.pad) + [.keys] {
+            for place in status.situations {
+                (controls.picked, controls.situation) = (shown, place.id)
+                _ = Lines(ControlsPage(), starter).texts
+            }
+        }
+        (controls.picked, controls.situation) = (nil, "foot")
+        await starter.load()
+        check("only looking at it writes nothing \(written())", controls.waiting.isEmpty && written().isEmpty)
+
         // The lines, for every controller, in every size, and with the small buttons that have one only if they do something
         let m = Look.Controls.self
         for kind in PadKind.allCases {
@@ -95,6 +107,7 @@ extension Click {
         check("the field closes", controls.choosing == nil)
         await wait("the two have swapped") { says(east) == "Hit" && says(west) == "Crouch" }
         check("both have changed, and nothing is missing", controls.changed(east, on: .dualsense) && controls.changed(west, on: .dualsense) && !controls.changed(south, on: .dualsense) && controls.missing(.dualsense).isEmpty)
+        check("that is written down \(written())", written() == ["controller.json"])
         controls.situation = "car"
         check("in a car as well", says(east) == "Hit" && says(west) == "Headlights")
         controls.reset(west, on: .dualsense)
@@ -177,6 +190,7 @@ extension Click {
         check("it stays like that, and the light is as it was", !controls.isOwn(.dualsense) && hub.tried[.dualsense] == nil && !canUndo())
         controls.resetAll(.xbox)
         await wait("that one too") { !controls.isOwn(.xbox) }
+        check("and then there is no file any more \(written())", written().isEmpty)
         check("another controller keeps its own", controls.settings(.xbox)?.changed == 0 && controls.settings(.xbox)?.vibration == 100)
         controls.set(asPrinted: true)
         await wait("A and B as printed on a Nintendo controller") { controls.asPrinted }

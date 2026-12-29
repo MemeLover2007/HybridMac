@@ -1832,7 +1832,7 @@ class Werkstatt(unittest.TestCase):
         ganz, halb = ({'WINMAC_METAL4_TBDR_OVERLAP': w} for w in '01')
         davor = dict(schranken, **weiter, **tafeln, **gruppen, **halb, WINMAC_M4_SHADOW_OVERLAP='2', WINMAC_SHADER_STEPS_OFF='fest,grenze,halb,licht,maske,netz,raute,spur', WINMAC_FSR4_WAYS='',
                      WINMAC_KEPT_MIPS_AUTO_MB='1024',
-                     **{'WINMAC_'+n: '0' for n in ('METAL_ATOMIC_ROOM', 'HAIR_ATOMIC64', 'M4_HANDOFF_GATE', 'M4_WAKE', 'M4_ROW_WAIT', 'M4_COUNTS_CLEAR', 'M4_ALTE_LUECKEN', 'RT_FENCE_SPLIT', 'M4_MARKS_AFTER_ERROR', 'M4_SLOW_PASSES', 'CLOUD_MOTION',
+                     **{'WINMAC_'+n: '0' for n in ('METAL_ATOMIC_ROOM', 'HAIR_ATOMIC64', 'M4_HANDOFF_GATE', 'M4_WAKE', 'M4_ROW_WAIT', 'M4_COUNTS_CLEAR', 'M4_GROUP_CHECK', 'M4_ALTE_LUECKEN', 'RT_FENCE_SPLIT', 'M4_MARKS_AFTER_ERROR', 'M4_SLOW_PASSES', 'CLOUD_MOTION',
                                                    'WATER_FLOW', 'CONSERVATIVE_RASTER', 'METALFX_FG_DISPLAYS', 'METALFX_FG_MARKS', 'METALFX_FG_PACING',
                                                    'M4_MESH_OWN_COUNT', 'METAL_WHOLE_PRIMITIVES', 'METAL_ATOMIC_LAYERS', 'M4_LODBIAS', 'SECOND_LODBIAS', 'ANISOTROPY', 'METAL_ALIAS_OWN', 'M4_RT_ECKEN', 'M4_RT_NIE',
                                                    'M4_RAY_START', 'METAL_FWD_PROGRESS', 'M4_TURNS', 'HAIR_ORDER', 'METAL_TARGET_EVICT', 'AMBIENT_OPEN')})
@@ -1841,9 +1841,8 @@ class Werkstatt(unittest.TestCase):
                           'wait': warten, 'no-wait': weiter, 'wait-gpu': dict(weiter, WINMAC_M4_K_DRAIN_EVENT='1'), 'one-queue': {'WINMAC_M4_RT_QUEUE2': '0'},
                           'counts': gruppen, 'clean': dict(gruppen, **warten, WINMAC_M4_VIS_ALIAS='0', WINMAC_METAL_BUF_HEAP_MB='256', WINMAC_M4_RT_ECKEN='1'),
                           'as-before': davor, 'alias': schranken, 'one-address': {'WINMAC_M4_VIS_ALIAS': '3', 'WINMAC_METAL_ALIAS_OWN': '1'}, 'tables': tafeln, 'rules': {'WINMAC_SHADER_STEPS_OFF': 'grenze,licht,maske,raute'},
-                          'full-waits': ganz, 'part-waits': halb, 'mesh-passes': {'WINMAC_M4_MESH_PASSES': '1'}, 'no-wake': {'WINMAC_M4_WAKE': '0'},
-                          'locks': {'WINMAC_HAIR_ATOMIC64': '0', 'WINMAC_HAIR_ORDER': '0'}, 'atomic64': {'WINMAC_HAIR_ATOMIC64': '1'}, 'soft': {'WINMAC_SECOND_LODBIAS': '0', 'WINMAC_ANISOTROPY': '0'},
-                          'let-go': {'WINMAC_METAL_TARGET_EVICT': '1'}, 'keep-all': {'WINMAC_METAL_TARGET_EVICT': 'count'}})
+                          'full-waits': ganz, 'part-waits': halb, 'mesh-passes': {'WINMAC_M4_MESH_PASSES': '1'}, 'no-wake': {'WINMAC_M4_WAKE': '0'}, 'no-check': {'WINMAC_M4_GROUP_CHECK': '0'},
+                          'locks': {'WINMAC_HAIR_ATOMIC64': '0', 'WINMAC_HAIR_ORDER': '0'}, 'atomic64': {'WINMAC_HAIR_ATOMIC64': '1'}, 'soft': {'WINMAC_SECOND_LODBIAS': '0', 'WINMAC_ANISOTROPY': '0'}})
         for (name, (_, familie, _, gb)), strahlen in itertools.product(MACS.items(), ('on', 'off')):
             with tempfile.TemporaryDirectory() as d:
                 lage, wahl = mac(name, ordner=d), dict(o.STANDARD, raytracing=strahlen, fsr4='off')
@@ -1855,7 +1854,7 @@ class Werkstatt(unittest.TestCase):
                     e, a = u.bauen(wahl, lage)
                     return list(e.items()), a['versuch'], [s for s in u.unterschiede(lage, a) if 'trial' in s], [s for s in benchmark.dazu(lage, a) if 'trial' in s], aus.getvalue()
                 *vorher, text = stelle()
-                self.assertEqual((vorher[1:], text.startswith('Nothing is on trial.\n'), [n+' ' in text for n in u.VERSUCHE]), (['', [], []], True, [True]*24), name)
+                self.assertEqual((vorher[1:], text.startswith('Nothing is on trial.\n'), [n+' ' in text for n in u.VERSUCHE]), (['', [], []], True, [True]*23), name)
                 self.assertEqual([dict(vorher[0]).get(n) for n in ('WINMAC_M4_K_DRAIN_EVENT', 'WINMAC_M4_RT_QUEUE2')], ['0', '1' if strahlen == 'on' else None])
                 # Was ein Mac ohnehin hat, was es ohne Raytracing nicht gibt und was nur fuer andere Chips ist, aendert nichts, und der Satz sagt es
                 nichts = {n: 'nothing, this Mac does that anyway' for n in ('wait', 'no-wait', 'full-waits', 'part-waits', 'counts', 'locks')

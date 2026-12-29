@@ -459,6 +459,31 @@ none of five. It happened with `1` as well, so this can only make it rare again.
 it stood still for good with `2`, at a moment when macOS was short of memory. An M6 stood still once with `2`, after two hours.
 `3` makes the same copies as `0` ahead of all these programs and parts the pass behind them. That is the pattern with the most errors on that M4 Max, whatever else it leaves out.
 
+### Garbage as the number of groups (`WINMAC_M4_GROUP_CHECK`)
+
+With `1` and `2` above the chip takes such a number as it stands in memory. On an M4 one of them was more than four billion in each direction, for the program that works out what is out of sight, right after
+the game had changed the scene. No chip gets through with that, macOS did not stop it, because the chip did get on with it, and the emergency brake ended the game. **Every Mac has a check against that now.** No wait and
+no barrier is gone for it, and no pass is parted for a number that can be meant. Garbage is more than 1,048,576 groups together, or more than 65,535 in the
+second or third direction. The most that was ever seen without garbage is 67,440, all in the first.
+
+| Value | What is looked at |
+|---|---|
+| `2` | Both of the places below. Every Mac has this by itself |
+| `1` | Only the first |
+| `0` | Nothing, as up to version 2026-12-29 |
+
+- **Where the processor waits for the chip anyway** (`WINMAC_DRAIN_BEFORE` without `:cut`, so on an M3 or M4, a few times a frame). There the chip is through with everything before the program, so the number
+  that stands there is the one. The program gets exactly the number that was looked at, so nobody can change it in between. Garbage runs nothing: something may be missing for one frame. If the wait runs into its
+  limit of 5 s, a small program of the bridge looks at the number on the chip, once it is there.
+- **All others, before each piece of work is made**, on every Mac. What stands there then is from earlier, and the chip may still write the real number. So if it is garbage, only that one call is looked at on the
+  chip first, as `0` above does it: what is too much in one direction is cut to 65,535, and more than 1,048,576 together runs nothing. In the session logs of players, none of 9,305 such numbers was garbage.
+
+What it cannot see: a number that is fine before the work is made and that the chip itself turns into garbage, where the processor does not wait. That would still be endless.
+
+It takes the processor 0.04 to 0.1 ms a frame, measured with 800 numbers on an M5 Pro and without the game, and the chip nothing. Once a minute the log says how many numbers there were, what they cost and
+what was garbage (`WINMAC_M4_GROUP_CHECK (60 s)`). Garbage itself has lines with `[winmac-garbage]`: the program, what lies around the number, whether it has been written since the work began, what ran right before
+it, and whether the chip is told to keep that memory. Nobody knows yet how it got there. **If your log has such a line, please send it.**
+
 ### What the bridge's own commands wait for (`WINMAC_M4_ALTE_LUECKEN`, `WINMAC_RT_FENCE_SPLIT`)
 
 The bridge puts commands of its own between the game's: copies, enlarging the picture, structures for ray tracing. In four places these did not wait for all that they need, or gave memory back while
@@ -600,7 +625,7 @@ cause, and our M5 Pro does it far too rarely for us to look for it here. If your
 see whether it matters.
 
 ```bash
-./Start.command trial compare    # or whole-passes, overlap, no-wait, wait, wait-gpu, one-queue, full-waits, part-waits, mesh-passes, counts, clean, as-before, alias, one-address, tables, rules, no-wake, locks, atomic64, layers, soft, let-go, keep-all
+./Start.command trial compare    # or whole-passes, overlap, no-wait, wait, wait-gpu, one-queue, full-waits, part-waits, mesh-passes, counts, clean, as-before, alias, one-address, tables, rules, no-wake, no-check, locks, atomic64, layers, soft
 ./Start.command trial            # says what holds, and what there is to try
 ./Start.command trial off        # back to what this Mac gets
 ```
@@ -619,12 +644,13 @@ see whether it matters.
 | `mesh-passes` | `WINMAC_M4_MESH_PASSES=1` | **M1 and M2 only.** Draws with mesh shaders and other draws never share a pass: where one follows the other it is parted. No wait goes away | These two chips calculate mesh shaders beside the pass, and in another project some of them stood still in passes with both kinds. A guess, see the heading for this switch in section 6 | Not measured, and not on an M5: we have no M1 or M2 |
 | `counts` | `WINMAC_METAL_DIRECT_INDIRECT_COMPUTE=1` | The pass is not parted before the chip reads how many groups a program has (see above) | Every Mac does that by now, so it changes nothing. The name stays for those who still have it on | Nothing we could measure |
 | `clean` | `WINMAC_M4_VIS_ALIAS=0`, `WINMAC_METAL_DIRECT_INDIRECT_COMPUTE=1`, `WINMAC_DRAIN_BEFORE` without `:cut`, `WINMAC_METAL_BUF_HEAP_MB=256`, and with ray tracing `WINMAC_M4_RT_ECKEN=1` | No barrier empties the caches of the chip any more, the processor waits at the place above, buffers lie together in larger pieces, and broken corners of ray tracing triangles are repaired before they go into a structure | On an M4 Max the original WinMac had 29 errors of the chip in 2.8 minutes with the first switch at `1`, and none in 3.2 minutes with `0` (counted by a player there). **Nobody has played with all five together yet.** Every Mac has the second one anyway, so up to three other things change with the first. Parts of the picture may show old data, see the table for `WINMAC_M4_VIS_ALIAS` above | About 1 ms from one frame to the next, for the wait |
-| `as-before` | 41 of them, see below the table | The graphics chip gets its work as in version 2026-12-26-6: what came for it since is off, repairs too. **HDR, Anti-lag and AMD Redstone are off with it**, whatever the window says | An M4 Max dropped out far more often with version 2026-12-27 than before (the numbers stand above). If it is not calmer with this, the reason is not in what came with that version | Up to about 1 ms of the chip a frame, and 2 ms of processor time |
+| `as-before` | 42 of them, see below the table | The graphics chip gets its work as in version 2026-12-26-6: what came for it since is off, repairs too. **HDR, Anti-lag and AMD Redstone are off with it**, whatever the window says | An M4 Max dropped out far more often with version 2026-12-27 than before (the numbers stand above). If it is not calmer with this, the reason is not in what came with that version | Up to about 1 ms of the chip a frame, and 2 ms of processor time |
 | `alias` | `WINMAC_M4_VIS_ALIAS=2` on an M3 or M4, `1` on an M1 or M2 | More barriers empty the caches of the chip, as before version 2026-12-27 | If your Mac drops out more often with it, the barriers are the reason | Nothing, an M5 does that anyway |
 | `one-address` | `WINMAC_M4_VIS_ALIAS=3`, `WINMAC_METAL_ALIAS_OWN=1` | Every byte of the game has one address on the chip, and hardly any barrier has to empty its caches (see above) | M1 to M4 do that anyway. For an M5 or M6 that drops out | Nothing we could measure |
 | `tables` | `WINMAC_SLOT_BULK=0`, `WINMAC_SLOT_LATE=0` | Every draw writes the tables of the shaders itself again | Writing them in one piece came with version 2026-12-27. This takes back that one thing | About 2 ms of processor time a frame |
 | `rules` | `WINMAC_SHADER_STEPS_OFF` | "Make native" leaves out four steps of the optimizers: `grenze`, `licht`, `maske`, `raute` | They came with version 2026-12-27, too. This takes back only them | Up to about 1 ms of the chip a frame |
 | `no-wake` | `WINMAC_M4_WAKE=0` | macOS is not made to look at the chip again when nothing has come back from it for 50 ms (section 6) | On M4 Max with version 2026-12-27, six dropouts were over after 125 to 144 ms, each 8 to 27 ms after we had asked macOS for the second time. Before that version they took 507 to 554 ms (counted in session logs). So asking changes how a dropout ends. This shows whether it also changes how often they come | Nothing, but a stop may last longer |
+| `no-check` | `WINMAC_M4_GROUP_CHECK=0` | Nobody looks at how many groups a program is told to run before the chip gets it (above) | It is on by itself on every Mac. If something is missing in the picture for a moment since then, this shows whether the check has left it out. **The chip can get an endless amount of work again** | Nothing, it saves less than 0.1 ms of processor time a frame |
 | `locks` | `WINMAC_HAIR_ATOMIC64=0`, `WINMAC_HAIR_ORDER=0` | Hair, leaves and fences are drawn with locks again (next heading) | If hair is missing on your Mac, or leaves and fences have holes. We have not seen that | The chip can stand still again |
 | `atomic64` | `WINMAC_HAIR_ATOMIC64=1` | **M2 only.** Hair, leaves and fences are drawn with an instruction of the chip instead of one layer after the other (next heading) | M3 and newer do that anyway, and an M1 cannot. macOS 27.2 allows it on an M2 (read in it), but nobody has tried it there. If the version you have does not allow it on an M2, the answer says so. Click "Make native" once: until then the game makes these shaders while you play | Not measured, and not on an M5: we have no M2 |
 | `layers` | `WINMAC_METAL_ATOMIC_LAYERS=0` | **M1 to M4 only, and not against dropouts.** Textures of many layers, for fog and light in the air, are made as before version 2026-12-28-3 (section 6) | If you see long black rectangles in the sky. We do not know whether they come from this. Parts of the fog and of that light may be missing with it | Nothing, an M5 does not need them |
@@ -634,7 +660,7 @@ see whether it matters.
 
 **What `as-before` takes back:** `WINMAC_DRAIN_BEFORE` gets `:cut`, `WINMAC_METAL_DIRECT_INDIRECT_COMPUTE=1`, `WINMAC_METAL4_TBDR_OVERLAP=1`, `WINMAC_M4_SHADOW_OVERLAP=2`,
 `WINMAC_M4_VIS_ALIAS=2` on an M3 or M4 and `1` on an M1 or M2, on an M1 to M4 with less than 24 GB `WINMAC_METAL_ATOMIC_ROOM=0`, and with 48 GB or more `WINMAC_KEPT_MIPS_AUTO_MB=1024`. These are `0`: `WINMAC_HAIR_ATOMIC64`, `WINMAC_M4_HANDOFF_GATE`, `WINMAC_M4_WAKE`,
-`WINMAC_M4_ROW_WAIT`, `WINMAC_M4_COUNTS_CLEAR`, `WINMAC_M4_ALTE_LUECKEN`, `WINMAC_RT_FENCE_SPLIT`, `WINMAC_M4_MARKS_AFTER_ERROR`, `WINMAC_M4_SLOW_PASSES`, `WINMAC_SLOT_BULK`, `WINMAC_SLOT_LATE`, `WINMAC_CONSERVATIVE_RASTER`, `WINMAC_CLOUD_MOTION`,
+`WINMAC_M4_ROW_WAIT`, `WINMAC_M4_COUNTS_CLEAR`, `WINMAC_M4_GROUP_CHECK`, `WINMAC_M4_ALTE_LUECKEN`, `WINMAC_RT_FENCE_SPLIT`, `WINMAC_M4_MARKS_AFTER_ERROR`, `WINMAC_M4_SLOW_PASSES`, `WINMAC_SLOT_BULK`, `WINMAC_SLOT_LATE`, `WINMAC_CONSERVATIVE_RASTER`, `WINMAC_CLOUD_MOTION`,
 `WINMAC_WATER_FLOW`, `WINMAC_METALFX_FG_DISPLAYS`, `WINMAC_METALFX_FG_MARKS`, `WINMAC_METALFX_FG_PACING`, `WINMAC_M4_MESH_OWN_COUNT`, `WINMAC_METAL_WHOLE_PRIMITIVES`,
 `WINMAC_METAL_ATOMIC_LAYERS`, `WINMAC_M4_LODBIAS`, `WINMAC_SECOND_LODBIAS`, `WINMAC_ANISOTROPY`, `WINMAC_METAL_ALIAS_OWN`, `WINMAC_M4_RT_ECKEN`, `WINMAC_M4_RT_NIE`,
 `WINMAC_M4_RAY_START`, `WINMAC_METAL_FWD_PROGRESS`, `WINMAC_M4_TURNS`, `WINMAC_HAIR_ORDER`, `WINMAC_METAL_TARGET_EVICT` (it was on then, but let nothing go) and, without ray tracing,

@@ -160,9 +160,10 @@ static int thrown_away(int cut)
     const u64 last_serial = 8;
     const int scratch_slot = 1, tlab_slot = 0;
     NSMutableArray *cb_retain = [NSMutableArray arrayWithObject:[NSObject new]];
-    Commands *const m4_cb = [Commands new];
+    Commands *const m4_cb = [Commands new], *const mfx_in = cut ? nil : m4_cb;       // MetalFX's scaler is in it, or in the part that was handed over: only the first is missing in its past
+    _Atomic int erh_mfx_anew = 0;
     pthread_mutex_lock(&submit_lock);
-#define return assert(serial_slot == (cut ? 9 : 0) && m4_scratch_serial[1] == (cut ? 9 : 3) && m4_scratch_serial[0] == 3 && m4_tlab_serial[0] == (cut ? 9 : 3) && og_refused.count == cut); return
+#define return assert(erh_mfx_anew == !cut); assert(serial_slot == (cut ? 9 : 0) && m4_scratch_serial[1] == (cut ? 9 : 3) && m4_scratch_serial[0] == 3 && m4_tlab_serial[0] == (cut ? 9 : 3) && og_refused.count == cut); return
 #define aw_art() 1
 #define m4_defer_unresident_rt(buffer) ((void)(buffer))
 #define m4_drain_deferred_unresident_rt() ((void)0)

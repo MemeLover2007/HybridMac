@@ -63,6 +63,17 @@ static const char *cut(int m4_cb, uint32_t passes, int cb_had_fsr4)
     assert(!said[0] || (nq_z_teil == 1 && !m4_r_comp_synced));
     return said;
 }
+// The submission is refused and its open command buffer `m4_cb` thrown away: does the scaler's next picture begin without a past?
+static int erh_mfx_anew;
+#define atomic_store(to, v) (*(to) = (v))
+static int thrown(int m4_cb)
+{
+    erh_mfx_anew = 0;
+C
+    awk '/^        if \(!ok\) \{$/ { on = 1 } on && /mfx/ { print } on && /^        \}$/ { exit }' tools/macos/metal-bridge.sh
+    cat <<'C'
+    return erh_mfx_anew;
+}
 // Which kind is made. `gives_new`: the class of what macOS gives for Metal 4 (0: nothing), `gives_old`: whether it gives one of the older kind.
 static const char *gives_new, *mfx_direct_other;
 static int gives_old, refused_before, mfx_direct_compiler, mfx_direct_refused;
@@ -113,9 +124,11 @@ int main(void)
     SAME(cut(6, 0, 0), "");                                             // the next one is empty
     SAME(cut(6, 1, 0), "cut reset ");
     SAME(cut(6, 0, 1), "cut reset ");
+    assert(thrown(5) && !thrown(6));                                    // the picture that went with the buffer is missing in the scaler's past; what was handed over before is not
     mfx_in = 0;
     behind(0, 8, 0, 0, "light", 0, 0);
     SAME(cut(5, 0, 0), "");                                             // the older queue has it
+    assert(!thrown(5));
     struct mfx_temporal_key k;
     const char *const v4 = "_M4FXTemporalScalingEffectV4", *const bbr = "_M4FXTemporalScalingEffectBBR", *const next = "_M4FXTemporalScalingEffectV5";      // two of macOS 27, and one nobody knows
     #define TOLD(word) (mfx_direct_refused && strstr(wrote, word))

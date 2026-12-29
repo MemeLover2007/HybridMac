@@ -17244,6 +17244,7 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
                         if (mfx_temporal) {
                             if (!cb_retain) cb_retain = [NSMutableArray new];
                             [cb_retain addObject:mfx_temporal];
+                            if (mfx_temporal_k.cfg_flags & MFX_DIRECT_KEY) og_refuse(@[ mfx_temporal ]);        // orders of earlier pictures may still use it, so it stays until the next one is done even if this one is refused
                             mfx_temporal = nil;
                         }
                         MTLFXTemporalScalerDescriptor *md = [MTLFXTemporalScalerDescriptor new];
@@ -19747,6 +19748,7 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
             if (nb_l.an) { nb.offen = 1; nb.voll = 1; }
             if (aw_art()) kt_d.antwort = 7;                             // the waits in the buffer thrown away here never happen
             hg_rays = 0;                                                // nor do its programs run: the next order is not one with rays for them (WINMAC_M4_TURNS=2)
+            if (mfx_in == m4_cb) atomic_store(&erh_mfx_anew, 1);        // nor does MetalFX's scaler: it would go on from a picture that is missing, so its next one begins without a past
             if (rt_scratch_standalone && rt_scratch) {
                 m4_defer_unresident_rt(rt_scratch);
                 if (atomic_load_explicit(&cb_inflight, memory_order_seq_cst) == 0) {

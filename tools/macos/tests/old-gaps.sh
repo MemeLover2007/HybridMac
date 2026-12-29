@@ -177,6 +177,27 @@ OBJC
     IS(held == nil, 1);
 }
 
+// The size of the picture changes, MetalFX gets a new scaler for it, and just this submission is refused with nothing of it handed over. Orders of the pictures before may still use the scaler that was
+// there, if it works in the picture's own order (mfx-direct.h): it stays until the next one is done. One of the older kind is held by its own orders.
+static void replaced(int direct, int closed)
+{
+    enum { MFX_DIRECT_KEY = 32 };
+    const struct { u64 cfg_flags; } mfx_temporal_k = { direct ? 8 | MFX_DIRECT_KEY : 8 };
+    __weak id was;
+    @autoreleasepool {
+        NSMutableArray *cb_retain = nil;
+        id mfx_temporal = [NSObject new];
+        was = mfx_temporal;
+OBJC
+    awk '/const int direct = mfx_alone/ { seen = 1 } seen && /^ *if \(mfx_temporal\) \{$/ { on = 1 } on { print } on && /^                        \}$/ { exit }' "$bridge"
+    cat <<'OBJC'
+        IS(mfx_temporal == nil && cb_retain.count == 1, 1);
+    }                                                   // and here it is refused
+    IS(was != nil, direct && closed);
+    @autoreleasepool { IS(og_with_refused(nil).count, direct && closed); }
+    IS(was == nil, 1);
+}
+
 // ---- 32: the same memory under two names, in a block of builds ----
 @interface Buffer : NSObject { @public char *at; } @end
 @implementation Buffer - (void *)contents { return at; } - (u64)gpuAddress { return 0; } @end
@@ -258,6 +279,7 @@ int main(void)
     for (int block = 0; block < 2; block++) cuts(block, (closed & 8) != 0);
     for (int older = 0; older < 2; older++) refused(older, 1, (closed & 16) != 0);
     refused(0, 0, 0);                                   // nothing of it was handed over: all is free at once, as it was before
+    for (int direct = 0; direct < 2; direct++) replaced(direct, (closed & 16) != 0);
     names((closed & 32) != 0);
     og_say();
     printf("ok, WINMAC_M4_ALTE_LUECKEN=%s: %d of 480000 commands did not wait for what is ahead of a barrier of the title's\n", set ? set : "(unset)", open);

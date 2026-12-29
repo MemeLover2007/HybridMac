@@ -367,7 +367,7 @@ def mit_speedlog(schalter):
 # bis die Karte damit fertig ist
 ABGEBEN = GRUND['grund']['WINMAC_DRAIN_BEFORE']
 WARTEN = ABGEBEN.partition(':')[0]
-# Was die Grafikkarte je nach Chip bekommt, hier und an keiner zweiten Stelle. Einen Wert zu aendern genuegt: Die fertigen Shader bleiben mit jedem gueltig (shader-werkstatt/kern.py), und
+# Was die Grafikkarte je nach Chip bekommt, hier und an keiner zweiten Stelle (nur ein M1 oder M2 mit wenig Speicher weicht ab, KNAPP). Einen Wert zu aendern genuegt: Die fertigen Shader bleiben mit jedem gueltig (shader-werkstatt/kern.py), und
 # test_karte sagt, welche Zeile der Tabelle in docs/tuning.md (Abschnitt 5) dann noch fehlt. Ein Chip, den der Starter nicht kennt, bekommt grundschalter.json, und dort steht dasselbe wie
 # rechts. None: Der Schalter fehlt. Warum die Werte so sind:
 # VIS_ALIAS      Wo Speicher des Spiels zwei Adressen auf der Karte hat, muss eine Schranke verlangen, dass sie ihre Zwischenspeicher leert. Auf M1 bis M4 verlangt es nur noch die, an der es
@@ -442,7 +442,7 @@ KARTE = {
 
 # Eine Adresse fuer jedes Byte kostet Grafikspeicher: Mit allem, was ein M4 bekommt (auch dem Platz hinter kleinen Texturen), mussten auf einem M5 Pro 0,5 GB mehr bereitliegen, das
 # Spiel brauchte insgesamt rund 0,2 GB mehr, und beim Laden waren kurz 14,4 statt 11,9 GB belegt (gemessen, je eine Fahrt). Ein M1 oder M2 verfolgt bei uns keine Strahlen, dort war es nur
-# Vorsorge. Hat er weniger als 24 GB, bekommt er darum wieder, was er bis 2026-12-28-6 hatte
+# Vorsorge. Hat er weniger als 24 GB, bekommt er darum wieder, was er bis 2026-12-28-2 hatte: Die eine Adresse kam mit 2026-12-28-3
 KNAPP = {'WINMAC_M4_VIS_ALIAS': '1', 'WINMAC_METAL_ALIAS_OWN': None}
 
 

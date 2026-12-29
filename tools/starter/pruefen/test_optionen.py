@@ -2134,12 +2134,17 @@ class Werkstatt(unittest.TestCase):
             self.assertIn('| `%s` | %s | ' % (n, ' | '.join('`%s`' % w if w else 'not set' for w in werte)), text)
 
     def test_wenig_speicher(self):
-        """Ein M1 oder M2 mit weniger als 24 GB bekommt bei den Adressen wieder, was er bis 2026-12-28-6 hatte: Eine Adresse fuer jedes Byte kostet Grafikspeicher und war dort nur
+        """Ein M1 oder M2 mit weniger als 24 GB bekommt bei den Adressen wieder, was er bis 2026-12-28-2 hatte: Eine Adresse fuer jedes Byte kostet Grafikspeicher und war dort nur
         Vorsorge, denn er verfolgt keine Strahlen (Issue 92). Sonst aendert der Speicher an der Tabelle nichts, und wo niemand weiss, wie viel es ist, gilt sie ganz"""
         for familie, gb in itertools.product((1007, 1008, M3, M5, 1011), (None, 8, 16, 18, 23, 24, 32, 96)):
             anders = {n: w for n, w in u.karte(familie, gb).items() if w != u.karte(familie)[n]}
             self.assertEqual(anders, {'WINMAC_M4_VIS_ALIAS': '1', 'WINMAC_METAL_ALIAS_OWN': None} if familie < M3 and gb and gb < 24 else {}, (familie, gb))
         self.assertEqual((u.karte(0), u.karte(0, 16)), ({}, {}))
+        # Wo die Anleitung sagt, dass M1 bis M4 die eine Adresse haben, sagt sie auch, welche von ihnen nicht
+        text = (HIER.parents[2]/'docs/tuning.md').read_text(encoding='utf-8')
+        stellen = [z for z in re.split(r'\n\n|\n(?=\|)', text) if re.search(r'M1\s+to\s+M4\s+(?:get|have|do)\b', z) and re.search(r'(?i)one[- ]address|VIS_ALIAS=3|^\| `3` \| Only those', z)]
+        self.assertEqual((len(stellen), [z[:80] for z in stellen if '24 GB' not in z]), (5, []))
+        self.assertIn('**An M1 or M2 with less than 24 GB does not get it** and has `WINMAC_M4_VIS_ALIAS=%s` again' % u.KNAPP['WINMAC_M4_VIS_ALIAS'], text)
 
     def test_alte_bilder_werden_bis_m4_nur_gezaehlt(self):
         """Dass Bilder den Grafikspeicher verlassen, hat auf M1 bis M4 noch niemand gesehen, und ein Teil davon ist dort anders gemacht als auf einem M5. Darum

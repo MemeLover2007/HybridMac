@@ -302,7 +302,7 @@ Some switches for the graphics chip depend on which one it is. HybridMac's windo
 | `WINMAC_METAL_TARGET_EVICT` | `count` | `count` | `1` | Whether pictures the game drew into leave the graphics memory once the game has given back the memory they lay in and nothing shows them any more. `count`: all of them stay, as up to version 2026-12-29, and the session log says once a minute how many could go (`metal targets: ...`). `1`: they go, so the game needs less memory the longer you play. Should one go too early, the chip would read memory that is gone, and drop out. On an M1 to M4 some of them lie alone in a piece of memory of their own that goes with them (`WINMAC_METAL_ATOMIC_ROOM`). An M5 has none of those, so playing on one says nothing about them, and these chips only count for now, however full the graphics memory is. `0` does neither |
 | `WINMAC_METALFX_DIRECT` | `0` | `0` | `1` | Whether MetalFX works inside each frame, as FSR 4 does, or beside it, as work of its own (section 6). Beside it the graphics chip stands still before and after: about 2.5 ms a frame on an M5 Pro (measured). I have never seen the other way on an M1 to M4, so there it stays as up to version 2026-12-29, and the switch **Experimental faster MetalFX** on the tab **Picture** turns it on. An M5 with 20 GPU cores or more mostly gets another kind of MetalFX from macOS, and that one works beside the frame, too. With FSR 4 none of this changes anything |
 
-A chip that HybridMac does not know gets what an M5 gets, but the locks for hair and the game's own texture filter. Shaders that are ready stay valid with every value, except that "Make native" makes those for hair once more
+An M1 or M2 with less than 24 GB of memory gets `WINMAC_M4_VIS_ALIAS` and `WINMAC_METAL_ALIAS_OWN` as an M5 does (next heading). A chip that HybridMac does not know gets what an M5 gets, but the locks for hair and the game's own texture filter. Shaders that are ready stay valid with every value, except that "Make native" makes those for hair once more
 when `WINMAC_HAIR_ATOMIC64` or `WINMAC_HAIR_ORDER` changes.
 
 ### Memory with two addresses (`WINMAC_M4_VIS_ALIAS`)
@@ -337,14 +337,14 @@ barriers asked again after one and a half to two and a half minutes. In one of t
 With one address the numbers that one shader writes for the next arrive with an ordinary barrier: 5,920 of 5,920 were right in a small test, and with two addresses and no request at most 449. The pictures came as
 fast as before. The game itself took 0.2 GB less memory, and Metal set 0.6 GB more aside for the chip (the middle of 14 drives without the switch and 24 with it, as a Series S).
 
-**An M1 or M2 with less than 24 GB does not get it** and keeps `WINMAC_M4_VIS_ALIAS=1`, as up to version 2026-12-28-6. With all that an M4 gets, the room behind small textures included, 0.5 GB more had to
+**An M1 or M2 with less than 24 GB does not get it** and has `WINMAC_M4_VIS_ALIAS=1` again, as up to version 2026-12-28-2. With all that an M4 gets, the room behind small textures included, 0.5 GB more had to
 lie ready for the chip on an M5 Pro, the game used about 0.2 GB more in all, and for a moment while it loaded 14.4 GB were set aside instead of 11.9 (measured, one drive each, as a Series S). An M4 with 16 GB lets
 the chip have 11.8. An M1 or M2 traces no rays here, so for these it was only a precaution (below).
 
 **Why M1 to M4 get it:** somebody with an M4 Pro ran the game until the chip had stopped often enough to say where. In all 13 cases that could be told, it stood at a program that traces rays or at one of the few
 right behind it, and in 3 of them it was surely that program. Such programs often start right behind a barrier with the request, above all where the pass is parted ahead of them, and with passes parted like that
 the chip stopped far more often (the numbers stand below, with `WINMAC_M4_RAY_START`). Whether the request does it, or being the first work of a pass, nobody knows. Without the request at all, as with `0`, parts
-of the picture can be wrong. Now it is right, and next to nothing asks. An M1 or M2 traces no rays here, so for them this is only a precaution. **That it ends the dropouts is not proven yet**: we have no M1 to
+of the picture can be wrong. Now it is right, and next to nothing asks. An M1 or M2 traces no rays here, so for them (from 24 GB on) this is only a precaution. **That it ends the dropouts is not proven yet**: we have no M1 to
 M4. M5 and M6 stay as they were for now, `./Start.command trial one-address` gives it to them.
 
 **Where the suspicion came from:** on an M3 Max and on an M4 Max the graphics chip stood still for about half a second after some minutes, and macOS ended the work in
@@ -363,7 +363,7 @@ settings for ray tracing. With `0` the game got slower and slower on that M4 Max
 **A value set by hand no longer counts.** Up to version 2026-12-28-3 `./Start.command alias 1` set this one variable, and it stayed through every update. So it went ahead of what a new
 version has for your Mac: with `1` every barrier asks again, and the main part of what version 2026-12-28-3 does against the hangs was off. Logs of two players had it. The next start removes
 such a value and says so. To compare, there are the trials below: `alias` sets `2` on an M3 or M4 and `1` on an M1 or M2, `one-address` sets `3` with one address for every byte (M1 to M4 have
-that anyway), and `clean` sets `0` and four other switches, some of which your Mac has anyway.
+that anyway, but for an M1 or M2 with less than 24 GB), and `clean` sets `0` and four other switches, some of which your Mac has anyway.
 
 The session log has a line a minute, `winmac_metal: barriers with ResourceAlias in 60 s`, with how many asked for it and how many did not. If you report a hang, please send that log.
 
@@ -651,7 +651,7 @@ Pro. 15 name programs that calculate, and those this does not explain. So it is 
 | | `1` | `0` |
 |---|---|---|
 | 24 passes that may all overlap, with `WINMAC_M4_VIS_ALIAS=1` (what M5 and newer chips get) | 4.75 ms | 4.72 ms |
-| The same with `WINMAC_M4_VIS_ALIAS=3` (what M1 to M4 get) | 2.75 ms | 4.71 ms |
+| The same with `WINMAC_M4_VIS_ALIAS=3` (what M1 to M4 get), an M1 or M2 only from 24 GB on | 2.75 ms | 4.71 ms |
 | 138 passes of which 3 may overlap, with `3` | 17.6 ms | 17.6 ms |
 
 With `WINMAC_M4_VIS_ALIAS=1` the chip does not begin early anyway. The last row is like the game: there, 3 of the 138 passes of a frame may overlap (calculated from two recorded frames). `0` also turns

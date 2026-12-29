@@ -231,6 +231,15 @@ mod tests {
         }
     }
 
+    /// The window has more steps than the menu, so at default the row has the number itself.
+    #[test]
+    fn the_vignette_row_says_how_much_there_is() {
+        let def = SETTINGS.iter().find(|d| d.target == Target::Vignette).unwrap();
+        let [key, label, now, style] = setting(&Opt { def, wanted: None }, None);
+        assert_eq!((key.as_str(), label.as_str(), style.as_str()), ("vignette", "Vignette", "choice"));
+        assert!(now.strip_suffix('%').is_some_and(|n| n.parse::<u32>().is_ok_and(|n| n <= 100)), "{now}");
+    }
+
     /// The way out, its question with Cancel first, and the moment in which the game closes.
     #[test]
     fn quitting_shows_the_question_and_its_answers() {

@@ -2055,6 +2055,9 @@ class Werkstatt(unittest.TestCase):
     def test_dunkle_ecken(self):
         """Ab Werk 100 %, und dann steht kein Schalter da. Sonst genau der eine, mit dem Anteil. Ein aelteres Programm bekommt den Regler nicht. In keinem Profil, und der Benchmark misst wie bisher"""
         self.assertEqual((o.STANDARD['vignette'], benchmark.FEST['vignette']), (100, 100))
+        r = o.NACH_ID['vignette'].regler
+        self.assertEqual((r.von, r.bis, r.schritt, sorted(o.REIHE)), (0, 100, 5, sorted(o.NACH_ID)))
+        self.assertIn('const NAME: &str = "WINMAC_VIGNETTE";', (HIER.parents[2]/'crates/winmac-gpu/src/vignette.rs').read_text(encoding='utf-8'))       # genau der, den das Programm liest
         self.assertEqual([k for k, p in profile.PROFILE.items() if 'vignette' in p['settings']], [])
         for name in MACS:
             grund = dict(o.STANDARD, raytracing='off', fsr4='off')

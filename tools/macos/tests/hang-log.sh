@@ -885,6 +885,8 @@ awk '/^static void m4_prof_finish\(int slot/ { in_it = 1 } in_it && /if \(is_err
 # An order that cannot be read to its end leaves its passes and programs behind: the next one empties both lists before its own.
 grep -A1 'for (int k = 0; k < OP_KINDS; k++) op_open\[k\].n = op_open\[k\].all = 0;' "$bridge" | grep -q 'pl_open.n = pl_open.all = 0;'
 
+# Every order that is told of is asked where the GPU stood in it, up to its end there. Without that no program ever gets a pass of its own.
+sed -n '/^static void m4_prof_finish(int slot/,/^}/p' "$bridge" | grep -A1 '^ *m4_marken(s->passes, (int)s->n_pass, d.bytes, (int)n, ' | grep -q '^ *m4_marken_stand(s->passes, (int)s->n_pass, d.bytes, (int)n, cb_gpu_end_s);$'
 # The programs that are apart are the targets of a pass profile that nobody set.
 sed -n '/^static inline int m4_prof_is_target_pipe(/,/^}/p' "$bridge" | grep -q 'if (m4_pass_profile_on() != 3) return mk_apart(m4_ph_get(pipe_h));'
 

@@ -475,6 +475,8 @@ struct Driving {
     out: bool,
     /// Something was pressed on a controller at the last poll.
     pad_held: bool,
+    /// The last look that found the player anywhere found them at the controls of something that flies.
+    flies: bool,
 }
 
 impl Driving {
@@ -504,6 +506,9 @@ impl Driving {
 
     /// One look at the seat.
     fn sit(&mut self, look: Look, now: u64) {
+        if look.place().is_some() {
+            self.flies = matches!(look, Look::Cockpit(_));
+        }
         if self.seat.step(look, now) {
             let place = self.seat.place();
             // Without an answer the player's word counts on, and so it does when the same place is found again.

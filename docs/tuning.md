@@ -237,7 +237,7 @@ On a drive through the city without generated pictures it was 97 ms without and 
 | `WINMAC_MOUSE_SENS`, `WINMAC_MOUSE_DEADZONE` | | Mouse look speed and dead zone |
 | `WINMAC_MOUSE_CURVE` | on | The way of the mouse is the angle of the camera, however fast the hand moves: about a tenth of a degree for each point at 1x ([macos.md](macos.md)). `0`: the stick goes by the mouse's speed as before, and so it does with a `WINMAC_MOUSE_DEADZONE` of your own, for there is none here |
 | `WINMAC_MOUSE_UPDOWN` | `1` | How much of the mouse look's speed counts up and down, `0.5` to `2`. F10 has it as **Up and down**. Not with `WINMAC_MOUSE_CURVE=0` |
-| `WINMAC_MOUSE_AIM` | `1` | How much of it counts while you aim on foot, that is while the left trigger is held and you do not sit at the wheel, `0.25` to `1.5`. F10 has it as **While aiming**. Not with `WINMAC_MOUSE_CURVE=0` |
+| `WINMAC_MOUSE_AIM` | `1` | How much of it counts while you aim on foot, that is while the left trigger is held and you neither sit at the wheel nor fly, `0.25` to `1.5`. F10 has it as **While aiming**. Not with `WINMAC_MOUSE_CURVE=0` |
 | `WINMAC_STEER_RAMP` | on | A / D steering ramps to full lock in about 110 ms; `0` is instant |
 | `WINMAC_MAP_MOUSE` | off | The mouse on the game's map: `1` lets it move the crosshair, a left click sets a destination, and the wheel zooms with the triggers. `stick` is the same with the right stick for the zoom. The original WinMac zooms the map with the triggers, so `1` should be the right one. Neither was tried in the game with HybridMac yet. Only with the PC layout |
 | `WINMAC_STICK_DEADZONE` | `0.15` | A pad's stick dead zone |

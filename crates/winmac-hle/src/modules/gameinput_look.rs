@@ -54,7 +54,7 @@ pub(super) fn on() -> bool {
 /// What the player does as the mouse is read, by the poll before.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(super) struct At {
-    /// Aims on foot: the left trigger is held, by whatever, and the player does not sit at the wheel, where it is the brake.
+    /// Aims: the left trigger is held, by whatever, and the player neither sits at the wheel, where it is the brake, nor flies.
     pub(super) aims: bool,
     /// Has the title's map open, where the mouse is not the camera (`WINMAC_MAP_MOUSE`).
     pub(super) map: bool,
@@ -63,7 +63,12 @@ pub(super) struct At {
 impl State {
     pub(super) fn mouse_at(&self) -> At {
         let held = matches!(self.slots[FALLBACK].history.back(), Some(r) if matches!(r.value, Value::Pad(pad) if pad.left_trigger > 0.25));
-        let drives = self.driving.on() || self.driving.seat.place() == Place::Wheel;
+        let controls = match self.driving.seat.place() {
+            Place::Wheel => true,
+            Place::Aboard => self.driving.flies,
+            Place::Foot | Place::Unknown => false,
+        };
+        let drives = self.driving.on() || controls;
         At { aims: held && !drives, map: self.on_map }
     }
 }

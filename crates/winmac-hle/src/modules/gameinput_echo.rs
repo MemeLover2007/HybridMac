@@ -464,10 +464,17 @@ mod tests {
         }
     }
 
-    /// What the mouse look goes by (`look::At`): the left trigger on foot, whoever holds it. At the wheel that is the brake.
+    /// What the mouse look goes by (`look::At`): the left trigger, whoever holds it. At the wheel that is the brake, and who flies
+    /// does not aim with it either.
     #[test]
     fn who_aims_and_who_drives() {
-        for (seat, aims) in [(None, true), (Some(Look::Foot), true), (Some(Look::Passenger), true), (Some(Look::Wheel(None)), false)] {
+        for (seat, aims) in [
+            (None, true),
+            (Some(Look::Foot), true),
+            (Some(Look::Passenger), true),
+            (Some(Look::Wheel(None)), false),
+            (Some(Look::Cockpit(1)), false),
+        ] {
             let player = Player::new(true, true);
             for (mouse, pad, held) in [(0.0, 0.0, false), (1.0, 0.0, true), (0.0, 1.0, true), (0.0, 0.1, false), (0.0, 0.0, false)] {
                 for _ in 0..80 {
@@ -492,6 +499,18 @@ mod tests {
             player.hub.state().driving.own = Some(true);
         }
         assert!(player.pad().left_trigger > 0.8 && !player.hands.lock().unwrap().at.aims);
+        // One after the other: without an answer it goes on as it was, and who has flown aims again.
+        let player = Player::new(true, true);
+        let looks = [(Look::Cockpit(1), false), (Look::Unclear, false), (Look::Away, false), (Look::Passenger, true), (Look::Cockpit(1), false), (Look::Foot, true)];
+        for (seat, aims) in looks {
+            for _ in 0..100 {
+                player.poll(|h| {
+                    h.seat = Some(seat);
+                    h.mouse.left_trigger = 1.0;
+                });
+            }
+            assert_eq!(player.hands.lock().unwrap().at.aims, aims, "{seat:?}");
+        }
         // On the title's map the mouse is told so.
         player.hub.state().on_map = true;
         assert!(player.hub.state().mouse_at().map);

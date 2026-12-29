@@ -284,10 +284,10 @@ class Belege(unittest.TestCase):
     def test_kleine_pruefungen_der_bruecke(self):
         """Mausrad, Fokus und Tasten nach dem Zurueckkommen, die Abstaende der Zwischenbilder und wann Anti-lag das Spiel weiterrechnen laesst, was nach einem Fehler der Karte gilt und im
         Protokoll steht, die Rechnung fuer HDR, wohin unsere Kerne fuer das Netz von FSR 4 und seine schnelleren Schritte kommen, die Bewegung der Wolken, wann die Karte geweckt wird, wann ein
-        Auftrag zu ihr geht, was das Warten auf M3 und M4 kostet, dass Unsinn als Gruppenzahl nicht zu ihr kommt, was gilt, wenn der Chip eine Groesse nicht hochrechnet, und was nach einem verlorenen Auftrag, die Arten, Strahlen zu
+        Auftrag zu ihr geht, was das Warten auf M3 und M4 kostet, dass Unsinn als Gruppenzahl nicht zu ihr kommt und dafuer nichts kuerzer wartet, was gilt, wenn der Chip eine Groesse nicht hochrechnet, und was nach einem verlorenen Auftrag, die Arten, Strahlen zu
         verfolgen, der Zaehler der Bildrate, wie AMDs Zwischenbilder aus ihrem Ordner gelesen werden, dass fertige Shader in ihren Dateien bleiben, worauf die
         eigenen Befehle der Bruecke warten und wem der Speicher gehoert, ohne Fenster, Zeiger und Karte"""
-        for name in ('mouse-events', 'fg-spacing', 'gpu-error', 'hang-log', 'hdr-math', 'net-ways', 'wide-post', 'wake', 'handoff-gate', 'drain-cost', 'group-check', 'scaler-refused', 'ray-start', 'lost-block', 'new-queue', 'old-queue', 'fps-counter', 'redstone-net', 'fg-pacing', 'anti-lag', 'cloud-motion', 'shader-file', 'old-gaps', 'build-order', 'memory-posts'):
+        for name in ('mouse-events', 'fg-spacing', 'gpu-error', 'hang-log', 'hdr-math', 'net-ways', 'wide-post', 'wake', 'handoff-gate', 'drain-cost', 'group-check', 'group-check-order', 'scaler-refused', 'ray-start', 'lost-block', 'new-queue', 'old-queue', 'fps-counter', 'redstone-net', 'fg-pacing', 'anti-lag', 'cloud-motion', 'shader-file', 'old-gaps', 'build-order', 'memory-posts'):
             r = sp.run(['/bin/sh', REPO/('tools/macos/tests/%s.sh' % name)], capture_output=True, text=True)
             self.assertEqual(r.returncode, 0, name+': '+r.stdout+r.stderr)
 

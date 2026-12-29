@@ -12,7 +12,7 @@ import sys
 from pathlib import Path
 
 from . import messlauf, optionen as o, original
-from .orte import ALT_REDSTONE, DURCHGEFALLEN_REDSTONE, HOLEN, NOTIZEN, OHNE_LAUFZEIT, OHNE_REDSTONE, redstone_stand
+from .orte import ALT_REDSTONE, DURCHGEFALLEN_REDSTONE, HOLEN, NOTIZEN, OHNE_GROESSE_REDSTONE, OHNE_LAUFZEIT, OHNE_REDSTONE, redstone_groessen, redstone_stand
 from .profile import NEUESTE
 
 REPO = Path(__file__).resolve().parents[3]
@@ -241,10 +241,15 @@ class Lage:
             return ALT_REDSTONE if stand == 'alt' else ''
         return (DURCHGEFALLEN_REDSTONE if stand == 'durchgefallen' else OHNE_REDSTONE) % ('Get FSR 4 and Redstone' if self._fsr4()[1] else 'Get AMD Redstone')
 
+    def ohne_redstone_groesse(self, pixel):
+        """Warum AMDs Zwischenbilder in dieser Groesse nicht gehen, '' = sie gehen: Das weiss der Plan, den Setup hier gemacht hat. Ist er nicht zu lesen, sagt es die Bruecke."""
+        kann = self.einmal('redstone_groessen', lambda: redstone_groessen(self._redstone_ordner()))
+        return '' if kann is None or tuple(pixel) in kann else OHNE_GROESSE_REDSTONE % tuple(pixel)
+
     def _ohne_ordner(self, name, wert, wahl):
         """Angaben zum Spiel, die Laufzeit fuer FSR 4 und die Dateien fuer Redstone. Ob es sie hier geben wird, weiss erst das Einrichten, darum gilt es auch schon vorher."""
-        if (name, wert) == ('frame_generation', 'redstone') and self._ohne_redstone():
-            return self._ohne_redstone()
+        if (name, wert) == ('frame_generation', 'redstone') and (self._ohne_redstone() or self.ohne_redstone_groesse(o.AUSGABE[o.skaliert_auf(wahl)])):
+            return self._ohne_redstone() or self.ohne_redstone_groesse(o.AUSGABE[o.skaliert_auf(wahl)])
         bilder = name == 'button_symbols' and wert in ('playstation', 'keyboard')
         if (name, wert) == ('first_person', 'on') and not self.ichperspektive or bilder and not self.knopfsymbole:
             fehlt = ['chooses its camera']*(not self.ichperspektive)+['finds its button symbols']*(not self.knopfsymbole)      # fehlt beides, ist es ein Satz fuer beide

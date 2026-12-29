@@ -13,6 +13,7 @@ import json
 import os
 import re
 import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -25,7 +26,7 @@ import starter                                              # noqa: E402
 from bausteine import redstone_legen                        # noqa: E402
 from kern import benchmark, fenster, kopie, lage as kern_lage, lauf, messlauf, optionen as o, profile, umgebung as u, umstieg, werkstatt, zaun      # noqa: E402
 from kern.lage import M3, M5, RAM_X, Lage                   # noqa: E402
-from kern.orte import AELTER, ALT_REDSTONE, DURCHGEFALLEN_REDSTONE, Fassung, Orte      # noqa: E402
+from kern.orte import AELTER, ALT_REDSTONE, DURCHGEFALLEN_REDSTONE, OHNE_GROESSE_REDSTONE, Fassung, Orte      # noqa: E402
 from kern.orte import OHNE_REDSTONE as SATZ             # noqa: E402
 
 OHNE_REDSTONE = SATZ % 'Get FSR 4 and Redstone'             # in diesen Ordnern ist auch FSR 4 nicht fertig
@@ -830,6 +831,27 @@ class Regeln(unittest.TestCase):
         self.assertEqual(o.sperre('frame_generation', 'redstone', o.STANDARD, Lage(voll.orte, dict(geraet=voll.geraet, optionen={}))), OHNE_REDSTONE)
         with mock.patch.object(Lage, '_fsr4', lambda self: ('', False)):          # FSR 4 ist da: Dann heisst der Knopf anders
             self.assertEqual(o.sperre('frame_generation', 'redstone', o.STANDARD, mac()), SATZ % 'Get AMD Redstone')
+
+    def test_redstone_groessen(self):
+        """Welche Ausgaben AMDs Zwischenbilder koennen, steht im Plan auf diesem Mac und sonst nirgends. Fehlt eine, gilt MetalFX, und der Grund steht dabei"""
+        voll = self.redstone_mac()
+        plan = voll.orte.ordner/'nur-lokal/redstone/plan.json'
+
+        def neu(text):
+            plan.write_text(text)
+            return Lage(voll.orte, dict(geraet=voll.geraet, optionen={}))
+        lage = neu(json.dumps(dict(displays={'1920x1080': {}, '1920x1200': {}, '3440x1440': {}})))
+        self.assertEqual([lage.ohne_redstone_groesse(p) for p in ((1920, 1080), (1920, 1200), (3440, 1440), (2560, 1440), (3840, 2400))],
+                         ['', '', '', OHNE_GROESSE_REDSTONE % (2560, 1440), OHNE_GROESSE_REDSTONE % (3840, 2400)])
+        wahl = dict(o.STANDARD, frame_generation='redstone')
+        self.assertEqual(o.angepasst(wahl, lage), (wahl, []))
+        self.assertEqual(o.angepasst(dict(wahl, output='1440p', inner='1472x828'), lage), (dict(wahl, output='1440p', inner='1472x828', frame_generation='on'),
+                         ['Frame generation: %s. %s' % (o.zeigen('frame_generation', 'on'), OHNE_GROESSE_REDSTONE % (2560, 1440))]))
+        for kaputt in ('x', '{}', '[]', '{"displays": {}}', '{"displays": 3}', '{"displays": {"gross": {}}}'):       # dann sagt es die Bruecke
+            self.assertEqual(neu(kaputt).ohne_redstone_groesse((2560, 1440)), '', kaputt)
+        umwandler = Path(__file__).resolve().parents[2]/'macos/redstone'
+        r = subprocess.run([sys.executable, '-I', '-B', '-c', 'import sys; sys.path.insert(0, sys.argv[1]); import layout; print(layout.DISPLAYS)', str(umwandler)], capture_output=True, text=True)
+        self.assertLessEqual({*o.AUSGABE.values(), (1920, 1200), (2560, 1600), (2560, 1080), (3440, 1440)}, set(ast.literal_eval(r.stdout)))      # alles, was der Starter anbietet, kann der Umwandler
 
     def test_redstone_sperren(self):
         """Wo es nicht geht, steht ein kurzer Grund dabei, und statt Redstone gilt MetalFX, wenn das geht, sonst nichts. Der Wunsch bleibt gemerkt"""

@@ -30,6 +30,7 @@ KLEINER = "a smaller picture than the title's own"      # das sagt nur ein Progr
 OHNE_REDSTONE = 'Needs a file from AMD, which may not be part of this project. Setup gets it: "%s".'      # so heisst der Knopf von Setup, siehe lage.py
 DURCHGEFALLEN_REDSTONE = 'It did not pass its test on this graphics chip. "%s" tries it once more.'
 ALT_REDSTONE = 'The Redstone files on this Mac belong to another version. Run Setup once, it makes them anew without a download.'
+OHNE_GROESSE_REDSTONE = 'The Redstone files on this Mac make no pictures of %d × %d.'
 UMWANDLER = Path(__file__).resolve().parents[2]/'macos/redstone/convert.py'
 REPO, UPDATES = Path(__file__).resolve().parents[3], Path(__file__).resolve().parents[2]/'update/changes.json'
 OHNE_LAUFZEIT = 'Not on this Mac yet. MetalFX is used.'      # eine Zeile auch in der schmalsten Karte. Wer es holt, sagt der Knopf darunter
@@ -83,6 +84,15 @@ def redstone_stand(ordner):
         return 'alt' if umwandler_fassung() not in (None, d['made_by']) else 'durchgefallen' if probe.get('ok') is False else 'gut'
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         return 'fehlt'
+
+
+def redstone_groessen(ordner):
+    """{(Breite, Hoehe)} der Bilder, fuer die der Plan darin Schritte hat, None = nicht zu lesen. Die Liste steht nur dort: Der Umwandler schreibt sie (layout.DISPLAYS), die
+    Bruecke fragt sie genauso."""
+    try:
+        return {tuple(int(n) for n in name.split('x')) for name in json.loads((ordner/'plan.json').read_bytes())['displays']} or None
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return None
 
 
 def bauart(datei):

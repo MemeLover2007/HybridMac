@@ -207,7 +207,7 @@ struct WorldCard: View {
     let far: [Status.Option]
     let fixed: String
     /// The sentence below has one line, so what the full distance brings and costs takes its place while it is chosen
-    private var far: Bool { options.contains { $0.id == "draw_distance" && starter.value($0).number ?? 0 >= 1 } }
+    private var allTheWay: Bool { options.contains { $0.id == "draw_distance" && starter.value($0).number ?? 0 >= 1 } }
 
     var body: some View {
         Card(title: "World") {
@@ -224,7 +224,7 @@ struct WorldCard: View {
                     .help(option.text).disabled(!option.applies)
                 }
             }
-            Caption(!fixed.isEmpty ? fixed : far ? "Far houses are finer at 100 %, for about 4 % graphics time." : "The mark is the game's value. Crowds and cars cost CPU time.")
+            Caption(!fixed.isEmpty ? fixed : allTheWay ? "Far houses are finer at 100 %, for about 4 % graphics time." : "The mark is the game's value. Crowds and cars cost CPU time.")
                 .padding(.top, options.last?.badge.isEmpty == false ? Look.Card.part : 0)        // or "untested" would read like its first word
         }
     }

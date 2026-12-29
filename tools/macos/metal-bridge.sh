@@ -1049,6 +1049,7 @@ static _Atomic int m4_nursery_on, m4_nursery_pending;
 static NSMutableSet *m4_bulk_add, *m4_bulk_rem;
 static void res_kick(void);
 #include "error-reason.h"
+#include "fault-address.h"
 // ---- begin haenger_kopf.inc.m (agenten/haenger/abhilfe/haenger.py) ----
 // Two runs ended with the GPU at 100 % for 30 s and no frame. S19-01 (23 December) is explained: the process had been stopped for 2 s, macOS had taken memory back, and work was submitted before
 // the answer to the next request was there (macOS wrote a report of a page fault). SM4 (24 December) is NOT explained: no error, no report, the memory was there. WINMAC_M4_RESID_WARTEN is against
@@ -1323,6 +1324,7 @@ static void hf_fehler(u64 serie, NSError *e)        // e: nil for one that is on
     hw_hoch(&hf_fehler_bis, atomic_load(&hf_nr));
     if (!e || er_code(e) == 8) atomic_fetch_add(&hf_fehler_voll, 1);
     atomic_fetch_add_explicit(&hf_fehler_n, 1, memory_order_release);
+    if (er_code(e) == 11) fa_look(serie);           // fault-address.h
 }
 // Called by keep_resident(), residency_lock held: before it asks for both lists, and when the answers are there.
 static struct { u64 von, pause, aelt; int alt; } hw_g;
@@ -8155,12 +8157,14 @@ static NTSTATUS release_handle(void *p)
         if (!from_heap && [object conformsToProtocol:@protocol(MTLAllocation)]) {
             unresident(object);
         }
+        const int is_buffer = [object conformsToProtocol:@protocol(MTLBuffer)];
+        if (is_buffer) fa_let_go(object);           // fault-address.h
         if ([object conformsToProtocol:@protocol(MTLHeap)] && ((id<MTLHeap>)object).type == MTLHeapTypePlacement) {
             atomic_fetch_sub(&placed_heaps, 1);
             atomic_fetch_sub(&placed_heap_bytes, (long long)((id<MTLHeap>)object).size);
         }
         if (!from_heap) {
-            if ([object conformsToProtocol:@protocol(MTLBuffer)]) {
+            if (is_buffer) {
                 u64 n = ((id<MTLBuffer>)object).length;
                 atomic_fetch_sub([((id<MTLBuffer>)object).label isEqualToString:@"w"] ? &mem_wrap : &mem_buf, (long long)n);
             } else if ([object conformsToProtocol:@protocol(MTLTexture)] && ((id<MTLTexture>)object).parentTexture == nil && ((id<MTLTexture>)object).buffer == nil) {

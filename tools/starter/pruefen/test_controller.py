@@ -272,6 +272,17 @@ class ImFenster(Mac):
         self.zustand('--pad', 'xbox.swap=1', '--choice', '{"hud": "off"}', '--save')
         self.assertEqual(set(json.loads((self.d/'auswahl.json').read_text())), set(o.STANDARD))
 
+    def test_zurueck_und_umstellen_in_einem_zug(self):
+        """Zuerst wie ab Werk, dann das Neue. Geht etwas davon nicht, ist gar nichts geaendert, auch nichts zurueckgenommen"""
+        self.stellen('dualsense.R1=RT', 'xbox.swap=1')
+        vorher = self.json.read_bytes()
+        for worte in (('--pad-reset', 'dualsense', '--pad', 'dualsense.L1=Laser'), ('--pad-reset', '--pad', 'dualsense.L1=Laser'), ('--pad-reset', 'gamecube', '--pad', 'dualsense.L1=LT')):
+            with self.subTest(worte), self.assertRaises(ValueError):
+                self.starter('state', '--json', *worte)
+            self.assertEqual(self.json.read_bytes(), vorher)
+        self.assertEqual(self.zustand('--pad-reset', 'dualsense', '--pad', 'dualsense.L1=LT')['kinds']['dualsense']['changed'], 1)
+        self.assertEqual(self.stand(), dict(dualsense={'both.L1': 'LT'}, xbox={'swap': True}))
+
     def test_im_menue_zaehlt_nur_ueberall(self):
         """Wer zu Fuss oder im Auto etwas umstellt, findet sich in Menues und auf der Karte weiter zurecht"""
         z = self.zustand('--pad', 'dualsense.foot.South=X', '--pad', 'dualsense.car.South=Y', '--pad', 'dualsense.both.East=X')['kinds']['dualsense']['buttons']

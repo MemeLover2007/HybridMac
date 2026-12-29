@@ -238,10 +238,12 @@ def zerlegen(text):
     return art, 'both.'+s if s in KNOEPFE else s, wert.strip()
 
 
-def umstellen(orte, neu):
+def umstellen(orte, neu, zurueck=None):
     """`neu`: ['ART.SCHLUESSEL=WERT', ...], alles in einem Zug. Was ein Knopf ueberall tun soll, gilt wirklich ueberall: Was er zu Fuss oder im Auto Eigenes tat, ist dann weg, ausser
-    `neu` nennt es selbst. ZURUECK statt eines Werts: wie ab Werk."""
-    stand, dazu = {art: dict(eigen) for art, eigen in lesen(orte)[0].items()}, [zerlegen(x) for x in neu]
+    `neu` nennt es selbst. ZURUECK statt eines Werts: wie ab Werk. `zurueck`: Davor wird eine Art wie ab Werk, '' = alle. Geht etwas davon nicht, bleibt alles, wie es war."""
+    if zurueck and zurueck not in ARTEN:
+        raise ValueError('There is no kind of controller "%s". It is %s.' % (zurueck, ', '.join(ARTEN)))
+    stand, dazu = {art: dict(eigen) for art, eigen in lesen(orte)[0].items() if zurueck is None or zurueck and art != zurueck}, [zerlegen(x) for x in neu]
     dazu = [(art, s, wert if wert == ZURUECK and (knopf(s) or s in REGLER) else pruefen(s, wert)) for art, s, wert in dazu]
     for art, s, wert in sorted(dazu, key=lambda x: not x[1].startswith('both.')):
         eigen, k = stand.setdefault(art, {}), knopf(s)
@@ -255,9 +257,7 @@ def umstellen(orte, neu):
 
 def zuruecksetzen(orte, art=''):
     """Eine Art wie ab Werk, oder alle"""
-    if art and art not in ARTEN:
-        raise ValueError('There is no kind of controller "%s". It is %s.' % (art, ', '.join(ARTEN)))
-    schreiben(orte, {a: eigen for a, eigen in lesen(orte)[0].items() if art and a != art})
+    umstellen(orte, (), art)
 
 
 # Was jemand liest

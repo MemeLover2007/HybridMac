@@ -308,10 +308,7 @@ def controller_stellen(lage, wahl, neu, zurueck):
     grund = controller.gesperrt(lage, wahl)
     if grund:
         raise ValueError(grund)
-    if zurueck is not None:
-        controller.zuruecksetzen(lage.orte, zurueck)
-    if neu:
-        controller.umstellen(lage.orte, neu)
+    controller.umstellen(lage.orte, neu or (), zurueck)
 
 
 def controller_zeigen(args):

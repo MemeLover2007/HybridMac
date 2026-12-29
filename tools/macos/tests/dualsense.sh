@@ -850,6 +850,21 @@ static BOOL kinds(void)
         NEED(is_a(all[i].kind), all[i].name.UTF8String ?: "no name");
         if (i % 3 == 0) goes(p);        // the others stay beside the next one
     }
+    // From the first reading of the one that takes over, and not only with the next look at the list.
+    Pad *x = new_pad(XBOX), *s = new_pad(SHOCK);
+    comes(x);
+    NEED(comes_back(x, 1500), why);
+    comes(s);
+    NEED(comes_back(s, 1500), why);
+    for (int i = 0; i < 4; i++) {
+        Pad *p = i % 2 ? s : x;
+        rest(400);
+        p->in[2]->v = 1;
+        NEED(within(1000, ^BOOL { return (latest.buttons & 4) != 0; }), "the other one does not take over");
+        NEED(latest.flags >> 8 == (i % 2 ? 2 : 3), "read as what the one before it was");
+        p->in[2]->v = 0;
+        NEED(says(0), "it stays down");
+    }
     // Named as what it is only while it is read.
     Pad *late = new_pad(GENERAL);
     late->category = @"HID";
@@ -902,7 +917,19 @@ static BOOL more_buttons(void)
     a->in[16]->v = 0;
     any = FOR_GOOD;
     NEED(within(200, ^BOOL { return share_is == GCSystemGestureStateEnabled; }), "macOS does not get Share back");
-    return comes_back(a, 300);
+    NEED(comes_back(a, 300), why);
+    // One that gets a profile of its own only later has the buttons of that one.
+    Pad *late = new_pad(GENERAL);
+    Input *share = late->in[16];
+    late->in[16] = nil;
+    comes(late);
+    NEED(comes_back(late, 1500), why);
+    late->in[16] = share;
+    late->kind = OWN;
+    share->v = 1;
+    NEED(also(4), "the buttons of the profile before");
+    share->v = 0;
+    return YES;
 }
 static BOOL told_while_it_is_there(int kind)
 {

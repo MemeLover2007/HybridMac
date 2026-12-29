@@ -106,6 +106,12 @@ pub(crate) fn on() -> bool {
     })
 }
 
+/// Whether the program takes anything from the copy while the effects `off` ([`crate::screen_effects::off`]) are left out. It weighs the
+/// filtered picture by how much the air before a pixel scatters its light, and without the blur of the distance that is nothing anywhere.
+pub(crate) fn wanted(off: u8) -> bool {
+    off & crate::screen_effects::Effect::DistanceBlur as u8 == 0
+}
+
 /// Bytes of an entry of the title's tables that say which texture it names, and where they are in it.
 const NAME: u64 = 8;
 const NAME_AT: u64 = 8;
@@ -307,6 +313,13 @@ mod tests {
     fn only_a_zero_turns_it_off() {
         assert!([None, Some(""), Some("1"), Some("on")].into_iter().all(on_by));
         assert!(!on_by(Some("0")) && !on_by(Some(" 0 ")));
+    }
+
+    #[test]
+    fn without_the_blur_of_the_distance_there_is_no_copy() {
+        use crate::screen_effects::Effect::{DepthOfField, DistanceBlur, HeatHaze};
+        assert!([0, HeatHaze as u8, DepthOfField as u8, HeatHaze as u8 | DepthOfField as u8].into_iter().all(wanted));
+        assert!(![DistanceBlur as u8, DistanceBlur as u8 | HeatHaze as u8, 7].into_iter().any(wanted));
     }
 
     #[test]

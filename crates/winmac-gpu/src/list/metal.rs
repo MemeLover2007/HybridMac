@@ -5826,10 +5826,7 @@ impl Recording {
     fn air_whole_shown(&mut self) -> Option<crate::air_whole::Back> {
         use crate::air_whole::{HALVES, PICTURE, Shown, TABLE};
         use crate::descriptor::View;
-        use crate::screen_effects::Effect;
-        // (Without both there is nothing it would take from them.)
-        let none = Effect::HeatHaze as u8 | Effect::DistanceBlur as u8;
-        if !crate::air_whole::on() || crate::screen_effects::off() & none == none {
+        if !crate::air_whole::on() || !crate::air_whole::wanted(crate::screen_effects::off()) {
             return None;
         }
         let m = crate::metal::metal()?;

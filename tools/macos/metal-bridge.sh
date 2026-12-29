@@ -16285,7 +16285,7 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
             } else if (k == K_SPATIAL_UPSCALE || k == K_SYNC_DEPTH || k == K_WIRE_RESOLVE) {
                 tlab_bytes += 48;
             } else if (k == K_TEMPORAL_UPSCALE) {
-                tlab_bytes += 192 + 48 + 16;                             // the last two for cloud-motion.h and mfx-motion.h
+                tlab_bytes += 192 + 48 + 32;                             // the last two for cloud-motion.h and mfx-motion.h
             } else if (k == K_AMBIENT && l == 10) {
                 tlab_bytes += (sizeof(struct ambient_words) + 15ull) & ~15ull;
             } else if (k == K_DRAIN && l == 2 && w[i + 1]) {
@@ -17334,8 +17334,9 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
 #endif
                             // WINMAC_METALFX_MOTION_SHARP (mfx-motion.h): what moves is sharpened on the way into the title's target, so MetalFX writes beside it.
                             struct mfx_motion_args mm;
-                            int moves = !encoded_fsr4 && mfx_motion_on(&mm, motion_tex, dst_tex, env_sharp, use_sharp, uflags, in_w, in_h, out_w, out_h, mfx_temporal.motionVectorScaleX,
-                                                                       mfx_temporal.motionVectorScaleY, mfx_temporal.reset, direct_dst);
+                            int moves = !encoded_fsr4 && mfx_motion_on(&mm, motion_tex, dst_tex, env_sharp, use_sharp, uflags, mfx_temporal.reset,
+                                                                       mfx_exposure((uflags & 0x20ull) != 0 || exp_tex) / mfx_temporal.preExposure, in_w, in_h, out_w, out_h,
+                                                                       mfx_temporal.motionVectorScaleX, mfx_temporal.motionVectorScaleY, direct_dst);
                             if (moves && direct_dst) {
                                 id<MTLTexture> beside = ensure_mfx_out(out_w, out_h, out_usage, cb_retain);
                                 if (beside) {
@@ -20616,8 +20617,9 @@ static NTSTATUS submit(void *p)
                             // Copy / sharpen / RGB9E5-pack MetalFX output into the title's destination texture.
                             // WINMAC_METALFX_MOTION_SHARP (mfx-motion.h): and sharpen what moves.
                             struct mfx_motion_args mm;
-                            const int moves = !encoded_fsr4 && mfx_motion_on(&mm, motion_tex, dst_tex, env_sharp, use_sharp, uflags, in_w, in_h, out_w, out_h, mfx_temporal.motionVectorScaleX,
-                                                                             mfx_temporal.motionVectorScaleY, mfx_temporal.reset, 0);
+                            const int moves = !encoded_fsr4 && mfx_motion_on(&mm, motion_tex, dst_tex, env_sharp, use_sharp, uflags, mfx_temporal.reset,
+                                                                             mfx_exposure((uflags & 0x20ull) != 0 || exp_tex) / mfx_temporal.preExposure, in_w, in_h, out_w, out_h,
+                                                                             mfx_temporal.motionVectorScaleX, mfx_temporal.motionVectorScaleY, 0);
                             id<MTLComputePipelineState> fp = moves ? mfx_motion_pso[dst_rgb9e5 ? 1 : 0] : mfx_finish_pipeline(dst_rgb9e5 ? 1 : 0);
                             if (fp) {
                                 struct mfx_finish_args fa = { out_w, out_h, use_sharp, 0.0f };

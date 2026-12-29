@@ -24,8 +24,9 @@
         const float x = (fmin)((fmax)((went - 0.03f) / 0.27f, 0.0f), 1.0f); \
         return x * x * (3.0f - 2.0f * x); \
     } \
-    /* By what a point's light is to be multiplied: its own light, that of the four next to it, and `much`, 0 to 1. light / (1 + light) keeps a lamp from */ \
-    /* pulling at what is beside it. One number for all three colors, and never past the lightest or darkest of the five: with a number for each color the */ \
+    /* By what a point's light is to be multiplied: its own light, that of the four next to it, and `much`, 0 to 1. All of it is times the exposure, so that */ \
+    /* it lies around one and below by day and by night: light / (1 + light) then keeps a lamp from pulling at what is beside it, and a wall in the sun gets */ \
+    /* as much as one in the shade. One number for all three colors, and never past the lightest or darkest of the five: with a number for each color the */ \
     /* way back out of light / (1 + light) runs away where a lamp has a strong color, up to a thousandfold. Black stays black, and beside a light without */ \
     /* an end, or one that is no number, everything stays what it is. */ \
     static float mfx_gain(float c, float n, float s, float w, float e, float much) \
@@ -41,19 +42,21 @@
 
 #define MFX_MOTION_TEXT2(...) #__VA_ARGS__
 #define MFX_MOTION_TEXT(...) MFX_MOTION_TEXT2(__VA_ARGS__)
-// The size of the output; how much of the motion picture is in use; from its numbers to points of the output; the sharpening everywhere and that of what moves.
-struct mfx_motion_args { uint32_t w, h, motion_w, motion_h; float scale_x, scale_y, base, most; };
+// The size of the output; how much of the motion picture is in use; from its numbers to points of the output; the sharpening everywhere and that of what
+// moves; the exposure, by which the light of the picture comes to lie around one.
+struct mfx_motion_args { uint32_t w, h, motion_w, motion_h; float scale_x, scale_y, base, most, exposure, none; };
 
 static const char *MFX_MOTION_SOURCE =
     "#include <metal_stdlib>\n"
     "using namespace metal;\n"
     MFX_MOTION_TEXT(MFX_MOTION_MATH) "\n"
-    "struct Args { uint2 size; uint2 motion; float2 scale; float base; float most; };\n"
+    "struct Args { uint2 size; uint2 motion; float2 scale; float base; float most; float exposure; };\n"
     "typedef texture2d<float, access::read> Picture;\n"
     // Between the four points of the motion picture around this one, so that nothing jumps where something that moves meets something that stands.
     // Each says first how much it wants: the mean of two that go opposite ways would be none.
     "static float wanted(Picture motion, uint2 p, constant Args &a)\n"
     "{\n"
+    "    if (a.most <= a.base) return a.base;\n"
     "    const float2 at = max((float2(p) + 0.5f) * float2(a.motion) / float2(a.size) - 0.5f, 0.0f);\n"
     "    const float2 low = floor(at), part = at - low;\n"
     "    float share = 0.0f;\n"
@@ -64,7 +67,7 @@ static const char *MFX_MOTION_SOURCE =
     "    }\n"
     "    return max(a.base, a.most * share);\n"
     "}\n"
-    "static float light(float4 v) { return dot(v.rgb, float3(0.2126f, 0.7152f, 0.0722f)); }\n"
+    "static float light(float4 v, constant Args &a) { return dot(v.rgb, float3(0.2126f, 0.7152f, 0.0722f)) * a.exposure; }\n"
     // The brightest a half can hold is the most: a strong color may lie above the light it is measured by.
     "static float4 finished(Picture from, Picture motion, uint2 p, constant Args &a)\n"
     "{\n"
@@ -72,9 +75,9 @@ static const char *MFX_MOTION_SOURCE =
     "    const float much = wanted(motion, p, a);\n"
     "    if (much <= 0.001f) return own;\n"
     "    const uint2 last = a.size - 1u;\n"
-    "    const float n = light(from.read(uint2(p.x, p.y > 0u ? p.y - 1u : 0u))), s = light(from.read(uint2(p.x, min(p.y + 1u, last.y))));\n"
-    "    const float w = light(from.read(uint2(p.x > 0u ? p.x - 1u : 0u, p.y))), e = light(from.read(uint2(min(p.x + 1u, last.x), p.y)));\n"
-    "    const float gain = mfx_gain(light(own), n, s, w, e, much);\n"
+    "    const float n = light(from.read(uint2(p.x, p.y > 0u ? p.y - 1u : 0u)), a), s = light(from.read(uint2(p.x, min(p.y + 1u, last.y))), a);\n"
+    "    const float w = light(from.read(uint2(p.x > 0u ? p.x - 1u : 0u, p.y)), a), e = light(from.read(uint2(min(p.x + 1u, last.x), p.y)), a);\n"
+    "    const float gain = mfx_gain(light(own, a), n, s, w, e, much);\n"
     "    return gain == 1.0f ? own : float4(min(own.rgb * gain, float3(65504.0f)), own.a);\n"
     "}\n"
     "static uint packed(float3 v)\n"
@@ -111,17 +114,19 @@ static float mfx_motion_asked(const char *e)
 
 // What the pass is told; 0: this picture goes the way it went without it. `base`: the sharpening everywhere, the title's or the player's. `own`: the
 // player's, below 0 where there is none. The larger one counts at every point: who wants the picture sharper does not want it softer as soon as it
-// moves. Only a player's 0 is none at all. A title's motion that holds the shift of its camera from picture to picture is left alone: in it nothing
-// ever stands still.
-static int mfx_motion_fit(struct mfx_motion_args *a, float most, float own, float base, uint64_t flags, uint32_t in_w, uint32_t in_h, uint32_t out_w, uint32_t out_h,
-                          uint64_t have_w, uint64_t have_h, float scale_x, float scale_y)
+// moves. Only a player's 0 is none at all. Where the motion tells nothing the sharpening everywhere is all there is: when the scaler begins without a past
+// (`anew`), as behind a cut, it tells of a place that is not on the screen any more, and in a title's motion that holds the shift of its camera from
+// picture to picture nothing ever stands still. `exposure`: by which the light of the picture comes to lie around one.
+static int mfx_motion_fit(struct mfx_motion_args *a, float most, float own, float base, uint64_t flags, int anew, float exposure, uint32_t in_w, uint32_t in_h,
+                          uint32_t out_w, uint32_t out_h, uint64_t have_w, uint64_t have_h, float scale_x, float scale_y)
 {
     const int at_output_size = (flags & 0x2ull) != 0, shifted = (flags & 0x4ull) != 0;
-    if (own >= 0.0f && own <= 0.001f) return 0;
-    if (most <= base || shifted || !in_w || !in_h || !out_w || !out_h || !isfinite(scale_x) || !isfinite(scale_y)) return 0;
+    if ((own >= 0.0f && own <= 0.001f) || !in_w || !in_h || !out_w || !out_h || !(exposure > 0.0f) || !isfinite(exposure)) return 0;
+    if (anew || shifted || most < base || !isfinite(scale_x) || !isfinite(scale_y)) most = base;
+    if (most <= 0.001f) return 0;
     // The title's factors make points of the inner picture out of its numbers, also where the motion lies in a picture of the output's size.
     *a = (struct mfx_motion_args){ out_w, out_h, at_output_size ? out_w : in_w, at_output_size ? out_h : in_h,
-                                   scale_x * (float)out_w / (float)in_w, scale_y * (float)out_h / (float)in_h, base, most };
+                                   scale_x * (float)out_w / (float)in_w, scale_y * (float)out_h / (float)in_h, base, most, exposure, 0 };
     return have_w >= a->motion_w && have_h >= a->motion_h;
 }
 
@@ -171,20 +176,20 @@ static int mfx_motion_now(void)
     return on;
 }
 
-// Whether what moves in this picture is sharpened, and with what. `motion`: the picture the scaler gets. `anew`: the scaler begins without a past, as behind
-// a cut, and the motion then tells of a place that is not on the screen any more. `extra`: without this the scaler would write into the title's target itself.
-static int mfx_motion_on(struct mfx_motion_args *a, id<MTLTexture> motion, id<MTLTexture> target, float own, float base, u64 flags, uint32_t in_w, uint32_t in_h,
-                         uint32_t out_w, uint32_t out_h, float scale_x, float scale_y, int anew, int extra)
+// Whether this picture is sharpened here, and with what. `motion`: the picture the scaler gets. `extra`: without this the scaler would write into the
+// title's target itself.
+static int mfx_motion_on(struct mfx_motion_args *a, id<MTLTexture> motion, id<MTLTexture> target, float own, float base, u64 flags, int anew, float exposure,
+                         uint32_t in_w, uint32_t in_h, uint32_t out_w, uint32_t out_h, float scale_x, float scale_y, int extra)
 {
     static float most = -1.0f;
     static int said;
     if (most < 0.0f) most = mfx_motion_asked(getenv("WINMAC_METALFX_MOTION_SHARP"));
-    if (most <= 0.001f || anew || motion.textureType != MTLTextureType2D || (motion.usage & MTLTextureUsageShaderRead) == 0) return 0;
-    if (!mfx_motion_fit(a, most, own, base, flags, in_w, in_h, out_w, out_h, motion.width, motion.height, scale_x, scale_y) || !mfx_motion_ready() || !mfx_motion_now()) return 0;
-    if (!said++)
-        fprintf(stderr, "winmac_metal: WINMAC_METALFX_MOTION_SHARP: what moves is sharpened by up to %.2f, the rest by %.2f (%ux%u -> %ux%u, motion %lux%lu format %lu by %g %g, target format %lu, %s)\n",
-                (double)most, (double)base, in_w, in_h, out_w, out_h, (unsigned long)motion.width, (unsigned long)motion.height, (unsigned long)motion.pixelFormat,
-                (double)scale_x, (double)scale_y, (unsigned long)target.pixelFormat, extra ? "a pass more" : "in the pass that was there");
+    if (most <= 0.001f || motion.textureType != MTLTextureType2D || (motion.usage & MTLTextureUsageShaderRead) == 0) return 0;
+    if (!mfx_motion_fit(a, most, own, base, flags, anew, exposure, in_w, in_h, out_w, out_h, motion.width, motion.height, scale_x, scale_y) || !mfx_motion_ready() || !mfx_motion_now()) return 0;
+    if (!anew && !said++)
+        fprintf(stderr, "winmac_metal: WINMAC_METALFX_MOTION_SHARP: what moves is sharpened by up to %.2f, the rest by %.2f (%ux%u -> %ux%u, motion %lux%lu format %lu by %g %g, exposure %g, target format %lu, %s)\n",
+                (double)a->most, (double)base, in_w, in_h, out_w, out_h, (unsigned long)motion.width, (unsigned long)motion.height, (unsigned long)motion.pixelFormat,
+                (double)scale_x, (double)scale_y, (double)exposure, (unsigned long)target.pixelFormat, extra ? "a pass more" : "in the pass that was there");
     return 1;
 }
 #endif

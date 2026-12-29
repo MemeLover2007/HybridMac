@@ -48,22 +48,26 @@ int main(int argc, char **argv)
     assert(near(mfx_motion_asked("0.6"), 0.6, 1e-6) && mfx_motion_asked("7") == 1 && mfx_motion_asked("-1") == 0 && mfx_motion_asked("on") == 1 && mfx_motion_asked("0.5x") == 1 && mfx_motion_asked("nan") == 1);
     // What the pass is told. The title counts in points of its own picture, the kernel in points of the screen.
     struct mfx_motion_args a;
-    assert(mfx_motion_fit(&a, 1, -1, 0, 0x29, 1280, 720, 1920, 1080, 1280, 720, 1280, -720));
-    assert(a.w == 1920 && a.h == 1080 && a.motion_w == 1280 && a.motion_h == 720 && a.scale_x == 1920 && a.scale_y == -1080 && a.base == 0 && a.most == 1);
-    assert(sizeof a == 32);
+    #define FIT(most, own, base, flags, anew, exposure, iw, ih, mw, mh, sx, sy) mfx_motion_fit(&a, most, own, base, flags, anew, exposure, iw, ih, 1920, 1080, mw, mh, sx, sy)
+    assert(FIT(1, -1, 0, 0x29, 0, 0.05f, 1280, 720, 1280, 720, 1280, -720));
+    assert(a.w == 1920 && a.h == 1080 && a.motion_w == 1280 && a.motion_h == 720 && a.scale_x == 1920 && a.scale_y == -1080 && a.base == 0 && a.most == 1 && a.exposure == 0.05f);
+    assert(sizeof a == 40);
     // Motion in a picture of the output's size, and a picture with room to spare.
-    assert(mfx_motion_fit(&a, 1, -1, 0, 0x2, 1280, 720, 1920, 1080, 1920, 1080, 1, 1) && a.motion_w == 1920 && a.motion_h == 1080 && a.scale_x == 1.5f);
-    assert(mfx_motion_fit(&a, 1, -1, 0, 0, 960, 544, 1920, 1080, 1280, 720, 1, 1) && a.motion_w == 960 && a.motion_h == 544);
-    assert(!mfx_motion_fit(&a, 1, -1, 0, 0, 1280, 720, 1920, 1080, 1279, 720, 1, 1) && !mfx_motion_fit(&a, 1, -1, 0, 0x2, 1280, 720, 1920, 1080, 1280, 720, 1, 1));
-    // With the shift of the camera in the motion nothing would ever stand still, and with a factor that is no number everything would.
-    assert(!mfx_motion_fit(&a, 1, -1, 0, 0x4, 1280, 720, 1920, 1080, 1280, 720, 1, 1) && !mfx_motion_fit(&a, 1, -1, 0, 0, 1280, 720, 1920, 1080, 1280, 720, NAN, 1));
-    assert(!mfx_motion_fit(&a, 1, -1, 0, 0, 0, 720, 1920, 1080, 1280, 720, 1, 1));
-    // The player's own sharpness: 0 is none at all, less than what moves gets is the least there is, and with as much or more this pass has nothing to do.
-    assert(!mfx_motion_fit(&a, 1, 0, 0, 0, 1280, 720, 1920, 1080, 1280, 720, 1, 1));
-    assert(mfx_motion_fit(&a, 1, 0.4f, 0.4f, 0, 1280, 720, 1920, 1080, 1280, 720, 1, 1) && a.base == 0.4f && a.most == 1);
-    assert(!mfx_motion_fit(&a, 1, 1, 1, 0, 1280, 720, 1920, 1080, 1280, 720, 1, 1) && !mfx_motion_fit(&a, 0.5f, 0.6f, 0.6f, 0, 1280, 720, 1920, 1080, 1280, 720, 1, 1));
+    assert(FIT(1, -1, 0, 0x2, 0, 1, 1280, 720, 1920, 1080, 1, 1) && a.motion_w == 1920 && a.motion_h == 1080 && a.scale_x == 1.5f);
+    assert(FIT(1, -1, 0, 0, 0, 1, 960, 544, 1280, 720, 1, 1) && a.motion_w == 960 && a.motion_h == 544);
+    assert(!FIT(1, -1, 0, 0, 0, 1, 1280, 720, 1279, 720, 1, 1) && !FIT(1, -1, 0, 0x2, 0, 1, 1280, 720, 1280, 720, 1, 1) && !FIT(1, -1, 0, 0, 0, 1, 0, 720, 1280, 720, 1, 1));
+    // Where the motion tells nothing there is only the sharpening that is everywhere, and mostly that is none: with the shift of the camera in it nothing would
+    // ever stand still, with a factor that is no number everything would, and behind a cut it tells of the picture before.
+    assert(!FIT(1, -1, 0, 0x4, 0, 1, 1280, 720, 1280, 720, 1, 1) && !FIT(1, -1, 0, 0, 0, 1, 1280, 720, 1280, 720, NAN, 1) && !FIT(1, -1, 0, 0, 1, 1, 1280, 720, 1280, 720, 1, 1));
+    assert(FIT(1, 0.4f, 0.4f, 0x4, 0, 1, 1280, 720, 1280, 720, 1, 1) && a.most == 0.4f && FIT(1, 0.4f, 0.4f, 0, 1, 1, 1280, 720, 1280, 720, 1, 1) && a.most == 0.4f && a.base == 0.4f);
+    // The player's own sharpness: 0 is none at all, less than what moves gets is the least there is, and as much or more is there everywhere.
+    assert(!FIT(1, 0, 0, 0, 0, 1, 1280, 720, 1280, 720, 1, 1));
+    assert(FIT(1, 0.4f, 0.4f, 0, 0, 1, 1280, 720, 1280, 720, 1, 1) && a.base == 0.4f && a.most == 1);
+    assert(FIT(1, 1, 1, 0, 0, 1, 1280, 720, 1280, 720, 1, 1) && a.base == 1 && a.most == 1 && FIT(0.5f, 0.6f, 0.6f, 0, 0, 1, 1280, 720, 1280, 720, 1, 1) && a.base == 0.6f && a.most == 0.6f);
     // The title's own sharpness is no word of the player's.
-    assert(mfx_motion_fit(&a, 1, -1, 0.2f, 0, 1280, 720, 1920, 1080, 1280, 720, 1, 1) && a.base == 0.2f);
+    assert(FIT(1, -1, 0.2f, 0, 0, 1, 1280, 720, 1280, 720, 1, 1) && a.base == 0.2f);
+    // An exposure that is none.
+    assert(!FIT(1, -1, 0, 0, 0, 0, 1280, 720, 1280, 720, 1, 1) && !FIT(1, -1, 0, 0, 0, INFINITY, 1280, 720, 1280, 720, 1, 1) && !FIT(1, -1, 0, 0, 0, NAN, 1280, 720, 1280, 720, 1, 1));
     FILE *to = fopen(argv[argc - 1], "w");
     assert(argc == 2 && to && fputs(MFX_MOTION_SOURCE, to) >= 0 && !fclose(to));
 }
@@ -171,7 +175,7 @@ static float chance(void) { return (float)rand() / (float)RAND_MAX; }
 static Points noise(uint w, uint h, float most) { Points p(w, h); for (auto &v : p.at) v = { chance() * most, chance() * most, chance() * most, chance() }; return p; }
 static float light(const float4 &v) { return 0.2126f * v.x + 0.7152f * v.y + 0.0722f * v.z; }
 static Points gray(Points p) { for (auto &v : p.at) { const float l = light(v); v = { l, l, l, v.w }; } return p; }
-static ours::Args args(const Points &out, uint mw, uint mh, float base, float most) { return { { out.w, out.h }, { mw, mh }, { 1, -1 }, base, most }; }
+static ours::Args args(const Points &out, uint mw, uint mh, float base, float most, float exposure = 1) { return { { out.w, out.h }, { mw, mh }, { 1, -1 }, base, most, exposure }; }
 // As the graphics chip runs them: in groups of 8 by 8, so also for points beside the picture.
 static Points ran(Points &from, Points &motion, ours::Args a)
 {
@@ -216,9 +220,12 @@ int main(void)
             is(apart(ran(bare, moving, args(bare, iw, ih, base, most)), before(bare, most)) < 1e-4, "a picture that moves as a whole is sharpened as a whole, as WINMAC_METALFX_SHARPNESS does it");
         }
         is(apart(before(bare, 1), bare) > 0.05, "that sharpening does something");
-        // The player's own sharpness holds where nothing moves.
+        // The player's own sharpness holds where nothing moves, and as much of it as what moves gets is there everywhere, whatever the motion says.
         Points still(iw, ih);
         is(apart(ran(bare, still, args(bare, iw, ih, 0.4f, 1)), before(bare, 0.4f)) < 1e-4, "where nothing moves the player's own sharpness stays");
+        Points any(iw, ih);
+        for (auto &m : any.at) m = { chance() < 0.2f ? NAN : chance() * 9, chance() * 9, 0, 0 };
+        is(same(ran(bare, any, args(bare, iw, ih, 0.4f, 0.4f)), ran(bare, still, args(bare, iw, ih, 0.4f, 1))), "a sharpness that is the same everywhere does not ask for the motion");
         // What the title does not know, in a picture that stands: no number, endless, or its sign for it.
         for (float none : { NAN, INFINITY, -INFINITY, -10000.0f }) {
             Points holes(iw, ih);
@@ -254,16 +261,35 @@ int main(void)
         for (uint x : { 0u, ow / 2, ow - 1 }) for (uint y : { 0u, oh / 2, oh - 1 })
             is(ours::wanted({ &rim }, { x, y }, a) > 0.999f == (x != ow / 2 || y != oh / 2), "the rim of the picture goes by the rim of the motion picture");
     }
+    // The same scene by night and in the sun, with the exposure of a title that has it found: what moves gets as much sharper in the one as in the other.
+    // Told 1, as if its light lay around one, a wall in the sun would get a third of it and a lit one next to nothing.
+    {
+        Points scene = gray(noise(96, 54, 1)), moving(64, 36, { 5, 5, 0, 0 });
+        for (auto &v : scene.at) v = { 0.8f + 0.4f * v.x, 0.8f + 0.4f * v.x, 0.8f + 0.4f * v.x, 1 };
+        const auto done = [&](float bright, float exposure) {
+            Points lit = scene;
+            for (auto &v : lit.at) v = { v.x * bright, v.y * bright, v.z * bright, 1 };
+            const Points to = ran(lit, moving, args(lit, 64, 36, 0, 1, exposure));
+            double sum = 0;
+            for (size_t i = 0; i < to.at.size(); i++) sum += fabs((double)to.at[i].x - lit.at[i].x) / bright;
+            return sum / (double)to.at.size();
+        };
+        const double usual = done(1.5f, 0.05f);
+        is(usual > 0.01, "the scene is sharpened");
+        for (float bright : { 0.001f, 0.02f, 0.3f, 5.0f, 12.0f }) is(fabs(done(bright, 0.05f) / usual - 1) < 0.1, "by night and in the sun as much");
+        is(done(40, 0.05f) > 0.6 * usual && done(40, 0.05f) < usual, "a lamp gets less, so that it does not glare");
+        is(done(12, 1) < 0.4 * usual, "that is the exposure's doing");
+    }
     // Light far above white, as with HDR, up to the brightest a half can hold, of every color: walls, and lamps of one strong color each beside them. No
     // point gets lighter or darker than the five it is made of, none gets more than a half can hold, and each keeps its color.
-    for (int lamps = 0; lamps < 2; lamps++) for (float top : { 0.01f, 1.0f, 40.0f, 3000.0f, 65504.0f }) {
+    for (float exposure : { 1.0f, 0.05f }) for (int lamps = 0; lamps < 2; lamps++) for (float top : { 0.01f, 1.0f, 40.0f, 3000.0f, 65504.0f }) {
         Points lit(96, 54), moving(64, 36, { 5, 5, 0, 0 });
         for (auto &v : lit.at) {
             const float l = chance() < 0.2f ? top : chance() * top * 0.1f, dim = lamps ? 0.002f : 1.0f;
             const int which = rand() % 3;
             v = { which == 0 ? l : l * dim, which == 1 ? l : l * dim, which == 2 ? l : l * dim, 0.5f };
         }
-        const Points to = ran(lit, moving, args(lit, 64, 36, 0, 1));
+        const Points to = ran(lit, moving, args(lit, 64, 36, 0, 1, exposure));
         for (int y = 0; y < 54; y++) for (int x = 0; x < 96; x++) {
             const float4 was = lit(x, y), v = to.at[y * 96 + x];
             float low = light(was), high = low;
@@ -308,7 +334,9 @@ CXX
 } | clang++ -std=c++20 -O2 -ffp-contract=off -Wall -Werror -Wno-unknown-attributes -Wno-unused-function -Wno-gnu-anonymous-struct -Wno-nested-anon-types -x c++ -o "$check" -
 "$check"
 # Both ways through the bridge ask, only for what MetalFX made, and with the motion the scaler got. The spatial scaler never does.
-[ "$(grep -c '= !encoded_fsr4 && mfx_motion_on(&mm, motion_tex, dst_tex, env_sharp, use_sharp, uflags,' "$bridge")" = 2 ]
+[ "$(grep -c '= !encoded_fsr4 && mfx_motion_on(&mm, motion_tex, dst_tex, env_sharp, use_sharp, uflags, mfx_temporal.reset,' "$bridge")" = 2 ]
+# With the exposure the scaler got: for a title that brings its own as for one that has it found.
+[ "$(grep -c '^ *mfx_exposure((uflags & 0x20ull) != 0 || exp_tex) / mfx_temporal.preExposure, in_w, in_h, out_w, out_h,$' "$bridge")" = 2 ]
 [ "$(grep -c 'mfx_motion_on(' "$bridge")" = 2 ]
 [ "$(grep -c 'moves ? mfx_motion_pso\[dst_rgb9e5 ? 1 : 0\] : mfx_finish_pipeline(' "$bridge")" = 2 ]
 echo 'MetalFX motion checks passed'

@@ -36,9 +36,12 @@ extension Starter {
     /// The one to show next, the first of the core. None while something runs or anything else is open. One that was answered stays away for an hour, whatever the
     /// core says: if it could not write the answer down, nobody is asked again and again. Before all others comes the one about new shaders. It comes with what the core
     /// says about those, once, and not before the window of an update was opened anew. Only why that happened comes earlier still.
+    /// The question about a session never comes right after another window, and the log of that session opens by itself when the game ends. So it waits until somebody
+    /// opens this window or comes back to it, and until it is known that there is no update.
     var due: Status.Popup? {
         guard free, newer == nil else { return nil }
-        let next = status?.popups?.list.first { !$0.buttons.isEmpty && (answered[$0.id].map { Date.now.timeIntervalSince($0) > 3600 } ?? true) }
+        let calm = quiet == nil && read.timeIntervalSince(closed) > 60
+        let next = status?.popups?.list.first { !$0.buttons.isEmpty && ($0.log == nil || calm) && (answered[$0.id].map { Date.now.timeIntervalSince($0) > 3600 } ?? true) }
         if next?.id != "updated", mustPrepare, !justUpdated, let first = shaders?.popups?.list.first(where: { !$0.buttons.isEmpty && answered[$0.id] == nil }) { return first }
         return next
     }

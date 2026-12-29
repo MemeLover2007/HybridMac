@@ -22,16 +22,20 @@ final class Starter {
     private(set) var checking = false               // the core looks for updates, or for versions to go back to
     private(set) var uploads = false                // may logs go to the own private repo?
     var page = PageName.game { didSet { showingKeys = false } }     // the open tab. It is not kept: the window opens with the game
-    var openLog: SessionLog? { didSet { if openLog == nil { (trouble, photos) = (nil, nil) } } }
-    private(set) var photos: Notice?                // the photos of this session, until somebody has read of them: with its log, or by themselves
+    var openLog: SessionLog? {
+        didSet {
+            if openLog == nil { trouble = nil }
+            shut(oldValue, openLog)
+        }
+    }
     private(set) var trouble: Notice?               // what went wrong in the session whose log is open. It stands on top of that log
-    var notice: Notice?
-    var importing: SaveImport?                      // the sheet "Import a save" is open
-    var goingBack: Versions?                        // the sheet "Go back to previous version" is open
-    var switchTo: Message?                          // a built version that waits for a yes
-    var question: Message?                          // waits for a yes, mostly about a download
+    var notice: Notice? { didSet { shut(oldValue, notice) } }
+    var importing: SaveImport? { didSet { shut(oldValue, importing) } }     // the sheet "Import a save" is open
+    var goingBack: Versions? { didSet { shut(oldValue, goingBack) } }       // the sheet "Go back to previous version" is open
+    var switchTo: Message? { didSet { shut(oldValue, switchTo) } }          // a built version that waits for a yes
+    var question: Message? { didSet { shut(oldValue, question) } }          // waits for a yes, mostly about a download
     var showingKeys = false                         // the popover beside the controller is open
-    var popup: Status.Popup?                        // the one that is open. Everything about them is in Popups.swift
+    var popup: Status.Popup? { didSet { shut(oldValue, popup) } }           // the one that is open. Everything about them is in Popups.swift
     var replying = false                            // the core has not taken in the answer to one yet
     private(set) var reading = 0                    // so many answers of the core are on their way: whether the game runs is not known until then
     private(set) var newer: NewWindow?              // lies where this app was started. This one makes room for it (Renewal.swift)
@@ -39,13 +43,15 @@ final class Starter {
     var leaving = false                             // the other one is just opening, and this one quits: nobody starts anything here now
     @ObservationIgnored var own = NewWindow.Own()
     @ObservationIgnored var answered: [String: Date] = [:]
+    @ObservationIgnored var closed = Date.distantPast                       // when the last sheet or message over this window was closed
+    @ObservationIgnored private(set) var read = Date.distantPast            // when the core said last how everything is
     @ObservationIgnored private var waiting: Notice?        // what went wrong just now, as long as nobody knows whether there is a log
     @ObservationIgnored private var said: Notice.ID?
 
     private var pending: [String: Setting] = [:]    // changed here, not yet confirmed by the core
     private var saving: Task<Void, Never>?
     private var job: Running?
-    @ObservationIgnored private var quiet: (job: Running, end: Task<Void, Never>)?      // looks for updates by itself
+    private(set) var quiet: (job: Running, end: Task<Void, Never>)?         // looks for updates by itself
     private let drawn: Bool                         // a picture: nothing is asked and nothing is started
 
     init(core: Core?, installer: Installer = Installer()) { (self.core, self.installer, drawn) = (core, installer, false) }
@@ -57,6 +63,8 @@ final class Starter {
     }
 
     var busy: Bool { work != .none || leaving }
+
+    private func shut<T>(_ before: T?, _ now: T?) { if before != nil, now == nil { closed = .now } }
 
     /// How much of the running work is done, nil as long as it does not say so
     var share: Double? {
@@ -169,6 +177,7 @@ final class Starter {
         let before = status?.option("m5_shaders")?.value
         do {
             status = try await core.ask(["state", "--json"] + more, as: Status.self)
+            read = .now
             // It has shaders of its own, so what is ready changes with it. The core may also have turned it off after a hang.
             if let before, before != status?.option("m5_shaders")?.value { await loadShaders() }
         } catch {

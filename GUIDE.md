@@ -403,9 +403,10 @@ frames per second there were, on average and in the median, the slowest ones, th
 how warm the Mac got, whether the graphics chip had errors, the scene, your chip, memory and macOS, the settings and the exact version. Nothing is
 picked out: every frame of the measured time counts. Your name and the name of your Mac are not in it.
 
-After a session with half an hour or more in the world that ended well, HybridMac asks by itself whether you want to share it, once in each version.
-**Share…** opens only the form of MetalWatch, filled in, and names the open world as the scene. Nothing is sent before you click it, and nothing is public
-before you tick the two boxes and send the form yourself. **Not now** closes the question until there is a new version.
+After a session with half an hour or more in the world that ended well, HybridMac asks by itself whether you want to share it, once in each version. It
+does not ask right after the game, where the session log opens, but when you come back to its window later or open it the next time. **Share…** opens only
+the form of MetalWatch, filled in, and names the open world as the scene. Nothing is sent before you click it, and nothing is public before you tick the two
+boxes and send the form yourself. **Not now** closes the question until there is a new version.
 
 In Terminal: `./Start.command logs report --scene world` (or `water`, `street`, `cell`, `menu`, `replay`).
 

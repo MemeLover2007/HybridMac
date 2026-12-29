@@ -249,7 +249,7 @@ extension Click {
                      "The scene in it is the open world. You can change it in the form.", "I ask once a version. Later: tab Performance, card Session log."],
             buttons: [.init(id: "share", title: "Share…", main: true, go: "share"), .init(id: "no", title: "Not now")], log: session)
         func ask(_ script: Script) async {
-            (starter.page, starter.answered, opened) = (.game, [:], [])
+            (starter.page, starter.answered, starter.closed, opened) = (.game, [:], .distantPast, [])
             await say(script)
             starter.showPopup()
         }
@@ -278,9 +278,35 @@ extension Click {
         await ask(Script(popups: [gone], report: .init()))
         starter.answer(starter.popup!, with: starter.popup!.buttons[0])
         await wait("nor if the log is gone") { !starter.replying && opened.isEmpty && now().answers == [[shared.id, "share"]] }
+        // The log of a session opens by itself when the game ends. While it is open the core says that there is a question about that session, too
+        (starter.answered, starter.openLog) = ([:], starter.status!.logs.list[0])
         await say(Script(popups: [shared], report: .init()))
-        starter.answered = [:]
+        check("nothing beside the log of the session", starter.due == nil)
+        starter.openLog = nil
+        check("nor right after it", starter.free && starter.due == nil)
+        await starter.comeBack()
+        check("nor if somebody was gone for a moment", starter.free && starter.due == nil)
+        starter.closed = .now - 61
+        await starter.comeBack()
+        check("but when somebody comes back to the window later", starter.due?.id == shared.id)
+        let others: [(String, () -> Void, () -> Void)] = [
+            ("a message", { starter.notice = .init(title: "", text: "") }, { starter.notice = nil }), ("a question", { starter.question = Message() }, { starter.question = nil }),
+            ("a new version that waits for a yes", { starter.switchTo = Message() }, { starter.switchTo = nil }), ("the import of a save", { starter.importSave() }, { starter.importing = nil }),
+            ("the versions to go back to", { starter.goingBack = Versions(now: "", chosen: "", missing: "", versions: []) }, { starter.goingBack = nil }),
+            ("another popup", { starter.popup = starter.due }, { starter.popup = nil })]
+        for (what, begin, end) in others {
+            starter.closed = .distantPast
+            begin()
+            end()
+            check("not right after \(what)", starter.free && starter.due == nil)
+        }
+        starter.closed = .distantPast
+        await say(Script(popups: [shared], auto: true, slow: true))
+        starter.lookForUpdates()
+        check("not while it looks for updates: the one it finds has a window as well", starter.free && starter.due == nil)
+        await starter.stopLooking()
         check("it would be due", starter.due?.id == shared.id)
+        await say(Script(popups: [shared], report: .init()))
         _ = await starter.report("street", "", on: starter.status!.logs.list[0])
         check("but whoever has shared this session already is not asked", starter.due == nil && opened.isEmpty)
 

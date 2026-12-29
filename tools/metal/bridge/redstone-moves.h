@@ -5,14 +5,83 @@
 // numbers lie in memory both can reach. Only sums and products of FP16, on a few threads. Neither a program of AMD's nor a number of its network is in here.
 #pragma once
 #include <arm_neon.h>
+#include <atomic>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
-#include <dispatch/dispatch.h>
+#include <mach/semaphore.h>
+#include <type_traits>
 #include <vector>
+#include "redstone-deadline.h"
 
 namespace rsneural {
+
+// Who calls and a few helpers do the parts of one job together. The helpers have a deadline (redstone-deadline.h), or each of the five moves of a picture would wait for the slowest of them. They sleep
+// in between. One that cannot be made is not missed: the others do its share.
+class Crew {
+public:
+    explicit Crew(unsigned threads)
+    {
+        if (threads < 2 || semaphore_create(mach_task_self(), &through, SYNC_POLICY_FIFO, 0)) return;
+        helpers.reserve(threads - 1);
+        while (helpers.size() < threads - 1) {
+            Helper h{ this, 0, {} };
+            if (semaphore_create(mach_task_self(), &h.begins, SYNC_POLICY_FIFO, 0)) break;
+            helpers.push_back(h);                   // where it is now it stays: there is room for all of them
+            if (!pthread_create(&helpers.back().thread, nullptr, works, &helpers.back())) continue;
+            semaphore_destroy(mach_task_self(), h.begins);
+            helpers.pop_back();
+            break;
+        }
+    }
+    ~Crew()
+    {
+        ends = true;
+        for (Helper &h : helpers) semaphore_signal(h.begins);
+        for (Helper &h : helpers) { pthread_join(h.thread, nullptr); semaphore_destroy(mach_task_self(), h.begins); }
+        if (through) semaphore_destroy(mach_task_self(), through);
+    }
+    Crew(const Crew &) = delete;
+    Crew &operator=(const Crew &) = delete;
+
+    // what(0) to what(n - 1), each of them once, and back when all are done
+    template <typename F> void all(unsigned n, F &&what)
+    {
+        job = [](void *of, unsigned i) { (*static_cast<std::remove_reference_t<F> *>(of))(i); };
+        with = &what;
+        parts = n;
+        next = 0;
+        for (Helper &h : helpers) semaphore_signal(h.begins);
+        take();
+        // Not only until the last part is done: a helper that wakes up later would take one of the next job by the numbers of this one.
+        for (size_t i = 0; i < helpers.size(); i++) while (semaphore_wait(through) == KERN_ABORTED) { }
+        (void)next.load();                          // all that they wrote can be read from here on
+    }
+
+private:
+    struct Helper { Crew *of; semaphore_t begins; pthread_t thread; };
+    std::vector<Helper> helpers;
+    semaphore_t through = 0;
+    std::atomic<unsigned> next{0}, parts{0};
+    std::atomic<bool> ends{false};
+    void (*job)(void *, unsigned) = nullptr;
+    void *with = nullptr;
+
+    void take() { for (unsigned i; (i = next.fetch_add(1)) < parts;) job(with, i); }
+    static void *works(void *it)
+    {
+        const Helper &h = *static_cast<Helper *>(it);
+        pthread_setname_np("winmac-neural-moves");
+        if (!rs_deadline(1, 4)) pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0);
+        for (;;) {
+            while (semaphore_wait(h.begins) == KERN_ABORTED) { }
+            if (h.of->ends) return nullptr;
+            h.of->take();
+            semaphore_signal(h.of->through);
+        }
+    }
+};
 
 // A field of FP16: channel after channel, row after row. row: numbers from one row to the next
 struct Rows {
@@ -25,7 +94,7 @@ struct Rows {
 class Moves {
 public:
     // w, h: the finest field of the first network, an eighth of the picture in whole squares of 32 points
-    Moves(unsigned w, unsigned h, unsigned threads = 4) : W(w), H(h), strips(threads), flow(size_t(w) * h * 4)
+    Moves(unsigned w, unsigned h, unsigned threads = 4) : W(w), H(h), strips(threads), crew(threads), flow(size_t(w) * h * 4)
     {
         for (int i = 0; i < 2; i++) { eight[i].resize(size_t(w) * h * 8); ninth[i].resize(size_t(w) * h); }
     }
@@ -103,17 +172,16 @@ public:
 
 private:
     unsigned W, H, strips;
+    Crew crew;
     std::vector<__fp16> flow, eight[2], ninth[2];                       // eight: the first eight channels of a point beside each other
 
     __fp16 *way(unsigned c, unsigned y) { return &flow[(size_t(c) * H + y) * W]; }
     void add(__fp16 *to, const __fp16 *more) const { for (unsigned x = 0; x < W; x += 8) vst1q_f16(to + x, vaddq_f16(vld1q_f16(to + x), vld1q_f16(more + x))); }
 
-    template <typename F> void in_rows(unsigned rows, F what) const
+    template <typename F> void in_rows(unsigned rows, F what)
     {
         const unsigned n = strips;
-        dispatch_apply(n, dispatch_get_global_queue(QOS_CLASS_USER_INTERACTIVE, 0), ^(size_t i) {
-            for (unsigned y = unsigned(rows * i / n); y < unsigned(rows * (i + 1) / n); y++) what(y);
-        });
+        crew.all(n, [&](unsigned i) { for (unsigned y = rows * i / n; y < rows * (i + 1) / n; y++) what(y); });
     }
 
     // Eight rows of eight become eight columns.

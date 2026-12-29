@@ -152,6 +152,7 @@ int main(int argc, char **argv)
         std::atomic<bool> over{ false };
         std::thread busy[2];
         for (std::thread &t : busy) t = std::thread([&over] { for (volatile unsigned x = 0; !over; ) x = x + 1; });
+        rs_deadline(3, 10);                         // as the thread that does it for the title has (fg-neural.h)
         const double begin = now();
         for (int i = 0; now() - begin < seconds * 1e3; i++) {
             const double next = begin + i * 1e3 / fps;

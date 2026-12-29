@@ -268,7 +268,48 @@ int main()
 '''
 
 
+# Die Helfer: jeder Teil genau einmal, auch wenn ein Auftrag gleich auf den anderen folgt, und kein Helfer nimmt etwas vom naechsten. Und macOS gibt ihnen den Termin wirklich
+CREW = r'''
+#include "redstone-moves.h"
+#include <cstdio>
+using namespace rsneural;
+int main()
+{
+    unsigned wrong = 0, seen = 0;
+    for (unsigned threads : { 0u, 1u, 2u, 4u, 9u }) for (int again = 0; again < 20; again++) {
+        Crew crew(threads);
+        for (unsigned round = 0; round < 60; round++) {
+            const unsigned n = round % 7 * (round % 5);
+            std::vector<unsigned> done(n + 1);                      // not atomic: two who do the same part are told by the sanitizer as well
+            crew.all(n, [&](unsigned i) { done[i] += round + 1; });
+            for (unsigned i = 0; i < n; i++) { wrong += done[i] != round + 1; seen++; }
+            wrong += done[n] != 0;
+        }
+    }
+    printf("%u parts, %u wrong\n", seen, wrong);
+    const int given = rs_deadline(3, 10);
+    thread_time_constraint_policy_data_t is = {};
+    mach_msg_type_number_t n = THREAD_TIME_CONSTRAINT_POLICY_COUNT;
+    boolean_t made_up = FALSE;
+    const kern_return_t k = thread_policy_get(pthread_mach_thread_np(pthread_self()), THREAD_TIME_CONSTRAINT_POLICY, (thread_policy_t)&is, &n, &made_up);
+    printf("deadline %d %d %d\n", given, k, made_up || !is.computation);
+    return wrong != 0;
+}
+'''
+
+
 class Moves(unittest.TestCase):
+    @unittest.skipUnless(CLANG and platform.machine() == 'arm64', 'needs clang++ and an Apple chip')
+    def test_crew(self):
+        """Die Helfer machen jeden Teil genau einmal, und sie haben ihren Termin"""
+        with tempfile.TemporaryDirectory() as d:
+            (Path(d)/'a.cpp').write_text(CREW)
+            r = subprocess.run([CLANG, '-arch', 'arm64', '-std=c++20', '-O1', '-g', '-Wall', '-Wextra', '-Werror', '-fsanitize=thread', '-mmacosx-version-min=15.0', '-I', str(BRIDGE), d+'/a.cpp', '-o', d+'/a'],
+                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+            self.assertEqual(r.returncode, 0, r.stdout.decode()[:3000])
+            r = subprocess.run([d+'/a'], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+            self.assertEqual((r.returncode, r.stdout.decode().splitlines()[-2:]), (0, ['34900 parts, 0 wrong', 'deadline 1 0 0']), r.stdout.decode()[:3000])
+
     @unittest.skipUnless(CLANG and platform.machine() == 'arm64', 'needs clang++ and an Apple chip')
     def test_moves(self):
         """Das Verschieben zwischen den Stufen gegen den einfachen Rechenweg, und nichts liest oder schreibt daneben"""

@@ -15,6 +15,8 @@ trap 'rm -f "$check" "$lines"' EXIT
     sed -n '/^fn ours_status(/,/^}/p' crates/winmac-hle/src/settings.rs
     sed -n '/^pub(super) fn status(/,/^}/p' crates/winmac-hle/src/modules/fidelityfx/spatial.rs
 } | grep -v '^ *//' | grep -o '"[A-Z][^"]* [^"]*"' | tr -d '"' > "$lines"
+# The keys of all options, and of the way out: each has a sign.
+keys="$(sed -n 's/^ *key: "\([a-z_]*\)",$/\1/p' crates/winmac-hle/src/settings/options.rs | tr '\n' ' ')quit"
 clang -O1 -fobjc-arc -Wall -Wextra -Werror -Itools/metal/bridge -x objective-c -o "$check" \
     -framework AppKit -framework CoreText -framework ImageIO - <<'OBJC'
 #undef NDEBUG
@@ -76,11 +78,49 @@ static void save(CGContextRef c, NSString *path)
     CFRelease(out);
 }
 
+// The sign of `key`, two pixels to a point. It has 13 points to each side of its middle: then come the cursor's bar and the name.
+static NSData *sign(NSString *key)
+{
+    enum { SIDE = 52 };
+    CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+    NSMutableData *pixels = [NSMutableData dataWithLength:SIDE * SIDE * 4];
+    CGContextRef c = CGBitmapContextCreate(pixels.mutableBytes, SIDE, SIDE, 8, SIDE * 4, space, kCGBitmapByteOrder32Little | kCGImageAlphaPremultipliedFirst);
+    CGColorSpaceRelease(space);
+    assert(c);
+    CGContextScaleCTM(c, 2, 2);
+    hm_symbol(c, key, SIDE / 4, SIDE / 4, 0xFFFFFF);
+    CGContextRelease(c);
+    const uint8_t *px = pixels.bytes;
+    int inked = 0;
+    for (int y = 0; y < SIDE; y++) for (int x = 0; x < SIDE; x++) {
+        const uint8_t *at = px + 4 * (y * SIDE + x);
+        assert(at[0] == at[3] && at[1] == at[3] && at[2] == at[3]);        // only the colour it was given
+        if (at[3] && (!x || !y || x == SIDE - 1 || y == SIDE - 1)) return fprintf(stderr, "the sign of %s is too large\n", key.UTF8String), nil;
+        inked += at[3] > 127;
+    }
+    return inked > 40 ? pixels : nil;
+}
+
+// No option has the three dots of one without a sign, and no two have the same.
+static int signs(void)
+{
+    NSArray<NSString *> *keys = [@(getenv("WINMAC_MENU_KEYS")) componentsSeparatedByString:@" "];
+    NSMutableDictionary<NSData *, NSString *> *seen = [@{ sign(@"none has this key"): @"nothing" } mutableCopy];
+    assert(keys.count >= 12);
+    for (NSString *key in keys) {
+        NSData *drawn = sign(key);
+        if (!drawn || seen[drawn]) return fprintf(stderr, "%s has no sign of its own: it has the one of %s\n", key.UTF8String, (drawn ? seen[drawn] : @"?").UTF8String), 1;
+        seen[drawn] = key;
+    }
+    return 0;
+}
+
 int main(int argc, char **argv)
 {
     @autoreleasepool {
         colours(hm_day);
         colours(hm_night);
+        if (signs()) return 1;
         NSMutableDictionary<NSString *, NSData *> *all = [@{ @"example": packed(example()) } mutableCopy];
         // Nothing of a message is believed.
         assert(!hm_menu(NULL, 12, 1920, 1080, NO) && !hm_menu("abc", 3, 1920, 1080, NO) && !hm_menu("\xff", 1, 1920, 1080, NO));
@@ -161,4 +201,4 @@ int main(int argc, char **argv)
     }
 }
 OBJC
-WINMAC_MENU_LINES=$lines "$check" "$@"
+WINMAC_MENU_LINES=$lines WINMAC_MENU_KEYS=$keys "$check" "$@"

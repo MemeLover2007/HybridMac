@@ -278,6 +278,39 @@ static void hm_symbol(CGContextRef c, NSString *key, CGFloat x, CGFloat y, unsig
             const CGFloat ys[] = { 0, -6, -2, -10 };
             hm_box(c, -10 + 5.7 * i, ys[i], 3.4, 9 - ys[i], 1.7, colour);
         }
+    } else if ([key isEqual:@"hdr_look"]) {
+        // From dark to light: a disc, half of it filled.
+        CGContextAddArc(c, 0, 0, 9, 0, 2 * M_PI, 0);
+        CGContextStrokePath(c);
+        hm_fill(c, colour);
+        CGContextAddArc(c, 0, 0, 5.4, -M_PI_2, M_PI_2, 0);
+        CGContextFillPath(c);
+    } else if ([key isEqual:@"heat_haze"]) {
+        // Hot air that rises.
+        for (int i = -1; i <= 1; ++i) {
+            const CGFloat x = 7 * i, low = 9 - ABS(i), high = ABS(i) * 2 - 10;
+            CGContextMoveToPoint(c, x, low);
+            CGContextAddCurveToPoint(c, x - 6.5, low - (low - high) * .36, x + 6.5, high + (low - high) * .36, x, high);
+        }
+    } else if ([key isEqual:@"distance_blur"]) {
+        // A hill that stands in mist.
+        CGContextMoveToPoint(c, -10, 1.5);
+        CGContextAddLineToPoint(c, -3, -8.5);
+        CGContextAddLineToPoint(c, 1.5, -2);
+        CGContextAddLineToPoint(c, 4, -5);
+        CGContextAddLineToPoint(c, 9, 1.5);
+        hm_segment(c, -10.5, 5.5, 4, 5.5);
+        hm_segment(c, 8, 5.5, 10.5, 5.5);
+        hm_segment(c, -5, 9.5, 10.5, 9.5);
+    } else if ([key isEqual:@"depth_of_field"]) {
+        // The blades of a lens.
+        CGContextAddArc(c, 0, 0, 10, 0, 2 * M_PI, 0);
+        CGContextStrokePath(c);
+        CGContextSetLineWidth(c, 1.6);
+        for (int i = 0; i < 6; ++i) {
+            const CGFloat a = i * M_PI / 3;
+            hm_segment(c, 4.4 * cos(a), 4.4 * sin(a), 9.6 * cos(a + M_PI / 2.6), 9.6 * sin(a + M_PI / 2.6));
+        }
     } else if ([key isEqual:@"first_person"]) {
         CGContextMoveToPoint(c, -11, 0);
         CGContextAddCurveToPoint(c, -5, -9, 5, -9, 11, 0);

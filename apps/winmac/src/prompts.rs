@@ -410,8 +410,8 @@ impl Seen {
     fn copy_for(&self, way: &Way, hands: &Hands) -> Option<Ours> {
         let original = self.original.get()?;
         let asks = self.answers(way, hands);
-        // Who has the game's own symbols and has changed nothing goes on with the game's own movie.
-        if !way.wish.wants() && hands.is_the_title_s() {
+        // Who has the game's own symbols and has changed nothing goes on with the game's own movie, unless its symbols are to change.
+        if !asks && !way.wish.wants() && hands.is_the_title_s() {
             return None;
         }
         let known = |copies: &Copies| match copies.asking {
@@ -992,6 +992,7 @@ mod tests {
         }
         for asks in [false, true] {
             let (seen, way) = game(&movie, wish(None, false), asks, mine, || 0);
+            let way = Way { always: false, ..way };
             assert_eq!(seen.copy_for(&way, &way.now().1.unwrap()), None);
             assert!(lock(&seen.copies).asking.is_none() && lock(&seen.copies).fixed.is_empty());
         }
@@ -1041,6 +1042,23 @@ mod tests {
             let copy = seen.copy_for(&way, &way.now().1.unwrap());
             assert!(copy.is_some() && copy == asking(seen));
         }
+        // An Xbox controller with nothing changed: the game's own movie, unless the symbols on the screen are to follow the first
+        // change. After one they go on asking, also when everything is back in its place.
+        static MOVED: AtomicU64 = AtomicU64::new(0);
+        let xbox = || Input { pad: if MOVED.load(Ordering::Relaxed) == 1 { BTreeMap::from([(Control::A, Some(Button::East))]) } else { BTreeMap::new() }, ..Input::default() };
+        let (seen, way) = game(&movie, wish(None, false), true, xbox, || MOVED.load(Ordering::Relaxed) << 32);
+        let way = Way { always: false, ..way };
+        let now = |way: &Way| seen.copy_for(way, &way.now().1.unwrap());
+        assert!(now(&way).is_none() && lock(&seen.copies).asking.is_none());
+        MOVED.store(1, Ordering::Relaxed);
+        assert!(now(&way).is_some());
+        MOVED.store(2, Ordering::Relaxed);
+        assert!(now(&way).is_some() && now(&way) == asking(seen));
+        let (seen, way) = game(&movie, wish(None, false), true, Input::default, || 0);
+        let copy = seen.copy_for(&way, &way.now().1.unwrap());
+        assert!(copy.is_some() && copy == asking(seen));
+        let (seen, way) = game(&movie, wish(None, false), false, Input::default, || 0);
+        assert!(seen.copy_for(&way, &way.now().1.unwrap()).is_none(), "a game whose symbols cannot ask");
     }
 
     /// Where the symbols cannot ask, every binding has a copy of its own, and the same one when it comes back. Their number

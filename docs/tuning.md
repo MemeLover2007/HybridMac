@@ -67,6 +67,8 @@ so, and the log says why, in a line starting `winmac_metal: frame generation by 
 | Option | Values | Notes |
 |---|---|---|
 | Mouse look speed | 0.5x to 3x | Camera speed for the mouse and trackpad |
+| Up and down | 0.5x to 2x | How much of that speed counts up and down |
+| While aiming | 0.25x to 1.5x | How much of it counts while you aim on foot |
 | Control scheme in the game | classic | Set it when the title's own control scheme is "Classic", so that the keys keep their actions. `default` is for the title's "Default" |
 
 Below them the page lists the keys for a pad's buttons, because the title's own hints only show the buttons. Keys of one's own (`WINMAC_KEY_BINDINGS`) stand there as they are now.
@@ -233,6 +235,9 @@ On a drive through the city without generated pictures it was 97 ms without and 
 | `WINMAC_PROMPTS_DUMP` | | A folder: the interface's movies the game loads are written there, with a list, the new copies of the symbols, what the symbols on the screen ask and are told (`answers.tsv`), and how many questions they ask in every ten seconds (`questions.tsv`: it must not grow while the same is on the screen). For a diagnosis only; they are the game's and stay on this Mac |
 | `WINMAC_MOUSE_PAD` | on | `0` turns mouse look and the mouse buttons off (gas and brake are then only on O and U) and leaves the pointer alone. `pointer`: they are off too, but a click into the game still hides the pointer, and F8 gives it back. HybridMac's window sets that with **Mouse beside the controller** off |
 | `WINMAC_MOUSE_SENS`, `WINMAC_MOUSE_DEADZONE` | | Mouse look speed and dead zone |
+| `WINMAC_MOUSE_CURVE` | on | The way of the mouse is the angle of the camera, however fast the hand moves: about a tenth of a degree for each point at 1x ([macos.md](macos.md)). `0`: the stick goes by the mouse's speed as before, and so it does with a `WINMAC_MOUSE_DEADZONE` of your own, for there is none here |
+| `WINMAC_MOUSE_UPDOWN` | `1` | How much of the mouse look's speed counts up and down, `0.5` to `2`. F10 has it as **Up and down**. Not with `WINMAC_MOUSE_CURVE=0` |
+| `WINMAC_MOUSE_AIM` | `1` | How much of it counts while you aim on foot, that is while the left trigger is held and you do not sit at the wheel, `0.25` to `1.5`. F10 has it as **While aiming**. Not with `WINMAC_MOUSE_CURVE=0` |
 | `WINMAC_STEER_RAMP` | on | A / D steering ramps to full lock in about 110 ms; `0` is instant |
 | `WINMAC_MAP_MOUSE` | off | The mouse on the game's map: `1` lets it move the crosshair, a left click sets a destination, and the wheel zooms with the triggers. `stick` is the same with the right stick for the zoom. The original WinMac zooms the map with the triggers, so `1` should be the right one. Neither was tried in the game with HybridMac yet. Only with the PC layout |
 | `WINMAC_STICK_DEADZONE` | `0.15` | A pad's stick dead zone |

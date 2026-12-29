@@ -80,6 +80,14 @@ Letters are the places of a US keyboard, by scan code: a French Z is W here, a G
 
 Click the window to capture the mouse for the camera; F8 or Option+Esc gives the cursor back. So does a change to another app, until the window has the focus again; keys held at that moment are let go. The left and right buttons are the right and left triggers, each a full press.
 
+The title knows no mouse, only a stick, and turns its camera by how far the stick is pushed: near the middle hardly at all, all the way out about 140 degrees
+a second to the side and 0.6 times that up and down. Measured on foot, with the title's own settings as they come, at 8 to 25 frames per second, so roughly. In
+between it goes with the third power of the way. `gameinput_look.rs` goes the way back: from how fast the hand moves to the place of the stick where the camera
+turns that fast. So a point of the mouse is about 0.10 degrees at 1x, for a slow hand and a quick one, to the side and up and down. What the hand asks for above
+the title's own limit comes right after, for a quarter of a second at most, and not when the hand has turned round. How the camera answers in a car, from other
+seats and with another camera speed in the title's settings was not measured. The stick of a controller is not touched by any of this. `WINMAC_MOUSE_CURVE=0`
+is the mouse as before.
+
 | Key | Pad input |
 |---|---|
 | W / A / S / D | Left stick (Left Alt, which is the left Command key of a Mac keyboard, walks) |

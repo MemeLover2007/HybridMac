@@ -343,6 +343,19 @@ static void hm_symbol(CGContextRef c, NSString *key, CGFloat x, CGFloat y, unsig
     } else if ([key isEqual:@"mouse_speed"]) {
         hm_round(c, -7.5, -10, 15, 20, 7.5);
         hm_segment(c, 0, -6, 0, -2);
+    } else if ([key isEqual:@"mouse_updown"]) {
+        hm_segment(c, 0, -9.5, 0, 9.5);
+        for (int i = -1; i <= 1; i += 2) {
+            hm_segment(c, 0, 10 * i, -4.5, 5.5 * i);
+            hm_segment(c, 0, 10 * i, 4.5, 5.5 * i);
+        }
+    } else if ([key isEqual:@"mouse_aim"]) {
+        CGContextAddArc(c, 0, 0, 7, 0, 2 * M_PI, 0);
+        CGContextStrokePath(c);
+        for (int i = -1; i <= 1; i += 2) {
+            hm_segment(c, 4 * i, 0, 11 * i, 0);
+            hm_segment(c, 0, 4 * i, 0, 11 * i);
+        }
     } else if ([key isEqual:@"control_scheme"]) {
         hm_round(c, -11, -7, 22, 14, 3);
         hm_segment(c, -5, 3, 5, 3);

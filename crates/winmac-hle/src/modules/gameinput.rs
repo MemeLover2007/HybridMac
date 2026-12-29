@@ -33,6 +33,9 @@ mod onepad;
 // macOS port: the keyboard, mouse and trackpad controls now (the settings menu's Controls page over the launcher's).
 #[path = "gameinput_controls.rs"]
 pub(crate) mod controls;
+// macOS port: the way of the mouse is the angle of the camera (`WINMAC_MOUSE_CURVE`).
+#[path = "gameinput_look.rs"]
+mod look;
 // macOS port: `WINMAC_KEYS=menu:<key>`, presses at the start screens by state.
 #[cfg(any(windows, test))]
 #[path = "gameinput_menu.rs"]
@@ -815,6 +818,8 @@ trait Source: Send {
     }
     /// mac: the title reads its pad every `_us` microseconds now; said before `mouse_pad`.
     fn frame(&mut self, _us: u64) {}
+    /// mac: what the player does as the mouse is read; said before `mouse_pad`.
+    fn look_at(&mut self, _at: look::At) {}
     /// mac: where the player sits right now, `None` where this run cannot see it.
     fn seat(&mut self) -> Option<Look> {
         None
@@ -1259,6 +1264,7 @@ impl Hub {
 
     /// Reads the host once; device callbacks run on the calling thread.
     fn poll(&self) {
+        let at = self.state().mouse_at();
         let frame = self.state().mac.frame();
         let extra: [padmap::Extra; PADS];
         let adaptive;
@@ -1270,6 +1276,7 @@ impl Hub {
             adaptive = source.adaptive();
             let keys = source.keys();
             let script_keys = source.script_keys();
+            source.look_at(at);
             source.frame(frame);
             let mouse = source.mouse_pad();
             let sides = source.mouse_sides();
@@ -2351,6 +2358,8 @@ mod host {
         /// How often the title reads its pad (µs).
         frame: u64,
         was_captured: bool,
+        /// Where the way of the mouse is the angle of the camera (`WINMAC_MOUSE_CURVE`).
+        turn: look::Turn,
     }
 
     impl MousePad {
@@ -2406,8 +2415,12 @@ mod host {
         }
 
         fn look(&mut self, dx: f64, dy: f64) -> (f32, f32) {
+            let sens = super::controls::mouse_speed(Self::sensitivity());
+            if let Some(stick) = self.turn.step(&mut self.speed, now(), [dx, dy], self.frame, sens) {
+                return stick;
+            }
             let (vx, vy) = self.speed.step(now(), dx, dy, self.frame);
-            mouse_velocity_stick(vx, vy, super::controls::mouse_speed(Self::sensitivity()), Self::deadzone())
+            mouse_velocity_stick(vx, vy, sens, Self::deadzone())
         }
 
         fn poll(&mut self) -> PadState {
@@ -2811,6 +2824,10 @@ mod host {
 
         fn frame(&mut self, us: u64) {
             self.mouse.frame = us;
+        }
+
+        fn look_at(&mut self, at: look::At) {
+            self.mouse.turn.at = at;
         }
 
         fn seat(&mut self) -> Option<super::Look> {

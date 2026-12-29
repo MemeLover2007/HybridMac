@@ -4,7 +4,7 @@
 //! says, which the launcher sets (`WINMAC_FIDELITYFX_METALFX`,
 //! `WINMAC_METALFX_FG`, `WINMAC_REDSTONE_FG`,
 //! `WINMAC_METAL_PRESENT_FILTER`, `WINMAC_METAL_FPS_OVERLAY`,
-//! `WINMAC_MOUSE_SENS`, `WINMAC_FIRST_PERSON`). None of them is a setting of the title's.
+//! `WINMAC_MOUSE_SENS`, `WINMAC_MOUSE_UPDOWN`, `WINMAC_MOUSE_AIM`, `WINMAC_FIRST_PERSON`). None of them is a setting of the title's.
 //!
 //! Frame generation is off in this fork until someone turns it on: here,
 //! or in the starter, whose choice holds at every start.
@@ -50,6 +50,10 @@ pub enum Target {
 pub enum Control {
     /// The mouse look's speed (`WINMAC_MOUSE_SENS`).
     MouseSpeed,
+    /// How much of it counts up and down (`WINMAC_MOUSE_UPDOWN`).
+    MouseUpDown,
+    /// How much of it counts while the player aims on foot (`WINMAC_MOUSE_AIM`).
+    MouseAim,
     /// The title's control scheme the PC keyboard layout is for: none "Default", 1 "Classic".
     Scheme,
 }
@@ -201,6 +205,24 @@ pub const SETTINGS: &[Setting] = &[
         about: "How fast the camera turns with the mouse or the trackpad. Default 1x (WINMAC_MOUSE_SENS).",
         target: Target::Control(Control::MouseSpeed),
         choices: &[c("0.5x", 0.5), c("0.75x", 0.75), c("1x", 1.0), c("1.25x", 1.25), c("1.5x", 1.5), c("2x", 2.0), c("3x", 3.0)],
+        when: When::Now,
+    },
+    Setting {
+        key: "mouse_updown",
+        page: Page::Controls,
+        label: "Up and down",
+        about: "How fast the camera turns up and down with the mouse, next to how fast it turns to the side. Default 1x, the same (WINMAC_MOUSE_UPDOWN).",
+        target: Target::Control(Control::MouseUpDown),
+        choices: &[c("0.5x", 0.5), c("0.75x", 0.75), c("1x", 1.0), c("1.25x", 1.25), c("1.5x", 1.5), c("2x", 2.0)],
+        when: When::Now,
+    },
+    Setting {
+        key: "mouse_aim",
+        page: Page::Controls,
+        label: "While aiming",
+        about: "How fast the camera turns with the mouse while you aim on foot, next to the rest of the time. Default 1x, the same (WINMAC_MOUSE_AIM).",
+        target: Target::Control(Control::MouseAim),
+        choices: &[c("0.25x", 0.25), c("0.5x", 0.5), c("0.75x", 0.75), c("1x", 1.0), c("1.25x", 1.25), c("1.5x", 1.5)],
         when: When::Now,
     },
     Setting {

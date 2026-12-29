@@ -19,8 +19,8 @@ from kern.lage import Lage                                          # noqa: E402
 from kern.orte import Orte                                          # noqa: E402
 
 ZIEL = Path('0000BEEF/saves')/spiel.BENUTZER/'00000000-0000-0000-0000-00000000beef'
-VORGABE = '; Kommentar\n[picture]\nupscaler = default\nframe_generation = default\nanti_lag = default\npresent_filter = default\nframe_counter = default\nhdr_look = default\nheat_haze = default\ndistance_blur = default\ndepth_of_field = default\nvignette = default\n' \
-          '\n[controls]\nmouse_speed = default\ncontrol_scheme = default\n\n[game]\nfirst_person = default\n'
+VORGABE = '; Kommentar\n[picture]\nupscaler = default\nframe_generation = default\nanti_lag = default\npresent_filter = default\nframe_counter = default\nhdr_look = default\nheat_haze = default\ndistance_blur = default\ndepth_of_field = default\n' \
+          '\n[controls]\nmouse_speed = default\nmouse_updown = default\nmouse_aim = default\ncontrol_scheme = default\n\n[game]\nfirst_person = default\n'
 
 
 class F10(unittest.TestCase):

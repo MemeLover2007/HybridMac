@@ -96,7 +96,7 @@ def groessenhinweis(wahl, lage):
         weniger = 100-round(100*b*h/(kb*kh))
         return '%s. Softer, with %d %% fewer pixels than %d × %d. Faster only where the graphics chip is what holds the game back.' % (groessentext(wahl), weniger, kb, kh)
     return '%s. %s' % (groessentext(wahl), 'On an M5 Pro that was about %d frames per second, standing still.' % bilder if bilder else
-                       'More pixels show more and cost time.')
+                       'More pixels show more and cost time.' if o.normal(wahl) else '%d %% more pixels than 16:9, and they cost time.' % o.mehr_pixel(wahl['aspect']))
 
 
 def aufbauen(lage, wunsch, updates=None, neu=None):

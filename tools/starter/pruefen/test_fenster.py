@@ -14,13 +14,15 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 HIER = Path(__file__).resolve().parent
 sys.path[:0] = [str(HIER), str(HIER.parent)]
 from bausteine import NAMEN, STARTER, WERKSTATT, bruecke_bauen, mac_bauen, platz_bauen, programm_bauen, redstone_legen, uebrig      # noqa: E402
 from kern import fenster                                                         # noqa: E402
+from kern.bildformat import SCHIRME                                              # noqa: E402
 from kern.lauf import WIR                                                        # noqa: E402
-from kern.optionen import AUSGABE, STANDARD                                      # noqa: E402
+from kern.optionen import AUSGABE, FORMATE, STANDARD                             # noqa: E402
 from kern.orte import KLEINER, Orte                                              # noqa: E402
 from kern.spiel import spielstand_ort                                            # noqa: E402
 from test_optionen import MACS, mac, redstone_ordner                             # noqa: E402
@@ -132,6 +134,18 @@ def andere_macs():
         return list({json.dumps(z['options']): json.dumps(z) for z in (*alle, *mit)}.values())
 
 
+def mit_formaten():
+    """Was den Reiter Picture lang macht, in jedem Bildformat: mit einem Programm, das sie kann, und einem breiten Schirm neben dem MacBook"""
+    def zeigen(name, ort, **mehr):
+        lage = mac(name, ordner=ort)
+        lage.merker['ohne_bildformat'] = ''
+        return [json.dumps(fenster.aufbauen(lage, dict(STANDARD, aspect=k, **mehr))) for k in FORMATE]
+    with tempfile.TemporaryDirectory() as d, mock.patch.dict(os.environ, {SCHIRME: 'built-in 1512x982;external 3440x1440'}):
+        ort = redstone_ordner(Path(d).resolve())
+        return [z for name, mehr in (('M5 Pro 24', {}), ('M5 Pro 24', dict(console='s', frame_generation='on')), ('M5 Pro 24', dict(output='1440p', inner='1472x828', frame_generation='on')),
+                                     ('M1 16', dict(console='s', raytracing='off', frame_generation='redstone')), ('M4 Max 48', dict(frame_generation='redstone'))) for z in zeigen(name, ort, **mehr)]
+
+
 class Quellen(unittest.TestCase):
     def test_kontrast(self):
         """Schrift braucht 4,5 : 1 gegen ihren Grund, ein Zeichen 3 : 1, gerechnet nach WCAG. Mit "Kontrast erhoehen" gelten die 3 : 1 auch fuer das,
@@ -234,7 +248,7 @@ class Klicks(unittest.TestCase):
             (run/'Start.json').write_text(json.dumps(dict(starter=WIR, wahl=dict(STANDARD, log='off'), command=['x'])))
             (run/'Spiel.log').write_text('cut off\n')
             sp.run(['/usr/bin/ditto', '-c', '-k', '--sequesterRsrc', '--keepParent', w/'Größe é', w/'Chapter 2.zip'], check=True)      # so packt der Finder
-            (w/'macs.jsonl').write_text('\n'.join(andere_macs()))
+            (w/'macs.jsonl').write_text('\n'.join(mit_formaten() if 'shapes' in welche else andere_macs()))
             r = sp.run([str(klick), str(w/'repo'), str(pfade), str(spiel), str(w/'falsch.exe'), str(w/'Andere Macs'), str(w/'heim/WinMac'), str(w/'Chapter 2.zip'), str(w/'macs.jsonl'), str(redstone_legen(w/'mit redstone')), *welche],
                        capture_output=True, text=True, timeout=600, env=dict(os.environ, HOME=str(w/'heim')))
             self.assertEqual(r.returncode, 0, r.stdout[-3000:]+r.stderr[-2000:])

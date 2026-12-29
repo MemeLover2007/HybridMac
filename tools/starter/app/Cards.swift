@@ -194,9 +194,23 @@ struct SizeCard: View {
     let options: [Status.Option]
 
     var body: some View {
+        // The shape of the picture stands beside the title, like the menu of the frame generation: every size below goes with it, and a small window has no room for one more row
+        let shape = options.first { $0.id == "aspect" }
         Card(title: "Size and sharpness") {
+            if let shape {
+                Spacer(minLength: Look.Card.gap)
+                OptionControl(option: shape, saysWhy: true).disabled(!shape.applies).fixedSize().help(shape.text)
+            }
+        } content: {
             if !status.fixed.isEmpty { Caption(status.fixed) }
-            ForEach(options) { OptionRow(option: $0, note: $0.id == "inner" ? $0.isFixed ? "" : status.size : $0.text(of: starter.value($0))) }
+            if let shape, shape.applies {
+                let words = shape.isFixed ? shape.values.first { !$0.blocked.isEmpty }?.blocked ?? "" : shape.text(of: starter.value(shape))
+                if !words.isEmpty { Caption(words) }
+            }
+            VStack(alignment: .leading, spacing: Look.Card.gap) {
+                ForEach(options.filter { $0.id != "aspect" }) { OptionRow(option: $0, note: $0.id == "inner" ? $0.isFixed ? "" : status.size : $0.text(of: starter.value($0))) }
+            }
+            .padding(.top, shape == nil ? 0 : Look.Card.after)          // the menu is a little higher than the title
         }
     }
 }

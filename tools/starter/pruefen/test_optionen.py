@@ -725,7 +725,8 @@ class Bildformat(unittest.TestCase):
                 alles = json.dumps([[x for x in z['options'] if x['id'] in ('output', 'inner', 'frame_generation')], z['size'], z['notes'], fenster.groessentext(z['choice'])], ensure_ascii=False)
                 fremd = {'%d × %d' % p for p in [*o.INNEN.values(), *o.AUSGABE.values()]}-{'%d × %d' % p for p in [*o.FORMATE[k].innen.values(), *(p for _, p in o.FORMATE[k].ausgabe.values())]}
                 self.assertEqual([x for x in fremd if x in alles], [], (k, a, i))
-        self.assertEqual(fenster.groessenhinweis(dict(o.STANDARD, aspect='16x10')), 'Rendered at 1280 × 800, shown at 1920 × 1200. More pixels show more and cost time.')
+        self.assertEqual(fenster.groessenhinweis(dict(o.STANDARD, aspect='16x10')), 'Rendered at 1280 × 800, shown at 1920 × 1200. 11 % more pixels than 16:9, and they cost time.')
+        self.assertEqual(fenster.groessenhinweis(dict(o.STANDARD, aspect='21x9', inner='1920x1080')), 'Native: rendered and shown at 2560 × 1080, nothing is scaled up. 34 % more pixels than 16:9, and they cost time.')
         self.assertEqual(fenster.groessenhinweis(dict(o.STANDARD, aspect='16x10', output='4k', inner='960x544')),
                          'Rendered at 960 × 600, made 2560 × 1600 first, shown at 3840 × 2400. Softer, with 44 % fewer pixels than 1280 × 800. Faster only where the graphics chip is what holds the game back.')
         self.assertEqual(o.zeilen(dict(o.STANDARD, aspect='21x9', output='4k'))[8:11], [('Aspect ratio', '21:9'), ('Output', '5K'), ('Rendered at', '1712 × 720')])
@@ -775,9 +776,9 @@ class Bildformat(unittest.TestCase):
             return x['card'], [w['name'] for w in x['values']], next(w['text'] for w in x['values'] if w['id'] == x['value']), x['badge']
         self.assertEqual(zeigt(ohne), ('picture', ['16:9', '16:10'], '', ''))
         self.assertEqual(zeigt(BREITE), ('picture', ['16:9', '16:10', '21:9'], '', ''))
-        self.assertEqual(zeigt(ohne, aspect='16x10')[2:], ('11 % more pixels than 16:9, and they cost time.', 'untested'))
-        self.assertEqual(zeigt(BREITE, aspect='21x9')[1:], (['16:9', '16:10', '21:9'], '34 % more pixels than 16:9, and they cost time.', 'untested'))
-        self.assertEqual(zeigt(ohne, aspect='21x9')[1:3], (['16:9', '16:10', '21:9'], '34 % more pixels than 16:9, and they cost time. No wide screen is connected: black bars stay above and below.'))
+        self.assertEqual(zeigt(ohne, aspect='16x10')[2:], ('', 'untested'))
+        self.assertEqual(zeigt(BREITE, aspect='21x9')[1:], (['16:9', '16:10', '21:9'], '', 'untested'))
+        self.assertEqual(zeigt(ohne, aspect='21x9')[1:3], (['16:9', '16:10', '21:9'], 'No wide screen is connected, so black bars stay.'))
         reihe = [x.id for x in o.OPTIONEN]
         self.assertEqual(reihe[reihe.index('aspect'):][:3], ['aspect', 'output', 'inner'])
 

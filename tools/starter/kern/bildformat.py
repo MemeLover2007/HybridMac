@@ -112,8 +112,6 @@ def frage(umgebung, statt=''):
 
 
 def hinweis(kennung, umgebung):
-    """Der Satz im Reiter Picture unter dem gewaehlten Format, bei 16:9 keiner. Ohne breiten Schirm bleibt 21:9 gewaehlt, und hier steht, wie es dann aussieht."""
-    if kennung == o.NORMAL:
-        return ''
-    ohne = kennung == '21x9' and SCHIRME in umgebung and not breit(umgebung)
-    return '%d %% more pixels than 16:9, and they cost time.%s' % (o.mehr_pixel(kennung), ' No wide screen is connected: black bars stay above and below.'*ohne)
+    """Der Satz im Reiter Picture zum gewaehlten Format, meistens keiner: Was es kostet, steht bei den Groessen (fenster.py, groessenhinweis). Ohne breiten Schirm bleibt 21:9
+    gewaehlt, und hier steht, wie es dann aussieht."""
+    return 'No wide screen is connected, so black bars stay.' if kennung == '21x9' and SCHIRME in umgebung and not breit(umgebung) else ''

@@ -82,7 +82,9 @@ extension Click {
         check("a second Return in a row is not meant for anything", enter(in: window) && starter.replying)
         await wait("the core uses it") { aspect() == .name("16x10") && !starter.replying }
         check("the sizes on the page go with it", starter.status?.option("output")?.values.map(\.name) == ["1200p", "1600p", "4K"] && starter.status?.option("inner")?.shown == "1280 × 800")
-        check("below the choice stands what it costs", option()?.text(of: .name("16x10")) == "11 % more pixels than 16:9, and they cost time.")
+        let page = Lines(PicturePage(), starter)
+        check("the choice is a menu, and with the sizes stands what it costs", page.menus.contains { $0.filter { $0.state == .on }.map(\.title) == ["16:10"] && $0.map(\.title).contains("16:9") }
+            && page.texts.contains("Rendered at 1280 × 800, shown at 1920 × 1200. 11 % more pixels than 16:9, and they cost time."))
 
         // A wide screen is plugged in, and pulled out again
         starter.set("aspect", to: .name("16x9"))
@@ -102,9 +104,9 @@ extension Click {
         plugged.now = macbook
         await starter.screensChanged()
         check("without the wide screen it stays chosen, and the page says where the black bars are", aspect() == .name("21x9") && option()?.values.count == 3
-            && option()?.text(of: .name("21x9")).hasSuffix("No wide screen is connected: black bars stay above and below.") == true)
+            && Lines(PicturePage(), starter).texts.contains("No wide screen is connected, so black bars stay."))
 
-        // A window of any size has room for the sheet, with the most it can say, and for the page Picture with one more line
+        // A window of any size has room for the sheet, with the most it can say, and for the page Picture, whatever is chosen
         let sizes = [Fit.least] + [(960, 640), (960, 800), (1100, 760), (1240, 860), (1280, 800), (1512, 860), (1512, 982), (1728, 1080), (2560, 1400), (1600, 600)].map { CGSize(width: $0, height: $1) }
         await anew()
         starter.set("aspect", to: .name("16x9"))
@@ -128,6 +130,17 @@ extension Click {
             page.page = .picture
             let high = sizes.flatMap { tooHigh("Picture", page, $0) }
             check("21:9, \(name): the page Picture fits into every window \(high.prefix(4).joined(separator: ", "))", option(status)?.values.count == 3 && high.isEmpty)
+        }
+        // The same with two messages above it, as in everySize (Click.swift): on an M5, an M1 and an M4 Max, in every shape
+        let long = Message(text: "The log of the last session is saved.\nmacOS checks for malware at 14:20 at the latest, even in the middle of a game.")
+        let due = try JSONDecoder().decode(Shaders.self, from: Data("{\"ok\": true, \"done\": false, \"running\": false, \"ready\": 9, \"total\": 12, \"text\": \"Shaders are not prepared for this graphics chip yet.\"}".utf8))
+        let macs = try String(contentsOf: URL(filePath: CommandLine.arguments[8]), encoding: .utf8).split(separator: "\n").map { try JSONDecoder().decode(Status.self, from: Data($0.utf8)) }
+        check("in every shape", macs.count == 15 && Set(macs.compactMap { option($0)?.shown }) == ["16:9", "16:10", "21:9"])
+        for status in macs {
+            let page = Starter(status: status.but(start: .init(ok: true, reason: ""), blocked: ""), shaders: due, messages: [long, long])
+            page.page = .picture
+            let high = sizes.dropLast().flatMap { tooHigh("Picture", page, $0) }
+            check("\(status.mac.line), \(option(status)!.shown), \(status.option("frame_generation")!.shown): with two messages the page Picture fits too \(high.prefix(4).joined(separator: ", "))", high.isEmpty)
         }
 
         // This version needs new shaders too (the workshop is the stand-in of ClickNative.swift). That takes minutes, so the question about the screen comes before it

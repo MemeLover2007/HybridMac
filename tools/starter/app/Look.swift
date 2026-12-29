@@ -155,6 +155,7 @@ extension ShapeStyle where Self == Paint {
     static var padGrip: Paint { Paint(0xD9CCE8, 0xB7A4D6) }
     static var padDark: Paint { Paint(0x3D2459, 0x573A85) }
     static var padDarkHigh: Paint { Paint(0x533876, 0x7352A6) }
+    static var padDarkLow: Paint { Paint(0x48306A, 0x654696) }
     static var padDarkTop: Paint { Paint(0x6D5096, 0x8A68BE) }
     static var padDeep: Paint { Paint(0x1C0C31, 0x1C0C31) }
     static var padKey: Paint { Paint(0xFFF0F6, 0xFFF0F6) }

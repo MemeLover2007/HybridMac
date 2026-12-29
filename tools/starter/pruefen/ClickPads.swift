@@ -63,18 +63,19 @@ extension Click {
                   && [(PadButton.l1, PadButton.r1), (.l2, .r2)].allSatisfy { abs(at[$0]!.x + at[$1]!.x - 600) < 2 && at[$0]!.y == at[$1]!.y })
 
             // What the fingers do can be seen
-            let south = PadArt[kind].face(.south)!.seen, trigger = PadArt[kind].face(.r2)!.seen, size = PadArt.size
+            let south = PadArt[kind].face(.south)!.seen, size = PadArt.size
             let still = Drawn(PadSketch(kind: kind), size), held = Drawn(PadSketch(kind: kind, reading: PadReading(pressed: [.south], r2: 0.5), chosen: .north), size)
             let beside = (south.midX + south.width * 0.37, south.midY)
             check("\(kind.name): a button that is held lights up", !near(still.at(beside.0, beside.1), .padLit) && near(held.at(beside.0, beside.1), .padLit))
-            /// How much of the trigger is lit between two heights, 0 at its upper edge and 1 where the bumper begins. There are lines and letters on it as well
-            func lit(_ from: CGFloat, _ to: CGFloat) -> Double {
-                let open = PadArt[kind].face(.r2)!.open!
-                let points = stride(from: trigger.minX, to: trigger.maxX, by: 2).flatMap { x in stride(from: trigger.minY + trigger.height * from, to: trigger.minY + trigger.height * to, by: 2).map { CGPoint(x: x, y: $0) } }
-                    .filter { open.contains($0) }
-                return Double(points.count { point in [Paint.padLit, .padLitLow].contains { near(held.at(point.x, point.y), $0) } }) / Double(max(1, points.count))
+            /// How much of the trigger looks different from one that is not pulled
+            let open = PadArt[kind].area(.r2)!, around = open.boundingRect
+            let spots = stride(from: around.minX, to: around.maxX, by: 1.5).flatMap { x in stride(from: around.minY, to: around.maxY, by: 1.5).map { CGPoint(x: x, y: $0) } }.filter { open.contains($0) }
+            func lit(_ pull: Double) -> Int {
+                let drawn = Drawn(PadSketch(kind: kind, reading: PadReading(r2: pull)), size)
+                return spots.count { spot in zip(drawn.at(spot.x, spot.y), still.at(spot.x, spot.y)).contains { abs($0 - $1) > 20 } }
             }
-            check("\(kind.name): a trigger is as full as it is pulled", lit(0.55, 0.95) > 0.5 && lit(0, 0.45) == 0)
+            let full = Double(lit(1))
+            check("\(kind.name): a trigger is as full as it is pulled", lit(0) == 0 && full > 500 && [0.25, 0.5, 0.75].allSatisfy { abs(Double(lit($0)) / full - $0) < 0.13 })
             let north = PadArt[kind].face(.north)!.seen
             check("\(kind.name): the one that is being changed has a pink ring", near(held.at(north.minX, north.midY), .dot) && !near(still.at(north.minX, north.midY), .dot))
             // The ring goes around what can be seen of a trigger or a bumper, never across the case in front of it
@@ -82,6 +83,8 @@ extension Click {
                 let i = PadArt[kind].parts.firstIndex { $0.button == button && $0.isFace }!, open = PadArt[kind].parts[i].open!, box = open.boundingRect
                 let points = stride(from: box.minX, to: box.maxX, by: 3).flatMap { x in stride(from: box.minY, to: box.maxY, by: 3).map { CGPoint(x: x, y: $0) } }.filter { open.contains($0) }
                 let covered = points.filter { point in PadArt[kind].parts[(i + 1)...].contains { $0.fill != nil && $0.button != button && $0.path.contains(point) } }
+                let others = [PadButton.l1, .r1, .l2, .r2].filter { $0 != button }.compactMap { PadArt[kind].area($0) }
+                check("\(kind.name): a click on \(kind.label(button)) hits nothing else", points.count { point in others.contains { $0.contains(point) } } * 50 < points.count)
                 check("\(kind.name): the ring around \(kind.label(button)) stays on it", points.count > 60 && covered.count * 50 < points.count && open.contains(at[button]!))
             }
         }

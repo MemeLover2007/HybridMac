@@ -38,7 +38,8 @@ struct PadSketch: View {
             for part in art.parts { draw(part, in: context) }
             if let chosen, let face = art.face(chosen) {                                        // last, so that nothing lies on it
                 let outline = (face.open ?? face.path).offsetBy(dx: lean(face).width, dy: lean(face).height)
-                for (paint, width) in [(Paint.padLine, CGFloat(10)), (.dot, 6)] { context.stroke(outline, with: .style(paint), style: Self.line(width)) }
+                for (paint, width) in face.open == nil ? [(Paint.padLine, CGFloat(10)), (.dot, 6)] : [(.padLine, 8.5), (.dot, 5)] { context.stroke(outline, with: .style(paint), style: Self.line(width)) }
+                for part in art.parts where part.button == chosen && part.word != nil && part.isOnFace { draw(part, in: context) }      // but its letters: some bumpers are narrow
             }
         }
         .aspectRatio(PadArt.size.width / PadArt.size.height, contentMode: .fit)
@@ -54,7 +55,16 @@ struct PadSketch: View {
             light(path, of: part, pull, .padLit, in: context)
             if let line = part.line { context.stroke(path, with: .style(line.paint), style: Self.line(part.width)) }
         } else if let word = part.word {
-            context.draw(Text(word.text).font(.system(size: word.size, weight: .heavy, design: .rounded)).foregroundStyle((part.isOnFace && pull > 0.5 ? .line : word.tone).paint), at: word.at)
+            func write(_ tone: PadTone, in context: GraphicsContext) {
+                context.draw(Text(word.text).font(.system(size: word.size, weight: .heavy, design: .rounded)).foregroundStyle(tone.paint), at: word.at)
+            }
+            guard part.isOnFace, pull > 0 else { return write(word.tone, in: context) }
+            let level = part.level(pull), wide = PadArt.size.width, high = PadArt.size.height       // dark where it is lit, even if that is only half of a letter
+            for (tone, room) in [(word.tone, CGRect(x: 0, y: level - 2 * high, width: wide, height: 2 * high)), (.line, CGRect(x: 0, y: level, width: wide, height: 2 * high))] {
+                var part = context
+                part.clip(to: Path(room))
+                write(tone, in: part)
+            }
         } else if part.isLower, let fill = part.fill {
             context.fill(path, with: .style(fill.paint))
             light(path, of: part, pull, .padLitLow, in: context)
@@ -64,7 +74,7 @@ struct PadSketch: View {
                 let light = part.isLight ? reading.light.map { GraphicsContext.Shading.color($0) } : nil
                 context.fill(path, with: light ?? .style(!pressed ? fill.paint : fill == .key ? .padLit : .padLine))
             }
-            if let line = part.line { context.stroke(path, with: .style(pressed ? .padLine : line.paint), style: Self.line(part.width)) }
+            if let line = part.line, !(pressed && line == .dark3) { context.stroke(path, with: .style(pressed ? .padLine : line.paint), style: Self.line(part.width)) }     // a fine light edge is not seen on turquoise
         }
     }
 
@@ -73,7 +83,7 @@ struct PadSketch: View {
         guard pull > 0 else { return }
         var inside = context
         inside.clip(to: path)
-        inside.fill(Path(CGRect(x: part.seen.minX, y: part.seen.maxY - part.seen.height * pull, width: part.seen.width, height: PadArt.size.height)), with: .style(paint))
+        inside.fill(Path(CGRect(x: 0, y: part.level(pull), width: PadArt.size.width, height: 2 * PadArt.size.height)), with: .style(paint))
     }
 
     /// How far a button is down, 0 to 1
@@ -94,9 +104,18 @@ struct PadSketch: View {
     }
 }
 
+/// A button as large as it can be seen, in the room of the whole drawing: for clicks. L2 goes around L1 on some controllers, so a rectangle would hit the wrong one.
+struct PadArea: Shape {
+    let kind: PadKind, button: PadButton
+
+    func path(in rect: CGRect) -> Path {
+        (PadArt[kind].area(button) ?? Path()).applying(CGAffineTransform(translationX: rect.minX, y: rect.minY).scaledBy(x: rect.width / PadArt.size.width, y: rect.height / PadArt.size.height))
+    }
+}
+
 /// What a shape is made of. The drawings only say this. Which colour it is by day and by night stands in Look.swift.
 enum PadTone: Sendable {
-    case line, body, shade, grip, dark, dark2, dark3, deep, key, keyshade, text, grey, light, teal, pink, blue, lilac, green, red, yellow
+    case line, body, shade, grip, dark, dark2, dark3, dark4, deep, key, keyshade, text, grey, light, teal, pink, blue, lilac, green, red, yellow
     case sign, rest                         // only in the signs: what stands on the card itself, and the directions that are not meant
 
     var paint: Paint {
@@ -108,6 +127,7 @@ enum PadTone: Sendable {
         case .dark: .padDark
         case .dark2: .padDarkHigh
         case .dark3: .padDarkTop
+        case .dark4: .padDarkLow
         case .deep: .padDeep
         case .key: .padKey
         case .keyshade: .padKeyShade
@@ -138,9 +158,17 @@ struct PadPart: Sendable {
     var isOnFace = false                    // and this is a sign on it. Some have theirs beside them
     var seen = CGRect.zero                  // where it is. Of a trigger only what sticks out above the bumper
     var isLower = false                     // the lower, darker face of a trigger or a bumper. It fills up together with the whole
+    var levels: [CGFloat] = []              // of a trigger: how high it is lit when it is pulled 0, 1, 2 … twentieths
     var open: Path?                         // of a trigger or a bumper: the part of it that nothing in front covers
     var button: PadButton? { PadButton(rawValue: id) }
     var isLight: Bool { id == "light" }
+
+    /// Down to where it is lit. Without steps of its own it is lit as a whole.
+    func level(_ pull: Double) -> CGFloat {
+        guard levels.count > 20 else { return 0 }
+        let at = min(max(pull, 0), 1) * 20, low = Int(at)
+        return low >= 20 ? levels[20] : levels[low] + (levels[low + 1] - levels[low]) * (at - Double(low))
+    }
 
     init(_ id: String, _ fill: PadTone?, _ line: PadTone?, _ width: CGFloat, _ path: String) {
         (self.id, self.path, self.fill, self.line, self.width) = (id, Path(svg: path), fill, line, width)
@@ -185,10 +213,25 @@ struct PadArt: Sendable {
             for j in parts.indices where j != i && parts[j].button == button && parts[j].fill != nil && parts[j].word == nil { (parts[j].isLower, parts[j].seen) = (true, parts[i].seen) }
             parts[i].open = parts[(i + 1)...].reduce(parts[i].path) { left, part in part.fill == nil || part.button == button || !part.path.boundingRect.intersects(parts[i].seen) ? left : left.subtracting(part.path) }
         }
+        for button in [PadButton.l2, .r2] {                                                     // pulled by a third, a third of what can be seen of it is lit
+            guard let i = faces[button], let open = parts[i].open else { continue }
+            let box = open.boundingRect, rows = stride(from: box.maxY - 1, to: box.minY, by: -2).map { y in (y, stride(from: box.minX, to: box.maxX, by: 3).count { open.contains(CGPoint(x: $0, y: y)) }) }
+            let all = rows.reduce(0) { $0 + $1.1 }
+            var levels = [box.maxY], sum = 0
+            for (y, count) in rows {
+                sum += count
+                while levels.count < 20, sum * 20 >= levels.count * all { levels.append(y - 1) }
+            }
+            levels.append(box.minY - 4)
+            for j in parts.indices where parts[j].button == button { parts[j].levels = levels }
+        }
         (self.parts, self.faces) = (parts, faces)
     }
 
     func face(_ button: PadButton) -> PadPart? { faces[button].map { parts[$0] } }
+
+    /// What can be seen of a button, and what is clicked
+    func area(_ button: PadButton) -> Path? { face(button).map { $0.open ?? $0.path } }
 
     /// The middle of a button. Of a trigger or a bumper it is where its letters stand: the middle of the shape can lie behind the case.
     func place(_ button: PadButton) -> CGPoint? {

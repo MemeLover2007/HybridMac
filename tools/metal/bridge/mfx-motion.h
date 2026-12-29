@@ -41,15 +41,15 @@
 
 #define MFX_MOTION_TEXT2(...) #__VA_ARGS__
 #define MFX_MOTION_TEXT(...) MFX_MOTION_TEXT2(__VA_ARGS__)
-// The size of the output; how much of the motion picture is in use; from its numbers to points of the output; the sharpening everywhere and that of what
-// moves; the exposure, by which the light of the picture comes to lie around one.
-struct mfx_motion_args { uint32_t w, h, motion_w, motion_h; float scale_x, scale_y, base, most, exposure, none; };
+// The size of the output; from its points to those of the motion picture; from the motion's numbers to points of the output; the sharpening everywhere and
+// that of what moves; the exposure, by which the light of the picture comes to lie around one.
+struct mfx_motion_args { uint32_t w, h; float step_x, step_y, scale_x, scale_y, base, most, exposure, none; };
 
 static const char *MFX_MOTION_SOURCE =
     "#include <metal_stdlib>\n"
     "using namespace metal;\n"
     MFX_MOTION_TEXT(MFX_MOTION_MATH) "\n"
-    "struct Args { uint2 size; uint2 motion; float2 scale; float base; float most; float exposure; };\n"
+    "struct Args { uint2 size; float2 step; float2 scale; float base; float most; float exposure; };\n"
     "typedef texture2d<float, access::read> Picture;\n"
     "typedef texture2d<float, access::sample> Motion;\n"
     // The four points of the motion picture around this one. Never beside the part of it that is in use.
@@ -57,7 +57,7 @@ static const char *MFX_MOTION_SOURCE =
     "{\n"
     "    if (a.most <= a.base) return a.base;\n"
     "    constexpr sampler four(coord::pixel, address::clamp_to_edge, filter::nearest);\n"
-    "    const float2 at = clamp((float2(p) + 0.5f) * float2(a.motion) / float2(a.size), float2(1.0f), float2(a.motion) - 1.0f);\n"
+    "    const float2 at = clamp((float2(p) + 0.5f) * a.step, float2(1.0f), float2(a.size) * a.step - 1.0f);\n"
     "    const float4 x = motion.gather(four, at, int2(0), component::x) * a.scale.x, y = motion.gather(four, at, int2(0), component::y) * a.scale.y;\n"
     "    const float4 way = x * x + y * y;\n"
     "    const float across = max(max(x.x, x.y), max(x.z, x.w)) - min(min(x.x, x.y), min(x.z, x.w)), down = max(max(y.x, y.y), max(y.z, y.w)) - min(min(y.x, y.y), min(y.z, y.w));\n"
@@ -80,10 +80,10 @@ static const char *MFX_MOTION_SOURCE =
     "{\n"
     "    const float3 c = clamp(select(float3(0.0f), v, isfinite(v)), float3(0.0f), float3(65408.0f));\n"
     "    const float most = max(c.x, max(c.y, c.z));\n"
-    "    int up = max(-16, most > 0.0f ? int(floor(log2(most))) : -16) + 16;\n"
-    "    float unit = exp2(float(up - 24));\n"
-    "    if (int(floor(most / unit + 0.5f)) == 512) { unit *= 2.0f; up += 1; }\n"
-    "    const uint3 m = min(uint3(floor(c / unit + 0.5f)), uint3(511u));\n"
+    "    int up = max(-16, int((as_type<uint>(most) >> 23u) & 255u) - 127) + 16;\n"
+    "    float unit = as_type<float>(uint(127 + 24 - up) << 23u);\n"
+    "    if (int(floor(most * unit + 0.5f)) == 512) { unit *= 0.5f; up += 1; }\n"
+    "    const uint3 m = min(uint3(floor(c * unit + 0.5f)), uint3(511u));\n"
     "    return m.x | (m.y << 9u) | (m.z << 18u) | (uint(clamp(up, 0, 31)) << 27u);\n"
     "}\n"
     "kernel void mfx_motion(Picture from [[texture(0)]], texture2d<float, access::write> to [[texture(1)]], Motion motion [[texture(2)]],\n"
@@ -121,9 +121,10 @@ static int mfx_motion_fit(struct mfx_motion_args *a, float most, float own, floa
     if (anew || shifted || most < base || !isfinite(scale_x) || !isfinite(scale_y)) most = base;
     if (most <= 0.001f) return 0;
     // The title's factors make points of the inner picture out of its numbers, also where the motion lies in a picture of the output's size.
-    *a = (struct mfx_motion_args){ out_w, out_h, at_output_size ? out_w : in_w, at_output_size ? out_h : in_h,
-                                   scale_x * (float)out_w / (float)in_w, scale_y * (float)out_h / (float)in_h, base, most, exposure, 0 };
-    return a->motion_w > 1 && a->motion_h > 1 && have_w >= a->motion_w && have_h >= a->motion_h;
+    const uint32_t w = at_output_size ? out_w : in_w, h = at_output_size ? out_h : in_h;
+    *a = (struct mfx_motion_args){ out_w, out_h, (float)w / (float)out_w, (float)h / (float)out_h, scale_x * (float)out_w / (float)in_w, scale_y * (float)out_h / (float)in_h,
+                                   base, most, exposure, 0 };
+    return w > 1 && h > 1 && have_w >= w && have_h >= h;
 }
 
 #ifdef __OBJC__
@@ -139,7 +140,8 @@ static int mfx_motion_ready(void)
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{ WM_X86_ORDER
         NSError *e = nil;
         MTLCompileOptions *options = [MTLCompileOptions new];
-        options.mathMode = MTLMathModeSafe;     // it asks for numbers that are none
+        // It asks for numbers that are none. The fast rules drop such questions; these keep them, and make a program two and a half times shorter than the safe ones.
+        options.mathMode = MTLMathModeRelaxed;
         id<MTLLibrary> lib = [device newLibraryWithSource:@(MFX_MOTION_SOURCE) options:options error:&e];
         NSString *names[2] = { @"mfx_motion", @"mfx_motion_rgb9e5" };
         for (int i = 0; i < 2; i++) {

@@ -58,11 +58,12 @@ int main(int argc, char **argv)
     struct mfx_motion_args a;
     #define FIT(most, own, base, flags, anew, exposure, iw, ih, mw, mh, sx, sy) mfx_motion_fit(&a, most, own, base, flags, anew, exposure, iw, ih, 1920, 1080, mw, mh, sx, sy)
     assert(FIT(1, -1, 0, 0x29, 0, 0.05f, 1280, 720, 1280, 720, 1280, -720));
-    assert(a.w == 1920 && a.h == 1080 && a.motion_w == 1280 && a.motion_h == 720 && a.scale_x == 1920 && a.scale_y == -1080 && a.base == 0 && a.most == 1 && a.exposure == 0.05f);
+    assert(a.w == 1920 && a.h == 1080 && near(a.step_x * 1920, 1280, 1e-3) && near(a.step_y * 1080, 720, 1e-3) && a.scale_x == 1920 && a.scale_y == -1080);
+    assert(a.base == 0 && a.most == 1 && a.exposure == 0.05f);
     assert(sizeof a == 40);
     // Motion in a picture of the output's size, and a picture with room to spare.
-    assert(FIT(1, -1, 0, 0x2, 0, 1, 1280, 720, 1920, 1080, 1, 1) && a.motion_w == 1920 && a.motion_h == 1080 && a.scale_x == 1.5f);
-    assert(FIT(1, -1, 0, 0, 0, 1, 960, 544, 1280, 720, 1, 1) && a.motion_w == 960 && a.motion_h == 544);
+    assert(FIT(1, -1, 0, 0x2, 0, 1, 1280, 720, 1920, 1080, 1, 1) && a.step_x == 1 && a.step_y == 1 && a.scale_x == 1.5f);
+    assert(FIT(1, -1, 0, 0, 0, 1, 960, 544, 1280, 720, 1, 1) && a.step_x == 0.5f && near(a.step_y * 1080, 544, 1e-3));
     assert(!FIT(1, -1, 0, 0, 0, 1, 1280, 720, 1279, 720, 1, 1) && !FIT(1, -1, 0, 0x2, 0, 1, 1280, 720, 1280, 720, 1, 1) && !FIT(1, -1, 0, 0, 0, 1, 0, 720, 1280, 720, 1, 1));
     // Where the motion tells nothing there is only the sharpening that is everywhere, and mostly that is none: with the shift of the camera in it nothing would
     // ever stand still, with a factor that is no number everything would, and behind a cut it tells of the picture before.
@@ -82,7 +83,10 @@ int main(int argc, char **argv)
 C
 "$check" "$text"
 if xcrun -sdk macosx -f metal > /dev/null 2>&1; then
-    xcrun -sdk macosx metal -Wall -Werror -fno-fast-math -x metal -c -o "$check" "$text"
+    # By the rules the bridge asks for. No question for a number that is none may get lost: the fast rules mark every comparison as one that has none.
+    xcrun -sdk macosx metal -Wall -Werror -fmetal-math-mode=relaxed -fmetal-math-fp32-functions=fast -x metal -S -emit-llvm -o "$check" "$text"
+    [ "$(grep -c ' fcmp ' "$check")" -ge 4 ]
+    [ "$(grep ' fcmp ' "$check" | grep -c -e fast -e nnan -e ninf)" = 0 ]
 fi
 
 # As much of Metal's language as the kernels use, for the processor; then the kernels, and mfx_finish out of the C strings in the bridge.
@@ -158,6 +162,7 @@ static float3 max(float3 a, float b) { return max(a, float3(b)); }
 static float2 floor(float2 v) { return { floorf(v.x), floorf(v.y) }; }
 static float3 floor(float3 v) { return { floorf(v.x), floorf(v.y), floorf(v.z) }; }
 static float3 sqrt(float3 v) { return { sqrtf(v.x), sqrtf(v.y), sqrtf(v.z) }; }
+template <class T, class F> static T as_type(F v) { T t; memcpy(&t, &v, sizeof t); return t; }
 static int clamp(int v, int a, int b) { return min(max(v, a), b); }
 static float clamp(float v, float a, float b) { return min(max(v, a), b); }
 static float2 clamp(float2 v, float2 a, float2 b) { return { clamp(v.x, a.x, b.x), clamp(v.y, a.y, b.y) }; }
@@ -198,7 +203,7 @@ static float chance(void) { return (float)rand() / (float)RAND_MAX; }
 static Points noise(uint w, uint h, float most) { Points p(w, h); for (auto &v : p.at) v = { chance() * most, chance() * most, chance() * most, chance() }; return p; }
 static float light(const float4 &v) { return 0.2126f * v.x + 0.7152f * v.y + 0.0722f * v.z; }
 static Points gray(Points p) { for (auto &v : p.at) { const float l = light(v); v = { l, l, l, v.w }; } return p; }
-static ours::Args args(const Points &out, uint mw, uint mh, float base, float most, float exposure = 1) { return { { out.w, out.h }, { mw, mh }, { 1, -1 }, base, most, exposure }; }
+static ours::Args args(const Points &out, uint mw, uint mh, float base, float most, float exposure = 1) { return { { out.w, out.h }, { (float)mw / (float)out.w, (float)mh / (float)out.h }, { 1, -1 }, base, most, exposure }; }
 // As the graphics chip runs them: in groups of 8 by 8, so also for points beside the picture.
 static Points ran(Points &from, Points &motion, ours::Args a)
 {
@@ -371,6 +376,8 @@ int main(void)
 CXX
 } | clang++ -std=c++20 -O2 -ffp-contract=off -Wall -Werror -Wno-unknown-attributes -Wno-unused-function -Wno-gnu-anonymous-struct -Wno-nested-anon-types -x c++ -o "$check" -
 "$check"
+# The longer way to reckon, to the last bit, has no use here and makes the program two and a half times as long.
+[ "$(grep -c 'options.mathMode = MTLMathModeRelaxed;' tools/metal/bridge/mfx-motion.h)" = 1 ]
 # Both ways through the bridge ask, only for what MetalFX made, and with the motion the scaler got. The spatial scaler never does.
 [ "$(grep -c '= !encoded_fsr4 && mfx_motion_on(&mm, motion_tex, dst_tex, env_sharp, use_sharp, uflags, mfx_temporal.reset,' "$bridge")" = 2 ]
 # With the exposure the scaler got: for a title that brings its own as for one that has it found.

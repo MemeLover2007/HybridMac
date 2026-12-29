@@ -112,9 +112,10 @@ address, is what the original found out; the code for it here,
 crates/winmac-hle/src/first_person.rs, its part of apps/winmac/src/hooks.rs,
 apps/winmac/src/prompts.rs and crates/winmac-game/src/prompts, is our own, and
 so are all drawings in it. That the title keeps an answer to who sits at the
-wheel, and by which way it is found, is what the original found out, too; the
-code for it here, crates/winmac-hle/src/seat.rs, its part of
-apps/winmac/src/hooks.rs and the driving keys in
+wheel, and by which way it is found, was not found out here either: the
+original took it over from earlier GPL-3.0-or-later projects and credits Darner
+by TrustNo1 for it. The code for it here, crates/winmac-hle/src/seat.rs, its
+part of apps/winmac/src/hooks.rs and the driving keys in
 crates/winmac-hle/src/modules/gameinput.rs, is our own. Our own apps/winmac/src/title_fixes.rs has the code of the
 two fixes without the numbers (next section), and our own
 tools/macos/play-main-mac.sh is an older one without that program. Setup compares their checksums and

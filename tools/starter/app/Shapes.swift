@@ -137,14 +137,21 @@ private struct Desk: View {
 }
 
 /// A shape as a small sign: a screen, the picture as a few bands of colour, and black where it does not reach. The bars are thicker than in truth, so that they are seen at this size.
-private struct Sketch: View {
+struct Sketch: View {
     let ratio, screen: CGFloat
 
+    static func width(_ ratio: CGFloat) -> CGFloat { ratio > 2 ? 60 : 42 }
+
+    /// One bar at a side, and one above. On a screen of 4:3 those of 16:10 are thinner than those of 16:9. The sign of 21:9 is a wide screen of its own
+    static func bars(_ ratio: CGFloat, on screen: CGFloat) -> CGSize {
+        if ratio < screen - 0.01 { return CGSize(width: screen > 1.7 ? max(4.5, width(ratio) * (1 - ratio / screen) / 2) : 0, height: 0) }        // thin ones would be lost in it
+        return CGSize(width: 0, height: ratio > 2 || ratio < screen + 0.01 || screen > 1.7 ? 0 : ratio > 1.7 ? 4.5 : 3)
+    }
+
     var body: some View {
-        let width: CGFloat = ratio > 2 ? 60 : 42, above = ratio > 1.7 && ratio < 2 && screen < 1.7
-        let beside = screen > 1.7 && ratio < screen - 0.01 ? max(4.5, width * (1 - ratio / screen) / 2) : 0        // thin ones would be lost in it
+        let width = Self.width(ratio), bars = Self.bars(ratio, on: screen)
         VStack(spacing: 0) { ForEach(Array([Paint.dusk, .sky2, .sky3, .sea1].enumerated()), id: \.offset) { Rectangle().fill($0.element) } }
-            .padding(.vertical, above ? 4.5.pt : 0).padding(.horizontal, beside.pt).background(.bars)
+            .padding(.vertical, bars.height.pt).padding(.horizontal, bars.width.pt).background(.bars)
             .frame(width: width.pt, height: 26.pt)
             .clipShape(Look.corner(2.5.pt)).padding(2.5.pt).background(.sticker, in: Look.corner(5.pt))
             .accessibilityHidden(true)

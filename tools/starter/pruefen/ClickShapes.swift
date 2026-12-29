@@ -62,6 +62,22 @@ extension Click {
             await starter.load()
         }
 
+        // What the drawn pictures show is what the game shows: as much up and down in every shape, in 16:10 a tenth less at the sides and in 21:9 a third more
+        let forms: [CGFloat] = [1.6, 16 / 9, 64 / 27], drawn: [CGSize] = forms.map { Drive.shown($0) }
+        let high = drawn.map(\.height), wide = drawn.map { Int(($0.width / drawn[1].width * 1000).rounded()) }
+        check("the drawn pictures show what the game does \(drawn)", Set(high).count == 1 && wide == [900, 1000, 1333])
+
+        // The small signs have black bars where the sentence beside them says so
+        func bars(_ screen: CGFloat) -> (above: [CGFloat], beside: [CGFloat]) {
+            let all: [CGSize] = forms.map { Sketch.bars($0, on: screen) }
+            return (all.map(\.height), all.map(\.width))
+        }
+        check("on a MacBook only 16:9 has bars, above and below \(bars(1.6))", bars(1.6) == ([0, 4.5, 0], [0, 0, 0]))
+        check("on a screen of 4:3 those of 16:10 are the thinner ones \(bars(1.33))", bars(1.33) == ([3, 4.5, 0], [0, 0, 0]))
+        check("on an iMac only 16:10 has some, at the sides \(bars(16 / 9))", bars(16 / 9) == ([0, 0, 0], [4.5, 0, 0]))
+        let beside = bars(64 / 27).beside
+        check("on a wide screen 16:10 and 16:9 have some, at the sides \(beside)", bars(64 / 27).above == [0, 0, 0] && beside[0] > beside[1] && beside[1] > 4.5 && beside[2] == 0)
+
         // A MacBook alone. Esc leaves everything as it is, and nobody asks again
         check("on a MacBook there are two shapes to choose from", option()?.values.map(\.name) == ["16:9", "16:10"] && aspect() == .name("16x9"))
         var window = try await sheet(), shapes = starter.popup!.shapes!

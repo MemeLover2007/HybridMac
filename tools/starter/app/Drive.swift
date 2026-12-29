@@ -3,16 +3,20 @@
 // What the drawn screens show (Shapes.swift): a drive along the coast in the evening, made of the same forms as the place at the top of the window (Seaside.swift).
 import SwiftUI
 
-/// One picture of the game. Every shape shows the same place, equally large and with the same middle: 16:10 has more of it above and below, 21:9 on both sides.
+/// One picture of the game. Every shape shows the same place with the same middle, and as much of it up and down as in 16:9: 16:10 has less at the sides, 21:9 more. So does the game
+/// (seen in it on 29 December 2026). On a MacBook, where 16:10 is higher than 16:9 and as wide, everything is larger in it.
 struct Drive: View {
     let ratio: CGFloat          // its width divided by its height
 
+    /// How much of the place is in the picture. 16:9 is 320 × 180
+    static func shown(_ ratio: CGFloat) -> CGSize { CGSize(width: 180 * ratio, height: 180) }
+
     var body: some View {
-        let wide = max(320, 180 * ratio)          // 16:9 is 320 × 180
+        let shown = Self.shown(ratio)
         Canvas { context, size in
             var context = context
             context.translateBy(x: size.width / 2, y: size.height / 2)
-            context.scaleBy(x: size.width / wide, y: size.width / wide)
+            context.scaleBy(x: size.width / shown.width, y: size.height / shown.height)
             draw(in: context)
         }
         .accessibilityHidden(true)

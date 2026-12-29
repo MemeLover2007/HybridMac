@@ -51,15 +51,11 @@ GRUND = {2: 'timeout', 3: 'hang', 4: 'submissions ignored', 5: 'innocent victim'
 ZWISCHEN = b'winmac_metal: frame generation (5 s): '
 WARTETE = re.compile(rb'; planned: \d+ of (\d+),.*, which waited for the window (\d+) times(?:; (\d+) real ones alone)?')
 TON = re.compile(rb'audio watch: [\d.]+ s; mixer [\d.]+ blocks/s, (\d+) missing, longest gap ([\d.]+), late\(12/16/24\) \d+/(\d+)/\d+')
-# Diese Zeilen bleiben auch aus der Mitte einer langen Sitzung: Pausen und die halbe Minute danach (sound_picture.rs), Bildschirme und Fenster (Bruecke), Wechsel im Menue
-# und mit F7, wann jemand ans Steuer kam oder davon weg (seat.rs), jedes Foto des Fotomodus und was das Spiel danach noch dazu rief (display.rs), woran es lag, dass die Bilder auf einmal langsam waren, und einmal je Minute, wem der Speicher gehoert
-BLEIBT, BLEIBT_HOECHSTENS = (b'sound and picture: ', b'[winmac-screen]', menue.ANFANG, menue.ICH, b' seat: ', b' photo: ', b'area="capture"', langsam.ANFANG, b'winmac_ton strom=', b' ENDE\n',
-                              speicher.POSTEN, speicher.ZIELE), 4*2**20
-# Und alles zu jedem Aussetzer, mit einem Platz fuer sich: welcher Auftrag, wo die Karte darin stand, ob es weiterging, ob eine neue Schlange kam und was nachgeholt wurde. Einer braucht rund 3 kB.
-# Dazu jeder Unsinn als Gruppenzahl (group-check.h): Ohne die Pruefung der Bruecke waere er einer geworden
-AUSSETZER, AUSSETZER_HOECHSTENS = (b'[winmac-hang]', b'[winmac-garbage]', b'[winmac-m4-slow-cb]', b'[slow-cb', b'failed: code', b'a Metal 4 GPU error', b'winmac_metal: WEITER: ', b'WINMAC_M4_NEW_QUEUE: macOS ',
-                                   b'WINMAC_M4_ERHOLUNG'), 2*2**20
-ENDE_LANG = 24*2**20    # Bytes Text, die vom Ende einer langen Sitzung bleiben: So ist ihr Log nicht groesser als vorher, als die Mitte ganz fehlte
+# Diese Zeilen bleiben auch aus der Mitte einer langen Sitzung: Pausen und die halbe Minute danach (sound_picture.rs), verlorene Auftraege, Bildschirme und Fenster (Bruecke), Wechsel im Menue
+# und mit F7, wann jemand ans Steuer kam oder davon weg (seat.rs), woran es lag, dass die Bilder auf einmal langsam waren, und einmal je Minute, wem der Speicher gehoert.
+# Und woher das Spiel nimmt, was hinter Dunst und heisser Luft steht, eine Zeile je Bildgroesse (air_whole.rs)
+BLEIBT, BLEIBT_HOECHSTENS = (b'sound and picture: ', b'[winmac-hang]', b'[winmac-m4-slow-cb]', b'[slow-cb', b'[winmac-screen]', menue.ANFANG, menue.ICH, b' seat: ', langsam.ANFANG, b'winmac_ton strom=', b' ENDE\n',
+                              speicher.POSTEN, speicher.ZIELE, b'haze and hot air '), 4*2**20
 
 # Die Tabelle, mit der die Bruecke mehrere Arten vergleicht, Strahlen zu verfolgen (tools/metal/bridge/ray-start.h, tr_table)
 VERGLEICH = re.compile(rb'\[winmac-trial\] (?:table \d+ \(([^)]*)\):|(table \d+ ends)|  ([a-z0-9+]+): dropouts (\d+) \((\d+) without an error\) in (\d+\.\d+) s and (\d+) pictures; '

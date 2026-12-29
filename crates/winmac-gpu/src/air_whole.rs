@@ -28,6 +28,9 @@ mod card;
 #[cfg(windows)]
 pub(crate) use card::{Back, whole};
 
+/// The log target: a filter that shows the Metal backend's lines, as the starter's does, shows these.
+const LOG: &str = "winmac_gpu::metal::air_whole";
+
 /// The largest picture of half the size the title makes on the console.
 const FULL: [u32; 2] = [1280, 720];
 
@@ -90,7 +93,7 @@ pub(crate) fn on() -> bool {
     *ON.get_or_init(|| {
         let on = on_by(std::env::var("WINMAC_AIR_FULL_PICTURE").ok().as_deref());
         if !on {
-            tracing::info!("WINMAC_AIR_FULL_PICTURE=0: haze and hot air take what is behind them from a picture of half the size, as the game does");
+            tracing::info!(target: LOG, "WINMAC_AIR_FULL_PICTURE=0: haze and hot air take what is behind them from a picture of half the size, as the game does");
         }
         on
     })
@@ -187,6 +190,7 @@ impl<W> State<W> {
             self.failed = self.whole.is_none().then_some(of);
             match self.whole {
                 Some(_) => tracing::info!(
+                    target: LOG,
                     "haze and hot air take what is behind them from the whole picture, {}x{}, not from {}x{} (WINMAC_AIR_FULL_PICTURE=0: as the game does)",
                     of.1[0], of.1[1], halves[1].size[0], halves[1].size[1]
                 ),

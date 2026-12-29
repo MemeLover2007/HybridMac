@@ -29,6 +29,9 @@ use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
 
 use crate::pipeline::keep_bounds::mark;
 
+/// The log target: a filter that shows the Metal backend's lines, as the starter's does, shows these.
+const LOG: &str = "winmac_gpu::metal::screen_effects";
+
 /// What can be left out, by its bit.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u8)]
@@ -138,7 +141,7 @@ fn settle() {
 pub(crate) fn announce() {
     settle();
     for e in EFFECTS.iter().filter(|&&e| off() & e as u8 != 0) {
-        tracing::info!("{}=0: the picture comes without {}", e.name(), e.words());
+        tracing::info!(target: LOG, "{}=0: the picture comes without {}", e.name(), e.words());
     }
 }
 

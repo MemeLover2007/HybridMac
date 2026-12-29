@@ -618,6 +618,22 @@ class Paket(MitLauf):
                 protokoll.protokoll_lesen(lang, kurz, str, (3000, 3000))
             self.assertEqual(kurz.read_text().count(z), 1000//len(z)+1)
 
+    def test_was_mit_der_ferne_ist(self):
+        """Ob das Spiel hinter Dunst und heisser Luft das ganze Bild findet, sagt unser Programm einmal je Bildgroesse (air_whole.rs), und welche Weichzeichner fehlen, am Anfang (screen_effects.rs).
+        Der Starter laesst Hinweise nur von den Teilen durch, die in LOG stehen. Wechselt die Groesse mitten in einer langen Sitzung, bleibt die Zeile trotzdem im Paket"""
+        durch = tuple(x[:-len('=info')]+'::' for x in umgebung.LOG.split(',') if x.endswith('=info'))
+        for name in ('air_whole.rs', 'screen_effects.rs'):
+            quelle = (HIER.parents[2]/'crates/winmac-gpu/src'/name).read_text(encoding='utf-8')
+            self.assertEqual(re.findall(r'tracing::info!\(\s*(.{12})', quelle), ['target: LOG,']*quelle.count('tracing::info!('), name)
+            self.assertTrue(re.search(r'const LOG: &str = "(.*?)";', quelle)[1].startswith(durch), name)
+        satz = re.search(r'"(haze and hot air take [^{]*)', (HIER.parents[2]/'crates/winmac-gpu/src/air_whole.rs').read_text(encoding='utf-8'))[1]
+        zeile = '2026-12-29T10:00:00.000000Z  INFO winmac_gpu::metal::air_whole: %s960x544, not from 480x272\n' % satz
+        fuell = ['2026-12-29T10:00:00.000000Z  INFO winmac_gpu::metal: number %d\n' % i for i in range(600)]
+        lang, kurz = self.w/'lang.log', self.w/'kurz.log'
+        lang.write_text(''.join([*fuell[:300], zeile, *fuell[300:]]))
+        protokoll.protokoll_lesen(lang, kurz, str, (3000, 3000))
+        self.assertIn(' MB left out here ...]\n'+zeile+'2026-', kurz.read_text())
+
     def test_bildschirme_und_fenster(self):
         """Issue 29: Das Vollbild fuellte den zweiten Bildschirm nicht, und niemand konnte sagen, welcher das war und wie gross das Fenster. Es zaehlt, was am laengsten galt"""
         eins = '1 built-in with the menu bar, 1512x982 points at 2x, 24 to 120 Hz, HDR up to 16.0 times white, 32 points of it beside the camera'

@@ -377,6 +377,44 @@ class Folder(unittest.TestCase):
         self.assertEqual(list((self.redstone/'neural').iterdir()), [])
         self.assertEqual(self.call('--make')[0], 2)
 
+    @unittest.skipUnless(CLANG and platform.machine() == 'arm64', 'needs clang++ and an Apple chip')
+    def test_engine(self):
+        """Die Bibliothek laesst sich bauen und oeffnen und sagt, warum es ohne Probe, nach einem anderen macOS oder ohne Ordner nicht geht, bevor sie Core ML etwas fragt.
+        Wer sie nicht oeffnet, hat kein Core ML."""
+        program = r'''
+#include "redstone-engine.h"
+#include <cstdio>
+#include <mach-o/dyld.h>
+#include <cstring>
+static bool there(const char *what) { for (uint32_t i = 0; i < _dyld_image_count(); i++) if (strstr(_dyld_get_image_name(i), what)) return true; return false; }
+int main(int, char **argv)
+{
+    std::string why;
+    rsengine::Engine e;
+    printf("%d", there("CoreML.framework"));
+    for (const char *library : { "", "/nowhere.dylib", (const char *)argv[1] }) { why.clear(); const bool got = e.open(library, argv[2], 1920, 1080, false, why); printf("|%d %d %s", got, bool(e), why.c_str()); }
+    printf("|%d", there("CoreML.framework"));
+}
+'''
+        neural.make(self.redstone, self.SIZE)
+        folder = self.redstone/'neural'/self.SIZE
+        mark = json.loads((folder/'redstone.json').read_text())
+        here = {n: subprocess.run(['/usr/sbin/sysctl', '-n', k], stdout=subprocess.PIPE).stdout.decode().strip() for n, k in (('chip', 'machdep.cpu.brand_string'), ('build', 'kern.osversion'))}
+        with tempfile.TemporaryDirectory() as d:
+            library, test = d+'/engine.dylib', d+'/test'
+            r = subprocess.run(['/bin/sh', str(HERE/'engine.sh'), library], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+            self.assertEqual((r.returncode, r.stdout), (0, b''))
+            r = subprocess.run([CLANG, '-arch', 'arm64', '-std=c++20', '-Wall', '-Wextra', '-Werror', '-mmacosx-version-min=15.0', '-I', str(BRIDGE), '-x', 'c++', '-', '-o', test], input=program.encode(),
+                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+            self.assertEqual(r.returncode, 0, r.stdout.decode()[:2000])
+            for tested, says in (({}, 'Setup has not tested'), ({'ok': False, **here}, 'did not pass'), ({'ok': True, 'chip': here['chip']}, 'another chip or another macOS'),
+                                 ({'ok': True, **here, 'build': '1A1'}, 'another chip or another macOS'), ({'ok': True, **here, 'chip': 'Apple M0'}, 'another chip or another macOS')):
+                (folder/'redstone.json').write_text(json.dumps(dict(mark, tested=tested)))
+                said = subprocess.run([test, library, str(folder)], stdout=subprocess.PIPE).stdout.decode().split('|')
+                self.assertEqual((said[0], said[-1]), ('0', '1'))
+                self.assertTrue(said[1].startswith('0 0 its library is not there') and said[2].startswith('0 0 its library is not there'), said)
+                self.assertTrue(said[3].startswith('0 0 ') and says in said[3], said)
+
 
 if __name__ == '__main__':
     unittest.main()

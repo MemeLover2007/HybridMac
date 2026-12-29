@@ -3,10 +3,11 @@
 // tools/macos/redstone/neural.py. This file compiles them, opens them, holds the memory their numbers go in and out by, and runs them. A picture takes two calls: first() finds
 // the way between the two pictures, with redstone-moves.h between its four models, and second() says how much of what each point gets. What lies before, between and after
 // the two calls is for the graphics chip (tools/macos/redstone/neural_text.py), which this file has nothing to do with.
-// Not for others yet: tools/macos/redstone/neural.sh includes it, as Objective-C++ with ARC.
+// tools/macos/redstone/neural.sh includes it, as Objective-C++ with ARC. For everybody else it is a library of its own (tools/macos/redstone/engine.sh), which is opened by
+// redstone-engine.h: so whoever does not use this way does not load Core ML either.
 //
 // For arm64 alone: Core ML gives the Neural Engine to no program that runs under Rosetta, there everything would run on the processor.
-// Idea and first working version: issue 73.
+// Idea and first working version: 6e656f73, issue 73.
 #pragma once
 #import <CoreML/CoreML.h>
 #import <CoreVideo/CoreVideo.h>
@@ -16,7 +17,9 @@
 #include <cstdio>
 #include <memory>
 #include <string>
+#include <sys/sysctl.h>
 #include <vector>
+#include "redstone-engine.h"
 #include "redstone-moves.h"
 
 namespace rsneural {
@@ -82,6 +85,28 @@ struct Held {
 };
 
 inline std::string text_of(NSError *e) { return e.localizedDescription.UTF8String ?: "no reason given"; }
+
+// macOS translates the models for the chip, and it has translated one of them wrongly before: it was opened and ran, but every second square of its numbers was wrong. So Setup
+// holds each model against the processor (neural.sh), and that counts for this chip and this macOS alone. Without it the way over the Neural Engine is not taken.
+inline std::string told_by(const char *name)
+{
+    char text[128] = "";
+    size_t n = sizeof text - 1;
+    return sysctlbyname(name, text, &n, nullptr, 0) ? "" : text;
+}
+inline bool proven(NSString *folder, std::string &why)
+{
+    NSData *data = [NSData dataWithContentsOfFile:[folder stringByAppendingPathComponent:@"redstone.json"]];
+    id all = data.length ? [NSJSONSerialization JSONObjectWithData:data options:0 error:nil] : nil, tested = [all isKindOfClass:NSDictionary.class] ? all[@"tested"] : nil;
+    if (![tested isKindOfClass:NSDictionary.class] || ![tested count]) { why = "Setup has not tested the models yet"; return false; }
+    if (![tested[@"ok"] isEqual:@YES]) { why = "the models did not pass Setup's test on this Mac"; return false; }
+    const std::string chip = told_by("machdep.cpu.brand_string"), build = told_by("kern.osversion");
+    if (chip.empty() || build.empty() || ![tested[@"chip"] isEqual:@(chip.c_str())] || ![tested[@"build"] isEqual:@(build.c_str())]) {
+        why = "the models were tested on another chip or another macOS";
+        return false;
+    }
+    return true;
+}
 
 class Networks {
 public:
@@ -191,3 +216,36 @@ private:
 };
 
 } // namespace rsneural
+
+#ifdef REDSTONE_ENGINE
+// The library: nothing in here throws, and every pointer it takes was checked by redstone-engine.h.
+#define RS_ENGINE_API extern "C" __attribute__((visibility("default")))
+RS_ENGINE_API int rs_engine_version(void) { return rsengine::VERSION; }
+RS_ENGINE_API void *rs_engine_open(const char *folder, unsigned w, unsigned h, int untested, char *why, size_t n)
+{
+    @autoreleasepool {
+        std::string wrong;
+        auto made = std::make_unique<rsneural::Networks>();
+        if ((untested || rsneural::proven(@(folder), wrong)) && made->open(@(folder), w, h, wrong)) return made.release();
+        snprintf(why, n, "%s", wrong.c_str());
+        return nullptr;
+    }
+}
+RS_ENGINE_API void rs_engine_close(void *it) { @autoreleasepool { delete static_cast<rsneural::Networks *>(it); } }
+RS_ENGINE_API IOSurfaceRef rs_engine_surface(void *it, int which, unsigned *w, unsigned *h)
+{
+    auto &all = *static_cast<rsneural::Networks *>(it);
+    const rsneural::Field &f = which == 0 ? all.in(rsneural::Look) : which == 1 ? all.way() : which == 2 ? all.in(rsneural::Blend) : all.out(rsneural::Blend);
+    *w = f.shape.width;
+    *h = f.shape.channels * f.shape.height;
+    return f.surface();
+}
+RS_ENGINE_API int rs_engine_run(void *it, int which, char *why, size_t n)
+{
+    std::string wrong;
+    auto &all = *static_cast<rsneural::Networks *>(it);
+    if (which ? all.second(wrong) : all.first(wrong)) return 1;
+    snprintf(why, n, "%s", wrong.c_str());
+    return 0;
+}
+#endif

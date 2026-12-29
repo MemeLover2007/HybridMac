@@ -13,11 +13,18 @@
 //! Macs ended with a hang at 99 and 100 %. Nothing gave way before that, and
 //! nothing did after the first error.
 //!
-//! **Who sees nothing of it.** In 50 sessions of players only Macs with 16 GB
-//! came past [`NEAR`]. The most of the others were 91 % (18 GB), 82 % (24 GB),
-//! 57 % (36 GB) and 45 % (48 GB). Below it nothing here changes anything. The
-//! session above was past it for about 8 of the 52 minutes before the first
-//! error, in short peaks.
+//! **Who sees nothing of it.** In 58 sessions of players only Macs with 16 GB
+//! came past [`NEAR`], in 5 of their 11, and one of these only for a moment as
+//! the world loaded. The most of the others were 74 % (18 GB, one session of
+//! three minutes), 82 % (24 GB), 54 % (32 GB), 61 % (36 GB), 45 % (48 GB) and
+//! 31 % (64 GB). Below it nothing here changes anything. In the session above it
+//! would have held for 6 of the 52 minutes before the first error, a few at a time.
+//!
+//! **What it brings.** Hardly any memory goes back to macOS: textures that go
+//! leave holes in the heaps, and a heap goes only when it is empty. In nine
+//! sessions a tenth of what went was off the device after 5 seconds and less
+//! than a third after 30. But the next textures need no new heaps then, so what
+//! is used stops growing. That puts a loss off, and it does not rule one out.
 //!
 //! **What goes**, by what it costs the picture ([`Level`]):
 //! - past [`NEAR`]: half of the textures kept in case they are shown again,
@@ -309,33 +316,36 @@ mod tests {
         assert!((60..600).contains(&near), "near for {near} s of 3100");
     }
 
-    /// Only reckoned: with what goes at once and what goes within the minute in which nearly every streamed texture is
-    /// made anew, how many seconds stand where orders were lost? 60 MiB of upload buffers, and the share of the 320 MiB
-    /// of kept textures.
+    /// Only reckoned: a tenth of what goes is off the device at once, and what is then made anew fills the holes first. About a
+    /// fifth of each rise in that session was heaps for textures. That puts the first loss off by minutes, and there are fewer.
+    /// It does not rule them out, and a rise with no textures in it would end as before.
     #[test]
-    fn what_goes_keeps_the_use_below_where_orders_were_lost() {
+    fn what_goes_puts_the_first_loss_off() {
         let play = |on: bool| {
-            let (mut guard, mut gone, mut out, mut lost) = (Guard::default(), 0u64, 0u32, 0u64);
+            let (mut guard, mut before, mut spared) = (Guard::default(), on_curve(0), 0);
+            let (mut lost, mut first) = (0, None);
             for s in 0..=3472 {
-                let used = on_curve(s) - if on { gone } else { 0 };
-                if used >= GIVES_OUT {
-                    out += 1;
+                let room = if on { 320 - kept(320, guard.level) } else { 0 };
+                spared = (spared + on_curve(s).saturating_sub(before) / 5).clamp(room / 10, room);
+                before = on_curve(s);
+                if before - spared >= GIVES_OUT {
                     lost += 1;
+                    first.get_or_insert(s);
                 }
-                let level = guard.look(&at(s, used, lost));
-                let may = 320 - kept(320, level) + if chunks(level).is_some() { 60 } else { 0 };
-                gone = if may > gone { gone + (may - gone).div_ceil(20) } else { gone - (gone - may).div_ceil(20) };
+                guard.look(&at(s, before - spared, lost));
             }
-            out
+            (lost, first.expect("the end is full with it too"))
         };
-        assert!(play(false) > 100, "{} s without it", play(false));
-        assert!(play(true) <= 5, "{} s with it", play(true));
+        let (without, with) = (play(false), play(true));
+        assert!(with.0 * 3 < without.0, "seconds past the limit: {with:?} with it, {without:?} without");
+        assert!(with.1 > without.1 + 120, "the first of them: {with:?} with it, {without:?} without");
     }
 
     #[test]
     fn a_mac_with_enough_memory_sees_nothing_of_it() {
-        // What macOS names with 18, 24, 32, 36, 48 and 64 GB, and the most a player's session took there, in thousandths.
-        for (limit, most) in [(13_312, 911), (18_227, 822), (25_600, 529), (28_774, 569), (38_298, 451), (53_043, 284)] {
+        // What macOS names with 16 GB (raised by the player), 18, 24, 32, 36, 48 and 64 GB, and the most a player's session took
+        // there, in thousandths.
+        for (limit, most) in [(13_312, 915), (13_640, 741), (18_186, 824), (25_559, 540), (28_754, 613), (38_339, 450), (53_084, 313)] {
             let mut guard = Guard::default();
             for s in 0..7200 {
                 let allocated = part(limit * MIB, most - s % 40);

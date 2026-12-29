@@ -380,6 +380,20 @@ class Folder(unittest.TestCase):
         self.assertEqual(self.call('--make')[0], 2)
 
     @unittest.skipUnless(CLANG and platform.machine() == 'arm64', 'needs clang++ and an Apple chip')
+    def test_what_the_test_refuses(self):
+        """Setups Probe sagt nein, wenn die Zahlen falsch sind, wenn es zu lange dauert und wenn in Wahrheit der Prozessor rechnet: Core ML gibt ihm ohne ein Wort, was die Neural Engine nicht kann, und
+        die Zahlen stimmen dann. Die ersten drei sind gemessen (M5 Pro, 1080p, 1440p und 4K)"""
+        faelle = ((3.3, 5.11, 2.6, ''), (3.3, 8.48, 3.4, ''), (3.3, 19.7, 6.6, ''), (24.1, 8, 3, 'the numbers are too far off'), (0.4, 40, 160, 'macOS calculates them on the processor'),
+                  (3, 12, 11, 'macOS calculates them on the processor'), (3, 41.4, 9, 'a picture takes 41 ms, and that is too long'), (float('nan'), 5, 2, 'the numbers are too far off'))
+        program = '#include "redstone-neural.h"\n#include <cmath>\nint main() {\n'+''.join('puts(rsneural::refused(%s, %s, %s).c_str());\n' % tuple('NAN' if x != x else repr(float(x)) for x in f[:3]) for f in faelle)+'}'
+        with tempfile.TemporaryDirectory() as d:
+            r = subprocess.run([CLANG, '-arch', 'arm64', '-std=c++20', '-fobjc-arc', '-Wall', '-Wextra', '-Werror', '-mmacosx-version-min=15.0', '-I', str(BRIDGE), '-x', 'objective-c++', '-', '-framework', 'CoreML',
+                                '-framework', 'CoreVideo', '-framework', 'IOSurface', '-framework', 'Foundation', '-o', d+'/test'], input=program.encode(), stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+            self.assertEqual(r.returncode, 0, r.stdout.decode()[:2000])
+            self.assertEqual(subprocess.run([d+'/test'], stdout=subprocess.PIPE).stdout.decode().split('\n')[:-1], [f[3] for f in faelle])
+        self.assertIn('refused(square, Times::at(paced.all, .5), cost)', (HERE/'neural.sh').read_text())
+
+    @unittest.skipUnless(CLANG and platform.machine() == 'arm64', 'needs clang++ and an Apple chip')
     def test_engine(self):
         """Die Bibliothek laesst sich bauen und oeffnen und sagt, warum es ohne Probe, nach einem anderen macOS oder ohne Ordner nicht geht, bevor sie Core ML etwas fragt.
         Wer sie nicht oeffnet, hat kein Core ML."""

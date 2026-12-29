@@ -108,6 +108,18 @@ inline bool proven(NSString *folder, std::string &why)
     return true;
 }
 
+// And what Setup's test makes of what it saw (neural.sh): why the title is not to use the Neural Engine on this Mac, or nothing. square: how far off the worst square of a model is (%). ms, processor: what
+// a picture takes at the pace of a title, and how long the processor worked for it. Where a chip or its macOS cannot do a model, Core ML does not refuse it: it hands it to the processor without a word, the
+// numbers are right, and the title would share its processor with two networks.
+inline std::string refused(double square, double ms, double processor)
+{
+    char text[100] = "";
+    if (!(square < 8)) return "the numbers are too far off";                    // up to 3.3 on an M5 Pro, 24 with the model that was translated wrongly
+    if (processor > 0.8 * ms) return "macOS calculates them on the processor";  // a third to half of it on an M5 Pro, where the processor only moves the pictures between the models
+    if (!(ms < 30)) snprintf(text, sizeof text, "a picture takes %.0f ms, and that is too long", ms);     // with the graphics chip's part nobody waits longer than 35 (RT_MOST)
+    return text;
+}
+
 class Networks {
 public:
     // folder: where neural.py wrote the packages of this size. The first time macOS compiles them, and they stay beside the packages as .mlmodelc. Takes a second or two: not

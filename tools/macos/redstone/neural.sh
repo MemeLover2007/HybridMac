@@ -5,7 +5,7 @@
 # REDSTONE is the folder Setup makes out of AMD's file. neural.py writes the five models of that size to REDSTONE/neural/SIZE, macOS compiles them, and both networks run on
 # made-up numbers as they would for a picture: first as fast as they go, then at the pace given. What the Neural Engine makes is held against what the processor makes of the same numbers.
 # --again: macOS compiles the models anew, as it has to after an update of itself. --processor: everything on the processor, to compare. The graphics chip gets no work; Core ML
-# only looks up its name. 0: it works here. 1: it does not, and the line says why.
+# only looks up its name. 0: it works here. 1: it does not, and the line says why: the numbers are too far off, macOS gives the models to the processor instead, or it all takes too long.
 set -e
 folder="$1"
 [ -n "$folder" ] || { echo "usage: $0 REDSTONE [--size 2560x1440] [--seconds 180] [--fps 30] [--processor] [--again] [--json]" >&2; exit 2; }
@@ -156,14 +156,15 @@ int main(int argc, char **argv)
             }
         }
         const double cost = paced.all.empty() ? 0 : (processor() - c0) / double(paced.all.size());
-        const bool good = on_processor || square < 8;                    // up to 3.3 on an M5 Pro, 24 with the model that was translated wrongly
+        const std::string no_good = on_processor ? "" : refused(square, Times::at(paced.all, .5), cost);
+        const bool good = no_good.empty();
         if (as_json) printf("{\"ok\":%s,\"ms\":%.2f,\"paced\":%.2f,\"worst\":%.2f,\"processor_ms\":%.2f,\"open_s\":%.2f,\"mb\":%.0f,\"off\":%.2f,\"why\":\"%s\"}\n", good ? "true" : "false", Times::at(fast.all, .5),
-                            Times::at(paced.all, .5), Times::at(paced.all, 1), cost, opened / 1e3, memory, square, good ? "" : "the numbers are too far off");
+                            Times::at(paced.all, .5), Times::at(paced.all, 1), cost, opened / 1e3, memory, square, no_good.c_str());
         else {
             printf("%ux%u, %s: opened in %.1f s, %.0f MB\n  one after the other: %.2f ms for a picture", w, h, on_processor ? "on the processor" : "on the Neural Engine", opened / 1e3, memory, Times::at(fast.all, .5));
             printf(", %.2f to find the way and %.2f to blend", Times::at(fast.part[0], .5), Times::at(fast.part[1], .5));
             printf("\n  %.0f in a second for %.0f s: %.2f ms, 99 of 100 within %.2f, the longest %.2f, %.2f ms of the processor for each\n", fps, seconds, Times::at(paced.all, .5), Times::at(paced.all, .99), Times::at(paced.all, 1), cost);
-            if (!on_processor) printf("  %.2f %% off what the processor makes of the same numbers, %.2f %% in the worst square (%s): %s\n", wrong, square, most, good ? "good" : "TOO FAR");
+            if (!on_processor) printf("  %.2f %% off what the processor makes of the same numbers, %.2f %% in the worst square (%s): %s\n", wrong, square, most, good ? "good" : no_good.c_str());
         }
         return good ? 0 : 1;
     }

@@ -6,7 +6,7 @@
 //
 // The report does not say which order it is about. One player's Mac wrote two within two seconds, for two orders. So only the last such order goes on looking, and no report is told twice.
 //
-// The GPU is told nothing. As long as no order is lost with a page fault, each buffer that is let go is written down, and that is all.
+// The GPU is told nothing. As long as no order is lost with a page fault, each buffer that is let go is written down, the title's and the bridge's own, and that is all.
 static void hf_sag(const char *form, ...) __attribute__((format(printf, 1, 2)));
 enum { FA_GONE = 4096, FA_SECONDS = 15, FA_ORDERS = 4 };
 struct fa_piece { u64 from, size, next; };                  // next: which submission came next when it was let go. 0: it is still there

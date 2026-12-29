@@ -20,7 +20,8 @@ typedef unsigned long long u64;
 static u64 last_serial = 99;
 // As Metal gives it out: whoever asks has it until the pool around is empty
 @interface List : NSObject { @public NSArray *all; } @end
-@implementation List - (NSArray *)allAllocations { return (__bridge id)CFAutorelease(CFBridgingRetain([all copy])); } @end
+static int removed;
+@implementation List - (void)removeAllocation:(id)a { removed++; } - (NSArray *)allAllocations { return (__bridge id)CFAutorelease(CFBridgingRetain([all copy])); } @end
 static List *residency, *m4_nursery_set;
 static os_unfair_lock residency_lock = OS_UNFAIR_LOCK_INIT, m4_nursery_lock = OS_UNFAIR_LOCK_INIT;
 static _Atomic int rounds, ends;                    // how often a thread looked for a report, and how many threads are done
@@ -30,6 +31,19 @@ OBJC
     cat "$root/tools/metal/bridge/error-reason.h" "$root/tools/metal/bridge/fault-address.h"
     cat <<'OBJC'
 @interface Buffer : NSObject <MTLBuffer> { @public u64 at, size; } @end
+// What the bridge does with memory that leaves the list: its own text, on the way without a list of its own for what is to come and go
+static os_unfair_lock pend_lock = OS_UNFAIR_LOCK_INIT;
+static NSMutableArray *pend_add, *pend_remove;
+static NSMutableSet *m4_bulk_add, *m4_bulk_rem;
+static _Atomic int m4_nursery_pending;
+static int residency_dirty;
+static int res_queue_on(void) { return 0; }
+static int m4_nursery_active(void) { return 0; }
+static void res_kick(void) { }
+static void hw_fest_weg(id a) { (void)a; }
+OBJC
+    sed -n '/^static void unresident(id<MTLAllocation> allocation)$/,/^}/p' "$bridge"
+    cat <<'OBJC'
 static _Atomic int freed;
 @implementation Buffer - (u64)gpuAddress { return at; } - (NSUInteger)length { return size; } - (void)dealloc { atomic_fetch_add(&freed, 1); } @end
 static Buffer *buffer(u64 at, u64 size) { Buffer *const b = [Buffer new]; b->at = at; b->size = size; return b; }
@@ -65,6 +79,10 @@ int main(int count, char **word)
         residency = [List new];
         m4_nursery_set = [List new];
         @autoreleasepool { residency->all = @[ @"a heap", buffer(0x100000, 0x1000) ]; m4_nursery_set->all = @[ buffer(0x200000, 0x1000) ]; }
+        unresident(residency->all[1]);
+        unresident((id)@"a heap");
+        assert(removed == 2 && fa_gone_n == 1 && fa_gone[0].from == 0x100000 && fa_gone[0].size == 0x1000 && fa_gone[0].next == 100);      // buffers only, the title's and the bridge's own
+        fa_gone_n = 0;
         for (int i = 0; i < FA_GONE + 5; i++) { last_serial = 100 + (u64)i; fa_let_go(buffer(0x1000000 + 0x1000 * (u64)i, 0x1000)); }
         report("gpuEvent-wine-old.ips", "{}\n{\"analysis\":{\"bif0_fault\":{\"level\":2,\"address\":1048577}}}", 60);
         report("gpuEvent-wine-hang.ips", "{}\n{\"analysis\":{\"restart_reason\":4,\"address\":1048577}}", 0);
@@ -102,5 +120,5 @@ OBJC
 xcrun clang -fobjc-arc -Wall -Wextra -Wno-protocol -Wno-unused-function -Wno-objc-property-implementation -Wno-objc-protocol-property-synthesis -mmacosx-version-min=26.0 -O1 -framework Foundation "$tmp/check.m" -o "$tmp/check"
 mkdir "$tmp/reports"
 "$tmp/check" "$tmp/reports"
-# Every buffer that is let go is written down, whether it lay in a heap or not. That an error with this reason gets here, and no other one, is in gpu-error.sh
-[ "$(grep -c '^        if (is_buffer) fa_let_go(object); ' "$bridge")" = 1 ]
+# One that lay in a heap is written down, too. That an error with this reason gets here, and no other one, is in gpu-error.sh
+[ "$(grep -c '^        if (is_buffer && from_heap) fa_let_go(object); ' "$bridge")" = 1 ]

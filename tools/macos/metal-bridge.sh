@@ -1539,6 +1539,7 @@ static void unresident(id<MTLAllocation> allocation)
 {
 #if defined(__MAC_26_0)
     hw_fest_weg(allocation);
+    if ([allocation conformsToProtocol:@protocol(MTLBuffer)]) fa_let_go((id<MTLBuffer>)allocation);         // fault-address.h
 #endif
     if (res_queue_on()) {
         os_unfair_lock_lock(&pend_lock);
@@ -8158,7 +8159,7 @@ static NTSTATUS release_handle(void *p)
             unresident(object);
         }
         const int is_buffer = [object conformsToProtocol:@protocol(MTLBuffer)];
-        if (is_buffer) fa_let_go(object);           // fault-address.h
+        if (is_buffer && from_heap) fa_let_go(object);          // its heap stays, so unresident does not hear of it (fault-address.h)
         if ([object conformsToProtocol:@protocol(MTLHeap)] && ((id<MTLHeap>)object).type == MTLHeapTypePlacement) {
             atomic_fetch_sub(&placed_heaps, 1);
             atomic_fetch_sub(&placed_heap_bytes, (long long)((id<MTLHeap>)object).size);

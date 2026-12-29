@@ -7,7 +7,11 @@ ausgefuehrt und danach geloescht. Unser Umwandler (tools/macos/redstone/convert.
 Anordnung, mit dem Uebersetzer spirv-cross von Khronos. Der muss genau die Fassung sein, mit der wir geprueft haben: Ein anderer schreibt anderen Text,
 und das merkt der Umwandler an seinen Pruefsummen. Dann baut Setup diesen einen aus dem Quelltext, ohne Homebrew.
 
-Alles liegt in nur-lokal/redstone. In amd/ darin bleibt, was aus AMDs Datei gebraucht wird: So macht ein Update den Rest neu, ohne Frage und ohne Netz."""
+Alles liegt in nur-lokal/redstone. In amd/ darin bleibt, was aus AMDs Datei gebraucht wird: So macht ein Update den Rest neu, ohne Frage und ohne Netz.
+
+In neural/ darin liegen die beiden Netze noch einmal fuer die Neural Engine, ein Ordner je Ausgabe und nur fuer die, die jemand haben will. Dafuer braucht es
+weder das Netz noch Xcode noch coremltools (tools/macos/redstone/neural.py). macOS uebersetzt sie fuer genau diesen Chip, und nicht jedes macOS tut das
+richtig: Darum gilt so ein Ordner nur mit einer Probe auf diesem Chip und mit dieser Baunummer von macOS. Sonst rechnet die Grafikkarte, wie immer."""
 import concurrent.futures
 import contextlib
 import json
@@ -26,6 +30,7 @@ from stuecke import Stueck
 NAME, ORDNER, MARKE = 'AMD Redstone', 'redstone', 'redstone.json'
 WERKZEUG = Path(__file__).resolve().parents[1]/'macos/redstone'
 UMWANDELN, PROBE = WERKZEUG/'convert.py', WERKZEUG/'smoke.sh'
+NEURAL, NEURAL_PROBE, NEURAL_ORDNER = WERKZEUG/'neural.py', WERKZEUG/'neural.sh', 'neural'
 SDK = 'https://raw.githubusercontent.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK/7539ae8b6568ad29ed78a753404351daf3b5cca7/'      # AMD FidelityFX SDK 2.4.0
 DLL = Stueck("AMD's frame generation file", 'd002dabff8c5e71eaa715fc99438cd4dc81230262a7897b16bc402efec3498b4', 36806928, SDK+'Kits/FidelityFX/signedbin/amd_fidelityfx_framegeneration_vk.dll')
 LIZENZ = Stueck("AMD's licence", '410f9c138e766e846acf2dc93db768198def0293a017d7e3296815b451688dbe', 65681, SDK+'docs/license.md')      # nennt diese Datei unter der MIT-Lizenz
@@ -150,6 +155,28 @@ def pruefen(o):
     return {0: 'gut', 3: 'alt'}.get(umwandler('--check', o)[0], 'kaputt')
 
 
+# ---- Neural Engine ------------------------------------------------------------------------------------------------------
+def neural_ort(o, groesse):
+    return Path(o)/NEURAL_ORDNER/groesse
+
+
+def neural_groessen(o):
+    """Fuer welche Ausgaben jemand die Netze auf der Neural Engine haben will: Die Ordner sind die Liste."""
+    n = Path(o)/NEURAL_ORDNER
+    return sorted(p.name for p in n.iterdir() if p.is_dir() and re.fullmatch(r'\d{3,5}x\d{3,5}', p.name)) if n.is_dir() else []
+
+
+def neural_stand(o, groesse, g):
+    """'gut', 'nein' (die Probe ging hier schief, mit dieser Fassung und diesem macOS) oder 'offen' (fehlt, passt nicht mehr, oder hier noch nicht geprobt).
+    `g`: was geraet.py ueber diesen Mac sagt"""
+    if lauf([sys.executable, '-E', '-s', '-B', NEURAL, '--check', o, groesse], 60).returncode:
+        return 'offen'
+    probe = lesen(neural_ort(o, groesse)).get('tested')
+    if not isinstance(probe, dict) or not g.get('build') or (probe.get('chip'), probe.get('build')) != (g.get('chip'), g['build']):
+        return 'offen'
+    return 'gut' if probe.get('ok') is True else 'nein'
+
+
 # ---- spirv-cross --------------------------------------------------------------------------------------------------------
 def uebersetzer(eigener):
     """Jedes spirv-cross, das schon auf diesem Mac liegt, das eigene von Setup zuerst"""
@@ -254,13 +281,20 @@ def eintragen(o, ergebnis):
 
 def tauschen(wird, ziel):
     """Der fertige Ordner bekommt seinen Namen. Den von vorher hat Setup selbst gemacht, und in ihm steht nichts, was nicht auch im neuen steht: Er kommt weg.
+    Nur neural/ zieht um, denn es sagt, fuer welche Ausgaben jemand die Neural Engine will. Ob es noch passt, sieht neural_stand().
     Etwas anderes unter diesem Namen fasst Setup nicht an (einrichten.py, weglegen)."""
     alt = ziel.with_name(ORDNER+'.alt')
     shutil.rmtree(alt, ignore_errors=True)
     if ziel.exists():
         os.rename(ziel, alt)
     os.rename(wird, ziel)
+    umziehen(alt, ziel)
     shutil.rmtree(alt, ignore_errors=True)
+
+
+def umziehen(alt, ziel):
+    if (alt/NEURAL_ORDNER).is_dir() and not os.path.lexists(ziel/NEURAL_ORDNER):
+        os.rename(alt/NEURAL_ORDNER, ziel/NEURAL_ORDNER)
 
 
 def aufraeumen(ziel):
@@ -268,4 +302,6 @@ def aufraeumen(ziel):
     alt = ziel.with_name(ORDNER+'.alt')
     if alt.is_dir() and not os.path.lexists(ziel):
         os.rename(alt, ziel)
+    elif ziel.is_dir():
+        umziehen(alt, ziel)
     shutil.rmtree(alt, ignore_errors=True)

@@ -135,7 +135,8 @@ are in one folder. Setup, the shader workshop and the starter find them there, a
     nativ/bridge.patch.gz           single programs you wrote by hand in Metal, as a patch for tools/macos/metal-bridge.sh
     korrekturen/korrekturen.txt     the fixes for water and fog as a finished data file, see below; then nothing is downloaded for them
     fsr4/                           an FSR 4 runtime (src and build); Setup puts a copy here if a WinMac on this Mac has one, or `amd` loads it
-    redstone/                       AMD Redstone, made by `amd`. redstone/amd is what came from AMD, the rest is converted from it
+    redstone/                       AMD Redstone, made by `amd`. redstone/amd is what came from AMD, the rest is converted from it;
+                                    redstone/neural is only there after `neural`
     original/                       files of the original WinMac you already have; Setup then does not ask to download them
 ```
 
@@ -195,6 +196,19 @@ on the graphics chip, without a window. Only then the folder gets its name, and 
 files, of our converter, and the chip that did the test. After every run and every update Setup compares them. If the converter is another one now, the
 folder is made again from `redstone/amd`, without a question and without a network. If it came from another Mac, the test runs once here. If that
 fails, everything else goes on, and Redstone is not offered until the button gets it again.
+
+### Its two networks on the Neural Engine
+
+```sh
+einrichten.py neural 2560x1440   # for pictures of this size; "off" removes it
+```
+
+Nobody has this without asking for it, and no version uses it for a picture yet. `tools/macos/redstone/neural.py` writes both networks once more as five
+models for Core ML, from `redstone/amd` and without a network, Xcode or other tools, to `redstone/neural/2560x1440` (11 MB, and what macOS makes of it).
+macOS translates them for exactly this chip, and one translation I met was wrong in every second square. So a folder counts only with a test on this chip
+and with this build of macOS: `tools/macos/redstone/neural.sh` holds what the Neural Engine makes against what the processor makes of the same numbers. The
+result stands in `redstone.json` in that folder. After an update of HybridMac or macOS, and on another Mac, the next run of Setup tests it again. If the
+test says no, the graphics chip computes all of it, as it does without this.
 
 ## FSR 4 from a WinMac on this Mac
 

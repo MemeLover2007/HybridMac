@@ -446,7 +446,7 @@ SCHRITTE = 'WINMAC_SHADER_STEPS_OFF'
 # es auch hierher, sonst sagt der Versuch nichts mehr. test_wie_am_26_dezember vergleicht die ganze Umgebung mit der von damals. WINMAC_METAL_TARGET_EVICT stand damals schon auf 1, es
 # loeste nur nichts aus. Seit Bilder gehen, deren Speicher das Spiel zurueckgab, ist 0 das, was damals geschah
 DAVOR = {'WINMAC_M4_VIS_ALIAS': '2', 'WINMAC_DRAIN_BEFORE': ABGEBEN, 'WINMAC_METAL_DIRECT_INDIRECT_COMPUTE': '1', 'WINMAC_METAL4_TBDR_OVERLAP': '1', 'WINMAC_M4_SHADOW_OVERLAP': '2',
-         SCHRITTE: 'fest,grenze,halb,licht,maske,netz,raute,spur', 'WINMAC_FSR4_WAYS': '', 'WINMAC_KEPT_MIPS_AUTO_MB': '1024',
+         SCHRITTE: 'fest,grenze,halb,licht,maske,netz,raute,spur', 'WINMAC_FSR4_WAYS': '', 'WINMAC_KEPT_MIPS_AUTO_MB': '1024', 'WINMAC_METALFX_EXPOSURE': '1',
          **dict.fromkeys(('WINMAC_METAL_ATOMIC_ROOM', 'WINMAC_HAIR_ATOMIC64', 'WINMAC_M4_HANDOFF_GATE', 'WINMAC_M4_WAKE', 'WINMAC_M4_ROW_WAIT', 'WINMAC_M4_COUNTS_CLEAR', 'WINMAC_M4_ALTE_LUECKEN', 'WINMAC_RT_FENCE_SPLIT',
                           'WINMAC_M4_MARKS_AFTER_ERROR', 'WINMAC_M4_SLOW_PASSES', 'WINMAC_SLOT_BULK', 'WINMAC_SLOT_LATE', 'WINMAC_CONSERVATIVE_RASTER', 'WINMAC_CLOUD_MOTION', 'WINMAC_METALFX_MOTION_SHARP', 'WINMAC_WATER_FLOW',
                           'WINMAC_METALFX_FG_DISPLAYS', 'WINMAC_METALFX_FG_MARKS', 'WINMAC_METALFX_FG_PACING',
@@ -510,7 +510,7 @@ NUR_FUER = {'compare': ((1009,), 'M3 and M4', lambda f: kennt(f.so, '[winmac-tri
             'let-go': ZAEHLT, 'keep-all': ZAEHLT}
 # Was Bruecke, Programm und Werkstatt von selbst tun, wenn einer der Schalter aus VERSUCHE nicht in der Umgebung steht
 VON_SELBST = {SCHRITTE: '', 'WINMAC_M4_MESH_PASSES': '0', 'WINMAC_HAIR_ATOMIC64': '0', 'WINMAC_M4_ROW_WAIT': '1', 'WINMAC_M4_COUNTS_CLEAR': '1', 'WINMAC_M4_ALTE_LUECKEN': '1', 'WINMAC_RT_FENCE_SPLIT': '1', 'WINMAC_M4_MARKS_AFTER_ERROR': '10', 'WINMAC_M4_SLOW_PASSES': '3',
-              'WINMAC_METALFX_FG_DISPLAYS': '1', 'WINMAC_METALFX_FG_MARKS': '1', 'WINMAC_METALFX_FG_PACING': '1', 'WINMAC_METALFX_MOTION_SHARP': '1',
+              'WINMAC_METALFX_FG_DISPLAYS': '1', 'WINMAC_METALFX_FG_MARKS': '1', 'WINMAC_METALFX_FG_PACING': '1', 'WINMAC_METALFX_MOTION_SHARP': '1', 'WINMAC_METALFX_EXPOSURE': '0.05',
               'WINMAC_M4_MESH_OWN_COUNT': '1', 'WINMAC_METAL_WHOLE_PRIMITIVES': '1', 'WINMAC_METAL_ATOMIC_LAYERS': '1', 'WINMAC_M4_LODBIAS': '0', 'WINMAC_SECOND_LODBIAS': '0', 'WINMAC_ANISOTROPY': '0',
               'WINMAC_METAL_ALIAS_OWN': '0', 'WINMAC_M4_RT_NIE': '0', 'WINMAC_M4_RAY_START': '0', 'WINMAC_METAL_FWD_PROGRESS': '0', 'WINMAC_M4_TURNS': '0', 'WINMAC_HAIR_ORDER': '0'}
 # Und was es nur mit Raytracing gibt: Ohne stellt ein Versuch das nicht um

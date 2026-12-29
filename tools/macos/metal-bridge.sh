@@ -9580,7 +9580,7 @@ static id<MTLTexture> mfx_out;
 static NSUInteger mfx_out_w, mfx_out_h;
 static MTLTextureUsage mfx_out_usage;
 static id<MTLTexture> mfx_exp;
-static id<MTLTexture> mfx_unit_exp;
+static id<MTLTexture> mfx_unit_exp[2];
 
 // MetalFX temporal upscaling needs a process with a valid code signature.
 // Without one the Neural Engine refuses to compile the scaler's model. After
@@ -9643,39 +9643,45 @@ static id<MTLTexture> ensure_mfx_exp(void)
     return mfx_exp;
 }
 
-// A 1x1 R16Float exposure texture holding 1.0h. MetalFX's autoExposureEnabled
-// writes an all-zero black frame whenever the HDR color input contains any
-// +Inf texel; passing a constant 1.0 exposure texture avoids that blackout.
-// WINMAC_METALFX_EXPOSURE=<0.01..100>: that constant instead. The scaler weighs bright against dark by it: at 1.0 a lit sign
-// behind moving leaves loses a good part of its light, and what is left changes from picture to picture.
-static float mfx_exposure(void)
+// The exposure MetalFX's temporal scaler is told where the title gives none. The scaler multiplies the light by it and weighs bright against dark by what
+// comes out. `found`: the title has the upscaler find the exposure (its flag for that, 0x20). Then its light is as the scene has it, by day far above one,
+// and told 1 the scaler takes a wall in the sun for glare: it loses light, a thin lit sign most of its own, and what is left changes from picture to
+// picture. 0.05 fits such light. It need not be exact: 0.02 and 0.1 come out nearly the same. Without the flag the title says that 1 is right; only then
+// does FSR 4 get this number, too. WINMAC_METALFX_EXPOSURE=<0.01..100>: that one instead, for both.
+static float mfx_exposure(int found)
 {
-    const char *e = getenv("WINMAC_METALFX_EXPOSURE");
-    char *end = NULL;
-    float v = e && e[0] ? strtof(e, &end) : 1.0f;
-    if (e && e[0] && (end == e || *end || !(v >= 0.01f && v <= 100.0f))) {
-        fprintf(stderr, "winmac_metal: WINMAC_METALFX_EXPOSURE is no number from 0.01 to 100; 1 is used\n");
-        v = 1.0f;
-    } else if (v != 1.0f) {
-        fprintf(stderr, "winmac_metal: WINMAC_METALFX_EXPOSURE: the temporal scaler is told an exposure of %g\n", (double)v);
+    static float told = -1.0f;                  // the player's; 0: none
+    if (told < 0.0f) {
+        const char *e = getenv("WINMAC_METALFX_EXPOSURE");
+        char *end = NULL;
+        told = e && e[0] ? strtof(e, &end) : 0.0f;
+        if (e && e[0] && (end == e || *end || !(told >= 0.01f && told <= 100.0f))) {
+            fprintf(stderr, "winmac_metal: WINMAC_METALFX_EXPOSURE is no number from 0.01 to 100 and does nothing\n");
+            told = 0.0f;
+        } else if (told > 0.0f) {
+            fprintf(stderr, "winmac_metal: WINMAC_METALFX_EXPOSURE: the temporal scaler is told an exposure of %g\n", (double)told);
+        }
     }
-    return v;
+    return told > 0.0f ? told : found ? 0.05f : 1.0f;
 }
-static id<MTLTexture> ensure_mfx_unit_exp(void)
+
+// That number as a 1x1 R16Float texture. MetalFX's autoExposureEnabled writes an all-zero black frame whenever the HDR color input contains any +Inf
+// texel; a texture with a number avoids that blackout.
+static id<MTLTexture> ensure_mfx_unit_exp(int found)
 {
-    if (mfx_unit_exp) return mfx_unit_exp;
+    if (mfx_unit_exp[found]) return mfx_unit_exp[found];
     MTLTextureDescriptor *d = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatR16Float
                                                                                  width:1 height:1 mipmapped:NO];
     d.storageMode = MTLStorageModeShared;
     d.hazardTrackingMode = MTLHazardTrackingModeUntracked;
     d.usage = MTLTextureUsageShaderRead;
-    mfx_unit_exp = [device newTextureWithDescriptor:d];
-    if (mfx_unit_exp) {
-        __fp16 value = (__fp16)mfx_exposure(); // 0x3c00 for 1.0
-        [mfx_unit_exp replaceRegion:MTLRegionMake2D(0, 0, 1, 1) mipmapLevel:0 withBytes:&value bytesPerRow:2];
-        make_resident(mfx_unit_exp);
+    mfx_unit_exp[found] = [device newTextureWithDescriptor:d];
+    if (mfx_unit_exp[found]) {
+        __fp16 value = (__fp16)mfx_exposure(found);
+        [mfx_unit_exp[found] replaceRegion:MTLRegionMake2D(0, 0, 1, 1) mipmapLevel:0 withBytes:&value bytesPerRow:2];
+        make_resident(mfx_unit_exp[found]);
     }
-    return mfx_unit_exp;
+    return mfx_unit_exp[found];
 }
 
 struct clear_uav_args { uint32_t v[4]; uint32_t x0, y0, w, h, slices, channels; };
@@ -17172,7 +17178,7 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
                 if (umode == 0 && depth_tex && motion_tex && [MTLFXTemporalScalerDescriptor supportsDevice:device]
                     && mfx_temporal_allowed()) {
                     int title_wants_auto = ((uflags & 0x20ull) != 0) || !exp_tex;
-                    id<MTLTexture> unit_exp = (!env_auto_exp && title_wants_auto) ? ensure_mfx_unit_exp() : nil;
+                    id<MTLTexture> unit_exp = (!env_auto_exp && title_wants_auto) ? ensure_mfx_unit_exp((uflags & 0x20ull) != 0) : nil;
                     int auto_exp = title_wants_auto && (env_auto_exp || !unit_exp);
                     int disp_mv = (uflags & 0x2ull) != 0;
                     int jit_mv = (uflags & 0x4ull) != 0;
@@ -20442,10 +20448,10 @@ static NTSTATUS submit(void *p)
                 if (umode == 0 && depth_tex && motion_tex && [MTLFXTemporalScalerDescriptor supportsDevice:device]
                     && mfx_temporal_allowed()) {
                     // Use explicit title exposure when supplied without AUTO_EXPOSURE;
-                    // otherwise default to a 1x1 unit R16Float exposure (autoExposureEnabled=NO)
+                    // otherwise default to a 1x1 R16Float exposure with a fixed number (mfx_exposure; autoExposureEnabled=NO)
                     // because MetalFX auto-exposure blacks out frames containing any +Inf texel.
                     int title_wants_auto = ((uflags & 0x20ull) != 0) || !exp_tex;
-                    id<MTLTexture> unit_exp = (!env_auto_exp && title_wants_auto) ? ensure_mfx_unit_exp() : nil;
+                    id<MTLTexture> unit_exp = (!env_auto_exp && title_wants_auto) ? ensure_mfx_unit_exp((uflags & 0x20ull) != 0) : nil;
                     int auto_exp = title_wants_auto && (env_auto_exp || !unit_exp);
                     int disp_mv = (uflags & 0x2ull) != 0;
                     int jit_mv = (uflags & 0x4ull) != 0;

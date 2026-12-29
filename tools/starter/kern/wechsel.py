@@ -140,10 +140,11 @@ def programm(pid):
 
 
 def oeffnen(app):
-    """Gerade nach dem Ende des alten haelt macOS es manchmal noch fuer offen, dann geht es beim naechsten Mal"""
+    """Gerade nach dem Ende des alten haelt macOS es manchmal noch fuer offen, dann geht es beim naechsten Mal. `open` gibt seine Umgebung an das Fenster weiter, und das an alles,
+    was es startet: Sie soll dieselbe sein wie nach einem Klick im Dock, also ohne das LC_ALL aus SYSENV"""
     for i in range(5):
         time.sleep(TAKT)
-        if not sp.run(['/usr/bin/open', str(app)], env=wache.SYSENV, stdin=sp.DEVNULL, capture_output=True, timeout=60).returncode:
+        if not sp.run(['/usr/bin/open', str(app)], env=dict(PATH=wache.SYSENV['PATH']), stdin=sp.DEVNULL, capture_output=True, timeout=60).returncode:
             return True
     return False
 

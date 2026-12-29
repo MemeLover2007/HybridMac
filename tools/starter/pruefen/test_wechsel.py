@@ -291,6 +291,13 @@ class Fremdes(Basis):
         self.p = self.starten(ort)
         self.nicht()
 
+    def test_ein_anderer_benutzer(self):
+        """Dieselbe App, auf diesem Mac von jemand anderem geoeffnet"""
+        wer = os.getuid()+1
+        with mock.patch.object(os, 'getuid', lambda: wer):
+            self.assertEqual(wechsel.app_von(self.p.pid), ())
+        self.assertTrue(wechsel.app_von(self.p.pid))
+
     def test_macos_kennt_es_anders(self):
         self.unseres = False
         self.assertFalse(self.tauschen())
@@ -526,6 +533,7 @@ class MacOS(unittest.TestCase):
 
         def run(befehl, **mehr):
             rufe.append(befehl)
+            self.assertEqual(list(mehr['env']), ['PATH'])        # mehr erbte das neue Fenster, und von ihm das Spiel
             return mock.Mock(returncode=len(rufe) < 3)
         with mock.patch.object(wechsel.sp, 'run', run), mock.patch.object(wechsel, 'TAKT', 0):
             self.assertTrue(wechsel.oeffnen(Path('/x/HybridMac.app')))

@@ -14666,6 +14666,21 @@ static void m4_dump_slow_cb_blackbox(int bb_slot, u64 serial, u64 teil_von, int 
 }
 
 #include "group-counts.h"
+// Whether the GPU is told to keep the memory of a buffer: 1 on one of the two lists, 0 on neither, -1 somebody else is at them. For the log, submit_lock held.
+static int gk_resident(u64 buffer)
+{
+    __unsafe_unretained id<MTLBuffer> b = OBJ(buffer);
+    const id<MTLAllocation> a = b.heap ? (id<MTLAllocation>)b.heap : (id<MTLAllocation>)b;
+    if (!a || !os_unfair_lock_trylock(&residency_lock)) return -1;
+    int is = residency && [residency containsAllocation:a];
+    os_unfair_lock_unlock(&residency_lock);
+    if (is || !m4_nursery_active()) return is;
+    if (!os_unfair_lock_trylock(&m4_nursery_lock)) return -1;
+    is = [m4_nursery_set containsAllocation:a];
+    os_unfair_lock_unlock(&m4_nursery_lock);
+    return is;
+}
+#include "group-check.h"
 #define HF_MEHR(bb, ring, schlange) do { gc_say(bb, a->serie, zt_schlange(schlange)); gl_say(bb, a->serie, zt_schlange(schlange)); m4_marken_offen(m4_cb_bb[bb].marken - 1, bb, a->nr, a->serie, schlange); } while (0)
 static int hd_is;                                    // hang-dump.h, which comes behind this
 static void hd_finish(void);
@@ -16224,6 +16239,7 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
         // Pre-scan stream to size scratch, TLAB (including all inline constant pushes since MTL4 has no setBytes:),
         // rect expansion scratch, and RT build scratch in one pass.
         u64 indirect = 0, scratch_bytes = clamp_head, tlab_bytes = 4096;
+        gk_begin();
         u64 rect_expands = 0, rect_scratch_bytes = 0;
         u64 rt_scratch_bytes = 0, rt_scratch_one = 0, *rt_scratch_serial_slot = NULL;
         for (u64 i = 0; i < a->words;) {
@@ -16234,6 +16250,7 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
             } else if (k == K_ARGS && l == 6) {
                 tlab_bytes += (w[i + 3] + 15ull) & ~15ull;
             } else if (k == K_INDIRECT && l == 17) {
+                if (direct_ind_c > 0) gk_see(i, w + i + 1, indirect);
                 indirect++;
                 u64 rec_bytes = (w[i + 1] == 4 || w[i + 1] == 5) ? 32 : 20;
                 scratch_bytes += ((w[i + 5] * rec_bytes + 15ull) & ~15ull) + sizeof(struct clamp_job);
@@ -16264,9 +16281,12 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
                 tlab_bytes += 192 + 48;                                  // the last for cloud-motion.h
             } else if (k == K_AMBIENT && l == 10) {
                 tlab_bytes += (sizeof(struct ambient_words) + 15ull) & ~15ull;
+            } else if (k == K_DRAIN && l == 2 && w[i + 1]) {
+                gk.will_wait = i + l;
             }
             i += l;
         }
+        gk_look();                                                      // group-check.h
 
         u64 done_serial = atomic_load_explicit(&m4_done_serial, memory_order_acquire);
         int rt_scratch_standalone = 0;
@@ -16509,7 +16529,10 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
                         if (RS_PARTS(o[8])) M4_IND_SPLIT();
                     }
                     const int row_first = ir_first(w, a->words, at, &ind_row_end);
-                    int direct = direct_ind_c > 0 && o[5] == 0 && records == 1 && o[1];
+                    int direct = direct_ind_c > 0 && o[5] == 0 && records == 1 && o[1] && !gk_looks(k);
+                    uint32_t groups[3];
+                    const int told = direct ? gk_told(at, o, k, groups) : GK_AS_IT_IS;      // group-check.h
+                    if (told == GK_LOOK) direct = 0;
                     if (direct) {
                         off = 0;
                     } else if (clamped_at && clamped_at[k]) {
@@ -16520,7 +16543,7 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
                             u64 sh = w[si], sl = (sh >> 16) & 0xffff, skind = sh & 0xffff;
                             if (sl == 0) break;
                             if (skind == K_INDIRECT && sl == 17 && w[si + 1] == 2) {
-                                int sdirect = direct_ind_c > 0 && w[si + 6] == 0 && w[si + 5] == 1;
+                                int sdirect = direct_ind_c > 0 && w[si + 6] == 0 && w[si + 5] == 1 && !gk_looks(sk);
                                 if (!clamped_at[sk] && w[si + 5] && w[si + 2] && !sdirect) { n_jobs++; jobs_end = si + sl; }
                                 sk++;
                             } else if (skind != K_DISPATCH) {
@@ -16538,7 +16561,7 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
                                 if (sl == 0) break;
                                 if (skind == K_INDIRECT && sl == 17 && w[si + 1] == 2) {
                                     const u64 *co = w + si + 1;
-                                    int sdirect = direct_ind_c > 0 && co[5] == 0 && co[4] == 1;
+                                    int sdirect = direct_ind_c > 0 && co[5] == 0 && co[4] == 1 && !gk_looks(sk);
                                     if (!clamped_at[sk] && co[4] && co[1] && !sdirect) {
                                         u64 out_off = scratch_used;
                                         scratch_used += (co[4] * 20ull + 15ull) & ~15ull;
@@ -16572,7 +16595,7 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
                             // processor (CDM) waits before fetching clamped args from `scratch`.
                             // Under m4-fence mode, isolate the CDM encoder split via m4_ind_fence across
                             // M4_COMP_STAGES so Blit/AS stay transitively ordered without triggering M4_TBDR_RESET().
-                            if (ind_limit) M4_IND_SPLIT();
+                            if (ind_limit || gk.any) M4_IND_SPLIT();
                             else if (!use_qbar && m4_ind_fence) {
                                 MTLStages prev_used = m4_c_used;
                                 [ce4 updateFence:m4_ind_fence afterEncoderStages:m4_compute_stages(prev_used ? prev_used : M4_COMP_STAGES)];
@@ -16666,12 +16689,14 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
                         }
                         m4_set_addr(m4_arg_c, 4, 2, ga);
                     }
-                    if (hd_is > 0) hd_told(at, o, &bb, prof_slot, direct ? NULL : (const uint8_t *)scratch.contents + off);
+                    if (hd_is > 0 && told != GK_NOTHING) hd_told(at, o, &bb, prof_slot, direct ? NULL : (const uint8_t *)scratch.contents + off);
                     if (direct) {
                         MTLGPUAddress ia = m4_bmeta_lookup(o[1], NULL) + o[2];
                         const uint8_t *const here = m4_bmeta_cpu(o[1]);
-                        gc_note(here ? here + o[2] : NULL, ia, o[8], o[7]);
-                        [ce4 dispatchThreadgroupsWithIndirectBuffer:ia threadsPerThreadgroup:MTLSizeMake(o[13], o[14], ind_tz)];
+                        if (told != GK_NOTHING) gc_note(here ? here + o[2] : NULL, ia, o[8], o[7]);
+                        if (told == GK_AS_IT_IS) [ce4 dispatchThreadgroupsWithIndirectBuffer:ia threadsPerThreadgroup:MTLSizeMake(o[13], o[14], ind_tz)];
+                        else if (told == GK_KNOWN && groups[0] && groups[1] && groups[2])
+                            [ce4 dispatchThreadgroups:MTLSizeMake(groups[0], groups[1], groups[2]) threadsPerThreadgroup:MTLSizeMake(o[13], o[14], ind_tz)];
                     } else {
                         MTLGPUAddress sbase = scratch_gpu ? scratch_gpu : scratch.gpuAddress;
                         if (ind_limit && o[1] && records == 1) {        // what the title's memory says, for the log
@@ -19337,6 +19362,7 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
                     const u64 since = now_ns();
                     const int through = hg_drained(m4_drain_event, dv, 5000000000ull);
                     dc_waited(now_ns() - since);        // only counts it, for a line a minute
+                    gk_waited(at + len, through, drain_bb_slot);        // what tells the program behind it how many groups to run can be looked at now (group-check.h)
                     if (through != 1 && spaet++ < 8)
                         fprintf(stderr, through ? "winmac_metal: WINMAC_DRAIN_BEFORE: the GPU has done all it got, but the signal behind it got lost with an error (the event is at %llu, it waits for %llu), %.1f s: the work goes on\n"
                                                 : "winmac_metal: WINMAC_DRAIN_BEFORE: the GPU was not through (the event is at %llu, it waits for %llu) after %.1f s: the work goes on all the same\n",
@@ -19880,6 +19906,7 @@ static NTSTATUS submit(void *p)
         // shared buffers in one pass so dispatches/draws use `setBufferOffset:`
         // instead of per-call `setBytes:`.
         u64 indirect = 0, scratch_bytes = 16, tlab_bytes = 0;
+        gk_begin();
         u64 rect_expands = 0, rect_scratch_bytes = 0;
         u64 rt_scratch_bytes = 0, rt_scratch_one = 0, *rt_scratch_serial_slot = NULL;
         for (u64 i = 0; i < a->words;) {
@@ -19890,6 +19917,7 @@ static NTSTATUS submit(void *p)
             } else if (k == K_ARGS && l == 6) {
                 tlab_bytes += (w[i + 3] + 15) & ~15ull;
             } else if (k == K_INDIRECT && l == 17) {
+                if (direct_ind_c > 0) gk_see(i, w + i + 1, indirect);
                 indirect++;
                 u64 rec_bytes = (w[i + 1] == 4 || w[i + 1] == 5) ? 32 : 20;
                 scratch_bytes += ((w[i + 5] * rec_bytes + 15) & ~15ull) + sizeof(struct clamp_job);
@@ -19902,9 +19930,12 @@ static NTSTATUS submit(void *p)
                 u64 need = (w[i + 3] + 255) & ~255ull;
                 rt_scratch_bytes += need;
                 if (need > rt_scratch_one) rt_scratch_one = need;
+            } else if (k == K_DRAIN && l == 2 && w[i + 1]) {
+                gk.will_wait = i + l;
             }
             i += l;
         }
+        gk_look();                                                      // group-check.h
         if (rt_scratch_bytes) {
             // One private buffer for the submission's builds, reused once the GPU has finished the submission before.
             static u64 rt_serial[8];
@@ -20024,7 +20055,10 @@ static NTSTATUS submit(void *p)
                 if (o[0] == 2) {
                     COMPUTE
                     const int row_first = ir_first(w, a->words, at, &ind_row_end);
-                    int direct = direct_ind_c > 0 && o[5] == 0 && records == 1 && o[1];
+                    int direct = direct_ind_c > 0 && o[5] == 0 && records == 1 && o[1] && !gk_looks(k);
+                    uint32_t groups[3];
+                    const int told = direct ? gk_told(at, o, k, groups) : GK_AS_IT_IS;      // group-check.h
+                    if (told == GK_LOOK) direct = 0;
                     if (direct) {
                         if (direct_ind_c == 2 && compute_wrote_since_enc && (ind_c_saw_barrier || (cur_cpipe && cur_cpipe != o[8]))) {
                             END_COMPUTE
@@ -20042,7 +20076,7 @@ static NTSTATUS submit(void *p)
                             if (sl == 0) break;
                             if (skind == K_INDIRECT && sl == 17 && w[si + 1] == 2) {
                                 // One the direct path takes needs no clamped copy.
-                                int sdirect = direct_ind_c > 0 && w[si + 6] == 0 && w[si + 5] == 1;
+                                int sdirect = direct_ind_c > 0 && w[si + 6] == 0 && w[si + 5] == 1 && !gk_looks(sk);
                                 if (!clamped_at[sk] && w[si + 5] && w[si + 2] && !sdirect) n_jobs++;
                                 sk++;
                             } else if (skind != K_DISPATCH) {
@@ -20060,7 +20094,7 @@ static NTSTATUS submit(void *p)
                                 if (sl == 0) break;
                                 if (skind == K_INDIRECT && sl == 17 && w[si + 1] == 2) {
                                     const u64 *co = w + si + 1;
-                                    int sdirect = direct_ind_c > 0 && co[5] == 0 && co[4] == 1;
+                                    int sdirect = direct_ind_c > 0 && co[5] == 0 && co[4] == 1 && !gk_looks(sk);
                                     if (!clamped_at[sk] && co[4] && co[1] && !sdirect) {
                                         u64 out_off = scratch_used;
                                         scratch_used += (co[4] * 20 + 15) & ~15ull;
@@ -20137,10 +20171,14 @@ static NTSTATUS submit(void *p)
                         [compute setBytes:(const void *)(uintptr_t)o[11] length:o[12] atIndex:2];
                         cur_ctlab = 0;
                     }
-                    if (direct)
-                        [compute dispatchThreadgroupsWithIndirectBuffer:OBJ(o[1]) indirectBufferOffset:o[2]
-                                                 threadsPerThreadgroup:MTLSizeMake(o[13], o[14], o[15] & 0xffffffffull)];
-                    else for (u64 r = 0; r < records; r++)
+                    if (direct) {
+                        if (told == GK_AS_IT_IS)
+                            [compute dispatchThreadgroupsWithIndirectBuffer:OBJ(o[1]) indirectBufferOffset:o[2]
+                                                     threadsPerThreadgroup:MTLSizeMake(o[13], o[14], o[15] & 0xffffffffull)];
+                        else if (told == GK_KNOWN && groups[0] && groups[1] && groups[2])
+                            [compute dispatchThreadgroups:MTLSizeMake(groups[0], groups[1], groups[2])
+                                    threadsPerThreadgroup:MTLSizeMake(o[13], o[14], o[15] & 0xffffffffull)];
+                    } else for (u64 r = 0; r < records; r++)
                         [compute dispatchThreadgroupsWithIndirectBuffer:scratch indirectBufferOffset:off + 20 * r
                                                  threadsPerThreadgroup:MTLSizeMake(o[13], o[14], o[15] & 0xffffffffull)];
                     compute_dirty = 1;
@@ -21533,7 +21571,10 @@ static NTSTATUS submit(void *p)
                 if (len != 2) { ok = 0; break; }
                 id<MTLCommandBuffer> drain_prev = commands;
                 FLUSH_PRE_MFX();
-                if (o[0] && drain_prev != commands) [drain_prev waitUntilCompleted];
+                if (o[0] && drain_prev != commands) {
+                    [drain_prev waitUntilCompleted];
+                    gk_waited(at + len, 1, -1);                         // group-check.h
+                }
                 break;
             }
             case K_RT_SIZE: {

@@ -9,7 +9,7 @@ trap 'rm -f "$tmp"/out/hang-* "$tmp/check.m" "$tmp/check" "$tmp/quick" "$tmp/sai
 
 # The places where the bridge tells it something: each once, the draws and the calls that calculate each by themselves.
 for line in 'hd_begin(a->stream, a->words);' 'if (hd_is > 0) hd_direct(at, o, &bb, prof_slot);' \
-        'if (hd_is > 0) hd_told(at, o, &bb, prof_slot, direct ? NULL : (const uint8_t \*)scratch.contents + off);' \
+        'if (hd_is > 0 && told != GK_NOTHING) hd_told(at, o, &bb, prof_slot, direct ? NULL : (const uint8_t \*)scratch.contents + off);' \
         'if (hd_is > 0) hd_told(at, o, &bb, prof_slot, (const uint8_t \*)scratch.contents + off);' \
         'hd_commit(bb_slot, hf_platz, teil_von, ' 'hd_end(bb_slot, teil_von, verloren, start, end, fb.error, prof_slot);'; do
     [ "$(grep -c "^ *$line" "$bridge")" = 1 ] || { echo "not once in the bridge: $line"; exit 1; }

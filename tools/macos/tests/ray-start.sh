@@ -548,6 +548,7 @@ static set over;                                    // what the processor has wa
 static int drains;
 static int hg_drained(Event *e, u64 v, u64 limit) { assert(v && v < 256 && e->given[v] && limit >= 1000000000ull); join(&over, &e->done[v]); drains++; return 1; }
 static void dc_waited(u64 took) { (void)took; }        // drain-cost.h
+static void gk_waited(u64 next, int through, int order) { (void)next; (void)through; (void)order; }    // group-check.h
 static void m4_commit_cb(id al, Order *o, u64 serial, int is_final, int fsr4, id scratch, id tlab, id rt, int unres, NSMutableArray *keep, int prof, int bb)
 {
     (void)al; (void)serial; (void)is_final; (void)fsr4; (void)scratch; (void)tlab; (void)rt; (void)unres; (void)keep; (void)prof; (void)bb;

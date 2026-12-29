@@ -720,6 +720,8 @@ your Mac can tell:
    several numbers at a time.
 3. Is it still there with `checks`? Then it is neither, and that helps me just as much. Send me the log either way.
 
+On an M3 or M4 only the option "M3/M4 Experimental Shader Speedup" makes the shaders this way. If a room turns red there, turn the option off: that does the same as `checks` on an M5.
+
 ### Hair, leaves and fences (`WINMAC_HAIR_ATOMIC64`, `WINMAC_HAIR_ORDER`)
 
 Here many thin layers lie over each other, and each pixel has to keep the nearest one.

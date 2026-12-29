@@ -546,8 +546,9 @@ class OhneStrahlen(tp.MitLauf):
     def test_die_knoepfe(self):
         """"Leave it on" laesst alles, wie es ist, und "Turn it off" aendert nur Raytracing. Danach fragt es nie wieder"""
         self.sitzung()
-        wahl = lambda: zustand(self.lage)['choice']
+        wahl = lambda: zustand(self.lage)['wish']       # was gespeichert ist, auch das, was auf diesem Mac gerade nicht geht
         popups.ohne_strahlen_gefragt(self.orte).touch()
+        zustand(self.lage, '--choice', '{"fsr4": "on", "frame_generation": "on", "m5_shaders": "on", "draw_distance": 1.0}', '--save')
         vorher = wahl()
         for knopf, soll in (('no', vorher), ('use', dict(vorher, raytracing='off'))):
             popups.ohne_strahlen_gefragt(self.orte).unlink()

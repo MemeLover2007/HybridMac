@@ -3980,7 +3980,7 @@ static void press_down(NSEvent *event, uint32_t bit, int pressure)
 {
     int capable = pressure && (event.associatedEventsMask & NSEventMaskPressure) != 0;
     os_unfair_lock_lock(&mouse_lock);
-    if (bit != 4u && !(mouse_held & 3u)) {
+    if ((bit & 3u) && !(mouse_held & 3u)) {
         press_pressure = 0.0;
         press_stage = 0;
         press_seen = 0;
@@ -3988,20 +3988,22 @@ static void press_down(NSEvent *event, uint32_t bit, int pressure)
     }
     mouse_held |= bit;
     mouse_pressed |= bit;
-    u64 n = bit != 4u ? ++press_downs : 0;
+    u64 n = bit & 3u ? ++press_downs : 0;
     os_unfair_lock_unlock(&mouse_lock);
     if (pressure && n && n <= 5)
         fprintf(stderr, "winmac_metal: click %llu (button %u): associatedEventsMask 0x%llx, pressure device %d\n",
             (unsigned long long)n, bit, (unsigned long long)event.associatedEventsMask, capable);
 }
 
-// The bit of a mouse button's event; 0 for the buttons at the side of a mouse, which do nothing here.
+// The bit of a mouse button's event: 8 and 16 for the two buttons at the side of a mouse, which only do something with keys
+// of one's own (WINMAC_KEY_BINDINGS); 0 for any other.
 static uint32_t mouse_bit(NSEvent *event)
 {
     NSEventType type = event.type;
     if (type == NSEventTypeLeftMouseDown || type == NSEventTypeLeftMouseUp) return 1u;
     if (type == NSEventTypeRightMouseDown || type == NSEventTypeRightMouseUp) return 2u;
-    return event.buttonNumber == 2 ? 4u : 0u;
+    NSInteger n = event.buttonNumber;
+    return n >= 2 && n <= 4 ? 1u << n : 0u;
 }
 
 // The notch of the wheel in `event`: 1 down (towards the hand), -1 up, 0 none, the same with "Natural scrolling" on or
@@ -23168,7 +23170,7 @@ static NTSTATUS structure(void *p)
 }
 
 // 23: the mouse look's input since the last call (`install_mouse_monitor_main`): relative
-// motion and the wheel's notches (down positive) summed, buttons held or pressed since (bit 0 left, 1 right, 2 middle), whether the cursor is
+// motion and the wheel's notches (down positive) summed, buttons held or pressed since (bit 0 left, 1 right, 2 middle, 3 and 4 at the side), whether the cursor is
 // captured; and the click's trackpad pressure (WINMAC_TRACKPAD_PRESSURE): its last pressure 0..1 and stage, and
 // `pressure_seen` 1 once this click had a pressure event, `pressure_capable` 1 when its mouse down came from a pressure
 // device. `ok` 0 until the window's monitor is in.

@@ -155,15 +155,20 @@ int main(void)
         assert(notches == 2);
         assert(wheel(-20, 1, 1, 1, 0, 0) == -1); // the next one, the other way
 
-        // Buttons: a press is there at the next poll even if it is over by then. The buttons at the side are nothing.
+        // Buttons: a press is there at the next poll even if it is over by then. The two at the side have bits of their own,
+        // beside the others and without a word on the click's pressure; one more is nothing.
         give(CGEventCreateMouseEvent(NULL, kCGEventLeftMouseDown, CGPointMake(5, 5), 0));
         assert(button(kCGEventLeftMouseUp, 0) == 1 && polled().buttons == 0);
         assert(button(kCGEventRightMouseDown, 1) == 2 && button(kCGEventRightMouseUp, 1) == 0);
         assert(button(kCGEventOtherMouseDown, 2) == 4);
-        for (CGMouseButton side = 3; side < 6; side++) {
-            assert(button(kCGEventOtherMouseDown, side) == 4 && button(kCGEventOtherMouseUp, side) == 4);
+        for (CGMouseButton side = 3; side < 7; side++) {
+            u64 bit = side < 5 ? 1u << side : 0;
+            assert(button(kCGEventOtherMouseDown, side) == (4 | bit) && button(kCGEventOtherMouseUp, side) == 4);
         }
-        assert(button(kCGEventOtherMouseUp, 2) == 0 && button(kCGEventOtherMouseDown, 3) == 0);
+        assert(button(kCGEventOtherMouseUp, 2) == 0 && button(kCGEventOtherMouseDown, 5) == 0);
+        const u64 clicks = press_downs;
+        assert(button(kCGEventOtherMouseDown, 4) == 16 && button(kCGEventLeftMouseDown, 0) == 17 && button(kCGEventLeftMouseUp, 0) == 16);
+        assert(button(kCGEventOtherMouseUp, 4) == 0 && press_downs == clicks + 1);
 
         // F8 gives the pointer back, but not again and again while it is held.
         key(100, 1);

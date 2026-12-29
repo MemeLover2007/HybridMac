@@ -268,6 +268,7 @@ Some switches for the graphics chip depend on which one it is. HybridMac's windo
 | `WINMAC_M4_RT_ECKEN` | `1` | `1` | not set | Whether triangles with impossible corners (no number, infinite, very far away) are repaired before they go into the structures that rays are traced through. They have no size then, and no ray hits them |
 | `WINMAC_M4_RT_NIE` | `1` | `1` | not set | Whether such a structure is built in full when the game asks to refresh it and nothing has built it yet: its memory still holds whatever lay there |
 | `WINMAC_M4_RAY_START` | not set | `6` | not set | Whether a tiny program of ours goes ahead of one that traces rays, where rays would be the first work of a pass or come right behind a barrier that empties the caches, and whether other work may go ahead of the rays in the same pass (below) |
+| `WINMAC_METAL_FWD_PROGRESS` | not set | `2` | not set | Whether Metal is told that the threads of the game's compute programs often wait for each other (below) |
 | `WINMAC_DRAIN_BEFORE` | `4fb41636:cut` | `4fb41636` | `4fb41636:cut` | Whether the processor waits for the chip each time before it works out what is out of sight (below) |
 | `WINMAC_METAL4_TBDR_OVERLAP` | `0` | `0` | `1` | What a pass that draws waits for: with all it does, or often only with its pixels (below) |
 | `WINMAC_M4_SHADOW_OVERLAP` | `2` | `2` | `2` | Whether the programs that pick what to draw next wait only for the corners of the pass ahead of them: behind shadow maps with `1`, behind others too with `2`. It does something only with a `1` in the row above, and with a list of passes where this is safe, which "Make native" makes |
@@ -405,9 +406,11 @@ many seconds, then in turn with the value below it, `beat` seconds each. `tools/
 
 ### Programs whose threads wait for each other (`WINMAC_METAL_FWD_PROGRESS`)
 
-A few of the game's compute programs have loops in which some threads wait for others, for a lock or for a number that is still to come. From macOS 27 on, Metal can be told how
-to deal with that. The original WinMac tells it for every compute program of the game, HybridMac leaves it to Metal. Both switches are only there for finding out what stops a
-graphics chip, and nobody gets them. On an older macOS they do nothing, and the log says so.
+A few of the game's compute programs have loops in which some threads wait for others, for a lock or for a number that is still to come. Many more have places where all threads of a group meet before any goes
+on. Programs of the console for groups of 64 threads run here as two halves of 32, which meet in the same way. From macOS 27 on, Metal can be told how to deal with that. The original WinMac tells it for every
+compute program of the game, on every chip. HybridMac left it to Metal at first. **M3 and M4 get the first switch now**, because an M4 Pro stood still 15 times in a pass with such a program: its threads meet at
+many places (see `WINMAC_M4_RAY_START` below, which parts that pass as well). Whether it helps nobody has shown yet, and what it costs nobody has measured. The second switch is only there for finding out what
+stops a graphics chip, and nobody gets it. On an older macOS both do nothing, and the log says so.
 
 | Switch | What it does |
 |---|---|
@@ -594,7 +597,7 @@ see whether it matters.
 | `mesh-passes` | `WINMAC_M4_MESH_PASSES=1` | **M1 and M2 only.** Draws with mesh shaders and other draws never share a pass: where one follows the other it is parted. No wait goes away | These two chips calculate mesh shaders beside the pass, and in another project some of them stood still in passes with both kinds. A guess, see the heading for this switch in section 6 | Not measured, and not on an M5: we have no M1 or M2 |
 | `counts` | `WINMAC_METAL_DIRECT_INDIRECT_COMPUTE=1` | The pass is not parted before the chip reads how many groups a program has (see above) | Every Mac does that by now, so it changes nothing. The name stays for those who still have it on | Nothing we could measure |
 | `clean` | `WINMAC_M4_VIS_ALIAS=0`, `WINMAC_METAL_DIRECT_INDIRECT_COMPUTE=1`, `WINMAC_DRAIN_BEFORE` without `:cut`, `WINMAC_METAL_BUF_HEAP_MB=256`, and with ray tracing `WINMAC_M4_RT_ECKEN=1` | No barrier empties the caches of the chip any more, the processor waits at the place above, buffers lie together in larger pieces, and broken corners of ray tracing triangles are repaired before they go into a structure | On an M4 Max the original WinMac had 29 errors of the chip in 2.8 minutes with the first switch at `1`, and none in 3.2 minutes with `0` (counted by a player there). **Nobody has played with all five together yet.** Every Mac has the second one anyway, so up to three other things change with the first. Parts of the picture may show old data, see the table for `WINMAC_M4_VIS_ALIAS` above | About 1 ms from one frame to the next, for the wait |
-| `as-before` | 35 of them, see below the table | The graphics chip gets its work as in version 2026-12-26-6: what came for it since is off, repairs too. **HDR, Anti-lag and AMD Redstone are off with it**, whatever the window says | An M4 Max dropped out far more often with version 2026-12-27 than before (the numbers stand above). If it is not calmer with this, the reason is not in what came with that version | Up to about 1 ms of the chip a frame, and 2 ms of processor time |
+| `as-before` | 36 of them, see below the table | The graphics chip gets its work as in version 2026-12-26-6: what came for it since is off, repairs too. **HDR, Anti-lag and AMD Redstone are off with it**, whatever the window says | An M4 Max dropped out far more often with version 2026-12-27 than before (the numbers stand above). If it is not calmer with this, the reason is not in what came with that version | Up to about 1 ms of the chip a frame, and 2 ms of processor time |
 | `alias` | `WINMAC_M4_VIS_ALIAS=2` on an M3 or M4, `1` on an M1 or M2 | More barriers empty the caches of the chip, as before version 2026-12-27 | If your Mac drops out more often with it, the barriers are the reason | Nothing, an M5 does that anyway |
 | `one-address` | `WINMAC_M4_VIS_ALIAS=3`, `WINMAC_METAL_ALIAS_OWN=1` | Every byte of the game has one address on the chip, and hardly any barrier has to empty its caches (see above) | M1 to M4 do that anyway. For an M5 or M6 that drops out | Nothing we could measure |
 | `tables` | `WINMAC_SLOT_BULK=0`, `WINMAC_SLOT_LATE=0` | Every draw writes the tables of the shaders itself again | Writing them in one piece came with version 2026-12-27. This takes back that one thing | About 2 ms of processor time a frame |
@@ -610,7 +613,7 @@ see whether it matters.
 `WINMAC_M4_ROW_WAIT`, `WINMAC_M4_COUNTS_CLEAR`, `WINMAC_M4_MARKS_AFTER_ERROR`, `WINMAC_M4_SLOW_PASSES`, `WINMAC_SLOT_BULK`, `WINMAC_SLOT_LATE`, `WINMAC_CONSERVATIVE_RASTER`, `WINMAC_CLOUD_MOTION`,
 `WINMAC_WATER_FLOW`, `WINMAC_METALFX_FG_DISPLAYS`, `WINMAC_METALFX_FG_MARKS`, `WINMAC_METALFX_FG_PACING`, `WINMAC_M4_MESH_OWN_COUNT`, `WINMAC_METAL_WHOLE_PRIMITIVES`,
 `WINMAC_METAL_ATOMIC_LAYERS`, `WINMAC_M4_LODBIAS`, `WINMAC_SECOND_LODBIAS`, `WINMAC_METAL_ALIAS_OWN`, `WINMAC_M4_RT_ECKEN`, `WINMAC_M4_RT_NIE`,
-`WINMAC_M4_RAY_START`, `WINMAC_M4_TURNS` and `WINMAC_HAIR_ORDER`. FSR 4 goes its usual way and not the one that was fastest on your Mac (`WINMAC_FSR4_WAYS`),
+`WINMAC_M4_RAY_START`, `WINMAC_METAL_FWD_PROGRESS`, `WINMAC_M4_TURNS` and `WINMAC_HAIR_ORDER`. FSR 4 goes its usual way and not the one that was fastest on your Mac (`WINMAC_FSR4_WAYS`),
 and "Make native" leaves out the eight steps of the optimizers that are new since (`WINMAC_SHADER_STEPS_OFF`). HDR was off by itself then, and Anti-lag and AMD Redstone did not exist. A test
 compares all of it with the starter of that version, switch for switch. Some of what is off is there to keep the chip from standing still, so **with `as-before` it may stand still more often**:
 for finding out, not for playing. The sound, the log and the menus stay as they are, and so do repairs that have no switch. One repair that has a switch stays, too: 17 programs keep their bounds checks on an M5 and

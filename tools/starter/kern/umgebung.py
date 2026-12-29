@@ -375,6 +375,10 @@ WARTEN = ABGEBEN.partition(':')[0]
 #                eingrenzen lassen, haben eines gemeinsam: Der Abschnitt fing mit etwas anderem an und verfolgte erst spaeter Strahlen, 15-mal war es der fuer den Schatten auf Haaren. In keinem, der
 #                mit Strahlen anfaengt, blieb sie stehen, obwohl jedes vierte Programm mit Strahlen in so einem laeuft. 6 trennt solche Abschnitte vor den ersten Strahlen. Es kommt nur Warten dazu,
 #                und ob es reicht, kann erst ein M3 oder M4 zeigen. M1 und M2 verfolgen bei uns keine Strahlen
+# FWD_PROGRESS   2: Metal erfaehrt, dass die Faeden der Rechenprogramme oft aufeinander warten, sodass jede Gruppe an die Reihe kommen muss (compute-tuning.h, ab macOS 27). Von selbst waehlte es auf einem
+#                M5 Pro fuer alle, die wir fragten, "selten". Programme der Konsole fuer Gruppen von 64 Faeden laufen hier als zwei Haelften zu 32, die sich ueber Schranken treffen, und eines mit vielen
+#                solchen Stellen steht in dem Abschnitt, in dem jener M4 Pro 15-mal stehen blieb. Das urspruengliche Projekt setzt es fuer jeden Chip. Bewiesen ist auch das nicht, und was es kostet,
+#                hat noch niemand gemessen. Die fertigen Shader passen mit jedem Wert
 # DRAIN_BEFORE   Dort wartet der Prozessor. Auch das ist ein Verdacht: Im urspruenglichen Projekt war es in den laengsten Sitzungen ohne Aussetzer an, von denen jemand mit einem M3 oder M4
 #                berichtete. Es laesst nichts weg und kostet auf einem M5 Pro rund 1 ms je Bild
 # TBDR_OVERLAP   1: Die Ecken eines Durchgangs warten nur auf das Rechnen davor, erst seine Pixel auf den Durchgang davor. 0: Alles wartet auf alles, so auf M1 bis M4. In einer anderen
@@ -402,6 +406,7 @@ KARTE = {
     'WINMAC_M4_RT_ECKEN':                   ('1',     '1',     None),
     'WINMAC_M4_RT_NIE':                     ('1',     '1',     None),
     'WINMAC_M4_RAY_START':                  (None,    '6',     None),
+    'WINMAC_METAL_FWD_PROGRESS':            (None,    '2',     None),
     'WINMAC_DRAIN_BEFORE':                  (ABGEBEN, WARTEN,  ABGEBEN),
     'WINMAC_METAL4_TBDR_OVERLAP':           ('0',     '0',     '1'),
     'WINMAC_M4_SHADOW_OVERLAP':             ('2',     '2',     '2'),
@@ -436,7 +441,7 @@ DAVOR = {'WINMAC_M4_VIS_ALIAS': '2', 'WINMAC_DRAIN_BEFORE': ABGEBEN, 'WINMAC_MET
                           'WINMAC_M4_MARKS_AFTER_ERROR', 'WINMAC_M4_SLOW_PASSES', 'WINMAC_SLOT_BULK', 'WINMAC_SLOT_LATE', 'WINMAC_CONSERVATIVE_RASTER', 'WINMAC_CLOUD_MOTION', 'WINMAC_WATER_FLOW',
                           'WINMAC_METALFX_FG_DISPLAYS', 'WINMAC_METALFX_FG_MARKS', 'WINMAC_METALFX_FG_PACING',
                           'WINMAC_M4_MESH_OWN_COUNT', 'WINMAC_METAL_WHOLE_PRIMITIVES', 'WINMAC_METAL_ATOMIC_LAYERS', 'WINMAC_M4_LODBIAS', 'WINMAC_SECOND_LODBIAS',
-                          'WINMAC_METAL_ALIAS_OWN', 'WINMAC_M4_RT_ECKEN', 'WINMAC_M4_RT_NIE', 'WINMAC_M4_RAY_START', 'WINMAC_M4_TURNS', 'WINMAC_HAIR_ORDER'), '0')}
+                          'WINMAC_METAL_ALIAS_OWN', 'WINMAC_M4_RT_ECKEN', 'WINMAC_M4_RT_NIE', 'WINMAC_M4_RAY_START', 'WINMAC_METAL_FWD_PROGRESS', 'WINMAC_M4_TURNS', 'WINMAC_HAIR_ORDER'), '0')}
 VERSUCHE = {
     'compare': ({'WINMAC_M4_TRIAL': '30:asis,noturns,calm+turns', 'WINMAC_M4_TRIAL_OUT': '0'},
                 'every 30 seconds the game changes between three ways to trace rays: the usual one, one with less waiting and one with every extra wait we have for it. The session log counts the dropouts of '
@@ -485,7 +490,7 @@ NUR_FUER = {'compare': ((1009,), 'M3 and M4', lambda f: kennt(f.so, '[winmac-tri
 VON_SELBST = {SCHRITTE: '', 'WINMAC_M4_MESH_PASSES': '0', 'WINMAC_HAIR_ATOMIC64': '0', 'WINMAC_M4_ROW_WAIT': '1', 'WINMAC_M4_COUNTS_CLEAR': '1', 'WINMAC_M4_MARKS_AFTER_ERROR': '10', 'WINMAC_M4_SLOW_PASSES': '3',
               'WINMAC_METALFX_FG_DISPLAYS': '1', 'WINMAC_METALFX_FG_MARKS': '1', 'WINMAC_METALFX_FG_PACING': '1',
               'WINMAC_M4_MESH_OWN_COUNT': '1', 'WINMAC_METAL_WHOLE_PRIMITIVES': '1', 'WINMAC_METAL_ATOMIC_LAYERS': '1', 'WINMAC_M4_LODBIAS': '0', 'WINMAC_SECOND_LODBIAS': '0',
-              'WINMAC_METAL_ALIAS_OWN': '0', 'WINMAC_M4_RT_NIE': '0', 'WINMAC_M4_RAY_START': '0', 'WINMAC_M4_TURNS': '0', 'WINMAC_HAIR_ORDER': '0'}
+              'WINMAC_METAL_ALIAS_OWN': '0', 'WINMAC_M4_RT_NIE': '0', 'WINMAC_M4_RAY_START': '0', 'WINMAC_METAL_FWD_PROGRESS': '0', 'WINMAC_M4_TURNS': '0', 'WINMAC_HAIR_ORDER': '0'}
 # Und was es nur mit Raytracing gibt: Ohne stellt ein Versuch das nicht um
 NUR_MIT_STRAHLEN = {'WINMAC_M4_RT_ECKEN': '0', 'WINMAC_M4_TRIAL': '', 'WINMAC_M4_TRIAL_OUT': '3'}
 

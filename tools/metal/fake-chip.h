@@ -63,7 +63,8 @@ static NSMutableArray *chip_where, *chip_what, *chip_pasts;         // the queue
 @interface Chip : NSObject { @public NSString *name; NSArray *forms; } @end
 @interface ChipFence : Chip { @public ChipPast *past; } @end
 @interface ChipEvent : Chip { @public pthread_cond_t came; uint64_t value; NSMutableDictionary *pasts; } @end
-@interface ChipTexture : Chip { @public NSUInteger wide, high, use; int tracked; MTLPixelFormat format; NSUInteger writer; NSString *wrote; NSMutableIndexSet *readers; } @end
+// `title`: the title draws to it again with every picture. So no other queue than the bridge's own may touch it, however well it waits: by then the next picture may be in it.
+@interface ChipTexture : Chip { @public NSUInteger wide, high, use; int tracked, title; MTLPixelFormat format; NSUInteger writer; NSString *wrote; NSMutableIndexSet *readers; } @end
 @interface ChipBuffer : Chip { @public void *bytes; NSUInteger size; } @end
 @interface ChipQueue : Chip { @public dispatch_queue_t runs; } @end
 @interface ChipOrder : Chip { @public ChipQueue *queue; NSMutableArray *does, *after; ChipPast *past; NSMutableIndexSet *mine; double from, to; MTLCommandBufferStatus is; } @end
@@ -212,6 +213,10 @@ static void chip_touch(ChipOrder *order, NSUInteger step, ChipPast *past, ChipTe
         [past->steps addIndex:other];
         [past->steps addIndexes:((ChipPast *)chip_pasts[other])->steps];
     };
+    if (t->title && order->queue != (id)queue) {
+        atomic_fetch_add(&chip_races, 1);
+        if (chip_said++ < 12) fprintf(stderr, "race: %s in %s of %s: the title may be drawing its next picture to that\n", what.UTF8String, order->name.UTF8String, t.description.UTF8String);
+    }
     [order->does addObject:[^{
         if (t->tracked && t->writer) follows(t->writer);
         if (t->tracked && writes) [t->readers enumerateIndexesUsingBlock:^(NSUInteger r, BOOL *stop) { follows(r); }];

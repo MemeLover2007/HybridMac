@@ -89,6 +89,7 @@ static void sizes(void)
     rs_motion = (id)chip_texture(@"motion", iw, ih, MTLPixelFormatRG16Float, all);
     fg_depth_r32f = (id)chip_texture(@"depth", iw, ih, MTLPixelFormatR32Float, all);
     fg_motion_snap = (id)chip_texture(@"motion of MetalFX", iw, ih, MTLPixelFormatRG16Float, all);
+    for (ChipTexture *t in @[ planes[0], planes[1], displays, rs_depth[0], rs_depth[1], rs_motion, fg_depth_r32f, fg_motion_snap ]) t->title = 1;
     numbers = chip_texture(@"numbers", 1, 1, MTLPixelFormatR16Float, all);
 }
 // One picture of the title: it draws to all it has, hands that over, and presents.

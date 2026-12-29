@@ -900,11 +900,11 @@ class Regeln(unittest.TestCase):
 
     def test_redstone_hinweis_vor_dem_m5(self):
         """Auf M1 bis M4 steht dabei, was am schnellsten ist: keine Zwischenbilder, sonst die von MetalFX. Auf der M5-Familie und danach nicht. Der Rat sperrt nichts und stellt nichts um"""
-        schnell = 'On your Mac the game is fastest with frame generation off'
+        schnell = 'Fastest here is frame generation off'
         for name, (_, familie, _, gb) in MACS.items():
             lage, vor = self.redstone_mac(name), bool(familie and familie < M5)
             hinweis, apple = lage.redstone_laenger(), lage.metalfx_kostet()
-            self.assertEqual((hinweis.startswith('Made for the M5. '+schnell+', then with MetalFX. For each made picture AMD Redstone takes '), apple.startswith(schnell+'. ')), (vor, vor), name)
+            self.assertEqual((hinweis.startswith('Made for the M5. '+schnell+', then MetalFX. Per picture, AMD Redstone takes '), apple.startswith(schnell+'. ')), (vor, vor), name)
             for art in ('on', 'redstone'):
                 wahl = dict(o.STANDARD, console='x' if gb >= RAM_X else 's', raytracing='off', frame_generation=art)
                 z = next(y for y in fenster.aufbauen(lage, wahl)['options'] if y['id'] == 'frame_generation')
@@ -919,8 +919,8 @@ class Regeln(unittest.TestCase):
             lage = auf(chip, familie)
             self.assertTrue(lage.redstone_laenger().endswith(' takes about %d ms longer than MetalFX (estimated).' % ms), chip)
             self.assertNotRegex(lage.metalfx_kostet(), r'\d')
-            for aus, name, mal, dann in (('1440p', '1440p', '1.6', ', then with MetalFX'), ('4k', '4K', '3.6', '')):          # die Schaetzung gilt fuer 1080p, der Faktor ist gemessen. Bei 4K gibt es MetalFX nicht
-                self.assertEqual(lage.redstone_laenger(aus), 'Made for the M5. %s%s. For each made picture AMD Redstone takes about %d ms longer than MetalFX (estimated at 1080p). '
+            for aus, name, mal, dann in (('1440p', '1440p', '1.6', ', then MetalFX'), ('4k', '4K', '3.6', '')):          # die Schaetzung gilt fuer 1080p, der Faktor ist gemessen. Bei 4K gibt es MetalFX nicht
+                self.assertEqual(lage.redstone_laenger(aus), 'Made for the M5. %s%s. Per picture, AMD Redstone takes about %d ms longer than MetalFX (estimated at 1080p). '
                                  'At %s Redstone takes about %s times as long.' % (schnell, dann, ms, name, mal))
                 self.assertEqual(o.stand('frame_generation', 'redstone', dict(o.STANDARD, output=aus, inner='1472x828'), lage),
                                  (o.UNTESTED, lage.redstone_laenger(aus)+' Nobody has played with it at this size yet.'))

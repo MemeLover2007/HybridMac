@@ -25,8 +25,9 @@ M5 = 1010      # Apple10. FSR 4 rechnet hier mit den Tensor-Befehlen, davor auf 
 VOR_M5 = ('Never run on a chip before the M5. These chips compute it in another way, and that takes the graphics chip longer than on an M5. '
           'If the game gets slower, choose Off.')
 # Frame generation auf M1 bis M4: ein Rat, die Wahl bleibt. Ohne sie rechnet die Karte nur echte Bilder
-FG_SCHNELLER = 'On your Mac the game is fastest with frame generation off%s.'
-FG_JE_BILD = 'For each made picture %s.'
+# Kurz, weil es auf der Seite "Picture" steht: Mit einer Zeile mehr muesste man sie auf vielen Fenstergroessen rollen
+FG_SCHNELLER = 'Fastest here is frame generation off%s.'
+FG_JE_BILD = 'Per picture, %s.'
 # ms je gemachtem Bild bei 1080p, AMD Redstone und Apple MetalFX, '' = dort nicht gemessen: aus den Logs von Spielern, bis 28.12.2026. Chip und Zahl der GPU-Kerne muessen stimmen
 FG_GEMESSEN = {('M2 Max', 38): ('6.3 to 6.7', '3.6 to 3.7'), ('M3 Pro', 14): ('8.9', ''), ('M3 Pro', 18): ('', '4.9'), ('M4', 10): ('9.4', ''), ('M4 Pro', 16): ('6.6', '4.5'),
                ('M4 Pro', 20): ('', '3.5'), ('M4 Max', 32): ('3.7', '2.3')}
@@ -172,7 +173,7 @@ class Lage:
         (amd, apple), dort = self._gemessen(), ' at 1080p'*(ausgabe != '1080p')
         zeit = FG_JE_BILD % ('AMD Redstone takes %s ms%s (measured%s)' % (amd, ' and MetalFX %s ms' % apple*(bool(apple) and ausgabe != '4k'), dort) if amd else
                              'AMD Redstone takes about %d ms longer than MetalFX (estimated%s)' % (mehr, dort))
-        satz = 'Made for the M5. %s %s' % (FG_SCHNELLER % (', then with MetalFX'*(ausgabe != '4k')), zeit)
+        satz = 'Made for the M5. %s %s' % (FG_SCHNELLER % (', then MetalFX'*(ausgabe != '4k')), zeit)
         return satz+' At %s Redstone takes about %s times as long.' % (o.zeigen('output', ausgabe), REDSTONE_MAL[ausgabe]) if ausgabe in REDSTONE_MAL else satz
 
     @property

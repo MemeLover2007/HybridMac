@@ -221,7 +221,7 @@ extension Click {
                      "Setup says what it loads, from whom and how big it is, and asks first.", "When it is ready, choose it on the tab Picture under Frame generation.",
                      "The game itself gets no faster. Each made picture costs graphics time and a little input delay.",
                      "It works at 1080p, 1440p and 4K. So far it was only played at 1080p, rendered at 1280 × 720. F10 switches it in the game."],
-            advice: .init(level: "no", text: "Made for the M5. On your Mac the game is fastest with frame generation off, then with MetalFX. For each made picture AMD Redstone takes about 12 ms longer than MetalFX (estimated)."),
+            advice: .init(level: "no", text: "Made for the M5. Fastest here is frame generation off, then MetalFX. Per picture, AMD Redstone takes about 12 ms longer than MetalFX (estimated)."),
             buttons: [.init(id: "get", title: "Get FSR 4 and Redstone", main: true, go: "amd"), .init(id: "no", title: "Not now")])
         for yes in [true, false] {
             (starter.page, starter.answered) = (.game, [:])

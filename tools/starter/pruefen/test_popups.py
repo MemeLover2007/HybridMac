@@ -233,7 +233,7 @@ class Redstone(unittest.TestCase):
                 self.assertEqual(rat, ('yes', 'Recommended for your %s.' % chip[6:]))
             elif familie:
                 self.assertEqual(rat[0], 'no')
-                self.assertRegex(rat[1], r'^Made for the M5\. On your Mac the game is fastest with frame generation off, then with MetalFX\. .*\d ms longer than MetalFX \(estimated\)\.$')
+                self.assertRegex(rat[1], r'^Made for the M5\. Fastest here is frame generation off, then MetalFX\. .*\d ms longer than MetalFX \(estimated\)\.$')
             else:
                 self.assertIsNone(rat, chip)
             self.assertEqual(popups.knapp(z['points']), z['points'])                  # passt ohne Rollen

@@ -9,7 +9,7 @@ trap 'rm -f "$tmp/check.m" "$tmp/check" "$tmp/said" "$tmp/want"; rmdir "$tmp"' E
     printf '%s\n' '#import <Metal/Metal.h>' '#import <QuartzCore/QuartzCore.h>' '#include <assert.h>' '#include <math.h>' '#include <stdatomic.h>' \
         'static CAMetalLayer *layer;' 'static int fits;' 'static CGSize fit_layer(void) { fits++; return CGSizeZero; }'
     # The Objective-C source is embedded in the bridge's build script.
-    sed -n '/^static _Atomic uint32_t picture_has;$/,/^}/p
+    sed -n '/^static _Atomic int picture_world;$/p; /^static _Atomic uint32_t picture_has;$/,/^}/p
         /^static int m4_present_direct_16_9_on(void)$/,/^}/p; /^static BOOL picture_fit_enabled(void)$/,/^}/p
         /^static MTLViewport picture_viewport(/,/^}/p; /^static const struct { const char \*name; int across, down; } shape_forms/,/^}/p
         /^static uint32_t picture_form_of(/,/^}/p; /^static void picture_follow(/,/^}/p' "$root/tools/macos/metal-bridge.sh"
@@ -109,14 +109,22 @@ int main(int argc, char **argv)
     const int asked = shape_asked(), direct = m4_present_direct_16_9_on();
     assert(asked == (strcmp(shape, "16x10") == 0 ? 1 : strcmp(shape, "21x9") == 0 ? 2 : 0));
     all_as_before();
-    if (!asked) {                                       // no picture brings another shape without the switch
+    if (!asked) {                                       // no picture brings another shape without the switch, whether of the world or not
+        atomic_store(&picture_world, 1);
         for (int i = 0; i < 6; i++) { picture_follow(sized(outputs[i][0], outputs[i][1]), sized(3840, 2400)); assert(picture_has == 0); }
         assert(fits == 0);
         all_as_before();
         clouds_fit();
     }
     if (asked) {
-        // The switch alone changes nothing: a picture of the title's own shape comes first, and none at all.
+        // The logo and the loading pictures come first. The title stretches them over a picture of any shape, so in 16:9 they are right: with bars, and the
+        // window's own size as without the switch.
+        for (int i = 0; i < 6; i++) { picture_follow(sized(outputs[i][0], outputs[i][1]), sized(3840, 2400)); assert(picture_has == 0 && fits == 0); }
+        all_as_before();
+        check(1920, 1200, YES, (MTLViewport){0, 60, 1920, 1080, 0, 1});
+        check(3440, 1440, YES, (MTLViewport){440, 0, 2560, 1440, 0, 1});
+        atomic_store(&picture_world, 1);
+        // The switch alone changes nothing: no picture, and one of the title's own shape.
         picture_follow(nil, nil);
         picture_follow(sized(3840, 2160), nil);
         all_as_before();
@@ -174,6 +182,18 @@ int main(int argc, char **argv)
         assert(picture_has == 0 && fits == 4);
         all_as_before();
     }
+    if (asked) {
+        // As in the title: the picture keeps its size when the world comes, and that alone gives it its shape.
+        const NSUInteger *const of = outputs[3 * asked - 3];
+        id<MTLTexture> const plane = sized(of[0], of[1]), interface = sized(3840, 2400);
+        atomic_store(&picture_world, 0);
+        picture_follow(plane, interface);
+        const int before = fits;
+        assert(picture_has == 0);
+        atomic_store(&picture_world, 1);
+        for (int i = 0; i < 2; i++) picture_follow(plane, interface);
+        assert(picture_has && picture_has == picture_form_of(of[0], of[1]) && fits == before + 1);
+    }
     // Wherever a picture of any shape is shown, it is whole, in its own proportions to a line, in the middle, and touches two edges.
     for (int i = 0; i < 6; i++) {
         const uint32_t has = picture_form_of(outputs[i][0], outputs[i][1]);
@@ -217,12 +237,18 @@ for shape in 16x10 21x9; do
     for how in "" direct; do
         # shellcheck disable=SC2086
         "$tmp/check" $how "$shape" 2> "$tmp/said" || { cat "$tmp/said" >&2; exit 1; }
-        said 3840x2160 0x0 16:9 > "$tmp/want"
+        for first in 1920x1200 2560x1600 3456x2160 2560x1080 3440x1440 3840x1600; do said $first 3840x2400 '16:9 until the world comes'; done > "$tmp/want"
+        said 3840x2160 0x0 16:9 >> "$tmp/want"
         case $shape in
-            16x10) said 1920x1200 3840x2400 8:5 2560x1600 3840x2400 8:5 3456x2160 3840x2400 8:5 3440x1440 3840x2400 16:9 1920x1080 3840x2400 16:9 ;;
-            21x9) said 3440x1440 5160x2160 43:18 2560x1080 5120x2160 64:27 3840x1600 5184x2160 12:5 1920x1200 3840x2400 16:9 ;;
+            16x10) said 1920x1200 3840x2400 8:5 2560x1600 3840x2400 8:5 3456x2160 3840x2400 8:5 3440x1440 3840x2400 16:9 1920x1080 3840x2400 16:9 \
+                1920x1200 3840x2400 '16:9 until the world comes' 1920x1200 3840x2400 8:5 ;;
+            21x9) said 3440x1440 5160x2160 43:18 2560x1080 5120x2160 64:27 3840x1600 5184x2160 12:5 1920x1200 3840x2400 16:9 \
+                2560x1080 3840x2400 '16:9 until the world comes' 2560x1080 3840x2400 64:27 ;;
         esac >> "$tmp/want"
         cmp "$tmp/want" "$tmp/said"
     done
 done
+# Everything that scales a picture up says that the world has come, with either of Metal's queues: else it would stay in 16:9 for good.
+told="$(awk '/^            case K_(TEMPORAL|SPATIAL)_UPSCALE: \{$/ { from = NR; next } from && NR < from + 13 && /^                atomic_store_explicit\(&picture_world, 1, memory_order_relaxed\);$/ { n++; from = 0 } END { print n + 0 }' "$root/tools/macos/metal-bridge.sh")"
+[ "$told $(grep -c '^            case K_[A-Z]*_UPSCALE: {$' "$root/tools/macos/metal-bridge.sh")" = "4 4" ] || { echo "$told of the 4 places that scale a picture up tell of the world" >&2; exit 1; }
 echo "Metal picture viewport tests passed"

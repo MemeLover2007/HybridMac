@@ -3689,6 +3689,9 @@ static CGFloat window_scale(void)
 }
 
 static BOOL picture_fit_enabled(void);
+// Whether a picture of the world has come yet: one that was scaled up. What the title shows before that, its maker's logo and the pictures while it loads, is
+// made for 16:9, and it stretches it over all of its picture. So until then a picture of another shape is shown in 16:9, with bars, and that is right again.
+static _Atomic int picture_world;
 // The picture is shown in 16:9, the shape of all the title's own sizes. In another one (WINMAC_TRIAL_SHAPE=16x10 or 21x9, off unless set; winmac-loader's
 // shape.rs) it is shown as wide and high as the title's picture is, for as long as that has the shape asked for. That goes by the picture and not by the
 // switch: where winmac.exe has left the shape out, all is shown as without it. 0: 16:9, else across << 16 | down.
@@ -7008,21 +7011,23 @@ static uint32_t picture_form_of(NSUInteger w, NSUInteger h)
     return (uint32_t)(w / a) << 16 | (uint32_t)(h / a);
 }
 
-// Where a shape was asked for, for every picture before it gets its place on the screen: picture_has by its size, and a line when that or the interface's
-// changes.
+// Where a shape was asked for, for every picture before it gets its place on the screen: picture_has by its size once the world is there, and a line when
+// that or the interface's size changes.
 static void picture_follow(id<MTLTexture> plane, id<MTLTexture> overlay)
 {
     if (!plane) return;
-    static NSUInteger seen[4];
+    static NSUInteger seen[5];
     static int said;
-    const NSUInteger now[4] = { plane.width, plane.height, overlay.width, overlay.height };
+    const int world = atomic_load_explicit(&picture_world, memory_order_relaxed);
+    const NSUInteger now[5] = { plane.width, plane.height, overlay.width, overlay.height, world };
     if (memcmp(seen, now, sizeof now) == 0) return;
     memcpy(seen, now, sizeof now);
-    const uint32_t is = picture_form_of(now[0], now[1]);
+    const uint32_t is = world ? picture_form_of(now[0], now[1]) : 0;
     if (atomic_exchange_explicit(&picture_has, is, memory_order_relaxed) != is) fit_layer();     // its size goes by the shape too
     if (said++ < 40)
-        fprintf(stderr, "winmac_metal: picture shape: picture %lux%lu, interface %lux%lu, shown in %d:%d\n",
-                (unsigned long)now[0], (unsigned long)now[1], (unsigned long)now[2], (unsigned long)now[3], picture_form().across, picture_form().down);
+        fprintf(stderr, "winmac_metal: picture shape: picture %lux%lu, interface %lux%lu, shown in %d:%d%s\n",
+                (unsigned long)now[0], (unsigned long)now[1], (unsigned long)now[2], (unsigned long)now[3], picture_form().across, picture_form().down,
+                world ? "" : " until the world comes");
 }
 
 static void set_picture_viewport(id<MTLRenderCommandEncoder> encoder, MTLViewport viewport)
@@ -17105,6 +17110,7 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
                 id<MTLTexture> src_tex = OBJ(o[0]);
                 id<MTLTexture> dst_tex = OBJ(o[1]);
                 if (!src_tex || !dst_tex) { ok = 0; break; }
+                atomic_store_explicit(&picture_world, 1, memory_order_relaxed);
                 int dst_rgb9e5 = (dst_tex.pixelFormat == MTLPixelFormatR32Uint);
                 id<MTLTexture> src_view = (src_tex.pixelFormat == MTLPixelFormatR32Uint)
                     ? [src_tex newTextureViewWithPixelFormat:MTLPixelFormatRGB9E5Float]
@@ -17143,6 +17149,7 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
                 id<MTLTexture> reactive_tex = o[4] ? OBJ(o[4]) : nil;
                 id<MTLTexture> dst_tex = o[5] ? OBJ(o[5]) : nil;
                 if (!color_tex || !dst_tex) { ok = 0; break; }
+                atomic_store_explicit(&picture_world, 1, memory_order_relaxed);
                 uint32_t in_w = (uint32_t)(o[6] & 0xffffffffull);
                 uint32_t in_h = (uint32_t)(o[6] >> 32);
                 uint32_t out_w = (uint32_t)(o[7] & 0xffffffffull);
@@ -20480,6 +20487,7 @@ static NTSTATUS submit(void *p)
                 id<MTLTexture> src_tex = OBJ(o[0]);
                 id<MTLTexture> dst_tex = OBJ(o[1]);
                 if (!src_tex || !dst_tex) { ok = 0; break; }
+                atomic_store_explicit(&picture_world, 1, memory_order_relaxed);
                 int dst_rgb9e5 = (dst_tex.pixelFormat == MTLPixelFormatR32Uint);
                 id<MTLTexture> src_view = (src_tex.pixelFormat == MTLPixelFormatR32Uint)
                     ? [src_tex newTextureViewWithPixelFormat:MTLPixelFormatRGB9E5Float]
@@ -20514,6 +20522,7 @@ static NTSTATUS submit(void *p)
                 id<MTLTexture> reactive_tex = o[4] ? OBJ(o[4]) : nil;
                 id<MTLTexture> dst_tex = o[5] ? OBJ(o[5]) : nil;
                 if (!color_tex || !dst_tex) { ok = 0; break; }
+                atomic_store_explicit(&picture_world, 1, memory_order_relaxed);
                 uint32_t in_w = (uint32_t)(o[6] & 0xffffffffull);
                 uint32_t in_h = (uint32_t)(o[6] >> 32);
                 uint32_t out_w = (uint32_t)(o[7] & 0xffffffffull);

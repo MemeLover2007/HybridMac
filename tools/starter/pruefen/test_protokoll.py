@@ -2329,6 +2329,11 @@ class LangeSitzung(MitLauf):
             self.spielen(roh, 5)
         self.assertGreater(len(was), 2)
         self.assertEqual([x for paar in zip(was[::2], was[1::2]) for x in paar], [x for _, n in was[1::2] for x in ((mitte.F_BARRIERFSYNC, n), (rohlog.F_PUNCHHOLE, n))])
+        p, was, ersetzen = self.w/'lauf5/Spiel.log', [], os.replace     # und am Ende die neue Datei, bevor es die beiden alten nicht mehr gibt
+        with mock.patch.object(fcntl, 'fcntl', lambda h, befehl, *mehr: (was.append((befehl, os.fstat(h.fileno()).st_size)), echt(h, befehl, *mehr))[1]), \
+                mock.patch.object(os, 'replace', lambda a, b: (was.append(('ersetzt', a.stat().st_size)), self.assertTrue(neben.exists()), ersetzen(a, b))):
+            self.assertEqual(rohlog.glaetten(p), 0)
+        self.assertEqual(was, [(mitte.F_BARRIERFSYNC, p.stat().st_size), ('ersetzt', p.stat().st_size)])
         p = self.w/'Spiel.log'
         p.write_bytes(roh)
         with contextlib.closing(mitte.Raffer(p)) as raffer, mock.patch.object(mitte, 'F_BARRIERFSYNC', -1):

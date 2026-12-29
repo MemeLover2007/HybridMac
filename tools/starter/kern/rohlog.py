@@ -95,6 +95,9 @@ def _glaetten(p):
                     teil = os.pread(fd, min(2**20, bis-ab), ab)
                     aus.write(teil)
                     ab += len(teil)
+            aus.flush()
+            with contextlib.suppress(OSError):
+                fcntl.fcntl(aus, mitte.F_BARRIERFSYNC)      # erst auf die Platte: Gleich darauf ist beides weg, woraus sie entstand
         os.replace(neu, p)
         return weg
     finally:

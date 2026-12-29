@@ -397,13 +397,14 @@ class Alle(unittest.TestCase):
             w.heim = Path(d).resolve()
             notiz = w.heim/'nur-lokal/notizen/titel.toml'
             notiz.parent.mkdir(parents=True)
-            for text, wert in ((GEHOLTE, 'auto'), (GEHOLTE+'\n[prompts]\naddress = "x"\n', 'xbox'), (GEHOLTE+'\n[prompts]\naddress = "x"\n', 'playstation'), (GEHOLTE+'\n[prompts]\naddress = "x"\n', 'keyboard')):
+            for text, wert in ((GEHOLTE, 'auto'), (GEHOLTE+'\n[prompts]\naddress = "x"\n', 'xbox'), (GEHOLTE+'\n[prompts]\naddress = "x"\n', 'playstation'), (GEHOLTE+'\n[prompts]\naddress = "x"\n', 'keyboard'),
+                               (GEHOLTE+'\n[prompts]\naddress = "x"\n\n[prompts_live]\nsearch = 1\n', 'auto')):
                 notiz.write_text(text)
                 e = u.bauen(dict(o.STANDARD, console='s', fsr4='off', button_symbols=wert), mac(ordner=w.heim))[0]
                 (w.heim/'schalter.json').write_text(json.dumps(e))
                 with mock.patch.dict(os.environ, WINMAC_WERKSTATT_SCHALTER=str(w.heim/'schalter.json')):
-                    ist.append((e.get('WINMAC_PROMPTS'), json.dumps(w.schalter_kennung(), sort_keys=True)))
-        self.assertEqual([x for x, _ in ist], [None, None, 'playstation', 'keyboard'])
+                    ist.append(([e.get('WINMAC_PROMPTS'+n) for n in ('', '_LIVE', '_FOLLOW')], json.dumps(w.schalter_kennung(), sort_keys=True)))
+        self.assertEqual([x for x, _ in ist], [[None]*3, [None, '1', None], ['playstation', '1', None], ['keyboard', '1', None], [None, None, '1']])
         self.assertEqual(len({k for _, k in ist}), 1)
 
     def test_knopfsymbole(self):
@@ -429,6 +430,14 @@ class Alle(unittest.TestCase):
                     e = u.bauen(s, lage)[0]
                     self.assertEqual((o.sperre('button_symbols', wert, s, lage), e.get('WINMAC_PROMPTS')), ('', soll))
                     self.assertEqual(e.get('WINMAC_PROMPTS_LIVE'), None if wert == 'auto' else '1')      # eine feste Wahl: Auch die erste Aenderung im laufenden Spiel ist sofort zu sehen
+                    # Automatic geht nur mit, wo auch die Symbole im Bild wechseln koennen. Mit den Notizen von vorher zeigt es wie immer, womit jemand beim Start spielt
+                    self.assertNotIn('WINMAC_PROMPTS_FOLLOW', e)
+                    p.write_text(GEHOLTE+'\n[prompts]\naddress = "x"\n\n[prompts_live]\nsearch = 1\n')
+                    e = u.bauen(s, mac(ordner=d))[0]
+                    self.assertEqual([e.get('WINMAC_PROMPTS'+n) for n in ('', '_LIVE', '_FOLLOW')], [soll, None, '1'] if wert == 'auto' else [soll, '1', None])
+                    with mock.patch.dict(u.GRUND['grund'], WINMAC_PROMPTS_FOLLOW='0'):
+                        self.assertEqual(u.bauen(s, mac(ordner=d))[0]['WINMAC_PROMPTS_FOLLOW'], '0')
+                    p.write_text(GEHOLTE+'\n[prompts]\naddress = "x"\n')
                     with mock.patch.dict(u.GRUND['grund'], WINMAC_PROMPTS_LIVE='0'):
                         self.assertEqual(u.bauen(s, lage)[0]['WINMAC_PROMPTS_LIVE'], '0')               # wer es selbst abschaltet, behaelt seinen Wert
                     self.assertFalse([n for n in u.bauen(dict(s, version='original'), lage)[0] if 'PROMPTS' in n])

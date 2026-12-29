@@ -669,7 +669,7 @@ def versuch_satz(lage, angaben):
 
 
 def knopfsymbole(wahl, lage):
-    """Welche Knoepfe die Hinweise des Spiels zeigen. Automatic: die, mit denen jemand jetzt spielt. Das Programm fragt danach nicht, es zeichnet einmal, wenn das Spiel sie laedt"""
+    """Welche Knoepfe die Hinweise des Spiels zeigen. Automatic: bis zum ersten Druck die, mit denen jemand jetzt spielt, dann immer die, die zuletzt benutzt wurden"""
     if wahl['button_symbols'] != 'auto':
         return wahl['button_symbols']
     return 'keyboard' if wahl['controller'] == 'keyboard' else 'playstation' if lage.playstation_pad else 'xbox'
@@ -715,6 +715,8 @@ def bauen(wahl, lage, lauf=None):
             e['WINMAC_PROMPTS'] = knopfsymbole(wahl, lage)
         if wahl['button_symbols'] != 'auto':        # legt jemand im laufenden Spiel zum ersten Mal etwas um, stimmen auch die Zeichen, die schon zu sehen sind
             e.setdefault('WINMAC_PROMPTS_LIVE', '1')
+        elif lage.knopfsymbole_live:                # ohne das bliebe im Bild fuer immer, was beim Laden zufaellig zuletzt benutzt war
+            e.setdefault('WINMAC_PROMPTS_FOLLOW', '1')
     if wahl['version'] == 'hybrid' and lage.ichperspektive:        # auch "aus" steht da: Sonst gaelte, was jemand einmal mit F10 gewaehlt hat
         e.update(WINMAC_FIRST_PERSON=str(int(wahl['first_person'] == 'on')), WINMAC_FIRST_PERSON_EXPLICIT='1')
     e.update(CONTROLLER[wahl['controller']], WINMAC_HOST_KEYS='1', WINMAC_MOUSE_PAD='1')     # neben dem Controller (WINMAC_ONE_PAD)

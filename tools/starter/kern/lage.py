@@ -235,6 +235,11 @@ class Lage:
         """Steht darin, wie das Spiel den Film mit seinen Knopfsymbolen findet? Auch das erst seit dem 27.12.2026"""
         return self.einmal('knopfsymbole', lambda: self._in_den_notizen('[prompts]'))
 
+    @property
+    def knopfsymbole_live(self):
+        """Steht darin auch, wo das Spiel jedes Symbol einzeln holt? Nur dann wechseln die, die schon zu sehen sind. Das erst seit dem 29.12.2026"""
+        return self.einmal('knopfsymbole_live', lambda: self._in_den_notizen('[prompts_live]'))
+
     def _in_den_notizen(self, abschnitt):
         try:
             return abschnitt in self.orte.notizen.read_text(encoding='utf-8').splitlines()

@@ -131,10 +131,10 @@ OPTIONEN = (
            (Beleg('WINMAC_INPUT_GUIDE', 'crates/winmac-hle/src/modules/gameinput_guide.rs', 'fn from_env'),)),
     Option('button_symbols', 'Button symbols', 'game',
            (Wert('auto', 'Automatic'), Wert('playstation', 'PlayStation'), Wert('nintendo', 'Nintendo'), Wert('keyboard', 'Keyboard'), Wert('xbox', 'Xbox')),
-           "What the game's own hints show. Automatic goes by what you play with when the game starts: keys for keyboard and mouse, PlayStation for a DualSense "
-           'or DualShock 4, otherwise Xbox.',
+           "What the game's own hints show. Automatic goes by what you used last: keys for keyboard and mouse, or the signs of your controller.",
            (Beleg('WINMAC_PROMPTS', 'apps/winmac/src/prompts.rs', 'fn style_from'),
-            Beleg('WINMAC_PROMPTS_LIVE', 'apps/winmac/src/prompts.rs', 'let always ='))),
+            Beleg('WINMAC_PROMPTS_LIVE', 'apps/winmac/src/prompts.rs', 'let always ='),
+            Beleg('WINMAC_PROMPTS_FOLLOW', 'apps/winmac/src/prompts.rs', 'fn hands'))),
     Option('first_person', 'First person', 'game', AN_AUS,
            "The game's own first-person view. While you play F7 switches it, and on a controller L1, R1 and the D-pad down together (LB and RB on an Xbox one).",
            (Beleg('WINMAC_FIRST_PERSON', 'apps/winmac/src/hooks.rs', 'pub fn first_person'),

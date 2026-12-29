@@ -168,12 +168,12 @@ impl Labels<'_> {
         let line = |is: Vec<Place>| {
             let names = self.names(&self.keys(false, is));
             let text = |n: usize| names[..n].join(", ") + &if n < names.len() { format!(", +{}", names.len() - n) } else { String::new() };
-            let names = (1..=names.len()).rev().map(text).find(|t| t.chars().count() <= ROOM).unwrap_or_default();
-            let mut signs = names.chars();
-            match signs.next() {
-                Some(first) => first.to_uppercase().chain(signs).collect(),
-                None => "no key".to_owned(),
+            let Some(mut names) = (1..=names.len()).rev().map(text).find(|t| t.chars().count() <= ROOM) else { return "no key".to_owned() };
+            // A word begins with a capital, and a sign stays as it is on its key.
+            if let Some(first) = names.get_mut(..1) {
+                first.make_ascii_uppercase();
             }
+            names
         };
         let of = |button| line(self.table(false, button));
         // The mouse's button first, as it is written there without keys of one's own.
@@ -295,6 +295,17 @@ impl Labels<'_> {
             if parts.is_empty() { String::new() } else { format!("In a car press {switch}: {parts}") },
             if without.is_empty() { String::new() } else { format!("Without {switch} {without}") },
         ]
+    }
+}
+
+/// What stands on a key that types `sign`, unless that would be another key's: the capital of a sharp s is an S twice, and that
+/// of a Turkish i without its dot is the I.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(super) fn capital(sign: char) -> char {
+    let mut capital = sign.to_uppercase();
+    match (capital.next(), capital.next()) {
+        (Some(one), None) if !one.is_ascii() => one,
+        _ => sign,
     }
 }
 
@@ -423,6 +434,19 @@ mod tests {
         ] {
             assert_eq!(key(text, word).as_deref(), name, "{text}: {word}");
         }
+    }
+
+    /// No key is called by another key's name.
+    #[test]
+    fn a_sign_without_a_capital_of_its_own_stays_itself() {
+        let named = [('\u{f6}', '\u{d6}'), ('\u{e9}', '\u{c9}'), ('\u{436}', '\u{416}'), ('\u{df}', '\u{df}'), ('\u{131}', '\u{131}'), ('\u{149}', '\u{149}'), ('-', '-'), ('\u{b4}', '\u{b4}')];
+        for (sign, name) in named {
+            assert_eq!(capital(sign), name, "{sign}");
+        }
+        let sharp_s = |vk| (vk == 0xBD).then(|| capital('\u{df}'));
+        let bindings = Bindings::parse("foot.jump=Minus").0;
+        let own = Labels { bindings: &bindings, classic: false, mouse: true, scan_code: &at(GERMAN), sign: &sharp_s };
+        assert_eq!(own.of_buttons(true, String::new())[0].1, "\u{df}, Return");
     }
 
     /// Whatever is put on whatever, a line has room on the page Controls and nothing breaks.

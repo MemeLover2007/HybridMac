@@ -2604,7 +2604,7 @@ mod host {
     pub(super) fn sign(vk: u8) -> Option<char> {
         // SAFETY: plain query.
         let sign = unsafe { MapVirtualKeyW(u32::from(vk), MAPVK_VK_TO_CHAR) } & 0x7FFF_FFFF;
-        char::from_u32(sign).filter(|c| !c.is_control() && !c.is_whitespace()).map(|c| c.to_uppercase().next().unwrap_or(c))
+        char::from_u32(sign).filter(|c| !c.is_control() && !c.is_whitespace()).map(super::labels::capital)
     }
 
     /// macOS port: tells Wine that `vk` was let go.

@@ -690,7 +690,7 @@ see whether it matters.
 `WINMAC_AMBIENT_OPEN`. FSR 4 goes its usual way and not the one that was fastest on your Mac (`WINMAC_FSR4_WAYS`),
 and "Make native" leaves out the eight steps of the optimizers that are new since (`WINMAC_SHADER_STEPS_OFF`). HDR was off by itself then, and Anti-lag and AMD Redstone did not exist. A test
 compares all of it with the starter of that version, switch for switch. Some of what is off is there to keep the chip from standing still, so **with `as-before` it may stand still more often**:
-for finding out, not for playing. The sound, the log and the menus stay as they are, and so do repairs that have no switch. One repair that has a switch stays, too: 17 programs keep their bounds checks on an M5 and
+for finding out, not for playing. The sound, the log and the menus stay as they are, and so do repairs that have no switch. One repair that has a switch stays, too: 20 programs keep their bounds checks on an M5 and
 later, and on an M3 or M4 with the shader speedup (`WINMAC_METAL_BOUNDS_FOR` in [macos.md](macos.md)).
 
 It holds from the next start on until the next update, also for the app, and changes no file in this folder. After an update the window and the next start say that it has ended. A new name takes the place of the one before. If a name changes nothing on your Mac, the

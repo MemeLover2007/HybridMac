@@ -12,6 +12,9 @@
 //!   an address made of numbers with a point, each time (sahib453/WinMac#842);
 //! - two that spread the light of the irradiance cache and read the record of "no probe", which lies behind the last one: green flashes
 //!   (sahib453/WinMac#494);
+//! - three next to these two, which nobody has caught at it yet: another filter of that cache and the program that mixes its light into the
+//!   picture take a record by a number from the same table and hand on what they find as light, and the copy beside the first one writes to
+//!   such a number. Known from reading them, after dark rooms turned bright red with the two above protected;
 //! - two that blur a makeup and take more steps than they have weights for: the whole face near black (sahib453/WinMac#419).
 //!
 //! `WINMAC_METAL_BOUNDS_FOR` changes the list: `0` or `off` for none, or 16-digit hashes, separated by commas, in the place of ours. Only these
@@ -23,12 +26,14 @@ use std::sync::OnceLock;
 const NAME: &str = "WINMAC_METAL_BOUNDS_FOR";
 
 /// Which programs these are, by the [`mark`] of their hash. The hash itself names a file of the title, and such names stay out of this source.
-const KNOWN: [u32; 17] = [
+const KNOWN: [u32; 20] = [
     // Particle effects: two vertex programs and eleven pixel programs.
     0xe82e_ddc3, 0x237f_3703, 0x99ff_82eb, 0x84fa_d243, 0xcc5f_0cd3, 0x8fa5_bdf4, 0xdf1d_bb5c,
     0x2906_3524, 0x9972_082b, 0x0e6f_e4a1, 0xcf8b_d98a, 0x0c50_9277, 0x4289_c8d5,
     // The irradiance cache: the spatial filter and the copy of what was shaded.
     0x42fa_1c4e, 0x093e_d945,
+    // Its other filter, the program that mixes its light in, and the other copy.
+    0x60da_3bd8, 0x741a_4068, 0x5200_2b94,
     // A makeup's blur, across and down.
     0x9d01_7d05, 0x78ae_01d8,
 ];

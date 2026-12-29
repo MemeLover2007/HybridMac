@@ -114,6 +114,12 @@ def umwandler_groessen():
     return set(ast.literal_eval(r.stdout))
 
 
+def programm_formen():
+    """Die Tabelle der Formen aus dem Programm (crates/winmac-loader/src/shape.rs): {Name: ([Ausgabe], [innen])}"""
+    zahlen = lambda t: [tuple(map(int, p)) for p in re.findall(r'\((\d+), (\d+)', t)]
+    return {n: (zahlen(a), zahlen(i)) for n, a, i in re.findall(r'name: "(\w+)",.*?outputs: \[(.*?)\],\s+renders: &\[(.*?)\],', (HIER.parents[2]/'crates/winmac-loader/src/shape.rs').read_text(encoding='utf-8'), re.S)}
+
+
 def werte(x):
     return [w.id for w in x.werte]+list(REGLER.get(x.id, ()))
 
@@ -636,23 +642,69 @@ class Bildformat(unittest.TestCase):
         return lage
 
     def test_die_tabelle(self):
-        """Jede Stufe hat in jedem Format eine Groesse, etwa in dessen Form, mit geraden Zahlen und mehr Pixeln als bei 16:9. Und aus jeder Stufe gehen dieselben Ausgaben: Darum
-        gelten alle Regeln fuer jedes Format"""
+        """Jede Stufe hat in jedem Format eine Groesse in dessen Form, nur die groesste innen gibt es allein bei 16:9. Keine ist groesser, als FSR 4 und AMD Redstone koennen, und innen
+        ist keine Hoehe ein Vielfaches von 64. Was bei 16:9 zusammen geht, geht ueberall"""
         self.assertEqual([(k, f.name) for k, f in o.FORMATE.items()], [('16x9', '16:9'), ('16x10', '16:10'), ('21x9', '21:9')])
         self.assertEqual((o.STANDARD['aspect'], [w.id for w in o.NACH_ID['aspect'].werte], [w.name for w in o.NACH_ID['aspect'].werte]), ('16x9', [*o.FORMATE], ['16:9', '16:10', '21:9']))
         eigen = o.FORMATE['16x9']
-        self.assertEqual((eigen.innen, eigen.vorgabe, {k: p for k, (_, p) in eigen.ausgabe.items()}, [n for n, _ in eigen.ausgabe.values()]), (o.INNEN, o.VORGABE_INNEN, o.AUSGABE, ['1080p', '1440p', '4K']))
+        self.assertEqual((eigen.innen, {k: p for k, (_, p) in eigen.ausgabe.items()}, [n for n, _ in eigen.ausgabe.values()]), (o.INNEN, o.AUSGABE, ['1080p', '1440p', '4K']))
         for k, f in o.FORMATE.items():
-            form = {'16x9': 16/9, '16x10': 1.6, '21x9': 64/27}[k]
-            self.assertEqual(([*f.innen], [*f.ausgabe], [*f.vorgabe]), ([*o.INNEN], [*o.AUSGABE], [*o.AUSGABE]), k)
+            form = {'16x9': 16/9, '16x10': 1.6, '21x9': 43/18}[k]
+            self.assertEqual(([*f.innen], [*f.ausgabe]), ([*o.INNEN][:None if k == '16x9' else -1], [*o.AUSGABE]), k)
             self.assertEqual([p for p in f.innen.values()], sorted(f.innen.values()), k)
-            for stufe, (b, h) in [*f.innen.items(), *((s, p) for s, (_, p) in f.ausgabe.items())]:
-                normal = o.INNEN.get(stufe) or o.AUSGABE[stufe]
-                self.assertTrue(b % 2 == h % 2 == 0 and abs(b/h/form-1) < .012, (k, stufe))
-                self.assertGreaterEqual(b*h, normal[0]*normal[1], (k, stufe))
-            for a, i in itertools.product(o.AUSGABE, o.INNEN):
-                self.assertEqual((o.paar(f.ausgabe[a][1], f.innen[i]), f.ausgabe[a][1] == f.innen[i]), (o.paar(o.AUSGABE[a], o.INNEN[i]), o.AUSGABE[a] == o.INNEN[i]), (k, a, i))
-        self.assertEqual([[o.mehr_pixel(dict(o.STANDARD, aspect=k, output=a)) for a in o.AUSGABE] for k in o.FORMATE], [[0]*3, [11]*3, [33, 34, 33]])
+            for b, h in [*f.innen.values(), *(p for _, p in f.ausgabe.values())]:
+                self.assertTrue(b % 2 == h % 2 == 0 and abs(b/h/form-1) < .01 and b <= 3840 and h <= 2160, (k, b, h))
+            for stufe, (b, h) in f.innen.items():
+                self.assertTrue(b % 16 == 0 and h % 64 and b*h >= o.INNEN[stufe][0]*o.INNEN[stufe][1], (k, stufe))
+            for a, i in itertools.product(o.AUSGABE, f.innen):
+                self.assertTrue(o.paar(f.ausgabe[a][1], f.innen[i]) or not o.paar(o.AUSGABE[a], o.INNEN[i]), (k, a, i))
+                self.assertEqual(f.ausgabe[a][1] == f.innen[i], o.AUSGABE[a] == o.INNEN[i], (k, a, i))
+        self.assertEqual([[o.mehr_pixel(dict(o.STANDARD, aspect=k, output=a)) for a in o.AUSGABE] for k in o.FORMATE], [[0]*3, [11, 11, -10], [33, 34, -26]])
+
+    def test_dieselben_wie_im_programm(self):
+        """Das Programm nimmt nur die Groessen aus seiner eigenen Tabelle (shape.rs, wanted) und sonst 16:9. Darum steht hier genau dasselbe, und was der Starter ihm nennt, geht dort"""
+        dort = programm_formen()
+        self.assertEqual({k: ([p for _, p in f.ausgabe.values()], [*f.innen.values()]) for k, f in o.FORMATE.items()}, dort)
+        lage = self.mac()
+        for k, konsole, a, i, fg in itertools.product(('16x10', '21x9'), 'xs', o.AUSGABE, [*o.INNEN, 'game'], ('off', 'on')):
+            wahl = o.angepasst(dict(o.STANDARD, aspect=k, console=konsole, output=a, inner=i, frame_generation=fg), lage)[0]
+            e, angaben = u.bauen(wahl, lage)
+            aus, innen = (tuple(map(int, e[n].split('x'))) for n in ('WINMAC_OUTPUT', 'WINMAC_RENDER_AT'))        # beide immer
+            self.assertTrue(e['WINMAC_PICTURE_ASPECT'] == k and aus in dort[k][0] and innen in dort[k][1] and all(i <= x < 3*i for x, i in zip(aus, innen)), (wahl, aus, innen))
+            self.assertEqual((angaben['skaliert'], angaben['innen'], e['WINMAC_FIDELITYFX_METALFX'], e['WINMAC_HUD_1080P'], e['WINMAC_SERIES_X_TEMPORAL']), (aus, innen, 'temporal', *[str(int(konsole == 'x'))]*2))
+
+    def test_was_es_nur_bei_16_9_gibt(self):
+        """Die groesste innere Groesse und "The game's choice" sind in den anderen Formaten grau, mit dem Grund, und es gilt die naechste Stufe. Der Wunsch bleibt: Zurueck bei 16:9 ist er
+        wieder da. Nichts davon bricht ab"""
+        lage = self.mac()
+        for k, groesste in (('16x10', '1920 × 1200'), ('21x9', '2560 × 1080')):
+            for a, i, soll in (('1440p', '2560x1440', '1920x1080'), ('4k', '2560x1440', '1920x1080'), ('1080p', '2560x1440', '1280x720'), ('1440p', 'game', '1280x720'), ('4k', 'game', '1280x720'), ('1080p', 'game', '1280x720')):
+                wunsch = dict(o.STANDARD, aspect=k, output=a, inner=i)
+                z = fenster.aufbauen(lage, wunsch)
+                [x] = [x for x in z['options'] if x['id'] == 'inner']
+                self.assertEqual((z['wish']['inner'], z['choice']['inner'], {w['id']: w['blocked'] for w in x['values'] if w['id'] in o.NUR_16_9}),
+                                 (i, soll, {'2560x1440': 'Only with 16:9. The largest here is %s.' % groesste, 'game': 'Only with 16:9. In %s HybridMac sets the size.' % o.FORMATE[k].name}))
+                self.assertTrue(all(w['rule'] for w in x['values'] if w['id'] in o.NUR_16_9))
+                self.assertEqual([w['name'] for w in x['values'] if w['id'] == '2560x1440'], ['2560 × 1440'])
+                if a != '1080p':
+                    self.assertEqual(o.angepasst(dict(wunsch, aspect='16x9'), lage)[0]['inner'], i)
+                u.bauen(wunsch, lage)           # auch wer es ungeprueft verlangte, bekaeme eine Groesse aus der Tabelle
+                self.assertTrue(fenster.groessentext(wunsch))
+            with self.assertRaisesRegex(ValueError, 'Only with 16:9. The largest'):
+                with tempfile.TemporaryDirectory() as d:
+                    (Path(d)/'nur-lokal').mkdir()
+                    (Path(d)/'nur-lokal/titel.toml').touch()
+                    starter.wuenschen(starter.parser().parse_args(['start', '--aspect', k, '--output', '1440p', '--inner', '2560x1440']), self.mac(ordner=d))
+
+    def test_ueber_1440p(self):
+        """Was bei 16:9 fuer 4K ueber 1440p geht, geht es in jedem Format. So gibt es Zwischenbilder von MetalFX ueberall mit denselben Stufen, und der Satz, warum nicht, stimmt"""
+        lage = self.mac()
+        for k in o.FORMATE:
+            for i in o.FORMATE[k].innen:
+                wahl = dict(o.STANDARD, aspect=k, output='4k', inner=i)
+                self.assertEqual((o.skaliert_auf(wahl), bool(o.sperre('frame_generation', 'on', wahl, lage))), (('1440p', False) if i in UEBER_1440P else ('4k', True)), (k, i))
+            self.assertEqual(o.sperre('frame_generation', 'on', dict(o.STANDARD, aspect=k, output='4k', inner='1920x1080'), lage),
+                             'Not at 4K with more than %d × %d: it works on the finished picture, and that would take too long there.' % o.FORMATE[k].innen['1280x720'])
 
     def test_solange_das_programm_es_nicht_kann(self):
         """So ist es heute: nirgends zu sehen, auch nicht in der Hilfe, und wer es trotzdem verlangt, erfaehrt den Grund. Hat es jemand gewaehlt und geht dann zu einem aelteren Programm
@@ -687,7 +739,7 @@ class Bildformat(unittest.TestCase):
         """Bei 16:9 ist die Umgebung Zeichen fuer Zeichen die von vorher. Sonst kommt genau ein Schalter dazu, und die Groessen sind die des Formats, mit beiden Konsolen. Alles geht durch
         dieselbe Pruefung vor dem Start"""
         lage = self.mac()
-        for konsole, a, i, fg in itertools.product('xs', o.AUSGABE, [*o.INNEN, 'game'], ('off', 'on')):
+        for konsole, a, i, fg in itertools.product('xs', o.AUSGABE, [i for i in o.INNEN if i not in o.NUR_16_9], ('off', 'on')):
             wahl = dict(o.STANDARD, console=konsole, output=a, inner=i, frame_generation=fg)
             if o.fehler(wahl, lage):
                 continue
@@ -698,9 +750,9 @@ class Bildformat(unittest.TestCase):
                 self.assertEqual((o.fehler(dort, lage), o.angepasst(dort, lage)), ([], (dort, [])))
                 e, angaben = u.bauen(dort, lage)
                 self.assertEqual({n for n in {*e, *normal} if e.get(n) != normal.get(n)}-{'WINMAC_PICTURE_ASPECT', 'WINMAC_OUTPUT', 'WINMAC_RENDER_AT', 'WINMAC_UPSCALER_MODE', 'WINMAC_TEST_SERIES_X_1440'}, set())
-                auf, innen = f.ausgabe[o.skaliert_auf(wahl)][1], f.innen.get(i)
-                self.assertEqual((e['WINMAC_PICTURE_ASPECT'], e['WINMAC_OUTPUT'], e.get('WINMAC_RENDER_AT')), (k, '%dx%d' % auf, innen and '%dx%d' % innen))
-                self.assertEqual((angaben['ausgabe'], angaben['skaliert'], angaben['innen']), (f.ausgabe[a][1], auf, innen or tuple(round(n*2/3) for n in auf)))
+                auf, innen = f.ausgabe[o.skaliert_auf(wahl)][1], f.innen[i]
+                self.assertEqual((e['WINMAC_PICTURE_ASPECT'], e['WINMAC_OUTPUT'], e['WINMAC_RENDER_AT']), (k, '%dx%d' % auf, '%dx%d' % innen))
+                self.assertEqual((angaben['ausgabe'], angaben['skaliert'], angaben['innen']), (f.ausgabe[a][1], auf, innen))
         e = u.bauen(dict(o.STANDARD, aspect='16x10'), lage)[0]
         for falsch in (dict(WINMAC_PICTURE_ASPECT='4x3'), dict(WINMAC_RENDER_AT='1280x720'), dict(WINMAC_OUTPUT='1920x1080')):
             with self.assertRaises(ValueError):
@@ -725,24 +777,27 @@ class Bildformat(unittest.TestCase):
         def zeigt(**mehr):
             return {x['id']: x for x in fenster.aufbauen(lage, dict(o.STANDARD, **mehr))['options']}
         hoch, breit = zeigt(aspect='16x10'), zeigt(aspect='21x9')
-        self.assertEqual([[w['name'] for w in x['output']['values']] for x in (zeigt(), hoch, breit)], [['1080p', '1440p', '4K'], ['1200p', '1600p', '4K'], ['1080p', '1440p', '5K']])
-        self.assertEqual([w['name'] for w in hoch['inner']['values']][3:8], ['1280 × 800', '1472 × 920', '1664 × 1040', '1920 × 1200, native', '2560 × 1600'])
-        self.assertEqual((hoch['output']['text'].count('1200p or 1600p'), breit['output']['values'][2]['text']), (1, 'Only a 5K screen shows all of it. Every frame takes longer.'))
-        self.assertIn('More pixels show more and cost time: 1920 × 1200 has 2.25 times as many as 1280 × 800, and 2560 × 1600 has 4 times as many. Its own choice', hoch['inner']['text'])
+        self.assertEqual([[w['name'] for w in x['output']['values']] for x in (zeigt(), hoch, breit)], [['1080p', '1440p', '4K'], ['1200p', '1600p', '4K'], ['1080p', '1440p', '4K']])
+        self.assertEqual([w['name'] for w in hoch['inner']['values']][3:8], ['1280 × 800', '1472 × 920', '1664 × 1040', '1920 × 1200, native', '2560 × 1440'])
+        self.assertEqual((hoch['output']['text'].count('1200p or 1600p'), [x['output']['values'][2]['text'] for x in (zeigt(), hoch, breit)]),
+                         (1, ['Only %s shows all of it. Every frame takes longer.' % x for x in ('a 4K screen', 'a screen with 3456 × 2160 pixels or more', 'a screen with 3840 × 1600 pixels or more')]))
+        self.assertIn('More pixels show more and cost time: 1920 × 1200 has 2.25 times as many as 1280 × 800. The three sizes below 1280 × 800 are', hoch['inner']['text'])
+        self.assertIn("native 4K makes it quit while it loads. Its own choice is two thirds of the output. The three sizes below 1280 × 720 are", zeigt()['inner']['text'])
         self.assertIn('960 × 600 has 44 % fewer', hoch['inner']['text'])
         self.assertIn('2560 × 1080 has 2.24 times as many as 1712 × 720', breit['inner']['text'])
-        self.assertEqual([w['blocked'] for w in hoch['inner']['values'] if w['id'] == 'game'], ['At 1200p the game chooses 1280 × 800 anyway.'])
         for k in ('16x10', '21x9'):
             for a, i, fg in itertools.product(o.AUSGABE, o.INNEN, ('off', 'on')):
                 z = fenster.aufbauen(lage, dict(o.STANDARD, aspect=k, output=a, inner=i, frame_generation=fg))
+                for x in z['options']:          # die eine, die es nur bei 16:9 gibt, heisst auch hier so
+                    x['values'] = [w for w in x['values'] if (x['id'], w['id']) != ('inner', '2560x1440')]
                 alles = json.dumps([[x for x in z['options'] if x['id'] in ('output', 'inner', 'frame_generation')], z['size'], z['notes'], fenster.groessentext(z['choice'])], ensure_ascii=False)
                 fremd = {'%d × %d' % p for p in [*o.INNEN.values(), *o.AUSGABE.values()]}-{'%d × %d' % p for p in [*o.FORMATE[k].innen.values(), *(p for _, p in o.FORMATE[k].ausgabe.values())]}
                 self.assertEqual([x for x in fremd if x in alles], [], (k, a, i))
-        self.assertEqual(fenster.groessenhinweis(dict(o.STANDARD, aspect='16x10')), 'Rendered at 1280 × 800, shown at 1920 × 1200. 11 % more pixels than 16:9, and they cost time.')
-        self.assertEqual(fenster.groessenhinweis(dict(o.STANDARD, aspect='21x9', inner='1920x1080')), 'Native: rendered and shown at 2560 × 1080, nothing is scaled up. 33 % more pixels than 16:9, and they cost time.')
-        self.assertEqual(fenster.groessenhinweis(dict(o.STANDARD, aspect='16x10', output='4k', inner='960x544')),
-                         'Rendered at 960 × 600, made 2560 × 1600 first, shown at 3840 × 2400. Softer, with 44 % fewer pixels than 1280 × 800. Faster only where the graphics chip is what holds the game back.')
-        self.assertEqual(o.zeilen(dict(o.STANDARD, aspect='21x9', output='4k'))[8:11], [('Aspect ratio', '21:9'), ('Output', '5K'), ('Rendered at', '1712 × 720')])
+        self.assertEqual(fenster.groessenhinweis(dict(o.STANDARD, aspect='16x10'), lage), 'Rendered at 1280 × 800, shown at 1920 × 1200. 11 % more pixels than 16:9, and they cost time.')
+        self.assertEqual(fenster.groessenhinweis(dict(o.STANDARD, aspect='21x9', inner='1920x1080'), lage), 'Native: rendered and shown at 2560 × 1080, nothing is scaled up. 33 % more pixels than 16:9, and they cost time.')
+        self.assertEqual(fenster.groessenhinweis(dict(o.STANDARD, aspect='16x10', output='4k', inner='960x544'), lage),
+                         'Rendered at 960 × 600, made 2560 × 1600 first, shown at 3456 × 2160. Softer, with 44 % fewer pixels than 1280 × 800. Faster only where the graphics chip is what holds the game back.')
+        self.assertEqual(o.zeilen(dict(o.STANDARD, aspect='21x9', output='4k'))[8:11], [('Aspect ratio', '21:9'), ('Output', '4K'), ('Rendered at', '1712 × 720')])
 
     def test_was_nur_bei_16_9_stimmt(self):
         """Keine gemessene Zahl von 16:9 und kein "Tested" steht bei einem anderen Format"""
@@ -834,7 +889,7 @@ class Bildformat(unittest.TestCase):
         lage, wahl = self.mac(), dict(o.STANDARD, aspect='21x9', output='4k')
         lage.orte.da = True
         lage.merker['groessen'] = 'Not with this program.'
-        self.assertIn(', 5K, 1712 × 720, ', next(z for z in fenster.aufbauen(lage, wahl)['notes'] if z.startswith('Not everything you chose is possible here yet: ')))
+        self.assertIn(', 4K, 1712 × 720, ', next(z for z in fenster.aufbauen(lage, wahl)['notes'] if z.startswith('Not everything you chose is possible here yet: ')))
         m4 = self.mac('M4 Max 48')
         with mock.patch.object(Lage, '_gemessen', return_value=('', '4.1')):
             self.assertEqual(['MetalFX takes 4.1 ms (measured%s)' % wo in o.stand('frame_generation', 'on', dict(o.STANDARD, aspect=k, frame_generation='on'), m4)[1]

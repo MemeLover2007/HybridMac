@@ -20,20 +20,22 @@ class Format(NamedTuple):
     Format wechselt, behaelt seine Wahl, und eine Fassung von frueher kann sie noch lesen."""
     name: str           # so heisst es im Fenster
     ausgabe: dict       # Stufe -> (Name, Pixel)
-    innen: dict         # Stufe -> Pixel, vom kleinsten Bild zum groessten
-    vorgabe: dict       # Stufe der Ausgabe -> Stufe der inneren Groesse, solange niemand eine andere waehlt. Bei 4K die billigste, die in einem Schritt geht
+    innen: dict         # Stufe -> Pixel, vom kleinsten Bild zum groessten. Die groesste gibt es nur bei 16:9 (NUR_16_9)
 
 
 INNEN = {'%dx%d' % p: p for p in ((960, 544), (992, 560), (1120, 624), (1280, 720), (1472, 828), (1664, 936), (1920, 1080), (2560, 1440))}      # dieselbe Liste wie in hooks.rs, render_at
-VORGABE_INNEN = {'1080p': '1280x720', '1440p': '1472x828', '4k': '1472x828'}
-# Hier steht jede Groesse, und nur hier. Was ein Mensch liest und was das Programm bekommt, kommt alles daraus. Die von 16:10 und 21:9 sind vorlaeufig: Noch kein Programm nimmt sie
-# (orte.py, ohne_bildformat). Aendern darf man sie frei, solange aus jeder Stufe dieselben Ausgaben gehen wie bei 16:9 (paar)
+VORGABE_INNEN = {'1080p': '1280x720', '1440p': '1472x828', '4k': '1472x828'}      # Stufe der Ausgabe -> Stufe der inneren Groesse, solange niemand eine andere waehlt. Bei 4K die billigste, die in einem Schritt geht
+# Hier steht jede Groesse, und nur hier. Was ein Mensch liest und was das Programm bekommt, kommt alles daraus. Es sind dieselben wie in crates/winmac-loader/src/shape.rs (ein Test
+# vergleicht sie), denn eine andere nimmt das Programm nicht: Mehr als 3840 x 2160 koennen weder FSR 4 noch AMD Redstone, und innen ist keine Hoehe ein Vielfaches von 64
 FORMATE = {
-    '16x9': Format('16:9', {'1080p': ('1080p', (1920, 1080)), '1440p': ('1440p', (2560, 1440)), '4k': ('4K', (3840, 2160))}, INNEN, VORGABE_INNEN),
-    '16x10': Format('16:10', {'1080p': ('1200p', (1920, 1200)), '1440p': ('1600p', (2560, 1600)), '4k': ('4K', (3840, 2400))},
-                    dict(zip(INNEN, ((960, 600), (992, 620), (1120, 700), (1280, 800), (1472, 920), (1664, 1040), (1920, 1200), (2560, 1600)))), VORGABE_INNEN),
-    '21x9': Format('21:9', {'1080p': ('1080p', (2560, 1080)), '1440p': ('1440p', (3440, 1440)), '4k': ('5K', (5120, 2160))},
-                   dict(zip(INNEN, ((1288, 544), (1328, 560), (1480, 624), (1712, 720), (1960, 828), (2216, 936), (2560, 1080), (3440, 1440)))), VORGABE_INNEN)}
+    '16x9': Format('16:9', {'1080p': ('1080p', (1920, 1080)), '1440p': ('1440p', (2560, 1440)), '4k': ('4K', (3840, 2160))}, INNEN),
+    '16x10': Format('16:10', {'1080p': ('1200p', (1920, 1200)), '1440p': ('1600p', (2560, 1600)), '4k': ('4K', (3456, 2160))},
+                    dict(zip(INNEN, ((960, 600), (992, 620), (1120, 700), (1280, 800), (1472, 920), (1664, 1040), (1920, 1200))))),
+    '21x9': Format('21:9', {'1080p': ('1080p', (2560, 1080)), '1440p': ('1440p', (3440, 1440)), '4k': ('4K', (3840, 1600))},
+                   dict(zip(INNEN, ((1296, 544), (1344, 560), (1488, 624), (1712, 720), (1984, 828), (2240, 936), (2560, 1080)))))}
+# Was es nur bei 16:9 gibt, und die Stufe, die in einem anderen Format dafuer gilt. In 16:10 waere die groesste ein Vielfaches von 64 hoch, in 21:9 dauerte sie zu lange. Und die Groesse
+# des Spiels, zwei Drittel der Ausgabe, passt dort nicht zu seinen Kacheln: Darum nennt der Starter sie ihm immer (umgebung.py, bild)
+NUR_16_9 = {'2560x1440': '1920x1080', 'game': '1280x720'}
 NORMAL = '16x9'                  # so zeigt das Spiel sein Bild von sich aus, und ohne eine andere Wahl bekommt es keinen Schalter dafuer
 AUSGABE = {stufe: pixel for stufe, (_, pixel) in FORMATE[NORMAL].ausgabe.items()}
 REDSTONE_FORMATE = (NORMAL,)     # AMD Redstone kennt nur diese drei Ausgaben (tools/macos/redstone/layout.py, DISPLAYS). Lernt es andere, genuegt es, ihr Format hier dazuzuschreiben
@@ -73,18 +75,19 @@ class Option(NamedTuple):
 
 
 def innen_text(f):
-    """Der Text zur inneren Groesse fuer ein Format. Was darin nur bei 16:9 jemand gesehen hat, steht auch nur dort."""
-    klein, normal, hd, wqhd = (f.innen[k] for k in ('960x544', '1280x720', '1920x1080', '2560x1440'))
+    """Der Text zur inneren Groesse fuer ein Format. Was es nur bei 16:9 gibt (NUR_16_9), steht auch nur dort."""
+    klein, normal, hd = (f.innen[k] for k in ('960x544', '1280x720', '1920x1080'))
     name, mal = lambda p: '%d × %d' % p, lambda p: '%.3g' % (p[0]*p[1]/(normal[0]*normal[1]))
-    voll = f.ausgabe['4k'][0]
+    voll, wqhd = f.ausgabe['4k'][0], f.innen.get('2560x1440')
+    groesste = (", and %s has %s times as many. That is the game's own largest size, native 4K makes it quit while it loads. Its own choice is two thirds of the output. " % (name(wqhd), mal(wqhd))
+                if wqhd else '. ')
     return ('The size the game renders at before upscaling, never above the output. The size of the output itself is native: nothing is '
-            'scaled up, and FSR 4 or MetalFX only smooths the edges. More pixels show more and cost time: %s has %s times as many as %s, and '
-            "%s has %s times as many. %sIts own choice is two thirds of the output. "
+            'scaled up, and FSR 4 or MetalFX only smooths the edges. More pixels show more and cost time: %s has %s times as many as %s%s'
             'The three sizes below %s are for a Mac whose graphics chip cannot keep up: the picture gets softer, and %s has %d %% '
             'fewer pixels to work on. Where the processor holds the game back they bring nothing. The session log counts the slow frames of both, behind "Stutters". '
             'Every size goes with every output that is not smaller, with FSR 4, with MetalFX and with frame generation. One exception: at %s, frame generation by Apple '
             'MetalFX needs %s or less. What is rendered at %s or less for %s is made %s first, and scaled to the screen from there.' % (
-                name(hd), mal(hd), name(normal), name(wqhd), mal(wqhd), "That is the game's own largest size, native 4K makes it quit while it loads. "*(f is FORMATE[NORMAL]),
+                name(hd), mal(hd), name(normal), groesste,
                 name(normal), name(klein), round(100-100*klein[0]*klein[1]/(normal[0]*normal[1])), voll, name(normal), name(normal), voll, name(f.ausgabe[ZWISCHEN['4k']][1])))
 
 
@@ -385,13 +388,20 @@ def mehr_pixel(wahl):
     return round(100*b*h/(bn*hn)-100)
 
 
+def werttext(name, w, wahl):
+    """Der Satz unter einem Wert, mit den Groessen des gewaehlten Formats. Ein Schirm, der alles von 3456 x 2160 zeigt, heisst nirgends 4K: Da stehen die Pixel."""
+    if (name, w.id) == ('output', '4k') and not normal(wahl):
+        return 'Only a screen with %d × %d pixels or more shows all of it. Every frame takes longer.' % ausgabe(wahl, '4k')
+    return im_format(w.text, wahl)
+
+
 def zeigen(name, wert, wahl=None):
     """Wert so, wie ihn die Oberflaeche und das Terminal schreiben. Bei einer Groesse gehoert `wahl` dazu: Sie heisst in jedem Format anders."""
     if wahl and not normal(wahl) and wert != 'game':
         if name == 'output':
             return format_von(wahl).ausgabe[wert][0]
         if name == 'inner':
-            return '%d × %d' % format_von(wahl).innen[wert]
+            return '%d × %d' % format_von(wahl).innen.get(wert, INNEN[wert])
     o = NACH_ID.get(name) or FRUEHERE_OPTIONEN[name]
     for w in o.werte:
         if w.id == wert:
@@ -411,10 +421,15 @@ def wertname(name, w, wahl):
     return zeigen(name, w.id, wahl)+(', native' if name == 'inner' and format_von(wahl).innen.get(w.id) == ausgabe(wahl) else '')
 
 
+def innen_stufe(wahl):
+    """Die Stufe, in der das Spiel zeichnet: die gewaehlte, oder was in diesem Format dafuer gilt (NUR_16_9). 'game' gibt es nur bei 16:9."""
+    return wahl['inner'] if normal(wahl) else NUR_16_9.get(wahl['inner'], wahl['inner'])
+
+
 def groesse(wahl):
     """(Ausgabe, innen) in Pixeln, so wie hooks.rs sie rechnet. Ueberlaesst man es dem Spiel, sind es zwei Drittel."""
-    aus = ausgabe(wahl)
-    return aus, (round(aus[0] * 2 / 3), round(aus[1] * 2 / 3)) if wahl['inner'] == 'game' else format_von(wahl).innen[wahl['inner']]
+    aus, stufe = ausgabe(wahl), innen_stufe(wahl)
+    return aus, (round(aus[0] * 2 / 3), round(aus[1] * 2 / 3)) if stufe == 'game' else format_von(wahl).innen[stufe]
 
 
 def kleiner(innen):
@@ -430,14 +445,17 @@ def paar(aussen, innen):
 
 def skaliert_auf(wahl):
     """Auf welche Ausgabe FSR 4 oder MetalFX rechnet, und damit auch die Zwischenbilder: fast immer auf die gewaehlte. Was fuer 4K zu klein ist, geht ueber 1440p. Von dort
-    kommt es auf die Groesse des Fensters wie jedes Bild, das kleiner ist als das Fenster (present in metal-bridge.sh). So geht jede innere Groesse mit jeder Ausgabe."""
-    aus = wahl['output']
-    return ZWISCHEN.get(aus, aus) if wahl['inner'] != 'game' and not paar(ausgabe(wahl), format_von(wahl).innen[wahl['inner']]) else aus
+    kommt es auf die Groesse des Fensters wie jedes Bild, das kleiner ist als das Fenster (present in metal-bridge.sh). So geht jede innere Groesse mit jeder Ausgabe.
+
+    Welche Stufen das sind, entscheidet 16:9 fuer alle Formate. In 16:10 ginge auch 1280 x 800 in einem Schritt, in 21:9 jede. Dann gaebe es dort aber mit genau den Groessen, die
+    schnell sein sollen, keine Zwischenbilder von MetalFX, denn die sind bei 4K zu langsam (sperre)."""
+    aus, stufe = wahl['output'], innen_stufe(wahl)
+    return ZWISCHEN.get(aus, aus) if stufe != 'game' and not paar(AUSGABE[aus], INNEN[stufe]) else aus
 
 
 def neue_groesse(wahl):
-    """Braucht dieses Paar aus Ausgabe und innerer Groesse den Schalter WINMAC_RENDER_AT? In einem anderen Format als 16:9 immer."""
-    return wahl['inner'] != 'game' and (not normal(wahl) or (wahl['output'], wahl['inner']) not in (ALTES_PAAR_S if wahl['console'] == 's' else ALTE_PAARE))
+    """Braucht dieses Paar aus Ausgabe und innerer Groesse den Schalter WINMAC_RENDER_AT? In einem anderen Format als 16:9 immer: Das Programm nimmt es sonst nicht (shape.rs, wanted)."""
+    return not normal(wahl) or wahl['inner'] != 'game' and (wahl['output'], wahl['inner']) not in (ALTES_PAAR_S if wahl['console'] == 's' else ALTE_PAARE)
 
 
 def echte_bilder(wahl):
@@ -463,8 +481,10 @@ def sperre(name, wert, wahl, lage=None):
     """Warum dieser Wert hier nicht geht, '' = er geht. `wahl` ist die uebrige Einstellung, `lage` der Mac (kern/lage.py)."""
     s = wahl['console'] == 's'
     if name == 'inner':
+        if wert in NUR_16_9 and not normal(wahl):
+            return 'Only with 16:9. %s' % ('In %s HybridMac sets the size.' % format_von(wahl).name if wert == 'game' else 'The largest here is %d × %d.' % format_von(wahl).innen[NUR_16_9[wert]])
         if wert == 'game' and wahl['output'] == '1080p':
-            return im_format('At 1080p the game chooses 1280 × 720 anyway.', wahl)
+            return 'At 1080p the game chooses 1280 × 720 anyway.'
         if wert != 'game' and not paar(ausgabe(wahl, skaliert_auf(dict(wahl, inner=wert))), format_von(wahl).innen[wert]):
             return 'Larger than the output.'
     if (name, wert) == ('frame_generation', 'redstone') and not redstone_format(wahl):      # vor allem anderen: Wer die Dateien dafuer erst holte, haette nichts davon
@@ -504,7 +524,7 @@ def ersatz(name, frei, wahl):
     """Welcher der freien Werte statt eines gesperrten gilt: der erste, bei der inneren Groesse die Vorgabe zur Ausgabe, statt AMDs Zwischenbildern die von MetalFX"""
     if name == 'frame_generation' and 'on' in frei:
         return 'on'
-    vorgabe = format_von(wahl).vorgabe[wahl['output']]
+    vorgabe = VORGABE_INNEN[wahl['output']]
     return vorgabe if name == 'inner' and vorgabe in frei else frei[0]
 
 
@@ -526,9 +546,10 @@ def angepasst(wahl, lage=None):
             continue
         frei = [w for w in moeglich(name, wahl, lage) if w != 'original']      # auf das unveraenderte WinMac wechselt nur der Mensch
         if frei:
-            alt, wahl[name] = wahl[name], ersatz(name, frei, wahl)
+            alt, statt = wahl[name], NUR_16_9.get(wahl[name]) if name == 'inner' and not normal(wahl) else None      # die naechste Stufe, wenn es an nichts anderem liegt als am Format
+            wahl[name] = statt if statt in frei and not sperre(name, alt, dict(wahl, aspect=NORMAL), lage) else ersatz(name, frei, wahl)
             if (name, wahl[name]) == ('console', 's'):      # die Groessen waren fuer die andere gemeint und kosten auch hier Zeit
-                wahl.update(output='1080p', inner=format_von(wahl).vorgabe['1080p'])
+                wahl.update(output='1080p', inner=VORGABE_INNEN['1080p'])
             if name != 'inner':      # ergibt sich aus der Ausgabe, das muss niemand gesagt bekommen
                 titel, neu = NACH_ID[name].titel, zeigen(name, wahl[name], wahl)      # beim Controller heissen beide gleich, dann sagt der Satz, was nicht geht
                 saetze.append('%s: %s. %s%s' % (titel, neu if neu != titel else 'not "%s"' % zeigen(name, alt, wahl), zeigen(name, alt, wahl)+': ' if name == 'version' else '', grund))

@@ -51,9 +51,9 @@ class Mac(unittest.TestCase):
             r = starter.main(list(worte))
         return r, aus.getvalue()+fehler.getvalue()
 
-    def lauf(self):
+    def lauf(self, name='20261229-130000-000001_Hybrid_1'):
         """Ein Spiel, das gerade laeuft"""
-        run = self.orte.laeufe/'20261229-130000-000001_Hybrid_1'
+        run = self.orte.laeufe/name
         run.mkdir(parents=True)
         (run/'Start.json').write_text(json.dumps(dict(starter='WinMac Hybrid')))
         (run/'env.json').write_text('{}')
@@ -174,6 +174,10 @@ class Speichern(Mac):
         self.assertEqual(controller.fuers_spiel(stand).splitlines(), [
             'dualsense.both.R1=RT', 'dualsense.foot.South=', 'dualsense.swap=1', 'dualsense.dead.left=0.12', 'dualsense.dead.right=0', 'dualsense.rest=0.01,0,-0.02,0', 'dualsense.resist.left=30',
             'dualsense.light=#0040FF', 'nintendo.vibration=0'])
+        # Vier Stellen, und das Spiel bekommt dieselben, die gemerkt sind
+        stand = self.stellen('xbox.rest=0.012345,-0.00004,0,0', 'xbox.dead.left=0.123456', 'dualsense.R1=RT')
+        self.assertEqual(stand['xbox'], {'dead.left': 0.1235, 'rest': [0.0123, 0, 0, 0]})
+        self.assertIn('xbox.dead.left=0.1235\nxbox.rest=0.0123,0,0,0\n', controller.fuers_spiel(stand))
 
 
 class ImSpiel(Mac):
@@ -226,6 +230,30 @@ class ImSpiel(Mac):
             self.stellen('dualsense.both.R1=LT')
             self.assertEqual(text.read_text(), '')
         self.assertEqual(sorted(p.name for p in run.iterdir()), ['Ende.json', 'Start.json', 'controller.txt', 'env.json'])
+
+    def test_welches_spiel(self):
+        """Von mehreren Laeufen ist es der neueste. Einem, der gerade erst anfaengt, sagt niemand nach, er kenne die Einstellungen nicht"""
+        alt, neu = self.lauf(), self.lauf('20261229-140000-000001_Hybrid_1')
+        for run in (alt, neu):
+            controller.mitgeben(self.orte, run)
+        with mock.patch('kern.lauf.belegt', return_value=True):
+            self.stellen('dualsense.both.R1=LB')
+            self.assertEqual([(run/'controller.txt').read_text() for run in (alt, neu)], ['', 'dualsense.both.R1=LB\n'])
+            (neu/'controller.txt').unlink()
+            self.assertEqual(controller.anzeige(self.lage, o.STANDARD)['note'], controller.ERST_DANN)
+            (neu/'env.json').unlink()
+            self.assertNotEqual(controller.anzeige(self.lage, o.STANDARD)['note'], controller.ERST_DANN)
+
+    def test_in_einem_zug(self):
+        """Das Spiel liest nie eine halbe Datei: Wer die alte offen hat, liest sie zu Ende. Geht das Schreiben nicht, bleibt die alte, und nichts liegt herum"""
+        datei = self.d/'x.txt'
+        controller.in_einem_zug(datei, 'alt\n')
+        with datei.open() as offen:
+            controller.in_einem_zug(datei, 'neu\n')
+            self.assertEqual((offen.read(), datei.read_text()), ('alt\n', 'neu\n'))
+        with mock.patch('os.replace', side_effect=OSError), self.assertRaises(OSError):
+            controller.in_einem_zug(datei, 'halb')
+        self.assertEqual((datei.read_text(), [p.name for p in self.d.glob('x.txt*')]), ('neu\n', ['x.txt']))
 
     def test_zaun(self):
         """Das Spiel darf in seinem Laufordner genau diese Datei lesen"""
@@ -293,6 +321,10 @@ class ImFenster(Mac):
         z = self.zustand('--pad', 'dualsense.both.Create=', '--pad', 'xbox.both.Create=')
         self.assertEqual([z['kinds'][a]['missing']['foot'] for a in ('dualsense', 'xbox')], [[], ['View']])
 
+    def test_aufdruck(self):
+        """Auf dem DualShock 4 heisst der kleine Knopf links Share, auf dem DualSense Create"""
+        self.assertEqual([controller.aufdruck(a, 'Create') for a in controller.ARTEN], ['Create', 'Share', 'View', '−', 'Small left button'])
+
     def test_wo_es_nicht_geht(self):
         self.assertEqual(self.zustand('--choice', '{"controller": "keyboard"}')['note'], controller.TASTATUR)
         self.orte.hybrid.exe.write_bytes(b'MZ')
@@ -331,8 +363,9 @@ class ImTerminal(Mac):
         self.assertEqual(self.stand(), {})
 
     def test_fehler(self):
-        for worte in (('set',), ('set', 'dualsense.R1'), ('set', 'dualsense.R1', 'Laser'), ('set', 'R1', 'RT'), ('reset', 'gamecube'), ('show', 'gamecube')):
-            with self.subTest(worte), self.assertRaisesRegex(ValueError, r'^(Say what|A button can be|That is written like|There is no kind)'):       # starter.py macht daraus einen Satz
+        for satz, *worte in (('Say what', 'set'), ('Say what', 'set', 'dualsense.R1'), ('A button can be', 'set', 'dualsense.R1', 'Laser'), ('That is written like', 'set', 'R1', 'RT'),
+                             ('There is no kind', 'reset', 'gamecube'), ('There is no kind', 'show', 'gamecube')):
+            with self.subTest(worte), self.assertRaisesRegex(ValueError, '^'+satz):       # starter.py macht daraus einen Satz
                 self.starter('controller', *worte)
             self.assertFalse(self.json.exists())
 

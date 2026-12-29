@@ -10,16 +10,18 @@ import re
 import sys
 import tempfile
 import unittest
+import urllib.parse
 from pathlib import Path
 from unittest import mock
 
 HIER = Path(__file__).resolve().parent
 sys.path[:0] = [str(HIER), str(HIER.parent), str(HIER.parents[1]/'update')]
 import starter                                              # noqa: E402
+import test_protokoll as tp                                 # noqa: E402
 import test_update as tu                                    # noqa: E402
 from bausteine import redstone_legen                        # noqa: E402
 import update                                               # noqa: E402
-from kern import benchmark, lauf, optionen as o, popups, profile, umstieg, wache, werkstatt      # noqa: E402
+from kern import benchmark, bericht, lauf, optionen as o, popups, profile, protokoll, umstieg, wache, werkstatt      # noqa: E402
 from kern.lage import Lage                                  # noqa: E402
 from kern.orte import Orte                                  # noqa: E402
 
@@ -266,7 +268,7 @@ class Redstone(unittest.TestCase):
                 self.assertEqual((self.ids(), self.dateien()), ([], []))
         self.assertEqual(self.ids(), ['redstone'])
         app = ''.join(p.read_text(encoding='utf-8') for p in (HIER.parent/'app').glob('*.swift'))
-        self.assertEqual((app.count('"%s": "amd"' % popups.KNOEPFE), app.count('if button.go == "amd" { getAMD() }')), (1, 1))
+        self.assertEqual((app.count('"%s": "amd share"' % popups.KNOEPFE), app.count('if button.go == "amd" { getAMD() }')), (1, 1))
 
     def test_wer_es_nicht_braucht(self):
         self.assertEqual(self.ids(lage=mac('Apple M5 Pro', 1010, self.d, da=False)), [])          # Setup ist nicht fertig
@@ -277,6 +279,110 @@ class Redstone(unittest.TestCase):
         self.assertEqual(self.ids(), ['redstone'])
         redstone_legen(self.d)
         self.assertEqual(self.ids(lage=mac('Apple M5 Pro', 1010, self.d)), [])                    # es ist schon da
+
+
+class LangeSitzung(tp.MitLauf):
+    """Nach einer langen guten Sitzung fragt HybridMac einmal, ob jemand sie teilen moechte. Ohne einen Klick wird nichts verschickt, und auch danach erst vom Menschen selbst"""
+    def setUp(self):
+        super().setUp()
+        for p in (mock.patch.object(update, 'wartet', return_value=None), mock.patch.dict(os.environ, {popups.KNOEPFE: 'amd share'}), mock.patch.object(popups, 'dieses_update', lambda: '2026-12-30')):
+            p.start()
+            self.addCleanup(p.stop)
+        self.lage = Lage(self.orte, dict(geraet=dict(chip='Apple M5 Pro', familie=1010), optionen={}))
+        popups.redstone_gezeigt(self.orte).touch()          # dieses Fenster kaeme sonst zuerst
+
+    def sitzung(self, name='20261224-100000-000001_Hybrid_1', aendern=lambda s: None, **mehr):
+        """Eine Sitzung, wie sie gepackt daliegt. Die 34 Minuten stehen nur in der Zusammenfassung, sonst dauerte jeder dieser Tests lange"""
+        z = protokoll.packen(self.lauf(bilder=9000, name=name, **mehr), self.orte)
+        def lang(s, teile):
+            s['launcher']['update'], s['performance']['seconds'], s['performance']['menu_seconds'] = '2026-12-30', 2040, 65
+            aendern(s)
+        self.zip_aendern(z['path'], lang)
+        return Path(z['path'])
+
+    def ids(self, *worte):
+        return [z['id'] for z in zustand(self.lage, *worte)['popups']]
+
+    def test_was_darin_steht(self):
+        p = self.sitzung()
+        [z] = popups.alle(self.lage, o.STANDARD, None)
+        self.assertEqual((z['id'], z['log'], z['title'], z['advice'], z['wait'], [(b['id'], b['title'], b['main'], b['go']) for b in z['buttons']]),
+                         ('long-session-2026-12-30', p.name, 'You played for 35 min', None, 0, [('share', 'Share…', True, 'share'), ('no', 'Not now', False, '')]))
+        self.assertEqual(popups.knapp(z['points']), z['points'])           # passt ohne Rollen
+        alles = z['text']+' '.join(z['points'])
+        self.assertRegex(alles, 'without a crash, at 19.9 real frames per second.*You tick the two boxes at the end and send it yourself.*Nothing is sent before you click')
+        self.assertNotRegex(z['title']+alles, r"(?i)\b(we|us|our|ours|let's)\b")
+        self.zip_aendern(p, lambda s, teile: s['performance'].update(seconds=12300, menu_seconds=600))
+        self.assertEqual(popups.alle(self.lage, o.STANDARD, None)[0]['title'], 'You played for 3 h 35 min')
+
+    def test_wann_keines_kommt(self):
+        """Zu kurz, schlecht ausgegangen, ein Benchmark, eine fruehere Fassung, ohne Zahlen, und nie neben einem anderen Fenster"""
+        p = self.sitzung()
+        teile = p.read_bytes()
+        for was, tun in (('kurz', lambda s: s['performance'].update(seconds=1799)), ('Fehler', lambda s: s.update(ended='error')), ('Haenger', lambda s: s.update(ended='hang', hang='x')),
+                         ('abgerissen', lambda s: s.update(ended='still running or lost')), ('macOS haelt es', lambda s: s.update(held_by_macos=True)),
+                         ('Aussetzer am Ende', lambda s: s['guard'].update(at_the_end=True)), ('Benchmark', lambda s: s.update(benchmark_run=dict(profile='x', differs=[], finished=True))),
+                         ('von davor', lambda s: s['launcher'].update(update='2026-12-29')), ('ganz alt', lambda s: s.pop('launcher')), ('ohne Zahlen', lambda s: s.update(benchmark={}))):
+            self.zip_aendern(p, lambda s, _: tun(s))
+            self.assertEqual(popups.alle(self.lage, o.STANDARD, None), [], was)
+            p.write_bytes(teile)
+        self.zip_aendern(p, lambda s, _: s.update(ended='stopped by you'))
+        self.assertEqual(self.ids(), ['long-session-2026-12-30'])
+        p.write_bytes(teile[:len(teile)//2])
+        self.assertEqual(self.ids(), [])                # halb geschrieben
+        p.write_bytes(teile)
+        for alt in ('', 'amd'):                         # das Fenster von vor dem Update kennt den Knopf nicht
+            with mock.patch.dict(os.environ, {popups.KNOEPFE: alt}):
+                self.assertEqual(self.ids(), [])
+        self.assertEqual(popups.alle(mac('Apple M5 Pro', 1010, self.orte.ordner, da=False), o.STANDARD, None), [])       # Setup ist nicht fertig
+        with lauf.allein(self.orte):
+            self.assertEqual(self.ids(), [])            # nie im Spiel
+        self.sitzung('20261224-120000-000001_Hybrid_1', lambda s: s['performance'].update(seconds=300))
+        self.assertEqual(self.ids(), [])                # es zaehlt nur die letzte
+
+    def test_nie_mit_einem_anderen(self):
+        """Und auch nicht gleich danach: Erst wenn die App das naechste Mal fragt"""
+        self.sitzung()
+        update.wartet.return_value = neues(titel=['Neu'])
+        self.assertEqual(self.ids(), ['update'])
+        update.wartet.return_value = None
+        self.assertEqual((self.ids('--popup', 'update', '--button', 'later'), self.ids()), ([], ['long-session-2026-12-30']))
+
+    def test_einmal_je_fassung(self):
+        p, id = self.sitzung(), 'long-session-2026-12-30'
+        for knopf in ('no', 'share'):
+            self.assertEqual((self.ids(), self.ids(), self.ids('--popup', id, '--button', knopf), self.ids()), ([id], [id], [], []))      # nur ansehen verbraucht nichts
+            popups.lang_gefragt(self.orte).unlink()
+        popups.lang_merken(self.orte, 'long-session-2026-12-29')
+        self.assertEqual(self.ids(), [id])              # die Antwort galt einer frueheren Fassung
+        popups.lang_gefragt(self.orte).unlink()
+        kurz = self.sitzung('20261224-090000-000001_Hybrid_1', lambda s: s['performance'].update(seconds=300))
+        for welches, danach in ((kurz, [id]), (p, [])):       # wer genau diese Sitzung schon selbst teilt, muss nicht mehr gefragt werden
+            with mock.patch.object(starter.Orte, 'lesen', return_value=self.orte), contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(starter.main(['logs', 'report', str(welches), '--scene', 'world', '--json']), 0)
+            self.assertEqual(self.ids(), danach)
+
+    def test_volle_platte(self):
+        self.sitzung()
+        with mock.patch.object(Path, 'write_text', side_effect=OSError(28, 'voll')):
+            popups.lang_merken(self.orte, 'x')
+        self.assertEqual(self.ids(), ['long-session-2026-12-30'])
+
+    def test_nichts_privates(self):
+        """Weder im Fenster noch im Formular, das "Share…" oeffnet: kein Name, kein Ordner, kein anderes Programm, nichts aus der eigenen Notiz"""
+        run = self.lauf(bilder=9000)
+        start = json.loads((run/'Start.json').read_text())
+        (run/'Start.json').write_text(json.dumps(dict(start, fremdlast=dict(programme=['Geheimprogramm'], cpu=5), command=[str(self.orte.spiel)])))
+        with (run/'Spiel.log').open('a') as h:
+            h.write('2026-12-24T10:00:01Z ERROR x: %s/geheim %s@beispiel.org C:\\users\\%s\\Desktop\n' % (tp.HAUS, 'karla', 'karla'))
+        p = Path(protokoll.packen(run, self.orte, 'Karla war hier, %s/geheim' % tp.HAUS)['path'])
+        self.zip_aendern(p, lambda s, _: (s['launcher'].update(update='2026-12-30'), s['performance'].update(seconds=2040)))
+        [z] = popups.alle(self.lage, o.STANDARD, None)
+        r = bericht.machen(p, self.orte, 'world')
+        for wo, t in (('Fenster', json.dumps(z)), ('Text', r['text']), ('Formular', urllib.parse.unquote(r['link']))):
+            for privat in (tp.HAUS, str(self.w), str(Path.home()), Path.home().name, str(self.orte.spiel), self.orte.exe_name, 'karla', 'geheim', '/Users/', 'C:\\'):
+                self.assertNotIn(privat.lower(), t.lower(), wo)
+        self.assertTrue(r['link'].startswith('https://github.com/metalwatch-vi/metalwatch-vi.github.io/issues/new?template=benchmark_report.yml&'))
 
 
 class Native(unittest.TestCase):

@@ -51,6 +51,11 @@ if 'fsr4' in sys.argv:           # dasselbe fuer FSR 4: der Bau der Bruecken
     print(json.dumps(dict(v=1, art='step', text='Testing FSR 4 on this graphics chip')), flush=True)
     print(json.dumps(dict(v=1, art='done', text='FSR 4: '+' '.join(sys.argv[sys.argv.index('fsr4')+1:]), setup=False)), flush=True)
     sys.exit(0)
+if 'report' in sys.argv and os.path.exists(buch) and 'report' in lesen():         # das Log hier ist zu kurz fuer einen echten Text
+    b = lesen()
+    merken(dict(b, answers=b['answers']+[['report', os.path.basename(sys.argv[sys.argv.index('report')+1]), sys.argv[sys.argv.index('--scene')+1]]]))
+    print(json.dumps(b['report']), flush=True)
+    sys.exit(0)
 rufen = [sys.executable, '-I', '-B', '-S', '-u', %r, %r, *sys.argv[1:]]
 if 'state' in sys.argv and os.path.exists(buch):         # nur die Fenster kommen aus dem Drehbuch, der Rest ist echt
     b = lesen()

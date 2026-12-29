@@ -242,6 +242,8 @@ def lage_zeigen(args):
         popups.redstone_gezeigt(lage.orte).touch()
     if (args.popup or '').startswith(popups.NATIVE):        # auch hier: Solange es Pflicht ist, steht es danach beim grossen Knopf
         popups.native_merken(lage.orte, args.popup)
+    if (args.popup or '').startswith(popups.LANG):
+        popups.lang_merken(lage.orte, args.popup)
     lauf.aufraeumen(lage.orte)          # Logs, deren 72 Stunden um sind
     if args.popup == 'update':          # auch bei "Update now": Bricht es ab, soll das Fenster nicht gleich wieder dastehen
         update.spaeter(lage.orte)
@@ -256,6 +258,8 @@ def lage_zeigen(args):
         if alt == 'disk' and z['updates']['unfinished']:        # jemand hat das Update angehalten, bevor es gebaut war. "Update" macht das noch
             alt = ''
         z['popups'] = [popups.altes_fenster(alt)]*bool(alt)+[popups.neu_da(lage, update.gebracht(lage.orte), z['updates']['unfinished']) for _ in range(wechsel.gewechselt(lage.orte))]+z['popups']
+    if args.popup:      # nicht gleich nach der Antwort auf ein anderes: Es kommt, wenn die App das naechste Mal fragt
+        z['popups'] = [f for f in z['popups'] if not f['id'].startswith(popups.LANG)]
     json_zeile(z)
     if wer:
         wechsel.anstossen(HIER/'starter.py', args.pfade, wer)
@@ -441,7 +445,9 @@ def logs(args):
         if p is None:
             raise ValueError('There is no such session log.')
         if args.what == 'report':
-            z = bericht.machen(p, orte, args.scene or '', args.text or '')
+            z, frage = bericht.machen(p, orte, args.scene or '', args.text or ''), popups.lange_sitzung(orte)
+            if frage and frage['log'] == p.name:        # wer diese Sitzung schon von sich aus teilt, wird nicht mehr danach gefragt
+                popups.lang_merken(orte, frage['id'])
             json_zeile(z) if args.json else sagen('%s\nBoth links open a page in your browser, filled in with this text. Only you can send it there, and then everyone can read it.\n\n'
                                                   'To HybridMac%s:\n%s\n\nTo MetalWatch, which compares how fast such projects run (tick the two boxes at the end):\n%s' % (
                                                       z['text'], ' (please drag the log file into it: %s)' % p if z['attach'] else '', z['issue'], z['link']))

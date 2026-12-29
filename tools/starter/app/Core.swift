@@ -98,7 +98,7 @@ struct Core: Sendable {
         let p = Process()
         // Where a popup can lead to that the first window did not know (kern/popups.py), which source this window is from (kern/quelle.py), and that it
         // makes room for a newer one by itself (kern/wechsel.py)
-        let buttons = ["WINMAC_HYBRID_BUTTONS": "amd", "WINMAC_HYBRID_WINDOW": Core.source, "WINMAC_HYBRID_RENEWS": "1"]
+        let buttons = ["WINMAC_HYBRID_BUTTONS": "amd share", "WINMAC_HYBRID_WINDOW": Core.source, "WINMAC_HYBRID_RENEWS": "1"]
         p.environment = ProcessInfo.processInfo.environment.merging(buttons) { $1 }.merging(more) { $1 }
         p.executableURL = URL(filePath: "/usr/bin/python3")
         p.arguments = ["-I", "-B", "-S", "-u", repo.appending(path: script.rawValue).path] + (paths.map { ["--pfade", $0] } ?? []) + words

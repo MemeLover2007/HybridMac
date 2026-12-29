@@ -83,9 +83,13 @@ struct Lines {
 
 @main
 struct Click {
+    @MainActor static var opened: [URL] = []            // the pages a real browser would have shown
+
     @MainActor static func main() async throws {
         let words = CommandLine.arguments, game = URL(filePath: words[3]), wrong = URL(filePath: words[4])
-        let starter = Starter(core: Core(repo: URL(filePath: words[1]), paths: words[2]))
+        var noBrowser = Outside()
+        noBrowser.browse = { opened.append($0) }
+        let starter = Starter(core: Core(repo: URL(filePath: words[1]), paths: words[2]), installer: Installer(noBrowser))
 
         func check(_ what: String, _ good: Bool) {
             print(good ? "ok     " : "WRONG  ", what)

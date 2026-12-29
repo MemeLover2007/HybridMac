@@ -316,7 +316,11 @@ final class Starter {
     /// The speed of a session in a few lines that others can compare. `issue` is a message to HybridMac and `link` MetalWatch's form, both
     /// filled in with them. Nothing is sent.
     func report(_ scene: String, _ what: String, on log: SessionLog) async -> Report? {
-        do { return try await core?.ask(["logs", "report", log.path, "--scene", scene, "--text=" + what, "--json"], as: Report.self) } catch {
+        do {
+            let report = try await core?.ask(["logs", "report", log.path, "--scene", scene, "--text=" + what, "--json"], as: Report.self)
+            for popup in status?.popups?.list ?? [] where popup.log == log.name { answered[popup.id] = .now }       // nobody has to ask about this session any more
+            return report
+        } catch {
             show("The benchmark was not made", error)
             return nil
         }

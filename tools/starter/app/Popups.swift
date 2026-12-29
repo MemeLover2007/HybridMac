@@ -9,13 +9,14 @@ extension Status {
     struct Popup: Decodable, Sendable, Identifiable {
         /// Is it meant for this Mac? `level`: yes or no
         struct Advice: Decodable, Sendable { let level, text: String }
-        /// `go`: where the window goes afterwards, "shaders", "native" (it makes them at once), "update", "amd" or nowhere
+        /// `go`: where the window goes afterwards, "shaders", "native" (it makes them at once), "update", "amd", "share" (a form in the browser) or nowhere
         struct Button: Decodable, Sendable, Identifiable { let id, title: String; let main: Bool; let go: String }
         let id, title, text: String
         let points: [String]
         let advice: Advice?
         let wait: Int
         let buttons: [Button]
+        var log: String?        // the name of the session log it is about, if it is about one
     }
 
     /// Right after an update the files are newer than the window that is still open. If it cannot read these, it goes on without them.
@@ -59,8 +60,15 @@ extension Starter {
             if button.go == "native" { prepareShaders(all: true) }
             if button.go == "update" { install() }
             if button.go == "amd" { getAMD() }
+            if button.go == "share" { await openForm(for: popup.log) }
             replying = false
         }
+    }
+
+    /// MetalWatch's form with the numbers of this session in it. Only once "Share…" was clicked, and only the player can send it.
+    private func openForm(for name: String?) async {
+        guard let log = status?.logs.list.first(where: { $0.name == name }), let report = await report("world", "", on: log) else { return }
+        installer.outside.browse(report.link)
     }
 
     /// May HybridMac look for updates by itself?
@@ -172,7 +180,8 @@ struct PopupSheet: View {
             counted(popup.wait).hidden().overlay { counted(left).fixedSize() }          // always as wide as with the number, or it would move just before a click
         }
         .monospacedDigit()
-        .buttonStyle(.push(button.main ? .main : .normal)).keyboardShortcut(!awake ? nil : button.main ? .defaultAction : .cancelAction).disabled(left > 0)
+        // What opens a form with the numbers of a session needs a click: nobody shares by accident, with a Return that was meant for something else
+        .buttonStyle(.push(button.main ? .main : .normal)).keyboardShortcut(!awake || button.go == "share" ? nil : button.main ? .defaultAction : .cancelAction).disabled(left > 0)
         .accessibilityLabel(button.title).accessibilityHint(left > 0 ? "Please read this first. The buttons work after \(popup.wait) seconds." : "")
     }
 }

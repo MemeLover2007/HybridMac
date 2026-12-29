@@ -11,13 +11,16 @@ struct Script: Codable {
         struct Button: Codable { var id, title: String; var main = false, go = "" }
         var id = "m5_shaders", title = "HybridMac may run faster on your M3 Ultra", text = "", points: [String] = [], advice: Advice?, wait = 0
         var buttons = [Button(id: "on", title: "Turn it on", main: true, go: "shaders"), Button(id: "later", title: "Not now")]
+        var log: String?
     }
+    struct Report: Codable { var text = "t", name = "n.txt", line = "l", link = "https://example.org/form?metrics=1", issue = "https://example.org/issue" }
     var popups: [Popup]?, auto: Bool?, note: String?        // nil: an older core does not know these
     var answers: [[String]] = []
     var deaf = false                        // it cannot write an answer down
     var running = false                     // the game was started somewhere else
     var checks = 0, slow = false            // how often it has looked for updates, and whether that takes long
     var found: Popup?                       // what it finds then
+    var report: Report?                     // the text about a session, ready made
 }
 
 extension Click {
@@ -235,6 +238,52 @@ extension Click {
             starter.notice = nil
         }
 
+        // After a long session: "Share…" opens the form in the browser. Only a click does, and then only the player can send it
+        let session = starter.status!.logs.list[0].name
+        let shared = Script.Popup(
+            id: "long-session-2026-12-30", title: "You played for 3 h 34 min",
+            text: "It ran without a crash, at 24.1 real frames per second on average. Would you like to share that with MetalWatch? It compares how fast and how long projects like HybridMac run on different Macs.",
+            points: ["\"Share…\" opens its form in your browser, filled in. You tick the two boxes at the end and send it yourself, with your GitHub account.",
+                     "Nothing is sent before you click. Nothing is public before you send it.",
+                     "In it are the numbers of this session, your chip, memory and macOS, and the settings. No names, no folders.",
+                     "The scene in it is the open world. You can change it in the form.", "I ask once a version. Later: tab Performance, card Session log."],
+            buttons: [.init(id: "share", title: "Share…", main: true, go: "share"), .init(id: "no", title: "Not now")], log: session)
+        func ask(_ script: Script) async {
+            (starter.page, starter.answered, opened) = (.game, [:], [])
+            await say(script)
+            starter.showPopup()
+        }
+        await ask(Script(popups: [shared], report: .init()))
+        window = sheet()
+        begin = .now
+        while Date.now.timeIntervalSince(begin) < 1 {
+            check("Return shares nothing", !enter(in: window) && starter.popup?.id == shared.id)
+            try await Task.sleep(for: .milliseconds(200))
+        }
+        await wait("Esc means Not now") { esc(in: window) }
+        await wait("and nothing was made or opened") { now().answers == [[shared.id, "no"]] && !starter.replying && opened.isEmpty }
+        await ask(Script(popups: [shared, update], report: .init()))
+        starter.answer(starter.popup!, with: starter.popup!.buttons[0])
+        check("no other one comes while the text is made", starter.due == nil)
+        await wait("a click opens the form of MetalWatch, once, with this session in it") {
+            !starter.replying && opened == [URL(string: Script.Report().link)!] && now().answers == [[shared.id, "share"], ["report", session, "world"]]
+        }
+        check("and the window stays where it was", starter.page == .game && starter.notice == nil)
+        await ask(Script(popups: [shared]))
+        starter.answer(starter.popup!, with: starter.popup!.buttons[0])
+        await wait("if the text cannot be made, that is said, and nothing opens") { !starter.replying && starter.notice?.title == "The benchmark was not made" && opened.isEmpty }
+        starter.notice = nil
+        var gone = shared
+        gone.log = "gone.zip"
+        await ask(Script(popups: [gone], report: .init()))
+        starter.answer(starter.popup!, with: starter.popup!.buttons[0])
+        await wait("nor if the log is gone") { !starter.replying && opened.isEmpty && now().answers == [[shared.id, "share"]] }
+        await say(Script(popups: [shared], report: .init()))
+        starter.answered = [:]
+        check("it would be due", starter.due?.id == shared.id)
+        _ = await starter.report("street", "", on: starter.status!.logs.list[0])
+        check("but whoever has shared this session already is not asked", starter.due == nil && opened.isEmpty)
+
         // As high as what is in it, but never higher than the smallest window
         func height(_ popup: Script.Popup, room: CGFloat = .infinity) throws -> CGFloat {
             let popup = try JSONDecoder().decode(Status.Popup.self, from: JSONEncoder().encode(popup))
@@ -248,6 +297,7 @@ extension Click {
         let heights = try [height(setting), height(setting, room: small), height(update), height(update, room: small), height(much), height(much, room: small)]
         check("both are seen whole in the smallest window \(heights)", heights[0] == heights[1] && heights[2] == heights[3] && heights[0] < small && heights[2] < heights[0])
         check("so is the one for Redstone, with every line it can have", try height(redstone) == height(redstone, room: small))
+        check("and the one after a long session", try height(shared) == height(shared, room: small))
         check("and a long list rolls", heights[4] > 2 * small && heights[5] <= small && heights[5] > small - 60)
 
         try FileManager.default.removeItem(at: file)

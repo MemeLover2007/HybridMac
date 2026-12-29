@@ -24,6 +24,8 @@ struct Outside: Sendable {
     /// From the run loop, never from inside a task: there the app would wait for `Closing`, and `Closing` for the end of that task.
     var quit: @MainActor @Sendable () -> Void = { RunLoop.main.perform { MainActor.assumeIsolated { NSApp.terminate(nil) } } }
 
+    var browse: @MainActor @Sendable (URL) -> Void = { NSWorkspace.shared.open($0) }       // a page in the browser
+
     static let packageBytes = 162_525_532                   // of Homebrew 7.0.22, only for the progress
     static let team = "927JGANW46"                          // whose signature Homebrew's package has to carry
     // The same as in tools/einrichten/einrichten.py, compared by pruefen/test_erststart.py

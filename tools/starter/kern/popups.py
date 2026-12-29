@@ -8,20 +8,23 @@ import itertools
 import os
 import re
 
-from . import optionen as o, quelle, umstieg
+from . import bericht, optionen as o, protokoll, quelle, umstieg
+from .orte import dieses_update
 from .profile import NEUESTE
 
 KNOEPFE = 'WINMAC_HYBRID_BUTTONS'       # Ziele (`go`), die es im ersten Fenster nicht gab. Nur das Fenster, das fragt, weiss, ob es sie kennt (app/Core.swift)
 
 NATIVE = 'native-'       # so beginnt die Kennung des einen Fensters, das nicht in alle() steht
 NEU, ALT = 'updated', 'old-window'       # die beiden aus wechsel.py. Auch sie stehen dort nicht. Den ersten Namen kennt die App (Popups.swift)
+LANG, LANG_S = 'long-session-', 30*60       # so beginnt die Kennung des Fensters nach einer langen Sitzung, und so lange war jemand dafuer in der Welt
 ZEILEN, BREIT = 8, 72       # so viele Punkte passen auch bei der kleinsten Groesse hinein, ohne dass jemand rollen muss
 STELLT_EIN = {('m5_shaders', 'on'): dict(m5_shaders='on', log='on', log_level='medium')}      # Fenster und Knopf -> Einstellungen, die er dabei macht
 
 
 def alle(lage, wunsch, neu):
     """`neu`: das Update, das wartet (update.wartet). Bevor Setup fertig ist, gehoert das Fenster Setup."""
-    return [f for f in (redstone(lage, wunsch), m5_shaders(lage, wunsch), update(lage, neu)) if f] if lage.orte.da else []
+    z = [f for f in (redstone(lage, wunsch), m5_shaders(lage, wunsch), update(lage, neu)) if f] if lage.orte.da else []
+    return z or [f for f in [lage.orte.da and 'share' in os.environ.get(KNOEPFE, '').split() and lange_sitzung(lage.orte)] if f]       # das fragt nur, wenn sonst nichts ist
 
 
 def native_gezeigt(orte):
@@ -64,6 +67,44 @@ def altes_fenster(grund):
                 text='It may lack buttons and messages. Quit HybridMac with ⌘Q, then open the one in %s.' % quelle.wo(app) if app else
                 'It may lack buttons and messages, and the new one could not be built or put in its place. Quit HybridMac with ⌘Q, then open Start.command in %s once.' %
                 quelle.kurz(quelle.REPO))
+
+
+def lang_gefragt(orte):
+    """Darin steht, in welcher Fassung jemand auf das Fenster geantwortet oder die Sitzung schon selbst geteilt hat"""
+    return orte.ordner/'lange-sitzung-gefragt'
+
+
+def lang_merken(orte, kennung):
+    with contextlib.suppress(OSError):
+        lang_gefragt(orte).write_text(kennung, encoding='utf-8')
+
+
+def lange_sitzung(orte):
+    """Einmal je Fassung, nach einer Sitzung mit einer halben Stunde in der Welt, die mit dieser Fassung lief und gut zu Ende ging: ob jemand sie mit MetalWatch teilen moechte. Es
+    zaehlt nur die letzte. Verschickt wird nichts: "Share…" oeffnet das Formular, und absenden kann es nur der Mensch davor. `log`: Um welches es geht, muss die App wissen."""
+    fassung = dieses_update()
+    kennung = LANG+fassung
+    with contextlib.suppress(OSError, ValueError):
+        if lang_gefragt(orte).read_text(encoding='utf-8') == kennung:
+            return None
+    try:
+        p = protokoll.alle(orte)[0]
+        s, _, dateien = protokoll.lesen(p)
+        lief, b, zeit = s['performance'], s.get('benchmark'), (s['performance'].get('seconds') or 0)+(s['performance'].get('menu_seconds') or 0)
+        gut = s['ended'] in ('normal', 'stopped by you') and not s['hang'] and not s['held_by_macos'] and not s['guard'].get('at_the_end')
+        if not (fassung and s['launcher'].get('update') == fassung and gut and b and lief['seconds'] >= LANG_S and not s['benchmark_run'] and not bericht.warum_nicht(s, [n for n, _ in dateien])):
+            return None
+    except Exception:       # keines da, von einer frueheren Fassung, halb geschrieben, oder ein anderer Starter loescht es gerade: Dann fragt eben niemand
+        return None
+    return dict(id=kennung, log=p.name, title='You played for '+('%d h %d min' % divmod(zeit//60, 60) if zeit >= 3600 else '%d min' % (zeit//60)), advice=None, wait=0,
+                text='It ran without a crash, at %.1f real frames per second on average. Would you like to share that with MetalWatch? It compares how fast and how long projects like '
+                     'HybridMac run on different Macs.' % b['average_fps'],
+                points=['"Share…" opens its form in your browser, filled in. You tick the two boxes at the end and send it yourself, with your GitHub account.',
+                        'Nothing is sent before you click. Nothing is public before you send it.',
+                        'In it are the numbers of this session, your chip, memory and macOS, and the settings. No names, no folders.',
+                        'The scene in it is the open world. You can change it in the form.',
+                        'I ask once a version. Later: tab Performance, card Session log.'],
+                buttons=[knopf('share', 'Share…', 'share', main=True), knopf('no', 'Not now')])
 
 
 def redstone_gezeigt(orte):

@@ -615,6 +615,15 @@ pub fn metal_memory_unmapping(at: usize, len: usize) {
     }
 }
 
+/// Title memory `[at, at + len)` is about to go back to the system, contents and all (not physical pages that stop being
+/// shown there): what the GPU wrote into textures in it goes with it (`metal::ended`).
+#[cfg(windows)]
+pub fn title_memory_ended(at: usize, len: usize) {
+    if metal::on() && at != 0 {
+        metal::texture::memory_ended(at, len);
+    }
+}
+
 /// Defers the GPU wait when unmapping an XMem view backed by a `MetalPhysicalHeap`.
 #[cfg(windows)]
 pub fn metal_memory_unmapping_physical(at: usize, len: usize) -> Option<u64> {

@@ -859,6 +859,11 @@ impl Memory {
 
 impl Drop for Memory {
     fn drop(&mut self) {
+        // mac (`WINMAC_METAL_TARGET_EVICT`): what the GPU wrote into textures in it went with it (`metal::ended`).
+        #[cfg(windows)]
+        if crate::metal::on() {
+            crate::metal::texture::memory_ended(self.ptr.as_ptr() as usize, self.layout.size());
+        }
         match (self.attributes, ALLOCATOR.get()) {
             (Some(attributes), Some(&(_, free))) => free(self.ptr.as_ptr().cast(), attributes),
             // SAFETY: allocated in `new` with this layout.
@@ -2631,25 +2636,46 @@ impl Drop for Held {
 /// whether a texture of the title's of `width` x `height` stands at
 /// `address` now: a live resource of that size there, or any texture the
 /// title placed there and views without a resource (those are never
-/// released, so their address counts as taken for good).
+/// released, so their address counts as taken until the memory ends).
 #[cfg(windows)]
-pub(crate) fn texture_stands_at(address: u64, width: u32, height: u32) -> bool {
-    let live = {
-        let map = TEXTURES_AT.read().unwrap_or_else(|e| e.into_inner());
-        map.get(&address).is_some_and(|list| {
-            list.iter().map(|&r| r as This).any(|r| {
-                // A resource is in the list from its making to its drop, which takes it out under this lock.
-                let d = &resource(r).desc;
-                d.width == u64::from(width) && d.height == height
-            })
-        })
-    };
-    live || PLACED_TEXTURES
+pub(crate) fn texture_stands_at(address: u64, width: u32, height: u32) -> Stands {
+    let placed: Vec<usize> = PLACED_TEXTURES
         .read()
         .unwrap_or_else(|e| e.into_inner())
         .range((address, [0; 14])..=(address, [u32::MAX; 14]))
-        .next()
-        .is_some()
+        .map(|(_, &r)| r)
+        .collect();
+    let map = TEXTURES_AT.read().unwrap_or_else(|e| e.into_inner());
+    let live = map.get(&address).is_some_and(|list| {
+        list.iter().filter(|r| !placed.contains(r)).map(|&r| r as This).any(|r| {
+            // A resource is in the list from its making to its drop, which takes it out under this lock.
+            let d = &resource(r).desc;
+            d.width == u64::from(width) && d.height == height
+        })
+    });
+    if live {
+        Stands::Resource
+    } else if placed.is_empty() {
+        Stands::Nothing
+    } else {
+        Stands::Placed
+    }
+}
+
+/// What [`texture_stands_at`] found: a resource of the title's of that size, only textures it placed there and views
+/// without one (they never end by themselves), or neither.
+#[cfg(windows)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Stands {
+    Resource,
+    Placed,
+    Nothing,
+}
+
+/// The bytes a texture of `desc` takes in the title's memory (0: unknown).
+#[cfg(windows)]
+pub(crate) fn texture_bytes(desc: &ResourceDesc) -> usize {
+    footprint(desc).map_or(0, |f| f.size as usize)
 }
 
 #[cfg(windows)]

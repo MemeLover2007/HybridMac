@@ -2351,6 +2351,7 @@ extern "system" fn title_virtual_free(address: *mut c_void, size: usize, kind: u
             return 1;
         }
     } else {
+        let shown_pages = in_direct_reservation(address as usize, size.max(1));
         if kind & MEM_RELEASE != 0 && size == 0 {
             let res_len = DIRECT_RESERVATIONS
                 .read()
@@ -2366,7 +2367,12 @@ extern "system" fn title_virtual_free(address: *mut c_void, size: usize, kind: u
         }
         let len = if kind & MEM_RELEASE != 0 { 0 } else { size };
         winmac_gpu::metal_memory_unmapping(address as usize, len);
-        recent::note(What::Released, address as usize, if len != 0 { len } else { state_goes_on(address) });
+        let whole = if len != 0 { len } else { state_goes_on(address) };
+        // Not the title's physical pages: they stand, and may be shown elsewhere with what is in them.
+        if !shown_pages {
+            winmac_gpu::title_memory_ended(address as usize, whole);
+        }
+        recent::note(What::Released, address as usize, whole);
     }
     // SAFETY: the title's own arguments.
     unsafe { VirtualFree(address, size, kind) }

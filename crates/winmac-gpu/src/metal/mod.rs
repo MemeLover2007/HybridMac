@@ -9,6 +9,7 @@
 
 pub(crate) mod answers;
 pub(crate) mod bridge;
+pub(crate) mod ended;
 pub(crate) mod format;
 pub(crate) mod governor;
 pub(crate) mod gate;

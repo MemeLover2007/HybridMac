@@ -188,6 +188,11 @@ pub(crate) struct MetalTexture {
     /// title released while its frame reset ran ([`frame_reset_begins`]);
     /// a look-up takes the mark off again.
     reset_orphan: AtomicBool,
+    /// mac (`WINMAC_METAL_TARGET_EVICT`): the title's bytes it stands for from
+    /// `memory` on (0: none), and whether they have all ended since it was last
+    /// looked up (`super::ended`); a look-up takes the mark off again.
+    bytes: usize,
+    memory_ended: AtomicBool,
     /// mac (`WINMAC_METAL_ALIAS_SHARE`): `(heap, placement, offset, tex_size)`.
     pool: Option<(Arc<super::poolheap::PoolHeap>, u64, u64, u64)>,
     /// mac (`WINMAC_METAL_ATOMIC_ROOM`): outside the pool, the heap it lies in alone, with room behind it. Let go after the
@@ -287,9 +292,12 @@ pub(crate) fn forget_at(memory: u64) {
 /// GiB at each reset measured (three sessions on a 24 GB M5 Pro, 6
 /// December 2026), with the device then at 16 to 17 of its 17.8 GiB.
 ///
-/// Only a target the title gave up at a frame reset goes (its last resource
+/// A target the title gave up at a frame reset goes (its last resource
 /// released within [`RESET_FRAMES`] of the reset's begin, and not looked up
-/// since). A first form let any target go that nothing had used for a
+/// since), and one whose memory the title has given back
+/// ([`mark_ended`], `super::ended`): the title makes textures it renders
+/// into at ever new places of its memory as it goes along, and the old ones
+/// stood for good. A first form let any target go that nothing had used for a
 /// while, and in a session of twelve minutes with no reset it let five go,
 /// 2 MiB each: targets the title drew once and may sample again much
 /// later, whose contents nothing can make again. Not shown to have cost a
@@ -398,36 +406,83 @@ fn mark_reset_orphans() {
     }
 }
 
+/// The title's memory `[at, at + len)` is gone from here on, and with it what textures in it held (`super::ended`).
+/// Called before the memory can be handed out again.
+pub(crate) fn memory_ended(at: usize, len: usize) {
+    if len >= super::ended::LEAST && target_evict() {
+        super::ended::note(at, len, crate::frame::current());
+    }
+}
+
+/// Marks the targets all of whose memory has ended since the last look, and since they were last looked up. One in the
+/// alias pool's heap is left out: its memory is the heap's, which goes with the pool ([`evict_stale_pool`]).
+fn mark_ended() {
+    let ended = super::ended::take();
+    if ended.is_empty() {
+        return;
+    }
+    let gone = |t: &MetalTexture| {
+        t.target
+            && t.pool.is_none()
+            && !t.memory_ended.load(Ordering::Relaxed)
+            && ended.covers(t.memory, t.bytes, t.last_used.load(Ordering::Relaxed))
+    };
+    let keys: Vec<(MemoryKey, u64)> = {
+        let map = TEXTURES.read().unwrap_or_else(|e| e.into_inner());
+        map.iter().flatten().filter(|(_, t)| gone(t)).map(|(&k, _)| k).collect()
+    };
+    if keys.is_empty() {
+        return;
+    }
+    // A look-up holds this lock until it has noted its frame and taken the marks off: with it taken for writing, none
+    // is between the two.
+    let map = TEXTURES.write().unwrap_or_else(|e| e.into_inner());
+    for t in keys.iter().filter_map(|k| map.as_ref()?.get(k)).filter(|t| gone(t)) {
+        t.memory_ended.store(true, Ordering::Relaxed);
+    }
+}
+
 fn in_frame_reset() -> bool {
     let until = RESET_UNTIL.load(Ordering::Relaxed);
     until != 0 && crate::frame::current() <= until
 }
 
 fn evict_dead_targets(frame: u64) {
+    if target_evict() {
+        let_dead_targets_go(frame);
+    }
+}
+
+fn let_dead_targets_go(frame: u64) {
     /// Frames without a look-up before a target may go: some ten seconds.
     const TARGET_AGE: u64 = 300;
-    if !target_evict() {
-        return;
-    }
     mark_reset_orphans();
+    mark_ended();
     // The old ones first, without the liveness look: a frame's targets are looked up in that frame.
-    let old: Vec<((MemoryKey, u64), usize, u32, u32)> = {
+    let old: Vec<((MemoryKey, u64), usize, u32, u32, bool)> = {
         let map = TEXTURES.read().unwrap_or_else(|e| e.into_inner());
         let Some(m) = map.as_ref() else { return };
         m.iter()
             .filter(|(_, t)| {
                 t.target
-                    && t.reset_orphan.load(Ordering::Relaxed)
+                    && (t.reset_orphan.load(Ordering::Relaxed) || t.memory_ended.load(Ordering::Relaxed))
                     && frame.saturating_sub(t.last_used.load(Ordering::Relaxed)) >= TARGET_AGE
             })
-            .map(|(&k, t)| (k, t.memory, t.width, t.height))
+            .map(|(&k, t)| (k, t.memory, t.width, t.height, t.memory_ended.load(Ordering::Relaxed)))
             .collect()
     };
     if old.is_empty() {
         return;
     }
-    let dead: Vec<_> =
-        old.into_iter().filter(|&(_, memory, width, height)| !crate::resource::texture_stands_at(memory as u64, width, height)).collect();
+    // What the title placed there and views without a resource went with the memory where that ended.
+    let dead: Vec<_> = old
+        .into_iter()
+        .filter(|&(_, memory, width, height, ended)| match crate::resource::texture_stands_at(memory as u64, width, height) {
+            crate::resource::Stands::Resource => false,
+            crate::resource::Stands::Placed => ended,
+            crate::resource::Stands::Nothing => true,
+        })
+        .collect();
     if dead.is_empty() {
         return;
     }
@@ -443,9 +498,13 @@ fn evict_dead_targets(frame: u64) {
             // can take a new hold of it.
             let still = m.get(&k).is_some_and(|t| {
                 t.target
-                    && t.reset_orphan.load(Ordering::Relaxed)
-                    && Arc::strong_count(t) == 1
-                    && frame.saturating_sub(t.last_used.load(Ordering::Relaxed)) >= TARGET_AGE
+                    && super::ended::may_go(
+                        t.reset_orphan.load(Ordering::Relaxed),
+                        t.memory_ended.load(Ordering::Relaxed),
+                        frame.saturating_sub(t.last_used.load(Ordering::Relaxed)),
+                        TARGET_AGE,
+                        Arc::strong_count(t),
+                    )
             });
             if still && let Some(t) = m.remove(&k) {
                 t.evicted.store(true, Ordering::Release);
@@ -2060,6 +2119,8 @@ fn bare() -> MetalTexture {
         written: AtomicU64::new(u64::MAX),
         evicted: AtomicBool::new(false),
         reset_orphan: AtomicBool::new(false),
+        bytes: 0,
+        memory_ended: AtomicBool::new(false),
         pool: None,
         _apart: None,
         twin_diag_flags: AtomicU8::new(0),
@@ -2184,9 +2245,7 @@ fn texture_of(memory: usize, desc: &ResourceDesc, want: Option<u32>) -> Option<A
             if t.last_used.load(Ordering::Relaxed) != f {
                 t.last_used.store(f, Ordering::Relaxed);
             }
-            if t.target && t.reset_orphan.load(Ordering::Relaxed) {
-                t.reset_orphan.store(false, Ordering::Relaxed);
-            }
+            t.asked_for_again();
             return Some(t.clone());
         }
     }
@@ -2224,9 +2283,7 @@ fn texture_of(memory: usize, desc: &ResourceDesc, want: Option<u32>) -> Option<A
             if t.last_used.load(Ordering::Relaxed) != f {
                 t.last_used.store(f, Ordering::Relaxed);
             }
-            if t.target && t.reset_orphan.load(Ordering::Relaxed) {
-                t.reset_orphan.store(false, Ordering::Relaxed);
-            }
+            t.asked_for_again();
             return Some(t.clone());
         }
         // mac: one made without shader write that now needs it
@@ -2576,6 +2633,8 @@ fn make_as(memory: usize, desc: &ResourceDesc, more: u64, want: Option<u32>, car
         written: AtomicU64::new(u64::MAX),
         evicted: AtomicBool::new(false),
         reset_orphan: AtomicBool::new(false),
+        bytes: if target { crate::resource::texture_bytes(desc) } else { 0 },
+        memory_ended: AtomicBool::new(false),
         pool,
         _apart: apart,
         twin_diag_flags: AtomicU8::new(0),
@@ -3092,6 +3151,15 @@ impl MetalTexture {
     /// Out of `TEXTURES`: a kept entry of a view of it is not used again.
     pub(crate) fn is_evicted(&self) -> bool {
         self.evicted.load(Ordering::Acquire)
+    }
+
+    /// A look-up gave it to a resource of the title's: neither a frame reset's old target nor one whose memory ended.
+    fn asked_for_again(&self) {
+        for gone in [&self.reset_orphan, &self.memory_ended] {
+            if self.target && gone.load(Ordering::Relaxed) {
+                gone.store(false, Ordering::Relaxed);
+            }
+        }
     }
 
     /// A slot names it in frame `frame` (as [`add_slot`] notes).
@@ -4067,6 +4135,8 @@ impl MetalTexture {
                         written: AtomicU64::new(u64::MAX),
                         evicted: AtomicBool::new(false),
                         reset_orphan: AtomicBool::new(false),
+                        bytes: 0,
+                        memory_ended: AtomicBool::new(false),
                         pool: None,
                         _apart: apart,
                         twin_diag_flags: AtomicU8::new(0),
@@ -5096,6 +5166,42 @@ mod tests {
         let mut map = TEXTURES.write().unwrap_or_else(|e| e.into_inner());
         let map = map.as_mut().expect("the textures made here");
         keys.iter().for_each(|key| drop(map.remove(key)));
+    }
+
+    /// Without Metal: of four targets the title has done with, the one whose memory ended goes. The one whose memory
+    /// stands, the one looked up again since and the one a heap slot shows stay, the last until the slot lets go.
+    #[test]
+    fn a_target_goes_with_the_titles_memory_under_it_and_not_before() {
+        const MIB: usize = 1 << 20;
+        let at = |i: usize| 0x5000_0000_0000 + i * MIB;
+        let desc = of_shape(TEXTURE_2D, 28, 1, 1, 1, RENDER_TARGET);
+        let key = |i: usize| (crate::resource::memory_key(at(i) as u64, &desc).expect("a texture's memory"), 0u64);
+        let there = |i: usize| TEXTURES.read().unwrap_or_else(|e| e.into_inner()).as_ref().is_some_and(|m| m.contains_key(&key(i)));
+        let target = |i: usize, last: u64| {
+            let mut t = bare();
+            (t.target, t.memory, t.bytes, t.last_used) = (true, at(i), MIB, AtomicU64::new(last));
+            Arc::new(t)
+        };
+        let made = [target(0, 40), target(1, 40), target(2, 60), target(3, 40)];
+        let slot = made[3].clone();
+        {
+            let mut map = TEXTURES.write().unwrap_or_else(|e| e.into_inner());
+            map.get_or_insert_with(HashMap::new).extend(made.into_iter().enumerate().map(|(i, t)| (key(i), t)));
+        }
+        let_dead_targets_go(1000);
+        assert_eq!([0, 1, 2, 3].map(there), [true; 4], "nothing goes for its age alone");
+        for i in [0, 2, 3] {
+            super::super::ended::note(at(i), MIB, 50);
+        }
+        let_dead_targets_go(60 + 299);
+        assert_eq!([0, 1, 2, 3].map(there), [false, true, true, true]);
+        let_dead_targets_go(1000);
+        assert_eq!([1, 2, 3].map(there), [true; 3]);
+        drop(slot);
+        let_dead_targets_go(1000);
+        assert_eq!([1, 2, 3].map(there), [true, true, false]);
+        let mut map = TEXTURES.write().unwrap_or_else(|e| e.into_inner());
+        [1, 2].iter().for_each(|&i| drop(map.as_mut().expect("the table").remove(&key(i))));
     }
 
     /// The zero-page comparison gives what the full

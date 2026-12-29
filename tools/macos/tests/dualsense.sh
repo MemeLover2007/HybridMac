@@ -60,6 +60,7 @@ static _Atomic int app_active = 1;
 static _Atomic int profiles;                            // how often a controller was asked for its profile
 static _Atomic int asked_for_all;                       // and for all of its buttons
 static _Atomic int told_share, share_is = -1;           // whether macOS may take pictures with Share
+static _Atomic int no_loops, refused;                   // as on macOS 27.2.1: a player that loops is refused, and its engine is of no use then
 
 static void system_call(int place, BOOL gone)
 {
@@ -83,14 +84,15 @@ enum { NONE, GENERAL, OWN, SHOCK, XBOX, KINDS };    // the profile the system gi
 @interface Haptics : NSObject { @public Pad *pad; }
 @end
 static NSMutableArray *engines;      // all of them that were ever made
-@interface Engine : NSObject { @public Pad *pad; BOOL running; }
+@interface Engine : NSObject { @public Pad *pad; BOOL running, broken; }
 @property (copy) dispatch_block_t resetHandler;
 @property (copy) void (^stoppedHandler)(NSInteger);
 @property BOOL playsHapticsOnly, autoShutdownEnabled;
 @end
-@interface Player : NSObject { @public Pad *pad; BOOL playing; int of; }
+@interface Player : NSObject { @public Pad *pad; BOOL playing; int of; double began; }
 @property BOOL loopEnabled;
 @end
+static NSMutableArray *players;      // and all of the players that there are
 
 struct Pad {
     id controller, profile[KINDS];
@@ -161,7 +163,7 @@ struct Pad {
 - (BOOL)startAndReturnError:(NSError **)e
 {
     system_call(ENGINE_START, pad->gone);
-    if (pad->gone) { if (e) *e = [NSError errorWithDomain:@"stand-in" code:-4811 userInfo:nil]; return NO; }
+    if (pad->gone || broken) { if (e) *e = [NSError errorWithDomain:@"stand-in" code:-4811 userInfo:nil]; return NO; }
     if (!running) engines_running++;
     running = YES;
     return YES;
@@ -174,13 +176,25 @@ struct Pad {
     void (^then)(NSError *) = [done copy];
     dispatch_async(dispatch_get_global_queue(0, 0), ^{ if (then) then(nil); [then release]; });
 }
-- (id)createAdvancedPlayerWithPattern:(id)p error:(NSError **)e
+- (id)createPlayerWithPattern:(id)p error:(NSError **)e
 {
     system_call(PLAYER_MAKE, pad->gone);
+    if (broken) { if (e) *e = [NSError errorWithDomain:@"stand-in" code:-4810 userInfo:nil]; return nil; }
     Player *pl = [[Player new] autorelease];
     pl->pad = pad;
     pl->of = server;
+    @synchronized (players) { [players addObject:[NSValue valueWithNonretainedObject:pl]]; }
     return pl;
+}
+- (id)createAdvancedPlayerWithPattern:(id)p error:(NSError **)e
+{
+    if (!no_loops) return [self createPlayerWithPattern:p error:e];
+    system_call(PLAYER_MAKE, pad->gone);
+    refused++;
+    broken = YES;
+    if (_resetHandler) _resetHandler();         // the connection to the service breaks
+    if (e) *e = [NSError errorWithDomain:NSCocoaErrorDomain code:4097 userInfo:nil];
+    return nil;
 }
 - (void)dealloc
 {
@@ -193,14 +207,27 @@ struct Pad {
 
 @implementation Player
 - (BOOL)works { return !pad->gone && of == server; }
-- (BOOL)startAtTime:(NSTimeInterval)t error:(NSError **)e { return playing = self.works; }
+- (BOOL)shakes { return playing && self.works && (self.loopEnabled || ms() - began < DS_EVENT); }
+- (BOOL)startAtTime:(NSTimeInterval)t error:(NSError **)e { began = ms(); return playing = self.works; }
+- (void)dealloc
+{
+    @synchronized (players) { [players removeObject:[NSValue valueWithNonretainedObject:self]]; }
+    [super dealloc];
+}
 - (BOOL)stopAtTime:(NSTimeInterval)t error:(NSError **)e { system_call(PLAYER_STOP, pad->gone); playing = NO; return YES; }
 - (BOOL)sendParameters:(NSArray *)p atTime:(NSTimeInterval)t error:(NSError **)e
 {
-    if (self.works) shakes++;
+    if (self.shakes) shakes++;
     return self.works;
 }
 @end
+// How many of them can be felt
+static int felt(void)
+{
+    int n = 0;
+    @synchronized (players) { for (NSValue *v in players) n += [(Player *)v.nonretainedObjectValue shakes]; }
+    return n;
+}
 
 // The methods of a controller and of its profiles; they are put into subclasses of the real classes (make_class), which
 // dualsense.m asks for. Their instances never run the framework's own init or dealloc.
@@ -1409,6 +1436,48 @@ static BOOL haptic_server_anew(void)
     NEED(within(2500, ^BOOL { return shakes > 0; }), "no rumble any more");
     return comes_back(a, 300);
 }
+static BOOL loops_refused(void)
+{
+    // The next try came a second later and was refused as well: no title had any rumble (seen on macOS 27.2.1).
+    no_loops = 1;
+    double from = ms();
+    Pad *a = playing(), *b = new_pad(OWN);
+    NEED(shakes > 0 && felt() == 2, "no rumble");
+    NEED(ms() - from < 600, "it takes too long");
+    goes(a);
+    rest(300);
+    shakes = 0;
+    comes(b);
+    NEED(comes_back(b, 300), why);
+    NEED(within(600, ^BOOL { return shakes > 0 && felt() == 2; }), "no rumble with the next one");
+    rest(1200);
+    NEED(refused == 1, "it asks again for what was refused");
+    NEED(felt() == 2, "it did not last");
+    return YES;
+}
+static BOOL rumble_goes_on(void)
+{
+    // Said once and then no more. A player that does not loop ends with its event, and the rumble may not.
+    no_loops = 1;
+    playing();
+    rumbles = 0;
+    rest(60);
+    Args r = { .op = 1, .motor_low = 0.5f, .motor_high = 0.5f };
+    wm_dualsense_call(&r);
+    NEED(within(300, ^BOOL { return felt() == 2; }), "no rumble");
+    double last = ms(), silent = 0;
+    for (double end = last + 3.5 * DS_EVENT; ms() < end; rest(2)) {
+        if (felt() == 2) last = ms();
+        else if (ms() - last > silent) silent = ms() - last;
+    }
+    NEED(silent < 40, "it stops in between");
+    r.motor_low = r.motor_high = 0;
+    wm_dualsense_call(&r);
+    NEED(within(300, ^BOOL { return !felt(); }), "it does not stop");
+    rest(1.5 * DS_EVENT);
+    NEED(!felt(), "it comes back");
+    return YES;
+}
 static BOOL cable_plugged_in(void)
 {
     // Bluetooth goes, USB comes 150 ms later: for the title it never left.
@@ -1607,6 +1676,8 @@ static const struct { const char *name; BOOL (*run)(void); const char *text; BOO
     CASE(notifications_late, "both notifications come 3 s late")
     CASE(hung_eighty_times, "80 reconnects, each leaves a request that never returns")
     CASE(haptic_server_anew, "the system's haptic server begins anew")
+    CASE(loops_refused, "macOS refuses a player that loops")
+    CASE(rumble_goes_on, "and with the simple one a rumble goes on for as long as it is wanted")
     CASE(input_queue_asks_nothing, "no request on the queue of the input")
     CASE(random_order, "reconnects in random order (SEED, ROUNDS)")
     CASE(end, "shutdown")
@@ -1626,6 +1697,7 @@ int main(int n, char **v)
     if (plus) { *plus = 0; any = FOR_GOOD; }
     list = [NSMutableArray new];
     engines = [NSMutableArray new];
+    players = [NSMutableArray new];
     framework = dispatch_queue_create("stand-in framework", NULL);
     Class c = [GCController class];
     replace(c, @selector(controllers), (IMP)stand_in_controllers);
@@ -1651,7 +1723,7 @@ int main(int n, char **v)
 }
 OBJC
 
-flags=(-g -mmacosx-version-min=15.0 -Wall -Wextra -Werror)
+flags=(-g -mmacosx-version-min=15.0 -Wall -Wextra -Werror -DDS_EVENT=1000)
 clang $flags -O2 -fobjc-arc -include "$tmp/names.h" -c "$source" -o "$tmp/dualsense.o"
 clang $flags -O1 -Wno-unused-parameter -Wno-objc-method-access -c "$tmp/cases.m" -o "$tmp/cases.o"
 clang "$tmp/dualsense.o" "$tmp/cases.o" -framework AppKit -framework GameController -framework CoreHaptics -o "$tmp/cases"

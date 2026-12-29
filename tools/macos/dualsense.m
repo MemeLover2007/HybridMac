@@ -121,6 +121,9 @@ enum { DS_EXTRAS = 5 };                     // Share and the four paddles
 enum { DS_KIND_DUALSENSE = 1, DS_KIND_DUALSHOCK4, DS_KIND_XBOX, DS_KIND_NINTENDO, DS_KIND_OTHER };
 
 // Times in milliseconds.
+#ifndef DS_EVENT
+#define DS_EVENT 30000          // ms, the longest a haptic event may be. A test has a shorter one
+#endif
 enum {
     DS_LOOK_MS     = 1000,  // from one look at the list to the next
     DS_LOOK_FAST   = 100,   // the same while things settle
@@ -136,6 +139,7 @@ enum {
     DS_HUNG_MS     = 2000,  // no answer about rumble or light for this long: say so once
     DS_SHUTDOWN_MS = 500,   // the longest wait at shutdown
     DS_SAID_MS     = 250,   // what the triggers do is over when nobody has said it again for this long
+    DS_ANEW_MS     = DS_EVENT - DS_EVENT / 6,   // a rumble that has gone on for this long with a player that does not loop begins anew
 };
 
 // One reading of a controller.
@@ -154,7 +158,9 @@ typedef struct {
 
 @interface WinMacDSHapticChannel : NSObject
 @property (nonatomic, strong) CHHapticEngine *engine;
-@property (nonatomic, strong) id<CHHapticAdvancedPatternPlayer> player;
+@property (nonatomic, strong) id<CHHapticPatternPlayer> player;
+@property (nonatomic, assign) BOOL loops;       // it goes on by itself (ds_plain)
+@property (nonatomic, assign) uint64_t since_ms;        // when it began
 @property (nonatomic, assign) float lastLevel;
 @property (nonatomic, assign) BOOL started;
 @property (nonatomic, assign) BOOL playing;
@@ -207,6 +213,7 @@ typedef struct {
     u64                    rt_word;
     // Guarded by ds_lock.
     uint64_t               busy_ms;     // since when it passes a wish on; 0: it does not
+    uint64_t               anew_ms;     // when a player that does not loop has to begin anew; 0: none plays
     BOOL                   closed;
     BOOL                   told;
 }
@@ -224,6 +231,7 @@ static _Atomic int    ds_focus_asked = 0;
 static _Atomic u64    ds_any_ms = 0;            // when any controller was last asked for (DS_POLL_ANY); 0: never
 static _Atomic int    ds_every = 0;             // any controller will do, for good (DS_POLL_EVERY); neither: a DualSense alone
 static _Atomic int    ds_more = 0;              // Share and the paddles do something (DS_POLL_MORE)
+static _Atomic int    ds_plain = 0;             // the system refused a player that loops: the simple one from then on
 static BOOL           ds_initialized = NO;
 
 // The active pad, including the existing grace period for Bluetooth <-> USB.
@@ -288,7 +296,7 @@ static inline BOOL ds_is_stopped(void)
 static void ds_haptic_teardown(WinMacDSHapticChannel *ch)
 {
     CHHapticEngine *closing_engine = ch.engine;
-    id<CHHapticAdvancedPatternPlayer> closing_player = ch.player;
+    id<CHHapticPatternPlayer> closing_player = ch.player;
     ch.engine = nil;
     ch.player = nil;
     ch.started = NO;
@@ -312,8 +320,9 @@ static void ds_haptic_teardown(WinMacDSHapticChannel *ch)
     }
 }
 
-static BOOL ds_haptic_setup(WinMacDSHapticChannel *ch, GCController *c, dispatch_queue_t queue,
-                            GCHapticsLocality locality, float sharpness)
+// An engine and its player. `loops`: one that goes on until it is stopped.
+static BOOL ds_haptic_make(WinMacDSHapticChannel *ch, GCController *c, dispatch_queue_t queue,
+                           GCHapticsLocality locality, float sharpness, BOOL loops)
 {
     ds_haptic_teardown(ch);
     CHHapticEngine *engine = [c.haptics createEngineWithLocality:locality];
@@ -322,9 +331,12 @@ static BOOL ds_haptic_setup(WinMacDSHapticChannel *ch, GCController *c, dispatch
     engine.autoShutdownEnabled = NO;
 
     __weak WinMacDSHapticChannel *weak_ch = ch;
+    __weak CHHapticEngine *weak_engine = engine;
     void (^stopped)(BOOL) = ^(BOOL lost) {
         dispatch_async(queue, ^{
             WinMacDSHapticChannel *strong_ch = weak_ch;
+            CHHapticEngine *of = weak_engine;
+            if (!of || strong_ch.engine != of) return;      // of one that was refused, or that has been replaced
             strong_ch.started = NO;
             strong_ch.playing = NO;
             if (lost) strong_ch.lost = YES;
@@ -341,17 +353,41 @@ static BOOL ds_haptic_setup(WinMacDSHapticChannel *ch, GCController *c, dispatch
         initWithEventType:CHHapticEventTypeHapticContinuous
                parameters:@[intensity, sharp]
              relativeTime:0.0
-                 duration:30.0];
+                 duration:DS_EVENT / 1000.0];
     NSError *err = nil;
     CHHapticPattern *pat = [[CHHapticPattern alloc] initWithEvents:@[ev] parameters:@[] error:&err];
     if (!pat) return NO;
-    id<CHHapticAdvancedPatternPlayer> player = [engine createAdvancedPlayerWithPattern:pat error:&err];
+    id<CHHapticPatternPlayer> player;
+    if (loops) {
+        id<CHHapticAdvancedPatternPlayer> advanced = [engine createAdvancedPlayerWithPattern:pat error:&err];
+        advanced.loopEnabled = YES;
+        player = advanced;
+    } else {
+        player = [engine createPlayerWithPattern:pat error:&err];
+    }
     if (!player) return NO;
-    player.loopEnabled = YES;
 
     ch.engine = engine;
     ch.player = player;
+    ch.loops = loops;
     return YES;
+}
+
+// macOS 27.2.1 gives no controller a player that loops: its controller service does not know the class the events come
+// in (AVHapticEvent), throws the message away, and the engine is of no use after that. The simple player sends them another
+// way, and that arrives. So it is asked for where the other one was refused, on an engine of its own.
+static BOOL ds_haptic_setup(WinMacDSHapticChannel *ch, GCController *c, dispatch_queue_t queue,
+                            GCHapticsLocality locality, float sharpness)
+{
+    if (!atomic_load(&ds_plain)) {
+        if (ds_haptic_make(ch, c, queue, locality, sharpness, YES)) return YES;
+        if (!ds_haptic_make(ch, c, queue, locality, sharpness, NO)) return NO;
+        if (!atomic_exchange(&ds_plain, 1)) {
+            fprintf(stderr, "winmac_metal: native controller rumble: this macOS refuses a player that loops, so a simple one plays\n");
+        }
+        return YES;
+    }
+    return ds_haptic_make(ch, c, queue, locality, sharpness, NO);
 }
 
 // NO when the engine or its player refuses.
@@ -374,12 +410,18 @@ static BOOL ds_haptic_apply(WinMacDSHapticChannel *ch, float level)
         ch.started = YES;
         ch.playing = NO;
     }
+    // A simple player ends with its event.
+    if (ch.playing && !ch.loops && ds_clock_ms() >= ch.since_ms + DS_ANEW_MS) {
+        [ch.player stopAtTime:CHHapticTimeImmediate error:&err];
+        ch.playing = NO;
+    }
     if (!ch.playing) {
         if (![ch.player startAtTime:CHHapticTimeImmediate error:&err]) {
             ch.started = NO;
             return NO;
         }
         ch.playing = YES;
+        ch.since_ms = ds_clock_ms();
         ch.lastLevel = -1.0f;
     }
     if (fabsf(level - ch.lastLevel) > 0.01f) {
@@ -509,6 +551,13 @@ static void ds_haptics_apply(WinMacDSOutputs *o, const wm_ds_wishes *w)
     BOOL left = ds_haptic_apply(o->left, o->split ? w->low : fmaxf(w->low, w->high));
     BOOL right = ds_haptic_apply(o->right, o->split ? w->high : 0.0f);
     if (!left || !right) o->ready = NO;
+    uint64_t anew = 0;
+    for (WinMacDSHapticChannel *ch in @[o->left, o->right]) {
+        if (ch.playing && !ch.loops && (!anew || ch.since_ms + DS_ANEW_MS < anew)) anew = ch.since_ms + DS_ANEW_MS;
+    }
+    os_unfair_lock_lock(&ds_lock);
+    o->anew_ms = anew;
+    os_unfair_lock_unlock(&ds_lock);
 }
 
 static void ds_triggers_apply(WinMacDSOutputs *o, const wm_ds_wishes *w)
@@ -577,6 +626,10 @@ static WinMacDSOutputs *ds_outputs_open(GCController *c)
 static void ds_outputs_ask(WinMacDSOutputs *o, uint64_t now)
 {
     os_unfair_lock_lock(&ds_lock);
+    if (o->anew_ms && now >= o->anew_ms) {
+        ds_motors_dirty = YES;
+        o->anew_ms = 0;
+    }
     BOOL start = (ds_motors_dirty || ds_light_dirty) && !o->busy_ms;
     BOOL hung = o->busy_ms && now > o->busy_ms + DS_HUNG_MS && !o->told;
     if (start) o->busy_ms = now;

@@ -21,9 +21,7 @@
 //!
 //! **What goes**, by what it costs the picture ([`Level`]):
 //! - past [`NEAR`]: half of the textures kept in case they are shown again,
-//!   memory for uploads and commands at rest, empty heaps, and pictures the
-//!   title drew into memory it has given back (by all the rules of
-//!   `crate::metal::ended`; without this an M1 to M4 only counts them);
+//!   memory for uploads and commands at rest, and empty heaps;
 //! - past [`CLOSE`]: three quarters of the kept textures;
 //! - after an order was lost for want of memory: seven eighths of them, and if
 //!   that is not enough the title is told that it has less room for what it
@@ -31,6 +29,11 @@
 //!   those of what matters least first, as it does whenever its room is full.
 //!
 //! None of it takes anything the GPU may still read, and nothing waits for less.
+//! Pictures the title drew into are not among it: whether they go says
+//! `WINMAC_METAL_TARGET_EVICT` alone (`crate::metal::ended`), and an M1 to M4
+//! only counts them, however full it is. A run of three minutes on an M5 Pro let
+//! one of 31 MiB go. That is no reason to be the first to try it on a Mac that
+//! has not lost anything yet.
 //!
 //! **What counts as used** ([`used`]): what the device has allocated. While a
 //! world loads that holds gigabytes of the title's memory that is wrapped and

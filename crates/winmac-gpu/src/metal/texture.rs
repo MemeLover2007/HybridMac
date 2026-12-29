@@ -462,19 +462,11 @@ const TARGET_AGE: u64 = 300;
 
 fn evict_dead_targets(frame: u64) {
     // By the counter that uses are noted with: `frame` counts presents, and one without a frame wait would put it ahead.
-    look_over_targets(frame, crate::frame::current(), evict_now(target_evict(), super::tight::level()));
+    look_over_targets(frame, crate::frame::current(), target_evict());
 }
-
-/// Where they are only counted (an M1 to M4), those of memory that has ended go all the same while the graphics chip's
-/// memory is nearly full (`super::tight`): by then work is about to be lost, and with it whole pictures.
-fn evict_now(asked: Evict, level: crate::tight::Level) -> Evict {
-    if asked == Evict::Count && level > crate::tight::Level::Calm { Evict::On } else { asked }
-}
-
-/// The frame of the last look for targets to let go.
-static LOOKED: AtomicU64 = AtomicU64::new(0);
 
 fn look_over_targets(frame: u64, now: u64, evict: Evict) {
+    static LOOKED: AtomicU64 = AtomicU64::new(0);
     if evict == Evict::Off {
         return;
     }
@@ -482,23 +474,9 @@ fn look_over_targets(frame: u64, now: u64, evict: Evict) {
     mark_ended();
     super::targets::look(frame, evict == Evict::On);
     // Only here does a target leave the table for good.
-    let since = now.saturating_sub(LOOKED.load(Ordering::Relaxed));
-    if evict == Evict::On && since >= TARGET_AGE {
+    if evict == Evict::On && now.saturating_sub(LOOKED.load(Ordering::Relaxed)) >= TARGET_AGE {
         LOOKED.store(now, Ordering::Relaxed);
-        if since > 2 * TARGET_AGE {
-            // Nobody has looked for a while (`evict_now`). What the last look found no slot to name may have been named and
-            // drawn into since then: two looks have to find none again.
-            forget_looks();
-        }
         let_dead_targets_go(now, crate::descriptor::metal::named_views);
-    }
-}
-
-/// No look has been for any target.
-fn forget_looks() {
-    let map = TEXTURES.read().unwrap_or_else(|e| e.into_inner());
-    for t in map.iter().flat_map(|m| m.values()).filter(|t| t.target) {
-        t.unnamed.store(0, Ordering::Relaxed);
     }
 }
 
@@ -5378,47 +5356,6 @@ mod tests {
         assert!(there() && ended(), "it is counted as one that could go");
         looks(first, Evict::On);
         assert!(!there());
-    }
-
-    /// Where they are only counted, one goes while the graphics chip's memory is nearly full, by the same rules, and none
-    /// before and after. A look from before a pause does not count: a slot may have named it since.
-    #[test]
-    fn a_counted_target_goes_only_while_the_memory_is_nearly_full() {
-        use crate::tight::Level;
-        for level in [Level::Calm, Level::Near, Level::Close, Level::Lost] {
-            assert_eq!(evict_now(Evict::Count, level), if level == Level::Calm { Evict::Count } else { Evict::On });
-            assert_eq!((evict_now(Evict::Off, level), evict_now(Evict::On, level)), (Evict::Off, Evict::On));
-        }
-        let _alone = super::super::ended::ALONE.lock().unwrap_or_else(|e| e.into_inner());
-        let len = 1 << 20;
-        let desc = of_shape(TEXTURE_2D, 28, 1, 1, 1, RENDER_TARGET);
-        let key = |at: usize| (crate::resource::memory_key(at as u64, &desc).expect("a texture's memory"), 0u64);
-        let there = |at: usize| TEXTURES.read().unwrap_or_else(|e| e.into_inner()).as_ref().is_some_and(|m| m.contains_key(&key(at)));
-        let put = |at: usize| {
-            let mut target = bare();
-            (target.target, target.memory, target.bytes, target.last_used) = (true, at, len, AtomicU64::new(40));
-            TEXTURES.write().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(HashMap::new).insert(key(at), Arc::new(target));
-            super::super::ended::note(at, len, 50);
-        };
-        // When one looked last is the whole process's: the other tests find it as it was.
-        let first = 1 << 41;
-        let looked = LOOKED.swap(0, Ordering::Relaxed);
-        let look = |frame: u64, level: Level| look_over_targets(15, frame, evict_now(Evict::Count, level));
-        let [one, two] = [0x5300_0000_0000, 0x5310_0000_0000];
-        put(one);
-        (0..4).for_each(|n| look(first + n * TARGET_AGE, Level::Calm));
-        assert!(there(one));
-        look(first + 4 * TARGET_AGE, Level::Near);
-        assert!(there(one), "one look is not enough");
-        look(first + 5 * TARGET_AGE, Level::Near);
-        assert!(!there(one));
-        put(two);
-        look(first + 6 * TARGET_AGE, Level::Near);
-        look(first + 40 * TARGET_AGE, Level::Near);
-        assert!(there(two), "a look from before the pause counts");
-        look(first + 41 * TARGET_AGE, Level::Near);
-        assert!(!there(two));
-        LOOKED.store(looked, Ordering::Relaxed);
     }
 
     /// The zero-page comparison gives what the full

@@ -505,6 +505,10 @@ VERSUCHE = {
     'layers': ({'WINMAC_METAL_ATOMIC_LAYERS': '0'}, 'textures of many layers, for fog and light in the air, are made as before version 2026-12-28-3. Parts of the fog and of that light may be missing then',
                'nothing, an M5 does not need them'),
     'soft': ({'WINMAC_SECOND_LODBIAS': '0', 'WINMAC_ANISOTROPY': '0'}, 'textures are softer than the game wants them, and the road blurs sooner in the distance, as up to version 2026-12-28-5', None),
+    'let-go': ({'WINMAC_METAL_TARGET_EVICT': '1'}, 'pictures the game drew into leave the graphics memory once it has given back the memory under them, as on an M5. Nobody has tried that on an M1 to M4 yet, and if one goes '
+               'too early, the graphics chip drops out: save more often. Half an hour in the city helps most, then send the log', 'nothing, an M5 does that anyway'),
+    'keep-all': ({'WINMAC_METAL_TARGET_EVICT': 'count'}, 'every picture the game drew into stays in the graphics memory, as up to version 2026-12-29, unless that is nearly full, and the session log only counts how many could go',
+                 'no time, but the game needs more memory the longer you play'),
     'checks': ({'WINMAC_METAL_BOUNDS': '1'}, 'every shader looks whether it reads past the end of its data, and gets 0 there as on the console. It reads numbers one by one for that',
                'On an M5 with 16 GB it costs about 3 ms a frame'),
     'single-reads': ({'WINMAC_M5_WIDE_WINDOW': '0', 'WINMAC_M5_ADDR_WIDE_V2': '0', 'WINMAC_M5_RAW_COALESCE_V2': '0', 'WINMAC_M5_GATHER_OPT': '6'},

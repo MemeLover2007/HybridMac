@@ -2045,6 +2045,8 @@ class Werkstatt(unittest.TestCase):
                           'checks': {'WINMAC_METAL_BOUNDS': '1'}, 'single-reads': {'WINMAC_M5_WIDE_WINDOW': '0', 'WINMAC_M5_ADDR_WIDE_V2': '0', 'WINMAC_M5_RAW_COALESCE_V2': '0', 'WINMAC_M5_GATHER_OPT': '6'},
                           'metalfx': {'WINMAC_METALFX_DIRECT': '1'}})
         self.assertEqual({n for n in u.LESEN if n != 'WINMAC_METAL_BOUNDS'}, {*u.VERSUCHE['single-reads'][0]})
+        kein = re.search(r'(?m)^LESEN = (\{.*\})$', (HIER.parents[2]/'tools/shader-werkstatt/werkstatt.py').read_text(encoding='utf-8'))[1]
+        self.assertEqual(dict(ast.literal_eval(kein), WINMAC_METAL_BOUNDS='0'), u.LESEN)      # was die Werkstatt fuer "kein Versuch" haelt, haelt auch der Starter dafuer
         for (name, (_, familie, _, gb)), strahlen in itertools.product(MACS.items(), ('on', 'off')):
             with tempfile.TemporaryDirectory() as d:
                 lage, wahl = mac(name, ordner=d), dict(o.STANDARD, raytracing=strahlen, fsr4='off')
@@ -2165,6 +2167,7 @@ class Werkstatt(unittest.TestCase):
             lage = mac('M5 Pro 24', ordner=d)
             with mock.patch.object(starter.Lage, 'lesen', lambda *a, **k: lage), mock.patch.object(starter, 'auswahl_lesen', lambda _: dict(o.STANDARD)):
                 self.assertEqual(starter.main(['--pfade', d+'/pfade.json', 'trial']), 0)
+        self.assertIn('If the graphics chip drops out now and then, or a dark room suddenly turns bright red on an M5, you can try one of these', aus.getvalue())
         liste = {z.split()[2]: z for z in aus.getvalue().splitlines() if z.startswith('  ./Start.command trial ')}
         self.assertEqual({n: 'Nobody has measured what it costs' in z for n, z in liste.items()}, {n: kosten is None for n, (_, _, kosten) in u.VERSUCHE.items()})
         self.assertTrue(liste['checks'].endswith('Only for M5 and later. On an M5 with 16 GB it costs about 3 ms a frame. (WINMAC_METAL_BOUNDS=1)'), liste['checks'])

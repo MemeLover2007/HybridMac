@@ -134,24 +134,31 @@ fn sees() -> Option<f32> {
 pub(super) struct Eye {
     /// The field of view without aiming, up and down in degrees.
     rest: Option<f32>,
-    /// When the player last aimed.
-    aimed: Option<u64>,
+    /// When the title last showed so much, or the player last aimed.
+    held: u64,
 }
 
 impl Eye {
-    /// After aiming the camera takes this long to go back. Until then what it sees is not its rest.
-    const BACK: u64 = 1_000_000;
+    /// A nearer view is the camera's rest only once it has lasted so long without aiming: after aiming it takes a while to go
+    /// back, and the title also shows something else for a moment.
+    const LASTS: u64 = 1_000_000;
 
     /// See [`At::near`].
     fn step(&mut self, aims: bool, sees: Option<f32>, now: u64) -> f64 {
         let Some(sees) = sees.filter(|v| (1.0..179.0).contains(v)) else { return 1.0 };
-        if aims {
-            self.aimed = Some(now);
-        } else if self.aimed.is_none_or(|at| now.saturating_sub(at) > Self::BACK) {
-            self.rest = Some(sees);
+        // Aiming brings the camera nearer and never takes it away, so what is wider is its rest also then. The camera that the
+        // title shows to somebody who does nothing for a while is as near as the one of a pistol, and so is the one in a car.
+        // Who comes from there with the trigger held would aim with the mouse of somebody who walks.
+        let rest = match self.rest {
+            Some(rest) if sees < rest && (aims || now.saturating_sub(self.held) <= Self::LASTS) => rest,
+            _ => sees,
+        };
+        if aims || sees >= rest {
+            self.held = now;
         }
+        self.rest = Some(rest);
         let half = |v: f32| f64::from(v / 2.0).to_radians().tan();
-        self.rest.filter(|_| aims).map_or(1.0, |rest| (half(sees) / half(rest)).clamp(0.05, 1.0))
+        if aims { (half(sees) / half(rest)).clamp(0.05, 1.0) } else { 1.0 }
     }
 }
 
@@ -576,6 +583,17 @@ mod tests {
         assert_eq!(near(&mut eye, false, Some(50.8), 2_000_000), 1.0);
         let fists = near(&mut eye, true, Some(45.7), 2_400_000);
         assert!((fists - 0.888).abs() < 0.002 && !At { aims: true, near: fists, map: false }.armed(), "{fists}");
+        // A nearer view for a moment is no rest, and one that lasts is.
+        assert_eq!(near(&mut eye, false, Some(50.8), 4_000_000), 1.0);
+        assert_eq!(near(&mut eye, false, Some(37.9), 4_050_000), 1.0);
+        assert_eq!(near(&mut eye, true, Some(39.3), 4_400_000), pistol);
+        for (sees, at) in [(50.8, 6_000_000), (39.7, 6_100_000), (39.7, 7_100_000)] {
+            assert_eq!(near(&mut eye, false, Some(sees), at), 1.0);
+        }
+        assert!(near(&mut eye, true, Some(39.3), 7_110_000) > 0.98);
+        // It gets wider with the trigger held already: that was the rest, and the weapon is seen all the same.
+        assert_eq!(near(&mut eye, true, Some(50.8), 7_200_000), 1.0);
+        assert_eq!(near(&mut eye, true, Some(39.3), 7_500_000), pistol);
         // Nonsense counts for nothing, nor does a camera that goes away.
         for bad in [f32::NAN, 0.0, -3.0, 180.0, f32::INFINITY] {
             assert_eq!(near(&mut eye, true, Some(bad), 2_500_000), 1.0);

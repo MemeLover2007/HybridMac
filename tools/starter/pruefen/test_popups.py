@@ -556,6 +556,25 @@ class OhneStrahlen(tp.MitLauf):
         zustand(self.lage, '--choice', '{"raytracing": "on"}', '--save')
         self.assertEqual((wahl()['raytracing'], self.ids()), ('on', []))
 
+    def test_nie_mit_einem_anderen(self):
+        """Es kommt allein und vor allem, was HybridMac sonst anbietet, aber nie gleich nach der Antwort auf ein anderes: Erst wenn die App das naechste Mal fragt"""
+        self.sitzung()
+        update.wartet.return_value = neues(titel=['Neu'])
+        self.assertEqual(self.ids(), ['update'])
+        update.wartet.return_value = None
+        self.assertEqual((self.ids('--popup', 'update', '--button', 'later'), self.ids()), ([], ['dropouts']))
+        popups.redstone_gezeigt(self.orte).unlink()
+        popups.gefragt(self.orte).unlink()
+        self.assertEqual((self.ids(), self.ids('--popup', 'dropouts', '--button', 'no')), (['dropouts'], ['redstone', 'm5_shaders']))
+        for datei in (popups.redstone_gezeigt(self.orte), popups.gefragt(self.orte)):
+            datei.touch()
+        popups.ohne_strahlen_gefragt(self.orte).unlink()
+        for spaeter in ('bessere', 'lange_sitzung'):
+            with mock.patch.object(popups, spaeter, return_value=dict(id='better-light')):
+                self.assertEqual((self.ids(), self.ids('--popup', 'dropouts', '--button', 'no'), self.ids()), (['dropouts'], [], ['better-light']), spaeter)
+            popups.ohne_strahlen_gefragt(self.orte).unlink()
+        self.assertEqual(popups.alle(mac('Apple M4 Max', 1009, self.orte.ordner, da=False), o.STANDARD, None), [])       # Setup ist nicht fertig
+
 
 class Native(unittest.TestCase):
     """Eine Fassung braucht neue Shader, bevor das Spiel startet. Das Fenster dazu kommt mit dem Stand der Shader und nicht mit den anderen: Ihn zu holen dauert ein, zwei Sekunden"""

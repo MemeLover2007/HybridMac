@@ -18,9 +18,10 @@ NATIVE = 'native-'       # so beginnt die Kennung des einen Fensters, das nicht 
 NEU, ALT = 'updated', 'old-window'       # die beiden aus wechsel.py. Auch sie stehen dort nicht. Den ersten Namen kennt die App (Popups.swift)
 LANG, LANG_S = 'long-session-', 30*60       # so beginnt die Kennung des Fensters nach einer langen Sitzung, und so lange war jemand dafuer in der Welt
 BESSER, BESSER_FSR4 = 'better-', 'better-fsr4'       # so beginnt die Kennung des Fensters mit den neuen empfohlenen Einstellungen: dahinter das Profil. Das zweite holt erst FSR 4 dafuer
-NACH_DEN_ANDEREN = LANG, BESSER       # diese kommen nie neben einem anderen und nie gleich danach
+AUSSETZER = 'dropouts'       # die Kennung des Fensters nach einer Sitzung mit Aussetzern der Grafikkarte
+NACH_DEN_ANDEREN = AUSSETZER, LANG, BESSER       # diese kommen nie neben einem anderen und nie gleich danach
 ZEILEN, BREIT = 8, 72       # so viele Punkte passen auch bei der kleinsten Groesse hinein, ohne dass jemand rollen muss
-STELLT_EIN = {('m5_shaders', 'on'): dict(m5_shaders='on', log='on', log_level='medium'), ('dropouts', 'use'): dict(raytracing='off')}      # Fenster und Knopf -> Einstellungen, die er dabei macht
+STELLT_EIN = {('m5_shaders', 'on'): dict(m5_shaders='on', log='on', log_level='medium'), (AUSSETZER, 'use'): dict(raytracing='off')}      # Fenster und Knopf -> Einstellungen, die er dabei macht
 
 
 def alle(lage, wunsch, neu):
@@ -130,7 +131,7 @@ def ohne_strahlen(lage, wunsch):
             return None
     except Exception:       # keines da, von einer frueheren Fassung oder halb geschrieben: Dann fragt eben niemand
         return None
-    return dict(id='dropouts', title='The graphics chip stopped %d times' % n, advice=None, wait=0,
+    return dict(id=AUSSETZER, title='The graphics chip stopped %d times' % n, advice=None, wait=0,
                 text='That was in your last session. %s of the work it lost had ray tracing in it. You can play without ray tracing. I cannot promise that the chip stops less often then: nobody has measured it yet.' %
                      ('All' if not ohne else 'Most'),
                 points=['Light and reflections look simpler without it. Your other settings stay as they are.',

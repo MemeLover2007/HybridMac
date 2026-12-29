@@ -190,8 +190,8 @@ extension PadKind {
         switch self {
         case .dualsense: "DualSense"
         case .dualshock4: "DualShock 4"
-        case .xbox: "Xbox controller"
-        case .nintendo: "Switch Pro Controller"
+        case .xbox: "Xbox"
+        case .nintendo: "Nintendo Pro"
         case .other: "Controller"
         }
     }

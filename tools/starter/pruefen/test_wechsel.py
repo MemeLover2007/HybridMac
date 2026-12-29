@@ -20,8 +20,10 @@ from unittest import mock
 
 HIER = Path(__file__).resolve().parent
 sys.path[:0] = [str(HIER), str(HIER.parent), str(HIER.parents[1]/'update')]
-from bausteine import STARTER, mac_bauen, uebrig, werkstatt_legen    # noqa: E402
-from kern import bericht, lauf, popups, quelle, wechsel         # noqa: E402
+import starter                                                 # noqa: E402
+import update                                                  # noqa: E402
+from bausteine import GERAET, STARTER, mac_bauen, uebrig, werkstatt_legen    # noqa: E402
+from kern import bericht, lage, lauf, popups, quelle, wechsel   # noqa: E402
 from kern.orte import Orte                                      # noqa: E402
 
 ALT = 'a'*12
@@ -342,6 +344,18 @@ class Meldungen(Basis):
                                                                   'It may lack buttons and messages. Quit HybridMac with ⌘Q, then open the one in your Applications folder.'))
         self.assertEqual(popups.altes_fenster('disk')['text'], 'It may lack buttons and messages, and the new one could not be built or put in its place. Quit HybridMac with ⌘Q, then '
                          'open Start.command in %s once.' % (self.w/'repo'))
+
+    def test_das_update_ist_noch_nicht_fertig(self):
+        """Jemand hat "Later" gesagt oder es angehalten, als das Fenster schon gebaut war (update.halb): Dann sagt das neue nicht, HybridMac sei jetzt auf dem neuen Stand"""
+        os.environ['WINMAC_HYBRID_WINDOW'] = self.neu
+        lauf.schreiben(wechsel.merker(self.orte), dict(source=self.neu, at=1))
+        stand = update.stand(self.orte)
+        for offen, titel in (('', 'HybridMac was updated'), (update.HALB, 'HybridMac has a new window')):
+            with mock.patch.object(update, 'stand', lambda orte: dict(stand, unfinished=offen)), mock.patch.object(starter, 'json_zeile') as aus, \
+                    mock.patch.object(lage, 'geraet_holen', lambda ordner=None, frisch=False: dict(geraet=GERAET, optionen={})):
+                starter.main(['--pfade', str(self.pfade), 'state', '--json'])
+            z = aus.call_args[0][0]['popups'][0]
+            self.assertEqual((z['id'], z['title'], '"Update" on the tab This Mac finishes it' in z['text']), ('updated', titel, bool(offen)))
 
     def test_wann_es_sagt_dass_es_alt_ist(self):
         """Nicht, solange es gleich getauscht wird. Danach einmal, mit dem, was hilft"""

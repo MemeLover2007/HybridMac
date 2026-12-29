@@ -48,11 +48,13 @@ def native(orte, s):
                  buttons=[knopf('no', 'OK', main=True)] if s['fix'] else [knopf('now', 'Make native', 'native', main=True), knopf('no', 'Not now')])]
 
 
-def neu_da(lage, updates):
+def neu_da(lage, updates, offen=''):
     """Dieses Fenster hat gerade ein altes abgeloest (wechsel.py): warum es zu- und wieder aufging, und was neu ist. Die App zeigt es vor allen anderen. Braucht das Spiel erst
-    "Make native", kommt danach das Fenster dazu. `updates`: update.gebracht()"""
-    return dict(id=NEU, title='HybridMac was updated', text='It closed and opened again by itself, because the update brings a new window too.', points=knapp(punkte(lage, updates)[0]), advice=None,
-                wait=0, buttons=[knopf('ok', 'OK', main=True)])
+    "Make native", kommt danach das Fenster dazu. `updates`: update.gebracht(). `offen`: Das Fenster ist schon das neue, das Programm noch nicht (update.halb): Jemand hat "Later" gesagt
+    oder das Update angehalten"""
+    return dict(id=NEU, title='HybridMac has a new window' if offen else 'HybridMac was updated', points=knapp(punkte(lage, updates)[0]), advice=None, wait=0, buttons=[knopf('ok', 'OK', main=True)],
+                text='It closed and opened again by itself, because the update brings a new window too.'+
+                ' The rest of the update waits for you: "Update" on the tab This Mac finishes it, and nothing has to be loaded again.'*bool(offen))
 
 
 def altes_fenster(grund):

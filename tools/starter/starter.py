@@ -253,7 +253,7 @@ def lage_zeigen(args):
         z['popups'] = []
     elif not z['running'] and not z['blocked']:
         alt = wechsel.bleibt_alt(lage.orte, gleich)
-        z['popups'] = [popups.altes_fenster(alt)]*bool(alt)+[popups.neu_da(lage, update.gebracht(lage.orte)) for _ in range(wechsel.gewechselt(lage.orte))]+z['popups']
+        z['popups'] = [popups.altes_fenster(alt)]*bool(alt)+[popups.neu_da(lage, update.gebracht(lage.orte), z['updates']['unfinished']) for _ in range(wechsel.gewechselt(lage.orte))]+z['popups']
     json_zeile(z)
     if wer:
         wechsel.anstossen(HIER/'starter.py', args.pfade, wer)

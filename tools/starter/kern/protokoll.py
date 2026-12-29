@@ -543,7 +543,7 @@ def zusammenfassung(run, orte, d, notiz):
         thermal_max=max((int(z['thermal']) for z in ram), default=0), power=dict(start=start.get('strom') or {}, end=end.get('strom') or {}),
         other_programs=ohne_namen(start.get('fremdlast')), chip_shared=mitrechner.ergebnis(tafel(run/'karte.tsv'), start.get('monotonic_ns') or 0),
         earlier=bisher(run, orte), guard=dict(confirmed=bool(p.get('schutz')), longest_gap_s=w.get('laengste_pause_s'), finished_buffers=w.get('auftraege'), dropouts_survived=w.get('weiter', 0), restarts=neustarts(start, end), without_rays=bool(w.get('ohne_strahlen')), new_queues=w.get('schlangen') or {}, at_the_end=bool(w.get('zuletzt')),
-                   step=angaben.get('vorsicht'), trial=angaben.get('versuch') or '', **d.get('strahlen') or {}), own_keys=angaben.get('tasten') or 0,
+                   step=angaben.get('vorsicht'), trial=angaben.get('versuch') or '', **d.get('strahlen') or {}), own_keys=angaben.get('tasten') or 0, own_controller=angaben.get('pad') or '',
         trial_result=d.get('vergleich') or {}, went_on=p.get('fallen', 0), graphics_memory_full=bool(p.get('karte_voll')),
         messages=[dict(count=n, text=t) for t, n in d['meldungen'].most_common(40)], switches=schalter)
 
@@ -638,6 +638,8 @@ def als_text(s):
     z += ['  %-20s %s' % x for x in o.zeilen(s['settings'])]
     if s.get('own_keys'):          # wie viele, nicht welche
         z.append('  %-20s %d action%s on other keys' % ('Keys', s['own_keys'], 's'*(s['own_keys'] != 1)))
+    if s.get('own_controller'):
+        z.append('  %-20s %s' % ('Controller settings', s['own_controller']))
     z += ['  %-20s %s' % ('Changed in the game', x) for x in [menue.text(s.get('menu_changes'))] if x]
     if s['rendered'] and s['output']:
         z.append('  %-20s %s' % ('Picture', bericht.bild_text(s)))

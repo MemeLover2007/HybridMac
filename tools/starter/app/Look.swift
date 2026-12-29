@@ -147,6 +147,12 @@ extension ShapeStyle where Self == Paint {
     static var lawn: Paint { Paint(0x86DBC0, 0x1C4A60) }
     static var cloth: Paint { Paint(0xFFFFFF, 0xCDB9E8) }
 
+    // A drawn key: its outline, one that somebody has changed, and what it does on foot and in a car
+    static var capLine: Paint { Paint(0x2E1248, 0xA98BE0) }
+    static var capChanged: Paint { Paint(0xFFE6F0, 0x54204F) }
+    static var onFoot: Paint { Paint(0x0A6A6C, 0x5FE3D9) }
+    static var inCar: Paint { Paint(0xC2255C, 0xFF9DBE) }
+
     // The controllers on the page Controls: outline, light case with its shade and grips, dark parts, buttons, and the colours of their signs
     static var padLine: Paint { Paint(0x2E1248, 0x0E0620) }
     static var padRim: Paint { Paint(0xA98BE0, 0xA98BE0) }              // around it, only by night
@@ -334,6 +340,8 @@ extension Lettering {
     static let marker = Lettering(13, .black)
     static let sticker = Lettering(14, .black)                          // and the number of a step
     static let key = Lettering(13, .semibold)                           // what a key does
+    static let cap = Lettering(12.5, .black, line: 15)                  // on a drawn key: its letter,
+    static let does = Lettering(11, .heavy, line: 13)                   // and what it does
     static let code = Lettering(13, .medium, line: 17, design: .monospaced)
     static let codeInText = Lettering(13, .semibold, design: .monospaced)       // the name of a file or a key in a sentence
 
@@ -503,6 +511,13 @@ enum Units {
 
     /// The sign of a button of a controller, in a list or a sentence
     struct Pads { let glyph: CGFloat = 30 }
+
+    /// The drawn keyboard: how high its keys are (those of the uppermost row are lower), and the mouse beside it
+    struct Board {
+        let key: CGFloat = 54, low: CGFloat = 38, gap: CGFloat = 5, radius: CGFloat = 9, depth: CGFloat = 2.5, side: CGFloat = 6, sideLow: CGFloat = 3.5, top: CGFloat = 4.5, next: CGFloat = 4
+        let mouse: CGFloat = 156, beside: CGFloat = 24, rowSide: CGFloat = 15, wheel = CGSize(width: 21, height: 48), above: CGFloat = 9, back: CGFloat = 46
+        let sign = Lettering.symbol(11.5)
+    }
 }
 
 /// The look as it is in the window now.
@@ -512,7 +527,7 @@ enum Look {
     static let Check = Zoomed(Units.Check()), Slider = Zoomed(Units.Slider()), Bar = Zoomed(Units.Bar()), Bullet = Zoomed(Units.Bullet()), Fold = Zoomed(Units.Fold())
     static let Field = Zoomed(Units.Field()), Sign = Zoomed(Units.Sign()), Sheet = Zoomed(Units.Sheet()), Save = Zoomed(Units.Save()), Result = Zoomed(Units.Result())
     static let Road = Zoomed(Units.Road()), Page = Zoomed(Units.Page()), Setup = Zoomed(Units.Setup()), Guide = Zoomed(Units.Guide()), Keys = Zoomed(Units.Keys()), KeySheet = Zoomed(Units.KeySheet())
-    static let Pads = Zoomed(Units.Pads()), Controls = Zoomed(Units.Controls())
+    static let Pads = Zoomed(Units.Pads()), Board = Zoomed(Units.Board()), Controls = Zoomed(Units.Controls())
 
     static var side: CGFloat { Units.side.pt }
     static var gap: CGFloat { Units.gap.pt }

@@ -11,7 +11,7 @@ import pwd
 import re
 from pathlib import Path
 
-from . import messlauf, optionen as o, tasten, umstieg
+from . import controller, messlauf, optionen as o, tasten, umstieg
 from .orte import kennt
 
 AENDERUNGEN = Path(__file__).resolve().parents[2]/'update/changes.json'
@@ -242,6 +242,8 @@ def orte_eintragen(e, wahl, lage, lauf, bruecke):
                  WINMAC_METAL_CACHE=str(w/'cache'))
         if not tasten.gesperrt(lage, wahl):         # auch wenn niemand etwas umgestellt hat: Dann gilt, was jemand waehrend des Spiels umstellt, gleich
             e[tasten.SCHALTER] = win(lauf/tasten.FUERS_SPIEL)
+        if wahl['controller'] != 'keyboard' and not controller.gesperrt(lage, wahl):        # auch wenn niemand etwas umgestellt hat: Dann gilt, was jemand waehrend des Spiels umstellt, gleich
+            e[controller.SCHALTER] = win(lauf/controller.FUERS_SPIEL)
         if orte.fotos:          # das Spiel hat hier einen eigenen Benutzerordner und faende den richtigen nicht
             e['WINMAC_PHOTOS'] = str(orte.fotos)
         if wahl['log'] == 'on' and wahl['log_level'] != 'low' and 'WINMAC_RC_PTS' in bruecke:
@@ -779,7 +781,7 @@ def bauen(wahl, lage, lauf=None):
     pruefen(e, konsole, wahl['frame_generation'])
     return e, dict(konsole=konsole, fassung=wahl['version'], innen=gerechnet(e, konsole), ausgabe=o.ausgabe(wahl), skaliert=o.ausgabe(wahl, o.skaliert_auf(wahl)), ersatz=len(ersatz),
                    eigene_shader='WINMAC_NATIVE_MSL' in bruecke, paket='WINMAC_DXIL_PACK' in e, titel='WINMAC_TITLE_PROFILE' in e,
-                   korrekturen='WINMAC_CODE_FIXES' in e, tasten=len(tasten.eigene(tasten.lesen(lage.orte)[0])) if tasten.SCHALTER in e else 0, jeder_controller='WINMAC_NATIVE_PADS' in e, versuch=versuch+('' if versuch_shader(versuch, lage.orte) else NOCH_NICHT) if anders else '', hanglog=mit_hanglog(e), speedlog=mit_speedlog(e),
+                   korrekturen='WINMAC_CODE_FIXES' in e, tasten=len(tasten.eigene(tasten.lesen(lage.orte)[0])) if tasten.SCHALTER in e else 0, jeder_controller='WINMAC_NATIVE_PADS' in e, pad=controller.zusammen(controller.lesen(lage.orte)[0]) if controller.SCHALTER in e else '', versuch=versuch+('' if versuch_shader(versuch, lage.orte) else NOCH_NICHT) if anders else '', hanglog=mit_hanglog(e), speedlog=mit_speedlog(e),
                    fsr4_gemessen=messlauf.satz(lage.fsr4_gemessen()) if wahl['fsr4'] == 'on' else '')
 
 

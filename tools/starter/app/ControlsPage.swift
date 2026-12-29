@@ -139,7 +139,7 @@ struct SticksCard: View {
                 Text("Dead zone").lettering(.label).fixedSize()
                 Slide(title: "Dead zone", value: Binding { (dead ?? 0.12) * 100 } set: { new in ["dead.left", "dead.right"].forEach { controls.set($0, String(format: "%.2f", new / 100), on: kind) } },
                       range: 0...40, step: 1, text: dead.map { "\(Int(($0 * 100).rounded())) %" } ?? "automatic")
-                Text(dead.map { "\(Int(($0 * 100).rounded())) %" } ?? "auto").lettering(.label).monospacedDigit().frame(width: Look.Slider.number, alignment: .trailing).accessibilityHidden(true)
+                Text(dead.map { "\(Int(($0 * 100).rounded())) %" } ?? "auto").lettering(.label).monospacedDigit().fixedSize().frame(width: Look.Slider.number, alignment: .trailing).accessibilityHidden(true)
             }
             .frame(minHeight: Look.Card.row).help("Movements smaller than that do not count.")
             Flow {
@@ -190,7 +190,7 @@ struct FeelCard: View {
         Card(title: kind.hasTriggers ? "Triggers and vibration" : "Vibration") {} content: {
             if kind.hasTriggers { row("Triggers", "trigger", kept?.trigger, ["resist.left", "resist.right"], kept?.resist.right ?? 0, .triggers) { controls.hub.feel(triggers: $0, on: kind) } }
             row("Vibration", "rumble", kept?.rumble, ["vibration"], kept?.vibration ?? 100, .vibration) { controls.hub.feel(vibration: $0, on: kind) }
-            Caption(kind.hasTriggers ? "The triggers push back only when you shoot, brake hard and so on. The switches turn them off." : "The switch turns it off.")
+            Caption(kind.hasTriggers ? "The triggers push back only when you shoot, brake hard and so on." : "The switch turns it off.")
         }
         .disabled(controls.isLocked)
     }
@@ -201,7 +201,7 @@ struct FeelCard: View {
             Toggle(title, isOn: Binding { on } set: { controls.set(key, $0 ? "on" : "off", on: kind) }).toggleStyle(Switch())
             Text(title).lettering(.label).frame(width: Look.Controls.title, alignment: .leading).accessibilityHidden(true)
             Slide(title: "\(title), strength", value: Binding { Double(number) } set: { new in keys.forEach { controls.set($0, String(Int(new)), on: kind) } }, range: 0...100, step: 5, text: "\(number) %").disabled(!on)
-            Text("\(number) %").lettering(.label).monospacedDigit().foregroundStyle(on ? .text : .textSoft).frame(width: Look.Slider.number, alignment: .trailing).accessibilityHidden(true)
+            Text("\(number) %").lettering(.label).monospacedDigit().foregroundStyle(on ? .text : .textSoft).fixedSize().frame(width: Look.Slider.number, alignment: .trailing).accessibilityHidden(true)
             Button("Feel it") { feel(number) }.disabled(!on || controls.hub.pad(kind) == nil || controls.hub.feeling == what).buttonStyle(.push(.small)).fixedSize().accessibilityLabel("Feel it: \(title)")
         }
         .frame(minHeight: Look.Card.row)

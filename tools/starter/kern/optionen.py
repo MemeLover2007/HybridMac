@@ -142,10 +142,11 @@ OPTIONEN = (
            "A small strip in the game: which of your keys, or which sign on a DualSense, is which of the game's eight buttons. F9 hides or shows it.",
            (Beleg('WINMAC_INPUT_GUIDE', 'crates/winmac-hle/src/modules/gameinput_guide.rs', 'fn from_env'),)),
     Option('button_symbols', 'Button symbols', 'controls',
-           (Wert('auto', 'Automatic'), Wert('playstation', 'PlayStation'), Wert('keyboard', 'Keyboard'), Wert('xbox', 'Xbox')),
-           "What the game's own hints show. Automatic goes by what you play with when the game starts: keys for keyboard and mouse, PlayStation for a DualSense "
-           'or DualShock 4, otherwise Xbox.',
-           (Beleg('WINMAC_PROMPTS', 'apps/winmac/src/prompts.rs', 'fn style_from'),)),
+           (Wert('auto', 'Automatic'), Wert('playstation', 'PlayStation'), Wert('nintendo', 'Nintendo'), Wert('keyboard', 'Keyboard'), Wert('xbox', 'Xbox')),
+           "What the game's own hints show. Automatic goes by what you used last: keys for keyboard and mouse, or the signs of your controller.",
+           (Beleg('WINMAC_PROMPTS', 'apps/winmac/src/prompts.rs', 'fn style_from'),
+            Beleg('WINMAC_PROMPTS_LIVE', 'apps/winmac/src/prompts.rs', 'let always ='),
+            Beleg('WINMAC_PROMPTS_FOLLOW', 'apps/winmac/src/prompts.rs', 'fn hands'))),
     Option('first_person', 'First person', 'game', AN_AUS,
            "The game's own first-person view. While you play F7 switches it, and on a controller L1, R1 and the D-pad down together (LB and RB on an Xbox one).",
            (Beleg('WINMAC_FIRST_PERSON', 'apps/winmac/src/hooks.rs', 'pub fn first_person'),
@@ -293,7 +294,7 @@ FRUEHERE_OPTIONEN = {'frame_generation_cleanup': Option('frame_generation_cleanu
 # So lief der Hybrid am 24.12.2026 ab 11:27, auch die Aufzeichnung lief dort mit. Bis zum 26.12.2026 war sie hier trotzdem aus. Jetzt ist sie an: Geht etwas
 # schief, gibt es das Log schon, und niemand muss den Fehler noch einmal herbeispielen. Wer eine Fassung von vorher hat, kommt einmal darauf (umstieg.py)
 STANDARD = dict(version='hybrid', console='x', controller='dualsense', mouse='on', mouse_speed=1.0, mouse_updown=1.0, mouse_aim=1.0, input_guide='off', button_symbols='auto', first_person='off', display='gamemode', aspect=NORMAL, output='1080p', inner='1280x720',
-                fsr4='on', metalfx_direct='off', sharpness='game', texture_filter='auto', heat_haze='on', distance_blur='on', depth_of_field='on', frame_rate='30', frame_generation='off', frame_rate_shown='max', anti_lag='on', hdr='on', raytracing='on', draw_distance=0.7, pedestrians=0.5,
+                fsr4='on', metalfx_direct='off', sharpness='game', texture_filter='auto', heat_haze='on', distance_blur='on', depth_of_field='on', vignette=100, frame_rate='30', frame_generation='off', frame_rate_shown='max', anti_lag='on', hdr='on', raytracing='on', draw_distance=0.7, pedestrians=0.5,
                 traffic=0.5, prewarmed='on', m5_shaders='off', hud='apple', log='on', log_level='medium')
 
 
@@ -565,7 +566,7 @@ def moeglich(name, wahl, lage=None):
 
 
 # Was von was abhaengt: zuerst die Fassung und die Konsole, dann das Bildformat, die Ausgabe und die innere Groesse
-REIHE = ('version', 'console', 'aspect', 'output', 'inner', 'fsr4', 'metalfx_direct', 'frame_rate', 'frame_generation', 'frame_rate_shown', 'anti_lag', 'hdr', 'raytracing', 'sharpness', 'texture_filter', *WEICH, 'controller', 'mouse', *MAUS, 'input_guide', 'button_symbols',
+REIHE = ('version', 'console', 'aspect', 'output', 'inner', 'fsr4', 'metalfx_direct', 'frame_rate', 'frame_generation', 'frame_rate_shown', 'anti_lag', 'hdr', 'raytracing', 'sharpness', 'texture_filter', *WEICH, 'vignette', 'controller', 'mouse', *MAUS, 'input_guide', 'button_symbols',
          'first_person', 'display', 'prewarmed', 'm5_shaders', 'draw_distance', 'pedestrians', 'traffic', 'hud', 'log', 'log_level')
 
 

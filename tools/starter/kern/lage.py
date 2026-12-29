@@ -135,9 +135,11 @@ class Lage:
 
     def bietet(self, id, wahl):
         """Steht diese Option hier im Fenster und im Terminal? Das Bildformat erst, wenn das benutzte Programm es kann. Wer schon ein anderes gewaehlt hat und dann zu einem aelteren
-        Programm zurueckgeht, sieht es weiter, grau und mit dem Grund. Ein Regler der Maus, den das Programm nicht kennt, taete nichts, ohne ein Wort: Der fehlt."""
+        Programm zurueckgeht, sieht es weiter, grau und mit dem Grund. Der Regler der dunklen Ecken und die der Maus haben keine Werte, die grau sein koennten: Kennt sie ein aelteres
+        Programm nicht, stehen sie nicht da."""
         return (o.gibt_es(id, self.familie) and (id != 'aspect' or not o.normal(wahl) or bool(self.bildformate())) and
-                (id not in o.MAUS or not self.einmal('ohne_'+id, lambda: self.orte.hybrid.ohne_mausregler(o.MAUS[id]))))
+                (id not in o.MAUS or not self.einmal('ohne_'+id, lambda: self.orte.hybrid.ohne_mausregler(o.MAUS[id]))) and
+                (id != 'vignette' or not self.einmal('ohne_vignette', self.orte.hybrid.ohne_vignette)))
 
     def bildformate(self):
         """Die Bildformate ausser 16:9, die das benutzte Programm kann"""

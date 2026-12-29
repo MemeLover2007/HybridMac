@@ -195,8 +195,8 @@ final class Controls {
     /// While the field is open, a press on the controller says which button should swap with this one.
     private func listen() {
         hub.pressed = choosing.map { spot in { [weak self] other in
-            guard let self, case .pad(let kind) = shown, other != spot, !game(other, on: kind).isEmpty else { return }
-            give(spot, game(other, on: kind), on: kind)
+            guard let self, case .pad(let kind) = shown, other != spot, !game(other, on: kind, field: true).isEmpty else { return }
+            give(spot, game(other, on: kind, field: true), on: kind)
         } }
     }
 

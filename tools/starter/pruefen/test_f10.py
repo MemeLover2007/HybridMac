@@ -245,8 +245,7 @@ class F10(unittest.TestCase):
         self.assertEqual(set(menue), {*f10.IM_FENSTER, *f10.ALLEIN})
         werte = {k: re.findall(r'c\("([^"]+)"', re.search(r'const %s: &\[Choice\] = (.*?);' % w, text)[1] if w.isupper() or '_' in w and w.replace('_', '').isupper() else w) for k, (_, _, w) in menue.items()}
         for name, (option, dort) in f10.IM_FENSTER.items():
-            x = o.NACH_ID[option]
-            self.assertEqual((set(werte[name]), set(dort.values())), (set(dort), {w.id for w in x.werte} if not x.regler else {o.wert_lesen(option, w) for w in dort}), name)
+            self.assertEqual((set(werte[name]), set(dort.values())), (set(dort), {w.id for w in o.NACH_ID[option].werte} or {o.wert_lesen(option, w) for w in dort}), name)
         e = umgebung.bauen(dict(o.STANDARD, hdr='on'), Lage(self.orte, dict(geraet=dict(familie=1010, ram_gib=24), optionen={})))[0]
         self.assertEqual((e['WINMAC_FIDELITYFX_METALFX'], e['WINMAC_METAL_PRESENT_FILTER'], e['WINMAC_METAL_FPS_OVERLAY'], e['WINMAC_HDR_LOOK'], e.get('WINMAC_MOUSE_SENS')),
                          ('temporal', 'metalfx', '0', '1', None))

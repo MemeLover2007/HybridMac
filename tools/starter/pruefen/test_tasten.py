@@ -290,7 +290,7 @@ class Umstellen(unittest.TestCase):
         self.assertEqual((z['blocked'], z['own'], z['told'], [g['title'] for g in z['groups']], sum(len(g['rows']) for g in z['groups'])), ('', 0, '', ['On foot', 'In a car', 'Menus, phone and camera'], 41))
         tasten.umstellen(self.orte, {'foot.wheel': ['X']})
         reihen = {r['id']: r for g in tasten.anzeige(self.orte)['change']['groups'] for r in g['rows']}
-        self.assertEqual(reihen['foot.wheel'], dict(id='foot.wheel', text='Weapon wheel', short='Weapons', hold=True, changed=True, keys=[dict(id='X', name='X', spoken='X', stays=False)]))
+        self.assertEqual(reihen['foot.wheel'], dict(id='foot.wheel', text='Weapon wheel', short='Weapons', hold=True, changed=True, keys=[dict(id='X', name='X', spoken='X', stays=False)], button='LB'))
         self.assertEqual([(k['name'], k['stays']) for a in ('both.pause', 'foot.slow') for k in reihen[a]['keys']], [('Esc', True), ('P', False), ('Left ⌘', False)])
         self.assertEqual([a for a, r in reihen.items() if r['changed']], ['foot.wheel'])
 

@@ -30,7 +30,7 @@ from kern.orte import AELTER, ALT_REDSTONE, DURCHGEFALLEN_REDSTONE, OHNE_GROESSE
 from kern.orte import OHNE_REDSTONE as SATZ             # noqa: E402
 
 OHNE_REDSTONE = SATZ % 'Get FSR 4 and Redstone'             # in diesen Ordnern ist auch FSR 4 nicht fertig
-REGLER = {'draw_distance': (0.2, 0.7, 1.0, 1.5), 'pedestrians': (0.0, 0.5, 1.5), 'traffic': (0.0, 1.0, 1.5), 'sharpness': (0, 50, 100), 'mouse_speed': (0.5, 1.0, 3.0), 'mouse_updown': (0.5, 1.0, 2.0), 'mouse_aim': (0.25, 1.0, 1.5)}
+REGLER = {'draw_distance': (0.2, 0.7, 1.0, 1.5), 'pedestrians': (0.0, 0.5, 1.5), 'traffic': (0.0, 1.0, 1.5), 'sharpness': (0, 50, 100), 'mouse_speed': (0.5, 1.0, 3.0), 'mouse_updown': (0.5, 1.0, 2.0), 'mouse_aim': (0.25, 1.0, 1.5), 'vignette': (0, 50, 100)}
 # Chip, GPU-Familie, Klasse, GB
 MACS = {'M1 16': ('Apple M1', 1007, 'base', 16), 'M2 Max 32': ('Apple M2 Max', 1008, 'max', 32), 'M3 Pro 18': ('Apple M3 Pro', 1009, 'pro', 18),
         'M4 16': ('Apple M4', 1009, 'base', 16), 'M4 Max 48': ('Apple M4 Max', 1009, 'max', 48), 'M5 16': ('Apple M5', 1010, 'base', 16),

@@ -63,8 +63,9 @@ NUR_FAHRT = re.compile(r'WINMAC_(OFFSCREEN\w*|PROBE_FINISH|KEYS|PAD_SCRIPT|PAD_S
                        r'METALFX_DROPS\w*|'            # was MetalFX von Regentropfen erfaehrt: ein eigenes Programm der Bruecke, das hier nicht vorbereitet wird
                        r'METALFX_DIRECT\w*|'           # auf welcher Schlange MetalFX rechnet
                        r'MOUSE_SENS|MOUSE_UPDOWN|MOUSE_AIM|KEY_BINDINGS|PAD_SETTINGS|'       # wie schnell die Maus ist und welche Taste was tut
-                       r'HEAT_HAZE|DISTANCE_BLUR|DEPTH_OF_FIELD|AIR_FULL_PICTURE|'      # welche Weichzeichner des Spiels aufgezeichnet werden und aus welchem Bild, nicht wie ihre Programme aussehen
-                       r'CLOUD_MOTION\w*)')         # was der Hochrechner von den Wolken weiss
+                       r'HEAT_HAZE|DISTANCE_BLUR|DEPTH_OF_FIELD|AIR_FULL_PICTURE|VIGNETTE|'      # welche Weichzeichner des Spiels aufgezeichnet werden und aus welchem Bild, nicht wie ihre Programme aussehen
+                       r'CLOUD_MOTION\w*|'             # was der Hochrechner von den Wolken weiss
+                       r'DUALSENSE_TRIGGERS|TRIGGER_TRACE)')         # was die Trigger eines DualSense tun
 
 # Die Maus, die Zwischenbilder, die 4-KiB-Seiten, die Art der Schranken und worauf ein Durchgang wartet aendern keinen Shader. In den ersten Fassungen standen ihre Schalter
 # fest auf diesen Werten und zaehlten so mit. So zaehlen sie weiter, gleich was der Starter heute dazu sagt: Sonst muesste nach einem Update jeder Mac alle Shader noch einmal

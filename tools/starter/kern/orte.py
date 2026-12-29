@@ -273,14 +273,14 @@ class Fassung:
         """Die von Nintendo kennt das Programm erst mit diesem Schalter. Ein aelteres liesse die Zeichen dann alle weg."""
         return '' if self.exe is None or kennt(self.exe, 'WINMAC_PROMPTS_FOLLOW' if nintendo else 'WINMAC_PROMPTS') else AELTER
 
+    def ohne_eigene_tasten(self):
+        return '' if self.exe is None or kennt(self.exe, 'WINMAC_KEY_BINDINGS') else AELTER
+
     def ohne_mausregler(self, schalter):
         return '' if self.exe is None or kennt(self.exe, schalter) else AELTER
 
     def ohne_controller(self):
         return '' if self.exe is None or kennt(self.exe, 'WINMAC_PAD_SETTINGS') else AELTER
-
-    def ohne_eigene_tasten(self):
-        return '' if self.exe is None or kennt(self.exe, 'WINMAC_KEY_BINDINGS') else AELTER
 
     def ohne_groessen(self, series_s=False, klein=False):
         """Ein aelteres Programm uebergeht einen Schalter, den es nicht kennt, ohne ein Wort. Dann stuende im Fenster eine Groesse, die es nicht gibt.

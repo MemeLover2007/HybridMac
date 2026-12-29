@@ -196,6 +196,11 @@ The profile that suits this Mac is already chosen. The game opens full screen in
 - If yours does nothing, look whether macOS knows it: System Settings has a page **Game Controllers** once macOS has seen one. If yours is listed there
   and the game still does not answer to it, try **Controller (backup)** under **Controller**, and tell me in an issue on GitHub. If it is not listed,
   HybridMac cannot use it either. With a cable macOS has a driver for some Xbox controllers only ([which](docs/macos.md#game-controllers)).
+- The triggers of a DualSense (L2 and R2) push back while the game wants it, for example with a gun in your hand, or when you press the brake far down.
+  The rest of the time they are free. One thing is mine and not the game's: while you press the gas in a car, it has a soft stop near its end. I tried this
+  with an artificial controller only, so tell me if a trigger feels wrong. In the Terminal, `./Start.command controller set dualsense.trigger off` turns all
+  of it off, and `dualsense.rumble off` does the same for the vibration in the grips. `dualsense.resist.left 50` makes L2 half as strong as the game
+  wants it, `dualsense.resist.right 50` R2. A change counts at once, in a running game too. This needs the title notes that Setup offers.
 - What every button does, and how you change it, is on the tab **Controls**, see "The tab Controls" below.
 - Without a controller you play with keyboard and mouse, see "Keyboard and mouse" below.
 - A photo you save in the game's photo mode becomes a PNG in **Pictures > HybridMac**, as large as **Output** says and without HybridMac's menu or the
@@ -337,7 +342,7 @@ fast the mouse turns the camera, how fast it does so up and down, and how fast w
 in the game's own settings and lower the mouse's here. And if aiming feels uneven, switch **Pointer acceleration** off in macOS: System Settings,
 **Mouse**, **Advanced…**.
 
-What you choose under F10 also counts for the next start. **Frame generation**, **Anti-lag**, **Heat haze**, **Distance blur**, **Depth of field**, **Mouse look speed** and **First person** are in HybridMac's window
+What you choose under F10 also counts for the next start. **Frame generation**, **Anti-lag**, **Heat haze**, **Distance blur**, **Depth of field**, **Vignette**, **Mouse look speed** and **First person** are in HybridMac's window
 too, and it shows them the way you left them in the game; change them at either place, the last choice counts. The control scheme is on the tab **Controls** too. The other lines are only in the menu. To take one back, choose `default` there. If you pick another upscaler
 than FSR 4 or MetalFX there, the window says so under **FSR 4**, and switching FSR 4 there takes it back as well. The benchmark always runs without any of it. If a session does
 not end cleanly, frame generation that you turned on during it is not kept, and neither is another upscaler.
@@ -349,9 +354,10 @@ On a PlayStation controller these two are Cross and Circle, on a Nintendo one th
 the keys or buttons of what you pressed last.
 
 **Button symbols** at the bottom of the tab **Controls** says what the game's own hints show, in its menus and while you play. **Automatic** goes by what you
-play with when the game starts: the keys for keyboard and mouse, PlayStation's symbols for a DualSense or DualShock 4, otherwise the Xbox buttons the game
-has itself. The symbols then stay until you end the game, also when you change between a controller and the keyboard. With keys, the hints show one key for
-each button, with the letter that your own keyboard has on it, and only a key that does the same on foot and with the driving keys. For the triggers that is
+used last: the keys for keyboard and mouse, the symbols of your controller for a PlayStation or Nintendo one, otherwise the Xbox buttons the game has itself.
+Take the controller in your hand and press something, and the hints on the screen change. With one of the others they stay with what you chose.
+**Nintendo** shows the buttons of a Switch controller, where they are on it: B is below and A on the right. With keys, the hints show one key for each button, with the letter that your own keyboard
+has on it, and only a key that does the same on foot and with the driving keys. For the triggers that is
 **U** and **O**, because the mouse buttons change in a car. The D-pad and the sticks stay as they are. With `classic` so do X and the left stick pressed,
 because their keys change places in a car. If you change **Control scheme in the game**, the hints follow. All of this needs the title notes
 that Setup can get. Without them the game keeps its Xbox buttons. PlayStation's symbols and the keys were in the game in short test drives on 27 Dec 2026, and
@@ -421,7 +427,7 @@ with Series X and Series S with Series S.
    Later you find the result on the tab **Performance**, on the card **Session log**, in the list of logs. It is not deleted after 72 hours.
 
 The settings are always these: 1280 × 720 shown at 1920 × 1080 with FSR 4, ray tracing on, draw distance 70 %, pedestrians and traffic 50 %. **First
-person**, **Button guide in the game**, **HDR**, **Anti-lag**, **Frame generation** and **Experimental faster MetalFX** are off, **Texture filter**, **Heat haze**, **Distance blur** and **Depth of field** are the game's own, and nothing you chose in the F10 menu
+person**, **Button guide in the game**, **HDR**, **Anti-lag**, **Frame generation** and **Experimental faster MetalFX** are off, **Texture filter**, **Heat haze**, **Distance blur**, **Depth of field** and **Vignette** are the game's own, and nothing you chose in the F10 menu
 counts. What your Mac cannot do is left out, and the result says so. **Version**, **Controller**, **Mouse beside the controller**, **Button symbols** and **M3/M4 Experimental Shader Speedup**
 stay the way you chose them. Change nothing while it runs: the result names what you changed. Your own settings and your own save are not touched. There is no result if a menu or another window was in front of the game for long.
 

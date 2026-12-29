@@ -350,7 +350,7 @@ struct PadField: View {
     @Bindable var controls: Controls
 
     var body: some View {
-        let m = Look.Controls.self, now = controls.game(spot, on: kind), place = controls.asked?.title ?? "", all = controls.choices(for: spot, on: kind), half = (all.count + 1) / 2
+        let m = Look.Controls.self, now = controls.game(spot, on: kind, field: true), place = controls.asked?.title ?? "", all = controls.choices(for: spot, on: kind), half = (all.count + 1) / 2
         VStack(alignment: .leading, spacing: m.fieldGap) {
             HStack(spacing: Look.Card.gap) {
                 Text("What should").lettering(.heading)

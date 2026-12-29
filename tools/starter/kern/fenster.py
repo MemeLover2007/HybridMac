@@ -4,7 +4,7 @@
 import os
 import time
 
-from . import benchmark, bildformat, controller, f10, lauf, optionen as o, original, popups, profile, protokoll, spiel, tasten, umgebung, umstieg, wache
+from . import benchmark, bildformat, controller, f10, lagen, lauf, optionen as o, original, popups, profile, protokoll, spiel, tasten, umgebung, umstieg, wache
 from .lage import RAM_X, REPO
 from .staende import Staende, datum
 

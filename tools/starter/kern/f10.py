@@ -19,14 +19,17 @@ from . import kopie, optionen as o, umstieg, wache
 # Name in settings.ini: (Option im Fenster, {Wert unter F10: Wert im Fenster})
 AN_AUS = {'on': 'on', 'off': 'off'}
 IM_FENSTER = {'frame_generation': ('frame_generation', {'off': 'off', 'metalfx': 'on', 'redstone': 'redstone'}), 'anti_lag': ('anti_lag', AN_AUS),
-              'first_person': ('first_person', AN_AUS), 'mouse_speed': ('mouse_speed', {'%gx' % n: n for n in (0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 3.0)}), **{n: (n, AN_AUS) for n in o.WEICH}}
+              'first_person': ('first_person', AN_AUS), 'mouse_speed': ('mouse_speed', {'%gx' % n: n for n in (0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 3.0)}),
+              'mouse_updown': ('mouse_updown', {'%gx' % n: n for n in (0.5, 0.75, 1.0, 1.25, 1.5, 2.0)}),
+              'mouse_aim': ('mouse_aim', {'%gx' % n: n for n in (0.25, 0.5, 0.75, 1.0, 1.25, 1.5)}), **{n: (n, AN_AUS) for n in o.WEICH},
+              'vignette': ('vignette', {'%d%%' % n: n for n in range(0, 101, 10)})}
 # Name in settings.ini: (Abschnitt, wie es unter F10 heisst, Option im Fenster, der es vorgeht, was ohnehin gilt: Das zu waehlen ist wie "default")
 ALLEIN = {'upscaler': ('picture', 'Upscaler', 'fsr4', 'temporal'), 'present_filter': ('picture', 'Window scaling', '', 'metalfx'),
           'frame_counter': ('picture', 'Frame-rate counter', 'hud', 'off'), 'hdr_look': ('picture', 'HDR: dark tones, colours', '', 'like SDR'),
           'control_scheme': ('controls', 'Control scheme in the game', '', '')}
 # Was sich auch im Fenster waehlen laesst, mit denselben Werten wie unter F10 (options.rs). Der erste ist die Vorgabe
 AUCH_HIER = {'control_scheme': ('default', 'classic')}
-WERT = re.compile(r'[\w.+-][\w .+-]{0,31}')
+WERT = re.compile(r'[\w.+-][\w .+%-]{0,31}')
 
 
 def datei(orte):
@@ -82,13 +85,13 @@ def gewaehlt(orte, name):
     return _gilt(orte).get(name, '')
 
 
-def maus(orte, tempo):
-    """Im Fenster gewaehlt. Ein Spiel, das gerade laeuft, behaelt seines, und hebt danach nur auf, was dort jemand umgestellt hat (aufheben)"""
-    if tempo not in TEMPO:
-        raise ValueError('The mouse speed is %s, not "%s".' % (', '.join(TEMPO), tempo))
+def waehlen(orte, name, wert):
+    """Im Fenster gewaehlt. Ein Spiel, das gerade laeuft, behaelt seines, und danach wird nur aufgehoben, was dort jemand umgestellt hat (aufheben)"""
+    if wert not in AUCH_HIER.get(name, ()):
+        raise ValueError('"%s" is %s, not "%s".' % (name, ', '.join(AUCH_HIER[name]), wert) if name in AUCH_HIER else 'There is no "%s" to choose here. There is %s.' % (name, ' and '.join(AUCH_HIER)))
     zeilen, neben = _gemerkt(orte)
-    zeilen.pop('mouse_speed', None)
-    _merken(orte, dict(zeilen, **({'mouse_speed': tempo} if tempo != ALLEIN['mouse_speed'][3] else {})), neben)
+    zeilen.pop(name, None)
+    _merken(orte, dict(zeilen, **({name: wert} if wert != AUCH_HIER[name][0] else {})), neben)
 
 
 def _merken(orte, zeilen, neben):

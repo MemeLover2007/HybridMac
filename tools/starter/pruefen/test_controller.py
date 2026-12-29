@@ -307,7 +307,7 @@ class ImSpiel(Mac):
 
     def test_zaun(self):
         """Das Spiel darf in seinem Laufordner genau diese Datei lesen"""
-        self.assertIn('(*dateien, pts, run/controller.FUERS_SPIEL)', Path(zaun.__file__).read_text(encoding='utf-8'))
+        self.assertIn('(*dateien, pts, run/tasten.FUERS_SPIEL, run/controller.FUERS_SPIEL)', Path(zaun.__file__).read_text(encoding='utf-8'))
 
     def test_im_log(self):
         """Das Protokoll sagt, wie viele Knoepfe eigene sind, und die Regler"""

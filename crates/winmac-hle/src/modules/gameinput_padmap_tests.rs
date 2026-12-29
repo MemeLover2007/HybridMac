@@ -369,7 +369,9 @@ fn share_and_the_paddles() {
         assert_eq!(one.press(0), seen, "{more}");
         assert_eq!(one.map.pressed(0), more != 16, "{more}");
     }
-    assert!(one.map.settings.extras());
+    for place in ["both", "foot", "car"] {
+        assert!(Settings::parse(&format!("nintendo.{place}.Share=LS")).0.extras(), "{place}");
+    }
     assert!(!Settings::parse("xbox.both.South=B\nxbox.both.Touchpad=A").0.extras());
 }
 
@@ -959,7 +961,11 @@ fn the_file_counts_from_the_start_and_when_it_changes() {
     change("dualsense.both.Paddle1=B\ndualsense.both.South=X\n");
     assert_eq!(in_use(), [true, true]);
     let held = |room: &mut Room| (room.pad, room.extra.more) = (Some(only(A)), 8);
+    let hints = pad_prompts_edition();
     assert_eq!(game.after(8, held), only(B | X));
+    // Whoever draws the hints hears of it: nothing is A any more.
+    assert_ne!(pad_prompts_edition(), hints);
+    assert_eq!((pad_prompts().kind, hint(&pad_prompts(), "a"), hint(&pad_prompts(), "x")), (Some(Kind::DualSense), None, Some("West")));
 
     // The settings menu opens over what is held, and closes again: nothing of it arrives before it was let go.
     let menu = path.with_extension("toml");

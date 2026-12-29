@@ -12,8 +12,8 @@ import sys
 from pathlib import Path
 
 from . import messlauf, optionen as o, original
-from .orte import ALT_REDSTONE, DURCHGEFALLEN_REDSTONE, HOLEN, NOTIZEN, OHNE_GROESSE_REDSTONE, OHNE_LAUFZEIT, OHNE_REDSTONE, redstone_groessen, redstone_stand
-from .profile import NEUESTE
+from .orte import ALT_REDSTONE, DURCHGEFALLEN_REDSTONE, HOLEN, NOTIZEN, OHNE_LAUFZEIT, OHNE_REDSTONE, redstone_stand
+from .profile import neu_und_ungeprueft
 
 REPO = Path(__file__).resolve().parents[3]
 sys.path.append(str(REPO/'tools/einrichten'))
@@ -22,8 +22,9 @@ import redstone                                             # noqa: E402
 GERAET = REPO/'tools/einrichten/geraet.py'
 SYSENV = dict(PATH='/usr/bin:/bin:/usr/sbin:/sbin', LC_ALL='C')
 M5 = 1010      # Apple10. FSR 4 rechnet hier mit den Tensor-Befehlen, davor auf einem laengeren Weg (tools/macos/fsr4/build.sh, winmac_apple10)
-VOR_M5 = ('Never run on a chip before the M5. These chips compute it in another way, and that takes the graphics chip longer than on an M5. '
-          'If the game gets slower, choose Off.')
+VOR_M5 = 'A chip before the M5 computes it in another way, and that takes the graphics chip longer: '
+# ms je Bild bei 1080p aus 1280x720, vom Hochrechner allein: Das misst Setup auf jedem Mac (messlauf.py), und in den Logs von Spielern bis 28.12.2026 steht es
+FSR4_GEMESSEN = {1: '', 2: '1.9 ms a frame on an M2 Max', 3: '1.4 ms a frame on an M3 Max, up to 3.7 on an M3 Pro', 4: '1.2 to 1.5 ms a frame on an M4 Max, up to 2.7 on an M4 Pro and 5.6 on an M4'}
 # Frame generation auf M1 bis M4: ein Rat, die Wahl bleibt. Ohne sie rechnet die Karte nur echte Bilder
 # Kurz, weil es auf der Seite "Picture" steht: Mit einer Zeile mehr muesste man sie auf vielen Fenstergroessen rollen
 FG_SCHNELLER = 'Fastest here is frame generation off%s.'
@@ -142,9 +143,18 @@ class Lage:
         x = self.pruefung.get(KENNUNG.get((name, wert)), {})
         return (x.get('grund') or 'Does not work on this Mac.') if x.get('geht') == 'nein' else ''
 
+    def geht(self, einstellungen, namen):
+        """Gehen hier von den Einstellungen eines Profils alle diese? Danach richtet sich, was der Starter empfiehlt (profile.py)"""
+        wahl = dict(o.STANDARD, **einstellungen)
+        return not any(o.sperre(n, einstellungen[n], wahl, self) for n in namen)
+
     def fsr4_laenger(self):
-        """Ein Satz, wenn FSR 4 auf diesem Chip den laengeren Weg geht, sonst ''. Verboten ist es dort nicht: Das entscheidet, wer spielt."""
-        return VOR_M5 if self.familie and self.familie < M5 else ''
+        """Ein Satz, wenn FSR 4 auf diesem Chip den laengeren Weg geht, sonst ''. Ab dem M3 wird es trotzdem empfohlen, davor entscheidet, wer spielt."""
+        if not self.familie or self.familie >= M5:
+            return ''
+        m = re.search(r'M([1-4])\b', self.chip)
+        ms = FSR4_GEMESSEN[int(m[1]) if m else {1007: 1, 1008: 2}.get(self.familie, 3)]
+        return VOR_M5+(ms+' (measured).' if ms else 'nobody has measured how much on an M1.')+' If the game gets slower, choose Off.'*(self.familie < M3)
 
     def fsr4_gemessen(self):
         """Was Setup auf diesem Chip ueber die Wege durch FSR 4 gemessen hat (messlauf.py), {} = nichts, das hier gilt. Ab dem M5 gibt es nichts zu waehlen."""
@@ -388,7 +398,7 @@ class Lage:
         return aus
 
     def ungeprueft(self):
-        """Alles Gepruefte lief auf einem M5 Pro. Auf jedem anderen Chip ist auch das nur ein Vorschlag."""
-        if self.familie and self.familie > NEUESTE:
+        """Alles, was ich selbst geprueft habe, lief auf einem M5 Pro. Auf jedem anderen Chip ist auch das nur ein Vorschlag."""
+        if neu_und_ungeprueft(self.geraet):
             return 'New chip, not tested.'
-        return '' if re.match(r'Apple M5 Pro\b', self.chip) else 'Everything here was only tested on an M5 Pro so far.'
+        return '' if re.match(r'Apple M5 Pro\b', self.chip) else 'I have only tested this on an M5 Pro so far.'

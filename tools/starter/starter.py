@@ -53,7 +53,7 @@ def json_zeile(wert):
 
 def erste_wahl(lage):
     """Solange nichts gespeichert ist: das Profil, das zu diesem Mac passt, und AMD Redstone, wo wir es empfehlen und es damit geht."""
-    wunsch = profile.anwenden(profile.empfehlung(lage.geraet)[0], o.STANDARD)
+    wunsch = profile.anwenden(profile.fuer(lage)[0], o.STANDARD)
     return dict(wunsch, frame_generation='redstone') if lage.redstone_empfohlen(o.angepasst(wunsch, lage)[0]) else wunsch
 
 
@@ -135,7 +135,7 @@ def zeigen(args):
     lage = Lage.lesen(args.pfade, frisch=True)
     wunsch, wahl, saetze = wuenschen(args, lage)
     kopf(lage, wunsch, wahl)
-    sagen(profile.empfehlung(lage.geraet, lage.notizen)[1]+'\n')
+    sagen(profile.fuer(lage)[1]+'\n')
     tabelle(wahl, lage)
     for satz in saetze+[x for x in [wahl['version'] != 'original' and f10.satz(lage.orte), lage.ungeprueft(), lage.start_fehlt(wahl)] if x]:
         sagen('\n'+satz)

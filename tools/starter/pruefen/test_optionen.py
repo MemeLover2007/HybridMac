@@ -36,10 +36,25 @@ MACS = {'M1 16': ('Apple M1', 1007, 'base', 16), 'M2 Max 32': ('Apple M2 Max', 1
         'M4 16': ('Apple M4', 1009, 'base', 16), 'M4 Max 48': ('Apple M4 Max', 1009, 'max', 48), 'M5 16': ('Apple M5', 1010, 'base', 16),
         'M5 24': ('Apple M5', 1010, 'base', 24), 'M5 Pro 24': ('Apple M5 Pro', 1010, 'pro', 24), 'M5 Max 36': ('Apple M5 Max', 1010, 'max', 36),
         'M5 Max 64': ('Apple M5 Max', 1010, 'max', 64), 'M6 Max 64': ('Apple M6 Max', 1011, 'max', 64), 'unknown': ('Apple Z9', None, None, 16)}
+# Jeder Chip mit seinen Kernen und Speichergroessen: (Chip, Kerne der Grafikkarte, GB) -> (empfohlen bis zum 29.12.2026, jetzt, jetzt ohne FSR 4)
+CHIPS = {('M1', 7, 8): 'basic', ('M1', 8, 16): 'basic', ('M1 Pro', 14, 16): 'basic', ('M1 Pro', 16, 32): 'basic', ('M1 Max', 24, 32): 'basic', ('M1 Max', 32, 64): 'basic', ('M1 Ultra', 48, 64): 'basic',
+         ('M2', 8, 8): 'basic', ('M2', 10, 24): 'basic', ('M2 Pro', 16, 16): 'basic', ('M2 Pro', 19, 32): 'basic', ('M2 Max', 30, 32): 'basic', ('M2 Max', 38, 96): 'basic', ('M2 Ultra', 60, 64): 'basic',
+         ('M3', 8, 8): ('metalfx', 'light', 'metalfx'), ('M3', 10, 24): ('metalfx', 'light', 'metalfx'), ('M3 Pro', 14, 18): ('metalfx', 'light', 'metalfx'), ('M3 Pro', 18, 36): ('metalfx', 'light', 'metalfx'),
+         ('M3 Max', 30, 36): ('metalfx-max', 'compact', 'metalfx-max'), ('M3 Max', 30, 96): ('metalfx-max', 'compact', 'metalfx-max'), ('M3 Max', 40, 48): ('metalfx-max', 'standard', 'metalfx-max'),
+         ('M3 Ultra', 60, 96): ('metalfx-max', 'standard', 'metalfx-max'), ('M4', 8, 16): ('metalfx', 'light', 'metalfx'), ('M4', 10, 32): ('metalfx', 'light', 'metalfx'),
+         ('M4 Pro', 16, 24): ('metalfx', 'light', 'metalfx'), ('M4 Pro', 20, 64): ('metalfx', 'light', 'metalfx'), ('M4 Max', 32, 36): ('metalfx-max', 'standard', 'metalfx-max'),
+         ('M4 Max', 40, 128): ('metalfx-max', 'standard', 'metalfx-max'), ('M5', 8, 16): ('compact', 'light', 'compact'), ('M5', 10, 16): ('compact', 'light', 'compact'), ('M5', 10, 32): ('compact', 'light', 'compact'),
+         ('M5 Pro', 16, 24): 'standard', ('M5 Pro', 20, 48): 'standard', ('M5 Max', 32, 36): 'max', ('M5 Max', 40, 128): 'max', ('M5 Ultra', 80, 96): 'max', ('M6', 12, 16): 'compact', ('M6', 12, 32): 'compact',
+         ('M6 Pro', 20, 24): 'standard', ('M6 Max', 40, 64): 'max',
+         # Sagt der Mac seine Kerne nicht, bleibt es dort, wo es davon abhinge, beim Vorsichtigeren
+         ('M5', None, 16): 'compact', ('M3 Max', None, 48): 'metalfx-max', ('M1', None, 16): 'basic'}
+CHIPS = {k: v if isinstance(v, tuple) else (v,)*3 for k, v in CHIPS.items()}
 KLEIN = ['960x544', '992x560', '1120x624']                  # weniger, als das Spiel selbst nimmt
+KLEINE_PROFILE = ('light',)
 UEBER_1440P = [*KLEIN, '1280x720']                          # fuer 4K in einem Schritt zu klein
-EMPFOHLEN = {'M1 16': 'basic', 'M2 Max 32': 'basic', 'M3 Pro 18': 'metalfx', 'M4 16': 'metalfx', 'M4 Max 48': 'metalfx-max', 'M5 16': 'compact',
-             'M5 24': 'compact', 'M5 Pro 24': 'standard', 'M5 Max 36': 'max', 'M5 Max 64': 'max', 'M6 Max 64': 'max', 'unknown': 'basic'}
+KERNE = {'M1 16': 8, 'M2 Max 32': 38, 'M3 Pro 18': 18, 'M4 16': 10, 'M4 Max 48': 40, 'M5 16': 10, 'M5 24': 10, 'M5 Pro 24': 16, 'M5 Max 36': 32, 'M5 Max 64': 40, 'M6 Max 64': 40}      # der Grafikkarte
+EMPFOHLEN = {'M1 16': 'basic', 'M2 Max 32': 'basic', 'M3 Pro 18': 'light', 'M4 16': 'light', 'M4 Max 48': 'standard', 'M5 16': 'light',
+             'M5 24': 'light', 'M5 Pro 24': 'standard', 'M5 Max 36': 'max', 'M5 Max 64': 'max', 'M6 Max 64': 'max', 'unknown': 'basic'}
 
 
 def ohne_werkstatt(orte):
@@ -54,7 +69,14 @@ def platz(gb):
 
 def geraet(name):
     chip, familie, klasse, gb = MACS[name]
-    return dict(chip=chip, familie=familie, klasse=klasse, ram_gib=gb, macos='27.2.1', modell_kurz='MacBook Pro')
+    return dict(chip=chip, familie=familie, klasse=klasse, ram_gib=gb, gpu_kerne=KERNE.get(name), macos='27.2.1', modell_kurz='MacBook Pro')
+
+
+def von_chip(chip, kerne, gb):
+    """Das Geraet zu einer Zeile aus CHIPS"""
+    teile = re.match(r'M(\d)(?: (\w+))?', chip)
+    return dict(chip='Apple '+chip, familie={1: 1007, 2: 1008, 3: 1009, 4: 1009, 5: 1010, 6: 1011}[int(teile[1])], klasse=(teile[2] or 'base').lower(), ram_gib=gb, gpu_kerne=kerne, macos='27.2.1',
+                modell_kurz='MacBook Pro')
 
 
 PRIVATES = tempfile.TemporaryDirectory()        # ein Zustandsordner, in dem nur der private Ordner liegt: Angaben zum Spiel und eine Laufzeit fuer FSR 4
@@ -628,14 +650,15 @@ class Regeln(unittest.TestCase):
             self.assertEqual(o.fehler(o.STANDARD, mac(name)), [])
 
     def test_fsr4_auf_jedem_chip(self):
-        """Vor dem M5 ist es aus, bis es jemand einschaltet. Dort steht dabei, dass es laenger dauert und niemand es probiert hat"""
+        """Vor dem M3 ist es aus, bis es jemand einschaltet. Vor dem M5 steht dabei, wie viel laenger es dauert, soweit es gemessen ist"""
         an = dict(o.STANDARD, console='s', raytracing='off')
         for name in ('M1 16', 'M2 Max 32', 'M3 Pro 18', 'M4 16', 'M4 Max 48'):
             m = mac(name)
             self.assertEqual((o.sperre('fsr4', 'on', an, m), o.angepasst(an, m)[0]['fsr4']), ('', 'on'), name)
-            self.assertEqual(o.stand('fsr4', 'on', an, m), (o.UNTESTED, m.fsr4_laenger()), name)
-            self.assertIn('takes the graphics chip longer', m.fsr4_laenger())
-            self.assertEqual(profile.anwenden(profile.empfehlung(m.geraet)[0], o.STANDARD)['fsr4'], 'off', name)
+            self.assertEqual(o.stand('fsr4', 'on', an, m), (o.TESTED if m.familie == 1009 else o.UNTESTED, m.fsr4_laenger()), name)
+            self.assertIn('takes the graphics chip longer: ', m.fsr4_laenger())
+            self.assertEqual('(measured)' in m.fsr4_laenger(), name != 'M1 16', name)
+            self.assertEqual(profile.anwenden(profile.fuer(m)[0], o.STANDARD)['fsr4'], 'on' if m.familie == 1009 else 'off', name)
         for name in ('M5 Pro 24', 'M5 Max 64', 'M6 Max 64'):
             self.assertEqual((mac(name).fsr4_laenger(), o.stand('fsr4', 'on', an, mac(name))[0]), ('', o.TESTED), name)
 
@@ -752,7 +775,7 @@ class Regeln(unittest.TestCase):
     def test_die_erste_wahl(self):
         """Solange nichts gespeichert ist, beginnt ein M5 oder neuer mit AMD Redstone, wenn die Dateien da sind und es mit seinem Profil geht. Alle anderen beginnen
         ohne Zwischenbilder. Gespeichert aendert sich nur ein "off" von frueher, und das einmal (RedstoneGehtAn). Der Benchmark bleibt ohne"""
-        mit = {'M5 16', 'M5 24', 'M5 Pro 24'}               # die Max bekommen ein Profil mit 1440p: Dort geht Redstone, gespielt hat es so aber noch niemand
+        mit = {'M5 Pro 24'}             # die Max bekommen ein Profil mit 1440p und der einfache M5 eines mit 960x544: Dort geht Redstone, gespielt hat es so aber noch niemand
         for name, kennung in EMPFOHLEN.items():
             for dateien in (True, False):
                 lage = self.redstone_mac(name, dateien)
@@ -1033,12 +1056,9 @@ class Regeln(unittest.TestCase):
         self.assertEqual(o.stand('output', '4k', o.STANDARD)[1], o.stand('inner', '1472x828', dict(o.STANDARD, output='4k', inner='1472x828'))[1])
 
     def test_kleiner_als_das_spiel_selbst(self):
-        """Weniger als 1280x720 gibt es nur, wenn jemand es selbst waehlt: kein Profil, keine Vorgabe und nichts, was HybridMac von sich aus umstellt. Es steht da, was es kostet, und
-        dass es so noch niemand gefahren hat. Einzig 1120x624 lief mit Series S frueher schon"""
-        self.assertFalse([p for p in profile.PROFILE.values() if p['settings']['inner'] in KLEIN] or {*o.VORGABE_INNEN.values()} & {*KLEIN})
-        for name in MACS:
-            for kennung in profile.PROFILE:
-                self.assertNotIn(o.angepasst(profile.anwenden(kennung, o.STANDARD), mac(name))[0]['inner'], KLEIN)
+        """Weniger als 1280x720 gibt es nur mit einem Profil fuer kleine Grafikkarten, oder wenn jemand es selbst waehlt: keine Vorgabe und nichts, was HybridMac von sich aus umstellt. Es
+        steht da, was es kostet, und wie viel es so schon lief: 960x544 ein paar Minuten, 1120x624 mit Series S frueher, sonst nichts"""
+        self.assertEqual(({k: p['settings']['inner'] for k, p in profile.PROFILE.items() if p['settings']['inner'] in KLEIN}, {*o.VORGABE_INNEN.values()} & {*KLEIN}), (dict.fromkeys(KLEINE_PROFILE, '960x544'), set()))
         weniger = {'960x544': 43, '992x560': 40, '1120x624': 24}
         gezeigt = {'1080p': 'shown at 1920 × 1080', '1440p': 'shown at 2560 × 1440', '4k': 'made 2560 × 1440 first, shown at 3840 × 2160'}
         voll = self.redstone_mac()
@@ -1053,6 +1073,7 @@ class Regeln(unittest.TestCase):
                 o.zeigen('inner', innen), gezeigt[aus], weniger[innen]))
             lief = (konsole, innen, aus) == ('s', '1120x624', '1080p')
             self.assertEqual(o.stand('inner', innen, wahl), (o.OLDER, 'It ran on 21 and 22 Dec 2026 with an older build, not with this one yet.') if lief else
+                             (o.UNTESTED, 'It ran for a few minutes only so far, on 29 Dec 2026: on foot, on one M5 Pro, as a Series X with FSR 4.') if (innen, aus) == ('960x544', '1080p') else
                              (o.UNTESTED, 'Nobody has run %s rendered at %s yet.' % (o.zeigen('output', aus), o.zeigen('inner', innen))))
             # Mit FSR 4 und mit MetalFX, und mit beiden Arten von Zwischenbildern
             for mehr in (dict(fsr4='off'), dict(frame_generation='on'), dict(fsr4='off', frame_generation='on'), dict(frame_generation='redstone')):
@@ -1240,17 +1261,64 @@ class Regeln(unittest.TestCase):
 
 class Profile(unittest.TestCase):
     def test_jedes_profil_geht_auf_seinem_mac(self):
-        """Was fuer einen Mac empfohlen wird, darf dort nichts enthalten, was sein Chip nicht kann, und nie unter 1280 x 720 rechnen."""
+        """Was fuer einen Mac empfohlen wird, darf dort nichts enthalten, was sein Chip nicht kann, und nur die Profile fuer kleine Grafikkarten rechnen unter 1280 x 720."""
         for name, erwartet in EMPFOHLEN.items():
-            kennung, satz = profile.empfehlung(geraet(name))
+            kennung, satz = profile.fuer(mac(name))
+            self.assertEqual((kennung, satz), profile.empfehlung(geraet(name)))
             self.assertEqual(kennung, erwartet, name)
             wahl, lage = profile.anwenden(kennung, o.STANDARD), mac(name)
             self.assertEqual(o.fehler(wahl, lage), [], name)
             self.assertEqual(profile.profil_von(wahl), kennung)
             b, h = u.bauen(wahl, lage)[1]['innen']
-            self.assertTrue(b >= 1280 and h >= 720)
+            self.assertEqual((b, h), (960, 544) if kennung in KLEINE_PROFILE else (1472, 828) if kennung == 'max' else (1280, 720))
             self.assertIn(profile.name(kennung), satz)
             self.assertEqual('new chip' in satz, name.startswith('M6'), satz)
+
+    def test_jeder_chip(self):
+        """Welche Einstellungen jeder Chip bekommt, frueher und jetzt, nach der Zahl seiner Kerne. Ohne FSR 4 bleibt es ueberall beim Alten, und nie mit weniger als 1280x720"""
+        ohne = lambda einstellungen, namen: 'fsr4' not in namen
+        for (chip, kerne, gb), (alt, neu, ohne_fsr4) in CHIPS.items():
+            g = von_chip(chip, kerne, gb)
+            kennung, satz = profile.empfehlung(g)
+            self.assertEqual((kennung, profile.empfehlung(g, geht=ohne)[0], profile.fruehere(g) or neu), (neu, ohne_fsr4, alt), (chip, kerne, gb))
+            self.assertEqual('nothing was tested on it' in satz, chip in ('M6 Pro', 'M6 Max'), satz)       # auf dem einfachen M6 haben Spieler gemessen
+            self.assertNotRegex(satz, r'\{|None|(?i:\b(we|our|us)\b)')
+            for k, x in (neu, satz), (ohne_fsr4, profile.empfehlung(g, geht=ohne)[1]):
+                self.assertTrue(x.startswith('Recommended for your MacBook Pro (%s, %d GB): %s. ' % (chip, gb, profile.name(k))), x)
+            self.assertEqual(profile.PROFILE[ohne_fsr4]['settings']['inner'], '1472x828' if neu == 'max' else '1280x720')
+            # Was es braucht, kann sein Chip auch, und an Leuten, Autos und Grenze aendert sich nichts
+            wahl, lage = profile.anwenden(neu, o.STANDARD), Lage(Orte({}, Path(PRIVATES.name)), dict(geraet=g, optionen={}))
+            self.assertEqual((o.fehler(wahl, lage), profile.fuer(lage)), ([], (kennung, satz)), chip)
+            self.assertEqual({n for n in o.IM_PROFIL if wahl[n] != profile.PROFILE[alt]['settings'][n]} - {'console', 'fsr4', 'inner'}, set(), chip)
+        self.assertEqual(lage.ungeprueft(), 'I have only tested this on an M5 Pro so far.')
+        self.assertEqual({c: Lage(Orte({}, Path('/x')), dict(geraet=von_chip(c, 12, 32), optionen={})).ungeprueft() for c in ('M5 Pro', 'M6', 'M6 Pro')},
+                         {'M5 Pro': '', 'M6': 'I have only tested this on an M5 Pro so far.', 'M6 Pro': 'New chip, not tested.'})
+
+    def test_ohne_fsr4_steht_da_was_es_brachte(self):
+        """Fehlt FSR 4 noch und ein Klick holt es, sagt die Empfehlung, was es dann waere. Vor Setup nicht, und nicht, wo es nichts aendert oder nicht geht"""
+        def satz(chip, kerne, gb, da=True, privat=True, nein=False):
+            lage = Lage(Orte(dict(hybrid=dict(wine='/w')) if da else {}, Path(ordner if privat else '/nirgends')), dict(geraet=von_chip(chip, kerne, gb), optionen=dict(fsr4=dict(geht='nein', grund='x')) if nein else {}))
+            return profile.fuer(lage)
+        with tempfile.TemporaryDirectory() as ordner:
+            (Path(ordner)/'nur-lokal').mkdir()
+            (Path(ordner)/'nur-lokal/titel.toml').touch()
+            for (chip, kerne, gb), (alt, neu, ohne_fsr4) in CHIPS.items():
+                kennung, s = satz(chip, kerne, gb)
+                self.assertEqual((kennung, ' With FSR 4 I recommend %s: "Get FSR 4 and Redstone" is on the tab Picture.' % profile.name(neu) in s), (ohne_fsr4, neu != ohne_fsr4), s)
+                self.assertLess(len(s), 260)
+                for wie in (dict(da=False), dict(nein=True)):
+                    self.assertEqual((satz(chip, kerne, gb, **wie)[0], 'With FSR 4 I' in satz(chip, kerne, gb, **wie)[1]), (ohne_fsr4, False), wie)
+            # Als Series X braucht FSR 4 auch die Angaben zum Spiel. Fehlen die, hilft der Knopf nicht, und es steht da, was fehlt
+            self.assertRegex(satz('M4 Max', 40, 48, privat=False)[1], r'^Recommended for .*: MetalFX Max\. .* need title notes, which are not part of this project: Setup can get them\.$')
+            self.assertIn('With FSR 4 I recommend Light', satz('M4 Pro', 16, 24, privat=False)[1])
+
+    def test_eine_fruehere_fassung(self):
+        """"Go back to previous version" bringt vielleicht ein Programm, das die kleinen Groessen nicht kennt. Dann wird keine empfohlen"""
+        for (chip, kerne, gb), (alt, neu, ohne_fsr4) in CHIPS.items():
+            lage = Lage(Orte({}, Path(PRIVATES.name)), dict(geraet=von_chip(chip, kerne, gb), optionen={}))
+            sperre = lage.sperre
+            lage.sperre = lambda n, w, wahl: 'zu alt' if n == 'inner' and w in KLEIN else sperre(n, w, wahl)
+            self.assertEqual(profile.fuer(lage)[0], ohne_fsr4 if neu in KLEINE_PROFILE else neu, chip)
 
     def test_wer_noch_classic_hat(self):
         """Classic gibt es nicht mehr. War nur das eingerichtet, fuehrt das Fenster zu Setup. Zu altes macOS hat Vorrang: Dort hilft Setup nicht"""
@@ -1325,10 +1393,12 @@ class Profile(unittest.TestCase):
                     wunsch = dict(profile.anwenden(kennung, o.STANDARD), fsr4=fsr4)
                     z = fenster.aufbauen(allein, wunsch)
                     wo, wahl, x = (name, kennung, fsr4), z['choice'], z['choice']['console'] == 'x'
-                    self.assertEqual((wahl['output'], wahl['inner'], wahl['fsr4'], z['wish']), ('1080p', '1280x720', 'off', wunsch), wo)
-                    self.assertEqual(z['size'], 'Rendered at 1280 × 720, shown at 1920 × 1080. More pixels show more and cost time.', wo)
+                    klein = kennung in KLEINE_PROFILE           # sie rechnen als Series S, dafuer braucht es keine Angaben zum Spiel
+                    self.assertEqual((wahl['output'], wahl['inner'], wahl['fsr4'], z['wish']), ('1080p', '960x544' if klein else '1280x720', 'off', wunsch), wo)
+                    self.assertEqual(z['size'].split('. ')[:2], ['Rendered at 960 × 544, shown at 1920 × 1080', 'Softer, with 43 % fewer pixels than 1280 × 720'] if klein else
+                                     ['Rendered at 1280 × 720, shown at 1920 × 1080', 'More pixels show more and cost time.'], wo)
                     e, a = u.bauen(wahl, allein)
-                    self.assertEqual((a['innen'], e['WINMAC_FSR4']), ((1280, 720), '0'), wo)
+                    self.assertEqual((a['innen'], e['WINMAC_FSR4']), ((960, 544) if klein else (1280, 720), '0'), wo)
                     self.assertEqual({p['tested'] for p in z['profiles']}, {False}, wo)
                     merk = next(q for q in z['options'] if q['id'] == 'fsr4')['remark']
                     self.assertEqual('uses its own upscaler' in merk, x, wo)
@@ -1338,7 +1408,7 @@ class Profile(unittest.TestCase):
             for satz in gesagt+z['notes']+[q['remark'] for q in z['options']]:                    # wer keinen hat, soll nirgends "your private folder" lesen
                 self.assertNotRegex(satz, r'your private folder|nur-lokal')
             for satz in gesagt:
-                self.assertNotRegex(satz, r'room for 1440p|More picture|our test drives\.|24 GB\.$')
+                self.assertNotRegex(satz, r'room for 1440p|More picture|my test drives\.|24 GB\.$')
                 self.assertTrue('MetalFX does' not in satz and ('1440p' not in satz or 'needs title notes, which are not part of this project' in satz), satz)
         z = fenster.aufbauen(mac('M5 Pro 24'), o.STANDARD)
         self.assertEqual([p['label'] for p in z['profiles'] if p['id'] in ('standard', 'max')], ['Tested', 'Estimate, not tested yet'])
@@ -1407,7 +1477,7 @@ class Profile(unittest.TestCase):
 
     def test_fruehere_namen(self):
         """Zwei Profile hiessen bis zum ersten Update wie die Fassung "Classic". Wer sie noch so ruft, bekommt dasselbe Profil."""
-        self.assertEqual([p['name'] for p in profile.PROFILE.values()], ['Standard', 'Max', 'Compact', 'MetalFX Max', 'MetalFX', 'Basic'])
+        self.assertEqual([p['name'] for p in profile.PROFILE.values()], ['Standard', 'Max', 'Compact', 'Light', 'MetalFX Max', 'MetalFX', 'Basic'])
         for alt, neu in profile.FRUEHER.items():
             for worte in (['show', '--profile', alt], ['state', '--profile', alt]):
                 self.assertEqual(starter.parser().parse_args(worte).profile, neu)
@@ -1440,7 +1510,7 @@ class Profile(unittest.TestCase):
             r = sp.run([sys.executable, '-I', '-B', g.__file__, '--json', '--assume', '%s,%d,27.2.1' % (chip, gb)], capture_output=True, text=True)
             z = json.loads(r.stdout.strip().splitlines()[-1])
             self.assertEqual((z['geraet']['familie'], z['geraet']['klasse']), (familie, klasse), name)
-            self.assertEqual(profile.empfehlung(z['geraet'])[0], erwartet, name)
+            self.assertEqual(profile.empfehlung(dict(z['geraet'], gpu_kerne=KERNE[name]))[0], erwartet, name)      # seine Kerne kennt nur ein echter Mac
             lage = Lage(Orte({}, Path(PRIVATES.name)), dict(geraet=z['geraet'], optionen={x['id']: x for x in z['optionen']}))
             self.assertEqual(o.fehler(profile.anwenden(erwartet, o.STANDARD), lage), [], name)
 
@@ -1689,6 +1759,15 @@ class Werkstatt(unittest.TestCase):
         rust = lambda p: (HIER.parents[2]/'crates/winmac-gpu/src/metal'/p).read_text(encoding='utf-8')
         self.assertIn('Some(v) if v == "%s" => Evict::Count' % soll['M1 16'], rust('ended.rs'))      # das Wort, auf das unser Programm hoert. Jedes andere ausser der 0 liesse sie gehen
         self.assertIn('Evict::asked(std::env::var_os("%s").as_deref())' % n, rust('texture.rs'))
+
+    def test_die_empfehlung_braucht_keine_neuen_shader(self):
+        """Wer von der frueheren Empfehlung zur neuen wechselt, spielt mit seinen fertigen Shadern weiter: Die Werkstatt sieht bei jedem Chip dieselben Schalter, gleich welches Profil gewaehlt ist"""
+        for name, neu in EMPFOHLEN.items():
+            ist = [self.schalter(name, 64, '--fitted', gemerkt=x) for x in (None, *(profile.PROFILE[k]['settings'] for k in {neu, profile.fruehere(geraet(name)) or neu, *KLEINE_PROFILE}))]
+            for e in ist:
+                for k, w in e.items():
+                    e[k] = 'Ort' if str(w)[:2] in ('Z:', 'z:') or str(w).startswith('/') else w
+            self.assertEqual([e for e in ist if e != ist[0]], [], name)
 
     def test_uhr_des_spiels(self):
         """Unter 15 echten Bildern je Sekunde lief das Spiel langsamer als die Uhr, denn mit jedem Bild ging seine eigene hoechstens 1/15 s weiter. Jeder Mac bekommt jetzt 0,1 s, mit jeder Wahl.

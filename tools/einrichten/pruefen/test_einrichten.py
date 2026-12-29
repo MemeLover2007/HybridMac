@@ -95,9 +95,9 @@ class Geraete(unittest.TestCase):
         self.assertRegex(quelle, r"bias = call\(dev, 'respondsToSelector:', [^\n]+ and call\(dev, frage, ctypes\.c_bool\)")
 
     def test_klasse_und_familie(self):
-        for mac, klasse, familie in (('Apple M1', 'base', 1007), ('Apple M2 Ultra', 'ultra', 1008), ('Apple M4 Pro', 'pro', 1009), ('Apple M5 Max', 'max', 1010), ('Apple M6', 'base', 1011), ('Apple M7 Max', 'max', 1012)):
+        for mac, klasse, familie in (('Apple M1', 'base', 1007), ('Apple M2 Ultra', 'ultra', 1008), ('Apple M4 Pro', 'pro', 1009), ('Apple M5 Max', 'max', 1010), ('Apple M6', 'base', 1011), ('Apple M6 Pro', 'pro', 1011), ('Apple M7 Max', 'max', 1012)):
             g = geraet.angenommen(mac+',64')
-            self.assertEqual((g['klasse'], g['familie'], g['neuer_als_geprueft']), (klasse, familie, familie > 1010))
+            self.assertEqual((g['klasse'], g['familie'], g['neuer_als_geprueft']), (klasse, familie, familie > 1010 and mac != 'Apple M6'))
 
     def test_belege_stehen_im_quelltext(self):
         gefehlt = []

@@ -9,7 +9,7 @@ Alles, was ein Mensch zu sehen bekommt, ist Englisch."""
 from typing import NamedTuple, Optional, Tuple
 
 TESTED, OLDER, UNTESTED = 'tested', 'older', 'untested'
-KLEINSTES_BILD = (1280, 720)     # innen nie kleiner, ausser jemand waehlt selbst eine der drei kleineren Groessen aus INNEN
+KLEINSTES_BILD = (1280, 720)     # innen nie kleiner, ausser jemand waehlt selbst eine der drei kleineren Groessen aus INNEN, oder ein Profil fuer kleine Grafikkarten
 GEHOLTE_NOTIZEN_GEFAHREN = True       # lief FSR 4 bei Series X schon mit den Angaben zum Spiel, die Setup holt? Ja, am 25.12.2026 auf einem M5 Pro
 EIGENES_WINE_GEFAHREN = False    # ist das ARM64-Wine, das Setup selbst baut, im Spiel so gut geprueft wie das aus CrossOver? Bis dahin sagt es der Starter dazu
 AUSGABE = {'1080p': (1920, 1080), '1440p': (2560, 1440), '4k': (3840, 2160)}
@@ -450,6 +450,7 @@ def fehler(wahl, lage=None):
 PROBEN = dict(x={('1080p', '1472x828'): 29, ('1080p', '1920x1080'): 24, ('1440p', '1280x720'): 30, ('1440p', '2560x1440'): 17,
                  ('4k', '1472x828'): 24, ('4k', '1920x1080'): 20, ('4k', '2560x1440'): 15},
               s={('1440p', '1472x828'): 28, ('4k', '1472x828'): 25, ('4k', '2560x1440'): 13})
+KURZ_GEFAHREN = ('1080p', '960x544')        # am 29.12.2026, neben denselben Wegen mit 1280x720
 FRUEHER_GEFAHREN = ('s', '1080p', '1120x624')       # von den kleinen Groessen nur diese, am 21. und 22.12.2026: mit Fassungen von damals hiess sie "balanced"
 
 
@@ -492,6 +493,8 @@ def stand(name, wert, wahl, lage=None):
         neu = mitziehen(dict(wahl, **{name: wert}), {name: wert}, lage, wahl)          # mit einer anderen Ausgabe kaeme deren Vorgabe
         if (neu['console'], neu['output'], neu['inner']) == FRUEHER_GEFAHREN:
             return OLDER, 'It ran on 21 and 22 Dec 2026 with an older build, not with this one yet.'
+        if (neu['output'], neu['inner']) == KURZ_GEFAHREN:
+            return UNTESTED, 'It ran for a few minutes only so far, on 29 Dec 2026: on foot, on one M5 Pro, as a Series X with FSR 4.'
         if neu['output'] == '4k' or neue_groesse(neu) or name == 'output' and wert == '1440p' and neu['inner'] == 'game':
             return UNTESTED, probiert(neu)
     if name == 'frame_rate' and wert != '30':
@@ -502,13 +505,13 @@ def stand(name, wert, wahl, lage=None):
         return UNTESTED, '20 test runs on 22 and 23 Dec 2026 with an older build that ran through Rosetta, none with this one.'
     if name == 'inner' and wert == 'game':
         return UNTESTED, probiert(dict(wahl, inner=wert)) if s else 'Never run. The game probably uses its own upscaler then instead of FSR 4.'
-    if name == 'fsr4' and wert == 'on' and lage is not None and lage.fsr4_laenger():
-        return UNTESTED, lage.fsr4_laenger()
+    if name == 'fsr4' and wert == 'on' and lage is not None and lage.fsr4_laenger():        # auf M3 und M4 haben Spieler damit gemessen, und dort ist es empfohlen (profiles.json)
+        return TESTED if lage.familie == 1009 else UNTESTED, lage.fsr4_laenger()
     if name == 'fsr4' and wert == 'on' and not s and lage is not None and lage.orte.geholte_notizen and not GEHOLTE_NOTIZEN_GEFAHREN:
         return UNTESTED, 'Every run with FSR 4 used title notes of our own. With the ones from Setup it has not been run yet.'
     if name == 'fsr4' and wert == 'off':
         return UNTESTED, ('The game uses its own upscaler here, not MetalFX: with Series X that needs title notes, which Setup can get. '
-                          'Every run used FSR 4.' if ohne else 'Every run used FSR 4. MetalFX was only the fallback so far.')
+                          'My test drives used FSR 4.' if ohne else 'I nearly always play with FSR 4. MetalFX ran for a few minutes here, and players use it on M1 to M4.')
     if name == 'sharpness' and wert != 'game' and ohne:
         return UNTESTED, "It does nothing here: it sharpens after FSR 4 and MetalFX, and the game uses its own upscaler."
     if name == 'sharpness' and wert != 'game':

@@ -29,8 +29,7 @@ TESTED = 'M5 Pro'                                                    # the only 
 ROSETTA = Path('/Library/Apple/usr/libexec/oah/libRosettaRuntime')
 TABLES = ('Metal Feature Set Tables, 23 October 2026', 'https://developer.apple.com/metal/Metal-Feature-Set-Tables.pdf')
 BRIDGE = 'tools/macos/metal-bridge.sh'
-FSR4_VOR_M5 = ('Never run on a chip before the M5. These chips compute it in another way, and that takes the graphics chip longer than on an M5. '
-               'If the game gets slower, choose Off.')
+FSR4_VOR_M5 = 'A chip before the M5 computes it in another way, and that takes the graphics chip longer. Players use it on M2 Max, M3 and M4.'
 
 
 def code(datei, stelle):
@@ -162,7 +161,7 @@ def ergaenzt(g):
     g['modell_kurz'] = re.sub(r'\s*\(.*', '', g['modell'])
     g['familie_name'] = 'Apple%d' % (g['familie']-1000) if g['familie'] else None
     g['hw_raytracing'] = bool(g['familie'] and g['familie'] >= 1009)
-    g['neuer_als_geprueft'] = bool(g['familie'] and g['familie'] > 1010)
+    g['neuer_als_geprueft'] = bool(g['familie'] and g['familie'] > 1010 and (g['generation'], g['klasse']) != (6, 'base'))     # on the plain M6 players have measured it
     g['geprueft'] = bool(re.match(r'Apple %s\b' % TESTED, g['chip'] or ''))
     return g
 
@@ -210,7 +209,7 @@ def optionen(g):
          FSR4_VOR_M5 if fam < 1010 else '')
     dazu('metalfx', 'MetalFX upscaling', apple_silicon or ('Needs macOS 15.' if mac < (15,) else ''), 'any Apple chip',
          [table('MetalFX temporal upscaling from Apple7 (M1)'), code(BRIDGE, 'MTLFXTemporalScaler')],
-         'Works according to the source, but every run so far used FSR 4.', geprueft=False)
+         'Players use it on M1 to M4. The test drives on an %s used FSR 4, except for a few minutes.' % TESTED, geprueft=False)
     dazu('frame_generation', 'Frame generation',
          apple_silicon or ('Needs macOS 26.' if mac < (26,) else '') or
          ('MetalFX does not offer it for this graphics chip.' if g['zwischenbilder'] is False else ''),

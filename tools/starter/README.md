@@ -55,12 +55,29 @@ Whoever has never made the shaders ready is not held up: the first steps in the 
 ## Profiles
 
 All profiles and the rules for the recommendation are in `profiles.json`. **Standard** was tested most, on an M5 Pro with 24 GB. **Compact** ran there
-once, as the benchmark with Series S. Every other one is an estimate, and all but Standard say so. A setting that this Mac cannot do is grey, with the
-reason. So is one that an older `winmac.exe` does not know, after going back to the version before, and a size that does not go with the
+once, as the benchmark with Series S. Every other one is an estimate, and all but Standard say so. The first rule that fits this Mac counts. It can ask for the
+number of graphics cores (`cores_from`, `cores_to`; a Mac that does not tell them never fits such a rule) and for settings that have to work here (`needs`):
+
+| Mac | Recommended | Without FSR 4 |
+|---|---|---|
+| M5 Max or Ultra with 36 GB or more | Max: Series X, 1440p from 1472 × 828 | the same, MetalFX fills in |
+| M5 Pro, Max or Ultra with 24 GB or more | Standard: Series X, 1080p from 1280 × 720 | the same, MetalFX fills in |
+| M5 with up to 10 graphics cores | Light: Series S, 1080p from 960 × 544 | Compact |
+| M6 | Compact: Series S, 1080p from 1280 × 720 | the same, MetalFX fills in |
+| M3 or M4 Max and Ultra with 36 GB or more and at least 32 graphics cores | Standard | MetalFX Max |
+| M3 Max with 30 graphics cores | Compact | MetalFX Max |
+| Every other M3 and M4 | Light | MetalFX |
+| M1 and M2 | Basic: Series S with MetalFX, 1080p from 1280 × 720, no ray tracing | the same |
+
+Where FSR 4 is missing and Setup can get it, the recommendation says which profile it would be then and which button gets it. `earlier` holds what was recommended
+until 29 December 2026, where that changed. Whoever still has exactly these settings is asked once whether HybridMac should use the new ones; nobody's settings
+change by themselves, and somebody with own settings, or with a good session or a benchmark that already ran with one of the new ones, is not asked.
+
+A setting that this Mac cannot do is grey, with the reason. So is one that an older `winmac.exe` does not know, after going back to the version before, and a size that does not go with the
 output you chose. Series S has the same sizes as Series X, and 4K needs 24 GB of memory with both. Without title notes, yours or the ones Setup makes,
 the game uses its own upscaler with Series X: **Standard**, **Max** and **MetalFX Max** then run at 1080p, rendered at 1280 × 720, and their texts say so.
 Your choice is kept and counts in full as soon as the parts are there. A new profile needs only an entry in that file; `pruefen/test_optionen.py` then
-checks it on twelve simulated Macs, with the private folder, without it, and with the title notes from Setup.
+checks it on twelve simulated Macs, with the private folder, without it, and with the title notes from Setup, and what every chip from M1 to M6 gets.
 
 ## Your private folder
 

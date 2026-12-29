@@ -65,7 +65,6 @@ struct ControlsCard: View {
             controls.hub.listen(to: nil)
         }
         .onChange(of: controls.shown) { listen() }
-        .onChange(of: controls.hub.newest) { controls.picked = nil }           // one was connected: that is the one to see
     }
 
     private func listen() { if case .pad(let kind) = controls.shown { controls.hub.listen(to: kind) } else { controls.hub.listen(to: nil) } }

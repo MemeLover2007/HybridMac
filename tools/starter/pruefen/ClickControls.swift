@@ -162,15 +162,19 @@ extension Click {
 
         // Sticks that are worn out: they rest a little beside the middle and get only 80 % far to one side
         func at(_ x: Double, _ y: Double) -> PadReading { var now = PadReading(); (now.left, now.right) = (CGPoint(x: x + 0.05, y: y), CGPoint(x: x, y: y - 0.02)); return now }
-        let worn = Calibration(PadReading())
+        let worn = Calibration()
         check("nothing counts before the sticks have rested", !worn.heard(at(1, 0)) && worn.isResting)
-        worn.rested(at: at(0, 0))
+        worn.rested(at: at(0, 0), before: at(0, 0.01))
         let around = (0..<64).map { step -> Bool in let a = Double(step) / 32 * .pi, far = cos(a) > 0.9 ? 0.8 : 1; return worn.heard(at(far * cos(a), far * sin(a))) }
         check("once around is enough, and less is not", around.last == true && !around[50])
         check("where they rest and how far they get \(worn.rest) \(worn.reach)", zip(worn.rest, [0.05, 0, 0, -0.02]).allSatisfy { abs($0 - $1) < 0.001 } && worn.reach.allSatisfy { abs($0 - 0.8) < 0.01 })
-        let held = Calibration(PadReading())
-        held.rested(at: at(1, 1))
-        check("somebody who holds it meanwhile does not put the middle at the edge", held.rest.allSatisfy { abs($0) <= Calibration.most })
+        let held = Calibration()
+        held.rested(at: at(1, 1), before: at(1, 1))
+        check("as long as somebody holds one it goes on waiting", held.isResting && held.rest == [0, 0, 0, 0])
+        held.rested(at: at(0.2, 0), before: at(0.9, 0))
+        check("one that is on its way back does not count either", held.isResting && held.rest == [0, 0, 0, 0])
+        held.rested(at: at(0.1, 0), before: at(0.1, 0.02))
+        check("then it rests", !held.isResting && zip(held.rest, [0.15, 0, 0.1, -0.02]).allSatisfy { abs($0 - $1) < 0.001 })
 
         // What is tried on a controller ends by itself, and before that with everything that comes between
         func pad(_ kind: PadKind, _ type: AnyClass) -> PadHub.Pad { .init(id: ObjectIdentifier(type), kind: kind) }
@@ -204,6 +208,34 @@ extension Click {
         NotificationCenter.default.post(name: NSApplication.didBecomeActiveNotification, object: nil)
         check("in front again", !hub.isBehind)
         check("100 % is as hard as the game, not as hard as the controller can", [0, 50, 100, 200].map(PadHub.force) == [0, 0.1875, 0.375, 0.375])
+        hub.take([.init(id: ObjectIdentifier(NSObject.self), kind: .dualsense, battery: 80)])
+
+        // Controllers that come and go
+        let second = pad(.dualsense, NSNumber.self), other = pad(.xbox, NSDate.self)
+        hub.take([first])
+        check("the one that has come is shown", controls.shown == .pad(.dualsense) && hub.newest == .dualsense)
+        controls.calibrate(.dualsense)
+        controls.choosing = south
+        hub.take([first, other])
+        check("another one comes: it is shown, and what was begun with the first one is over", controls.shown == .pad(.xbox) && controls.calibration == nil && hub.moved == nil && controls.choosing == nil && hub.pressed == nil)
+        controls.picked = .keys
+        controls.key = "W"
+        hub.take([first])
+        check("one goes: whoever looks at the keyboard goes on looking at it", controls.shown == .keys && controls.key == "W")
+        (controls.key, controls.picked) = (nil, nil)
+        controls.calibrate(.dualsense)
+        hub.take([first, second])
+        check("a second one of the same kind: its sticks are not those that were let go", controls.calibration == nil && controls.shown == .pad(.dualsense))
+        controls.calibrate(.dualsense)
+        controls.choosing = south
+        hub.take([first, second, other])
+        controls.picked = .pad(.dualsense)
+        controls.calibrate(.dualsense)
+        hub.take([first, second])
+        check("one that nobody looks at goes, and the calibration goes on", controls.calibration != nil && controls.shown == .pad(.dualsense))
+        hub.take([])
+        check("the last one goes", controls.calibration == nil && hub.moved == nil && hub.newest == nil && controls.shown == .pad(.dualsense))
+        controls.picked = nil
         hub.take([.init(id: ObjectIdentifier(NSObject.self), kind: .dualsense, battery: 80)])
 
         // Keyboard and mouse

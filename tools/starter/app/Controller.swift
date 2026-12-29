@@ -80,17 +80,39 @@ final class Controls {
 
     var picked: Shown?                      // somebody wants to see this one. nil: the one that is connected
     var situation = "foot" { didSet { (choosing, key) = (nil, nil) } }
-    var choosing: PadSpot? { didSet { if choosing == nil { reach = .both }; listen() } }
+    var choosing: PadSpot? {
+        didSet {
+            if choosing == nil { reach = .both } else { begun = shown }
+            listen()
+        }
+    }
     var reach = Reach.both
     private(set) var waiting: [String: String] = [:]        // set here, and the core does not know it yet
     var calibration: Calibration?
-    var key: String? { didSet { if key != nil { keys.quiet() } } }      // whose field is open
+    var key: String? {                      // whose field is open
+        didSet {
+            guard key != nil else { return }
+            begun = shown
+            keys.quiet()
+        }
+    }
     @ObservationIgnored private(set) lazy var keys = KeyEditor(starter)
     @ObservationIgnored unowned let starter: Starter
     @ObservationIgnored private var saving: Task<Void, Never>?
     @ObservationIgnored private var lastLight: [PadKind: String] = [:]
+    @ObservationIgnored private var begun: Shown?           // what the open field is about
 
-    init(_ starter: Starter) { self.starter = starter }
+    init(_ starter: Starter) {
+        self.starter = starter
+        starter.hub.changed = { [weak self] in self?.look($0) }
+    }
+
+    /// Other controllers are connected now. One that has just come is the one to see. What was begun with another one ends: the next stick that moves is not the one that was meant.
+    private func look(_ new: PadKind?) {
+        if new != nil { picked = nil }
+        if let calibration, hub.pad(calibration.kind)?.id != calibration.pad || shown != .pad(calibration.kind) { stopCalibrating() }
+        if choosing != nil || key != nil, shown != begun { (choosing, key) = (nil, nil) }
+    }
 
     var status: Status.Controller? { starter.status?.controller }
     var isLocked: Bool { status?.blocked != "" }
@@ -233,7 +255,7 @@ final class Controls {
     // MARK: Sticks that are worn out
 
     func calibrate(_ kind: PadKind) {
-        let calibration = Calibration(hub.reading)
+        let calibration = Calibration(of: kind, hub.pad(kind)?.id)
         self.calibration = calibration
         hub.moved = { [weak self] now in
             guard let self, self.calibration === calibration, calibration.heard(now) else { return }
@@ -242,8 +264,11 @@ final class Controls {
             set("reach", calibration.reach.map { String(format: "%.3f", $0) }.joined(separator: ","), on: kind)
         }
         Task {                                  // whoever has let go does not move anything any more, so time has to tell
-            try? await Task.sleep(for: .seconds(2))
-            if self.calibration === calibration { calibration.rested(at: hub.reading) }
+            repeat {
+                let before = hub.reading
+                try? await Task.sleep(for: .seconds(1))
+                if self.calibration === calibration, !hub.isBehind { calibration.rested(at: hub.reading, before: before) }
+            } while self.calibration === calibration && calibration.isResting
         }
     }
 
@@ -254,15 +279,20 @@ final class Controls {
 @MainActor @Observable
 final class Calibration {
     static let parts = 16                   // of a whole turn
+    let kind: PadKind, pad: PadHub.Pad.ID?
     private(set) var isResting = true
     private(set) var far = [[Double]](repeating: [Double](repeating: 0, count: parts), count: 2)       // left and right: how far it got in each direction
     @ObservationIgnored private(set) var rest = [Double](repeating: 0, count: 4)
 
-    init(_ now: PadReading) {}
+    init(of kind: PadKind = .dualsense, _ pad: PadHub.Pad.ID? = nil) { (self.kind, self.pad) = (kind, pad) }
 
-    /// No stick rests further out than that: then somebody is still holding it.
-    static let most = 0.3
-    func rested(at now: PadReading) { (rest, isResting) = ([now.left.x, now.left.y, now.right.x, now.right.y].map { min(Self.most, max(-Self.most, Double($0))) }, false) }
+    /// No stick rests further out than that, and none that was let go is somewhere else a second later: then somebody still holds it, and it goes on waiting.
+    static let most = 0.3, still = 0.05
+    func rested(at now: PadReading, before: PadReading) {
+        func axes(_ reading: PadReading) -> [Double] { [reading.left.x, reading.left.y, reading.right.x, reading.right.y].map { Double($0) } }
+        let here = axes(now)
+        if here.allSatisfy({ abs($0) <= Self.most }), zip(here, axes(before)).allSatisfy({ abs($0 - $1) <= Self.still }) { (rest, isResting) = (here, false) }
+    }
 
     /// true: both were around
     func heard(_ now: PadReading) -> Bool {

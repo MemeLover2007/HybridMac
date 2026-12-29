@@ -33,6 +33,7 @@ final class PadHub {
     @ObservationIgnored private(set) var tried: [PadKind: [Double]] = [:]           // and the colour that is on it now
     @ObservationIgnored var pressed: ((PadSpot) -> Void)?       // for whoever waits for a button
     @ObservationIgnored var moved: ((PadReading) -> Void)?      // and for whoever looks at the sticks
+    @ObservationIgnored var changed: ((PadKind?) -> Void)?      // others are connected now, and this kind has just come. nil: one has gone
 
     let drawn: Bool
 
@@ -91,6 +92,7 @@ final class PadHub {
         pads = now
         newest = new ?? newest.flatMap { pad($0)?.kind } ?? now.last?.kind
         listen(to: shown)
+        changed?(new)
     }
 
     /// The same questions in the same order as in dualsense.m (ds_kind_of): the game goes by the settings for what that says.

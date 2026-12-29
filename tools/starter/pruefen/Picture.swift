@@ -54,8 +54,8 @@ extension PadHub {
 
 extension Calibration {
     static var scene: Calibration {
-        let half = Calibration(PadReading())
-        half.rested(at: PadReading())
+        let half = Calibration()
+        half.rested(at: PadReading(), before: PadReading())
         for turn in 0..<10 { _ = half.heard(PadReading(left: CGPoint(x: cos(Double(turn) * 0.4), y: sin(Double(turn) * 0.4)), right: CGPoint(x: 0, y: turn < 4 ? 1 : 0))) }
         return half
     }

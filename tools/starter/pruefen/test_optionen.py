@@ -1218,6 +1218,7 @@ class Regeln(unittest.TestCase):
     def test_redstone_empfohlen_wo_es_gespielt_wurde(self):
         """Gehen ist noch nicht empfehlen: Von selbst geht Redstone nur in der Form an, in der es jemand gespielt hat (REDSTONE_GEFAHREN), und die Zeiten, die dort gemessen sind, stehen bei keiner anderen"""
         lage = self.redstone_mac()
+        lage.merker['bildformate'] = {*o.FORMATE}-{'16x9'}
         for form in {*o.FORMATE}-{'16x9'}:
             wahl = dict(o.STANDARD, aspect=form)
             with self.subTest(aspect=form):

@@ -24,9 +24,10 @@
 //!   memory for uploads and commands at rest, and empty heaps;
 //! - past [`CLOSE`]: three quarters of the kept textures;
 //! - after an order was lost for want of memory: seven eighths of them, and if
-//!   that is not enough the title is told that it has less room for what it
-//!   streams ([`Guard::share`]). It then leaves out the finest levels itself,
-//!   those of what matters least first, as it does whenever its room is full.
+//!   more are lost once that had its time ([`SHARE_MS`]) the title is told that
+//!   it has less room for what it streams ([`Guard::share`]). It then leaves out
+//!   the finest levels itself, those of what matters least first, as it does
+//!   whenever its room is full.
 //!
 //! None of it takes anything the GPU may still read, and nothing waits for less.
 //! Pictures the title drew into are not among it: whether they go says
@@ -108,6 +109,7 @@ pub(crate) struct Guard {
     /// Thousandths of its room for what it streams that the title is left. Not raised again in a session: a Mac that has
     /// lost work is at its edge until the end, and textures that come and go cost more than they bring.
     share: Option<u64>,
+    /// Since when what went last has its time to show, and how many orders were lost by the end of that.
     share_at: u64,
     share_lost: u64,
     use_now: u64,
@@ -120,7 +122,7 @@ impl Guard {
         if look.limit == 0 {
             return self.level;
         }
-        let now = look.at_ms;
+        let (now, before) = (look.at_ms, self.level);
         let used = used(look);
         if look.lost > self.lost {
             self.lost = look.lost;
@@ -150,23 +152,26 @@ impl Guard {
             self.level = wanted;
             self.lower = None;
         }
-        self.step(now);
+        self.step(now, before);
         self.level
     }
 
-    /// The title's room gets smaller only after a loss, when what goes first had its time, and only as long as it is
-    /// still tight or more was lost since.
-    fn step(&mut self, now: u64) {
+    /// The title's room gets smaller only if work is lost again when what goes first had its time. That it is still nearly
+    /// full by then is no reason: a session may be that for an hour and lose nothing, and what the title leaves out stays out.
+    fn step(&mut self, now: u64, before: Level) {
         if self.level != Level::Lost {
             return;
         }
-        let share = *self.share.get_or_insert_with(|| {
-            (self.share_at, self.share_lost) = (now, 0);
-            1000
-        });
-        let more = self.lost > self.share_lost || self.use_now >= part(self.limit_now, CLOSE[1]);
-        if share > SHARE_LEAST && more && now.saturating_sub(self.share_at) >= SHARE_MS {
-            self.share = Some(share - SHARE_STEP);
+        if before != Level::Lost {
+            self.share_at = now;
+        }
+        if now.saturating_sub(self.share_at) < SHARE_MS {
+            // An error seldom comes alone. What is lost before what went has had its time says nothing about it.
+            self.share_lost = self.lost;
+            return;
+        }
+        if self.lost > self.share_lost && self.share() > SHARE_LEAST {
+            self.share = Some(self.share() - SHARE_STEP);
             (self.share_at, self.share_lost) = (now, self.lost);
         }
     }
@@ -402,17 +407,20 @@ mod tests {
             guard.look(&at(s, 12_050, 0));
         }
         assert_eq!((guard.level, guard.share()), (Level::Close, 1000));
-        guard.look(&at(600, 12_050, 1));
-        guard.look(&at(604, 12_050, 1));
-        assert_eq!(guard.share(), 1000);
-        guard.look(&at(605, 12_050, 1));
+        for s in 600..630 {
+            guard.look(&at(s, 12_050, 1));
+        }
+        assert_eq!((guard.level, guard.share()), (Level::Lost, 1000), "still full, but nothing more was lost");
+        guard.look(&at(630, 12_050, 2));
         assert_eq!(guard.share(), 900);
+        guard.look(&at(634, 12_050, 9));
+        assert_eq!(guard.share(), 900, "that step had no time to show yet");
         // Low enough, and nothing more was lost: it stays there.
-        for s in 606..700 {
-            guard.look(&at(s, 11_500, 1));
+        for s in 635..700 {
+            guard.look(&at(s, 11_500, 9));
         }
         assert_eq!(guard.share(), 900);
-        guard.look(&at(700, 11_500, 2));
+        guard.look(&at(700, 11_500, 10));
         assert_eq!(guard.share(), 800);
         for s in 701..720 {
             guard.look(&at(s, 12_050, s));
@@ -423,6 +431,29 @@ mod tests {
             guard.look(&at(s, 9_000, 719));
         }
         assert_eq!((guard.level, guard.share()), (Level::Calm, 800));
+    }
+
+    /// What goes first gets its time after every loss, also after one much later. If the use is low by then and nothing more
+    /// is lost, the title keeps its room, however much was lost at once.
+    #[test]
+    fn the_title_keeps_its_room_where_what_goes_first_is_enough() {
+        let mut guard = Guard::default();
+        for (s, lost) in [(0, 0), (1, 1), (2, 7), (5, 10)] {
+            guard.look(&at(s, 12_000, lost));
+        }
+        for s in 6..300 {
+            guard.look(&at(s, 11_300, 10));
+        }
+        assert_eq!((guard.level, guard.share()), (Level::Calm, 1000));
+        guard.look(&at(900, 11_900, 11));
+        guard.look(&at(904, 11_900, 12));
+        assert_eq!(guard.share(), 1000, "nothing had its time yet");
+        guard.look(&at(905, 11_300, 12));
+        guard.look(&at(1000, 11_300, 12));
+        assert_eq!((guard.level, guard.share()), (Level::Lost, 1000));
+        // Low, and lost all the same.
+        guard.look(&at(1001, 11_300, 13));
+        assert_eq!(guard.share(), 900);
     }
 
     #[test]

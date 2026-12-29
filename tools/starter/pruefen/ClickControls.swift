@@ -172,6 +172,11 @@ extension Click {
         check("that is no other profile", starter.status?.profile == "standard")
         let page = Lines(ControlsPage(), starter).texts
         check("the page shows it", page.contains("While aiming") && page.contains("0.6×") && page.contains("Up and down"))
+        starter.set("mouse", to: .name("off"))
+        await wait("the mouse is off beside the controller") { starter.status?.option("mouse_aim")?.applies == false }
+        check("and its card says so", Lines(ControlsPage(), starter).texts.contains { $0.hasPrefix("The mouse is off beside your controller.") })
+        starter.set("mouse", to: .name("on"))
+        await wait("and on again") { starter.status?.option("mouse_aim")?.applies == true }
         controls.picked = nil
         let pad = Lines(ControlsPage(), starter).texts
         check("without a choice it shows the controller that is connected", controls.shown == .pad(.dualsense) && pad.contains("Sticks") && pad.contains("Triggers and vibration") && !pad.contains("While aiming"))

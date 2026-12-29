@@ -194,9 +194,10 @@ struct MouseCard: View {
                         Text(option.title).lettering(.label).fixedSize()
                         Percent(option: option, longest: .infinity)
                     }
+                    .disabled(!option.applies)
                 }
             }
-            Caption(isPlaying ? "Counts from the next start on. In the game that is running, the F10 menu changes the look speed." : "1× is as it was at first. The look speed is in the game's F10 menu too.")
+            Caption(!options.contains(where: \.applies) ? "The mouse is off beside your controller. Its switch is under “Play with”." : isPlaying ? "Counts from the next start on. In the game that is running, the F10 menu changes the look speed." : "1× is as it was at first. The look speed is in the game's F10 menu too.")
         }
     }
 }

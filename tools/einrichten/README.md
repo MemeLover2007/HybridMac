@@ -249,8 +249,8 @@ Two more are for first person, with every console. `hooks.rs` says where the gam
 `firstperson.rs` which number is the game's own first person. Setup takes only these out of them; the rest of `hooks.rs` is not used.
 
 Two more are for the button symbols in the game's own hints, with every console. The game draws them all from one small movie of its interface.
-`run.rs` says where the game asks for the address of a movie, and `prompts.rs` which symbol of that movie shows which button. Setup takes only that out
-of them, none of the code and none of the drawings.
+`run.rs` says where the game asks for the address of a movie and where it looks up a part of its interface by name, so that symbols on the screen can
+change too, and `prompts.rs` which symbol of that movie shows which button. Setup takes only that out of them, none of the code and none of the drawings.
 
 The last one is for keyboard and mouse, with every console. W is a step on foot and the gas in a car, but the game only knows a controller, where these
 are two different things. `title_controls.rs` says how to get from the player to the vehicle and from there to who sits at its wheel. With that the

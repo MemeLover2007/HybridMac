@@ -22,7 +22,9 @@
 //! meanwhile gets the original, or the copy before.
 //!
 //! `WINMAC_PROMPTS_FOLLOW=1` goes by what was used last, a controller or the keyboard; `WINMAC_PROMPTS` is then only what
-//! counts until something is used. `WINMAC_PROMPTS_LIVE=0` leaves the symbols on the screen as they were loaded.
+//! counts until something is used. The copy whose symbols ask is only given to whoever needs it: with that switch, or as soon
+//! as a button or a key is not where it comes. Everybody else gets the plain copy that there always was. `WINMAC_PROMPTS_LIVE=1`
+//! gives it to everybody, so that a first change in a running game is seen at once too, and `0` to nobody.
 //! `WINMAC_PROMPTS_DUMP=FOLDER` (off) writes the movies that pass by, a list of them, the new copy and what the symbols
 //! ask there. `WINMAC_PROMPTS_TURN=SECONDS` (off) shows the signs of one device after the other, to look at them.
 #![cfg_attr(not(windows), allow(dead_code))]
@@ -85,8 +87,9 @@ struct Way {
     /// What somebody plays with, and a number that is another one as soon as that may be different (a few loads).
     input: fn() -> Input,
     edition: fn() -> u64,
-    /// The symbols can ask.
+    /// The symbols can ask, and everybody gets the copy in which they do.
     asks: bool,
+    always: bool,
     /// What the player's keyboard has on it that a US one has not.
     signs: String,
     dump: Option<PathBuf>,
@@ -154,12 +157,14 @@ fn with_pad(now: &PadPrompts) -> Input {
     });
     let buttons = now.buttons.iter().filter_map(|(word, button)| Some((Control::from_word(word)?, button.and_then(|b| Button::from_word(b.word())))));
     let mut pad: BTreeMap<_, _> = buttons.collect();
-    // The touchpad's click is View too as it comes, and that is the picture there always was. That Create is named says that
-    // the touchpad does something else only where the player has moved something.
-    let home = pad.iter().all(|(&control, &button)| button.is_some_and(|button| button.home() == Some(control)));
-    if pad.get(&Control::View) == Some(&Some(Button::Create)) && (home || family != Some(Family::PlayStation)) {
-        pad.remove(&Control::View);
-    }
+    // Only what is not where it comes. The touchpad's click is View too, and that is the picture there always was: that Create is
+    // named says that the touchpad does something else only where the player has moved something.
+    let moved = pad.iter().any(|(&control, &button)| button.is_none_or(|button| button.home() != Some(control)));
+    pad.retain(|&control, &mut button| match button {
+        Some(Button::Create) if control == Control::View => moved && family == Some(Family::PlayStation),
+        Some(button) => button.home() != Some(control),
+        None => true,
+    });
     Input { family, pad, keyboard: now.used.map(|used| used == LastUsed::Keys), ..Input::default() }
 }
 
@@ -201,6 +206,15 @@ impl Way {
         // First the number: what changes in between is asked again.
         let number = self.number();
         (number, self.wish.hands((self.input)(), since_start().as_secs()))
+    }
+
+    /// Whether the plain copy will not do: something is not where it comes, or the device counts that was used last.
+    fn changes(&self, hands: &Hands) -> bool {
+        self.always || self.wish.follow || self.wish.turn.is_some() || match hands {
+            Hands::Pad(..) => !hands.as_it_comes(),
+            // The keyboard's own number: 0 until the player's keys or the control scheme are other ones.
+            Hands::Keys(_) => (self.edition)() as u32 != 0,
+        }
     }
 
     fn number(&self) -> u64 {
@@ -289,6 +303,8 @@ struct Seen {
     /// Held for a few comparisons, never while anything is drawn, written or asked.
     places: Mutex<Vec<(usize, usize, String)>>,
     given: AtomicBool,
+    /// The same for a copy whose symbols do not ask.
+    plain: AtomicBool,
     dumped: AtomicUsize,
     /// For the diagnosis only: what each symbol was told last.
     told: Mutex<BTreeMap<usize, u16>>,
@@ -313,6 +329,7 @@ impl Seen {
             asked: AtomicBool::new(false),
             places: Mutex::new(Vec::new()),
             given: AtomicBool::new(false),
+            plain: AtomicBool::new(false),
             dumped: AtomicUsize::new(0),
             told: Mutex::new(BTreeMap::new()),
         }
@@ -361,15 +378,24 @@ impl Seen {
         self.places().iter().any(|(address, len, name)| (*address, *len, name.as_str()) == (at.address, at.len, at.name))
     }
 
+    /// The game has got the copy with this number.
+    fn gives(&self, number: Option<usize>) {
+        let asks = lock(&self.copies).asking.flatten().map(|copy| copy.number) == number;
+        let known = if asks { &self.given } else { &self.plain };
+        if !known.swap(true, Ordering::AcqRel) {
+            println!("prompts        given to the game{}", if asks { "; its symbols ask what counts" } else { "" });
+        }
+    }
+
     /// The symbols ask, or nobody knows yet.
-    fn answers(&self, way: &Way) -> bool {
-        way.asks && (self.asked.load(Ordering::Relaxed) || self.made.load(Ordering::Relaxed) < SILENT)
+    fn answers(&self, way: &Way, hands: &Hands) -> bool {
+        way.asks && (self.asking.get().is_some() || way.changes(hands)) && (self.asked.load(Ordering::Relaxed) || self.made.load(Ordering::Relaxed) < SILENT)
     }
 
     /// The copy for `hands`; `None`: the game's own movie is the right one. Whoever needs one that is not there draws it.
     fn copy_for(&self, way: &Way, hands: &Hands) -> Option<Ours> {
         let original = self.original.get()?;
-        let asks = self.answers(way);
+        let asks = self.answers(way, hands);
         // Who has the game's own symbols and has changed nothing goes on with the game's own movie.
         if !way.wish.wants() && hands.is_the_title_s() {
             return None;
@@ -572,9 +598,7 @@ extern "system" fn movie_address(this: usize, out: *mut Text, request: *const Re
             if let Some(text) = copy.and_then(|copy| named(copy, &name)) {
                 // SAFETY: the game's own function for exactly this, with its own string and a text that ends with a zero.
                 unsafe { (way.assign)(out, text.as_ptr()) };
-                if !SEEN.given.swap(true, Ordering::AcqRel) {
-                    println!("prompts        given to the game");
-                }
+                SEEN.gives(copy.map(|copy| copy.number));
             }
         }
         _ => {}
@@ -658,8 +682,9 @@ pub fn install(base: usize, info: &winmac_pe::ImageInfo) {
     // SAFETY: both are code of the title, and the profile is this build's (its BLAKE3) and says that they are these functions.
     let (address, assign) = unsafe { (std::mem::transmute::<usize, Address>(own), std::mem::transmute::<usize, Assign>(base + t.assign)) };
     let dump_only = dump.is_some() && set("WINMAC_PAD_SETTINGS").is_none();
-    let wants = !matches!(set("WINMAC_PROMPTS_LIVE").as_deref(), Some("0"));
-    let asks = wants && t.search.is_some_and(|(rva, bytes)| {
+    let live = set("WINMAC_PROMPTS_LIVE");
+    let always = live.as_deref() == Some("1");
+    let asks = live.as_deref() != Some("0") && t.search.is_some_and(|(rva, bytes)| {
         // SAFETY: a function of the title, compared with the profile's bytes before anything is written; no thread of the title
         // runs yet, and until `WAY` is there every question goes on untouched.
         code(rva) && code(rva + bytes.len()) && match unsafe { winmac_loader::detour(base + rva, &bytes, &[], class_search as *const () as usize, &SEARCH) } {
@@ -670,11 +695,11 @@ pub fn install(base: usize, info: &winmac_pe::ImageInfo) {
             }
         }
     });
-    if WAY.set(Way { address, assign, icons: t.icons, wish, input, edition, asks, signs: signs(), dump }).is_err() {
+    if WAY.set(Way { address, assign, icons: t.icons, wish, input, edition, asks, always, signs: signs(), dump }).is_err() {
         return;
     }
-    if asks && wish.wants() {
-        // All the drawings, long before the game asks for them.
+    if asks {
+        // All the drawings, long before anybody can need them.
         std::thread::spawn(winmac_game::prompts::prepare);
     }
     let ours = movie_address as *const () as usize;
@@ -687,7 +712,7 @@ pub fn install(base: usize, info: &winmac_pe::ImageInfo) {
             Some(Style::Keyboard) => "keys of the keyboard, once the game loads its symbols",
             Some(Style::Pad(Family::Xbox)) | None if wish.turn.is_none() && dump_only => "the game's own symbols, its movies are written down",
             Some(Style::Pad(Family::Xbox)) | None => "the game's own symbols, on the buttons that count",
-        }, if asks { "; they change at once" } else { "" }),
+        }, if asks && (always || wish.follow) { "; they change at once" } else { "" }),
         Err(why) => println!("prompts        the game keeps its own symbols: {why}"),
     }
 }
@@ -784,7 +809,7 @@ mod tests {
         let families = [None, Some(Family::PlayStation), Some(Family::PlayStation), Some(Family::Xbox), Some(Family::Nintendo), Some(Family::Xbox)];
         for (kind, family) in kinds.into_iter().zip(families) {
             let input = with_pad(&PadPrompts { kind, ..factory.clone() });
-            assert_eq!((input.family, input.keyboard, input.pad.len()), (family, None, 15));
+            assert_eq!((input.family, input.keyboard, input.pad.len()), (family, None, 0));
             for style in [None, PLAYSTATION, Some(Style::Pad(Family::Nintendo))] {
                 let hands = wish(style, false).hands(with_pad(&PadPrompts { kind, ..factory.clone() }), 0).unwrap();
                 assert!(hands.as_it_comes(), "{kind:?} {style:?}");
@@ -792,10 +817,12 @@ mod tests {
             }
             let input = with_pad(&PadPrompts { kind, ..changed(&[("rt", "R1"), ("rb", "R2"), ("ls", "")]) });
             let get = |control| input.pad.get(&control).copied();
-            assert_eq!((get(Control::Rt), get(Control::Rb), get(Control::Ls), get(Control::Lb)), (Some(Some(Button::R1)), Some(Some(Button::R2)), Some(None), Some(Some(Button::L1))));
+            assert_eq!((get(Control::Rt), get(Control::Rb), get(Control::Ls), get(Control::Lb)), (Some(Some(Button::R1)), Some(Some(Button::R2)), Some(None), None));
             // Now Create stands for itself, where there is a touchpad that could be meant.
             assert_eq!(get(Control::View), (family == Some(Family::PlayStation)).then_some(Some(Button::Create)));
         }
+        // The touchpad named for View is what there always was.
+        assert!(with_pad(&PadPrompts { kind: Some(PadKind::DualSense), ..changed(&[("view", "Touchpad")]) }).pad.is_empty());
         for (used, keyboard) in [(LastUsed::Pad, false), (LastUsed::Keys, true)] {
             assert_eq!(with_pad(&PadPrompts { used: Some(used), ..factory.clone() }).keyboard, Some(keyboard));
         }
@@ -897,7 +924,7 @@ mod tests {
         }
         let seen: &'static Seen = Box::leak(Box::new(Seen::new()));
         assert!(unsafe { seen.handed_over(at(movie, "store"), &sample::icons_with_ways()) });
-        (seen, Way { address, assign, icons: sample::icons_with_ways(), wish, input, edition, asks, signs: String::new(), dump: None })
+        (seen, Way { address, assign, icons: sample::icons_with_ways(), wish, input, edition, asks, always: true, signs: String::new(), dump: None })
     }
 
     fn whole() -> Vec<u8> {
@@ -919,6 +946,52 @@ mod tests {
             let (seen, way) = game(&movie, wish(None, false), asks, mine, || 0);
             assert_eq!(seen.copy_for(&way, &way.now().1.unwrap()), None);
             assert!(lock(&seen.copies).asking.is_none() && lock(&seen.copies).fixed.is_empty());
+        }
+    }
+
+    /// The copy whose symbols ask is a new thing, so it is only for whoever has changed something or wants the device used last:
+    /// everybody else gets the very bytes there always were.
+    #[test]
+    fn the_copy_that_asks_is_for_whoever_needs_it() {
+        static KEYS: AtomicU64 = AtomicU64::new(0);
+        let movie = whole();
+        let mine = || Input { keys: keys(&[(Control::A, "Space")]), pad: BTreeMap::from([(Control::A, Some(Button::South))]), ..Input::default() };
+        let play = |wish: Wish, input| {
+            let (seen, way) = game(&movie, wish, true, input, || KEYS.load(Ordering::Relaxed));
+            (seen, Way { always: false, ..way })
+        };
+        let asking = |seen: &Seen| lock(&seen.copies).asking.flatten();
+        for (style, look) in [(PLAYSTATION, Look::PlayStation), (Some(Style::Keyboard), Look::Keyboard(mine().keys))] {
+            // Something about the controller: the edition's upper half.
+            KEYS.store(7 << 32, Ordering::Relaxed);
+            let (seen, way) = play(wish(style, false), mine);
+            for _ in 0..3 {
+                let copy = seen.copy_for(&way, &way.now().1.unwrap()).unwrap();
+                assert_eq!((copy.movie, copy.number), (&*redraw(&movie, &way.icons, &look).unwrap(), 0));
+                seen.gives(Some(copy.number));
+            }
+            assert!(asking(seen).is_none() && !seen.given.load(Ordering::Relaxed));
+            for wish in [wish(style, true), Wish { turn: Some(5), ..wish(style, false) }] {
+                let (seen, way) = play(wish, mine);
+                let copy = seen.copy_for(&way, &way.now().1.unwrap());
+                assert!(copy.is_some() && copy == asking(seen));
+                seen.gives(copy.map(|c| c.number));
+                assert!(seen.given.load(Ordering::Relaxed));
+            }
+        }
+        // A key somewhere else, in the running game: from then on every movie gets the one that asks, back at the start too.
+        let (seen, way) = play(wish(Some(Style::Keyboard), false), mine);
+        let first = seen.copy_for(&way, &way.now().1.unwrap());
+        KEYS.store(1, Ordering::Relaxed);
+        let copy = seen.copy_for(&way, &way.now().1.unwrap());
+        assert!(copy != first && copy.is_some() && copy == asking(seen));
+        KEYS.store(0, Ordering::Relaxed);
+        assert_eq!(seen.copy_for(&way, &way.now().1.unwrap()), copy);
+        // And a button, on each controller; the game's own symbols too.
+        for style in [None, PLAYSTATION, Some(Style::Pad(Family::Nintendo))] {
+            let (seen, way) = play(wish(style, false), || Input { pad: BTreeMap::from([(Control::A, Some(Button::East))]), ..Input::default() });
+            let copy = seen.copy_for(&way, &way.now().1.unwrap());
+            assert!(copy.is_some() && copy == asking(seen));
         }
     }
 
@@ -1055,7 +1128,7 @@ mod tests {
         };
         assert_eq!(find("winmac.Now201"), "winmac.Now201", "nothing is set up yet");
         let icons = sample::icons_with_ways();
-        assert!(WAY.set(Way { address, assign, icons, wish: wish(PLAYSTATION, false), input: Input::default, edition: || 0, asks: true, signs: String::new(), dump: None }).is_ok());
+        assert!(WAY.set(Way { address, assign, icons, wish: wish(PLAYSTATION, false), input: Input::default, edition: || 0, asks: true, always: true, signs: String::new(), dump: None }).is_ok());
         let (symbols, other) = (whole(), plain(2, 100));
         let ask = |movie: &Vec<u8>, purpose: u32| {
             *ANSWER.lock().unwrap() = text(&format!("memory:${:X},{},0:store", movie.as_ptr().addr(), movie.len()));

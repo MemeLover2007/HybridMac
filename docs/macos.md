@@ -110,9 +110,11 @@ or P do (`gameinput_map.rs`).
 The title puts its actions on other buttons in its control scheme "Classic". With `control_scheme = classic` (F10, Controls page) Shift is A, Space X, Left Ctrl and C the left stick click and R B, so each key still does the same.
 
 The game's own hints can show these keys in place of the Xbox buttons (`WINMAC_PROMPTS=keyboard`, **Button symbols** in the window), or PlayStation's
-symbols (`playstation`). `apps/winmac/src/prompts.rs` gives the game a redrawn copy of the one movie it draws them from, and `crates/winmac-game/src/prompts`
-draws it. Both need the section `[prompts]` of the title notes. The look, the control scheme and the letters
-of the Mac's keyboard are taken when the game loads that movie and stay for the run. A key is only drawn if it presses its button on foot and with the driving
+symbols (`playstation`), or Nintendo's (`nintendo`). `apps/winmac/src/prompts.rs` gives the game a redrawn copy of the one movie it draws them from, and `crates/winmac-game/src/prompts`
+draws it. Both need the section `[prompts]` of the title notes. They always show what counts now:
+the player's own keys and buttons, the control scheme, and with `WINMAC_PROMPTS_FOLLOW=1` the device that was used last. The interface loads that movie once for
+each of its parts and keeps it, so each symbol of the copy asks a few times a second which sign it should show (`crates/winmac-game/src/prompts/script.rs`), and
+the layer answers. Where that is not possible, what the game loads from then on is right. A key is only drawn if it presses its button on foot and with the driving
 keys: with `classic` X and the left stick click have none.
 
 **Keys of one's own** (`WINMAC_KEY_BINDINGS`, [tuning.md](tuning.md)). Every action of this layout can be put on other keys and mouse buttons, on foot and at the

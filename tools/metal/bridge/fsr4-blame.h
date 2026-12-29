@@ -11,14 +11,19 @@
 // The third one that counts gives FSR 4 up, as ever. If the marks named FSR 4 for two of the three, that holds until the game ends, as ever. If not, FSR 4 comes back after ten minutes, once no order was lost for a
 // minute, and from then on a single one that counts ends it for good.
 //
+// With ray tracing on every order with FSR 4 in it has programs that trace rays, and often the marks say nothing. If FSR 4 were to blame after all, nobody would notice. But then every dropout would take an order with
+// FSR 4 in it, and that is rare: while FSR 4 was on, 3 to 5 of 58 dropouts did in the logs of five sessions. So the FB_ROW-th dropout in a row that took one counts, whatever else is in that order, and one is enough then.
+//
 // Nothing here runs before an order is lost, and the GPU is told nothing.
 enum { FB_WITHOUT, FB_COUNTS, FB_PROVEN, FB_OTHERS };       // an order without FSR 4; it counts; it does, and the marks say so; it does not. The first two are what erh_failed was told before
 #define FB_AWAY 600000000000ull                             // ns
 #define FB_QUIET 60000000000ull
 #define FB_SAME 2000000000ull
+enum { FB_ROW = 4 };                                        // by chance that is so once in 18,000 dropouts, with 5 of 58
 static _Atomic u64 fb_since;                                // when FSR 4 was given up for a while. 0: it was not
 static _Atomic u64 fb_lost;                                 // when an order was last lost
 static _Atomic int fb_proven, fb_back;                      // of those that count: how many the marks named; whether FSR 4 has come back once
+static _Atomic int fb_row, fb_had;                          // how many dropouts in a row took an order with FSR 4 in it that had run, and whether the last one did
 
 static int fb_on(void)
 {
@@ -64,7 +69,11 @@ static int fb_whose(int with_fsr4, u64 submission, int place, int slot, long rea
 {
     if (!fb_on()) return with_fsr4;
     const u64 now = now_ns(), last = atomic_load(&fb_lost);
-    if (reason != 4) atomic_store(&fb_lost, now);
+    const int same = last && now - last < FB_SAME;          // the dropout from right before
+    if (reason != 4) {
+        if (!same && !atomic_exchange(&fb_had, 0)) atomic_store(&fb_row, 0);
+        atomic_store(&fb_lost, now);
+    }
     if (!with_fsr4) return FB_WITHOUT;
     const struct m4_prof_slot *const s = slot >= 0 && slot < M4_PROF_SLOTS ? &m4_prof_slots[slot] : NULL;
     int stood = -1;
@@ -72,16 +81,19 @@ static int fb_whose(int with_fsr4, u64 submission, int place, int slot, long rea
         NSData *const d = [s->heap resolveCounterRange:NSMakeRange(0, s->n_ts)];
         if (d.length >= s->n_ts * sizeof(u64)) stood = fb_marks(s->passes, (int)s->n_pass, d.bytes, (int)s->n_ts, until_s);
     }
-    const char *const why = reason == 4 ? "macOS never let it run" : stood == 1 ? NULL : last && now - last < FB_SAME ? "another order was lost right before it" :
-                            !stood ? "the time marks say that the GPU stood elsewhere" : place >= 0 && place < OP_ORDERS && fb_rays(place) ? "it has programs that trace rays, and no time mark says where the GPU stood" : NULL;
+    if (reason != 4 && stood && !atomic_exchange(&fb_had, 1)) atomic_fetch_add(&fb_row, 1);
+    const int in_a_row = atomic_load(&fb_row) >= FB_ROW;
+    const char *const why = reason == 4 ? "macOS never let it run" : stood == 1 ? NULL : !stood ? "the time marks say that the GPU stood elsewhere" : in_a_row ? NULL : same ? "another order was lost right before it" :
+                            place >= 0 && place < OP_ORDERS && fb_rays(place) ? "it has programs that trace rays, and no time mark says where the GPU stood" : NULL;
     static _Atomic int often;
     if (atomic_fetch_add(&often, 1) < 32)
         hf_sag("[winmac-hang] order of submission %llu had FSR 4 in it. That %s: %s\n", (unsigned long long)submission, why ? "does not count against FSR 4" : "counts against FSR 4",
-               why ?: stood == 1 ? "the time marks say that the GPU stood in it" : "nothing in it traces rays, and no time mark says that the GPU stood elsewhere");
+               why ?: stood == 1 ? "the time marks say that the GPU stood in it" : in_a_row ? "every one of the last dropouts took an order with FSR 4 in it" :
+               "nothing in it traces rays, and no time mark says that the GPU stood elsewhere");
     return why ? FB_OTHERS : stood == 1 ? FB_PROVEN : FB_COUNTS;
 }
 static void fb_note(int first, int is) { if (first) atomic_store(&fb_proven, 0); if (is == FB_PROVEN) atomic_fetch_add(&fb_proven, 1); }
-static int fb_most(void) { return atomic_load(&fb_back) ? 1 : ERH_FSR4_ERRORS; }        // so many that count, and FSR 4 is given up
+static int fb_most(void) { return atomic_load(&fb_back) || atomic_load(&fb_row) >= FB_ROW ? 1 : ERH_FSR4_ERRORS; }        // so many that count, and FSR 4 is given up
 // It is given up now. Returns for how long, in words.
 static const char *fb_away(void)
 {

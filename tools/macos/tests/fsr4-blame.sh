@@ -74,7 +74,7 @@ static void frames(u64 n) { atomic_fetch_add(&fsr4_presents, n); now += n * 3300
 static int off(void) { return atomic_load(&fsr4_failed); }
 #define SAYS(text) do { if (!strstr(the_log, text)) { printf("line %d, missing: %s\nin:\n%s", __LINE__, text, the_log); exit(1); } the_log[0] = 0; } while (0)
 #define IS(what) do { if (!(what)) { printf("line %d: not so: %s\nsaid:\n%s", __LINE__, #what, the_log); exit(1); } } while (0)
-static void anew(void) { fsr4_failed = 0; erh_fsr4_errors = 0; fb_since = fb_lost = 0; fb_proven = fb_back = 0; the_log[0] = 0; now += 100000000000ull; frames(4000); }
+static void anew(void) { fsr4_failed = 0; erh_fsr4_errors = 0; fb_since = fb_lost = 0; fb_proven = fb_back = fb_row = fb_had = 0; the_log[0] = 0; now += 100000000000ull; frames(4000); }
 
 int main(int count, char **word)
 {
@@ -156,7 +156,7 @@ int main(int count, char **word)
         if (part == 4) {
         // Three in a session are not enough if they lie far apart
         anew();
-        for (int i = 0; i < 9; i++) { lost(1, 0, 3, 100); frames(3700); }
+        for (int i = 0; i < 9; i++) { lost(i % 3 != 2, 0, 3, 100); frames(3700); }
         IS(!off());
         // One dropout counts once, however many orders fall with it. Marks that name FSR 4 count always
         anew();
@@ -168,7 +168,34 @@ int main(int count, char **word)
         anew(); lost(0, 1, 3, 100); now += 1000000; lost(1, 0, 3, 2); IS(!erh_fsr4_errors);
         anew(); lost(0, 1, 4, 0); now += 1000000; lost(1, 0, 3, 100); IS(erh_fsr4_errors == 1);
         }
-        if (part < 5) return 0;
+        if (part == 6) {
+        // Rays in every order and no marks: nobody can say that it is FSR 4. But if every dropout takes an order with FSR 4 in it, the fourth ends it, however far apart they are and whatever falls with it
+        const double nothing[] = { -1, -1, -1, -1, -1, -1, -1, -1 };
+        anew();
+        for (int i = 0; i < 4; i++) { IS(!off()); lost(0, 1, 3, 5); now += 1000000; if (i & 1) marks(4, 2, nothing); lost(1, 1, 3, 100); lost(0, 1, 4, 0); frames(i < 3 ? 9000 : 0); }
+        IS(strstr(the_log, " had FSR 4 in it. That counts against FSR 4: every one of the last dropouts took an order with FSR 4 in it\n"));
+        SAYS("(with FSR 4 in it, 1 such so far): FSR 4 is off for ten minutes");
+        IS(off());
+        frames(20000);
+        IS(!off());
+        lost(1, 1, 3, 100);                                 // none while it was off, and the next one again
+        SAYS("(with FSR 4 in it, 1 such so far): FSR 4 stays off from now on");
+        for (int i = 0; i < 100; i++) frames(1800);
+        IS(off());
+        // One without it is enough, also one whose order with FSR 4 never ran, or whose marks say that the GPU stood elsewhere
+        for (int other = 0; other < 3; other++) {
+            anew();
+            for (int i = 0; i < 40; i++) {
+                if (i % 4 < 3) lost(1, 1, 3, 100);
+                else if (other == 0) lost(0, 1, 3, 100);
+                else if (other == 1) { lost(0, 1, 3, 100); lost(1, 1, 4, 0); }
+                else { marks(4, 2, in_rays); lost(1, 1, 3, 100); }
+                frames(700);
+            }
+            IS(!off() && !erh_fsr4_errors);
+        }
+        }
+        if (part != 5) return 0;
         // Where the marks say that the GPU stood
         const struct { const char *what; int n, fsr4; double ms[12], ran; int is; } at[] = {
             { "in the pass with rays ahead of FSR 4", 4, 2, { 0, 2, 2, -1, -1, -1, -1, -1 }, 100, 0 },
@@ -203,6 +230,6 @@ OBJC
 xcrun clang -fobjc-arc -Wall -Wextra -Wno-unused-function -Wno-unused-parameter -Wno-sign-compare -Wno-objc-method-access -mmacosx-version-min=26.0 -O1 -framework Foundation -framework Metal "$tmp/check.m" -o "$tmp/check"
 env -u WINMAC_M4_FSR4_BLAME "$tmp/check"
 if WINMAC_M4_FSR4_BLAME=0 "$tmp/check" 1 > /dev/null; then echo "the dropouts of the first part do not end FSR 4 without the switch either, so it proves nothing"; exit 1; fi
-for part in 1 2 3 4 5; do WINMAC_M4_FSR4_BLAME=1 "$tmp/check" $part; done
+for part in 1 2 3 4 5 6; do WINMAC_M4_FSR4_BLAME=1 "$tmp/check" $part; done
 # It is looked at once for every submission, and only then can it come back
 [ "$(grep -c '^        fb_look();' "$bridge")" = 1 ]

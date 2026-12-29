@@ -228,9 +228,35 @@ pub(super) struct Out {
     pub(super) triggers: bool,
 }
 
+/// How strong a DualSense's triggers are as they come, in percent of what the title says. The starter reads the same file
+/// (`controller.py`): the numbers stand there and nowhere else.
+const TRIGGERS: &str = include_str!("../../../../tools/starter/kern/trigger.json");
+pub(super) const RESIST: f32 = as_it_comes("\"resist\":");
+pub(super) const BUZZ: f32 = as_it_comes("\"buzz\":");
+
+/// The share after `name` in there. Without one, or with one over 100, nothing is built.
+const fn as_it_comes(name: &str) -> f32 {
+    let (text, name) = (TRIGGERS.as_bytes(), name.as_bytes());
+    let (mut at, mut same) = (0, 0);
+    while same < name.len() {
+        same = if text[at] == name[same] { same + 1 } else { 0 };
+        at += 1;
+    }
+    while !text[at].is_ascii_digit() {
+        at += 1;
+    }
+    let mut percent = 0;
+    while text[at].is_ascii_digit() {
+        percent = percent * 10 + (text[at] - b'0') as u32;
+        at += 1;
+    }
+    assert!(percent <= 100);
+    percent as f32 / 100.0
+}
+
 impl Default for Out {
     fn default() -> Self {
-        Out { vibration: 1.0, buzz: 1.0, resist: [0.2; 2], light: Light::Auto, rumbles: true, triggers: true }
+        Out { vibration: 1.0, buzz: BUZZ, resist: [RESIST; 2], light: Light::Auto, rumbles: true, triggers: true }
     }
 }
 

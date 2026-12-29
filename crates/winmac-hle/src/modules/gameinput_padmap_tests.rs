@@ -481,7 +481,7 @@ fn what_the_file_can_say() {
     // The switches leave the strengths as they are, for the day they are on again.
     let out = |text: &str| Settings::parse(&format!("dualsense.vibration=80\ndualsense.resist.left=30\n{text}")).0.kinds[0].out;
     let (on, off) = (out(""), out("dualsense.trigger=0\ndualsense.rumble=0"));
-    assert_eq!((on.switched(), off.vibration, off.resist), (on, 0.8, [0.3, 0.2]));
+    assert_eq!((on.switched(), off.vibration, off.resist), (on, 0.8, [0.3, RESIST]));
     assert_eq!((off.switched().vibration, off.switched().buzz, off.switched().resist), (0.0, 0.0, [0.0; 2]));
     assert_eq!(off.switched().rumble([1.0; 4]), [0.0; 4]);
     assert_eq!(out("dualsense.trigger=0").switched().rumble([1.0; 4]), [0.8, 0.8, 0.0, 0.0]);

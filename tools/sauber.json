@@ -29,6 +29,7 @@
   "tools/einrichten/mips.patch": "the six lines this fork adds to one of these files, without any line of the file itself",
   "tools/starter/README.md": "how to use the starter",
   "tools/starter/profiles.json": "the profiles of the starter, our own settings",
+  "tools/starter/kern/trigger.json": "how strong the triggers of a DualSense are as they come, in percent, for the program and the starter",
   "tools/starter/kern/grundschalter.json": "switches of WinMac and their values, as in our test drives; no paths, no list of programs",
   "tools/shader-werkstatt/README.md": "what the shader workshop does and how to use it",
   "tools/shader-werkstatt/beweis/soll.json": "which differences the arithmetic tests of the workshop may show; no program is named",

@@ -396,9 +396,9 @@ static BOOL ds_haptic_apply(WinMacDSHapticChannel *ch, float level)
 
 // Op 4's word for one trigger, as gameinput_triggers.rs (Effect::word) makes it:
 //   bits 0-3    1: a stop that gives way, 4: resistance, 5: vibration
-//   bits 4-15   of 1: where it begins, where it ends (tenths of the way), how strong (fifteenths)
+//   bits 4-15   of 1: in which tenth of the way it begins and in which it ends, from 0, and how strong (eighths)
 //   bits 16-23  of 5: how fast (of 255)
-//   bits 24-63  of 4 and 5: how strong in each tenth of the way (fifteenths), the first one lowest
+//   bits 24-63  of 4 and 5: how strong in each tenth of the way (eighths), the first one lowest
 enum { DS_DOES_POINT = 1, DS_DOES_PUSH = 4, DS_DOES_BUZZ = 5, DS_ZONES = GCDualSenseAdaptiveTriggerDiscretePositionCount };
 
 static inline unsigned ds_four(u64 word, int at) { return (unsigned)(word >> at & 15); }
@@ -415,16 +415,18 @@ static u64 ds_word(u64 word)
     }
 }
 
+// The controller knows eight strengths, and macOS takes them as eighths. Of a stop's ends it takes ninths: with n / 9 the
+// tenth of the way that is meant is the one that comes out, with n / 10 it would be the one before from the sixth on.
 static void ds_word_apply(GCDualSenseAdaptiveTrigger *trig, u64 word)
 {
     GCDualSenseAdaptiveTriggerPositionalResistiveStrengths push;
     GCDualSenseAdaptiveTriggerPositionalAmplitudes buzz;
-    for (int i = 0; i < DS_ZONES; i++) push.values[i] = buzz.values[i] = (float)ds_four(word, 24 + 4 * i) / 15.0f;
+    for (int i = 0; i < DS_ZONES; i++) push.values[i] = buzz.values[i] = (float)ds_four(word, 24 + 4 * i) / 8.0f;
     switch (ds_four(word, 0)) {
     case DS_DOES_POINT:
-        [trig setModeWeaponWithStartPosition:(float)ds_four(word, 4) / DS_ZONES
-                                 endPosition:(float)ds_four(word, 8) / DS_ZONES
-                           resistiveStrength:(float)ds_four(word, 12) / 15.0f];
+        [trig setModeWeaponWithStartPosition:(float)ds_four(word, 4) / (DS_ZONES - 1)
+                                 endPosition:(float)ds_four(word, 8) / (DS_ZONES - 1)
+                           resistiveStrength:(float)ds_four(word, 12) / 8.0f];
         break;
     case DS_DOES_PUSH:
         [trig setModeFeedbackWithResistiveStrengths:push];

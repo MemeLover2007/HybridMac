@@ -989,7 +989,7 @@ static BOOL told_dualshock(void) { return told_while_it_is_there(SHOCK); }
 
 // Op 4: a word for each trigger, as gameinput_triggers.rs makes them.
 #define POINT(from, to, force) (1ull | (uint64_t)(from) << 4 | (uint64_t)(to) << 8 | (uint64_t)(force) << 12)
-#define PUSH(zones) (4ull | (uint64_t)(zones) << 24)                                 // 0x000000000F: 15 of 15 in the first one
+#define PUSH(zones) (4ull | (uint64_t)(zones) << 24)                                 // 0x0000000008: 8 of 8 in the first one
 #define BUZZ(speed, zones) (5ull | (uint64_t)(speed) << 16 | (uint64_t)(zones) << 24)
 static BOOL say(uint64_t left, uint64_t right)
 {
@@ -998,7 +998,11 @@ static BOOL say(uint64_t left, uint64_t right)
     return a.ok == 1;
 }
 static BOOL mode_is(Input *trigger, int mode) { return within(100, ^BOOL { return trigger->mode == mode; }); }
-static BOOL zone_is(Input *trigger, int zone, int force) { return fabsf(trigger->zones[zone] - (float)force / 15) < 0.001f; }
+// What a DualSense makes of what macOS is told: one of eight strengths, and for a stop's ends one of its ten places. Any other
+// number is between two of them, and it depends on the rounding which one it gets.
+static int eighths(float strength) { return strength * 8 == (int)(strength * 8) ? (int)(strength * 8) : -1; }
+static int place(float at) { return fabsf(at * 9 - roundf(at * 9)) < 0.001f ? (int)roundf(at * 9) : -1; }
+static BOOL zone_is(Input *trigger, int zone, int force) { return eighths(trigger->zones[zone]) == force; }
 static BOOL effects(void)
 {
     Pad *a = new_pad(OWN);
@@ -1006,19 +1010,29 @@ static BOOL effects(void)
     NEED(comes_back(a, 1500), why);
     rest(100);
     NEED(!a->lt->mode && !a->rt->mode, "a trigger does something unasked");
-    NEED(say(POINT(2, 6, 15), PUSH(0x3000000001)), "the bridge does not know the triggers' effects");
-    NEED(mode_is(a->lt, 3) && a->lt->from == 0.2f && a->lt->to == 0.6f && a->lt->strength == 1, "not the stop that was asked for");
+    NEED(say(POINT(2, 6, 8), PUSH(0x3000000001)), "the bridge does not know the triggers' effects");
+    NEED(mode_is(a->lt, 3) && place(a->lt->from) == 2 && place(a->lt->to) == 6 && eighths(a->lt->strength) == 8, "not the stop that was asked for");
     NEED(mode_is(a->rt, 4) && zone_is(a->rt, 0, 1) && zone_is(a->rt, 1, 0) && zone_is(a->rt, 8, 0) && zone_is(a->rt, 9, 3), "not that resistance");
     // Said again it goes on, and the controller hears nothing of it, also while the title rumbles.
     const int told = calls[TRIGGER];
     rumbles = GRIPS;
-    for (int i = 0; i < 10; i++) { say(POINT(2, 6, 15), PUSH(0x3000000001)); rest(80); }
+    for (int i = 0; i < 10; i++) { say(POINT(2, 6, 8), PUSH(0x3000000001)); rest(80); }
     rumbles = 0;
     NEED(a->lt->mode == 3 && a->rt->mode == 4, "it ends although it is said again and again");
     NEED(calls[TRIGGER] == told, "the controller is told the same again");
-    say(0, BUZZ(51, 0x00000F0000));
-    NEED(mode_is(a->rt, 5) && a->rt->speed == 0.2f && zone_is(a->rt, 4, 15) && zone_is(a->rt, 5, 0), "not that vibration");
+    say(0, BUZZ(51, 0x0000080000));
+    NEED(mode_is(a->rt, 5) && a->rt->speed == 0.2f && zone_is(a->rt, 4, 8) && zone_is(a->rt, 5, 0), "not that vibration");
     NEED(mode_is(a->lt, 0), "L2 does not let go when it alone is to");
+    // Every stop is where it was said to be, and each of the eight strengths is one of the controller's.
+    for (int from = 0; from < 9; from++)
+        for (int to = from + 1; to < 10; to++) {
+            const int force = 1 + (from + to) % 8;
+            say(POINT(from, to, force), PUSH(force));
+            NEED(within(100, ^BOOL { return a->lt->mode == 3 && place(a->lt->from) == from && place(a->lt->to) == to && eighths(a->lt->strength) == force &&
+                                            a->rt->mode == 4 && zone_is(a->rt, 0, force); }), "a stop or a strength is not the one that was said");
+        }
+    say(0, BUZZ(51, 0x0000080000));
+    NEED(mode_is(a->rt, 5), "no vibration after the stops");
     // Nobody says it again: over, by itself, and not long after.
     NEED(within(500, ^BOOL { return !a->rt->mode; }), "a trigger stays as it is when nobody says anything any more");
     // What makes no sense is nothing.
@@ -1048,22 +1062,22 @@ static BOOL effects_end(void)
     comes(a);
     NEED(comes_back(a, 1500), why);
     // In the background, although it is still said.
-    say(PUSH(0xFFFFFFFFFF), PUSH(0xFFFFFFFFFF));
+    say(PUSH(0x8888888888), PUSH(0x8888888888));
     NEED(mode_is(a->lt, 4) && mode_is(a->rt, 4), "no resistance");
     focus(NO, YES);
-    NEED(within(100, ^BOOL { say(PUSH(0xFFFFFFFFFF), PUSH(0xFFFFFFFFFF)); return !a->lt->mode && !a->rt->mode; }), "hard in the background");
+    NEED(within(100, ^BOOL { say(PUSH(0x8888888888), PUSH(0x8888888888)); return !a->lt->mode && !a->rt->mode; }), "hard in the background");
     focus(YES, YES);
-    NEED(within(100, ^BOOL { say(PUSH(0xFFFFFFFFFF), 0); return a->lt->mode == 4 && !a->rt->mode; }), "not back with the title");
+    NEED(within(100, ^BOOL { say(PUSH(0x8888888888), 0); return a->lt->mode == 4 && !a->rt->mode; }), "not back with the title");
     // Another one: it begins without, and the one before is let go of when it is still there.
     b->lt->mode = b->rt->mode = -1;
     comes(b);
     rest(300);
-    say(PUSH(0xFFFFFFFFFF), 0);
+    say(PUSH(0x8888888888), 0);
     NEED(mode_is(a->lt, 4), "no resistance before the change");
     NEED(comes_back(b, 1500), why);
     NEED(mode_is(a->lt, 0), "the one that is not used any more stays hard");
     NEED(mode_is(b->lt, 0) && mode_is(b->rt, 0), "the next one gets what was said to the one before");
-    say(0, PUSH(0xFFFFFFFFFF));
+    say(0, PUSH(0x8888888888));
     NEED(mode_is(b->rt, 4), "the next one gets nothing at all");
     // And at the end.
     polling = 0;
@@ -1082,7 +1096,7 @@ static BOOL effects_elsewhere(void)
         Pad *p = i ? b : a;
         comes(p);
         NEED(comes_back(p, 1500), why);
-        for (int n = 0; n < 5; n++) { NEED(say(PUSH(1), POINT(2, 6, 15)), "refused"); rest(50); }
+        for (int n = 0; n < 5; n++) { NEED(say(PUSH(1), POINT(2, 6, 8)), "refused"); rest(50); }
         goes(p);
         NEED(is_connected(NO, 1500), "the disconnect never showed");
     }

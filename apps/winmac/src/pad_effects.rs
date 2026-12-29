@@ -156,8 +156,7 @@ extern "system" fn effects(pad: usize, list: *const List) -> usize {
     // SAFETY: the function as it was, with its own arguments; stored before the detour was placed.
     let title: extern "system" fn(usize, *const List) -> usize = unsafe { std::mem::transmute(TITLES.load(Ordering::Acquire)) };
     let given = title(pad, list);
-    if triggers::listens()
-        && !list.is_null()
+    if !list.is_null()
         && let Some(listener) = LISTENER.get()
     {
         // SAFETY: the title's own list, on the thread that hands it over, and the title has just gone through it.

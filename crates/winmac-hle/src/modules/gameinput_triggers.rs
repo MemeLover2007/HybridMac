@@ -3,22 +3,24 @@
 //!
 //! The title's pad has a motor in each trigger, but the title leaves both at zero. What it means the triggers to do it
 //! works out all the same, and drops it where it has the pad in hand. There `apps/winmac` (`hooks.rs`, `pad_effects`)
-//! listens, if a title profile says where that is, and tells [`title_says`]. The title says an effect again and again for
-//! as long as it is on.
+//! listens, if a title profile says where that is, and tells [`title_says`]. The title says an effect once, when it
+//! begins, and then nothing until it says something else, or that there is none any more.
 //!
 //! [`Triggers`] makes one thing out of that and of where the player is (`crate::seat`):
-//! - A trigger does what the title says, and nothing where it says nothing: on foot both are free.
-//! - At the wheel L2 is hard only when the title says that the car brakes hard: a lighter curve is there on every drive,
-//!   and nothing is to be hard all the time.
-//! - Where the title says nothing of the gas R2 has a stop on its way while it is pulled, in place of the title's.
+//! - A trigger does what the title said last, and nothing where that was nothing: on foot without a weapon both are free.
+//! - The lightest pressure on the whole of a trigger's way is left out. The title has that in a car that stands: nothing
+//!   happens there, and nothing is to be hard all the time.
+//! - At the wheel, where the title says nothing of the gas, R2 has a stop on its way while it is pulled. It is a gentle
+//!   one, however strong the player wants the title's effects.
 //!
 //! Where no title profile says how to listen all of it stays off: no trigger ever does anything ([`heard`]).
 //!
-//! How strong all of it is are the player's settings (`super::padmap`), 0 for nothing at all.
+//! How strong all of it is are the player's settings (`super::padmap`): 100 % is what the title says, 0 nothing at all.
 //!
-//! No trigger stays hard. What the title said counts for [`LASTS`]. A pause, the map, the settings menu, another seat and
-//! a trigger let go of end it at once. The bridge ends by itself what it is not told again, and what is on when the app
-//! goes to the background, the controller goes or the game ends (`tools/macos/dualsense.m`).
+//! No trigger stays hard. In a pause, on the map and in the settings menu both are free at once; after that counts what
+//! the title said last, also what it said in the meantime. The bridge ends by itself what it is not told again, should the
+//! polls stop, and what is on when the app goes to the background, the controller goes or the game ends
+//! (`tools/macos/dualsense.m`).
 //!
 //! Nothing of the title waits for any of this: its thread leaves a number behind, and the input's own poll does the rest.
 //! `WINMAC_DUALSENSE_TRIGGERS=0` leaves all of it out. `WINMAC_TRIGGER_TRACE=1` writes down what the title says and what
@@ -34,21 +36,19 @@ use crate::seat::Place;
 
 /// The places on a trigger's way that can each have a strength of their own.
 const ZONES: usize = 10;
-/// The strongest the title says, and the strongest the bridge takes.
-const TITLE_FULL: u8 = 8;
-const FULL: u8 = 15;
-/// The weakest that can be felt: a DualSense knows eight strengths. What is on at all is never less.
-const LEAST: u8 = 2;
-/// Microseconds that count for what the title said last. It says what is on again with each of its updates.
-const LASTS: u64 = 250_000;
-/// The bridge ends by itself what it has not heard of for as long. So it is told in good time, also when a poll is late.
+/// The strongest there is. The title, the bridge and the controller all count from 1 to 8, so nothing gets lost between them.
+const FULL: u8 = 8;
+/// The bridge ends by itself what it has not heard of for 250 ms. So it is told every so many microseconds, in good time
+/// also when a poll is late.
 const AGAIN: u64 = 80_000;
 /// The stop on R2's way at the wheel: from 70 % of it to 80 %.
 const STOP: usize = 7;
+/// How strong it is at the most, of 1. The title does not say it, so it never gets hard.
+const GENTLE: f32 = 0.2;
 /// A trigger pulled less than this is let go of.
 const TOUCHED: f32 = 0.02;
-/// From here on, of [`TITLE_FULL`], what the title says of L2 at the wheel is hard braking: more than half.
-const HARD: u8 = 5;
+/// What the title has for both triggers in a car that stands: the lightest pressure, on the whole way.
+const IDLE: Effect = Effect::Push([1; ZONES]);
 
 /// The kinds of effects a title has for a trigger (`[pad_effects]` in a title profile), and how many bytes describe one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -100,18 +100,19 @@ impl Effect {
             (Sort::Point, &[from, to, force]) if from < to && usize::from(to) < ZONES => Effect::Point { from, to, force },
             (Sort::Buzz, &[from, force, speed]) => Effect::Buzz { speed, force: from_zone(from, force) },
             (Sort::PushZones, said) => Effect::Push(said.try_into().ok()?),
-            (Sort::Slope, &[from, to, first, last]) if from < to && usize::from(to) < ZONES && first.max(last) <= TITLE_FULL => {
+            (Sort::Slope, &[from, to, first, last]) if from < to && usize::from(to) < ZONES && first.max(last) <= FULL => {
                 let (from, to, first, last) = (i32::from(from), i32::from(to), i32::from(first), i32::from(last));
+                // Behind its end the way is as hard as at the end.
                 Effect::Push(std::array::from_fn(|zone| match zone as i32 {
-                    zone if (from..=to).contains(&zone) => (first + (last - first) * (zone - from) / (to - from)) as u8,
-                    _ => 0,
+                    zone if zone < from => 0,
+                    zone => (first + (last - first) * (zone.min(to) - from) / (to - from)) as u8,
                 }))
             }
             (Sort::BuzzZones, &[speed, ref force @ ..]) => Effect::Buzz { speed, force: force.try_into().ok()? },
             _ => return None,
         };
         let still = matches!(effect, Effect::Buzz { speed: 0, .. });
-        (!still && (1..=TITLE_FULL).contains(&effect.hardest())).then_some(effect)
+        (!still && (1..=FULL).contains(&effect.hardest())).then_some(effect)
     }
 
     fn hardest(self) -> u8 {
@@ -127,10 +128,7 @@ impl Effect {
 
     /// The title's effect for the bridge, at `share` of its strength. `None`: the player wants nothing of it.
     fn at(self, share: f32) -> Option<Effect> {
-        let force = |title: u8| match title {
-            0 => 0,
-            _ => strength(share * f32::from(title) / f32::from(TITLE_FULL)),
-        };
+        let force = |title: u8| if title == 0 { 0 } else { strength(share * f32::from(title)) };
         (share > 0.0).then(|| match self {
             Effect::Push(zones) => Effect::Push(zones.map(force)),
             Effect::Point { from, to, force: title } => Effect::Point { from, to, force: force(title) },
@@ -138,9 +136,11 @@ impl Effect {
         })
     }
 
-    /// The stop on the way of the gas, `None` where the player wants none.
+    /// The stop on the way of the gas, `None` where the player wants none. [`GENTLE`] as it comes, softer for whoever wants
+    /// less than that, and never harder.
     fn stop(share: f32) -> Option<Effect> {
-        (share > 0.0).then(|| Effect::Push(std::array::from_fn(|zone| if zone == STOP { strength(share) } else { 0 })))
+        let force = strength(GENTLE * f32::from(FULL) * (share / super::padmap::RESIST).min(1.0));
+        (share > 0.0).then(|| Effect::Push(std::array::from_fn(|zone| if zone == STOP { force } else { 0 })))
     }
 
     /// As one number: `DS_OP_TRIGGERS` in tools/macos/dualsense.m says what is where in it. 0 is nothing.
@@ -165,18 +165,17 @@ impl Effect {
     }
 }
 
-fn strength(share: f32) -> u8 {
-    ((share * f32::from(FULL)).round() as u8).clamp(LEAST, FULL)
+/// One of the eight strengths. What is on at all is never less than the weakest.
+fn strength(eighths: f32) -> u8 {
+    (eighths.round() as u8).clamp(1, FULL)
 }
 
-/// What the title said last of L2 and R2 ([`Effect::word`], its own strengths), and when, in microseconds. Two stores that
-/// somebody reads in between make an effect of one update last until the next: nobody waits for that.
+/// What the title said last of L2 and R2 ([`Effect::word`], its own strengths). It says a thing once, so this is written
+/// down whoever plays with whatever controller, also while a menu is open: whoever missed the end of an effect would have
+/// it for good.
 static SAID: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
-static SAID_AT: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
 /// Somebody listens to the title.
 static HEARD: AtomicBool = AtomicBool::new(false);
-/// Somebody plays with a DualSense and wants something of its triggers.
-static WANTED: AtomicBool = AtomicBool::new(false);
 
 fn yes(value: Option<&str>) -> bool {
     value.is_some_and(|v| matches!(v.trim(), "1" | "on" | "true"))
@@ -200,33 +199,19 @@ pub(super) fn is_heard() -> bool {
     HEARD.load(Ordering::Relaxed)
 }
 
-/// Whether what the title says is of use now. Costs two loads: without a DualSense that is all there is.
-pub fn listens() -> bool {
-    WANTED.load(Ordering::Relaxed) || tracing_it()
-}
-
-/// The title says what its left or right trigger does: a kind of effect, or the number of one nobody knows. On a thread of
-/// the title's: it waits for nothing.
+/// The title says what its left or right trigger does: a kind of effect, or the number of one nobody knows. That one is in
+/// place of what was there before it, too, so then there is nothing. On a thread of the title's: it waits for nothing.
 pub fn title_says(right: bool, sort: Result<Sort, u32>, said: &[u8]) {
-    let (side, now) = (usize::from(right), super::now());
-    let sort = match sort {
-        Ok(sort) => sort,
-        Err(number) if tracing_it() => return lock(&TRACE).say(&format!("the title says {} a kind {number}", Trace::SIDES[side])),
-        Err(_) => return,
-    };
-    let effect = Effect::of(sort, said);
+    let side = usize::from(right);
+    let effect = sort.ok().and_then(|sort| Effect::of(sort, said));
     SAID[side].store(effect.map_or(0, Effect::word), Ordering::Relaxed);
-    SAID_AT[side].store(now.max(1), Ordering::Release);
     if tracing_it() {
-        lock(&TRACE).title(side, sort, said, now);
+        lock(&TRACE).title(side, sort, said, super::now());
     }
 }
 
-fn title_said() -> [(u64, Option<Effect>); 2] {
-    std::array::from_fn(|side| {
-        let at = SAID_AT[side].load(Ordering::Acquire);
-        (at, Effect::from_word(SAID[side].load(Ordering::Relaxed)))
-    })
+fn title_said() -> [Option<Effect>; 2] {
+    std::array::from_fn(|side| Effect::from_word(SAID[side].load(Ordering::Relaxed)))
 }
 
 /// The bridge was told last that a trigger does something.
@@ -273,11 +258,6 @@ pub(super) struct Seen {
 pub(super) struct Triggers {
     told: [u64; 2],
     told_at: u64,
-    /// Where the player was at the last poll, and since when: what was said before that is of another car.
-    place: Place,
-    since: u64,
-    /// The title has said there how hard R2 is: then it has a word of its own for the gas, and no stop is needed.
-    gas: bool,
     /// The bridge is one from before this.
     deaf: bool,
 }
@@ -285,10 +265,6 @@ pub(super) struct Triggers {
 impl Triggers {
     /// Once in each poll: the two words for the bridge, if it is to be told anything.
     pub(super) fn poll(&mut self, seen: &Seen, now: u64) -> Option<[u64; 2]> {
-        let wanted = seen.there && !self.deaf && (seen.buzz > 0.0 || seen.resist.iter().any(|&r| r > 0.0));
-        if WANTED.load(Ordering::Relaxed) != wanted {
-            WANTED.store(wanted, Ordering::Relaxed);
-        }
         let news = self.step(seen, title_said(), now);
         if tracing_it() {
             lock(&TRACE).poll(seen, news, now);
@@ -302,17 +278,12 @@ impl Triggers {
         tracing::info!("triggers: this bridge has no effects for them");
     }
 
-    fn step(&mut self, seen: &Seen, said: [(u64, Option<Effect>); 2], now: u64) -> Option<[u64; 2]> {
+    fn step(&mut self, seen: &Seen, said: [Option<Effect>; 2], now: u64) -> Option<[u64; 2]> {
         if self.deaf {
             return None;
         }
-        if seen.place != self.place {
-            (self.place, self.since, self.gas) = (seen.place, now, false);
-        }
-        let said = said.map(|(at, effect)| effect.filter(|_| at >= self.since.max(1) && now.saturating_sub(at) < LASTS));
-        self.gas |= said[1].is_some_and(|e| !e.buzzes());
         let words = match seen.there && !seen.menu {
-            true => std::array::from_fn(|side| does(seen, side, said, self.gas).map_or(0, Effect::word)),
+            true => std::array::from_fn(|side| does(seen, side, said).map_or(0, Effect::word)),
             false => [0; 2],
         };
         let again = words != [0; 2] && now.saturating_sub(self.told_at) >= AGAIN;
@@ -324,21 +295,13 @@ impl Triggers {
     }
 }
 
-/// What the controller's own trigger `side` does. `said`: what the title says of its two, `gas`: it has a word for R2 here.
-fn does(seen: &Seen, side: usize, said: [Option<Effect>; 2], gas: bool) -> Option<Effect> {
+/// What the controller's own trigger `side` does. `said`: what the title said last of its two.
+fn does(seen: &Seen, side: usize, said: [Option<Effect>; 2]) -> Option<Effect> {
     let title = seen.is[side]?;
-    let (share, said) = (seen.resist[side], said[title]);
-    // A vibration is short and says more than a resistance.
-    if let Some(buzz) = said.filter(|e| e.buzzes()).and_then(|e| e.at(seen.buzz)) {
-        return Some(buzz);
-    }
-    let push = said.filter(|e| !e.buzzes());
-    match (seen.place, title) {
-        (Place::Wheel, 1) if !gas => Effect::stop(share).filter(|_| !seen.leaves && seen.pulled[side] > TOUCHED),
-        // Where nobody knows whether this is a car it could be one.
-        (Place::Wheel | Place::Unknown, 0) => push.filter(|e| e.hardest() >= HARD)?.at(share),
-        _ => push?.at(share),
-    }
+    let resist = seen.resist[side];
+    let own = said[title].filter(|&effect| effect != IDLE).and_then(|effect| effect.at(if effect.buzzes() { seen.buzz } else { resist }));
+    let drives = seen.place == Place::Wheel && title == 1 && !seen.leaves && seen.pulled[side] > TOUCHED;
+    own.or_else(|| Effect::stop(resist).filter(|_| drives))
 }
 
 // ---- WINMAC_TRIGGER_TRACE: what is said, for whoever wants to know it ----------------------------------------------------
@@ -359,7 +322,7 @@ pub(super) fn motors(levels: [f32; 4]) {
 
 /// What was said last, how often, and since when.
 struct Trace {
-    title: [Option<(Sort, [u8; ZONES + 1], u32, u64, u64)>; 2],
+    title: [Option<(Result<Sort, u32>, [u8; ZONES + 1], u32, u64, u64)>; 2],
     /// The highest level of each motor, and the calls, since the last line about them.
     levels: [f32; 4],
     calls: u32,
@@ -397,7 +360,7 @@ impl Trace {
     }
 
     /// A line for each change, with how often the one before was said: that is how long an effect may go without news.
-    fn title(&mut self, side: usize, sort: Sort, said: &[u8], now: u64) -> Option<String> {
+    fn title(&mut self, side: usize, sort: Result<Sort, u32>, said: &[u8], now: u64) -> Option<String> {
         let mut bytes = [0; ZONES + 1];
         let n = said.len().min(bytes.len());
         bytes[..n].copy_from_slice(&said[..n]);
@@ -410,9 +373,10 @@ impl Trace {
         }
         self.title[side] = Some((sort, bytes, 1, now, now));
         let ms = |from: u64, to: u64| to.saturating_sub(from) / 1000;
-        let mut line = format!("the title says {} {sort:?} {:?}", Self::SIDES[side], &bytes[..n]);
+        let name = |sort: Result<Sort, u32>| sort.map_or_else(|number| format!("a kind {number}"), |sort| format!("{sort:?}"));
+        let mut line = format!("the title says {} {} {:?}", Self::SIDES[side], name(sort), &bytes[..n]);
         if let Some((sort, _, times, first, last)) = before {
-            let _ = write!(line, ", after {sort:?} {times} times in {} ms and {} ms of nothing", ms(first, last), ms(last, now));
+            let _ = write!(line, ", after {} {times} times in {} ms and {} ms of nothing", name(sort), ms(first, last), ms(last, now));
         }
         let Seen { place, pulled: [left, right], .. } = self.seen;
         let _ = write!(line, "; {place:?}, pulled {left:.2} {right:.2}");

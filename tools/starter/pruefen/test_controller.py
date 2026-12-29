@@ -146,7 +146,7 @@ class Speichern(Mac):
         self.json.write_bytes(b'\xff\xfe\x00')
         self.assertEqual(controller.lesen(self.orte), ({}, True))
         gut = dict(buttons=dict(both=dict(R1='RT', R9='A', L1='Laser', L2=7, R2=['A'], L3=None), foot=[], air=dict(R1='A')), sticks=dict(swap='yes', invert=True, dead=[0.1], rest=[0, 0, 0], reach=[1, 0.9], glide=1),
-                   vibration=True, triggers=dict(left=30, right='hart', buzz=50, up=1), light=7, smell='rose')
+                   vibration=True, triggers=dict(resist=dict(left=30, right='hart', up=1), buzz=50, up=1), light=7, smell='rose')
         self.json.write_text(json.dumps(dict(format=1, new=1, kinds=dict(dualsense=gut, gamecube=gut, xbox=[], other=None))))
         self.assertEqual(controller.lesen(self.orte), (dict(dualsense={'both.R1': 'RT', 'both.L3': '', 'invert': True, 'reach': [1, 0.9], 'resist.left': 30, 'buzz': 50}), False))
         self.json.unlink()
@@ -182,17 +182,31 @@ class Speichern(Mac):
     def test_vibration_und_trigger_abschalten(self):
         """Zwei Schalter je Art. Wie stark es war, bleibt gemerkt, und ab Werk sind die Trigger sanft: so stark wie im Programm"""
         werk = {s: w[1] for s, w in controller.REGLER.items()}
-        self.assertEqual([werk[s] for s in ('rumble', 'vibration', 'trigger', 'resist.left', 'resist.right', 'buzz')], [True, 100, True, 20, 20, 100])
-        self.assertIn('Out { vibration: 1.0, buzz: 1.0, resist: [0.2; 2], light: Light::Auto, rumbles: true, triggers: true }', PROGRAMM)
+        self.assertEqual([werk[s] for s in ('rumble', 'vibration', 'trigger')], [True, 100, True])
+        self.assertIn('Out { vibration: 1.0, buzz: BUZZ, resist: [RESIST; 2], light: Light::Auto, rumbles: true, triggers: true }', PROGRAMM)
+        # Wie stark die Trigger ab Werk sind, steht an einer Stelle, und Programm und Starter lesen dieselbe Datei
+        self.assertIn('include_str!("../../../../tools/starter/kern/trigger.json")', PROGRAMM)
+        stark = json.loads((REPO/'tools/starter/kern/trigger.json').read_text(encoding='utf-8'))
+        self.assertEqual((werk['resist.left'], werk['resist.right'], werk['buzz']), (stark['resist'], stark['resist'], stark['buzz']))
+        self.assertEqual({type(z) for z in stark.values()}, {int})
         self.stellen('dualsense.resist.left=60', 'dualsense.vibration=80')
         aus = self.stellen('dualsense.trigger=off', 'dualsense.rumble=off')
         self.assertEqual(aus, dict(dualsense={'rumble': False, 'vibration': 80, 'trigger': False, 'resist.left': 60}))
-        self.assertEqual(json.loads(self.json.read_text())['kinds'], dict(dualsense=dict(rumble=False, vibration=80, triggers=dict(on=False, left=60))))
+        self.assertEqual(json.loads(self.json.read_text())['kinds'], dict(dualsense=dict(rumble=False, vibration=80, triggers=dict(on=False, resist=dict(left=60)))))
         self.assertEqual(controller.fuers_spiel(aus), 'dualsense.rumble=0\ndualsense.vibration=80\ndualsense.trigger=0\ndualsense.resist.left=60\n')
         self.assertEqual(self.stellen('dualsense.trigger=on', 'dualsense.rumble=1'), dict(dualsense={'vibration': 80, 'resist.left': 60}))
         for falsch in ('dualsense.trigger=', 'dualsense.rumble=2', 'dualsense.trigger=true'):
             with self.subTest(falsch), self.assertRaises(ValueError):
                 self.stellen(falsch)
+
+
+    def test_was_frueher_dauernd_war(self):
+        """Unter triggers/left und right stand einmal, wie fest die Trigger dauernd sind. Das ist kein Wunsch fuer das, was im Spiel passiert; alles andere daneben gilt weiter"""
+        for links, rechts in ((20, 20), (60, 0)):
+            self.json.write_text(json.dumps(dict(format=1, kinds=dict(dualsense=dict(vibration=80, triggers=dict(left=links, right=rechts, on=False)), xbox=dict(triggers=dict(left=links))))))
+            self.assertEqual(controller.lesen(self.orte), (dict(dualsense={'vibration': 80, 'trigger': False}), False))
+        self.stellen('dualsense.trigger=on')
+        self.assertEqual(json.loads(self.json.read_text())['kinds'], dict(dualsense=dict(vibration=80)))        # und mit der naechsten Aenderung ist es weg
 
 
 class ImSpiel(Mac):
@@ -278,8 +292,8 @@ class ImSpiel(Mac):
         """Das Protokoll sagt, wie viele Knoepfe eigene sind, und die Regler"""
         stand = self.stellen('dualsense.both.R1=RT', 'dualsense.car.R1=A', 'dualsense.car.L1=', 'dualsense.invert=1', 'dualsense.rest=0.1,0,0,0', 'dualsense.dead.left=0.1', 'dualsense.resist.right=60',
                              'dualsense.buzz=0', 'dualsense.light=#112233', 'xbox.light=off', 'xbox.swap=1')
-        satz = ('DualSense: 2 buttons of your own, camera turned over, sticks calibrated, dead zones of your own, trigger vibration 0 %, triggers 20 % and 60 % strong, light of your own; '
-                'Xbox controller: sticks swapped, light off')
+        satz = ('DualSense: 2 buttons of your own, camera turned over, sticks calibrated, dead zones of your own, trigger vibration 0 %%, triggers %d %% and 60 %% strong, light of your own; '
+                'Xbox controller: sticks swapped, light off') % controller.STARK['resist']
         self.assertEqual((controller.zusammen(stand), controller.zusammen({})), (satz, ''))
         aus = self.stellen('xbox.rumble=off', 'xbox.vibration=50', 'dualsense.trigger=off', 'dualsense.vibration=70')
         self.assertRegex(controller.zusammen(aus), r'^DualSense: .*, vibration 70 %, triggers off, light of your own; Xbox controller: sticks swapped, vibration off, light off$')
@@ -298,7 +312,8 @@ class ImFenster(Mac):
         self.assertEqual((z['blocked'], z['own'], z['note'], list(z['kinds'])), ('', [], controller.SOFORT, list(controller.ARTEN)))
         for art, k in z['kinds'].items():
             self.assertEqual((k['changed'], k['missing'], k['vibration'], k['light'], k['dead'], k['rest'], k['reach']), (0, dict(foot=[], car=[]), 100, 'auto', dict(left=None, right=None), [0]*4, [1, 1]), art)
-            self.assertEqual((k['rumble'], k['trigger'], k['resist'], k['buzz']), (True, True, dict(left=20, right=20), 100), art)
+            stark = controller.STARK
+            self.assertEqual((k['rumble'], k['trigger'], k['resist'], k['buzz']), (True, True, dict(left=stark['resist'], right=stark['resist']), stark['buzz']), art)
             self.assertEqual({n: (b['foot'], b['car'], b['menu'], b['changed']) for n, b in k['buttons'].items()}, {n: (w, w, w, False) for n, w in controller.KNOEPFE.items()})
         beschriftet = lambda art: [z['kinds'][art]['buttons'][n]['label'] for n in ('South', 'East', 'West', 'North', 'R2', 'Create')]
         self.assertEqual([beschriftet(a) for a in ('dualsense', 'xbox', 'nintendo')],

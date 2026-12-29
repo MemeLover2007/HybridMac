@@ -6,8 +6,8 @@ Gerechnet wird damit im Programm (gameinput_padmap.rs). Hier steht nur, was jema
 Fassung lehnt dort ein fremdes Feld ab, und alle Einstellungen waeren weg. Das Spiel bekommt es als controller.txt in seinem Laufordner (WINMAC_PAD_SETTINGS) und sieht dort jede
 Sekunde nach. Darum gilt eine Aenderung auch in einem Spiel, das schon laeuft.
 
-Wie fest die Trigger sind, gilt nur bei dem, was im Spiel gerade passiert, dauernd ist nichts davon da (gameinput_triggers.rs). `trigger` und `rumble` schalten alles ab, was die Trigger
-und die Griffe tun; die Staerken bleiben gemerkt.
+Wie fest die Trigger sind, gilt nur bei dem, was im Spiel gerade passiert, dauernd ist nichts davon da (gameinput_triggers.rs). 100 ist so fest, wie das Spiel es sagt; was ab Werk gilt, steht
+allein in trigger.json, und das Programm liest dieselbe Datei. `trigger` und `rumble` schalten alles ab, was die Trigger und die Griffe tun; die Staerken bleiben gemerkt.
 
 Ein Stand ist {Art: {Schluessel: Wert}}, nur mit dem, was anders ist. Die Schluessel sind dieselben in controller.txt, im Fenster (`state --pad`) und im Terminal (`controller set`)."""
 import contextlib
@@ -15,6 +15,7 @@ import json
 import math
 import os
 import re
+from pathlib import Path
 
 from . import tasten
 
@@ -46,14 +47,16 @@ TEXTE = {'foot.jump': ('Jump',), 'foot.crouch': ('Crouch',), 'foot.hit': ('Hit',
          'car.horn': ('Horn',), 'car.behind': ('Look behind',), 'both.phone': ('Phone, up', 'Phone'), 'both.down': ('Down',), 'both.dleft': ('Left',), 'both.dright': ('Right',),
          'both.map': ('Map',), 'both.pause': ('Pause',)}
 STICKS = {'LeftStick': ('Walk', 'Steer'), 'RightStick': ('Camera', 'Camera')}
-# {Schluessel: (Weg in controller.json, ab Werk, wie er geprueft wird, von, bis)}. Eine Zahl am Ende des Wegs: die Stelle in einer Liste
+STARK = json.loads(Path(__file__).with_name('trigger.json').read_text(encoding='utf-8'))
+# {Schluessel: (Weg in controller.json, ab Werk, wie er geprueft wird, von, bis)}. Eine Zahl am Ende des Wegs: die Stelle in einer Liste. Unter triggers/left und triggers/right stand frueher,
+# wie fest die Trigger dauernd sind. Das meinte etwas anderes, also zaehlt es hier nicht als Wunsch
 REGLER = {
     'swap': (('sticks', 'swap'), False, 'ja'), 'invert': (('sticks', 'invert'), False, 'ja'),
     'dead.left': (('sticks', 'dead', 0), None, 'zahl', 0, 0.4), 'dead.right': (('sticks', 'dead', 1), None, 'zahl', 0, 0.4),
     'rest': (('sticks', 'rest'), [0, 0, 0, 0], 'liste', -0.3, 0.3), 'reach': (('sticks', 'reach'), [1, 1], 'liste', 0.5, 1),
     'rumble': (('rumble',), True, 'ja'), 'vibration': (('vibration',), 100, 'prozent', 0, 100),
-    'trigger': (('triggers', 'on'), True, 'ja'), 'resist.left': (('triggers', 'left'), 20, 'prozent', 0, 100), 'resist.right': (('triggers', 'right'), 20, 'prozent', 0, 100),
-    'buzz': (('triggers', 'buzz'), 100, 'prozent', 0, 100), 'light': (('light',), 'auto', 'licht')}
+    'trigger': (('triggers', 'on'), True, 'ja'), 'resist.left': (('triggers', 'resist', 'left'), STARK['resist'], 'prozent', 0, 100),
+    'resist.right': (('triggers', 'resist', 'right'), STARK['resist'], 'prozent', 0, 100), 'buzz': (('triggers', 'buzz'), STARK['buzz'], 'prozent', 0, 100), 'light': (('light',), 'auto', 'licht')}
 ZURUECK = 'factory'
 
 UNLESBAR = 'Your own controller settings could not be read, so everything is as it comes. Changing something here makes a new file.'
@@ -306,7 +309,8 @@ def zusammen(stand):
         teile += ['sticks swapped']*r['swap']+['camera turned over']*r['invert']
         teile += ['sticks calibrated']*(r['rest'] != [0]*4 or r['reach'] != [1, 1])+['dead zones of your own']*(r['dead.left'] is not None or r['dead.right'] is not None)
         teile += ['vibration %d %%' % r['vibration'] if r['rumble'] else 'vibration off']*(r['vibration'] != 100 or not r['rumble'])
-        fest = ['trigger vibration %d %%' % r['buzz']]*(r['buzz'] != 100)+['triggers %d %% and %d %% strong' % (r['resist.left'], r['resist.right'])]*(r['resist.left'] != 20 or r['resist.right'] != 20)
+        fest = ['trigger vibration %d %%' % r['buzz']]*(r['buzz'] != STARK['buzz'])
+        fest += ['triggers %d %% and %d %% strong' % (r['resist.left'], r['resist.right'])]*(r['resist.left'] != STARK['resist'] or r['resist.right'] != STARK['resist'])
         teile += fest if r['trigger'] else ['triggers off']
         teile += ['light off' if r['light'] == 'off' else 'light of your own']*(r['light'] != 'auto')
         return '%s: %s' % (ARTEN[art], ', '.join(teile))

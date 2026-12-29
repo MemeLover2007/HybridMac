@@ -185,7 +185,14 @@ static int fn_free(void)
         if (left <= 0) break;
         al_sleep(fmin(left, 0.0002));
     }
-    for (const double by = fn_now() + 0.002; fn_last && !atomic_load(&fn_last->named) && fn_now() < by;) al_sleep(0.00005);
+    WinMacAhead *const last = fn_last;
+    for (const double by = fn_now() + 0.002; last && !atomic_load(&last->named) && fn_now() < by;) al_sleep(0.00005);
+    // Its clock runs on a thread as well, and with too much to do for the processor that may be late itself. The window must not hear of this picture first: so the title does it then, and gives whoever
+    // was faster a moment to say so.
+    if (last && !atomic_load(&last->named)) {
+        rt_time_is_up(&last->job, &fn_hands, (__bridge void *)last);
+        for (const double by = fn_now() + 0.02; !atomic_load(&last->named) && fn_now() < by;) al_sleep(0.00005);
+    }
     char line[300];
     const int free = rt_free(&fn_turn, fn_now(), line, sizeof line);
     fn_says(line);

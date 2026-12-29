@@ -78,6 +78,8 @@ static ChipTexture *planes[2], *displays;
 static NSUInteger broad = 1920, high = 1080;
 static int hdr, lay, kind = 2;                          // lay: 0 the picture as a whole, 1 the world is kept ahead of the displays, 2 the displays are a picture of their own
 static _Thread_local double cost;                       // s that the order committed next takes
+static int no_clock;                                    // who leaves the made picture out when its time is up does not get to it
+static dispatch_source_t stopped;
 static u64 frame;
 static struct seen { ChipShown *made, *real; double called, back; } seen[4000];
 static void sizes(void)
@@ -124,6 +126,10 @@ static void picture(double chip)
     window->gave = nil;
     present(&a);
     s->back = now_ns() * 1e-9;
+    if (no_clock && !stopped) {                         // while its thread is in the network: then nobody but the clock and the title can do it
+        while (!atomic_load(&works) && atomic_load(&fn_last->job.is) == RT_OPEN) usleep(50);
+        if (atomic_load(&works) && atomic_load(&fn_last->job.is) == RT_OPEN) dispatch_suspend(stopped = fn_last->clock);
+    }
     NSArray<ChipShown *> *const gave = window->gave;
     IS((a.ok & 255) == 1 && gave.count, "picture %llu was not shown", frame);
     s->real = gave.lastObject;
@@ -294,6 +300,20 @@ int main(int argc, char **argv)
         atomic_store(&hangs, 0);                        // and then it does after all
         run(10, 0.0333, 0.012);
         done(name, from, made, late, held);
+    } else if (!strcmp(name, "clock")) {                // the same, and the processor has so much to do that the clock is late as well: the title's next picture sees to it
+        lay = 2;
+        run(30, 0.0333, 0.012);
+        atomic_store(&hangs, 1);
+        no_clock = 1;
+        run(12, 0.0333, 0.012);
+        IS(stopped, "no clock was stopped");
+        const int made = (chip_rest(), shown(from, &late, &held));
+        IS(made > 20 && made < 32 && late < 0.040, "%d made ones shown, %.1f ms behind", made, late * 1e3);
+        IS(held < 0.040, "the title was held up for %.1f ms", held * 1e3);
+        if (stopped) dispatch_resume(stopped);
+        atomic_store(&hangs, 0);
+        run(10, 0.0333, 0.012);
+        done(name, from, made, late, held);
     } else if (!strcmp(name, "broken")) {               // it says no; and the chip loses orders
         lay = 2;
         chip_takes = ^double(NSString *on, NSString *order) { static int n; return cost ?: [on hasPrefix:@"order"] ? 0.0004 : ++n == 40 || n == 81 ? -1 : 0.0005; };
@@ -341,7 +361,7 @@ WINMAC_REDSTONE_NEURAL=1 one calls "$work/with"
 cmp "$work/without" "$work/with"
 export WINMAC_REDSTONE_NEURAL=1
 wrong=0
-for name in planned hdr unplanned sixty late hangs broken changes; do { one $name > "$work/$name.says" || : > "$work/$name.wrong"; } & done
+for name in planned hdr unplanned sixty late hangs clock broken changes; do { one $name > "$work/$name.says" || : > "$work/$name.wrong"; } & done
 wait
-for name in planned hdr unplanned sixty late hangs broken changes; do cat "$work/$name.says"; [ ! -e "$work/$name.wrong" ] || wrong=1; done
+for name in planned hdr unplanned sixty late hangs clock broken changes; do cat "$work/$name.says"; [ ! -e "$work/$name.wrong" ] || wrong=1; done
 [ $wrong = 0 ] && echo "made-picture: right"

@@ -250,7 +250,10 @@ impl<'a> Read<'a> {
         let face = pictures.iter().filter(|p| FACES.contains(&p.control)).min_by_key(|p| p.control)
             .ok_or("no picture of a face button can be read")?;
         let (disc, centre, like) = (across(face.made.ground.bounds), middle(face.made.ground.bounds), colours(&face.made, None));
-        let right = pictures.iter().flat_map(|p| &p.sprite.layers).find_map(|l| l.shape.fills_right()).unwrap_or(true);
+        // Without the ways of the direction pad: older notes do not name them, and the copy is to be the same with both.
+        let ways = [Control::Up, Control::Down, Control::Left, Control::Right];
+        let mut layers = pictures.iter().filter(|p| !ways.contains(&p.control)).flat_map(|p| &p.sprite.layers);
+        let right = layers.find_map(|l| l.shape.fills_right()).unwrap_or(true);
         Ok(Self { movie, pictures, disc, centre, like, right })
     }
 

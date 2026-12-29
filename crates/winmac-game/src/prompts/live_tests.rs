@@ -662,6 +662,25 @@ fn each_controller_has_its_own_signs() {
     }
 }
 
+/// Notes that name the ways of the direction pad give the very copy that notes without them give, also when just those pictures
+/// are made in another way than all others.
+#[test]
+fn the_ways_have_no_say_in_how_the_others_are_drawn() {
+    let mut icons = sample::icons_with_ways();
+    icons.0.rotate_right(4);
+    let without = Icons(icons.0.iter().map(|&(number, control)| (number, if number >= 215 { Control::Other } else { control })).collect());
+    let [movie, turned] = [true, false].map(|right| sample::console(right, &icons, &[]));
+    let ways = sample::console(true, &Icons(icons.0[..4].to_vec()), &[]);
+    let upto = 8 + movie[8..].iter().zip(&ways[8..]).take_while(|(a, b)| a == b).count();
+    let mixed = [&turned[..upto], &movie[upto..]].concat();
+    assert!(mixed != movie && mixed != turned && mixed.len() == movie.len());
+    for look in [Look::PlayStation, Look::Keyboard(BTreeMap::from([(Control::A, "Space".to_owned()), (Control::Rt, "O".to_owned())]))] {
+        let copy = redraw(&mixed, &icons, &look).unwrap();
+        assert!(copy == redraw(&mixed, &without, &look).unwrap());
+        assert_eq!(copy.len(), redraw(&movie, &icons, &look).unwrap().len());
+    }
+}
+
 /// The same for a layer that cannot answer: the copy for a binding shows it.
 #[test]
 fn a_copy_for_one_binding_shows_that_binding() {

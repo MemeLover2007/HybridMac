@@ -11,7 +11,7 @@ mod inspect;
 #[cfg(windows)]
 mod mips;
 // What the title wants the triggers of a DualSense to do (`WINMAC_DUALSENSE_TRIGGERS`).
-#[cfg(windows)]
+#[cfg(any(windows, test))]
 mod pad_effects;
 #[cfg(windows)]
 mod prebuild;

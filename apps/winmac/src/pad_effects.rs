@@ -167,6 +167,7 @@ extern "system" fn effects(pad: usize, list: *const List) -> usize {
 }
 
 /// Places the detour, or says why not.
+#[cfg(windows)]
 fn place(base: usize, info: &winmac_pe::ImageInfo) -> Result<(), String> {
     let places = crate::tables::pad_effects(None).ok_or("no [pad_effects] in a title profile")??;
     let listener = Listener::new(base, &info.sections, places);
@@ -181,6 +182,7 @@ fn place(base: usize, info: &winmac_pe::ImageInfo) -> Result<(), String> {
 
 /// Call before the title runs, after `crate::hooks::seat`. Nothing is placed where no DualSense can be read, nor with
 /// `WINMAC_DUALSENSE_TRIGGERS=0`.
+#[cfg(windows)]
 pub fn install(base: usize, info: &winmac_pe::ImageInfo) {
     if !triggers::possible() {
         return;

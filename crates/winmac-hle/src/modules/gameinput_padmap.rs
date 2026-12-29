@@ -682,6 +682,11 @@ impl PadMap {
         }
     }
 
+    /// What was used last, and for which kind of controller the title's hints are.
+    pub(super) fn used(&self) -> (Option<Used>, Option<Kind>) {
+        (self.prompts.used, self.prompts.kind)
+    }
+
     /// After [`PadMap::apply`], for the title's hints. `raw`: what the controllers themselves say; `there`: the slots with
     /// one.
     pub(super) fn told(&mut self, raw: &[Option<PadState>; PADS], there: [bool; PADS], keys: &[KeyState], mouse: &PadState, now: u64) {

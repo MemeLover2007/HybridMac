@@ -1102,6 +1102,8 @@ struct State {
     /// Per-device post-F10 menu release guard.
     menu_release: dualsense::MenuRelease,
     view: view::ViewKeys,
+    /// Keys of one's own (`WINMAC_KEY_BINDINGS`).
+    own: bindings::Own,
     /// The controllers with the player's own settings (`WINMAC_PAD_SETTINGS`).
     padmap: padmap::PadMap,
     /// The mouse on the title's map (`WINMAC_MAP_MOUSE`), and whether the map is there in this poll.
@@ -1177,6 +1179,7 @@ impl Hub {
                 mouse: mouse_plays(),
                 menu_release: dualsense::MenuRelease::default(),
                 view: view::ViewKeys::default(),
+                own: bindings::Own::default(),
                 padmap: padmap::PadMap::default(),
                 map: map::MapMouse::default(),
                 on_map: false,
@@ -1200,6 +1203,8 @@ impl Hub {
     fn start(source: Box<dyn Source>) -> &'static Hub {
         let hub = Hub::new_with_triggers(source, mac::one_pad_from_env(), dualsense::enabled());
         hub.state().mac = mac::Mac::from_env();
+        // Its first reading of the file, before anybody asks for a key.
+        drop(bindings::current());
         // Its first reading of the file, before the first poll.
         drop(padmap::settings());
         hub.poll();
@@ -1245,7 +1250,7 @@ impl Hub {
     fn poll(&self) {
         let frame = self.state().mac.frame();
         let extra: [padmap::Extra; PADS];
-        let (pads, keys, script_keys, mouse, hidden, seat, scripted) = {
+        let (pads, keys, script_keys, mouse, sides, hidden, seat, scripted) = {
             let mut source = lock(&self.source);
             let mut pads: [_; PADS] = std::array::from_fn(|slot| source.pad(slot));
             source.rescue(&mut pads);
@@ -1275,6 +1280,7 @@ impl Hub {
                 state.driving.sit(look, now());
             }
             state.menu_release.filter(taken, &mut pads, &mut keys, &mut mouse);
+            let sides = state.own.sides(taken, sides);
             state.padmap.look(extra, taken);
             // Where the title's choice of camera is not known, the chord stays the title's.
             if crate::first_person::available() {
@@ -1286,10 +1292,11 @@ impl Hub {
                 guide.shortcut(&keys, &script_keys, taken);
             }
             let events = state.poll(&self.devices, self.one_pad, pads, keys, &script_keys, mouse, sides, scripted);
+            let used = state.padmap.used();
             let driving = state.driving.on();
             let own = state.own.bindings.clone();
             if let Some(guide) = &mut state.guide {
-                guide.send(pads.iter().any(Option::is_some), taken, driving, &own);
+                guide.send(pads.iter().any(Option::is_some), used, taken, driving, &own);
             }
             events
         };

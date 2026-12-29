@@ -704,6 +704,22 @@ fn title_sees(hub: &Hub) -> Option<PadState> {
     }
 }
 
+/// The button guide in the picture hears of the controller, all the way from the host.
+#[test]
+fn the_button_guide_knows_what_controller_it_is() {
+    let pad = Arc::new(Mutex::new((Some(only(A)), Extra::default())));
+    let hub = Hub::new(Box::new(Desk { pad: pad.clone() }), false);
+    hub.state().guide = Some(super::super::guide::Guide::default());
+    for (kind, layout) in [(Some(Kind::DualSense), 1), (Some(Kind::Xbox), 0), (Some(Kind::DualShock4), 1), (Some(Kind::Nintendo), 0), (None, 1)] {
+        lock(&pad).1.kind = kind;
+        hub.poll();
+        assert_eq!(hub.state().guide.as_ref().unwrap().asked(), layout, "{kind:?}");
+    }
+    lock(&pad).0 = None;
+    hub.poll();
+    assert_eq!(hub.state().guide.as_ref().unwrap().asked(), 0, "nobody is there, and without the PC layout there are no keys to name");
+}
+
 /// The whole way, from the host to what the title reads, with one pad and without.
 #[test]
 fn the_title_gets_it_as_it_is_set() {

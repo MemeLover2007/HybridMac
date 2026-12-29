@@ -18,7 +18,7 @@ static int rs_front(const u64 *w, u64 at, u64 end, u64 program, u64 *whole)
     u64 last = program;
     for (; at < end; at += w[at] >> 16 & 0xffff) {
         const u64 kind = w[at] & 0xffff, len = w[at] >> 16 & 0xffff;
-        if (!len || kind == K_PASS || kind == K_DRAIN || kind == K_BUILD_TOP || kind == K_BUILD_BOTTOM || kind == K_SPATIAL_UPSCALE || kind == K_TEMPORAL_UPSCALE) break;       // here the encoder ends anyway
+        if (!len || len > end - at || kind == K_PASS || kind == K_DRAIN || kind == K_BUILD_TOP || kind == K_BUILD_BOTTOM || kind == K_SPATIAL_UPSCALE || kind == K_TEMPORAL_UPSCALE) break;       // here the encoder ends anyway, or what comes is cut off
         const int is_told = kind == K_INDIRECT && len == 17 && w[at + 1] == 2;
         const u64 one = is_told ? w[at + 9] : kind == K_DISPATCH && len == 12 ? w[at + 1] : last;
         told += is_told;

@@ -442,6 +442,10 @@ int main(int count, char **word)
         // 7 as 6 where few calls behind the program are told by memory or where another one traces rays in the same pass, else as 5
         IS("R", 7, 1, "NFOSBRE"); IS("D|R|TT", 7, 1, "NFODOENFBSBRODDE"); IS("D|R|15T", 7, 0, "NFDBENFBSBRBDDDDDDDDDDDDDDDE"); IS("D|R|16T", 7, 0, "NFDBRBDDDDDDDDDDDDDDDDE"); IS("DR|20TrD", 7, 0, "NFDENFBSBRBDDDDDDDDDDDDDDDDDDDDRDE");
         IS("D|R|20T|RT", 7, 1, "NFODOSBRODDDDDDDDDDDDDDDDDDDDOSBRDE"); IS("DR20TPr", 7, 0, "NFDRDDDDDDDDDDDDDDDDDDDDENFSBRE"); IS("DR20TPDR", 7, 0, "NFDRDDDDDDDDDDDDDDDDDDDDENFDENFBSBRE");
+        // A command that is said to go on behind the last word is not looked at: nobody knows what lies there
+        u64 cut_off[17 * 17] = { 0 }, stays = 0;
+        for (int i = 0; i < 17; i++) { cut_off[17 * i] = 17 << 16 | K_INDIRECT; cut_off[17 * i + 1] = 2; cut_off[17 * i + 9] = program[i < 16 ? 0 : 2]; }
+        assert(!rs_front(cut_off, 0, 17 * 16 + 9, program[1], &stays) && stays == 17 * 16 && rs_front(cut_off, 0, 17 * 17, program[1], &(u64){ 0 }));
         // nothing has the option: nothing to do
         for (unsigned way = 0; way < 5; way++) { IS("D|RrPR|D", way, 0, "NFDBRRENFRBDE"); IS("D|DPD", way, 1, "NFODODENFODE"); }
         int behind = 0;

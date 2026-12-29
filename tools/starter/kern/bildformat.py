@@ -70,8 +70,9 @@ HOEHER = {'macbook', 'high', 'square'}          # hoeher als 16:9: Auf diesen Sc
 
 
 def vorgewaehlt(da, geht, gb=0):
-    """Was hervorgehoben ist, wenn das Fenster aufgeht: was den groessten Schirm am besten fuellt. Es gilt erst mit dem Klick. `gb`: Der Speicher dieses Macs koennte fuer ein anderes
-    Format als 16:9 nicht reichen, dann heben wir keines davon hervor."""
+    """Was hervorgehoben ist, wenn das Fenster aufgeht: 21:9 mit einem breiten Schirm, sonst 16:10 mit einem, der hoeher ist als 16:9 (auch wenn neben dem MacBook einer mit 16:9 steht:
+    Auf welchem jemand spielt, weiss hier niemand), sonst 16:9. Es gilt erst mit dem Klick. `gb`: Der Speicher dieses Macs koennte fuer ein anderes Format als 16:9 nicht reichen, dann
+    heben wir keines davon hervor."""
     return next(k for k in ('21x9', '16x10', '16x9') if k in geht and (k == o.NORMAL or not gb and (k == '21x9' or HOEHER & {*da})))
 
 

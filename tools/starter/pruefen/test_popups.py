@@ -451,6 +451,21 @@ class ZweiAmTag(unittest.TestCase):
         popups.heute_merken(lage.orte, 'aspect')
         self.assertEqual((ids(None, aus), ids(voll, aus)), ([], ['memory-full-x']))
 
+    def test_auch_was_zu_redstone_zu_sagen_ist(self):
+        """Dass AMD Redstone hier nicht geht, zaehlt zu den zweien und kommt dann einen Tag spaeter. Verloren geht es nie"""
+        lage, statt = self.mac('M5 Pro', 16, 24), popups.STATT+'old-x'
+        with mock.patch.object(popups, 'redstone_geht_nicht', return_value=dict(id=statt)):
+            ids = lambda: [f['id'] for f in popups.alle(lage, dict(o.STANDARD, frame_generation='redstone'), None)]
+            self.assertEqual(ids(), ['aspect', statt])
+            for kennung in ('aspect', 'better-light'):
+                popups.heute_merken(lage.orte, kennung)
+            self.assertEqual(ids(), [])
+            self.tag += dt.timedelta(1)
+            self.assertEqual(ids(), ['aspect', statt])
+            for kennung in (statt, 'aspect'):
+                popups.heute_merken(lage.orte, kennung)
+            self.assertEqual((popups.heute(lage.orte), ids()), ([statt, 'aspect'], []))
+
     def test_ein_drittes_wartet(self):
         """Auch das, was kommt, wenn sonst nichts ist, kommt nicht an die Stelle eines wartenden. Nur ansehen zaehlt nicht, und eine kaputte Datei haelt nichts auf"""
         orte = self.mac('M5 Pro', 16, 24).orte
@@ -460,7 +475,7 @@ class ZweiAmTag(unittest.TestCase):
         popups.heute_merken(orte, 'aspect')
         popups.heute_merken(orte, 'better-light')
         self.assertEqual(popups.heute(orte), ['aspect', 'better-light'])
-        for kaputt in ('', 'x', '2026-12-29\na\nb'):
+        for kaputt in ('', 'x', '2026-12-29\na\nb', '2026-12-31\na\nb'):          # auch keine von morgen, wenn jemand die Uhr zurueckstellt
             popups.heute_gefragt(orte).write_text(kaputt)
             self.assertEqual(popups.heute(orte), [])
         popups.heute_gefragt(orte).write_bytes(b'\xff\xfe')
@@ -1200,6 +1215,10 @@ class Bildformat(unittest.TestCase):
                               (['external 0x0'], None), (['external 3440 x 1440'], None), (['etwas'], None), (['built-in 1512x982 mirrored'], '16x10'), ([FLACH, gespiegelt], '16x9'), ([FLACH, hochkant], '16x9')):
             z = self.fenster(*schirme)
             self.assertEqual(z and (z['shapes']['chosen'], '21x9' in [w['id'] for w in z['shapes']['values']]), soll and (soll, soll == '21x9'), schirme)
+        # Was nicht zaehlt, steht auch in keinem Satz: Neben dem MacBook ist da kein zweiter Schirm
+        allein = self.fenster(MACBOOK)['shapes']
+        for daneben in (gespiegelt, 'external 1920x1080 mirrored', hochkant, 'external 1080x1920'):
+            self.assertEqual(self.fenster(MACBOOK, daneben)['shapes'], allein, daneben)
         # Gezeichnet werden hoechstens zwei, in ihrer Form. Auf 32:9 fuellt auch 21:9 nicht alles, und das steht da
         def gezeichnet(*schirme):
             return [(s['laptop'], round(s['ratio'], 2)) for s in self.fenster(*schirme)['shapes']['screens']]

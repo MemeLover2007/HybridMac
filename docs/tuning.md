@@ -267,7 +267,7 @@ Some switches for the graphics chip depend on which one it is. HybridMac's windo
 | `WINMAC_METAL_ALIAS_OWN` | `1` | `1` | not set | Whether every byte of the game has one address on the chip, so that hardly any barrier has to (next heading) |
 | `WINMAC_M4_RT_ECKEN` | `1` | `1` | not set | Whether triangles with impossible corners (no number, infinite, very far away) are repaired before they go into the structures that rays are traced through. They have no size then, and no ray hits them |
 | `WINMAC_M4_RT_NIE` | `1` | `1` | not set | Whether such a structure is built in full when the game asks to refresh it and nothing has built it yet: its memory still holds whatever lay there |
-| `WINMAC_M4_RAY_START` | not set | `5` | not set | Whether a tiny program of ours goes ahead of one that traces rays, where rays would be the first work of a pass or come right behind a barrier that empties the caches (below) |
+| `WINMAC_M4_RAY_START` | not set | `6` | not set | Whether a tiny program of ours goes ahead of one that traces rays, where rays would be the first work of a pass or come right behind a barrier that empties the caches, and whether other work may go ahead of the rays in the same pass (below) |
 | `WINMAC_DRAIN_BEFORE` | `4fb41636:cut` | `4fb41636` | `4fb41636:cut` | Whether the processor waits for the chip each time before it works out what is out of sight (below) |
 | `WINMAC_METAL4_TBDR_OVERLAP` | `0` | `0` | `1` | What a pass that draws waits for: with all it does, or often only with its pixels (below) |
 | `WINMAC_M4_SHADOW_OVERLAP` | `2` | `2` | `2` | Whether the programs that pick what to draw next wait only for the corners of the pass ahead of them: behind shadow maps with `1`, behind others too with `2`. It does something only with a `1` in the row above, and with a list of passes where this is safe, which "Make native" makes |
@@ -473,10 +473,16 @@ one of the few right behind it. How often it happened went with where a pass beg
 in 11,536), and 0.96 times when every program had a pass of its own (19 in 19,773).
 
 A pass begins with a wait and a barrier with the option of `WINMAC_M4_VIS_ALIAS`, which has the chip write its caches back to memory. In the original WinMac such chips stop far more often with that option than
-without it, but now and then without it too. That leaves two suspects: rays that start while the chip is still busy with that, and rays as the first work of a pass. M3 and M4 get `5`, which rules out both.
-**That it ends the dropouts is not proven yet**: we have no M3 or M4 here. With one address for every byte hardly any such program comes behind the option any more, but on our M5 Pro 6 of 100 were still the first work of
+without it, but now and then without it too. That leaves two suspects: rays that start while the chip is still busy with that, and rays as the first work of a pass. `5` rules out both, and M3 and M4 had it in
+version 2026-12-28-6. With one address for every byte hardly any such program comes behind the option any more, but on our M5 Pro 6 of 100 were still the first work of
 their pass (counted), about one a frame. The tiny program costs nothing we could measure there: 29.1 ms of the graphics chip a frame with it and 29.2 without (two drives each, in turns). M1 and M2 trace no rays
 with HybridMac, and an M5 or M6 gets none of it.
+
+**It was not enough.** On another M4 Pro the chip stood still 99 times in 116 minutes with that version, 92 of them after the first hour (counted in the log). 18 of them can be placed, and they have one thing in
+common: the pass began with something else and traced rays later on. None was in a pass that begins with rays, although about every fourth program that traces rays runs in such a pass. By chance that would be less
+than 1 time in 100 (calculated). 15 of the 18 were in the pass for the shadows on hair, where a program whose threads wait for each other at many places goes ahead of the rays. `6` parts such a pass ahead of its first
+program with rays, so every pass with rays begins with them, behind the tiny program. That makes 5 or 6 more passes a frame (counted in the same log). M3 and M4 get it now. **That it ends the dropouts is not proven
+yet**: we have no M3 or M4 here.
 
 | `WINMAC_M4_RAY_START` | Between such a barrier and the program |
 |---|---|
@@ -486,11 +492,12 @@ with HybridMac, and an M5 or M6 gets none of it.
 | `3` | The tiny program, then a new pass that begins without the option: the program is the first of its pass, but not behind the option |
 | `4` | As `1`, with a program that takes a little longer |
 | `5` | As `1`, and also where such a program would be the first of its pass behind a barrier without the option |
+| `6` | As `5`, and a pass that began with other work is parted ahead of the first such program |
 
 None of them leaves out a barrier, they only add waiting.
 
 `WINMAC_M4_TRIAL=<seconds>:<way>,<way>,…` finds out in one run what helps. The ways take turns of so many seconds, and the log says for each how long it ran and how often the chip lost an order meanwhile, in
-lines with `[winmac-trial]`. A way is one of these words, or several with `+` between them: `asis` (whatever the other switches say), `start0` to `start5` (the table above), `option` (every barrier has the option, as with `WINMAC_M4_VIS_ALIAS=1`), `nooption` (no barrier has the
+lines with `[winmac-trial]`. A way is one of these words, or several with `+` between them: `asis` (whatever the other switches say), `start0` to `start6` (the table above), `option` (every barrier has the option, as with `WINMAC_M4_VIS_ALIAS=1`), `nooption` (no barrier has the
 option, so things may flicker or lack their shadow), `onequeue` and `oneencoder` (structures for ray tracing are built on the main queue), `cut` (there too, but as a piece of work of its own: it begins when all before it is done, and
 all behind it waits for its end), `nochain` (in more and smaller blocks), `strict` (every program behind a build waits for it), `rebuild` (anew instead of refitted), `nobatch` (every copy for them is a
 program of its own), `nolazy` (a barrier goes to the chip where the game has it, not only when something comes behind it), `turns` and `noturns` (`WINMAC_M4_TURNS=1` and `0`; `asis` keeps the value it has) and `calm`, which is

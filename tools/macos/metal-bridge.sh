@@ -15465,6 +15465,9 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
         const int rs_marks = rs_on || hg_turns_on() > 1;                    // whether anybody asks which orders trace rays
         int rs_last = 0;                                                // the last barrier of the open compute encoder: 1 it has the option, 2 the same and a program that traces rays has dealt with it
         u64 rs_empty = 0;                                               // RS_WORK() as that encoder began
+        int rs_own = 0;                                                 // it began with a program that traces rays
+        u64 rs_pipe = 0;                                                // the program that was asked about last, and whether it traces rays
+        int rs_rays = 0;
         const MTL4VisibilityOptions M4_VIS = MTL4VisibilityOptionDevice | (m4_alias && !(rs_bits & TR_NO_OPTION) ? MTL4VisibilityOptionResourceAlias : 0);
         // For 2: whether the next barrier of compute and of drawing needs the option. Set by whatever may have two addresses; compute's is cleared by a barrier with
         // the option that comes after all work before it, drawing's by such a one at the start of a pass. va_ohne: the stages of the open compute encoder whose work,
@@ -15759,7 +15762,10 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
 #define VA_VIS(mit) (m4_alias >= 2 && !(mit) ? MTL4VisibilityOptionDevice : M4_VIS)
 #define VA_ZAEHLE(wo, vis) (rs_last = (wo) > VA_RECHNEN_ANFANG ? rs_last : ((vis) & MTL4VisibilityOptionResourceAlias) != 0, va_n[m4_alias][wo][((vis) & MTL4VisibilityOptionResourceAlias) != 0]++)
 #define RS_WORK() ((u64)bb.n_disp + bb.n_ind_c + bb.n_blas + bb.n_tlas + bb.n_rt_dec + bb.n_rt_pos + bb.n_as_cp + bb.n_blit)
-#define RS_FRESH() do { rs_last = 0; rs_empty = RS_WORK(); } while (0)
+#define RS_FRESH() do { rs_last = 0; rs_empty = RS_WORK(); rs_own = 0; } while (0)
+#define RS_RAYS(pipe) ((pipe) == rs_pipe ? rs_rays : (rs_rays = !nb_ohne_strahlen(rs_pipe = (pipe))))
+        // WINMAC_M4_RAY_START=6: this program traces rays, and the open encoder began with something else
+#define RS_PARTS(pipe) (rs_way == 6 && ce4 && !rs_own && RS_WORK() != rs_empty && RS_RAYS(pipe))
         // A barrier with the option has gone out behind all of compute's work; the pixels of a pass this encoder did not wait for (so_offen) are not in it.
 #define VA_ERLEDIGT() do { if (m4_alias >= 2) { va_ohne = 0; va_c = so_offen != 0; } } while (0)
         // For 3: one more, for work that has only met barriers without the option. What the others go by (what is unfinished, which places were written) stays as it is.
@@ -15896,10 +15902,11 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
         } while (0)
         // ray-start.h. Behind the barriers of the program that comes next, before its pipeline is set. What the books of the barriers say stays as it is: this only adds waiting.
 #define M4_RAY_START(pipe) do { \
-            if (rs_marks && !nb_ohne_strahlen(pipe)) { \
+            if (rs_marks && RS_RAYS(pipe)) { \
                 hg_rays = 1;                                                /* handoff-gate.h, WINMAC_M4_TURNS=2 */ \
+                if (RS_WORK() == rs_empty) rs_own = 1; \
                 if (rs_on) tr_ray(rs_last == 1, RS_WORK() == rs_empty); \
-                if (rs_way && (rs_last == 1 || (rs_way == 5 && !rs_last && RS_WORK() == rs_empty)) && ((m4_c_dirty && rs_way != 4) || rs_step(ce4, m4_arg_c, rs_way == 4))) { \
+                if (rs_way && (rs_last == 1 || (rs_way >= 5 && !rs_last && RS_WORK() == rs_empty)) && ((m4_c_dirty && rs_way != 4) || rs_step(ce4, m4_arg_c, rs_way == 4))) { \
                     if (rs_way != 3 || use_qbar || !m4_ind_fence || nb_enc || nq_im) { \
                         [ce4 barrierAfterEncoderStages:m4_compute_stages(m4_c_dirty | MTLStageDispatch) beforeEncoderStages:m4_compute_stages(MTLStageDispatch) visibilityOptions:(rs_way == 2 ? M4_VIS : MTL4VisibilityOptionDevice)]; \
                         cur_cpipe = 0; \
@@ -16309,7 +16316,7 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
                             want_split = (ce4 && ((prof_c_pipe && prof_c_pipe != o[8] && (prof_c_is_target || prof_ind_nxt_tgt)) ||
                                                   (!prof_c_pipe && prof_ind_nxt_tgt && (prof_c_ops > 0 || m4_c_used != 0))));
                         }
-                        if (want_split) {
+                        if (want_split || RS_PARTS(o[8])) {
                             u64 _sv_orig = prof_c_orig_pipe; uint8_t _sv_anc = prof_c_anchor_seen, _sv_lt = prof_c_last_tgt;
                             M4_END_COMPUTE;
                             prof_c_orig_pipe = _sv_orig; prof_c_anchor_seen = _sv_anc; prof_c_last_tgt = _sv_lt;
@@ -16317,6 +16324,7 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
                         M4_COMPUTE;
                     } else {
                         M4_COMPUTE;
+                        if (RS_PARTS(o[8])) M4_IND_SPLIT();
                     }
                     const int row_first = ir_first(w, a->words, at, &ind_row_end);
                     int direct = direct_ind_c > 0 && o[5] == 0 && records == 1 && o[1];
@@ -16590,7 +16598,7 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
                         want_split = (ce4 && ((prof_c_pipe && prof_c_pipe != o[0] && (prof_c_is_target || nxt_tgt)) ||
                                               (!prof_c_pipe && nxt_tgt && (prof_c_ops > 0 || m4_c_used != 0))));
                     }
-                    if (want_split) {
+                    if (want_split || RS_PARTS(o[0])) {
                         u64 _sv_orig = prof_c_orig_pipe; uint8_t _sv_anc = prof_c_anchor_seen, _sv_lt = prof_c_last_tgt;
                         M4_END_COMPUTE;
                         prof_c_orig_pipe = _sv_orig; prof_c_anchor_seen = _sv_anc; prof_c_last_tgt = _sv_lt;
@@ -16617,6 +16625,7 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
                     m4_prof_enc_note_pipe(prof_c_pipes, &prof_c_npipes, &prof_c_pipes_ovf, prof_c_ovf_seen, o[0]);
                 } else {
                     M4_COMPUTE;
+                    if (RS_PARTS(o[0])) M4_IND_SPLIT();
                 }
                 VA_SPUELEN();
                 const int cur_no_auto = early_comp_opt && (((o[10] >> 32) & 1ull) != 0);

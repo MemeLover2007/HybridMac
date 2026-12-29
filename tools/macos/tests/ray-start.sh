@@ -75,7 +75,7 @@ static u64 va_n[4][VA_STELLEN][2];
 static _Atomic u64 enc_compute;
 #define M4_RESET_COMPUTE_CACHE() do { cur_cpipe = 0; } while (0)
 OBJC
-    sed -n '/^#define VA_ZAEHLE(/,/^#define RS_FRESH(/p' "$bridge"
+    sed -n '/^#define VA_ZAEHLE(/,/^#define RS_PARTS(/p' "$bridge"
     cat <<'OBJC'
 enum { OP_COMPUTE, PL_ALL = 1, PL_VERTICES = 4, PL_BLOCK = 8, PL_PARTED = 16, PL_SECOND = 32 };       // what the log says about a pass (order-programs.h) is not looked at here
 static struct { int waits; } pl_none;
@@ -83,7 +83,14 @@ static struct { int waits; } pl_none;
 #define pl_begin(kind, so_far) (&pl_none)
 #define FM(way, ...) do { } while (0)                // nor are the few time marks (few-marks.h)
 OBJC
-    sed -n '/^#define M4_RAY_START(/,/^        } while (0)$/p' "$bridge"
+    cat <<'OBJC'
+#define VA_ANFANG() do { [ce4 barrierAfterEncoderStages:M4_COMP_STAGES beforeEncoderStages:M4_COMP_STAGES visibilityOptions:M4_VIS]; VA_ZAEHLE(VA_RECHNEN_ANFANG, M4_VIS); } while (0)
+#define M4_END_COMPUTE assert(0)                     // the other way to part an encoder, where the counts are not read ahead of barriers
+#define M4_COMPUTE assert(0)
+static const int stats_on = 0;
+static _Atomic u64 ind_direct_splits, m4_lazy_bar_elided_n;
+OBJC
+    sed -n '/^#define M4_IND_SPLIT(/,/^        } while (0)$/p; /^#define M4_RAY_START(/,/^        } while (0)$/p' "$bridge"
     cat <<'OBJC'
 // One submission. D a program, R one that traces rays (r: another one, of which nothing is known), | a barrier of the title's, P a pass that draws: the encoder ends and the next one begins behind a barrier.
 static void run(const char *s, unsigned rs_way, int option)
@@ -94,12 +101,13 @@ OBJC
     const int m4_alias = option ? 1 : 0, use_qbar = 0, nb_enc = 0, nq_im = 0;
     const MTLStages M4_COMP_STAGES = MTLStageDispatch | MTLStageBlit | MTLStageAccelerationStructure;
     const MTL4VisibilityOptions M4_VIS = MTL4VisibilityOptionDevice | (option ? MTL4VisibilityOptionResourceAlias : 0);
-    struct { unsigned n_disp, n_ind_c, n_blas, n_tlas, n_rt_dec, n_rt_pos, n_as_cp, n_blit, n_comp_enc; } bb = { 0 };
+    struct { unsigned n_disp, n_ind_c, n_blas, n_tlas, n_rt_dec, n_rt_pos, n_as_cp, n_blit, n_comp_enc, n_ind_split; } bb = { 0 };
     Encoder *ce4 = nil;
     Commands *const m4_cb = [Commands new];
     id m4_arg_c = nil, m4_ind_fence = m4_cb;
     MTLStages m4_c_dirty = 0, m4_c_used = 0, va_ohne = 0;
-    u64 cur_cpipe = 0, rs_empty = 0, m4_bw_bloom = 0, m4_br_bloom = 0;
+    u64 cur_cpipe = 0, rs_empty = 0, rs_pipe = 0, m4_bw_bloom = 0, m4_br_bloom = 0;
+    int rs_own = 0, rs_rays = 0, va_c = 0, m4_c_bar_pending = 0, m4_ind_bar = 0;
     int rs_last = 0, m4_as_seen_n = 0, m4_as_read_n = 0, m4_rt_sz_n = 0, m4_as_blas_dirty = 0, m4_as_tlas_dirty = 0, m4_as_tlas_src_n = 0, m4_bw_n = 0, m4_br_n = 0, m4_rtp_wn = 0, m4_rtp_rn = 0, m4_uav_wn = 0,
         cur_uav_clr_mode = -1;
     enum { M4_WAVE_NONE = 0 } m4_c_wave_kind = M4_WAVE_NONE;
@@ -118,6 +126,7 @@ OBJC
             if (m4_alias) { [ce4 barrierAfterEncoderStages:M4_COMP_STAGES beforeEncoderStages:M4_COMP_STAGES visibilityOptions:M4_VIS]; VA_ZAEHLE(VA_RECHNEN_ANFANG, M4_VIS); }
         }
         const u64 pipe = program[*s == 'D' ? 0 : *s == 'R' ? 1 : 2];
+        if (RS_PARTS(pipe)) M4_IND_SPLIT();
         M4_RAY_START(pipe);
         cur_cpipe = pipe;
         bb.n_disp++;
@@ -128,7 +137,7 @@ OBJC
     if (ce4) [ce4 endEncoding];
     assert(hg_rays == (rays && asked));
     (void)m4_c_wave_kind; (void)m4_as_seen_n; (void)m4_as_read_n; (void)m4_rt_sz_n; (void)m4_as_blas_dirty; (void)m4_as_tlas_dirty; (void)m4_as_tlas_src_n; (void)m4_bw_n; (void)m4_br_n; (void)m4_bw_bloom; (void)m4_br_bloom;
-    (void)m4_rtp_wn; (void)m4_rtp_rn; (void)m4_uav_wn; (void)cur_uav_clr_mode; (void)va_ohne; (void)cur_cpipe;
+    (void)m4_rtp_wn; (void)m4_rtp_rn; (void)m4_uav_wn; (void)cur_uav_clr_mode; (void)va_ohne; (void)cur_cpipe; (void)va_c; (void)m4_ind_bar;
 }
 // The submission has a command that cannot be read: the bridge's own text for throwing the open order away. Returns 0 as it does there.
 static int thrown_away(void)
@@ -384,6 +393,9 @@ int main(int count, char **word)
         IS("Rr", 2, 1, "NFOSORRE"); IS("D|Rr", 3, 1, "NFODOSENFBRRE"); IS("DR", 3, 1, "NFODENFBRE"); IS("R", 4, 1, "NFOsBRE"); IS("DR", 4, 1, "NFODsBRE");
         // 5 as 1, and never the first of its encoder, whatever its barrier has
         IS("R", 5, 1, "NFOSBRE"); IS("Rr|R", 5, 1, "NFOSBRROSBRE"); IS("DR|R", 5, 1, "NFODBROSBRE"); IS("R|R", 5, 0, "NFSBRBRE"); IS("DR|RPR", 5, 0, "NFDRBRENFSBRE"); IS("D|DPD", 5, 0, "NFDBDENFDE");
+        // 6 as 5, and an encoder that began with something else is parted once, ahead of the first program that traces rays. One that began with such a program stays whole
+        IS("R", 6, 1, "NFOSBRE"); IS("DR", 6, 1, "NFODENFOSBRE"); IS("D|r", 6, 1, "NFODOENFOSBRE"); IS("DDRDR|D", 6, 1, "NFODDENFOSBRDRODE"); IS("RDR", 6, 1, "NFOSBRDRE"); IS("D|DPD", 6, 1, "NFODODENFODE");
+        IS("DR", 6, 0, "NFDENFSBRE"); IS("DR|RPDR", 6, 0, "NFDENFSBRBRENFDENFSBRE"); IS("RD|RPD", 6, 0, "NFSBRDBRENFDE");
         // nothing has the option: nothing to do
         for (unsigned way = 0; way < 5; way++) { IS("D|RrPR|D", way, 0, "NFDBRRENFRBDE"); IS("D|DPD", way, 1, "NFODODENFODE"); }
         int behind = 0;
@@ -395,10 +407,10 @@ int main(int count, char **word)
             run(s, 0, 1);
             behind += right_behind();
             strcpy(was, book);
-            run(s, 5, 0);
-            for (const char *c = book; *c; c++) if (*c == 'N') { c += strspn(c, "NFB"); assert(*c != 'R'); }
-            for (unsigned way = 1; way < 6; way++) {
+            for (unsigned way = 5; way < 7; way++) { run(s, way, 0); for (const char *c = book; *c; c++) if (*c == 'N') { c += strspn(c, "NFB"); assert(*c != 'R'); } }
+            for (unsigned way = 1; way < 7; way++) {
                 run(s, way, 1);
+                if (way == 6) for (const char *c = book; (c = strchr(c, 'N')); c++) { const char *const first = strpbrk(c, "DRE"), *const ray = strpbrk(c, "RE"); assert(*ray == 'E' || first == ray); }
                 if (way != 2) assert(!right_behind());
                 // everything that was there is still there, in the same order: only the small program, barriers and starts of encoders have come in between
                 const char *c = book;
@@ -406,7 +418,7 @@ int main(int count, char **word)
             }
         }
         assert(behind > 1000);
-        printf("ok: in %d of 40000 made-up streams rays began right behind the option, with 1, 3, 4 and 5 in none\n", behind);
+        printf("ok: in %d of 40000 made-up streams rays began right behind the option, with 1, 3, 4, 5 and 6 in none\n", behind);
     }
     return 0;
 }
@@ -423,6 +435,11 @@ WINMAC_M4_TRIAL=30:asis,calm "$tmp/check" asks 1
 # The bridge starts a program of the title's at two places, one with a size of its own (o[0]) and one that reads it from memory (o[8]). M4_RAY_START is right ahead of both.
 for at in 0 8; do
     sed -n "/^ *M4_RAY_START(o\[$at\]);\$/{n;p;}" "$bridge" | grep -q "^ *if (cur_cpipe != o\[$at\]) { \[ce4 setComputePipelineState:OBJ(o\[$at\])\]" || { echo "a program that traces rays is not known as one where o[$at] starts"; exit 1; }
+done
+# And at both the encoder is parted ahead of it with 6, before any barrier: with time marks as a pass of its own, else as ahead of the counts that memory tells
+for at in 0 8; do
+    [ "$(grep -c "^ *if (want_split || RS_PARTS(o\[$at\])) {\$" "$bridge")" = 1 ] && sed -n '/^ *} else {$/{n;/^ *M4_COMPUTE;$/{n;p;};}' "$bridge" | grep -q "^ *if (RS_PARTS(o\[$at\])) M4_IND_SPLIT();\$" \
+        || { echo "WINMAC_M4_RAY_START=6 does not part the encoder where o[$at] starts"; exit 1; }
 done
 [ "$(grep -c 'ce4 setComputePipelineState:OBJ(o\[' "$bridge")" = 2 ] || { echo "the title's programs start at another place too: does it have M4_RAY_START?"; exit 1; }
 WINMAC_M4_TRIAL=2:asis,start1,nooption "$tmp/check" trial

@@ -371,8 +371,10 @@ WARTEN = ABGEBEN.partition(':')[0]
 # RT_ECKEN       Dreiecke mit unmoeglichen Ecken kommen nicht in die Raytracing-Strukturen. An so etwas koennte das Suchen eines Strahls haengen. Auf dem M5 Pro kam in zwei Minuten keins vor
 # RT_NIE         Und eine Struktur, die nie gebaut wurde, wird ganz gebaut statt aufgefrischt: In ihrem Speicher liegt sonst, was vorher dort war. Beide kosten nichts, was man messen kann
 # RAY_START      Strahlen sind nie die erste Arbeit eines Abschnitts und folgen nie gleich auf eine Schranke, die die Zwischenspeicher leert: Dort laeuft vorher ein winziges Programm von uns,
-#                und dahinter wartet eine gewoehnliche Schranke. Diese zwei Stellen sind der Verdacht aus den Laeufen jenes M4 Pro, und welche davon es war, weiss noch niemand. Es kommt nur Warten dazu.
-#                M1 und M2 verfolgen bei uns keine Strahlen
+#                und dahinter wartet eine gewoehnliche Schranke. So war es mit 5, und auf einem anderen M4 Pro stand die Karte damit in 116 Minuten noch 99-mal still. Die 18 Faelle davon, die sich
+#                eingrenzen lassen, haben eines gemeinsam: Der Abschnitt fing mit etwas anderem an und verfolgte erst spaeter Strahlen, 15-mal war es der fuer den Schatten auf Haaren. In keinem, der
+#                mit Strahlen anfaengt, blieb sie stehen, obwohl jedes vierte Programm mit Strahlen in so einem laeuft. 6 trennt solche Abschnitte vor den ersten Strahlen. Es kommt nur Warten dazu,
+#                und ob es reicht, kann erst ein M3 oder M4 zeigen. M1 und M2 verfolgen bei uns keine Strahlen
 # DRAIN_BEFORE   Dort wartet der Prozessor. Auch das ist ein Verdacht: Im urspruenglichen Projekt war es in den laengsten Sitzungen ohne Aussetzer an, von denen jemand mit einem M3 oder M4
 #                berichtete. Es laesst nichts weg und kostet auf einem M5 Pro rund 1 ms je Bild
 # TBDR_OVERLAP   1: Die Ecken eines Durchgangs warten nur auf das Rechnen davor, erst seine Pixel auf den Durchgang davor. 0: Alles wartet auf alles, so auf M1 bis M4. In einer anderen
@@ -399,7 +401,7 @@ KARTE = {
     'WINMAC_METAL_ALIAS_OWN':               ('1',     '1',     None),
     'WINMAC_M4_RT_ECKEN':                   ('1',     '1',     None),
     'WINMAC_M4_RT_NIE':                     ('1',     '1',     None),
-    'WINMAC_M4_RAY_START':                  (None,    '5',     None),
+    'WINMAC_M4_RAY_START':                  (None,    '6',     None),
     'WINMAC_DRAIN_BEFORE':                  (ABGEBEN, WARTEN,  ABGEBEN),
     'WINMAC_METAL4_TBDR_OVERLAP':           ('0',     '0',     '1'),
     'WINMAC_M4_SHADOW_OVERLAP':             ('2',     '2',     '2'),

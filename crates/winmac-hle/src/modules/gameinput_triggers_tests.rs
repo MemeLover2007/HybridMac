@@ -67,7 +67,7 @@ fn at_the_wheel_the_gas_has_a_stop_while_it_is_pulled() {
     assert_eq!(triggers.step(&car, shift, 1250 * MS), Some([0, stop]));
 }
 
-/// What the title says of the gas is better than our stop, and the two do not take turns.
+/// What the title says of the gas is better than that stop, and the two do not take turns.
 #[test]
 fn the_stop_is_only_for_where_the_title_says_nothing_of_the_gas() {
     let (mut triggers, car) = (Triggers::default(), at(Place::Wheel));

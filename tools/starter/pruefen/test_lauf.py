@@ -22,7 +22,7 @@ from unittest import mock
 HIER = Path(__file__).resolve().parent
 sys.path[:0] = [str(HIER), str(HIER.parent)]
 from bausteine import GERAET, NAMEN, STARTER, bruecke_bauen, mac_bauen, original_bauen, redstone_legen, uebrig, werkstatt_legen      # noqa: E402
-from kern import benchmark, bericht, fenster, haengt, kopie, lauf, nachher, optionen as o, popups, quelle, umgebung, umstieg, wache, zaun     # noqa: E402
+from kern import benchmark, bericht, controller, fenster, haengt, kopie, lauf, nachher, optionen as o, popups, quelle, umgebung, umstieg, wache, zaun     # noqa: E402
 from kern.lage import Lage, laufzeit, redstone                                          # noqa: E402
 from kern.orte import AELTER, OHNE_REDSTONE, SCHUTZ, Orte                               # noqa: E402
 
@@ -1567,6 +1567,24 @@ class Hybrid(Basis):
         drehbuch.rename(drehbuch.with_suffix('.weg'))
         self.assertEqual(start(), (1, None, None, 'dualsense', True))
 
+    def test_eigene_controller_einstellungen(self):
+        """Das Spiel bekommt sie in seinen Laufordner, auch wenn nichts umgestellt ist. Ein aelteres Programm, das sie nicht kennt, startet wie bisher"""
+        def start(*worte):
+            _, zeilen, run = self.starten(*worte, art='absturz')         # nach einem guten Ende waere der Laufordner weg
+            self.assertTrue(run, zeilen)
+            datei = run/controller.FUERS_SPIEL
+            return datei.read_text() if datei.exists() else None, json.loads((run/'env.json').read_text()).get(controller.SCHALTER), run
+        self.assertEqual(start()[:2], (None, None))
+        (self.w/'hybrid'/'probe.exe').write_text('exe WINMAC_PAD_SETTINGS')
+        text, wert, run = start()
+        self.assertEqual((text, wert), ('', umgebung.win(run/controller.FUERS_SPIEL)))
+        controller.umstellen(self.lage.orte, ['dualsense.R1=RT', 'dualsense.vibration=80'])
+        self.assertEqual(start()[0], 'dualsense.both.R1=RT\ndualsense.vibration=80\n')
+        self.assertEqual(start('--controller', 'keyboard')[:2], (None, None))
+        zeilen = self.starten('--log', 'on', '--controller', 'dualsense')[1]
+        with zipfile.ZipFile(next(z for z in zeilen if z['art'] == 'log')['log']['path']) as paket:
+            self.assertRegex(paket.read('summary.txt').decode(), r'(?m)^  Controller settings +DualSense: 1 button of your own, vibration 80 %$')
+
     def test_falsche_bruecke(self):
         bruecke_bauen(self.w/'hybrid/bruecke/aarch64-unix/winmac_metal.so', 'x86_64')
         self.assertIn('not built for this version', self.lage.orte.hybrid.fehlt())
@@ -1891,6 +1909,19 @@ class Merker(Basis):
             self.assertNotIn('WINMAC_PHOTOS', umgebung.bauen(self.wahl, self.lage, run)[0])
         self.assertNotIn('HybridMac"', (run/'Spiel.sb').read_text())
         self.assertNotIn('WINMAC_PHOTOS', umgebung.bauen(self.wahl, self.lage)[0])         # Die Werkstatt fragt ohne einen Lauf: Fuer die Shader zaehlt er nicht
+
+    def test_der_zaun_laesst_die_controller_einstellungen_lesen(self):
+        """Mit dem echten Zaun: Das Spiel liest sie in seinem Laufordner, auch nachdem der Starter sie mitten im Spiel ausgetauscht hat, und schreibt sie nie"""
+        run = self.w/'lauf'
+        (run/'Spielkopie').mkdir(parents=True)
+        controller.mitgeben(self.lage.orte, run)
+        args, datei = zaun.bauen(run, self.lage, self.wahl), run/controller.FUERS_SPIEL
+        sh = lambda befehl: sp.run(args+['/bin/sh', '-c', befehl], stdout=sp.PIPE, stderr=sp.DEVNULL, text=True)
+        self.assertEqual(sh('/bin/cat "%s"' % datei).returncode, 0)
+        controller.in_einem_zug(datei, 'dualsense.both.R1=RT\n')
+        self.assertEqual(sh('/bin/cat "%s"' % datei).stdout, 'dualsense.both.R1=RT\n')
+        self.assertNotEqual(sh(': > "%s"' % datei).returncode, 0)
+        self.assertEqual(datei.read_text(), 'dualsense.both.R1=RT\n')
 
     def test_wo_die_fotos_hinkommen(self):
         """In den Ordner Bilder, auch wenn der auf einer anderen Platte liegt. Nie dorthin, wohin ein Verweis zeigt, der selbst HybridMac heisst: Der koennte auf alles zeigen"""

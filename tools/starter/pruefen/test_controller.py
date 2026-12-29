@@ -272,6 +272,11 @@ class ImFenster(Mac):
         self.zustand('--pad', 'xbox.swap=1', '--choice', '{"hud": "off"}', '--save')
         self.assertEqual(set(json.loads((self.d/'auswahl.json').read_text())), set(o.STANDARD))
 
+    def test_im_menue_zaehlt_nur_ueberall(self):
+        """Wer zu Fuss oder im Auto etwas umstellt, findet sich in Menues und auf der Karte weiter zurecht"""
+        z = self.zustand('--pad', 'dualsense.foot.South=X', '--pad', 'dualsense.car.South=Y', '--pad', 'dualsense.both.East=X')['kinds']['dualsense']['buttons']
+        self.assertEqual([(z[k]['foot'], z[k]['car'], z[k]['menu']) for k in ('South', 'East')], [('X', 'Y', 'A'), ('X', 'X', 'X')])
+
     def test_touchpad_nur_wo_es_eins_gibt(self):
         """Auf dem DualSense ist die Karte auch der Druck aufs Touchpad. Ein Xbox-Controller hat keins"""
         z = self.zustand('--pad', 'dualsense.both.Create=', '--pad', 'xbox.both.Create=')

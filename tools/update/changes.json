@@ -1,4 +1,15 @@
 {"v": 1, "updates": [
+ {"id": "2026-12-29", "before": "fd14518e66673c5abb76f88da513cd81c49a12ce",
+  "changes": [
+   {"text": "M3 and M4: new against stops of the graphics chip. Not proven, tell us.", "chips": ["M3", "M4"]},
+   {"text": "After a short stop, lost textures come back instead of staying wrong.", "chips": "all"},
+   {"text": "Roads stay sharp farther away. On the tab Picture it is Texture filter.", "chips": "all"},
+   {"text": "Every output can be rendered as small as 960 × 544, for slow chips.", "chips": "all"},
+   {"text": "Frame generation: a 60 Hz screen no longer holds the game at 20 FPS.", "chips": "all"},
+   {"text": "What you set in the F10 menu is still set at the next start.", "chips": "all"},
+   {"text": "New shaders are kept when you quit the game, not made again each time.", "chips": "all"},
+   {"text": "You can go back to any of the last five versions.", "chips": "all"}],
+  "recommended": {"chips": "all", "why": "M3 and M4: it may end more stops of the graphics chip. Every chip: sharper roads, and lost textures come back."}},
  {"id": "2026-12-28-6", "before": "25b3de594ab9b926402ee0bcf11a8fc5ca3338fd",
   "changes": [
    {"text": "Textures are as sharp as the game wants them: roads, cloth, lettering.", "chips": "all"}],

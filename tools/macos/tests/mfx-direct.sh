@@ -63,18 +63,28 @@ static const char *cut(int m4_cb, uint32_t passes, int cb_had_fsr4)
     assert(!said[0] || (nq_z_teil == 1 && !m4_r_comp_synced));
     return said;
 }
-// Which kind is made: `new` and `old` say whether macOS would give one.
-static int gives_new, gives_old, refused_before, told;
-static const char *mfx_direct_make(int md) { (void)md; return gives_new ? "new" : 0; }
+// Which kind is made. `gives_new`: the class of what macOS gives for Metal 4 (0: nothing), `gives_old`: whether it gives one of the older kind.
+static const char *gives_new, *mfx_direct_other;
+static int gives_old, refused_before, mfx_direct_compiler, mfx_direct_refused;
+static char wrote[512];                          // what the log says
+#define nil 0
+#define fprintf(to, ...) snprintf(wrote, sizeof wrote, __VA_ARGS__)
+static const char *newer(void) { assert(mfx_direct_compiler); return gives_new; }
 static const char *older(void) { return gives_old ? "old" : 0; }
+C
+    # from the header: what it takes of that, and what it says when it takes none
+    sed -n '/^static id<MTLFXTemporalScaler> mfx_direct_make(/,/^}/p; /^static void mfx_direct_refuse(void)$/,/^}/p' tools/metal/bridge/mfx-direct.h | sed -e 's/id<MTLFXTemporalScaler>/const char */g' -e 's/MTLFXTemporalScalerDescriptor \*md/int md/' \
+        -e 's/@available(macOS 26.0, \*)/1/' -e 's/\[device newCompilerWithDescriptor:.* error:NULL\]/1/' -e 's/\[md newTemporalScalerWithDevice:device compiler:mfx_direct_compiler\]/newer()/' \
+        -e 's/object_getClassName(made)/made/g' -e 's/defined(__MAC_26_0)/1/'
+    cat <<'C'
+#undef fprintf
 static int mfx_refused(const struct mfx_temporal_key *k) { (void)k; return refused_before; }
-static void mfx_direct_refuse(void) { told++; }
-static const char *made(int direct, int n, int o, int refused, struct mfx_temporal_key *k)
+static const char *made(int direct, const char *n, int o, int refused, struct mfx_temporal_key *k)
 {
     const char *mfx_temporal = 0;
     const int md = 0;
     struct mfx_temporal_key want = { 9u | (direct ? MFX_DIRECT_KEY : 0u) };
-    gives_new = n; gives_old = o; refused_before = refused; told = 0;
+    gives_new = n; gives_old = o; refused_before = refused; mfx_direct_refused = 0; wrote[0] = 0;
 C
     awk '/^ *if \(!mfx_refused\(&want\)\) \{$/ { on = 1 } on { print } on && /^                        \}$/ { exit }' tools/macos/metal-bridge.sh | sed 's/\[md newTemporalScalerWithDevice:device\]/older()/'
     cat <<'C'
@@ -107,16 +117,22 @@ int main(void)
     behind(0, 8, 0, 0, "light", 0, 0);
     SAME(cut(5, 0, 0), "");                                             // the older queue has it
     struct mfx_temporal_key k;
-    SAME(made(1, 1, 1, 0, &k), "new"); assert(k.cfg_flags == (9 | MFX_DIRECT_KEY) && !told);
-    SAME(made(1, 0, 1, 0, &k), "old"); assert(k.cfg_flags == 9 && told == 1);       // from here on the older kind, and its key says so
-    SAME(made(1, 0, 0, 0, &k), "none"); assert(k.cfg_flags == (9 | MFX_DIRECT_KEY) && !told);       // too large for the chip: no word against the new kind
-    SAME(made(0, 1, 1, 0, &k), "old"); assert(k.cfg_flags == 9 && !told);
-    SAME(made(1, 1, 1, 1, &k), "none"); assert(!told);
+    const char *const v4 = "_M4FXTemporalScalingEffectV4", *const bbr = "_M4FXTemporalScalingEffectBBR", *const next = "_M4FXTemporalScalingEffectV5";      // two of macOS 27, and one nobody knows
+    #define TOLD(word) (mfx_direct_refused && strstr(wrote, word))
+    SAME(made(1, v4, 1, 0, &k), v4); assert(k.cfg_flags == (9 | MFX_DIRECT_KEY) && !mfx_direct_refused && !wrote[0]);
+    SAME(made(1, 0, 1, 0, &k), "old"); assert(k.cfg_flags == 9 && TOLD("refused by macOS"));       // from here on the older kind, and its key says so
+    SAME(made(1, bbr, 1, 0, &k), "old"); assert(k.cfg_flags == 9 && TOLD(bbr));                     // the picture's order would wait on the GPU for a queue of its own
+    SAME(made(1, next, 1, 0, &k), "old"); assert(k.cfg_flags == 9 && TOLD(next));
+    SAME(made(1, 0, 1, 0, &k), "old"); assert(TOLD("refused by macOS"));
+    SAME(made(1, 0, 0, 0, &k), "none"); assert(k.cfg_flags == (9 | MFX_DIRECT_KEY) && !mfx_direct_refused);       // too large for the chip: no word against the new kind
+    SAME(made(0, v4, 1, 0, &k), "old"); assert(k.cfg_flags == 9 && !mfx_direct_refused);
+    SAME(made(1, v4, 1, 1, &k), "none"); assert(!mfx_direct_refused);
+    assert(mfx_kind_tried("_MFXTemporalScalingEffectV4") && !mfx_kind_tried("_MFXTemporalScalingEffectV3") && !mfx_kind_tried("V") && !mfx_kind_tried("") && !mfx_kind_tried(0));
     return 0;
 }
 C
 } > "$lines"
-[ "$(grep -c 'mfx_direct_encode(mfx_temporal, m4_cb, m4_fence);' "$lines")" = 1 ] && [ "$(grep -c '^#define NQ_TEILEN() do {' "$lines")" = 1 ] && [ "$(grep -c 'older() *;\|older();' "$lines")" = 1 ] || { echo "mfx-direct.sh: the bridge's lines are not where they were"; exit 1; }
+[ "$(grep -c 'mfx_direct_encode(mfx_temporal, m4_cb, m4_fence);' "$lines")" = 1 ] && [ "$(grep -c '^#define NQ_TEILEN() do {' "$lines")" = 1 ] && [ "$(grep -c 'newer()' "$lines")" = 1 ] && [ "$(grep -c 'older() *;\|older();' "$lines")" = 1 ] || { echo "mfx-direct.sh: the bridge's lines are not where they were"; exit 1; }
 clang -std=gnu11 -Wall -Werror -Wno-unused-variable -Wno-unused-function -I. -x c -o "$check" "$lines"
 "$check"
 # With queue barriers it does not begin: they are not the scaler's. And FSR 4 keeps the older kind, which only carries its numbers.

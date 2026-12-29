@@ -130,6 +130,9 @@ look() {                                                # SWITCH=VALUE...: both 
         grep -q "MetalFX temporal scaler created" "$tmp/said" || { echo "FAILED: no scaler ($*)"; exit 1; }
         [ $way = 0 ] && word="as an order of its own" || word="inside the picture's own order"
         grep -q "from here on MetalFX's upscaler works $word" "$tmp/said" || { grep DIRECT "$tmp/said"; echo "FAILED: the switch did not take ($*)"; exit 1; }
+        # Another kind of scaler than the one that was tried stays on the older queue (mfx-kind.h): then there is nothing to compare. Any other no is a mistake.
+        if grep "WINMAC_METALFX_DIRECT: not with" "$tmp/said"; then exit 77; fi
+        ! grep "WINMAC_METALFX_DIRECT: refused" "$tmp/said" || { echo "FAILED: the scaler went its older way ($*)"; exit 1; }
     done
     cmp "$tmp/old" "$tmp/new" || { echo "FAILED: not the same picture ($*)"; exit 1; }
     # and the pictures are pictures: not one like the one before it

@@ -8,7 +8,10 @@
 // Apple's scaler for Metal 4 (macOS 26) takes the picture's own command buffer. Measured on ten recorded pictures: what comes out is the same, byte for byte. What it reads and writes is
 // guarded by the same fence as every encoder of the order, which it waits for before it begins and updates when it is done.
 //
-// Where it is not there, or is refused, the scaler works as before.
+// Where it is not there, or is refused, the scaler works as before. So it does with the other kind that macOS has for an M5 with 20 GPU cores or more (BBR, mfx-kind.h). Its own order waits on
+// the GPU for the picture's, and the next picture's would wait on the GPU for that one: just what handoff-gate.h did away with, since now and then queues that wait for one another did not come
+// loose again, and the picture stood for four seconds. And after an order with the scaler in it that was lost, or never handed over, the next one would wait for a word that nobody says.
+#include "mfx-kind.h"
 #define MFX_DIRECT_KEY 32u                      // in mfx_temporal_key.cfg_flags: one of these cannot stand in for one of the older kind
 #define MFX_DIRECT_PASS 0x3ef4                  // its name in the profile and in the log of a lost order, as FSR 4's is 0xf544
 
@@ -30,6 +33,7 @@ static int mfx_direct_now(const struct mfx_direct *d, int can, uint64_t now)
 static id<MTL4Compiler> mfx_direct_compiler API_AVAILABLE(macos(26.0));
 #endif
 static int mfx_direct_refused;
+static const char *mfx_direct_other;             // the kind macOS gave, where it is not one that was tried
 static int mfx_direct_on(void)
 {
     static struct mfx_direct d;
@@ -46,13 +50,16 @@ static int mfx_direct_on(void)
     was = on;
     return on;
 }
-// The scaler for Metal 4, or nil: no compiler, or a size that is too much for the chip, which the older kind will say too.
+// The scaler for Metal 4, or nil: no compiler, a size that is too much for the chip, which the older kind will say too, or not the kind that was tried.
 static id<MTLFXTemporalScaler> mfx_direct_make(MTLFXTemporalScalerDescriptor *md)
 {
 #if defined(__MAC_26_0)
     if (@available(macOS 26.0, *)) {
         if (!mfx_direct_compiler) mfx_direct_compiler = [device newCompilerWithDescriptor:[MTL4CompilerDescriptor new] error:NULL];
-        return mfx_direct_compiler ? (id<MTLFXTemporalScaler>)[md newTemporalScalerWithDevice:device compiler:mfx_direct_compiler] : nil;
+        id<MTLFXTemporalScaler> made = mfx_direct_compiler ? (id<MTLFXTemporalScaler>)[md newTemporalScalerWithDevice:device compiler:mfx_direct_compiler] : nil;
+        mfx_direct_other = made && !mfx_kind_tried(object_getClassName(made)) ? object_getClassName(made) : NULL;
+        if (mfx_direct_other) made = nil;
+        return made;
     }
 #endif
     return nil;
@@ -61,7 +68,8 @@ static id<MTLFXTemporalScaler> mfx_direct_make(MTLFXTemporalScalerDescriptor *md
 static void mfx_direct_refuse(void)
 {
     mfx_direct_refused = 1;
-    fprintf(stderr, "winmac_metal: WINMAC_METALFX_DIRECT: refused by macOS\n");
+    if (mfx_direct_other) fprintf(stderr, "winmac_metal: WINMAC_METALFX_DIRECT: not with the kind of scaler macOS has for this chip (%s), only with the one that was tried\n", mfx_direct_other);
+    else fprintf(stderr, "winmac_metal: WINMAC_METALFX_DIRECT: refused by macOS\n");
 }
 #if defined(__MAC_26_0)
 // No encoder is open. `fence`: what every encoder of the order waits for and updates.

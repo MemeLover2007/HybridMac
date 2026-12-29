@@ -253,6 +253,8 @@ def lage_zeigen(args):
         z['popups'] = []
     elif not z['running'] and not z['blocked']:
         alt = wechsel.bleibt_alt(lage.orte, gleich)
+        if alt == 'disk' and z['updates']['unfinished']:        # jemand hat das Update angehalten, bevor es gebaut war. "Update" macht das noch
+            alt = ''
         z['popups'] = [popups.altes_fenster(alt)]*bool(alt)+[popups.neu_da(lage, update.gebracht(lage.orte), z['updates']['unfinished']) for _ in range(wechsel.gewechselt(lage.orte))]+z['popups']
     json_zeile(z)
     if wer:

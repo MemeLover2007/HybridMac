@@ -380,6 +380,12 @@ class Meldungen(Basis):
             z = self.popups(offen)[0]
             self.assertEqual((z['id'], z['title'], '"Update" on the tab This Mac finishes it' in z['text']), ('updated', titel, bool(offen)))
 
+    def test_angehalten_bevor_es_gebaut_war(self):
+        """Wer "Stop" klickt, waehrend das neue Fenster entsteht, liest nicht, es habe sich nicht bauen lassen: "Update" macht es fertig, und das steht schon da"""
+        self.legen('b'*12)
+        self.assertNotIn('old-window', [p['id'] for p in self.popups(update.HALB)])
+        self.assertEqual(self.popups()[0]['id'], 'old-window')
+
     def test_ein_zettel_von_frueher(self):
         """"Go back" zu einer Version, die ihn nicht kannte, und von dort von Hand wieder nach vorn: Er nennt noch jene, und zu ihr ginge es sonst nie wieder. Einem Fenster, das nicht
         passt, bleibt er: Er schuetzt vor der Schleife"""

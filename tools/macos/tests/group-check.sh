@@ -456,6 +456,13 @@ int main(void)
             number(3, G); number(699, G); number(700, G); number(999, G); gone_is[0] = 1; alone = 0; pipe_full = little ? 40 : 0; go(); pipe_full = 0;
             IS(endless, on == 2 ? 0 : 4); if (on == 2) { IS(ran[5], 996); IS(ran[6], !little); IS(looked, 4 + !little); IS(alone < 8, 1); }
         }
+        // However many finds there are: the log tells the first GK_LINES of them, and none of them runs.
+        if (on) {
+            int told_of = 0;
+            gk.lines = 0;
+            for (int i = 0; i < 3 * GK_LINES; i++) { anew(); number(7, G); waits(1); told(2, 7); go(); IS(ran[2] + endless, 0); told_of += !!strstr(said, "GARBAGE:"); if (i >= GK_LINES) IS(said[0], 0); }
+            IS(told_of, GK_LINES);
+        }
         // 5. Whatever a submission is like: what can be meant runs as often as without any of this, garbage never runs, but for the one case above.
         double all = 0; int bad = 0, made = 0, from_before = 0;
         gk.lines = GK_LINES;

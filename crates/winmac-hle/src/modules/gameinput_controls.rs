@@ -59,11 +59,7 @@ pub(crate) fn classic_scheme() -> bool {
 /// A line for the menu: how the control stands now.
 pub(crate) fn status(control: Control) -> String {
     match control {
-        Control::Scheme => String::new(),
-        _ if !super::mouse_plays() => "The mouse is off. HybridMac's window turns it on: Game, Play with.".to_owned(),
-        Control::MouseUpDown | Control::MouseAim if !super::look::on() => {
-            "This does nothing with WINMAC_MOUSE_CURVE=0 or a WINMAC_MOUSE_DEADZONE.".to_owned()
-        }
-        Control::MouseSpeed | Control::MouseUpDown | Control::MouseAim => String::new(),
+        Control::MouseSpeed if !super::mouse_plays() => "The mouse is off. HybridMac's window turns it on: Controls, Play with.".to_owned(),
+        Control::MouseSpeed | Control::Scheme => String::new(),
     }
 }

@@ -16,6 +16,7 @@ part() {
 #import <Foundation/Foundation.h>
 #import <Metal/Metal.h>
 #include <assert.h>
+#include <errno.h>
 #include <mach/mach.h>
 #include <mach/mach_vm.h>
 #include <stdatomic.h>
@@ -51,9 +52,15 @@ static u64 m4_bmeta_lookup(u64 h, u64 *len) { asked = h; if (len) *len = buffers
 static const uint8_t *m4_bmeta_cpu(u64 h) { assert(h == asked); return h == 3 ? NULL : buffers[h]->bytes; }
 static int resident = 1;
 static int gk_resident(u64 h) { (void)h; return resident; }
-static int pipe_full;                                                // a pipe that takes no more than the first number
+static int pipe_full, pipe_upset;                                    // a pipe that takes no more than the first number; one that answers a read with a signal (1, once) or an error (2)
 static ssize_t pipe_takes(int fd, const struct iovec *v, int n) { return writev(fd, v, pipe_full && n > 1 ? 1 : n); }
+static ssize_t pipe_gives(int fd, void *to, size_t n)
+{
+    if (pipe_upset) { errno = pipe_upset == 1 ? EINTR : EIO; if (pipe_upset == 1) pipe_upset = 0; return -1; }
+    return read(fd, to, n);
+}
 #define writev pipe_takes
+#define read(fd, to, n) pipe_gives(fd, to, n)
 OBJC
     sed -n '/^enum {$/,/^};$/{/K_DISPATCH = 1,/,/^};$/p;}' "$bridge" | sed '1s/^/enum { /'
     sed -n '/^struct clamp_job {/,/^};/p' "$bridge"
@@ -377,6 +384,11 @@ int main(void)
         IS(ran[2], 5); IS(endless, on == 2 ? 0 : 1); IS(looked, on == 2);
         anew(); number(7, 5, 1, 1); number(8, G); told(2, 7); told(3, 8); go();
         IS(ran[2], 5); IS(endless, on == 2 ? 0 : 1); IS(looked, on == 2);
+        // The same with a signal while that part is thrown away.
+        anew(); number(7, 5, 1, 1); number(8, G); told(2, 7); told(3, 8); pipe_full = pipe_upset = 1; go(); pipe_full = pipe_upset = 0;
+        IS(ran[2], 5); IS(endless, on == 2 ? 0 : 1); IS(looked, on == 2);
+        anew(); number(7, 5, 1, 1); number(8, G); told(2, 7); told(3, 8); go();
+        IS(ran[2], 5); IS(endless, on == 2 ? 0 : 1); IS(looked, on == 2);
         anew(); memcpy(buffers[3]->bytes, (uint32_t[]){ 3, 1, 1 }, 12); told_in(2, 3, 0); go();
         IS(ran[2], 3); IS(told_n, 1); IS(looked, 0);
         // More calls than are read at once. Also with a place that is gone in each of the three heaps of them.
@@ -430,6 +442,12 @@ int main(void)
         const u64 took = now_ns() - from; sum += took; if (took < best) best = took;
     }
     printf("ok: 800 numbers in 8 submissions take the processor %.3f ms, %.3f ms at best\n", sum / 200 / 1e6, best / 1e6);
+    // A pipe that cannot be emptied is not used again: nobody would know whose number comes out of it.
+    real_clock = 0;
+    anew(); number(7, 5, 1, 1); number(8, G); told(2, 7); told(3, 8); pipe_full = 1; pipe_upset = 2; go(); pipe_full = pipe_upset = 0;
+    IS(ran[2], 5); IS(endless, 0); IS(looked, 1);
+    anew(); number(7, 5, 1, 1); number(8, G); told(2, 7); told(3, 8); go();
+    IS(ran[2], 5); IS(endless, 0); IS(looked, 1);
     return 0;
 }
 OBJC

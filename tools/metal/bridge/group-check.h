@@ -15,6 +15,7 @@
 // What is not covered: a number that is fine before the submission and that a program in it makes garbage, where the processor does not wait.
 //
 // WINMAC_M4_GROUP_CHECK=0 (unset: 2, for both ways to the GPU): nobody looks, as it was. 1: only behind the wait.
+#include <errno.h>
 #include <fcntl.h>
 #include <sys/uio.h>
 enum { GK_MOST = 1024, GK_CALLS = 1 << 16, GK_LAST = 16, GK_LINES = 24 };          // GK_MOST: no more than writev() takes at once
@@ -63,8 +64,11 @@ static int gk_at_once(uint32_t n)
     for (uint32_t i = 0; i < n; i++) v[i] = (struct iovec){ (void *)(uintptr_t)gk.place[i].here, 12 };
     const ssize_t all = 12 * (ssize_t)n;
     if (writev(ends[1], v, (int)n) == all && read(ends[0], gk.is, (size_t)all) == all) return 1;
+    // A pipe can hold less than usual when the system is short of memory: then a part is in it. Nothing of that may stay, or every later number would be the one of another place.
     char rest[4096];
-    while (read(ends[0], rest, sizeof rest) > 0) { }                                 // a pipe can hold less than usual when the system is short of memory: then a part is in it
+    ssize_t got;
+    do got = read(ends[0], rest, sizeof rest); while (got > 0 || (got < 0 && errno == EINTR));
+    if (got == 0 || errno != EAGAIN) ends[0] = ends[1] = -1;                          // nobody knows what is in there: from now on one by one
     return 0;
 }
 static inline int gk_looks(u64 call) { return gk.any && call < GK_CALLS && (gk.look[call / 64] >> call % 64 & 1); }

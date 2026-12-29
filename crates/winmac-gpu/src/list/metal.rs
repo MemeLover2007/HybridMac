@@ -5776,11 +5776,10 @@ impl Recording {
         match instead(crate::pipeline::screen_part(self.pipeline as This), off) {
             Instead::Draw => return false,
             Instead::Nothing => {}
+            // (These programs write the first target only.)
             Instead::Empty => {
-                for i in 0..self.colors.len() {
-                    if let Some(record) = self.colors[i] {
-                        self.clear_target(&record, [0.0; 4], &[]);
-                    }
+                if let Some(&Some(record)) = self.colors.first() {
+                    self.clear_target(&record, [0.0; 4], &[]);
                 }
             }
         }

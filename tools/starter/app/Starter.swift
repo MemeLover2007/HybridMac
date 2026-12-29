@@ -44,7 +44,7 @@ final class Starter {
     @ObservationIgnored var own = NewWindow.Own()
     @ObservationIgnored var answered: [String: Date] = [:]
     @ObservationIgnored var closed = Date.distantPast                       // when the last sheet or message over this window was closed
-    @ObservationIgnored private(set) var read = Date.distantPast            // when the core said last how everything is
+    @ObservationIgnored var back = Date.now                                 // when somebody opened this window or came back to it
     @ObservationIgnored private var waiting: Notice?        // what went wrong just now, as long as nobody knows whether there is a log
     @ObservationIgnored private var said: Notice.ID?
 
@@ -165,6 +165,7 @@ final class Starter {
     /// The app is in front again. Meanwhile somebody may have started something in Terminal, made the shaders there, or made room for them on the disk.
     func comeBack() async {
         guard status != nil, !busy else { return }
+        back = .now
         await load()
         if shaders?.must == true { await loadShaders() }        // also beside the original WinMac: there the button on the tab Shaders waits for room, too
         lookForUpdates()
@@ -177,7 +178,6 @@ final class Starter {
         let before = status?.option("m5_shaders")?.value
         do {
             status = try await core.ask(["state", "--json"] + more, as: Status.self)
-            read = .now
             // It has shaders of its own, so what is ready changes with it. The core may also have turned it off after a hang.
             if let before, before != status?.option("m5_shaders")?.value { await loadShaders() }
         } catch {

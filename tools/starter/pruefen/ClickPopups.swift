@@ -286,7 +286,9 @@ extension Click {
         check("nor right after it", starter.free && starter.due == nil)
         await starter.comeBack()
         check("nor if somebody was gone for a moment", starter.free && starter.due == nil)
-        starter.closed = .now - 61
+        (starter.back, starter.closed) = (.now - 3600, .now - 1800)
+        await starter.load()
+        check("nor half an hour later, while somebody changes something in the window", starter.free && starter.due == nil)
         await starter.comeBack()
         check("but when somebody comes back to the window later", starter.due?.id == shared.id)
         let others: [(String, () -> Void, () -> Void)] = [

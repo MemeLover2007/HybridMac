@@ -655,6 +655,50 @@ class Lauf(Basis):
         self.assertLess(quelle.index('umgebung.bauen(wahl, lage, run)'), quelle.index('        neural_bereiten(lage, wahl, e, angaben)\n'))
         self.assertLess(quelle.index('        neural_bereiten(lage, wahl, e, angaben)\n'), quelle.index('        run.mkdir(mode=0o700, parents=True)\n'))
 
+    def test_setup_macht_die_netze_fuer_jede_neue_groesse(self):
+        """Andere Ausgabe, anderes Bildformat: Vor dem naechsten Start macht Setup die Netze dafuer, genau fuer die Groesse, die das Spiel bekommt. Zurueck zur alten Groesse kommt es nicht noch einmal.
+        Jede Groesse, die das Fenster anbietet, haben die Netze"""
+        d, chip, build = self.w/'redstone', 'Apple M4', '26C1'
+        lage = types.SimpleNamespace(redstone=d, geraet=dict(chip=chip, build=build), orte=types.SimpleNamespace(ordner=self.w))
+        fertig, gemacht, kommt = types.SimpleNamespace(returncode=0), [], []
+
+        def macht(befehl, **_):
+            if befehl[3:5] != [str(lauf.EINRICHTEN), 'neural']:
+                return fertig                               # der Schreiber sagt: Die Dateien passen
+            gemacht.append(befehl[5])
+            o_ = d/'neural'/befehl[5]
+            o_.mkdir(parents=True)
+            (o_/'redstone.json').write_text(json.dumps(dict(tested=dict(ok=True, chip=chip, build=build))))
+            return fertig
+        hier = [(f, a, i) for f in o.FORMATE for a in o.AUSGABE for i in ('1280x720', '1920x1080')]        # aus dem kleineren entstehen die Bilder fuer 4K bei 1440p
+        with mock.patch.object(lauf.sp, 'run', side_effect=macht), mock.patch.object(wache, 'sagen'):
+            for f, a, i in hier+hier[::-1]:                 # hin und wieder zurueck
+                wahl = o.angepasst(dict(o.STANDARD, frame_generation='redstone', aspect=f, output=a, inner=i))[0]
+                e = {'WINMAC_REDSTONE_NEURAL': '1'}
+                lauf.neural_bereiten(lage, wahl, e, {})
+                self.assertEqual((e, wahl['frame_generation']), ({'WINMAC_REDSTONE_NEURAL': '1'}, 'redstone'), (f, a, i))
+                kommt.append('%dx%d' % o.ausgabe(wahl, o.skaliert_auf(wahl)))
+        self.assertEqual(gemacht, sorted(set(kommt), key=kommt.index))
+        sys.path.insert(0, str(lauf.EINRICHTEN.parents[1]/'macos/redstone'))
+        self.addCleanup(sys.path.pop, 0)
+        import layout
+        self.assertEqual(set(gemacht), {'%dx%d' % x for x in layout.DISPLAYS})
+
+    def test_setup_laeuft_waehrend_der_starter_seine_sperre_haelt(self):
+        """neural_bereiten ruft Setup mitten im Start. Setup laesst die Sperre dann gelten, weil der Starter es selbst rief. Von jemand anderem gerufen, wartet es nicht und sagt, warum"""
+        orte = self.lage.orte
+        kind = ('import pathlib, sys, types\nsys.path.insert(0, %r)\nimport einrichten\ntry:\n    with einrichten.allein(types.SimpleNamespace(heim=pathlib.Path(%r), pfade={})): print("in")\n'
+                'except einrichten.Abbruch as e: print(e)' % (str(lauf.EINRICHTEN.parent), str(orte.ordner)))
+        ruft = lambda: sp.run([sys.executable, '-I', '-B', '-c', kind], capture_output=True, text=True, timeout=30)
+        with lauf.allein(orte):
+            r = ruft()
+            self.assertEqual((r.stdout, r.stderr), ('in\n', ''))
+        haelt = 'import fcntl, sys\nf = open(%r, "rb"); fcntl.flock(f, fcntl.LOCK_EX); print("has it", flush=True); sys.stdin.read()' % str(orte.ordner/'starter.lock')
+        with sp.Popen([sys.executable, '-I', '-B', '-c', haelt], stdin=sp.PIPE, stdout=sp.PIPE, text=True) as fremd:
+            self.assertEqual(fremd.stdout.readline(), 'has it\n')
+            self.assertEqual(ruft().stdout, 'The game is running. Please quit it first.\n')
+            fremd.stdin.close()
+
     def test_die_grenze_steht_in_der_uebersicht(self):
         """Nur wenn sie eine andere ist als die des Spiels."""
         for rate, ende in (('30', 'traffic 50 %'), ('40', 'traffic 50 %, frame limit 40 FPS'), ('60', 'traffic 50 %, frame limit 60 FPS'), ('max', 'traffic 50 %, no frame limit')):

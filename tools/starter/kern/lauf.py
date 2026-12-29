@@ -30,7 +30,7 @@ LIEGT_NOCH = 'A part of the game is still running. Please restart your Mac befor
 HALT = 15           # s nach SIGKILL. Das kann kein Prozess ablehnen: Ist er dann noch da, hält macOS ihn fest, und auf ihn wartet niemand mehr
 BELEGT = 'The game, a test, an update or the shader work is running already. Please start again when it is done.'
 EINRICHTEN = Path(__file__).resolve().parents[2]/'einrichten/einrichten.py'
-NEURAL_S = 400      # die Probe der Neural Engine hat selbst höchstens 300 s (einrichten.py, REDSTONE_PROBE_S)
+NEURAL_S = 180      # die Probe der Neural Engine hat selbst höchstens 120 s (einrichten.py, NEURAL_PROBE_S)
 
 
 def stille():
@@ -569,7 +569,7 @@ def neural_bereiten(lage, wahl, e, angaben):
     stand = lambda: neural_stand(lage.redstone, groesse, lage.geraet.get('chip'), lage.geraet.get('build'))
     wie, warum = stand()
     if wie == 'offen':
-        wache.sagen('Preparing AMD Redstone for the Neural Engine of this Mac. This takes up to a minute, once for each output …', 'step')
+        wache.sagen('Preparing AMD Redstone for the Neural Engine of this Mac, for pictures of %s. This takes up to a minute, once for each output …' % groesse.replace('x', ' × '), 'step')
         with contextlib.suppress(OSError, sp.SubprocessError):
             sp.run([sys.executable, '-I', '-B', str(EINRICHTEN), 'neural', groesse, '--json'], env=dict(os.environ, WINMAC_HYBRID_PFADE=str(lage.orte.ordner/'pfade.json')), stdin=sp.DEVNULL,
                    stdout=sp.DEVNULL, stderr=sp.DEVNULL, timeout=NEURAL_S)

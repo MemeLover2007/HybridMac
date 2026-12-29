@@ -167,7 +167,7 @@ class VonAmd(Ausgedacht):
         """Steht fuer beide Proben auf der Grafikkarte und die auf der Neural Engine"""
         t = VonAmd.jetzt
         if was == 'neural-test':
-            t.assertEqual((cmd[1], cmd[3], cmd[5:], grenze), (redstone.NEURAL_PROBE, '--size', ['--seconds', 2, '--again', '--json'], e.REDSTONE_PROBE_S))
+            t.assertEqual((cmd[1], cmd[3], cmd[5:], grenze), (redstone.NEURAL_PROBE, '--size', ['--seconds', 2, '--again', '--json'], e.NEURAL_PROBE_S))
             t.proben.append('neural '+cmd[4])
             n = [sys.executable, '-B', redstone.NEURAL]
             da = not e.sp.run([*n, '--check', cmd[2], cmd[4]]).returncode or not e.sp.run([*n, '--make', cmd[2], cmd[4]]).returncode

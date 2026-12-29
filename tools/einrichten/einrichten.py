@@ -115,6 +115,7 @@ FSR4_NEIN = 'FSR 4 does not work here: '                             # damit beg
 FSR4_MESSEN = REPO/'tools/macos/fsr4/tune.sh'                         # misst, welche unserer Wege durch FSR 4 auf diesem Chip schneller sind, etwa 5 Sekunden
 FSR4_WEGE = 'fsr4-ways.json'                                          # das Ergebnis, neben unserem Programm. Der Starter liest es (kern/messlauf.py)
 REDSTONE_PROBE_S = 300                                               # die Probe von Redstone baut ein kleines Programm, uebersetzt einmal alle Rechenschritte und rechnet ein paar Bilder
+NEURAL_PROBE_S = 120                                                 # und die der Neural Engine: 6 s auf einem M5 Pro. Auf sie wartet ein Start des Spiels (tools/starter/kern/lauf.py, neural_bereiten)
 AMD_PLATZ_GB = 0.5                                                   # so viel braucht "amd" zwischendurch, danach bleiben rund 40 MB
 
 
@@ -1303,7 +1304,7 @@ class Setup:
         def tun():
             grund = None
             try:
-                self.rufe(['/bin/sh', redstone.NEURAL_PROBE, ziel, '--size', groesse, '--seconds', 2, '--again', '--json'], self.umgebung(), 'neural-test', REDSTONE_PROBE_S)
+                self.rufe(['/bin/sh', redstone.NEURAL_PROBE, ziel, '--size', groesse, '--seconds', 2, '--again', '--json'], self.umgebung(), 'neural-test', NEURAL_PROBE_S)
             except Abbruch as e:
                 grund = e
             d, o = antwort(), redstone.neural_ort(ziel, groesse)

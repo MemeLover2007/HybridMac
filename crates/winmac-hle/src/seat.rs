@@ -59,9 +59,9 @@ impl Look {
 
 /// The longest distance from the start of a thing, and the most parts of one, that are taken for real.
 const FAR: usize = 0x1_0000;
-const PARTS: usize = 512;
+const PARTS: usize = 1024;
 /// The largest part or person that is taken for real.
-const LARGE: usize = 0x4_0000;
+const LARGE: usize = 0x10_0000;
 /// The place of a part that a thing does not have.
 const NO_PART: u16 = u16::MAX;
 /// `IMAGE_SCN_MEM_EXECUTE`.
@@ -632,7 +632,7 @@ mod tests {
             (VEHICLE + 0x11, &[9]),                                          // no vehicle
             (RIDES + 3 * 0x80 + 0x28, &[0; 8]),                              // no vehicle yet
             (RIDES + 3 * 0x80 + 0x28, &(VEHICLE + 2).to_le_bytes()),         // no pointer
-            (BASE + 0x5010, &513u32.to_le_bytes()),                          // too many parts
+            (BASE + 0x5010, &1025u32.to_le_bytes()),                         // too many parts
             (BASE + 0x5010, &1u32.to_le_bytes()),                            // too few
             (BASE + 0x5018, &0x60_0001usize.to_le_bytes()),
             (BASE + 0x5020, &[0; 8]),
@@ -677,7 +677,7 @@ mod tests {
             |s| s.everybody.clear(),
             |s| s.riding.clear(),
             |s| s.riding[1].bit = 3,
-            |s| s.riding[0].part = 512,
+            |s| s.riding[0].part = 1024,
             |s| s.handle_at = 0x1_0000,
             |s| s.sitting = 0,
             |s| s.number = 0,

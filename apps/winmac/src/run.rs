@@ -605,6 +605,8 @@ pub fn run(
     crate::hooks::first_person(image.base());
     // The driving keys by themselves (`WINMAC_SEAT`), where the title profile knows how to see who sits at the wheel.
     crate::hooks::seat(image.base(), image.info());
+    // What the title wants the triggers of a DualSense to do (`WINMAC_DUALSENSE_TRIGGERS`), where the title profile knows the way to it.
+    crate::pad_effects::install(image.base(), image.info());
     // The game's own button symbols, drawn as PlayStation's or as keys (`WINMAC_PROMPTS`), where the title profile knows the way to them.
     crate::prompts::install(image.base(), image.info());
     winmac_loader::report_crashes();

@@ -746,6 +746,23 @@ pub fn seat(profile: Option<&Profile>) -> Option<Result<sec::Seat, String>> {
     })
 }
 
+/// Where the title hands its pad the effects for the triggers (`crate::pad_effects`), as far as that can be checked without
+/// the title.
+pub fn pad_effects(profile: Option<&Profile>) -> Option<Result<sec::PadEffects, String>> {
+    from_profile(profile, "pad_effects", |p| {
+        let s = p.section::<sec::PadEffects>("pad_effects")?;
+        Some(s.and_then(|s| {
+            let k = s.kinds;
+            let mut kinds = [k.off, k.push, k.point, k.buzz, k.push_zones, k.slope, k.buzz_zones];
+            kinds.sort_unstable();
+            if s.left == s.right || kinds.windows(2).any(|two| two[0] == two[1]) {
+                return Err("two things have the same number".to_owned());
+            }
+            Ok(s)
+        }))
+    })
+}
+
 /// How the title's user interface finds its movies, from the profile's `[prompts]`.
 pub struct Prompts {
     /// Where the pointer is to the function that gives a movie's address, and the function that gives a string a text.
@@ -992,6 +1009,29 @@ aircraft = [1, 4]
         ] {
             assert!(text.contains(was), "{was}");
             assert!(seat(Some(kept(&text.replacen(was, now, 1)))).unwrap().is_err(), "{now}");
+        }
+    }
+
+    /// A made-up title's effects for the triggers. Without the section, or with something missing, nobody listens.
+    #[test]
+    fn the_effects_for_the_triggers_are_only_what_the_profile_says() {
+        let text = r#"
+format = 1
+[image]
+unverified = true
+[pad_effects]
+slot = 0x25000
+function = 0x18000
+left = 5
+right = 6
+kinds = { off = 12, push = 13, point = 14, buzz = 15, push_zones = 17, slope = 18, buzz_zones = 19 }
+"#;
+        let t = pad_effects(Some(kept(text))).unwrap().unwrap();
+        assert_eq!((t.slot, t.function, t.right, t.kinds.buzz_zones), (0x25000, 0x18000, 6, 19));
+        assert!(pad_effects(Some(kept("format = 1\n[image]\nunverified = true\n"))).is_none());
+        for (was, now) in [("right = 6\n", ""), ("right = 6", "right = 5"), ("slope = 18", "slope = 13"), ("slope = 18", "slope = 18, more = 1")] {
+            assert!(text.contains(was), "{was}");
+            assert!(pad_effects(Some(kept(&text.replacen(was, now, 1)))).unwrap().is_err(), "{now}");
         }
     }
 

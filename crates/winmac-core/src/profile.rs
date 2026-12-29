@@ -83,6 +83,7 @@ pub const SECTIONS: &[&str] = &[
     "first_person",
     "map_budget",
     "mips",
+    "pad_effects",
     "pager",
     "probe_guard",
     "prompts",

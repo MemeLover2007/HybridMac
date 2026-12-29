@@ -536,6 +536,33 @@ pub struct Seat {
     pub aircraft: Vec<u32>,
 }
 
+/// `[pad_effects]` (`WINMAC_DUALSENSE_TRIGGERS`, `apps/winmac` `pad_effects.rs`): where the title hands its pad the effects
+/// it has for the pad's parts, those for the triggers too. Checked when it is placed, as `[seat]` is.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PadEffects {
+    /// The pointer to the function that takes them, in the title's fixed data, and that function (detoured).
+    pub slot: u32,
+    pub function: u32,
+    /// The numbers of the left and the right trigger among the parts of a pad.
+    pub left: u32,
+    pub right: u32,
+    pub kinds: EffectKinds,
+}
+
+/// The numbers of the kinds of effects (`winmac_hle::modules::gameinput::triggers::Sort` says what each is).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EffectKinds {
+    pub off: u32,
+    pub push: u32,
+    pub point: u32,
+    pub buzz: u32,
+    pub push_zones: u32,
+    pub slope: u32,
+    pub buzz_zones: u32,
+}
+
 /// One kind of thing in the title's world, and where the pointers and numbers of its tables are (`winmac_hle::seat`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

@@ -12,6 +12,11 @@
 // the GPU for the picture's, and the next picture's would wait on the GPU for that one: just what handoff-gate.h did away with, since now and then queues that wait for one another did not come
 // loose again, and the picture stood for four seconds. And after an order with the scaler in it that was lost, or never handed over, the next one would wait for a word that nobody says.
 //
+// One wait of that kind is left, and it cannot be taken out from here. The network in the middle of the scaler runs on the Neural Engine: the picture's order tells it to begin and then waits on the GPU until it
+// has said that it is done, in every picture and on every chip (read in macOS 27.2; every run of mfx-direct-chip.sh asked for the Neural Engine). If that word stays away, a queue of Metal 4 goes on after four
+// seconds, and nobody reports an error. And an order that is lost ahead of the network never tells it to begin, so what the next picture asks of the Neural Engine may wait behind that. I have not seen either
+// happen. Should it, this way ends: with the first order that took two seconds (mfx_direct_stood), and with an M1 to M4 with the first one that was lost (mfx_direct_most).
+//
 // An M1 to M4 has never run it, so there the scaler works as before until somebody asks for this way ("Experimental faster MetalFX" in the window). The starter sets that for each chip (KARTE in
 // tools/starter/kern/umgebung.py), and without the starter the bridge does the same by itself.
 #include "mfx-kind.h"
@@ -32,7 +37,7 @@ static int mfx_direct_now(const struct mfx_direct *d, int can, uint64_t now)
 }
 // An order with the scaler in it had an error, whoever made it. At first the scaler only begins without a past (erh_failed). At the third such error, each less than two minutes after the one before, it is an
 // order of its own again until the game ends, as FSR 4 is given up then: on a Mac where this kind failed every picture would be lost, and soon the game, although the older kind works there.
-// `most`: 3, or 1 without WINMAC_M4_ERHOLUNG. Called on whatever thread macOS reports the order.
+// `most`: how many it may be (mfx_direct_most). Called on whatever thread macOS reports the order.
 static _Atomic int mfx_direct_errors, mfx_direct_given_up;
 static _Atomic uint64_t mfx_direct_error_at;
 static void mfx_direct_failed(int most, uint64_t now)
@@ -41,6 +46,15 @@ static void mfx_direct_failed(int most, uint64_t now)
     const int n = atomic_fetch_add(&mfx_direct_errors, 1) + 1;
     if (n >= most && !atomic_exchange(&mfx_direct_given_up, 1))
         fprintf(stderr, "winmac_metal: WINMAC_METALFX_DIRECT: off until the game ends, the GPU had an error with the upscaler inside the picture's own order (%d)\n", n);
+}
+// 3, but 1 without WINMAC_M4_ERHOLUNG (`again`), and 1 with an M1 to M4: there nobody has seen what the Neural Engine does behind a lost order, and an M3 or M4 loses more of them.
+static int mfx_direct_most(int again, int family) { return again && family >= 1010 ? 3 : 1; }
+// An order with the scaler in it is done, without an error, and the GPU was at it for `ms`. Two seconds are no work: it stood there. Once is enough, for the next picture may stand just as long, and the way before
+// this one costs some speed and nothing else.
+static void mfx_direct_stood(double ms)
+{
+    if (ms >= 2000 && !atomic_exchange(&mfx_direct_given_up, 1))
+        fprintf(stderr, "winmac_metal: WINMAC_METALFX_DIRECT: off until the game ends, the GPU stood for %.1f s in an order with the upscaler inside\n", ms / 1000);
 }
 
 #ifdef __OBJC__

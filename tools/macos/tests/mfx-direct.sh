@@ -83,7 +83,7 @@ C
 #define WINMAC_HAVE_FSR4
 #define ERH_FSR4_ERRORS 3
 static _Atomic int fsr4_failed;
-static int again;
+static int again, gpu_family = 1010;
 static u64 clock_ns;
 static int erh_on(void) { return again; }
 static u64 now_ns(void) { return clock_ns; }
@@ -101,9 +101,16 @@ C
     sed -n '/^            if (erh_on()) erh_failed(/,/^            if (had_fsr4 == 2) /p' tools/macos/metal-bridge.sh
     cat <<'C'
 }
+// An order came back. `timed`: without an error, and the GPU was at it for `raw_ms`
+static void ended(int had_fsr4, int timed, double raw_ms)
+{
+C
+    sed -n '/^        if (timed && had_fsr4 == 2) mfx_direct_stood(/p' tools/macos/metal-bridge.sh
+    cat <<'C'
+}
 // Which kind is made. `gives_new`: the class of what macOS gives for Metal 4 (0: nothing), `gives_old`: whether it gives one of the older kind.
 static const char *gives_new, *mfx_direct_other;
-static int gives_old, refused_before, mfx_direct_compiler, mfx_direct_refused, gpu_family = 1010;
+static int gives_old, refused_before, mfx_direct_compiler, mfx_direct_refused;
 #define nil 0
 #define fprintf(to, ...) snprintf(wrote, sizeof wrote, __VA_ARGS__)
 static const char *newer(void) { assert(mfx_direct_compiler); return gives_new; }
@@ -194,6 +201,23 @@ int main(int argc, char **argv)
     FAILS(0, 20000, ""); FAILS(1, 20000, ""); assert(fsr4_failed && !wrote[0] && mfx_direct_on());
     fsr4_failed = 0;
     FAILS(2, 20000, ""); assert(!fsr4_failed && wrote[0] && !mfx_direct_on());
+    // With an M1 to M4 the first lost order with the scaler in it is one too many. The others are not its own.
+    again = 1;
+    for (gpu_family = 1007; gpu_family <= 1011; gpu_family++) {
+        mfx_direct_given_up = mfx_direct_errors = 0;
+        FAILS(0, 30000, "error "); FAILS(1, 30000, "error-fsr4 "); assert(!wrote[0] && mfx_direct_on());
+        FAILS(2, 30001, "error "); assert(!mfx_direct_on() == (gpu_family < 1010));
+    }
+    gpu_family = 1010;
+    // The GPU stands in an order with the scaler in it and goes on after four seconds, and there is no error: once is enough, on every chip.
+    mfx_direct_given_up = mfx_direct_errors = 0;
+    wrote[0] = 0;
+    ended(2, 1, 1999); ended(0, 1, 4001.5); ended(1, 1, 4001.5); ended(2, 0, 4001.5);
+    assert(!wrote[0] && mfx_direct_on());
+    ended(2, 1, 4001.5);
+    assert(strstr(wrote, "off until the game ends, the GPU stood for 4.0 s") && !mfx_direct_on() && strstr(wrote, "an order of its own"));
+    wrote[0] = 0;
+    ended(2, 1, 4001.5); assert(!wrote[0] && !mfx_direct_on());
     struct mfx_temporal_key k;
     const char *const v4 = "_M4FXTemporalScalingEffectV4", *const bbr = "_M4FXTemporalScalingEffectBBR", *const next = "_M4FXTemporalScalingEffectV5";      // two of macOS 27, and one nobody knows
     #define TOLD(word) (mfx_direct_refused && strstr(wrote, word))
@@ -210,7 +234,7 @@ int main(int argc, char **argv)
 }
 C
 } > "$lines"
-[ "$(grep -c 'mfx_direct_encode(mfx_temporal, m4_cb, m4_fence);' "$lines")" = 1 ] && [ "$(grep -c '^#define NQ_TEILEN() do {' "$lines")" = 1 ] && [ "$(grep -c 'newer()' "$lines")" = 1 ] && [ "$(grep -c 'older() *;\|older();' "$lines")" = 1 ] || { echo "mfx-direct.sh: the bridge's lines are not where they were"; exit 1; }
+[ "$(grep -c 'mfx_direct_encode(mfx_temporal, m4_cb, m4_fence);' "$lines")" = 1 ] && [ "$(grep -c '^#define NQ_TEILEN() do {' "$lines")" = 1 ] && [ "$(grep -c 'mfx_direct_stood(raw_ms);' "$lines")" = 1 ] && [ "$(grep -c 'newer()' "$lines")" = 1 ] && [ "$(grep -c 'older() *;\|older();' "$lines")" = 1 ] || { echo "mfx-direct.sh: the bridge's lines are not where they were"; exit 1; }
 clang -std=gnu11 -Wall -Werror -Wno-unused-variable -Wno-unused-function -I. -x c -o "$check" "$lines"
 "$check"
 # On which chip: by itself from the M5 on (family 1010). An M1 to M4, or a chip nobody could name, has it only when it is asked for.

@@ -15403,7 +15403,7 @@ static void m4_commit_cb(id<MTL4CommandAllocator> al, id<MTL4CommandBuffer> cb, 
 #ifdef WINMAC_HAVE_FSR4
             else if (had_fsr4 == 1) atomic_store(&fsr4_failed, 1);
 #endif
-            if (had_fsr4 == 2) mfx_direct_failed(erh_on() ? ERH_FSR4_ERRORS : 1, now_ns());
+            if (had_fsr4 == 2) mfx_direct_failed(mfx_direct_most(erh_on(), gpu_family), now_ns());
             if (error_word) atomic_fetch_add(error_word, 1);
             static _Atomic u64 m4_err_said;
             if (is_err && atomic_fetch_add(&m4_err_said, 1) < 10) {
@@ -15415,6 +15415,7 @@ static void m4_commit_cb(id<MTL4CommandAllocator> al, id<MTL4CommandBuffer> cb, 
         aw_ende(nq_block != 0, aw_nr, end);
         double raw_ms = (start > 0.0 && end > start && (end - start) < 60.0) ? (end - start) * 1000.0 : 0.0;
         BOOL timed = !is_err && raw_ms > 0.0;
+        if (timed && had_fsr4 == 2) mfx_direct_stood(raw_ms);
         BOOL is_slow = (is_err || (timed && raw_ms >= pt_langsam_ms(prof_slot)));
         if (nq_block) {                             // runs beside the main queue: not part of its time
             if (timed) atomic_fetch_add(&nq_ns, (u64)((end - start) * 1e9));

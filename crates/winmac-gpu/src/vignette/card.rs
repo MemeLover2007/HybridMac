@@ -7,9 +7,10 @@ use std::sync::{Arc, Mutex};
 
 use super::chip::{ENTRY_BYTES, Entry, Handle, Held, Ours, Stream, Use, make_again, pin, read_into};
 use super::{
-    ADDRESS, ADDRESS_AT, COLOUR, COLOUR_BYTES, LOOKED, MEMORY, OWN_AT, PLACE, PLACES, Place, Step, ahead, behind, copied, made, places, said, share, tell,
+    ADDRESS, ADDRESS_AT, COLOUR, COLOUR_BYTES, ENDED, LOOKED, MEMORY, OWN_AT, PLACE, PLACES, Place, Step, WATCHED, ahead, behind, copied, made, places, said,
+    share, tell,
 };
-use crate::lent::Lent;
+use crate::lent::{Lent, REMEMBERED};
 
 const _: () = assert!(std::mem::offset_of!(Entry, gpu) as u64 == ADDRESS_AT && size_of::<u64>() as u64 == ADDRESS);
 
@@ -46,6 +47,8 @@ impl State {
     fn mended(&mut self, errors: u64) -> bool {
         if let Some((at_once, slots)) = self.lent.stop(errors) {
             if at_once {
+                ENDED.store(true, Ordering::Relaxed);
+                WATCHED.store(REMEMBERED as u32, Ordering::Relaxed);
                 tracing::warn!("after an error of the graphics chip the vignette is as the game draws it, until the next start");
             }
             make_again(&slots);
@@ -56,6 +59,13 @@ impl State {
 
 static STATE: Mutex<State> = Mutex::new(State::new());
 
+/// A draw of theirs that gets no copy, because all of the vignette is wanted again: one of the lists that had one may still be on its way.
+pub(crate) fn look_after(errors: u64) {
+    let mut state = STATE.lock().unwrap_or_else(|e| e.into_inner());
+    WATCHED.store(WATCHED.load(Ordering::Relaxed).saturating_sub(1), Ordering::Relaxed);
+    state.mended(errors);
+}
+
 /// The memory for the copies, for a program whose block is named by `slot` of the heap at `heap`; none: it is left as the title does it.
 fn copies(errors: u64, heap: usize, slot: u32) -> Option<Arc<Copies>> {
     let mut state = STATE.lock().unwrap_or_else(|e| e.into_inner());
@@ -65,6 +75,7 @@ fn copies(errors: u64, heap: usize, slot: u32) -> Option<Arc<Copies>> {
     let copies = state.copies.get_or_insert_with(|| Copies::new().map(Arc::new)).clone();
     if copies.is_some() {
         state.lent.remember(heap, slot);
+        WATCHED.store(REMEMBERED as u32, Ordering::Relaxed);
     } else {
         said("there was no memory for it");
     }
@@ -179,4 +190,6 @@ impl Less {
 #[cfg(all(test, not(windows)))]
 pub(super) fn begin_again() {
     *STATE.lock().unwrap_or_else(|e| e.into_inner()) = State::new();
+    ENDED.store(false, Ordering::Relaxed);
+    WATCHED.store(0, Ordering::Relaxed);
 }

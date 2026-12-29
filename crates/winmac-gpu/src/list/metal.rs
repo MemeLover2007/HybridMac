@@ -3145,7 +3145,7 @@ impl Recording {
             self.part_pass();
         }
         // (Right ahead of the pass: whatever ends one ahead of it would put back what this lends.)
-        if !crate::vignette::whole() && crate::pipeline::screen_part(self.pipeline as This) == crate::screen_effects::Part::Corners {
+        if crate::vignette::wanted() && crate::pipeline::screen_part(self.pipeline as This) == crate::screen_effects::Part::Corners {
             self.vignette();
         }
         if !self.pass() {
@@ -5838,8 +5838,11 @@ impl Recording {
     #[inline(never)]
     fn vignette(&mut self) {
         use crate::descriptor::View;
-        use crate::vignette::{BLOCK, TABLE, less, said};
+        use crate::vignette::{BLOCK, TABLE, less, look_after, said, whole};
         let Some(m) = crate::metal::metal() else { return };
+        if whole() {
+            return look_after(m.errors());
+        }
         let found = || {
             let (start, end, step, heap) = self.heap_spans[0]?;
             let &Root::Table(table) = self.roots[0].get(TABLE)? else { return None };

@@ -106,7 +106,7 @@ pub(super) fn make_again(slots: &[(usize, u32)]) {
 }
 
 mod tests {
-    use super::super::card::{Back, Colour, begin_again, less};
+    use super::super::card::{Back, Colour, begin_again, less, look_after};
     use super::super::*;
     use super::*;
     use crate::lent::REMEMBERED;
@@ -292,26 +292,64 @@ mod tests {
     }
 
     /// The entries that may have been left with our address are made again at once, and once more when the lists that were on their way are
-    /// through.
+    /// through. Also if the slider has gone back to all of it since.
     #[test]
-    fn after_an_error_the_entries_are_made_again_twice() {
+    fn after_an_error_the_entries_are_made_again_twice_whatever_the_slider_does() {
+        let _alone = alone();
+        for back_to_all in [false, true] {
+            begin_again();
+            MADE_AGAIN.take();
+            ask(Some(0.4));
+            let title = Title::new();
+            assert!(!ended() && less(3, HEAP, SLOT, title.block(), LONG).is_some(), "errors from before do not count");
+            assert!(less(3, HEAP, SLOT + 1, title.block(), LONG).is_some());
+            if back_to_all {
+                ask(Some(1.0));
+            }
+            let mut asks = 0;
+            let mut draw = |errors: u64| {
+                asks += 1;
+                if !whole() {
+                    assert!(less(errors, HEAP, SLOT + 2, title.block(), LONG).is_none(), "none gets a copy any more");
+                } else if wanted() {
+                    look_after(errors);
+                }
+            };
+            draw(4);
+            let slots = vec![(HEAP, SLOT), (HEAP, SLOT + 1)];
+            assert_eq!(MADE_AGAIN.with_borrow(Vec::clone), [slots.clone()], "at once");
+            assert!(ended());
+            (1..REMEMBERED).for_each(|_| draw(4));
+            assert_eq!(MADE_AGAIN.with_borrow(Vec::len), 1);
+            draw(4);
+            assert_eq!(MADE_AGAIN.with_borrow(Vec::clone), [slots.clone(), slots], "once more");
+            (0..1000).for_each(|_| draw(9));
+            assert_eq!((MADE_AGAIN.with_borrow(Vec::len), asks), (2, 1001 + REMEMBERED), "and that was it");
+            assert_eq!(wanted(), !back_to_all);
+        }
+        begin_again();
+        ask(None);
+    }
+
+    /// With all of the vignette no draw is looked at, but for a while after one that had less of it.
+    #[test]
+    fn with_all_of_it_a_draw_is_only_looked_at_while_lists_from_before_are_on_their_way() {
         let _alone = alone();
         begin_again();
-        MADE_AGAIN.take();
+        ask(Some(1.0));
+        assert!(!wanted());
         ask(Some(0.4));
+        assert!(wanted());
         let title = Title::new();
-        assert!(less(3, HEAP, SLOT, title.block(), LONG).is_some(), "errors from before do not count");
-        assert!(less(3, HEAP, SLOT + 1, title.block(), LONG).is_some());
-        let draw = |errors: u64| assert!(less(errors, HEAP, SLOT + 2, title.block(), LONG).is_none(), "none gets a copy any more");
-        draw(4);
-        let slots = vec![(HEAP, SLOT), (HEAP, SLOT + 1)];
-        assert_eq!(MADE_AGAIN.with_borrow(Vec::clone), [slots.clone()], "at once");
-        (1..REMEMBERED).for_each(|_| draw(4));
-        assert_eq!(MADE_AGAIN.with_borrow(Vec::len), 1);
-        draw(4);
-        assert_eq!(MADE_AGAIN.with_borrow(Vec::clone), [slots.clone(), slots], "once more");
-        (0..1000).for_each(|_| draw(9));
-        assert_eq!(MADE_AGAIN.with_borrow(Vec::len), 2, "and that was it");
+        drop(title.draws());
+        ask(Some(1.0));
+        for draw in 0..REMEMBERED {
+            assert!(wanted(), "{draw}");
+            look_after(0);
+        }
+        assert!(!wanted());
+        look_after(0);
+        assert!(!wanted());
         ask(None);
     }
 }

@@ -28,7 +28,8 @@
 //! title wants to say. The bars and fades of a cutscene and the ring of a scope are drawn by others.
 //!
 //! What does not fit (other programs, no block where it is looked for, no memory) is left as the title does it, and the log says so once.
-//! After an error of the graphics chip it stays off ([`crate::lent`]).
+//! After an error of the graphics chip it stays off ([`crate::lent`]). For that it is looked at some more draws after the last one that had
+//! a copy ([`wanted`]): one of the lists on their way may still have the error.
 
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Mutex, OnceLock};
@@ -49,7 +50,7 @@ mod chip;
 #[cfg(any(windows, test))]
 mod card;
 #[cfg(windows)]
-pub(crate) use card::{Back, Colour, less};
+pub(crate) use card::{Back, Colour, less, look_after};
 
 pub(crate) const NAME: &str = "WINMAC_VIGNETTE";
 /// The log target: a filter that shows the Metal backend's lines, as the starter's does, shows these.
@@ -80,6 +81,10 @@ static ASKED: AtomicU32 = AtomicU32::new(NOT_ASKED);
 const NOT_ASKED: u32 = u32::MAX;
 /// Whether this version of the title has a program that is known here.
 static FOUND: AtomicBool = AtomicBool::new(false);
+/// Whether an error of the graphics chip ended it.
+static ENDED: AtomicBool = AtomicBool::new(false);
+/// At how many more draws it is looked whether the graphics chip had an error, once none gets a copy any more.
+static WATCHED: AtomicU32 = AtomicU32::new(0);
 
 /// The share a value of the environment asks for; none: it is no share.
 fn share_by(value: &str) -> Option<f32> {
@@ -137,10 +142,21 @@ pub fn known() -> bool {
     FOUND.load(Ordering::Relaxed)
 }
 
+/// Whether an error of the graphics chip ended it: then it is as the title does it until the next start, whatever is asked for.
+pub fn ended() -> bool {
+    ENDED.load(Ordering::Relaxed)
+}
+
 /// Whether it is as the title does it: then nothing is recorded for it.
 #[inline]
 pub(crate) fn whole() -> bool {
     SHARE.load(Ordering::Relaxed) == ALL
+}
+
+/// Whether a draw of the [`PROGRAMS`] is looked at at all. Not if there was never less of it than the title has.
+#[inline]
+pub(crate) fn wanted() -> bool {
+    !whole() || WATCHED.load(Ordering::Relaxed) != 0
 }
 
 /// A pipeline with one of the [`PROGRAMS`] was made.
@@ -510,7 +526,7 @@ mod tests {
 
         // Nothing comes between it and the pass, and with all of the vignette nothing of it is asked.
         in_order("fn bind_draw_rects(", &["self.keep_world(); }", "self.part_pass(); }", concat!(
-            "if !crate::vignette::whole() && crate::pipeline::screen_part(self.pipeline as This) == crate::screen_effects::Part::Corners { self.vignette(); } ",
+            "if crate::vignette::wanted() && crate::pipeline::screen_part(self.pipeline as This) == crate::screen_effects::Part::Corners { self.vignette(); } ",
             "if !self.pass() { self.put_back(); self.stage_args = stages; return None; }",
         )]);
         once("self.vignette();");
@@ -521,6 +537,7 @@ mod tests {
         once("self.pass = ");
         once("self.lent = ");
         in_order("fn vignette(", &[
+            "if whole() { return look_after(m.errors()); }",
             "if self.lent.as_ref().is_some_and(|lent| lent.serves(heap.handle(), slot, block)) && self.pass == Some(self.pass_key()) { return; }",
             "let Some(less) = less(m.errors(), std::ptr::from_ref(heap) as usize, slot, block, len) else { return };",
             "self.translate_cached(block, less.bytes).filter(|p| p.left as u64 >= less.bytes)",

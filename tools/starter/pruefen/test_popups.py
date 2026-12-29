@@ -466,6 +466,26 @@ class ZweiAmTag(unittest.TestCase):
         popups.heute_gefragt(orte).write_bytes(b'\xff\xfe')
         self.assertEqual(popups.heute(orte), [])
 
+    def test_wenn_sich_nichts_merken_laesst(self):
+        """Eine volle Platte oder ein Ordner, der nur lesbar ist: Das Fenster kommt beim naechsten Oeffnen noch einmal, und mehr geschieht nicht. Mit einem Fehler wuerde die App sagen, sie
+        koenne die Einstellungen nicht lesen. Eine Wahl, die niemand behalten kann, ist einer"""
+        wer, wahl = ('M4 Max', 40, 48), self.d/'auswahl.json'
+        self.addCleanup(self.d.chmod, 0o700)
+        for gespeichert in (json.dumps(dict(o.STANDARD, output='1440p')), None):
+            if gespeichert:
+                wahl.write_text(gespeichert)
+            self.d.chmod(0o500)
+            vorher = zustand(self.mac(*wer))
+            for kennung in ('aspect', 'redstone', 'm5_shaders', popups.STATT+'missing', popups.AUSSETZER, 'better-standard', popups.LANG+'x'):
+                z = zustand(self.mac(*wer), '--popup', kennung, '--button', 'no')
+                self.assertEqual((z['wish'], [f['id'] for f in z['popups']]), (vorher['wish'], ['aspect', 'redstone', 'm5_shaders']), kennung)
+            for kennung, knopf_ in (('aspect', '16x10'), ('aspect', '16x9'), ('m5_shaders', 'on')):
+                with self.assertRaises(PermissionError):
+                    zustand(self.mac(*wer), '--popup', kennung, '--button', knopf_)
+            self.assertEqual((sorted(p.name for p in self.d.iterdir()), wahl.read_text() if gespeichert else None), (['auswahl.json']*bool(gespeichert)+['nur-lokal'], gespeichert))
+            self.d.chmod(0o700)
+            wahl.unlink(missing_ok=True)
+
     def test_das_format_bleibt(self):
         """Weder "Use them" noch ein anderes Profil noch der Knopf fuer M3 und M4 aendert das Bildformat"""
         with mock.patch.object(popups, 'JE_TAG', 99), mock.patch.object(Lage, '_fsr4', return_value=('', False)):

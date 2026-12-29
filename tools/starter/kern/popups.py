@@ -76,10 +76,6 @@ def format_gefragt(orte):
     return orte.ordner/'bildformat-gefragt'
 
 
-def format_merken(orte, form):
-    format_gefragt(orte).write_text(form, encoding='utf-8')
-
-
 def gewaehltes_format(orte):
     """Was gilt, solange auswahl.json das Bildformat nicht nennt. Wer neu ist, hat dort noch gar nichts, und so bleibt es nach diesem Fenster: Setup holt FSR 4 oft erst danach, und dann
     soll gelten, was damit empfohlen ist. Und eine Fassung von frueher laesst es weg, sobald sie dort etwas speichert ("Go back")"""

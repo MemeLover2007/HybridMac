@@ -86,7 +86,7 @@ def auswahl_merken(lage, wunsch):
     if wunsch['frame_generation'] == 'redstone':
         popups.redstone_gezeigt(lage.orte).touch()
     if lage.format_gewaehlt or not o.normal(wunsch):
-        popups.format_merken(lage.orte, wunsch['aspect'])
+        umstieg.steht(popups.format_gefragt(lage.orte), wunsch['aspect'])
     return wunsch
 
 
@@ -250,19 +250,22 @@ def lage_zeigen(args):
         popups.selbst_gewaehlt(lage, vorher, wunsch)
         if klar.get('controller') == 'keyboard':        # im Fenster ausgewaehlt: Es zeigt die Tasten in diesem Augenblick. Ein Profilwechsel zeigt nichts
             tasten.gezeigt(lage.orte).touch()
+    # Laesst sich eine Antwort nicht merken (Platte voll, Ordner nur lesbar), kommt das Fenster beim naechsten Oeffnen noch einmal, und mehr geschieht nicht
     if args.popup == 'm5_shaders':
-        popups.gefragt(lage.orte).touch()
+        umstieg.steht(popups.gefragt(lage.orte))
     if args.popup == 'redstone':        # bei beiden Knoepfen: Danach steht er noch unter der Option
-        popups.redstone_gezeigt(lage.orte).touch()
+        umstieg.steht(popups.redstone_gezeigt(lage.orte))
         if profile.mit_fsr4(lage)[0]:
             popups.bessere_merken(lage.orte, popups.BESSER_FSR4)        # auch dieses bot FSR 4 an
     if (args.popup or '').startswith(popups.STATT):
         popups.dazu_merken(popups.statt_gesagt(lage.orte), args.popup)
-        popups.redstone_gezeigt(lage.orte).touch()          # wer es gewaehlt hat, kennt es
+        umstieg.steht(popups.redstone_gezeigt(lage.orte))          # wer es gewaehlt hat, kennt es
     if args.popup:
         popups.heute_merken(lage.orte, args.popup)
-    if args.popup == popups.BILDWAHL and (neu or not knopf):       # auch wer es wegklickt: Dann bleibt 16:9, und niemand fragt noch einmal
-        popups.format_merken(lage.orte, knopf.get('aspect', ''))
+    if neu and knopf:
+        popups.format_gefragt(lage.orte).write_text(knopf['aspect'], encoding='utf-8')          # eine Wahl, die sich nicht merken laesst, ist ein Fehler, genau wie in auswahl_merken
+    elif args.popup == popups.BILDWAHL and not knopf:       # auch wer es wegklickt: Dann bleibt 16:9, und niemand fragt noch einmal
+        umstieg.steht(popups.format_gefragt(lage.orte))
     if (args.popup or '').startswith(popups.NATIVE):        # auch hier: Solange es Pflicht ist, steht es danach beim grossen Knopf
         popups.native_merken(lage.orte, args.popup)
     if (args.popup or '').startswith(popups.BESSER):

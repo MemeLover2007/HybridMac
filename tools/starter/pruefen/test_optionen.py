@@ -2539,6 +2539,8 @@ class Werkstatt(unittest.TestCase):
                                      [('off', zeigt['fsr4']['value'] == 'off', 'Experimental faster MetalFX')]*da, (name, fsr4))
                     aus, an = (u.bauen(o.angepasst(dict(o.STANDARD, fsr4=fsr4, metalfx_direct=x), lage)[0], lage)[0] for x in ('off', 'on'))
                     self.assertEqual({n: (aus.get(n), an.get(n)) for n in {*aus, *an} if aus.get(n) != an.get(n)}, {'WINMAC_METALFX_DIRECT': ('0', '1')} if da else {}, (name, fsr4))
+                    # Ohne die Regeln davor, die ohne die Dateien FSR 4 ausschalten und auf anderen Chips diese Option: Mit FSR 4 steht es fuer F10 schon da, und ein Chip, den niemand kennt, bekommt es nie
+                    self.assertEqual(u.bauen(dict(o.STANDARD, fsr4=fsr4, metalfx_direct='on'), lage)[0].get('WINMAC_METALFX_DIRECT'), '1' if da or (familie or 0) >= M5 else None, (name, fsr4))
                 (Path(d)/'auswahl.json').write_text(json.dumps(dict(o.STANDARD, metalfx_direct='on', traffic=1.0)))
                 gelesen = starter.auswahl_lesen(lage)
                 self.assertEqual((gelesen['metalfx_direct'], gelesen['traffic']), ('on' if da else 'off', 1.0), name)

@@ -4,7 +4,7 @@
 set -eu
 root="$(cd "$(dirname "$0")/../../.." && pwd)"
 tmp="$(mktemp -d "${TMPDIR:-/tmp}/winmac-mouse.XXXXXX")"
-trap 'rm -f "$tmp/check.m" "$tmp/check"; rmdir "$tmp"' EXIT
+trap 'rm -f "$tmp/check.m" "$tmp/check" "$tmp/said"; rmdir "$tmp"' EXIT
 
 {
     cat <<'OBJC'
@@ -304,7 +304,9 @@ OBJC
 } > "$tmp/check.m"
 
 /usr/bin/clang -fobjc-arc -Wall -Wextra -Werror -framework AppKit "$tmp/check.m" -o "$tmp/check"
-"$tmp/check"
+"$tmp/check" 2> "$tmp/said" || { cat "$tmp/said" >&2; exit 1; }
+# However much Steam makes, the log has one line about it.
+[ "$(grep -c 'Steam makes a mouse and keys' "$tmp/said")" = 1 ]
 # "Mouse beside the controller" off: the title gets nothing of it (gameinput.rs), but the pointer goes and comes back as ever.
 WINMAC_MOUSE_PAD=pointer "$tmp/check"
 # What Steam makes of a controller counts again.

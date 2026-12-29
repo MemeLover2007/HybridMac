@@ -412,9 +412,47 @@ mod tests {
         controls::set(Control::MouseAim, Some(0.25));
         assert_eq!((controls::mouse_updown(0.75), controls::mouse_aim(0.5)), (1.25, 0.25));
         assert_eq!(gain_now(1.0, true), [0.10 * 0.25, 0.10 * 0.25 * 1.25 / 0.6]);
+        // Its rows: each sets its own share, and every choice counts as it says.
+        use crate::settings::options::{Page, SETTINGS, Target};
+        for (key, least, most) in [("mouse_updown", 0.5, 2.0), ("mouse_aim", 0.25, 1.5)] {
+            let row = SETTINGS.iter().find(|s| s.key == key).unwrap();
+            let Target::Control(control) = row.target else { panic!("{key}") };
+            assert_eq!((row.page, row.choices[0].value, row.choices.last().unwrap().value), (Page::Controls, least, most), "{key}");
+            for choice in row.choices {
+                controls::set(Control::MouseUpDown, None);
+                controls::set(Control::MouseAim, None);
+                controls::set(control, Some(choice.value));
+                let is = if key == "mouse_updown" { [choice.value, 9.0] } else { [9.0, choice.value] };
+                assert_eq!([controls::mouse_updown(9.0), controls::mouse_aim(9.0)], is, "{key} {}", choice.text);
+            }
+        }
         controls::set(Control::MouseUpDown, None);
         controls::set(Control::MouseAim, None);
         assert_eq!(gain_now(1.0, true), gain(1.0, 1.0, 1.0, true));
+    }
+
+    /// The switches by their names, each time in a process of its own, for they are read once. Where the shares do nothing
+    /// the page says so.
+    #[test]
+    fn the_switches_do_what_their_names_say() {
+        use crate::modules::clock_start::tests::{again, in_child};
+        use crate::settings::options::Control;
+        let set = |name: &str| std::env::var_os(name).is_some();
+        if !in_child() {
+            let name = "gameinput::look::tests::the_switches_do_what_their_names_say";
+            again(name, &[("WINMAC_MOUSE_UPDOWN", "0.75"), ("WINMAC_MOUSE_AIM", "0.3")]);
+            again(name, &[("WINMAC_MOUSE_CURVE", "0")]);
+            return again(name, &[("WINMAC_MOUSE_DEADZONE", "0.1")]);
+        }
+        let [updown, aim] = if set("WINMAC_MOUSE_AIM") { [0.75, 0.3] } else { [1.0, 1.0] };
+        assert_eq!(gain_now(2.0, true), gain(2.0, updown, aim, true));
+        assert_eq!(gain_now(2.0, false), gain(2.0, updown, 1.0, false));
+        let is = !set("WINMAC_MOUSE_CURVE") && !set("WINMAC_MOUSE_DEADZONE");
+        assert_eq!(Turn::default().step(&mut MouseSpeed::default(), 8_000, [5.0, 0.0], 33_333, 1.0).is_some(), is);
+        for control in [Control::MouseUpDown, Control::MouseAim] {
+            assert_eq!(controls::status(control).is_empty(), is, "{control:?}");
+        }
+        assert!(controls::status(Control::MouseSpeed).is_empty());
     }
 
     /// On the title's map the mouse is no camera, and nothing of the way before is left when it is one again.
@@ -426,8 +464,9 @@ mod tests {
             now += 8_000;
             turn.step(speed, now, [x, 0.0], 33_333, 1.0)
         };
+        // So quick that the rest waits whatever another test sets on the page meanwhile.
         for _ in 0..40 {
-            assert!(step(&mut turn, &mut speed, 40.0).unwrap().0 > 0.2);
+            assert!(step(&mut turn, &mut speed, 400.0).unwrap().0 > 0.2);
         }
         assert!(turn.open[0] > 100.0);
         turn.at.map = true;
@@ -436,7 +475,7 @@ mod tests {
         turn.at = At { aims: true, map: false };
         // The mouse was given back and comes anew.
         for _ in 0..40 {
-            step(&mut turn, &mut speed, 40.0);
+            step(&mut turn, &mut speed, 400.0);
         }
         assert!(turn.open[0] > 100.0);
         speed = MouseSpeed::default();

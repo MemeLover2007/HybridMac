@@ -221,7 +221,8 @@ mod tests {
         assert_eq!(desk.holds(2, at(0.0, 0.0), &[], UP_KEY), [false; 2]);
         // A press that is over before that is not lost.
         assert_eq!(desk.holds(1, at(0.0, 0.0), &[UP_KEY], UP_KEY), [false]);
-        assert_eq!(desk.holds(6, at(0.0, 0.0), &[], UP_KEY), [true, true, true, false, false, false]);
+        assert_eq!(desk.poll(at(0.0, 0.0), &[b'W']), [b'W', UP_KEY]);
+        assert_eq!(desk.holds(5, at(0.0, 0.0), &[], UP_KEY), [true, true, false, false, false]);
         // Unless the stick says whose it was.
         assert_eq!(desk.holds(1, at(0.0, 0.0), &[UP_KEY], UP_KEY), [false]);
         assert_eq!(desk.holds(3, at(0.0, 0.8), &[], UP_KEY), [false; 3]);
@@ -262,6 +263,21 @@ mod tests {
         let mut desk = Desk::new();
         desk.holds(10, at(0.0, 0.0), &[], UP_KEY);
         assert_eq!(desk.holds(10, at(0.0, 0.20), &[UP_KEY], UP_KEY), [false; 10]);
+        // For a second. After that it is a stick that does not come back.
+        for (polls, there) in [(110, false), (150, true)] {
+            let mut desk = Desk::new();
+            desk.holds(10, at(0.0, 0.0), &[], UP_KEY);
+            desk.holds(polls, at(0.0, 0.20), &[], UP_KEY);
+            assert_eq!(desk.holds(10, at(0.0, 0.20), &[UP_KEY], UP_KEY)[9], there, "{polls}");
+        }
+        // Nor was a stick moved that is there only now, or again, with its controller.
+        let mut desk = Desk::new();
+        for _ in 0..2 {
+            desk.holds(5, at(0.0, 0.20), &[], UP_KEY);
+            assert!(desk.holds(10, at(0.0, 0.20), &[UP_KEY], UP_KEY)[9]);
+            desk.holds(20, at(0.0, -1.0), &[], UP_KEY);
+            desk.holds(1, None, &[], UP_KEY);
+        }
         // Less than that is none.
         let mut desk = Desk::new();
         desk.holds(10, at(0.0, 0.0), &[], UP_KEY);
@@ -300,7 +316,12 @@ mod tests {
         desk.echo = Echo::new(false);
         assert_eq!(desk.poll(at(0.0, 1.0), &[UP_KEY]), [UP_KEY]);
         assert_eq!([None, Some(""), Some("1"), Some("0"), Some(" off ")].map(on_says), [true, true, true, false, false]);
-        assert!(Echo::from_env().on);
+        // By its name, in a process of its own.
+        use crate::modules::clock_start::tests::{again, in_child};
+        assert_eq!(Echo::from_env().on, !in_child());
+        if !in_child() {
+            again("gameinput::echo::tests::scripted_keys_and_the_switch", &[("WINMAC_PAD_ECHO", "0")]);
+        }
     }
 
     // The whole way, as the title sees it.
@@ -397,6 +418,16 @@ mod tests {
             assert_eq!((pad.buttons, pad.left_y > 0.8), (buttons, true));
             let keys = matches!(player.hub.state().slots[KEYBOARD].history.back().map(|r| &r.value), Some(Value::Keys(keys)) if keys.is_empty());
             assert_eq!(keys, echo);
+        }
+        // The third of them is said in the picture.
+        let player = Player::new(true, true);
+        for n in 1..=5 {
+            for (left_y, down) in [(0.9, true), (0.0, false)] {
+                for _ in 0..5 {
+                    player.poll(|h| (h.pads[0], h.keys) = (at(0.1, left_y), if down { vec![key(UP_KEY)] } else { Vec::new() }));
+                }
+            }
+            assert_eq!(player.hub.state().notice.until != 0, n >= 3, "{n}");
         }
         for bit in [UP, DOWN, LEFT, RIGHT, A] {
             let player = Player::new(true, true);

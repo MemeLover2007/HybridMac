@@ -1315,11 +1315,12 @@ class Setup:
         self.schritt('neural-test', 'Testing AMD Redstone on the Neural Engine, for pictures of %s' % groesse.replace('x', ' × '), tun)
 
     def neural_erneuern(self):
-        """Wo jemand die Neural Engine will, wird sie nach einem Update von HybridMac oder macOS und auf einem anderen Mac noch einmal geprobt. Wer sie nicht will,
-        merkt davon nichts. Geht es nicht, laeuft alles weiter, nur auf der Grafikkarte."""
+        """Wo jemand die Neural Engine will, wird sie nach einem Update von HybridMac oder macOS und auf einem anderen Mac noch einmal geprobt. Wer sie nicht will oder im Fenster wieder
+        ausgeschaltet hat, merkt davon nichts: Wieder eingeschaltet, probt sie der Starter vor dem naechsten Start. Geht es nicht, laeuft alles weiter, nur auf der Grafikkarte."""
         ziel = self.m.redstone
         groessen = redstone.neural_groessen(ziel)
-        if not groessen or not redstone.NEURAL_PROBE.is_file() or not redstone.bereit(ziel):
+        gewaehlt = lies_json(self.heim/'auswahl.json', {})
+        if not groessen or isinstance(gewaehlt, dict) and gewaehlt.get('redstone_neural') == 'off' or not redstone.NEURAL_PROBE.is_file() or not redstone.bereit(ziel):
             return
         g = self.m.geraet()['geraet']
         for x in groessen:

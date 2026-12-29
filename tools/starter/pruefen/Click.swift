@@ -759,6 +759,8 @@ extension Click {
             check("\(title): the menu ticks it, and the card recommends AMD Redstone", page.menus.joined().filter { $0.state == .on }.map(\.title).contains(title)
                 && page.texts.contains { $0.contains(" Recommended for your M5 Pro: AMD Redstone.") } && !page.texts.contains { $0.hasPrefix("FG ") }
                 && !page.texts.contains { $0.contains("only driven with Series") } && status.option("frame_generation")!.values.allSatisfy(\.blocked.isEmpty))
+            let engine = page.menus.joined().filter { $0.title == "Redstone on the Neural Engine (experimental)" }
+            check("\(title): the menu has the switch for the Neural Engine only with AMD Redstone, and it is off", engine.map(\.state) == (name == "redstone" ? [.off] : []))
             states.append(("\(title) with\(choice.isEmpty ? " Series X" : " Series S")", status.but(start: .init(ok: true, reason: ""), blocked: "")))
         }
         // On a chip before the M5 the card says more, and no value is grey for it

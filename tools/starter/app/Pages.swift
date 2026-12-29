@@ -24,6 +24,8 @@ struct GamePage: View {
 
 struct ControlsPage: View {
     @Environment(Starter.self) private var starter
+    private let world = ["draw_distance", "pedestrians", "traffic"], own = ["raytracing", "frame_rate", "frame_generation", "redstone_neural", "frame_rate_shown", "anti_lag", "hdr"]
+    private let far = ["heat_haze", "distance_blur", "depth_of_field"]
 
     var body: some View {
         Page { status in
@@ -58,7 +60,7 @@ struct PicturePage: View {
             if let rays = status.option("raytracing") { SwitchCard(option: rays, fixed: status.fixed).column(1, ofThree: 1) }
             if let hdr = status.option("hdr") { SwitchCard(option: hdr, fixed: status.fixed).column(1, ofThree: 1) }
             if let rate = status.option("frame_rate") { ChoiceCard(option: rate, fixed: status.fixed).column(0, ofThree: 2) }
-            if let frames = status.option("frame_generation") { SwitchCard(option: frames, fixed: status.fixed, more: status.option("frame_rate_shown"), small: status.option("anti_lag")).column(1, ofThree: 2) }
+            if let frames = status.option("frame_generation") { SwitchCard(option: frames, fixed: status.fixed, below: status.option("redstone_neural"), more: status.option("frame_rate_shown"), small: status.option("anti_lag")).column(1, ofThree: 2) }
         }
         .disabled(starter.busy)
     }

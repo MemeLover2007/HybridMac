@@ -209,6 +209,13 @@ class Quellen(unittest.TestCase):
         """Mit FSR 4 tut die Option nichts. Der Kern nennt sie trotzdem, denn mit F10 zaehlt sie, und ohne diese Bedingung stuende sie grau in einem kleinen Fenster"""
         self.assertEqual((HIER.parent/'app/Cards.swift').read_text(encoding='utf-8').count('$0.id != "metalfx_direct" || $0.applies'), 1)
 
+    def test_die_neural_engine_steht_bei_den_zwischenbildern(self):
+        """Im Menue der Karte "Frame generation", nur mit AMD Redstone, und nicht noch einmal bei den Groessen: Dort steht jede Option, die `own` nicht nennt. Was es ist, sagt das Fragezeichen der Karte"""
+        seiten, karten = ((HIER.parent/'app'/n).read_text(encoding='utf-8') for n in ('Pages.swift', 'Cards.swift'))
+        self.assertIn('"redstone_neural"', seiten[seiten.index('own = ['):seiten.index('var body', seiten.index('own = ['))])
+        self.assertEqual((seiten.count('below: status.option("redstone_neural")'), karten.count('below: below.flatMap { $0.applies ? $0 : nil })'), karten.count('inMenu: below.flatMap { $0.applies ? $0 : nil })'),
+                          karten.count('Explained(options: [small] + [inMenu].compactMap(\\.self))')), (1, 1, 1, 1))
+
 
 @functools.lru_cache(None)
 def uebersetzt():
@@ -228,14 +235,13 @@ class Klicks(unittest.TestCase):
             w, (klick, fehler) = Path(d).resolve(), uebersetzt()
             self.assertEqual(fehler, '')
             pfade = mac_bauen(w/'mac')
-            (w/'mac/hybrid/probe.exe').write_text('exe WINMAC_CLOCK_START WINMAC_DISTANCE_BLUR WINMAC_VIGNETTE WINMAC_RENDER_AT path as a Series S '+KLEINER+' WINMAC_FRAME_HZ_NOW WINMAC_FRAME_HZ_SHOWN WINMAC_HDR WINMAC_INPUT_FRESH')      # kennt auch die neuen Groessen, Bildraten und HDR
+            (w/'mac/hybrid/probe.exe').write_text('exe WINMAC_CLOCK_START WINMAC_DISTANCE_BLUR WINMAC_RENDER_AT path as a Series S '+KLEINER+' WINMAC_FRAME_HZ_NOW WINMAC_FRAME_HZ_SHOWN WINMAC_HDR WINMAC_INPUT_FRESH')      # kennt auch die neuen Groessen, Bildraten und HDR
+            so = w/'mac/hybrid/bruecke/aarch64-unix/winmac_metal.so'
+            so.with_name('redstone-engine.dylib').touch()
             if 'shapes' in welche:          # heute kennt noch kein Programm ein anderes Bildformat
                 with (w/'mac/hybrid/probe.exe').open('a') as f:
                     f.write(' WINMAC_PICTURE_ASPECT picture shape 16x10 picture shape 21x9')
-                bruecke_bauen(w/'mac/hybrid/bruecke/aarch64-unix/winmac_metal.so', namen=(*NAMEN, 'WINMAC_PICTURE_ASPECT', 'picture shape: picture'))
-            if {'keys', 'controls'} & {*welche}:            # und noch keines eigene Tasten
-                with (w/'mac/hybrid/probe.exe').open('a') as f:
-                    f.write(' %s WINMAC_PAD_SETTINGS WINMAC_NATIVE_PADS WINMAC_MOUSE_SENS WINMAC_MOUSE_UPDOWN WINMAC_MOUSE_AIM' % SCHALTER)
+            bruecke_bauen(so, namen=(*NAMEN, 'WINMAC_REDSTONE_NEURAL', *(('WINMAC_PICTURE_ASPECT', 'picture shape: picture') if 'shapes' in welche else ())))
             alles = json.loads(pfade.read_text())
             spiel = Path(alles.pop('spiel'))/alles.pop('spiel_exe')         # das Spiel waehlt erst der Klick
             pfade.write_text(json.dumps(alles))

@@ -123,19 +123,20 @@ def merken(orte, lauf, grund, allen=True):
 
 
 def experimente(run):
-    """Welche der Optionen, die es nur auf manchen Chips gibt (optionen.NUR_AUF), in diesem Lauf an waren und etwas taten, nach dem, was das Spiel bekam: {Option: Titel}.
-    Die 0 nennt umgebung.py nur mit der ersten. Die 1 der zweiten hat jeder ab dem M3 von selbst, und mit FSR 4 rechnet MetalFX nicht."""
+    """Welche der Optionen, die erst wenige Macs kennen (optionen.EXPERIMENTE), in diesem Lauf an waren und etwas taten, nach dem, was das Spiel bekam: {Option: Titel}.
+    Die 0 nennt umgebung.py nur mit der ersten. Die 1 der zweiten hat ein M5 von selbst, und mit FSR 4 rechnet MetalFX nicht. Die dritte steht nur da, wenn sie an ist und AMD Redstone gewaehlt."""
     try:
         e = json.loads((run/'env.json').read_text(encoding='utf-8'))
         an = dict(m5_shaders=e.get('WINMAC_METAL_BOUNDS') == '0',
-                  metalfx_direct=e.get('WINMAC_METALFX_DIRECT') == '1' and e.get('WINMAC_FSR4') == '0' and int(e.get('WINMAC_METAL_GPU_FAMILY') or 0) in o.NUR_AUF['metalfx_direct'])
+                  metalfx_direct=e.get('WINMAC_METALFX_DIRECT') == '1' and e.get('WINMAC_FSR4') == '0' and int(e.get('WINMAC_METAL_GPU_FAMILY') or 0) in o.NUR_AUF['metalfx_direct'],
+                  redstone_neural=e.get('WINMAC_REDSTONE_NEURAL') == '1')
     except (OSError, ValueError, AttributeError):
         return {}
-    return {n: o.NACH_ID[n].titel for n in o.NUR_AUF if an[n]}
+    return {n: o.NACH_ID[n].titel for n in o.EXPERIMENTE if an[n]}
 
 
 def zurueck(orte, run):
-    """Lief das Spiel hier mit "M3/M4 Experimental Shader Speedup" oder "Experimental faster MetalFX"? Dann wird es ausgeschaltet, und zurück kommt der Satz dazu, zum
+    """Lief das Spiel hier mit "M3/M4 Experimental Shader Speedup", "Experimental faster MetalFX" oder AMDs Netzen auf der Neural Engine? Dann wird es ausgeschaltet, und zurück kommt der Satz dazu, zum
     Anhängen. '' = nein. Einmal je Lauf: Wer es danach wieder einschaltet, will es so. Gefragt wird nur nach einem Hänger bald nach dem Start (FRUEH), nach einem, der einen
     Neustart des Macs braucht, und wenn der ganze Mac ausging. Ein Aussetzer, den das Spiel übersteht, und ein Hänger nach längerem Spiel ändern nichts: Auf einem M4 Max
     gab es beides genauso oft ohne die erste, und die zweite schaltet die Brücke schon nach dem ersten Aussetzer damit selbst ab."""
@@ -146,6 +147,9 @@ def zurueck(orte, run):
     satz += 'was on. ' if eine else 'were on. '
     try:
         ablegen(datei, dict(json.loads(datei.read_text(encoding='utf-8')), **dict.fromkeys(an, 'off')))
+        versuch = orte.ordner/'trial'       # "trial neural" (umgebung.py) macht dasselbe und stuende sonst beim naechsten Start wieder an
+        if 'redstone_neural' in an and versuch.is_file() and versuch.read_text(encoding='utf-8').split()[:1] == ['neural']:
+            versuch.unlink()
         erledigt.touch()
     except (OSError, ValueError, TypeError):
         return satz+'Please turn %s off.' % ('it' if eine else 'them')

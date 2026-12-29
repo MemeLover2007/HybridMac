@@ -203,12 +203,13 @@ fails, everything else goes on, and Redstone is not offered until the button get
 einrichten.py neural 2560x1440   # for pictures of this size; "off" removes it
 ```
 
-Nobody has this without asking for it, and the game only uses it with `WINMAC_REDSTONE_NEURAL=1` ([tuning.md](../../docs/tuning.md)). `tools/macos/redstone/neural.py` writes both networks once more as five
+Nobody has this without asking for it. HybridMac calls it before a start with **Redstone on the Neural Engine (experimental)**, and the game only uses it with that (`WINMAC_REDSTONE_NEURAL=1`, [tuning.md](../../docs/tuning.md)). `tools/macos/redstone/neural.py` writes both networks once more as five
 models for Core ML, from `redstone/amd` and without a network, Xcode or other tools, to `redstone/neural/2560x1440` (11 MB, and what macOS makes of it).
 macOS translates them for exactly this chip, and one translation I met was wrong in every second square. So a folder counts only with a test on this chip
 and with this build of macOS: `tools/macos/redstone/neural.sh` holds what the Neural Engine makes against what the processor makes of the same numbers. The
-result stands in `redstone.json` in that folder. After an update of HybridMac or macOS, and on another Mac, the next run of Setup tests it again. If the
-test says no, the graphics chip computes all of it, as it does without this.
+result stands in `redstone.json` in that folder. After an update of HybridMac or macOS, and on another Mac, the next run of Setup tests it again, unless the option is off in the window: then the next start with it does. If the
+test says no, the graphics chip computes all of it, as it does without this. It says no when the numbers are too far off, when macOS gives a model to the processor instead
+(it does that without a word where the Neural Engine of a chip cannot do one), and when a picture takes too long to be shown in time.
 
 ## FSR 4 from a WinMac on this Mac
 

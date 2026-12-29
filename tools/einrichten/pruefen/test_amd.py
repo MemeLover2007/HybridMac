@@ -488,6 +488,11 @@ class VonAmd(Ausgedacht):
             self.assertEqual(self.lauf(tun, worte=worte, **a)[0:1]+(self.proben,), (0, []))
         self.assertEqual(self.lauf('run', **b)[0:1]+(self.proben, lesen()['build']), (0, ['neural 2560x1440'], '26C1'))      # macOS ist neu
         self.assertEqual(self.lauf('run', **self.mit_macos('26C1', 'Apple M4'))[0:1]+(self.proben, lesen()['chip']), (0, ['redstone', 'neural 2560x1440'], 'Apple M4'))
+        gewaehlt = marke.parents[4]/'auswahl.json'
+        for steht, geprobt in ('{"redstone_neural": "off"}', []), ('[]', ['neural 2560x1440']), ('{"redstone_neural": "on"}', []):        # aus: Setup probt nicht, das tut der Starter, wenn es wieder an ist
+            gewaehlt.write_text(steht)
+            self.assertEqual(self.lauf('run', **self.mit_macos('26C2', 'Apple M4'))[0:1]+(self.proben, lesen()['build']), (0, geprobt, '26C2' if steht != '{"redstone_neural": "off"}' else '26C1'))
+        gewaehlt.unlink()
         self.lauf('run', **b)
         (self.w/'stand').write_text('fassung 2')                      # HybridMac ist neu: Redstone wird neu gemacht, und der Wunsch zieht mit um
         self.assertEqual(self.lauf('run', **b)[0:1]+(self.proben, lesen()['ok']), (0, ['redstone', 'neural 2560x1440'], True))

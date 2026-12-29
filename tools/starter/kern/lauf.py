@@ -13,13 +13,15 @@ import re
 import resource
 import shutil
 import subprocess as sp
+import sys
 import threading
 import time
+from pathlib import Path
 
 from . import benchmark, bericht, controller, f10, haengt, karte_voll, kopie, loslassen, nachher, nebenbei, optionen as o, original, profile, protokoll, rohlog, tasten, umgebung, umstieg, wache, werkstatt, zaun
 from .kopie import muss
 from .monitor import Monitor, uhr_ns
-from .orte import bauart
+from .orte import bauart, neural_stand
 from .staende import Staende
 
 FREI = 16*2**30
@@ -27,6 +29,8 @@ WIR = 'WinMac Hybrid'       # Kennung in Start.json: Nur solche Laufordner räum
 LIEGT_NOCH = 'A part of the game is still running. Please restart your Mac before you play again.'
 HALT = 15           # s nach SIGKILL. Das kann kein Prozess ablehnen: Ist er dann noch da, hält macOS ihn fest, und auf ihn wartet niemand mehr
 BELEGT = 'The game, a test, an update or the shader work is running already. Please start again when it is done.'
+EINRICHTEN = Path(__file__).resolve().parents[2]/'einrichten/einrichten.py'
+NEURAL_S = 400      # die Probe der Neural Engine hat selbst höchstens 300 s (einrichten.py, REDSTONE_PROBE_S)
 
 
 def stille():
@@ -362,6 +366,8 @@ def abschluss(run, wahl, end):
             wache.sagen('Frame generation made no frame. The log says: '+p['keine_zwischenbilder'], 'note')
         if p.get('statt_redstone'):
             wache.sagen('AMD Redstone could not make the pictures in between, so MetalFX made them. The log says: '+p['statt_redstone'], 'note')
+        if p.get('kein_neural'):
+            wache.sagen('The graphics chip computed AMD Redstone, not the Neural Engine. The log says: '+p['kein_neural'], 'note')
         if p.get('kein_hdr'):
             wache.sagen('There was no HDR picture: %s.' % p['kein_hdr'], 'note')
         if p.get('zu_klein'):
@@ -553,6 +559,27 @@ def nachholen(orte):
     return ausgeschaltet
 
 
+def neural_bereiten(lage, wahl, e, angaben):
+    """AMD Redstone auf der Neural Engine: Dafür schreibt Setup seine beiden Netze für diese Ausgabe und probt sie auf diesem Chip mit diesem macOS (tools/einrichten, "neural"): beim ersten Start
+    damit, bei einer anderen Ausgabe und nach einem Update. Ging die Probe hier schon einmal schief, fragt niemand noch einmal. Geht es nicht, beginnt das Spiel trotzdem, und der Schalter
+    kommt aus der Umgebung `e`: Dann rechnet die Grafikkarte alles, wie ohne die Option. "trial neural" (umgebung.py) hat dann auch nichts geaendert."""
+    if e.get('WINMAC_REDSTONE_NEURAL') != '1':
+        return
+    groesse = '%dx%d' % o.ausgabe(wahl, o.skaliert_auf(wahl))
+    stand = lambda: neural_stand(lage.redstone, groesse, lage.geraet.get('chip'), lage.geraet.get('build'))
+    wie, warum = stand()
+    if wie == 'offen':
+        wache.sagen('Preparing AMD Redstone for the Neural Engine of this Mac. This takes up to a minute, once for each output …', 'step')
+        with contextlib.suppress(OSError, sp.SubprocessError):
+            sp.run([sys.executable, '-I', '-B', str(EINRICHTEN), 'neural', groesse, '--json'], env=dict(os.environ, WINMAC_HYBRID_PFADE=str(lage.orte.ordner/'pfade.json')), stdin=sp.DEVNULL,
+                   stdout=sp.DEVNULL, stderr=sp.DEVNULL, timeout=NEURAL_S)
+        wie, warum = stand()
+    if wie != 'gut':
+        del e['WINMAC_REDSTONE_NEURAL']
+        angaben['versuch'] = '' if angaben.get('versuch') == 'neural' else angaben.get('versuch', '')
+        wache.sagen('AMD Redstone stays on the graphics chip: %s.' % (warum.rstrip('.') or 'Setup could not prepare it for the Neural Engine'), 'note')
+
+
 def starten(lage, wahl, saetze=(), melden=False, bench=None, ohne_native=False):
     """Rückgabe: 0 = gutes Ende, 78 = gesperrt bis zum Mac-Neustart, 79 = erst "Make native", sonst der Code des Spiels. `bench`: 'x' oder 's', der eingebaute Benchmark.
     `ohne_native`: auch ohne "Make native" starten, für die Fehlersuche und für Prüfungen."""
@@ -582,6 +609,7 @@ def starten(lage, wahl, saetze=(), melden=False, bench=None, ohne_native=False):
         if bench and benchmark.feste_uhr(lage):
             e[benchmark.UHR] = str(benchmark.gespeichert()+3600)        # im Spiel ist es immer eine Stunde nach dem Speichern
         uebersicht(lage, wahl, angaben, saetze, bench)
+        neural_bereiten(lage, wahl, e, angaben)
         run.mkdir(mode=0o700, parents=True)
         schreiben(run/'Start.json', dict(starter=WIR))      # so erkennt ihn der nächste Start als unseren, falls gleich der Strom ausfällt
         meta = dict(starter=WIR, wahl=wahl, angaben=angaben, geraet=lage.geraet, profil=profile.profil_von(wahl), fassungen=protokoll.fassungen(orte, wahl['version']))

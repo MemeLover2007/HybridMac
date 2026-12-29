@@ -11,6 +11,7 @@ import mmap
 import os
 import re
 import struct
+import subprocess as sp
 import sys
 from pathlib import Path
 
@@ -32,6 +33,7 @@ DURCHGEFALLEN_REDSTONE = 'It did not pass its test on this graphics chip. "%s" t
 ALT_REDSTONE = 'The Redstone files on this Mac belong to another version. Run Setup once, it makes them anew without a download.'
 OHNE_GROESSE_REDSTONE = 'The Redstone files on this Mac make no pictures of %d × %d.'
 UMWANDLER = Path(__file__).resolve().parents[2]/'macos/redstone/convert.py'
+NEURAL = UMWANDLER.with_name('neural.py')
 REPO, UPDATES = Path(__file__).resolve().parents[3], Path(__file__).resolve().parents[2]/'update/changes.json'
 OHNE_LAUFZEIT = 'Not on this Mac yet. MetalFX is used.'      # eine Zeile auch in der schmalsten Karte. Wer es holt, sagt der Knopf darunter
 
@@ -93,6 +95,20 @@ def redstone_groessen(ordner):
         return {tuple(int(n) for n in name.split('x')) for name in json.loads((ordner/'plan.json').read_bytes())['displays']} or None
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         return None
+
+
+def neural_stand(ordner, groesse, chip, build):
+    """('gut', ''), ('nein', warum) oder ('offen', ''): die beiden Netze fuer die Neural Engine, die Setup fuer eine Ausgabe schreibt und auf diesem Chip mit diesem macOS probt (tools/einrichten,
+    "neural"). Ob die Dateien noch die sind, die es schrieb, und zu dieser Fassung gehoeren, prueft derselbe Schreiber wie dort: rund 0,1 s, und nur, wo jemand die Neural Engine will."""
+    try:
+        probe = json.loads((ordner/'neural'/groesse/'redstone.json').read_text(encoding='utf-8')).get('tested')
+        if not isinstance(probe, dict) or not chip or not build or (probe.get('chip'), probe.get('build')) != (chip, build):
+            return 'offen', ''
+        if sp.run([sys.executable, '-E', '-s', '-B', str(NEURAL), '--check', str(ordner), groesse], stdin=sp.DEVNULL, stdout=sp.DEVNULL, stderr=sp.DEVNULL, timeout=60).returncode:
+            return 'offen', ''
+        return ('gut', '') if probe.get('ok') is True else ('nein', str(probe.get('why') or 'the test did not go well')[:200])
+    except (OSError, ValueError, AttributeError, sp.SubprocessError):
+        return 'offen', ''
 
 
 def bauart(datei):
@@ -218,6 +234,11 @@ class Fassung:
     def ohne_redstone(self):
         """Eine Bruecke von frueher, zu der jemand zurueckgeht, uebergeht den Schalter fuer AMDs Zwischenbilder ohne ein Wort."""
         return '' if self.bruecke is None or kennt(self.so, 'WINMAC_REDSTONE_FG') else AELTER
+
+    def ohne_neural(self):
+        """AMDs Netze auf der Neural Engine: Das kann eine Bruecke erst, wenn sie den Schalter kennt und ihre Bibliothek dafuer neben ihr liegt. Unter Rosetta gibt macOS die Neural Engine
+        niemandem, dafuer baut Setup keine (tools/macos/redstone/engine.sh)."""
+        return '' if self.bruecke is None or kennt(self.so, 'WINMAC_REDSTONE_NEURAL') and (self.so.parent/'redstone-engine.dylib').is_file() else AELTER
 
     def ohne_hdr(self):
         """Dazu gehoeren unser Programm und die Bruecke. Kennt es eines der beiden nicht, bliebe das Bild ohne ein Wort, wie es war."""

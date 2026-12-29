@@ -21,6 +21,9 @@ ERZEUGT = re.compile(rb'(?m)^GPUCLOCK g ')
 JEDER = re.compile(rb'(?m)^GPUCLOCK \w (\d+) \d+ [1-9]')          # jeder Auftrag, der auf der Karte lief, mit seinem Bild
 KEIN_HDR = re.compile(rb'(?m)^winmac_metal: HDR: off, (.+)$')
 REDSTONE = b'winmac_metal: first Redstone '       # so beginnt die Zeile der Bruecke, wenn das erste Zwischenbild von AMDs Verfahren fertig ist
+# Ob AMDs Netze auf der Neural Engine rechneten, und warum nicht (mehr): Sie sagt es beim Oeffnen, und wenn die Grafikkarte es wieder uebernimmt (redstone-glue.h, redstone-turn.h)
+NEURAL = b', both networks on the Neural Engine)'
+KEIN_NEURAL = re.compile(rb'(?m)^winmac_metal: (?:AMD Redstone\'s networks for \d+x\d+ stay on the graphics chip|AMD Redstone computes on the graphics chip again, for good): (.+)$')
 KEINES = re.compile(rb'(?m)^winmac_metal: frame generation makes no frame: (.+)$')
 STATT = re.compile(rb'(?m)^winmac_metal: frame generation by MetalFX in place of AMD Redstone: (.+)$')      # fg-instead.h
 # Warum ein anderes Bildformat als 16:9 nicht ging (resolution.rs, left_out). Dann laeuft alles in 16:9 weiter, in den Groessen derselben Stufe
@@ -183,6 +186,9 @@ def belege(protokoll, wahl):
                 grund = lambda zeile: zeile[1].decode('utf-8', 'replace').strip()[:200] if zeile else ''
                 mehr['keine_zwischenbilder'] = '' if ja['frame_generation'] else grund(KEINES.search(m))
                 mehr['statt_redstone'] = grund(STATT.search(m)) if wahl['frame_generation'] == 'redstone' and ERZEUGT.search(m) else ''
+                if (wahl['frame_generation'], wahl.get('redstone_neural')) == ('redstone', 'on') and da(REDSTONE):
+                    mehr['kein_neural'] = (KEIN_NEURAL.findall(m) or [b''])[-1].decode('utf-8', 'replace').strip()[:200]
+                    ja['redstone_neural'] = da(NEURAL) and not mehr['kein_neural']
                 if wahl.get('frame_rate_shown', 'max') != 'max':
                     ja['frame_rate_shown'] = da(b'real and made pictures together have a limit')
             if wahl.get('anti_lag') == 'on' and (da(b'winmac_metal: anti-lag on:') or da(b'\nGPUCLOCK p 300 ')):      # die erste Zeile kommt 5 s nach dem ersten Bild

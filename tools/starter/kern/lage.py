@@ -134,12 +134,10 @@ class Lage:
         return self.merker[name]
 
     def bietet(self, id, wahl):
-        """Steht diese Option hier im Fenster und im Terminal? Das Bildformat erst, wenn das benutzte Programm es kann. Wer schon ein anderes gewaehlt hat und dann zu einem aelteren
-        Programm zurueckgeht, sieht es weiter, grau und mit dem Grund. Der Regler der dunklen Ecken und die der Maus haben keine Werte, die grau sein koennten: Kennt sie ein aelteres
-        Programm nicht, stehen sie nicht da."""
+        """Steht diese Option hier im Fenster und im Terminal? Das Bildformat erst, wenn das benutzte Programm es kann, die Neural Engine fuer AMD Redstone erst, wenn die Bruecke es kann. Wer schon ein anderes Bildformat gewaehlt hat und dann zu einem aelteren
+        Programm zurueckgeht, sieht es weiter, grau und mit dem Grund."""
         return (o.gibt_es(id, self.familie) and (id != 'aspect' or not o.normal(wahl) or bool(self.bildformate())) and
-                (id not in o.MAUS or not self.einmal('ohne_'+id, lambda: self.orte.hybrid.ohne_mausregler(o.MAUS[id]))) and
-                (id != 'vignette' or not self.einmal('ohne_vignette', self.orte.hybrid.ohne_vignette)))
+                (id != 'redstone_neural' or not self.einmal('ohne_neural', self.orte.hybrid.ohne_neural)))
 
     def bildformate(self):
         """Die Bildformate ausser 16:9, die das benutzte Programm kann"""
@@ -320,6 +318,8 @@ class Lage:
             return self.einmal('zwischenbilder', teile.hybrid.ohne_zwischenbilder)
         if (name, wert) == ('frame_generation', 'redstone'):
             return self.einmal('ohne_redstone', teile.hybrid.ohne_redstone)
+        if (name, wert) == ('redstone_neural', 'on'):
+            return self.einmal('ohne_neural', teile.hybrid.ohne_neural)
         if name == 'frame_rate_shown' and wert != 'max':
             return self.einmal('bildgrenze', teile.hybrid.ohne_bildgrenze)
         if (name, wert) == ('hdr', 'on'):

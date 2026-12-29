@@ -398,7 +398,9 @@ struct PopUp: View {
     var kind = Push.Kind.normal
     var short: String?
     var saysWhy = false                     // every grey line has its reason: around this menu there is no row that would give it
+    var below: Below?                       // a switch under the values, for the chosen one alone
     let choose: (String) -> Void
+    struct Below { let title: String, on: Bool, set: (Bool) -> Void }
 
     var body: some View {
         let chosen = values.first { $0.id == selected }?.name ?? "", grey = values.filter { !$0.blocked.isEmpty }
@@ -413,6 +415,10 @@ struct PopUp: View {
             }
             .pickerStyle(.inline).labelsHidden()
             .toggleStyle(.automatic)            // the menu ticks the chosen line itself: the tick box of this window would be a second tick
+            if let below {
+                Divider()
+                Toggle(below.title, isOn: Binding { below.on } set: { below.set($0) }).toggleStyle(.automatic)
+            }
         }
         .menuStyle(Unfolding(kind: kind, arrow: "chevron.up.chevron.down"))
         .accessibilityLabel(title).accessibilityValue(chosen)
@@ -643,6 +649,7 @@ struct OptionControl: View {
     @Environment(Starter.self) private var starter
     let option: Status.Option
     var saysWhy = false                     // see PopUp. A choice of several values is a menu then, however short: only its lines can say it
+    var below: Status.Option?               // see PopUp
 
     var body: some View {
         let value = starter.value(option)
@@ -659,7 +666,8 @@ struct OptionControl: View {
                 .toggleStyle(Switch())
                 .disabled(!reason.isEmpty).accessibilityHint(reason)
         } else if saysWhy || option.values.map(\.name.count).reduce(0, +) > 28 {
-            PopUp(title: option.title, values: option.values, selected: value.name, saysWhy: saysWhy) { starter.set(option.id, to: .name($0)) }.keysHelp(option)
+            let more = below.map { more in PopUp.Below(title: more.title, on: starter.value(more).name == "on") { starter.set(more.id, to: .name($0 ? "on" : "off")) } }
+            PopUp(title: option.title, values: option.values, selected: value.name, saysWhy: saysWhy, below: more) { starter.set(option.id, to: .name($0)) }.keysHelp(option)
         } else {
             Segments(title: option.title, values: option.values, selected: value.name) { starter.set(option.id, to: .name($0)) }
         }

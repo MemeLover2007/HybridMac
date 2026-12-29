@@ -221,6 +221,12 @@ OPTIONEN = (
             Beleg('WINMAC_METALFX_FG_CLEAN', BRUECKE, 'static int fg_clean(void)'),
             Beleg('WINMAC_REDSTONE_FG', 'tools/metal/bridge/redstone-glue.h', 'WINMAC_REDSTONE_FG'),
             Beleg('WINMAC_REDSTONE_ROOT', 'tools/metal/bridge/redstone-glue.h', 'WINMAC_REDSTONE_ROOT'))),
+    # Zu sehen erst mit AMD Redstone und nur, wo die Bruecke es kann (lage.py, bietet). Was sie dafuer braucht, macht Setup vor dem ersten Start damit (lauf.py, neural_bereiten)
+    Option('redstone_neural', 'Redstone on the Neural Engine (experimental)', 'picture', AN_AUS,
+           'Only with AMD Redstone. Its two networks then run on the Neural Engine of this Mac, and the graphics chip has less to do: on my M5 Pro 0.88 ms for each made picture at 1080p '
+           'and not 2.38 (measured, without the game). On an M1 to M4 nobody has measured it yet. The made picture is ready later, and one that comes too late is left out. If that happens '
+           'too often, the graphics chip does it all again. The first start with it takes up to a minute longer, and so does the first one after an update of macOS.',
+           (Beleg('WINMAC_REDSTONE_NEURAL', 'tools/metal/bridge/redstone.h', 'getenv("WINMAC_REDSTONE_NEURAL")'),)),
     Option('frame_rate_shown', 'Limit with frame generation', 'picture',
            (Wert('max', 'None'), *(Wert(n, n) for n in ('30', '40', '50', '60', '70', '80', '100', '120'))),
            'The most frames per second with frame generation, real and generated ones together. Half of them are real. The frame rate still counts.',
@@ -294,8 +300,8 @@ FRUEHERE_OPTIONEN = {'frame_generation_cleanup': Option('frame_generation_cleanu
 
 # So lief der Hybrid am 24.12.2026 ab 11:27, auch die Aufzeichnung lief dort mit. Bis zum 26.12.2026 war sie hier trotzdem aus. Jetzt ist sie an: Geht etwas
 # schief, gibt es das Log schon, und niemand muss den Fehler noch einmal herbeispielen. Wer eine Fassung von vorher hat, kommt einmal darauf (umstieg.py)
-STANDARD = dict(version='hybrid', console='x', controller='dualsense', mouse='on', mouse_speed=1.0, mouse_updown=1.0, mouse_aim=1.0, input_guide='off', button_symbols='auto', first_person='off', display='gamemode', aspect=NORMAL, output='1080p', inner='1280x720',
-                fsr4='on', metalfx_direct='off', sharpness='game', texture_filter='auto', heat_haze='on', distance_blur='on', depth_of_field='on', vignette=100, frame_rate='30', frame_generation='off', frame_rate_shown='max', anti_lag='on', hdr='on', raytracing='on', draw_distance=0.7, pedestrians=0.5,
+STANDARD = dict(version='hybrid', console='x', controller='dualsense', mouse='on', input_guide='off', button_symbols='auto', first_person='off', display='gamemode', aspect=NORMAL, output='1080p', inner='1280x720',
+                fsr4='on', metalfx_direct='off', sharpness='game', texture_filter='auto', heat_haze='on', distance_blur='on', depth_of_field='on', frame_rate='30', frame_generation='off', redstone_neural='off', frame_rate_shown='max', anti_lag='on', hdr='on', raytracing='on', draw_distance=0.7, pedestrians=0.5,
                 traffic=0.5, prewarmed='on', m5_shaders='off', hud='apple', log='on', log_level='medium')
 
 
@@ -347,7 +353,7 @@ def gilt(id, wahl):
     """Wirkt diese Option bei dieser Wahl ueberhaupt? Das Original stellt fast alles selbst ein."""
     return ((wahl['version'] != 'original' or id in ('version', 'console', 'log', 'log_level')) and (id != 'log_level' or wahl['log'] == 'on') and
             (id != 'frame_rate_shown' or wahl['frame_generation'] != 'off') and (id != 'mouse' or wahl['controller'] != 'keyboard') and
-            (id != 'metalfx_direct' or wahl['fsr4'] == 'off') and (id not in MAUS or wahl['controller'] == 'keyboard' or wahl['mouse'] == 'on'))
+            (id != 'metalfx_direct' or wahl['fsr4'] == 'off') and (id != 'redstone_neural' or wahl['frame_generation'] == 'redstone'))
 
 
 def marke(name, wert, wahl, lage=None):
@@ -358,7 +364,8 @@ def marke(name, wert, wahl, lage=None):
     return {TESTED: '', OLDER: 'older build', UNTESTED: 'untested'}[s]
 
 
-NUR_AUF = {'m5_shaders': (1009,), 'metalfx_direct': (1007, 1008)}
+NUR_AUF = {'m5_shaders': (1009,), 'metalfx_direct': (1007, 1008, 1009)}
+EXPERIMENTE = (*NUR_AUF, 'redstone_neural')         # was erst wenige Macs kennen: Nach einem Haenger bald nach dem Start geht es von selbst aus (wache.py, zurueck)
 
 
 def gibt_es(id, familie):
@@ -368,8 +375,9 @@ def gibt_es(id, familie):
 
 
 def experimente(wahl):
-    """Die von beiden, die an sind und etwas tun, fuer Protokoll und Bericht. Ein Log von frueher kennt nicht jede"""
-    return ''.join(', %s on' % NACH_ID[n].titel for n in NUR_AUF if wahl.get(n) == 'on' and (n != 'metalfx_direct' or wahl.get('fsr4') == 'off'))
+    """Die davon, die an sind und etwas tun, fuer Protokoll und Bericht. Ein Log von frueher kennt nicht jede"""
+    return ''.join(', %s on' % NACH_ID[n].titel for n in EXPERIMENTE if wahl.get(n) == 'on' and (n != 'metalfx_direct' or wahl.get('fsr4') == 'off') and
+                   (n != 'redstone_neural' or wahl.get('frame_generation') == 'redstone'))
 
 
 def format_von(wahl):
@@ -567,7 +575,7 @@ def moeglich(name, wahl, lage=None):
 
 
 # Was von was abhaengt: zuerst die Fassung und die Konsole, dann das Bildformat, die Ausgabe und die innere Groesse
-REIHE = ('version', 'console', 'aspect', 'output', 'inner', 'fsr4', 'metalfx_direct', 'frame_rate', 'frame_generation', 'frame_rate_shown', 'anti_lag', 'hdr', 'raytracing', 'sharpness', 'texture_filter', *WEICH, 'vignette', 'controller', 'mouse', *MAUS, 'input_guide', 'button_symbols',
+REIHE = ('version', 'console', 'aspect', 'output', 'inner', 'fsr4', 'metalfx_direct', 'frame_rate', 'frame_generation', 'redstone_neural', 'frame_rate_shown', 'anti_lag', 'hdr', 'raytracing', 'sharpness', 'texture_filter', *WEICH, 'controller', 'mouse', 'input_guide', 'button_symbols',
          'first_person', 'display', 'prewarmed', 'm5_shaders', 'draw_distance', 'pedestrians', 'traffic', 'hud', 'log', 'log_level')
 
 
@@ -675,7 +683,9 @@ def stand(name, wert, wahl, lage=None):
                           'My test drives used FSR 4.' if ohne else 'I nearly always play with FSR 4. MetalFX ran for a few minutes here, and players use it on M1 to M4.')
     if (name, wert) == ('metalfx_direct', 'on'):
         return UNTESTED, ('It does nothing here: the game uses its own upscaler, not MetalFX.' if ohne else
-                          'Nobody has played with it on an M1 or M2 yet. Please send me the log after a longer session, whether it helped or not.')
+                          'Nobody has played with it on an M1 to M4 yet. Please send me the log after a longer session, whether it helped or not.')
+    if (name, wert) == ('redstone_neural', 'on'):
+        return UNTESTED, 'Nobody has played with it yet. Please send me the log after a longer session, whether it helped or not.'
     if name == 'sharpness' and wert != 'game' and ohne:
         return UNTESTED, "It does nothing here: it sharpens after FSR 4 and MetalFX, and the game uses its own upscaler."
     if name == 'sharpness' and wert != 'game':

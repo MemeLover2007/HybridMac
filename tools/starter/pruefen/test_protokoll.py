@@ -605,6 +605,32 @@ class Paket(MitLauf):
         ja, mehr = nachher.belege(p, dict(o.STANDARD, frame_generation='redstone'))
         self.assertEqual((ja['frame_generation'], mehr['keine_zwischenbilder']), (True, ''))
 
+    def test_redstone_auf_der_neural_engine(self):
+        """Ob AMDs Netze wirklich dort rechneten, sagt das Log der Bruecke, und wenn nicht oder nicht bis zum Ende, sagt der Starter danach, warum. Eine Pause von einer Minute zaehlt nicht"""
+        p, amd = self.w/'x.log', dict(o.STANDARD, frame_generation='redstone', redstone_neural='on')
+        ordner = Path(protokoll.__file__).parents[3]/'tools/metal/bridge'
+        quelle = {n: (ordner/n).read_text(encoding='utf-8') for n in ('fg-neural.h', 'redstone-glue.h', 'redstone-turn.h')}
+        self.assertIn('"winmac_metal: first Redstone picture made: %ux%u format %u from %ux%u, near=%.3f far=%.1f fov=%.1f (%s, both networks on the Neural Engine), the camera', quelle['fg-neural.h'])
+        self.assertIn('"winmac_metal: AMD Redstone\'s networks for %s stay on the graphics chip: %s\\n"', quelle['redstone-glue.h'])
+        for text in ('"AMD Redstone computes on the graphics chip again, for good: the Neural Engine does not come back"', '"AMD Redstone computes on the graphics chip again, for good: the Neural Engine says: %s"',
+                     '"AMD Redstone computes on the graphics chip again, %s: with the Neural Engine it was late'):
+            self.assertIn(text, quelle['redstone-turn.h'])
+        erstes = 'GPUCLOCK g 2 1 1 1 1 1\nwinmac_metal: first Redstone picture made: 1920x1080 format 70 from 1280x720, near=0.100 far=9.0 fov=60.0 (the way for M3 and M4%s), the camera fits 90 %%\n'
+        dort, zurueck = erstes % ', both networks on the Neural Engine', 'winmac_metal: AMD Redstone computes on the graphics chip again, %s: %s\n'
+        for log, soll, warum in ((dort, True, ''), (erstes % '', False, ''), (dort+zurueck % ('for 60 s', 'with the Neural Engine it was late 3 times in a row'), True, ''),
+                                 ("winmac_metal: AMD Redstone's networks for 1920x1080 stay on the graphics chip: Setup has not tested the models yet\n"+erstes % '', False, 'Setup has not tested the models yet'),
+                                 (dort+zurueck % ('for good', 'the Neural Engine does not come back'), False, 'the Neural Engine does not come back')):
+            p.write_text('davor\n'+log)
+            ja, mehr = nachher.belege(p, amd)
+            self.assertEqual((ja['frame_generation'], ja['redstone_neural'], mehr['kein_neural']), (True, soll, warum), log)
+            gesagt = []
+            with mock.patch.object(lauf.wache, 'sagen', lambda text, art=None: gesagt.append(text)):
+                lauf.abschluss(self.w, amd, dict(wache=dict(bilder=1), belege=ja, protokoll=mehr))
+            self.assertEqual([x for x in gesagt if 'Neural Engine. The log says' in x], ['The graphics chip computed AMD Redstone, not the Neural Engine. The log says: '+warum]*bool(warum))
+        for anders in (dict(amd, redstone_neural='off'), dict(amd, frame_generation='on'), {n: w for n, w in amd.items() if n != 'redstone_neural'}):       # das letzte ist ein Log von frueher
+            ja, mehr = nachher.belege(p, anders)
+            self.assertFalse('redstone_neural' in ja or 'kein_neural' in mehr)
+
     def test_metalfx_statt_redstone(self):
         """Kann AMDs Verfahren die Groesse nicht, macht MetalFX die Zwischenbilder. Dann sagt der Starter nicht, es gebe keine, sondern wer sie macht und warum"""
         p, amd = self.w/'x.log', dict(o.STANDARD, frame_generation='redstone')

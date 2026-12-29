@@ -14,6 +14,7 @@ import subprocess as sp
 import sys
 import tempfile
 import time
+import types
 import unittest
 import zipfile
 from pathlib import Path
@@ -611,6 +612,48 @@ class Lauf(Basis):
         datei.unlink()
         (self.w/'lauf-3/env.json').write_text(json.dumps(an))
         self.assertEqual(wache.zurueck(self.lage.orte, self.w/'lauf-3').strip(), '"Experimental faster MetalFX" was on. Please turn it off.')
+
+    def test_amds_netze_auf_der_neural_engine_nach_einem_haenger(self):
+        """Auch das geht nach einem Haenger bald nach dem Start von selbst aus. Der Schalter steht nur in der Umgebung, wenn es an war und AMD Redstone gewaehlt"""
+        datei = self.w/'zustand/auswahl.json'
+        datei.parent.mkdir(exist_ok=True)
+        for i, (e, satz, danach) in enumerate((({'WINMAC_REDSTONE_NEURAL': '1'}, '"Redstone on the Neural Engine (experimental)" was on. It is off again now.', 'off'), ({}, '', 'on'))):
+            run = self.w/('neural-%d' % i)
+            run.mkdir()
+            (run/'env.json').write_text(json.dumps(e))
+            datei.write_text(json.dumps(dict(redstone_neural='on')))
+            umgebung.versuch_merken('neural', self.lage.orte)           # "trial neural" ist dasselbe: Auch das stuende sonst beim naechsten Start wieder an
+            self.assertEqual((wache.zurueck(self.lage.orte, run).strip(), json.loads(datei.read_text())['redstone_neural']), (satz, danach))
+            self.assertEqual(umgebung.versuch_gewaehlt(self.lage.orte), 'neural'*(not satz))
+            umgebung.versuch_merken('wait', self.lage.orte)             # ein anderer Versuch bleibt
+            (run/'m5_aus').unlink(missing_ok=True)
+            self.assertEqual((wache.zurueck(self.lage.orte, run).strip(), umgebung.versuch_gewaehlt(self.lage.orte)), (satz, 'wait'))
+            umgebung.versuch_datei(self.lage.orte).unlink()
+
+    def test_die_neural_engine_vor_dem_start(self):
+        """Setup kommt nur, wenn hier noch nichts geprobt ist. Danach beginnt das Spiel auf jeden Fall, und ohne eine gute Probe hier ohne den Schalter. Wer ihn nicht hat, merkt von alldem nichts"""
+        wahl = dict(lauf.o.STANDARD, output='4k', inner='960x544', frame_generation='redstone')         # die Zwischenbilder entstehen dann bei 1440p
+        lage = types.SimpleNamespace(redstone=Path('/r'), geraet=dict(chip='Apple M4', build='26C1'), orte=types.SimpleNamespace(ordner=Path('/z')))
+        gut, nein, offen, bleibt = ('gut', ''), ('nein', 'the numbers are too far off'), ('offen', ''), 'AMD Redstone stays on the graphics chip: %s.'
+        for folge, geht, setup, saetze in (([gut], True, 0, []), ([nein], False, 0, [bleibt % nein[1]]), ([offen, gut], True, 1, []), ([offen, nein], False, 1, [bleibt % nein[1]]),
+                                           ([offen, offen], False, 1, [bleibt % 'Setup could not prepare it for the Neural Engine'])):
+            for fehler, versuch in ((None, ''), (sp.TimeoutExpired('x', 1), 'neural'), (OSError(), 'wait')):
+                e, angaben = dict(WINMAC_REDSTONE_NEURAL='1', A='b'), dict(versuch=versuch)
+                with mock.patch.object(lauf, 'neural_stand', side_effect=folge) as stand, mock.patch.object(lauf.sp, 'run', side_effect=fehler) as run, mock.patch.object(wache, 'sagen') as sagt:
+                    lauf.neural_bereiten(lage, wahl, e, angaben)
+                self.assertEqual((e, angaben), (dict(A='b', **({'WINMAC_REDSTONE_NEURAL': '1'} if geht else {})), dict(versuch=versuch if geht or versuch == 'wait' else '')), folge)
+                self.assertEqual({x.args for x in stand.call_args_list}, {(Path('/r'), '2560x1440', 'Apple M4', '26C1')})
+                self.assertEqual([x.args[0] for x in sagt.call_args_list if x.args[1] == 'note'], saetze)
+                self.assertEqual([x.args[1] for x in sagt.call_args_list if x.args[1] != 'note'], ['step']*setup)
+                self.assertEqual([x.args[0][3:] for x in run.call_args_list], [[str(lauf.EINRICHTEN), 'neural', '2560x1440', '--json']]*setup)
+                self.assertEqual([x.kwargs['env']['WINMAC_HYBRID_PFADE'] for x in run.call_args_list], ['/z/pfade.json']*setup)
+        with mock.patch.object(lauf, 'neural_stand') as stand:
+            lauf.neural_bereiten(lage, wahl, {}, {})
+        self.assertFalse(stand.called)
+        self.assertTrue(lauf.EINRICHTEN.is_file())
+        quelle = Path(lauf.__file__).read_text(encoding='utf-8')
+        self.assertLess(quelle.index('umgebung.bauen(wahl, lage, run)'), quelle.index('        neural_bereiten(lage, wahl, e, angaben)\n'))
+        self.assertLess(quelle.index('        neural_bereiten(lage, wahl, e, angaben)\n'), quelle.index('        run.mkdir(mode=0o700, parents=True)\n'))
 
     def test_die_grenze_steht_in_der_uebersicht(self):
         """Nur wenn sie eine andere ist als die des Spiels."""

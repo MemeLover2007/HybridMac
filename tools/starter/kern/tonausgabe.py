@@ -23,7 +23,7 @@ GERUNDET = 2
 
 
 class Mischer:
-    """Wie der Mischer des Spiels vorankam, aus den Zeilen "audio watch" (audio_watch.rs), alle 5 s eine. Bis 2026-12-28-6 stand im Log, wie viele Bloecke fehlten, zusammengezaehlt
+    """Wie der Mischer des Spiels vorankam, aus den Zeilen "audio watch" (audio_watch.rs), alle 5 s eine. Bis 2026-12-29 stand im Log, wie viele Bloecke fehlten, zusammengezaehlt
     aus allen Zeilen. In 5 s passen 937,5 Bloecke, und er macht zwei auf einmal: Darum fehlen in jeder zweiten Zeile ein oder zwei, die in der naechsten da sind. Nach 80 Minuten
     waren das 401 Bloecke, also 2,1 s, wo nichts fehlte. Jetzt zaehlen die Luecken, und Bloecke nur aus Zeilen, in denen mehr fehlen als das."""
 
@@ -35,7 +35,7 @@ class Mischer:
         self.bloecke += fehlen*(fehlen > GERUNDET)
 
     def ergebnis(self):
-        """{} ohne eine solche Zeile, denn dann weiss es niemand. `missing` braucht hier niemand, aber jede Fassung bis 2026-12-28-6: Ohne das Feld liesse sich dieses Log nach
+        """{} ohne eine solche Zeile, denn dann weiss es niemand. `missing` braucht hier niemand, aber jede Fassung bis 2026-12-29: Ohne das Feld liesse sich dieses Log nach
         dem Zurueckgehen dort weder mit einer Notiz versehen noch melden"""
         return dict(gaps=self.oft, gaps_over_ms=LUECKE_MS, longest_gap_ms=self.laengste, missing_ms=round(self.bloecke*BLOCK_MS), missing=self.bloecke) if self.zeilen else {}
 

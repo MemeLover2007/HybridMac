@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # SPDX-FileCopyrightText: 2026 bobaknabe (https://github.com/TheHandsomeShr3k). Additional terms: NOTICE
-"""Was ein Ruckler ist: ein Bild, das mindestens doppelt so lang dauert wie das gewoehnliche, und nie eines unter 50 ms. Bis 2026-12-28-6 war es jedes ab 50 ms. Bei 20 Bildern je
+"""Was ein Ruckler ist: ein Bild, das mindestens doppelt so lang dauert wie das gewoehnliche, und nie eines unter 50 ms. Bis 2026-12-29 war es jedes ab 50 ms. Bei 20 Bildern je
 Sekunde ist das jedes zweite, und ein Mac, der nur langsam ist, hatte so 65.000 Ruckler.
 Gewoehnlich ist die Mitte der letzten Minute in der Welt, nicht die der ganzen Sitzung: Wird ein Mac nach einer Stunde langsam, zaehlte sonst entweder am Ende jedes Bild, oder die
 Ruckler vom Anfang waeren weg. Fuer die Bilder der ersten Minute gilt deren eigene Mitte. Menues zaehlen fuer die Mitte nicht, dort schafft fast jeder Mac die 30.
@@ -56,7 +56,7 @@ class Grenze:
 def zaehlen(welt, lang, zaehlt=lambda bild: True):
     """`lang`: (Bild, ms, Ursache) von jedem ab AB_MS, `zaehlt`: welche davon gelten. Rueckgabe: (Angaben fuers Log, die Ruckler mit ihrer Grenze).
     Jedes Bild hat genau eine Ursache. Waren Karte und Prozessor beide langsam, zaehlt es trotzdem nur einmal, und die Ursachen ergeben zusammen immer die Zahl der Ruckler.
-    `long`: alle ab AB_MS, so wie Logs bis 2026-12-28-6 die Ruckler zaehlten. Nur diese Zahl ist bei zwei Sitzungen mit demselben Mass gemessen."""
+    `long`: alle ab AB_MS, so wie Logs bis 2026-12-29 die Ruckler zaehlten. Nur diese Zahl ist bei zwei Sitzungen mit demselben Mass gemessen."""
     ab, lang = Grenze(welt), [x for x in lang if x[1] >= AB_MS and zaehlt(x[0])]
     ruckler = [(*x, round(ab(x[0]), 1)) for x in lang if x[1] >= ab(x[0])]
     je = lambda liste: dict(collections.Counter(x[2] for x in liste).most_common())
@@ -64,7 +64,7 @@ def zaehlen(welt, lang, zaehlt=lambda bild: True):
 
 
 def grenze_text(st):
-    """'67 ms' oder '93 to 182 ms'. Logs bis 2026-12-28-6 haben nur eine Zahl, 50"""
+    """'67 ms' oder '93 to 182 ms'. Logs bis 2026-12-29 haben nur eine Zahl, 50"""
     von, bis = (round(st.get(n, st['over_ms'])) for n in ('over_ms_from', 'over_ms_to'))
     return '%d ms' % round(st['over_ms']) if bis-von < 3 else '%d to %d ms' % (von, bis)
 

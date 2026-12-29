@@ -129,7 +129,7 @@ there: how many with each version, for how long and how they ended, but not when
 After `hanglog on` it also has a file in `hangs/` for [every order the graphics chip stood in](../../docs/tuning.md): checksums, counts and times, no names.
 
 A stutter in the log is a frame that takes at least twice as long as the usual one of the minute before it, and never less than 50 ms; the log names the limit that
-applied. Until version 2026-12-28-6 it was every frame of 50 ms or more, which on a Mac with 20 frames per second is every second one. `analyze.py` counts such a
+applied. Until version 2026-12-29 it was every frame of 50 ms or more, which on a Mac with 20 frames per second is every second one. `analyze.py` counts such a
 log again the new way, so two logs can be compared. How many frames took 50 ms or more is still there, on a line of its own.
 
 Until 26 December 2026 the log was off by default, and every `auswahl.json` of that time says so. Once per Mac it is switched on, with a sentence about it.

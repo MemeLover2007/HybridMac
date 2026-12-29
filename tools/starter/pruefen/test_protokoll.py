@@ -358,7 +358,7 @@ class Paket(MitLauf):
         self.assertNotIn('Waits for a pipeline', ohne['summary'])                   # ohne den Schalter schreibt das Programm nichts davon, dann sagt auch das Log nichts
 
     def test_was_ein_ruckler_ist(self):
-        """Doppelt so lang wie das gewoehnliche Bild der letzten Minute, und nie unter 50 ms. Bis 2026-12-28-6 war es jedes ab 50 ms, bei 20 Bildern je Sekunde also jedes zweite"""
+        """Doppelt so lang wie das gewoehnliche Bild der letzten Minute, und nie unter 50 ms. Bis 2026-12-29 war es jedes ab 50 ms, bei 20 Bildern je Sekunde also jedes zweite"""
         def reihe(*teile):          # (ms, so viele Bilder), jedes 100. ein Viertel laenger
             alle = [ms*(1.25 if i % 100 == 99 else 1) for ms, n in teile for i in range(n)]
             return list(enumerate(alle, 1))
@@ -450,7 +450,7 @@ class Paket(MitLauf):
                              (['Audio: '+soll]*bool(soll), dict(gaps=gemerkt[0], gaps_over_ms=16, longest_gap_ms=gemerkt[1], missing_ms=gemerkt[2], missing=round(gemerkt[2]/tonausgabe.BLOCK_MS)) if gemerkt else {}))
             if not gemerkt:
                 break
-            # Wer nach dem Update zurueckgeht, will vielleicht gerade dieses Log melden. Dabei schreibt der Starter die Zusammenfassung neu, und so las sie jede Fassung bis 2026-12-28-6
+            # Wer nach dem Update zurueckgeht, will vielleicht gerade dieses Log melden. Dabei schreibt der Starter die Zusammenfassung neu, und so las sie jede Fassung bis 2026-12-29
             x, st = s['audio'], s['stutters']
             self.assertEqual(('Audio: %d missing blocks, longest gap %.1f ms' % (x['missing'], x['longest_gap_ms']), 'Stutters over %d ms: %d%s' % (
                 st['over_ms'], st['count'], ' ('+', '.join('%s %d' % y for y in st['by_cause'].items())+')' if st['count'] else '')),
@@ -1595,7 +1595,7 @@ class Benchmark(MitLauf):
         self.assertEqual((k['fps'], k['minutes']), (16.67, round(sb['performance']['seconds']/60, 1)))
         self.assertEqual({n: sb['stutters'][n] for n in ('over_ms', 'over_ms_from', 'over_ms_to', 'count', 'long')},
                          dict(over_ms=120, over_ms_from=120, over_ms_to=120, count=0, long=dict(over_ms=50, count=1, by_cause={'graphics chip': 1})))
-        self.zip_aendern(b, lambda s, teile: s.update(stutters=dict(s['stutters']['long'], worst=[])))        # so zaehlte es bis 2026-12-28-6
+        self.zip_aendern(b, lambda s, teile: s.update(stutters=dict(s['stutters']['long'], worst=[])))        # so zaehlte es bis 2026-12-29
         self.assertEqual([json.loads(self.auswerten('--json', b))[0][n] for n in ('stutter_over_ms', 'stutters_per_minute')], [120, 0])
         # Ein Log von davor: Seine Zusammenfassung zaehlte sie mit, die Bilder darin wissen es besser
         self.zip_aendern(a, lambda s, teile: (s['performance'].pop('menu_seconds'), s['benchmark'].update(average_fps=26.4)))

@@ -512,9 +512,9 @@ enum Units {
     /// The sign of a button of a controller, in a list or a sentence
     struct Pads { let glyph: CGFloat = 30 }
 
-    /// The drawn keyboard: how high its keys are (those of the uppermost row are lower), and the mouse beside it
+    /// The drawn keyboard: how high its keys are (below a message, and with a line of its own as well; those of the uppermost row are lower), and the mouse beside it
     struct Board {
-        let key: CGFloat = 54, keyTold: CGFloat = 49.5, low: CGFloat = 38, gap: CGFloat = 5, radius: CGFloat = 9, depth: CGFloat = 2.5, side: CGFloat = 6, sideLow: CGFloat = 3.5, top: CGFloat = 4.5, next: CGFloat = 4
+        let key: CGFloat = 54, keyTold: CGFloat = 49.5, keyTight: CGFloat = 44.3, low: CGFloat = 38, gap: CGFloat = 5, radius: CGFloat = 9, depth: CGFloat = 2.5, side: CGFloat = 6, sideLow: CGFloat = 3.5, top: CGFloat = 4.5, next: CGFloat = 4
         let mouse: CGFloat = 156, beside: CGFloat = 24, rowSide: CGFloat = 15, wheel = CGSize(width: 21, height: 48), above: CGFloat = 9, back: CGFloat = 46
         let sign = Lettering.symbol(11.5)
     }

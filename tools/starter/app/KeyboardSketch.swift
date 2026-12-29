@@ -18,10 +18,11 @@ struct KeyboardSketch: View {
     var letters: [String: String] = [:]     // what stands on a key that has a letter or a sign, by its name: "Z" is "Y" on a German keyboard
     var caps: [String: KeyCap] = [:]
     var pressed: Set<String> = []           // held down right now
+    var tight = false                       // below a message, with a line under it
     var choose: ((String) -> Void)?         // without it nothing can be clicked
 
     var body: some View {
-        let m = Look.Board.self, low = plan.rows > 5, gap = m.gap, high = told ? m.keyTold : m.key, first = low ? m.low : high
+        let m = Look.Board.self, low = plan.rows > 5, gap = m.gap, high = tight ? m.keyTight : told ? m.keyTold : m.key, first = low ? m.low : high
         let whole = first + CGFloat(plan.rows - 1) * (high + gap)
         HStack(alignment: .top, spacing: m.beside) {
             GeometryReader { room in

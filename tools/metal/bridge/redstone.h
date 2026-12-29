@@ -40,6 +40,20 @@ struct redstone_picture {
 // 1: `out` gets the picture between `before` and `now`. 0: `now` begins a history, there is none this time. -1: nothing was encoded (`why`).
 // `before` has to be the `now` of the last call.
 int redstone_make(id<MTLCommandBuffer> commands, const struct redstone_picture *picture, char *why, size_t room);
+
+// The way over the Neural Engine (WINMAC_REDSTONE_NEURAL, fg-neural.h): the same picture in three acts of the graphics chip, with one network calculated behind each of the first two.
+// 1: it is there for the pictures that redstone_ready said 1 to last. Always 0 without the switch.
+int redstone_neural(void);
+// Act 0, in the place of redstone_make, on the same history and with the same answers. After a 1 `ahead` is what the rest goes by, and stays until redstone_let_go.
+struct redstone_ahead;
+int redstone_ahead(id<MTLCommandBuffer> commands, const struct redstone_picture *picture, struct redstone_ahead **ahead, char *why, size_t room);
+// Act 1 or 2, right behind that and under the same lock, into command buffers of any queue. They may be handed to the chip when what lies ahead of them is over, or never. No other picture is begun
+// until then. `fence`: updated behind it for what follows in the same command buffer. 0: refused (`why`).
+int redstone_act(struct redstone_ahead *ahead, int act, id<MTLCommandBuffer> commands, id<MTLFence> fence, char *why, size_t room);
+// Calculates network 0 (when act 0 is done) or 1 (when act 1 is done), and is back when that is over. On whatever thread. 0: the Neural Engine refused (`why`).
+int redstone_network(struct redstone_ahead *ahead, int which, char *why, size_t room);
+void redstone_let_go(struct redstone_ahead *ahead);
+
 // How many of the points looked at fit the camera's movement as it was found, 0 to 1, a few pictures ago.
 float redstone_camera_share(void);
 // How it computes on this Mac, for the log.

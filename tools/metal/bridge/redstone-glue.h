@@ -5,6 +5,7 @@
 #import <Metal/Metal.h>
 #include "redstone.h"
 #include "redstone-net.h"
+#include "redstone-engine.h"
 #include <algorithm>
 #include <atomic>
 #include <cmath>
@@ -13,6 +14,7 @@
 #include <chrono>
 #include <cstddef>
 #include <cstring>
+#include <dlfcn.h>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -238,6 +240,7 @@ struct Pictures {
     Config config = {};
     __strong id<MTLBuffer> camera = nil;
     float tx = 0, ty = 0;                        // half the view as the last picture had it
+    rsengine::Engine engine;                     // the Neural Engine's side, closed behind the net, which looks at its memory
     ~Pictures() { rs_close(net); }
 };
 
@@ -314,6 +317,37 @@ const char *way_said(const char *name)
     return !strcmp(name, "m5") ? "the chip's neural cores" : !strcmp(name, "simd32") ? "the way for M1 and M2" : "the way for M3 and M4";
 }
 
+// WINMAC_REDSTONE_NEURAL=1: both networks on the Neural Engine, if Setup made and tested them for this size ("neural" in tools/einrichten). Without it nothing of this is looked for.
+bool neural_asked()
+{
+    static const bool asked = [] { const char *e = getenv("WINMAC_REDSTONE_NEURAL"); return e && !strcmp(e, "1"); }();
+    return asked;
+}
+// Its library lies beside the bridge.
+std::string engine_library()
+{
+    Dl_info here;
+    if (!dladdr(reinterpret_cast<const void *>(&redstone_asked), &here) || !here.dli_fname) return "";
+    const std::string path = here.dli_fname;
+    const size_t end = path.rfind('/');
+    return end == std::string::npos ? "" : path.substr(0, end + 1) + "redstone-engine.dylib";
+}
+void open_engine(Pictures &with)
+{
+    const auto began = std::chrono::steady_clock::now();
+    const std::string size = std::to_string(with.config.width) + "x" + std::to_string(with.config.height), files = folder + "/neural/" + size;
+    std::string why;
+    if (with.engine.open(engine_library().c_str(), files.c_str(), with.config.width, with.config.height, false, why)) {
+        RSSurface surfaces[rsnet::SURFACES];
+        for (int i = 0; i < rsnet::SURFACES; i++) surfaces[i].surface = with.engine.surface(i, surfaces[i].w, surfaces[i].h);
+        char wrong[400] = "";
+        if (!rs_neural_open(with.net, @(folder.c_str()), @(files.c_str()), surfaces, wrong, sizeof wrong)) why = wrong[0] ? wrong : "no reason given";
+    }
+    const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - began).count();
+    if (rs_neural(with.net)) fprintf(stderr, "winmac_metal: AMD Redstone's networks for %s are on the Neural Engine, opened in %.0f ms\n", size.c_str(), ms);
+    else fprintf(stderr, "winmac_metal: AMD Redstone's networks for %s stay on the graphics chip: %s\n", size.c_str(), why.c_str());
+}
+
 } // namespace
 
 extern "C" int redstone_asked(void)
@@ -382,6 +416,7 @@ extern "C" int redstone_ready(MTLPixelFormat format, uint64_t w, uint64_t h, uin
             fresh->camera = [gpu newBufferWithLength:sizeof(State) options:MTLResourceStorageModeShared | MTLResourceHazardTrackingModeUntracked];
             const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - began).count();
             const bool good = fresh->net && fresh->camera;
+            if (good && neural_asked()) open_engine(*fresh);     // before anybody makes a picture with it: it adds to what the net has
             const std::string how = good ? way_said(rs_way(fresh->net)) : "", error = wrong[0] ? wrong : "no memory";
             if (good) {
                 auto *state = static_cast<State *>(fresh->camera.contents);
@@ -401,11 +436,12 @@ extern "C" int redstone_ready(MTLPixelFormat format, uint64_t w, uint64_t h, uin
     return 0;
 }
 
-extern "C" int redstone_make(id<MTLCommandBuffer> commands, const struct redstone_picture *p, char *why, size_t room)
+namespace {
+
+// A picture's numbers and textures as the steps want them, the camera ahead of all of them.
+struct Asked { RSInput in; RSFrame frame; float tx, ty; };
+Asked asked(const std::shared_ptr<Pictures> &with, const struct redstone_picture *p)
 {
-    std::shared_ptr<Pictures> with;
-    { std::lock_guard<std::mutex> hold(lock); with = made; }
-    if (!with || programs.load(std::memory_order_acquire) != 2) { say(why, room, "AMD Redstone was not ready"); return -1; }
     const Config &c = with->config;
     const float fov = std::isfinite(p->fov) && p->fov > 1 && p->fov < 179 ? p->fov * float(M_PI) / 180 : 1.0471975512f;
     // The title's view has the shape of the picture shown. What it renders may have a slightly other one: its sides go by tiles of 16.
@@ -421,11 +457,12 @@ extern "C" int redstone_make(id<MTLCommandBuffer> commands, const struct redston
         fprintf(stderr, "winmac_metal: WINMAC_REDSTONE_CLEAN=1 is for 1280x720 -> 1920x1080 alone, %ux%u -> %ux%u keeps AMD's own last step\n",
                 c.render_width, c.render_height, c.width, c.height);
 
-    RSFrame frame = rs_frame();                  // the camera is found below and read from `camera`
+    Asked a = { {}, rs_frame(), tx, ty };        // the camera is found below and read from `camera`
+    RSFrame &frame = a.frame;
     frame.near_plane = NEAR_PLANE;
     frame.fov_y = fov;
     frame.reset = fresh;
-    RSInput in = {};
+    RSInput &in = a.in;
     in.color = p->now;
     in.color_before = p->before;
     in.depth = p->depth;
@@ -459,16 +496,80 @@ extern "C" int redstone_make(id<MTLCommandBuffer> commands, const struct redston
         [e setBytes:&reach length:sizeof reach atIndex:2];
         [e dispatchThreadgroupsWithIndirectBuffer:wires indirectBufferOffset:0 threadsPerThreadgroup:MTLSizeMake(64, 1, 1)];
     };
-    char wrong[300] = "";
-    const int got = rs_encode(with->net, commands, &in, &frame, wrong, sizeof wrong);
-    if (got < 0) { say(why, room, std::string("AMD Redstone refused a picture: ") + wrong); return -1; }
-    with->tx = tx;
-    with->ty = ty;
+    return a;
+}
+// It is in `commands`: the next picture goes on from it.
+void encoded(const std::shared_ptr<Pictures> with, const Asked &a, id<MTLCommandBuffer> commands)       // a pointer of its own: the block below keeps it
+{
+    with->tx = a.tx;
+    with->ty = a.ty;
     [commands addCompletedHandler:^(id<MTLCommandBuffer> done) {
         if (done.status == MTLCommandBufferStatusCompleted) share.store(static_cast<const State *>(with->camera.contents)->share);
     }];
+}
+std::shared_ptr<Pictures> there()
+{
+    std::lock_guard<std::mutex> hold(lock);
+    return programs.load(std::memory_order_acquire) == 2 ? made : nullptr;
+}
+
+} // namespace
+
+extern "C" int redstone_make(id<MTLCommandBuffer> commands, const struct redstone_picture *p, char *why, size_t room)
+{
+    const std::shared_ptr<Pictures> with = there();
+    if (!with) { say(why, room, "AMD Redstone was not ready"); return -1; }
+    const Asked a = asked(with, p);
+    char wrong[300] = "";
+    const int got = rs_encode(with->net, commands, &a.in, &a.frame, wrong, sizeof wrong);
+    if (got < 0) { say(why, room, std::string("AMD Redstone refused a picture: ") + wrong); return -1; }
+    encoded(with, a, commands);
     return got;
 }
+
+// ---- Over the Neural Engine ----
+struct redstone_ahead { std::shared_ptr<Pictures> with; rsnet::Turn turn; };
+
+extern "C" int redstone_neural(void)
+{
+    if (!neural_asked()) return 0;
+    const std::shared_ptr<Pictures> with = there();
+    return with && rs_neural(with->net);
+}
+
+extern "C" int redstone_ahead(id<MTLCommandBuffer> commands, const struct redstone_picture *p, struct redstone_ahead **to, char *why, size_t room)
+{
+    *to = nullptr;
+    const std::shared_ptr<Pictures> with = there();
+    if (!with) { say(why, room, "AMD Redstone was not ready"); return -1; }
+    const Asked a = asked(with, p);
+    rsnet::Turn turn;
+    char wrong[300] = "";
+    const int got = rs_act(with->net, 0, commands, &a.in, &a.frame, turn, wrong, sizeof wrong);
+    if (got < 0) { say(why, room, std::string("AMD Redstone refused a picture: ") + wrong); return -1; }
+    encoded(with, a, commands);
+    if (got > 0) *to = new struct redstone_ahead { with, std::move(turn) };
+    return got;
+}
+
+extern "C" int redstone_act(struct redstone_ahead *of, int act, id<MTLCommandBuffer> commands, id<MTLFence> fence, char *why, size_t room)
+{
+    char wrong[300] = "";
+    of->turn.in.fence = fence;
+    if (rs_act(of->with->net, act, commands, &of->turn.in, nullptr, of->turn, wrong, sizeof wrong) == 1) return 1;
+    say(why, room, std::string("AMD Redstone refused an act: ") + wrong);
+    return 0;
+}
+
+extern "C" int redstone_network(struct redstone_ahead *of, int which, char *why, size_t room)
+{
+    std::string wrong;
+    if (which ? of->with->engine.second(wrong) : of->with->engine.first(wrong)) return 1;
+    say(why, room, wrong);
+    return 0;
+}
+
+extern "C" void redstone_let_go(struct redstone_ahead *of) { delete of; }
 
 extern "C" float redstone_camera_share(void) { return share.load(); }
 

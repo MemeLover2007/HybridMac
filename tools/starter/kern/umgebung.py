@@ -432,7 +432,7 @@ def karte(familie):
 # niemand: Auf unserem M5 Pro setzt die Karte dafuer zu selten aus. Warum gerade diese, steht in docs/tuning.md. Name: ({Schalter: Wert}, was dann anders ist, was es auf einem
 # M5 Pro kostet; None = das hat noch niemand gemessen).
 # 'compare' vergleicht in einem Lauf: Alle 30 Sekunden wechselt, wie Strahlen verfolgt werden, und die Bruecke zaehlt fuer jede Art (tools/metal/bridge/ray-start.h). 'layers' und
-# 'soft' gehen nicht gegen Aussetzer (GEGEN).
+# 'soft' gehen nicht gegen Aussetzer (GEGEN), 'let-go' auch nicht: Es gibt M1 bis M4, was dort noch niemand gesehen hat (KARTE, TARGET_EVICT), und 'keep-all' nimmt es M5 und M6.
 # Bis 'mesh-passes' bleibt die Arbeit der Karte in ihrer Reihenfolge, und kein Shader aendert sich. Die Karte wartet nur dann selbst, wenn der Prozessor es nicht tut, darum hat das
 # zwei.
 # 'counts' und 'clean': Im urspruenglichen Projekt setzte die Karte eines M4 Max in kurzen Laeufen nicht mehr aus, als der eine oder der andere ihrer ersten zwei Schalter so stand
@@ -488,15 +488,22 @@ VERSUCHE = {
     'atomic64': ({'WINMAC_HAIR_ATOMIC64': '1'}, 'hair, leaves and fences are drawn with an instruction of the graphics chip instead of one layer after the other', None),
     'layers': ({'WINMAC_METAL_ATOMIC_LAYERS': '0'}, 'textures of many layers, for fog and light in the air, are made as before version 2026-12-28-3. Parts of the fog and of that light may be missing then',
                'nothing, an M5 does not need them'),
-    'soft': ({'WINMAC_SECOND_LODBIAS': '0', 'WINMAC_ANISOTROPY': '0'}, 'textures are softer than the game wants them, and the road blurs sooner in the distance, as up to version 2026-12-28-5', None)}
+    'soft': ({'WINMAC_SECOND_LODBIAS': '0', 'WINMAC_ANISOTROPY': '0'}, 'textures are softer than the game wants them, and the road blurs sooner in the distance, as up to version 2026-12-28-5', None),
+    'let-go': ({'WINMAC_METAL_TARGET_EVICT': '1'}, 'pictures the game drew into leave the graphics memory once it has given back the memory under them, as on an M5. Nobody has tried that on an M1 to M4 yet, and if one goes '
+               'too early, the graphics chip drops out: save more often. Half an hour in the city helps most, then send the log', 'nothing, an M5 does that anyway'),
+    'keep-all': ({'WINMAC_METAL_TARGET_EVICT': 'count'}, 'every picture the game drew into stays in the graphics memory, as up to version 2026-12-29, and the session log only counts how many could go',
+                 'no time, but the game needs more memory the longer you play')}
 # Wogegen ein Versuch ist, wenn nicht gegen Aussetzer
-GEGEN = {'layers': 'long black rectangles in the sky', 'soft': 'fine patterns that flicker'}
+GEGEN = {'layers': 'long black rectangles in the sky', 'soft': 'fine patterns that flicker', 'let-go': 'memory that grows the longer you play'}
 # Manche sind nur fuer manche Chips, und die Fassung muss es koennen: Familien, fuer wen, und woran man es winmac.exe oder der Bruecke ansieht (hair_atomic.rs sagt, wem es das nicht gibt)
+# Zaehlen kann ein winmac.exe erst, seit es dieses Wort kennt (ended.rs): Davor hiesse 'count' dasselbe wie 1, und bis 2026-12-29 tat auch die 1 nichts
+ZAEHLT = (1007, 1008, 1009, 1010, None), '', lambda f: kennt(f.exe, 'WINMAC_METAL_TARGET_EVICT=count')
 NUR_FUER = {'compare': ((1009,), 'M3 and M4', lambda f: kennt(f.so, '[winmac-trial] table')),
             'whole-passes': ((1009,), 'M3 and M4', None),
             'mesh-passes': ((1007, 1008), 'M1 and M2', lambda f: kennt(f.exe, 'WINMAC_M4_MESH_PASSES')),
             'atomic64': ((1008,), 'M2', lambda f: not kennt(f.exe, 'the GPU family is below Apple9')),
-            'layers': ((1007, 1008, 1009), 'M1 to M4', None)}
+            'layers': ((1007, 1008, 1009), 'M1 to M4', None),
+            'let-go': ZAEHLT, 'keep-all': ZAEHLT}
 # Was Bruecke, Programm und Werkstatt von selbst tun, wenn einer der Schalter aus VERSUCHE nicht in der Umgebung steht
 VON_SELBST = {SCHRITTE: '', 'WINMAC_M4_MESH_PASSES': '0', 'WINMAC_HAIR_ATOMIC64': '0', 'WINMAC_M4_ROW_WAIT': '1', 'WINMAC_M4_COUNTS_CLEAR': '1', 'WINMAC_M4_ALTE_LUECKEN': '1', 'WINMAC_RT_FENCE_SPLIT': '1', 'WINMAC_M4_MARKS_AFTER_ERROR': '10', 'WINMAC_M4_SLOW_PASSES': '3',
               'WINMAC_METALFX_FG_DISPLAYS': '1', 'WINMAC_METALFX_FG_MARKS': '1', 'WINMAC_METALFX_FG_PACING': '1',

@@ -23,16 +23,24 @@ static int near(double a, double b, double by) { return fabs(a - b) <= by; }
 
 int main(int argc, char **argv)
 {
-    // How far a point went. What is no number, endless, or farther than the picture is wide is a title's way to say that it does not know.
-    assert(mfx_went(0, 0, 1920, 1080) == 0 && near(mfx_went(3, -4, 1920, 1080), 5, 1e-6) && near(mfx_went(-1900, 0, 1920, 1080), 1900, 1e-3));
-    const float none[] = { NAN, INFINITY, -INFINITY, -10000, 10000 * 1920.0f };
-    for (int i = 0; i < 5; i++) assert(mfx_went(none[i], 1, 1920, 1080) == 0 && mfx_went(1, none[i], 1920, 1080) == 0 && mfx_went(none[i], none[i], 1920, 1080) == 0);
-    // Nothing at rest, and nothing for the crumbs that are left over when a title reckons its motion; all of it from a slow walk on.
-    assert(mfx_share(0) == 0 && mfx_share(0.03f) == 0 && mfx_share(0.3f) == 1 && mfx_share(1900) == 1 && near(mfx_share(0.165f), 0.5, 1e-5));
+    // How much a point gets that goes the same way as the three around it: nothing at rest, and nothing for the crumbs that are left over when a title reckons
+    // its motion; all of it from a slow walk on, and no step between.
+    #define TOGETHER(went) mfx_share(4 * (went) * (went), 0, 1920)
+    assert(TOGETHER(0.0f) == 0 && TOGETHER(0.03f) == 0 && TOGETHER(0.3f) > 0.9999f && TOGETHER(900.0f) == 1 && near(TOGETHER(0.165f), 0.5, 1e-5));
     float last = 0;
     for (float went = 0; went < 1; went += 0.001f) {
-        const float share = mfx_share(went);
+        const float share = TOGETHER(went);
         assert(share >= last && share <= 1 && share - last < 0.007f);
+        last = share;
+    }
+    // One that is no number, endless, or farther than the picture is wide is a title's way to say that it does not know.
+    const float none[] = { NAN, INFINITY, 1920.0f * 1920, 1e8f };
+    for (int i = 0; i < 4; i++) assert(mfx_share(none[i], 0, 1920) == 0);
+    // Where the four go different ways: less and less from a twentieth of their way on, nothing from a quarter of it on, and no step between.
+    last = 1;
+    for (float apart = 0; apart < 1; apart += 0.0005f) {
+        const float share = mfx_share(4, apart, 1920);
+        assert(share <= last && last - share < 0.004f && (apart > 0.0649f || share > 0.9999f) && (apart < 0.3251f || share == 0));
         last = share;
     }
     // The light of one point between four others: nothing without strength or beside its like, more with more; the lightest and the darkest stay.
@@ -118,7 +126,7 @@ template <class T> struct V4 {
     V4(V3<T> v, T t) : x(v.x), y(v.y), z(v.z), w(t) {}
 };
 typedef V2<float> float2; typedef V3<float> float3; typedef V4<float> float4;
-typedef V2<uint> uint2; typedef V3<uint> uint3; typedef V4<uint> uint4;
+typedef V2<uint> uint2; typedef V3<uint> uint3; typedef V4<uint> uint4; typedef V2<int> int2;
 typedef V2<bool> bool2; typedef V3<bool> bool3;
 template <class T> using Same = std::type_identity_t<T>;
 #define EACH(op) \
@@ -128,6 +136,9 @@ template <class T> using Same = std::type_identity_t<T>;
     template <class T> V3<T> operator op(V3<T> a, Same<T> b) { return a op V3<T>(b); } \
     template <class T> V3<T> operator op(Same<T> a, V3<T> b) { return V3<T>(a) op b; }
 EACH(+) EACH(-) EACH(*) EACH(/)
+static float4 operator*(float4 a, float4 b) { return { a.x * b.x, a.y * b.y, a.z * b.z, a.w * b.w }; }
+static float4 operator*(float4 a, float b) { return { a.x * b, a.y * b, a.z * b, a.w * b }; }
+static float4 operator+(float4 a, float4 b) { return { a.x + b.x, a.y + b.y, a.z + b.z, a.w + b.w }; }
 static bool2 operator>=(uint2 a, uint2 b) { return { a.x >= b.x, a.y >= b.y }; }
 static bool any(bool2 v) { return v.x || v.y; }
 static bool all(bool3 v) { return v.x && v.y && v.z; }
@@ -149,15 +160,27 @@ static float3 floor(float3 v) { return { floorf(v.x), floorf(v.y), floorf(v.z) }
 static float3 sqrt(float3 v) { return { sqrtf(v.x), sqrtf(v.y), sqrtf(v.z) }; }
 static int clamp(int v, int a, int b) { return min(max(v, a), b); }
 static float clamp(float v, float a, float b) { return min(max(v, a), b); }
-static float2 max(float2 a, float b) { return { max(a.x, b), max(a.y, b) }; }
+static float2 clamp(float2 v, float2 a, float2 b) { return { clamp(v.x, a.x, b.x), clamp(v.y, a.y, b.y) }; }
 static float3 clamp(float3 v, float3 a, float3 b) { return min(max(v, a), b); }
 static float3 clamp(float3 v, float a, float b) { return clamp(v, float3(a), float3(b)); }
-enum class access { read, write };
+enum class access { sample, read, write };
+enum class coord { pixel }; enum class address { clamp_to_edge }; enum class filter { nearest }; enum class component { x, y };
+struct sampler { constexpr sampler(coord, address, filter) {} };
 struct Points { uint w, h; std::vector<float4> at; Points(uint w, uint h, float4 v = { 0, 0, 0, 0 }) : w(w), h(h), at(w * h, v) {} float4 &operator()(uint x, uint y) { return at[y * w + x]; } };
 struct Words { uint w, h; std::vector<uint> at; Words(uint w, uint h) : w(w), h(h), at(w * h, 0u) {} };
 template <class P> static size_t place(const P *of, uint2 p) { if (p.x < of->w && p.y < of->h) return p.y * of->w + p.x; printf("a point outside the picture: %u, %u of %u by %u\n", p.x, p.y, of->w, of->h); exit(1); }
 template <class T, access A> struct texture2d;
 template <> struct texture2d<float, access::read> { Points *of; float4 read(uint2 p) const { return of->at[place(of, p)]; } };
+template <> struct texture2d<float, access::sample> {
+    Points *of;
+    // One number each of the four points that a reading at `at` lies between, in Metal's order.
+    float4 gather(sampler, float2 at, int2, component c) const
+    {
+        const uint x = (uint)(int)floorf(at.x - 0.5f), y = (uint)(int)floorf(at.y - 0.5f);
+        const float4 q[4] = { of->at[place(of, { x, y + 1 })], of->at[place(of, { x + 1, y + 1 })], of->at[place(of, { x + 1, y })], of->at[place(of, { x, y })] };
+        return c == component::x ? float4(q[0].x, q[1].x, q[2].x, q[3].x) : float4(q[0].y, q[1].y, q[2].y, q[3].y);
+    }
+};
 template <> struct texture2d<float, access::write> { Points *of; void write(float4 v, uint2 p) const { of->at[place(of, p)] = v; } };
 template <> struct texture2d<uint, access::write> { Words *of; void write(uint4 v, uint2 p) const { of->at[place(of, p)] = v.x; } };
 CXX
@@ -236,28 +259,43 @@ int main(void)
         Points roomy(iw + 9, ih + 5, { 50, 50, 0, 0 });
         for (uint y = 0; y < ih; y++) for (uint x = 0; x < iw; x++) roomy(x, y) = { 0, 0, 0, 0 };
         is(same(ran(from, roomy, a), from), "what lies beside the part of the motion picture in use does not count");
-        // The left half stands and the right one moves: nothing left of the edge, all right of it, and between them it rises without a jump. A picture later
-        // the edge may lie one point farther, as the camera shakes: only the points beside it change.
+        // The left half stands and the right one moves: nothing left of the edge nor at it, all right of it. A picture later the edge may lie one point farther,
+        // as the camera shakes: only the points beside it change. And between two things that go apart nothing is sharpened, but each of them is.
         Points half(iw, ih), later(iw, ih), away(iw, ih);
         for (uint y = 0; y < ih; y++) for (uint x = 0; x < iw; x++) {
             half(x, y) = { x < iw / 2 ? 0 : 8.0f, 0, 0, 0 };
             later(x, y) = { x < iw / 2 + 1 ? 0 : 8.0f, 0, 0, 0 };
             away(x, y) = { x < iw / 2 ? -8.0f : 8.0f, 0, 0, 0 };
         }
-        float last = 0;
         for (uint x = 0; x < ow; x++) {
             const float at = (x + 0.5f) * iw / ow - iw / 2, s = ours::wanted({ &half }, { x, oh / 2 }, a), t = ours::wanted({ &later }, { x, oh / 2 }, a);
-            is(s >= last - 1e-6f && s - last <= (float)iw / ow + 1e-4f, "between what stands and what moves it rises evenly");
-            is(at > -0.499f || s < 1e-3f, "nothing beyond the edge");
-            is(at < 0.499f || s > 0.999f, "all of it behind the edge");
-            is((at > -0.501f && at < 1.501f) || fabsf(s - t) < 1e-3f, "an edge that shakes by a point changes only what lies beside it");
-            is(ours::wanted({ &away }, { x, oh / 2 }, a) > 0.999f, "two things that go apart are both sharpened, up to the edge between them");
-            last = s;
+            is(at > 0.499f || s == 0, "nothing up to the edge of what moves, nor at the edge");
+            is(at < 0.501f || s > 0.999f, "all of it behind the edge");
+            is((at > -0.501f && at < 1.501f) || s == t, "an edge that shakes by a point changes only what lies beside it");
+            const float u = ours::wanted({ &away }, { x, oh / 2 }, a);
+            is(fabsf(at) > 0.501f ? u > 0.999f : fabsf(at) > 0.499f || u == 0, "two things that go apart are both sharpened, and nothing between them");
         }
-        is(last > 0.999f, "the moving half gets all of it");
-        // Only the outermost points of the motion picture move: the outermost ones of the picture get all of it, at every side.
+        // Hair, or leaves, before a ground that glides by faster, or to another side: nothing where it shows between them, and all of it where it lies open.
+        for (int other = 0; other < 2; other++) {
+            Points hair(iw, ih);
+            for (uint y = 0; y < ih; y++) for (uint x = 0; x < iw; x++) { hair(x, y) = { 4, 1, 0, 0 }; if (x < iw / 2 && (x + y) % 2) hair(x, y) = other ? float4(4, -1, 0, 0) : float4(2, 1, 0, 0); }
+            for (uint x = 0; x < ow; x++) {
+                const float at = (x + 0.5f) * iw / ow - iw / 2, s = ours::wanted({ &hair }, { x, oh / 2 }, a);
+                is(at > -0.501f ? at < 1.501f || s > 0.999f : s == 0, "hair before a ground that glides by is left alone");
+            }
+        }
+        // Someone walks: the ground comes nearer, and every point of it goes a little farther than the one above. Someone turns while walking. Both get all of it.
+        Points ground(iw, ih), turning(iw, ih);
+        for (uint y = 0; y < ih; y++) for (uint x = 0; x < iw; x++) {
+            const float down = ih + y + 0.5f, by = down * down * 0.05f / ih;          // from half a picture below the horizon on
+            ground(x, y) = { (x + 0.5f - iw * 0.5f) / down * by, by, 0, 0 };
+            turning(x, y) = { ground(x, y).x + 12, by, 0, 0 };
+        }
+        for (uint y = 0; y < oh; y++) for (uint x = 0; x < ow; x++)
+            is(ours::wanted({ &ground }, { x, y }, a) > 0.97f && ours::wanted({ &turning }, { x, y }, a) > 0.999f, "the ground gets all of it while one walks and turns");
+        // The rim of the picture goes by the rim of the motion picture, at every side.
         Points rim(iw, ih);
-        for (uint y = 0; y < ih; y++) for (uint x = 0; x < iw; x++) if (!x || !y || x == iw - 1 || y == ih - 1) rim(x, y) = { 5, 5, 0, 0 };
+        for (uint y = 0; y < ih; y++) for (uint x = 0; x < iw; x++) if (x < 2 || y < 2 || x > iw - 3 || y > ih - 3) rim(x, y) = { 5, 5, 0, 0 };
         for (uint x : { 0u, ow / 2, ow - 1 }) for (uint y : { 0u, oh / 2, oh - 1 })
             is(ours::wanted({ &rim }, { x, y }, a) > 0.999f == (x != ow / 2 || y != oh / 2), "the rim of the picture goes by the rim of the motion picture");
     }

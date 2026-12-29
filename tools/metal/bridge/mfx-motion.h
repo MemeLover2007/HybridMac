@@ -4,25 +4,24 @@
 // picture, so it is mixed a little anew with every picture. What stands still is not. Measured on a walk, against FSR 4 on the same way: as much fine
 // detail as FSR 4 where nothing moves, a fifth to a quarter less where something does, and nearly all of that from a quarter of a point per picture on.
 // So the pass that brings MetalFX's picture into the title's target sharpens what moves, by the motion the scaler itself got, and leaves alone what
-// stands. It goes by the light of the points: never lighter than the lightest or darker than the darkest of those next to it, so no rims, and the color
-// stays what it is. Only behind MetalFX's temporal scaler; FSR 4 and the spatial scaler never get it.
+// stands, and what has no past to be fetched: rims, hair, leaves. It goes by the light of the points: never lighter than the lightest or darker than the
+// darkest of those next to it, so no rims of its own, and the color stays what it is. Only behind MetalFX's temporal scaler; FSR 4 and the spatial scaler
+// never get it.
 
 // What decides, written once: these lines are part of the kernels below, and tools/macos/tests/mfx-motion.sh runs them on the processor.
 // The names of functions stand in brackets for the reason in cloud-motion.h.
 #define MFX_MOTION_MATH \
-    /* How far a point has gone since the last picture, in points of the screen. Where a title knows no motion it writes something that is no number */ \
-    /* or lies far outside the picture: that counts as standing still. */ \
-    static float mfx_went(float x, float y, float w, float h) \
+    /* How much of the sharpening a point gets, from the four points of the motion picture around it, in points of the screen per picture: `all` is the sum */ \
+    /* of the squares of their ways, `apart` how far they differ along one side. None up to 0.03 points a picture, all of it from 0.3 on. But where the four */ \
+    /* go different ways lies a rim, or hair, leaves, a wire: MetalFX is not soft there, it finds no past and shows raw points, which would only flicker */ \
+    /* more. So all of it while they differ by a twentieth of their way, none from a quarter on. Where a title knows no motion it writes something that is */ \
+    /* no number or lies far outside the picture: that counts as standing still, as does more than half of `reach`, the width of the picture. */ \
+    static float mfx_share(float all, float apart, float reach) \
     { \
-        x = (fabs)(x); \
-        y = (fabs)(y); \
-        return x < w && y < h ? (sqrt)(x * x + y * y) : 0.0f; \
-    } \
-    /* How much of the sharpening it gets: none up to 0.03 points a picture, all of it from 0.3 on, without a step anywhere. */ \
-    static float mfx_share(float went) \
-    { \
-        const float x = (fmin)((fmax)((went - 0.03f) / 0.27f, 0.0f), 1.0f); \
-        return x * x * (3.0f - 2.0f * x); \
+        if (!(all < reach * reach)) return 0.0f; \
+        const float went = (sqrt)(all) * 0.5f, x = (fmin)((fmax)((went - 0.03f) / 0.27f, 0.0f), 1.0f); \
+        const float y = (fmin)((fmax)(1.25f - 5.0f * apart / (went + 0.3f), 0.0f), 1.0f); \
+        return x * x * (3.0f - 2.0f * x) * (y * y * (3.0f - 2.0f * y)); \
     } \
     /* By what a point's light is to be multiplied: its own light, that of the four next to it, and `much`, 0 to 1. All of it is times the exposure, so that */ \
     /* it lies around one and below by day and by night: light / (1 + light) then keeps a lamp from pulling at what is beside it, and a wall in the sun gets */ \
@@ -52,24 +51,21 @@ static const char *MFX_MOTION_SOURCE =
     MFX_MOTION_TEXT(MFX_MOTION_MATH) "\n"
     "struct Args { uint2 size; uint2 motion; float2 scale; float base; float most; float exposure; };\n"
     "typedef texture2d<float, access::read> Picture;\n"
-    // Between the four points of the motion picture around this one, so that nothing jumps where something that moves meets something that stands.
-    // Each says first how much it wants: the mean of two that go opposite ways would be none.
-    "static float wanted(Picture motion, uint2 p, constant Args &a)\n"
+    "typedef texture2d<float, access::sample> Motion;\n"
+    // The four points of the motion picture around this one. Never beside the part of it that is in use.
+    "static float wanted(Motion motion, uint2 p, constant Args &a)\n"
     "{\n"
     "    if (a.most <= a.base) return a.base;\n"
-    "    const float2 at = max((float2(p) + 0.5f) * float2(a.motion) / float2(a.size) - 0.5f, 0.0f);\n"
-    "    const float2 low = floor(at), part = at - low;\n"
-    "    float share = 0.0f;\n"
-    "    for (uint i = 0u; i < 4u; i++) {\n"
-    "        const uint2 to = uint2(i & 1u, i >> 1u);\n"
-    "        const float2 m = motion.read(min(uint2(low) + to, a.motion - 1u)).xy * a.scale;\n"
-    "        share += mfx_share(mfx_went(m.x, m.y, float(a.size.x), float(a.size.y))) * (to.x ? part.x : 1.0f - part.x) * (to.y ? part.y : 1.0f - part.y);\n"
-    "    }\n"
-    "    return max(a.base, a.most * share);\n"
+    "    constexpr sampler four(coord::pixel, address::clamp_to_edge, filter::nearest);\n"
+    "    const float2 at = clamp((float2(p) + 0.5f) * float2(a.motion) / float2(a.size), float2(1.0f), float2(a.motion) - 1.0f);\n"
+    "    const float4 x = motion.gather(four, at, int2(0), component::x) * a.scale.x, y = motion.gather(four, at, int2(0), component::y) * a.scale.y;\n"
+    "    const float4 way = x * x + y * y;\n"
+    "    const float across = max(max(x.x, x.y), max(x.z, x.w)) - min(min(x.x, x.y), min(x.z, x.w)), down = max(max(y.x, y.y), max(y.z, y.w)) - min(min(y.x, y.y), min(y.z, y.w));\n"
+    "    return max(a.base, a.most * mfx_share(way.x + way.y + way.z + way.w, max(across, down), float(a.size.x)));\n"
     "}\n"
     "static float light(float4 v, constant Args &a) { return dot(v.rgb, float3(0.2126f, 0.7152f, 0.0722f)) * a.exposure; }\n"
     // The brightest a half can hold is the most: a strong color may lie above the light it is measured by.
-    "static float4 finished(Picture from, Picture motion, uint2 p, constant Args &a)\n"
+    "static float4 finished(Picture from, Motion motion, uint2 p, constant Args &a)\n"
     "{\n"
     "    const float4 own = from.read(p);\n"
     "    const float much = wanted(motion, p, a);\n"
@@ -90,13 +86,13 @@ static const char *MFX_MOTION_SOURCE =
     "    const uint3 m = min(uint3(floor(c / unit + 0.5f)), uint3(511u));\n"
     "    return m.x | (m.y << 9u) | (m.z << 18u) | (uint(clamp(up, 0, 31)) << 27u);\n"
     "}\n"
-    "kernel void mfx_motion(Picture from [[texture(0)]], texture2d<float, access::write> to [[texture(1)]], Picture motion [[texture(2)]],\n"
+    "kernel void mfx_motion(Picture from [[texture(0)]], texture2d<float, access::write> to [[texture(1)]], Motion motion [[texture(2)]],\n"
     "                       constant Args &a [[buffer(0)]], uint2 p [[thread_position_in_grid]])\n"
     "{\n"
     "    if (any(p >= a.size)) return;\n"
     "    to.write(finished(from, motion, p, a), p);\n"
     "}\n"
-    "kernel void mfx_motion_rgb9e5(Picture from [[texture(0)]], texture2d<uint, access::write> to [[texture(1)]], Picture motion [[texture(2)]],\n"
+    "kernel void mfx_motion_rgb9e5(Picture from [[texture(0)]], texture2d<uint, access::write> to [[texture(1)]], Motion motion [[texture(2)]],\n"
     "                              constant Args &a [[buffer(0)]], uint2 p [[thread_position_in_grid]])\n"
     "{\n"
     "    if (any(p >= a.size)) return;\n"
@@ -127,7 +123,7 @@ static int mfx_motion_fit(struct mfx_motion_args *a, float most, float own, floa
     // The title's factors make points of the inner picture out of its numbers, also where the motion lies in a picture of the output's size.
     *a = (struct mfx_motion_args){ out_w, out_h, at_output_size ? out_w : in_w, at_output_size ? out_h : in_h,
                                    scale_x * (float)out_w / (float)in_w, scale_y * (float)out_h / (float)in_h, base, most, exposure, 0 };
-    return have_w >= a->motion_w && have_h >= a->motion_h;
+    return a->motion_w > 1 && a->motion_h > 1 && have_w >= a->motion_w && have_h >= a->motion_h;
 }
 
 #ifdef __OBJC__

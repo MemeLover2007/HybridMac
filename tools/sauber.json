@@ -184,7 +184,7 @@
    "why": "puts the programs of the present step and of HDR output into one text; no program of its own"
   },
   "tools/metal/bridge/mfx-motion.h": {
-   "sum": "49077a279d11",
+   "sum": "128db49c85de",
    "why": "our own two passes for WINMAC_METALFX_MOTION_SHARP: the bridge's sharpening of MetalFX's picture, by how far each point has moved"
   },
   "tools/metal/bridge/redstone-glue.h": {

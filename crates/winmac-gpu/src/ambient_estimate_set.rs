@@ -167,18 +167,23 @@ pub(crate) const OPEN: f32 = 0.55;
 /// looks; what is missing is how much of it a place sees. That comes from the
 /// depth image and is kept from frame to frame:
 ///
-/// - Of what lies above the eye, sky and walls that go up say the place is
-///   open. A ceiling that goes on to the top of the picture says it is not,
-///   and so do low walls close by that go past as the camera turns (a small
-///   room shows no more than that). One wall that stands still says next to
-///   nothing, a picture of the ground nothing at all: what was known stays.
+/// - Sky that goes on to the top of the picture says the place is open, and
+///   only that does: walls that go up are a street's or a hall's, so without
+///   the sky they leave what was known. A ceiling that goes on to the top of
+///   the picture says it is not open, and so do low walls close by that go
+///   past as the camera turns, once nothing far away has been in the picture
+///   for a few seconds (a small room shows no more than that). One wall that
+///   stands still says next to nothing, a picture of the ground nothing at
+///   all. What is right at the eye, the roof of a car say, does not count,
+///   unless it is most of the picture (a lift).
 /// - Which way is up follows from floors and walls: they stand at right
 ///   angles, so their normals agree on the camera's pitch.
 /// - What stands around a point, seen from it, shuts off its part of the
 ///   sky, and a texel turned to the side or down sees less of it.
 ///
-/// A texel gets no more than that light and no less than before. So rooms,
-/// tunnels and nights stay as they are.
+/// A texel gets no more than that light and no less than before. Tunnels,
+/// nights and rooms stay as they are; a room is brighter for the seconds it
+/// takes to see that it is one.
 pub(crate) fn open(value: Option<&str>) -> f32 {
     value
         .and_then(|v| v.trim().parse().ok())

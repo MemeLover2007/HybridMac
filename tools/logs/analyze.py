@@ -187,7 +187,7 @@ def vergleich(a, b):
     z.append('  %-32s %10s   %s' % ('Limited by', x['limited_by'] or '-', y['limited_by'] or '-'))
     grenzen = x['stutter_over_ms'], y['stutter_over_ms']
     if None not in grenzen and max(grenzen) > 1.1*min(grenzen):
-        z += ['', 'Stutters are counted from %.0f ms on in A and from %.0f ms on in B, each time twice its own usual frame. "Frames over 50 ms" is the same measure for both.' % grenzen]
+        z += ['', 'Stutters are counted from %.0f ms on in A and from %.0f ms on in B, each time at least twice its own usual frame. "Frames over 50 ms" is the same measure for both.' % grenzen]
     anders = ['  %-32s %s -> %s' % (n, a.s['settings'].get(n), v) for n, v in b.s['settings'].items() if a.s['settings'].get(n) != v]
     alle = set(a.s['switches']) | set(b.s['switches'])
     ort = re.compile(r'~|/|[A-Z]:[\\~]')              # Pfade sind bei jedem Start andere und sagen nichts

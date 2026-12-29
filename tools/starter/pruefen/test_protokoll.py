@@ -374,7 +374,9 @@ class Paket(MitLauf):
                       '  Frames of 50 ms or more: 45 (graphics chip 45)\n', a['summary'])
         self.assertIn('\nStutters over 100 ms: 45 (graphics chip 45)\n', b['summary'])
         s = protokoll.lesen(Path(b['path']))[0]
-        self.assertIn('Stutters   45 over 100 ms, twice the usual frame (graphics chip 45)', bericht.eckdaten(s))
+        self.assertIn('Stutters   45 over 100 ms, at least twice the usual frame (graphics chip 45)', bericht.eckdaten(s))
+        schnell = ruckler.zaehlen([(i, 16.7) for i in range(9000)], [(8000, 60, 'loading')])[0]
+        self.assertIn('Stutters   1 over 50 ms (loading 1)', bericht.eckdaten(dict(s, stutters=schnell)))        # mit 60 Bildern je Sekunde sind 50 ms das Dreifache
         self.assertEqual(s['stutters']['worst'][0], dict(ms=150, frame=6000, gpu_ms=131, cause='graphics chip', new_pipelines=0, over_ms=100.))
         neu = [json.loads(self.auswerten('--json', x['path']))[0] for x in (a, b)]
         self.assertEqual([(x['stutter_over_ms'], x['stutters']) for x in neu], [(100., {}), (100., {'graphics chip': 45})])

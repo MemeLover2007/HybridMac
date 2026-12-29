@@ -85,6 +85,7 @@ PFLICHT_HAAR, PFLICHT_MEHR = 'the shaders for hair, leaves and fences once more'
 PFLICHT_WEIL = ' The old ones can stop the graphics chip for seconds.'
 # Wie die Shader auf einem M5 lesen, solange dort nichts ausprobiert wird: mehrere Zahlen auf einmal, und ohne nach dem Ende zu sehen (grundschalter.json)
 LESEN = {'WINMAC_M5_WIDE_WINDOW': '1', 'WINMAC_M5_ADDR_WIDE_V2': '1', 'WINMAC_M5_RAW_COALESCE_V2': '1', 'WINMAC_M5_GATHER_OPT': '5'}
+liest = lambda x: {'WINMAC_METAL_BOUNDS': '0', **LESEN, **(x.get('lesen') or {})}      # nennt jemand einen davon nicht, gilt der uebliche Wert: Das ist kein anderer Satz
 PFLICHT_ALLES = '%s Before you play, this Mac has to make its shaders again.'
 PFLICHT_REST = 'Before you play, "Make native" has to finish. It goes on where it stopped.'
 PFLICHT_M5 = 'You turned on "M3/M4 Experimental Shader Speedup". Before you play, this Mac has to make a second set of shaders for it.'
@@ -1109,7 +1110,7 @@ def status(l):
         elif fertig_da and fertig_da.get('build') != w.geraet.get('build'):
             grund = 'macOS was updated.'
             text = grund+' The pipelines have to be prepared again.'
-        elif fertig_da and not warm and l.lesen and not l.m5 and l.lesen['lesen'] != (fertig_da.get('lesen') or LESEN):
+        elif fertig_da and not warm and l.lesen and not l.m5 and liest(l.lesen) != liest(fertig_da):
             grund = 'You started or ended a trial ("./Start.command trial").'
             text = grund+' It needs shaders of its own, so all have to be prepared again.'
         elif fertig_da and not warm:

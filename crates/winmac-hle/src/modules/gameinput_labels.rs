@@ -11,14 +11,14 @@ use super::{A, B, Driving, KeyState, LEFT_SHOULDER, LEFT_STICK, MENU, PadState, 
 enum On {
     /// In a line of text.
     Line,
-    /// On a key drawn into the game's hints: only what `winmac_game::prompts` can draw.
+    /// On a key drawn into the game's hints. Of a name that `winmac_game::prompts` cannot draw the game keeps its own picture.
     Cap,
     /// On the button guide's small keys.
     Guide,
 }
 
 /// The names of the keys that are neither a letter, a digit nor a sign, without F1 to F19 and the number pad's digits: in a line,
-/// on a cap (nothing: it cannot be drawn there) and in the guide.
+/// on a cap and in the guide.
 const NAMES: [(Place, [&str; 3]); 34] = [
     (ESCAPE, ["Esc", "Esc", "Esc"]),
     (LEFT_SHIFT, ["left Shift", "Shift", "Shift"]),
@@ -45,7 +45,7 @@ const NAMES: [(Place, [&str; 3]); 34] = [
     (0x22, ["Page Down", "PgDn", "PgDn"]),
     (0x6B, ["Num +", "Num+", "Num+"]),
     (0x6D, ["Num -", "Num-", "Num-"]),
-    (0x6A, ["Num *", "", "Num*"]),
+    (0x6A, ["Num *", "Num*", "Num*"]),
     (0x6F, ["Num /", "Num/", "Num/"]),
     (0x6E, ["Num .", "Num.", "Num."]),
     (MOUSE_LEFT, ["left mouse button", "Left mouse", "LMB"]),
@@ -53,8 +53,8 @@ const NAMES: [(Place, [&str; 3]); 34] = [
     (MOUSE_MIDDLE, ["middle mouse button", "Middle mouse", "MMB"]),
     (MOUSE_4, ["mouse button 4", "M4", "M4"]),
     (MOUSE_5, ["mouse button 5", "M5", "M5"]),
-    (WHEEL_UP, ["mouse wheel up", "", "Whl↑"]),
-    (WHEEL_DOWN, ["mouse wheel down", "", "Whl↓"]),
+    (WHEEL_UP, ["mouse wheel up", "Wheel up", "Whl↑"]),
+    (WHEEL_DOWN, ["mouse wheel down", "Wheel down", "Whl↓"]),
 ];
 
 /// What a US keyboard has on the keys with a sign.
@@ -94,7 +94,7 @@ impl Labels<'_> {
 
     fn name(&self, place: Place, on: On) -> Option<String> {
         if let Some((_, names)) = NAMES.iter().find(|n| n.0 == place) {
-            return Some(names[on as usize].to_owned()).filter(|n| !n.is_empty());
+            return Some(names[on as usize].to_owned());
         }
         let between = if on == On::Line { " " } else { "" };
         match place {
@@ -426,9 +426,9 @@ mod tests {
             ("foot.aim=I\ncar.brake=I\nboth.camup=", "lt", Some("I")),
             ("foot.behind=Mouse5\ncar.behind=Mouse5", "rs", Some("M5")),
             ("foot.behind=MouseMiddle\ncar.behind=MouseMiddle", "rs", Some("Middle mouse")),
-            // No drawing for the wheel: the game keeps its own picture.
-            ("foot.cover=WheelUp\ncar.shoot=WheelUp", "rb", None),
-            ("foot.cover=WheelUp,NumMultiply,Num7\ncar.shoot=NumMultiply,Num7", "rb", Some("Num7")),
+            ("foot.cover=WheelUp\ncar.shoot=WheelUp", "rb", Some("Wheel up")),
+            ("foot.wheel=WheelDown\ncar.wheel=WheelDown", "lb", Some("Wheel down")),
+            ("foot.cover=WheelUp,NumMultiply,Num7\ncar.shoot=NumMultiply,Num7", "rb", Some("Num*")),
             ("both.pause=1", "menu", Some("1")),
             ("both.map=F13", "view", Some("F13")),
         ] {

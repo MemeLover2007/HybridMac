@@ -454,7 +454,17 @@ static ChipQueue *chip_queue(NSString *name)
 }
 - (void)done { if (!atomic_exchange(&seen, 1)) atomic_fetch_sub(&chip_open, 1); }
 - (void)gives { if (!atomic_exchange(&given, 1)) dispatch_semaphore_signal(of->free); }
-- (void)dealloc { [self done]; [self gives]; }          // one that was never shown
+// One that was never shown. A window may tell that as well: its time is 0 then.
+- (void)dealloc
+{
+    if (after.count && !shown->turn) {
+        ChipDrawable *const none = [ChipDrawable new];      // in its place: this one is going
+        none->seen = none->given = 1;
+        for (void (^h)(id) in after) h(none);
+    }
+    [self done];
+    [self gives];
+}
 @end
 @implementation ChipLayer
 - (instancetype)init { if ((self = [super init])) { free = dispatch_semaphore_create(3); due = [NSMutableArray new]; } return self; }

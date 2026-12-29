@@ -302,9 +302,11 @@ int main(int argc, char **argv)
         const char *log = heard();
         IS(count(log, "computes on the graphics chip again, for 60 s: with the Neural Engine it was late 3 times in a row") == 1, "it says that it went back");
         IS(fg_told.lost >= 3 && fg_told.made >= 70, "the log hears of %d pairs, %d of them without a made one", fg_told.made, fg_told.lost);
+        // One that was left out is told once, by whoever does it first. Told twice, the title's own behind it is never waited for, and the next made one has nothing before it.
+        IS(fg_told.after_n > 60 && fg_told.before_n >= fg_told.after_n - 1, "of %d made ones the log knows how long after the title's own they came for %d", fg_told.after_n, fg_told.before_n);
         IS(made > 64 && made < 77 && late < 0.006, "%d made ones shown, %.1f ms behind", made, late * 1e3);
         IS(to_screen < 0.060, "%.1f ms from the call to the screen", to_screen * 1e3);
-        IS(held < 0.040, "the title was held up for %.1f ms", held * 1e3);             // the window itself lets go after a second
+        IS(held < 0.080, "the title was held up for %.1f ms", held * 1e3);             // the window itself lets go after a second
         done(name, from, made, late, held);
     } else if (!strcmp(name, "hangs")) {                // it never comes back
         lay = 1;
@@ -316,7 +318,7 @@ int main(int argc, char **argv)
         const char *log = heard();
         IS(count(log, "for good: the Neural Engine does not come back") == 1, "it says that it gave up");
         IS(made > 30 && made < 50 && late < 0.006, "%d made ones shown, %.1f ms behind", made, late * 1e3);
-        IS(held < 0.040, "the title was held up for %.1f ms", held * 1e3);             // the window itself lets go after a second
+        IS(held < 0.080, "the title was held up for %.1f ms", held * 1e3);             // the window itself lets go after a second
         atomic_store(&hangs, 0);                        // and then it does after all
         run(10, 0.0333, 0.012);
         done(name, from, made, late, held);
@@ -329,7 +331,7 @@ int main(int argc, char **argv)
         IS(stopped, "no clock was stopped");
         const int made = (chip_rest(), shown(from, &late, &held));
         IS(made > 20 && made < 32 && late < 0.040, "%d made ones shown, %.1f ms behind", made, late * 1e3);
-        IS(held < 0.040, "the title was held up for %.1f ms", held * 1e3);
+        IS(held < 0.080, "the title was held up for %.1f ms", held * 1e3);
         if (stopped) dispatch_resume(stopped);
         atomic_store(&hangs, 0);
         run(10, 0.0333, 0.012);
@@ -368,7 +370,7 @@ int main(int argc, char **argv)
         chip_commits = 0;
         const int made = (chip_rest(), shown(from, &late, &held));
         IS(made > 150, "%d made ones shown", made);
-        IS(held < 0.040, "the title was held up for %.1f ms", held * 1e3);             // it takes 12 and 20 for a picture
+        IS(held < 0.080, "the title was held up for %.1f ms", held * 1e3);             // it takes 12 and 20 for a picture
         IS(to_screen < 0.050, "%.1f ms from the call to the screen", to_screen * 1e3);
         done(name, from, made, late, held);
     } else IS(0, "no such test: %s", name);

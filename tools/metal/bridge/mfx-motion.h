@@ -1,4 +1,4 @@
-// `WINMAC_METALFX_MOTION_SHARP`: MetalFX's picture stays as sharp while it moves as when it stands still.
+// `WINMAC_METALFX_MOTION_SHARP`: MetalFX's picture is nearly as sharp while it moves as when it stands still.
 //
 // MetalFX's temporal scaler gathers a picture over time. What moves is fetched from where it was, as a rule from between four points of the last
 // picture, so it is mixed a little anew with every picture. What stands still is not. Measured on a walk, against FSR 4 on the same way: as much fine

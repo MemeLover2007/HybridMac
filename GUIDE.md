@@ -270,6 +270,9 @@ which it starts with. Did you choose **Classic** in the game (Pause, Settings, C
 the Controls page of HybridMac's menu (**F10**), and Shift, Space, Control, C and R do the same as before: on foot and in
 a car. There is no such setting for Left-Handed.
 
+**On the map** and in the game's settings **Tab** and **Q** change the page at the top, and so does the mouse wheel. On the map **W A S D** move the
+crosshair, **Return** sets a destination there, and **Delete** closes the map. The mouse does not move the crosshair.
+
 **Driving.** As soon as you sit at the wheel, **W** is gas, **S** brakes and reverses, **Space** is the handbrake, **E** the horn, and the left mouse
 button shoots. The first time a line at the top of the picture says so. That goes for everything that drives, a boat or a motorcycle too. Getting out
 brings the walking keys back. You also have them beside another driver, on the map, in the game's menus, and in a plane or helicopter: there W and S move

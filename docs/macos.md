@@ -102,6 +102,11 @@ At the wheel the driving keys take over: W is the right trigger (gas), S the lef
 
 G and F5 switch by hand, and that counts until the player sits somewhere else. The first G within five seconds after the keys went on by themselves only says which are on: it may be habit. Without `[seat]`, or with `WINMAC_SEAT=0`, G is the only switch, and F or a pad ends the driving keys. A notice at the top of the picture says which keys are on when G is pressed, and once at the wheel.
 
+On the title's map Tab and Q change the page, Space and Enter set a destination, and the mouse is the right stick there too. With
+`WINMAC_MAP_MOUSE` (off, [tuning.md](tuning.md)) it moves the crosshair instead, a left click sets the destination and the wheel zooms, and W and S move the
+crosshair also where G has put the driving keys on. Whether the map is open says `[seat]` of a title profile; without it, the draws of the frames after V, M, Esc
+or P do (`gameinput_map.rs`).
+
 The title puts its actions on other buttons in its control scheme "Classic". With `control_scheme = classic` (F10, Controls page) Shift is A, Space X, Left Ctrl and C the left stick click and R B, so each key still does the same.
 
 The game's own hints can show these keys in place of the Xbox buttons (`WINMAC_PROMPTS=keyboard`, **Button symbols** in the window), or PlayStation's

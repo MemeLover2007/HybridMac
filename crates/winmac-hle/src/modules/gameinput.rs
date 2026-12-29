@@ -48,6 +48,8 @@ mod dualsense;
 mod guide;
 #[path = "gameinput_view.rs"]
 mod view;
+#[path = "gameinput_map.rs"]
+mod map;
 // macOS port: which way host pads take, native or XInput (`WINMAC_CONTROLLER`).
 #[path = "gameinput_controller.rs"]
 mod controller;
@@ -1019,6 +1021,9 @@ struct State {
     /// Per-device post-F10 menu release guard.
     menu_release: dualsense::MenuRelease,
     view: view::ViewKeys,
+    /// The mouse on the title's map (`WINMAC_MAP_MOUSE`), and whether the map is there in this poll.
+    map: map::MapMouse,
+    on_map: bool,
 }
 
 pub struct Hub {
@@ -1089,6 +1094,8 @@ impl Hub {
                 mouse: mouse_plays(),
                 menu_release: dualsense::MenuRelease::default(),
                 view: view::ViewKeys::default(),
+                map: map::MapMouse::default(),
+                on_map: false,
             }),
             returned: Condvar::new(),
             wanted: Mutex::new([0; 2]),
@@ -1267,7 +1274,13 @@ impl State {
         self.mac.dead_zones(&mut pads);
         self.driving.pad(pads.iter().flatten().any(PadState::pressed));
         // The mouse counts where the keys do, not beside a pad that keeps them out.
-        let mouse = if one_pad || pads.iter().all(Option::is_none) { self.mouse_on_pad(mouse, now, pc_keymap_enabled()) } else { mouse };
+        let zoom = map::mode().filter(|_| pc_keymap_enabled());
+        self.on_map = zoom.is_some() && self.map.step(crate::seat::map_open(now), winmac_gpu::queue::last_presented());
+        let mouse = match zoom {
+            _ if !one_pad && pads.iter().any(Option::is_some) => mouse,
+            Some(zoom) if self.on_map => self.map.pad(mouse, zoom, now),
+            _ => self.mouse_on_pad(mouse, now, pc_keymap_enabled()),
+        };
         if one_pad {
             return self.poll_one_pad(devices, there, pads, keys, script_keys, mouse, scripted, now, events);
         }
@@ -1330,8 +1343,11 @@ impl State {
         };
         #[cfg(not(any(test, feature = "diagnostics")))]
         let _ = scripted;
-        // A mouse that only moves is nobody playing.
-        let pressed = PadState { right_x: typed.right_x, right_y: typed.right_y, ..base };
+        // A mouse that only moves is nobody playing. On the map it is the left stick.
+        let mut pressed = PadState { right_x: typed.right_x, right_y: typed.right_y, ..base };
+        if self.on_map {
+            (pressed.left_x, pressed.left_y) = (typed.left_x, typed.left_y);
+        }
         let shown = self.mac.one_pad.step(pressed, there, &mut pads, now);
         if self.mac.one_pad.anew(now) {
             let _ = self.mac.latch(FALLBACK, None, now);
@@ -1369,7 +1385,8 @@ impl State {
             let without = if self.mouse { "Without G the left mouse button or O is gas, the right one or U brakes" } else { "Without G O is gas and U brakes" };
             self.notice.say(&["In a car press G: W is gas, S brakes, Space is the handbrake", without], now);
         }
-        let driving = self.driving.on();
+        // On the map W moves the crosshair, also where G has put the gas on it.
+        let driving = self.driving.on() && !self.on_map;
         let host = if self.driving.quiet() { host.into_iter().filter(|k| !matches!(us_key(k), b'W' | b'S')).collect() } else { host };
         let mut kb = fallback_with(&host, Keymap::Pc { classic, driving });
         // They went on by themselves: once a run the first one who has a key down then is told what the keys do now.
@@ -1394,11 +1411,10 @@ impl State {
             self.steer_x = kb.left_x;
         }
         self.last_steer_us = now;
-        if scripted.is_empty() {
-            kb
-        } else {
-            merge_pad(kb, fallback(&scripted))
-        }
+        let pad = if scripted.is_empty() { kb } else { merge_pad(kb, fallback(&scripted)) };
+        // To the map: its own button, or by the pause menu.
+        self.map.asks = pad.buttons & (VIEW | MENU) != 0;
+        pad
     }
 
     /// mac: the mouse on the stand-in pad. With the driving keys its left button shoots as it does in a car, and the right
@@ -3816,6 +3832,35 @@ mod tests {
             pad(held, none, false);
         }
         assert_eq!(pad(b"W", none, false), (0, 0.0, 0.0, 1.0));
+    }
+
+    #[test]
+    fn on_the_map_w_moves_the_crosshair_also_with_the_driving_keys() {
+        let (hub, _host) = fake();
+        let mut state = hub.state();
+        let mut frame = 0;
+        // The last of `n` frames of `draws` with these keys, a poll each.
+        let mut polls = |n: usize, held: &[u8], script: &[u8], draws: u64| {
+            let keys: Vec<KeyState> = held.iter().map(|&vk| key(vk)).collect();
+            let mut last = (false, 0.0, 0.0);
+            for _ in 0..n {
+                frame += 1;
+                state.on_map = state.map.step(None, (frame, draws));
+                let pad = state.keyboard_pad_as(&keys, script, frame * 33_000, Some(false));
+                last = (state.on_map, pad.left_y, pad.right_trigger);
+            }
+            last
+        };
+        let (gas, crosshair) = ((false, 0.0, 1.0), (true, 1.0, 0.0));
+        polls(1, b"G", &[], 6000);
+        assert_eq!(polls(1, b"W", &[], 6000), gas);
+        // V, M, Esc and P lead to the map, and the scripted Tab, which is the same button.
+        for (by, script, there) in [(b'V', false, true), (b'M', false, true), (0x1B, false, true), (b'P', false, true), (0x09, false, false), (0x09, true, true)] {
+            polls(2, &[by], if script { std::slice::from_ref(&by) } else { &[] }, 6000);
+            assert_eq!(polls(6, b"W", &[], 870), if there { crosshair } else { gas }, "key {by:#x}, scripted: {script}");
+            // With the world W is the gas again.
+            assert_eq!(polls(12, b"W", &[], 6000), gas);
+        }
     }
 
     /// The driving keys in a poll, also where the title sees one pad for keyboard and controllers: a controller that is

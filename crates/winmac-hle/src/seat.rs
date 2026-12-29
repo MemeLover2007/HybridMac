@@ -317,6 +317,12 @@ pub fn available() -> bool {
     PLACED.get().is_some()
 }
 
+/// Whether the title's map is open, as of the last look, `None` where this run cannot see it. `now` in microseconds.
+pub(crate) fn map_open(now: u64) -> Option<bool> {
+    let map = MAP_AT.load(Ordering::Relaxed);
+    available().then_some(map != 0 && now.saturating_sub(map) < MAP_LASTS)
+}
+
 /// One look, `None` where this run cannot see the seat. `now` in microseconds.
 #[cfg_attr(not(windows), allow(dead_code))]
 pub(crate) fn look(now: u64) -> Option<Look> {
@@ -324,8 +330,7 @@ pub(crate) fn look(now: u64) -> Option<Look> {
     if p.map.swap(false, Ordering::Relaxed) {
         MAP_AT.store(now.max(1), Ordering::Relaxed);
     }
-    let map = MAP_AT.load(Ordering::Relaxed);
-    if map != 0 && now.saturating_sub(map) < MAP_LASTS {
+    if map_open(now) == Some(true) {
         return Some(Look::Away);
     }
     Some(Walk { memory: &Title, base: p.base, seat: &p.seat }.look())

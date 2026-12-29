@@ -198,7 +198,7 @@ struct Click {
         // Settings
         await starter.load()
         check("a new user sees the steps that are left", starter.page == .game && StepsCard.needed(starter.status!, nil))
-        check("the strip says why there is no start, but not twice beside the steps", PageName.allCases.map(starter.topic) == [nil, .locked, .locked, .locked, .locked]
+        check("the strip says why there is no start, but not twice beside the steps", PageName.allCases.map(starter.topic) == [nil, .locked, .locked, .locked, .locked, .locked]
             && starter.obstacle == "Choose the game first." && !starter.needsSetup)
         check("the window has everything it shows", starter.status != nil && starter.notice == nil)
         check("a new user gets the recommended profile", starter.status?.profile == starter.status?.recommended)
@@ -219,12 +219,12 @@ struct Click {
             let one = Starter(status: status, shaders: nil, work: work, messages: [Message(text: "Something")])
             return PageName.allCases.map(one.topic)
         }
-        check("the last message comes last", strip(fine) == Array(repeating: .last, count: 5))
-        check("before that what keeps the game from starting", strip(lacking) == Array(repeating: .locked, count: 5))
-        check("before that what is at work", strip(lacking, .setup) == Array(repeating: .working, count: 5) && strip(lacking, .shaders) == [.working, .working, nil, .working, .working]
-            && strip(lacking, .updating) == [.working, .working, .working, .working, nil])
-        check("while the game runs its messages", strip(fine, .playing(since: .now)) == Array(repeating: .last, count: 5))
-        check("first of all a hang", strip(lacking.but(blocked: "Restart"), .setup) == Array(repeating: .blocked, count: 5))
+        check("the last message comes last", strip(fine) == Array(repeating: .last, count: 6))
+        check("before that what keeps the game from starting", strip(lacking) == Array(repeating: .locked, count: 6))
+        check("before that what is at work", strip(lacking, .setup) == Array(repeating: .working, count: 6) && strip(lacking, .shaders) == [.working, .working, .working, nil, .working, .working]
+            && strip(lacking, .updating) == [.working, .working, .working, .working, .working, nil])
+        check("while the game runs its messages", strip(fine, .playing(since: .now)) == Array(repeating: .last, count: 6))
+        check("first of all a hang", strip(lacking.but(blocked: "Restart"), .setup) == Array(repeating: .blocked, count: 6))
         let unknown = try shaders(ok: false, done: false)
         func dots(_ status: Status, _ work: Starter.Work = .none, shaders: Shaders? = nil, found: Bool = false) -> [PageName] {
             let one = Starter(status: status, shaders: shaders ?? missing, work: work, update: found ? Message(state: "new") : nil)
@@ -562,7 +562,7 @@ struct Click {
             await wait("\(pick == nil ? "without a choice it is the one the core suggests" : "or the one that was clicked"), and a longer step shows how far it is") {
                 starter.goingBack == nil && starter.work == .updating && starter.progress?.text == "Back to \(version)" && starter.progress?.fertig == 1
             }
-            check("on every page but its own", starter.share == 0.5 && PageName.allCases.map(starter.topic) == [.working, .working, .working, .working, nil])
+            check("on every page but its own", starter.share == 0.5 && PageName.allCases.map(starter.topic) == [.working, .working, .working, .working, .working, nil])
             starter.stop()
             await wait("Stop ends it") { !starter.busy }
         }
@@ -701,7 +701,7 @@ extension Click {
         return more.count == (page == .result ? 2 : 1) && more.last! < 0.5 && Look.fit == Fit(window: size, page: page) ? [] : ["\(name) \(Int(size.width))×\(Int(size.height)) at \(Look.fit.percent) %: \(more)"]
     }
 
-    /// Every page is there completely in every window that can be set, in all the states that are usual, with a message of two lines above it: nobody has
+    /// Every page but Controls is there completely in every window that can be set, in all the states that are usual, with a message of two lines above it: nobody has
     /// to scroll. A larger window never has smaller type, and one that was dragged looks like one that was that large from the start.
     @MainActor static func everySize(_ core: Core, others: [Status], check: (String, Bool) -> Void) async throws {
         let sizes = [Fit.least] + [(960, 640), (960, 800), (1100, 760), (1240, 860), (1280, 800), (1512, 860), (1512, 982), (1728, 1080), (2560, 1400)].map { CGSize(width: $0, height: $1) }
@@ -792,18 +792,36 @@ extension Click {
             starter.page = page
             return hidden("\(page)", starter, size)
         }
+        let whole = PageName.allCases.filter { $0 != .controls }
         for (name, status) in states {
             let missing = sizes.flatMap { size in
-                PageName.allCases.flatMap { hidden($0, status, due, size) } + hidden(.game, status, done, size) + hidden(.shaders, status, done, size)
+                whole.flatMap { hidden($0, status, due, size) } + hidden(.game, status, done, size) + hidden(.shaders, status, done, size)
             }
             check("\(name): every page fits into every window \(missing.prefix(4).joined(separator: ", "))", missing.isEmpty)
+        }
+        // The page Controls is longer than a window. Its large card is there completely, and below it one sees that there is more
+        for (name, shown) in [("DualSense", Controls.Shown.pad(.dualsense)), ("Nintendo Pro", .pad(.nintendo)), ("keyboard", .keys)] {
+            let cut = sizes.compactMap { size -> String? in
+                let starter = Starter(status: states[0].1, shaders: done)
+                (starter.page, starter.controls.picked) = (.controls, shown)
+                Look.fit = Fit(window: size)
+                return autoreleasepool {
+                    guard let page = scrolls(window(starter, size).contentView!).last, let all = page.documentView else { return "no page" }
+                    let card = NSHostingView(rootView: ControlsCard(controls: starter.controls).environment(starter).environment(\.isLow, Look.fit.low).frame(width: min(Look.widest, size.width - 2 * Look.side)).fixedSize(horizontal: false, vertical: true))
+                    card.layoutSubtreeIfNeeded()
+                    RunLoop.main.run(until: .now + 0.02)
+                    let high = card.fittingSize.height, room = page.contentView.bounds.height - (Look.fit.low ? Look.Head.pageLow : Look.gap)
+                    return high > 300 && high <= room && all.frame.height > page.contentView.bounds.height ? nil : "\(Int(size.width))×\(Int(size.height)): \(Int(high)) of \(Int(room)), in all \(Int(all.frame.height))"
+                }
+            }
+            check("\(name): the large card of the page Controls is there completely in every window \(cut.prefix(4).joined(separator: ", "))", cut.isEmpty)
         }
         // Why the game waits for "Make native", in the longest words there are, and with a button beside them
         let why = "\"Make native\" stopped. Apple's shader converter did not load. It is a part of Apple's toolkit, and every shader needs it. Restart the Mac and click \"Make native\" again. "
             + "If that does not help, the guide says how to get Apple's toolkit once more."
         let waits = try JSONDecoder().decode(Shaders.self, from: JSONSerialization.data(withJSONObject: [
             "ok": true, "done": false, "running": false, "ready": 9, "total": 12, "text": why, "must": true, "why": why, "fix": "setup"] as [String: Any]))
-        for ((name, status), pages) in [(states[0], PageName.allCases), (states[1], [.game]), (states.last!, [.shaders])] {
+        for ((name, status), pages) in [(states[0], whole), (states[1], [.game]), (states.last!, [.shaders])] {
             let missing = sizes.flatMap { size in pages.flatMap { hidden($0, status, waits, size) } }
             check("\(name), waiting for Make native: \(pages.count) of the pages fit into every window \(missing.prefix(4).joined(separator: ", "))", missing.isEmpty)
         }

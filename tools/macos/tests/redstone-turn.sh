@@ -101,7 +101,8 @@ static void anew(void)
     says_no = hangs = tells = 0;
     title = 0;
 }
-static double done(double held) { return rt_done(&t, now_is - held, now_is, 0) - now_is; }
+static double done(double held) { return rt_done(&t, now_is - held, now_is, 0, 1) - now_is; }
+#define NEAR(x, y) (fabs((x) - (y)) < 1e-6)
 #define TOLD(room, should) do { const char *is = picture(room); IS(!strcmp(is, should), "\n  %s\n  and not\n  %s", is, should); } while (0)
 static void one_by_one(void)
 {
@@ -173,6 +174,45 @@ static void one_by_one(void)
         IS(t.sum.none == 100, "each of them is counted");
     }
 
+    // One picture that took long says nothing about the next, however few there have been. Two of the last eight do.
+    for (int n = 3; n < 30; n++) for (int slow = 0; slow < n; slow++) {
+        anew();
+        tells = 1;
+        for (int i = 0; i < n; i++) picture(0.1);
+        const double usual = done(0);
+        anew();
+        tells = 1;
+        for (int i = 0; i < n; i++) { takes[1] = i == slow ? 0.030 : 0.003; picture(0.1); }
+        IS(done(0) < usual + 0.0005, "%d pictures, and number %d of them took long: the next is to be done after %.1f ms, not %.1f", n, slow + 1, done(0) * 1e3, usual * 1e3);
+        takes[1] = 0.030;
+        picture(0.1);
+        if (n - slow < 8) IS(done(0) > 0.030, "%d pictures, two of the last eight took long: the next is to be done after %.1f ms", n + 1, done(0) * 1e3);
+    }
+    // Core ML's first time takes long. The pictures behind it are not ruled out by that, and the chip does not have it back. Nor by one that takes long later on.
+    for (int first = 0; first < 2; first++) for (int part = 1; part < 5; part++) for (double slow = 0.05; slow < 1; slow *= 2) {
+        anew();
+        tells = 1;
+        const double usual = takes[part];
+        for (int i = 0; i < 30 && !first; i++) picture(0.020);
+        takes[part] = slow;
+        picture(0.020);
+        takes[part] = usual;
+        int none = 0, last = 0;
+        for (int i = 1; i < 40; i++) { picture(0.020); if (atomic_load(&j.is) != RT_SHOWN) { none++; last = i; } }
+        IS(none < (first ? 4 : 2) && last < 6 && !t.again, "part %d takes %.0f ms once, %s: then %d are not shown, the last of them number %d%s", part, slow * 1e3, first ? "at first" : "later", none, last, t.again ? ", and the chip has it back" : "");
+    }
+    // And nobody waits longer than the title's pace allows, however long they take.
+    for (int slow = 0; slow < 2; slow++) for (double most = 0.004; most < 0.05; most += 0.003) for (double room = 0; room < 0.01; room += 0.002) {
+        anew();
+        tells = 1;
+        takes[3] = slow ? 0.060 : 0.005;
+        for (int i = 0; i < 30; i++) picture(0.1);
+        const double by = fmin(most, RT_MOST), so = rt_done(&t, now_is, now_is, room, most) - now_is, behind = rt_behind(&t, room, most);
+        IS(so <= 0.002 + by + 1e-9 && behind <= by + 1e-9, "with %.0f ms at the most: %.1f, and %.1f behind the first act", most * 1e3, so * 1e3, behind * 1e3);
+        IS(!slow || (NEAR(so, 0.002 + by) && NEAR(behind, by)), "that long it does: %.1f and %.1f of %.1f", so * 1e3, behind * 1e3, by * 1e3);
+    }
+    anew();
+
     // Late three times in a row: a minute, then five, then for good. The first eight only say how long it takes.
     anew();
     for (int i = 0; i < RT_LEARNS; i++) picture(0.020);
@@ -217,20 +257,19 @@ static void one_by_one(void)
     // What is known of the times.
     anew();
     tells = 1;
-    #define NEAR(x, y) (fabs((x) - (y)) < 1e-6)
-    IS(NEAR(done(0), 0.025) && NEAR(rt_behind(&t, 0), 0.012), "nothing yet");
+    IS(NEAR(done(0), 0.025) && NEAR(rt_behind(&t, 0, 1), 0.012), "nothing yet");
     title = 0.035;                                  // the chip is through with the title's own after 35 ms: the first one is late, and then that is known
     for (int i = 0; i < 4; i++) { picture(done(0)); IS((atomic_load(&j.is) == RT_SHOWN) == (i > 0), "picture %d of a heavy scene", i); }
     anew();
     tells = 1;
     for (int i = 0; i < 119; i++) picture(0.030);
-    IS(NEAR(done(0), 0.013) && NEAR(rt_behind(&t, 0), 0.011), "12 ms, 10 of them behind the first act: %.4f %.4f", done(0), rt_behind(&t, 0));
-    IS(NEAR(rt_behind(&t, 0.0005), 0.0105) && NEAR(rt_behind(&t, 0.005), 0.010), "with time to spare nobody waits for the slow ones, but for half of them");
+    IS(NEAR(done(0), 0.013) && NEAR(rt_behind(&t, 0, 1), 0.011), "12 ms, 10 of them behind the first act: %.4f %.4f", done(0), rt_behind(&t, 0, 1));
+    IS(NEAR(rt_behind(&t, 0.0005, 1), 0.0105) && NEAR(rt_behind(&t, 0.005, 1), 0.010), "with time to spare nobody waits for the slow ones, but for half of them");
     takes[4] = 0.005;
     picture(0.030);
     IS(NEAR(done(0), 0.013), "one that took longer is nothing yet: %.4f", done(0));
     picture(0.030);
-    IS(NEAR(done(0), 0.017) && NEAR(rt_behind(&t, 0.02), 0.010), "two of eight are: %.4f", done(0));
+    IS(NEAR(done(0), 0.017) && NEAR(rt_behind(&t, 0.02, 1), 0.010), "two of eight are: %.4f", done(0));
     takes[4] = 0.001;
     for (int i = 0; i < 8; i++) picture(0.030);
     IS(NEAR(done(0), 0.013), "and forgotten again: %.4f", done(0));
@@ -238,6 +277,7 @@ static void one_by_one(void)
     title = 0.020;
     for (int i = 0; i < 8; i++) picture(0.050);
     IS(NEAR(done(0), 0.033) && NEAR(done(0.030), 0.013) && NEAR(done(0.015), 0.018), "with 20 ms of the title's: %.4f, 30 and 15 ms behind the call %.4f %.4f", done(0), done(0.030), done(0.015));
+    IS(NEAR(rt_front(&t), 0.022), "and that is what it says of the title's own: %.4f", rt_front(&t));
     title = 0;
     for (int i = 0; i < 119; i++) picture(0.050);
     IS(NEAR(done(0), 0.013), "a light scene again: %.4f", done(0));

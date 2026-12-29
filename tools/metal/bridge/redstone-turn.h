@@ -73,18 +73,17 @@ static double rt_share(const double *of, unsigned n, double share)      // the s
     double v[RT_LATELY];
     memcpy(v, of, sizeof *v * n);
     for (unsigned i = 1; i < n; i++) for (unsigned j = i; j > 0 && v[j - 1] > v[j]; j--) { const double x = v[j]; v[j] = v[j - 1]; v[j - 1] = x; }
-    const unsigned k = (unsigned)ceil(share * n);
+    unsigned k = (unsigned)ceil(share * n);
+    if (k == n && n > 2) k--;                         // of fewer than twenty, 95 of 100 are all of them: but one alone says nothing
     return v[k ? k - 1 : 0];
 }
 // How long one of these takes: half of them, and on a bad day: 95 of 100. Two that took longer within the last eight count at once: a heavier scene has begun. The first few are given `unknown`, or
-// what the longest of them took. The lock is held.
+// what the longest of them took, but for one: a title that has just begun often stops for a moment, and would wait that long for each of the next twenty. The lock is held.
 static void rt_known(const double *of, unsigned count, double unknown, double *half, double *bad)
 {
     const unsigned n = count < RT_LATELY ? count : RT_LATELY;
     if (n < RT_LEARNS) {
-        *bad = unknown;
-        for (unsigned i = 0; i < n; i++) *bad = fmax(*bad, of[i]);
-        *half = *bad;
+        *half = *bad = n ? fmax(unknown, rt_share(of, n, 1)) : unknown;
         return;
     }
     double most = 0, next = 0;
@@ -96,8 +95,9 @@ static void rt_known(const double *of, unsigned count, double unknown, double *h
     *half = rt_share(of, n, 0.5);
 }
 // When a picture will be done that is handed over at `now`, by a title that called at `asked`. The chip begins with it when it is through with the title's own, or at once if that is over. `room`: so
-// much later is still in time, and nobody has to wait for the slow ones then; but half of them are to be done by what this says. And a millisecond to spare.
-static double rt_done(struct rt *t, double asked, double now, double room)
+// much later is still in time, and nobody has to wait for the slow ones then; but half of them are to be done by what this says. And a millisecond to spare. `most`: longer than that behind
+// the first act nobody waits, whatever they take: the title's own picture waits for the made one, and behind it the title. So that goes by the title's pace, and what does not fit is late.
+static double rt_done(struct rt *t, double asked, double now, double room, double most)
 {
     double front[2], behind[2];
     os_unfair_lock_lock(&t->lock);
@@ -105,16 +105,27 @@ static double rt_done(struct rt *t, double asked, double now, double room)
     rt_known(t->behind, t->behinds, 0.011, &behind[0], &behind[1]);
     const double first = now + t->first;
     os_unfair_lock_unlock(&t->lock);
-    return fmin(fmax(fmax(first, asked + front[0]) + fmin(behind[0], RT_MOST), fmax(first, asked + front[1]) + fmin(behind[1] + 0.001, RT_MOST) - room), now + 0.1);
+    const double from = fmax(first, asked + front[0]);
+    return fmin(fmin(fmax(from + behind[0], fmax(first, asked + front[1]) + behind[1] + 0.001 - room), from + fmin(most, RT_MOST)), now + 0.1);
 }
 // And how long behind the first act, for who knows when that will be over (anti-lag.h).
-static double rt_behind(struct rt *t, double room)
+static double rt_behind(struct rt *t, double room, double most)
 {
     double half, bad;
     os_unfair_lock_lock(&t->lock);
     rt_known(t->behind, t->behinds, 0.011, &half, &bad);
     os_unfair_lock_unlock(&t->lock);
-    return fmin(fmax(half, bad + 0.001 - room), RT_MOST);
+    return fmin(fmax(half, bad + 0.001 - room), fmin(most, RT_MOST));
+}
+// From the title's call until the chip is through with what the title wants of it, as it was for the last few: a scene may be heavier all at once.
+static double rt_front(struct rt *t)
+{
+    double v[RT_LEARNS];
+    unsigned n = 0;
+    os_unfair_lock_lock(&t->lock);
+    for (; n < RT_LEARNS && n < t->fronts; n++) v[n] = t->front[(t->fronts - 1 - n) % RT_LATELY];
+    os_unfair_lock_unlock(&t->lock);
+    return n ? rt_share(v, n, 0.5) : 0.013;
 }
 // What is still to come from this step on, at the least: with less time than that nobody needs to begin.
 static double rt_rest(struct rt *t, int from)
@@ -124,6 +135,13 @@ static double rt_rest(struct rt *t, int from)
     for (int i = from; i <= RT_ACT2; i++) x += t->takes[i];
     os_unfair_lock_unlock(&t->lock);
     return 0.8 * x;
+}
+// A picture was given up by that guess alone, so nobody measured what is guessed. One long first time, as when Core ML begins, would rule out every picture behind it, for good: now it is half of that.
+static void rt_doubts(struct rt *t, int from)
+{
+    os_unfair_lock_lock(&t->lock);
+    for (int i = from; i <= RT_ACT2; i++) t->takes[i] *= 0.5;
+    os_unfair_lock_unlock(&t->lock);
 }
 static int rt_moves(struct rt *t, int from, int to) { return atomic_compare_exchange_strong(&t->at, &from, to); }
 static int rt_turns(struct rt_job *j, int from, int to) { return atomic_compare_exchange_strong(&j->is, &from, to); }
@@ -183,6 +201,7 @@ static int rt_takes(struct rt *t, double now, char *line, size_t room)
         if (t->again) {                             // once more. What it took then says little about now
             t->again = 0;
             t->fronts = t->behinds = t->seen = 0;
+            memset(t->takes, 0, sizeof t->takes);
             t->looks = 0;
             t->row = 0;
             snprintf(line, room, "AMD Redstone tries the Neural Engine again");
@@ -248,9 +267,11 @@ static void rt_run(struct rt *t, struct rt_job *j, const struct rt_hands *h, voi
     const double begun = h->now();
     double from = begun;
     j->failed = first < 0;
+    if (!first) rt_doubts(t, RT_NET1);
     if (first > 0) for (step = RT_NET1; step <= RT_ACT2; step++) {
         const int second = step == RT_NET2 || step == RT_ACT2, chip = step == RT_ACT1 || step == RT_ACT2;
-        if (atomic_load(&j->is) != RT_OPEN || from + rt_rest(t, step) > j->last) break;       // nothing of it is on the chip now, and nobody would see it
+        if (atomic_load(&j->is) != RT_OPEN) break;  // nothing of it is on the chip now, and nobody would see it
+        if (from + rt_rest(t, step) > j->last) { rt_doubts(t, step); break; }
         if (step == RT_ACT2 && !rt_turns(j, RT_OPEN, RT_DRAWS)) break;
         if (!rt_moves(t, step - 1, step)) { gone = 1; break; }
         if (chip) {
@@ -260,7 +281,7 @@ static void rt_run(struct rt *t, struct rt_job *j, const struct rt_hands *h, voi
         const double now = h->now();
         if (!chip) net[second] = now - from;
         os_unfair_lock_lock(&t->lock);
-        t->takes[step] += (t->takes[step] ? 0.1 : 1) * (now - from - t->takes[step]);
+        t->takes[step] += (t->takes[step] ? 0.1 : 1) * (fmin(now - from, 2 * RT_MOST) - t->takes[step]);
         os_unfair_lock_unlock(&t->lock);
         from = now;
     }

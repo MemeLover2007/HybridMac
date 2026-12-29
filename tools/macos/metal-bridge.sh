@@ -5142,13 +5142,19 @@ static int fg_plan_two(u64 now)
 }
 static double al_forecast(u64 frame, u64 now, double *took);        // anti-lag-glue.h
 static void al_shown(u64 frame, int real, double time);
-// With the Neural Engine, else both 0: so long after its order on the old queue the made picture is done (`behind`), and when it will be if nobody knows about that order (`done`).
-static int fg_plan_pair(FGPair *pair, u64 frame, u64 called, u64 held, int alone, int fresh, double behind, double done)
+// What is told of a made picture that is calculated elsewhere, on the Neural Engine (s): it is done so long after its order on the old queue (`behind`), or at `done` if nobody knows about that order.
+// From the title's call until the chip is through with the title's own takes `front`, and one picture of the title's `took`: the plan would count the other one's time as the title's.
+struct fg_elsewhere { double behind, done, front, took; };
+static int fg_plan_pair(FGPair *pair, u64 frame, u64 called, u64 held, int alone, int fresh, const struct fg_elsewhere *by)
 {
     double took = 0, sure = alone ? 0 : al_forecast(frame, called + held, &took);
-    if (sure > 0) sure += behind;
+    if (by && sure > 0) sure += by->behind;
     os_unfair_lock_lock(&spacing_lock);
-    if (!(sure > 0) && done > 0) { sure = done; took = fg_plan.took ?: 1 / 30.0; }
+    if (by) {
+        if (!(sure > 0)) sure = by->done;
+        took = took > 0 ? fmin(took, by->took) : by->took;
+        fg_plan.done = by->front;
+    }
     fg_plan.sure = sure;
     fg_plan.sure_took = took;
     const int planned = plan_pair(&fg_plan, pair, called * 1e-9, held * 1e-9, alone, fresh);
@@ -7354,6 +7360,7 @@ static NTSTATUS present(void *p)
         id<CAMetalDrawable> drawable_interp = want_fg && fg_two ? [layer nextDrawable] : nil;
         id<CAMetalDrawable> drawable = [layer nextDrawable];
         a->waited_ns = now_ns() - asked;
+        if (fn_on()) fn_paced(asked, a->waited_ns);
         al_got(a->frame, asked, asked + a->waited_ns);
         atomic_fetch_add(&m4_pres_draw_wait_ns, a->waited_ns);
         if (!drawable) {
@@ -7654,9 +7661,10 @@ static NTSTATUS present(void *p)
 
                                 fg_count(cb_interp, 1, fg_retain);
                                 FGPair pair = { .planned = 0 };
+                                fn_left();
                                 if (fg_two > 0) {
                                     spacing_slow = 0;
-                                    if (fg_plan_pair(&pair, a->frame, asked, a->waited_ns, 0, fresh, 0, 0)) fg_real_at = plan_ask(&pair, pair.real);
+                                    if (fg_plan_pair(&pair, a->frame, asked, a->waited_ns, 0, fresh, NULL)) fg_real_at = plan_ask(&pair, pair.real);
                                     else half_dt = atomic_load(&screen_least_ns) * 0.7e-9;         // at once, and the real one right behind it
                                     pair.given = now_ns() * 1e-9;
                                     fg_pair(cb_interp, drawable_interp, drawable, a->frame, fg_ema_dt, 0, 0, &pair, NULL);
@@ -7837,7 +7845,7 @@ static NTSTATUS present(void *p)
         tm_alt(commands, 'p', a->frame, frame_wait);
         if (!fg_two) {                          // the made one was left out: what the window does now says when to go on with it
             FGPair pair = { .planned = 0 };
-            fg_plan_pair(&pair, a->frame, asked, a->waited_ns, 1, 0, 0, 0);
+            fg_plan_pair(&pair, a->frame, asked, a->waited_ns, 1, 0, NULL);
             pair.given = now_ns() * 1e-9;
             fg_pair(commands, nil, drawable, a->frame, fg_ema_dt, 0, 0, &pair, NULL);
         }

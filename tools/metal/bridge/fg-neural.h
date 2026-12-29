@@ -137,7 +137,8 @@ static void fn_part(WinMacAhead *a)
         fg_told.cost += all * 1e3;
         os_unfair_lock_unlock(&spacing_lock);
     }
-    a->ends(a->from[0], a->job.unbegun ? 0 : a->job.at, shown);
+    // Only one that was shown tells the plan when it was done: it takes that for the chip's own timetable. One late picture, and the next pair of the chip was planned 100 ms ahead, and the title stood.
+    a->ends(a->from[0], shown ? a->job.at : 0, shown);
     static _Atomic int first;
     if (shown && !atomic_exchange(&first, 1))
         fprintf(stderr, "winmac_metal: first Redstone picture made: %ux%u format %u from %ux%u, near=%.3f far=%.1f fov=%.1f (%s, both networks on the Neural Engine), the camera fits %.0f %%\n", a->size[0], a->size[1], a->size[2],
@@ -327,13 +328,35 @@ static double fn_after(double at, double gap)
     if (at < fn_shows + (at > 0 ? 0.002 : 0) && fn_now() < fn_shows) at = fn_shows + gap;
     return fn_shows = at;
 }
+// How long the title takes for a picture of its own (s), without what the window held it up for longer than the chip had work. With every picture, once the window gave its own.
+static double fn_pace = 1 / 30.0;
+static void fn_paced(u64 called, u64 held)
+{
+    static double was, over;
+    const double at = called * 1e-9, own = at - was - over;
+    if (was > 0 && at - was < 0.5) fn_pace += 0.3 * (fmax(0.004, own) - fn_pace);
+    over = fmax(0, held * 1e-9 - fmax(0.002, rt_front(&fn_turn) - 0.004));
+    was = at;
+}
 // fg_plan_pair for a picture that goes this way. What it knows is until when a picture is done; and one that is later than that is still in time until the title's own is due.
 static int fn_plan(FGPair *pair, u64 frame, u64 called, u64 held, int fresh)
 {
     os_unfair_lock_lock(&spacing_lock);
-    const double room = fmax(0, 0.5 * fg_plan.took - fg_plan.least);
+    const double half = 0.5 * fn_pace, room = fmax(0, half - fg_plan.least);           // the title's own shows half a picture later
     os_unfair_lock_unlock(&spacing_lock);
-    return fg_plan_pair(pair, frame, called, held, 0, fresh, rt_behind(&fn_turn, room), rt_done(&fn_turn, called * 1e-9, fn_now(), room));
+    const struct fg_elsewhere by = { rt_behind(&fn_turn, room, half), rt_done(&fn_turn, called * 1e-9, fn_now(), room, half), rt_front(&fn_turn), fn_pace };
+    return fg_plan_pair(pair, frame, called, held, 0, fresh, &by);
+}
+// The chip makes the next one again: what the plan knows of its pace is that of pictures it did not make.
+static int fn_went;
+static void fn_left(void)
+{
+    if (!fn_went) return;
+    fn_went = 0;
+    os_unfair_lock_lock(&spacing_lock);
+    fg_plan.chip = fg_plan.need = 0;
+    fg_plan.chip_n = 0;
+    os_unfair_lock_unlock(&spacing_lock);
 }
 // When the two are to show. `gap`: the least between them where there is no plan.
 static void fn_times(WinMacAhead *a, u64 called, const FGPair *pair, double gap)
@@ -351,7 +374,7 @@ static void fn_times(WinMacAhead *a, u64 called, const FGPair *pair, double gap)
     } else {
         // Nobody knows the screen, or there is nothing to choose: the made one at once, the title's own when it is surely there and a little later.
         a->made_at = fn_after(0, gap);
-        a->real_at = fmax(rt_done(&fn_turn, a->job.asked, now, 0), a->made_at) + gap;
+        a->real_at = fmax(rt_done(&fn_turn, a->job.asked, now, 0, fmax(0.004, fn_pace - 2 * gap)), a->made_at) + gap;
         a->job.last = a->real_at - 0.5 * gap;
     }
     fn_shows = a->real_at;
@@ -373,6 +396,7 @@ static void fn_goes(WinMacAhead *a, id<MTLCommandBuffer> commands, id<CAMetalDra
     a->real = real;
     [commands addScheduledHandler:^(id<MTLCommandBuffer> c) { WM_X86_ORDER (void)c; atomic_store(&a->scheduled, 1); fn_names(a); }];
     fn_last = a;
+    fn_went = 1;
     rt_begins(&fn_turn, &a->job);
     os_unfair_lock_lock(&fn_lock);
     fn_next = a;

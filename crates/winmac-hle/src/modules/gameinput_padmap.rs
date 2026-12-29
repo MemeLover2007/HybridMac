@@ -219,18 +219,33 @@ pub(super) struct Out {
     /// Shares of what the title wants: its rumble, and the triggers' own.
     pub(super) vibration: f32,
     pub(super) buzz: f32,
-    /// How hard the triggers are to pull.
+    /// How strong the resistance is that a DualSense's triggers have while the game wants one (`super::triggers`). None of
+    /// it is there all the time.
     pub(super) resist: [f32; 2],
     pub(super) light: Light,
+    /// The switches for all of the rumble, and for all that the triggers do. What is set above stays as it is.
+    pub(super) rumbles: bool,
+    pub(super) triggers: bool,
 }
 
 impl Default for Out {
     fn default() -> Self {
-        Out { vibration: 1.0, buzz: 1.0, resist: [0.0; 2], light: Light::Auto }
+        Out { vibration: 1.0, buzz: 1.0, resist: [0.2; 2], light: Light::Auto, rumbles: true, triggers: true }
     }
 }
 
 impl Out {
+    /// With nothing left of what is switched off.
+    fn switched(mut self) -> Out {
+        if !self.rumbles {
+            self.vibration = 0.0;
+        }
+        if !self.triggers {
+            (self.buzz, self.resist) = (0.0, [0.0; 2]);
+        }
+        self
+    }
+
     /// Low and high frequency, left and right trigger, as the player wants them.
     pub(super) fn rumble(&self, [low, high, left, right]: [f32; 4]) -> [f32; 4] {
         if (self.vibration, self.buzz) == (1.0, 1.0) {
@@ -295,6 +310,8 @@ impl Own {
                 "reach" => self.reach = numbers(value, |v| number(v, 0.5, 1.0))?,
                 "vibration" => self.out.vibration = share()?,
                 "buzz" => self.out.buzz = share()?,
+                "rumble" => self.out.rumbles = yes()?,
+                "trigger" => self.out.triggers = yes()?,
                 "light" => {
                     self.out.light = match value {
                         "auto" => Light::Auto,
@@ -406,16 +423,17 @@ impl Settings {
         let kinds: Vec<_> = kinds
             .map(|&kind| {
                 let own = &self.kinds[kind as usize];
+                let out = own.out.switched();
                 let buttons = (0..INPUTS).filter(|&i| self.maps[kind as usize].iter().any(|map| map[i] != FACTORY[i])).count();
                 format!(
                     "{}: {buttons} buttons of your own, sticks {}, rumble {:.0} %, triggers {:.0} % and {:.0} % hard and {:.0} % buzz, light {}",
                     kind.word(),
                     if own.calibrated() || own.swap || own.invert { "yours" } else { "as they come" },
-                    own.out.vibration * 100.0,
-                    own.out.resist[0] * 100.0,
-                    own.out.resist[1] * 100.0,
-                    own.out.buzz * 100.0,
-                    match own.out.light {
+                    out.vibration * 100.0,
+                    out.resist[0] * 100.0,
+                    out.resist[1] * 100.0,
+                    out.buzz * 100.0,
+                    match out.light {
                         Light::Auto => "as it comes",
                         Light::Off => "off",
                         Light::Colour(_) => "yours",
@@ -761,7 +779,7 @@ pub(super) fn settings() -> Arc<Settings> {
 
 /// What goes to a controller of this kind.
 pub(super) fn out(kind: Option<Kind>) -> Out {
-    settings().kinds[kind.unwrap_or(Kind::Other) as usize].out
+    settings().kinds[kind.unwrap_or(Kind::Other) as usize].out.switched()
 }
 
 /// Whether anything is set, and whether a button does something that the title's pad has no place for.

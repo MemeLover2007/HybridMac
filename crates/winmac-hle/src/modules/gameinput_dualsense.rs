@@ -117,7 +117,8 @@ pub(super) struct Sample {
     pub(super) extra: Extra,
 }
 
-/// What the bridge was told beside the rumble: a colour, and how hard the triggers are. `None`: nothing.
+/// What the bridge was told beside the rumble: a colour, and how hard the triggers are all the time (nothing but
+/// `WINMAC_DUALSENSE_RESIST` asks for that; what they do now and then is `super::triggers`'). `None`: nothing.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 struct Told {
     light: Option<[f32; 3]>,
@@ -128,16 +129,15 @@ impl Told {
     /// The launcher's own colour: for a light whose colour is taken back where nobody says another.
     const USUAL: [f32; 3] = [0.0, 0.0, 0.25];
 
-    /// `out`: the player's own settings, over `WINMAC_DUALSENSE_LIGHT` (`light`) and `WINMAC_DUALSENSE_RESIST`.
+    /// `out`: the player's own settings. Their light goes before `WINMAC_DUALSENSE_LIGHT` (`light`), and triggers that are
+    /// to do nothing do nothing with `WINMAC_DUALSENSE_RESIST` (`resist`) either.
     fn wanted(out: &Out, light: Option<[f32; 3]>, resist: Option<[f32; 2]>) -> Told {
         let light = match out.light {
             Light::Auto => light,
             Light::Off => Some([0.0; 3]),
             Light::Colour(colour) => Some(colour),
         };
-        let own = out.resist.iter().any(|&r| r > 0.0);
-        let side = |i: usize| if out.resist[i] > 0.0 { out.resist[i] } else { resist.map_or(0.0, |r| r[i]) };
-        Told { light, resist: if own { Some([side(0), side(1)]) } else { resist } }
+        Told { light, resist: resist.filter(|_| out.triggers) }
     }
 
     /// What to say to have `self` after `was`. `anew`: to a controller that has just come and has not heard anything.
@@ -447,8 +447,11 @@ mod tests {
         assert_eq!(Told::wanted(&Out::default(), None, Some([0.2, 0.3])), Told { light: None, resist: Some([0.2, 0.3]) });
         assert_eq!(Told::wanted(&out(Light::Off, [0.0; 2]), blue, None).light, Some([0.0; 3]));
         assert_eq!(Told::wanted(&out(Light::Colour(red), [0.0; 2]), blue, None).light, Some(red));
-        assert_eq!(Told::wanted(&out(Light::Auto, [0.5, 0.0]), blue, None).resist, Some([0.5, 0.0]));
-        assert_eq!(Told::wanted(&out(Light::Auto, [0.5, 0.0]), blue, Some([0.1, 0.2])).resist, Some([0.5, 0.2]));
+        // How strong the triggers' effects are is not how hard the triggers are all the time.
+        assert_eq!(Told::wanted(&out(Light::Auto, [0.5, 1.0]), blue, None).resist, None);
+        assert_eq!(Told::wanted(&out(Light::Auto, [0.5, 1.0]), blue, Some([0.1, 0.2])).resist, Some([0.1, 0.2]));
+        // Switched off is off, whoever asks for it.
+        assert_eq!(Told::wanted(&Out { triggers: false, ..Out::default() }, blue, Some([0.1, 0.2])).resist, None);
 
         let none = Told::default();
         let as_it_comes = Told { light: blue, resist: None };

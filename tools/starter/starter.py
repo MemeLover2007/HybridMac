@@ -11,7 +11,8 @@ Runs with Apple's own Python (/usr/bin/python3, 3.9 or newer), without extra pac
   starter.py game    [PATH TO .exe]    show or choose your copy of the game
   starter.py controller [show KIND]    what each button of your controller does, for dualsense, dualshock4, xbox, nintendo or other
   starter.py controller set KIND.BUTTON NAME|reset [KIND]      let a button do something else (dualsense.R1 RT, with foot. or car. before the button only there), or take that
-                                       back. Also vibration, buzz, resist.left, resist.right (0 to 100), light (auto, off, #0040FF), dead.left, dead.right, swap, invert
+                                       back. Also rumble and trigger (on, off), vibration, buzz, resist.left, resist.right (0 to 100), light (auto, off, #0040FF), dead.left,
+                                       dead.right, swap, invert
   starter.py shaders status|all|warm   shaders for exactly this graphics chip: progress, prepare all, only prewarm
   starter.py saves   list|original|restore ID|take      which save the next start uses, and which ones other ports on this Mac have
   starter.py saves   take [FILE OR FOLDER] [--play|--add]      copy a save from somewhere else; --play starts from it at once, --add only adds its slots

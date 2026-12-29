@@ -6,6 +6,9 @@ Gerechnet wird damit im Programm (gameinput_padmap.rs). Hier steht nur, was jema
 Fassung lehnt dort ein fremdes Feld ab, und alle Einstellungen waeren weg. Das Spiel bekommt es als controller.txt in seinem Laufordner (WINMAC_PAD_SETTINGS) und sieht dort jede
 Sekunde nach. Darum gilt eine Aenderung auch in einem Spiel, das schon laeuft.
 
+Wie fest die Trigger sind, gilt nur bei dem, was im Spiel gerade passiert, dauernd ist nichts davon da (gameinput_triggers.rs). `trigger` und `rumble` schalten alles ab, was die Trigger
+und die Griffe tun; die Staerken bleiben gemerkt.
+
 Ein Stand ist {Art: {Schluessel: Wert}}, nur mit dem, was anders ist. Die Schluessel sind dieselben in controller.txt, im Fenster (`state --pad`) und im Terminal (`controller set`)."""
 import contextlib
 import json
@@ -48,7 +51,8 @@ REGLER = {
     'swap': (('sticks', 'swap'), False, 'ja'), 'invert': (('sticks', 'invert'), False, 'ja'),
     'dead.left': (('sticks', 'dead', 0), None, 'zahl', 0, 0.4), 'dead.right': (('sticks', 'dead', 1), None, 'zahl', 0, 0.4),
     'rest': (('sticks', 'rest'), [0, 0, 0, 0], 'liste', -0.3, 0.3), 'reach': (('sticks', 'reach'), [1, 1], 'liste', 0.5, 1),
-    'vibration': (('vibration',), 100, 'prozent', 0, 100), 'resist.left': (('triggers', 'left'), 0, 'prozent', 0, 100), 'resist.right': (('triggers', 'right'), 0, 'prozent', 0, 100),
+    'rumble': (('rumble',), True, 'ja'), 'vibration': (('vibration',), 100, 'prozent', 0, 100),
+    'trigger': (('triggers', 'on'), True, 'ja'), 'resist.left': (('triggers', 'left'), 20, 'prozent', 0, 100), 'resist.right': (('triggers', 'right'), 20, 'prozent', 0, 100),
     'buzz': (('triggers', 'buzz'), 100, 'prozent', 0, 100), 'light': (('light',), 'auto', 'licht')}
 ZURUECK = 'factory'
 
@@ -301,8 +305,9 @@ def zusammen(stand):
         teile = ['%d button%s of your own' % (n, 's'*(n != 1))]*bool(n)
         teile += ['sticks swapped']*r['swap']+['camera turned over']*r['invert']
         teile += ['sticks calibrated']*(r['rest'] != [0]*4 or r['reach'] != [1, 1])+['dead zones of your own']*(r['dead.left'] is not None or r['dead.right'] is not None)
-        teile += ['vibration %d %%' % r['vibration']]*(r['vibration'] != 100)+['trigger vibration %d %%' % r['buzz']]*(r['buzz'] != 100)
-        teile += ['triggers %d %% and %d %% hard' % (r['resist.left'], r['resist.right'])]*bool(r['resist.left'] or r['resist.right'])
+        teile += ['vibration %d %%' % r['vibration'] if r['rumble'] else 'vibration off']*(r['vibration'] != 100 or not r['rumble'])
+        fest = ['trigger vibration %d %%' % r['buzz']]*(r['buzz'] != 100)+['triggers %d %% and %d %% strong' % (r['resist.left'], r['resist.right'])]*(r['resist.left'] != 20 or r['resist.right'] != 20)
+        teile += fest if r['trigger'] else ['triggers off']
         teile += ['light off' if r['light'] == 'off' else 'light of your own']*(r['light'] != 'auto')
         return '%s: %s' % (ARTEN[art], ', '.join(teile))
     return '; '.join(eine(art, eigen) for art, eigen in stand.items())
@@ -318,7 +323,7 @@ def art_zeigen(art, eigen):
                        changed=any(tut(eigen, k, wo) != KNOEPFE[k] for wo in WO)) for k in KNOEPFE}
     r = {s: eigen.get(s, REGLER[s][1]) for s in REGLER}
     return dict(name=ARTEN[art], buttons=knoepfe, changed=eigene_knoepfe(eigen), missing={wo: fehlt(art, eigen, wo) for wo in ('foot', 'car')}, swap=r['swap'], invert=r['invert'],
-                dead=dict(left=r['dead.left'], right=r['dead.right']), rest=r['rest'], reach=r['reach'], vibration=r['vibration'], resist=dict(left=r['resist.left'], right=r['resist.right']),
+                dead=dict(left=r['dead.left'], right=r['dead.right']), rest=r['rest'], reach=r['reach'], rumble=r['rumble'], vibration=r['vibration'], trigger=r['trigger'], resist=dict(left=r['resist.left'], right=r['resist.right']),
                 buzz=r['buzz'], light=r['light'])
 
 

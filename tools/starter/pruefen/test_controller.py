@@ -159,7 +159,7 @@ class Speichern(Mac):
         for _ in range(300):
             neu = ['%s.%s.%s=%s' % (r.choice(list(controller.ARTEN)), r.choice(controller.WO), r.choice(list(controller.KNOEPFE)), r.choice(('', *controller.SPIEL))) for _ in range(r.randrange(8))]
             neu += ['%s.%s' % (r.choice(list(controller.ARTEN)), r.choice(('swap=1', 'invert=0', 'dead.left=0.123456', 'dead.right=0', 'rest=0.01,-0.02,0,0.3', 'reach=0.9,1', 'vibration=33', 'buzz=0',
-                                                                          'resist.left=1', 'light=off', 'light=#ABCDEF'))) for _ in range(r.randrange(5))]
+                                                                          'resist.left=1', 'trigger=0', 'trigger=on', 'rumble=off', 'light=off', 'light=#ABCDEF'))) for _ in range(r.randrange(5))]
             stand = self.stellen(*neu)
             self.assertEqual(stand, {a: controller.knapp(e) for a, e in stand.items()})
             wieder = {}
@@ -178,6 +178,21 @@ class Speichern(Mac):
         stand = self.stellen('xbox.rest=0.012345,-0.00004,0,0', 'xbox.dead.left=0.123456', 'dualsense.R1=RT')
         self.assertEqual(stand['xbox'], {'dead.left': 0.1235, 'rest': [0.0123, 0, 0, 0]})
         self.assertIn('xbox.dead.left=0.1235\nxbox.rest=0.0123,0,0,0\n', controller.fuers_spiel(stand))
+
+    def test_vibration_und_trigger_abschalten(self):
+        """Zwei Schalter je Art. Wie stark es war, bleibt gemerkt, und ab Werk sind die Trigger sanft: so stark wie im Programm"""
+        werk = {s: w[1] for s, w in controller.REGLER.items()}
+        self.assertEqual([werk[s] for s in ('rumble', 'vibration', 'trigger', 'resist.left', 'resist.right', 'buzz')], [True, 100, True, 20, 20, 100])
+        self.assertIn('Out { vibration: 1.0, buzz: 1.0, resist: [0.2; 2], light: Light::Auto, rumbles: true, triggers: true }', PROGRAMM)
+        self.stellen('dualsense.resist.left=60', 'dualsense.vibration=80')
+        aus = self.stellen('dualsense.trigger=off', 'dualsense.rumble=off')
+        self.assertEqual(aus, dict(dualsense={'rumble': False, 'vibration': 80, 'trigger': False, 'resist.left': 60}))
+        self.assertEqual(json.loads(self.json.read_text())['kinds'], dict(dualsense=dict(rumble=False, vibration=80, triggers=dict(on=False, left=60))))
+        self.assertEqual(controller.fuers_spiel(aus), 'dualsense.rumble=0\ndualsense.vibration=80\ndualsense.trigger=0\ndualsense.resist.left=60\n')
+        self.assertEqual(self.stellen('dualsense.trigger=on', 'dualsense.rumble=1'), dict(dualsense={'vibration': 80, 'resist.left': 60}))
+        for falsch in ('dualsense.trigger=', 'dualsense.rumble=2', 'dualsense.trigger=true'):
+            with self.subTest(falsch), self.assertRaises(ValueError):
+                self.stellen(falsch)
 
 
 class ImSpiel(Mac):
@@ -263,9 +278,11 @@ class ImSpiel(Mac):
         """Das Protokoll sagt, wie viele Knoepfe eigene sind, und die Regler"""
         stand = self.stellen('dualsense.both.R1=RT', 'dualsense.car.R1=A', 'dualsense.car.L1=', 'dualsense.invert=1', 'dualsense.rest=0.1,0,0,0', 'dualsense.dead.left=0.1', 'dualsense.resist.right=60',
                              'dualsense.buzz=0', 'dualsense.light=#112233', 'xbox.light=off', 'xbox.swap=1')
-        satz = ('DualSense: 2 buttons of your own, camera turned over, sticks calibrated, dead zones of your own, trigger vibration 0 %, triggers 0 % and 60 % hard, light of your own; '
+        satz = ('DualSense: 2 buttons of your own, camera turned over, sticks calibrated, dead zones of your own, trigger vibration 0 %, triggers 20 % and 60 % strong, light of your own; '
                 'Xbox controller: sticks swapped, light off')
         self.assertEqual((controller.zusammen(stand), controller.zusammen({})), (satz, ''))
+        aus = self.stellen('xbox.rumble=off', 'xbox.vibration=50', 'dualsense.trigger=off', 'dualsense.vibration=70')
+        self.assertRegex(controller.zusammen(aus), r'^DualSense: .*, vibration 70 %, triggers off, light of your own; Xbox controller: sticks swapped, vibration off, light off$')
         self.assertIn("own_controller=angaben.get('pad') or ''", Path(protokoll.__file__).read_text(encoding='utf-8'))
         self.assertIn('winmac_hle::modules::gameinput=info', umgebung.LOG.split(','))        # und das Programm sagt es noch einmal selbst
 
@@ -281,6 +298,7 @@ class ImFenster(Mac):
         self.assertEqual((z['blocked'], z['own'], z['note'], list(z['kinds'])), ('', [], controller.SOFORT, list(controller.ARTEN)))
         for art, k in z['kinds'].items():
             self.assertEqual((k['changed'], k['missing'], k['vibration'], k['light'], k['dead'], k['rest'], k['reach']), (0, dict(foot=[], car=[]), 100, 'auto', dict(left=None, right=None), [0]*4, [1, 1]), art)
+            self.assertEqual((k['rumble'], k['trigger'], k['resist'], k['buzz']), (True, True, dict(left=20, right=20), 100), art)
             self.assertEqual({n: (b['foot'], b['car'], b['menu'], b['changed']) for n, b in k['buttons'].items()}, {n: (w, w, w, False) for n, w in controller.KNOEPFE.items()})
         beschriftet = lambda art: [z['kinds'][art]['buttons'][n]['label'] for n in ('South', 'East', 'West', 'North', 'R2', 'Create')]
         self.assertEqual([beschriftet(a) for a in ('dualsense', 'xbox', 'nintendo')],

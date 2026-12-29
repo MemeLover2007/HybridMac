@@ -478,6 +478,15 @@ fn what_the_file_can_say() {
     assert_eq!(sony.out.light, Light::Colour([0.0, 64.0 / 255.0, 1.0]));
     assert_eq!((microsoft.out.light, microsoft.reach, microsoft.dead), (Light::Off, [0.5, 1.0], [None, Some(0.4)]));
     assert!(settings.line().starts_with("dualsense: 1 buttons of your own, sticks as they come, rumble 80 %, triggers 30 % and 100 % hard"), "{}", settings.line());
+    // The switches leave the strengths as they are, for the day they are on again.
+    let out = |text: &str| Settings::parse(&format!("dualsense.vibration=80\ndualsense.resist.left=30\n{text}")).0.kinds[0].out;
+    let (on, off) = (out(""), out("dualsense.trigger=0\ndualsense.rumble=0"));
+    assert_eq!((on.switched(), off.vibration, off.resist), (on, 0.8, [0.3, 0.2]));
+    assert_eq!((off.switched().vibration, off.switched().buzz, off.switched().resist), (0.0, 0.0, [0.0; 2]));
+    assert_eq!(off.switched().rumble([1.0; 4]), [0.0; 4]);
+    assert_eq!(out("dualsense.trigger=0").switched().rumble([1.0; 4]), [0.8, 0.8, 0.0, 0.0]);
+    assert_eq!(out("dualsense.rumble=0").switched(), Out { vibration: 0.0, rumbles: false, ..on });
+    assert_eq!(out("dualsense.trigger=0\ndualsense.trigger=1\ndualsense.rumble=1"), on);
     // Every button of a controller and of the title has a name there.
     for (i, input) in Input::WORDS.iter().enumerate() {
         for (does, button) in BUTTONS.iter().enumerate() {
@@ -499,6 +508,8 @@ fn what_means_nothing_is_left_out_and_the_rest_counts() {
         "dualsense.vibration=loud",
         "dualsense.vibration=NaN",
         "dualsense.vibration=",
+        "dualsense.trigger=perhaps",
+        "dualsense.rumble=",
         "dualsense.light=blue",
         "dualsense.light=#12345",
         "dualsense.light=#+12345",

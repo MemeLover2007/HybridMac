@@ -13,6 +13,7 @@ import signal
 import struct
 import subprocess as sp
 import sys
+import time
 from pathlib import Path
 
 HIER = Path(__file__).resolve().parent
@@ -258,9 +259,15 @@ def redstone_legen(zustand):
 
 def uebrig(w):
     """Programme, die nach einer Pruefung noch aus diesem Ordner laufen. Sie werden beendet. Beim echten Spiel waere jedes davon
-    schlimm: Es haette die Grafikkarte weiter in der Hand, und niemand passte mehr auf."""
-    r = sp.run(['/bin/ps', '-axo', 'pid=,command='], capture_output=True, text=True).stdout
-    da = [z.split(None, 1) for z in r.splitlines() if str(w)+'/' in z]
+    schlimm: Es haette die Grafikkarte weiter in der Hand, und niemand passte mehr auf. Nur das Loeschen eines alten Laufs, auf das
+    niemand wartet (lauf.wegwerfen), darf noch fertig werden: Auf einem vollen Mac dauert es laenger als die Pruefung."""
+    bis = time.monotonic()+20
+    while True:
+        r = sp.run(['/bin/ps', '-axo', 'pid=,command='], capture_output=True, text=True).stdout
+        da = [z.split(None, 1) for z in r.splitlines() if str(w)+'/' in z]
+        if not da or time.monotonic() > bis or any(not name.startswith('/bin/rm -rf ') for _, name in da):
+            break
+        time.sleep(.05)
     for pid, _ in da:
         try:
             os.kill(int(pid), signal.SIGKILL)

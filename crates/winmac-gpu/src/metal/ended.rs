@@ -18,8 +18,9 @@
 //! size stands there, and no list holds it. And no heap slot names it. A slot holds the textures the title fills, not
 //! those the GPU writes, and a slot whose record stays the same is not looked at again: memory that ends and is handed out
 //! again for the same texture has the slot go on naming the one there was, and the GPU faults on an entry whose texture is
-//! gone. So the entries of the heaps themselves are asked (`crate::descriptor::metal::named_views`). Its Metal objects are
-//! released once the GPU has run the work that names them (`super::memory::bury`).
+//! gone. So the entries of the heaps themselves are asked (`crate::descriptor::metal::named_views`), twice: a slot like that
+//! may have it written with no look-up too, and be given something else before the next slot shows it ([`clear_for`]). Its
+//! Metal objects are released once the GPU has run the work that names them (`super::memory::bury`).
 
 use std::collections::BTreeMap;
 use std::sync::Mutex;
@@ -117,6 +118,13 @@ pub(crate) fn gone(ended: u64, last: u64) -> bool {
 /// list on its way holds it too). That no resource of its size stands at its place and no heap slot names it is asked apart.
 pub(crate) fn may_go(orphan: bool, ended: bool, idle: u64, least: u64, holders: usize) -> bool {
     (orphan || ended) && idle >= least && holders == 1
+}
+
+/// For how many frames up to `frame` nothing can have used a texture, since the look in frame `unnamed` that found no heap
+/// slot to name it (0: there was none): whoever uses it after that looks it up or gives a slot its view, and is noted. Not
+/// said if it was used after the look, or if its memory `ended` after it: the slots were not asked since.
+pub(crate) fn clear_for(unnamed: u64, ended: u64, last: u64, frame: u64) -> Option<u64> {
+    (unnamed > last && unnamed >= ended).then(|| frame.saturating_sub(unnamed))
 }
 
 /// Texture view ids to look for among those the heaps' entries name: a heap has a million of them and hardly one is
@@ -287,6 +295,17 @@ mod tests {
         assert!(freed(0x1000_0000, MIB, 3, || true));
         let ended = take();
         assert!(ended.covers(0x1000_0000, MIB, 2) && !ended.covers(0x1000_0000, MIB, 3));
+    }
+
+    #[test]
+    fn only_a_look_after_the_last_use_and_the_end_counts() {
+        assert_eq!(clear_for(400, 50, 40, 700), Some(300));
+        assert_eq!(clear_for(400, 400, 40, 400), Some(0), "the end is taken in before the slots are asked");
+        assert_eq!(clear_for(0, 50, 40, 700), None, "no look yet");
+        assert_eq!(clear_for(0, 0, 0, 700), None);
+        assert_eq!(clear_for(400, 500, 40, 700), None, "its memory ended once more");
+        assert_eq!(clear_for(400, 500, 450, 700), None, "used since");
+        assert_eq!(clear_for(400, 0, 400, 700), None);
     }
 
     #[test]

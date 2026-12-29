@@ -183,8 +183,8 @@ struct PopupSheet: View {
             counted(popup.wait).hidden().overlay { counted(left).fixedSize() }          // always as wide as with the number, or it would move just before a click
         }
         .monospacedDigit()
-        // What opens a form with the numbers of a session needs a click: nobody shares by accident, with a Return that was meant for something else
-        .buttonStyle(.push(button.main ? .main : .normal)).keyboardShortcut(!awake || button.go == "share" ? nil : button.main ? .defaultAction : .cancelAction).disabled(left > 0)
+        // What opens a form with the numbers of a session or changes the settings needs a click: nobody does that by accident, with a Return that was meant for something else
+        .buttonStyle(.push(button.main ? .main : .normal)).keyboardShortcut(!awake || button.go == "share" || button.id == "use" ? nil : button.main ? .defaultAction : .cancelAction).disabled(left > 0)
         .accessibilityLabel(button.title).accessibilityHint(left > 0 ? "Please read this first. The buttons work after \(popup.wait) seconds." : "")
     }
 }

@@ -226,7 +226,7 @@ def lage_zeigen(args):
     from kern import fenster, lauf, tasten, wechsel
     sys.path.insert(0, str(UPDATE.parent))
     import update
-    lage, knopf = Lage.lesen(args.pfade), popups.STELLT_EIN.get((args.popup, args.button), {})
+    lage, knopf = Lage.lesen(args.pfade), popups.stellt_ein(args.popup, args.button)
     klar = dict(json.loads(args.choice or '{}'), **knopf)
     vorher = auswahl_lesen(lage, klar)
     wunsch = o.mitziehen(o.fertig(klar, vorher), klar, lage, vorher)
@@ -240,8 +240,12 @@ def lage_zeigen(args):
         popups.gefragt(lage.orte).touch()
     if args.popup == 'redstone':        # bei beiden Knoepfen: Danach steht er noch unter der Option
         popups.redstone_gezeigt(lage.orte).touch()
+        if profile.mit_fsr4(lage)[0]:
+            popups.bessere_merken(lage.orte, popups.BESSER_FSR4)        # auch dieses bot FSR 4 an
     if (args.popup or '').startswith(popups.NATIVE):        # auch hier: Solange es Pflicht ist, steht es danach beim grossen Knopf
         popups.native_merken(lage.orte, args.popup)
+    if (args.popup or '').startswith(popups.BESSER):
+        popups.bessere_merken(lage.orte, args.popup)
     if (args.popup or '').startswith(popups.LANG):
         popups.lang_merken(lage.orte, args.popup)
     lauf.aufraeumen(lage.orte)          # Logs, deren 72 Stunden um sind
@@ -259,7 +263,7 @@ def lage_zeigen(args):
             alt = ''
         z['popups'] = [popups.altes_fenster(alt)]*bool(alt)+[popups.neu_da(lage, update.gebracht(lage.orte), z['updates']['unfinished']) for _ in range(wechsel.gewechselt(lage.orte))]+z['popups']
     if args.popup:      # nicht gleich nach der Antwort auf ein anderes: Es kommt, wenn die App das naechste Mal fragt
-        z['popups'] = [f for f in z['popups'] if not f['id'].startswith(popups.LANG)]
+        z['popups'] = [f for f in z['popups'] if not f['id'].startswith(popups.NACH_DEN_ANDEREN)]
     json_zeile(z)
     if wer:
         wechsel.anstossen(HIER/'starter.py', args.pfade, wer)

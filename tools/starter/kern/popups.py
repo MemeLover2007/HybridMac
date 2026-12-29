@@ -8,7 +8,7 @@ import itertools
 import os
 import re
 
-from . import bericht, optionen as o, protokoll, quelle, umstieg
+from . import bericht, optionen as o, profile, protokoll, quelle, umstieg
 from .orte import dieses_update
 from .profile import NEUESTE
 
@@ -17,6 +17,8 @@ KNOEPFE = 'WINMAC_HYBRID_BUTTONS'       # Ziele (`go`), die es im ersten Fenster
 NATIVE = 'native-'       # so beginnt die Kennung des einen Fensters, das nicht in alle() steht
 NEU, ALT = 'updated', 'old-window'       # die beiden aus wechsel.py. Auch sie stehen dort nicht. Den ersten Namen kennt die App (Popups.swift)
 LANG, LANG_S = 'long-session-', 30*60       # so beginnt die Kennung des Fensters nach einer langen Sitzung, und so lange war jemand dafuer in der Welt
+BESSER, BESSER_FSR4 = 'better-', 'better-fsr4'       # so beginnt die Kennung des Fensters mit den neuen empfohlenen Einstellungen: dahinter das Profil. Das zweite holt erst FSR 4 dafuer
+NACH_DEN_ANDEREN = LANG, BESSER       # diese kommen nie neben einem anderen und nie gleich danach
 ZEILEN, BREIT = 8, 72       # so viele Punkte passen auch bei der kleinsten Groesse hinein, ohne dass jemand rollen muss
 STELLT_EIN = {('m5_shaders', 'on'): dict(m5_shaders='on', log='on', log_level='medium')}      # Fenster und Knopf -> Einstellungen, die er dabei macht
 
@@ -24,7 +26,15 @@ STELLT_EIN = {('m5_shaders', 'on'): dict(m5_shaders='on', log='on', log_level='m
 def alle(lage, wunsch, neu):
     """`neu`: das Update, das wartet (update.wartet). Bevor Setup fertig ist, gehoert das Fenster Setup."""
     z = [f for f in (redstone(lage, wunsch), m5_shaders(lage, wunsch), update(lage, neu)) if f] if lage.orte.da else []
-    return z or [f for f in [lage.orte.da and 'share' in os.environ.get(KNOEPFE, '').split() and lange_sitzung(lage.orte)] if f]       # das fragt nur, wenn sonst nichts ist
+    if z or not lage.orte.da:
+        return z
+    return [f for f in [bessere(lage, wunsch) or 'share' in os.environ.get(KNOEPFE, '').split() and lange_sitzung(lage.orte)] if f]       # diese fragen nur, wenn sonst nichts ist
+
+
+def stellt_ein(fenster, knopf):
+    """Welche Einstellungen dieser Knopf dabei macht, {} = keine"""
+    art = (fenster or '')[len(BESSER):] if (fenster or '').startswith(BESSER) and knopf == 'use' else ''
+    return dict(profile.PROFILE[art]['settings']) if art in profile.PROFILE else STELLT_EIN.get((fenster, knopf), {})
 
 
 def native_gezeigt(orte):
@@ -107,6 +117,85 @@ def lange_sitzung(orte):
                 buttons=[knopf('share', 'Share…', 'share', main=True), knopf('no', 'Not now')])
 
 
+GEMESSEN = 'Measured on an M5 Pro as a Series X, the same walk: '
+# (was jemand hat, was jetzt empfohlen ist) -> Titel und Punkte. Gemessen ist nur, was so dasteht. Die Zahlen: drei Fahrten vom 29.12.2026 und die Benchmarks von Spielern
+NEUES = {
+    ('metalfx', 'light'): ('better', [
+        'FSR 4 instead of MetalFX, rendered at 960 × 544 instead of 1280 × 720.',
+        GEMESSEN+'18 % more fine detail in motion, the same standing still, 9 % more frames per second.',
+        'On an M3 or M4 nobody has measured both yet. I calculated about 10 % more frames there.']),
+    ('compact', 'light'): ('faster', [
+        'Rendered at 960 × 544 instead of 1280 × 720. FSR 4 stays on.',
+        GEMESSEN+'9 % more frames per second, but 12 % less fine detail in motion.',
+        'On your chip nobody has measured it yet. I calculated 10 to 15 % more frames.']),
+    ('metalfx-max', 'standard'): ('better', [
+        'FSR 4 instead of MetalFX. Everything else stays as it is.',
+        GEMESSEN+'a third more fine detail in motion, and as many frames per second.',
+        'With these settings players measured 28 frames per second on an M3 Max and 30 on an M4 Max in the benchmark.']),
+    ('metalfx-max', 'compact'): ('faster', [
+        'Series S instead of Series X: less work for the graphics chip, but also less detail.',
+        'FSR 4 instead of MetalFX: finer in motion.',
+        'With these settings a player measured 24.7 frames per second in the benchmark, on an M3 Max with 30 graphics cores like yours. With the ones you have I calculated about 22.'])}
+
+
+def bessere_gefragt(orte):
+    """Darin steht je Zeile die Kennung eines dieser Fenster, auf das jemand geantwortet hat"""
+    return orte.ordner/'bessere-gefragt'
+
+
+def bessere_beantwortet(orte):
+    try:
+        return bessere_gefragt(orte).read_text(encoding='utf-8').split()
+    except (OSError, ValueError):
+        return []
+
+
+def bessere_merken(orte, kennung):
+    """Auf einer ganz vollen Platte geht das nicht. Dann fragt es beim naechsten Oeffnen noch einmal, und mehr geschieht nicht."""
+    with contextlib.suppress(OSError):
+        bessere_gefragt(orte).write_text('\n'.join(dict.fromkeys([*bessere_beantwortet(orte), kennung]))+'\n', encoding='utf-8')
+
+
+def bessere(lage, wunsch):
+    """Einmal je Empfehlung, fuer alle, die noch genau das eingestellt haben, was hier bis zum 29.12.2026 empfohlen war: Jetzt ist es etwas anderes. Umgestellt wird nur mit dem Knopf.
+    Wer etwas Eigenes hat, wird nie gefragt, und wer das Neue schon einmal gespielt hat, auch nicht: Der kennt es und ist zurueckgegangen. Fehlt dafuer nur FSR 4, holt der Knopf es,
+    und danach kommt dieses Fenster mit den Einstellungen."""
+    alt = profile.fruehere(lage.geraet)
+    if not alt or wunsch['version'] == 'original' or profile.profil_von(wunsch) != alt:
+        return None
+    neu, (dann, titel) = profile.fuer(lage)[0], profile.mit_fsr4(lage)
+    if neu == alt and wunsch['fsr4'] == 'on':       # auf dem M5 ist es schon gewaehlt und gilt, sobald es da ist
+        return None
+    ziel, kennung = (dann, BESSER_FSR4) if neu == alt else (neu, BESSER+neu)
+    if (alt, ziel) not in NEUES or kennung in bessere_beantwortet(lage.orte) or neu == alt and 'amd' not in os.environ.get(KNOEPFE, '').split() or schon_gespielt(lage.orte, alt, ziel):
+        return None
+    was, punkte_ = NEUES[alt, ziel]
+    if neu == alt:
+        return dict(id=kennung, title='FSR 4 suits your %s better than MetalFX' % heisst(lage), advice=None, wait=0,
+                    text='You play with the settings I recommended until now. I have better ones, but they need FSR 4, and it is not on this Mac yet.',
+                    points=[*punkte_[:2], 'Setup says what it loads, from whom and how big it is, and asks first.',
+                            'When it is ready, I ask you before anything changes.'],
+                    buttons=[knopf('get', titel, 'amd', main=True), knopf('no', 'Not now')])
+    if wunsch['frame_generation'] == 'redstone' and (wunsch['output'], profile.PROFILE[neu]['settings']['inner']) != o.REDSTONE_GEFAHREN:
+        punkte_ = [*punkte_, 'AMD Redstone stays on. Nobody has played with it at this size yet.']
+    return dict(id=kennung, title='I have %s settings for your %s' % (was, heisst(lage)), advice=None, wait=0,
+                text='You play with the ones I recommended until now. Nothing changes unless you click "Use them".',
+                points=[*punkte_, 'Your shaders stay. To go back: "%s" on the tab Game under Profile.' % profile.name(alt)],
+                buttons=[knopf('use', 'Use them', main=True), knopf('no', 'Keep mine')])
+
+
+def schon_gespielt(orte, alt, neu):
+    """Liegt hier das Log einer guten Sitzung oder eines Benchmarks, in dem etwas von dem, was sich aendern wuerde, schon anders war?"""
+    vorher, dann = profile.PROFILE[alt]['settings'], profile.PROFILE[neu]['settings']
+    anders = [n for n in dann if dann[n] != vorher[n]]
+    for p in protokoll.alle(orte):
+        with contextlib.suppress(Exception):        # halb geschrieben, von einer anderen Fassung, oder ein anderer Starter loescht es gerade
+            s = protokoll.lesen(p)[0]
+            if s['ended'] in ('normal', 'stopped by you', 'benchmark finished') and any(s['settings'].get(n, vorher[n]) != vorher[n] for n in anders):
+                return True
+    return False
+
+
 def redstone_gezeigt(orte):
     """Wie gefragt(): eine leere Datei, sobald jemand auf das Fenster geantwortet oder Redstone selbst gewaehlt hat."""
     return orte.ordner/'redstone-gezeigt'
@@ -118,15 +207,17 @@ def redstone(lage, wunsch):
     titel = next((t for t in (lage.amd_knopf(n, wunsch) for n in ('fsr4', 'frame_generation')) if t and 'Redstone' in t), '')
     if not titel or 'amd' not in os.environ.get(KNOEPFE, '').split() or redstone_gezeigt(lage.orte).exists():
         return None
-    laenger = lage.redstone_laenger()
+    laenger, fsr4 = lage.redstone_laenger(), 'FSR 4' in titel
+    empfohlen = fsr4 and bool(profile.mit_fsr4(lage)[0]) and not lage.fuer_redstone        # auf M3 und M4 ist FSR 4 das, was es zu holen lohnt
     return dict(id='redstone', title='New: AMD Redstone', wait=0,
-                advice=dict(level='yes', text='Recommended for your %s.' % heisst(lage)) if lage.fuer_redstone else dict(level='no', text=laenger) if laenger else None,
+                advice=dict(level='yes', text='Recommended for your %s.' % heisst(lage)) if lage.fuer_redstone else
+                dict(level='yes', text='I recommend FSR 4 for your %s: in motion it is finer than MetalFX.' % heisst(lage)) if empfohlen else dict(level='no', text=laenger) if laenger else None,
                 text='A neural network by AMD makes a picture between every two real ones, so motion looks smoother. One click gets it for your Mac.',
-                points=['FSR 4 is not on this Mac yet, and the same click gets it: it makes a sharp large picture out of a small one.']*('FSR 4' in titel)+[
+                points=['FSR 4 is not on this Mac yet, and the same click gets it'+(': it makes a sharp large picture out of a small one.' if not empfohlen else '.')]*fsr4+[
                         'Setup says what it loads, from whom and how big it is, and asks first.',
                         'When it is ready, HybridMac uses it from the next start on.' if umstieg.redstone_kommt(lage, wunsch) else
                         'When it is ready, choose it on the tab Picture under Frame generation.',
-                        'The game itself gets no faster. Each made picture costs graphics time and a little input delay.',
+                        'AMD Redstone: '+laenger if empfohlen else 'The game itself gets no faster. Each made picture costs graphics time and a little input delay.',
                         'It works at 1080p, 1440p and 4K. So far it was only played at 1080p, rendered at 1280 × 720. F10 switches it in the game.'],
                 buttons=[knopf('get', titel, 'amd', main=True), knopf('no', 'Not now')])
 

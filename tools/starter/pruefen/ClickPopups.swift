@@ -312,6 +312,28 @@ extension Click {
         _ = await starter.report("street", "", on: starter.status!.logs.list[0])
         check("but whoever has shared this session already is not asked", starter.due == nil && opened.isEmpty)
 
+        // New recommended settings: only a click takes them, and the core changes them, nobody else
+        let better = Script.Popup(
+            id: "better-compact", title: "I have faster settings for your M3 Max", text: "You play with the ones I recommended until now. Nothing changes unless you click \"Use them\".",
+            points: ["Series S instead of Series X: less work for the graphics chip, but also less detail.", "FSR 4 instead of MetalFX: finer in motion.",
+                     "With these settings a player measured 24.7 frames per second in the benchmark, on an M3 Max with 30 graphics cores like yours. With the ones you have I calculated about 22.",
+                     "Your shaders stay. To go back: \"MetalFX Max\" on the tab Game under Profile."],
+            buttons: [.init(id: "use", title: "Use them", main: true), .init(id: "no", title: "Keep mine")])
+        let choice = starter.status?.choice
+        await ask(Script(popups: [better]))
+        window = sheet()
+        begin = .now
+        while Date.now.timeIntervalSince(begin) < 1 {
+            check("Return changes no settings", !enter(in: window) && starter.popup?.id == better.id)
+            try await Task.sleep(for: .milliseconds(200))
+        }
+        await wait("Esc keeps them") { esc(in: window) }
+        await wait("and the core hears it") { now().answers == [[better.id, "no"]] && starter.popup == nil }
+        await ask(Script(popups: [better]))
+        starter.answer(starter.popup!, with: starter.popup!.buttons[0])
+        await wait("a click tells the core, and the page stays") { now().answers == [[better.id, "use"]] && starter.popup == nil && starter.page == .game }
+        check("the app itself changes nothing", starter.status?.choice == choice)
+
         // As high as what is in it, but never higher than the smallest window
         func height(_ popup: Script.Popup, room: CGFloat = .infinity) throws -> CGFloat {
             let popup = try JSONDecoder().decode(Status.Popup.self, from: JSONEncoder().encode(popup))
@@ -326,6 +348,7 @@ extension Click {
         check("both are seen whole in the smallest window \(heights)", heights[0] == heights[1] && heights[2] == heights[3] && heights[0] < small && heights[2] < heights[0])
         check("so is the one for Redstone, with every line it can have", try height(redstone) == height(redstone, room: small))
         check("and the one after a long session", try height(shared) == height(shared, room: small))
+        check("and the one with new settings", try height(better) == height(better, room: small))
         check("and a long list rolls", heights[4] > 2 * small && heights[5] <= small && heights[5] > small - 60)
 
         try FileManager.default.removeItem(at: file)

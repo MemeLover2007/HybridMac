@@ -22,7 +22,7 @@ runs, and the repository never carries the title's files.
 Remarks in the published WinMac name some of the title's shaders, by name or by
 a number. This fork leaves those as they are and adds none: the gate refuses
 every new one, whole or shortened. Where it had to tell
-twenty-nine programs from the rest, as they keep their bounds checks,
+twenty-two programs from the rest, as they keep their bounds checks,
 `crates/winmac-gpu/src/pipeline/keep_bounds.rs` has a 32-bit check number of each
 one's hash, not the hash, and nothing of the program itself. So does
 `crates/winmac-gpu/src/screen_effects.rs`, for the six programs that make the

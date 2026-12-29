@@ -55,6 +55,7 @@ OBJC
     sed -n '/^static void tm_mfx(/,/^}/p' "$bridge"
     sed -n '/^static void hf_sag(.*)  *\/\/ past/,/^}/p' "$bridge"
     sed -n '/^#define M4_PROF_PASS_MAX_PIPES/p; /^struct m4_prof_pass {/,/^};/p' "$bridge"
+    sed -n '/^#define MFX_DIRECT_PASS /p' "$root/tools/metal/bridge/mfx-direct.h"
     sed -n '/^\/\/ ---- begin marken/,/^\/\/ ---- end marken/p' "$bridge"
     cat "$root/tools/metal/bridge/group-counts.h"
     cat "$root/tools/metal/bridge/program-marks.h"

@@ -25,6 +25,7 @@ static uint32_t m4_ph_marks(u64 h);
 OBJC
     cat "$root/tools/metal/bridge/program-marks.h"
     sed -n '/^#define M4_PROF_PASS_MAX_PIPES/p; /^struct m4_prof_pass {/,/^};/p; /^static int sp_how, sp_only;/p' "$bridge"
+    sed -n '/^#define MFX_DIRECT_PASS /p' "$root/tools/metal/bridge/mfx-direct.h"
     sed -n '/^static inline int m4_marke_da(/p; /^static const char \*m4_marken_prog(/,/^}/p; /^static void m4_marken_pass(/,/^}/p' "$bridge"
     cat <<'OBJC'
 static uint32_t m4_ph_marks(u64 h) { return PM_KNOWN | (h >= 0x900000 ? PM_RAYS : 0) | (h & 1 ? PM_LOCKS : 0); }       // made-up programs: the high ones trace rays, the odd ones hold locks
@@ -80,6 +81,15 @@ int main(void)
         if (!times) { SILENT(); assert(!sp.n && !sp.picture && !marks()); }
         return 0;
     }
+
+    // An upscaler that works inside the order is no pass of the title's, and the log says which one it is.
+    struct m4_prof_pass by = { .kind = 4, .n_pipes = 1, .pipes = { 0xf544 } };
+    char name[64];
+    m4_marken_pass(name, sizeof name, &by);
+    assert(!strcmp(name, "FSR 4"));
+    by.pipes[0] = MFX_DIRECT_PASS;
+    m4_marken_pass(name, sizeof name, &by);
+    assert(!strcmp(name, "MetalFX"));
 
     // Play as usual: a long picture now and then, four in a row, some that are a bit longer. A loading screen, and then the game. A Mac that needs so long for every picture.
     pictures(100, 30); pictures(1, 900); pictures(50, 28); pictures(4, 900); pictures(50, 35); pictures(14, 104); pictures(20, 30); pictures(60, 85);

@@ -168,7 +168,7 @@ class Belege(unittest.TestCase):
         """Beide Wege der Bruecke sagen es, wenn sie den Hochrechner anlegen, und mit den Worten, die der Starter nach dem Spiel sucht."""
         text = (REPO/'tools/macos/metal-bridge.sh').read_text(encoding='utf-8')
         anlegen = len(re.findall(r'\[md newTemporalScalerWithDevice:device\]', text))
-        self.assertEqual([len(re.findall(x, text)) for x in (r'mfx_temporal = mfx_refused\(&want\) \? nil : \[md new', r'say_mfx_temporal\(auto_exp, dyn_res\);', r'else mfx_refuse\(&want\);')], [anlegen]*3)
+        self.assertEqual([len(re.findall(x, text)) for x in (r'mfx_temporal = mfx_refused\(&want\) \? nil : \[md new|if \(!mfx_refused\(&want\)\) \{\n', r'say_mfx_temporal\(auto_exp, dyn_res\);', r'else mfx_refuse\(&want\);')], [anlegen]*3)
         with tempfile.TemporaryDirectory() as d:
             p = Path(d)/'Spiel.log'
             p.write_text(re.search(r'"(winmac_metal: MetalFX temporal scaler created .*?) \(cfmt', text)[1].replace('%lu', '1280')+'\n')

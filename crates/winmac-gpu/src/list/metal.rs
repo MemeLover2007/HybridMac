@@ -176,6 +176,8 @@ pub(crate) struct Segment {
     rect_expands: Vec<RectExpand>,
     /// Unwrapped buffer-to-texture staging uploads populated before submission.
     buffer_uploads: Vec<BufferUpload>,
+    /// mac (`crate::vignette`): the colours of its copies of constants, put in before submission.
+    vignettes: Vec<crate::vignette::Colour>,
     /// Unwrapped texture-to-buffer staging downloads copied back on completion.
     buffer_downloads: Vec<BufferDownload>,
     /// `WINMAC_TEXTURE_BACK` GPU->CPU texture copy-backs tiled into title memory on completion.
@@ -216,8 +218,8 @@ impl Segment {
     }
 
     /// Expands any recorded rectangle-list input-layout vertex buffers and fills
-    /// any unwrapped buffer-to-texture staging uploads from live title memory
-    /// before submission.
+    /// any unwrapped buffer-to-texture staging uploads (and the colours of
+    /// [`crate::vignette`]) from live title memory before submission.
     pub(crate) fn expand_rects(&self) {
         // `WINMAC_METAL_RT`: the segment's structure builds are on their way to the GPU from here.
         crate::metal::rt::handed_over(&self.structures);
@@ -241,6 +243,9 @@ impl Segment {
             // SAFETY: `dst_ptr` points to a shared Metal buffer of at least `u.len` bytes.
             let dst = unsafe { std::slice::from_raw_parts_mut(u.dst_ptr, u.len) };
             let _ = crate::host::read_into(u.src_va as *const u8, dst);
+        }
+        for v in &self.vignettes {
+            v.fill();
         }
     }
 
@@ -5857,7 +5862,9 @@ impl Recording {
             return said("its block is in memory the graphics chip does not see");
         };
         self.end_pass();
-        self.lent = Some(less.record(&mut self.current.stream, heap.handle(), slot, block, place));
+        let (back, colour) = less.record(&mut self.current.stream, heap.handle(), slot, block, place);
+        self.lent = Some(back);
+        self.current.vignettes.push(colour);
     }
 
     /// Right before a dispatch is recorded: if it lays the light of the air over the picture, it finds the whole picture in place of the

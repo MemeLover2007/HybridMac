@@ -21,6 +21,9 @@
 //! 3. the draw;
 //! 4. the entry is what it was, before anything but the draws of the same pass can look.
 //!
+//! The processor reads the title's colour right before the list goes to the graphics chip, and not when the draw is recorded: until then the
+//! title may still write its constants, as it may on the console.
+//!
 //! What stays: a vignette with a colour of its own, as a red edge would be ([`tint`]). That is no darkening of the lens but something the
 //! title wants to say. The bars and fades of a cutscene and the ring of a scope are drawn by others.
 //!
@@ -30,10 +33,23 @@
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Mutex, OnceLock};
 
+/// What `card` has of the layer. On a Mac its tests have a graphics chip of their own there.
 #[cfg(windows)]
+mod chip {
+    pub(super) use crate::descriptor::metal::{ENTRY_BYTES, Entry, make_again};
+    pub(super) use crate::host::read_into;
+    pub(super) use crate::metal::given::Use;
+    pub(super) use crate::metal::memory::{Place as Held, pin};
+    pub(super) use crate::metal::pages::Ours;
+    pub(super) use crate::metal::{Handle, Stream};
+}
+#[cfg(all(test, not(windows)))]
+#[path = "vignette/card_tests.rs"]
+mod chip;
+#[cfg(any(windows, test))]
 mod card;
 #[cfg(windows)]
-pub(crate) use card::{Back, less};
+pub(crate) use card::{Back, Colour, less};
 
 pub(crate) const NAME: &str = "WINMAC_VIGNETTE";
 /// The log target: a filter that shows the Metal backend's lines, as the starter's does, shows these.
@@ -158,6 +174,14 @@ fn read(bytes: [u8; LOOKED]) -> ([f32; 3], f32) {
     ([at(0), at(1), at(2)], at(3))
 }
 
+/// The bytes a copy has for the colour where the title's block has `there` at [`COLOUR`]: the title's own ones, bit for bit, where nothing
+/// would change.
+fn made(there: [u8; LOOKED], share: f32) -> [u8; COLOUR_BYTES as usize] {
+    let (title, amount) = read(there);
+    let less = colour(title, amount, share).map(|c| c.map(f32::to_le_bytes));
+    std::array::from_fn(|b| less.map_or(there[b], |c| c[b / 4][b % 4]))
+}
+
 /// How much of a block of `len` bytes is copied; none: it is no block of theirs.
 fn copied(len: u64) -> Option<u64> {
     (len >= NEEDED).then_some(len.min(COPIED) & !3)
@@ -243,11 +267,25 @@ fn new_to(told: &mut Vec<[i32; 4]>, colour: [f32; 3], amount: f32) -> bool {
     new
 }
 
-fn tell(title: [f32; 3], amount: f32, less: Option<[f32; 3]>) {
+/// `there`: what the title's block has at [`COLOUR`]. `late`: it had something else when the draw was recorded.
+fn tell(there: [u8; LOOKED], late: bool) {
     static NAMED: Mutex<Vec<[i32; 4]>> = Mutex::new(Vec::new());
+    static LATE: AtomicBool = AtomicBool::new(false);
+    let (title, amount) = read(there);
     if amount != 0.0 && new_to(&mut NAMED.lock().unwrap_or_else(|e| e.into_inner()), title, amount) {
-        tracing::info!(target: LOG, "the game's vignette: colour {title:.2?}, amount {amount:.2}; at {} % the colour is {:.2?}", percent(), less.unwrap_or(title));
+        let less = colour(title, amount, share()).unwrap_or(title);
+        tracing::info!(target: LOG, "the game's vignette: colour {title:.2?}, amount {amount:.2}; at {} % the colour is {less:.2?}", percent());
     }
+    if late && !LATE.swap(true, Ordering::Relaxed) {
+        tracing::info!(target: LOG, "the game writes its vignette after the draw is recorded; what counts is what it is when the list is handed over");
+    }
+}
+
+/// Whoever changes the share in a test has it alone meanwhile.
+#[cfg(test)]
+fn alone() -> std::sync::MutexGuard<'static, ()> {
+    static ALONE: Mutex<()> = Mutex::new(());
+    ALONE.lock().unwrap_or_else(|e| e.into_inner())
 }
 
 #[cfg(test)]
@@ -328,6 +366,7 @@ mod tests {
 
     #[test]
     fn the_menu_counts_more_than_the_environment() {
+        let _alone = alone();
         assert!(whole(), "without either: as the title does it");
         ask(Some(0.35));
         assert_eq!((percent(), whole()), (35, false));
@@ -448,6 +487,49 @@ mod tests {
             assert_eq!(chip.block(bytes), titles, "whatever looks next finds the title's");
             chip.run(&[Step::Barrier]);
         }
+    }
+
+    /// The recorder itself does not run on a Mac. What would be lost there without a word is looked for in its text.
+    #[test]
+    fn the_recorder_lends_right_ahead_of_the_pass_and_puts_back_right_behind_it() {
+        let recorder = include_str!("list/metal.rs");
+        // The lines of a function, without what is said beside them.
+        let code = |of: &str| {
+            let (_, rest) = recorder.split_once(&format!("\n    {of}")).unwrap_or_else(|| panic!("no {of}"));
+            let body = rest.split_once("\n    }\n").expect("its end").0;
+            body.lines().map(|l| l.split("//").next().unwrap().trim()).filter(|l| !l.is_empty()).collect::<Vec<_>>().join(" ")
+        };
+        let in_order = |of: &str, parts: &[&str]| {
+            let code = code(of);
+            let mut rest = &code[..];
+            for part in parts {
+                rest = rest.split_once(part).unwrap_or_else(|| panic!("{of} has no {part}, or not there: {code}")).1;
+            }
+        };
+        let once = |part: &str| assert_eq!(recorder.matches(part).count(), 1, "{part}");
+
+        // Nothing comes between it and the pass, and with all of the vignette nothing of it is asked.
+        in_order("fn bind_draw_rects(", &["self.keep_world(); }", "self.part_pass(); }", concat!(
+            "if !crate::vignette::whole() && crate::pipeline::screen_part(self.pipeline as This) == crate::screen_effects::Part::Corners { self.vignette(); } ",
+            "if !self.pass() { self.put_back(); self.stage_args = stages; return None; }",
+        )]);
+        once("self.vignette();");
+        // One place ends the pass of the title's draws, and puts back behind it.
+        in_order("fn end_pass(", &["if self.pass.take().is_some() { self.current.stream.end_pass();", "self.current.stream.barrier(); } self.put_back(); }"]);
+        in_order("fn put_back(", &["if let Some(lent) = self.lent.take() { lent.record(&mut self.current.stream); }"]);
+        once("self.pass.take()");
+        once("self.pass = ");
+        once("self.lent = ");
+        in_order("fn vignette(", &[
+            "if self.lent.as_ref().is_some_and(|lent| lent.serves(heap.handle(), slot, block)) && self.pass == Some(self.pass_key()) { return; }",
+            "let Some(less) = less(m.errors(), std::ptr::from_ref(heap) as usize, slot, block, len) else { return };",
+            "self.translate_cached(block, less.bytes).filter(|p| p.left as u64 >= less.bytes)",
+            "self.end_pass(); let (back, colour) = less.record(&mut self.current.stream, heap.handle(), slot, block, place);",
+            "self.lent = Some(back); self.current.vignettes.push(colour);",
+        ]);
+        // The colours are put in before the commands go to the graphics chip.
+        in_order("pub(crate) fn expand_rects(", &["for v in &self.vignettes { v.fill(); }"]);
+        assert!(include_str!("metal/queue.rs").split_once("segment.expand_rects();").unwrap().1.contains("batch_words.extend_from_slice(segment.stream.words());"));
     }
 
     #[test]

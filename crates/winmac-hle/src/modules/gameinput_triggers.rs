@@ -12,6 +12,8 @@
 //!   and nothing is to be hard all the time.
 //! - Where the title says nothing of the gas R2 has a stop on its way while it is pulled, in place of the title's.
 //!
+//! Where no title profile says how to listen all of it stays off: no trigger ever does anything ([`heard`]).
+//!
 //! How strong all of it is are the player's settings (`super::padmap`), 0 for nothing at all.
 //!
 //! No trigger stays hard. What the title said counts for [`LASTS`]. A pause, the map, the settings menu, another seat and
@@ -171,6 +173,8 @@ fn strength(share: f32) -> u8 {
 /// somebody reads in between make an effect of one update last until the next: nobody waits for that.
 static SAID: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
 static SAID_AT: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
+/// Somebody listens to the title.
+static HEARD: AtomicBool = AtomicBool::new(false);
 /// Somebody plays with a DualSense and wants something of its triggers.
 static WANTED: AtomicBool = AtomicBool::new(false);
 
@@ -185,6 +189,15 @@ fn off(value: Option<&str>) -> bool {
 /// Whether this run is to know what the title says at all: with the native way for a DualSense, or to write it down.
 pub fn possible() -> bool {
     tracing_it() || super::dualsense::enabled() && !off(std::env::var("WINMAC_DUALSENSE_TRIGGERS").ok().as_deref())
+}
+
+/// From now on [`title_says`] is told what the title says. Before that no trigger does anything.
+pub fn heard() {
+    HEARD.store(true, Ordering::Relaxed);
+}
+
+pub(super) fn is_heard() -> bool {
+    HEARD.load(Ordering::Relaxed)
 }
 
 /// Whether what the title says is of use now. Costs two loads: without a DualSense that is all there is.

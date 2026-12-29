@@ -231,3 +231,45 @@ fn the_trace_says_what_changed_and_how_often_it_was_said() {
     }
     assert!(trace.lines > Trace::LINES);
 }
+
+/// Somebody at the wheel with R2 half pulled, on a DualSense (`adaptive`) or on another controller.
+struct Driver {
+    adaptive: bool,
+}
+
+impl super::super::Source for Driver {
+    fn pad(&mut self, slot: usize) -> Option<super::super::PadState> {
+        (slot == 0).then(|| super::super::PadState { right_trigger: 0.5, ..Default::default() })
+    }
+    fn adaptive(&self) -> bool {
+        self.adaptive
+    }
+    fn keys(&mut self) -> Vec<super::super::KeyState> {
+        Vec::new()
+    }
+    fn seat(&mut self) -> Option<crate::seat::Look> {
+        Some(crate::seat::Look::Wheel(None))
+    }
+    fn rumble(&mut self, _: usize, _: u16, _: u16) {}
+}
+
+/// The whole way, up to what the bridge is told. Nobody hears the title (no `[pad_effects]`), or it is another controller:
+/// everything is as it was before there was any of this.
+#[test]
+fn nothing_without_the_titles_word_and_nothing_without_a_dualsense() {
+    let told = |adaptive| {
+        let hub = super::super::Hub::new(Box::new(Driver { adaptive }), true);
+        for _ in 0..20 {
+            super::super::tests::NOW.set(Some(super::super::now() + 200 * MS));
+            hub.poll();
+        }
+        let state = hub.state();
+        assert_eq!(state.driving.seat.place(), Place::Wheel);
+        (state.triggers.told, state.triggers.deaf)
+    };
+    assert_eq!(told(true), ([0; 2], false));
+    heard();
+    assert_eq!(told(false), ([0; 2], false));
+    // Here there is no bridge, so it is asked once and never again.
+    assert_eq!(told(true), ([0, Effect::stop(0.2).unwrap().word()], true));
+}

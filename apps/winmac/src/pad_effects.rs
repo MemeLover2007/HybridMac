@@ -188,9 +188,12 @@ pub fn install(base: usize, info: &winmac_pe::ImageInfo) {
         return;
     }
     match place(base, info) {
-        Ok(()) => println!("triggers       a DualSense's do what the title says"),
-        Err(why) if winmac_hle::seat::available() => println!("triggers       a DualSense's have a stop for the gas alone: {why}"),
-        Err(why) => println!("triggers       a DualSense's do nothing: {why}, and nobody sees the wheel"),
+        Ok(()) => {
+            triggers::heard();
+            let wheel = if winmac_hle::seat::available() { "" } else { "; nobody sees the wheel, so the gas has nothing of its own" };
+            println!("triggers       a DualSense's do what the title says{wheel}");
+        }
+        Err(why) => println!("triggers       a DualSense's do nothing: {why}"),
     }
 }
 

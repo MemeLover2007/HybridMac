@@ -1363,6 +1363,7 @@ impl State {
     /// After a poll: what the bridge is to be told of the triggers of the DualSense in slot 0. `there`: it is one, and the
     /// title has it.
     fn triggers(&mut self, there: bool) -> Option<[u64; 2]> {
+        let there = there && triggers::is_heard();
         let seat = &self.driving.seat;
         let mut seen = triggers::Seen { there, place: seat.place(), leaves: seat.foot(), menu: seat.menu(), ..Default::default() };
         if there {

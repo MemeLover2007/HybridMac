@@ -183,7 +183,8 @@ An Xbox One controller that has another product ID on its cable is in none of th
 
 Steam turns a controller into a mouse and keys for the desktop while it runs beside a game that is not its own. The title would then get the left stick twice, as
 the stick and as arrow keys, which are the D-pad here. So an arrow key that goes down while the left stick points its way does not count until it is let go
-(`gameinput_echo.rs`, `WINMAC_PAD_ECHO`). A player reported a left stick that works as the D-pad; that Steam does it there is my guess and was not tried with Steam.
+(`gameinput_echo.rs`, `WINMAC_PAD_ECHO`), and while `dualsense.m` reads the controller the bridge leaves out what a process named Steam makes, by the number of
+the process in the event. A player reported a left stick that works as the D-pad; that Steam does it there is my guess and was not tried with Steam.
 
 The rest of this section is about the way through Wine and XInput, which the launcher calls "Controller (backup)".
 

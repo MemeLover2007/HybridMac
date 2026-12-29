@@ -11,12 +11,22 @@ trap 'rm -f "$tmp/check.m" "$tmp/check"; rmdir "$tmp"' EXIT
 #import <AppKit/AppKit.h>
 #import <objc/runtime.h>
 #include <assert.h>
+#include <libproc.h>
 #include <math.h>
 #include <os/lock.h>
 typedef uint32_t NTSTATUS;
 typedef uint64_t u64;
 #define WM_X86_ORDER
 static void *metal_view;
+// The processes that make events here have made-up numbers and names, and so has the controller that is read.
+static int pad_there, names_asked;
+int wm_pad_read(void) { return pad_there; }
+static int name_of(int pid, void *name, uint32_t size)
+{
+    ++names_asked;
+    return strlcpy(name, pid == 41 ? "steam_osx" : pid == 42 ? "Steam Helper" : pid == 43 ? "keyboard app" : "", size);
+}
+#define proc_name name_of
 static void archive_install_window_close_observer(NSWindow *w) { (void)w; }
 // The pointer stays with whoever is at the Mac.
 static int pointer_free = 1, cursor_hidden;
@@ -53,6 +63,14 @@ static void give(CGEventRef e)
 {
     monitor([NSEvent eventWithCGEvent:e]);
     CFRelease(e);
+}
+
+static BOOL lets_through(CGEventRef e, int64_t maker)
+{
+    CGEventSetIntegerValueField(e, kCGEventSourceUnixProcessID, maker);
+    BOOL through = monitor([NSEvent eventWithCGEvent:e]) != nil;
+    CFRelease(e);
+    return through;
 }
 
 static struct poll_mouse_args polled(void)
@@ -117,6 +135,62 @@ static u64 captured_after(NSNotificationName name)
 {
     [NSNotificationCenter.defaultCenter postNotificationName:name object:nil];
     return polled().captured;
+}
+
+static int questions, yes = 1, no;
+static int asked_yes(int64_t pid) { (void)pid; ++questions; return yes; }
+static int asked_no(int64_t pid) { (void)pid; ++questions; return no; }
+static int pad_yes(void) { ++questions; return yes; }
+static int pad_no(void) { ++questions; return no; }
+
+// What Steam makes of a controller that is read here does not count, and everything else does.
+static void steam(void)
+{
+    assert(named_steam("steam_osx") && named_steam("Steam Helper") && named_steam("steamwebhelper"));
+    assert(!named_steam("") && !named_steam("stea") && !named_steam("mysteam") && !named_steam("check"));
+    // Nobody is asked about a real event.
+    assert(!pad_echo(1, 0, asked_yes, pad_yes) && !pad_echo(0, 41, asked_yes, pad_yes) && !questions);
+    assert(pad_echo(1, 41, asked_yes, pad_yes) && !pad_echo(1, 41, asked_no, pad_yes) && !pad_echo(1, 41, asked_yes, pad_no));
+
+    const int on = !env_off("WINMAC_PAD_ECHO");
+    set_mouse_captured_main(1);
+    [(TestWindow *)(id)mouse_window setKey:YES];
+    polled();
+    names_asked = 0;
+    for (int64_t maker = 40; maker < 45; maker++) {
+        for (pad_there = 0; pad_there < 2; pad_there++) {
+            for (int again = 0; again < 3; again++) {
+                const BOOL counts = !(on && pad_there && (maker == 41 || maker == 42));
+                const u64 before = pad_echoes;
+                CGEventRef move = CGEventCreateMouseEvent(NULL, kCGEventMouseMoved, CGPointMake(5, 5), 0);
+                CGEventSetIntegerValueField(move, kCGMouseEventDeltaX, 7);
+                // Wine may still move its own pointer, but a key does not get to it.
+                assert(lets_through(move, maker) && polled().dx == (counts ? 7 : 0));
+                assert(lets_through(CGEventCreateKeyboardEvent(NULL, 126, true), maker) == counts);
+                assert(lets_through(CGEventCreateMouseEvent(NULL, kCGEventRightMouseDown, CGPointMake(5, 5), 1), maker));
+                assert(polled().buttons == (counts ? 2 : 0));
+                assert(lets_through(CGEventCreateScrollWheelEvent2(NULL, kCGScrollEventUnitLine, 1, 1, 0, 0), maker));
+                assert((polled().scroll_y != 0) == counts);
+                // Let go is let go, also of what counted before the controller was there.
+                give(CGEventCreateMouseEvent(NULL, kCGEventRightMouseDown, CGPointMake(5, 5), 1));
+                assert(lets_through(CGEventCreateMouseEvent(NULL, kCGEventRightMouseUp, CGPointMake(5, 5), 1), maker));
+                assert(polled().buttons == 2 && polled().buttons == 0);
+                assert(pad_echoes - before == (counts ? 0 : 4));
+            }
+        }
+    }
+    // Each process once, and a real event never.
+    assert(names_asked == (on ? 5 : 0));
+    pad_there = 1;
+    CGEventRef real = CGEventCreateMouseEvent(NULL, kCGEventMouseMoved, CGPointMake(5, 5), 0);
+    CGEventSetIntegerValueField(real, kCGMouseEventDeltaY, 3);
+    assert(lets_through(real, 0) && polled().dy == 3 && lets_through(CGEventCreateKeyboardEvent(NULL, 126, true), 0));
+    assert(names_asked == (on ? 5 : 0));
+    // F8 of Steam's making leaves the pointer where it is.
+    assert(lets_through(CGEventCreateKeyboardEvent(NULL, 100, true), 41) != on && polled().captured == (u64)on);
+    // More of them than are kept in mind are still told apart.
+    for (int64_t maker = 100; maker < 120; maker++) assert(lets_through(CGEventCreateKeyboardEvent(NULL, 126, true), maker));
+    assert(lets_through(CGEventCreateKeyboardEvent(NULL, 126, true), 41) != on);
 }
 
 int main(void)
@@ -211,6 +285,8 @@ int main(void)
         buttons_down = 0;
         assert(!captured_after(NSApplicationDidResignActiveNotification));
         assert(!captured_after(NSApplicationDidBecomeActiveNotification) && pointer_free);
+
+        steam();
     }
 }
 OBJC
@@ -220,4 +296,6 @@ OBJC
 "$tmp/check"
 # "Mouse beside the controller" off: the title gets nothing of it (gameinput.rs), but the pointer goes and comes back as ever.
 WINMAC_MOUSE_PAD=pointer "$tmp/check"
+# What Steam makes of a controller counts again.
+WINMAC_PAD_ECHO=0 "$tmp/check"
 echo "Mouse event tests passed"

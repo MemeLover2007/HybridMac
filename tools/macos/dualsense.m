@@ -1200,6 +1200,15 @@ static void ds_read_now(void)
     dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_MSEC));
 }
 
+// Whether a controller is read here. For the mouse and keys that Steam makes of the same one (metal-bridge.sh).
+int wm_pad_read(void)
+{
+    os_unfair_lock_lock(&ds_lock);
+    const BOOL there = ds_connected != 0;
+    os_unfair_lock_unlock(&ds_lock);
+    return there;
+}
+
 NTSTATUS wm_dualsense_call(void *p)
 {
     wm_dualsense_args *a = (wm_dualsense_args *)p;

@@ -42,6 +42,7 @@ typedef struct {
 } Args;
 extern uint32_t wm_dualsense_call(void *p);
 extern int wm_guide_dualsense(void);
+extern int wm_pad_read(void);
 NSString *const StandInCame = @"stand-in came";
 NSString *const StandInWent = @"stand-in went";
 
@@ -428,11 +429,13 @@ static BOOL same_object(void)
 {
     Pad *a = playing();
     NEED(wm_guide_dualsense(), "missing DualSense legend");
+    NEED(wm_pad_read(), "it is read, and the bridge does not know");
     goes(a);
     rest(80);
     NEED(wm_guide_dualsense(), "the guide changed during the cable grace period");
     NEED(is_connected(NO, 1000), "the disconnect never showed");
     NEED(!wm_guide_dualsense(), "stale DualSense legend");
+    NEED(!wm_pad_read(), "it is gone, and the bridge does not know");
     rest(300);
     comes(a);
     NEED(comes_back(a, 300), why);
@@ -824,6 +827,7 @@ static BOOL another_brand(int kind)
     NEED(comes_back(a, 1500), why);
     NEED(every_part(a), why);
     NEED(!wm_guide_dualsense(), "a non-DualSense advertised DualSense prompts");
+    NEED(wm_pad_read(), "another controller is read, and the bridge does not know");
     if (kind == SHOCK) {
         a->in[14]->v = 1;
         NEED(says(2), "the touchpad is not View");

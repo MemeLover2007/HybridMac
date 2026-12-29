@@ -4031,6 +4031,50 @@ static int wheel_notch(NSEvent *event)
     return moved > 0.0 ? 1 : -1;
 }
 
+// Steam turns a controller into a mouse and keys for the desktop while it runs beside a game that is not its own. While the
+// controller is read here (dualsense.m), the title would get it twice, so what Steam makes of it does not count
+// (`WINMAC_PAD_ECHO`, on unless 0; what gets by here gameinput_echo.rs takes out). An event that a program has made names
+// its process, one of a real mouse or keyboard names none and is through with that one look.
+#include <libproc.h>
+extern int wm_pad_read(void);
+
+static int named_steam(const char *name) { return !strncasecmp(name, "steam", 5); }
+
+// Whether an event made by the process `maker` (0: by nobody) is a second time what the controller says: `steam` asks
+// whether that process is Steam, `pad` whether a controller is read here.
+static int pad_echo(int on, int64_t maker, int (*steam)(int64_t), int (*pad)(void))
+{
+    return on && maker > 0 && steam(maker) && pad();
+}
+
+// Asked once for each process. On the main thread.
+static int is_steam(int64_t pid)
+{
+    static struct { int64_t pid; int steam; } known[8];
+    static unsigned next;
+    for (unsigned i = 0; i < 8; ++i) if (known[i].pid == pid) return known[i].steam;
+    char name[2 * MAXCOMLEN + 1] = "";
+    proc_name((int)pid, name, sizeof name); // empty where the system does not say it
+    unsigned at = next++ % 8;
+    known[at].pid = pid;
+    known[at].steam = named_steam(name);
+    return known[at].steam;
+}
+
+static u64 pad_echoes;
+static int event_echoes_pad(NSEvent *event)
+{
+    static int on = -1;
+    if (on < 0) on = !env_off("WINMAC_PAD_ECHO");
+    // What is let go is always let go: it may have been pressed before the controller was there.
+    NSEventType type = event.type;
+    if (type == NSEventTypeLeftMouseUp || type == NSEventTypeRightMouseUp || type == NSEventTypeOtherMouseUp) return 0;
+    CGEventRef e = event.CGEvent;
+    if (!e || !pad_echo(on, CGEventGetIntegerValueField(e, kCGEventSourceUnixProcessID), is_steam, wm_pad_read)) return 0;
+    if (!pad_echoes++) fprintf(stderr, "winmac_metal: Steam makes a mouse and keys of the controller that is read here: they do not count (WINMAC_PAD_ECHO)\n");
+    return 1;
+}
+
 static void install_mouse_monitor_main(void)
 {
     if (mouse_monitor_installed || !mouse_pad_enabled()) return;
@@ -4089,6 +4133,8 @@ static void install_mouse_monitor_main(void)
             }
         }
         NSEventType type = event.type;
+        // A key ends here, or Wine would have it. Wine may move its own pointer.
+        if (event_echoes_pad(event)) return type == NSEventTypeKeyDown ? nil : event;
         if (type == NSEventTypePressure) {
             double pr = event.pressure;
             int stage = (int)event.stage;

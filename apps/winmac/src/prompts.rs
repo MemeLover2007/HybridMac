@@ -435,13 +435,18 @@ impl Seen {
         };
         if asks && lock(&self.copies).asking.is_none() {
             let made = live(original, &way.icons, hands, &way.signs).and_then(|mut made| {
+                // A question that nobody can answer is an error in the title's own code, where it makes the symbol.
+                if made.now(hands).iter().any(|&(number, _)| number as usize >= NUMBERS) {
+                    return Err("a symbol has a number that is too high");
+                }
                 let copy = keep(std::mem::take(&mut made.movie)).ok_or("the new movie has a wrong length")?;
                 Ok((copy, made))
             });
             let copy = match made {
                 Ok((copy, made)) => {
                     let names = made.classes.iter().map(|name| format!("{name}\0")).collect();
-                    // Before anybody can ask.
+                    // Before anybody can ask there is an answer for every symbol, whatever changes meanwhile.
+                    self.tell(&made, hands);
                     let _ = self.asking.set((made, names));
                     self.answer_for(way);
                     told(copy, ", and it goes with the buttons");
@@ -488,14 +493,18 @@ impl Seen {
         let (state, hands) = way.now();
         // Without keys: what the symbols show now stays.
         if let Some(hands) = hands {
-            for (number, class) in live.now(&hands) {
-                if let Some(answer) = self.answers.get(number as usize) {
-                    answer.store(u16::try_from(class + 1).unwrap_or(0), Ordering::Relaxed);
-                }
-            }
+            self.tell(live, &hands);
         }
         self.state.store(state, Ordering::Release);
         self.answering.store(false, Ordering::Release);
+    }
+
+    fn tell(&self, live: &Live, hands: &Hands) {
+        for (number, class) in live.now(hands) {
+            if let Some(answer) = self.answers.get(number as usize) {
+                answer.store(u16::try_from(class + 1).unwrap_or(0), Ordering::Relaxed);
+            }
+        }
     }
 
     /// The answer to a question of a symbol; `None` for every other name.
@@ -1059,6 +1068,36 @@ mod tests {
             assert_eq!(seen.answer(&way, other.as_bytes()), None, "{other}");
         }
         assert_eq!(seen.answer(&way, b"winmac.Now\xff"), None);
+    }
+
+    /// Every symbol that asks gets an answer from the start: a name that the interface does not find is an error in the middle of
+    /// the title's own code. So one whose number has no place here does not ask at all, and what was true when the copy was drawn
+    /// counts until something else is known.
+    #[test]
+    fn no_symbol_asks_in_vain() {
+        static LEFT: AtomicUsize = AtomicUsize::new(1);
+        let once = || Input { keys: if LEFT.swap(0, Ordering::Relaxed) == 1 { keys(&[(Control::A, "Space")]) } else { BTreeMap::new() }, ..Input::default() };
+        let (seen, way) = game(&whole(), wish(Some(Style::Keyboard), false), true, once, || 0);
+        let hands = way.now().1.unwrap();
+        assert!(way.now().1.is_none(), "the keys are gone while it is drawn");
+        assert!(seen.copy_for(&way, &hands).is_some());
+        let (live, names) = seen.asking.get().unwrap();
+        for (number, class) in live.now(&hands) {
+            assert_eq!(seen.answer(&way, format!("{ASKS}{number}").as_bytes()), names[class].strip_suffix('\0'), "{number}");
+        }
+        // A player's own notes can have any number.
+        let icons = Icons(sample::icons_with_ways().0.into_iter().map(|(n, control)| (if control == Control::Menu { NUMBERS as u32 } else { n }, control)).collect());
+        let movie = sample::console(true, &sample::icons_with_ways(), &[sample::CODE]);
+        let seen: &'static Seen = Box::leak(Box::new(Seen::new()));
+        let mut high = movie.clone();
+        let number = sample::icons_with_ways().0.iter().find(|i| i.1 == Control::Menu).unwrap().0.to_string();
+        let ends = |name: &[u8]| name.ends_with(format!("_{number}\0").as_bytes());
+        let at = (0..high.len() - 4).find(|&n| ends(&high[n..n + 5])).unwrap();
+        high[at + 1..at + 4].copy_from_slice(NUMBERS.to_string().as_bytes());
+        assert!(unsafe { seen.handed_over(self::at(&high, "store"), &icons) });
+        let way = Way { icons, wish: wish(PLAYSTATION, false), input: Input::default, ..way };
+        let copy = seen.copy_for(&way, &way.now().1.unwrap()).unwrap();
+        assert!(seen.asking.get().is_none() && lock(&seen.copies).asking == Some(None) && copy.movie.len() < movie.len() * 3);
     }
 
     /// If the symbols never ask although the game makes them, each binding gets its own copy again.

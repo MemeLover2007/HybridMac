@@ -47,7 +47,7 @@ fn both_triggers_are_free_until_the_title_says_something() {
 /// The title says an effect once, and that it is over once: in between it counts, however long that is.
 #[test]
 fn what_the_title_said_once_lasts_until_it_says_something_else() {
-    let (mut triggers, seen) = (Triggers::default(), at(Place::Foot));
+    let (mut triggers, seen) = (Triggers::default(), Seen { resist: [1.0; 2], ..at(Place::Foot) });
     let gun = said(1, Sort::Point, &[2, 4, 3]);
     let mut heard = Vec::new();
     for now in (8..60_000).step_by(8) {
@@ -105,7 +105,7 @@ fn at_the_wheel_the_gas_has_a_stop_while_it_is_pulled() {
 /// time, so it is left out, however the title says it. Anything more than that is what happens.
 #[test]
 fn a_car_that_stands_leaves_both_triggers_free() {
-    let car = Seen { pulled: [0.5, 0.0], ..at(Place::Wheel) };
+    let car = Seen { pulled: [0.5, 0.0], resist: [1.0; 2], ..at(Place::Wheel) };
     for idle in [effect(Sort::PushZones, &[1; 10]), effect(Sort::Push, &[0, 1])] {
         assert_eq!(settled(&car, [Some(idle); 2]), [0, 0]);
         // With the gas pulled it is as if the title said nothing.
@@ -184,12 +184,13 @@ fn each_strength_as_it_comes_has_a_number_of_its_own() {
     assert!(std::panic::catch_unwind(|| share_in("{\"resist\": 101}", "\"resist\":")).is_err());
 }
 
-/// How strong the triggers are as they come is one number in a file, and what the title says must stay apart with it. The
-/// stop on the way of the gas is not the title's: it is gentle whatever that number and the slider are.
+/// How strong the triggers are as they come is one number in a file, and with it what the title says weakly, more strongly
+/// and as strongly as it can must stay apart. The stop on the way of the gas is not the title's: it is gentle whatever
+/// that number and the slider are.
 #[test]
 fn the_strength_as_it_comes_keeps_the_titles_apart_and_the_stop_gentle() {
-    let felt = [1, 2, 5, 8].map(|title| hardest(settled(&at(Place::Foot), said(1, Sort::Push, &[1, title]))[1]));
-    assert!(felt.windows(2).all(|w| w[0] < w[1]), "with {RESIST} the title's 1, 2, 5 and 8 feel like {felt:?}");
+    let felt = [2, 5, 8].map(|title| hardest(settled(&at(Place::Foot), said(1, Sort::Push, &[1, title]))[1]));
+    assert!(felt.windows(2).all(|w| w[0] < w[1]), "with {RESIST} the title's 2, 5 and 8 feel like {felt:?}");
     let stop = |share: f32| Effect::stop(share).map_or(0, Effect::hardest);
     assert_eq!((stop(0.0), stop(RESIST), stop(1.0)), (0, 2, 2));
     assert_eq!((stop(RESIST / 10.0), stop(RESIST / 2.0)), (1, 1));

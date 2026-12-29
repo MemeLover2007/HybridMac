@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # SPDX-FileCopyrightText: 2026 bobaknabe (https://github.com/TheHandsomeShr3k). Additional terms: NOTICE
-"""Was die Bruecke ueber Auftraege schrieb, die die Grafikkarte verloren hat, in hoechstens neun Zeilen. Sie stehen in der Zusammenfassung und in der Meldung bei uns selbst: Kam eine
+"""Was die Bruecke ueber Auftraege schrieb, die die Grafikkarte verloren hat, in hoechstens zwoelf Zeilen und einer mehr je Seitenfehler. Sie stehen in der Zusammenfassung und in der Meldung bei uns selbst: Kam eine
 ohne ihre Datei, wussten wir bisher nur, dass etwas hing. Gelesen werden die Zeilen mit [winmac-hang] und [winmac-m4-slow-cb] (tools/macos/metal-bridge.sh, order-programs.h)."""
 import re
 
@@ -12,6 +12,7 @@ DAUER = re.compile(rb'and (?:ended|was reported) ([\d.]+) ms later')
 MARKEN = (b'every pass had ended', b'the last pass that surely ended', b'none of its ', b'no pass is known to have ended', b'it has no pass with', b'it got no time marks',
           b'Metal does not give out its time marks', b'of its few time marks', b'it is too small for a time mark')       # die letzten beiden: few-marks.h
 KAM_BIS = re.compile(rb'of the \d+ checkpoints? ahead of its rays the GPU had reached ')       # ray-last.h, schon beim ersten
+SEITENFEHLER = re.compile(rb'\[winmac-hang\] order of submission (\d+): its (page fault was at the address .*)')       # fault-address.h, eine bis drei Sekunden danach
 SAGT_WO = 'every pass had ended', 'the last pass that surely ended', 'of its few time marks'
 PROGRAMM = re.compile(r', (?:(?:ahead of )?program |the first |the last (?:of the first \d+ )?)(?:pipe:0x)?[0-9a-f]+')
 NIE_GELAUFEN = 4        # error-reason.h: macOS hat ihn nicht mehr rechnen lassen, weil davor einer hing. Von ihm gibt es nichts zu sagen
@@ -41,6 +42,11 @@ class Verloren:
             zeichnen, rechnen, cs, rs = (int(x) for x in m.groups()[:4])
             self.dazu(m[5], m[6], 'words', '%d drawing passes, %d computing passes; %d drawing programs, %d computing programs' % (zeichnen, rechnen, rs, cs))
             return
+        m = SEITENFEHLER.search(z)
+        if m:       # Welche Schlange es war, steht nicht dabei
+            for a in [a for a in self.auftraege if (a['submission'], a['reason']) == (int(m[1]), 'page fault')][-1:]:
+                a.setdefault('addresses', []).append(m[2].decode('utf-8', 'replace').strip())
+            return
         m = SATZ.search(z)
         if m and m[3] and self.kopf == (m[1], m[2]):        # Auch wer nur langsam war, bekommt so einen Satz, aber keinen Kopf mit einem Fehler
             self.kopf = None
@@ -57,10 +63,10 @@ class Verloren:
             a[was] = satz
 
     def ergebnis(self):
-        """Der erste ist der wichtigste, aber von ihm weiss meist niemand, wo die Karte stand: Die Zeitmarken kommen erst nach ihm. Darum danach die, bei denen sie es sagen,
-        und dann die gleich nach einem Wechsel im Menue. Wer nur mit unterging, weil ein anderer hing, kommt hinter alle anderen."""
+        """Der erste ist der wichtigste, aber von ihm weiss meist niemand, wo die Karte stand: Die Zeitmarken kommen erst nach ihm. Darum danach die, bei denen sie es sagen oder
+        bei denen macOS die Adresse eines Seitenfehlers nannte, und dann die gleich nach einem Wechsel im Menue. Wer nur mit unterging, weil ein anderer hing, kommt hinter alle anderen."""
         a = self.auftraege
-        wahl = sorted(range(1, len(a)), key=lambda i: (not a[i]['marks'].startswith(SAGT_WO), a[i]['reason'] == 'innocent victim', not a[i]['after'], i))[:MENGE-1]
+        wahl = sorted(range(1, len(a)), key=lambda i: (not a[i]['marks'].startswith(SAGT_WO) and 'addresses' not in a[i], a[i]['reason'] == 'innocent victim', not a[i]['after'], i))[:MENGE-1]
         return [a[i] for i in sorted([0, *wahl])] if a else []
 
 
@@ -76,5 +82,5 @@ def zeilen(auftraege):
             '%ssubmission %d (%s queue)' % ('in minute %d: ' % (a['minute']+1) if a['minute'] is not None else '', a['submission'], a['queue']), a['reason'],
             *['%s ms on the graphics chip' % ('%.0f' % a['ms'] if a['ms'] >= 1 else 'under 1') for _ in [0] if a['ms'] is not None], *[a['after']]*bool(a.get('after'))]))
         marken = a['marks'] or ('none yet, they come on with the first loss' if not i else '')
-        z += [' '*11+kurz(x) for x in (a['words'], a.get('rays') or '', 'time marks: '+marken if marken else '') if x]
+        z += [' '*11+kurz(x) for x in (a['words'], a.get('rays') or '', *a.get('addresses', ()), 'time marks: '+marken if marken else '') if x]
     return z

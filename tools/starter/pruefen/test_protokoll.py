@@ -969,6 +969,19 @@ class Teilen(MitLauf):
         self.assertEqual(verloren.zeilen(v.ergebnis())[2:], [' '*11+'of the 9 checkpoints ahead of its rays the GPU had reached 4, the last in pass 17 of 34. The next is in pass 19 of 34',
                                                              ' '*11+'time marks: none yet, they come on with the first loss'])
 
+    def test_was_an_der_adresse_eines_seitenfehlers_lag(self):
+        """Das sagt macOS erst ein, zwei Sekunden spaeter (fault-address.h). Dann steht es bei dem Auftrag, auch wenn er nicht unter den ersten ist, und bei keinem anderen mit seiner Nummer"""
+        self.assertIn('"[winmac-hang] order of submission %llu: its page fault was at the address 0x%llx, says macOS. That is %s\\n"', (HIER.parents[1]/'metal/bridge/fault-address.h').read_text(encoding='utf-8'))
+        satz = 'page fault was at the address 0x1000, says macOS. That is in a buffer of 4096 bytes, 0 behind its begin, that was let go when submission 161300 came next'
+        zweiter = satz.replace('0x1000', '0x1010').replace(' 0 behind', ' 16 behind')
+        fehler = lambda nr, inner, warum, schlange='main': self.BRUECKE[0].replace('161340', str(nr)).replace('inner 3, hang', 'inner %d, %s' % (inner, warum)).replace('(main', '('+schlange)
+        v = verloren.Verloren()
+        for z in (*(fehler(n, 3, 'hang') for n in range(1, 9)), fehler(9, 11, 'page fault'), fehler(9, 5, 'innocent victim', 'second'), '[winmac-hang] order of submission 9: its '+satz,
+                  '[winmac-hang] order of submission 8: its '+satz, '[winmac-hang] order of submission 7777: its '+satz, '[winmac-hang] order of submission 9: its '+zweiter):
+            v.zeile(z.encode())
+        self.assertEqual([(a['submission'], a.get('addresses')) for a in v.ergebnis()], [(1, None), (2, None), (9, [satz, zweiter])])
+        self.assertEqual(verloren.zeilen(v.ergebnis())[-2:], [' '*11+satz, ' '*11+zweiter])
+
     def test_in_wie_vielen_verlorenen_strahlen_waren(self):
         """Gezaehlt wird jeder verlorene Auftrag, auch nach den ersten, die einzeln dastehen. Einer, der nur langsam war, und einer, der nie lief, zaehlen nicht. Und so steht es in der Zusammenfassung"""
         kopf, satz = self.BRUECKE[2], self.BRUECKE[3]

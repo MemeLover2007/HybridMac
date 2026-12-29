@@ -500,7 +500,7 @@ enum Units {
     /// The page Controls: the controller in the middle, the lines on both sides of it, the ways between them, and the cards below
     struct Controls {
         let inside = EdgeInsets(top: 12, leading: 14, bottom: 10, trailing: 14), insideLow = EdgeInsets(top: 9, leading: 14, bottom: 8, trailing: 14), gaps: CGFloat = 8, gapsLow: CGFloat = 4
-        let step: CGFloat = 42.4, stepLow: CGFloat = 40.5, stepTold: CGFloat = 34.6, between: CGFloat = 3.6, narrow: CGFloat = 214, widest: CGFloat = 340, way: CGFloat = 8
+        let step: CGFloat = 42.4, stepLow: CGFloat = 40.5, stepTold: CGFloat = 34.6, stepTight: CGFloat = 32, between: CGFloat = 3.6, narrow: CGFloat = 214, widest: CGFloat = 340, way: CGFloat = 8
         let bend: CGFloat = 11, line: CGFloat = 1.7, lineStrong: CGFloat = 2.8, frame: CGFloat = 2.4, dot: CGFloat = 7.6, hit: CGFloat = 24
         let radius: CGFloat = 12, side: CGFloat = 9, gap: CGFloat = 8, sign: CGFloat = 40, back: CGFloat = 24, backSign = Lettering.symbol(14, .black)
         let words = Lettering(13.5, .heavy), small = Lettering(11.5, .bold), tag = Lettering(10.5, .heavy), tagGap: CGFloat = 5, tagSide: CGFloat = 5, tagRadius: CGFloat = 6

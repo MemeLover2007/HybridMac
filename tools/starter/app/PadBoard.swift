@@ -166,7 +166,8 @@ struct PadBoard: View {
     let width: CGFloat              // of all of it
 
     var body: some View {
-        let m = Look.Controls.self, spots = controls.spots(kind), size = CGSize(width: width, height: 9 * (told ? m.stepTold : low ? m.stepLow : m.step))
+        let m = Look.Controls.self, spots = controls.spots(kind), tight = told && (controls.status?.blocked != "" || !controls.missing(kind).isEmpty)      // then a line below it says why (ControlsPage.swift)
+        let size = CGSize(width: width, height: 9 * (tight ? m.stepTight : told ? m.stepTold : low ? m.stepLow : m.step))
         let plan = PadPlan(kind, spots, size: size, words: m.narrow...m.widest, gap: m.way)
         ZStack(alignment: .topLeading) {
             PadSketch(kind: kind, reading: controls.hub.reading.lit(by: controls.light(kind)), chosen: chosen).frame(width: plan.picture.width, height: plan.picture.height)

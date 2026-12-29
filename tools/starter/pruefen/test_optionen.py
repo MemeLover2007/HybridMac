@@ -2033,7 +2033,7 @@ class Werkstatt(unittest.TestCase):
                      **{'WINMAC_'+n: '0' for n in ('METAL_ATOMIC_ROOM', 'HAIR_ATOMIC64', 'M4_HANDOFF_GATE', 'M4_WAKE', 'M4_ROW_WAIT', 'M4_COUNTS_CLEAR', 'M4_GROUP_CHECK', 'M4_ALTE_LUECKEN', 'RT_FENCE_SPLIT', 'M4_MARKS_AFTER_ERROR', 'M4_SLOW_PASSES', 'CLOUD_MOTION', 'METALFX_MOTION_SHARP', 'METALFX_DROPS', 'METALFX_DIRECT',
                                                    'WATER_FLOW', 'CONSERVATIVE_RASTER', 'METALFX_FG_DISPLAYS', 'METALFX_FG_MARKS', 'METALFX_FG_PACING',
                                                    'M4_MESH_OWN_COUNT', 'METAL_WHOLE_PRIMITIVES', 'METAL_ATOMIC_LAYERS', 'M4_LODBIAS', 'SECOND_LODBIAS', 'ANISOTROPY', 'METAL_ALIAS_OWN', 'M4_RT_ECKEN', 'M4_RT_NIE',
-                                                   'M4_RAY_START', 'METAL_FWD_PROGRESS', 'M4_TURNS', 'HAIR_ORDER', 'METAL_TARGET_EVICT', 'METAL_TIGHT', 'AMBIENT_OPEN')})
+                                                   'M4_RAY_START', 'METAL_FWD_PROGRESS', 'M4_TURNS', 'M4_FSR4_BLAME', 'HAIR_ORDER', 'METAL_TARGET_EVICT', 'AMBIENT_OPEN')})
         self.assertEqual({n: schalter for n, (schalter, _, _) in u.VERSUCHE.items()},
                          {'compare': {'WINMAC_M4_TRIAL': '30:asis,start5,calm+turns', 'WINMAC_M4_TRIAL_OUT': '0'}, 'overlap': {'WINMAC_M4_TURNS': '0'}, 'whole-passes': {'WINMAC_M4_RAY_START': '5'}, 'layers': {'WINMAC_METAL_ATOMIC_LAYERS': '0'},
                           'wait': warten, 'no-wait': weiter, 'wait-gpu': dict(weiter, WINMAC_M4_K_DRAIN_EVENT='1'), 'one-queue': {'WINMAC_M4_RT_QUEUE2': '0'},
@@ -2074,10 +2074,7 @@ class Werkstatt(unittest.TestCase):
                               {'compare': 'nothing while ray tracing is off'} if strahlen == 'off' else {})
                 nichts.update({} if familie and familie < M5 else {'layers': 'nothing, it is only for M1 to M4'})
                 nichts['keep-all' if familie and familie < M5 else 'let-go'] = 'nothing, this Mac does that anyway'
-                nichts.update({} if familie and familie >= M5 else dict.fromkeys(('checks', 'single-reads'), 'nothing, it is only for M5 and later'))
-                nichts.update({'metalfx': 'nothing, '+('on an M5 with 20 GPU cores or more macOS decides that' if (lage.geraet.get('gpu_kerne') or 0) >= 20 else 'this Mac does that anyway')}
-                              if familie and familie >= M5 else {})      # bei einem Chip, den der Starter nicht kennt, die Bruecke
-                ohne = {'WINMAC_HAIR_ATOMIC64', 'WINMAC_HAIR_ORDER', 'WINMAC_ANISOTROPY', 'WINMAC_M4_LODBIAS', 'WINMAC_METAL_ALIAS_OWN', 'WINMAC_M4_RT_ECKEN', 'WINMAC_M4_RT_NIE', 'WINMAC_M4_RAY_START', 'WINMAC_METAL_FWD_PROGRESS', 'WINMAC_M4_TURNS'}
+                ohne = {'WINMAC_HAIR_ATOMIC64', 'WINMAC_HAIR_ORDER', 'WINMAC_ANISOTROPY', 'WINMAC_M4_LODBIAS', 'WINMAC_METAL_ALIAS_OWN', 'WINMAC_M4_RT_ECKEN', 'WINMAC_M4_RT_NIE', 'WINMAC_M4_RAY_START', 'WINMAC_METAL_FWD_PROGRESS', 'WINMAC_M4_TURNS', 'WINMAC_M4_FSR4_BLAME'}
                 for versuch, (schalter, was, _) in u.VERSUCHE.items():
                     e, gilt, fenstersatz, benchmarksatz, text = stelle(versuch)
                     # Bei den Schranken hatte vorher nur ein M3 oder M4 je etwas anderes als 1, um die Ecken geht es nur mit Raytracing, eigene Wege durch FSR 4 gibt es nur mit ihm, Platz

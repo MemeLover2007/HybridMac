@@ -3041,20 +3041,27 @@ static int erh_played(u64 serial, int bau)
     return 1;
 }
 
-// A command buffer of submission `serial` had an error. Called before it is counted and before the submission counts as finished.
+// A command buffer of submission `serial` had an error. Called before it is counted and before the submission counts as finished. `with_fsr4`: FSR 4 was in it, and what that means (fsr4-blame.h).
+static void fb_note(int first, int is);             // it counts against FSR 4. first: no other one did in the last ERH_FSR4_FRAMES frames
+static int fb_most(void);
+static const char *fb_away(void);
 static void erh_failed(u64 serial, int with_fsr4)
 {
     static _Atomic u64 place, said;
+    static const char *_Atomic gone = "stays off from now on";
+    const int counts = with_fsr4 && with_fsr4 != 3;  // 3: FB_OTHERS
 #ifdef WINMAC_HAVE_FSR4
     static _Atomic u64 fsr4_frame;
-    if (with_fsr4) {
+    if (counts) {
         const u64 frame = atomic_load(&fsr4_presents);
-        if (frame - atomic_exchange(&fsr4_frame, frame) >= ERH_FSR4_FRAMES) atomic_store(&erh_fsr4_errors, 0);
+        const int first = frame - atomic_exchange(&fsr4_frame, frame) >= ERH_FSR4_FRAMES;
+        if (first) atomic_store(&erh_fsr4_errors, 0);
+        fb_note(first, with_fsr4);
     }
 #endif
-    const int errors = with_fsr4 ? atomic_fetch_add(&erh_fsr4_errors, 1) + 1 : atomic_load(&erh_fsr4_errors);
+    const int errors = counts ? atomic_fetch_add(&erh_fsr4_errors, 1) + 1 : atomic_load(&erh_fsr4_errors), most = fb_most();
 #ifdef WINMAC_HAVE_FSR4
-    if (with_fsr4 && errors >= ERH_FSR4_ERRORS) atomic_store(&fsr4_failed, 1);
+    if (counts && errors >= most && !atomic_exchange(&fsr4_failed, 1)) atomic_store(&gone, fb_away());
 #endif
     atomic_store(&erh_fsr4_anew, 1);
     atomic_store(&erh_mfx_anew, 1);
@@ -3066,7 +3073,7 @@ static void erh_failed(u64 serial, int with_fsr4)
     const u64 line = atomic_fetch_add(&said, 1) + 1;
     if (line <= 32 || !(line & (line - 1)))
         fprintf(stderr, "winmac_metal: WINMAC_M4_ERHOLUNG: submission %llu had an error (%s FSR 4 in it, %d such so far): FSR 4 %s; %s\n", serial,
-                with_fsr4 ? "with" : "without", errors, errors >= ERH_FSR4_ERRORS ? "stays off from now on" : "goes on with a new history",
+                with_fsr4 ? "with" : "without", errors, errors >= most ? atomic_load(&gone) : "goes on with a new history",
                 told ? "winmac is told" : "winmac does not ask for its number");
 }
 
@@ -14651,6 +14658,7 @@ static void m4_hoist_diag_note(uint16_t cmd, uint32_t bar_tag, u64 n_jobs, u64 p
 // Its programs are in a list of their own.
 #include "order-programs.h"
 #include "few-marks.h"
+#include "fsr4-blame.h"
 struct m4_cb_blackbox {
     u64 words;
     uint32_t n_render, n_comp_enc, n_disp, n_ind_c, n_ind_d, n_ind_d_recs, n_draw_direct;
@@ -15380,7 +15388,7 @@ static void m4_commit_cb(id<MTL4CommandAllocator> al, id<MTL4CommandBuffer> cb, 
             if (hf_weiter()) mk_lost(teil_von);
             if (hf_bau && hf_weiter() && !atomic_exchange(&hf_ohne_strahlen, 1))
                 fprintf(stderr, "winmac_metal: WEITER: rays hit nothing from now on, until the game is started again: submission %llu was lost, and it built ray tracing structures\n", teil_von);
-            if (erh_on()) erh_failed(teil_von, had_fsr4 == 1);
+            if (erh_on()) erh_failed(teil_von, fb_whose(had_fsr4, teil_von, bb_slot, prof_slot, er_code(fb.error), end));
 #ifdef WINMAC_HAVE_FSR4
             else if (had_fsr4 == 1) atomic_store(&fsr4_failed, 1);
 #endif
@@ -15741,6 +15749,9 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
         pthread_mutex_lock(&submit_lock);
         nh_look(last_serial + 1);
         nx_swap(last_serial + 1);
+#ifdef WINMAC_HAVE_FSR4
+        fb_look();                                  // fsr4-blame.h
+#endif
         id<MTL4CommandAllocator> m4_al = nil;
         id<MTL4CommandBuffer> m4_cb = nil;
         m4_acquire_pair(&m4_al, &m4_cb);

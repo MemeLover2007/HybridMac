@@ -61,6 +61,7 @@ OBJC
     cat "$root/tools/metal/bridge/program-marks.h"
     cat "$root/tools/metal/bridge/order-programs.h"
     sed -n '/^struct m4_cb_blackbox {/,/^static struct m4_cb_blackbox/p; /^static inline void m4_bb_note_[cr]s/,/^}/p' "$bridge"
+    echo 'static void rl_say(int place, u64 submission, const char *queue) { (void)place; (void)submission; (void)queue; }      // ray-last.sh'
     sed -n '/^static _Atomic u64 m4_bb_err_dumps/p; /^static void m4_dump_slow_cb_blackbox(/,/^}/p' "$bridge"
     sed -n '/^static void hf_programme(/,/^}/p; /^static void hf_letzte(/,/^}/p' "$bridge"
     cat <<'OBJC'

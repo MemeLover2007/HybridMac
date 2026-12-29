@@ -11,8 +11,9 @@ DAUER = re.compile(rb'and (?:ended|was reported) ([\d.]+) ms later')
 # Womit ein Satz ueber die Zeitmarken anfaengt (m4_marken). Die anderen Saetze der Bruecke nennen Mengen, die ohne die Datei niemandem etwas sagen
 MARKEN = (b'every pass had ended', b'the last pass that surely ended', b'none of its ', b'no pass is known to have ended', b'it has no pass with', b'it got no time marks',
           b'Metal does not give out its time marks', b'of its few time marks', b'it is too small for a time mark')       # die letzten beiden: few-marks.h
+KAM_BIS = re.compile(rb'of the \d+ places? where its rays begin the GPU had reached ')       # ray-last.h, schon beim ersten
 SAGT_WO = 'every pass had ended', 'the last pass that surely ended', 'of its few time marks'
-PROGRAMM = re.compile(r', (?:program |the first |the last (?:of the first \d+ )?)(?:pipe:0x)?[0-9a-f]+')
+PROGRAMM = re.compile(r', (?:(?:ahead of )?program |the first |the last (?:of the first \d+ )?)(?:pipe:0x)?[0-9a-f]+')
 NIE_GELAUFEN = 4        # error-reason.h: macOS hat ihn nicht mehr rechnen lassen, weil davor einer hing. Von ihm gibt es nichts zu sagen
 MENGE, ZEICHEN = 3, 330
 STRAHLEN = re.compile(rb'\b[1-9]\d* traces? rays\b')
@@ -44,8 +45,9 @@ class Verloren:
         if m and m[3] and self.kopf == (m[1], m[2]):        # Auch wer nur langsam war, bekommt so einen Satz, aber keinen Kopf mit einem Fehler
             self.kopf = None
             self.strahlen['lost_with_rays' if STRAHLEN.search(m[4]) else 'lost_without_rays'] += 1
-        if m and (m[3] or m[4].startswith(MARKEN)):
-            self.dazu(m[1], m[2], 'words' if m[3] else 'marks', PROGRAMM.sub('', m[4].decode('utf-8', 'replace').strip()))
+        bis = m and KAM_BIS.match(m[4])
+        if m and (m[3] or bis or m[4].startswith(MARKEN)):
+            self.dazu(m[1], m[2], 'words' if m[3] else 'rays' if bis else 'marks', PROGRAMM.sub('', m[4].decode('utf-8', 'replace').strip()))
 
     def dazu(self, nummer, schlange, was, satz):
         """Zum letzten Auftrag mit dieser Nummer: Eine Abgabe kann aus mehreren bestehen, und die Saetze stehen hinter der Zeile mit dem Fehler"""
@@ -74,5 +76,5 @@ def zeilen(auftraege):
             '%ssubmission %d (%s queue)' % ('in minute %d: ' % (a['minute']+1) if a['minute'] is not None else '', a['submission'], a['queue']), a['reason'],
             *['%s ms on the graphics chip' % ('%.0f' % a['ms'] if a['ms'] >= 1 else 'under 1') for _ in [0] if a['ms'] is not None], *[a['after']]*bool(a.get('after'))]))
         marken = a['marks'] or ('none yet, they come on with the first loss' if not i else '')
-        z += [' '*11+kurz(x) for x in (a['words'], 'time marks: '+marken if marken else '') if x]
+        z += [' '*11+kurz(x) for x in (a['words'], a.get('rays') or '', 'time marks: '+marken if marken else '') if x]
     return z

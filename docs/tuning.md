@@ -593,6 +593,10 @@ The table comes every minute, after each dropout and at the end. `trial compare`
 `tools/macos/tests/ray-start.sh` checks all this without the graphics chip,
 and `tools/macos/tests/option-places.sh` checks `5` with real orders.
 
+**How far the chip had come.** The tiny program writes one word, and each of them has a word of its own now. When the chip loses a piece of work, the log says how many of these places it had
+reached, in which pass the last one is and in which the next: it stood between the two. That needs no time marks, so it is there at the first dropout already. The chip gets no command more for it and waits for nothing more.
+Whether a word that was written right before the chip was reset always arrives, nobody knows yet (`tools/metal/bridge/ray-last.h`, `tools/macos/tests/ray-last.sh`).
+
 After an order that failed, the hang log now also says in which pass the time went, even if that pass has no mark at its end: `the longest step from one mark to the next`.
 
 ### Waiting before the chip works out what is out of sight (`WINMAC_DRAIN_BEFORE`)

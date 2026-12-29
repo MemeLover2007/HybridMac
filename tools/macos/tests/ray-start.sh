@@ -31,6 +31,7 @@ static char said[1 << 18];
 OBJC
     sed 's/^static int rs_step(/static int real_step(/' "$root/tools/metal/bridge/ray-start.h"
     cat <<'OBJC'
+static u64 rl_next(void) { return 0; }               // ray-last.sh
 static void hf_sag(const char *form, ...)
 {
     va_list l;

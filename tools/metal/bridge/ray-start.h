@@ -284,6 +284,10 @@ static void tr_brake(u64 submission)
 }
 
 // ---- the small program ----
+// Where each of them writes its word: ray-last.h
+enum { RL_ORDERS = 64, RL_MOST = 32, RL_STEP = 16, RL_SPARE = RL_ORDERS * RL_MOST * RL_STEP };
+static uint8_t *rl_words;
+static u64 rl_next(void);
 static int rs_step(id<MTL4ComputeCommandEncoder> encoder, id<MTL4ArgumentTable> usual, int large) API_AVAILABLE(macos(26.0))      // submit_lock held. 0: there is none
 {
     static id<MTLComputePipelineState> pipeline, longer;
@@ -298,7 +302,7 @@ static int rs_step(id<MTL4ComputeCommandEncoder> encoder, id<MTL4ArgumentTable> 
         id<MTLFunction> function = [library newFunctionWithName:@"ray_start"], second = [library newFunctionWithName:@"ray_start_longer"];
         pipeline = function ? [device newComputePipelineStateWithFunction:function error:&e] : nil;
         longer = second ? [device newComputePipelineStateWithFunction:second error:&e] : nil;
-        word = [device newBufferWithLength:256 options:MTLResourceStorageModePrivate | MTLResourceHazardTrackingModeUntracked];
+        word = [device newBufferWithLength:RL_SPARE + RL_STEP options:MTLResourceStorageModeShared | MTLResourceHazardTrackingModeUntracked];
         MTL4ArgumentTableDescriptor *d = [MTL4ArgumentTableDescriptor new];
         d.maxBufferBindCount = 1;
         table = [device newArgumentTableWithDescriptor:d error:&e];
@@ -307,10 +311,11 @@ static int rs_step(id<MTL4ComputeCommandEncoder> encoder, id<MTL4ArgumentTable> 
             pipeline = nil;
         } else {
             make_resident(word);
-            [table setAddress:word.gpuAddress atIndex:0];
+            rl_words = word.contents;
         }
     }
     if (!pipeline) return 0;
+    [table setAddress:word.gpuAddress + (large ? RL_SPARE : rl_next()) atIndex:0];
     [encoder setComputePipelineState:large ? longer : pipeline];
     [encoder setArgumentTable:table];
     [encoder dispatchThreadgroups:MTLSizeMake(1, 1, 1) threadsPerThreadgroup:MTLSizeMake(1, 1, 1)];

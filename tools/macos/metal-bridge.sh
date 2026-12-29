@@ -14679,6 +14679,7 @@ static inline struct pl_counts m4_bb_counts(const struct m4_cb_blackbox *b, int 
 }
 static struct m4_cb_blackbox m4_cb_bb[64];
 static uint32_t m4_cb_bb_ring = 0;
+#include "ray-last.h"
 static void m4_went_well(int place, u64 submission, int queue, double ms)       // for the comparison with one that does not (op_beside)
 {
     op_went_well(place, submission, queue, ms, m4_bb_counts(&m4_cb_bb[place], OP_COMPUTE), m4_bb_counts(&m4_cb_bb[place], OP_DRAW));
@@ -14722,6 +14723,7 @@ static void m4_dump_slow_cb_blackbox(int bb_slot, u64 serial, u64 teil_von, int 
     else snprintf(st_str, sizeof(st_str), "SLOW");
     if (is_err) {
         const int never_ran = reason == 4;
+        if (!never_ran) rl_say(bb_slot, teil_von, zt_schlange(schlange));
         u64 err_idx = never_ran ? 0 : atomic_fetch_add_explicit(&m4_bb_err_dumps, 1, memory_order_relaxed) + 1;
         if (err_idx > 16 || never_ran) {
             fprintf(stderr,
@@ -14784,7 +14786,7 @@ static int gk_resident(u64 buffer)
     return is;
 }
 #include "group-check.h"
-#define HF_MEHR(bb, ring, schlange) do { gc_say(bb, a->serie, zt_schlange(schlange)); gl_say(bb, a->serie, zt_schlange(schlange)); m4_marken_offen(m4_cb_bb[bb].marken - 1, bb, a->nr, a->serie, schlange); } while (0)
+#define HF_MEHR(bb, ring, schlange) do { rl_say(bb, a->serie, zt_schlange(schlange)); gc_say(bb, a->serie, zt_schlange(schlange)); gl_say(bb, a->serie, zt_schlange(schlange)); m4_marken_offen(m4_cb_bb[bb].marken - 1, bb, a->nr, a->serie, schlange); } while (0)
 static int hd_is;                                    // hang-dump.h, which comes behind this
 static void hd_finish(void);
 #define HF_SCHLUSS() do { zt_bremse(); hd_finish(); } while (0)

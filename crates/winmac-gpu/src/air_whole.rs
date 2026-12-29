@@ -28,8 +28,9 @@
 //! that were on their way then put back what they find, and that may be the copy's name. So the entry is made again once more when they are
 //! through, and until then the copy stays.
 
-use std::collections::VecDeque;
 use std::sync::{Arc, Mutex, OnceLock};
+
+use crate::lent::Lent;
 
 #[cfg(windows)]
 mod card;
@@ -175,12 +176,8 @@ struct State<W> {
     asked: u64,
     /// The pictures the log has named.
     told: Vec<Of>,
-    /// Errors of the graphics chip when it was first used.
-    errors: Option<u64>,
-    /// Where it was last recorded: heap (its address) and slot.
-    last: VecDeque<(usize, u32)>,
-    /// It is off since an error, and how many asks came since.
-    stopped: Option<u64>,
+    /// The entries that named a copy.
+    lent: Lent,
 }
 
 /// So many copies at a time. A frame may hold more than one picture with air in it, each of its own size, and all come again with the next.
@@ -189,12 +186,10 @@ const COPIES: usize = 3;
 const UNUSED: u64 = 600;
 /// Pictures the log names, and pictures without a copy that are remembered.
 const TOLD: usize = 8;
-/// Slots remembered in `State::last`, and asks after which no list that was on its way at an error still is: more than such lists have.
-const REMEMBERED: usize = 64;
 
 impl<W> State<W> {
     const fn new() -> Self {
-        State { copies: Vec::new(), failed: Vec::new(), asked: 0, told: Vec::new(), errors: None, last: VecDeque::new(), stopped: None }
+        State { copies: Vec::new(), failed: Vec::new(), asked: 0, told: Vec::new(), lent: Lent::new() }
     }
 
     /// The copy for a program that finds `picture` and `halves` in its table; none: it runs as the title has it.
@@ -245,29 +240,13 @@ impl<W> State<W> {
         Some(whole)
     }
 
-    /// After the first error of the graphics chip since it was first used: the slots whose entries have to be made again, at once, and the
-    /// same ones when the lists that were on their way are through. It stays off.
-    fn stop(&mut self, errors: u64) -> Option<Vec<(usize, u32)>> {
-        let first = *self.errors.get_or_insert(errors);
-        self.stopped = match self.stopped {
-            None if first == errors => return None,
-            None => Some(0),
-            Some(asks) => Some(asks + 1),
-        };
-        match self.stopped {
-            Some(0) => {}
-            Some(asks) if asks == REMEMBERED as u64 => self.copies.clear(),
-            _ => return None,
+    /// [`Lent::stop`]. The copies go when no list names one any more.
+    fn stop(&mut self, errors: u64) -> Option<(bool, Vec<(usize, u32)>)> {
+        let slots = self.lent.stop(errors)?;
+        if !slots.0 {
+            self.copies.clear();
         }
-        Some(self.last.iter().copied().collect())
-    }
-
-    fn remember(&mut self, heap: usize, slot: u32) {
-        self.last.retain(|&s| s != (heap, slot));
-        self.last.push_back((heap, slot));
-        while self.last.len() > REMEMBERED {
-            self.last.pop_front();
-        }
+        Some(slots)
     }
 }
 
@@ -292,6 +271,7 @@ mod tests {
     use std::collections::{BTreeSet, HashMap};
 
     use super::*;
+    use crate::lent::REMEMBERED;
 
     /// Two formats a program reads as they are, and one it does not.
     const HDR: u64 = 115;
@@ -411,25 +391,24 @@ mod tests {
     fn an_error_of_the_graphics_chip_ends_it_and_names_the_last_slots() {
         let mut s = State::<Of>::new();
         assert_eq!(s.stop(3), None, "errors before its first use do not count");
-        s.remember(1, 10);
-        s.remember(1, 12);
-        s.remember(1, 10);
-        s.remember(2, 5);
+        for (heap, slot) in [(1, 10), (1, 12), (1, 10), (2, 5)] {
+            s.lent.remember(heap, slot);
+        }
         assert_eq!(s.stop(3), None);
         s.whole(plain(HDR, 1280, 720), halves(640, 360), made).expect("a copy");
-        let slots = Some(vec![(1, 12), (1, 10), (2, 5)]);
-        assert_eq!(s.stop(4), slots);
+        let slots = |at_once| Some((at_once, vec![(1, 12), (1, 10), (2, 5)]));
+        assert_eq!(s.stop(4), slots(true));
         for _ in 1..REMEMBERED {
             assert_eq!(s.stop(5), None);
             assert_eq!(s.copies.len(), 1, "an entry may still name it");
         }
-        assert_eq!(s.stop(5), slots, "once more when the lists that were on their way are through");
-        assert!(s.copies.is_empty() && s.stopped.is_some());
+        assert_eq!(s.stop(5), slots(false), "once more when the lists that were on their way are through");
+        assert!(s.copies.is_empty() && s.lent.stopped());
         assert!((0..1000).all(|_| s.stop(6).is_none()), "and that was it");
         for i in 0..1000 {
-            s.remember(3, i);
+            s.lent.remember(3, i);
         }
-        assert_eq!(s.last.len(), REMEMBERED);
+        assert_eq!(s.lent.last.len(), REMEMBERED);
     }
 
     /// Bytes of an entry, as the converter has them (`descriptor::metal::Entry`).

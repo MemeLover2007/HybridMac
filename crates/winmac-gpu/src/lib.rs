@@ -247,6 +247,10 @@ pub mod shader_cache;
 /// (`WINMAC_HEAT_HAZE`, `WINMAC_DISTANCE_BLUR`, `WINMAC_DEPTH_OF_FIELD`).
 #[cfg_attr(not(windows), allow(dead_code))]
 pub mod screen_effects;
+/// mac: entries of the title's tables that the graphics chip changes for one program.
+#[cfg(any(windows, test))]
+#[cfg_attr(not(windows), allow(dead_code))]
+mod lent;
 /// mac: haze takes what is behind it from the whole picture
 /// (`WINMAC_AIR_FULL_PICTURE`).
 #[cfg(any(windows, test))]

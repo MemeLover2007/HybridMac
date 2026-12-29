@@ -46,9 +46,22 @@ class Lagen(unittest.TestCase):
         """Dieselben Handlungen, nur auf anderen Knoepfen"""
         alle = lambda schema: sorted(json.dumps(x, sort_keys=True) for x in lagen.knoepfe('foot', schema).values())
         self.assertEqual(alle('default'), alle('classic'))
-        for k in ('car', 'bike', 'boat', 'water'):
+        for k in ('fight', 'car', 'water'):
             a, b = ({w for x in lagen.knoepfe(k, s).values() for w in x.values()} for s in lagen.SCHEMATA)
             self.assertEqual(a, b, k)
+        self.assertEqual({k for k in lagen.LAGEN if lagen.knoepfe(k, 'default') == lagen.knoepfe(k, 'classic')}, {'air', 'parachute', 'phone'})
+
+    def test_was_das_spiel_nicht_zeigt_fehlt(self):
+        """Vom Steuerungsschema im Spiel abgelesen: welcher Knopf dort in welcher Lage nichts tut, in Default und in Classic, und wo er etwas anderes tut, wenn man ihn haelt"""
+        alle = {*(k for k in controller.SPIEL if k), 'LeftStick', 'RightStick'}
+        nahkampf = {'LS', 'RS', 'LB', 'RB', 'B', 'Y', 'Up', 'Down', 'Left', 'Right'}
+        for k, (default, classic) in {'foot': (set(), set()), 'aim': ({'A'}, set()), 'fight': (nahkampf, nahkampf-{'B'} | {'A'}), 'car': (set(), set()), 'air': ({'A'}, {'A'}), 'bike': ({'Left'}, {'Left'}),
+                                      'water': ({'B', 'Y', 'Up'}, {'Y', 'Up', 'LS'}), 'parachute': ({'LS', 'B', 'X'}, {'LS', 'B', 'X'})}.items():
+            self.assertEqual([alle-set(lagen.knoepfe(k, s)) for s in ('default', 'classic')], [default, classic], k)
+        nur_halten = lambda k: {n for n, x in lagen.knoepfe(k, 'default').items() if 'tap' not in x}
+        self.assertEqual({k: nur_halten(k) for k in lagen.LAGEN if k != 'phone'}, {'foot': {'RS', 'LT'}, 'aim': {'LT'}, 'fight': {'LT'}, 'car': set(), 'air': {'RS', 'Right'}, 'bike': {'RS', 'Right'},
+                                                                                   'water': {'RS', 'LT', 'Right'}, 'parachute': {'RS', 'Right'}})
+        self.assertEqual([*lagen.LAGEN], ['foot', 'aim', 'fight', 'car', 'air', 'bike', 'water', 'parachute', 'phone'])
 
     def test_eine_taste_drueckt_was_das_programm_sagt(self):
         """KNOPF in tasten.py ist die Tabelle aus gameinput.rs, in beiden Schemata und auch mit den Fahrtasten"""

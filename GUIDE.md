@@ -254,8 +254,8 @@ choose the one that you have in the game (Pause, Settings, Control Scheme).
 - On a Nintendo controller the place of a button counts and not its letter: the lower one jumps. **A and B as printed** turns that round.
 - An Xbox Elite controller has up to four **Buttons on the back**, and you can give each of them something to do.
 
-Every kind of controller keeps its own settings, and a change counts at once, in a running game too. What the page says about the buttons comes from public descriptions of the
-game's controls. In Terminal `./Start.command controller` shows and changes the same.
+Every kind of controller keeps its own settings, and a change counts at once, in a running game too. I read what the page says about the buttons off the game's own page for the control
+scheme. Only **Phone and partner** and a few extras come from public descriptions. In Terminal `./Start.command controller` shows and changes the same.
 
 ## Keyboard and mouse
 

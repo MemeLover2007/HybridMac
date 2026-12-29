@@ -16,6 +16,7 @@ start goes through `starter.py`, so the terminal can do exactly the same. Until 
 ./Start.command shaders all                   # prepare the shaders for exactly this graphics chip
 ./Start.command start --skip-native           # start although this version needs "shaders all" first (see below), to look for an error or for a test
 ./Start.command saves list                    # your saves, and those of other ports on this Mac
+./Start.command controller set dualsense.R1 RT  # let a button of your controller do something else ("controller" shows all of them, "controller reset" takes it back)
 ./Start.command trial wait                    # only for testing when the graphics chip drops out now and then: compare, no-wait, one-queue and more, or off. It ends with the next update. Without a name it lists them
 ./Start.command hanglog on                    # if the graphics chip hangs now and then: the session log says where it stopped (or off)
 ./Start.command speedlog on                   # if this Mac is slower than it should be: the session log gets a table of GPU times (or off)
@@ -200,7 +201,7 @@ has shown the keys on its own once), `controller-umgestellt` (an empty file: a c
 none), `log-umgestellt` (an empty file: the session log an earlier version had off has been switched on, or there was none to switch), `redstone-umgestellt` (an empty file: frame generation has turned itself on with AMD Redstone, or you have set it yourself),
 `redstone-gezeigt` (an empty file: the window has told you about AMD Redstone, or you chose it yourself), `native-gezeigt` (the version for which the window has told you that it needs new shaders), `m5-gefragt` (an empty file: on an M3 or M4 the window has asked about **M3/M4 Experimental Shader Speedup** once, or you turned it on yourself), `ohne-strahlen-gefragt` (an empty file: after a session with three or more dropouts on an M3 or M4 the window has asked once whether to turn ray tracing off), `bildformat-gefragt` (the window has asked how the game should fill the screen, or you chose it yourself. In it is what you chose: it counts while `auswahl.json` does not name a shape), `redstone-statt-gesagt` (why AMD Redstone, which you chose, did not work here, once for each reason the window has told you), `fenster-heute` (the date, and which questions and recommendations you have answered that day: after two the others wait until tomorrow), `bessere-gefragt` (which new recommended settings the window has asked you about, one in each line; without it, it asks again), `update.json` (the
 version before, when it last looked for an update, whether it may, which one you put off, and from which one you went back), `Saves/`, `Session Logs/`, `Sessions.noindex/` (the folder of
-a running game, removed afterwards), `Gelernt.noindex/` (shaders the game built while you played, and its programs on the disk; can be deleted), `fassungen/` (built versions), `original/` (the original WinMac, if installed).
+a running game, removed afterwards), `controller.json` (what you set for your controllers, for each kind apart; only there while something is not as it comes), `Gelernt.noindex/` (shaders the game built while you played, and its programs on the disk; can be deleted), `fassungen/` (built versions), `original/` (the original WinMac, if installed).
 
 | File | What it does |
 |---|---|
@@ -210,6 +211,7 @@ a running game, removed afterwards), `Gelernt.noindex/` (shaders the game built 
 | `kern/messlauf.py` | which of our own ways through FSR 4 Setup measured to be faster on this chip (M1 to M4) |
 | `kern/tasten.py` | the keys the window shows beside **Keyboard and mouse**. They have to agree with [GUIDE.md](../../GUIDE.md), `test_tasten.py` compares them |
 | `kern/f10.py` | keeps what you change in the game's F10 menu: in `auswahl.json` what the window has too, the rest in `f10.json` |
+| `kern/controller.py` | what you set for each kind of controller: checks it, keeps it in `controller.json` and tells the game, a running one too ([docs/macos.md](../../docs/macos.md#game-controllers)) |
 | `kern/umstieg.py` | once per Mac: from the choice **Xbox** of an earlier version to **Controller**, the session log from off to on, and the sentences about it |
 | `kern/werkstatt.py` | asks the shader workshop how far it is, and whether the game waits for it |
 | `kern/popups.py` | the windows that open by themselves: which one, for which chip, and what is in it, also the questions after a session with dropouts and after a long one. What an update changed comes from `../update/changes.json` |

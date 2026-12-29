@@ -2,8 +2,10 @@
 # SPDX-FileCopyrightText: 2026 bobaknabe (https://github.com/TheHandsomeShr3k). Additional terms: NOTICE
 """Session log: Nichts Persoenliches verlaesst den Mac (mit Koederwerten), die Datei bleibt klein, die Zahlen stimmen, und der
 Auswerter liest sie.   /usr/bin/python3 -I -B test_protokoll.py"""
+import contextlib
 import csv
 import datetime as dt
+import fcntl
 import io
 import json
 import os
@@ -2304,7 +2306,7 @@ class LangeSitzung(MitLauf):
         """Laesst sich nichts aufheben, wird das Protokoll trotzdem kurz gehalten, wie vorher, und das Spiel merkt nichts davon"""
         p = self.w/'Spiel.log'
         p.write_bytes(self.wild(4000, 3))
-        for fall in ('voll', 'fremd'):
+        for fall in ('fremd', 'voll'):
             with self.subTest(fall):
                 raffer = mitte.Raffer(p)
                 if fall == 'fremd':
@@ -2315,6 +2317,64 @@ class LangeSitzung(MitLauf):
                 raffer.close()
         self.assertGreater(rohlog.glaetten(p), 10**6)
         self.assertGreater(self.lesen(p)['fehlt_MB'], 1)
+
+    def test_erst_auf_die_platte_dann_weg(self):
+        """Geht der Strom aus, darf nicht beides fehlen: Vor jedem Stanzen ist alles Aufgehobene wirklich auf der Platte. Geht das nicht, gilt es nicht als aufgehoben"""
+        roh, was, echt, neben = self.wild(6000, 5), [], fcntl.fcntl, self.w/'lauf5'/mitte.NAME
+        def merken(h, befehl, *mehr):
+            if befehl in (mitte.F_BARRIERFSYNC, rohlog.F_PUNCHHOLE):
+                was.append((befehl, neben.stat().st_size))
+            return echt(h, befehl, *mehr)
+        with mock.patch.object(fcntl, 'fcntl', merken):
+            self.spielen(roh, 5)
+        self.assertGreater(len(was), 2)
+        self.assertEqual([x for paar in zip(was[::2], was[1::2]) for x in paar], [x for _, n in was[1::2] for x in ((mitte.F_BARRIERFSYNC, n), (rohlog.F_PUNCHHOLE, n))])
+        p = self.w/'Spiel.log'
+        p.write_bytes(roh)
+        with contextlib.closing(mitte.Raffer(p)) as raffer, mock.patch.object(mitte, 'F_BARRIERFSYNC', -1):
+            self.assertTrue(rohlog.kuerzen(p, raffer))      # kurz bleibt es trotzdem
+            self.assertFalse(raffer.heil)
+
+    def test_jede_grenze(self):
+        """Ein kurzes Protokoll mit vielen Fehlern, an 600 Stellen geteilt, auch mitten in einer Zeile: das Stueck dazwischen wie aus der Mitte, der Rest wie er war. Immer dieselben Bilder,
+        dieselben Fehler, und dahinter geht es genauso weiter"""
+        r, p = random.Random(6), self.w/'Spiel.log'
+        roh = re.sub(rb'(?m)^(GPUCLOCK [4ib] .*) 1$', lambda m: m[1]+(b' 0 3' if r.random() < .1 else b' 1'), self.wild(150, 6))
+        p.write_bytes(roh)
+        def lesen(text):
+            a = protokoll.Auftraege()
+            for z in io.BytesIO(text):
+                (a.gerafft if z.startswith((mitte.BILD, mitte.STAND)) else a.zeile)(z)
+            a.schluss()
+            return [b[:-1] for b in a.bilder], sum(b[-1] for b in a.bilder), a.fehler, a.gruende
+        soll = lesen(roh)
+        self.assertGreater(soll[2], 100)
+        for ab, bis in (sorted(r.randrange(2000, len(roh)-2000) for _ in range(2)) for _ in range(600)):
+            with p.open('rb') as h, contextlib.closing(mitte.Raffer(p)) as raffer:
+                raffer.weiter(h.fileno(), ab, bis)
+            with contextlib.closing(mitte.Kette(p)) as kette:
+                aus = io.BytesIO()
+                stelle = kette.schreiben(aus, bis) if kette else ab
+                self.assertEqual(lesen(roh[:kette.ab]+aus.getvalue()+roh[stelle:]) if kette else soll, soll, (ab, bis))
+            mitte.neben(p).unlink(missing_ok=True)
+
+    def test_ein_verdecktes_fenster(self):
+        """Dann kommt minutenlang kein Bild, und die Karte rechnet weiter. Im Speicher sammelt sich davon nichts an, und danach zaehlen die Bilder wie vorher"""
+        p = self.w/'Spiel.log'
+        p.touch()
+        with contextlib.closing(mitte.Raffer(p)) as raffer, mock.patch.object(mitte, 'OHNE_BILD', 5000):
+            raffer.a = protokoll.Auftraege()
+            nr, aus = 0, b''
+            for bild in [*range(1, 20), *[20]*3000, *range(21, 40)]:
+                for k in range(10):
+                    nr += 1
+                    aus += b'GPUCLOCK 4 %d %d %d %d %d 1\n' % (bild, nr*10**6, nr*10**6, nr*10**6+9*10**5, nr*10**6+9*10**5)
+                if bild != 20:
+                    aus += b'GPUCLOCK p %d %d %d %d %d 1\n' % (bild, nr*10**6, nr*10**6+9*10**5, nr*10**6+95*10**4, nr*10**6+95*10**4)
+                if len(aus) > 10**5 or bild == 39:
+                    aus = b''.join(raffer.zeilen(aus))
+                    self.assertLess(len(raffer.a.offen), 7000)
+                    aus = b''
 
     def test_ein_langes_log(self):
         """Im Paket: alle Minuten zaehlen, jede Sekunde hat ihre Bilder, die Zeilen zu Aussetzern sind da, auch die aus der Mitte, und das Log ist nicht groesser als vorher"""

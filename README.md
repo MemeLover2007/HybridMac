@@ -37,7 +37,7 @@ Three things only you can bring:
 
 Everything else Setup gets or builds itself, Wine included. More about each step: [GUIDE.md](GUIDE.md).
 
-**The download is new since 25 December 2026.** We went through it with a stand-in for everything it loads, not yet on a Mac that had nothing. If it
+**The download is new since 25 December 2026.** I went through it with a stand-in for everything it loads, not yet on a Mac that had nothing. If it
 gets stuck on yours, this line in **Terminal** does the same, and an issue on GitHub helps the next one:
 
 ```sh
@@ -118,27 +118,27 @@ it too, but take longer for it, and nobody has tried that yet. They start with M
 than 40 test drives on 25 December 2026, up to five minutes each, as Series X and as Series S, and the graphics chip reported no error. Almost all of
 them ran without a window. **Full screen with Game Mode, sound and a real controller, a DualSense, were in use for only a few minutes with this Wine.** A
 DualShock 4, an Xbox controller and every other one that macOS knows take the same way; that was tried with artificial ones only, not with a real device.
-Our tests without a game gave the same results as in the Wine before it, and all longer test drives used that one, out of CrossOver Preview. If
+My tests without a game gave the same results as in the Wine before it, and all longer test drives used that one, out of CrossOver Preview. If
 something does not work on your Mac, Setup says why, and the version you had stays in use. Until 25 December 2026 Setup took the Wine out of CrossOver
 Preview where that was installed. Such a Wine stays in use as long as it fits; `--wine own` replaces it ([how](tools/einrichten/README.md)).
 
 ## What is missing on purpose
 
-These parts are private or not ours to pass on, so they are not here. The first three and the last one Setup gets on your Mac, after its one question,
+These parts are private or not mine to pass on, so they are not here. The first three and the last one Setup gets on your Mac, after its one question,
 from the page of the original's author. FSR 4 and Redstone come with one click, from the people who made them. Without the others the game is not quite
-the same, and a little slower. We drove it that way on 25 December 2026, on an M5 Pro with FSR 4: the whole benchmark as Series X and as Series S and
+the same, and a little slower. I drove it that way on 25 December 2026, on an M5 Pro with FSR 4: the whole benchmark as Series X and as Series S and
 some shorter drives, at 30 frames per second, the limit of the game:
 
 | Missing | Without it |
 |---|---|
 | The original's 72 replacement shaders, which ray tracing in hardware needs | Setup builds them on your Mac from the source on the original's page, in about a minute. |
 | The original's fixes for a few programs that draw the water and the fog (one file, the work of others: [NOTICE](NOTICE)) | Coloured specks can show at the edges of water. Setup gets the file and makes a list for the translator from it, on your Mac. |
-| *Title notes*: the places in the game that our program has to know for FSR 4 and MetalFX with Series X, to mend two faults of the game itself, to let the graphics chip wait only where the game asks for it, to switch its first-person view, to find its button symbols, to see who sits at the wheel, and to hear what the triggers of a DualSense are to do (nine files of the original, in part the work of others: [NOTICE](NOTICE)) | With Series X the game keeps its own upscaler, so FSR 4, MetalFX, 4K and the other sizes to render at cannot be chosen there, and the profile Max stays at 1080p. The two faults stay, every frame takes 1 to 2 ms longer, there is no first person, in a car W is gas only after G, and the triggers of a DualSense do nothing. Setup gets the files and makes the notes from them, on your Mac. We ran the game with them on 25 Dec 2026, on an M5 Pro. |
-| Our own shaders: 27 written by hand, two more replacements, finer versions of 21 others | The versions your Mac makes by itself do the same work. The graphics chip needs 0.7 to 1 ms more per frame (calculated, not measured in the game). |
-| More numbers and lists that come from the game, which only title notes of our own have | Some savings are off. |
+| *Title notes*: the places in the game that HybridMac's program has to know for FSR 4 and MetalFX with Series X, to mend two faults of the game itself, to let the graphics chip wait only where the game asks for it, to switch its first-person view, to find its button symbols, to see who sits at the wheel, and to hear what the triggers of a DualSense are to do (nine files of the original, in part the work of others: [NOTICE](NOTICE)) | With Series X the game keeps its own upscaler, so FSR 4, MetalFX, 4K and the other sizes to render at cannot be chosen there, and the profile Max stays at 1080p. The two faults stay, every frame takes 1 to 2 ms longer, there is no first person, in a car W is gas only after G, and the triggers of a DualSense do nothing. Setup gets the files and makes the notes from them, on your Mac. I ran the game with them on 25 Dec 2026, on an M5 Pro. |
+| My own shaders: 27 written by hand, two more replacements, finer versions of 21 others | The versions your Mac makes by itself do the same work. The graphics chip needs 0.7 to 1 ms more per frame (calculated, not measured in the game). |
+| More numbers and lists that come from the game, which only my own title notes have | Some savings are off. |
 | FSR 4: AMD's model, and the Metal port by [its author](https://github.com/mfxswitch/omniscale) | MetalFX does the upscaling. If a WinMac on your Mac has FSR 4, Setup takes a copy from there by itself. Otherwise the button **Get FSR 4 and Redstone** on the tab **Picture** gets it from AMD and from the author of the port, under 1 MB, after a question. |
 | AMD Redstone: pictures in between, made by a neural network | MetalFX makes them, if you turn frame generation on. The same button gets one file of 37 MB from AMD, and your Mac converts what is needed for Metal. Before the M5 it takes much longer for each picture. |
-| Three files of the original WinMac (0.2 MB) that we do not pass on: `mips.rs`, `pager.rs`, `bcpack-tables.bin` ([why](docs/asset-policy.md)) | No build. Setup looks for copies on the Mac, and otherwise asks and gets them from the original's page. |
+| Three files of the original WinMac (0.2 MB) that I do not pass on: `mips.rs`, `pager.rs`, `bcpack-tables.bin` ([why](docs/asset-policy.md)) | No build. Setup looks for copies on the Mac, and otherwise asks and gets them from the original's page. |
 
 Most people have none of them and need none. If you have some, keep them in one folder, `nur-lokal`; [tools/starter/README.md](tools/starter/README.md)
 says what goes where in it. They stay outside of this repository: [docs/asset-policy.md](docs/asset-policy.md).
@@ -155,7 +155,7 @@ tools/bauen.sh test                   # tests that need no game
 |---|---|
 | `apps/`, `crates/` | the layer itself, in Rust: loader, console runtime, graphics, shader translator |
 | `tools/macos/metal-bridge.sh` | the bridge to Metal, one text for both processors |
-| `tools/macos/patches/`, `tools/macos/patches-arm64/` | our changes to Wine, as patches: `patches-arm64/` to Wine 11.23, which Setup builds, `patches/` to CodeWeavers' Wine, for whoever builds the version under Rosetta by hand |
+| `tools/macos/patches/`, `tools/macos/patches-arm64/` | my changes to Wine, as patches: `patches-arm64/` to Wine 11.23, which Setup builds, `patches/` to CodeWeavers' Wine, for whoever builds the version under Rosetta by hand |
 | `tools/hybrid/` | the small native programs that start Wine for the Hybrid |
 | `tools/einrichten/`, `tools/starter/`, `tools/shader-werkstatt/`, `tools/update/`, `tools/logs/` | setup, starter, shader workshop, updates, session logs |
 | `tools/bauen.sh` | builds each part |

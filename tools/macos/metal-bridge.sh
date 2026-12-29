@@ -9626,14 +9626,16 @@ static struct mfx_temporal_key mfx_temporal_k;
 // The main queue is a new one (new-queue.h), nothing of the old one is open. A scaler that works in its orders (mfx-direct.h) waits in every picture for fences of its own that the picture before it updated, and a
 // fence holds only within one queue: the next picture gets a new scaler. One of the older kind has never seen that queue.
 static void mfx_queue_new(void) { if (mfx_temporal_k.cfg_flags & MFX_DIRECT_KEY) mfx_temporal = nil; }
-// After the game the starter reads from this line that MetalFX scaled the picture, and from which size.
+// After the game the starter reads from this line that MetalFX scaled the picture, from which size and which way: inside the picture's own order (mfx-direct.h) or beside it, as one of its own. Whoever changes the
+// way makes a new scaler, so the last of these lines holds.
 static void say_mfx_temporal(int auto_exp, int dyn_res)
 {
     const struct mfx_temporal_key *k = &mfx_temporal_k;
-    fprintf(stderr, "winmac_metal: MetalFX temporal scaler created %lux%lu -> %lux%lu (cfmt=%lu dfmt=%lu mfmt=%lu rfmt=%lu auto_exp=%d dyn=%d kind=%s)\n",
+    fprintf(stderr, "winmac_metal: MetalFX temporal scaler created %lux%lu -> %lux%lu (cfmt=%lu dfmt=%lu mfmt=%lu rfmt=%lu auto_exp=%d dyn=%d kind=%s way=%s)\n",
             (unsigned long)k->in_w, (unsigned long)k->in_h, (unsigned long)k->out_w, (unsigned long)k->out_h,
             (unsigned long)k->color_fmt, (unsigned long)k->depth_fmt, (unsigned long)k->motion_fmt,
-            (unsigned long)k->reactive_fmt, auto_exp, dyn_res, object_getClassName(mfx_temporal));      // which of macOS's kinds it is: mfx-kind.h
+            (unsigned long)k->reactive_fmt, auto_exp, dyn_res, object_getClassName(mfx_temporal),       // which of macOS's kinds it is: mfx-kind.h
+            k->cfg_flags & MFX_DIRECT_KEY ? "inside" : "beside");
 }
 // How far this scaler reaches differs from chip to chip. One that was refused is asked for again every ten seconds and not for every picture, which takes time each time. It is
 // told once: without it FSR 4 is not handed the picture either, and the spatial one does the work. The starter reads this line, too.

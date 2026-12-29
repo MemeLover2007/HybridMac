@@ -208,7 +208,8 @@ def zwischenschritt(s):
 
 
 def bild_text(s):
-    return '%d x %d, %sshown at %d x %d, upscaler %s' % (*s['rendered'], ''.join('made %d x %d first, ' % tuple(x) for x in zwischenschritt(s)), *s['output'], s['upscaler'] or 'unknown')
+    weg = ', '+s['upscaler_way'] if s.get('upscaler_way') else ''       # nur mit MetalFX, und Logs von frueher nennen ihn nicht
+    return '%d x %d, %sshown at %d x %d, upscaler %s%s' % (*s['rendered'], ''.join('made %d x %d first, ' % tuple(x) for x in zwischenschritt(s)), *s['output'], s['upscaler'] or 'unknown', weg)
 
 
 def bildschirm(s):
@@ -299,6 +300,7 @@ def text(s, b, szene, notiz=''):
           *['precautions against hangs, '+re.sub('WINMAC_(M4_)?', '', x) for x in [umgebung.stufe_text(s['guard'].get('step'), s['switches'])] if x],
           *['on trial against %s, ' % umgebung.versuch_gegen(s['guard'].get('trial'))+re.sub('WINMAC_(M4_)?', '', x) for x in [umgebung.versuch_text(s['guard'].get('trial'), s['switches'])] if x],
           *['result of the trial, '+x for x in vergleich_text(s)],
+          *['MetalFX worked '+x for x in [s.get('upscaler_way')] if x],
           'duration=%dm n=%d min=%s p5=%s p10=%s med=%s mean=%s >=20:%d%% >=25:%d%% >=30:%d%%' % (
               MESSEN_S//60 if fest else b['seconds']//60, f['n'], f['min'], f['p5'], f['p10'], f['median'], f['mean'], f['from_20_pct'], f['from_25_pct'], f['from_30_pct']),
           'native_fps=%s median_fps=%s frame_ms=%s gpu_ms=%s | %d frames in %d s' % (b['average_fps'], b['median_fps'], b['median_ms'], b['gpu_ms'], b['frames'], b['seconds']),

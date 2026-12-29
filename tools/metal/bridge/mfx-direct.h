@@ -11,16 +11,20 @@
 // Where it is not there, or is refused, the scaler works as before. So it does with the other kind that macOS has for an M5 with 20 GPU cores or more (BBR, mfx-kind.h). Its own order waits on
 // the GPU for the picture's, and the next picture's would wait on the GPU for that one: just what handoff-gate.h did away with, since now and then queues that wait for one another did not come
 // loose again, and the picture stood for four seconds. And after an order with the scaler in it that was lost, or never handed over, the next one would wait for a word that nobody says.
+//
+// An M1 to M4 has never run it, so there the scaler works as before until somebody asks for this way (./Start.command trial metalfx). The starter sets that for each chip (KARTE in
+// tools/starter/kern/umgebung.py), and without the starter the bridge does the same by itself.
 #include "mfx-kind.h"
 #define MFX_DIRECT_KEY 32u                      // in mfx_temporal_key.cfg_flags: one of these cannot stand in for one of the older kind
 #define MFX_DIRECT_PASS 0x3ef4                  // its name in the profile and in the log of a lost order, as FSR 4's is 0xf544
 
-// Whether this picture's scaler is one for Metal 4. `can`: the chip and macOS have it. WINMAC_METALFX_DIRECT: on unless 0. WINMAC_METALFX_DIRECT_BEAT=SECONDS: so long with it, then so long
-// without, in turn, to measure it in one run; every change makes a new scaler, which begins without what the last one had gathered.
+// Whether this picture's scaler is one for Metal 4. `can`: the chip and macOS have it. WINMAC_METALFX_DIRECT: 0 is off, anything else is on, and where it says nothing the chip decides: on from
+// the M5 on (`family` 1010). WINMAC_METALFX_DIRECT_BEAT=SECONDS: so long with it, then so long without, in turn, to measure it in one run; every change makes a new scaler, which begins without
+// what the last one had gathered.
 struct mfx_direct { int asked; long beat; uint64_t from; };
-static struct mfx_direct mfx_direct_read(const char *on, const char *beat, uint64_t now)
+static struct mfx_direct mfx_direct_read(const char *on, const char *beat, int family, uint64_t now)
 {
-    return (struct mfx_direct){ .asked = !(on && !strcmp(on, "0")), .beat = beat && atol(beat) > 0 ? atol(beat) : 0, .from = now };
+    return (struct mfx_direct){ .asked = on && *on ? strcmp(on, "0") != 0 : family >= 1010, .beat = beat && atol(beat) > 0 ? atol(beat) : 0, .from = now };
 }
 static int mfx_direct_now(const struct mfx_direct *d, int can, uint64_t now)
 {
@@ -51,7 +55,7 @@ static int mfx_direct_on(void)
     static struct mfx_direct d;
     static int can = -1, was = -1;
     if (can < 0) {
-        d = mfx_direct_read(getenv("WINMAC_METALFX_DIRECT"), getenv("WINMAC_METALFX_DIRECT_BEAT"), now_ns());
+        d = mfx_direct_read(getenv("WINMAC_METALFX_DIRECT"), getenv("WINMAC_METALFX_DIRECT_BEAT"), gpu_family, now_ns());
         can = 0;
 #if defined(__MAC_26_0)
         if (@available(macOS 26.0, *)) can = [MTLFXTemporalScalerDescriptor supportsMetal4FX:device] ? 1 : 0;

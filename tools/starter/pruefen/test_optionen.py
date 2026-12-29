@@ -2030,7 +2030,8 @@ class Werkstatt(unittest.TestCase):
                           'full-waits': ganz, 'part-waits': halb, 'mesh-passes': {'WINMAC_M4_MESH_PASSES': '1'}, 'no-wake': {'WINMAC_M4_WAKE': '0'}, 'no-check': {'WINMAC_M4_GROUP_CHECK': '0'},
                           'locks': {'WINMAC_HAIR_ATOMIC64': '0', 'WINMAC_HAIR_ORDER': '0'}, 'atomic64': {'WINMAC_HAIR_ATOMIC64': '1'}, 'soft': {'WINMAC_SECOND_LODBIAS': '0', 'WINMAC_ANISOTROPY': '0'},
                           'let-go': {'WINMAC_METAL_TARGET_EVICT': '1'}, 'keep-all': {'WINMAC_METAL_TARGET_EVICT': 'count'},
-                          'checks': {'WINMAC_METAL_BOUNDS': '1'}, 'single-reads': {'WINMAC_M5_WIDE_WINDOW': '0', 'WINMAC_M5_ADDR_WIDE_V2': '0', 'WINMAC_M5_RAW_COALESCE_V2': '0', 'WINMAC_M5_GATHER_OPT': '6'}})
+                          'checks': {'WINMAC_METAL_BOUNDS': '1'}, 'single-reads': {'WINMAC_M5_WIDE_WINDOW': '0', 'WINMAC_M5_ADDR_WIDE_V2': '0', 'WINMAC_M5_RAW_COALESCE_V2': '0', 'WINMAC_M5_GATHER_OPT': '6'},
+                          'metalfx': {'WINMAC_METALFX_DIRECT': '1'}})
         self.assertEqual({n for n in u.LESEN if n != 'WINMAC_METAL_BOUNDS'}, {*u.VERSUCHE['single-reads'][0]})
         for (name, (_, familie, _, gb)), strahlen in itertools.product(MACS.items(), ('on', 'off')):
             with tempfile.TemporaryDirectory() as d:
@@ -2043,7 +2044,7 @@ class Werkstatt(unittest.TestCase):
                     e, a = u.bauen(wahl, lage)
                     return list(e.items()), a['versuch'], [s for s in u.unterschiede(lage, a) if 'trial' in s], [s for s in benchmark.dazu(lage, a) if 'trial' in s], aus.getvalue()
                 *vorher, text = stelle()
-                self.assertEqual((vorher[1:], text.startswith('Nothing is on trial.\n'), [n+' ' in text for n in u.VERSUCHE]), (['', [], []], True, [True]*25), name)
+                self.assertEqual((vorher[1:], text.startswith('Nothing is on trial.\n'), [n+' ' in text for n in u.VERSUCHE]), (['', [], []], True, [True]*28), name)
                 self.assertEqual({z.split()[2]: x[1] for z in text.split('\n') for x in [re.search(r' Only for ([^.]*)\.', z)] if x}, {n: x[1] for n, x in u.NUR_FUER.items() if x[1]})
                 self.assertEqual([dict(vorher[0]).get(n) for n in ('WINMAC_M4_K_DRAIN_EVENT', 'WINMAC_M4_RT_QUEUE2')], ['0', '1' if strahlen == 'on' else None])
                 # Was ein Mac ohnehin hat, was es ohne Raytracing nicht gibt und was nur fuer andere Chips ist, aendert nichts, und der Satz sagt es
@@ -2060,6 +2061,7 @@ class Werkstatt(unittest.TestCase):
                 nichts.update({} if familie and familie < M5 else {'layers': 'nothing, it is only for M1 to M4'})
                 nichts['keep-all' if familie and familie < M5 else 'let-go'] = 'nothing, this Mac does that anyway'
                 nichts.update({} if familie and familie >= M5 else dict.fromkeys(('checks', 'single-reads'), 'nothing, it is only for M5 and later'))
+                nichts.update({'metalfx': 'nothing, this Mac does that anyway'} if familie and familie >= M5 else {})      # bei einem Chip, den der Starter nicht kennt, sonst die Bruecke
                 ohne = {'WINMAC_HAIR_ATOMIC64', 'WINMAC_HAIR_ORDER', 'WINMAC_ANISOTROPY', 'WINMAC_M4_LODBIAS', 'WINMAC_METAL_ALIAS_OWN', 'WINMAC_M4_RT_ECKEN', 'WINMAC_M4_RT_NIE', 'WINMAC_M4_RAY_START', 'WINMAC_METAL_FWD_PROGRESS', 'WINMAC_M4_TURNS'}
                 for versuch, (schalter, was, _) in u.VERSUCHE.items():
                     e, gilt, fenstersatz, benchmarksatz, text = stelle(versuch)
@@ -2077,7 +2079,7 @@ class Werkstatt(unittest.TestCase):
                     self.assertEqual((gilt, benchmarksatz), ('', []) if versuch in nichts else (voll, ['"%s" on trial' % voll]))
                     self.assertEqual([nichts.get(versuch, was) in s and ('Click "Make native" once' in s) == (voll != versuch) for s in fenstersatz], [True])
                     self.assertIn('against '+{'layers': 'long black rectangles in the sky', 'soft': 'fine patterns that flicker', 'let-go': 'memory that grows the longer you play', 'checks': 'dark rooms that suddenly turn bright red',
-                                                 'single-reads': 'dark rooms that suddenly turn bright red'}.get(versuch, 'dropouts of the graphics chip')+': ', fenstersatz[0])
+                                                 'single-reads': 'dark rooms that suddenly turn bright red', 'metalfx': 'waits around MetalFX'}.get(versuch, 'dropouts of the graphics chip')+': ', fenstersatz[0])
                     self.assertEqual(text, fenstersatz[0]+'\nThis counts from the next start of the game.\n')
                     self.assertTrue(stelle()[-1].startswith(fenstersatz[0]+'\n\n'))
                     da = ['%s=%s' % (n, dict(e)[n]) for n in schalter if n in dict(e)]
@@ -2140,18 +2142,41 @@ class Werkstatt(unittest.TestCase):
                     self.assertEqual((a['versuch'], 'makes all shaders again' in u.versuch_satz(lage, a)), (name+('' if name in passen else u.NOCH_NICHT), name not in passen), satz)
 
     def test_versuch_mit_alter_bruecke(self):
-        """Eine Bruecke, die "calm" noch nicht kennt, liesse den ganzen Vergleich weg. Dann sagt es der Satz"""
+        """Eine Bruecke, die "calm" noch nicht kennt, liesse den ganzen Vergleich weg, und eine von frueher laesst MetalFX immer neben dem Bild rechnen. Dann sagt es der Satz"""
         with tempfile.TemporaryDirectory() as d:
             d = Path(d)
             (d/'winmac.exe').write_text('MZ')
             so = d/'aarch64-unix/winmac_metal.so'
             so.parent.mkdir()
-            for text, soll in (('[winmac-trial] %s: lost', ''), ('[winmac-trial] table %d (%s)', 'compare')):
-                so.write_text(text)
+            for name, text, soll in (('compare', '[winmac-trial] %s: lost', False), ('compare', '[winmac-trial] table %d (%s)', True), ('metalfx', 'WINMAC_FIDELITYFX_METALFX', False),
+                                     ('metalfx', 'WINMAC_METALFX_DIRECT', True), ('compare', None, True), ('metalfx', None, True)):       # None: Sie fehlt noch, dann weiss es niemand
+                so.unlink(missing_ok=True)
+                if text:
+                    so.write_text(text)
                 lage = Lage(Orte(dict(hybrid=dict(exe=str(d/'winmac.exe'), bruecke=str(d))), d), dict(geraet=geraet('M4 Max 48'), optionen={}))
-                u.versuch_merken('compare', lage.orte)
-                self.assertEqual((u.versuch_geht_nicht('compare', lage), u.versuch_schalter('compare', lage)),
-                                 (', the version in use cannot do it on this Mac'*(not soll), u.VERSUCHE['compare'][0] if soll else {}))
+                u.versuch_merken(name, lage.orte)
+                self.assertEqual((u.versuch_geht_nicht(name, lage), u.versuch_schalter(name, lage)),
+                                 (', the version in use cannot do it on this Mac'*(not soll), u.VERSUCHE[name][0] if soll else {}))
+
+    def test_metalfx_im_bild_nur_ab_m5(self):
+        """MetalFX rechnet nur ab dem M5 im Auftrag des Bildes: Auf M1 bis M4 lief das noch nie, dort gibt es "trial metalfx". Jeder Mac steht hier einzeln, damit niemand es nebenbei
+        umstellt. Auf einem M5 ab 20 GPU-Kernen sagt der Satz nicht "tut er ohnehin", denn dort haengt es davon ab, welchen Hochrechner macOS gibt"""
+        soll = {'M1 16': '0', 'M2 Max 32': '0', 'M3 Pro 18': '0', 'M4 16': '0', 'M4 Max 48': '0', 'M5 16': '1', 'M5 24': '1', 'M5 Pro 24': '1', 'M5 Max 36': '1', 'M5 Max 64': '1',
+                'M6 Max 64': '1', 'unknown': None}
+        for name, fsr4 in itertools.product(MACS, ('on', 'off')):
+            self.assertEqual(u.bauen(dict(o.STANDARD, fsr4=fsr4), mac(name))[0].get('WINMAC_METALFX_DIRECT'), soll[name], name)
+        for name, kerne, sagt in (('M1 16', 8, 'I have never seen that on an M1 to M4'), ('M4 Max 48', 40, 'I have never seen that on an M1 to M4'), ('unknown', 40, 'please send me the log'),
+                                  ('M5 Pro 24', 16, 'it changes nothing, this Mac does that anyway'), ('M5 Pro 24', 20, 'it changes nothing, on an M5 with 20 GPU cores or more macOS decides that'),
+                                  ('M5 Max 36', 32, 'it changes nothing, on an M5 with 20 GPU cores or more macOS decides that')):
+            with tempfile.TemporaryDirectory() as d:
+                lage = mac(name, ordner=d)
+                lage.geraet['gpu_kerne'] = kerne
+                u.versuch_merken('metalfx', lage.orte)
+                e, a = u.bauen(dict(o.STANDARD, fsr4='off'), lage)
+                self.assertEqual((e['WINMAC_METALFX_DIRECT'], bool(a['versuch'])), ('1', 'nothing' not in sagt), (name, kerne))
+                self.assertIn(sagt, u.versuch_satz(lage, a), (name, kerne))
+                u.versuch_merken('as-before', lage.orte)
+                self.assertEqual(u.bauen(dict(o.STANDARD, fsr4='off'), lage)[0]['WINMAC_METALFX_DIRECT'], '0', name)      # auch auf einem neuen Chip, den der Starter nicht kennt
 
     def test_versuch_endet_mit_dem_update(self):
         """Er gilt bis zum naechsten Update. Danach ist er aus, auch wenn die Datei von einem Starter ist, der das Update noch nicht dazuschrieb, und ein Satz sagt es"""

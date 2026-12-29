@@ -406,6 +406,9 @@ WARTEN = ABGEBEN.partition(':')[0]
 #                bleibt. Ginge eines zu frueh, laese die Karte Speicher, den es nicht mehr gibt. Bis 2026-12-29 ging nie eines. Auf M1 bis M4 liegen manche davon allein in einem eigenen Stueck
 #                Speicher, das dann mitgeht (METAL_ATOMIC_ROOM, metal/room.rs), und das gibt es auf M5 und M6 nicht: Eine Fahrt dort sagt dazu nichts. Darum zuerst nur zaehlen.
 #                Nur wenn der Grafikspeicher fast voll ist, gehen sie auch dort (WINMAC_METAL_TIGHT): Sonst gehen Auftraege verloren und mit ihnen ganze Bilder
+# METALFX_DIRECT 1: MetalFX rechnet im Auftrag des Bildes hoch, wie FSR 4, und nicht in einem eigenen daneben. Um den eigenen herum stand die Karte eines M5 Pro rund 2,5 ms je Bild still
+#                (gemessen). Auf M1 bis M4 lief es noch nie, darum bleibt es dort beim eigenen, bis jemand es mit "trial metalfx" gesehen hat. Auf einem M5 ab 20 GPU-Kernen nimmt macOS
+#                eine andere Art Hochrechner, und mit der laesst es die Bruecke auch (mfx-kind.h). Fehlt der Schalter, entscheidet sie nach dem Chip, genau wie hier (mfx-direct.h)
 KARTE = {
     #                                        M1, M2   M3, M4   M5, M6
     'WINMAC_METAL_DIRECT_INDIRECT_COMPUTE': ('1',     '1',     '1'),
@@ -423,7 +426,8 @@ KARTE = {
     'WINMAC_M4_HANDOFF_GATE':               ('2',     '2',     '2'),
     'WINMAC_M4_TURNS':                      (None,    '2',     None),
     'WINMAC_ANISOTROPY':                    ('4',     '8',     '16'),
-    'WINMAC_METAL_TARGET_EVICT':            ('count', 'count', '1')}
+    'WINMAC_METAL_TARGET_EVICT':            ('count', 'count', '1'),
+    'WINMAC_METALFX_DIRECT':                ('0',     '0',     '1')}
 
 
 def karte(familie):
@@ -439,6 +443,7 @@ def karte(familie):
 # 'checks' und 'single-reads' auch nicht: Auf einem M5 werden dunkle Raeume manchmal auf einmal grellrot. Dort fehlt den Shadern gegenueber
 # M1 bis M4 zweierlei: die Pruefung, ob sie hinter dem Ende lesen, und mehrere Zahlen auf einmal lesen sie nur ohne die Pruefung. Mit der Pruefung faellt beides weg, darum gibt es das
 # zweite auch allein: Hilft nur 'checks', fehlt die Pruefung. Hilft auch 'single-reads', ist es das Lesen auf einmal.
+# Auch 'metalfx' gibt M1 bis M4, was dort noch niemand gesehen hat (KARTE, METALFX_DIRECT).
 # Bis 'mesh-passes' bleibt die Arbeit der Karte in ihrer Reihenfolge, und kein Shader aendert sich. Die Karte wartet nur dann selbst, wenn der Prozessor es nicht tut, darum hat das
 # zwei.
 # 'counts' und 'clean': Im urspruenglichen Projekt setzte die Karte eines M4 Max in kurzen Laeufen nicht mehr aus, als der eine oder der andere ihrer ersten zwei Schalter so stand
@@ -506,9 +511,11 @@ VERSUCHE = {
                  'no time, but the game needs more memory the longer you play'),
     'checks': ({'WINMAC_METAL_BOUNDS': '1'}, 'every shader looks whether it reads past the end of its data, and gets 0 there as on the console. It reads numbers one by one for that', None),
     'single-reads': ({'WINMAC_M5_WIDE_WINDOW': '0', 'WINMAC_M5_ADDR_WIDE_V2': '0', 'WINMAC_M5_RAW_COALESCE_V2': '0', 'WINMAC_M5_GATHER_OPT': '6'},
-                     'shaders read numbers one by one that they otherwise read in one go, as with "checks", but nothing looks for the end of the data', None)}
+                     'shaders read numbers one by one that they otherwise read in one go, as with "checks", but nothing looks for the end of the data', None),
+    'metalfx': ({'WINMAC_METALFX_DIRECT': '1'}, 'MetalFX works inside each frame instead of beside it, as on an M5, so the graphics chip should wait less. I have never seen that on an M1 to M4, so save more often. '
+                'It changes something only with MetalFX, not with FSR 4. After half an hour in the city, please send me the log', 'nothing, an M5 does that anyway')}
 # Wogegen ein Versuch ist, wenn nicht gegen Aussetzer
-GEGEN = {'layers': 'long black rectangles in the sky', 'soft': 'fine patterns that flicker', 'let-go': 'memory that grows the longer you play', **dict.fromkeys(('checks', 'single-reads'), 'dark rooms that suddenly turn bright red')}
+GEGEN = {'layers': 'long black rectangles in the sky', 'soft': 'fine patterns that flicker', 'let-go': 'memory that grows the longer you play', **dict.fromkeys(('checks', 'single-reads'), 'dark rooms that suddenly turn bright red'), 'metalfx': 'waits around MetalFX'}
 # Manche sind nur fuer manche Chips, und die Fassung muss es koennen: Familien, fuer wen, und woran man es winmac.exe oder der Bruecke ansieht (hair_atomic.rs sagt, wem es das nicht gibt)
 # Zaehlen kann ein winmac.exe erst, seit es dieses Wort kennt (ended.rs): Davor hiesse 'count' dasselbe wie 1, und bis 2026-12-29 tat auch die 1 nichts
 ZAEHLT = (1007, 1008, 1009, 1010, None), '', lambda f: kennt(f.exe, 'WINMAC_METAL_TARGET_EVICT=count')
@@ -517,10 +524,13 @@ NUR_FUER = {'compare': ((1009,), 'M3 and M4', lambda f: kennt(f.so, '[winmac-tri
             'mesh-passes': ((1007, 1008), 'M1 and M2', lambda f: kennt(f.exe, 'WINMAC_M4_MESH_PASSES')),
             'atomic64': ((1008,), 'M2', lambda f: not kennt(f.exe, 'the GPU family is below Apple9')),
             'layers': ((1007, 1008, 1009), 'M1 to M4', None),
-            'let-go': ZAEHLT, 'keep-all': ZAEHLT, **dict.fromkeys(('checks', 'single-reads'), (range(1010, 1100), 'M5 and later', None))}
-# Was Bruecke, Programm und Werkstatt von selbst tun, wenn einer der Schalter aus VERSUCHE nicht in der Umgebung steht
+            'let-go': ZAEHLT, 'keep-all': ZAEHLT, **dict.fromkeys(('checks', 'single-reads'), (range(1010, 1100), 'M5 and later', None)),
+            'metalfx': ((1007, 1008, 1009, 1010, None), 'M1 to M4', lambda f: kennt(f.so, 'WINMAC_METALFX_DIRECT'))}      # auch auf einem M5: Der tut es ohnehin, und dann sagt der Satz das
+VON_DER_BRUECKE = 'compare', 'metalfx'          # diese zwei kann die Bruecke oder kann sie nicht, die anderen winmac.exe
+# Was Bruecke, Programm und Werkstatt von selbst tun, wenn einer der Schalter aus VERSUCHE nicht in der Umgebung steht. None: Das haengt am Chip, und den kennt der Starter dann nicht. So stellt ihn
+# ein Versuch auf jeden Fall um
 VON_SELBST = {SCHRITTE: '', 'WINMAC_METAL_BOUNDS': '0', 'WINMAC_M4_MESH_PASSES': '0', 'WINMAC_HAIR_ATOMIC64': '0', 'WINMAC_M4_ROW_WAIT': '1', 'WINMAC_M4_COUNTS_CLEAR': '1', 'WINMAC_M4_GROUP_CHECK': '2', 'WINMAC_M4_ALTE_LUECKEN': '1', 'WINMAC_RT_FENCE_SPLIT': '1', 'WINMAC_M4_MARKS_AFTER_ERROR': '10', 'WINMAC_M4_SLOW_PASSES': '3',
-              'WINMAC_METALFX_FG_DISPLAYS': '1', 'WINMAC_METALFX_FG_MARKS': '1', 'WINMAC_METALFX_FG_PACING': '1', 'WINMAC_METALFX_MOTION_SHARP': '1', 'WINMAC_METALFX_DROPS': '1', 'WINMAC_METALFX_DIRECT': '1', 'WINMAC_METALFX_EXPOSURE': '0.05',
+              'WINMAC_METALFX_FG_DISPLAYS': '1', 'WINMAC_METALFX_FG_MARKS': '1', 'WINMAC_METALFX_FG_PACING': '1', 'WINMAC_METALFX_MOTION_SHARP': '1', 'WINMAC_METALFX_DROPS': '1', 'WINMAC_METALFX_DIRECT': None, 'WINMAC_METALFX_EXPOSURE': '0.05',
               'WINMAC_M4_MESH_OWN_COUNT': '1', 'WINMAC_METAL_WHOLE_PRIMITIVES': '1', 'WINMAC_METAL_ATOMIC_LAYERS': '1', 'WINMAC_M4_LODBIAS': '0', 'WINMAC_SECOND_LODBIAS': '0', 'WINMAC_ANISOTROPY': '0',
               'WINMAC_METAL_ALIAS_OWN': '0', 'WINMAC_M4_RT_NIE': '0', 'WINMAC_M4_RAY_START': '0', 'WINMAC_METAL_FWD_PROGRESS': '0', 'WINMAC_M4_TURNS': '0', 'WINMAC_HAIR_ORDER': '0'}
 # Und was es nur mit Raytracing gibt: Ohne stellt ein Versuch das nicht um
@@ -579,7 +589,7 @@ def versuch_geht_nicht(name, lage):
     if familie(lage) not in familien:
         return ', it is only for '+wer
     f = lage.orte.hybrid
-    da = f.exe and f.exe.is_file() and (name != 'compare' or f.bruecke and f.so.is_file())
+    da = f.exe and f.exe.is_file() and (name not in VON_DER_BRUECKE or f.bruecke and f.so.is_file())
     return ', the version in use cannot do it on this Mac' if kann and da and not lage.einmal(name, lambda: bool(kann(f))) else ''
 
 
@@ -637,7 +647,8 @@ def versuch_satz(lage, angaben):
         return ''
     schalter, was, _ = VERSUCHE[name]
     if not angaben['versuch']:
-        was = 'it changes nothing'+(versuch_geht_nicht(name, lage) or (' while ray tracing is off' if schalter.keys() <= {*GRUND['strahlen'], *NUR_MIT_STRAHLEN} else ', this Mac does that anyway'))
+        ohnehin = ', on an M5 with 20 GPU cores or more macOS decides that' if name == 'metalfx' and (lage.geraet.get('gpu_kerne') or 0) >= 20 else ', this Mac does that anyway'      # mfx-kind.h
+        was = 'it changes nothing'+(versuch_geht_nicht(name, lage) or (' while ray tracing is off' if schalter.keys() <= {*GRUND['strahlen'], *NUR_MIT_STRAHLEN} else ohnehin))
     elif angaben['versuch'].endswith(NOCH_NICHT):
         was += ('. Click "Make native" once before you play: it makes all shaders again for that, which takes as long as the first time and a few gigabytes. The ones you have stay' if
                 schalter.keys() <= LESEN.keys() else '. Click "Make native" once for that: until then the game uses the shaders you have')

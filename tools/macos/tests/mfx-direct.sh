@@ -1,6 +1,6 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-3.0-or-later
-# MetalFX inside the picture's own order (WINMAC_METALFX_DIRECT, tools/metal/bridge/mfx-direct.h): when, which kind of scaler is made, and that the bridge closes its encoders, hands it
+# MetalFX inside the picture's own order (WINMAC_METALFX_DIRECT, tools/metal/bridge/mfx-direct.h): on which chip and when, which kind of scaler is made, and that the bridge closes its encoders, hands it
 # the fence and keeps none of the title's pictures for good, and what an error of the GPU does. The bridge's own lines run here with names in place of Metal. No graphics chip is asked for anything;
 # mfx-direct-chip.sh does that.
 set -eu
@@ -24,8 +24,9 @@ typedef uint64_t u64;
 static char said[4096];
 static void say(const char *what) { strcat(strcat(said, what), " "); }
 struct fm_mark { uint16_t behind; uint8_t rays, scaled; };
-struct mfx_temporal_key { uint64_t cfg_flags; };
+struct mfx_temporal_key { uint64_t cfg_flags, in_w, in_h, out_w, out_h, color_fmt, depth_fmt, motion_fmt, reactive_fmt; };
 static struct mfx_temporal_key mfx_temporal_k;
+static const char *mfx_temporal = "V4";
 static struct { uint32_t all; } pl_open = { 7 };
 #define M4_COMPUTE say("encoder")
 #define M4_END_COMPUTE say("no-compute")
@@ -96,7 +97,7 @@ C
 }
 // Which kind is made. `gives_new`: the class of what macOS gives for Metal 4 (0: nothing), `gives_old`: whether it gives one of the older kind.
 static const char *gives_new, *mfx_direct_other;
-static int gives_old, refused_before, mfx_direct_compiler, mfx_direct_refused;
+static int gives_old, refused_before, mfx_direct_compiler, mfx_direct_refused, gpu_family = 1010;
 #define nil 0
 #define fprintf(to, ...) snprintf(wrote, sizeof wrote, __VA_ARGS__)
 static const char *newer(void) { assert(mfx_direct_compiler); return gives_new; }
@@ -106,6 +107,8 @@ C
     sed -n '/^static int mfx_direct_on(void)$/,/^}/p; /^static id<MTLFXTemporalScaler> mfx_direct_make(/,/^}/p; /^static void mfx_direct_refuse(void)$/,/^}/p' tools/metal/bridge/mfx-direct.h | sed -e 's/\[MTLFXTemporalScalerDescriptor supportsMetal4FX:device\]/1/' -e 's/id<MTLFXTemporalScaler>/const char */g' -e 's/MTLFXTemporalScalerDescriptor \*md/int md/' \
         -e 's/@available(macOS 26.0, \*)/1/' -e 's/\[device newCompilerWithDescriptor:.* error:NULL\]/1/' -e 's/\[md newTemporalScalerWithDevice:device compiler:mfx_direct_compiler\]/newer()/' \
         -e 's/object_getClassName(made)/made/g' -e 's/defined(__MAC_26_0)/1/'
+    # from the bridge: what the log says about a scaler that was made
+    sed -n '/^static void say_mfx_temporal(/,/^}/p' tools/macos/metal-bridge.sh | sed 's/object_getClassName(mfx_temporal)/mfx_temporal/'
     cat <<'C'
 #undef fprintf
 static int mfx_refused(const struct mfx_temporal_key *k) { (void)k; return refused_before; }
@@ -121,17 +124,31 @@ C
     *k = want;
     return mfx_temporal ? mfx_temporal : "none";
 }
-int main(void)
+int main(int argc, char **argv)
 {
+    if (argc > 1) {                                                     // this chip, with the switches as they stand: which way does the first picture go?
+        gpu_family = atoi(argv[1]);
+        printf("%d", mfx_direct_on());
+        assert(strstr(wrote, mfx_direct_on() ? "inside the picture's own order" : "as an order of its own"));
+        return 0;
+    }
     const u64 s = 1000000000ull;
-    struct mfx_direct d = mfx_direct_read(0, 0, 5 * s);
+    struct mfx_direct d = mfx_direct_read(0, 0, 1010, 5 * s);
     assert(d.asked && !d.beat && mfx_direct_now(&d, 1, 5 * s) && mfx_direct_now(&d, 1, 500 * s) && !mfx_direct_now(&d, 0, 5 * s));
-    d = mfx_direct_read("0", 0, 0);
+    d = mfx_direct_read("0", 0, 1010, 0);
     assert(!d.asked && !mfx_direct_now(&d, 1, s));
-    d = mfx_direct_read("1", "10", 5 * s);
+    d = mfx_direct_read(0, "10", 1009, 5 * s);
+    assert(!d.asked && d.beat == 10 && !mfx_direct_now(&d, 1, 14 * s) && !mfx_direct_now(&d, 1, 25 * s));       // the beat turns nothing on
+    d = mfx_direct_read("1", "10", 1009, 5 * s);
     assert(d.beat == 10 && mfx_direct_now(&d, 1, 14 * s) && !mfx_direct_now(&d, 1, 15 * s) && !mfx_direct_now(&d, 1, 24 * s) && mfx_direct_now(&d, 1, 25 * s) && !mfx_direct_now(&d, 0, 25 * s));
-    d = mfx_direct_read("", "-3", 0);
+    d = mfx_direct_read("", "-3", 1010, 0);
     assert(d.asked && !d.beat);
+    mfx_temporal_k.cfg_flags = MFX_DIRECT_KEY | 8;
+    say_mfx_temporal(0, 1);
+    assert(strstr(wrote, " kind=V4 way=inside)\n"));
+    mfx_temporal_k.cfg_flags = 8;
+    say_mfx_temporal(0, 1);
+    assert(strstr(wrote, " kind=V4 way=beside)\n"));
 #define SAME(a, b) do { const char *x = (a); if (strcmp(x, b)) { fprintf(stderr, "mfx-direct.sh: line %d:\n  %s\nnot\n  %s\n", __LINE__, x, b); return 1; } } while (0)
     const u64 key = MFX_DIRECT_KEY | 8;
     SAME(behind(0, key, 0, 0, "light", 0, 0), "no-compute no-render time mark0 scaler fence time noted mark2 ");
@@ -190,6 +207,13 @@ C
 [ "$(grep -c 'mfx_direct_encode(mfx_temporal, m4_cb, m4_fence);' "$lines")" = 1 ] && [ "$(grep -c '^#define NQ_TEILEN() do {' "$lines")" = 1 ] && [ "$(grep -c 'newer()' "$lines")" = 1 ] && [ "$(grep -c 'older() *;\|older();' "$lines")" = 1 ] || { echo "mfx-direct.sh: the bridge's lines are not where they were"; exit 1; }
 clang -std=gnu11 -Wall -Werror -Wno-unused-variable -Wno-unused-function -I. -x c -o "$check" "$lines"
 "$check"
+# On which chip: by itself from the M5 on (family 1010). An M1 to M4, or a chip nobody could name, has it only when it is asked for.
+way() { env -u WINMAC_METALFX_DIRECT -u WINMAC_METALFX_DIRECT_BEAT "$@"; }
+[ "$(for f in 0 1007 1008 1009 1010 1011; do way "$check" $f; done)" = 000011 ]
+[ "$(way WINMAC_METALFX_DIRECT=1 "$check" 1007; way WINMAC_METALFX_DIRECT=0 "$check" 1010; way WINMAC_METALFX_DIRECT= "$check" 1009)" = 100 ]
+# The starter sets the same for each chip, and nothing that starts the title without it says a word about this.
+grep -q "^ *'WINMAC_METALFX_DIRECT': *('0', *'0', *'1')" tools/starter/kern/umgebung.py
+! grep -l WINMAC_METALFX_DIRECT tools/macos/play-*.sh tools/macos/rays*.sh tools/macos/winmac.sh tools/macos/sets/* tools/starter/kern/grundschalter.json || { echo "mfx-direct.sh: one of these sets it for every chip"; exit 1; }
 # With queue barriers it does not begin: they are not the scaler's. And FSR 4 keeps the older kind, which only carries its numbers.
 [ "$(grep -c 'const int direct = mfx_alone && !use_qbar && mfx_direct_on();' tools/macos/metal-bridge.sh)" = 1 ]
 [ "$(grep -c '(direct ? MFX_DIRECT_KEY : 0u)' tools/macos/metal-bridge.sh)" = 1 ]

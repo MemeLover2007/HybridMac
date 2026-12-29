@@ -253,6 +253,32 @@ class Paket(MitLauf):
             self.assertEqual(protokoll.bericht.bild_text(s), soll)
             self.assertTrue(protokoll.bericht.bildschirm(s).startswith(kurz+', FSR 4, '), protokoll.bericht.bildschirm(s))
 
+    def test_welchen_weg_metalfx_ging(self):
+        """Ob MetalFX im Bild rechnete oder daneben, sagt das Log mit den Worten aus "trial metalfx", so wie es wirklich lief und nicht, wie der Schalter stand. Gibt die Bruecke den Weg mitten im
+        Spiel auf, stehen beide da. Mit FSR 4 rechnet MetalFX nicht, und ein Log von frueher nennt keinen Weg"""
+        bruecke = (HIER.parents[2]/'tools/macos/metal-bridge.sh').read_text(encoding='utf-8')
+        zeile = re.search(r'fprintf\(stderr, "(winmac_metal: MetalFX temporal scaler created [^"]*)\\n"', bruecke)[1].replace('%lu', '1280').replace('%d', '0')
+        innen, daneben = (zeile % ('_M4FXTemporalScalingEffectV4', w)+'\n' for w in re.search(r'MFX_DIRECT_KEY \? "(\w+)" : "(\w+)"', bruecke).groups())
+        text = umgebung.VERSUCHE['metalfx'][1]
+        self.assertIn('works %s instead of beside it' % nachher.WEGE[b'inside'], text)
+        fsr4 = 'winmac_metal: first FSR 4 frame encoded 1280x720 -> 1920x1080\n'
+        zahlen = bericht.zaehlen([(i, int(i*4e7), 40., 39., 1., 0, 5, 0) for i in range(7200)])
+        for n, (log, skalierer, weg) in enumerate(((innen, 'MetalFX', 'inside each frame'), (innen*3, 'MetalFX', 'inside each frame'), (daneben, 'MetalFX', 'beside each frame'),
+                                                   (innen+'x\n'+daneben, 'MetalFX', 'inside each frame, then beside each frame'), (daneben+fsr4, 'FSR 4', ''), (innen.replace(' way=inside', ''), 'MetalFX', ''), ('x\n', 'game', ''))):
+            run = self.lauf(name='20261224-13000%d-000001_Hybrid_1' % n, bilder=9000)
+            (run/'weg.log').write_text('davor\n'+log)
+            mehr = nachher.belege(run/'weg.log', o.STANDARD)[1]
+            self.assertEqual((mehr['skalierer'], mehr['skalierer_weg']), (skalierer, weg), log)
+            ende = json.loads((run/'Ende.json').read_text())
+            (run/'Ende.json').write_text(json.dumps(dict(ende, protokoll=dict(mehr, schutz=True, innen=[1280, 720]))))
+            s = protokoll.lesen(Path(protokoll.packen(run, self.orte)['path']))[0]
+            self.assertEqual((s['upscaler'], s['upscaler_way']), (skalierer, weg))
+            soll = ' upscaler %s%s' % (skalierer, ', '*bool(weg)+weg)
+            self.assertTrue(protokoll.bericht.bild_text(s).endswith(soll))
+            self.assertIn(soll+'\n', protokoll.als_text(s))
+            self.assertEqual(re.findall('(?m)^MetalFX worked (.*)$', bericht.text(s, zahlen, 'world')), [weg]*bool(weg))
+            self.assertEqual(protokoll.bericht.bild_text({n: x for n, x in s.items() if n != 'upscaler_way'}), protokoll.bericht.bild_text(dict(s, upscaler_way='')))      # ein Log von frueher
+
     def test_zahlen_stufen_und_auswerter(self):
         a = protokoll.packen(self.lauf(), self.orte, 'Es ruckelt am Strand')
         with zipfile.ZipFile(a['path']) as z:

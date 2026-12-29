@@ -22,6 +22,9 @@ KEIN_HDR = re.compile(rb'(?m)^winmac_metal: HDR: off, (.+)$')
 REDSTONE = b'winmac_metal: first Redstone '       # so beginnt die Zeile der Bruecke, wenn das erste Zwischenbild von AMDs Verfahren fertig ist
 KEINES = re.compile(rb'(?m)^winmac_metal: frame generation makes no frame: (.+)$')
 STATT = re.compile(rb'(?m)^winmac_metal: frame generation by MetalFX in place of AMD Redstone: (.+)$')      # fg-instead.h
+# Wie MetalFX hochrechnete: im Auftrag des Bildes oder in einem eigenen daneben (WINMAC_METALFX_DIRECT). Die Worte dazu sind die aus `trial metalfx`
+WEG = re.compile(rb'(?m)^winmac_metal: MetalFX temporal scaler created [^\n]* way=(inside|beside)\)$')
+WEGE = {b'inside': 'inside each frame', b'beside': 'beside each frame'}
 AUFTRAG = re.compile(rb'(?m)^GPU(?:CLOCK (?:(\w) \d+ \d+ (\d+) (\d+) \d+ 1|mfx \d+ \d+ (\d+) (\d+) \d+)|FRAME \d+ (\d+) \d+ (\d+) \d+ \d+ \d+ (\d+))$')       # mfx: MetalFX' Hochrechnen, Arbeit der Karte, aber fuer JEDER kein Auftrag
 FENSTER, VORRAT = 10*10**9, 256
 HEISS = 2       # so sagt macOS, dass es den Mac bremst (thermal in ram.tsv: 0 alles gut, 1 warm)
@@ -141,6 +144,8 @@ def belege(protokoll, wahl):
             fsr = re.search(rb'first FSR 4 frame encoded[^\n]*? (\d+)x(\d+) -> (\d+)x(\d+)', m)
             mfx = re.search(rb'MetalFX temporal scaler created (\d+)x(\d+) -> (\d+)x(\d+)', m)
             mehr['skalierer'] = 'FSR 4' if fsr else 'MetalFX' if mfx else 'game'
+            # Wechselt der Weg mitten im Spiel, legt die Bruecke einen neuen an und sagt es wieder. Mit FSR 4 traegt er nur dessen Angaben und rechnet nicht
+            mehr['skalierer_weg'] = '' if fsr else ', then '.join(WEGE[w] for w in dict.fromkeys(WEG.findall(m)))
             ja['fsr4'] = bool(fsr) == (wahl['fsr4'] == 'on')
             bild = fsr or mfx
             if bild:

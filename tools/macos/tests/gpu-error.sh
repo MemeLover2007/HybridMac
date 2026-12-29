@@ -75,6 +75,9 @@ static NSError *around(NSError *inner) { return [NSError errorWithDomain:MTL4Com
 static NSError *driver(long code) { return [NSError errorWithDomain:@"IOGPUCommandQueueErrorDomain" code:code userInfo:nil]; }
 static NSError *older(NSString *text) { return [NSError errorWithDomain:MTLCommandBufferErrorDomain code:2 userInfo:@{NSLocalizedDescriptionKey: text}]; }
 
+static unsigned long long looked_at;
+static void look(unsigned long long submission) { assert(!looked_at); looked_at = submission; }
+
 // Why it was, from every place it can stand in.
 static void reasons(void)
 {
@@ -236,6 +239,17 @@ int main(void)
         hf_fehler(7, nil);
         t = play(120, 1);
         if (on) goes_on(t, 1); else ended(t, 1, 1.25, "");
+
+        // What lay at the address is asked for behind a page fault only, and with the number of that submission (fault-address.h).
+        begin();
+        er_page_fault = look;
+        hf_fehler(5, around(driver(3)));
+        hf_fehler(6, metal4(1));
+        hf_fehler(7, nil);
+        assert(!looked_at);
+        hf_fehler(8, around(driver(11)));
+        assert(looked_at == 8);
+        er_page_fault = NULL;
 
         // As on an M1 Max, order by order: one fails, six are done after it, a fifth of a second later the next one fails, and from then on macOS runs nothing more of the queue. Every order comes
         // back at once, so none is open when the guard looks. That is not going on, and nobody has to look at a frozen picture for ten seconds.

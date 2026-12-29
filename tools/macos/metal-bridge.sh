@@ -1324,7 +1324,7 @@ static void hf_fehler(u64 serie, NSError *e)        // e: nil for one that is on
     hw_hoch(&hf_fehler_bis, atomic_load(&hf_nr));
     if (!e || er_code(e) == 8) atomic_fetch_add(&hf_fehler_voll, 1);
     atomic_fetch_add_explicit(&hf_fehler_n, 1, memory_order_release);
-    if (er_code(e) == 11) fa_look(serie);           // fault-address.h
+    if (er_code(e) == 11 && er_page_fault) er_page_fault(serie);        // fault-address.h
 }
 // Called by keep_resident(), residency_lock held: before it asks for both lists, and when the answers are there.
 static struct { u64 von, pause, aelt; int alt; } hw_g;

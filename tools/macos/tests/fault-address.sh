@@ -27,7 +27,7 @@ static _Atomic int rounds, ends;                    // how often a thread looked
 #define sleep(s) (atomic_fetch_add(&rounds, 1), usleep(60000))
 #define free(p) (free(p), atomic_fetch_add(&ends, 1))
 OBJC
-    cat "$root/tools/metal/bridge/fault-address.h"
+    cat "$root/tools/metal/bridge/error-reason.h" "$root/tools/metal/bridge/fault-address.h"
     cat <<'OBJC'
 @interface Buffer : NSObject <MTLBuffer> { @public u64 at, size; } @end
 static _Atomic int freed;
@@ -52,7 +52,7 @@ static void report(const char *name, const char *text, int seconds_ago)
 int main(int count, char **word)
 {
     @autoreleasepool {
-        assert(count == 2);
+        assert(count == 2 && er_page_fault == fa_look);
         fa_reports = word[1];
         const struct fa_piece p[] = { { 0x10000, 0x4000, 0 }, { 0x20000, 0x4000, 7 }, { 0x20000, 0x2000, 90 }, { 0, 0, 0 }, { 0x21000, 0x1000, 0 }, { 0x30000, 0x100, 0 } };
         fa_say(100, 0x13fff, p, 6); SAYS(FAULT "0x13fff, says macOS. That is in a buffer of 16384 bytes, 16383 behind its begin, that is on the list of what the GPU may reach\n");
@@ -102,6 +102,5 @@ OBJC
 xcrun clang -fobjc-arc -Wall -Wextra -Wno-protocol -Wno-unused-function -Wno-objc-property-implementation -Wno-objc-protocol-property-synthesis -mmacosx-version-min=26.0 -O1 -framework Foundation "$tmp/check.m" -o "$tmp/check"
 mkdir "$tmp/reports"
 "$tmp/check" "$tmp/reports"
-# Every buffer that is let go is written down, whether it lay in a heap or not, and every queue's error with this reason is looked at
+# Every buffer that is let go is written down, whether it lay in a heap or not. That an error with this reason gets here, and no other one, is in gpu-error.sh
 [ "$(grep -c '^        if (is_buffer) fa_let_go(object); ' "$bridge")" = 1 ]
-[ "$(grep -c '^    if (er_code(e) == 11) fa_look(serie); ' "$bridge")" = 1 ]

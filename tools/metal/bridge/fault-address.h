@@ -67,3 +67,4 @@ static void fa_look(u64 order)                              // an order of this 
         free(p);
     });
 }
+static void (*er_page_fault)(u64) = fa_look;                // error-reason.h

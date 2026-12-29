@@ -2,23 +2,27 @@
 // SPDX-FileCopyrightText: 2026 bobaknabe (https://github.com/TheHandsomeShr3k). Additional terms: NOTICE
 //! mac: what is far away comes from the whole picture, not from one of half the size (`WINMAC_AIR_FULL_PICTURE`; `0`: as the title does it).
 //!
-//! One program of the title lays the light of the air over the picture. Where the air is hot, or there is much of it, that program takes the
-//! pixels behind it from pictures of half the size (`crate::screen_effects`). On the console half of the picture is up to [`FULL`]. Here the
-//! picture is often rendered at that size or a smaller one, so half of it shows far less than the title's makers saw: from 1280x720 it is
-//! 640x360. So where half the picture is smaller than [`FULL`], the program finds a copy of the whole one in its place. The haze, the wobble
-//! and what they cover stay the title's.
+//! One program of the title lays the light of the air over the picture. The more air there is before a pixel, the more of that pixel it takes
+//! from a picture of half the size (`crate::screen_effects`). On the console half of the picture is up to [`FULL`]. Here the picture is often
+//! rendered at that size or a smaller one, so half of it shows far less than the title's makers saw: from 1280x720 it is 640x360. So where
+//! half the picture is smaller than [`FULL`], the program finds a copy of the whole one in its place. The haze, the wobble and what they
+//! cover stay the title's.
+//!
+//! The program has a second picture of half the size, without any filter ([`HALVES`]). That one stays: besides taking the wobble of hot air
+//! from it, the program reads it pixel by pixel, lays the same air over it and writes a picture of half the size for the passes behind it.
+//! With the whole picture in its place they would get its upper left quarter.
 //!
 //! No program is changed for it, and nothing is translated again. Around that one dispatch the GPU itself does this, in this order, with a
 //! barrier between the steps:
 //!
-//! 1. the picture is copied as it is right then, and the two entries of the program's table that name the pictures of half the size are kept;
-//! 2. both entries name the copy;
+//! 1. the picture is copied as it is right then, and the entry of the program's table that names the filtered picture of half the size is kept;
+//! 2. that entry names the copy;
 //! 3. the program runs;
-//! 4. both entries are what they were.
+//! 4. the entry is what it was.
 //!
-//! So nothing else that reads those entries ever finds the copy, and the copy is never older than the dispatch that reads it. Whatever does
+//! So nothing else that reads that entry ever finds the copy, and the copy is never older than the dispatch that reads it. Whatever does
 //! not fit (another format, sizes that are not a half, no memory) is left as the title does it, and the log says why, once. After an error
-//! of the graphics chip it stays off: a submission that was cut short may have ended between 2 and 4, and those entries are made again.
+//! of the graphics chip it stays off: a submission that was cut short may have ended between 2 and 4, and that entry is made again.
 
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex, OnceLock};
@@ -34,7 +38,8 @@ const LOG: &str = "winmac_gpu::metal::air_whole";
 /// The largest picture of half the size the title makes on the console.
 const FULL: [u32; 2] = [1280, 720];
 
-/// Where the program's table is (its root parameter), and at which dwords it names the picture it changes and the two of half the size.
+/// Where the program's table is (its root parameter), and at which dwords it names the picture it changes and the two of half the size: the
+/// filtered one, which the copy stands in for, and the one that stays.
 pub(crate) const TABLE: usize = 1;
 pub(crate) const PICTURE: u32 = 96;
 pub(crate) const HALVES: [u32; 2] = [24, 48];
@@ -93,7 +98,7 @@ pub(crate) fn on() -> bool {
     *ON.get_or_init(|| {
         let on = on_by(std::env::var("WINMAC_AIR_FULL_PICTURE").ok().as_deref());
         if !on {
-            tracing::info!(target: LOG, "WINMAC_AIR_FULL_PICTURE=0: haze and hot air take what is behind them from a picture of half the size, as the game does");
+            tracing::info!(target: LOG, "WINMAC_AIR_FULL_PICTURE=0: haze takes what is behind it from a picture of half the size, as the game does");
         }
         on
     })
@@ -102,7 +107,7 @@ pub(crate) fn on() -> bool {
 /// Bytes of an entry of the title's tables that say which texture it names, and where they are in it.
 const NAME: u64 = 8;
 const NAME_AT: u64 = 8;
-/// In the memory of ours that begins with the copy's own name: the names kept meanwhile, two for each of the last dispatches.
+/// In the memory of ours that begins with the copy's own name: the names kept meanwhile, one for each of the last dispatches.
 const KEPT_AT: u64 = 64;
 const PLACES: usize = 256;
 /// Bytes of that memory.
@@ -128,23 +133,21 @@ enum Step {
     Name(Place, Place),
 }
 
-/// Of the two smaller pictures of dispatch `turn`, whose entries are `slots` of a heap with `entry` bytes each: where their names are in the
-/// title's table, and where they are kept.
-fn names(slots: [u32; 2], entry: u64, turn: usize) -> [(Place, Place); 2] {
-    let kept = KEPT_AT + (turn % PLACES) as u64 * 2 * NAME;
-    std::array::from_fn(|i| (Place::Table(u64::from(slots[i]) * entry + NAME_AT), Place::Ours(kept + i as u64 * NAME)))
+/// Of the filtered picture of dispatch `turn`, whose entry is `slot` of a heap with `entry` bytes each: where its name is in the title's
+/// table, and where it is kept.
+fn names(slot: u32, entry: u64, turn: usize) -> (Place, Place) {
+    (Place::Table(u64::from(slot) * entry + NAME_AT), Place::Ours(KEPT_AT + (turn % PLACES) as u64 * NAME))
 }
 
 /// Steps 1 and 2.
-fn ahead([(a, a_kept), (b, b_kept)]: [(Place, Place); 2]) -> [Step; 8] {
+fn ahead((there, kept): (Place, Place)) -> [Step; 6] {
     use Step::{Barrier, Name, Picture};
-    let copy = Place::Ours(0);
-    [Barrier, Picture, Name(a, a_kept), Name(b, b_kept), Barrier, Name(copy, a), Name(copy, b), Barrier]
+    [Barrier, Picture, Name(there, kept), Barrier, Name(Place::Ours(0), there), Barrier]
 }
 
 /// Step 4.
-fn behind([(a, a_kept), (b, b_kept)]: [(Place, Place); 2]) -> [Step; 4] {
-    [Step::Barrier, Step::Name(a_kept, a), Step::Name(b_kept, b), Step::Barrier]
+fn behind((there, kept): (Place, Place)) -> [Step; 3] {
+    [Step::Barrier, Step::Name(kept, there), Step::Barrier]
 }
 
 /// The copy that is there now, and for which picture none could be made.
@@ -191,7 +194,7 @@ impl<W> State<W> {
             match self.whole {
                 Some(_) => tracing::info!(
                     target: LOG,
-                    "haze and hot air take what is behind them from the whole picture, {}x{}, not from {}x{} (WINMAC_AIR_FULL_PICTURE=0: as the game does)",
+                    "haze takes what is behind it from the whole picture, {}x{}, not from {}x{} (WINMAC_AIR_FULL_PICTURE=0: as the game does)",
                     of.1[0], of.1[1], halves[1].size[0], halves[1].size[1]
                 ),
                 None => said("there was no memory for the copy", picture, halves),
@@ -210,11 +213,9 @@ impl<W> State<W> {
         Some(std::mem::take(&mut self.last))
     }
 
-    fn remember(&mut self, heap: usize, slots: [u32; 2]) {
-        for slot in slots {
-            self.last.retain(|&s| s != (heap, slot));
-            self.last.push_back((heap, slot));
-        }
+    fn remember(&mut self, heap: usize, slot: u32) {
+        self.last.retain(|&s| s != (heap, slot));
+        self.last.push_back((heap, slot));
         while self.last.len() > REMEMBERED {
             self.last.pop_front();
         }
@@ -224,7 +225,7 @@ impl<W> State<W> {
 /// The program's table does not name three pictures where they were looked for: it is left as the title does it, which is said once.
 pub(crate) fn unknown() {
     static SAID: std::sync::Once = std::sync::Once::new();
-    SAID.call_once(|| tracing::warn!("haze and hot air stay as the game draws them: its pictures were not where they are looked for"));
+    SAID.call_once(|| tracing::warn!("haze stays as the game draws it: its pictures were not where they are looked for"));
 }
 
 /// Why it is left as the title does it, once for each reason.
@@ -233,7 +234,7 @@ fn said(why: &'static str, picture: Shown, halves: [Shown; 2]) {
     let mut said = SAID.lock().unwrap_or_else(|e| e.into_inner());
     if !said.contains(&why) {
         said.push(why);
-        tracing::warn!(?picture, ?halves, "haze and hot air stay as the game draws them: {why}");
+        tracing::warn!(?picture, ?halves, "haze stays as the game draws it: {why}");
     }
 }
 
@@ -324,14 +325,15 @@ mod tests {
     fn an_error_of_the_graphics_chip_ends_it_and_names_the_last_slots() {
         let mut s = State::<Of>::new();
         assert_eq!(s.stop(3), None, "errors before its first use do not count");
-        s.remember(1, [10, 12]);
-        s.remember(1, [10, 12]);
-        s.remember(2, [5, 6]);
+        s.remember(1, 10);
+        s.remember(1, 12);
+        s.remember(1, 10);
+        s.remember(2, 5);
         assert_eq!(s.stop(3), None);
-        assert_eq!(s.stop(4).map(Vec::from), Some(vec![(1, 10), (1, 12), (2, 5), (2, 6)]));
+        assert_eq!(s.stop(4).map(Vec::from), Some(vec![(1, 12), (1, 10), (2, 5)]));
         assert!(s.stopped && s.stop(5).is_none(), "once");
         for i in 0..1000 {
-            s.remember(3, [i, i + 1]);
+            s.remember(3, i);
         }
         assert_eq!(s.last.len(), REMEMBERED);
     }
@@ -404,6 +406,7 @@ mod tests {
         }
     }
 
+    /// The title's two entries, the filtered picture's and the other's, and the program's dispatch with the steps around it.
     #[test]
     fn the_program_finds_the_picture_of_now_and_the_table_is_the_titles_again() {
         let mut chip = Chip::default();
@@ -416,9 +419,11 @@ mod tests {
             for t in [Texture::Picture, Texture::Half(0), Texture::Half(1)] {
                 chip.shows.insert(t, picture as u32);
             }
-            let names = names(SLOTS, ENTRY, picture);
+            let names = names(SLOTS[0], ENTRY, picture);
             chip.run(&ahead(names));
-            assert_eq!(chip.look(), [(Texture::Copy, picture as u32); 2], "both entries show the copy, and it is no older than the picture");
+            let [filtered, other] = chip.look();
+            assert_eq!(filtered, (Texture::Copy, picture as u32), "the copy, and it is no older than the picture");
+            assert_eq!(other, (Texture::Half(1), picture as u32), "the program reads this one pixel by pixel too: with a larger one there it would write a quarter");
             chip.writes(Thing::Texture(Texture::Picture));
             chip.run(&behind(names));
             assert_eq!(chip.look(), [0, 1].map(|i| (Texture::Half(i), picture as u32)), "whatever looks next finds what the title put there");
@@ -428,9 +433,9 @@ mod tests {
 
     #[test]
     fn the_kept_names_have_places_of_their_own() {
-        let kept: BTreeSet<Place> = (0..PLACES).flat_map(|turn| names(SLOTS, ENTRY, turn).map(|n| n.1)).collect();
-        assert_eq!(kept.len(), PLACES * 2);
+        let kept: BTreeSet<Place> = (0..PLACES).map(|turn| names(SLOTS[0], ENTRY, turn).1).collect();
+        assert_eq!(kept.len(), PLACES);
         assert!(kept.iter().all(|k| matches!(k, Place::Ours(at) if *at >= NAME && at + NAME <= MEMORY as u64 && at % NAME == 0)));
-        assert_eq!(names(SLOTS, ENTRY, 0), names(SLOTS, ENTRY, PLACES));
+        assert_eq!(names(SLOTS[0], ENTRY, 0), names(SLOTS[0], ENTRY, PLACES));
     }
 }

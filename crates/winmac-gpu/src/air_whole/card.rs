@@ -45,13 +45,13 @@ impl Whole {
         Some(Whole { size, texture: made.handle, memory, turn: AtomicUsize::new(0) })
     }
 
-    /// Records what comes ahead of a program whose table is in `heap` and names the smaller pictures in `slots`. For the thread that records
+    /// Records what comes ahead of a program whose table is in `heap` and names the filtered picture in `slot`. For the thread that records
     /// the list: it keeps what it names for as long as it lives.
-    pub(crate) fn record(self: Arc<Self>, s: &mut Stream, picture: Handle, heap: Handle, slots: [u32; 2]) -> Back {
+    pub(crate) fn record(self: Arc<Self>, s: &mut Stream, picture: Handle, heap: Handle, slot: u32) -> Back {
         for handle in [self.texture, self.memory.handle(), heap] {
             pin(handle);
         }
-        let names = names(slots, ENTRY_BYTES, self.turn.fetch_add(1, Ordering::Relaxed));
+        let names = names(slot, ENTRY_BYTES, self.turn.fetch_add(1, Ordering::Relaxed));
         self.steps(s, picture, heap, &ahead(names));
         Back { whole: self, picture, heap, names }
     }
@@ -84,7 +84,7 @@ pub(crate) struct Back {
     whole: Arc<Whole>,
     picture: Handle,
     heap: Handle,
-    names: [(Place, Place); 2],
+    names: (Place, Place),
 }
 
 impl Back {
@@ -95,18 +95,18 @@ impl Back {
 
 static STATE: Mutex<State<Whole>> = Mutex::new(State::new());
 
-/// The copy for a program that finds `picture` and `halves` in its table, the halves in the slots `slots` of the heap at `heap`; none: it
+/// The copy for a program that finds `picture` and `halves` in its table, the filtered one in slot `slot` of the heap at `heap`; none: it
 /// runs as the title has it. `errors`: how many the graphics chip has had.
-pub(crate) fn whole(errors: u64, picture: Shown, halves: [Shown; 2], heap: usize, slots: [u32; 2]) -> Option<Arc<Whole>> {
+pub(crate) fn whole(errors: u64, picture: Shown, halves: [Shown; 2], heap: usize, slot: u32) -> Option<Arc<Whole>> {
     let mut state = STATE.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(slots) = state.stop(errors) {
-        tracing::warn!("after an error of the graphics chip haze and hot air are drawn as the game draws them, until the next start");
+        tracing::warn!("after an error of the graphics chip haze is drawn as the game draws it, until the next start");
         make_again(&Vec::from(slots));
     }
     if state.stopped {
         return None;
     }
     let whole = state.whole(picture, halves, Whole::new)?;
-    state.remember(heap, slots);
+    state.remember(heap, slot);
     Some(whole)
 }

@@ -13,7 +13,7 @@
 //! - Distance blur: a dispatch writes a picture of how much the air between the eye and each pixel scatters its light. The same later program
 //!   takes the softer pictures by it.
 //!
-//! Where the last two are there, `crate::air_whole` gives that later program the whole picture in place of the half ones.
+//! For the last one `crate::air_whole` gives that later program the whole picture in place of the first of these softer ones.
 //!
 //! That later program also lays the light of the air over the picture, so it runs as always, and finds the pictures of the last two empty.
 //! Then nothing flickers or softens, and it leaves out the costly part on its own.
@@ -207,7 +207,7 @@ pub(crate) fn presented() {
             tracing::warn!("{}=0 changes nothing: this version of the game has other programs for {}", e.name(), e.words());
         }
         if found & LAYS == 0 && crate::air_whole::on() {
-            tracing::warn!("haze and hot air stay as the game draws them: this version of the game has another program for them");
+            tracing::warn!("haze stays as the game draws it: this version of the game has another program for it");
         }
     }
 }

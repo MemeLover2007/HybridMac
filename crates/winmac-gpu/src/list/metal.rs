@@ -5812,7 +5812,7 @@ impl Recording {
     }
 
     /// Right before a dispatch is recorded: if it lays the light of the air over the picture, it finds the whole picture in place of the
-    /// ones of half the size ([`crate::air_whole`]), until what this gives is recorded behind it.
+    /// filtered one of half the size ([`crate::air_whole`]), until what this gives is recorded behind it.
     #[inline]
     fn air_whole(&mut self) -> Option<crate::air_whole::Back> {
         if crate::pipeline::screen_part(self.pipeline as This) != crate::screen_effects::Part::Lays {
@@ -5862,17 +5862,17 @@ impl Recording {
             Some((resource, t, shown))
         };
         let found = || {
-            let [(a, first), (b, second)] = [slot(HALVES[0])?, slot(HALVES[1])?];
-            Some((look(slot(PICTURE)?.0, true)?, [look(a, false)?.2, look(b, false)?.2], [first, second]))
+            let [(a, filtered), (b, _)] = [slot(HALVES[0])?, slot(HALVES[1])?];
+            Some((look(slot(PICTURE)?.0, true)?, [look(a, false)?.2, look(b, false)?.2], filtered))
         };
-        let Some(((resource, t, picture), halves, slots)) = found() else {
+        let Some(((resource, t, picture), halves, filtered)) = found() else {
             crate::air_whole::unknown();
             return None;
         };
-        let whole = crate::air_whole::whole(m.errors(), picture, halves, std::ptr::from_ref(heap) as usize, slots)?;
+        let whole = crate::air_whole::whole(m.errors(), picture, halves, std::ptr::from_ref(heap) as usize, filtered)?;
         self.flush_clears_for(resource);
         self.end_pass();
-        let back = whole.record(&mut self.current.stream, t.handle, heap.handle(), slots);
+        let back = whole.record(&mut self.current.stream, t.handle, heap.handle(), filtered);
         self.current.keep.push(t);
         Some(back)
     }

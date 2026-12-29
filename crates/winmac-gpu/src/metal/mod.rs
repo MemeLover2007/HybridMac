@@ -1038,7 +1038,7 @@ impl Metal {
             p.rt_diag_err_seen = errs;
             rt::note_frame_gpu_telemetry(frame, delta_gpu_ns, new_err);
         }
-        // `WINMAC_METAL_RT`: its counters' line, once a second.
+        // `WINMAC_METAL_RT`: what it needs at each present.
         rt::tick();
         // `WINMAC_HEAP_PROFILE`: its lines, every ten seconds.
         crate::heapprof::tick();
@@ -1138,6 +1138,8 @@ impl Metal {
         if args.ok != 0 {
             p.size = (args.width, args.height);
         }
+        // `WINMAC_METAL_RT`: its counters' lines, every ten seconds. Behind the present, so that writing them holds no picture back.
+        rt::lines();
         let elapsed = now - since;
         if elapsed >= REPORT {
             let frames = p.frames.max(1) as f64;

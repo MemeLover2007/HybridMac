@@ -407,6 +407,18 @@ class Meldungen(Basis):
         self.assertNotIn('old-window', [p['id'] for p in self.popups(update.HALB)])
         self.assertEqual(self.popups()[0]['id'], 'old-window')
 
+    def test_nach_einem_haenger_der_karte(self):
+        """Dann steht im Fenster, dass dieser Mac neu starten soll. Weder das alte noch das neue legt etwas darueber"""
+        self.legen('b'*12)
+        self.assertEqual(self.popups()[0]['id'], 'old-window')
+        wechsel.wache.merken(self.orte, 'lauf', 'Grund', False)
+        self.assertEqual(self.popups(), [])
+        os.environ['WINMAC_HYBRID_WINDOW'] = self.neu
+        lauf.schreiben(wechsel.merker(self.orte), dict(source=self.neu, at=1))
+        self.assertEqual(self.popups(), [])
+        wechsel.wache.merkdatei(self.orte).unlink()
+        self.assertEqual(self.popups()[0]['id'], 'updated')
+
     def test_ein_zettel_von_frueher(self):
         """"Go back" zu einer Version, die ihn nicht kannte, und von dort von Hand wieder nach vorn: Er nennt noch jene, und zu ihr ginge es sonst nie wieder. Einem Fenster, das nicht
         passt, bleibt er: Er schuetzt vor der Schleife"""

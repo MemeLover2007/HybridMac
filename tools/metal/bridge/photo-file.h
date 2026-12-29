@@ -27,7 +27,7 @@
 // What became of a photo; crates/winmac-gpu/src/photo.rs has the same numbers.
 enum { PH_GOOD, PH_NO_PICTURE, PH_NOT_ALLOWED, PH_DISK_FULL, PH_BROKEN };
 enum { PH_SOON = 400, PH_LONGEST = 1500, PH_TOO_LATE = 10000 };     // ms
-enum { PH_LEAST_ROOM = 100 << 20 };                                 // bytes free on the disk; a picture of 4K has 32 MB before it is packed
+enum { PH_LEAST_ROOM = 100 << 20, PH_AT_ONCE = 2 };                 // bytes free on the disk; so many are packed while the next is taken. One of 4K has 32 MB until then
 
 struct ph_file {
     char folder[PATH_MAX], name[96];    // `name`: as the title hears it, and as Finder shows it
@@ -198,10 +198,11 @@ static int ph_take(char *name, size_t size)
     snprintf(name, size, "%s", f->name);
     pthread_mutex_lock(&ph.lock);
     if (ph.state == PH_ASKED && ph.left) { ph_drop(ph.file); ph_over(PH_NO_PICTURE); }
-    while (ph.state != PH_IDLE && ph_wait(asked + PH_LONGEST * 1000000ull)) {}
-    if (ph.state != PH_IDLE) {
+    while ((ph.state != PH_IDLE || ph.writing > PH_AT_ONCE) && ph_wait(asked + PH_LONGEST * 1000000ull)) {}
+    if (ph.state != PH_IDLE || ph.writing > PH_AT_ONCE) {
         pthread_mutex_unlock(&ph.lock);
         ph_drop(f);
+        fprintf(stderr, "winmac_metal: photo: none taken, the ones before it are not written yet\n");
         return PH_BROKEN;
     }
     const unsigned mine = ++ph.number;

@@ -163,6 +163,12 @@ int main(int n, char **words)
     ph.file->asked -= (PH_TOO_LATE + 1) * 1000000ull;
     assert(!ph_begin() && !atomic_load(&ph_wanted) && ph_ended(1) == PH_NO_PICTURE && count() == 2);
 
+    // Whoever presses the button again and again waits for the files, so that their pictures do not fill the memory.
+    ph.writing = PH_AT_ONCE + 1;
+    s = (struct shows){ .how = NEVER };
+    assert(take(&s, name, &ms) == PH_BROKEN && ms >= PH_LONGEST && ms < PH_LONGEST + 300 && count() == 2);
+    ph.writing = 0;
+
     // The graphics chip fails, or it does not come to it: the title hears so, soon enough, and nothing is left behind.
     to("Bad");
     s = (struct shows){ .how = FAILS };
@@ -211,5 +217,5 @@ int main(int n, char **words)
 C
 "$tmp/check" "$tmp" 2> "$tmp/said" || { cat "$tmp/said"; exit 1; }
 # The lines the starter counts (tools/starter/kern/nachher.py), and none of them says where on this Mac a photo is.
-[ "$(grep -c '^winmac_metal: photo: saved, 5x3, ' "$tmp/said")" = 9 ] || { cat "$tmp/said"; exit 1; }
+[ "$(grep -c '^winmac_metal: photo: saved, 5x3, ' "$tmp/said")" = 8 ] || { cat "$tmp/said"; exit 1; }
 if grep "$tmp" "$tmp/said"; then exit 1; fi

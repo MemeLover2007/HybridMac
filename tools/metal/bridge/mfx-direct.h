@@ -13,9 +13,10 @@
 // loose again, and the picture stood for four seconds. And after an order with the scaler in it that was lost, or never handed over, the next one would wait for a word that nobody says.
 //
 // One wait of that kind is left, and it cannot be taken out from here. The network in the middle of the scaler runs on the Neural Engine: the picture's order tells it to begin and then waits on the GPU until it
-// has said that it is done, in every picture and on every chip (read in macOS 27.2; every run of mfx-direct-chip.sh asked for the Neural Engine). If that word stays away, a queue of Metal 4 goes on after four
-// seconds, and nobody reports an error. And an order that is lost ahead of the network never tells it to begin, so what the next picture asks of the Neural Engine may wait behind that. I have not seen either
-// happen. Should it, this way ends: with the first order that took two seconds (mfx_direct_stood), and with an M1 to M4 with the first one that was lost (mfx_direct_most).
+// has said that it is done, in every picture and on every chip (read in macOS 27.2; every run of mfx-direct-chip.sh asked for the Neural Engine). I have not seen that word stay away. If it does: between two
+// orders a queue of Metal 4 waits 4.0 s for an event that never comes and then goes on, and nobody reports an error (measured on an M5 Pro). And an order that is lost ahead of the network never tells it to
+// begin, so what the next picture asks of the Neural Engine may wait behind that. Should it be so, this way ends: with the first order that took two seconds (mfx_direct_stood), and with an M1 to M4 with the
+// first one that was lost (mfx_direct_most).
 //
 // An M1 to M4 has never run it, so there the scaler works as before until somebody asks for this way ("Experimental faster MetalFX" in the window). The starter sets that for each chip (KARTE in
 // tools/starter/kern/umgebung.py), and without the starter the bridge does the same by itself.

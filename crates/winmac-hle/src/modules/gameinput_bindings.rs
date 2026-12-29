@@ -15,7 +15,9 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, SystemTime};
 
-use super::{Keymap, KeyState, LEFT_SHOULDER, PadState, RIGHT_SHOULDER, RIGHT_STICK, fallback_with, lock, us_key};
+use super::{KeyState, LEFT_SHOULDER, PadState, RIGHT_SHOULDER, RIGHT_STICK, lock, us_key};
+#[cfg(test)]
+use super::{Keymap, fallback_with};
 
 /// What a player can put on other keys: its name in the file, what it says in the window, and its keys as the tables have
 /// them. `foot.`: with the walking keys, `car.`: with the driving keys, `both.`: with either, and so in the title's menus
@@ -608,7 +610,7 @@ mod tests {
             if state.own.on() {
                 state.own.hold(held(keys, &[], &mouse, sides));
             }
-            let mouse = state.mouse_on_pad(mouse, self.now, true);
+            let mouse = if state.on_map { mouse } else { state.mouse_on_pad(mouse, self.now, true) };
             let pad = state.keyboard_pad_as(keys, &[], self.now, Some(self.classic));
             super::super::merge_pad(pad, mouse)
         }
@@ -906,10 +908,12 @@ mod tests {
     /// On the title's map the walking keys move the crosshair, whichever keys they are, also where the driving keys are on.
     #[test]
     fn on_the_map_the_walking_keys_count() {
-        let mut desk = Desk::new("foot.forward=T\ncar.gas=T").driving(true);
+        let mut desk = Desk::new("foot.forward=T\ncar.gas=T\nfoot.jump=N\ncar.out=N").driving(true);
         assert_eq!((desk.does("T").left_y, desk.does("T").right_trigger), (0.0, 1.0));
         desk.hub.state().on_map = true;
         assert_eq!((desk.does("T").left_y, desk.does("T").right_trigger), (1.0, 0.0));
+        // And the key for getting out is the one that it is on foot.
+        assert_eq!((desk.does("N").buttons, desk.drives()), (A, true));
     }
 
     #[test]
@@ -1006,25 +1010,42 @@ mod tests {
 
     /// The whole way with the PC layout, in a process of its own because the environment is read once: from the file to the
     /// pad, and a change while it runs.
-    fn on_its_own(test: &str, text: &str) {
+    fn on_its_own(test: &str, text: &str, mouse: &str) {
         let folder = tempfile::tempdir().unwrap();
         let path = folder.path().join("keys.txt");
         std::fs::write(&path, text).unwrap();
         let mut run = std::process::Command::new(std::env::current_exe().unwrap());
         run.args(["--exact", "--ignored", "--test-threads=1", &format!("modules::gameinput::bindings::tests::{test}")]);
-        let run = run.env("WINMAC_KEYMAP", "pc").env("WINMAC_KEY_BINDINGS", &path).output().unwrap();
+        let run = run.env("WINMAC_KEYMAP", "pc").env("WINMAC_KEY_BINDINGS", &path).env("WINMAC_MOUSE_PAD", mouse).output().unwrap();
         let said = String::from_utf8_lossy(&run.stdout);
         assert!(run.status.success() && said.contains("1 passed"), "{said}");
     }
 
     #[test]
     fn a_file_reaches_the_pad() {
-        on_its_own("with_the_environment_of_the_launcher", "foot.jump=Mouse4,X\n");
+        on_its_own("with_the_environment_of_the_launcher", "foot.jump=Mouse4,X\n", "1");
     }
 
     #[test]
     fn a_file_with_nothing_in_it_says_nothing_until_it_has_keys() {
-        on_its_own("with_an_empty_file", "");
+        on_its_own("with_an_empty_file", "", "1");
+    }
+
+    #[test]
+    fn where_the_mouse_does_not_play_no_place_names_it() {
+        on_its_own("with_the_pointer", "foot.jump=Mouse4,N\n", "pointer");
+    }
+
+    #[test]
+    #[ignore = "where_the_mouse_does_not_play_no_place_names_it runs it"]
+    fn with_the_pointer() {
+        use super::super::{button_keys, prompt_keys};
+        for (keys, first) in [(button_keys(), ("A", "N, Return")), (prompt_keys(), ("a", "N"))] {
+            assert_eq!((keys[0].0, keys[0].1.as_str()), first);
+            assert!(!keys.iter().any(|k| k.1.to_lowercase().contains("mouse")), "{keys:?}");
+        }
+        written("");
+        assert!(!button_keys().iter().any(|k| k.1.contains("mouse")));
     }
 
     /// The keys held, and the buttons at the side of the mouse.

@@ -438,6 +438,7 @@ mod tests {
         ]);
         let run = |text| with(text, false, true, US, |own| own.of_buttons(false, String::new())).into_iter().find(|k| k.0 == "LS").unwrap().1;
         assert_eq!([run("foot.jump=X"), run("foot.run=LeftShift"), run("foot.run=B,RightShift")], ["Shift", "Left Shift", "B, right Shift"]);
+        assert_eq!(run("foot.run=LeftShift,RightControl,PageDown,Insert"), "Left Shift, +3");
         // With the mouse only: what shoots from a car is on the shoulder button, and the left mouse button is.
         assert_eq!(with("car.shoot=Mouse5", false, true, US, |own| own.for_guide(true)), "Space\tC\tR\tF\tTab\tM5\tS\tW");
         // The notices only have the letters of English.

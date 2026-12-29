@@ -72,7 +72,8 @@ number of graphics cores (`cores_from`, `cores_to`; a Mac that does not tell the
 
 Where FSR 4 is missing and Setup can get it, the recommendation says which profile it would be then and which button gets it. `earlier` holds what was recommended
 until 29 December 2026, where that changed. Whoever still has exactly these settings is asked once whether HybridMac should use the new ones; nobody's settings
-change by themselves, and somebody with own settings, or with a good session or a benchmark that already ran with one of the new ones, is not asked.
+change by themselves, and somebody with own settings, or with a good session or a benchmark that already ran with one of the new ones, is not asked. Neither is
+somebody who chose another upscaler in the F10 menu of the game, has not played yet, or has just chosen these settings in the window.
 
 A setting that this Mac cannot do is grey, with the reason. So is one that an older `winmac.exe` does not know, after going back to the version before, and a size that does not go with the
 output you chose. Series S has the same sizes as Series X, and 4K needs 24 GB of memory with both. Without title notes, yours or the ones Setup makes,

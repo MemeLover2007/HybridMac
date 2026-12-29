@@ -12,7 +12,7 @@ import sys
 from pathlib import Path
 
 from . import messlauf, optionen as o, original
-from .orte import ALT_REDSTONE, DURCHGEFALLEN_REDSTONE, HOLEN, NOTIZEN, OHNE_LAUFZEIT, OHNE_REDSTONE, redstone_stand
+from .orte import ALT_REDSTONE, DURCHGEFALLEN_REDSTONE, HOLEN, NOTIZEN, OHNE_GROESSE_REDSTONE, OHNE_LAUFZEIT, OHNE_REDSTONE, redstone_groessen, redstone_stand
 from .profile import neu_und_ungeprueft
 
 REPO = Path(__file__).resolve().parents[3]

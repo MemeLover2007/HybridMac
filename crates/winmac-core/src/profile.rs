@@ -86,6 +86,7 @@ pub const SECTIONS: &[&str] = &[
     "pager",
     "probe_guard",
     "prompts",
+    "prompts_live",
     "rain_fix",
     "range_fix",
     "resolution",

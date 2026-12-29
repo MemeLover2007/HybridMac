@@ -36,11 +36,13 @@ QUELLEN = (('apps/winmac/src/title_fixes.rs', 9451, '81638b062e7b1f2781b580d0d0c
            ('apps/winmac/src/run.rs', 63115, 'ecb2b054cdd84ac4a57aeba0420184dd69f4e09253971a7ce382c38a6177918a'),
            ('crates/winmac-game/src/prompts.rs', 98436, '9d5caf8558c28dc682c3b69a4f82f6054cf3cb2992eaef7057873d5de496f074'),
            ('crates/winmac-hle/src/modules/title_controls.rs', 35225, 'c4761eef5d7e050a6b0650c31e4da5c26cecab5d686032215861db3283450812'))
-ERGEBNIS = '9045c399cd9d3d7341e6861a35db2919b3870864baad5b690e63bb214850d0d1'
+ERGEBNIS = '28e9ba9385987f62461e762d6cd16229f6d7eedf0ab8c5660d09f444b1378b06'
 BAU = HIER.parents[1]/'apps/winmac/src/hooks.rs'                      # hier nennt unser Programm die eine Fassung des Spiels, fuer die seine Eingriffe gemacht sind
 # Die Knoepfe, fuer die unser Programm ein eigenes Bild hat: wie das Original sie nennt, und wie sie in der Notiz heissen (winmac-game, prompts/mod.rs, from_word)
-KNOEPFE = dict(A='a', B='b', X='x', Y='y', LeftShoulder='lb', RightShoulder='rb', LeftTrigger='lt', RightTrigger='rt', LeftStick='ls', RightStick='rs', View='view', Menu='menu',
-               Up='up', Down='down', Left='left', Right='right')
+KNOEPFE = dict(A='a', B='b', X='x', Y='y', LeftShoulder='lb', RightShoulder='rb', LeftTrigger='lt', RightTrigger='rt', LeftStick='ls', RightStick='rs', View='view', Menu='menu')
+# Das Steuerkreuz, jede Richtung fuer sich. Es steht in einem eigenen Abschnitt: Ein Programm von vor dem 29.12.2026 kennt diese Woerter nicht. In [prompts] kosteten sie dort nach "Go back" alle
+# Knopfsymbole, einen Abschnitt, den es nicht kennt, uebergeht es
+RICHTUNGEN = dict(Up='up', Down='down', Left='left', Right='right')
 SPRUNG = 5                                                            # so viele Byte braucht unser Programm am Anfang einer Funktion (profile.rs, ENTRY_MIN)
 
 
@@ -126,21 +128,22 @@ def kamera(stellen, ansicht):
 
 def symbole(lauf, liste):
     """Wie die Oberflaeche des Spiels ihre Knopfsymbole findet: (Ort des Zeigers auf die Funktion, die sagt, wo ein Film liegt, Ort der Funktion, die einem
-    Text der Oberflaeche einen Inhalt gibt, {Nummer eines Symbols: Knopf}, Ort und erste Befehle der Funktion, die eine Klasse nach ihrem Namen sucht). Was
-    mehrere Knoepfe zeigt oder einen Stick, der bewegt wird, heisst other und bleibt, wie es ist."""
+    Text der Oberflaeche einen Inhalt gibt, {Nummer eines Symbols: Knopf}, Ort und erste Befehle der Funktion, die eine Klasse nach ihrem Namen sucht, {Nummer:
+    Richtung des Steuerkreuzes}). Was kein Knopf allein ist, heisst bei den Knoepfen other und bleibt, wie es ist, auch eine Richtung."""
     funde = re.findall(r'\bHookOffsets\s*\{\s*movie_address_builder:\s*(?:\w+::)*PointerOffset\((\w+)\),\s*string_assign:\s*(?:\w+::)*CodeOffset\((\w+)\),'
                        r'\s*class_lookup:\s*(?:\w+::)*CodeOffset\((\w+)\),\s*class_lookup_entry:\s*&\[([^\]]*)\],', ohne_bemerkungen(lauf))
     if len(funde) != 1:
         raise Fehler('the place of the button symbols: found %d times, not once' % len(funde))
     block = re.findall(r'\bconst ICONS: &\[\(u32, &\[PadControl\]\)\] = \{(.*?)\n\};', ohne_bemerkungen(liste), re.S)
     zeilen = re.findall(r'\(\s*([0-9]+),\s*(?:&\[([^\]]*)\]|[A-Z]+)\s*\)', block[0]) if len(block) == 1 else []
-    aus = {int(nummer): KNOEPFE.get(re.sub(r'^\s*C::|[\s,]+$', '', knoepfe), 'other') for nummer, knoepfe in zeilen}
-    if len(aus) != len(zeilen) or max(aus, default=256) > 255 or sorted(w for w in aus.values() if w != 'other') != sorted(KNOEPFE.values()):
+    je = {int(nummer): re.sub(r'^\s*C::|[\s,]+$', '', knoepfe) for nummer, knoepfe in zeilen}
+    aus, wege = {nummer: KNOEPFE.get(k, 'other') for nummer, k in sorted(je.items())}, {nummer: RICHTUNGEN[k] for nummer, k in sorted(je.items()) if k in RICHTUNGEN}
+    if len(je) != len(zeilen) or max(je, default=256) > 255 or sorted(w for w in aus.values() if w != 'other') != sorted(KNOEPFE.values()) or sorted(wege.values()) != sorted(RICHTUNGEN.values()):
         raise Fehler('the list of the button symbols is not in the form this program knows')
     suche = zahlen(funde[0][3], 'class_lookup', funde[0][3].count('0x'))
     if not SPRUNG <= len(suche) <= 19 or not re.fullmatch(rb'(?:\x41?[\x50-\x57])+(?:\x48\x83\xec.)?', bytes(suche), re.S):   # ganze Befehle: Register beiseite, dann Platz
         raise Fehler('class_lookup: the function begins with an instruction this program does not know')
-    return ort(funde[0][0], 'movie_address_builder'), ort(funde[0][1], 'string_assign'), dict(sorted(aus.items())), ort(funde[0][2], 'class_lookup'), suche
+    return ort(funde[0][0], 'movie_address_builder'), ort(funde[0][1], 'string_assign'), aus, ort(funde[0][2], 'class_lookup'), suche, wege
 
 
 # Der Weg vom Spieler zu dem Sitz am Steuer: (Funktion der Datei, was darin steht, ohne Leerzeichen, und wie die Zahlen darin hier heissen). Steht statt einer
@@ -270,7 +273,7 @@ def umwandeln(korrekturen, skalierer, start, stellen, ansicht, lauf, liste, tast
     ort_merkmal, bit = merkmal(rva, code)
     if laenge > len(code):
         raise Fehler('picker: too short')
-    film, zuweisen, bilder, suche, suche_anfang = symbole(lauf, liste)
+    film, zuweisen, bilder, suche, suche_anfang, wege = symbole(lauf, liste)
     waehlt, waehlt_anfang, waehlt_abstaende, zustand, nummer_bei, nummer = kamera(stellen, ansicht)
     # Die Namen, unter denen WINMAC_UPSCALER im Original eine Wahl erzwingt: "own" ist der eigene Skalierer des Spiels, "fsr" der Weg ueber FidelityFX
     wahl = {name: int(z) for namen, z in re.findall(r'((?:"\w+"\s*\|\s*)*"\w+")\s*=>\s*Ok\((\d+)\)', s) for name in re.findall(r'\w+', namen)}
@@ -331,7 +334,10 @@ number = %(nummer)d
 address = "movie_address"
 assign = "assign_text"
 icons = { %(bilder)s }
+
+[prompts_live]
 search = { rva = 0x%(suche)x, bytes = %(suche_anfang)s }
+ways = { %(wege)s }
 
 %(sitz)s
 [compute]
@@ -341,7 +347,8 @@ barrier_after = [%(schranken)s]
            merkmal=ort_merkmal, knoten=stelle('FREE_NODE_HEAD', 'u32'), alt=folge('FREE_NODE_OLD', 9), neu=folge('FREE_NODE_NEW', 9),
            lesungen=', '.join('{ rva = 0x%x, bytes = %s }' % (ort(str(lesungen[i]), 'RAIN_READS'), kette(zahlen(str(lesungen[i+1:i+6]), 'RAIN_READS', 5))) for i in (0, 6)),
            waehlt=waehlt, waehlt_anfang=kette(waehlt_anfang), waehlt_abstaende=waehlt_abstaende, zustand=zustand, nummer_bei=nummer_bei, nummer=nummer,
-           film=film, zuweisen=zuweisen, suche=suche, suche_anfang=kette(suche_anfang), bilder=', '.join('%d = "%s"' % x for x in bilder.items()), sitz=sitzplatz(tasten),
+           film=film, zuweisen=zuweisen, suche=suche, suche_anfang=kette(suche_anfang), bilder=', '.join('%d = "%s"' % x for x in bilder.items()),
+           wege=', '.join('%d = "%s"' % x for x in wege.items()), sitz=sitzplatz(tasten),
            bereich=zahlen(wert('RANGE_AT', 'usize'), 'RANGE_AT', 1, 0xffff)[0], bit=bit, von=wahl['own'], nach=wahl['fsr'])
 
 

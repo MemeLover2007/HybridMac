@@ -683,23 +683,26 @@ pub fn install(base: usize, info: &winmac_pe::ImageInfo) {
     let dump_only = dump.is_some() && set("WINMAC_PAD_SETTINGS").is_none();
     let live = set("WINMAC_PROMPTS_LIVE");
     let always = live.as_deref() == Some("1");
-    let asks = live.as_deref() != Some("0") && t.search.is_some_and(|(rva, bytes)| {
-        // SAFETY: a function of the title, compared with the profile's bytes before anything is written; no thread of the title
-        // runs yet, and until `WAY` is there every question goes on untouched.
-        code(rva) && code(rva + bytes.len()) && match unsafe { winmac_loader::detour(base + rva, &bytes, &[], class_search as *const () as usize, &SEARCH) } {
-            Ok(()) => true,
-            Err(why) => {
-                println!("prompts        the symbols only change when the game loads them again: {why}");
-                false
+    let asks = live.as_deref() != Some("0") && {
+        let placed = t.search.and_then(|(rva, bytes)| {
+            if !code(rva) || !code(rva + bytes.len()) {
+                return Err("[prompts_live]: the function is not in the title".to_owned());
             }
+            // SAFETY: a function of the title, compared with the profile's bytes before anything is written; no thread of the
+            // title runs yet, and until `WAY` is there every question goes on untouched.
+            unsafe { winmac_loader::detour(base + rva, &bytes, &[], class_search as *const () as usize, &SEARCH) }.map_err(|why| why.to_string())
+        });
+        if let Err(why) = &placed {
+            println!("prompts        the symbols only change when the game loads them again: {why}");
         }
-    });
+        placed.is_ok()
+    };
     if WAY.set(Way { address, assign, icons: t.icons, wish, input, edition, asks, always, signs: signs(), dump }).is_err() {
         return;
     }
     if asks {
-        // All the drawings, long before anybody can need them.
-        std::thread::spawn(winmac_game::prompts::prepare);
+        // All the drawings, long before anybody can need them. Without a thread whoever needs them first makes them.
+        let _ = std::thread::Builder::new().name("button symbols".into()).spawn(winmac_game::prompts::prepare);
     }
     let ours = movie_address as *const () as usize;
     // SAFETY: the pointer's own eight bytes, which nobody reads yet.

@@ -124,7 +124,7 @@ const ICONS: &[(u32, &[PadControl])] = {
     ]
 };
 const FEWEST_ICONS: usize = 2;
-''' % '\n'.join('        (%d, &[C::%s]),' % (60-i, k) for i, k in enumerate(n.KNOEPFE))
+''' % '\n'.join('        (%d, &[C::%s]),' % x for x in [*((60-i, k) for i, k in enumerate(n.KNOEPFE)), *((44-i, k) for i, k in enumerate(n.RICHTUNGEN))])
 # Nur die Stellen, die der Leser sucht, mit anderen Zahlen. Rechnen kann damit niemand
 TASTEN = '''//! Made up for a test.
 mod image {
@@ -259,8 +259,11 @@ number = 7
 [prompts]
 address = "movie_address"
 assign = "assign_text"
-icons = { 1 = "other", 2 = "other", 3 = "other", 45 = "right", 46 = "left", 47 = "down", 48 = "up", 49 = "menu", 50 = "view", 51 = "rs", 52 = "ls", 53 = "rt", 54 = "lt", 55 = "rb", 56 = "lb", 57 = "y", 58 = "x", 59 = "b", 60 = "a" }
+icons = { 1 = "other", 2 = "other", 3 = "other", 41 = "other", 42 = "other", 43 = "other", 44 = "other", 49 = "menu", 50 = "view", 51 = "rs", 52 = "ls", 53 = "rt", 54 = "lt", 55 = "rb", 56 = "lb", 57 = "y", 58 = "x", 59 = "b", 60 = "a" }
+
+[prompts_live]
 search = { rva = 0x22000, bytes = [0x51, 0x52, 0x53, 0x54, 0x55] }
+ways = { 41 = "right", 42 = "left", 43 = "down", 44 = "up" }
 
 [seat]
 map = { rva = 0x24000, bytes = [0x41, 0x55, 0x53, 0x56, 0x57, 0x55, 0x41, 0x54] }
@@ -302,7 +305,7 @@ class Umwandeln(unittest.TestCase):
         """Die Werkstatt laesst diese Notiz weg (shader-werkstatt/kern.py). Das gilt nur, solange nichts darin einen Shader betrifft: also nie [shaders] oder
         [console_sync], und aus [compute] nur barrier_after. Damit setzt unser Programm beim Spielen eine Schranke mehr (pipeline/metal.rs, ordered_after)."""
         t = n.umwandeln(*DATEIEN, BLAKE3)
-        self.assertEqual(re.findall(r'(?m)^\[(\w+)', t), ['image', 'functions', 'globals', 'patches', 'range_fix', 'rain_fix', 'series_x_temporal', 'first_person', 'prompts', 'seat', 'compute'])
+        self.assertEqual(re.findall(r'(?m)^\[(\w+)', t), ['image', 'functions', 'globals', 'patches', 'range_fix', 'rain_fix', 'series_x_temporal', 'first_person', 'prompts', 'prompts_live', 'seat', 'compute'])
         self.assertEqual(re.findall(r'(?m)^(\w+) = ', t.split('[compute]')[1]), ['barrier_after'])
 
     def test_schranken_aus_dem_startskript(self):
@@ -353,8 +356,8 @@ class Umwandeln(unittest.TestCase):
                 n.kamera(STELLEN, falsch)
 
     def test_die_knopfsymbole(self):
-        """Sechzehn Knoepfe, jeder einmal. Fehlt einer oder steht die Liste anders da, gibt es keine Notiz"""
-        self.assertEqual((n.symbole(LAUF, LISTE)[:2], n.symbole(LAUF, LISTE)[3:]), ((0x20008, 0x21000), (0x22000, [0x51, 0x52, 0x53, 0x54, 0x55])))
+        """Zwoelf Knoepfe und die vier Richtungen, jeder einmal. Fehlt einer oder steht die Liste anders da, gibt es keine Notiz"""
+        self.assertEqual((n.symbole(LAUF, LISTE)[:2], n.symbole(LAUF, LISTE)[3:5]), ((0x20008, 0x21000), (0x22000, [0x51, 0x52, 0x53, 0x54, 0x55])))
         self.assertEqual(n.symbole(LAUF.replace('0x54, 0x55]', '0x41, 0x54, 0x48, 0x83, 0xec, 0x20]'), LISTE)[4][3:], [0x41, 0x54, 0x48, 0x83, 0xec, 0x20])
         for alt, neu, satz in (('let offsets = prompts::HookOffsets', 'let offsets = prompts::Places', 'found 0 times'), ('fn run() {\n', 'fn run() {\n'+LAUF, 'found 2 times'),
                                ('0x2_0008', '0x2', 'movie_address_builder: not 1'), ('0x2_1000', '0x80000000', 'string_assign: not 1'), ('string_assign', 'string_give', 'found 0 times'),
@@ -363,12 +366,21 @@ class Umwandeln(unittest.TestCase):
             with self.subTest(neu=neu), self.assertRaisesRegex(n.Fehler, satz):
                 self.assertNotEqual(LAUF.replace(alt, neu), LAUF)
                 n.symbole(LAUF.replace(alt, neu), LISTE)
-        for alt, neu in (('const ICONS', 'const SIGNS'), ('C::View]', 'C::Views]'), ('(60,', '(59,'), ('(60,', '(256,'), ('C::B]', 'C::A]'), ('        (60, &[C::A]),\n', '')):
+        for alt, neu in (('const ICONS', 'const SIGNS'), ('C::View]', 'C::Views]'), ('(60,', '(59,'), ('(60,', '(256,'), ('C::B]', 'C::A]'), ('        (60, &[C::A]),\n', ''), ('C::Right]', 'C::Rights]'), ('        (44, &[C::Up]),\n', ''),
+                         ('(43, &[C::Down])', '(43, &[C::Up])')):
             with self.subTest(neu=neu), self.assertRaisesRegex(n.Fehler, 'the list of the button symbols'):
                 self.assertNotEqual(LISTE.replace(alt, neu), LISTE)
                 n.symbole(LAUF, LISTE.replace(alt, neu))
         rust = (HIER.parents[2]/'crates/winmac-game/src/prompts/mod.rs').read_text(encoding='utf-8')
-        self.assertEqual([w for w in [*n.KNOEPFE.values(), 'other'] if '"%s"' % w not in rust], [])
+        self.assertEqual([w for w in [*n.KNOEPFE.values(), *n.RICHTUNGEN.values(), 'other'] if '"%s"' % w not in rust], [])
+
+    def test_eine_aeltere_fassung_liest_die_knopfsymbole_weiter(self):
+        """Wer mit "Go back" zurueckgeht, behaelt diese Notizen. Die Fassungen bis 2026-12-29 lassen alle Knopfsymbole weg, sobald in [prompts] ein Name oder ein Wort steht, das sie nicht
+        kennen. Einen Abschnitt, den sie nicht kennen, uebergehen sie: Neues gehoert dorthin"""
+        teil = NOTIZ.split('[prompts]\n')[1].split('\n\n')[0]
+        self.assertEqual(re.findall(r'(?m)^(\w+) = ', teil), ['address', 'assign', 'icons'])
+        self.assertLessEqual(set(re.findall(r'[0-9]+ = "(\w+)"', teil)), {'a', 'b', 'x', 'y', 'lb', 'rb', 'lt', 'rt', 'ls', 'rs', 'view', 'menu', 'other'})
+        self.assertEqual({nummer for nummer in re.findall(r'([0-9]+) = "', NOTIZ.split('ways = ')[1].split('\n')[0])}-set(re.findall(r'([0-9]+) = "other"', teil)), set())
 
     def test_der_sitz_am_steuer(self):
         """Der Weg zum Sitz ist ganz da oder gar nicht: Fehlt eine Stelle, steht sie anders da oder sagt die Datei zweierlei, gibt es keine Notiz"""
@@ -443,7 +455,7 @@ class Form(unittest.TestCase):
     """Unser Programm lehnt die ganze Notiz ab, sobald ein Name darin nicht stimmt. Darum hier dieselben Namen wie in seinem Quelltext"""
     def test_dieselben_namen_wie_im_programm(self):
         rust = (HIER.parents[2]/'crates/winmac-game/src/profile.rs').read_text(encoding='utf-8')
-        for abschnitt, art in (('range_fix', 'RangeFix'), ('rain_fix', 'RainFix'), ('series_x_temporal', 'SeriesXTemporal'), ('first_person', 'FirstPerson'), ('prompts', 'Prompts'), ('seat', 'Seat')):
+        for abschnitt, art in (('range_fix', 'RangeFix'), ('rain_fix', 'RainFix'), ('series_x_temporal', 'SeriesXTemporal'), ('first_person', 'FirstPerson'), ('prompts', 'Prompts'), ('prompts_live', 'PromptsLive'), ('seat', 'Seat')):
             felder = re.findall(r'(?m)^    pub (\w+):', re.search(r'pub struct %s \{\n(.*?)\n\}' % art, rust, re.S)[1])
             hier = re.findall(r'(?m)^(\w+) = ', re.search(r'(?s)\n\[%s\]\n(.*?)(?:\n\n|$)' % abschnitt, NOTIZ)[1])
             self.assertEqual(hier, felder, abschnitt)

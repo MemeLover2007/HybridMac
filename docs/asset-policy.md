@@ -105,6 +105,7 @@ without them the switches named here change nothing:
 | `series_x_temporal` | `WINMAC_SERIES_X_TEMPORAL` |
 | `first_person` | `WINMAC_FIRST_PERSON`, and F7, the menu and the chord on a controller |
 | `prompts` | `WINMAC_PROMPTS`: the button symbols of the title's hints as PlayStation's or Nintendo's, as keys, and as the ones that count now |
+| `prompts_live` | the same symbols, changing while they are on the screen, and the four ways of the D-pad each for itself |
 | `seat` | `WINMAC_SEAT`: the driving keys go on and off by themselves |
 | `compute` | `WINMAC_M4_EARLY_COMPUTE_OPT`, `WINMAC_M4_MID_COMPUTE_OPT`, `WINMAC_M4_IND_COMPUTE_OPT`, `WINMAC_M5_LOCKSTEP_BAR_FUSE`, `WINMAC_M5_FC_CHAIN` |
 | `console_sync` | `WINMAC_RAGE_SYNC_CLEAR_OPT`, `WINMAC_METAL_ENHANCED_BARRIER_OPT` |

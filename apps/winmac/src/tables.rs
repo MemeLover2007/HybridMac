@@ -752,8 +752,26 @@ pub struct Prompts {
     pub address: usize,
     pub assign: usize,
     pub icons: winmac_game::prompts::Icons,
-    /// The function that finds a class by its name, and how it begins.
-    pub search: Option<(usize, Vec<u8>)>,
+    /// The function that finds a class by its name, and how it begins; or why it is not known (`[prompts_live]`).
+    pub search: Result<(usize, Vec<u8>), String>,
+}
+
+/// What the profile's `[prompts_live]` adds: the function, and in `icons` the four ways of the direction pad. An error leaves
+/// `icons` as they are and costs only what this section is for.
+fn prompts_live(p: &Profile, icons: &mut winmac_game::prompts::Icons) -> Result<(usize, Vec<u8>), String> {
+    use winmac_game::prompts::Control::{self, Down, Left, Other, Right, Up};
+    let s = p.section::<sec::PromptsLive>("prompts_live").ok_or("the title profile has no [prompts_live]")??;
+    let mut more = icons.clone();
+    for (number, word) in &s.ways {
+        let way = Control::from_word(word).filter(|way| [Up, Down, Left, Right].contains(way));
+        let icon = more.0.iter_mut().find(|(n, control)| number.parse() == Ok(*n) && *control == Other);
+        let (Some(way), Some(icon)) = (way, icon) else {
+            return Err(format!("[prompts_live]: ways: {number} = {word:?} is no other symbol and its way"));
+        };
+        icon.1 = way;
+    }
+    *icons = more;
+    Ok((s.search.rva as usize, s.search.bytes))
 }
 
 /// The way of the title's button symbols (`crate::prompts`).
@@ -773,8 +791,9 @@ pub fn prompts(profile: Option<&Profile>) -> Option<Result<Prompts, String>> {
             if address % 8 != 0 {
                 return Err(format!("{} is no place of a pointer", s.address));
             }
-            let search = s.search.as_ref().map(|code| (code.rva as usize, code.bytes.clone()));
-            Ok(Prompts { address, assign: called(p, &s.assign)?, icons: Icons(icons.collect::<Result<_, _>>()?), search })
+            let mut icons = Icons(icons.collect::<Result<_, _>>()?);
+            let search = prompts_live(p, &mut icons);
+            Ok(Prompts { address, assign: called(p, &s.assign)?, icons, search })
         })())
     })
 }
@@ -1027,12 +1046,25 @@ assign = "assign_text"
 icons = { 3 = "a", 40 = "other" }
 "#;
         let t = prompts(Some(kept(text))).unwrap().unwrap_or_else(|e| panic!("{e}"));
-        assert_eq!((t.address, t.assign, t.search), (0x29008, 0x18000, None));
-        let more = format!("{text}search = {{ rva = 0x18010, bytes = [1, 2, 3, 4, 5] }}\n");
-        assert_eq!(prompts(Some(kept(&more))).unwrap().map(|t| t.search).ok(), Some(Some((0x18010, vec![1, 2, 3, 4, 5]))));
-        let mut icons = t.icons.0;
-        icons.sort_unstable();
-        assert_eq!(icons, [(3, Control::A), (40, Control::Other)]);
+        assert_eq!((t.address, t.assign), (0x29008, 0x18000));
+        let sorted = |mut icons: Vec<(u32, Control)>| {
+            icons.sort_unstable();
+            icons
+        };
+        let plain = [(3, Control::A), (40, Control::Other)];
+        assert_eq!((t.search.unwrap_err().as_str(), sorted(t.icons.0)), ("the title profile has no [prompts_live]", plain.to_vec()));
+        // What the symbols need to change on the screen has a section of its own. One that is not right costs only that.
+        let more = format!("{text}\n[prompts_live]\nsearch = {{ rva = 0x18010, bytes = [1, 2, 3, 4, 5] }}\nways = {{ 40 = \"up\" }}\n");
+        let t = prompts(Some(kept(&more))).unwrap().unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!((t.search, sorted(t.icons.0)), (Ok((0x18010, vec![1, 2, 3, 4, 5])), vec![(3, Control::A), (40, Control::Up)]));
+        for (was, now) in [
+            ("ways = { 40 = \"up\" }\n", ""), ("40 = \"up\"", "40 = \"b\""), ("40 = \"up\"", "40 = \"upwards\""), ("40 = \"up\"", "3 = \"up\""), ("40 = \"up\"", "41 = \"up\""),
+            ("40 = \"up\"", "40 = \"up\", 3 = \"down\""), ("40 = \"up\"", "x = \"up\""), (", bytes = [1, 2, 3, 4, 5]", ""), ("[prompts_live]", "[prompts_live]\nmore = 1"),
+        ] {
+            assert!(more.contains(was));
+            let t = prompts(Some(kept(&more.replace(was, now)))).unwrap().unwrap_or_else(|e| panic!("{e}"));
+            assert!(t.search.is_err_and(|why| why.contains("[prompts_live]")) && sorted(t.icons.0) == plain, "{now}");
+        }
         assert!(prompts(Some(kept("format = 1\n[image]\nunverified = true\n"))).is_none());
         for (was, now) in [
             ("address = \"movie_address\"", "address = \"assign_text\""),
@@ -1041,7 +1073,6 @@ icons = { 3 = "a", 40 = "other" }
             ("3 = \"a\"", "3 = \"cross\""),
             ("3 = \"a\"", "a = \"a\""),
             ("[prompts]", "[prompts]\nmore = 1"),
-            ("[prompts]", "[prompts]\nsearch = { rva = 0x18010 }"),
         ] {
             assert!(text.contains(was));
             assert!(prompts(Some(kept(&text.replace(was, now)))).unwrap().is_err(), "{now}");

@@ -84,7 +84,9 @@ class Log:
         p = self.s['performance']
         t0 = zahl(self.sek[-1]['t_s'])-(p.get('seconds') or 0)-(p.get('menu_seconds') or 0) if self.sek else 0
         menue = {int(zahl(b['t_s'])) for b in self.bilder if (zahl(b.get('buffers')) or 0) < WELT}
-        return [z for z in self.sek if zahl(z['t_s']) >= t0 and zahl(z['fps']) and int(zahl(z['t_s'])) not in menue]
+        # Aus der Mitte einer langen Sitzung stehen die Bilder nicht einzeln da (frames_only_counted): Ob dort ein Menue offen war, weiss hier niemand
+        da = {int(zahl(b['t_s'])) for b in self.bilder} if self.s.get('frames_only_counted') else None
+        return [z for z in self.sek if zahl(z['t_s']) >= t0 and zahl(z['fps']) and int(zahl(z['t_s'])) not in menue and (not da or int(zahl(z['t_s'])) in da)]
 
     def verlauf(self, feld):
         """(Mittel im ersten Fuenftel, Mittel im letzten Fuenftel) oder None bei zu kurzer Fahrt. Mit einer hoeheren Grenze laeuft die erste gute Minute in der Welt noch

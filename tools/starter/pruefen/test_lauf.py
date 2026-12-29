@@ -468,7 +468,8 @@ class Lauf(Basis):
         self.assertEqual((code, run), (0, None), zeilen)
         with zipfile.ZipFile(next(x for x in zeilen if x['art'] == 'log')['log']['path']) as paket:
             s = json.loads(paket.read('summary.json'))
-        self.assertGreater(s['left_out_MB'], 1)
+        self.assertEqual(s['left_out_MB'], 0)
+        self.assertGreater(s['frames_only_counted']['frames'], 1000)
         self.assertTrue(s['guard']['confirmed'])                    # der Anfang mit den Einstellungen ist noch da
         self.assertTrue(s['confirmed_by_log']['traffic'])
         self.assertAlmostEqual(s['performance']['average_fps'], 1000/35, 1)

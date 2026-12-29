@@ -8,6 +8,7 @@ import contextlib
 import csv
 import datetime as dt
 import io
+import itertools
 import json
 import os
 import re
@@ -19,7 +20,7 @@ import zipfile
 from bisect import bisect_right
 from pathlib import Path
 
-from . import bericht, langsam, menue, mitrechner, optionen as o, original, privat, profile, quelle, rohlog, ruckler, schirme, speicher, tonausgabe, umgebung, verloren, wache, zeittafel
+from . import bericht, langsam, menue, mitrechner, mitte, optionen as o, original, privat, profile, quelle, rohlog, ruckler, schirme, speicher, tonausgabe, umgebung, verloren, wache, zeittafel
 from .kopie import SYSENV, muss
 from .nachher import FARBE
 from .orte import dieses_update, nummer
@@ -50,10 +51,14 @@ GRUND = {2: 'timeout', 3: 'hang', 4: 'submissions ignored', 5: 'innocent victim'
 ZWISCHEN = b'winmac_metal: frame generation (5 s): '
 WARTETE = re.compile(rb'; planned: \d+ of (\d+),.*, which waited for the window (\d+) times(?:; (\d+) real ones alone)?')
 TON = re.compile(rb'audio watch: [\d.]+ s; mixer [\d.]+ blocks/s, (\d+) missing, longest gap ([\d.]+), late\(12/16/24\) \d+/(\d+)/\d+')
-# Diese Zeilen bleiben auch aus der Mitte einer langen Sitzung: Pausen und die halbe Minute danach (sound_picture.rs), verlorene Auftraege, Bildschirme und Fenster (Bruecke), Wechsel im Menue
-# und mit F7, wann jemand ans Steuer kam oder davon weg (seat.rs), jedes Foto des Fotomodus und was das Spiel danach noch dazu rief (display.rs), woran es lag, dass die Bilder auf einmal langsam waren, und einmal je Minute, wem der Speicher gehoert
-BLEIBT, BLEIBT_HOECHSTENS = (b'sound and picture: ', b'[winmac-hang]', b'[winmac-m4-slow-cb]', b'[slow-cb', b'[winmac-screen]', menue.ANFANG, menue.ICH, b' seat: ', b' photo: ', b'area="capture"', langsam.ANFANG, b'winmac_ton strom=', b' ENDE\n',
+# Diese Zeilen bleiben auch aus der Mitte einer langen Sitzung: Pausen und die halbe Minute danach (sound_picture.rs), Bildschirme und Fenster (Bruecke), Wechsel im Menue
+# und mit F7, wann jemand ans Steuer kam oder davon weg (seat.rs), woran es lag, dass die Bilder auf einmal langsam waren, und einmal je Minute, wem der Speicher gehoert
+BLEIBT, BLEIBT_HOECHSTENS = (b'sound and picture: ', b'[winmac-screen]', menue.ANFANG, menue.ICH, b' seat: ', langsam.ANFANG, b'winmac_ton strom=', b' ENDE\n',
                               speicher.POSTEN, speicher.ZIELE), 4*2**20
+# Und alles zu jedem Aussetzer, mit einem Platz fuer sich: welcher Auftrag, wo die Karte darin stand, ob es weiterging, ob eine neue Schlange kam und was nachgeholt wurde. Einer braucht rund 3 kB
+AUSSETZER, AUSSETZER_HOECHSTENS = (b'[winmac-hang]', b'[winmac-m4-slow-cb]', b'[slow-cb', b'failed: code', b'a Metal 4 GPU error', b'winmac_metal: WEITER: ', b'WINMAC_M4_NEW_QUEUE: macOS ',
+                                   b'WINMAC_M4_ERHOLUNG'), 2*2**20
+ENDE_LANG = 24*2**20    # Bytes Text, die vom Ende einer langen Sitzung bleiben: So ist ihr Log nicht groesser als vorher, als die Mitte ganz fehlte
 
 # Die Tabelle, mit der die Bruecke mehrere Arten vergleicht, Strahlen zu verfolgen (tools/metal/bridge/ray-start.h, tr_table)
 VERGLEICH = re.compile(rb'\[winmac-trial\] (?:table \d+ \(([^)]*)\):|(table \d+ ends)|  ([a-z0-9+]+): dropouts (\d+) \((\d+) without an error\) in (\d+\.\d+) s and (\d+) pictures; '
@@ -91,6 +96,7 @@ class Auftraege:
         self.erste, self.letzte = {}, collections.deque(maxlen=5000)
         self.vorher, self.luecken = None, []        # Luecken: [letztes Bild davor, erstes danach]
         self.fehler, self.gruende = 0, collections.Counter()        # Auftraege, die die Grafikkarte mit einem Fehler beendet hat, und warum
+        self.aus_der_mitte = ()         # (von, bis): Diese Bilder kennt nur `gerafft`
         self.fenster = []       # (von, bis, so oft wartete die Karte in dieser Zeit auf das Fenster), eine je Zeile mit ZWISCHEN
 
     def zwischen(self, z):
@@ -136,6 +142,18 @@ class Auftraege:
             self.enden.append((bild, aus))
             if len(self.enden) > 3:
                 self.rechnen(*self.enden.popleft())
+
+    def gerafft(self, z):
+        """Eine Zeile aus der Mitte einer langen Sitzung (mitte.py): ein Bild, das waehrend des Spiels schon gerechnet wurde, oder der Stand, mit dem es dahinter weitergeht"""
+        with contextlib.suppress(ValueError):
+            if z.startswith(mitte.STAND):
+                self.offen, self.erste, self.erzeugt, self.vorher = [], {}, [], int(z.split()[1]) or None
+                self.enden.clear()
+                return
+            bild, ende, weite, voll, warten, menge, dazu, _ = map(int, z.split()[1:])
+            self.bilder.append((bild, ende, weite/1e6, voll/1e6, (weite-voll)/1e6, warten/1e6, menge, dazu))
+            self.vorher = ende
+            self.aus_der_mitte = (self.aus_der_mitte or (len(self.bilder)-1,))[0], len(self.bilder)
 
     def rechnen(self, bild, ende):
         gab, an, menge = self.erste.pop(bild, (0, 0, 0))
@@ -199,7 +217,7 @@ def protokoll_lesen(quelle, ziel, sauber, grenze):
     neu, uebersetzt, geraet, fuenfer, fehlt = 0, [], 0., [], 0.       # uebersetzt: wann jeder Shader fertig war, der nicht aus dem Speicher kam
     karte, schirm, umgestellt, traege, erste, zuletzt = verloren.Verloren(), schirme.Schirme(), menue.Menue(), langsam.Langsam(), None, b''       # die Zeilen der Bruecke und des Menues haben keine Uhrzeit: Es gilt die der letzten Zeile unseres Programms davor
     klang, wuchs = tonausgabe.Tonausgabe(), speicher.Speicher()
-    text, laenge, schwanz, mitte, gross, ausgelassen, ab = [], 0, collections.deque(), [], 0, 0, None
+    text, laenge, schwanz, bleibt, gross, ausgelassen, ab, hinten = [], 0, collections.deque(), [], [0, 0], 0, None, grenze[1]
     with quelle.open('rb') as h, ziel.open('w', encoding='utf-8') as aus:
         def seit(z):            # s seit der ersten Zeile mit einer Uhrzeit
             jetzt = uhr(z)
@@ -210,6 +228,10 @@ def protokoll_lesen(quelle, ziel, sauber, grenze):
         for z in h:
             if z.startswith(b'GPUCLOCK '):
                 a.zeile(z)
+                continue
+            if z.startswith((mitte.BILD, mitte.STAND)):
+                a.gerafft(z)
+                hinten = min(hinten, ENDE_LANG)
                 continue
             if z.startswith(b'GPUTIME '):
                 zeiten.zeile(z)
@@ -224,7 +246,7 @@ def protokoll_lesen(quelle, ziel, sauber, grenze):
                 zuletzt = z
                 erste = erste or uhr(z)
             if ab is None and b'frame interval raised' in z:
-                ab = max(a.erste, default=0)+1        # das erste Bild mit der anderen Grenze
+                ab = max([*a.erste, *(b[0] for b in a.bilder[-1:])], default=0)+1        # das erste Bild mit der anderen Grenze
             if b'[winmac-trial]' in z:
                 vergleich.zeile(z)
             elif b'[winmac-hang]' in z or b'[winmac-m4-slow-cb]' in z:
@@ -285,17 +307,20 @@ def protokoll_lesen(quelle, ziel, sauber, grenze):
                 schwanz.append(z)
                 laenge += len(z)
                 ausgelassen += len(z)
-                while ausgelassen > grenze[1] and len(schwanz) > 1:
+                while ausgelassen > hinten and len(schwanz) > 1:
                     alt = schwanz.popleft()
                     ausgelassen -= len(alt)
-                    if gross < BLEIBT_HOECHSTENS and any(b in alt for b in BLEIBT):
-                        mitte.append(alt)
-                        gross += len(alt)
+                    for nr, (namen, platz) in enumerate(((AUSSETZER, AUSSETZER_HOECHSTENS), (BLEIBT, BLEIBT_HOECHSTENS))):
+                        if any(b in alt for b in namen):
+                            if gross[nr] < platz:
+                                bleibt.append(alt)
+                                gross[nr] += len(alt)
+                            break
         schreiben(text)
-        weg = laenge-min(laenge, grenze[0])-ausgelassen-sum(map(len, mitte))
+        weg = laenge-min(laenge, grenze[0])-ausgelassen-sum(gross)
         if weg > 1000:
             aus.write('\n[... %.1f MB left out here ...]\n' % (weg/1e6))
-        schreiben(mitte)
+        schreiben(bleibt)
         schwanz = list(schwanz)
         for i in range(0, len(schwanz), 4096):
             schreiben(schwanz[i:i+4096])
@@ -307,7 +332,7 @@ def protokoll_lesen(quelle, ziel, sauber, grenze):
     im_bild = lambda ms, bis: bisect_right(uebersetzt, bis)-bisect_right(uebersetzt, bis-ms) if bis else 0
     minuten = collections.Counter(int((t-erste)/6e4)+1 for t in uebersetzt if t and erste).most_common(1)
     hitch = {b: (ms, gpu, ursache(ms, gpu, hoch, neu, im_bild(ms, bis), hielt_auf(b, ms, bis)), neu) for b, (ms, gpu, hoch, neu, bis) in hitch.items()}
-    return dict(bilder=a.schluss(), letzte=list(a.letzte), hitch=hitch, gewartet=gewartet, meldungen=meldungen, ton=ton.ergebnis(), geraet_GB=geraet, fuenfer=fuenfer, luecken=a.luecken, fenster=a.fenster, fehlt_MB=fehlt,
+    return dict(bilder=a.schluss(), letzte=list(a.letzte), hitch=hitch, gewartet=gewartet, meldungen=meldungen, aus_der_mitte=a.aus_der_mitte, ton=ton.ergebnis(), geraet_GB=geraet, fuenfer=fuenfer, luecken=a.luecken, fenster=a.fenster, fehlt_MB=fehlt,
                 fehler=a.fehler, gruende=a.gruende, schneller_ab=ab, zeiten=zeiten, vergleich=vergleich.letzte, verloren=karte.ergebnis(),
                 schirme=schirm.ergebnis(uhr(zuletzt)), menue=umgestellt.wechsel[-40:], langsam=traege.mal, klang=klang.ergebnis(), speicher=wuchs.ergebnis(),
                 shader=dict(translated=len(uebersetzt), minute=minuten[0][0], most=minuten[0][1]) if minuten else dict(translated=0))
@@ -496,7 +521,7 @@ def zusammenfassung(run, orte, d, notiz):
         output=angaben.get('ausgabe'), scaled_to=angaben.get('skaliert'), upscaler=p.get('skalierer', ''), screens=d.get('schirme') or {}, menu_changes=d.get('menue') or [], fsr4_measured=str(angaben.get('fsr4_gemessen') or ''), confirmed_by_log=end.get('belege') or {},
         performance=werte(strecke, ziel, None, fenster) if strecke else kennzahlen(d['bilder'], d['fuenfer'], ziel, d.get('schneller_ab'), fenster), benchmark=messung,
         benchmark_run=dict(bench, finished=bool(strecke), front_pct=(end.get('benchmark') or {}).get('vorn_pct')) if bench else {},
-        gpu_errors=d['fehler'], gpu_error_reasons=dict(d['gruende'].most_common()), lost_orders=d.get('verloren') or [], left_out_MB=round(d['fehlt_MB'], 1), slowed_down=end.get('gebremst') or {},
+        frames_only_counted=nur_gezaehlt(d), gpu_errors=d['fehler'], gpu_error_reasons=dict(d['gruende'].most_common()), lost_orders=d.get('verloren') or [], left_out_MB=round(d['fehlt_MB'], 1), slowed_down=end.get('gebremst') or {},
         stutters=dict(stockt, worst=[dict(zip(('ms', 'frame', 'gpu_ms', 'cause', 'new_pipelines', 'over_ms'), x)) for x in schlimmste],
                       pipeline_waits=warten([x for b, x in d['gewartet'].items() if zaehlt(b)], schalter.get('WINMAC_PIPELINE_WAITS', '')))
         if wahl['log'] == 'on' and wahl['log_level'] != 'low' and (d['bilder'] or d['hitch']) else {},      # das Original nennt keins von beiden: Dann weiss es niemand
@@ -510,6 +535,13 @@ def zusammenfassung(run, orte, d, notiz):
                    step=angaben.get('vorsicht'), trial=angaben.get('versuch') or ''),
         trial_result=d.get('vergleich') or {}, went_on=p.get('fallen', 0),
         messages=[dict(count=n, text=t) for t, n in d['meldungen'].most_common(40)], switches=schalter)
+
+
+def nur_gezaehlt(d):
+    """Welcher Teil einer langen Sitzung in jeder Zahl steckt, aber nicht in frames.csv (mitte.py): {frames, from_min, to_min} seit dem ersten Bild, {} = keiner"""
+    von, bis = d.get('aus_der_mitte') or (0, 0)
+    b = d['bilder']
+    return dict(frames=bis-von, from_min=round((b[von][1]-b[0][1])/6e10), to_min=round((b[bis-1][1]-b[0][1])/6e10)) if bis > von else {}
 
 
 def bisher(run, orte):
@@ -618,8 +650,11 @@ def als_text(s):
     if s.get('slowed_down'):
         z.append('  Slowed down: from minute %d on the graphics chip needed %.1f times as long for the same work.' % (s['slowed_down']['ab_s']//60+1, s['slowed_down']['mal']))
     z += ['  Suddenly slow: '*(not t.startswith(' '))+'    '*t.startswith(' ')+t.strip() for t in langsam.zeilen(s.get('suddenly_slow'))]
+    nur = s.get('frames_only_counted')
     if s.get('left_out_MB'):
-        z.append('  A long session: %.0f MB from the middle of its log were left out, so these numbers are from its beginning and its end.' % s['left_out_MB'])
+        z.append('  A long session: %.0f MB from the middle of its log were left out, so these numbers are %s.' % (s['left_out_MB'], 'without that part' if nur else 'from its beginning and its end'))
+    elif nur:
+        z.append('  A long session, and all of it counts here. Only frames.csv and game.log are shorter: they leave out most of what was between minute %d and %d.' % (nur['from_min'], nur['to_min']))
     z += ['Shaders: '+x for x in [bericht.shader_text(s.get('shaders'))] if x]
     if st:
         z += ruckler.zeilen(st)
@@ -701,8 +736,9 @@ def packen(run, orte, notiz=''):
                 teile[zeittafel.DATEI] = tafel_text
             if mehr_als_low:
                 teile['chip-shares.csv'] = tabelle(('t_s', 'who', 'pct'), ([round((int(z['monotonic_ns'])-anfang)/1e9, 1), z['who'], z['pct']] for z in tafel(run/'karte.tsv')))
+                von, bis = d['aus_der_mitte'] or (0, 0)      # diese stehen in seconds.csv, je Sekunde eine Zeile
                 teile['frames.csv'] = tabelle(BILDER, ([b, round((t-anfang)/1e9, 3)]+[round(x, 2) for x in werte]+[menge, d['hitch'].get(b, ('', '', ''))[2], dazu, *d['gewartet'].get(b, ('', '', ''))[1:]]
-                                                       for b, t, *werte, menge, dazu in d['bilder']))
+                                                       for b, t, *werte, menge, dazu in itertools.chain(d['bilder'][:von], d['bilder'][bis:])))
             if wahl['log'] == 'on' and wahl['log_level'] == 'high':
                 teile['threads.csv'] = faeden(run)
                 teile['buffers.csv'] = tabelle('kind frame submit_s start_s end_s ok'.split(),

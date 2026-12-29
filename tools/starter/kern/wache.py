@@ -25,7 +25,7 @@ import threading
 import time
 from pathlib import Path
 
-from . import haengt, spiel, umgebung
+from . import haengt, mitte, spiel, umgebung
 
 BERICHTE = Path('/Library/Logs/DiagnosticReports')      # hier legt macOS seine Berichte über Fehler der Grafikkarte ab
 SYSENV = dict(PATH='/usr/bin:/bin:/usr/sbin:/sbin', LC_ALL='C')
@@ -142,7 +142,7 @@ def zurueck(orte, run):
     return satz+'It is off again now.'
 
 
-def sichern(run, namen=('Spiel.log', 'Wache.txt', 'Monitor.log', 'ram.tsv', 'Ende.json')):
+def sichern(run, namen=('Spiel.log', mitte.NAME, 'Wache.txt', 'Monitor.log', 'ram.tsv', 'Ende.json')):
     """Protokoll wirklich auf die Platte schreiben, falls der Mac hart ausgeschaltet werden muss."""
     for name in namen:
         try:

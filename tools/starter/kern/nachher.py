@@ -14,13 +14,14 @@ from . import haengt, optionen as o, rohlog, wache
 
 FARBE = re.compile(rb'\x1b\[[0-9;]*m')
 # Nur was gut endete (die 1): Was die Karte verlor, war nie zu sehen (protokoll.py). g: Zwischenbilder (Frame generation), nie Teil der Bildrate
-FERTIG = re.compile(rb'(?m)^(?:GPUCLOCK p (\d+) \d+ \d+ (\d+) \d+ 1$|GPUCLOCK (g) \d+ \d+ \d+ \d+ \d+ 1$|'+b'|'.join(map(re.escape, rohlog.LUECKEN))+rb')')
+# GPUFRAME: ein Bild aus der Mitte einer langen Sitzung, das schon waehrend des Spiels gerechnet wurde (mitte.py)
+FERTIG = re.compile(rb'(?m)^(?:GPUCLOCK p (\d+) \d+ \d+ (\d+) \d+ 1$|GPUCLOCK (g) \d+ \d+ \d+ \d+ \d+ 1$|GPUFRAME (\d+) (\d+) \d+ \d+ \d+ (\d+) (\d+) \d+$|'+b'|'.join(map(re.escape, rohlog.LUECKEN))+rb')')
 ERZEUGT = re.compile(rb'(?m)^GPUCLOCK g ')
 JEDER = re.compile(rb'(?m)^GPUCLOCK \w (\d+) \d+ [1-9]')          # jeder Auftrag, der auf der Karte lief, mit seinem Bild
 KEIN_HDR = re.compile(rb'(?m)^winmac_metal: HDR: off, (.+)$')
 REDSTONE = b'winmac_metal: first Redstone '       # so beginnt die Zeile der Bruecke, wenn das erste Zwischenbild von AMDs Verfahren fertig ist
 KEINES = re.compile(rb'(?m)^winmac_metal: frame generation makes no frame: (.+)$')
-AUFTRAG = re.compile(rb'(?m)^GPUCLOCK (?:(\w) \d+ \d+ (\d+) (\d+) \d+ 1|mfx \d+ \d+ (\d+) (\d+) \d+)$')       # mfx: MetalFX' Hochrechnen, Arbeit der Karte, aber fuer JEDER kein Auftrag
+AUFTRAG = re.compile(rb'(?m)^GPU(?:CLOCK (?:(\w) \d+ \d+ (\d+) (\d+) \d+ 1|mfx \d+ \d+ (\d+) (\d+) \d+)|FRAME \d+ (\d+) \d+ (\d+) \d+ \d+ \d+ (\d+))$')       # mfx: MetalFX' Hochrechnen, Arbeit der Karte, aber fuer JEDER kein Auftrag
 FENSTER, VORRAT = 10*10**9, 256
 HEISS = 2       # so sagt macOS, dass es den Mac bremst (thermal in ram.tsv: 0 alles gut, 1 warm)
 
@@ -37,6 +38,10 @@ def bildrate(protokoll, ab=wache.GELADEN):
             for x in FERTIG.finditer(m):
                 if x[3]:
                     dazu += 1
+                elif x[4]:      # die letzten drei vor der Mitte stehen schon einzeln da
+                    if not stellen or int(x[5]) > stellen[-1][0]:
+                        stellen.append((int(x[5]), int(x[6]) >= wache.WELT, int(x[7])))
+                        dazu = 0
                 else:           # (fertig, in der Welt?, Zwischenbilder davor), fertig 0 = hier fehlt ein Stueck
                     stellen.append((int(x[2] or 0), menge[int(x[1] or 0)] >= wache.WELT, dazu))
                     dazu = 0
@@ -55,14 +60,20 @@ def auftraege(protokoll):
         if not h.seek(0, 2):
             return
         with mmap.mmap(h.fileno(), 0, access=mmap.ACCESS_READ) as m:
-            vorrat = []
+            vorrat, bis = [], 0
             for x in AUFTRAG.finditer(m):
-                a = int(x[2] or x[4]), int(x[3] or x[5]), x[1] == b'p'
-                if a[1] > a[0] > 0:
-                    if len(vorrat) < VORRAT:
-                        heapq.heappush(vorrat, a)
-                    else:
-                        yield heapq.heappushpop(vorrat, a)
+                if x[6]:        # Ein Bild aus der Mitte: wie lange die Karte daran rechnete, am Stueck bis zu seinem Ende, und seine Ausgabe
+                    ende = int(x[6])
+                    liste = [(ende-int(x[7]), ende, False), (int(x[8]), ende, True)]*(ende > bis)
+                else:
+                    liste = [(int(x[2] or x[4]), int(x[3] or x[5]), x[1] == b'p')]
+                    bis = max(bis, liste[0][1]*liste[0][2])
+                for a in liste:
+                    if a[1] > a[0] > 0:
+                        if len(vorrat) < VORRAT:
+                            heapq.heappush(vorrat, a)
+                        else:
+                            yield heapq.heappushpop(vorrat, a)
             yield from sorted(vorrat)
 
 

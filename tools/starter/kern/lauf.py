@@ -16,7 +16,7 @@ import subprocess as sp
 import threading
 import time
 
-from . import benchmark, bericht, f10, haengt, karte_voll, kopie, nachher, nebenbei, optionen as o, original, profile, protokoll, rohlog, umgebung, umstieg, wache, werkstatt, zaun
+from . import benchmark, bericht, controller, f10, haengt, karte_voll, kopie, nachher, nebenbei, optionen as o, original, profile, protokoll, rohlog, umgebung, umstieg, wache, werkstatt, zaun
 from .kopie import muss
 from .monitor import Monitor, uhr_ns
 from .orte import bauart
@@ -588,6 +588,8 @@ def starten(lage, wahl, saetze=(), melden=False, bench=None, ohne_native=False):
         wache.sagen('Making fresh copies of the Wine profile, %s and the prepared shaders …' % ('the save of the benchmark' if bench else 'your save')
                     if eigene else 'Getting ready …', 'step')
         try:
+            if controller.SCHALTER in e:
+                controller.mitgeben(orte, run)
             neben = nebenbei.Fremdlast()
             if eigene:
                 meta['kopie'] = bereiten(run, lage, wahl, bench)

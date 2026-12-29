@@ -9,6 +9,9 @@ Runs with Apple's own Python (/usr/bin/python3, 3.9 or newer), without extra pac
   starter.py start   [options]         start the game. After an update that needs new shaders it says so and ends with code 79, until "shaders all" has made them.
                                        --skip-native starts it all the same, to look for an error or for a test. The game then makes them while you play, and that can stutter
   starter.py game    [PATH TO .exe]    show or choose your copy of the game
+  starter.py controller [show KIND]    what each button of your controller does, for dualsense, dualshock4, xbox, nintendo or other
+  starter.py controller set KIND.BUTTON NAME|reset [KIND]      let a button do something else (dualsense.R1 RT, with foot. or car. before the button only there), or take that
+                                       back. Also vibration, buzz, resist.left, resist.right (0 to 100), light (auto, off, #0040FF), dead.left, dead.right, swap, invert
   starter.py shaders status|all|warm   shaders for exactly this graphics chip: progress, prepare all, only prewarm
   starter.py saves   list|original|restore ID|take      which save the next start uses, and which ones other ports on this Mac have
   starter.py saves   take [FILE OR FOLDER] [--play|--add]      copy a save from somewhere else; --play starts from it at once, --add only adds its slots
@@ -279,6 +282,7 @@ def lage_zeigen(args):
         update.spaeter(lage.orte)
     if args.popup in (popups.NEU, popups.ALT) or wechsel.erledigt(lage.orte) or wechsel.gewechselt(lage.orte) and update.verlassen(lage.orte):      # was "Go back" macht, sagte schon das Fenster davor
         wechsel.gelesen(lage.orte)
+    controller_stellen(lage, o.angepasst(wunsch, lage)[0], args.pad, args.pad_reset)
     z, wer = fenster.aufbauen(lage, wunsch, update.stand(lage.orte), update.wartet(lage.orte)), wechsel.steht_an(lage.orte)
     gleich = bool(wer) and not wechsel.dauert(lage.orte)
     if gleich:          # Ein altes Fenster fragt, und das neue liegt schon da. Der Tausch wartet, bis nichts offen ist, und was es zu sagen gibt, sagt dann das neue
@@ -293,6 +297,48 @@ def lage_zeigen(args):
     json_zeile(z)
     if wer:
         wechsel.anstossen(HIER/'starter.py', args.pfade, wer)
+    return 0
+
+
+def controller_stellen(lage, wahl, neu, zurueck):
+    """`neu`: ['ART.SCHLUESSEL=WERT', ...], alles in einem Zug. `zurueck`: eine Art wie ab Werk, '' = alle, None = nichts davon."""
+    from kern import controller
+    if not neu and zurueck is None:
+        return
+    grund = controller.gesperrt(lage, wahl)
+    if grund:
+        raise ValueError(grund)
+    if zurueck is not None:
+        controller.zuruecksetzen(lage.orte, zurueck)
+    if neu:
+        controller.umstellen(lage.orte, neu)
+
+
+def controller_zeigen(args):
+    from kern import controller
+    lage = Lage.lesen(args.pfade)
+    wahl = o.angepasst(auswahl_lesen(lage), lage)[0]
+    art = (args.name or '').partition('.')[0]
+    if args.what == 'set':
+        if not args.name:
+            raise ValueError('Say what: ./Start.command controller set dualsense.R1 RT')
+        controller_stellen(lage, wahl, ['%s=%s' % (args.name, args.value or '')], None)
+    elif args.what == 'reset':
+        controller_stellen(lage, wahl, None, art)
+    elif art and art not in controller.ARTEN:
+        raise ValueError('There is no kind of controller "%s". It is %s.' % (art, ', '.join(controller.ARTEN)))
+    stand, blatt = controller.lesen(lage.orte)[0], controller.anzeige(lage, wahl)
+    for a in [art] if art else list(stand) or ['dualsense']:
+        for zeile in controller.tabelle(stand, a):
+            sagen(zeile)
+        for wo, text in (('foot', 'on foot'), ('car', 'in a car')):
+            weg = blatt['kinds'][a]['missing'][wo]
+            if weg:
+                sagen('  No button does this %s now: %s' % (text, ', '.join(blatt['actions'][w][wo] for w in weg)))
+        sagen()
+    sagen(blatt['blocked'] or blatt['note'])
+    if stand:
+        sagen('With * you have changed it. ./Start.command controller reset takes everything back.')
     return 0
 
 
@@ -553,6 +599,8 @@ def parser(hilfe=False):
     q.add_argument('--save', action='store_true')
     q.add_argument('--popup', metavar='ID')
     q.add_argument('--button', metavar='ID')
+    q.add_argument('--pad', metavar='KIND.KEY=VALUE', action='append')
+    q.add_argument('--pad-reset', metavar='KIND', nargs='?', const='')
     q.set_defaults(los=lage_zeigen)
     q = u.add_parser('renew')
     q.add_argument('pid', type=int)
@@ -561,6 +609,11 @@ def parser(hilfe=False):
     q = u.add_parser('game', help='show or choose your copy of the game')
     q.add_argument('path', nargs='?')
     q.set_defaults(los=spiel_waehlen)
+    q = u.add_parser('controller', help='what each button of your controller does, and let it do something else: set dualsense.R1 RT, reset, reset dualsense, show xbox')
+    q.add_argument('what', choices=('show', 'set', 'reset'), nargs='?', default='show')
+    q.add_argument('name', nargs='?', metavar='KIND.BUTTON', help='for example dualsense.R1, dualsense.car.South, xbox.vibration')
+    q.add_argument('value', nargs='?', help='for example RT, none, factory, 80')
+    q.set_defaults(los=controller_zeigen)
     q = u.add_parser('alias', help='no longer changes anything, and says why')
     q.add_argument('value', choices=(*umgebung.ALIAS, 'auto'), nargs='?')
     q.set_defaults(los=alias_sagen)

@@ -179,11 +179,21 @@ minus) and `Options` the one on the right (Menu, plus). Each can be one of the t
 | `dualsense.both.R1=RT` | What the button does everywhere. Nothing behind the `=`: nothing |
 | `dualsense.foot.R1=RB`, `dualsense.car.R1=LS` | The same only on foot, or only at the wheel, by the same answer that switches the driving keys. In the title's menus and on its map `both` counts |
 | `xbox.vibration=60`, `dualsense.buzz=0` | How much of the title's rumble arrives, in percent, in the handles and in the triggers |
-| `dualsense.resist.left=20`, `dualsense.resist.right=20` | How hard the triggers of a DualSense are to pull, in percent |
+| `dualsense.resist.left=20`, `dualsense.resist.right=20` | How strongly the triggers of a DualSense push back, in percent |
 | `dualsense.light=#0040FF` | The light of a DualSense or a DualShock 4; `off`, or `auto` for the launcher's |
 | `xbox.swap=1`, `xbox.invert=1` | The sticks change places; the camera goes up where it went down |
 | `xbox.dead.left=0.1`, `xbox.dead.right=0` | A dead zone for this stick alone, up to 0.4, in place of `WINMAC_STICK_DEADZONE` |
 | `xbox.rest=0.02,0,0,-0.01`, `xbox.reach=0.95,1` | Where the axes rest (left x and y, right x and y), and how far each stick goes |
+
+In Terminal, where `both` may be left out:
+
+```sh
+./Start.command controller                                    # what each button does; a * marks what somebody changed
+./Start.command controller set dualsense.R1 RT                # R1 is now RT: shoot on foot, gas in a car
+./Start.command controller set dualsense.car.Touchpad LS      # only in a car: the horn on the touchpad
+./Start.command controller set xbox.vibration 50              # half as much rumble
+./Start.command controller reset dualsense.R1                 # as it comes again; with a kind alone all of it, with nothing everything
+```
 
 A trigger that does what a button does is down from half of its way on and up again below 0.4, and a button on a trigger pulls it all the way. A button that is held keeps what it does until it is let go, also when the settings change or
 the player gets into a car meanwhile. The settings menu (F10) and the chord for first person go by the buttons themselves, so nobody can lock themselves out. As they come the touchpad is View, and Share and the paddles do nothing; while one of these

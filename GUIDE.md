@@ -196,18 +196,6 @@ The profile that suits this Mac is already chosen. The game opens full screen in
 - If yours does nothing, look whether macOS knows it: System Settings has a page **Game Controllers** once macOS has seen one. If yours is listed there
   and the game still does not answer to it, try **Controller (backup)** under **Controller**, and tell me in an issue on GitHub. If it is not listed,
   HybridMac cannot use it either. With a cable macOS has a driver for some Xbox controllers only ([which](docs/macos.md#game-controllers)).
-- **Your own buttons.** Every button of a controller can do something else, everywhere, only on foot or only in a car. Rumble, the dead zone of the
-  sticks and the light can be set as well, for each kind of controller apart. A change counts at once, in a running game too. In Terminal it goes like
-  this:
-
-  ```sh
-  ./Start.command controller                                    # what each button does; a * marks what you changed
-  ./Start.command controller set dualsense.R1 RT                # R1 is now RT: shoot on foot, gas in a car
-  ./Start.command controller set dualsense.car.Touchpad LS      # only in a car: the horn on the touchpad
-  ./Start.command controller set xbox.vibration 50              # half as much rumble
-  ./Start.command controller reset                              # everything as it comes again
-  ```
-
 - Without a controller you play with keyboard and mouse, see "Keyboard and mouse" below.
 - A photo you save in the game's photo mode becomes a PNG in **Pictures > HybridMac**, as large as **Output** says and without HybridMac's menu or the
   frame rate on it. A line in the game says when it is there, and after the game the window shows it to you in Finder. With HDR it is an ordinary

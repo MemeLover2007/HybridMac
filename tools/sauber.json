@@ -88,6 +88,10 @@
    "sum": "0f452ed1a0fa ba423a65d479",
    "why": "our own kernels for the layers of the network of AMD's frame generation: matrix products, rounding and the zeros around a field; no weights and no line of AMD's programs in it"
   },
+  "tools/macos/redstone/neural_text.py": {
+   "sum": "ff00a1fc2c6b",
+   "why": "our own four kernels that carry numbers between the graphics chip's working memory and the Neural Engine's surfaces: a copy and one division; no line of AMD's programs in it"
+  },
   "tools/macos/redstone/picture.py": {
    "sum": "03d685c840d4",
    "why": "no program: the line at which it cuts the head off the text of spirv-cross"

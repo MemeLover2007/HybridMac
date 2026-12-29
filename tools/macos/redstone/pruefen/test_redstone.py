@@ -493,7 +493,9 @@ class Convert(unittest.TestCase):
     def test_made_by(self):
         code, out = run('--made-by')
         self.assertEqual((code, out.strip()), (0, convert.made_by()))
-        self.assertEqual(sorted(convert.PARTS), sorted(p.name for p in HERE.glob('*.py')))
+        # Was die Neural Engine braucht, bestimmt noch nichts in dem Ordner. Stuende es in PARTS, muesste jeder Mac ihn umsonst noch einmal machen.
+        neural = ['coreml.py', 'neural.py', 'neural_text.py']
+        self.assertEqual(sorted(list(convert.PARTS)+neural), sorted(p.name for p in HERE.glob('*.py')))
 
     def test_wrong_file(self):
         (self.folder/'a.dll').write_bytes(b'MZ')

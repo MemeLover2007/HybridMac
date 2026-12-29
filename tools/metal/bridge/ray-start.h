@@ -12,9 +12,9 @@
 //   3  the small program, then a new encoder, whose barrier goes without the option: the program is the first of its encoder, but not behind the option
 //   4  as 1, but the small program takes some 40 us (4,096 steps of one thread, one behind the other): time for whatever may still be going on behind the barrier
 //   5  as 1, and also where the program would be the first of its encoder behind a barrier without the option: rays are never the first work of an encoder
-//   6  as 5, and an encoder that began with other work is parted ahead of the first of these programs, so that every encoder with rays begins with them, behind the small program. With 5 an M4 Pro stood still
-//      99 times in 116 minutes. The marks place 18 of those: all of them in encoders that began with something else and traced rays later on, none in one that began with them, and 15 in the one that works
-//      out the shadows on hair. There a program with many waits between its threads goes ahead of the rays. What stops the GPU in there is not known: this parts the two
+//   6  as 5, and an encoder that began with other work of the title's is parted ahead of the first of these programs, so that they begin an encoder there too, behind the small program. With 5 an M4 Pro stood
+//      still 99 times in 116 minutes. For 16 of those the marks say where: 18 lost orders, all in encoders that began with something else and traced rays later on, none in one that began with them, and 15 in
+//      the one that works out the shadows on hair. There a program with many waits between its threads goes ahead of the rays. What stops the GPU in there is not known: this parts the two
 // No barrier is ever left out, there is only more waiting.
 //
 // WINMAC_M4_TRIAL=SECONDS:WAY,WAY,... for a chip that loses orders: the ways take turns of so many seconds within one run, and the log counts for each how often the GPU stood still. So all of them see the

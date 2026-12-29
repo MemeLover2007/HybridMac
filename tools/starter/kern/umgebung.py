@@ -371,13 +371,13 @@ WARTEN = ABGEBEN.partition(':')[0]
 # RT_ECKEN       Dreiecke mit unmoeglichen Ecken kommen nicht in die Raytracing-Strukturen. An so etwas koennte das Suchen eines Strahls haengen. Auf dem M5 Pro kam in zwei Minuten keins vor
 # RT_NIE         Und eine Struktur, die nie gebaut wurde, wird ganz gebaut statt aufgefrischt: In ihrem Speicher liegt sonst, was vorher dort war. Beide kosten nichts, was man messen kann
 # RAY_START      Strahlen sind nie die erste Arbeit eines Abschnitts und folgen nie gleich auf eine Schranke, die die Zwischenspeicher leert: Dort laeuft vorher ein winziges Programm von uns,
-#                und dahinter wartet eine gewoehnliche Schranke. So war es mit 5, und auf einem anderen M4 Pro stand die Karte damit in 116 Minuten noch 99-mal still. Die 18 Faelle davon, die sich
-#                eingrenzen lassen, haben eines gemeinsam: Der Abschnitt fing mit etwas anderem an und verfolgte erst spaeter Strahlen, 15-mal war es der fuer den Schatten auf Haaren. In keinem, der
-#                mit Strahlen anfaengt, blieb sie stehen, obwohl jedes vierte Programm mit Strahlen in so einem laeuft. 6 trennt solche Abschnitte vor den ersten Strahlen. Es kommt nur Warten dazu,
-#                und ob es reicht, kann erst ein M3 oder M4 zeigen. M1 und M2 verfolgen bei uns keine Strahlen
+#                und dahinter wartet eine gewoehnliche Schranke. So war es mit 5, und auf einem anderen M4 Pro stand die Karte damit in 116 Minuten noch 99-mal still. Bei 16 davon laesst sich
+#                sagen, wo. Sie kosteten 18 Auftraege, und alle 18 haben eines gemeinsam: Der Abschnitt fing mit etwas anderem an und verfolgte erst spaeter Strahlen. In keinem, der mit Strahlen
+#                anfaengt, blieb sie stehen, obwohl rund jedes vierte Programm mit Strahlen in so einem laeuft. Das ist ein Hinweis, kein Beweis: 15 der 18 lagen im selben Abschnitt, dem fuer den
+#                Schatten auf Haaren. 6 trennt solche Abschnitte vor den ersten Strahlen. Es kommt nur Warten dazu, und ob es reicht, kann erst ein M3 oder M4 zeigen. M1 und M2 verfolgen bei uns keine Strahlen
 # FWD_PROGRESS   2: Metal erfaehrt, dass die Faeden der Rechenprogramme oft aufeinander warten, sodass jede Gruppe an die Reihe kommen muss (compute-tuning.h, ab macOS 27). Von selbst waehlte es auf einem
-#                M5 Pro fuer alle, die wir fragten, "selten". Programme der Konsole fuer Gruppen von 64 Faeden laufen hier als zwei Haelften zu 32, die sich ueber Schranken treffen, und eines mit vielen
-#                solchen Stellen steht in dem Abschnitt, in dem jener M4 Pro 15-mal stehen blieb. Das urspruengliche Projekt setzt es fuer jeden Chip. Bewiesen ist auch das nicht, und was es kostet,
+#                M5 Pro fuer alle, die wir fragten, "selten". Programme der Konsole fuer Gruppen von 64 Faeden laufen hier als zwei Haelften zu 32, die sich ueber Schranken treffen, und eines mit
+#                vielen solchen Stellen steht in dem Abschnitt, in dem jener M4 Pro 15 Auftraege verlor. Das urspruengliche Projekt setzt es fuer jeden Chip. Bewiesen ist auch das nicht, und was es kostet,
 #                hat noch niemand gemessen. Die fertigen Shader passen mit jedem Wert
 # DRAIN_BEFORE   Dort wartet der Prozessor. Auch das ist ein Verdacht: Im urspruenglichen Projekt war es in den laengsten Sitzungen ohne Aussetzer an, von denen jemand mit einem M3 oder M4
 #                berichtete. Es laesst nichts weg und kostet auf einem M5 Pro rund 1 ms je Bild

@@ -413,7 +413,7 @@ many seconds, then in turn with the value below it, `beat` seconds each. `tools/
 
 A few of the game's compute programs have loops in which some threads wait for others, for a lock or for a number that is still to come. Many more have places where all threads of a group meet before any goes
 on. Programs of the console for groups of 64 threads run here as two halves of 32, which meet in the same way. From macOS 27 on, Metal can be told how to deal with that. The original WinMac tells it for every
-compute program of the game, on every chip. HybridMac left it to Metal at first. **M3 and M4 get the first switch now**, because an M4 Pro stood still 15 times in a pass with such a program: its threads meet at
+compute program of the game, on every chip. HybridMac left it to Metal at first. **M3 and M4 get the first switch now**, because an M4 Pro lost 15 orders in a pass with such a program: its threads meet at
 many places (see `WINMAC_M4_RAY_START` below, which parts that pass as well). Whether it helps nobody has shown yet, and what it costs nobody has measured. The second switch is only there for finding out what
 stops a graphics chip, and nobody gets it. On an older macOS both do nothing, and the log says so.
 
@@ -497,10 +497,10 @@ version 2026-12-28-6. With one address for every byte hardly any such program co
 their pass (counted), about one a frame. The tiny program costs nothing we could measure there: 29.1 ms of the graphics chip a frame with it and 29.2 without (two drives each, in turns). M1 and M2 trace no rays
 with HybridMac, and an M5 or M6 gets none of it.
 
-**It was not enough.** On another M4 Pro the chip stood still 99 times in 116 minutes with that version, 92 of them after the first hour (counted in the log). 18 of them can be placed, and they have one thing in
-common: the pass began with something else and traced rays later on. None was in a pass that begins with rays, although about every fourth program that traces rays runs in such a pass. By chance that would be less
-than 1 time in 100 (calculated). 15 of the 18 were in the pass for the shadows on hair, where a program whose threads wait for each other at many places goes ahead of the rays. `6` parts such a pass ahead of its first
-program with rays, so every pass with rays begins with them, behind the tiny program. That makes 5 or 6 more passes a frame (counted in the same log). M3 and M4 get it now. **That it ends the dropouts is not proven
+**It was not enough.** On another M4 Pro the chip stood still 99 times in 116 minutes with that version, 93 of them after the first hour (counted in the log). For 16 of them the time marks say where. They lost 18
+orders, and all 18 have one thing in common: the pass began with something else and traced rays later on. None was in a pass that begins with rays, although about every fourth program that traces rays runs in such a
+pass. That is a hint and no proof, because 15 of the 18 were in one and the same pass, the one for the shadows on hair. There a program whose threads wait for each other at many places goes ahead of the rays. `6` parts
+a pass that began with other work of the game ahead of its first program with rays, so that these begin a pass there too, behind the tiny program. That makes 5 or 6 more passes a frame (counted in the same log). M3 and M4 get it now. **That it ends the dropouts is not proven
 yet**: we have no M3 or M4 here.
 
 | `WINMAC_M4_RAY_START` | Between such a barrier and the program |

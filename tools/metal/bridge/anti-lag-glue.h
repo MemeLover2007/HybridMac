@@ -39,6 +39,7 @@ static struct al_picture { ALFrame f; int open, orders, closed; double shown_mad
 static struct al_title { unsigned nr; double asked, origin, slack, flip, ready; int side, settled; } al_titles[AL_RING];        // what the title's own threads tell of one
 static struct al_look { double asked, went; int side, settled; } al_looks[AL_LOOKS];    // when the title wanted to look at the controller, and when it did
 static unsigned al_look_n;                          // how often it has
+static double al_clock;                             // how far apart the ticks of its own clock are, as it last told; 0: it has none
 static int al_ahead[AL_LOOKS];                      // the number of a picture less that of its look, as the last pictures tell it
 static unsigned al_aheads;
 static unsigned al_presents_nr[AL_RING];            // which picture the present was that tm_bild counted
@@ -63,7 +64,7 @@ static int al_turn(int menu)
         memset(al_looks, 0, sizeof al_looks);
         memset(al_sums, 0, sizeof al_sums);
         al_look_n = al_aheads = al_presented = al_nr = 0;
-        al_told = 0;
+        al_told = al_clock = 0;
         al_lines = 0;
     }
     os_unfair_lock_unlock(&al_lock);
@@ -210,7 +211,7 @@ static double al_forecast(u64 frame, u64 now, double *took)
     const struct al_picture *p = al_of((unsigned)frame);
     if (p && al_side(now * 1e-9, &settled) && (done = al_ready(&al_state, &p->f, now * 1e-9)) > 0) {
         done += al_sorted(al_state.made, AL_WORKS, AL_WORKS / 2);
-        *took = al_own(&al_state);
+        *took = al_own(&al_state, al_clock);
     }
     os_unfair_lock_unlock(&al_lock);
     return done;
@@ -307,6 +308,7 @@ static NTSTATUS anti_lag(void *args)
             os_unfair_lock_lock(&al_lock);
             l.went = al_now();
             l.side = al_side(now, &l.settled);
+            al_clock = apart;
             double held = 0;
             if (l.side && al_aheads >= AL_LOOKS) {
                 int ahead = al_ahead[0];

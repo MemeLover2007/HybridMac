@@ -281,6 +281,8 @@ int main(void)
        && strstr(line, "; the screen showed 2 pictures and 1 made ones\n") && fgetc(said) == EOF, "the line of the log says over how many pictures its times are");
     fclose(said);
 
+    near(al_clock, 1 / 30., 1e-6, "how far apart the ticks of the title's clock are is known from its looks at the controller");
+
     // Nothing is held before enough is known, after a gap, or with a picture that is not whole
     ALState s;
     memset(&s, 0, sizeof s);
@@ -312,7 +314,9 @@ int main(void)
                                 .to = from + .004, .parts = 1, .part = { { from - .049, from - .049, from - .0489, from - .0488, from - waits[w].work_to } } };
             al_done(&s, &q);
         }
-        near(al_own(&s), waits[w].own, 1e-6, waits[w].what);
+        near(al_own(&s, 0), waits[w].own, 1e-6, waits[w].what);
+        near(al_own(&s, 1 / 30.), waits[w].own, 1e-6, "nor where the title has a clock it does not keep up with");
+        near(al_own(&s, .055), .055, 1e-6, "a title that keeps up with its clock has the clock's pace, whatever the window does");
         near(al_pace(&s), .055, 1e-6, "and the pictures come 55 ms apart all the same");
         // This is what the plan of made pictures gets to hear.
         const double last = 1 + 40 * .055;
@@ -321,6 +325,10 @@ int main(void)
         al_ring[41 % AL_RING] = (struct al_picture){ .f = { .nr = 41, .parts = 1, .part = { { last, last, last + .0001, last + .0045, 0 } } } };
         is(al_turn(1) == 1 && al_forecast(41, (u64)((last + .030) * 1e9), &took) > last + .030, "the plan hears when the chip will be done");
         near(took, waits[w].own, 1e-6, "and the title's own pace");
+        al_clock = .055;
+        is(al_forecast(41, (u64)((last + .030) * 1e9), &took) > last + .030, "the same with a slower clock");
+        near(took, .055, 1e-6, "which is the title's pace then");
+        al_clock = 1 / 30.;
         is(al_turn(-1) == 3, "back to what the environment says");
     }
     if (bad) return 1;

@@ -108,7 +108,13 @@ static double al_needs(const ALState *s)
     return 0.5 * last[0] + 0.25 * (al_sorted(last, AL_LATELY, AL_LATELY / 2 - 1) + al_sorted(last, AL_LATELY, AL_LATELY / 2));
 }
 static double al_pace(const ALState *s) { return al_sorted(s->pace, AL_PACES, AL_PACES / 2); }
-static double al_own(const ALState *s) { return al_sorted(s->own, AL_PACES, AL_PACES / 2); }
+// What the title takes for a picture by itself. `clock`: how far apart the ticks of its own clock are, 0: it has none. A title that keeps up with that one takes just as long, and what the window keeps
+// it waiting for is nothing it could make up: a plan of made pictures that goes by less sets the two unevenly (by 2.4 ms instead of 0.1 for 25 a second on a screen of 100: worked out).
+static double al_own(const ALState *s, double clock)
+{
+    const double pace = al_pace(s);
+    return pace < 1.03 * clock ? pace : al_sorted(s->own, AL_PACES, AL_PACES / 2);
+}
 
 // The chip is done with a picture. They come in order. Returns whether anything was learned from it: if not, `did`, `lost` and the like are still an older one's.
 static int al_done(ALState *s, const ALFrame *f)

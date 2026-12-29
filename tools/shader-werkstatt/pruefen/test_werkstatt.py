@@ -946,6 +946,32 @@ class Ablauf(unittest.TestCase):
             with werkstatt.mp.get_context('spawn').Pool(1, initializer=werkstatt.schritte_aus.start, initargs=(ohne, werkstatt.still)) as pool:
                 self.assertEqual(namen(pool.apply(kette.rezept_fuer, (rezept, beweise))), [n for n in namen(rezept) if n not in ohne])
 
+    def test_ein_versuch_liest_anders(self):
+        """"trial checks" und "trial single-reads" aendern auf einem M5 jeden Shader. Der Stand sagt, warum alle neu sein muessen, und nach dem Versuch gilt der Satz von vorher sofort
+        wieder. Im Speicher steht, wie er liest: Daran sieht der Starter, fuer welchen Versuch er ist. M1 bis M4 schreiben davon nichts"""
+        import kern
+        sonst = json.loads((WERK.parent/'starter/kern/grundschalter.json').read_text(encoding='utf-8'))['grund']
+        self.assertEqual({n: sonst[n] for n in werkstatt.LESEN}, werkstatt.LESEN)
+        p = self.o/'schalter.json'
+
+        def stand(**schalter):
+            p.write_text(json.dumps({**{n: w for n, w in json.loads(p.read_text()).items() if n != 'WINMAC_METAL_BOUNDS'}, **werkstatt.LESEN, **schalter}))
+            return self.stand()
+        gelesen = lambda: json.loads((self.speicher/'Warmcache/WERKSTATT.json').read_text())
+        m5 = kern.geraet()['familie'] >= 1010
+        stand()
+        self.assertEqual(self.ruf('all')[0], 0)
+        self.assertEqual(gelesen().get('lesen'), werkstatt.LESEN if m5 else None)
+        s = stand(WINMAC_METAL_BOUNDS='1')
+        self.assertEqual((s['bereit'], s['noetig'], 'trial' in s['text'], 'trial' in s['warum']), (False, True, m5, m5))
+        self.assertEqual((self.ruf('all')[0], self.stand()['bereit'], stand()['bereit']), (0, True, True))
+        if m5:
+            self.assertEqual([x.get('lesen') for x in (gelesen(), *gelesen()['auch'])], [dict(werkstatt.LESEN, WINMAC_METAL_BOUNDS='1'), werkstatt.LESEN])
+            daten = {n: x for n, x in gelesen().items() if n not in ('lesen', 'auch')}      # ein Speicher von vor diesem Update: Ein neues Programm ist kein Versuch
+            (self.speicher/'Warmcache/WERKSTATT.json').write_text(json.dumps(daten))
+            self.bau('k2')
+            self.assertIn('The program or the game changed.', self.stand()['text'])
+
     def test_zwei_saetze_und_neue_optimierer(self):
         """Beide Saetze passen weiter zum Spiel, bis einer neu gemacht ist. "improve" rechnet dann beide neu, gebaut wird nur der eine: Der andere fehlt wieder, und
         das steht auch da"""

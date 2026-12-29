@@ -648,7 +648,7 @@ cause, and our M5 Pro does it far too rarely for us to look for it here. If your
 see whether it matters.
 
 ```bash
-./Start.command trial compare    # or whole-passes, overlap, no-wait, wait, wait-gpu, one-queue, full-waits, part-waits, mesh-passes, counts, clean, as-before, alias, one-address, tables, rules, no-wake, no-check, locks, atomic64, layers, soft, let-go, keep-all
+./Start.command trial compare    # or whole-passes, overlap, no-wait, wait, wait-gpu, one-queue, full-waits, part-waits, mesh-passes, counts, clean, as-before, alias, one-address, tables, rules, no-wake, locks, atomic64, layers, soft, checks, single-reads
 ./Start.command trial            # says what holds, and what there is to try
 ./Start.command trial off        # back to what this Mac gets
 ```
@@ -678,8 +678,8 @@ see whether it matters.
 | `atomic64` | `WINMAC_HAIR_ATOMIC64=1` | **M2 only.** Hair, leaves and fences are drawn with an instruction of the chip instead of one layer after the other (next heading) | M3 and newer do that anyway, and an M1 cannot. macOS 27.2 allows it on an M2 (read in it), but nobody has tried it there. If the version you have does not allow it on an M2, the answer says so. Click "Make native" once: until then the game makes these shaders while you play | Not measured, and not on an M5: we have no M2 |
 | `layers` | `WINMAC_METAL_ATOMIC_LAYERS=0` | **M1 to M4 only, and not against dropouts.** Textures of many layers, for fog and light in the air, are made as before version 2026-12-28-3 (section 6) | If you see long black rectangles in the sky. We do not know whether they come from this. Parts of the fog and of that light may be missing with it | Nothing, an M5 does not need them |
 | `soft` | `WINMAC_SECOND_LODBIAS=0`, `WINMAC_ANISOTROPY=0` | **Not against dropouts.** Textures are softer than the title wants them, and what is seen at a low angle blurs sooner in the distance, as up to version 2026-12-28-5 (section 6) | If fine patterns, such as grilles, cloth or grooves in a road, flicker on your Mac since that version. Tell us if this is calmer | Not measured. Finer levels take longer to read, so it can only save time |
-| `let-go` | `WINMAC_METAL_TARGET_EVICT=1` | **For M1 to M4, and not against dropouts.** Pictures the game drew into leave the graphics memory once the game has given back the memory under them, as on an M5 (table at the top of this section) | The game needs more memory the longer you play, and this should slow that down. Nobody has tried it on an M1 to M4 yet, so by itself your Mac only counts them. Should a picture go too early, the chip drops out, **so save more often**. Half an hour in the city helps most, then send the log: the lines `metal targets` say how many went | Nothing, an M5 does that anyway |
-| `keep-all` | `WINMAC_METAL_TARGET_EVICT=count` | Every picture the game drew into stays in the graphics memory, as up to version 2026-12-29. The session log only counts how many could go | M1 to M4 do that anyway. For an M5 or M6 that drops out more often since they leave it there | No time, but the game needs more memory the longer you play |
+| `checks` | `WINMAC_METAL_BOUNDS=1` | **M5 and later only, and not against dropouts.** Every shader looks whether it reads past the end of its data, and gets 0 there as on the console. M1 to M4 do that anyway. A shader that looks reads numbers one by one, so this does what `single-reads` does, too | If a dark room suddenly turns bright red on your Mac, or any other colour (see below) | Not measured. An estimate: 1 to 3 ms a frame |
+| `single-reads` | `WINMAC_M5_WIDE_WINDOW=0`, `WINMAC_M5_ADDR_WIDE_V2=0`, `WINMAC_M5_RAW_COALESCE_V2=0`, `WINMAC_M5_GATHER_OPT=6` | **M5 and later only, and not against dropouts.** Shaders read numbers one by one that they otherwise read up to four at a time, but nothing looks for the end of the data | To tell the two reasons apart (see below) | Not measured. It saves nothing |
 
 **What `as-before` takes back:** `WINMAC_DRAIN_BEFORE` gets `:cut`, `WINMAC_METAL_DIRECT_INDIRECT_COMPUTE=1`, `WINMAC_METAL4_TBDR_OVERLAP=1`, `WINMAC_M4_SHADOW_OVERLAP=2`, `WINMAC_METALFX_EXPOSURE=1`,
 `WINMAC_M4_VIS_ALIAS=2` on an M3 or M4 and `1` on an M1 or M2, on an M1 to M4 with less than 24 GB `WINMAC_METAL_ATOMIC_ROOM=0`, with 48 GB or more `WINMAC_KEPT_MIPS_AUTO_MB=1024`, and `WINMAC_TIME_STEP_MAX` is empty. These are `0`: `WINMAC_HAIR_ATOMIC64`, `WINMAC_M4_HANDOFF_GATE`, `WINMAC_M4_WAKE`,
@@ -695,12 +695,22 @@ later, and on an M3 or M4 with the shader speedup (`WINMAC_METAL_BOUNDS_FOR` in 
 
 It holds from the next start on until the next update, also for the app, and changes no file in this folder. After an update the window and the next start say that it has ended. A new name takes the place of the one before. If a name changes nothing on your Mac, the
 answer says so. Shaders stay valid, but for `rules` and `as-before` "Make native" has to run once, and once more after `trial off`: the window says so, and so does the log as long as the shaders
-are not the ones of the trial. The summary of the session log, the report and the benchmark say when something was on trial.
+are not the ones of the trial. For `checks` and `single-reads` it makes all shaders again, which takes as long as the first time and a few gigabytes. After `trial off` you have the ones from before
+at once. The summary of the session log, the report and the benchmark say when something was on trial.
 
 **How long is long enough?** That depends on how often it happened before, so play 20 minutes without `trial` first, then 20 minutes with it, in the same part of the city and
 with the same settings. The line `Dropouts` in the summary of the session log has the number. Where it happened every three minutes, 10 minutes without one are still chance one
 time in 20, 15 minutes one time in 100, 20 minutes one time in 400. One dropout during the trial is enough to know that this alone does not end them. The four minutes of
 the benchmark show what it costs, and say nothing about dropouts.
+
+**When a dark room suddenly turns bright red (M5 and later).** The light of a room is kept in tables from one frame to the next. One wrong number in there can spread over the room and stay until the picture
+cuts. On an M5 the shaders differ from those of an M1 to M4 in two ways: they do not look whether they read past the end of their data, and they read several numbers at a time. Nobody knows yet
+which of the two it is, or whether it is one of them at all. We have never seen it on our own M5 Pro, so your Mac can find out what ours cannot:
+
+1. `./Start.command trial checks`, click "Make native", and play where it happened, for as long as it took before.
+2. Is it gone? Then `./Start.command trial single-reads`, "Make native" once more, and the same place again. If it is back, the missing look for the end was the reason. If it stays away, it was reading
+   several numbers at a time.
+3. Is it still there with `checks`? Then it is neither, and that helps us just as much. Send us the log either way.
 
 ### Hair, leaves and fences (`WINMAC_HAIR_ATOMIC64`, `WINMAC_HAIR_ORDER`)
 

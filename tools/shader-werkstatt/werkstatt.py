@@ -83,6 +83,8 @@ SCHNELLER_OHNE = 'Some shaders are missing: %s. "Make native" adds them, and it 
 PFLICHT = 'Before you play, this Mac has to make %s.'
 PFLICHT_HAAR, PFLICHT_MEHR = 'the shaders for hair, leaves and fences once more', 'new shaders, above all those for hair, leaves and fences'
 PFLICHT_WEIL = ' The old ones can stop the graphics chip for seconds.'
+# Wie die Shader auf einem M5 lesen, solange dort nichts ausprobiert wird: mehrere Zahlen auf einmal, und ohne nach dem Ende zu sehen (grundschalter.json)
+LESEN = {'WINMAC_M5_WIDE_WINDOW': '1', 'WINMAC_M5_ADDR_WIDE_V2': '1', 'WINMAC_M5_RAW_COALESCE_V2': '1', 'WINMAC_M5_GATHER_OPT': '5'}
 PFLICHT_ALLES = '%s Before you play, this Mac has to make its shaders again.'
 PFLICHT_REST = 'Before you play, "Make native" has to finish. It goes on where it stopped.'
 PFLICHT_M5 = 'You turned on "M3/M4 Experimental Shader Speedup". Before you play, this Mac has to make a second set of shaders for it.'
@@ -242,6 +244,8 @@ class Lauf:
         k['collect'] = kurz(liste, bau.get('commit') or datei_kennung(exe))      # jede neue Fassung liest die Liste neu (15 s); bleibt sie gleich, ist der Rest noch gut
         k['umwandler'] = kurz(w.familie, datei_kennung(Path(msc).expanduser()) if msc else '')
         self.ohne = schritte_aus.wanted(w.schalter())
+        # Wie die Shader lesen, nur auf einem M5: Daran sieht der Starter, ob sie fuer "trial checks" oder "single-reads" gemacht sind (umgebung.py, versuch_shader)
+        self.lesen = dict(lesen={n: schalter[n] for n in ('WINMAC_METAL_BOUNDS', *LESEN) if n in schalter}) if w.familie >= 1010 else {}
         k['optik'] = kurz(k['umwandler'], optimierer_kennung(), sorted(self.beweise()), *([self.ohne] if self.ohne else ()))      # fehlt nichts, bleibt sie, wie sie war
         k['archiv'] = kurz(k['umwandler'], w.geraet.get('build'), w.kennung)      # ohne die Optimierer: Eine Pipeline, deren Dateien gleich bleiben, steht weiter darin
         k['grund'] = kurz(kurz(k['translate'], k['umwandler']), k['archiv'])      # dazu passt ein fertiger Speicher, gleich wie schnell seine Shader sind und wie viele er kennt
@@ -707,7 +711,7 @@ class Lauf:
                                                 grund=self.k['grund'], optik=self.k['optik'], haar=self.haar,
                                                 basis=basis, ohne=ohne, mit=sorted(x for x in da if '.' in x), pipelines=n,      # siehe passt()
                                                 gelernt=dazu, am=time.strftime('%Y-%m-%d %H:%M'), beweise=list(self.beweise()),
-                                                verbessert=s.get('verbessert'), ohne_schritte=self.ohne, auch=self.auch(neu, basis)))
+                                                verbessert=s.get('verbessert'), ohne_schritte=self.ohne, auch=self.auch(neu, basis), **self.lesen))
         w.gepackt.unlink(missing_ok=True)                              # gehoert zum alten Speicher; das neue macht der naechste Schritt
         if w.fertig.exists():
             os.replace(w.fertig, alt)
@@ -746,7 +750,7 @@ class Lauf:
         "improve" rechnet beide neu, gebaut wird nur der eine."""
         alt = lies_json(self.w.fertig/'WERKSTATT.json', {}) or {}
         nie = {} if 'haar' in alt else dict(haar=False)                # so alt, dass es die Shader fuer Haar noch nicht gab
-        andere = [{**{f: x.get(f) for f in ('basis', 'kennung', 'ohne', 'mit', 'grund', 'optik', 'haar', 'ohne_schritte')}, **nie} for x in (alt, *(alt.get('auch') or ()))
+        andere = [{**{f: x.get(f) for f in ('basis', 'kennung', 'ohne', 'mit', 'grund', 'optik', 'haar', 'ohne_schritte', *(('lesen',) if 'lesen' in x else ()))}, **nie} for x in (alt, *(alt.get('auch') or ()))
                   if gilt_fuer(x) not in (None, basis) and x.get('grund') != self.k['grund'] and x.get('optik') == self.k['optik']]
         namen = lambda ordner: {p.relative_to(ordner) for p in ordner.rglob('*') if p.suffix in ('.dxil', '.ir', '.metallib')}
         return andere[:1] if andere and namen(self.w.fertig) <= namen(neu) else []
@@ -1105,6 +1109,9 @@ def status(l):
         elif fertig_da and fertig_da.get('build') != w.geraet.get('build'):
             grund = 'macOS was updated.'
             text = grund+' The pipelines have to be prepared again.'
+        elif fertig_da and not warm and l.lesen and not l.m5 and l.lesen['lesen'] != (fertig_da.get('lesen') or LESEN):
+            grund = 'You started or ended a trial ("./Start.command trial").'
+            text = grund+' It needs shaders of its own, so all have to be prepared again.'
         elif fertig_da and not warm:
             grund = 'The program%s changed.' % (', the game or "M3/M4 Experimental Shader Speedup"' if w.familie == 1009 else ' or the game')
             text = grund+' The shaders have to be prepared again.'

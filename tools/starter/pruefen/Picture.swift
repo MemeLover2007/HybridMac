@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 bobaknabe (https://github.com/TheHandsomeShr3k). Additional terms: NOTICE
 // Draws the window into a PNG file without showing it. Only for looking at it after a change, see bilder.sh.
 //   Picture STATUS.json SHADERS.json OUT.png [SCENE] [TAB] [dark] [open] [SIZE]
-//   open: in the sheet of a log everything is unfolded
+//   open: in the sheet of a log everything is unfolded.   below: the page is rolled down to its end
 //   SIZE of the window, for example 900x600. Without one it is the first window of a new user. A sheet is as large as it is over such a window.
 //   TAB: game, controls, picture, shaders, performance or mac. A scene without one is on the tab where it happens.
 //   SCENE of the window: idle, loading, starting, playing, preparing (the shaders), paused, setup, updating, update (one was found), result
@@ -13,7 +13,7 @@
 // back=VERSIONS.json the sheet "Go back to previous version" with what `update.py --json versions` has said.
 // The scene change draws the sheet "Change keys" over the window, change=ACTION/SLOT with the keyboard on that key, and change=ACTION/SLOT/wait while that key is being chosen.
 // The scene pad=KIND/SITUATION draws the page Controls with that controller connected (KIND keyboard: the keys). More words may follow, each after a /: none (nothing is
-// connected), the name of a button (it is pressed), stick (the left one is up), round (calibrating), field=BUTTON (the field that changes it, about where macOS puts it).
+// connected), the name of a button (it is pressed), stick (the left one is up), round (calibrating), field=BUTTON or key=KEY (the field that changes it, about where macOS puts it).
 // The scene popup=ID draws one of the "popups" in STATUS.json or SHADERS.json over the window, about where macOS puts it.
 import SwiftUI
 
@@ -124,6 +124,10 @@ struct Picture {
                 PadField(kind: PadKind(rawValue: pad[0])!, spot: .button(PadButton(rawValue: String(field!))!), controls: starter.controls).look(on: .popover)
                     .background { RoundedRectangle(cornerRadius: 14).fill(.card).shadow(radius: 18) }
             })
+        case _ where pad.contains { $0.hasPrefix("key=") }:
+            AnyView(MainWindow().overlay {
+                KeyField(key: String(pad.first { $0.hasPrefix("key=") }!.dropFirst(4)), controls: starter.controls).look(on: .popover).background { RoundedRectangle(cornerRadius: 14).fill(.card).shadow(radius: 18) }
+            })
         case _ where scene.hasPrefix("change"):
             AnyView(MainWindow().overlay {
                 GeometryReader { window in
@@ -164,6 +168,11 @@ struct Picture {
         RunLoop.main.run(until: .now + 1)
         let whole = sheet ? view : view.superview ?? view
         whole.layoutSubtreeIfNeeded()
+        if words.contains("below") {            // rolled down to its end
+            func roll(_ view: NSView) { if let all = (view as? NSScrollView)?.documentView { all.scroll(CGPoint(x: 0, y: all.isFlipped ? all.frame.height : 0)) } else { view.subviews.forEach(roll) } }
+            roll(whole)
+            RunLoop.main.run(until: .now + 0.3)
+        }
         guard let picture = whole.bitmapImageRepForCachingDisplay(in: whole.bounds) else { throw Trouble(text: "no picture") }
         whole.cacheDisplay(in: whole.bounds, to: picture)
         try picture.representation(using: .png, properties: [:])!.write(to: URL(filePath: words[3]))

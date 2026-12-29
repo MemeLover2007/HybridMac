@@ -55,7 +55,7 @@ struct PadPlan {
         let scale = picture.width / PadArt.size.width, art = PadArt[kind]
         func isSeen(_ y: CGFloat) -> Bool { [-5.0, 0, 5].allSatisfy { by in art.top(at: CGPoint(x: (x - picture.minX) / scale, y: (y - picture.minY) / scale + by)) == button } }
         if isSeen(y), !others.contains(where: { abs($0 - y) < 9 * scale }) { return y }
-        let all = stride(from: box.minY, through: box.maxY, by: scale / 2).filter { isSeen($0) && abs($0 - y) > 6 * scale }     // a step smaller than that looks like a mistake
+        let all = stride(from: box.minY, through: box.maxY, by: scale / 2).filter { isSeen($0) && abs($0 - y) > 11 * scale }    // a step smaller than that looks like a mistake
         for far in [9.0, 4] {               // on this side of all of them, so that none is crossed
             if let end = all.filter({ end in !others.contains { min(end, y) - far * scale < $0 && $0 < max(end, y) } }).min(by: { abs($0 - y) < abs($1 - y) }) { return end }
         }

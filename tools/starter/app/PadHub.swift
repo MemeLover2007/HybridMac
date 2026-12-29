@@ -54,13 +54,20 @@ final class PadHub {
         listen(to: shown)
     }
 
-    static func kind(of controller: GCController) -> PadKind { kind(controller.productCategory, isXbox: controller.extendedGamepad is GCXboxGamepad) }
+    /// The same questions in the same order as in dualsense.m (ds_kind_of): the game goes by the settings for what that says.
+    static func kind(of controller: GCController) -> PadKind {
+        switch controller.extendedGamepad {
+        case is GCDualSenseGamepad: .dualsense
+        case is GCDualShockGamepad: .dualshock4
+        case is GCXboxGamepad: .xbox
+        default: kind(controller.productCategory)
+        }
+    }
 
-    static func kind(_ category: String, isXbox: Bool = false) -> PadKind {
-        if category.contains("DualSense") { return .dualsense }
-        if category.contains("DualShock") { return .dualshock4 }
-        if category.contains("Switch") || category.contains("Joy-Con") { return .nintendo }
-        return isXbox || category.contains("Xbox") ? .xbox : .other
+    static func kind(_ category: String) -> PadKind {
+        let category = category.lowercased()
+        for (word, kind) in [("dualsense", PadKind.dualsense), ("dualshock", .dualshock4), ("xbox", .xbox)] where category.hasPrefix(word) { return kind }
+        return ["nintendo", "switch", "joy-con", "joycon"].contains { category.contains($0) } ? .nintendo : .other
     }
 
     // MARK: What the fingers do
@@ -85,20 +92,19 @@ final class PadHub {
         if let button = PadButton.allCases.first(where: new.contains) { pressed?(.button(button)) } else if let paddle = behind.min() { pressed?(.paddle(paddle)) }
     }
 
-    func hasPaddles(_ kind: PadKind) -> Bool { pad(kind).map { (devices[$0.id]?.extendedGamepad as? GCXboxGamepad)?.paddleButton1 != nil } ?? false }
+    func hasPaddles(_ kind: PadKind) -> Bool { pad(kind).map { devices[$0.id]?.extendedGamepad?.buttons[GCInputXboxPaddleOne] != nil } ?? false }
 
     private static func paddles(_ g: GCExtendedGamepad) -> Set<Int> {
-        guard let g = g as? GCXboxGamepad else { return [] }
-        return Set([g.paddleButton1, g.paddleButton2, g.paddleButton3, g.paddleButton4].enumerated().filter { $0.element?.isPressed == true }.map { $0.offset + 1 })
+        Set([GCInputXboxPaddleOne, GCInputXboxPaddleTwo, GCInputXboxPaddleThree, GCInputXboxPaddleFour].enumerated().filter { g.buttons[$0.element]?.isPressed == true }.map { $0.offset + 1 })
     }
 
     private static func read(_ g: GCExtendedGamepad) -> PadReading {
         var now = PadReading()
-        let sony = (g as? GCDualSenseGamepad)?.touchpadButton ?? (g as? GCDualShockGamepad)?.touchpadButton, share = (g as? GCXboxGamepad)?.buttonShare
+        let sony = (g as? GCDualSenseGamepad)?.touchpadButton ?? (g as? GCDualShockGamepad)?.touchpadButton
         let buttons: [(PadButton, GCControllerButtonInput?)] = [
             (.south, g.buttonA), (.east, g.buttonB), (.west, g.buttonX), (.north, g.buttonY), (.l1, g.leftShoulder), (.r1, g.rightShoulder), (.l3, g.leftThumbstickButton),
             (.r3, g.rightThumbstickButton), (.up, g.dpad.up), (.down, g.dpad.down), (.left, g.dpad.left), (.right, g.dpad.right), (.create, g.buttonOptions), (.options, g.buttonMenu),
-            (.touchpad, sony), (.share, share)]
+            (.touchpad, sony), (.share, g.buttons[GCInputButtonShare])]
         now.pressed = Set(buttons.filter { $0.1?.isPressed == true }.map(\.0))
         (now.l2, now.r2) = (Double(g.leftTrigger.value), Double(g.rightTrigger.value))
         if now.l2 > 0.5 { now.pressed.insert(.l2) }

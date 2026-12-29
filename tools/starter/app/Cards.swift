@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // SPDX-FileCopyrightText: 2026 bobaknabe (https://github.com/TheHandsomeShr3k). Additional terms: NOTICE
-// The cards of the five pages. Which one lies where stands in Pages.swift, how they look in Look.swift. What can be chosen and why
+// The cards of the six pages. Which one lies where stands in Pages.swift, how they look in Look.swift. What can be chosen and why
 // something is not possible comes from the core.
 import SwiftUI
 
@@ -112,11 +112,9 @@ struct PlayCard: View {
     @Environment(Starter.self) private var starter
     let options: [Status.Option]
     let fixed: String
-    let brief: Bool         // beside the original WinMac the page has one more card, and no room for the sentences about the controller and the symbols, so its lines are closer together
+    var isWide = false      // as wide as the page: what does not belong to the controller itself stands beside it
 
     static let signs = ["input_guide": "gamecontroller", "first_person": "eye"]
-    /// The switch of the mouse. The brief card has no line left for it, so there it stands beside the controller
-    private var mouse: Status.Option? { brief ? options.first { $0.id == "mouse" && $0.applies } : nil }
     /// Why first person or a look of the symbols is grey, once for both: mostly they lack the same
     private var lacking: [String] {
         options.filter { $0.applies && ["button_symbols", "first_person"].contains($0.id) }.flatMap(\.values).map(\.blocked)
@@ -130,15 +128,45 @@ struct PlayCard: View {
             ForEach(above) { SignSwitch(option: $0, symbol: Self.signs[$0.id] ?? "") }
             if !above.isEmpty { Explained(options: above, signs: Self.signs) }
         } content: {
-            VStack(alignment: .leading, spacing: brief ? Look.Card.gap / 4 : Look.Card.gap) {
-                ForEach(options.filter { Self.signs[$0.id] == nil && !(brief && $0.id == "mouse") }) { option in
-                    OptionRow(option: option, note: option.id == "controller" && !brief ? option.text(of: starter.value(option)) : "",
-                              reasons: option.id != "button_symbols", explained: ["controller", "button_symbols"].contains(option.id), mouse: option.id == "controller" ? mouse : nil)
-                    if option.id == "button_symbols", !brief { ForEach(lacking, id: \.self) { Caption($0) } }
-                }
+            if !options.contains(where: { $0.id == "controller" }), starter.status?.option("controller") != nil { PlaysWith() }
+            let lines = options.filter { Self.signs[$0.id] == nil }, first = isWide ? 1 : lines.count
+            HStack(alignment: .top, spacing: Look.Controls.apart) {
+                rows(Array(lines.prefix(first)))
+                if isWide { rows(Array(lines.dropFirst(first))) }
             }
             if !fixed.isEmpty { Caption(fixed) }
         }
+    }
+
+    private func rows(_ options: [Status.Option]) -> some View {
+        VStack(alignment: .leading, spacing: Look.Card.gap) {
+            ForEach(options) { option in
+                OptionRow(option: option, note: option.id == "controller" ? option.text(of: starter.value(option)) : "", reasons: option.id != "button_symbols", explained: ["controller", "button_symbols"].contains(option.id))
+                if option.id == "button_symbols" { ForEach(lacking, id: \.self) { Caption($0) } }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+/// What somebody plays with, on the page Game: only which it is, and the way to everything about it.
+struct PlaysWith: View {
+    @Environment(Starter.self) private var starter
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: Look.Card.part) {
+            Text("You play with").lettering(.label)
+            Text(name).lettering(.small).foregroundStyle(.textSoft).lineLimit(2)
+            Spacer(minLength: 0)
+            Button("Change") { starter.page = .controls }.buttonStyle(.textLink).accessibilityHint("Opens the page Controls")
+        }
+        .frame(minHeight: Look.Card.row)
+    }
+
+    private var name: String {
+        guard let option = starter.status?.option("controller") else { return "" }
+        let chosen = starter.value(option).name, pad = starter.hub.newest.map(\.name)
+        return chosen == Starter.keyboard ? "Keyboard and mouse" : chosen == "xbox" ? "\(pad ?? "Controller") (backup)" : pad ?? "Controller, none is connected"
     }
 }
 

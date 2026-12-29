@@ -33,6 +33,7 @@ extension Status {
             var rumble: Bool?, trigger: Bool?
             let light: String
             let changed: Int
+            var missing: [String: [String]]?         // the buttons of the game that nobody can press, on foot and in a car
         }
         let blocked, note, scheme: String
         let schemes: [Scheme]
@@ -146,6 +147,12 @@ final class Controls {
     func owner(of game: String, on kind: PadKind, but spot: PadSpot) -> PadSpot? {
         let small: Set<PadSpot> = [.button(.create), .button(.share)], all = PadButton.allCases.filter { kind.place($0) != nil }.map(PadSpot.button)
         return (all.filter { !small.contains($0) } + all.filter(small.contains)).first { $0 != spot && self.game($0, on: kind) == game }
+    }
+
+    /// What no button does any more. A warning: without it somebody may not get further in the game.
+    func missing(_ kind: PadKind) -> [String] {
+        let acts = status?.actions[situation] ?? [:]
+        return settings(kind)?.missing?[here?.place ?? "foot"]?.compactMap { acts[$0]?.first } ?? []
     }
 
     // MARK: Changing it

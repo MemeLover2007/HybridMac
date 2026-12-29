@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // SPDX-FileCopyrightText: 2026 bobaknabe (https://github.com/TheHandsomeShr3k). Additional terms: NOTICE
-// The one window: the sky with the name, this Mac and the big button, the bar with the five tabs, and the open page. What there is to
+// The one window: the sky with the name, this Mac and the big button, the bar with the six tabs, and the open page. What there is to
 // say stands in one strip above its cards. The cards are in Pages.swift.
 import SwiftUI
 
-/// The tabs in their order, which is also that of Command-1 to Command-5.
+/// The tabs in their order, which is also that of Command-1 to Command-6.
 enum PageName: String, CaseIterable, Identifiable {
     case game, controls, picture, shaders, performance, mac
     var id: Self { self }

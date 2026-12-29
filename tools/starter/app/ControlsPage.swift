@@ -46,7 +46,12 @@ struct ControlsCard: View {
                 case .keys: KeysBoard(controls: controls, width: width)
                 }
             }
-            if controls.shown != .keys, let note = controls.status.map({ $0.blocked.isEmpty ? $0.note : $0.blocked }), !note.isEmpty { Caption(note) }
+            if case .pad(let kind) = controls.shown, let status = controls.status {
+                let missing = controls.missing(kind)
+                if !status.blocked.isEmpty { Caption(status.blocked) } else if !missing.isEmpty {
+                    Label("No button does this now: " + missing.joined(separator: ", "), systemImage: "exclamationmark.triangle.fill").lettering(.small).foregroundStyle(.danger)
+                } else if !status.note.isEmpty { Caption(status.note) }
+            }
         }
         .padding(low ? m.insideLow : m.inside).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .modifier(Cardboard())
@@ -188,12 +193,12 @@ struct FeelCard: View {
 
     private func row(_ title: String, _ key: String, _ kept: Bool?, _ keys: [String], _ value: Int, _ what: PadHub.Feel, feel: @escaping (Int) -> Void) -> some View {
         let on = controls.isOn(key, kept, on: kind), number = controls.number(keys[0], value, on: kind)
-        return HStack(spacing: Look.Card.beside) {
+        return HStack(spacing: Look.Card.gap) {
             Toggle(title, isOn: Binding { on } set: { controls.set(key, $0 ? "on" : "off", on: kind) }).toggleStyle(Switch())
             Text(title).lettering(.label).frame(width: Look.Controls.title, alignment: .leading).accessibilityHidden(true)
             Slide(title: "\(title), strength", value: Binding { Double(number) } set: { new in keys.forEach { controls.set($0, String(Int(new)), on: kind) } }, range: 0...100, step: 5, text: "\(number) %").disabled(!on)
             Text("\(number) %").lettering(.label).monospacedDigit().foregroundStyle(on ? .text : .textSoft).frame(width: Look.Slider.number, alignment: .trailing).accessibilityHidden(true)
-            Button("Feel it") { feel(number) }.disabled(!on || controls.hub.pad(kind) == nil || controls.hub.feeling == what).fixedSize().accessibilityLabel("Feel it: \(title)")
+            Button("Feel it") { feel(number) }.disabled(!on || controls.hub.pad(kind) == nil || controls.hub.feeling == what).buttonStyle(.push(.small)).fixedSize().accessibilityLabel("Feel it: \(title)")
         }
         .frame(minHeight: Look.Card.row)
     }

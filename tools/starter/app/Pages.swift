@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // SPDX-FileCopyrightText: 2026 bobaknabe (https://github.com/TheHandsomeShr3k). Additional terms: NOTICE
-// The five pages of the window: which card lies where, in a window with room for two columns and in one with three. The bar with the tabs,
+// The six pages of the window: which card lies where, in a window with room for two columns and in one with three. The bar with the tabs,
 // the message above a page and the room around it belong to Window.swift. While something is running only the button that stops it can be used.
 import SwiftUI
 
@@ -15,7 +15,7 @@ struct GamePage: View {
             if let version { VersionCard(option: version).column(0, ofThree: next) }       // only next to the original WinMac
             GameCard(status: status).column(version == nil ? 0 : 1, ofThree: version == nil ? next : next + 1)
             ProfileCard(status: status).column(1, ofThree: next)
-            PlayCard(options: status.options(on: "game", but: ["version"]), fixed: status.fixed, brief: version != nil).column(1, ofThree: next + 1)
+            PlayCard(options: status.options(on: "game", but: ["version"]), fixed: status.fixed).column(1, ofThree: next + 1)
             if !steps, !status.notes.isEmpty { NotesCard(notes: status.notes).column(0, ofThree: 2) }        // one thing after the other
         }
         .disabled(starter.busy)
@@ -34,13 +34,13 @@ struct ControlsPage: View {
                 FeelCard(kind: kind, controls: controls).column(1, ofThree: 1)
                 if kind.hasLight { LightCard(kind: kind, controls: controls).column(1, ofThree: 2) }
                 if kind == .nintendo { LettersCard(controls: controls).column(1, ofThree: 2) }
-                if kind.hasPaddles { PaddlesCard(kind: kind, controls: controls).column(1, ofThree: 2) }
+                if kind.hasPaddles || controls.hub.hasPaddles(kind) { PaddlesCard(kind: kind, controls: controls).column(1, ofThree: 2) }
             }
             if controls.shown == .keys, status.keys?.change != nil {
                 KeysCard(controls: controls).column(0, ofThree: 0)
                 if let mouse = status.keys?.mouse { MouseCard(mouse: mouse).column(1, ofThree: 1) }
             }
-            PlayCard(options: status.options(on: "controls"), fixed: status.fixed, brief: false).disabled(starter.busy).columns(0...1, ofThree: controls.shown == .keys ? 2...2 : 0...1)
+            PlayCard(options: status.options(on: "controls"), fixed: status.fixed, isWide: controls.shown != .keys).disabled(starter.busy).columns(0...1, ofThree: controls.shown == .keys ? 2...2 : 0...2)
         }
     }
 }

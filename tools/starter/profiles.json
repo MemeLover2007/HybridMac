@@ -52,13 +52,6 @@
    "tested": false,
    "note": "For M1 and M2, without ray tracing. Expect a low frame rate.",
    "settings": {"console": "s", "output": "1080p", "inner": "1280x720", "fsr4": "off", "sharpness": "game", "frame_rate": "30", "raytracing": "off", "draw_distance": 0.7, "pedestrians": 0.5, "traffic": 0.5}
-  },
-  {
-   "id": "basic-light",
-   "name": "Basic Light",
-   "tested": false,
-   "note": "Basic, rendered at 960 × 544, for an M1 or M2 with up to 20 graphics cores. Softer, and how much faster is only estimated.",
-   "settings": {"console": "s", "output": "1080p", "inner": "960x544", "fsr4": "off", "sharpness": "game", "frame_rate": "30", "raytracing": "off", "draw_distance": 0.7, "pedestrians": 0.5, "traffic": 0.5}
   }
  ],
  "recommend": [
@@ -80,15 +73,12 @@
   {"profile": "light", "family_from": 1009, "family_to": 1009, "needs": ["fsr4", "inner"],
    "why": "FSR 4 is finer in motion than MetalFX (measured on an M5 Pro), and rendered at 960 × 544 it gets about 10 % more frames (calculated)."},
   {"profile": "metalfx", "family_from": 1009, "family_to": 1009, "why": "Series S suits this Mac better than Series X. MetalFX does the upscaling."},
-  {"profile": "basic-light", "family_from": 1007, "family_to": 1008, "cores_to": 20, "needs": ["inner"],
-   "why": "M1 and M2 have no ray tracing hardware, and a picture rendered at 960 × 544 is less work for {cores} graphics cores. Expect a very low frame rate."},
   {"profile": "basic", "family_to": 1008, "why": "M1 and M2 have no ray tracing hardware. Expect a low frame rate. \"Rendered at\" on the tab Picture has smaller sizes that can help."},
   {"profile": "basic", "why": "The starter does not know this chip, so it begins with a careful profile."}
  ],
  "earlier": [
   {"profile": "compact", "family_from": 1010, "family_to": 1010, "classes": ["base"], "cores_to": 10},
   {"profile": "metalfx-max", "family_from": 1009, "family_to": 1009, "classes": ["max", "ultra"], "gb_from": 36},
-  {"profile": "metalfx", "family_from": 1009, "family_to": 1009},
-  {"profile": "basic", "family_from": 1007, "family_to": 1008, "cores_to": 20}
+  {"profile": "metalfx", "family_from": 1009, "family_to": 1009}
  ]
 }

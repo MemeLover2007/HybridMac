@@ -1014,6 +1014,53 @@ class Abbruch(Basis):
             pass
 
 
+class Trigger(Basis):
+    """Wie auch immer das Spiel endet: Der Starter laesst die Trigger des DualSense los (loslassen.py), wartet nicht darauf, und was dabei schiefgeht, merkt niemand"""
+    def losgelassen(self, wie_oft=1, wartet=10):
+        p, bis = self.w/'losgelassen', time.monotonic()+wartet
+        while (not p.is_file() or len(p.read_text()) < wie_oft) and time.monotonic() < bis:
+            time.sleep(.02)
+        return len(p.read_text()) if p.is_file() else 0
+
+    def test_nach_jedem_ende(self):
+        def abbrechen(p):
+            while '"running"' not in p.stdout.readline():
+                pass
+            self.assertEqual(self.losgelassen(wartet=.3), i-1)       # erst danach
+            os.killpg(p.pid, signal.SIGINT)
+        for i, (art, nach) in enumerate((('gut', None), ('absturz', None), ('laeuft', abbrechen)), 1):
+            with self.subTest(art):
+                self.starten(art=art, nach=nach)
+                self.assertEqual(self.losgelassen(i), i)
+
+    def test_auch_wenn_macos_den_prozess_festhaelt(self):
+        def nach(p):
+            z = ''
+            while '"running"' not in z:
+                z = p.stdout.readline()
+            self.pid = json.loads(z)['pid']
+            time.sleep(1)
+            p.send_signal(signal.SIGINT)
+        self.fest('fest', nach)
+        self.assertEqual(self.losgelassen(), 1)
+
+    def test_nicht_wo_es_nichts_zu_tun_gibt(self):
+        for controller_ in ('keyboard', 'xbox'):
+            code, zeilen, _ = self.starten('--controller', controller_)
+            self.assertEqual((code, self.losgelassen(wartet=.5)), (0, 0), zeilen)
+
+    def test_es_haelt_nichts_auf(self):
+        """Es haengt oder geht nicht: Das Spiel endet genauso, mit denselben Meldungen, und der Starter ist fertig, waehrend es noch haengt"""
+        def lauf_(text):
+            (self.w/'loslassen.py').write_text(text)
+            code, zeilen, _ = self.starten()
+            self.assertEqual(self.art(zeilen, 'raw'), [])
+            return code, self.art(zeilen, 'end')
+        self.assertEqual(lauf_('das ist kein Python'), (0, ['The game has ended.']))
+        self.assertEqual(lauf_('import os, pathlib, time; pathlib.Path(__file__).with_name("haengt").write_text(str(os.getpid())); time.sleep(300)'), (0, ['The game has ended.']))
+        os.kill(int((self.w/'haengt').read_text()), signal.SIGKILL)
+
+
 class Benchmark(Basis):
     """Der eingebaute Benchmark: eigener Spielstand, feste Einstellungen, 4 Minuten, und das Spiel geht von selbst zu. Vom Menschen vor dem Mac bleibt alles, wie es war."""
 

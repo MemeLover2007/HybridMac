@@ -218,6 +218,7 @@ a running game, removed afterwards), `controller.json` (what you set for your co
 | `kern/bildformat.py` | which shape of the picture suits the screens of this Mac, and what the window that asks for it draws and says. The sizes stand in `kern/optionen.py`, `FORMATE` |
 | `kern/quelle.py`, `kern/wechsel.py` | whether the window belongs to these files. A window from before an update is closed and the new one opened, as soon as nothing runs and nothing is open in it |
 | `kern/lauf.py`, `kern/wache.py`, `kern/haengt.py`, `kern/nachher.py` | start, guard, and the look at the graphics chip afterwards |
+| `kern/loslassen.py` | after the game no trigger of a DualSense stays hard, also when the game crashed |
 | `kern/kopie.py`, `kern/staende.py`, `kern/einfuhr.py`, `kern/zaun.py` | copies, saves, saves from somewhere else, the fence around the game |
 | `kern/protokoll.py`, `kern/privat.py`, `kern/monitor.py`, `kern/takt.py`, `kern/rohlog.py`, `kern/mitte.py` | session logs |
 | `kern/bericht.py` | from a session log to a text others can compare, and to a message that is filled in |

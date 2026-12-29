@@ -3,13 +3,18 @@
 """Eigene Einstellungen fuer Controller: gespeichert, geprueft, dem Spiel gesagt. Kein Controller und kein Spiel sind beteiligt.
    /usr/bin/python3 -I -B test_controller.py"""
 import contextlib
+import importlib.util
 import io
 import itertools
 import json
 import random
 import re
+import shutil
+import signal
+import subprocess as sp
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -17,7 +22,7 @@ from unittest import mock
 HIER = Path(__file__).resolve().parent
 sys.path.insert(0, str(HIER.parent))
 import starter                                              # noqa: E402
-from kern import controller, optionen as o, protokoll, tasten, umgebung, zaun      # noqa: E402
+from kern import controller, loslassen, optionen as o, protokoll, tasten, umgebung, zaun      # noqa: E402
 from kern.lage import Lage                                  # noqa: E402
 from kern.orte import AELTER, Fassung, Orte                 # noqa: E402
 
@@ -186,9 +191,16 @@ class Speichern(Mac):
         self.assertIn('Out { vibration: 1.0, buzz: BUZZ, resist: [RESIST; 2], light: Light::Auto, rumbles: true, triggers: true }', PROGRAMM)
         # Wie stark die Trigger ab Werk sind, steht an einer Stelle, und Programm und Starter lesen dieselbe Datei
         self.assertIn('include_str!("../../../../tools/starter/kern/trigger.json")', PROGRAMM)
-        stark = json.loads((REPO/'tools/starter/kern/trigger.json').read_text(encoding='utf-8'))
-        self.assertEqual((werk['resist.left'], werk['resist.right'], werk['buzz']), (stark['resist'], stark['resist'], stark['buzz']))
-        self.assertEqual({type(z) for z in stark.values()}, {int})
+        for name in ('resist', 'buzz'):
+            self.assertIn('const %s: f32 = share_in(TRIGGERS, "\\"%s\\":");' % (name.upper(), name), PROGRAMM)
+        # Mit anderen Zahlen darin gelten im Starter andere, jede fuer ihren Regler
+        lesen = Path.read_text
+        with mock.patch.object(Path, 'read_text', lambda p, **k: '{"resist": 30, "buzz": 70}' if p.name == 'trigger.json' else lesen(p, **k)):
+            wie = importlib.util.spec_from_file_location('kern.anders', controller.__file__)
+            anders = importlib.util.module_from_spec(wie)
+            wie.loader.exec_module(anders)
+        self.assertEqual([anders.REGLER[s][1] for s in ('resist.left', 'resist.right', 'buzz')], [30, 30, 70])
+        self.assertEqual(anders.zusammen(dict(dualsense={'resist.left': 100})), 'DualSense: triggers 100 % and 30 % strong')
         self.stellen('dualsense.resist.left=60', 'dualsense.vibration=80')
         aus = self.stellen('dualsense.trigger=off', 'dualsense.rumble=off')
         self.assertEqual(aus, dict(dualsense={'rumble': False, 'vibration': 80, 'trigger': False, 'resist.left': 60}))
@@ -412,6 +424,100 @@ class ImTerminal(Mac):
                 with contextlib.nullcontext() if rest is not None else self.assertRaisesRegex(ValueError, '^There is no setting'):
                     self.starter('controller', 'reset', name)
                 self.assertEqual(self.stand(), vorher if rest is None else dict([('dualsense', rest)]*bool(rest), xbox={'swap': True}))
+
+
+# Apples Klassen, nachgemacht: Sie schreiben auf, was man ihnen sagt. SCHEIN sagt, was angeschlossen ist
+NACHGEMACHT = r"""
+#import <Foundation/Foundation.h>
+static NSString *art(void) { return NSProcessInfo.processInfo.environment[@"SCHEIN"]; }
+static NSDate *beginn;
+@interface GCDualSenseAdaptiveTrigger : NSObject { @public NSString *name; } @end
+@implementation GCDualSenseAdaptiveTrigger
+- (void)sag:(NSString *)was { printf("%s %s\n", name.UTF8String, was.UTF8String); fflush(stdout); }
+- (void)setModeOff { [self sag:@"aus"]; }
+- (void)setModeFeedbackWithStartPosition:(float)von resistiveStrength:(float)kraft { [self sag:[NSString stringWithFormat:@"%g %g", von, kraft]]; }
+@end
+@interface Pad : NSObject @property (strong) id leftTrigger, rightTrigger; @end
+@implementation Pad @end
+@interface GCController : NSObject @property (strong) Pad *extendedGamepad; @end
+@implementation GCController
+static NSMutableArray *da;
++ (void)setShouldMonitorBackgroundEvents:(BOOL)ja { if (ja) { puts("auch dahinter"); fflush(stdout); } beginn = NSDate.date; }
++ (void)kommt:(int)wer sony:(BOOL)sony {
+    GCController *c = [self new]; Pad *p = c.extendedGamepad = [Pad new];
+    for (int i = 0; i < 2; i++) {
+        id t = [NSObject new];
+        if (sony) { GCDualSenseAdaptiveTrigger *s = [GCDualSenseAdaptiveTrigger new]; s->name = [NSString stringWithFormat:@"%d%s", wer, i ? "R" : "L"]; t = s; }
+        if (i) p.rightTrigger = t; else p.leftTrigger = t;
+    }
+    [da addObject:c];
+}
++ (NSArray *)controllers {
+    if (!da) {
+        da = [NSMutableArray new];
+        [da addObject:[self new]];                      // ein kleiner ohne Trigger
+        [self kommt:1 sony:NO];                         // und einer, dessen Trigger das nicht koennen
+        if ([art() isEqual:@"einer"]) [self kommt:2 sony:YES];
+    }
+    if ([art() isEqual:@"haengt"]) sleep(30);
+    if ([art() isEqual:@"zwei"]) for (int i = 0; i < 2; i++) if (da.count == 2 + i && -beginn.timeIntervalSinceNow > .15 * (i + 1)) [self kommt:2 + i sony:YES];
+    return [da copy];
+}
+@end
+"""
+
+
+@unittest.skipUnless(shutil.which('clang'), 'needs clang')
+class Loslassen(unittest.TestCase):
+    """Nach dem Spiel ist kein Trigger mehr fest. Ein eigener Prozess sagt das, und er endet von selbst"""
+    @classmethod
+    def setUpClass(cls):
+        d = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(d.cleanup)
+        (Path(d.name)/'schein.m').write_text(NACHGEMACHT)
+        cls.schein = Path(d.name)/'schein.dylib'
+        sp.run(['clang', '-dynamiclib', '-fobjc-arc', '-Wno-objc-method-access', '-framework', 'Foundation', str(Path(d.name)/'schein.m'), '-o', str(cls.schein)], check=True)
+
+    def rufen(self, art):
+        t = time.monotonic()
+        r = sp.run([sys.executable, '-I', '-B', '-S', loslassen.__file__, str(self.schein)], env=dict(SCHEIN=art), capture_output=True, text=True, timeout=20)
+        self.assertLess(time.monotonic()-t, 4)          # gemeint ist ENDE; auf einem beschaeftigten Mac beginnt Python spaet
+        return r.returncode, r.stdout.splitlines(), r.stderr
+
+    def test_beide_trigger(self):
+        """Erst null, dann aus: Eins von beiden ist fuer macOS immer neu"""
+        self.assertEqual(self.rufen('einer'), (0, ['auch dahinter', '2L 0 0', '2L aus', '2R 0 0', '2R aus'], ''))
+
+    def test_wer_sich_spaeter_meldet(self):
+        self.assertEqual(self.rufen('zwei'), (0, ['auch dahinter', *('%d%s %s' % (i, s, was) for i in (2, 3) for s in 'LR' for was in ('0 0', 'aus'))], ''))
+
+    def test_ohne_dualsense(self):
+        """Andere Controller, auch welche ohne Trigger, bekommen nichts gesagt"""
+        self.assertEqual(self.rufen('keiner'), (0, ['auch dahinter'], ''))
+
+    def test_haengt(self):
+        """Antwortet macOS nie, beendet es den Prozess selbst"""
+        self.assertEqual(self.rufen('haengt'), (-signal.SIGALRM, ['auch dahinter'], ''))
+
+    def test_so_heisst_es_bei_apple(self):
+        """Nur die Namen: Es fragt niemand nach einem Controller"""
+        namen = ("import ctypes as c; c.CDLL(%r); o = c.CDLL('/usr/lib/libobjc.dylib'); f = o.class_respondsToSelector; o.objc_getClass.restype = o.sel_registerName.restype = c.c_void_p\n"
+                 "o.object_getClass.restype, o.object_getClass.argtypes, f.argtypes = c.c_void_p, [c.c_void_p], [c.c_void_p, c.c_void_p]\n"
+                 "t, g = o.objc_getClass(b'GCDualSenseAdaptiveTrigger'), o.object_getClass(o.objc_getClass(b'GCController'))\n"
+                 "print(*(f(k, o.sel_registerName(n)) for k, n in ((t, b'setModeOff'), (t, b'setModeFeedbackWithStartPosition:resistiveStrength:'), (g, b'controllers'),"
+                 " (g, b'setShouldMonitorBackgroundEvents:'), (o.objc_getClass(b'GCController'), b'extendedGamepad'), (t, b'gibt es nicht'))))")
+        self.assertEqual(sp.run([sys.executable, '-I', '-S', '-c', namen % loslassen.RAHMEN], capture_output=True, text=True, timeout=20).stdout.split(), ['1', '1', '1', '1', '1', '0'])
+
+    def test_der_starter_wartet_nicht(self):
+        with mock.patch.object(loslassen, '__file__', str(self.schein.with_name('lange.py'))):
+            Path(loslassen.__file__).write_text('import time; time.sleep(3)')
+            t = time.monotonic()
+            p = loslassen.los()
+            self.assertLess(time.monotonic()-t, 1)
+            self.assertIsNone(p.poll())
+            self.assertEqual(p.wait(20), 0)
+        with mock.patch.object(sys, 'executable', '/gibt/es/nicht'):
+            self.assertIsNone(loslassen.los())
 
 
 if __name__ == '__main__':

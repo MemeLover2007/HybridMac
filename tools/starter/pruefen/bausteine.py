@@ -277,7 +277,7 @@ def uebrig(w):
 
 
 if __name__ == '__main__':
-    from kern import lage, lauf, nachher, nebenbei, protokoll, rohlog, wache, werkstatt
+    from kern import lage, lauf, loslassen, nachher, nebenbei, protokoll, rohlog, wache, werkstatt
     if os.environ.get('WINMAC_PRUEFUNG_KARTE'):         # wie beschaeftigt die Karte nach dem Spiel ist
         nachher.nach_haenger = functools.partial(nachher.nach_haenger, last=lambda: int(os.environ['WINMAC_PRUEFUNG_KARTE']), pause=0)
         wache.NACHSICHT = 3
@@ -292,6 +292,9 @@ if __name__ == '__main__':
     nebenbei.Fremdlast.pruefung_holen = lambda self: None
     hier = Path(sys.argv[sys.argv.index('--pfade')+1]).parents[1]
     werkstatt.DATEI = hier/'werkstatt.py' if (hier/'werkstatt.py').is_file() else werkstatt.DATEI
+    if not (hier/'loslassen.py').is_file():         # an den Controller dieses Macs geht die Pruefung nie: ein Punkt je Mal
+        (hier/'loslassen.py').write_text("from pathlib import Path\nPath(__file__).with_name('losgelassen').open('a').write('.')\n")
+    loslassen.__file__ = str(hier/'loslassen.py')
     zettel = hier/'nach vorn'
     nebenbei.starter_nach_vorn = lambda: zettel.open('a').write('.') and 'test'       # ein Punkt je Mal
     nebenbei.spiel_nach_vorn = lambda run, job, stand, spielmodus: None

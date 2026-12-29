@@ -16,7 +16,7 @@ import subprocess as sp
 import threading
 import time
 
-from . import benchmark, bericht, controller, f10, haengt, karte_voll, kopie, nachher, nebenbei, optionen as o, original, profile, protokoll, rohlog, umgebung, umstieg, wache, werkstatt, zaun
+from . import benchmark, bericht, controller, f10, haengt, karte_voll, kopie, loslassen, nachher, nebenbei, optionen as o, original, profile, protokoll, rohlog, umgebung, umstieg, wache, werkstatt, zaun
 from .kopie import muss
 from .monitor import Monitor, uhr_ns
 from .orte import bauart
@@ -252,6 +252,8 @@ def spielen(run, lage, wahl, e, meta, cmd, server, w, end):
             wache.zeichen_aus()
             if job is not None and not zu.is_set():      # nur nach einem unerwarteten Fehler hier: das Spiel nicht allein weiterlaufen lassen
                 beenden()
+            if job is not None and eigene and wahl['controller'] == 'dualsense':
+                loslassen.los()         # wie auch immer es zu Ende ging: Kein Trigger bleibt fest. Darauf wartet hier nichts
             if job is not None and job.returncode is not None:
                 end['game_exit'] = job.returncode
             elif job is not None:

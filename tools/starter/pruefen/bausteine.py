@@ -289,6 +289,8 @@ if __name__ == '__main__':
     nebenbei.starter_nach_vorn = lambda: zettel.open('a').write('.') and 'test'       # ein Punkt je Mal
     nebenbei.spiel_nach_vorn = lambda run, job, stand, spielmodus: None
     lauf.laeuft_schon = lambda namen: False         # ein fremdes probe.exe auf diesem Mac geht die Pruefung nichts an
+    offen = os.environ.get('WINMAC_PRUEFUNG_OFFEN')                 # und was sonst offen ist, auch nicht: Offen ist nur, was die Pruefung nennt
+    nebenbei.grosse_programme, nebenbei.speicher_knapp = lambda: [(1.5, offen)] if offen else [], lambda: bool(offen)
     lage.geraet_holen = lambda ordner=None, frisch=False: dict(geraet=GERAET, optionen={})
     sys.argv = sys.argv[1:]
     runpy.run_path(sys.argv[0], run_name='__main__')

@@ -627,11 +627,12 @@ class Weiter(Basis):
         self.assertEqual([z.split('.')[0] for z in self.art(zeilen, 'log')], ['The graphics chip dropped out in this session, and the game went on'])
 
     def test_der_grafikspeicher_war_voll(self):
-        """Lief der Speicher des Grafikchips voll, sagt es ein Satz nach dem Spiel, und sonst keiner"""
-        code, zeilen, run = self.starten(art='voll')
-        self.assertEqual(len([z for z in self.art(zeilen, 'note') if z.startswith('The graphics memory was full, and the graphics chip dropped work.')]), 1, zeilen)
-        code, zeilen, run = self.starten(art='gut')
-        self.assertEqual([z for z in self.art(zeilen, 'note') if 'memory' in z], [])
+        """Lief der Speicher des Grafikchips voll, sagt es ein Satz nach dem Spiel, und sonst keiner. Was andere Programme belegen, ist eine andere Sache mit einem eigenen Satz"""
+        with mock.patch.dict(os.environ, WINMAC_PRUEFUNG_OFFEN='Something Big'):          # siehe bausteine.py
+            for art, mal in (('voll', 1), ('gut', 0)):
+                code, zeilen, run = self.starten(art=art)
+                self.assertEqual([sum(z.startswith(satz) for z in self.art(zeilen, 'note')) for satz in
+                                  ('The graphics memory was full, and the graphics chip dropped work.', 'Still open: Something Big (1.5 GB). The game is short of that memory.')], [mal, 1], zeilen)
 
     def test_ein_fehler_des_spiels_und_es_geht_weiter(self):
         """Kehrt das Spiel aus einem Aufruf zurueck, der es sonst beendet haette (WINMAC_TRAP_RETURNS), erfaehrt der Spieler es, und das Protokoll bleibt da, auch wenn er keins bestellt hat"""

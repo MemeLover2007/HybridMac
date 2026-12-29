@@ -24,7 +24,7 @@ def knoepfe(x, wahl, lage):
     return dict(get=lage.amd_knopf(x.id, wahl), buttons=lage.fsr4_wege(wahl) if x.id == 'fsr4' else [], instead=None)
 
 
-def option(x, wahl, lage, wunsch):
+def option(x, wahl, lage, wunsch=None):
     wert = wahl[x.id]
     satz, text = o.stand(x.id, wert, wahl, lage)[1], o.text(x, wahl)
     if x.id == 'frame_generation' and lage.redstone_empfohlen(wahl):
@@ -44,7 +44,7 @@ def option(x, wahl, lage, wunsch):
     return dict(id=x.id, title=x.titel, card=x.karte, text=text, value=wert, shown=o.zeigen(x.id, wert, wahl), badge=o.marke(x.id, wert, wahl, lage), remark=satz,
                 applies=o.gilt(x.id, dict(wahl, log='on')),       # ob die Stufe zu sehen ist, entscheidet das Fenster ohne Wartezeit
                 values=[dict(id=w.id, name=name(w), text=statt.get(w.id, o.werttext(x.id, w, wahl)), blocked=o.sperre(x.id, w.id, wahl, lage), rule=bool(o.sperre(x.id, w.id, wahl)))
-                        for w in zur_wahl(x, wahl, lage, wunsch)],
+                        for w in zur_wahl(x, wahl, lage, wunsch or wahl)],
                 range=dict(low=r.von, high=r.bis, step=r.schritt) if r else None, **knoepfe(x, wahl, lage))
 
 

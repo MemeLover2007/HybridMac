@@ -58,6 +58,10 @@ mod map;
 // macOS port: which way host pads take, native or XInput (`WINMAC_CONTROLLER`).
 #[path = "gameinput_controller.rs"]
 mod controller;
+// macOS port: a player's own settings for a controller (`WINMAC_PAD_SETTINGS`), and what presses the title's buttons now.
+#[path = "gameinput_padmap.rs"]
+mod padmap;
+pub use padmap::{Input as PadInput, Kind as PadKind, PadPrompts, Used as LastUsed, pad_prompts, pad_prompts_edition};
 
 /// A `WINMAC_KEYS` key: a letter, a digit, or `Enter`, `Esc`, `Tab`, `Back`,
 /// `Up`, `Down`, `Left`, `Right` (the stand-in pad's table maps them to
@@ -756,6 +760,10 @@ trait Source: Send {
     fn pad(&mut self, slot: usize) -> Option<PadState>;
     /// macOS port: after all slots, a pad the host lost into the first one (`WINMAC_PAD_RESCUE`).
     fn rescue(&mut self, _pads: &mut [Option<PadState>; PADS]) {}
+    /// mac: what the pad in host slot `slot` is, and its buttons that the title's pad has no place for; asked after `rescue`.
+    fn extra(&self, _slot: usize) -> padmap::Extra {
+        padmap::Extra::default()
+    }
     /// Keys held down; none while the title's window lacks focus.
     fn keys(&mut self) -> Vec<KeyState>;
     /// Scripted diagnostic keys (`WINMAC_KEYS`), independent of focus.
@@ -1078,8 +1086,8 @@ struct State {
     /// Per-device post-F10 menu release guard.
     menu_release: dualsense::MenuRelease,
     view: view::ViewKeys,
-    /// Keys of one's own (`WINMAC_KEY_BINDINGS`).
-    own: bindings::Own,
+    /// The controllers with the player's own settings (`WINMAC_PAD_SETTINGS`).
+    padmap: padmap::PadMap,
     /// The mouse on the title's map (`WINMAC_MAP_MOUSE`), and whether the map is there in this poll.
     map: map::MapMouse,
     on_map: bool,
@@ -1153,7 +1161,7 @@ impl Hub {
                 mouse: mouse_plays(),
                 menu_release: dualsense::MenuRelease::default(),
                 view: view::ViewKeys::default(),
-                own: bindings::Own::default(),
+                padmap: padmap::PadMap::default(),
                 map: map::MapMouse::default(),
                 on_map: false,
             }),
@@ -1176,8 +1184,8 @@ impl Hub {
     fn start(source: Box<dyn Source>) -> &'static Hub {
         let hub = Hub::new_with_triggers(source, mac::one_pad_from_env(), dualsense::enabled());
         hub.state().mac = mac::Mac::from_env();
-        // Its first reading of the file, before anybody asks for a key.
-        drop(bindings::current());
+        // Its first reading of the file, before the first poll.
+        drop(padmap::settings());
         hub.poll();
         std::thread::spawn(move || {
             // mac: a panic in one poll (the settings menu's, on 9 Dec 2026) ended this thread, and with it every
@@ -1220,10 +1228,12 @@ impl Hub {
     /// Reads the host once; device callbacks run on the calling thread.
     fn poll(&self) {
         let frame = self.state().mac.frame();
-        let (pads, keys, script_keys, mouse, sides, hidden, seat, scripted) = {
+        let extra: [padmap::Extra; PADS];
+        let (pads, keys, script_keys, mouse, hidden, seat, scripted) = {
             let mut source = lock(&self.source);
             let mut pads: [_; PADS] = std::array::from_fn(|slot| source.pad(slot));
             source.rescue(&mut pads);
+            extra = std::array::from_fn(|slot| source.extra(slot));
             let keys = source.keys();
             let script_keys = source.script_keys();
             source.frame(frame);
@@ -1249,7 +1259,7 @@ impl Hub {
                 state.driving.sit(look, now());
             }
             state.menu_release.filter(taken, &mut pads, &mut keys, &mut mouse);
-            let sides = state.own.sides(taken, sides);
+            state.padmap.look(extra, taken);
             // Where the title's choice of camera is not known, the chord stays the title's.
             if crate::first_person::available() {
                 for _ in 0..state.view.filter(taken, &mut pads, &keys) {
@@ -1334,13 +1344,16 @@ impl State {
                 self.seen_input[slot] = false;
                 return None;
             };
-            if pad != PadState::default() {
+            if pad != PadState::default() || self.padmap.pressed(slot) {
                 self.seen_input[slot] = true;
             }
             self.seen_input[slot].then_some(pad)
         });
         self.mac.one_pad.raw = pads;
         self.mac.dead_zones(&mut pads);
+        let (raw, at) = (self.mac.one_pad.raw, padmap::At::of(&self.driving.seat));
+        self.padmap.apply(&raw, &mut pads, self.mac.zone(), at);
+        self.padmap.told(&raw, there, &keys, &mouse, now);
         self.driving.pad(pads.iter().flatten().any(PadState::pressed));
         // The mouse counts where the keys do, not beside a pad that keeps them out.
         let zoom = map::mode().filter(|_| pc_keymap_enabled());
@@ -2486,6 +2499,9 @@ mod host {
         /// macOS port: `WINMAC_PAD_RESCUE`: the decisions, and the native way once it was needed.
         rescue: super::controller::Rescue,
         rescuer: Option<super::dualsense::NativePad>,
+        /// macOS port: XInput's rumble as the title asked for it, and the settings that it goes by (`WINMAC_PAD_SETTINGS`).
+        asked: [[f32; 2]; PADS],
+        settings: u32,
     }
 
     /// macOS port: `WINMAC_HOST_PADS=0` leaves every XInput slot empty, so
@@ -2517,6 +2533,29 @@ mod host {
             if let Some(order) = order {
                 self.rearm.order(order, now);
             }
+        }
+
+        /// Before slot 0 is read, with settings of the player's own: what XInput's pads are is said by Wine's list alone, and
+        /// a change of the settings counts for what rumbles already.
+        fn own_settings(&mut self) {
+            if choice() == Choice::Xbox && super::padmap::in_use()[0] && self.xinput() {
+                self.pads.poll(now());
+            }
+            let settings = super::padmap::settings_edition();
+            if std::mem::replace(&mut self.settings, settings) != settings {
+                for slot in 0..PADS {
+                    if self.asked[slot] != [0.0; 2] {
+                        self.rumble_as_wanted(slot);
+                    }
+                }
+            }
+        }
+
+        fn rumble_as_wanted(&mut self, slot: usize) {
+            let speed = |level: f32| (level.clamp(0.0, 1.0) * f32::from(u16::MAX)) as u16;
+            let [low, high] = self.asked[slot];
+            let [low, high, ..] = super::padmap::out(self.pads.kind()).rumble([low, high, 0.0, 0.0]);
+            self.rumble(slot, speed(low), speed(high));
         }
 
         /// Whether XInput may be called at all.
@@ -2559,6 +2598,9 @@ mod host {
             if !host_pads() {
                 // macOS port: with a controller chosen, no XInput watchdog either.
                 return if choice() == Choice::Unset { self.rearm.pad(slot, Some(None), now()) } else { None };
+            }
+            if slot == 0 {
+                self.own_settings();
             }
             // macOS port: native DualSense owns slot 0 (emptying 1..PADS to prevent
             // Wine XInput double-input) and restores Wine fallback on disconnect.
@@ -2628,6 +2670,15 @@ mod host {
                 // The title's next speeds go to XInput: these would run on.
                 native.rumble4(0, 0.0, 0.0, 0.0, 0.0);
             }
+        }
+
+        fn extra(&self, slot: usize) -> super::padmap::Extra {
+            if self.pad_script.on() {
+                return super::padmap::Extra::default();
+            }
+            let native = if self.rescue.stands_in() { self.rescuer.as_ref() } else { Some(&self.native) };
+            let native = native.and_then(|n| n.extra(slot));
+            native.unwrap_or(super::padmap::Extra { kind: self.pads.kind(), more: 0 })
         }
 
         fn keys(&mut self) -> Vec<KeyState> {
@@ -2715,11 +2766,13 @@ mod host {
                 return;
             }
             let native = if self.rescue.stands_in() { self.rescuer.as_mut() } else { Some(&mut self.native) };
-            if native.is_some_and(|n| n.rumble4(slot, low, high, left_trigger, right_trigger)) {
+            let is_native = native.is_some_and(|n| n.rumble4(slot, low, high, left_trigger, right_trigger));
+            self.asked[slot] = if is_native { [0.0; 2] } else { [low, high] };
+            if is_native {
                 self.watch.rumble(slot, speed(low), speed(high), now());
                 return;
             }
-            self.rumble(slot, speed(low), speed(high));
+            self.rumble_as_wanted(slot);
         }
 
         fn rumble(&mut self, slot: usize, low: u16, high: u16) {

@@ -479,6 +479,11 @@ pub struct MetalDualSense {
     pub right_x: f32,
     pub right_y: f32,
     pub seq: u32,
+    /// What it is: 1 DualSense, 2 DualShock 4, 3 Xbox, 4 Nintendo, 5 another; 0: the bridge does not say.
+    pub kind: u32,
+    /// More of its buttons: 1 the small one on the left itself, 2 the touchpad's click (each of them is View in `buttons`),
+    /// 4 Share, 8, 16, 32 and 64 the paddles.
+    pub more: u32,
 }
 
 /// Which of the Mac's controllers will do for `metal_dualsense_poll`, from then on (`DS_POLL_*` in
@@ -508,12 +513,15 @@ pub fn input_fresh() -> bool {
     said.unwrap_or_else(anti_lag::on)
 }
 
+/// `more`: Share and the paddles do something, so whoever presses one uses that controller.
 #[cfg(windows)]
-pub fn metal_dualsense_poll(pads: MetalPads) -> Option<MetalDualSense> {
+pub fn metal_dualsense_poll(pads: MetalPads, more: bool) -> Option<MetalDualSense> {
     /// `DS_POLL_NOW`: what the controller says now, and not what it said at the last tick of the bridge's timer.
     const NOW: u32 = 1 << 2;
+    /// `DS_POLL_MORE`
+    const MORE: u32 = 1 << 3;
     let m = metal::made()?;
-    let flags = pads as u32 | if input_fresh() { NOW } else { 0 };
+    let flags = pads as u32 | if input_fresh() { NOW } else { 0 } | if more { MORE } else { 0 };
     let mut a = metal::bridge::DualSenseArgs { op: 0, flags, ..Default::default() };
     if !m.dualsense(&mut a) {
         return None;
@@ -528,6 +536,8 @@ pub fn metal_dualsense_poll(pads: MetalPads) -> Option<MetalDualSense> {
         right_x: a.right_x,
         right_y: a.right_y,
         seq: a.seq,
+        kind: a.flags >> 8 & 0xFF,
+        more: (a.buttons >> 32) as u32,
     })
 }
 
@@ -545,8 +555,9 @@ pub fn metal_dualsense_rumble(low: f32, high: f32, left_trigger: f32, right_trig
     m.dualsense(&mut a) && a.connected != 0
 }
 
+/// `own_light`: the light goes back to what it was before the first colour from here.
 #[cfg(windows)]
-pub fn metal_dualsense_config(light: Option<[f32; 3]>, resist: Option<[f32; 2]>) -> bool {
+pub fn metal_dualsense_config(light: Option<[f32; 3]>, own_light: bool, resist: Option<[f32; 2]>) -> bool {
     let Some(m) = metal::made() else { return false };
     let mut a = metal::bridge::DualSenseArgs { op: 3, ..Default::default() };
     if let Some([r, g, b]) = light {
@@ -559,6 +570,9 @@ pub fn metal_dualsense_config(light: Option<[f32; 3]>, resist: Option<[f32; 2]>)
         a.motor_lt = lt;
         a.motor_rt = rt;
         a.flags |= 2;
+    }
+    if own_light {
+        a.flags |= 4;
     }
     if a.flags == 0 {
         return true;

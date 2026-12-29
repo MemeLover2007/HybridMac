@@ -4,9 +4,11 @@
 // buffers there are, waits for the report and says whose place that is: a buffer that is there (then macOS had taken its memory away), one that was let go, and when (then somebody still used it), or neither.
 // Only a buffer has an address that Metal tells. Pictures and structures for ray tracing have none, and which buffers lie in a heap nobody can ask. For those the log names the buffer ahead of the place.
 //
+// The report does not say which order it is about. One player's Mac wrote two within two seconds, for two orders. So only the last such order goes on looking, and no report is told twice.
+//
 // The GPU is told nothing. As long as no order is lost with a page fault, each buffer that is let go is written down, and that is all.
 static void hf_sag(const char *form, ...) __attribute__((format(printf, 1, 2)));
-enum { FA_GONE = 4096, FA_SECONDS = 15 };
+enum { FA_GONE = 4096, FA_SECONDS = 15, FA_ORDERS = 4 };
 struct fa_piece { u64 from, size, next; };                  // next: which submission came next when it was let go. 0: it is still there
 static struct fa_piece fa_gone[FA_GONE];
 static _Atomic u64 fa_gone_n;
@@ -21,46 +23,42 @@ static void fa_say(u64 order, u64 address, const struct fa_piece *p, size_t n)
         else if (p->size && !p->next && p->from < address && (!ahead || p->from + p->size > ahead->from + ahead->size)) ahead = p;
     }
     char s[300];
-    if (!in) snprintf(s, sizeof s, "in no buffer of its own that is there or was let go lately. It can be in a heap, a picture or a structure for ray tracing. The nearest buffer ahead ends %llu bytes before it",
-                      address - (ahead ? ahead->from + ahead->size : 0));
+    if (!in) snprintf(s, sizeof s, "in no buffer of its own that is there or was let go lately. It can be in a heap, a picture or a structure for ray tracing. The nearest buffer ahead ends %llu bytes before it", address - (ahead ? ahead->from + ahead->size : 0));
     else if (in->next) snprintf(s, sizeof s, "in a buffer of %llu bytes, %llu behind its begin, that was let go when submission %llu came next", in->size, address - in->from, in->next);
     else snprintf(s, sizeof s, "in a buffer of %llu bytes, %llu behind its begin, that is on the list of what the GPU may reach", in->size, address - in->from);
     hf_sag("[winmac-hang] order of submission %llu: its page fault was at the address 0x%llx, says macOS. That is %s\n", order, address, s);
 }
 static void fa_look(u64 order)                              // an order of this submission ended with a page fault. On a handler's thread
 {
-    static _Atomic int often;
-    if (atomic_fetch_add(&often, 1) >= 4) return;
-    const time_t when = time(NULL);
+    static _Atomic int orders;
+    static NSMutableSet *told;
+    const int me = atomic_fetch_add(&orders, 1) + 1;
+    if (me > FA_ORDERS) return;
+    NSDate *const when = NSDate.date;
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{ WM_X86_ORDER
         os_unfair_lock_lock(&residency_lock);
-        NSArray *there = residency.allAllocations;
-#if defined(__MAC_26_0)
-        os_unfair_lock_lock(&m4_nursery_lock);              // the newest ones are only on the small list
-        there = [there arrayByAddingObjectsFromArray:m4_nursery_set.allAllocations ?: @[]];
+        os_unfair_lock_lock(&m4_nursery_lock);              // the newest buffers are only on the small list
+        NSArray *const there = [residency.allAllocations arrayByAddingObjectsFromArray:m4_nursery_set.allAllocations ?: @[]];
         os_unfair_lock_unlock(&m4_nursery_lock);
-#endif
         os_unfair_lock_unlock(&residency_lock);
         struct fa_piece *const p = calloc(there.count + FA_GONE, sizeof *p);
-        NSMutableSet *const done = [NSMutableSet new];
         size_t n = 0;
         for (id a in p ? there : nil) if ([a conformsToProtocol:@protocol(MTLBuffer)]) p[n++] = (struct fa_piece){ ((id<MTLBuffer>)a).gpuAddress, ((id<MTLBuffer>)a).length, 0 };
         if (p) memcpy(p + n, fa_gone, sizeof fa_gone);
         for (int s = 0, last = p ? FA_SECONDS : 0; s < last; s++) {
             sleep(1);
-            for (NSString *name in [NSFileManager.defaultManager contentsOfDirectoryAtPath:@(fa_reports) error:nil]) {
-                char path[1024], text[8192];
-                struct stat is;
-                snprintf(path, sizeof path, "%s/%s", fa_reports, name.UTF8String);
-                if (![name hasPrefix:@"gpuEvent"] || [done containsObject:name] || stat(path, &is) || is.st_mtime < when - 2) continue;
-                FILE *const f = fopen(path, "r");
-                text[f ? fread(text, 1, sizeof text - 1, f) : 0] = 0;
-                if (f) fclose(f);
-                const char *at = strstr(text, "\"bif0_fault\"");
-                if (!at || !(at = strstr(at, "\"address\""))) continue;
-                fa_say(order, strtoull(at + 9 + strspn(at + 9, " :"), NULL, 10), p, n + FA_GONE);
-                [done addObject:name];
-                last = MIN(last, s + 3);                    // often a second one comes right behind it
+            if (me < MIN(atomic_load(&orders), FA_ORDERS)) break;           // a later one looks now
+            @synchronized (NSFileManager.class) {
+                told = told ?: [NSMutableSet new];
+                for (NSString *name in [NSFileManager.defaultManager contentsOfDirectoryAtPath:@(fa_reports) error:nil]) {
+                    NSString *const path = [@(fa_reports) stringByAppendingPathComponent:name];
+                    if (![name hasPrefix:@"gpuEvent"] || [told containsObject:name] || [[NSFileManager.defaultManager attributesOfItemAtPath:path error:nil].fileModificationDate timeIntervalSinceDate:when] < -2) continue;
+                    const char *at = strstr([NSString stringWithContentsOfFile:path encoding:NSUTF8StringEncoding error:nil].UTF8String ?: "", "\"bif0_fault\"");
+                    if (!at || !(at = strstr(at, "\"address\""))) continue;
+                    fa_say(order, strtoull(at + 9 + strspn(at + 9, " :"), NULL, 10), p, n + FA_GONE);
+                    [told addObject:name];
+                    last = MIN(last, s + 3);                // often a second one comes right behind it
+                }
             }
         }
         free(p);

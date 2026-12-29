@@ -44,7 +44,8 @@ static void report(const char *name, const char *text, int seconds_ago)
 }
 #define WAIT(what) for (int i = 0; i < 20000 && !(what); i++) usleep(1000)
 #define SAYS(text) do { if (strcmp(said, text)) { printf("line %d: %snot\n%s", __LINE__, said, text); return 1; } said[0] = 0; } while (0)
-#define FAULT "[winmac-hang] order of submission 100: its page fault was at the address "
+#define FAULT_OF(order) "[winmac-hang] order of submission " order ": its page fault was at the address "
+#define FAULT FAULT_OF("100")
 
 int main(int count, char **word)
 {
@@ -70,19 +71,21 @@ int main(int count, char **word)
         SAYS("");
         report("gpuEvent-wine-1.ips", "{\"bug_type\":\"284\"}\n{\"analysis\":{\"bif0_fault\" : {\"is_read\":true, \"address\" : 2097160}, \"guilty_dm\":3}}", 0);
         WAIT(strstr(said, "0x200008"));
+        // Right behind it a second order ends the same way, and macOS writes a report about that one, too. Each order has its own, and neither is told twice
+        fa_look(105);
+        WAIT(atomic_load(&ends) == 1);                      // the thread of the first one has stopped
         const int first = atomic_load(&rounds);
         report("gpuEvent-_unknown_-1.ips", "{}\n{\"analysis\":{\"bif0_fault\":{\"address\":33570816}}}", 0);      // 0x2004000: the last but one that was let go
-        WAIT(strstr(said, "0x2004000"));
+        WAIT(atomic_load(&ends) == 2);
+        assert(atomic_load(&rounds) <= first + 5);          // it does not go on looking when it has it
         SAYS(FAULT "0x200008, says macOS. That is in a buffer of 4096 bytes, 8 behind its begin, that is on the list of what the GPU may reach\n"
-             FAULT "0x2004000, says macOS. That is in a buffer of 4096 bytes, 0 behind its begin, that was let go when submission 4201 came next\n");
-        WAIT(atomic_load(&ends));
-        assert(atomic_load(&rounds) <= first + 4);          // it does not go on looking when it has them
+             FAULT_OF("105") "0x2004000, says macOS. That is in a buffer of 4096 bytes, 0 behind its begin, that was let go when submission 4201 came next\n");
         for (NSString *name in [NSFileManager.defaultManager contentsOfDirectoryAtPath:@(fa_reports) error:nil]) [NSFileManager.defaultManager removeItemAtPath:[@(fa_reports) stringByAppendingPathComponent:name] error:nil];
         const int before = atomic_load(&rounds);
-        for (int i = 0; i < 9; i++) fa_look(100);           // three more, for so many rounds, and no more than that
+        for (int i = 0; i < 9; i++) fa_look(100);           // two more, the last of them for so many rounds, and no more than that
         WAIT(atomic_load(&ends) > 3);
         usleep(300000);
-        assert(atomic_load(&ends) == 4 && atomic_load(&rounds) == before + 3 * FA_SECONDS);
+        assert(atomic_load(&ends) == FA_ORDERS && atomic_load(&rounds) == before + 1 + FA_SECONDS);
         SAYS("");
         printf("ok: the log says what lay where the GPU had its page fault\n");
     }

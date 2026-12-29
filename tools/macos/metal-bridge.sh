@@ -9555,6 +9555,9 @@ struct mfx_spatial_key {
 };
 static id<MTLFXTemporalScaler> mfx_temporal;
 static struct mfx_temporal_key mfx_temporal_k;
+// The main queue is a new one (new-queue.h), nothing of the old one is open. A scaler that works in its orders (mfx-direct.h) waits in every picture for fences of its own that the picture before it updated, and a
+// fence holds only within one queue: the next picture gets a new scaler. One of the older kind has never seen that queue.
+static void mfx_queue_new(void) { if (mfx_temporal_k.cfg_flags & MFX_DIRECT_KEY) mfx_temporal = nil; }
 // After the game the starter reads from this line that MetalFX scaled the picture, and from which size.
 static void say_mfx_temporal(int auto_exp, int dyn_res)
 {

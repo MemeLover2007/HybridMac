@@ -613,11 +613,13 @@ class Paket(MitLauf):
         self.assertIn('"winmac_metal: first Redstone picture made: %ux%u format %u from %ux%u, near=%.3f far=%.1f fov=%.1f (%s, both networks on the Neural Engine), the camera', quelle['fg-neural.h'])
         self.assertIn('"winmac_metal: AMD Redstone\'s networks for %s stay on the graphics chip: %s\\n"', quelle['redstone-glue.h'])
         for text in ('"AMD Redstone computes on the graphics chip again, for good: the Neural Engine does not come back"', '"AMD Redstone computes on the graphics chip again, for good: the Neural Engine says: %s"',
-                     '"AMD Redstone computes on the graphics chip again, %s: with the Neural Engine it was late'):
+                     '"AMD Redstone computes on the graphics chip again, for %.0f s: with the Neural Engine it was late'):
             self.assertIn(text, quelle['redstone-turn.h'])
         erstes = 'GPUCLOCK g 2 1 1 1 1 1\nwinmac_metal: first Redstone picture made: 1920x1080 format 70 from 1280x720, near=0.100 far=9.0 fov=60.0 (the way for M3 and M4%s), the camera fits 90 %%\n'
         dort, zurueck = erstes % ', both networks on the Neural Engine', 'winmac_metal: AMD Redstone computes on the graphics chip again, %s: %s\n'
-        for log, soll, warum in ((dort, True, ''), (erstes % '', False, ''), (dort+zurueck % ('for 60 s', 'with the Neural Engine it was late 3 times in a row'), True, ''),
+        dort = "winmac_metal: AMD Redstone's networks for 1920x1080 are on the Neural Engine, opened in 1000 ms\n"+dort
+        self.assertIn('"winmac_metal: AMD Redstone\'s networks for %s are on the Neural Engine', quelle['redstone-glue.h'])
+        for log, soll, warum in ((dort, True, ''), (dort.replace(', both networks on the Neural Engine)', ')'), False, ''), (dort+zurueck % ('for 60 s', 'with the Neural Engine it was late 3 times in a row'), True, ''),
                                  ("winmac_metal: AMD Redstone's networks for 1920x1080 stay on the graphics chip: Setup has not tested the models yet\n"+erstes % '', False, 'Setup has not tested the models yet'),
                                  (dort+zurueck % ('for good', 'the Neural Engine does not come back'), False, 'the Neural Engine does not come back')):
             p.write_text('davor\n'+log)
@@ -630,6 +632,10 @@ class Paket(MitLauf):
         for anders in (dict(amd, redstone_neural='off'), dict(amd, frame_generation='on'), {n: w for n, w in amd.items() if n != 'redstone_neural'}):       # das letzte ist ein Log von frueher
             ja, mehr = nachher.belege(p, anders)
             self.assertFalse('redstone_neural' in ja or 'kein_neural' in mehr)
+        # Von sich aus an, und Setups Probe sagte vor dem Start nein: Dann bekam die Bruecke den Schalter nicht, und nach jeder Sitzung noch einmal davon zu reden, nuetzt niemandem
+        p.write_text('davor\n'+erstes % '')
+        ja, mehr = nachher.belege(p, amd)
+        self.assertEqual((ja['frame_generation'], 'redstone_neural' in ja, 'kein_neural' in mehr), (True, False, False))
 
     def test_metalfx_statt_redstone(self):
         """Kann AMDs Verfahren die Groesse nicht, macht MetalFX die Zwischenbilder. Dann sagt der Starter nicht, es gebe keine, sondern wer sie macht und warum"""

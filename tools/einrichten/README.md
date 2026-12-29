@@ -203,7 +203,7 @@ fails, everything else goes on, and Redstone is not offered until the button get
 einrichten.py neural 2560x1440   # for pictures of this size; "off" removes it
 ```
 
-Nobody has this without asking for it. HybridMac calls it before a start with **Redstone on the Neural Engine (experimental)**, and the game only uses it with that (`WINMAC_REDSTONE_NEURAL=1`, [tuning.md](../../docs/tuning.md)). `tools/macos/redstone/neural.py` writes both networks once more as five
+HybridMac calls it before the first start with AMD Redstone on an M3 or newer, unless **Redstone on the Neural Engine (experimental)** is off in the window, and the game only uses it with that (`WINMAC_REDSTONE_NEURAL=1`, [tuning.md](../../docs/tuning.md)). `tools/macos/redstone/neural.py` writes both networks once more as five
 models for Core ML, from `redstone/amd` and without a network, Xcode or other tools, to `redstone/neural/2560x1440` (11 MB, and what macOS makes of it).
 macOS translates them for exactly this chip, and one translation I met was wrong in every second square. So a folder counts only with a test on this chip
 and with this build of macOS: `tools/macos/redstone/neural.sh` holds what the Neural Engine makes against what the processor makes of the same numbers. The

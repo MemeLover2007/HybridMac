@@ -23,6 +23,7 @@ KEIN_HDR = re.compile(rb'(?m)^winmac_metal: HDR: off, (.+)$')
 REDSTONE = b'winmac_metal: first Redstone '       # so beginnt die Zeile der Bruecke, wenn das erste Zwischenbild von AMDs Verfahren fertig ist
 # Ob AMDs Netze auf der Neural Engine rechneten, und warum nicht (mehr): Sie sagt es beim Oeffnen, und wenn die Grafikkarte es wieder uebernimmt (redstone-glue.h, redstone-turn.h)
 NEURAL = b', both networks on the Neural Engine)'
+GEFRAGT = b"winmac_metal: AMD Redstone's networks for "       # diese Zeile schreibt sie immer, wenn der Schalter an ist. Fehlt sie, hat schon der Start gesagt, warum (lauf.py, neural_bereiten)
 KEIN_NEURAL = re.compile(rb'(?m)^winmac_metal: (?:AMD Redstone\'s networks for \d+x\d+ stay on the graphics chip|AMD Redstone computes on the graphics chip again, for good): (.+)$')
 KEINES = re.compile(rb'(?m)^winmac_metal: frame generation makes no frame: (.+)$')
 STATT = re.compile(rb'(?m)^winmac_metal: frame generation by MetalFX in place of AMD Redstone: (.+)$')      # fg-instead.h
@@ -186,7 +187,7 @@ def belege(protokoll, wahl):
                 grund = lambda zeile: zeile[1].decode('utf-8', 'replace').strip()[:200] if zeile else ''
                 mehr['keine_zwischenbilder'] = '' if ja['frame_generation'] else grund(KEINES.search(m))
                 mehr['statt_redstone'] = grund(STATT.search(m)) if wahl['frame_generation'] == 'redstone' and ERZEUGT.search(m) else ''
-                if (wahl['frame_generation'], wahl.get('redstone_neural')) == ('redstone', 'on') and da(REDSTONE):
+                if (wahl['frame_generation'], wahl.get('redstone_neural')) == ('redstone', 'on') and da(REDSTONE) and da(GEFRAGT):
                     mehr['kein_neural'] = (KEIN_NEURAL.findall(m) or [b''])[-1].decode('utf-8', 'replace').strip()[:200]
                     ja['redstone_neural'] = da(NEURAL) and not mehr['kein_neural']
                 if wahl.get('frame_rate_shown', 'max') != 'max':

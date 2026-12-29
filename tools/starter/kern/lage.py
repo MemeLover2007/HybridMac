@@ -151,7 +151,7 @@ class Lage:
         """Was der Chip nicht kann. Unabhaengig davon, ob schon eingerichtet ist."""
         if (name, wert) == ('raytracing', 'on') and self.familie and self.familie < M3:
             return 'Needs an M3 chip or newer.'
-        if wert == 'on' and not o.gibt_es(name, self.familie):
+        if wert == 'on' and name in o.NUR_AUF and not o.gibt_es(name, self.familie):       # die Neural Engine fuer AMD Redstone ist von sich aus an. Vor dem M3 tut das nichts, und niemand hat es gewaehlt
             if name == 'metalfx_direct':
                 return 'An M3 or newer does that by itself where macOS lets it.' if (self.familie or 0) >= M3 else 'Only for M1 and M2.'
             return 'An M5 always runs like this.' if (self.familie or 0) >= M5 else 'Only for M3 and M4.'

@@ -431,7 +431,8 @@ class Alle(unittest.TestCase):
             for text, wert in ((GEHOLTE, 'auto'), (GEHOLTE+'\n[prompts]\naddress = "x"\n', 'xbox'), (GEHOLTE+'\n[prompts]\naddress = "x"\n', 'playstation'), (GEHOLTE+'\n[prompts]\naddress = "x"\n', 'keyboard'),
                                (GEHOLTE+'\n[prompts]\naddress = "x"\n\n[prompts_live]\nsearch = 1\n', 'auto')):
                 notiz.write_text(text)
-                e = u.bauen(dict(o.STANDARD, console='s', fsr4='off', button_symbols=wert), mac(ordner=w.heim))[0]
+                with mock.patch.object(kern_lage, 'playstation_pad', lambda: False):        # auch wenn hier gerade ein DualSense angesteckt ist
+                    e = u.bauen(dict(o.STANDARD, console='s', fsr4='off', button_symbols=wert), mac(ordner=w.heim))[0]
                 (w.heim/'schalter.json').write_text(json.dumps(e))
                 with mock.patch.dict(os.environ, WINMAC_WERKSTATT_SCHALTER=str(w.heim/'schalter.json')):
                     ist.append(([e.get('WINMAC_PROMPTS'+n) for n in ('', '_LIVE', '_FOLLOW')], json.dumps(w.schalter_kennung(), sort_keys=True)))
@@ -1201,7 +1202,7 @@ class Regeln(unittest.TestCase):
                 e = u.bauen(wahl, voll)[0]
                 self.assertEqual({n: w for n, w in e.items() if ('_FG' in n or 'REDSTONE' in n) and n != 'WINMAC_HDR_FG'},
                                  dict(WINMAC_METALFX_FG=metalfx, WINMAC_METALFX_FG_EXPLICIT='1', WINMAC_METALFX_FG_CLEAN='1', WINMAC_METALFX_FG_CLEAN_EXPLICIT='1',
-                                      WINMAC_REDSTONE_FG=redstone, WINMAC_REDSTONE_ROOT=ort), art)
+                                      WINMAC_REDSTONE_FG=redstone, WINMAC_REDSTONE_ROOT=ort, **{'WINMAC_REDSTONE_NEURAL': '1'} if redstone == '1' else {}), art)
                 if redstone == '1':
                     with self.assertRaises(ValueError):
                         u.bauen(wahl, leer)
@@ -1212,21 +1213,22 @@ class Regeln(unittest.TestCase):
                 self.assertFalse(set(ohne)-set(e))
 
     def test_redstone_auf_der_neural_engine(self):
-        """"Redstone on the Neural Engine (experimental)" ist von sich aus aus, in keinem Profil und nie im Benchmark. Zu sehen ist es nur mit AMD Redstone und nur, wo die Bruecke es kann. An aendert
+        """"Redstone on the Neural Engine (experimental)" ist ab dem M3 von sich aus an, davor gibt es das nicht, und im Benchmark ist es nie an. Zu sehen ist es nur mit AMD Redstone und nur, wo die Bruecke es kann. An aendert
         genau einen Schalter, und auch den nur, solange AMD Redstone gewaehlt ist: Sonst geht in der Bruecke alles seinen gewohnten Weg. "as-before" nimmt es mit Redstone zusammen weg"""
         titel = 'Redstone on the Neural Engine (experimental)'
-        self.assertEqual((o.STANDARD['redstone_neural'], benchmark.FEST['redstone_neural'], o.NACH_ID['redstone_neural'].titel), ('off', 'off', titel))
+        self.assertEqual((o.STANDARD['redstone_neural'], benchmark.FEST['redstone_neural'], o.NACH_ID['redstone_neural'].titel), ('on', 'off', titel))
         self.assertFalse([k for k, p in profile.PROFILE.items() if 'redstone_neural' in p['settings']])
         for name in ('M1 16', 'M3 Pro 18', 'M4 Max 48', 'M5 Pro 24', 'M6 Max 64'):
             for dateien, art in itertools.product((True, False), ('off', 'on', 'redstone')):
                 lage = self.redstone_mac(name, dateien)
-                wahl = o.angepasst(dict(o.STANDARD, console='s', frame_generation=art), lage)[0]
-                da = wahl['frame_generation'] == 'redstone'
-                self.assertEqual(da, dateien and art == 'redstone')
+                wahl, saetze = o.angepasst(dict(o.STANDARD, console='s', frame_generation=art), lage)
+                da, kann = wahl['frame_generation'] == 'redstone', name[1] not in '12'
+                self.assertEqual((da, o.gibt_es('redstone_neural', lage.familie), lage.bietet('redstone_neural', wahl)), (dateien and art == 'redstone', kann, kann))
+                self.assertFalse([s for s in saetze if titel in s] or [s for s in o.fehler(wahl, lage) if titel in s], (name, saetze))      # auf einem M1 hat das niemand gewaehlt, also sagt auch niemand, dass es nicht geht
                 aus, an = (u.bauen(dict(wahl, redstone_neural=x), lage)[0] for x in ('off', 'on'))
-                self.assertEqual({n: (aus.get(n), an.get(n)) for n in {*aus, *an} if aus.get(n) != an.get(n)}, {'WINMAC_REDSTONE_NEURAL': (None, '1')} if da else {}, (name, dateien, art))
-                [x] = [x for x in fenster.aufbauen(lage, wahl)['options'] if x['id'] == 'redstone_neural']
-                self.assertEqual((x['value'], x['applies'], x['title'], [w['blocked'] for w in x['values']]), ('off', da, titel, ['', '']), (name, dateien, art))
+                self.assertEqual({n: (aus.get(n), an.get(n)) for n in {*aus, *an} if aus.get(n) != an.get(n)}, {'WINMAC_REDSTONE_NEURAL': (None, '1')} if da and kann else {}, (name, dateien, art))
+                gezeigt = [(x['value'], x['applies'], x['title'], [w['blocked'] for w in x['values']]) for x in fenster.aufbauen(lage, wahl)['options'] if x['id'] == 'redstone_neural']
+                self.assertEqual(gezeigt, [('on', da, titel, ['', ''])]*kann, (name, dateien, art))
         lage, an = self.redstone_mac('M4 Max 48'), dict(o.STANDARD, console='s', frame_generation='redstone', redstone_neural='on')
         self.assertEqual([o.experimente(w) for w in (an, dict(an, frame_generation='on'), dict(an, redstone_neural='off'))], [', %s on' % titel, '', ''])
         self.assertEqual(o.stand('redstone_neural', 'on', an, lage)[0], o.UNTESTED)
@@ -1691,13 +1693,14 @@ class Regeln(unittest.TestCase):
         self.assertEqual(o.sperre('console', 's', o.STANDARD, lage), '')
 
     def test_standard_ist_durchgehend_geprueft(self):
-        """"Standard" darf nirgends "untested" tragen, nur HDR und der Filter der Texturen: Beide sind ab Werk an und sagen es ehrlich. Ebenso jede Abweichung."""
+        """"Standard" darf nirgends "untested" tragen, nur HDR und der Filter der Texturen: Beide sind ab Werk an und sagen es ehrlich. Ebenso jede Abweichung. Die Neural Engine tut nur mit AMD
+        Redstone etwas, und erst dort sagt sie es."""
         self.assertEqual([x.id for x in o.OPTIONEN if
                           o.stand(x.id, o.STANDARD[x.id], o.STANDARD)[0] != o.TESTED], ['texture_filter', 'hdr'])
         for x in o.OPTIONEN:
             for w in werte(x):
                 wahl = o.angepasst(dict(o.STANDARD, **{x.id: w}))[0]
-                if wahl[x.id] == w and w != o.STANDARD[x.id] and (x.id, w) not in (('console', 's'), ('anti_lag', 'off'), ('texture_filter', 'game'), ('frame_generation', 'on'), ('frame_generation', 'redstone'), ('hud', 'off'), ('hdr', 'off'), ('log_level', 'high'), ('button_symbols', 'xbox'), *(('button_symbols', w) for w in o.GEZEICHNET)):
+                if wahl[x.id] == w and w != o.STANDARD[x.id] and (x.id, w) not in (('console', 's'), ('anti_lag', 'off'), ('texture_filter', 'game'), ('frame_generation', 'on'), ('frame_generation', 'redstone'), ('redstone_neural', 'off'), ('hud', 'off'), ('hdr', 'off'), ('log_level', 'high'), ('button_symbols', 'xbox'), *(('button_symbols', w) for w in o.GEZEICHNET)):
                     stand, satz = o.stand(x.id, w, wahl)
                     self.assertNotEqual(stand, o.TESTED, (x.id, w))
                     self.assertTrue(satz.endswith('.'), (x.id, w))

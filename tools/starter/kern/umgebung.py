@@ -103,7 +103,7 @@ def zwischenbilder(wahl, lage):
     e.update({k+'_EXPLICIT': '1' for k in e})
     if lage.redstone:
         e.update(WINMAC_REDSTONE_FG=str(int(art == 'redstone')), WINMAC_REDSTONE_ROOT=str(lage.redstone))
-        if (art, wahl['redstone_neural']) == ('redstone', 'on'):        # sonst steht der Schalter nirgends: Dann geht in der Bruecke alles seinen gewohnten Weg
+        if (art, wahl['redstone_neural']) == ('redstone', 'on') and o.gibt_es('redstone_neural', familie(lage)):        # sonst steht der Schalter nirgends: Dann geht in der Bruecke alles seinen gewohnten Weg
             e['WINMAC_REDSTONE_NEURAL'] = '1'
     return e
 
@@ -538,7 +538,7 @@ VERSUCHE = {
     'single-reads': ({'WINMAC_M5_WIDE_WINDOW': '0', 'WINMAC_M5_ADDR_WIDE_V2': '0', 'WINMAC_M5_RAW_COALESCE_V2': '0', 'WINMAC_M5_GATHER_OPT': '6'},
                      'shaders read numbers one by one that they otherwise read in one go, as with "checks", but nothing looks for the end of the data', None),
     'neural': ({'WINMAC_REDSTONE_NEURAL': '1'}, 'with AMD Redstone as frame generation, its two networks run on the Neural Engine, as with "Redstone on the Neural Engine (experimental)" in the window. A made picture that comes '
-               'too late is left out, and the first start with it takes up to a minute longer', 'nothing, it saves 1.5 ms for each made picture at 1080p (measured without the game)')}
+               'too late is left out, and the first start with it takes up to a minute longer', 'nothing, it saves 1.2 ms for each made picture at 1080p (measured in the game on an M5 Pro)')}
 # Wogegen ein Versuch ist, wenn nicht gegen Aussetzer
 GEGEN = {'layers': 'long black rectangles in the sky', 'soft': 'fine patterns that flicker', 'let-go': 'memory that grows the longer you play', 'neural': 'what frame generation costs the graphics chip', **dict.fromkeys(('checks', 'single-reads'), 'dark rooms that suddenly turn bright red')}
 # Manche sind nur fuer manche Chips, und die Fassung muss es koennen: Familien, fuer wen, und woran man es winmac.exe oder der Bruecke ansieht (hair_atomic.rs sagt, wem es das nicht gibt)

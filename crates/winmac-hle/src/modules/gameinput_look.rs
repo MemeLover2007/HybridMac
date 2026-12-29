@@ -196,6 +196,13 @@ fn gain_now(speed: f64, at: At) -> Gain {
     gain(speed, controls::mouse_updown(updown), controls::mouse_aim(aim), at)
 }
 
+/// How much of the speed `has` goes the way `to`: none where that is the other side.
+#[cfg(any(windows, test))]
+fn along(has: [f64; 2], to: [f64; 2]) -> f64 {
+    let long = to[0].hypot(to[1]);
+    if long > 0.0 { ((has[0] * to[0] + has[1] * to[1]) / long).max(0.0) } else { 0.0 }
+}
+
 /// The place of the stick at which that moves so much in a second (down positive, as the mouse has it).
 #[cfg(any(windows, test))]
 fn stick([x, y]: [f64; 2], moves: &Moves) -> (f32, f32) {
@@ -247,9 +254,10 @@ pub(super) struct Turn {
     open: [f64; 2],
     /// How far the hand has gone back against it since.
     back: [f64; 2],
-    /// How fast the camera turns by now, to the side and down in the measure of the way to the side.
+    /// How fast the stick asked the camera to turn at the poll before, to the side and down in the measure of the way to the
+    /// side.
     has: [f64; 2],
-    /// When the title last looked, as far as that is known, and how fast its camera was after.
+    /// When the title last looked, as far as that is known, and what the stick asked for then.
     seen: (u64, [f64; 2]),
     /// The poll before, and the last one at which the hand moved.
     last: Option<u64>,
@@ -300,31 +308,37 @@ impl Turn {
         let due = [self.open[0] + motion[0], self.open[1] + motion[1]];
         let way = [due[0] * gain[0], due[1] * gain[1]];
         let angle = way[0].hypot(way[1]);
-        // What the title can do meanwhile goes on to it, and the rest waits, but not for longer than is told. What its camera
-        // turns that way already it has, and to the other side it begins anew.
+        // What the title can do at its fastest goes on to it, and the rest waits, but not for longer than is told.
         let seconds = took as f64 * 1e-6;
-        let has = if angle > 0.0 { ((self.has[0] * way[0] + self.has[1] * way[1]) / angle).max(0.0) } else { 0.0 };
-        let can = (has + moves.rises * seconds).min(moves.fastest());
-        let goes = if angle > can * seconds { can * seconds / angle } else { 1.0 };
-        self.has = way.map(|d| d * goes / seconds);
-        let (rest, room) = (angle * (1.0 - goes), moves.most(can, moves.latest - span));
+        let most = moves.fastest() * seconds;
+        let goes = if angle > most { most / angle } else { 1.0 };
+        let (rest, room) = (angle * (1.0 - goes), moves.most(along(self.has, way), moves.latest - span));
         let stays = (1.0 - goes) * if rest > room { room / rest } else { 1.0 };
         self.open = due.map(|d| d * stays);
         let (x, y) = speed.step(now, due[0] * goes, due[1] * goes, frame);
-        let asks = [x * gain[0], y * gain[1]];
-        // The title looks once a frame. Where it finds more speed than its camera has, that needs a moment to get there, and
-        // what it misses meanwhile comes after.
+        let mut asks = [x * gain[0], y * gain[1]];
+        // The camera gets to a speed only by and by, so the stick asks for no more than that, and what this takes away waits too.
+        // It goes by the speed and not by the single steps: between two polls a mouse now and then says nothing, and that is no
+        // hand that stops.
+        let (wants, can) = (asks[0].hypot(asks[1]), along(self.has, asks) + moves.rises * seconds);
+        if wants > can {
+            for i in [0, 1] {
+                self.open[i] += asks[i] * (1.0 - can / wants) * seconds / gain[i];
+                asks[i] *= can / wants;
+            }
+        }
+        self.has = asks;
+        // The title looks once a frame. Where it finds more speed than it did before, its camera takes until the next look or so
+        // to get there, and half of it is missed meanwhile. That comes after.
         let long = frame.min(MouseSpeed::LONGEST);
         if now.saturating_sub(self.seen.0) >= long {
             for i in [0, 1] {
                 let (was, to) = (self.seen.1[i], asks[i]);
-                let from = if was * to > 0.0 { was.abs().min(to.abs()) } else { 0.0 };
-                let up = ((to.abs() - from) / moves.rises).min(long as f64 * 1e-6);
-                let misses = (to.abs() - from) * up - moves.rises * up * up / 2.0;
+                let more = to.abs() - if was * to > 0.0 { was.abs().min(to.abs()) } else { 0.0 };
+                let misses = more * (more / moves.rises).min(long as f64 * 1e-6) / 2.0;
                 self.open[i] += misses.copysign(to) / gain[i];
-                self.seen.1[i] = (from + moves.rises * up).copysign(to);
             }
-            self.seen.0 = now;
+            self.seen = (now, asks);
         }
         stick(asks, moves)
     }
@@ -396,9 +410,9 @@ mod tests {
         }
     }
 
-    /// A title at `fps` that reads the stick once a frame and turns its camera for the length of it. The mouse is asked
-    /// about every 8 ms and right before the title looks, and gives whole points. `uneven`: by what share its frames and the
-    /// polls are longer or shorter than they should be.
+    /// A title at `fps` that reads the stick once a frame and turns its camera for the length of it. The mouse says something
+    /// every 8 ms, in whole points. It is asked about every 8 ms and right before the title looks, so now and then there is
+    /// nothing new. `uneven`: by what share its frames and the polls are longer or shorter than they should be.
     struct Title {
         now: u64,
         poll: u64,
@@ -417,9 +431,12 @@ mod tests {
         has: [f64; 2],
         given: [f64; 2],
         moved: [f64; 2],
+        says: u64,
         /// What the camera has turned, and when the stick was last out of its rest.
         turned: [f64; 2],
         out: u64,
+        /// The stick as the title found it.
+        stick: (f32, f32),
     }
 
     impl Title {
@@ -427,10 +444,11 @@ mod tests {
             let mut chance = Chance(seed);
             chance.next();
             let (frame, now) = (1e6 / fps, 1_000_000);
-            let next = now + (chance.next() * frame) as u64;
+            // Spread over the frame, so that no hand keeps step with the title by chance.
+            let next = now + (((seed as f64 + chance.next()) / 24.0).fract() * frame) as u64;
             Title {
                 now, poll: now + (seed * 8_000) / 24, chance, uneven, frame, read: now, next, told: frame as u64, speed: MouseSpeed::default(), turn: Turn::default(),
-                gain: gain(1.0, 1.0, 1.0, At::default()), moves: CAMERA, does: camera, rises: [900.0, 540.0], has: [0.0; 2], given: [0.0; 2], moved: [0.0; 2], turned: [0.0; 2], out: 0,
+                gain: gain(1.0, 1.0, 1.0, At::default()), moves: CAMERA, does: camera, rises: [900.0, 540.0], has: [0.0; 2], given: [0.0; 2], moved: [0.0; 2], says: now + (seed * 5_000) % 8_000, turned: [0.0; 2], out: 0, stick: (0.0, 0.0),
             }
         }
 
@@ -443,7 +461,10 @@ mod tests {
         }
 
         fn ask(&mut self) -> (f32, f32) {
-            let whole = self.moved.map(f64::trunc);
+            let whole = if self.says <= self.now { self.moved.map(f64::trunc) } else { self.given };
+            while self.says <= self.now {
+                self.says += 8_000;
+            }
             let motion = [whole[0] - self.given[0], whole[1] - self.given[1]];
             self.given = whole;
             let stick = self.turn.turn(&mut self.speed, self.now, motion, self.told, self.gain, &self.moves);
@@ -471,6 +492,7 @@ mod tests {
                 let stick = self.ask();
                 if to == self.next {
                     let long = (to - self.read) as f64 * 1e-6;
+                    self.stick = stick;
                     let rate = (self.does)(stick);
                     (0..2).for_each(|i| self.turned[i] += ramp(&mut self.has[i], rate[i], self.rises[i], long));
                     (self.told, self.read) = (to - self.read, to);
@@ -517,10 +539,40 @@ mod tests {
                             } else if there < 130.0 {
                                 assert!((middle - 1.0).abs() < 0.06 && (far - 1.0).abs() < 0.15, "{what}");
                             } else {
-                                assert!((middle - 1.0).abs() < 0.08, "{what}");
+                                // At 10 fps such a jerk is over within a third of a frame.
+                                assert!((middle - 1.0).abs() < if fps < 15.0 { 0.10 } else { 0.08 }, "{what}");
                             }
                         }
                     }
+                }
+            }
+        }
+    }
+
+    /// An even hand turns the camera evenly, frame for frame, though the mouse says something at one poll and nothing at the
+    /// next.
+    #[test]
+    fn an_even_hand_turns_the_camera_evenly() {
+        for fps in [30.0, 60.0] {
+            for speed in [200.0, 400.0, 800.0] {
+                for (what, point) in [("foot", 0.10), ("weapon", 0.075), ("map", 1.0 / 1800.0)] {
+                    let title = Title::new(fps, 0.05, 3);
+                    let mut title = match what {
+                        "weapon" => title.with_a_weapon(),
+                        "map" => title.with_the_map(),
+                        _ => title,
+                    };
+                    title.goes([speed, 0.0], 1.0);
+                    let asks = (speed * point).min(title.moves.fastest());
+                    let off: Vec<f64> = (0..200)
+                        .map(|_| {
+                            let next = title.next;
+                            title.goes([speed, 0.0], (next - title.now) as f64 * 1e-6);
+                            (title.does)(title.stick)[0] / asks - 1.0
+                        })
+                        .collect();
+                    let spread = (off.iter().map(|o| o * o).sum::<f64>() / off.len() as f64).sqrt();
+                    assert!(spread < 0.12 && off.iter().all(|o| o.abs() < 0.35), "{what}, {speed} at {fps} fps: {spread}, {off:.2?}");
                 }
             }
         }
@@ -733,7 +785,7 @@ mod tests {
                         (0..2).for_each(|i| off[i] += (title.turned[i] / point - title.given[i]) / 24.0);
                     }
                     let way = there[0].hypot(there[1]) * 0.2;
-                    assert!(off[0].hypot(off[1]) < 0.15 * way, "{there:?}, {back:?} at {fps} fps, weapon {weapon}: {off:?} points off");
+                    assert!(off[0].hypot(off[1]) < 0.05 * way, "{there:?}, {back:?} at {fps} fps, weapon {weapon}: {off:?} points off");
                 }
             }
         }

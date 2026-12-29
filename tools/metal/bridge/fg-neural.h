@@ -14,7 +14,7 @@
 static int fn_on(void)
 {
     static int on = -1;
-    if (on < 0) { const char *e = getenv("WINMAC_REDSTONE_NEURAL"); on = e && !strcmp(e, "1"); }
+    if (on < 0) on = redstone_neural_asked();
     return on;
 }
 

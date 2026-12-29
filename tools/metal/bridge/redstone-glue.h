@@ -320,7 +320,7 @@ const char *way_said(const char *name)
 // WINMAC_REDSTONE_NEURAL=1: both networks on the Neural Engine, if Setup made and tested them for this size ("neural" in tools/einrichten). Without it nothing of this is looked for.
 bool neural_asked()
 {
-    static const bool asked = [] { const char *e = getenv("WINMAC_REDSTONE_NEURAL"); return e && !strcmp(e, "1"); }();
+    static const bool asked = redstone_neural_asked();
     return asked;
 }
 // Its library lies beside the bridge.

@@ -5,6 +5,8 @@
 #pragma once
 #import <Metal/Metal.h>
 #include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -42,6 +44,8 @@ struct redstone_picture {
 int redstone_make(id<MTLCommandBuffer> commands, const struct redstone_picture *picture, char *why, size_t room);
 
 // The way over the Neural Engine (WINMAC_REDSTONE_NEURAL, fg-neural.h): the same picture in three acts of the graphics chip, with one network calculated behind each of the first two.
+// Only 1 is a yes. Without it nothing of all this is looked for.
+static inline int redstone_neural_asked(void) { const char *e = getenv("WINMAC_REDSTONE_NEURAL"); return e && !strcmp(e, "1"); }
 // 1: it is there for the pictures that redstone_ready said 1 to last. Always 0 without the switch.
 int redstone_neural(void);
 // Act 0, in the place of redstone_make, on the same history and with the same answers. After a 1 `ahead` is what the rest goes by, and stays until redstone_let_go.

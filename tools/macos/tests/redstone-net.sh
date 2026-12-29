@@ -28,6 +28,7 @@ void *rs_engine_surface(void *me, int which, unsigned *w, unsigned *h) { *w = 10
 int rs_engine_run(void *me, int which, char *why, size_t n) { snprintf(why, n, "network %d", which); return which == 0; }
 C
 cat > "$work/test.mm" <<'MM'
+#include "redstone.h"
 #include "redstone-net.h"
 #include "redstone-engine.h"
 static int bad = 0, checked = 0;
@@ -510,6 +511,12 @@ int main(int argc, char **argv)
         y = rs_frame(); y.position[0] = 1; rsnet::carry(there, &x, &y, 1);
         is(fabsf(there[8] + 1 / tanf(0.5f * x.fov_y) / 0.1f) < 1e-3f && there[0] == 1 && there[15] == 1, rsnet::text("a step to the right: %f", there[8]));
 
+        // Only a 1 asks for the Neural Engine.
+        for (const char *word : { (const char *)nullptr, "", "0", "yes", "1" }) {
+            if (word) setenv("WINMAC_REDSTONE_NEURAL", word, 1); else unsetenv("WINMAC_REDSTONE_NEURAL");
+            is(redstone_neural_asked() == (word && !strcmp(word, "1")), rsnet::text("the switch at %s", word ? word : "nothing"));
+        }
+
         // The Neural Engine's library: who opens it waits as long as it says and no longer, and who lets go of it does not wait at all. Either may be the title itself.
         {
             void *const engine = dlopen(argv[2], RTLD_NOW | RTLD_LOCAL);
@@ -541,4 +548,9 @@ MM
 /usr/bin/clang++ -arch arm64 -std=c++20 -mmacosx-version-min=15.0 -O1 -g -fobjc-arc -fsanitize=address,undefined -fno-sanitize-recover=undefined -Wall -Wextra -Wno-format -I"$here" "$work/test.mm" -framework Foundation -framework Metal -o "$work/test"
 /usr/bin/clang -arch arm64 -mmacosx-version-min=15.0 -O1 -dynamiclib "$work/engine.c" -o "$work/redstone-engine.dylib"
 mkdir "$work/folder"
+# Opening it is behind that switch. That file needs a graphics chip, so it is only read here.
+for line in 'static const bool asked = redstone_neural_asked();' 'if (good && neural_asked()) open_engine(*fresh);' 'if (!neural_asked()) return 0;'; do
+    [ "$(grep -cF "$line" "$here/redstone-glue.h")" = 1 ] || { echo "not so: redstone-glue.h: $line"; exit 1; }
+done
+[ "$(grep -c 'open_engine(\|rsengine::opened(' "$here/redstone-glue.h")" = 3 ] || { echo "not so: redstone-glue.h opens the library in another place"; exit 1; }
 "$work/test" "$work/folder" "$work/redstone-engine.dylib" 2> "$work/said" || { head -40 "$work/said"; exit 1; }

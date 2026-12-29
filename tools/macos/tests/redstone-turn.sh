@@ -26,7 +26,20 @@ static double shown_at, real_at;
 static double title;                                // the chip is with the title's own picture for so long behind the call: act 0 waits for that. With this the turn is told how long everything took (rt_told)
 static int tells;
 static void tell(const char *what) { snprintf(told + strlen(told), sizeof told - strlen(told), "%s%s", told[0] ? " " : "", what); }
-static double s_now(void) { return now_is; }
+static int away;                                    // the step in which the thread is held up behind its look at the clock, for longer than anybody waits for it: the title goes on meanwhile
+static double s_now(void)
+{
+    const double looked = now_is;
+    if (away && atomic_load(&t.at) == away) {
+        away = 0;
+        now_is = j.last + RT_HANGS + 0.001;
+        for (int i = 0; i < RT_ROW; i++) IS(!rt_free(&t, now_is, line, sizeof line), "it is not free");
+        IS(strstr(line, "does not come back") && atomic_load(&t.at) == RT_GONE, "the title gives it up: %s", line);
+        now_is = looked;
+        line[0] = 0;
+    }
+    return looked;
+}
 static const struct rt_hands hands;
 static void goes(double to)                         // the clock of the time that is up runs beside everything else
 {
@@ -163,6 +176,15 @@ static void one_by_one(void)
                            : "net1 act1 net2 up let-go REAL | AMD Redstone computes on the graphics chip again, for good: the Neural Engine does not come back |");
         IS(atomic_load(&t.at) == RT_GONE && !rt_until(&t) && rt_free(&t, now_is, line, sizeof line), "gone, and nobody waits for it");
         now_is += 100000;
+        TOLD(0.020, "the chip");
+    }
+    // The Neural Engine is done in time, but then the thread itself is held up for so long, and its clock with it, that the title has given the turn up when it goes on: no act of that picture is
+    // handed over any more.
+    for (int i = 0; i < 2; i++) {
+        anew();
+        away = i ? RT_NET2 : RT_NET1;
+        TOLD(0.020, i ? "net1 act1 net2 let-go REAL" : "net1 let-go REAL");
+        IS(atomic_load(&t.at) == RT_GONE && !away, "it stays gone");
         TOLD(0.020, "the chip");
     }
     // While the chip has an act nobody gives it up.

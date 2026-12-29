@@ -144,9 +144,10 @@ OBJC
     IS(own == nil && late == nil, 1);
 }
 
-// ---- 16: a refused submission ----
-static void refused(int older, int closed)
+// ---- 16: a refused submission ---- cut: a part of it was handed over
+static void refused(int older, int cut, int closed)
 {
+    const struct { int is_split; } bb = { cut };
     u64 rt = ~0ull, last_serial = 7;
     __weak id held;
     @autoreleasepool {
@@ -157,7 +158,7 @@ static void refused(int older, int closed)
         u64 m4_scratch_serial[2] = { 3, 4 }, m4_tlab_serial[2] = { 5, 6 }, scratch_serial[2] = { 3, 4 }, tlab_serial[2] = { 5, 6 };
         if (!older) {
 OBJC
-    sed -n '/^            if (rt_scratch_serial_slot) \*rt_scratch_serial_slot = og_free_after/,/og_refuse(cb_retain);/p' "$bridge" | awk '{ print } /og_refuse/ { if (!n++) print "        } else {" }'
+    sed -n '/^            const u64 next = bb.is_split /,/og_refuse(cb_retain);/p; /^            if (rt_scratch_serial_slot) \*rt_scratch_serial_slot = og_free_after(0, last_serial/,/og_refuse(cb_retain);/p' "$bridge" | awk '{ print } /og_refuse/ { if (!n++) print "        } else {" }'
     cat <<'OBJC'
         }
         const u64 *const s = older ? scratch_serial : m4_scratch_serial, *const t = older ? tlab_serial : m4_tlab_serial;
@@ -255,7 +256,8 @@ int main(void)
         open += wrong;
     }
     for (int block = 0; block < 2; block++) cuts(block, (closed & 8) != 0);
-    for (int older = 0; older < 2; older++) refused(older, (closed & 16) != 0);
+    for (int older = 0; older < 2; older++) refused(older, 1, (closed & 16) != 0);
+    refused(0, 0, 0);                                   // nothing of it was handed over: all is free at once, as it was before
     names((closed & 32) != 0);
     og_say();
     printf("ok, WINMAC_M4_ALTE_LUECKEN=%s: %d of 480000 commands did not wait for what is ahead of a barrier of the title's\n", set ? set : "(unset)", open);

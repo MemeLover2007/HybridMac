@@ -19504,10 +19504,11 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
                     m4_drain_deferred_unresident_rt();
                 }
             }
-            if (rt_scratch_serial_slot) *rt_scratch_serial_slot = og_free_after(0, last_serial + 1);
-            if (scratch_slot >= 0) m4_scratch_serial[scratch_slot] = og_free_after(m4_scratch_serial[scratch_slot], last_serial + 1);
-            if (tlab_slot >= 0) m4_tlab_serial[tlab_slot] = og_free_after(m4_tlab_serial[tlab_slot], last_serial + 1);
-            og_refuse(cb_retain);
+            const u64 next = bb.is_split ? last_serial + 1 : 0;         // 0: no part of it was handed over, so all of this is free at once
+            if (rt_scratch_serial_slot) *rt_scratch_serial_slot = og_free_after(0, next);
+            if (scratch_slot >= 0) m4_scratch_serial[scratch_slot] = og_free_after(m4_scratch_serial[scratch_slot], next);
+            if (tlab_slot >= 0) m4_tlab_serial[tlab_slot] = og_free_after(m4_tlab_serial[tlab_slot], next);
+            if (next) og_refuse(cb_retain);
             if (prof_slot >= 0) atomic_store_explicit(&m4_prof_slots[prof_slot].in_use, 0, memory_order_release);
             [m4_cb endCommandBuffer];
             m4_return_pair(m4_al, m4_cb);

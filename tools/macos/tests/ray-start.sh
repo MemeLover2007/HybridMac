@@ -142,9 +142,11 @@ OBJC
 OBJC
     cat "$root/tools/metal/bridge/old-gaps.h"
     cat <<'OBJC'
-// The submission has a command that cannot be read: the bridge's own text for throwing the open order away. Returns 0 as it does there. What it used is free once the next submission is done.
-static int thrown_away(void)
+// The submission has a command that cannot be read: the bridge's own text for throwing the open order away. Returns 0 as it does there. If a part of it was handed over, what it used is free once the next
+// submission is done, else at once.
+static int thrown_away(int cut)
 {
+    const struct { int is_split; } bb = { cut };
     static pthread_mutex_t submit_lock = PTHREAD_MUTEX_INITIALIZER;
     static struct { _Atomic int in_use; } m4_prof_slots[1];
     static _Atomic int cb_inflight;
@@ -154,13 +156,13 @@ static int thrown_away(void)
     const u64 at = 5;
     u64 serial_slot = 1, *const rt_scratch_serial_slot = &serial_slot;
     id rt_scratch = [NSObject new], m4_al = nil;
-    static u64 m4_scratch_serial[2] = { 3, 3 }, m4_tlab_serial[2] = { 3, 3 };
+    u64 m4_scratch_serial[2] = { 3, 3 }, m4_tlab_serial[2] = { 3, 3 };
     const u64 last_serial = 8;
     const int scratch_slot = 1, tlab_slot = 0;
     NSMutableArray *cb_retain = [NSMutableArray arrayWithObject:[NSObject new]];
     Commands *const m4_cb = [Commands new];
     pthread_mutex_lock(&submit_lock);
-#define return assert(serial_slot == 9 && m4_scratch_serial[1] == 9 && m4_scratch_serial[0] == 3 && m4_tlab_serial[0] == 9 && og_refused.count == 1); return
+#define return assert(serial_slot == (cut ? 9 : 0) && m4_scratch_serial[1] == (cut ? 9 : 3) && m4_scratch_serial[0] == 3 && m4_tlab_serial[0] == (cut ? 9 : 3) && og_refused.count == cut); return
 #define aw_art() 1
 #define m4_defer_unresident_rt(buffer) ((void)(buffer))
 #define m4_drain_deferred_unresident_rt() ((void)0)
@@ -385,7 +387,8 @@ int main(int count, char **word)
             asked = atoi(word[2]);
             IS("R", 0, 1, "NFORE"); IS("D|R", 0, 1, "NFODORE"); IS("DPr", 0, 0, "NFDENFRE"); IS("D|D", 0, 1, "NFODODE");
             run("R", 0, 1);
-            assert(!thrown_away() && !hg_rays);             // else the next order would wait for its turn, though it traces none
+            assert(!thrown_away(0) && !hg_rays);            // else the next order would wait for its turn, though it traces none
+            thrown_away(1);
             return 0;
         }
         if (count > 1) {                                    // a list nobody can read

@@ -9,7 +9,8 @@
 //      still uses that, but it was free as soon as the first part was done. Now the rest holds it too. Only what belongs to the command at hand: everything else goes with the part that uses it, as before.
 //      It was there with ray tracing alone, so on an M3 and later: the main queue is cut where a command has to wait for a block of structures. At the other cut, for MetalFX, its own order holds what it uses.
 //  16  A submission that is refused half way may have handed parts to the GPU already. Its scratch and argument buffers were free for the next one at once, and so was what it held. Now they are when the next one
-//      is done. If that one is lost with an error it counts as done as well, so they do not stay taken.
+//      is done. If that one is lost with an error it counts as done as well, so they do not stay taken. With Metal 4 only if a part was handed over: a row of refused ones would use up all buffers else, and
+//      then each new one stays for good.
 //  32  In a block of structure builds the title's barriers are left out (WINMAC_M4_RT_KETTE, 8), and the bridge looks by itself at what depends on what. It knows a buffer by its handle, but the same memory can
 //      have two. A copy there that touches, by address, what the block has read or written gets the barrier back.
 //
@@ -46,10 +47,10 @@ static NSMutableArray *og_rest(NSArray *held, NSUInteger *own)
     og_n[1]++;
     return [[held subarrayWithRange:NSMakeRange(from, n - from)] mutableCopy];
 }
-// A buffer of a submission that is refused is free once this one is done: `was`, or the next one.
+// A buffer of a submission that is refused is free once this one is done: `was`, or the next one (0: none has to be).
 static u64 og_free_after(u64 was, u64 next)
 {
-    if (!(og_on() & 16)) return was;
+    if (!next || !(og_on() & 16)) return was;
     og_n[2]++;
     return next;
 }

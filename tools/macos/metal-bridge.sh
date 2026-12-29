@@ -4061,6 +4061,19 @@ static int is_steam(int64_t pid)
     return known[at].steam;
 }
 
+// Shift, Control, Option and Command send no key down but a change of the flags: whether the key of `event` is down now.
+static int modifier_down(NSEvent *event)
+{
+    NSEventModifierFlags flag = 0;
+    switch (event.keyCode) {
+        case 54: case 55: flag = NSEventModifierFlagCommand; break;
+        case 56: case 60: flag = NSEventModifierFlagShift; break;
+        case 58: case 61: flag = NSEventModifierFlagOption; break;
+        case 59: case 62: flag = NSEventModifierFlagControl; break;
+    }
+    return (event.modifierFlags & flag) != 0;
+}
+
 static u64 pad_echoes;
 static int event_echoes_pad(NSEvent *event)
 {
@@ -4069,6 +4082,7 @@ static int event_echoes_pad(NSEvent *event)
     // What is let go is always let go: it may have been pressed before the controller was there.
     NSEventType type = event.type;
     if (type == NSEventTypeLeftMouseUp || type == NSEventTypeRightMouseUp || type == NSEventTypeOtherMouseUp) return 0;
+    if (type == NSEventTypeFlagsChanged && !modifier_down(event)) return 0;
     CGEventRef e = event.CGEvent;
     if (!e || !pad_echo(on, CGEventGetIntegerValueField(e, kCGEventSourceUnixProcessID), is_steam, wm_pad_read)) return 0;
     if (!pad_echoes++) fprintf(stderr, "winmac_metal: Steam makes a mouse and keys of the controller that is read here: they do not count (WINMAC_PAD_ECHO)\n");
@@ -4119,7 +4133,8 @@ static void install_mouse_monitor_main(void)
         | NSEventMaskOtherMouseDown
         | NSEventMaskOtherMouseUp
         | NSEventMaskScrollWheel
-        | NSEventMaskKeyDown;
+        | NSEventMaskKeyDown
+        | NSEventMaskFlagsChanged;
     if (pressure) mask |= NSEventMaskPressure;
     fprintf(stderr, "winmac_metal: mouse look monitor on (window %s, pressure %d)\n", win ? "found" : "not yet", pressure);
     [NSEvent addLocalMonitorForEventsMatchingMask:mask handler:^NSEvent *(NSEvent *event) { WM_X86_ORDER
@@ -4134,7 +4149,8 @@ static void install_mouse_monitor_main(void)
         }
         NSEventType type = event.type;
         // A key ends here, or Wine would have it. Wine may move its own pointer.
-        if (event_echoes_pad(event)) return type == NSEventTypeKeyDown ? nil : event;
+        if (event_echoes_pad(event)) return type == NSEventTypeKeyDown || type == NSEventTypeFlagsChanged ? nil : event;
+        if (type == NSEventTypeFlagsChanged) return event;
         if (type == NSEventTypePressure) {
             double pr = event.pressure;
             int stage = (int)event.stage;

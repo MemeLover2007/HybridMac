@@ -52,9 +52,11 @@ OBJC
     sed -n '/^static os_unfair_lock mouse_lock/,/^\/\/ 2: a Metal layer/p; /^struct poll_mouse_args/,/^}/p' "$root/tools/macos/metal-bridge.sh"
     cat <<'OBJC'
 static NSEvent *(^monitor)(NSEvent *);
+static NSEventMask asked_for;
 static id take(id self, SEL cmd, NSEventMask mask, NSEvent *(^handler)(NSEvent *))
 {
-    (void)self; (void)cmd; (void)mask;
+    (void)self; (void)cmd;
+    asked_for = mask;
     monitor = [handler copy];
     return nil;
 }
@@ -68,7 +70,9 @@ static void give(CGEventRef e)
 static BOOL lets_through(CGEventRef e, int64_t maker)
 {
     CGEventSetIntegerValueField(e, kCGEventSourceUnixProcessID, maker);
-    BOOL through = monitor([NSEvent eventWithCGEvent:e]) != nil;
+    NSEvent *event = [NSEvent eventWithCGEvent:e];
+    // What the monitor did not ask for goes by it.
+    BOOL through = !(asked_for & NSEventMaskFromType(event.type)) || monitor(event) != nil;
     CFRelease(e);
     return through;
 }
@@ -171,11 +175,17 @@ static void steam(void)
                 assert(polled().buttons == (counts ? 2 : 0));
                 assert(lets_through(CGEventCreateScrollWheelEvent2(NULL, kCGScrollEventUnitLine, 1, 1, 0, 0), maker));
                 assert((polled().scroll_y != 0) == counts);
+                // Shift, Control, Option and Command, left and right, are keys too.
+                for (CGKeyCode code = 54; code <= 62; code++) {
+                    if (code == 57) continue; // Caps Lock
+                    assert(lets_through(CGEventCreateKeyboardEvent(NULL, code, true), maker) == counts);
+                    assert(lets_through(CGEventCreateKeyboardEvent(NULL, code, false), maker));
+                }
                 // Let go is let go, also of what counted before the controller was there.
                 give(CGEventCreateMouseEvent(NULL, kCGEventRightMouseDown, CGPointMake(5, 5), 1));
                 assert(lets_through(CGEventCreateMouseEvent(NULL, kCGEventRightMouseUp, CGPointMake(5, 5), 1), maker));
                 assert(polled().buttons == 2 && polled().buttons == 0);
-                assert(pad_echoes - before == (counts ? 0 : 4));
+                assert(pad_echoes - before == (counts ? 0 : 12));
             }
         }
     }
@@ -185,6 +195,7 @@ static void steam(void)
     CGEventRef real = CGEventCreateMouseEvent(NULL, kCGEventMouseMoved, CGPointMake(5, 5), 0);
     CGEventSetIntegerValueField(real, kCGMouseEventDeltaY, 3);
     assert(lets_through(real, 0) && polled().dy == 3 && lets_through(CGEventCreateKeyboardEvent(NULL, 126, true), 0));
+    assert(lets_through(CGEventCreateKeyboardEvent(NULL, 59, true), 0) && lets_through(CGEventCreateKeyboardEvent(NULL, 59, false), 0));
     assert(names_asked == (on ? 5 : 0));
     // F8 of Steam's making leaves the pointer where it is.
     assert(lets_through(CGEventCreateKeyboardEvent(NULL, 100, true), 41) != on && polled().captured == (u64)on);

@@ -25,11 +25,12 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include "redstone-spare.h"
 
 enum { RT_FREE, RT_ACT0, RT_NET1, RT_ACT1, RT_NET2, RT_ACT2, RT_GONE };
 // rt_job.is: it may still be shown; the chip draws it; it was shown; it was left out before the chip drew it; it came too late.
 enum { RT_OPEN, RT_DRAWS, RT_SHOWN, RT_LEFT, RT_LATE };
-enum { RT_LATELY = 120, RT_LOOKS = 60, RT_ROW = 3, RT_MANY = 6, RT_LEARNS = 8, RT_MINUTE = 4096 };
+enum { RT_LATELY = 120, RT_LOOKS = 60, RT_ROW = 3, RT_MANY = 6, RT_LEARNS = 8, RT_MINUTE = 4096, RT_PACES = 6 };
 #define RT_HANGS 1.0                                // s behind its time: a Neural Engine that is not back by then does not come back
 #define RT_MOST 0.035                               // s behind the first act that somebody waits for a made picture at the most: the title's own is on the screen that much later
 #define RT_FIRST_LINE 10.0                          // s until the log has its first line of it; then one every minute
@@ -63,6 +64,7 @@ struct rt {
     uint64_t looks; int row, waits;                 // which of the last ones were late, how many in a row, and how many times in a row the turn was not free
     int tries; double again, since;                 // how often it went back to the chip, when to try again (0: it is not off), and since when it is on
     int never, lines;
+    int tight, paces;                               // the title is too fast for it now; and how often the log heard of that
     struct rt_sum sum;
 };
 #define RT_INIT { .lock = OS_UNFAIR_LOCK_INIT }
@@ -191,13 +193,27 @@ static int rt_free(struct rt *t, double now, char *line, size_t room)
         snprintf(line, room, "AMD Redstone computes on the graphics chip again, for good: the Neural Engine does not come back");
     return 0;
 }
-// With the turn free or gone, whether the next picture goes over the Neural Engine. `line`: as above.
-static int rt_takes(struct rt *t, double now, char *line, size_t room)
+// Is there time for it at the title's pace? Both networks took `needs` in Setup's test (0: nobody knows), the title takes `took` for a picture. Without that they would be tried in every fast scene, and
+// after three times the graphics chip would have it for good. It goes back a little later than it comes, so a title that stays about there does not go to and fro. The lock is held.
+static int rt_fits(struct rt *t, double needs, double took, char *line, size_t room)
+{
+    const int tight = needs > 0 && needs > rs_spare(took) + (t->tight ? 0 : 0.0006);
+    if (tight != t->tight) {
+        t->tight = tight;
+        if (t->paces++ >= RT_PACES) return !tight;
+        if (!tight) snprintf(line, room, "AMD Redstone has time for the Neural Engine again: the title takes %.1f ms for a picture", took * 1e3);
+        else snprintf(line, room, "AMD Redstone computes on the graphics chip for now: both networks took %.1f ms on the Neural Engine in Setup's test, and while the title takes %.1f ms for a picture there is time for %.1f",
+                      needs * 1e3, took * 1e3, fmax(0, rs_spare(took)) * 1e3);
+    }
+    return !tight;
+}
+// With the turn free or gone, whether the next picture goes over the Neural Engine. `needs`, `took`: as for rt_fits. `line`: as above.
+static int rt_takes(struct rt *t, double now, double needs, double took, char *line, size_t room)
 {
     line[0] = 0;
     int yes = 0;
     os_unfair_lock_lock(&t->lock);
-    if (atomic_load(&t->at) == RT_FREE && !t->never && now >= t->again) {
+    if (atomic_load(&t->at) == RT_FREE && !t->never && now >= t->again && rt_fits(t, needs, took, line, room)) {
         if (t->again) {                             // once more. What it took then says little about now
             t->again = 0;
             t->fronts = t->behinds = t->seen = 0;

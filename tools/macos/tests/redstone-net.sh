@@ -511,10 +511,10 @@ int main(int argc, char **argv)
         y = rs_frame(); y.position[0] = 1; rsnet::carry(there, &x, &y, 1);
         is(fabsf(there[8] + 1 / tanf(0.5f * x.fov_y) / 0.1f) < 1e-3f && there[0] == 1 && there[15] == 1, rsnet::text("a step to the right: %f", there[8]));
 
-        // Only a 1 asks for the Neural Engine.
-        for (const char *word : { (const char *)nullptr, "", "0", "yes", "1" }) {
+        // Only a 1 asks for the Neural Engine, and a 2 for it however fast the title is.
+        for (const char *word : { (const char *)nullptr, "", "0", "yes", "1", "2", "12" }) {
             if (word) setenv("WINMAC_REDSTONE_NEURAL", word, 1); else unsetenv("WINMAC_REDSTONE_NEURAL");
-            is(redstone_neural_asked() == (word && !strcmp(word, "1")), rsnet::text("the switch at %s", word ? word : "nothing"));
+            is(redstone_neural_asked() == (!word ? 0 : !strcmp(word, "1") ? 1 : !strcmp(word, "2") ? 2 : 0), rsnet::text("the switch at %s", word ? word : "nothing"));
         }
 
         // The Neural Engine's library: who opens it waits as long as it says and no longer, and who lets go of it does not wait at all. Either may be the title itself.
@@ -549,7 +549,7 @@ MM
 /usr/bin/clang -arch arm64 -mmacosx-version-min=15.0 -O1 -dynamiclib "$work/engine.c" -o "$work/redstone-engine.dylib"
 mkdir "$work/folder"
 # Opening it is behind that switch. That file needs a graphics chip, so it is only read here.
-for line in 'static const bool asked = redstone_neural_asked();' 'if (good && neural_asked()) open_engine(*fresh);' 'if (!neural_asked()) return 0;'; do
+for line in 'static const bool asked = redstone_neural_asked();' 'if (good && neural_asked()) open_engine(*fresh);' 'if (!neural_asked()) return 0;' 'with.takes = tested_takes(files);' 'tested[@"paced"]'; do
     [ "$(grep -cF "$line" "$here/redstone-glue.h")" = 1 ] || { echo "not so: redstone-glue.h: $line"; exit 1; }
 done
 [ "$(grep -c 'open_engine(\|rsengine::opened(' "$here/redstone-glue.h")" = 3 ] || { echo "not so: redstone-glue.h opens the library in another place"; exit 1; }

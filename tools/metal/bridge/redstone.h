@@ -44,10 +44,13 @@ struct redstone_picture {
 int redstone_make(id<MTLCommandBuffer> commands, const struct redstone_picture *picture, char *why, size_t room);
 
 // The way over the Neural Engine (WINMAC_REDSTONE_NEURAL, fg-neural.h): the same picture in three acts of the graphics chip, with one network calculated behind each of the first two.
-// Only 1 is a yes. Without it nothing of all this is looked for.
-static inline int redstone_neural_asked(void) { const char *e = getenv("WINMAC_REDSTONE_NEURAL"); return e && !strcmp(e, "1"); }
+// Without the switch nothing of all this is looked for.
+// 1 is a yes. 2 as well, and then it goes that way however fast the title is: to see what that is like (rt_fits in redstone-turn.h).
+static inline int redstone_neural_asked(void) { const char *e = getenv("WINMAC_REDSTONE_NEURAL"); return !e ? 0 : !strcmp(e, "1") ? 1 : !strcmp(e, "2") ? 2 : 0; }
 // 1: it is there for the pictures that redstone_ready said 1 to last. Always 0 without the switch.
 int redstone_neural(void);
+// And what both networks took for one in Setup's test, at the pace of a title (s). 0: that did not say.
+double redstone_neural_takes(void);
 // Act 0, in the place of redstone_make, on the same history and with the same answers. After a 1 `ahead` is what the rest goes by, and stays until redstone_let_go.
 struct redstone_ahead;
 int redstone_ahead(id<MTLCommandBuffer> commands, const struct redstone_picture *picture, struct redstone_ahead **ahead, char *why, size_t room);

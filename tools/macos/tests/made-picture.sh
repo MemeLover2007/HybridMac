@@ -21,7 +21,7 @@ static int engine;                                      // it is there
 static double takes[2] = { 0.002, 0.003 };              // s for each network
 static _Atomic int hangs, refuses, works;
 static ChipTexture *numbers;                            // its buffers and surfaces, all as one
-static unsigned begun;
+static unsigned begun, by_chip;                         // pictures, and those of them that the graphics chip makes whole
 static double chance(double from, double to) { static _Atomic unsigned seed = 5; unsigned s = atomic_fetch_add(&seed, 1) * 2654435761u; s ^= s >> 15; return from + (to - from) * (s % 10001) / 10000; }
 int redstone_asked(void) { return 1; }
 int redstone_there(id<MTLDevice> d, char *why, size_t room) { return 1; }
@@ -32,11 +32,14 @@ int redstone_make(id<MTLCommandBuffer> cb, const struct redstone_picture *p, cha
 {
     chip_step(cb, @"Redstone makes it", p->fence, p->reset ? @[ p->now, p->depth, p->motion ] : @[ p->now, p->before, p->depth, p->motion, numbers ], p->reset ? @[ numbers ] : @[ numbers, p->out ]);
     begun++;
+    by_chip++;
     return !p->reset;
 }
 float redstone_camera_share(void) { return 1; }
 const char *redstone_way(void) { return "a stand-in"; }
 int redstone_neural(void) { return engine; }
+static double tested;                                   // s for both networks in Setup's test. 0: that did not say
+double redstone_neural_takes(void) { return tested; }
 static id<MTLTexture> act_now, act_before, act_out;
 int redstone_ahead(id<MTLCommandBuffer> cb, const struct redstone_picture *p, struct redstone_ahead **to, char *why, size_t room)
 {
@@ -222,6 +225,7 @@ int main(int argc, char **argv)
     setenv("WINMAC_REDSTONE_FG", "1", 1);
     setenv("WINMAC_METALFX_FG_SPACING", "0", 1);
     if (strcmp(name, "calls")) chip_slow = 5;
+    if (!strcmp(name, "pace")) setenv("WINMAC_FRAME_HZ", "max", 1);
     hdr = strstr(name, "hdr") != NULL;
     if (hdr) { setenv("WINMAC_HDR", "1", 1); setenv("WINMAC_HDR_FG", "1", 1); setenv("WINMAC_HDR_SCREEN", "4:8", 1); }
     window = chip_begin();
@@ -308,6 +312,30 @@ int main(int argc, char **argv)
         IS(to_screen < 0.060, "%.1f ms from the call to the screen", to_screen * 1e3);
         IS(held < 0.080, "the title was held up for %.1f ms", held * 1e3);             // the window itself lets go after a second
         done(name, from, made, late, held);
+    } else if (!strcmp(name, "pace")) {                 // a scene so fast that there is no time for both networks: the chip makes those, and nobody sees it change
+        lay = 2;
+        tested = 0.005;
+        run(40, 0.0333, 0.012);
+        IS(by_chip == 0, "%u by the chip at 30 a second", by_chip);
+        run(60, 0.018, 0.008);
+        const unsigned fast = by_chip;
+        IS(fast > 50, "%u by the chip at 55 a second", fast);
+        run(60, 0.0333, 0.012);
+        IS(by_chip - fast < 8, "%u by the chip when it is slow again", by_chip - fast);
+        const int made = (chip_rest(), shown(from, &late, &held));
+        const char *log = heard();
+        IS(count(log, "computes on the graphics chip for now: both networks took 5.0 ms") == 1 && count(log, "has time for the Neural Engine again: ") == 1 && !strstr(log, "graphics chip again"), "each change is told once");
+        IS(made > 150 && late < 0.010, "%d made ones shown, %.1f ms behind", made, late * 1e3);
+        IS(held < 0.080, "the title was held up for %.1f ms", held * 1e3);
+        done(name, from, made, late, held);
+    } else if (!strcmp(name, "limited")) {              // one that waits for its own limit of 30 a second: it could do 45, but it does not
+        lay = 2;
+        tested = 0.0089;
+        for (int i = 0; i < 60; i++) { fn_pace = 0.022; run(1, 0.0333, 0.004); }
+        const int made = (chip_rest(), shown(from, &late, &held));
+        IS(by_chip == 0, "%u by the chip", by_chip);
+        IS(made > 54 && late < 0.006, "%d made ones shown, %.1f ms behind", made, late * 1e3);
+        done(name, from, made, late, held);
     } else if (!strcmp(name, "hangs")) {                // it never comes back
         lay = 1;
         atomic_store(&fg_over_on, 1);
@@ -392,7 +420,7 @@ one calls "$work/there" there                           # nobody asked for the N
 "$work/check" same "$work/clean" "$work/clean-with"
 export WINMAC_REDSTONE_NEURAL=1
 wrong=0
-for name in planned hdr unplanned sixty late hangs clock broken changes; do { one $name > "$work/$name.says" || : > "$work/$name.wrong"; } & done
+for name in planned hdr unplanned sixty late pace limited hangs clock broken changes; do { one $name > "$work/$name.says" || : > "$work/$name.wrong"; } & done
 wait
-for name in planned hdr unplanned sixty late hangs clock broken changes; do cat "$work/$name.says"; [ ! -e "$work/$name.wrong" ] || wrong=1; done
+for name in planned hdr unplanned sixty late pace limited hangs clock broken changes; do cat "$work/$name.says"; [ ! -e "$work/$name.wrong" ] || wrong=1; done
 [ $wrong = 0 ] && echo "made-picture: right"

@@ -85,12 +85,13 @@ static void s_made(void *who, int shows)
 static void s_real(void *who) { tell("REAL"); IS(!real_at, "the title's own is named twice"); real_at = now_is; }
 static const struct rt_hands hands = { s_now, s_reached, s_calculates, s_gives, s_made, s_real };
 // One picture that has `room` until it has to be there.
+static double needs, took;                          // both networks in Setup's test, and the title for a picture
 static const char *picture(double room)
 {
     told[0] = line[0] = 0;
     shown_at = real_at = 0;
     up_said = 0;
-    if (!rt_takes(&t, now_is, line, sizeof line)) return "the chip";
+    if (!rt_takes(&t, now_is, needs, took, line, sizeof line)) return "the chip";
     if (line[0]) { tell("|"); tell(line); tell("|"); }
     j = (struct rt_job){ .asked = now_is, .given = now_is, .last = now_is + room };
     rt_begins(&t, &j);
@@ -113,6 +114,7 @@ static void anew(void)
     loses = -1;
     says_no = hangs = tells = 0;
     title = 0;
+    needs = took = 0;
 }
 static double done(double held) { return rt_done(&t, now_is - held, now_is, 0, 1) - now_is; }
 #define NEAR(x, y) (fabs((x) - (y)) < 1e-6)
@@ -317,6 +319,38 @@ static void one_by_one(void)
     IS(t.again > now_is, "and the chip has it back");
 }
 
+// A title that is too fast for both networks: the chip makes those, none of them counts as late, and the log hears of every change, but not for ever.
+static void the_pace(void)
+{
+    anew();
+    static const char *const all = "net1 act1 net2 act2 MADE REAL";
+    needs = 0.0089;
+    took = 1 / 30.0;
+    for (int i = 0; i < 20; i++) TOLD(0.020, all);
+    took = 0.020;
+    IS(!strcmp(picture(0.020), "the chip") && !strcmp(line, "AMD Redstone computes on the graphics chip for now: both networks took 8.9 ms on the Neural Engine in Setup's test, and while the title takes 20.0 ms for a picture "
+                                                              "there is time for 5.0"), "too fast: %s", line);
+    for (int i = 0; i < 200; i++) IS(!strcmp(picture(0.020), "the chip") && !line[0], "it stays there: %s", line);
+    took = 1 / 30.0;
+    TOLD(0.020, "| AMD Redstone has time for the Neural Engine again: the title takes 33.3 ms for a picture | net1 act1 net2 act2 MADE REAL");
+    // A title that stays about the limit stays where it is: 0.8 ms either way is nothing. At 30 a second 8.9 ms are in time, also behind a fast scene.
+    const double limit = (needs + 0.001 - 0.0003) / 0.3;
+    for (int i = 0; i < 100; i++) { took = limit + (i & 1 ? 0.0008 : -0.0008); TOLD(0.020, all); }
+    took = limit - 0.002;
+    IS(!strcmp(picture(0.020), "the chip"), "two milliseconds are something");
+    for (int i = 0; i < 100; i++) { took = limit + (i & 1 ? 0.0008 : -0.0008); IS(!strcmp(picture(0.020), "the chip"), "and there it stays as well"); }
+    int lines = 0;
+    for (int i = 0; i < 100; i++) { took = i & 1 ? 0.020 : 0.040; picture(0.020); lines += strstr(told, "AMD") || line[0]; }
+    IS(lines <= RT_PACES, "%d lines in the log", lines);
+    IS(!t.looks && !t.row && !t.tries && !t.never && !t.again, "that is nothing to be judged by");
+    // Slower titles have more time, and where nobody measured the networks nobody asks.
+    IS(fabs(rs_spare(1 / 30.0) - 0.009) < 1e-6 && fabs(rs_spare(0.050) - 0.014) < 1e-6 && rs_spare(1 / 360.0) < 0, "30, 20 and 360 a second");
+    needs = 0;
+    took = 0.004;
+    TOLD(0.020, all);
+    TOLD(0.020, all);
+}
+
 // The line of a minute.
 static void a_minute(void)
 {
@@ -424,7 +458,7 @@ static void many(int pictures, int hang_at)
         const double until = rt_until(&m);
         while (until && rt_until(&m) && m_now() < until) m_wait(0.2);
         if (!rt_free(&m, m_now(), said, sizeof said)) { counts[2]++; m_wait(chance(0, 3)); continue; }
-        if (!rt_takes(&m, m_now(), said, sizeof said)) {
+        if (!rt_takes(&m, m_now(), 0, 0, said, sizeof said)) {
             counts[1]++;
             enter(); m_wait(chance(0, 1)); leave();
             if (i % 2 == 0) { os_unfair_lock_lock(&m.lock); m.never = m.tries = 0; m.again = fmin(m.again, m_now()); os_unfair_lock_unlock(&m.lock); }      // 60 s are too long here
@@ -457,7 +491,7 @@ static void many(int pictures, int hang_at)
 }
 int main(int argc, char **argv)
 {
-    if (argc < 2) { one_by_one(); a_minute(); }
+    if (argc < 2) { one_by_one(); the_pace(); a_minute(); }
     many(10000, -1);
     for (int i = 0; i < 24; i++) many(20, i % 12);
     IS(counts[0] > 5000 && counts[1] > 20 && counts[2] > 20, "all kinds came: %d %d %d", counts[0], counts[1], counts[2]);

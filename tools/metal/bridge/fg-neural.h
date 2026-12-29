@@ -50,6 +50,9 @@ static id<MTLTexture> fn_copies[2];
 static _Atomic int fn_lost;                         // the chip lost an order of its queue: macOS may run nothing more of that one
 static _Atomic u64 fn_shown;                        // when the last made picture went to the window, for the counter
 
+// How long the title takes for a picture of its own (s), without what the window held it up for longer than the chip had work (fn_paced).
+static double fn_pace = 1 / 30.0;
+
 static double fn_now(void) { return now_ns() * 1e-9; }
 static void fn_says(const char *line) { if (line[0]) fprintf(stderr, "winmac_metal: %s\n", line); }
 
@@ -245,7 +248,7 @@ static id<MTLTexture> fn_like(int which, id<MTLTexture> of)
     d.swizzle = s;
     return fn_copies[which] = [device newTextureWithDescriptor:d];
 }
-// Whether this picture goes over the Neural Engine: it is there for this size, it was not late too often, and all that this needs is at hand.
+// Whether this picture goes over the Neural Engine: it is there for this size, there is time for it, it was not late too often, and all that this needs is at hand.
 static int fn_takes(id<MTLTexture> displays, id<MTLTexture> whole)
 {
     if (!fn_on()) return 0;
@@ -255,8 +258,13 @@ static int fn_takes(id<MTLTexture> displays, id<MTLTexture> whole)
         return 0;
     }
     char line[300];
-    if (!redstone_neural() || !rt_takes(&fn_turn, fn_now(), line, sizeof line)) return 0;
+    line[0] = 0;
+    os_unfair_lock_lock(&spacing_lock);
+    const double took = fmax(fn_pace, fg_plan.limit);           // a title that waits for its own limit has that time as well, whoever holds it up meanwhile
+    os_unfair_lock_unlock(&spacing_lock);
+    const int takes = redstone_neural() && rt_takes(&fn_turn, fn_now(), fn_on() == 2 ? 0 : redstone_neural_takes(), took, line, sizeof line);
     fn_says(line);
+    if (!takes) return 0;
     if (atomic_exchange(&fn_lost, 0)) fn_queue = nil;
     if (!fn_queue) { fn_queue = [device newCommandQueueWithMaxCommandBufferCount:16]; fn_queue.label = @"winmac.neural"; }
     if (!fn_event) fn_event = [device newSharedEvent];
@@ -343,8 +351,7 @@ static double fn_after(double at, double gap)
     if (at < fn_shows + (at > 0 ? 0.002 : 0) && fn_now() < fn_shows) at = fn_shows + gap;
     return fn_shows = at;
 }
-// How long the title takes for a picture of its own (s), without what the window held it up for longer than the chip had work. With every picture, once the window gave its own.
-static double fn_pace = 1 / 30.0;
+// With every picture, whoever makes one ahead of it, once the window gave its own
 static void fn_paced(u64 called, u64 held)
 {
     static double was, over;

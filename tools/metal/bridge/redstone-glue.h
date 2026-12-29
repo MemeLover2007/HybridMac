@@ -241,6 +241,7 @@ struct Pictures {
     __strong id<MTLBuffer> camera = nil;
     float tx = 0, ty = 0;                        // half the view as the last picture had it
     std::shared_ptr<rsengine::Engine> engine;    // the Neural Engine's side, let go of behind the net, which looks at its memory
+    double takes = 0;                            // what that took in Setup's test (s)
     ~Pictures() { rs_close(net); }
 };
 
@@ -332,6 +333,16 @@ std::string engine_library()
     const size_t end = path.rfind('/');
     return end == std::string::npos ? "" : path.substr(0, end + 1) + "redstone-engine.dylib";
 }
+// What Setup's test wrote down beside the models: the time for both networks at the pace of a title, in seconds. 0: nothing of that kind
+double tested_takes(const std::string &files)
+{
+    @autoreleasepool {
+        NSData *data = [NSData dataWithContentsOfFile:@((files + "/redstone.json").c_str())];
+        id all = data.length ? [NSJSONSerialization JSONObjectWithData:data options:0 error:nil] : nil;
+        id tested = [all isKindOfClass:NSDictionary.class] ? all[@"tested"] : nil, ms = [tested isKindOfClass:NSDictionary.class] ? tested[@"paced"] : nil;
+        return [ms isKindOfClass:NSNumber.class] && [ms doubleValue] > 0 ? [ms doubleValue] * 1e-3 : 0;
+    }
+}
 void open_engine(Pictures &with)
 {
     const auto began = std::chrono::steady_clock::now();
@@ -344,6 +355,7 @@ void open_engine(Pictures &with)
         for (int i = 0; i < rsnet::SURFACES; i++) surfaces[i].surface = with.engine->surface(i, surfaces[i].w, surfaces[i].h);
         char wrong[400] = "";
         if (!rs_neural_open(with.net, @(folder.c_str()), @(files.c_str()), surfaces, wrong, sizeof wrong)) { why = wrong[0] ? wrong : "no reason given"; with.engine = nullptr; }
+        with.takes = tested_takes(files);
     }
     const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - began).count();
     if (rs_neural(with.net)) fprintf(stderr, "winmac_metal: AMD Redstone's networks for %s are on the Neural Engine, opened in %.0f ms\n", size.c_str(), ms);
@@ -537,6 +549,11 @@ extern "C" int redstone_neural(void)
     if (!neural_asked()) return 0;
     const std::shared_ptr<Pictures> with = there();
     return with && rs_neural(with->net);
+}
+extern "C" double redstone_neural_takes(void)
+{
+    const std::shared_ptr<Pictures> with = there();
+    return with ? with->takes : 0;
 }
 
 extern "C" int redstone_ahead(id<MTLCommandBuffer> commands, const struct redstone_picture *p, struct redstone_ahead **to, char *why, size_t room)

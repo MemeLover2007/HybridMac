@@ -12,6 +12,12 @@ private final class Plugged: Sendable {
     var now: String { get { value.withLock { $0 } } set { value.withLock { $0 = newValue } } }
 }
 
+/// As OpenPopup shows it: whatever the starter has open right now
+private struct Open: View {
+    @Environment(Starter.self) private var starter
+    var body: some View { if let popup = starter.popup, let shapes = popup.shapes { ShapeSheet(popup: popup, shapes: shapes).id(popup.id) } }
+}
+
 extension Click {
     @MainActor static func shapes(_ real: Core, _ game: URL, check: (String, Bool) -> Void, wait: @MainActor (String, () -> Bool) async -> Void) async throws {
         let macbook = "built-in 1512x982", both = macbook + ";external 3440x1440", plugged = Plugged(macbook)
@@ -106,18 +112,52 @@ extension Click {
         check("without the wide screen it stays chosen, and the page says where the black bars are", aspect() == .name("21x9") && option()?.values.count == 3
             && Lines(PicturePage(), starter).texts.contains("No wide screen is connected, so black bars stay."))
 
+        // The question is open while a wide screen is plugged in, and pulled out again
+        plugged.now = macbook
+        await anew()
+        starter.set("aspect", to: .name("16x9"))
+        await wait("16:9 again") { aspect() == .name("16x9") && !starter.replying }
+        await anew()
+        starter.popup = starter.due
+        let open = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 892, height: 604), styleMask: .borderless, backing: .buffered, defer: false)
+        open.contentView = NSHostingView(rootView: Open().environment(starter))
+        open.contentView!.layoutSubtreeIfNeeded()
+        func screens(_ now: String) async throws {
+            plugged.now = now
+            await starter.screensChanged()
+            open.contentView!.layoutSubtreeIfNeeded()
+            try await Task.sleep(for: .milliseconds(700))
+        }
+        try await screens(both)
+        check("it draws the wide one too", starter.popup?.shapes?.screens.map(\.laptop) == [true, false] && starter.popup?.shapes?.values.count == 3)
+        try await screens(macbook)
+        check("and without it, it is as before", starter.popup?.shapes?.screens.map(\.laptop) == [true] && starter.popup?.shapes?.values.count == 2)
+        try await screens(both)
+        check("what fits best is marked then, as nobody has marked anything: Return uses 21:9", enter(in: open))
+        await wait("the core has 21:9") { aspect() == .name("21x9") && !starter.replying }
+        plugged.now = "external 1920x1080"
+        starter.set("aspect", to: .name("16x9"))
+        await wait("16:9 for the next") { aspect() == .name("16x9") && !starter.replying }
+        await anew()
+        window = try await sheet()
+        shapes = starter.popup!.shapes!
+        check("on an iMac the question comes too, with its own shape marked", shapes.screens.map(\.laptop) == [false] && shapes.values.map(\.name) == ["16:10", "16:9"] && shapes.chosen == "16x9")
+        check("Return keeps 16:9", enter(in: window))
+        await wait("and nobody asks again") { !starter.replying && aspect() == .name("16x9") && starter.due?.id != "aspect" }
+
         // A window of any size has room for the sheet, with the most it can say, and for the page Picture, whatever is chosen
         let sizes = [Fit.least] + [(960, 640), (960, 800), (1100, 760), (1240, 860), (1280, 800), (1512, 860), (1512, 982), (1728, 1080), (2560, 1400), (1600, 600)].map { CGSize(width: $0, height: $1) }
         await anew()
         starter.set("aspect", to: .name("16x9"))
         await wait("16:9 once more") { aspect() == .name("16x9") }
         try FileManager.default.removeItem(at: asked)
-        for (name, screens) in [("a MacBook", macbook), ("both", both), ("a very wide screen", macbook + ";external 5120x1440"), ("a wide screen alone", "external 3440x1440"),
+        for (name, screens) in [("a MacBook", macbook), ("both", both), ("a very wide screen", macbook + ";external 5120x1440"), ("a wide screen alone", "external 3440x1440"), ("an iMac", "external 2560x1440"),
+                                ("a MacBook with everything", macbook + ";external 3440x1440;external 1600x1200"), ("an iPad beside a MacBook", macbook + ";external 1366x1024"),
                                 ("a screen of 4:3", "external 1600x1200")] {
             plugged.now = screens
             await starter.load()
             let popup = starter.due!, plain = popup.shapes!
-            let most = Status.Popup.Shapes(screens: plain.screens, values: plain.values, chosen: plain.chosen, note: "AMD Redstone only works with 16:9. With any other choice Apple MetalFX makes the pictures in between.")
+            let most = Status.Popup.Shapes(screens: plain.screens, values: plain.values, chosen: plain.chosen, note: plain.note + " Any shape but 16:9 takes about 1.3 GB more memory. This Mac has 16 GB, and it can run out.")
             let left = sizes.map { size in
                 Look.fit = Fit(window: size)
                 let sheet = NSHostingView(rootView: ShapeSheet(popup: popup, shapes: most).environment(starter)).fittingSize

@@ -1367,6 +1367,11 @@ class Regeln(unittest.TestCase):
         self.assertEqual({o.stand('inner', x, dict(o.STANDARD, output='4k'))[1].split(' 4K')[0] for x in ('1664x936',)}, {'Nobody has run'})
         self.assertEqual(o.stand('output', '4k', o.STANDARD)[1], o.stand('inner', '1472x828', dict(o.STANDARD, output='4k', inner='1472x828'))[1])
 
+    def mac_mit_formaten(self, name):
+        lage = mac(name)
+        lage.merker['bildformate'] = {'16x10', '21x9'}
+        return lage
+
     def test_wo_der_speicher_ausgehen_kann(self):
         """Als Series S kostet alles ueber 1080p oder ueber 1280x720 innen rund 1,3 GB mehr. Auf einem Mac mit weniger als 24 GB steht das an der Zeile, die es ausloest, und nur einmal.
         Woran es liegt, steht in resolution.rs: Die Ausgabe allein genuegt"""
@@ -1379,6 +1384,14 @@ class Regeln(unittest.TestCase):
             for aus, innen, wo in (('1080p', '1280x720', None), ('1080p', '960x544', None), ('1080p', '1472x828', 1), ('1080p', '1920x1080', 1), ('1440p', '1280x720', 0), ('1440p', '1472x828', 0),
                                    ('1440p', '960x544', 0), ('1440p', 'game', 0)):
                 self.assertEqual([satz % gb in t for t in zeilen(mac(name), output=aus, inner=innen)], [gb < 24 and i == wo for i in (0, 1)], (name, aus, innen))
+        # Jedes andere Format nimmt sie schon bei der kleinsten Groesse. Dann steht es dort und nur dort
+        als = 'Takes about 1.3 GB more memory than 16:9. This Mac has %d GB, and it can run out.'
+        for name, gb in (('M4 16', 16), ('M5 Pro 24', 24)):
+            for k, aus, innen in itertools.product(('16x10', '21x9'), ('1080p', '1440p'), ('960x544', '1280x720', '1920x1080')):
+                lage = self.mac_mit_formaten(name)
+                z = fenster.aufbauen(lage, dict(o.STANDARD, console='s', aspect=k, output=aus, inner=innen))
+                [x] = [x for x in z['options'] if x['id'] == 'aspect']
+                self.assertEqual((als % gb in next(w['text'] for w in x['values'] if w['id'] == k), json.dumps(z['options']+[z['size']], ensure_ascii=False).count('1.3 GB more')), (gb < 24, (gb < 24)*(len(x['values'])-1)), (name, k, aus, innen))
         self.assertEqual({fenster.speicherhinweis(dict(o.STANDARD, output='1440p', **x), mac('M4 16'), 'output') for x in (dict(console='s', version='original'), dict(console='x'))}, {''})
         rust = (HIER.parents[2]/'crates/winmac-loader/src/resolution.rs').read_text(encoding='utf-8')
         self.assertRegex(rust, r'if more \|\| larger')

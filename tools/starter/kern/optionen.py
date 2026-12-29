@@ -457,6 +457,14 @@ def neue_groesse(wahl):
     return not normal(wahl) or wahl['inner'] != 'game' and (wahl['output'], wahl['inner']) not in (ALTES_PAAR_S if wahl['console'] == 's' else ALTE_PAARE)
 
 
+def holt_mehr(wahl):
+    """Welche Einstellung ('aspect', 'output' oder 'inner') einer Series S 1,3 GB mehr Speicher nimmt, '' = keine. Dort gibt winmac.exe bei mehr als 1920 x 1080 oder mehr als 1280 x 720
+    innen 922 MB fuer Zeichenflaechen und 413 MB an anderer Stelle mehr her (resolution.rs, patch_beside_plane). Jede Groesse eines anderen Formats ist mehr als das."""
+    if wahl['console'] != 's' or wahl.get('version') == 'original':
+        return ''
+    return 'aspect' if not normal(wahl) else 'output' if wahl['output'] != '1080p' else 'inner' if groesse(wahl)[1] > KLEINSTES_BILD else ''
+
+
 def echte_bilder(wahl):
     """Wie viele Bilder je Sekunde das Spiel selbst hoechstens zeichnet, None = keine Grenze. Mit Zwischenbildern zaehlt auch die Grenze fuer beide zusammen: Die
     Haelfte davon ist echt. Ein Log von frueher kennt nicht jede Einstellung."""

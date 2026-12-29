@@ -33,7 +33,7 @@ def option(x, wahl, lage, wunsch):
     if x.id == 'controller' and wahl['version'] != 'original' and umstieg.aelter(lage):
         statt = dict(dualsense=umstieg.NUR_DUALSENSE)
     if x.id == 'aspect':
-        statt = {w.id: bildformat.hinweis(w.id, os.environ) for w in x.werte}
+        statt = {w.id: ' '.join(filter(None, (bildformat.hinweis(w.id, os.environ), speicherhinweis(dict(wahl, aspect=w.id), lage, 'aspect')))) for w in x.werte}
     aus_f10 = f10.neben(lage.orte, x.id, x.id != 'fsr4' or not o.sperre('fsr4', 'on', wahl, lage)) if wahl['version'] != 'original' else ''
     knapp = speicherhinweis(wahl, lage, 'output') if x.id == 'output' else ''
     if aus_f10 or knapp:
@@ -80,12 +80,10 @@ def groessentext(wahl):
 
 
 def speicherhinweis(wahl, lage, name):
-    """Als Series S gibt winmac.exe bei mehr als 1080p oder mehr als 1280x720 innen 922 MB fuer Zeichenflaechen und 413 MB an anderer Stelle mehr her (resolution.rs, patch_beside_plane).
-    Auf einem Mac mit weniger Speicher, als die Series X braucht, ist das der Rest: Mit 16 GB gingen so Auftraege der Grafikkarte verloren. Ein Satz an der Zeile, die es ausloest"""
-    gb = lage.geraet.get('ram_gib') or RAM_X
-    schuld = 'output' if wahl['output'] != '1080p' else 'inner' if o.groesse(wahl)[1] > o.KLEINSTES_BILD else ''
-    return 'Takes about 1.3 GB more memory than 1080p rendered at 1280 × 720. This Mac has %d GB, and it can run out.' % gb if (
-        name == schuld and wahl['console'] == 's' and gb < RAM_X and wahl['version'] != 'original') else ''
+    """Ein Satz an der Zeile, die den Speicher eines kleinen Macs eng macht (lage.knapp), sonst ''"""
+    gb = lage.knapp(wahl)
+    als = '16:9' if name == 'aspect' else '1080p rendered at 1280 × 720'
+    return 'Takes about 1.3 GB more memory than %s. This Mac has %d GB, and it can run out.' % (als, gb) if gb and name == o.holt_mehr(wahl) else ''
 
 
 def groessenhinweis(wahl, lage):

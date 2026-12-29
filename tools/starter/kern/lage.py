@@ -158,6 +158,12 @@ class Lage:
         wahl = dict(o.STANDARD, **einstellungen)
         return not any(o.sperre(n, einstellungen[n], wahl, self) for n in namen)
 
+    def knapp(self, wahl):
+        """So viele GB hat dieser Mac, wenn sie fuer das, was diese Einstellung mehr nimmt (optionen.holt_mehr), eng werden, sonst 0. Er hat dann weniger, als die Series X braucht: Mit
+        16 GB gingen so Auftraege der Grafikkarte verloren."""
+        gb = self.geraet.get('ram_gib') or RAM_X
+        return gb if o.holt_mehr(wahl) and gb < RAM_X else 0
+
     def fsr4_laenger(self):
         """Ein Satz, wenn FSR 4 auf diesem Chip den laengeren Weg geht, sonst ''. Ab dem M3 wird es trotzdem empfohlen, davor entscheidet, wer spielt."""
         if not self.familie or self.familie >= M5:

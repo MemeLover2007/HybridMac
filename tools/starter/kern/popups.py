@@ -36,16 +36,17 @@ def format_gefragt(orte):
 
 
 def bildwahl(lage, wunsch):
-    """Einmal je Mac: Wie soll das Bild den Schirm fuellen? Nur wo ein anderes Format etwas bringt (bildformat.lohnt), und erst, wenn das Programm es kann. Ein Fenster von frueher
-    kann die Schirme nicht zeichnen und bekommt es nicht. Es ist dann nicht verbraucht und wartet auf das neue. Die Knoepfe heissen wie die Werte (STELLT_EIN), "no" laesst alles,
-    wie es ist: So geht auch Esc."""
-    if (BILDWAHL not in os.environ.get(KNOEPFE, '').split() or not bildformat.lohnt(os.environ) or not o.gilt('aspect', wunsch) or not o.normal(wunsch) or
+    """Einmal auf jedem Mac, auch auf einem, dessen Schirm 16:9 hat: Wie soll das Bild den Schirm fuellen? Bis zum Klick gilt nichts, hervorgehoben ist nur, was passt. Es kommt erst,
+    wenn das Programm mehr als 16:9 kann. Ein Fenster von frueher kann die Schirme nicht zeichnen und bekommt es nicht. Es ist dann nicht verbraucht und wartet auf das neue. Die Knoepfe
+    heissen wie die Werte (STELLT_EIN), "no" laesst alles, wie es ist: So geht auch Esc."""
+    if (BILDWAHL not in os.environ.get(KNOEPFE, '').split() or not bildformat.arten(os.environ) or not o.gilt('aspect', wunsch) or not o.normal(wunsch) or
             format_gefragt(lage.orte).exists()):
         return None
     geht = [k for k in bildformat.angebot(os.environ, lage.bildformate()) if not o.sperre('aspect', k, wunsch, lage)]
     if len(geht) < 2:
         return None
-    z = bildformat.frage(os.environ, geht)
+    wahl = o.angepasst(wunsch, lage)[0]
+    z = bildformat.frage(os.environ, geht, wahl, not lage.knapp(wahl) and lage.knapp(dict(wahl, aspect='16x10')))
     return dict(id=BILDWAHL, title=bildformat.FRAGE, text=bildformat.SPAETER, points=[], advice=None, wait=0, shapes=z,
                 buttons=[*(knopf(w['id'], 'Use '+w['name'], main=w['id'] == z['chosen']) for w in z['values']), knopf('no', 'Keep '+o.FORMATE[o.NORMAL].name)])
 

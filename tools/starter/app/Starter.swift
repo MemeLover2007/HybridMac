@@ -175,6 +175,8 @@ final class Starter {
     func screensChanged() async {
         guard let core, status?.option("aspect") != nil, !busy, core.screens() != screens else { return }
         await load()
+        // Is the question about them open right now, it draws the ones that are there
+        if let open = popup, open.shapes != nil, let fresh = status?.popups?.list.first(where: { $0.id == open.id }) { popup = fresh }
     }
 
     func load(_ more: [String] = []) async {

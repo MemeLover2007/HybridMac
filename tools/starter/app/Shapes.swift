@@ -11,7 +11,7 @@ extension Status.Popup {
         struct Shape: Decodable, Sendable, Identifiable { let id, name: String; let ratio: CGFloat; let lead, text: String }
         let screens: [Screen]       // a MacBook, another screen, or both
         let values: [Shape]
-        let chosen, note: String    // the one that is marked when it opens, and what else it changes
+        let chosen, note: String    // the one that is marked when it opens, and what the others cost
     }
 }
 
@@ -28,6 +28,9 @@ struct ShapeSheet: View {
         _chosen = State(initialValue: chosen ?? shapes.chosen)
     }
 
+    /// Is every screen 16:9, as on an iMac? Then the game's own shape is the one without bars.
+    private var flat: Bool { shapes.screens.allSatisfy { abs($0.ratio - 16 / 9) < 0.01 } }
+
     var body: some View {
         Sheet(title: popup.title, width: 892.pt) {
             HStack(alignment: .top, spacing: 16.pt) {
@@ -35,7 +38,7 @@ struct ShapeSheet: View {
                 VStack(alignment: .leading, spacing: 0) {
                     Choices(title: popup.title, values: shapes.values.map { Status.Value($0.id, $0.name) }, selected: chosen,
                             layout: AnyLayout(VStackLayout(spacing: Look.Tile.between)), choose: { chosen = $0 }) { Tile(chosen: $0.id == chosen) } face: { value in
-                        if let shape = shapes.values.first(where: { $0.id == value.id }) { Words(shape: shape, chosen: value.id == chosen) }
+                        if let shape = shapes.values.first(where: { $0.id == value.id }) { Words(shape: shape, chosen: value.id == chosen, flat: flat) }
                     }
                     if !shapes.note.isEmpty { Caption(shapes.note).padding(.top, 12.pt) }
                     Spacer(minLength: 16.pt)
@@ -50,6 +53,8 @@ struct ShapeSheet: View {
             .fixedSize(horizontal: false, vertical: true)
         }
         .background { if awake { keys } }
+        // A screen came or went while this is open (screensChanged in Starter.swift). What somebody has marked stays, if it is still there
+        .onChange(of: [shapes.chosen] + shapes.values.map(\.id)) { old, new in if chosen == old[0] || !new.dropFirst().contains(chosen) { chosen = new[0] } }
         .accessibilityAction(.escape, leave)
         .background(NotInTheWay()).interactiveDismissDisabled()
         .task {
@@ -83,7 +88,7 @@ struct ShapeSheet: View {
 /// The mark, the name of a shape and what it does
 private struct Words: View {
     let shape: Status.Popup.Shapes.Shape
-    let chosen: Bool
+    let chosen, flat: Bool
 
     var body: some View {
         HStack(alignment: .top, spacing: 11.pt) {
@@ -95,7 +100,7 @@ private struct Words: View {
             }
         }
         .multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading)
-        .overlay(alignment: .topTrailing) { Sketch(ratio: shape.ratio) }
+        .overlay(alignment: .topTrailing) { Sketch(ratio: shape.ratio, flat: flat) }
     }
 }
 
@@ -133,11 +138,12 @@ private struct Desk: View {
 /// A shape as a small sign: a screen, the picture as a few bands of colour, and black where it does not reach. The bars are thicker than in truth, so that they are seen at this size.
 private struct Sketch: View {
     let ratio: CGFloat
+    let flat: Bool          // the screen is 16:9 itself. Then 16:10 is the one with bars, at the sides
 
     var body: some View {
-        let wide = ratio > 2, bars = !wide && ratio > 1.7
+        let wide = ratio > 2, bars = !wide && !flat && ratio > 1.7
         VStack(spacing: 0) { ForEach(Array([Paint.dusk, .sky2, .sky3, .sea1].enumerated()), id: \.offset) { Rectangle().fill($0.element) } }
-            .padding(.vertical, bars ? 4.5.pt : 0).background(.bars)
+            .padding(.vertical, bars ? 4.5.pt : 0).padding(.horizontal, flat && ratio < 1.7 ? 4.5.pt : 0).background(.bars)
             .frame(width: wide ? 60.pt : 42.pt, height: 26.pt)
             .clipShape(Look.corner(2.5.pt)).padding(2.5.pt).background(.sticker, in: Look.corner(5.pt))
             .accessibilityHidden(true)

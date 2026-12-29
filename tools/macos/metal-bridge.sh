@@ -1872,6 +1872,7 @@ static void nx_block(int place, u64 value, id order, id scratch, int marks);
 static void nx_look(u64 t);
 static void nx_back(u64 value, u64 submission, int error);
 #include "ray-start.h"
+#include "build-order.h"
 // ---- begin neben_kopf.inc.m (agenten/strahlen/patch/neben.py) ----
 // WINMAC_M4_RT_NEBEN (default 0): see neben.inc.m. Here: its fence, its switch, and which programs trace no rays.
 #include <objc/runtime.h>
@@ -3592,6 +3593,7 @@ static NTSTATUS init(void *p)
             queue = [device newCommandQueueWithMaxCommandBufferCount:256];
             event = [device newSharedEvent];
             fence = [device newFence];
+            bo_make();
             MTLResidencySetDescriptor *rd = [MTLResidencySetDescriptor new];
             rd.label = @"winmac";
             rd.initialCapacity = 4096;
@@ -19599,6 +19601,7 @@ static NTSTATUS submit(void *p)
         id<MTLBuffer> rt_scratch = nil;
         u64 rt_scratch_used = 0;
         int rt_scratch_slot = -1;
+        struct bo_enc bo_enc = {0};                 // what `accel` holds (build-order.h)
         u64 cur_cpipe = 0, cur_ch0 = 0, cur_ch1 = 0;
         int cur_ctlab = 0, cur_rtlab[4] = {0, 0, 0, 0};
         u64 cur_rpipe = 0, cur_rdstate = ~0ull, cur_rh[4][2] = {{0}};
@@ -19678,7 +19681,10 @@ static NTSTATUS submit(void *p)
             blit = [commands blitCommandEncoder]; atomic_fetch_add(&enc_blit, 1); \
             ENC_LABEL(blit, 'B') \
             [blit waitForFence:fence]; }
-#define END_ACCEL if (accel) { [accel updateFence:fence]; [accel endEncoding]; accel = nil; gt_cur = NULL; }
+#define END_ACCEL if (accel) { [accel updateFence:bo_fence ?: fence]; [accel endEncoding]; accel = nil; gt_cur = NULL; \
+            if (bo_fence) { bo_enc.n = 0; bo_hand_on(commands, enc_notes ? "F" : NULL); } }
+        // Before a structure command that reads the structure `r` and writes `s` (0: none; a size: its place).
+#define ACCEL_ORDER(r, s) if (bo_fence) { if (bo_ends(&bo_enc, kind, (r), (s))) { END_ACCEL } bo_note(&bo_enc, kind, (r), (s)); }
 // (WINMAC_METAL_GPU_TIMES: a structure encoder is timed as a compute encoder is, under the pipeline number GT_ACCEL;
 // the bridge's own kernels under GT_DECODE + pass, GT_POSITIONS and GT_VIEW: GT_OWN marks an encoder for one.)
 #define GT_ACCEL 0xACCE10ull
@@ -21240,6 +21246,7 @@ static NTSTATUS submit(void *p)
             case K_BUILD_BOTTOM: {
                 if (len < 6 || len != 6 + o[3] * RT_GEOMETRY_WORDS || !o[0] || !o[3] || !rt_scratch) { ok = 0; break; }
                 RT_SCRATCH(o[2])
+                ACCEL_ORDER(0, o[0])
                 ACCEL
                 if (gt_cur) gt_cur->calls++;
                 if (enc_note) {
@@ -21264,6 +21271,7 @@ static NTSTATUS submit(void *p)
             case K_BUILD_TOP: {
                 if (len != 9 || !o[0] || !o[3] || !o[5] || !rt_scratch) { ok = 0; break; }
                 RT_SCRATCH(o[2])
+                ACCEL_ORDER(0, o[0])
                 ACCEL
                 if (gt_cur) gt_cur->calls++;
                 if (enc_note) [enc_note appendFormat:@" [top at %llu: %lu bytes, scratch %llu at %llu of %lu, at most %llu instances, records from %llu of %lu]", at, (unsigned long)((id<MTLAccelerationStructure>)OBJ(o[0])).size, o[2], rt_at, (unsigned long)rt_scratch.length, o[7], o[4], (unsigned long)((id<MTLBuffer>)OBJ(o[3])).length];
@@ -21378,6 +21386,7 @@ static NTSTATUS submit(void *p)
             }
             case K_RT_COPY: {
                 if (len != 4 || !o[0] || !o[1] || o[0] == o[1]) { ok = 0; break; }
+                ACCEL_ORDER(o[1], o[0])
                 ACCEL
                 if (o[2]) [accel copyAndCompactAccelerationStructure:OBJ(o[1]) toAccelerationStructure:OBJ(o[0])];
                 else [accel copyAccelerationStructure:OBJ(o[1]) toAccelerationStructure:OBJ(o[0])];
@@ -21395,6 +21404,7 @@ static NTSTATUS submit(void *p)
             }
             case K_RT_SIZE: {
                 if (len != 4 || !o[0] || !o[1] || o[2] % 4 || o[2] + 4 > ((id<MTLBuffer>)OBJ(o[1])).length) { ok = 0; break; }
+                ACCEL_ORDER(o[0], o[1] + o[2])
                 ACCEL
                 [accel writeCompactedAccelerationStructureSize:OBJ(o[0]) toBuffer:OBJ(o[1]) offset:o[2] sizeDataType:MTLDataTypeUInt];
                 END_ACCEL_RUN
@@ -21466,6 +21476,7 @@ static NTSTATUS submit(void *p)
 #undef ENC_LABEL
 #undef ENC_NOTED
 #undef END_ACCEL_RUN
+#undef ACCEL_ORDER
 #undef RT_SCRATCH
 #undef ACCEL
 #undef END_ACCEL

@@ -343,6 +343,8 @@ class Folder(unittest.TestCase):
         (folder/'look.mlmodelc').mkdir()
         (folder/'redstone.json').write_text(json.dumps(dict(mark, tested={'ok': True})))
         self.assertEqual(neural.check(self.redstone, self.SIZE)[0], 0)
+        (folder/'redstone.json').write_text(json.dumps(dict(mark, made_by='ef'*32)))      # von einer anderen Fassung dieser Dateien
+        self.assertEqual(neural.check(self.redstone, self.SIZE)[0], 3)
         (folder.parent/('.%s.left' % self.SIZE)).mkdir()
         neural.make(self.redstone, self.SIZE)
         self.assertEqual([p.name for p in folder.parent.iterdir()], [self.SIZE])

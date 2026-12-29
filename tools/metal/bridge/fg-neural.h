@@ -344,11 +344,13 @@ static void fn_draw(WinMacAhead *a, id<MTLCommandBuffer> cb, struct fg_sheet s, 
 }
 // When the last picture is to show that had a time of its own (s, 0: none). The title's own had to wait for the made one ahead of it, and what comes behind it may not have to.
 static double fn_shows;
-// So this is when that is to show: at the time it wants (0: at once), but not ahead of the one before it: then `gap` behind that. Without the switch it is what it wants.
+static int fn_ever;                                 // a picture went this way
+// So this is when that is to show: at the time it wants (0: at once), but not ahead of the one before it: then `gap` behind that. Until a picture went this way it is what it wants: the switch alone
+// changes nothing.
 static double fn_after(double at, double gap)
 {
     if (!fn_on()) return at;
-    if (at < fn_shows + (at > 0 ? 0.002 : 0) && fn_now() < fn_shows) at = fn_shows + gap;
+    if (fn_ever && at < fn_shows + (at > 0 ? 0.002 : 0) && fn_now() < fn_shows) at = fn_shows + gap;
     return fn_shows = at;
 }
 // With every picture, whoever makes one ahead of it, once the window gave its own
@@ -384,6 +386,7 @@ static void fn_left(void)
 static void fn_times(WinMacAhead *a, u64 called, const FGPair *pair, double gap)
 {
     const double now = fn_now();
+    fn_ever = 1;
     a->job.asked = called * 1e-9;
     a->job.given = now;
     if (pair->planned) {

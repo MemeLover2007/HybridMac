@@ -17,6 +17,8 @@ trap 'rm -f "$check" "$lines"' EXIT
 } | grep -v '^ *//' | grep -o '"[A-Z][^"]* [^"]*"' | tr -d '"' > "$lines"
 # The keys of all options, and of the way out: each has a sign.
 keys="$(sed -n 's/^ *key: "\([a-z_]*\)",$/\1/p' crates/winmac-hle/src/settings/options.rs | tr '\n' ' ')quit"
+# How many rows each page has: its options, and on the last one the way out.
+pages=$(sed -n 's/^ *page: Page::\([A-Z][a-z]*\),$/\1/p' crates/winmac-hle/src/settings/options.rs | sort | uniq -c | awk '{ print $1 + ($2 == "Game") }')
 clang -O1 -fobjc-arc -Wall -Wextra -Werror -Itools/metal/bridge -x objective-c -o "$check" \
     -framework AppKit -framework CoreText -framework ImageIO - <<'OBJC'
 #undef NDEBUG
@@ -65,6 +67,34 @@ static NSMutableArray *example(void)
 static NSData *packed(NSArray *fields)
 {
     return [[fields componentsJoinedByString:@"\x1f"] dataUsingEncoding:NSUTF8StringEncoding];
+}
+
+// The menu is as large on every page, however few rows the page has: else it would jump when somebody looks through the pages.
+static int size_of_the_pages(void)
+{
+    size_t widths[2] = { 0 }, heights[2] = { 0 };
+    int pages = 0;
+    for (NSString *rows in [@(getenv("WINMAC_MENU_PAGES")) componentsSeparatedByCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet]) {
+        if (!rows.length) continue;
+        NSMutableArray *fields = example();
+        NSArray *row = [fields subarrayWithRange:NSMakeRange(14, 4)];
+        [fields removeObjectsInRange:NSMakeRange(10, fields.count - 10)];
+        for (int i = 0; i < rows.intValue; i++) [fields addObjectsFromArray:row];
+        fields[5] = rows;
+        NSData *d = packed(fields);
+        for (int small = 0; small < 2; small++) {
+            CGContextRef c = hm_menu(d.bytes, d.length, small ? 640 : 1920, small ? 360 : 1080, NO);
+            assert(c);
+            const size_t w = CGBitmapContextGetWidth(c), h = CGBitmapContextGetHeight(c);
+            CGContextRelease(c);
+            if (pages && (w != widths[small] || h != heights[small]))
+                return fprintf(stderr, "a page with %s rows is drawn in %zux%zu, another one in %zux%zu\n", rows.UTF8String, w, h, widths[small], heights[small]), 1;
+            widths[small] = w, heights[small] = h;
+        }
+        pages++;
+    }
+    assert(pages == 3);
+    return 0;
 }
 
 static void save(CGContextRef c, NSString *path)
@@ -120,7 +150,7 @@ int main(int argc, char **argv)
     @autoreleasepool {
         colours(hm_day);
         colours(hm_night);
-        if (signs()) return 1;
+        if (signs() || size_of_the_pages()) return 1;
         NSMutableDictionary<NSString *, NSData *> *all = [@{ @"example": packed(example()) } mutableCopy];
         // Nothing of a message is believed.
         assert(!hm_menu(NULL, 12, 1920, 1080, NO) && !hm_menu("abc", 3, 1920, 1080, NO) && !hm_menu("\xff", 1, 1920, 1080, NO));
@@ -201,4 +231,4 @@ int main(int argc, char **argv)
     }
 }
 OBJC
-WINMAC_MENU_LINES=$lines WINMAC_MENU_KEYS=$keys "$check" "$@"
+WINMAC_MENU_LINES=$lines WINMAC_MENU_KEYS=$keys WINMAC_MENU_PAGES=$pages "$check" "$@"

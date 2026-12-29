@@ -7,6 +7,8 @@
 #import <CoreText/CoreText.h>
 
 enum { HM_WIDTH = 790, HM_HEADER = 112, HM_ROW = 48, HM_ROWS = 14, HM_KEYS = 20, HM_TABS = 4, HM_ANSWERS = 3 };
+// The rows of the longest page. Every page leaves room for as many: the menu, and its letters, keep their size from page to page.
+enum { HM_LONGEST = 9 };
 // What the menu does: it shows a page, a value is being chosen, it asks something, or the game is closing.
 enum { HM_LOOK, HM_CHOOSE, HM_ASK, HM_END };
 
@@ -461,7 +463,7 @@ static CGContextRef hm_menu(const void *bytes, size_t count, size_t width, size_
     const BOOL small = height < 560;
     const CGFloat edge = small ? 7 : 14, header = small ? 60 : HM_HEADER, room = small ? .98 : .9;
     const CGFloat rows_end = header + 12 + rows * HM_ROW;
-    const CGFloat help = MAX(header + 12 + 7 * HM_ROW, rows_end + (keys ? 44 + 26 * half : 0)) + 12;
+    const CGFloat help = MAX(header + 12 + HM_LONGEST * HM_ROW, rows_end + (keys ? 44 + 26 * half : 0)) + 12;
     const CGFloat h = help + 166, full_w = HM_WIDTH + 2 * edge, full_h = h + 2 * edge;
     // As large as the picture allows, in every size of it, and not in whole steps.
     const CGFloat scale = MIN(3, MIN(width * (small ? .98 : .92) / full_w, height * room / full_h));

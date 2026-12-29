@@ -46,6 +46,8 @@ static ssize_t took(int fd, const void *p, size_t n)
 static void wk_report(char kind, u64 frame, double end, u64 seen) { (void)kind; (void)frame; (void)end; (void)seen; }
 static void al_pair_over(char art, u64 count, double from, double to, int well) { (void)art; (void)count; (void)from; (void)to; (void)well; }
 static void sp_order(char kind, u64 picture, double from, double to, int well) { (void)kind; (void)picture; (void)from; (void)to; (void)well; }
+static double chip_works;                          // what the pace of the title is told of the chip's work
+static void fn_works(double from, double to) { chip_works += to - from; }
 OBJC
     cat "$root/tools/metal/bridge/error-reason.h"
     sed -n '/^static int m4_pass_profile_on(void)/,/^}/p; /^static int m4_prof_log(void)/,/^}/p' "$bridge"
@@ -235,6 +237,7 @@ static void orders(void)
     tm_mfx(7, 1, 0, 3);
     tm_mfx(7, 1, 3, 3);
     assert(!strcmp(said, "GPUCLOCK mfx 7 1 2000000000 3000000000 4000000000\n"));
+    assert(chip_works > 4.999);                     // every order of both kinds, also one that failed
     now = then;
 
     // The brake: no error at all, one order stays open.

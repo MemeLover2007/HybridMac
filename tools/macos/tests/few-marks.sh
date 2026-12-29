@@ -106,7 +106,7 @@ int main(void)
     ms_of[0] = 3.12; ms_of[1] = 7.905;
     lost(2, 92.6);
     SAYS("[winmac-hang] order of submission 8907 (main queue): of its few time marks 2 of 5 were written: the GPU had not ended pass 17 of 34 (compute, with rays)\n");
-    SAYS("behind how many passes each mark is, and its ms from the begin of the order (R: behind a pass with rays, F: behind FSR 4, -: not written): 8 3.120, 16 7.905, 17R -, 24 -, 32 -\n");
+    SAYS("behind how many passes each mark is, and its ms from the begin of the order (R: behind a pass with rays, F: behind FSR 4, X: behind MetalFX, -: not written): 8 3.120, 16 7.905, 17R -, 24 -, 32 -\n");
 
     // The same place again, with other marks in it from before: nothing of them is left. The GPU stood ahead of the first.
     order(3);
@@ -153,19 +153,21 @@ int main(void)
     SAYS("order of submission 1 (second queue): of its few time marks all 3 were written: ");
     SAYS("ms from the first mark (");
 
-    order(6);                                                   // drawing, and upscaling, which is no pass
-    for (int i = 0; i < 9; i++) draws();
-    fm_set((id)cb, place, (struct fm_mark){ .behind = (uint16_t)pl_open.all });
-    fm_set((id)cb, place, (struct fm_mark){ .behind = (uint16_t)pl_open.all, .scaled = 1 });
-    draws();
-    ms_of[0] = 1;
-    lost(1, 90);
-    SAYS("the GPU had not ended pass 9 of 10 (draw 1280x720)\n");
-    said[0] = 0;
-    ((Heap *)fm_heap)->t[cb->at[1]] = (u64)(1000.002 * 24e6);
-    fm_say(6, 2, "main", 1000, 1000.09);
-    SAYS("the GPU had not ended the upscaling by FSR 4 behind pass 9 of 10\n");
-    SAYS(": 8 1.000, 9 2.000, 9F -\n");
+    for (uint8_t by = 1; by < 3; by++) {                        // drawing, and upscaling, which is no pass: by FSR 4, and by MetalFX inside the order
+        order(6);
+        for (int i = 0; i < 9; i++) draws();
+        fm_set((id)cb, place, (struct fm_mark){ .behind = (uint16_t)pl_open.all });
+        fm_set((id)cb, place, (struct fm_mark){ .behind = (uint16_t)pl_open.all, .scaled = by });
+        draws();
+        ms_of[0] = 1;
+        lost(1, 90);
+        SAYS("the GPU had not ended pass 9 of 10 (draw 1280x720)\n");
+        said[0] = 0;
+        ((Heap *)fm_heap)->t[cb->at[1]] = (u64)(1000.002 * 24e6);
+        fm_say(6, 2, "main", 1000, 1000.09);
+        SAYS(by == 1 ? "the GPU had not ended the upscaling by FSR 4 behind pass 9 of 10\n" : "the GPU had not ended the upscaling by MetalFX behind pass 9 of 10\n");
+        SAYS(by == 1 ? ": 8 1.000, 9 2.000, 9F -\n" : ": 8 1.000, 9 2.000, 9X -\n");
+    }
 
     order(7);
     plain(3);

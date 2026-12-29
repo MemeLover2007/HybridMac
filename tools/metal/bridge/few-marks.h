@@ -2,7 +2,7 @@
 //
 // Marks at every pass say it to the pass, but there are some hundred in a picture and they cost time, so they come on only when an order was lost (marks-after-error.h). Most sessions that hang lose one
 // order and end with it, and the one thing nobody knew afterwards was the place. These marks are few: one ahead of and one behind each pass that traces rays, for that is where nearly all the hangs of an
-// M4 were, and besides them one at every eighth pass, which is none in a small order and about four in a large one. The upscaling by MetalFX needs none: it is an order of its own.
+// M4 were, and besides them one at every eighth pass, which is none in a small order and about four in a large one. An upscaler that works inside the order has one on each side, too: FSR 4, and MetalFX where it is not an order of its own (mfx-direct.h).
 //
 // WINMAC_M4_FEW_MARKS=1, 0 (off) without it: what they cost has to be measured in the game first. While every pass has marks anyway, these are left out.
 // The GPU writes a mark when all work ahead of it is done, and what comes behind does not wait for it. So a mark that is missing says that a pass ahead of it had not ended.
@@ -127,5 +127,5 @@ static void fm_say(int place, u64 submission, const char *queue, double from_s, 
         k += snprintf(s + k, sizeof s - (size_t)k, "%s %u%s%s", i ? "," : "", o->mark[i].behind, o->mark[i].rays ? "R" : "", o->mark[i].scaled == 2 ? "X" : o->mark[i].scaled ? "F" : "");
         k += m4_marke_da(t[i]) ? snprintf(s + k, sizeof s - (size_t)k, " %.3f", ((double)t[i] - zero) / 24e3) : snprintf(s + k, sizeof s - (size_t)k, " -");
     }
-    hf_sag("[winmac-hang]   behind how many passes each mark is, and its ms from %s (R: behind a pass with rays, F: behind FSR 4, -: not written):%s\n", same ? "the begin of the order" : "the first mark", s);
+    hf_sag("[winmac-hang]   behind how many passes each mark is, and its ms from %s (R: behind a pass with rays, F: behind FSR 4, X: behind MetalFX, -: not written):%s\n", same ? "the begin of the order" : "the first mark", s);
 }

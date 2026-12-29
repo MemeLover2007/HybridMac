@@ -51,9 +51,9 @@ GRUND = {2: 'timeout', 3: 'hang', 4: 'submissions ignored', 5: 'innocent victim'
 ZWISCHEN = b'winmac_metal: frame generation (5 s): '
 WARTETE = re.compile(rb'; planned: \d+ of (\d+),.*, which waited for the window (\d+) times(?:; (\d+) real ones alone)?')
 TON = re.compile(rb'audio watch: [\d.]+ s; mixer [\d.]+ blocks/s, (\d+) missing, longest gap ([\d.]+), late\(12/16/24\) \d+/(\d+)/\d+')
-# Diese Zeilen bleiben auch aus der Mitte einer langen Sitzung: Pausen und die halbe Minute danach (sound_picture.rs), Bildschirme und Fenster (Bruecke), Wechsel im Menue
-# und mit F7, wann jemand ans Steuer kam oder davon weg (seat.rs), jedes Foto des Fotomodus und was das Spiel danach noch dazu rief (display.rs), woran es lag, dass die Bilder auf einmal langsam waren, und einmal je Minute, wem der Speicher gehoert
-BLEIBT, BLEIBT_HOECHSTENS = (b'sound and picture: ', b'[winmac-screen]', menue.ANFANG, menue.ICH, b' seat: ', b' photo: ', b'area="capture"', langsam.ANFANG, b'winmac_ton strom=', b' ENDE\n',
+# Diese Zeilen bleiben auch aus der Mitte einer langen Sitzung: Pausen und die halbe Minute danach (sound_picture.rs), verlorene Auftraege, Unsinn als Gruppenzahl (group-check.h), Bildschirme und Fenster (Bruecke), Wechsel im Menue
+# und mit F7, wann jemand ans Steuer kam oder davon weg (seat.rs), woran es lag, dass die Bilder auf einmal langsam waren, und einmal je Minute, wem der Speicher gehoert
+BLEIBT, BLEIBT_HOECHSTENS = (b'sound and picture: ', b'[winmac-hang]', b'[winmac-garbage]', b'[winmac-m4-slow-cb]', b'[slow-cb', b'[winmac-screen]', menue.ANFANG, menue.ICH, b' seat: ', langsam.ANFANG, b'winmac_ton strom=', b' ENDE\n',
                               speicher.POSTEN, speicher.ZIELE), 4*2**20
 # Und alles zu jedem Aussetzer, mit einem Platz fuer sich: welcher Auftrag, wo die Karte darin stand, ob es weiterging, ob eine neue Schlange kam und was nachgeholt wurde. Einer braucht rund 3 kB
 AUSSETZER, AUSSETZER_HOECHSTENS = (b'[winmac-hang]', b'[winmac-m4-slow-cb]', b'[slow-cb', b'failed: code', b'a Metal 4 GPU error', b'winmac_metal: WEITER: ', b'WINMAC_M4_NEW_QUEUE: macOS ',

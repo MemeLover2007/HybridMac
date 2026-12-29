@@ -2334,16 +2334,25 @@ class RedstoneGehtAn(MitAuswahl):
         self.assertEqual(o.fertig(dict(engine='arm64ec'))['engine'], 'arm64ec')
         gemerkt = o.gemerkt(dict(engine='arm64ec'))
         self.assertEqual(gemerkt['engine'], 'arm64ec')
-        # Eine Einstellung ohne Motor-Feld bekommt den Standardwert
+        # gemerkt liest nur gespeicherte Werte. Erst fertig ergaenzt die Vorgaben.
         ohne_motor = o.gemerkt({'version': 'hybrid', 'console': 'x'})
-        self.assertEqual(ohne_motor['engine'], 'hybrid')
+        self.assertEqual(o.fertig(ohne_motor)['engine'], 'hybrid')
+        self.assertEqual(o.fertig(gemerkt)['engine'], 'arm64ec')
 
     def test_fehlende_arm64ec_exe(self):
-        """Ohne ARM64EC-Programmdatei liefert engine_exe('arm64ec') None."""
+        """Der Pfad steht schon vor dem Bau fest. Erst die Datei hebt die Sperre auf."""
         with tempfile.TemporaryDirectory() as d:
-            f = Fassung({'exe': str(Path(d)/'winmac.exe')})
-            self.assertIsNotNone(f.engine_exe('hybrid'))
-            self.assertIsNone(f.engine_exe('arm64ec'))
+            exe = Path(d)/'winmac.exe'
+            exe.touch()
+            lage = Lage(Orte(dict(hybrid=dict(exe=str(exe))), Path(d)), dict(geraet=geraet('M2 Max 32'), optionen={}))
+            f = lage.orte.hybrid
+            arm = Path(d)/'winmac-arm64ec.exe'
+            self.assertEqual(f.engine_exe('arm64ec'), arm)
+            wahl = o.fertig(dict(version='hybrid', engine='arm64ec'))
+            with mock.patch.object(f, 'fehlt', return_value=''):
+                self.assertIn('ARM64EC Setup', lage.sperre('engine', 'arm64ec', wahl))
+                arm.touch()
+                self.assertEqual(lage.sperre('engine', 'arm64ec', wahl), '')
             f2 = Fassung({})
             self.assertIsNone(f2.engine_exe('arm64ec'))
             self.assertIsNone(f2.engine_exe('hybrid'))

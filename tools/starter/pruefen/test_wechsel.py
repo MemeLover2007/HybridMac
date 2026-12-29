@@ -338,6 +338,14 @@ class Fremdes(Basis):
 
 
 class Meldungen(Basis):
+    def popups(self, offen=''):
+        """Was der Starter diesem Fenster zeigt. `offen`: update.stand()['unfinished']"""
+        stand = dict(update.stand(self.orte), unfinished=offen)
+        with mock.patch.object(update, 'stand', lambda orte: stand), mock.patch.object(starter, 'json_zeile') as aus, \
+                mock.patch.object(lage, 'geraet_holen', lambda ordner=None, frisch=False: dict(geraet=GERAET, optionen={})):
+            starter.main(['--pfade', str(self.pfade), 'state', '--json'])
+        return aus.call_args[0][0]['popups']
+
     def test_die_beiden_texte(self):
         alt = popups.altes_fenster('open')
         self.assertEqual((alt['id'], alt['title'], alt['text']), ('old-window', 'This window is from an older version',
@@ -349,13 +357,20 @@ class Meldungen(Basis):
         """Jemand hat "Later" gesagt oder es angehalten, als das Fenster schon gebaut war (update.halb): Dann sagt das neue nicht, HybridMac sei jetzt auf dem neuen Stand"""
         os.environ['WINMAC_HYBRID_WINDOW'] = self.neu
         lauf.schreiben(wechsel.merker(self.orte), dict(source=self.neu, at=1))
-        stand = update.stand(self.orte)
         for offen, titel in (('', 'HybridMac was updated'), (update.HALB, 'HybridMac has a new window')):
-            with mock.patch.object(update, 'stand', lambda orte: dict(stand, unfinished=offen)), mock.patch.object(starter, 'json_zeile') as aus, \
-                    mock.patch.object(lage, 'geraet_holen', lambda ordner=None, frisch=False: dict(geraet=GERAET, optionen={})):
-                starter.main(['--pfade', str(self.pfade), 'state', '--json'])
-            z = aus.call_args[0][0]['popups'][0]
+            z = self.popups(offen)[0]
             self.assertEqual((z['id'], z['title'], '"Update" on the tab This Mac finishes it' in z['text']), ('updated', titel, bool(offen)))
+
+    def test_ein_zettel_von_frueher(self):
+        """"Go back" zu einer Version, die ihn nicht kannte, und von dort von Hand wieder nach vorn: Er nennt noch jene, und zu ihr ginge es sonst nie wieder. Einem Fenster, das nicht
+        passt, bleibt er: Er schuetzt vor der Schleife"""
+        damals = dict(source='c'*12, at=1)
+        lauf.schreiben(wechsel.merker(self.orte), damals)
+        self.assertNotIn('updated', [p['id'] for p in self.popups()])
+        self.assertEqual(wechsel.gemerkt(self.orte), damals)
+        os.environ['WINMAC_HYBRID_WINDOW'] = self.neu
+        self.assertNotIn('updated', [p['id'] for p in self.popups()])
+        self.assertFalse(wechsel.merker(self.orte).exists())
 
     def test_wann_es_sagt_dass_es_alt_ist(self):
         """Nicht, solange es gleich getauscht wird. Danach einmal, mit dem, was hilft"""

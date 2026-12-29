@@ -205,6 +205,12 @@ def gewechselt(orte):
     return quelle.vom_fenster(os.environ) == 'same' and gemerkt(orte).get('source') == quelle.quelle()
 
 
+def erledigt(orte):
+    """Dieses Fenster passt, und der Zettel nennt noch ein anderes: Er ist von einem Wechsel davor, etwa nach "Go back" zu einer Version, die ihn nicht kannte. Bliebe er, wechselte
+    HybridMac dorthin nie wieder (app/Renewal.swift)"""
+    return quelle.vom_fenster(os.environ) == 'same' and merker(orte).exists() and gemerkt(orte).get('source') != quelle.quelle()
+
+
 def bleibt_alt(orte, gleich):
     """'open' oder 'disk' (quelle.warum), wenn das Fenster nicht passt und es dabei bleibt, solange niemand etwas tut, sonst ''. `gleich`: steht_an(). Einmal je Fenster,
     das passen wuerde"""

@@ -245,7 +245,7 @@ def lage_zeigen(args):
     lauf.aufraeumen(lage.orte)          # Logs, deren 72 Stunden um sind
     if args.popup == 'update':          # auch bei "Update now": Bricht es ab, soll das Fenster nicht gleich wieder dastehen
         update.spaeter(lage.orte)
-    if args.popup in (popups.NEU, popups.ALT) or wechsel.gewechselt(lage.orte) and update.verlassen(lage.orte):      # was "Go back" macht, sagte schon das Fenster davor
+    if args.popup in (popups.NEU, popups.ALT) or wechsel.erledigt(lage.orte) or wechsel.gewechselt(lage.orte) and update.verlassen(lage.orte):      # was "Go back" macht, sagte schon das Fenster davor
         wechsel.gelesen(lage.orte)
     z, wer = fenster.aufbauen(lage, wunsch, update.stand(lage.orte), update.wartet(lage.orte)), wechsel.steht_an(lage.orte)
     gleich = bool(wer) and not wechsel.dauert(lage.orte)

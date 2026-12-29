@@ -135,6 +135,29 @@ extension ShapeStyle where Self == Paint {
     static var pavement: Paint { Paint(0xFFD3DC, 0x7A4BA8) }
     static var lawn: Paint { Paint(0x86DBC0, 0x1C4A60) }
     static var cloth: Paint { Paint(0xFFFFFF, 0xCDB9E8) }
+
+    // The controllers on the page Controls: outline, light case with its shade and grips, dark parts, buttons, and the colours of their signs
+    static var padLine: Paint { Paint(0x2E1248, 0x0E0620) }
+    static var padRim: Paint { Paint(0xA98BE0, 0xA98BE0) }              // around it, only by night
+    static var padBody: Paint { Paint(0xFFFFFF, 0xF3ECFC) }
+    static var padShade: Paint { Paint(0xE7DBF4, 0xCBB9E6) }
+    static var padGrip: Paint { Paint(0xD9CCE8, 0xB7A4D6) }
+    static var padDark: Paint { Paint(0x3D2459, 0x573A85) }
+    static var padDarkHigh: Paint { Paint(0x533876, 0x7352A6) }
+    static var padDeep: Paint { Paint(0x1C0C31, 0x1C0C31) }
+    static var padKey: Paint { Paint(0xFFF0F6, 0xFFF0F6) }
+    static var padKeyShade: Paint { Paint(0xF3D9E8, 0xE3C6DC) }
+    static var padText: Paint { Paint(0xFFF1E6, 0xFFF1E6) }
+    static var padGrey: Paint { Paint(0x6B5485, 0x6B5485) }
+    static var padTeal: Paint { Paint(0x0FA39D, 0x0FA39D) }
+    static var padPink: Paint { Paint(0xE8347F, 0xE8347F) }
+    static var padBlue: Paint { Paint(0x5468F2, 0x5468F2) }
+    static var padLilac: Paint { Paint(0xC653D3, 0xC653D3) }
+    static var padGreen: Paint { Paint(0x2FB457, 0x2FB457) }
+    static var padRed: Paint { Paint(0xF0483E, 0xF0483E) }
+    static var padYellow: Paint { Paint(0xF2A71B, 0xF2A71B) }
+    static var padLight: Paint { Paint(0x2F6BFF, 0x3F7BFF) }            // the light bar, as long as nobody has chosen a colour
+    static var padLit: Paint { Paint(0x19D3C5, 0x19D3C5) }              // pressed, or pulled so far
 }
 
 // MARK: Size

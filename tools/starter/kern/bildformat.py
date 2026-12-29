@@ -75,21 +75,23 @@ def vorgewaehlt(da, geht, gb=0):
     return next(k for k in ('21x9', '16x10', '16x9') if k in geht and (k == o.NORMAL or not gb and (k == '21x9' or HOEHER & {*da})))
 
 
-def saetze(kennung, da):
-    """(In wenigen Worten, der Satz darunter) zu einem Format mit diesen Schirmen (arten): was man sieht, und wo Balken bleiben.
+def saetze(kennung, da, weniger=True):
+    """(In wenigen Worten, der Satz darunter) zu einem Format mit diesen Schirmen (arten): was man sieht, und wo Balken bleiben. `weniger`: Ist 16:9 hier weniger Arbeit als die anderen
+    (kostet_mehr)?
 
     Gemessen im Spiel am 29.12.2026, dieselbe Stelle in allen dreien: Nach oben und unten zeigt es immer genauso viel wie in 16:9, in 16:10 an den Seiten ein Zehntel weniger und in
     21:9 ein Drittel mehr. Wo die Breite des Schirms das Bild begrenzt, ist in 16:10 alles ein Neuntel groesser, auf einem mit 16:9 aber nicht: Dort ist es nur schmaler."""
     voll, balken = [a for a in da if a in FUELLT[kennung]], [a for a in da if a not in FUELLT[kennung]]
     allein = 'left and right' if da[0] in ('wide', 'ultra') or kennung == '16x10' and da[0] == 'flat' else 'above and below'
     if kennung == o.NORMAL:
+        arbeit = ' '+WENIGER if weniger else ''
         if not balken:
-            return ('Fills the whole screen' if len(da) == 1 else 'Fills both screens'), "The game's own shape. "+WENIGER
+            return ('Fills the whole screen' if len(da) == 1 else 'Fills both screens'), "The game's own shape."+arbeit
         if 'flat' in da:
             wo = 'on '+(NAMEN[balken[0]] if len(balken) == 1 else 'every screen that is not 16:9')
         else:
             wo = allein if len(da) == 1 else 'on both screens' if len(da) == 2 else 'on all screens'
-        return "The game's own shape", 'Black bars stay %s. %s' % (wo, WENIGER)
+        return "The game's own shape", 'Black bars stay %s.%s' % (wo, arbeit)
     groesser = kennung == '16x10' and HOEHER & {*da}
     sicht = 'A third more at the sides.' if kennung == '21x9' else 'A ninth larger, with a tenth less at the sides.' if groesser else 'You see a tenth less at the sides.'
     if not balken:
@@ -116,17 +118,27 @@ def gezeichnet(umgebung):
     return aus or [dict(laptop=False, ratio=form['16x10'] if 'high' in da else max([1.25, *hoch]) if hoch else form['16x9'])]
 
 
+def punkte(kennung, wahl):
+    """So viele Punkte zeichnet das Spiel mit dieser Einstellung in diesem Format"""
+    b, h = o.groesse(dict(wahl, aspect=kennung))[1]
+    return b*h
+
+
+def kostet_mehr(kennung, wahl):
+    """Ist dieses Format mehr Arbeit als 16:9? Fast immer. Die groesste innere Groesse und "The game's choice" gibt es aber nur bei 16:9 (optionen.NUR_16_9): Wer die hat, bekommt mit jedem
+    anderen Format eine kleinere, und die Karte hat weniger zu tun"""
+    return punkte(kennung, wahl) > punkte(o.NORMAL, wahl)
+
+
 def laenger(kennung, wahl):
     """So viele ganze ms dauert ein Bild auf einem M5 Pro in diesem Format laenger als in 16:9, in der inneren Groesse, die gewaehlt ist"""
-    punkte = [b*h for b, h in (o.groesse(dict(wahl, aspect=k, inner=o.innen_stufe(dict(wahl, aspect=kennung))))[1] for k in (kennung, o.NORMAL))]
-    return max(1, round((punkte[0]-punkte[1])*JE_MILLION/1e6+DAZU[kennung]))
+    return max(1, round((punkte(kennung, wahl)-punkte(o.NORMAL, wahl))*JE_MILLION/1e6+DAZU[kennung]))
 
 
 def kosten(geht, wahl, gb=0):
-    """Der eine Satz unter allen, was ein anderes Format als 16:9 kostet. Bei der groessten inneren Groesse, die es nur dort gibt, zeichnen die anderen weniger: Dann steht nichts
-    davon da. `gb`: So ein Mac hat immer einen langsameren Chip als einen M5 Pro."""
+    """Der eine Satz unter allen, was ein anderes Format als 16:9 kostet, '' = nichts (kostet_mehr). `gb`: So ein Mac hat immer einen langsameren Chip als einen M5 Pro."""
     teile = [(o.FORMATE[k].name, laenger(k, wahl)) for k in ('16x10', '21x9') if k in geht]
-    satz = '' if wahl['inner'] == '2560x1440' else 'On an M5 Pro, %s takes about %d ms longer per picture%s (calculated)%s.' % (*teile[0], ' and %s about %d ms' % teile[1] if len(teile) > 1 else '', ', here more' if gb else '. A slower chip needs more')
+    satz = '' if not all(kostet_mehr(k, wahl) for k in geht if k != o.NORMAL) else 'On an M5 Pro, %s takes about %d ms longer per picture%s (calculated)%s.' % (*teile[0], ' and %s about %d ms' % teile[1] if len(teile) > 1 else '', ', here more' if gb else '. A slower chip needs more')
     return ' '.join(filter(None, (satz, gb and SPEICHER % ('Both take' if len(teile) > 1 else teile[0][0]+' takes', gb))))
 
 
@@ -134,7 +146,8 @@ def frage(umgebung, geht, wahl, gb=0):
     """Was das Auswahlfenster zeichnet und sagt. `geht`: die Formate, die zur Wahl stehen (angebot). `gb`: so viel Speicher hat dieser Mac, wenn er dafuer knapp ist (lage.knapp)"""
     da = arten(umgebung)
     groesse = lambda k: o.FORMATE[k].ausgabe['1080p'][1]
-    werte = [dict(id=k, name=o.FORMATE[k].name, ratio=groesse(k)[0]/groesse(k)[1], lead=kurz, text=satz) for k in geht for kurz, satz in [saetze(k, da)]]
+    weniger = all(kostet_mehr(k, wahl) for k in geht if k != o.NORMAL)
+    werte = [dict(id=k, name=o.FORMATE[k].name, ratio=groesse(k)[0]/groesse(k)[1], lead=kurz, text=satz) for k in geht for kurz, satz in [saetze(k, da, weniger)]]
     return dict(screens=gezeichnet(umgebung), chosen=vorgewaehlt(da, geht, gb), values=werte, note=kosten(geht, wahl, gb))
 
 

@@ -1148,8 +1148,14 @@ class Bildformat(unittest.TestCase):
         """Gerechnet fuer die innere Groesse, die eingestellt ist: Mehr Punkte kosten mehr. Die Zahlen dahinter stehen in bildformat.py"""
         def ms(**mehr):
             return [int(x) for x in re.findall(r'about (\d+) ms', self.fenster(MACBOOK, BREIT, **mehr)['shapes']['note'])]
-        self.assertEqual([ms(output='1440p', inner=i) for i in ('960x544', '1280x720', '1472x828', '1664x936', '1920x1080', 'game')], [[1, 2], [1, 3], [1, 4], [2, 5], [2, 7], [1, 3]])
-        self.assertEqual(self.fenster(MACBOOK, output='1440p', inner='2560x1440')['shapes']['note'], '')           # die gibt es nur bei 16:9: Jedes andere Format zeichnet dann weniger
+        self.assertEqual([ms(output='1440p', inner=i) for i in ('960x544', '1280x720', '1472x828', '1664x936', '1920x1080')], [[1, 2], [1, 3], [1, 4], [2, 5], [2, 7]])
+        # Zwei gibt es nur bei 16:9, die groesste und die des Spiels, zwei Drittel der Ausgabe. Jedes andere Format zeichnet dann weniger, und niemand sagt das Gegenteil. Bei 1080p nimmt das
+        # Spiel selbst 1280 x 720
+        for a, i, mehr in (('1440p', '2560x1440', False), ('4k', '2560x1440', False), ('1440p', 'game', False), ('4k', 'game', False), ('1080p', 'game', True), ('4k', '1920x1080', True)):
+            for schirme in ([MACBOOK], [MACBOOK, BREIT], [FLACH]):
+                z = self.fenster(*schirme, output=a, inner=i)['shapes']
+                [satz] = [w['text'] for w in z['values'] if w['id'] == '16x9']
+                self.assertEqual((bool(z['note']), 'less work' in satz, satz[-1]), (mehr, mehr, '.'), (a, i, schirme))
 
     def test_wenig_speicher(self):
         """Als Series S nimmt jedes andere Format mehr Speicher, und den hat ein Mac mit weniger als 24 GB vielleicht nicht. Dort ist 16:9 hervorgehoben, und der Grund steht dabei. Wer sie

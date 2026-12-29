@@ -5,9 +5,10 @@
 
   neural.py REDSTONE ZIEL [BREITExHOEHE ...]      schreibt je Ausgabe die fuenf Pakete nach ZIEL/BREITExHOEHE/
 
-Die Idee, beide Netze auf die Neural Engine zu legen und das Verschieben der Bilder auf der Karte zu lassen, und die erste Fassung, die das konnte, kommen aus issue 73.
+Die Idee, beide Netze auf die Neural Engine zu legen, und die erste Fassung, die das konnte, kommen aus issue 73.
 
-Zwischen den Stufen des ersten Netzes verschiebt die Karte die Bilder (Schritte 54, 83, 112), deshalb sind es mehrere Modelle:
+Zwischen den Stufen des ersten Netzes werden die Bilder verschoben (Schritte 54, 83, 112), deshalb sind es mehrere Modelle. Das Verschieben macht der Prozessor
+(redstone-moves.h); das spart drei Wege zur Karte und zurueck in jedem Bild. Als Befehl der Neural Engine (resample) dauerte es auf einem M5 Pro ein Vielfaches davon.
   look    die Schritte 2 bis 52: Merkmale beider Bilder, auf ein Viertel verkleinert (18), erste Schaetzung
   flow2   57 bis 81
   flow3   86 bis 110
@@ -80,7 +81,9 @@ def level(net, w, x, first, last):
         # Felder, in denen alle Kanaele beieinander liegen, haben 24 davon und acht Nullen.
         used = FOUND if lift else l.outputs if l.out.plane else 24, net.shape[x][1]
         y = layer(net, w, x, l.model, l.outputs, l.inputs, l.taps, 2 if l.taps == 4 and not l.up else 1, up=l.up, used=used)
-        x = y if lift else net.leaky(net.add(y, x) if l.parts else y, SLOPE)
+        # Erst, was an der Schicht vorbei geht, dann ihr Ergebnis: Andersherum uebersetzt macOS 27.2 flow3 bei 3840x2160 falsch, jede zweite Kachel ist daneben (M5 Pro).
+        # Solche Fehler findet nur eine Probe auf dem Mac selbst, bei jeder Ausgabe (neural.sh).
+        x = y if lift else net.leaky(net.add(x, y) if l.parts else y, SLOPE)
     return x
 
 

@@ -111,7 +111,7 @@ The title puts its actions on other buttons in its control scheme "Classic". Wit
 
 The game's own hints can show these keys in place of the Xbox buttons (`WINMAC_PROMPTS=keyboard`, **Button symbols** in the window), or PlayStation's
 symbols (`playstation`), or Nintendo's (`nintendo`). `apps/winmac/src/prompts.rs` gives the game a redrawn copy of the one movie it draws them from, and `crates/winmac-game/src/prompts`
-draws it. Both need the section `[prompts]` of the title notes. They always show what counts now:
+draws it. Both need the section `[prompts]` of the title notes, and `[prompts_live]` for symbols that change while they are on the screen. They always show what counts now:
 the player's own keys and buttons, the control scheme, and with `WINMAC_PROMPTS_FOLLOW=1` the device that was used last. The interface loads that movie once for
 each of its parts and keeps it, so each symbol of the copy asks a few times a second which sign it should show (`crates/winmac-game/src/prompts/script.rs`), and
 the layer answers. Where that is not possible, what the game loads from then on is right. A key is only drawn if it presses its button on foot and with the driving

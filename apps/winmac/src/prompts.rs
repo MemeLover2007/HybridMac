@@ -324,8 +324,9 @@ struct Seen {
     /// The same for a copy whose symbols do not ask.
     plain: AtomicBool,
     dumped: AtomicUsize,
-    /// For the diagnosis only: what each symbol was told last.
+    /// For the diagnosis only: what each symbol was told last, and how many questions came in these ten seconds of the run.
     told: Mutex<BTreeMap<usize, u16>>,
+    counted: Mutex<(u64, u64)>,
 }
 static SEEN: Seen = Seen::new();
 
@@ -350,6 +351,7 @@ impl Seen {
             plain: AtomicBool::new(false),
             dumped: AtomicUsize::new(0),
             told: Mutex::new(BTreeMap::new()),
+            counted: Mutex::new((0, 0)),
         }
     }
 
@@ -537,6 +539,7 @@ impl Seen {
         let (_, names) = self.asking.get()?;
         let name = names.get(usize::from(answer).checked_sub(1)?)?;
         if let Some(folder) = &way.dump {
+            self.count(folder, since_start().as_secs());
             self.dump_answer(folder, number, answer, name);
         }
         name.strip_suffix('\0')
@@ -551,6 +554,20 @@ impl Seen {
         if live.names.iter().any(|n| n.as_bytes() == name) && self.made.fetch_add(1, Ordering::Relaxed) + 1 == SILENT {
             println!("prompts        the symbols on the screen do not ask: from now on each binding gets a movie of its own");
         }
+    }
+
+    /// How often the symbols ask, a line for every ten seconds with a question. While the same is on the screen it must not grow:
+    /// else symbols that are gone from it go on asking.
+    fn count(&self, folder: &std::path::Path, seconds: u64) {
+        use std::io::Write;
+        let (at, mut counted) = (seconds / 10, lock(&self.counted));
+        if counted.0 != at {
+            if counted.1 > 0 && let Ok(mut list) = std::fs::OpenOptions::new().create(true).append(true).open(folder.join("questions.tsv")) {
+                let _ = writeln!(list, "{}\t{}", counted.0 * 10, counted.1);
+            }
+            *counted = (at, 0);
+        }
+        counted.1 += 1;
     }
 
     fn dump_answer(&self, folder: &std::path::Path, number: usize, answer: u16, name: &str) {
@@ -1162,6 +1179,26 @@ mod tests {
         }
         let (_, still) = game(&whole(), wish(None, false), true, input, || 9);
         assert_eq!((still.number_at(0), still.number_at(1000)), (9, 9));
+    }
+
+    /// The diagnosis says how often the symbols ask, so that a drive shows whether those that are gone are quiet.
+    #[test]
+    fn a_diagnosis_counts_the_questions() {
+        let folder = std::env::temp_dir().join(format!("winmac-prompts-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let (seen, way) = game(&whole(), wish(PLAYSTATION, false), true, Input::default, || 0);
+        let way = Way { dump: Some(folder.clone()), ..way };
+        assert!(seen.copy_for(&way, &way.now().1.unwrap()).is_some());
+        for seconds in [0, 3, 9, 10, 19, 45, 46, 60] {
+            seen.count(&folder, seconds);
+        }
+        let list = std::fs::read_to_string(folder.join("questions.tsv")).unwrap();
+        assert_eq!(list, "0\t3\n10\t2\n40\t2\n");
+        // A question of a symbol counts, and no other name.
+        let before = *lock(&seen.counted);
+        assert!(seen.answer(&way, format!("{ASKS}208").as_bytes()).is_some() && seen.answer(&way, b"winmac.Pad208").is_none());
+        assert_ne!(*lock(&seen.counted), before);
+        std::fs::remove_dir_all(&folder).unwrap();
     }
 
     /// Every symbol that asks gets an answer from the start: a name that the interface does not find is an error in the middle of

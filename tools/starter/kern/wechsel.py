@@ -9,7 +9,7 @@ Getauscht wird nur, wenn das alles stimmt, und sonst bleibt alles, wie es ist:
   - Auf der Platte liegt die App aus genau dem Quelltext, der hier liegt.
   - Zu genau dieser wurde noch nicht gewechselt (fenster.json). So wird daraus nie eine Schleife.
   - Drei Sekunden lang lief nichts: kein Spiel, kein "Make native", kein Setup, kein Update, auch keine Frage an diesen Starter.
-  - HybridMac ist vorn, und offen ist nur sein Hauptfenster: keine Frage, kein Blatt, kein Menue, keine Anleitung.
+  - HybridMac ist vorn, und offen ist nur sein Hauptfenster: keine Frage, kein Blatt, kein Menue, keine Anleitung. Und darin steht nicht gerade das Ergebnis eines Benchmarks.
 Dabei haelt es dieselbe Sperre wie ein Start. Wer in diesem Augenblick noch auf "Start game" klickt, startet nichts, was gleich ohne Fenster dastuende."""
 import contextlib
 import ctypes as c
@@ -23,7 +23,7 @@ import sys
 import time
 from pathlib import Path
 
-from . import lauf, quelle, wache
+from . import lauf, protokoll, quelle, wache
 from .orte import ORDNER
 
 KENNT_ES = 'WINMAC_HYBRID_RENEWS'       # setzt ein Fenster, das sich selbst neu startet (app/Core.swift)
@@ -31,6 +31,7 @@ RUHE, TAKT, HOECHSTENS = 3, .5, 600     # s. Nach zehn Minuten hoert es auf. Es 
 ENDE = 30                               # so lange hat das alte Fenster Zeit, sich zu beenden
 GEDULD = 10, 1800                       # so oft gefragt und so lange her (s): Dann kam der Augenblick nie
 LEISTE = 60                             # niedriger ist kein Fenster, sondern eine Leiste von macOS
+ERGEBNIS = 600                          # so lange (s) sieht sich vielleicht noch jemand das Ergebnis eines Benchmarks an
 
 
 def merker(orte):
@@ -146,6 +147,14 @@ def oeffnen(app):
     return False
 
 
+def ergebnis_offen(orte):
+    """Steht im alten Fenster wohl noch das Ergebnis eines Benchmarks? Es ist kein eigenes Fenster, sondern eine Seite im Hauptfenster (app/Result.swift): zu_sehen() zaehlt es nicht,
+    und wann es jemand zumacht, erfaehrt hier niemand. Also bleibt es eine Weile. Eine Notiz dazu schreibt das Log neu, dann zaehlt die Zeit von vorn"""
+    with contextlib.suppress(OSError):
+        return any(0 <= time.time()-p.stat().st_mtime < ERGEBNIS and bool(protokoll.sagt(p, 'benchmark_run')) for p in protokoll.alle(orte)[:1])
+    return False
+
+
 def ungestoert(pid):
     """Laeuft oder steht dort gerade nichts, was jemand noch braucht? None: Niemand sitzt davor, also hoert es auf. Kommt jemand zurueck, fragt das Fenster wieder"""
     offen = zu_sehen(pid)
@@ -159,6 +168,8 @@ def tauschen(orte, pid, seit):
     def noch_da():
         f = fenster(pid)
         return bool(f) and f[0] == seit
+    if ergebnis_offen(orte):
+        return False
     ziel, ruhig, ende = quelle.quelle(), None, time.monotonic()+HOECHSTENS
     with (orte.ordner/'fenster.lock').open('w') as sperre:
         try:

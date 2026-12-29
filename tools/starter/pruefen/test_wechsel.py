@@ -14,6 +14,7 @@ import tempfile
 import threading
 import time
 import unittest
+import zipfile
 from pathlib import Path
 from unittest import mock
 
@@ -204,6 +205,26 @@ class Tausch(Basis):
         threading.Timer(1.2, lambda: setattr(self, 'sieht', 1)).start()
         self.assertTrue(self.tauschen())
         self.assertGreater(time.monotonic()-ab, 1.2+wechsel.RUHE)
+
+    def test_das_ergebnis_eines_benchmarks_ist_offen(self):
+        """Es steht im Hauptfenster selbst, macOS zaehlt also nur eines. Eine Notiz dazu schreibt das Log neu. Jedes andere Log hat sein eigenes Blatt"""
+        (self.orte.ordner/'Session Logs').mkdir()
+
+        def log(wann, **inhalt):
+            p = self.orte.ordner/('Session Logs/hybridmac-log-%s-hybrid-x.zip' % wann)
+            with zipfile.ZipFile(p, 'w') as z:
+                z.writestr('summary.json', json.dumps(inhalt))
+            return p
+        ergebnis = log('20260101-100000', benchmark_run=dict(profile='x'))
+        self.assertFalse(self.tauschen())
+        self.unberuehrt()
+        self.assertTrue(wechsel.steht_an(self.orte, self.p.pid))        # es bleibt aufgeschoben
+        for alter, offen in ((wechsel.ERGEBNIS+9, False), (wechsel.ERGEBNIS-9, True), (-3600, False)):      # zuletzt: Die Uhr ging falsch
+            os.utime(ergebnis, (time.time()-alter,)*2)
+            self.assertEqual(wechsel.ergebnis_offen(self.orte), offen, alter)
+        os.utime(ergebnis)
+        log('20260101-110000', benchmark_run={})
+        self.assertTrue(self.tauschen())
 
     def test_niemand_sitzt_davor(self):
         """Das neue draengte sich sonst vor das, was jemand gerade tut. Kommt er zurueck, fragt das alte Fenster den Starter wieder"""

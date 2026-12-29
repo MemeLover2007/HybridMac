@@ -354,6 +354,20 @@ class Fremdes(Basis):
         self.assertTrue(self.tauschen())
         self.assertEqual(self.geoeffnet, [(self.app, True, False)])
 
+    def test_in_programme_liegt_die_eines_anderen(self):
+        """Zwei Ordner mit HybridMac auf demselben Stand: Die App in Programme gehoert zum anderen, die zu diesem liegt in aus/ (applications.sh). Aufgehen darf nur diese"""
+        ort = self.w/'repo/aus/HybridMac.app'
+        self.legen(ALT, ort)
+        self.p = self.starten(ort)
+        self.vorn = self.p.pid
+        self.legen(self.neu, ort)
+        (self.w/'zwei').mkdir()
+        for fremd in (dict(CFBundleIdentifier='com.example.HybridMac'), dict(WinMacRepo=str(self.w/'zwei'))):
+            self.legen(self.neu, **fremd)
+            self.assertEqual(quelle.auf_der_platte(), ort, fremd)
+        self.assertTrue(self.tauschen())
+        self.assertEqual(self.geoeffnet, [(ort, True, False)])
+
     def test_wer_es_selbst_kann_oder_passt(self):
         """Oder eine Vorschau: Sie hat ihren eigenen Ordner, und ihre App liegt in aus/"""
         self.legen(self.neu, self.w/'heim/Applications/HybridMac.app')

@@ -519,7 +519,7 @@ def zusammenfassung(run, orte, d, notiz):
     messung = bericht.zaehlen(strecke, takte(run), ziel, fenster) if strecke else {} if bench else bericht.messen(d['bilder'], takte(run), ziel, fenster)
     return dict(
         format=FORMAT, app='HybridMac', deleted_after_h=None if strecke else STUNDEN, note=notiz, level=wahl['log_level'] if wahl['log'] == 'on' else 'off',
-        version=programm, launcher=dict(starter, note=verschieden(programm, starter) if wahl['version'] != 'original' else '', window=f.get('fenster') or '', window_why=f.get('fenster_warum') or ''), started_utc=start.get('start_utc', ''), ended_utc=end.get('exit_utc', ''),
+        version=programm, launcher=dict(starter, note=verschieden(programm, starter) if wahl['version'] != 'original' else '', window=f.get('fenster') or '', window_why=f.get('fenster_warum') or ''), started_utc=start.get('start_utc', ''), ended_utc=end.get('exit_utc', ''), awake_s=wach_s(start, end),
         ended=wie, exit_code=code, held_by_macos=bool(end.get('haelt_fest')), hang=w.get('haenger') or '',
         mac=dict(chip=g.get('chip'), model=g.get('modell_kurz') or g.get('modell'), model_id=g.get('modell_id') or '', gpu_cores=g.get('gpu_kerne'), cpu_cores=g.get('cpu_kerne'),
                  memory_GB=g.get('ram_gib'), macos=g.get('macos'), build=g.get('build'), gpu_family=g.get('familie')),
@@ -874,7 +874,16 @@ def angaben(p):
                                numbers=bericht.zahlen(s)))
 
 
+def wach_s(start, end):
+    """Vom Start bis zum Ende, nach der Uhr, die im Ruhezustand steht und die niemand stellt (monitor.uhr_ns). None = unbekannt"""
+    a, b = start.get('monotonic_ns'), end.get('exit_monotonic_ns')
+    return round((b-a)/1e9) if a and b else None
+
+
 def dauer_s(s):
+    """Wie lange die Sitzung war. Wer mittendrin den Deckel schliesst, hat bis zum naechsten Tag nicht gespielt. Logs von frueher nennen nur die Uhrzeiten."""
+    if s.get('awake_s') is not None:
+        return s['awake_s']
     try:
         a, b = (dt.datetime.fromisoformat(s[k]) for k in ('started_utc', 'ended_utc'))
         return round((b-a).total_seconds())

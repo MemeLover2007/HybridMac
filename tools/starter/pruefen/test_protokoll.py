@@ -1954,6 +1954,19 @@ class Benchmark(MitLauf):
         langsam = [(i, i*50*10**6, 150. if i % 50 == 0 else 100. if i % 50 == 1 else 48., 40., 1., 0, 6, 0) for i in range(8000)]
         self.assertEqual((bericht.zaehlen(langsam)['over_100_ms'], protokoll.werte(langsam)['over_100_ms']), (160, 160))        # 100 ms genau zaehlen nicht
 
+    def test_der_mac_schlief(self):
+        """Acht Stunden mit geschlossenem Deckel sind keine gespielte Zeit, und eine Uhr, die jemand zurueckstellt, macht aus einer Sitzung keine kuerzere"""
+        for nr, ende in enumerate(('2026-12-24T18:05:00+00:00', '2026-12-24T09:05:00+00:00', None)):
+            run = self.lauf(bilder=9000, name='20261224-10000%d-000001_Hybrid_1' % nr)
+            alt = json.loads((run/'Ende.json').read_text())
+            (run/'Ende.json').write_text(json.dumps(dict(alt, exit_utc=ende, exit_monotonic_ns=10**12+301*10**9) if ende else alt))        # ohne die zweite Uhr gilt die erste
+            a = protokoll.packen(run, self.orte)
+            s = protokoll.lesen(Path(a['path']))[0]
+            self.assertEqual(bericht.ausdauer(s, s['benchmark']).split(',')[0], '4m measured / 5m total crash-free')
+            self.assertIn('\nwhole session: 5 minutes, with loading and menus\n', bericht.text(s, s['benchmark'], 'world'))
+            self.assertEqual(protokoll.dauer_s(s), 301 if ende else 300)
+        self.assertEqual([(x['sessions'], x['seconds']) for x in s['earlier']], [(2, 602)])
+
     def test_im_terminal(self):
         a = protokoll.packen(self.lauf(bilder=9000), self.orte)
         r = sp.run([sys.executable, '-I', '-B', str(HIER/'bausteine.py'), str(STARTER), '--pfade', str(self.pfade), 'logs', 'report', a['name'], '--scene', 'menu',

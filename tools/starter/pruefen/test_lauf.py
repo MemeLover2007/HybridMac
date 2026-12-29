@@ -1151,6 +1151,10 @@ class Benchmark(Basis):
             self.assertEqual(code, 1)
             self.assertIn('always uses its own settings', text)
 
+    def test_das_blatt_bleibt_niedrig(self):
+        """Bis 125 Zeichen hat ein Schritt im Fenster zwei Zeilen, von 80 bis 160 Prozent Groesse. Mit einer dritten wird das Blatt hoeher, und es rollt nicht"""
+        self.assertEqual([x for x in benchmark.SCHRITTE if len(x) > 125], [])
+
     def test_keine_eigene_wahl_veraendert_ihn(self):
         """Was jemand auch eingestellt hat, der Benchmark faehrt gleich. Kommt eine Option dazu, faellt dieser Test durch, bis feststeht, ob sie ihn veraendern darf"""
         werte = lambda x: [w.id for w in x.werte]+([x.regler.von, x.regler.bis] if x.regler else [])

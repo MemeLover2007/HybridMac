@@ -31,8 +31,9 @@ RESERVE_S = 2
 # Drei Wochen nach dem Speichern faengt das Spiel mit diesem Spielstand woanders an. Kennt winmac.exe den Schalter fuer die Uhr, beginnt der Tag im Spiel immer
 # gleich, und der Spielstand laeuft nie ab. Sonst gilt er einen Tag weniger als drei Wochen
 TAGE, UHR = 20, 'WINMAC_CLOCK_START'
-SCHRITTE = ("Go on with the story in the game's start menu. The benchmark has its own save, yours is not touched. Its texts may be in German.",
-            "Raul's mission begins near you, but maybe not in sight: look for it on the game's map, go there and start it. Cutscenes can be skipped.",
+# Im Fenster hat jeder Schritt hoechstens zwei Zeilen: Das Blatt rollt nicht, und seine Knoepfe stehen darunter
+SCHRITTE = ("Go on with the story in the game's start menu. The benchmark has its own save, its texts may be German. Yours is not touched.",
+            "Raul's mission is near you, but maybe out of sight: find it on the game's map and start it there. Cutscenes can be skipped.",
             'Play on, without a break in the menu. The %d minutes begin %d minute after the world is loaded. Then the game closes by itself.' % (
                 bericht.MESSEN_S//60, bericht.WEG_S//60))
 SENDEN = ('The result opens. Click “Share result…”: a message to HybridMac and the form of MetalWatch open in your browser, filled in. You send each one yourself.',

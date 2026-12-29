@@ -150,10 +150,9 @@ class Lage:
         if (name, wert) == ('raytracing', 'on') and self.familie and self.familie < M3:
             return 'Needs an M3 chip or newer.'
         if wert == 'on' and not o.gibt_es(name, self.familie):
-            schneller = name == 'metalfx_direct'
-            if (self.familie or 0) >= M5:
-                return 'An M5 does that by itself where macOS lets it.' if schneller else 'An M5 always runs like this.'
-            return 'Only for M1 to M4.' if schneller else 'Only for M3 and M4.'
+            if name == 'metalfx_direct':
+                return 'An M3 or newer does that by itself where macOS lets it.' if (self.familie or 0) >= M3 else 'Only for M1 and M2.'
+            return 'An M5 always runs like this.' if (self.familie or 0) >= M5 else 'Only for M3 and M4.'
         if (name, wert) in (('console', 'x'), ('output', '4k')) and (self.geraet.get('ram_gib') or RAM_X) < RAM_X:         # 4K auch nicht als Series S
             return 'Needs %d GB of memory.' % RAM_X
         x = self.pruefung.get(KENNUNG.get((name, wert)), {})

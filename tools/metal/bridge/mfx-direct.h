@@ -16,21 +16,23 @@
 // has said that it is done, in every picture and on every chip (read in macOS 27.2; every run of mfx-direct-chip.sh asked for the Neural Engine). I have not seen that word stay away. If it does: between two
 // orders a queue of Metal 4 waits 4.0 s for an event that never comes and then goes on, and nobody reports an error (measured on an M5 Pro). And an order that is lost ahead of the network never tells it to
 // begin, so what the next picture asks of the Neural Engine may wait behind that. Should it be so, this way ends: with the first order that took two seconds (mfx_direct_stood), and with an M1 to M4 with the
-// first one that was lost (mfx_direct_most).
+// first one that was lost (mfx_direct_most). On the A17 Pro of an iPhone it was not so: I made orders fail on purpose, behind the scaler, ahead of it and one before it, and each time the same queue and the
+// same scaler went on, and none of the 60 pictures was missing.
 //
-// An M1 to M4 has never run it, so there the scaler works as before until somebody asks for this way ("Experimental faster MetalFX" in the window). The starter sets that for each chip (KARTE in
-// tools/starter/kern/umgebung.py), and without the starter the bridge does the same by itself.
+// M3 and M4 work this way, too. The A17 Pro has graphics cores of the same kind (Apple9). There 240 pictures, with three under way at a time, came out as they do the other way, byte for byte and in every
+// size, and a picture took 2.0 to 2.5 ms less (both measured, outside the game). An M1 or M2 has never run it, so there the scaler works as before until somebody asks for this way ("Experimental faster
+// MetalFX" in the window). The starter sets that for each chip (KARTE in tools/starter/kern/umgebung.py), and without the starter the bridge does the same by itself.
 #include "mfx-kind.h"
 #define MFX_DIRECT_KEY 32u                      // in mfx_temporal_key.cfg_flags: one of these cannot stand in for one of the older kind
 #define MFX_DIRECT_PASS 0x3ef4                  // its name in the profile and in the log of a lost order, as FSR 4's is 0xf544
 
 // Whether this picture's scaler is one for Metal 4. `can`: the chip and macOS have it. WINMAC_METALFX_DIRECT: 0 is off, anything else is on, and where it says nothing the chip decides: on from
-// the M5 on (`family` 1010). WINMAC_METALFX_DIRECT_BEAT=SECONDS: so long with it, then so long without, in turn, to measure it in one run; every change makes a new scaler, which begins without
+// the M3 on (`family` 1009). WINMAC_METALFX_DIRECT_BEAT=SECONDS: so long with it, then so long without, in turn, to measure it in one run; every change makes a new scaler, which begins without
 // what the last one had gathered.
 struct mfx_direct { int asked; long beat; uint64_t from; };
 static struct mfx_direct mfx_direct_read(const char *on, const char *beat, int family, uint64_t now)
 {
-    return (struct mfx_direct){ .asked = on && *on ? strcmp(on, "0") != 0 : family >= 1010, .beat = beat && atol(beat) > 0 ? atol(beat) : 0, .from = now };
+    return (struct mfx_direct){ .asked = on && *on ? strcmp(on, "0") != 0 : family >= 1009, .beat = beat && atol(beat) > 0 ? atol(beat) : 0, .from = now };
 }
 static int mfx_direct_now(const struct mfx_direct *d, int can, uint64_t now)
 {
@@ -48,7 +50,8 @@ static void mfx_direct_failed(int most, uint64_t now)
     if (n >= most && !atomic_exchange(&mfx_direct_given_up, 1))
         fprintf(stderr, "winmac_metal: WINMAC_METALFX_DIRECT: off until the game ends, the GPU had an error with the upscaler inside the picture's own order (%d)\n", n);
 }
-// 3, but 1 without WINMAC_M4_ERHOLUNG (`again`), and 1 with an M1 to M4: there nobody has seen what the Neural Engine does behind a lost order, and an M3 or M4 loses more of them.
+// 3, but 1 without WINMAC_M4_ERHOLUNG (`again`), and 1 with an M1 to M4: nobody has seen on one of them in the game what the Neural Engine does behind a lost order, and an M4 loses more of them. The way before
+// this one costs some speed and nothing else.
 static int mfx_direct_most(int again, int family) { return again && family >= 1010 ? 3 : 1; }
 // An order with the scaler in it is done, without an error, and the GPU was at it for `ms`. Two seconds are no work: it stood there. Once is enough, for the next picture may stand just as long, and the way before
 // this one costs some speed and nothing else.

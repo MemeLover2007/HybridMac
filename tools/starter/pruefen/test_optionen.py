@@ -2619,19 +2619,25 @@ class Werkstatt(unittest.TestCase):
                 self.assertEqual((u.versuch_geht_nicht(name, lage), u.versuch_schalter(name, lage)),
                                  (', the version in use cannot do it on this Mac'*(not soll), u.VERSUCHE[name][0] if soll else {}))
 
-    def test_metalfx_im_bild_nur_ab_m5(self):
-        """MetalFX rechnet von selbst nur ab dem M5 im Auftrag des Bildes: Auf M1 bis M4 lief das noch nie. Jeder Mac steht hier einzeln, damit niemand es nebenbei umstellt"""
-        soll = {'M1 16': '0', 'M2 Max 32': '0', 'M3 Pro 18': '0', 'M4 16': '0', 'M4 Max 48': '0', 'M5 16': '1', 'M5 24': '1', 'M5 Pro 24': '1', 'M5 Max 36': '1', 'M5 Max 64': '1',
+    def test_metalfx_im_bild_ab_m3(self):
+        """MetalFX rechnet von selbst ab dem M3 im Auftrag des Bildes: Auf M1 und M2 lief das noch nie. Jeder Mac steht hier einzeln, damit niemand es nebenbei umstellt. Fehlt der Schalter, entscheidet
+        die Bruecke genauso, und nach dem ersten verlorenen Auftrag, in dem MetalFX steckt, geht sie auf M1 bis M4 auf den alten Weg zurueck"""
+        soll = {'M1 16': '0', 'M2 Max 32': '0', 'M3 Pro 18': '1', 'M4 16': '1', 'M4 Max 48': '1', 'M5 16': '1', 'M5 24': '1', 'M5 Pro 24': '1', 'M5 Max 36': '1', 'M5 Max 64': '1',
                 'M6 Max 64': '1', 'unknown': None}
-        for name, fsr4 in itertools.product(MACS, ('on', 'off')):
-            self.assertEqual(u.bauen(dict(o.STANDARD, fsr4=fsr4), mac(name))[0].get('WINMAC_METALFX_DIRECT'), soll[name], name)
+        bruecke = (HIER.parents[2]/'tools/metal/bridge/mfx-direct.h').read_text(encoding='utf-8')
+        von_selbst = int(re.search(r'\.asked = on && \*on \? strcmp\(on, "0"\) != 0 : family >= (\d+), ', bruecke)[1])
+        self.assertIn('{ return again && family >= %d ? 3 : 1; }' % M5, bruecke)
+        for name, fsr4, gewaehlt in itertools.product(MACS, ('on', 'off'), ('on', 'off')):
+            if gewaehlt == 'off' or name[:2] not in ('M1', 'M2'):           # was jemand dort frueher gewaehlt hat, zaehlt ab dem M3 nicht mehr: weder an noch aus
+                self.assertEqual(u.bauen(dict(o.STANDARD, fsr4=fsr4, metalfx_direct=gewaehlt), mac(name))[0].get('WINMAC_METALFX_DIRECT'), soll[name], name)
+            self.assertEqual(soll[name] == '1', (MACS[name][1] or 0) >= von_selbst, name)
 
     def test_schalter_fuer_metalfx(self):
-        """"Experimental faster MetalFX" gibt es nur auf M1 bis M4, von sich aus aus, in keinem Profil. Zu sehen ist es nur ohne FSR 4, gelten tut es auch mit: F10 kann mitten im Spiel
+        """"Experimental faster MetalFX" gibt es nur auf M1 und M2, von sich aus aus, in keinem Profil. Zu sehen ist es nur ohne FSR 4, gelten tut es auch mit: F10 kann mitten im Spiel
         wechseln. An aendert genau einen Schalter. Steht "an" in der Datei von einem anderen Mac, bleibt es ohne Wirkung, und wer es dort verlangt, erfaehrt den Grund. "as-before" geht vor"""
         for name, (_, familie, _, _) in MACS.items():
             with tempfile.TemporaryDirectory() as d:
-                lage, da = mac(name, ordner=d), familie in (1007, 1008, M3)
+                lage, da = mac(name, ordner=d), familie in (1007, 1008)
                 for fsr4 in ('on', 'off'):
                     self.assertEqual(o.gilt('metalfx_direct', dict(o.STANDARD, fsr4=fsr4)), fsr4 == 'off')
                     zeigt = {x['id']: x for x in fenster.aufbauen(lage, dict(o.STANDARD, fsr4=fsr4))['options']}        # wo die Dateien fehlen, ist FSR 4 dort ohnehin aus
@@ -2640,11 +2646,11 @@ class Werkstatt(unittest.TestCase):
                     aus, an = (u.bauen(o.angepasst(dict(o.STANDARD, fsr4=fsr4, metalfx_direct=x), lage)[0], lage)[0] for x in ('off', 'on'))
                     self.assertEqual({n: (aus.get(n), an.get(n)) for n in {*aus, *an} if aus.get(n) != an.get(n)}, {'WINMAC_METALFX_DIRECT': ('0', '1')} if da else {}, (name, fsr4))
                     # Ohne die Regeln davor, die ohne die Dateien FSR 4 ausschalten und auf anderen Chips diese Option: Mit FSR 4 steht es fuer F10 schon da, und ein Chip, den niemand kennt, bekommt es nie
-                    self.assertEqual(u.bauen(dict(o.STANDARD, fsr4=fsr4, metalfx_direct='on'), lage)[0].get('WINMAC_METALFX_DIRECT'), '1' if da or (familie or 0) >= M5 else None, (name, fsr4))
+                    self.assertEqual(u.bauen(dict(o.STANDARD, fsr4=fsr4, metalfx_direct='on'), lage)[0].get('WINMAC_METALFX_DIRECT'), '1' if da or (familie or 0) >= M3 else None, (name, fsr4))
                 (Path(d)/'auswahl.json').write_text(json.dumps(dict(o.STANDARD, metalfx_direct='on', traffic=1.0)))
                 gelesen = starter.auswahl_lesen(lage)
                 self.assertEqual((gelesen['metalfx_direct'], gelesen['traffic']), ('on' if da else 'off', 1.0), name)
-                grund = 'An M5 does that by itself where macOS lets it.' if (familie or 0) >= M5 else 'Only for M1 to M4.'
+                grund = 'An M3 or newer does that by itself where macOS lets it.' if (familie or 0) >= M3 else 'Only for M1 and M2.'
                 self.assertEqual(o.sperre('metalfx_direct', 'on', o.STANDARD, lage), '' if da else grund, name)
                 u.versuch_merken('as-before', lage.orte)
                 self.assertEqual(u.bauen(dict(o.STANDARD, fsr4='off', metalfx_direct='on'), lage)[0]['WINMAC_METALFX_DIRECT'], '0', name)      # auch auf einem neuen Chip, den der Starter nicht kennt
@@ -2654,7 +2660,7 @@ class Werkstatt(unittest.TestCase):
                          ['', ', M3/M4 Experimental Shader Speedup on, Experimental faster MetalFX on', ', M3/M4 Experimental Shader Speedup on', ', Experimental faster MetalFX on', ''])
         # Ein Series X ohne Angaben zum Spiel nimmt den Hochrechner des Spiels: Dann sagt der Satz daneben, dass es nichts tut
         for privat, wort in ((True, 'Please send me the log'), (False, 'It does nothing here')):
-            lage = mac('M4 Max 48', privat=privat)
+            lage = mac('M2 Max 32', privat=privat)
             self.assertEqual(bool(lage.notizen), privat)
             self.assertIn(wort, o.stand('metalfx_direct', 'on', an, lage)[1])
 

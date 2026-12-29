@@ -583,12 +583,13 @@ class Lauf(Basis):
         self.assertEqual([wache.zurueck(self.lage.orte, self.w).strip() for _ in 'ab'], [satz, ''])
 
     def test_ein_fehler_der_karte_schaltet_auch_das_schnellere_metalfx_aus(self):
-        """"Experimental faster MetalFX" geht denselben Weg wie die Option davor, wenn MetalFX wirklich damit rechnete: nicht mit FSR 4 und nicht auf einem M5, der es von selbst so macht.
-        Waren beide an, nennt der Satz beide, und beide sind aus"""
-        os.environ['WINMAC_PRUEFUNG_M4'] = '1'          # siehe bausteine.py
-        self.addCleanup(os.environ.pop, 'WINMAC_PRUEFUNG_M4')
+        """"Experimental faster MetalFX" gibt es nur auf M1 und M2. Es geht denselben Weg wie die Option davor, wenn MetalFX wirklich damit rechnete: nicht mit FSR 4 und nicht ab dem M3, der es von
+        selbst so macht. Waeren einmal beide an, nennt der Satz beide, und beide sind aus"""
+        os.environ['WINMAC_PRUEFUNG_M2'] = '1'          # siehe bausteine.py
+        self.addCleanup(os.environ.pop, 'WINMAC_PRUEFUNG_M2')
         datei = self.w/'zustand/auswahl.json'
         gemerkt = lambda: tuple(json.loads(datei.read_text())[n] for n in ('metalfx_direct', 'm5_shaders'))
+        andere = '"M3/M4 Experimental Shader Speedup" was on. It is off again now.'
         eins, beide = '"Experimental faster MetalFX" was on. It is off again now.', '"M3/M4 Experimental Shader Speedup" and "Experimental faster MetalFX" were on. They are off again now.'
         code, zeilen, _ = self.starten('--fsr4', 'off', '--metalfx-direct', 'on')
         self.assertEqual((code, gemerkt(), eins in str(zeilen)), (0, ('on', 'off'), False))
@@ -596,10 +597,11 @@ class Lauf(Basis):
         code, zeilen, _ = self.starten('--fsr4', 'off', '--metalfx-direct', 'on', art='karte')
         self.assertNotEqual(code, 0)
         self.assertEqual((gemerkt(), self.art(zeilen, 'hang')[-1].count(eins)), (('off', 'off'), 1))
-        an = dict(WINMAC_METALFX_DIRECT='1', WINMAC_FSR4='0', WINMAC_METAL_GPU_FAMILY='1009', WINMAC_METAL_BOUNDS='1')
+        an = dict(WINMAC_METALFX_DIRECT='1', WINMAC_FSR4='0', WINMAC_METAL_GPU_FAMILY='1008', WINMAC_METAL_BOUNDS='1')
         vorher = json.dumps(dict(json.loads(datei.read_text()), metalfx_direct='on', m5_shaders='on'))
         for i, (mehr, satz, danach) in enumerate((({}, eins, ('off', 'on')), (dict(WINMAC_METAL_BOUNDS='0'), beide, ('off', 'off')), (dict(WINMAC_METAL_GPU_FAMILY='1007'), eins, ('off', 'on')),
-                                                  (dict(WINMAC_FSR4='412'), '', ('on', 'on')), (dict(WINMAC_METAL_GPU_FAMILY='1010'), '', ('on', 'on')), (dict(WINMAC_METAL_GPU_FAMILY=''), '', ('on', 'on')),
+                                                  (dict(WINMAC_FSR4='412'), '', ('on', 'on')), (dict(WINMAC_METAL_GPU_FAMILY='1009'), '', ('on', 'on')),
+                                                  (dict(WINMAC_METAL_GPU_FAMILY='1009', WINMAC_METAL_BOUNDS='0'), andere, ('on', 'off')), (dict(WINMAC_METAL_GPU_FAMILY='1010'), '', ('on', 'on')), (dict(WINMAC_METAL_GPU_FAMILY=''), '', ('on', 'on')),
                                                   (dict(WINMAC_METALFX_DIRECT='0'), '', ('on', 'on')))):
             run = self.w/('lauf-%d' % i)
             run.mkdir()

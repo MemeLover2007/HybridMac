@@ -420,7 +420,9 @@ WARTEN = ABGEBEN.partition(':')[0]
 #                Speicher, das dann mitgeht (METAL_ATOMIC_ROOM, metal/room.rs), und das gibt es auf M5 und M6 nicht: Eine Fahrt dort sagt dazu nichts. Darum zuerst nur zaehlen,
 #                auch wenn der Grafikspeicher fast voll ist (WINMAC_METAL_TIGHT)
 # METALFX_DIRECT 1: MetalFX rechnet im Auftrag des Bildes hoch, wie FSR 4, und nicht in einem eigenen daneben. Um den eigenen herum stand die Karte eines M5 Pro rund 2,5 ms je Bild still
-#                (gemessen). Auf M1 bis M4 lief es noch nie, darum bleibt es dort beim eigenen, bis jemand "Experimental faster MetalFX" einschaltet. Auf einem M5 ab 20 GPU-Kernen nimmt macOS
+#                (gemessen). Auf dem A17 Pro eines iPhone, dessen Grafikkarte gebaut ist wie die von M3 und M4 (Apple9), war jedes von 240 Bildern in jeder Groesse Byte fuer Byte dasselbe, und jedes
+#                brauchte 2,0 bis 2,5 ms weniger (gemessen, ausserhalb des Spiels). Auf M1 und M2 lief es noch nie, darum bleibt es dort beim eigenen, bis jemand "Experimental faster MetalFX"
+#                einschaltet. Verliert ein M1 bis M4 einen Auftrag, in dem MetalFX steckt, geht die Bruecke bis zum Ende des Spiels auf den eigenen zurueck. Auf einem M5 ab 20 GPU-Kernen nimmt macOS
 #                eine andere Art Hochrechner, und mit der laesst es die Bruecke auch (mfx-kind.h). Fehlt der Schalter, entscheidet sie nach dem Chip, genau wie hier (mfx-direct.h)
 KARTE = {
     #                                        M1, M2   M3, M4   M5, M6
@@ -441,7 +443,7 @@ KARTE = {
     'WINMAC_M4_FSR4_BLAME':                 (None,    '1',     None),
     'WINMAC_ANISOTROPY':                    ('4',     '8',     '16'),
     'WINMAC_METAL_TARGET_EVICT':            ('count', 'count', '1'),
-    'WINMAC_METALFX_DIRECT':                ('0',     '0',     '1')}
+    'WINMAC_METALFX_DIRECT':                ('0',     '1',     '1')}
 
 
 # Eine Adresse fuer jedes Byte kostet Grafikspeicher: Mit allem, was ein M4 bekommt (auch dem Platz hinter kleinen Texturen), mussten auf einem M5 Pro 0,5 GB mehr bereitliegen, das

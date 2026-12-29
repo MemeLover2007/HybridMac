@@ -180,10 +180,10 @@ OPTIONEN = (
            "the game uses its own upscaler.",
            (Beleg('WINMAC_FSR4', BRUECKE, 'static int fsr4_requested'),
             Beleg('WINMAC_FIDELITYFX_METALFX', 'crates/winmac-hle/src/modules/fidelityfx.rs', 'WINMAC_FIDELITYFX_METALFX'))),
-    # Auf M1 bis M4 lief es noch nie, darum ist es dort aus, bis jemand es einschaltet. Ab dem M5 entscheidet der Chip (umgebung.py, KARTE), und den Schalter gibt es nicht
+    # Auf M1 und M2 lief es noch nie, darum ist es dort aus, bis jemand es einschaltet. Ab dem M3 entscheidet der Chip (umgebung.py, KARTE), und den Schalter gibt es nicht
     Option('metalfx_direct', 'Experimental faster MetalFX', 'picture', AN_AUS,
            'Only while FSR 4 is off. MetalFX then works inside each frame and not beside it, so the graphics chip waits less. On my M5 Pro that gave about 5 % more frames per '
-           'second and the same picture (measured). On an M1 to M4 nobody has tried it yet. If the graphics chip drops out or stands still with it, it turns itself off until the game ends.',
+           'second and the same picture (measured). On an M1 or M2 nobody has tried it yet. If the graphics chip drops out or stands still with it, it turns itself off until the game ends.',
            (Beleg('WINMAC_METALFX_DIRECT', 'tools/metal/bridge/mfx-direct.h', 'getenv("WINMAC_METALFX_DIRECT")'),)),
     Option('sharpness', 'Sharpness', 'picture', (Wert('game', "The game's choice"),),
            'Sharpening after upscaling, with FSR 4 and with MetalFX. Any value above 0 adds a pass over the whole picture. MetalFX makes softer what moves, so that is sharpened '
@@ -358,12 +358,12 @@ def marke(name, wert, wahl, lage=None):
     return {TESTED: '', OLDER: 'older build', UNTESTED: 'untested'}[s]
 
 
-NUR_AUF = {'m5_shaders': (1009,), 'metalfx_direct': (1007, 1008, 1009)}
+NUR_AUF = {'m5_shaders': (1009,), 'metalfx_direct': (1007, 1008)}
 
 
 def gibt_es(id, familie):
     """Gibt es diese Option auf einem Chip dieser GPU-Familie ueberhaupt? "M3/M4 Experimental Shader Speedup" nur auf M3 und M4 (Apple9): Ein M5 laeuft immer so, und fuer M1
-    und M2 spricht nichts dafuer. "Experimental faster MetalFX" nur auf M1 bis M4: Ein M5 macht es von selbst, wo macOS ihn laesst."""
+    und M2 spricht nichts dafuer. "Experimental faster MetalFX" nur auf M1 und M2: Ab dem M3 macht es der Chip von selbst, wo macOS ihn laesst."""
     return id not in NUR_AUF or familie in NUR_AUF[id]
 
 
@@ -675,7 +675,7 @@ def stand(name, wert, wahl, lage=None):
                           'My test drives used FSR 4.' if ohne else 'I nearly always play with FSR 4. MetalFX ran for a few minutes here, and players use it on M1 to M4.')
     if (name, wert) == ('metalfx_direct', 'on'):
         return UNTESTED, ('It does nothing here: the game uses its own upscaler, not MetalFX.' if ohne else
-                          'Nobody has played with it on an M1 to M4 yet. Please send me the log after a longer session, whether it helped or not.')
+                          'Nobody has played with it on an M1 or M2 yet. Please send me the log after a longer session, whether it helped or not.')
     if name == 'sharpness' and wert != 'game' and ohne:
         return UNTESTED, "It does nothing here: it sharpens after FSR 4 and MetalFX, and the game uses its own upscaler."
     if name == 'sharpness' and wert != 'game':

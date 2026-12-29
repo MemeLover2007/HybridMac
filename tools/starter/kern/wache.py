@@ -124,7 +124,7 @@ def merken(orte, lauf, grund, allen=True):
 
 def experimente(run):
     """Welche der Optionen, die es nur auf manchen Chips gibt (optionen.NUR_AUF), in diesem Lauf an waren und etwas taten, nach dem, was das Spiel bekam: {Option: Titel}.
-    Die 0 nennt umgebung.py nur mit der ersten. Die 1 der zweiten hat ein M5 von selbst, und mit FSR 4 rechnet MetalFX nicht."""
+    Die 0 nennt umgebung.py nur mit der ersten. Die 1 der zweiten hat jeder ab dem M3 von selbst, und mit FSR 4 rechnet MetalFX nicht."""
     try:
         e = json.loads((run/'env.json').read_text(encoding='utf-8'))
         an = dict(m5_shaders=e.get('WINMAC_METAL_BOUNDS') == '0',
@@ -138,7 +138,7 @@ def zurueck(orte, run):
     """Lief das Spiel hier mit "M3/M4 Experimental Shader Speedup" oder "Experimental faster MetalFX"? Dann wird es ausgeschaltet, und zurück kommt der Satz dazu, zum
     Anhängen. '' = nein. Einmal je Lauf: Wer es danach wieder einschaltet, will es so. Gefragt wird nur nach einem Hänger bald nach dem Start (FRUEH), nach einem, der einen
     Neustart des Macs braucht, und wenn der ganze Mac ausging. Ein Aussetzer, den das Spiel übersteht, und ein Hänger nach längerem Spiel ändern nichts: Auf einem M4 Max
-    gab es beides genauso oft ohne die erste, und die zweite schaltet die Brücke nach mehreren Aussetzern selbst ab."""
+    gab es beides genauso oft ohne die erste, und die zweite schaltet die Brücke schon nach dem ersten Aussetzer damit selbst ab."""
     erledigt, an = run/'m5_aus', experimente(run)
     if erledigt.exists() or not an:
         return ''

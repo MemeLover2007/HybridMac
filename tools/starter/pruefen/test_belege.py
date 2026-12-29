@@ -319,7 +319,8 @@ class Texte(unittest.TestCase):
     def test_jeder_genannte_knopf_heisst_so(self):
         """Was jemand anklicken soll, steht genau so im Fenster oder gehoert zu macOS. Und Start.command fragt nicht, was es tun soll"""
         fenster = [z for z in lesen('tools/starter/app', endung='.swift').splitlines() if re.search(r'\b(?:Button|GuideButton|Menu|Link)\(', z)]
-        knoepfe = {n for z in fenster for n in re.findall(r'"([^"\\]+)"', z)} | set(re.findall(r"title='([^']+)'", lesen('tools/starter/kern', endung='lage.py')))
+        knoepfe = {n for z in fenster for n in re.findall(r'"([^"\\]+)"', z)} | set(re.findall(r"title='([^']+)'", lesen('tools/starter/kern', endung='lage.py'))) | \
+            set(re.findall(r"\bknopf\('\w+', '([^']+)'", lesen('tools/starter/kern', endung='popups.py')))           # auch die Knoepfe der kleinen Fenster davor
         self.assertLessEqual({'Run Setup', 'Make native', 'Start game', 'Choose game…', 'Private folder…', 'Choose FSR 4 folder…'}, knoepfe)
         macos = {'Done', 'Open Anyway', 'Install', 'Agree'}
         falsch, gut = [], 0

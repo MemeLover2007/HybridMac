@@ -1732,8 +1732,8 @@ class Ablauf(unittest.TestCase):
         self.um('1')
         self.assertEqual(self.pflicht(werkstatt.PFLICHT_M5_WEG+' It takes about '), (True, ''))
         self.assertTrue(self.stand()['warum'].endswith(' on this Mac.'))
-        self.bau('k2')
-        self.assertEqual(self.pflicht(' changed. Before you play, this Mac has to make its shaders again.'), (True, ''))
+        self.bau('k2')          # diesen Schalter stellt auf einem M5 nur "trial checks", darum heisst es dort so
+        self.assertEqual(self.pflicht(('You started or ended a trial ("./Start.command trial").' if self.g['familie'] >= 1010 else ' changed.')+' Before you play, this Mac has to make its shaders again.'), (True, ''))
 
     # ---- der Platz, den es dafuer braucht ---------------------------------------------------------------------------
     def braucht(self):

@@ -1,7 +1,8 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-3.0-or-later
 # MetalFX inside the picture's own order (WINMAC_METALFX_DIRECT, tools/metal/bridge/mfx-direct.h): when, which kind of scaler is made, and that the bridge closes its encoders, hands it
-# the fence and keeps none of the title's pictures for good. The bridge's own lines run here with names in place of Metal. No graphics chip is asked for anything; mfx-direct-chip.sh does that.
+# the fence and keeps none of the title's pictures for good, and what an error of the GPU does. The bridge's own lines run here with names in place of Metal. No graphics chip is asked for anything;
+# mfx-direct-chip.sh does that.
 set -eu
 cd "$(dirname "$0")/../../.."
 check=$(mktemp "${TMPDIR:-/tmp}/winmac-mfx-direct.XXXXXX")
@@ -10,11 +11,15 @@ trap 'rm -f "$check" "$lines"' EXIT
 {
     cat <<'C'
 #include <assert.h>
+#include <stdatomic.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+static char wrote[512];                          // what the log says
+#define fprintf(to, ...) snprintf(wrote, sizeof wrote, __VA_ARGS__)
 #include "tools/metal/bridge/mfx-direct.h"
+#undef fprintf
 typedef uint64_t u64;
 static char said[4096];
 static void say(const char *what) { strcat(strcat(said, what), " "); }
@@ -32,7 +37,7 @@ static void m4_ensure_resident(const char *what) { char s[64]; snprintf(s, sizeo
 static int m4_prof_stamp(int slot, int cb) { (void)slot; (void)cb; say("time"); return 0; }
 static void m4_prof_record(int slot, int kind, int from, int to, u64 w, u64 h, int n, u64 name) { assert(kind == 4 && n == 1 && name == MFX_DIRECT_PASS && w == 1920 && h == 1080); (void)slot; (void)from; (void)to; say("noted"); }
 static void mfx_direct_encode(const char *scaler, int cb, const char *fence) { assert(cb == 5); say(scaler); say(fence); }
-static int mfx_in;                               // the command buffer the scaler is in, by its number
+static int cb_had_fsr4;                          // which upscaler the open command buffer holds
 static const char *behind(int encoded_fsr4, u64 flags, int so_offen, int auto_exp, const char *exp_r16, int use_reactive, int tbdr_ov)
 {
     const char *const color_view = "color", *const deep = "deep", *const motion_tex = "motion", *const out_tex = "out", *const reactive_tex = "reactive", *const mfx_temporal = "scaler", *const m4_fence = "fence";
@@ -54,7 +59,7 @@ C
 C
     sed -n '/^#define NQ_TEILEN() do {/,/^        } while (0)$/p' tools/macos/metal-bridge.sh
     cat <<'C'
-static const char *cut(int m4_cb, uint32_t passes, int cb_had_fsr4)
+static const char *cut(uint32_t passes)
 {
     struct { uint32_t n_render, n_comp_enc; } bb = { 0, passes };
     int m4_r_comp_synced = 1, nq_z_teil = 0;
@@ -63,10 +68,9 @@ static const char *cut(int m4_cb, uint32_t passes, int cb_had_fsr4)
     assert(!said[0] || (nq_z_teil == 1 && !m4_r_comp_synced));
     return said;
 }
-// The submission is refused and its open command buffer `m4_cb` thrown away: does the scaler's next picture begin without a past?
-static int erh_mfx_anew;
-#define atomic_store(to, v) (*(to) = (v))
-static int thrown(int m4_cb)
+// The submission is refused and its open command buffer thrown away: does the scaler's next picture begin without a past?
+static _Atomic int erh_mfx_anew;
+static int thrown(void)
 {
     erh_mfx_anew = 0;
 C
@@ -74,17 +78,32 @@ C
     cat <<'C'
     return erh_mfx_anew;
 }
+// An order with this upscaler in it had an error: who is told? `again`: WINMAC_M4_ERHOLUNG is on.
+#define WINMAC_HAVE_FSR4
+#define ERH_FSR4_ERRORS 3
+static _Atomic int fsr4_failed;
+static int again;
+static u64 clock_ns;
+static int erh_on(void) { return again; }
+static u64 now_ns(void) { return clock_ns; }
+static void erh_failed(u64 submission, int with_fsr4) { assert(submission == 77); say(with_fsr4 ? "error-fsr4" : "error"); }
+static void ended_badly(int had_fsr4)
+{
+    const u64 teil_von = 77;
+C
+    sed -n '/^            if (erh_on()) erh_failed(/,/^            if (had_fsr4 == 2) /p' tools/macos/metal-bridge.sh
+    cat <<'C'
+}
 // Which kind is made. `gives_new`: the class of what macOS gives for Metal 4 (0: nothing), `gives_old`: whether it gives one of the older kind.
 static const char *gives_new, *mfx_direct_other;
 static int gives_old, refused_before, mfx_direct_compiler, mfx_direct_refused;
-static char wrote[512];                          // what the log says
 #define nil 0
 #define fprintf(to, ...) snprintf(wrote, sizeof wrote, __VA_ARGS__)
 static const char *newer(void) { assert(mfx_direct_compiler); return gives_new; }
 static const char *older(void) { return gives_old ? "old" : 0; }
 C
     # from the header: what it takes of that, and what it says when it takes none
-    sed -n '/^static id<MTLFXTemporalScaler> mfx_direct_make(/,/^}/p; /^static void mfx_direct_refuse(void)$/,/^}/p' tools/metal/bridge/mfx-direct.h | sed -e 's/id<MTLFXTemporalScaler>/const char */g' -e 's/MTLFXTemporalScalerDescriptor \*md/int md/' \
+    sed -n '/^static int mfx_direct_on(void)$/,/^}/p; /^static id<MTLFXTemporalScaler> mfx_direct_make(/,/^}/p; /^static void mfx_direct_refuse(void)$/,/^}/p' tools/metal/bridge/mfx-direct.h | sed -e 's/\[MTLFXTemporalScalerDescriptor supportsMetal4FX:device\]/1/' -e 's/id<MTLFXTemporalScaler>/const char */g' -e 's/MTLFXTemporalScalerDescriptor \*md/int md/' \
         -e 's/@available(macOS 26.0, \*)/1/' -e 's/\[device newCompilerWithDescriptor:.* error:NULL\]/1/' -e 's/\[md newTemporalScalerWithDevice:device compiler:mfx_direct_compiler\]/newer()/' \
         -e 's/object_getClassName(made)/made/g' -e 's/defined(__MAC_26_0)/1/'
     cat <<'C'
@@ -120,15 +139,38 @@ int main(void)
     SAME(behind(0, key, 0, 0, 0, 0, 0), "no-compute no-render time mark0 scaler fence time noted mark2 ");
     SAME(behind(0, 8, 0, 0, "light", 0, 0), "older ");
     SAME(behind(1, key, 0, 0, "light", 0, 0), "");                      // FSR 4 did it
-    SAME(cut(5, 0, 0), "cut reset ");                                   // the scaler is all the open command buffer holds: it stays on the main queue
-    SAME(cut(6, 0, 0), "");                                             // the next one is empty
-    SAME(cut(6, 1, 0), "cut reset ");
-    SAME(cut(6, 0, 1), "cut reset ");
-    assert(thrown(5) && !thrown(6));                                    // the picture that went with the buffer is missing in the scaler's past; what was handed over before is not
-    mfx_in = 0;
+    cb_had_fsr4 = 0;
+    behind(0, key, 0, 0, "light", 0, 0);
+    assert(cb_had_fsr4 == 2);
+    SAME(cut(0), "cut reset ");                                         // the scaler is all the open command buffer holds: it stays on the main queue
+    assert(thrown());                                                   // the picture that went with the buffer is missing in the scaler's past
+    cb_had_fsr4 = 0;                                                    // the next one is empty, as after every cut; what was handed over before is not missing
+    SAME(cut(0), "");
+    SAME(cut(1), "cut reset ");
+    assert(!thrown());
     behind(0, 8, 0, 0, "light", 0, 0);
-    SAME(cut(5, 0, 0), "");                                             // the older queue has it
-    assert(!thrown(5));
+    assert(!cb_had_fsr4);                                               // the older queue has it
+    cb_had_fsr4 = 1;
+    SAME(cut(0), "cut reset ");
+    assert(!thrown());
+    behind(1, key, 0, 0, "light", 0, 0);
+    assert(cb_had_fsr4 == 1);
+    // Errors of the GPU. Two are borne, and one more that comes two minutes after them; the third in a row is one too many, and nothing takes that back.
+    assert(mfx_direct_on());
+    again = 1;
+    #define FAILS(kind, at, told) do { said[0] = wrote[0] = 0; clock_ns = (at) * s; ended_badly(kind); SAME(said, told); } while (0)
+    FAILS(2, 1000, "error "); FAILS(2, 1001, "error "); FAILS(2, 1121, "error "); FAILS(2, 1240, "error ");
+    FAILS(0, 1241, "error "); FAILS(1, 1242, "error-fsr4 ");
+    assert(!wrote[0] && mfx_direct_on() && !fsr4_failed);
+    FAILS(2, 1243, "error ");
+    assert(strstr(wrote, "off until the game ends") && !mfx_direct_on() && strstr(wrote, "an order of its own") && !fsr4_failed);
+    FAILS(2, 1244, "error "); assert(!wrote[0]);
+    FAILS(2, 9999, "error "); assert(!wrote[0] && !mfx_direct_on());
+    // Without WINMAC_M4_ERHOLUNG the first is one too many, and each upscaler answers for its own.
+    again = 0; mfx_direct_given_up = 0;
+    FAILS(0, 20000, ""); FAILS(1, 20000, ""); assert(fsr4_failed && !wrote[0] && mfx_direct_on());
+    fsr4_failed = 0;
+    FAILS(2, 20000, ""); assert(!fsr4_failed && wrote[0] && !mfx_direct_on());
     struct mfx_temporal_key k;
     const char *const v4 = "_M4FXTemporalScalingEffectV4", *const bbr = "_M4FXTemporalScalingEffectBBR", *const next = "_M4FXTemporalScalingEffectV5";      // two of macOS 27, and one nobody knows
     #define TOLD(word) (mfx_direct_refused && strstr(wrote, word))

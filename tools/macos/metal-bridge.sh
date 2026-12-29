@@ -15302,10 +15302,11 @@ static void m4_commit_cb(id<MTL4CommandAllocator> al, id<MTL4CommandBuffer> cb, 
             if (hf_weiter()) mk_lost(teil_von);
             if (hf_bau && hf_weiter() && !atomic_exchange(&hf_ohne_strahlen, 1))
                 fprintf(stderr, "winmac_metal: WEITER: rays hit nothing from now on, until the game is started again: submission %llu was lost, and it built ray tracing structures\n", teil_von);
-            if (erh_on()) erh_failed(teil_von, had_fsr4);
+            if (erh_on()) erh_failed(teil_von, had_fsr4 == 1);
 #ifdef WINMAC_HAVE_FSR4
-            else if (had_fsr4) atomic_store(&fsr4_failed, 1);
+            else if (had_fsr4 == 1) atomic_store(&fsr4_failed, 1);
 #endif
+            if (had_fsr4 == 2) mfx_direct_failed(erh_on() ? ERH_FSR4_ERRORS : 1, now_ns());
             if (error_word) atomic_fetch_add(error_word, 1);
             static _Atomic u64 m4_err_said;
             if (is_err && atomic_fetch_add(&m4_err_said, 1) < 10) {
@@ -15747,8 +15748,7 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
         int cur_has_raster = 0, cur_has_blend = 0, cur_has_sref = 0;
         int cur_has_vp = 0, cur_vp_n = 0, cur_has_sc = 0, cur_sc_n = 0;
         u64 cur_vp_words[48] = {0}, cur_sc_words[32] = {0};
-        int cb_had_fsr4 = 0;
-        __unsafe_unretained id<MTL4CommandBuffer> mfx_in = nil;         // the command buffer MetalFX's scaler went into (mfx-direct.h). Its passes are its own, bb does not count them
+        int cb_had_fsr4 = 0;                                            // the open command buffer holds an upscaler, whose passes bb does not count: 1 FSR 4, 2 MetalFX's (mfx-direct.h)
         u64 pass_w = 0, pass_h = 0;
         u64 cur_pass_o[52] = {0};
         int cur_pass_valid = 0, m4_deferred_bar = 0;
@@ -16234,7 +16234,7 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
         } while (0)
         // Cuts the main queue here, if its open command buffer holds anything.
 #define NQ_TEILEN() do { \
-            if (bb.n_render || bb.n_comp_enc || cb_had_fsr4 || mfx_in == m4_cb) { \
+            if (bb.n_render || bb.n_comp_enc || cb_had_fsr4) { \
                 NQ_ENDE(0); \
                 m4_r_comp_synced = 0; M4_TBDR_RESET(); \
                 nq_z_teil++; \
@@ -17405,7 +17405,7 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
                                 const int from = m4_prof_stamp(prof_slot, m4_cb);
                                 FM(fm_set, (struct fm_mark){ .behind = (uint16_t)pl_open.all });
                                 mfx_direct_encode(mfx_temporal, m4_cb, m4_fence);
-                                mfx_in = m4_cb;
+                                cb_had_fsr4 = 2;
                                 const int to = m4_prof_stamp(prof_slot, m4_cb);
                                 m4_prof_record(prof_slot, 4, from, to, out_w, out_h, 1, MFX_DIRECT_PASS);
                                 FM(fm_set, (struct fm_mark){ .behind = (uint16_t)pl_open.all, .scaled = 2 });
@@ -19744,7 +19744,7 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
             if (nb_l.an) { nb.offen = 1; nb.voll = 1; }
             if (aw_art()) kt_d.antwort = 7;                             // the waits in the buffer thrown away here never happen
             hg_rays = 0;                                                // nor do its programs run: the next order is not one with rays for them (WINMAC_M4_TURNS=2)
-            if (mfx_in == m4_cb) atomic_store(&erh_mfx_anew, 1);        // nor does MetalFX's scaler: it would go on from a picture that is missing, so its next one begins without a past
+            if (cb_had_fsr4 == 2) atomic_store(&erh_mfx_anew, 1);       // nor does MetalFX's scaler: it would go on from a picture that is missing, so its next one begins without a past
             if (rt_scratch_standalone && rt_scratch) {
                 m4_defer_unresident_rt(rt_scratch);
                 if (atomic_load_explicit(&cb_inflight, memory_order_seq_cst) == 0) {

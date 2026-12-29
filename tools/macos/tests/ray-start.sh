@@ -160,7 +160,8 @@ static int thrown_away(int cut)
     const u64 last_serial = 8;
     const int scratch_slot = 1, tlab_slot = 0;
     NSMutableArray *cb_retain = [NSMutableArray arrayWithObject:[NSObject new]];
-    Commands *const m4_cb = [Commands new], *const mfx_in = cut ? nil : m4_cb;       // MetalFX's scaler is in it, or in the part that was handed over: only the first is missing in its past
+    Commands *const m4_cb = [Commands new];
+    const int cb_had_fsr4 = cut ? 0 : 2;                // MetalFX's scaler is in it, or in the part that was handed over: only the first is missing in its past
     _Atomic int erh_mfx_anew = 0;
     pthread_mutex_lock(&submit_lock);
 #define return assert(erh_mfx_anew == !cut); assert(serial_slot == (cut ? 9 : 0) && m4_scratch_serial[1] == (cut ? 9 : 3) && m4_scratch_serial[0] == 3 && m4_tlab_serial[0] == (cut ? 9 : 3) && og_refused.count == cut); return
@@ -655,7 +656,6 @@ static void run(const char *s, const unsigned *ways)
         struct bb bb = { 0 };
         MTLStages m4_c_dirty = 0, m4_c_used = 0, va_ohne = 0;
         int prof_slot = -1, prof_mode = 0, cb_had_fsr4 = 0, ok = 1, m4_r_comp_synced = 0, so_offen = 0, so_fi = 0, m4_c_bar_pending = 0, m4_ind_bar = 0;
-        const id mfx_in = nil;                          // MetalFX's scaler is in none of them
         int va_c = 0, va_r = 0, va_nb = 0, va_vor = 0, m4_as_seen_n = 0, m4_as_read_n = 0, m4_rt_sz_n = 0, m4_as_blas_dirty = 0, m4_as_tlas_dirty = 0, m4_as_tlas_src_n = 0, m4_bw_n = 0, m4_br_n = 0;
         u64 m4_bw_bloom = 0, m4_br_bloom = 0, so_bis = 0, kind = 0, at = 0;
         int m4_rtp_wn = 0, m4_rtp_rn = 0, m4_uav_wn = 0, cur_uav_clr_mode = 0, m4_c_wave_kind = 0;

@@ -26,6 +26,18 @@ static int mfx_direct_now(const struct mfx_direct *d, int can, uint64_t now)
 {
     return d->asked && can && (!d->beat || (now - d->from) / 1000000000ull / (uint64_t)d->beat % 2 == 0);
 }
+// An order with the scaler in it had an error, whoever made it. At first the scaler only begins without a past (erh_failed). At the third such error, each less than two minutes after the one before, it is an
+// order of its own again until the game ends, as FSR 4 is given up then: on a Mac where this kind failed every picture would be lost, and soon the game, although the older kind works there.
+// `most`: 3, or 1 without WINMAC_M4_ERHOLUNG. Called on whatever thread macOS reports the order.
+static _Atomic int mfx_direct_errors, mfx_direct_given_up;
+static _Atomic uint64_t mfx_direct_error_at;
+static void mfx_direct_failed(int most, uint64_t now)
+{
+    if (now - atomic_exchange(&mfx_direct_error_at, now) >= 120000000000ull) atomic_store(&mfx_direct_errors, 0);
+    const int n = atomic_fetch_add(&mfx_direct_errors, 1) + 1;
+    if (n >= most && !atomic_exchange(&mfx_direct_given_up, 1))
+        fprintf(stderr, "winmac_metal: WINMAC_METALFX_DIRECT: off until the game ends, the GPU had an error with the upscaler inside the picture's own order (%d)\n", n);
+}
 
 #ifdef __OBJC__
 // Below: under submit_lock.
@@ -45,7 +57,7 @@ static int mfx_direct_on(void)
         if (@available(macOS 26.0, *)) can = [MTLFXTemporalScalerDescriptor supportsMetal4FX:device] ? 1 : 0;
 #endif
     }
-    const int on = mfx_direct_now(&d, can && !mfx_direct_refused, now_ns());
+    const int on = mfx_direct_now(&d, can && !mfx_direct_refused && !atomic_load(&mfx_direct_given_up), now_ns());
     if (on != was) fprintf(stderr, "winmac_metal: WINMAC_METALFX_DIRECT: from here on MetalFX's upscaler works %s\n", on ? "inside the picture's own order" : "as an order of its own, on the older queue");
     was = on;
     return on;

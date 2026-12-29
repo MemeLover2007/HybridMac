@@ -48,11 +48,15 @@ struct Moves {
     rises: f64,
     /// So many seconds after the hand it stands still, however quick that was: this, and a poll.
     latest: f64,
+    /// A hand that turns round does not want what is still to come of the way there. That holds where only a hand quicker than
+    /// the title leaves much of its way open. Where the title is slow to get going every hand does, and one that goes back a
+    /// little, to correct itself, would lose what it had aimed at: there the way back only counts against the rest.
+    forgets: bool,
 }
 
 /// The title's camera, in degrees to the side.
 #[cfg(any(windows, test))]
-const CAMERA: Moves = Moves { at: &[(0.22, 0.0), (1.0, 140.0)], bend: 3, rises: 900.0, latest: 0.24 };
+const CAMERA: Moves = Moves { at: &[(0.22, 0.0), (1.0, 140.0)], bend: 3, rises: 900.0, latest: 0.24, forgets: true };
 /// The same while the player aims with a weapon.
 #[cfg(any(windows, test))]
 const AIM: Moves = Moves {
@@ -60,10 +64,11 @@ const AIM: Moves = Moves {
     bend: 2,
     rises: 200.0,
     latest: 0.3,
+    forgets: false,
 };
 /// The title's map under its crosshair, in widths of the picture. It is slow, so the rest of a quick hand has longer.
 #[cfg(any(windows, test))]
-const MAP: Moves = Moves { at: &[(0.206, 0.0), (1.0, 0.465)], bend: 1, rises: 1.75, latest: 0.5 };
+const MAP: Moves = Moves { at: &[(0.206, 0.0), (1.0, 0.465)], bend: 1, rises: 1.75, latest: 0.5, forgets: false };
 /// On the map a point of the mouse is about a point of a Mac's screen, as for the pointer. Up and down the map lies back
 /// and goes by slower, by this share.
 #[cfg(any(windows, test))]
@@ -264,11 +269,10 @@ impl Turn {
         let took = self.last.map_or(8_000, |last| now.saturating_sub(last)).clamp(1_000, MouseSpeed::LONGEST);
         self.last = Some(now);
         let motion = motion.map(|d| if d.is_finite() { d } else { 0.0 });
-        // A hand that turns round does not want what is still to come of the way there.
         for ((open, back), moved) in self.open.iter_mut().zip(&mut self.back).zip(motion) {
             if *open * moved < 0.0 {
                 *back += moved.abs();
-                if *back > TREMBLE {
+                if *back > TREMBLE && moves.forgets {
                     (*open, *back) = (0.0, 0.0);
                 }
             } else if moved != 0.0 {
@@ -667,6 +671,31 @@ mod tests {
         // Up and down is another matter than to the side.
         let aside = sticks(quick().chain(std::iter::repeat_n([0.0, 5.0], 10)))[45];
         assert!(aside.0 > 0.3 && aside.1 < 0.0, "{aside:?}");
+    }
+
+    /// With a weapon and on the map the title is slow to get going, so there is something open after every quick step of the
+    /// hand. Who corrects a flick by a little, or goes back all the way, arrives where the hand is.
+    #[test]
+    fn a_flick_that_is_corrected_arrives_where_the_hand_is() {
+        for fps in [15.0, 30.0, 60.0] {
+            for weapon in [true, false] {
+                let title = |seed| if weapon { Title::new(fps, 0.15, seed).with_a_weapon() } else { Title::new(fps, 0.15, seed).with_the_map() };
+                let point = if weapon { 0.075 } else { 1.0 / 1800.0 };
+                for (there, back) in [([1_000.0, 0.0], [-200.0, 0.0]), ([1_000.0, 0.0], [-1_000.0, 0.0]), ([-500.0, 0.0], [100.0, 0.0]), ([0.0, 300.0], [0.0, -60.0])] {
+                    let mut off = [0.0; 2];
+                    for seed in 0..24 {
+                        let mut title = title(seed);
+                        title.goes([0.0; 2], 0.2).goes(there, 0.2).goes(back, 0.2);
+                        let stops = title.now;
+                        title.goes([0.0; 2], 0.8);
+                        assert!(title.out - stops <= (title.moves.latest * 1e6) as u64 + 10_000, "{}", title.out - stops);
+                        (0..2).for_each(|i| off[i] += (title.turned[i] / point - title.given[i]) / 24.0);
+                    }
+                    let way = there[0].hypot(there[1]) * 0.2;
+                    assert!(off[0].hypot(off[1]) < 0.15 * way, "{there:?}, {back:?} at {fps} fps, weapon {weapon}: {off:?} points off");
+                }
+            }
+        }
     }
 
     #[test]

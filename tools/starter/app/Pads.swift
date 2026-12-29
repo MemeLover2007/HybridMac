@@ -156,7 +156,7 @@ struct PadPart: Sendable {
     var word: Word?
     var isFace = false                      // the first shape of a button is what lights up
     var isOnFace = false                    // and this is a sign on it. Some have theirs beside them
-    var seen = CGRect.zero                  // where it is. Of a trigger only what sticks out above the bumper
+    var seen = CGRect.zero                  // the box around what can be seen of it
     var isLower = false                     // the lower, darker face of a trigger or a bumper. It fills up together with the whole
     var levels: [CGFloat] = []              // of a trigger: how high it is lit when it is pulled 0, 1, 2 … twentieths
     var open: Path?                         // of a trigger or a bumper: the part of it that nothing in front covers
@@ -204,14 +204,11 @@ struct PadArt: Sendable {
                 (parts[i].isFace, parts[i].seen) = (true, box)
             }
         }
-        for (trigger, bumper) in [(PadButton.l2, PadButton.l1), (.r2, .r1)] {
-            guard let i = faces[trigger], let j = faces[bumper] else { continue }
-            parts[i].seen.size.height = max(8, min(parts[i].seen.height, parts[j].seen.minY + 6 - parts[i].seen.minY))
-        }
         for button in [PadButton.l1, .r1, .l2, .r2] {
             guard let i = faces[button] else { continue }
-            for j in parts.indices where j != i && parts[j].button == button && parts[j].fill != nil && parts[j].word == nil { (parts[j].isLower, parts[j].seen) = (true, parts[i].seen) }
-            parts[i].open = parts[(i + 1)...].reduce(parts[i].path) { left, part in part.fill == nil || part.button == button || !part.path.boundingRect.intersects(parts[i].seen) ? left : left.subtracting(part.path) }
+            for j in parts.indices where j != i && parts[j].button == button && parts[j].fill != nil && parts[j].word == nil { parts[j].isLower = true }
+            let open = parts[(i + 1)...].reduce(parts[i].path) { left, part in part.fill == nil || part.button == button || !part.path.boundingRect.intersects(parts[i].seen) ? left : left.subtracting(part.path) }
+            (parts[i].open, parts[i].seen) = (open, open.boundingRect)
         }
         for button in [PadButton.l2, .r2] {                                                     // pulled by a third, a third of what can be seen of it is lit
             guard let i = faces[button], let open = parts[i].open else { continue }

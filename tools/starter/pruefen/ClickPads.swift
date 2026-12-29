@@ -85,6 +85,7 @@ extension Click {
                 let covered = points.filter { point in PadArt[kind].parts[(i + 1)...].contains { $0.fill != nil && $0.button != button && $0.path.contains(point) } }
                 let others = [PadButton.l1, .r1, .l2, .r2].filter { $0 != button }.compactMap { PadArt[kind].area($0) }
                 check("\(kind.name): a click on \(kind.label(button)) hits nothing else", points.count { point in others.contains { $0.contains(point) } } * 50 < points.count)
+                check("\(kind.name): \(kind.label(button)) is looked for where it can be seen", PadArt[kind].face(button)!.seen == box)
                 check("\(kind.name): the ring around \(kind.label(button)) stays on it", points.count > 60 && covered.count * 50 < points.count && open.contains(at[button]!))
             }
         }

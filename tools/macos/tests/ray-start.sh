@@ -365,7 +365,11 @@ int main(int count, char **word)
         }
         if (count > 1 && !strcmp(word[1], "ways")) {
             submission(1, 0, 0);
-            assert(tr_n == 3 && tr_ways[0].bits == 0 && tr_ways[1].bits == (TR_OPTION | TR_START | 5) && tr_ways[2].bits == (TR_START | TR_NO_CHAIN | 1));
+            assert(tr_n == 4 && tr_ways[0].bits == 0 && tr_ways[1].bits == (TR_OPTION | TR_START | 5) && tr_ways[2].bits == (TR_START | TR_NO_CHAIN | 1) && tr_ways[3].bits == (TR_START | 6));
+            // what the encoder gets of each: "asis" is what the environment says, and no number loses anything on the way
+            const unsigned starts[4] = { (unsigned)atoi(getenv("WINMAC_M4_RAY_START")), 5, 1, 6 };
+            u64 n = 1;
+            for (int way = 0; way < 4; way++) { n = until(n, way, 0); assert((tr_begin(++n) & RS_BITS) == starts[way]); }
             printf("ok: %s\n", getenv("WINMAC_M4_TRIAL"));
             return 0;
         }
@@ -442,7 +446,7 @@ WINMAC_M4_RAY_START=1 "$tmp/check"
 "$tmp/check" asks 0
 WINMAC_M4_TURNS=1 "$tmp/check" asks 0
 WINMAC_M4_TURNS=2 "$tmp/check" asks 1
-WINMAC_M4_RAY_START=5 "$tmp/check" asks 1
+for start in 5 6; do WINMAC_M4_RAY_START=$start "$tmp/check" asks 1; done
 WINMAC_M4_TRIAL=30:asis,calm "$tmp/check" asks 1
 # The bridge starts a program of the title's at two places, one with a size of its own (o[0]) and one that reads it from memory (o[8]). M4_RAY_START is right ahead of both.
 for at in 0 8; do
@@ -455,7 +459,7 @@ for at in 0 8; do
 done
 [ "$(grep -c 'ce4 setComputePipelineState:OBJ(o\[' "$bridge")" = 2 ] || { echo "the title's programs start at another place too: does it have M4_RAY_START?"; exit 1; }
 WINMAC_M4_TRIAL=2:asis,start1,nooption "$tmp/check" trial
-WINMAC_M4_TRIAL=2:asis,option+start5,start1+nochain "$tmp/check" ways
+for start in 0 5 6; do WINMAC_M4_RAY_START=$start WINMAC_M4_TRIAL=2:asis,option+start5,start1+nochain,start6 "$tmp/check" ways; done
 WINMAC_M4_TRIAL=30:asis,calm WINMAC_M4_TRIAL_OUT=0 "$tmp/check" count
 WINMAC_M4_TRIAL=31:asis,calm "$tmp/check" end
 sum=onequeue+cut+strict+nochain+nobatch+nolazy+rebuild

@@ -35,6 +35,7 @@ use std::sync::{Mutex, OnceLock};
 use std::time::Instant;
 
 use winmac_game::prompts::{ASKS, Button, Control, Family, Hands, Icons, Live, describe, fixed, is_icon_movie, length, live};
+use winmac_hle::modules::gameinput::{self, LastUsed, PadKind, PadPrompts};
 
 /// The longest movie looked at (`length` has the same limit) and the shortest head of one.
 const LONGEST: usize = 1 << 20;
@@ -137,12 +138,29 @@ struct Input {
 
 /// Goes up or changes whenever [`input`] may say something else. A few loads.
 fn edition() -> u64 {
-    0
+    u64::from(gameinput::prompt_keys_edition()) | u64::from(gameinput::pad_prompts_edition()) << 32
 }
 
 fn input() -> Input {
-    let keys = winmac_hle::modules::gameinput::prompt_keys().into_iter();
-    Input { keys: keys.filter_map(|(word, key)| Some((Control::from_word(word)?, key))).collect(), ..Input::default() }
+    let keys = gameinput::prompt_keys().into_iter();
+    Input { keys: keys.filter_map(|(word, key)| Some((Control::from_word(word)?, key))).collect(), ..with_pad(&gameinput::pad_prompts()) }
+}
+
+fn with_pad(now: &PadPrompts) -> Input {
+    let family = now.kind.map(|kind| match kind {
+        PadKind::DualSense | PadKind::DualShock4 => Family::PlayStation,
+        PadKind::Nintendo => Family::Nintendo,
+        PadKind::Xbox | PadKind::Other => Family::Xbox,
+    });
+    let buttons = now.buttons.iter().filter_map(|(word, button)| Some((Control::from_word(word)?, button.and_then(|b| Button::from_word(b.word())))));
+    let mut pad: BTreeMap<_, _> = buttons.collect();
+    // The touchpad's click is View too as it comes, and that is the picture there always was. That Create is named says that
+    // the touchpad does something else only where the player has moved something.
+    let home = pad.iter().all(|(&control, &button)| button.is_some_and(|button| button.home() == Some(control)));
+    if pad.get(&Control::View) == Some(&Some(Button::Create)) && (home || family != Some(Family::PlayStation)) {
+        pad.remove(&Control::View);
+    }
+    Input { family, pad, keyboard: now.used.map(|used| used == LastUsed::Keys), ..Input::default() }
 }
 
 impl Wish {
@@ -685,6 +703,7 @@ use winmac_game::prompts::movie;
 mod tests {
     use super::*;
     use winmac_game::prompts::{Look, redraw};
+    use winmac_hle::modules::gameinput::PadInput;
 
     fn plain(fill: u8, len: usize) -> Vec<u8> {
         let mut m = b"GFX\x0b".to_vec();
@@ -744,6 +763,42 @@ mod tests {
         let turns = Wish { turn: Some(5), ..wish(None, false) };
         let seen: Vec<_> = (0..25).step_by(5).map(|s| turns.hands(Input { keys: have.clone(), ..Input::default() }, s).unwrap()).collect();
         assert!(seen[0] == seen[4] && (0..4).all(|a| (0..a).all(|b| seen[a] != seen[b])));
+    }
+
+    /// Whoever has put nothing somewhere else sees the pictures there always were, whatever the controller is; and where something
+    /// has been put somewhere else, the button that counts.
+    #[test]
+    fn a_controller_as_it_comes_changes_nothing() {
+        let factory = PadPrompts::default();
+        assert_eq!(factory.buttons.map(|b| b.0), ["a", "b", "x", "y", "lb", "rb", "lt", "rt", "ls", "rs", "up", "down", "left", "right", "view", "menu"]);
+        let changed = |changes: &[(&str, &str)]| {
+            let mut now = factory.clone();
+            for (button, on) in changes {
+                let input = PadInput::ALL.into_iter().find(|i| i.word() == *on);
+                now.buttons.iter_mut().find(|b| b.0 == *button).unwrap().1 = input;
+            }
+            now
+        };
+        assert_eq!(PadInput::ALL.map(|i| Button::from_word(i.word())), Button::ALL.map(Some), "both sides have the same words");
+        let kinds = [None, Some(PadKind::DualSense), Some(PadKind::DualShock4), Some(PadKind::Xbox), Some(PadKind::Nintendo), Some(PadKind::Other)];
+        let families = [None, Some(Family::PlayStation), Some(Family::PlayStation), Some(Family::Xbox), Some(Family::Nintendo), Some(Family::Xbox)];
+        for (kind, family) in kinds.into_iter().zip(families) {
+            let input = with_pad(&PadPrompts { kind, ..factory.clone() });
+            assert_eq!((input.family, input.keyboard, input.pad.len()), (family, None, 15));
+            for style in [None, PLAYSTATION, Some(Style::Pad(Family::Nintendo))] {
+                let hands = wish(style, false).hands(with_pad(&PadPrompts { kind, ..factory.clone() }), 0).unwrap();
+                assert!(hands.as_it_comes(), "{kind:?} {style:?}");
+                assert_eq!(hands.is_the_title_s(), style.is_none());
+            }
+            let input = with_pad(&PadPrompts { kind, ..changed(&[("rt", "R1"), ("rb", "R2"), ("ls", "")]) });
+            let get = |control| input.pad.get(&control).copied();
+            assert_eq!((get(Control::Rt), get(Control::Rb), get(Control::Ls), get(Control::Lb)), (Some(Some(Button::R1)), Some(Some(Button::R2)), Some(None), Some(Some(Button::L1))));
+            // Now Create stands for itself, where there is a touchpad that could be meant.
+            assert_eq!(get(Control::View), (family == Some(Family::PlayStation)).then_some(Some(Button::Create)));
+        }
+        for (used, keyboard) in [(LastUsed::Pad, false), (LastUsed::Keys, true)] {
+            assert_eq!(with_pad(&PadPrompts { used: Some(used), ..factory.clone() }).keyboard, Some(keyboard));
+        }
     }
 
     #[test]

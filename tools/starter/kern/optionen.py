@@ -100,6 +100,7 @@ MAUS = dict(mouse_speed='WINMAC_MOUSE_SENS', mouse_updown='WINMAC_MOUSE_UPDOWN',
 WEICH = ('heat_haze', 'distance_blur', 'depth_of_field')        # was das Spiel in der Ferne weich zeichnet. "On" heisst: wie das Spiel
 GEZEICHNET = ('playstation', 'nintendo', 'keyboard')        # die Knopfsymbole, die HybridMac zeichnet (WINMAC_PROMPTS). Die von Xbox hat das Spiel selbst
 PAD, PADWAHL = 'crates/winmac-hle/src/modules/gameinput.rs', 'crates/winmac-hle/src/modules/gameinput_controller.rs'
+BLICK = 'crates/winmac-hle/src/modules/gameinput_look.rs'      # wie weit sich die Kamera mit der Maus dreht
 
 OPTIONEN = (
     Option('version', 'Version', 'game',
@@ -134,10 +135,10 @@ OPTIONEN = (
            (Beleg('WINMAC_MOUSE_SENS', PAD, 'std::env::var("WINMAC_MOUSE_SENS")'),), Regler(0.5, 3, 0.25, True)),
     Option('mouse_updown', 'Up and down', 'mouse', (),
            'How fast the camera goes up and down with the mouse, next to how fast it turns.',
-           (Beleg('', 'tools/starter/kern/optionen.py', "mouse_updown='WINMAC_MOUSE_UPDOWN'"),), Regler(0.5, 2, 0.05, True)),
+           (Beleg('WINMAC_MOUSE_UPDOWN', BLICK, 'share("WINMAC_MOUSE_UPDOWN"'),), Regler(0.5, 2, 0.05, True)),
     Option('mouse_aim', 'While aiming', 'mouse', (),
            'How fast the mouse is while you aim, next to how fast it is otherwise. Less makes it easier to hit.',
-           (Beleg('', 'tools/starter/kern/optionen.py', "mouse_aim='WINMAC_MOUSE_AIM'"),), Regler(0.25, 1.5, 0.05, True)),
+           (Beleg('WINMAC_MOUSE_AIM', BLICK, 'share("WINMAC_MOUSE_AIM"'),), Regler(0.25, 1.5, 0.05, True)),
     Option('input_guide', 'Button guide in the game', 'controls', AN_AUS,
            "A small strip in the game: which of your keys, or which sign on a DualSense, is which of the game's eight buttons. F9 hides or shows it.",
            (Beleg('WINMAC_INPUT_GUIDE', 'crates/winmac-hle/src/modules/gameinput_guide.rs', 'fn from_env'),)),

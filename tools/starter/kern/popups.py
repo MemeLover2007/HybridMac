@@ -12,7 +12,7 @@ from . import bericht, optionen as o, profile, protokoll, quelle, umstieg
 from .orte import dieses_update
 from .profile import NEUESTE
 
-KNOEPFE = 'WINMAC_HYBRID_BUTTONS'       # Ziele (`go`), die es im ersten Fenster nicht gab. Nur das Fenster, das fragt, weiss, ob es sie kennt (app/Core.swift)
+KNOEPFE = 'WINMAC_HYBRID_BUTTONS'       # Ziele (`go`), die es im ersten Fenster nicht gab, und "use": Den Knopf drueckt Return nicht. Nur das Fenster, das fragt, weiss, ob es sie kennt (app/Core.swift)
 
 NATIVE = 'native-'       # so beginnt die Kennung des einen Fensters, das nicht in alle() steht
 NEU, ALT = 'updated', 'old-window'       # die beiden aus wechsel.py. Auch sie stehen dort nicht. Den ersten Namen kennt die App (Popups.swift)
@@ -171,7 +171,8 @@ def bessere(lage, wunsch):
     if neu == alt and wunsch['fsr4'] == 'on':       # auf dem M5 ist es schon gewaehlt und gilt, sobald es da ist
         return None
     ziel, kennung = (dann, BESSER_FSR4) if neu == alt else (neu, BESSER+neu)
-    if (alt, ziel) not in NEUES or {kennung, BESSER+ziel} & {*bessere_beantwortet(lage.orte)} or neu == alt and 'amd' not in os.environ.get(KNOEPFE, '').split() or (
+    # Nach einem Update ist manchmal noch das alte Fenster offen. Dort drueckt Return jeden Hauptknopf, also auch den, der etwas umstellt: Dann wartet die Frage auf das neue
+    if (alt, ziel) not in NEUES or {kennung, BESSER+ziel} & {*bessere_beantwortet(lage.orte)} or ('amd' if neu == alt else 'use') not in os.environ.get(KNOEPFE, '').split() or (
             schon_gespielt(lage.orte, alt, ziel)):
         return None
     was, punkte_ = NEUES[alt, ziel]

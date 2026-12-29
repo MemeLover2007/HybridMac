@@ -274,7 +274,7 @@ class Redstone(unittest.TestCase):
                 self.assertEqual((self.ids(), self.dateien()), ([], []))
         self.assertEqual(self.ids(), ['redstone'])
         app = ''.join(p.read_text(encoding='utf-8') for p in (HIER.parent/'app').glob('*.swift'))
-        self.assertEqual((app.count('"%s": "amd share"' % popups.KNOEPFE), app.count('if button.go == "amd" { getAMD() }')), (1, 1))
+        self.assertEqual((app.count('"%s": "amd share use"' % popups.KNOEPFE), app.count('if button.go == "amd" { getAMD() }')), (1, 1))
 
     def test_wer_es_nicht_braucht(self):
         self.assertEqual(self.ids(lage=mac('Apple M5 Pro', 1010, self.d, da=False)), [])          # Setup ist nicht fertig
@@ -291,7 +291,7 @@ class LangeSitzung(tp.MitLauf):
     """Nach einer langen guten Sitzung fragt HybridMac einmal, ob jemand sie teilen moechte. Ohne einen Klick wird nichts verschickt, und auch danach erst vom Menschen selbst"""
     def setUp(self):
         super().setUp()
-        for p in (mock.patch.object(update, 'wartet', return_value=None), mock.patch.dict(os.environ, {popups.KNOEPFE: 'amd share'}), mock.patch.object(popups, 'dieses_update', lambda: '2026-12-30')):
+        for p in (mock.patch.object(update, 'wartet', return_value=None), mock.patch.dict(os.environ, {popups.KNOEPFE: 'amd share use'}), mock.patch.object(popups, 'dieses_update', lambda: '2026-12-30')):
             p.start()
             self.addCleanup(p.stop)
         self.lage = Lage(self.orte, dict(geraet=dict(chip='Apple M5 Pro', familie=1010), optionen={}))
@@ -401,7 +401,7 @@ class Bessere(tp.MitLauf):
 
     def setUp(self):
         super().setUp()
-        for p in (mock.patch.object(update, 'wartet', return_value=None), mock.patch.dict(os.environ, {popups.KNOEPFE: 'amd share'}), mock.patch.object(popups, 'dieses_update', lambda: '2026-12-30')):
+        for p in (mock.patch.object(update, 'wartet', return_value=None), mock.patch.dict(os.environ, {popups.KNOEPFE: 'amd share use'}), mock.patch.object(popups, 'dieses_update', lambda: '2026-12-30')):
             p.start()
             self.addCleanup(p.stop)
         d = self.orte.ordner/'nur-lokal'
@@ -500,6 +500,16 @@ class Bessere(tp.MitLauf):
             for fsr4 in (True, False):
                 self.assertFalse((self.orte.ordner/'auswahl.json').exists())
                 self.assertEqual(zustand(self.mac(*wer, fsr4=fsr4))['popups'], [], (wer, fsr4))
+
+    def test_das_fenster_von_vorher(self):
+        """Nach einem Update ist manchmal noch das alte offen, und dort drueckt Return auch "Use them". Dann wartet die Frage auf das neue Fenster, unbeantwortet"""
+        lage = self.mac('M4 Pro', 16, 24)
+        self.wahl('metalfx')
+        for kennt, ids in (('', []), ('amd', []), ('amd share', []), ('amd share use', ['better-light'])):
+            with mock.patch.dict(os.environ, {popups.KNOEPFE: kennt}):
+                self.assertEqual(([f['id'] for f in zustand(lage)['popups']], popups.bessere_gefragt(self.orte).exists()), (ids, False), kennt)
+        app = (HIER.parent/'app/Popups.swift').read_text(encoding='utf-8')
+        self.assertIn('.keyboardShortcut(!awake || button.go == "share" || button.id == "use" ? nil : ', app)
 
     def test_auch_der_andere_hinweis_bot_es_an(self):
         """Das Fenster mit AMD Redstone hat denselben Knopf. Wer dort geantwortet hat, wird nicht gleich noch einmal danach gefragt"""

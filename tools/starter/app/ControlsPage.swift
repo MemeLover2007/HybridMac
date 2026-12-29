@@ -41,10 +41,13 @@ struct ControlsCard: View {
             }
             Color.clear.frame(height: 0).onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
             if width > 0 {
-                switch controls.shown {
-                case .pad(let kind): if controls.status != nil { PadBoard(kind: kind, controls: controls, width: width) }
-                case .keys: KeysBoard(controls: controls, width: width)
+                Group {
+                    switch controls.shown {
+                    case .pad(let kind): if controls.status != nil { PadBoard(kind: kind, controls: controls, width: width) }
+                    case .keys: KeysBoard(controls: controls, width: width)
+                    }
                 }
+                .frame(minWidth: 0, maxWidth: .infinity)        // or it would hold the card as wide as it was, and a window made smaller would cut it off
             }
             if case .pad(let kind) = controls.shown, let status = controls.status {
                 let missing = controls.missing(kind)

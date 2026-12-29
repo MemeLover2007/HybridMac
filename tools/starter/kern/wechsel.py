@@ -83,7 +83,7 @@ def dauert(orte, zaehlen=True):
     """Zaehlt mit, wie oft das alte Fenster schon fragte, waehrend der Tausch ansteht. True: Er findet seinen Augenblick nicht, also sagt es selbst, was hilft. Wer nach einem Update
     weggeht und erst nach Stunden zurueckkommt, hat erst zweimal gefragt"""
     z, summe = gemerkt(orte), quelle.quelle()
-    if z.get('wanted') != summe:
+    if z.get('wanted') != summe or not all(isinstance(z.get(n), int) for n in ('since', 'asked')):       # ein kaputter Zettel haelt das Fenster nicht auf
         z = dict(z, wanted=summe, since=int(time.time()), asked=0)
     if zaehlen:
         z['asked'] += 1

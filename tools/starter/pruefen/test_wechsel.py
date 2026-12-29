@@ -144,6 +144,14 @@ class Tausch(Basis):
         self.p = self.starten(self.app)
         self.assertTrue(wechsel.steht_an(self.orte, self.p.pid))
 
+    def test_ein_kaputter_zettel(self):
+        """Er zaehlt wie keiner. Sonst bekaeme das alte Fenster gar keine Antwort mehr"""
+        for inhalt in ('', '[1]', '{"wanted": "%s"}' % self.neu, '{"wanted": "%s", "since": "x", "asked": null}' % self.neu):
+            wechsel.merker(self.orte).write_text(inhalt)
+            self.assertFalse(wechsel.dauert(self.orte), inhalt)
+            self.assertEqual(wechsel.gemerkt(self.orte)['asked'], 1, inhalt)
+        self.assertTrue(self.tauschen())
+
     def test_ohne_vermerk_kein_tausch(self):
         """Die Platte ist voll: Dann bliebe er beim naechsten Mal unbemerkt, und es koennte sich drehen"""
         with mock.patch.object(lauf, 'schreiben', side_effect=OSError(28, 'voll')), self.assertRaises(OSError):

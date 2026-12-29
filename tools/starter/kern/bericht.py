@@ -397,7 +397,7 @@ def nicht_gemessen(s):
 
 def vergleich_text(s):
     """Was "trial compare" ergab, je Art eine Zeile. Die erste Sekunde nach jedem Wechsel zaehlt mit und steht noch einmal fuer sich: Da rechnet die Karte oft noch an Arbeit der anderen Art."""
-    aus, namen = [], {'asis': 'asis (the usual way)', 'noturns': 'noturns (less waiting)', 'calm+turns': 'calm+turns (every extra wait)'}
+    aus, namen = [], {'asis': 'asis (the usual way)', 'start5': 'start5 (less waiting)', 'noturns': 'noturns (less waiting)', 'calm+turns': 'calm+turns (every extra wait)'}
     for w in (s.get('trial_result') or {}).get('ways') or ():
         frueh = w['first_seconds']
         n, ohne = (w[x]+frueh[x] for x in ('dropouts', 'without_error'))

@@ -595,14 +595,15 @@ cause, and our M5 Pro does it far too rarely for us to look for it here. If your
 see whether it matters.
 
 ```bash
-./Start.command trial compare    # or overlap, no-wait, wait, wait-gpu, one-queue, full-waits, part-waits, mesh-passes, counts, clean, as-before, alias, one-address, tables, rules, no-wake, locks, atomic64, layers, soft
+./Start.command trial compare    # or whole-passes, overlap, no-wait, wait, wait-gpu, one-queue, full-waits, part-waits, mesh-passes, counts, clean, as-before, alias, one-address, tables, rules, no-wake, locks, atomic64, layers, soft
 ./Start.command trial            # says what holds, and what there is to try
 ./Start.command trial off        # back to what this Mac gets
 ```
 
 | Name | The switch | What it does | Why this one | What it costs on an M5 Pro |
 |---|---|---|---|---|
-| `compare` | `WINMAC_M4_TRIAL=30:asis,noturns,calm+turns`, `WINMAC_M4_TRIAL_OUT=0` | **M3 and M4 with ray tracing only.** Every 30 seconds the game changes between three ways to trace rays: the usual one, the one up to version 2026-12-28-4 with less waiting, and one with every extra wait we have for it (above). The session log counts the dropouts of each, and the summary has the result | It compares them in one session, at the same place and on the same Mac. The speed changes every 30 seconds, and **a dropout can still end the game, so save more often**. About 25 minutes in the city help us most, then send us the log | Not measured |
+| `compare` | `WINMAC_M4_TRIAL=30:asis,start5,calm+turns`, `WINMAC_M4_TRIAL_OUT=0` | **M3 and M4 with ray tracing only.** Every 30 seconds the game changes between three ways to trace rays: the usual one, the one of version 2026-12-28-6 with less waiting, and one with every extra wait we have for it (above). The session log counts the dropouts of each, and the summary has the result | It compares them in one session, at the same place and on the same Mac. The speed changes every 30 seconds, and **a dropout can still end the game, so save more often**. About 25 minutes in the city help us most, then send us the log | Not measured |
+| `whole-passes` | `WINMAC_M4_RAY_START=5` | **M3 and M4 with ray tracing only.** A pass that began with other work goes on when it comes to programs that trace rays, as in version 2026-12-28-6. By itself it is parted there now (above) | If your Mac has more dropouts since that version, or if it is slower, this says whether parting the passes is why | Not measured |
 | `overlap` | `WINMAC_M4_TURNS=0` | The chip gets the work with ray tracing before it is done with what comes before it, as up to version 2026-12-28-4 | For an M3 or M4: what does it cost there to wait, and are there more dropouts without it? The others do that anyway | Nothing, it saves 0.8 to 1.3 ms a frame (row `WINMAC_M4_TURNS` in section 6) |
 | `no-wait` | `WINMAC_DRAIN_BEFORE` with `:cut` | The processor no longer waits at the place above | If the dropouts are gone since your Mac waits there, this shows whether the wait has done it: then they come back | Nothing, it saves what `wait` costs |
 | `wait` | `WINMAC_DRAIN_BEFORE` without `:cut` | The processor waits at the place above | An M3 or M4 does that anyway. For another Mac that drops out | 0.97 ± 0.12 ms from one frame to the next, about 3 % |

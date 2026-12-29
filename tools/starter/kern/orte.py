@@ -230,6 +230,10 @@ class Fassung:
         alt = self.exe and not kennt(self.exe, 'WINMAC_INPUT_FRESH') or self.bruecke and not kennt(self.so, 'WINMAC_ANTI_LAG')
         return AELTER if alt else ''
 
+    def strahlen_weg(self):
+        """Der Wert fuer WINMAC_M4_RAY_START auf M3 und M4. Eine Bruecke von vor 2026-12-29 kennt 6 nicht und taete dann gar nichts. Mit 5 tut sie, was sie kann."""
+        return '6' if self.bruecke is None or kennt(self.so, 'that began with something else is parted ahead of it') else '5'
+
     def ohne_maus(self):
         """Der Wert fuer WINMAC_MOUSE_PAD, mit dem die Maus im Spiel nichts tut, ein Klick aber den Zeiger aus dem Bild nimmt. Ein aelteres Programm kennt
         nur 0, und dort bleibt der Zeiger stehen."""

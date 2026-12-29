@@ -343,11 +343,14 @@ def abschluss(run, wahl, end):
             wache.sagen('Your Mac is hot, and macOS slows its chips down then. This Mac has a High Power Mode, in which the fans may run faster. You find it in '
                         'System Settings > Battery > Energy Mode, "On power adapter" (on a Mac without a battery the page is called Energy).', 'note')
         ja, p = end.get('belege') or {}, end.get('protokoll') or {}
-        fehlt = [o.NACH_ID[n].titel for n, ok in ja.items() if not ok]
+        fehlt = [o.NACH_ID[n].titel for n, ok in ja.items() if not ok and not (n == 'aspect' and p.get('format_weg'))]        # dazu kommt gleich ein eigener Satz
         if fehlt:
             wache.sagen("The game's log does not show these settings the way you chose them: %s." % ', '.join(fehlt), 'note')
-        elif ja:
-            wache.sagen("The game's log confirms the settings (%s)." % ', '.join(o.NACH_ID[n].titel for n in ja), 'note')
+        elif any(ja.values()):
+            wache.sagen("The game's log confirms the settings (%s)." % ', '.join(o.NACH_ID[n].titel for n, ok in ja.items() if ok), 'note')
+        if p.get('format_weg'):
+            wache.sagen(nachher.format_satz(wahl, p['format_weg']), 'note')
+            wahl = dict(wahl, aspect=o.NORMAL)
         if p.get('karte_voll'):
             wache.sagen(karte_voll.satz(wahl), 'note')
         if p.get('fallen'):

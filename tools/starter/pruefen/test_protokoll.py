@@ -588,6 +588,60 @@ class Paket(MitLauf):
             lauf.abschluss(self.w, amd, dict(wache=dict(bilder=1), belege=ja, protokoll=mehr))
         self.assertIn('AMD Redstone could not make the pictures in between, so MetalFX made them. The log says: '+grund, gesagt)
 
+    def test_das_bildformat_ging_nicht(self):
+        """Nahm das Spiel das gewaehlte Format nicht, laeuft es in 16:9 weiter, in den Groessen derselben Stufe. Nach der Sitzung sagt der Starter das in einem Satz, mit dem Grund. Die Groessen
+        gelten dann als bestaetigt, und im Log stehen die, die es wirklich waren"""
+        quelle = ''.join((Path(protokoll.__file__).parents[3]/n).read_text(encoding='utf-8') for n in ('crates/winmac-loader/src/shape.rs', 'crates/winmac-loader/src/resolution.rs', 'apps/winmac/src/hooks.rs', 'apps/winmac/src/run.rs'))
+        self.assertIn('println!("{}: {why} ({})", left_out(output, render), shape::SWITCH);', quelle)
+        self.assertIn('format!("picture shape  left out, the picture is 16:9{}{}", size(", ", output), size(" from ", render))', quelle)
+        self.assertRegex(quelle, r'"\{\} on: \{w\}x\{h\} from [^;]*picture\.shape\.said,')
+        fassung, notizen, setup, sonst = ('HybridMac does not know this version of the game well enough to change the shape of its picture.', 'It needs the title notes, and they are not there. Run Setup and allow the download.',
+                                          'The parts of HybridMac are not from the same version. Run Setup once.', 'HybridMac could not change it.')
+        p = self.w/'x.log'
+        for wahl, statt, innen, grund, quelltext, warum in (
+                (dict(aspect='16x10'), '1920x1080', '1280x720', 'this version of the title is not known', None, fassung),
+                (dict(aspect='16x10', output='4k', inner='960x544'), '2560x1440', '960x544', "the title's code is not the one that is known", None, fassung),
+                (dict(aspect='21x9', output='4k', inner='1920x1080'), '3840x2160', '1920x1080', "the title's data has 2 lists of its display modes, not one", "the title's data has {} lists of its display modes, not one", fassung),
+                (dict(aspect='21x9', output='1440p', inner='2560x1440'), '2560x1440', '1920x1080', "the title's settings do not hold the plane of its interface where they should", None, fassung),
+                (dict(aspect='21x9'), '1920x1080', '1280x720', 'no [series_x_temporal] in a title profile', None, notizen),
+                (dict(aspect='16x10'), '1920x1080', '1280x720', 'its output is one of 1920x1200, not 1920x1201', 'its output is one of {sizes}, not {}', setup),
+                (dict(aspect='16x10'), '1920x1080', '1280x720', 'the pool check is too near', None, sonst)):
+            self.assertIn(quelltext or grund, quelle)
+            wahl = dict(o.STANDARD, hdr='off', **wahl)
+            for schalter in ('WINMAC_PICTURE_ASPECT', 'WINMAC_TRIAL_SHAPE'):
+                p.write_text("picture shape  left out, the picture is 16:9, %s from %s: %s (%s)\nresolution     on: the title's output is %s (WINMAC_OUTPUT, built in)\nfirst FSR 4 frame encoded at %s -> %s\n" % (
+                    statt, innen, grund, schalter, statt, innen, statt))
+                ja, mehr = nachher.belege(p, wahl)
+                self.assertEqual((ja['aspect'], ja['output'], ja['inner'], mehr['zu_klein'], mehr['format_weg'], '%dx%d' % mehr['skaliert']), (False, True, True, False, grund, statt), wahl)
+                self.assertEqual(mehr['ausgabe'], o.AUSGABE[wahl['output']])
+            gesagt = []
+            with mock.patch.object(lauf.wache, 'sagen', lambda text, art=None: gesagt.append(text)):
+                lauf.abschluss(self.w, wahl, dict(wache=dict(bilder=1), belege=dict(aspect=False, output=True), protokoll=mehr))
+            self.assertEqual([x for x in gesagt if 'hang protection' not in x], ["The game's log confirms the settings (Output).",
+                             'The picture stayed 16:9 instead of %s. %s The log says: %s' % (o.FORMATE[wahl['aspect']].name, warum, grund)])
+        # Ging es, ist es bestaetigt. Und bei 16:9 fragt niemand danach
+        p.write_text("resolution     on: the title's output is 1920x1200 (WINMAC_OUTPUT, built in)\npicture shape 16x10 on: 1920x1200 from 1280x800, 2 of the title's 9 display modes are that size now\nfirst FSR 4 frame encoded at 1280x800 -> 1920x1200\n")
+        ja, mehr = nachher.belege(p, dict(o.STANDARD, aspect='16x10'))
+        self.assertEqual((ja['aspect'], ja['output'], ja['inner'], 'format_weg' in mehr), (True, True, True, False))
+        self.assertEqual([nachher.belege(p, dict(o.STANDARD, aspect=k))[0].get('aspect') for k in ('21x9', '16x9')], [False, None])
+
+    def test_das_bildformat_im_log(self):
+        """Im Log und im Bericht steht das Format, in dem jemand spielte. Nahm das Spiel es nicht, stehen dort die Groessen von 16:9 und der Grund"""
+        for n, (weg, soll, kurz) in enumerate((({}, '16:10, 1280 x 800, shown at 1920 x 1200, upscaler FSR 4', '16:10, 1280x800 -> 1920x1200, FSR 4, '),
+                                               (dict(format_weg='this version of the title is not known', ausgabe=[1920, 1080], skaliert=[1920, 1080]), '1280 x 720, shown at 1920 x 1080, upscaler FSR 4', '1280x720 -> 1920x1080, FSR 4, '))):
+            run = self.lauf(name='20261224-12000%d-000001_Hybrid_1' % n)
+            for datei, name, neu in (('Start.json', 'angaben', dict(innen=[1280, 800], ausgabe=[1920, 1200], skaliert=[1920, 1200])), ('Start.json', 'wahl', dict(o.STANDARD, aspect='16x10')),
+                                     ('Ende.json', 'protokoll', dict(schutz=True, innen=[1280, 720] if weg else [1280, 800], skalierer='FSR 4', **weg))):
+                inhalt = json.loads((run/datei).read_text())
+                (run/datei).write_text(json.dumps(dict(inhalt, **{name: neu})))
+            with zipfile.ZipFile(protokoll.packen(run, self.orte)['path']) as z:
+                s, text = json.loads(z.read('summary.json')), z.read('summary.txt').decode()
+            self.assertEqual((s['shape_left_out'], s['settings']['aspect'], s['output']), (weg.get('format_weg', ''), '16x10', [1920, 1080] if weg else [1920, 1200]))
+            self.assertIn(' '+soll+'\n', text)
+            self.assertEqual('  Stayed 16:9          this version of the title is not known\n' in text, bool(weg))
+            self.assertRegex(text, r'  Aspect ratio +16:10\n')
+            self.assertTrue(protokoll.bericht.bildschirm(s).startswith(kurz), protokoll.bericht.bildschirm(s))
+
     def test_was_es_nicht_mehr_gibt(self):
         """Ein Log von vor dem 27.12.2026 nennt einen Schalter der Zwischenbilder, den es nicht mehr gibt. Es geht weiter auf und nennt ihn, auch nach einer neuen Notiz"""
         a = protokoll.packen(self.lauf(frame_generation='on', frame_generation_cleanup='off'), self.orte)

@@ -11,6 +11,7 @@ import statistics
 import time
 
 from . import haengt, karte_voll, optionen as o, rohlog, wache
+from .orte import HOLEN, NOTIZEN
 
 FARBE = re.compile(rb'\x1b\[[0-9;]*m')
 # Nur was gut endete (die 1): Was die Karte verlor, war nie zu sehen (protokoll.py). g: Zwischenbilder (Frame generation), nie Teil der Bildrate
@@ -22,9 +23,8 @@ KEIN_HDR = re.compile(rb'(?m)^winmac_metal: HDR: off, (.+)$')
 REDSTONE = b'winmac_metal: first Redstone '       # so beginnt die Zeile der Bruecke, wenn das erste Zwischenbild von AMDs Verfahren fertig ist
 KEINES = re.compile(rb'(?m)^winmac_metal: frame generation makes no frame: (.+)$')
 STATT = re.compile(rb'(?m)^winmac_metal: frame generation by MetalFX in place of AMD Redstone: (.+)$')      # fg-instead.h
-# Wie MetalFX hochrechnete: im Auftrag des Bildes oder in einem eigenen daneben (WINMAC_METALFX_DIRECT). Die Worte dazu sind die aus `trial metalfx`
-WEG = re.compile(rb'(?m)^winmac_metal: MetalFX temporal scaler created [^\n]* way=(inside|beside)\)$')
-WEGE = {b'inside': 'inside each frame', b'beside': 'beside each frame'}
+# Warum ein anderes Bildformat als 16:9 nicht ging (resolution.rs, left_out). Dann laeuft alles in 16:9 weiter, in den Groessen derselben Stufe
+FORMAT_WEG = re.compile(rb'(?m)^picture shape  left out, the picture is 16:9[^:\n]*: (.+) \(WINMAC_\w+\)\s*$')
 AUFTRAG = re.compile(rb'(?m)^GPU(?:CLOCK (?:(\w) \d+ \d+ (\d+) (\d+) \d+ 1|mfx \d+ \d+ (\d+) (\d+) \d+)|FRAME \d+ (\d+) \d+ (\d+) \d+ \d+ \d+ (\d+))$')       # mfx: MetalFX' Hochrechnen, Arbeit der Karte, aber fuer JEDER kein Auftrag
 FENSTER, VORRAT = 10*10**9, 256
 HEISS = 2       # so sagt macOS, dass es den Mac bremst (thermal in ram.tsv: 0 alles gut, 1 warm)
@@ -139,6 +139,12 @@ def belege(protokoll, wahl):
             konsole = re.search(rb'(?m)^console        (.+)$', m)
             if konsole:
                 ja['console'] = konsole[1].strip().endswith(b'Series S' if wahl['console'] == 's' else b'Series X')
+            if not o.normal(wahl):
+                weg = FORMAT_WEG.search(m)
+                ja['aspect'] = not weg and da(b'\npicture shape %s on: ' % wahl['aspect'].encode())
+                if weg:         # ab hier zaehlt, was stattdessen laeuft
+                    wahl = dict(wahl, inner=o.innen_stufe(wahl), aspect=o.NORMAL)
+                    mehr.update(format_weg=weg[1].decode('utf-8', 'replace')[:200], ausgabe=o.ausgabe(wahl), skaliert=o.ausgabe(wahl, o.skaliert_auf(wahl)))
             aus = re.search(rb"(?m)^resolution     on: the title's output is (\d+)x(\d+)", m)
             ja['output'] = bool(aus) and tuple(map(int, aus.groups())) == o.ausgabe(wahl, o.skaliert_auf(wahl))
             fsr = re.search(rb'first FSR 4 frame encoded[^\n]*? (\d+)x(\d+) -> (\d+)x(\d+)', m)
@@ -202,6 +208,19 @@ def belege(protokoll, wahl):
             mehr['absturz_programm'] = bool(re.search(rb'panicked at|OPT-FALLBACK', m))
             mehr['bytes'] = len(m)
     return ja, mehr
+
+
+def format_satz(wahl, grund):
+    """Warum das Bild in dieser Sitzung 16:9 blieb, in einfachen Worten, und dahinter, was das Programm dazu sagte. `grund`: die Worte aus shape.rs, resolution.rs und hooks.rs"""
+    if 'in a title profile' in grund:
+        warum = 'It needs the %s, and they are not there.%s' % (NOTIZEN, HOLEN)
+    elif re.search(r"the title('s)? |of the title|not the build", grund):
+        warum = 'HybridMac does not know this version of the game well enough to change the shape of its picture.'
+    elif re.search(r'is one of|at one of|there is no shape|does not go behind', grund):         # das Programm kennt andere Groessen als dieser Starter
+        warum = 'The parts of HybridMac are not from the same version. Run Setup once.'
+    else:
+        warum = 'HybridMac could not change it.'
+    return 'The picture stayed 16:9 instead of %s. %s The log says: %s' % (o.format_von(wahl).name, warum, grund)
 
 
 def fotos(ordner, seit):

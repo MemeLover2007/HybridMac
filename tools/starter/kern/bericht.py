@@ -207,15 +207,19 @@ def zwischenschritt(s):
     return [x for x in [s.get('scaled_to')] if x and list(x) != list(s['output'])]
 
 
+def form(s):
+    """['16:10'], wenn das Bild dieser Sitzung ein anderes Format als 16:9 hatte, sonst []. Gewaehlt ist es auch, wenn das Spiel es nicht nahm."""
+    return [] if o.normal(s['settings']) or s.get('shape_left_out') else [o.format_von(s['settings']).name]
+
+
 def bild_text(s):
-    weg = ', '+s['upscaler_way'] if s.get('upscaler_way') else ''       # nur mit MetalFX, und Logs von frueher nennen ihn nicht
-    return '%d x %d, %sshown at %d x %d, upscaler %s%s' % (*s['rendered'], ''.join('made %d x %d first, ' % tuple(x) for x in zwischenschritt(s)), *s['output'], s['upscaler'] or 'unknown', weg)
+    return '%s%d x %d, %sshown at %d x %d, upscaler %s' % (''.join(x+', ' for x in form(s)), *s['rendered'], ''.join('made %d x %d first, ' % tuple(x) for x in zwischenschritt(s)), *s['output'], s['upscaler'] or 'unknown')
 
 
 def bildschirm(s):
     """Aufloesung, Skalierer und was an der Welt weniger ist als im Spiel vorgesehen. Wer vergleicht, muss das wissen."""
     w = s['settings']
-    z = [' -> '.join('%dx%d' % tuple(x) for x in (s['rendered'], *zwischenschritt(s), s['output']))] if s['rendered'] and s['output'] else []
+    z = form(s)+([' -> '.join('%dx%d' % tuple(x) for x in (s['rendered'], *zwischenschritt(s), s['output']))] if s['rendered'] and s['output'] else [])
     z.append("the game's own upscaler" if s['upscaler'] == 'game' else s['upscaler'] or 'upscaler unknown')
     return ', '.join(z+['%s %s' % (o.NACH_ID[n].titel.lower(), o.zeigen(n, w[n])) for n in ('draw_distance', 'pedestrians', 'traffic')])
 

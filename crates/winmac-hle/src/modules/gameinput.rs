@@ -3996,6 +3996,19 @@ mod tests {
         assert_eq!(p.hub.state().driving.own, None);
     }
 
+    /// Out of one vehicle with F and straight into the next: the three seconds of the last one do not count there. And
+    /// getting in and out says nothing at the top of the picture, once the player knows.
+    #[test]
+    fn the_next_vehicle_does_not_wait_for_the_last_one() {
+        let mut p = Player::new();
+        p.hub.state().told = [true; 3];
+        p.holds(WHEEL, 200, b"W");
+        p.holds(WHEEL, 96, b"F");
+        assert_eq!(p.holds(Look::Foot, 400, b"W"), [WALKS]);
+        assert_eq!(p.holds(WHEEL, 200, b"W"), [WALKS, GAS]);
+        assert!(!p.told().0);
+    }
+
     /// Only at the wheel of what drives: beside the driver and in the air W does what it did, and G is there for the rest.
     #[test]
     fn g_and_f5_go_before_the_seat() {
@@ -4092,6 +4105,10 @@ mod tests {
             assert!(!poll(None, None));
             assert!(!poll(Some(WHEEL), None) && poll(Some(WHEEL), None));
             assert!(poll(Some(WHEEL), Some(PadState { buttons: A, ..Default::default() })), "one pad: {one_pad}");
+            // And whoever has switched them off there with G does not get them back by it.
+            poll(Some(WHEEL), None);
+            hub.state().driving.own = Some(false);
+            assert!(!poll(Some(WHEEL), Some(PadState { buttons: A, ..Default::default() })), "one pad: {one_pad}");
             poll(Some(Look::Foot), None);
             assert!(!poll(Some(Look::Foot), None) || !poll(Some(Look::Foot), None));
         }

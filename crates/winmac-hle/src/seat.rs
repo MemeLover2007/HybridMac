@@ -604,7 +604,7 @@ mod tests {
         let seats = SEATS + 0x200;
         assert_eq!(World::with(|w| w.put(seats + 0x34 + 4, &0x0004_0007u32.to_le_bytes())), Look::Passenger);
         assert_eq!(World::with(|w| w.put(seats + 0x31, &[2])), Look::Passenger);
-        assert_eq!(World::with(|w| w.put(seats + 0x31, &[4])), Look::Passenger);
+        assert_eq!(World::with(|w| { w.put(seats + 0x31, &[4]); w.put(seats + 0x34 + 16, &0x0004_0006u32.to_le_bytes()) }), Look::Passenger);
         assert_eq!(World::with(|w| w.put(seats + 0x31, &[0xFF])), Look::Passenger);
         // What flies. A model that is none of a vehicle has no class.
         assert_eq!(World::with(|w| w.put(MODEL + 0x54, &[4])), Look::Cockpit(4));
@@ -785,6 +785,8 @@ mod tests {
         assert_eq!(kept(&[(WHEEL, 200), (Look::Foot, 8), (Look::Unclear, 240), (Look::Unclear, 16)]), [YES, (true, true, false), (true, true, false), NO]);
         // A menu, and then another place in the world: nothing shoots from the first look on.
         assert_eq!(kept(&[(WHEEL, 200), (Look::Away, 5000), (Look::Foot, 8), (Look::Foot, 256)]), [YES, (true, false, true), (true, true, false), NO]);
+        // A menu in the middle of a wait: it begins anew after it.
+        assert_eq!(kept(&[(WHEEL, 200), (Look::Unclear, 1900), (Look::Away, 5000), (Look::Unclear, 1900), (WHEEL, 8)]), [YES, YES, (true, false, true), YES, YES]);
         // On foot, and a menu right after it.
         assert_eq!(kept(&[(WHEEL, 200), (Look::Foot, 8), (Look::Away, 200)])[2], (true, true, false));
     }

@@ -698,7 +698,12 @@ class Regeln(unittest.TestCase):
         self.assertEqual(grund(dict(gross, inner='1472x828'), voll), '')
         self.assertRegex(grund(dict(gross, inner='game'), voll), r'^Not with the size the game chooses\..* gets no motion')
         self.assertEqual([grund(dict(gross, inner=x), voll) for x in o.INNEN], ['']*len(o.INNEN))
-        self.assertTrue(grund(dict(o.STANDARD, output='4k', inner='1920x1080'), voll).startswith('Not at 4K'))
+        # Nur bei 4K und nur mit mehr als 1280x720 gibt es Apples nicht. Das sagen der Grund und der Text zur inneren Groesse, und AMDs gehen auch dort
+        ohne = {(a, i) for a, i in itertools.product(o.AUSGABE, o.INNEN) if not o.sperre('inner', i, dict(o.STANDARD, output=a)) and grund(dict(o.STANDARD, output=a, inner=i), voll)}
+        self.assertEqual(ohne, {('4k', i) for i in o.INNEN if i not in UEBER_1440P})
+        self.assertEqual({o.sperre('frame_generation', 'redstone', dict(o.STANDARD, output=a, inner=i)) for a, i in ohne}, {''})
+        self.assertTrue(all(grund(dict(o.STANDARD, output=a, inner=i), voll).startswith('Not at 4K with more than 1280 × 720: ') for a, i in ohne))
+        self.assertIn('at 4K, frame generation by Apple MetalFX needs 1280 × 720 or less.', o.NACH_ID['inner'].text)
         for rate in ('40', '60', 'max'):
             self.assertEqual(grund(dict(o.STANDARD, frame_rate=rate), voll), '')        # seit die Bruecke Zwischenbilder weglaesst, fuer die kein Platz ist
             self.assertEqual(o.angepasst(dict(an, frame_rate=rate), voll)[0], dict(an, frame_rate=rate))

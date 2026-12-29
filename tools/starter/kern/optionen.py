@@ -113,8 +113,8 @@ OPTIONEN = (
            "2560 × 1440 has 4 times as many. That is the game's own largest size, native 4K makes it quit while it loads. Its own choice is two thirds of the output. "
            'The three sizes below 1280 × 720 are for a Mac whose graphics chip cannot keep up: the picture gets softer, and 960 × 544 has 43 % '
            'fewer pixels to work on. Where the processor holds the game back they bring nothing. The session log counts the slow frames of both, behind "Stutters". '
-           'Every size goes with every output that is not smaller, with FSR 4, with MetalFX and with frame generation. For 4K, what is rendered at 1280 × 720 or less '
-           'is made 2560 × 1440 first, and scaled to the screen from there.',
+           'Every size goes with every output that is not smaller, with FSR 4, with MetalFX and with frame generation. One exception: at 4K, frame generation by Apple '
+           'MetalFX needs 1280 × 720 or less. What is rendered at 1280 × 720 or less for 4K is made 2560 × 1440 first, and scaled to the screen from there.',
            (Beleg('WINMAC_RENDER_AT', HOOKS, 'fn render_at'),
             Beleg('WINMAC_UPSCALER_MODE', HOOKS, 'fn render_dimensions'),
             Beleg('WINMAC_SERIES_X_TEMPORAL', HOOKS, 'fn series_x_temporal_scale'),
@@ -360,7 +360,7 @@ def sperre(name, wert, wahl, lage=None):
         if wert == 'redstone' and wahl['fsr4'] != 'on':
             return 'Only with FSR 4.'
         if wert == 'on' and skaliert_auf(wahl) == '4k':
-            return 'Not at 4K: it works on the finished picture, and that would take too long there.'
+            return 'Not at 4K with more than 1280 × 720: it works on the finished picture, and that would take too long there.'
         if not s and wahl['output'] != '1080p' and wahl['inner'] == 'game':
             return 'Not with the size the game chooses. ' + EIGENER_SKALIERER
     if name == 'frame_rate_shown' and wert != 'max' and wahl['frame_generation'] != 'off' and wahl['frame_rate'] != 'max' and not hier:

@@ -4,13 +4,13 @@
 // What stands still, what only changes, and what is part of something large (the map, a menu), is drawn as it is.
 // Included twice by tools/macos/metal-bridge.sh: with FG_MARKS_LINES as the lines of the program it makes for frame generation, then as code.
 #ifdef FG_MARKS_LINES
-// The plane is looked at in tiles, 120 across and up to 68 down. A mark is what stands alone: tiles that touch each other and nothing else, less than 12
+// The plane is looked at in tiles, 120 across and as many down as it is high: 68 in 16:9, 75 in 16:10, 51 in 21:9. A mark is what stands alone: tiles that touch each other and nothing else, less than 12
 // down and less than 32 across. That wide, for a mark is also a button with some words beside it, at the thing it belongs to. Reading all of a 4K plane is
 // what this costs, so most of it is only glanced at.
-@"constant int MK_ACROSS = 120, MK_DOWN = 68, MK_MOST = 64, MK_WIDE = 32, MK_HIGH = 12, MK_PIECES = 128;\n"
+@"constant int MK_ACROSS = 120, MK_MOST = 64, MK_WIDE = 32, MK_HIGH = 12, MK_PIECES = 128;\n"
 // `size`: the plane's; `motion`: its pixels for one of the motion's; `view`: the size of the motion's picture; `side`: a tile's; `part`: how far back a mark
-// goes, of the way it came; `anew`: the picture before is not known.
-@"struct MkAsk { float2 size, motion, view; float side, part; uint anew, bare; };\n"
+// goes, of the way it came; `anew`: the picture before is not known; `down`: how many rows of tiles there are.
+@"struct MkAsk { float2 size, motion, view; float side, part; uint anew, bare; int down, spare; };\n"
 @"struct MkTile { float mass, x, y, xx, yy, r, g, b, left, top, right, bottom; };\n"
 // `x`, `y`: its middle; `x0` to `y1`: where it ends, in pixels; `rows`: which of its tiles are the mark's, from the left.
 @"struct MkMark { float x, y, xx, yy, mass, r, g, b, x0, y0, x1, y1, dx, dy; int left, top, wide, high; uint rows[12]; };\n"
@@ -44,7 +44,7 @@
 @"    constexpr sampler s(coord::pixel, filter::linear, address::clamp_to_zero);\n"
 @"    int x = int(at.x), y = int(at.y);\n"
 @"    uint any = 0;\n"
-@"    for (int v = max(y - 1, 0); v <= min(y + 1, MK_DOWN - 1); v++) for (int h = max(x - 1, 0); h <= min(x + 1, MK_ACROSS - 1); h++) any |= hint[v * MK_ACROSS + h];\n"
+@"    for (int v = max(y - 1, 0); v <= min(y + 1, a.down - 1); v++) for (int h = max(x - 1, 0); h <= min(x + 1, MK_ACROSS - 1); h++) any |= hint[v * MK_ACROSS + h];\n"
 @"    if (any == 0u) return;\n"
 @"    float2 from = float2(at) * a.side;\n"
 @"    float most = 0;\n"
@@ -55,9 +55,9 @@
 @"    }\n"
 @"    if (most > 0.02f) atomic_fetch_or_explicit(&bits[y * 4 + (x >> 5)], 1u << uint(x & 31), memory_order_relaxed);\n"
 @"}\n"
-// The 63 tiles from 31 to the left of `x` in row `y`, the first in the lowest bit.
-@"static ulong mk_row(device const uint *bits, int x, int y) {\n"
-@"    if (y < 0 || y >= MK_DOWN) return 0ul;\n"
+// The 63 tiles from 31 to the left of `x` in row `y` of `down`, the first in the lowest bit.
+@"static ulong mk_row(device const uint *bits, int x, int y, int down) {\n"
+@"    if (y < 0 || y >= down) return 0ul;\n"
 @"    int from = x - 31, w = from >> 5, by = from & 31;\n"
 @"    ulong low = w < 0 ? 0ul : ulong(bits[y * 4 + w]), mid = w > 2 ? 0ul : ulong(bits[y * 4 + w + 1]), high = w > 1 ? 0ul : ulong(bits[y * 4 + w + 2]);\n"
 @"    ulong row = low | mid << 32;\n"
@@ -65,13 +65,13 @@
 @"}\n"
 @"static ulong mk_beside(ulong r) { return r | r << 1 | r >> 1; }\n"
 // 3: the marks. The first tile of a mark's first row looks for the others, from the row above it to the twelfth.
-@"kernel void mk_marks(device MkMarks &now [[buffer(3)]], device const uint *bits [[buffer(5)]], uint2 at [[thread_position_in_grid]]) {\n"
+@"kernel void mk_marks(constant MkAsk &a [[buffer(0)]], device MkMarks &now [[buffer(3)]], device const uint *bits [[buffer(5)]], uint2 at [[thread_position_in_grid]]) {\n"
 @"    int x = int(at.x), y = int(at.y);\n"
 @"    if ((bits[y * 4 + (x >> 5)] >> uint(x & 31) & 1u) == 0u) return;\n"
 @"    ulong there[13], mark[13];\n"
-@"    there[0] = mk_row(bits, x, y - 1); there[1] = mk_row(bits, x, y);\n"
+@"    there[0] = mk_row(bits, x, y - 1, a.down); there[1] = mk_row(bits, x, y, a.down);\n"
 @"    if ((there[0] & 7ul << 30) != 0ul || (there[1] & 1ul << 30) != 0ul) return;\n"
-@"    for (int r = 2; r < 13; r++) there[r] = mk_row(bits, x, y + r - 1);\n"
+@"    for (int r = 2; r < 13; r++) there[r] = mk_row(bits, x, y + r - 1, a.down);\n"
 @"    for (int r = 0; r < 13; r++) mark[r] = 0ul;\n"
 @"    mark[1] = 1ul << 31;\n"
 @"    ulong all = 0ul, more = 1ul;\n"
@@ -201,7 +201,7 @@
 @"}\n"
 // Drawn: first the plane without the marks that go, then each of those by itself, back by its part of the way.
 @"static uint mk_goes(device const uchar *goes, constant MkAsk &a, float2 uv) {\n"
-@"    int2 t = clamp(int2(uv * a.size / a.side), int2(0), int2(MK_ACROSS - 1, MK_DOWN - 1));\n"
+@"    int2 t = clamp(int2(uv * a.size / a.side), int2(0), int2(MK_ACROSS - 1, a.down - 1));\n"
 @"    return goes[t.y * MK_ACROSS + t.x];\n"
 @"}\n"
 @"static float4 mk_shown(texture2d<float> plane, float2 uv) {\n"
@@ -224,8 +224,8 @@
 @"    return mk_goes(goes, a, v.uv) == v.id ? mk_shown(plane, v.uv) : float4(0.0f);\n"
 @"}\n"
 #else
-struct mk_ask { float size[2], motion[2], view[2], side, part; uint32_t anew, bare; };
-enum { MK_ACROSS = 120, MK_DOWN = 68, MK_TILES = MK_ACROSS * MK_DOWN, MK_MOST = 64, MK_PIECES = 128, MK_STEPS = 5 };
+struct mk_ask { float size[2], motion[2], view[2], side, part; uint32_t anew, bare; int32_t down, spare; };
+enum { MK_ACROSS = 120, MK_DOWN = 75 /* at most */, MK_TILES = MK_ACROSS * MK_DOWN, MK_MOST = 64, MK_PIECES = 128, MK_STEPS = 5 };
 static id<MTLComputePipelineState> mk_run[MK_STEPS];  // its steps, and what draws; there when fg_snap_made is 2
 static id<MTLFunction> mk_draws[3];                   // the rest, a mark's corners, a mark
 static struct { __strong id<MTLBuffer> hint, goes, going, bits, told, marks[2]; int turn, refused; u64 frame; struct mk_ask ask; } mk;
@@ -256,7 +256,8 @@ static int marks_find(id<MTLCommandBuffer> cb, id<MTLTexture> plane, id<MTLTextu
 {
     if (!marks_on() || mk.refused || !mk_run[MK_STEPS - 1] || !motion || !view_w || !view_h || motion.width < view_w || motion.height < view_h) return 0;
     const float side = (float)plane.width / MK_ACROSS;
-    if (side < 8 || plane.height > MK_DOWN * side || !(plane.usage & MTLTextureUsageShaderRead)) return 0;
+    const NSUInteger down = plane.width ? (plane.height * MK_ACROSS + plane.width - 1) / plane.width : 0;
+    if (side < 8 || !down || down > MK_DOWN || !(plane.usage & MTLTextureUsageShaderRead)) return 0;
     if (!mk.marks[1]) {
         const MTLResourceOptions own = MTLResourceStorageModePrivate | MTLResourceHazardTrackingModeUntracked, both = MTLResourceStorageModeShared | MTLResourceHazardTrackingModeUntracked;
         mk.hint = [device newBufferWithLength:MK_TILES options:own];
@@ -272,7 +273,7 @@ static int marks_find(id<MTLCommandBuffer> cb, id<MTLTexture> plane, id<MTLTextu
     const int known = !fresh && mk.frame && frame == mk.frame + 1 && mk.ask.size[0] == plane.width && mk.ask.size[1] == plane.height;
     mk.turn ^= 1;
     mk.ask = (struct mk_ask){ .size = { plane.width, plane.height }, .motion = { mx * plane.width / view_w, my * plane.height / view_h }, .view = { view_w, view_h },
-                              .side = side, .part = 0.5f, .anew = !known };
+                              .side = side, .part = 0.5f, .anew = !known, .down = (int32_t)down };
     id<MTLComputeCommandEncoder> e = [cb computeCommandEncoder];
     [e waitForFence:fence];
     [e setBytes:&mk.ask length:sizeof mk.ask atIndex:0];
@@ -285,7 +286,7 @@ static int marks_find(id<MTLCommandBuffer> cb, id<MTLTexture> plane, id<MTLTextu
         if (i) [e memoryBarrierWithScope:MTLBarrierScopeBuffers];
         [e setComputePipelineState:mk_run[i]];
         if (i == 3) [e dispatchThreadgroups:MTLSizeMake(MK_MOST, 1, 1) threadsPerThreadgroup:MTLSizeMake(MIN(mk_run[i].maxTotalThreadsPerThreadgroup, MK_PIECES), 1, 1)];
-        else [e dispatchThreads:i == 4 ? MTLSizeMake(MK_MOST, 1, 1) : MTLSizeMake(MK_ACROSS, MK_DOWN, 1) threadsPerThreadgroup:i == 4 ? MTLSizeMake(32, 1, 1) : MTLSizeMake(8, 4, 1)];
+        else [e dispatchThreads:i == 4 ? MTLSizeMake(MK_MOST, 1, 1) : MTLSizeMake(MK_ACROSS, down, 1) threadsPerThreadgroup:i == 4 ? MTLSizeMake(32, 1, 1) : MTLSizeMake(8, 4, 1)];
     }
     [e updateFence:fence];
     [e endEncoding];

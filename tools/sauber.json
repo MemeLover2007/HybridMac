@@ -131,6 +131,10 @@
    "sum": "819d30b82bea",
    "why": "a colour copy of the layer around the FSR 4 runtime (winmac_color), from the public WinMac v0.1.4 and later"
   },
+  "tools/macos/tests/fg-marks.sh": {
+   "sum": "cd0a647afdc5",
+   "why": "the check of our own search for marks: it takes the steps out of fg-marks.h and runs them as C++, no program of its own but a stand-in"
+  },
   "tools/macos/tests/sampler-bias.sh": {
    "sum": "611d1b15be11",
    "why": "our own program of the check of a sampler's bias: it reads one point of a texture whose levels hold their own number"
@@ -172,7 +176,7 @@
    "why": "the guard of a made picture for frame generation, from the public WinMac, 667c877; the part for HDR is our own"
   },
   "tools/metal/bridge/fg-marks.h": {
-   "sum": "84950b253073",
+   "sum": "84950b253073 510ab925657d",
    "why": "our own programs for frame generation: they find small marks that stand alone among the displays of a title and draw them half way on a made picture"
   },
   "tools/metal/bridge/hdr-fg-programs.h": {

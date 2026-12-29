@@ -228,6 +228,12 @@ def strom_text(s):
     return a+' at the start and at the end' if a and a == z else '; '.join(t+' at the '+n for t, n in ((a, 'start'), (z, 'end')) if t)
 
 
+def spieltempo(s):
+    """'' ab 97 %, und wenn es niemand gezaehlt hat. Wer weniger echte Bilder hat, als das Spiel fuer seine Uhr braucht, sieht es in Zeitlupe, waehrend der Ton normal laeuft"""
+    p = (s.get('game_clock') or {}).get('pct', 100)
+    return 'the game ran at %d %% of real time' % round(p)+', because below 15 real frames per second its clock falls behind'*(not s['switches'].get('WINMAC_TIME_STEP_MAX')) if round(p) < 97 else ''
+
+
 def stopps(s):
     """'' wenn es keine gab. Der letzte kurz vor dem Ende zaehlt mit, aber ob es danach weitergegangen waere, weiss niemand."""
     n = s['guard'].get('dropouts_survived') or 0
@@ -247,7 +253,7 @@ def ausdauer(s, b):
     if k['peak_GB']:
         z += ['%.1f GB peak RAM' % k['peak_GB'], *['+%.1f GB swap delta' % n for n in [k.get('swap_delta_GB')] if n is not None], 'thermal level %d' % s['thermal_max']]
     z += ['%d GPU errors' % n+' in the part of the log that is left'*bool(s.get('left_out_MB')) for n in [s.get('gpu_errors')] if n is not None]
-    z += [x for x in [stopps(s)] if x]
+    z += [x for x in [stopps(s), spieltempo(s).split(',')[0]] if x]
     return ', '.join(z+['AC power' if quellen == {'power adapter'} else 'battery power' if quellen == {'battery'} else 'partly on battery']*bool(quellen))
 
 
@@ -294,6 +300,7 @@ def text(s, b, szene, notiz=''):
               b['slowest_1pct_fps'], f['min'], b['p95_ms'], b['p99_ms'], b['worst_ms'], ' | %d frames >100 ms' % b['over_100_ms'] if 'over_100_ms' in b else ''),
           *['frame generation made %.1f more frames per second in between, and that takes time on the graphics chip' % n for n in [b.get('generated_fps')] if n],
           'graphics chip busy %s %%, limited by: %s' % (b['gpu_busy_pct'], b['limited_by']),
+          *[x for x in [spieltempo(s)] if x],
           *['fsr 4 on this chip, measured by Setup: '+x for x in [s.get('fsr4_measured')] if x],
           *andere_grenze(w),        # erst hier: Wer den Text mit einem Programm liest, soll diese Zahl nicht fuer die Bildrate halten
           *[x[2]+', so this Mac may be faster than that' for x in [anschlag(b)] if x],
@@ -521,6 +528,7 @@ def eckdaten(s):
     if p.get('average_fps'):
         z.append('Speed      %.1f FPS on average%s' % (p['average_fps'], '' if p.get('from_5s_averages') else ', the slowest 1 %% at %.1f, half of all frames within %s ms, limited by: %s' % (
             p['slowest_1pct_fps'], p['median_ms'], p['limited_by']))+('. Frame generation showed %.1f more per second in between' % p['generated_fps'] if p.get('generated_fps') else ''))
+    z += ['Game clock '+x for x in [spieltempo(s)] if x]
     if s.get('slowed_down'):
         z.append('Slowed     from minute %d on the graphics chip needed %.1f times as long for the same work' % (s['slowed_down']['ab_s']//60+1, s['slowed_down']['mal']))
     z += [('' if t.startswith(' ') else 'Slow').ljust(11)+t.strip() for t in langsam.zeilen(s.get('suddenly_slow'), 3)]

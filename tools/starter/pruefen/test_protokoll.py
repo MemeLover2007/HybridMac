@@ -1148,6 +1148,35 @@ class Teilen(MitLauf):
         for teil in ('"winmac_ton strom=%u angelegt: %u Hz, %u Kanaele, %u Bit, Ereignis %d, Takt %u Bilder,', '"winmac_ton strom=%u holt keinen Ton mehr, neu gestartet: %d (Geraet %u)', '"winmac_ton strom=%u geparkt (', '"winmac_ton strom=%u wieder gebraucht: '):
             self.assertIn(teil, q)
 
+    def test_die_uhr_des_spiels(self):
+        """Unter 15 echten Bildern je Sekunde laeuft das Spiel in Zeitlupe, und der Ton normal. Gezaehlt wird jede volle Minute in der Welt, gesagt erst unter 97 %. Die Zeile kommt aus dem
+        Quelltext des Programms, damit es auffaellt, wenn es sie einmal anders schreibt"""
+        q = (HIER.parents[2]/'crates/winmac-hle/src/modules/sound_picture.rs').read_text(encoding='utf-8')
+        muster = re.search(r'"(\{wall:\.2\} s: [^"]*the picture\'s clock [^"]*)"', q)[1]
+        self.assertIn('"{line}, a minute of the world"', q)
+        def minute(echt, spiel, ende=', a minute of the world'):
+            zahlen = iter((655, 655, 375., spiel, 11251, 11250., echt, 29.))
+            return '2026-12-24T10:20:00.000000Z  INFO winmac_hle::modules::sound_picture: sound and picture: '+re.sub(
+                r'\{(?:wall)?(?::\.(\d))?\}', lambda m: '%.*f' % (int(m[1] or 0), echt if 'wall' in m[0] else next(zahlen)), muster)+ende+'\n'
+        self.assertIn(": 60.00 s: 655 frames in 655 steps, longest 375 ms, the picture's clock 43.56 s; 11251 of 11250 blocks, ", minute(60, 43.56))
+        warum = ', because below 15 real frames per second its clock falls behind'
+        for nr, (zeilen, zahlen, soll) in enumerate((
+                ([minute(60, 60)]*9+[minute(60, 24)]*2, dict(real_s=660, game_s=588, pct=89.1), 'the game ran at 89 % of real time'),
+                ([minute(60.01, 42.87)]*14+[minute(30, 1, '; 30.0 s after it: picture -29.00 s, sound +0.00 s'), minute(60, 1)[:-9]+'\n'], dict(real_s=840, game_s=600, pct=71.4), 'the game ran at 71 % of real time'),
+                ([minute(60, 58)]*5, dict(real_s=300, game_s=290, pct=96.7), ''), ([minute(60, 20)], {}, ''), ([], {}, ''))):
+            run = self.lauf(bilder=9000, stufe='medium', name='20261224-10000%d-000001_Hybrid_1' % nr)
+            log = (run/'Spiel.log').read_text()
+            (run/'Spiel.log').write_text(log+''.join(zeilen))
+            p = Path(protokoll.packen(run, self.orte)['path'])
+            s, text, _ = protokoll.lesen(p)
+            r = bericht.machen(p, self.orte, 'world')
+            self.assertEqual((s['game_clock'], bericht.spieltempo(s)), (zahlen, soll and soll+warum))
+            stellen = (text, r['text'], bericht.ausdauer(s, s['benchmark']), '\n'.join(bericht.eckdaten(s)))
+            self.assertEqual([re.findall('(?i)the game ran at .*? of real time', x) for x in stellen], [[soll[0].upper()+soll[1:]], [soll], [soll], [soll]] if soll else [[]]*4)
+            self.assertEqual([re.findall('(?i)slow motion|real time', x) for x in stellen] if not soll else [], [[]]*4 if not soll else [])
+        self.assertEqual(bericht.spieltempo(dict(s, game_clock=dict(pct=71.4), switches=dict(WINMAC_TIME_STEP_MAX='0.1'))), 'the game ran at 71 % of real time')       # dann liegt die Grenze woanders
+        self.assertEqual(bericht.spieltempo({n: x for n, x in s.items() if n != 'game_clock'}), '')          # ein Log von frueher
+
     def test_was_im_menue_umgestellt_wurde(self):
         """Womit das Spiel anfing, steht bei den Einstellungen. Was danach kam, stand nur mitten im Protokoll, auch wenn die Karte gleich darauf stehen blieb"""
         zeile = 'settings       menu: %s %s -> %s, at once; written to C:\\users\\crossover\\AppData\\Local\\winmac\\data\\settings.ini'

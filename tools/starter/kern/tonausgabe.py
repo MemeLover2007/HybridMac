@@ -12,6 +12,9 @@ STROM = re.compile(rb'winmac_ton strom=(\d+) (angelegt: ([1-9]\d*) Hz.*? Takt (\
 STAND = re.compile(rb'winmac_ton zeit=(\d\d):(\d\d):(\d\d\.\d+) strom=(\d+) sek=(\d+\.\d+) .*?luecken=(\d+) leer_ms=(\d+\.\d+) .*?holen=(\d+) .*?zu_voll=(\d+) .*?wechsel=(\d+) .*?geraet=(\d+) \| gesamt sek=(\d+)(.*)')
 PAUSE = re.compile(rb'sound and picture: (the pause ends after|no voice for) (\d+\.\d+) s\b.*?(in a loading screen|the voices came back \d+\.\d+ s (?:before|after) the picture|the (?:voices are|picture is) back, [a-z ]+|$)', re.M)
 DANACH = re.compile(rb' (\d+\.\d+) s after it: picture ([+-]\d+\.\d+) s, sound ([+-]\d+\.\d+) s')
+# Je volle Minute in der Welt, ohne Pause und ohne Ladebild (sound_picture.rs): so viele Sekunden vergingen, und so weit ging die Uhr des Spiels
+MINUTE = re.compile(rb"sound and picture: (\d+\.\d+) s: .*?, the picture's clock (\d+\.\d+) s; .*, a minute of the world\s*$")
+UHR_AB_S = 120         # mit weniger sagt ein einziges Nachladen zu viel
 TAG, GLEICH, SO_LANGE = 86400e3, 3000, 10      # ms, ms, s: So kurz nach einem Halt des Geraets schliesst das Spiel deswegen, und so lange nach einer Pause wird verglichen
 ZEILEN, MERKEN = 40, 200
 KOPF = 'Sound output and pauses (UTC, as in game.log)'
@@ -56,6 +59,7 @@ class Tonausgabe:
 
     def __init__(self):
         self.was, self.strom, self.wechsel, self.leer = [], {}, 0, []
+        self.echt = self.spiel = 0.
 
     def dazu(self, at, what, **mehr):
         self.was.append(dict(at=max(at, self.was[-1]['at']) if self.was else at, what=what, **mehr))      # die Uhrzeit der Zeile davor kann aelter sein als das Ereignis davor
@@ -81,6 +85,10 @@ class Tonausgabe:
                     self.strom[nr]['halt'] = halt
             else:
                 self.dazu(jetzt, 'parked' if m[2] == b'geparkt' else 'used')
+            return
+        m = MINUTE.search(z)
+        if m:
+            self.echt, self.spiel = self.echt+float(m[1]), self.spiel+float(m[2])
             return
         m = PAUSE.search(z)
         if m:
@@ -112,6 +120,11 @@ class Tonausgabe:
             del self.strom[nr]
         elif neu:
             self.dazu(um, 'device', s=round(s))
+
+    def tempo(self):
+        """Wie schnell die Uhr des Spiels ging, verglichen mit der echten: {} = nicht lange genug gezaehlt. Mit jedem echten Bild geht sie hoechstens 1/15 s weiter, unter 15 Bildern je
+        Sekunde laeuft also alles wie in Zeitlupe"""
+        return dict(real_s=round(self.echt), game_s=round(self.spiel), pct=round(100*self.spiel/self.echt, 1)) if self.echt >= UHR_AB_S else {}
 
     def ergebnis(self):
         """{} ohne solche Zeilen, sonst {events: was geschah, empty: wie oft der Ausgabe der Ton ausging, wie lange in ms und wie oft fuer einen Block kein Platz war, None = nicht gezaehlt}"""

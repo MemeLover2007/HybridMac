@@ -57,6 +57,10 @@ impl Look {
     }
 }
 
+/// The name the log gives the lines of this file: that of the keys they are about. Whoever starts the game from the window
+/// gets no line below a warning from this file's own name.
+const LOG: &str = "winmac_hle::modules::gameinput";
+
 /// The longest distance from the start of a thing, and the most parts of one, that are taken for real.
 const FAR: usize = 0x1_0000;
 const PARTS: usize = 1024;
@@ -386,7 +390,7 @@ impl Keeper {
         let next = if self.place == Place::Wheel { self.at_the_wheel(look, now) } else { self.elsewhere(look, now) };
         let Some(place) = next else { return false };
         *self = Keeper { place, told: self.told, ..Keeper::default() };
-        tracing::info!("seat: {look:?}");
+        tracing::info!(target: LOG, "seat: {look:?}");
         true
     }
 
@@ -399,7 +403,7 @@ impl Keeper {
                     && self.told < Self::LINES
                 {
                     self.told += 1;
-                    tracing::info!("seat: {look:?} again after {} ms of {what:?}, the keys stayed", now.saturating_sub(since) / 1000);
+                    tracing::info!(target: LOG, "seat: {look:?} again after {} ms of {what:?}, the keys stayed", now.saturating_sub(since) / 1000);
                 }
                 return None;
             }

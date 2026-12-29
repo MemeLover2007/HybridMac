@@ -15,7 +15,7 @@ from unittest import mock
 HIER = Path(__file__).resolve().parent
 sys.path.insert(0, str(HIER.parent))
 import starter                                              # noqa: E402
-from kern import optionen as o, tasten                      # noqa: E402
+from kern import optionen as o, tasten, umgebung            # noqa: E402
 from kern.lage import Lage                                  # noqa: E402
 from kern.orte import Orte                                  # noqa: E402
 
@@ -85,6 +85,14 @@ class NurEinmal(unittest.TestCase):
                 self.assertEqual((next(x['value'] for x in z['options'] if x['id'] == 'controller'), z['keys']['shown']), (controller, soll), worte)
             # Eine fruehere Fassung lehnt auswahl.json mit einem fremden Feld ganz ab, dann waeren alle Einstellungen weg
             self.assertEqual(set(json.loads(merker.read_text())), set(o.STANDARD))
+
+
+class ImLog(unittest.TestCase):
+    def test_wer_am_steuer_sitzt(self):
+        """docs/macos.md verspricht je Wechsel und je Aussetzer eine Zeile "seat:". Der Starter laesst Hinweise nur von den Teilen durch, die in LOG stehen, und seat.rs selbst steht nicht darin"""
+        quelle = (REPO/'crates/winmac-hle/src/seat.rs').read_text(encoding='utf-8')
+        self.assertEqual(re.findall(r'tracing::info!\((.*?)"seat: ', quelle), ['target: LOG, ']*2)
+        self.assertIn(re.search(r'const LOG: &str = "(.*?)";', quelle)[1]+'=info', umgebung.LOG.split(','))
 
 
 if __name__ == '__main__':

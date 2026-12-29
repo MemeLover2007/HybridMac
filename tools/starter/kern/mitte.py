@@ -9,6 +9,7 @@ Millionen Auftraegen, ohne das Spiel, auf einem M5 Pro: 57 und 71 ms Rechenzeit 
 Es steht auf der Platte, bevor das Stueck im Protokoll verschwindet: Stuerzt das Spiel ab, der Starter oder der Mac, geht nichts verloren und zaehlt nichts doppelt."""
 import contextlib
 import fcntl
+import io
 import os
 import struct
 import zlib
@@ -57,24 +58,24 @@ class Raffer:
             if not ende:
                 raise ValueError('no line ends here')
             self.a, self.bis = Auftraege(), vorn+ende
-            self.zeilen(z[z.find(b'\n')+1 if vorn else 0:ende].splitlines(True))
+            self.zeilen(z[z.find(b'\n')+1 if vorn else 0:ende])
             self.falsch.clear()
             self.anfang = {x[1]: x[3] for x in self.a.letzte if x[0] == 'p'}
         von = self.bis
         text = os.pread(fd, min(bis-von, JE_MAL), von) if bis > von else b''
         ende = text.rfind(b'\n')+1
         if ende:
-            self.schreiben(von, von+ende, b''.join(self.zeilen(text[:ende].splitlines(True))))
+            self.schreiben(von, von+ende, b''.join(self.zeilen(text[:ende])))
             self.bis = von+ende
         elif len(text) == JE_MAL:
             raise ValueError('no line ends here')
 
-    def zeilen(self, zeilen):
-        """Was von diesen Zeilen bleibt."""
+    def zeilen(self, text):
+        """Was von diesen Zeilen bleibt. Nur \\n trennt sie, wie in protokoll_lesen: splitlines() taete es auch an einem \\r, das ein Programm mitten in seine Zeile schrieb."""
         a, aus = self.a, []
         if len(a.offen) > OHNE_BILD:        # Seit Minuten kein Bild, das Fenster ist wohl verdeckt: Hier soll sich nichts ansammeln
             a.offen, a.erste = a.offen[-1000:], {}
-        for z in zeilen:
+        for z in io.BytesIO(text):
             if not z.startswith(b'GPUCLOCK '):
                 aus.append(z)
                 continue

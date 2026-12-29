@@ -2200,6 +2200,7 @@ class LangeSitzung(MitLauf):
                     r.randrange(9), r.randrange(40), r.randrange(3)))
                 z.append(zeit+'  INFO winmac_gpu::pipeline: shader translated hash=1 cached=false\n')
                 z.append(zeit+'  WARN winmac_gpu::x: etwas %s n=%d\n' % (r.choice('abc')*3, i))
+                z.append('fertig: 9 %%\rGPUCLOCK p %d %d %d %d %d 1\n' % (i, t-9, t-8, t+7, t+9))         # ein \r macht keine neue Zeile
             if i % 700 == 0:
                 z.append('settings       menu: anti_lag on -> off, at once; default on\n')
                 z += ['[winmac-hang] order of submission %d (main queue, kind 4) ended with error 1, inner 3, hang: it began on the GPU 0.10 ms after it was handed over and ended 137.72 ms later; reported\n' % i,

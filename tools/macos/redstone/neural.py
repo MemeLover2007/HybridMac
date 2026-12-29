@@ -1,0 +1,176 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 bobaknabe (https://github.com/TheHandsomeShr3k). Additional terms: NOTICE
+"""neural.py: AMDs zwei Netze als kleine Core-ML-Modelle fuer Apples Neural Engine. Sie entstehen auf dem Mac des Spielers aus amd/model.bin.
+
+  neural.py REDSTONE ZIEL [BREITExHOEHE ...]      schreibt je Ausgabe die fuenf Pakete nach ZIEL/BREITExHOEHE/
+
+Die Idee, beide Netze auf die Neural Engine zu legen und das Verschieben der Bilder auf der Karte zu lassen, und die erste Fassung, die das konnte, kommen aus issue 73.
+
+Zwischen den Stufen des ersten Netzes verschiebt die Karte die Bilder (Schritte 54, 83, 112), deshalb sind es mehrere Modelle:
+  look    die Schritte 2 bis 52: Merkmale beider Bilder, auf ein Viertel verkleinert (18), erste Schaetzung
+  flow2   57 bis 81
+  flow3   86 bis 110
+  flow4   115 bis 147
+  blend   154 bis 188: das zweite Netz, fuenf Anteile je Punkt
+AMDs Programm rundet die Werte im zweiten Netz zwischen den Schichten auf FP8. Das kann Core ML nicht; hier bleibt es bei FP16, also genauer als dort."""
+from array import array
+from pathlib import Path
+import struct
+import sys
+
+import coreml
+import layout
+from layout import LAYERS, LIFTS
+from weights import wide
+
+PARTS = ('look', 'flow2', 'flow3', 'flow4', 'blend')
+SLOPE = 0.2                                                             # so viel bleibt von einem negativen Wert
+FOUND = 13                                                              # Kanaele, die eine Stufe findet: viermal Bewegung, neun fuer die naechste Stufe
+
+
+class Weights:
+    """Das Modell: Kacheln von 16x16 (Ausgang, Eingang), dahinter die Summanden in FP32. Core ML will jeden Ausgang mit allen seinen Eingaengen beieinander."""
+
+    def __init__(self, model):
+        self.model = model
+
+    def bias(self, at, n):
+        return coreml.halves(struct.unpack_from('<%df' % n, self.model, at))
+
+    def tiles(self, at, outputs, inputs, taps, small=False, up=False, used=None):
+        """outputs, inputs: wie im Modell, Vielfache von 16. used: wie viele davon es wirklich gibt; der Rest ist 0. up: erst der Eingang, dann der Ausgang."""
+        outs, ins = used or (outputs, inputs)
+        n = outputs*inputs*taps
+        values = wide(self.model[at:at+n]) if small else array('H', self.model[at:at+2*n])
+        out = array('H', bytes(2*outs*ins*taps))
+        step = taps if up else ins*taps
+        for z in range(0, outs, 16):
+            rows = min(16, outs-z)
+            for i in range(0, ins, 16):
+                for t in range(taps):
+                    tile = 256*((z//16*(inputs//16)+i//16)*taps+t)
+                    for k in range(min(16, ins-i)):
+                        to = ((i+k)*outs+z if up else z*ins+i+k)*taps+t
+                        out[to:to+(rows-1)*step+1:step] = values[tile+k:tile+k+16*(rows-1)+1:16]
+        return out
+
+
+def side(taps):
+    return (3, 3) if taps == 9 else (2, 2) if taps == 4 else (1, 1)
+
+
+def layer(net, w, x, at, outputs, inputs, taps, stride=1, small=False, up=False, used=None, bias_at=None):
+    """Eine Schicht mit Gewichten. Ein 3x3 sieht am Rand Nullen."""
+    outs, ins = used or (outputs, inputs)
+    values = w.tiles(at, outputs, inputs, taps, small, up, (outs, ins))
+    bias = w.bias(at+outputs*inputs*taps*(1 if small else 2) if bias_at is None else bias_at, outs)
+    if up:
+        return net.double(x, values, (ins, outs, 2, 2), bias)
+    edge = int(taps == 9)
+    return net.conv(x, values, (outs, ins, *side(taps)), bias, stride, edge, edge)
+
+
+def level(net, w, x, first, last):
+    """Eine Stufe des ersten Netzes: die Schichten first bis last aus layout.LAYERS"""
+    for l in LAYERS:
+        if not first <= l.step <= last:
+            continue
+        lift = l.step in LIFTS
+        # Felder, in denen alle Kanaele beieinander liegen, haben 24 davon und acht Nullen.
+        used = FOUND if lift else l.outputs if l.out.plane else 24, net.shape[x][1]
+        y = layer(net, w, x, l.model, l.outputs, l.inputs, l.taps, 2 if l.taps == 4 and not l.up else 1, up=l.up, used=used)
+        x = y if lift else net.leaky(net.add(y, x) if l.parts else y, SLOPE)
+    return x
+
+
+def look(w, display):
+    x, y = layout.first(display)
+    net = coreml.Net(pictures=(1, 6, 32*y, 32*x))
+    found = []
+    for i, at in enumerate((0, 45568)):                                 # je Bild vier Schichten, dieselben mit eigenen Gewichten
+        a = net.channels('pictures', 3*i, 3*i+3)
+        # Das Programm liest 16 Kanaele ab dem zweiten (i = 1); gebraucht werden die drei des Bilds.
+        first = array('H')
+        tiles = w.tiles(at, 32, 16, 4)
+        for o in range(32):
+            first += tiles[(o*16+i)*4:(o*16+i+3)*4]
+        a = net.leaky(net.conv(a, first, (32, 3, 2, 2), w.bias(at+4096, 32), 2), SLOPE)
+        for from_ in (4224, 22784):
+            a = net.leaky(layer(net, w, a, at+from_, 32, 32, 9), SLOPE)
+        found.append(layer(net, w, a, at+41344, 16, 32, 4, up=True, used=(6, 32)))
+    features = net.join(*found)
+    # 18: der Mittelwert der vier Punkte in der Mitte von vier mal vier
+    mean = coreml.halves([0.25 if t in (5, 6, 9, 10) else 0.0 for t in range(16)]*18)
+    small = net.conv(net.join('pictures', features), mean, (18, 1, 4, 4), stride=4, groups=18)
+    net.output(features, 'features')
+    net.output(level(net, w, small, 20, 52), 'found')
+    return net
+
+
+def flow(first, last, each):
+    def make(w, display):
+        x, y = layout.first(display)
+        net = coreml.Net(warped=(1, 32, each*y, each*x))
+        net.output(level(net, w, 'warped', first, last), 'found')
+        return net
+    return make
+
+
+def blend(w, display):
+    u, v = layout.second(display)
+    net = coreml.Net(warped=(1, 24, 4*v, 4*u))
+
+    def around(x, k, at, places=None):
+        """3x3 ueber die ersten k Kanaele, dann alle auf doppelt so viele und zurueck, dazu, was hineinging. places: wo Gewichte und Summanden der drei Schichten liegen, wenn
+        nicht hintereinander"""
+        c = net.shape[x][1]
+        two = at+9*k*k+128
+        three = two+2*c*c+8*c
+        (a, a_bias), (b, b_bias), (d, d_bias) = places or ((at, at+9*k*k), (two, two+2*c*c), (three, three+2*c*c))
+        first = layer(net, w, net.channels(x, 0, k), a, k, k, 9, small=True, bias_at=a_bias)
+        y = net.relu(layer(net, w, net.join(first, net.channels(x, k, c)), b, 2*c, c, 1, small=True, bias_at=b_bias))
+        return net.add(layer(net, w, y, d, c, 2*c, 1, small=True, bias_at=d_bias), x)
+    x = net.relu(layer(net, w, 'warped', 10354560, 32, 32, 9, used=(32, 24)))                        # 154
+    x = layer(net, w, x, 10373120, 48, 32, 4, 2)                                                     # 156
+    for at in (10385664, 10397952, 10410240, 10422528):                                              # 158 bis 164
+        x = around(x, 16, at)
+    kept = x
+    x = layer(net, w, x, 10434816, 64, 48, 4, 2, small=True, bias_at=10447104)                       # 166
+    for at in (10447360, 10473856, 10500352, 10526848):                                              # 168 bis 174
+        x = around(x, 32, at)
+    x = around(x, 32, 0, ((10553344, 10562560), (10562688, 10570880), (10571392, 10579584)))         # 176
+    # Diese eine liegt nicht in Kacheln: je Stelle und Ausgang 64 Eingaenge hintereinander.
+    values, wide_ = array('H', bytes(2*4*48*64)), wide(w.model[10579840:10579840+4*48*64])
+    for t in range(4):
+        for o in range(48):
+            values[o*4+t::48*4] = wide_[(t*48+o)*64:(t*48+o+1)*64]
+    x = net.add(net.double(x, values, (64, 48, 2, 2), w.bias(10592128, 48)), kept)
+    for at in (10592384, 10604672, 10616960, 10629248):                                              # 178 bis 184
+        x = around(x, 16, at)
+    x = layer(net, w, x, 10641536, 32, 48, 4, small=True, up=True, bias_at=10647680)                 # 186
+    net.output(net.softmax(layer(net, w, x, 10647808, 16, 32, 9, used=(5, 32))), 'shares')           # 188
+    return net
+
+
+MAKE = {'look': look, 'flow2': flow(57, 81, 16), 'flow3': flow(86, 110, 32), 'flow4': flow(115, 147, 32), 'blend': blend}
+
+
+def write(model, to, display):
+    """Die fuenf Pakete einer Ausgabe"""
+    w = Weights(model)
+    for name in PARTS:
+        MAKE[name](w, display).write(Path(to)/(name+'.mlpackage'))
+
+
+def main(argv):
+    model = (Path(argv[0])/'amd/model.bin').read_bytes()
+    for size in argv[2:] or ['1920x1080']:
+        display = tuple(map(int, size.split('x')))
+        write(model, Path(argv[1])/size, display)
+    return 0
+
+
+if __name__ == '__main__':
+    sys.dont_write_bytecode = True
+    sys.exit(main(sys.argv[1:]))

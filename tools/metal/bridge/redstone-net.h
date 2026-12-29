@@ -391,6 +391,12 @@ struct Shown {
         for (size_t i = 0; i < sizes.size(); i++) s += (!i ? "" : i + 1 < sizes.size() ? ", " : " and ") + text("%ux%u", sizes[i].first, sizes[i].second);
         return s;
     }
+    // Why it makes none of this size. The window shows the first 200 letters of it after the game, so what matters comes first.
+    std::string refuses(uint64_t w, uint64_t h, uint64_t in_w, uint64_t in_h) const
+    {
+        return text("AMD Redstone's files on this Mac make no pictures of %ux%u out of %ux%u, only of ", unsigned(w), unsigned(h), unsigned(in_w), unsigned(in_h))
+            + said() + ", each out of a third of its size or more";
+    }
 };
 
 // The files of the folder, each read once and held against its sum in redstone.json.

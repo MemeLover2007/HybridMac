@@ -290,7 +290,8 @@ int main(int argc, char **argv)
             is(wrong.empty() && s.said() == "1920x1080 and 1920x1200" && s.makes(1920, 1200, 1280, 800) && !s.makes(2560, 1440, 1280, 720), "another list, another answer: " + s.said());
             s = shown(@R"({"v":2,"displays":{"3840x2160":{},"3440x1440":{},"1920x1080":{},"2560x1080":{},"3840x1600":{},"1920x1200":{},"2560x1600":{},"2560x1440":{}}})", wrong);
             is(wrong.empty() && s.said() == "1920x1080, 1920x1200, 2560x1080, 2560x1440, 2560x1600, 3440x1440, 3840x1600 and 3840x2160", "the smallest first: " + s.said());
-            is(("AMD Redstone's files on this Mac make pictures of " + s.said() + ", each out of a third of its size or more, not 5120x2160 out of 2560x1080").size() < 256, "the bridge has room for this sentence");
+            const std::string no = s.refuses(5120, 2160, 2560, 1080);
+            is(no.rfind("AMD Redstone's files on this Mac make no pictures of 5120x2160 out of 2560x1080, only of 1920x1080, ", 0) == 0 && no.size() < 512, "the size first, and the bridge has room for it: " + no);
             for (NSString *plan in @[ @"", @"[]", @"{\"v\":2}", @"{\"v\":2,\"displays\":{}}", @"{\"v\":1,\"displays\":{\"1920x1080\":{}}}", @"{\"v\":2,\"displays\":[\"1920x1080\"]}", @"{\"v\":2,\"displays\":{\"1920x1080p\":{}}}",
                                       @"{\"v\":2,\"displays\":{\"01920x1080\":{}}}", @"{\"v\":2,\"displays\":{\"0x1080\":{}}}", @"{\"v\":2,\"displays\":{\"9999x1080\":{}}}", @"{\"v\":2,\"displays\":{\"large\":{}}}" ]) {
                 wrong.clear(); shown(plan, wrong);

@@ -58,7 +58,9 @@ it and 25.1 with it, 49 pictures per second on the screen; a picture took 2.9 ms
 Steady driving looked clean, very fast pans tore thin things and signs apart. A real picture is also shown about half a
 frame later, which you can feel as input delay. It works with FSR 4 and with MetalFX temporal, and only while the title
 hands the upscaler depth and motion: not in menus, and not where the title uses its own upscaler. When it is on and
-makes no picture, the log says why once, in a line starting `winmac_metal: frame generation makes no frame:`.
+makes no picture, the log says why once, in a line starting `winmac_metal: frame generation makes no frame:`. Where AMD
+Redstone was chosen and cannot make a picture of this size, MetalFX makes them instead, if the Mac has it. The menu says
+so, and the log says why, in a line starting `winmac_metal: frame generation by MetalFX in place of AMD Redstone:`.
 
 ### Controls page
 
@@ -700,7 +702,7 @@ behind `WINMAC_HAIR_ATOMIC64=1 does nothing`. An M1 does not have the instructio
 | `WINMAC_ANISOTROPY_EXACT` | off | `1`: `WINMAC_ANISOTROPY` is the number for every sampler that filters this way, also where the title asks for more. Samplers that the title gives a single sample keep it. No shader changes; it is read at the start |
 | `WINMAC_METALFX_FG` | `0` | `1`: MetalFX frame generation. Off in this fork unless you ask for it |
 | `WINMAC_HYBRID_MENU` | `1` | How the F10 menu looks. `0`: the plain text panel of earlier versions |
-| `WINMAC_REDSTONE_FG` | `0` | `1`: frame generation by AMD Redstone, instead of MetalFX when both are asked for. Only with `WINMAC_REDSTONE_ROOT`, and only with `WINMAC_FSR4=412`. It makes pictures of 1920×1080, 2560×1440 and 3840×2160, in 16:10 of 1920×1200 and 2560×1600, and in 21:9 of 2560×1080, 3440×1440 and 3840×1600, each out of a third of its size or more. What it can make stands in the folder's `plan.json`; at any other size it makes none, and the log names the ones it has. 3840×2400 and 5120×2160 are too large for the network it uses. On an M5 Pro one takes 2.0, 3.2 and 6.5 ms at the first three sizes, and Redstone's memory is 92, 106 and 149 MB (measured without a game). For the other five, 2.2, 3.5, 2.5, 4.1 and 5.0 ms and 94 to 129 MB are calculated from that, not measured |
+| `WINMAC_REDSTONE_FG` | `0` | `1`: frame generation by AMD Redstone, instead of MetalFX when both are asked for. Only with `WINMAC_REDSTONE_ROOT`, and only with `WINMAC_FSR4=412`. It makes pictures of 1920×1080, 2560×1440 and 3840×2160, in 16:10 of 1920×1200 and 2560×1600, and in 21:9 of 2560×1080, 3440×1440 and 3840×1600, each out of a third of its size or more. What it can make stands in the folder's `plan.json`; at any other size MetalFX makes the pictures, where the Mac has it, and the log names the sizes Redstone has. 3840×2400 and 5120×2160 are too large for the network it uses. On an M5 Pro one takes 2.0, 3.2 and 6.5 ms at the first three sizes, and Redstone's memory is 92, 106 and 149 MB (measured without a game). For the other five, 2.2, 3.5, 2.5, 4.1 and 5.0 ms and 94 to 129 MB are calculated from that, not measured |
 | `WINMAC_REDSTONE_ROOT` | none | The folder that Setup makes from AMD's file (`redstone.json`, `plan.json` and what they name), as a full path. With it F10 can switch to Redstone while the title runs |
 | `WINMAC_REDSTONE_MATH` | `auto` | How Redstone computes. `auto`: with the neural cores of the M5 family where macOS and the files allow it, else the way for M3 and M4, or the one for M1 and M2. `strict`: without the neural cores. `portable`: the way for M1 and M2, on every chip. Both are for comparing. The log names the way behind `AMD Redstone 1280x720 -> 1920x1080 made in the background`, with the sizes of that start |
 | `WINMAC_REDSTONE_LINEAR` | `1` | Redstone reads colors between the pixels. `0`: the nearest pixel, as in AMD's Vulkan version. Costs the same |

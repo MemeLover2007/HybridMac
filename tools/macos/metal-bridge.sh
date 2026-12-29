@@ -5252,8 +5252,8 @@ static void fg_swap(void)
     u = fg_prev_usage; fg_prev_usage = fg_curr_usage; fg_curr_usage = u;
 }
 
-// From now on `kind` makes the pictures (0: none are made). Under submit_lock: a history starts over, and what this picture has kept is not used.
-static void fg_turn(int kind)
+// From now on `kind` makes the pictures (0: none are made), for the log `how` and `why`. Under submit_lock: a history starts over, and what this picture has kept is not used.
+static void fg_turn(int kind, const char *how, const char *why)
 {
     static const char *const name[3] = { "off", "by MetalFX", "by AMD Redstone" };
     if (kind == mfx_fg_enabled) return;
@@ -5265,7 +5265,7 @@ static void fg_turn(int kind)
     os_unfair_lock_lock(&spacing_lock);
     memset(&fg_told, 0, sizeof fg_told);
     os_unfair_lock_unlock(&spacing_lock);
-    fprintf(stderr, "winmac_metal: frame generation %s (the settings)\n", name[kind]);
+    fprintf(stderr, "winmac_metal: frame generation %s%s%s\n", name[kind], how, why);
 }
 // Why frame generation makes no frame, said once for each reason (after WinMac 47ee61d). The starter says it after the game.
 static void fg_idle(unsigned reason, const char *why)
@@ -5274,6 +5274,7 @@ static void fg_idle(unsigned reason, const char *why)
     if (atomic_fetch_or(&said, 1u << reason) & (1u << reason)) return;
     fprintf(stderr, "winmac_metal: frame generation makes no frame: %s\n", why);
 }
+#include "fg-instead.h"
 
 // The snapshot of an upscale's depth and motion needs these. What is missing is said, the upscale itself goes on.
 static _Atomic int fg_asked;                     // an upscale came by while frame generation was on
@@ -6032,7 +6033,7 @@ static NTSTATUS panel(void *p)
             mfx_fg_init();
             const int want = a->value >= 3 ? mfx_fg_env : (int)a->value;
             pthread_mutex_lock(&submit_lock);
-            fg_turn(atomic_load(&hdr_told) && !hdr_fg ? 0 : want & mfx_fg_ok);
+            fg_choose(atomic_load(&hdr_told) && !hdr_fg ? 0 : want & mfx_fg_ok);
             pthread_mutex_unlock(&submit_lock);
             a->value = mfx_fg_enabled;
             a->ok = mfx_fg_ok;
@@ -6999,19 +7000,11 @@ static int present_shrinks(id<MTLTexture> plane, MTLViewport v)
 }
 
 // `pipes_left` and `pipes_done`: the PE side's pipeline queue, for the counter's shader rows. `refit`: its lowest bit; from bit 8 on
-// which of the planes hold PQ codes (WINMAC_HDR, hdr.h).
+// which of the planes hold PQ codes (WINMAC_HDR, hdr.h). `ok`: its lowest byte, and in the next one what became of AMD Redstone (`rs_no`, fg-instead.h).
 struct present_args { u64 frame, refit, texture, overlay, ok, width, height, cpu_ns, waited_ns, pipes_left, pipes_done; };
 #if defined(__MAC_26_0)
 static _Atomic u64 m4_prof_presents = 0;
 #endif
-// Whether AMD Redstone can make pictures of this format and size: it is made in the background the first time.
-static int rs_ready(MTLPixelFormat format, NSUInteger w, NSUInteger h, NSUInteger in_w, NSUInteger in_h)
-{
-    char why[256] = "";
-    const int r = redstone_ready(format, w, h, in_w, in_h, why, sizeof why);
-    if (r < 0) fg_idle(12, why);
-    return r > 0;
-}
 // 1: rs_out has the picture between `before` and `now`, 0: `now` begins a history, -1: nothing was encoded.
 static int rs_make(id<MTLCommandBuffer> cb, id<MTLTexture> now, id<MTLTexture> before, int fresh)
 {
@@ -7170,8 +7163,8 @@ static NTSTATUS present(void *p)
                     const MTLPixelFormat fmt = hdr_kept(src);           // of the kept pictures and the made one: the title's, but for HDR
                     const int recast = fmt != src.pixelFormat;
                     id<MTLFXFrameInterpolator> fg = nil;
-                    int ready;
-                    if (kind == 1) {
+                    int ready = fg_makes(kind, (struct rs_size){ fmt, out_w, out_h, in_w, in_h });
+                    if (ready && kind == 1) {
                         fg = mfx_get_frame_interpolator(
                             fmt, MTLPixelFormatR32Float, fg_motion_snap.pixelFormat,
                             MTLPixelFormatInvalid, fmt,
@@ -7179,7 +7172,7 @@ static NTSTATUS present(void *p)
                         ready = fg && (fg_depth_r32f.usage & fg.depthTextureUsage) == fg.depthTextureUsage
                             && (fg_motion_snap.usage & fg.motionTextureUsage) == fg.motionTextureUsage;
                         if (fg && !ready) fg_idle(9, "the snapshot textures lack a usage the interpolator needs");
-                    } else ready = rs_ready(fmt, out_w, out_h, in_w, in_h);
+                    }
                     // Displays laid over need the bridge's own drawing, for the window and for the scaler in front of it. With HDR it is in codes always: the
                     // program behind it turns them into light.
                     const int pq = hdr_now.scene != 0;
@@ -7642,7 +7635,7 @@ static NTSTATUS present(void *p)
         a->width = target.width;
         a->height = target.height;
         a->cpu_ns = now_ns() - start;
-        a->ok = 1;
+        a->ok = 1 | (u64)rs_no << 8;
         if (hinweis_bremse) usleep(25000);
     }
     return 0;

@@ -390,6 +390,7 @@ pub(crate) struct PresentArgs {
     pub(crate) texture: u64,
     /// A texture blended over it by its alpha, or 0.
     pub(crate) overlay: u64,
+    /// The lowest byte; the next one is for `crate::live::presented`.
     pub(crate) ok: u64,
     pub(crate) width: u64,
     pub(crate) height: u64,

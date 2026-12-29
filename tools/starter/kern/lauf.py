@@ -353,6 +353,8 @@ def abschluss(run, wahl, end):
                         'under "Go back…".' % ('once' if p['fallen'] == 1 else '%d times' % p['fallen']), 'note')
         if p.get('keine_zwischenbilder'):
             wache.sagen('Frame generation made no frame. The log says: '+p['keine_zwischenbilder'], 'note')
+        if p.get('statt_redstone'):
+            wache.sagen('AMD Redstone could not make the pictures in between, so MetalFX made them. The log says: '+p['statt_redstone'], 'note')
         if p.get('kein_hdr'):
             wache.sagen('There was no HDR picture: %s.' % p['kein_hdr'], 'note')
         if p.get('zu_klein'):

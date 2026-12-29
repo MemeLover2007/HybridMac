@@ -21,7 +21,8 @@ JEDER = re.compile(rb'(?m)^GPUCLOCK \w (\d+) \d+ [1-9]')          # jeder Auftra
 KEIN_HDR = re.compile(rb'(?m)^winmac_metal: HDR: off, (.+)$')
 REDSTONE = b'winmac_metal: first Redstone '       # so beginnt die Zeile der Bruecke, wenn das erste Zwischenbild von AMDs Verfahren fertig ist
 KEINES = re.compile(rb'(?m)^winmac_metal: frame generation makes no frame: (.+)$')
-AUFTRAG = re.compile(rb'(?m)^GPU(?:CLOCK (?:(\w) \d+ \d+ (\d+) (\d+) \d+ 1|mfx \d+ \d+ (\d+) (\d+) \d+)|FRAME \d+ (\d+) \d+ (\d+) \d+ \d+ \d+ (\d+))$')       # mfx: MetalFX' Hochrechnen, Arbeit der Karte, aber fuer JEDER kein Auftrag
+STATT = re.compile(rb'(?m)^winmac_metal: frame generation by MetalFX in place of AMD Redstone: (.+)$')      # fg-instead.h
+AUFTRAG = re.compile(rb'(?m)^GPUCLOCK (?:(\w) \d+ \d+ (\d+) (\d+) \d+ 1|mfx \d+ \d+ (\d+) (\d+) \d+)$')       # mfx: MetalFX' Hochrechnen, Arbeit der Karte, aber fuer JEDER kein Auftrag
 FENSTER, VORRAT = 10*10**9, 256
 HEISS = 2       # so sagt macOS, dass es den Mac bremst (thermal in ram.tsv: 0 alles gut, 1 warm)
 
@@ -152,8 +153,9 @@ def belege(protokoll, wahl):
                 ja['frame_rate'] = da(b'frame interval raised')
             if wahl['frame_generation'] != 'off':       # aus gewaehlt und mit F10 angeschaltet ist kein Fehler
                 ja['frame_generation'] = bool(ERZEUGT.search(m)) and (wahl['frame_generation'] == 'on' or da(REDSTONE))      # 'on' ist MetalFX
-                keines = KEINES.search(m)
-                mehr['keine_zwischenbilder'] = keines[1].decode('utf-8', 'replace').strip()[:200] if keines and not ja['frame_generation'] else ''
+                grund = lambda zeile: zeile[1].decode('utf-8', 'replace').strip()[:200] if zeile else ''
+                mehr['keine_zwischenbilder'] = '' if ja['frame_generation'] else grund(KEINES.search(m))
+                mehr['statt_redstone'] = grund(STATT.search(m)) if wahl['frame_generation'] == 'redstone' and ERZEUGT.search(m) else ''
                 if wahl.get('frame_rate_shown', 'max') != 'max':
                     ja['frame_rate_shown'] = da(b'real and made pictures together have a limit')
             if wahl.get('anti_lag') == 'on' and (da(b'winmac_metal: anti-lag on:') or da(b'\nGPUCLOCK p 300 ')):      # die erste Zeile kommt 5 s nach dem ersten Bild

@@ -363,11 +363,7 @@ extern "C" int redstone_ready(MTLPixelFormat format, uint64_t w, uint64_t h, uin
     if (programs.load(std::memory_order_acquire) == 3) { say(why, room, "AMD Redstone's own programs were not made (see the line before)"); return -1; }
     if (!shown_read.load(std::memory_order_acquire)) return 0;
     if (!shown_not.empty()) { say(why, room, "AMD Redstone's files on this Mac cannot be used: " + shown_not); return -1; }
-    if (!shown.makes(w, h, in_w, in_h)) {
-        say(why, room, "AMD Redstone's files on this Mac make pictures of " + shown.said() + ", each out of a third of its size or more, not "
-            + rsnet::text("%ux%u out of %ux%u", unsigned(w), unsigned(h), unsigned(in_w), unsigned(in_h)));
-        return -1;
-    }
+    if (!shown.makes(w, h, in_w, in_h)) { say(why, room, shown.refuses(w, h, in_w, in_h)); return -1; }
     const Config c = { format, unsigned(w), unsigned(h), unsigned(in_w), unsigned(in_h) };
     std::lock_guard<std::mutex> hold(lock);
     if (made && same(made->config, c)) return programs.load(std::memory_order_acquire) == 2;

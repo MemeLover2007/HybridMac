@@ -164,12 +164,14 @@ fn ours_status(target: Target) -> String {
         Target::FrameGeneration => match live::state(Live::FrameGeneration) {
             Some((_, true)) if winmac_gpu::hdr::told() && !winmac_gpu::hdr::with_frame_generation() => "Off: HDR is on, and made pictures have 8 bits only.".to_owned(),
             Some((_, false)) => "Not on this Mac: needs macOS 26 and a graphics chip MetalFX offers it for.".to_owned(),
+            Some((0, true)) if live::redstone_cannot() => "Off: Redstone cannot make this picture here, and MetalFX makes none on this Mac.".to_owned(),
             Some((0, true)) if live::refused(Live::FrameGeneration) => "Off: not here yet. HybridMac's window gets Redstone for you, on the page Picture.".to_owned(),
             Some((1.., true)) if winmac_gpu::hdr::told() && winmac_gpu::hdr::interface_in_picture() => {
                 "Off: with HDR it needs the displays as a picture of their own.".to_owned()
             }
+            Some((1, true)) if live::redstone_cannot() => "On, by MetalFX: Redstone cannot make this picture here. The log says why.".to_owned(),
             Some((1, true)) => "On, by MetalFX: needs the temporal upscaler, and shows while the world is drawn.".to_owned(),
-            Some((2, true)) => "On, by Redstone: 1080p, 1440p and 4K only, and shows while the world is drawn.".to_owned(),
+            Some((2, true)) => "On, by Redstone, and shows while the world is drawn.".to_owned(),
             Some((_, true)) => "Off.".to_owned(),
             None => String::new(),
         },

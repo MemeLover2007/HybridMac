@@ -1137,6 +1137,8 @@ impl Metal {
         }
         if args.ok != 0 {
             p.size = (args.width, args.height);
+            // Its next byte: whether AMD Redstone could make this picture (`crate::live`). A bridge of before says 0.
+            crate::live::presented((args.ok >> 8) as u32 & 0xFF);
         }
         // `WINMAC_METAL_RT`: its counters' lines, every ten seconds. Behind the present, so that writing them holds no picture back.
         rt::lines();

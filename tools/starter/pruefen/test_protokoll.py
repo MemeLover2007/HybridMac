@@ -543,6 +543,23 @@ class Paket(MitLauf):
         ja, mehr = nachher.belege(p, dict(o.STANDARD, frame_generation='redstone'))
         self.assertEqual((ja['frame_generation'], mehr['keine_zwischenbilder']), (True, ''))
 
+    def test_metalfx_statt_redstone(self):
+        """Kann AMDs Verfahren die Groesse nicht, macht MetalFX die Zwischenbilder. Dann sagt der Starter nicht, es gebe keine, sondern wer sie macht und warum"""
+        p, amd = self.w/'x.log', dict(o.STANDARD, frame_generation='redstone')
+        kopf = re.search(r'fg_turn\(1, "( in place of AMD Redstone: )", why\)', (Path(protokoll.__file__).parents[3]/'tools/metal/bridge/fg-instead.h').read_text(encoding='utf-8'))
+        grund = "AMD Redstone's files on this Mac make no pictures of 2880x1800 out of 1440x900, only of 1920x1080"
+        p.write_text('winmac_metal: frame generation by MetalFX%s%s\nGPUCLOCK p 1 1 1 1 1 1\n' % (kopf[1], grund))
+        self.assertEqual(nachher.belege(p, amd)[1]['statt_redstone'], '')                # es kam auch von dort keines
+        with p.open('a') as h:
+            h.write('GPUCLOCK g 2 1 1 1 1 1\n')
+        ja, mehr = nachher.belege(p, amd)
+        self.assertEqual((ja['frame_generation'], mehr['keine_zwischenbilder'], mehr['statt_redstone']), (False, '', grund))
+        self.assertEqual(nachher.belege(p, dict(amd, frame_generation='on'))[1]['statt_redstone'], '')
+        gesagt = []
+        with mock.patch.object(lauf.wache, 'sagen', lambda text, art=None: gesagt.append(text)):
+            lauf.abschluss(self.w, amd, dict(wache=dict(bilder=1), belege=ja, protokoll=mehr))
+        self.assertIn('AMD Redstone could not make the pictures in between, so MetalFX made them. The log says: '+grund, gesagt)
+
     def test_was_es_nicht_mehr_gibt(self):
         """Ein Log von vor dem 27.12.2026 nennt einen Schalter der Zwischenbilder, den es nicht mehr gibt. Es geht weiter auf und nennt ihn, auch nach einer neuen Notiz"""
         a = protokoll.packen(self.lauf(frame_generation='on', frame_generation_cleanup='off'), self.orte)

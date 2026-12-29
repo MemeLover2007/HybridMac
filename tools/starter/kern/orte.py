@@ -235,6 +235,10 @@ class Fassung:
     def ohne_bildgrenze(self):
         return '' if self.exe is None or kennt(self.exe, 'WINMAC_FRAME_HZ_SHOWN') else AELTER
 
+    def ohne_schaerfe(self):
+        """Ob das Spiel die Ferne weich zeichnen darf, weiss erst ein neueres Programm."""
+        return '' if self.exe is None or kennt(self.exe, 'WINMAC_DISTANCE_BLUR') else AELTER
+
     def ohne_anti_lag(self):
         """Dazu gehoeren unser Programm (wann das Spiel liest) und die Bruecke (wie lange es wartet)."""
         alt = self.exe and not kennt(self.exe, 'WINMAC_INPUT_FRESH') or self.bruecke and not kennt(self.so, 'WINMAC_ANTI_LAG')

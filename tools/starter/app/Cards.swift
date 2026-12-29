@@ -203,10 +203,13 @@ struct SizeCard: View {
 
 struct WorldCard: View {
     let options: [Status.Option]
+    let far: [Status.Option]
     let fixed: String
 
     var body: some View {
         Card(title: "World") {
+            FarMenu(options: far)
+        } content: {
             Grid(alignment: .leading, horizontalSpacing: Look.Card.beside, verticalSpacing: Look.Card.gap) {
                 ForEach(options) { option in
                     GridRow {
@@ -220,6 +223,34 @@ struct WorldCard: View {
             }
             Caption(fixed.isEmpty ? "The mark is the game's value. Crowds and cars cost CPU time." : fixed)
                 .padding(.top, options.last?.badge.isEmpty == false ? Look.Card.part : 0)        // or "untested" would read like its first word
+        }
+    }
+}
+
+/// What the game draws soft in the distance, a switch each. The page has no line left for them, so they are in a menu beside a title. The question
+/// mark says what each of them is.
+struct FarMenu: View {
+    @Environment(Starter.self) private var starter
+    let options: [Status.Option]
+    /// Why a line is grey, once for all of them: mostly they lack the same
+    private var reasons: [String] {
+        options.filter(\.applies).flatMap(\.values).map(\.blocked).reduce(into: []) { if !$1.isEmpty, !$0.contains($1) { $0.append($1) } }
+    }
+
+    var body: some View {
+        if !options.isEmpty {
+            Spacer(minLength: 0)
+            Explained(options: options)
+            Menu("Far away") {
+                ForEach(options) { option in
+                    let on = starter.value(option).name == "on"
+                    Toggle(option.title, isOn: Binding { on } set: { starter.set(option.id, to: .name($0 ? "on" : "off")) })
+                        .disabled(option.values.contains { $0.id == (on ? "off" : "on") && !$0.blocked.isEmpty })
+                }
+                ForEach(reasons, id: \.self) { Text($0) }
+            }
+            .toggleStyle(.automatic)            // the menu ticks its lines itself, see PopUp
+            .disabled(!options.contains(where: \.applies)).fixedSize()
         }
     }
 }

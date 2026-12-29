@@ -54,6 +54,7 @@ fn inherited(opt: &Opt) -> String {
         Target::HdrLook => now(Live::HdrLook),
         Target::AntiLag => now(Live::AntiLag),
         Target::FirstPerson => Some(u32::from(crate::first_person::on())),
+        Target::Effect(effect) => Some(u32::from(winmac_gpu::screen_effects::there(effect))),
         Target::Upscaler | Target::Control(_) => None,
     };
     value
@@ -69,8 +70,8 @@ fn setting(opt: &Opt, edit: Option<usize>) -> [String; 4] {
         None => inherited(opt),
     };
     let style = match (opt.def.target, value.as_str()) {
-        (Target::FrameCounter | Target::FirstPerson | Target::AntiLag, "On") => "on",
-        (Target::FrameCounter | Target::FirstPerson | Target::AntiLag, "Off") => "off",
+        (Target::FrameCounter | Target::FirstPerson | Target::AntiLag | Target::Effect(_), "On") => "on",
+        (Target::FrameCounter | Target::FirstPerson | Target::AntiLag | Target::Effect(_), "Off") => "off",
         _ => "choice",
     };
     [opt.def.key.to_owned(), opt.def.label.to_owned(), value, style.to_owned()]

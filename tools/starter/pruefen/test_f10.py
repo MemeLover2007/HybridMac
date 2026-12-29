@@ -19,7 +19,7 @@ from kern.lage import Lage                                          # noqa: E402
 from kern.orte import Orte                                          # noqa: E402
 
 ZIEL = Path('0000BEEF/saves')/spiel.BENUTZER/'00000000-0000-0000-0000-00000000beef'
-VORGABE = '; Kommentar\n[picture]\nupscaler = default\nframe_generation = default\nanti_lag = default\npresent_filter = default\nframe_counter = default\nhdr_look = default\n' \
+VORGABE = '; Kommentar\n[picture]\nupscaler = default\nframe_generation = default\nanti_lag = default\npresent_filter = default\nframe_counter = default\nhdr_look = default\nheat_haze = default\ndistance_blur = default\ndepth_of_field = default\n' \
           '\n[controls]\nmouse_speed = default\ncontrol_scheme = default\n\n[game]\nfirst_person = default\n'
 
 
@@ -81,6 +81,15 @@ class F10(unittest.TestCase):
         self.fenster(anti_lag='on')                                         # und im Fenster zurueck
         self.sitzung()
         self.assertEqual(self.auswahl()['anti_lag'], 'on')
+
+    def test_was_die_ferne_weich_macht(self):
+        """Was hier im Menue steht, steht danach auch im Fenster, und umgekehrt"""
+        for n in o.WEICH:
+            self.assertEqual(self.sitzung(**{n: 'off'})[1], 'What you changed in the F10 menu also counts for the next start. %s: Off.' % o.NACH_ID[n].titel)
+            self.assertEqual({x: self.auswahl()[x] for x in o.WEICH}, dict(dict.fromkeys(o.WEICH, 'on'), **{n: 'off'}))
+            self.assertTrue(self.sitzung(**{n: 'on'})[1].endswith(": On."), n)
+            self.assertEqual([self.auswahl()[x] for x in o.WEICH], ['on']*3)
+        self.assertEqual(self.sitzung(heat_haze='default')[1], '')
 
     def test_was_es_nur_unter_f10_gibt(self):
         self.assertIn('Mouse look speed: 1.5x', self.sitzung(mouse_speed='1.5x', hdr_look='as sent')[1])

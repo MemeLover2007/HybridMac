@@ -98,9 +98,9 @@ def werte(x):
 def kombinationen():
     """Alle Kombinationen der festen Werte. Die Regler wandern dabei ueber ihre Enden und die gefahrenen Werte. Zwischenbilder haengen nur am Bildweg:
     Mit ihnen genuegt je ein Controller, ein Bildschirm, eine Anzeige und eine Aufzeichnung. Ebenso bei den Groessen und
-    Bildraten, die spaeter dazukamen: Alles mit allem waeren elfmal so viele. "M3/M4 Experimental Shader Speedup", HDR, die Grenze mit Zwischenbildern, die Tastenleiste, die Knopfsymbole, Anti-lag, die Ichperspektive, die Maus und der Filter der Texturen
+    Bildraten, die spaeter dazukamen: Alles mit allem waeren elfmal so viele. "M3/M4 Experimental Shader Speedup", HDR, die Grenze mit Zwischenbildern, die Tastenleiste, die Knopfsymbole, Anti-lag, die Ichperspektive, die Maus, der Filter der Texturen und was die Ferne weich macht
     aendern ueberall dieselben Schalter und haben ihre eigene Pruefung."""
-    haupt = [x for x in o.OPTIONEN if x.id not in REGLER and x.id not in ('m5_shaders', 'hdr', 'frame_rate_shown', 'anti_lag', 'input_guide', 'button_symbols', 'first_person', 'mouse', 'texture_filter')]
+    haupt = [x for x in o.OPTIONEN if x.id not in REGLER and x.id not in ('m5_shaders', 'hdr', 'frame_rate_shown', 'anti_lag', 'input_guide', 'button_symbols', 'first_person', 'mouse', 'texture_filter', *o.WEICH)]
     egal = ('controller', 'display', 'prewarmed', 'hud', 'log', 'log_level')
     erste = dict(output=('1080p', '1440p'), inner=('1280x720', '1472x828', 'game'), frame_rate=('30',))
     for spaeter, nur in ((False, erste), (True, {n: (o.STANDARD[n],) for n in egal})):
@@ -1542,6 +1542,28 @@ class Werkstatt(unittest.TestCase):
             lage = mac(name)
             lage.merker['strahlen_weg'] = weg
             self.assertEqual(u.bauen(dict(o.STANDARD, raytracing='off', fsr4='off'), lage)[0].get('WINMAC_M4_RAY_START'), weg if familie == 1009 else None, name)
+
+    def test_was_die_ferne_weich_macht(self):
+        """Ab Werk steht kein Schalter da: Es bleibt das Bild des Spiels. "Off" setzt genau den einen, auf jedem Mac, und ein aelteres Programm bietet es nicht an. In keinem Profil, und der
+        Benchmark misst wie bisher"""
+        self.assertEqual(([o.STANDARD[n] for n in o.WEICH], [benchmark.FEST[n] for n in o.WEICH]), (['on']*3, ['on']*3))
+        self.assertEqual([k for k, p in profile.PROFILE.items() if set(o.WEICH) & set(p['settings'])], [])
+        schalter = {n: 'WINMAC_'+n.upper() for n in o.WEICH}
+        quelle = (HIER.parents[2]/o.EFFEKTE).read_text(encoding='utf-8')
+        for name in MACS:
+            grund = dict(o.STANDARD, raytracing='off', fsr4='off')
+            ohne = u.bauen(grund, mac(name))[0]
+            self.assertFalse(set(schalter.values()) & set(ohne), name)
+            for n, s in schalter.items():
+                mit = u.bauen(dict(grund, **{n: 'off'}), mac(name))[0]
+                self.assertEqual({k: w for k, w in mit.items() if ohne.get(k) != w}, {s: '0'}, (name, n))
+                self.assertIn('=> "%s"' % s, quelle)
+        with tempfile.TemporaryDirectory() as ort:
+            exe = Path(ort)/'winmac.exe'
+            for inhalt, soll in ((b'WINMAC_DISTANCE_BLUR', ''), (b'WINMAC_ANISOTROPY', AELTER)):
+                exe.write_bytes(inhalt)
+                self.assertEqual(Fassung(dict(exe=str(exe))).ohne_schaerfe(), soll)
+        self.assertEqual(Fassung({}).ohne_schaerfe(), '')
 
     def test_filter_der_texturen(self):
         """Ab Werk bekommt jeder Chip seine eigene Zahl, und die ist ein Mindestes: Wo das Spiel mehr will, bleibt es dabei. Eine Zahl, die jemand waehlt, gilt ueberall, und mit der Wahl

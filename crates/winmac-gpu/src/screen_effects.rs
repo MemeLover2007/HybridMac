@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // SPDX-FileCopyrightText: 2026 bobaknabe (https://github.com/TheHandsomeShr3k). Additional terms: NOTICE
 //! mac: three effects of the title that make the distance soft, for players who want it sharp (`WINMAC_HEAT_HAZE=0`,
-//! `WINMAC_DISTANCE_BLUR=0`, `WINMAC_DEPTH_OF_FIELD=0`).
+//! `WINMAC_DISTANCE_BLUR=0`, `WINMAC_DEPTH_OF_FIELD=0`; the F10 menu changes each while the title runs).
 //!
 //! Each of them covers what is far away with a picture of half the size, or a smaller one still. How soft that looks depends on how large the
 //! game's own picture is: half of 1280x720 is 640x360, however large the screen.

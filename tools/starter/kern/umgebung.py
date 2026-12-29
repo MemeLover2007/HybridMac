@@ -652,6 +652,7 @@ def bauen(wahl, lage, lauf=None):
     e.update(WINMAC_FSR4='412' if wahl['fsr4'] == 'on' else '0', WINMAC_FIDELITYFX_METALFX='temporal')
     if wahl['sharpness'] != 'game':
         e['WINMAC_METALFX_SHARPNESS'] = '%.2f' % (wahl['sharpness']/100)
+    e.update({'WINMAC_'+n.upper(): '0' for n in o.WEICH if wahl[n] == 'off'})       # sonst steht kein Schalter da: Es bleibt, wie es war
     e.update(WINMAC_DRAW_SCALE='%g' % wahl['draw_distance'], WINMAC_CROWD_DENSITY='%g' % wahl['pedestrians'],
              WINMAC_TRAFFIC_DENSITY='%g' % wahl['traffic'])
     ersatz = []

@@ -102,13 +102,14 @@ struct Click {
             while !done(), .now < end { try? await Task.sleep(for: .milliseconds(20)) }
             check(what, done())
         }
+        let far = ["Heat haze", "Distance blur", "Depth of field"]      // one menu of switches, so each can have its tick
         /// What is wrong with the options and menus on these pages
         func faults(_ status: Status, _ pages: [Lines]) -> [String] {
             let texts = pages.flatMap(\.texts), values = status.options.filter(\.applies).flatMap(\.values)
             // Whatever is grey says why: with its name in front, or alone where one reason is meant for all
             let silent = values.filter { value in !value.blocked.isEmpty && !texts.contains { $0 == value.blocked || $0.contains(value.name) && $0.hasSuffix(": \(value.blocked)") } }
             // macOS ticks the chosen line itself. A picture in a line is a second tick: once the style for the tick boxes of the window put one there
-            let twice = pages.flatMap(\.menus).filter { lines in lines.contains { $0.image != nil } || lines.count { $0.state == .on } > 1 }
+            let twice = pages.flatMap(\.menus).filter { lines in lines.contains { $0.image != nil } || lines.count { $0.state == .on } > (far.allSatisfy(lines.map(\.title).contains) ? far.count : 1) }
             let unseen = status.options.compactMap(\.get).filter { !texts.contains($0) }
             return silent.map { "\($0.name) is grey without a reason" } + unseen.map { "the button \($0) is not on the page" } + twice.map { "a second tick in the menu \($0.map(\.title))" }
         }
@@ -335,6 +336,15 @@ struct Click {
         // Anti-lag is on by itself. Its switch is a line in the card of the generated pictures, whether there are any or not
         check("anti-lag starts on, and says to leave it so", starter.status?.choice["anti_lag"] == .name("on") && starter.status?.option("frame_generation") != nil
             && Lines(PicturePage(), starter).texts.contains("Anti-lag") && told("anti_lag").contains { $0.contains("Leave it on.") })
+        // What makes the distance soft is one menu of three switches beside "World". All of them begin as the game has them
+        func soft() -> [Bool] { Lines(PicturePage(), starter).menus.first { $0.map(\.title) == far }?.map { $0.state == .on } ?? [] }
+        check("the distance is as the game draws it", soft() == [true, true, true])
+        starter.set("distance_blur", to: .name("off"))
+        await wait("one of them is off, and it is still Standard") { starter.status?.choice["distance_blur"] == .name("off") && starter.status?.profile == "standard" && soft() == [true, false, true] }
+        starter.set("distance_blur", to: .name("on"))
+        await wait("and on again") { starter.status?.choice["distance_blur"] == .name("on") && soft() == [true, true, true] }
+        let hazy = told("heat_haze", "distance_blur", "depth_of_field")
+        check("the question mark says what each of them is \(hazy)", far.allSatisfy(hazy.contains) && hazy.count { $0.contains("Off ") } == 3)
         check("which way for a controller is the best \(ways)", ways.contains("Controller (backup)") && ways.contains { $0.hasPrefix("Only if yours does not work") })
         check("the button guide starts off", starter.status?.choice["input_guide"] == .name("off"))
         starter.set("input_guide", to: .name("on"))
@@ -489,7 +499,7 @@ struct Click {
         // By now every menu of the window has something in it. The one for the scene is in the sheet of a log
         let pages = Lines.pages(starter) + [Lines(BenchmarkPart(log: noted!.long), starter)], wrongs = faults(starter.status!, pages)
         let ticked = Set(pages.flatMap(\.menus).joined().filter { $0.state == .on }.map(\.title))
-        check("the menus tick what is chosen \(ticked.sorted())", ticked == ["Standard", "Keyboard and mouse", "Full screen, Game Mode", "1280 × 720", "Off", "Automatic", "Automatic, 16×", "Choose where you played"])
+        check("the menus tick what is chosen \(ticked.sorted())", ticked == Set(far + ["Standard", "Keyboard and mouse", "Full screen, Game Mode", "1280 × 720", "Off", "Automatic", "Automatic, 16×", "Choose where you played"]))
         check("only once, and nothing else is wrong \(wrongs)", wrongs.isEmpty && Set(pages.flatMap(\.texts)).isSuperset(of: ["Go back…", "To your original save", "Delete logs…", "Share result…", "Copy text"]))
         (starter.openLog, starter.notice) = (nil, nil)
 

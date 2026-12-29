@@ -2618,7 +2618,6 @@ pub(crate) fn take_pending_skips() -> u64 {
 pub(crate) fn left_out() -> [u64; 2] {
     make::left_out()
 }
-#[cfg(any(windows, test))]
 #[cfg_attr(not(windows), allow(dead_code))]
 pub(crate) mod keep_bounds;
 #[cfg(windows)]

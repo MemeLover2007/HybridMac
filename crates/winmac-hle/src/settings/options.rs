@@ -9,6 +9,8 @@
 //! Frame generation is off in this fork until someone turns it on: here,
 //! or in the starter, whose choice holds at every start.
 
+use winmac_gpu::screen_effects::Effect;
+
 /// What an option sets.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Target {
@@ -33,6 +35,9 @@ pub enum Target {
     HdrLook,
     /// Anti-lag (`winmac_gpu::live`): 0 off, 1 on.
     AntiLag,
+    /// One of the title's effects that make the distance soft
+    /// (`winmac_gpu::screen_effects`): 0 left out, 1 there.
+    Effect(Effect),
     /// One of the mouse and keyboard controls (`crate::modules::gameinput`, its
     /// `controls`; the Controls page).
     Control(Control),
@@ -151,6 +156,33 @@ pub const SETTINGS: &[Setting] = &[
         when: When::Now,
     },
     Setting {
+        key: "heat_haze",
+        page: Page::Picture,
+        label: "Heat haze",
+        about: "On a hot, sunny day the air over the road flickers, and what stands behind it looks soft and wavy. Off leaves that out.",
+        target: Target::Effect(Effect::HeatHaze),
+        choices: SWITCH,
+        when: When::Now,
+    },
+    Setting {
+        key: "distance_blur",
+        page: Page::Picture,
+        label: "Distance blur",
+        about: "The more air and haze there is in between, the softer the game draws what is far away. Off makes far houses clearer. The haze itself stays.",
+        target: Target::Effect(Effect::DistanceBlur),
+        choices: SWITCH,
+        when: When::Now,
+    },
+    Setting {
+        key: "depth_of_field",
+        page: Page::Picture,
+        label: "Depth of field",
+        about: "What the camera is not focused on is blurred. Off leaves that out, in cutscenes too.",
+        target: Target::Effect(Effect::DepthOfField),
+        choices: SWITCH,
+        when: When::Now,
+    },
+    Setting {
         key: "mouse_speed",
         page: Page::Controls,
         label: "Mouse look speed",
@@ -201,6 +233,20 @@ mod tests {
         for s in SETTINGS {
             let text = s.about.to_ascii_lowercase();
             assert!(!text.contains("twice") && !text.contains("double"), "{}", s.key);
+        }
+    }
+
+    /// What makes the distance soft: three switches of their own, each with the number the layer takes, and what the player sees.
+    #[test]
+    fn each_effect_of_the_distance_has_its_own_switch() {
+        let lines: Vec<_> = SETTINGS.iter().filter_map(|s| if let Target::Effect(e) = s.target { Some((s.key, e, s)) } else { None }).collect();
+        assert_eq!(
+            lines.iter().map(|l| (l.0, l.1)).collect::<Vec<_>>(),
+            [("heat_haze", Effect::HeatHaze), ("distance_blur", Effect::DistanceBlur), ("depth_of_field", Effect::DepthOfField)]
+        );
+        for (key, _, s) in lines {
+            assert_eq!(s.choices.iter().map(|c| (c.text, c.value)).collect::<Vec<_>>(), [("off", 0.0), ("on", 1.0)], "{key}");
+            assert!(s.about.contains("Off") && s.page == Page::Picture, "{key}");
         }
     }
 }

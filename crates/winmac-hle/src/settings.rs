@@ -151,6 +151,7 @@ fn ours(target: Target, value: Option<f64>) {
         Target::FirstPerson => crate::first_person::set(number.map_or_else(|| std::env::var("WINMAC_FIRST_PERSON").as_deref() == Ok("1"), |n| n != 0)),
         Target::HdrLook => live::ask(Live::HdrLook, number),
         Target::AntiLag => live::ask(Live::AntiLag, number),
+        Target::Effect(effect) => winmac_gpu::screen_effects::ask(effect, number.map(|n| n != 0)),
         Target::Control(control) => crate::modules::gameinput::controls::set(control, value),
     }
 }
@@ -185,6 +186,12 @@ fn ours_status(target: Target) -> String {
         Target::FirstPerson if !crate::first_person::available() => "Not here: it needs the title notes that HybridMac's Setup can get.".to_owned(),
         Target::FirstPerson => if crate::first_person::on() { "On." } else { "Off." }.to_owned(),
         Target::FrameCounter => String::new(),
+        Target::Effect(effect) => match (winmac_gpu::screen_effects::known(effect), winmac_gpu::screen_effects::there(effect)) {
+            (false, _) => "Not here: this version of the game has other programs for it.",
+            (true, true) => "As the game draws it.",
+            (true, false) => "Off.",
+        }
+        .to_owned(),
         Target::AntiLag => match live::state(Live::AntiLag) {
             Some((0, _)) => "Off.".to_owned(),
             Some((_, _)) => "On, while the world is drawn.".to_owned(),

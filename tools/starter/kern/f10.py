@@ -19,7 +19,7 @@ from . import kopie, optionen as o, umstieg, wache
 # Name in settings.ini: (Option im Fenster, {Wert unter F10: Wert im Fenster})
 AN_AUS = {'on': 'on', 'off': 'off'}
 IM_FENSTER = {'frame_generation': ('frame_generation', {'off': 'off', 'metalfx': 'on', 'redstone': 'redstone'}), 'anti_lag': ('anti_lag', AN_AUS),
-              'first_person': ('first_person', AN_AUS)}
+              'first_person': ('first_person', AN_AUS), **{n: (n, AN_AUS) for n in o.WEICH}}
 # Name in settings.ini: (Abschnitt, wie es unter F10 heisst, Option im Fenster, der es vorgeht, was ohnehin gilt: Das zu waehlen ist wie "default")
 ALLEIN = {'upscaler': ('picture', 'Upscaler', 'fsr4', 'temporal'), 'present_filter': ('picture', 'Window scaling', '', 'metalfx'),
           'frame_counter': ('picture', 'Frame-rate counter', 'hud', 'off'), 'hdr_look': ('picture', 'HDR: dark tones, colours', '', 'like SDR'),

@@ -124,7 +124,7 @@ bridge() {
         # -F 0: every line around a change has to match. With its usual tolerance Apple's patch also changes lines that do not.
         copy=$(mktemp -d "$AUS/.source.XXXXXX")
         mkdir "$copy/macos" "$copy/metal"
-        cp -R "$ROOT/tools/macos/fsr4" "$ROOT/tools/macos/dualsense.m" "$copy/macos"
+        cp -R "$ROOT/tools/macos/fsr4" "$ROOT/tools/macos/redstone" "$ROOT/tools/macos/dualsense.m" "$copy/macos"
         cp -R "$ROOT/tools/metal/bridge" "$copy/metal"
         if gzip -dc "$WINMAC_BRIDGE_PATCH" | /usr/bin/patch -s -f -N -F 0 -r "$copy/rest" -o "$copy/macos/metal-bridge.sh" "$source" - > "$copy/said" 2>&1; then
             source=$copy/macos/metal-bridge.sh

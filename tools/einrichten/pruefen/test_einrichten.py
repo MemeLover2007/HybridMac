@@ -2342,11 +2342,11 @@ class Bruecke(unittest.TestCase):
     """Eigene Teile fuer die Bruecken kommen nur in eine Abschrift. Passen sie nicht mehr, wird ohne sie gebaut."""
 
     def test_eigene_teile(self):
-        text = ('#!/bin/sh\nset -eu\nh=$(dirname "$0")\n[ -f "$h/fsr4/x" ] && [ -f "$h/../metal/bridge/y.h" ] && [ -f "$h/dualsense.m" ]\n'
+        text = ('#!/bin/sh\nset -eu\nh=$(dirname "$0")\n[ -f "$h/fsr4/x" ] && [ -f "$h/../metal/bridge/y.h" ] && [ -f "$h/dualsense.m" ] && [ -f "$h/redstone/engine.sh" ]\n'
                 'echo eins > "$1/text"\n[ -z "${KAPUTT:-}" ]\n')
         with tempfile.TemporaryDirectory() as t:
             t = Path(t).resolve()
-            for n, x in {'tools/macos/fsr4/x': '', 'tools/metal/bridge/y.h': '', 'tools/macos/dualsense.m': '', 'tools/macos/metal-bridge.sh': text,
+            for n, x in {'tools/macos/fsr4/x': '', 'tools/macos/redstone/engine.sh': '', 'tools/metal/bridge/y.h': '', 'tools/macos/dualsense.m': '', 'tools/macos/metal-bridge.sh': text,
                          'tools/bauen.sh': (REPO/'tools/bauen.sh').read_text(), 'brew/bin/x86_64-w64-mingw32-gcc': ''}.items():
                 (t/n).parent.mkdir(parents=True, exist_ok=True)
                 (t/n).write_text(x)

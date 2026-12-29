@@ -45,6 +45,8 @@ wire_src="$(cd "$(dirname "$0")/../metal/bridge" && pwd)"
 /usr/bin/clang++ -arch "$arch" $arch_flags -std=c++20 -mmacosx-version-min=15.0 -O2 -g -fobjc-arc -fvisibility=hidden -Wall \
     -I"$wire_src" -x objective-c++ -c "$wire_src/redstone-glue.h" -o "$out/redstone-$arch.o"
 set -- "$@" -x none "$out/redstone-$arch.o" -lc++
+# Its two networks on the Neural Engine: a library of its own beside the bridge, which is opened with WINMAC_REDSTONE_NEURAL=1 alone. macOS has none for a program under Rosetta.
+[ "$arch" != arm64 ] || sh "$(cd "$(dirname "$0")" && pwd)/redstone/engine.sh" "$out/$unix/redstone-engine.dylib" || echo "metal-bridge.sh: no library for the Neural Engine, the bridge goes without it" >&2
 dualsense_src="$(cd "$(dirname "$0")" && pwd)/dualsense.m"
 /usr/bin/clang -arch "$arch" $arch_flags "$@" -O2 -g -fobjc-arc -fvisibility=hidden \
     -I"$wire_src" -Wall -Wno-unused-function -dynamiclib -install_name @rpath/winmac_metal.so -o "$so" \
@@ -5140,11 +5142,13 @@ static int fg_plan_two(u64 now)
 }
 static double al_forecast(u64 frame, u64 now, double *took);        // anti-lag-glue.h
 static void al_shown(u64 frame, int real, double time);
-static int fg_plan_pair(FGPair *pair, u64 frame, u64 called, u64 held, int alone, int fresh)
+// With the Neural Engine, else both 0: so long after its order on the old queue the made picture is done (`behind`), and when it will be if nobody knows about that order (`done`).
+static int fg_plan_pair(FGPair *pair, u64 frame, u64 called, u64 held, int alone, int fresh, double behind, double done)
 {
-    double took = 0;
-    const double sure = alone ? 0 : al_forecast(frame, called + held, &took);
+    double took = 0, sure = alone ? 0 : al_forecast(frame, called + held, &took);
+    if (sure > 0) sure += behind;
     os_unfair_lock_lock(&spacing_lock);
+    if (!(sure > 0) && done > 0) { sure = done; took = fg_plan.took ?: 1 / 30.0; }
     fg_plan.sure = sure;
     fg_plan.sure_took = took;
     const int planned = plan_pair(&fg_plan, pair, called * 1e-9, held * 1e-9, alone, fresh);
@@ -5233,8 +5237,10 @@ told:
 }
 // Notes when a made picture (nil: there is none) and the real one after it are shown. `steer`: the wait to ask for, corrected by it; else 0. `plan`: what
 // they were planned for, or nothing; `cb` then says when they were done.
-// The handlers may come in any order, and none keeps a drawable.
-static double fg_pair(id<MTLCommandBuffer> cb, id<MTLDrawable> made, id<MTLDrawable> real, u64 frame, double dt, int steer, int reset, const FGPair *plan)
+// The handlers may come in any order, and none keeps a drawable. `ends`: the made one goes over the Neural Engine (fg-neural.h). Then the block that comes back is told once when the chip began
+// with it, when it was done, and whether it was shown.
+typedef void (^fg_end)(double begun, double ready, int shown);
+static double fg_pair(id<MTLCommandBuffer> cb, id<MTLDrawable> made, id<MTLDrawable> real, u64 frame, double dt, int steer, int reset, const FGPair *plan, fg_end __strong *ends)
 {
     const double target = fmin(0.030, fmax(0.004, dt * 0.5));
     os_unfair_lock_lock(&spacing_lock);
@@ -5243,9 +5249,10 @@ static double fg_pair(id<MTLCommandBuffer> cb, id<MTLDrawable> made, id<MTLDrawa
     os_unfair_lock_unlock(&spacing_lock);
     const int planned = plan != NULL, alone = !made;
     __block FGPair pair = planned ? *plan : (FGPair){ .planned = 0 };
-    __block int missing = 1 + !alone + planned;
+    __block int missing = 1 + !alone + planned, told = 0;
     void (^here)(int, double) = ^(int which, double time) {
         os_unfair_lock_lock(&spacing_lock);
+        if (which == 0 && told++) { os_unfair_lock_unlock(&spacing_lock); return; }         // one that was left out: whatever the window says of it as well
         if (which == 0) pair.shown_made = time;
         else if (which == 1) pair.shown_real = time;
         else if ((pair.ready = time) > 0) plan_done(&fg_plan, &pair);
@@ -5264,7 +5271,12 @@ static double fg_pair(id<MTLCommandBuffer> cb, id<MTLDrawable> made, id<MTLDrawa
     };
     if (made) [made addPresentedHandler:^(id<MTLDrawable> d) { WM_X86_ORDER al_shown(frame, 0, d.presentedTime); here(0, d.presentedTime); }];
     [real addPresentedHandler:^(id<MTLDrawable> d) { WM_X86_ORDER here(1, d.presentedTime); }];
-    if (planned) [cb addCompletedHandler:^(id<MTLCommandBuffer> done) { WM_X86_ORDER
+    if (ends) *ends = ^(double begun, double ready, int shown) {
+        pair.begun = begun > 0 ? begun : pair.given;
+        if (planned) here(2, ready);
+        if (!shown) here(0, 0);
+    };
+    else if (planned) [cb addCompletedHandler:^(id<MTLCommandBuffer> done) { WM_X86_ORDER
         const double begun = done.GPUStartTime;
         pair.begun = begun > 0 ? begun : pair.given;
         here(2, done.status == MTLCommandBufferStatusCompleted ? done.GPUEndTime : 0);
@@ -7157,8 +7169,8 @@ struct present_args { u64 frame, refit, texture, overlay, ok, width, height, cpu
 #if defined(__MAC_26_0)
 static _Atomic u64 m4_prof_presents = 0;
 #endif
-// 1: rs_out has the picture between `before` and `now`, 0: `now` begins a history, -1: nothing was encoded.
-static int rs_make(id<MTLCommandBuffer> cb, id<MTLTexture> now, id<MTLTexture> before, int fresh)
+// The picture between `before` and `now` as Redstone is asked for it.
+static struct redstone_picture rs_picture(id<MTLTexture> now, id<MTLTexture> before, int fresh)
 {
     const int own = rs_own();
     id<MTLTexture> depth = rs_depth[rs_turn], old = own && !fresh && rs_depth_no[!rs_turn] == rs_depth_used ? rs_depth[!rs_turn] : nil;
@@ -7167,6 +7179,13 @@ static int rs_make(id<MTLCommandBuffer> cb, id<MTLTexture> now, id<MTLTexture> b
     // Whole wires only with the last step of our own: AMD's goes by motion at half and by weights at three eighths of the size and hardly gains by them.
     if (own && rs_wires && rs_wires_no == rs_depth_no[rs_turn] && rs_wires_size[0] == now.width && rs_wires_size[1] == now.height) r.wires = rs_wires;
     r.take = redstone_take_args((uint32_t)depth.width, (uint32_t)depth.height, 1, 1, fg_snap_near, fg_snap_far, fg_snap_depth_rev);
+    return r;
+}
+// 1: rs_out has the picture between `before` and `now`, 0: `now` begins a history, -1: nothing was encoded.
+static int rs_make(id<MTLCommandBuffer> cb, id<MTLTexture> now, id<MTLTexture> before, int fresh)
+{
+    const struct redstone_picture r = rs_picture(now, before, fresh);
+    id<MTLTexture> depth = r.depth;
     char why[256] = "";
     const int made = redstone_make(cb, &r, why, sizeof why);
     if (made < 0) fg_idle(13, why);
@@ -7186,19 +7205,28 @@ static int rs_make(id<MTLCommandBuffer> cb, id<MTLTexture> now, id<MTLTexture> b
     return made;
 }
 // A made picture and all it is drawn with: `made` between `before` and `now`, `whole` the title's picture with its displays, `displays` the title's own picture of them if it
-// has one, `motion` for the marks on that one. `fence`: the one of the queue it is drawn on.
+// has one, `motion` for the marks on that one. `fence`: the one of the queue it is drawn on. `marks`: whether they have been found already (fg_marks), -1: not looked for yet.
 struct fg_sheet {
     __unsafe_unretained id<MTLTexture> target, made, before, now, whole, displays, motion;
     __unsafe_unretained id<MTLRenderPipelineState> pipeline;
     __unsafe_unretained id<MTLFence> fence;
     struct fg_show how;
-    int kind, filter, fit, pq, fresh;
+    int kind, filter, fit, pq, fresh, marks;
     MTLPixelFormat format;
     NSUInteger in_w, in_h;
     u64 frame;
 };
-// Draws it as the window shows it. Under submit_lock.
-static void fg_draw(id<MTLCommandBuffer> cb, const struct fg_sheet *s, NSMutableArray *keep)
+// What of the title's own displays goes with the world is half way as well (fg-marks.h).
+// The motion is the one kept for whoever makes the pictures: MetalFX's in the title's units, AMD Redstone's in points already.
+static int fg_marks(id<MTLCommandBuffer> cb, const struct fg_sheet *s)
+{
+    id<MTLTexture> mk_motion = s->motion;
+    const float mk_x = s->kind == 2 ? 1 : fg_mv_scale_custom ? fg_mv_sx : fg_snap_mv_sx, mk_y = s->kind == 2 ? 1 : fg_mv_scale_custom ? fg_mv_sy : fg_snap_mv_sy;
+    if (mk_motion.width != s->in_w || mk_motion.height != s->in_h) mk_motion = nil;
+    return s->displays && overlay_pipeline && !hdr_now.overlay && marks_find(cb, s->displays, mk_motion, mk_x, mk_y, s->in_w, s->in_h, s->frame, s->fresh);
+}
+// Draws it as the window shows it. Under submit_lock. With HDR it returns what is to be called when that is over, or if it never comes to it.
+static hdr_after fg_draw(id<MTLCommandBuffer> cb, const struct fg_sheet *s, NSMutableArray *keep)
 {
     id<MTLTexture> const itarget = s->target, out_c = s->made, cur_c = s->now, before = s->before, src = s->whole, overlay = s->displays;
     id<MTLFence> const fence = s->fence;
@@ -7262,12 +7290,7 @@ static void fg_draw(id<MTLCommandBuffer> cb, const struct fg_sheet *s, NSMutable
         fx_scaler.inputContentWidth = fx_iw; fx_scaler.inputContentHeight = fx_ih;
         [fx_scaler encodeToCommandBuffer:cb];
     }
-    // What of the title's own displays goes with the world is half way as well (fg-marks.h).
-    // The motion is the one kept for whoever makes the pictures: MetalFX's in the title's units, AMD Redstone's in points already.
-    id<MTLTexture> mk_motion = s->motion;
-    const float mk_x = s->kind == 2 ? 1 : fg_mv_scale_custom ? fg_mv_sx : fg_snap_mv_sx, mk_y = s->kind == 2 ? 1 : fg_mv_scale_custom ? fg_mv_sy : fg_snap_mv_sy;
-    if (mk_motion.width != s->in_w || mk_motion.height != s->in_h) mk_motion = nil;
-    const int marks = overlay && overlay_pipeline && !hdr_now.overlay && marks_find(cb, overlay, mk_motion, mk_x, mk_y, s->in_w, s->in_h, s->frame, s->fresh);
+    const int marks = s->marks < 0 ? fg_marks(cb, s) : s->marks;
     id<MTLRenderCommandEncoder> ienc = [cb renderCommandEncoderWithDescriptor:ipass];
     if (s->fit) set_picture_viewport(ienc, iviewport);
     [ienc waitForFence:fence beforeStages:marks ? MTLRenderStageVertex | MTLRenderStageFragment : MTLRenderStageFragment];
@@ -7299,11 +7322,9 @@ static void fg_draw(id<MTLCommandBuffer> cb, const struct fg_sheet *s, NSMutable
     hinweis_male3(ienc, iviewport);
     [ienc updateFence:fence afterStages:MTLRenderStageFragment];
     [ienc endEncoding];
-    if (hdr_now.on) {
-        const hdr_after over = hdr_flight(nil);
-        [cb addCompletedHandler:^(id<MTLCommandBuffer> done) { WM_X86_ORDER over(0, 0, nil); }];
-    }
+    return hdr_now.on ? hdr_flight(nil) : nil;
 }
+#include "fg-neural.h"
 
 static NTSTATUS present(void *p)
 {
@@ -7328,6 +7349,7 @@ static NTSTATUS present(void *p)
         int want_fg = (mfx_fg_enabled && mfx_fg_ok && a->texture
                        && atomic_load_explicit(&fg_snap_valid, memory_order_acquire)
                        && atomic_load_explicit(&fg_prev_ready, memory_order_acquire));
+        if (fn_on() && !fn_free()) want_fg = 0;                     // not while the last one is still on its way over the Neural Engine
         const int fg_two = want_fg ? fg_plan_two(asked) : -1;       // 1 a made one too, 0 the real one alone, -1 not planned
         id<CAMetalDrawable> drawable_interp = want_fg && fg_two ? [layer nextDrawable] : nil;
         id<CAMetalDrawable> drawable = [layer nextDrawable];
@@ -7380,6 +7402,7 @@ static NTSTATUS present(void *p)
         int fg_seeded_this_frame = 0;
         int fg_paced_real = 0;
         double fg_pace_dt = 0.0, fg_real_at = 0;
+        WinMacAhead *ahead = nil;                               // the made picture, if it goes over the Neural Engine (fg-neural.h)
         id<MTLTexture> fg_seed_dst = nil;
         NSMutableArray *fg_seed_old = [NSMutableArray new];     // what it was before: Metal 4 may still be writing it
 #if defined(__MAC_26_0)
@@ -7468,6 +7491,7 @@ static NTSTATUS present(void *p)
                             && (fg_prev_usage & (u64)col_u) == (u64)col_u;
                         if (!prev_matches || !drawable_interp) {
                             // The first of a history. Its world is kept already, or the whole picture is copied with the present below.
+                            if (!apart) fn_apart(&fg_prev_color, &fg_prev_w, &fg_prev_h, &fg_prev_fmt, &fg_prev_usage);
                             if (apart) fg_swap();
                             else if (mfx_ensure_private_tex(&fg_prev_color, &fg_prev_w, &fg_prev_h, &fg_prev_fmt, &fg_prev_usage,
                                                             out_w, out_h, fmt, col_u, fg_seed_old)) {
@@ -7481,6 +7505,7 @@ static NTSTATUS present(void *p)
                             drawable_interp = nil;
                         } else {
                             NSMutableArray *fg_retain = [NSMutableArray new];
+                            fn_apart(&fg_curr_color, &fg_curr_w, &fg_curr_h, &fg_curr_fmt, &fg_curr_usage);
                             id<MTLTexture> cur_c = mfx_ensure_private_tex(
                                 &fg_curr_color, &fg_curr_w, &fg_curr_h, &fg_curr_fmt, &fg_curr_usage,
                                 out_w, out_h, fmt, col_u, fg_retain);
@@ -7587,7 +7612,8 @@ static NTSTATUS present(void *p)
                                                 (unsigned long)drawable_interp.texture.width, (unsigned long)drawable_interp.texture.height);
                                     }
                                 } else {
-                                    const int r = rs_make(cb_interp, cur_c, fg_prev_color, fresh);
+                                    const int r = fn_takes(a->overlay ? OBJ(a->overlay) : nil, apart ? src : nil) ? fn_begin(cb_interp, cur_c, fg_prev_color, fresh, &ahead)
+                                                                                                                  : rs_make(cb_interp, cur_c, fg_prev_color, fresh);
                                     made = r > 0;
                                     if (r < 0) fg_need_reset = 1;        // it does not have this picture
                                 }
@@ -7606,29 +7632,48 @@ static NTSTATUS present(void *p)
                                 const struct fg_show how = { .linear = filter == 1, .guard = kind == 1 && !fresh && fg_guard(), .displays = apart, .white = hdr_now.scene ? hdr_white_code() : 0.0f };
                                 const struct fg_sheet sheet = { .target = drawable_interp.texture, .made = out_c, .before = fg_prev_color, .now = cur_c, .whole = src, .displays = a->overlay ? OBJ(a->overlay) : nil,
                                                                 .motion = kind == 1 ? fg_motion_snap : rs_motion, .pipeline = pipeline, .fence = fence, .how = how, .kind = kind, .filter = filter, .fit = fit, .pq = pq,
-                                                                .fresh = fresh, .format = fmt, .in_w = in_w, .in_h = in_h, .frame = a->frame };
-                                fg_draw(cb_interp, &sheet, fg_retain);
+                                                                .fresh = fresh, .marks = -1, .format = fmt, .in_w = in_w, .in_h = in_h, .frame = a->frame };
+                                if (ahead) {
+                                    // Only its first act goes to the chip here. What the plan counts on is when the last one will be done.
+                                    fn_draw(ahead, cb_interp, sheet, fg_retain);
+                                    fg_count(cb_interp, 0, fg_retain);
+                                    FGPair pair = { .planned = 0 };
+                                    spacing_slow = 0;
+                                    if (fg_two > 0 && !fn_plan(&pair, a->frame, asked, a->waited_ns, fresh)) half_dt = atomic_load(&screen_least_ns) * 0.7e-9;
+                                    pair.given = now_ns() * 1e-9;
+                                    fg_pair(cb_interp, drawable_interp, drawable, a->frame, fg_ema_dt, 0, 0, fg_two > 0 ? &pair : NULL, &ahead->ends);
+                                    fn_times(ahead, asked, &pair, half_dt);
+                                    fn_first(ahead, cb_interp);
+                                    ahead->made = drawable_interp;
+                                    al_sends(a->frame, 0);
+                                    tm_alt(cb_interp, 'k', a->frame, fg_wait);
+                                    hg_commit(cb_interp, fg_wait);
+                                } else {
+                                const hdr_after over = fg_draw(cb_interp, &sheet, fg_retain);
+                                if (over) [cb_interp addCompletedHandler:^(id<MTLCommandBuffer> done) { WM_X86_ORDER over(0, 0, nil); }];
 
                                 fg_count(cb_interp, 1, fg_retain);
                                 FGPair pair = { .planned = 0 };
                                 if (fg_two > 0) {
                                     spacing_slow = 0;
-                                    if (fg_plan_pair(&pair, a->frame, asked, a->waited_ns, 0, fresh)) fg_real_at = plan_ask(&pair, pair.real);
+                                    if (fg_plan_pair(&pair, a->frame, asked, a->waited_ns, 0, fresh, 0, 0)) fg_real_at = plan_ask(&pair, pair.real);
                                     else half_dt = atomic_load(&screen_least_ns) * 0.7e-9;         // at once, and the real one right behind it
                                     pair.given = now_ns() * 1e-9;
-                                    fg_pair(cb_interp, drawable_interp, drawable, a->frame, fg_ema_dt, 0, 0, &pair);
+                                    fg_pair(cb_interp, drawable_interp, drawable, a->frame, fg_ema_dt, 0, 0, &pair, NULL);
                                 } else {
                                     const int was_slow = spacing_slow;
                                     spacing_slow = spacing_wanted(was_slow && !fresh, fg_ema_dt);
-                                    const double wait = fg_pair(cb_interp, drawable_interp, drawable, a->frame, fg_ema_dt, spacing_slow, fresh || !was_slow, NULL);
+                                    const double wait = fg_pair(cb_interp, drawable_interp, drawable, a->frame, fg_ema_dt, spacing_slow, fresh || !was_slow, NULL, NULL);
                                     if (spacing_slow) half_dt = wait;
                                 }
                                 al_sends(a->frame, 0);
                                 tm_alt(cb_interp, 'g', a->frame, fg_wait);
-                                if (pair.planned) [cb_interp presentDrawable:drawable_interp atTime:plan_ask(&pair, pair.made)];
+                                const double made_at = fn_after(pair.planned ? plan_ask(&pair, pair.made) : 0, half_dt);
+                                if (made_at > 0) [cb_interp presentDrawable:drawable_interp atTime:made_at];
                                 else [cb_interp presentDrawable:drawable_interp];
                                 hg_commit(cb_interp, fg_wait);
                                 fg_note_shown();
+                                }
 
                                 // The kept picture is the one before the next, without another copy, and where it is the whole picture it is also
                                 // presented as the paced real frame.
@@ -7752,6 +7797,7 @@ static NTSTATUS present(void *p)
             }
         }
         if (fps_overlay_enabled() && fps_hud_pipeline) {
+            fn_counted();
             struct fps_hud_uniform hud;
             fill_fps_hud(&hud, (float)viewport.width, (float)viewport.height, mfx_fg_enabled && mfx_fg_ok);
             fg_hud_last = hud; fg_hud_saved = 1;
@@ -7791,13 +7837,14 @@ static NTSTATUS present(void *p)
         tm_alt(commands, 'p', a->frame, frame_wait);
         if (!fg_two) {                          // the made one was left out: what the window does now says when to go on with it
             FGPair pair = { .planned = 0 };
-            fg_plan_pair(&pair, a->frame, asked, a->waited_ns, 1, 0);
+            fg_plan_pair(&pair, a->frame, asked, a->waited_ns, 1, 0, 0, 0);
             pair.given = now_ns() * 1e-9;
-            fg_pair(commands, nil, drawable, a->frame, fg_ema_dt, 0, 0, &pair);
+            fg_pair(commands, nil, drawable, a->frame, fg_ema_dt, 0, 0, &pair, NULL);
         }
         // With a frame made in between, the real one follows it by half a frame's time.
         if (!fg_paced_real) spacing_slow = 0;
-        if (fg_real_at > 0) [commands presentDrawable:drawable atTime:fg_real_at];
+        if (ahead) fn_goes(ahead, commands, drawable);
+        else if ((fg_real_at = fn_after(fg_real_at, fg_paced_real ? fg_pace_dt : 0.004)) > 0) [commands presentDrawable:drawable atTime:fg_real_at];
         else if (fg_paced_real) [commands presentDrawable:drawable afterMinimumDuration:fg_pace_dt];
         else [commands presentDrawable:drawable];
 #if defined(__MAC_26_0)
@@ -17159,6 +17206,7 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
                 if (!kst || kst.textureType != MTLTextureType2D || kst.sampleCount != 1) break;
                 if (hdr_kept(kst) != kst.pixelFormat) break;        // with HDR the displays are a picture of their own, and this copy cannot change the format
                 if (!cb_retain) cb_retain = [NSMutableArray new];
+                fn_apart(&fg_curr_color, &fg_curr_w, &fg_curr_h, &fg_curr_fmt, &fg_curr_usage);
                 id<MTLTexture> kdt = mfx_ensure_private_tex(&fg_curr_color, &fg_curr_w, &fg_curr_h, &fg_curr_fmt, &fg_curr_usage,
                                                             kst.width, kst.height, kst.pixelFormat, fg_color_usage, cb_retain);
                 if (!kdt) break;

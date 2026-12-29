@@ -1,0 +1,339 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Pictures made in between by AMD Redstone, as present() draws and shows them, with a graphics chip and a window made of nothing (tools/metal/fake-chip.h) and stand-ins for Redstone and the Neural Engine. The bridge
+# itself is the real one, whole. First the usual way, all on the graphics chip: what is handed to that is the same, call for call, whether or not WINMAC_REDSTONE_NEURAL is set, as long as the
+# Neural Engine is not there. Then the way over the Neural Engine (tools/metal/bridge/fg-neural.h) with a title that goes on drawing meanwhile, by a clock that goes by itself: nobody reads or writes a texture ahead of
+# who had it before, each made picture shows between the two it belongs between, and the title's own picture keeps its time whatever the Neural Engine does: late, broken or never back.
+# The clock of these goes slowly, and they all run at once: a minute or two.
+# WINMAC_MADE_PICTURE=<name>: that one alone, with its log.
+set -eu
+here="$(cd "$(dirname "$0")" && pwd)"
+work="$(mktemp -d "${TMPDIR:-/tmp}/winmac-made-picture.XXXXXX")"
+trap 'rm -r "$work"' EXIT
+WINMAC_BRIDGE_CHIP=none "$here/with-bridge.sh" "$work/check" <<'TEST'
+#include "fake-chip.h"
+static int bad;
+#define IS(x, ...) do { if (!(x) && bad++ < 12) { printf("not so (line %d): ", __LINE__); printf(__VA_ARGS__); printf("\n"); } } while (0)
+
+// ---- Redstone and the Neural Engine ------------------------------------------------------------------------------------------------
+struct redstone_ahead { unsigned number; void *numbers; };
+static int engine;                                      // it is there
+static double takes[2] = { 0.002, 0.003 };              // s for each network
+static _Atomic int hangs, refuses, works;
+static ChipTexture *numbers;                            // its buffers and surfaces, all as one
+static unsigned begun;
+static double chance(double from, double to) { static _Atomic unsigned seed = 5; unsigned s = atomic_fetch_add(&seed, 1) * 2654435761u; s ^= s >> 15; return from + (to - from) * (s % 10001) / 10000; }
+int redstone_asked(void) { return 1; }
+int redstone_there(id<MTLDevice> d, char *why, size_t room) { return 1; }
+id<MTLComputePipelineState> redstone_take_program(int r32) { return nil; }
+struct redstone_take redstone_take_args(uint32_t w, uint32_t h, float a, float b, float n, float f, int r) { return (struct redstone_take){ w, h, a, b, n, f }; }
+int redstone_ready(MTLPixelFormat format, uint64_t w, uint64_t h, uint64_t iw, uint64_t ih, char *why, size_t room) { return 1; }
+int redstone_make(id<MTLCommandBuffer> cb, const struct redstone_picture *p, char *why, size_t room)
+{
+    chip_step(cb, @"Redstone makes it", p->fence, @[ p->now, p->before, p->depth, p->motion, numbers ], p->reset ? @[ numbers ] : @[ numbers, p->out ]);
+    begun++;
+    return !p->reset;
+}
+float redstone_camera_share(void) { return 1; }
+const char *redstone_way(void) { return "a stand-in"; }
+int redstone_neural(void) { return engine; }
+static id<MTLTexture> act_now, act_before, act_out;
+int redstone_ahead(id<MTLCommandBuffer> cb, const struct redstone_picture *p, struct redstone_ahead **to, char *why, size_t room)
+{
+    chip_step(cb, @"act 1", p->fence, @[ p->now, p->before, p->depth, p->motion, numbers ], @[ numbers ]);
+    begun++;
+    if (p->reset) return 0;
+    act_now = p->now; act_before = p->before; act_out = p->out;
+    *to = calloc(1, sizeof **to);
+    (*to)->number = begun;
+    (*to)->numbers = (void *)CFBridgingRetain(numbers);
+    return 1;
+}
+int redstone_act(struct redstone_ahead *a, int act, id<MTLCommandBuffer> cb, id<MTLFence> f, char *why, size_t room)
+{
+    IS(a->number == begun, "an act of another picture");
+    if (act == 1) chip_step(cb, @"act 2", nil, @[ act_now, act_before, numbers ], @[ numbers ]);
+    else chip_step(cb, @"act 3", f, @[ act_now, act_before, numbers ], @[ numbers, act_out ]);
+    return 1;
+}
+int redstone_network(struct redstone_ahead *a, int which, char *why, size_t room)
+{
+    IS(atomic_fetch_add(&works, 1) == 0, "two networks at once");
+    const ChipTexture *const own = (__bridge ChipTexture *)a->numbers;
+    pthread_mutex_lock(&chip_lock);
+    IS([chip_over containsIndex:own->writer], "the numbers of act %d are not there yet", which + 1);
+    pthread_mutex_unlock(&chip_lock);
+    usleep((useconds_t)(takes[which] * chance(0.8, 1.3) * 1e6));
+    while (atomic_load(&hangs) == which + 1) usleep(1000);
+    atomic_fetch_sub(&works, 1);
+    if (atomic_load(&refuses) != which + 1) return 1;
+    snprintf(why, room, "a made-up reason");
+    return 0;
+}
+void redstone_let_go(struct redstone_ahead *a) { CFRelease(a->numbers); free(a); }
+
+// ---- The title ----------------------------------------------------------------------------------------------------------------------
+static ChipLayer *window;
+static ChipTexture *planes[2], *displays;
+static NSUInteger broad = 1920, high = 1080;
+static int hdr, lay, kind = 2;                          // lay: 0 the picture as a whole, 1 the world is kept ahead of the displays, 2 the displays are a picture of their own
+static _Thread_local double cost;                       // s that the order committed next takes
+static u64 frame;
+static struct seen { ChipShown *made, *real; double called, back; } seen[4000];
+static void sizes(void)
+{
+    const NSUInteger all = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite | MTLTextureUsageRenderTarget, iw = broad * 2 / 3, ih = high * 2 / 3;
+    for (int i = 0; i < 2; i++) planes[i] = chip_texture(i ? @"title1" : @"title0", broad, high, hdr ? MTLPixelFormatRGB10A2Unorm : MTLPixelFormatRGBA8Unorm, all);
+    displays = chip_texture(@"displays", broad, high, MTLPixelFormatBGRA8Unorm, all);
+    for (int i = 0; i < 2; i++) rs_depth[i] = (id)chip_texture(i ? @"depth1" : @"depth0", iw, ih, MTLPixelFormatR32Float, all);
+    rs_motion = (id)chip_texture(@"motion", iw, ih, MTLPixelFormatRG16Float, all);
+    fg_depth_r32f = (id)chip_texture(@"depth", iw, ih, MTLPixelFormatR32Float, all);
+    fg_motion_snap = (id)chip_texture(@"motion of MetalFX", iw, ih, MTLPixelFormatRG16Float, all);
+    numbers = chip_texture(@"numbers", 1, 1, MTLPixelFormatR16Float, all);
+}
+// One picture of the title: it draws to all it has, hands that over, and presents.
+static void picture(double chip)
+{
+    frame++;
+    ChipTexture *plane = planes[frame & 1];
+    pthread_mutex_lock(&submit_lock);
+    id<MTLCommandBuffer> cb = [queue commandBuffer];
+    chip_step(cb, @"the title draws", fence, @[], @[ plane ]);
+    rs_turn = !rs_turn;
+    rs_depth_no[rs_turn] = ++rs_depth_count;
+    chip_step(cb, @"its depth and motion are taken", fence, @[], kind == 2 ? @[ rs_depth[rs_turn], rs_motion ] : @[ fg_depth_r32f, fg_motion_snap ]);
+    fg_snap_w = broad * 2 / 3; fg_snap_h = high * 2 / 3;
+    NSMutableArray *keep = [NSMutableArray new];
+    if (lay == 1) {
+        fn_apart(&fg_curr_color, &fg_curr_w, &fg_curr_h, &fg_curr_fmt, &fg_curr_usage);       // as K_KEEP_WORLD does
+        id<MTLTexture> kept = mfx_ensure_private_tex(&fg_curr_color, &fg_curr_w, &fg_curr_h, &fg_curr_fmt, &fg_curr_usage, broad, high, hdr_kept((id)plane), fg_color_usage, keep);
+        chip_step(cb, @"the world is kept", fence, @[ plane ], @[ kept ]);
+        fg_world_of = (u64)(uintptr_t)(__bridge void *)plane;
+        chip_step(cb, @"the title draws its displays", fence, @[], @[ plane ]);
+    } else if (lay == 2) chip_step(cb, @"the title draws its displays", fence, @[], @[ displays ]);
+    [cb addCompletedHandler:^(id<MTLCommandBuffer> done) { (void)keep; }];
+    cost = chip;
+    [cb commit];
+    cost = 0;
+    atomic_store(&fg_snap_valid, kind);
+    pthread_mutex_unlock(&submit_lock);
+    struct present_args a = { .frame = frame, .refit = SHOWS_WORLD | (u64)(hdr ? HDR_SCENE_PQ : 0) << 8, .texture = (u64)(uintptr_t)(__bridge void *)plane, .overlay = lay == 2 ? (u64)(uintptr_t)(__bridge void *)displays : 0 };
+    struct seen *s = &seen[frame];
+    s->called = now_ns() * 1e-9;
+    window->gave = nil;
+    present(&a);
+    s->back = now_ns() * 1e-9;
+    NSArray<ChipShown *> *const gave = window->gave;
+    IS((a.ok & 255) == 1 && gave.count, "picture %llu was not shown", frame);
+    s->real = gave.lastObject;
+    s->made = gave.count > 1 ? gave[0] : nil;
+}
+static void run(int pictures, double pace, double chip)
+{
+    double next = now_ns() * 1e-9;
+    for (int i = 0; i < pictures; i++) { @autoreleasepool {
+        next = fmax(next + pace, now_ns() * 1e-9);
+        picture(chip * chance(0.9, 1.1));
+        al_sleep(fmax(0, next - now_ns() * 1e-9));
+    } }
+}
+// What the window showed of the pictures from `from` on: each in its place. Returns how many made ones there were; `late`: how far behind its time the title's own came at the most.
+static int shown(u64 from, double *late, double *held)
+{
+    int made = 0;
+    *late = *held = 0;
+    double last = 0;
+    int turn = 0;
+    for (u64 i = from; i <= frame; i++) {
+        const struct seen *s = &seen[i];
+        IS(s->real->turn > turn && !(s->made && s->made->turn && (s->made->turn < turn || s->made->turn > s->real->turn)), "the window heard of picture %llu as number %d, of the made one ahead of it as %d, after %d", i,
+           s->real->turn, s->made ? s->made->turn : 0, turn);
+        turn = s->real->turn;
+        IS(s->real->time > last, "picture %llu shows at %.4f, ahead of the one before it (%.4f)", i, s->real->time, last);
+        if (s->made && s->made->time > 0) {
+            made++;
+            IS(s->made->time > last && s->made->time < s->real->time, "the made one ahead of picture %llu shows at %.4f, between %.4f and %.4f", i, s->made->time, last, s->real->time);
+        }
+        if (s->real->wanted > 0) *late = fmax(*late, s->real->time - fmax(s->real->wanted, last + window->least));
+        *held = fmax(*held, s->back - s->called);
+        last = s->real->time;
+    }
+    return made;
+}
+static char *heard(void)                                // the log since the last time
+{
+    static char *all;
+    static long at;
+    fflush(stderr);
+    FILE *f = fopen(getenv("LOG"), "r");
+    fseek(f, 0, SEEK_END);
+    const long end = ftell(f);
+    free(all);
+    all = calloc(1, (size_t)(end - at) + 1);
+    fseek(f, at, SEEK_SET);
+    fread(all, 1, (size_t)(end - at), f);
+    fclose(f);
+    at = end;
+    return all;
+}
+static int count(const char *in, const char *what) { int n = 0; for (const char *p = in; (p = strstr(p, what)); p++) n++; return n; }
+static void screen(double least, double fine) { atomic_store(&screen_least_ns, (u64)(least * 1e9)); atomic_store(&screen_step_ns, (u64)(fine * 1e9)); window->least = least > 0 ? least : 0.004; }
+static void done(const char *name, u64 from, int made, double late, double held)
+{
+    chip_rest();
+    IS(!atomic_load(&chip_races), "%d races", atomic_load(&chip_races));
+    printf("%s: %llu pictures, %d made ones shown, the title's own at most %.1f ms behind its time, present() %.1f ms at most, %d races%s\n", name, frame - from + 1, made, late * 1e3, held * 1e3, atomic_load(&chip_races), bad ? ", WRONG" : "");
+}
+
+int main(int argc, char **argv)
+{
+    const char *name = argv[1];
+    freopen(getenv("LOG"), "w", stderr);
+    setvbuf(stderr, NULL, _IOLBF, 0);
+    setenv("WINMAC_REDSTONE_FG", "1", 1);
+    setenv("WINMAC_METALFX_FG_SPACING", "0", 1);
+    if (strcmp(name, "calls")) chip_slow = 5;
+    hdr = strstr(name, "hdr") != NULL;
+    if (hdr) { setenv("WINMAC_HDR", "1", 1); setenv("WINMAC_HDR_FG", "1", 1); setenv("WINMAC_HDR_SCREEN", "4:8", 1); }
+    window = chip_begin();
+    window->wide = 2880; window->high = 1620;
+    chip_takes = ^double(NSString *on, NSString *order) { return cost ?: [on hasPrefix:@"order"] ? 0.0004 : chance(0.0002, 0.0008); };
+    mfx_fg_init();
+    mfx_fg_snap_pipeline(0);
+    while (atomic_load(&fg_snap_made) < 2) usleep(1000);
+    if (hdr) { u64 peak = 0; IS(hdr_ask(&peak) && hdr_fg, "HDR is not there"); window->format = MTLPixelFormatRGBA16Float; }
+    IS(mfx_fg_enabled == 2, "Redstone is not on");
+    sizes();
+    double late, held;
+    const u64 from = 1;
+
+    if (!strcmp(name, "calls")) {                       // the usual way, by a clock of its own: every call
+        atomic_store(&chip_set, 1000000000000ull);
+        chip_takes = nil;
+        chip_text = [NSMutableString new];
+        chip_down = 1;
+        fps_overlay_on = 0;                             // it says how busy the processor is
+        for (int filter = 0; filter < 3; filter++) for (lay = 0; lay < 3; lay++) for (int plan = 0; plan < 2; plan++) {
+            present_filter_mode = filter;
+            atomic_store(&fg_over_on, lay == 1);
+            screen(plan ? 0.00833 : 0, plan ? 0.00417 : 0);
+            window->least = 0;
+            for (int i = 0; i < 4; i++) { atomic_fetch_add(&chip_set, 33000000); picture(0); chip_rest(); }
+        }
+        [chip_text writeToFile:@(argv[2]) atomically:YES encoding:NSUTF8StringEncoding error:nil];
+        const int made = count(chip_text.UTF8String, "Redstone makes it reads");
+        IS(made > 60 && !strstr(chip_text.UTF8String, "act 1"), "%d made", made);
+        chip_rest();
+        IS(!atomic_load(&chip_races), "%d races", atomic_load(&chip_races));
+        printf("the usual way: %llu pictures, %d made ones, %lu calls\n", frame, made, (unsigned long)[chip_text componentsSeparatedByString:@"\n"].count);
+        return bad != 0;
+    }
+    engine = 1;
+    fps_overlay_on = 1;
+    screen(0.00833, 0.00417);
+    if (!strcmp(name, "planned") || !strcmp(name, "hdr")) {
+        lay = 2;
+        const int all = hdr ? 120 : 340;
+        run(all, 0.0333, 0.012);
+        const int made = (chip_rest(), shown(from, &late, &held));
+        const char *log = heard();
+        IS(made > all - 12 && late < 0.006, "%d made ones shown, %.1f ms behind", made, late * 1e3);
+        IS(count(log, "first Redstone picture made: 1920x1080") == 1 && strstr(log, "both networks on the Neural Engine"), "the first one is in the log");
+        IS(count(log, "AMD Redstone over the Neural Engine (10 s): ") == !hdr, "and the line of the first ten seconds");
+        IS(abs(count(log, "\nGPUCLOCK g ") - made) <= 1 && count(log, "\nGPUCLOCK k ") >= made, "the launcher counts %d made ones of %d", count(log, "\nGPUCLOCK g "), made);
+        IS(count(log, "\nGPUCLOCK p ") == all, "and the title's own");
+        done(name, from, made, late, held);
+        const char *line = strstr(log, "winmac_metal: AMD Redstone over the Neural Engine");
+        if (line) printf("    %.*s\n", (int)strcspn(line, "\n"), line);
+    } else if (!strcmp(name, "unplanned")) {            // no screen anybody knows, the displays taken out of the picture, MetalFX's scaler
+        lay = 1;
+        atomic_store(&fg_over_on, 1);
+        present_filter_mode = 2;
+        screen(0, 0);
+        run(120, 0.0333, 0.012);
+        const int made = (chip_rest(), shown(from, &late, &held));
+        IS(made > 108 && late < 0.006, "%d made ones shown, %.1f ms behind", made, late * 1e3);
+        done(name, from, made, late, held);
+    } else if (!strcmp(name, "sixty")) {                // a screen of 60 and a title of 30: two of its pictures for one, and nothing to choose
+        lay = 2;
+        screen(0.01667, 0);
+        run(120, 0.0333, 0.012);
+        const int made = (chip_rest(), shown(from, &late, &held));
+        IS(made > 108 && late < 0.018, "%d made ones shown, %.1f ms behind", made, late * 1e3);
+        done(name, from, made, late, held);
+    } else if (!strcmp(name, "late")) {                 // three late ones, and the graphics chip has it back
+        lay = 1;
+        atomic_store(&fg_over_on, 1);
+        run(40, 0.0333, 0.012);
+        takes[0] = 0.030; takes[1] = 0.050;
+        run(40, 0.0333, 0.012);
+        const int made = (chip_rest(), shown(from, &late, &held));
+        const char *log = heard();
+        IS(count(log, "computes on the graphics chip again, for 60 s: with the Neural Engine it was late 3 times in a row") == 1, "it says that it went back");
+        IS(fg_told.lost >= 3 && fg_told.made >= 70, "the log hears of %d pairs, %d of them without a made one", fg_told.made, fg_told.lost);
+        IS(made > 64 && made < 77 && late < 0.006, "%d made ones shown, %.1f ms behind", made, late * 1e3);
+        IS(held < 0.1, "the title was held up for %.1f ms", held * 1e3);             // the window itself lets go after a second
+        done(name, from, made, late, held);
+    } else if (!strcmp(name, "hangs")) {                // it never comes back
+        lay = 1;
+        atomic_store(&fg_over_on, 1);
+        run(30, 0.0333, 0.012);
+        atomic_store(&hangs, 2);
+        run(50, 0.0333, 0.012);
+        const int made = (chip_rest(), shown(from, &late, &held));
+        const char *log = heard();
+        IS(count(log, "for good: the Neural Engine does not come back") == 1, "it says that it gave up");
+        IS(made > 30 && made < 50 && late < 0.006, "%d made ones shown, %.1f ms behind", made, late * 1e3);
+        IS(held < 0.1, "the title was held up for %.1f ms", held * 1e3);             // the window itself lets go after a second
+        atomic_store(&hangs, 0);                        // and then it does after all
+        run(10, 0.0333, 0.012);
+        done(name, from, made, late, held);
+    } else if (!strcmp(name, "broken")) {               // it says no; and the chip loses orders
+        lay = 2;
+        chip_takes = ^double(NSString *on, NSString *order) { static int n; return cost ?: [on hasPrefix:@"order"] ? 0.0004 : ++n == 40 || n == 81 ? -1 : 0.0005; };
+        run(80, 0.0333, 0.012);
+        int made = (chip_rest(), shown(from, &late, &held));
+        const char *log = heard();
+        IS(count(log, "of a made picture failed") == 2 && !strstr(log, "graphics chip again"), "two lost orders are two pictures");
+        IS(made > 66 && made < 79, "%d made ones shown", made);
+        atomic_store(&refuses, 1);
+        run(40, 0.0333, 0.012);
+        made = (chip_rest(), shown(from, &late, &held));
+        log = heard();
+        IS(count(log, "for good: the Neural Engine says: a made-up reason") == 1, "and why");
+        IS(made > 100 && late < 0.006, "%d made ones shown, %.1f ms behind", made, late * 1e3);
+        done(name, from, made, late, held);
+    } else if (!strcmp(name, "changes")) {              // sizes, who makes them, how it is scaled, and a title so fast that the next picture is drawn while the last is on its way
+        atomic_store(&fg_over_on, 1);
+        chip_takes = ^double(NSString *on, NSString *order) { return cost ?: [on hasPrefix:@"order"] ? 0.0004 : chance(0, 1) < 0.05 ? 0.03 : chance(0.0002, 0.0008); };       // now and then an act stands behind something long
+        for (int i = 0; i < 36; i++) {
+            lay = i % 3;
+            if (i % 4 == 3) { broad = broad == 1920 ? 2560 : 1920; high = broad * 9 / 16; sizes(); }
+            pthread_mutex_lock(&submit_lock);
+            fg_turn(kind = i % 5 == 4 ? 1 : 2, "", "");
+            pthread_mutex_unlock(&submit_lock);
+            present_filter_mode = i / 2 % 3;
+            screen(i % 7 ? 0.004 : 0, i % 7 ? 0.004 : 0);
+            takes[0] = chance(0.001, 0.006); takes[1] = chance(0.001, 0.012);
+            os_unfair_lock_lock(&fn_turn.lock); fn_turn.never = fn_turn.tries = 0; fn_turn.again = fmin(fn_turn.again, 1e-9); os_unfair_lock_unlock(&fn_turn.lock);
+            run(12, i & 1 ? 0.012 : 0.020, 0.004);
+        }
+        const int made = (chip_rest(), shown(from, &late, &held));
+        IS(made > 150, "%d made ones shown", made);
+        done(name, from, made, late, held);
+    } else IS(0, "no such test: %s", name);
+    if (getenv("WINMAC_MADE_PICTURE")) for (const char *line = strtok(heard(), "\n"); line; line = strtok(NULL, "\n")) if (strncmp(line, "GPUCLOCK", 8)) puts(line);
+    return bad != 0;
+}
+TEST
+one() { LOG="$work/$1.log" "$work/check" "$@"; }
+if [ -n "${WINMAC_MADE_PICTURE:-}" ]; then WINMAC_REDSTONE_NEURAL=1 one "$WINMAC_MADE_PICTURE" "$work/text"; exit; fi
+one calls "$work/without"
+WINMAC_REDSTONE_NEURAL=1 one calls "$work/with"
+cmp "$work/without" "$work/with"
+export WINMAC_REDSTONE_NEURAL=1
+wrong=0
+for name in planned hdr unplanned sixty late hangs broken changes; do { one $name > "$work/$name.says" || : > "$work/$name.wrong"; } & done
+wait
+for name in planned hdr unplanned sixty late hangs broken changes; do cat "$work/$name.says"; [ ! -e "$work/$name.wrong" ] || wrong=1; done
+[ $wrong = 0 ] && echo "made-picture: right"

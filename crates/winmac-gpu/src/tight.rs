@@ -10,7 +10,8 @@
 //! beside it, and 13 of the 15 with 99 % and more had. 131 pieces of work were
 //! lost in the last five minutes, what they were to draw stayed black, and the
 //! game ended for too many errors within a minute. Two more sessions on such
-//! Macs ended with a hang at 99 and 100 %. Nothing gave way before that.
+//! Macs ended with a hang at 99 and 100 %. Nothing gave way before that, and
+//! nothing did after the first error.
 //!
 //! **Who sees nothing of it.** In 50 sessions of players only Macs with 16 GB
 //! came past [`NEAR`]. The most of the others were 91 % (18 GB), 82 % (24 GB),
@@ -23,7 +24,11 @@
 //!   memory for uploads and commands at rest, empty heaps, and pictures the
 //!   title drew into memory it has given back (by all the rules of
 //!   `crate::metal::ended`; without this an M1 to M4 only counts them);
-//! - past [`CLOSE`]: three quarters of the kept textures.
+//! - past [`CLOSE`]: three quarters of the kept textures;
+//! - after an order was lost for want of memory: seven eighths of them, and if
+//!   that is not enough the title is told that it has less room for what it
+//!   streams ([`Guard::share`]). It then leaves out the finest levels itself,
+//!   those of what matters least first, as it does whenever its room is full.
 //!
 //! None of it takes anything the GPU may still read, and nothing waits for less.
 //!
@@ -39,11 +44,13 @@ pub(crate) enum Level {
     Calm,
     Near,
     Close,
+    /// An order was lost with "out of memory" a short while ago.
+    Lost,
 }
 
 impl Level {
     pub(crate) fn of(n: u8) -> Level {
-        [Level::Calm, Level::Near, Level::Close][usize::from(n.min(2))]
+        [Level::Calm, Level::Near, Level::Close, Level::Lost][usize::from(n.min(3))]
     }
 }
 
@@ -52,6 +59,14 @@ const NEAR: [u64; 2] = [960, 950];
 const CLOSE: [u64; 2] = [975, 965];
 /// So long the use has to be low before a level ends.
 const QUIET_MS: u64 = 20_000;
+/// So long after the last lost order [`Level::Lost`] holds.
+const LOST_MS: u64 = 120_000;
+/// The least the title is left of its room for what it streams, in thousandths, how much goes at a time, and how long
+/// each step gets to show.
+const SHARE_LEAST: u64 = 800;
+const SHARE_STEP: u64 = 100;
+const SHARE_MS: u64 = 5_000;
+
 /// One look at the device's memory.
 #[derive(Debug, Clone, Copy, Default)]
 pub(crate) struct Look {
@@ -61,6 +76,8 @@ pub(crate) struct Look {
     pub(crate) resident: u64,
     /// The working set macOS names (0: not known).
     pub(crate) limit: u64,
+    /// Orders lost with "out of memory" since the start.
+    pub(crate) lost: u64,
 }
 
 /// The use of a look (module comment).
@@ -78,8 +95,18 @@ fn part(of: u64, thousandths: u64) -> u64 {
 #[derive(Default)]
 pub(crate) struct Guard {
     level: Level,
+    lost: u64,
+    lost_at: Option<u64>,
     /// Since when a lower level would do.
     lower: Option<u64>,
+    /// The use at which an order was lost, the lowest so far (0: none): the limit that holds on this Mac, as other
+    /// programs use the graphics chip too.
+    met: u64,
+    /// Thousandths of its room for what it streams that the title is left. Not raised again in a session: a Mac that has
+    /// lost work is at its edge until the end, and textures that come and go cost more than they bring.
+    share: Option<u64>,
+    share_at: u64,
+    share_lost: u64,
     use_now: u64,
     limit_now: u64,
 }
@@ -92,15 +119,26 @@ impl Guard {
         }
         let now = look.at_ms;
         let used = used(look);
+        if look.lost > self.lost {
+            self.lost = look.lost;
+            self.lost_at = Some(now);
+            // Something else may have been in the way once: no less than 85 % is believed.
+            let met = used.clamp(part(look.limit, 850), look.limit);
+            self.met = if self.met == 0 { met } else { self.met.min(met) };
+        }
         self.use_now = used;
-        self.limit_now = look.limit;
-        let past = |[from, to]: [u64; 2], held: bool| used >= part(self.limit_now, if held { to } else { from });
-        let wanted = if past(CLOSE, self.level >= Level::Close) {
-            Level::Close
-        } else if past(NEAR, self.level >= Level::Near) {
-            Level::Near
+        self.limit_now = if self.met == 0 { look.limit } else { self.met.min(look.limit) };
+        let wanted = if self.lost_at.is_some_and(|at| now.saturating_sub(at) < LOST_MS) {
+            Level::Lost
         } else {
-            Level::Calm
+            let past = |[from, to]: [u64; 2], held: bool| used >= part(self.limit_now, if held { to } else { from });
+            if past(CLOSE, self.level >= Level::Close) {
+                Level::Close
+            } else if past(NEAR, self.level >= Level::Near) {
+                Level::Near
+            } else {
+                Level::Calm
+            }
         };
         if wanted >= self.level {
             self.level = wanted;
@@ -109,7 +147,30 @@ impl Guard {
             self.level = wanted;
             self.lower = None;
         }
+        self.step(now);
         self.level
+    }
+
+    /// The title's room gets smaller only after a loss, when what goes first had its time, and only as long as it is
+    /// still tight or more was lost since.
+    fn step(&mut self, now: u64) {
+        if self.level != Level::Lost {
+            return;
+        }
+        let share = *self.share.get_or_insert_with(|| {
+            (self.share_at, self.share_lost) = (now, 0);
+            1000
+        });
+        let more = self.lost > self.share_lost || self.use_now >= part(self.limit_now, CLOSE[1]);
+        if share > SHARE_LEAST && more && now.saturating_sub(self.share_at) >= SHARE_MS {
+            self.share = Some(share - SHARE_STEP);
+            (self.share_at, self.share_lost) = (now, self.lost);
+        }
+    }
+
+    /// Thousandths of its room for what it streams that the title is to have.
+    pub(crate) fn share(&self) -> u64 {
+        self.share.unwrap_or(1000)
     }
 
     /// What to stay under, in bytes: 0 while it is not tight.
@@ -134,6 +195,7 @@ pub(crate) fn kept(usual: u64, level: Level) -> u64 {
         Level::Calm => usual,
         Level::Near => usual / 2,
         Level::Close => usual / 4,
+        Level::Lost => usual / 8,
     }
 }
 
@@ -142,7 +204,33 @@ pub(crate) fn chunks(level: Level) -> Option<usize> {
     match level {
         Level::Calm => None,
         Level::Near => Some(4),
-        Level::Close => Some(1),
+        Level::Close | Level::Lost => Some(1),
+    }
+}
+
+/// One of the title's budgets for what it streams.
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct Budget {
+    own: u64,
+    put: u64,
+}
+
+impl Budget {
+    pub(crate) const NEW: Budget = Budget { own: 0, put: 0 };
+
+    /// The title's own.
+    pub(crate) fn own(&self) -> u64 {
+        self.own
+    }
+
+    /// What to put in the place of `now`, as it stands there, for the title to have `share` thousandths of its own. One
+    /// it has set anew meanwhile is its own again. A budget is a multiple of 64 KiB, as the title counts its use.
+    pub(crate) fn lower(&mut self, now: u64, share: u64) -> u64 {
+        if self.put == 0 || now != self.put {
+            self.own = now;
+        }
+        self.put = part(self.own, share) & !0xffff;
+        self.put
     }
 }
 
@@ -155,6 +243,13 @@ pub(crate) fn limit(system: u64, asked: Option<&str>) -> u64 {
     }
 }
 
+/// How many orders the bridge says were lost for want of memory: it answers in the word that asked for details, under a
+/// mark (tight-memory.h). `None` from a bridge that does not count them.
+pub(crate) fn lost_in(word: u64) -> Option<u64> {
+    const MARK: u64 = 0x4c4f_5354;
+    (word >> 32 == MARK).then_some(word & 0xffff_ffff)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -163,8 +258,8 @@ mod tests {
     /// The working set macOS names on an M4 with 16 GB.
     const SMALL: u64 = 12_124 * MIB;
 
-    fn at(seconds: u64, mib: u64) -> Look {
-        Look { at_ms: seconds * 1000, allocated: mib * MIB, resident: (mib - 1900) * MIB, limit: SMALL }
+    fn at(seconds: u64, mib: u64, lost: u64) -> Look {
+        Look { at_ms: seconds * 1000, allocated: mib * MIB, resident: (mib - 1900) * MIB, limit: SMALL, lost }
     }
 
     /// The use of a session that ran out of memory, rebuilt in round numbers: seconds, MiB. It is steady for the better
@@ -186,7 +281,7 @@ mod tests {
     #[test]
     fn it_is_near_before_the_first_order_is_lost() {
         let mut guard = Guard::default();
-        let level: Vec<Level> = (0..=3472).map(|s| guard.look(&at(s, on_curve(s)))).collect();
+        let level: Vec<Level> = (0..=3472).map(|s| guard.look(&at(s, on_curve(s), 0))).collect();
         let lost = (0..=3472).find(|&s| on_curve(s) >= GIVES_OUT).unwrap() as usize;
         // In the rise that ends it: how long before?
         let since = level[..lost].iter().rposition(|&l| l == Level::Calm).expect("never calm") + 1;
@@ -202,13 +297,14 @@ mod tests {
     #[test]
     fn what_goes_keeps_the_use_below_where_orders_were_lost() {
         let play = |on: bool| {
-            let (mut guard, mut gone, mut out) = (Guard::default(), 0u64, 0u32);
+            let (mut guard, mut gone, mut out, mut lost) = (Guard::default(), 0u64, 0u32, 0u64);
             for s in 0..=3472 {
                 let used = on_curve(s) - if on { gone } else { 0 };
                 if used >= GIVES_OUT {
                     out += 1;
+                    lost += 1;
                 }
-                let level = guard.look(&at(s, used));
+                let level = guard.look(&at(s, used, lost));
                 let may = 320 - kept(320, level) + if chunks(level).is_some() { 60 } else { 0 };
                 gone = if may > gone { gone + (may - gone).div_ceil(20) } else { gone - (gone - may).div_ceil(20) };
             }
@@ -225,13 +321,13 @@ mod tests {
             let mut guard = Guard::default();
             for s in 0..7200 {
                 let allocated = part(limit * MIB, most - s % 40);
-                assert_eq!(guard.look(&Look { at_ms: s * 1000, allocated, resident: allocated - 900 * MIB, limit: limit * MIB }), Level::Calm, "{limit} MiB, second {s}");
+                assert_eq!(guard.look(&Look { at_ms: s * 1000, allocated, resident: allocated - 900 * MIB, limit: limit * MIB, lost: 0 }), Level::Calm, "{limit} MiB, second {s}");
             }
-            assert_eq!((guard.target(), guard.over()), (0, 0));
+            assert_eq!((guard.target(), guard.over(), guard.share()), (0, 0, 1000));
             // The edge itself: a byte below it is calm, and it is not.
             let edge = part(limit * MIB, NEAR[0]);
-            assert_eq!(guard.look(&Look { at_ms: 7_200_000, allocated: edge - 1, resident: 0, limit: limit * MIB }), Level::Calm);
-            assert_eq!(guard.look(&Look { at_ms: 7_201_000, allocated: edge, resident: 0, limit: limit * MIB }), Level::Near);
+            assert_eq!(guard.look(&Look { at_ms: 7_200_000, allocated: edge - 1, resident: 0, limit: limit * MIB, lost: 0 }), Level::Calm);
+            assert_eq!(guard.look(&Look { at_ms: 7_201_000, allocated: edge, resident: 0, limit: limit * MIB, lost: 0 }), Level::Near);
         }
         assert_eq!((kept(1536 * MIB, Level::Calm), chunks(Level::Calm)), (1536 * MIB, None));
         // Less is kept only from there on, and less at each step.
@@ -242,7 +338,7 @@ mod tests {
     #[test]
     fn a_world_that_loads_is_not_tight() {
         let mut guard = Guard::default();
-        let load = Look { at_ms: 1000, allocated: 14_700 * MIB, resident: 5_000 * MIB, limit: SMALL };
+        let load = Look { at_ms: 1000, allocated: 14_700 * MIB, resident: 5_000 * MIB, limit: SMALL, lost: 0 };
         assert_eq!(guard.look(&load), Level::Calm);
         // One that does not say what is resident goes by what is allocated.
         assert_eq!(guard.look(&Look { resident: 0, ..load }), Level::Close);
@@ -251,20 +347,93 @@ mod tests {
     #[test]
     fn it_ends_only_after_a_while_well_below() {
         let mut guard = Guard::default();
-        assert_eq!(guard.look(&at(0, 11_650)), Level::Near);
-        assert_eq!(guard.look(&at(1, 11_830)), Level::Close);
+        assert_eq!(guard.look(&at(0, 11_650, 0)), Level::Near);
+        assert_eq!(guard.look(&at(1, 11_830, 0)), Level::Close);
         // A little lower is not enough for either.
-        assert_eq!(guard.look(&at(100, 11_750)), Level::Close);
-        assert_eq!(guard.look(&at(101, 11_600)), Level::Close);
-        assert_eq!(guard.look(&at(120, 11_600)), Level::Close);
-        assert_eq!(guard.look(&at(121, 11_600)), Level::Near);
-        assert_eq!(guard.look(&at(300, 11_530)), Level::Near);
-        assert_eq!(guard.look(&at(301, 11_500)), Level::Near);
+        assert_eq!(guard.look(&at(100, 11_750, 0)), Level::Close);
+        assert_eq!(guard.look(&at(101, 11_600, 0)), Level::Close);
+        assert_eq!(guard.look(&at(120, 11_600, 0)), Level::Close);
+        assert_eq!(guard.look(&at(121, 11_600, 0)), Level::Near);
+        assert_eq!(guard.look(&at(300, 11_530, 0)), Level::Near);
+        assert_eq!(guard.look(&at(301, 11_500, 0)), Level::Near);
         // Once more in between starts it over.
-        assert_eq!(guard.look(&at(310, 11_600)), Level::Near);
-        assert_eq!(guard.look(&at(322, 11_500)), Level::Near);
-        assert_eq!(guard.look(&at(342, 11_500)), Level::Calm);
+        assert_eq!(guard.look(&at(310, 11_600, 0)), Level::Near);
+        assert_eq!(guard.look(&at(322, 11_500, 0)), Level::Near);
+        assert_eq!(guard.look(&at(342, 11_500, 0)), Level::Calm);
         assert_eq!((guard.target(), guard.over()), (0, 0));
+    }
+
+    #[test]
+    fn a_lost_order_takes_the_most_at_once() {
+        let mut guard = Guard::default();
+        // However low the use looks.
+        assert_eq!(guard.look(&at(0, 10_600, 0)), Level::Calm);
+        assert_eq!(guard.look(&at(1, 10_600, 1)), Level::Lost);
+        assert_eq!((kept(320, Level::Lost), chunks(Level::Lost)), (40, Some(1)));
+        assert_eq!(guard.look(&at(120, 10_600, 1)), Level::Lost);
+        // Two minutes and a while without another.
+        assert_eq!(guard.look(&at(122, 9_000, 1)), Level::Lost);
+        assert_eq!(guard.look(&at(142, 9_000, 1)), Level::Calm);
+        assert_eq!(guard.look(&at(143, 9_000, 2)), Level::Lost);
+    }
+
+    /// Where orders were lost is where the memory ends on this Mac, whatever macOS names.
+    #[test]
+    fn the_limit_is_where_an_order_was_lost() {
+        let mut guard = Guard::default();
+        guard.look(&at(0, 11_800, 1));
+        assert_eq!(guard.figures(), (11_800 * MIB, 11_800 * MIB));
+        assert_eq!(guard.target(), part(11_800 * MIB, NEAR[1]));
+        assert_eq!(guard.over(), 11_800 * MIB - guard.target());
+        // Not less than 85 % of it, and a later one higher up does not raise it.
+        guard.look(&at(1, 9_000, 2));
+        assert_eq!(guard.figures().1, part(SMALL, 850));
+        guard.look(&at(2, 12_000, 3));
+        assert_eq!(guard.figures().1, part(SMALL, 850));
+    }
+
+    #[test]
+    fn the_title_gets_less_room_only_after_a_loss_and_in_steps() {
+        let mut guard = Guard::default();
+        for s in 0..600 {
+            guard.look(&at(s, 12_050, 0));
+        }
+        assert_eq!((guard.level, guard.share()), (Level::Close, 1000));
+        guard.look(&at(600, 12_050, 1));
+        guard.look(&at(604, 12_050, 1));
+        assert_eq!(guard.share(), 1000);
+        guard.look(&at(605, 12_050, 1));
+        assert_eq!(guard.share(), 900);
+        // Low enough, and nothing more was lost: it stays there.
+        for s in 606..700 {
+            guard.look(&at(s, 11_500, 1));
+        }
+        assert_eq!(guard.share(), 900);
+        guard.look(&at(700, 11_500, 2));
+        assert_eq!(guard.share(), 800);
+        for s in 701..720 {
+            guard.look(&at(s, 12_050, s));
+        }
+        assert_eq!(guard.share(), 800);
+        // It is not raised again.
+        for s in 1000..2000 {
+            guard.look(&at(s, 9_000, 719));
+        }
+        assert_eq!((guard.level, guard.share()), (Level::Calm, 800));
+    }
+
+    #[test]
+    fn a_budget_is_lowered_from_the_titles_own_each_time() {
+        let mut budget = Budget::default();
+        let own = 1000 * MIB;
+        let first = budget.lower(own, 900);
+        assert_eq!(first, 900 * MIB);
+        assert_eq!(budget.lower(first, 800), 800 * MIB);
+        assert_eq!(budget.lower(800 * MIB, 800), 800 * MIB);
+        // The title has set another.
+        assert_eq!(budget.lower(500 * MIB, 800), 400 * MIB);
+        assert_eq!(Budget::default().lower(0, 900), 0);
+        assert_eq!(Budget::default().lower(3_333_333, 900) % 65_536, 0);
     }
 
     #[test]
@@ -274,6 +443,9 @@ mod tests {
         for none in ["", "0", "-1", "many", "NaN", "64"] {
             assert_eq!(limit(SMALL, Some(none)), SMALL, "{none:?}");
         }
+        // A bridge of before leaves the word as it was asked.
+        assert_eq!((lost_in(0), lost_in(1)), (None, None));
+        assert_eq!((lost_in(0x4c4f_5354 << 32), lost_in(0x4c4f_5354 << 32 | 131)), (Some(0), Some(131)));
         // Without a limit nothing is said about it.
         assert_eq!(Guard::default().look(&Look { allocated: SMALL, ..Default::default() }), Level::Calm);
     }

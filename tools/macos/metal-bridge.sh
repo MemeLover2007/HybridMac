@@ -1302,6 +1302,7 @@ static void hf_ende(int platz, int gut)
 }
 // For WINMAC_M4_WEITER: how many there were, the last number given out when the latest one came, and whether macOS has closed the queue for good.
 static _Atomic u64 hf_fehler_n, hf_fehler_bis;
+static _Atomic u64 hf_fehler_voll;                  // of these, lost with "out of memory": winmac.exe hears of it with entry 20 and lets go what it can (tight-memory.h). One that is only played counts too
 static _Atomic int hf_fehler_zu;
 // WINMAC_M4_WEITER: an order that built ray tracing structures was lost. From then on a top level gets no instances, and what reads a structure (a refit, a copy) is left out.
 static _Atomic int hf_ohne_strahlen;
@@ -1320,6 +1321,7 @@ static void hf_fehler(u64 serie, NSError *e)        // e: nil for one that is on
         atomic_store_explicit(&hf_fehler_ns, now_ns(), memory_order_release);
     }
     hw_hoch(&hf_fehler_bis, atomic_load(&hf_nr));
+    if (!e || er_code(e) == 8) atomic_fetch_add(&hf_fehler_voll, 1);
     atomic_fetch_add_explicit(&hf_fehler_n, 1, memory_order_release);
 }
 // Called by keep_resident(), residency_lock held: before it asks for both lists, and when the answers are there.
@@ -22296,7 +22298,8 @@ static id<MTLTexture> alloc_private_texture(MTLTextureDescriptor *d)
 // metal/governor.rs): what is allocated now and the working set macOS recommends. `target` (in) is what the caller
 // aims to stay under, 0 for none: above it the empty heaps of every pool are given back here and at every release.
 // With `detail` set the pools' sizes and what is used of them are counted too (a walk of every heap: the caller
-// asks for it once a minute). `pruned` is the bytes of empty heaps given back since the start.
+// asks for it once a minute). `pruned` is the bytes of empty heaps given back since the start. `detail` comes back with how
+// many orders were lost with "out of memory" (tight-memory.h).
 struct memory_args { u64 target, detail, allocated, working_set, pruned, tex, tex_used, rt, rt_used, buf, buf_used, residency, phys_footprint; };
 _Static_assert(sizeof(struct memory_args) == 104, "memory_args size");
 static void pool_bytes_locked(NSMutableArray<id<MTLHeap>> *pool, u64 *size, u64 *used)
@@ -22315,7 +22318,8 @@ static NTSTATUS memory(void *p)
         a->allocated = device.currentAllocatedSize;
         a->working_set = device.recommendedMaxWorkingSetSize;
 #if defined(__MAC_26_0)
-        tm_look(a->target, a->allocated);
+        const u64 voll = atomic_load(&hf_fehler_voll);
+        tm_look(a->target, a->allocated, voll);
 #endif
         u64 fp = (a->detail || footprint_brake_on() || footprint_empty_heaps_on()) ? task_phys_footprint_bytes() : 0;
         if (fp) atomic_store_explicit(&last_phys_footprint, fp, memory_order_relaxed);
@@ -22344,6 +22348,9 @@ static NTSTATUS memory(void *p)
             os_unfair_lock_lock(&buf_heap_lock);
             pool_bytes_locked(buf_heaps, &a->buf, &a->buf_used);
             os_unfair_lock_unlock(&buf_heap_lock);
+#if defined(__MAC_26_0)
+            a->detail = tm_answer(voll);
+#endif
         }
     }
     return 0;

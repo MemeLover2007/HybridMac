@@ -3845,7 +3845,7 @@ pub(crate) fn finished_frame() -> u64 {
 pub(crate) fn reap(frame: u64, last_serial: u64) {
     // mac (`WINMAC_METAL_GOVERNOR`): the device's memory, looked at once a frame; past its target the pass runs
     // without waiting for its turn.
-    let for_target = super::governor::look(frame);
+    let for_target = super::governor::look(frame) | super::tight::frame(frame);
     if (frame.is_multiple_of(15) || for_target) && frame > 0 {
         super::texture::evict_unused(frame);
     }

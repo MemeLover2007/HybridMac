@@ -5385,7 +5385,7 @@ mod tests {
     #[test]
     fn a_counted_target_goes_only_while_the_memory_is_nearly_full() {
         use crate::tight::Level;
-        for level in [Level::Calm, Level::Near, Level::Close] {
+        for level in [Level::Calm, Level::Near, Level::Close, Level::Lost] {
             assert_eq!(evict_now(Evict::Count, level), if level == Level::Calm { Evict::Count } else { Evict::On });
             assert_eq!((evict_now(Evict::Off, level), evict_now(Evict::On, level)), (Evict::Off, Evict::On));
         }

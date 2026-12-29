@@ -177,18 +177,18 @@ class MitLauf(unittest.TestCase):
     AUF = 'winmac_ton strom=%d angelegt: 48000 Hz, 2 Kanaele, 32 Bit, Ereignis 1, Takt 480 Bilder, Ring 6496 Bilder (dem Kunden gemeldet 1440)'
     HALT = 'winmac_ton strom=%d holt keinen Ton mehr, neu gestartet: %d (Geraet 81)'
 
-    def lauf(self, bilder=6000, mhz=(1600, 1600), code=0, stufe='high', name='20261224-100000-000001_Hybrid_1', muell=0, menge=6, zwischen=10**9, jedes=50, leer=.1, gehoben=0, menue=range(0), lang=80, **mehr):
+    def lauf(self, bilder=6000, mhz=(1600, 1600), code=0, stufe='high', name='20261224-100000-000001_Hybrid_1', muell=0, menge=6, zwischen=10**9, jedes=50, leer=.1, gehoben=0, menue=range(0), lang=80, laden=0, **mehr):
         """Ein Laufordner, wie ihn eine Fahrt hinterlaesst: 20 Bilder je Sekunde, jedes 100. dauert `lang` ms, die Karte rechnet 90 %, in `menge` Auftraegen je
         Bild. Ab dem Bild `zwischen` steht vor jedem echten Bild ein erzeugtes (Frame generation). `jedes`: ms je Bild, ausser 50 ohne Ausreisser, `leer`: so lange davon wartet die Karte,
         `gehoben`: nach diesem Bild sagt das Programm, dass die gewaehlte Grenze jetzt gilt, `menue`: Bilder eines Menues, mit 30 je Sekunde, zwei Auftraegen und fast ohne
-        Arbeit, `mehr`: andere Einstellungen."""
+        Arbeit, `laden`: so lange dauert jedes Bild, bis die Welt geladen ist, `mehr`: andere Einstellungen."""
         run = self.w/'Laeufe.noindex'/name
         run.mkdir(parents=True)
         t, start = 10**12, 10**12
         z = random.Random(1)
         with (run/'Spiel.log').open('w') as log:
             for i in range(1, bilder+1):
-                ms = 33.34 if i in menue else lang if i % 100 == 0 and jedes == 50 else jedes
+                ms = 33.34 if i in menue else laden if laden and i <= protokoll.wache.GELADEN else lang if i % 100 == 0 and jedes == 50 else jedes
                 log.write((1 if i in menue else menge)*('GPUCLOCK 4 %d %d %d %d %d 1\n' % (i, t+10**6, t+int(ms*(.95 if i in menue else leer)*1e6), t+int(ms*1e6)-1000, t+int(ms*1e6))))
                 t += int(ms*1e6)
                 if i >= zwischen:
@@ -368,8 +368,9 @@ class Paket(MitLauf):
             self.assertEqual(ruckler.grenze_text(st), soll)
 
     def test_ruckler_im_log(self):
-        """Die Grenze, die galt, steht dabei. Wer nur langsam ist, hat keine Ruckler, und beim Vergleich mit einem Log von frueher zaehlt fuer beide dasselbe"""
-        a, b = (protokoll.packen(self.lauf(lang=lang, name='20261224-1%d0000-000001_Hybrid_1' % n), self.orte) for n, lang in enumerate((80, 150)))
+        """Die Grenze, die galt, steht dabei. Wer nur langsam ist, hat keine Ruckler, und beim Vergleich mit einem Log von frueher zaehlt fuer beide dasselbe. Wie lange die Bilder
+        dauern, bis die Welt geladen ist, hebt die Grenze danach nicht"""
+        a, b = (protokoll.packen(self.lauf(lang=lang, laden=300*n, name='20261224-1%d0000-000001_Hybrid_1' % n), self.orte) for n, lang in enumerate((80, 150)))
         self.assertIn('\nStutters over 100 ms: 0\n  A stutter takes at least twice as long as the usual frame of the minute before it, and never less than 50 ms.\n'
                       '  Frames of 50 ms or more: 45 (graphics chip 45)\n', a['summary'])
         self.assertIn('\nStutters over 100 ms: 45 (graphics chip 45)\n', b['summary'])

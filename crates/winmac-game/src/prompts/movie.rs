@@ -16,6 +16,8 @@ const EXPORT_ASSETS: u16 = 56;
 const SYMBOL_CLASS: u16 = 76;
 const DEFINE_SPRITE: u16 = 39;
 const DEFINE_SHAPE_3: u16 = 32;
+/// A movie's own code.
+const CODE: u16 = 82;
 const PLACE: [u16; 3] = [4, 26, 70];
 const REMOVE: [u16; 2] = [5, 28];
 /// Tags that start with the number of what they define: shapes, pictures, fonts, texts, sounds, buttons, sprites, and the
@@ -102,6 +104,51 @@ pub fn tag(code: u16, body: &[u8]) -> Vec<u8> {
     bytes
 }
 
+/// Puts something on the screen, in its own twips.
+fn place_tag(depth: u16, id: u16) -> Vec<u8> {
+    // "A character is named", nothing else.
+    let [a, b] = depth.to_le_bytes();
+    let [c, d] = id.to_le_bytes();
+    tag(PLACE[1], &[2, a, b, c, d])
+}
+
+/// A shape's tag, from its content.
+pub(super) fn shape_tag(body: &[u8]) -> Vec<u8> {
+    tag(DEFINE_SHAPE_3, body)
+}
+
+/// A sprite of one still picture: each of its layers a depth and a number.
+pub(super) fn sprite_tag(number: u16, layers: &[(u16, u16)]) -> Vec<u8> {
+    let mut body = number.to_le_bytes().to_vec();
+    body.extend([1, 0]);
+    body.extend(layers.iter().flat_map(|&(depth, id)| place_tag(depth, id)));
+    body.extend(tag(SHOW_FRAME, &[]));
+    body.extend([0, 0]);
+    tag(DEFINE_SPRITE, &body)
+}
+
+/// A table of numbers and names with more of them.
+fn longer_table(code: u16, body: &[u8], names: &[(u16, String)]) -> Option<Vec<u8>> {
+    let count = word(body, 0)?.checked_add(u16::try_from(names.len()).ok()?)?;
+    let mut longer = count.to_le_bytes().to_vec();
+    longer.extend(body.get(2..)?);
+    for (id, name) in names {
+        longer.extend(id.to_le_bytes());
+        longer.extend(name.as_bytes());
+        longer.push(0);
+    }
+    Some(tag(code, &longer))
+}
+
+/// The end of a movie, and its length at the start.
+fn ended(copy: &mut Vec<u8>) -> Option<()> {
+    copy.extend([0, 0]);
+    let size = u32::try_from(copy.len()).ok()?;
+    copy.get_mut(4..HEAD)?.copy_from_slice(&size.to_le_bytes());
+    // Whoever reads it goes by the same limit.
+    (copy.len() <= LARGEST).then_some(())
+}
+
 /// One shape that a sprite shows.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Layer {
@@ -167,7 +214,7 @@ impl<'a> Movie<'a> {
     }
 
     /// The highest number a part of the movie has.
-    fn highest(&self) -> Option<u16> {
+    pub(super) fn highest(&self) -> Option<u16> {
         let mut highest = self.names()?.into_iter().map(|(id, _)| id).max();
         for tag in &self.tags {
             let body = self.body(tag);
@@ -180,6 +227,23 @@ impl<'a> Movie<'a> {
             }
         }
         highest
+    }
+
+    /// A sprite's number.
+    pub(super) fn id(&self, sprite: &Sprite) -> Option<u16> {
+        word(self.body(self.tags.get(sprite.tag)?), 0)
+    }
+
+    /// The names that a sprite can be asked for by.
+    pub(super) fn names_of(&self, sprite: &Sprite) -> Vec<String> {
+        let id = self.id(sprite);
+        let mut names: Vec<String> = Vec::new();
+        for (_, name) in self.names().unwrap_or_default().into_iter().filter(|(of, _)| Some(*of) == id) {
+            if let Some(name) = std::str::from_utf8(name).ok().filter(|name| !names.iter().any(|n| n == name)) {
+                names.push(name.to_owned());
+            }
+        }
+        names
     }
 
     fn defined(&self, id: u16) -> Option<(usize, &Tag)> {
@@ -248,31 +312,110 @@ impl<'a> Movie<'a> {
             for shape in &change.shapes {
                 free = free.checked_add(1)?;
                 copy.extend(tag(DEFINE_SHAPE_3, &(shape.body)(free)?));
-                // "A character is named", nothing else: the shape is drawn in the sprite's own twips.
-                let mut body = vec![2];
-                body.extend(shape.depth.to_le_bytes());
-                body.extend(free.to_le_bytes());
-                places.extend(tag(PLACE[1], &body));
+                places.extend(place_tag(shape.depth, free));
             }
-            let gone: Vec<usize> = change.sprite.layers.iter().skip(change.keep).map(|l| l.place).collect();
-            let inside = tag_.body.start + 4;
-            let mut body = self.bytes.get(tag_.body.start..inside)?.to_vec();
-            for (place, part) in tags(self.bytes, inside..tag_.body.end)?.iter().enumerate() {
-                if part.code == SHOW_FRAME {
-                    body.append(&mut places);
-                }
-                if !gone.contains(&place) {
-                    body.extend(self.bytes.get(part.start..part.body.end)?);
-                }
-            }
-            body.append(&mut places);
-            body.extend([0, 0]);
-            copy.extend(tag(DEFINE_SPRITE, &body));
+            copy.extend(self.sprite_body(change, places).map(|body| tag(DEFINE_SPRITE, &body))?);
         }
-        copy.extend([0, 0]);
-        let size = u32::try_from(copy.len()).ok()?;
-        copy.get_mut(4..HEAD)?.copy_from_slice(&size.to_le_bytes());
+        ended(&mut copy)?;
         (done == changes.len()).then_some(copy)
+    }
+
+    /// The content of a changed sprite: `places` instead of the layers that go.
+    fn sprite_body(&self, change: &Change, mut places: Vec<u8>) -> Option<Vec<u8>> {
+        let whole = self.tags.get(change.sprite.tag)?;
+        let gone: Vec<usize> = change.sprite.layers.iter().skip(change.keep).map(|l| l.place).collect();
+        let inside = whole.body.start + 4;
+        let mut body = self.bytes.get(whole.body.start..inside)?.to_vec();
+        for (place, part) in tags(self.bytes, inside..whole.body.end)?.iter().enumerate() {
+            if part.code == SHOW_FRAME {
+                body.append(&mut places);
+            }
+            if !gone.contains(&place) {
+                body.extend(self.bytes.get(part.start..part.body.end)?);
+            }
+        }
+        body.append(&mut places);
+        body.extend([0, 0]);
+        Some(body)
+    }
+
+    /// The sprite with other layers (each a depth and a number that is there already) under another number.
+    pub(super) fn sprite_with(&self, change: &Change, layers: &[(u16, u16)], number: u16) -> Option<Vec<u8>> {
+        let places = layers.iter().flat_map(|&(depth, id)| place_tag(depth, id)).collect();
+        let mut body = self.sprite_body(change, places)?;
+        body.get_mut(..2)?.copy_from_slice(&number.to_le_bytes());
+        Some(tag(DEFINE_SPRITE, &body))
+    }
+
+    /// The same sprite once more under another number.
+    pub(super) fn sprite_again(&self, sprite: &Sprite, number: u16) -> Option<Vec<u8>> {
+        let mut body = self.body(self.tags.get(sprite.tag)?).to_vec();
+        body.get_mut(..2)?.copy_from_slice(&number.to_le_bytes());
+        Some(tag(DEFINE_SPRITE, &body))
+    }
+
+    /// Whether the movie or a sprite in it shows one of these.
+    fn shows(&self, ids: &[u16]) -> Option<bool> {
+        let shown = |body: &[u8], code: u16| {
+            let at = match code {
+                4 => 0,
+                // Only a tag that names a character: another one moves what is there.
+                26 if body.first()? & 2 != 0 => 3,
+                70 if body.first()? & 2 != 0 => 4,
+                26 | 70 => return Some(false),
+                _ => return Some(false),
+            };
+            Some(ids.contains(&word(body, at)?))
+        };
+        for tag in &self.tags {
+            if shown(self.body(tag), tag.code)? {
+                return Some(true);
+            }
+            if tag.code == DEFINE_SPRITE {
+                for part in tags(self.bytes, tag.body.start + 4..tag.body.end)? {
+                    if shown(self.body(&part), part.code)? {
+                        return Some(true);
+                    }
+                }
+            }
+        }
+        Some(false)
+    }
+
+    /// A copy without the sprites `remade`: `more`, which has them again, stands before the movie's code and its tables of
+    /// names, and these have `names` too. `code` comes after the movie's own.
+    pub(super) fn with_classes(&self, remade: &[&Sprite], more: &[u8], code: Option<&[u8]>, names: &[(u16, String)]) -> Result<Vec<u8>, &'static str> {
+        const TABLES: &str = "the movie has its code and its names in another order";
+        const CUT: &str = "the new pictures do not fit into the movie";
+        let first = self.tags.iter().position(|t| [EXPORT_ASSETS, SYMBOL_CLASS, CODE, SHOW_FRAME].contains(&t.code)).ok_or(TABLES)?;
+        let codes = self.tags.iter().rposition(|t| t.code == CODE);
+        let classes = self.tags.iter().position(|t| t.code == SYMBOL_CLASS);
+        if remade.iter().any(|s| s.tag >= first) || (code.is_some() && !(codes.is_some() && classes > codes)) {
+            return Err(TABLES);
+        }
+        let ids: Option<Vec<u16>> = remade.iter().map(|s| self.id(s)).collect();
+        if self.shows(&ids.ok_or(CUT)?) != Some(false) {
+            return Err("the movie shows a button's picture by itself");
+        }
+        let mut copy = self.tags.first().and_then(|t| self.bytes.get(..t.start)).ok_or(CUT)?.to_vec();
+        for (n, part) in self.tags.iter().enumerate() {
+            if n == first {
+                copy.extend(more);
+            }
+            if remade.iter().any(|s| s.tag == n) {
+                continue;
+            }
+            if [EXPORT_ASSETS, SYMBOL_CLASS].contains(&part.code) && !names.is_empty() {
+                copy.extend(longer_table(part.code, self.body(part), names).ok_or(CUT)?);
+            } else {
+                copy.extend(self.bytes.get(part.start..part.body.end).ok_or(CUT)?);
+            }
+            if let Some(code) = code.filter(|_| Some(n) == codes) {
+                copy.extend(tag(CODE, code));
+            }
+        }
+        ended(&mut copy).ok_or(CUT)?;
+        Ok(copy)
     }
 }
 

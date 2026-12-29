@@ -479,6 +479,11 @@ pub struct Prompts {
     pub assign: String,
     /// The number of a symbol and the button it shows (`crate::prompts::Control::from_word`).
     pub icons: std::collections::BTreeMap<String, String>,
+    /// The function that finds a class of the interface by its name (detoured): its first whole instructions, which hold no
+    /// place that depends on where they lie. Without it a symbol stays what it was when the title loaded it. Its place is here
+    /// and not in `[functions]`: if it is not right, only this is given up.
+    #[serde(default)]
+    pub search: Option<Code>,
 }
 
 /// `[seat]` (`WINMAC_SEAT`, `crates/winmac-hle` `seat.rs`): how to see in the title whether the player sits at the wheel.

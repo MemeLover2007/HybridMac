@@ -154,13 +154,28 @@ pub fn icons() -> Icons {
     Icons((201..).zip(known).collect())
 }
 
+/// The same with the four ways of the direction pad.
+pub fn icons_with_ways() -> Icons {
+    let mut icons = icons();
+    icons.0.extend((215..).zip([Control::Up, Control::Down, Control::Left, Control::Right]));
+    icons
+}
+
 /// Button pictures as a console might show them. `right`: on which side of an edge the fill numbered "1" lies.
 pub fn buttons(right: bool) -> Vec<u8> {
+    console(right, &icons(), &[])
+}
+
+/// The code of a made-up movie: nobody here reads it.
+pub const CODE: &[u8] = b"\x01\0\0\0made up\0\x10\0\x2e\0...";
+
+/// A movie with the pictures of `icons`, and `code` before the names of its parts.
+pub fn console(right: bool, icons: &Icons, code: &[&[u8]]) -> Vec<u8> {
     let side = |n: u16| if right { [0, n] } else { [n, 0] };
     let both = |over: u16, under: u16| if right { [under, over] } else { [over, under] };
     let mut tags = vec![tag(69, &[8, 0, 0, 0]), tag(9, &[0, 0, 0])];
     let mut listed = Vec::new();
-    for (number, control) in icons().0 {
+    for &(number, control) in &icons.0 {
         let first = (number as u16 - 200) * 10;
         let mut at = (0, 0);
         let shapes: Vec<Vec<u8>> = match control {
@@ -231,7 +246,7 @@ pub fn buttons(right: bool) -> Vec<u8> {
                 shape(first, &[LIGHT], &[round(640, 640, 570, side(1))]),
                 shape(first + 1, &[DARK], &(0..3).map(|n| bar(380, 440 + 160 * n, 900, 520 + 160 * n, side(1))).collect::<Vec<_>>()),
             ],
-            Control::Other => vec![
+            Control::Up | Control::Down | Control::Left | Control::Right | Control::Other => vec![
                 shape(first, &[LIGHT], &[bar(480, 120, 800, 1160, side(1))]),
                 shape(first + 1, &[DARK], &[lines(&[(640, 200), (740, 400), (540, 400)], side(1))]),
             ],
@@ -248,6 +263,7 @@ pub fn buttons(right: bool) -> Vec<u8> {
     tags.push(sprite(901, 2, &[place(1, 900, (0, 0)), show(), tag(28, &[1, 0]), show()]));
     listed.push((901, "Made.up.Moving".into()));
     listed.push((0, "Made.up.Whole".into()));
+    tags.extend(code.iter().map(|code| tag(82, code)));
     tags.push(names(&listed));
     tags.push(place(1, 901, (0, 0)));
     tags.push(show());

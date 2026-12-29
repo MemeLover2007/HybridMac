@@ -752,6 +752,8 @@ pub struct Prompts {
     pub address: usize,
     pub assign: usize,
     pub icons: winmac_game::prompts::Icons,
+    /// The function that finds a class by its name, and how it begins.
+    pub search: Option<(usize, Vec<u8>)>,
 }
 
 /// The way of the title's button symbols (`crate::prompts`).
@@ -771,7 +773,8 @@ pub fn prompts(profile: Option<&Profile>) -> Option<Result<Prompts, String>> {
             if address % 8 != 0 {
                 return Err(format!("{} is no place of a pointer", s.address));
             }
-            Ok(Prompts { address, assign: called(p, &s.assign)?, icons: Icons(icons.collect::<Result<_, _>>()?) })
+            let search = s.search.as_ref().map(|code| (code.rva as usize, code.bytes.clone()));
+            Ok(Prompts { address, assign: called(p, &s.assign)?, icons: Icons(icons.collect::<Result<_, _>>()?), search })
         })())
     })
 }
@@ -1024,7 +1027,9 @@ assign = "assign_text"
 icons = { 3 = "a", 40 = "other" }
 "#;
         let t = prompts(Some(kept(text))).unwrap().unwrap_or_else(|e| panic!("{e}"));
-        assert_eq!((t.address, t.assign), (0x29008, 0x18000));
+        assert_eq!((t.address, t.assign, t.search), (0x29008, 0x18000, None));
+        let more = format!("{text}search = {{ rva = 0x18010, bytes = [1, 2, 3, 4, 5] }}\n");
+        assert_eq!(prompts(Some(kept(&more))).unwrap().map(|t| t.search).ok(), Some(Some((0x18010, vec![1, 2, 3, 4, 5]))));
         let mut icons = t.icons.0;
         icons.sort_unstable();
         assert_eq!(icons, [(3, Control::A), (40, Control::Other)]);
@@ -1036,6 +1041,7 @@ icons = { 3 = "a", 40 = "other" }
             ("3 = \"a\"", "3 = \"cross\""),
             ("3 = \"a\"", "a = \"a\""),
             ("[prompts]", "[prompts]\nmore = 1"),
+            ("[prompts]", "[prompts]\nsearch = { rva = 0x18010 }"),
         ] {
             assert!(text.contains(was));
             assert!(prompts(Some(kept(&text.replace(was, now)))).unwrap().is_err(), "{now}");

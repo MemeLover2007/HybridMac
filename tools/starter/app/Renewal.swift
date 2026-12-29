@@ -13,9 +13,10 @@ struct NewWindow: Equatable {
     struct Own { var place = Bundle.main.bundleURL, source = Core.noted == nil ? "" : Core.source }
 
     /// Another app of this folder than `own`, in its place. If nothing is there any more, applications.sh has found a better place for it.
+    /// Not for a preview, which has a folder of its own for everything else (WINMAC_HYBRID_PFADE): the note below lies in the real one, and the real window would believe it.
     static func find(instead own: Own, of core: Core, _ outside: Outside) -> NewWindow? {
         let places = [own.place] + [outside.applications, outside.home.appending(path: "Applications"), core.repo.appending(path: "aus")].map { $0.appending(path: "HybridMac.app") }
-        guard !own.source.isEmpty, let place = places.first(where: outside.exists),
+        guard ProcessInfo.processInfo.environment["WINMAC_HYBRID_PFADE"] == nil, !own.source.isEmpty, let place = places.first(where: outside.exists),
               let there = NSDictionary(contentsOf: place.appending(path: "Contents/Info.plist")),
               there["CFBundleIdentifier"] as? String == "local.winmac-hybrid.starter", Outside.same((there["WinMacRepo"] as? String).map { URL(filePath: $0) }, core.repo),
               FileManager.default.isExecutableFile(atPath: place.appending(path: "Contents/MacOS/HybridMac").path) else { return nil }

@@ -74,6 +74,12 @@ extension Click {
         // When it makes room
         starter = await window()
         check("another app lies there: it is time, and no popup comes before that", starter.newer == NewWindow(place: app, source: new) && starter.renews && starter.due == nil)
+        setenv("WINMAC_HYBRID_PFADE", core.paths!, 1)
+        await starter.load()
+        check("a preview stays: its note would lie in the real folder", starter.newer == nil && !starter.renews)
+        unsetenv("WINMAC_HYBRID_PFADE")
+        await starter.load()
+        check("and without that it is time again", starter.renews)
         func closed(_ what: String, _ begin: () -> Void, _ end: () -> Void) async throws {
             begin()
             try await rest(starter)

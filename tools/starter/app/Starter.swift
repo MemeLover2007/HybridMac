@@ -44,8 +44,7 @@ final class Starter {
     var leaving = false                             // the other one is just opening, and this one quits: nobody starts anything here now
     @ObservationIgnored var own = NewWindow.Own()
     @ObservationIgnored var answered: [String: Date] = [:]
-    @ObservationIgnored var closed = Date.distantPast                       // when the last sheet or message over this window was closed
-    @ObservationIgnored var back = Date.now                                 // when somebody opened this window or came back to it
+    @ObservationIgnored private var screens = ""            // those the core heard of last
     @ObservationIgnored private var waiting: Notice?        // what went wrong just now, as long as nobody knows whether there is a log
     @ObservationIgnored private var said: Notice.ID?
 
@@ -172,8 +171,15 @@ final class Starter {
         lookForUpdates()
     }
 
+    /// A screen was plugged in or pulled out. Which shapes of the picture there are to choose from goes by them.
+    func screensChanged() async {
+        guard let core, status?.option("aspect") != nil, !busy, core.screens() != screens else { return }
+        await load()
+    }
+
     func load(_ more: [String] = []) async {
         guard let core else { return }
+        screens = core.screens()
         reading += 1
         defer { reading -= 1 }
         let before = status?.option("m5_shaders")?.value

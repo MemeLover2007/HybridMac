@@ -16,7 +16,7 @@ extension Status {
         let advice: Advice?
         let wait: Int
         let buttons: [Button]
-        var log: String?        // the name of the session log it is about, if it is about one
+        var shapes: Shapes?     // of the one with the screens (Shapes.swift)
     }
 
     /// Right after an update the files are newer than the window that is still open. If it cannot read these, it goes on without them.
@@ -35,14 +35,12 @@ extension Starter {
 
     /// The one to show next, the first of the core. None while something runs or anything else is open. One that was answered stays away for an hour, whatever the
     /// core says: if it could not write the answer down, nobody is asked again and again. Before all others comes the one about new shaders. It comes with what the core
-    /// says about those, once, and not before the window of an update was opened anew. Only why that happened comes earlier still.
-    /// The question about a session never comes right after another window, and the log of that session opens by itself when the game ends. So it only comes when somebody
-    /// opens this window or comes back to it, with nothing else open in the minute before or since then, and not before it is known that there is no update.
+    /// says about those, once, and not before the window of an update was opened anew. Only why that happened comes earlier still, and how the picture should fill the
+    /// screen: that is said in a moment, and the shaders take long.
     var due: Status.Popup? {
         guard free, newer == nil else { return nil }
-        let calm = quiet == nil && back.timeIntervalSince(closed) > 60
-        let next = status?.popups?.list.first { !$0.buttons.isEmpty && ($0.log == nil || calm) && (answered[$0.id].map { Date.now.timeIntervalSince($0) > 3600 } ?? true) }
-        if next?.id != "updated", mustPrepare, !justUpdated, let first = shaders?.popups?.list.first(where: { !$0.buttons.isEmpty && answered[$0.id] == nil }) { return first }
+        let next = status?.popups?.list.first { !$0.buttons.isEmpty && (answered[$0.id].map { Date.now.timeIntervalSince($0) > 3600 } ?? true) }
+        if !["updated", "aspect"].contains(next?.id), mustPrepare, !justUpdated, let first = shaders?.popups?.list.first(where: { !$0.buttons.isEmpty && answered[$0.id] == nil }) { return first }
         return next
     }
 
@@ -105,7 +103,9 @@ struct OpenPopup: ViewModifier {
                     if !Task.isCancelled, NSEvent.pressedMouseButtons == 0 { starter.showPopup() }      // not into a click. Then `next` is nil, and this ends
                 }
             }
-            .sheet(item: Binding { starter.popup } set: { _ in }) { PopupSheet(popup: $0, room: room).id($0.id) }
+            .sheet(item: Binding { starter.popup } set: { _ in }) { popup in
+                Group { if let shapes = popup.shapes { ShapeSheet(popup: popup, shapes: shapes) } else { PopupSheet(popup: popup, room: room) } }.id(popup.id)
+            }
     }
 }
 
@@ -190,7 +190,7 @@ struct PopupSheet: View {
 }
 
 /// As long as a sheet is open macOS lets nobody quit the app or shut down the Mac. This one does: it was not answered then, and comes again.
-private struct NotInTheWay: NSViewRepresentable {
+struct NotInTheWay: NSViewRepresentable {
     final class Place: NSView {
         override func viewDidMoveToWindow() { window?.preventsApplicationTerminationWhenModal = false }
     }

@@ -198,7 +198,7 @@ save (`WINMAC_CLOCK_START`), on every day and every Mac. With a `winmac.exe` of 
 `~/Library/Application Support/WinMac-Hybrid/`: `pfade.json` (written by Setup), `trial` (only after `trial`: the name, and the update it was chosen for), `hanglog` and `speedlog` (empty files, only after `hanglog on` and `speedlog on`), `vis-alias` (a value set by hand with a version up to 2026-12-28-3), `vis-alias-dropout` and `vis-alias-dropout-2` (left by versions up to 2026-12-26-6 on an M3 or M4; the next start removes all three), `auswahl.json` (your settings), `f10.json` (what you chose in the F10 menu of the game and the window does not have; can be deleted), `tasten-gezeigt` (an empty file: the window
 has shown the keys on its own once), `controller-umgestellt` (an empty file: a choice **Xbox** of an earlier version has become **Controller**, or there was
 none), `log-umgestellt` (an empty file: the session log an earlier version had off has been switched on, or there was none to switch), `redstone-umgestellt` (an empty file: frame generation has turned itself on with AMD Redstone, or you have set it yourself),
-`redstone-gezeigt` (an empty file: the window has told you about AMD Redstone, or you chose it yourself), `native-gezeigt` (the version for which the window has told you that it needs new shaders), `m5-gefragt` (an empty file: on an M3 or M4 the window has asked about **M3/M4 Experimental Shader Speedup** once, or you turned it on yourself), `ohne-strahlen-gefragt` (an empty file: after a session with three or more dropouts on an M3 or M4 the window has asked once whether to turn ray tracing off), `bessere-gefragt` (which new recommended settings the window has asked you about, one in each line; without it, it asks again), `update.json` (the
+`redstone-gezeigt` (an empty file: the window has told you about AMD Redstone, or you chose it yourself), `native-gezeigt` (the version for which the window has told you that it needs new shaders), `m5-gefragt` (an empty file: on an M3 or M4 the window has asked about **M3/M4 Experimental Shader Speedup** once, or you turned it on yourself), `bildformat-gefragt` (an empty file: the window has asked how the game should fill the screen, or you chose it yourself), `update.json` (the
 version before, when it last looked for an update, whether it may, which one you put off, and from which one you went back), `Saves/`, `Session Logs/`, `Sessions.noindex/` (the folder of
 a running game, removed afterwards), `Gelernt.noindex/` (shaders the game built while you played, and its programs on the disk; can be deleted), `fassungen/` (built versions), `original/` (the original WinMac, if installed).
 
@@ -212,7 +212,8 @@ a running game, removed afterwards), `Gelernt.noindex/` (shaders the game built 
 | `kern/f10.py` | keeps what you change in the game's F10 menu: in `auswahl.json` what the window has too, the rest in `f10.json` |
 | `kern/umstieg.py` | once per Mac: from the choice **Xbox** of an earlier version to **Controller**, the session log from off to on, and the sentences about it |
 | `kern/werkstatt.py` | asks the shader workshop how far it is, and whether the game waits for it |
-| `kern/popups.py` | the windows that open by themselves: which one, for which chip, and what is in it, also the questions after a session with dropouts and after a long one. What an update changed comes from `../update/changes.json` |
+| `kern/popups.py` | the windows that open by themselves: which one, for which chip, and what is in it. What an update changed comes from `../update/changes.json` |
+| `kern/bildformat.py` | which shape of the picture suits the screens of this Mac, and what the window that asks for it draws and says. The sizes stand in `kern/optionen.py`, `FORMATE` |
 | `kern/quelle.py`, `kern/wechsel.py` | whether the window belongs to these files. A window from before an update is closed and the new one opened, as soon as nothing runs and nothing is open in it |
 | `kern/lauf.py`, `kern/wache.py`, `kern/haengt.py`, `kern/nachher.py` | start, guard, and the look at the graphics chip afterwards |
 | `kern/kopie.py`, `kern/staende.py`, `kern/einfuhr.py`, `kern/zaun.py` | copies, saves, saves from somewhere else, the fence around the game |
@@ -224,6 +225,7 @@ a running game, removed afterwards), `Gelernt.noindex/` (shaders the game built 
 | `app/Look.swift`, `app/Seaside.swift` | how the window looks: every colour, font and measure, how large all of it is in a window of any size, and the drawn place at the top |
 | `app/Panels.swift`, `app/Controls.swift` | the parts all pages are made of, from the card to the switch |
 | `app/Popups.swift` | what opens by itself: new shaders this version needs, a new setting for this chip, or an update. The core says which one, the window only when |
+| `app/Shapes.swift`, `app/Devices.swift`, `app/Drive.swift`, `app/Screens.swift` | the one that asks how the game should fill the screen, with the screens of this Mac drawn, and which screens there are |
 | `app/Renewal.swift` | the same from the side of the window: after an update or **Go back** it opens the other one and quits by itself |
 | `../update/` | updates of this repo; in Terminal it can also set up the original WinMac next to it (`update.py original install`) |
 

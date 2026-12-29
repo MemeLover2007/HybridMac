@@ -276,7 +276,7 @@ class Redstone(unittest.TestCase):
                 self.assertEqual((self.ids(), self.dateien()), ([], []))
         self.assertEqual(self.ids(), ['redstone'])
         app = ''.join(p.read_text(encoding='utf-8') for p in (HIER.parent/'app').glob('*.swift'))
-        self.assertEqual((app.count('"%s": "amd share use"' % popups.KNOEPFE), app.count('if button.go == "amd" { getAMD() }')), (1, 1))
+        self.assertEqual((app.count('"%s": "amd aspect"' % popups.KNOEPFE), app.count('if button.go == "amd" { getAMD() }')), (1, 1))
 
     def test_wer_es_nicht_braucht(self):
         self.assertEqual(self.ids(lage=mac('Apple M5 Pro', 1010, self.d, da=False)), [])          # Setup ist nicht fertig
@@ -332,25 +332,33 @@ class Bildformat(unittest.TestCase):
         self.assertEqual((z['title'], z['text'], z['points'], z['advice'], z['wait']), ('How should the game fill your screen?', 'You can change this later on the tab Picture.', [], None, 0))
         self.assertEqual([(b['id'], b['title'], b['main'], b['go']) for b in z['buttons']],
                          [('16x10', 'Use 16:10', True, ''), ('16x9', 'Use 16:9', False, ''), ('no', 'Keep 16:9', False, '')])
-        self.assertEqual(z['shapes'], dict(laptop=True, wide=False, chosen='16x10', note='', values=[
+        self.assertEqual(z['shapes'], dict(screens=[dict(laptop=True, ratio=1.6)], chosen='16x10', note='', values=[
             dict(id='16x10', name='16:10', ratio=1.6, lead='Fills the whole screen', text='It has more pixels than 16:9, so the graphics chip needs more time for each picture.'),
-            dict(id='16x9', name='16:9', ratio=1.7778, lead="The game's own shape", text='Black bars stay above and below. It is less work for the graphics chip.')]))
+            dict(id='16x9', name='16:9', ratio=16/9, lead="The game's own shape", text='Black bars stay above and below. It is less work for the graphics chip.')]))
         z = self.fenster(MACBOOK, BREIT)
         self.assertEqual([(b['title'], b['main']) for b in z['buttons']], [('Use 16:10', False), ('Use 16:9', False), ('Use 21:9', True), ('Keep 16:9', False)])
-        self.assertEqual(z['shapes'], dict(laptop=True, wide=True, chosen='21x9', note='', values=[
+        self.assertEqual(z['shapes'], dict(screens=[dict(laptop=True, ratio=1.6), dict(laptop=False, ratio=64/27)], chosen='21x9', note='', values=[
             dict(id='16x10', name='16:10', ratio=1.6, lead='Fills the MacBook', text='It has more pixels than 16:9. On the wide screen thick black bars stay.'),
-            dict(id='16x9', name='16:9', ratio=1.7778, lead="The game's own shape", text='Black bars stay on both screens. It is less work for the graphics chip.'),
-            dict(id='21x9', name='21:9', ratio=2.3704, lead='Fills the wide screen', text='It has more pixels than 16:9 too. On the MacBook thick black bars stay.')]))
+            dict(id='16x9', name='16:9', ratio=16/9, lead="The game's own shape", text='Black bars stay on both screens. It is less work for the graphics chip.'),
+            dict(id='21x9', name='21:9', ratio=64/27, lead='Fills the wide screen', text='It has more pixels than 16:9 too. On the MacBook thick black bars stay.')]))
 
     def test_welche_schirme(self):
         """Breit ist ein Schirm ab 2,2, aussen und nicht gespiegelt. Ein Mac, der nur 16:9 hat, wird nicht gefragt, und auch keiner, dessen Schirme niemand nennt"""
         gespiegelt, hoch, hochkant = BREIT+' mirrored', 'external 1920x1200', 'external 1440x3440'
         for schirme, soll in (([MACBOOK], '16x10'), ([MACBOOK, FLACH], '16x10'), ([MACBOOK, BREIT], '21x9'), ([BREIT, MACBOOK], '21x9'), ([BREIT], '21x9'), ([MACBOOK, gespiegelt], '16x10'),
                               ([MACBOOK, hochkant], '16x10'), ([hoch], '16x10'), ([FLACH, hoch], '16x10'), (['external 5120x1440'], '21x9'), (['external 2200x1000'], '21x9'), (['external 2199x1000'], None),
-                              (['built-in 2240x1260'], None), (['built-in 2560x1440', FLACH], None), ([FLACH], None), ([gespiegelt], None), ([hochkant], None), ([], None),
+                              (['built-in 2240x1260'], None), (['built-in 2560x1440', FLACH], None), (['built-in 3440x1440'], None), ([FLACH], None), ([gespiegelt], None), ([hochkant], None), ([], None),
                               (['external 0x0'], None), (['external 3440 x 1440'], None), (['etwas'], None), (['built-in 1512x982 mirrored'], '16x10')):
             z = self.fenster(*schirme)
             self.assertEqual(z and (z['shapes']['chosen'], '21x9' in [w['id'] for w in z['shapes']['values']]), soll and (soll, soll == '21x9'), schirme)
+        # Gezeichnet werden hoechstens zwei, in ihrer Form. Auf 32:9 fuellt auch 21:9 nicht alles, und das steht da
+        def gezeichnet(*schirme):
+            return [(s['laptop'], round(s['ratio'], 2)) for s in self.fenster(*schirme)['shapes']['screens']]
+        self.assertEqual([gezeichnet(*x) for x in ([MACBOOK, FLACH], [BREIT, MACBOOK, hoch], [BREIT], [hoch, FLACH], [MACBOOK, 'external 5120x1440'], ['external 9000x1000'])],
+                         [[(True, 1.6)], [(True, 1.6), (False, 2.37)], [(False, 2.37)], [(False, 1.6)], [(True, 1.6), (False, 3.56)], [(False, 3.6)]])
+        self.assertEqual([self.fenster(*x)['shapes']['values'][-1] for x in (['external 5120x1440'], [MACBOOK, 'external 5120x1440'])], [
+            dict(id='21x9', name='21:9', ratio=64/27, lead='Wider than 16:9', text='It has more pixels than 16:9. Thick black bars stay left and right.'),
+            dict(id='21x9', name='21:9', ratio=64/27, lead='Wider than 16:9', text='It has more pixels than 16:9 too. On every screen thick black bars stay.')])
         with mock.patch.dict(os.environ):
             del os.environ[bildformat.SCHIRME]
             self.assertEqual((self.ids(), self.dateien()), ([], []))
@@ -358,8 +366,8 @@ class Bildformat(unittest.TestCase):
     def test_saetze_stimmen(self):
         """Fuer jede Mischung von Schirmen: Balken nennt der Satz genau dort, wo welche bleiben, und "fills" nur, wo keine bleiben"""
         namen, voll = bildformat.NAMEN, bildformat.FUELLT
-        for n in range(1, 5):
-            for da in itertools.combinations(('macbook', 'high', 'wide', 'flat'), n):
+        for n in range(1, 6):
+            for da in itertools.combinations(('macbook', 'high', 'wide', 'ultra', 'flat'), n):
                 for k in o.FORMATE if da != ('flat',) else ():          # dort fragt niemand (lohnt)
                     kurz, satz = bildformat.saetze(k, da)
                     fuellt, balken = {a for a in da if a in voll[k]}, {a for a in da if a not in voll[k]}

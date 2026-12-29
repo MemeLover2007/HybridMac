@@ -126,6 +126,10 @@ struct Click {
             try await renewal(starter.core!, check: check) { await wait($0, until: $1) }
             return print("everything works")
         }
+        if words.last == "shapes" {         // and one more (Bildwahl)
+            try await shapes(starter.core!, game, check: check) { await wait($0, until: $1) }
+            return print("everything works")
+        }
 
         // The guide: every text it can open is shown completely, and every link in it leads somewhere
         for name in ["GUIDE.md", "README.md", "tools/einrichten/README.md", "tools/starter/README.md", "tools/shader-werkstatt/README.md", "tools/update/README.md", "docs/asset-policy.md"] {
@@ -658,6 +662,23 @@ extension Click {
         await wait("the second one closes it") { starter.openLog == nil }
     }
 
+    /// The window of the app, but it is never shown
+    @MainActor private static func window(_ starter: Starter, _ size: CGSize) -> NSWindow {
+        let window = NSWindow(contentRect: CGRect(origin: .zero, size: size), styleMask: [.titled, .resizable, .fullSizeContentView], backing: .buffered, defer: true), view = NSHostingView(rootView: MainWindow().look().environment(starter))
+        view.sizingOptions = []
+        window.setFrame(CGRect(origin: .zero, size: size), display: false)       // first, or for a moment the view is as high as with a title bar
+        window.contentView = view
+        view.layoutSubtreeIfNeeded()
+        return window
+    }
+    @MainActor private static func scrolls(_ view: NSView) -> [NSScrollView] { (view as? NSScrollView).map { [$0] } ?? view.subviews.flatMap(scrolls) }
+    /// What does not fit there. Each window has to be gone before the next: SwiftUI has no room for a thousand of them
+    @MainActor static func tooHigh(_ name: String, _ starter: Starter, _ size: CGSize, _ page: Fit.Page = .tabs) -> [String] {
+        Look.fit = Fit(window: size, page: page)
+        let more = autoreleasepool { scrolls(window(starter, size).contentView!).map { $0.documentView!.frame.height - $0.contentView.bounds.height } }
+        return more.count == (page == .result ? 2 : 1) && more.last! < 0.5 && Look.fit == Fit(window: size, page: page) ? [] : ["\(name) \(Int(size.width))×\(Int(size.height)) at \(Look.fit.percent) %: \(more)"]
+    }
+
     /// Every page is there completely in every window that can be set, in all the states that are usual, with a message of two lines above it: nobody has
     /// to scroll. A larger window never has smaller type, and one that was dragged looks like one that was that large from the start.
     @MainActor static func everySize(_ core: Core, others: [Status], check: (String, Bool) -> Void) async throws {
@@ -743,22 +764,7 @@ extension Click {
                       }, saves: .init(kind: "session", text: "Continues from your last session.", original: false, earlier: [.init(id: "1", label: "24 Dec, 21:40")], offer: nil, note: nil)))]
         let long = Message(text: "The log of the last session is saved.\nmacOS checks for malware at 14:20 at the latest, even in the middle of a game.")
 
-        /// The window of the app, but it is never shown
-        func window(_ starter: Starter, _ size: CGSize) -> NSWindow {
-            let window = NSWindow(contentRect: CGRect(origin: .zero, size: size), styleMask: [.titled, .resizable, .fullSizeContentView], backing: .buffered, defer: true), view = NSHostingView(rootView: MainWindow().look().environment(starter))
-            view.sizingOptions = []
-            window.setFrame(CGRect(origin: .zero, size: size), display: false)       // first, or for a moment the view is as high as with a title bar
-            window.contentView = view
-            view.layoutSubtreeIfNeeded()
-            return window
-        }
-        func scrolls(_ view: NSView) -> [NSScrollView] { (view as? NSScrollView).map { [$0] } ?? view.subviews.flatMap(scrolls) }
-        /// What does not fit there. Each window has to be gone before the next: SwiftUI has no room for a thousand of them
-        func hidden(_ name: String, _ starter: Starter, _ size: CGSize, _ page: Fit.Page = .tabs) -> [String] {
-            Look.fit = Fit(window: size, page: page)
-            let more = autoreleasepool { scrolls(window(starter, size).contentView!).map { $0.documentView!.frame.height - $0.contentView.bounds.height } }
-            return more.count == (page == .result ? 2 : 1) && more.last! < 0.5 && Look.fit == Fit(window: size, page: page) ? [] : ["\(name) \(Int(size.width))×\(Int(size.height)) at \(Look.fit.percent) %: \(more)"]
-        }
+        func hidden(_ name: String, _ starter: Starter, _ size: CGSize, _ page: Fit.Page = .tabs) -> [String] { tooHigh(name, starter, size, page) }
         func hidden(_ page: PageName, _ status: Status, _ shaders: Shaders, _ size: CGSize) -> [String] {
             let starter = Starter(status: status, shaders: shaders, messages: [long, long])
             starter.page = page

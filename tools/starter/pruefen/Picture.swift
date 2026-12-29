@@ -84,7 +84,8 @@ struct Picture {
         case _ where scene.hasPrefix("popup="):
             AnyView(MainWindow().overlay {
                 GeometryReader { window in
-                    PopupSheet(popup: [status!.popups, shaders?.popups].compactMap(\.?.list).joined().first { $0.id == scene.dropFirst(6) }!, room: window.size.height)
+                    let popup = [status!.popups, shaders?.popups].compactMap(\.?.list).joined().first { $0.id == scene.dropFirst(6) }!
+                    Group { if let shapes = popup.shapes { ShapeSheet(popup: popup, shapes: shapes) } else { PopupSheet(popup: popup, room: window.size.height) } }
                         .clipShape(.rect(cornerRadius: 16)).shadow(radius: 24).frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
                 .background(.black.opacity(0.25)).ignoresSafeArea()

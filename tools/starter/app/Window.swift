@@ -55,6 +55,7 @@ struct MainWindow: View {
         .ignoresSafeArea()              // the sky goes up to the edge, behind the three buttons of the window
         .task { await starter.open() }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in Task { await starter.comeBack() } }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didChangeScreenParametersNotification)) { _ in Task { await starter.screensChanged() } }
         .dropDestination(for: URL.self) { urls, _ in
             guard let url = urls.first, !starter.busy, starter.installer.page != .question else { return false }
             if starter.installer.page == .steps { starter.installer.choose(toolkit: url) } else if url.hasDirectoryPath { starter.use(privateFolder: url) } else { starter.choose(game: url) }

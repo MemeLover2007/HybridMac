@@ -122,6 +122,19 @@ extension ShapeStyle where Self == Paint {
     static var headLight: Paint { Paint(0xFFF3C4, 0xFFF3C4) }
     static var tyre: Paint { Paint(0x160A26, 0x160A26) }
     static var rim: Paint { Paint(0xCDB9E8, 0xCDB9E8) }
+
+    // The screens on a desk, where somebody chooses the shape of the picture, and the drive along the coast on them
+    static var room: Paint { Paint(0xFFD3DC, 0x3A2168) }
+    static var desk: Paint { Paint(0xF7B9A2, 0x5B3A92) }
+    static var shell: Paint { Paint(0xFFFBF6, 0xDCCBF0) }               // light, so that black bars stand out from it
+    static var shellEdge: Paint { Paint(0xC4A8DB, 0x8B6CB8) }
+    static var bars: Paint { Paint(0x000000, 0x000000) }
+    static var dusk: Paint { Paint(0xB9A2F5, 0x3F1D7C) }                // the sky at the top. By night it is lighter than that of the window, for the same reason
+    static var sand: Paint { Paint(0xFFE3B8, 0x6A3474) }
+    static var foam: Paint { Paint(0xFFF6E4, 0x2FA3A8) }
+    static var pavement: Paint { Paint(0xFFD3DC, 0x7A4BA8) }
+    static var lawn: Paint { Paint(0x86DBC0, 0x1C4A60) }
+    static var cloth: Paint { Paint(0xFFFFFF, 0xCDB9E8) }
 }
 
 // MARK: Size

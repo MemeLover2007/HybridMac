@@ -17,7 +17,7 @@ from pathlib import Path
 
 HIER = Path(__file__).resolve().parent
 sys.path[:0] = [str(HIER), str(HIER.parent)]
-from bausteine import STARTER, WERKSTATT, mac_bauen, platz_bauen, programm_bauen, redstone_legen, uebrig      # noqa: E402
+from bausteine import NAMEN, STARTER, WERKSTATT, bruecke_bauen, mac_bauen, platz_bauen, programm_bauen, redstone_legen, uebrig      # noqa: E402
 from kern import fenster                                                         # noqa: E402
 from kern.lauf import WIR                                                        # noqa: E402
 from kern.optionen import AUSGABE, STANDARD                                      # noqa: E402
@@ -209,7 +209,11 @@ class Klicks(unittest.TestCase):
             w, (klick, fehler) = Path(d).resolve(), uebersetzt()
             self.assertEqual(fehler, '')
             pfade = mac_bauen(w/'mac')
-            (w/'mac/hybrid/probe.exe').write_text('exe WINMAC_CLOCK_START WINMAC_DISTANCE_BLUR WINMAC_RENDER_AT path as a Series S '+KLEINER+' WINMAC_FRAME_HZ_NOW WINMAC_FRAME_HZ_SHOWN WINMAC_HDR WINMAC_INPUT_FRESH')      # kennt auch die neuen Groessen, Bildraten und HDR
+            (w/'mac/hybrid/probe.exe').write_text('exe WINMAC_CLOCK_START WINMAC_RENDER_AT path as a Series S '+KLEINER+' WINMAC_FRAME_HZ_NOW WINMAC_FRAME_HZ_SHOWN WINMAC_HDR WINMAC_INPUT_FRESH')      # kennt auch die neuen Groessen, Bildraten und HDR
+            if 'shapes' in welche:          # heute kennt noch kein Programm ein anderes Bildformat
+                with (w/'mac/hybrid/probe.exe').open('a') as f:
+                    f.write(' WINMAC_PICTURE_ASPECT')
+                bruecke_bauen(w/'mac/hybrid/bruecke/aarch64-unix/winmac_metal.so', namen=(*NAMEN, 'WINMAC_PICTURE_ASPECT'))
             alles = json.loads(pfade.read_text())
             spiel = Path(alles.pop('spiel'))/alles.pop('spiel_exe')         # das Spiel waehlt erst der Klick
             pfade.write_text(json.dumps(alles))
@@ -256,6 +260,12 @@ class Neustart(Klicks):
     """Auch fuer sich"""
     def test_nach_einem_update_macht_es_dem_neuen_platz(self):
         self.klicken('renewal')
+
+
+class Bildwahl(Klicks):
+    """Auch fuer sich: das Fenster mit den gezeichneten Schirmen"""
+    def test_wie_das_bild_den_schirm_fuellt(self):
+        self.klicken('shapes')
 
 
 if __name__ == '__main__':

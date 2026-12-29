@@ -237,7 +237,7 @@ class Redstone(unittest.TestCase):
             if (familie or 0) >= 1010:
                 self.assertEqual(rat, ('yes', 'Recommended for your %s.' % chip[6:]))
             elif familie:
-                self.assertEqual(rat[0] if familie < 1009 else rat, 'no' if familie < 1009 else ('yes', 'I recommend FSR 4 for your %s: in motion it is finer than MetalFX.' % chip[6:]))
+                self.assertEqual(rat[0] if familie < 1009 else rat, 'no' if familie < 1009 else ('yes', 'I recommend FSR 4 for your %s: it makes a sharp large picture out of a small one.' % chip[6:]))
                 self.assertRegex(rat[1] if familie < 1009 else ''.join(p[14:] for p in z['points'] if p.startswith('AMD Redstone: ')), r'^Made for the M5\. Fastest here is frame generation off, then MetalFX\. .*\d ms longer than MetalFX \(estimated\)\.$')
             else:
                 self.assertIsNone(rat, chip)
@@ -428,7 +428,7 @@ class Bessere(tp.MitLauf):
             lage, w = self.mac(chip, kerne, gb), self.wahl(alt)
             [z] = popups.alle(lage, w, None)
             self.assertEqual((z['id'], z['title'], z['advice'], z['wait'], [(b['id'], b['title'], b['main'], b['go']) for b in z['buttons']]),
-                             ('better-'+neu, 'I have %s settings for your %s' % ('better' if 'metalfx' in alt and neu != 'compact' else 'faster', chip), None, 0,
+                             ('better-'+neu, 'I have %s settings for your %s' % ('new' if neu == 'standard' else 'faster', chip), None, 0,
                               [('use', 'Use them', True, ''), ('no', 'Keep mine', False, '')]), chip)
             self.assertEqual(popups.knapp(z['points']), z['points'], 'es passt nicht ohne Rollen')
             alles = ' '.join([z['title'], z['text'], *z['points']])
@@ -469,7 +469,7 @@ class Bessere(tp.MitLauf):
                 self.assertEqual((popups.alle(ohne, w, None), [f['id'] for f in popups.alle(mit, w, None)]), ([], ['better-'+neu]))
                 continue
             [z] = popups.alle(ohne, w, None)
-            self.assertEqual((z['id'], z['title'], [(b['id'], b['main'], b['go']) for b in z['buttons']]), ('better-fsr4', 'FSR 4 suits your %s better than MetalFX' % chip, [('get', True, 'amd'), ('no', False, '')]))
+            self.assertEqual((z['id'], z['title'], [(b['id'], b['main'], b['go']) for b in z['buttons']]), ('better-fsr4', 'I recommend FSR 4 for your %s now' % chip, [('get', True, 'amd'), ('no', False, '')]))
             self.assertRegex(z['buttons'][0]['title'], '^Get FSR 4')
             self.assertEqual(popups.knapp(z['points']), z['points'])
             with mock.patch.dict(os.environ, {popups.KNOEPFE: 'share'}):

@@ -1292,6 +1292,18 @@ class Regeln(unittest.TestCase):
         self.assertEqual([(wo, t) for wo, t in saetze if ' ' in t.strip() and re.search(r"(?i)(?<!\\)\b(we|us|our|ours|let's)\b", t) and t != 'our heap' and 'zoom' not in t], [])      # so heisst eine Zeile im Log des Programms, und so ein anderes
 
 
+    def test_kein_wort_gegen_metalfx(self):
+        """Wie viel feiner FSR 4 als MetalFX ist, ist nur mit einem MetalFX gemessen, das seitdem in Bewegung besser wird. Kein Text begruendet darum etwas damit, dass MetalFX weicher oder
+        schlechter waere"""
+        repo = HIER.parents[2]
+        saetze = [(p.name, t) for p in [*(repo/'tools/starter/kern').glob('*.py'), *(repo/'tools/einrichten').glob('*.py')] for t in texte(p)]
+        saetze += [(p.name, t) for p in (repo/'GUIDE.md', repo/'README.md', repo/'tools/starter/README.md', profile.DATEI) for t in p.read_text(encoding='utf-8').splitlines()]
+        schlecht = re.compile(r'(?i)(finer|sharper|better|clearer)\b[^.]{0,30} than (Apple )?MetalFX|MetalFX[^.]{0,20} (is|looks|gets) (softer|worse|blurr\w+|less fine)')
+        self.assertGreater(len(saetze), 800)
+        self.assertEqual([(wo, t) for wo, t in saetze if schlecht.search(t)], [])
+        self.assertTrue(all(schlecht.search(t) for t in ('In motion it is finer than MetalFX.', 'FSR 4 suits your M4 better than MetalFX', 'MetalFX is softer')))
+
+
 class Profile(unittest.TestCase):
     def test_jedes_profil_geht_auf_seinem_mac(self):
         """Was fuer einen Mac empfohlen wird, darf dort nichts enthalten, was sein Chip nicht kann, und nur die Profile fuer kleine Grafikkarten rechnen unter 1280 x 720."""

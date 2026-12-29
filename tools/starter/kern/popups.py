@@ -118,23 +118,24 @@ def lange_sitzung(orte):
 
 
 GEMESSEN = 'Measured on an M5 Pro as a Series X, the same walk: '
-# (was jemand hat, was jetzt empfohlen ist) -> Titel und Punkte. Gemessen ist nur, was so dasteht. Die Zahlen: drei Fahrten vom 29.12.2026 und die Benchmarks von Spielern
+# (was jemand hat, was jetzt empfohlen ist) -> Titel und Punkte. Gemessen ist nur, was so dasteht. Die Zahlen: drei Fahrten vom 29.12.2026 und die Benchmarks von Spielern. MetalFX wird
+# seitdem in Bewegung besser. Darum steht hier nirgends, um wie viel feiner FSR 4 ist, sondern nur, was auch danach stimmt
 NEUES = {
-    ('metalfx', 'light'): ('better', [
+    ('metalfx', 'light'): ('faster', [
         'FSR 4 instead of MetalFX, rendered at 960 × 544 instead of 1280 × 720.',
-        GEMESSEN+'18 % more fine detail in motion, the same standing still, 9 % more frames per second.',
-        'On an M3 or M4 nobody has measured both yet. I calculated about 10 % more frames there.']),
+        GEMESSEN+'9 % more frames per second. The picture stays about as fine.',
+        'On an M3 or M4 nobody has measured both yet. I calculated 5 to 15 % more frames there.']),
     ('compact', 'light'): ('faster', [
         'Rendered at 960 × 544 instead of 1280 × 720. FSR 4 stays on.',
         GEMESSEN+'9 % more frames per second, but 12 % less fine detail in motion.',
         'On your chip nobody has measured it yet. I calculated 10 to 15 % more frames.']),
-    ('metalfx-max', 'standard'): ('better', [
+    ('metalfx-max', 'standard'): ('new', [
         'FSR 4 instead of MetalFX. Everything else stays as it is.',
-        GEMESSEN+'a third more fine detail in motion, and as many frames per second.',
-        'With these settings players measured 28 frames per second on an M3 Max and 30 on an M4 Max in the benchmark.']),
+        'On an M5 Pro FSR 4 showed more fine detail in motion, with as many frames per second (measured on 29 December 2026).',
+        'Players measured 28 frames per second with it on an M3 Max and 30 on an M4 Max. With MetalFX it can be 1 or 2 more there.']),
     ('metalfx-max', 'compact'): ('faster', [
         'Series S instead of Series X: less work for the graphics chip, but also less detail.',
-        'FSR 4 instead of MetalFX: finer in motion.',
+        'FSR 4 instead of MetalFX.',
         'With these settings a player measured 24.7 frames per second in the benchmark, on an M3 Max with 30 graphics cores like yours. With the ones you have I calculated about 22.'])}
 
 
@@ -173,8 +174,8 @@ def bessere(lage, wunsch):
         return None
     was, punkte_ = NEUES[alt, ziel]
     if neu == alt:
-        return dict(id=kennung, title='FSR 4 suits your %s better than MetalFX' % heisst(lage), advice=None, wait=0,
-                    text='You play with the settings I recommended until now. I have better ones, but they need FSR 4, and it is not on this Mac yet.',
+        return dict(id=kennung, title='I recommend FSR 4 for your %s now' % heisst(lage), advice=None, wait=0,
+                    text='You play with the settings I recommended until now. I have new ones, but they need FSR 4, and it is not on this Mac yet.',
                     points=[*punkte_[:2], 'Setup says what it loads, from whom and how big it is, and asks first.',
                             'When it is ready, I ask you before anything changes.'],
                     buttons=[knopf('get', titel, 'amd', main=True), knopf('no', 'Not now')])
@@ -227,7 +228,7 @@ def redstone(lage, wunsch):
     dann = profile.anwenden(mit, wunsch) if mit and not (lage.orte.ordner/'auswahl.json').exists() else wunsch        # ohne gespeicherte Einstellung gilt dann, was mit FSR 4 empfohlen ist
     return dict(id='redstone', title='New: AMD Redstone', wait=0,
                 advice=dict(level='yes', text='Recommended for your %s.' % heisst(lage)) if lage.fuer_redstone else
-                dict(level='yes', text='I recommend FSR 4 for your %s: in motion it is finer than MetalFX.' % heisst(lage)) if empfohlen else dict(level='no', text=laenger) if laenger else None,
+                dict(level='yes', text='I recommend FSR 4 for your %s: it makes a sharp large picture out of a small one.' % heisst(lage)) if empfohlen else dict(level='no', text=laenger) if laenger else None,
                 text='A neural network by AMD makes a picture between every two real ones, so motion looks smoother. One click gets it for your Mac.',
                 points=['FSR 4 is not on this Mac yet, and the same click gets it'+(': it makes a sharp large picture out of a small one.' if not empfohlen else '.')]*fsr4+[
                         'Setup says what it loads, from whom and how big it is, and asks first.',

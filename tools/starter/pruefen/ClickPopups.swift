@@ -315,7 +315,7 @@ extension Click {
         // New recommended settings: only a click takes them, and the core changes them, nobody else
         let better = Script.Popup(
             id: "better-compact", title: "I have faster settings for your M3 Max", text: "You play with the ones I recommended until now. Nothing changes unless you click \"Use them\".",
-            points: ["Series S instead of Series X: less work for the graphics chip, but also less detail.", "FSR 4 instead of MetalFX: finer in motion.",
+            points: ["Series S instead of Series X: less work for the graphics chip, but also less detail.", "FSR 4 instead of MetalFX.",
                      "With these settings a player measured 24.7 frames per second in the benchmark, on an M3 Max with 30 graphics cores like yours. With the ones you have I calculated about 22.",
                      "Your shaders stay. To go back: \"MetalFX Max\" on the tab Game under Profile."],
             buttons: [.init(id: "use", title: "Use them", main: true), .init(id: "no", title: "Keep mine")])

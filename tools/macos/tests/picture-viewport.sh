@@ -209,6 +209,23 @@ int main(int argc, char **argv)
         shows = 0;
         for (int i = 0; i < 2; i++) follow(plane, interface);
         assert(picture_has == picture_form_of(of[0], of[1]) && fits == before + 3);
+        // While the title loads later its pictures are those of the start again, and what comes after them has its shape at once.
+        shows = SHOWS_LOADING | 1 | 3 << 8;
+        for (int i = 0; i < 2; i++) follow(plane, interface);
+        assert(picture_has == 0 && fits == before + 4);
+        all_as_before();
+        shows = 0;
+        for (int i = 0; i < 2; i++) follow(plane, interface);
+        assert(picture_has == picture_form_of(of[0], of[1]) && fits == before + 5);
+        // Loading at the start is not the world, whatever is said of it, and is told like before.
+        atomic_store(&picture_world, 0);
+        shows = SHOWS_LOADING;
+        follow(plane, interface);
+        assert(picture_has == 0 && fits == before + 6 && !atomic_load(&picture_world));
+        atomic_store(&picture_world, 1);
+        follow(plane, interface);
+        assert(picture_has == 0 && fits == before + 6);
+        shows = 0;
     }
     // Wherever a picture of any shape is shown, it is whole, in its own proportions to a line, in the middle, and touches two edges.
     for (int i = 0; i < 6; i++) {
@@ -258,10 +275,12 @@ for shape in 16x10 21x9; do
         case $shape in
             16x10) said 1920x1200 3840x2400 8:5 2560x1600 3840x2400 8:5 3456x2160 3840x2400 8:5 3440x1440 3840x2400 16:9 1920x1080 3840x2400 16:9 \
                 1920x1200 3840x2400 '16:9 until the world comes' 1920x1200 3840x2400 8:5 \
-                1920x1200 3840x2400 '16:9 until the world comes' 1920x1200 3840x2400 8:5 ;;
+                1920x1200 3840x2400 '16:9 until the world comes' 1920x1200 3840x2400 8:5 \
+                1920x1200 3840x2400 '16:9 while the title loads' 1920x1200 3840x2400 8:5 1920x1200 3840x2400 '16:9 until the world comes' ;;
             21x9) said 3440x1440 5160x2160 43:18 2560x1080 5120x2160 64:27 3840x1600 5184x2160 12:5 1920x1200 3840x2400 16:9 \
                 2560x1080 3840x2400 '16:9 until the world comes' 2560x1080 3840x2400 64:27 \
-                2560x1080 3840x2400 '16:9 until the world comes' 2560x1080 3840x2400 64:27 ;;
+                2560x1080 3840x2400 '16:9 until the world comes' 2560x1080 3840x2400 64:27 \
+                2560x1080 3840x2400 '16:9 while the title loads' 2560x1080 3840x2400 64:27 2560x1080 3840x2400 '16:9 until the world comes' ;;
         esac >> "$tmp/want"
         cmp "$tmp/want" "$tmp/said"
     done

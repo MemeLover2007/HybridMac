@@ -206,20 +206,30 @@ impl World {
 
 static WORLD: Mutex<World> = Mutex::new(World { there: false, against: 0 });
 
+/// A picture while the title loads has fewer draws than this, and so has black. In 129 logs, once the world had come, a picture
+/// while loading had 16 at most, and the menu and all else that stands still 77 or more.
+const LOADING_DRAWS: u64 = 32;
+
 /// What a picture shows, told from its draws: bits of `PresentArgs.refit` ([`refit_word`]). The bridge goes by them where the
 /// title draws in another shape than 16:9 (`winmac_loader::shape`; `picture_follow` in tools/macos/metal-bridge.sh).
 #[derive(Debug, Default)]
 pub(crate) struct Shows {
     world: World,
+    /// Pictures in a row with hardly a draw.
+    few: u32,
 }
 
 impl Shows {
     /// The world, for [`WORLD_AFTER`] pictures in a row.
     pub(crate) const WORLD: u64 = 1 << 1;
+    /// Loading, for [`GONE_AFTER`] pictures in a row. The first one with more in it ends that.
+    pub(crate) const LOADING: u64 = 1 << 2;
 
     /// The next picture, by its `draws`.
     pub(crate) fn frame(&mut self, draws: u64) -> u64 {
-        if self.world.frame(draws) { Self::WORLD } else { 0 }
+        self.few = if draws < LOADING_DRAWS { self.few.saturating_add(1) } else { 0 };
+        let loading = if self.few >= GONE_AFTER { Self::LOADING } else { 0 };
+        loading | if self.world.frame(draws) { Self::WORLD } else { 0 }
     }
 }
 
@@ -571,24 +581,36 @@ mod tests {
     fn the_bridge_hears_with_every_picture_what_it_shows() {
         let mut shows = Shows::default();
         let mut pictures = |draws: u64, n: u32| (0..n).map(|_| shows.frame(draws)).last().unwrap();
-        // The start, the title's menu and its map, then the world, whether anything of it is scaled up or not.
-        for draws in [0, 4, 11, 86, 870] {
+        // The start, then the title's menu and its map.
+        assert_eq!(pictures(4, GONE_AFTER - 1), 0);
+        for draws in [0, 4, 16, 30] {
+            assert_eq!(pictures(draws, 500), Shows::LOADING, "{draws}");
+        }
+        for draws in [77, 86, 870] {
+            assert_eq!(pictures(draws, 1), 0, "{draws}");
             assert_eq!(pictures(draws, 500), 0, "{draws}");
         }
+        // The world, whether anything of it is scaled up or not. A cut to black in it is none, nor is a menu loading.
         assert_eq!(pictures(2_700, WORLD_AFTER - 1), 0);
         assert_eq!(pictures(2_700, 1), Shows::WORLD);
+        assert_eq!(pictures(3, GONE_AFTER - 1), Shows::WORLD);
+        assert_eq!(pictures(2_700, 1), Shows::WORLD);
         assert_eq!(pictures(86, GONE_AFTER), 0);
+        // Loading again later, and the world's first picture ends it.
+        assert_eq!(pictures(11, GONE_AFTER - 1), 0);
+        assert_eq!(pictures(11, 1), Shows::LOADING);
+        assert_eq!(pictures(2_700, 1), 0);
 
         // Each has its own bits of the word, and the bridge has the same.
-        for (look, marks) in [(false, 0), (true, 0), (false, 3), (true, 2)] {
-            let word = refit_word(look, Shows::WORLD, marks);
-            assert_eq!((word & 1, word & 0xfe, word >> 8), (u64::from(look), Shows::WORLD, marks));
+        for (look, shows, marks) in [(false, 0, 0), (true, Shows::WORLD, 0), (false, Shows::LOADING, 3), (true, Shows::LOADING, 2)] {
+            let word = refit_word(look, shows, marks);
+            assert_eq!((word & 1, word & 0xfe, word >> 8), (u64::from(look), shows, marks));
         }
         let (present, bridge) = (include_str!("metal/mod.rs"), include_str!("../../../tools/macos/metal-bridge.sh"));
         let places = [
             (present, "let shows = p.shows.frame(crate::queue::last_presented().1);"),
             (present, "refit: crate::frame::refit_word(!event_refit() && frame % REFIT == 0, shows, marks),"),
-            (bridge, "enum { SHOWS_WORLD = 1 << 1 };"),
+            (bridge, "enum { SHOWS_WORLD = 1 << 1, SHOWS_LOADING = 1 << 2 };"),
             (bridge, "if ((a->refit & 1) && !event_refit_on()) fit_layer();"),
             (bridge, "if (shape_asked()) picture_follow(a->texture ? OBJ(a->texture) : nil, a->overlay ? OBJ(a->overlay) : nil, a->refit);"),
             (bridge, "hdr_layer_for(a->refit >> 8);"),

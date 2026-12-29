@@ -26,7 +26,7 @@ const TRIES: u32 = 8;
 pub(super) struct Kept<T> {
     /// From the first that was lost on, in their order.
     jobs: Vec<T>,
-    /// One was lost, and nothing has been brought again since.
+    /// One was lost, if only one that brought nothing, and nothing has been brought again since.
     open: bool,
     /// How often the one of `jobs` that was brought again most often was.
     tries: u32,
@@ -59,15 +59,23 @@ impl<T> Kept<T> {
         })
     }
 
+    /// A submission that brought nothing was lost. What the ones behind it brought is kept from here on: macOS can refuse one before
+    /// an older one has ended, and the bridge counts up to the newest. The older one is told of as well ended then, and its error comes
+    /// too late.
+    pub(super) fn lost_empty(&mut self) {
+        self.open = true;
+    }
+
     /// Whether anything is to be brought again.
     pub(super) fn waits(&self) -> bool {
-        self.open
+        !self.jobs.is_empty()
     }
 
     /// What is to be brought again, in order, and how often it will have been then. Asked for once every submission has been told of
     /// ([`Kept::ended`]) and before the next is made: one that ended later would be written over with what is older.
     pub(super) fn take(&mut self) -> Option<(Vec<T>, u32)> {
-        if !std::mem::take(&mut self.open) {
+        self.open = false;
+        if self.jobs.is_empty() {
             return None;
         }
         Some((std::mem::take(&mut self.jobs), std::mem::take(&mut self.tries) + 1))
@@ -231,6 +239,21 @@ mod tests {
         assert_eq!(kept.take(), Some((vec![2, 3], 1)));
         assert_eq!(kept.ended(false, 1, 4), Some(4));
         assert!(kept.take().is_none());
+    }
+
+    /// The older of two was still running when the newer one was refused, so it was told of as well ended.
+    #[test]
+    fn what_ends_behind_a_lost_one_that_brought_nothing_is_kept() {
+        let mut kept = Kept::new();
+        kept.lost_empty();
+        assert!(!kept.waits());
+        assert_eq!(kept.ended(false, 0, 5), None);
+        assert!(kept.waits());
+        assert_eq!(kept.take(), Some((vec![5], 1)));
+        // Until the next submission is made, no longer.
+        kept.lost_empty();
+        assert!(kept.take().is_none());
+        assert_eq!(kept.ended(false, 0, 6), Some(6));
     }
 
     #[test]

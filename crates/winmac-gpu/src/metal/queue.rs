@@ -1193,9 +1193,13 @@ fn once_ended(owed: &mut Owed) -> Vec<super::texture::Staging> {
         FED_ANEW.fetch_add(anew as u64, Ordering::Relaxed);
     }
     let (once, mut gone): (Vec<_>, Vec<_>) = staging.into_iter().partition(|s| !s.kept().is_empty());
-    if !once.is_empty() {
+    if owed.lost || !once.is_empty() {
         let mut kept = ONCE.lock().unwrap_or_else(|e| e.into_inner());
-        gone.extend(kept.ended(owed.lost, owed.tries, once).into_iter().flatten());
+        if once.is_empty() {
+            kept.lost_empty();
+        } else {
+            gone.extend(kept.ended(owed.lost, owed.tries, once).into_iter().flatten());
+        }
         ONCE_WAITS.store(kept.waits(), Ordering::Release);
     }
     gone

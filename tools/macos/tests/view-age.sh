@@ -24,7 +24,8 @@ has '    meta.mark = mark;' < "$gpu/descriptor/metal.rs"
 [ "$(grep -c 'mark: meta.mark' "$gpu/descriptor/metal.rs")" = 1 ] || { echo "an entry is kept without its mark"; exit 1; }
 # The look waits for whoever is writing a slot, and asks the heaps and the entries still to be written.
 has '        || crate::metal::memory::BUILDING.settle(PATIENCE),' < "$gpu/descriptor/aging.rs"
-has '        |ids| super::named_views_by(ids, |read| above.aside(read)),' < "$gpu/descriptor/aging.rs"
+has '    let heaps = |ids: &[u64]| super::named_views_by(&[ids, &before].concat(), |read| above.aside(read));' < "$gpu/descriptor/aging.rs"
+has '        |ids| named.insert(heaps(ids)).clone(),' < "$gpu/descriptor/aging.rs"
 part '^fn named_views_by(' "$gpu/descriptor/metal.rs" | has 'LATE.lock()'
 # From that list an entry is on its way through the GPU before a slot names its view: it is asked for there, too, and put there under the list's lock.
 part '^fn named_views_by(' "$gpu/descriptor/metal.rs" | has 'ON_THE_WAY.lock()'
@@ -33,6 +34,9 @@ part '^pub(crate) fn take_late(' "$gpu/descriptor/metal.rs" | has 'Published(kep
 # Nobody waits for it: it asks whether a lane is free and never waits in one, and it is not put aside with a lock in its hands.
 part '^    fn settle_lanes(' "$gpu/metal/gate.rs" | has 'try_write()'
 has '    let above = pace.map(|_| Above::enter());' < "$gpu/descriptor/aging.rs"
+# What went is looked for once more before it is released.
+has '    let (fine, stay) = views.release(&named.unwrap_or_else(|| heaps(&[])));' < "$gpu/descriptor/aging.rs"
+has '                release(&fine);' < "$gpu/descriptor/aging.rs"
 # What goes waits until the GPU is through with what was submitted.
 has 'crate::metal::memory::bury_view(view)' < "$gpu/descriptor/aging.rs"
 echo "view-age: fine"

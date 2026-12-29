@@ -26,13 +26,15 @@ fn make<const MARKS: usize>(views: &Views<u64, MARKS>, wrap: u64, n: u64) -> u32
 const ERAS: u32 = 4;
 
 impl<const MARKS: usize> Views<u64, MARKS> {
-    /// A look for which nobody has to be waited for too long, and with nobody there to let in between.
+    /// A look for which nobody has to be waited for too long, and with nobody there to let in between: the handles of those that
+    /// went at it.
     fn looks(&self, eras: u32, settle: impl FnOnce(), named: impl FnOnce(&[u64]) -> HashSet<u64>) -> (Vec<u64>, Found) {
         let settle = || {
             settle();
             true
         };
-        self.look(eras, settle, named, || {}).expect("a look")
+        let found = self.look(eras, settle, named, || {}).expect("a look");
+        (std::mem::take(&mut *self.left.lock().unwrap()).into_iter().map(|one| one.handle).collect(), found)
     }
 }
 
@@ -158,6 +160,20 @@ fn what_was_kept_of_a_view_holds_it_and_does_not_find_the_next_one() {
     assert!(!views.again(mark) && views.again(next));
     views.wrap_gone(3);
     assert!(!views.again(mark) && !views.again(next) && views.again(0));
+}
+
+/// A name is used again as late as can be: what was kept under it must not find another view.
+#[test]
+fn the_place_that_was_free_for_longest_is_taken_first() {
+    let views = Views::<u64, 4>::new();
+    let place = |mark: u32| mark & 0x3ffff;
+    let marks = [1, 2, 3].map(|n| make(&views, n, n));
+    for wrap in [2, 3, 1] {
+        views.wrap_gone(wrap);
+    }
+    let next = [4, 5, 6].map(|n| make(&views, n, n));
+    assert_eq!(next.map(place), [1, 2, 0].map(|k: usize| place(marks[k])));
+    assert!(marks.iter().all(|&mark| !views.again(mark)));
 }
 
 /// Asked for from what was kept at the last moment, when the heaps have been looked at.
@@ -294,11 +310,61 @@ fn between_a_few_views_the_others_come_in() {
         wanted.borrow_mut().insert(one);
         before.set(now);
     };
-    let (gone, _) = views.look(ERAS, || true, none, pause).unwrap();
+    views.look(ERAS, || true, none, pause).unwrap();
+    let gone = views.left();
     let wanted = wanted.into_inner();
     assert!(wanted.len() as u64 > all / 100 && gone.len() as u64 == all - wanted.len() as u64, "{} pauses, {} gone", wanted.len(), gone.len());
-    assert!(gone.iter().all(|n| !wanted.contains(&(n - 1000))));
+    assert!(gone.iter().all(|n| !wanted.contains(n)));
     assert!(views.held() > Duration::ZERO && views.held() == Duration::ZERO, "told once");
+}
+
+/// What went is looked for once more at the next look, and only then released; one that an entry names all the same is not.
+#[test]
+fn what_went_is_looked_for_once_more() {
+    let views = Few::new();
+    let looks = |named: &[u64]| {
+        let asked = views.left();
+        views.look(1, || true, none, || {}).unwrap();
+        let (mut fine, stay) = views.release(&these(named)(&asked));
+        fine.sort_unstable();
+        (asked, fine, stay)
+    };
+    let marks = [7, 8, 9].map(|n| make(&views, 3, n));
+    assert_eq!((looks(&[]), views.counts()), ((vec![], vec![], 0), [3, 0, 0]), "noted");
+    assert_eq!((looks(&[]), views.counts()), ((vec![], vec![], 0), [3, 0, 3]), "gone, and not released");
+    assert!(marks.iter().all(|&mark| !views.again(mark)) && views.ask(3, &7).is_none());
+    // Another one goes at the look that releases these.
+    let mut left = views.left();
+    left.sort_unstable();
+    assert_eq!(left, [7, 8, 9]);
+    make(&views, 4, 10);
+    looks(&[7, 8, 9]);
+    let (_, fine, stay) = looks(&[8]);
+    assert_eq!((fine, stay), (vec![1007, 1009], 1), "a slot names what is gone");
+    assert_eq!(looks(&[8]).1, [1010]);
+    // It goes with its wrap, as the buffer under it does.
+    assert_eq!((views.left(), views.wrap_gone(4), views.wrap_gone(3), views.left()), (vec![8], vec![], vec![1008], vec![]));
+    assert_eq!(views.counts(), [4, 0, 4]);
+}
+
+/// A wrap goes between the look at which some of its views went and the next: they go with it, and are not handed out twice.
+#[test]
+fn what_went_goes_with_its_wrap() {
+    let views = Few::new();
+    for (wrap, n) in [(3, 1), (3, 2), (19, 3)] {
+        make(&views, wrap, n);
+    }
+    for _ in 0..2 {
+        views.look(1, || true, these(&[2]), || {}).unwrap();
+    }
+    let mut left = views.left();
+    left.sort_unstable();
+    assert_eq!(left, [1, 3]);
+    let mut gone = views.wrap_gone(3);
+    gone.sort_unstable();
+    assert_eq!((gone, views.wrap_gone(3)), (vec![1001, 1002], vec![]));
+    views.look(1, || true, none, || {}).unwrap();
+    assert_eq!((views.release(&HashSet::new()), views.left(), views.counts()), ((vec![1003], 0), vec![], [3, 1, 2]));
 }
 
 #[test]
@@ -350,6 +416,9 @@ fn the_line_says_what_stands_and_what_went() {
          the longest 7.3 ms with no lock held for more than 0.04; at the last one 5000 had not been asked for in a while, 3000 of them still shown by a \
          heap slot, 1200 to be looked for once more"
     );
+    looks.given_up = 3;
+    let line = looks.line(true, [90_000, 10_000, 50_000], [80_000, 9_000, 42_000], Duration::from_micros(41));
+    assert!(line.contains("; 2 looks and 3 given up, the longest 7.3 ms"), "{line}");
     let line = Looks::default().line(false, [90_000, 10_000, 0], [80_000, 9_000, 0], Duration::ZERO);
     assert_eq!(line, "metal buffer views: 80000 stand; since the last line 10000 made, 1000 gone with their memory, none let go (WINMAC_METAL_VIEW_AGE)");
 }

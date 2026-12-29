@@ -53,7 +53,7 @@ pub(super) fn begin() {
 fn run() {
     crate::thread_class::enter(crate::thread_class::Group::Reaper);
     // (The first view is made: the bridge has said what it does.)
-    let pace = Pace::asked(std::env::var("WINMAC_METAL_VIEW_AGE").ok().as_deref()).filter(|_| {
+    let mut pace = Pace::asked(std::env::var("WINMAC_METAL_VIEW_AGE").ok().as_deref()).filter(|_| {
         let fine = RELEASES_ALONE.load(Ordering::Relaxed);
         if !fine {
             tracing::warn!("WINMAC_METAL_VIEW_AGE: this bridge is older than winmac.exe, every typed buffer view stays until its buffer goes");
@@ -72,11 +72,21 @@ fn run() {
     loop {
         std::thread::sleep(TICK);
         let (now, frame, made) = (Instant::now(), crate::frame::current(), TYPED.counts()[0]);
-        if let Some((pace, above)) = pace.zip(above.as_ref()).filter(|(p, _)| p.over(now - era.0, frame.saturating_sub(era.1), made - era.2)) {
+        let due = pace.zip(above.as_ref()).filter(|(p, _)| p.over(now - era.0, frame.saturating_sub(era.1), made - era.2));
+        if let Some((asked, above)) = due {
             era = (now, frame, made);
-            if let Some((gone, found)) = look(pace.eras, above) {
+            if let Some((fine, stay, found)) = look(&TYPED, asked.eras, above) {
                 looks.add(now.elapsed(), found);
-                release(&gone);
+                release(&fine);
+                if stay != 0 {
+                    tracing::warn!(
+                        "WINMAC_METAL_VIEW_AGE: {stay} buffer views that went are named by a heap slot all the same. They stay, and from now on \
+                         so does every other: something writes slots in a way that is not known here"
+                    );
+                    pace = None;
+                }
+            } else {
+                looks.given_up += 1;
             }
         }
         if said.elapsed() >= LINE {
@@ -87,15 +97,21 @@ fn run() {
     }
 }
 
-/// One look at the views. The thread is `above` the title's while it may hold a lock they wait for, and beside them while it
-/// reads the heaps.
-fn look(eras: u32, above: &Above) -> Option<(Vec<Handle>, Found)> {
-    TYPED.look(
+/// One look at the views: those to release now, which went at the look before and have been looked for once more, and how many of
+/// these an entry names all the same. The thread is `above` the title's while it may hold a lock they wait for, and beside them
+/// while it reads the heaps.
+fn look<const MARKS: usize>(views: &Views<Key, MARKS>, eras: u32, above: &Above) -> Option<(Vec<Handle>, usize, Found)> {
+    let before = views.left();
+    let heaps = |ids: &[u64]| super::named_views_by(&[ids, &before].concat(), |read| above.aside(read));
+    let mut named = None;
+    let found = views.look(
         eras,
         || crate::metal::memory::BUILDING.settle(PATIENCE),
-        |ids| super::named_views_by(ids, |read| above.aside(read)),
+        |ids| named.insert(heaps(ids)).clone(),
         || std::thread::sleep(Duration::from_millis(1)),
-    )
+    )?;
+    let (fine, stay) = views.release(&named.unwrap_or_else(|| heaps(&[])));
+    Some((fine, stay, found))
 }
 
 /// Gives the views up for release once the GPU has run what is submitted by now, a few each frame.
@@ -221,6 +237,32 @@ mod tests {
         LATE.lock().unwrap().retain(|late| late.0 != HEAP);
         assert_eq!(named, HashSet::from([id]));
         assert!(named_views(&[id, other]).is_empty());
+    }
+
+    /// A view that went is released one look later, when the heaps have been read once more. If an entry names it by then,
+    /// written by somebody who did not ask for it, it is not.
+    #[test]
+    fn a_view_that_went_and_is_named_all_the_same_is_not_released() {
+        static VIEWS: Views<Key, 64> = Views::new();
+        const HEAP: usize = 0x20;
+        let ids = [0x7777_0000_1111u64, 0x7777_0000_2222];
+        for (n, id) in ids.into_iter().enumerate() {
+            VIEWS.ask_or_make(9, (1, n as u64 * 256, 16, 53), || Some((id + 1, id))).unwrap();
+        }
+        // (In a thread of its own: it stays above the others.)
+        std::thread::spawn(move || {
+            let above = Above::enter();
+            let looked = || look(&VIEWS, 1, &above).map(|(fine, stay, found)| (fine, stay, found.old, found.waiting)).expect("a look");
+            assert_eq!(looked(), (vec![], 0, 2, 2), "noted");
+            assert_eq!(looked(), (vec![], 0, 2, 0), "gone, and not yet released");
+            LATE.lock().unwrap().push((HEAP, 3, Entry { gpu: 1, view: ids[1], metadata: 1 }, None));
+            let last = looked();
+            LATE.lock().unwrap().retain(|late| late.0 != HEAP);
+            assert_eq!(last, (vec![ids[0] + 1], 1, 0, 0));
+        })
+        .join()
+        .unwrap();
+        assert_eq!((VIEWS.wrap_gone(9), VIEWS.counts()), (vec![ids[1] + 1], [2, 0, 2]));
     }
 
     /// Taken from that list to be recorded for the GPU, it goes on naming its view, however often it is recorded, until the

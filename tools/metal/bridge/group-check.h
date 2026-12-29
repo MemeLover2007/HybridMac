@@ -14,6 +14,9 @@
 //                         that was so for a single program out of all, the one that an M3 and M4 wait ahead of. The other Macs have two or three such calls a picture. None of 9,305 numbers of 17 orders
 //                         in the logs of players was garbage, but those were read once the orders had gone wrong, so they say nothing about the time before an order.
 //
+//                         GK_PARTS calls a picture at most take that way; the most ever counted of that program were eleven. For parting some 120 passes a picture is the suspect above, and this must
+//                         never come near it. If there were more, the rest would go as it did before anybody looked, and the log says how many.
+//
 // So only garbage behind a wait is a find. The log has lines with [winmac-garbage] for that alone. Garbage ahead of a submission is said once for each program.
 //
 // If the wait ran into its limit, or a place cannot be read, nobody on the processor knows the number: that call takes the way of value 0 as well.
@@ -23,7 +26,8 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <sys/uio.h>
-enum { GK_MOST = 1024, GK_CALLS = 1 << 16, GK_LAST = 16, GK_LINES = 24, GK_NAMED = 8 };        // GK_MOST: no more than writev() takes at once
+enum { GK_MOST = 1024, GK_CALLS = 1 << 16, GK_LAST = 16, GK_LINES = 24, GK_NAMED = 8, GK_PARTS = 16 };        // GK_MOST: no more than writev() takes at once
+#define GK_AGAIN 50000000ull                                                         // ns after which GK_PARTS begins anew without another picture, as while the title loads
 _Static_assert(12 * GK_MOST <= 16384, "a pipe holds all that is read at once");
 enum { GK_AS_IT_IS, GK_KNOWN, GK_NOTHING, GK_LOOK };                                 // what becomes of a call: the GPU reads the number; it is this one; nothing runs; the GPU has to look at it first
 struct gk_place { const uint8_t *here; u64 program, call; uint32_t widest; int waits; };                   // waits: the processor will wait right ahead of it
@@ -40,7 +44,9 @@ static struct {                                                                 
     uint32_t befores;
     struct { const uint8_t *here; u64 program, picture; uint32_t g[3]; } last[GK_LAST];          // the numbers that were looked at last behind a wait
     u64 lasts;
-    u64 since, bild, n_waited, n_ahead, ns, bad_waited, bad_ahead, late, unread;     // of this minute
+    u64 parts_of, parts_at;                                                          // the picture that `parts` is of, and when it began
+    int parts, parts_most;                                                           // how many of its calls the GPU looks at because of what stood there ahead of a submission; the most of this minute
+    u64 since, bild, n_waited, n_ahead, ns, bad_waited, bad_ahead, late, unread, over;       // of this minute
     int lines;                                                                       // finds behind a wait that the log has told, GK_LINES at most, with up to nine lines each
     u64 named[GK_NAMED];                                                             // the programs of which it has told what stood there ahead of a submission
     int nameds;
@@ -116,10 +122,10 @@ static void gk_read(void)
             continue;
         }
         if (seen && !gc_garbage(g, p.widest)) continue;
+        if (seen) { gk.bad_ahead++; gk_name(p.program, g); } else gk.unread++;
+        if (gk.parts == GK_PARTS) { gk.over++; continue; }
+        if (++gk.parts > gk.parts_most) gk.parts_most = gk.parts;
         gk_let_look(p.call);
-        if (!seen) { gk.unread++; continue; }
-        gk.bad_ahead++;
-        gk_name(p.program, g);
     }
     gk.n = 0;
 }
@@ -129,6 +135,12 @@ static void gk_begin(void)
     gk.waited = gk.will_wait = ~0ull;
     gk.n = gk.befores = 0;
     if (gk.any) { memset(gk.look, 0, sizeof gk.look); gk.any = 0; }
+    if (gk_on() < 2) return;
+    const u64 picture = gk_picture(), now = now_ns();
+    if (picture == gk.parts_of && now - gk.parts_at <= GK_AGAIN) return;
+    gk.parts_of = picture;
+    gk.parts_at = now;
+    gk.parts = 0;
 }
 // While the stream is looked through before anything is made of it: a K_INDIRECT at `at` with the operands `o`, the one with the number `call` ...
 static inline void gk_see(u64 at, const u64 *o, u64 call)
@@ -155,13 +167,16 @@ static void gk_look(void)
     if (now - gk.since < 60000000000ull) return;
     const u64 pictures = gk_picture() - gk.bild;
     if (gk.n_ahead + gk.n_waited)
-        fprintf(stderr, "winmac_metal: WINMAC_M4_GROUP_CHECK (%.0f s): the processor looked at %.0f numbers of groups a picture ahead of the GPU, in %.3f ms a picture, and at %llu behind a wait. Garbage: %llu "
-                "ahead of a submission, so the GPU looked first, and %llu behind a wait, which ran nothing. %llu waits ran into their limit, %llu places could not be read: there the GPU looked first too\n",
+        fprintf(stderr, "winmac_metal: WINMAC_M4_GROUP_CHECK (%.0f s): the processor looked at %.0f numbers of groups a picture ahead of the GPU, in %.3f ms a picture, and at %llu behind a wait. Behind a wait "
+                "%llu were garbage, which ran nothing. Ahead of the GPU %.1f a picture were, which can be old data, and %llu in all could not be read: there the GPU looked first, %d times a picture at most, "
+                "and behind the %llu waits that ran into their limit. %llu more went as they stood there, for %d a picture are the limit\n",
                 (now - gk.since) / 1e9, pictures ? (double)gk.n_ahead / (double)pictures : 0.0, pictures ? gk.ns / 1e6 / (double)pictures : 0.0, (unsigned long long)gk.n_waited,
-                (unsigned long long)gk.bad_ahead, (unsigned long long)gk.bad_waited, (unsigned long long)gk.late, (unsigned long long)gk.unread);
+                (unsigned long long)gk.bad_waited, pictures ? (double)gk.bad_ahead / (double)pictures : 0.0, (unsigned long long)gk.unread, gk.parts_most, (unsigned long long)gk.late,
+                (unsigned long long)gk.over, GK_PARTS);
     gk.since = now;
     gk.bild = gk_picture();
-    gk.n_waited = gk.n_ahead = gk.ns = gk.bad_waited = gk.bad_ahead = gk.late = gk.unread = 0;
+    gk.n_waited = gk.n_ahead = gk.ns = gk.bad_waited = gk.bad_ahead = gk.late = gk.unread = gk.over = 0;
+    gk.parts_most = 0;
 }
 // The processor has waited for the GPU, and `next` is the place in the stream right behind that. through: 0 if the limit came first. order: what it waited for.
 static void gk_waited(u64 next, int through, int order)

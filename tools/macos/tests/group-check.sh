@@ -270,6 +270,7 @@ OBJC
 static void add(u64 kind, u64 len) { assert(words + len < sizeof w / sizeof *w); memset(w + words, 0, len * sizeof *w); w[words] = len << 16 | kind; words += len; }
 static void anew(void)                                              // an empty submission, and the GPU has nothing left
 {
+    clock_is += GK_AGAIN + 1;                                       // long enough after the last one
     words = 0; works = over = 0; endless = looked = parted = told_n = given_n = hd_n = 0; said[0] = 0; through_is = 1; lost = 0; resident = 1;
     memset(ran, 0, sizeof ran);
 }
@@ -379,6 +380,18 @@ int main(void)
         // The next submission does not remember it.
         anew(); number(7, 5, 1, 1); number(8, 5, 1, 1); told(2, 7); told(3, 8); go();
         IS(ran[2] + ran[3], 10); IS(told_n, 2); IS(looked + parted, 0);
+        // No more than GK_PARTS calls a picture have their number looked at on the GPU because of what stood there, for each of them parts a pass. More of them run as they did before anybody looked, but for
+        // the ones behind a wait. The next picture begins anew, and so does a while without one.
+        if (on == 2) {
+            anew(); for (int i = 0; i < 40; i++) { number(i, G); told(2, i); barrier(); } go();
+            IS(looked, GK_PARTS); IS(parted, GK_PARTS); IS(endless, 40 - GK_PARTS);
+            anew(); clock_is -= GK_AGAIN + 1; number(7, G); told(2, 7); go(); IS(looked, 0); IS(endless, 1);
+            anew(); clock_is -= GK_AGAIN + 1; writer(1, 7, G); waits(1); told(2, 7); go(); IS(looked, 0); IS(endless, 0);
+            anew(); clock_is -= GK_AGAIN + 1; tm_bild++; number(7, G); told(2, 7); go(); IS(looked, 1); IS(endless, 0); tm_bild--;
+            anew(); for (int i = 0; i < 40; i++) { told_in(2, 2, 12 * (u64)i); barrier(); } gone_is[0] = gone_is[1] = gone_is[2] = 0xffffffff; go();
+            IS(looked, GK_PARTS); IS(endless, 40 - GK_PARTS);
+            anew(); number(7, G); told(2, 7); go(); IS(looked, 1); IS(endless, 0);
+        }
         // What this does not see: a number that is fine when the submission begins, and a program makes garbage of it where nobody waits.
         anew(); number(7, 5, 1, 1); writer(1, 7, G); barrier(); told(2, 7); go();
         IS(endless, 1);

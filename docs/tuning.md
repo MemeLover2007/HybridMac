@@ -478,6 +478,8 @@ second or third direction. The most that was ever seen without garbage is 67,440
 - **All others, before each piece of work is made**, on every Mac. What stands there then is from earlier, and the chip may still write the real number. So if it is garbage, only that one call is looked at on the
   chip first, as `0` above does it: what is too much in one direction is cut to 65,535, and more than 1,048,576 together runs nothing. Garbage at this time is nothing special: where the game takes other memory
   for a number with every frame, something else has left old data there. On an M1, M2, M5 or M6, which do not wait, that is to be expected for the program above, two or three times a frame.
+  Each of these calls parts the pass, and some 120 parted passes a frame are under suspicion themselves (above). So 16 of them a frame are the limit. Should there ever be more, the rest goes as it did
+  before there was a check, and the log says how many.
 
 What it cannot see: a number that is fine before the work is made and that the chip itself turns into garbage, where the processor does not wait. That would still be endless.
 

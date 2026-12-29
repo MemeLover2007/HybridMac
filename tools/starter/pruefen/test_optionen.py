@@ -1875,6 +1875,18 @@ class Werkstatt(unittest.TestCase):
             e = u.bauen(dict(o.STANDARD, raytracing='off', fsr4='off'), mac(name))[0]
             self.assertTrue(e.get('WINMAC_HAIR_ATOMIC64', '0') == '0' or familie >= ab, name)
 
+    def test_wie_viele_ihre_grenzpruefung_behalten(self):
+        """Auf einem M5 wandeln wir Shader ohne Grenzpruefung um, bis auf die Programme in keep_bounds.rs. Wie viele es sind, steht an vier Stellen, in Ziffern oder in Worten. Wer
+        die Liste aendert, vergisst sie leicht"""
+        lesen = lambda p: ' '.join((HIER.parents[2]/p).read_text(encoding='utf-8').split())
+        zahl, marken = re.search(r'const KNOWN: \[u32; (\d+)\] = \[(.*?)\];', lesen('crates/winmac-gpu/src/pipeline/keep_bounds.rs')).groups()
+        n, marken = int(zahl), re.findall(r'\b0x[0-9a-f]{4}_[0-9a-f]{4}\b', marken)
+        self.assertEqual((len(marken), len(set(marken))), (n, n))
+        wort = '-'.join(x for x in ('twenty thirty forty fifty'.split()[n//10-2], ' one two three four five six seven eight nine'.split(' ')[n % 10]) if x)
+        for datei, satz in (('NOTICE', wort+' programs keep their bounds checks'), ('docs/asset-policy.md', wort+' programs from the rest, as they keep their bounds checks'),
+                            ('docs/macos.md', 'Unset: the %d known ones' % n), ('docs/tuning.md', '%d programs keep their bounds checks' % n)):
+            self.assertIn(satz, lesen(datei), datei)
+
     def test_haar_der_reihe_nach(self):
         """M1 und M2 zeichnen Haar der Reihe nach statt mit Schloessern. Ab M3 steht der Schalter gar nicht da, dort bleibt alles, wie es war. "locks" nimmt auf jedem Mac beides zurueck,
         und "atomic64" laesst auf einem M2 die Reihenfolge stehen: Geht der Befehl dort nicht, zeichnet unser Programm weiter der Reihe nach (hair_order.rs)"""

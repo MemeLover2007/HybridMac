@@ -24,7 +24,7 @@ from unittest import mock
 HIER = Path(__file__).resolve().parent
 sys.path[:0] = [str(HIER), str(HIER.parent)]
 from bausteine import GERAET, STARTER, mac_bauen, spiel_bauen          # noqa: E402
-from kern import bericht, haengt, langsam, lauf, menue, mitrechner, monitor, nachher, nebenbei, optionen as o, privat, protokoll, rohlog, schirme, tonausgabe, umgebung, verloren, zeittafel      # noqa: E402
+from kern import bericht, haengt, langsam, lauf, menue, mitrechner, monitor, nachher, nebenbei, optionen as o, privat, protokoll, rohlog, schirme, speicher, tonausgabe, umgebung, verloren, zeittafel      # noqa: E402
 from kern.orte import Orte                                     # noqa: E402
 
 AUSWERTER = HIER.parents[1]/'logs/analyze.py'
@@ -890,6 +890,40 @@ class Teilen(MitLauf):
         self.assertEqual(x.mal, [])
         x.zeile(self.LANGSAM.encode().split(b'\n')[0])
         self.assertEqual(langsam.zeilen(x.mal)[0], 'the pictures suddenly took the graphics chip 240 ms instead of 30 ms, and it was not over when the log ended')
+
+    def test_wessen_speicher_immer_mehr_wird(self):
+        """Manche Sitzung brauchte mit jeder Minute mehr, und kein Protokoll sagte, wer. Zusammenfassung und Meldung nennen, was seit der vierten Minute am meisten zunahm"""
+        def zeilen(minuten, je, posten=True):
+            for m in minuten:
+                eigen, ziele = 1000+je*m, 600+5*m
+                yield from ('2026-12-24T10:%02d:30.000000Z  INFO x: weiter' % m, 'winmac_metal: memory at periodic: device 7.5 GiB allocated of 11.8 GiB working set; residency set 7.4 GiB in 900 allocations',
+                            'winmac_metal: by kind: wraps 5.24 GiB, buffers 0.50 GiB, textures 0.10 GiB, tex heaps 9 (1.00 GiB, 0.90 used), rt heaps 3 (%.4f GiB, 0.18 used), buf heaps 4 (1.50 GiB, 1.12 used), '
+                            'as heaps 2 (0.50 GiB, 0.40 used)' % (ziele/1024),
+                            'winmac_metal: task: footprint %d MiB (most 16000), of it graphics %d (pressed 0); resident 2635, internal 1331, external 1304, pressed 0; device 7680 MiB' % (8000+eigen+ziele, 4000+ziele))
+                if posten:
+                    yield ('winmac_metal: memory posts, minute %d: footprint %d MiB: graphics %d, title 2500, low 100, our heap %d, native heap 700, translator 300, stacks 40, high 60, other 90 (name 33: 60), rest %d; '
+                           'of these pressed 9999; 41000 regions in 310 ms' % (m, 8000+eigen+ziele, 4000+ziele, eigen, 210-m))
+
+        def fahrt(n, *worte):
+            run = self.lauf(bilder=3000, stufe='low', name='20261224-100000-00001%d_Hybrid_1' % n)
+            p = run/'Spiel.log'
+            p.write_text('\n'.join(['2026-12-24T10:00:00.000000Z  INFO x: los', *zeilen(*worte)])+'\n'+p.read_text())
+            r = bericht.teilen(Path(protokoll.packen(run, self.orte)['path']), self.orte)
+            return protokoll.lesen(Path(r['log']['path']))[0]['memory'], r
+        k, r = fahrt(0, range(50), 20)
+        satz = 'grew from 9.5 to 10.5 GB in 45 minutes (24 MB a minute), the most by HybridMac\'s own data: +860 MB, pictures the game draws into: +215 MB\n'
+        self.assertRegex(r['text'], r'\nMemory  .*\n           it '+re.escape(satz))
+        self.assertIn('Memory of the game '+satz, r['log']['summary'])
+        self.assertEqual((k['device_GB'], [(t['what'], t['to_MB']-t['from_MB']) for t in k['growth']['parts']][:2], k['growth']['parts'][-1]['what']), (7.5, [('our heap', 860), ('targets', 215)], 'rest'))
+        k, r = fahrt(1, range(50), 20, False)       # ohne die Zeile je Minute: nur, dass es nicht die Karte ist
+        self.assertIn('the most by all but the graphics: +860 MB, pictures', r['text'])
+        self.assertEqual(fahrt(2, range(12), 100)[0]['growth'], {})     # zu kurz
+        kopf = (HIER.parents[2]/'tools/metal/bridge/memory-posts.h').read_text(encoding='utf-8')     # aendert die Bruecke ihre Zeile, faende das Log sie nicht mehr
+        self.assertIn(speicher.POSTEN.decode()+'%u: footprint', kopf)
+        self.assertEqual(set(re.findall(r'"([^"]+)"', re.search(r'mp_names\[MP_KINDS\] = \{(.*?)\}', kopf)[1]))-set(speicher.NAMEN), set())
+        self.assertIn('"'+speicher.ZIELE.decode(), (HIER.parents[2]/'crates/winmac-gpu/src/metal/targets.rs').read_text(encoding='utf-8'))
+        k, r = fahrt(3, range(50), 0)               # nur 215 MB mehr
+        self.assertEqual((k['growth']['minutes'], 'it grew' in r['text'], speicher.text(None), speicher.text({})), (45, False, '', ''))
 
     def test_tonausgabe_und_pausen(self):
         """Spieler hoerten nach dem Pausenmenue den Ton neben dem Bild. Wann das Spiel seine Tonausgabe schloss und warum, und was nach jeder Pause fehlte, steht unter einer Ueberschrift"""

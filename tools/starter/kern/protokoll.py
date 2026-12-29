@@ -19,7 +19,7 @@ import zipfile
 from bisect import bisect_right
 from pathlib import Path
 
-from . import bericht, langsam, menue, mitrechner, optionen as o, original, privat, profile, quelle, rohlog, schirme, tonausgabe, umgebung, verloren, wache, zeittafel
+from . import bericht, langsam, menue, mitrechner, optionen as o, original, privat, profile, quelle, rohlog, schirme, speicher, tonausgabe, umgebung, verloren, wache, zeittafel
 from .kopie import SYSENV, muss
 from .nachher import FARBE
 from .orte import dieses_update, nummer
@@ -52,8 +52,9 @@ ZWISCHEN = b'winmac_metal: frame generation (5 s): '
 WARTETE = re.compile(rb'; planned: \d+ of (\d+),.*, which waited for the window (\d+) times(?:; (\d+) real ones alone)?')
 TON = re.compile(rb'audio watch: [\d.]+ s; mixer [\d.]+ blocks/s, (\d+) missing, longest gap ([\d.]+)')
 # Diese Zeilen bleiben auch aus der Mitte einer langen Sitzung: Pausen und die halbe Minute danach (sound_picture.rs), verlorene Auftraege, Bildschirme und Fenster (Bruecke), Wechsel im Menue,
-# und woran es lag, dass die Bilder auf einmal langsam waren
-BLEIBT, BLEIBT_HOECHSTENS = (b'sound and picture: ', b'[winmac-hang]', b'[winmac-m4-slow-cb]', b'[slow-cb', b'[winmac-screen]', menue.ANFANG, langsam.ANFANG, b'winmac_ton strom=', b' ENDE\n'), 4*2**20
+# woran es lag, dass die Bilder auf einmal langsam waren, und einmal je Minute, wem der Speicher gehoert
+BLEIBT, BLEIBT_HOECHSTENS = (b'sound and picture: ', b'[winmac-hang]', b'[winmac-m4-slow-cb]', b'[slow-cb', b'[winmac-screen]', menue.ANFANG, langsam.ANFANG, b'winmac_ton strom=', b' ENDE\n',
+                              speicher.POSTEN, speicher.ZIELE), 4*2**20
 
 # Die Tabelle, mit der die Bruecke mehrere Arten vergleicht, Strahlen zu verfolgen (tools/metal/bridge/ray-start.h, tr_table)
 VERGLEICH = re.compile(rb'\[winmac-trial\] (?:table \d+ \(([^)]*)\):|(table \d+ ends)|  ([a-z0-9+]+): dropouts (\d+) \((\d+) without an error\) in (\d+\.\d+) s and (\d+) pictures; '
@@ -198,7 +199,7 @@ def protokoll_lesen(quelle, ziel, sauber, grenze):
     still = collections.defaultdict(list)       # und jedes Mal: wann es zu Ende war, und wie lange
     neu, uebersetzt, geraet, fuenfer, fehlt = 0, [], 0., [], 0.       # uebersetzt: wann jeder Shader fertig war, der nicht aus dem Speicher kam
     karte, schirm, umgestellt, traege, erste, zuletzt = verloren.Verloren(), schirme.Schirme(), menue.Menue(), langsam.Langsam(), None, b''       # die Zeilen der Bruecke und des Menues haben keine Uhrzeit: Es gilt die der letzten Zeile unseres Programms davor
-    klang = tonausgabe.Tonausgabe()
+    klang, wuchs = tonausgabe.Tonausgabe(), speicher.Speicher()
     text, laenge, schwanz, mitte, gross, ausgelassen, ab = [], 0, collections.deque(), [], 0, 0, None
     with quelle.open('rb') as h, ziel.open('w', encoding='utf-8') as aus:
         def seit(z):            # s seit der ersten Zeile mit einer Uhrzeit
@@ -260,6 +261,9 @@ def protokoll_lesen(quelle, ziel, sauber, grenze):
             elif b'memory at periodic' in z:
                 m = GERAET.search(z)
                 geraet = max(geraet, float(m[1])) if m else geraet
+            elif z.startswith(speicher.ANFANG):
+                s = seit(zuletzt)
+                wuchs.zeile(z, None if s is None else int(s/60))
             elif b'audio watch:' in z:
                 m = TON.search(FARBE.sub(b'', z))
                 if m and len(a.bilder) > wache.GELADEN:
@@ -307,7 +311,7 @@ def protokoll_lesen(quelle, ziel, sauber, grenze):
     hitch = {b: (ms, gpu, ursache(ms, gpu, hoch, neu, im_bild(ms, bis), hielt_auf(b, ms, bis)), neu) for b, (ms, gpu, hoch, neu, bis) in hitch.items()}
     return dict(bilder=a.schluss(), letzte=list(a.letzte), hitch=hitch, gewartet=gewartet, meldungen=meldungen, ton=ton, geraet_GB=geraet, fuenfer=fuenfer, luecken=a.luecken, fenster=a.fenster, fehlt_MB=fehlt,
                 fehler=a.fehler, gruende=a.gruende, schneller_ab=ab, zeiten=zeiten, vergleich=vergleich.letzte, verloren=karte.ergebnis(),
-                schirme=schirm.ergebnis(uhr(zuletzt)), menue=umgestellt.wechsel[-40:], langsam=traege.mal, klang=klang.ergebnis(),
+                schirme=schirm.ergebnis(uhr(zuletzt)), menue=umgestellt.wechsel[-40:], langsam=traege.mal, klang=klang.ergebnis(), speicher=wuchs.ergebnis(),
                 shader=dict(translated=len(uebersetzt), minute=minuten[0][0], most=minuten[0][1]) if minuten else dict(translated=0))
 
 
@@ -500,7 +504,7 @@ def zusammenfassung(run, orte, d, notiz):
         if wahl['log'] == 'on' and wahl['log_level'] != 'low' else {},
         suddenly_slow=d.get('langsam') or [] if wahl['log'] == 'on' else [], shaders=d.get('shader') or {} if wahl['log'] == 'on' else {}, audio=d['ton'] if wahl['log'] == 'on' and wahl['log_level'] != 'low' else {},
         sound=d.get('klang') or {} if wahl['log'] == 'on' else {},
-        memory=dict(peak_GB=gross('peak_B'), swap_GB=gross('swap_B'), device_GB=d['geraet_GB'],
+        memory=dict(peak_GB=gross('peak_B'), swap_GB=gross('swap_B'), device_GB=d['geraet_GB'], growth=d.get('speicher') or {} if wahl['log'] == 'on' else {},
                     seconds_under_pressure=sum(z['pressure'] not in ('1', '-1') for z in ram)),
         thermal_max=max((int(z['thermal']) for z in ram), default=0), power=dict(start=start.get('strom') or {}, end=end.get('strom') or {}),
         other_programs=ohne_namen(start.get('fremdlast')), chip_shared=mitrechner.ergebnis(tafel(run/'karte.tsv'), start.get('monotonic_ns') or 0),
@@ -633,6 +637,7 @@ def als_text(s):
             k['peak_GB'], k['device_GB'], k['swap_GB'], k['seconds_under_pressure']), 'Heat level of macOS: %d at most (0 = normal)' % s['thermal_max']]
     else:
         z.append('Memory: graphics chip up to %.1f GB. %s' % (k['device_GB'], bericht.nicht_gemessen(s)))
+    z += ['Memory of the game '+t for t in [speicher.text(k.get('growth'))] if t]
     z += ['Power: '+t for t in [bericht.strom_text(s)] if t]
     if s.get('chip_shared'):
         z.append('Others on the graphics chip: '+(mitrechner.text(s['chip_shared']) or 'nobody with more than %d %% of its time' % mitrechner.AB))

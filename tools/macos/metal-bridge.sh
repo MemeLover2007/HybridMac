@@ -22767,6 +22767,34 @@ static NTSTATUS set_thread_qos(void *p)
     return 0;
 }
 
+// WINMAC_METAL_MEMSPLIT: whose the process's memory is, once a minute (memory-posts.h), or less often where the walk would cost more than half
+// a percent of one core. From a thread of its own: nothing waits for it.
+#include "memory-posts.h"
+static void mp_tick(void)
+{
+    static _Atomic u64 began, next;
+    static _Atomic int walking;
+    const u64 now = now_ns();
+    u64 none = 0;
+    atomic_compare_exchange_strong(&began, &none, now);
+    if (now < atomic_load(&next) || atomic_exchange(&walking, 1)) return;
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{ WM_X86_ORDER
+        struct mp_sum sum;
+        const u64 from = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID);
+        const int walked = mp_walk(&sum, 500);
+        const u64 took = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) - from;
+        task_vm_info_data_t vm;
+        mach_msg_type_number_t n = TASK_VM_INFO_COUNT;
+        if (walked && task_info(mach_task_self(), TASK_VM_INFO, (task_info_t)&vm, &n) == KERN_SUCCESS) {
+            char line[640];
+            mp_line(line, sizeof line, &sum, vm.phys_footprint, vm.ledger_tag_graphics_footprint, (unsigned)((now - atomic_load(&began)) / 60000000000ull), took / 1e6);
+            fprintf(stderr, "%s\n", line);
+        }
+        atomic_store(&next, now + (took * 200 > 60000000000ull ? took * 200 : 60000000000ull));
+        atomic_store(&walking, 0);
+    });
+}
+
 // WINMAC_METAL_MEMSPLIT: the two lines of say_memory for what its kinds leave out (`m4_ring_look`), and what the kernel charges this process
 // with: `graphics` is what lies in Metal's own memory; wrapped title memory is not in it.
 static void m4_say_memsplit(void)
@@ -22792,6 +22820,7 @@ static void m4_say_memsplit(void)
         fprintf(stderr, "winmac_metal: task: footprint %.0f MiB (most %.0f), of it graphics %.0f (pressed %.0f); resident %.0f, internal %.0f, external %.0f, pressed %.0f; device %.0f MiB\n",
                 vm.phys_footprint / M, vm.ledger_phys_footprint_peak / M, vm.ledger_tag_graphics_footprint / M, vm.ledger_tag_graphics_footprint_compressed / M,
                 vm.resident_size / M, vm.internal / M, vm.external / M, vm.compressed / M, device.currentAllocatedSize / M);
+    mp_tick();
 }
 
 // 22: Metal acceleration structures (WINMAC_METAL_RT, crates/winmac-gpu/src/metal/rt.rs). Original Mac work.

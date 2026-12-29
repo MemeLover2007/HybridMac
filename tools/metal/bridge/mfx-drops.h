@@ -5,7 +5,8 @@
 // of five points is fetched from where the drop was, far away, and shows whatever was there. FSR 4 does not do that. So the scaler gets a depth picture
 // of its own, in which something that thin and that fast is as far away as what is behind it: the drop still says where it was itself, but nobody else
 // listens to it. The title's own depth is never written, and nothing but the scaler gets this one. A drop goes the way it is long, as every streak does.
-// A post, a wire or a fence one drives past goes across itself, however thin and fast it is, and is left alone: it stays as sharp as it was.
+// A post or a fence one drives past goes across itself, however thin and fast it is, and is left alone: it stays as sharp as it was. A wire or a handrail
+// along the road goes along itself and is taken for a drop. It looks the same all along, so that should not show, but nobody has compared it in a drive yet.
 
 // What decides, written once: these lines are part of the kernels below, and tools/macos/tests/mfx-drops.sh runs them on the processor.
 // The names of functions stand in brackets for the reason in cloud-motion.h.

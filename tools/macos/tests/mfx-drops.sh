@@ -116,6 +116,11 @@ int main()
     s.fill(0.006f, 0, 0);
     s.put(20, 20, 0.03f, NAN, NAN); s.put(40, 20, 0.03f, 65504, 65504); s.put(60, 20, 0.03f, -INFINITY, 0);
     s.run(8, 0.0025f);
+    // A wire along the road one drives on goes along itself, and that is taken for a drop: it gets the depth of what is behind it, and nothing beside it gets another one.
+    s.fill(0.006f, -20, 1);
+    for (uint x = 0; x < W; x++) s.put(x, 25, 0.04f, -90, 3);
+    s.rule = [](Scene &s, uint x, uint y) { must(s.laid.at(x, y).x == 0.006f); };
+    s.run(8, 0.0025f);
     // Rain while the world runs past: the drops move against the street, not against the screen.
     s.fill(0.006f, -60, 4);
     for (uint y = 10; y < 24; y++) s.put(30, y, 0.035f, -52, -70);

@@ -35,6 +35,9 @@ const AIM_UPRIGHT: f64 = 0.39;
 /// With a weapon the picture is this much nearer at least. Without one the title comes a little nearer too (0.91) and
 /// turns as ever; with a pistol it is 0.77.
 const WITH_A_WEAPON: f64 = 0.85;
+/// Through a scope it is far nearer, and I did not measure how fast the title turns there. If it goes slower by itself, a mouse
+/// that did so as well would hardly move at all. So from here on it gets no slower, and is about as quick as it was before.
+const NEAREST: f64 = 0.5;
 
 /// What the stick moves, as measured.
 #[cfg(any(windows, test))]
@@ -99,7 +102,8 @@ pub(super) fn on() -> bool {
 pub(super) struct At {
     /// Aims: the left trigger is held, by whatever, and the player neither sits at the wheel, where it is the brake, nor flies.
     pub(super) aims: bool,
-    /// How much of the picture's width is left as the title's camera comes nearer for that: 1 is all of it.
+    /// How much of the picture's width is left as the title's camera comes nearer for that: 1 is all of it, and half of it
+    /// ([`NEAREST`]) is the least that counts.
     pub(super) near: f64,
     /// Has the title's map open, where the mouse is not the camera (`WINMAC_MAP_MOUSE`).
     pub(super) map: bool,
@@ -158,7 +162,7 @@ impl Eye {
         }
         self.rest = Some(rest);
         let half = |v: f32| f64::from(v / 2.0).to_radians().tan();
-        if aims { (half(sees) / half(rest)).clamp(0.05, 1.0) } else { 1.0 }
+        if aims { (half(sees) / half(rest)).clamp(NEAREST, 1.0) } else { 1.0 }
     }
 }
 
@@ -594,6 +598,11 @@ mod tests {
         // It gets wider with the trigger held already: that was the rest, and the weapon is seen all the same.
         assert_eq!(near(&mut eye, true, Some(50.8), 7_200_000), 1.0);
         assert_eq!(near(&mut eye, true, Some(39.3), 7_500_000), pistol);
+        // Through a scope the mouse gets slower only so far.
+        for scope in [20.0, 5.0, 1.0] {
+            assert_eq!(near(&mut eye, true, Some(scope), 7_600_000), 0.5, "{scope}");
+        }
+        assert!((near(&mut eye, true, Some(28.0), 7_700_000) - 0.525).abs() < 0.002);
         // Nonsense counts for nothing, nor does a camera that goes away.
         for bad in [f32::NAN, 0.0, -3.0, 180.0, f32::INFINITY] {
             assert_eq!(near(&mut eye, true, Some(bad), 2_500_000), 1.0);

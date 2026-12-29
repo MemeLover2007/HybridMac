@@ -88,7 +88,9 @@ the title's own limit comes right after, for a quarter of a second at most, and 
 same curve. While the player aims with a weapon the camera comes nearer and has another one: with a pistol 21 degrees a second at three quarters of the way and 93
 all the way out, up and down 0.39 times that, and it needs almost half a second to get there. The layer takes that curve when the left trigger is held on foot and
 the field of view that the title tells its upscaler with every picture has become narrow enough, and a point of the mouse then stays the same way over the picture.
-Other seats, a rifle's scope and another camera speed in the title's settings were not measured. The stick of a controller is not touched by any of this.
+That ends where the camera is twice as near as without aiming, as through a rifle's scope: the mouse gets no slower there. Where nothing tells a field of view (the
+title's own FidelityFX upscales), the curve is the one on foot. A scope, other seats and another camera speed in the title's settings were not measured. The stick
+of a controller is not touched by any of this.
 `WINMAC_MOUSE_CURVE=0` is the mouse as before.
 
 | Key | Pad input |

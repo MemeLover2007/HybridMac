@@ -457,9 +457,11 @@ fn evict_dead_targets(frame: u64) {
         return;
     }
     super::targets::look(frame);
-    if frame.saturating_sub(LOOKED.load(Ordering::Relaxed)) >= TARGET_AGE {
-        LOOKED.store(frame, Ordering::Relaxed);
-        let_dead_targets_go(frame, crate::descriptor::metal::named_views);
+    // By the counter that uses are noted with: `frame` counts presents, and one without a frame wait would put it ahead.
+    let now = crate::frame::current();
+    if now.saturating_sub(LOOKED.load(Ordering::Relaxed)) >= TARGET_AGE {
+        LOOKED.store(now, Ordering::Relaxed);
+        let_dead_targets_go(now, crate::descriptor::metal::named_views);
     }
 }
 

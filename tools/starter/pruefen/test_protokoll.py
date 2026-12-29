@@ -906,6 +906,12 @@ class Teilen(MitLauf):
                            (dict(ended='still running or lost', exit_code=None), 'Session was cut off'), (dict(benchmark_run=dict(finished=False)), 'Benchmark not finished')):
             self.assertEqual(bericht.kurz_gesagt(dict(s, **mehr)), soll+' on M4 Max, 36 GB')
 
+    def test_groessen_des_bildformats(self):
+        """Bei 16:10 heissen sie anders als bei 16:9, in der Meldung und in der Datei"""
+        a = protokoll.packen(self.lauf(bilder=300, stufe='medium', aspect='16x10', output='1440p'), self.orte)
+        self.assertIn('Settings   Aspect ratio 16:10, Output 1600p\n', bericht.teilen(Path(a['path']), self.orte)['text'])
+        self.assertRegex(a['summary'], r'\n  Aspect ratio +16:10\n  Output +1600p\n  Rendered at +1280 × 800\n')
+
     def test_eine_meldung_zu_jedem_log(self):
         p = Path(protokoll.packen(self.lauf(bilder=9000, stufe='medium', traffic=1.5), self.orte)['path'])
         vorher = p.read_bytes()

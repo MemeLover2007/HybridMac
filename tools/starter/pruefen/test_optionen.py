@@ -24,7 +24,7 @@ HIER = Path(__file__).resolve().parent
 sys.path[:0] = [str(HIER), str(HIER.parent), str(HIER.parents[1]/'einrichten')]
 import starter                                              # noqa: E402
 from bausteine import redstone_legen                        # noqa: E402
-from kern import benchmark, bildformat, fenster, kopie, lage as kern_lage, lauf, messlauf, nachher, optionen as o, profile, umgebung as u, umstieg, werkstatt, zaun      # noqa: E402
+from kern import benchmark, bildformat, fenster, kopie, lage as kern_lage, lauf, messlauf, nachher, optionen as o, profile, umgebung as u, umstieg, wache, werkstatt, zaun      # noqa: E402
 from kern.lage import M3, M5, RAM_X, Lage                   # noqa: E402
 from kern.orte import AELTER, ALT_REDSTONE, DURCHGEFALLEN_REDSTONE, OHNE_GROESSE_REDSTONE, Fassung, Orte      # noqa: E402
 from kern.orte import OHNE_REDSTONE as SATZ             # noqa: E402
@@ -705,6 +705,19 @@ class Bildformat(unittest.TestCase):
         for falsch in (dict(WINMAC_PICTURE_ASPECT='4x3'), dict(WINMAC_RENDER_AT='1280x720'), dict(WINMAC_OUTPUT='1920x1080')):
             with self.assertRaises(ValueError):
                 u.pruefen(dict(e, **falsch), 'series-x')
+        with self.assertRaisesRegex(ValueError, 'no such picture format: 4x3'):         # auch mit lauter Groessen, die zu 16:9 passen
+            u.pruefen(dict(u.bauen(o.STANDARD, lage)[0], WINMAC_PICTURE_ASPECT='4x3'), 'series-x')
+
+    def test_ueber_1080p(self):
+        """1920 x 1200 ist schon mehr als 1080p. FSR 4 braucht dafuer dieselben Teile wie fuer 1440p, und ein schnellerer Weg gilt dort nur, wenn er es auch in 4K war"""
+        lage = self.mac('M4 Max 48')
+        lage.orte.da = True
+        lage.merker['fsr4_nur_1080'] = 'Only the parts for 1080p.'
+        with mock.patch.object(Lage, '_fsr4', return_value=('', False)):
+            self.assertEqual([o.sperre('fsr4', 'on', dict(o.STANDARD, aspect=k), lage) for k in o.FORMATE], ['', *['Only the parts for 1080p.']*2])
+        lage = self.mac('M4 Max 48')
+        with mock.patch.object(Lage, 'fsr4_gemessen', return_value=dict(chosen=['weg'], in_4k=dict(percent=3.0), port_ms=1., ways={}, together=dict(ms=1.))):
+            self.assertEqual([u.bauen(dict(o.STANDARD, aspect=k), lage)[0].get('WINMAC_FSR4_WAYS') for k in o.FORMATE], ['weg', None, None])
 
     def test_saetze_mit_den_groessen_des_formats(self):
         """Was fuer 16:9 geschrieben ist, nennt in den anderen deren Groessen und Namen, und nirgends bleibt eine von 16:9 stehen"""
@@ -760,6 +773,10 @@ class Bildformat(unittest.TestCase):
                 self.assertNotIn('WINMAC_REDSTONE_ROOT', u.bauen(z['choice'], lage)[0])      # sonst schaltete F10 es ein
                 self.assertFalse(umstieg.redstone_kommt(lage, dict(o.STANDARD, aspect=k)))
             self.assertEqual(o.angepasst(dict(wunsch, aspect='16x10', output='4k', inner='1472x828'), lage)[0]['frame_generation'], 'off')
+            an = dict(WINMAC_REDSTONE_FG='1', WINMAC_METALFX_FG='0', WINMAC_REDSTONE_ROOT='/x')           # und die Pruefung vor dem Start liesse es auch nicht durch
+            u.pruefen(dict(u.bauen(wunsch, lage)[0], **an), 'series-x', 'redstone')
+            with self.assertRaisesRegex(ValueError, 'AMD Redstone only goes with'):
+                u.pruefen(dict(u.bauen(dict(wunsch, aspect='16x10', frame_generation='on'), lage)[0], **an), 'series-x', 'redstone')
         # Fehlen nur seine Dateien, bietet sie hier niemand an, neben Setup aber schon
         ohne = self.mac()
         with mock.patch.object(Lage, '_fsr4', return_value=('', False)):
@@ -806,6 +823,20 @@ class Bildformat(unittest.TestCase):
                 p.write_text("resolution     on: the title's output is %s (WINMAC_OUTPUT, built in)\nwinmac_fsr4: first FSR 4 frame encoded in the frame %s -> %s\n" % (aus, innen, aus))
                 ja, mehr = nachher.belege(p, wahl)
                 self.assertEqual((ja['output'], ja['inner'], mehr['zu_klein']), soll)
+        with mock.patch.object(wache, 'sagen') as sagt:
+            lauf.abschluss(None, wahl, dict(wache=dict(bilder=9), protokoll=dict(zu_klein=True, innen=(1280, 720))))
+        self.assertIn('Careful, the game rendered below 1280 × 800 (1280 × 720).', [x.args[0] for x in sagt.call_args_list])
+
+    def test_namen_des_formats(self):
+        """Auch oben im Fenster stehen seine Groessen. Und der Rat zu Apples Zwischenbildern sagt, dass seine Zahl bei 1080p gemessen ist"""
+        lage, wahl = self.mac(), dict(o.STANDARD, aspect='21x9', output='4k')
+        lage.orte.da = True
+        lage.merker['groessen'] = 'Not with this program.'
+        self.assertIn(', 5K, 1712 × 720, ', next(z for z in fenster.aufbauen(lage, wahl)['notes'] if z.startswith('Not everything you chose is possible here yet: ')))
+        m4 = self.mac('M4 Max 48')
+        with mock.patch.object(Lage, '_gemessen', return_value=('', '4.1')):
+            self.assertEqual(['MetalFX takes 4.1 ms (measured%s)' % wo in o.stand('frame_generation', 'on', dict(o.STANDARD, aspect=k, frame_generation='on'), m4)[1]
+                              for k, wo in zip(o.FORMATE, ('', ' at 1080p', ' at 1080p'))], [True]*3)
 
 
 def texte(datei):

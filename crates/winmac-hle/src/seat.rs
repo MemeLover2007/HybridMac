@@ -323,6 +323,10 @@ pub fn available() -> bool {
 
 /// Whether the title's map is open, as of the last look, `None` where this run cannot see it. `now` in microseconds.
 pub(crate) fn map_open(now: u64) -> Option<bool> {
+    #[cfg(test)]
+    if let Some(open) = tests::OPEN.get() {
+        return Some(open);
+    }
     let map = MAP_AT.load(Ordering::Relaxed);
     available().then_some(map != 0 && now.saturating_sub(map) < MAP_LASTS)
 }
@@ -450,11 +454,16 @@ impl Keeper {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use std::cell::RefCell;
     use std::collections::BTreeMap;
     use winmac_game::profile::Code;
+
+    thread_local! {
+        /// Whether the map is open, where a test of the input says so.
+        pub(crate) static OPEN: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
+    }
 
     /// A made-up title. No number here is one of a real one.
     fn seat() -> Seat {

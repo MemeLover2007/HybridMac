@@ -2992,6 +2992,8 @@ mod tests {
     thread_local! {
         /// This thread's `now`, once `pass` was called.
         pub(super) static NOW: std::cell::Cell<Option<u64>> = const { std::cell::Cell::new(None) };
+        /// The field of view that the title tells its upscaler (`look::sees`).
+        pub(super) static SEES: std::cell::Cell<Option<f32>> = const { std::cell::Cell::new(None) };
     }
 
     /// Lets this long (µs) go by. From the first call on the time only passes this way, so a test gets through minutes

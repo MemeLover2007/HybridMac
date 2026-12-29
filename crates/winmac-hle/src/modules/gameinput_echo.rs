@@ -143,7 +143,7 @@ impl State {
 mod tests {
     use std::sync::{Arc, Mutex};
 
-    use super::super::{A, DOWN, FALLBACK, Hub, KEYBOARD, LEFT, Look, Place, RIGHT, Source, UP, Value, look, tests::NOW};
+    use super::super::{A, DOWN, FALLBACK, Hub, KEYBOARD, LEFT, Look, Place, RIGHT, Source, UP, Value, look, tests::{NOW, SEES}};
     use super::*;
 
     const LEFT_KEY: u8 = 0x25;
@@ -545,5 +545,48 @@ mod tests {
         // On the title's map the mouse is told so.
         player.hub.state().on_map = true;
         assert!(player.hub.state().mouse_at(1).map);
+    }
+
+    /// The whole way of what the title shows. The mouse look is told how near the camera has come with a weapon. On the map
+    /// the mouse is the left stick and a click is A, but neither without the PC layout nor with `WINMAC_MAP_MOUSE=0`, and not
+    /// where nobody can see the map.
+    #[test]
+    fn the_weapon_and_the_map_reach_the_mouse() {
+        use crate::modules::clock_start::tests::{again, in_child};
+        use crate::seat::tests::OPEN;
+        if !in_child() {
+            let name = "gameinput::echo::tests::the_weapon_and_the_map_reach_the_mouse";
+            again(name, &[("WINMAC_KEYMAP", "pc")]);
+            again(name, &[("WINMAC_KEYMAP", "legacy")]);
+            return again(name, &[("WINMAC_KEYMAP", "pc"), ("WINMAC_MAP_MOUSE", "0")]);
+        }
+        let on = super::super::pc_keymap_enabled() && std::env::var_os("WINMAC_MAP_MOUSE").is_none();
+        let player = Player::new(false, true);
+        let polls = |n: usize, left_trigger: f32, right_trigger: f32| {
+            (0..n).for_each(|_| player.poll(|h| h.mouse = PadState { left_trigger, right_trigger, right_x: 0.5, ..PadState::default() }));
+            player.hands.lock().unwrap().at
+        };
+        SEES.set(Some(50.8));
+        polls(20, 0.0, 0.0);
+        SEES.set(Some(39.3));
+        assert_eq!(polls(20, 0.0, 0.0), look::At::default());
+        let aims = polls(200, 1.0, 0.0);
+        assert!(aims.aims && (aims.near - 0.752).abs() < 0.002 && !aims.map, "{aims:?}");
+        assert_eq!(polls(20, 0.0, 0.0), look::At::default());
+        // Nothing sees the map, it is shut, it opens as the left button is held, and that is let go and pressed again.
+        let is = || (player.pad().left_x, player.pad().right_x, player.pad().right_trigger, player.pad().buttons);
+        for (open, shoots, map) in [
+            (None, 0.0, (0.0, 0.5, 0.0, 0)),
+            (Some(false), 1.0, (0.0, 0.5, 1.0, 0)),
+            (Some(true), 1.0, (0.5, 0.0, 0.0, 0)),
+            (Some(true), 0.0, (0.5, 0.0, 0.0, 0)),
+            (Some(true), 1.0, (0.5, 0.0, 0.0, A)),
+            (Some(false), 0.0, (0.0, 0.5, 0.0, 0)),
+        ] {
+            OPEN.set(open);
+            let at = polls(5, 0.0, shoots);
+            let camera = (0.0, 0.5, shoots, 0);
+            assert_eq!((is(), at.map), if on { (map, open == Some(true)) } else { (camera, false) }, "{open:?}, {shoots}");
+        }
     }
 }

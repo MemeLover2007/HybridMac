@@ -126,9 +126,11 @@ impl State {
 
 /// What the title last told its upscaler: the field of view of its camera, up and down in degrees.
 fn sees() -> Option<f32> {
-    #[cfg(windows)]
+    #[cfg(test)]
+    return super::tests::SEES.get();
+    #[cfg(all(windows, not(test)))]
     return winmac_gpu::external::field_of_view();
-    #[cfg(not(windows))]
+    #[cfg(not(any(windows, test)))]
     None
 }
 
@@ -153,13 +155,11 @@ impl Eye {
         // Aiming brings the camera nearer and never takes it away, so what is wider is its rest also then. The camera that the
         // title shows to somebody who does nothing for a while is as near as the one of a pistol, and so is the one in a car.
         // Who comes from there with the trigger held would aim with the mouse of somebody who walks.
-        let rest = match self.rest {
-            Some(rest) if sees < rest && (aims || now.saturating_sub(self.held) <= Self::LASTS) => rest,
-            _ => sees,
-        };
-        if aims || sees >= rest {
+        let nearer = self.rest.is_some_and(|rest| sees < rest);
+        if aims || !nearer {
             self.held = now;
         }
+        let rest = self.rest.filter(|_| nearer && now.saturating_sub(self.held) <= Self::LASTS).unwrap_or(sees);
         self.rest = Some(rest);
         let half = |v: f32| f64::from(v / 2.0).to_radians().tan();
         if aims { (half(sees) / half(rest)).clamp(NEAREST, 1.0) } else { 1.0 }
@@ -587,22 +587,6 @@ mod tests {
         assert_eq!(near(&mut eye, false, Some(50.8), 2_000_000), 1.0);
         let fists = near(&mut eye, true, Some(45.7), 2_400_000);
         assert!((fists - 0.888).abs() < 0.002 && !At { aims: true, near: fists, map: false }.armed(), "{fists}");
-        // A nearer view for a moment is no rest, and one that lasts is.
-        assert_eq!(near(&mut eye, false, Some(50.8), 4_000_000), 1.0);
-        assert_eq!(near(&mut eye, false, Some(37.9), 4_050_000), 1.0);
-        assert_eq!(near(&mut eye, true, Some(39.3), 4_400_000), pistol);
-        for (sees, at) in [(50.8, 6_000_000), (39.7, 6_100_000), (39.7, 7_100_000)] {
-            assert_eq!(near(&mut eye, false, Some(sees), at), 1.0);
-        }
-        assert!(near(&mut eye, true, Some(39.3), 7_110_000) > 0.98);
-        // It gets wider with the trigger held already: that was the rest, and the weapon is seen all the same.
-        assert_eq!(near(&mut eye, true, Some(50.8), 7_200_000), 1.0);
-        assert_eq!(near(&mut eye, true, Some(39.3), 7_500_000), pistol);
-        // Through a scope the mouse gets slower only so far.
-        for scope in [20.0, 5.0, 1.0] {
-            assert_eq!(near(&mut eye, true, Some(scope), 7_600_000), 0.5, "{scope}");
-        }
-        assert!((near(&mut eye, true, Some(28.0), 7_700_000) - 0.525).abs() < 0.002);
         // Nonsense counts for nothing, nor does a camera that goes away.
         for bad in [f32::NAN, 0.0, -3.0, 180.0, f32::INFINITY] {
             assert_eq!(near(&mut eye, true, Some(bad), 2_500_000), 1.0);
@@ -610,6 +594,29 @@ mod tests {
         }
         assert_eq!(near(&mut eye, true, Some(70.0), 9_100_000), 1.0);
         assert!(!At { aims: false, near: 0.5, map: false }.armed() && !At::default().armed());
+    }
+
+    /// What the weapon is compared with: the widest view of late.
+    #[test]
+    fn the_camera_at_rest_is_the_one_before_the_aiming() {
+        let mut eye = Eye::default();
+        let mut near = |aims, sees, at: f64| eye.step(aims, Some(sees), (at * 1e6) as u64);
+        assert_eq!(near(false, 50.8, 1.0), 1.0);
+        let pistol = near(true, 39.3, 1.1);
+        // However long the aiming goes on.
+        for n in 0..30 {
+            assert_eq!(near(true, 39.3, 1.2 + f64::from(n) * 0.1), pistol, "{n}");
+        }
+        assert_eq!((near(false, 44.0, 5.0), near(true, 39.3, 5.05)), (1.0, pistol));
+        // Another picture for a moment is no rest, and one that lasts is.
+        assert_eq!((near(false, 50.8, 7.0), near(false, 37.9, 7.05), near(true, 39.3, 7.4)), (1.0, 1.0, pistol));
+        assert_eq!((near(false, 50.8, 10.0), near(false, 39.7, 10.1), near(false, 39.7, 11.1)), (1.0, 1.0, 1.0));
+        assert!(near(true, 39.3, 11.2) > 0.98);
+        // It gets wider with the trigger held already: that was the rest, and the weapon is seen all the same.
+        assert_eq!((near(true, 50.8, 11.3), near(true, 39.3, 11.6)), (1.0, pistol));
+        // Through a scope the mouse gets slower only so far.
+        assert!((near(true, 28.0, 11.7) - 0.525).abs() < 0.002);
+        assert_eq!([20.0, 5.0, 1.0].map(|scope| near(true, scope, 11.8)), [0.5; 3]);
     }
 
     /// The crosshair goes over the picture as far as the pointer would over the screen, for every hand the map can follow.
@@ -642,6 +649,13 @@ mod tests {
         title.goes([0.0; 2], 2.0);
         assert!((title.turned[0] * 1800.0 - 300.0).abs() < 15.0, "{}", title.turned[0] * 1800.0);
         assert!(title.out - stops <= 510_000, "{}", title.out - stops);
+        for (x, y) in [(20_000.0, 0.0), (0.0, 20_000.0)] {
+            let mut title = Title::new(30.0, 0.0, 7).with_the_map();
+            title.goes([0.0; 2], 0.2).goes([x, y], 0.3);
+            let stops = title.now;
+            title.goes([0.0; 2], 2.0);
+            assert!((400_000..=510_000).contains(&(title.out - stops)), "{}", title.out - stops);
+        }
     }
 
     /// Quicker than the camera: it goes as fast as it can, the rest comes after, and soon after the hand it stands still.
@@ -752,6 +766,13 @@ mod tests {
                 assert!((side - x * speed).abs() < 0.001 * speed && (down / 0.6 - y * speed).abs() < 0.001 * speed, "{speed} ({x}, {y}): {side}, {down}");
             }
         }
+        // So it is with a weapon and on the map, up and down each in its own measure.
+        for (moves, does, upright, most) in [(&AIM, weapon as fn((f32, f32)) -> [f64; 2], 0.39, 92.0), (&MAP, map, 0.7, 0.46)] {
+            for speed in [0.01, 0.05, 0.2, 0.5, 0.8, 1.0].map(|share| share * most) {
+                let [side, down] = does(super::stick([0.6 * speed, 0.8 * speed], moves));
+                assert!((side - 0.6 * speed).abs() < 0.001 * speed && (down / upright - 0.8 * speed).abs() < 0.001 * speed, "{speed}: {side}, {down}");
+            }
+        }
         // Never further out than the edge, and down on the table is down for the camera.
         let far = stick([900.0, 1_200.0]);
         assert!((far.0 - 0.6).abs() < 1e-6 && (far.1 + 0.8).abs() < 1e-6, "{far:?}");
@@ -786,6 +807,43 @@ mod tests {
         controls::set(Control::MouseUpDown, None);
         controls::set(Control::MouseAim, None);
         assert_eq!(gain_now(1.0, aims), gain(1.0, 1.0, 1.0, aims));
+    }
+
+    /// The switches by their names, each time in a process of its own, for they are read once. Where the shares do nothing
+    /// the page says so.
+    #[test]
+    fn the_switches_do_what_their_names_say() {
+        use crate::modules::clock_start::tests::{again, in_child};
+        use crate::settings::options::Control;
+        let set = |name: &str| std::env::var_os(name).is_some();
+        if !in_child() {
+            let name = "gameinput::look::tests::the_switches_do_what_their_names_say";
+            again(name, &[("WINMAC_MOUSE_UPDOWN", "0.75"), ("WINMAC_MOUSE_AIM", "0.3")]);
+            again(name, &[("WINMAC_MOUSE_CURVE", "0")]);
+            return again(name, &[("WINMAC_MOUSE_DEADZONE", "0.1")]);
+        }
+        let aims = At { aims: true, ..At::default() };
+        let [updown, aim] = if set("WINMAC_MOUSE_AIM") { [0.75, 0.3] } else { [1.0, 1.0] };
+        assert_eq!(gain_now(2.0, aims), gain(2.0, updown, aim, aims));
+        assert_eq!(gain_now(2.0, At::default()), gain(2.0, updown, 1.0, At::default()));
+        let is = !set("WINMAC_MOUSE_CURVE") && !set("WINMAC_MOUSE_DEADZONE");
+        assert_eq!(Turn::default().step(&mut MouseSpeed::default(), 8_000, [5.0, 0.0], 33_333, 1.0).is_some(), is);
+        for control in [Control::MouseUpDown, Control::MouseAim] {
+            assert_eq!(controls::status(control).is_empty(), is, "{control:?}");
+        }
+        assert!(controls::status(Control::MouseSpeed).is_empty());
+    }
+
+    /// The mouse goes by the curve that the title has at that moment.
+    #[test]
+    fn who_aims_with_a_weapon_has_its_curve() {
+        for (at, does, point) in [(At::default(), camera as fn((f32, f32)) -> [f64; 2], 0.10), (WEAPON, weapon, 0.075), (At { near: 0.9, ..WEAPON }, camera, 0.09)] {
+            let (mut speed, mut turn) = (MouseSpeed::default(), Turn { at, ..Turn::default() });
+            // 250 points a second for a second, by whatever speed another test sets on the page meanwhile.
+            let last = (1..=125).map(|n| turn.step(&mut speed, n * 8_000, [2.0, 0.0], 33_333, 1.0).unwrap()).last().unwrap();
+            let asks = gain_now(1.0, at)[0] * 250.0;
+            assert!((does(last)[0] - asks).abs() < 0.05 * asks && asks <= 1.5 * point * 250.0, "{at:?}: {last:?}, {asks}");
+        }
     }
 
     /// On the title's map the mouse is no camera: its speed and the shares of it do not count there. Nothing of the way

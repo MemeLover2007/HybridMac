@@ -368,8 +368,8 @@ with Series X and Series S with Series S.
    Later you find the result on the tab **Performance**, on the card **Session log**, in the list of logs. It is not deleted after 72 hours.
 
 The settings are always these: 1280 × 720 shown at 1920 × 1080 with FSR 4, ray tracing on, draw distance 70 %, pedestrians and traffic 50 %. **First
-person**, **Button guide**, **HDR**, **Anti-lag** and **Frame generation** are off, and nothing you chose in the F10 menu counts. What your Mac cannot do is
-left out, and the result says so. **Version**, **Controller**, **Mouse beside the controller**, **Button symbols** and **M3/M4 Experimental Shader Speedup**
+person**, **Button guide**, **HDR**, **Anti-lag** and **Frame generation** are off, **Texture filter** is the game's own, and nothing you chose in the F10 menu
+counts. What your Mac cannot do is left out, and the result says so. **Version**, **Controller**, **Mouse beside the controller**, **Button symbols** and **M3/M4 Experimental Shader Speedup**
 stay the way you chose them. Change nothing while it runs: the result names what you changed. Your own settings and your own save are not touched. There is no result if a menu or another window was in front of the game for long.
 
 The game itself asks for 30 frames per second and no more, and the benchmark keeps it that way, whatever you chose under **Frame rate**. So a Mac that

@@ -278,6 +278,26 @@ int main(int argc, char **argv)
         for (const auto &x : sizes) { RSNet *n = open(chip(10), nullptr, x.size); is(!n && strstr(why, x.says), std::string("a size there is not: ") + x.says + ", but: " + (n ? "taken" : why)); rs_close(n); }
         for (const RSSize x : { RSSize{ 1920, 1080, 640, 360 }, RSSize{ 1920, 1080, 1920, 1080 } }) { RSNet *n = open(chip(10), nullptr, x); is(n, "a third and all of it"); rs_close(n); }
 
+        // Which sizes there are, the plan says: a file of an older version has fewer of them, and a longer list needs no change here.
+        {
+            const auto shown = [](NSString *plan, std::string &wrong) { rsnet::Shown s; s.read(words(plan), wrong); return s; };
+            std::string wrong;
+            rsnet::Shown s = shown(whole(), wrong);
+            is(wrong.empty() && s.said() == "1920x1080 and 2560x1440", "the sizes of the plan: " + s.said() + wrong);
+            is(s.makes(1920, 1080, 1280, 720) && s.makes(1920, 1080, 640, 360) && s.makes(2560, 1440, 2560, 1440), "sizes that are in it");
+            is(!s.makes(1920, 1200, 1280, 800) && !s.makes(1920, 1080, 639, 360) && !s.makes(1920, 1080, 1921, 1080) && !s.makes(1920, 1080, 1280, 359) && !s.makes(2560, 1080, 1720, 720), "and those that are not");
+            s = shown(instead(whole(), @"\"2560x1440\"", @"\"1920x1200\""), wrong);
+            is(wrong.empty() && s.said() == "1920x1080 and 1920x1200" && s.makes(1920, 1200, 1280, 800) && !s.makes(2560, 1440, 1280, 720), "another list, another answer: " + s.said());
+            s = shown(@R"({"v":2,"displays":{"3840x2160":{},"3440x1440":{},"1920x1080":{},"2560x1080":{},"3840x1600":{},"1920x1200":{},"2560x1600":{},"2560x1440":{}}})", wrong);
+            is(wrong.empty() && s.said() == "1920x1080, 1920x1200, 2560x1080, 2560x1440, 2560x1600, 3440x1440, 3840x1600 and 3840x2160", "the smallest first: " + s.said());
+            is(("AMD Redstone's files on this Mac make pictures of " + s.said() + ", each out of a third of its size or more, not 5120x2160 out of 2560x1080").size() < 256, "the bridge has room for this sentence");
+            for (NSString *plan in @[ @"", @"[]", @"{\"v\":2}", @"{\"v\":2,\"displays\":{}}", @"{\"v\":1,\"displays\":{\"1920x1080\":{}}}", @"{\"v\":2,\"displays\":[\"1920x1080\"]}", @"{\"v\":2,\"displays\":{\"1920x1080p\":{}}}",
+                                      @"{\"v\":2,\"displays\":{\"01920x1080\":{}}}", @"{\"v\":2,\"displays\":{\"0x1080\":{}}}", @"{\"v\":2,\"displays\":{\"9999x1080\":{}}}", @"{\"v\":2,\"displays\":{\"large\":{}}}" ]) {
+                wrong.clear(); shown(plan, wrong);
+                is(!wrong.empty(), std::string("no list of sizes, and that is said: ") + plan.UTF8String);
+            }
+        }
+
         // The steps of a few pictures in a row.
         make_folder();
         Chip *c = chip(9);

@@ -360,6 +360,39 @@ inline bool read_plan(NSData *data, const RSSize &size, Plan &p, std::string &wh
     return r.good();
 }
 
+// The sizes shown that the plan has steps for. Setup made it on this Mac, so it knows them best: a plan from an older version may know fewer.
+struct Shown {
+    std::vector<std::pair<unsigned, unsigned>> sizes;
+    bool read(NSData *data, std::string &why)
+    {
+        Reader r;
+        NSDictionary *root = r.dict(data.length ? [NSJSONSerialization JSONObjectWithData:data options:0 error:nil] : nil, "plan.json");
+        if (r.good()) r.number(root[@"v"], "the plan's version", 2, 2);
+        for (id name in r.dict(root[@"displays"], "displays")) {
+            const std::string s = r.word(name, "a size shown");
+            unsigned w = 0, h = 0;
+            if (r.good() && (sscanf(s.c_str(), "%4ux%4u", &w, &h) != 2 || s != text("%ux%u", w, h) || !w || !h || w > SIDE || h > SIDE)) r.bad(s + " is no size shown");
+            sizes.push_back({ w, h });
+        }
+        if (sizes.empty()) r.bad("the plan has no size shown");
+        std::sort(sizes.begin(), sizes.end(), [](const auto &a, const auto &b) { return std::pair(a.first * a.second, a.first) < std::pair(b.first * b.second, b.first); });
+        why = r.wrong;
+        return r.good();
+    }
+    // Rendered at any size from a third of the one shown up to all of it, as in read_plan.
+    bool makes(uint64_t w, uint64_t h, uint64_t in_w, uint64_t in_h) const
+    {
+        const bool there = std::any_of(sizes.begin(), sizes.end(), [&](const auto &s) { return s.first == w && s.second == h; });
+        return there && in_w <= w && in_h <= h && 3 * in_w >= w && 3 * in_h >= h;
+    }
+    std::string said() const
+    {
+        std::string s;
+        for (size_t i = 0; i < sizes.size(); i++) s += (!i ? "" : i + 1 < sizes.size() ? ", " : " and ") + text("%ux%u", sizes[i].first, sizes[i].second);
+        return s;
+    }
+};
+
 // The files of the folder, each read once and held against its sum in redstone.json.
 struct Folder {
     NSString *path = nil;

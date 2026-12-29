@@ -245,6 +245,9 @@ id<MTLDevice> gpu;
 std::string folder;
 __strong id<MTLComputePipelineState> take_program[2], camera_program, wires_program;
 std::atomic<int> programs{0};                    // 0 not asked for, 1 being made, 2 there, 3 not to be had
+rsnet::Shown shown;                              // which sizes the plan of this Mac has steps for, and what is wrong with it; read once
+std::string shown_not;
+std::atomic<bool> shown_read{false};
 
 std::mutex lock;                                 // the five below, handed over by the thread that makes them
 std::shared_ptr<Pictures> made;
@@ -253,13 +256,6 @@ bool making = false, refused = false;
 std::string reason, way;
 
 std::atomic<float> share{0};
-
-// What the plan has steps for (DISPLAYS in tools/macos/redstone/layout.py), rendered at any size from a third of it on.
-bool makes(uint64_t w, uint64_t h, uint64_t in_w, uint64_t in_h)
-{
-    const bool shown = (w == 1920 && h == 1080) || (w == 2560 && h == 1440) || (w == 3840 && h == 2160);
-    return shown && in_w <= w && in_h <= h && 3 * in_w >= w && 3 * in_h >= h;
-}
 
 bool same(const Config &a, const Config &b)
 {
@@ -289,6 +285,21 @@ void make_programs()
             take_program[0] = all[0]; take_program[1] = all[1]; camera_program = all[2]; wires_program = all[3];
             programs.store(good ? 2 : 3, std::memory_order_release);
         }
+    });
+}
+
+void read_shown()
+{
+    static std::once_flag once;
+    std::call_once(once, [] {
+        dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+            @autoreleasepool {
+                rsnet::Folder files;
+                NSData *plan = files.open(@(folder.c_str()), shown_not) ? files.get("plan.json", shown_not) : nil;
+                if (plan) shown.read(plan, shown_not);
+                shown_read.store(true, std::memory_order_release);
+            }
+        });
     });
 }
 
@@ -324,6 +335,7 @@ extern "C" int redstone_there(id<MTLDevice> device, char *why, size_t room)
         return 0;
     }
     folder = root;
+    read_shown();
     return 1;
 }
 
@@ -349,11 +361,11 @@ extern "C" int redstone_ready(MTLPixelFormat format, uint64_t w, uint64_t h, uin
 {
     make_programs();
     if (programs.load(std::memory_order_acquire) == 3) { say(why, room, "AMD Redstone's own programs were not made (see the line before)"); return -1; }
-    if (!makes(w, h, in_w, in_h)) {
-        char no[200];
-        snprintf(no, sizeof no, "AMD Redstone makes pictures of 1920x1080, 2560x1440 and 3840x2160 out of a third of that size or more, not %ux%u out of %ux%u",
-                 unsigned(w), unsigned(h), unsigned(in_w), unsigned(in_h));
-        say(why, room, no);
+    if (!shown_read.load(std::memory_order_acquire)) return 0;
+    if (!shown_not.empty()) { say(why, room, "AMD Redstone's files on this Mac cannot be used: " + shown_not); return -1; }
+    if (!shown.makes(w, h, in_w, in_h)) {
+        say(why, room, "AMD Redstone's files on this Mac make pictures of " + shown.said() + ", each out of a third of its size or more, not "
+            + rsnet::text("%ux%u out of %ux%u", unsigned(w), unsigned(h), unsigned(in_w), unsigned(in_h)));
         return -1;
     }
     const Config c = { format, unsigned(w), unsigned(h), unsigned(in_w), unsigned(in_h) };

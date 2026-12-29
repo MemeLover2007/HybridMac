@@ -66,9 +66,9 @@ static int fn_reached(void *who, int act, double until)
         if (atomic_load(&a->back[act])) return 1;
         const double now = fn_now();
         if (fn_event.signaledValue >= a->value + (u64)act) {
-            // Behind the last act the window shows what it drew. So that one's report is given half a millisecond.
+            // Behind the last act the window shows what it drew. So that one's report is given two milliseconds, if the picture has that time: it comes at once unless the processor is very busy.
             if (!came) came = now;
-            if (act < 2 || now > came + 0.0005) return 1;
+            if (act < 2 || now > fmin(came + 0.002, a->job.last - 0.0003)) return 1;
             al_sleep(0.00002);
             continue;
         }

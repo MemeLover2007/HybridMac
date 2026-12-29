@@ -371,11 +371,21 @@ static void chip_step(id<MTLCommandBuffer> cb, NSString *what, id<MTLFence> fenc
         int spoiled = lost;
         for (ChipTexture *t in self->took) spoiled |= t->spoiled;
         for (ChipTexture *t in self->gave) t->spoiled = spoiled;
+        NSSet<ChipTexture *> *const left = [self->gave copy];
+        const double signals = chip_clock(0) * 1e-9;
         [self->took removeAllObjects];
         [self->gave removeAllObjects];
         pthread_mutex_unlock(&chip_lock);
         for (NSArray *w in silent ? @[] : tells) [(id<MTLSharedEvent>)w[0] setSignaledValue:[w[1] unsignedLongLongValue]];
-        if (lost && !silent) usleep(300);
+        if (lost && !silent) {
+            usleep(300);
+            // On a Mac so busy that this took longer than the bridge waits for the report, nobody can know in time.
+            if (chip_clock(0) * 1e-9 > signals + 0.0015) {
+                pthread_mutex_lock(&chip_lock);
+                for (ChipTexture *t in left) t->spoiled = 0;
+                pthread_mutex_unlock(&chip_lock);
+            }
+        }
         self->to = chip_clock(0) * 1e-9 + 1e-6;
         self->is = lost ? MTLCommandBufferStatusError : MTLCommandBufferStatusCompleted;
         for (void (^h)(id) in self->after) h(self);

@@ -24,8 +24,6 @@ struct GamePage: View {
 
 struct ControlsPage: View {
     @Environment(Starter.self) private var starter
-    private let world = ["draw_distance", "pedestrians", "traffic"], own = ["raytracing", "frame_rate", "frame_generation", "redstone_neural", "frame_rate_shown", "anti_lag", "hdr"]
-    private let far = ["heat_haze", "distance_blur", "depth_of_field"]
 
     var body: some View {
         Page { status in
@@ -50,7 +48,7 @@ struct ControlsPage: View {
 
 struct PicturePage: View {
     @Environment(Starter.self) private var starter
-    private let world = ["draw_distance", "pedestrians", "traffic"], own = ["raytracing", "frame_rate", "frame_generation", "frame_rate_shown", "anti_lag", "hdr"]
+    private let world = ["draw_distance", "pedestrians", "traffic"], own = ["raytracing", "frame_rate", "frame_generation", "redstone_neural", "frame_rate_shown", "anti_lag", "hdr"]
     private let effects = ["heat_haze", "distance_blur", "depth_of_field", "vignette"]
 
     var body: some View {

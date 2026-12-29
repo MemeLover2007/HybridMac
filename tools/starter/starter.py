@@ -326,7 +326,7 @@ def tasten_zeigen(args):
     lage = Lage.lesen(args.pfade)
     wahl = o.angepasst(auswahl_lesen(lage), lage)[0]
     satz = tasten_stellen(lage, wahl, ['%s=%s' % (args.action or '', ','.join(args.keys))], None) if args.what == 'set' else tasten_stellen(lage, wahl, None, args.action or '') if args.what == 'reset' else ''
-    blatt = tasten.anzeige(lage.orte, tasten.gesperrt(lage, wahl))['change']
+    blatt = tasten.anzeige(lage.orte, tasten.gesperrt(lage, wahl), tasten.einblendungen(lage))['change']
     for zeile in tasten.tabelle(tasten.lesen(lage.orte)[0]):
         sagen(zeile)
     sagen('\n'+(blatt['blocked'] or blatt['note']))

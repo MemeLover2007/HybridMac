@@ -7,7 +7,7 @@ Am Spiel abgelesen (Steuerungsschema, 29.12.2026): dieselben Lagen, und was dort
 Sticks, LS und RS, LB und RB, LT und RT getauscht, und auf dem Rad klingelt A, und RS sprintet.
 
 `place`: Welche eigenen Knoepfe dort gelten, die zu Fuss oder die im Auto (controller.py). So trennt es auch das Programm: Die Fahrtasten gelten in allem, was faehrt oder fliegt."""
-from . import controller, f10, tasten
+from . import controller, f10
 
 
 def t(tap='', hold='', twice=''):
@@ -47,8 +47,8 @@ def knoepfe(lage, schema):
     return {k: was for k, was in dict(default, **(classic if schema == 'classic' else {})).items() if was}
 
 
-def dazu(orte, blatt):
-    """Was controller.anzeige sagt, dazu die Lagen, was dort jeder Knopf des Spiels tut, und das Schema"""
+def dazu(orte, blatt, hinweis=''):
+    """Was controller.anzeige sagt, dazu die Lagen, was dort jeder Knopf des Spiels tut, das Schema, und wann die Einblendungen des Spiels eine Aenderung zeigen (`hinweis`)"""
     schema, sofort = f10.gewaehlt(orte, 'control_scheme') or 'default', blatt.get('note') == controller.SOFORT
-    return dict(blatt, note=tasten.SOFORT if sofort else blatt.get('note', ''), situations=[dict(id=k, title=x[0], place=x[1]) for k, x in LAGEN.items()], actions={k: knoepfe(k, schema) for k in LAGEN},
+    return dict(blatt, note=(controller.SOFORT+' '+hinweis).strip() if sofort else blatt.get('note', ''), situations=[dict(id=k, title=x[0], place=x[1]) for k, x in LAGEN.items()], actions={k: knoepfe(k, schema) for k in LAGEN},
                 scheme=schema if schema in SCHEMATA else 'default', schemes=[dict(id=k, name=n) for k, n in SCHEMATA.items()])

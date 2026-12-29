@@ -319,6 +319,24 @@ class ImFenster(Mac):
         self.assertEqual(r, 0, aus)
         return json.loads(aus)['controller']
 
+    def test_wann_die_einblendungen_es_zeigen(self):
+        """Bei den Knoepfen und bei den Tasten derselbe Satz. Sofort nur, wenn in den Titelnotizen steht, wo das Spiel jedes Zeichen einzeln holt, und keiner, wenn es ohnehin seine eigenen behaelt"""
+        notizen, neu = self.d/'nur-lokal/notizen/titel.toml', '[prompts]\naddress = 1\n\n[prompts_live]\nsearch = 1\n'
+        notizen.parent.mkdir(parents=True)
+        self.assertNotEqual(tasten.GLEICH, tasten.SPAETER)
+        for i, (exe, text, soll) in enumerate(((b' WINMAC_PROMPTS', neu, tasten.GLEICH), (b' WINMAC_PROMPTS', '[prompts]\naddress = 1\n', tasten.SPAETER), (b' WINMAC_PROMPTS', '[seat]\n', ''),
+                                               (b' WINMAC_PROMPTS', None, ''), (b'', neu, ''))):
+            p = self.d/('probe%d.exe' % i)
+            p.write_bytes(EXE+b' WINMAC_KEY_BINDINGS'+exe)
+            notizen.unlink(missing_ok=True)
+            if text is not None:
+                notizen.write_text(text)
+            self.lage = Lage(Orte(dict(hybrid=dict(exe=str(p))), self.d), dict(geraet=self.lage.geraet, optionen={}))
+            r, aus = self.starter('state', '--json')
+            self.assertEqual(r, 0, aus)
+            z, satz = json.loads(aus), (tasten.SOFORT+' '+soll).strip()
+            self.assertEqual((z['controller']['note'], z['keys']['change']['note'], z['keys']['change']['blocked']), (satz, satz, ''), (i, text))
+
     def test_ab_werk(self):
         z = self.zustand()
         self.assertEqual((z['blocked'], z['own'], z['note'], list(z['kinds'])), ('', [], tasten.SOFORT, list(controller.ARTEN)))

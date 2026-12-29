@@ -122,9 +122,9 @@ FUSSNOTE = 'On a MacBook hold fn for F8 and F10.'
 KEINE = 'no key'
 UNLESBAR = 'Your own keys could not be read, so the first keys count. Changing one here makes a new file.'
 ORIGINAL = 'The original WinMac has its own keys.'
-# Wann die Einblendungen des Spiels eine neue Taste oder einen neuen Knopf zeigen. Nur hier: Das Fenster sagt es bei der Tastatur und bei den Controllern (lagen.py). '' = gar nichts
-EINBLENDUNGEN = "The game's own hints show it from its next start on."
-SOFORT = ('A change counts at once, in a running game too. '+EINBLENDUNGEN).strip()
+SOFORT = 'A change counts at once, in a running game too.'
+# Wann die Einblendungen des Spiels die neue Taste oder den neuen Knopf zeigen (einblendungen)
+GLEICH, SPAETER = "The game's own hints change with it.", "The game's own hints show it the next time the game loads them."
 ERST_DANN = 'The game that is running was started without this. A change counts from its next start on.'
 
 
@@ -313,23 +313,31 @@ def gesperrt(lage, wahl):
     return ORIGINAL if wahl['version'] == 'original' else lage.einmal('ohne_eigene_tasten', lage.orte.hybrid.ohne_eigene_tasten)
 
 
-def aendern(orte, stand, unlesbar, grund):
+def einblendungen(lage):
+    """Der Satz dazu, wann die Einblendungen des Spiels eine neue Taste oder einen neuen Knopf zeigen, fuer die Tastatur und fuer die Controller (lagen.py). Sofort geht es nur mit
+    Titelnotizen, in denen [prompts_live] steht, also seit dem 29.12.2026. Ohne [prompts], oder mit einem aelteren Programm, behaelt das Spiel seine eigenen: Dann gibt es nichts zu sagen."""
+    if not lage.knopfsymbole or lage.einmal('ohne_knopfsymbole', lage.orte.hybrid.ohne_knopfsymbole):
+        return ''
+    return GLEICH if lage._in_den_notizen('[prompts_live]') else SPAETER
+
+
+def aendern(orte, stand, unlesbar, grund, hinweis=''):
     """Das Blatt "Change keys". `blocked`: warum es hier gerade nicht geht. `stays`: Diese Taste behaelt ihre Handlung. `refused`: was nichts anderes tun kann, und warum.
     `told`: welche andere Handlung gerade eine Taste verlor (starter.py)."""
     taste = lambda a, t: dict(id=t, name=heisst(t), spoken=GESPROCHEN.get(heisst(t), heisst(t)), stays=t == BLEIBT.get(a))
     run, klassisch = laufendes(orte), f10.gewaehlt(orte, 'control_scheme') == 'classic'
     knopf = lambda a: KNOPF[a] if isinstance(KNOPF[a], str) else KNOPF[a][klassisch]
     return dict(blocked=grund, own=len(eigene(stand)), most=MEISTENS, told='', refused=FEST,
-                note=UNLESBAR if unlesbar else ERST_DANN if run and not (run/FUERS_SPIEL).is_file() else SOFORT,
+                note=UNLESBAR if unlesbar else ERST_DANN if run and not (run/FUERS_SPIEL).is_file() else (SOFORT+' '+hinweis).strip(),
                 groups=[dict(id=b, title=titel, rows=[dict(id=a, text=text_von(a), short=kurztext(a), hold=HALTEN in HANDLUNGEN[a].text, keys=[taste(a, t) for t in stand[a]], changed=stand[a] != ab_werk(a), button=knopf(a))
                                                       for a in HANDLUNGEN if bereich(a) == b]) for b, titel in GRUPPEN.items()])
 
 
-def anzeige(orte, grund=''):
-    """`grund`: warum es keine eigenen Tasten gibt (gesperrt)"""
+def anzeige(orte, grund='', hinweis=''):
+    """`grund`: warum es keine eigenen Tasten gibt (gesperrt). `hinweis`: der Satz zu den Einblendungen des Spiels (einblendungen)"""
     stand, unlesbar = lesen(orte)
     gilt = werk() if grund else stand
-    return dict(shown=gezeigt(orte).exists(), hints=HINWEISE, note=FUSSNOTE, change=aendern(orte, stand, unlesbar, grund),
+    return dict(shown=gezeigt(orte).exists(), hints=HINWEISE, note=FUSSNOTE, change=aendern(orte, stand, unlesbar, grund, hinweis),
                 groups=[dict(title=titel, rows=[aus_der_tafel(gilt, *z, a) for z, a in zip(zeilen, ZEILEN[titel])]) for titel, zeilen in TAFEL.items()])
 
 

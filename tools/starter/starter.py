@@ -60,7 +60,7 @@ def erste_wahl(lage):
 def auswahl_lesen(lage, klar=()):
     """Die zuletzt gewünschte Einstellung, beim ersten Mal die erste Wahl. `klar`: was jemand gerade selbst verlangt. Was dieser Mac gar nicht zeigt, zählt
     nicht: Die Datei kann von einem anderen kommen."""
-    lage.log_gewaehlt, lage.bilder_gewaehlt, lage.hdr_gewaehlt = 'log' in klar, 'frame_generation' in klar, 'hdr' in klar
+    lage.log_gewaehlt, lage.bilder_gewaehlt, lage.hdr_gewaehlt, lage.format_gewaehlt = (n in klar for n in ('log', 'frame_generation', 'hdr', 'aspect'))
     try:
         gemerkt = o.gemerkt(json.loads((lage.orte.ordner/'auswahl.json').read_text(encoding='utf-8')))
         wunsch = o.fertig({n: w for n, w in gemerkt.items() if o.gibt_es(n, lage.familie)})
@@ -85,6 +85,8 @@ def auswahl_merken(lage, wunsch):
         popups.gefragt(lage.orte).touch()
     if wunsch['frame_generation'] == 'redstone':
         popups.redstone_gezeigt(lage.orte).touch()
+    if lage.format_gewaehlt or not o.normal(wunsch):
+        popups.format_gefragt(lage.orte).touch()
     return wunsch
 
 
@@ -249,8 +251,8 @@ def lage_zeigen(args):
         popups.gefragt(lage.orte).touch()
     if args.popup == 'redstone':        # bei beiden Knoepfen: Danach steht er noch unter der Option
         popups.redstone_gezeigt(lage.orte).touch()
-        if profile.mit_fsr4(lage)[0]:
-            popups.bessere_merken(lage.orte, popups.BESSER_FSR4)        # auch dieses bot FSR 4 an
+    if args.popup == popups.BILDWAHL:       # auch wer es wegklickt: Dann bleibt 16:9, und niemand fragt noch einmal
+        popups.format_gefragt(lage.orte).touch()
     if (args.popup or '').startswith(popups.NATIVE):        # auch hier: Solange es Pflicht ist, steht es danach beim grossen Knopf
         popups.native_merken(lage.orte, args.popup)
     if (args.popup or '').startswith(popups.BESSER):

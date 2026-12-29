@@ -119,6 +119,7 @@ class Lage:
         self.log_umgestellt = self.log_gewaehlt = False         # ebenso: war das Session log noch aus wie frueher? Oder sagt gerade jemand selbst, wie er es will?
         self.hdr_umgestellt = self.hdr_gewaehlt = False         # und fuer HDR
         self.redstone_umgestellt = self.bilder_gewaehlt = False         # und fuer die Zwischenbilder, sobald AMD Redstone da ist
+        self.format_gewaehlt = False            # waehlt gerade jemand selbst das Bildformat? Dann fragt niemand mehr danach (popups.py, bildwahl)
         self.merker = {}
 
     @classmethod

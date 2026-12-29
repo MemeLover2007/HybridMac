@@ -8,12 +8,12 @@ import itertools
 import os
 import re
 
-from . import bericht, f10, karte_voll, optionen as o, profile, protokoll, quelle, umstieg
-from .orte import dieses_update
+from . import bildformat, optionen as o, quelle, umstieg
 from .profile import NEUESTE
 
-KNOEPFE = 'WINMAC_HYBRID_BUTTONS'       # Ziele (`go`), die es im ersten Fenster nicht gab, und "use": Den Knopf drueckt Return nicht. Nur das Fenster, das fragt, weiss, ob es sie kennt (app/Core.swift)
+KNOEPFE = 'WINMAC_HYBRID_BUTTONS'       # Ziele (`go`) und Arten von Fenstern, die es im ersten nicht gab. Nur das Fenster, das fragt, weiss, ob es sie kennt (app/Core.swift)
 
+BILDWAHL = 'aspect'      # die Kennung des Fensters mit den gezeichneten Schirmen, und unter diesem Namen kennt es die App
 NATIVE = 'native-'       # so beginnt die Kennung des einen Fensters, das nicht in alle() steht
 NEU, ALT = 'updated', 'old-window'       # die beiden aus wechsel.py. Auch sie stehen dort nicht. Den ersten Namen kennt die App (Popups.swift)
 LANG, LANG_S = 'long-session-', 30*60       # so beginnt die Kennung des Fensters nach einer langen Sitzung, und so lange war jemand dafuer in der Welt
@@ -21,25 +21,31 @@ BESSER, BESSER_FSR4 = 'better-', 'better-fsr4'       # so beginnt die Kennung de
 AUSSETZER = 'dropouts'       # die Kennung des Fensters nach einer Sitzung mit Aussetzern der Grafikkarte
 NACH_DEN_ANDEREN = AUSSETZER, LANG, BESSER       # diese kommen nie neben einem anderen und nie gleich danach
 ZEILEN, BREIT = 8, 72       # so viele Punkte passen auch bei der kleinsten Groesse hinein, ohne dass jemand rollen muss
-STELLT_EIN = {('m5_shaders', 'on'): dict(m5_shaders='on', log='on', log_level='medium'), (AUSSETZER, 'use'): dict(raytracing='off')}      # Fenster und Knopf -> Einstellungen, die er dabei macht
+STELLT_EIN = {('m5_shaders', 'on'): dict(m5_shaders='on', log='on', log_level='medium'),          # Fenster und Knopf -> Einstellungen, die er dabei macht
+              **{(BILDWAHL, k): dict(aspect=k) for k in o.FORMATE}}
 
 
 def alle(lage, wunsch, neu):
-    """`neu`: das Update, das wartet (update.wartet). Bevor Setup fertig ist, gehoert das Fenster Setup."""
-    voll = karte_voll.fenster(lage.orte, o.angepasst(wunsch, lage)[0]) if lage.orte.da else None
-    aussetzer = None if voll or neu or not lage.orte.da else ohne_strahlen(lage, wunsch)
-    if aussetzer:       # allein, und vor dem, was wir sonst anbieten: Es geht um die Sitzung von eben. War der Grafikspeicher voll, geht das vor: Daran liegt es dann eher
-        return [aussetzer]
-    z = [f for f in (voll, redstone(lage, wunsch), m5_shaders(lage, wunsch), update(lage, neu)) if f] if lage.orte.da else []
-    if z or not lage.orte.da:
-        return z
-    return [f for f in [bessere(lage, wunsch) or 'share' in os.environ.get(KNOEPFE, '').split() and lange_sitzung(lage.orte)] if f]       # diese fragen nur, wenn sonst nichts ist
+    """`neu`: das Update, das wartet (update.wartet). Bevor Setup fertig ist, gehoert das Fenster Setup. Das Bildformat zuerst: Von ihm haengt ab, ob es AMD Redstone hier geben kann."""
+    return [f for f in (bildwahl(lage, wunsch), redstone(lage, wunsch), m5_shaders(lage, wunsch), update(lage, neu)) if f] if lage.orte.da else []
 
 
-def stellt_ein(fenster, knopf):
-    """Welche Einstellungen dieser Knopf dabei macht, {} = keine"""
-    art = (fenster or '')[len(BESSER):] if (fenster or '').startswith(BESSER) and knopf == 'use' else ''
-    return dict(profile.PROFILE[art]['settings']) if art in profile.PROFILE else STELLT_EIN.get((fenster, knopf), {})
+def format_gefragt(orte):
+    """Wie gefragt(): eine leere Datei, sobald jemand auf das Fenster geantwortet oder es weggeklickt hat, oder das Bildformat selbst gewaehlt."""
+    return orte.ordner/'bildformat-gefragt'
+
+
+def bildwahl(lage, wunsch):
+    """Einmal je Mac: Wie soll das Bild den Schirm fuellen? Nur wo ein anderes Format etwas bringt (bildformat.lohnt), und erst, wenn das Programm es kann. Ein Fenster von frueher
+    kann die Schirme nicht zeichnen und bekommt es nicht. Es ist dann nicht verbraucht und wartet auf das neue. Die Knoepfe heissen wie die Werte (STELLT_EIN), "no" laesst alles,
+    wie es ist: So geht auch Esc."""
+    if (BILDWAHL not in os.environ.get(KNOEPFE, '').split() or not bildformat.lohnt(os.environ) or not o.gilt('aspect', wunsch) or not o.normal(wunsch) or
+            o.sperre('aspect', bildformat.vorgewaehlt(os.environ), wunsch, lage) or format_gefragt(lage.orte).exists()):
+        return None
+    vorher, dann = (o.angepasst(dict(wunsch, aspect=k), lage)[0]['frame_generation'] for k in (o.NORMAL, bildformat.vorgewaehlt(os.environ)))
+    z = bildformat.frage(os.environ, dann if vorher == 'redstone' != dann else '')
+    return dict(id=BILDWAHL, title=bildformat.FRAGE, text=bildformat.SPAETER, points=[], advice=None, wait=0, shapes=z,
+                buttons=[*(knopf(w['id'], 'Use '+w['name'], main=w['id'] == z['chosen']) for w in z['values']), knopf('no', 'Keep '+o.FORMATE[o.NORMAL].name)])
 
 
 def native_gezeigt(orte):
@@ -272,7 +278,7 @@ def redstone(lage, wunsch):
     """Einmal je Mac, beim ersten Start nach dem Update oder nach Setup: AMD Redstone gibt es jetzt, und derselbe Knopf wie unter der Option holt es. Gleich nach
     dem Update ist noch das alte Fenster offen. Es kennt das Ziel "amd" nicht, dort waere der Hinweis verbraucht, und nichts geschaehe."""
     titel = next((t for t in (lage.amd_knopf(n, wunsch) for n in ('fsr4', 'frame_generation')) if t and 'Redstone' in t), '')
-    if not titel or 'amd' not in os.environ.get(KNOEPFE, '').split() or redstone_gezeigt(lage.orte).exists():
+    if not titel or not o.redstone_format(wunsch) or 'amd' not in os.environ.get(KNOEPFE, '').split() or redstone_gezeigt(lage.orte).exists():
         return None
     laenger, fsr4 = lage.redstone_laenger(), 'FSR 4' in titel
     mit = profile.mit_fsr4(lage)[0]

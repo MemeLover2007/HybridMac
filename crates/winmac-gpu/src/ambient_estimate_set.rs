@@ -177,7 +177,8 @@ pub(crate) const OPEN: f32 = 0.55;
 ///   all. What is right at the eye, the roof of a car say, does not count,
 ///   unless it is most of the picture (a lift).
 /// - Which way is up follows from floors and walls: they stand at right
-///   angles, so their normals agree on the camera's pitch.
+///   angles, so their normals agree on the camera's pitch, up to a quarter
+///   turn. A pitch no eye can have shows that it is one off.
 /// - What stands around a point, seen from it, shuts off its part of the
 ///   sky, and a texel turned to the side or down sees less of it.
 ///

@@ -233,7 +233,7 @@ def lage_zeigen(args):
     if (args.popup or '').startswith(karte_voll.VOLL):
         karte_voll.merken(lage.orte, args.popup)
         if args.button == 'use':
-            knopf = karte_voll.leichter(vorher)
+            knopf = karte_voll.leichter(o.angepasst(vorher, lage)[0])
             klar.update(knopf)
     wunsch = o.mitziehen(o.fertig(klar, vorher), klar, lage, vorher)
     if bisher:

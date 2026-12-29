@@ -23,7 +23,7 @@ import test_protokoll as tp                                 # noqa: E402
 import test_update as tu                                    # noqa: E402
 from bausteine import redstone_legen                        # noqa: E402
 import update                                               # noqa: E402
-from kern import benchmark, bericht, karte_voll, lauf, optionen as o, popups, profile, protokoll, umstieg, wache, werkstatt      # noqa: E402
+from kern import benchmark, bericht, karte_voll, lauf, optionen as o, orte, popups, profile, protokoll, umstieg, wache, werkstatt      # noqa: E402
 from kern.lage import Lage                                  # noqa: E402
 from kern.orte import Orte                                  # noqa: E402
 
@@ -296,6 +296,8 @@ class KarteVoll(tp.MitLauf):
         p = mock.patch.object(update, 'wartet', return_value=None)
         p.start()
         self.addCleanup(p.stop)
+        with self.orte.hybrid.exe.open('a') as h:            # ein Programm von heute: Es nimmt jede Groesse
+            h.write(' WINMAC_RENDER_AT path as a Series S '+orte.KLEINER)
         self.lage = Lage(self.orte, dict(geraet=dict(chip='Apple M4', familie=1009, ram_gib=16), optionen={}))
         for f in (popups.redstone_gezeigt, popups.gefragt):          # diese Fenster kaemen sonst dazu
             f(self.orte).touch()
@@ -324,6 +326,20 @@ class KarteVoll(tp.MitLauf):
         z = zustand(self.lage, '--popup', z['id'], '--button', 'use')
         self.assertEqual((z['popups'], {n: z['wish'][n] for n in self.GROSS if z['wish'][n] != self.GROSS[n]}), ([], dict(output='1080p', inner='1280x720')))
         self.assertEqual({n: starter.auswahl_lesen(self.lage)[n] for n in ('console', 'output', 'inner', 'raytracing')}, dict(console='s', output='1080p', inner='1280x720', raytracing='on'))
+
+    def test_es_zaehlt_womit_das_spiel_hier_startet(self):
+        """Mit 16 GB laeuft auch die gewuenschte Series X, die Vorgabe, als Series S mit 1080p, und auf einem M2 gibt es kein Raytracing. Was schon so ist, bietet das Fenster nicht an: Der
+        Knopf taete nichts"""
+        m2 = Lage(self.orte, dict(geraet=dict(chip='Apple M2 Pro', familie=1008, ram_gib=16), optionen={}))
+        x = dict(self.GROSS, console='x', output='1440p')
+        for lage, wunsch, knoepfe in ((self.lage, x, ['ok']), (m2, x, ['ok']), (self.lage, self.GROSS, ['use', 'no']), (m2, self.GROSS, ['use', 'no'])):
+            hier = o.angepasst(wunsch, lage)[0]
+            starter.auswahl_merken(lage, wunsch)
+            self.sitzung(hier)
+            [z] = zustand(lage)['popups']
+            self.assertEqual([k['id'] for k in z['buttons']], knoepfe, (lage.chip, wunsch))
+            self.assertEqual('Ray tracing off' in ' '.join(z['points']), lage is not m2, lage.chip)
+            shutil.rmtree(self.w/'Laeufe.noindex')
 
     def test_hoechstens_einmal_je_sitzung(self):
         starter.auswahl_merken(self.lage, self.GROSS)

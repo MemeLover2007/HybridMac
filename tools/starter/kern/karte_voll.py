@@ -58,8 +58,9 @@ def merken(orte, kennung):
         gefragt(orte).write_text(kennung, encoding='utf-8')
 
 
-def fenster(orte, wunsch):
-    """None oder das Fenster nach einer Sitzung, in der es geschah. Es zaehlt nur die letzte. Wer seitdem selbst umgestellt hat, was am meisten bringt, braucht es nicht mehr"""
+def fenster(orte, wahl):
+    """None oder das Fenster nach einer Sitzung, in der es geschah. Es zaehlt nur die letzte. Wer seitdem selbst umgestellt hat, was am meisten bringt, braucht es nicht mehr.
+    `wahl`: womit das Spiel hier startet (optionen.angepasst), nicht was gewuenscht ist: Mit 16 GB laeuft auch eine Series X als Series S mit 1080p, und da gibt es nichts umzustellen"""
     from . import protokoll
     try:
         p = protokoll.alle(orte)[0]
@@ -67,7 +68,7 @@ def fenster(orte, wunsch):
         if gefragt(orte).exists() and gefragt(orte).read_text(encoding='utf-8') == kennung:
             return None
         s = protokoll.lesen(p)[0]
-        neu = leichter(wunsch)
+        neu = leichter(wahl)
         if not verlor(s) or not neu and leichter(s['settings']):
             return None
     except Exception:       # keines da, halb geschrieben, oder ein anderer Starter loescht es gerade
@@ -75,8 +76,8 @@ def fenster(orte, wunsch):
     knopf = lambda kennung, titel, main: dict(id=kennung, title=titel, main=main, go='')
     return dict(id=kennung, title='The graphics memory was full', advice=None, wait=0,
                 text='In your last session the graphics chip ran out of memory and dropped %s. Parts of the picture can go black then, and the game can end.' % verlor(s),
-                points=[*[rat(wunsch)+'.']*bool(neu),
-                        *['Ray tracing off needs less%s.' % (' too' if neu else '')]*(wunsch['raytracing'] == 'on'),
+                points=[*[rat(wahl)+'.']*bool(neu),
+                        *['Ray tracing off needs less%s.' % (' too' if neu else '')]*(wahl['raytracing'] == 'on'),
                         'Other apps use the same memory. Close the ones you do not need.',
                         'The game needs more the longer you play. Save, quit and start it again when it has run for long.'],
                 buttons=[knopf('use', 'Use Series S at 1080p' if 'console' in neu else 'Use 1080p' if 'output' in neu else 'Use 1280 × 720', True), knopf('no', 'Not now', False)] if neu else

@@ -523,7 +523,9 @@ mod tests {
                 }
                 assert_eq!(with(&text, true, true, rows, |own| own.for_guide(true)).split('\t').count(), 8);
                 with(&text, true, true, rows, |own| (own.getting_in(), own.driving(&Driving::default())));
-                [false, true].map(|car| prompts(&text, true, car, rows));
+                for car in [false, true] {
+                    prompts(&text, true, car, rows);
+                }
             }
         }
     }

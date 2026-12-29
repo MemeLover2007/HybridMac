@@ -331,7 +331,7 @@ class ImTerminal(Mac):
         self.assertEqual(self.stand(), {})
 
     def test_fehler(self):
-        for worte in (('set',), ('set', 'dualsense.R1', 'Laser'), ('set', 'R1', 'RT'), ('reset', 'gamecube'), ('show', 'gamecube')):
+        for worte in (('set',), ('set', 'dualsense.R1'), ('set', 'dualsense.R1', 'Laser'), ('set', 'R1', 'RT'), ('reset', 'gamecube'), ('show', 'gamecube')):
             with self.subTest(worte), self.assertRaisesRegex(ValueError, r'^(Say what|A button can be|That is written like|There is no kind)'):       # starter.py macht daraus einen Satz
                 self.starter('controller', *worte)
             self.assertFalse(self.json.exists())

@@ -317,9 +317,9 @@ def controller_zeigen(args):
     wahl = o.angepasst(auswahl_lesen(lage), lage)[0]
     art = (args.name or '').partition('.')[0]
     if args.what == 'set':
-        if not args.name:
+        if not args.name or args.value is None:
             raise ValueError('Say what: ./Start.command controller set dualsense.R1 RT')
-        controller_stellen(lage, wahl, ['%s=%s' % (args.name, args.value or '')], None)
+        controller_stellen(lage, wahl, ['%s=%s' % (args.name, args.value)], None)
     elif args.what == 'reset' and '.' in (args.name or ''):         # nur dieser eine Knopf
         controller_stellen(lage, wahl, ['%s=%s' % (args.name, controller.ZURUECK)], None)
     elif args.what == 'reset':

@@ -328,7 +328,7 @@ static void the_pace(void)
     took = 1 / 30.0;
     for (int i = 0; i < 20; i++) TOLD(0.020, all);
     took = 0.020;
-    IS(!strcmp(picture(0.020), "the chip") && !strcmp(line, "AMD Redstone computes on the graphics chip for now: both networks took 8.9 ms on the Neural Engine in Setup's test, and while the title takes 20.0 ms for a picture "
+    IS(!strcmp(picture(0.020), "the chip") && !strcmp(line, "AMD Redstone computes on the graphics chip for now: both networks take 8.9 ms on the Neural Engine (8.9 in Setup's test), and while the title takes 20.0 ms for a picture "
                                                               "there is time for 5.0"), "too fast: %s", line);
     for (int i = 0; i < 200; i++) IS(!strcmp(picture(0.020), "the chip") && !line[0], "it stays there: %s", line);
     took = 1 / 30.0;
@@ -343,6 +343,42 @@ static void the_pace(void)
     for (int i = 0; i < 100; i++) { took = i & 1 ? 0.020 : 0.040; picture(0.020); lines += strstr(told, "AMD") || line[0]; }
     IS(lines <= RT_PACES, "%d lines in the log", lines);
     IS(!t.looks && !t.row && !t.tries && !t.never && !t.again, "that is nothing to be judged by");
+    // Beside a busy graphics chip they take longer than in Setup's test: then that counts. The chip has them for a minute, then they are tried again, and from then on every five. One long one says nothing,
+    // also where it is close. And in a scene that leaves time for them as they are, they are back at once.
+    anew();
+    needs = 0.005;
+    took = 1 / 30.0;
+    takes[1] = 0.002; takes[3] = 0.003;
+    for (int i = 0; i < 100; i++) TOLD(0.040, all);
+    takes[3] = 0.020;
+    TOLD(0.040, all);
+    takes[3] = 0.003;
+    for (int i = 0; i < 100; i++) TOLD(0.040, all);
+    takes[1] = 0.005; takes[3] = 0.010;
+    for (int i = 0; i < 3; i++) {
+        int over = 0, by_chip = 0;
+        while (over < 300 && strcmp(picture(0.040), "the chip")) over++;
+        IS(over > 5 && over < 60 && strstr(line, "for now: both networks take 9.") && strstr(line, "(5.0 in Setup's test)"), "after %d pictures: %s", over, line);
+        while (by_chip < 10000 && !strcmp(picture(0.040), "the chip")) { by_chip++; now_is += 0.040; }
+        const double after = by_chip * 0.040;
+        IS(fabs(after - (i ? 300 : 60)) < 1, "tried again after %.1f s", after);
+    }
+    while (strcmp(picture(0.040), "the chip")) {}
+    took = 0.060;
+    TOLD(0.060, all);
+    took = 1 / 30.0;
+    IS(!strcmp(picture(0.040), "the chip"), "and not where they are not");
+    needs = 0.004;
+    TOLD(0.040, all);                               // pictures of another size say nothing about that
+    anew();
+    needs = 0.0089;
+    took = 1 / 30.0;
+    takes[1] = 0.004; takes[3] = 0.0049;
+    TOLD(0.040, all);
+    takes[3] = 0.020;
+    TOLD(0.040, all);
+    takes[3] = 0.0049;
+    for (int i = 0; i < 100; i++) TOLD(0.040, all);
     // Slower titles have more time, and where nobody measured the networks nobody asks.
     IS(fabs(rs_spare(1 / 30.0) - 0.009) < 1e-6 && fabs(rs_spare(0.050) - 0.014) < 1e-6 && rs_spare(1 / 360.0) < 0, "30, 20 and 360 a second");
     needs = 0;

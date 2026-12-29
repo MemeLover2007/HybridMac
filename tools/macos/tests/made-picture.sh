@@ -314,7 +314,7 @@ int main(int argc, char **argv)
         done(name, from, made, late, held);
     } else if (!strcmp(name, "pace")) {                 // a scene so fast that there is no time for both networks: the chip makes those, and nobody sees it change
         lay = 2;
-        tested = 0.005;
+        tested = takes[0] + takes[1];
         run(40, 0.0333, 0.012);
         IS(by_chip == 0, "%u by the chip at 30 a second", by_chip);
         run(60, 0.018, 0.008);
@@ -324,7 +324,7 @@ int main(int argc, char **argv)
         IS(by_chip - fast < 8, "%u by the chip when it is slow again", by_chip - fast);
         const int made = (chip_rest(), shown(from, &late, &held));
         const char *log = heard();
-        IS(count(log, "computes on the graphics chip for now: both networks took 5.0 ms") == 1 && count(log, "has time for the Neural Engine again: ") == 1 && !strstr(log, "graphics chip again"), "each change is told once");
+        IS(count(log, "computes on the graphics chip for now: both networks take ") == 1 && count(log, "has time for the Neural Engine again: ") == 1 && !strstr(log, "graphics chip again"), "each change is told once");
         IS(made > 150 && late < 0.010, "%d made ones shown, %.1f ms behind", made, late * 1e3);
         IS(held < 0.080, "the title was held up for %.1f ms", held * 1e3);
         done(name, from, made, late, held);

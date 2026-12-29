@@ -65,6 +65,7 @@ struct rt {
     int tries; double again, since;                 // how often it went back to the chip, when to try again (0: it is not off), and since when it is on
     int never, lines;
     int tight, paces;                               // the title is too fast for it now; and how often the log heard of that
+    double needs, nets, keeps;                      // what both networks took in Setup's test and take in this title lately (0: nobody asked), and until when that counts while the chip has it
     struct rt_sum sum;
 };
 #define RT_INIT { .lock = OS_UNFAIR_LOCK_INIT }
@@ -193,17 +194,23 @@ static int rt_free(struct rt *t, double now, char *line, size_t room)
         snprintf(line, room, "AMD Redstone computes on the graphics chip again, for good: the Neural Engine does not come back");
     return 0;
 }
-// Is there time for it at the title's pace? Both networks took `needs` in Setup's test (0: nobody knows), the title takes `took` for a picture. Without that they would be tried in every fast scene, and
-// after three times the graphics chip would have it for good. It goes back a little later than it comes, so a title that stays about there does not go to and fro. The lock is held.
-static int rt_fits(struct rt *t, double needs, double took, char *line, size_t room)
+// Is there time for it at the title's pace? Both networks took `needs` in Setup's test (0: nobody knows, and nobody asks), the title takes `took` for a picture. Without that they would be tried in every
+// fast scene, and after three times the graphics chip would have it for good. Beside a graphics chip that is busy they take longer than in that test, on an iPhone 15 Pro twice as long: so what they took
+// lately in this title counts, if that is more. While the graphics chip has it nobody measures them: that counts for a minute, later for five, and then they are tried again. It goes back a little later
+// than it comes, so a title that stays about there does not go to and fro. The lock is held.
+static int rt_fits(struct rt *t, double now, double needs, double took, char *line, size_t room)
 {
-    const int tight = needs > 0 && needs > rs_spare(took) + (t->tight ? 0 : 0.0006);
+    if (!(needs > 0)) return 1;
+    if (t->needs != needs || (t->tight && now >= t->keeps)) t->nets = t->needs = needs;      // another size, or time to try again
+    const double take = fmax(needs, t->nets);
+    const int tight = take > rs_spare(took) + (t->tight ? 0 : 0.0006);
     if (tight != t->tight) {
         t->tight = tight;
+        if (tight) t->keeps = now + (t->paces < 2 ? 60 : 300);
         if (t->paces++ >= RT_PACES) return !tight;
         if (!tight) snprintf(line, room, "AMD Redstone has time for the Neural Engine again: the title takes %.1f ms for a picture", took * 1e3);
-        else snprintf(line, room, "AMD Redstone computes on the graphics chip for now: both networks took %.1f ms on the Neural Engine in Setup's test, and while the title takes %.1f ms for a picture there is time for %.1f",
-                      needs * 1e3, took * 1e3, fmax(0, rs_spare(took)) * 1e3);
+        else snprintf(line, room, "AMD Redstone computes on the graphics chip for now: both networks take %.1f ms on the Neural Engine (%.1f in Setup's test), and while the title takes %.1f ms for a picture there is time for %.1f",
+                      take * 1e3, needs * 1e3, took * 1e3, fmax(0, rs_spare(took)) * 1e3);
     }
     return !tight;
 }
@@ -213,7 +220,7 @@ static int rt_takes(struct rt *t, double now, double needs, double took, char *l
     line[0] = 0;
     int yes = 0;
     os_unfair_lock_lock(&t->lock);
-    if (atomic_load(&t->at) == RT_FREE && !t->never && now >= t->again && rt_fits(t, needs, took, line, room)) {
+    if (atomic_load(&t->at) == RT_FREE && !t->never && now >= t->again && rt_fits(t, now, needs, took, line, room)) {
         if (t->again) {                             // once more. What it took then says little about now
             t->again = 0;
             t->fronts = t->behinds = t->seen = 0;
@@ -316,7 +323,13 @@ static void rt_run(struct rt *t, struct rt_job *j, const struct rt_hands *h, voi
         t->sum.n++;
         t->sum.shown += shows;
         t->sum.late += !shows;
-        if (j->ready) { t->sum.ready++; t->sum.left += j->last - j->ready; t->sum.net[0] += net[0]; t->sum.net[1] += net[1]; }
+        if (j->ready) {
+            t->sum.ready++;
+            t->sum.left += j->last - j->ready;
+            t->sum.net[0] += net[0];
+            t->sum.net[1] += net[1];
+            t->nets += 0.05 * (fmin(net[0] + net[1], 2 * t->nets) - t->nets);       // one long picture says nothing: it counts as twice the usual at the most
+        }
         rt_judge(t, j, !shows, broken, now, line, room);
         os_unfair_lock_unlock(&t->lock);
         // Free before the window hears of this one: the title waits for the window's pictures, and what gives one back is that this one shows or is let go. Not if it was given up meanwhile.

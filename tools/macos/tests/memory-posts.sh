@@ -77,6 +77,14 @@ int main(int argc, char **argv)
     munmap((void *)0x8800000000ull, 8 * MIB);
     assert(mp_walk(&after, 0) && grown(MP_TITLE) < -(long long)(7 * MIB));
 
+    // How long a walk takes decides how often there is one: this thread's time, under Rosetta too.
+    const clock_t busy = clock();
+    const uint64_t cpu = mp_cpu_ns();
+    volatile unsigned x = 0;
+    while (clock() - busy < CLOCKS_PER_SEC / 10) x++;
+    const double said = (mp_cpu_ns() - cpu) / 1e6;
+    if (said < 50 || said > 200) { printf("100 ms of work are %.1f ms on the clock of the walk\n", said); exit(1); }
+
     // All of it together is what macOS charges the process with.
     struct timespec a, b;
     clock_gettime(CLOCK_MONOTONIC, &a);

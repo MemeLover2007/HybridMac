@@ -18,6 +18,7 @@
 #include <mach/mach.h>
 #include <mach/mach_vm.h>
 #include <mach/vm_statistics.h>
+#include <pthread.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -34,6 +35,15 @@ static const char *const mp_names[MP_KINDS] = { "title", "low", "our heap", "nat
 
 struct mp_region { uint32_t here, pressed, object; uint8_t kind, tag; };    // pages
 struct mp_sum { uint64_t bytes[MP_KINDS], pressed, by_tag[256]; uint32_t regions; };
+
+// The processor time of this thread. Not from CLOCK_THREAD_CPUTIME_ID: in a process that Rosetta translates it says a 42nd of it.
+static uint64_t mp_cpu_ns(void)
+{
+    thread_basic_info_data_t t;
+    mach_msg_type_number_t n = THREAD_BASIC_INFO_COUNT;
+    if (thread_info(pthread_mach_thread_np(pthread_self()), THREAD_BASIC_INFO, (thread_info_t)&t, &n) != KERN_SUCCESS) return 0;
+    return ((uint64_t)t.user_time.seconds + t.system_time.seconds) * 1000000000ull + ((uint64_t)t.user_time.microseconds + t.system_time.microseconds) * 1000ull;
+}
 
 static int mp_kind(uint64_t at, unsigned tag)
 {

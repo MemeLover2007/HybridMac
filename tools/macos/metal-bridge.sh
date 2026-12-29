@@ -22768,21 +22768,23 @@ static NTSTATUS set_thread_qos(void *p)
 }
 
 // WINMAC_METAL_MEMSPLIT: whose the process's memory is, once a minute (memory-posts.h), or less often where the walk would cost more than half
-// a percent of one core. From a thread of its own: nothing waits for it.
+// a percent of one core. From a thread of its own: nothing waits for it. Not in a session without a log (WINMAC_METAL_MEMLOG=0).
 #include "memory-posts.h"
 static void mp_tick(void)
 {
     static _Atomic u64 began, next;
     static _Atomic int walking;
+    const char *wanted = getenv("WINMAC_METAL_MEMLOG");
+    if (wanted && !strcmp(wanted, "0")) return;
     const u64 now = now_ns();
     u64 none = 0;
     atomic_compare_exchange_strong(&began, &none, now);
     if (now < atomic_load(&next) || atomic_exchange(&walking, 1)) return;
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{ WM_X86_ORDER
         struct mp_sum sum;
-        const u64 from = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID);
+        const u64 from = mp_cpu_ns();
         const int walked = mp_walk(&sum, 500);
-        const u64 took = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) - from;
+        const u64 took = mp_cpu_ns() - from;
         task_vm_info_data_t vm;
         mach_msg_type_number_t n = TASK_VM_INFO_COUNT;
         if (walked && task_info(mach_task_self(), TASK_VM_INFO, (task_info_t)&vm, &n) == KERN_SUCCESS) {

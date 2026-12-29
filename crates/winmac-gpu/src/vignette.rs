@@ -166,11 +166,14 @@ pub(crate) fn found() {
 
 /// How much of a vignette's colour is a hue: 0 for black and every grey, 1 from a clearly red or blue one on, with no step between them, so
 /// that nothing jumps while the title goes from one to the other.
+///
+/// The numbers say how much of the light is left, and the eye tells little light apart far better than much: an edge with a tenth of the red
+/// and nothing else is a dark red one, and with a hundredth of it a black one. So it is one as soon as either the light or the eye says so.
 fn tint(colour: [f32; 3]) -> f32 {
-    const GREY: f32 = 0.1;
-    const CLEAR: f32 = 0.3;
-    let apart = colour.into_iter().fold(f32::MIN, f32::max) - colour.into_iter().fold(f32::MAX, f32::min);
-    let t = ((apart - GREY) / (CLEAR - GREY)).clamp(0.0, 1.0);
+    let apart = |c: [f32; 3]| c.into_iter().fold(f32::MIN, f32::max) - c.into_iter().fold(f32::MAX, f32::min);
+    let between = |x: f32, grey: f32, clear: f32| (x - grey) / (clear - grey);
+    let seen = colour.map(|c| c.max(0.0).sqrt());
+    let t = between(apart(colour), 0.1, 0.3).max(between(apart(seen), 0.15, 0.3)).clamp(0.0, 1.0);
     t * t * (3.0 - 2.0 * t)
 }
 
@@ -365,16 +368,16 @@ mod tests {
     /// A red edge says something: it stays. And between a grey one and a red one nothing jumps.
     #[test]
     fn a_vignette_with_a_colour_of_its_own_stays() {
-        for own in [RED, [0.5, 0.0, 0.0], [0.0, 0.2, 0.8], [0.6, 0.1, 0.1]] {
+        for own in [RED, [0.5, 0.0, 0.0], [0.0, 0.2, 0.8], [0.6, 0.1, 0.1], [1.0, 0.7, 0.7], [0.1, 0.0, 0.0], [0.0, 0.0, 0.1], [0.2, 0.05, 0.0]] {
             assert_eq!(colour(own, 1.0, 0.0), None, "{own:?}");
         }
-        for grey in [BLACK, [0.5; 3], [0.08, 0.05, 0.02]] {
+        for grey in [BLACK, [0.5; 3], [0.08, 0.05, 0.02], [0.02, 0.0, 0.0], [0.5, 0.45, 0.42]] {
             assert_eq!(colour(grey, 1.0, 0.0), Some([1.0; 3]), "{grey:?}");
         }
         let mut last = 0.0;
         for step in 0..=1000 {
             let now = tint([step as f32 / 1000.0, 0.0, 0.0]);
-            assert!(now >= last && now - last < 0.01, "{step}: {last} to {now}");
+            assert!(now >= last && now - last < 0.03, "{step}: {last} to {now}");
             last = now;
         }
         assert_eq!(last, 1.0);

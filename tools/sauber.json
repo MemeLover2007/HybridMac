@@ -147,6 +147,10 @@
    "sum": "f41823121a3b",
    "why": "our own text for the wide last step of FSR 4 on the M5: the matrix product, which lane takes which pixel and the check of that; the rest of the step and its numbers are read on the player's Mac"
   },
+  "tools/macos/tests/mfx-direct-chip.sh": {
+   "sum": "41f27786f1cb",
+   "why": "our own two programs of the check of MetalFX inside the picture's own order: one draws a made-up picture, one writes down what came out"
+  },
   "tools/macos/tests/mfx-drops.sh": {
    "sum": "9f333e5d381d",
    "why": "runs the two passes of mfx-drops.h as C++ on made-up pictures: no program of its own"

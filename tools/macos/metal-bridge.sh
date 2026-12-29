@@ -8708,6 +8708,7 @@ struct graphics_args {
 #include "cloud-motion.h"
 #include "mfx-motion.h"
 #include "mfx-drops.h"
+#include "mfx-direct.h"
 static NTSTATUS make_graphics(void *p)
 {
     struct graphics_args *a = p;
@@ -13466,7 +13467,7 @@ static const char *m4_marken_prog(char s[32], u64 pipe)     // the name of a pro
 static void m4_marken_pass(char *s, size_t n, const struct m4_prof_pass *p)  // "compute, 21 programs, the first x, the last y"
 {
     static const char *const art[5] = { "render", "compute", "ray tracing structures", "copies", "FSR 4" };
-    int k = snprintf(s, n, "%s", art[p->kind < 5 ? p->kind : 0]);
+    int k = snprintf(s, n, "%s", p->kind == 4 && p->n_pipes && p->pipes[0] == MFX_DIRECT_PASS ? "MetalFX" : art[p->kind < 5 ? p->kind : 0]);
     if (p->kind == 0 && k < (int)n) k += snprintf(s + k, n - (size_t)k, " %ux%u", p->w, p->h);
     char a[32], z[32];
     if (k >= (int)n || !p->n_pipes || p->kind == 4) return;
@@ -17221,6 +17222,8 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
                             deep = laid;
                         }
                     }
+                    // WINMAC_METALFX_DIRECT (mfx-direct.h): MetalFX works inside this order, as FSR 4 does. Queue barriers it does not know, only the fence.
+                    const int direct = mfx_alone && !use_qbar && mfx_direct_on();
                     struct mfx_temporal_key want;
                     memset(&want, 0, sizeof(want));
                     want.color_fmt = color_view.pixelFormat;
@@ -17231,7 +17234,7 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
                     want.in_h = color_view.height;
                     want.out_w = out_w;
                     want.out_h = out_h;
-                    want.cfg_flags = (uint64_t)((auto_exp ? 1u : 0u) | (disp_mv ? 2u : 0u) | (jit_mv ? 4u : 0u) | (dyn_res ? 8u : 0u) | (use_reactive ? 16u : 0u));
+                    want.cfg_flags = (uint64_t)((auto_exp ? 1u : 0u) | (disp_mv ? 2u : 0u) | (jit_mv ? 4u : 0u) | (dyn_res ? 8u : 0u) | (use_reactive ? 16u : 0u) | (direct ? MFX_DIRECT_KEY : 0u));
                     int just_created = 0;
                     if (!mfx_temporal || memcmp(&mfx_temporal_k, &want, sizeof(want)) != 0) {
                         if (mfx_temporal) {
@@ -17263,7 +17266,13 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
                             ((void (*)(id, SEL, BOOL))objc_msgSend)(md, @selector(setOutputResolutionMotionVectorsEnabled:), YES);
                         if (jit_mv && [md respondsToSelector:@selector(setJitteredMotionVectorsEnabled:)])
                             ((void (*)(id, SEL, BOOL))objc_msgSend)(md, @selector(setJitteredMotionVectorsEnabled:), YES);
-                        mfx_temporal = mfx_refused(&want) ? nil : [md newTemporalScalerWithDevice:device];
+                        if (!mfx_refused(&want)) {
+                            if (direct) mfx_temporal = mfx_direct_make(md);
+                            if (!mfx_temporal) {
+                                mfx_temporal = [md newTemporalScalerWithDevice:device];
+                                if (mfx_temporal && direct) { mfx_direct_refuse(); want.cfg_flags &= ~(uint64_t)MFX_DIRECT_KEY; }
+                            }
+                        }
                         if (mfx_temporal) { mfx_temporal_k = want; just_created = 1; say_mfx_temporal(auto_exp, dyn_res); }
                         else mfx_refuse(&want);
                     }
@@ -17382,7 +17391,24 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
                                     direct_dst = 0;
                                 } else moves = 0;
                             }
-                            if (!encoded_fsr4) {
+                            if (!encoded_fsr4 && (mfx_temporal_k.cfg_flags & MFX_DIRECT_KEY)) {
+                                if (so_offen) M4_COMPUTE;               // the fence does not cover the pixels of a pass that still draws beside this: an encoder waits for them
+                                M4_END_COMPUTE;
+                                M4_END_RENDER;
+                                m4_ensure_resident(color_view);
+                                m4_ensure_resident(deep);
+                                m4_ensure_resident(motion_tex);
+                                m4_ensure_resident(out_tex);
+                                if (!auto_exp && exp_r16) m4_ensure_resident(exp_r16);
+                                if (use_reactive) m4_ensure_resident(reactive_tex);
+                                const int from = m4_prof_stamp(prof_slot, m4_cb);
+                                FM(fm_set, (struct fm_mark){ .behind = (uint16_t)pl_open.all });
+                                mfx_direct_encode(mfx_temporal, m4_cb, m4_fence);
+                                const int to = m4_prof_stamp(prof_slot, m4_cb);
+                                m4_prof_record(prof_slot, 4, from, to, out_w, out_h, 1, MFX_DIRECT_PASS);
+                                FM(fm_set, (struct fm_mark){ .behind = (uint16_t)pl_open.all, .scaled = 2 });
+                                if (tbdr_ov) { m4_r_comp_synced = 0; M4_TBDR_RESET(); }
+                            } else if (!encoded_fsr4) {
                                 u64 wait_v = 0;
                                 M4_FLUSH_FOR_M3(wait_v);
                                 // Ordered via m4_handoff_event across q4 <-> Metal 3 queue; do not mix Metal 3 fence.
@@ -17426,7 +17452,7 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
                                     M4_RESET_COMPUTE_CACHE(); m4_inval_arg_c();
                                     [m4_arg_c setTexture:out_tex.gpuResourceID atIndex:0];
                                     [m4_arg_c setTexture:dst_tex.gpuResourceID atIndex:1];
-                                    // Written before the scaler, which reads it too: this command buffer waits for the scaler's, and that one for all before it.
+                                    // Written before the scaler, which reads it too: this encoder waits for the scaler (the fence, or its order), and the scaler for all before it.
                                     if (moves) [m4_arg_c setTexture:motion_tex.gpuResourceID atIndex:2];
                                     [m4_arg_c setAddress:fga atIndex:0];
                                     if (fast_pack) {

@@ -173,7 +173,7 @@ def text(t, s):
          'Version   %s%s' % (s['version']['name'], ', build '+s['version']['commit'] if s['version']['commit'] else ''),
          'Picture   '+bericht.bildschirm(s),
          'Settings  "%s", %s, ray tracing %s%s' % (s['profile'], bericht.KONSOLE.get(wahl.get('console'), 'unknown console'), wahl.get('raytracing', 'unknown'),
-                                                   ', M3/M4 Experimental Shader Speedup on'*(wahl.get('m5_shaders') == 'on')),
+                                                   bericht.o.experimente(wahl)),
          *['Careful   '+x for x in [umgebung.stufe_text(s['guard'].get('step'), s['switches'])] if x],
          'Measured  %s: %d windows of ten seconds, %d frames pass by pass, %d program by program' % (t['wo'], t['fenster'], t['bilder'], t['einzeln']),
          *('Clock     %d MHz for the graphics chip' % st.median(x) for x in [mhz] if x),

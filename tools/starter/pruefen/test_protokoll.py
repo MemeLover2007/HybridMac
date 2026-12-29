@@ -254,21 +254,22 @@ class Paket(MitLauf):
             self.assertTrue(protokoll.bericht.bildschirm(s).startswith(kurz+', FSR 4, '), protokoll.bericht.bildschirm(s))
 
     def test_welchen_weg_metalfx_ging(self):
-        """Ob MetalFX im Bild rechnete oder daneben, sagt das Log mit den Worten aus "trial metalfx", so wie es wirklich lief und nicht, wie der Schalter stand. Gibt die Bruecke den Weg mitten im
-        Spiel auf, stehen beide da. Mit FSR 4 rechnet MetalFX nicht, und ein Log von frueher nennt keinen Weg"""
+        """Ob MetalFX im Bild rechnete oder daneben, sagt das Log mit den Worten der Option "Experimental faster MetalFX", so wie es wirklich lief und nicht, wie der Schalter stand. Gibt die
+        Bruecke den Weg mitten im Spiel auf, stehen beide da, und das Log bestaetigt den Schalter nicht. Mit FSR 4 rechnet MetalFX nicht, und ein Log von frueher nennt keinen Weg"""
         bruecke = (HIER.parents[2]/'tools/macos/metal-bridge.sh').read_text(encoding='utf-8')
         zeile = re.search(r'fprintf\(stderr, "(winmac_metal: MetalFX temporal scaler created [^"]*)\\n"', bruecke)[1].replace('%lu', '1280').replace('%d', '0')
         innen, daneben = (zeile % ('_M4FXTemporalScalingEffectV4', w)+'\n' for w in re.search(r'MFX_DIRECT_KEY \? "(\w+)" : "(\w+)"', bruecke).groups())
-        text = umgebung.VERSUCHE['metalfx'][1]
-        self.assertIn('works %s instead of beside it' % nachher.WEGE[b'inside'], text)
+        self.assertIn('works %s and not beside it' % nachher.WEGE[b'inside'], o.NACH_ID['metalfx_direct'].text)
         fsr4 = 'winmac_metal: first FSR 4 frame encoded 1280x720 -> 1920x1080\n'
         zahlen = bericht.zaehlen([(i, int(i*4e7), 40., 39., 1., 0, 5, 0) for i in range(7200)])
         for n, (log, skalierer, weg) in enumerate(((innen, 'MetalFX', 'inside each frame'), (innen*3, 'MetalFX', 'inside each frame'), (daneben, 'MetalFX', 'beside each frame'),
                                                    (innen+'x\n'+daneben, 'MetalFX', 'inside each frame, then beside each frame'), (daneben+fsr4, 'FSR 4', ''), (innen.replace(' way=inside', ''), 'MetalFX', ''), ('x\n', 'game', ''))):
             run = self.lauf(name='20261224-13000%d-000001_Hybrid_1' % n, bilder=9000)
             (run/'weg.log').write_text('davor\n'+log)
-            mehr = nachher.belege(run/'weg.log', o.STANDARD)[1]
-            self.assertEqual((mehr['skalierer'], mehr['skalierer_weg']), (skalierer, weg), log)
+            ja, mehr = nachher.belege(run/'weg.log', o.STANDARD)
+            self.assertEqual((mehr['skalierer'], mehr['skalierer_weg'], 'metalfx_direct' in ja), (skalierer, weg, False), log)
+            an = nachher.belege(run/'weg.log', dict(o.STANDARD, fsr4='off', metalfx_direct='on'))[0]
+            self.assertEqual(an.get('metalfx_direct'), weg == 'inside each frame' if skalierer == 'MetalFX' else None, log)
             ende = json.loads((run/'Ende.json').read_text())
             (run/'Ende.json').write_text(json.dumps(dict(ende, protokoll=dict(mehr, schutz=True, innen=[1280, 720]))))
             s = protokoll.lesen(Path(protokoll.packen(run, self.orte)['path']))[0]
@@ -920,7 +921,7 @@ class Paket(MitLauf):
     def test_ordner_der_ersten_fassung(self):
         """Nach einem Absturz und einem Update liegt noch ein Laufordner der Fassung davor da. Der Knopf und der naechste Start packen auch ihn.
         Was es damals nicht gab, gilt als Vorgabe."""
-        soll = {n: x for n, x in dict(o.STANDARD, log='on', log_level='high', hdr='off').items() if n != 'm5_shaders'}      # die hat ein M5 nicht, und HDR war aus
+        soll = {n: x for n, x in dict(o.STANDARD, log='on', log_level='high', hdr='off').items() if o.gibt_es(n, 1010)}      # zwei hat ein M5 nicht, und HDR war aus
         for packen in (lambda run: protokoll.packen(run, self.orte), lambda run: lauf.nachholen(self.orte)):
             run = self.lauf(bilder=400, code=5)
             start = json.loads((run/'Start.json').read_text())

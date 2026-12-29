@@ -165,6 +165,11 @@ OPTIONEN = (
            "the game uses its own upscaler.",
            (Beleg('WINMAC_FSR4', BRUECKE, 'static int fsr4_requested'),
             Beleg('WINMAC_FIDELITYFX_METALFX', 'crates/winmac-hle/src/modules/fidelityfx.rs', 'WINMAC_FIDELITYFX_METALFX'))),
+    # Auf M1 bis M4 lief es noch nie, darum ist es dort aus, bis jemand es einschaltet. Ab dem M5 entscheidet der Chip (umgebung.py, KARTE), und den Schalter gibt es nicht
+    Option('metalfx_direct', 'Experimental faster MetalFX', 'picture', AN_AUS,
+           'Only while FSR 4 is off. MetalFX then works inside each frame and not beside it, so the graphics chip waits less. On my M5 Pro that gave about 5 % more frames per '
+           'second and the same picture (measured). On an M1 to M4 nobody has tried it yet. If the graphics chip keeps dropping out with it, it turns itself off until the game ends.',
+           (Beleg('WINMAC_METALFX_DIRECT', 'tools/metal/bridge/mfx-direct.h', 'getenv("WINMAC_METALFX_DIRECT")'),)),
     Option('sharpness', 'Sharpness', 'picture', (Wert('game', "The game's choice"),),
            'Sharpening after upscaling, with FSR 4 and with MetalFX. Any value above 0 adds a pass over the whole picture. MetalFX makes softer what moves, so that is sharpened '
            'even with the choice of the game, and with a value here it never gets less than what stands still. 0 switches that off as well.',
@@ -272,7 +277,7 @@ FRUEHERE_OPTIONEN = {'frame_generation_cleanup': Option('frame_generation_cleanu
 # So lief der Hybrid am 24.12.2026 ab 11:27, auch die Aufzeichnung lief dort mit. Bis zum 26.12.2026 war sie hier trotzdem aus. Jetzt ist sie an: Geht etwas
 # schief, gibt es das Log schon, und niemand muss den Fehler noch einmal herbeispielen. Wer eine Fassung von vorher hat, kommt einmal darauf (umstieg.py)
 STANDARD = dict(version='hybrid', console='x', controller='dualsense', mouse='on', input_guide='off', button_symbols='auto', first_person='off', display='gamemode', aspect=NORMAL, output='1080p', inner='1280x720',
-                fsr4='on', sharpness='game', texture_filter='auto', heat_haze='on', distance_blur='on', depth_of_field='on', frame_rate='30', frame_generation='off', frame_rate_shown='max', anti_lag='on', hdr='on', raytracing='on', draw_distance=0.7, pedestrians=0.5,
+                fsr4='on', metalfx_direct='off', sharpness='game', texture_filter='auto', heat_haze='on', distance_blur='on', depth_of_field='on', frame_rate='30', frame_generation='off', frame_rate_shown='max', anti_lag='on', hdr='on', raytracing='on', draw_distance=0.7, pedestrians=0.5,
                 traffic=0.5, prewarmed='on', m5_shaders='off', hud='apple', log='on', log_level='medium')
 
 
@@ -323,7 +328,8 @@ def wert_lesen(name, wert):
 def gilt(id, wahl):
     """Wirkt diese Option bei dieser Wahl ueberhaupt? Das Original stellt fast alles selbst ein."""
     return ((wahl['version'] != 'original' or id in ('version', 'console', 'log', 'log_level')) and (id != 'log_level' or wahl['log'] == 'on') and
-            (id != 'frame_rate_shown' or wahl['frame_generation'] != 'off') and (id != 'mouse' or wahl['controller'] != 'keyboard'))
+            (id != 'frame_rate_shown' or wahl['frame_generation'] != 'off') and (id != 'mouse' or wahl['controller'] != 'keyboard') and
+            (id != 'metalfx_direct' or wahl['fsr4'] == 'off'))
 
 
 def marke(name, wert, wahl, lage=None):
@@ -334,10 +340,18 @@ def marke(name, wert, wahl, lage=None):
     return {TESTED: '', OLDER: 'older build', UNTESTED: 'untested'}[s]
 
 
+NUR_AUF = {'m5_shaders': (1009,), 'metalfx_direct': (1007, 1008, 1009)}
+
+
 def gibt_es(id, familie):
     """Gibt es diese Option auf einem Chip dieser GPU-Familie ueberhaupt? "M3/M4 Experimental Shader Speedup" nur auf M3 und M4 (Apple9): Ein M5 laeuft immer so, und fuer M1
-    und M2 spricht nichts dafuer."""
-    return id != 'm5_shaders' or familie == 1009
+    und M2 spricht nichts dafuer. "Experimental faster MetalFX" nur auf M1 bis M4: Ein M5 macht es von selbst, wo macOS ihn laesst."""
+    return id not in NUR_AUF or familie in NUR_AUF[id]
+
+
+def experimente(wahl):
+    """Die von beiden, die an sind und etwas tun, fuer Protokoll und Bericht. Ein Log von frueher kennt nicht jede"""
+    return ''.join(', %s on' % NACH_ID[n].titel for n in NUR_AUF if wahl.get(n) == 'on' and (n != 'metalfx_direct' or wahl.get('fsr4') == 'off'))
 
 
 def format_von(wahl):
@@ -533,7 +547,7 @@ def moeglich(name, wahl, lage=None):
 
 
 # Was von was abhaengt: zuerst die Fassung und die Konsole, dann das Bildformat, die Ausgabe und die innere Groesse
-REIHE = ('version', 'console', 'aspect', 'output', 'inner', 'fsr4', 'frame_rate', 'frame_generation', 'frame_rate_shown', 'anti_lag', 'hdr', 'raytracing', 'sharpness', 'texture_filter', *WEICH, 'controller', 'mouse', 'input_guide', 'button_symbols',
+REIHE = ('version', 'console', 'aspect', 'output', 'inner', 'fsr4', 'metalfx_direct', 'frame_rate', 'frame_generation', 'frame_rate_shown', 'anti_lag', 'hdr', 'raytracing', 'sharpness', 'texture_filter', *WEICH, 'controller', 'mouse', 'input_guide', 'button_symbols',
          'first_person', 'display', 'prewarmed', 'm5_shaders', 'draw_distance', 'pedestrians', 'traffic', 'hud', 'log', 'log_level')
 
 
@@ -637,6 +651,9 @@ def stand(name, wert, wahl, lage=None):
     if name == 'fsr4' and wert == 'off':
         return UNTESTED, ('The game uses its own upscaler here, not MetalFX: with Series X that needs title notes, which Setup can get. '
                           'My test drives used FSR 4.' if ohne else 'I nearly always play with FSR 4. MetalFX ran for a few minutes here, and players use it on M1 to M4.')
+    if (name, wert) == ('metalfx_direct', 'on'):
+        return UNTESTED, ('It does nothing here: the game uses its own upscaler, not MetalFX.' if ohne else
+                          'Nobody has played with it on an M1 to M4 yet. Please send me the log after a longer session, whether it helped or not.')
     if name == 'sharpness' and wert != 'game' and ohne:
         return UNTESTED, "It does nothing here: it sharpens after FSR 4 and MetalFX, and the game uses its own upscaler."
     if name == 'sharpness' and wert != 'game':

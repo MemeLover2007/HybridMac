@@ -208,7 +208,8 @@ struct SizeCard: View {
                 if !words.isEmpty { Caption(words) }
             }
             VStack(alignment: .leading, spacing: Look.Card.gap) {
-                ForEach(options.filter { $0.id != "aspect" }) { OptionRow(option: $0, note: $0.id == "inner" ? $0.isFixed ? "" : status.size : $0.text(of: starter.value($0))) }
+                // The faster MetalFX has its line only while MetalFX draws. With FSR 4 it would be one grey line more in a small window
+                ForEach(options.filter { $0.id != "aspect" && ($0.id != "metalfx_direct" || $0.applies) }) { OptionRow(option: $0, note: $0.id == "inner" ? $0.isFixed ? "" : status.size : $0.text(of: starter.value($0)), explained: $0.id == "metalfx_direct") }
             }
             .padding(.top, shape == nil ? 0 : Look.Card.after)          // the menu is a little higher than the title
         }

@@ -25,7 +25,7 @@ KEINES = re.compile(rb'(?m)^winmac_metal: frame generation makes no frame: (.+)$
 STATT = re.compile(rb'(?m)^winmac_metal: frame generation by MetalFX in place of AMD Redstone: (.+)$')      # fg-instead.h
 # Warum ein anderes Bildformat als 16:9 nicht ging (resolution.rs, left_out). Dann laeuft alles in 16:9 weiter, in den Groessen derselben Stufe
 FORMAT_WEG = re.compile(rb'(?m)^picture shape  left out, the picture is 16:9[^:\n]*: (.+) \(WINMAC_\w+\)\s*$')
-# Wie MetalFX hochrechnete: im Auftrag des Bildes oder in einem eigenen daneben (WINMAC_METALFX_DIRECT). Die Worte dazu sind die aus `trial metalfx`
+# Wie MetalFX hochrechnete: im Auftrag des Bildes oder in einem eigenen daneben (WINMAC_METALFX_DIRECT). Die Worte dazu sind die der Option "Experimental faster MetalFX"
 WEG = re.compile(rb'(?m)^winmac_metal: MetalFX temporal scaler created [^\n]* way=(inside|beside)\)$')
 WEGE = {b'inside': 'inside each frame', b'beside': 'beside each frame'}
 # Wie die Bruecke das fertige Bild zeigt (picture_follow). Bis zur Welt und beim Laden sind Balken richtig, denn die Bilder dafuer hat das Spiel nur in 16:9: Diese Zeilen enden mit
@@ -159,6 +159,8 @@ def belege(protokoll, wahl):
             # Wechselt der Weg mitten im Spiel, legt die Bruecke einen neuen an und sagt es wieder. Mit FSR 4 traegt er nur dessen Angaben und rechnet nicht
             mehr['skalierer_weg'] = '' if fsr else ', then '.join(WEGE[w] for w in dict.fromkeys(WEG.findall(m)))
             ja['fsr4'] = bool(fsr) == (wahl['fsr4'] == 'on')
+            if wahl.get('metalfx_direct') == 'on' and mehr['skalierer'] == 'MetalFX':       # der letzte Weg zaehlt: Nach Aussetzern geht die Bruecke auf den anderen zurueck, und macOS kann ihn verweigern
+                ja['metalfx_direct'] = WEG.findall(m)[-1:] == [b'inside']
             bild = fsr or mfx
             if bild:
                 b, h_ = int(bild[1]), int(bild[2])

@@ -12,7 +12,7 @@
 // the GPU for the picture's, and the next picture's would wait on the GPU for that one: just what handoff-gate.h did away with, since now and then queues that wait for one another did not come
 // loose again, and the picture stood for four seconds. And after an order with the scaler in it that was lost, or never handed over, the next one would wait for a word that nobody says.
 //
-// An M1 to M4 has never run it, so there the scaler works as before until somebody asks for this way (./Start.command trial metalfx). The starter sets that for each chip (KARTE in
+// An M1 to M4 has never run it, so there the scaler works as before until somebody asks for this way ("Experimental faster MetalFX" in the window). The starter sets that for each chip (KARTE in
 // tools/starter/kern/umgebung.py), and without the starter the bridge does the same by itself.
 #include "mfx-kind.h"
 #define MFX_DIRECT_KEY 32u                      // in mfx_temporal_key.cfg_flags: one of these cannot stand in for one of the older kind

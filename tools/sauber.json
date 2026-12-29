@@ -524,6 +524,11 @@
    "why": "AMD's notice, which this file puts next to what it takes out of AMD's file on the player's Mac"
   },
   {
+   "rule": "short-id",
+   "words": ["#43bee8e15333"],
+   "why": "no number: the public name of who brought the idea to run AMD's two networks on the Neural Engine, in issue 73"
+  },
+  {
    "rule": "email",
    "words": ["noreply@anthropic.com"],
    "why": "nobody's address: it marks commits that were written with an assistant"

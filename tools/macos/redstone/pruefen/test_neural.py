@@ -294,7 +294,7 @@ class Acts(unittest.TestCase):
             self.assertEqual({s['kernel'] for s in own}, set(re.findall(r'kernel void (\w+)\(', neural_text.TEXT)))
             for s, name in zip(own, ('pictures', 'way', 'warped', 'shares')):
                 size = layout.flow(display) if name == 'way' else neural_text.surfaces(display)[name][1:]
-                self.assertTrue(all(g*8 >= n for g, n in zip(s['groups'], size)))
+                self.assertTrue(all((g-1)*e < n <= g*e for g, e, n in zip(s['groups'], s['threads'], size)))
                 self.assertIn('neural_'+name, [b[2] for b in s['bind']])
                 self.assertLessEqual(neural_text.surfaces(display)[name][0]*neural_text.surfaces(display)[name][2], 16384)      # so hoch darf ein Bild sein
 
@@ -306,6 +306,76 @@ class Acts(unittest.TestCase):
                 r = subprocess.run(['xcrun', 'metal', '-std=metal3.1', '-Wall', '-Wextra', '-Werror', '-fno-fast-math', '-DRS_W=%d' % display[0], '-DRS_H=%d' % display[1], '-fsyntax-only', d+'/a.metal'],
                                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
                 self.assertEqual(r.returncode, 0, r.stdout.decode()[:2000])
+
+
+class Folder(unittest.TestCase):
+    """Der Ordner einer Ausgabe: gemacht, geprueft, neu gemacht, und nie halb"""
+    SIZE = '1920x1080'
+
+    def setUp(self):
+        d = tempfile.TemporaryDirectory()
+        self.addCleanup(d.cleanup)
+        self.redstone = Path(d.name)
+        (self.redstone/'amd').mkdir()
+        (self.redstone/'amd/model.bin').write_bytes(invented())
+        self.plan('ab'*32)
+
+    def plan(self, of):
+        (self.redstone/'redstone.json').write_text(json.dumps({'v': 1, 'files': {'plan.json': of}}))
+
+    def call(self, *words):
+        r = subprocess.run((sys.executable, '-E', '-s', '-B', str(HERE/'neural.py'))+words, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        return r.returncode, r.stdout.decode()
+
+    def test_folder(self):
+        self.assertEqual(self.call('--check', str(self.redstone), self.SIZE)[0], 4)
+        code, said = self.call('--make', str(self.redstone), self.SIZE)
+        self.assertEqual((code, json.loads(said)['ok']), (0, True), said)
+        folder = self.redstone/'neural'/self.SIZE
+        self.assertEqual([p.name for p in folder.parent.iterdir()], [self.SIZE])
+        self.assertEqual(neural.check(self.redstone, self.SIZE), (0, ''))
+        plan_, mark = json.loads((folder/'plan.json').read_text()), json.loads((folder/'redstone.json').read_text())
+        self.assertEqual((plan_['of'], mark['of'], mark['tested'], mark['made_by']), ('ab'*32, 'ab'*32, {}, neural.made_by()))
+        self.assertEqual(plan_['acts'], json.loads(json.dumps(neural_text.acts((1920, 1080)))))
+        self.assertEqual(plan_['surfaces'], {'neural_pictures': [256, 6*160], 'neural_way': [256, 4*160], 'neural_warped': [480, 24*272], 'neural_shares': [480, 5*272]})
+        self.assertEqual({p.name for p in folder.iterdir()}, {'plan.json', 'neural.metal', 'redstone.json', *(n+'.mlpackage' for n in neural.PARTS)})
+        # Was macOS daneben legt und was Setup eintraegt, gehoert nicht zu den Pruefsummen. Ein neuer Ordner faengt ohne beides an.
+        (folder/'look.mlmodelc').mkdir()
+        (folder/'redstone.json').write_text(json.dumps(dict(mark, tested={'ok': True})))
+        self.assertEqual(neural.check(self.redstone, self.SIZE)[0], 0)
+        (folder.parent/('.%s.left' % self.SIZE)).mkdir()
+        neural.make(self.redstone, self.SIZE)
+        self.assertEqual([p.name for p in folder.parent.iterdir()], [self.SIZE])
+        self.assertFalse((folder/'look.mlmodelc').exists())
+        self.assertEqual(json.loads((folder/'redstone.json').read_text())['tested'], {})
+        self.plan('cd'*32)                                          # Redstone wurde neu gemacht: Die Akte gehoeren zu einem anderen Plan.
+        self.assertEqual(neural.check(self.redstone, self.SIZE)[0], 3)
+        neural.make(self.redstone, self.SIZE)
+        weights = folder/'blend.mlpackage/Data/com.apple.CoreML/weights/weight.bin'
+        data = bytearray(weights.read_bytes())
+        data[5000] ^= 1
+        weights.write_bytes(data)
+        self.assertEqual(neural.check(self.redstone, self.SIZE)[0], 4)
+
+    def test_everything_that_makes_it_counts(self):
+        """Aendert sich eine Datei, aus der der Ordner entsteht, muss er neu gemacht werden: neural.py und alles, was es von hier holt"""
+        seen, rest = set(), ['neural.py']
+        while rest:
+            name = rest.pop()
+            if name not in seen:
+                seen.add(name)
+                rest += [n+'.py' for line in re.findall(r'(?m)^(?:import|from) (.+)$', (HERE/name).read_text()) for n in re.findall(r'\w+', line) if (HERE/(n+'.py')).is_file()]
+        self.assertEqual(set(neural.MADE_OF), seen)
+
+    def test_refused(self):
+        for size in ('1920x1088', '1920', 'x', '', '../1920x1080', '1920x1080x', '-1920x1080'):
+            self.assertEqual(self.call('--make', str(self.redstone), size)[0], 1, size)
+            self.assertEqual(neural.check(self.redstone, size)[0], 4, size)
+        self.assertFalse((self.redstone/'neural').exists())
+        (self.redstone/'amd/model.bin').write_bytes(b'short')        # mitten in der Arbeit geht etwas schief
+        self.assertEqual(self.call('--make', str(self.redstone), self.SIZE)[0], 1)
+        self.assertEqual(list((self.redstone/'neural').iterdir()), [])
+        self.assertEqual(self.call('--make')[0], 2)
 
 
 if __name__ == '__main__':

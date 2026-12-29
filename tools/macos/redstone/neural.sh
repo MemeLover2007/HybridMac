@@ -1,26 +1,25 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-3.0-or-later
 # How AMD Redstone's two networks do on this Mac's Neural Engine, without the graphics chip and without a title:
-#   tools/macos/redstone/neural.sh REDSTONE [--size 2560x1440] [--seconds 180] [--fps 30] [--processor] [--json]
+#   tools/macos/redstone/neural.sh REDSTONE [--size 2560x1440] [--seconds 180] [--fps 30] [--processor] [--again] [--json]
 # REDSTONE is the folder Setup makes out of AMD's file. neural.py writes the five models of that size to REDSTONE/neural/SIZE, macOS compiles them, and both networks run on
 # made-up numbers as they would for a picture: first as fast as they go, then at the pace given. What the Neural Engine makes is held against what the processor makes of the same numbers.
-# --processor: everything on the processor, to compare. The graphics chip gets no work; Core ML only looks up its name. 0: it works here. 1: it does not, and the line
-# says why.
+# --again: macOS compiles the models anew, as it has to after an update of itself. --processor: everything on the processor, to compare. The graphics chip gets no work; Core ML
+# only looks up its name. 0: it works here. 1: it does not, and the line says why.
 set -e
 folder="$1"
-[ -n "$folder" ] || { echo "usage: $0 REDSTONE [--size 2560x1440] [--seconds 180] [--fps 30] [--processor] [--json]" >&2; exit 2; }
+[ -n "$folder" ] || { echo "usage: $0 REDSTONE [--size 2560x1440] [--seconds 180] [--fps 30] [--processor] [--again] [--json]" >&2; exit 2; }
 shift
 here="$(cd "$(dirname "$0")" && pwd)"
-size=1920x1080; before=
-for a in "$@"; do [ "$before" != --size ] || size="$a"; before="$a"; done
+size=1920x1080; before=; again=
+for a in "$@"; do [ "$before" != --size ] || size="$a"; [ "$a" != --again ] || again=1; before="$a"; done
 work="$(mktemp -d)"
 trap 'rm -r "$work"' EXIT
-# Models that another state of neural.py wrote are made again.
-by="$(cat "$here/coreml.py" "$here/layout.py" "$here/weights.py" "$here/neural.py" | shasum -a 256)"
-if [ "$(cat "$folder/neural/$size/made-by" 2>/dev/null)" != "$by" ]; then
-    [ ! -d "$folder/neural/$size" ] || rm -r "$folder/neural/$size"
-    /usr/bin/python3 -E -s -B "$here/neural.py" "$folder" "$folder/neural" "$size"
-    echo "$by" > "$folder/neural/$size/made-by"
+# Models that another state of neural.py wrote, or that somebody changed, are made again.
+if ! /usr/bin/python3 -E -s -B "$here/neural.py" --check "$folder" "$size" > /dev/null; then
+    said="$(/usr/bin/python3 -E -s -B "$here/neural.py" --make "$folder" "$size")" || { echo "$said"; exit 1; }
+elif [ -n "$again" ]; then
+    for part in "$folder/neural/$size/"*.mlmodelc; do [ ! -d "$part" ] || rm -r "$part"; done
 fi
 cat > "$work/neural.mm" <<'MM'
 #include "redstone-neural.h"
@@ -109,6 +108,7 @@ int main(int argc, char **argv)
         for (int i = 2; i < argc; i++) {
             const std::string a = argv[i];
             if (a == "--json") as_json = true;
+            else if (a == "--again") continue;
             else if (a == "--processor") on_processor = true;
             else if (i + 1 < argc && a == "--size") { if (sscanf(argv[++i], "%ux%u", &w, &h) != 2) no("what size is that?"); }
             else if (i + 1 < argc && a == "--seconds") seconds = atof(argv[++i]);

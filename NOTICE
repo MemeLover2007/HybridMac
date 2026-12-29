@@ -222,7 +222,8 @@ has a licence of its own:
   tools/macos/redstone turns them into Metal on the Mac they are loaded to, next
   to AMD's licence, and never runs the file itself. What is here are programs of
   our own that calculate the layers of that network, tables of sizes and places,
-  and check sums;
+  and check sums. That its two networks can run on the Neural Engine 6e656f73
+  showed first (issue 73, idea and first working version); the code here is ours;
 - SPIRV-Cross of the Khronos Group (Apache-2.0), which writes those programs of
   AMD as Metal. Setup uses the one on the Mac, or loads its source and builds it.
 CodeWeavers' CrossOver Preview is not needed. Who has it can let Setup take the

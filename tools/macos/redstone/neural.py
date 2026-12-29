@@ -3,9 +3,14 @@
 # SPDX-FileCopyrightText: 2026 bobaknabe (https://github.com/TheHandsomeShr3k). Additional terms: NOTICE
 """neural.py: AMDs zwei Netze als kleine Core-ML-Modelle fuer Apples Neural Engine. Sie entstehen auf dem Mac des Spielers aus amd/model.bin.
 
-  neural.py REDSTONE ZIEL [BREITExHOEHE ...]      schreibt je Ausgabe die fuenf Pakete nach ZIEL/BREITExHOEHE/
+  neural.py --make REDSTONE BREITExHOEHE ...      schreibt je Ausgabe den Ordner REDSTONE/neural/BREITExHOEHE neu
+  neural.py --check REDSTONE BREITExHOEHE         0 = gut, 3 = von einer anderen Fassung oder zu einer anderen plan.json (neu machen), 4 = fehlt oder veraendert
+  neural.py --made-by                             Pruefsumme dessen, was hier erzeugt
+Eine Zeile JSON sagt, wie es ausging. In einem solchen Ordner liegen fuenf Pakete (macOS uebersetzt sie dort zu .mlmodelc), neural.metal und plan.json mit den drei Akten der Karte
+(neural_text.py) und redstone.json mit den Pruefsummen, wie im Ordner darueber. Warum nicht alles in der einen plan.json steht: Wer die Neural Engine nicht will, soll davon nichts
+lesen, und kein Mac muss seinen Redstone-Ordner dafuer neu machen.
 
-Die Idee, beide Netze auf die Neural Engine zu legen, und die erste Fassung, die das konnte, kommen aus issue 73.
+Die Idee, beide Netze auf die Neural Engine zu legen, und die erste Fassung, die das konnte, kommen von 6e656f73 (issue 73).
 
 Zwischen den Stufen des ersten Netzes werden die Bilder verschoben (Schritte 54, 83, 112), deshalb sind es mehrere Modelle. Das Verschieben macht der Prozessor
 (redstone-moves.h); das spart drei Wege zur Karte und zurueck in jedem Bild. Als Befehl der Neural Engine (resample) dauerte es auf einem M5 Pro ein Vielfaches davon.
@@ -16,15 +21,25 @@ Zwischen den Stufen des ersten Netzes werden die Bilder verschoben (Schritte 54,
   blend   154 bis 188: das zweite Netz, fuenf Anteile je Punkt
 AMDs Programm rundet die Werte im zweiten Netz zwischen den Schichten auf FP8. Das kann Core ML nicht; hier bleibt es bei FP16, also genauer als dort."""
 from array import array
+import hashlib
+import json
+import os
 from pathlib import Path
+import shutil
 import struct
 import sys
+import tempfile
+import time
 
 import coreml
 import layout
+import neural_text
 from layout import LAYERS, LIFTS
 from weights import wide
 
+HERE = Path(__file__).resolve().parent
+MADE_OF = ('coreml.py', 'layout.py', 'neural.py', 'neural_text.py', 'plan.py', 'weights.py')
+MARK = 'redstone.json'
 PARTS = ('look', 'flow2', 'flow3', 'flow4', 'blend')
 SLOPE = 0.2                                                             # so viel bleibt von einem negativen Wert
 FOUND = 13                                                              # Kanaele, die eine Stufe findet: viermal Bewegung, neun fuer die naechste Stufe
@@ -166,12 +181,92 @@ def write(model, to, display):
         MAKE[name](w, display).write(Path(to)/(name+'.mlpackage'))
 
 
+# ---- Der Ordner einer Ausgabe -------------------------------------------------------------------------------------------------------------------------------
+def digest(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def made_by():
+    """Eine Pruefsumme ueber alles, was den Inhalt bestimmt, ausser AMDs Modell: Von dem gibt es nur eines (amd.py)."""
+    h = hashlib.sha256()
+    for name in MADE_OF:
+        data = (HERE/name).read_bytes()
+        h.update(b'%s %d\n' % (name.encode(), len(data))+data)
+    return h.hexdigest()
+
+
+def display_of(size):
+    display = tuple(int(n) for n in size.split('x')) if size.replace('x', '', 1).isdigit() and size.count('x') == 1 else ()
+    if display not in layout.DISPLAYS:
+        raise ValueError('no pictures of %s are made' % size)
+    return display
+
+
+def belongs_to(redstone):
+    """Die Pruefsumme der plan.json, zu der die Akte gehoeren"""
+    return json.loads((Path(redstone)/MARK).read_text())['files']['plan.json']
+
+
+def make(redstone, size):
+    """Erst daneben, dann in einem Zug an den Platz. Was macOS aus den alten Paketen uebersetzt hat und das Ergebnis ihrer Probe gehen mit den alten."""
+    display, redstone = display_of(size), Path(redstone)
+    of = belongs_to(redstone)
+    to = redstone/'neural'/size
+    to.parent.mkdir(exist_ok=True)
+    for left in to.parent.glob('.'+size+'.*'):                          # von einem Mal, das nicht zu Ende kam
+        shutil.rmtree(left, ignore_errors=True)
+    temporary = Path(tempfile.mkdtemp(prefix='.'+size+'.', dir=str(to.parent)))
+    try:
+        write((redstone/'amd/model.bin').read_bytes(), temporary, display)
+        (temporary/'neural.metal').write_text(neural_text.TEXT)
+        (temporary/'plan.json').write_text(json.dumps(neural_text.written(display, of), separators=(',', ':'))+'\n')
+        files = {str(p.relative_to(temporary)): digest(p.read_bytes()) for p in sorted(temporary.rglob('*')) if p.is_file()}
+        (temporary/MARK).write_text(json.dumps({'v': 1, 'made_by': made_by(), 'of': of, 'files': files, 'tested': {}}, indent=1)+'\n')
+        os.chmod(temporary, 0o755)
+        if to.exists():
+            shutil.rmtree(to)
+        temporary.rename(to)
+    except BaseException:
+        shutil.rmtree(temporary, ignore_errors=True)
+        raise
+
+
+def check(redstone, size):
+    try:
+        display_of(size)
+        folder = Path(redstone)/'neural'/size
+        data = json.loads((folder/MARK).read_text())
+        files = data['files']
+        if data['v'] != 1 or not isinstance(files, dict) or not {'plan.json', 'neural.metal', *(n+'.mlpackage/Manifest.json' for n in PARTS)} <= set(files):
+            return 4, 'it is of another kind'
+        for name, sha in files.items():
+            if '..' in Path(name).parts or Path(name).is_absolute() or not (folder/name).is_file():
+                return 4, '%s is missing' % name
+            if digest((folder/name).read_bytes()) != sha:
+                return 4, '%s is not as it was written' % name
+        return (0, '') if data['made_by'] == made_by() and data['of'] == belongs_to(redstone) else (3, 'made by another version or for another plan')
+    except (OSError, ValueError, KeyError, TypeError, AttributeError) as e:
+        return 4, str(e) or type(e).__name__
+
+
 def main(argv):
-    model = (Path(argv[0])/'amd/model.bin').read_bytes()
-    for size in argv[2:] or ['1920x1080']:
-        display = tuple(map(int, size.split('x')))
-        write(model, Path(argv[1])/size, display)
-    return 0
+    start, code, why = time.monotonic(), 0, ''
+    if argv == ['--made-by']:
+        print(made_by())
+        return 0
+    if len(argv) == 3 and argv[0] == '--check':
+        code, why = check(*argv[1:])
+    elif len(argv) > 2 and argv[0] == '--make':
+        try:
+            for size in argv[2:]:
+                make(argv[1], size)
+        except (OSError, ValueError, KeyError, TypeError) as e:
+            code, why = 1, str(e) or type(e).__name__
+    else:
+        print('usage: neural.py --make REDSTONE SIZE ... | --check REDSTONE SIZE | --made-by', file=sys.stderr)
+        return 2
+    print(json.dumps({'ok': not code, 'why': why, 'seconds': round(time.monotonic()-start, 2)}))
+    return code
 
 
 if __name__ == '__main__':

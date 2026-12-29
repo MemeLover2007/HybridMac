@@ -276,6 +276,20 @@ When you choose **Keyboard and mouse** for the first time, HybridMac shows the m
 The letters stand for the places on a US keyboard. On a French keyboard you walk with Z Q S D, which are in the same places. On a German one look behind
 is the key with Y on it.
 
+**Your own keys.** Each action can have up to three keys, buttons of the mouse or turns of its wheel. The buttons at the side of a mouse work too, as Mouse 4 and
+Mouse 5. On foot and in a car the same key may do different things. If you give an action a key that another one has, that one loses it, and I tell you which.
+**Esc**, **Return** and **Delete** always pause, confirm and go back, and **F7** to **F10**, Command, Option and Caps Lock cannot be used. A change counts at once,
+in a running game too. In Terminal it goes like this:
+
+```sh
+./Start.command keys                             # every action with its keys, a * marks the ones you changed
+./Start.command keys set foot.jump Mouse4 Space  # jump with a button at the side of the mouse, or with the space bar
+./Start.command keys names                       # how the keys are called there
+./Start.command keys reset foot.jump             # back to the first key. Without a name all of them go back
+```
+
+The table above, and what I say about keys elsewhere in this guide, is about the first keys.
+
 The game only knows controllers, so its hints show the buttons in the middle column, unless **Button symbols** (below) puts keys there. The right column is for the game's own control scheme **Default**,
 which it starts with. Did you choose **Classic** in the game (Pause, Settings, Control Scheme)? Then set **Control scheme in the game** to `classic` on
 the Controls page of HybridMac's menu (**F10**), and Shift, Space, Control, C and R do the same as before: on foot and in
@@ -330,7 +344,7 @@ for some seconds only, on foot and in a car. On foot the picture goes black for 
 as at the start beside the car, nothing changes.
 
 Down on the mouse wheel is towards you, whatever **Natural scrolling** says. On a trackpad a short swipe with two fingers is one press, a long one
-several. The buttons at the side of a mouse do nothing. And while you hold Command, macOS keeps its own shortcuts: with Space it opens Spotlight, with Tab
+several. The buttons at the side of a mouse do nothing until you give them an action. And while you hold Command, macOS keeps its own shortcuts: with Space it opens Spotlight, with Tab
 it switches to another app. There the pointer is free, and back in the game the mouse moves the camera again if the pointer is over the picture. If it is
 not, click into the picture once. Control with an arrow key is a shortcut too and leaves the game, so crouch with **C** if you need the arrow keys then.
 

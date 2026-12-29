@@ -13,6 +13,7 @@ start goes through `starter.py`, so the terminal can do exactly the same. Until 
 ./Start.command start --profile max --traffic 0.3
 ./Start.command start --benchmark x           # 4 minutes with the same save and settings on every Mac (or s)
 ./Start.command game "/path/to/the game.exe"  # choose your own copy of the game
+./Start.command keys set foot.jump Mouse4 Space  # put an action on other keys ("keys" lists all of them, "keys reset" takes it back)
 ./Start.command shaders all                   # prepare the shaders for exactly this graphics chip
 ./Start.command start --skip-native           # start although this version needs "shaders all" first (see below), to look for an error or for a test
 ./Start.command saves list                    # your saves, and those of other ports on this Mac
@@ -196,7 +197,7 @@ save (`WINMAC_CLOCK_START`), on every day and every Mac. With a `winmac.exe` of 
 
 ## Where things are
 
-`~/Library/Application Support/WinMac-Hybrid/`: `pfade.json` (written by Setup), `trial` (only after `trial`: the name, and the update it was chosen for), `hanglog` and `speedlog` (empty files, only after `hanglog on` and `speedlog on`), `vis-alias` (a value set by hand with a version up to 2026-12-28-3), `vis-alias-dropout` and `vis-alias-dropout-2` (left by versions up to 2026-12-26-6 on an M3 or M4; the next start removes all three), `auswahl.json` (your settings), `f10.json` (what you chose in the F10 menu of the game and the window does not have; can be deleted), `tasten-gezeigt` (an empty file: the window
+`~/Library/Application Support/WinMac-Hybrid/`: `pfade.json` (written by Setup), `trial` (only after `trial`: the name, and the update it was chosen for), `hanglog` and `speedlog` (empty files, only after `hanglog on` and `speedlog on`), `vis-alias` (a value set by hand with a version up to 2026-12-28-3), `vis-alias-dropout` and `vis-alias-dropout-2` (left by versions up to 2026-12-26-6 on an M3 or M4; the next start removes all three), `auswahl.json` (your settings), `tasten.json` (the keys you changed, only while there are any), `f10.json` (what you chose in the F10 menu of the game and the window does not have; can be deleted), `tasten-gezeigt` (an empty file: the window
 has shown the keys on its own once), `controller-umgestellt` (an empty file: a choice **Xbox** of an earlier version has become **Controller**, or there was
 none), `log-umgestellt` (an empty file: the session log an earlier version had off has been switched on, or there was none to switch), `redstone-umgestellt` (an empty file: frame generation has turned itself on with AMD Redstone, or you have set it yourself),
 `redstone-gezeigt` (an empty file: the window has told you about AMD Redstone, or you chose it yourself), `native-gezeigt` (the version for which the window has told you that it needs new shaders), `m5-gefragt` (an empty file: on an M3 or M4 the window has asked about **M3/M4 Experimental Shader Speedup** once, or you turned it on yourself), `ohne-strahlen-gefragt` (an empty file: after a session with three or more dropouts on an M3 or M4 the window has asked once whether to turn ray tracing off), `bildformat-gefragt` (the window has asked how the game should fill the screen, or you chose it yourself. In it is what you chose: it counts while `auswahl.json` does not name a shape), `redstone-statt-gesagt` (why AMD Redstone, which you chose, did not work here, once for each reason the window has told you), `fenster-heute` (the date, and which questions and recommendations you have answered that day: after two the others wait until tomorrow), `bessere-gefragt` (which new recommended settings the window has asked you about, one in each line; without it, it asks again), `update.json` (the
@@ -209,7 +210,7 @@ a running game, removed afterwards), `controller.json` (what you set for your co
 | `kern/umgebung.py`, `kern/grundschalter.json` | from your choice to the switches of the program |
 | `kern/lage.py`, `kern/profile.py` | what this Mac can do, and which profile suits it |
 | `kern/messlauf.py` | which of our own ways through FSR 4 Setup measured to be faster on this chip (M1 to M4) |
-| `kern/tasten.py` | the keys the window shows beside **Keyboard and mouse**. They have to agree with [GUIDE.md](../../GUIDE.md), `test_tasten.py` compares them |
+| `kern/tasten.py` | every action of the game with its keys, the ones you changed, and what the window shows beside **Keyboard and mouse**. The table has to agree with `gameinput_bindings.rs` and [GUIDE.md](../../GUIDE.md), `test_tasten.py` compares them |
 | `kern/f10.py` | keeps what you change in the game's F10 menu: in `auswahl.json` what the window has too, the rest in `f10.json` |
 | `kern/controller.py` | what you set for each kind of controller: checks it, keeps it in `controller.json` and tells the game, a running one too ([docs/macos.md](../../docs/macos.md#game-controllers)) |
 | `kern/umstieg.py` | once per Mac: from the choice **Xbox** of an earlier version to **Controller**, the session log from off to on, and the sentences about it |
@@ -227,6 +228,7 @@ a running game, removed afterwards), `controller.json` (what you set for your co
 | `app/Window.swift`, `app/Pages.swift`, `app/Cards.swift`, `app/Steps.swift` | the frame, the tabs **Game**, **Picture**, **Shaders**, **Performance** and **This Mac**, the cards on them, the first steps |
 | `app/Look.swift`, `app/Seaside.swift` | how the window looks: every colour, font and measure, how large all of it is in a window of any size, and the drawn place at the top |
 | `app/Panels.swift`, `app/Controls.swift` | the parts all pages are made of, from the card to the switch |
+| `app/Keyboard.swift`, `app/KeyBindings.swift` | what macOS calls a key, what stands on it, where it lies and which one was pressed; and the sheet that puts an action on another one |
 | `app/Popups.swift` | what opens by itself: new shaders this version needs, a new setting for this chip, or an update. The core says which one, the window only when |
 | `app/Shapes.swift`, `app/Devices.swift`, `app/Drive.swift`, `app/Screens.swift` | the one that asks how the game should fill the screen, with the screens of this Mac drawn, and which screens there are |
 | `app/Renewal.swift` | the same from the side of the window: after an update or **Go back** it opens the other one and quits by itself |

@@ -244,6 +244,8 @@ way() { env -u WINMAC_METALFX_DIRECT -u WINMAC_METALFX_DIRECT_BEAT "$@"; }
 # The starter sets the same for each chip, and nothing that starts the title without it says a word about this.
 grep -q "^ *'WINMAC_METALFX_DIRECT': *('0', *'0', *'1')" tools/starter/kern/umgebung.py
 ! grep -l WINMAC_METALFX_DIRECT tools/macos/play-*.sh tools/macos/rays*.sh tools/macos/winmac.sh tools/macos/sets/* tools/starter/kern/grundschalter.json || { echo "mfx-direct.sh: one of these sets it for every chip"; exit 1; }
+# The scaler gets the fence ahead of its work: nothing else on the GPU makes it wait for the picture, or what comes behind it for the scaler. And it does not keep it.
+[ "$(sed -n '/^static void mfx_direct_encode(/,/^}/p' tools/metal/bridge/mfx-direct.h | grep '^    ' | tr -s ' \n' ' ')" = " scaler.fence = fence; [(id<MTL4FXTemporalScaler>)scaler encodeToCommandBuffer:cb]; scaler.fence = nil; " ]
 # With queue barriers it does not begin: they are not the scaler's. And FSR 4 keeps the older kind, which only carries its numbers.
 [ "$(grep -c 'const int direct = mfx_alone && !use_qbar && mfx_direct_on();' tools/macos/metal-bridge.sh)" = 1 ]
 [ "$(grep -c '(direct ? MFX_DIRECT_KEY : 0u)' tools/macos/metal-bridge.sh)" = 1 ]

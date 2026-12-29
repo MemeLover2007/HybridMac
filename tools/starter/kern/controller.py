@@ -60,7 +60,7 @@ REGLER = {
 ZURUECK = 'factory'
 
 UNLESBAR = 'Your own controller settings could not be read, so everything is as it comes. Changing something here makes a new file.'
-ORIGINAL = 'The original WinMac has no settings for controllers.'
+ORIGINAL = 'The original WinMac has no settings for controllers, so there everything is as it comes.'
 SOFORT = 'A change counts at once, in a running game too.'
 ERST_DANN = 'The game that is running was started without this. A change counts from its next start on.'
 TASTATUR = 'You play with keyboard and mouse now. This counts as soon as you choose a controller.'

@@ -190,7 +190,7 @@ struct FeelCard: View {
         Card(title: kind.hasTriggers ? "Triggers and vibration" : "Vibration") {} content: {
             if kind.hasTriggers { row("Triggers", "trigger", kept?.trigger, ["resist.left", "resist.right"], kept?.resist.right ?? 0, .triggers) { controls.hub.feel(triggers: $0, on: kind) } }
             row("Vibration", "rumble", kept?.rumble, ["vibration"], kept?.vibration ?? 100, .vibration) { controls.hub.feel(vibration: $0, on: kind) }
-            Caption(kind.hasTriggers ? "The triggers push back only while something happens, as when you shoot or brake hard. The switches turn it off." : "The switch turns it off.")
+            Caption(kind.hasTriggers ? "The triggers push back only when you shoot, brake hard and so on. The switches turn them off." : "The switch turns it off.")
         }
         .disabled(controls.isLocked)
     }
@@ -236,6 +236,7 @@ struct LightCard: View {
     }
 
     private struct Swatch: ButtonStyle {
+        @Environment(\.isEnabled) private var enabled
         let colour: Color
         let chosen: Bool
 
@@ -243,7 +244,7 @@ struct LightCard: View {
             let size = Look.Controls.swatch
             configuration.label.frame(width: size, height: size).background { Circle().fill(colour).overlay { Circle().strokeBorder(.line, lineWidth: Look.chosenLine) } }
                 .overlay { if chosen { Circle().strokeBorder(.text, lineWidth: Look.focusLine).padding(-Look.focusLine * 1.6) } }
-                .modifier(FocusRing(radius: size / 2)).contentShape(.circle)
+                .compositingGroup().opacity(enabled ? 1 : Look.faded).modifier(FocusRing(radius: size / 2)).contentShape(.circle)
         }
     }
 }

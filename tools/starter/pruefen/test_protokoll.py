@@ -1196,6 +1196,7 @@ class Teilen(MitLauf):
         for nr, (zeilen, zahlen, soll) in enumerate((
                 ([minute(60, 60)]*9+[minute(60, 24)]*2, dict(real_s=660, game_s=588, pct=89.1), 'the game ran at 89 % of real time'),
                 ([minute(60.01, 42.87)]*14+[minute(30, 1, '; 30.0 s after it: picture -29.00 s, sound +0.00 s'), minute(60, 1)[:-9]+'\n'], dict(real_s=840, game_s=600, pct=71.4), 'the game ran at 71 % of real time'),
+                ([minute(60, 60)]*5+[minute(8*3600+60, 60.07)], dict(real_s=300, game_s=300, pct=100.0), ''),       # Der Mac schlief acht Stunden
                 ([minute(60, 58)]*5, dict(real_s=300, game_s=290, pct=96.7), ''), ([minute(60, 20)], {}, ''), ([], {}, ''))):
             run = self.lauf(bilder=9000, stufe='medium', name='20261224-10000%d-000001_Hybrid_1' % nr)
             log = (run/'Spiel.log').read_text()

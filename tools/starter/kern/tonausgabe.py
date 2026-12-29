@@ -15,6 +15,7 @@ DANACH = re.compile(rb' (\d+\.\d+) s after it: picture ([+-]\d+\.\d+) s, sound (
 # Je volle Minute in der Welt, ohne Pause und ohne Ladebild (sound_picture.rs): so viele Sekunden vergingen, und so weit ging die Uhr des Spiels
 MINUTE = re.compile(rb"sound and picture: (\d+\.\d+) s: .*?, the picture's clock (\d+\.\d+) s; .*, a minute of the world\s*$")
 UHR_AB_S = 120         # mit weniger sagt ein einziges Nachladen zu viel
+SCHLIEF_S = 90         # so lang ist keine Minute (453 davon: hoechstens 60,05 s): Der Mac schlief dabei, und die Uhr von Wine ging weiter (mach_continuous_time), die des Spiels nicht
 TAG, GLEICH, SO_LANGE = 86400e3, 3000, 10      # ms, ms, s: So kurz nach einem Halt des Geraets schliesst das Spiel deswegen, und so lange nach einer Pause wird verglichen
 ZEILEN, MERKEN = 40, 200
 KOPF = 'Sound output and pauses (UTC, as in game.log)'
@@ -88,7 +89,8 @@ class Tonausgabe:
             return
         m = MINUTE.search(z)
         if m:
-            self.echt, self.spiel = self.echt+float(m[1]), self.spiel+float(m[2])
+            if float(m[1]) < SCHLIEF_S:
+                self.echt, self.spiel = self.echt+float(m[1]), self.spiel+float(m[2])
             return
         m = PAUSE.search(z)
         if m:

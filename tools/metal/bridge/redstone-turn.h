@@ -38,6 +38,7 @@ enum { RT_LATELY = 120, RT_LOOKS = 60, RT_ROW = 3, RT_MANY = 6, RT_LEARNS = 8, R
 #define RT_STAYS 2.0                                // s that the graphics chip has it at the least once the title is too fast, and twice as long each time that happens within RT_SOON of its return, up to
 #define RT_SOON 30.0                                // RT_STAYS_MOST: a title right at the pace where there is no time for it would go to and fro with every other picture
 #define RT_STAYS_MOST 60.0
+#define RT_OVER 0.001                               // s that both networks may take longer than there is time for before they go back to it. At 2560x1440 they take 9.0 to 9.2 ms in the game, with time for 8.4 to 9.5
 #define RT_FIRST_LINE 10.0                          // s until the log has its first line of it; then one every minute
 
 struct rt_hands {
@@ -161,14 +162,29 @@ static double rt_paced(struct rt *t, struct rt_pace *p, double at, double held, 
     p->worked = worked;
     return fmax(p->takes, fmin(p->every, 1.03 * p->work));
 }
-// All the time the chip was busy, whoever gave it the work: `from` to `to` for each order, in the order they end. Where two were on it at once that counts once.
-struct rt_work { os_unfair_lock lock; double all, until; };
+// All the time the chip was busy, whoever gave it the work: `from` to `to` for each order, as they come back. Where two were on it at once that counts once. A short one beside a long one comes back first, so
+// the last times are kept and put together: without that 29 of 34 ms were left at 2560x1440 (worked out from a drive). Of so many at once, with nothing between them, there are never this many.
+enum { RT_SPANS = 16 };
+struct rt_work { os_unfair_lock lock; double all, from[RT_SPANS], to[RT_SPANS]; int n; };
 static void rt_works(struct rt_work *w, double from, double to)
 {
     if (!(from > 0) || !(to > from)) return;
     os_unfair_lock_lock(&w->lock);
-    w->all += fmax(0, to - fmax(from, w->until));
-    w->until = fmax(w->until, to);
+    int n = 0, first = 0;
+    for (int i = 0; i < w->n; i++) {
+        if (w->to[i] < from || w->from[i] > to) { w->from[n] = w->from[i]; w->to[n] = w->to[i]; n++; continue; }
+        w->all -= w->to[i] - w->from[i];
+        from = fmin(from, w->from[i]);
+        to = fmax(to, w->to[i]);
+    }
+    if (n == RT_SPANS) {                            // the one that is over for the longest stays counted, and that is all
+        for (int i = 1; i < n; i++) if (w->to[i] < w->to[first]) first = i;
+        n--;
+        w->from[first] = w->from[n]; w->to[first] = w->to[n];
+    }
+    w->from[n] = from; w->to[n] = to;
+    w->n = n + 1;
+    w->all += to - from;
     os_unfair_lock_unlock(&w->lock);
 }
 static double rt_worked(struct rt_work *w)
@@ -251,7 +267,7 @@ static int rt_fits(struct rt *t, double now, double needs, double took, char *li
     if (!(needs > 0)) return 1;
     if (t->needs != needs || (t->tight && now >= t->keeps)) t->nets = t->needs = needs;      // another size, or time to try again
     const double take = fmax(needs, t->nets);
-    const int tight = take > rs_spare(took) + (t->tight ? 0 : 0.0006) || (t->tight && now < t->stays);
+    const int tight = take > rs_spare(took) + (t->tight ? 0 : RT_OVER) || (t->tight && now < t->stays);
     if (tight != t->tight) {
         t->tight = tight;
         if (tight) {

@@ -350,12 +350,12 @@ static void the_pace(void)
     for (int i = 0; i < 19; i++) { IS(!strcmp(picture(0.020), "the chip"), "and for two seconds at the least"); now_is += 0.1; }
     now_is += 0.2;
     TOLD(0.020, "| AMD Redstone has time for the Neural Engine again: the title takes 33.3 ms for a picture | net1 act1 net2 act2 MADE REAL");
-    // A title that stays about the limit stays where it is: 0.8 ms either way is nothing. At 30 a second 8.9 ms are in time, also behind a fast scene.
-    const double limit = (needs + 0.001 - 0.0003) / 0.3;
-    for (int i = 0; i < 100; i++) { took = limit + (i & 1 ? 0.0008 : -0.0008); TOLD(0.020, all); }
+    // A title that stays about the limit stays where it is: 1.5 ms either way is nothing. At 30 a second 8.9 ms are in time, also behind a fast scene.
+    const double limit = (needs + 0.001 - RT_OVER / 2) / 0.3;
+    for (int i = 0; i < 100; i++) { took = limit + (i & 1 ? 0.0015 : -0.0015); TOLD(0.020, all); }
     took = limit - 0.002;
     IS(!strcmp(picture(0.020), "the chip"), "two milliseconds are something");
-    for (int i = 0; i < 100; i++) { took = limit + (i & 1 ? 0.0008 : -0.0008); IS(!strcmp(picture(0.020), "the chip"), "and there it stays as well"); }
+    for (int i = 0; i < 100; i++) { took = limit + (i & 1 ? 0.0015 : -0.0015); IS(!strcmp(picture(0.020), "the chip"), "and there it stays as well"); }
     // One that goes from side to side of it all the time (at 1440p and 30 a second, in the game): five minutes, and not even twenty changes. A scene that is too fast once a minute has its two seconds.
     anew();
     needs = 0.0089;
@@ -388,7 +388,7 @@ static void the_pace(void)
     for (int i = 0; i < 3; i++) {
         int over = 0, by_chip = 0;
         while (over < 300 && strcmp(picture(0.040), "the chip")) over++;
-        IS(over > 5 && over < 60 && strstr(line, "for now: both networks take 9.") && strstr(line, "(5.0 in Setup's test)"), "after %d pictures: %s", over, line);
+        IS(over > 5 && over < 60 && strstr(line, "for now: both networks take 10.") && strstr(line, "(5.0 in Setup's test)"), "after %d pictures: %s", over, line);
         while (by_chip < 10000 && !strcmp(picture(0.040), "the chip")) { by_chip++; now_is += 0.040; }
         const double after = by_chip * 0.040;
         IS(fabs(after - (i ? 300 : 60)) < 1, "tried again after %.1f s", after);
@@ -438,9 +438,10 @@ static void its_own_pace(void)
         for (int i = 0; i < 60; i++) {
             const double at = now_is + of[k].every * i;
             is = rt_paced(&t, &p, at, of[k].held, rt_worked(&w));
-            // Two orders, and one of another queue beside them: that time counts once. And one macOS has no times for
-            rt_works(&w, at + 0.001, at + 0.001 + 0.6 * of[k].works); rt_works(&w, at + 0.002, at + 0.001 + 0.7 * of[k].works);
-            rt_works(&w, at + 0.001 + 0.7 * of[k].works, at + 0.001 + of[k].works); rt_works(&w, 0, 0);
+            // Two orders, and two of another queue beside them that come back first: that time counts once. And one macOS has no times for
+            const double from = at + 0.001, all = of[k].works;
+            rt_works(&w, from + 0.2 * all, from + 0.3 * all); rt_works(&w, from + 0.4 * all, from + 0.7 * all);
+            rt_works(&w, from, from + 0.6 * all); rt_works(&w, from + 0.65 * all, from + all); rt_works(&w, 0, 0);
             rt_chip(&t, at, at + 0.001, at + of[k].busy);
         }
         IS(fabs(is - of[k].takes) < 1e-4, "%s: %.1f ms for a picture, not %.1f", of[k].what, is * 1e3, of[k].takes * 1e3);

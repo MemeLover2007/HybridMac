@@ -1444,6 +1444,23 @@ class Benchmark(MitLauf):
             self.assertIn('limited by: '+soll, '\n'.join(bericht.eckdaten(s)))
             self.assertIn('Limited by the screen, with frame generation.' if da else 'Limited by the processor.', self.auswerten(p))
 
+    def test_die_karte_war_fast_immer_voll(self):
+        """Zwei Logs sagten "processor", obwohl die Karte an fast jedem Bild 81 von 90 ms rechnete: Einmal zogen Menues das Mittel herunter, einmal lange Bilder, in denen sie nichts zu
+        tun hatte. Es zaehlt nur die Welt, und dort die Zeit"""
+        def reihe(mal, *teile):
+            aus, t = [(i, i*33340000, 33.34, 5, 28.34, 0, 2, 0) for i in range(1, 1501)], 1500*33340000
+            for anzahl, ms, karte, menge in teile*mal:
+                for _ in range(anzahl):
+                    t += int(ms*1e6)
+                    aus.append((len(aus)+1, t, ms, karte, ms-karte, 0, menge, 0))
+            return aus
+        for name, b, last, soll in (
+                ('immer', reihe(100, (40, 90.3, 82, 9)), 90.8, 'graphics chip'), ('mit Menues', reihe(4, (1000, 90.3, 82, 9), (1000, 33.34, 2, 2)), 90.8, 'graphics chip'),
+                ('mit langen leeren Bildern', reihe(60, (65, 90.3, 82, 9), (1, 660, 60, 9)), 82.5, 'graphics chip'), ('gut die halbe Zeit', reihe(200, (21, 40, 39, 9), (20, 40, 25, 9)), 80.4, 'graphics chip'),
+                ('nicht einmal die halbe', reihe(200, (20, 40, 39, 9), (21, 40, 25, 9)), 79.6, 'processor'), ('nie', reihe(100, (80, 50, 42, 9)), 84., 'processor')):
+            z = protokoll.kennzahlen(b, (), 30)
+            self.assertEqual((z['gpu_busy_pct'], z['limited_by'], bericht.messen(b)['limited_by']), (last, soll, soll), name)
+
     def test_metalfx_ist_arbeit(self):
         """Hochrechnen mit MetalFX hat eine eigene Zeile. Seine Zeit zaehlt als Arbeit der Karte, aber nicht als Auftrag des Bildes: Sonst waere ein Menue mit sechs die Welt. Das Muster
         kommt aus dem Quelltext der Bruecke."""

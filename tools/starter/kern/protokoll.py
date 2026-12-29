@@ -422,7 +422,9 @@ def gewartet_aufs_fenster(b, fenster):
 def bremse(b, ziel=30, ab=None, fenster=()):
     """Was bei diesen Bildern gebremst hat. Das Spiel verlangt selbst hoechstens 30 Bilder je Sekunde, im Starter laesst sich eine andere Grenze waehlen (`ziel`,
     None = keine). Wer sie alle macht, den bremst nichts anderes, auch wenn die Karte fast voll ist. Ohne Grenze ist beim Bildschirm Schluss, bei 60 oder 120. Und mit
-    Zwischenbildern kann er schon weit darunter bremsen (`fenster`: Auftraege.fenster). Wo das Protokoll davon nichts sagt, bleiben Karte und Prozessor."""
+    Zwischenbildern kann er schon weit darunter bremsen (`fenster`: Auftraege.fenster). Wo das Protokoll davon nichts sagt, bleiben Karte und Prozessor: die Karte, wenn sie
+    im Mittel oder ueber mehr als die halbe Zeit fast voll war. Lange Bilder, in denen sie nichts zu tun bekam (Nachladen, ein verdecktes Fenster), druecken das Mittel, und dann hiess
+    es "processor", obwohl sie sonst fast immer rechnete."""
     kurz = False
     if ziel != 30:      # gilt nur in der Welt und nicht gleich am Anfang: Menues bleiben bei 30, und wie lange jemand darin war, sagt nichts ueber den Mac
         welt = [x for x in b if x[0] >= (ab or SCHNELLER_AB) and x[6] >= bericht.AUFTRAEGE]
@@ -435,7 +437,8 @@ def bremse(b, ziel=30, ab=None, fenster=()):
             return GRENZE % grenze
     if not ziel and last < 88 and any(abs(fps-hz) <= 1 and mitte < 34*30/hz for hz in (60, 120)):
         return GRENZE_SCHIRM
-    return 'graphics chip' if last >= 88 else GRENZE_ZWISCHEN if gewartet_aufs_fenster(b, fenster) else 'processor'
+    voll = last >= 88 or 2*sum(x[2] for x in b if x[3] >= .88*x[2]) > sum(ms)
+    return 'graphics chip' if voll else GRENZE_ZWISCHEN if gewartet_aufs_fenster(b, fenster) else 'processor'
 
 
 MENUE_S = 10        # von hier an steht im Text, wie lange Menues und Ladebilder zu sehen waren

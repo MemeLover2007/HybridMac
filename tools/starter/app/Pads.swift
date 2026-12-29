@@ -91,6 +91,7 @@ struct PadSketch: View {
 /// What a shape is made of. The drawings only say this. Which colour it is by day and by night stands in Look.swift.
 enum PadTone: Sendable {
     case line, body, shade, grip, dark, dark2, deep, key, keyshade, text, grey, light, teal, pink, blue, lilac, green, red, yellow
+    case sign, rest                         // only in the signs: what stands on the card itself, and the directions that are not meant
 
     var paint: Paint {
         switch self {
@@ -113,6 +114,8 @@ enum PadTone: Sendable {
         case .green: .padGreen
         case .red: .padRed
         case .yellow: .padYellow
+        case .sign: .sticker
+        case .rest: .padRest
         }
     }
 }
@@ -121,7 +124,8 @@ enum PadTone: Sendable {
 struct PadPart: Sendable {
     struct Word: Sendable { let text: String, at: CGPoint, size: CGFloat, tone: PadTone }
 
-    let id: String, path: Path, fill, line: PadTone?, width: CGFloat
+    let id: String, fill, line: PadTone?, width: CGFloat
+    var path: Path
     var word: Word?
     var isFace = false                      // the first shape of a button is what lights up
     var isOnFace = false                    // and this is a sign on it. Some have theirs beside them
@@ -131,6 +135,12 @@ struct PadPart: Sendable {
 
     init(_ id: String, _ fill: PadTone?, _ line: PadTone?, _ width: CGFloat, _ path: String) {
         (self.id, self.path, self.fill, self.line, self.width) = (id, Path(svg: path), fill, line, width)
+    }
+
+    func turned(_ turn: CGAffineTransform) -> PadPart {
+        var part = self
+        part.path = path.applying(turn)
+        return part
     }
 
     init(_ id: String, word: String, _ x: CGFloat, _ y: CGFloat, _ size: CGFloat, _ tone: PadTone) {
@@ -234,6 +244,136 @@ extension PadKind {
         }
         let usual: [PadButton: String] = [.l1: "L1", .r1: "R1", .l2: "L2", .r2: "R2", .l3: "L3", .r3: "R3"]
         return own[button] ?? usual[button] ?? ""
+    }
+}
+
+// MARK: The signs of the buttons, in a list or a sentence
+
+/// A button as a sign: it has the shape and the colours it has on the drawing. L1 is flat, L2 a shield, L3 a stick from the side with an arrow down,
+/// the cross has the one direction filled. `height`: every sign is that high, and as wide as it has to be. It can be read from 22 points on.
+struct PadGlyph: View {
+    let kind: PadKind, button: PadButton
+    var height = Look.Pads.glyph
+
+    var body: some View { PadSign(art: PadSigns.art(kind, button), height: height).accessibilityLabel(kind.label(button)) }
+}
+
+/// The same for a stick that is moved, not pressed
+struct PadStickGlyph: View {
+    let side: HorizontalEdge
+    var height = Look.Pads.glyph
+
+    var body: some View { PadSign(art: PadSigns.stick(side == .leading ? "L" : "R"), height: height).accessibilityLabel(side == .leading ? "Left stick" : "Right stick") }
+}
+
+private struct PadSign: View {
+    let art: PadSigns.Art, height: CGFloat
+
+    var body: some View {
+        Canvas { context, size in
+            context.scaleBy(x: size.height / PadSigns.height, y: size.height / PadSigns.height)
+            for part in art.parts {
+                if let fill = part.fill { context.fill(part.path, with: .style(fill.paint)) }
+                if let line = part.line { context.stroke(part.path, with: .style(line.paint), style: StrokeStyle(lineWidth: part.width, lineCap: .round, lineJoin: .round)) }
+                if let word = part.word { context.draw(Text(word.text).font(.system(size: word.size, weight: .heavy, design: .rounded)).foregroundStyle(word.tone.paint), at: word.at) }
+            }
+        }
+        .frame(width: height * art.width / PadSigns.height, height: height)
+        .accessibilityElement().accessibilityAddTraits(.isImage)
+    }
+}
+
+/// How the signs are made: the same shapes as on a controller, on a height of 30
+private enum PadSigns {
+    typealias Art = (width: CGFloat, parts: [PadPart])
+    static let height: CGFloat = 30
+    private static let line: CGFloat = 2
+
+    static func art(_ kind: PadKind, _ button: PadButton) -> Art {
+        let letters = kind.letters(button)
+        switch button {
+        case .l1: return bumper(letters, .identity)
+        case .r1: return bumper(letters, CGAffineTransform(a: -1, b: 0, c: 0, d: 1, tx: 38, ty: 0))
+        case .l2, .r2: return (30, [PadPart("", .dark2, .line, line, "M6 1.5L24 1.5C26.6 1.5 28 3 28 5.4L28 14.5C28 21.6 22.6 26.6 15 28.6C7.4 26.6 2 21.6 2 14.5L2 5.4C2 3 3.4 1.5 6 1.5Z"),
+                                  PadPart("", word: letters, 15, 13.6, 13, .text)])
+        case .l3, .r3: return (34, [PadPart("", .sign, nil, 0, "M11 0.8L23 0.8L17 6.8Z"),
+                                  PadPart("", .dark2, .line, line, "M5.5 9L28.5 9C31 9 32.4 10.4 32.4 12.8L32.4 15.2C32.4 17.6 31 19 28.5 19L26 19L26 25.4C26 27.8 24.6 29 22.4 29L11.6 29C9.4 29 8 27.8 8 25.4L8 19L5.5 19C3 19 1.6 17.6 1.6 15.2L1.6 12.8C1.6 10.4 3 9 5.5 9Z"),
+                                  PadPart("", word: letters, 17, 19, 12.5, .text)])
+        case .up, .right, .down, .left: return cross(button, stones: kind == .dualsense || kind == .dualshock4)
+        case .north, .east, .south, .west: return face(kind, button, letters)
+        case .touchpad where kind == .dualshock4: return (38, [PadPart("", .dark2, .line, line, "M5 4.6L33 4.6C35.2 4.6 36.4 5.8 36.4 8L36.4 22.4C36.4 24.6 35.2 25.8 33 25.8L5 25.8C2.8 25.8 1.6 24.6 1.6 22.4L1.6 8C1.6 5.8 2.8 4.6 5 4.6Z"),
+                                                               PadPart("", nil, .text, 2.4, "M14.6 13L19 17.2L23.4 13")])
+        case .touchpad: return (38, [PadPart("", .light, .line, line, "M4.5 5L33.5 5C35.8 5 36.8 6.4 36.4 8.6L33.6 23C33.1 25.4 31.6 26.4 29.4 26.4L8.6 26.4C6.4 26.4 4.9 25.4 4.4 23L1.6 8.6C1.2 6.4 2.2 5 4.5 5Z"),
+                                    PadPart("", .body, .line, line, "M7.6 5L30.4 5C32 5 32.8 6 32.5 7.6L30.3 20C30 21.6 29 22.4 27.5 22.4L10.5 22.4C9 22.4 8 21.6 7.7 20L5.5 7.6C5.2 6 6 5 7.6 5Z"),
+                                    PadPart("", nil, .grey, 2.4, "M14.6 11.4L19 15.6L23.4 11.4")])
+        case .create, .options, .share: return small(kind, button)
+        }
+    }
+
+    static func stick(_ letter: String) -> Art {
+        (30, [PadPart("", .sign, nil, 0, "M15 0L18.4 4L11.6 4ZM15 30L11.6 26L18.4 26ZM0 15L4 11.6L4 18.4ZM30 15L26 18.4L26 11.6Z"),
+              PadPart("", .dark2, .line, line, circle(15, 15, 9)), PadPart("", word: letter, 15, 15, 12.5, .text)])
+    }
+
+    private static func bumper(_ letters: String, _ turn: CGAffineTransform) -> Art {
+        (38, [PadPart("", .dark, .line, line, "M2 20.6C2 12.4 7.4 6.6 16 5.6C21.6 4.9 27.4 4.8 32 5.4C34.8 5.8 36 7.4 36 10L36 21.4C36 23.6 34.8 24.8 32.6 24.8L5.6 24.8C3.2 24.8 2 23.4 2 20.6Z").turned(turn),
+              PadPart("", word: letters, 19.4 + (turn.a < 0 ? -0.8 : 0.8), 15.4, 13, .text)])
+    }
+
+    private static func face(_ kind: PadKind, _ button: PadButton, _ letters: String) -> Art {
+        let disc = [PadPart("", .key, .line, line, circle(15, 15, 13)), PadPart("", .keyshade, nil, 0, "M4.2 19.6C7.4 28.6 22.6 28.6 25.8 19.6C21 24.4 9 24.4 4.2 19.6Z")]
+        if !letters.isEmpty {
+            let tones: [PadButton: PadTone] = kind == .xbox ? [.south: .green, .east: .red, .west: .blue, .north: .yellow] : [:]
+            return (30, disc + [PadPart("", word: letters, 15, 15, 17, tones[button] ?? .grey)])
+        }
+        guard kind != .other else {                                                             // nobody knows what is written on it: the place says which one it is
+            let places: [(PadButton, CGFloat, CGFloat)] = [(.north, 15, 5.8), (.west, 5.8, 15), (.east, 24.2, 15), (.south, 15, 24.2)]
+            return (30, places.map { PadPart("", $0.0 == button ? .sign : .rest, .line, 1.8, circle($0.1, $0.2, 4.7)) })
+        }
+        let sign: (String, PadTone) = switch button {
+        case .north: ("M15 8L21.4 18.9L8.6 18.9Z", .teal)
+        case .east: (circle(15, 15, 5.9), .pink)
+        case .south: ("M9.9 9.9L20.1 20.1M20.1 9.9L9.9 20.1", .blue)
+        default: ("M9.8 9.8L20.2 9.8L20.2 20.2L9.8 20.2Z", .lilac)
+        }
+        return (30, disc + [PadPart("", nil, sign.1, 2.6, sign.0)])
+    }
+
+    /// The four directions, one of them filled
+    private static func cross(_ button: PadButton, stones: Bool) -> Art {
+        let turns: [PadButton: Double] = [.up: 0, .right: 90, .down: 180, .left: 270]
+        func turned(_ part: PadPart, _ turn: Double) -> PadPart { part.turned(CGAffineTransform(translationX: 15, y: 15).rotated(by: turn * .pi / 180).translatedBy(x: -15, y: -15)) }
+        if stones {
+            let stone = "M12.4 1.2L17.6 1.2C19 1.2 19.8 2 19.8 3.4L19.8 7.6C19.8 8.6 19.5 9.3 18.8 10L16 12.7C15.3 13.4 14.7 13.4 14 12.7L11.2 10C10.5 9.3 10.2 8.6 10.2 7.6L10.2 3.4C10.2 2 11 1.2 12.4 1.2Z"
+            return (30, turns.sorted { $0.value < $1.value }.map { turned(PadPart("", $0.key == button ? .sign : .rest, .line, 1.8, stone), $0.value) })
+        }
+        return (30, [PadPart("", .rest, .line, line, "M12 1.4L18 1.4C19.4 1.4 20.2 2.2 20.2 3.6L20.2 9.8L26.4 9.8C27.8 9.8 28.6 10.6 28.6 12L28.6 18C28.6 19.4 27.8 20.2 26.4 20.2L20.2 20.2L20.2 26.4C20.2 27.8 19.4 28.6 18 28.6L12 28.6C10.6 28.6 9.8 27.8 9.8 26.4L9.8 20.2L3.6 20.2C2.2 20.2 1.4 19.4 1.4 18L1.4 12C1.4 10.6 2.2 9.8 3.6 9.8L9.8 9.8L9.8 3.6C9.8 2.2 10.6 1.4 12 1.4Z"),
+                     turned(PadPart("", .sign, .line, line, "M12 1.4L18 1.4C19.4 1.4 20.2 2.2 20.2 3.6L20.2 10L15 15L9.8 10L9.8 3.6C9.8 2.2 10.6 1.4 12 1.4Z"), turns[button]!)])
+    }
+
+    private static func small(_ kind: PadKind, _ button: PadButton) -> Art {
+        func disc(_ sign: String) -> Art { (30, [PadPart("", .key, .line, line, circle(15, 15, 13)), PadPart("", nil, .grey, 2.2, sign)]) }
+        let menu = "M9.6 10.4L20.4 10.4M9.6 15L20.4 15M9.6 19.6L20.4 19.6", view = "M12.6 13.2L21.4 13.2L21.4 20.4L12.6 20.4ZM8.8 16.6L8.8 9.4L17.6 9.4"
+        switch (button, kind) {
+        case (.create, .dualsense): return (24, [PadPart("", nil, .sign, 2.4, "M12 1.6L12 6M5.6 3.2L7.6 7M18.4 3.2L16.4 7"), PadPart("", .key, .line, line, pill(12, 19.6, 5, 9))])
+        case (.options, .dualsense): return (24, [PadPart("", nil, .sign, 2, "M6 1.4L18 1.4M6 4.6L18 4.6M6 7.8L18 7.8"), PadPart("", .key, .line, line, pill(12, 20.2, 5, 8.4))])
+        case (.create, .dualshock4): return (58, [PadPart("", .key, .line, line, pill(29, 15, 27.6, 11)), PadPart("", word: "SHARE", 29, 15, 12.5, .grey)])
+        case (.options, .dualshock4): return (74, [PadPart("", .key, .line, line, pill(37, 15, 35.6, 11)), PadPart("", word: "OPTIONS", 37, 15, 12.5, .grey)])
+        case (.create, .nintendo): return disc("M9.4 15L20.6 15")
+        case (.options, .nintendo): return disc("M9.4 15L20.6 15M15 9.4L15 20.6")
+        case (.share, .nintendo): return (30, [PadPart("", .key, .line, line, "M6.6 2.6L23.4 2.6C26 2.6 27.4 4 27.4 6.6L27.4 23.4C27.4 26 26 27.4 23.4 27.4L6.6 27.4C4 27.4 2.6 26 2.6 23.4L2.6 6.6C2.6 4 4 2.6 6.6 2.6Z"),
+                                              PadPart("", .grey, nil, 0, circle(15, 15, 5.4))])
+        case (.share, _): return (36, [PadPart("", .key, .line, line, pill(18, 15, 16.6, 11)), PadPart("", nil, .grey, 2.1, "M18 15.6L18 8.4M14.8 11.2L18 8.2L21.2 11.2M11.6 13.6L11.6 20.4L24.4 20.4L24.4 13.6")])
+        case (.create, _): return disc(view)
+        default: return disc(menu)
+        }
+    }
+
+    private static func circle(_ x: CGFloat, _ y: CGFloat, _ radius: CGFloat) -> String { "M\(x - radius) \(y)a\(radius) \(radius) 0 1 1 \(2 * radius) 0a\(radius) \(radius) 0 1 1 \(-2 * radius) 0Z" }
+    /// Round at its ends. `wide` and `high`: from its middle
+    private static func pill(_ x: CGFloat, _ y: CGFloat, _ wide: CGFloat, _ high: CGFloat) -> String {
+        let r = min(wide, high)
+        return "M\(x - wide + r) \(y - high)H\(x + wide - r)a\(r) \(r) 0 0 1 \(r) \(r)V\(y + high - r)a\(r) \(r) 0 0 1 \(-r) \(r)H\(x - wide + r)a\(r) \(r) 0 0 1 \(-r) \(-r)V\(y - high + r)a\(r) \(r) 0 0 1 \(r) \(-r)Z"
     }
 }
 

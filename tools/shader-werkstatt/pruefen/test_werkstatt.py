@@ -648,13 +648,14 @@ class Ablauf(unittest.TestCase):
                 self.assertEqual(self.stand()['bereit'], bereit, inhalt)
 
     def test_eigene_angaben_ohne_shader_zaehlen_nicht(self):
-        """Kommt in eine eigene titel.toml, was First Person, die Knopf-Symbole und der Sitz am Steuer brauchen, gilt alles Vorbereitete weiter. Alles andere darin zaehlt wie immer"""
+        """Kommt in eine eigene titel.toml, was First Person, die Knopf-Symbole, der Sitz am Steuer und die Trigger brauchen, gilt alles Vorbereitete weiter. Alles andere darin zaehlt wie immer"""
         p = self.o/'a/titel.toml'
         p.parent.mkdir()
         (self.o/'schalter.json').write_text(json.dumps(dict(WINMAC_GPU='metal', WINMAC_TITLE_PROFILE=kern.fensterpfad(p))))
         eigen = '[functions.other]\nrva = 1\n\n[addresses]\nplace = 2\n%s\n[groups]\nlist = [\n  "a",\n]\n'
         dazu = ('\n[functions.choose_camera]\nrva = 3\nentry = [1]\n\n[functions.view_state]\nrva = 4\n\n[functions.assign_text]\nrva = 5\n\n'
-                '[first_person]\nnumber = 2\n\n[prompts]\nicons = { 4 = "a" }\n\n[prompts_live]\nsearch = { rva = 7, bytes = [1] }\n\n[seat]\nplayer = 8\nriding = [{ part = 9 }, { part = 10 }]\n')
+                '[first_person]\nnumber = 2\n\n[prompts]\nicons = { 4 = "a" }\n\n[seat]\nplayer = 8\nriding = [{ part = 9 }, { part = 10 }]\n\n'
+                '[pad_effects]\nslot = 11\nkinds = { off = 0, push = 12 }\n')
         p.write_text(eigen % '')
         self.assertEqual(kern.angaben(p), kern.inhalt(p))              # ohne sie die Kennung von immer
         self.assertEqual(self.ruf('all')[0], 0)

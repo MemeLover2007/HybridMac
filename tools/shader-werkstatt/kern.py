@@ -165,11 +165,11 @@ def inhalt(p, alle=False):
     return h.hexdigest()
 
 
-OHNE_SHADER = re.compile(rb'(?m)^\[(?:first_person|prompts|prompts_live|seat|functions\.(?:choose_camera|view_state|assign_text))\]\n(?:(?![ \t]*\[).*(?:\n|\Z))*|^movie_address = .*\n')
+OHNE_SHADER = re.compile(rb'(?m)^\[(?:first_person|prompts|seat|pad_effects|functions\.(?:choose_camera|view_state|assign_text))\]\n(?:(?![ \t]*\[).*(?:\n|\Z))*|^movie_address = .*\n')
 
 
 def angaben(p):
-    """Kennung eigener Angaben zum Spiel (nur-lokal/titel.toml), wie inhalt(). Was First Person, die Knopf-Symbole und der Sitz am Steuer brauchen, nennt keinen
+    """Kennung eigener Angaben zum Spiel (nur-lokal/titel.toml), wie inhalt(). Was First Person, die Knopf-Symbole, der Sitz am Steuer und die Trigger brauchen, nennt keinen
     Shader und zaehlt nicht: Kommt es in die Datei dazu, gelten die vorbereiteten Shader weiter. Im Zweifel zaehlt alles: Text ueber mehrere Zeilen und fremde
     Zeilenenden liest das Muster nicht"""
     t = p.read_bytes()

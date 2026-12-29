@@ -78,7 +78,7 @@ a frame rate above the 30 the game asks for itself. Leave them alone, and everyt
 controls, and the limits of 40 and 60 not at all. More pixels cost time: on an M5 Pro native 1080p and 4K rendered at 1472 × 828 both gave about 24
 frames per second, 4K rendered at 1080p about 20, and native 1440p about 17. And if your graphics chip cannot keep up, every output can be rendered at less than the
 usual 1280 × 720, down to 960 × 544: softer, with little more than half the pixels. On an M5 Pro that gave 9 % more frames per second on the same walk (measured). HybridMac recommends it for a plain
-M5 and for every M3 and M4 below the Max.
+M5, for every M3 and M4 below the Max, and for an M1 or M2 with up to 20 graphics cores.
 
 ## How it goes
 

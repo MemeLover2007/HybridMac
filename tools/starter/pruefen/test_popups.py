@@ -395,7 +395,7 @@ class Bessere(tp.MitLauf):
     # (Chip, Kerne, GB) -> (was sie hatten, was jetzt kommt), und so viele Punkte stehen dann da
     WER = {('M3', 10, 16): ('metalfx', 'light'), ('M3 Pro', 14, 18): ('metalfx', 'light'), ('M4', 8, 16): ('metalfx', 'light'), ('M4', 10, 16): ('metalfx', 'light'), ('M4 Pro', 20, 24): ('metalfx', 'light'),
            ('M3 Max', 30, 36): ('metalfx-max', 'compact'), ('M3 Max', 40, 48): ('metalfx-max', 'standard'), ('M4 Max', 32, 36): ('metalfx-max', 'standard'), ('M3 Ultra', 60, 96): ('metalfx-max', 'standard'),
-           ('M5', 8, 16): ('compact', 'light'), ('M5', 10, 24): ('compact', 'light')}
+           ('M1', 8, 16): ('basic', 'basic-light'), ('M1 Pro', 16, 16): ('basic', 'basic-light'), ('M2 Pro', 19, 16): ('basic', 'basic-light'), ('M5', 8, 16): ('compact', 'light'), ('M5', 10, 24): ('compact', 'light')}
     NIE = {('M1 Max', 24, 32): 'basic', ('M2 Max', 38, 32): 'basic', ('M5 Pro', 16, 24): 'standard', ('M5 Max', 40, 64): 'max', ('M6', 12, 16): 'compact'}
 
     def setUp(self):
@@ -436,7 +436,7 @@ class Bessere(tp.MitLauf):
             a, b = (profile.PROFILE[k]['settings'] for k in (alt, neu))
             self.assertEqual({n for n in a if a[n] != b[n]}, {n for n, wort in (('console', 'Series S instead of Series X'), ('fsr4', 'FSR 4 instead of MetalFX'), ('inner', 'ered at 960 × 544 instead of 1280 × 720')) if wort in alles})
             self.assertIn('To go back: "%s" on the tab Game' % profile.name(alt), alles)
-            self.assertEqual('nobody has measured' in alles, neu == 'light', 'gerechnet ist gerechnet')
+            self.assertEqual('nobody has measured' in alles.lower(), 'light' in neu, 'gerechnet ist gerechnet')
             # Eigene Einstellungen, das Original, und wer es schon hat: nichts
             for anders in (dict(traffic=0.55), dict(inner='1120x624'), dict(fsr4='off' if a['fsr4'] == 'on' else 'on'), dict(version='original'), b):
                 self.assertEqual(popups.alle(lage, dict(w, **anders), None), [], (chip, anders))
@@ -464,6 +464,9 @@ class Bessere(tp.MitLauf):
         for (chip, kerne, gb), (alt, neu) in self.WER.items():
             ohne, mit, w = self.mac(chip, kerne, gb, fsr4=False), self.mac(chip, kerne, gb), self.wahl(alt)
             popups.bessere_gefragt(self.orte).unlink(missing_ok=True)
+            if alt == 'basic':              # hier gehoert FSR 4 nicht dazu
+                self.assertEqual([f['id'] for f in popups.alle(ohne, w, None)], ['better-'+neu])
+                continue
             if w['fsr4'] == 'on':           # auf dem M5 ist es schon gewaehlt: Sobald es da ist, gilt es, und dann kommt das andere Fenster
                 self.assertEqual((popups.alle(ohne, w, None), [f['id'] for f in popups.alle(mit, w, None)]), ([], ['better-'+neu]))
                 continue

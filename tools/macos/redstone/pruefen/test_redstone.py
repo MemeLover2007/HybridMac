@@ -46,8 +46,10 @@ KNOWN = {(1920, 1080): ('57f40cef24459900eff36390bde2da3457d6d0450971149dc1d46b4
          (2560, 1080): ('ffb922c992d3686bde5cf3988ee1416ae54796113d5e0e0af6c84ff66e8d84e0', {0: [40, 20], 18: [10, 5], 54: [5, 80], 83: [10, 160], 112: [10, 160], 149: [10, 160], 150: [193, 1], 151: [40, 17], 152: [80, 34], 190: [320, 135], 388: [107, 45], 391: [107, 45], 392: [107, 45]}),
          (3440, 1440): ('2c03b36e566616452389181e2dbb9910c8d687ad968725c359123ebf8effe14f', {0: [56, 24], 18: [14, 6], 54: [7, 96], 83: [14, 192], 112: [14, 192], 149: [14, 192], 150: [235, 1], 151: [54, 23], 152: [108, 45], 190: [430, 180], 388: [144, 60], 391: [144, 60], 392: [144, 60]}),
          (3840, 1600): ('10d7fe2ee23c53769d79701338b4f8f75647ee09c747d4e4b157fc0f899b0beb', {0: [60, 28], 18: [15, 7], 54: [8, 112], 83: [15, 224], 112: [15, 224], 149: [15, 224], 150: [45, 1], 151: [60, 25], 152: [120, 50], 190: [480, 200], 388: [160, 67], 391: [160, 67], 392: [160, 67]})}
-RENDERED = ((960, 544), (992, 560), (1120, 624), (1280, 720), (1472, 828), (1664, 936), (1920, 1080), (2560, 1440),
-            (960, 600), (1280, 800), (1472, 920), (1664, 1040), (1920, 1200), (1720, 720), (2216, 936), (2560, 1080), (1920, 800))
+# Jede Form des Bildes, so wie winmac.exe sie kennt: ({was das Spiel ausgibt}, {worin es rechnet})
+SHAPES = [({tuple(map(int, x)) for x in re.findall(r'\boutput\((\d+), (\d+), \d+, \d+\)', part)}, {tuple(map(int, x)) for x in re.findall(r'\((\d+), (\d+)\)', part.split('renders: &[')[1].split(']')[0])})
+          for part in (HERE.parents[2]/'crates/winmac-loader/src/shape.rs').read_text(encoding='utf-8').split('#[cfg(test)]')[0].split('name: "')[1:]]
+RENDERED = tuple(sorted(set().union(*(inner for _, inner in SHAPES))))
 METAL = shutil.which('xcrun') and not subprocess.run(['xcrun', '-f', 'metal'], stdout=subprocess.PIPE, stderr=subprocess.PIPE).returncode
 
 
@@ -377,6 +379,11 @@ class Room(unittest.TestCase):
                 for a, n in rows(f, 0, f.width+use.beside, 0, f.height+use.below, use.start, use.length):
                     who[a:a+n] = bytes([at])*n
         return ''
+
+    def test_every_shape(self):
+        """Redstone kennt jede Ausgabe, die das Spiel in irgendeiner Form hat, und keine andere: Sonst kaemen die Zwischenbilder dort still von MetalFX."""
+        self.assertEqual([len(x) for pair in SHAPES for x in pair], [3, 8, 3, 7, 3, 7])
+        self.assertEqual(set().union(*(outer for outer, _ in SHAPES)), set(layout.DISPLAYS))
 
     def test_room(self):
         for display in layout.DISPLAYS:

@@ -110,8 +110,8 @@ pub(crate) struct Guard {
     lost_at: Option<u64>,
     /// Since when a lower level would do.
     lower: Option<u64>,
-    /// The use at which an order was lost, the lowest so far (0: none): the limit that holds on this Mac, as other
-    /// programs use the graphics chip too.
+    /// The use at which an order was lost, the lowest so far (0: none), if that was near what macOS names: the limit that
+    /// holds on this Mac, as other programs use the graphics chip too.
     met: u64,
     /// Thousandths of its room for what it streams that the title is left. Not raised again in a session: a Mac that has
     /// lost work is at its edge until the end, and textures that come and go cost more than they bring.
@@ -134,9 +134,12 @@ impl Guard {
         if look.lost > self.lost {
             self.lost = look.lost;
             self.lost_at = Some(now);
-            // Something else may have been in the way once: no less than 85 % is believed.
-            let met = used.clamp(part(look.limit, 850), look.limit);
-            self.met = if self.met == 0 { met } else { self.met.min(met) };
+            // Below that something else was in the way: this device's own limit is higher up, and what was in the way may be
+            // gone in a minute.
+            if used >= part(look.limit, NEAR[0]) {
+                let met = used.min(look.limit);
+                self.met = if self.met == 0 { met } else { self.met.min(met) };
+            }
         }
         self.use_now = used;
         self.limit_now = if self.met == 0 { look.limit } else { self.met.min(look.limit) };
@@ -406,15 +409,36 @@ mod tests {
     #[test]
     fn the_limit_is_where_an_order_was_lost() {
         let mut guard = Guard::default();
-        guard.look(&at(0, 11_800, 1));
-        assert_eq!(guard.figures(), (11_800 * MIB, 11_800 * MIB));
-        assert_eq!(guard.target(), part(11_800 * MIB, NEAR[1]));
-        assert_eq!(guard.over(), 11_800 * MIB - guard.target());
-        // Not less than 85 % of it, and a later one higher up does not raise it.
-        guard.look(&at(1, 9_000, 2));
-        assert_eq!(guard.figures().1, part(SMALL, 850));
+        guard.look(&at(0, 11_900, 1));
+        assert_eq!(guard.figures(), (11_900 * MIB, 11_900 * MIB));
+        assert_eq!(guard.target(), part(11_900 * MIB, NEAR[1]));
+        assert_eq!(guard.over(), 11_900 * MIB - guard.target());
+        guard.look(&at(1, 11_800, 2));
+        assert_eq!(guard.figures().1, 11_800 * MIB);
+        // A later one higher up does not raise it.
         guard.look(&at(2, 12_000, 3));
-        assert_eq!(guard.figures().1, part(SMALL, 850));
+        assert_eq!(guard.figures().1, 11_800 * MIB);
+        guard.look(&at(3, 13_000, 4));
+        assert_eq!(guard.figures().1, 11_800 * MIB);
+        // And never more than what macOS names.
+        let mut guard = Guard::default();
+        guard.look(&at(0, 13_000, 1));
+        assert_eq!(guard.figures().1, SMALL);
+    }
+
+    /// One well below it says nothing about where that is. The whole Mac was short of memory then, as while a world loads and
+    /// other programs are open. What can go goes for two minutes, and then it is as if nothing had been. If it were taken for
+    /// the limit, a Mac with 16 GB would do with a quarter of the kept textures for the rest of the session.
+    #[test]
+    fn a_loss_far_below_the_limit_is_none_of_its_own() {
+        let mut guard = Guard::default();
+        guard.look(&at(150, 10_240, 1));
+        guard.look(&at(152, 10_240, 2));
+        assert_eq!((guard.level, guard.figures().1), (Level::Lost, SMALL));
+        let level: Vec<Level> = (153..3600).map(|s| guard.look(&at(s, 11_300, 2))).collect();
+        assert!(level[..110].iter().all(|&l| l == Level::Lost));
+        assert_eq!(level[150..].iter().filter(|&&l| l != Level::Calm).count(), 0, "seconds it was not calm later on");
+        assert_eq!(guard.share(), 1000);
     }
 
     #[test]

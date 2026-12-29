@@ -189,7 +189,7 @@ def uebersicht(lage, wahl, angaben, saetze, bench=None):
             o.zeigen('version', wahl['version']), o.zeigen('console', wahl['console']), ' → '.join('%d × %d' % tuple(x) for x in weg), wahl['fsr4'], wahl['raytracing'],
             *(o.zeigen(n, wahl[n]) for n in ('draw_distance', 'pedestrians', 'traffic')),
             '' if ziel == 30 else ', frame limit %d FPS' % ziel if ziel else ', no frame limit', ', HDR if the screen can show it'*(wahl['hdr'] == 'on'),
-            o.experimente({n: x for n, x in wahl.items() if o.gibt_es(n, lage.familie)})))
+            o.experimente({n: x for n, x in wahl.items() if lage.bietet(n, wahl)})))
         wache.sagen('Hang protection is on. The screen and the Mac stay awake while the game runs.')
         saetze = [*filter(None, lage.orte.hybrid.starter_zu_alt()), *saetze, *filter(None, [not bench and f10.satz(lage.orte)])]
     for satz in saetze:

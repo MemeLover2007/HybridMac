@@ -1341,7 +1341,7 @@ class Benchmark(Basis):
         """Die Vorgabe steht hier noch einmal. Aenderte sonst jemand die beiden Profile, liessen sich neue Ergebnisse still nicht mehr mit den alten
         vergleichen."""
         fest = dict(output='1080p', inner='1280x720', fsr4='on', sharpness='game', texture_filter='game', heat_haze='on', distance_blur='on', depth_of_field='on', vignette=100, raytracing='on', draw_distance=.7, pedestrians=.5, traffic=.5, prewarmed='on', log='on', log_level='medium',
-                    frame_rate='30', hdr='off', anti_lag='off', first_person='off', input_guide='off')
+                    frame_rate='30', hdr='off', anti_lag='off', first_person='off', input_guide='off', redstone_neural='off')
         rate = o.Option('frame_rate', 'Frame rate', 'picture', tuple(o.Wert(x, x) for x in ('30', '40', '60', 'max')), '', ())
         for art in 'xs':
             for x in ('30', '40', '60', 'max'):

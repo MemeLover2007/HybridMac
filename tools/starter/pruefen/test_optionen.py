@@ -1240,7 +1240,7 @@ class Regeln(unittest.TestCase):
             e, a = u.bauen(dict(an, frame_generation=art, redstone_neural=option), lage)
             self.assertEqual((a['versuch'], e.get('WINMAC_REDSTONE_NEURAL')), ('neural'*geht, '1' if steht else None), (art, option))
             self.assertIn('its two networks run on the Neural Engine' if geht else 'it changes nothing unless "Frame generation" is "AMD Redstone" and that option is off.', u.versuch_satz(lage, a))
-        # Eine Bruecke, die es nicht kann: Dann steht es nirgends, und wer es von dort noch an hat, spielt ohne
+        # Eine Bruecke, die es nicht kann, etwa nach "Go back to previous version": Dann steht es nirgends, und weil es von sich aus an ist, haelt es niemanden auf und aendert keine Einstellung
         with tempfile.TemporaryDirectory() as d:
             so = Path(d)/'aarch64-unix/winmac_metal.so'
             so.parent.mkdir()
@@ -1254,7 +1254,9 @@ class Regeln(unittest.TestCase):
                 (Path(d)/'winmac.exe').touch()
                 neu = Lage(Orte(dict(hybrid=dict(exe=d+'/winmac.exe', bruecke=d)), lage.orte.ordner), dict(geraet=lage.geraet, optionen={}))
                 self.assertEqual(u.versuch_geht_nicht('neural', neu), ', the version in use cannot do it on this Mac'*bool(soll))
-                self.assertEqual((lage.bietet('redstone_neural', an), lage._von_den_teilen('redstone_neural', 'on', an), lage._von_den_teilen('redstone_neural', 'off', an)), (not soll, soll, ''))
+                self.assertEqual((lage.bietet('redstone_neural', an), u.bauen(an, lage)[0].get('WINMAC_REDSTONE_NEURAL')), (not soll, None if soll else '1'))
+                self.assertEqual([o.sperre('redstone_neural', x, an, y) for x in ('on', 'off') for y in (lage, neu)], ['']*4)
+                self.assertEqual(o.angepasst(an, lage), (an, []))
         self.assertEqual(Fassung({}).ohne_neural(), '')
 
     def test_ob_die_netze_hier_geprobt_sind(self):

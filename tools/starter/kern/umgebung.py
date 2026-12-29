@@ -103,7 +103,7 @@ def zwischenbilder(wahl, lage):
     e.update({k+'_EXPLICIT': '1' for k in e})
     if lage.redstone:
         e.update(WINMAC_REDSTONE_FG=str(int(art == 'redstone')), WINMAC_REDSTONE_ROOT=str(lage.redstone))
-        if (art, wahl['redstone_neural']) == ('redstone', 'on') and o.gibt_es('redstone_neural', familie(lage)):        # sonst steht der Schalter nirgends: Dann geht in der Bruecke alles seinen gewohnten Weg
+        if (art, wahl['redstone_neural']) == ('redstone', 'on') and lage.bietet('redstone_neural', wahl):        # sonst steht der Schalter nirgends: Dann geht in der Bruecke alles seinen gewohnten Weg
             e['WINMAC_REDSTONE_NEURAL'] = '1'
     return e
 

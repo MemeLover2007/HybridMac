@@ -13,7 +13,7 @@
 // back=VERSIONS.json the sheet "Go back to previous version" with what `update.py --json versions` has said.
 // The scene change draws the sheet "Change keys" over the window, change=ACTION/SLOT with the keyboard on that key, and change=ACTION/SLOT/wait while that key is being chosen.
 // The scene pad=KIND/SITUATION draws the page Controls with that controller connected (KIND keyboard: the keys). More words may follow, each after a /: none (nothing is
-// connected), the name of a button (it is pressed), stick (the left one is up), round (calibrating), field=BUTTON or key=KEY (the field that changes it, about where macOS puts it).
+// connected), the name of a button (it is pressed), settings (the other part of the page), told (a message is above it), stick (the left one is up), round (calibrating), field=BUTTON or key=KEY (the field that changes it, about where macOS puts it).
 // The scene popup=ID draws one of the "popups" in STATUS.json or SHADERS.json over the window, about where macOS puts it.
 import SwiftUI
 
@@ -95,11 +95,12 @@ struct Picture {
         case "hung": Starter(status: status, shaders: shaders, trouble: .init(title: "Please restart your Mac", text: "The graphics chip hung. The game was closed right away so that the Mac "
             + "does not freeze with it. It is still busy.\n\nPlease restart your Mac before you play again (Apple menu, Restart…). Until then the game does not start here. Your original save is safe."))
         case "photos": Starter(status: status, shaders: shaders, photos: .init(title: "3 photos saved", text: "3 photos saved in Pictures > HybridMac.", photo: URL(filePath: "/x.png")))
-        case _ where scene.hasPrefix("pad="): Starter(status: status, shaders: shaders, hub: .scene(pad))
+        case _ where scene.hasPrefix("pad="): Starter(status: status, shaders: shaders, messages: pad.contains("told") ? said : [], hub: .scene(pad))
         default: Starter(status: status, shaders: shaders)
         }
         if let first = pad.first {
             (starter.controls.picked, starter.controls.situation) = (PadKind(rawValue: first).map { .pad($0) } ?? .keys, pad[1])
+            if pad.contains("settings") { starter.controls.part = .settings }
             if pad.contains("round") { starter.controls.calibration = .scene }
         }
         starter.page = PageName.allCases.first { words.contains($0.rawValue) } ?? (scene == "preparing" ? .shaders : !pad.isEmpty ? .controls : scene.hasPrefix("updat") ? .mac : .game)

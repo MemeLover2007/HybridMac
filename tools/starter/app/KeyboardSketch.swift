@@ -13,6 +13,7 @@ struct KeyCap: Equatable, Sendable {
 
 /// A keyboard with a mouse beside it, as wide as the room it gets. All names are those of the core: "W", "ArrowUp", "MouseLeft", "WheelUp".
 struct KeyboardSketch: View {
+    @Environment(\.isTold) private var told
     let plan: KeyPlan
     var letters: [String: String] = [:]     // what stands on a key that has a letter or a sign, by its name: "Z" is "Y" on a German keyboard
     var caps: [String: KeyCap] = [:]
@@ -20,7 +21,7 @@ struct KeyboardSketch: View {
     var choose: ((String) -> Void)?         // without it nothing can be clicked
 
     var body: some View {
-        let m = Look.Board.self, low = plan.rows > 5, gap = m.gap, high = m.key, first = low ? m.low : high
+        let m = Look.Board.self, low = plan.rows > 5, gap = m.gap, high = told ? m.keyTold : m.key, first = low ? m.low : high
         let whole = first + CGFloat(plan.rows - 1) * (high + gap)
         HStack(alignment: .top, spacing: m.beside) {
             GeometryReader { room in

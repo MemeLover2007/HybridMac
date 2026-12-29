@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // SPDX-FileCopyrightText: 2026 bobaknabe (https://github.com/TheHandsomeShr3k). Additional terms: NOTICE
-// The parts of the page Controls: at the top the controller or the keyboard with everything it does in the game, below it what can be set and tried on it.
+// The page Controls. One part has the controller or the keyboard with everything it does in the game, the other what can be set and tried on it. Each fits into a window.
 import SwiftUI
 
-/// The large card. Its rows: which controller, where in the game, and the controller itself.
+/// The card at the top. Its rows: which part of the page and which controller, where in the game, and the controller itself. With the other part it is only the first and how the
+/// controller is connected, and the cards with what can be set are below it.
 struct ControlsCard: View {
     @Environment(Starter.self) private var starter
     @Environment(\.isLow) private var low
+    @Environment(\.isTold) private var told
     @Held private var width: CGFloat = 0
     let controls: Controls
 
@@ -14,7 +16,11 @@ struct ControlsCard: View {
         let m = Look.Controls.self
         VStack(spacing: low ? m.gapsLow : m.gaps) {
             HStack(spacing: Look.Card.gap) {
-                Caption(connection).lineLimit(2).frame(maxWidth: .infinity, alignment: .leading)
+                Choices(title: "What to see here", values: parts, selected: controls.part.rawValue, layout: AnyLayout(HStackLayout(spacing: 0))) { controls.part = .init(rawValue: $0) ?? .buttons } style: {
+                    Place(chosen: $0.id == controls.part.rawValue)
+                } face: { Text($0.name) }
+                .padding(m.frameSide).overlay { Look.pill.strokeBorder(.ring, lineWidth: Look.chosenLine) }
+                .fixedSize().frame(maxWidth: .infinity, alignment: .leading)
                 Segments(title: "What is shown", values: devices, selected: id(controls.shown), marked: Set(controls.hub.pads.map(\.kind.rawValue))) { new in
                     (controls.choosing, controls.key) = (nil, nil)
                     controls.stopCalibrating()
@@ -23,6 +29,21 @@ struct ControlsCard: View {
                 .fixedSize()
                 Button("Undo all", action: undoAll).disabled(!changed).fixedSize().frame(maxWidth: .infinity, alignment: .trailing)
             }
+            if controls.part == .buttons { board } else if !told { Caption(connection) }
+        }
+        .padding(low ? m.insideLow : m.inside).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .modifier(Cardboard())
+        .onAppear { listen() }
+        .onDisappear {
+            (controls.choosing, controls.key) = (nil, nil)
+            controls.stopCalibrating()
+            controls.hub.listen(to: nil)
+        }
+        .onChange(of: controls.shown) { listen() }
+    }
+
+    private var board: some View {
+        Group {
             if let status = controls.status {
                 HStack(spacing: Look.Card.gap) {
                     Color.clear.frame(maxWidth: .infinity, maxHeight: 1)
@@ -53,18 +74,9 @@ struct ControlsCard: View {
                 let missing = controls.missing(kind)
                 if !status.blocked.isEmpty { Caption(status.blocked) } else if !missing.isEmpty {
                     Label("No button does this now: " + missing.joined(separator: ", "), systemImage: "exclamationmark.triangle.fill").lettering(.small).foregroundStyle(.danger)
-                } else if !status.note.isEmpty { Caption(status.note) }
+                } else if !told { Caption([connection + ".", status.note].filter { !$0.isEmpty }.joined(separator: " ")) }
             }
         }
-        .padding(low ? m.insideLow : m.inside).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .modifier(Cardboard())
-        .onAppear { listen() }
-        .onDisappear {
-            (controls.choosing, controls.key) = (nil, nil)
-            controls.stopCalibrating()
-            controls.hub.listen(to: nil)
-        }
-        .onChange(of: controls.shown) { listen() }
     }
 
     private func listen() { if case .pad(let kind) = controls.shown { controls.hub.listen(to: kind) } else { controls.hub.listen(to: nil) } }
@@ -75,6 +87,8 @@ struct ControlsCard: View {
         let other = controls.shown == .pad(.other) || controls.hub.pad(.other) != nil
         return PadKind.allCases.filter { $0 != .other || other }.map { .init($0.rawValue, $0.name) } + [.init(Starter.keyboard, "Keyboard and mouse")]
     }
+
+    private var parts: [Status.Value] { [.init(Controls.Part.buttons.rawValue, controls.shown == .keys ? "Keys" : "Buttons"), .init(Controls.Part.settings.rawValue, "Settings")] }
 
     private var connection: String {
         guard case .pad(let kind) = controls.shown else { return "The keys of a MacBook" }
@@ -113,26 +127,26 @@ struct SticksCard: View {
     let controls: Controls
 
     var body: some View {
-        let m = Look.Controls.self, now = controls.hub.reading, kept = controls.settings(kind), dead = controls.deadZone(kind), calibration = controls.calibration
+        let now = controls.hub.reading, kept = controls.settings(kind), dead = controls.deadZone(kind), calibration = controls.calibration
         Card(title: "Sticks") {} content: {
-            HStack(spacing: m.dials) {
+            HStack(spacing: 0) {
                 ForEach([("Left", now.left, 0), ("Right", now.right, 1)], id: \.0) { side in
                     VStack(spacing: Look.Card.part) {
                         StickDial(at: side.1, dead: dead ?? 0.12, far: calibration.flatMap { $0.isResting ? nil : $0.far[side.2] })
                         Text(side.0).lettering(.small).foregroundStyle(.textSoft)
                     }
-                    .accessibilityElement(children: .combine)
+                    .frame(maxWidth: .infinity).accessibilityElement(children: .combine)
                 }
-                VStack(alignment: .leading, spacing: Look.Card.gap) {
-                    if let calibration {
-                        Button("Stop") { controls.stopCalibrating() }
-                        Caption(calibration.isResting ? "Let go of both sticks" : "Now move both once around, along the edge")
-                    } else {
-                        Button("Calibrate") { controls.calibrate(kind) }.disabled(controls.hub.pad(kind) == nil)
-                        if controls.hasOwnSticks(kind) {
-                            Button("Undo") { controls.resetSticks(kind) }.help("Takes back the calibration and the dead zone.").accessibilityHint("Takes back the calibration and the dead zone.")
-                        } else { Caption("Fixes a stick that drifts") }
-                    }
+            }
+            HStack(spacing: Look.Card.gap) {
+                if let calibration {
+                    Button("Stop") { controls.stopCalibrating() }.fixedSize()
+                    Caption(calibration.isResting ? "Let go of both sticks" : "Now move both once around, along the edge")
+                } else {
+                    Button("Calibrate") { controls.calibrate(kind) }.disabled(controls.hub.pad(kind) == nil).fixedSize()
+                    if controls.hasOwnSticks(kind) {
+                        Button("Undo") { controls.resetSticks(kind) }.help("Takes back the calibration and the dead zone.").accessibilityHint("Takes back the calibration and the dead zone.").fixedSize()
+                    } else { Caption(controls.hub.pad(kind) == nil ? "Connect it first" : "Fixes a stick that drifts") }
                 }
             }
             HStack(spacing: Look.Card.beside) {
@@ -142,7 +156,7 @@ struct SticksCard: View {
                 Text(dead.map { "\(Int(($0 * 100).rounded())) %" } ?? "auto").lettering(.label).monospacedDigit().fixedSize().frame(width: Look.Slider.number, alignment: .trailing).accessibilityHidden(true)
             }
             .frame(minHeight: Look.Card.row).help("Movements smaller than that do not count.")
-            Flow {
+            VStack(alignment: .leading, spacing: Look.Card.part) {
                 Toggle("Swap sticks", isOn: flag("swap", kept?.swap)).toggleStyle(Check())
                 Toggle("Up and down reversed", isOn: flag("invert", kept?.invert)).toggleStyle(Check())
             }
@@ -155,16 +169,17 @@ struct SticksCard: View {
 
 /// Where a stick is, and the dead zone in its middle. `far`: during calibration, where it has been already
 private struct StickDial: View {
+    @Environment(\.isTold) private var told
     let at: CGPoint
     let dead: Double
     let far: [Double]?
 
     var body: some View {
-        let m = Look.Controls.self, much = max(1, hypot(at.x, at.y)), way = (m.dial - m.knob) / 2, middle = max(m.knob, m.dial * dead)
+        let m = Look.Controls.self, much = max(1, hypot(at.x, at.y)), dial = told ? m.dialTold : m.dial, way = (dial - m.knob) / 2, middle = max(m.knob, dial * dead)
         ZStack {
             Circle().fill(.padLineGround).overlay { Circle().strokeBorder(.ring, lineWidth: Look.chosenLine) }
-            Rectangle().fill(.track).frame(width: Look.line, height: m.dial * 0.8)
-            Rectangle().fill(.track).frame(width: m.dial * 0.8, height: Look.line)
+            Rectangle().fill(.track).frame(width: Look.line, height: dial * 0.8)
+            Rectangle().fill(.track).frame(width: dial * 0.8, height: Look.line)
             if let far {
                 ForEach(far.indices, id: \.self) { part in
                     if far[part] > 0 {
@@ -176,12 +191,13 @@ private struct StickDial: View {
             Circle().stroke(.dot, style: StrokeStyle(lineWidth: Look.line, dash: [3.pt, 2.5.pt])).frame(width: middle, height: middle)
             Circle().fill(.on).frame(width: m.knob, height: m.knob).offset(x: at.x / much * way, y: -at.y / much * way)
         }
-        .frame(width: m.dial, height: m.dial)
+        .frame(width: dial, height: dial)
     }
 }
 
 /// How strong the triggers and the vibration are. Each can be off, and its slider stays where it was.
 struct FeelCard: View {
+    @Environment(\.isTold) private var told
     let kind: PadKind
     let controls: Controls
 
@@ -190,7 +206,7 @@ struct FeelCard: View {
         Card(title: kind.hasTriggers ? "Triggers and vibration" : "Vibration") {} content: {
             if kind.hasTriggers { row("Triggers", "trigger", kept?.trigger, ["resist.left", "resist.right"], kept?.resist.right ?? 0, .triggers) { controls.hub.feel(triggers: $0, on: kind) } }
             row("Vibration", "rumble", kept?.rumble, ["vibration"], kept?.vibration ?? 100, .vibration) { controls.hub.feel(vibration: $0, on: kind) }
-            Caption(kind.hasTriggers ? "The triggers push back only when you shoot, brake hard and so on." : "The switch turns it off.")
+            if !told { Caption(kind.hasTriggers ? "They push back when you shoot, brake hard and so on." : "The switch turns it off.") }
         }
         .disabled(controls.isLocked)
     }
@@ -211,6 +227,7 @@ struct FeelCard: View {
 /// The colour of the light bar
 struct LightCard: View {
     static let colours = [("#2F6BFF", "Blue"), ("#FFFFFF", "White"), ("#FF3B4E", "Red"), ("#FF9F2E", "Orange"), ("#35C759", "Green"), ("#17C9C0", "Turquoise"), ("#9B5CFF", "Purple"), ("#FF5FA8", "Pink")]
+    @Environment(\.isTold) private var told
     let kind: PadKind
     let controls: Controls
 
@@ -229,7 +246,7 @@ struct LightCard: View {
                 Button("Automatic") { controls.set(light: "auto", on: kind) }.disabled(!on || light == "auto")
                 if let own { Circle().fill(own).frame(width: Look.Controls.swatch, height: Look.Controls.swatch).accessibilityHidden(true) }
             }
-            Caption(!on ? "It is off." : light == "auto" ? "Now the game picks the colour." : "Your controller shows it at once.")
+            if !told { Caption(!on ? "It is off." : light == "auto" ? "Now the game picks the colour." : "Your controller shows it at once.") }
         }
         .disabled(controls.isLocked)
         .onChange(of: kind) { ColourPanel.shared.close() }.onDisappear { ColourPanel.shared.close() }       // or it would go on changing this one

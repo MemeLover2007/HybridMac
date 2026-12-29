@@ -79,8 +79,16 @@ final class Controls {
     enum Shown: Hashable { case pad(PadKind), keys }
     /// Where a change counts
     enum Reach: String { case both, foot, car }
+    /// The page has two parts, for all of it is higher than a window: what the buttons do, and what can be set and tried.
+    enum Part: String { case buttons, settings }
 
     var picked: Shown?                      // somebody wants to see this one. nil: the one that is connected
+    var part = Part.buttons {
+        didSet {
+            (choosing, key) = (nil, nil)
+            stopCalibrating()
+        }
+    }
     var situation = "foot" { didSet { (choosing, key) = (nil, nil) } }
     var choosing: PadSpot? {
         didSet {

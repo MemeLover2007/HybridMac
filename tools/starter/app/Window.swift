@@ -219,6 +219,7 @@ struct PlayButton: View {
 
 /// Every visit begins at the top of a page, and nothing half done waits on the others.
 private struct OpenPage: View {
+    @Environment(Starter.self) private var starter
     @Environment(\.isLow) private var low
     @Held private var scrolled = false
     let page: PageName
@@ -238,6 +239,7 @@ private struct OpenPage: View {
                 case .mac: MacPage()
                 }
             }
+            .environment(\.isTold, starter.topic(on: page) != nil)
             .frame(width: width).padding(.top, low ? Look.Head.pageLow : Look.gap).padding(.bottom, low ? Look.endLow : Look.end)
             .padding(.leading, left).frame(maxWidth: .infinity, alignment: .leading)        // not in the middle: a scroll bar would push it to the left
         }

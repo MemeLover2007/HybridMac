@@ -65,8 +65,14 @@ struct Lines {
     }
 
     static func pages(_ starter: Starter) -> [Lines] {
-        [Lines(GamePage(), starter), Lines(ControlsPage(), starter), Lines(PicturePage(), starter), Lines(ShadersPage(), starter), Lines(PerformancePage(), starter), Lines(MacPage(), starter),
+        [Lines(GamePage(), starter), controls(starter), Lines(PicturePage(), starter), Lines(ShadersPage(), starter), Lines(PerformancePage(), starter), Lines(MacPage(), starter),
          Lines(EffectsPanel(options: starter.effects), starter)]
+    }
+
+    /// The part of the page Controls with what can be set
+    static func controls(_ starter: Starter) -> Lines {
+        starter.controls.part = .settings
+        return Lines(ControlsPage(), starter)
     }
 
     var texts: [String] { Self.texts(root) }
@@ -354,7 +360,7 @@ struct Click {
         await wait("the log is on") { starter.status?.choice["log"] == .name("on") }
         // A question mark beside an option says more about it: what the button guide is, and which way for a controller is the best
         func told(_ ids: String...) -> [String] { Lines(ExplainedPanel(options: starter.status!.options.filter { ids.contains($0.id) }), starter).texts }
-        let more = told("input_guide", "first_person"), ways = told("controller"), names = Lines(ControlsPage(), starter).texts
+        let more = told("input_guide", "first_person"), ways = told("controller"), names = Lines.controls(starter).texts
         check("what the two switches do \(more)", ["Button guide in the game", "First person"].allSatisfy(more.contains) && more.contains { $0.hasPrefix("A small strip in the game") }
             && more.contains { $0.contains("first-person view") })
         check("every switch on the page Controls has its name beside it", ["Controller", "Mouse beside the controller", "Button guide in the game", "Button symbols"].allSatisfy(names.contains) && Lines(GamePage(), starter).texts.contains("First person"))
@@ -701,10 +707,12 @@ extension Click {
         return more.count == (page == .result ? 2 : 1) && more.last! < 0.5 && Look.fit == Fit(window: size, page: page) ? [] : ["\(name) \(Int(size.width))×\(Int(size.height)) at \(Look.fit.percent) %: \(more)"]
     }
 
-    /// Every page but Controls is there completely in every window that can be set, in all the states that are usual, with a message of two lines above it: nobody has
-    /// to scroll. A larger window never has smaller type, and one that was dragged looks like one that was that large from the start.
+    static let sizes = [Fit.least] + [(960, 640), (960, 800), (1100, 760), (1240, 860), (1280, 800), (1512, 860), (1512, 982), (1728, 1080), (2560, 1400)].map { CGSize(width: $0, height: $1) }
+    static let long = Message(text: "The log of the last session is saved.\nmacOS checks for malware at 14:20 at the latest, even in the middle of a game.")
+
+    /// Every page is there completely in every window that can be set, in all the states that are usual, with a message of two lines above it: nobody has to scroll.
+    /// The page Controls is tried with every controller in a run of its own (ClickControls.swift). A larger window never has smaller type, and one that was dragged looks like one that was that large from the start.
     @MainActor static func everySize(_ core: Core, others: [Status], check: (String, Bool) -> Void) async throws {
-        let sizes = [Fit.least] + [(960, 640), (960, 800), (1100, 760), (1240, 860), (1280, 800), (1512, 860), (1512, 982), (1728, 1080), (2560, 1400)].map { CGSize(width: $0, height: $1) }
         let steps = (0...80).flatMap { w in (0...50).map { h in CGSize(width: 900 + 23 * w, height: 600 + 19 * h) } }
         check("a larger window never has smaller type", steps.allSatisfy { size in
             let here = Fit(window: size).percent
@@ -786,7 +794,6 @@ extension Click {
                           option.id != "version" ? option : .init(id: option.id, title: option.title, card: option.card, text: option.text, shown: option.shown, badge: option.badge, remark: option.remark, value: option.value,
                                                                   applies: option.applies, values: both, range: nil, buttons: [], instead: nil)
                       }, saves: .init(kind: "session", text: "Continues from your last session.", original: false, earlier: [.init(id: "1", label: "24 Dec, 21:40")], offer: nil, note: nil)))]
-        let long = Message(text: "The log of the last session is saved.\nmacOS checks for malware at 14:20 at the latest, even in the middle of a game.")
 
         func hidden(_ name: String, _ starter: Starter, _ size: CGSize, _ page: Fit.Page = .tabs) -> [String] { tooHigh(name, starter, size, page) }
         func hidden(_ page: PageName, _ status: Status, _ shaders: Shaders, _ size: CGSize) -> [String] {
@@ -794,29 +801,12 @@ extension Click {
             starter.page = page
             return hidden("\(page)", starter, size)
         }
-        let whole = PageName.allCases.filter { $0 != .controls }
+        let whole = PageName.allCases
         for (name, status) in states {
             let missing = sizes.flatMap { size in
                 whole.flatMap { hidden($0, status, due, size) } + hidden(.game, status, done, size) + hidden(.shaders, status, done, size)
             }
             check("\(name): every page fits into every window \(missing.prefix(4).joined(separator: ", "))", missing.isEmpty)
-        }
-        // The page Controls is longer than a window. Its large card is there completely, and below it one sees that there is more
-        for (name, shown) in [("DualSense", Controls.Shown.pad(.dualsense)), ("Nintendo Pro", .pad(.nintendo)), ("keyboard", .keys)] {
-            let cut = sizes.compactMap { size -> String? in
-                let starter = Starter(status: states[0].1, shaders: done)
-                (starter.page, starter.controls.picked) = (.controls, shown)
-                Look.fit = Fit(window: size)
-                return autoreleasepool {
-                    guard let page = scrolls(window(starter, size).contentView!).last, let all = page.documentView else { return "no page" }
-                    let card = NSHostingView(rootView: ControlsCard(controls: starter.controls).environment(starter).environment(\.isLow, Look.fit.low).frame(width: min(Look.widest, size.width - 2 * Look.side)).fixedSize(horizontal: false, vertical: true))
-                    card.layoutSubtreeIfNeeded()
-                    RunLoop.main.run(until: .now + 0.02)
-                    let high = card.fittingSize.height, room = page.contentView.bounds.height - (Look.fit.low ? Look.Head.pageLow : Look.gap)
-                    return high > 300 && high <= room && all.frame.height > page.contentView.bounds.height ? nil : "\(Int(size.width))×\(Int(size.height)): \(Int(high)) of \(Int(room)), in all \(Int(all.frame.height))"
-                }
-            }
-            check("\(name): the large card of the page Controls is there completely in every window \(cut.prefix(4).joined(separator: ", "))", cut.isEmpty)
         }
         // Why the game waits for "Make native", in the longest words there are, and with a button beside them
         let why = "\"Make native\" stopped. Apple's shader converter did not load. It is a part of Apple's toolkit, and every shader needs it. Restart the Mac and click \"Make native\" again. "

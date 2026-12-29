@@ -24,25 +24,33 @@ struct GamePage: View {
 
 struct ControlsPage: View {
     @Environment(Starter.self) private var starter
+    @Environment(\.isTold) private var told
 
     var body: some View {
         Page { status in
             let controls = starter.controls
             ControlsCard(controls: controls).columns(0...1, ofThree: 0...2)
-            if case .pad(let kind) = controls.shown, status.controller != nil {
-                SticksCard(kind: kind, controls: controls).column(0, ofThree: 0)
-                FeelCard(kind: kind, controls: controls).column(1, ofThree: 1)
-                if kind.hasLight { LightCard(kind: kind, controls: controls).column(1, ofThree: 2) }
-                if kind == .nintendo { LettersCard(controls: controls).column(1, ofThree: 2) }
-                if kind.hasPaddles || controls.hub.hasPaddles(kind) { PaddlesCard(kind: kind, controls: controls).column(1, ofThree: 2) }
-            }
-            if controls.shown == .keys, status.keys?.change != nil {
-                KeysCard(controls: controls).column(0, ofThree: 0)
-                let mouse = status.options(on: "mouse")
-                if !mouse.isEmpty { MouseCard(options: mouse).disabled(starter.busy).column(1, ofThree: 1) }
-            }
-            PlayCard(options: status.options(on: "controls"), fixed: status.fixed, isWide: controls.shown != .keys).disabled(starter.busy).columns(0...1, ofThree: controls.shown == .keys ? 2...2 : 0...2)
+            if controls.part == .settings { settings(controls, status) }
         }
+    }
+
+    /// The sticks beside all of the others: their card is the highest. So this part fits into a window too.
+    @ViewBuilder private func settings(_ controls: Controls, _ status: Status) -> some View {
+        let isKeys = controls.shown == .keys
+        if case .pad(let kind) = controls.shown, status.controller != nil {
+            let paddles = kind.hasPaddles || controls.hub.hasPaddles(kind)
+            SticksCard(kind: kind, controls: controls).column(0, ofThree: 0)
+            FeelCard(kind: kind, controls: controls).columns(1...1, ofThree: 1...(kind.hasLight || kind == .nintendo || paddles ? 1 : 2))
+            if kind.hasLight { LightCard(kind: kind, controls: controls).column(1, ofThree: 2) }
+            if kind == .nintendo { LettersCard(controls: controls).column(1, ofThree: 2) }
+            if paddles { PaddlesCard(kind: kind, controls: controls).column(1, ofThree: 2) }
+        }
+        if isKeys, status.keys?.change != nil {
+            KeysCard(controls: controls).column(0, ofThree: 0)
+            let mouse = status.options(on: "mouse")
+            if !mouse.isEmpty { MouseCard(options: mouse).disabled(starter.busy).column(1, ofThree: 1) }
+        }
+        PlayCard(options: status.options(on: "controls"), fixed: status.fixed, isWide: !isKeys, isBrief: told).disabled(starter.busy).columns(0...1, ofThree: isKeys ? 2...2 : 1...2)
     }
 }
 

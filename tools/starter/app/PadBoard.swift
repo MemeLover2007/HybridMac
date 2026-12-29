@@ -160,12 +160,13 @@ extension PadArt {
 struct PadBoard: View {
     @Environment(Starter.self) private var starter
     @Environment(\.isLow) private var low
+    @Environment(\.isTold) private var told
     let kind: PadKind
     let controls: Controls
     let width: CGFloat              // of all of it
 
     var body: some View {
-        let m = Look.Controls.self, spots = controls.spots(kind), size = CGSize(width: width, height: 9 * (low ? m.stepLow : m.step))
+        let m = Look.Controls.self, spots = controls.spots(kind), size = CGSize(width: width, height: 9 * (told ? m.stepTold : low ? m.stepLow : m.step))
         let plan = PadPlan(kind, spots, size: size, words: m.narrow...m.widest, gap: m.way)
         ZStack(alignment: .topLeading) {
             PadSketch(kind: kind, reading: controls.hub.reading.lit(by: controls.light(kind)), chosen: chosen).frame(width: plan.picture.width, height: plan.picture.height)

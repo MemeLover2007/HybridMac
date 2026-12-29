@@ -99,7 +99,7 @@ struct PlayCard: View {
     let options: [Status.Option]
     let fixed: String
     var isWide = false      // as wide as the page, with two columns
-    var isBrief = false     // beside the original WinMac the page has one more card: the lines are closer together then, and why one is grey stands behind its question mark
+    var isBrief = false     // for a page with less room, beside the original WinMac or below a message: the lines are closer together then, and what else there is to say stands behind the question marks
 
     static let explained = ["controller", "input_guide", "button_symbols", "first_person"]
     /// Why a look of the symbols is grey, once for all of them: they lack the same
@@ -124,7 +124,7 @@ struct PlayCard: View {
     private func rows(_ options: [Status.Option]) -> some View {
         VStack(alignment: .leading, spacing: isBrief ? Look.Card.gap / 4 : Look.Card.gap) {
             ForEach(options) { option in
-                OptionRow(option: option, note: option.id == "controller" ? option.text(of: starter.value(option)) : "", reasons: option.id != "button_symbols" && !(isBrief && option.id == "first_person"), explained: Self.explained.contains(option.id))
+                OptionRow(option: option, note: option.id == "controller" && !isBrief ? option.text(of: starter.value(option)) : "", reasons: option.id != "button_symbols" && !(isBrief && option.id == "first_person"), explained: Self.explained.contains(option.id))
                 if option.id == "button_symbols" { ForEach(lacking, id: \.self) { Caption($0) } }
             }
         }

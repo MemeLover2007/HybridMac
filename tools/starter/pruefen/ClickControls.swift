@@ -72,11 +72,12 @@ extension Click {
         func written() -> [String] { ["controller.json", "tasten.json"].filter { FileManager.default.fileExists(atPath: (real.paths ?? "/").replacing("/pfade.json", with: "/") + $0) } }
         for shown in PadKind.allCases.map(Controls.Shown.pad) + [.keys] {
             for place in status.situations {
-                (controls.picked, controls.situation) = (shown, place.id)
+                (controls.picked, controls.situation, controls.part) = (shown, place.id, .buttons)
                 _ = Lines(ControlsPage(), starter).texts
+                _ = Lines.controls(starter).texts
             }
         }
-        (controls.picked, controls.situation) = (nil, "foot")
+        (controls.picked, controls.situation, controls.part) = (nil, "foot", .buttons)
         await starter.load()
         check("only looking at it writes nothing \(written())", controls.waiting.isEmpty && written().isEmpty)
 
@@ -314,23 +315,48 @@ extension Click {
         starter.set("mouse_aim", to: .number(0.6))
         await wait("slower while aiming") { starter.status?.option("mouse_aim")?.shown == "0.6×" && starter.status?.option("mouse_speed")?.shown == "1×" }
         check("that is no other profile", starter.status?.profile == "standard")
-        let page = Lines(ControlsPage(), starter).texts
+        check("the drawing and what can be set are never there together", !Lines(ControlsPage(), starter).texts.contains("While aiming") && Lines(ControlsPage(), starter).all.contains { $0.title == "Settings" })
+        let page = Lines.controls(starter).texts
         check("the page shows it", page.contains("While aiming") && page.contains("0.6×") && page.contains("Up and down"))
         starter.set("mouse", to: .name("off"))
         await wait("the mouse is off beside the controller") { starter.status?.option("mouse_aim")?.applies == false }
-        check("and its card says so", Lines(ControlsPage(), starter).texts.contains { $0.hasPrefix("The mouse is off beside your controller.") })
+        check("and its card says so", Lines.controls(starter).texts.contains { $0.hasPrefix("The mouse is off beside your controller.") })
         starter.set("mouse", to: .name("on"))
         await wait("and on again") { starter.status?.option("mouse_aim")?.applies == true }
         controls.picked = nil
-        let pad = Lines(ControlsPage(), starter).texts
+        let pad = Lines.controls(starter).texts
         check("without a choice it shows the controller that is connected", controls.shown == .pad(.dualsense) && pad.contains("Sticks") && pad.contains("Triggers and vibration") && !pad.contains("While aiming"))
         controls.picked = .pad(.xbox)
-        let xbox = Lines(ControlsPage(), starter).texts
+        let xbox = Lines.controls(starter).texts
         check("an Xbox controller has no light and no triggers that push back", xbox.contains("Vibration") && !xbox.contains("Light") && !xbox.contains("Triggers and vibration"))
         controls.picked = .pad(.nintendo)
-        let nintendo = Lines(ControlsPage(), starter).texts
+        let nintendo = Lines.controls(starter).texts
         check("a Nintendo one has A and B", nintendo.contains("A and B") && !nintendo.contains("Light") && !nintendo.contains("Buttons on the back"))
         let game = Lines(GamePage(), starter).texts
         check("the page Game says what is played with", game.contains("You play with") && game.contains("Change") && game.contains("DualSense"))
+        controls.calibrate(.dualsense)
+        controls.part = .buttons
+        check("whoever goes back to the buttons calibrates no more", controls.calibration == nil && hub.moved == nil)
+        try everyController(starter.status!, check: check)
+    }
+
+    /// Both parts of the page are there completely with every controller and with the keyboard, in every window that can be set, below a message of two lines and without one.
+    @MainActor private static func everyController(_ status: Status, check: (String, Bool) -> Void) throws {
+        let done = try JSONDecoder().decode(Shaders.self, from: Data("{\"ok\": true, \"done\": true, \"small\": false, \"running\": false, \"ready\": 9, \"total\": 12, \"text\": \"\"}".utf8))
+        let status = status.but(start: .init(ok: true, reason: ""), blocked: "")
+        var cut: [String] = []
+        for (name, kind) in PadKind.allCases.map({ ($0.name, Optional($0)) }) + [("keyboard", nil)] {
+            for part in [Controls.Part.buttons, .settings] {
+                for size in sizes {
+                    for (told, isThere) in [([], true), ([long, long], true), ([], false), ([long, long], false)] where isThere || kind != nil {
+                        let hub = PadHub(drawn: isThere ? kind.map { [.init(id: ObjectIdentifier(NSObject.self), kind: $0, battery: 80)] } ?? [] : [])
+                        let starter = Starter(status: status, shaders: done, messages: told, hub: hub)
+                        (starter.page, starter.controls.picked, starter.controls.part) = (.controls, kind.map { .pad($0) } ?? .keys, part)
+                        cut += tooHigh("\(name)\(isThere ? "" : " that is not connected"), \(part)\(told.isEmpty ? "" : ", below a message")", starter, size)
+                    }
+                }
+            }
+        }
+        check("nobody has to scroll on the page Controls \(cut.count): \(cut.prefix(24).joined(separator: "; "))", cut.isEmpty)
     }
 }

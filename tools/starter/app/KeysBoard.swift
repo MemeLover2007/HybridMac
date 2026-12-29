@@ -50,6 +50,7 @@ extension KeyboardSketch {
 
 struct KeysBoard: View {
     @Environment(Starter.self) private var starter
+    @Environment(\.isTold) private var isTold
     @Held private var pressed = KeyWatcher()
     let controls: Controls
     let width: CGFloat
@@ -75,7 +76,7 @@ struct KeysBoard: View {
                     }
                 }
             }
-            told.frame(maxWidth: .infinity)
+            if !isTold || controls.keys.said != .nothing || change?.blocked != "" { told.frame(maxWidth: .infinity) }
         }
         .frame(width: width)
         .onAppear { if !controls.hub.drawn { pressed.begin() } }.onDisappear { pressed.end() }
@@ -92,7 +93,7 @@ struct KeysBoard: View {
 
     /// Where a key lies on the drawing. The buttons of the mouse share one place, the mouse
     private func box(_ key: String, in plan: KeyPlan) -> CGRect {
-        let m = Look.Board.self, high = m.key, first = plan.rows > 5 ? m.low : high, wide = width - m.mouse - m.beside, one = (wide + m.gap) / KeyPlan.width
+        let m = Look.Board.self, high = isTold ? m.keyTold : m.key, first = plan.rows > 5 ? m.low : high, wide = width - m.mouse - m.beside, one = (wide + m.gap) / KeyPlan.width
         guard let at = plan.keys.first(where: { $0.id == key }) else { return KeyboardSketch.mouse.contains(key) ? CGRect(x: width - m.mouse, y: 0, width: m.mouse, height: first) : CGRect(x: width / 2, y: 0, width: 1, height: 1) }
         return CGRect(x: at.x * one, y: at.y == 0 ? 0 : first + m.gap + (at.y - 1) * (high + m.gap), width: at.width * one - m.gap, height: at.y == 0 ? first : at.height * (high + m.gap) - m.gap)
     }

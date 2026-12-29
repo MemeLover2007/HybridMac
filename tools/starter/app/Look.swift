@@ -500,13 +500,13 @@ enum Units {
     /// The page Controls: the controller in the middle, the lines on both sides of it, the ways between them, and the cards below
     struct Controls {
         let inside = EdgeInsets(top: 12, leading: 14, bottom: 10, trailing: 14), insideLow = EdgeInsets(top: 9, leading: 14, bottom: 8, trailing: 14), gaps: CGFloat = 8, gapsLow: CGFloat = 4
-        let step: CGFloat = 43.6, stepLow: CGFloat = 41, between: CGFloat = 3.6, narrow: CGFloat = 214, widest: CGFloat = 340, way: CGFloat = 8
+        let step: CGFloat = 42.4, stepLow: CGFloat = 40.5, stepTold: CGFloat = 34.6, between: CGFloat = 3.6, narrow: CGFloat = 214, widest: CGFloat = 340, way: CGFloat = 8
         let bend: CGFloat = 11, line: CGFloat = 1.7, lineStrong: CGFloat = 2.8, frame: CGFloat = 2.4, dot: CGFloat = 7.6, hit: CGFloat = 24
         let radius: CGFloat = 12, side: CGFloat = 9, gap: CGFloat = 8, sign: CGFloat = 40, back: CGFloat = 24, backSign = Lettering.symbol(14, .black)
         let words = Lettering(13.5, .heavy), small = Lettering(11.5, .bold), tag = Lettering(10.5, .heavy), tagGap: CGFloat = 5, tagSide: CGFloat = 5, tagRadius: CGFloat = 6
-        let place: CGFloat = 30, placeSide: CGFloat = 13, placeName = Lettering(13, .heavy)
+        let place: CGFloat = 30, placeSide: CGFloat = 13, frameSide: CGFloat = 2, placeName = Lettering(13, .heavy)
         let field: CGFloat = 500, fieldGap: CGFloat = 10, choice: CGFloat = 34, choiceSign: CGFloat = 26, keyField: CGFloat = 640, keyChoice: CGFloat = 28
-        let dial: CGFloat = 80, knob: CGFloat = 14, dials: CGFloat = 16, title: CGFloat = 68, apart: CGFloat = 36, swatch: CGFloat = 27, swatches: CGFloat = 9
+        let dial: CGFloat = 136, dialTold: CGFloat = 92, knob: CGFloat = 20, title: CGFloat = 68, apart: CGFloat = 36, swatch: CGFloat = 27, swatches: CGFloat = 9
     }
 
     /// The sign of a button of a controller, in a list or a sentence
@@ -514,7 +514,7 @@ enum Units {
 
     /// The drawn keyboard: how high its keys are (those of the uppermost row are lower), and the mouse beside it
     struct Board {
-        let key: CGFloat = 54, low: CGFloat = 38, gap: CGFloat = 5, radius: CGFloat = 9, depth: CGFloat = 2.5, side: CGFloat = 6, sideLow: CGFloat = 3.5, top: CGFloat = 4.5, next: CGFloat = 4
+        let key: CGFloat = 54, keyTold: CGFloat = 49.5, low: CGFloat = 38, gap: CGFloat = 5, radius: CGFloat = 9, depth: CGFloat = 2.5, side: CGFloat = 6, sideLow: CGFloat = 3.5, top: CGFloat = 4.5, next: CGFloat = 4
         let mouse: CGFloat = 156, beside: CGFloat = 24, rowSide: CGFloat = 15, wheel = CGSize(width: 21, height: 48), above: CGFloat = 9, back: CGFloat = 46
         let sign = Lettering.symbol(11.5)
     }

@@ -163,15 +163,16 @@ def bessere_merken(orte, kennung):
 def bessere(lage, wunsch):
     """Einmal je Empfehlung, fuer alle, die noch genau das eingestellt haben, was hier bis zum 29.12.2026 empfohlen war: Jetzt ist es etwas anderes. Umgestellt wird nur mit dem Knopf.
     Wer etwas Eigenes hat, wird nie gefragt, und wer das Neue schon einmal gespielt hat, auch nicht: Der kennt es und ist zurueckgegangen. Fehlt dafuer nur FSR 4, holt der Knopf es,
-    und danach kommt dieses Fenster mit den Einstellungen."""
+    und danach kommt dieses Fenster mit den Einstellungen. Wer sie schon abgelehnt hat, hoert auch davon nichts mehr. Und wer noch nie gespielt hat, hat nichts von frueher."""
     alt = profile.fruehere(lage.geraet)
-    if not alt or wunsch['version'] == 'original' or profile.profil_von(wunsch) != alt:
+    if not alt or wunsch['version'] == 'original' or profile.profil_von(wunsch) != alt or not (lage.orte.ordner/'auswahl.json').exists():
         return None
     neu, (dann, titel) = profile.fuer(lage)[0], profile.mit_fsr4(lage)
     if neu == alt and wunsch['fsr4'] == 'on':       # auf dem M5 ist es schon gewaehlt und gilt, sobald es da ist
         return None
     ziel, kennung = (dann, BESSER_FSR4) if neu == alt else (neu, BESSER+neu)
-    if (alt, ziel) not in NEUES or kennung in bessere_beantwortet(lage.orte) or neu == alt and 'amd' not in os.environ.get(KNOEPFE, '').split() or schon_gespielt(lage.orte, alt, ziel):
+    if (alt, ziel) not in NEUES or {kennung, BESSER+ziel} & {*bessere_beantwortet(lage.orte)} or neu == alt and 'amd' not in os.environ.get(KNOEPFE, '').split() or (
+            schon_gespielt(lage.orte, alt, ziel)):
         return None
     was, punkte_ = NEUES[alt, ziel]
     if neu == alt:

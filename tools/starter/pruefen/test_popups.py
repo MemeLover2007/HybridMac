@@ -481,6 +481,26 @@ class Bessere(tp.MitLauf):
             self.assertEqual((nach['popups'], nach['wish'], zustand(ohne)['popups'], [f['id'] for f in zustand(mit)['popups']]), ([], w, [], ['better-'+neu]))
         self.assertEqual(popups.alle(self.mac('M4', 10, 16, fsr4=False), self.wahl('light'), None), [])
 
+    def test_nur_ein_nein(self):
+        """Wer die neuen Einstellungen abgelehnt hat, wird auch dann nicht noch einmal gefragt, wenn FSR 4 spaeter fehlt, etwa nach "Go back to previous version". Umgekehrt schon: "Not now"
+        hiess dort nur, FSR 4 jetzt nicht zu holen"""
+        for wer, (alt, neu) in self.WER.items():
+            if 'metalfx' not in alt:
+                continue
+            popups.bessere_gefragt(self.orte).unlink(missing_ok=True)
+            self.wahl(alt)
+            ids = lambda fsr4, *worte: [f['id'] for f in zustand(self.mac(*wer, fsr4=fsr4), *worte)['popups']]
+            self.assertEqual((ids(False), ids(True), ids(True, '--popup', 'better-'+neu, '--button', 'no'), ids(True), ids(False)), (['better-fsr4'], ['better-'+neu], [], [], []), wer)
+            popups.bessere_gefragt(self.orte).unlink()
+            self.assertEqual((ids(False, '--popup', 'better-fsr4', '--button', 'no'), ids(False), ids(True)), ([], [], ['better-'+neu]), wer)
+
+    def test_wer_noch_nie_gespielt_hat(self):
+        """Ohne gespeicherte Einstellung gibt es nichts von frueher. Ein neuer Spieler ohne FSR 4 las sonst, er spiele mit den Einstellungen, die hier bisher empfohlen waren"""
+        for wer in self.WER:
+            for fsr4 in (True, False):
+                self.assertFalse((self.orte.ordner/'auswahl.json').exists())
+                self.assertEqual(zustand(self.mac(*wer, fsr4=fsr4))['popups'], [], (wer, fsr4))
+
     def test_auch_der_andere_hinweis_bot_es_an(self):
         """Das Fenster mit AMD Redstone hat denselben Knopf. Wer dort geantwortet hat, wird nicht gleich noch einmal danach gefragt"""
         for wer, danach in ((('M4', 10, 16), ['better-fsr4']), (('M5 Pro', 16, 24), [])):

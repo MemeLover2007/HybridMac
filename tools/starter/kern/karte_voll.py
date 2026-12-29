@@ -12,8 +12,9 @@ KLEIN = '1280x720'
 
 
 def leichter(wahl):
-    """Was umzustellen ist, damit das Spiel deutlich weniger Grafikspeicher braucht, {} = nichts mehr: Series S mit 1080p, innen hoechstens 1280x720. Als Series S gibt winmac.exe darueber
-    922 MB fuer Zeichenflaechen und 413 MB an anderer Stelle mehr her (resolution.rs, patch_beside_plane)"""
+    """Was umzustellen ist, damit das Spiel deutlich weniger Grafikspeicher braucht, {} = nichts mehr: Series S mit 1080p, innen hoechstens 1280x720. Was winmac.exe ueber 1080p mehr hergibt
+    (resolution.rs), liegt nur zum Teil im Grafikspeicher. Gezaehlt auf einem M4 mit 16 GB, zwei Sitzungen mit 1440p aus 1472x828 gegen drei mit 1080p aus 1280x720: 409 MiB grosse Puffer,
+    102 fuer kurzlebige Bilder und 510 bis 800 neben dem, was fest liegt (Hochrechner, Zwischenbilder, Fenster)"""
     if wahl.get('version') == 'original' or not {'console', 'output', 'inner'} <= set(wahl):
         return {}
     ziel = dict(console='s', output='1080p', inner=KLEIN if o.groesse(wahl)[1] > o.KLEINSTES_BILD else wahl['inner'])
@@ -21,12 +22,12 @@ def leichter(wahl):
 
 
 def rat(wahl):
-    """Der eine Satz, der am meisten bringt. Eine Zahl steht nur dort, wo sie nachgerechnet ist"""
+    """Der eine Satz, der am meisten bringt. Eine Zahl steht nur dort, wo sie gezaehlt ist (leichter)"""
     neu = leichter(wahl)
     if not neu:
         return 'Ray tracing off needs less' if wahl.get('raytracing') == 'on' else ''
     satz = 'Output 1080p, rendered at %s, needs ' % o.zeigen('inner', neu.get('inner', wahl['inner']))
-    return ('Series S with o'+satz[1:] if 'console' in neu else satz)+('about 1.3 GB less' if 'console' not in neu else 'less')
+    return ('Series S with o'+satz[1:] if 'console' in neu else satz)+'about 1 GB '*(wahl['output'] == '1440p' and set(neu) == {'output', 'inner'})+'less'
 
 
 def verlor(s):

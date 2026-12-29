@@ -315,12 +315,12 @@ class KarteVoll(tp.MitLauf):
         self.assertEqual((z['id'], z['title'], z['advice'], z['wait'], [(b['id'], b['title'], b['main'], b['go']) for b in z['buttons']]),
                          ('memory-full-'+p.name, 'The graphics memory was full', None, 0, [('use', 'Use 1080p', True, ''), ('no', 'Not now', False, '')]))
         self.assertIn('dropped 131 pieces of work.', z['text'])
-        self.assertEqual(z['points'][:2], ['Output 1080p, rendered at 1280 × 720, needs about 1.3 GB less.', 'Ray tracing off needs less too.'])
+        self.assertEqual(z['points'][:2], ['Output 1080p, rendered at 1280 × 720, needs about 1 GB less.', 'Ray tracing off needs less too.'])
         self.assertEqual(popups.knapp(z['points']), z['points'])           # passt ohne Rollen
         self.assertNotRegex(' '.join([z['title'], z['text'], *z['points']]), r"(?i)\b(we|us|our|ours|let's)\b")
         # Auch die Zusammenfassung und die fertige Nachricht sagen es, und was hilft
         s, text, _ = protokoll.lesen(p)
-        zeile = 'Full       the graphics memory: 131 pieces of work lost. Output 1080p, rendered at 1280 × 720, needs about 1.3 GB less'
+        zeile = 'Full       the graphics memory: 131 pieces of work lost. Output 1080p, rendered at 1280 × 720, needs about 1 GB less'
         self.assertIn('\n'+zeile+'\n', text)
         self.assertIn(zeile, bericht.eckdaten(s))
         z = zustand(self.lage, '--popup', z['id'], '--button', 'use')
@@ -369,17 +369,17 @@ class KarteVoll(tp.MitLauf):
         self.assertIsNone(karte_voll.fenster(self.orte, self.GROSS))                # es zaehlt nur die letzte
 
     def test_was_am_meisten_bringt(self):
-        """Je Einstellung: was der Knopf umstellt. Eine Zahl steht nur dort, wo sie nachgerechnet ist, und wer schon alles klein hat, bekommt keinen Knopf"""
-        for wahl, neu, knopf, zahl in ((dict(output='1440p', inner='game'), dict(output='1080p', inner='1280x720'), 'Use 1080p', True), (dict(output='4k', inner='1472x828'), dict(output='1080p', inner='1280x720'), 'Use 1080p', True),
-                                       (dict(output='1440p', inner='960x544'), dict(output='1080p'), 'Use 1080p', True), (dict(output='1080p', inner='1920x1080'), dict(inner='1280x720'), 'Use 1280 × 720', True),
+        """Je Einstellung: was der Knopf umstellt. Eine Zahl steht nur dort, wo sie gezaehlt ist, und wer schon alles klein hat, bekommt keinen Knopf"""
+        for wahl, neu, knopf, zahl in ((dict(output='1440p', inner='game'), dict(output='1080p', inner='1280x720'), 'Use 1080p', True), (dict(output='4k', inner='1472x828'), dict(output='1080p', inner='1280x720'), 'Use 1080p', False),
+                                       (dict(output='1440p', inner='960x544'), dict(output='1080p'), 'Use 1080p', False), (dict(output='1080p', inner='1920x1080'), dict(inner='1280x720'), 'Use 1280 × 720', False),
                                        (dict(console='x', output='1440p', inner='1472x828'), dict(console='s', output='1080p', inner='1280x720'), 'Use Series S at 1080p', False),
                                        (dict(output='1080p', inner='game'), {}, 'OK', False), (dict(output='1080p', inner='960x544'), {}, 'OK', False)):
             wahl = dict(self.GROSS, **wahl)
             self.assertEqual(karte_voll.leichter(wahl), neu, wahl)
             self.sitzung(wahl)
             z = karte_voll.fenster(self.orte, wahl)
-            self.assertEqual((z['buttons'][0]['title'], '1.3 GB' in z['points'][0], len(z['buttons'])), (knopf, zahl, 1+bool(neu)), wahl)
-            self.assertEqual('1.3 GB' in karte_voll.satz(wahl), zahl)
+            self.assertEqual((z['buttons'][0]['title'], 'about 1 GB less' in z['points'][0], len(z['buttons'])), (knopf, zahl, 1+bool(neu)), wahl)
+            self.assertEqual(('about 1 GB less' in karte_voll.satz(wahl), 'GB' in karte_voll.satz(wahl)), (zahl, zahl))
             shutil.rmtree(self.w/'Laeufe.noindex')
         self.assertEqual(karte_voll.leichter(dict(self.GROSS, version='original')), {})
         quelle_ = (REPO/'tools/metal/bridge/error-reason.h').read_text(encoding='utf-8')

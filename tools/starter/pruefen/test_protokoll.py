@@ -623,6 +623,14 @@ class Paket(MitLauf):
         p.write_text("resolution     on: the title's output is 1920x1200 (WINMAC_OUTPUT, built in)\npicture shape 16x10 on: 1920x1200 from 1280x800, 2 of the title's 9 display modes are that size now\nfirst FSR 4 frame encoded at 1280x800 -> 1920x1200\n")
         ja, mehr = nachher.belege(p, dict(o.STANDARD, aspect='16x10'))
         self.assertEqual((ja['aspect'], ja['output'], ja['inner'], 'format_weg' in mehr), (True, True, True, False))
+        # Die Bruecke sagt, wie sie es zeigt. Bis zur Welt und bei jedem Laden sind es Balken: Das zaehlt nicht, auch wenn es die letzte Zeile ist
+        bruecke, davor = (HIER.parents[2]/'tools/macos/metal-bridge.sh').read_text(encoding='utf-8'), p.read_text()
+        zeile = re.search(r'"(winmac_metal: picture shape: picture [^"]*)%s\\n"', bruecke)[1].replace('%lu', '1920')
+        welt, falsch, *laden = (zeile % x for x in ((8, 5), (16, 9), (16, 9), (16, 9)))
+        laden = [x+w for x, w in zip(laden, re.search(r'world \? "" : come \? "([^"]*)" : "([^"]*)"\)', bruecke).groups())]
+        for zeilen, soll in ((laden[1:], True), ((laden[1], welt), True), ((laden[1], welt, laden[0]), True), ((laden[1], falsch), False), ((laden[1], welt, falsch, laden[0]), False), ((falsch, welt), True)):
+            p.write_text(davor+'\n'.join(zeilen)+'\n')
+            self.assertEqual(nachher.belege(p, wahl)[0]['aspect'], soll, zeilen)
         self.assertEqual([nachher.belege(p, dict(o.STANDARD, aspect=k))[0].get('aspect') for k in ('21x9', '16x9')], [False, None])
 
     def test_das_bildformat_im_log(self):

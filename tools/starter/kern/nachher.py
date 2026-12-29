@@ -25,6 +25,12 @@ KEINES = re.compile(rb'(?m)^winmac_metal: frame generation makes no frame: (.+)$
 STATT = re.compile(rb'(?m)^winmac_metal: frame generation by MetalFX in place of AMD Redstone: (.+)$')      # fg-instead.h
 # Warum ein anderes Bildformat als 16:9 nicht ging (resolution.rs, left_out). Dann laeuft alles in 16:9 weiter, in den Groessen derselben Stufe
 FORMAT_WEG = re.compile(rb'(?m)^picture shape  left out, the picture is 16:9[^:\n]*: (.+) \(WINMAC_\w+\)\s*$')
+# Wie MetalFX hochrechnete: im Auftrag des Bildes oder in einem eigenen daneben (WINMAC_METALFX_DIRECT). Die Worte dazu sind die aus `trial metalfx`
+WEG = re.compile(rb'(?m)^winmac_metal: MetalFX temporal scaler created [^\n]* way=(inside|beside)\)$')
+WEGE = {b'inside': 'inside each frame', b'beside': 'beside each frame'}
+# Wie die Bruecke das fertige Bild zeigt (picture_follow). Bis zur Welt und beim Laden sind Balken richtig, denn die Bilder dafuer hat das Spiel nur in 16:9: Diese Zeilen enden mit
+# "until the world comes" oder "while the title loads" und zaehlen nicht
+GEZEIGT = re.compile(rb'(?m)^winmac_metal: picture shape: picture \d+x\d+, interface \d+x\d+, shown in (\d+:\d+)$')
 AUFTRAG = re.compile(rb'(?m)^GPU(?:CLOCK (?:(\w) \d+ \d+ (\d+) (\d+) \d+ 1|mfx \d+ \d+ (\d+) (\d+) \d+)|FRAME \d+ (\d+) \d+ (\d+) \d+ \d+ \d+ (\d+))$')       # mfx: MetalFX' Hochrechnen, Arbeit der Karte, aber fuer JEDER kein Auftrag
 FENSTER, VORRAT = 10*10**9, 256
 HEISS = 2       # so sagt macOS, dass es den Mac bremst (thermal in ram.tsv: 0 alles gut, 1 warm)
@@ -141,7 +147,7 @@ def belege(protokoll, wahl):
                 ja['console'] = konsole[1].strip().endswith(b'Series S' if wahl['console'] == 's' else b'Series X')
             if not o.normal(wahl):
                 weg = FORMAT_WEG.search(m)
-                ja['aspect'] = not weg and da(b'\npicture shape %s on: ' % wahl['aspect'].encode())
+                ja['aspect'] = not weg and da(b'\npicture shape %s on: ' % wahl['aspect'].encode()) and GEZEIGT.findall(m)[-1:] != [b'16:9']        # wer die Welt nie sah, hat keine solche Zeile
                 if weg:         # ab hier zaehlt, was stattdessen laeuft
                     wahl = dict(wahl, inner=o.innen_stufe(wahl), aspect=o.NORMAL)
                     mehr.update(format_weg=weg[1].decode('utf-8', 'replace')[:200], ausgabe=o.ausgabe(wahl), skaliert=o.ausgabe(wahl, o.skaliert_auf(wahl)))

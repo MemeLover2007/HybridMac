@@ -108,7 +108,7 @@ int main(int argc, char **argv)
     for (int i = 1; i < argc; i++) {
         const int is = strcmp(argv[i], "direct") == 0;
         if (!is) shape = argv[i];
-        setenv(is ? "WINMAC_M4_PRESENT_DIRECT_16_9" : "WINMAC_TRIAL_SHAPE", is ? "1" : argv[i], 1);
+        setenv(is ? "WINMAC_M4_PRESENT_DIRECT_16_9" : "WINMAC_PICTURE_ASPECT", is ? "1" : argv[i], 1);
     }
     const int asked = shape_asked(), direct = m4_present_direct_16_9_on();
     assert(asked == (strcmp(shape, "16x10") == 0 ? 1 : strcmp(shape, "21x9") == 0 ? 2 : 0));

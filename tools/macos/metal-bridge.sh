@@ -3708,7 +3708,7 @@ static BOOL picture_fit_enabled(void);
 // title shows before that, its maker's logo and the pictures while it loads, is made for 16:9, and it stretches it over all of its picture. So until then a
 // picture of another shape is shown in 16:9, with bars, and that is right again. So is one while it loads later (SHOWS_LOADING).
 static _Atomic int picture_world;
-// The picture is shown in 16:9, the shape of all the title's own sizes. In another one (WINMAC_TRIAL_SHAPE=16x10 or 21x9, off unless set; winmac-loader's
+// The picture is shown in 16:9, the shape of all the title's own sizes. In another one (WINMAC_PICTURE_ASPECT=16x10 or 21x9, off unless set; winmac-loader's
 // shape.rs) it is shown as wide and high as the title's picture is, for as long as that has the shape asked for. That goes by the picture and not by the
 // switch: where winmac.exe has left the shape out, all is shown as without it. 0: 16:9, else across << 16 | down.
 static _Atomic uint32_t picture_has;
@@ -7075,7 +7075,7 @@ static int shape_asked(void)
 {
     static int asked = -1;
     if (asked < 0) {
-        const char *e = getenv("WINMAC_TRIAL_SHAPE");
+        const char *e = getenv("WINMAC_PICTURE_ASPECT");
         asked = 0;
         for (int i = 1; e && i < (int)(sizeof shape_forms / sizeof shape_forms[0]); i++) if (strcmp(e, shape_forms[i].name) == 0) asked = i;
     }

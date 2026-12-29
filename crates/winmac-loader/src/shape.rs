@@ -12,7 +12,7 @@
 //! points, where the title's lists of lights end.
 
 /// The switch: the [`Shape::name`] of one of [`SHAPES`]. Off unless set, and `16x9` is off too.
-pub const SWITCH: &str = "WINMAC_TRIAL_SHAPE";
+pub const SWITCH: &str = "WINMAC_PICTURE_ASPECT";
 
 /// Width and height, in points.
 pub type Size = (u32, u32);

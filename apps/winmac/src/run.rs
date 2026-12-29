@@ -648,7 +648,7 @@ pub fn run(
     Ok(code)
 }
 
-/// `WINMAC_TRIAL_SHAPE` (`winmac_loader::shape::SWITCH`): gives the title in the image mapped at `base` a picture in another
+/// `WINMAC_PICTURE_ASPECT` (`winmac_loader::shape::SWITCH`): gives the title in the image mapped at `base` a picture in another
 /// shape than 16:9. `false`: it has none, for want of the switch, or for the reason a line gives. Nothing in the title was
 /// changed then, and `WINMAC_OUTPUT` and `WINMAC_RENDER_AT` say the 16:9 sizes of the same step from here on, so everything
 /// that reads them goes on as if those had been asked for. The bridge shows the picture that comes in its own shape.

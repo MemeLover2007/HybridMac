@@ -401,7 +401,7 @@ fn render_at(output: &str, asked: &str) -> Option<RenderScale> {
     (render.0 <= output.0 && fits).then_some(RenderScale::At { output, render })
 }
 
-/// [`render_at`], or the `picture` of another shape than 16:9 that the loader has placed (`WINMAC_TRIAL_SHAPE`), which has
+/// [`render_at`], or the `picture` of another shape than 16:9 that the loader has placed (`WINMAC_PICTURE_ASPECT`), which has
 /// taken its sizes from the same two switches.
 fn render_in(picture: Option<Picture>, output: &str, asked: &str) -> Option<RenderScale> {
     picture.map_or_else(|| render_at(output, asked), |picture| Some(behind(picture.output.size, picture.render)))

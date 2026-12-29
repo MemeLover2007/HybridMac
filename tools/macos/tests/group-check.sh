@@ -327,6 +327,22 @@ int main(void)
         // Nobody has written the number: the same stood there before.
         anew(); number(7, G); waits(1); told(2, 7); resident = 0; go();
         if (on) { IS(endless, 0); IS(ran[2], 0); SAYS("the same stood there, so nobody has written the number"); SAYS("in NO list of what the GPU keeps in memory"); }
+        // As in the one log there is of this: many views in one submission, each with a wait of its own, and the eighth has garbage. Nobody wrote its number, or the GPU made it garbage right before the wait.
+        for (int late = 0; late < 2; late++) {
+            anew(); for (int i = 0; i < 8; i++) number(i, G);
+            for (int i = 0; i < 9; i++) {
+                if (i != 7) writer(10 + i, i, 3 + (uint32_t)i, 1, 1); else if (late) { number(7, 4, 1, 1); writer(17, 7, G); }
+                barrier(); waits(1); told(30 + i, i);
+            }
+            go();
+            IS(endless, on ? 0 : 1);
+            if (on) { for (int i = 0; i < 9; i++) IS(ran[30 + i], i == 7 ? 0 : 3 + i); IS(given_n, 8); IS(told_n + looked + parted, 0); SAYS("GARBAGE:"); }
+        }
+        // The number that is missing may have gone to the place of the view before. The log says so.
+        if (on) {
+            anew(); writer(10, 5, 8, 1, 1); waits(1); told(2, 5); writer(11, 5, 9, 1, 1); number(6, G); barrier(); waits(1); told(3, 6); go();
+            IS(ran[2], 8); IS(ran[3], 0); SAYS(":8x1x1>9x1x1");
+        }
         // 2. A number that can be meant is what runs, all of it, and the pass is not parted for it. It is the one that was looked at, whoever writes there afterwards.
         anew(); number(7, G); writer(1, 7, 12, 3, 2); waits(1); told(2, 7); submit(1); number(7, G); gpu_runs();
         IS(endless, on ? 0 : 1);

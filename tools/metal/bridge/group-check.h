@@ -189,7 +189,7 @@ static void gk_waited(u64 next, int through, int order)
 static void gk_say(const uint8_t *here, u64 buffer, u64 offset, u64 program, u64 call, const uint32_t g[3])
 {
     if (gk.lines++ >= GK_LINES) return;
-    char name[24], s[900];
+    char name[24], s[2000];                                                          // the last line is the longest: GK_LAST times 105
     uint32_t w[3];
     int k = 0;
     u64 length = 0;
@@ -222,9 +222,9 @@ static void gk_say(const uint8_t *here, u64 buffer, u64 offset, u64 program, u64
     for (u64 i = gk.lasts > GK_LAST ? gk.lasts - GK_LAST : 0; i < gk.lasts; i++) {
         const uint32_t *const o = gk.last[i % GK_LAST].g;
         k += snprintf(s + k, sizeof s - (size_t)k, " %llu:0x%llx:%ux%ux%u", (unsigned long long)gk.last[i % GK_LAST].picture, (unsigned long long)(uintptr_t)gk.last[i % GK_LAST].here, o[0], o[1], o[2]);
-        if (k > (int)sizeof s - 80) break;
+        if (gc_read(gk.last[i % GK_LAST].here, w) && memcmp(w, o, 12)) k += snprintf(s + k, sizeof s - (size_t)k, ">%ux%ux%u", w[0], w[1], w[2]);
     }
-    if (k) hf_sag("[winmac-garbage]   the numbers before it (picture:place:groups):%s\n", s);
+    if (k) hf_sag("[winmac-garbage]   the numbers before it (picture:place:groups, and behind > what stands there now, if that is something else: a number that can be meant may be the one that is missing here):%s\n", s);
 }
 // What becomes of the K_INDIRECT at `at`, whose number the GPU would read itself. GK_KNOWN: `g` is what it is to run.
 static int gk_told(u64 at, const u64 *o, u64 call, uint32_t g[3])

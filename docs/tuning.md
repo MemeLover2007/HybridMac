@@ -486,7 +486,7 @@ What it cannot see: a number that is fine before the work is made and that the c
 It takes the processor 0.04 to 0.1 ms a frame, measured with 800 numbers on an M5 Pro and without the game, and the chip nothing. Once a minute the log says how many numbers there were, what they cost and
 what was garbage (`WINMAC_M4_GROUP_CHECK (60 s)`). It also says how many numbers behind a wait were still the ones from before the work began. If that were nearly all of them, the processor would not see what
 the chip has written, and the check would be worth nothing there. Garbage that stood there where the processor had waited is a find. It has lines with `[winmac-garbage]`: the program, what lies around the number, whether it has
-been written since the work began, what ran right before it, and whether the chip is told to keep that memory. Nobody knows yet how it got there. **If your log has such a line, please send it.**
+been written since the work began, what ran right before it, whether the chip is told to keep that memory, and what stands now where the numbers before it were. Nobody knows yet how it got there. **If your log has such a line, please send it.**
 What stood there before a piece of work began is said once for each program, without that word. It is no error.
 
 ### What the bridge's own commands wait for (`WINMAC_M4_ALTE_LUECKEN`, `WINMAC_RT_FENCE_SPLIT`)

@@ -66,12 +66,12 @@ struct Lines {
 
     static func pages(_ starter: Starter) -> [Lines] {
         [Lines(GamePage(), starter), controls(starter), Lines(PicturePage(), starter), Lines(ShadersPage(), starter), Lines(PerformancePage(), starter), Lines(MacPage(), starter),
-         Lines(EffectsPanel(options: starter.effects), starter)]
+         Lines(EffectsPanel(options: starter.effects), starter), controls(starter, .buttons)]
     }
 
-    /// The part of the page Controls with what can be set
-    static func controls(_ starter: Starter) -> Lines {
-        starter.controls.part = .settings
+    /// The page Controls: the part with what can be set, or the other one
+    static func controls(_ starter: Starter, _ part: Controls.Part = .settings) -> Lines {
+        starter.controls.part = part
         return Lines(ControlsPage(), starter)
     }
 
@@ -118,8 +118,10 @@ struct Click {
             let texts = pages.flatMap(\.texts), values = status.options.filter(\.applies).flatMap(\.values)
             // Whatever is grey says why: with its name in front, or alone where one reason is meant for all
             let silent = values.filter { value in !value.blocked.isEmpty && !texts.contains { $0 == value.blocked || $0.contains(value.name) && $0.hasSuffix(": \(value.blocked)") } }
-            // macOS ticks the chosen line itself. A picture in a line is a second tick: once the style for the tick boxes of the window put one there
-            let twice = pages.flatMap(\.menus).filter { lines in lines.contains { $0.image != nil } || lines.count { $0.state == .on } > 1 }
+            // macOS ticks the chosen line itself. A picture in a line is a second tick: once the style for the tick boxes of the window put one there. The switch for the Neural Engine, below a line of
+            // its own, has its own tick
+            let engine = status.option("redstone_neural")?.title
+            let twice = pages.flatMap(\.menus).filter { lines in lines.contains { $0.image != nil } || lines.count { $0.state == .on && $0.title != engine } > 1 }
             let unseen = status.options.compactMap(\.get).filter { !texts.contains($0) }
             return silent.map { "\($0.name) is grey without a reason" } + unseen.map { "the button \($0) is not on the page" } + twice.map { "a second tick in the menu \($0.map(\.title))" }
         }
@@ -768,7 +770,7 @@ extension Click {
                 && page.texts.contains { $0.contains(" Recommended for your M5 Pro: AMD Redstone.") } && !page.texts.contains { $0.hasPrefix("FG ") }
                 && !page.texts.contains { $0.contains("only driven with Series") } && status.option("frame_generation")!.values.allSatisfy(\.blocked.isEmpty))
             let engine = page.menus.joined().filter { $0.title == "Redstone on the Neural Engine (experimental)" }
-            check("\(title): the menu has the switch for the Neural Engine only with AMD Redstone, and it is off", engine.map(\.state) == (name == "redstone" ? [.off] : []))
+            check("\(title): the menu has the switch for the Neural Engine only with AMD Redstone, and it is on by itself", engine.map(\.state) == (name == "redstone" ? [.on] : []))
             states.append(("\(title) with\(choice.isEmpty ? " Series X" : " Series S")", status.but(start: .init(ok: true, reason: ""), blocked: "")))
         }
         // On a chip before the M5 the card says more, and no value is grey for it

@@ -2154,6 +2154,22 @@ class Werkstatt(unittest.TestCase):
                     a = u.bauen(o.STANDARD, lage)[1]
                     self.assertEqual((a['versuch'], 'makes all shaders again' in u.versuch_satz(lage, a)), (name+('' if name in passen else u.NOCH_NICHT), name not in passen), satz)
 
+    def test_was_ein_versuch_kostet_steht_ueberall_gleich(self):
+        """Was ein Versuch kostet, sagen `trial` und die Tabelle in docs/tuning.md. Nennt die eine Stelle eine Zahl, darf die andere nicht sagen, dass niemand gemessen hat. Meistens war
+        es ein M5 Pro, sonst steht dabei, welcher Mac"""
+        tuning = (HIER.parents[2]/'docs/tuning.md').read_text(encoding='utf-8')
+        zeilen = dict(re.findall(r'(?m)^\| `([a-z0-9-]+)` \| `WINMAC_.*\| ([^|]*) \|$', tuning[tuning.index('./Start.command trial compare'):tuning.index('**What `as-before` takes back:**')]))
+        zeilen.setdefault('as-before', re.search(r'(?m)^\| `as-before` \|.*\| ([^|]*) \|$', tuning)[1])
+        self.assertEqual({n: z.startswith('Not measured') for n, z in zeilen.items()}, {n: kosten is None for n, (_, _, kosten) in u.VERSUCHE.items()})
+        with tempfile.TemporaryDirectory() as d, contextlib.redirect_stdout(io.StringIO()) as aus:
+            lage = mac('M5 Pro 24', ordner=d)
+            with mock.patch.object(starter.Lage, 'lesen', lambda *a, **k: lage), mock.patch.object(starter, 'auswahl_lesen', lambda _: dict(o.STANDARD)):
+                self.assertEqual(starter.main(['--pfade', d+'/pfade.json', 'trial']), 0)
+        liste = {z.split()[2]: z for z in aus.getvalue().splitlines() if z.startswith('  ./Start.command trial ')}
+        self.assertEqual({n: 'Nobody has measured what it costs' in z for n, z in liste.items()}, {n: kosten is None for n, (_, _, kosten) in u.VERSUCHE.items()})
+        self.assertTrue(liste['checks'].endswith('Only for M5 and later. On an M5 with 16 GB it costs about 3 ms a frame. (WINMAC_METAL_BOUNDS=1)'), liste['checks'])
+        self.assertIn('On an M5 Pro it costs about 1 ms a frame. (', liste['wait'])
+
     def test_versuch_mit_alter_bruecke(self):
         """Eine Bruecke, die "calm" noch nicht kennt, liesse den ganzen Vergleich weg, und eine von frueher laesst MetalFX immer neben dem Bild rechnen. Dann sagt es der Satz"""
         with tempfile.TemporaryDirectory() as d:

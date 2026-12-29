@@ -180,12 +180,24 @@ def bessere(lage, wunsch):
                     points=[*punkte_[:2], 'Setup says what it loads, from whom and how big it is, and asks first.',
                             'When it is ready, I ask you before anything changes.'],
                     buttons=[knopf('get', titel, 'amd', main=True), knopf('no', 'Not now')])
-    if wunsch['frame_generation'] == 'redstone' and (wunsch['output'], profile.PROFILE[neu]['settings']['inner']) != o.REDSTONE_GEFAHREN:
+    if laufende_bilder(lage, wunsch) == 'redstone' and (wunsch['output'], profile.PROFILE[neu]['settings']['inner']) != o.REDSTONE_GEFAHREN:
         punkte_ = [*punkte_, 'AMD Redstone stays on. Nobody has played with it at this size yet.']
     return dict(id=kennung, title='I have %s settings for your %s' % (was, heisst(lage)), advice=None, wait=0,
                 text='You play with the ones I recommended until now. Nothing changes unless you click "Use them".',
                 points=[*punkte_, 'Your shaders stay. To go back: "%s" on the tab Game under Profile.' % profile.name(alt)],
                 buttons=[knopf('use', 'Use them', main=True), knopf('no', 'Keep mine')])
+
+
+def laufende_bilder(lage, wunsch):
+    """Welche Zwischenbilder mit diesem Wunsch hier wirklich laufen"""
+    return o.angepasst(wunsch, lage)[0]['frame_generation']
+
+
+def bilder_bleiben(lage, vorher, wunsch):
+    """Die Zwischenbilder gehoeren zu keinem Profil, haengen aber daran: Ohne FSR 4 macht Apple sie, auch wenn noch AMD Redstone gespeichert ist, und von selbst geht Redstone nur in der
+    Groesse an, in der es gespielt wurde. "Use them" aendert daran nichts. `vorher`: was bis zum Klick galt. Zurueck kommt, was zu speichern ist"""
+    laeuft = laufende_bilder(lage, vorher)
+    return wunsch if laufende_bilder(lage, wunsch) == laeuft else dict(wunsch, frame_generation=laeuft)
 
 
 def schon_gespielt(orte, alt, neu):

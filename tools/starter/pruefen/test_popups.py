@@ -7,6 +7,7 @@ import io
 import json
 import os
 import re
+import shutil
 import sys
 import tempfile
 import unittest
@@ -519,12 +520,29 @@ class Bessere(tp.MitLauf):
         self.assertEqual(ids(), ['better-light'])
 
     def test_zwischenbilder_bleiben(self):
-        """AMD Redstone gehoert zu keinem Profil und bleibt an. Steht es an, sagt das Fenster, dass es in dieser Groesse noch niemand gespielt hat"""
-        for wer, neu, sagt in ((('M5', 10, 24), 'light', True), (('M4 Max', 32, 36), 'standard', False)):
-            w = self.wahl(self.WER[wer][0], frame_generation='redstone')
-            [z] = popups.alle(self.mac(*wer), w, None)
-            self.assertEqual(('AMD Redstone stays on. Nobody has played with it at this size yet.' in z['points'], popups.knapp(z['points'])), (sagt, z['points']))
-            self.assertEqual(zustand(self.mac(*wer), '--popup', 'better-'+neu, '--button', 'use')['wish']['frame_generation'], 'redstone')
+        """Sie gehoeren zu keinem Profil, und der Knopf aendert nichts daran, was laeuft. Ohne FSR 4 machte Apple sie, auch wo noch AMD Redstone gespeichert war: Mit FSR 4 ginge sonst
+        ungefragt Redstone an, das auf M3 und M4 mehr kostet. Und auf dem M5 ging es von selbst nur bei 1280x720 an: Dort bleibt es. Laeuft Redstone, sagt das Fenster, dass es in
+        dieser Groesse noch niemand gespielt hat"""
+        satz = 'AMD Redstone stays on. Nobody has played with it at this size yet.'
+        for da in (True, False):
+            if da:
+                redstone_legen(self.orte.ordner)
+            else:
+                shutil.rmtree(self.orte.ordner/'nur-lokal/redstone')
+            for wer, neu, gespeichert, laeuft, danach in (
+                    (('M5', 10, 24), 'light', 'redstone', 'redstone', 'redstone'), (('M5', 10, 24), 'light', 'off', 'redstone', 'redstone'), (('M5', 10, 24), 'light', 'on', 'on', 'on'),
+                    (('M4 Max', 32, 36), 'standard', 'redstone', 'on', 'on'), (('M4 Pro', 20, 24), 'light', 'redstone', 'on', 'on'), (('M3 Max', 30, 36), 'compact', 'redstone', 'on', 'on'),
+                    (('M4 Pro', 20, 24), 'light', 'off', 'off', 'off')):
+                if not da:              # was sich nicht machen laesst, macht MetalFX, und gespeichert bleibt der Wunsch
+                    laeuft, danach = 'on' if laeuft == 'redstone' and gespeichert == 'redstone' else gespeichert.replace('redstone', 'on'), gespeichert
+                popups.bessere_gefragt(self.orte).unlink(missing_ok=True)
+                w = self.wahl(self.WER[wer][0], frame_generation=gespeichert)
+                [z] = zustand(self.mac(*wer))['popups']
+                self.assertEqual((z['id'], satz in z['points'], popups.knapp(z['points'])), ('better-'+neu, laeuft == 'redstone' and neu == 'light', z['points']), (da, wer, gespeichert))
+                self.assertEqual(zustand(self.mac(*wer))['choice']['frame_generation'], laeuft, (da, wer, gespeichert))
+                nach = zustand(self.mac(*wer), '--popup', 'better-'+neu, '--button', 'use')
+                self.assertEqual((nach['choice']['frame_generation'], nach['wish']), (laeuft, dict(w, **profile.PROFILE[neu]['settings'], frame_generation=danach)), (da, wer, gespeichert))
+                self.assertEqual(zustand(self.mac(*wer))['choice']['frame_generation'], laeuft, (da, wer, gespeichert))
 
     def test_volle_platte(self):
         self.wahl('metalfx')

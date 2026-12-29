@@ -228,8 +228,11 @@ def lage_zeigen(args):
     import update
     lage, knopf = Lage.lesen(args.pfade), popups.stellt_ein(args.popup, args.button)
     klar = dict(json.loads(args.choice or '{}'), **knopf)
+    bisher = auswahl_lesen(lage) if knopf and args.popup.startswith(popups.BESSER) else None
     vorher = auswahl_lesen(lage, klar)
     wunsch = o.mitziehen(o.fertig(klar, vorher), klar, lage, vorher)
+    if bisher:
+        wunsch = popups.bilder_bleiben(lage, bisher, wunsch)
     if args.profile:
         wunsch = profile.anwenden(args.profile, wunsch)
     if knopf or args.save and (args.choice or args.profile):

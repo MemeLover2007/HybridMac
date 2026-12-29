@@ -23,15 +23,18 @@ WEG_S, MESSEN_S = 60, 240           # der eingebaute Benchmark: so lange nach de
 BILDER, ANTEIL, AUFTRAEGE = 150, 135, 5
 ZEILEN = 12             # so viele Zeilen hat der Verlauf hoechstens, sonst wird der Link fuer GitHub zu lang
 LINK_MAX = 6800         # verschluesselt gezaehlt: Wer nicht angemeldet ist, kommt erst auf GitHubs Anmeldeseite, und die nimmt die Adresse so bis 6845 Zeichen
-# Woertlich aus dem Formular, sonst fuellt GitHub das Feld nicht aus
+# Woertlich aus dem Formular, sonst bleibt das Feld bei GitHub leer (Stand: 28.12.2026, test_die_auswahl_des_formulars)
 SZENEN = {'world': 'Open World - Free Roam / Driving / City / Highway (heaviest)',
           'water': 'Chapter 1 - Boat & Water Sequence (GPU-heavy exterior)',
           'street': 'Prologue - Interior / Rooftop / Street Chase (mixed)',
           'cell': 'Prologue - Cell / Corridor (light interior)',
           'menu': 'Menus / Intro / Cutscene (non-gameplay)',
           'replay': 'Automated Replay / Headless (e.g., fixed-camera / frame replay)'}
-ART = 'Hybrid - Wine + Direct Metal, No D3DMetal (e.g., MacBox GDK, ForjaVI, VIne, MetalVI, ApplePickerVI)'
-STRAHLEN = {'on': 'Hardware Metal RT (M3+ experimental ray queries)', 'off': 'RT / BVH Disabled (e.g., BVH_BUILDER=0 or RT skip)'}
+EINGEBAUT = 'Built-in Port Benchmark (e.g., HybridMac 4m, WinMac 5m)'
+ART = 'Hybrid - Wine (Native ARM64 CrossArch or Rosetta 2) + Direct Metal (WinMac, Florida Driving Sim, HybridMac, MacBox GDK, ZverDVD, Silica)'
+STRAHLEN = {'on': 'Hardware Metal RT (M3+ ray queries - Full or Indoors)', 'off': 'RT / BVH Disabled (RT Off / BVH_BUILDER=0)', '': 'Stock defaults / Not sure'}
+ZWISCHEN = {False: 'Frame Generation OFF (preferred - pure native FPS)', True: 'FG ON during run, reporting rendered-only native FPS (includes FG GPU cost)'}
+BAU = {False: 'Stock release / unmodified main', True: 'Custom build (open PRs, local patches, or custom branch)', None: 'Not sure'}
 KONSOLE = {'x': 'Xbox Series X', 's': 'Xbox Series S'}
 
 
@@ -177,8 +180,8 @@ def warum_nicht(s, namen=()):
     """Warum aus diesem Log kein Benchmark wird, '' = es geht."""
     if s.get('benchmark_run') and not s['benchmark_run']['finished']:
         return 'The benchmark was not finished, so there is no result. It ends by itself, %d minutes after the world is loaded, and a long time in a menu or out of sight does not count.' % ((WEG_S+MESSEN_S)//60)
-    if s['settings'].get('frame_generation', 'off') != 'off' or s['performance'].get('generated_frames'):
-        return 'Frame generation was on in this session. A benchmark counts only real frames: switch it off and play once more.'
+    if s.get('benchmark_run') and s['performance'].get('generated_frames'):
+        return 'Frame generation was switched on while the benchmark ran, so it cannot be compared with others. Do it once more without.'
     if s['performance'].get('from_5s_averages'):
         return 'This session has no line per frame. The original WinMac writes none, and before macOS 26 nobody does.'
     if 'benchmark' not in s and 'frames.csv' not in namen:
@@ -186,6 +189,17 @@ def warum_nicht(s, namen=()):
     if not s.get('benchmark', True):
         return 'Too short for a benchmark: it takes at least 4 minutes in the world, the first 2 of them do not count.'
     return ''
+
+
+def mit_zwischenbildern(s):
+    """Auch wenn sie erst im Spiel dazukamen (F10). Gezaehlt werden sie nie, aber sie kosten die Karte Zeit, und wer vergleicht, muss das wissen."""
+    return s['settings'].get('frame_generation', 'off') != 'off' or bool(s['performance'].get('generated_frames'))
+
+
+def strahlen(s):
+    """'on', 'off' oder '' = weder noch: Das Log bestaetigt sie nicht, oder ein Aussetzer hat sie mitten im Spiel abgeschaltet."""
+    an = s['settings']['raytracing']
+    return '' if an == 'on' and (s['confirmed_by_log'].get('raytracing') is False or s['guard'].get('without_rays')) else an
 
 
 def zwischenschritt(s):
@@ -214,18 +228,47 @@ def strom_text(s):
     return a+' at the start and at the end' if a and a == z else '; '.join(t+' at the '+n for t, n in ((a, 'start'), (z, 'end')) if t)
 
 
+def stopps(s):
+    """'' wenn es keine gab. Der letzte kurz vor dem Ende zaehlt mit, aber ob es danach weitergegangen waere, weiss niemand."""
+    n = s['guard'].get('dropouts_survived') or 0
+    return 'the graphics chip stopped for a moment %d time%s%s' % (n, 's'*(n != 1), ', the last one right before the game was quit' if s['guard'].get('at_the_end') else ' and the game went on') if n else ''
+
+
+def ausdauer(s, b):
+    """Wie lange, wie viel Speicher, wie warm, und ob etwas schiefging: alles aus dieser Sitzung. Was nicht gemessen wurde, fehlt, und "crash-free" steht nur da, wenn das Spiel
+    richtig zu Ende ging."""
+    from .protokoll import dauer_s
+    k, minuten = s['memory'], dauer_s(s)//60
+    gut = 'crash-free' if not s['hang'] and s['ended'] in ('normal', 'stopped by you', 'benchmark finished') else \
+        'ended by a hang of the graphics chip' if s['hang'] or s['ended'] == 'hang' else 'ended by an error' if s['ended'] == 'error' else 'no end in the log'
+    quellen = {x.get('source') for x in s.get('power', {}).values() if x.get('source')}
+    z = ['%dm measured' % (b['seconds']//60)+(' / %dm total ' % minuten if minuten >= b['seconds']//60 else ', ')+gut]
+    z += ['%d frames >100 ms' % n for n in [b.get('over_100_ms')] if n is not None]
+    if k['peak_GB']:
+        z += ['%.1f GB peak RAM' % k['peak_GB'], *['+%.1f GB swap delta' % n for n in [k.get('swap_delta_GB')] if n is not None], 'thermal level %d' % s['thermal_max']]
+    z += ['%d GPU errors' % n+' in the part of the log that is left'*bool(s.get('left_out_MB')) for n in [s.get('gpu_errors')] if n is not None]
+    z += [x for x in [stopps(s)] if x]
+    return ', '.join(z+['AC power' if quellen == {'power adapter'} else 'battery power' if quellen == {'battery'} else 'partly on battery']*bool(quellen))
+
+
 def text(s, b, szene, notiz=''):
     """Der Text. Das Wort im Namen des Originals darf nicht vorkommen: Daran erkennt der Auswerter dessen Logs und schriebe ihm unsere Zahlen zu."""
     from . import benchmark
+    from .protokoll import dauer_s
     m, w, f, k, fest = s['mac'], s['settings'], b['windows'], s['memory'], s.get('benchmark_run')
-    strahlen = 'on, hardware ray queries' if w['raytracing'] == 'on' else 'off'
+    dazu, minuten = mit_zwischenbildern(s), dauer_s(s)//60
+    rt = 'on, Hardware RT (ray queries)' if w['raytracing'] == 'on' else 'off'
     if s['confirmed_by_log'].get('raytracing') is False:
-        strahlen += ' (not confirmed by the log)'
-    z = ['HybridMac benchmark log: real frames only, frame generation off',
+        rt += ' (not confirmed by the log)'
+    if s['guard'].get('without_rays'):
+        rt += ', until the graphics chip stopped for a moment: from then on it was off'
+    art = o.zeigen('frame_generation', w['frame_generation']) if w.get('frame_generation', 'off') != 'off' else 'switched on in the game'
+    z = ['HybridMac session log: rendered-only native FPS. Frame generation was ON (%s), its frames are not counted here' % art if dazu else
+         'HybridMac benchmark log: real frames only, frame generation off',
          'timestamp=%sZ commit=%s source=%s' % (s['started_utc'][:19], s['version']['commit'] or 'unknown', QUELLE),
          'host: Model: %s | Chip: %s | GPU: %sc | RAM: %s GB | macOS: %s%s' % (
              m.get('model_id') or m['model'] or 'unknown', m['chip'], m['gpu_cores'], m['memory_GB'], m['macos'], ' (%s)' % m['build'] if m['build'] else ''),
-         'profile: %s | res: %s | fg=OFF' % (KONSOLE[w['console']], bildschirm(s)),
+         'profile: %s | res: %s | fg=%s' % (KONSOLE[w['console']], bildschirm(s), 'ON' if dazu else 'OFF'),
          'scene: '+SZENEN[szene]]
     if fest:
         z.append('benchmark: the built-in one, %s, save %s: the same save, settings and %d minutes on every Mac' % (KONSOLE[fest['profile']], fest.get('save', 'unknown'), MESSEN_S//60))
@@ -236,7 +279,7 @@ def text(s, b, szene, notiz=''):
         z.append('please note: changed while it ran, so it may not compare with others: '+menue.text(s['menu_changes']))
     if notiz:
         z.append('what: '+notiz)
-    z += ['ray tracing: '+strahlen,
+    z += ['ray tracing: '+rt,
           'settings: "%s", version %s, %s, %s%s%s' % (s['profile'], s['version']['name'], o.zeigen('display', w['display']).lower(), 'prepared shaders' if w['prewarmed'] == 'on' else 'empty shader cache',
                                                       '' if w.get('hdr') != 'on' else ', HDR on' if s['confirmed_by_log'].get('hdr') else ', HDR on but not shown', ', M3/M4 Experimental Shader Speedup on'*(w.get('m5_shaders') == 'on')),
           *['hang log: on, it costs '+umgebung.HANGLOG_KOSTET]*umgebung.mit_hanglog(s['switches']),
@@ -247,16 +290,22 @@ def text(s, b, szene, notiz=''):
           'duration=%dm n=%d min=%s p5=%s p10=%s med=%s mean=%s >=20:%d%% >=25:%d%% >=30:%d%%' % (
               MESSEN_S//60 if fest else b['seconds']//60, f['n'], f['min'], f['p5'], f['p10'], f['median'], f['mean'], f['from_20_pct'], f['from_25_pct'], f['from_30_pct']),
           'native_fps=%s median_fps=%s frame_ms=%s gpu_ms=%s | %d frames in %d s' % (b['average_fps'], b['median_fps'], b['median_ms'], b['gpu_ms'], b['frames'], b['seconds']),
-          'slowest 1 %% of frames %s FPS | 95 %% within %s ms, 99 %% within %s ms, longest %s ms' % (b['slowest_1pct_fps'], b['p95_ms'], b['p99_ms'], b['worst_ms']),
+          '1%% low %s FPS | slowest 5s %s FPS | 95 %% within %s ms, 99 %% within %s ms, longest %s ms%s' % (
+              b['slowest_1pct_fps'], f['min'], b['p95_ms'], b['p99_ms'], b['worst_ms'], ' | %d frames >100 ms' % b['over_100_ms'] if 'over_100_ms' in b else ''),
+          *['frame generation made %.1f more frames per second in between, and that takes time on the graphics chip' % n for n in [b.get('generated_fps')] if n],
           'graphics chip busy %s %%, limited by: %s' % (b['gpu_busy_pct'], b['limited_by']),
           *['fsr 4 on this chip, measured by Setup: '+x for x in [s.get('fsr4_measured')] if x],
           *andere_grenze(w),        # erst hier: Wer den Text mit einem Programm liest, soll diese Zahl nicht fuer die Bildrate halten
           *[x[2]+', so this Mac may be faster than that' for x in [anschlag(b)] if x],
-          'memory: peak_ram_gib=%s | swap up to %s GB | heat level of macOS at most %d (0 = normal)' % (k['peak_GB'], k['swap_GB'], s['thermal_max']),
+          *['whole session: %d minutes, with loading and menus' % minuten]*(minuten >= max(b['seconds']//60, 1) and not fest),
+          'memory: peak_ram_gib=%s | %g GB swap at most%s | thermal level %d of macOS (0 = normal)' % (
+              k['peak_GB'], k['swap_GB'], ', +%.1f GB of it while it ran' % k['swap_delta_GB'] if k['swap_GB'] and 'swap_delta_GB' in k else '', s['thermal_max']) if k['peak_GB'] else 'memory, swap and heat: not measured',
           *['power: '+t for t in [strom_text(s)] if t],
+          *[x for x in [stopps(s)] if x],
           '%sended: %s' % ('gpu_errors=%d | ' % s['gpu_errors'] if 'gpu_errors' in s else '', s['hang'] and 'graphics chip hung' or s['ended'])]
     if s.get('left_out_MB'):
-        z.append('a long session: the middle of its log was left out, these numbers are from its beginning and its end')
+        z.append('a long session: %s' % ('a part of its log is missing, these numbers are without it' if s.get('frames_only_counted') else
+                                         'the middle of its log was left out, these numbers are from its beginning and its end'))
     z += ['', 'minute    FPS  median ms  chip busy %'+'  chip MHz'*any(len(x) > 3 for x in b['rows'])]
     z += ['%6d %6.1f %10.1f %12d' % (i*b['minutes_per_row'], *x[:3])+''.join('%10d' % y for y in x[3:]) for i, x in enumerate(b['rows'])]
     wann = ('for %d minutes, beginning %d minute after the world was loaded' % (MESSEN_S//60, WEG_S//60) if fest else
@@ -279,9 +328,11 @@ def adresse(ort, felder):
 
 
 def ausgefuellt(ort, felder, feld, inhalt, rahmen='```text\n%s\n```'):
-    """Zu lang darf der Link nicht werden, dann bleibt der Verlauf weg, und zuletzt die Notiz (200 Bildchen sind 4000 Zeichen)."""
+    """Zu lang darf der Link nicht werden, dann bleibt der Verlauf weg, danach die Notiz (200 Bildchen sind 4000 Zeichen), und zuletzt Zeile um Zeile von hinten: Das Wichtigste
+    steht vorn, und die anderen Felder bleiben ganz."""
     kurz = inhalt.split('\n\n')[0]
-    for rest in (inhalt, kurz, re.sub(r'\nwhat: .*', '', kurz)):
+    zeilen = re.sub(r'\nwhat: .*', '', kurz).split('\n')
+    for rest in (inhalt, kurz, *('\n'.join(zeilen[:n]) for n in range(len(zeilen), 0, -1))):
         url, passt = adresse(ort, dict(felder, **{feld: rahmen % rest.strip()}))
         if passt:
             break
@@ -302,16 +353,17 @@ def meldung(s, b, inhalt, datei):
 
 def link(s, b, szene, inhalt):
     """MetalWatchs Formular mit ausgefuellten Feldern. Die beiden Haken am Ende setzt jeder selbst."""
-    m, w, f = s['mac'], s['settings'], b['windows']
-    chip = m['chip'].replace('Apple ', '')
+    m, w, f, commit, fest = s['mac'], s['settings'], b['windows'], s['version']['commit'], s.get('benchmark_run')
+    chip, wo = m['chip'].replace('Apple ', ''), EINGEBAUT if fest else SZENEN[szene]
     felder = dict(
-        template='benchmark_report.yml', title='[Mac Test] HybridMac on %s / %s GB: %s, %.1f native FPS' % (chip, m['memory_GB'], SZENEN[szene].split(' - ')[0].split(' (')[0], b['average_fps']),
-        project='HybridMac (TheHandsomeShr3k)', source_url='%s (commit %s)' % (QUELLE, s['version']['commit'][:7] or 'unknown'),
-        hardware=next(z for z in inhalt.split('\n') if z.startswith('host: '))[6:], track=ART, profile=KONSOLE[w['console']], scene=SZENEN[szene],
-        ray_tracing=STRAHLEN[w['raytracing']], visuals=bildschirm(s),
-        metrics=', '.join(['%.1f native FPS avg, %.1f median (%s ms), slowest 5 s %s FPS, %s, frame generation off' % (
-            b['average_fps'], b['median_fps'], b['median_ms'], f['min'], 'built-in benchmark of %d min' % (MESSEN_S//60) if s.get('benchmark_run') else
-            '%d min after %d min warm-up' % (b['seconds']//60, AUFWAERMEN_S//60)), *andere_grenze(w)]))
+        template='benchmark_report.yml', title='[Mac Test] HybridMac on %s / %s GB: %s, %.1f native FPS' % (chip, m['memory_GB'], wo.split(' - ')[0].split(' (')[0], b['average_fps']),
+        project='HybridMac (TheHandsomeShr3k)', source_url='%s (commit %s)' % (QUELLE, commit[:7] or 'unknown'), build_type=BAU['-' in commit if commit else None],
+        hardware=next(z for z in inhalt.split('\n') if z.startswith('host: '))[6:], track=ART, profile=KONSOLE[w['console']], scene=wo,
+        ray_tracing=STRAHLEN[strahlen(s)], fg_mode=ZWISCHEN[mit_zwischenbildern(s)], visuals=bildschirm(s), stability=ausdauer(s, b),
+        metrics=', '.join(['%.1f avg / %.1f median native FPS (%s ms frame, %s ms GPU, 1%% low %.1f, p10 %s, slowest 5s %s%s)%s' % (
+            b['average_fps'], b['median_fps'], b['median_ms'], b['gpu_ms'], b['slowest_1pct_fps'], f['p10'], f['min'], ', %d frames >100 ms' % b['over_100_ms'] if 'over_100_ms' in b else '',
+            ' [FG excluded]'*mit_zwischenbildern(s)),
+            'built-in benchmark of %d min' % (MESSEN_S//60) if fest else '%d min after %d min warm-up' % (b['seconds']//60, AUFWAERMEN_S//60), *andere_grenze(w)]))
     return ausgefuellt(FORMULAR, felder, 'notes', inhalt)
 
 

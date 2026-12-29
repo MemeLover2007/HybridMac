@@ -450,7 +450,7 @@ def werte(b, ziel=30, ab=None, fenster=()):
     fps, last = 1000*len(b)/summe, 100*voll/summe
     dazu = sum(x[7] for x in b)
     return dict(dict(generated_frames=dazu, generated_fps=round(1000*dazu/summe, 2)) if dazu else {}, frames=len(b), seconds=round(summe/1000), average_fps=round(fps, 2), slowest_1pct_fps=round(1000*len(langsam)/sum(langsam), 2),
-                median_ms=round(stelle(.5), 1), p95_ms=round(stelle(.95), 1), p99_ms=round(stelle(.99), 1), worst_ms=round(ms[-1], 1),
+                median_ms=round(stelle(.5), 1), p95_ms=round(stelle(.95), 1), p99_ms=round(stelle(.99), 1), worst_ms=round(ms[-1], 1), over_100_ms=sum(x > 100 for x in ms),
                 gpu_busy_pct=round(last, 1), limited_by=bremse(b, ziel, ab, fenster))
 
 
@@ -496,6 +496,7 @@ def zusammenfassung(run, orte, d, notiz):
     angaben, p = start.get('angaben') or {}, end.get('protokoll') or {}
     ram = tafel(run/'ram.tsv')
     gross = lambda n: round(max((float(z[n]) for z in ram), default=0)/2**30, 2)
+    dazu = round(gross('swap_B')-float(ram[0]['swap_B'])/2**30, 2) if ram else 0        # so viel lagerte der Mac waehrend des Spiels mehr aus als an seinem Anfang
     code, bench = end.get('game_exit'), start.get('benchmark')
     strecke = bericht.strecke(d['bilder']) if bench else []         # im eingebauten Benchmark zaehlen nur diese Bilder
     wie = ('hang' if w.get('haenger') else 'benchmark finished' if strecke and (end.get('abbruch') or code == 0) else
@@ -527,7 +528,7 @@ def zusammenfassung(run, orte, d, notiz):
         if wahl['log'] == 'on' and wahl['log_level'] != 'low' and (d['bilder'] or d['hitch']) else {},      # das Original nennt keins von beiden: Dann weiss es niemand
         suddenly_slow=d.get('langsam') or [] if wahl['log'] == 'on' else [], shaders=d.get('shader') or {} if wahl['log'] == 'on' else {}, audio=d['ton'] if wahl['log'] == 'on' and wahl['log_level'] != 'low' else {},
         sound=d.get('klang') or {} if wahl['log'] == 'on' else {},
-        memory=dict(peak_GB=gross('peak_B'), swap_GB=gross('swap_B'), device_GB=d['geraet_GB'], growth=d.get('speicher') or {} if wahl['log'] == 'on' else {},
+        memory=dict(peak_GB=gross('peak_B'), swap_GB=gross('swap_B'), swap_delta_GB=dazu, device_GB=d['geraet_GB'], growth=d.get('speicher') or {} if wahl['log'] == 'on' else {},
                     seconds_under_pressure=sum(z['pressure'] not in ('1', '-1') for z in ram)),
         thermal_max=max((int(z['thermal']) for z in ram), default=0), power=dict(start=start.get('strom') or {}, end=end.get('strom') or {}),
         other_programs=ohne_namen(start.get('fremdlast')), chip_shared=mitrechner.ergebnis(tafel(run/'karte.tsv'), start.get('monotonic_ns') or 0),
@@ -637,7 +638,8 @@ def als_text(s):
         wo = 'in the benchmark' if (s.get('benchmark_run') or {}).get('finished') else 'in the game world' if 'menu_seconds' in p else 'after loading'
         z += ['Speed %s (%d min %02d s)' % (wo, *divmod(dauer, 60)),
               '  %.1f FPS on average, the slowest 1 %% at %.1f FPS' % (p['average_fps'], p['slowest_1pct_fps']),
-              '  half of all frames within %s ms, 95 %% within %s ms, 99 %% within %s ms, longest %s ms' % (p['median_ms'], p['p95_ms'], p['p99_ms'], p['worst_ms']),
+              '  half of all frames within %s ms, 95 %% within %s ms, 99 %% within %s ms, longest %s ms' % (p['median_ms'], p['p95_ms'], p['p99_ms'], p['worst_ms'])+
+              (', %d of more than 100 ms' % p['over_100_ms'] if 'over_100_ms' in p else ''),
               '  graphics chip busy %s %%, limited by: %s' % (p['gpu_busy_pct'], p['limited_by']),
               *['  The graphics chip had nothing to do while it waited for the screen. Without frame generation there may be more real frames here.']*(p['limited_by'] == GRENZE_ZWISCHEN),
               *('  '+satz for satz in bericht.andere_grenze(s['settings'])), *['  '+bericht.ANFANG]*((bericht.ziel(s['settings']) or 99) > 30)]

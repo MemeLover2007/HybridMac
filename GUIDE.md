@@ -388,8 +388,9 @@ what takes how long on your graphics chip. Then please drag the file into the me
 ## Share how fast it runs
 
 A session of your own can be shared too, as long as the **Session log** on the tab **Performance** is on. Play one kind of scene for at least
-5 minutes. The first 2 minutes after loading and the time in menus do not count. Then quit the game. In the window that comes, open
-**Share the frame rate** and choose the scene.
+5 minutes, or for hours: every minute of a long session counts. The first 2 minutes after loading and the time in menus do not count.
+**Frame generation** may be on: only the real frames are counted, and the text says that it was on, because it takes time on the graphics chip. Then quit
+the game. In the window that comes, open **Share the frame rate** and choose the scene.
 
 | Button | What it does |
 |---|---|
@@ -397,8 +398,9 @@ A session of your own can be shared too, as long as the **Session log** on the t
 | **Copy text**, **Save text…** | Only the text, for any other place |
 
 Each page gets the text when it opens. Only you can send it there, with your GitHub account, and then everyone can read it. The text says how many real
-frames per second there were, on average and in the median, the slowest ones, the course over time, the scene, your chip, memory and macOS, the settings
-and the exact version. Nothing is picked out: every frame of the measured time counts. Your name and the name of your Mac are not in it.
+frames per second there were, on average and in the median, the slowest ones, the course over time, how long you played, how much memory the game took,
+how warm the Mac got, whether the graphics chip had errors, the scene, your chip, memory and macOS, the settings and the exact version. Nothing is
+picked out: every frame of the measured time counts. Your name and the name of your Mac are not in it.
 
 In Terminal: `./Start.command logs report --scene world` (or `water`, `street`, `cell`, `menu`, `replay`).
 

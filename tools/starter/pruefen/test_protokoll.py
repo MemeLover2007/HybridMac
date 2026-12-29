@@ -1257,7 +1257,7 @@ class Benchmark(MitLauf):
         self.assertEqual({(z[1], z[2], z[3]) for z in zeilen}, {('19.9', '50.0', '90')})
         self.assertEqual(sorted((int(z[4]) for z in zeilen), reverse=True), [int(z[4]) for z in zeilen])       # der Takt faellt, und man sieht es
         # Daran erkennt der Auswerter andere Fassungen, Zwischenbilder und Fehler. Nichts davon darf zufaellig dastehen.
-        for falsch in ('winmac', 'macbox', 'frame generation on', 'interpolation', 'cpu_union', 'lock_held', 'working_set', 'bvh', 'code 3', 'code 4'):
+        for falsch in ('winmac', 'macbox', 'frame generation on', 'interpolation', 'cpu_union', 'lock_held', 'working_set', 'bvh', 'code 3', 'code 4', 'built-in', 'scripted', 'headless', 'no rt', 'outofmemory', 'custom build'):
             self.assertNotIn(falsch, t.lower())
 
     def test_mehr_als_30_verlangt_das_spiel_nicht(self):
@@ -1495,7 +1495,7 @@ class Benchmark(MitLauf):
             self.assertEqual((s['performance']['limited_by'], s['benchmark']['limited_by']), (grenze, grenze), rate)
             self.assertIn('limited by: '+grenze+'\n', r['text'])
             self.assertEqual('limited by: %s\n  %s\n' % (grenze, satz) in text, bool(satz), text)
-            self.assertEqual((r['text'].count('\n'+satz+'\n'), metrik.endswith('frame generation off, '+satz)) if satz else ('frame limit' in r['text'], 'limit' in metrik),
+            self.assertEqual((r['text'].count('\n'+satz+'\n'), metrik.endswith(' min after 2 min warm-up, '+satz)) if satz else ('frame limit' in r['text'], 'limit' in metrik),
                              (1, True) if satz else (False, False), r['text'])
             self.assertEqual(bericht.ANFANG in text, bool(satz))
             self.assertIn('\nMeasured: every real frame of the game world the graphics chip finished, from 2 minutes after the world was loaded to the end, without menus.\n', r['text'])
@@ -1744,9 +1744,8 @@ class Benchmark(MitLauf):
         kurz = protokoll.packen(self.lauf(bilder=6000), self.orte)
         self.assertIn('Too short', kurz['benchmark']['reason'])
         mit = protokoll.packen(self.lauf(bilder=9000, name='20261224-110000-000001_Hybrid_1'), self.orte)
-        for art in ('on', 'redstone'):
-            self.zip_aendern(mit['path'], lambda s, teile: s['settings'].update(frame_generation=art))
-            self.assertIn('Frame generation was on', protokoll.angaben(Path(mit['path']))['benchmark']['reason'])
+        self.zip_aendern(mit['path'], lambda s, teile: (s.update(benchmark_run=dict(profile='x', differs=[], finished=True)), s['performance'].update(generated_frames=9)))
+        self.assertIn('Frame generation was switched on', protokoll.angaben(Path(mit['path']))['benchmark']['reason'])      # der eingebaute soll ueberall gleich sein
         for a, szene in ((kurz, 'world'), (mit, 'world')):
             with self.assertRaises(ValueError):
                 bericht.machen(Path(a['path']), self.orte, szene)
@@ -1770,15 +1769,111 @@ class Benchmark(MitLauf):
             teile = urllib.parse.urlsplit(r['link'])
             f = {k: v[0] for k, v in urllib.parse.parse_qs(teile.query, strict_parsing=True).items()}
             self.assertEqual((teile.netloc, teile.path), ('github.com', '/metalwatch-vi/metalwatch-vi.github.io/issues/new'))
-            self.assertEqual((f['template'], f['profile'], f['scene'], f['ray_tracing'], f['track']),
-                             ('benchmark_report.yml', 'Xbox Series X', bericht.SZENEN['street'], bericht.STRAHLEN['on'], bericht.ART))
+            self.assertEqual((f['template'], f['profile'], f['scene'], f['ray_tracing'], f['track'], f['fg_mode'], f['build_type']),
+                             ('benchmark_report.yml', 'Xbox Series X', bericht.SZENEN['street'], bericht.STRAHLEN['on'], bericht.ART, bericht.ZWISCHEN[False], bericht.BAU[False]))
             self.assertEqual(f['title'], '[Mac Test] HybridMac on M5 Pro / 24 GB: Prologue, 19.9 native FPS')
             self.assertTrue(f['source_url'].endswith('/HybridMac (commit %s)' % stand[:7]))
-            self.assertIn('19.9 native FPS avg, 20.0 median (50.0 ms)', f['metrics'])
+            self.assertEqual(f['metrics'], '19.9 avg / 20.0 median native FPS (50.0 ms frame, 45.0 ms GPU, 1% low 12.5, p10 19.9, slowest 5s 19.9, 0 frames >100 ms), 4 min after 2 min warm-up')
+            self.assertEqual(f['stability'], '4m measured / 5m total crash-free, 0 frames >100 ms, 16.0 GB peak RAM, +0.0 GB swap delta, thermal level 0, 0 GPU errors')
             self.assertIn('commit='+stand, f['notes'])
-            self.assertEqual('minute' in f['notes'], ganz)
+            self.assertEqual('minute    FPS' in f['notes'], ganz)
         lang = bericht.messen([(i, i*33*10**6, 33.3, 30., 3.3, 0, 8, 0) for i in range(3*108000)])
         self.assertEqual((len(lang['rows']), lang['minutes_per_row'], lang['windows']['n']), (12, 15, (3*108000-1500-3604)//151))        # 151 Bilder sind fuenf Sekunden
+
+    # Was MetalWatchs Formular zur Auswahl stellt (.github/ISSUE_TEMPLATE/benchmark_report.yml, 28.12.2026), ohne das, was wir nie nehmen. Aendert es sich, bleibt bei jedem
+    # das Feld leer: dann hier und in bericht.py nachziehen
+    FORMULAR = dict(
+        build_type={'Stock release / unmodified main', 'Custom build (open PRs, local patches, or custom branch)', 'Not sure'},
+        track={'Hybrid - Wine (Native ARM64 CrossArch or Rosetta 2) + Direct Metal (WinMac, Florida Driving Sim, HybridMac, MacBox GDK, ZverDVD, Silica)'},
+        profile={'Xbox Series S', 'Xbox Series X'},
+        scene={'Built-in Port Benchmark (e.g., HybridMac 4m, WinMac 5m)', 'Menus / Intro / Cutscene (non-gameplay)', 'Prologue - Cell / Corridor (light interior)',
+               'Prologue - Interior / Rooftop / Street Chase (mixed)', 'Chapter 1 - Boat & Water Sequence (GPU-heavy exterior)', 'Open World - Free Roam / Driving / City / Highway (heaviest)',
+               'Automated Replay / Headless (e.g., fixed-camera / frame replay)'},
+        ray_tracing={'Stock defaults / Not sure', 'Hardware Metal RT (M3+ ray queries - Full or Indoors)', 'RT / BVH Disabled (RT Off / BVH_BUILDER=0)'},
+        fg_mode={'Frame Generation OFF (preferred - pure native FPS)', 'FG ON during run, reporting rendered-only native FPS (includes FG GPU cost)'})
+    PFLICHT = {'project', 'source_url', 'hardware', 'track', 'profile', 'scene', 'ray_tracing', 'fg_mode', 'metrics'}
+
+    def felder(self, link):
+        return {k: v[0] for k, v in urllib.parse.parse_qs(urllib.parse.urlsplit(link).query, strict_parsing=True).items()}
+
+    def test_die_auswahl_des_formulars(self):
+        """Woertlich, sonst bleibt das Feld leer. Und jedes Pflichtfeld ist da, auch wenn der Link zu lang wird"""
+        self.assertEqual(self.FORMULAR, dict(build_type=set(bericht.BAU.values()), track={bericht.ART}, profile=set(bericht.KONSOLE.values()), scene={bericht.EINGEBAUT, *bericht.SZENEN.values()},
+                                             ray_tracing=set(bericht.STRAHLEN.values()), fg_mode=set(bericht.ZWISCHEN.values())))
+        p = Path(protokoll.packen(self.lauf(bilder=9000), self.orte)['path'])
+        s = protokoll.lesen(p)[0]
+        def mit(szene='world', **mehr):
+            neu = {**s, **{n: dict(s[n], **x) if isinstance(x, dict) else x for n, x in mehr.items()}}
+            return self.felder(bericht.link(neu, s['benchmark'], szene, bericht.text(neu, s['benchmark'], szene, '\U0001f3ae'*200)))
+        fest = dict(profile='x', save='1', differs=[], finished=True)
+        for mehr, feld, soll in ((dict(version=dict(commit='')), 'build_type', 'Not sure'), (dict(version=dict(commit='abc'*4+'-0a1b2c')), 'build_type', 'Custom build (open PRs, local patches, or custom branch)'),
+                                 (dict(version=dict(commit='abc'*4)), 'build_type', 'Stock release / unmodified main'), (dict(benchmark_run=fest), 'scene', 'Built-in Port Benchmark (e.g., HybridMac 4m, WinMac 5m)'),
+                                 (dict(settings=dict(raytracing='off')), 'ray_tracing', 'RT / BVH Disabled (RT Off / BVH_BUILDER=0)'), (dict(guard=dict(without_rays=True)), 'ray_tracing', 'Stock defaults / Not sure'),
+                                 (dict(confirmed_by_log=dict(raytracing=False)), 'ray_tracing', 'Stock defaults / Not sure'),
+                                 (dict(settings=dict(frame_generation='redstone')), 'fg_mode', 'FG ON during run, reporting rendered-only native FPS (includes FG GPU cost)'),
+                                 (dict(settings=dict(console='s')), 'profile', 'Xbox Series S')):
+            f = mit(**mehr)
+            self.assertEqual((f[feld], self.PFLICHT-{k for k, v in f.items() if v.strip()}), (soll, set()), mehr)
+            self.assertEqual({k: v for k, v in f.items() if k in self.FORMULAR and v not in self.FORMULAR[k]}, {})
+        # So viel, dass nicht einmal der Kopf des Textes ganz hineinpasst: Die Felder bleiben, und der Text wird von hinten kuerzer
+        eng = lambda n: mock.patch.object(bericht, 'LINK_MAX', n)
+        ganz = bericht.text(s, s['benchmark'], 'world')
+        voll = self.felder(bericht.link(s, s['benchmark'], 'world', ganz))
+        for grenze in (6800, 5500, 4700, 4000):
+            with eng(grenze):
+                url = bericht.link(s, s['benchmark'], 'world', ganz)
+            f = self.felder(url)
+            self.assertLessEqual(len(urllib.parse.quote(url, safe='')), grenze)
+            self.assertEqual({k: v for k, v in f.items() if k != 'notes'}, {k: v for k, v in voll.items() if k != 'notes'})
+            self.assertIn(f['notes'][:-4], voll['notes'])
+            self.assertTrue(f['notes'].startswith('```text\nHybridMac') and f['notes'].endswith('\n```'))
+
+    def test_mit_zwischenbildern(self):
+        """So spielen viele, und das Formular will es so: gezaehlt nur die echten Bilder, und dass die anderen an waren, steht dabei. Auch wenn sie erst im Spiel dazukamen"""
+        ohne = bericht.machen(Path(protokoll.packen(self.lauf(bilder=9000, name='20261224-100001-000001_Hybrid_1'), self.orte)['path']), self.orte, 'world')
+        for nr, (art, name) in enumerate((('redstone', 'AMD Redstone'), ('on', 'Apple MetalFX'), ('off', 'switched on in the game'))):
+            a = protokoll.packen(self.lauf(bilder=9000, zwischen=1, name='20261224-11000%d-000001_Hybrid_1' % nr, frame_generation=art), self.orte)
+            self.assertEqual(a['benchmark']['reason'], '')
+            r = bericht.machen(Path(a['path']), self.orte, 'world')
+            f, zeilen = self.felder(r['link']), r['text'].split('\n')
+            self.assertEqual((zeilen[0], ' | fg=ON' in r['text'], 'fg=OFF' in r['text']), (
+                'HybridMac session log: rendered-only native FPS. Frame generation was ON (%s), its frames are not counted here' % name, True, False))
+            self.assertIn('\nframe generation made 19.9 more frames per second in between, and that takes time on the graphics chip\n', r['text'])
+            self.assertEqual((f['fg_mode'], [z for z in zeilen if 'native_fps=' in z]), (bericht.ZWISCHEN[True], [z for z in ohne['text'].split('\n') if 'native_fps=' in z]))
+            self.assertEqual(f['metrics'].replace(' [FG excluded]', ''), self.felder(ohne['link'])['metrics'])
+            self.assertIn(' [FG excluded]', f['metrics'])
+
+    def test_ausdauer(self):
+        """Nur was gemessen wurde, und "crash-free" nur nach einem richtigen Ende"""
+        run = self.lauf(bilder=9000, zwischen=1)
+        ram = (run/'ram.tsv').read_text().split('\n')
+        w = [z.split('\t') for z in ram[1:-1]]
+        for i, z in enumerate(w):
+            z[3], z[6] = str(2**30+min(i, 100)*2**30//200), str(2*(i == 50))          # ein GB war schon ausgelagert, ein halbes kam dazu
+        (run/'ram.tsv').write_text('\n'.join([ram[0], *map('\t'.join, w)])+'\n')
+        for datei, quelle in (('Start.json', 'power adapter'), ('Ende.json', 'power adapter')):
+            (run/datei).write_text(json.dumps(dict(json.loads((run/datei).read_text()), strom=dict(source=quelle))))
+        s = protokoll.lesen(Path(protokoll.packen(run, self.orte)['path']))[0]
+        self.assertEqual((s['memory']['swap_GB'], s['memory']['swap_delta_GB']), (1.5, .5))
+        self.assertIn('\nmemory: peak_ram_gib=16.0 | 1.5 GB swap at most, +0.5 GB of it while it ran | thermal level 2 of macOS (0 = normal)\n', bericht.text(s, s['benchmark'], 'world'))
+        gut = '4m measured / 5m total crash-free, 0 frames >100 ms, 16.0 GB peak RAM, +0.5 GB swap delta, thermal level 2, 0 GPU errors, AC power'
+        weg = lambda d, *n: {k: v for k, v in d.items() if k not in n}
+        for neu, soll in (({}, gut), (dict(ended='stopped by you'), gut), (dict(ended='error'), gut.replace('crash-free', 'ended by an error')),
+                          (dict(ended='hang', hang='x'), gut.replace('crash-free', 'ended by a hang of the graphics chip')), (dict(ended='still running or lost'), gut.replace('crash-free', 'no end in the log')),
+                          (dict(guard=dict(s['guard'], dropouts_survived=3), gpu_errors=5), gut.replace('0 GPU errors', '5 GPU errors, the graphics chip stopped for a moment 3 times and the game went on')),
+                          (dict(guard=dict(s['guard'], dropouts_survived=1, at_the_end=True), gpu_errors=1), gut.replace('0 GPU errors', '1 GPU errors, the graphics chip stopped for a moment 1 time, the last one right before the game was quit')),
+                          (dict(left_out_MB=9), gut.replace('GPU errors', 'GPU errors in the part of the log that is left')), (dict(ended_utc=''), gut.replace(' / 5m total', ',')),
+                          (dict(memory=dict(s['memory'], peak_GB=0)), '4m measured / 5m total crash-free, 0 frames >100 ms, 0 GPU errors, AC power'),
+                          (dict(power=dict(start=dict(source='power adapter'), end=dict(source='battery'))), gut.replace('AC power', 'partly on battery')), (dict(power={}), gut.replace(', AC power', ''))):
+            self.assertEqual(bericht.ausdauer(dict(s, **neu), s['benchmark']), soll, neu)
+        # Ein Log von frueher kennt manches davon nicht: Dann fehlt es, und es steht keine 0 da
+        alt = dict(weg(s, 'gpu_errors'), memory=weg(s['memory'], 'swap_delta_GB'), benchmark=weg(s['benchmark'], 'over_100_ms'))
+        self.assertEqual(bericht.ausdauer(alt, alt['benchmark']), '4m measured / 5m total crash-free, 16.0 GB peak RAM, thermal level 2, AC power')
+        t = bericht.text(alt, alt['benchmark'], 'world')
+        self.assertNotRegex(t+bericht.link(alt, alt['benchmark'], 'world', t), 'frames >100|frames%20%3E100|gpu_errors|of it while')
+        self.assertIn('\nmemory, swap and heat: not measured\n', bericht.text(dict(s, memory=dict(s['memory'], peak_GB=0)), s['benchmark'], 'world'))
+        langsam = [(i, i*50*10**6, 150. if i % 50 == 0 else 100. if i % 50 == 1 else 48., 40., 1., 0, 6, 0) for i in range(8000)]
+        self.assertEqual((bericht.zaehlen(langsam)['over_100_ms'], protokoll.werte(langsam)['over_100_ms']), (160, 160))        # 100 ms genau zaehlen nicht
 
     def test_im_terminal(self):
         a = protokoll.packen(self.lauf(bilder=9000), self.orte)

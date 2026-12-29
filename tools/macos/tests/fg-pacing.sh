@@ -14,8 +14,9 @@ clang -std=c11 -O1 -Wall -Werror -Wno-unused-function -x c -o "$check" - <<'C'
 
 // `step`, `least`: what macOS says of a screen. What it does: it changes at multiples of `real` (0: at any time), a picture shows `way` after it is done at
 // the soonest, and is given back `back` before the one after it shows. `later`: a time asked for comes one whole picture later (in a window). `asked`: that long
-// before instead of `back`, if the one after it shows at a time asked for (0: as `back`).
-typedef struct { const char *name; double step, least, real, way, back; int later; double asked; } Screen;
+// before instead of `back`, if the one after it shows at a time asked for (0: as `back`). `blind`: it does not wait for the chip, and shows a made picture at the
+// time asked for even if that is not done with it.
+typedef struct { const char *name; double step, least, real, way, back; int later; double asked; int blind; } Screen;
 static const Screen whole = { "MacBook Pro, whole screen", 1 / 240.0, 1 / 120.0, 1 / 240.0, .0038, -.0004, 0 };
 static const Screen window = { "MacBook Pro, window", 1 / 240.0, 1 / 120.0, 1 / 120.0, .0168, .0165, 1 };
 static const Screen slow = { "", 1 / 240.0, 1 / 120.0, 1 / 120.0, .0232, -.0004, 0 };           // that one, whole, for two seconds at times
@@ -27,6 +28,7 @@ static const Screen behind = { "60 Hz, shown late", 1 / 60.0, 1 / 60.0, 1 / 60.0
 static const Screen steps = { "120 Hz, whole steps", 1 / 120.0, 1 / 120.0, 1 / 120.0, .0060, .0080, 0, -.0004 };
 static const Screen steps_late = { "120 Hz, whole steps, late", 1 / 120.0, 1 / 120.0, 1 / 120.0, .0090, .0080, 0, -.0004 };        // measured on two M5
 static const Screen hundred = { "100 Hz, shown late", 1 / 100.0, 1 / 100.0, 1 / 100.0, .0140, .0095, 0, -.0004 };               // supposed, after those of 60 and 120
+static const Screen blind = { "MacBook Pro, whole screen, does not wait", 1 / 240.0, 1 / 120.0, 1 / 240.0, .0025, -.0004, 0, 0, 1 };      // read in the log of an M3 Pro
 static const Screen any = { "Adaptive-Sync up to 144 Hz", 0, 1 / 144.0, 0, .0038, -.0004, 0 };
 
 static double at(double from, Screen s) { return s.real > 0 ? ceil(from / s.real - 1e-6) * s.real : from; }
@@ -38,13 +40,15 @@ static double noise(void)               // -1 to 1, mostly near 0
     return sum / 2;
 }
 enum { REAL_ONLY, AT_ONCE, HALVES, PLANNED };   // no made pictures; both at once; both wait for half the time between two real ones; this rule
-typedef struct { double rate, off, alone, delay; } Result;      // pictures a second, ms from the title's clock, share of real ones by themselves, ms from done to the screen
+// pictures a second, ms from the title's clock, share of real ones by themselves, ms from done to the screen, share of made ones on it before they were done, how much at most
+typedef struct { double rate, off, alone, delay, early, most; } Result;
 
 // 0: the title hands over a picture some 17 ms before the graphics chip is done with it. Else the chip is at its limit: the title hands over the next one so
 // long after the last call came back, and the chip has work ahead of it all the time.
 static double busy;
 static int deaf;                        // the rule does not hear when the chip is done
 static double heavy;                    // the first hundred pictures take so long (0: as the others)
+static double unsure = .0007;           // with anti-lag the rule knows to so much when the chip will be done: measured
 static int lagless;                     // anti-lag tells the rule when the chip will be done, and what the title takes: 1 by itself, 2 with what the window kept it waiting for, 3 as if it had no clock
 static double clocked;                  // the title's own clock lets it call once in so long, and the chip still has more than half of the picture to do then (0: it is not the clock it waits for)
 
@@ -57,8 +61,8 @@ static Result run(double took, double then, double limit, Screen screen, int rul
     static struct { FGPair pair; ALFrame lag; } way[ALL];
     ALState lag = { .nr = 0 };
     FGPlan plan = { .least = screen.least, .fine = screen.step, .limit = limit };
-    double done = 1, returned = 1, tick = 1, real = 0, mean = took, began = 0, ended = 0, off = 0, delay = 0;
-    int count = 0, alone = 0, told = 0, known = 0, gaps = 0;
+    double done = 1, returned = 1, tick = 1, real = 0, mean = took, began = 0, ended = 0, off = 0, delay = 0, most = 0;
+    int count = 0, alone = 0, told = 0, known = 0, gaps = 0, early = 0;
     const double make = busy > 0 ? .0043 : .0015;               // the least from having the window's pictures until the chip is done
     seed = 7;
     for (int i = 0; i < ALL; i++) {
@@ -79,11 +83,11 @@ static Result run(double took, double then, double limit, Screen screen, int rul
         const double first = at(fmax(done + s.way, real + s.least - 1e-4), s);
         FGPair *p = &way[i].pair;
         *p = (FGPair){ .planned = 0 };
-        plan.sure = lagless && two && al_knows(&lag) ? done + .0007 * noise() : 0;       // to 0.7 ms: measured
+        plan.sure = lagless && two && al_knows(&lag) ? done + unsure * noise() : 0;
         plan.sure_took = lagless == 2 ? al_pace(&lag) : al_own(&lag, lagless == 3 ? 0 : clocked > 0 ? clocked : limit);
         const int planned = rule == PLANNED && plan_pair(&plan, p, called, returned - called, !two, !i);
         const double half = rule == HALVES ? mean * .5 - .0005 : 0, late = s.later ? s.least : 0;
-        double made = planned ? fmax(first, at(plan_ask(p, p->made), s) + late) : at(fmax(first, real + half), s);
+        double made = planned ? fmax(s.blind ? at(real + s.least - 1e-4, s) : first, at(plan_ask(p, p->made), s) + late) : at(fmax(first, real + half), s);
         if (miss && i % miss == 0) made += s.least;
         double second = at(made + s.least - 1e-4, s);
         if (planned) second = fmax(second, at(plan_ask(p, p->real), s) + late);
@@ -91,7 +95,7 @@ static Result run(double took, double then, double limit, Screen screen, int rul
         if (!two) second = made;
         if (i > FROM) {
             const double clock = (clocked > 0 ? clocked : busy > 0 ? fmax(took, busy + .0016) : call[i - 1] - call[i - 2]) * .5;
-            if (two) { off += fabs(made - real - clock) + fabs(second - made - clock); gaps += 2; }
+            if (two) { off += fabs(made - real - clock) + fabs(second - made - clock); gaps += 2; early += made < done; most = fmax(most, done - made); }
             else alone++;
             delay += second - done;
         }
@@ -109,7 +113,7 @@ static Result run(double took, double then, double limit, Screen screen, int rul
         if (i == FROM) began = done;
         ended = done;
     }
-    return (Result){ (ALL - 1 - FROM) / (ended - began), gaps ? off / gaps * 1e3 : 0, (double)alone / (ALL - 1 - FROM), delay / (ALL - 1 - FROM) * 1e3 };
+    return (Result){ (ALL - 1 - FROM) / (ended - began), gaps ? off / gaps * 1e3 : 0, (double)alone / (ALL - 1 - FROM), delay / (ALL - 1 - FROM) * 1e3, gaps ? early * 2.0 / gaps : 0, most * 1e3 };
 }
 static int bad;
 static void check(int good, const char *what, const char *screen, double rate, Result r, Result other)
@@ -252,6 +256,24 @@ int main(void)
         busy = 0;
         check(r.rate > once.rate * (s ? .975 : .985), "it holds up a title with much to do", screens[s].name, rates[i], r, once);
         check(r.off < once.off + .4, "less even than at once", screens[s].name, rates[i], r, once);
+    }
+    // A screen that does not wait for the chip shows what that has drawn so far. The plan heard of no picture that came late there and took the way to the screen to be shorter and
+    // shorter: 1.5 to 2.9 ms from done to the screen (read in the log of an M3 Pro), where all others have 5 to 7, and up to a quarter of the height was missing at the top. It has
+    // to keep as far away as from a screen that waits, at no cost in pictures.
+    for (int i = 2; i < 8; i++) for (int l = 0; l < 2; l++) for (int e = 0; e < 3; e++) {
+        const double took = 1 / rates[i];
+        busy = .0085;
+        lagless = l;
+        unsure = e == 0 ? .0007 : e == 1 ? .0015 : .003;
+        const Result r = run(took, took, 1 / 30.0, blind, PLANNED, 0, 0), waits = run(took, took, 1 / 30.0, whole, PLANNED, 0, 0);
+        busy = lagless = 0;
+        unsure = .0007;
+        if (getenv("SHOW")) printf("%.0f a second, %s to %.1f ms, does not wait: %.2f %% shown before they were done, by %.1f ms at most, %.1f a second (waits: %.1f), %.1f ms late (%.1f), uneven %.2f (%.2f)\n",
+                                   rates[i], l ? "anti-lag" : "guessed", e == 0 ? .7 : e == 1 ? 1.5 : 3, r.early * 100, r.most, r.rate, waits.rate, r.delay, waits.delay, r.off, waits.off);
+        check(r.early < .01, "made pictures show before the chip is done with them", blind.name, rates[i], r, waits);
+        check(r.rate > waits.rate * .985 && r.alone <= waits.alone + .01, "it holds the title up", blind.name, rates[i], r, waits);
+        check(r.delay < waits.delay + 3 && r.off < waits.off + .7, "the pictures show later or less evenly than on a screen that waits", blind.name, rates[i], r, waits);
+        check(waits.early == 0, "the stand-in shows a picture that is not done on a screen that waits", whole.name, rates[i], waits, r);
     }
     // This stand-in sees what was measured in a window with a rule that lets both wait for half the time: 28 pictures a second become 20.
     const Result halves = run(1 / 28.0, 1 / 28.0, 1 / 30.0, window, HALVES, 0, 0), planned = run(1 / 28.0, 1 / 28.0, 1 / 30.0, window, PLANNED, 0, 0);

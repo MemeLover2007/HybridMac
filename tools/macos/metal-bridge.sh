@@ -5174,7 +5174,7 @@ static void al_sleep(double seconds)
 // What the window really showed, every 5 s: the only place where it can be seen whether made pictures are spread evenly.
 static struct {
     u64 since; int made, lost, before_n, after_n, both_n; double before, after, uneven, real; int costs; double cost;
-    int alone, planned, off_n, clock_n, by_chip, idle; double way, held, off, clock;            // with even gaps: see fg_tell_plan
+    int alone, planned, off_n, clock_n, by_chip, idle, early; double way, held, off, clock;            // with even gaps: see fg_tell_plan
 } fg_told;               // under spacing_lock
 // On how much of the picture the title's displays are (fg_displays), and whether they are told from the world there: from ten pictures in a row on that
 // look like it, until thirty in a row do not (a title that blends its world itself).
@@ -5190,6 +5190,7 @@ static void fg_tell_plan(const FGPair *p)
     fg_told.by_chip += p->planned && p->by_chip;
     fg_told.way += (p->alone ? p->shown_real : p->shown_made) - p->ready;
     if (p->alone) { fg_told.alone++; return; }
+    fg_told.early += p->shown_made < p->ready + PLAN_DONE;
     if (p->planned) { fg_told.planned++; fg_told.off += fabs(p->shown_made - p->made) + fabs(p->shown_real - p->real); }
     if (p->before > 0 && p->clock > 0 && p->clock < 0.25 && p->shown_made - p->before < 0.25) {
         fg_told.clock += fabs(p->shown_made - p->before - p->clock * 0.5) + fabs(p->shown_real - p->shown_made - p->clock * 0.5);
@@ -5232,6 +5233,7 @@ told:
         n += snprintf(more + n, sizeof more - n, "; %d by the chip's pace of %.1f ms, which waited for the window %d times", fg_told.by_chip, fg_plan.pair * 1e3, fg_told.idle);
         if (fg_told.alone) n += snprintf(more + n, sizeof more - n, "; %d real ones alone%s", fg_told.alone, fg_plan.tight ? ", the title is too fast for two" : "");
         if (fg_plan.coarse > 0) n += snprintf(more + n, sizeof more - n, "; whole steps");
+        if (fg_plan.blind) n += snprintf(more + n, sizeof more - n, "; this screen does not wait for the chip, %d were on it before that was done", fg_told.early);
     }
     fprintf(stderr, "winmac_metal: frame generation (5 s): %d made, on screen %.1f ms after a real picture and %.1f ms before the next (uneven by %.1f ms), %d not shown%s\n",
             fg_told.made, fg_told.before_n ? fg_told.before * 1e3 / fg_told.before_n : 0.0, fg_told.after_n ? fg_told.after * 1e3 / fg_told.after_n : 0.0,

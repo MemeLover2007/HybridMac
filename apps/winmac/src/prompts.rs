@@ -197,7 +197,6 @@ impl Wish {
             Style::Pad(family) => Some(Hands::Pad(family, input.pad)),
         }
     }
-
 }
 
 impl Way {

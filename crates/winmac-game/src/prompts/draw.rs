@@ -90,6 +90,7 @@ impl Ink {
     }
 
     /// The outlines of what is covered, as fill number `fill`: `size` twips to one, around `middle`.
+    #[cfg(test)]
     pub(super) fn outlines(&self, fill: usize, size: f64, middle: Point) -> Vec<Outline> {
         self.traced().outlines(fill, size, middle)
     }

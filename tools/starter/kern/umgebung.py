@@ -253,7 +253,7 @@ def ohne_eigene(lage):
     Bruecke in own-parts.txt, dazu die Pruefsumme: Nach einem neuen Ordner vom ersten Mac hilft wieder das Einrichten."""
     hier, f = lage.orte.ordner/'nur-lokal/nativ/bridge.patch.gz', lage.orte.hybrid
     if not hier.is_file():
-        return 'Without our hand-written shaders, they are not in this repo. That costs a little speed.'
+        return 'Without my hand-written shaders, they are not in this repo. That costs a little speed.'
     try:
         was, summe = (f.bruecke/'own-parts.txt').read_text().split('\n')[:2]
         passt_nicht = was == 'do not fit' and summe == hashlib.sha256(hier.read_bytes()).hexdigest()
@@ -456,9 +456,9 @@ DAVOR = {'WINMAC_M4_VIS_ALIAS': '2', 'WINMAC_DRAIN_BEFORE': ABGEBEN, 'WINMAC_MET
                           'WINMAC_METAL_TARGET_EVICT', 'WINMAC_AMBIENT_OPEN'), '0')}
 VERSUCHE = {
     'compare': ({'WINMAC_M4_TRIAL': '30:asis,start5,calm+turns', 'WINMAC_M4_TRIAL_OUT': '0'},
-                'every 30 seconds the game changes between three ways to trace rays: the usual one, one with less waiting and one with every extra wait we have for it. The session log counts the dropouts of '
+                'every 30 seconds the game changes between three ways to trace rays: the usual one, one with less waiting and one with every extra wait there is for it. The session log counts the dropouts of '
                 'each. So the speed changes every 30 seconds, and a dropout can still end the game: save more often. If ray tracing goes off after a dropout, start the game again, the comparison has ended then. '
-                'About 25 minutes in the city help us most, then send us the log', None),
+                'About 25 minutes in the city help me most, then send me the log', None),
     'whole-passes': ({'WINMAC_M4_RAY_START': '5'}, 'a pass that began with other work goes on when it comes to ray tracing, as in version 2026-12-28-6', None),
     'overlap': ({'WINMAC_M4_TURNS': '0'}, 'the graphics chip gets the work with ray tracing before it is done with what comes before it, as up to version 2026-12-28-4',
                 'nothing, it saves about 1 ms a frame'),
@@ -473,7 +473,7 @@ VERSUCHE = {
                    'nothing, an M5 does that anyway'),
     'mesh-passes': ({'WINMAC_M4_MESH_PASSES': '1'}, 'draws with mesh shaders and other draws get passes of their own', None),
     'counts': ({'WINMAC_METAL_DIRECT_INDIRECT_COMPUTE': '1'}, 'the pass is not parted before the graphics chip reads how many groups a program has',
-               'nothing we could measure'),
+               'nothing that can be measured'),
     'clean': ({'WINMAC_M4_VIS_ALIAS': '0', 'WINMAC_METAL_DIRECT_INDIRECT_COMPUTE': '1', 'WINMAC_DRAIN_BEFORE': WARTEN, 'WINMAC_METAL_BUF_HEAP_MB': '256', 'WINMAC_M4_RT_ECKEN': '1'},
               'no barrier empties the caches of the graphics chip any more, and up to three other things are changed with that (docs/tuning.md)',
               'about 1 ms a frame, and parts of the picture may be out of date for a moment'),
@@ -481,7 +481,7 @@ VERSUCHE = {
                   'up to about 1 ms a frame, and 2 ms of processor time'),
     'alias': ({'WINMAC_M4_VIS_ALIAS': '2'}, 'more barriers empty the caches of the graphics chip, as before version 2026-12-27', 'nothing, an M5 does that anyway'),
     'one-address': ({'WINMAC_M4_VIS_ALIAS': '3', 'WINMAC_METAL_ALIAS_OWN': '1'}, 'every byte of the game has one address on the graphics chip, so hardly any barrier has to empty its caches',
-                    'nothing we could measure'),
+                    'nothing that can be measured'),
     'tables': ({'WINMAC_SLOT_BULK': '0', 'WINMAC_SLOT_LATE': '0'}, 'every draw writes the tables of the shaders itself, as before version 2026-12-27',
                'about 2 ms of processor time a frame'),
     'rules': ({SCHRITTE: 'grenze,licht,maske,raute'}, 'the shaders are made without four steps that came with version 2026-12-27', 'up to about 1 ms a frame'),
@@ -774,7 +774,7 @@ def unterschiede(lage, angaben):
             'the game uses its own upscaler with Series X, two faults of the game stay, and some speedups are off.' if x else
             'two faults of the game stay, and some speedups are off.')+' Setup can get the most important ones.')
     elif lage.orte.da and lage.orte.geholte_notizen:
-        saetze.append('The title notes from Setup are only a part of the ones in our test drives: some speedups are off.')
+        saetze.append('The title notes from Setup are only a part of the ones in my test drives: some speedups are off.')
     if lage.orte.da and not angaben['korrekturen']:
         saetze.append(('This version does not know the fixes for water and fog' if lage.orte.korrekturen else 'Without the fixes for water and fog, which are not part of this project')
                       +': coloured specks can show at the edges of water.'+('' if lage.orte.korrekturen else ' Setup can get them.'))

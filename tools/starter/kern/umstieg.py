@@ -25,7 +25,7 @@ LOG_AN = 'The session log is on from now on: after a game you can share with one
 SATZ_LOG = LOG_AN+' You can switch it off on the tab Performance.'
 SATZ_HDR = ('HDR is on from now on, if your screen can show it: brighter sun, sky and lamps. How bright they get you choose in the game, under Settings, Display, HDR calibration. '
             'You can switch it off on the tab Picture.')
-SATZ_REDSTONE = ('Frame generation is on from now on, with AMD Redstone: it is ready, and we recommend it for your Mac. If you like it better without, choose "Off" or '
+SATZ_REDSTONE = ('Frame generation is on from now on, with AMD Redstone: it is ready, and I recommend it for your Mac. If you like it better without, choose "Off" or '
                  '"Apple MetalFX".')
 NUR_DUALSENSE = 'This version takes a DualSense only. For another one choose "Controller (backup)", or run Setup once.'
 

@@ -452,7 +452,7 @@ def ausgesetzt(end):
     n = end['wache']['weiter']
     danach = (', %sright before the game ended. The chip is free again, so you can start the game again right away.' % ('the last time ' if n > 1 else '')
               if end['wache'].get('zuletzt') else ', and the game went on by itself.')
-    return 'It dropped out %s in this session%s%s%s\n\nIf this happens often, please send us the session log. It helps to find the reason.' % (
+    return 'It dropped out %s in this session%s%s%s\n\nIf this happens often, please send me the session log. It helps to find the reason.' % (
         'once' if n == 1 else '%d times' % n, danach, '' if 'benchmark' in end else ' Your progress is saved.',
         ' Since then it ran without ray tracing. The next start brings it back.' if end['wache'].get('ohne_strahlen') else '')
 

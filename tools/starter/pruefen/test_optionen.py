@@ -1283,6 +1283,16 @@ class Regeln(unittest.TestCase):
                 self.assertNotRegex(t.replace('nur-lokal', ''), r'[äöüßÄÖÜ]|(?i:\b(?:und|nicht|der|das|ist|mit|ohne|kein|keine|nur|wird|fehlt|auf|bei|vom|zum|einen?|noch|schon)\b)', wo)
 
 
+    def test_niemand_sagt_wir(self):
+        """HybridMac macht ein Mensch. Im Fenster, im Terminal und in den Texten zum Teilen steht darum I oder niemand, nie we"""
+        starter_ = Path(o.__file__).resolve().parents[1]
+        saetze = [(p.name, t) for p in [*(starter_/'kern').glob('*.py'), starter_/'starter.py'] for t in texte(p)]
+        saetze += [(p.name, t) for p in (starter_/'app').glob('*.swift') for t in re.findall(r'"((?:[^"\\\n]|\\.)+)"', p.read_text(encoding='utf-8'))]
+        saetze += [('profiles.json', t) for x in [*profile.PROFILE.values(), *profile.DATEN['recommend']] for n, t in x.items() if n.startswith(('name', 'note', 'why'))]
+        self.assertGreater(len(saetze), 400)
+        self.assertEqual([(wo, t) for wo, t in saetze if ' ' in t.strip() and re.search(r"(?i)(?<!\\)\b(we|us|our|ours|let's)\b", t) and t != 'our heap' and 'zoom' not in t], [])      # so heisst eine Zeile im Log des Programms, und so ein anderes
+
+
 class Profile(unittest.TestCase):
     def test_jedes_profil_geht_auf_seinem_mac(self):
         """Was fuer einen Mac empfohlen wird, darf dort nichts enthalten, was sein Chip nicht kann, und nur die Profile fuer kleine Grafikkarten rechnen unter 1280 x 720."""

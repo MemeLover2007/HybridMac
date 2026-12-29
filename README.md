@@ -71,7 +71,7 @@ own, and the game's hints show PlayStation's buttons or the keys of your keyboar
 HDR is on by itself where your screen can show it, as the built-in one of a MacBook Pro. The game then draws for an HDR screen, and lamps, the sun and the sky
 can shine brighter than the white of macOS. How bright they get you choose in the game itself, under Settings, Display, HDR calibration. Menus and signs over
 the picture keep the usual white, and the picture follows what your screen can show at the moment. It goes together with frame generation. A switch on the tab
-**Picture** turns it off. We looked at it for a few minutes only, on the screen of one M5 Pro.
+**Picture** turns it off. I looked at it for a few minutes only, on the screen of one M5 Pro.
 
 New on the tab **Picture**, with both consoles: a picture of up to 4K (4K from 24 GB of memory on), the size the game renders at, native for 1080p and 1440p, and
 a frame rate above the 30 the game asks for itself. Leave them alone, and everything stays as it was. So far they ran in short tests only, with nobody at the

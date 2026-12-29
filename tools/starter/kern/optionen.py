@@ -485,7 +485,7 @@ def stand(name, wert, wahl, lage=None):
                           'with Game Mode, sound and a real controller for only a few minutes.')
     s = wahl['console'] == 's'
     if name == 'version' and wert == 'original':
-        return UNTESTED, 'Runs as its author published it, only without generated frames. We have not tested it from this starter.'
+        return UNTESTED, 'Runs as its author published it, only without generated frames. I have not tested it from this starter.'
     if name == 'console' and wert == 's' or name == 'inner' and s and (wahl['output'], wert) in ALTES_PAAR_S:
         return TESTED, ''
     ohne = lage is not None and not s and not lage.notizen        # dann nimmt das Spiel seinen eigenen Skalierer (lage.py, notizen)
@@ -508,7 +508,7 @@ def stand(name, wert, wahl, lage=None):
     if name == 'fsr4' and wert == 'on' and lage is not None and lage.fsr4_laenger():        # auf M3 und M4 haben Spieler damit gemessen, und dort ist es empfohlen (profiles.json)
         return TESTED if lage.familie == 1009 else UNTESTED, lage.fsr4_laenger()
     if name == 'fsr4' and wert == 'on' and not s and lage is not None and lage.orte.geholte_notizen and not GEHOLTE_NOTIZEN_GEFAHREN:
-        return UNTESTED, 'Every run with FSR 4 used title notes of our own. With the ones from Setup it has not been run yet.'
+        return UNTESTED, 'Every run with FSR 4 used title notes of my own. With the ones from Setup it has not been run yet.'
     if name == 'fsr4' and wert == 'off':
         return UNTESTED, ('The game uses its own upscaler here, not MetalFX: with Series X that needs title notes, which Setup can get. '
                           'My test drives used FSR 4.' if ohne else 'I nearly always play with FSR 4. MetalFX ran for a few minutes here, and players use it on M1 to M4.')
@@ -539,7 +539,7 @@ def stand(name, wert, wahl, lage=None):
     if (name, wert) == ('hdr', 'on') and wahl['frame_generation'] == 'on':
         return UNTESTED, 'Together with Apple MetalFX frame generation it was only checked in saved pictures so far.'
     if (name, wert) == ('hdr', 'on'):
-        return UNTESTED, 'We looked at it for a few minutes only, on the screen of one M5 Pro.'
+        return UNTESTED, 'I looked at it for a few minutes only, on the screen of one M5 Pro.'
     if name == 'raytracing' and wert == 'off':
         return UNTESTED, ('Every run used ray tracing. Some shaders are only needed without it. If they are not prepared yet, the game '
                           'builds them while you play.')

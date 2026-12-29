@@ -620,7 +620,7 @@ def starten(lage, wahl, saetze=(), melden=False, bench=None, ohne_native=False):
         if (end.get('benchmark') or {}).get('fertig') and gepackt and not melden:
             wache.sagen('The result, and a message that is filled in: ./Start.command logs report')
         elif gepackt and not melden:
-            wache.sagen('To share it with us, in a message that is filled in: ./Start.command logs share --text="what happened"')
+            wache.sagen('To share it with me, in a message that is filled in: ./Start.command logs share --text="what happened"')
     code = end.get('game_exit')
     if (end.get('benchmark') or {}).get('fertig') and sauber_zu_ende(end):
         code = 0        # der Starter hat es selbst geschlossen

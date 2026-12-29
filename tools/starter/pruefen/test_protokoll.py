@@ -891,7 +891,7 @@ class Teilen(MitLauf):
         self.assertEqual(r['title'], 'Log: 19.9 FPS on M5 Pro, 24 GB')
         self.assertTrue(felder['body'].startswith('**What happened?**\n<!-- '), felder['body'])
         self.assertIn('**Please drag this file into this box before you send it:** `%s`\n' % p.name, felder['body'])
-        self.assertIn('Without the file we can hardly help', felder['body'])
+        self.assertIn('Without the file I can hardly help', felder['body'])
         for satz in ('Mac        Apple M5 Pro', 'Ended      normal', 'Settings   Traffic 150 %\n', 'Speed      19.9 FPS on average, the slowest 1 % at 12.5', 'Stutters   ', 'Memory     ', 'Heat       ',
                      'Most frequent warnings and errors'):
             self.assertIn(satz, felder['body'])

@@ -407,7 +407,7 @@ def machen(p, orte, szene, notiz=''):
 BITTE = '<!-- Please write here in a few words what happened. What did you do right before? -->'      # sieht nur, wer die Meldung schreibt
 # Eine Meldung kam ohne ihre Datei an: Der Name in dieser Zeile sah aus, als hinge sie schon daran (Issue 52)
 DATEI = ('**Please drag this file into this box before you send it:** `%s`\n“Show in Finder” in HybridMac finds it. It is attached when a line with a link to it appears here. '
-         'Without the file we can hardly help: the lines below say what happened, only the file says where and why.')
+         'Without the file I can hardly help: the lines below say what happened, only the file says where and why.')
 
 
 def kurz_gesagt(s):

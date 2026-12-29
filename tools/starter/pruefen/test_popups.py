@@ -575,6 +575,13 @@ class OhneStrahlen(tp.MitLauf):
             popups.ohne_strahlen_gefragt(self.orte).unlink()
         self.assertEqual(popups.alle(mac('Apple M4 Max', 1009, self.orte.ordner, da=False), o.STANDARD, None), [])       # Setup ist nicht fertig
 
+    def test_volle_platte(self):
+        """Laesst sich die Antwort nicht festhalten, bekommt die App trotzdem ihren Stand"""
+        self.sitzung()
+        with mock.patch.object(Path, 'touch', side_effect=OSError(28, 'voll')):
+            self.assertEqual(self.ids('--popup', 'dropouts', '--button', 'no'), [])
+        self.assertEqual(self.ids(), ['dropouts'])
+
 
 class Native(unittest.TestCase):
     """Eine Fassung braucht neue Shader, bevor das Spiel startet. Das Fenster dazu kommt mit dem Stand der Shader und nicht mit den anderen: Ihn zu holen dauert ein, zwei Sekunden"""

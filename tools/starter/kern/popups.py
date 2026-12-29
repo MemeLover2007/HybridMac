@@ -118,6 +118,12 @@ def ohne_strahlen_gefragt(orte):
     return orte.ordner/'ohne-strahlen-gefragt'
 
 
+def ohne_strahlen_merken(orte):
+    """Auf einer ganz vollen Platte geht das nicht. Dann fragt es beim naechsten Oeffnen noch einmal, und mehr geschieht nicht."""
+    with contextlib.suppress(OSError):
+        ohne_strahlen_gefragt(orte).touch()
+
+
 def ohne_strahlen(lage, wunsch):
     """Einmal je Mac, nur auf M3 und M4: Die letzte Sitzung hatte drei oder mehr Aussetzer der Grafikkarte, und in fast allem, was dabei verloren ging, verfolgten Programme Strahlen. Dann
     bietet es an, Raytracing auszuschalten. Umgestellt wird nur mit dem Knopf, und Return drueckt ihn nicht ("use": Popups.swift). Wer gerade etwas ausprobiert ("trial"), wird nicht gefragt."""

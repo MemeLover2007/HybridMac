@@ -37,7 +37,7 @@ typedef int NTSTATUS;
 static id<MTLTexture> panel_tex[PANELS], rt_view_tex;
 static u64 panel_place[PANELS], panel_inset[PANELS];
 static int panels_shown, mfx_fg_env, mfx_fg_ok, fps_overlay_on, present_filter_mode;
-static void fg_turn(int kind) { (void)kind; }
+static void fg_choose(int kind) { (void)kind; }
 static int al_turn(int menu) { (void)menu; return 0; }
 static int fps_overlay_env(void) { return 0; }
 static int present_filter_env(void) { return 0; }
@@ -54,6 +54,7 @@ OBJC
             /^static void set_picture_viewport(/,/^}$/p' "$bridge"
     cat <<'OBJC'
 #include "hdr.h"
+#include "photo-file.h"
 #include "input-guide.h"
 #include "hybrid-overlay.h"
 int wm_guide_dualsense(void) { return 0; }

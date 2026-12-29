@@ -145,8 +145,23 @@ fn edition() -> u64 {
 }
 
 fn input() -> Input {
+    static LAST: Mutex<Option<Input>> = Mutex::new(None);
     let keys = gameinput::prompt_keys().into_iter();
-    Input { keys: keys.filter_map(|(word, key)| Some((Control::from_word(word)?, key))).collect(), ..with_pad(&gameinput::pad_prompts()) }
+    let pad = while_it_is_away(&mut lock(&LAST), with_pad(&gameinput::pad_prompts()));
+    Input { keys: keys.filter_map(|(word, key)| Some((Control::from_word(word)?, key))).collect(), ..pad }
+}
+
+/// A controller that is away (asleep, its battery empty, its cable out) leaves its signs and its buttons on the screen: else the
+/// hints would show another one's until it is back. Another controller, or the keyboard, counts at once.
+fn while_it_is_away(last: &mut Option<Input>, now: Input) -> Input {
+    if now.family.is_some() {
+        *last = Some(now.clone());
+        return now;
+    }
+    match last {
+        Some(Input { family, pad, .. }) => Input { family: *family, pad: pad.clone(), ..now },
+        None => now,
+    }
 }
 
 fn with_pad(now: &PadPrompts) -> Input {
@@ -837,6 +852,28 @@ mod tests {
         for (used, keyboard) in [(LastUsed::Pad, false), (LastUsed::Keys, true)] {
             assert_eq!(with_pad(&PadPrompts { used: Some(used), ..factory.clone() }).keyboard, Some(keyboard));
         }
+    }
+
+    /// A controller that falls asleep in a pause is not another one, and nor is it when it comes back.
+    #[test]
+    fn a_controller_that_is_away_keeps_its_signs() {
+        let last = &mut None;
+        let mut say = |kind: Option<PadKind>, used: LastUsed, rt: Option<PadInput>| {
+            let mut now = PadPrompts { used: Some(used), kind, ..PadPrompts::default() };
+            now.buttons[7].1 = rt;
+            let input = while_it_is_away(last, with_pad(&now));
+            (input.family, input.pad.get(&Control::Rt).copied().flatten(), input.keyboard)
+        };
+        let (pad, keys, home) = (LastUsed::Pad, LastUsed::Keys, Some(PadInput::R2));
+        // Nobody knows what it is, from the start on: what the switch says goes on to count.
+        assert_eq!(say(None, pad, home), (None, None, Some(false)));
+        let own = (Some(Family::PlayStation), Some(Button::R1), Some(false));
+        assert_eq!(say(Some(PadKind::DualSense), pad, Some(PadInput::R1)), own);
+        assert_eq!((say(None, pad, home), say(None, pad, home)), (own, own));
+        assert_eq!(say(None, keys, home), (own.0, own.1, Some(true)));
+        assert_eq!(say(Some(PadKind::DualSense), pad, home), (own.0, None, own.2));
+        assert_eq!(say(None, pad, home), (own.0, None, own.2));
+        assert_eq!(say(Some(PadKind::Nintendo), pad, home), (Some(Family::Nintendo), None, Some(false)));
     }
 
     #[test]

@@ -1595,7 +1595,7 @@ class Werkstatt(unittest.TestCase):
         spec = importlib.util.spec_from_file_location('werkstatt_kern', HIER.parents[2]/'tools/shader-werkstatt/kern.py')
         werkstatt = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(werkstatt)
-        soll, ist, gewaehlt = {'M1 16': 65509, 'M3 Pro 18': 93716, 'M4 16': 36471, 'M4 Max 48': 85112, 'M5 Pro 24': 4204}, {}, dict(m5_shaders='on', traffic=1.5)
+        soll, ist, gewaehlt = {'M1 16': 65509, 'M3 Pro 18': 93716, 'M4 16': 36471, 'M4 Max 48': 85112, 'M5 Pro 24': 4204}, {}, dict(m5_shaders='on', traffic=1.5, sharpness=50)
         for name, gemerkt in itertools.product(soll, (None, gewaehlt)):
             e = {k: 'Ort' if str(v)[:2] in ('Z:', 'z:') or str(v).startswith('/') else str(v) for k, v in self.schalter(name, 64, '--fitted', gemerkt=gemerkt).items()}
             with tempfile.TemporaryDirectory() as d:
@@ -1854,7 +1854,7 @@ class Werkstatt(unittest.TestCase):
         ganz, halb = ({'WINMAC_METAL4_TBDR_OVERLAP': w} for w in '01')
         davor = dict(schranken, **weiter, **tafeln, **gruppen, **halb, WINMAC_M4_SHADOW_OVERLAP='2', WINMAC_SHADER_STEPS_OFF='fest,grenze,halb,licht,maske,netz,raute,spur', WINMAC_FSR4_WAYS='',
                      WINMAC_KEPT_MIPS_AUTO_MB='1024', WINMAC_METALFX_EXPOSURE='1',
-                     **{'WINMAC_'+n: '0' for n in ('METAL_ATOMIC_ROOM', 'HAIR_ATOMIC64', 'M4_HANDOFF_GATE', 'M4_WAKE', 'M4_ROW_WAIT', 'M4_COUNTS_CLEAR', 'M4_ALTE_LUECKEN', 'RT_FENCE_SPLIT', 'M4_MARKS_AFTER_ERROR', 'M4_SLOW_PASSES', 'CLOUD_MOTION', 'METALFX_MOTION_SHARP',
+                     **{'WINMAC_'+n: '0' for n in ('METAL_ATOMIC_ROOM', 'HAIR_ATOMIC64', 'M4_HANDOFF_GATE', 'M4_WAKE', 'M4_ROW_WAIT', 'M4_COUNTS_CLEAR', 'M4_GROUP_CHECK', 'M4_ALTE_LUECKEN', 'RT_FENCE_SPLIT', 'M4_MARKS_AFTER_ERROR', 'M4_SLOW_PASSES', 'CLOUD_MOTION', 'METALFX_MOTION_SHARP',
                                                    'WATER_FLOW', 'CONSERVATIVE_RASTER', 'METALFX_FG_DISPLAYS', 'METALFX_FG_MARKS', 'METALFX_FG_PACING',
                                                    'M4_MESH_OWN_COUNT', 'METAL_WHOLE_PRIMITIVES', 'METAL_ATOMIC_LAYERS', 'M4_LODBIAS', 'SECOND_LODBIAS', 'ANISOTROPY', 'METAL_ALIAS_OWN', 'M4_RT_ECKEN', 'M4_RT_NIE',
                                                    'M4_RAY_START', 'METAL_FWD_PROGRESS', 'M4_TURNS', 'HAIR_ORDER', 'METAL_TARGET_EVICT', 'AMBIENT_OPEN')})

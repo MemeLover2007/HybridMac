@@ -58,6 +58,7 @@ NUR_FAHRT = re.compile(r'WINMAC_(OFFSCREEN\w*|PROBE_FINISH|KEYS|PAD_SCRIPT|HOST_
                        r'SOUND_PICTURE|'               # nur Zeilen im Protokoll: ob Ton und Bild nach einer Pause zusammenbleiben
                        r'AMBIENT_OPEN|'                # wie viel Himmel das Ersatzlicht im Schatten draussen bekommt: eigene Programme der Bruecke, die hier nicht vorbereitet werden
                        r'METALFX_MOTION_SHARP\w*|'     # wie scharf MetalFX zeigt, was sich bewegt: ein eigenes Programm der Bruecke, das hier nicht vorbereitet wird
+                       r'HEAT_HAZE|DISTANCE_BLUR|DEPTH_OF_FIELD|AIR_FULL_PICTURE|'      # welche Weichzeichner des Spiels aufgezeichnet werden und aus welchem Bild, nicht wie ihre Programme aussehen
                        r'CLOUD_MOTION\w*)')         # was der Hochrechner von den Wolken weiss
 
 # Die Maus, die Zwischenbilder, die 4-KiB-Seiten, die Art der Schranken und worauf ein Durchgang wartet aendern keinen Shader. In den ersten Fassungen standen ihre Schalter

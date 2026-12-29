@@ -3086,7 +3086,7 @@ class Korrekturen(Ausgedacht):
 
     def test_beim_update_ohne_frage(self):
         """Wer schon eingerichtet hat, bekommt sie beim naechsten Update: Der Schritt sagt, was woher kommt, gefragt wird nicht. Das steht auch in der Hilfe"""
-        self.assertIn('An update gets these nine without asking again and says so. Whoever once said no to such a download does not get them; whoever was never asked is asked once.', ' '.join(e.__doc__.split()))
+        self.assertIn('An update gets these ten without asking again and says so. Whoever once said no to such a download does not get them; whoever was never asked is asked once.', ' '.join(e.__doc__.split()))
         for vorher in (dict(raytracing='yes'), dict(raytracing='no', fixes='yes')):
             self.merke(**vorher)
             z, fragen, da = self.lauf()
@@ -3315,9 +3315,9 @@ class Notizen(Ausgedacht):
         for vorher in (dict(raytracing='yes'), dict(raytracing='no', fixes='yes'), dict(fixes='no', notes='yes')):
             self.merke(**vorher)
             z, fragen, da = self.lauf()
-            self.assertEqual((fragen, da, self.geladen, self.eigene.exists()), ([], True, 8, False), z)
+            self.assertEqual((fragen, da, self.geladen, self.eigene.exists()), ([], True, 9, False), z)
             self.assertEqual([x['text'] for x in z if x.get('schritt') == 'notes' and x['art'] == 'step'],
-                             ['Adding the title notes for Series X: 8 files of the original WinMac %s (title_fixes.rs, upscaler.rs, play-main-mac.sh, hooks.rs, firstperson.rs, run.rs, prompts.rs, title_controls.rs, %s), from its author on GitHub' % (notizen.MARKE, e.groesse(sum(map(len, self.dort.values()))))])
+                             ['Adding the title notes for Series X: 9 files of the original WinMac %s (title_fixes.rs, upscaler.rs, play-main-mac.sh, hooks.rs, firstperson.rs, run.rs, prompts.rs, title_controls.rs, vehicle_brake.rs, %s), from its author on GitHub' % (notizen.MARKE, e.groesse(sum(map(len, self.dort.values()))))])
             self.assertEqual((self.zeile('notes'), self.lauf()[1:], self.geladen),
                              (dict(id='notes', name='Title notes for Series X', stand='ok', text='There, from the original WinMac %s.' % notizen.MARKE), ([], True), 0))
             e.shutil.rmtree(self.heim/'nur-lokal')
@@ -3332,9 +3332,9 @@ class Notizen(Ausgedacht):
         with mock.patch.multiple(e.Setup, umschalten=lambda s, k: False):
             for antwort, soll in (('no\n', 'no'), ('yes\n', 'yes')):
                 z, fragen, da = self.lauf('run', antwort)
-                self.assertEqual((fragen, da, self.geladen, e.lies_json(self.heim/'einrichten.json')['notes']), ([('notes',)], soll == 'yes', 8*(soll == 'yes'), soll), z)
+                self.assertEqual((fragen, da, self.geladen, e.lies_json(self.heim/'einrichten.json')['notes']), ([('notes',)], soll == 'yes', 9*(soll == 'yes'), soll), z)
                 self.assertEqual(next(x['text'] for x in z if x['art'] == 'question'),
-                                 'Download 8 small files (title_fixes.rs, upscaler.rs, play-main-mac.sh, hooks.rs, firstperson.rs, run.rs, prompts.rs, title_controls.rs) of the original WinMac %s with its title notes for Series X? This repository does not contain them; without them '
+                                 'Download 9 small files (title_fixes.rs, upscaler.rs, play-main-mac.sh, hooks.rs, firstperson.rs, run.rs, prompts.rs, title_controls.rs, vehicle_brake.rs) of the original WinMac %s with its title notes for Series X? This repository does not contain them; without them '
                                  'the game uses its own upscaler with Series X, not FSR 4 or MetalFX, every frame takes 1 to 2 ms longer, there are no first person and no other button symbols, and in a car W is gas only after G. Source: its author on GitHub (github.com), %s.' % (notizen.MARKE, e.groesse(sum(map(len, self.dort.values())))))
 
     def test_eine_frage_fuer_alles(self):
@@ -3352,13 +3352,13 @@ class Notizen(Ausgedacht):
                 if anders:
                     self.assertEqual(fragen[0][-3:], ('raytracing', 'fixes', 'notes'))
                 else:
-                    self.assertIn('and 9 small files (water.rs, title_fixes.rs, upscaler.rs, play-main-mac.sh, hooks.rs, firstperson.rs, run.rs, prompts.rs, title_controls.rs, v0.1.15) with its fixes for water and fog and its title notes for Series X? This repository does not contain them; '
+                    self.assertIn('and 10 small files (water.rs, title_fixes.rs, upscaler.rs, play-main-mac.sh, hooks.rs, firstperson.rs, run.rs, prompts.rs, title_controls.rs, vehicle_brake.rs, v0.1.15) with its fixes for water and fog and its title notes for Series X? This repository does not contain them; '
                                   'without them ray tracing stays off, coloured specks can show at the edges of water and the game uses its own upscaler with Series X, not FSR 4 or MetalFX, every frame takes 1 to 2 ms longer, there are no first person and no other button symbols, and in a car W is gas only after G.', text)
         with mock.patch.multiple(e.Setup, strahlen_lage=lambda s, nochmal: None, umschalten=lambda s, k: False, werkzeuge=lambda s: None):
             self.merke(raytracing='yes')
             z, fragen, da = self.lauf('build', 'yes\n', rust=lambda s: 'missing')
             self.assertEqual((len(fragen), fragen[0][-1], da), (1, 'notes', True), z)
-            self.assertRegex(next(x['text'] for x in z if x['art'] == 'question'), r'\n- The title notes for Series X from the original WinMac v[\d.]+ \(title_fixes\.rs, upscaler\.rs, play-main-mac\.sh, hooks\.rs, firstperson\.rs, run\.rs, prompts\.rs, title_controls\.rs\), from its author on GitHub, ')
+            self.assertRegex(next(x['text'] for x in z if x['art'] == 'question'), r'\n- The title notes for Series X from the original WinMac v[\d.]+ \(title_fixes\.rs, upscaler\.rs, play-main-mac\.sh, hooks\.rs, firstperson\.rs, run\.rs, prompts\.rs, title_controls\.rs, vehicle_brake\.rs\), from its author on GitHub, ')
 
     def test_aufzaehlung(self):
         """Fehlt nur der Quelltext der Raytracing-Programme, ist die Liste der kleinen Dateien leer"""
@@ -3408,7 +3408,7 @@ class Notizen(Ausgedacht):
         self.datei.write_text('alt')
         e.schreib_json(self.datei.with_name(e.GEBAUT), dict(v=1, sha256=e.summe(self.datei)))
         letzte = [*self.dort][-1]
-        for self.netz, grund in (({}, 'GitHub could not be reached.'), (dict(self.dort, **{letzte: self.dort[letzte][:9]}), 'The loaded title_controls.rs is not the expected file (wrong checksum). It is not used.')):
+        for self.netz, grund in (({}, 'GitHub could not be reached.'), (dict(self.dort, **{letzte: self.dort[letzte][:9]}), 'The loaded vehicle_brake.rs is not the expected file (wrong checksum). It is not used.')):
             z, fragen, neu = self.lauf()
             self.assertEqual((fragen, neu, self.datei.read_text()), ([], False, 'alt'), z)
             self.assertEqual([x['text'] for x in z if x['art'] == 'you'],
@@ -3424,11 +3424,11 @@ class Notizen(Ausgedacht):
             q.parent.mkdir(parents=True, exist_ok=True)
             q.write_bytes(self.dort[p])
         z, fragen, da = self.lauf()
-        self.assertEqual((fragen, da, self.geladen), ([], True, 5), z)
+        self.assertEqual((fragen, da, self.geladen), ([], True, 6), z)
         gross = e.groesse(sum(len(self.dort[p]) for p in [*self.dort][3:]))
         self.assertEqual([x['text'] for x in z if x.get('schritt') == 'notes' and x['art'] == 'step' or x.get('id') == 'loaded'],
-                         ['Adding the title notes for Series X: 5 files of the original WinMac %s (hooks.rs, firstperson.rs, run.rs, prompts.rs, title_controls.rs, %s), from its author on GitHub' % (notizen.MARKE, gross),
-                          'Loaded with this update, from the author of the original WinMac on GitHub: hooks.rs, firstperson.rs, run.rs, prompts.rs, title_controls.rs (%s).' % gross], z)
+                         ['Adding the title notes for Series X: 6 files of the original WinMac %s (hooks.rs, firstperson.rs, run.rs, prompts.rs, title_controls.rs, vehicle_brake.rs, %s), from its author on GitHub' % (notizen.MARKE, gross),
+                          'Loaded with this update, from the author of the original WinMac on GitHub: hooks.rs, firstperson.rs, run.rs, prompts.rs, title_controls.rs, vehicle_brake.rs (%s).' % gross], z)
 
     def test_andere_fassung_des_spiels(self):
         """Nennt unser Programm keine Fassung des Spiels oder kommt etwas anderes heraus, gibt es keine Notiz, sondern einen Satz"""

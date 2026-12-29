@@ -336,6 +336,11 @@
    "why": "It names places in the program of the game. Setup makes title notes from it on every Mac (tools/einrichten/notizen.py)."
   },
   {
+   "path": "apps/winmac/src/vehicle_brake.rs",
+   "sha256": "3a61aaf2e22188893f205011bfd2a023bc39fef2447b75082f44d6b01632d640",
+   "why": "It names places in the program of the game. Setup makes title notes from it on every Mac (tools/einrichten/notizen.py)."
+  },
+  {
    "path": "apps/winmac/src/run.rs",
    "sha256": "ecb2b054cdd84ac4a57aeba0420184dd69f4e09253971a7ce382c38a6177918a",
    "ours": true,

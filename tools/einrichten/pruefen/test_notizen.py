@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
 # SPDX-FileCopyrightText: 2026 bobaknabe (https://github.com/TheHandsomeShr3k). Additional terms: NOTICE
-"""Pruefungen fuer notizen.py an acht erfundenen Dateien: Orte, Befehle und Programme darin gibt es in keinem Spiel.
+"""Pruefungen fuer notizen.py an neun erfundenen Dateien: Orte, Befehle und Programme darin gibt es in keinem Spiel.
 
   /usr/bin/python3 -I -B tools/einrichten/pruefen/test_notizen.py"""
 import hashlib
@@ -205,7 +205,44 @@ mod image {
     }
 }
 '''
-DATEIEN = (KORREKTUREN, SKALIERER, START, STELLEN, ANSICHT, LAUF, LISTE, TASTEN)
+BREMSE = '''//! Made up for a test.
+impl Effect {
+    // One line for each kind.
+    fn size(target: u32, kind: i32) -> Option<usize> {
+        Some(match (target, kind) {
+            (_, 12) => 0,
+            (7, 11) => 3,
+            (5 | 6, 13) => 2,
+            (5 | 6, 15 | 14) => 3,
+            (5 | 6, 17) => 10,
+            (5 | 6, 18) => 4,
+            (5 | 6, 19) => 11,
+            _ => return None,
+        })
+    }
+}
+unsafe fn effects(list: *const u8) {
+    let (objects, count) = unsafe {
+        (
+            list.cast::<*const *const u8>().read_unaligned(),
+            list.add(8).cast::<u32>().read_unaligned(),
+        )
+    };
+    let target = unsafe { object.add(8).cast::<u32>().read_unaligned() };
+    unsafe { std::ptr::copy_nonoverlapping(object.add(16), values.as_mut_ptr(), n) };
+}
+mod title {
+    const SLOT: u32 = 0x3_6000;
+    const APPLY: u32 = 0x2_6000;
+    fn kind() {
+        let table = unsafe { object.cast::<usize>().read_unaligned() };
+        let address = unsafe { (table as *const usize).add(1).read() };
+    }
+}
+#[cfg(test)]
+mod tests { const SLOT: u32 = 0x1; }
+'''
+DATEIEN = (KORREKTUREN, SKALIERER, START, STELLEN, ANSICHT, LAUF, LISTE, TASTEN, BREMSE)
 BLAKE3 = '5a'*32
 NOTIZ = '''format = 1
 title = "places from the original WinMac %s"
@@ -289,6 +326,13 @@ model_kind = 2
 class_at = 0x53
 aircraft = [1, 4]
 
+[pad_effects]
+slot = 0x36000
+function = 0x26000
+left = 5
+right = 6
+kinds = { off = 12, push = 13, point = 14, buzz = 15, push_zones = 17, slope = 18, buzz_zones = 19 }
+
 [compute]
 barrier_after = ["0123456789abcdef"]
 ''' % (n.MARKE, BLAKE3)
@@ -305,7 +349,7 @@ class Umwandeln(unittest.TestCase):
         """Die Werkstatt laesst diese Notiz weg (shader-werkstatt/kern.py). Das gilt nur, solange nichts darin einen Shader betrifft: also nie [shaders] oder
         [console_sync], und aus [compute] nur barrier_after. Damit setzt unser Programm beim Spielen eine Schranke mehr (pipeline/metal.rs, ordered_after)."""
         t = n.umwandeln(*DATEIEN, BLAKE3)
-        self.assertEqual(re.findall(r'(?m)^\[(\w+)', t), ['image', 'functions', 'globals', 'patches', 'range_fix', 'rain_fix', 'series_x_temporal', 'first_person', 'prompts', 'prompts_live', 'seat', 'compute'])
+        self.assertEqual(re.findall(r'(?m)^\[(\w+)', t), ['image', 'functions', 'globals', 'patches', 'range_fix', 'rain_fix', 'series_x_temporal', 'first_person', 'prompts', 'seat', 'pad_effects', 'compute'])
         self.assertEqual(re.findall(r'(?m)^(\w+) = ', t.split('[compute]')[1]), ['barrier_after'])
 
     def test_schranken_aus_dem_startskript(self):
@@ -401,6 +445,22 @@ class Umwandeln(unittest.TestCase):
             with self.assertRaisesRegex(n.Fehler, 'seat: '):
                 n.sitzplatz(falsch)
 
+    def test_die_trigger(self):
+        """Was das Spiel fuer die Trigger hat: Steht etwas anders da, als unser Programm es kennt, gibt es keine Notiz"""
+        self.assertEqual(NOTIZ.split('[pad_effects]\n')[1].split('\n\n')[0]+'\n', n.trigger(BREMSE).split('[pad_effects]\n')[1])
+        form, arten, andere = 'not in the form this program knows', 'the kinds are not in the form', 'the kinds are not the ones'
+        for alt, neu, satz in (('const SLOT: u32 = 0x3_6000;', '', form), ('const SLOT: u32 = 0x3_6000;', 'const SLOT: u32 = 0x3_6000;\n    const SLOT: u32 = 0x3_6000;', form), ('APPLY: u32', 'APPLY: usize', form),
+                               ('0x3_6000', '0x36', 'SLOT: not 1 number'), ('0x2_6000', 'HERE', 'APPLY: not 1 number'), ('object.add(16)', 'object.add(24)', form), ('list.add(8)', 'list.add(12)', form),
+                               ('object.add(8)', 'object.add(12)', form), ('.add(1).read()', '.add(2).read()', form), ('fn size(', 'fn length(', form), ('_ => return None,', '_ => 0,', form),
+                               ('(5 | 6, 17) => 10,', '(5 | 6, 17) if new => 10,', arten), ('(5 | 6, 17) => 10,', '(5 | 7, 17) => 10,', arten), ('(5 | 6, 17) => 10,', '(5 | 6, 17) => 9,', andere),
+                               ('(5 | 6, 17) => 10,', '', andere), ('15 | 14', '15', andere), ('(5 | 6, 18)', '(5 | 6, 17)', 'the same number'), ('15 | 14', '15 | SOME', 'pad_effects: not 2 numbers')):
+            with self.subTest(neu=neu), self.assertRaisesRegex(n.Fehler, satz):
+                self.assertNotEqual(BREMSE.replace(alt, neu), BREMSE)
+                n.trigger(BREMSE.replace(alt, neu))
+        for falsch in ('', BREMSE.split('#[cfg')[0]*2):
+            with self.assertRaisesRegex(n.Fehler, 'pad_effects: '):
+                n.trigger(falsch)
+
     def test_ganze_befehle(self):
         """Unser Programm legt ganze Befehle beiseite, wenigstens fuenf Byte: Eine Stelle im Spiel darin muss es dabei neu ausrechnen"""
         for b, soll in ((b'\x83\xc1\x05\x83\xc1\x05', (6, [])), (b'\x48\x83\xc1\x05\x83\xc1\x05', (7, [])), (b'\x80\x3d\x01\x02\x03\x04\x05', (7, [2])),
@@ -411,9 +471,9 @@ class Umwandeln(unittest.TestCase):
         for abstand, soll in ((0, 6), (0x100, 0x106), (-6, 0)):
             self.assertEqual(n.merkmal(0x5000, b'\x8a\x05'+abstand.to_bytes(4, 'little', signed=True)+b'\x80\xe0\x80'), (0x5000+soll, 0x80))
 
-    def test_nur_die_acht_dateien_mit_dem_einen_ergebnis(self):
+    def test_nur_die_neun_dateien_mit_dem_einen_ergebnis(self):
         with tempfile.TemporaryDirectory() as o:
-            q, z = [Path(o)/x for x in ('a.rs', 'b.rs', 'c.sh', 'd.rs', 'e.rs', 'f.rs', 'g.rs', 'h.rs')], Path(o)/'notizen/titel.toml'
+            q, z = [Path(o)/x for x in ('a.rs', 'b.rs', 'c.sh', 'd.rs', 'e.rs', 'f.rs', 'g.rs', 'h.rs', 'i.rs')], Path(o)/'notizen/titel.toml'
             for p, x in zip(q, DATEIEN):
                 p.write_text(x)
             summen, gut = [hashlib.sha256(p.read_bytes()).hexdigest() for p in q], n.umwandeln(*DATEIEN, n.bau())
@@ -446,7 +506,7 @@ class Umwandeln(unittest.TestCase):
             p = Path(o)/'x'
             p.write_text(KORREKTUREN)
             ruf = lambda *w: sp.run([sys.executable, '-I', '-B', str(HIER.parent/'notizen.py'), *map(str, w)], capture_output=True, text=True)
-            for r, satz in ((ruf('make', *[p]*8, Path(o)/'y'), 'wrong checksum'), (ruf(), 'make FIXES UPSCALER START PLACES VIEW RUN SYMBOLS SEAT TARGET'), (ruf('make', *[p]*7, Path(o)/'y'), 'make FIXES UPSCALER START PLACES VIEW RUN SYMBOLS SEAT TARGET')):
+            for r, satz in ((ruf('make', *[p]*9, Path(o)/'y'), 'wrong checksum'), (ruf(), 'make FIXES UPSCALER START PLACES VIEW RUN SYMBOLS SEAT TRIGGERS TARGET'), (ruf('make', *[p]*8, Path(o)/'y'), 'make FIXES UPSCALER START PLACES VIEW RUN SYMBOLS SEAT TRIGGERS TARGET')):
                 self.assertEqual((r.returncode, r.stdout, satz in r.stderr, 'Traceback' in r.stderr), (1, '', True, False), r.stderr)
             self.assertFalse((Path(o)/'y').exists())
 
@@ -455,7 +515,7 @@ class Form(unittest.TestCase):
     """Unser Programm lehnt die ganze Notiz ab, sobald ein Name darin nicht stimmt. Darum hier dieselben Namen wie in seinem Quelltext"""
     def test_dieselben_namen_wie_im_programm(self):
         rust = (HIER.parents[2]/'crates/winmac-game/src/profile.rs').read_text(encoding='utf-8')
-        for abschnitt, art in (('range_fix', 'RangeFix'), ('rain_fix', 'RainFix'), ('series_x_temporal', 'SeriesXTemporal'), ('first_person', 'FirstPerson'), ('prompts', 'Prompts'), ('prompts_live', 'PromptsLive'), ('seat', 'Seat')):
+        for abschnitt, art in (('range_fix', 'RangeFix'), ('rain_fix', 'RainFix'), ('series_x_temporal', 'SeriesXTemporal'), ('first_person', 'FirstPerson'), ('prompts', 'Prompts'), ('seat', 'Seat'), ('pad_effects', 'PadEffects')):
             felder = re.findall(r'(?m)^    pub (\w+):', re.search(r'pub struct %s \{\n(.*?)\n\}' % art, rust, re.S)[1])
             hier = re.findall(r'(?m)^(\w+) = ', re.search(r'(?s)\n\[%s\]\n(.*?)(?:\n\n|$)' % abschnitt, NOTIZ)[1])
             self.assertEqual(hier, felder, abschnitt)
@@ -463,6 +523,8 @@ class Form(unittest.TestCase):
             felder = re.findall(r'(?m)^    pub (\w+):', re.search(r'pub struct %s \{\n(.*?)\n\}' % art, rust, re.S)[1])
             tafeln = re.findall(r'\{(.*?)\}', re.search(r'(?m)^%s = (.*)$' % zeile, NOTIZ.split('[seat]\n')[1])[1])
             self.assertTrue(tafeln and all(re.findall(r'(\w+) = ', x) == felder for x in tafeln), zeile)
+        felder = re.findall(r'(?m)^    pub (\w+):', re.search(r'pub struct EffectKinds \{\n(.*?)\n\}', rust, re.S)[1])
+        self.assertEqual(re.findall(r'(\w+) = ', re.search(r'(?m)^kinds = \{(.*)\}$', NOTIZ)[1]), felder)
         self.assertRegex(re.search(r'pub struct Compute \{\n(.*?)\n\}', rust, re.S)[1], r'(?m)^    pub barrier_after: Vec<String>,$')      # der eine Name aus diesem Abschnitt. Die anderen duerfen fehlen
         kern = (HIER.parents[2]/'crates/winmac-core/src/profile.rs').read_text(encoding='utf-8')
         self.assertIn('pub const FORMAT: u32 = 1;', kern)

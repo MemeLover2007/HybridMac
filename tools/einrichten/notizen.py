@@ -9,13 +9,14 @@ it has to know places in the game. With every console it helps to know the progr
 chip only waits where the game asks for it, and every frame is ready a little earlier. And the game has a first-person view of its own: to
 switch it, our program has to know where the game chooses its camera. To show PlayStation's symbols or keys in the game's own hints, it has to know
 how the game finds the movie with its button symbols. For W as gas in a car and as a step on foot it has to see whether the player sits at the
-wheel. This repository contains none of this. The author of the original WinMac publishes it in eight files of its source (GPL-3.0-or-later). Setup
-asks, gets the eight files, checks their checksums and writes the notes from them, on this Mac and only here. This program knows how to read them,
-and nothing that is in them. It never runs the third one, a shell script.
+wheel. For the triggers of a DualSense it has to know where the game hands its controller what they do. This repository contains none of this. The
+author of the original WinMac publishes it in nine files of its source (GPL-3.0-or-later). Setup asks, gets the nine files, checks their checksums
+and writes the notes from them, on this Mac and only here. This program knows how to read them, and nothing that is in them. It never runs the third
+one, a shell script.
 
-  notizen.py make FIXES UPSCALER START PLACES VIEW RUN SYMBOLS SEAT TARGET     those eight files (title_fixes.rs, upscaler.rs, play-main-mac.sh,
-                                                                               hooks.rs, firstperson.rs, run.rs, prompts.rs, title_controls.rs),
-                                                                               TARGET: the notes"""
+  notizen.py make FIXES UPSCALER START PLACES VIEW RUN SYMBOLS SEAT TRIGGERS TARGET
+                       those nine files (title_fixes.rs, upscaler.rs, play-main-mac.sh, hooks.rs, firstperson.rs, run.rs, prompts.rs,
+                       title_controls.rs, vehicle_brake.rs), TARGET: the notes"""
 import hashlib
 import re
 import sys
@@ -35,8 +36,9 @@ QUELLEN = (('apps/winmac/src/title_fixes.rs', 9451, '81638b062e7b1f2781b580d0d0c
            ('crates/winmac-hle/src/firstperson.rs', 2517, 'a4cefcd20b691d9bd79996c1c67ce0c069b2c7dca261b77ecc6c429789b8fe52'),
            ('apps/winmac/src/run.rs', 63115, 'ecb2b054cdd84ac4a57aeba0420184dd69f4e09253971a7ce382c38a6177918a'),
            ('crates/winmac-game/src/prompts.rs', 98436, '9d5caf8558c28dc682c3b69a4f82f6054cf3cb2992eaef7057873d5de496f074'),
-           ('crates/winmac-hle/src/modules/title_controls.rs', 35225, 'c4761eef5d7e050a6b0650c31e4da5c26cecab5d686032215861db3283450812'))
-ERGEBNIS = '28e9ba9385987f62461e762d6cd16229f6d7eedf0ab8c5660d09f444b1378b06'
+           ('crates/winmac-hle/src/modules/title_controls.rs', 35225, 'c4761eef5d7e050a6b0650c31e4da5c26cecab5d686032215861db3283450812'),
+           ('apps/winmac/src/vehicle_brake.rs', 16724, '3a61aaf2e22188893f205011bfd2a023bc39fef2447b75082f44d6b01632d640'))
+ERGEBNIS = 'c765b2d90941a84f81f961e56ab5ef39217e085b5e8c7a24ee8e1dc3e2a60d38'
 BAU = HIER.parents[1]/'apps/winmac/src/hooks.rs'                      # hier nennt unser Programm die eine Fassung des Spiels, fuer die seine Eingriffe gemacht sind
 # Die Knoepfe, fuer die unser Programm ein eigenes Bild hat: wie das Original sie nennt, und wie sie in der Notiz heissen (winmac-game, prompts/mod.rs, from_word)
 KNOEPFE = dict(A='a', B='b', X='x', Y='y', LeftShoulder='lb', RightShoulder='rb', LeftTrigger='lt', RightTrigger='rt', LeftStick='ls', RightStick='rs', View='view', Menu='menu')
@@ -248,8 +250,49 @@ aircraft = %(luft)s
            sitzplaetze=w['letzter_sitz']+1, luft=[i for i in range(w['letzte_klasse']+1) if w['fliegt'] >> i & 1])
 
 
-def umwandeln(korrekturen, skalierer, start, stellen, ansicht, lauf, liste, tasten, blake3):
-    """Der Text der Notiz aus den acht Dateien des Originals"""
+# Was das Spiel seinem Controller fuer die Trigger gibt. Die Arten seiner Effekte haben im Original nur Nummern: Wie viele Byte eine beschreiben, sagt, was sie ist
+# (crates/winmac-hle/src/modules/gameinput_triggers.rs, Sort). Von zweien mit drei Byte ist die erste der Druckpunkt, die zweite das Vibrieren, wie bei Sony
+BYTES = {0: ('off',), 2: ('push',), 3: ('point', 'buzz'), 10: ('push_zones',), 4: ('slope',), 11: ('buzz_zones',)}
+# Wo in einer Liste und in einem Effekt was steht: Diese Form kennt unser Programm (apps/winmac/src/pad_effects.rs)
+AUFBAU = ('list.cast::<*const*constu8>().read_unaligned(),list.add(8).cast::<u32>().read_unaligned()', 'object.add(8).cast::<u32>().read_unaligned()',
+          'copy_nonoverlapping(object.add(16),', 'object.cast::<usize>().read_unaligned()', '(tableas*constusize).add(1).read()')
+
+
+def trigger(bremse):
+    """Wo das Spiel seinem Controller gibt, was die Trigger tun, und welche Nummern dort was heissen: der Abschnitt der Notiz als Text"""
+    t = ohne_bemerkungen(bremse)
+    eng = re.sub(r'\s', '', t)
+    fest = {}
+    for name, typ, x in KONSTANTE.findall(re.sub(r'(?m)^[ \t]+', '', t)):
+        fest.setdefault((name, typ), []).append(x)
+    arten = re.findall(r'fnsize\(target:u32,kind:i32\)->Option<usize>\{Some\(match\(target,kind\)\{(.*?)_=>returnNone,\}\)\}', eng)
+    if any(eng.count(x) != 1 for x in AUFBAU) or len(arten) != 1 or any(len(fest.get((name, 'u32'), [])) != 1 for name in ('SLOT', 'APPLY')):
+        raise Fehler('pad_effects: not in the form this program knows')
+    zeilen = re.findall(r'\(([^(),]+),([^(),]+)\)=>([0-9]+),', arten[0])
+    seiten = {ziel for ziel, _, _ in zeilen if '|' in ziel}
+    if ''.join('(%s,%s)=>%s,' % x for x in zeilen) != arten[0] or len(seiten) != 1:
+        raise Fehler('pad_effects: the kinds are not in the form this program knows')
+    seite, je = seiten.pop(), {}
+    for ziel, art, byte in zeilen:
+        if ziel in (seite, '_'):
+            je.setdefault(int(byte), []).extend(art.split('|'))
+    links, rechts = zahlen(seite.replace('|', ','), 'pad_effects', 2)
+    if {n: len(x) for n, x in je.items()} != {n: len(x) for n, x in BYTES.items()}:
+        raise Fehler('pad_effects: the kinds are not the ones this program knows')
+    nummern = {name: z for n, namen in BYTES.items() for name, z in zip(namen, sorted(zahlen(','.join(je[n]), 'pad_effects', len(namen))))}
+    if links >= rechts or len(set(nummern.values())) != len(nummern):
+        raise Fehler('pad_effects: two things have the same number')
+    return """[pad_effects]
+slot = 0x%x
+function = 0x%x
+left = %d
+right = %d
+kinds = { %s }
+""" % (ort(fest['SLOT', 'u32'][0], 'SLOT'), ort(fest['APPLY', 'u32'][0], 'APPLY'), links, rechts, ', '.join('%s = %d' % (name, nummern[name]) for name in ('off', 'push', 'point', 'buzz', 'push_zones', 'slope', 'buzz_zones')))
+
+
+def umwandeln(korrekturen, skalierer, start, stellen, ansicht, lauf, liste, tasten, bremse, blake3):
+    """Der Text der Notiz aus den neun Dateien des Originals"""
     k, s = ohne_bemerkungen(korrekturen), ohne_bemerkungen(skalierer)
     da = {}
     for name, typ, wert in KONSTANTE.findall(k):
@@ -279,7 +322,7 @@ def umwandeln(korrekturen, skalierer, start, stellen, ansicht, lauf, liste, tast
     wahl = {name: int(z) for namen, z in re.findall(r'((?:"\w+"\s*\|\s*)*"\w+")\s*=>\s*Ok\((\d+)\)', s) for name in re.findall(r'\w+', namen)}
     if not {'own', 'fsr'} <= set(wahl) or wahl['own'] == wahl['fsr']:
         raise Fehler('the two upscalers are not named')
-    return '''# Made by Setup (tools/einrichten/notizen.py) from eight files of the original WinMac %(marke)s: %(dateien)s.
+    return '''# Made by Setup (tools/einrichten/notizen.py) from nine files of the original WinMac %(marke)s: %(dateien)s.
 # They are GPL-3.0-or-later and say whom their content comes from. This file names places in the game: it stays on this Mac.
 format = 1
 title = "places from the original WinMac %(marke)s"
@@ -340,6 +383,7 @@ search = { rva = 0x%(suche)x, bytes = %(suche_anfang)s }
 ways = { %(wege)s }
 
 %(sitz)s
+%(trigger)s
 [compute]
 barrier_after = [%(schranken)s]
 ''' % dict(marke=MARKE, dateien=', '.join(p for p, _, _ in QUELLEN), blake3=blake3, schranken=', '.join('"%s"' % x for x in schranken(start)), slot=stelle('SLOT_ENSURE'), slot_anfang=folge('SLOT_ENSURE_ENTRY', 15), zu=stelle('LOCK'), auf=stelle('UNLOCK'),
@@ -347,8 +391,7 @@ barrier_after = [%(schranken)s]
            merkmal=ort_merkmal, knoten=stelle('FREE_NODE_HEAD', 'u32'), alt=folge('FREE_NODE_OLD', 9), neu=folge('FREE_NODE_NEW', 9),
            lesungen=', '.join('{ rva = 0x%x, bytes = %s }' % (ort(str(lesungen[i]), 'RAIN_READS'), kette(zahlen(str(lesungen[i+1:i+6]), 'RAIN_READS', 5))) for i in (0, 6)),
            waehlt=waehlt, waehlt_anfang=kette(waehlt_anfang), waehlt_abstaende=waehlt_abstaende, zustand=zustand, nummer_bei=nummer_bei, nummer=nummer,
-           film=film, zuweisen=zuweisen, suche=suche, suche_anfang=kette(suche_anfang), bilder=', '.join('%d = "%s"' % x for x in bilder.items()),
-           wege=', '.join('%d = "%s"' % x for x in wege.items()), sitz=sitzplatz(tasten),
+           film=film, zuweisen=zuweisen, bilder=', '.join('%d = "%s"' % x for x in bilder.items()), sitz=sitzplatz(tasten), trigger=trigger(bremse),
            bereich=zahlen(wert('RANGE_AT', 'usize'), 'RANGE_AT', 1, 0xffff)[0], bit=bit, von=wahl['own'], nach=wahl['fsr'])
 
 
@@ -358,7 +401,7 @@ def quellen():
 
 
 def machen(*dateien_und_ziel):
-    """Die Notiz aus den acht Dateien des Originals, in der Reihenfolge von QUELLEN. Zuletzt steht, wohin sie kommt"""
+    """Die Notiz aus den neun Dateien des Originals, in der Reihenfolge von QUELLEN. Zuletzt steht, wohin sie kommt"""
     *dateien, ziel = dateien_und_ziel
     if [summe(p) for p in dateien] != [s for _, _, s in QUELLEN]:
         raise Fehler('A file for the title notes is not the expected one (wrong checksum). It is not used.')

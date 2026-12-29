@@ -93,7 +93,7 @@ once more. `./Start.command check` names it too:
 | In the folder | Name in the starter | What it allows |
 |---|---|---|
 | `titel.toml`, `schattenliste.txt` | title notes | with Series X: FSR 4, MetalFX, 4K and all sizes to render at. Without them there are only 1280 × 720 at 1080p and the game's own size at 1440p. Some savings too |
-| `notizen/` | (made by Setup) | the same choices with Series X, from eight files the original's author publishes. Some savings are off. Your own `titel.toml` goes first |
+| `notizen/` | (made by Setup) | the same choices with Series X, from nine files the original's author publishes. Some savings are off. Your own `titel.toml` goes first |
 | `ersatz/` | ray tracing programs | our finer versions of them. Without it Setup builds those the original publishes |
 | `nativ/bridge.patch.gz` | hand-written shaders | 0.7 to 1 ms less work per frame for the graphics chip (calculated). Setup builds them into the graphics bridge. If they were made for another version, the starter says so: then choose the folder of your first Mac again |
 | `korrekturen/` | fixes for water and fog | against coloured specks at the edges of water. Setup makes this file from one the original's author publishes |

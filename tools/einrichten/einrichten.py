@@ -26,10 +26,10 @@ Options for run:
   --title PATH         a private folder with titel.toml of your own (optional, never part of this repository)
   --replacements PATH  a private folder with replacement programs of your own (optional, never part of this repository)
 The programs for ray tracing are built here from the source the author of the original publishes, if you allow the download. The same
-question covers nine small files of that source: one with fixes for the game's water and fog (korrekturen.py), eight with the places in the
+question covers ten small files of that source: one with fixes for the game's water and fog (korrekturen.py), nine with the places in the
 game that Series X needs for FSR 4 and MetalFX, with what makes every frame a little faster, with the place where the game chooses its
-camera, for first person, with the way to its button symbols, and with where it says who sits at the wheel, for W as gas in a car
-(notizen.py). An update gets these nine without asking again and says so. Whoever once said no to such a download does not get them;
+camera, for first person, with the way to its button symbols, with where it says who sits at the wheel, for W as gas in a car,
+and with where it has what a DualSense's triggers do (notizen.py). An update gets these ten without asking again and says so. Whoever once said no to such a download does not get them;
 whoever was never asked is asked once. "run" asks again.
 FSR 4, title and replacements are also found without an option in ~/Library/Application Support/WinMac-Hybrid/nur-lokal. "private"
 puts them there: it copies what is missing, asks where something differs, and never overwrites or deletes anything (README.md).
@@ -761,7 +761,7 @@ class Mac:
         notiz = self.notizen()
         dazu('notes', 'Title notes for Series X', 'ok' if notiz in ('eigene', 'gebaut') else 'optional', {
             'eigene': 'Your own are used.', 'gebaut': 'There, from the original WinMac %s.' % notizen.MARKE, 'alt': 'Setup makes them again for this version.',
-            'fehlt': 'Setup can get them from eight files (%s) the author of the original publishes. Without them the game uses its own upscaler with Series X, not FSR 4 or MetalFX, every frame takes 1 to 2 ms longer, there are no first person and no other button symbols, and in a car W is gas only after G.' % (
+            'fehlt': 'Setup can get them from nine files (%s) the author of the original publishes. Without them the game uses its own upscaler with Series X, not FSR 4 or MetalFX, every frame takes 1 to 2 ms longer, there are no first person and no other button symbols, in a car W is gas only after G, and the triggers of a DualSense stay as they are.' % (
                 groesse(sum(b for _, b, _ in notizen.quellen())))}[notiz])
         da = [name for feld, (_, name) in PRIVAT.items() if feld in self.privat and (feld != 'ersatz' or strahlen in ('eigene', 'halb'))]
         da += ['fixes for water and fog']*(fixes in ('eigene', 'kaputt'))

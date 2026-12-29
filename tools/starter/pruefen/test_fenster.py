@@ -296,5 +296,11 @@ class Tastenwahl(Klicks):
         self.klicken('keys')
 
 
+class Zeichnungen(Klicks):
+    """Auch fuer sich: die gezeichneten Controller und die Tastatur"""
+    def test_jeder_knopf_ist_da_und_leuchtet(self):
+        self.klicken('pads')
+
+
 if __name__ == '__main__':
     unittest.main()

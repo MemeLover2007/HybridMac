@@ -229,6 +229,8 @@ a running game, removed afterwards), `controller.json` (what you set for your co
 | `app/Look.swift`, `app/Seaside.swift` | how the window looks: every colour, font and measure, how large all of it is in a window of any size, and the drawn place at the top |
 | `app/Panels.swift`, `app/Controls.swift` | the parts all pages are made of, from the card to the switch |
 | `app/Keyboard.swift`, `app/KeyBindings.swift` | what macOS calls a key, what stands on it, where it lies and which one was pressed; and the sheet that puts an action on another one |
+| `app/Pads.swift`, `app/PadArt.swift` | the drawn controllers with what the fingers do, and the sign of every button; and the shapes they are made of |
+| `app/KeyboardSketch.swift` | the drawn keyboard and mouse, with what every key does |
 | `app/Popups.swift` | what opens by itself: new shaders this version needs, a new setting for this chip, or an update. The core says which one, the window only when |
 | `app/Shapes.swift`, `app/Devices.swift`, `app/Drive.swift`, `app/Screens.swift` | the one that asks how the game should fill the screen, with the screens of this Mac drawn, and which screens there are |
 | `app/Renewal.swift` | the same from the side of the window: after an update or **Go back** it opens the other one and quits by itself |

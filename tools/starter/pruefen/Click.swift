@@ -134,6 +134,10 @@ struct Click {
             try await shapes(starter.core!, game, check: check) { await wait($0, until: $1) }
             return print("everything works")
         }
+        if words.last == "pads" {           // and one that only draws (Zeichnungen)
+            pads(check: check)
+            return print("everything works")
+        }
         if words.last == "keys" {           // and the last one (Tastenwahl)
             try await keys(starter.core!, check: check) { await wait($0, until: $1) }
             return print("everything works")

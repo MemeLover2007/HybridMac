@@ -282,11 +282,11 @@ class Belege(unittest.TestCase):
                 self.assertEqual((r.returncode, r.stdout.strip()), (0, soll), (macos, eigene, r.stderr))
 
     def test_kleine_pruefungen_der_bruecke(self):
-        """Mausrad, Fokus und Tasten nach dem Zurueckkommen, die Abstaende der Zwischenbilder, was nach einem Fehler der Karte gilt und im Protokoll steht, die Rechnung fuer HDR, wohin
-        unsere Kerne fuer das Netz von FSR 4 und seine schnelleren Schritte kommen, die Bewegung der Wolken, wann die Karte geweckt wird, wann ein Auftrag zu ihr geht, was das Warten auf M3 und M4 kostet, was gilt, wenn der Chip eine
-        Groesse nicht hochrechnet, was nach einem verlorenen Auftrag, die
-        Arten, Strahlen zu verfolgen, der Zaehler der Bildrate, wie AMDs Zwischenbilder aus ihrem Ordner gelesen werden und dass fertige Shader in ihren Dateien bleiben, ohne Fenster, Zeiger und Karte"""
-        for name in ('mouse-events', 'fg-spacing', 'gpu-error', 'hang-log', 'hdr-math', 'net-ways', 'wide-post', 'wake', 'handoff-gate', 'drain-cost', 'scaler-refused', 'ray-start', 'lost-block', 'new-queue', 'old-queue', 'fps-counter', 'redstone-net', 'fg-pacing', 'cloud-motion', 'shader-file'):
+        """Mausrad, Fokus und Tasten nach dem Zurueckkommen, die Abstaende der Zwischenbilder und wann Anti-lag das Spiel weiterrechnen laesst, was nach einem Fehler der Karte gilt und im
+        Protokoll steht, die Rechnung fuer HDR, wohin unsere Kerne fuer das Netz von FSR 4 und seine schnelleren Schritte kommen, die Bewegung der Wolken, wann die Karte geweckt wird, wann ein
+        Auftrag zu ihr geht, was das Warten auf M3 und M4 kostet, was gilt, wenn der Chip eine Groesse nicht hochrechnet, und was nach einem verlorenen Auftrag, die Arten, Strahlen zu
+        verfolgen, der Zaehler der Bildrate, wie AMDs Zwischenbilder aus ihrem Ordner gelesen werden und dass fertige Shader in ihren Dateien bleiben, ohne Fenster, Zeiger und Karte"""
+        for name in ('mouse-events', 'fg-spacing', 'gpu-error', 'hang-log', 'hdr-math', 'net-ways', 'wide-post', 'wake', 'handoff-gate', 'drain-cost', 'scaler-refused', 'ray-start', 'lost-block', 'new-queue', 'old-queue', 'fps-counter', 'redstone-net', 'fg-pacing', 'anti-lag', 'cloud-motion', 'shader-file'):
             r = sp.run(['/bin/sh', REPO/('tools/macos/tests/%s.sh' % name)], capture_output=True, text=True)
             self.assertEqual(r.returncode, 0, name+': '+r.stdout+r.stderr)
 

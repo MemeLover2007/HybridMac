@@ -1,0 +1,276 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 bobaknabe (https://github.com/TheHandsomeShr3k). Additional terms: NOTICE
+// What the page Controls is about: which controller is shown, what each of its buttons does in the game right now, and how that is changed. Every word about the game and
+// every setting comes from the core. How it looks is in ControlsPage.swift and PadBoard.swift.
+import SwiftUI
+
+extension Status {
+    /// All that can be set on a controller. A core of an earlier version does not have it.
+    struct Controller: Decodable, Sendable {
+        /// What a button of the game does somewhere: when it is pressed, held, or pressed twice
+        struct Act: Decodable, Sendable, Hashable {
+            var tap = "", hold = "", twice = ""
+            init() {}
+            init(from decoder: Decoder) throws {
+                let box = try decoder.container(keyedBy: Keys.self)
+                func text(_ key: Keys) throws -> String { try box.decodeIfPresent(String.self, forKey: key) ?? "" }
+                (tap, hold, twice) = (try text(.tap), try text(.hold), try text(.twice))
+            }
+            private enum Keys: CodingKey { case tap, hold, twice }
+            var first: String { [tap, hold, twice].first { !$0.isEmpty } ?? "" }
+        }
+        /// `place`: which buttons count there, those on foot or those in a car
+        struct Situation: Decodable, Sendable, Identifiable { let id, title, place: String }
+        struct Scheme: Decodable, Sendable, Identifiable { let id, name: String }
+        struct Button: Decodable, Sendable { let foot, car, factory: String; let changed: Bool }
+        struct Sides<Value: Decodable & Sendable>: Decodable, Sendable { let left, right: Value }
+        struct Kind: Decodable, Sendable {
+            let buttons: [String: Button]
+            let swap, invert: Bool
+            let dead: Sides<Double?>
+            let vibration: Int
+            let resist: Sides<Int>
+            var rumble: Bool?, trigger: Bool?
+            let light: String
+            let changed: Int
+        }
+        let blocked, note, scheme: String
+        let schemes: [Scheme]
+        let situations: [Situation]
+        let actions: [String: [String: Act]]
+        let kinds: [String: Kind]
+    }
+}
+
+/// A place on a controller that does something: a button, one of the paddles on the back, or a stick that is moved
+enum PadSpot: Hashable, Sendable {
+    case button(PadButton), paddle(Int), leftStick, rightStick
+
+    /// As the core calls it. nil: a stick has nothing that could be put elsewhere.
+    var id: String? {
+        switch self {
+        case .button(let button): button.rawValue.prefix(1).uppercased() + button.rawValue.dropFirst()
+        case .paddle(let number): "Paddle\(number)"
+        case .leftStick, .rightStick: nil
+        }
+    }
+}
+
+extension PadKind {
+    var hasTriggers: Bool { self == .dualsense }
+    var hasLight: Bool { self == .dualsense || self == .dualshock4 }
+    var hasPaddles: Bool { self == .xbox }
+
+    func name(_ spot: PadSpot) -> String {
+        switch spot {
+        case .button(let button): label(button)
+        case .paddle(let number): "Back button \(number)"
+        case .leftStick: "Left stick"
+        case .rightStick: "Right stick"
+        }
+    }
+}
+
+@MainActor @Observable
+final class Controls {
+    enum Shown: Hashable { case pad(PadKind), keys }
+    /// Where a change counts
+    enum Reach: String { case both, foot, car }
+
+    var picked: Shown?                      // somebody wants to see this one. nil: the one that is connected
+    var situation = "foot" { didSet { choosing = nil } }
+    var choosing: PadSpot? { didSet { if choosing == nil { reach = .both }; listen() } }
+    var reach = Reach.both
+    private(set) var waiting: [String: String] = [:]        // set here, and the core does not know it yet
+    var calibration: Calibration?
+    @ObservationIgnored private unowned let starter: Starter
+    @ObservationIgnored private var saving: Task<Void, Never>?
+    @ObservationIgnored private var lastLight: [PadKind: String] = [:]
+
+    init(_ starter: Starter) { self.starter = starter }
+
+    var status: Status.Controller? { starter.status?.controller }
+    var isLocked: Bool { status?.blocked != "" }
+    var hub: PadHub { starter.hub }
+
+    var shown: Shown {
+        if let picked { return picked }
+        if starter.status?.option("controller").map({ starter.value($0).name }) == Starter.keyboard { return .keys }
+        return .pad(hub.newest ?? .dualsense)
+    }
+    var here: Status.Controller.Situation? { status?.situations.first { $0.id == situation } }
+
+    // MARK: What a button does
+
+    func settings(_ kind: PadKind) -> Status.Controller.Kind? { status?.kinds[kind.rawValue] }
+    private func button(_ spot: PadSpot, on kind: PadKind) -> Status.Controller.Button? { spot.id.flatMap { settings(kind)?.buttons[$0] } }
+
+    /// The button of the game that this one is now, "" for none
+    func game(_ spot: PadSpot, on kind: PadKind) -> String { button(spot, on: kind).map { here?.place == "car" ? $0.car : $0.foot } ?? "" }
+
+    func act(_ spot: PadSpot, on kind: PadKind) -> Status.Controller.Act {
+        let acts = status?.actions[situation] ?? [:], swap = settings(kind)?.swap == true
+        return switch spot {
+        case .button, .paddle: acts[game(spot, on: kind)] ?? .init()
+        case .leftStick: acts[swap ? "RightStick" : "LeftStick"] ?? .init()
+        case .rightStick: acts[swap ? "LeftStick" : "RightStick"] ?? .init()
+        }
+    }
+
+    func changed(_ spot: PadSpot, on kind: PadKind) -> Bool { spot.id == nil ? settings(kind)?.swap == true : button(spot, on: kind)?.changed == true }
+
+    /// What this controller has a line for. Of two that do the same the small one has none: a click on the drawing changes it, and then it gets one.
+    func spots(_ kind: PadKind) -> [PadSpot] {
+        PadButton.allCases.filter { button in
+            guard kind.place(button) != nil else { return false }
+            return switch button {
+            case .create: kind.place(.touchpad) == nil || changed(.button(.create), on: kind) || game(.button(.create), on: kind) != game(.button(.touchpad), on: kind)
+            case .share: !game(.button(.share), on: kind).isEmpty
+            default: true
+            }
+        }.map(PadSpot.button) + [.leftStick, .rightStick]
+    }
+
+    /// Everything a button can do here, in the order of the game's buttons
+    var choices: [(game: String, act: Status.Controller.Act)] {
+        let acts = status?.actions[situation] ?? [:]
+        return ["A", "B", "X", "Y", "LB", "RB", "LT", "RT", "LS", "RS", "Up", "Down", "Left", "Right", "View", "Menu"].compactMap { name in acts[name].flatMap { $0.first.isEmpty ? nil : (name, $0) } }
+    }
+
+    /// The button that does this now. It gets what the other one did.
+    func owner(of game: String, on kind: PadKind, but spot: PadSpot) -> PadSpot? {
+        let small: Set<PadSpot> = [.button(.create), .button(.share)], all = PadButton.allCases.filter { kind.place($0) != nil }.map(PadSpot.button)
+        return (all.filter { !small.contains($0) } + all.filter(small.contains)).first { $0 != spot && self.game($0, on: kind) == game }
+    }
+
+    // MARK: Changing it
+
+    /// While the field is open, a press on the controller says which button should swap with this one.
+    private func listen() {
+        hub.pressed = choosing.map { spot in { [weak self] other in
+            guard let self, case .pad(let kind) = shown, other != spot, !game(other, on: kind).isEmpty else { return }
+            give(spot, game(other, on: kind), on: kind)
+        } }
+    }
+
+    func give(_ spot: PadSpot, _ new: String, on kind: PadKind) {
+        let old = game(spot, on: kind)
+        var words = word(spot, new, on: kind)
+        if !new.isEmpty, !old.isEmpty, let other = owner(of: new, on: kind, but: spot) { words += word(other, old, on: kind) }
+        choosing = nil
+        if new != old { ask(words) }
+    }
+
+    /// As it was at first, and whoever has its action gives it back
+    func reset(_ spot: PadSpot, on kind: PadKind) {
+        guard let now = button(spot, on: kind) else { return }
+        reach = .both
+        if now.factory.isEmpty || now.foot == now.factory && now.car == now.factory { ask(word(spot, now.factory, on: kind)) } else { give(spot, now.factory, on: kind) }
+    }
+
+    private func word(_ spot: PadSpot, _ game: String, on kind: PadKind) -> [String] {
+        let name = "\(kind.rawValue).\(reach.rawValue).\(spot.id ?? "")="
+        guard reach == .both else { return ["--pad", name + game] }
+        return ["--pad", name + "factory"] + (button(spot, on: kind)?.factory == game ? [] : ["--pad", name + game])      // what was only for one place goes with it
+    }
+
+    func resetAll(_ kind: PadKind) { ask(["--pad-reset", kind.rawValue]) }
+    func set(scheme: String) { ask(["--pad", "scheme=\(scheme)"]) }
+
+    /// The letters of a Nintendo controller are the other way round than those of the game. By itself the place counts.
+    static let printed: [(spot: PadSpot, game: String)] = [(.button(.south), "B"), (.button(.east), "A"), (.button(.west), "Y"), (.button(.north), "X")]
+    var asPrinted: Bool { Self.printed.allSatisfy { game($0.spot, on: .nintendo) == $0.game } }
+    func set(asPrinted: Bool) { ask(Self.printed.flatMap { ["--pad", "nintendo.both.\($0.spot.id!)=factory"] + (asPrinted ? ["--pad", "nintendo.both.\($0.spot.id!)=\($0.game)"] : []) }) }
+
+    /// A slider sends many values: shown at once, and the core gets the last one.
+    func set(_ key: String, _ value: String, on kind: PadKind) {
+        waiting["\(kind.rawValue).\(key)"] = value
+        saving?.cancel()
+        saving = Task {
+            try? await Task.sleep(for: .milliseconds(250))
+            guard !Task.isCancelled else { return }
+            let sent = waiting
+            await starter.load(sent.sorted { $0.key < $1.key }.flatMap { ["--pad", "\($0.key)=\($0.value)"] })
+            waiting = waiting.filter { sent[$0.key] != $0.value }
+        }
+    }
+
+    private func ask(_ words: [String]) { Task { await starter.load(words) } }
+
+    // MARK: The settings of a controller, with what was set a moment ago
+
+    private func now(_ key: String, on kind: PadKind) -> String? { waiting["\(kind.rawValue).\(key)"] }
+    func number(_ key: String, _ kept: Int, on kind: PadKind) -> Int { now(key, on: kind).flatMap(Int.init) ?? kept }
+    func isOn(_ key: String, _ kept: Bool?, on kind: PadKind) -> Bool { now(key, on: kind).map { ["on", "1"].contains($0) } ?? kept ?? true }
+    func deadZone(_ kind: PadKind) -> Double? { now("dead.left", on: kind).map(Double.init) ?? settings(kind)?.dead.left }
+    func light(_ kind: PadKind) -> String { now("light", on: kind) ?? settings(kind)?.light ?? "auto" }
+
+    func set(light: String, on kind: PadKind) {
+        if light == "off" { lastLight[kind] = self.light(kind) }
+        set("light", light, on: kind)
+        if let color = Self.rgb(light) { hub.shine(color, on: kind) } else if light == "off" { hub.shine((0, 0, 0), on: kind) }
+    }
+    func lightBack(on kind: PadKind) { set(light: lastLight[kind] ?? "auto", on: kind) }
+
+    /// "#2F6BFF"
+    nonisolated static func rgb(_ text: String) -> (Double, Double, Double)? {
+        guard text.count == 7, text.hasPrefix("#"), let value = UInt32(text.dropFirst(), radix: 16) else { return nil }
+        return (Double(value >> 16 & 255) / 255, Double(value >> 8 & 255) / 255, Double(value & 255) / 255)
+    }
+
+    // MARK: Sticks that are worn out
+
+    func calibrate(_ kind: PadKind) {
+        let calibration = Calibration(hub.reading)
+        self.calibration = calibration
+        hub.moved = { [weak self] now in
+            guard let self, self.calibration === calibration, calibration.heard(now) else { return }
+            stopCalibrating()
+            set("rest", calibration.rest.map { String(format: "%.3f", $0) }.joined(separator: ","), on: kind)
+            set("reach", calibration.reach.map { String(format: "%.3f", $0) }.joined(separator: ","), on: kind)
+        }
+        Task {                                  // whoever has let go does not move anything any more, so time has to tell
+            try? await Task.sleep(for: .seconds(2))
+            if self.calibration === calibration { calibration.rested(at: hub.reading) }
+        }
+    }
+
+    func stopCalibrating() { (calibration, hub.moved) = (nil, nil) }
+}
+
+/// First both sticks are let go, that is where they rest. Then each goes once around, that is how far it gets.
+@MainActor @Observable
+final class Calibration {
+    static let parts = 16                   // of a whole turn
+    private(set) var isResting = true
+    private(set) var far = [[Double]](repeating: [Double](repeating: 0, count: parts), count: 2)       // left and right: how far it got in each direction
+    @ObservationIgnored private(set) var rest = [Double](repeating: 0, count: 4)
+
+    init(_ now: PadReading) {}
+
+    /// No stick rests further out than that: then somebody is still holding it.
+    static let most = 0.3
+    func rested(at now: PadReading) { (rest, isResting) = ([now.left.x, now.left.y, now.right.x, now.right.y].map { min(Self.most, max(-Self.most, Double($0))) }, false) }
+
+    /// true: both were around
+    func heard(_ now: PadReading) -> Bool {
+        guard !isResting else { return false }
+        for (side, at) in [now.left, now.right].enumerated() {
+            let x = Double(at.x) - rest[2 * side], y = Double(at.y) - rest[2 * side + 1], way = hypot(x, y)
+            guard way > 0.4 else { continue }
+            let part = Int(((atan2(y, x) / (2 * .pi) + 1).truncatingRemainder(dividingBy: 1) * Double(Self.parts)).rounded(.down)) % Self.parts
+            far[side][part] = max(far[side][part], way)
+        }
+        return far.allSatisfy { $0.allSatisfy { $0 > 0 } }
+    }
+
+    /// Where it gets least far it should still be all the way
+    var reach: [Double] { far.map { min(1, max(0.5, $0.min() ?? 1)) } }
+}
+
+extension Color {
+    init?(hex: String) {
+        guard let (r, g, b) = Controls.rgb(hex) else { return nil }
+        self.init(.sRGB, red: r, green: g, blue: b)
+    }
+}

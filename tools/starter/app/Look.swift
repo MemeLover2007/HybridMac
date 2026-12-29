@@ -80,6 +80,17 @@ extension ShapeStyle where Self == Paint {
     static var stackBack: Paint { Paint(0xFFC6DA, 0x6B2A8C) }
     static var dot: Paint { Paint(0xE8347F, 0xFF5FA8) }
 
+    // The page Controls: a line beside the controller, one that was changed, the way to its button, the frame around four of them, and the small words "hold" and "twice"
+    static var padLineGround: Paint { Paint(0xFFFFFF, 0x2D1B4C) }
+    static var changed: Paint { Paint(0xFFF3F8, 0x431C4C) }
+    static var padWay: Paint { Paint(0x9A72B5, 0xA68CD0, strong: (0x5E4080, 0xD8C8F0)) }
+    static var padGroup: Paint { Paint(0x17B1B5, 0x3FD0CC) }
+    static var padDotEdge: Paint { Paint(0xFFFFFF, 0x1D0F2E) }
+    static var tag: Paint { Paint(0xF1E6F6, 0x47306C) }
+    static var tagText: Paint { Paint(0x7A4B92, 0xE3D3F7) }
+    static var tagStrong: Paint { Paint(0xDDF6F3, 0x17465A) }
+    static var padOff: Paint { Paint(0xCDB7D3, 0x3E2A62) }              // a light bar that is off
+
     // The place: sky from top to bottom, sea, sun, palms, houses and their lights
     static var sky1: Paint { Paint(0xB9A2F5, 0x25104F) }
     static var sky2: Paint { Paint(0xFF9EC6, 0x6B2A8C) }
@@ -468,6 +479,25 @@ enum Units {
         let mark: CGFloat = 22, click: CGFloat = 28, room: CGFloat = 6
     }
 
+    /// The sheet that puts actions on other keys. Its keys are drawn like those above.
+    struct KeySheet {
+        let width: CGFloat = 892, around = EdgeInsets(top: 11, leading: 10, bottom: 9, trailing: 10), title: CGFloat = 4
+        let row: CGFloat = 30, above: CGFloat = 3, inside: CGFloat = 8, radius: CGFloat = 9, name: CGFloat = 126, next: CGFloat = 5
+        let cross: CGFloat = 16, crossSign = Lettering.symbol(8, .black), telling: CGFloat = 58
+    }
+
+    /// The page Controls: the controller in the middle, the lines on both sides of it, the ways between them, and the cards below
+    struct Controls {
+        let inside = EdgeInsets(top: 12, leading: 14, bottom: 10, trailing: 14), insideLow = EdgeInsets(top: 9, leading: 14, bottom: 8, trailing: 14), gaps: CGFloat = 8, gapsLow: CGFloat = 4
+        let step: CGFloat = 43.6, stepLow: CGFloat = 41, between: CGFloat = 3.6, narrow: CGFloat = 214, widest: CGFloat = 340, way: CGFloat = 8
+        let bend: CGFloat = 11, line: CGFloat = 1.7, lineStrong: CGFloat = 2.8, frame: CGFloat = 2.4, dot: CGFloat = 7.6, hit: CGFloat = 24
+        let radius: CGFloat = 12, side: CGFloat = 9, gap: CGFloat = 8, sign: CGFloat = 40, back: CGFloat = 24, backSign = Lettering.symbol(14, .black)
+        let words = Lettering(13.5, .heavy), small = Lettering(11.5, .bold), tag = Lettering(10.5, .heavy), tagGap: CGFloat = 5, tagSide: CGFloat = 5, tagRadius: CGFloat = 6
+        let place: CGFloat = 30, placeSide: CGFloat = 13, placeName = Lettering(13, .heavy)
+        let field: CGFloat = 500, fieldGap: CGFloat = 10, choice: CGFloat = 34, choiceSign: CGFloat = 26
+        let dial: CGFloat = 80, knob: CGFloat = 14, dials: CGFloat = 16, title: CGFloat = 74, swatch: CGFloat = 27, swatches: CGFloat = 9
+    }
+
     /// The sign of a button of a controller, in a list or a sentence
     struct Pads { let glyph: CGFloat = 30 }
 }
@@ -478,7 +508,8 @@ enum Look {
     static let Step = Zoomed(Units.Step()), Tabs = Zoomed(Units.Tabs()), Pill = Zoomed(Units.Pill()), Tile = Zoomed(Units.Tile()), Switch = Zoomed(Units.Switch())
     static let Check = Zoomed(Units.Check()), Slider = Zoomed(Units.Slider()), Bar = Zoomed(Units.Bar()), Bullet = Zoomed(Units.Bullet()), Fold = Zoomed(Units.Fold())
     static let Field = Zoomed(Units.Field()), Sign = Zoomed(Units.Sign()), Sheet = Zoomed(Units.Sheet()), Save = Zoomed(Units.Save()), Result = Zoomed(Units.Result())
-    static let Road = Zoomed(Units.Road()), Page = Zoomed(Units.Page()), Setup = Zoomed(Units.Setup()), Guide = Zoomed(Units.Guide()), Keys = Zoomed(Units.Keys()), Pads = Zoomed(Units.Pads())
+    static let Road = Zoomed(Units.Road()), Page = Zoomed(Units.Page()), Setup = Zoomed(Units.Setup()), Guide = Zoomed(Units.Guide()), Keys = Zoomed(Units.Keys()), KeySheet = Zoomed(Units.KeySheet())
+    static let Pads = Zoomed(Units.Pads()), Controls = Zoomed(Units.Controls())
 
     static var side: CGFloat { Units.side.pt }
     static var gap: CGFloat { Units.gap.pt }
@@ -515,6 +546,7 @@ extension Push {
 
         static let normal = Kind(face: .button, hover: .buttonHover, edge: .buttonEdge, title: .text)
         static let main = Kind(face: .main, hover: .mainHover, edge: .mainEdge, title: .onMain, depth: 3)               // at most one in a sheet
+        static let small = Kind(face: .button, hover: .buttonHover, edge: .buttonEdge, title: .text, height: 26, radius: 10, left: 10, right: 9, gap: 5, lettering: Lettering(12, .heavy))
         static let sky = Kind(face: .headButton, hover: .headButtonHover, edge: .headButtonEdge, title: .text)
         static let wide = Kind(face: .button, hover: .buttonHover, edge: .buttonEdge, title: .text, gap: 77, lettering: Lettering(16, .heavy))    // the profile
         static let large = Kind(face: .main, hover: .mainHover, edge: .mainEdge, title: .onMain, height: 44, radius: 15, depth: 3, left: 26, right: 26,

@@ -36,6 +36,8 @@ final class Starter {
     var switchTo: Message? { didSet { shut(oldValue, switchTo) } }          // a built version that waits for a yes
     var question: Message? { didSet { shut(oldValue, question) } }          // waits for a yes, mostly about a download
     var showingKeys = false                         // the popover beside the controller is open
+    let hub: PadHub                                 // the controllers that are connected
+    @ObservationIgnored private(set) lazy var controls = Controls(self)     // what the page Controls shows
     var changingKeys: KeyEditor? { didSet { shut(oldValue, changingKeys) } }        // the sheet "Change keys" is open (KeyBindings.swift)
     var popup: Status.Popup? { didSet { shut(oldValue, popup) } }           // the one that is open. Everything about them is in Popups.swift
     var replying = false                            // the core has not taken in the answer to one yet
@@ -57,11 +59,11 @@ final class Starter {
     private(set) var quiet: (job: Running, end: Task<Void, Never>)?         // looks for updates by itself
     private let drawn: Bool                         // a picture: nothing is asked and nothing is started
 
-    init(core: Core?, installer: Installer = Installer()) { (self.core, self.installer, drawn) = (core, installer, false) }
+    init(core: Core?, installer: Installer = Installer()) { (self.core, self.installer, drawn, hub) = (core, installer, false, PadHub()) }
 
     /// For pictures of the window in every state (pruefen/Picture.swift).
-    init(status: Status?, shaders: Shaders?, work: Work = .none, messages: [Message] = [], progress: Message? = nil, update: Message? = nil, trouble: Notice? = nil, photos: Notice? = nil, installer: Installer = Installer()) {
-        (core, self.installer, self.trouble, self.photos, drawn) = (nil, installer, trouble, photos, true)
+    init(status: Status?, shaders: Shaders?, work: Work = .none, messages: [Message] = [], progress: Message? = nil, update: Message? = nil, trouble: Notice? = nil, photos: Notice? = nil, installer: Installer = Installer(), hub: PadHub = PadHub()) {
+        (core, self.installer, self.trouble, self.photos, drawn, self.hub) = (nil, installer, trouble, photos, true, hub)
         (self.status, self.shaders, self.work, self.messages, self.progress, self.update) = (status, shaders, work, messages, progress, update)
     }
 

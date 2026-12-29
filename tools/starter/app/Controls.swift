@@ -291,12 +291,21 @@ struct Segments: View {
     let title: String
     let values: [Status.Value]
     let selected: String
+    var marked: Set<String> = []            // these have a green dot: they are connected
     let choose: (String) -> Void
 
     var body: some View {
         Choices(title: title, values: values, selected: selected, layout: AnyLayout(HStackLayout(spacing: Look.Pill.gap)), choose: choose) {
             Pill(chosen: $0.id == selected)
-        } face: { Text($0.name) }
+        } face: { value in
+            if marked.contains(value.id) {
+                HStack(spacing: Look.Controls.tagGap) {
+                    Text(value.name)
+                    Circle().fill(.on).frame(width: Look.Controls.dot, height: Look.Controls.dot)
+                }
+                .accessibilityElement(children: .ignore).accessibilityLabel("\(value.name), connected")
+            } else { Text(value.name) }
+        }
     }
 
     private struct Pill: ButtonStyle {

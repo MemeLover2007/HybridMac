@@ -22,6 +22,24 @@ struct GamePage: View {
     }
 }
 
+struct ControlsPage: View {
+    @Environment(Starter.self) private var starter
+
+    var body: some View {
+        Page { status in
+            let controls = starter.controls
+            ControlsCard(controls: controls).columns(0...1, ofThree: 0...2)
+            if case .pad(let kind) = controls.shown, status.controller != nil {
+                SticksCard(kind: kind, controls: controls).column(0, ofThree: 0)
+                FeelCard(kind: kind, controls: controls).column(1, ofThree: 1)
+                if kind.hasLight { LightCard(kind: kind, controls: controls).column(1, ofThree: 2) }
+                if kind == .nintendo { LettersCard(controls: controls).column(1, ofThree: 2) }
+                if kind.hasPaddles { PaddlesCard(kind: kind, controls: controls).column(1, ofThree: 2) }
+            }
+        }
+    }
+}
+
 struct PicturePage: View {
     @Environment(Starter.self) private var starter
     private let world = ["draw_distance", "pedestrians", "traffic"], own = ["raytracing", "frame_rate", "frame_generation", "frame_rate_shown", "anti_lag", "hdr"]

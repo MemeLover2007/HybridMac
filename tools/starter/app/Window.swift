@@ -6,12 +6,13 @@ import SwiftUI
 
 /// The tabs in their order, which is also that of Command-1 to Command-5.
 enum PageName: String, CaseIterable, Identifiable {
-    case game, picture, shaders, performance, mac
+    case game, controls, picture, shaders, performance, mac
     var id: Self { self }
 
     var title: String {
         switch self {
         case .game: "Game"
+        case .controls: "Controls"
         case .picture: "Picture"
         case .shaders: "Shaders"
         case .performance: "Performance"
@@ -21,7 +22,8 @@ enum PageName: String, CaseIterable, Identifiable {
 
     var symbol: String {
         switch self {
-        case .game: "gamecontroller.fill"
+        case .game: "play.fill"
+        case .controls: "gamecontroller.fill"
         case .picture: "display"
         case .shaders: "wand.and.stars"
         case .performance: "gauge.with.needle"
@@ -229,6 +231,7 @@ private struct OpenPage: View {
                 StatusStrip(page: page, status: status)
                 switch page {
                 case .game: GamePage()
+                case .controls: ControlsPage()
                 case .picture: PicturePage()
                 case .shaders: ShadersPage()
                 case .performance: PerformancePage()

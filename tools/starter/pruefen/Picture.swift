@@ -4,7 +4,7 @@
 //   Picture STATUS.json SHADERS.json OUT.png [SCENE] [TAB] [dark] [open] [SIZE]
 //   open: in the sheet of a log everything is unfolded
 //   SIZE of the window, for example 900x600. Without one it is the first window of a new user. A sheet is as large as it is over such a window.
-//   TAB: game, picture, shaders, performance or mac. A scene without one is on the tab where it happens.
+//   TAB: game, controls, picture, shaders, performance or mac. A scene without one is on the tab where it happens.
 //   SCENE of the window: idle, loading, starting, playing, preparing (the shaders), paused, setup, updating, update (one was found), result
 //   SCENE for a sheet or another window: benchmark, log, hung (the log after the graphics chip hung), photos (the log of a session with some), share, inside, messages, keys, signs, ways, guide=REPO, import=FOUND.json, back=VERSIONS.json, install=NAME
 //   NAME, the pages of the first start: question, full, begin, build, wait, failed, stopped, log=FILE. For these the two JSON files may be missing.
@@ -12,6 +12,8 @@
 // The scene import=FOUND.json draws the sheet "Import a save" with what `starter.py saves list --json` has said, and
 // back=VERSIONS.json the sheet "Go back to previous version" with what `update.py --json versions` has said.
 // The scene change draws the sheet "Change keys" over the window, change=ACTION/SLOT with the keyboard on that key, and change=ACTION/SLOT/wait while that key is being chosen.
+// The scene pad=KIND/SITUATION draws the page Controls with that controller connected (KIND keyboard: the keys). More words may follow, each after a /: none (nothing is
+// connected), the name of a button (it is pressed), stick (the left one is up), round (calibrating), field=BUTTON (the field that changes it, about where macOS puts it).
 // The scene popup=ID draws one of the "popups" in STATUS.json or SHADERS.json over the window, about where macOS puts it.
 import SwiftUI
 
@@ -39,6 +41,26 @@ extension Installer {
     }
 }
 
+extension PadHub {
+    static func scene(_ words: [String]) -> PadHub {
+        guard let kind = words.first.flatMap(PadKind.init), !words.contains("none") else { return PadHub(drawn: []) }
+        var now = PadReading()
+        now.pressed = Set(words.compactMap(PadButton.init))
+        if now.pressed.contains(.r2) { now.r2 = 0.7 }
+        if words.contains("stick") { now.left = CGPoint(x: 0, y: 0.8) }
+        return PadHub(drawn: [Pad(id: ObjectIdentifier(PadHub.self), kind: kind, battery: 80)], reading: now)
+    }
+}
+
+extension Calibration {
+    static var scene: Calibration {
+        let half = Calibration(PadReading())
+        half.rested(at: PadReading())
+        for turn in 0..<10 { _ = half.heard(PadReading(left: CGPoint(x: cos(Double(turn) * 0.4), y: sin(Double(turn) * 0.4)), right: CGPoint(x: 0, y: turn < 4 ? 1 : 0))) }
+        return half
+    }
+}
+
 /// Controls look inactive in a window that is not in front. This one is never shown but says it is.
 final class KeyWindow: NSWindow {
     override var isKeyWindow: Bool { true }
@@ -49,6 +71,7 @@ final class KeyWindow: NSWindow {
 struct Picture {
     @MainActor static func main() throws {
         let words = CommandLine.arguments, scene = words.count > 4 ? words[4] : "idle", dark = words.contains("dark")
+        let pad = scene.hasPrefix("pad=") ? scene.dropFirst(4).split(separator: "/").map(String.init) : [], field = pad.first { $0.hasPrefix("field=") }?.dropFirst(6)
         let install = scene.hasPrefix("install=") ? String(scene.dropFirst(8)) : nil
         let status = install == nil ? try JSONDecoder().decode(Status.self, from: Data(contentsOf: URL(filePath: words[1]))) : nil
         let shaders = try? JSONDecoder().decode(Shaders.self, from: Data(contentsOf: URL(filePath: words[2])))
@@ -72,9 +95,14 @@ struct Picture {
         case "hung": Starter(status: status, shaders: shaders, trouble: .init(title: "Please restart your Mac", text: "The graphics chip hung. The game was closed right away so that the Mac "
             + "does not freeze with it. It is still busy.\n\nPlease restart your Mac before you play again (Apple menu, Restart…). Until then the game does not start here. Your original save is safe."))
         case "photos": Starter(status: status, shaders: shaders, photos: .init(title: "3 photos saved", text: "3 photos saved in Pictures > HybridMac.", photo: URL(filePath: "/x.png")))
+        case _ where scene.hasPrefix("pad="): Starter(status: status, shaders: shaders, hub: .scene(pad))
         default: Starter(status: status, shaders: shaders)
         }
-        starter.page = PageName.allCases.first { words.contains($0.rawValue) } ?? (scene == "preparing" ? .shaders : scene.hasPrefix("updat") ? .mac : .game)
+        if let first = pad.first {
+            (starter.controls.picked, starter.controls.situation) = (PadKind(rawValue: first).map { .pad($0) } ?? .keys, pad[1])
+            if pad.contains("round") { starter.controls.calibration = .scene }
+        }
+        starter.page = PageName.allCases.first { words.contains($0.rawValue) } ?? (scene == "preparing" ? .shaders : !pad.isEmpty ? .controls : scene.hasPrefix("updat") ? .mac : .game)
         let behind = words.compactMap { $0.wholeMatch(of: /([0-9]+)x([0-9]+)/) }.first.map { CGSize(width: Int($0.1)!, height: Int($0.2)!) } ?? Fit.first(on: CGSize(width: 1512, height: 884))
         Look.fit = Fit(window: behind, page: scene == "result" ? .result : install == nil ? .tabs : .install)
         let root: AnyView = switch scene {
@@ -90,6 +118,11 @@ struct Picture {
                         .clipShape(.rect(cornerRadius: 16)).shadow(radius: 24).frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
                 .background(.black.opacity(0.25)).ignoresSafeArea()
+            })
+        case _ where field != nil:
+            AnyView(MainWindow().overlay {
+                PadField(kind: PadKind(rawValue: pad[0])!, spot: .button(PadButton(rawValue: String(field!))!), controls: starter.controls).look(on: .popover)
+                    .background(.card, in: .rect(cornerRadius: 14)).shadow(radius: 18)
             })
         case _ where scene.hasPrefix("change"):
             AnyView(MainWindow().overlay {

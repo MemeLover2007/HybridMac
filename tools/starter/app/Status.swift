@@ -114,6 +114,7 @@ struct Status: Decodable, Sendable {
     let keys: Keys?
     let updates: Updates?
     var popups: Popups?         // see Popups.swift
+    var controller: Controller?         // see Controller.swift
 
     /// What this Mac can do, in a few words
     var able: String {

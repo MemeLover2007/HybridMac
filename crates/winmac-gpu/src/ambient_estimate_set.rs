@@ -1545,9 +1545,45 @@ mod tests {
         assert_eq!(declared.len(), CONSTANTS);
     }
 
+    /// The bridge's passes read the same constants in the same order, and its
+    /// two buffers end where the last thing its text puts there does: past
+    /// their end the GPU would write into somebody else's memory.
+    #[test]
+    fn the_bridge_reads_the_same_constants_and_has_room_for_what_it_keeps() {
+        let bridge = include_str!("../../../tools/macos/metal-bridge.sh");
+        let between = |from: &str, to: &str| {
+            let rest = bridge.split_once(from).unwrap_or_else(|| panic!("{from} is not in the bridge")).1;
+            rest.split_once(to).unwrap_or_else(|| panic!("no {to} behind {from}")).0.replace("\\n\"", "").replace('"', "")
+        };
+        let set = between("\"struct AmbientSet {", "};");
+        let names: Vec<_> = set.split(';').filter_map(|decl| decl.split_whitespace().nth(1)).collect();
+        assert_eq!(names, declared(SOURCE));
+        assert_eq!(between("enum { AMBIENT_WORDS = ", " };"), CONSTANTS.to_string());
+        // The places in the buffers, as the text works them out: sums of products of numbers and of places before.
+        let mut places = std::collections::HashMap::new();
+        fn value(sum: &str, places: &std::collections::HashMap<String, usize>) -> usize {
+            let number = |n: &str| n.trim_end_matches('u').parse().ok().or_else(|| places.get(n).copied()).unwrap_or_else(|| panic!("{n}?"));
+            sum.split('+').map(|part| part.split('*').map(|n| number(n.trim())).product::<usize>()).sum()
+        }
+        for line in ["\"constant uint CX = ", "\"constant uint BX = "] {
+            let first = &line[line.find("uint ").unwrap() + 5..];
+            for place in format!("{first}{}", between(line, ";")).split(',') {
+                let (name, sum) = place.split_once('=').unwrap();
+                let value = value(sum, &places);
+                places.insert(name.trim().to_owned(), value);
+            }
+        }
+        let rows = 1 + (1..9).rfind(|n| bridge.contains(&format!("COLUMN_AT + {n}u * BX"))).unwrap();
+        let cells = between("ambient_cells = [device newBufferWithLength:(", ") * 16 options");
+        assert_eq!(value(&cells, &places), places["COLUMN_AT"] + rows * places["BX"]);
+        assert_eq!(between("ambient_points = [device newBufferWithLength:", " options"), "160 * 90 * (48 + 8)");
+        assert_eq!(places["SHUT_AT"] * 8 + places["PX"] * places["PY"] * 8, 160 * 90 * (48 + 8));
+    }
+
     #[test]
     fn the_open_sky_is_on_and_measured_by_the_titles_camera() {
         assert_eq!([open(None), open(Some("")), open(Some("x")), open(Some("-1")), open(Some("inf"))], [OPEN; 5]);
+        assert!(open(None) > 0.0, "off for whoever does not ask for it");
         assert_eq!([open(Some("0")), open(Some(" 0.4 "))], [0.0, 0.4]);
         let guess = [1.0, 0.6, 0.1, 0.45];
         assert_eq!(metres(guess, None), [1.0; 2]);

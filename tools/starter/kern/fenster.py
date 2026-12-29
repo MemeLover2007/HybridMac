@@ -90,13 +90,13 @@ def speicherhinweis(wahl, lage, name):
 
 def groessenhinweis(wahl, lage):
     """Der Satz unter der inneren Groesse: welche es sind, und was sie kosten. Eine Zahl steht nur dort, wo es eine Fahrt gab."""
-    bilder, (b, h) = o.probe(wahl), o.groesse(wahl)[1]
+    bilder, mehr, (b, h) = o.probe(wahl), o.mehr_pixel(wahl), o.groesse(wahl)[1]
     (kb, kh) = kleinstes = o.kleinstes(wahl)
     if (b, h) < kleinstes:
         weniger = 100-round(100*b*h/(kb*kh))
         return '%s. Softer, with %d %% fewer pixels than %d × %d. Faster only where the graphics chip is what holds the game back.' % (groessentext(wahl), weniger, kb, kh)
     return '%s. %s' % (groessentext(wahl), 'On an M5 Pro that was about %d frames per second, standing still.' % bilder if bilder else
-                       'More pixels show more and cost time.' if o.normal(wahl) else '%d %% more pixels than 16:9, and they cost time.' % o.mehr_pixel(wahl['aspect']))
+                       '%d %% more pixels than 16:9, and they cost time.' % mehr if mehr > 0 else 'More pixels show more and cost time.')
 
 
 def aufbauen(lage, wunsch, updates=None, neu=None):

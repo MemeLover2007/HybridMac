@@ -379,10 +379,10 @@ def text(x, wahl):
     return innen_text(format_von(wahl)) if x.id == 'inner' else im_format(x.text, wahl)
 
 
-def mehr_pixel(kennung):
-    """Um so viel Prozent mehr Pixel als 16:9 hat dieses Format, bei der Ausgabe, wo es am meisten sind (gerechnet aus FORMATE)"""
-    flaeche = lambda k, stufe: FORMATE[k].ausgabe[stufe][1][0]*FORMATE[k].ausgabe[stufe][1][1]
-    return round(max(100*flaeche(kennung, s)/flaeche(NORMAL, s) for s in AUSGABE)-100)
+def mehr_pixel(wahl):
+    """Um so viel Prozent mehr Pixel als bei 16:9 hat das fertige Bild mit dieser Ausgabe (gerechnet aus FORMATE)"""
+    (b, h), (bn, hn) = ausgabe(wahl), AUSGABE[wahl['output']]
+    return round(100*b*h/(bn*hn)-100)
 
 
 def zeigen(name, wert, wahl=None):

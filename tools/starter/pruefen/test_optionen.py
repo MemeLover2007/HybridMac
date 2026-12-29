@@ -652,7 +652,7 @@ class Bildformat(unittest.TestCase):
                 self.assertGreaterEqual(b*h, normal[0]*normal[1], (k, stufe))
             for a, i in itertools.product(o.AUSGABE, o.INNEN):
                 self.assertEqual((o.paar(f.ausgabe[a][1], f.innen[i]), f.ausgabe[a][1] == f.innen[i]), (o.paar(o.AUSGABE[a], o.INNEN[i]), o.AUSGABE[a] == o.INNEN[i]), (k, a, i))
-        self.assertEqual([o.mehr_pixel(k) for k in o.FORMATE], [0, 11, 34])
+        self.assertEqual([[o.mehr_pixel(dict(o.STANDARD, aspect=k, output=a)) for a in o.AUSGABE] for k in o.FORMATE], [[0]*3, [11]*3, [33, 34, 33]])
 
     def test_solange_das_programm_es_nicht_kann(self):
         """So ist es heute: nirgends zu sehen, auch nicht in der Hilfe, und wer es trotzdem verlangt, erfaehrt den Grund. Hat es jemand gewaehlt und geht dann zu einem aelteren Programm
@@ -726,7 +726,7 @@ class Bildformat(unittest.TestCase):
                 fremd = {'%d × %d' % p for p in [*o.INNEN.values(), *o.AUSGABE.values()]}-{'%d × %d' % p for p in [*o.FORMATE[k].innen.values(), *(p for _, p in o.FORMATE[k].ausgabe.values())]}
                 self.assertEqual([x for x in fremd if x in alles], [], (k, a, i))
         self.assertEqual(fenster.groessenhinweis(dict(o.STANDARD, aspect='16x10')), 'Rendered at 1280 × 800, shown at 1920 × 1200. 11 % more pixels than 16:9, and they cost time.')
-        self.assertEqual(fenster.groessenhinweis(dict(o.STANDARD, aspect='21x9', inner='1920x1080')), 'Native: rendered and shown at 2560 × 1080, nothing is scaled up. 34 % more pixels than 16:9, and they cost time.')
+        self.assertEqual(fenster.groessenhinweis(dict(o.STANDARD, aspect='21x9', inner='1920x1080')), 'Native: rendered and shown at 2560 × 1080, nothing is scaled up. 33 % more pixels than 16:9, and they cost time.')
         self.assertEqual(fenster.groessenhinweis(dict(o.STANDARD, aspect='16x10', output='4k', inner='960x544')),
                          'Rendered at 960 × 600, made 2560 × 1600 first, shown at 3840 × 2400. Softer, with 44 % fewer pixels than 1280 × 800. Faster only where the graphics chip is what holds the game back.')
         self.assertEqual(o.zeilen(dict(o.STANDARD, aspect='21x9', output='4k'))[8:11], [('Aspect ratio', '21:9'), ('Output', '5K'), ('Rendered at', '1712 × 720')])

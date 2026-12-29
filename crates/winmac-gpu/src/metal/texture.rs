@@ -449,6 +449,7 @@ fn in_frame_reset() -> bool {
 
 fn evict_dead_targets(frame: u64) {
     if target_evict() {
+        super::targets::look(frame);
         let_dead_targets_go(frame);
     }
 }
@@ -529,6 +530,7 @@ fn let_dead_targets_go(frame: u64) {
         }
     }
     let bytes: u64 = evicted.iter().map(|(_, t)| t.est_bytes).sum();
+    super::targets::let_go(evicted.len() as u64, evicted.iter().map(|(_, t)| t.bytes as u64).sum());
     if super::governor::over() > 0 {
         super::governor::add(super::governor::TARGETS, evicted.len() as u64);
         super::governor::add(super::governor::TARGET_BYTES, bytes);
@@ -555,6 +557,22 @@ pub(super) fn targets_in(ranges: &[(usize, usize)]) -> (usize, usize, usize, usi
         placed += usize::from(t.pool.is_some());
     }
     (targets, inside, placed, STALE.lock().unwrap_or_else(|e| e.into_inner()).len())
+}
+
+/// The targets outside the alias pool, for the line once a minute (`super::targets`).
+pub(super) fn targets() -> Vec<super::targets::Target> {
+    let map = TEXTURES.read().unwrap_or_else(|e| e.into_inner());
+    map.iter()
+        .flat_map(|m| m.values())
+        .filter(|t| t.target && t.pool.is_none())
+        .map(|t| super::targets::Target {
+            at: t.memory,
+            bytes: t.bytes as u64,
+            shape: [t.width, t.height, t.depth_or_layers, t.console_format],
+            ended: t.memory_ended.load(Ordering::Relaxed),
+            held: Arc::strong_count(t) > 1,
+        })
+        .collect()
 }
 
 /// mac (`WINMAC_METAL_ALIAS_SHARE`): textures placed in the alias pool's

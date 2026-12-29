@@ -2672,6 +2672,13 @@ pub(crate) enum Stands {
     Nothing,
 }
 
+/// Whether a texture of the title's begins in `[at, at + len)`.
+#[cfg(windows)]
+pub(crate) fn texture_begins_in(at: usize, len: usize) -> bool {
+    let map = TEXTURES_AT.read().unwrap_or_else(|e| e.into_inner());
+    map.range(at as u64..(at as u64).saturating_add(len as u64)).next().is_some()
+}
+
 /// The bytes a texture of `desc` takes in the title's memory (0: unknown).
 #[cfg(windows)]
 pub(crate) fn texture_bytes(desc: &ResourceDesc) -> usize {

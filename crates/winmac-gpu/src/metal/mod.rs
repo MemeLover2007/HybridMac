@@ -30,6 +30,7 @@ pub(crate) mod recovery;
 // `WINMAC_METAL_RT`: Metal acceleration structures beside the console's.
 pub(crate) mod rt;
 pub(crate) mod stream;
+pub(crate) mod targets;
 // `WINMAC_SUBMIT_TRACE`: when a submission passes each stage on its way to the GPU.
 pub(crate) mod submit_trace;
 pub(crate) mod texture;

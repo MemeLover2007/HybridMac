@@ -7185,6 +7185,126 @@ static int rs_make(id<MTLCommandBuffer> cb, id<MTLTexture> now, id<MTLTexture> b
     }
     return made;
 }
+// A made picture and all it is drawn with: `made` between `before` and `now`, `whole` the title's picture with its displays, `displays` the title's own picture of them if it
+// has one, `motion` for the marks on that one. `fence`: the one of the queue it is drawn on.
+struct fg_sheet {
+    __unsafe_unretained id<MTLTexture> target, made, before, now, whole, displays, motion;
+    __unsafe_unretained id<MTLRenderPipelineState> pipeline;
+    __unsafe_unretained id<MTLFence> fence;
+    struct fg_show how;
+    int kind, filter, fit, pq, fresh;
+    MTLPixelFormat format;
+    NSUInteger in_w, in_h;
+    u64 frame;
+};
+// Draws it as the window shows it. Under submit_lock.
+static void fg_draw(id<MTLCommandBuffer> cb, const struct fg_sheet *s, NSMutableArray *keep)
+{
+    id<MTLTexture> const itarget = s->target, out_c = s->made, cur_c = s->now, before = s->before, src = s->whole, overlay = s->displays;
+    id<MTLFence> const fence = s->fence;
+    const struct fg_show how = s->how;
+    const NSUInteger out_w = out_c.width, out_h = out_c.height;
+    MTLRenderPassDescriptor *ipass = [MTLRenderPassDescriptor renderPassDescriptor];
+    ipass.colorAttachments[0].texture = itarget;
+    ipass.colorAttachments[0].storeAction = MTLStoreActionStore;
+    ipass.colorAttachments[0].loadAction = s->fit ? MTLLoadActionClear : MTLLoadActionDontCare;
+    if (s->fit) ipass.colorAttachments[0].clearColor = MTLClearColorMake(0, 0, 0, 1);
+    MTLViewport iviewport = picture_viewport(itarget.width, itarget.height, s->fit);
+    // Scaled to the window as the real one is below (WinMac 778106b). Drawn at the nearest texel, every second
+    // picture of a window larger than the title's picture was coarser than the one before it.
+    id<MTLTexture> iscaled = s->filter == 2 && !present_1to1(out_c, iviewport)
+        ? fx_prepare(out_c, hdr_scaled(out_c, itarget.pixelFormat), (NSUInteger)iviewport.width, (NSUInteger)iviewport.height) : nil;
+    // The guard compares with the two rendered pictures and the displays come from the title's, so all of it belongs in
+    // front of the scaler.
+    void (^shown)(id<MTLRenderCommandEncoder>, id<MTLRenderPipelineState>, struct fg_show) =
+        ^(id<MTLRenderCommandEncoder> e, id<MTLRenderPipelineState> pso, struct fg_show as) {
+            [e setRenderPipelineState:pso];
+            [e setFragmentTexture:out_c atIndex:0];
+            [e setFragmentTexture:before atIndex:1];
+            [e setFragmentTexture:cur_c atIndex:2];
+            [e setFragmentTexture:src atIndex:3];
+            [e setFragmentBytes:&as length:sizeof(as) atIndex:0];
+        };
+    id<MTLRenderPipelineState> special = how.guard || how.displays
+        ? fg_program(s->pq, iscaled ? fx_in.pixelFormat : hdr_now.on ? s->format : itarget.pixelFormat) : nil;
+    // What the scaler takes, or with HDR the program that turns codes into light.
+    id<MTLTexture> one = out_c;
+    id<MTLTexture> ahead = iscaled ? fx_in : special && hdr_now.on ? mfx_ensure_private_tex(
+        &fg_ahead, &fg_ahead_w, &fg_ahead_h, &fg_ahead_fmt, &fg_ahead_usage,
+        out_w, out_h, s->format, MTLTextureUsageShaderRead | MTLTextureUsageRenderTarget, keep) : nil;
+    if (special && ahead) {
+        MTLRenderPassDescriptor *gpass = [MTLRenderPassDescriptor renderPassDescriptor];
+        gpass.colorAttachments[0].texture = ahead;
+        gpass.colorAttachments[0].loadAction = MTLLoadActionDontCare;
+        gpass.colorAttachments[0].storeAction = MTLStoreActionStore;
+        id<MTLRenderCommandEncoder> genc = [cb renderCommandEncoderWithDescriptor:gpass];
+        [genc waitForFence:fence beforeStages:MTLRenderStageFragment];
+        struct fg_show texels = how;
+        texels.linear = 0;
+        shown(genc, special, texels);
+        [genc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
+        if (!iscaled) [genc updateFence:fence afterStages:MTLRenderStageFragment];
+        [genc endEncoding];
+    }
+    if (!iscaled && hdr_now.on) {
+        one = ahead ?: one;
+        special = nil;
+    }
+    if (iscaled) {
+        if (!special) {
+            id<MTLBlitCommandEncoder> iblit = [cb blitCommandEncoder];
+            [iblit waitForFence:fence];
+            [iblit copyFromTexture:out_c toTexture:fx_in];
+            [iblit endEncoding];
+        }
+        fx_scaler.colorTexture = fx_in;
+        fx_scaler.outputTexture = fx_out;
+        fx_scaler.inputContentWidth = fx_iw; fx_scaler.inputContentHeight = fx_ih;
+        [fx_scaler encodeToCommandBuffer:cb];
+    }
+    // What of the title's own displays goes with the world is half way as well (fg-marks.h).
+    // The motion is the one kept for whoever makes the pictures: MetalFX's in the title's units, AMD Redstone's in points already.
+    id<MTLTexture> mk_motion = s->motion;
+    const float mk_x = s->kind == 2 ? 1 : fg_mv_scale_custom ? fg_mv_sx : fg_snap_mv_sx, mk_y = s->kind == 2 ? 1 : fg_mv_scale_custom ? fg_mv_sy : fg_snap_mv_sy;
+    if (mk_motion.width != s->in_w || mk_motion.height != s->in_h) mk_motion = nil;
+    const int marks = overlay && overlay_pipeline && !hdr_now.overlay && marks_find(cb, overlay, mk_motion, mk_x, mk_y, s->in_w, s->in_h, s->frame, s->fresh);
+    id<MTLRenderCommandEncoder> ienc = [cb renderCommandEncoderWithDescriptor:ipass];
+    if (s->fit) set_picture_viewport(ienc, iviewport);
+    [ienc waitForFence:fence beforeStages:marks ? MTLRenderStageVertex | MTLRenderStageFragment : MTLRenderStageFragment];
+    // The same table as for the real one, and all that is drawn over it as there.
+    if (hdr_now.on) for (NSUInteger at = 0; at <= 2; at += 2) [ienc setFragmentBuffer:hdr_tables offset:hdr_table_at() atIndex:at];
+    if (special && !iscaled) shown(ienc, special, how);
+    else {
+        [ienc setRenderPipelineState:(s->filter == 1 && present_linear_pipeline) ? hdr_or(present_linear_pipeline, HDR_LINEAR) : s->pipeline];
+        [ienc setFragmentTexture:iscaled ?: one atIndex:0];
+    }
+    [ienc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
+    if (overlay && overlay_pipeline) {
+        atomic_store_explicit(&fg_layer, 1, memory_order_relaxed);
+        if (!marks || !marks_draw(ienc, overlay, itarget.pixelFormat)) {
+            [ienc setRenderPipelineState:hdr_or(overlay_pipeline, HDR_OVERLAY)];
+            [ienc setFragmentTexture:overlay atIndex:0];
+            [ienc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
+        }
+    }
+    // The frame-rate overlay as the last real frame had it (its samples are the real frames').
+    if (fps_overlay_enabled() && fps_hud_pipeline && fg_hud_saved) {
+        [ienc setRenderPipelineState:hdr_or(fps_hud_pipeline, HDR_HUD)];
+        [ienc setVertexBytes:&fg_hud_last length:sizeof(fg_hud_last) atIndex:0];
+        [ienc setFragmentBytes:&fg_hud_last length:sizeof(fg_hud_last) atIndex:0];
+        [ienc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:6];
+    }
+    draw_panels(ienc, iviewport);
+    if (ig_requested) ig_draw3(ienc, iviewport);
+    hinweis_male3(ienc, iviewport);
+    [ienc updateFence:fence afterStages:MTLRenderStageFragment];
+    [ienc endEncoding];
+    if (hdr_now.on) {
+        const hdr_after over = hdr_flight(nil);
+        [cb addCompletedHandler:^(id<MTLCommandBuffer> done) { WM_X86_ORDER over(0, 0, nil); }];
+    }
+}
+
 static NTSTATUS present(void *p)
 {
     al_presents(atomic_fetch_add_explicit(&tm_bild, 1, memory_order_relaxed) + 1, ((struct present_args *)p)->frame);
@@ -7484,106 +7604,10 @@ static NTSTATUS present(void *p)
                                 } else {
                                 fg_interp_count++;
                                 const struct fg_show how = { .linear = filter == 1, .guard = kind == 1 && !fresh && fg_guard(), .displays = apart, .white = hdr_now.scene ? hdr_white_code() : 0.0f };
-                                id<MTLTexture> itarget = drawable_interp.texture;
-                                MTLRenderPassDescriptor *ipass = [MTLRenderPassDescriptor renderPassDescriptor];
-                                ipass.colorAttachments[0].texture = itarget;
-                                ipass.colorAttachments[0].storeAction = MTLStoreActionStore;
-                                ipass.colorAttachments[0].loadAction = fit ? MTLLoadActionClear : MTLLoadActionDontCare;
-                                if (fit) ipass.colorAttachments[0].clearColor = MTLClearColorMake(0, 0, 0, 1);
-                                MTLViewport iviewport = picture_viewport(itarget.width, itarget.height, fit);
-                                // Scaled to the window as the real one is below (WinMac 778106b). Drawn at the nearest texel, every second
-                                // picture of a window larger than the title's picture was coarser than the one before it.
-                                id<MTLTexture> iscaled = filter == 2 && !present_1to1(out_c, iviewport)
-                                    ? fx_prepare(out_c, hdr_scaled(out_c, itarget.pixelFormat), (NSUInteger)iviewport.width, (NSUInteger)iviewport.height) : nil;
-                                // The guard compares with the two rendered pictures and the displays come from the title's, so all of it belongs in
-                                // front of the scaler.
-                                void (^shown)(id<MTLRenderCommandEncoder>, id<MTLRenderPipelineState>, struct fg_show) =
-                                    ^(id<MTLRenderCommandEncoder> e, id<MTLRenderPipelineState> pso, struct fg_show as) {
-                                        [e setRenderPipelineState:pso];
-                                        [e setFragmentTexture:out_c atIndex:0];
-                                        [e setFragmentTexture:fg_prev_color atIndex:1];
-                                        [e setFragmentTexture:cur_c atIndex:2];
-                                        [e setFragmentTexture:src atIndex:3];
-                                        [e setFragmentBytes:&as length:sizeof(as) atIndex:0];
-                                    };
-                                id<MTLRenderPipelineState> special = how.guard || how.displays
-                                    ? fg_program(pq, iscaled ? fx_in.pixelFormat : hdr_now.on ? fmt : itarget.pixelFormat) : nil;
-                                // What the scaler takes, or with HDR the program that turns codes into light.
-                                id<MTLTexture> one = out_c;
-                                id<MTLTexture> ahead = iscaled ? fx_in : special && hdr_now.on ? mfx_ensure_private_tex(
-                                    &fg_ahead, &fg_ahead_w, &fg_ahead_h, &fg_ahead_fmt, &fg_ahead_usage,
-                                    out_w, out_h, fmt, MTLTextureUsageShaderRead | MTLTextureUsageRenderTarget, fg_retain) : nil;
-                                if (special && ahead) {
-                                    MTLRenderPassDescriptor *gpass = [MTLRenderPassDescriptor renderPassDescriptor];
-                                    gpass.colorAttachments[0].texture = ahead;
-                                    gpass.colorAttachments[0].loadAction = MTLLoadActionDontCare;
-                                    gpass.colorAttachments[0].storeAction = MTLStoreActionStore;
-                                    id<MTLRenderCommandEncoder> genc = [cb_interp renderCommandEncoderWithDescriptor:gpass];
-                                    [genc waitForFence:fence beforeStages:MTLRenderStageFragment];
-                                    struct fg_show texels = how;
-                                    texels.linear = 0;
-                                    shown(genc, special, texels);
-                                    [genc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
-                                    if (!iscaled) [genc updateFence:fence afterStages:MTLRenderStageFragment];
-                                    [genc endEncoding];
-                                }
-                                if (!iscaled && hdr_now.on) {
-                                    one = ahead ?: one;
-                                    special = nil;
-                                }
-                                if (iscaled) {
-                                    if (!special) {
-                                        id<MTLBlitCommandEncoder> iblit = [cb_interp blitCommandEncoder];
-                                        [iblit waitForFence:fence];
-                                        [iblit copyFromTexture:out_c toTexture:fx_in];
-                                        [iblit endEncoding];
-                                    }
-                                    fx_scaler.colorTexture = fx_in;
-                                    fx_scaler.outputTexture = fx_out;
-                                    fx_scaler.inputContentWidth = fx_iw; fx_scaler.inputContentHeight = fx_ih;
-                                    [fx_scaler encodeToCommandBuffer:cb_interp];
-                                }
-                                // What of the title's own displays goes with the world is half way as well (fg-marks.h).
-                                // The motion is the one kept for whoever makes the pictures: MetalFX's in the title's units, AMD Redstone's in points already.
-                                id<MTLTexture> mk_motion = kind == 1 ? fg_motion_snap : rs_motion;
-                                const float mk_x = kind == 2 ? 1 : fg_mv_scale_custom ? fg_mv_sx : fg_snap_mv_sx, mk_y = kind == 2 ? 1 : fg_mv_scale_custom ? fg_mv_sy : fg_snap_mv_sy;
-                                if (mk_motion.width != in_w || mk_motion.height != in_h) mk_motion = nil;
-                                const int marks = a->overlay && overlay_pipeline && !hdr_now.overlay && marks_find(cb_interp, OBJ(a->overlay), mk_motion, mk_x, mk_y, in_w, in_h, a->frame, fresh);
-                                id<MTLRenderCommandEncoder> ienc = [cb_interp renderCommandEncoderWithDescriptor:ipass];
-                                if (fit) set_picture_viewport(ienc, iviewport);
-                                [ienc waitForFence:fence beforeStages:marks ? MTLRenderStageVertex | MTLRenderStageFragment : MTLRenderStageFragment];
-                                // The same table as for the real one, and all that is drawn over it as there.
-                                if (hdr_now.on) for (NSUInteger at = 0; at <= 2; at += 2) [ienc setFragmentBuffer:hdr_tables offset:hdr_table_at() atIndex:at];
-                                if (special && !iscaled) shown(ienc, special, how);
-                                else {
-                                    [ienc setRenderPipelineState:(filter == 1 && present_linear_pipeline) ? hdr_or(present_linear_pipeline, HDR_LINEAR) : pipeline];
-                                    [ienc setFragmentTexture:iscaled ?: one atIndex:0];
-                                }
-                                [ienc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
-                                if (a->overlay && overlay_pipeline) {
-                                    atomic_store_explicit(&fg_layer, 1, memory_order_relaxed);
-                                    if (!marks || !marks_draw(ienc, OBJ(a->overlay), itarget.pixelFormat)) {
-                                        [ienc setRenderPipelineState:hdr_or(overlay_pipeline, HDR_OVERLAY)];
-                                        [ienc setFragmentTexture:OBJ(a->overlay) atIndex:0];
-                                        [ienc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
-                                    }
-                                }
-                                // The frame-rate overlay as the last real frame had it (its samples are the real frames').
-                                if (fps_overlay_enabled() && fps_hud_pipeline && fg_hud_saved) {
-                                    [ienc setRenderPipelineState:hdr_or(fps_hud_pipeline, HDR_HUD)];
-                                    [ienc setVertexBytes:&fg_hud_last length:sizeof(fg_hud_last) atIndex:0];
-                                    [ienc setFragmentBytes:&fg_hud_last length:sizeof(fg_hud_last) atIndex:0];
-                                    [ienc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:6];
-                                }
-                                draw_panels(ienc, iviewport);
-                                if (ig_requested) ig_draw3(ienc, iviewport);
-                                hinweis_male3(ienc, iviewport);
-                                [ienc updateFence:fence afterStages:MTLRenderStageFragment];
-                                [ienc endEncoding];
-                                if (hdr_now.on) {
-                                    const hdr_after over = hdr_flight(nil);
-                                    [cb_interp addCompletedHandler:^(id<MTLCommandBuffer> done) { WM_X86_ORDER over(0, 0, nil); }];
-                                }
+                                const struct fg_sheet sheet = { .target = drawable_interp.texture, .made = out_c, .before = fg_prev_color, .now = cur_c, .whole = src, .displays = a->overlay ? OBJ(a->overlay) : nil,
+                                                                .motion = kind == 1 ? fg_motion_snap : rs_motion, .pipeline = pipeline, .fence = fence, .how = how, .kind = kind, .filter = filter, .fit = fit, .pq = pq,
+                                                                .fresh = fresh, .format = fmt, .in_w = in_w, .in_h = in_h, .frame = a->frame };
+                                fg_draw(cb_interp, &sheet, fg_retain);
 
                                 fg_count(cb_interp, 1, fg_retain);
                                 FGPair pair = { .planned = 0 };

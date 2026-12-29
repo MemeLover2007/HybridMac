@@ -1112,7 +1112,7 @@ class Teilen(MitLauf):
             self.assertRegex(text, r'submission 161340 \(main queue\), hang, 123 ms on the graphics chip, 4 s after frame generation metalfx -> redstone in the menu\n')
             self.assertRegex(text, r'submission 161341 \(main queue\), innocent victim, under 1 ms on the graphics chip\n')         # da war es lange her
             self.assertRegex(text, r'submission 161460 \(main queue\), hang, 133 ms on the graphics chip, less than 1 s after frame generation redstone -> off in the menu\n')
-            self.assertRegex(text, r'(Menu      |  Changed in the menu ) upscaler default -> temporal in minute \d+, frame generation default -> metalfx -> redstone in minute \d+, '
+            self.assertRegex(text, r'(Changed   |  Changed in the game ) upscaler default -> temporal in minute \d+, frame generation default -> metalfx -> redstone in minute \d+, '
                                    r'frame generation redstone -> off in minute \d+\n')
         self.assertEqual(menue.text([dict(s=60*i, option='x', old=str(i), new=str(i+1)) for i in range(6)]), '2 more, then '+', '.join('x %d -> %d in minute %d' % (i, i+1, i+1) for i in range(2, 6)))
         self.assertEqual((menue.text([]), menue.text(None), menue.text([dict(s=None, option='x', old='1', new='2')]), menue.Menue().eben(3.)), ('', '', 'x 1 -> 2', ''))
@@ -1120,6 +1120,18 @@ class Teilen(MitLauf):
         for n in range(1, 5):
             v.zeile(b'[winmac-hang] order of submission %d (main queue, kind 4) ended with error 1, inner 3, hang: it began' % n, 1, '3 s after x 1 -> 2 in the menu'*(n == 4))
         self.assertEqual([a['submission'] for a in v.ergebnis()], [1, 2, 4])
+        # F7 schaltet First person am Menue vorbei. Beim Start nennt eine aehnliche Zeile nur, womit das Spiel beginnt
+        m = menue.Menue()
+        for z, s in ((b'first person   off (F7, the menu, or both shoulders and the d-pad down)\n', 1.), (b'first person   on\n', 70.), (b'first person   off\r\n', 130.)):
+            m.zeile(z, s)
+        self.assertEqual((menue.text(m.wechsel), m.eben(135.)), ('first person off -> on in minute 2, first person on -> off in minute 3', '5 s after first person on -> off'))
+        self.assertIn('println!("%s{}", if on { "on" } else { "off" });' % menue.ICH.decode(), (HIER.parents[2]/'crates/winmac-hle/src/first_person.rs').read_text(encoding='utf-8'))
+        # Im Ergebnis des Benchmarks steht es, denn die anderen fuhren ihn ohne das
+        s = protokoll.lesen(Path(protokoll.packen(self.lauf(bilder=9000, name='20261224-130000-000001_Hybrid_1'), self.orte)['path']))[0]
+        for wechsel, soll in (([], []), (m.wechsel[:1], ['please note: changed while it ran, so it may not compare with others: first person off -> on in minute 2'])):
+            t = bericht.text(dict(s, menu_changes=wechsel, benchmark_run=dict(profile='x', differs=[], finished=True, front_pct=100)), s['benchmark'], 'world')
+            self.assertEqual([z for z in t.split('\n') if z.startswith('please note')], soll)
+        self.assertNotIn('changed while it ran', bericht.text(dict(s, menu_changes=m.wechsel), s['benchmark'], 'world'))        # sonst waehlt jeder, was er will
         # Die Zeile, wie das Programm sie schreibt
         self.assertIn('"%s{} {} -> {}, at once; {saved}"' % menue.ANFANG.decode(), (HIER.parents[2]/'crates/winmac-hle/src/settings/menu.rs').read_text(encoding='utf-8'))
 

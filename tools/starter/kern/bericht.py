@@ -232,6 +232,8 @@ def text(s, b, szene, notiz=''):
         z += ['different on this Mac: '+', '.join(fest['differs'])]*bool(fest['differs'])
     if nicht_vorn(fest):
         z.append('please note: '+nicht_vorn(fest))
+    if fest and s.get('menu_changes'):      # womit er begann, ist ueberall gleich, F10 und F7 gehen trotzdem
+        z.append('please note: changed while it ran, so it may not compare with others: '+menue.text(s['menu_changes']))
     if notiz:
         z.append('what: '+notiz)
     z += ['ray tracing: '+strahlen,
@@ -458,7 +460,7 @@ def eckdaten(s):
          *['Restarts   '+x for x in [neustarts_text(s)] if x],
          *['Earlier    '+x for x in [bisher_text(s.get('earlier'))] if x],
          'Settings   '+(', '.join(anders) or 'all as they come'),
-         *['Menu       '+x for x in [menue.text(s.get('menu_changes'))] if x],
+         *['Changed    '+x for x in [menue.text(s.get('menu_changes'))] if x],
          *(['Picture    '+bild_text(s)] if s['rendered'] and s['output'] else []),
          *(n.ljust(11)+x for n, x in schirme.saetze(s.get('screens')))]
     z += [n.ljust(11)+x for n, x in (('Precaution', umgebung.stufe_text(g.get('step'), s['switches'])), ('On trial', umgebung.versuch_text(g.get('trial'), s['switches']))) if x]

@@ -233,7 +233,7 @@ def protokoll_lesen(quelle, ziel, sauber, grenze):
             elif langsam.ANFANG in z:
                 s = seit(zuletzt)
                 traege.zeile(z, None if s is None else int(s/60), umgestellt.eben(s))
-            elif z.startswith(menue.ANFANG):
+            elif z.startswith((menue.ANFANG, menue.ICH)):
                 umgestellt.zeile(z, seit(zuletzt))
             elif b'[winmac-screen]' in z:
                 schirm.zeile(z)
@@ -592,7 +592,7 @@ def als_text(s):
     z += ['Result     '+x for x in bericht.vergleich_text(s)]
     z.append('')
     z += ['  %-20s %s' % x for x in o.zeilen(s['settings'])]
-    z += ['  %-20s %s' % ('Changed in the menu', x) for x in [menue.text(s.get('menu_changes'))] if x]
+    z += ['  %-20s %s' % ('Changed in the game', x) for x in [menue.text(s.get('menu_changes'))] if x]
     if s['rendered'] and s['output']:
         z.append('  %-20s %s' % ('Picture', bericht.bild_text(s)))
     z += ['  %-20s %s' % x for x in schirme.saetze(s.get('screens'))]

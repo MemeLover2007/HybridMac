@@ -1,9 +1,9 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # SPDX-FileCopyrightText: 2026 bobaknabe (https://github.com/TheHandsomeShr3k). Additional terms: NOTICE
 """Der eingebaute Benchmark: auf jedem Mac derselbe Spielstand, dieselben Einstellungen und genau 4 Minuten, damit sich die Zahlen vergleichen lassen.
-Der Spielstand liegt in benchmark/save.zip und steht neben einer Mission. Welche Bilder zaehlen, steht in bericht.py, waehrend des Spiels zaehlt Ablauf
-mit und schliesst es danach. Der eigene Spielstand kommt dabei nicht vor, von den eigenen Einstellungen nur Version, Controller und auf M3 und M4 "M5
-shader speedups", und veraendert wird beides nicht."""
+Der Spielstand liegt in benchmark/save.zip und steht in der Naehe einer Mission. Welche Bilder zaehlen, steht in bericht.py, waehrend des Spiels zaehlt Ablauf
+mit und schliesst es danach. Der eigene Spielstand kommt dabei nicht vor, von den eigenen Einstellungen nur EIGEN, und veraendert wird beides nicht. Was jemand
+im Spiel unter F10 gewaehlt hat, gilt dort auch nicht (lauf.py). Stellt er waehrend des Benchmarks etwas um, steht es im Ergebnis."""
 import hashlib
 import io
 import os
@@ -21,14 +21,18 @@ ART = {'x': 'Series X', 's': 'Series S'}
 PROFIL = {'x': 'standard', 's': 'compact'}      # beide: 1280 x 720 auf 1080p, Sichtweite 70 %, Fussgaenger und Verkehr 50 %
 # Die Bildrate bleibt bei den 30, die das Spiel selbst verlangt, egal was sonst eingestellt ist: Nur so passen neue Ergebnisse zu den alten. Ebenso der Filter der Texturen, der
 # sonst auf jedem Chip ein anderer ist
-FEST = dict(prewarmed='on', display='gamemode', hud='apple', log='on', log_level='medium', frame_generation='off', anti_lag='off', hdr='off', texture_filter='game', frame_rate='30')
+# First person zeigt ein anderes Bild, und der Streifen mit den Tasten wird mitgezeichnet: Mit beidem waere es ein anderer Benchmark
+FEST = dict(prewarmed='on', display='gamemode', hud='apple', log='on', log_level='medium', frame_generation='off', frame_rate_shown='max', anti_lag='off', hdr='off', texture_filter='game',
+            frame_rate='30', first_person='off', input_guide='off')
 FREI = 'version', 'controller'                  # das waehlt jeder selbst, und es steht im Ergebnis
+# Das alles bleibt, wie es jemand eingestellt hat. Maus und Zeichen kosten nichts, und "M3/M4 Experimental Shader Speedup" steht im Ergebnis (anders)
+EIGEN = (*FREI, 'mouse', 'button_symbols', 'm5_shaders')
 RESERVE_S = 2
 # Drei Wochen nach dem Speichern faengt das Spiel mit diesem Spielstand woanders an. Kennt winmac.exe den Schalter fuer die Uhr, beginnt der Tag im Spiel immer
 # gleich, und der Spielstand laeuft nie ab. Sonst gilt er einen Tag weniger als drei Wochen
 TAGE, UHR = 20, 'WINMAC_CLOCK_START'
-SCHRITTE = ("Go on with the story in the game's start menu. The benchmark has its own save, yours is not touched.",
-            "Raul's mission is right next to you: go there and start it. Cutscenes can be skipped.",
+SCHRITTE = ("Go on with the story in the game's start menu. The benchmark has its own save, yours is not touched. Its texts may be in German.",
+            "Raul's mission begins near you, but maybe not in sight: look for it on the game's map, go there and start it. Cutscenes can be skipped.",
             'Play on, without a break in the menu. The %d minutes begin %d minute after the world is loaded. Then the game closes by itself.' % (
                 bericht.MESSEN_S//60, bericht.WEG_S//60))
 SENDEN = ('The result opens. Click “Share result…”: a message to HybridMac and the form of MetalWatch open in your browser, filled in. You send each one yourself.',
@@ -175,7 +179,7 @@ class Ablauf:
                 return
             self.da = b[i][1]
         sek, weg, m = (b[-1][1]-self.da)/1e9, bericht.WEG_S, bericht.MESSEN_S
-        for stufe, ab, satz in ((1, 0, "The world is loaded. Raul's mission is right next to you: start it. The benchmark begins in %d minute." % (weg//60)),
+        for stufe, ab, satz in ((1, 0, "The world is loaded. Look for Raul's mission on the game's map, go there and start it. The benchmark begins in %d minute." % (weg//60)),
                                 (2, weg, 'The benchmark is running, for %d minutes.' % (m//60)),
                                 (3, weg+m+RESERVE_S, 'The benchmark is done. The game closes by itself …')):
             if self.stufe < stufe and sek >= ab:

@@ -358,7 +358,8 @@ with Series X and Series S with Series S.
 
 1. Prepare the shaders with **Make native** on the tab **Shaders**. Otherwise the game builds them during the benchmark, and the result is too low.
 2. Click **Benchmark…** on the tab **Performance**, choose **Series X** or **Series S**, and click **Start benchmark**.
-3. Go on with the story in the game's start menu. Raul's mission is right next to you: go there and start it. Cutscenes can be skipped.
+3. Go on with the story in the game's start menu. The save may show German texts. Raul's mission begins near you, but maybe not in sight: look for it on
+   the game's map, go there and start it. Cutscenes can be skipped.
 4. Play on, without a break in the menu. The 4 minutes begin 1 minute after the world is loaded. Then the game closes by itself.
 5. The result opens. **Share result…** opens two pages in your browser, both filled in: a message to HybridMac, and the form of
    [MetalWatch VI](https://metalwatch-vi.github.io), which compares how fast such projects run on different Macs. You send each one yourself. At the end
@@ -366,9 +367,10 @@ with Series X and Series S with Series S.
    Everyone can read both. They hold numbers and settings, and nothing of the game.
    Later you find the result on the tab **Performance**, on the card **Session log**, in the list of logs. It is not deleted after 72 hours.
 
-The settings are always these: 1280 × 720 shown at 1920 × 1080 with FSR 4, ray tracing on, draw distance 70 %, pedestrians and traffic 50 %. What your
-Mac cannot do is left out, and the result says so. **Version** and **Controller** stay the way you chose them. Your own settings and your own save
-are not touched. There is no result if a menu or another window was in front of the game for long.
+The settings are always these: 1280 × 720 shown at 1920 × 1080 with FSR 4, ray tracing on, draw distance 70 %, pedestrians and traffic 50 %. **First
+person**, **Button guide**, **HDR**, **Anti-lag** and **Frame generation** are off, and nothing you chose in the F10 menu counts. What your Mac cannot do is
+left out, and the result says so. **Version**, **Controller**, **Mouse beside the controller**, **Button symbols** and **M3/M4 Experimental Shader Speedup**
+stay the way you chose them. Change nothing while it runs: the result names what you changed. Your own settings and your own save are not touched. There is no result if a menu or another window was in front of the game for long.
 
 The game itself asks for 30 frames per second and no more, and the benchmark keeps it that way, whatever you chose under **Frame rate**. So a Mac that
 shows 30.0 may be faster than that. `gpu_ms` in the result is a hint: the time the graphics chip needs for one frame, out of 33.3 ms. No more than a hint,

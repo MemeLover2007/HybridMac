@@ -987,7 +987,7 @@ class Benchmark(Basis):
         self.assertEqual(code, 0, zeilen)
         self.assertEqual(self.art(zeilen, 'end'), ['The game has ended.'])
         schritte = ' '.join(self.art(zeilen, 'step'))
-        for stueck in ('fresh copies of the Wine profile, the save of the benchmark', "Raul's mission is right next to you", 'running, for 4 minutes', 'is done. The game closes by itself'):
+        for stueck in ('fresh copies of the Wine profile, the save of the benchmark', "Look for Raul's mission on the game's map", 'running, for 4 minutes', 'is done. The game closes by itself'):
             self.assertIn(stueck, schritte)
         self.assertIn('Benchmark: 28.6 real frames per second on average, 28.6 in the median, over 4 minutes.', self.art(zeilen, 'note'))
         self.assertEqual((s['ended'], s['performance']['seconds'], s['benchmark_run']), ('benchmark finished', 240, dict(
@@ -1133,7 +1133,7 @@ class Benchmark(Basis):
         """Die Vorgabe steht hier noch einmal. Aenderte sonst jemand die beiden Profile, liessen sich neue Ergebnisse still nicht mehr mit den alten
         vergleichen."""
         fest = dict(output='1080p', inner='1280x720', fsr4='on', sharpness='game', texture_filter='game', raytracing='on', draw_distance=.7, pedestrians=.5, traffic=.5, prewarmed='on', log='on', log_level='medium',
-                    frame_rate='30', hdr='off', anti_lag='off')
+                    frame_rate='30', hdr='off', anti_lag='off', first_person='off', input_guide='off')
         rate = o.Option('frame_rate', 'Frame rate', 'picture', tuple(o.Wert(x, x) for x in ('30', '40', '60', 'max')), '', ())
         for art in 'xs':
             for x in ('30', '40', '60', 'max'):
@@ -1150,6 +1150,15 @@ class Benchmark(Basis):
             code, text = self.rufen('start', '--benchmark', 'x', *mehr)
             self.assertEqual(code, 1)
             self.assertIn('always uses its own settings', text)
+
+    def test_keine_eigene_wahl_veraendert_ihn(self):
+        """Was jemand auch eingestellt hat, der Benchmark faehrt gleich. Kommt eine Option dazu, faellt dieser Test durch, bis feststeht, ob sie ihn veraendern darf"""
+        werte = lambda x: [w.id for w in x.werte]+([x.regler.von, x.regler.bis] if x.regler else [])
+        for art in 'xs':
+            soll = benchmark.wunsch(art, o.STANDARD)
+            anders = {x.id for x in o.OPTIONEN for w in werte(x) if benchmark.wunsch(art, dict(o.STANDARD, **{x.id: w})) != soll}
+            self.assertEqual(anders, set(benchmark.EIGEN)-{'version'})      # das Original kann ihn nicht fahren, da nimmt er den Hybrid
+        self.assertEqual({n: soll[n] for n in ('first_person', 'input_guide', 'frame_rate_shown')}, dict(first_person='off', input_guide='off', frame_rate_shown='max'))
 
     def test_was_ein_mac_nicht_kann(self):
         klein = Lage(self.lage.orte, dict(geraet=dict(GERAET, chip='Apple M4', familie=1009, ram_gib=16), optionen={}))

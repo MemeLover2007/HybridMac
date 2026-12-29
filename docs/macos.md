@@ -327,6 +327,8 @@ A Metal 4 queue has one code, that of a timeout, for an order that hung, for one
 
 The same recovery covers GPU page faults (`gpuEvent-wine` reports with `MMU interrupt`, signature 675, as opposed to lockups with signature 579): in one run the queue was replaced 8 times in 1 min 44 s, each new queue ran work, and the picture kept updating. The warning names both causes.
 
+Behind an order that ended with a page fault the log says what lay at the address, one to three seconds later. Metal does not tell it, but macOS writes it into its report. It is a buffer that is there, so macOS had taken its memory away; or one that was let go, with the submission that came next, so something still used it; or no buffer of its own, and how far away the nearest one ahead of it ends. Pictures, heaps and structures for ray tracing have no address that Metal tells, so nothing more can be said about those (`tools/metal/bridge/fault-address.h`). Whether the address in the report and those of Metal are of the same kind, only a page fault on a real chip can show.
+
 ### Deferred UAV-to-SRV transitions
 
 On D3DMetal 4.0 beta 3, a test writing and then reading a 3D texture returned some zero texels when both command lists and the consumer's transition prelude were submitted in one native call. `WINMAC_GPU_SPLIT_UAV_SRV_PRELUDE=1` starts a separate native queue call at a deferred UAV-to-SRV prelude when earlier work is already in the batch. The calls use the same queue and share one final fence wait. Each native call still has a completion mark, so an incomplete earlier call reaches the queue recovery above. `WINMAC_GPU_TIMING=1` already submits each list separately and takes precedence.

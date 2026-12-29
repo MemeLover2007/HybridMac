@@ -212,7 +212,7 @@ a running game, removed afterwards), `Gelernt.noindex/` (shaders the game built 
 | `kern/f10.py` | keeps what you change in the game's F10 menu: in `auswahl.json` what the window has too, the rest in `f10.json` |
 | `kern/umstieg.py` | once per Mac: from the choice **Xbox** of an earlier version to **Controller**, the session log from off to on, and the sentences about it |
 | `kern/werkstatt.py` | asks the shader workshop how far it is, and whether the game waits for it |
-| `kern/popups.py` | the windows that open by themselves: which one, for which chip, and what is in it, also the question after a long session. What an update changed comes from `../update/changes.json` |
+| `kern/popups.py` | the windows that open by themselves: which one, for which chip, and what is in it, also the questions after a session with dropouts and after a long one. What an update changed comes from `../update/changes.json` |
 | `kern/quelle.py`, `kern/wechsel.py` | whether the window belongs to these files. A window from before an update is closed and the new one opened, as soon as nothing runs and nothing is open in it |
 | `kern/lauf.py`, `kern/wache.py`, `kern/haengt.py`, `kern/nachher.py` | start, guard, and the look at the graphics chip afterwards |
 | `kern/kopie.py`, `kern/staende.py`, `kern/einfuhr.py`, `kern/zaun.py` | copies, saves, saves from somewhere else, the fence around the game |

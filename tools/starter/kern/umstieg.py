@@ -71,8 +71,8 @@ def redstone_merker(orte):
 
 
 def redstone_kommt(lage, wunsch):
-    """Geht Redstone hier von selbst an, sobald es da ist? Nur bei 16:9: Anders hat noch niemand damit gespielt."""
-    return lage.fuer_redstone and o.normal(wunsch) and wunsch['frame_generation'] == 'off' and not lage.bilder_gewaehlt and not redstone_merker(lage.orte).exists()
+    """Geht Redstone hier von selbst an, sobald es da ist? Nur bei 16:9: Anders hat noch niemand damit gespielt. 16:9 ist es auch, wenn das Programm hier das gewaehlte Format nicht kann."""
+    return lage.fuer_redstone and (o.normal(wunsch) or bool(o.sperre('aspect', wunsch['aspect'], wunsch, lage))) and wunsch['frame_generation'] == 'off' and not lage.bilder_gewaehlt and not redstone_merker(lage.orte).exists()
 
 
 def gelesen(lage, wunsch, klar=()):

@@ -42,6 +42,9 @@ enum Keyboard {
     /// nil: The game never hears of this key.
     static func name(of code: UInt16, iso: Bool = isISO) -> String? { others[Int(code)] ?? lettered(iso: iso)[Int(code)] }
 
+    /// Shift and the like, whether it went down or up
+    static func name(ofHeld code: UInt16) -> String? { holding[Int(code)]?.name }
+
     /// The key that has just gone down, nil when it went up, or for fn. Of Caps Lock macOS only tells that it was switched.
     static func held(_ event: NSEvent) -> String? {
         if Int(event.keyCode) == kVK_CapsLock { return "CapsLock" }
@@ -54,6 +57,8 @@ enum Keyboard {
 enum Letters {
     private static let kept = Mutex("{}")
     @Sendable static func now() -> String { kept.withLock { $0 } }
+    /// The same to draw them
+    static var signs: [String: String] { (try? JSONDecoder().decode([String: String].self, from: Data(now().utf8))) ?? [:] }
 
     @MainActor static func look() {
         guard let source = TISCopyCurrentKeyboardLayoutInputSource()?.takeRetainedValue(), let raw = TISGetInputSourceProperty(source, kTISPropertyUnicodeKeyLayoutData) else { return }
@@ -106,6 +111,39 @@ struct KeyPlan {
                 defer { x += width }
                 return name == "Enter" && iso ? Key(id: name, x: x, y: Double(y), width: width, height: 2, notch: 0.25) : Key(id: name, x: x, y: Double(y), width: width)
             }
+        }
+    }
+}
+
+/// Which keys are down right now, as long as the keyboard is on the page. It only looks on: every key still does what it does.
+@MainActor @Observable
+final class KeyWatcher {
+    private(set) var down: Set<String> = []
+    @ObservationIgnored private var watch: Any?
+    @ObservationIgnored private var away: NSObjectProtocol?
+
+    func begin() {
+        guard watch == nil else { return }
+        watch = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .keyUp, .flagsChanged]) { [weak self] event in
+            MainActor.assumeIsolated { self?.hear(event) }
+            return event
+        }
+        away = NotificationCenter.default.addObserver(forName: NSApplication.didResignActiveNotification, object: nil, queue: .main) { [weak self] _ in MainActor.assumeIsolated { self?.down = [] } }
+    }
+
+    func end() {
+        if let watch { NSEvent.removeMonitor(watch) }
+        if let away { NotificationCenter.default.removeObserver(away) }
+        (watch, away, down) = (nil, nil, [])
+    }
+
+    func hear(_ event: NSEvent) {
+        switch event.type {
+        case .keyDown: if let name = Keyboard.name(of: event.keyCode) { down.insert(name) }
+        case .keyUp: if let name = Keyboard.name(of: event.keyCode) { down.remove(name) }
+        default:
+            guard let name = Keyboard.name(ofHeld: event.keyCode) else { return }
+            if Keyboard.held(event) == name, name != "CapsLock" { down.insert(name) } else { down.remove(name) }
         }
     }
 }

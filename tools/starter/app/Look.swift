@@ -494,7 +494,7 @@ enum Units {
         let radius: CGFloat = 12, side: CGFloat = 9, gap: CGFloat = 8, sign: CGFloat = 40, back: CGFloat = 24, backSign = Lettering.symbol(14, .black)
         let words = Lettering(13.5, .heavy), small = Lettering(11.5, .bold), tag = Lettering(10.5, .heavy), tagGap: CGFloat = 5, tagSide: CGFloat = 5, tagRadius: CGFloat = 6
         let place: CGFloat = 30, placeSide: CGFloat = 13, placeName = Lettering(13, .heavy)
-        let field: CGFloat = 500, fieldGap: CGFloat = 10, choice: CGFloat = 34, choiceSign: CGFloat = 26
+        let field: CGFloat = 500, fieldGap: CGFloat = 10, choice: CGFloat = 34, choiceSign: CGFloat = 26, keyField: CGFloat = 640, keyChoice: CGFloat = 28
         let dial: CGFloat = 80, knob: CGFloat = 14, dials: CGFloat = 16, title: CGFloat = 74, swatch: CGFloat = 27, swatches: CGFloat = 9
     }
 

@@ -282,6 +282,8 @@ def lage_zeigen(args):
     if args.popup in (popups.NEU, popups.ALT) or wechsel.erledigt(lage.orte) or wechsel.gewechselt(lage.orte) and update.verlassen(lage.orte):      # was "Go back" macht, sagte schon das Fenster davor
         wechsel.gelesen(lage.orte)
     verlor = tasten_stellen(lage, o.angepasst(wunsch, lage)[0], args.key, args.keys_reset)
+    if args.mouse_speed:
+        f10.maus(lage.orte, args.mouse_speed)
     z, wer = fenster.aufbauen(lage, wunsch, update.stand(lage.orte), update.wartet(lage.orte)), wechsel.steht_an(lage.orte)
     z['keys']['change']['told'] = verlor
     gleich = bool(wer) and not wechsel.dauert(lage.orte)
@@ -593,6 +595,7 @@ def parser(hilfe=False):
     q.add_argument('--button', metavar='ID')
     q.add_argument('--key', metavar='ACTION=KEY,KEY', action='append')
     q.add_argument('--keys-reset', metavar='ACTION', nargs='?', const='')
+    q.add_argument('--mouse-speed', metavar='SPEED')
     q.set_defaults(los=lage_zeigen)
     q = u.add_parser('renew')
     q.add_argument('pid', type=int)

@@ -36,6 +36,11 @@ struct ControlsPage: View {
                 if kind == .nintendo { LettersCard(controls: controls).column(1, ofThree: 2) }
                 if kind.hasPaddles { PaddlesCard(kind: kind, controls: controls).column(1, ofThree: 2) }
             }
+            if controls.shown == .keys, status.keys?.change != nil {
+                KeysCard(controls: controls).column(0, ofThree: 0)
+                if let mouse = status.keys?.mouse { MouseCard(mouse: mouse).column(1, ofThree: 1) }
+            }
+            PlayCard(options: status.options(on: "controls"), fixed: status.fixed, brief: false).disabled(starter.busy).columns(0...1, ofThree: controls.shown == .keys ? 2...2 : 0...1)
         }
     }
 }

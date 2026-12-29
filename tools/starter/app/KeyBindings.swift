@@ -78,6 +78,27 @@ final class KeyEditor: Identifiable {
         set([row.id: row.keys.enumerated().filter { $0.offset != place.slot }.map(\.element.id)])
     }
 
+    /// This key does that from now on. What it did before gets the key the action had, as far as that is free there.
+    func give(_ key: String, to action: String) {
+        guard !working, let row = row(action), !row.keys.contains(where: { $0.id == key }) else { return }
+        func place(_ action: String) -> Substring { action.prefix { $0 != "." } }
+        func meet(_ one: String, _ other: String) -> Bool { place(one) == place(other) || place(one) == "both" || place(other) == "both" }
+        let slot = row.keys.firstIndex { !$0.stays }, free = slot.map { row.keys[$0].id }, losers = rows.filter { $0.id != action && meet($0.id, action) && $0.keys.contains { $0.id == key } }
+        var new = row.keys.map(\.id), all: [String: [String]] = [:]
+        if let slot { new[slot] = key } else { new.append(key) }
+        all[action] = new
+        for loser in losers {
+            guard let free, !rows.contains(where: { other in other.id != action && other.id != loser.id && meet(other.id, loser.id) && other.keys.contains { $0.id == free } }) else { continue }
+            all[loser.id] = loser.keys.map { $0.id == key ? free : $0.id }.reduce(into: []) { if !$0.contains($1) { $0.append($1) } }
+        }
+        set(all)
+    }
+
+    func take(_ key: String, from action: String) { if let slot = row(action)?.keys.firstIndex(where: { $0.id == key }) { remove(Place(action: action, slot: slot)) } }
+
+    /// What was said about the last change is over.
+    func quiet() { if waiting == nil { said = .nothing } }
+
     private func set(_ keys: [String: [String]], undoing: [String: [String]]? = nil) {
         ask(keys.sorted { $0.key < $1.key }.flatMap { ["--key", "\($0.key)=\($0.value.joined(separator: ","))"] }, undoing: undoing)
     }

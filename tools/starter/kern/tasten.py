@@ -15,6 +15,8 @@ import json
 import os
 from typing import NamedTuple
 
+from . import f10
+
 SCHALTER, FUERS_SPIEL = 'WINMAC_KEY_BINDINGS', 'tasten.txt'
 BUCHSTABEN = 'WINMAC_HYBRID_LETTERS'        # {Ort: was auf dieser Tastatur dort steht}, als JSON
 MEISTENS = 3                # so viele Tasten hat eine Handlung hoechstens
@@ -71,6 +73,15 @@ HANDLUNGEN = {
     'both.camdown': Handlung('Camera down', ('K',)),
     'both.driving': Handlung('Driving keys on or off by hand', ('G', 'F5'), 'Driving keys'),
 }
+# Welchen Knopf des Spiels eine Handlung drueckt, im Schema Default und, wo es anders ist, in Classic (gameinput.rs, pc_buttons). Das Fenster sagt damit, was eine Taste auf dem
+# Fahrrad oder im Wasser tut: dasselbe wie dieser Knopf dort
+KNOPF = {
+    **dict.fromkeys(('foot.forward', 'foot.back', 'foot.left', 'foot.right', 'foot.slow', 'car.left', 'car.right', 'car.slow'), 'LeftStick'),
+    **dict.fromkeys(('both.camleft', 'both.camright', 'both.camup', 'both.camdown'), 'RightStick'),
+    'foot.run': ('LS', 'A'), 'foot.jump': ('A', 'X'), 'foot.crouch': ('B', 'LS'), 'foot.hit': ('X', 'B'), 'car.lights': ('B', 'X'), 'car.hit': ('X', 'B'),
+    'foot.use': 'Y', 'foot.shoot': 'RT', 'foot.aim': 'LT', 'foot.cover': 'RB', 'foot.wheel': 'LB', 'foot.behind': 'RS', 'car.gas': 'RT', 'car.brake': 'LT', 'car.handbrake': 'A', 'car.horn': 'LS',
+    'car.out': 'Y', 'car.shoot': 'RB', 'car.wheel': 'LB', 'car.behind': 'RS', 'both.phone': 'Up', 'both.down': 'Down', 'both.dleft': 'Left', 'both.dright': 'Right', 'both.confirm': 'A',
+    'both.cancel': 'B', 'both.map': 'View', 'both.pause': 'Menu', 'both.driving': ''}
 GRUPPEN = {'foot': 'On foot', 'car': 'In a car', 'both': 'Menus, phone and camera'}
 # Diese drei behalten ihre Handlung immer. Sonst kaeme niemand mehr ins Pausemenue, oder darin nicht weiter
 BLEIBT = {'both.pause': 'Escape', 'both.confirm': 'Enter', 'both.cancel': 'Backspace'}
@@ -304,10 +315,11 @@ def aendern(orte, stand, unlesbar, grund):
     """Das Blatt "Change keys". `blocked`: warum es hier gerade nicht geht. `stays`: Diese Taste behaelt ihre Handlung. `refused`: was nichts anderes tun kann, und warum.
     `told`: welche andere Handlung gerade eine Taste verlor (starter.py)."""
     taste = lambda a, t: dict(id=t, name=heisst(t), spoken=GESPROCHEN.get(heisst(t), heisst(t)), stays=t == BLEIBT.get(a))
-    run = laufendes(orte)
+    run, klassisch = laufendes(orte), f10.gewaehlt(orte, 'control_scheme') == 'classic'
+    knopf = lambda a: KNOPF[a] if isinstance(KNOPF[a], str) else KNOPF[a][klassisch]
     return dict(blocked=grund, own=len(eigene(stand)), most=MEISTENS, told='', refused=FEST,
                 note=UNLESBAR if unlesbar else ERST_DANN if run and not (run/FUERS_SPIEL).is_file() else SOFORT,
-                groups=[dict(id=b, title=titel, rows=[dict(id=a, text=text_von(a), short=kurztext(a), hold=HALTEN in HANDLUNGEN[a].text, keys=[taste(a, t) for t in stand[a]], changed=stand[a] != ab_werk(a))
+                groups=[dict(id=b, title=titel, rows=[dict(id=a, text=text_von(a), short=kurztext(a), hold=HALTEN in HANDLUNGEN[a].text, keys=[taste(a, t) for t in stand[a]], changed=stand[a] != ab_werk(a), button=knopf(a))
                                                       for a in HANDLUNGEN if bereich(a) == b]) for b, titel in GRUPPEN.items()])
 
 
@@ -315,7 +327,7 @@ def anzeige(orte, grund=''):
     """`grund`: warum es keine eigenen Tasten gibt (gesperrt)"""
     stand, unlesbar = lesen(orte)
     gilt = werk() if grund else stand
-    return dict(shown=gezeigt(orte).exists(), hints=HINWEISE, note=FUSSNOTE, change=aendern(orte, stand, unlesbar, grund),
+    return dict(shown=gezeigt(orte).exists(), hints=HINWEISE, note=FUSSNOTE, mouse=dict(speed=f10.gewaehlt(orte, 'mouse_speed') or '1x', speeds=list(f10.TEMPO)), change=aendern(orte, stand, unlesbar, grund),
                 groups=[dict(title=titel, rows=[aus_der_tafel(gilt, *z, a) for z, a in zip(zeilen, ZEILEN[titel])]) for titel, zeilen in TAFEL.items()])
 
 

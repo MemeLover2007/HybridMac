@@ -74,7 +74,8 @@ struct Status: Decodable, Sendable {
         struct Change: Decodable, Sendable {
             /// `stays`: this one never leaves its action.
             struct Key: Decodable, Sendable, Hashable { let id, name, spoken: String; let stays: Bool }
-            struct Row: Decodable, Sendable, Identifiable { let id, text, short: String; let hold: Bool; let keys: [Key]; let changed: Bool }
+            /// `button`: the button of the game it presses, or "LeftStick"
+            struct Row: Decodable, Sendable, Identifiable { let id, text, short: String; let hold: Bool; let keys: [Key]; let changed: Bool; var button: String? }
             struct Group: Decodable, Sendable, Identifiable { let id, title: String; let rows: [Row] }
             let blocked, note, told: String         // why it is not possible here, when a change counts, and which other action has just lost a key
             let own, most: Int
@@ -82,6 +83,8 @@ struct Status: Decodable, Sendable {
             let groups: [Group]
         }
         var change: Change?
+        struct Mouse: Decodable, Sendable { let speed: String; let speeds: [String] }
+        var mouse: Mouse?
     }
     struct Updates: Decodable, Sendable {
         let commit, date, base, version, previous: String

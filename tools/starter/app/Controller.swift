@@ -78,12 +78,14 @@ final class Controls {
     enum Reach: String { case both, foot, car }
 
     var picked: Shown?                      // somebody wants to see this one. nil: the one that is connected
-    var situation = "foot" { didSet { choosing = nil } }
+    var situation = "foot" { didSet { (choosing, key) = (nil, nil) } }
     var choosing: PadSpot? { didSet { if choosing == nil { reach = .both }; listen() } }
     var reach = Reach.both
     private(set) var waiting: [String: String] = [:]        // set here, and the core does not know it yet
     var calibration: Calibration?
-    @ObservationIgnored private unowned let starter: Starter
+    var key: String? { didSet { if key != nil { keys.quiet() } } }      // whose field is open
+    @ObservationIgnored private(set) lazy var keys = KeyEditor(starter)
+    @ObservationIgnored unowned let starter: Starter
     @ObservationIgnored private var saving: Task<Void, Never>?
     @ObservationIgnored private var lastLight: [PadKind: String] = [:]
 

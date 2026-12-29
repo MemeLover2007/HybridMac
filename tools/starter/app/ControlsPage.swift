@@ -16,12 +16,12 @@ struct ControlsCard: View {
             HStack(spacing: Look.Card.gap) {
                 Caption(connection).lineLimit(2).frame(maxWidth: .infinity, alignment: .leading)
                 Segments(title: "What is shown", values: devices, selected: id(controls.shown), marked: Set(controls.hub.pads.map(\.kind.rawValue))) { new in
-                    controls.choosing = nil
+                    (controls.choosing, controls.key) = (nil, nil)
                     controls.stopCalibrating()
                     controls.picked = PadKind(rawValue: new).map { .pad($0) } ?? .keys
                 }
                 .fixedSize()
-                Button("Undo all", action: undoAll).disabled(!changed || controls.isLocked).fixedSize().frame(maxWidth: .infinity, alignment: .trailing)
+                Button("Undo all", action: undoAll).disabled(!changed).fixedSize().frame(maxWidth: .infinity, alignment: .trailing)
             }
             if let status = controls.status {
                 HStack(spacing: Look.Card.gap) {
@@ -40,14 +40,19 @@ struct ControlsCard: View {
                 }
             }
             Color.clear.frame(height: 0).onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
-            if width > 0, case .pad(let kind) = controls.shown, controls.status != nil { PadBoard(kind: kind, controls: controls, width: width) }
-            if let note = controls.status.map({ $0.blocked.isEmpty ? $0.note : $0.blocked }), !note.isEmpty { Caption(note) }
+            if width > 0 {
+                switch controls.shown {
+                case .pad(let kind): if controls.status != nil { PadBoard(kind: kind, controls: controls, width: width) }
+                case .keys: KeysBoard(controls: controls, width: width)
+                }
+            }
+            if controls.shown != .keys, let note = controls.status.map({ $0.blocked.isEmpty ? $0.note : $0.blocked }), !note.isEmpty { Caption(note) }
         }
         .padding(low ? m.insideLow : m.inside).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .modifier(Cardboard())
         .onAppear { listen() }
         .onDisappear {
-            controls.choosing = nil
+            (controls.choosing, controls.key) = (nil, nil)
             controls.stopCalibrating()
             controls.hub.listen(to: nil)
         }
@@ -65,14 +70,14 @@ struct ControlsCard: View {
     }
 
     private var connection: String {
-        guard case .pad(let kind) = controls.shown else { return "" }
+        guard case .pad(let kind) = controls.shown else { return "As the keyboard of a MacBook" }
         guard let pad = controls.hub.pad(kind) else { return "Not connected" }
         return ["Connected", pad.battery.map { "battery \($0) %" + (pad.charging ? ", charging" : "") }].compactMap(\.self).joined(separator: " · ")
     }
 
-    private var changed: Bool { if case .pad(let kind) = controls.shown { (controls.settings(kind)?.changed ?? 0) > 0 } else { false } }
+    private var changed: Bool { if case .pad(let kind) = controls.shown { (controls.settings(kind)?.changed ?? 0) > 0 && !controls.isLocked } else { (starter.keyChange?.own ?? 0) > 0 && starter.keyChange?.blocked == "" } }
 
-    private func undoAll() { if case .pad(let kind) = controls.shown { controls.resetAll(kind) } }
+    private func undoAll() { if case .pad(let kind) = controls.shown { controls.resetAll(kind) } else { controls.keys.reset() } }
 
     private struct Place: ButtonStyle {
         let chosen: Bool

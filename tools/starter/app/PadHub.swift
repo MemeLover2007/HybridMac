@@ -29,7 +29,7 @@ final class PadHub {
     @ObservationIgnored var pressed: ((PadSpot) -> Void)?       // for whoever waits for a button
     @ObservationIgnored var moved: ((PadReading) -> Void)?      // and for whoever looks at the sticks
 
-    private let drawn: Bool
+    let drawn: Bool
 
     init() { drawn = false }
     /// For pictures (pruefen/Picture.swift) and tests: nothing is connected, and nothing listens

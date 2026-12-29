@@ -24,9 +24,9 @@ IM_FENSTER = {'frame_generation': ('frame_generation', {'off': 'off', 'metalfx':
 # Name in settings.ini: (Abschnitt, wie es unter F10 heisst, Option im Fenster, der es vorgeht, was ohnehin gilt: Das zu waehlen ist wie "default")
 ALLEIN = {'upscaler': ('picture', 'Upscaler', 'fsr4', 'temporal'), 'present_filter': ('picture', 'Window scaling', '', 'metalfx'),
           'frame_counter': ('picture', 'Frame-rate counter', 'hud', 'off'), 'hdr_look': ('picture', 'HDR: dark tones, colours', '', 'like SDR'),
-          'mouse_speed': ('controls', 'Mouse look speed', '', '1x'), 'mouse_updown': ('controls', 'Up and down', '', '1x'), 'mouse_aim': ('controls', 'While aiming', '', '1x'),
-          'control_scheme': ('controls', 'Control scheme in the game', '', '')}
-WERT = re.compile(r'[\w.+-][\w .+%-]{0,31}')
+          'mouse_speed': ('controls', 'Mouse look speed', '', '1x'), 'control_scheme': ('controls', 'Control scheme in the game', '', '')}
+TEMPO = ('0.5x', '0.75x', '1x', '1.25x', '1.5x', '2x', '3x')        # von mouse_speed, wie unter F10 (options.rs)
+WERT = re.compile(r'[\w.+-][\w .+-]{0,31}')
 
 
 def datei(orte):
@@ -68,6 +68,20 @@ def _gilt(orte):
     """{Name: Wert}, womit der naechste Start beginnt. Bei einem aelteren Programm (nach einem Update mit "Later") bleibt ein anderer Hochrechner so lange liegen: orte.py, hochrechner_bleibt"""
     zeilen = _gemerkt(orte)[0]
     return {n: w for n, w in zeilen.items() if n != 'upscaler'} if ohne_fsr4(zeilen) and not orte.hybrid.hochrechner_bleibt else zeilen
+
+
+def gewaehlt(orte, name):
+    """Womit der naechste Start beginnt, '' = mit der Vorgabe"""
+    return _gilt(orte).get(name, '')
+
+
+def maus(orte, tempo):
+    """Im Fenster gewaehlt. Ein Spiel, das gerade laeuft, behaelt seines, und hebt danach nur auf, was dort jemand umgestellt hat (aufheben)"""
+    if tempo not in TEMPO:
+        raise ValueError('The mouse speed is %s, not "%s".' % (', '.join(TEMPO), tempo))
+    zeilen, neben = _gemerkt(orte)
+    zeilen.pop('mouse_speed', None)
+    _merken(orte, dict(zeilen, **({'mouse_speed': tempo} if tempo != ALLEIN['mouse_speed'][3] else {})), neben)
 
 
 def _merken(orte, zeilen, neben):

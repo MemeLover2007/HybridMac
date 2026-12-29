@@ -703,6 +703,8 @@ struct Presenting {
     cpu_ns: u64,
     since: Option<Instant>,
     size: (u64, u64),
+    /// What the last frame showed, by its draws.
+    shows: crate::frame::Shows,
     /// The frame before's present, the longest frame and the frames longer
     /// than [`hitch_ms`] since the last report, and what the pipelines made
     /// and the wraps counted at the frame before (for a long frame's line).
@@ -1045,9 +1047,10 @@ impl Metal {
         rt::tick();
         // `WINMAC_HEAP_PROFILE`: its lines, every ten seconds.
         crate::heapprof::tick();
+        let shows = p.shows.frame(crate::queue::last_presented().1);
         let mut args = PresentArgs {
             frame,
-            refit: u64::from(!event_refit() && frame % REFIT == 0) | marks << 8,
+            refit: crate::frame::refit_word(!event_refit() && frame % REFIT == 0, shows, marks),
             texture,
             overlay,
             pipes_left: crate::pipeline::making(),

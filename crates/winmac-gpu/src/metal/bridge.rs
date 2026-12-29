@@ -384,7 +384,7 @@ pub(crate) struct LayerArgs {
 #[derive(Default)]
 pub(crate) struct PresentArgs {
     pub(crate) frame: u64,
-    /// The lowest bit; from bit 8 on which planes hold PQ codes (`crate::hdr`).
+    /// The lowest bit; then what the picture shows, and from bit 8 on which planes hold PQ codes (`crate::frame::refit_word`).
     pub(crate) refit: u64,
     /// A texture handle to show, or 0 for the placeholder clear.
     pub(crate) texture: u64,

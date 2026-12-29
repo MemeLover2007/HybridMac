@@ -7,18 +7,22 @@ trap 'rm -f "$tmp/check.m" "$tmp/check" "$tmp/said" "$tmp/want"; rmdir "$tmp"' E
 
 {
     printf '%s\n' '#import <Metal/Metal.h>' '#import <QuartzCore/QuartzCore.h>' '#include <assert.h>' '#include <math.h>' '#include <stdatomic.h>' \
-        'static CAMetalLayer *layer;' 'static int fits;' 'static CGSize fit_layer(void) { fits++; return CGSizeZero; }'
+        'typedef uint64_t u64;' 'static CAMetalLayer *layer;' 'static int fits;' 'static CGSize fit_layer(void) { fits++; return CGSizeZero; }'
     # The Objective-C source is embedded in the bridge's build script.
     sed -n '/^static _Atomic int picture_world;$/p; /^static _Atomic uint32_t picture_has;$/,/^}/p
         /^static int m4_present_direct_16_9_on(void)$/,/^}/p; /^static BOOL picture_fit_enabled(void)$/,/^}/p
         /^static MTLViewport picture_viewport(/,/^}/p; /^static const struct { const char \*name; int across, down; } shape_forms/,/^}/p
-        /^static uint32_t picture_form_of(/,/^}/p; /^static void picture_follow(/,/^}/p' "$root/tools/macos/metal-bridge.sh"
+        /^static uint32_t picture_form_of(/,/^}/p; /^enum { SHOWS_WORLD = /p; /^static void picture_follow(/,/^}/p' "$root/tools/macos/metal-bridge.sh"
     sed -n '/^static int cloud_shape(/,/^}/p' "$root/tools/metal/bridge/cloud-motion.h"
     # What fit_layer_main() does to the size of a window's picture, without the window.
     printf '%s\n' 'static CGSize drawable(CGSize pixels)' '{' '    const int forced_w = 0;'
     sed -n '/^    if (forced_w == 0 && m4_present_direct_16_9_on()/,/^    }$/p' "$root/tools/macos/metal-bridge.sh"
     printf '%s\n' '    return pixels;' '}'
     cat <<'OBJC'
+// What winmac.exe says the picture shows (present_args.refit).
+static u64 shows;
+static void follow(id<MTLTexture> plane, id<MTLTexture> interface) { picture_follow(plane, interface, shows); }
+
 static void check(NSUInteger width, NSUInteger height, BOOL fit, MTLViewport expected)
 {
     MTLViewport actual = picture_viewport(width, height, fit);
@@ -111,7 +115,7 @@ int main(int argc, char **argv)
     all_as_before();
     if (!asked) {                                       // no picture brings another shape without the switch, whether of the world or not
         atomic_store(&picture_world, 1);
-        for (int i = 0; i < 6; i++) { picture_follow(sized(outputs[i][0], outputs[i][1]), sized(3840, 2400)); assert(picture_has == 0); }
+        for (int i = 0; i < 6; i++) { follow(sized(outputs[i][0], outputs[i][1]), sized(3840, 2400)); assert(picture_has == 0); }
         assert(fits == 0);
         all_as_before();
         clouds_fit();
@@ -119,20 +123,20 @@ int main(int argc, char **argv)
     if (asked) {
         // The logo and the loading pictures come first. The title stretches them over a picture of any shape, so in 16:9 they are right: with bars, and the
         // window's own size as without the switch.
-        for (int i = 0; i < 6; i++) { picture_follow(sized(outputs[i][0], outputs[i][1]), sized(3840, 2400)); assert(picture_has == 0 && fits == 0); }
+        for (int i = 0; i < 6; i++) { follow(sized(outputs[i][0], outputs[i][1]), sized(3840, 2400)); assert(picture_has == 0 && fits == 0); }
         all_as_before();
         check(1920, 1200, YES, (MTLViewport){0, 60, 1920, 1080, 0, 1});
         check(3440, 1440, YES, (MTLViewport){440, 0, 2560, 1440, 0, 1});
         atomic_store(&picture_world, 1);
         // The switch alone changes nothing: no picture, and one of the title's own shape.
-        picture_follow(nil, nil);
-        picture_follow(sized(3840, 2160), nil);
+        follow(nil, nil);
+        follow(sized(3840, 2160), nil);
         all_as_before();
         assert(picture_has == 0 && fits == 0);
     }
     if (asked == 1) {
         id<MTLTexture> const plane = sized(1920, 1200), interface = sized(3840, 2400);
-        for (int i = 0; i < 3; i++) picture_follow(plane, interface);
+        for (int i = 0; i < 3; i++) follow(plane, interface);
         assert(picture_form().across == 8 && picture_form().down == 5 && fits == 1);
         check(1920, 1200, YES, (MTLViewport){0, 0, 1920, 1200, 0, 1});
         check(3840, 2400, YES, (MTLViewport){0, 0, 3840, 2400, 0, 1});
@@ -146,19 +150,19 @@ int main(int argc, char **argv)
             check_drawable(3840, 2160, 3456, 2160);
         }
         // The other two sizes are the same shape, so nothing is fitted anew.
-        picture_follow(sized(2560, 1600), interface);
-        picture_follow(sized(3456, 2160), interface);
+        follow(sized(2560, 1600), interface);
+        follow(sized(3456, 2160), interface);
         assert(picture_form().across == 8 && picture_form().down == 5 && fits == 1);
         // A picture of the shape that was not asked for is shown as without the switch, and so is one of 16:9 again.
-        picture_follow(sized(3440, 1440), interface);
+        follow(sized(3440, 1440), interface);
         assert(picture_has == 0 && fits == 2);
-        picture_follow(sized(1920, 1080), interface);
+        follow(sized(1920, 1080), interface);
         assert(picture_has == 0 && fits == 2);
         all_as_before();
     }
     if (asked == 2) {
         // Each of the three is shown in its own form: they are 64:27, 43:18 and 12:5.
-        picture_follow(sized(3440, 1440), sized(5160, 2160));
+        follow(sized(3440, 1440), sized(5160, 2160));
         assert(picture_form().across == 43 && picture_form().down == 18 && fits == 1);
         check(3440, 1440, YES, (MTLViewport){0, 0, 3440, 1440, 0, 1});
         check(3024, 1898, YES, (MTLViewport){0, 316, 3024, 1265, 0, 1});   // on a MacBook with bars above and below
@@ -169,16 +173,16 @@ int main(int argc, char **argv)
             check_drawable(3024, 1898, 3024, 1264);
             check_drawable(5120, 1440, 3440, 1440);
         }
-        picture_follow(sized(2560, 1080), sized(5120, 2160));
+        follow(sized(2560, 1080), sized(5120, 2160));
         assert(picture_form().across == 64 && picture_form().down == 27 && fits == 2);
         check(2560, 1080, YES, (MTLViewport){0, 0, 2560, 1080, 0, 1});
         check(5120, 2160, YES, (MTLViewport){0, 0, 5120, 2160, 0, 1});
         check(3440, 1440, YES, (MTLViewport){13, 0, 3413, 1440, 0, 1});
-        picture_follow(sized(3840, 1600), sized(5184, 2160));
+        follow(sized(3840, 1600), sized(5184, 2160));
         assert(picture_form().across == 12 && picture_form().down == 5 && fits == 3);
         check(3840, 1600, YES, (MTLViewport){0, 0, 3840, 1600, 0, 1});
         check(5120, 2160, YES, (MTLViewport){0, 13, 5120, 2133, 0, 1});
-        picture_follow(sized(1920, 1200), sized(3840, 2400));
+        follow(sized(1920, 1200), sized(3840, 2400));
         assert(picture_has == 0 && fits == 4);
         all_as_before();
     }
@@ -187,12 +191,24 @@ int main(int argc, char **argv)
         const NSUInteger *const of = outputs[3 * asked - 3];
         id<MTLTexture> const plane = sized(of[0], of[1]), interface = sized(3840, 2400);
         atomic_store(&picture_world, 0);
-        picture_follow(plane, interface);
+        follow(plane, interface);
         const int before = fits;
         assert(picture_has == 0);
         atomic_store(&picture_world, 1);
-        for (int i = 0; i < 2; i++) picture_follow(plane, interface);
+        for (int i = 0; i < 2; i++) follow(plane, interface);
         assert(picture_has && picture_has == picture_form_of(of[0], of[1]) && fits == before + 1);
+        // And should nothing ever be scaled up, as much drawn as only the world has does the same, once and for good.
+        atomic_store(&picture_world, 0);
+        follow(plane, interface);
+        shows = 1 | 3 << 8;                             // the other parts of that word say nothing of it
+        follow(plane, interface);
+        assert(picture_has == 0 && fits == before + 2);
+        shows |= SHOWS_WORLD;
+        follow(plane, interface);
+        assert(picture_has == picture_form_of(of[0], of[1]) && fits == before + 3);
+        shows = 0;
+        for (int i = 0; i < 2; i++) follow(plane, interface);
+        assert(picture_has == picture_form_of(of[0], of[1]) && fits == before + 3);
     }
     // Wherever a picture of any shape is shown, it is whole, in its own proportions to a line, in the middle, and touches two edges.
     for (int i = 0; i < 6; i++) {
@@ -241,8 +257,10 @@ for shape in 16x10 21x9; do
         said 3840x2160 0x0 16:9 >> "$tmp/want"
         case $shape in
             16x10) said 1920x1200 3840x2400 8:5 2560x1600 3840x2400 8:5 3456x2160 3840x2400 8:5 3440x1440 3840x2400 16:9 1920x1080 3840x2400 16:9 \
+                1920x1200 3840x2400 '16:9 until the world comes' 1920x1200 3840x2400 8:5 \
                 1920x1200 3840x2400 '16:9 until the world comes' 1920x1200 3840x2400 8:5 ;;
             21x9) said 3440x1440 5160x2160 43:18 2560x1080 5120x2160 64:27 3840x1600 5184x2160 12:5 1920x1200 3840x2400 16:9 \
+                2560x1080 3840x2400 '16:9 until the world comes' 2560x1080 3840x2400 64:27 \
                 2560x1080 3840x2400 '16:9 until the world comes' 2560x1080 3840x2400 64:27 ;;
         esac >> "$tmp/want"
         cmp "$tmp/want" "$tmp/said"

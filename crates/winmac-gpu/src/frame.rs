@@ -206,6 +206,29 @@ impl World {
 
 static WORLD: Mutex<World> = Mutex::new(World { there: false, against: 0 });
 
+/// What a picture shows, told from its draws: bits of `PresentArgs.refit` ([`refit_word`]). The bridge goes by them where the
+/// title draws in another shape than 16:9 (`winmac_loader::shape`; `picture_follow` in tools/macos/metal-bridge.sh).
+#[derive(Debug, Default)]
+pub(crate) struct Shows {
+    world: World,
+}
+
+impl Shows {
+    /// The world, for [`WORLD_AFTER`] pictures in a row.
+    pub(crate) const WORLD: u64 = 1 << 1;
+
+    /// The next picture, by its `draws`.
+    pub(crate) fn frame(&mut self, draws: u64) -> u64 {
+        if self.world.frame(draws) { Self::WORLD } else { 0 }
+    }
+}
+
+/// `PresentArgs.refit`: whether the bridge is to look at the window's size again, what the picture `shows` ([`Shows`]) and which
+/// of its planes hold PQ codes (`marks`, `crate::hdr`).
+pub(crate) fn refit_word(look: bool, shows: u64, marks: u64) -> u64 {
+    u64::from(look) | shows | marks << 8
+}
+
 /// A frame with this many draws was presented: the clock's rate for the next ones (`WINMAC_FRAME_HZ`,
 /// `WINMAC_FRAME_HZ_SHOWN`).
 /// `ready`: what is counted in frames after the start is over (`metal::memory`, the sweep of unused
@@ -542,6 +565,37 @@ mod tests {
         assert!(!frames(6, 1), "a menu again");
         assert!(!frames(WORLD_DRAWS - 1, 500));
         assert!(frames(WORLD_DRAWS, WORLD_AFTER));
+    }
+
+    #[test]
+    fn the_bridge_hears_with_every_picture_what_it_shows() {
+        let mut shows = Shows::default();
+        let mut pictures = |draws: u64, n: u32| (0..n).map(|_| shows.frame(draws)).last().unwrap();
+        // The start, the title's menu and its map, then the world, whether anything of it is scaled up or not.
+        for draws in [0, 4, 11, 86, 870] {
+            assert_eq!(pictures(draws, 500), 0, "{draws}");
+        }
+        assert_eq!(pictures(2_700, WORLD_AFTER - 1), 0);
+        assert_eq!(pictures(2_700, 1), Shows::WORLD);
+        assert_eq!(pictures(86, GONE_AFTER), 0);
+
+        // Each has its own bits of the word, and the bridge has the same.
+        for (look, marks) in [(false, 0), (true, 0), (false, 3), (true, 2)] {
+            let word = refit_word(look, Shows::WORLD, marks);
+            assert_eq!((word & 1, word & 0xfe, word >> 8), (u64::from(look), Shows::WORLD, marks));
+        }
+        let (present, bridge) = (include_str!("metal/mod.rs"), include_str!("../../../tools/macos/metal-bridge.sh"));
+        let places = [
+            (present, "let shows = p.shows.frame(crate::queue::last_presented().1);"),
+            (present, "refit: crate::frame::refit_word(!event_refit() && frame % REFIT == 0, shows, marks),"),
+            (bridge, "enum { SHOWS_WORLD = 1 << 1 };"),
+            (bridge, "if ((a->refit & 1) && !event_refit_on()) fit_layer();"),
+            (bridge, "if (shape_asked()) picture_follow(a->texture ? OBJ(a->texture) : nil, a->overlay ? OBJ(a->overlay) : nil, a->refit);"),
+            (bridge, "hdr_layer_for(a->refit >> 8);"),
+        ];
+        for (source, place) in places {
+            assert_eq!(source.matches(place).count(), 1, "{place}");
+        }
     }
 
     #[test]

@@ -3694,8 +3694,9 @@ static CGFloat window_scale(void)
 }
 
 static BOOL picture_fit_enabled(void);
-// Whether a picture of the world has come yet: one that was scaled up. What the title shows before that, its maker's logo and the pictures while it loads, is
-// made for 16:9, and it stretches it over all of its picture. So until then a picture of another shape is shown in 16:9, with bars, and that is right again.
+// Whether a picture of the world has come yet: one that was scaled up, or many in a row with as much in them as only the world has (SHOWS_WORLD). What the
+// title shows before that, its maker's logo and the pictures while it loads, is made for 16:9, and it stretches it over all of its picture. So until then a
+// picture of another shape is shown in 16:9, with bars, and that is right again.
 static _Atomic int picture_world;
 // The picture is shown in 16:9, the shape of all the title's own sizes. In another one (WINMAC_TRIAL_SHAPE=16x10 or 21x9, off unless set; winmac-loader's
 // shape.rs) it is shown as wide and high as the title's picture is, for as long as that has the shape asked for. That goes by the picture and not by the
@@ -7016,13 +7017,18 @@ static uint32_t picture_form_of(NSUInteger w, NSUInteger h)
     return (uint32_t)(w / a) << 16 | (uint32_t)(h / a);
 }
 
+// What winmac.exe says a picture shows, by how much the title drew for it (present_args.refit; Shows in winmac-gpu's frame.rs).
+enum { SHOWS_WORLD = 1 << 1 };
+
 // Where a shape was asked for, for every picture before it gets its place on the screen: picture_has by its size once the world is there, and a line when
 // that or the interface's size changes.
-static void picture_follow(id<MTLTexture> plane, id<MTLTexture> overlay)
+static void picture_follow(id<MTLTexture> plane, id<MTLTexture> overlay, u64 shows)
 {
     if (!plane) return;
     static NSUInteger seen[5];
     static int said;
+    // The second sign of the world: should nothing here ever scale a picture up, it would stay in 16:9 for good, flat or narrow.
+    if (shows & SHOWS_WORLD) atomic_store_explicit(&picture_world, 1, memory_order_relaxed);
     const int world = atomic_load_explicit(&picture_world, memory_order_relaxed);
     const NSUInteger now[5] = { plane.width, plane.height, overlay.width, overlay.height, world };
     if (memcmp(seen, now, sizeof now) == 0) return;
@@ -7066,8 +7072,8 @@ static int present_shrinks(id<MTLTexture> plane, MTLViewport v)
     return 1;
 }
 
-// `pipes_left` and `pipes_done`: the PE side's pipeline queue, for the counter's shader rows. `refit`: its lowest bit; from bit 8 on
-// which of the planes hold PQ codes (WINMAC_HDR, hdr.h). `ok`: its lowest byte, and in the next one what became of AMD Redstone (`rs_no`, fg-instead.h).
+// `pipes_left` and `pipes_done`: the PE side's pipeline queue, for the counter's shader rows. `refit`: its lowest bit; then what the picture
+// shows (SHOWS_WORLD), and from bit 8 on which of the planes hold PQ codes (WINMAC_HDR, hdr.h). `ok`: its lowest byte, and in the next one what became of AMD Redstone (`rs_no`, fg-instead.h).
 struct present_args { u64 frame, refit, texture, overlay, ok, width, height, cpu_ns, waited_ns, pipes_left, pipes_done; };
 #if defined(__MAC_26_0)
 static _Atomic u64 m4_prof_presents = 0;
@@ -7116,7 +7122,7 @@ static NTSTATUS present(void *p)
         if (!layer) return 0;
         u64 start = now_ns();
         if ((a->refit & 1) && !event_refit_on()) fit_layer();
-        if (shape_asked()) picture_follow(a->texture ? OBJ(a->texture) : nil, a->overlay ? OBJ(a->overlay) : nil);
+        if (shape_asked()) picture_follow(a->texture ? OBJ(a->texture) : nil, a->overlay ? OBJ(a->overlay) : nil, a->refit);
         if (atomic_load(&hdr_told)) hdr_layer_for(a->refit >> 8);
         u64 asked = now_ns();
         mfx_fg_init();

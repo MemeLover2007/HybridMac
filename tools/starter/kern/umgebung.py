@@ -400,6 +400,9 @@ WARTEN = ABGEBEN.partition(':')[0]
 #                Auftraegen auf einem M5 Pro), mit 1, also vor jedem Auftrag, 1,3 bis 1,5. Es braucht HANDOFF_GATE=2
 # ANISOTROPY     Mit wie vielen Proben mindestens gelesen wird, was man schraeg sieht, vor allem die Strasse voraus: Das bleibt weiter hinten scharf (gemessen an einem Testmuster, nicht im
 #                Spiel). Kein Shader aendert sich. Was es an Zeit kostet, hat noch niemand gemessen, darum bekommen aeltere Chips weniger. Im Fenster ist es "Texture filter"
+# TARGET_EVICT   1: Bilder, in die das Spiel zeichnete, verlassen den Grafikspeicher, wenn es den Speicher darunter zurueckgab. count: Es zaehlt sie nur, einmal je Minute im Protokoll, und jedes
+#                bleibt. Ginge eines zu frueh, laese die Karte Speicher, den es nicht mehr gibt. Bis 2026-12-29 ging nie eines. Auf M1 bis M4 liegen manche davon allein in einem eigenen Stueck
+#                Speicher, das dann mitgeht (METAL_ATOMIC_ROOM, metal/room.rs), und das gibt es auf M5 und M6 nicht: Eine Fahrt dort sagt dazu nichts. Darum zuerst nur zaehlen
 KARTE = {
     #                                        M1, M2   M3, M4   M5, M6
     'WINMAC_METAL_DIRECT_INDIRECT_COMPUTE': ('1',     '1',     '1'),
@@ -416,7 +419,8 @@ KARTE = {
     'WINMAC_HAIR_ORDER':                    ('1',     None,    None),
     'WINMAC_M4_HANDOFF_GATE':               ('2',     '2',     '2'),
     'WINMAC_M4_TURNS':                      (None,    '2',     None),
-    'WINMAC_ANISOTROPY':                    ('4',     '8',     '16')}
+    'WINMAC_ANISOTROPY':                    ('4',     '8',     '16'),
+    'WINMAC_METAL_TARGET_EVICT':            ('count', 'count', '1')}
 
 
 def karte(familie):

@@ -21,9 +21,35 @@
 //! gone. So the entries of the heaps themselves are asked (`crate::descriptor::metal::named_views`), twice: a slot like that
 //! may have it written with no look-up too, and be given something else before the next slot shows it ([`clear_for`]). Its
 //! Metal objects are released once the GPU has run the work that names them (`super::memory::bury`).
+//!
+//! With `WINMAC_METAL_TARGET_EVICT=count` ([`Evict::Count`]) nothing goes: what has ended is noted, and `super::targets`
+//! says once a minute how much that is. The launcher sets it for an M1 to M4. Those have textures no M5 has, alone in a
+//! heap of their own that would go with them (`super::room`), and nobody has seen one of them let any go.
 
 use std::collections::BTreeMap;
+use std::ffi::OsStr;
 use std::sync::Mutex;
+
+/// What `WINMAC_METAL_TARGET_EVICT` asks for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Evict {
+    /// Nothing is noted and nothing goes.
+    Off,
+    /// `count`: what has ended is noted and counted for the log, and every target stays.
+    Count,
+    /// Any other value: targets whose memory has ended go.
+    On,
+}
+
+impl Evict {
+    pub(crate) fn asked(value: Option<&OsStr>) -> Evict {
+        match value {
+            Some(v) if v == "count" => Evict::Count,
+            v if crate::switch::value_is_on(v) => Evict::On,
+            _ => Evict::Off,
+        }
+    }
+}
 
 /// Ranges kept until the next look. Past this none is taken in: a target whose memory's end went unseen stays, as before.
 const KEPT: usize = 1 << 16;
@@ -306,6 +332,14 @@ mod tests {
         assert_eq!(clear_for(400, 500, 40, 700), None, "its memory ended once more");
         assert_eq!(clear_for(400, 500, 450, 700), None, "used since");
         assert_eq!(clear_for(400, 0, 400, 700), None);
+    }
+
+    #[test]
+    fn counting_is_not_letting_go() {
+        let asked = |v: &str| Evict::asked(Some(OsStr::new(v)));
+        assert_eq!([asked("count"), asked("1"), asked("0")], [Evict::Count, Evict::On, Evict::Off]);
+        assert_eq!(Evict::asked(None), Evict::Off);
+        assert_eq!(asked("yes"), Evict::On, "as every switch: only 0 is off");
     }
 
     #[test]

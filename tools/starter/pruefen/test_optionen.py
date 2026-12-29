@@ -1581,6 +1581,30 @@ class Werkstatt(unittest.TestCase):
         for n, werte in u.KARTE.items():
             self.assertIn('| `%s` | %s | ' % (n, ' | '.join('`%s`' % w if w else 'not set' for w in werte)), text)
 
+    def test_alte_bilder_werden_bis_m4_nur_gezaehlt(self):
+        """Dass Bilder den Grafikspeicher verlassen, hat auf M1 bis M4 noch niemand gesehen, und ein Teil davon ist dort anders gemacht als auf einem M5. Darum
+        zaehlt es dort nur, mit jeder Wahl. Jeder Mac steht hier einzeln, damit niemand es nebenbei umstellt, und die fertigen Shader gelten ueberall weiter"""
+        soll = {'M1 16': 'count', 'M2 Max 32': 'count', 'M3 Pro 18': 'count', 'M4 16': 'count', 'M4 Max 48': 'count', 'M5 16': '1', 'M5 24': '1', 'M5 Pro 24': '1', 'M5 Max 36': '1', 'M5 Max 64': '1',
+                'M6 Max 64': '1', 'unknown': '1'}
+        n = 'WINMAC_METAL_TARGET_EVICT'
+        spec = importlib.util.spec_from_file_location('werkstatt_kern', HIER.parents[2]/'tools/shader-werkstatt/kern.py')
+        werkstatt = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(werkstatt)
+        self.assertEqual({*soll}, {*MACS})
+        with tempfile.TemporaryDirectory() as d, mock.patch.dict(os.environ, WINMAC_WERKSTATT_SCHALTER=d+'/schalter.json'):
+            w = object.__new__(werkstatt.Werkstatt)
+            w.heim, w.ordner = Path(d), Path(d)
+            kennung = lambda e: w.schalter_kennung() if (w.heim/'schalter.json').write_text(json.dumps(e)) else None
+            for (name, wert), strahlen, bilder in itertools.product(soll.items(), ('on', 'off'), ('on', 'off')):
+                e = u.bauen(dict(o.STANDARD, raytracing=strahlen, frame_generation=bilder, fsr4='off'), mac(name))[0]
+                self.assertEqual(e[n], wert, (name, strahlen))
+                # Bis 2026-12-29 stand ueberall die 1. Mit dem, was ein Mac heute bekommt, ist die Kennung der Werkstatt dieselbe, also braucht niemand noch einmal "Make native"
+                self.assertEqual(kennung(e), kennung(dict(e, **{n: '1'})), (name, strahlen))
+                self.assertEqual(kennung(e)[n], '1')
+        rust = lambda p: (HIER.parents[2]/'crates/winmac-gpu/src/metal'/p).read_text(encoding='utf-8')
+        self.assertIn('Some(v) if v == "%s" => Evict::Count' % soll['M1 16'], rust('ended.rs'))      # das Wort, auf das unser Programm hoert. Jedes andere ausser der 0 liesse sie gehen
+        self.assertIn('Evict::asked(std::env::var_os("%s").as_deref())' % n, rust('texture.rs'))
+
     def test_gruppenzahlen(self):
         """Wie ein Programm erfaehrt, wie viel es zu rechnen hat, haengt nur am Chip. Das gilt fuer jede Wahl, und kein "trial" stellt es nebenbei um."""
         n = 'WINMAC_METAL_DIRECT_INDIRECT_COMPUTE'

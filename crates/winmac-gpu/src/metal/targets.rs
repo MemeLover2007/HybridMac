@@ -1,7 +1,8 @@
 //! mac: once a minute, what the textures the GPU writes take outside the alias pool, and which of them grow. They are
 //! what fills the render-target heaps, and one the title has done with goes only when its memory does and no entry of a
 //! heap names it any more (`super::ended`): the line says how many wait for which, so that a player's report tells whether
-//! something is left that never goes.
+//! something is left that never goes. With `WINMAC_METAL_TARGET_EVICT=count` none goes at all, and the line says that too:
+//! what lies in memory that ended and is shown no more is what would have gone.
 //!
 //! Bytes are the title's for each texture, which is about what Metal takes for it too.
 
@@ -85,7 +86,8 @@ impl Look {
         grown
     }
 
-    fn line(&self, first: &Look, gone: Many) -> String {
+    /// `gone`: let go since the start, `None` if this run lets nothing go.
+    fn line(&self, first: &Look, gone: Option<Many>) -> String {
         let say = |[n, bytes]: Many| format!("{n} ({} MiB)", bytes >> 20);
         let grown: Vec<String> = self
             .grown(first)
@@ -95,8 +97,8 @@ impl Look {
             .collect();
         format!(
             "metal targets: {} outside the alias pool; the title has done with {}, of these {} under another texture and {} still \
-             shown by a heap slot; {} lie in memory that ended, of these {} still shown; {} were placed without a resource; let go \
-             since the start {}; grown since minute {FIRST}: {}",
+             shown by a heap slot; {} lie in memory that ended, of these {} still shown; {} were placed without a resource; {}; \
+             grown since minute {FIRST}: {}",
             say(self.all),
             say(self.left),
             say(self.under),
@@ -104,7 +106,7 @@ impl Look {
             say(self.ended),
             say(self.kept),
             say(self.placed),
-            say(gone),
+            gone.map_or("only counted, all of them stay".to_string(), |gone| format!("let go since the start {}", say(gone))),
             if grown.is_empty() { "none".to_string() } else { grown.join(", ") },
         )
     }
@@ -117,9 +119,9 @@ struct Said {
 }
 static SAID: Mutex<Option<Said>> = Mutex::new(None);
 
-/// Every so many frames, from the pass that lets textures go: the line, if a minute is over.
+/// Every so many frames, from the pass that lets textures go: the line, if a minute is over. `goes`: this run lets some go.
 #[cfg(windows)]
-pub(super) fn look(frame: u64) {
+pub(super) fn look(frame: u64, goes: bool) {
     let mut said = SAID.lock().unwrap_or_else(|e| e.into_inner());
     let now = Instant::now();
     let said = said.get_or_insert_with(|| Said { at: now, looks: 0, first: Look::default() });
@@ -146,7 +148,8 @@ pub(super) fn look(frame: u64) {
     if said.looks <= FIRST {
         said.first = look.clone();
     }
-    tracing::info!(frame, "{}", look.line(&said.first, [GONE[0].load(Relaxed), GONE[1].load(Relaxed)]));
+    let gone = goes.then(|| [GONE[0].load(Relaxed), GONE[1].load(Relaxed)]);
+    tracing::info!(frame, "{}", look.line(&said.first, gone));
 }
 
 /// A target of the title's outside the alias pool.
@@ -181,13 +184,16 @@ mod tests {
         later.count(&target(256, 1, MIB, true), Stands::Nothing, false, false);
         later.count(&target(256, 1, MIB, true), Stands::Placed, false, true);
         assert_eq!(later.grown(&first), vec![([1024, 1024, 1, 28], 3, 12 * MIB), ([256, 256, 1, 28], 2, 2 * MIB)]);
-        let line = later.line(&first, [2, 8 * MIB]);
+        let line = later.line(&first, Some([2, 8 * MIB]));
         assert!(line.starts_with("metal targets: 7 (19 MiB) outside the alias pool; the title has done with 4 (13 MiB)"), "{line}");
         assert!(line.contains("of these 3 (12 MiB) under another texture and 1 (4 MiB) still shown by a heap slot;"), "{line}");
         assert!(line.contains("; 2 (2 MiB) lie in memory that ended, of these 1 (1 MiB) still shown; 2 (2 MiB) were placed"), "{line}");
-        assert!(line.contains("let go since the start 2 (8 MiB)"), "{line}");
+        assert!(line.contains("without a resource; let go since the start 2 (8 MiB); grown since"), "{line}");
         assert!(line.ends_with("grown since minute 3: 1024x1024x1 f28 +3 (+12 MiB), 256x256x1 f28 +2 (+2 MiB)"), "{line}");
-        assert!(first.line(&first, [0, 0]).ends_with("grown since minute 3: none"));
+        let line = first.line(&first, Some([0, 0]));
+        assert!(line.contains("; let go since the start 0 (0 MiB); ") && line.ends_with("grown since minute 3: none"), "{line}");
+        let line = later.line(&first, None);
+        assert!(line.contains("without a resource; only counted, all of them stay; grown since") && !line.contains("let go"), "{line}");
     }
 
     #[test]

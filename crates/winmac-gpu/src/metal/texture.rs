@@ -24,6 +24,7 @@ use rayon::prelude::*;
 
 use windows_sys::Win32::System::Memory::{MEM_COMMIT, MEM_RELEASE, MEM_RESERVE, PAGE_READWRITE, VirtualAlloc, VirtualFree};
 
+use super::ended::Evict;
 use super::format::{self, mtl};
 use super::{Handle, Object, Stream, TextureArgs, ViewArgs};
 use crate::object::This;
@@ -285,7 +286,8 @@ pub(crate) fn forget_at(memory: u64) {
     drop(evicted);
 }
 
-/// mac (`WINMAC_METAL_TARGET_EVICT=1`, off unless set): lets go of the
+/// mac (`WINMAC_METAL_TARGET_EVICT=1`, off unless set; `count` only counts
+/// them, [`Evict::Count`]): lets go of the
 /// render targets the title has done with. A target is otherwise kept for
 /// good ([`forget_at`] keeps it, the pass below skips it), which is right
 /// while the title makes and releases the resources of its alias pool over
@@ -331,17 +333,21 @@ pub(crate) fn frame_reset_begins() {
     RESET_UNTIL.store(crate::frame::current() + RESET_FRAMES, Ordering::Relaxed);
 }
 
-fn target_evict() -> bool {
-    static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| {
-        let on = crate::switch::on("WINMAC_METAL_TARGET_EVICT");
-        if on {
-            tracing::info!(
+fn target_evict() -> Evict {
+    static ASKED: OnceLock<Evict> = OnceLock::new();
+    *ASKED.get_or_init(|| {
+        let asked = Evict::asked(std::env::var_os("WINMAC_METAL_TARGET_EVICT").as_deref());
+        match asked {
+            Evict::Off => {}
+            Evict::Count => tracing::info!(
+                "WINMAC_METAL_TARGET_EVICT=count: render targets whose memory the title has given back are only counted, all of them stay"
+            ),
+            Evict::On => tracing::info!(
                 "WINMAC_METAL_TARGET_EVICT: a render target the title gave up at its frame reset, or whose memory it has given back, is \
                  released once nothing shows it"
-            );
+            ),
         }
-        on
+        asked
     })
 }
 
@@ -356,7 +362,7 @@ const RELEASED_KEPT: usize = 16384;
 /// after a reset the title makes its new targets over the old ones' memory,
 /// so the list is never empty and [`forget_at`] is not called.
 pub(crate) fn resource_released(memory: u64, width: u64, height: u32) {
-    if !target_evict() {
+    if target_evict() != Evict::On {
         return;
     }
     let mut released = RELEASED.lock().unwrap_or_else(|e| e.into_inner());
@@ -417,14 +423,14 @@ fn mark_reset_orphans() {
 /// The title's memory `[at, at + len)` is gone from here on, and with it what textures in it held (`super::ended`).
 /// Called before the memory can be handed out again.
 pub(crate) fn memory_ended(at: usize, len: usize) {
-    if len >= super::ended::LEAST && target_evict() {
+    if len >= super::ended::LEAST && target_evict() != Evict::Off {
         super::ended::note(at, len, crate::frame::current());
     }
 }
 
 /// [`memory_ended`] for memory that `free` gives back to the system, if it says that it did.
 pub(crate) fn memory_freed(at: usize, len: usize, free: impl FnOnce() -> bool) -> bool {
-    if len >= super::ended::LEAST && target_evict() {
+    if len >= super::ended::LEAST && target_evict() != Evict::Off {
         super::ended::freed(at, len, crate::frame::current(), free)
     } else {
         free()
@@ -455,18 +461,20 @@ fn in_frame_reset() -> bool {
 const TARGET_AGE: u64 = 300;
 
 fn evict_dead_targets(frame: u64) {
-    if target_evict() {
-        // By the counter that uses are noted with: `frame` counts presents, and one without a frame wait would put it ahead.
-        look_over_targets(frame, crate::frame::current());
-    }
+    // By the counter that uses are noted with: `frame` counts presents, and one without a frame wait would put it ahead.
+    look_over_targets(frame, crate::frame::current(), target_evict());
 }
 
-fn look_over_targets(frame: u64, now: u64) {
+fn look_over_targets(frame: u64, now: u64, evict: Evict) {
     static LOOKED: AtomicU64 = AtomicU64::new(0);
+    if evict == Evict::Off {
+        return;
+    }
     // At every pass, not only at one that looks for what may go: so many ends are kept between two, and no more.
     mark_ended();
-    super::targets::look(frame);
-    if now.saturating_sub(LOOKED.load(Ordering::Relaxed)) >= TARGET_AGE {
+    super::targets::look(frame, evict == Evict::On);
+    // Only here does a target leave the table for good.
+    if evict == Evict::On && now.saturating_sub(LOOKED.load(Ordering::Relaxed)) >= TARGET_AGE {
         LOOKED.store(now, Ordering::Relaxed);
         let_dead_targets_go(now, crate::descriptor::metal::named_views);
     }
@@ -5316,9 +5324,34 @@ mod tests {
         let target = Arc::new(target);
         TEXTURES.write().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(HashMap::new).insert(key, target.clone());
         super::super::ended::note(at, len, 5);
-        look_over_targets(15, 15);
+        look_over_targets(15, 15, Evict::On);
         TEXTURES.write().unwrap_or_else(|e| e.into_inner()).as_mut().expect("the table").remove(&key);
         assert_eq!(target.memory_ended.load(Ordering::Relaxed), 5);
+    }
+
+    /// What an M1 to M4 gets: the memory of a target has ended and nothing names it. Counted it stays, however often one
+    /// looks, and with the switch off its end is not even noted. Only `1` lets it go.
+    #[test]
+    fn a_target_that_is_only_counted_never_goes() {
+        let _alone = super::super::ended::ALONE.lock().unwrap_or_else(|e| e.into_inner());
+        let (at, len) = (0x5200_0000_0000, 1 << 20);
+        let desc = of_shape(TEXTURE_2D, 28, 1, 1, 1, RENDER_TARGET);
+        let key = (crate::resource::memory_key(at as u64, &desc).expect("a texture's memory"), 0u64);
+        let there = || TEXTURES.read().unwrap_or_else(|e| e.into_inner()).as_ref().is_some_and(|m| m.contains_key(&key));
+        let mut target = bare();
+        (target.target, target.memory, target.bytes, target.last_used) = (true, at, len, AtomicU64::new(40));
+        TEXTURES.write().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(HashMap::new).insert(key, Arc::new(target));
+        let ended = || targets().iter().any(|t| t.at == at && t.ended);
+        // By frames no other test's look comes near: when one looked last is the whole process's.
+        let first = 1 << 40;
+        let looks = |from: u64, evict: Evict| (0..4).for_each(|n| look_over_targets(15, from + n * TARGET_AGE, evict));
+        super::super::ended::note(at, len, 50);
+        looks(first, Evict::Off);
+        assert!(there() && !ended());
+        looks(first, Evict::Count);
+        assert!(there() && ended(), "it is counted as one that could go");
+        looks(first, Evict::On);
+        assert!(!there());
     }
 
     /// The zero-page comparison gives what the full

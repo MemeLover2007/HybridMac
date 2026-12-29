@@ -150,10 +150,21 @@ fn behind((there, kept): (Place, Place)) -> [Step; 3] {
     [Step::Barrier, Step::Name(kept, there), Step::Barrier]
 }
 
-/// The copy that is there now, and for which picture none could be made.
+/// A copy that is there: which picture it is for, and the ask it was last used at.
+struct Kept<W> {
+    of: Of,
+    whole: Arc<W>,
+    used: u64,
+}
+
+/// The copies that are there, and the pictures none could be made for.
 struct State<W> {
-    whole: Option<(Of, Arc<W>)>,
-    failed: Option<Of>,
+    copies: Vec<Kept<W>>,
+    failed: Vec<Of>,
+    /// How often a program has asked.
+    asked: u64,
+    /// The pictures the log has named.
+    told: Vec<Of>,
     /// Errors of the graphics chip when it was first used.
     errors: Option<u64>,
     /// Where it was last recorded: heap (its address) and slot.
@@ -161,46 +172,66 @@ struct State<W> {
     stopped: bool,
 }
 
+/// So many copies at a time. A frame may hold more than one picture with air in it, each of its own size, and all come again with the next.
+const COPIES: usize = 3;
+/// One that so many asks have not used goes. There is an ask or so for each frame.
+const UNUSED: u64 = 600;
+/// Pictures the log names, and pictures without a copy that are remembered.
+const TOLD: usize = 8;
 /// Slots remembered in `State::last`: more than the lists on their way at one time can have.
 const REMEMBERED: usize = 64;
 
 impl<W> State<W> {
     const fn new() -> Self {
-        State { whole: None, failed: None, errors: None, last: VecDeque::new(), stopped: false }
+        State { copies: Vec::new(), failed: Vec::new(), asked: 0, told: Vec::new(), errors: None, last: VecDeque::new(), stopped: false }
     }
 
     /// The copy for a program that finds `picture` and `halves` in its table; none: it runs as the title has it.
     fn whole(&mut self, picture: Shown, halves: [Shown; 2], make: impl FnOnce(Of) -> Option<W>) -> Option<Arc<W>> {
-        let of = (picture.format, picture.size);
+        self.asked += 1;
+        let (now, of) = (self.asked, (picture.format, picture.size));
+        // (One that goes is released once no list names it.)
+        self.copies.retain(|c| now - c.used <= UNUSED);
         match fit(picture, halves) {
             Fit::Whole => {}
-            Fit::Large => {
-                self.whole = None;
-                return None;
-            }
+            Fit::Large => return None,
             Fit::Not(why) => {
-                self.whole = None;
                 said(why, picture, halves);
                 return None;
             }
         }
-        if self.failed == Some(of) {
+        if let Some(kept) = self.copies.iter_mut().find(|c| c.of == of) {
+            kept.used = now;
+            return Some(kept.whole.clone());
+        }
+        if self.failed.contains(&of) {
             return None;
         }
-        if self.whole.as_ref().is_none_or(|w| w.0 != of) {
-            // (The old one goes once no list names it.)
-            self.whole = make(of).map(|w| (of, Arc::new(w)));
-            self.failed = self.whole.is_none().then_some(of);
-            match self.whole {
-                Some(_) => tracing::info!(
-                    target: LOG,
-                    "haze takes what is behind it from the whole picture, {}x{}, not from {}x{} (WINMAC_AIR_FULL_PICTURE=0: as the game does)",
-                    of.1[0], of.1[1], halves[1].size[0], halves[1].size[1]
-                ),
-                None => said("there was no memory for the copy", picture, halves),
+        let Some(whole) = make(of).map(Arc::new) else {
+            self.failed.push(of);
+            if self.failed.len() > TOLD {
+                self.failed.remove(0);
             }
+            said("there was no memory for the copy", picture, halves);
+            return None;
+        };
+        // (There is memory again: who got none may ask once more.)
+        self.failed.clear();
+        self.copies.push(Kept { of, whole: whole.clone(), used: now });
+        if self.copies.len() > COPIES
+            && let Some(oldest) = (0..self.copies.len()).min_by_key(|&i| self.copies[i].used)
+        {
+            self.copies.swap_remove(oldest);
         }
-        self.whole.as_ref().map(|w| w.1.clone())
+        if !self.told.contains(&of) && self.told.len() < TOLD {
+            self.told.push(of);
+            tracing::info!(
+                target: LOG,
+                "haze takes what is behind it from the whole picture, {}x{}, not from {}x{} (WINMAC_AIR_FULL_PICTURE=0: as the game does)",
+                of.1[0], of.1[1], halves[0].size[0], halves[0].size[1]
+            );
+        }
+        Some(whole)
     }
 
     /// After the first error of the graphics chip since it was first used: the slots whose entries have to be made again, once. It stays off.
@@ -209,7 +240,7 @@ impl<W> State<W> {
             return None;
         }
         self.stopped = true;
-        self.whole = None;
+        self.copies.clear();
         Some(std::mem::take(&mut self.last))
     }
 
@@ -309,8 +340,37 @@ mod tests {
             let next = s.whole(plain(format, w, h), halves(w / 2, h / 2), made).expect("a copy");
             assert_eq!(*next, (format, [w, h]), "never one of another size or format");
         }
-        assert!(s.whole(plain(HDR, 2560, 1440), halves(1280, 720), made).is_none() && s.whole.is_none(), "large enough: its memory goes back");
-        assert!(s.whole(plain(HDR, 1280, 720), halves(320, 180), made).is_none(), "nothing that does not fit");
+        assert!(s.whole(plain(HDR, 2560, 1440), halves(1280, 720), |_| unreachable!("large enough")).is_none());
+        assert!(s.whole(plain(HDR, 1280, 720), halves(320, 180), |_| unreachable!("it does not fit")).is_none());
+        for _ in 0..2 {
+            assert!(!s.copies.is_empty(), "it may be wanted again soon");
+            for _ in 0..UNUSED / 2 {
+                s.whole(plain(HDR, 2560, 1440), halves(1280, 720), |_| unreachable!("large enough"));
+            }
+        }
+        assert!(s.copies.is_empty(), "nobody has used them for long: their memory goes back");
+    }
+
+    /// A second picture of a frame has a size of its own, and both come again with the next frame.
+    #[test]
+    fn two_sizes_in_turn_keep_their_copies_and_the_log_names_each_once() {
+        let mut s = State::new();
+        let mut of = Vec::new();
+        for _ in 0..1000 {
+            for (w, h) in [(1280, 720), (960, 544)] {
+                let copy = s.whole(plain(HDR, w, h), halves(w / 2, h / 2), |o| {
+                    of.push(o);
+                    Some(o)
+                });
+                assert_eq!(copy.as_deref(), Some(&(HDR, [w, h])));
+            }
+        }
+        assert_eq!(of, [(HDR, [1280, 720]), (HDR, [960, 544])], "no memory taken and given back with every frame");
+        for w in (1000..1200).step_by(2) {
+            s.whole(plain(HDR, w, 720), halves(w / 2, 360), made);
+            assert!(s.copies.len() <= COPIES);
+        }
+        assert_eq!(s.told.len(), TOLD, "a size that keeps changing does not fill the log");
     }
 
     #[test]
@@ -319,6 +379,7 @@ mod tests {
         assert!(s.whole(plain(HDR, 1280, 720), halves(640, 360), |_| None).is_none());
         assert!(s.whole(plain(HDR, 1280, 720), halves(640, 360), |_| unreachable!("asked again")).is_none());
         assert!(s.whole(plain(HDR, 960, 544), halves(480, 272), made).is_some(), "another size is another question");
+        assert!(s.whole(plain(HDR, 1280, 720), halves(640, 360), made).is_some(), "there is memory again");
     }
 
     #[test]

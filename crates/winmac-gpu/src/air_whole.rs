@@ -22,7 +22,9 @@
 //!
 //! So nothing else that reads that entry ever finds the copy, and the copy is never older than the dispatch that reads it. Whatever does
 //! not fit (another format, sizes that are not a half, no memory) is left as the title does it, and the log says why, once. After an error
-//! of the graphics chip it stays off: a submission that was cut short may have ended between 2 and 4, and that entry is made again.
+//! of the graphics chip it stays off: a submission that was cut short may have ended between 2 and 4, and that entry is made again. The lists
+//! that were on their way then put back what they find, and that may be the copy's name. So the entry is made again once more when they are
+//! through, and until then the copy stays.
 
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex, OnceLock};
@@ -169,7 +171,8 @@ struct State<W> {
     errors: Option<u64>,
     /// Where it was last recorded: heap (its address) and slot.
     last: VecDeque<(usize, u32)>,
-    stopped: bool,
+    /// It is off since an error, and how many asks came since.
+    stopped: Option<u64>,
 }
 
 /// So many copies at a time. A frame may hold more than one picture with air in it, each of its own size, and all come again with the next.
@@ -178,12 +181,12 @@ const COPIES: usize = 3;
 const UNUSED: u64 = 600;
 /// Pictures the log names, and pictures without a copy that are remembered.
 const TOLD: usize = 8;
-/// Slots remembered in `State::last`: more than the lists on their way at one time can have.
+/// Slots remembered in `State::last`, and asks after which no list that was on its way at an error still is: more than such lists have.
 const REMEMBERED: usize = 64;
 
 impl<W> State<W> {
     const fn new() -> Self {
-        State { copies: Vec::new(), failed: Vec::new(), asked: 0, told: Vec::new(), errors: None, last: VecDeque::new(), stopped: false }
+        State { copies: Vec::new(), failed: Vec::new(), asked: 0, told: Vec::new(), errors: None, last: VecDeque::new(), stopped: None }
     }
 
     /// The copy for a program that finds `picture` and `halves` in its table; none: it runs as the title has it.
@@ -234,14 +237,21 @@ impl<W> State<W> {
         Some(whole)
     }
 
-    /// After the first error of the graphics chip since it was first used: the slots whose entries have to be made again, once. It stays off.
-    fn stop(&mut self, errors: u64) -> Option<VecDeque<(usize, u32)>> {
-        if *self.errors.get_or_insert(errors) == errors || self.stopped {
-            return None;
+    /// After the first error of the graphics chip since it was first used: the slots whose entries have to be made again, at once, and the
+    /// same ones when the lists that were on their way are through. It stays off.
+    fn stop(&mut self, errors: u64) -> Option<Vec<(usize, u32)>> {
+        let first = *self.errors.get_or_insert(errors);
+        self.stopped = match self.stopped {
+            None if first == errors => return None,
+            None => Some(0),
+            Some(asks) => Some(asks + 1),
+        };
+        match self.stopped {
+            Some(0) => {}
+            Some(asks) if asks == REMEMBERED as u64 => self.copies.clear(),
+            _ => return None,
         }
-        self.stopped = true;
-        self.copies.clear();
-        Some(std::mem::take(&mut self.last))
+        Some(self.last.iter().copied().collect())
     }
 
     fn remember(&mut self, heap: usize, slot: u32) {
@@ -391,8 +401,16 @@ mod tests {
         s.remember(1, 10);
         s.remember(2, 5);
         assert_eq!(s.stop(3), None);
-        assert_eq!(s.stop(4).map(Vec::from), Some(vec![(1, 12), (1, 10), (2, 5)]));
-        assert!(s.stopped && s.stop(5).is_none(), "once");
+        s.whole(plain(HDR, 1280, 720), halves(640, 360), made).expect("a copy");
+        let slots = Some(vec![(1, 12), (1, 10), (2, 5)]);
+        assert_eq!(s.stop(4), slots);
+        for _ in 1..REMEMBERED {
+            assert_eq!(s.stop(5), None);
+            assert_eq!(s.copies.len(), 1, "an entry may still name it");
+        }
+        assert_eq!(s.stop(5), slots, "once more when the lists that were on their way are through");
+        assert!(s.copies.is_empty() && s.stopped.is_some());
+        assert!((0..1000).all(|_| s.stop(6).is_none()), "and that was it");
         for i in 0..1000 {
             s.remember(3, i);
         }
@@ -490,6 +508,22 @@ mod tests {
             assert_eq!(chip.look(), [0, 1].map(|i| (Texture::Half(i), picture as u32)), "whatever looks next finds what the title put there");
             chip.run(&[Step::Barrier]);
         }
+    }
+
+    /// Why the entry is made again twice: the first time may fall between the steps of a list that is still on its way.
+    #[test]
+    fn a_list_on_its_way_after_an_error_puts_back_what_it_found() {
+        let there = Place::Table(u64::from(SLOTS[0]) * ENTRY + NAME_AT);
+        let mut chip = Chip::default();
+        chip.names.extend([(Place::Ours(0), Texture::Copy), (there, Texture::Half(0))]);
+        chip.shows.insert(Texture::Picture, 0);
+        // The error cuts the first list short, right before the entry is what it was.
+        chip.run(&ahead(names(SLOTS[0], ENTRY, 0)));
+        let next = names(SLOTS[0], ENTRY, 1);
+        chip.run(&ahead(next));
+        chip.names.insert(there, Texture::Half(0));
+        chip.run(&behind(next));
+        assert_eq!(chip.names[&there], Texture::Copy, "so once is not enough, and the copy has to be there until the second time");
     }
 
     #[test]

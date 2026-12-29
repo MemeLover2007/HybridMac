@@ -99,11 +99,14 @@ static STATE: Mutex<State<Whole>> = Mutex::new(State::new());
 /// runs as the title has it. `errors`: how many the graphics chip has had.
 pub(crate) fn whole(errors: u64, picture: Shown, halves: [Shown; 2], heap: usize, slot: u32) -> Option<Arc<Whole>> {
     let mut state = STATE.lock().unwrap_or_else(|e| e.into_inner());
+    let first = state.stopped.is_none();
     if let Some(slots) = state.stop(errors) {
-        tracing::warn!("after an error of the graphics chip haze is drawn as the game draws it, until the next start");
-        make_again(&Vec::from(slots));
+        if first {
+            tracing::warn!("after an error of the graphics chip haze is drawn as the game draws it, until the next start");
+        }
+        make_again(&slots);
     }
-    if state.stopped {
+    if state.stopped.is_some() {
         return None;
     }
     let whole = state.whole(picture, halves, Whole::new)?;

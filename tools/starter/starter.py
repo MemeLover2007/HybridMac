@@ -320,6 +320,8 @@ def controller_zeigen(args):
         if not args.name:
             raise ValueError('Say what: ./Start.command controller set dualsense.R1 RT')
         controller_stellen(lage, wahl, ['%s=%s' % (args.name, args.value or '')], None)
+    elif args.what == 'reset' and '.' in (args.name or ''):         # nur dieser eine Knopf
+        controller_stellen(lage, wahl, ['%s=%s' % (args.name, controller.ZURUECK)], None)
     elif args.what == 'reset':
         controller_stellen(lage, wahl, None, art)
     elif art and art not in controller.ARTEN:

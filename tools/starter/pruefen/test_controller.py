@@ -336,6 +336,17 @@ class ImTerminal(Mac):
                 self.starter('controller', *worte)
             self.assertFalse(self.json.exists())
 
+    def test_einen_knopf_zurueck(self):
+        """Wer einen Knopf zuruecknehmen will, verliert nicht alles andere an diesem Controller"""
+        for name, rest in (('dualsense.R1', {'both.L1': 'LT', 'vibration': 50}), ('dualsense.car.R1', {'both.R1': 'RT', 'both.L1': 'LT', 'vibration': 50}), ('dualsense.vibration', {'both.R1': 'RT', 'both.L1': 'LT', 'car.R1': 'A'}),
+                           ('dualsense.R9', None), ('dualsense.', None), ('dualsense', {})):
+            with self.subTest(name):
+                controller.zuruecksetzen(self.orte)
+                vorher = self.stellen('dualsense.R1=RT', 'dualsense.L1=LT', 'dualsense.car.R1=A', 'dualsense.vibration=50', 'xbox.swap=1')
+                with contextlib.nullcontext() if rest is not None else self.assertRaisesRegex(ValueError, '^There is no setting'):
+                    self.starter('controller', 'reset', name)
+                self.assertEqual(self.stand(), vorher if rest is None else dict([('dualsense', rest)]*bool(rest), xbox={'swap': True}))
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -710,8 +710,11 @@ def bauen(wahl, lage, lauf=None):
         e.update(WINMAC_ANTI_LAG=str(int(wahl['anti_lag'] == 'on')), WINMAC_ANTI_LAG_EXPLICIT='1')
     if wahl['input_guide'] == 'on' and wahl['version'] == 'hybrid':
         e['WINMAC_INPUT_GUIDE'] = '1'
-    if wahl['version'] == 'hybrid' and lage.knopfsymbole and knopfsymbole(wahl, lage) != 'xbox':      # ohne den Schalter bleibt, was das Spiel zeigt
-        e['WINMAC_PROMPTS'] = knopfsymbole(wahl, lage)
+    if wahl['version'] == 'hybrid' and lage.knopfsymbole:
+        if knopfsymbole(wahl, lage) != 'xbox':      # ohne den Schalter bleibt, was das Spiel zeigt
+            e['WINMAC_PROMPTS'] = knopfsymbole(wahl, lage)
+        if wahl['button_symbols'] != 'auto':        # legt jemand im laufenden Spiel zum ersten Mal etwas um, stimmen auch die Zeichen, die schon zu sehen sind
+            e.setdefault('WINMAC_PROMPTS_LIVE', '1')
     if wahl['version'] == 'hybrid' and lage.ichperspektive:        # auch "aus" steht da: Sonst gaelte, was jemand einmal mit F10 gewaehlt hat
         e.update(WINMAC_FIRST_PERSON=str(int(wahl['first_person'] == 'on')), WINMAC_FIRST_PERSON_EXPLICIT='1')
     e.update(CONTROLLER[wahl['controller']], WINMAC_HOST_KEYS='1', WINMAC_MOUSE_PAD='1')     # neben dem Controller (WINMAC_ONE_PAD)

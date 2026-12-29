@@ -312,7 +312,7 @@ has itself. **Nintendo** shows the buttons of a Switch controller, where they ar
 game, also when you change between a controller and the keyboard. With keys, the hints show one key for each button, with the letter that your own keyboard
 has on it, and only a key that does the same on foot and with the driving keys. For the triggers that is
 **U** and **O**, because the mouse buttons change in a car. The D-pad and the sticks stay as they are. With `classic` so do X and the left stick pressed,
-because their keys change places in a car. If you change **Control scheme in the game**, the hints follow at the next start. All of this needs the title notes
+because their keys change places in a car. If you change **Control scheme in the game**, the hints follow. All of this needs the title notes
 that Setup can get. Without them the game keeps its Xbox buttons. PlayStation's symbols and the keys were in the game in short test drives on 27 Dec 2026, and
 nobody has played longer with them yet. Nintendo's have not been in the game yet.
 

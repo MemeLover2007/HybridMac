@@ -415,7 +415,8 @@ class Alle(unittest.TestCase):
                 self.assertTrue(o.sperre('button_symbols', wert, o.STANDARD, lage).startswith(grund), o.sperre('button_symbols', wert, o.STANDARD, lage))
             self.assertEqual([o.sperre('button_symbols', w, o.STANDARD, lage) for w in ('auto', 'xbox')], ['', ''])
             self.assertEqual(o.stand('button_symbols', 'auto', o.STANDARD, lage)[0], o.TESTED)
-            self.assertNotIn('WINMAC_PROMPTS', u.bauen(dict(o.STANDARD, console='s', fsr4='off', controller='keyboard'), lage)[0])
+            for wert in ('auto', 'xbox'):
+                self.assertEqual([n for n in u.bauen(dict(o.STANDARD, console='s', fsr4='off', controller='keyboard', button_symbols=wert), lage)[0] if 'PROMPTS' in n], [])
         with tempfile.TemporaryDirectory() as d:
             p = Path(d)/'nur-lokal/notizen/titel.toml'
             p.parent.mkdir(parents=True)
@@ -425,7 +426,12 @@ class Alle(unittest.TestCase):
                                                  ('keyboard', 'dualsense', True, 'keyboard'), ('xbox', 'dualsense', True, None)):
                 with self.subTest(wert=wert, controller=controller, sony=sony), mock.patch.object(kern_lage, 'playstation_pad', lambda: sony):
                     lage, s = mac(ordner=d), dict(o.STANDARD, console='s', fsr4='off', controller=controller, button_symbols=wert)
-                    self.assertEqual((o.sperre('button_symbols', wert, s, lage), u.bauen(s, lage)[0].get('WINMAC_PROMPTS')), ('', soll))
+                    e = u.bauen(s, lage)[0]
+                    self.assertEqual((o.sperre('button_symbols', wert, s, lage), e.get('WINMAC_PROMPTS')), ('', soll))
+                    self.assertEqual(e.get('WINMAC_PROMPTS_LIVE'), None if wert == 'auto' else '1')      # eine feste Wahl: Auch die erste Aenderung im laufenden Spiel ist sofort zu sehen
+                    with mock.patch.dict(u.GRUND['grund'], WINMAC_PROMPTS_LIVE='0'):
+                        self.assertEqual(u.bauen(s, lage)[0]['WINMAC_PROMPTS_LIVE'], '0')               # wer es selbst abschaltet, behaelt seinen Wert
+                    self.assertFalse([n for n in u.bauen(dict(s, version='original'), lage)[0] if 'PROMPTS' in n])
                     self.assertEqual(o.stand('button_symbols', wert, s, lage)[0], o.TESTED)
         geraet = lambda hersteller, seite, art: dict(VendorID=hersteller, PrimaryUsagePage=seite, PrimaryUsage=art)
         for liste, soll in (([], False), ([geraet(0x54c, 1, 5)], True), ([geraet(0x45e, 1, 5)], False), ([geraet(0x54c, 12, 1)], False), ([geraet(0x45e, 1, 5), geraet(0x54c, 1, 4)], True), ([{}], False)):

@@ -195,7 +195,7 @@ pub const SETTINGS: &[Setting] = &[
         key: "control_scheme",
         page: Page::Controls,
         label: "Control scheme in the game",
-        about: "Match it to the game's own: Pause, Settings, Control Scheme. If Shift does not run, it does not match. Keys drawn in the game's own hints follow at the next start.",
+        about: "Match it to the game's own: Pause, Settings, Control Scheme. If Shift does not run, it does not match. Keys drawn in the game's own hints follow.",
         target: Target::Control(Control::Scheme),
         choices: &[c("classic", 1.0)],
         when: When::Now,

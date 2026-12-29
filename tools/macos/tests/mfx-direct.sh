@@ -88,9 +88,15 @@ static u64 clock_ns;
 static int erh_on(void) { return again; }
 static u64 now_ns(void) { return clock_ns; }
 static void erh_failed(u64 submission, int with_fsr4) { assert(submission == 77); say(with_fsr4 ? "error-fsr4" : "error"); }
+// Whose fault it was says fsr4-blame.h, which has a test of its own. Here it believes what it is told
+#define er_code(error) (error)
+static int fb_whose(int with_fsr4, u64 submission, int place, int slot, long reason, double until_s) { assert(submission == 77 && place == 5 && slot == 6 && reason == 8 && until_s == 9); return with_fsr4; }
 static void ended_badly(int had_fsr4)
 {
     const u64 teil_von = 77;
+    const int bb_slot = 5, prof_slot = 6;
+    const struct { long error; } fb = { 8 };
+    const double end = 9;
 C
     sed -n '/^            if (erh_on()) erh_failed(/,/^            if (had_fsr4 == 2) /p' tools/macos/metal-bridge.sh
     cat <<'C'

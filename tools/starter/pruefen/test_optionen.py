@@ -2026,8 +2026,9 @@ class Werkstatt(unittest.TestCase):
                           'wait': warten, 'no-wait': weiter, 'wait-gpu': dict(weiter, WINMAC_M4_K_DRAIN_EVENT='1'), 'one-queue': {'WINMAC_M4_RT_QUEUE2': '0'},
                           'counts': gruppen, 'clean': dict(gruppen, **warten, WINMAC_M4_VIS_ALIAS='0', WINMAC_METAL_BUF_HEAP_MB='256', WINMAC_M4_RT_ECKEN='1'),
                           'as-before': davor, 'alias': schranken, 'one-address': {'WINMAC_M4_VIS_ALIAS': '3', 'WINMAC_METAL_ALIAS_OWN': '1'}, 'tables': tafeln, 'rules': {'WINMAC_SHADER_STEPS_OFF': 'grenze,licht,maske,raute'},
-                          'full-waits': ganz, 'part-waits': halb, 'mesh-passes': {'WINMAC_M4_MESH_PASSES': '1'}, 'no-wake': {'WINMAC_M4_WAKE': '0'},
+                          'full-waits': ganz, 'part-waits': halb, 'mesh-passes': {'WINMAC_M4_MESH_PASSES': '1'}, 'no-wake': {'WINMAC_M4_WAKE': '0'}, 'no-check': {'WINMAC_M4_GROUP_CHECK': '0'},
                           'locks': {'WINMAC_HAIR_ATOMIC64': '0', 'WINMAC_HAIR_ORDER': '0'}, 'atomic64': {'WINMAC_HAIR_ATOMIC64': '1'}, 'soft': {'WINMAC_SECOND_LODBIAS': '0', 'WINMAC_ANISOTROPY': '0'},
+                          'let-go': {'WINMAC_METAL_TARGET_EVICT': '1'}, 'keep-all': {'WINMAC_METAL_TARGET_EVICT': 'count'},
                           'checks': {'WINMAC_METAL_BOUNDS': '1'}, 'single-reads': {'WINMAC_M5_WIDE_WINDOW': '0', 'WINMAC_M5_ADDR_WIDE_V2': '0', 'WINMAC_M5_RAW_COALESCE_V2': '0', 'WINMAC_M5_GATHER_OPT': '6'}})
         self.assertEqual({n for n in u.LESEN if n != 'WINMAC_METAL_BOUNDS'}, {*u.VERSUCHE['single-reads'][0]})
         for (name, (_, familie, _, gb)), strahlen in itertools.product(MACS.items(), ('on', 'off')):
@@ -2041,7 +2042,7 @@ class Werkstatt(unittest.TestCase):
                     e, a = u.bauen(wahl, lage)
                     return list(e.items()), a['versuch'], [s for s in u.unterschiede(lage, a) if 'trial' in s], [s for s in benchmark.dazu(lage, a) if 'trial' in s], aus.getvalue()
                 *vorher, text = stelle()
-                self.assertEqual((vorher[1:], text.startswith('Nothing is on trial.\n'), [n+' ' in text for n in u.VERSUCHE]), (['', [], []], True, [True]*24), name)
+                self.assertEqual((vorher[1:], text.startswith('Nothing is on trial.\n'), [n+' ' in text for n in u.VERSUCHE]), (['', [], []], True, [True]*27), name)
                 self.assertEqual([dict(vorher[0]).get(n) for n in ('WINMAC_M4_K_DRAIN_EVENT', 'WINMAC_M4_RT_QUEUE2')], ['0', '1' if strahlen == 'on' else None])
                 # Was ein Mac ohnehin hat, was es ohne Raytracing nicht gibt und was nur fuer andere Chips ist, aendert nichts, und der Satz sagt es
                 nichts = {n: 'nothing, this Mac does that anyway' for n in ('wait', 'no-wait', 'full-waits', 'part-waits', 'counts', 'locks')
@@ -2055,6 +2056,7 @@ class Werkstatt(unittest.TestCase):
                 nichts.update({'overlap': 'nothing, this Mac does that anyway', **dict.fromkeys(('compare', 'whole-passes'), 'nothing, it is only for M3 and M4')} if familie != 1009 else
                               {'compare': 'nothing while ray tracing is off'} if strahlen == 'off' else {})
                 nichts.update({} if familie and familie < M5 else {'layers': 'nothing, it is only for M1 to M4'})
+                nichts['keep-all' if familie and familie < M5 else 'let-go'] = 'nothing, this Mac does that anyway'
                 nichts.update({} if familie and familie >= M5 else dict.fromkeys(('checks', 'single-reads'), 'nothing, it is only for M5 and later'))
                 ohne = {'WINMAC_HAIR_ATOMIC64', 'WINMAC_HAIR_ORDER', 'WINMAC_ANISOTROPY', 'WINMAC_M4_LODBIAS', 'WINMAC_METAL_ALIAS_OWN', 'WINMAC_M4_RT_ECKEN', 'WINMAC_M4_RT_NIE', 'WINMAC_M4_RAY_START', 'WINMAC_METAL_FWD_PROGRESS', 'WINMAC_M4_TURNS'}
                 for versuch, (schalter, was, _) in u.VERSUCHE.items():
@@ -2072,7 +2074,7 @@ class Werkstatt(unittest.TestCase):
                     self.assertEqual(dict(e), {**sonst, **(eigene if versuch not in nichts else {})}, (name, versuch))
                     self.assertEqual((gilt, benchmarksatz), ('', []) if versuch in nichts else (voll, ['"%s" on trial' % voll]))
                     self.assertEqual([nichts.get(versuch, was) in s and ('Click "Make native" once' in s) == (voll != versuch) for s in fenstersatz], [True])
-                    self.assertIn('against '+{'layers': 'long black rectangles in the sky', 'soft': 'fine patterns that flicker', 'checks': 'dark rooms that suddenly turn bright red',
+                    self.assertIn('against '+{'layers': 'long black rectangles in the sky', 'soft': 'fine patterns that flicker', 'let-go': 'memory that grows the longer you play', 'checks': 'dark rooms that suddenly turn bright red',
                                                  'single-reads': 'dark rooms that suddenly turn bright red'}.get(versuch, 'dropouts of the graphics chip')+': ', fenstersatz[0])
                     self.assertEqual(text, fenstersatz[0]+'\nThis counts from the next start of the game.\n')
                     self.assertTrue(stelle()[-1].startswith(fenstersatz[0]+'\n\n'))

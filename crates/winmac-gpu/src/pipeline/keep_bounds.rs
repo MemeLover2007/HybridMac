@@ -15,6 +15,9 @@
 //! - three next to these two, which nobody has caught at it yet: another filter of that cache and the program that mixes its light into the
 //!   picture take a record by a number from the same table and hand on what they find as light, and the copy beside the first one writes to
 //!   such a number. Known from reading them, after dark rooms turned bright red with the two above protected;
+//! - five that sort and shade what the rays for this light hit, counted on an M5 Pro in an ordinary shop. The three that sort look a material up
+//!   under the number for "none", which lies behind the last one. The two that shade for the cache go on from what they find there, and at 65
+//!   places they took something other than 0 the whole time. The cache keeps what they make, and it lights the room;
 //! - two that blur a makeup and take more steps than they have weights for: the whole face near black (sahib453/WinMac#419).
 //!
 //! `WINMAC_METAL_BOUNDS_FOR` changes the list: `0` or `off` for none, or 16-digit hashes, separated by commas, in the place of ours. Only these
@@ -26,7 +29,7 @@ use std::sync::OnceLock;
 const NAME: &str = "WINMAC_METAL_BOUNDS_FOR";
 
 /// Which programs these are, by the [`mark`] of their hash. The hash itself names a file of the title, and such names stay out of this source.
-const KNOWN: [u32; 20] = [
+const KNOWN: [u32; 25] = [
     // Particle effects: two vertex programs and eleven pixel programs.
     0xe82e_ddc3, 0x237f_3703, 0x99ff_82eb, 0x84fa_d243, 0xcc5f_0cd3, 0x8fa5_bdf4, 0xdf1d_bb5c,
     0x2906_3524, 0x9972_082b, 0x0e6f_e4a1, 0xcf8b_d98a, 0x0c50_9277, 0x4289_c8d5,
@@ -34,6 +37,8 @@ const KNOWN: [u32; 20] = [
     0x42fa_1c4e, 0x093e_d945,
     // Its other filter, the program that mixes its light in, and the other copy.
     0x60da_3bd8, 0x741a_4068, 0x5200_2b94,
+    // What sorts the hits of its rays, of the probes' and of the panes', and what shades them for the cache, first and second.
+    0xd4f6_13e5, 0xdad1_752c, 0xaa25_c824, 0xe211_8e4b, 0xa0d8_e1f2,
     // A makeup's blur, across and down.
     0x9d01_7d05, 0x78ae_01d8,
 ];

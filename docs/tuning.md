@@ -648,7 +648,7 @@ cause, and our M5 Pro does it far too rarely for us to look for it here. If your
 see whether it matters.
 
 ```bash
-./Start.command trial compare    # or whole-passes, overlap, no-wait, wait, wait-gpu, one-queue, full-waits, part-waits, mesh-passes, counts, clean, as-before, alias, one-address, tables, rules, no-wake, locks, atomic64, layers, soft, checks, single-reads
+./Start.command trial compare    # or whole-passes, overlap, no-wait, wait, wait-gpu, one-queue, full-waits, part-waits, mesh-passes, counts, clean, as-before, alias, one-address, tables, rules, no-wake, no-check, locks, atomic64, layers, soft, let-go, keep-all, checks, single-reads
 ./Start.command trial            # says what holds, and what there is to try
 ./Start.command trial off        # back to what this Mac gets
 ```
@@ -678,6 +678,8 @@ see whether it matters.
 | `atomic64` | `WINMAC_HAIR_ATOMIC64=1` | **M2 only.** Hair, leaves and fences are drawn with an instruction of the chip instead of one layer after the other (next heading) | M3 and newer do that anyway, and an M1 cannot. macOS 27.2 allows it on an M2 (read in it), but nobody has tried it there. If the version you have does not allow it on an M2, the answer says so. Click "Make native" once: until then the game makes these shaders while you play | Not measured, and not on an M5: we have no M2 |
 | `layers` | `WINMAC_METAL_ATOMIC_LAYERS=0` | **M1 to M4 only, and not against dropouts.** Textures of many layers, for fog and light in the air, are made as before version 2026-12-28-3 (section 6) | If you see long black rectangles in the sky. We do not know whether they come from this. Parts of the fog and of that light may be missing with it | Nothing, an M5 does not need them |
 | `soft` | `WINMAC_SECOND_LODBIAS=0`, `WINMAC_ANISOTROPY=0` | **Not against dropouts.** Textures are softer than the title wants them, and what is seen at a low angle blurs sooner in the distance, as up to version 2026-12-28-5 (section 6) | If fine patterns, such as grilles, cloth or grooves in a road, flicker on your Mac since that version. Tell us if this is calmer | Not measured. Finer levels take longer to read, so it can only save time |
+| `let-go` | `WINMAC_METAL_TARGET_EVICT=1` | **For M1 to M4, and not against dropouts.** Pictures the game drew into leave the graphics memory once the game has given back the memory under them, as on an M5 (table at the top of this section) | The game needs more memory the longer you play, and this should slow that down. Nobody has tried it on an M1 to M4 yet, so by itself your Mac only counts them. Should a picture go too early, the chip drops out, **so save more often**. Half an hour in the city helps most, then send the log: the lines `metal targets` say how many went | Nothing, an M5 does that anyway |
+| `keep-all` | `WINMAC_METAL_TARGET_EVICT=count` | Every picture the game drew into stays in the graphics memory, as up to version 2026-12-29. The session log only counts how many could go | M1 to M4 do that anyway. For an M5 or M6 that drops out more often since they leave it there | No time, but the game needs more memory the longer you play |
 | `checks` | `WINMAC_METAL_BOUNDS=1` | **M5 and later only, and not against dropouts.** Every shader looks whether it reads past the end of its data, and gets 0 there as on the console. M1 to M4 do that anyway. A shader that looks reads numbers one by one, so this does what `single-reads` does, too | If a dark room suddenly turns bright red on your Mac, or any other colour (see below) | About 3 ms a frame (62 without, 64.7 with), measured on an M5 with 16 GB at 960x544 with ray tracing. Not measured on other Macs |
 | `single-reads` | `WINMAC_M5_WIDE_WINDOW=0`, `WINMAC_M5_ADDR_WIDE_V2=0`, `WINMAC_M5_RAW_COALESCE_V2=0`, `WINMAC_M5_GATHER_OPT=6` | **M5 and later only, and not against dropouts.** Shaders read numbers one by one that they otherwise read up to four at a time, but nothing looks for the end of the data | To tell the two reasons apart (see below) | Not measured. It saves nothing |
 
@@ -690,7 +692,7 @@ see whether it matters.
 `WINMAC_AMBIENT_OPEN`. FSR 4 goes its usual way and not the one that was fastest on your Mac (`WINMAC_FSR4_WAYS`),
 and "Make native" leaves out the eight steps of the optimizers that are new since (`WINMAC_SHADER_STEPS_OFF`). HDR was off by itself then, and Anti-lag and AMD Redstone did not exist. A test
 compares all of it with the starter of that version, switch for switch. Some of what is off is there to keep the chip from standing still, so **with `as-before` it may stand still more often**:
-for finding out, not for playing. The sound, the log and the menus stay as they are, and so do repairs that have no switch. One repair that has a switch stays, too: 20 programs keep their bounds checks on an M5 and
+for finding out, not for playing. The sound, the log and the menus stay as they are, and so do repairs that have no switch. One repair that has a switch stays, too: 25 programs keep their bounds checks on an M5 and
 later, and on an M3 or M4 with the shader speedup (`WINMAC_METAL_BOUNDS_FOR` in [macos.md](macos.md)).
 
 It holds from the next start on until the next update, also for the app, and changes no file in this folder. After an update the window and the next start say that it has ended. A new name takes the place of the one before. If a name changes nothing on your Mac, the
@@ -704,8 +706,9 @@ time in 20, 15 minutes one time in 100, 20 minutes one time in 400. One dropout 
 the benchmark show what it costs, and say nothing about dropouts.
 
 **When a dark room suddenly turns bright red (M5 and later).** The light of a room is kept in tables from one frame to the next. One wrong number in there can spread over the room and stay until the picture
-cuts. On an M5 the shaders differ from those of an M1 to M4 in two ways: they do not look whether they read past the end of their data, and they read several numbers at a time. Nobody knows yet
-which of the two it is, or whether it is one of them at all. I have never seen it on my own M5 Pro, so your Mac can find out what mine cannot:
+cuts. On an M5 the shaders differ from those of an M1 to M4 in two ways: they do not look whether they read past the end of their data, and they read several numbers at a time. The first
+is the likely reason: on 29 December 2026 I counted on my M5 Pro, and in an ordinary shop five programs of this light took foreign numbers from past the end all the time. Since then
+they look, too. I have never seen a room turn red here, so only your Mac can tell whether that was all:
 
 1. `./Start.command trial checks`, click "Make native", and play where it happened, for as long as it took before.
 2. Is it gone? Then `./Start.command trial single-reads`, "Make native" once more, and the same place again. If it is back, the missing look for the end was the reason. If it stays away, it was reading

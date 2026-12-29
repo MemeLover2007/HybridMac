@@ -551,7 +551,7 @@ struct OptionRow: View {
                 OptionLine {
                     HStack(spacing: Look.Card.part) {
                         Text(option.title).lettering(.label).foregroundStyle(option.applies ? .text : .field)
-                        if explained { Explained(options: [option], signs: [:]) }
+                        if explained { Explained(options: [option]) }
                     }
                     Badge(option: option)
                     OptionControl(option: option, saysWhy: saysWhy).fixedSize()

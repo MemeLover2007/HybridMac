@@ -352,12 +352,12 @@ struct Click {
         check("nobody recommends it there", !lines.contains { $0.contains("Recommended") })
         starter.set("log", to: .name("on"))
         await wait("the log is on") { starter.status?.choice["log"] == .name("on") }
-        // Two switches have only a sign on the page. The question mark beside them says what they are, another one which way for a controller is the best
-        func told(_ ids: String...) -> [String] { Lines(ExplainedPanel(options: starter.status!.options.filter { ids.contains($0.id) }, signs: PlayCard.signs), starter).texts }
-        let signs = told("input_guide", "first_person"), ways = told("controller"), marks = Lines(GamePage(), starter).texts.filter { $0 == "?" }.count
-        check("three question marks are on the page \(marks)", marks == 3)
-        check("what the two signs stand for \(signs)", ["Button guide", "First person"].allSatisfy(signs.contains) && signs.contains { $0.hasPrefix("A small strip in the game") }
-            && signs.contains { $0.contains("first-person view") })
+        // A question mark beside an option says more about it: what the button guide is, and which way for a controller is the best
+        func told(_ ids: String...) -> [String] { Lines(ExplainedPanel(options: starter.status!.options.filter { ids.contains($0.id) }), starter).texts }
+        let more = told("input_guide", "first_person"), ways = told("controller"), names = Lines(ControlsPage(), starter).texts
+        check("what the two switches do \(more)", ["Button guide in the game", "First person"].allSatisfy(more.contains) && more.contains { $0.hasPrefix("A small strip in the game") }
+            && more.contains { $0.contains("first-person view") })
+        check("every switch on the page Controls has its name beside it", ["Controller", "Mouse beside the controller", "Button guide in the game", "Button symbols"].allSatisfy(names.contains) && Lines(GamePage(), starter).texts.contains("First person"))
         // Anti-lag is on by itself. Its switch is a line in the card of the generated pictures, whether there are any or not
         check("anti-lag starts on, and says to leave it so", starter.status?.choice["anti_lag"] == .name("on") && starter.status?.option("frame_generation") != nil
             && Lines(PicturePage(), starter).texts.contains("Anti-lag") && told("anti_lag").contains { $0.contains("Leave it on.") })
@@ -384,7 +384,7 @@ struct Click {
         }
         starter.set("input_guide", to: .name("off"))
         await wait("the button guide is off again") { starter.status?.choice["input_guide"] == .name("off") }
-        check("the mouse beside a controller has a line of its own", Lines(GamePage(), starter).texts.contains("Mouse beside the controller"))
+        check("the mouse beside a controller has a line of its own", names.contains("Mouse beside the controller") && !Lines(GamePage(), starter).texts.contains("Mouse beside the controller"))
         starter.set("mouse", to: .name("off"))
         await wait("a controller can have the game to itself, and it is still Standard") { starter.status?.choice["mouse"] == .name("off") && starter.status?.profile == "standard" }
 

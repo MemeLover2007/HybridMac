@@ -321,7 +321,7 @@ class ImFenster(Mac):
 
     def test_ab_werk(self):
         z = self.zustand()
-        self.assertEqual((z['blocked'], z['own'], z['note'], list(z['kinds'])), ('', [], controller.SOFORT, list(controller.ARTEN)))
+        self.assertEqual((z['blocked'], z['own'], z['note'], list(z['kinds'])), ('', [], tasten.SOFORT, list(controller.ARTEN)))
         for art, k in z['kinds'].items():
             self.assertEqual((k['changed'], k['missing'], k['vibration'], k['light'], k['dead'], k['rest'], k['reach']), (0, dict(foot=[], car=[]), 100, 'auto', dict(left=None, right=None), [0]*4, [1, 1]), art)
             stark = controller.STARK

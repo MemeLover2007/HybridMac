@@ -138,7 +138,7 @@ OPTIONEN = (
     Option('mouse_aim', 'While aiming', 'mouse', (),
            'How fast the mouse is while you aim, next to how fast it is otherwise. Less makes it easier to hit.',
            (Beleg('', 'tools/starter/kern/optionen.py', "mouse_aim='WINMAC_MOUSE_AIM'"),), Regler(0.25, 1.5, 0.05, True)),
-    Option('input_guide', 'Button guide', 'controls', AN_AUS,
+    Option('input_guide', 'Button guide in the game', 'controls', AN_AUS,
            "A small strip in the game: which of your keys, or which sign on a DualSense, is which of the game's eight buttons. F9 hides or shows it.",
            (Beleg('WINMAC_INPUT_GUIDE', 'crates/winmac-hle/src/modules/gameinput_guide.rs', 'fn from_env'),)),
     Option('button_symbols', 'Button symbols', 'controls',

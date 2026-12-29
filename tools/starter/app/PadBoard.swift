@@ -163,11 +163,15 @@ struct PadBoard: View {
             Canvas { context, _ in draw(plan, in: context) }.allowsHitTesting(false).accessibilityHidden(true)
             ForEach(PadButton.allCases, id: \.self) { button in         // the buttons of the drawing can be clicked too
                 if let box = plan.box(button), !controls.isLocked {
-                    let spot = PadSpot.button(button)
-                    Button { controls.choosing = spot } label: { Color.clear.frame(width: max(m.hit, box.width), height: max(m.hit, box.height)).contentShape(.rect) }
+                    let spot = PadSpot.button(button), isHigh = [.l1, .l2, .r1, .r2].contains(button)          // one behind the other: only what one sees of them counts
+                    Button { controls.choosing = spot } label: {
+                        if isHigh { Color.clear.frame(width: plan.picture.width, height: plan.picture.height).contentShape(PadArea(kind: kind, button: button)) } else {
+                            Color.clear.frame(width: max(m.hit, box.width), height: max(m.hit, box.height)).contentShape(.rect)
+                        }
+                    }
                         .buttonStyle(Single(style: Bare())).focusable(false).accessibilityHidden(spots.contains(spot)).accessibilityLabel(kind.label(button))
                         .popover(isPresented: open(spot, here: !spots.contains(spot)), arrowEdge: .bottom) { field(spot) }
-                        .position(x: box.midX, y: box.midY)
+                        .position(x: isHigh ? plan.picture.midX : box.midX, y: isHigh ? plan.picture.midY : box.midY)
                 }
             }
             column(plan.left, onRight: false, in: plan)

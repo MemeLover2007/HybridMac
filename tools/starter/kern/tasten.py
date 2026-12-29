@@ -122,7 +122,9 @@ FUSSNOTE = 'On a MacBook hold fn for F8 and F10.'
 KEINE = 'no key'
 UNLESBAR = 'Your own keys could not be read, so the first keys count. Changing one here makes a new file.'
 ORIGINAL = 'The original WinMac has its own keys.'
-SOFORT = "A change counts at once, in a running game too. The game's own hints show it from its next start on."
+# Wann die Einblendungen des Spiels eine neue Taste oder einen neuen Knopf zeigen. Nur hier: Das Fenster sagt es bei der Tastatur und bei den Controllern (lagen.py). '' = gar nichts
+EINBLENDUNGEN = "The game's own hints show it from its next start on."
+SOFORT = ('A change counts at once, in a running game too. '+EINBLENDUNGEN).strip()
 ERST_DANN = 'The game that is running was started without this. A change counts from its next start on.'
 
 

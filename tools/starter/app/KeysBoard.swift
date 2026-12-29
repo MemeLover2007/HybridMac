@@ -187,7 +187,7 @@ struct MouseCard: View {
     private var isPlaying: Bool { if case .playing = starter.work { true } else { false } }
 
     var body: some View {
-        Card(title: "Mouse") { Explained(options: options, signs: [:]) } content: {
+        Card(title: "Mouse") { Explained(options: options) } content: {
             Grid(alignment: .leading, horizontalSpacing: Look.Card.beside, verticalSpacing: Look.Card.part) {
                 ForEach(options) { option in
                     GridRow {

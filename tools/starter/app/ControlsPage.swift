@@ -186,7 +186,7 @@ struct FeelCard: View {
         Card(title: kind.hasTriggers ? "Triggers and vibration" : "Vibration") {} content: {
             if kind.hasTriggers { row("Triggers", "trigger", kept?.trigger, ["resist.left", "resist.right"], kept?.resist.right ?? 0, .triggers) { controls.hub.feel(triggers: $0, on: kind) } }
             row("Vibration", "rumble", kept?.rumble, ["vibration"], kept?.vibration ?? 100, .vibration) { controls.hub.feel(vibration: $0, on: kind) }
-            Caption(kind.hasTriggers ? "The triggers push back only when something happens: when you shoot, at full gas and when you brake hard. The switches turn them off." : "The switch turns it off.")
+            Caption(kind.hasTriggers ? "The triggers push back only while something happens, as when you shoot or brake hard. The switches turn it off." : "The switch turns it off.")
         }
         .disabled(controls.isLocked)
     }

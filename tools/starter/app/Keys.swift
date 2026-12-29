@@ -37,31 +37,25 @@ private struct KeysHelp: ViewModifier {
 struct Explained: View {
     @Held private var showing = false
     let options: [Status.Option]
-    var signs: [String: String] = [:]
 
     var body: some View {
         let what = "What is \(options.map(\.title).joined(separator: ", "))?"
         Button { showing = true } label: { Text("?") }
             .buttonStyle(Single(style: QuestionMark())).environment(\.isEnabled, true)         // while the game runs too, when everything around it is off
             .help(what).accessibilityLabel(what)
-            .popover(isPresented: $showing, arrowEdge: .bottom) { ExplainedPanel(options: options, signs: signs).environment(\.isEnabled, true) }
+            .popover(isPresented: $showing, arrowEdge: .bottom) { ExplainedPanel(options: options).environment(\.isEnabled, true) }
             .frame(height: Look.Keys.mark)          // what can be clicked is higher than a line, and must not push the lines of a card apart
     }
 }
 
 struct ExplainedPanel: View {
     let options: [Status.Option]
-    let signs: [String: String]
 
     var body: some View {
         VStack(alignment: .leading, spacing: Look.Popover.gap) {
             ForEach(options) { option in
                 if option.id != options.first?.id { Line() }
-                HStack(spacing: Look.Card.gap) {
-                    if let sign = signs[option.id] { Image(systemName: sign).accessibilityHidden(true) }
-                    Text(option.title).accessibilityAddTraits(.isHeader)
-                }
-                .lettering(.choice)
+                Text(option.title).lettering(.choice).accessibilityAddTraits(.isHeader)
                 let told = option.values.filter { !$0.text.isEmpty }
                 if told.isEmpty { Caption(option.text) }
                 ForEach(told) { value in

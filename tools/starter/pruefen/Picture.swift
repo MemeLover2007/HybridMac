@@ -140,9 +140,8 @@ struct Picture {
                 .background(.black.opacity(0.25)).ignoresSafeArea()
             })
         case "keys": AnyView(KeysPanel(title: "Keyboard and mouse", keys: status!.keys!))
-        case "signs": AnyView(ExplainedPanel(options: status!.options.filter { PlayCard.signs[$0.id] != nil }, signs: PlayCard.signs))
-        case "effects": AnyView(EffectsPanel(options: ["heat_haze", "distance_blur", "depth_of_field", "vignette"].compactMap(status!.option)))
-        case "ways": AnyView(ExplainedPanel(options: status!.options.filter { $0.id == "controller" }, signs: [:]))
+        case "signs": AnyView(ExplainedPanel(options: status!.options.filter { ["input_guide", "first_person"].contains($0.id) }))
+        case "ways": AnyView(ExplainedPanel(options: status!.options.filter { $0.id == "controller" }))
         case "log", "hung", "photos": AnyView(LogSheet(log: status!.logs.list[0], room: behind.height - Look.titleBar, inside: words.contains("open"), sharing: words.contains("open")))
         case "result": AnyView(LogSheet(log: status!.logs.list.first { !$0.benchmark.result.isEmpty } ?? status!.logs.list[0]))      // of a benchmark
         case "inside": AnyView(Contents(log: status!.logs.list[0]).padding().frame(width: Look.Sheet.width))

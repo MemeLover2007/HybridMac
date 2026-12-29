@@ -94,45 +94,25 @@ struct ProfileCard: View {
     }
 }
 
-/// A switch without a line of its own, beside a sign. The question mark next to it says what the sign stands for.
-struct SignSwitch: View {
-    let option: Status.Option
-    let symbol: String
-
-    var body: some View {
-        HStack(spacing: Look.Card.part) {
-            Image(systemName: symbol).lettering(.label).foregroundStyle(option.applies ? .text : .field).accessibilityHidden(true)
-            OptionControl(option: option).fixedSize().disabled(!option.applies)
-        }
-        .help(option.values.first { $0.id == "on" }.flatMap { $0.blocked.isEmpty ? nil : $0.blocked } ?? option.text)
-    }
-}
-
 struct PlayCard: View {
     @Environment(Starter.self) private var starter
     let options: [Status.Option]
     let fixed: String
-    var isWide = false      // as wide as the page: what does not belong to the controller itself stands beside it
+    var isWide = false      // as wide as the page, with two columns
 
-    static let signs = ["input_guide": "gamecontroller", "first_person": "eye"]
-    /// Why first person or a look of the symbols is grey, once for both: mostly they lack the same
+    static let explained = ["controller", "input_guide", "button_symbols", "first_person"]
+    /// Why a look of the symbols is grey, once for all of them: they lack the same
     private var lacking: [String] {
-        options.filter { $0.applies && ["button_symbols", "first_person"].contains($0.id) }.flatMap(\.values).map(\.blocked)
-            .reduce(into: []) { if !$1.isEmpty, !$0.contains($1) { $0.append($1) } }
+        options.filter { $0.applies && $0.id == "button_symbols" }.flatMap(\.values).map(\.blocked).reduce(into: []) { if !$1.isEmpty, !$0.contains($1) { $0.append($1) } }
     }
 
     var body: some View {
-        let above = options.filter { Self.signs[$0.id] != nil }
-        Card(title: "Play with") {
-            Spacer(minLength: 0)
-            ForEach(above) { SignSwitch(option: $0, symbol: Self.signs[$0.id] ?? "") }
-            if !above.isEmpty { Explained(options: above, signs: Self.signs) }
-        } content: {
+        Card(title: "Play with") {} content: {
             if !options.contains(where: { $0.id == "controller" }), starter.status?.option("controller") != nil { PlaysWith() }
-            let lines = options.filter { Self.signs[$0.id] == nil }, first = isWide ? 1 : lines.count
+            let first = isWide ? 2 : options.count
             HStack(alignment: .top, spacing: Look.Controls.apart) {
-                rows(Array(lines.prefix(first)))
-                if isWide { rows(Array(lines.dropFirst(first))) }
+                rows(Array(options.prefix(first)))
+                if isWide { rows(Array(options.dropFirst(first))) }
             }
             if !fixed.isEmpty { Caption(fixed) }
         }
@@ -141,7 +121,7 @@ struct PlayCard: View {
     private func rows(_ options: [Status.Option]) -> some View {
         VStack(alignment: .leading, spacing: Look.Card.gap) {
             ForEach(options) { option in
-                OptionRow(option: option, note: option.id == "controller" ? option.text(of: starter.value(option)) : "", reasons: option.id != "button_symbols", explained: ["controller", "button_symbols"].contains(option.id))
+                OptionRow(option: option, note: option.id == "controller" ? option.text(of: starter.value(option)) : "", reasons: option.id != "button_symbols", explained: Self.explained.contains(option.id))
                 if option.id == "button_symbols" { ForEach(lacking, id: \.self) { Caption($0) } }
             }
         }

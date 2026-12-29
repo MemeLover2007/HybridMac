@@ -155,6 +155,8 @@ extension Click {
         controls.set(light: "#2F6BFF", on: .dualsense)
         check("the page does not wait for the core", controls.number("vibration", 100, on: .dualsense) == 35 && controls.deadZone(.dualsense) == 0.2 && controls.light(.dualsense) == "#2F6BFF")
         await wait("then the core has it") { controls.waiting.isEmpty && controls.settings(.dualsense)?.vibration == 35 && controls.settings(.dualsense)?.dead.left == 0.2 && controls.settings(.dualsense)?.light == "#2F6BFF" }
+        func canUndo() -> Bool { Lines(ControlsPage(), starter).all.first { $0.title == "Undo all" }?.isEnabled == true }
+        check("no button does anything else, and it can be taken back all the same", changed() == 0 && canUndo())
         controls.set(light: "off", on: .dualsense)
         await wait("the light is off") { controls.waiting.isEmpty && controls.settings(.dualsense)?.light == "off" }
         check("and so it is on the controller", hub.tried[.dualsense] == [0, 0, 0])
@@ -163,6 +165,18 @@ extension Click {
         check("on the controller too", hub.tried[.dualsense]?.map { ($0 * 255).rounded() } == [47, 107, 255])
         controls.set(light: "auto", on: .dualsense)
         check("automatic: the controller gets back the light it had", hub.tried[.dualsense] == nil)
+        controls.set(light: "#FF3B4E", on: .dualsense)
+        check("the sticks have something of their own", controls.hasOwnSticks(.dualsense) && !controls.hasOwnSticks(.xbox) && Lines(SticksCard(kind: .dualsense, controls: controls), starter).texts.contains("Undo"))
+        controls.resetSticks(.dualsense)
+        await wait("only the sticks as at first") { !controls.hasOwnSticks(.dualsense) && controls.waiting.isEmpty && controls.settings(.dualsense)?.light == "#FF3B4E" && controls.settings(.dualsense)?.vibration == 35 }
+        controls.set("vibration", "55", on: .dualsense)         // a moment later the core would have got it
+        controls.set("vibration", "60", on: .xbox)
+        controls.resetAll(.dualsense)
+        await wait("Undo all takes everything back, the slider that was moved a moment ago as well") { controls.settings(.dualsense)?.light == "auto" && controls.settings(.dualsense)?.vibration == 100 && !controls.isOwn(.dualsense) }
+        await wait("and leaves the other controller alone") { controls.waiting.isEmpty && controls.settings(.xbox)?.vibration == 60 }
+        check("it stays like that, and the light is as it was", !controls.isOwn(.dualsense) && hub.tried[.dualsense] == nil && !canUndo())
+        controls.resetAll(.xbox)
+        await wait("that one too") { !controls.isOwn(.xbox) }
         check("another controller keeps its own", controls.settings(.xbox)?.changed == 0 && controls.settings(.xbox)?.vibration == 100)
         controls.set(asPrinted: true)
         await wait("A and B as printed on a Nintendo controller") { controls.asPrinted }

@@ -82,7 +82,7 @@ struct ControlsCard: View {
         return ["Connected", pad.battery.map { "battery \($0) %" + (pad.charging ? ", charging" : "") }].compactMap(\.self).joined(separator: " · ")
     }
 
-    private var changed: Bool { if case .pad(let kind) = controls.shown { (controls.settings(kind)?.changed ?? 0) > 0 && !controls.isLocked } else { (starter.keyChange?.own ?? 0) > 0 && starter.keyChange?.blocked == "" } }
+    private var changed: Bool { if case .pad(let kind) = controls.shown { controls.isOwn(kind) && !controls.isLocked } else { (starter.keyChange?.own ?? 0) > 0 && starter.keyChange?.blocked == "" } }
 
     private func undoAll() { if case .pad(let kind) = controls.shown { controls.resetAll(kind) } else { controls.keys.reset() } }
 
@@ -129,7 +129,9 @@ struct SticksCard: View {
                         Caption(calibration.isResting ? "Let go of both sticks" : "Now move both once around, along the edge")
                     } else {
                         Button("Calibrate") { controls.calibrate(kind) }.disabled(controls.hub.pad(kind) == nil)
-                        Caption("Fixes a stick that drifts")
+                        if controls.hasOwnSticks(kind) {
+                            Button("Undo") { controls.resetSticks(kind) }.help("Takes back the calibration and the dead zone.").accessibilityHint("Takes back the calibration and the dead zone.")
+                        } else { Caption("Fixes a stick that drifts") }
                     }
                 }
             }

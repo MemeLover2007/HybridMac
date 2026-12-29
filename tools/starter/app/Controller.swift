@@ -28,6 +28,7 @@ extension Status {
             let buttons: [String: Button]
             let swap, invert: Bool
             let dead: Sides<Double?>
+            var rest: [Double]?, reach: [Double]?       // from the calibration: where the sticks rest, and how far they get
             let vibration: Int
             let resist: Sides<Int>
             var rumble: Bool?, trigger: Bool?
@@ -36,6 +37,7 @@ extension Status {
             var missing: [String: [String]]?         // the buttons of the game that nobody can press, on foot and in a car
         }
         let blocked, note, scheme: String
+        var own: [String]?          // the kinds of controllers on which anything at all was changed
         let schemes: [Scheme]
         let situations: [Situation]
         let actions: [String: [String: Act]]
@@ -227,7 +229,15 @@ final class Controls {
         }
     }
 
-    func resetAll(_ kind: PadKind) { ask { ["--pad-reset", kind.rawValue] } }
+    /// Anything at all, also a slider or a calibration
+    func isOwn(_ kind: PadKind) -> Bool { status?.own?.contains(kind.rawValue) ?? ((settings(kind)?.changed ?? 0) > 0) }
+
+    func resetAll(_ kind: PadKind) {
+        forget(on: kind)
+        (lastLight[kind], calibration, hub.moved) = (nil, nil, nil)
+        hub.shine(nil, on: kind)
+        ask { ["--pad-reset", kind.rawValue] }
+    }
     func set(scheme: String) { ask { ["--f10", "control_scheme=\(scheme)"] } }
 
     /// The letters of a Nintendo controller are the other way round than those of the game. By itself the place counts.
@@ -249,6 +259,10 @@ final class Controls {
                 waiting = waiting.filter { sent[$0.key] != $0.value }
             }
         }
+    }
+    /// What the core does not know yet and does not have to know any more
+    private func forget(_ keys: [String]? = nil, on kind: PadKind) {
+        waiting = waiting.filter { entry in !(keys.map { $0.contains { entry.key == "\(kind.rawValue).\($0)" } } ?? entry.key.hasPrefix(kind.rawValue + ".")) }
     }
 
     /// One after the other: the core reads what is written down, changes it and writes it again. Of two at once the later one would bring back what the first one has just changed.
@@ -309,6 +323,17 @@ final class Controls {
     }
 
     func stopCalibrating() { (calibration, hub.moved) = (nil, nil) }
+
+    private static let ofSticks = ["rest", "reach", "dead.left", "dead.right"]
+    func hasOwnSticks(_ kind: PadKind) -> Bool {
+        guard let now = settings(kind) else { return false }
+        return now.rest?.contains { $0 != 0 } == true || now.reach?.contains { $0 != 1 } == true || now.dead.left != nil || now.dead.right != nil
+    }
+    /// As if nobody had calibrated them or moved the slider. What the buttons do stays.
+    func resetSticks(_ kind: PadKind) {
+        forget(Self.ofSticks, on: kind)
+        ask { Self.ofSticks.flatMap { ["--pad", "\(kind.rawValue).\($0)=factory"] } }
+    }
 }
 
 /// First both sticks are let go, that is where they rest. Then each goes once around, that is how far it gets.

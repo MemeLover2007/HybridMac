@@ -142,7 +142,7 @@ class Lauf(Basis):
             ist.append((*start('--log', 'on'), auswahl()['frame_generation']))
         self.assertEqual(ist, [
             (0, '0:', ['What you changed in the F10 menu also counts for the next start. Frame generation: Apple MetalFX, Mouse look speed: 2×, Upscaler: spatial.'], True, 'on'),
-            (0, '1: [picture] upscaler = spatial', ['Still set from the F10 menu in the game: Upscaler spatial. Choose "default" there to take it back.'], False, 'on')])
+            (0, '1: [picture] upscaler = spatial [controls]', ['Still set from the F10 menu in the game: Upscaler spatial. Choose "default" there to take it back.'], False, 'on')])
         fsr4 = next(x for x in json.loads(self.rufen('state', '--json')[1])['options'] if x['id'] == 'fsr4')
         self.assertIn('"Upscaler: spatial" in the F10 menu', next(w['text'] for w in fsr4['values'] if w['id'] == fsr4['value']))
 

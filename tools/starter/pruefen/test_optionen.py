@@ -1184,7 +1184,7 @@ class Regeln(unittest.TestCase):
         self.assertEqual(self.gelesen(voll, alt), eigenes)
         with self.assertRaises(ValueError):
             o.fertig(dict(frame_generation_cleanup='on'))
-        self.assertEqual((o.zeilen(alt)[-1], len(o.zeilen(dict(alt, kommt_erst_noch='on')))), (('FG motion clean-up', 'Off'), len(alt)-1))       # 16:9 steht nicht da
+        self.assertEqual((o.zeilen(alt)[-1], len(o.zeilen(dict(alt, kommt_erst_noch='on')))), (('FG motion clean-up', 'Off'), len(alt)-1-len(o.MAUS)))       # 16:9 steht nicht da, und kein Regler der Maus, den niemand bewegt hat
         self.assertEqual([o.zeigen('version', x) for x in ('classic', 'x')], ['Classic', 'x'])
 
     def test_redstone_werte_und_schalter(self):

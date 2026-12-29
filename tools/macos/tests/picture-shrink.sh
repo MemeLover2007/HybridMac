@@ -7,11 +7,12 @@ tmp="$(mktemp -d "${TMPDIR:-/tmp}/winmac-shrink.XXXXXX")"
 trap 'rm -f "$tmp/check.m" "$tmp/check"; rmdir "$tmp"' EXIT
 
 {
-    printf '%s\n' '#import <Metal/Metal.h>' '#include <math.h>' 'static id<MTLDevice> device;'
+    printf '%s\n' '#import <Metal/Metal.h>' '#include <math.h>' '#include <stdatomic.h>' 'static id<MTLDevice> device;'
     # The Objective-C source is embedded in the bridge's build script.
     sed -n '/^static int m4_present_direct_16_9_on(void)$/,/^}/p; /^static id<MTLRenderPipelineState> present_pipeline, /p
         /^#define OVERLAY_SUM /,/"}\\n"$/p; /^static NSString \*const PRESENT_SOURCE = /,/;$/p
         /^static id<MTLRenderPipelineState> make_present_pipeline(void)$/,/^}/p; /^static BOOL picture_fit_enabled(void)$/,/^}/p
+        /^static _Atomic uint32_t picture_has;$/,/^}/p
         /^static MTLViewport picture_viewport(/,/^}/p; /^static int present_shrinks(/,/^}/p' "$root/tools/macos/metal-bridge.sh"
     cat <<'OBJC'
 static int wrong;

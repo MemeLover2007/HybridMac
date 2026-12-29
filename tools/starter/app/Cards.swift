@@ -99,6 +99,7 @@ struct PlayCard: View {
     let options: [Status.Option]
     let fixed: String
     var isWide = false      // as wide as the page, with two columns
+    var isBrief = false     // beside the original WinMac the page has one more card: the lines are closer together then, and why one is grey stands behind its question mark
 
     static let explained = ["controller", "input_guide", "button_symbols", "first_person"]
     /// Why a look of the symbols is grey, once for all of them: they lack the same
@@ -108,20 +109,22 @@ struct PlayCard: View {
 
     var body: some View {
         Card(title: "Play with") {} content: {
-            if !options.contains(where: { $0.id == "controller" }), starter.status?.option("controller") != nil { PlaysWith() }
             let first = isWide ? 2 : options.count
-            HStack(alignment: .top, spacing: Look.Controls.apart) {
-                rows(Array(options.prefix(first)))
-                if isWide { rows(Array(options.dropFirst(first))) }
+            VStack(alignment: .leading, spacing: isBrief ? Look.Card.gap / 4 : Look.Card.gap) {
+                if !options.contains(where: { $0.id == "controller" }), starter.status?.option("controller") != nil { PlaysWith(isBrief: isBrief) }
+                HStack(alignment: .top, spacing: Look.Controls.apart) {
+                    rows(Array(options.prefix(first)))
+                    if isWide { rows(Array(options.dropFirst(first))) }
+                }
             }
             if !fixed.isEmpty { Caption(fixed) }
         }
     }
 
     private func rows(_ options: [Status.Option]) -> some View {
-        VStack(alignment: .leading, spacing: Look.Card.gap) {
+        VStack(alignment: .leading, spacing: isBrief ? Look.Card.gap / 4 : Look.Card.gap) {
             ForEach(options) { option in
-                OptionRow(option: option, note: option.id == "controller" ? option.text(of: starter.value(option)) : "", reasons: option.id != "button_symbols", explained: Self.explained.contains(option.id))
+                OptionRow(option: option, note: option.id == "controller" ? option.text(of: starter.value(option)) : "", reasons: option.id != "button_symbols" && !(isBrief && option.id == "first_person"), explained: Self.explained.contains(option.id))
                 if option.id == "button_symbols" { ForEach(lacking, id: \.self) { Caption($0) } }
             }
         }
@@ -132,11 +135,12 @@ struct PlayCard: View {
 /// What somebody plays with, on the page Game: only which it is, and the way to everything about it.
 struct PlaysWith: View {
     @Environment(Starter.self) private var starter
+    var isBrief = false     // in one line
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: Look.Card.part) {
             Text("You play with").lettering(.label)
-            Text(name).lettering(.small).foregroundStyle(.textSoft).lineLimit(2)
+            Text(name).lettering(.small).foregroundStyle(.textSoft).lineLimit(isBrief ? 1 : 2)
             Spacer(minLength: 0)
             Button("Change") { starter.page = .controls }.buttonStyle(.textLink).accessibilityHint("Opens the page Controls")
         }
@@ -146,7 +150,7 @@ struct PlaysWith: View {
     private var name: String {
         guard let option = starter.status?.option("controller") else { return "" }
         let chosen = starter.value(option).name, pad = starter.hub.newest.map(\.name)
-        return chosen == Starter.keyboard ? "Keyboard and mouse" : chosen == "xbox" ? "\(pad ?? "Controller") (backup)" : pad ?? "Controller, none is connected"
+        return chosen == Starter.keyboard ? "Keyboard and mouse" : chosen == "xbox" ? "\(pad ?? "Controller") (backup)" : pad ?? (isBrief ? "Controller" : "Controller, none is connected")
     }
 }
 

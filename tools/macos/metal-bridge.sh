@@ -3689,6 +3689,11 @@ static CGFloat window_scale(void)
 }
 
 static BOOL picture_fit_enabled(void);
+// The picture is shown in 16:9, the shape of all the title's own sizes. In the trial of another one (WINMAC_TRIAL_SHAPE=16x10, off unless set;
+// winmac-loader's resolution.rs) it is 16:10 for as long as the title's picture is. That goes by the picture and not by the switch: where winmac.exe
+// has left the trial out, all is shown as without it. 16 to:
+static _Atomic int picture_is_16_10;
+static int picture_down(void) { return atomic_load_explicit(&picture_is_16_10, memory_order_relaxed) ? 10 : 9; }
 // In which steps the window's screen changes its picture, and how soon it can do it again (ns; 0 steps: an Adaptive-Sync screen, or not known yet).
 static _Atomic u64 screen_step_ns, screen_least_ns;
 
@@ -3738,12 +3743,13 @@ static CGSize fit_layer_main(void)
     if (forced_w == 0 && m4_present_direct_16_9_on() && picture_fit_enabled() && pixels.width >= 1 && pixels.height >= 1) {
         double orig_w = floor(pixels.width + 0.5);
         double orig_h = floor(pixels.height + 0.5);
-        if (pixels.width * 9.0 > pixels.height * 16.0 + 0.5) {
-            pixels.width = fmax(1.0, floor(pixels.height * 16.0 / 9.0));
+        const double down = picture_down();
+        if (pixels.width * down > pixels.height * 16.0 + 0.5) {
+            pixels.width = fmax(1.0, floor(pixels.height * 16.0 / down));
             if ((((long long)orig_w - (long long)pixels.width) & 1LL) && pixels.width >= 2.0)
                 pixels.width -= 1.0;
-        } else if (pixels.width * 9.0 + 0.5 < pixels.height * 16.0) {
-            pixels.height = fmax(1.0, floor(pixels.width * 9.0 / 16.0));
+        } else if (pixels.width * down + 0.5 < pixels.height * 16.0) {
+            pixels.height = fmax(1.0, floor(pixels.width * down / 16.0));
             if ((((long long)orig_h - (long long)pixels.height) & 1LL) && pixels.height >= 2.0)
                 pixels.height -= 1.0;
         }
@@ -6957,15 +6963,40 @@ static BOOL picture_fit_enabled(void)
 // Fit the 16:9 picture to the drawable so this also works in Wine's borderless fullscreen.
 static MTLViewport picture_viewport(NSUInteger width, NSUInteger height, BOOL fit)
 {
+    const int down = picture_down();
 #if defined(__MAC_26_0)
     if (fit && m4_present_direct_16_9_on() &&
-        llabs((long long)width * 9LL - (long long)height * 16LL) < 32LL)
+        llabs((long long)width * down - (long long)height * 16LL) < 32LL)
         return (MTLViewport){ 0, 0, (double)width, (double)height, 0, 1 };
 #endif
     double w = width, h = height;
-    if (fit && width * 9 > height * 16) w = fmax(1, floor(h * 16 / 9));
-    if (fit && width * 9 < height * 16) h = fmax(1, floor(w * 9 / 16));
+    if (fit && width * down > height * 16) w = fmax(1, floor(h * 16 / down));
+    if (fit && width * down < height * 16) h = fmax(1, floor(w * down / 16));
     return (MTLViewport){ floor((width - w) / 2), floor((height - h) / 2), w, h, 0, 1 };
+}
+
+static int trial_shape_on(void)
+{
+    static int on = -1;
+    if (on < 0) { const char *e = getenv("WINMAC_TRIAL_SHAPE"); on = e && strcmp(e, "16x10") == 0; }
+    return on;
+}
+
+// In the trial alone, for every picture before it gets its place on the screen: picture_down() by its size, and a line when that or the interface's changes.
+static void picture_follow(id<MTLTexture> plane, id<MTLTexture> overlay)
+{
+    if (!plane) return;
+    static NSUInteger seen[4];
+    static int said;
+    const NSUInteger now[4] = { plane.width, plane.height, overlay.width, overlay.height };
+    if (memcmp(seen, now, sizeof now) == 0) return;
+    memcpy(seen, now, sizeof now);
+    const int is = plane.width * 10 == plane.height * 16;
+    const int was = atomic_exchange_explicit(&picture_is_16_10, is, memory_order_relaxed);
+    if (is != was) fit_layer();     // its size goes by the shape too
+    if (said++ < 40)
+        fprintf(stderr, "winmac_metal: trial shape: picture %lux%lu, interface %lux%lu, shown in 16:%d\n",
+                (unsigned long)now[0], (unsigned long)now[1], (unsigned long)now[2], (unsigned long)now[3], picture_down());
 }
 
 static void set_picture_viewport(id<MTLRenderCommandEncoder> encoder, MTLViewport viewport)
@@ -7049,6 +7080,7 @@ static NTSTATUS present(void *p)
         if (!layer) return 0;
         u64 start = now_ns();
         if ((a->refit & 1) && !event_refit_on()) fit_layer();
+        if (trial_shape_on()) picture_follow(a->texture ? OBJ(a->texture) : nil, a->overlay ? OBJ(a->overlay) : nil);
         if (atomic_load(&hdr_told)) hdr_layer_for(a->refit >> 8);
         u64 asked = now_ns();
         mfx_fg_init();

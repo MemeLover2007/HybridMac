@@ -1899,6 +1899,9 @@ struct Pipeline {
     /// after ([`alpha_light`]; always false while it is off).
     #[cfg(windows)]
     alpha_light: bool,
+    /// mac: what it draws of the effects a player can leave out ([`crate::screen_effects`]).
+    #[cfg(windows)]
+    screen: crate::screen_effects::Part,
 }
 const _: () = assert!(offset_of!(Pipeline, packet) == 0x10);
 
@@ -1930,6 +1933,7 @@ fn of_test(host: make::Pending) -> This {
         ambient: 0,
         ray_pass: 0,
         alpha_light: false,
+        screen: crate::screen_effects::Part::None,
     })) as This
 }
 
@@ -2121,6 +2125,13 @@ pub(crate) fn ambient_role(this: This) -> u8 {
 #[cfg(windows)]
 pub(crate) fn alpha_light(this: This) -> bool {
     !this.is_null() && pipeline(this).alpha_light
+}
+
+/// mac: what the title pipeline draws of the effects a player can leave out
+/// ([`crate::screen_effects`]).
+#[cfg(windows)]
+pub(crate) fn screen_part(this: This) -> crate::screen_effects::Part {
+    if this.is_null() { Default::default() } else { pipeline(this).screen }
 }
 
 /// mac: the title pipeline's shader hashes, as logged
@@ -2363,6 +2374,8 @@ fn hand_out(
     };
     #[cfg(windows)]
     let alpha_light = crate::alpha_light::follows(shaders.iter().map(|s| s.hash.as_str()));
+    #[cfg(windows)]
+    let screen = crate::screen_effects::part(shaders.iter().map(|s| s.hash.as_str()));
     let pipeline = Box::new(Pipeline {
         object: Object::new(&FUNCTIONS),
         packet: [0; 8],
@@ -2378,6 +2391,8 @@ fn hand_out(
         ray_pass,
         #[cfg(windows)]
         alpha_light,
+        #[cfg(windows)]
+        screen,
         shaders,
         bound: std::sync::atomic::AtomicBool::new(false),
     });
@@ -2605,7 +2620,7 @@ pub(crate) fn left_out() -> [u64; 2] {
 }
 #[cfg(any(windows, test))]
 #[cfg_attr(not(windows), allow(dead_code))]
-mod keep_bounds;
+pub(crate) mod keep_bounds;
 #[cfg(windows)]
 pub(crate) mod no_depth_write;
 #[cfg(any(windows, test))]

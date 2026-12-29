@@ -162,6 +162,7 @@ fn make() -> Result<Metal, String> {
     crate::ray_skip::announce();
     crate::alpha_light::announce();
     crate::exposure_rate::announce();
+    crate::screen_effects::announce();
     crate::texback::announce();
     Ok(Metal { bridge, presenting: Mutex::new(Presenting::default()) })
 }

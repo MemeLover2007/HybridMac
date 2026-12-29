@@ -235,6 +235,11 @@ pub mod pager;
 mod sampler;
 #[cfg(windows)]
 pub mod shader_cache;
+/// mac: what makes the title's distance soft, left out on request
+/// (`WINMAC_HEAT_HAZE`, `WINMAC_DISTANCE_BLUR`, `WINMAC_DEPTH_OF_FIELD`).
+#[cfg(any(windows, test))]
+#[cfg_attr(not(windows), allow(dead_code))]
+pub mod screen_effects;
 /// mac: replacement shaders in place of a named program's
 /// translation (`WINMAC_SHADER_REPLACE`).
 #[cfg(any(windows, test))]

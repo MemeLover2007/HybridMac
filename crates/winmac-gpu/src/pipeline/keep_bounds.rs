@@ -34,7 +34,7 @@ const KNOWN: [u32; 17] = [
 ];
 
 /// 32 bits for a program: FNV-1a over the first 16 hex digits of its container's hash, in small letters.
-fn mark(hash: &str) -> u32 {
+pub(crate) fn mark(hash: &str) -> u32 {
     hash.bytes().fold(0x811c_9dc5, |sum, b| (sum ^ u32::from(b.to_ascii_lowercase())).wrapping_mul(0x0100_0193))
 }
 

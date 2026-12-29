@@ -17400,12 +17400,8 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
                                 if (so_offen) M4_COMPUTE;               // the fence does not cover the pixels of a pass that still draws beside this: an encoder waits for them
                                 M4_END_COMPUTE;
                                 M4_END_RENDER;
-                                m4_ensure_resident(color_view);
-                                m4_ensure_resident(deep);
-                                m4_ensure_resident(motion_tex);
-                                m4_ensure_resident(out_tex);
-                                if (!auto_exp && exp_r16) m4_ensure_resident(exp_r16);
-                                if (use_reactive) m4_ensure_resident(reactive_tex);
+                                // Everything it reads and writes is resident already: the title's pictures since they were made, the bridge's own since above. Registered here once more they would stay for good, for
+                                // nobody takes them out again and the list holds what is in it: after a change of size the title's old pictures, and every new view of its color.
                                 const int from = m4_prof_stamp(prof_slot, m4_cb);
                                 FM(fm_set, (struct fm_mark){ .behind = (uint16_t)pl_open.all });
                                 mfx_direct_encode(mfx_temporal, m4_cb, m4_fence);

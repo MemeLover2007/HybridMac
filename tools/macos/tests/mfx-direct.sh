@@ -1,7 +1,7 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-3.0-or-later
-# MetalFX inside the picture's own order (WINMAC_METALFX_DIRECT, tools/metal/bridge/mfx-direct.h): when, which kind of scaler is made, and that the bridge closes its encoders, holds everything
-# the scaler touches and hands it the fence. The bridge's own lines run here with names in place of Metal. No graphics chip is asked for anything; mfx-direct-chip.sh does that.
+# MetalFX inside the picture's own order (WINMAC_METALFX_DIRECT, tools/metal/bridge/mfx-direct.h): when, which kind of scaler is made, and that the bridge closes its encoders, hands it
+# the fence and keeps none of the title's pictures for good. The bridge's own lines run here with names in place of Metal. No graphics chip is asked for anything; mfx-direct-chip.sh does that.
 set -eu
 cd "$(dirname "$0")/../../.."
 check=$(mktemp "${TMPDIR:-/tmp}/winmac-mfx-direct.XXXXXX")
@@ -115,9 +115,9 @@ int main(void)
     assert(d.asked && !d.beat);
 #define SAME(a, b) do { const char *x = (a); if (strcmp(x, b)) { fprintf(stderr, "mfx-direct.sh: line %d:\n  %s\nnot\n  %s\n", __LINE__, x, b); return 1; } } while (0)
     const u64 key = MFX_DIRECT_KEY | 8;
-    SAME(behind(0, key, 0, 0, "light", 0, 0), "no-compute no-render hold:color hold:deep hold:motion hold:out hold:light time mark0 scaler fence time noted mark2 ");
-    SAME(behind(0, key, 1, 1, "light", 1, 1), "encoder no-compute no-render hold:color hold:deep hold:motion hold:out hold:reactive time mark0 scaler fence time noted mark2 reset ");
-    SAME(behind(0, key, 0, 0, 0, 0, 0), "no-compute no-render hold:color hold:deep hold:motion hold:out time mark0 scaler fence time noted mark2 ");
+    SAME(behind(0, key, 0, 0, "light", 0, 0), "no-compute no-render time mark0 scaler fence time noted mark2 ");
+    SAME(behind(0, key, 1, 1, "light", 1, 1), "encoder no-compute no-render time mark0 scaler fence time noted mark2 reset ");
+    SAME(behind(0, key, 0, 0, 0, 0, 0), "no-compute no-render time mark0 scaler fence time noted mark2 ");
     SAME(behind(0, 8, 0, 0, "light", 0, 0), "older ");
     SAME(behind(1, key, 0, 0, "light", 0, 0), "");                      // FSR 4 did it
     SAME(cut(5, 0, 0), "cut reset ");                                   // the scaler is all the open command buffer holds: it stays on the main queue

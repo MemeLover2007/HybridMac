@@ -205,7 +205,7 @@
    "why": "our own two passes for WINMAC_METALFX_DROPS: a depth picture for MetalFX in which a raindrop is as far away as what is behind it"
   },
   "tools/metal/bridge/mfx-motion.h": {
-   "sum": "128db49c85de",
+   "sum": "49077a279d11 128db49c85de",
    "why": "our own two passes for WINMAC_METALFX_MOTION_SHARP: the bridge's sharpening of MetalFX's picture, by how far each point has moved"
   },
   "tools/metal/bridge/redstone-glue.h": {

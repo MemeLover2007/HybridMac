@@ -18,8 +18,9 @@ trap 'rm -rf "$tmp"' EXIT
 typedef unsigned long long u64;
 #define WM_X86_ORDER
 static u64 last_serial = 99;
-@interface List : NSObject @property (nonatomic, copy) NSArray *allAllocations; @end
-@implementation List @end
+// As Metal gives it out: whoever asks has it until the pool around is empty
+@interface List : NSObject { @public NSArray *all; } @end
+@implementation List - (NSArray *)allAllocations { return (__bridge id)CFAutorelease(CFBridgingRetain([all copy])); } @end
 static List *residency, *m4_nursery_set;
 static os_unfair_lock residency_lock = OS_UNFAIR_LOCK_INIT, m4_nursery_lock = OS_UNFAIR_LOCK_INIT;
 static _Atomic int rounds, ends;                    // how often a thread looked for a report, and how many threads are done
@@ -29,7 +30,8 @@ OBJC
     cat "$root/tools/metal/bridge/fault-address.h"
     cat <<'OBJC'
 @interface Buffer : NSObject <MTLBuffer> { @public u64 at, size; } @end
-@implementation Buffer - (u64)gpuAddress { return at; } - (NSUInteger)length { return size; } @end
+static _Atomic int freed;
+@implementation Buffer - (u64)gpuAddress { return at; } - (NSUInteger)length { return size; } - (void)dealloc { atomic_fetch_add(&freed, 1); } @end
 static Buffer *buffer(u64 at, u64 size) { Buffer *const b = [Buffer new]; b->at = at; b->size = size; return b; }
 static char said[4096];
 static void hf_sag(const char *form, ...) { va_list l; va_start(l, form); vsnprintf(said + strlen(said), sizeof said - strlen(said), form, l); va_end(l); }
@@ -60,8 +62,9 @@ int main(int count, char **word)
         fa_say(100, 0x21010, p, 6); SAYS(FAULT "0x21010, says macOS. That is in a buffer of 4096 bytes, 16 behind its begin, that is on the list of what the GPU may reach\n");
         fa_say(100, 0x23010, p, 6); SAYS(FAULT "0x23010, says macOS. That is in a buffer of 16384 bytes, 12304 behind its begin, that was let go when submission 7 came next\n");
         // The way of an error: what is there, what was let go, and the report of macOS that comes a little later. An old one, one of another kind and one of a program that crashed are not meant
-        residency = [List new]; residency.allAllocations = @[ @"a heap", buffer(0x100000, 0x1000) ];
-        m4_nursery_set = [List new]; m4_nursery_set.allAllocations = @[ buffer(0x200000, 0x1000) ];
+        residency = [List new];
+        m4_nursery_set = [List new];
+        @autoreleasepool { residency->all = @[ @"a heap", buffer(0x100000, 0x1000) ]; m4_nursery_set->all = @[ buffer(0x200000, 0x1000) ]; }
         for (int i = 0; i < FA_GONE + 5; i++) { last_serial = 100 + (u64)i; fa_let_go(buffer(0x1000000 + 0x1000 * (u64)i, 0x1000)); }
         report("gpuEvent-wine-old.ips", "{}\n{\"analysis\":{\"bif0_fault\":{\"level\":2,\"address\":1048577}}}", 60);
         report("gpuEvent-wine-hang.ips", "{}\n{\"analysis\":{\"restart_reason\":4,\"address\":1048577}}", 0);
@@ -69,6 +72,9 @@ int main(int count, char **word)
         fa_look(100);
         WAIT(atomic_load(&rounds) > 2);
         SAYS("");
+        const int freed_before = atomic_load(&freed);
+        @autoreleasepool { residency->all = m4_nursery_set->all = @[]; }
+        assert(atomic_load(&freed) == freed_before + 2 && !atomic_load(&ends));      // the thread that waits for the report keeps no memory of the title
         report("gpuEvent-wine-1.ips", "{\"bug_type\":\"284\"}\n{\"analysis\":{\"bif0_fault\" : {\"is_read\":true, \"address\" : 2097160}, \"guilty_dm\":3}}", 0);
         WAIT(strstr(said, "0x200008"));
         // Right behind it a second order ends the same way, and macOS writes a report about that one, too. Each order has its own, and neither is told twice

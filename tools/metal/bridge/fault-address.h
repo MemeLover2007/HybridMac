@@ -36,14 +36,17 @@ static void fa_look(u64 order)                              // an order of this 
     if (me > FA_ORDERS) return;
     NSDate *const when = NSDate.date;
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{ WM_X86_ORDER
-        os_unfair_lock_lock(&residency_lock);
-        os_unfair_lock_lock(&m4_nursery_lock);              // the newest buffers are only on the small list
-        NSArray *const there = [residency.allAllocations arrayByAddingObjectsFromArray:m4_nursery_set.allAllocations ?: @[]];
-        os_unfair_lock_unlock(&m4_nursery_lock);
-        os_unfair_lock_unlock(&residency_lock);
-        struct fa_piece *const p = calloc(there.count + FA_GONE, sizeof *p);
+        struct fa_piece *p;
         size_t n = 0;
-        for (id a in p ? there : nil) if ([a conformsToProtocol:@protocol(MTLBuffer)]) p[n++] = (struct fa_piece){ ((id<MTLBuffer>)a).gpuAddress, ((id<MTLBuffer>)a).length, 0 };
+        @autoreleasepool {                                  // or what the title lets go in the meantime would stay in memory until this thread is done
+            os_unfair_lock_lock(&residency_lock);
+            os_unfair_lock_lock(&m4_nursery_lock);          // the newest buffers are only on the small list
+            NSArray *const there = [residency.allAllocations arrayByAddingObjectsFromArray:m4_nursery_set.allAllocations ?: @[]];
+            os_unfair_lock_unlock(&m4_nursery_lock);
+            os_unfair_lock_unlock(&residency_lock);
+            p = calloc(there.count + FA_GONE, sizeof *p);
+            for (id a in p ? there : nil) if ([a conformsToProtocol:@protocol(MTLBuffer)]) p[n++] = (struct fa_piece){ ((id<MTLBuffer>)a).gpuAddress, ((id<MTLBuffer>)a).length, 0 };
+        }
         if (p) memcpy(p + n, fa_gone, sizeof fa_gone);
         for (int s = 0, last = p ? FA_SECONDS : 0; s < last; s++) {
             sleep(1);

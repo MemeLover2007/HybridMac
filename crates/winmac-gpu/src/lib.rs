@@ -615,13 +615,11 @@ pub fn metal_memory_unmapping(at: usize, len: usize) {
     }
 }
 
-/// Title memory `[at, at + len)` is about to go back to the system, contents and all (not physical pages that stop being
-/// shown there): what the GPU wrote into textures in it goes with it (`metal::ended`).
+/// `free` gives title memory `[at, at + len)` back to the system, contents and all (not physical pages that stop being shown
+/// there), and says whether it did: what the GPU wrote into textures in it goes with it (`metal::ended`).
 #[cfg(windows)]
-pub fn title_memory_ended(at: usize, len: usize) {
-    if metal::on() && at != 0 {
-        metal::texture::memory_ended(at, len);
-    }
+pub fn title_memory_freed(at: usize, len: usize, free: impl FnOnce() -> bool) -> bool {
+    if metal::on() { metal::texture::memory_freed(at, len, free) } else { free() }
 }
 
 /// Defers the GPU wait when unmapping an XMem view backed by a `MetalPhysicalHeap`.

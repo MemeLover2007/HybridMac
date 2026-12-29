@@ -2368,11 +2368,13 @@ extern "system" fn title_virtual_free(address: *mut c_void, size: usize, kind: u
         let len = if kind & MEM_RELEASE != 0 { 0 } else { size };
         winmac_gpu::metal_memory_unmapping(address as usize, len);
         let whole = if len != 0 { len } else { state_goes_on(address) };
+        recent::note(What::Released, address as usize, whole);
         // Not the title's physical pages: they stand, and may be shown elsewhere with what is in them.
         if !shown_pages {
-            winmac_gpu::title_memory_ended(address as usize, whole);
+            // SAFETY: the title's own arguments.
+            let free = || unsafe { VirtualFree(address, size, kind) } != 0;
+            return winmac_gpu::title_memory_freed(address as usize, whole, free).into();
         }
-        recent::note(What::Released, address as usize, whole);
     }
     // SAFETY: the title's own arguments.
     unsafe { VirtualFree(address, size, kind) }

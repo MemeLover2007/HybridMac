@@ -419,6 +419,15 @@ pub(crate) fn memory_ended(at: usize, len: usize) {
     }
 }
 
+/// [`memory_ended`] for memory that `free` gives back to the system, if it says that it did.
+pub(crate) fn memory_freed(at: usize, len: usize, free: impl FnOnce() -> bool) -> bool {
+    if len >= super::ended::LEAST && target_evict() {
+        super::ended::freed(at, len, crate::frame::current(), free)
+    } else {
+        free()
+    }
+}
+
 /// Notes on the targets all of whose memory has ended since the last look when that was. One in the alias pool's heap is
 /// left out: its memory is the heap's, which goes with the pool ([`evict_stale_pool`]).
 fn mark_ended() {
@@ -429,7 +438,7 @@ fn mark_ended() {
     let map = TEXTURES.read().unwrap_or_else(|e| e.into_inner());
     for t in map.iter().flat_map(|m| m.values()).filter(|t| t.target && t.pool.is_none()) {
         if let Some(frame) = ended.since(t.memory, t.bytes) {
-            t.memory_ended.store(frame, Ordering::Relaxed);
+            t.memory_ended.fetch_max(frame, Ordering::Relaxed);
         }
     }
 }

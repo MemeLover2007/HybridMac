@@ -42,6 +42,16 @@ pub(crate) fn note(at: usize, len: usize, frame: u64) {
     }
 }
 
+/// [`note`] for memory that `free` gives back, if it says that it did: a call that is refused ends nothing. `frame` is the
+/// one before the call. Whoever is given the memory next may be ahead of the note, but uses it in that frame or a later one.
+pub(crate) fn freed(at: usize, len: usize, frame: u64, free: impl FnOnce() -> bool) -> bool {
+    let went = free();
+    if went {
+        note(at, len, frame);
+    }
+    went
+}
+
 /// What was told since the last call.
 pub(crate) fn take() -> Ended {
     Ended::of(std::mem::take(&mut *TOLD.lock().unwrap_or_else(|e| e.into_inner())))
@@ -267,6 +277,16 @@ mod tests {
         note(0x1000_0000, MIB, 3);
         assert!(take().covers(0x1000_0000, MIB, 2));
         assert!(take().is_empty());
+    }
+
+    #[test]
+    fn memory_the_system_did_not_take_back_stands() {
+        let _alone = ALONE.lock().unwrap_or_else(|e| e.into_inner());
+        assert!(!freed(0x1000_0000, MIB, 3, || false));
+        assert!(take().is_empty());
+        assert!(freed(0x1000_0000, MIB, 3, || true));
+        let ended = take();
+        assert!(ended.covers(0x1000_0000, MIB, 2) && !ended.covers(0x1000_0000, MIB, 3));
     }
 
     #[test]

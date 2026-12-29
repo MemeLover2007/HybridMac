@@ -5630,6 +5630,7 @@ static id<MTLFXFrameInterpolator> mfx_get_frame_interpolator(
 //         `width` x `height`: drawn here (hybrid-menu.h) and shown at place 0 like a picture of op 0. `ok` 0: it was not, send one.
 //   op 5: a photo of the title's picture (photo.h), on whatever thread the title asks for it. `slot` 0 takes one, and the name of its file goes to the
 //         `pitch` bytes at `pixels`; 1 waits at most `value` ms until the file of the last one is written. `ok` 1: well, else `value` says why not.
+//   op 6: what the button guide writes on the keyboard's keys (`value` bytes at `pixels`: eight words with a tab between them; none: its own).
 #define PANELS 3
 static id<MTLTexture> panel_tex[PANELS];
 static u64 panel_place[PANELS], panel_inset[PANELS];
@@ -6095,6 +6096,8 @@ static NTSTATUS panel(void *p)
         } else if (a->op == 5 && a->slot <= 1 && (a->slot || (a->pixels && a->pitch))) {
             a->value = (u64)(a->slot ? ph_ended((unsigned)a->value) : ph_take((char *)(uintptr_t)a->pixels, a->pitch));
             a->ok = a->value == PH_GOOD;
+        } else if (a->op == 6) {
+            a->ok = ig_name((const char *)(uintptr_t)a->pixels, a->pixels ? a->value : 0);
         }
     }
     return 0;

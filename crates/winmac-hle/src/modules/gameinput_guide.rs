@@ -2,7 +2,9 @@
 //! Optional button legend. Only observe the original host slots and the current layout.
 //! The emulated single player, scripted input and stick movement do not identify a device.
 
+use super::bindings::Bindings;
 use super::{KeyState, pc_keymap_enabled};
+use std::sync::Arc;
 use winmac_gpu::live::{self, Live};
 
 #[derive(Default)]
@@ -12,6 +14,8 @@ pub(super) struct Guide {
     hidden: bool,
     f9: bool,
     last: u32,
+    /// The bindings and the layout that the bridge has the keys of; none: those that come with it.
+    own: Option<(Arc<Bindings>, u32)>,
 }
 
 impl Guide {
@@ -49,8 +53,31 @@ impl Guide {
         })
     }
 
-    pub(super) fn send(&mut self, pad: bool, menu: bool, driving: bool) {
-        if let Some(value) = self.change(pad, menu, super::controls::classic_scheme(), driving) {
+    /// What is to be written on the keys of layout `last` with `bindings`, when it is something else than before: `None` in
+    /// it are the keys that the bridge has itself.
+    fn keys(&mut self, bindings: &Arc<Bindings>, words: impl FnOnce(bool) -> String) -> Option<Option<String>> {
+        if self.last < 2 {
+            return None;
+        }
+        let next = bindings.own().then(|| (bindings.clone(), self.last));
+        let same = match (&self.own, &next) {
+            (Some(was), Some(next)) => Arc::ptr_eq(&was.0, &next.0) && was.1 == next.1,
+            (None, None) => true,
+            _ => false,
+        };
+        if same {
+            return None;
+        }
+        self.own = next;
+        Some(self.own.is_some().then(|| words(self.last & 1 != 0)))
+    }
+
+    pub(super) fn send(&mut self, pad: bool, menu: bool, driving: bool, bindings: &Arc<Bindings>) {
+        let change = self.change(pad, menu, super::controls::classic_scheme(), driving);
+        if let Some(keys) = self.keys(bindings, |car| super::with_labels(bindings, |own| own.for_guide(car))) {
+            live::guide_keys(keys);
+        }
+        if let Some(value) = change {
             live::ask(Live::InputGuide, Some(value));
         }
     }

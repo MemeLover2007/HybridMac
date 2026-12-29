@@ -7,6 +7,7 @@
 //! changes them between two presents and on the thread that presents.
 
 
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 /// One of the bridge's options, by its number there.
@@ -74,6 +75,21 @@ impl Live {
 pub fn ask(option: Live, value: Option<u32>) {
     ASKED[option as usize].store(value.unwrap_or(option.environment()), Ordering::Release);
     PENDING.store(true, Ordering::Release);
+}
+
+/// What the button guide's keys are to say, not yet given to the bridge.
+static GUIDE_KEYS: Mutex<Option<String>> = Mutex::new(None);
+
+/// The button guide ([`Live::InputGuide`]) with a player's own keys: eight words with a tab between them. `None`: the
+/// keys that it has itself.
+pub fn guide_keys(words: Option<String>) {
+    *GUIDE_KEYS.lock().unwrap_or_else(|e| e.into_inner()) = Some(words.unwrap_or_default());
+    PENDING.store(true, Ordering::Release);
+}
+
+/// What waits of it, after [`take`].
+pub(crate) fn take_guide_keys() -> Option<String> {
+    GUIDE_KEYS.lock().unwrap_or_else(|e| e.into_inner()).take()
 }
 
 /// Asks for what the environment says, unless something else is asked already.

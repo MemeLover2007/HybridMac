@@ -862,7 +862,14 @@ impl Metal {
     /// present's), and the options the settings menu asked for
     /// (`crate::live`). On the presenting thread, under its lock.
     fn panels(&self, size: (u64, u64)) {
-        for (slot, value) in crate::live::take() {
+        let options = crate::live::take();
+        // Before the layout that they belong to; whoever asks for both asks for them first.
+        if let Some(words) = crate::live::take_guide_keys() {
+            let mut args = PanelArgs { op: 6, pixels: words.as_ptr() as u64, value: words.len() as u64, ..Default::default() };
+            // SAFETY: the entry's struct; the bridge reads the words before the call returns, and one that does not know them does nothing.
+            unsafe { self.bridge.call(Call::Panel, &mut args) };
+        }
+        for (slot, value) in options {
             let mut args = PanelArgs { op: 2, slot, value, ..Default::default() };
             // SAFETY: the entry's struct.
             unsafe { self.bridge.call(Call::Panel, &mut args) };

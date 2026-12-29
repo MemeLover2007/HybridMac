@@ -22,6 +22,9 @@ pub(crate) fn set(control: Control, value: Option<f64>) {
     let bits = value.map_or(UNSET, |v| (v as f32).to_bits());
     if slot(control).swap(bits, Ordering::Relaxed) != bits {
         tracing::info!(?control, ?value, "controls: set (settings menu)");
+        if matches!(control, Control::Scheme) {
+            super::bindings::renamed();
+        }
     }
 }
 

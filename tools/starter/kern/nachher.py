@@ -28,6 +28,11 @@ FORMAT_WEG = re.compile(rb'(?m)^picture shape  left out, the picture is 16:9[^:\
 # Wie MetalFX hochrechnete: im Auftrag des Bildes oder in einem eigenen daneben (WINMAC_METALFX_DIRECT). Die Worte dazu sind die der Option "Experimental faster MetalFX"
 WEG = re.compile(rb'(?m)^winmac_metal: MetalFX temporal scaler created [^\n]* way=(inside|beside)\)$')
 WEGE = {b'inside': 'inside each frame', b'beside': 'beside each frame'}
+# Welchen Hochrechner jemand unter F10 waehlte: Beim Start steht es in der Zeile der gemerkten Einstellungen, danach in jeder des Menues (settings.rs, menu.rs). Die beiden hier
+# rechnen ohne FSR 4 und ohne MetalFX "temporal". Die letzte Zeile schreibt die Bruecke nur, waehrend eines von diesen hochrechnet (cloud_picture)
+GEWAEHLT = re.compile(rb'(?m)^settings       (?:menu: upscaler .+? -> (.+?), at once; |[^\n]+?\.ini: \d+ of \d+ options set: (?:[^\n]*, )?upscaler=(\w+))')
+ANDERE = {b'spatial': 'MetalFX spatial', b'bilinear': 'bilinear'}
+ZEITLICH = b"winmac_metal: WINMAC_CLOUD_MOTION: the clouds' own motion went to the upscaler in "
 # Wie die Bruecke das fertige Bild zeigt (picture_follow). Bis zur Welt und beim Laden sind Balken richtig, denn die Bilder dafuer hat das Spiel nur in 16:9: Diese Zeilen enden mit
 # "until the world comes" oder "while the title loads" und zaehlen nicht
 GEZEIGT = re.compile(rb'(?m)^winmac_metal: picture shape: picture \d+x\d+, interface \d+x\d+, shown in (\d+:\d+)$')
@@ -155,11 +160,14 @@ def belege(protokoll, wahl):
             ja['output'] = bool(aus) and tuple(map(int, aus.groups())) == o.ausgabe(wahl, o.skaliert_auf(wahl))
             fsr = re.search(rb'first FSR 4 frame encoded[^\n]*? (\d+)x(\d+) -> (\d+)x(\d+)', m)
             mfx = re.search(rb'MetalFX temporal scaler created (\d+)x(\d+) -> (\d+)x(\d+)', m)
-            mehr['skalierer'] = 'FSR 4' if fsr else 'MetalFX' if mfx else 'game'
+            # Es zaehlt der letzte. Rechnete nach der letzten Wahl doch wieder ein anderer, fehlt dem Protokoll die Zeile, mit der jemand zurueckging
+            letzte = collections.deque(GEWAEHLT.finditer(m), 1)
+            anderer = ANDERE.get(letzte[0][1] or letzte[0][2]) if letzte and m.find(ZEITLICH, letzte[0].end()) < 0 else None
+            mehr['skalierer'] = anderer or ('FSR 4' if fsr else 'MetalFX' if mfx else 'game')
             # Wechselt der Weg mitten im Spiel, legt die Bruecke einen neuen an und sagt es wieder. Mit FSR 4 traegt er nur dessen Angaben und rechnet nicht
-            mehr['skalierer_weg'] = '' if fsr else ', then '.join(WEGE[w] for w in dict.fromkeys(WEG.findall(m)))
+            mehr['skalierer_weg'] = '' if fsr or anderer else ', then '.join(WEGE[w] for w in dict.fromkeys(WEG.findall(m)))
             ja['fsr4'] = bool(fsr) == (wahl['fsr4'] == 'on')
-            if wahl.get('metalfx_direct') == 'on' and mehr['skalierer'] == 'MetalFX':       # der letzte Weg zaehlt: Nach Aussetzern geht die Bruecke auf den anderen zurueck, und macOS kann ihn verweigern
+            if wahl.get('metalfx_direct') == 'on' and mfx and not fsr:       # der letzte Weg zaehlt: Nach Aussetzern geht die Bruecke auf den anderen zurueck, und macOS kann ihn verweigern
                 ja['metalfx_direct'] = WEG.findall(m)[-1:] == [b'inside']
             bild = fsr or mfx
             if bild:

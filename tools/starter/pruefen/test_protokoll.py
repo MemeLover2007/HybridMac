@@ -280,6 +280,39 @@ class Paket(MitLauf):
             self.assertEqual(re.findall('(?m)^MetalFX worked (.*)$', bericht.text(s, zahlen, 'world')), [weg]*bool(weg))
             self.assertEqual(protokoll.bericht.bild_text({n: x for n, x in s.items() if n != 'upscaler_way'}), protokoll.bericht.bild_text(dict(s, upscaler_way='')))      # ein Log von frueher
 
+    def test_welcher_hochrechner_zuletzt_lief(self):
+        """Wer unter F10 "bilinear" oder "spatial" waehlt, hat weder FSR 4 noch MetalFX "temporal" mehr. Das Log nannte trotzdem den vom Anfang. Es zaehlt die letzte Wahl, auch eine, die das
+        Spiel von frueher gemerkt hat, ausser die Bruecke sagt danach, dass wieder einer der beiden rechnet: Dann fehlt nur die Zeile dazu"""
+        quelle = lambda pfad: (HIER.parents[2]/pfad).read_text(encoding='utf-8')
+        menu, gemerkt = quelle('crates/winmac-hle/src/settings/menu.rs'), quelle('crates/winmac-hle/src/settings.rs')
+        self.assertIn('"settings       menu: {} {} -> {}, at once; {saved}"', menu)
+        self.assertRegex(gemerkt, r'"settings       \{\}: \{\}",\s+path\.display\(\),\s+if set\.is_empty\(\)')
+        self.assertIn('format!("{} of {} options set: {}", set.len(), opts.len(), set.join(", "))', gemerkt)
+        self.assertEqual(re.findall(r'c\("(\w+)", ', re.search(r'key: "upscaler",.*?choices: &\[(.*?)\]', quelle('crates/winmac-hle/src/settings/options.rs'), re.S)[1]),
+                         ['temporal', *(x.decode() for x in nachher.ANDERE)])
+        self.assertIn(nachher.ZEITLICH.decode().removeprefix('winmac_metal: '), quelle('tools/metal/bridge/cloud-motion.h'))
+        wahl = lambda alt, neu: "settings       menu: upscaler %s -> %s, at once; written to C:\\x\\y.ini\n" % (alt, neu)
+        immer, von_vorn = "default (launcher's)", 'settings       C:\\x\\y.ini: %s\n'
+        mfx, fsr4 = 'winmac_metal: MetalFX temporal scaler created 1280x720 -> 1920x1080 (cfmt=115 way=beside)\n', 'winmac_metal: first FSR 4 frame encoded 1280x720 -> 1920x1080\n'
+        wolken = nachher.ZEITLICH.decode()+'3133 of the last 3133 pictures\n'
+        weg = 'beside each frame'
+        for n, (log, soll) in enumerate((
+                (von_vorn % 'every option at default (the launcher\'s)'+mfx+wolken, ('MetalFX', weg)),
+                (mfx+wolken+wahl(immer, 'bilinear'), ('bilinear', '')),
+                (mfx+wahl(immer, 'spatial'), ('MetalFX spatial', '')),
+                (mfx+wahl(immer, 'bilinear')+wahl('bilinear', immer), ('MetalFX', weg)),
+                (mfx+wahl(immer, 'temporal')+wahl('temporal', immer)+wahl(immer, 'bilinear')+wahl('bilinear', 'temporal'), ('MetalFX', weg)),
+                (mfx+fsr4+wahl(immer, 'bilinear'), ('bilinear', '')),
+                (mfx+fsr4+wahl(immer, 'bilinear')+wahl('bilinear', 'temporal'), ('FSR 4', '')),
+                (von_vorn % '1 of 45 options set: upscaler=bilinear', ('bilinear', '')),
+                (von_vorn % '3 of 45 options set: frame_generation=redstone, upscaler=bilinear, present_filter=linear', ('bilinear', '')),
+                (von_vorn % '1 of 45 options set: upscaler=spatial'+wahl('spatial', immer)+mfx, ('MetalFX', weg)),
+                (mfx+wahl(immer, 'bilinear')+'[cut by HybridMac] 252.5 MB were left out here to save disk space.\n'+wolken, ('MetalFX', weg)))):
+            p = self.w/('hochrechner%d.log' % n)
+            p.write_text('davor\n'+log)
+            mehr = nachher.belege(p, o.STANDARD)[1]
+            self.assertEqual((mehr['skalierer'], mehr['skalierer_weg']), soll, log)
+
     def test_zahlen_stufen_und_auswerter(self):
         a = protokoll.packen(self.lauf(), self.orte, 'Es ruckelt am Strand')
         with zipfile.ZipFile(a['path']) as z:

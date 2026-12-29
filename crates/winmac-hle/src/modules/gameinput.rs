@@ -100,11 +100,21 @@ impl PadState {
 /// held on the host's pads and keyboard. While the menu takes the input
 /// The title gets pads at rest and no keys (the third value says so).
 ///
+fn menu_input(pads: [Option<PadState>; PADS], keys: Vec<KeyState>, extra: &[padmap::Extra; PADS]) -> ([Option<PadState>; PADS], Vec<KeyState>, bool) {
+    if crate::settings::input(&held_for_menu(&pads, &keys, extra)) {
+        (pads.map(|p| p.map(|_| PadState::default())), Vec::new(), true)
+    } else {
+        (pads, keys, false)
+    }
+}
+
+/// The menu's actions that the keyboard holds, and those of each pad: its last line names the buttons of who pressed something last.
+///
 /// One thing of a Mac's: F10 is a
 /// media key on a Mac's keyboard unless fn is held, so the pad's View and
 /// Menu buttons pressed together show and hide the menu too.
-fn menu_input(pads: [Option<PadState>; PADS], keys: Vec<KeyState>) -> ([Option<PadState>; PADS], Vec<KeyState>, bool) {
-    use crate::settings as menu;
+fn held_for_menu(pads: &[Option<PadState>; PADS], keys: &[KeyState], extra: &[padmap::Extra; PADS]) -> [(u32, crate::settings::Hand); PADS + 1] {
+    use crate::settings::{self as menu, Hand};
     // Virtual keys: F10, the arrows, Enter, Escape, Tab, Page Up, Page Down.
     const KEYS: [(u8, u32); 10] = [
         (0x79, menu::TOGGLE),
@@ -128,12 +138,21 @@ fn menu_input(pads: [Option<PadState>; PADS], keys: Vec<KeyState>) -> ([Option<P
         (LEFT_SHOULDER, menu::PREV_PAGE),
         (RIGHT_SHOULDER, menu::NEXT_PAGE),
     ];
-    let mut held = KEYS
+    let held = KEYS
         .iter()
         .filter(|(vk, _)| keys.iter().any(|k| k.virtual_key == *vk))
         .fold(0, |all, (_, action)| all | action);
-    for pad in pads.iter().flatten() {
-        held |= BUTTONS.iter().filter(|(bit, _)| pad.buttons & bit != 0).fold(0, |all, (_, action)| all | action);
+    let mut by = [(held, Hand::Keys); PADS + 1];
+    for ((pad, extra), by) in pads.iter().zip(extra).zip(&mut by[1..]) {
+        let hand = match extra.kind {
+            Some(PadKind::DualSense | PadKind::DualShock4) => Hand::PlayStation,
+            Some(PadKind::Xbox) => Hand::Xbox,
+            Some(PadKind::Nintendo) => Hand::Nintendo,
+            Some(PadKind::Other) | None => Hand::Any,
+        };
+        *by = (0, hand);
+        let Some(pad) = pad else { continue };
+        let mut held = BUTTONS.iter().filter(|(bit, _)| pad.buttons & bit != 0).fold(0, |all, (_, action)| all | action);
         // mac: View and Menu together.
         if pad.buttons & (VIEW | MENU) == VIEW | MENU {
             held |= menu::TOGGLE;
@@ -144,12 +163,9 @@ fn menu_input(pads: [Option<PadState>; PADS], keys: Vec<KeyState>) -> ([Option<P
                 held |= action;
             }
         }
+        by.0 = held;
     }
-    if menu::input(held) {
-        (pads.map(|p| p.map(|_| PadState::default())), Vec::new(), true)
-    } else {
-        (pads, keys, false)
-    }
+    by
 }
 
 /// The documented errors.
@@ -1249,7 +1265,7 @@ impl Hub {
         };
         // The settings menu's share: while it takes the input
         // The title gets pads at rest and no keys.
-        let (mut pads, mut keys, taken) = menu_input(pads, keys);
+        let (mut pads, mut keys, taken) = menu_input(pads, keys, &extra);
         let scripted: &[KeyState] = if taken { &[] } else { &scripted };
         let mut mouse = if taken { PadState::default() } else { mouse };
         let events = {
@@ -2962,6 +2978,26 @@ mod tests {
             virtual_key,
             ..Default::default()
         }
+    }
+
+    /// The menu hears who holds what: the keyboard, and each controller by the signs on it.
+    #[test]
+    fn the_menu_knows_who_pressed_what() {
+        use crate::settings::{self as menu, Hand};
+        let press = |buttons| Some(PadState { buttons, ..PadState::default() });
+        let kinds = [(Some(PadKind::DualSense), Hand::PlayStation), (Some(PadKind::DualShock4), Hand::PlayStation), (Some(PadKind::Xbox), Hand::Xbox),
+            (Some(PadKind::Nintendo), Hand::Nintendo), (Some(PadKind::Other), Hand::Any), (None, Hand::Any)];
+        for (kind, hand) in kinds {
+            let mut extra: [padmap::Extra; PADS] = std::array::from_fn(|_| padmap::Extra::default());
+            extra[1].kind = kind;
+            let mut pads = [None; PADS];
+            pads[1] = press(A | UP | VIEW | MENU);
+            let by = held_for_menu(&pads, &[key(0x1B), key(0x79), key(b'W')], &extra);
+            assert_eq!((by[0], by[2]), ((menu::BACK | menu::TOGGLE, Hand::Keys), (menu::CONFIRM | menu::UP | menu::TOGGLE, hand)));
+            assert!(by.iter().enumerate().all(|(i, (held, _))| *held == 0 || i == 0 || i == 2));
+        }
+        let stick = |left_x, left_y| held_for_menu(&std::array::from_fn(|i| (i == 0).then_some(PadState { left_x, left_y, ..PadState::default() })), &[], &std::array::from_fn(|_| padmap::Extra::default()))[1].0;
+        assert_eq!([stick(0.6, 0.0), stick(-0.6, 0.0), stick(0.0, 0.6), stick(0.0, -0.6), stick(0.4, 0.4)], [menu::RIGHT, menu::LEFT, menu::UP, menu::DOWN, 0]);
     }
 
     fn slot<F: Copy, T>(object: *const T, offset: usize) -> F {

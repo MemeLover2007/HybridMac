@@ -33,6 +33,33 @@ pub const PREV_PAGE: u32 = 0x40;
 pub const NEXT_PAGE: u32 = 0x80;
 pub const TOGGLE: u32 = 0x100;
 
+/// Who worked the menu last: its last line names those keys or buttons.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Hand {
+    /// Nobody yet, or a controller that nobody knows.
+    #[default]
+    Any,
+    Keys,
+    /// A controller, by the signs on it.
+    PlayStation,
+    Xbox,
+    Nintendo,
+}
+
+impl Hand {
+    /// What chooses, what goes back, and what hides the menu besides that.
+    fn words(self) -> [&'static str; 3] {
+        match self {
+            Hand::Any => ["A/Enter", "B/Esc", "   F10 hide"],
+            Hand::Keys => ["Enter", "Esc", "   F10 hide"],
+            Hand::PlayStation => ["Cross", "Circle", ""],
+            Hand::Xbox => ["A", "B", ""],
+            // The same places, with each other's letter on them.
+            Hand::Nintendo => ["B", "A", ""],
+        }
+    }
+}
+
 const DIRECTIONS: u32 = UP | DOWN | LEFT | RIGHT;
 /// A direction held repeats after this, then this often.
 const REPEAT_AFTER: Duration = Duration::from_millis(350);
@@ -63,6 +90,8 @@ pub(super) struct Menu {
     edit: Option<usize>,
     /// What was held at the last poll.
     held: u32,
+    /// Who pressed the last of it.
+    hand: Hand,
     /// The direction repeating and when it repeats next.
     repeat: Option<(u32, Instant)>,
     /// A line for the next panel (a refused change).
@@ -146,11 +175,18 @@ fn pick(index: usize) -> Pick {
     index.checked_sub(1)
 }
 
-/// The menu's share of a poll of the input: `held`, the actions held now.
+/// The menu's share of a poll of the input: the actions held now, and who holds them.
 /// True if the title is to get no input from this poll.
-pub fn input(held: u32) -> bool {
+pub fn input(by: &[(u32, Hand)]) -> bool {
     // mac: not where no backend draws the panel in this run (`super::load`).
-    state().as_mut().is_some_and(|s| s.drawn && step(s, held))
+    state().as_mut().is_some_and(|s| s.drawn && step_by(s, by))
+}
+
+fn step_by(s: &mut State, by: &[(u32, Hand)]) -> bool {
+    if let Some(&(_, hand)) = by.iter().find(|(held, _)| held & !s.menu.held != 0) {
+        s.menu.hand = hand;
+    }
+    step(s, by.iter().fold(0, |all, (held, _)| all | held))
 }
 
 fn step(s: &mut State, held: u32) -> bool {
@@ -483,16 +519,15 @@ fn panel(s: &State) -> Panel {
     let line = s.menu.note.clone().unwrap_or(state_line);
     rows.push(row(Band::Plain, vec![span(1, line, Tone::Later)]));
     rows.push(rule());
+    let [yes, no, hide] = s.menu.hand.words();
     let hints = if s.menu.ending {
-        ""
+        String::new()
     } else if s.menu.asked.is_some() {
-        "Up/Down choose   A/Enter do it   B/Esc cancel"
+        format!("Up/Down choose   {yes} do it   {no} cancel")
     } else if s.menu.edit.is_some() {
-        "Left/Right choose   A/Enter set   B/Esc cancel"
-    } else if PAGES[page] == Page::Game {
-        "Up/Down move   Left/Right page   A/Enter choose   B/Esc close   F10 hide"
+        format!("Left/Right choose   {yes} set   {no} cancel")
     } else {
-        "Up/Down move   Left/Right page   A/Enter change   B/Esc close   F10 hide"
+        format!("Up/Down move   Left/Right page   {yes} {}   {no} close{hide}", if PAGES[page] == Page::Game { "choose" } else { "change" })
     };
     rows.push(row(Band::Plain, vec![span(1, hints, Tone::Dim)]));
     Panel { columns: COLUMNS, rows }
@@ -509,6 +544,44 @@ mod page_tests {
         for s in super::super::SETTINGS.iter().filter(|s| s.key.starts_with("frame_generation")) {
             let lines = wrap(s.about, (COLUMNS - 2) as usize);
             assert!(lines.len() <= ABOUT_ROWS && lines.iter().all(|l| l.len() <= (COLUMNS - 2) as usize), "{}: {lines:?}", s.key);
+        }
+    }
+
+    /// The last line names the keys or the buttons of whoever pressed something last, in both forms of the menu.
+    #[test]
+    fn the_last_line_names_what_was_used_last() {
+        let opts = super::super::SETTINGS.iter().map(|def| super::super::Opt { def, wanted: None }).collect();
+        let mut s = State { path: Default::default(), file: file::File::parse(""), opts, menu: Menu::default(), drawn: true };
+        let last = |s: &State| panel(s).rows.last().unwrap().spans[0].text.clone();
+        let sent = |s: &State| String::from_utf8(hybrid::message(s, &[]).unwrap()).unwrap().split('\x1f').nth(10).unwrap().to_owned();
+        assert_eq!((last(&s).as_str(), sent(&s).as_str()), ("Up/Down move   Left/Right page   A/Enter change   B/Esc close   F10 hide", "0"));
+        // The keyboard opens it, two controllers are there. What is held on does not count again, and at rest nothing changes.
+        for (by, hand, line) in [
+            ([TOGGLE, 0, 0], "1", "Enter change   Esc close   F10 hide"),
+            ([TOGGLE, DOWN, 0], "2", "Cross change   Circle close"),
+            ([TOGGLE, 0, 0], "2", "Cross change   Circle close"),
+            ([0, 0, 0], "2", "Cross change   Circle close"),
+            ([0, 0, UP], "4", "B change   A close"),
+            ([0, UP, UP], "4", "B change   A close"),
+            ([0, 0, 0], "4", "B change   A close"),
+            ([DOWN, 0, 0], "1", "Enter change   Esc close   F10 hide"),
+        ] {
+            assert!(step_by(&mut s, &[(by[0], Hand::Keys), (by[1], Hand::PlayStation), (by[2], Hand::Nintendo)]));
+            assert_eq!((last(&s), sent(&s).as_str()), (format!("Up/Down move   Left/Right page   {line}"), hand), "{by:?}");
+        }
+        s.menu.held = 0;
+        assert!(step_by(&mut s, &[(DOWN, Hand::Xbox)]) && last(&s).ends_with("page   A change   B close"));
+        for hand in [Hand::Any, Hand::Keys, Hand::PlayStation, Hand::Xbox, Hand::Nintendo] {
+            s.menu.hand = hand;
+            let [yes, no, _] = hand.words();
+            for page in 0..PAGES.len() {
+                (s.menu.page, s.menu.edit, s.menu.asked) = (page, None, None);
+                assert!(last(&s).len() <= (COLUMNS - 2) as usize, "{hand:?}");
+                s.menu.edit = Some(0);
+                assert_eq!(last(&s), format!("Left/Right choose   {yes} set   {no} cancel"));
+                s.menu.asked = Some(0);
+                assert_eq!(last(&s), format!("Up/Down choose   {yes} do it   {no} cancel"));
+            }
         }
     }
 

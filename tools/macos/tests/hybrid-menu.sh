@@ -60,7 +60,7 @@ static void colours(HMColours p)
 // Made up, in the form that crates/winmac-hle/src/settings/menu/hybrid.rs describes.
 static NSMutableArray *example(void)
 {
-    return [@[@"HM2", (@"Picture\x1e" "Controls\x1eGame"), @"0", @"1", @"0", @"3", @"What it does.", @"How it stands.", @"0", @"Keys:",
+    return [@[@"HM3", (@"Picture\x1e" "Controls\x1eGame"), @"0", @"1", @"0", @"3", @"What it does.", @"How it stands.", @"0", @"Keys:", @"0",
               @"upscaler", @"Upscaler", @"Default", @"choice", @"frame_counter", @"Counter", @"On", @"on",
               @"quit", @"Quit the game?", @"Cancel\x1eQuit game", @"ask0", @"A", @"Shift"] mutableCopy];
 }
@@ -77,8 +77,8 @@ static int size_of_the_pages(void)
     for (NSString *rows in [@(getenv("WINMAC_MENU_PAGES")) componentsSeparatedByCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet]) {
         if (!rows.length) continue;
         NSMutableArray *fields = example();
-        NSArray *row = [fields subarrayWithRange:NSMakeRange(14, 4)];
-        [fields removeObjectsInRange:NSMakeRange(10, fields.count - 10)];
+        NSArray *row = [fields subarrayWithRange:NSMakeRange(15, 4)];
+        [fields removeObjectsInRange:NSMakeRange(11, fields.count - 11)];
         for (int i = 0; i < rows.intValue; i++) [fields addObjectsFromArray:row];
         fields[5] = rows;
         NSData *d = packed(fields);
@@ -154,13 +154,33 @@ int main(int argc, char **argv)
         NSMutableDictionary<NSString *, NSData *> *all = [@{ @"example": packed(example()) } mutableCopy];
         // Nothing of a message is believed.
         assert(!hm_menu(NULL, 12, 1920, 1080, NO) && !hm_menu("abc", 3, 1920, 1080, NO) && !hm_menu("\xff", 1, 1920, 1080, NO));
-        for (NSArray *bad in @[@[@0, @"HM1"], @[@1, (@"a\x1e" "b\x1e" "c\x1e" "d\x1e" "e")], @[@2, @"3"], @[@2, @"page"], @[@3, @"3"], @[@3, @"13"],
-                               @[@4, @"yes"], @[@4, @"4"], @[@5, @"0"], @[@5, @"99"], @[@5, @"5"], @[@8, @"-1"], @[@13, @"unknown"],
-                               @[@21, @"ask2"], @[@21, @"ask/"], @[@21, @"ask"], @[@22, (@"A\x1f" "B")]]) {
+        for (NSArray *bad in @[@[@0, @"HM2"], @[@1, (@"a\x1e" "b\x1e" "c\x1e" "d\x1e" "e")], @[@2, @"3"], @[@2, @"page"], @[@3, @"3"], @[@3, @"13"],
+                               @[@4, @"yes"], @[@4, @"4"], @[@5, @"0"], @[@5, @"99"], @[@5, @"5"], @[@8, @"-1"], @[@14, @"unknown"],
+                               @[@22, @"ask2"], @[@22, @"ask/"], @[@22, @"ask"], @[@23, (@"A\x1f" "B")], @[@10, @"5"], @[@10, @""], @[@10, @"A"]]) {
             NSMutableArray *fields = example();
             fields[[bad[0] unsignedIntegerValue]] = bad[1];
             NSData *d = packed(fields);
             assert(!hm_menu(d.bytes, d.length, 1920, 1080, NO));
+        }
+        // The last line names the keys or the buttons of whoever pressed something last: each has a line of its own, whatever the menu does.
+        // The order is the one of `Hand` in crates/winmac-hle/src/settings/menu.rs. The lower button chooses, the right one goes back.
+        const char *const lower[] = { "↵", "✕", "A", "B" }, *const right[] = { "Esc", "○", "B", "A" };
+        for (int hand = 1; hand < HM_HANDS; hand++) {
+            assert(!strcmp(hm_signs[hand][0], lower[hand - 1]) && !strcmp(hm_signs[hand][2], right[hand - 1]) && strstr(hm_signs[hand][1], right[hand - 1]));
+            assert(strstr(hm_signs[0][0], lower[hand - 1]) || hand == 4);
+        }
+        for (int mode = HM_LOOK; mode <= HM_ASK; mode++) {
+            NSMutableSet *lines = [NSMutableSet set];
+            for (int hand = 0; hand < HM_HANDS; hand++) {
+                NSMutableArray *fields = example();
+                fields[4] = @(mode).stringValue, fields[10] = @(hand).stringValue;
+                NSData *d = all[[NSString stringWithFormat:@"example-%d-%d", mode, hand]] = packed(fields);
+                CGContextRef c = hm_menu(d.bytes, d.length, 1280, 720, NO);
+                assert(c);
+                [lines addObject:[NSData dataWithBytes:CGBitmapContextGetData(c) length:CGBitmapContextGetBytesPerRow(c) * CGBitmapContextGetHeight(c)]];
+                CGContextRelease(c);
+            }
+            assert(lines.count == HM_HANDS);
         }
         NSUInteger real = 0;
         if (argc > 1 && argv[1][0]) {
@@ -205,7 +225,7 @@ int main(int argc, char **argv)
             }
             // The menu keeps its size from page to page, and in the question.
             static double before;
-            if (![name isEqual:@"example"]) {
+            if (![name hasPrefix:@"example"]) {
                 assert(!before || fabs(before - shape) < .002);
                 before = shape;
             }

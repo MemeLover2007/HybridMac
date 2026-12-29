@@ -3,17 +3,18 @@
 //!
 //! One message of UTF-8 text, its fields apart by [`SEP`], the items of a field that is a list by [`PART`]:
 //!
-//! 1. `HM2`
+//! 1. `HM3`
 //! 2. the pages' names (a list), and which one is shown
 //! 3. the row the cursor is on, of those sent
 //! 4. what the menu does: 0 it shows a page, 1 a value is being chosen, 2 it asks, 3 the game is closing
 //! 5. how many rows follow
 //! 6. the text below them, a line on how the option stands, 1 if that line is a warning
 //! 7. the line above the keys
-//! 8. four fields a row: the option's key (for its symbol), its name, its value and how that is drawn: `on` and `off` (a switch),
+//! 8. whose keys or buttons the last line names (`super::Hand`): 0 all of them, 1 the keyboard's, 2 PlayStation's, 3 Xbox's, 4 Nintendo's
+//! 9. four fields a row: the option's key (for its symbol), its name, its value and how that is drawn: `on` and `off` (a switch),
 //!    `choice`, `action` (it does something), `none`, or `ask` with the number of the answer the cursor is on (the value is the list
 //!    of answers)
-//! 9. a controller's buttons and their keys, two fields each
+//! 10. a controller's buttons and their keys, two fields each
 //!
 //! `None` where something does not go into that form: the classic panel is shown.
 
@@ -115,7 +116,7 @@ pub(super) fn message(s: &State, keys: &[(&'static str, String)]) -> Option<Vec<
         Item::Quit => (if mode == 2 { QUESTION[1] } else { QUIT_ABOUT }, String::new()),
     };
     let mut fields = vec![
-        "HM2".to_owned(),
+        "HM3".to_owned(),
         PAGES.map(page_name).join(PART),
         page.to_string(),
         at.checked_sub(top)?.to_string(),
@@ -125,6 +126,7 @@ pub(super) fn message(s: &State, keys: &[(&'static str, String)]) -> Option<Vec<
         s.menu.note.clone().unwrap_or(status),
         u8::from(s.menu.note.is_some()).to_string(),
         KEYS_TITLE.to_owned(),
+        (s.menu.hand as u8).to_string(),
     ];
     for (i, item) in rows.iter().enumerate() {
         fields.extend(match *item {
@@ -143,11 +145,11 @@ pub(super) fn message(s: &State, keys: &[(&'static str, String)]) -> Option<Vec<
 #[cfg(test)]
 mod tests {
     use super::super::super::SETTINGS;
-    use super::super::{Menu, Page, on_page};
+    use super::super::{Hand, Menu, Page, on_page};
     use super::*;
 
     /// Where the rows begin.
-    const FIRST: usize = 10;
+    const FIRST: usize = 11;
 
     fn fresh() -> State {
         let opts = SETTINGS.iter().map(|def| Opt { def, wanted: None }).collect();
@@ -176,7 +178,7 @@ mod tests {
             for at in 0..items(&s, page).len() {
                 s.menu.cursor[page] = at;
                 let f = fields(&s, &keys);
-                assert_eq!((f[0].as_str(), f[1].as_str()), ("HM2", "Picture\x1eControls\x1eGame"));
+                assert_eq!((f[0].as_str(), f[1].as_str()), ("HM3", "Picture\x1eControls\x1eGame"));
                 assert_eq!((&f[2], &f[3], f[4].as_str()), (&page.to_string(), &at.to_string(), "0"));
                 let names: Vec<_> = f[FIRST..].chunks(4).take(f[5].parse().unwrap()).map(|r| r[1].clone()).collect();
                 let mut all: Vec<_> = on_page(&s, page).iter().map(|&o| s.opts[o].def.label.to_owned()).collect();
@@ -244,6 +246,13 @@ mod tests {
             assert_eq!((f[4].as_str(), f[6].as_str()), ("2", QUESTION[1]));
             keep(&format!("ask-{answer}"), &s, &[]);
         }
+        for hand in [Hand::Keys, Hand::PlayStation, Hand::Xbox, Hand::Nintendo] {
+            (s.menu.hand, s.menu.asked) = (hand, None);
+            keep(&format!("hand-{hand:?}"), &s, &[]);
+            s.menu.asked = Some(0);
+            keep(&format!("hand-ask-{hand:?}"), &s, &[]);
+        }
+        s.menu.hand = Hand::Any;
         (s.menu.asked, s.menu.ending) = (None, true);
         assert_eq!(row(&s), ["quit", "Closing the game.", "", "none"]);
         assert_eq!(fields(&s, &[])[4], "3");

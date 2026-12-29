@@ -305,6 +305,8 @@ not end cleanly, frame generation that you turned on during it is not kept, and 
 **Quit game** is in the same menu, on its page **Game**: press F10, the left arrow, the up arrow and Enter. It asks you first, and the cursor starts on Cancel. To quit, go to **Quit game** with the right arrow and press Enter again.
 Save in the game before, because what you did since the last save may be lost. It ends the game the same way as closing its window. With a controller,
 View and Menu pressed together open and close the menu (on a DualSense the two small buttons beside the touchpad), the D-pad moves, A chooses and B goes back.
+On a PlayStation controller these two are Cross and Circle, on a Nintendo one they are the buttons in the same places, B and A. The last line of the menu names
+the keys or buttons of what you pressed last.
 
 **Button symbols** under **Game** in HybridMac's window says what the game's own hints show, in its menus and while you play. **Automatic** goes by what you
 used last: the keys for keyboard and mouse, the symbols of your controller for a PlayStation or Nintendo one, otherwise the Xbox buttons the game has itself.

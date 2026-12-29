@@ -279,7 +279,7 @@ int main(void) { @autoreleasepool {
     device = MTLCreateSystemDefaultDevice();
     queue = [device newCommandQueue];
     CHECK(queue && make_present_pipeline() && overlay_pipeline && panel_pipeline, "no Metal or SDR pipelines");
-    NSData *data = [[@[@"HM2", @"Page", @"0", @"0", @"0", @"1", @"A made-up menu", @"", @"0", @"",
+    NSData *data = [[@[@"HM3", @"Page", @"0", @"0", @"0", @"1", @"A made-up menu", @"", @"0", @"", @"0",
                         @"frame_counter", @"Counter", @"On", @"on"] componentsJoinedByString:@"\x1f"]
                     dataUsingEncoding:NSUTF8StringEncoding];
     struct panel_args a = { .op = 4, .width = 640, .height = 360, .pixels = (uintptr_t)data.bytes,

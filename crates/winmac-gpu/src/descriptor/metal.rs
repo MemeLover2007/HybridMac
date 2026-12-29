@@ -91,6 +91,9 @@ pub(crate) use direct::StageTimed;
 #[cfg(feature = "slotprobe")]
 #[path = "slotprobe.rs"]
 pub(crate) mod slotprobe;
+#[path = "aging.rs"]
+pub(crate) mod aging;
+use aging::TYPED;
 
 /// Metadata collected while building one Metal heap entry (avoids TLS traffic).
 #[derive(Default)]
@@ -133,6 +136,8 @@ struct SlotMeta {
     /// (`pages::name_holding`), for a kept buffer entry ([`buffer_cache_on`]); whether the entry must not be kept.
     wrap_handle: u64,
     named: (u64, u64),
+    /// mac: the mark of the typed view the entry names ([`BufferWrap::mark`]).
+    mark: u32,
     no_cache: bool,
     is_buffer: bool,
 }
@@ -200,6 +205,9 @@ struct BufferWrap {
     epoch: u64,
     forgot_at: u64,
     named: (u64, u64),
+    /// The mark of the typed view the entry names ([`crate::view_age::Views::again`]); 0: it names none that may go before
+    /// its wrap.
+    mark: u32,
 }
 
 /// A kept entry whose textures are all still live.
@@ -353,6 +361,8 @@ struct CachedBufferView {
     named: (u64, u64),
     words: [u32; 4],
     stride_val: u32,
+    /// As [`BufferWrap::mark`].
+    mark: u32,
 }
 
 const _: () = assert!(size_of::<CachedBufferView>() <= 96);
@@ -369,12 +379,14 @@ impl CachedBufferView {
             named: w.named,
             words: c.words,
             stride_val: c.stride_val,
+            mark: w.mark,
         }
     }
 
+    /// Whether its wrap and the typed view it names stand. The view does until the hold of `BUILDING` this is asked in ends.
     #[inline]
     fn wrap_live(&self, now_forgot: u64) -> bool {
-        !is_wrap_dead(self.wrap_id) && (self.forgot_at == 0 || self.forgot_at == now_forgot)
+        !is_wrap_dead(self.wrap_id) && (self.forgot_at == 0 || self.forgot_at == now_forgot) && TYPED.again(self.mark)
     }
 
     #[inline]
@@ -393,6 +405,7 @@ impl CachedBufferView {
                 epoch: 0,
                 forgot_at: self.forgot_at,
                 named: self.named,
+                mark: self.mark,
             }),
             mip: None,
         }
@@ -423,6 +436,7 @@ fn build_const_direct(
             epoch: 0,
             forgot_at: 0,
             named: (va, size),
+            mark: 0,
         }),
         mip: None,
     })
@@ -603,7 +617,7 @@ fn is_wrap_dead(wrap_id: u64) -> bool {
 
 #[inline]
 fn buffer_wrap_live(w: BufferWrap, now_forgot: u64) -> bool {
-    !is_wrap_dead(w.wrap_id) && (w.forgot_at == 0 || w.forgot_at == now_forgot)
+    !is_wrap_dead(w.wrap_id) && (w.forgot_at == 0 || w.forgot_at == now_forgot) && TYPED.again(w.mark)
 }
 
 /// A hasher for record keys (64 bits already spread over generation and index): one multiply.
@@ -823,7 +837,7 @@ fn lookup_buffer_cache(key: u64) -> Option<ResolvedCachedView> {
             return None;
         }
         let c = shard.entries.get(&key)?;
-        let wrap = c.wrap.filter(|w| w.epoch == now)?;
+        let wrap = c.wrap.filter(|w| w.epoch == now && TYPED.again(w.mark))?;
         Some(ResolvedCachedView {
             entry: c.entry,
             words: c.words,
@@ -2569,7 +2583,7 @@ impl MetalHeap {
                 owner: None,
                 texture: None,
                 depth: None,
-                wrap: Some(BufferWrap { wrap_id, handle: meta.wrap_handle, epoch: move_before, forgot_at: 0, named: meta.named }),
+                wrap: Some(BufferWrap { wrap_id, handle: meta.wrap_handle, epoch: move_before, forgot_at: 0, named: meta.named, mark: meta.mark }),
                 mip: None,
             })
         });
@@ -4483,19 +4497,6 @@ fn stand_in(dxgi: u32) -> Option<u64> {
         .map(|(_, id)| *id)
 }
 
-/// Sharded by wrap instance id: typed buffer views keyed by `wrap_id` ->
-/// `(buffer handle, offset in it, texels, Metal format) -> (view handle, resource id)`.
-/// Keying by `wrap_id` makes [`wrap_gone`] O(1) instead of scanning the shard.
-const TYPED_SHARDS: usize = 16;
-type TypedKey = (Handle, u64, u64, u64);
-type TypedMap = HashMap<u64, HashMap<TypedKey, (Handle, u64)>>;
-static TYPED: [RwLock<Option<TypedMap>>; TYPED_SHARDS] = [const { RwLock::new(None) }; TYPED_SHARDS];
-
-#[inline]
-fn typed_shard(wrap_id: u64) -> &'static RwLock<Option<TypedMap>> {
-    &TYPED[(wrap_id as usize) & (TYPED_SHARDS - 1)]
-}
-
 /// Shadow typed SRV buffers for formats Metal lacks natively (`RGB32` `dxgi=6/7/8`,
 /// widened 12->16 B/element to `RGBA32`) and for unaligned (`offset % 16 != 0`)
 /// typed SRVs. Keyed by `wrap_id` so [`wrap_gone`] releases them in O(1).
@@ -5313,24 +5314,15 @@ fn typed_view(
         return shadow_typed_view(place.wrap_id, address, width * bytes, dxgi, format, width, bytes, None, shadow_uses_on().then_some(&mut meta.shadow));
     }
     let key = (place.handle, place.offset, width, format);
-    let shard = typed_shard(place.wrap_id);
-    if let Some(&(_, id)) = shard
-        .read()
-        .unwrap_or_else(|e| e.into_inner())
-        .as_ref()
-        .and_then(|m| m.get(&place.wrap_id))
-        .and_then(|w| w.get(&key))
-    {
-        return Ok(id);
-    }
-    let mut typed = shard.write().unwrap_or_else(|e| e.into_inner());
-    let by_wrap = typed.get_or_insert_with(HashMap::new).entry(place.wrap_id).or_default();
-    if let Some(&(_, id)) = by_wrap.get(&key) {
-        return Ok(id);
-    }
-    let v = crate::metal::metal().and_then(|m| m.buffer_view(place.handle, place.offset, width, format, bytes)).ok_or(4usize)?;
-    by_wrap.insert(key, (v.handle, v.resource_id));
-    Ok(v.resource_id)
+    let (id, mark) = TYPED
+        .ask_or_make(place.wrap_id, key, || {
+            let v = crate::metal::metal()?.buffer_view(place.handle, place.offset, width, format, bytes)?;
+            aging::begin();
+            Some((v.handle, v.resource_id))
+        })
+        .ok_or(4usize)?;
+    meta.mark = mark;
+    Ok(id)
 }
 
 /// Wrap instance `wrap_id` is released (`crate::metal::memory`): the slots
@@ -5339,15 +5331,7 @@ fn typed_view(
 pub(crate) fn wrap_gone(wrap_id: u64) -> Vec<Handle> {
     mark_wrap_dead(wrap_id);
     forget_uses(wrap_id);
-    let mut views = Vec::new();
-    if let Some(removed) = typed_shard(wrap_id)
-        .write()
-        .unwrap_or_else(|e| e.into_inner())
-        .as_mut()
-        .and_then(|m| m.remove(&wrap_id))
-    {
-        views.extend(removed.into_values().map(|(view, _)| view));
-    }
+    let mut views = TYPED.wrap_gone(wrap_id);
     // The generation moves under the write lock, so a refresh's plan never holds a shadow that has gone.
     let removed = (SHADOW_TYPED_COUNT.load(Ordering::Relaxed) != 0)
         .then(|| {
@@ -5981,7 +5965,7 @@ mod tests {
                 owner: None,
                 texture: None,
                 depth: None,
-                wrap: Some(BufferWrap { wrap_id: 42, handle: 9, epoch, forgot_at: 0, named: (0x1000, 256) }),
+                wrap: Some(BufferWrap { wrap_id: 42, handle: 9, epoch, forgot_at: 0, named: (0x1000, 256), mark: 0 }),
                 mip: None,
             };
             let key = 0x7_dead_beef_u64 << 8;
@@ -6035,7 +6019,7 @@ mod tests {
             owner: None,
             texture: None,
             depth: None,
-            wrap: Some(BufferWrap { wrap_id, handle: 9, epoch: 1, forgot_at, named: (0x2000, 256) }),
+            wrap: Some(BufferWrap { wrap_id, handle: 9, epoch: 1, forgot_at, named: (0x2000, 256), mark: 0 }),
             mip: None,
         };
         let base = 0x5_0000_0000_u64;
@@ -6143,7 +6127,7 @@ mod tests {
                 owner: None,
                 texture: None,
                 depth: None,
-                wrap: Some(BufferWrap { wrap_id, handle: 17, epoch, forgot_at, named: (0x2000, 512) }),
+                wrap: Some(BufferWrap { wrap_id, handle: 17, epoch, forgot_at, named: (0x2000, 512), mark: 0 }),
                 mip: None,
             };
             let live_id = 70_101u64;
@@ -6192,7 +6176,7 @@ mod tests {
                     owner: None,
                     texture: None,
                     depth: None,
-                    wrap: Some(BufferWrap { wrap_id: live_id, handle: 21, epoch: 1, forgot_at: 0, named: (0x4000, 64) }),
+                    wrap: Some(BufferWrap { wrap_id: live_id, handle: 21, epoch: 1, forgot_at: 0, named: (0x4000, 64), mark: 0 }),
                     mip: None,
                 };
                 let base = 0xa_0000_0000_u64;
@@ -6354,6 +6338,7 @@ mod tests {
                             epoch: 1,
                             forgot_at: 0,
                             named: (0x5000, 64),
+                            mark: 0,
                         }),
                         mip: None,
                     };

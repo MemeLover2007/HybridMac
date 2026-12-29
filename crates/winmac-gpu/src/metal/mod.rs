@@ -648,6 +648,9 @@ impl Metal {
         if a.ok == 0 {
             return None;
         }
+        if a.ok & 2 != 0 {
+            crate::descriptor::metal::aging::RELEASES_ALONE.store(true, Ordering::Relaxed);
+        }
         // MTLTextureTypeTextureBuffer.
         crate::view_kinds::made(a.resource_id, 9, format);
         Some(Object { handle: a.handle, resource_id: a.resource_id })

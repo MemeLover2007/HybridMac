@@ -54,6 +54,10 @@ mod atomic_room;
 #[cfg(any(windows, test))]
 #[cfg_attr(not(windows), allow(dead_code))]
 mod tight;
+// mac: `WINMAC_METAL_VIEW_AGE`; plain std, so its tests run everywhere.
+#[cfg(any(windows, test))]
+#[cfg_attr(not(windows), allow(dead_code))]
+mod view_age;
 #[cfg(windows)]
 mod bindless;
 // mac (`WINMAC_METAL_RT`): the title's calls into its ray-tracing structure builder, observed.

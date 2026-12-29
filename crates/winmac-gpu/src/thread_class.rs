@@ -86,7 +86,8 @@ pub enum Group {
     Submit,
     /// `winmac metal completion`: tells the title what the GPU has finished.
     Completion,
-    /// `winmac-metal-reaper`: gives finished frames' memory back.
+    /// `winmac-metal-reaper`: gives finished frames' memory back; and `winmac-metal-views`, which looks for buffer views
+    /// nobody needs.
     Reaper,
     /// The title's thread that hands command lists to a queue.
     Queue,

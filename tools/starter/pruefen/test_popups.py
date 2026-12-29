@@ -655,6 +655,11 @@ class KarteVoll(tp.MitLauf):
         r = sp.run(['/bin/sh', REPO/'tools/macos/tests/tight-memory.sh'], capture_output=True, text=True)
         self.assertEqual(r.returncode, 0, r.stdout+r.stderr)
 
+    def test_ansichten_gehen(self):
+        """Und der Speicher des Macs waechst nicht mehr mit jeder Ansicht eines Puffers. Was Bruecke und winmac.exe dafuer einhalten muessen, prueft view-age.sh an ihrem Text, ohne Karte"""
+        r = sp.run(['/bin/sh', REPO/'tools/macos/tests/view-age.sh'], capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stdout+r.stderr)
+
 
 class LangeSitzung(tp.MitLauf):
     """Nach einer langen guten Sitzung fragt HybridMac einmal, ob jemand sie teilen moechte. Ohne einen Klick wird nichts verschickt, und auch danach erst vom Menschen selbst"""

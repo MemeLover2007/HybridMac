@@ -81,6 +81,18 @@ impl Gate {
         self.write_lanes(if spread() { LANES } else { 1 })
     }
 
+    /// Comes back once every reader has left that was inside when this was called. Those that come meanwhile may still be
+    /// inside: nobody is kept out, but for the moment a lane's own readers take to leave. The caller is no reader.
+    pub(crate) fn settle(&self) {
+        self.settle_lanes(if spread() { LANES } else { 1 });
+    }
+
+    fn settle_lanes(&self, lanes: usize) {
+        for lane in &self.lanes[..lanes] {
+            drop(lane.0.write().unwrap_or_else(|e| e.into_inner()));
+        }
+    }
+
     fn write_lanes(&self, lanes: usize) -> LockResult<GateWrite<'_>> {
         let mut poisoned = false;
         let guards = std::array::from_fn(|k| {
@@ -128,6 +140,37 @@ mod tests {
                 });
             }
         });
+    }
+
+    /// Whoever was inside when the waiting began has left when it ends, whatever lane it took; others may come and go.
+    #[test]
+    fn the_waiting_ends_once_the_readers_from_before_have_left() {
+        static GATE: Gate = Gate::new();
+        let inside = |lane: usize| {
+            let (told, here) = std::sync::mpsc::channel();
+            let left = std::sync::Arc::new(AtomicU64::new(0));
+            let mark = left.clone();
+            let reader = std::thread::spawn(move || {
+                let hold = GATE.lanes[lane].0.read().unwrap();
+                told.send(()).unwrap();
+                std::thread::sleep(std::time::Duration::from_millis(20));
+                mark.store(1, Ordering::SeqCst);
+                drop(hold);
+            });
+            here.recv().unwrap();
+            (left, reader)
+        };
+        for lane in 0..LANES {
+            let (left, reader) = inside(lane);
+            GATE.settle_lanes(LANES);
+            assert_eq!(left.load(Ordering::SeqCst), 1, "lane {lane}");
+            reader.join().unwrap();
+        }
+        // One lane alone, as without `WINMAC_SLOT_RUN`.
+        let (left, reader) = inside(0);
+        GATE.settle();
+        assert_eq!(left.load(Ordering::SeqCst), 1);
+        reader.join().unwrap();
     }
 
     /// Threads take the lanes in turn, each always its own.

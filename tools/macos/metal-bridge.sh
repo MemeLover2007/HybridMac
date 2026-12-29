@@ -8155,7 +8155,10 @@ static NTSTATUS release_handle(void *p)
         // Heap-backed resources stay resident via their owning MTLHeap and are
         // never added to or removed from the residency set individually.
         int from_heap = [object conformsToProtocol:@protocol(MTLResource)] && [(id<MTLResource>)object heap] != nil;
-        if (!from_heap && [object conformsToProtocol:@protocol(MTLAllocation)]) {
+        // A buffer's view was never added either. The buffer under it was, and may stay (WINMAC_METAL_VIEW_AGE): nothing is
+        // taken out for it.
+        const int of_buffer = [object conformsToProtocol:@protocol(MTLTexture)] && ((id<MTLTexture>)object).buffer != nil;
+        if (!from_heap && !of_buffer && [object conformsToProtocol:@protocol(MTLAllocation)]) {
             unresident(object);
         }
         const int is_buffer = [object conformsToProtocol:@protocol(MTLBuffer)];
@@ -22726,7 +22729,7 @@ static NTSTATUS make_buffer_view(void *p)
         if (!t) return 0;
         a->resource_id = t.gpuResourceID._impl;
         a->handle = hand_out(t);
-        a->ok = 1;
+        a->ok = 1 | 2;          // 2: its release leaves the residency set alone, so it may go before its buffer (release_handle)
     }
     return 0;
 }

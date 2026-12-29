@@ -221,6 +221,10 @@ if [ "${WINMAC_GPU:-}" = metal ]; then
   # The graphics memory is nearly full (96 % of what macOS names), or work was lost for want of it: what can be done
   # without goes. Below that nothing changes. WINMAC_METAL_TIGHT_GB=8 tries it on a Mac with more memory.
   d WINMAC_METAL_TIGHT 1
+  # A typed buffer view (a Metal object for each new place and length the title reads a buffer at) goes once no heap slot
+  # names it and nobody has asked for it in 20 s. Before, all stood until their buffer went, and the title's ring buffers
+  # never do: 9,000 more a minute, 1.4 KB each. 0 keeps them all.
+  d WINMAC_METAL_VIEW_AGE 20
   # Frame interpolation gets mended motion vectors (placeholder vectors filled from the nearest-depth neighbour, moving
   # edges widened by a pixel) and the title's own camera (near 0.15, far 10000, 38 degrees) in place of a fixed 0.1,
   # 1000 and 60. Always on, the settings menu does not ask; without frame interpolation it does nothing. 0 turns it off, for

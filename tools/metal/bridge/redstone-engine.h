@@ -4,8 +4,15 @@
 // Idea and first working version: 6e656f73, issue 73.
 #pragma once
 #include <IOSurface/IOSurfaceRef.h>
+#include <chrono>
+#include <condition_variable>
 #include <cstddef>
+#include <cstdio>
+#include <dispatch/dispatch.h>
 #include <dlfcn.h>
+#include <memory>
+#include <mutex>
+#include <pthread.h>
 #include <string>
 
 namespace rsengine {
@@ -65,5 +72,60 @@ private:
     IOSurfaceRef (*look)(void *, int, unsigned *, unsigned *) = nullptr;
     int (*go)(void *, int, char *, size_t) = nullptr;
 };
+
+// One that is opened, for whoever shares it, or nothing and `why`. Core ML asks another program of macOS for that, and nobody can take a question back. So a thread of its own asks. Is there no answer
+// after `seconds`, it goes on without the Neural Engine, and should the answer come after all, that thread closes what it got. To close one is a question as well, and the last to let go of it may be
+// the title itself, or who hears that the graphics chip is through: so nobody who lets go waits for it either.
+inline std::shared_ptr<Engine> opened(const char *library, const char *folder, unsigned w, unsigned h, bool untested, double seconds, std::string &why)
+{
+    struct Opening {
+        std::string library, folder, why;
+        unsigned w, h;
+        bool untested, there, over;
+        Engine engine;
+        std::mutex lock;
+        std::condition_variable comes;
+    };
+    using Shared = std::shared_ptr<Opening>;
+    const Shared it = std::make_shared<Opening>();
+    it->library = library ? library : "";
+    it->folder = folder;
+    it->w = w;
+    it->h = h;
+    it->untested = untested;
+    it->there = it->over = false;
+    pthread_t asks;
+    Shared *const its = new Shared(it);
+    if (pthread_create(&asks, nullptr, [](void *of) -> void * {
+            const std::unique_ptr<Shared> mine(static_cast<Shared *>(of));
+            Opening &o = **mine;
+            pthread_setname_np("winmac-neural-opens");
+            pthread_set_qos_class_self_np(QOS_CLASS_UTILITY, 0);
+            std::string said;
+            const bool there = o.engine.open(o.library.c_str(), o.folder.c_str(), o.w, o.h, o.untested, said);
+            const std::lock_guard<std::mutex> hold(o.lock);
+            o.why = said;
+            o.there = there;
+            o.over = true;
+            o.comes.notify_all();
+            return nullptr;
+        }, its)) {
+        delete its;
+        why = "there is no thread to open it";
+        return nullptr;
+    }
+    pthread_detach(asks);
+    std::unique_lock<std::mutex> hold(it->lock);
+    if (!it->comes.wait_for(hold, std::chrono::duration<double>(seconds), [&] { return it->over; })) {
+        char text[80];
+        snprintf(text, sizeof text, "Core ML did not open it within %.0f s", seconds);
+        why = text;
+        return nullptr;
+    }
+    if (!it->there) { why = it->why; return nullptr; }
+    return std::shared_ptr<Engine>(&it->engine, [it](Engine *) mutable {
+        dispatch_async_f(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), new Shared(std::move(it)), [](void *of) { delete static_cast<Shared *>(of); });
+    });
+}
 
 } // namespace rsengine

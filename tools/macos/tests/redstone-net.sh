@@ -7,8 +7,29 @@ set -eu
 here="$(cd "$(dirname "$0")/../../metal/bridge" && pwd)"
 work="$(mktemp -d)"
 trap 'rm -r "$work"' EXIT
+# In place of the library that asks Core ML (tools/macos/redstone/engine.sh): one that only answers when it is told to
+cat > "$work/engine.c" <<'C'
+#include <stdio.h>
+#include <string.h>
+#include <unistd.h>
+static _Atomic int answers, gone;
+static int it;
+void answer(int yes) { answers = yes; }
+int closed(void) { return gone; }
+int rs_engine_version(void) { return 1; }
+void *rs_engine_open(const char *folder, unsigned w, unsigned h, int untested, char *why, size_t n)
+{
+    if (!strcmp(folder, "/no")) { snprintf(why, n, "a made-up reason"); return NULL; }
+    while (!strcmp(folder, "/never") && !answers) usleep(1000);
+    return w == 1920 && h == 1080 && !untested ? &it : NULL;
+}
+void rs_engine_close(void *me) { while (!answers) usleep(1000); gone += me == &it; }
+void *rs_engine_surface(void *me, int which, unsigned *w, unsigned *h) { *w = 10u + (unsigned)which; *h = 7; return NULL; }
+int rs_engine_run(void *me, int which, char *why, size_t n) { snprintf(why, n, "network %d", which); return which == 0; }
+C
 cat > "$work/test.mm" <<'MM'
 #include "redstone-net.h"
+#include "redstone-engine.h"
 static int bad = 0, checked = 0;
 static void is(bool good, const std::string &what) { checked++; if (!good) { bad++; printf("not so: %s\n", what.c_str()); } }
 
@@ -488,11 +509,36 @@ int main(int argc, char **argv)
         for (int i = 0; i < 16; i++) is(fabsf(both[i] / both[15] - (i % 5 == 0)) < 1e-4f, rsnet::text("there and back: %d is %f", i, both[i] / both[15]));
         y = rs_frame(); y.position[0] = 1; rsnet::carry(there, &x, &y, 1);
         is(fabsf(there[8] + 1 / tanf(0.5f * x.fov_y) / 0.1f) < 1e-3f && there[0] == 1 && there[15] == 1, rsnet::text("a step to the right: %f", there[8]));
+
+        // The Neural Engine's library: who opens it waits as long as it says and no longer, and who lets go of it does not wait at all. Either may be the title itself.
+        {
+            void *const engine = dlopen(argv[2], RTLD_NOW | RTLD_LOCAL);
+            const auto answer = reinterpret_cast<void (*)(int)>(dlsym(engine, "answer"));
+            const auto closed = reinterpret_cast<int (*)()>(dlsym(engine, "closed"));
+            const auto since = [](CFAbsoluteTime t) { return CFAbsoluteTimeGetCurrent() - t; };
+            const auto open = [&](const char *library, const char *folder, double seconds, std::string &said) { said.clear(); return rsengine::opened(library, folder, 1920, 1080, false, seconds, said); };
+            std::string said;
+            auto one = open(argv[2], "/there", 10, said);
+            unsigned w = 0, h = 0;
+            is(one && *one && !one->surface(2, w, h) && w == 12 && h == 7 && one->first(said) && !one->second(said) && said == "network 1", "the library is opened, and answers: " + said);
+            CFAbsoluteTime t = CFAbsoluteTimeGetCurrent();
+            one = nullptr;
+            is(since(t) < 1 && closed() == 0, "who lets go of it does not wait until it is closed");
+            t = CFAbsoluteTimeGetCurrent();
+            is(!open(argv[2], "/never", 0.3, said) && said.find("Core ML did not open it within") == 0 && since(t) >= 0.3 && since(t) < 5, "no answer has an end: " + said);
+            is(!open(argv[2], "/no", 10, said) && said == "a made-up reason", "a no and its reason: " + said);
+            is(!open("/nowhere/redstone-engine.dylib", "/there", 10, said) && said.find("its library is not there") == 0, "no library: " + said);
+            is(!open(nullptr, "/there", 10, said) && said == "its library is not there: no path", "no path: " + said);
+            answer(1);
+            for (t = CFAbsoluteTimeGetCurrent(); closed() < 2 && since(t) < 10;) usleep(1000);
+            is(closed() == 2, rsnet::text("both are closed in the end, the one that came too late as well: %d", closed()));
+        }
         printf(bad ? "redstone-net: %d of %d wrong\n" : "redstone-net: ok (%2$d checks, %3$d twisted plans)\n", bad, checked, twisted);
     }
     return bad != 0;
 }
 MM
 /usr/bin/clang++ -arch arm64 -std=c++20 -mmacosx-version-min=15.0 -O1 -g -fobjc-arc -fsanitize=address,undefined -fno-sanitize-recover=undefined -Wall -Wextra -Wno-format -I"$here" "$work/test.mm" -framework Foundation -framework Metal -o "$work/test"
+/usr/bin/clang -arch arm64 -mmacosx-version-min=15.0 -O1 -dynamiclib "$work/engine.c" -o "$work/redstone-engine.dylib"
 mkdir "$work/folder"
-"$work/test" "$work/folder" 2> "$work/said" || { head -40 "$work/said"; exit 1; }
+"$work/test" "$work/folder" "$work/redstone-engine.dylib" 2> "$work/said" || { head -40 "$work/said"; exit 1; }

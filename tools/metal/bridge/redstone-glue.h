@@ -240,7 +240,7 @@ struct Pictures {
     Config config = {};
     __strong id<MTLBuffer> camera = nil;
     float tx = 0, ty = 0;                        // half the view as the last picture had it
-    rsengine::Engine engine;                     // the Neural Engine's side, closed behind the net, which looks at its memory
+    std::shared_ptr<rsengine::Engine> engine;    // the Neural Engine's side, let go of behind the net, which looks at its memory
     ~Pictures() { rs_close(net); }
 };
 
@@ -337,11 +337,13 @@ void open_engine(Pictures &with)
     const auto began = std::chrono::steady_clock::now();
     const std::string size = std::to_string(with.config.width) + "x" + std::to_string(with.config.height), files = folder + "/neural/" + size;
     std::string why;
-    if (with.engine.open(engine_library().c_str(), files.c_str(), with.config.width, with.config.height, false, why)) {
+    // Until this is back there are no made pictures at all, so it has an end. Setup's test opened the same files on this Mac before.
+    with.engine = rsengine::opened(engine_library().c_str(), files.c_str(), with.config.width, with.config.height, false, 30, why);
+    if (with.engine) {
         RSSurface surfaces[rsnet::SURFACES];
-        for (int i = 0; i < rsnet::SURFACES; i++) surfaces[i].surface = with.engine.surface(i, surfaces[i].w, surfaces[i].h);
+        for (int i = 0; i < rsnet::SURFACES; i++) surfaces[i].surface = with.engine->surface(i, surfaces[i].w, surfaces[i].h);
         char wrong[400] = "";
-        if (!rs_neural_open(with.net, @(folder.c_str()), @(files.c_str()), surfaces, wrong, sizeof wrong)) why = wrong[0] ? wrong : "no reason given";
+        if (!rs_neural_open(with.net, @(folder.c_str()), @(files.c_str()), surfaces, wrong, sizeof wrong)) { why = wrong[0] ? wrong : "no reason given"; with.engine = nullptr; }
     }
     const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - began).count();
     if (rs_neural(with.net)) fprintf(stderr, "winmac_metal: AMD Redstone's networks for %s are on the Neural Engine, opened in %.0f ms\n", size.c_str(), ms);
@@ -564,7 +566,7 @@ extern "C" int redstone_act(struct redstone_ahead *of, int act, id<MTLCommandBuf
 extern "C" int redstone_network(struct redstone_ahead *of, int which, char *why, size_t room)
 {
     std::string wrong;
-    if (which ? of->with->engine.second(wrong) : of->with->engine.first(wrong)) return 1;
+    if (which ? of->with->engine->second(wrong) : of->with->engine->first(wrong)) return 1;
     say(why, room, wrong);
     return 0;
 }

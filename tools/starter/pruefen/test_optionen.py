@@ -2322,8 +2322,8 @@ class RedstoneGehtAn(MitAuswahl):
             self.d.chmod(rechte)
             self.assertEqual(self.fenster(), soll)
 
-    # --- ARM64EC engine tests ---
 
+class Engines(unittest.TestCase):
     def test_hybrid_ist_standard_motor(self):
         """Ohne Angabe des Motors ist Hybrid die Vorgabe."""
         self.assertEqual(o.fertig({})['engine'], 'hybrid')
@@ -2331,18 +2331,25 @@ class RedstoneGehtAn(MitAuswahl):
 
     def test_arm64ec_auswahl_und_persistenz(self):
         """ARM64EC kann ausgewaehlt und in einer bestehenden Einstellung beibehalten werden."""
-        self.assertEqual(o.fertig(dict(engine='arm64ec'))['engine'], 'arm64ec')
-        gemerkt = o.gemerkt(dict(engine='arm64ec'))
-        self.assertEqual(gemerkt['engine'], 'arm64ec')
-        # Eine Einstellung ohne Motor-Feld bekommt den Standardwert
-        ohne_motor = o.gemerkt({'version': 'hybrid', 'console': 'x'})
-        self.assertEqual(ohne_motor['engine'], 'hybrid')
+        with tempfile.TemporaryDirectory() as d:
+            ordner = Path(d).resolve()
+            (ordner/'auswahl.json').write_text(json.dumps(dict(version='hybrid', console='s')))
+            lage = mac(ordner=ordner)
+            wahl = starter.auswahl_lesen(lage)
+            self.assertEqual((wahl['engine'], wahl['console']), ('hybrid', 's'))
+            starter.auswahl_merken(lage, dict(wahl, engine='arm64ec'))
+            neugelesen = starter.auswahl_lesen(mac(ordner=ordner))
+            self.assertEqual((neugelesen['engine'], neugelesen['console']), ('arm64ec', 's'))
 
     def test_fehlende_arm64ec_exe(self):
         """Ohne ARM64EC-Programmdatei liefert engine_exe('arm64ec') None."""
         with tempfile.TemporaryDirectory() as d:
-            f = Fassung({'exe': str(Path(d)/'winmac.exe')})
-            self.assertIsNotNone(f.engine_exe('hybrid'))
+            exe = Path(d)/'winmac.exe'
+            exe.touch()
+            f = Fassung({'exe': str(exe)})
+            self.assertEqual(f.engine_exe('hybrid'), exe.resolve())
+            self.assertIsNone(f.engine_exe('arm64ec'))
+            exe.with_name('winmac-arm64ec.exe').mkdir()
             self.assertIsNone(f.engine_exe('arm64ec'))
             f2 = Fassung({})
             self.assertIsNone(f2.engine_exe('arm64ec'))
@@ -2352,9 +2359,12 @@ class RedstoneGehtAn(MitAuswahl):
         """engine_exe liefert fuer Hybrid das eigene Programm, fuer ARM64EC die arm64ec-Datei."""
         with tempfile.TemporaryDirectory() as d:
             exe = Path(d)/'winmac.exe'
+            arm64ec = exe.with_name('winmac-arm64ec.exe')
+            exe.touch()
+            arm64ec.touch()
             f = Fassung({'exe': str(exe)})
-            self.assertEqual(f.engine_exe('hybrid'), exe)
-            self.assertEqual(f.engine_exe('arm64ec'), Path(d)/'winmac-arm64ec.exe')
+            self.assertEqual(f.engine_exe('hybrid'), exe.resolve())
+            self.assertEqual(f.engine_exe('arm64ec'), arm64ec.resolve())
 
 
 class Arm64ecFehlerTests(unittest.TestCase):
@@ -2407,7 +2417,7 @@ class Arm64ecFehlerTests(unittest.TestCase):
         s = self._bauen_mock(wahl={}, arm64ec_gewollt=True, arm64ec_dazu_fehlt=True)
         k = s.bauen()
         self.assertEqual(k, 'abc123')
-        s.r.sag.assert_any_call('error', mock.ANY)
+        s.r.sag.assert_any_call('you', mock.ANY, id='arm64ec')
 
     def test_explicit_arm64ec_failure_returns_genuine_failure(self):
         """ARM64EC ist explizit gewünscht (wahl['arm64ec'] True). Bei Fehler

@@ -1137,14 +1137,14 @@ class Teilen(MitLauf):
         p.write_text(p.read_text()+'\n'.join([
             uhr % (20, 0), zeile % ('upscaler', "default (launcher's)", 'temporal'), uhr % (21, 0), zeile % ('frame_generation', "default (launcher's)", 'metalfx'), uhr % (21, 2),
             zeile % ('frame_generation', 'metalfx', 'redstone'), uhr % (21, 6), self.BRUECKE[0], *self.BRUECKE[2:4], uhr % (21, 50), self.BRUECKE[5],
-            uhr % (22, 0), zeile % ('frame_generation', 'redstone', 'off'), self.BRUECKE[-3]])+'\n')
+            uhr % (22, 0), zeile % ('frame_generation', 'redstone', 'off'), self.BRUECKE[-3], uhr % (23, 0), 'first person   on'])+'\n')       # das letzte mit F7
         r = bericht.teilen(Path(protokoll.packen(run, self.orte)['path']), self.orte)
         for text in (r['text'], r['log']['summary']):
             self.assertRegex(text, r'submission 161340 \(main queue\), hang, 123 ms on the graphics chip, 4 s after frame generation metalfx -> redstone in the menu\n')
             self.assertRegex(text, r'submission 161341 \(main queue\), innocent victim, under 1 ms on the graphics chip\n')         # da war es lange her
             self.assertRegex(text, r'submission 161460 \(main queue\), hang, 133 ms on the graphics chip, less than 1 s after frame generation redstone -> off in the menu\n')
             self.assertRegex(text, r'(Changed   |  Changed in the game ) upscaler default -> temporal in minute \d+, frame generation default -> metalfx -> redstone in minute \d+, '
-                                   r'frame generation redstone -> off in minute \d+\n')
+                                   r'frame generation redstone -> off in minute \d+, first person off -> on in minute \d+\n')
         self.assertEqual(menue.text([dict(s=60*i, option='x', old=str(i), new=str(i+1)) for i in range(6)]), '2 more, then '+', '.join('x %d -> %d in minute %d' % (i, i+1, i+1) for i in range(2, 6)))
         self.assertEqual((menue.text([]), menue.text(None), menue.text([dict(s=None, option='x', old='1', new='2')]), menue.Menue().eben(3.)), ('', '', 'x 1 -> 2', ''))
         v = verloren.Verloren()     # Von vielen wird der erste genannt und der gleich nach dem Wechsel
@@ -1562,6 +1562,8 @@ class Benchmark(MitLauf):
         Ergebnis und in der Tabelle des Auswerters. Die Laenge in der Liste ist die ganze Sitzung"""
         ohne = self.lauf(bilder=9000, stufe='medium', name='20261224-100000-000001_Hybrid_1', jedes=60)
         mit = self.lauf(bilder=18000, stufe='medium', name='20261224-110000-000001_Hybrid_1', jedes=60, menue=range(4000, 13000), zwischen=1)
+        with (mit/'Spiel.log').open('a') as log:        # gleich nach dem Menue. Gemessen an den Bildern dort, die 33 ms dauern, waere es ein Ruckler
+            log.write('2026-12-24T10:00:00Z  INFO metal hitch: x frame=13005 ms=90 guard_wait_ms=0 submit_ms=0 gpu_ms=80 upload_ms=0 new_pipelines=[0, 0, 0, 0] new_wraps=0\n')
         (a, sa, ta), (b, sb, tb) = ((p, *protokoll.lesen(p)[:2]) for p in (Path(protokoll.packen(run, self.orte)['path']) for run in (ohne, mit)))
         gleich = 'average_fps', 'median_ms', 'gpu_busy_pct', 'limited_by'
         self.assertEqual([sb['performance'][n] for n in gleich], [sa['performance'][n] for n in gleich])
@@ -1575,6 +1577,10 @@ class Benchmark(MitLauf):
         self.assertEqual({x[3] for x in sb['benchmark']['rows']}, {1600})
         k = json.loads(self.auswerten('--json', b))[0]
         self.assertEqual((k['fps'], k['minutes']), (16.67, round(sb['performance']['seconds']/60, 1)))
+        self.assertEqual({n: sb['stutters'][n] for n in ('over_ms', 'over_ms_from', 'over_ms_to', 'count', 'long')},
+                         dict(over_ms=120, over_ms_from=120, over_ms_to=120, count=0, long=dict(over_ms=50, count=1, by_cause={'graphics chip': 1})))
+        self.zip_aendern(b, lambda s, teile: s.update(stutters=dict(s['stutters']['long'], worst=[])))        # so zaehlte es bis 2026-12-28-6
+        self.assertEqual([json.loads(self.auswerten('--json', b))[0][n] for n in ('stutter_over_ms', 'stutters_per_minute')], [120, 0])
         # Ein Log von davor: Seine Zusammenfassung zaehlte sie mit, die Bilder darin wissen es besser
         self.zip_aendern(a, lambda s, teile: (s['performance'].pop('menu_seconds'), s['benchmark'].update(average_fps=26.4)))
         self.assertIn('native_fps=16.67 ', bericht.machen(a, self.orte, 'world')['text'])

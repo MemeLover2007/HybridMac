@@ -355,7 +355,9 @@ def redstone(lage, wunsch):
                         'When it is ready, HybridMac uses it from the next start on.' if umstieg.redstone_kommt(lage, dann) and o.redstone_gefahren(dann) else
                         'When it is ready, choose it on the tab Picture under Frame generation.',
                         'AMD Redstone: '+laenger if empfohlen else 'The game itself gets no faster. Each made picture costs graphics time and a little input delay.',
-                        'It works with every output size. So far it was only played %sat 1080p, rendered at 1280 × 720. F10 switches it in the game.' % ('' if o.normal(wunsch) else 'in 16:9, ')],
+                        'It works with every output size. %s F10 switches it in the game.' % (
+                            'In 16:10 it ran for five minutes in a test drive so far.' if wunsch['aspect'] == '16x10' else
+                            'So far it was only played %sat 1080p, rendered at 1280 × 720.' % ('' if o.normal(wunsch) else 'in 16:9, '))],
                 buttons=[knopf('get', titel, 'amd', main=True), knopf('no', 'Not now')])
 
 

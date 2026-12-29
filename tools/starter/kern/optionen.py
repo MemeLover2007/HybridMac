@@ -39,7 +39,7 @@ NUR_16_9 = {'2560x1440': '1920x1080', 'game': '1280x720'}
 NORMAL = '16x9'                  # so zeigt das Spiel sein Bild von sich aus, und ohne eine andere Wahl bekommt es keinen Schalter dafuer
 AUSGABE = {stufe: pixel for stufe, (_, pixel) in FORMATE[NORMAL].ausgabe.items()}
 ZWISCHEN = {'4k': '1440p'}       # ueber diese Ausgabe geht, was fuer 4K zu klein ist (skaliert_auf)
-REDSTONE_GEFAHREN = {('1080p', '1280x720')}     # nur so spielte jemand mit AMD Redstone, und nur in 16:9, darum empfehlen wir es nur dort. Rechnen kann es jede Ausgabe, die oben steht, und welche der Plan auf diesem Mac kennt, weiss lage.py
+REDSTONE_GEFAHREN = {(NORMAL, '1080p', '1280x720'), ('16x10', '1080p', '1280x720')}      # nur so lief das Spiel lange genug mit AMD Redstone, darum empfehlen wir es nur dort: 16:9 ist gespielt, 16:10 fuenf Minuten gefahren (29.12.2026, M5 Pro, 3,0 bis 3,2 ms je Bild). Rechnen kann es jede Ausgabe, die oben steht, und welche der Plan auf diesem Mac kennt, weiss lage.py
 REDSTONE_ZEIT = {'1080p': '2.0', '1440p': '3.2', '4k': '6.5'}      # ms je gemachtem Bild, gemessen am 28.12.2026 auf einem M5 Pro mit gemalten Bildern, ohne Spiel
 ALTE_PAARE = {('1080p', '1280x720'), ('1440p', '1472x828')}      # laufen Schalter fuer Schalter wie in unseren Fahrten, alle anderen ueber WINMAC_RENDER_AT
 ALTES_PAAR_S = {('1080p', '1280x720')}     # dasselbe fuer Series S: Dort ist es die Groesse, die das Spiel selbst nimmt
@@ -601,7 +601,7 @@ NIE_SO_GESPIELT = 'Nobody has played with it at this size yet.'
 
 
 def redstone_gefahren(wahl):
-    return normal(wahl) and (wahl['output'], wahl['inner']) in REDSTONE_GEFAHREN
+    return (wahl.get('aspect', NORMAL), wahl['output'], wahl['inner']) in REDSTONE_GEFAHREN
 
 
 def stand(name, wert, wahl, lage=None):

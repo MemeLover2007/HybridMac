@@ -258,6 +258,10 @@ class Redstone(unittest.TestCase):
             return [p for p in popups.alle(lage, dict(o.STANDARD, m5_shaders='on', **mehr), None)[0]['points'] if p.startswith('When it is ready')]
         an, waehlen = ['When it is ready, HybridMac uses it from the next start on.'], ['When it is ready, choose it on the tab Picture under Frame generation.']
         self.assertEqual((sagt(self.lage), sagt(self.lage, frame_generation='on'), sagt(self.lage, hdr='on'), sagt(mac('Apple M4 Max', 1009, self.d))), (an, waehlen, an, waehlen))
+        for form, satz in (('16x9', 'So far it was only played at 1080p, rendered at 1280 × 720.'), ('16x10', 'In 16:10 it ran for five minutes in a test drive so far.'),
+                           ('21x9', 'So far it was only played in 16:9, at 1080p, rendered at 1280 × 720.')):
+            z = popups.alle(self.lage, dict(o.STANDARD, m5_shaders='on', aspect=form), None)[0]
+            self.assertEqual(([p for p in z['points'] if p.startswith('It works')], popups.knapp(z['points'])), (['It works with every output size. %s F10 switches it in the game.' % satz], z['points']))
         umstieg.redstone_merker(self.lage.orte).touch()
         self.assertEqual(sagt(self.lage), waehlen)
 

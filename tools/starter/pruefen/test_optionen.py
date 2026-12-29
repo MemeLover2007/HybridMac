@@ -840,7 +840,7 @@ class Bildformat(unittest.TestCase):
 
     def test_redstone_in_den_anderen_formaten(self):
         """AMD Redstone geht auch dort: Der Wunsch gilt, die Bruecke bekommt den Ordner, und ob es die Groesse gibt, sagt der Plan auf diesem Mac. Kennt er sie nicht, gilt MetalFX, und
-        der Grund steht dabei. Von selbst geht es dort nicht an"""
+        der Grund steht dabei. Von selbst geht es nur in 16:10 an, und nur bei der Groesse, mit der es lief"""
         with tempfile.TemporaryDirectory() as d:
             ordner = redstone_ordner(Path(d))
             plan = ordner/'nur-lokal/redstone/plan.json'
@@ -849,9 +849,10 @@ class Bildformat(unittest.TestCase):
                 wahl, saetze = o.angepasst(dict(o.STANDARD, aspect=k, console=konsole, output=a, inner=i, frame_generation='redstone'), lage)
                 e = u.bauen(wahl, lage)[0]
                 self.assertEqual((wahl['frame_generation'], [x for x in saetze if 'Frame' in x], e['WINMAC_REDSTONE_FG'], e['WINMAC_METALFX_FG'], e['WINMAC_PICTURE_ASPECT']), ('redstone', [], '1', '0', k))
-                self.assertFalse(lage.redstone_empfohlen(wahl) or umstieg.redstone_kommt(lage, dict(wahl, frame_generation='off')))
+                self.assertEqual((lage.redstone_empfohlen(wahl), umstieg.redstone_kommt(lage, dict(wahl, frame_generation='off'))),
+                                 ((k, wahl['output'], wahl['inner']) == ('16x10', '1080p', '1280x720'), k == '16x10'))
             for kann in (True, False):          # kann das Programm es nicht, ist das Bild 16:9, und dann gilt, was dort gilt
-                self.assertEqual(umstieg.redstone_kommt(self.mac(ordner=ordner, kann=kann), dict(o.STANDARD, aspect='16x10')), not kann)
+                self.assertEqual(umstieg.redstone_kommt(self.mac(ordner=ordner, kann=kann), dict(o.STANDARD, aspect='21x9')), not kann)
             plan.write_text(json.dumps(dict(displays={'%dx%d' % p: {} for p in o.AUSGABE.values()})))         # der Plan einer Fassung, die nur 16:9 kannte
             lage = self.mac(ordner=ordner)
             for k, a, i, pixel, statt in (('16x10', '1080p', '1280x720', '1920 × 1200', 'on'), ('21x9', '4k', '960x544', '3440 × 1440', 'on'), ('21x9', '4k', '1472x828', '3840 × 1600', 'off')):
@@ -1215,13 +1216,15 @@ class Regeln(unittest.TestCase):
 
     @unittest.skipUnless(hasattr(o, 'FORMATE'), 'this starter knows 16:9 alone')
     def test_redstone_empfohlen_wo_es_gespielt_wurde(self):
-        """Gehen ist noch nicht empfehlen: Von selbst geht Redstone nur in der Form an, in der es jemand gespielt hat (REDSTONE_GEFAHREN), und die Zeiten, die dort gemessen sind, stehen bei keiner anderen"""
+        """Gehen ist noch nicht empfehlen: Von selbst geht Redstone nur in einer Form an, in der es im Spiel lief (REDSTONE_GEFAHREN), also nicht in 21:9, und nur bei dieser Groesse. Die
+        Zeiten, die in 16:9 gemessen sind, stehen bei keiner anderen Form"""
         lage = self.redstone_mac()
         lage.merker['bildformate'] = {*o.FORMATE}-{'16x9'}
         for form in {*o.FORMATE}-{'16x9'}:
             wahl = dict(o.STANDARD, aspect=form)
             with self.subTest(aspect=form):
-                self.assertEqual((lage.redstone_empfohlen(wahl), umstieg.redstone_kommt(lage, wahl)), (False, False))
+                self.assertEqual((lage.redstone_empfohlen(wahl), umstieg.redstone_kommt(lage, wahl)), (form == '16x10',)*2)
+                self.assertFalse(lage.redstone_empfohlen(dict(wahl, output='1440p', inner='1920x1080')))
                 self.assertNotIn(' ms here', o.stand('frame_generation', 'redstone', dict(wahl, output='1440p', inner='1920x1080', frame_generation='redstone'), lage)[1])
 
     def test_redstone_sperren(self):

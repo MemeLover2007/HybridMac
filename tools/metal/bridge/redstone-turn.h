@@ -103,6 +103,21 @@ static void rt_known(const double *of, unsigned count, double unknown, double *h
     *bad = fmax(rt_share(of, n, 0.95), next);
     *half = rt_share(of, n, 0.5);
 }
+// From the title's call until the chip is through with what the title wants of it, as it was for the last few: a scene may be heavier all at once. The lock is held.
+static double rt_lately(struct rt *t)
+{
+    double v[RT_LEARNS];
+    unsigned n = 0;
+    for (; n < RT_LEARNS && n < t->fronts; n++) v[n] = t->front[(t->fronts - 1 - n) % RT_LATELY];
+    return n ? rt_share(v, n, 0.5) : 0.013;
+}
+static double rt_front(struct rt *t)
+{
+    os_unfair_lock_lock(&t->lock);
+    const double x = rt_lately(t);
+    os_unfair_lock_unlock(&t->lock);
+    return x;
+}
 // When a picture will be done that is handed over at `now`, by a title that called at `asked`. The chip begins with it when it is through with the title's own, or at once if that is over. `room`: so
 // much later is still in time, and nobody has to wait for the slow ones then; but half of them are to be done by what this says. And a millisecond to spare. `most`: longer than that behind
 // the first act nobody waits, whatever they take: the title's own picture waits for the made one, and behind it the title. So that goes by the title's pace, and what does not fit is late.
@@ -111,6 +126,7 @@ static double rt_done(struct rt *t, double asked, double now, double room, doubl
     double front[2], behind[2];
     os_unfair_lock_lock(&t->lock);
     rt_known(t->front, t->fronts, 0.013, &front[0], &front[1]);
+    front[0] = fmax(front[0], rt_lately(t));        // half of the last 120 say so only after two seconds, and until then every picture of a heavier scene was late
     rt_known(t->behind, t->behinds, 0.011, &behind[0], &behind[1]);
     const double first = now + t->first;
     os_unfair_lock_unlock(&t->lock);
@@ -126,26 +142,41 @@ static double rt_behind(struct rt *t, double room, double most)
     os_unfair_lock_unlock(&t->lock);
     return fmin(fmax(half, bad + 0.001 - room), fmin(most, RT_MOST));
 }
-// From the title's call until the chip is through with what the title wants of it, as it was for the last few: a scene may be heavier all at once.
-static double rt_front(struct rt *t)
-{
-    double v[RT_LEARNS];
-    unsigned n = 0;
-    os_unfair_lock_lock(&t->lock);
-    for (; n < RT_LEARNS && n < t->fronts; n++) v[n] = t->front[(t->fronts - 1 - n) % RT_LATELY];
-    os_unfair_lock_unlock(&t->lock);
-    return n ? rt_share(v, n, 0.5) : 0.013;
-}
 // How long the title takes for a picture of its own, without what the window held it up for longer than the chip had work. `at`: when it called; `held`: how long it had nothing from the window then.
 // With every picture, whoever makes one ahead of it: what is known of the chip's work (rt_front) has to be of now as well (rt_chip).
-struct rt_pace { double takes, was, over; };
-static double rt_paced(struct rt *t, struct rt_pace *p, double at, double held)
+// `worked`: how long the chip has been busy, all in all (rt_work). A title that keeps it busy all the time is no faster than that, and what is left of it by the first rule was up to 4 ms less: at 2560x1440
+// one of 34 ms a picture was taken for one of 30, and the Neural Engine had no time for what it could have done (seen in the game). Between two orders the chip has a little nothing: hence 3 % more.
+struct rt_pace { double takes, was, over, every, work, worked; };
+static double rt_paced(struct rt *t, struct rt_pace *p, double at, double held, double worked)
 {
-    const double own = at - p->was - p->over;
-    if (p->was > 0 && at - p->was < 0.5) p->takes += 0.3 * (fmax(0.004, own) - p->takes);
+    const double every = at - p->was, own = every - p->over;
+    if (p->was > 0 && every < 0.5) {
+        const double share = p->every > 0 ? 0.1 : 1;
+        p->takes += 0.3 * (fmax(0.004, own) - p->takes);
+        p->every += share * (every - p->every);
+        p->work += share * (worked - p->worked - p->work);
+    }
     p->over = fmax(0, held - fmax(0.002, rt_front(t) - 0.004));
     p->was = at;
-    return p->takes;
+    p->worked = worked;
+    return fmax(p->takes, fmin(p->every, 1.03 * p->work));
+}
+// All the time the chip was busy, whoever gave it the work: `from` to `to` for each order, in the order they end. Where two were on it at once that counts once.
+struct rt_work { os_unfair_lock lock; double all, until; };
+static void rt_works(struct rt_work *w, double from, double to)
+{
+    if (!(from > 0) || !(to > from)) return;
+    os_unfair_lock_lock(&w->lock);
+    w->all += fmax(0, to - fmax(from, w->until));
+    w->until = fmax(w->until, to);
+    os_unfair_lock_unlock(&w->lock);
+}
+static double rt_worked(struct rt_work *w)
+{
+    os_unfair_lock_lock(&w->lock);
+    const double all = w->all;
+    os_unfair_lock_unlock(&w->lock);
+    return all;
 }
 // What is still to come from this step on, at the least: with less time than that nobody needs to begin.
 static double rt_rest(struct rt *t, int from)
@@ -227,7 +258,12 @@ static int rt_fits(struct rt *t, double now, double needs, double took, char *li
             t->keeps = now + (t->paces < 2 ? 60 : 300);
             t->stay = t->stay > 0 && now - t->back < RT_SOON ? fmin(2 * t->stay, RT_STAYS_MOST) : RT_STAYS;
             t->stays = now + t->stay;
-        } else t->back = now;
+        } else {
+            t->back = now;
+            t->seen = 0;                            // what is known of the chip's work is that of the fast scene, so the next few may be late: they only say how long it takes now (rt_judge)
+            t->looks = 0;
+            t->row = 0;
+        }
         if (t->paces++ >= RT_PACES) return !tight;
         if (!tight) snprintf(line, room, "AMD Redstone has time for the Neural Engine again: the title takes %.1f ms for a picture", took * 1e3);
         else snprintf(line, room, "AMD Redstone computes on the graphics chip for now: both networks take %.1f ms on the Neural Engine (%.1f in Setup's test), and while the title takes %.1f ms for a picture there is time for %.1f",

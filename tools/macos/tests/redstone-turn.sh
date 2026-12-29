@@ -307,6 +307,14 @@ static void one_by_one(void)
     title = 0;
     for (int i = 0; i < 119; i++) picture(0.050);
     IS(NEAR(done(0), 0.013), "a light scene again: %.4f", done(0));
+    // It gets heavier for good, as behind a fast scene. Where the title's own shows long after the made one nobody waits for the slow ones, so half of the last 120 would say it after two seconds
+    title = 0.012;
+    for (int i = 0; i < 4; i++) picture(0.050);
+    IS(rt_done(&t, now_is, now_is, 0.010, 1) - now_is < 0.0155, "four pictures are not half of eight: %.4f", rt_done(&t, now_is, now_is, 0.010, 1) - now_is);
+    picture(0.050);
+    IS(NEAR(rt_done(&t, now_is, now_is, 0.010, 1) - now_is, 0.024), "a heavier scene is known after five pictures: %.4f", rt_done(&t, now_is, now_is, 0.010, 1) - now_is);
+    title = 0;
+    for (int i = 0; i < 119; i++) picture(0.050);
     // While the chip makes the pictures, the same is known from those.
     for (int i = 0; i < 8; i++) rt_chip(&t, now_is + 0.04 * i, now_is + 0.04 * i + 0.002, now_is + 0.04 * i + 0.030);
     IS(NEAR(rt_front(&t), 0.032), "30 ms of the title's, and 2 of the first act: %.4f", rt_front(&t));
@@ -415,22 +423,29 @@ static void the_pace(void)
 // keeps the chip busy all the time was taken for one of 13 ms, and never had the Neural Engine again (in the game, 29.12.2026: the second of these).
 static void its_own_pace(void)
 {
-    static const struct { double every, held, busy, takes; const char *what; } of[] = {
-        { 0.0100, 0.0005, 0.0080, 0.0100, "nobody holds it up" },
-        { 0.0303, 0.0234, 0.0280, 0.0303, "the chip holds it up" },
-        { 0.0333, 0.0200, 0.0120, 0.0213, "the window holds it up, and the chip is long through" } };
+    static const struct { double every, held, busy, works, takes; const char *what; } of[] = {
+        { 0.0100, 0.0005, 0.0080, 0.0080, 0.0100, "nobody holds it up" },
+        { 0.0303, 0.0234, 0.0280, 0.0280, 0.0303, "the chip holds it up" },
+        { 0.0333, 0.0200, 0.0120, 0.0120, 0.0213, "the window holds it up, and the chip is long through" },
+        // As at 2560x1440 without a limit, in the game: by the first rule alone it was taken for one of 30 ms
+        { 0.0339, 0.0262, 0.0263, 0.0330, 0.0339, "it keeps the chip busy all the time" },
+        { 0.0339, 0.0262, 0.0263, 0.0310, 0.03193, "it keeps the chip busy for most of it" } };
     for (size_t k = 0; k < sizeof of / sizeof *of; k++) {
         anew();
         struct rt_pace p = { .takes = 1 / 30.0 };
         double is = 0;
+        struct rt_work w = { .lock = OS_UNFAIR_LOCK_INIT };
         for (int i = 0; i < 60; i++) {
             const double at = now_is + of[k].every * i;
-            is = rt_paced(&t, &p, at, of[k].held);
+            is = rt_paced(&t, &p, at, of[k].held, rt_worked(&w));
+            // Two orders, and one of another queue beside them: that time counts once. And one macOS has no times for
+            rt_works(&w, at + 0.001, at + 0.001 + 0.6 * of[k].works); rt_works(&w, at + 0.002, at + 0.001 + 0.7 * of[k].works);
+            rt_works(&w, at + 0.001 + 0.7 * of[k].works, at + 0.001 + of[k].works); rt_works(&w, 0, 0);
             rt_chip(&t, at, at + 0.001, at + of[k].busy);
         }
         IS(fabs(is - of[k].takes) < 1e-4, "%s: %.1f ms for a picture, not %.1f", of[k].what, is * 1e3, of[k].takes * 1e3);
         // It stood for a second: that is no pace.
-        IS(rt_paced(&t, &p, now_is + 3, 0) == is, "a title that stood");
+        IS(rt_paced(&t, &p, now_is + 3, 0, rt_worked(&w) + 1) == is, "a title that stood");
     }
 }
 

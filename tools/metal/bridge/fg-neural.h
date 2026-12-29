@@ -141,7 +141,7 @@ static void fn_part(WinMacAhead *a)
     // For the launcher the third act is the made picture, if it was shown, and all else is work like MetalFX's.
     if (act[1] > 0) tm_mfx(a->picture, a->sent[1], a->from[1], a->to[1]);
     if (act[2] > 0 && !shown) tm_mfx(a->picture, a->sent[2], a->from[2], a->to[2]);
-    else if (act[2] > 0) fprintf(stderr, "GPUCLOCK g %llu %llu %llu %llu %llu 1\n", (unsigned long long)a->picture, (unsigned long long)a->sent[2], (unsigned long long)(a->from[2] * 1e9), (unsigned long long)(a->to[2] * 1e9), (unsigned long long)now_ns());
+    else if (act[2] > 0) fn_works(a->from[2], a->to[2]), fprintf(stderr, "GPUCLOCK g %llu %llu %llu %llu %llu 1\n", (unsigned long long)a->picture, (unsigned long long)a->sent[2], (unsigned long long)(a->from[2] * 1e9), (unsigned long long)(a->to[2] * 1e9), (unsigned long long)now_ns());
     if (gpu_word) atomic_fetch_add(gpu_word, (u64)((act[1] + act[2]) * 1e9));
     if (a->job.ready > 0) {
         os_unfair_lock_lock(&spacing_lock);
@@ -355,11 +355,14 @@ static double fn_after(double at, double gap)
     if (fn_ever && at < fn_shows + (at > 0 ? 0.002 : 0) && fn_now() < fn_shows) at = fn_shows + gap;
     return fn_shows = at;
 }
+// Every order the chip is done with, the title's and the bridge's own (tm_zeit, tm_mfx): from when to when it was at it.
+static struct rt_work fn_work = { .lock = OS_UNFAIR_LOCK_INIT };
+static void fn_works(double from, double to) { if (fn_on()) rt_works(&fn_work, from, to); }
 // With every picture, whoever makes one ahead of it, once the window gave its own
 static void fn_paced(u64 called, u64 held)
 {
     static struct rt_pace own = { .takes = 1 / 30.0 };
-    fn_pace = rt_paced(&fn_turn, &own, called * 1e-9, held * 1e-9);
+    fn_pace = rt_paced(&fn_turn, &own, called * 1e-9, held * 1e-9, rt_worked(&fn_work));
 }
 // fg_plan_pair for a picture that goes this way. What it knows is until when a picture is done; and one that is later than that is still in time until the title's own is due.
 static int fn_plan(FGPair *pair, u64 frame, u64 called, u64 held, int fresh)

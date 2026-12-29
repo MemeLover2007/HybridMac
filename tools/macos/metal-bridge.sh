@@ -2257,6 +2257,7 @@ static _Atomic u64 tm_bild;
 static void wk_report(char kind, u64 frame, double end, u64 seen);       // wake.h
 static void al_pair_over(char art, u64 count, double from, double to, int well);        // anti-lag-glue.h
 static void sp_order(char kind, u64 picture, double from, double to, int well);         // slow-passes.h
+static void fn_works(double from, double to);                                           // fg-neural.h
 // `fehler`: nil for an order that was done. One that was not has the reason behind the 0, as a number of its own (error-reason.h; 0: not said).
 static void tm_zeit(char art, u64 bild, u64 abgabe, double von, double bis, u64 gesehen, int gut, NSError *fehler)
 {
@@ -2264,6 +2265,7 @@ static void tm_zeit(char art, u64 bild, u64 abgabe, double von, double bis, u64 
     wk_report(art, bild, bis, gesehen);
     if (art == 'g' || art == 'k' || art == 'p') al_pair_over(art, bild, von, bis, gut);
     sp_order(art, bild, von, bis, gut);
+    fn_works(von, bis);
     char grund[24] = "1";
     if (!gut) snprintf(grund, sizeof grund, "0 %ld", er_code(fehler));
     fprintf(stderr, "GPUCLOCK %c %llu %llu %llu %llu %llu %s\n", art, (unsigned long long)bild, (unsigned long long)abgabe, (unsigned long long)(von * 1e9), (unsigned long long)(bis * 1e9), (unsigned long long)gesehen, grund);
@@ -2273,6 +2275,7 @@ static void tm_zeit(char art, u64 bild, u64 abgabe, double von, double bis, u64 
 // launcher from before it leaves it out as well: no single letter behind GPUCLOCK, and a word less than the others.
 static void tm_mfx(u64 bild, u64 abgabe, double von, double bis)
 {
+    fn_works(von, bis);
     if (von > 0 && bis > von) fprintf(stderr, "GPUCLOCK mfx %llu %llu %llu %llu %llu\n", (unsigned long long)bild, (unsigned long long)abgabe, (unsigned long long)(von * 1e9), (unsigned long long)(bis * 1e9), (unsigned long long)now_ns());
 }
 // An order on the old Metal 3 queue, timed and watched like those of Metal 4: without it a picture that goes this way (the counter in the

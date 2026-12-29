@@ -52,15 +52,17 @@ static u64 m4_bmeta_lookup(u64 h, u64 *len) { asked = h; if (len) *len = buffers
 static const uint8_t *m4_bmeta_cpu(u64 h) { assert(h == asked); return h == 3 ? NULL : buffers[h]->bytes; }
 static int resident = 1;
 static int gk_resident(u64 h) { (void)h; return resident; }
-static int pipe_full, pipe_upset;                                    // a pipe that takes no more than the first number; one that answers a read with a signal (1, once) or an error (2)
-static ssize_t pipe_takes(int fd, const struct iovec *v, int n) { return writev(fd, v, pipe_full && n > 1 ? 1 : n); }
+static int pipe_full, pipe_upset;                                    // a pipe that takes no more than so many numbers; one that answers a read with a signal (1, once) or an error (2)
+static ssize_t pipe_takes(int fd, const struct iovec *v, int n) { return writev(fd, v, pipe_full && n > pipe_full ? pipe_full : n); }
 static ssize_t pipe_gives(int fd, void *to, size_t n)
 {
     if (pipe_upset) { errno = pipe_upset == 1 ? EINTR : EIO; if (pipe_upset == 1) pipe_upset = 0; return -1; }
     return read(fd, to, n);
 }
+static int alone;                                                    // numbers that were read by themselves
 #define writev pipe_takes
 #define read(fd, to, n) pipe_gives(fd, to, n)
+#define mach_vm_read_overwrite(...) (alone++, mach_vm_read_overwrite(__VA_ARGS__))
 OBJC
     sed -n '/^enum {$/,/^};$/{/K_DISPATCH = 1,/,/^};$/p;}' "$bridge" | sed '1s/^/enum { /'
     sed -n '/^struct clamp_job {/,/^};/p' "$bridge"
@@ -396,6 +398,12 @@ int main(void)
             anew(); for (int i = 0; i < 2500; i++) { number(i, 1, 1, 1); told(5, i); if (gone && i % 1000 == 900) told_in(6, 2, 0); }
             number(3, G); number(1500, G); number(2499, G); gone_is[0] = 1; go();
             IS(endless, on == 2 ? 0 : 3); if (on == 2) { IS(ran[5], 2497); IS(looked, 3 + (gone ? 2 : 0)); }
+        }
+        // A place that is gone, or a pipe that holds little, does not make the processor read all the others one by one.
+        for (int little = 0; little < 2; little++) {
+            anew(); for (int i = 0; i < 1000; i++) { number(i, 1, 1, 1); if (!little && i == 700) told_in(6, 2, 0); told(5, i); }
+            number(3, G); number(699, G); number(700, G); number(999, G); gone_is[0] = 1; alone = 0; pipe_full = little ? 40 : 0; go(); pipe_full = 0;
+            IS(endless, on == 2 ? 0 : 4); if (on == 2) { IS(ran[5], 996); IS(ran[6], !little); IS(looked, 4 + !little); IS(alone < 8, 1); }
         }
         // 5. Whatever a submission is like: what can be meant runs as often as without any of this, garbage never runs, but for the one case above.
         double all = 0; int bad = 0, made = 0, from_before = 0;

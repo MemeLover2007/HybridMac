@@ -53,7 +53,7 @@ def json_zeile(wert):
 
 def erste_wahl(lage):
     """Solange nichts gespeichert ist: das Profil, das zu diesem Mac passt, und AMD Redstone, wo wir es empfehlen und es damit geht."""
-    wunsch = profile.anwenden(profile.fuer(lage)[0], o.STANDARD)
+    wunsch = profile.anwenden(profile.fuer(lage)[0], dict(o.STANDARD, aspect=popups.gewaehltes_format(lage.orte)))
     return dict(wunsch, frame_generation='redstone') if lage.redstone_empfohlen(o.angepasst(wunsch, lage)[0]) else wunsch
 
 
@@ -62,7 +62,7 @@ def auswahl_lesen(lage, klar=()):
     nicht: Die Datei kann von einem anderen kommen."""
     lage.log_gewaehlt, lage.bilder_gewaehlt, lage.hdr_gewaehlt, lage.format_gewaehlt = (n in klar for n in ('log', 'frame_generation', 'hdr', 'aspect'))
     try:
-        gemerkt = o.gemerkt(json.loads((lage.orte.ordner/'auswahl.json').read_text(encoding='utf-8')))
+        gemerkt = dict(dict(aspect=popups.gewaehltes_format(lage.orte)), **o.gemerkt(json.loads((lage.orte.ordner/'auswahl.json').read_text(encoding='utf-8'))))
         wunsch = o.fertig({n: w for n, w in gemerkt.items() if o.gibt_es(n, lage.familie)})
     except (OSError, ValueError, TypeError, AttributeError):
         return erste_wahl(lage)
@@ -86,7 +86,7 @@ def auswahl_merken(lage, wunsch):
     if wunsch['frame_generation'] == 'redstone':
         popups.redstone_gezeigt(lage.orte).touch()
     if lage.format_gewaehlt or not o.normal(wunsch):
-        popups.format_gefragt(lage.orte).touch()
+        popups.format_merken(lage.orte, wunsch['aspect'])
     return wunsch
 
 
@@ -244,7 +244,8 @@ def lage_zeigen(args):
         wunsch = popups.bilder_bleiben(lage, bisher, wunsch)
     if args.profile:
         wunsch = profile.anwenden(args.profile, wunsch)
-    if knopf or args.save and (args.choice or args.profile):
+    neu = args.popup == popups.BILDWAHL and not (lage.orte.ordner/'auswahl.json').exists()          # dann merkt sich nur das Fenster das Format (popups.gewaehltes_format)
+    if knopf and not neu or args.save and (args.choice or args.profile):
         wunsch = auswahl_merken(lage, wunsch)
         popups.selbst_gewaehlt(lage, vorher, wunsch)
         if klar.get('controller') == 'keyboard':        # im Fenster ausgewaehlt: Es zeigt die Tasten in diesem Augenblick. Ein Profilwechsel zeigt nichts
@@ -260,8 +261,8 @@ def lage_zeigen(args):
         popups.redstone_gezeigt(lage.orte).touch()          # wer es gewaehlt hat, kennt es
     if args.popup:
         popups.heute_merken(lage.orte, args.popup)
-    if args.popup == popups.BILDWAHL:       # auch wer es wegklickt: Dann bleibt 16:9, und niemand fragt noch einmal
-        popups.format_gefragt(lage.orte).touch()
+    if args.popup == popups.BILDWAHL and (neu or not knopf):       # auch wer es wegklickt: Dann bleibt 16:9, und niemand fragt noch einmal
+        popups.format_merken(lage.orte, knopf.get('aspect', ''))
     if (args.popup or '').startswith(popups.NATIVE):        # auch hier: Solange es Pflicht ist, steht es danach beim grossen Knopf
         popups.native_merken(lage.orte, args.popup)
     if (args.popup or '').startswith(popups.BESSER):

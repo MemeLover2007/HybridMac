@@ -72,8 +72,21 @@ def stellt_ein(fenster, knopf):
 
 
 def format_gefragt(orte):
-    """Wie gefragt(): eine leere Datei, sobald jemand auf das Fenster geantwortet oder es weggeklickt hat, oder das Bildformat selbst gewaehlt."""
+    """Eine Datei, sobald jemand auf das Fenster geantwortet oder es weggeklickt hat, oder das Bildformat selbst gewaehlt. Darin steht, was er waehlte, leer = nichts"""
     return orte.ordner/'bildformat-gefragt'
+
+
+def format_merken(orte, form):
+    format_gefragt(orte).write_text(form, encoding='utf-8')
+
+
+def gewaehltes_format(orte):
+    """Was gilt, solange auswahl.json das Bildformat nicht nennt. Wer neu ist, hat dort noch gar nichts, und so bleibt es nach diesem Fenster: Setup holt FSR 4 oft erst danach, und dann
+    soll gelten, was damit empfohlen ist. Und eine Fassung von frueher laesst es weg, sobald sie dort etwas speichert ("Go back")"""
+    form = ''
+    with contextlib.suppress(OSError, ValueError):
+        form = format_gefragt(orte).read_text(encoding='utf-8')
+    return form if form in o.FORMATE else o.NORMAL
 
 
 def bildwahl(lage, wunsch):

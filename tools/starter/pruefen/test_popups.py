@@ -1249,6 +1249,45 @@ class Bildformat(unittest.TestCase):
             (self.d/'bildformat-gefragt').unlink()
         self.assertEqual(self.ids(), [])                                                   # 21:9 ist gewaehlt: Da ist nichts mehr zu fragen
 
+    def test_wer_neu_ist(self):
+        """Wer hier noch nie etwas eingestellt hat, waehlt nur das Format. Holt Setup danach FSR 4, gilt ab da, was damit empfohlen ist, genau wie ohne diese Frage, und niemand bietet es ihm
+        als etwas Neues an. Gespeichert wird alles erst mit dem ersten Start oder dem ersten Klick im Fenster"""
+        popups.redstone_gezeigt(self.lage.orte).unlink()
+        for teil in ('fsr4/src', 'fsr4/build'):
+            (self.d/'nur-lokal'/teil).mkdir(parents=True)
+        for wer, vorher, nachher in ((('M1', 8, 16), 'basic-light', 'basic-light'), (('M3 Pro', 18, 18), 'metalfx', 'light'), (('M4', 10, 16), 'metalfx', 'light'), (('M4 Max', 40, 64), 'metalfx-max', 'standard'),
+                                     (('M5', 10, 16), 'compact', 'light'), (('M5 Pro', 16, 24), 'standard', 'standard')):
+            for knopf_, form in (('16x10', '16x10'), ('16x9', '16x9'), ('no', '16x9')):
+                def hier(fsr4):
+                    lage = Lage(Orte(dict(hybrid=dict(wine='/w')), self.d), dict(geraet=to.von_chip(*wer), optionen={}))
+                    lage.merker.update(bildformate={'16x10', '21x9'}, fsr4=('', False) if fsr4 else ('Not here yet.', True), groessen_klein='')
+                    return lage
+                ohne = zustand(hier(True))
+                z = zustand(hier(False), '--popup', 'aspect', '--button', knopf_)
+                self.assertEqual((z['profile'], z['wish']['aspect'], self.dateien()), (vorher, form, ['bildformat-gefragt']), (wer, knopf_))
+                with mock.patch.dict(os.environ, {popups.KNOEPFE: 'amd use aspect'}), mock.patch.object(popups, 'JE_TAG', 99):
+                    z = zustand(hier(True))
+                self.assertEqual((z['profile'], z['wish'], [f['id'] for f in z['popups'] if f['id'].startswith(('better', 'aspect'))]),
+                                 (nachher, dict(ohne['wish'], aspect=form, frame_generation='off' if form != '16x9' else ohne['wish']['frame_generation']), []), (wer, knopf_))
+                starter.auswahl_merken(hier(True), starter.auswahl_lesen(hier(True)))
+                self.assertEqual(self.auswahl(), z['wish'])
+                for datei in self.dateien():
+                    (self.d/datei).unlink()
+
+    def test_zurueck_und_wieder_vor(self):
+        """Eine Fassung von frueher kennt das Bildformat nicht und laesst es weg, sobald sie etwas speichert. Kommt jemand wieder nach vorn, gilt, was er zuletzt gewaehlt hat"""
+        for wahl in (['16x10'], ['16x10', '16x9'], ['16x9', '21x9'], ['21x9', '16x10']):
+            zustand(self.lage, '--choice', '{"hud": "off"}', '--save')
+            for i, k in enumerate(wahl):
+                zustand(self.lage, *('--popup', 'aspect', '--button', k) if not i else ('--choice', '{"aspect": "%s"}' % k, '--save'))
+            frueher = {n: w for n, w in self.auswahl().items() if n != 'aspect'}
+            (self.d/'auswahl.json').write_text(json.dumps(dict(frueher, hud='bridge')))
+            z = zustand(self.lage)
+            self.assertEqual((z['wish']['aspect'], z['wish']['hud'], z['popups']), (wahl[-1], 'bridge', []))
+            (self.d/'bildformat-gefragt').write_text('4x3')             # etwas, das es nicht gibt, gilt nicht
+            self.assertEqual((zustand(self.lage)['wish']['aspect'], self.ids()), ('16x9', []))
+            (self.d/'bildformat-gefragt').unlink()
+
     def test_wer_schon_gewaehlt_hat(self):
         """Im Reiter oder im Terminal, auch 16:9. Eine andere Einstellung zaehlt nicht, ein Profil auch nicht"""
         self.assertEqual(self.ids('--choice', '{"hud": "off"}', '--save'), ['aspect'])

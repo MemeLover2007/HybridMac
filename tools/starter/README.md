@@ -67,7 +67,8 @@ number of graphics cores (`cores_from`, `cores_to`; a Mac that does not tell the
 | M3 or M4 Max and Ultra with 36 GB or more and at least 32 graphics cores | Standard | MetalFX Max |
 | M3 Max with 30 graphics cores | Compact | MetalFX Max |
 | Every other M3 and M4 | Light | MetalFX |
-| M1 and M2 | Basic: Series S with MetalFX, 1080p from 1280 × 720, no ray tracing | the same |
+| M1 and M2 with up to 20 graphics cores | Basic Light: Series S with MetalFX, 1080p from 960 × 544, no ray tracing | the same |
+| Every other M1 and M2 | Basic: the same from 1280 × 720 | the same |
 
 Where FSR 4 is missing and Setup can get it, the recommendation says which profile it would be then and which button gets it. `earlier` holds what was recommended
 until 29 December 2026, where that changed. Whoever still has exactly these settings is asked once whether HybridMac should use the new ones; nobody's settings

@@ -37,8 +37,9 @@ MACS = {'M1 16': ('Apple M1', 1007, 'base', 16), 'M2 Max 32': ('Apple M2 Max', 1
         'M5 24': ('Apple M5', 1010, 'base', 24), 'M5 Pro 24': ('Apple M5 Pro', 1010, 'pro', 24), 'M5 Max 36': ('Apple M5 Max', 1010, 'max', 36),
         'M5 Max 64': ('Apple M5 Max', 1010, 'max', 64), 'M6 Max 64': ('Apple M6 Max', 1011, 'max', 64), 'unknown': ('Apple Z9', None, None, 16)}
 # Jeder Chip mit seinen Kernen und Speichergroessen: (Chip, Kerne der Grafikkarte, GB) -> (empfohlen bis zum 29.12.2026, jetzt, jetzt ohne FSR 4)
-CHIPS = {('M1', 7, 8): 'basic', ('M1', 8, 16): 'basic', ('M1 Pro', 14, 16): 'basic', ('M1 Pro', 16, 32): 'basic', ('M1 Max', 24, 32): 'basic', ('M1 Max', 32, 64): 'basic', ('M1 Ultra', 48, 64): 'basic',
-         ('M2', 8, 8): 'basic', ('M2', 10, 24): 'basic', ('M2 Pro', 16, 16): 'basic', ('M2 Pro', 19, 32): 'basic', ('M2 Max', 30, 32): 'basic', ('M2 Max', 38, 96): 'basic', ('M2 Ultra', 60, 64): 'basic',
+M1M2 = ('basic', 'basic-light', 'basic-light')          # vorlaeufig: Das Bild hat dort noch niemand angesehen
+CHIPS = {('M1', 7, 8): M1M2, ('M1', 8, 16): M1M2, ('M1 Pro', 14, 16): M1M2, ('M1 Pro', 16, 32): M1M2, ('M1 Max', 24, 32): 'basic', ('M1 Max', 32, 64): 'basic', ('M1 Ultra', 48, 64): 'basic',
+         ('M2', 8, 8): M1M2, ('M2', 10, 24): M1M2, ('M2 Pro', 16, 16): M1M2, ('M2 Pro', 19, 32): M1M2, ('M2 Max', 30, 32): 'basic', ('M2 Max', 38, 96): 'basic', ('M2 Ultra', 60, 64): 'basic',
          ('M3', 8, 8): ('metalfx', 'light', 'metalfx'), ('M3', 10, 24): ('metalfx', 'light', 'metalfx'), ('M3 Pro', 14, 18): ('metalfx', 'light', 'metalfx'), ('M3 Pro', 18, 36): ('metalfx', 'light', 'metalfx'),
          ('M3 Max', 30, 36): ('metalfx-max', 'compact', 'metalfx-max'), ('M3 Max', 30, 96): ('metalfx-max', 'compact', 'metalfx-max'), ('M3 Max', 40, 48): ('metalfx-max', 'standard', 'metalfx-max'),
          ('M3 Ultra', 60, 96): ('metalfx-max', 'standard', 'metalfx-max'), ('M4', 8, 16): ('metalfx', 'light', 'metalfx'), ('M4', 10, 32): ('metalfx', 'light', 'metalfx'),
@@ -50,10 +51,10 @@ CHIPS = {('M1', 7, 8): 'basic', ('M1', 8, 16): 'basic', ('M1 Pro', 14, 16): 'bas
          ('M5', None, 16): 'compact', ('M3 Max', None, 48): 'metalfx-max', ('M1', None, 16): 'basic'}
 CHIPS = {k: v if isinstance(v, tuple) else (v,)*3 for k, v in CHIPS.items()}
 KLEIN = ['960x544', '992x560', '1120x624']                  # weniger, als das Spiel selbst nimmt
-KLEINE_PROFILE = ('light',)
+KLEINE_PROFILE = ('light', 'basic-light')
 UEBER_1440P = [*KLEIN, '1280x720']                          # fuer 4K in einem Schritt zu klein
 KERNE = {'M1 16': 8, 'M2 Max 32': 38, 'M3 Pro 18': 18, 'M4 16': 10, 'M4 Max 48': 40, 'M5 16': 10, 'M5 24': 10, 'M5 Pro 24': 16, 'M5 Max 36': 32, 'M5 Max 64': 40, 'M6 Max 64': 40}      # der Grafikkarte
-EMPFOHLEN = {'M1 16': 'basic', 'M2 Max 32': 'basic', 'M3 Pro 18': 'light', 'M4 16': 'light', 'M4 Max 48': 'standard', 'M5 16': 'light',
+EMPFOHLEN = {'M1 16': 'basic-light', 'M2 Max 32': 'basic', 'M3 Pro 18': 'light', 'M4 16': 'light', 'M4 Max 48': 'standard', 'M5 16': 'light',
              'M5 24': 'light', 'M5 Pro 24': 'standard', 'M5 Max 36': 'max', 'M5 Max 64': 'max', 'M6 Max 64': 'max', 'unknown': 'basic'}
 
 
@@ -1330,7 +1331,7 @@ class Profile(unittest.TestCase):
             self.assertNotRegex(satz, r'\{|None|(?i:\b(we|our|us)\b)')
             for k, x in (neu, satz), (ohne_fsr4, profile.empfehlung(g, geht=ohne)[1]):
                 self.assertTrue(x.startswith('Recommended for your MacBook Pro (%s, %d GB): %s. ' % (chip, gb, profile.name(k))), x)
-            self.assertEqual(profile.PROFILE[ohne_fsr4]['settings']['inner'], '1472x828' if neu == 'max' else '1280x720')
+            self.assertEqual(profile.PROFILE[ohne_fsr4]['settings']['inner'], '1472x828' if neu == 'max' else '960x544' if neu == 'basic-light' else '1280x720')
             # Was es braucht, kann sein Chip auch, und an Leuten, Autos und Grenze aendert sich nichts
             wahl, lage = profile.anwenden(neu, o.STANDARD), Lage(Orte({}, Path(PRIVATES.name)), dict(geraet=g, optionen={}))
             self.assertEqual((o.fehler(wahl, lage), profile.fuer(lage)), ([], (kennung, satz)), chip)
@@ -1363,7 +1364,7 @@ class Profile(unittest.TestCase):
             lage = Lage(Orte({}, Path(PRIVATES.name)), dict(geraet=von_chip(chip, kerne, gb), optionen={}))
             sperre = lage.sperre
             lage.sperre = lambda n, w, wahl: 'zu alt' if n == 'inner' and w in KLEIN else sperre(n, w, wahl)
-            self.assertEqual(profile.fuer(lage)[0], ohne_fsr4 if neu in KLEINE_PROFILE else neu, chip)
+            self.assertEqual(profile.fuer(lage)[0], alt if neu in KLEINE_PROFILE else neu, chip)
 
     def test_wer_noch_classic_hat(self):
         """Classic gibt es nicht mehr. War nur das eingerichtet, fuehrt das Fenster zu Setup. Zu altes macOS hat Vorrang: Dort hilft Setup nicht"""
@@ -1522,7 +1523,7 @@ class Profile(unittest.TestCase):
 
     def test_fruehere_namen(self):
         """Zwei Profile hiessen bis zum ersten Update wie die Fassung "Classic". Wer sie noch so ruft, bekommt dasselbe Profil."""
-        self.assertEqual([p['name'] for p in profile.PROFILE.values()], ['Standard', 'Max', 'Compact', 'Light', 'MetalFX Max', 'MetalFX', 'Basic'])
+        self.assertEqual([p['name'] for p in profile.PROFILE.values()], ['Standard', 'Max', 'Compact', 'Light', 'MetalFX Max', 'MetalFX', 'Basic', 'Basic Light'])
         for alt, neu in profile.FRUEHER.items():
             for worte in (['show', '--profile', alt], ['state', '--profile', alt]):
                 self.assertEqual(starter.parser().parse_args(worte).profile, neu)

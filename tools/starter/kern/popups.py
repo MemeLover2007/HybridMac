@@ -136,7 +136,11 @@ NEUES = {
     ('metalfx-max', 'compact'): ('faster', [
         'Series S instead of Series X: less work for the graphics chip, but also less detail.',
         'FSR 4 instead of MetalFX.',
-        'With these settings a player measured 24.7 frames per second in the benchmark, on an M3 Max with 30 graphics cores like yours. With the ones you have I calculated about 22.'])}
+        'With these settings a player measured 24.7 frames per second in the benchmark, on an M3 Max with 30 graphics cores like yours. With the ones you have I calculated about 22.']),
+    ('basic', 'basic-light'): ('faster', [
+        'Rendered at 960 × 544 instead of 1280 × 720. MetalFX stays on.',
+        'The picture gets softer: it has 43 % fewer pixels to begin with.',
+        'Nobody has measured it on an M1 or M2 yet. I estimate 5 to 15 % more frames.'])}
 
 
 def bessere_gefragt(orte):

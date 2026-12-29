@@ -91,7 +91,7 @@ def saetze(kennung, da):
             wo = allein if len(da) == 1 else 'on both screens' if len(da) == 2 else 'on all screens'
         return "The game's own shape", 'Black bars stay %s. %s' % (wo, WENIGER)
     groesser = kennung == '16x10' and HOEHER & {*da}
-    sicht = 'Shows a third more at the sides.' if kennung == '21x9' else 'A ninth larger, with a tenth less at the sides.' if groesser else 'You see a tenth less at the sides.'
+    sicht = 'A third more at the sides.' if kennung == '21x9' else 'A ninth larger, with a tenth less at the sides.' if groesser else 'You see a tenth less at the sides.'
     if not balken:
         return 'Fills the whole screen' if len(da) == 1 else 'Fills both screens', sicht
     # Neben 16:10 sind sie auf einem Schirm mit 16:9 duenn, je 5 % der Breite, und auf einem mit 4:3 kleiner als bei 16:9 (je 8 statt 13 % der Hoehe)

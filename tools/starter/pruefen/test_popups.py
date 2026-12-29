@@ -969,7 +969,7 @@ class Bildformat(unittest.TestCase):
         self.assertEqual(z['shapes'], dict(screens=[dict(laptop=True, ratio=1.6), dict(laptop=False, ratio=64/27)], chosen='21x9', note=zwei, values=[
             dict(id='16x10', name='16:10', ratio=1.6, lead='Fills the MacBook', text='A ninth larger, with a tenth less at the sides. On the wide screen thick black bars stay.'),
             dict(id='16x9', name='16:9', ratio=16/9, lead="The game's own shape", text='Black bars stay on both screens. It is less work for the graphics chip.'),
-            dict(id='21x9', name='21:9', ratio=64/27, lead='Fills the wide screen', text='Shows a third more at the sides. On the MacBook thick black bars stay.')]))
+            dict(id='21x9', name='21:9', ratio=64/27, lead='Fills the wide screen', text='A third more at the sides. On the MacBook thick black bars stay.')]))
 
     def test_auf_einem_imac(self):
         """Sein Schirm ist 16:9. Gefragt wird auch dort, hervorgehoben ist 16:9, und bei 16:10 stehen die Balken links und rechts und nicht oben und unten"""
@@ -1017,8 +1017,8 @@ class Bildformat(unittest.TestCase):
         self.assertEqual([gezeichnet(*x) for x in ([MACBOOK, FLACH], [BREIT, MACBOOK, hoch], [BREIT], [hoch, FLACH], [MACBOOK, 'external 5120x1440'], ['external 9000x1000'], [FLACH], [hochkant])],
                          [[(True, 1.6)], [(True, 1.6), (False, 2.37)], [(False, 2.37)], [(False, 1.6)], [(True, 1.6), (False, 3.56)], [(False, 3.6)], [(False, 1.78)], [(False, 1.25)]])
         self.assertEqual([self.fenster(*x)['shapes']['values'][-1] for x in (['external 5120x1440'], [MACBOOK, 'external 5120x1440'])], [
-            dict(id='21x9', name='21:9', ratio=64/27, lead='Wider than 16:9', text='Shows a third more at the sides. Thick black bars stay left and right.'),
-            dict(id='21x9', name='21:9', ratio=64/27, lead='Wider than 16:9', text='Shows a third more at the sides. On every screen thick black bars stay.')])
+            dict(id='21x9', name='21:9', ratio=64/27, lead='Wider than 16:9', text='A third more at the sides. Thick black bars stay left and right.'),
+            dict(id='21x9', name='21:9', ratio=64/27, lead='Wider than 16:9', text='A third more at the sides. On every screen thick black bars stay.')])
         with mock.patch.dict(os.environ):
             del os.environ[bildformat.SCHIRME]
             self.assertEqual((self.ids(), self.dateien()), ([], []))

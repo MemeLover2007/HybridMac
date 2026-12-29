@@ -257,6 +257,8 @@ def lage_zeigen(args):
         popups.bessere_merken(lage.orte, args.popup)
     if (args.popup or '').startswith(popups.LANG):
         popups.lang_merken(lage.orte, args.popup)
+    if args.popup == 'dropouts':
+        popups.ohne_strahlen_gefragt(lage.orte).touch()
     lauf.aufraeumen(lage.orte)          # Logs, deren 72 Stunden um sind
     if args.popup == 'update':          # auch bei "Update now": Bricht es ab, soll das Fenster nicht gleich wieder dastehen
         update.spaeter(lage.orte)

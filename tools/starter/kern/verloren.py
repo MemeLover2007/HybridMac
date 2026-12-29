@@ -15,11 +15,13 @@ SAGT_WO = 'every pass had ended', 'the last pass that surely ended', 'of its few
 PROGRAMM = re.compile(r', (?:program |the first |the last (?:of the first \d+ )?)(?:pipe:0x)?[0-9a-f]+')
 NIE_GELAUFEN = 4        # error-reason.h: macOS hat ihn nicht mehr rechnen lassen, weil davor einer hing. Von ihm gibt es nichts zu sagen
 MENGE, ZEICHEN = 3, 330
+STRAHLEN = re.compile(rb'\b[1-9]\d* traces? rays\b')
 
 
 class Verloren:
     def __init__(self):
         self.auftraege = []
+        self.strahlen, self.kopf = dict(lost_with_rays=0, lost_without_rays=0), None        # von allen verlorenen, nicht nur denen, die einzeln dastehen
 
     def zeile(self, z, minute=None, eben=''):
         """`minute`: wie lange die Sitzung da schon lief, `eben`: was kurz davor im Menue umgestellt wurde (menue.py)"""
@@ -34,10 +36,14 @@ class Verloren:
         if m and b' err_dump=#0(' in z:     # Der hintere Teil einer Abgabe, der nie lief (NIE_GELAUFEN). Er hat dieselbe Nummer wie der, der hing
             return
         if m:       # Die Zeile vor den Worten. Eine Bruecke von frueher hat nur sie
+            self.kopf = m[5], m[6]
             zeichnen, rechnen, cs, rs = (int(x) for x in m.groups()[:4])
             self.dazu(m[5], m[6], 'words', '%d drawing passes, %d computing passes; %d drawing programs, %d computing programs' % (zeichnen, rechnen, rs, cs))
             return
         m = SATZ.search(z)
+        if m and m[3] and self.kopf == (m[1], m[2]):        # Auch wer nur langsam war, bekommt so einen Satz, aber keinen Kopf mit einem Fehler
+            self.kopf = None
+            self.strahlen['lost_with_rays' if STRAHLEN.search(m[4]) else 'lost_without_rays'] += 1
         if m and (m[3] or m[4].startswith(MARKEN)):
             self.dazu(m[1], m[2], 'words' if m[3] else 'marks', PROGRAMM.sub('', m[4].decode('utf-8', 'replace').strip()))
 

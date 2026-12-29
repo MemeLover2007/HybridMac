@@ -957,6 +957,23 @@ class Teilen(MitLauf):
             v.zeile(z.encode())
         self.assertEqual([(a['submission'], a['reason'], a['words'][:59]) for a in v.auftraege], [(161340, 'hang', '4 drawing passes with 16 calls, 5 computing passes with 223')])
 
+    def test_in_wie_vielen_verlorenen_strahlen_waren(self):
+        """Gezaehlt wird jeder verlorene Auftrag, auch nach den ersten, die einzeln dastehen. Einer, der nur langsam war, und einer, der nie lief, zaehlen nicht. Und so steht es in der Zusammenfassung"""
+        kopf, satz = self.BRUECKE[2], self.BRUECKE[3]
+        ohne = satz.replace('3 trace rays (12 calls)', '0 trace rays')
+        nie = kopf.replace('status=ERR(1) ', 'status=ERR(1) err_dump=#0(header-only,cap=16) ')
+        self.assertNotIn(ohne, (satz, ''))
+        z = [kopf, satz, kopf.replace('status=ERR(1)', 'status=SLOW'), satz, nie, kopf, ohne, kopf, satz.replace('3 trace', '1 trace').replace('trace rays (12', 'traces rays (12')]
+        v = verloren.Verloren()
+        for x in z:
+            v.zeile(x.encode())
+        self.assertEqual(v.strahlen, dict(lost_with_rays=2, lost_without_rays=1))
+        run = self.lauf(bilder=300)
+        with (run/'Spiel.log').open('a') as h:
+            h.write('\n'.join(z)+'\n')
+        s = protokoll.lesen(Path(protokoll.packen(run, self.orte)['path']))[0]
+        self.assertEqual((s['guard']['lost_with_rays'], s['guard']['lost_without_rays']), (2, 1))
+
     def test_die_meldung_sagt_selbst_was_hing(self):
         """Eine kam ohne ihre Datei an (Issue 52). Dann soll wenigstens dastehen, welcher Auftrag es war, warum er endete, was er tat und wo die Karte stand"""
         run = self.lauf(bilder=1000)

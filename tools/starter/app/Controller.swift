@@ -22,7 +22,7 @@ extension Status {
         /// `place`: which buttons count there, those on foot or those in a car
         struct Situation: Decodable, Sendable, Identifiable { let id, title, place: String }
         struct Scheme: Decodable, Sendable, Identifiable { let id, name: String }
-        struct Button: Decodable, Sendable { let foot, car, factory: String; let changed: Bool }
+        struct Button: Decodable, Sendable { let foot, car, factory: String; var menu: String?; let changed: Bool }        // `menu`: in the menus and on the map
         struct Sides<Value: Decodable & Sendable>: Decodable, Sendable { let left, right: Value }
         struct Kind: Decodable, Sendable {
             let buttons: [String: Button]
@@ -99,6 +99,7 @@ final class Controls {
     @ObservationIgnored private(set) lazy var keys = KeyEditor(starter)
     @ObservationIgnored unowned let starter: Starter
     @ObservationIgnored private var saving: Task<Void, Never>?
+    @ObservationIgnored private var asking: Task<Void, Never>?
     @ObservationIgnored private var lastLight: [PadKind: String] = [:]
     @ObservationIgnored private var begun: Shown?           // what the open field is about
 
@@ -132,8 +133,17 @@ final class Controls {
     func settings(_ kind: PadKind) -> Status.Controller.Kind? { status?.kinds[kind.rawValue] }
     private func button(_ spot: PadSpot, on kind: PadKind) -> Status.Controller.Button? { spot.id.flatMap { settings(kind)?.buttons[$0] } }
 
-    /// The button of the game that this one is now, "" for none
-    func game(_ spot: PadSpot, on kind: PadKind) -> String { button(spot, on: kind).map { asked?.place == "car" ? $0.car : $0.foot } ?? "" }
+    /// The button of the game that this one is now, "" for none. `field`: where the open field asks about it
+    func game(_ spot: PadSpot, on kind: PadKind, field: Bool = false) -> String { game(spot, on: kind, in: (field ? asked : here)?.place == "car" ? .car : .foot) }
+    /// The same in one place. `both`: in the menus and on the map, where nobody is on foot or in a car
+    private func game(_ spot: PadSpot, on kind: PadKind, in place: Reach) -> String {
+        guard let button = button(spot, on: kind) else { return "" }
+        return switch place {
+        case .both: button.menu ?? button.foot
+        case .foot: button.foot
+        case .car: button.car
+        }
+    }
 
     func act(_ spot: PadSpot, on kind: PadKind) -> Status.Controller.Act {
         let acts = status?.actions[situation] ?? [:], swap = settings(kind)?.swap == true
@@ -166,9 +176,10 @@ final class Controls {
     }
 
     /// The button that does this now. It gets what the other one did.
-    func owner(of game: String, on kind: PadKind, but spot: PadSpot) -> PadSpot? {
+    func owner(of game: String, on kind: PadKind, but spot: PadSpot) -> PadSpot? { owner(of: game, on: kind, but: spot, in: asked?.place == "car" ? .car : .foot) }
+    private func owner(of game: String, on kind: PadKind, but spot: PadSpot, in place: Reach) -> PadSpot? {
         let small: Set<PadSpot> = [.button(.create), .button(.share)], all = PadButton.allCases.filter { kind.place($0) != nil }.map(PadSpot.button)
-        return (all.filter { !small.contains($0) } + all.filter(small.contains)).first { $0 != spot && self.game($0, on: kind) == game }
+        return (all.filter { !small.contains($0) } + all.filter(small.contains)).first { $0 != spot && self.game($0, on: kind, in: place) == game }
     }
 
     /// What no button does any more. A warning: without it somebody may not get further in the game.
@@ -188,33 +199,41 @@ final class Controls {
     }
 
     func give(_ spot: PadSpot, _ new: String, on kind: PadKind) {
-        let old = game(spot, on: kind)
-        var words = word(spot, new, on: kind)
-        if !new.isEmpty, !old.isEmpty, let other = owner(of: new, on: kind, but: spot) { words += word(other, old, on: kind) }
+        let places = reach == .both ? Self.everywhere : [reach]
         choosing = nil
-        if new != old { ask(words) }
+        ask { [self] in swapped(spot, new, in: places, on: kind) }
     }
 
-    /// As it was at first, and whoever has its action gives it back
+    /// As it was at first, everywhere, and whoever has its action gives it back
     func reset(_ spot: PadSpot, on kind: PadKind) {
-        guard let now = button(spot, on: kind) else { return }
-        reach = .both
-        if now.factory.isEmpty || now.foot == now.factory && now.car == now.factory { ask(word(spot, now.factory, on: kind)) } else { give(spot, now.factory, on: kind) }
+        guard let factory = button(spot, on: kind)?.factory else { return }
+        ask { [self] in swapped(spot, factory, in: Self.everywhere, on: kind) }
     }
 
-    private func word(_ spot: PadSpot, _ game: String, on kind: PadKind) -> [String] {
-        let name = "\(kind.rawValue).\(reach.rawValue).\(spot.id ?? "")="
-        guard reach == .both else { return ["--pad", name + game] }
-        return ["--pad", name + "factory"] + (button(spot, on: kind)?.factory == game ? [] : ["--pad", name + game])      // what was only for one place goes with it
+    private static let everywhere = [Reach.both, .foot, .car]
+
+    /// What to tell the core so that this button does `new` in these places. Wherever another one did that, it gets what this one did there: the two may have
+    /// something else to do on foot than in a car, and nothing must be lost in either.
+    private func swapped(_ spot: PadSpot, _ new: String, in places: [Reach], on kind: PadKind) -> [String] {
+        var now: [PadSpot: [Reach: String]] = [:]
+        for place in places {
+            let old = game(spot, on: kind, in: place)
+            guard old != new else { continue }
+            now[spot, default: [:]][place] = new
+            if !new.isEmpty, !old.isEmpty, let other = owner(of: new, on: kind, but: spot, in: place) { now[other, default: [:]][place] = old }
+        }
+        return now.sorted { $0.key.id ?? "" < $1.key.id ?? "" }.flatMap { spot, new in
+            Self.everywhere.flatMap { ["--pad", "\(kind.rawValue).\($0.rawValue).\(spot.id ?? "")=\(new[$0] ?? game(spot, on: kind, in: $0))"] }       // the core keeps of it what is not as at first
+        }
     }
 
-    func resetAll(_ kind: PadKind) { ask(["--pad-reset", kind.rawValue]) }
-    func set(scheme: String) { ask(["--pad", "scheme=\(scheme)"]) }
+    func resetAll(_ kind: PadKind) { ask { ["--pad-reset", kind.rawValue] } }
+    func set(scheme: String) { ask { ["--f10", "control_scheme=\(scheme)"] } }
 
     /// The letters of a Nintendo controller are the other way round than those of the game. By itself the place counts.
     static let printed: [(spot: PadSpot, game: String)] = [(.button(.south), "B"), (.button(.east), "A"), (.button(.west), "Y"), (.button(.north), "X")]
     var asPrinted: Bool { Self.printed.allSatisfy { game($0.spot, on: .nintendo) == $0.game } }
-    func set(asPrinted: Bool) { ask(Self.printed.flatMap { ["--pad", "nintendo.both.\($0.spot.id!)=factory"] + (asPrinted ? ["--pad", "nintendo.both.\($0.spot.id!)=\($0.game)"] : []) }) }
+    func set(asPrinted: Bool) { ask { Self.printed.flatMap { ["--pad", "nintendo.both.\($0.spot.id!)=factory"] + (asPrinted ? ["--pad", "nintendo.both.\($0.spot.id!)=\($0.game)"] : []) } } }
 
     /// A slider sends many values: shown at once, and the core gets the last one.
     func set(_ key: String, _ value: String, on kind: PadKind) {
@@ -223,13 +242,30 @@ final class Controls {
         saving = Task {
             try? await Task.sleep(for: .milliseconds(250))
             guard !Task.isCancelled else { return }
-            let sent = waiting
-            await starter.load(sent.sorted { $0.key < $1.key }.flatMap { ["--pad", "\($0.key)=\($0.value)"] })
-            waiting = waiting.filter { sent[$0.key] != $0.value }
+            next { [self] in
+                let sent = waiting
+                guard !sent.isEmpty else { return }
+                await starter.load(sent.sorted { $0.key < $1.key }.flatMap { ["--pad", "\($0.key)=\($0.value)"] })
+                waiting = waiting.filter { sent[$0.key] != $0.value }
+            }
         }
     }
 
-    private func ask(_ words: [String]) { Task { await starter.load(words) } }
+    /// One after the other: the core reads what is written down, changes it and writes it again. Of two at once the later one would bring back what the first one has just changed.
+    private func next(_ step: @escaping @MainActor () async -> Void) {
+        let before = asking
+        asking = Task {
+            await before?.value
+            await step()
+        }
+    }
+    /// `words`: asked for when it is their turn, so they go by what is true then
+    private func ask(_ words: @escaping @MainActor () -> [String]) {
+        next { [self] in
+            let words = words()
+            if !words.isEmpty { await starter.load(words) }
+        }
+    }
 
     // MARK: The settings of a controller, with what was set a moment ago
 

@@ -111,6 +111,35 @@ extension Click {
         controls.resetAll(.dualsense)
         await wait("everything as it was at first") { changed() == 0 && controls.settings(.dualsense)?.buttons["R1"]?.car == "RB" }
 
+        // Taken back while the page shows a place where nothing was changed. The other one goes back with it
+        func does(_ button: String, _ place: KeyPath<Status.Controller.Button, String>) -> String? { controls.settings(.dualsense)?.buttons[button]?[keyPath: place] }
+        let l1 = PadSpot.button(.l1)
+        (controls.choosing, controls.reach) = (r1, .foot)
+        controls.give(r1, "LB", on: .dualsense)
+        await wait("only on foot") { does("R1", \.foot) == "LB" && does("L1", \.foot) == "RB" && does("R1", \.car) == "RB" && does("L1", \.car) == "LB" }
+        controls.situation = "car"
+        check("in a car the line says that something is changed", controls.changed(r1, on: .dualsense) && controls.changed(l1, on: .dualsense))
+        controls.reset(r1, on: .dualsense)
+        await wait("the arrow works there as well, for both of them") { changed() == 0 && does("R1", \.foot) == "RB" && does("L1", \.foot) == "LB" }
+
+        // Everywhere, after something was changed only in vehicles: in each of the two places the button swaps with the one that does it there
+        (controls.choosing, controls.reach) = (r1, .car)
+        controls.give(r1, "A", on: .dualsense)
+        await wait("only in vehicles once more") { does("R1", \.car) == "A" && does("South", \.car) == "RB" }
+        controls.situation = "foot"
+        controls.give(east, "A", on: .dualsense)
+        await wait("then everywhere") { does("East", \.foot) == "A" && does("East", \.car) == "A" }
+        check("nothing is lost, neither on foot nor in a car \(controls.settings(.dualsense)?.missing ?? [:])", controls.settings(.dualsense)?.missing == ["foot": [], "car": []])
+        controls.resetAll(.dualsense)
+        await wait("all of it back") { changed() == 0 }
+
+        // Five changes right after each other: none may undo another one
+        let quick: [(PadSpot, String)] = [(east, "X"), (r1, "LB"), (.button(.up), "Down"), (.button(.left), "Right"), (.button(.l3), "RS")]
+        for (spot, game) in quick { controls.give(spot, game, on: .dualsense) }
+        await wait("all five count, and the five that swapped with them") { changed() == 10 && quick.allSatisfy { does($0.0.id!, \.foot) == $0.1 } }
+        controls.resetAll(.dualsense)
+        await wait("and all are back") { changed() == 0 }
+
         // A button that has done nothing yet, and one that nobody has any more
         check("the small button has no line, the touchpad does the same", !controls.spots(.dualsense).contains(create))
         controls.give(create, "", on: .dualsense)

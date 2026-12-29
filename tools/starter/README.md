@@ -157,10 +157,11 @@ message to this project and their form. **Share result…** in the window opens 
 on and frame generation off. It counts for 4 minutes, from 1 minute after the world is loaded, then it closes the game. "Loaded" means: of 150 frames in a
 row at least 135 have 5 command buffers or more. The menu and the loading picture have 4 at most.
 
-From your settings it takes only version and controller. It does not read your save, and it changes neither. It keeps no newly built shaders, so the next
-one begins the same way. What this Mac cannot do is left out and named in the result. So is everything else that makes a difference: shaders that are not
-prepared yet or come from an earlier version, title notes and fixes that are missing, or ones of your own. There is no result if less than nine tenths of
-the 4 minutes were pictures of the world, because of a menu or a window in front of the game.
+From your settings it takes only the version, the controller, the mouse beside it, the button symbols and **M3/M4 Experimental Shader Speedup**
+(`EIGEN` in `kern/benchmark.py`), and nothing from the F10 menu. It does not read your save, and it changes neither. It keeps no newly built shaders, so the
+next one begins the same way. What this Mac cannot do is left out and named in the result. So is everything else that makes a difference: shaders that are not
+prepared yet or come from an earlier version, title notes and fixes that are missing, or ones of your own, and what somebody switches with F7 or F10 while it
+runs. There is no result if less than nine tenths of the 4 minutes were pictures of the world, because of a menu or a window in front of the game.
 
 The text of the message is enough. Whoever likes drags the ZIP file of a finished benchmark into it too: it has no `game.log`. After
 `speedlog on` the file is what counts, and the message asks for it: it also has `gpu-times.txt`, [what takes how long on the graphics chip](../../docs/tuning.md): checksums and times, no names.

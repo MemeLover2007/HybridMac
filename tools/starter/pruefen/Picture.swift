@@ -122,7 +122,7 @@ struct Picture {
         case _ where field != nil:
             AnyView(MainWindow().overlay {
                 PadField(kind: PadKind(rawValue: pad[0])!, spot: .button(PadButton(rawValue: String(field!))!), controls: starter.controls).look(on: .popover)
-                    .background(.card, in: .rect(cornerRadius: 14)).shadow(radius: 18)
+                    .background { RoundedRectangle(cornerRadius: 14).fill(.card).shadow(radius: 18) }
             })
         case _ where scene.hasPrefix("change"):
             AnyView(MainWindow().overlay {

@@ -10,7 +10,7 @@ extension Status {
         /// What a button of the game does somewhere: when it is pressed, held, or pressed twice
         struct Act: Decodable, Sendable, Hashable {
             var tap = "", hold = "", twice = ""
-            init() {}
+            init(_ tap: String = "") { self.tap = tap }
             init(from decoder: Decoder) throws {
                 let box = try decoder.container(keyedBy: Keys.self)
                 func text(_ key: Keys) throws -> String { try box.decodeIfPresent(String.self, forKey: key) ?? "" }
@@ -99,6 +99,8 @@ final class Controls {
         return .pad(hub.newest ?? .dualsense)
     }
     var here: Status.Controller.Situation? { status?.situations.first { $0.id == situation } }
+    /// What the field asks about: where a change counts only in vehicles, it shows what the buttons do in one.
+    var asked: Status.Controller.Situation? { choosing == nil || reach == .both || here?.place == reach.rawValue ? here : status?.situations.first { $0.place == reach.rawValue } }
 
     // MARK: What a button does
 
@@ -106,7 +108,7 @@ final class Controls {
     private func button(_ spot: PadSpot, on kind: PadKind) -> Status.Controller.Button? { spot.id.flatMap { settings(kind)?.buttons[$0] } }
 
     /// The button of the game that this one is now, "" for none
-    func game(_ spot: PadSpot, on kind: PadKind) -> String { button(spot, on: kind).map { here?.place == "car" ? $0.car : $0.foot } ?? "" }
+    func game(_ spot: PadSpot, on kind: PadKind) -> String { button(spot, on: kind).map { asked?.place == "car" ? $0.car : $0.foot } ?? "" }
 
     func act(_ spot: PadSpot, on kind: PadKind) -> Status.Controller.Act {
         let acts = status?.actions[situation] ?? [:], swap = settings(kind)?.swap == true
@@ -131,10 +133,11 @@ final class Controls {
         }.map(PadSpot.button) + [.leftStick, .rightStick]
     }
 
-    /// Everything a button can do here, in the order of the game's buttons
-    var choices: [(game: String, act: Status.Controller.Act)] {
-        let acts = status?.actions[situation] ?? [:]
+    /// Everything a button can do there, in the order of the game's buttons. One that does nothing by itself can also go back to that.
+    func choices(for spot: PadSpot, on kind: PadKind) -> [(game: String, act: Status.Controller.Act)] {
+        let acts = status?.actions[asked?.id ?? ""] ?? [:], nothing = Status.Controller.Act("Nothing")
         return ["A", "B", "X", "Y", "LB", "RB", "LT", "RT", "LS", "RS", "Up", "Down", "Left", "Right", "View", "Menu"].compactMap { name in acts[name].flatMap { $0.first.isEmpty ? nil : (name, $0) } }
+            + (button(spot, on: kind)?.factory == "" ? [("", nothing)] : [])
     }
 
     /// The button that does this now. It gets what the other one did.

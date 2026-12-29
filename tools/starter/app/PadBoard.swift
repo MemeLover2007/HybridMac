@@ -50,6 +50,17 @@ struct PadPlan {
         }
     }
 
+    /// Where a way ends on L1 or L2: as near as possible to the height of its line, and where nothing lies on the button. `but`: there other ways go past
+    private func height(of button: PadButton, at x: CGFloat, near y: CGFloat, box: CGRect, but others: [CGFloat]) -> CGFloat {
+        let scale = picture.width / PadArt.size.width, art = PadArt[kind]
+        func isFree(_ y: CGFloat) -> Bool {
+            !others.contains { abs($0 - y) < 9 * scale } && [-5.0, 0, 5].allSatisfy { by in art.top(at: CGPoint(x: (x - picture.minX) / scale, y: (y - picture.minY) / scale + by)) == button }
+        }
+        if isFree(y) { return y }
+        let all = stride(from: box.minY, through: box.maxY, by: scale).filter { isFree($0) && abs($0 - y) > 6 * scale }     // a step smaller than that looks like a mistake
+        return all.min { abs($0 - y) < abs($1 - y) } ?? box.midY
+    }
+
     /// Everything as on the left. On the right it is the same in a mirror.
     private mutating func lay(_ list: [PadSpot], onRight: Bool) {
         let unit = picture.width / 520, start = words, bracket = start + 13 * unit
@@ -64,9 +75,10 @@ struct PadPlan {
             switch spot {
             case .button(let button) where [.l1, .l2, .r1, .r2].contains(button):
                 guard let box = seen(button) else { continue }
-                let end = min(box.midY + box.height * 0.3, max(box.midY - box.height * 0.3, y)), turn = edge([.l1, .r1].contains(button) ? 0.06 : 0.085)       // level if the line is as high as the button
-                let to = at(box.midX - box.width * 0.27, abs(end - y) < 4 * unit ? y : end)
-                if to.y == y { add(spot, from, to) } else { add(spot, from, at(turn, y), at(turn, to.y), to) }
+                // On its outer side, and level if the line is as high as the button. Else the upper one turns first where it goes up, so the two do not cross
+                let x = box.midX - box.width * 0.27, end = height(of: button, at: onRight ? size.width - x : x, near: y, box: box, but: list.prefix { $0 != .button(.l2) && $0 != .button(.r2) }.indices.map(level))
+                let turn = edge([.l2, .r2].contains(button) == (end < y) ? 0.05 : 0.08)
+                if end == y { add(spot, from, at(x, y)) } else { add(spot, from, at(turn, y), at(turn, end), at(x, end)) }
             case .button(let button) where [.touchpad, .create, .share, .options].contains(button):
                 guard let box = seen(button) else { continue }
                 if button == .touchpad {
@@ -124,6 +136,11 @@ struct PadPlan {
         return Path(roundedRect: CGRect(x: -half, y: -half, width: 2 * half, height: 2 * half), cornerRadius: frame.radius * 0.42)
             .applying(CGAffineTransform(translationX: frame.middle.x, y: frame.middle.y).rotated(by: .pi / 4))
     }
+}
+
+private extension PadArt {
+    /// The button one sees there
+    func top(at point: CGPoint) -> PadButton? { parts.last { $0.fill != nil && $0.path.contains(point) }?.button }
 }
 
 struct PadBoard: View {
@@ -219,7 +236,7 @@ struct SpotSign: View {
 
     var body: some View {
         switch spot {
-        case .button(let button): PadGlyph(kind: kind, button: button, height: height)
+        case .button(let button): ViewThatFits(in: .horizontal) { ForEach([1, 0.8, 0.6], id: \.self) { PadGlyph(kind: kind, button: button, height: height * $0) } }     // "OPTIONS" is wide
         case .leftStick: PadStickGlyph(side: .leading, height: height)
         case .rightStick: PadStickGlyph(side: .trailing, height: height)
         case .paddle(let number): Text("\(number)").lettering(.label).foregroundStyle(.onMain).frame(width: height * 0.8, height: height).background(.main, in: Look.pill)
@@ -315,7 +332,7 @@ struct PadField: View {
     @Bindable var controls: Controls
 
     var body: some View {
-        let m = Look.Controls.self, now = controls.game(spot, on: kind), place = controls.here?.title ?? "", all = controls.choices, half = (all.count + 1) / 2
+        let m = Look.Controls.self, now = controls.game(spot, on: kind), place = controls.asked?.title ?? "", all = controls.choices(for: spot, on: kind), half = (all.count + 1) / 2
         VStack(alignment: .leading, spacing: m.fieldGap) {
             HStack(spacing: Look.Card.gap) {
                 Text("What should").lettering(.heading)

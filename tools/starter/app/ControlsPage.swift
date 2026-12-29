@@ -231,6 +231,7 @@ struct LightCard: View {
             Caption(!on ? "It is off." : light == "auto" ? "Now the game picks the colour." : "Your controller shows it at once.")
         }
         .disabled(controls.isLocked)
+        .onChange(of: kind) { ColourPanel.shared.close() }.onDisappear { ColourPanel.shared.close() }       // or it would go on changing this one
     }
 
     private struct Swatch: ButtonStyle {
@@ -311,6 +312,11 @@ final class ColourPanel: NSObject {
         panel.setAction(#selector(picked))
         self.tell = tell
         panel.orderFront(nil)
+    }
+
+    func close() {
+        tell = nil
+        if NSColorPanel.sharedColorPanelExists { NSColorPanel.shared.orderOut(nil) }
     }
 
     @objc private func picked(_ panel: NSColorPanel) {

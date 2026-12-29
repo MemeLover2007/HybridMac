@@ -25,7 +25,12 @@ final class PadHub {
     @ObservationIgnored private var watch: [NSObjectProtocol] = []
     @ObservationIgnored private var shown: PadKind?
     @ObservationIgnored private var ending: Task<Void, Never>?
+    @ObservationIgnored private var end: (@MainActor () -> Void)?           // takes back what is being tried
     @ObservationIgnored private var engine: CHHapticEngine?
+    @ObservationIgnored private var freed = false           // the triggers, once after this app has begun
+    @ObservationIgnored private(set) var isBehind = false   // another app is in front, and only that one hears the controller
+    @ObservationIgnored private var lights: [ObjectIdentifier: GCColor] = [:]       // as they were before a colour was tried here
+    @ObservationIgnored private(set) var tried: [PadKind: [Double]] = [:]           // and the colour that is on it now
     @ObservationIgnored var pressed: ((PadSpot) -> Void)?       // for whoever waits for a button
     @ObservationIgnored var moved: ((PadReading) -> Void)?      // and for whoever looks at the sticks
 
@@ -43,14 +48,48 @@ final class PadHub {
         for name in [Notification.Name.GCControllerDidConnect, .GCControllerDidDisconnect] {
             watch.append(NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in MainActor.assumeIsolated { self?.look() } })
         }
+        endWithTheApp()
         look()
     }
 
+    /// Another app comes to the front, mostly the game, or this one ends: nothing that is being tried stays on the controller. This one does not hear then when a button is let
+    /// go of, so none counts as pressed.
+    func endWithTheApp() {
+        func when(_ name: Notification.Name, _ what: @escaping @MainActor (PadHub) -> Void) {
+            watch.append(NotificationCenter.default.addObserver(forName: name, object: nil, queue: nil) { [weak self] _ in MainActor.assumeIsolated { if let self { what(self) } } })
+        }
+        when(NSApplication.willResignActiveNotification) {
+            $0.letGo()
+            ($0.reading, $0.paddles, $0.isBehind) = (PadReading(), [], true)
+        }
+        when(NSApplication.didBecomeActiveNotification) {
+            $0.isBehind = false
+            $0.listen(to: $0.shown)
+        }
+        when(NSApplication.willTerminateNotification) {
+            guard $0.feeling != nil else { return }
+            $0.letGo()
+            Thread.sleep(forTimeInterval: 0.1)          // macOS passes it on to the controller, and needs a moment for that
+        }
+    }
+
     private func look() {
-        let now = GCController.controllers().filter { $0.extendedGamepad != nil }, before = Set(devices.keys)
+        let now = GCController.controllers().filter { $0.extendedGamepad != nil }
         devices = Dictionary(now.map { (ObjectIdentifier($0), $0) }) { $1 }
-        pads = now.map { Pad(id: ObjectIdentifier($0), kind: Self.kind(of: $0), battery: $0.battery.map { Int(($0.batteryLevel * 100).rounded()) }, charging: $0.battery?.batteryState == .charging) }
-        newest = pads.last { !before.contains($0.id) }?.kind ?? newest.flatMap { pad($0)?.kind } ?? pads.last?.kind
+        lights = lights.filter { devices[$0.key] != nil }
+        take(now.map(Self.described))
+    }
+
+    private static func described(_ controller: GCController) -> Pad {
+        Pad(id: ObjectIdentifier(controller), kind: kind(of: controller), battery: controller.battery.map { Int(($0.batteryLevel * 100).rounded()) }, charging: controller.battery?.batteryState == .charging)
+    }
+
+    /// These are connected now. A test says so too, it has no controller.
+    func take(_ now: [Pad]) {
+        let before = Set(pads.map(\.id)), new = now.last { !before.contains($0.id) }?.kind
+        if !before.isSubset(of: now.map(\.id)) { letGo() }
+        pads = now
+        newest = new ?? newest.flatMap { pad($0)?.kind } ?? now.last?.kind
         listen(to: shown)
     }
 
@@ -74,11 +113,17 @@ final class PadHub {
 
     /// Hears only the one that is on the page. nil: none, the page is closed.
     func listen(to kind: PadKind?) {
+        if kind != shown { letGo() }
         shown = kind
         guard !drawn else { return }
         for device in devices.values { device.extendedGamepad?.valueChangedHandler = nil }
         (reading, paddles) = (PadReading(), [])
-        guard let kind, let pad = pad(kind), let gamepad = devices[pad.id]?.extendedGamepad else { return }
+        guard let kind, let pad = pad(kind), let device = devices[pad.id], let gamepad = device.extendedGamepad else { return }
+        pads = pads.map { $0.id == pad.id ? Self.described(device) : $0 }         // how full its battery is now
+        if !freed, feeling == nil, NSApplication.shared.isActive, let gamepad = gamepad as? GCDualSenseGamepad {       // should this app have crashed while they were being tried
+            freed = true
+            Self.free(gamepad)
+        }
         gamepad.valueChangedHandler = { [weak self] gamepad, _ in
             MainActor.assumeIsolated { self?.heard(Self.read(gamepad), paddles: Self.paddles(gamepad)) }
         }
@@ -119,17 +164,24 @@ final class PadHub {
     /// The same as in the game: a point to push past on the right one, as when shooting, and a brake that pushes back on the left one. It goes by itself.
     func feel(triggers strength: Int, on kind: PadKind) {
         guard let pad = pad(kind), let gamepad = devices[pad.id]?.extendedGamepad as? GCDualSenseGamepad else { return }
-        let force = Float(min(100, max(0, strength))) / 100
+        letGo()
+        let force = Self.force(strength)
         gamepad.rightTrigger.setModeWeaponWithStartPosition(0.45, endPosition: 0.7, resistiveStrength: force)
         gamepad.leftTrigger.setModeFeedbackWithStartPosition(0.6, resistiveStrength: force)
-        feels(.triggers) {
-            gamepad.rightTrigger.setModeOff()
-            gamepad.leftTrigger.setModeOff()
-        }
+        feels(.triggers) { Self.free(gamepad) }
+    }
+
+    /// 100 is as hard as the game asks for, and that is not all the controller can do: with a pistol in the hand it is 2 of 8 steps, and seldom more than 3.
+    static func force(_ strength: Int) -> Float { Float(min(100, max(0, strength))) / 100 * 3 / 8 }
+
+    private static func free(_ gamepad: GCDualSenseGamepad) {
+        gamepad.rightTrigger.setModeOff()
+        gamepad.leftTrigger.setModeOff()
     }
 
     func feel(vibration strength: Int, on kind: PadKind) {
         guard let pad = pad(kind), let engine = devices[pad.id]?.haptics?.createEngine(withLocality: .default) else { return }
+        letGo()
         let force = CHHapticEventParameter(parameterID: .hapticIntensity, value: Float(min(100, max(0, strength))) / 100)
         guard (try? engine.start()) != nil, let pattern = try? CHHapticPattern(events: [CHHapticEvent(eventType: .hapticContinuous, parameters: [force], relativeTime: 0, duration: 0.6)], parameters: []),
               (try? engine.makePlayer(with: pattern).start(atTime: CHHapticTimeImmediate)) != nil else { return }
@@ -137,19 +189,30 @@ final class PadHub {
         feels(.vibration, for: .seconds(1)) { engine.stop() }
     }
 
-    private func feels(_ what: Feel, for time: Duration = .seconds(4), then end: @escaping @MainActor () -> Void) {
-        ending?.cancel()
-        feeling = what
+    /// It goes by itself, and before that whenever something else is tried, the page is closed, the controller or this app goes: nothing ever stays on.
+    func feels(_ what: Feel, for time: Duration = .seconds(4), then end: @escaping @MainActor () -> Void) {
+        letGo()
+        (feeling, self.end) = (what, end)
         ending = Task {
             try? await Task.sleep(for: time)
-            end()                           // also when something else is tried meanwhile: nothing ever stays on
-            if !Task.isCancelled { feeling = nil }
+            if !Task.isCancelled { letGo() }
         }
     }
 
-    /// nil: as macOS has it
+    func letGo() {
+        ending?.cancel()
+        let end = end
+        (feeling, self.end, ending) = (nil, nil, nil)
+        end?()
+    }
+
+    /// nil: as it was before somebody tried a colour here
     func shine(_ rgb: (Double, Double, Double)?, on kind: PadKind) {
-        guard let rgb, let pad = pad(kind) else { return }
-        devices[pad.id]?.light?.color = GCColor(red: Float(rgb.0), green: Float(rgb.1), blue: Float(rgb.2))
+        tried[kind] = rgb.map { [$0.0, $0.1, $0.2] }
+        guard let pad = pad(kind), let light = devices[pad.id]?.light else { return }
+        if let rgb {
+            if lights[pad.id] == nil { lights[pad.id] = light.color }
+            light.color = GCColor(red: Float(rgb.0), green: Float(rgb.1), blue: Float(rgb.2))
+        } else if let before = lights.removeValue(forKey: pad.id) { light.color = before }
     }
 }

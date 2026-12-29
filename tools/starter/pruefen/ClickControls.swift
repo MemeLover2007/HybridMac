@@ -128,8 +128,12 @@ extension Click {
         await wait("then the core has it") { controls.waiting.isEmpty && controls.settings(.dualsense)?.vibration == 35 && controls.settings(.dualsense)?.dead.left == 0.2 && controls.settings(.dualsense)?.light == "#2F6BFF" }
         controls.set(light: "off", on: .dualsense)
         await wait("the light is off") { controls.waiting.isEmpty && controls.settings(.dualsense)?.light == "off" }
+        check("and so it is on the controller", hub.tried[.dualsense] == [0, 0, 0])
         controls.lightBack(on: .dualsense)
         await wait("and on again as it was") { controls.waiting.isEmpty && controls.settings(.dualsense)?.light == "#2F6BFF" }
+        check("on the controller too", hub.tried[.dualsense]?.map { ($0 * 255).rounded() } == [47, 107, 255])
+        controls.set(light: "auto", on: .dualsense)
+        check("automatic: the controller gets back the light it had", hub.tried[.dualsense] == nil)
         check("another controller keeps its own", controls.settings(.xbox)?.changed == 0 && controls.settings(.xbox)?.vibration == 100)
         controls.set(asPrinted: true)
         await wait("A and B as printed on a Nintendo controller") { controls.asPrinted }
@@ -167,6 +171,40 @@ extension Click {
         let held = Calibration(PadReading())
         held.rested(at: at(1, 1))
         check("somebody who holds it meanwhile does not put the middle at the edge", held.rest.allSatisfy { abs($0) <= Calibration.most })
+
+        // What is tried on a controller ends by itself, and before that with everything that comes between
+        func pad(_ kind: PadKind, _ type: AnyClass) -> PadHub.Pad { .init(id: ObjectIdentifier(type), kind: kind) }
+        let first = pad(.dualsense, NSString.self)
+        var ends: [String] = []
+        hub.take([first])
+        hub.listen(to: .dualsense)
+        hub.feels(.triggers, for: .milliseconds(50)) { ends.append("by itself") }
+        check("it is being tried", hub.feeling == .triggers && ends.isEmpty)
+        await wait("it ends by itself") { hub.feeling == nil && ends == ["by itself"] }
+        hub.feels(.triggers, for: .seconds(60)) { ends.append("something else") }
+        hub.feels(.vibration, for: .seconds(60)) { ends.append("the page is closed") }
+        check("something else ends it", hub.feeling == .vibration && ends.last == "something else")
+        hub.listen(to: .dualsense)
+        check("the same page does not", hub.feeling == .vibration)
+        hub.listen(to: nil)
+        check("the page is closed", hub.feeling == nil && ends.last == "the page is closed")
+        hub.feels(.triggers, for: .seconds(60)) { ends.append("the controller has gone") }
+        hub.take([])
+        check("the controller goes", hub.feeling == nil && ends.last == "the controller has gone")
+        hub.endWithTheApp()
+        for name in [NSApplication.willResignActiveNotification, NSApplication.willTerminateNotification] {
+            hub.feels(.triggers, for: .seconds(60)) { ends.append(name.rawValue) }
+            NotificationCenter.default.post(name: name, object: nil)
+            check("the app goes behind another one, or ends: \(name.rawValue)", hub.feeling == nil && ends.last == name.rawValue)
+        }
+        check("each of them once", ends.count == 6)
+        hub.heard(PadReading(pressed: [.south], left: CGPoint(x: 0.4, y: 0)))
+        NotificationCenter.default.post(name: NSApplication.willResignActiveNotification, object: nil)
+        check("behind another app no button stays pressed, and no stick is where it was", hub.isBehind && hub.reading == PadReading())
+        NotificationCenter.default.post(name: NSApplication.didBecomeActiveNotification, object: nil)
+        check("in front again", !hub.isBehind)
+        check("100 % is as hard as the game, not as hard as the controller can", [0, 50, 100, 200].map(PadHub.force) == [0, 0.1875, 0.375, 0.375])
+        hub.take([.init(id: ObjectIdentifier(NSObject.self), kind: .dualsense, battery: 80)])
 
         // Keyboard and mouse
         controls.picked = .keys

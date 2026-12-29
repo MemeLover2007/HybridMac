@@ -220,7 +220,7 @@ final class Controls {
     func set(light: String, on kind: PadKind) {
         if light == "off" { lastLight[kind] = self.light(kind) }
         set("light", light, on: kind)
-        if let color = Self.rgb(light) { hub.shine(color, on: kind) } else if light == "off" { hub.shine((0, 0, 0), on: kind) }
+        hub.shine(light == "off" ? (0, 0, 0) : Self.rgb(light), on: kind)          // automatic: it gets back the one it had
     }
     func lightBack(on kind: PadKind) { set(light: lastLight[kind] ?? "auto", on: kind) }
 

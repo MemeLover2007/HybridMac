@@ -338,7 +338,8 @@ pub(super) struct Own {
     pub(super) bindings: Arc<Bindings>,
     edition: u32,
     held: Vec<Place>,
-    /// Held while the bindings changed, and something else since: it is nothing until it is let go.
+    /// Held while the bindings changed, and something else since: it is nothing until it is let go. So is a key that would be
+    /// the one for getting out from one moment to the next ([`Self::turn`]).
     muted: Vec<Place>,
     /// The key for getting out, still held after it brought the walking keys back: it stays that key until it is let go.
     out: Vec<Place>,
@@ -410,9 +411,15 @@ impl Own {
     }
 
     fn turn(&mut self, car: bool) {
+        let is_out = |car, p| self.bindings.is(car, p).any(|is| is == Self::OUT);
+        let held = self.held.iter().copied().filter(|&p| is_out(true, p));
         if self.car && !car {
-            let out = |p: &&Place| self.bindings.is(true, **p).any(|is| is == Self::OUT);
-            self.out = self.held.iter().filter(out).copied().collect();
+            self.out = held.collect();
+        } else if !self.car && car {
+            // Whoever still holds the key that got into the car, or the one that closed the title's menu, does not want to get
+            // out already. A key that was nothing until now was pressed for just that.
+            let other = |&p: &Place| !self.out.contains(&p) && !is_out(false, p) && self.bindings.is(false, p).next().is_some();
+            self.muted.extend(held.filter(other).collect::<Vec<_>>());
         }
         self.car = car;
     }
@@ -798,6 +805,47 @@ mod tests {
         assert_eq!(desk.does("X").buttons, Y);
         assert!(!desk.drives());
         assert_eq!((desk.does("N").buttons, desk.does("X").buttons), (Y, A));
+    }
+
+    /// One key for getting in and for getting out, held until the seat is found: it does not end the driving keys that have
+    /// just gone on, and the one that closes a menu does not throw anybody out of the car.
+    #[test]
+    fn a_key_still_held_when_the_driving_keys_go_on_does_not_get_out() {
+        use crate::seat::Look;
+        let sits = |desk: &Desk, look: Look, polls: u64| {
+            let mut state = desk.hub.state();
+            (1..=polls).for_each(|n| state.driving.sit(look, desk.now + n * 8_000));
+        };
+        let mut desk = Desk::new("foot.use=E\ncar.out=E\nfoot.crouch=N\nboth.cancel=Backspace\ncar.horn=LeftShift");
+        sits(&desk, Look::Foot, 1);
+        assert_eq!(desk.does("E").buttons, Y);
+        sits(&desk, Look::Wheel(Some(3)), 30);
+        assert_eq!(desk.does("E").buttons, 0);
+        assert!(desk.drives());
+        assert_eq!(desk.does("E W").right_trigger, 1.0);
+        // Let go and pressed again it is the way out.
+        desk.does("W");
+        assert_eq!(desk.does("E").buttons, Y);
+        assert!(!desk.drives());
+        // N closes the menu, and in the car it is the way out.
+        let mut desk = Desk::new("foot.crouch=N\ncar.out=N,T");
+        sits(&desk, Look::Wheel(Some(3)), 30);
+        assert!(desk.drives());
+        sits(&desk, Look::Away, 60);
+        assert_eq!((desk.drives(), desk.does("N").buttons), (false, B));
+        sits(&desk, Look::Wheel(Some(3)), 1);
+        assert_eq!((desk.does("N").buttons, desk.drives()), (0, true));
+        // T is nothing in the menu: who holds it wants to get out.
+        sits(&desk, Look::Away, 60);
+        assert_eq!([desk.does("").buttons, desk.does("T").buttons], [0, 0]);
+        sits(&desk, Look::Wheel(Some(3)), 1);
+        assert_eq!((desk.does("T").buttons, desk.drives()), (Y, false));
+        // As it comes F is the same button in both, and the key held stays down.
+        let mut desk = Desk::new("foot.jump=X");
+        sits(&desk, Look::Foot, 1);
+        assert_eq!(desk.does("F").buttons, Y);
+        sits(&desk, Look::Wheel(Some(3)), 30);
+        assert_eq!((desk.does("F").buttons, desk.drives()), (Y, true));
     }
 
     #[test]

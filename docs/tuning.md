@@ -240,6 +240,7 @@ On a drive through the city without generated pictures it was 97 ms without and 
 | `WINMAC_ONE_PAD` | `leaves` | The game sees one pad, driven by the controllers, the keyboard and the mouse. It goes while the controller you play with is gone, so that the game can pause; with `1` it never goes. `0` gives each its own |
 | `WINMAC_NATIVE_PADS` | `any` with Controller | WinMac reads every controller that macOS knows directly, a DualSense first. Not set: a DualSense alone. Only with `WINMAC_CONTROLLER=dualsense` |
 | `WINMAC_PAD_RESCUE` | `1` with Controller (backup) | When macOS has a controller that Wine's XInput has not had for 3 s, WinMac reads it itself until XInput has one again |
+| `WINMAC_PAD_SETTINGS` | set with a controller | The path of a text file with settings of one's own for each kind of controller ([macos.md](macos.md#game-controllers)), a line for each thing that is not as it comes: `dualsense.both.R1=RT`, `xbox.vibration=60`. HybridMac's starter writes it (`./Start.command controller`). It may change while the game runs and is looked at once a second; without it, or with an empty one, every controller is as it comes. A file over 64 KB or one that is no text counts as none, and what in it has no meaning is left out, with a line in the log |
 
 Left click is the right trigger and right click the left trigger, each a full press.
 

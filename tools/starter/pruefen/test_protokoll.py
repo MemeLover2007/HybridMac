@@ -579,10 +579,10 @@ class Paket(MitLauf):
         self.assertLess(len(text), 7000)
 
     def test_ein_haenger_bleibt_auch_aus_der_mitte(self):
-        """Dasselbe gilt fuer alles ueber verlorene Auftraege, fuer Bildschirm und Fenster, fuer Wechsel im Menue, fuer die Tonausgabe und dafuer, wem der Speicher gehoert, bis zu einer
-        Grenze: Haengt es hundertmal, soll das Log nicht nur davon handeln"""
+        """Dasselbe gilt fuer alles ueber verlorene Auftraege, fuer Bildschirm und Fenster, fuer Wechsel im Menue und mit F7, fuer die Tonausgabe und dafuer, wem der Speicher gehoert, bis zu
+        einer Grenze: Haengt es hundertmal, soll das Log nicht nur davon handeln"""
         zeilen = ['[winmac-hang] order of submission 7 (main queue, kind 4) ended with error 1, inner 3, hang: it began\n', '[winmac-m4-slow-cb] serial=7 status=ERR(1)\n', '  [slow-cb-pass 1] compute, 12 calls\n',
-                  '[winmac-screen] 2026-12-28T10:00:00Z window on no screen, 0x0 points\n', 'settings       menu: upscaler default -> temporal, at once; written to C:\\x.ini\n',
+                  '[winmac-screen] 2026-12-28T10:00:00Z window on no screen, 0x0 points\n', 'settings       menu: upscaler default -> temporal, at once; written to C:\\x.ini\n', 'first person   on\n',
                   '[winmac-slow] over after 65 s and 271 pictures: picture 1861 took the GPU 30 ms\n', self.AUF % 2+'\n', self.ton('10:00:00.000', 1, 5, 500, ende=True)+'\n',
                   'winmac_metal: memory posts, minute 7: footprint 9000 MiB: graphics 5000, title 2500\n',
                   '2026-12-28T10:00:00.000000Z  INFO winmac_gpu::metal::targets: metal targets: 7 (19 MiB) outside the alias pool frame=9000\n']

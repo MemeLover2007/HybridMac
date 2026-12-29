@@ -357,6 +357,9 @@ def abschluss(run, wahl, end):
             wache.sagen('There was no HDR picture: %s.' % p['kein_hdr'], 'note')
         if p.get('zu_klein'):
             wache.sagen('Careful, the game rendered below 1280 × 720 (%d × %d).' % tuple(p['innen']), 'note')
+        if p.get('verweigert'):
+            wache.sagen("This Mac's graphics chip does not take a picture from %d × %d to %d × %d with FSR 4 or MetalFX. It was scaled in a simpler way and looks softer. "
+                        'Choose a larger size under Rendered at.' % tuple(p['verweigert']), 'note')
         if p.get('metalfx_ohne_signatur'):
             wache.sagen('MetalFX only ran in its simple form, because Wine has no valid signature on this Mac. The picture shimmers then.',
                         'note')

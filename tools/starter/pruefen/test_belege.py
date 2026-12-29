@@ -9,6 +9,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 STARTER = Path(__file__).resolve().parents[1]
 REPO = STARTER.parents[1]
@@ -166,11 +167,22 @@ class Belege(unittest.TestCase):
     def test_metalfx_steht_im_protokoll(self):
         """Beide Wege der Bruecke sagen es, wenn sie den Hochrechner anlegen, und mit den Worten, die der Starter nach dem Spiel sucht."""
         text = (REPO/'tools/macos/metal-bridge.sh').read_text(encoding='utf-8')
-        self.assertEqual(len(re.findall(r'mfx_temporal = \[md newTemporalScalerWithDevice:device\]', text)), len(re.findall(r'say_mfx_temporal\(auto_exp, dyn_res\);', text)))
+        anlegen = len(re.findall(r'\[md newTemporalScalerWithDevice:device\]', text))
+        self.assertEqual([len(re.findall(x, text)) for x in (r'mfx_temporal = mfx_refused\(&want\) \? nil : \[md new', r'say_mfx_temporal\(auto_exp, dyn_res\);', r'else mfx_refuse\(&want\);')], [anlegen]*3)
         with tempfile.TemporaryDirectory() as d:
             p = Path(d)/'Spiel.log'
             p.write_text(re.search(r'"(winmac_metal: MetalFX temporal scaler created .*?) \(cfmt', text)[1].replace('%lu', '1280')+'\n')
-            self.assertEqual(nachher.belege(p, o.STANDARD)[1]['skalierer'], 'MetalFX')
+            self.assertEqual([nachher.belege(p, o.STANDARD)[1][x] for x in ('skalierer', 'verweigert')], ['MetalFX', []])
+            # Und auch, wenn der Chip ihn nicht so weit rechnen laesst. Dann sagt der Starter, was hilft; ging es danach doch, sagt er nichts
+            klein = dict(o.STANDARD, output='1440p', inner='960x544')
+            nein, geht = (re.search(r'"(winmac_metal: MetalFX temporal scaler %s .*?) \(cfmt' % x, text)[1] % (960, 544, 2560, 1440)+'\n' for x in ('refused', 'created'))
+            for log, soll in ((nein, [960, 544, 2560, 1440]), (nein+geht, [])):
+                p.write_text(log)
+                belege, mehr = nachher.belege(p, klein)
+                self.assertEqual((mehr['verweigert'], belege['fsr4']), (soll, False), log)
+                with mock.patch.object(wache, 'sagen') as sagen:
+                    lauf.abschluss(Path(d), klein, dict(wache=dict(bilder=1), belege=belege, protokoll=mehr))
+                self.assertEqual(sum('from 960 × 544 to 2560 × 1440' in x.args[0] for x in sagen.call_args_list), int(bool(soll)), sagen.call_args_list)
 
     def test_controller_steht_im_protokoll(self):
         """Das Programm sagt, welchen Weg der Controller nimmt, mit den Worten, die der Starter nach dem Spiel sucht. Nimmt der direkte Weg jeden, nennt es keinen DualSense"""
@@ -271,9 +283,10 @@ class Belege(unittest.TestCase):
 
     def test_kleine_pruefungen_der_bruecke(self):
         """Mausrad, Fokus und Tasten nach dem Zurueckkommen, die Abstaende der Zwischenbilder, was nach einem Fehler der Karte gilt und im Protokoll steht, die Rechnung fuer HDR, wohin
-        unsere Kerne fuer das Netz von FSR 4 und seine schnelleren Schritte kommen, die Bewegung der Wolken, wann die Karte geweckt wird, wann ein Auftrag zu ihr geht, was das Warten auf M3 und M4 kostet, was nach einem verlorenen gilt, die
+        unsere Kerne fuer das Netz von FSR 4 und seine schnelleren Schritte kommen, die Bewegung der Wolken, wann die Karte geweckt wird, wann ein Auftrag zu ihr geht, was das Warten auf M3 und M4 kostet, was gilt, wenn der Chip eine
+        Groesse nicht hochrechnet, was nach einem verlorenen Auftrag, die
         Arten, Strahlen zu verfolgen, der Zaehler der Bildrate, wie AMDs Zwischenbilder aus ihrem Ordner gelesen werden und dass fertige Shader in ihren Dateien bleiben, ohne Fenster, Zeiger und Karte"""
-        for name in ('mouse-events', 'fg-spacing', 'gpu-error', 'hang-log', 'hdr-math', 'net-ways', 'wide-post', 'wake', 'handoff-gate', 'drain-cost', 'ray-start', 'lost-block', 'new-queue', 'old-queue', 'fps-counter', 'redstone-net', 'fg-pacing', 'cloud-motion', 'shader-file'):
+        for name in ('mouse-events', 'fg-spacing', 'gpu-error', 'hang-log', 'hdr-math', 'net-ways', 'wide-post', 'wake', 'handoff-gate', 'drain-cost', 'scaler-refused', 'ray-start', 'lost-block', 'new-queue', 'old-queue', 'fps-counter', 'redstone-net', 'fg-pacing', 'cloud-motion', 'shader-file'):
             r = sp.run(['/bin/sh', REPO/('tools/macos/tests/%s.sh' % name)], capture_output=True, text=True)
             self.assertEqual(r.returncode, 0, name+': '+r.stdout+r.stderr)
 

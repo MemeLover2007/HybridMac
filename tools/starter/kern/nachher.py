@@ -153,6 +153,8 @@ def belege(protokoll, wahl):
                     mehr['kein_hdr'] = '' if an else nein[-1].decode('utf-8', 'replace').strip()[:200] if nein else 'the game kept its usual picture'
                 mehr['hdr_gesagt'] = da(b'notice: HDR is on')
             mehr['metalfx_ohne_signatur'] = da(b'MetalFX temporal upscaling is off and spatial is used')
+            nein = not bild and re.search(rb'MetalFX temporal scaler refused (\d+)x(\d+) -> (\d+)x(\d+)', m)      # ohne den rechnet auch FSR 4 nicht
+            mehr['verweigert'] = [int(x) for x in nein.groups()] if nein else []
             strahlen = da(b'WINMAC_METAL_RT=only: Metal acceleration structures are built') and da(b'metal rt: builds: bottom ')
             ja['raytracing'] = strahlen if wahl['raytracing'] == 'on' else not strahlen
             weit = re.search(rb'(?m)^draw distance  the world detail scale is held at ([\d.]+) ', m)

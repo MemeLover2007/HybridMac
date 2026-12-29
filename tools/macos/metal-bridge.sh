@@ -9553,6 +9553,22 @@ static void say_mfx_temporal(int auto_exp, int dyn_res)
             (unsigned long)k->color_fmt, (unsigned long)k->depth_fmt, (unsigned long)k->motion_fmt,
             (unsigned long)k->reactive_fmt, auto_exp, dyn_res);
 }
+// How far this scaler reaches differs from chip to chip. One that was refused is asked for again every ten seconds and not for every picture, which takes time each time. It is
+// told once: without it FSR 4 is not handed the picture either, and the spatial one does the work. The starter reads this line, too.
+static struct mfx_temporal_key mfx_refused_k;
+static u64 mfx_refused_until;
+static int mfx_refused(const struct mfx_temporal_key *want) { return now_ns() < mfx_refused_until && !memcmp(&mfx_refused_k, want, sizeof *want); }
+static void mfx_refuse(const struct mfx_temporal_key *want)
+{
+    if (mfx_refused(want)) return;
+    const int told = mfx_refused_until && !memcmp(&mfx_refused_k, want, sizeof *want);
+    mfx_refused_k = *want;
+    mfx_refused_until = now_ns() + 10000000000ull;
+    if (told) return;
+    fprintf(stderr, "winmac_metal: MetalFX temporal scaler refused %lux%lu -> %lux%lu (cfmt=%lu dfmt=%lu mfmt=%lu rfmt=%lu; this chip takes up to %.2f times a side): no FSR 4 either, scaled without depth and motion\n",
+            (unsigned long)want->in_w, (unsigned long)want->in_h, (unsigned long)want->out_w, (unsigned long)want->out_h, (unsigned long)want->color_fmt, (unsigned long)want->depth_fmt,
+            (unsigned long)want->motion_fmt, (unsigned long)want->reactive_fmt, [MTLFXTemporalScalerDescriptor supportedInputContentMaxScaleForDevice:device]);
+}
 static id<MTLFXSpatialScaler> mfx_spatial;
 static struct mfx_spatial_key mfx_spatial_k;
 static id<MTLTexture> mfx_out;
@@ -17041,8 +17057,9 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
                             ((void (*)(id, SEL, BOOL))objc_msgSend)(md, @selector(setOutputResolutionMotionVectorsEnabled:), YES);
                         if (jit_mv && [md respondsToSelector:@selector(setJitteredMotionVectorsEnabled:)])
                             ((void (*)(id, SEL, BOOL))objc_msgSend)(md, @selector(setJitteredMotionVectorsEnabled:), YES);
-                        mfx_temporal = [md newTemporalScalerWithDevice:device];
+                        mfx_temporal = mfx_refused(&want) ? nil : [md newTemporalScalerWithDevice:device];
                         if (mfx_temporal) { mfx_temporal_k = want; just_created = 1; say_mfx_temporal(auto_exp, dyn_res); }
+                        else mfx_refuse(&want);
                     }
                     if (mfx_temporal) {
                         MTLTextureUsage req_reactive = 0;
@@ -20278,16 +20295,12 @@ static NTSTATUS submit(void *p)
                         if (jit_mv && [md respondsToSelector:@selector(setJitteredMotionVectorsEnabled:)]) {
                             ((void (*)(id, SEL, BOOL))objc_msgSend)(md, @selector(setJitteredMotionVectorsEnabled:), YES);
                         }
-                        mfx_temporal = [md newTemporalScalerWithDevice:device];
+                        mfx_temporal = mfx_refused(&want) ? nil : [md newTemporalScalerWithDevice:device];
                         if (mfx_temporal) {
                             mfx_temporal_k = want;
                             just_created = 1;
                             say_mfx_temporal(auto_exp, dyn_res);
-                        } else {
-                            fprintf(stderr, "winmac_metal: MetalFX temporal scaler unsupported for cfmt=%lu dfmt=%lu mfmt=%lu %lux%lu->%lux%lu; falling back\n",
-                                    (unsigned long)want.color_fmt, (unsigned long)want.depth_fmt, (unsigned long)want.motion_fmt,
-                                    (unsigned long)want.in_w, (unsigned long)want.in_h, (unsigned long)want.out_w, (unsigned long)want.out_h);
-                        }
+                        } else mfx_refuse(&want);
                     }
                     if (mfx_temporal) {
                         MTLTextureUsage req_reactive = 0;

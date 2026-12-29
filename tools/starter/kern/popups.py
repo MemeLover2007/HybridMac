@@ -26,11 +26,20 @@ STELLT_EIN = {('m5_shaders', 'on'): dict(m5_shaders='on', log='on', log_level='m
 
 def alle(lage, wunsch, neu):
     """`neu`: das Update, das wartet (update.wartet). Bevor Setup fertig ist, gehoert das Fenster Setup."""
-    aussetzer = None if neu or not lage.orte.da else ohne_strahlen(lage, wunsch)
-    if aussetzer:       # allein, und vor dem, was wir sonst anbieten: Es geht um die Sitzung von eben
+    voll = karte_voll.fenster(lage.orte, wunsch) if lage.orte.da else None
+    aussetzer = None if voll or neu or not lage.orte.da else ohne_strahlen(lage, wunsch)
+    if aussetzer:       # allein, und vor dem, was wir sonst anbieten: Es geht um die Sitzung von eben. War der Grafikspeicher voll, geht das vor: Daran liegt es dann eher
         return [aussetzer]
-    z = [f for f in (redstone(lage, wunsch), m5_shaders(lage, wunsch), update(lage, neu)) if f] if lage.orte.da else []
-    return z or [f for f in [lage.orte.da and 'share' in os.environ.get(KNOEPFE, '').split() and lange_sitzung(lage.orte)] if f]       # das fragt nur, wenn sonst nichts ist
+    z = [f for f in (voll, redstone(lage, wunsch), m5_shaders(lage, wunsch), update(lage, neu)) if f] if lage.orte.da else []
+    if z or not lage.orte.da:
+        return z
+    return [f for f in [bessere(lage, wunsch) or 'share' in os.environ.get(KNOEPFE, '').split() and lange_sitzung(lage.orte)] if f]       # diese fragen nur, wenn sonst nichts ist
+
+
+def stellt_ein(fenster, knopf):
+    """Welche Einstellungen dieser Knopf dabei macht, {} = keine"""
+    art = (fenster or '')[len(BESSER):] if (fenster or '').startswith(BESSER) and knopf == 'use' else ''
+    return dict(profile.PROFILE[art]['settings']) if art in profile.PROFILE else STELLT_EIN.get((fenster, knopf), {})
 
 
 def native_gezeigt(orte):
@@ -145,6 +154,113 @@ def ohne_strahlen(lage, wunsch):
                         'To go back: Ray tracing on the tab Picture.',
                         'I ask this only once.'],
                 buttons=[knopf('use', 'Turn it off', main=True), knopf('no', 'Leave it on')])
+
+
+GEMESSEN = 'Measured on an M5 Pro as a Series X, the same walk: '
+# (was jemand hat, was jetzt empfohlen ist) -> Titel und Punkte. Gemessen ist nur, was so dasteht. Die Zahlen: drei Fahrten vom 29.12.2026 und die Benchmarks von Spielern. MetalFX wird
+# seitdem in Bewegung besser. Darum steht hier nirgends, um wie viel feiner FSR 4 ist, sondern nur, was auch danach stimmt
+NEUES = {
+    ('metalfx', 'light'): ('faster', [
+        'FSR 4 instead of MetalFX, rendered at 960 × 544 instead of 1280 × 720.',
+        GEMESSEN+'about 9 % more frames per second. The picture stays about as fine.',
+        'On an M3 or M4 nobody has measured both yet. I calculated 5 to 15 % more frames there.']),
+    ('compact', 'light'): ('faster', [
+        'Rendered at 960 × 544 instead of 1280 × 720. FSR 4 stays on.',
+        GEMESSEN+'about 9 % more frames per second, but 12 % less fine detail in motion.',
+        'On your chip nobody has measured it yet. I calculated 10 to 15 % more frames.']),
+    ('metalfx-max', 'standard'): ('new', [
+        'FSR 4 instead of MetalFX. Everything else stays as it is.',
+        'On an M5 Pro FSR 4 showed more fine detail in motion, with as many frames per second (measured on 29 December 2026).',
+        'Players measured 28 frames per second with it on an M3 Max and 30, the limit, on an M4 Max. With MetalFX I calculated 1 or 2 more on the M3 Max.']),
+    ('metalfx-max', 'compact'): ('faster', [
+        'Series S instead of Series X: less work for the graphics chip, but also less detail.',
+        'FSR 4 instead of MetalFX.',
+        'With these settings a player measured 24.7 frames per second in the benchmark, on an M3 Max with 30 graphics cores like yours. With the ones you have I calculated about 22.']),
+    ('basic', 'basic-light'): ('faster', [
+        'Rendered at 960 × 544 instead of 1280 × 720. MetalFX stays on.',
+        'The picture gets softer: it has 43 % fewer pixels to begin with.',
+        'Nobody has measured it on an M1 or M2 yet. I estimate 5 to 15 % more frames.'])}
+
+
+def bessere_gefragt(orte):
+    """Darin steht je Zeile die Kennung eines dieser Fenster, auf das jemand geantwortet hat"""
+    return orte.ordner/'bessere-gefragt'
+
+
+def bessere_beantwortet(orte):
+    try:
+        return bessere_gefragt(orte).read_text(encoding='utf-8').split()
+    except (OSError, ValueError):
+        return []
+
+
+def bessere_merken(orte, kennung):
+    """Auf einer ganz vollen Platte geht das nicht. Dann fragt es beim naechsten Oeffnen noch einmal, und mehr geschieht nicht."""
+    with contextlib.suppress(OSError):
+        bessere_gefragt(orte).write_text('\n'.join(dict.fromkeys([*bessere_beantwortet(orte), kennung]))+'\n', encoding='utf-8')
+
+
+def bessere(lage, wunsch):
+    """Einmal je Empfehlung, fuer alle, die noch genau das eingestellt haben, was hier bis zum 29.12.2026 empfohlen war: Jetzt ist es etwas anderes. Umgestellt wird nur mit dem Knopf.
+    Wer etwas Eigenes hat, wird nie gefragt, auch nicht, wer im Spiel unter F10 einen anderen Hochrechner gewaehlt hat: Der ginge FSR 4 und MetalFX vor. Wer das Neue schon einmal gespielt
+    hat, auch nicht: Der kennt es und ist zurueckgegangen. Fehlt dafuer nur FSR 4, holt der Knopf es, und danach kommt dieses Fenster mit den Einstellungen. Wer sie schon abgelehnt hat,
+    hoert auch davon nichts mehr. Und wer noch nie gespielt hat, hat nichts von frueher."""
+    alt = profile.fruehere(lage.geraet)
+    if not alt or wunsch['version'] == 'original' or profile.profil_von(wunsch) != alt or not (lage.orte.ordner/'auswahl.json').exists() or f10.anderer_hochrechner(lage.orte):
+        return None
+    neu, (dann, titel) = profile.fuer(lage)[0], profile.mit_fsr4(lage)
+    if neu == alt and wunsch['fsr4'] == 'on':       # auf dem M5 ist es schon gewaehlt und gilt, sobald es da ist
+        return None
+    ziel, kennung = (dann, BESSER_FSR4) if neu == alt else (neu, BESSER+neu)
+    # Nach einem Update ist manchmal noch das alte Fenster offen. Dort drueckt Return jeden Hauptknopf, also auch den, der etwas umstellt: Dann wartet die Frage auf das neue
+    if (alt, ziel) not in NEUES or {kennung, BESSER+ziel} & {*bessere_beantwortet(lage.orte)} or ('amd' if neu == alt else 'use') not in os.environ.get(KNOEPFE, '').split() or (
+            schon_gespielt(lage.orte, alt, ziel)):
+        return None
+    was, punkte_ = NEUES[alt, ziel]
+    if neu == alt:
+        return dict(id=kennung, title='I recommend FSR 4 for your %s now' % heisst(lage), advice=None, wait=0,
+                    text='You play with the settings I recommended until now. I have new ones, but they need FSR 4, and it is not on this Mac yet.',
+                    points=[*punkte_[:2], 'Setup says what it loads, from whom and how big it is, and asks first.',
+                            'When it is ready, I ask you before anything changes.'],
+                    buttons=[knopf('get', titel, 'amd', main=True), knopf('no', 'Not now')])
+    if laufende_bilder(lage, wunsch) == 'redstone' and not o.redstone_gefahren(profile.anwenden(neu, wunsch)):
+        punkte_ = [*punkte_, 'AMD Redstone stays on. Nobody has played with it at this size yet.']
+    return dict(id=kennung, title='I have %s settings for your %s' % (was, heisst(lage)), advice=None, wait=0,
+                text='You play with the ones I recommended until now. Nothing changes unless you click "Use them".',
+                points=[*punkte_, 'Your shaders stay. To go back: "%s" on the tab Game under Profile.' % profile.name(alt)],
+                buttons=[knopf('use', 'Use them', main=True), knopf('no', 'Keep mine')])
+
+
+def selbst_gewaehlt(lage, vorher, wunsch):
+    """Jemand hat im Fenster gerade selbst eingestellt, was hier frueher empfohlen war, und daneben stand schon, was es jetzt ist. Das ist die Antwort: Sonst ginge gleich nach dem Klick das
+    Fenster auf, das davon abraet"""
+    alt, neu = profile.fruehere(lage.geraet), profile.fuer(lage)[0]
+    if alt and neu != alt and profile.profil_von(wunsch) == alt != profile.profil_von(vorher):
+        bessere_merken(lage.orte, BESSER+neu)
+
+
+def laufende_bilder(lage, wunsch):
+    """Welche Zwischenbilder mit diesem Wunsch hier wirklich laufen"""
+    return o.angepasst(wunsch, lage)[0]['frame_generation']
+
+
+def bilder_bleiben(lage, vorher, wunsch):
+    """Die Zwischenbilder gehoeren zu keinem Profil, haengen aber daran: Ohne FSR 4 macht Apple sie, auch wenn noch AMD Redstone gespeichert ist, und von selbst geht Redstone nur in der
+    Groesse an, in der es gespielt wurde. "Use them" aendert daran nichts. `vorher`: was bis zum Klick galt. Zurueck kommt, was zu speichern ist"""
+    laeuft = laufende_bilder(lage, vorher)
+    return wunsch if laufende_bilder(lage, wunsch) == laeuft else dict(wunsch, frame_generation=laeuft)
+
+
+def schon_gespielt(orte, alt, neu):
+    """Liegt hier das Log einer guten Sitzung oder eines Benchmarks, in dem etwas von dem, was sich aendern wuerde, schon anders war?"""
+    vorher, dann = profile.PROFILE[alt]['settings'], profile.PROFILE[neu]['settings']
+    anders = [n for n in dann if dann[n] != vorher[n]]
+    for p in protokoll.alle(orte):
+        with contextlib.suppress(Exception):        # halb geschrieben, von einer anderen Fassung, oder ein anderer Starter loescht es gerade
+            s = protokoll.lesen(p)[0]
+            if s['ended'] in ('normal', 'stopped by you', 'benchmark finished') and any(s['settings'].get(n, vorher[n]) != vorher[n] for n in anders):
+                return True
+    return False
 
 
 def redstone_gezeigt(orte):

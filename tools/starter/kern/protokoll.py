@@ -543,7 +543,7 @@ def zusammenfassung(run, orte, d, notiz):
         other_programs=ohne_namen(start.get('fremdlast')), chip_shared=mitrechner.ergebnis(tafel(run/'karte.tsv'), start.get('monotonic_ns') or 0),
         earlier=bisher(run, orte), guard=dict(confirmed=bool(p.get('schutz')), longest_gap_s=w.get('laengste_pause_s'), finished_buffers=w.get('auftraege'), dropouts_survived=w.get('weiter', 0), restarts=neustarts(start, end), without_rays=bool(w.get('ohne_strahlen')), new_queues=w.get('schlangen') or {}, at_the_end=bool(w.get('zuletzt')),
                    step=angaben.get('vorsicht'), trial=angaben.get('versuch') or '', **d.get('strahlen') or {}),
-        trial_result=d.get('vergleich') or {}, went_on=p.get('fallen', 0),
+        trial_result=d.get('vergleich') or {}, went_on=p.get('fallen', 0), graphics_memory_full=bool(p.get('karte_voll')),
         messages=[dict(count=n, text=t) for t, n in d['meldungen'].most_common(40)], switches=schalter)
 
 

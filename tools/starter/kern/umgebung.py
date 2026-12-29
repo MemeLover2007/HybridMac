@@ -469,7 +469,7 @@ DAVOR = {'WINMAC_M4_VIS_ALIAS': '2', 'WINMAC_DRAIN_BEFORE': ABGEBEN, 'WINMAC_MET
                           'WINMAC_METALFX_FG_DISPLAYS', 'WINMAC_METALFX_FG_MARKS', 'WINMAC_METALFX_FG_PACING',
                           'WINMAC_M4_MESH_OWN_COUNT', 'WINMAC_METAL_WHOLE_PRIMITIVES', 'WINMAC_METAL_ATOMIC_LAYERS', 'WINMAC_M4_LODBIAS', 'WINMAC_SECOND_LODBIAS', 'WINMAC_ANISOTROPY',
                           'WINMAC_METAL_ALIAS_OWN', 'WINMAC_M4_RT_ECKEN', 'WINMAC_M4_RT_NIE', 'WINMAC_M4_RAY_START', 'WINMAC_METAL_FWD_PROGRESS', 'WINMAC_M4_TURNS', 'WINMAC_M4_FSR4_BLAME', 'WINMAC_HAIR_ORDER',
-                          'WINMAC_METAL_TARGET_EVICT', 'WINMAC_AMBIENT_OPEN'), '0')}
+                          'WINMAC_METAL_TARGET_EVICT', 'WINMAC_METAL_TIGHT', 'WINMAC_AMBIENT_OPEN'), '0')}
 VERSUCHE = {
     'compare': ({'WINMAC_M4_TRIAL': '30:asis,start5,start7', 'WINMAC_M4_TRIAL_OUT': '0'},
                 'every 30 seconds the game changes between three ways to trace rays: the usual one, the one of version 2026-12-28-6, and a new one between the two. The session log says how many dropouts each has '

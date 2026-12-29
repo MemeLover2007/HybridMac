@@ -2033,7 +2033,7 @@ class Werkstatt(unittest.TestCase):
                      **{'WINMAC_'+n: '0' for n in ('METAL_ATOMIC_ROOM', 'HAIR_ATOMIC64', 'M4_HANDOFF_GATE', 'M4_WAKE', 'M4_ROW_WAIT', 'M4_COUNTS_CLEAR', 'M4_GROUP_CHECK', 'M4_ALTE_LUECKEN', 'RT_FENCE_SPLIT', 'M4_MARKS_AFTER_ERROR', 'M4_SLOW_PASSES', 'CLOUD_MOTION', 'METALFX_MOTION_SHARP', 'METALFX_DROPS', 'METALFX_DIRECT',
                                                    'WATER_FLOW', 'CONSERVATIVE_RASTER', 'METALFX_FG_DISPLAYS', 'METALFX_FG_MARKS', 'METALFX_FG_PACING',
                                                    'M4_MESH_OWN_COUNT', 'METAL_WHOLE_PRIMITIVES', 'METAL_ATOMIC_LAYERS', 'M4_LODBIAS', 'SECOND_LODBIAS', 'ANISOTROPY', 'METAL_ALIAS_OWN', 'M4_RT_ECKEN', 'M4_RT_NIE',
-                                                   'M4_RAY_START', 'METAL_FWD_PROGRESS', 'M4_TURNS', 'M4_FSR4_BLAME', 'HAIR_ORDER', 'METAL_TARGET_EVICT', 'AMBIENT_OPEN')})
+                                                   'M4_RAY_START', 'METAL_FWD_PROGRESS', 'M4_TURNS', 'M4_FSR4_BLAME', 'HAIR_ORDER', 'METAL_TARGET_EVICT', 'METAL_TIGHT', 'AMBIENT_OPEN')})
         self.assertEqual({n: schalter for n, (schalter, _, _) in u.VERSUCHE.items()},
                          {'compare': {'WINMAC_M4_TRIAL': '30:asis,start5,start7', 'WINMAC_M4_TRIAL_OUT': '0'}, 'overlap': {'WINMAC_M4_TURNS': '0'}, 'whole-passes': {'WINMAC_M4_RAY_START': '5'}, 'layers': {'WINMAC_METAL_ATOMIC_LAYERS': '0'},
                           'wait': warten, 'no-wait': weiter, 'wait-gpu': dict(weiter, WINMAC_M4_K_DRAIN_EVENT='1'), 'one-queue': {'WINMAC_M4_RT_QUEUE2': '0'},
@@ -2074,6 +2074,9 @@ class Werkstatt(unittest.TestCase):
                               {'compare': 'nothing while ray tracing is off'} if strahlen == 'off' else {})
                 nichts.update({} if familie and familie < M5 else {'layers': 'nothing, it is only for M1 to M4'})
                 nichts['keep-all' if familie and familie < M5 else 'let-go'] = 'nothing, this Mac does that anyway'
+                nichts.update({} if familie and familie >= M5 else dict.fromkeys(('checks', 'single-reads'), 'nothing, it is only for M5 and later'))
+                nichts.update({'metalfx': 'nothing, '+('on an M5 with 20 GPU cores or more macOS decides that' if (lage.geraet.get('gpu_kerne') or 0) >= 20 else 'this Mac does that anyway')}
+                              if familie and familie >= M5 else {})      # bei einem Chip, den der Starter nicht kennt, die Bruecke
                 ohne = {'WINMAC_HAIR_ATOMIC64', 'WINMAC_HAIR_ORDER', 'WINMAC_ANISOTROPY', 'WINMAC_M4_LODBIAS', 'WINMAC_METAL_ALIAS_OWN', 'WINMAC_M4_RT_ECKEN', 'WINMAC_M4_RT_NIE', 'WINMAC_M4_RAY_START', 'WINMAC_METAL_FWD_PROGRESS', 'WINMAC_M4_TURNS', 'WINMAC_M4_FSR4_BLAME'}
                 for versuch, (schalter, was, _) in u.VERSUCHE.items():
                     e, gilt, fenstersatz, benchmarksatz, text = stelle(versuch)
@@ -2171,15 +2174,18 @@ class Werkstatt(unittest.TestCase):
         self.assertIn('On an M5 Pro it costs about 1 ms a frame. (', liste['wait'])
 
     def test_versuch_mit_alter_bruecke(self):
-        """Eine Bruecke, die eine der Arten noch nicht kennt, liesse den ganzen Vergleich weg. Dann sagt es der Satz"""
+        """Eine Bruecke, die eine der Arten noch nicht kennt, liesse den ganzen Vergleich weg, und eine von frueher laesst MetalFX immer neben dem Bild rechnen. Dann sagt es der Satz"""
         self.assertIn('{ "start7", TR_START | 7 }', (HIER.parents[2]/'tools/metal/bridge/ray-start.h').read_text(encoding='utf-8'))
         with tempfile.TemporaryDirectory() as d:
             d = Path(d)
             (d/'winmac.exe').write_text('MZ')
             so = d/'aarch64-unix/winmac_metal.so'
             so.parent.mkdir()
-            for text, soll in (('[winmac-trial] %s: lost', ''), ('[winmac-trial] table %d (%s)\0start6', ''), ('[winmac-trial] table %d (%s)\0start7', 'compare')):
-                so.write_text(text)
+            for name, text, soll in (('compare', '[winmac-trial] %s: lost', False), ('compare', '[winmac-trial] table %d (%s)\0start6', False), ('compare', '[winmac-trial] table %d (%s)\0start7', True),
+                                     ('metalfx', 'WINMAC_FIDELITYFX_METALFX', False), ('metalfx', 'WINMAC_METALFX_DIRECT', True), ('compare', None, True), ('metalfx', None, True)):       # None: Sie fehlt noch, dann weiss es niemand
+                so.unlink(missing_ok=True)
+                if text:
+                    so.write_text(text)
                 lage = Lage(Orte(dict(hybrid=dict(exe=str(d/'winmac.exe'), bruecke=str(d))), d), dict(geraet=geraet('M4 Max 48'), optionen={}))
                 u.versuch_merken(name, lage.orte)
                 self.assertEqual((u.versuch_geht_nicht(name, lage), u.versuch_schalter(name, lage)),

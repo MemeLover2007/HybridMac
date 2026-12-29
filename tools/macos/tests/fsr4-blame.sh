@@ -108,6 +108,10 @@ int main(int count, char **word)
         SAYS("submission 101 had an error (without FSR 4 in it, 0 such so far): FSR 4 goes on with a new history");
         }
         if (part == 2) {
+        // 1 is FSR 4. With MetalFX inside the picture's order that number can be 2, and FSR 4 is not to blame for those
+        anew();
+        for (int i = 0; i < 9; i++) { lost(2, 0, 3, 100); frames(900); }
+        IS(!off() && !erh_fsr4_errors && !strstr(the_log, "had FSR 4 in it"));
         // FSR 4 is to blame, and the time marks say so: off at the third, and it does not come back
         anew();
         for (int i = 0; i < 3; i++) { IS(!off()); marks(4, 2, in_fsr4); lost(1, 1, 3, 100); frames(900); }

@@ -15395,7 +15395,7 @@ static void m4_commit_cb(id<MTL4CommandAllocator> al, id<MTL4CommandBuffer> cb, 
             if (hf_weiter()) mk_lost(teil_von);
             if (hf_bau && hf_weiter() && !atomic_exchange(&hf_ohne_strahlen, 1))
                 fprintf(stderr, "winmac_metal: WEITER: rays hit nothing from now on, until the game is started again: submission %llu was lost, and it built ray tracing structures\n", teil_von);
-            if (erh_on()) erh_failed(teil_von, fb_whose(had_fsr4, teil_von, bb_slot, prof_slot, er_code(fb.error), end));
+            if (erh_on()) erh_failed(teil_von, fb_whose(had_fsr4 == 1, teil_von, bb_slot, prof_slot, er_code(fb.error), end));
 #ifdef WINMAC_HAVE_FSR4
             else if (had_fsr4 == 1) atomic_store(&fsr4_failed, 1);
 #endif

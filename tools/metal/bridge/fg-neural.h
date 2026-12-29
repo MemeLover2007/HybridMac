@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// AMD Redstone's pictures in between with both networks on the Neural Engine (WINMAC_REDSTONE_NEURAL=1, off unless set). Included by metal-bridge.sh ahead of present(). What is decided when, and
+// AMD Redstone's pictures in between with both networks on the Neural Engine (WINMAC_REDSTONE_NEURAL=1, which HybridMac sets from the M3 on). Included by metal-bridge.sh ahead of present(). What is decided when, and
 // what happens to a picture that is late, is in redstone-turn.h. Here are its hands: the orders of the graphics chip, the window, and what present() asks.
 // Idea and first working version: 6e656f73, issue 73.
 //
@@ -10,6 +10,7 @@
 // The title goes on with its next picture meanwhile. What it draws to again is copied: its displays, and its whole picture where the displays are taken from that. Its depth and motion are read by the
 // first act alone. The two pictures it goes between are the bridge's own, and stay as they are until it is over (fn_apart).
 #include "redstone-turn.h"
+#include "redstone-deadline.h"
 
 static int fn_on(void)
 {
@@ -50,7 +51,7 @@ static id<MTLTexture> fn_copies[2];
 static _Atomic int fn_lost;                         // the chip lost an order of its queue: macOS may run nothing more of that one
 static _Atomic u64 fn_shown;                        // when the last made picture went to the window, for the counter
 
-// How long the title takes for a picture of its own (s), without what the window held it up for longer than the chip had work (fn_paced).
+// How long the title takes for a picture of its own (s), without what the window held it up for longer than the chip had work (rt_paced).
 static double fn_pace = 1 / 30.0;
 
 static double fn_now(void) { return now_ns() * 1e-9; }
@@ -163,6 +164,7 @@ static void *fn_thread(void *none)
     (void)none;
     pthread_setname_np("winmac-neural");
     pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0);
+    if (!rs_deadline(3, 10)) fprintf(stderr, "winmac_metal: WINMAC_REDSTONE_NEURAL: macOS gives its thread no deadline, so more of the made pictures may be late\n");
     for (;;) {
         dispatch_semaphore_wait(fn_comes, DISPATCH_TIME_FOREVER);
         @autoreleasepool {
@@ -356,11 +358,8 @@ static double fn_after(double at, double gap)
 // With every picture, whoever makes one ahead of it, once the window gave its own
 static void fn_paced(u64 called, u64 held)
 {
-    static double was, over;
-    const double at = called * 1e-9, own = at - was - over;
-    if (was > 0 && at - was < 0.5) fn_pace += 0.3 * (fmax(0.004, own) - fn_pace);
-    over = fmax(0, held * 1e-9 - fmax(0.002, rt_front(&fn_turn) - 0.004));
-    was = at;
+    static struct rt_pace own = { .takes = 1 / 30.0 };
+    fn_pace = rt_paced(&fn_turn, &own, called * 1e-9, held * 1e-9);
 }
 // fg_plan_pair for a picture that goes this way. What it knows is until when a picture is done; and one that is later than that is still in time until the title's own is due.
 static int fn_plan(FGPair *pair, u64 frame, u64 called, u64 held, int fresh)
@@ -371,10 +370,15 @@ static int fn_plan(FGPair *pair, u64 frame, u64 called, u64 held, int fresh)
     const struct fg_elsewhere by = { rt_behind(&fn_turn, room, half), rt_done(&fn_turn, called * 1e-9, fn_now(), room, half), rt_front(&fn_turn), fn_pace };
     return fg_plan_pair(pair, frame, called, held, 0, fresh, &by);
 }
-// The chip makes the next one again: what the plan knows of its pace is that of pictures it did not make.
+// The chip makes this one, and `cb` is its order. What the plan knows of the chip's pace is that of pictures it did not make.
 static int fn_went;
-static void fn_left(void)
+static void fn_left(id<MTLCommandBuffer> cb, u64 called)
 {
+    if (!fn_on()) return;
+    const double asked = called * 1e-9, given = fn_now();
+    [cb addCompletedHandler:^(id<MTLCommandBuffer> done) { WM_X86_ORDER
+        if (done.status == MTLCommandBufferStatusCompleted && done.GPUStartTime > 0) rt_chip(&fn_turn, asked, given, done.GPUStartTime);
+    }];
     if (!fn_went) return;
     fn_went = 0;
     os_unfair_lock_lock(&spacing_lock);

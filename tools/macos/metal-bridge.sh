@@ -7663,7 +7663,7 @@ static NTSTATUS present(void *p)
 
                                 fg_count(cb_interp, 1, fg_retain);
                                 FGPair pair = { .planned = 0 };
-                                fn_left();
+                                fn_left(cb_interp, asked);
                                 if (fg_two > 0) {
                                     spacing_slow = 0;
                                     if (fg_plan_pair(&pair, a->frame, asked, a->waited_ns, 0, fresh, NULL)) fg_real_at = plan_ask(&pair, pair.real);

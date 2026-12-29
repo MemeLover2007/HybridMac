@@ -237,11 +237,11 @@ static void one_by_one(void)
     }
     anew();
 
-    // Late three times in a row: a minute, then five, then for good. The first eight only say how long it takes.
+    // Late three times in a row: a break of five seconds, twice as long each time it happens again soon, five minutes at the most, and never for good. The first eight only say how long it takes.
     anew();
     for (int i = 0; i < RT_LEARNS; i++) picture(0.020);
-    for (int time = 0; time < 3; time++) {
-        static const char *const when[3] = { "for 60 s", "for 300 s", "for good" };
+    for (int time = 0; time < 9; time++) {
+        const double rest = fmin(5 * (1 << time), 300);
         char should[400];
         takes[3] = 0.030;
         if (time) IS(!strncmp(picture(0.020), "| AMD Redstone tries the Neural Engine again | net1 act1 ", 56) && strstr(told, "let-go REAL"), "another try: %s", told);
@@ -249,23 +249,25 @@ static void one_by_one(void)
         if (time) picture(0.020);
         else TOLD(0.020, "net1 act1 net2 up let-go REAL");
         picture(0.020);
-        snprintf(should, sizeof should, " | AMD Redstone computes on the graphics chip again, %s: with the Neural Engine it was late 3 times in a row (the last one was to be done after 20.0 ms and took ", when[time]);
+        snprintf(should, sizeof should, " | AMD Redstone computes on the graphics chip again, for %.0f s: with the Neural Engine it was late 3 times in a row (the last one was to be done after 20.0 ms and took ", rest);
         const char *is = picture(0.020);
         IS(strstr(is, should), "\n  %s\n  without\n  %s", is, should);
         const double off = now_is;
-        for (double wait = time ? 299 : 59; now_is < off + wait - 1; now_is += 1) IS(!strcmp(picture(0.020), "the chip"), "it is off for now");
-        now_is = off + (time ? 300 : 60);
+        for (; now_is < off + rest - 1; now_is += 1) IS(!strcmp(picture(0.020), "the chip"), "it is off for now");
+        now_is = off + rest;
         takes[3] = 0.005;
     }
-    now_is += 100000;
-    TOLD(0.020, "the chip");
-    // Behind ten good minutes it counts anew.
-    anew();
-    t.tries = 2;
-    for (int i = 0; i < 20000; i++) picture(0.020);
-    takes[3] = 0.030;
-    for (int i = 0; i < 3; i++) picture(0.020);
-    IS(strstr(told, "for 60 s"), "after ten good minutes: %s", told);
+    // Once it went well for ten times as long as the last break, or for ten minutes, the next one is short again. A title that stumbles now and then does not lose the Neural Engine for that.
+    for (int i = 0; i < 4; i++) {
+        static const struct { double rests, well; const char *is; } of[4] = { { 40, 200, "for 80 s" }, { 40, 410, "for 5 s" }, { 300, 580, "for 300 s" }, { 300, 610, "for 5 s" } };
+        anew();
+        t.rests = of[i].rests;
+        picture(0.020);
+        for (const double begun = now_is; now_is < begun + of[i].well;) picture(0.020);
+        takes[3] = 0.030;
+        for (int k = 0; k < 3; k++) picture(0.020);
+        IS(strstr(told, of[i].is), "after %.0f good seconds behind a break of %.0f: %s", of[i].well, of[i].rests, told);
+    }
 
     // Seven of sixty, never two in a row. Six are none.
     for (int many = 6; many <= 7; many++) {
@@ -305,6 +307,11 @@ static void one_by_one(void)
     title = 0;
     for (int i = 0; i < 119; i++) picture(0.050);
     IS(NEAR(done(0), 0.013), "a light scene again: %.4f", done(0));
+    // While the chip makes the pictures, the same is known from those.
+    for (int i = 0; i < 8; i++) rt_chip(&t, now_is + 0.04 * i, now_is + 0.04 * i + 0.002, now_is + 0.04 * i + 0.030);
+    IS(NEAR(rt_front(&t), 0.032), "30 ms of the title's, and 2 of the first act: %.4f", rt_front(&t));
+    for (int i = 0; i < 8; i++) rt_chip(&t, now_is + 0.04 * i, now_is + 0.04 * i + 0.002, now_is + 0.04 * i + 0.0021);
+    IS(NEAR(rt_front(&t), 0.0041), "and when it did not have to wait: %.4f", rt_front(&t));
     // Late ones get more and more time, for who goes by that. With a plan of its own the third one goes back to the chip.
     anew();
     tells = 1;
@@ -332,6 +339,8 @@ static void the_pace(void)
                                                               "there is time for 5.0"), "too fast: %s", line);
     for (int i = 0; i < 200; i++) IS(!strcmp(picture(0.020), "the chip") && !line[0], "it stays there: %s", line);
     took = 1 / 30.0;
+    for (int i = 0; i < 19; i++) { IS(!strcmp(picture(0.020), "the chip"), "and for two seconds at the least"); now_is += 0.1; }
+    now_is += 0.2;
     TOLD(0.020, "| AMD Redstone has time for the Neural Engine again: the title takes 33.3 ms for a picture | net1 act1 net2 act2 MADE REAL");
     // A title that stays about the limit stays where it is: 0.8 ms either way is nothing. At 30 a second 8.9 ms are in time, also behind a fast scene.
     const double limit = (needs + 0.001 - 0.0003) / 0.3;
@@ -339,10 +348,23 @@ static void the_pace(void)
     took = limit - 0.002;
     IS(!strcmp(picture(0.020), "the chip"), "two milliseconds are something");
     for (int i = 0; i < 100; i++) { took = limit + (i & 1 ? 0.0008 : -0.0008); IS(!strcmp(picture(0.020), "the chip"), "and there it stays as well"); }
+    // One that goes from side to side of it all the time (at 1440p and 30 a second, in the game): five minutes, and not even twenty changes. A scene that is too fast once a minute has its two seconds.
+    anew();
+    needs = 0.0089;
+    int changes = 0, by = 0;
+    for (const double begun = now_is; now_is < begun + 300;) { took = fmod(now_is, 2) < 1 ? limit + 0.003 : limit - 0.003; const int is = !strcmp(picture(0.020), "the chip"); changes += is != by; by = is; if (is) now_is += 0.033; }
+    IS(changes > 4 && changes < 20, "%d changes", changes);
+    anew();
+    needs = 0.0089;
+    double off = 0;
+    for (const double begun = now_is; now_is < begun + 300;) { took = fmod(now_is - begun, 60) < 1 ? limit - 0.003 : limit + 0.003; const double was = now_is; if (!strcmp(picture(0.020), "the chip")) { now_is += 0.033; off += now_is - was; } }
+    IS(off > 8 && off < 12, "%.1f s of five minutes by the chip", off);
+    anew();
+    needs = 0.0089;
     int lines = 0;
     for (int i = 0; i < 100; i++) { took = i & 1 ? 0.020 : 0.040; picture(0.020); lines += strstr(told, "AMD") || line[0]; }
     IS(lines <= RT_PACES, "%d lines in the log", lines);
-    IS(!t.looks && !t.row && !t.tries && !t.never && !t.again, "that is nothing to be judged by");
+    IS(!t.looks && !t.row && !t.rests && !t.never && !t.again, "that is nothing to be judged by");
     // Beside a busy graphics chip they take longer than in Setup's test: then that counts. The chip has them for a minute, then they are tried again, and from then on every five. One long one says nothing,
     // also where it is close. And in a scene that leaves time for them as they are, they are back at once.
     anew();
@@ -365,10 +387,12 @@ static void the_pace(void)
     }
     while (strcmp(picture(0.040), "the chip")) {}
     took = 0.060;
+    now_is = t.stays + 0.01;
     TOLD(0.060, all);
     took = 1 / 30.0;
     IS(!strcmp(picture(0.040), "the chip"), "and not where they are not");
     needs = 0.004;
+    now_is = t.stays + 0.01;
     TOLD(0.040, all);                               // pictures of another size say nothing about that
     anew();
     needs = 0.0089;
@@ -385,6 +409,29 @@ static void the_pace(void)
     took = 0.004;
     TOLD(0.020, all);
     TOLD(0.020, all);
+}
+
+// How long the title takes for a picture of its own: without what the window held it up for longer than the chip had work. While the chip makes the pictures as well. Without what those say a title that
+// keeps the chip busy all the time was taken for one of 13 ms, and never had the Neural Engine again (in the game, 29.12.2026: the second of these).
+static void its_own_pace(void)
+{
+    static const struct { double every, held, busy, takes; const char *what; } of[] = {
+        { 0.0100, 0.0005, 0.0080, 0.0100, "nobody holds it up" },
+        { 0.0303, 0.0234, 0.0280, 0.0303, "the chip holds it up" },
+        { 0.0333, 0.0200, 0.0120, 0.0213, "the window holds it up, and the chip is long through" } };
+    for (size_t k = 0; k < sizeof of / sizeof *of; k++) {
+        anew();
+        struct rt_pace p = { .takes = 1 / 30.0 };
+        double is = 0;
+        for (int i = 0; i < 60; i++) {
+            const double at = now_is + of[k].every * i;
+            is = rt_paced(&t, &p, at, of[k].held);
+            rt_chip(&t, at, at + 0.001, at + of[k].busy);
+        }
+        IS(fabs(is - of[k].takes) < 1e-4, "%s: %.1f ms for a picture, not %.1f", of[k].what, is * 1e3, of[k].takes * 1e3);
+        // It stood for a second: that is no pace.
+        IS(rt_paced(&t, &p, now_is + 3, 0) == is, "a title that stood");
+    }
 }
 
 // The line of a minute.
@@ -497,7 +544,7 @@ static void many(int pictures, int hang_at)
         if (!rt_takes(&m, m_now(), 0, 0, said, sizeof said)) {
             counts[1]++;
             enter(); m_wait(chance(0, 1)); leave();
-            if (i % 2 == 0) { os_unfair_lock_lock(&m.lock); m.never = m.tries = 0; m.again = fmin(m.again, m_now()); os_unfair_lock_unlock(&m.lock); }      // 60 s are too long here
+            if (i % 2 == 0) { os_unfair_lock_lock(&m.lock); m.never = 0; m.rests = 0; m.again = fmin(m.again, m_now()); os_unfair_lock_unlock(&m.lock); }      // a break is too long here
             continue;
         }
         counts[0]++;
@@ -527,7 +574,7 @@ static void many(int pictures, int hang_at)
 }
 int main(int argc, char **argv)
 {
-    if (argc < 2) { one_by_one(); the_pace(); a_minute(); }
+    if (argc < 2) { one_by_one(); the_pace(); its_own_pace(); a_minute(); }
     many(10000, -1);
     for (int i = 0; i < 24; i++) many(20, i % 12);
     IS(counts[0] > 5000 && counts[1] > 20 && counts[2] > 20, "all kinds came: %d %d %d", counts[0], counts[1], counts[2]);

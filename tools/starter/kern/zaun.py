@@ -7,7 +7,7 @@ import os
 import subprocess as sp
 from pathlib import Path
 
-from . import controller, spiel
+from . import spiel, tasten
 from .kopie import SYSENV, muss
 from .umgebung import schattenliste
 
@@ -80,7 +80,7 @@ def bauen(run, lage, wahl):
     ordner, dateien = darf_lesen(lage, wahl)
     pfade_ok(lage, wahl)
     muss(all(sauber(p) for p in (w, pts, tmp, haus)), 'Unexpected path.')
-    lesen = ' '.join(['(subpath "%s")' % p for p in (w, *ordner)]+['(literal "%s")' % p for p in (*dateien, pts, run/controller.FUERS_SPIEL)])
+    lesen = ' '.join(['(subpath "%s")' % p for p in (w, *ordner)]+['(literal "%s")' % p for p in (*dateien, pts, run/tasten.FUERS_SPIEL)])
     regeln = run/'Spiel.sb'
     with regeln.open('x', encoding='utf-8') as aus:
         aus.write('''(version 1)

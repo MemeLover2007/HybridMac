@@ -31,7 +31,7 @@ extension Starter {
     /// Nothing runs and nothing is open. Not before the core has answered: the game may have been started in Terminal meanwhile.
     var free: Bool {
         core != nil && popup == nil && reading == 0 && !replying && !busy && !checking && status?.running == false && installer.page == .none && openLog == nil && importing == nil
-            && goingBack == nil && notice == nil && switchTo == nil && question == nil && !showingKeys
+            && goingBack == nil && notice == nil && switchTo == nil && question == nil && !showingKeys && changingKeys == nil
     }
 
     /// The one to show next, the first of the core. None while something runs or anything else is open. One that was answered stays away for an hour, whatever the

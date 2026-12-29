@@ -70,6 +70,18 @@ struct Status: Decodable, Sendable {
         let hints: [String]
         let groups: [Group]
         let note: String
+        /// The sheet "Change keys" (KeyBindings.swift). A core of an earlier version does not have it.
+        struct Change: Decodable, Sendable {
+            /// `stays`: this one never leaves its action.
+            struct Key: Decodable, Sendable, Hashable { let id, name, spoken: String; let stays: Bool }
+            struct Row: Decodable, Sendable, Identifiable { let id, text, short: String; let hold: Bool; let keys: [Key]; let changed: Bool }
+            struct Group: Decodable, Sendable, Identifiable { let id, title: String; let rows: [Row] }
+            let blocked, note, told: String         // why it is not possible here, when a change counts, and which other action has just lost a key
+            let own, most: Int
+            let refused: [String: String]           // keys that cannot do anything else, and why
+            let groups: [Group]
+        }
+        var change: Change?
     }
     struct Updates: Decodable, Sendable {
         let commit, date, base, version, previous: String

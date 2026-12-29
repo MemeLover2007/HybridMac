@@ -443,6 +443,13 @@ enum Units {
         let letters = Lettering.symbol(13), arrow = Lettering.symbol(11)
         let mark: CGFloat = 22, click: CGFloat = 28, room: CGFloat = 6
     }
+
+    /// The sheet that puts actions on other keys. Its keys are drawn like those above.
+    struct KeySheet {
+        let width: CGFloat = 892, around = EdgeInsets(top: 11, leading: 10, bottom: 9, trailing: 10), title: CGFloat = 4
+        let row: CGFloat = 30, above: CGFloat = 3, inside: CGFloat = 8, radius: CGFloat = 9, name: CGFloat = 126, next: CGFloat = 5
+        let cross: CGFloat = 16, crossSign = Lettering.symbol(8, .black), telling: CGFloat = 58
+    }
 }
 
 /// The look as it is in the window now.
@@ -451,7 +458,7 @@ enum Look {
     static let Step = Zoomed(Units.Step()), Tabs = Zoomed(Units.Tabs()), Pill = Zoomed(Units.Pill()), Tile = Zoomed(Units.Tile()), Switch = Zoomed(Units.Switch())
     static let Check = Zoomed(Units.Check()), Slider = Zoomed(Units.Slider()), Bar = Zoomed(Units.Bar()), Bullet = Zoomed(Units.Bullet()), Fold = Zoomed(Units.Fold())
     static let Field = Zoomed(Units.Field()), Sign = Zoomed(Units.Sign()), Sheet = Zoomed(Units.Sheet()), Save = Zoomed(Units.Save()), Result = Zoomed(Units.Result())
-    static let Road = Zoomed(Units.Road()), Page = Zoomed(Units.Page()), Setup = Zoomed(Units.Setup()), Guide = Zoomed(Units.Guide()), Keys = Zoomed(Units.Keys())
+    static let Road = Zoomed(Units.Road()), Page = Zoomed(Units.Page()), Setup = Zoomed(Units.Setup()), Guide = Zoomed(Units.Guide()), Keys = Zoomed(Units.Keys()), KeySheet = Zoomed(Units.KeySheet())
 
     static var side: CGFloat { Units.side.pt }
     static var gap: CGFloat { Units.gap.pt }

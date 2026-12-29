@@ -113,7 +113,11 @@ struct KeysPanel: View {
     var body: some View {
         let m = Look.Keys.self
         VStack(alignment: .leading, spacing: 0) {
-            Text(title).lettering(.heading).frame(height: Look.Card.title).accessibilityAddTraits(.isHeader)
+            HStack {
+                Text(title).lettering(.heading).frame(height: Look.Card.title).accessibilityAddTraits(.isHeader)
+                Spacer(minLength: 0)
+                if let change = keys.change { Button("Change keys…") { starter.changeKeys() }.disabled(!change.blocked.isEmpty).help(change.blocked).accessibilityHint(change.blocked) }
+            }
             VStack(alignment: .leading, spacing: m.below) {
                 ForEach(keys.hints, id: \.self) { Text(Self.marked($0)).fixedSize(horizontal: false, vertical: true) }
             }
@@ -164,9 +168,9 @@ struct KeysPanel: View {
                         Text(group.title).lettering(.marker).frame(height: m.title).padding(.bottom, m.below - m.rows).accessibilityAddTraits(.isHeader)
                         ForEach(group.rows) { row in
                             HStack(spacing: m.text) {
-                                HStack(spacing: m.next) {
-                                    ForEach(row.keys, id: \.self) { Key(name: $0) }
-                                    if row.hold { Text("hold").foregroundStyle(.textSoft).padding(.leading, m.next) }
+                                Flow(gap: m.next, lines: m.next) {
+                                    ForEach(Array(row.keys.enumerated()), id: \.offset) { Key(name: $0.element) }
+                                    if row.hold { Text("hold").foregroundStyle(.textSoft).padding(.leading, m.next).frame(height: m.height) }
                                 }
                                 .frame(width: keys, alignment: .leading)
                                 Text(row.text).fixedSize(horizontal: false, vertical: true)
@@ -182,20 +186,38 @@ struct KeysPanel: View {
     }
 }
 
-/// A key as it looks on a keyboard. It is no button, so it does not react to anything.
-private struct Key: View {
+/// A key as it looks on a keyboard. It is no button, so it does not react to anything. In the sheet that changes them it is one (KeyBindings.swift).
+struct Key: View {
+    static let none = "no key"              // what the core says where an action has lost its last one
     let name: String
 
     var body: some View {
-        let m = Look.Keys.self
-        Group {
-            if name == "↑" { Image(systemName: "arrow.up").lettering(m.arrow) } else { Text(name).lettering(m.letters).fixedSize() }
+        let none = name == Self.none
+        Name(name: name).modifier(Shape(paint: none ? .danger : .card, edge: none ? .danger : .field)).foregroundStyle(none ? .onDanger : .text)
+    }
+
+    /// What stands on it
+    struct Name: View {
+        private static let arrows = ["↑": "arrow.up", "↓": "arrow.down", "←": "arrow.left", "→": "arrow.right"]
+        let name: String
+
+        var body: some View {
+            if let arrow = Self.arrows[name] { Image(systemName: arrow).lettering(Look.Keys.arrow) } else {
+                Text(name).lettering(Look.Keys.letters).fixedSize().padding(.horizontal, name.count == 1 ? 0 : Look.Keys.side)
+            }
         }
-        .padding(.horizontal, name.count == 1 ? 0 : m.side).frame(minWidth: m.letter)
-        .padding(.bottom, m.depth).frame(height: m.height)
-        .background {
-            Look.corner(m.radius).fill(.field)
-            Look.corner(m.radius - Look.line).fill(.card).padding(Look.line).padding(.bottom, m.depth)
+    }
+
+    struct Shape: ViewModifier {
+        let paint, edge: Paint
+
+        func body(content: Content) -> some View {
+            let m = Look.Keys.self
+            content.frame(minWidth: m.letter).padding(.bottom, m.depth).frame(height: m.height)
+                .background {
+                    Look.corner(m.radius).fill(edge)
+                    Look.corner(m.radius - Look.line).fill(paint).padding(Look.line).padding(.bottom, m.depth)
+                }
         }
     }
 }

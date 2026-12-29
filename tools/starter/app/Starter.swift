@@ -36,6 +36,7 @@ final class Starter {
     var switchTo: Message? { didSet { shut(oldValue, switchTo) } }          // a built version that waits for a yes
     var question: Message? { didSet { shut(oldValue, question) } }          // waits for a yes, mostly about a download
     var showingKeys = false                         // the popover beside the controller is open
+    var changingKeys: KeyEditor? { didSet { shut(oldValue, changingKeys) } }        // the sheet "Change keys" is open (KeyBindings.swift)
     var popup: Status.Popup? { didSet { shut(oldValue, popup) } }           // the one that is open. Everything about them is in Popups.swift
     var replying = false                            // the core has not taken in the answer to one yet
     private(set) var reading = 0                    // so many answers of the core are on their way: whether the game runs is not known until then
@@ -183,6 +184,7 @@ final class Starter {
 
     func load(_ more: [String] = []) async {
         guard let core else { return }
+        Letters.look()
         screens = core.screens()
         reading += 1
         defer { reading -= 1 }

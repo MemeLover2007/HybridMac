@@ -78,6 +78,7 @@ struct MainWindow: View {
         .modifier(Asking(question: starter.question, answer: starter.answer))
         .sheet(item: $starter.importing) { ImportSheet(model: $0) }
         .sheet(item: $starter.goingBack) { BackSheet(choice: $0) }
+        .modifier(OpenKeys())
         .modifier(OpenPopup())
     }
 }

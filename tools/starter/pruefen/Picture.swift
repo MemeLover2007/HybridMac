@@ -11,6 +11,7 @@
 // In a dark picture the guide's list on the left comes out black. Only here: macOS colours a sidebar on the screen, after it was drawn.
 // The scene import=FOUND.json draws the sheet "Import a save" with what `starter.py saves list --json` has said, and
 // back=VERSIONS.json the sheet "Go back to previous version" with what `update.py --json versions` has said.
+// The scene change draws the sheet "Change keys" over the window, change=ACTION/SLOT with the keyboard on that key, and change=ACTION/SLOT/wait while that key is being chosen.
 // The scene popup=ID draws one of the "popups" in STATUS.json or SHADERS.json over the window, about where macOS puts it.
 import SwiftUI
 
@@ -86,6 +87,17 @@ struct Picture {
                 GeometryReader { window in
                     let popup = [status!.popups, shaders?.popups].compactMap(\.?.list).joined().first { $0.id == scene.dropFirst(6) }!
                     Group { if let shapes = popup.shapes { ShapeSheet(popup: popup, shapes: shapes) } else { PopupSheet(popup: popup, room: window.size.height) } }
+                        .clipShape(.rect(cornerRadius: 16)).shadow(radius: 24).frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+                .background(.black.opacity(0.25)).ignoresSafeArea()
+            })
+        case _ where scene.hasPrefix("change"):
+            AnyView(MainWindow().overlay {
+                GeometryReader { window in
+                    let words = scene.split(separator: "=").dropFirst().first?.split(separator: "/") ?? [], place = words.isEmpty ? nil : KeyEditor.Place(action: String(words[0]), slot: Int(words[1])!)
+                    let waits = words.count > 2, told = status!.keys!.change!.told
+                    let editor = KeyEditor(starter, waiting: waits ? place : nil, at: waits ? nil : place, said: told.isEmpty ? .nothing : .lost(told))
+                    KeySheet(editor: editor, room: window.size.height).onAppear { if waits { editor.choose(place!) } }
                         .clipShape(.rect(cornerRadius: 16)).shadow(radius: 24).frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
                 .background(.black.opacity(0.25)).ignoresSafeArea()

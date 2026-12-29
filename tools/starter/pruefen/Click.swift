@@ -21,7 +21,7 @@ extension Status {
              updates: Updates? = nil) -> Status {
         Status(mac: mac ?? self.mac, setup: setup ?? self.setup, profile: profile, recommended: recommended, recommendation: recommendation, profiles: profiles, game: game, choice: choice ?? self.choice,
                notes: notes, options: options ?? self.options, size: size, saves: saves ?? self.saves, guard: self.guard, start: start ?? self.start, benchmark: benchmark, blocked: blocked ?? self.blocked,
-               running: running, logs: logs, keys: keys, updates: updates ?? self.updates)
+               running: running, logs: logs, keys: keys, updates: updates ?? self.updates, controller: controller)
     }
 }
 
@@ -65,7 +65,7 @@ struct Lines {
     }
 
     static func pages(_ starter: Starter) -> [Lines] {
-        [Lines(GamePage(), starter), Lines(PicturePage(), starter), Lines(ShadersPage(), starter), Lines(PerformancePage(), starter), Lines(MacPage(), starter),
+        [Lines(GamePage(), starter), Lines(ControlsPage(), starter), Lines(PicturePage(), starter), Lines(ShadersPage(), starter), Lines(PerformancePage(), starter), Lines(MacPage(), starter),
          Lines(EffectsPanel(options: starter.effects), starter)]
     }
 
@@ -530,7 +530,7 @@ struct Click {
         // By now every menu of the window has something in it. The one for the scene is in the sheet of a log
         let pages = Lines.pages(starter) + [Lines(BenchmarkPart(log: noted!.long), starter)], wrongs = faults(starter.status!, pages)
         let ticked = Set(pages.flatMap(\.menus).joined().filter { $0.state == .on }.map(\.title))
-        check("the menus tick what is chosen \(ticked.sorted())", ticked == Set(["Standard", "Keyboard and mouse", "Full screen, Game Mode", "1280 × 720", "Off", "Automatic", "Automatic, 16×", "Choose where you played"]))
+        check("the menus tick what is chosen \(ticked.sorted())", ticked == Set(["Standard", "Keyboard and mouse", "Default", "Full screen, Game Mode", "1280 × 720", "Off", "Automatic", "Automatic, 16×", "Choose where you played"]))
         check("only once, and nothing else is wrong \(wrongs)", wrongs.isEmpty && Set(pages.flatMap(\.texts)).isSuperset(of: ["Go back…", "To your original save", "Delete logs…", "Share result…", "Copy text"]))
         (starter.openLog, starter.notice) = (nil, nil)
 

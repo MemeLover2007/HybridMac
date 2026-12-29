@@ -122,10 +122,10 @@ extension Click {
 
         // The other settings: at once on the page, and a moment later in the core
         controls.set("vibration", "35", on: .dualsense)
-        controls.set("dead.left", "12", on: .dualsense)
+        controls.set("dead.left", "0.20", on: .dualsense)
         controls.set(light: "#2F6BFF", on: .dualsense)
-        check("the page does not wait for the core", controls.number("vibration", 100, on: .dualsense) == 35 && controls.deadZone(.dualsense) == 12 && controls.light(.dualsense) == "#2F6BFF")
-        await wait("then the core has it") { controls.waiting.isEmpty && controls.settings(.dualsense)?.vibration == 35 && controls.settings(.dualsense)?.dead.left == 12 && controls.settings(.dualsense)?.light == "#2F6BFF" }
+        check("the page does not wait for the core", controls.number("vibration", 100, on: .dualsense) == 35 && controls.deadZone(.dualsense) == 0.2 && controls.light(.dualsense) == "#2F6BFF")
+        await wait("then the core has it") { controls.waiting.isEmpty && controls.settings(.dualsense)?.vibration == 35 && controls.settings(.dualsense)?.dead.left == 0.2 && controls.settings(.dualsense)?.light == "#2F6BFF" }
         controls.set(light: "off", on: .dualsense)
         await wait("the light is off") { controls.waiting.isEmpty && controls.settings(.dualsense)?.light == "off" }
         controls.lightBack(on: .dualsense)
@@ -157,7 +157,7 @@ extension Click {
         // Keyboard and mouse
         controls.picked = .keys
         let editor = controls.keys
-        func does(_ key: String) -> [String] { editor.rows.filter { $0.keys.contains { $0.id == key } }.map(\.id) }
+        func does(_ key: String) -> [String] { editor.rows.filter { $0.id.hasPrefix("foot.") && $0.keys.contains { $0.id == key } }.map(\.id) }
         check("the keys on foot", controls.shown == .keys && does("R") == ["foot.hit"] && does("Q").contains("foot.cover"))
         editor.give("R", to: "foot.cover")
         await wait("the key does something else, and the two have swapped") { !editor.working && does("R") == ["foot.cover"] && does("Q").contains("foot.hit") }

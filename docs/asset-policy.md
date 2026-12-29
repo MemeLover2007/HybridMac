@@ -33,7 +33,7 @@ outside the repository. So does everything the shader workshop makes.
 ## The save of the benchmark
 
 `tools/starter/benchmark/save.zip` is the one file here that is not text. It is a
-save that was made by playing, right next to a mission. The benchmark plays on a
+save that was made by playing, near a mission. The benchmark plays on a
 copy of it, so that every Mac measures the same place. It is no file of the
 title, and the licence of this project does not speak for it. Both checks let it
 pass at this place and with this content only, and there is no second one.

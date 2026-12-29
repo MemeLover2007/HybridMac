@@ -678,7 +678,7 @@ see whether it matters.
 | `atomic64` | `WINMAC_HAIR_ATOMIC64=1` | **M2 only.** Hair, leaves and fences are drawn with an instruction of the chip instead of one layer after the other (next heading) | M3 and newer do that anyway, and an M1 cannot. macOS 27.2 allows it on an M2 (read in it), but nobody has tried it there. If the version you have does not allow it on an M2, the answer says so. Click "Make native" once: until then the game makes these shaders while you play | Not measured, and not on an M5: we have no M2 |
 | `layers` | `WINMAC_METAL_ATOMIC_LAYERS=0` | **M1 to M4 only, and not against dropouts.** Textures of many layers, for fog and light in the air, are made as before version 2026-12-28-3 (section 6) | If you see long black rectangles in the sky. We do not know whether they come from this. Parts of the fog and of that light may be missing with it | Nothing, an M5 does not need them |
 | `soft` | `WINMAC_SECOND_LODBIAS=0`, `WINMAC_ANISOTROPY=0` | **Not against dropouts.** Textures are softer than the title wants them, and what is seen at a low angle blurs sooner in the distance, as up to version 2026-12-28-5 (section 6) | If fine patterns, such as grilles, cloth or grooves in a road, flicker on your Mac since that version. Tell us if this is calmer | Not measured. Finer levels take longer to read, so it can only save time |
-| `checks` | `WINMAC_METAL_BOUNDS=1` | **M5 and later only, and not against dropouts.** Every shader looks whether it reads past the end of its data, and gets 0 there as on the console. M1 to M4 do that anyway. A shader that looks reads numbers one by one, so this does what `single-reads` does, too | If a dark room suddenly turns bright red on your Mac, or any other colour (see below) | Not measured. An estimate: 1 to 3 ms a frame |
+| `checks` | `WINMAC_METAL_BOUNDS=1` | **M5 and later only, and not against dropouts.** Every shader looks whether it reads past the end of its data, and gets 0 there as on the console. M1 to M4 do that anyway. A shader that looks reads numbers one by one, so this does what `single-reads` does, too | If a dark room suddenly turns bright red on your Mac, or any other colour (see below) | About 3 ms a frame (62 without, 64.7 with), measured on an M5 with 16 GB at 960x544 with ray tracing. Not measured on other Macs |
 | `single-reads` | `WINMAC_M5_WIDE_WINDOW=0`, `WINMAC_M5_ADDR_WIDE_V2=0`, `WINMAC_M5_RAW_COALESCE_V2=0`, `WINMAC_M5_GATHER_OPT=6` | **M5 and later only, and not against dropouts.** Shaders read numbers one by one that they otherwise read up to four at a time, but nothing looks for the end of the data | To tell the two reasons apart (see below) | Not measured. It saves nothing |
 
 **What `as-before` takes back:** `WINMAC_DRAIN_BEFORE` gets `:cut`, `WINMAC_METAL_DIRECT_INDIRECT_COMPUTE=1`, `WINMAC_METAL4_TBDR_OVERLAP=1`, `WINMAC_M4_SHADOW_OVERLAP=2`, `WINMAC_METALFX_EXPOSURE=1`,
@@ -705,12 +705,12 @@ the benchmark show what it costs, and say nothing about dropouts.
 
 **When a dark room suddenly turns bright red (M5 and later).** The light of a room is kept in tables from one frame to the next. One wrong number in there can spread over the room and stay until the picture
 cuts. On an M5 the shaders differ from those of an M1 to M4 in two ways: they do not look whether they read past the end of their data, and they read several numbers at a time. Nobody knows yet
-which of the two it is, or whether it is one of them at all. We have never seen it on our own M5 Pro, so your Mac can find out what ours cannot:
+which of the two it is, or whether it is one of them at all. I have never seen it on my own M5 Pro, so your Mac can find out what mine cannot:
 
 1. `./Start.command trial checks`, click "Make native", and play where it happened, for as long as it took before.
 2. Is it gone? Then `./Start.command trial single-reads`, "Make native" once more, and the same place again. If it is back, the missing look for the end was the reason. If it stays away, it was reading
    several numbers at a time.
-3. Is it still there with `checks`? Then it is neither, and that helps us just as much. Send us the log either way.
+3. Is it still there with `checks`? Then it is neither, and that helps me just as much. Send me the log either way.
 
 ### Hair, leaves and fences (`WINMAC_HAIR_ATOMIC64`, `WINMAC_HAIR_ORDER`)
 

@@ -429,6 +429,9 @@ network nothing happens, and beside a running game it does not look. To switch t
 shaders have to be prepared again, the window says so, and also if it is only a small part of them. If you press **Stop** near the end, the
 window says that the update is not finished; **Update** finishes it then, without loading anything again.
 
+Afterwards HybridMac closes and opens again by itself, because an update often brings a new window too. It waits until nothing runs and no question is open, and
+the new window says what has changed.
+
 Some updates need shaders your Mac does not have yet, or new ones in place of old ones that can do harm. After an update of macOS, too, your Mac has to
 prepare them again. Then the game waits: the big button is **Make native** instead of **Start game** until they are ready. Above the cards the window says
 why and how long it takes, and right after the update a window tells you once. Only what is new is made, the rest stays. You can click **Pause** and go on
@@ -457,7 +460,7 @@ Sometimes a new version can also make some of the shaders you have faster. Then 
 
 **Go back to previous version…** on the tab **This Mac** shows the last five versions before yours, each with its day and with what was new in it. The one
 you choose comes back as it was then: the program, the files of HybridMac and its window. Your settings, saves, shaders and your private folder stay. If the
-shaders have to be prepared again, the window says so before you click. Quit and reopen HybridMac afterwards.
+shaders have to be prepared again, the window says so before you click. HybridMac then closes and opens again by itself, with the window of that version.
 
 A version that is "On this Mac" needs no network. One that is not there any more is built again first, as with an update, and the version you have stays in
 use until that is done and tested. After an update HybridMac keeps the last five versions and deletes older ones; each takes about 200 MB.

@@ -195,6 +195,7 @@ a running game, removed afterwards), `Gelernt.noindex/` (shaders the game built 
 | `app/Look.swift`, `app/Seaside.swift` | how the window looks: every colour, font and measure, how large all of it is in a window of any size, and the drawn place at the top |
 | `app/Panels.swift`, `app/Controls.swift` | the parts all pages are made of, from the card to the switch |
 | `app/Popups.swift` | what opens by itself: new shaders this version needs, a new setting for this chip, or an update. The core says which one, the window only when |
+| `app/Renewal.swift` | the same from the side of the window: after an update or **Go back** it opens the other one and quits by itself |
 | `../update/` | updates of this repo; in Terminal it can also set up the original WinMac next to it (`update.py original install`) |
 
 ## Tests

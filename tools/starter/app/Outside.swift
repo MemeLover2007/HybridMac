@@ -12,6 +12,7 @@ struct Outside: Sendable {
     struct Answer: Sendable { let code: Int32; let text: String }
 
     var home = URL(filePath: NSHomeDirectory())
+    var applications = URL(filePath: "/Applications")
     var programs: URL?                                      // tests: a folder with stand-ins. Then nothing real is ever started
     var brew = URL(filePath: "/opt/homebrew/bin/brew")
     var rosetta = URL(filePath: "/Library/Apple/usr/libexec/oah/libRosettaRuntime")

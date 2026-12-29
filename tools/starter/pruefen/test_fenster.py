@@ -102,6 +102,8 @@ elif was == ['versions']:
     sagen('done', '', now='28 Dec 2026 · version 4', chosen='2026-12-28-2', missing='', versions=[
         dict(id='2026-12-28-3', title='28 Dec 2026 · version 3', text='The third.', cost='On this Mac', note='All stays.', shaders_again=False),
         dict(id='2026-12-28-2', title='28 Dec 2026 · version 2', text='The second.', cost='Built first, about 2 min', note='This Mac builds it first.', shaders_again=False)])
+elif was == ['back', '2026-12-28-1']:
+    sagen('done', 'You are back on version 1.', id='abc123')
 elif was[0] == 'back':
     sagen('progress', 'Back to '+was[1], fertig=1, gesamt=2)
     try:
@@ -242,6 +244,12 @@ class ErstNative(Klicks):
     """Fuer sich, damit der lange Durchgang nicht noch laenger wird: Beide koennen gleichzeitig laufen"""
     def test_das_spiel_wartet_auf_make_native(self):
         self.klicken('native')
+
+
+class Neustart(Klicks):
+    """Auch fuer sich"""
+    def test_nach_einem_update_macht_es_dem_neuen_platz(self):
+        self.klicken('renewal')
 
 
 if __name__ == '__main__':

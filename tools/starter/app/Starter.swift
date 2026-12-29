@@ -33,6 +33,10 @@ final class Starter {
     var popup: Status.Popup?                        // the one that is open. Everything about them is in Popups.swift
     var replying = false                            // the core has not taken in the answer to one yet
     private(set) var reading = 0                    // so many answers of the core are on their way: whether the game runs is not known until then
+    private(set) var newer: NewWindow?              // lies where this app was started. This one makes room for it (Renewal.swift)
+    var renewed = false                             // tried once, whatever came of it
+    var leaving = false                             // the other one is just opening, and this one quits: nobody starts anything here now
+    @ObservationIgnored var own = NewWindow.Own()
     @ObservationIgnored var answered: [String: Date] = [:]
     @ObservationIgnored private var waiting: Notice?        // what went wrong just now, as long as nobody knows whether there is a log
     @ObservationIgnored private var said: Notice.ID?
@@ -51,7 +55,7 @@ final class Starter {
         (self.status, self.shaders, self.work, self.messages, self.progress, self.update) = (status, shaders, work, messages, progress, update)
     }
 
-    var busy: Bool { work != .none }
+    var busy: Bool { work != .none || leaving }
 
     /// How much of the running work is done, nil as long as it does not say so
     var share: Double? {
@@ -169,6 +173,7 @@ final class Starter {
         } catch {
             show("HybridMac cannot read its settings", error)
         }
+        newer = NewWindow.find(instead: own, of: core, installer.outside)
     }
 
     func loadShaders() async {
@@ -393,12 +398,15 @@ final class Starter {
         }
     }
 
+    /// The window of that time says nothing about it, so this one does, before it makes room.
     func goBack(to version: String) {
         goingBack = nil
-        change(["--json", "back", version])
+        change(["--json", "back", version]) { [self] in
+            if newer != nil, justUpdated, let text = update?.text { notice = Notice(title: "You are back", text: text) }
+        }
     }
 
-    private func change(_ words: [String]) {
+    private func change(_ words: [String], then: @escaping () -> Void = {}) {
         Task {
             await perform(.updating, .update, words) { [self] message in
                 switch message.art {
@@ -408,6 +416,7 @@ final class Starter {
                 default: break
                 }
             }
+            then()
         }
     }
 

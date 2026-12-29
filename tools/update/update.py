@@ -39,7 +39,7 @@ from pathlib import Path
 HIER = Path(__file__).resolve().parent
 REPO = HIER.parents[1]
 sys.path.insert(0, str(REPO/'tools/starter'))
-from kern import lauf, original, umstieg, wache, werkstatt    # noqa: E402
+from kern import lauf, original, quelle, umstieg, wache, wechsel, werkstatt    # noqa: E402
 from kern.kopie import muss                                    # noqa: E402
 from kern.orte import ORDNER, SCHUTZ, Orte, bauart, kennt      # noqa: E402
 
@@ -642,13 +642,18 @@ def einbauen(orte, ja=False, repo=REPO):
         return vollenden(orte, repo, kennung, ja)
 
 
+def neu_oeffnen(anders):
+    """Wie das neue Fenster aufgeht, fuer das Ende einer Meldung. `anders`: Es ist nicht mehr dasselbe"""
+    return '' if not anders else ' The window that belongs to it opens by itself.' if os.environ.get(wechsel.KENNT_ES) else ' If HybridMac is open, quit it with ⌘Q, then open it again.'
+
+
 def vollenden(orte, repo, kennung, ja=False):
     """Das Ende eines Updates: Fassung und Quelltext sind da, es fehlen das Fenster und das Umschalten. Jeder Schritt darf schon getan sein (siehe halb)"""
     fenster = ''
     if (repo/'tools/starter/app/applications.sh').is_file():
         melden('progress', 'Building the new window …')
         code, letzte = hinstellen(orte, repo)
-        fenster = ' Please quit and reopen HybridMac.' if code == 0 else ' The window could not be rebuilt, the old one keeps working.'
+        fenster = neu_oeffnen(quelle.vom_fenster(os.environ, repo/'tools/starter/app') != 'same') if code == 0 else ' The window could not be rebuilt, the old one keeps working.'
         if code or letzte[:-1]:
             melden('note', ' '.join(letzte[:-1]) if code == 0 else fenster.strip()[:-1]+': '+(letzte[-1] if letzte else ''))
     code = umschalten(orte, kennung, ja, repo, fenster)
@@ -920,7 +925,8 @@ def bereitlegen(orte, repo, ort, ziel):
     if probe.is_file():         # Kommt sie mit dem zurecht, was die neuere in den Zustandsordner geschrieben hat?
         code, letzte = rufen([sys.executable, '-I', '-B', '-S', str(probe), '--pfade', str(orte.ordner/'pfade.json'), 'state', '--json'], ort=ort, zeit=120)
         muss(code == 0, wer[0].upper()+wer[1:]+' does not start on this Mac. Nothing was changed. It says: '+fremd(''.join(letzte[-1:]), 600))
-    if git('diff', '--name-only', 'HEAD', ziel['commit'], '--', 'tools/starter/app', ort=repo):
+    anders = bool(git('diff', '--name-only', 'HEAD', ziel['commit'], '--', 'tools/starter/app', ort=repo))
+    if anders:
         melden('progress', 'Building its window …')
         app = ablage/'HybridMac.app'
         for befehl in (['/bin/zsh', str(ort/'tools/starter/app/build.sh'), str(ablage)],      # danach nennt es noch den Ordner, aus dem es kam
@@ -944,8 +950,8 @@ def bereitlegen(orte, repo, ort, ziel):
         raise ValueError('The disk with the folder of HybridMac cannot do this (%s). Nothing was changed.' % err.strerror) from err
     satz, alle = alter_satz(orte, repo, ziel['commit'], genau=True), [x['id'] for x in fassungen(orte)]
     neu = shader_neu(orte, repo, ziel, satz)
-    fertig = dict(id=ziel['id'], shaders_again=neu, text='You are back on %s. Please quit and reopen HybridMac to get its window too. "Check for updates" gets you the '
-                  'newest version again.%s' % (heisst(ziel), ' Please click "Make native" once: the shaders have to be prepared again.' if neu else ''))
+    fertig = dict(id=ziel['id'], shaders_again=neu, text='You are back on %s.%s "Check for updates" gets you the newest version again.%s' % (
+                  heisst(ziel), neu_oeffnen(anders), ' Please click "Make native" once: the shaders have to be prepared again.' if neu else ''))
     # Bis zum naechsten Update steht da schon das verlassene bereit. Sucht die Version davor schon selbst danach, kennt aber `left` nicht, boete sie es gleich wieder
     # an. "Later" kennt sie: Dann schweigt sie davon einen Tag. Gibt es schon ein neueres, gilt das nicht. Wer noch weiter zurueckgeht, hat die neueste davon verlassen
     links = verlassen(orte)

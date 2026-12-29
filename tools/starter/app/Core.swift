@@ -95,8 +95,9 @@ struct Core: Sendable {
 
     private func process(_ script: Script, _ words: [String], _ more: [String: String] = [:]) -> Process {
         let p = Process()
-        // Where a popup can lead to that the first window did not know (kern/popups.py), and which source this window is from (kern/quelle.py)
-        let buttons = ["WINMAC_HYBRID_BUTTONS": "amd", "WINMAC_HYBRID_WINDOW": Core.source]
+        // Where a popup can lead to that the first window did not know (kern/popups.py), which source this window is from (kern/quelle.py), and that it
+        // makes room for a newer one by itself (kern/wechsel.py)
+        let buttons = ["WINMAC_HYBRID_BUTTONS": "amd", "WINMAC_HYBRID_WINDOW": Core.source, "WINMAC_HYBRID_RENEWS": "1"]
         p.environment = ProcessInfo.processInfo.environment.merging(buttons) { $1 }.merging(more) { $1 }
         p.executableURL = URL(filePath: "/usr/bin/python3")
         p.arguments = ["-I", "-B", "-S", "-u", repo.appending(path: script.rawValue).path] + (paths.map { ["--pfade", $0] } ?? []) + words
@@ -121,7 +122,7 @@ struct Core: Sendable {
                     }
                     if let answer = try? JSONDecoder().decode(Answer.self, from: line) { return answer }
                     throw Trouble(text: line.first == UInt8(ascii: "{") || line.first == UInt8(ascii: "[") ?
-                        "This window is older than its files. Please quit HybridMac and open Start.command in \(repo.path) once." :
+                        "This window is older than its files. Quit HybridMac with ⌘Q, then open it again. If this comes back, open Start.command in \(repo.path) once." :
                         "The files in \(repo.path) do not answer. If macOS asked for access to this folder, allow it in System Settings, "
                         + "Privacy & Security, Files & Folders.\n\n\(String(decoding: line.prefix(300), as: UTF8.self))")
                 })

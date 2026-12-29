@@ -26,22 +26,27 @@ extension Status {
 }
 
 extension Starter {
-    /// The one to show next, the first of the core. None while something runs or anything else is open, and none before the core has answered: the
-    /// game may have been started in Terminal meanwhile. One that was answered stays away for an hour, whatever the core says: if it could not write
-    /// the answer down, nobody is asked again and again. Before all others comes the one about new shaders. It comes with what the core says about those, once, and not
-    /// before the window of an update was opened anew.
-    var due: Status.Popup? {
-        guard core != nil, popup == nil, reading == 0, !replying, !busy, !checking, status?.running == false, installer.page == .none, openLog == nil, importing == nil, goingBack == nil,
-              notice == nil, switchTo == nil, question == nil, !showingKeys else { return nil }
-        if mustPrepare, !justUpdated, let first = shaders?.popups?.list.first(where: { !$0.buttons.isEmpty && answered[$0.id] == nil }) { return first }
-        return status?.popups?.list.first { !$0.buttons.isEmpty && (answered[$0.id].map { Date.now.timeIntervalSince($0) > 3600 } ?? true) }
+    /// Nothing runs and nothing is open. Not before the core has answered: the game may have been started in Terminal meanwhile.
+    var free: Bool {
+        core != nil && popup == nil && reading == 0 && !replying && !busy && !checking && status?.running == false && installer.page == .none && openLog == nil && importing == nil
+            && goingBack == nil && notice == nil && switchTo == nil && question == nil && !showingKeys
     }
 
-    /// Opens it, if really nothing lies over the window: no sheet or question of a single card, no menu and no file dialog.
+    /// The one to show next, the first of the core. None while something runs or anything else is open. One that was answered stays away for an hour, whatever the
+    /// core says: if it could not write the answer down, nobody is asked again and again. Before all others comes the one about new shaders. It comes with what the core
+    /// says about those, once, and not before the window of an update was opened anew. Only why that happened comes earlier still.
+    var due: Status.Popup? {
+        guard free, newer == nil else { return nil }
+        let next = status?.popups?.list.first { !$0.buttons.isEmpty && (answered[$0.id].map { Date.now.timeIntervalSince($0) > 3600 } ?? true) }
+        if next?.id != "updated", mustPrepare, !justUpdated, let first = shaders?.popups?.list.first(where: { !$0.buttons.isEmpty && answered[$0.id] == nil }) { return first }
+        return next
+    }
+
+    /// Opens it, if really nothing lies over the window: no sheet or question of a single card, no menu and no file dialog. Then is also the moment for a new window.
     func showPopup() {
         let app = NSApplication.shared, mode = RunLoop.main.currentMode
-        guard let due, mode != .eventTracking, mode != .modalPanel, app.modalWindow == nil, app.windows.allSatisfy({ $0.attachedSheet == nil }) else { return }
-        popup = due
+        guard mode != .eventTracking, mode != .modalPanel, app.modalWindow == nil, app.windows.allSatisfy({ $0.attachedSheet == nil }) else { return }
+        if renews { renew() } else if let due { popup = due }
     }
 
     /// The window goes at once where the answer can be seen. The core writes it down and does what the button says.
@@ -77,7 +82,7 @@ struct OpenPopup: ViewModifier {
     @Held private var room = CGFloat.infinity
 
     func body(content: Content) -> some View {
-        let next = front && !popover ? starter.due?.id : nil
+        let next = !front || popover ? nil : starter.renews ? "new window" : starter.due?.id
         content
             .background(InFront { (front, popover) = ($0, popover && $0) })
             .onReceive(NotificationCenter.default.publisher(for: NSPopover.willShowNotification)) { _ in popover = true }

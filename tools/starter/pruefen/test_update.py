@@ -857,18 +857,32 @@ class LetzteMeldung(MitZweiUpdates):
         """Das Fenster zeigt nur die letzte Meldung, der Rest steht hinter "Show all". Also gehoert der Neustart des Fensters dort hinein, auch nach dem Ja zu neuen Shadern"""
         self.neue_version(2)
         self.assertEqual(update.einbauen(self.orte, repo=self.repo), 0, self.sagt)
-        self.assertRegex(self.sagt[-1]['text'], r'^Version \w+ is in use now\. Please quit and reopen HybridMac\.$')
+        self.assertRegex(self.sagt[-1]['text'], r'^Version \w+ is in use now\. If HybridMac is open, quit it with ⌘Q, then open it again\.$')
         self.neue_version(3, baustoff='gut key2')
         self.assertEqual(update.einbauen(self.orte, repo=self.repo), 4, self.sagt)
         for zeichen in (signal.SIGTERM, signal.SIGHUP):                     # main stellt sie um
             self.addCleanup(signal.signal, zeichen, signal.getsignal(zeichen))
         with mock.patch.object(update, 'REPO', self.repo), mock.patch.object(update, 'ALS_JSON', False):
             self.assertEqual(update.main(['--pfade', str(self.w/'heim/pfade.json'), '--json', 'switch', self.sagt[-1]['id'], '--yes']), 0, self.sagt)
-        self.assertRegex(self.sagt[-1]['text'], r'^Version \w+ is in use now\. Please quit and reopen HybridMac\. Please prepare the shaders again\.$')
+        self.assertRegex(self.sagt[-1]['text'], r'^Version \w+ is in use now\. If HybridMac is open, quit it with ⌘Q, then open it again\. Please prepare the shaders again\.$')
         self.neue_version(4, baustoff='gut key2', **{'tools/starter/app/build.sh': '#!/bin/zsh\nprint kaputt >&2\nexit 1\n'})
         self.assertEqual(update.einbauen(self.orte, repo=self.repo), 0, self.sagt)
         self.assertRegex(self.sagt[-1]['text'], r'^Version \w+ is in use now\. The window could not be rebuilt, the old one keeps working\.$')
         self.assertRegex(self.sagt[-2]['text'], r'^The window could not be rebuilt, the old one keeps working: .')
+
+    def test_was_mit_dem_fenster_geschieht(self):
+        """Eines, das sich selbst neu startet, sagt nicht, dass es jemand tun soll. Hat sich am Fenster nichts geaendert, sagt es gar nichts dazu"""
+        app, satz = self.repo/'tools/starter/app', r'^Version \w+ is in use now\.'
+        for n, umgebung, soll in ((2, dict(WINMAC_HYBRID_WINDOW='a'*12, WINMAC_HYBRID_RENEWS='1'), r' The window that belongs to it opens by itself\.$'),
+                                  (3, dict(WINMAC_HYBRID_WINDOW=update.quelle.quelle(app), WINMAC_HYBRID_RENEWS='1'), '$'),
+                                  (4, dict(WINMAC_HYBRID_BUTTONS='amd'), r' If HybridMac is open, quit it with ⌘Q, then open it again\.$')):
+            self.neue_version(n)
+            with mock.patch.dict(os.environ, umgebung):
+                self.assertEqual(update.einbauen(self.orte, repo=self.repo), 0, self.sagt)
+            self.assertRegex(self.sagt[-1]['text'], satz+soll)
+        with mock.patch.dict(os.environ, WINMAC_HYBRID_RENEWS='1'):
+            self.assertEqual(update.zurueck(self.orte, self.repo), 0, self.sagt)
+        self.assertRegex(self.sagt[-1]['text'], r'^You are back on .*\. The window that belongs to it opens by itself\. "Check for updates"')
 
     def test_erst_make_native(self):
         """Startet das Spiel danach erst nach "Make native", nennt sie den Knopf, auch nach dem Ja zu neuen Shadern. Gefragt wird die Werkstatt, wenn alles andere schon das
@@ -882,7 +896,7 @@ class LetzteMeldung(MitZweiUpdates):
             for n, muss, bau, soll in ((2, True, 'gut key1', zuerst), (3, False, 'gut key1', '$'), (4, True, 'gut key2', zuerst), (5, False, 'gut key3', r' Please prepare the shaders again\.$')):
                 self.neue_version(n, baustoff=bau)
                 self.assertEqual(update.einbauen(self.orte, True, self.repo), 0, self.sagt)
-                self.assertRegex(self.sagt[-1]['text'], r'^Version \w+ is in use now\. Please quit and reopen HybridMac\.'+soll)
+                self.assertRegex(self.sagt[-1]['text'], r'^Version \w+ is in use now\. If HybridMac is open, quit it with ⌘Q, then open it again\.'+soll)
                 self.assertEqual(gefragt.pop(), git(self.repo, 'rev-parse', '--short=12', 'HEAD'))
 
     def test_auch_wenn_es_im_terminal_fragt(self):
@@ -893,7 +907,7 @@ class LetzteMeldung(MitZweiUpdates):
         with mock.patch.object(update, 'REPO', self.repo), mock.patch.object(update.einbauen, '__defaults__', (False, self.repo)), \
                 mock.patch.object(sys, 'stdin', mock.Mock(isatty=lambda: True)), mock.patch('builtins.input', return_value='y'):
             self.assertEqual(update.main(['--pfade', str(self.w/'heim/pfade.json'), 'install']), 0, self.sagt)
-        self.assertRegex(self.sagt[-1]['text'], r'^Version \w+ is in use now\. Please quit and reopen HybridMac\. Please prepare the shaders again\.$')
+        self.assertRegex(self.sagt[-1]['text'], r'^Version \w+ is in use now\. If HybridMac is open, quit it with ⌘Q, then open it again\. Please prepare the shaders again\.$')
         self.assertEqual((self.fassung(), self.stand()['unfinished']), (git(self.repo, 'rev-parse', '--short=12', 'HEAD'), ''))
 
     def test_auch_wenn_der_vermerk_nicht_mehr_passt(self):
@@ -901,7 +915,7 @@ class LetzteMeldung(MitZweiUpdates):
         self.neue_version(2)
         with mock.patch.object(update, 'merken', side_effect=OSError(28, 'voll')):
             self.assertEqual(update.einbauen(self.orte, repo=self.repo), 0, self.sagt)
-        self.assertRegex(self.sagt[-1]['text'], r'^Version \w+ is in use now\. Please quit and reopen HybridMac\.$')
+        self.assertRegex(self.sagt[-1]['text'], r'^Version \w+ is in use now\. If HybridMac is open, quit it with ⌘Q, then open it again\.$')
         self.assertEqual(self.zurueck(), self.alt)
 
 
@@ -1026,7 +1040,7 @@ class Rueckweg(MitZweiUpdates):
         self.assertIn(git(self.repo, 'rev-parse', '--short=7', 'HEAD~1'), satz)
         fern = (self.w/'fern').rename(self.w/'weg')
         self.assertEqual(self.zurueck(), self.alt)
-        self.assertRegex(self.sagt[-1]['text'], '^You are back on version .* quit and reopen HybridMac .*"Check for updates"')
+        self.assertRegex(self.sagt[-1]['text'], '^You are back on version .* If HybridMac is open, quit it with ⌘Q, then open it again\. "Check for updates"')
         self.assertEqual((self.sagt[-1]['shaders_again'], self.stand()['previous'], list((self.w/'heim/updates').iterdir())), (False, '', []))
         app = (self.repo/'aus/HybridMac.app').stat().st_ino                 # Start.command baut es danach nicht noch einmal
         self.assertEqual((update.hinstellen(self.orte, self.repo)[0], (self.repo/'aus/HybridMac.app').stat().st_ino), (0, app))
@@ -1640,7 +1654,7 @@ class Auswahl(MitZweiUpdates):
         self.assertEqual(wahl, ['2026-12-28-3', '2026-12-28-2', '2026-12-28'])
         fern = (self.w/'fern').rename(self.w/'weg')
         self.assertEqual(self.waehlen('2026-12-28'), self.war['2026-12-28'])
-        self.assertRegex(self.sagt[-1]['text'], r'^You are back on version 1 of 28 Dec 2026 \([0-9a-f]{7}\)\. Please quit and reopen')
+        self.assertRegex(self.sagt[-1]['text'], r'^You are back on version 1 of 28 Dec 2026 \([0-9a-f]{7}\)\. If HybridMac is open, quit it')
         self.assertIn('Testing version 1 of 28 Dec 2026 (%s) without the game.' % self.fassung()[:7], ' '.join(x['text'] for x in self.sagt if x['art'] == 'progress'))
         z = self.stand()
         self.assertEqual((self.bauten(), z['version'], z['versions'][0]['id'], z['previous'], list((self.w/'heim/updates').iterdir())), (bauten, self.fassung(), self.fassung(), '', []))

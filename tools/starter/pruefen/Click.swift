@@ -117,6 +117,10 @@ struct Click {
             try await native(starter, act: script, check: check) { await wait($0, until: $1) }
             return print("everything works")
         }
+        if words.last == "renewal" {        // another one (Neustart)
+            try await renewal(starter.core!, check: check) { await wait($0, until: $1) }
+            return print("everything works")
+        }
 
         // The guide: every text it can open is shown completely, and every link in it leads somewhere
         for name in ["GUIDE.md", "README.md", "tools/einrichten/README.md", "tools/starter/README.md", "tools/shader-werkstatt/README.md", "tools/update/README.md", "docs/asset-policy.md"] {

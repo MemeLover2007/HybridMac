@@ -268,6 +268,8 @@ enum RenderScale {
 }
 
 static RENDER_SCALE: OnceLock<RenderScale> = OnceLock::new();
+/// Whether the title renders at a size picked by hand or for its temporal upscaler ([`render_size_set`]).
+static RENDER_SET: AtomicBool = AtomicBool::new(false);
 static TITLE_SCALER: AtomicUsize = AtomicUsize::new(0);
 static SCALER_FEATURES: AtomicUsize = AtomicUsize::new(0);
 static TEMPORAL: OnceLock<crate::tables::Temporal> = OnceLock::new();
@@ -450,6 +452,12 @@ fn larger(scale: Option<RenderScale>) -> bool {
     matches!(scale, Some(RenderScale::At { render, .. }) if render > OWN_SIZE)
 }
 
+/// Whether [`render_mode`] has set the size, with every detour in its place. [`sets_render_size`] cannot tell that before: there
+/// may be no room for one near the title's code.
+pub fn render_size_set() -> bool {
+    RENDER_SET.load(Ordering::Relaxed)
+}
+
 pub fn render_mode(base: usize, hash: &str) {
     let switch = |name: &str| std::env::var(name).unwrap_or_default();
     let (output, asked) = (switch("WINMAC_OUTPUT"), switch("WINMAC_RENDER_AT"));
@@ -481,6 +489,7 @@ pub fn render_mode(base: usize, hash: &str) {
         }
         let group = [("render size", &FFX_SIZE, scaled_size as *const () as usize, &RENDER_SIZE)];
         if group_matches(base, &group) && RENDER_SCALE.set(scale).is_ok() && place_group(base, &group) {
+            RENDER_SET.store(true, Ordering::Relaxed);
             let output = output.trim();
             tracing::info!("WINMAC_RENDER_AT={asked}: requested the {asked} to {output} FidelityFX path as a Series S");
             tell_smaller(scale);
@@ -702,6 +711,7 @@ fn match_series_x(base: usize, scale: RenderScale) {
     }
     SCALER_FEATURES.store(base + t.features, Ordering::Release);
     if place_group(base, &group) {
+        RENDER_SET.store(true, Ordering::Relaxed);
         if matches!(scale, RenderScale::SeriesX1440Balanced) {
             tracing::info!("WINMAC_TEST_SERIES_X_1440=1: requested the 1472x828 to 2560x1440 FidelityFX path");
         } else if let RenderScale::At { output: (ow, oh), render: (w, h) } = scale {

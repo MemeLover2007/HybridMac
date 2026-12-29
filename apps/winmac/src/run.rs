@@ -594,6 +594,10 @@ pub fn run(
         }
     }
     crate::hooks::render_mode(image.base(), title_hash.as_str());
+    // A picture in another shape than 16:9 goes only with the size it is rendered at. If there is none, this does nothing.
+    if !crate::hooks::render_size_set() {
+        winmac_loader::resolution::give_shape_up("the size it is rendered at could not be set");
+    }
     // `WINMAC_CROWD_DENSITY`, `WINMAC_TRAFFIC_DENSITY`, `WINMAC_DRAW_SCALE`: nothing is placed with none set.
     crate::hooks::population(image.base());
     crate::hooks::draw_scale(image.base());

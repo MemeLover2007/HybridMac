@@ -513,7 +513,8 @@ mod plane {
         // SAFETY: fields of the title's settings, which its output block has in `rsi`, before the ones below.
         let known = unsafe { super::plausible(shown.read(), size.read_unaligned()) };
         let back = asked.back.as_ref().filter(|_| !known || super::shape_lost().is_some());
-        let (output, plane) = back.map_or((asked.size, asked.plane_size), |back| (back.go(), super::PLANE_SIZE));
+        let why = "the title's settings do not hold the plane of its interface where they should";
+        let (output, plane) = back.map_or((asked.size, asked.plane_size), |back| (back.go(why), super::PLANE_SIZE));
         // SAFETY: as above: the block reads both fields itself.
         unsafe {
             at(asked.at[0]).cast::<u32>().write_unaligned(output[0]);
@@ -729,7 +730,8 @@ pub fn shape_lost() -> Option<(Size, Size)> {
 
 /// The way back to 16:9 for a picture in another shape. Whether the title's settings hold the plane of its interface where its
 /// code says they do is seen only when the title comes there. If they do not, its interface would be drawn too wide or too
-/// high over the picture. So the title then gets its display modes back and the 16:9 output of the same step.
+/// high over the picture. So the title then gets its display modes back and the 16:9 output of the same step. [`give_shape_up`]
+/// goes it before the title starts.
 #[cfg_attr(not(windows), allow(dead_code))]
 struct Back {
     /// Where the title's image is mapped.
@@ -742,20 +744,25 @@ struct Back {
 
 #[cfg(windows)]
 impl Back {
-    /// Goes back, the first time, and gives the output.
-    fn go(&self) -> [u32; 2] {
+    /// Goes back, the first time, and gives the output. `why`: for the log.
+    fn go(&self, why: &str) -> [u32; 2] {
         let ((w, h), _) = *LOST.get_or_init(|| {
             let modes: Vec<Site> = self.modes.iter().map(|(at, old, new)| (*at, new.clone(), old.clone())).collect();
             // Without its own modes back the title still has 1920x1080, which no shape takes the place of.
             let output = if place(self.base, &modes).is_ok() { self.output } else { crate::shape::OWN.outputs[0].size };
-            println!(
-                "{}: the title's settings do not hold the plane of its interface where they should ({})",
-                left_out(Some(output), Some(self.render)),
-                crate::shape::SWITCH
-            );
+            println!("{}: {why} ({})", left_out(Some(output), Some(self.render)), crate::shape::SWITCH);
             (output, self.render)
         });
         [w, h]
+    }
+}
+
+/// Takes the picture back that [`patch_shape`] has placed, if it has: the title starts with its own display modes and the 16:9
+/// output of the same step. For a caller that could not do its part of it, and says `why`.
+#[cfg(windows)]
+pub fn give_shape_up(why: &str) {
+    if let Some(back) = plane::ASKED.get().and_then(|asked| asked.back.as_ref()) {
+        back.go(why);
     }
 }
 
@@ -1148,6 +1155,30 @@ mod tests {
             let [w, h] = out.plane;
             assert!(in_blocks(out.size) + in_blocks((w, h)) <= both_planes(16 << 20, out.size, out.plane), "{out:?}");
         }
+    }
+
+    /// The program places the shape first and the size it is rendered at much later. Without that size the title would take two
+    /// thirds of the output by itself, which no one has looked at in another shape.
+    #[test]
+    fn the_program_goes_back_where_the_render_size_was_not_set() {
+        let (run, hooks) = (include_str!("../../../apps/winmac/src/run.rs"), include_str!("../../../apps/winmac/src/hooks.rs"));
+        let at = |text: &str, part: &str| {
+            assert_eq!(text.matches(part).count(), 1, "{part}");
+            text.find(part).unwrap()
+        };
+        let places = [
+            "if !picture_shape(image.base()",
+            "crate::hooks::render_mode(image.base(), title_hash.as_str());",
+            "if !crate::hooks::render_size_set() {\n        winmac_loader::resolution::give_shape_up(",
+            "Arc::new(image).spawn_main(dlls)",
+        ];
+        assert!(places.map(|place| at(run, place)).is_sorted());
+        // It counts as set only where every detour is in its place.
+        let [size, temporal] = [
+            "RENDER_SCALE.set(scale).is_ok() && place_group(base, &group) {\n            RENDER_SET.store(true, Ordering::Relaxed);",
+            "    if place_group(base, &group) {\n        RENDER_SET.store(true, Ordering::Relaxed);",
+        ];
+        assert!(at(hooks, size) < at(hooks, temporal) && hooks.matches("RENDER_SET.store(").count() == 2);
     }
 
     #[test]

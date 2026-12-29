@@ -5,7 +5,7 @@
 mod made_up;
 
 use made_up::*;
-use winmac_loader::resolution::{patch_shape, patch_with_plane, shape_lost, shape_placed};
+use winmac_loader::resolution::{give_shape_up, patch_shape, patch_with_plane, shape_lost, shape_placed};
 use winmac_loader::shape::{self, Picture, SHAPES};
 
 /// Every output of every shape, each with the size of the fourth step, as both consoles.
@@ -148,6 +148,38 @@ fn settings_that_are_something_else_bring_16_9_back() {
         title.run(&mut now);
         assert_eq!(now[PLANE..PLANE + 3], [1, 3840, 2160]);
         assert_eq!(now[OUTPUT..OUTPUT + 2], [own.0, own.1]);
+    });
+}
+
+/// What the program does where the size to render at could not be set after all: it takes the shape back before the title starts.
+#[test]
+fn given_up_before_the_start_the_title_has_16_9() {
+    each_alone("given_up_before_the_start_the_title_has_16_9", &cases(), |case| {
+        let (picture, series_s) = picture(case);
+        let (title, table, info) = (Title::new(), table(), info());
+        title.put(LISTS[0], &list(&MODES));
+        let before = title.whole();
+        give_shape_up("nothing is placed yet");
+        assert!(title.whole() == before && shape_lost().is_none());
+        patch_shape(title.base as u64, &info, picture, series_s, &table).unwrap();
+        let (own, render) = shape::own(picture.output.size, Some(picture.render));
+        for _ in 0..2 {
+            give_shape_up("a test");
+            assert_eq!(shape_lost(), Some((own, render.unwrap())));
+            assert_eq!(title.whole()[LISTS[0]..LISTS[0] + 80], list(&MODES), "the title has its own display modes back");
+            assert!(title.data_is_read_only());
+        }
+        // The title starts, and its settings are what they should be.
+        let mut now = settings(series_s);
+        for _ in 0..2 {
+            title.run(&mut now);
+            let mut want = [0u32; 16];
+            want[PLANE..PLANE + 3].copy_from_slice(&[1, 3840, 2160]);
+            want[OUTPUT..OUTPUT + 2].copy_from_slice(&[own.0, own.1]);
+            assert_eq!(now, want);
+        }
+        let after = title.whole();
+        assert_eq!([word(&after, 0x9000), word(&after, 0x9004)], [own.0, own.1]);
     });
 }
 

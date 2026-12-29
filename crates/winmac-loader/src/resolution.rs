@@ -29,7 +29,7 @@
 //! instructions are checked to be the ones this is written for ([`fits`]),
 //! and every site is compared with the image before anything is written.
 
-use crate::shape::{Picture, size};
+use crate::shape::{Picture, Size, size};
 #[cfg(windows)]
 use winmac_pe::ImageInfo;
 
@@ -468,6 +468,7 @@ mod plane {
         pub at: [u32; 2],
         pub plane: u32,
         pub plane_size: [u32; 2],
+        pub back: Option<super::Back>,
     }
     pub static ASKED: OnceLock<Asked> = OnceLock::new();
 
@@ -511,12 +512,14 @@ mod plane {
         let (shown, size) = (at(asked.plane), at(asked.plane + 4).cast::<[u32; 2]>());
         // SAFETY: fields of the title's settings, which its output block has in `rsi`, before the ones below.
         let known = unsafe { super::plausible(shown.read(), size.read_unaligned()) };
+        let back = asked.back.as_ref().filter(|_| !known || super::shape_lost().is_some());
+        let (output, plane) = back.map_or((asked.size, asked.plane_size), |back| (back.go(), super::PLANE_SIZE));
         // SAFETY: as above: the block reads both fields itself.
         unsafe {
-            at(asked.at[0]).cast::<u32>().write_unaligned(asked.size[0]);
-            at(asked.at[1]).cast::<u32>().write_unaligned(asked.size[1]);
+            at(asked.at[0]).cast::<u32>().write_unaligned(output[0]);
+            at(asked.at[1]).cast::<u32>().write_unaligned(output[1]);
             if known {
-                size.write_unaligned(asked.plane_size);
+                size.write_unaligned(plane);
                 shown.write(1);
             }
         }
@@ -622,11 +625,11 @@ fn sections_of(base: u64, info: &ImageInfo, code: bool) -> impl Iterator<Item = 
 /// thread runs. Gives the planes' memory in MiB.
 #[cfg(windows)]
 pub fn patch_with_plane(base: u64, info: &ImageInfo, width: u32, height: u32, table: &Table) -> Result<u32, String> {
-    place_with_plane(base, info, (width, height), PLANE_SIZE, Vec::new(), table)
+    place_with_plane(base, info, (width, height), PLANE_SIZE, Vec::new(), None, table)
 }
 
 /// [`patch_with_plane`] for an interface's plane of `plane_size`, with `more` sites that are placed with the others or not at
-/// all.
+/// all, and what is to happen where the title's settings turn out not to hold that plane (`back`).
 #[cfg(windows)]
 fn place_with_plane(
     base: u64,
@@ -634,6 +637,7 @@ fn place_with_plane(
     (width, height): (u32, u32),
     plane_size: [u32; 2],
     more: Vec<Site>,
+    back: Option<Back>,
     table: &Table,
 ) -> Result<u32, String> {
     let mut sites = sites(table, width, height)?;
@@ -645,13 +649,13 @@ fn place_with_plane(
     let (room, bytes) = room_for_both(base, (width, height), plane_size, table)?;
     sites.extend(room);
     sites.extend(more);
-    let asked = plane::Asked { size: [width, height], at: [b.width_field, b.height_field], plane, plane_size };
+    let asked = plane::Asked { size: [width, height], at: [b.width_field, b.height_field], plane, plane_size, back };
     if plane::ASKED.get().is_some() {
         return Err("asked for twice".into());
     }
     sites[0].2 = calling_code(table.output.0, b, plane::enter as *const () as u64);
     place(base, &sites)?;
-    // No title thread runs yet.
+    // Only now, so that a run in which this was refused can still ask for another size. No title thread runs yet.
     let _ = plane::ASKED.set(asked);
     Ok(bytes >> 20)
 }
@@ -709,10 +713,57 @@ fn mode_sites<'a>(
 
 /// The picture that [`patch_shape`] has placed, in another shape than the title's own.
 static PLACED: std::sync::OnceLock<Picture> = std::sync::OnceLock::new();
+/// The 16:9 output that took its place while the title started, and what it is rendered at ([`Back`]).
+static LOST: std::sync::OnceLock<(Size, Size)> = std::sync::OnceLock::new();
 
 /// The title's picture in this run as the loader has placed it, if it has another shape than its own.
 pub fn shape_placed() -> Option<Picture> {
     PLACED.get().copied()
+}
+
+/// The output the title has in the place of [`shape_placed`]'s, and what it is to render at behind it, where that one did not
+/// go after all.
+pub fn shape_lost() -> Option<(Size, Size)> {
+    LOST.get().copied()
+}
+
+/// The way back to 16:9 for a picture in another shape. Whether the title's settings hold the plane of its interface where its
+/// code says they do is seen only when the title comes there. If they do not, its interface would be drawn too wide or too
+/// high over the picture. So the title then gets its display modes back and the 16:9 output of the same step.
+#[cfg_attr(not(windows), allow(dead_code))]
+struct Back {
+    /// Where the title's image is mapped.
+    base: u64,
+    /// The rows of its display modes, as they were placed.
+    modes: Vec<Site>,
+    output: Size,
+    render: Size,
+}
+
+#[cfg(windows)]
+impl Back {
+    /// Goes back, the first time, and gives the output.
+    fn go(&self) -> [u32; 2] {
+        let ((w, h), _) = *LOST.get_or_init(|| {
+            let modes: Vec<Site> = self.modes.iter().map(|(at, old, new)| (*at, new.clone(), old.clone())).collect();
+            // Without its own modes back the title still has 1920x1080, which no shape takes the place of.
+            let output = if place(self.base, &modes).is_ok() { self.output } else { crate::shape::OWN.outputs[0].size };
+            println!(
+                "{}: the title's settings do not hold the plane of its interface where they should ({})",
+                left_out(Some(output), Some(self.render)),
+                crate::shape::SWITCH
+            );
+            (output, self.render)
+        });
+        [w, h]
+    }
+}
+
+/// The beginning of the one line in the log that says a picture in another shape did not go, and what there is instead.
+/// HybridMac looks for these words.
+pub fn left_out(output: Option<Size>, render: Option<Size>) -> String {
+    let size = |before: &str, size: Option<Size>| size.map(|(w, h)| format!("{before}{w}x{h}")).unwrap_or_default();
+    format!("picture shape  left out, the picture is 16:9{}{}", size(", ", output), size(" from ", render))
 }
 
 /// What [`patch_shape`] did: how many of the title's display modes were changed, the planes' memory in MiB, and as a Series S
@@ -736,6 +787,8 @@ pub fn patch_shape(base: u64, info: &ImageInfo, picture: Picture, series_s: bool
     let output = picture.output;
     let modes = mode_sites(data_of(base, info), &table.modes, output.size)?;
     let changed = modes.len();
+    let (own, render) = crate::shape::own(output.size, Some(picture.render));
+    let back = Back { base, modes: modes.clone(), output: own, render: render.unwrap_or(picture.render) };
     let mut more = modes;
     let mut heap = None;
     if series_s {
@@ -743,7 +796,7 @@ pub fn patch_shape(base: u64, info: &ImageInfo, picture: Picture, series_s: bool
         more.extend(memory);
         heap = Some(sizes);
     }
-    let planes = place_with_plane(base, info, output.size, output.plane, more, table)?;
+    let planes = place_with_plane(base, info, output.size, output.plane, more, Some(back), table)?;
     let _ = PLACED.set(picture);
     Ok(Placed { modes: changed, planes, heap })
 }
@@ -1070,7 +1123,7 @@ mod tests {
         for (w, h) in SHAPES.iter().flat_map(|shape| shape.outputs).map(|out| out.size) {
             assert!(wanted(&format!("{w}x{h}"), &t).unwrap_err().contains("not one of the title's display modes"), "{w}x{h}");
         }
-        assert_eq!(shape_placed(), None);
+        assert_eq!((shape_placed(), shape_lost()), (None, None));
     }
 
     #[test]
@@ -1084,6 +1137,8 @@ mod tests {
             let room = both_planes(own, out.size, out.plane);
             assert!(in_blocks(out.size) + in_blocks((w, h)) <= room, "{out:?}");
             assert!(room % (1 << 20) == 0 && room < 256 << 20, "{out:?}: whole MiB, and no more than it takes");
+            // As much as the 16:9 output that may take its place in the end.
+            assert!(both_planes(own, crate::shape::own(out.size, None).0, PLANE_SIZE) <= room, "{out:?}");
             assert!(plausible(1, out.plane), "the title comes there again and finds it");
         }
         assert_eq!(outputs.iter().map(|out| both_planes(own, out.size, out.plane) >> 20).collect::<Vec<_>>(), [98, 122, 162, 122, 154, 162]);
@@ -1093,6 +1148,13 @@ mod tests {
             let [w, h] = out.plane;
             assert!(in_blocks(out.size) + in_blocks((w, h)) <= both_planes(16 << 20, out.size, out.plane), "{out:?}");
         }
+    }
+
+    #[test]
+    fn what_did_not_go_is_said_with_what_there_is_instead() {
+        assert_eq!(left_out(Some((1920, 1080)), Some((1280, 720))), "picture shape  left out, the picture is 16:9, 1920x1080 from 1280x720");
+        assert_eq!(left_out(Some((2560, 1440)), None), "picture shape  left out, the picture is 16:9, 2560x1440");
+        assert_eq!(left_out(None, None), "picture shape  left out, the picture is 16:9");
     }
 
     /// The title's list of its display modes: each with two more numbers, made up here.

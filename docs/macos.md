@@ -364,7 +364,9 @@ Both have to be set, and the output has to be less than three times as wide and 
 
 The title gives up a size that is not in its list of display modes, so the new one takes the place of the two largest there. The list is found by what is in it. The title sets its cameras by its output and lays its interface out in the shape of the plane, so neither is touched. That was seen in one run on 29 December 2026, as a Series X at 1920x1200 from 1280x800: the world had its right proportions, with the same view up and down as in 16:9 and a tenth less from side to side. The pictures while it loads are made for 16:9 and came out a ninth too high. The other sizes, a Series S and 21:9 have not been looked at in the title yet.
 
-If anything does not fit, nothing in the title is changed, and the log says why, `picture shape  left out`. When it goes, the log has `picture shape 16x10 on` or `picture shape 21x9 on`.
+If anything does not fit, nothing in the title is changed, and it gets the 16:9 sizes of the same step instead. This is said in one line, `picture shape  left out, the picture is 16:9, <output> from <size>: <why>`. That the title's settings do not hold the plane where its code says shows only once it runs. It then gets its own display modes back and the 16:9 output, with the same line. When it goes, the log has `picture shape 16x10 on` or `picture shape 21x9 on`.
+
+The bridge goes by the picture that comes and not by the variable, so a 16:9 picture is shown in 16:9 also when a shape was asked for. On a screen of another shape there are bars at two sides, as always. Marks in pictures made in between are looked for in as many rows as the plane has.
 
 `WINMAC_PRESENT_MAX=1280x720` caps the host presentation pass and DXGI swap chain at 720p. Smaller pictures keep their size. The cap preserves the aspect ratio and applies after the title's rendering and upscaling.
 

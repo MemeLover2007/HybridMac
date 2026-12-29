@@ -1,11 +1,11 @@
 //! The shapes the title's picture can have, and every size that goes with each: the one table for the loader
-//! ([`crate::resolution`]) and for the size the title renders at (`apps/winmac` `hooks.rs`).
+//! ([`crate::resolution`]), for the size the title renders at (`apps/winmac` `hooks.rs`) and for the fallback to 16:9.
 //!
 //! Every display mode of the title is 16:9. The screen of a MacBook is higher and an ultrawide one is wider, so there are
 //! bars beside the picture. In a [`Shape`] the title puts out another size, its interface gets a plane as wide and high in
 //! proportion, and it renders at a size of that shape too. The steps go by height, or where that would be more than FSR 4
 //! and AMD's generated frames take (3840x2160), by what fits in there. They stand in the same order in every shape, so that
-//! whoever changes the shape keeps the step.
+//! whoever changes the shape keeps the step, and a run in which a shape does not go has its 16:9 one ([`own`]).
 //!
 //! A size to render at is a multiple of 16 wide, the title's tiles, and none of 64 high: two such sizes went wrong in the
 //! original, 1536x960 with black skin and 1332x832 with coloured water, and nobody knows why. No side has more than 4096
@@ -119,6 +119,31 @@ pub fn wanted(value: Option<&str>, output: Option<&str>, render: Option<&str>) -
     Ok(Some(Picture { shape, output: *asked, render }))
 }
 
+/// The 16:9 sizes in the place of `output` and `render`, for a run that asked for a shape and does not get it: the same
+/// steps, whichever shape's sizes these are. One that is in no list becomes the largest that has no more points. The
+/// title's own 3840x2160 does not go with all that 3456x2160 and 3840x1600 go with: then it is the next output below.
+pub fn own(output: Size, render: Option<Size>) -> (Size, Option<Size>) {
+    let points = |(w, h): Size| u64::from(w) * u64::from(h);
+    let below = |sizes: &[Size], size: Size| sizes.iter().rposition(|&own| points(own) <= points(size)).unwrap_or(0);
+    let outputs = OWN.outputs.map(|out| out.size);
+    let every = || std::iter::once(&OWN).chain(&SHAPES);
+    let mut step = every()
+        .find_map(|shape| shape.outputs.iter().position(|out| out.size == output))
+        .unwrap_or_else(|| below(&outputs, output));
+    let Some(render) = render else { return (outputs[step], None) };
+    let at = every()
+        .find_map(|shape| shape.renders.iter().position(|&at| at == render))
+        .unwrap_or_else(|| below(OWN.renders, render));
+    let mut render = OWN.renders[at];
+    while step > 0 && too_small(outputs[step], render) {
+        step -= 1;
+    }
+    if !goes(outputs[step], render) {
+        render = *OWN.renders.iter().rfind(|&&at| goes(outputs[step], at)).expect("one goes behind every output");
+    }
+    (outputs[step], Some(render))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -220,5 +245,35 @@ mod tests {
                 assert_eq!(wanted(value, output, Some("1280x800")), Ok(None), "{value:?} {output:?}");
             }
         }
+    }
+
+    #[test]
+    fn what_does_not_go_becomes_the_same_step_in_16_9() {
+        for shape in &SHAPES {
+            for (i, out) in shape.outputs.iter().enumerate() {
+                assert_eq!(own(out.size, None), (OWN.outputs[i].size, None));
+                for (k, &render) in shape.renders.iter().enumerate() {
+                    let (output, Some(at)) = own(out.size, Some(render)) else { panic!() };
+                    assert_eq!(at, OWN.renders[k], "{render:?}");
+                    // 4K from less than a third is 1440p, as in HybridMac's window.
+                    let small = i == 2 && k < 4;
+                    assert_eq!(output, OWN.outputs[if small { 1 } else { i }].size, "{render:?} behind {:?}", out.size);
+                    assert!(goes(output, at));
+                }
+            }
+        }
+        // What is 16:9 already stays, if it goes.
+        for out in OWN.outputs {
+            for &render in OWN.renders.iter().filter(|&&render| goes(out.size, render)) {
+                assert_eq!(own(out.size, Some(render)), (out.size, Some(render)));
+            }
+        }
+        // And sizes nobody has heard of: the largest with no more points, that goes.
+        assert_eq!(own((3840, 2400), Some((1280, 800))), ((2560, 1440), Some((1280, 720))));
+        assert_eq!(own((5120, 2160), Some((2560, 1600))), ((3840, 2160), Some((2560, 1440))));
+        assert_eq!(own((1920, 1201), Some((1281, 800))), ((1920, 1080), Some((1280, 720))));
+        assert_eq!(own((1, 1), Some((1, 1))), ((1920, 1080), Some((960, 544))));
+        assert_eq!(own((1920, 1200), Some((9999, 9999))), ((1920, 1080), Some((1920, 1080))));
+        assert_eq!(own((u32::MAX, u32::MAX), None), ((3840, 2160), None));
     }
 }

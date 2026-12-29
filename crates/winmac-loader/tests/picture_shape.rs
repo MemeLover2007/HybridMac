@@ -1,11 +1,11 @@
 //! `winmac_loader::resolution::patch_shape` in a made-up title: refused, nothing in it changes, and placed, nothing but its
-//! places does. The title's block then runs.
+//! places does. The title's block then runs, and goes back to 16:9 where the title's settings are not what its code says.
 #![cfg(all(windows, target_arch = "x86_64"))]
 
 mod made_up;
 
 use made_up::*;
-use winmac_loader::resolution::{patch_shape, shape_placed};
+use winmac_loader::resolution::{patch_shape, patch_with_plane, shape_lost, shape_placed};
 use winmac_loader::shape::{self, Picture, SHAPES};
 
 /// Every output of every shape, each with the size of the fourth step, as both consoles.
@@ -54,7 +54,7 @@ fn a_shape_is_placed_whole_or_not_at_all() {
             let said = patch().unwrap_err();
             assert!(said.contains(why), "{said}");
             assert!(title.whole() == before && title.data_is_read_only(), "{why}: something was changed");
-            assert_eq!(shape_placed(), None);
+            assert_eq!((shape_placed(), shape_lost()), (None, None));
         };
         refused("has 0 lists");
         for rva in LISTS {
@@ -118,5 +118,51 @@ fn a_shape_is_placed_whole_or_not_at_all() {
         }
         let screen: Vec<u8> = [w, h, 1].into_iter().flat_map(u32::to_le_bytes).collect();
         assert_eq!(title.whole()[0x9000..0x900c], screen, "the title's own path for a changed size");
+        assert_eq!(shape_lost(), None);
+    });
+}
+
+#[test]
+fn settings_that_are_something_else_bring_16_9_back() {
+    each_alone("settings_that_are_something_else_bring_16_9_back", &cases(), |case| {
+        let (picture, series_s) = picture(case);
+        let (title, table, info) = (Title::new(), table(), info());
+        title.put(LISTS[0], &list(&MODES));
+        patch_shape(title.base as u64, &info, picture, series_s, &table).unwrap();
+        let (own, render) = shape::own(picture.output.size, Some(picture.render));
+
+        let mut now = settings(series_s);
+        now[PLANE..PLANE + 3].copy_from_slice(&[5, 6, 7]);
+        for _ in 0..2 {
+            title.run(&mut now);
+            assert_eq!(now[PLANE..PLANE + 3], [5, 6, 7], "not written over");
+            assert_eq!(now[OUTPUT..OUTPUT + 2], [own.0, own.1]);
+        }
+        assert_eq!(shape_lost(), Some((own, render.unwrap())));
+        let after = title.whole();
+        assert_eq!(after[LISTS[0]..LISTS[0] + 80], list(&MODES), "the title has its own display modes back");
+        assert!(title.data_is_read_only());
+        assert_eq!([word(&after, 0x9000), word(&after, 0x9004)], [own.0, own.1]);
+        // It stays that way, also if the settings are right the next time: then with the plane of 16:9.
+        now[PLANE..PLANE + 3].copy_from_slice(&[0, 0, 0]);
+        title.run(&mut now);
+        assert_eq!(now[PLANE..PLANE + 3], [1, 3840, 2160]);
+        assert_eq!(now[OUTPUT..OUTPUT + 2], [own.0, own.1]);
+    });
+}
+
+/// What the program does where a shape is refused: it asks for the 16:9 size of the same step, in the same title.
+#[test]
+fn after_a_refusal_the_same_title_takes_16_9() {
+    each_alone("after_a_refusal_the_same_title_takes_16_9", &cases()[..1], |case| {
+        let (picture, _) = picture(case);
+        let (title, table, info) = (Title::new(), table(), info());
+        assert!(patch_shape(title.base as u64, &info, picture, false, &table).is_err());
+        let ((w, h), _) = shape::own(picture.output.size, Some(picture.render));
+        assert_eq!(patch_with_plane(title.base as u64, &info, w, h, &table), Ok(82));
+        let mut now = settings(false);
+        title.run(&mut now);
+        assert_eq!((&now[PLANE..PLANE + 3], &now[OUTPUT..OUTPUT + 2]), (&[1, 3840, 2160][..], &[1920, 1080][..]));
+        assert_eq!((shape_placed(), shape_lost()), (None, None));
     });
 }

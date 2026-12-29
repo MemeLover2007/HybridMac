@@ -11,7 +11,7 @@
 
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use winmac_loader::resolution::shape_placed;
+use winmac_loader::resolution::{shape_lost, shape_placed};
 use winmac_loader::shape::{self, Picture, Size};
 
 /// `xmem_alloc_wc_256_or_break` and `xmem_free_bvh` as they were.
@@ -338,6 +338,7 @@ extern "system" fn scaled_size(context: usize, width: *mut i32, height: *mut i32
         return result;
     }
     let Some(&scale) = RENDER_SCALE.get() else { return result };
+    let scale = shape_lost().map_or(scale, |(output, render)| behind(output, render));
     let (w, h) = render_dimensions(scale, x, y);
     // SAFETY: the verified function writes these two output dimensions and returns the height.
     unsafe {
@@ -795,7 +796,7 @@ fn a_render_size_by_hand_is_one_of_a_fixed_list() {
 
 #[test]
 fn a_picture_in_another_shape_has_its_own_render_size_and_changes_no_other() {
-    assert!(shape_placed().is_none());
+    assert!(shape_placed().is_none() && shape_lost().is_none());
     let text = |(w, h): (i32, i32)| format!("{w}x{h}");
     let sizes = |scale: Option<RenderScale>| match scale {
         Some(RenderScale::At { output, render }) => Some((output, render)),

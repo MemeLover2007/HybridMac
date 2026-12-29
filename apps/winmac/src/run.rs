@@ -643,13 +643,16 @@ pub fn run(
 }
 
 /// `WINMAC_TRIAL_SHAPE` (`winmac_loader::shape::SWITCH`): gives the title in the image mapped at `base` a picture in another
-/// shape than 16:9. `false`: it has none, for want of the switch, or for the reason a line gives, and nothing was changed.
+/// shape than 16:9. `false`: it has none, for want of the switch, or for the reason a line gives. Nothing in the title was
+/// changed then, and `WINMAC_OUTPUT` and `WINMAC_RENDER_AT` say the 16:9 sizes of the same step from here on, so everything
+/// that reads them goes on as if those had been asked for. The bridge shows the picture that comes in its own shape.
 #[cfg(windows)]
 fn picture_shape(base: u64, info: &winmac_pe::ImageInfo, hash: &str, series_s: bool) -> bool {
-    use winmac_loader::resolution::{HUD_1080P_SWITCH, SWITCH, hud_1080p_wanted, patch_shape};
+    use winmac_loader::resolution::{HUD_1080P_SWITCH, SWITCH, hud_1080p_wanted, left_out, patch_shape};
     use winmac_loader::shape;
+    const RENDER_AT: &str = "WINMAC_RENDER_AT";
     let set = |name: &str| std::env::var(name).ok();
-    let (output, render) = (set(SWITCH), set("WINMAC_RENDER_AT"));
+    let (output, render) = (set(SWITCH), set(RENDER_AT));
     let placed = shape::wanted(set(shape::SWITCH).as_deref(), output.as_deref(), render.as_deref()).and_then(|picture| {
         let Some(picture) = picture else { return Ok(None) };
         if !series_s && !hud_1080p_wanted() {
@@ -678,7 +681,17 @@ fn picture_shape(base: u64, info: &winmac_pe::ImageInfo, hash: &str, series_s: b
             true
         }
         Err(why) => {
-            println!("picture shape  left out, the title keeps its own: {why} ({})", shape::SWITCH);
+            let size = |value: Option<String>| value.as_deref().and_then(shape::size);
+            let own = size(output).map(|output| shape::own(output, size(render)));
+            let render = own.and_then(|(_, render)| render);
+            let output = own.map(|(output, _)| output);
+            for (name, size) in [(SWITCH, output), (RENDER_AT, render)] {
+                if let Some((w, h)) = size {
+                    // SAFETY: on Windows the environment may be written while other threads read it.
+                    unsafe { std::env::set_var(name, format!("{w}x{h}")) };
+                }
+            }
+            println!("{}: {why} ({})", left_out(output, render), shape::SWITCH);
             false
         }
     }

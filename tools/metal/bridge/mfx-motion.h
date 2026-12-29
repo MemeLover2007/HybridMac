@@ -7,6 +7,7 @@
 // stands, and what has no past to be fetched: rims, hair, leaves. It goes by the light of the points: never lighter than the lightest or darker than the
 // darkest of those next to it, so no rims of its own, and the color stays what it is. Only behind MetalFX's temporal scaler; FSR 4 and the spatial scaler
 // never get it.
+#include "mfx-kind.h"
 
 // What decides, written once: these lines are part of the kernels below, and tools/macos/tests/mfx-motion.sh runs them on the processor.
 // The names of functions stand in brackets for the reason in cloud-motion.h.
@@ -99,13 +100,28 @@ static const char *MFX_MOTION_SOURCE =
     "    to.write(uint4(packed(finished(from, motion, p, a).rgb), 0u, 0u, 0u), p);\n"
     "}\n";
 
-// WINMAC_METALFX_MOTION_SHARP: on unless 0, a number up to 1 is the most a moving point gets, and what cannot be read counts as not set.
+// WINMAC_METALFX_MOTION_SHARP: a number up to 1 is the most a moving point gets, 0 is off. Below 0: not set, and what cannot be read counts as that.
 static float mfx_motion_asked(const char *e)
 {
     char *end;
-    const float v = e && *e ? strtof(e, &end) : 1.0f;
-    if (!e || !*e || end == e || *end || !isfinite(v)) return 1.0f;
+    const float v = e && *e ? strtof(e, &end) : -1.0f;
+    if (!e || !*e || end == e || *end || !isfinite(v)) return -1.0f;
     return v < 0.0f ? 0.0f : v > 1.0f ? 1.0f : v;
+}
+
+// The most a moving point gets behind a scaler of this kind (mfx-kind.h). What stands at the top was measured with the kind that was tried, and the strength
+// was fitted to that. How soft another one gets in motion nobody has seen, so its picture stays as it comes unless a player sets a number. Asked for every
+// picture: with 20 GPU cores the kind changes with the size.
+static float mfx_motion_most(const char *kind)
+{
+    static float asked = -2.0f;
+    static int said;
+    if (asked < -1.0f) asked = mfx_motion_asked(getenv("WINMAC_METALFX_MOTION_SHARP"));
+    if (asked >= 0.0f) return asked;
+    if (mfx_kind_tried(kind)) return 1.0f;
+    if (!said++)
+        fprintf(stderr, "winmac_metal: WINMAC_METALFX_MOTION_SHARP: off, nobody has seen yet how soft the scaler macOS has for this chip (%s) gets in motion; a number from 0.1 to 1 switches it on\n", kind ? kind : "?");
+    return 0.0f;
 }
 
 // What the pass is told; 0: this picture goes the way it went without it. `base`: the sharpening everywhere, the title's or the player's. `own`: the
@@ -176,12 +192,11 @@ static int mfx_motion_now(void)
 
 // Whether this picture is sharpened here, and with what. `motion`: the picture the scaler gets. `extra`: without this the scaler would write into the
 // title's target itself.
-static int mfx_motion_on(struct mfx_motion_args *a, id<MTLTexture> motion, id<MTLTexture> target, float own, float base, u64 flags, int anew, float exposure,
+static int mfx_motion_on(struct mfx_motion_args *a, id<MTLFXTemporalScaler> scaler, id<MTLTexture> motion, id<MTLTexture> target, float own, float base, u64 flags, int anew, float exposure,
                          uint32_t in_w, uint32_t in_h, uint32_t out_w, uint32_t out_h, float scale_x, float scale_y, int extra)
 {
-    static float most = -1.0f;
     static int said;
-    if (most < 0.0f) most = mfx_motion_asked(getenv("WINMAC_METALFX_MOTION_SHARP"));
+    const float most = mfx_motion_most(object_getClassName(scaler));
     if (most <= 0.001f || motion.textureType != MTLTextureType2D || (motion.usage & MTLTextureUsageShaderRead) == 0) return 0;
     if (!mfx_motion_fit(a, most, own, base, flags, anew, exposure, in_w, in_h, out_w, out_h, motion.width, motion.height, scale_x, scale_y) || !mfx_motion_ready() || !mfx_motion_now()) return 0;
     if (!anew && !said++)

@@ -9,7 +9,8 @@ bridge=tools/macos/metal-bridge.sh
 check=$(mktemp "${TMPDIR:-/tmp}/winmac-mfx-motion.XXXXXX")
 text=$(mktemp "${TMPDIR:-/tmp}/winmac-mfx-motion.XXXXXX")
 trap 'rm -f "$check" "$text"' EXIT
-clang -std=c11 -Wall -Werror -x c -o "$check" - <<'C'
+{
+cat <<'C'
 #include <assert.h>
 #include <math.h>
 #include <stdint.h>
@@ -20,9 +21,29 @@ clang -std=c11 -Wall -Werror -x c -o "$check" - <<'C'
 MFX_MOTION_MATH
 
 static int near(double a, double b, double by) { return fabs(a - b) <= by; }
+typedef uint64_t u64;
+struct picture { int textureType; unsigned usage; unsigned long width, height, pixelFormat; };
+enum { MTLTextureType2D = 2, MTLTextureUsageShaderRead = 1 };
+static int mfx_motion_ready(void) { return 1; }
+static int mfx_motion_now(void) { return 1; }
+C
+# from the header: whether a picture is sharpened, with the name of a class in place of the scaler
+sed -n '/^static int mfx_motion_on(/,/^}/p' tools/metal/bridge/mfx-motion.h | sed -e 's/id<MTLTexture>/const struct picture/g' -e 's/id<MTLFXTemporalScaler>/const char */' -e 's/object_getClassName(scaler)/scaler/'
+cat <<'C'
 
 int main(int argc, char **argv)
 {
+    // KIND...: what a point gets at most that moves, behind one scaler of each kind after the other
+    if (argc > 2) {
+        for (int k = 2; k < argc; k++) {
+            struct mfx_motion_args a = { 0 };
+            const struct picture motion = { MTLTextureType2D, MTLTextureUsageShaderRead, 1280, 720, 65 }, target = { MTLTextureType2D, 3, 1920, 1080, 115 };
+            const int on = mfx_motion_on(&a, argv[k], motion, target, -1, 0, 0x29, 0, 0.05f, 1280, 720, 1920, 1080, 1280, -720, 1);
+            printf("%s%g", k > 2 ? " " : "", on ? (double)a.most : 0.0);
+        }
+        puts("");
+        return 0;
+    }
     // How much a point gets that goes the same way as the three around it: nothing at rest, and nothing for the crumbs that are left over when a title reckons
     // its motion; all of it from a slow walk on, and no step between.
     #define TOGETHER(went) mfx_share(4 * (went) * (went), 0, 1920)
@@ -51,9 +72,9 @@ int main(int argc, char **argv)
     assert(mfx_gain(0, 1, 1, 1, 1, 1) == 1 && mfx_gain(-1, 1, 1, 1, 1, 1) == 1 && mfx_gain(1, -5, 0.5f, 2, 1, 1) == mfx_gain(1, 0, 0.5f, 2, 1, 1));
     const float ends[] = { INFINITY, -INFINITY, NAN };
     for (int i = 0; i < 3; i++) assert(mfx_gain(ends[i], 1, 1, 1, 1, 1) == 1 && mfx_gain(1, ends[i], 0.5f, 2, 1, 1) == 1 && mfx_gain(1, 0.5f, 2, 1, ends[i], 1) == 1);
-    // The switch: on by itself, 0 is off, a number the most, and what is no number counts as not set.
-    assert(mfx_motion_asked(NULL) == 1 && mfx_motion_asked("") == 1 && mfx_motion_asked("1") == 1 && mfx_motion_asked("0") == 0 && mfx_motion_asked("0.0") == 0);
-    assert(near(mfx_motion_asked("0.6"), 0.6, 1e-6) && mfx_motion_asked("7") == 1 && mfx_motion_asked("-1") == 0 && mfx_motion_asked("on") == 1 && mfx_motion_asked("0.5x") == 1 && mfx_motion_asked("nan") == 1);
+    // The switch: 0 is off, a number the most, and what is no number counts as not set.
+    assert(mfx_motion_asked(NULL) == -1 && mfx_motion_asked("") == -1 && mfx_motion_asked("1") == 1 && mfx_motion_asked("0") == 0 && mfx_motion_asked("0.0") == 0);
+    assert(near(mfx_motion_asked("0.6"), 0.6, 1e-6) && mfx_motion_asked("7") == 1 && mfx_motion_asked("-1") == 0 && mfx_motion_asked("on") == -1 && mfx_motion_asked("0.5x") == -1 && mfx_motion_asked("nan") == -1);
     // What the pass is told. The title counts in points of its own picture, the kernel in points of the screen.
     struct mfx_motion_args a;
     #define FIT(most, own, base, flags, anew, exposure, iw, ih, mw, mh, sx, sy) mfx_motion_fit(&a, most, own, base, flags, anew, exposure, iw, ih, 1920, 1080, mw, mh, sx, sy)
@@ -81,7 +102,23 @@ int main(int argc, char **argv)
     assert(argc == 2 && to && fputs(MFX_MOTION_SOURCE, to) >= 0 && !fclose(to));
 }
 C
+} | clang -std=c11 -Wall -Werror -I. -x c -o "$check" -
 "$check" "$text"
+# By itself only behind the kind of scaler it was fitted to (mfx-kind.h): macOS has another one for an M5 with 20 GPU cores or more, and with 20 of them the kind changes with the size of
+# the picture. A number holds behind every kind. The log says once what is off, and names the kind.
+v4=_M4FXTemporalScalingEffectV4 bbr=_MFXTemporalScalingEffectBBR
+is() { # value of the switch ("-": not set), the most behind V4, BBR, V4 again and one nobody knows, how often the log says that it is off
+    [ "$1" = - ] && unset WINMAC_METALFX_MOTION_SHARP || export WINMAC_METALFX_MOTION_SHARP="$1"
+    said=$("$check" kinds $v4 $bbr $v4 _MFXTemporalScalingEffectV5 2>&1)
+    [ "$(printf '%s\n' "$said" | tail -1)" = "$2" ] && [ "$(printf '%s\n' "$said" | grep -c "MOTION_SHARP: off.*($bbr)")" = "$3" ] || { printf 'wrong with "%s": %s\n' "$1" "$said"; exit 1; }
+}
+is - '1 0 1 0' 1
+is '' '1 0 1 0' 1
+is on '1 0 1 0' 1
+is 0.6 '0.6 0.6 0.6 0.6' 0
+is 1 '1 1 1 1' 0
+is 0 '0 0 0 0' 0
+unset WINMAC_METALFX_MOTION_SHARP
 if xcrun -sdk macosx -f metal > /dev/null 2>&1; then
     # By the rules the bridge asks for. No question for a number that is none may get lost: the fast rules mark every comparison as one that has none.
     xcrun -sdk macosx metal -Wall -Werror -fmetal-math-mode=relaxed -fmetal-math-fp32-functions=fast -x metal -S -emit-llvm -o "$check" "$text"
@@ -385,7 +422,7 @@ CXX
 # The longer way to reckon, to the last bit, has no use here and makes the program two and a half times as long.
 [ "$(grep -c 'options.mathMode = MTLMathModeRelaxed;' tools/metal/bridge/mfx-motion.h)" = 1 ]
 # Both ways through the bridge ask, only for what MetalFX made, and with the motion the scaler got. The spatial scaler never does.
-[ "$(grep -c '= !encoded_fsr4 && mfx_motion_on(&mm, motion_tex, dst_tex, env_sharp, use_sharp, uflags, mfx_temporal.reset,' "$bridge")" = 2 ]
+[ "$(grep -c '= !encoded_fsr4 && mfx_motion_on(&mm, mfx_temporal, motion_tex, dst_tex, env_sharp, use_sharp, uflags, mfx_temporal.reset,' "$bridge")" = 2 ]
 # With the exposure the scaler got: for a title that brings its own as for one that has it found.
 [ "$(grep -c '^ *mfx_exposure((uflags & 0x20ull) != 0 || exp_tex) / mfx_temporal.preExposure, in_w, in_h, out_w, out_h,$' "$bridge")" = 2 ]
 [ "$(grep -c 'mfx_motion_on(' "$bridge")" = 2 ]

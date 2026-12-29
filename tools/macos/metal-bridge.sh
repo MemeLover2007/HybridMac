@@ -9559,10 +9559,10 @@ static struct mfx_temporal_key mfx_temporal_k;
 static void say_mfx_temporal(int auto_exp, int dyn_res)
 {
     const struct mfx_temporal_key *k = &mfx_temporal_k;
-    fprintf(stderr, "winmac_metal: MetalFX temporal scaler created %lux%lu -> %lux%lu (cfmt=%lu dfmt=%lu mfmt=%lu rfmt=%lu auto_exp=%d dyn=%d)\n",
+    fprintf(stderr, "winmac_metal: MetalFX temporal scaler created %lux%lu -> %lux%lu (cfmt=%lu dfmt=%lu mfmt=%lu rfmt=%lu auto_exp=%d dyn=%d kind=%s)\n",
             (unsigned long)k->in_w, (unsigned long)k->in_h, (unsigned long)k->out_w, (unsigned long)k->out_h,
             (unsigned long)k->color_fmt, (unsigned long)k->depth_fmt, (unsigned long)k->motion_fmt,
-            (unsigned long)k->reactive_fmt, auto_exp, dyn_res);
+            (unsigned long)k->reactive_fmt, auto_exp, dyn_res, object_getClassName(mfx_temporal));      // which of macOS's kinds it is: mfx-kind.h
 }
 // How far this scaler reaches differs from chip to chip. One that was refused is asked for again every ten seconds and not for every picture, which takes time each time. It is
 // told once: without it FSR 4 is not handed the picture either, and the spatial one does the work. The starter reads this line, too.
@@ -17381,7 +17381,7 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
 #endif
                             // WINMAC_METALFX_MOTION_SHARP (mfx-motion.h): what moves is sharpened on the way into the title's target, so MetalFX writes beside it.
                             struct mfx_motion_args mm;
-                            int moves = !encoded_fsr4 && mfx_motion_on(&mm, motion_tex, dst_tex, env_sharp, use_sharp, uflags, mfx_temporal.reset,
+                            int moves = !encoded_fsr4 && mfx_motion_on(&mm, mfx_temporal, motion_tex, dst_tex, env_sharp, use_sharp, uflags, mfx_temporal.reset,
                                                                        mfx_exposure((uflags & 0x20ull) != 0 || exp_tex) / mfx_temporal.preExposure, in_w, in_h, out_w, out_h,
                                                                        mfx_temporal.motionVectorScaleX, mfx_temporal.motionVectorScaleY, direct_dst);
                             if (moves && direct_dst) {
@@ -20682,7 +20682,7 @@ static NTSTATUS submit(void *p)
                             // Copy / sharpen / RGB9E5-pack MetalFX output into the title's destination texture.
                             // WINMAC_METALFX_MOTION_SHARP (mfx-motion.h): and sharpen what moves.
                             struct mfx_motion_args mm;
-                            const int moves = !encoded_fsr4 && mfx_motion_on(&mm, motion_tex, dst_tex, env_sharp, use_sharp, uflags, mfx_temporal.reset,
+                            const int moves = !encoded_fsr4 && mfx_motion_on(&mm, mfx_temporal, motion_tex, dst_tex, env_sharp, use_sharp, uflags, mfx_temporal.reset,
                                                                              mfx_exposure((uflags & 0x20ull) != 0 || exp_tex) / mfx_temporal.preExposure, in_w, in_h, out_w, out_h,
                                                                              mfx_temporal.motionVectorScaleX, mfx_temporal.motionVectorScaleY, 0);
                             id<MTLComputePipelineState> fp = moves ? mfx_motion_pso[dst_rgb9e5 ? 1 : 0] : mfx_finish_pipeline(dst_rgb9e5 ? 1 : 0);

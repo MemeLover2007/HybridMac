@@ -123,16 +123,16 @@ GEMESSEN = 'Measured on an M5 Pro as a Series X, the same walk: '
 NEUES = {
     ('metalfx', 'light'): ('faster', [
         'FSR 4 instead of MetalFX, rendered at 960 × 544 instead of 1280 × 720.',
-        GEMESSEN+'9 % more frames per second. The picture stays about as fine.',
+        GEMESSEN+'about 9 % more frames per second. The picture stays about as fine.',
         'On an M3 or M4 nobody has measured both yet. I calculated 5 to 15 % more frames there.']),
     ('compact', 'light'): ('faster', [
         'Rendered at 960 × 544 instead of 1280 × 720. FSR 4 stays on.',
-        GEMESSEN+'9 % more frames per second, but 12 % less fine detail in motion.',
+        GEMESSEN+'about 9 % more frames per second, but 12 % less fine detail in motion.',
         'On your chip nobody has measured it yet. I calculated 10 to 15 % more frames.']),
     ('metalfx-max', 'standard'): ('new', [
         'FSR 4 instead of MetalFX. Everything else stays as it is.',
         'On an M5 Pro FSR 4 showed more fine detail in motion, with as many frames per second (measured on 29 December 2026).',
-        'Players measured 28 frames per second with it on an M3 Max and 30 on an M4 Max. With MetalFX it can be 1 or 2 more there.']),
+        'Players measured 28 frames per second with it on an M3 Max and 30, the limit, on an M4 Max. With MetalFX I calculated 1 or 2 more on the M3 Max.']),
     ('metalfx-max', 'compact'): ('faster', [
         'Series S instead of Series X: less work for the graphics chip, but also less detail.',
         'FSR 4 instead of MetalFX.',

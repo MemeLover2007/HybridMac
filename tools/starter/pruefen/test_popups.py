@@ -511,6 +511,15 @@ class Bessere(tp.MitLauf):
         app = (HIER.parent/'app/Popups.swift').read_text(encoding='utf-8')
         self.assertIn('.keyboardShortcut(!awake || button.go == "share" || button.id == "use" ? nil : ', app)
 
+    def test_jede_zahl_sagt_woher_sie_kommt(self):
+        """Gemessen, gerechnet oder geschaetzt: Das steht im selben Satz wie die Zahl. Nur wie viele Pixel es weniger sind, ist keine Messung"""
+        zahl, woher = re.compile(r'\d[\d.]* (%|more|frames)'), re.compile(r'[Mm]easured|calculated|estimate')
+        for paar, (_, punkte) in popups.NEUES.items():
+            saetze = [s for p in punkte for s in re.split(r'(?<=\.) ', p) if zahl.search(s) and 'fewer pixels' not in s]
+            self.assertTrue(saetze, paar)
+            for s in saetze:
+                self.assertRegex(s, woher, paar)
+
     def test_auch_der_andere_hinweis_bot_es_an(self):
         """Das Fenster mit AMD Redstone hat denselben Knopf. Wer dort geantwortet hat, wird nicht gleich noch einmal danach gefragt"""
         for wer, danach in ((('M4', 10, 16), ['better-fsr4']), (('M5 Pro', 16, 24), [])):

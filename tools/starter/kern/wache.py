@@ -458,6 +458,9 @@ def ausgesetzt(end):
 
 
 FEST = 'It may keep some memory, and it only goes away when you restart your Mac. You can do that whenever it suits you.'
+# So endet das Spiel, wenn es jemand von aussen darum bittet: "Quit" in der Aktivitaetsanzeige, ein Befehl im Terminal, das Abmelden. Kein Absturz, und der Titel einer Meldung sagte
+# "Game closed by itself" (Issue 92). -9 steht nicht hier: So nimmt macOS auch jemanden aus dem Speicher, wenn der ausgeht
+VON_AUSSEN = {-1: 'SIGHUP', -2: 'SIGINT', -15: 'SIGTERM'}
 
 
 def schlusswort(run, end):
@@ -479,6 +482,10 @@ def schlusswort(run, end):
                   'end', code=code or 1)
     elif end.get('haelt_fest'):
         sagen('\nThe game was closed, but macOS still holds on to its process, which does nothing any more. '+FEST, 'end', code=1)
+        if wache.get('weiter'):
+            sagen(ausgesetzt(end), 'dropout')
+    elif code in VON_AUSSEN and not end.get('abbruch'):
+        sagen('\nThe game was quit from outside HybridMac (%s), for example in Activity Monitor.' % VON_AUSSEN[code], 'end', code=0)
         if wache.get('weiter'):
             sagen(ausgesetzt(end), 'dropout')
     elif code not in (0, None) and not end.get('abbruch'):

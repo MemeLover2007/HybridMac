@@ -509,7 +509,8 @@ def zusammenfassung(run, orte, d, notiz):
     code, bench = end.get('game_exit'), start.get('benchmark')
     strecke = bericht.strecke(d['bilder']) if bench else []         # im eingebauten Benchmark zaehlen nur diese Bilder
     wie = ('hang' if w.get('haenger') else 'benchmark finished' if strecke and (end.get('abbruch') or code == 0) else
-           'stopped by you' if end.get('abbruch') else 'normal' if code == 0 else 'still running or lost' if code is None else 'error')
+           'stopped by you' if end.get('abbruch') else 'normal' if code == 0 else 'still running or lost' if code is None else
+           'quit from outside' if code in wache.VON_AUSSEN else 'error')
     e = json.loads((run/'env.json').read_text(encoding='utf-8')) if (run/'env.json').is_file() else {}
     schalter = {k: v if k != 'WINMAC_SHADER_REPLACE' else '%d programs' % (v.count(',')+1) for k, v in sorted(e.items())
                 if k.startswith(('WINMAC_', 'MTL_', 'WINE', 'SDL_', 'ROSETTA'))}

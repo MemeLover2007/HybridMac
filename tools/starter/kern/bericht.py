@@ -257,7 +257,7 @@ def ausdauer(s, b):
     richtig zu Ende ging."""
     from .protokoll import dauer_s
     k, minuten = s['memory'], dauer_s(s)//60
-    gut = 'crash-free' if not s['hang'] and s['ended'] in ('normal', 'stopped by you', 'benchmark finished') else \
+    gut = 'crash-free' if not s['hang'] and s['ended'] in ('normal', 'stopped by you', 'quit from outside', 'benchmark finished') else \
         'ended by a hang of the graphics chip' if s['hang'] or s['ended'] == 'hang' else 'ended by an error' if s['ended'] == 'error' else 'no end in the log'
     quellen = {x.get('source') for x in s.get('power', {}).values() if x.get('source')}
     z = ['%dm measured' % (b['seconds']//60)+(' / %dm total ' % minuten if minuten >= b['seconds']//60 else ', ')+gut]

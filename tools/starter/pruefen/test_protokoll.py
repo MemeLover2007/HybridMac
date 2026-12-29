@@ -965,8 +965,24 @@ class Teilen(MitLauf):
                            (dict(ended='error', exit_code=97), 'Game closed by itself (code 97)'), (dict(guard=dict(dropouts_survived=3)), '3 dropouts'),
                            (dict(guard=dict(dropouts_survived=1), ended='stopped by you', exit_code=58), '1 dropout'), (dict(ended='stopped by you', exit_code=58), 'Log: 29.8 FPS'),
                            (dict(ended='error', exit_code=5, guard=dict(dropouts_survived=2)), 'Game closed by itself (code 5), 2 dropouts'),
+                           (dict(ended='quit from outside', exit_code=-15), 'Log: 29.8 FPS'), (dict(ended='quit from outside', exit_code=-15, guard=dict(dropouts_survived=2)), '2 dropouts'),
                            (dict(ended='still running or lost', exit_code=None), 'Session was cut off'), (dict(benchmark_run=dict(finished=False)), 'Benchmark not finished')):
             self.assertEqual(bericht.kurz_gesagt(dict(s, **mehr)), soll+' on M4 Max, 36 GB')
+
+    def test_von_aussen_beendet(self):
+        """Signal 15 schickt die Aktivitaetsanzeige bei "Quit". Das Spiel ist dann nicht von selbst zugegangen, und niemand hoert von einem Fehler (Issue 92). Mit 9 raeumt macOS auch
+        auf, wenn der Speicher ausgeht: Das bleibt einer"""
+        for i, (code, soll) in enumerate(((-15, 'quit from outside'), (-2, 'quit from outside'), (-9, 'error'), (5, 'error'), (0, 'normal'))):
+            with self.subTest(code=code):
+                lauf = self.lauf(bilder=300, stufe='medium', code=code, name='20261224-10000%d-000001_Hybrid_1' % i)
+                a = protokoll.packen(lauf, self.orte)
+                self.assertRegex(a['summary'], r'(?m)^Ended +'+re.escape(soll))
+                gesagt = []
+                with mock.patch.object(protokoll.wache, 'sagen', lambda text, art='', **mehr: gesagt.append((text.strip(), art, mehr.get('code')))):
+                    protokoll.wache.schlusswort(lauf, dict(game_exit=code, wache={}))
+                self.assertEqual((len(gesagt), gesagt[0][1], gesagt[0][2]), (1, 'end', 0 if soll != 'error' else code))
+                self.assertEqual('quit from outside' in gesagt[0][0], soll == 'quit from outside')
+                self.assertEqual('did not end normally' in gesagt[0][0], soll == 'error')
 
     def test_groessen_des_bildformats(self):
         """Bei 16:10 heissen sie anders als bei 16:9, in der Meldung und in der Datei"""
@@ -2078,7 +2094,7 @@ class Benchmark(MitLauf):
         self.assertIn('\nmemory: peak_ram_gib=16.0 | 1.5 GB swap at most, +0.5 GB of it while it ran | thermal level 2 of macOS (0 = normal)\n', bericht.text(s, s['benchmark'], 'world'))
         gut = '4m measured / 5m total crash-free, 0 frames >100 ms, 16.0 GB peak RAM, +0.5 GB swap delta, thermal level 2, 0 GPU errors, AC power'
         weg = lambda d, *n: {k: v for k, v in d.items() if k not in n}
-        for neu, soll in (({}, gut), (dict(ended='stopped by you'), gut), (dict(ended='error'), gut.replace('crash-free', 'ended by an error')),
+        for neu, soll in (({}, gut), (dict(ended='stopped by you'), gut), (dict(ended='quit from outside'), gut), (dict(ended='error'), gut.replace('crash-free', 'ended by an error')),
                           (dict(ended='hang', hang='x'), gut.replace('crash-free', 'ended by a hang of the graphics chip')), (dict(ended='still running or lost'), gut.replace('crash-free', 'no end in the log')),
                           (dict(guard=dict(s['guard'], dropouts_survived=3), gpu_errors=5), gut.replace('0 GPU errors', '5 GPU errors, the graphics chip stopped for a moment 3 times and the game went on')),
                           (dict(guard=dict(s['guard'], dropouts_survived=1, at_the_end=True), gpu_errors=1), gut.replace('0 GPU errors', '1 GPU errors, the graphics chip stopped for a moment 1 time, the last one right before the game was quit')),

@@ -26,7 +26,7 @@ ALLEIN = {'upscaler': ('picture', 'Upscaler', 'fsr4', 'temporal'), 'present_filt
           'frame_counter': ('picture', 'Frame-rate counter', 'hud', 'off'), 'hdr_look': ('picture', 'HDR: dark tones, colours', '', 'like SDR'),
           'mouse_speed': ('controls', 'Mouse look speed', '', '1x'), 'mouse_updown': ('controls', 'Up and down', '', '1x'), 'mouse_aim': ('controls', 'While aiming', '', '1x'),
           'control_scheme': ('controls', 'Control scheme in the game', '', '')}
-WERT = re.compile(r'[\w.+-][\w .+-]{0,31}')
+WERT = re.compile(r'[\w.+-][\w .+%-]{0,31}')
 
 
 def datei(orte):

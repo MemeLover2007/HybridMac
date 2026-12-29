@@ -181,6 +181,36 @@ What macOS knows is up to macOS. In the property lists of 27.2 its drivers name,
 
 An Xbox One controller that has another product ID on its cable is in none of these lists.
 
+**Settings of one's own** (`WINMAC_PAD_SETTINGS`, [tuning.md](tuning.md)) are for a kind of controller: `dualsense`, `dualshock4`, `xbox`, `nintendo` or `other`. What a controller is says macOS (`ds_kind_of` in
+`tools/macos/dualsense.m`), and on the way through Wine its product ID. `gameinput_padmap.rs` puts them between a controller's reading and everything that is done with it for the title. The buttons
+of the controller go by their place: `South East West North L1 R1 L2 R2 L3 R3 Up Down Left Right Create Options Touchpad Share Paddle1 Paddle2 Paddle3 Paddle4`, where `Create` is the small one on the left (View, Share,
+minus) and `Options` the one on the right (Menu, plus). Each can be one of the title's: `A B X Y LB RB LT RT LS RS Up Down Left Right View Menu`, or none.
+
+| Line | What it says |
+|---|---|
+| `dualsense.both.R1=RT` | What the button does everywhere. Nothing behind the `=`: nothing |
+| `dualsense.foot.R1=RB`, `dualsense.car.R1=LS` | The same only on foot, or only at the wheel, by the same answer that switches the driving keys. In the title's menus and on its map `both` counts |
+| `xbox.vibration=60`, `dualsense.buzz=0` | How much of the title's rumble arrives, in percent, in the handles and in the triggers |
+| `dualsense.resist.left=20`, `dualsense.resist.right=20` | How strongly the triggers of a DualSense push back, in percent |
+| `dualsense.light=#0040FF` | The light of a DualSense or a DualShock 4; `off`, or `auto` for the launcher's |
+| `xbox.swap=1`, `xbox.invert=1` | The sticks change places; the camera goes up where it went down |
+| `xbox.dead.left=0.1`, `xbox.dead.right=0` | A dead zone for this stick alone, up to 0.4, in place of `WINMAC_STICK_DEADZONE` |
+| `xbox.rest=0.02,0,0,-0.01`, `xbox.reach=0.95,1` | Where the axes rest (left x and y, right x and y), and how far each stick goes |
+
+In Terminal, where `both` may be left out:
+
+```sh
+./Start.command controller                                    # what each button does; a * marks what somebody changed
+./Start.command controller set dualsense.R1 RT                # R1 is now RT: shoot on foot, gas in a car
+./Start.command controller set dualsense.car.Touchpad LS      # only in a car: the horn on the touchpad
+./Start.command controller set xbox.vibration 50              # half as much rumble
+./Start.command controller reset dualsense.R1                 # as it comes again; with a kind alone all of it, with nothing everything
+```
+
+A trigger that does what a button does is down from half of its way on and up again below 0.4, and a button on a trigger pulls it all the way. A button that is held keeps what it does until it is let go, also when the settings change or
+the player gets into a car meanwhile. The settings menu (F10) and the chord for first person go by the buttons themselves, so nobody can lock themselves out. As they come the touchpad is View, and Share and the paddles do nothing; while one of these
+does something, macOS is asked not to take a picture with Share. The legend in the picture (`WINMAC_INPUT_GUIDE`) stays away while one of its eight buttons is somewhere else. Share, the paddles and Nintendo's controllers were tried as stand-ins only.
+
 Steam turns a controller into a mouse and keys for the desktop while it runs beside a game that is not its own. The title would then get the left stick twice, as
 the stick and as arrow keys, which are the D-pad here. So an arrow key that goes down while the left stick points its way does not count until it is let go
 (`gameinput_echo.rs`, `WINMAC_PAD_ECHO`), and while `dualsense.m` reads the controller the bridge leaves out what a process named Steam makes, by the number of

@@ -330,6 +330,7 @@ impl Drop for NativePad {
 /// device still held (e.g. R2 trigger or Confirm button) is masked back to rest
 /// until that specific device is released, without blocking other devices; of
 /// the keyboard each key for itself, so that one that hangs blocks no other.
+/// A mouse is held by its buttons: one that only moves turns the camera at once.
 #[derive(Default)]
 pub(super) struct MenuRelease {
     was_taken: bool,
@@ -353,13 +354,15 @@ impl MenuRelease {
             self.hold_mouse = false;
             return;
         }
+        let moves = PadState { right_x: mouse.right_x, right_y: mouse.right_y, ..PadState::default() };
+        let clicks = PadState { right_x: 0.0, right_y: 0.0, ..*mouse }.pressed();
         if self.was_taken {
             self.was_taken = false;
             for (slot, pad) in pads.iter().enumerate() {
                 self.hold_pad[slot] = pad.is_some_and(|p| p.pressed());
             }
             self.hold_keys = keys.iter().map(|k| k.virtual_key).collect();
-            self.hold_mouse = mouse.pressed();
+            self.hold_mouse = clicks;
         }
         for (slot, pad) in pads.iter_mut().enumerate() {
             if self.hold_pad[slot] {
@@ -373,8 +376,8 @@ impl MenuRelease {
         self.hold_keys.retain(|&vk| keys.iter().any(|k| k.virtual_key == vk));
         keys.retain(|k| !self.hold_keys.contains(&k.virtual_key));
         if self.hold_mouse {
-            if mouse.pressed() {
-                *mouse = PadState::default();
+            if clicks {
+                *mouse = moves;
             } else {
                 self.hold_mouse = false;
             }
@@ -527,6 +530,22 @@ mod tests {
         pads[0] = Some(PadState { buttons: A, ..Default::default() });
         gate.filter(false, &mut pads, &mut keys, &mut mouse);
         assert_eq!(pads[0], Some(PadState { buttons: A, ..Default::default() }));
+    }
+
+    #[test]
+    fn a_mouse_that_moves_when_the_menu_closes_turns_the_camera_at_once() {
+        let mut gate = MenuRelease::default();
+        let mut seen = |taken, mut mouse: PadState| {
+            gate.filter(taken, &mut [None; PADS], &mut Vec::new(), &mut mouse);
+            mouse
+        };
+        let moves = PadState { right_x: 0.6, right_y: -0.4, ..Default::default() };
+        let both = PadState { left_trigger: 1.0, ..moves };
+        seen(true, PadState::default());
+        assert_eq!(seen(false, moves), moves);
+        // A button that is still down from before waits until it is let go, and the camera does not.
+        seen(true, PadState::default());
+        assert_eq!([both, both, moves, both].map(|mouse| seen(false, mouse)), [moves, moves, moves, both]);
     }
 
     #[test]

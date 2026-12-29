@@ -52,7 +52,7 @@ OBJC
     sed -n '/^struct m4_cb_blackbox {/,/^static struct m4_cb_blackbox/p' "$root/tools/macos/metal-bridge.sh"
     cat "$root/tools/metal/bridge/error-reason.h"
     sed -n '/^\/\/ ---- begin haenger_kopf/,/^\/\/ ---- end haenger_kopf/p' "$root/tools/macos/metal-bridge.sh"
-    echo 'static void keep_resident(void) { } static void nq_nachsehen(u64 t) { (void)t; }'
+    echo 'static void keep_resident(void) { } static void nq_nachsehen(u64 t) { (void)t; } static void nx_look(u64 t) { (void)t; }'
     grep -E '^enum \{ HG_MAIN|^static const char \*const hg_name|^static _Atomic u64 hg_(in|orders|since)' "$root/tools/metal/bridge/handoff-gate.h"
     sed -n '/^\/\/ ---- begin haenger_waechter/,/^\/\/ ---- end haenger_waechter/p' "$root/tools/macos/metal-bridge.sh" |
         sed '/^\/\/ ---- begin auslastung/,/^\/\/ ---- end auslastung/d'

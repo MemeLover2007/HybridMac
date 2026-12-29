@@ -50,6 +50,7 @@ typedef struct {
     int hurt, slow_pairs;       // how many pairs in a row held the title up, and how many of them because the window was slow to show and to give back
     double until, rest, since;  // until when made pictures are left out (0: they are not), for how long the next time, and since when they are back
     double slow; int alone, calm;       // what a real picture by itself took to the screen then, how many there were, and how many in a row took much less
+    int idle; double loose;     // how many pairs in a row found the graphics chip with nothing left to do, the window having kept them back; until when pairs show at once for that
     int full, trial; double pace;               // how many pairs in a row held the title up a little, what they took, and whether made ones are left out to see if it is faster by itself
     int tight; double again, wait;              // it is, and there is no room for two; when to try again, and how long after that
     unsigned nr, chip_nr; double chip;          // which pair this is, the last one the graphics chip is done with, and when it was
@@ -113,6 +114,7 @@ static void plan_done(FGPlan *s, const FGPair *p)
 {
     const double ready = p->ready;
     if (s->chip && p->nr <= s->chip_nr) return;
+    s->idle = !p->alone && plan_idle(p) ? s->idle + 1 : 0;
     if (!p->alone) {
         const double need = p->given - p->called - p->held + ready - p->begun;
         s->need = s->need ? s->need + 0.1 * (need - s->need) : need;
@@ -180,7 +182,10 @@ static int plan_pair(FGPlan *s, FGPair *p, double called, double held, int alone
     if (s->coarse > 0) s->coarse--;
     // From when the real one shows until the next made one can: the window gives a picture back, the pair is made, and it goes to the screen
     const double room = s->need + fmax(0, fmin(s->way + s->back, 0.0045)) + 0.001 + 0.25 * step;
-    if (low < s->least + room || took < 2.75 * s->least || s->until) { s->due = 0; return 0; }
+    // A picture shown at a time of its own gives the one ahead back later than one shown at once. On a screen of 60 that can hold a title at three of its pictures, which
+    // cannot be halved anyway, while the graphics chip has nothing to do for part of each.
+    if (s->idle >= 8 && s->least > 0.012 && s->fine > s->least * 0.9 && took < 3.3 * s->least) { s->loose = called + 10; s->idle = 0; }
+    if (low < s->least + room || took < 2.75 * s->least || s->until || called < s->loose) { s->due = 0; return 0; }
     const double half = fmax(s->least, fmin(took * 0.5, low - room)), most = fmax(0, low - half - room);
     const double soonest = (chip ? p->guess_chip : p->guess_call) + s->way;
     double due = s->due ? s->due + took : soonest;

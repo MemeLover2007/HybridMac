@@ -154,7 +154,7 @@ GANZ = [['plan', PLAN], *[['step', t] for t in PLAN]]
 
 def git(ort, *worte):
     """Ohne das Aufraeumen nach einem Commit: Es laeuft im Hintergrund weiter und nimmt der App die Dateien weg, die sie gerade kopiert"""
-    return sp.run(['/usr/bin/git', '-c', 'user.name=t', '-c', 'user.email=t@localhost', '-c', 'init.defaultBranch=main', '-c', 'commit.gpgsign=false',
+    return sp.run(['/usr/bin/git', '-c', 'user.name=t', '-c', 'user.email=t@localhost', '-c', 'init.defaultBranch=main', '-c', 'commit.gpgsign=false', '-c', 'maintenance.auto=false',
                    '-c', 'gc.auto=0', '-c', 'maintenance.auto=false', '-C', str(ort), *worte], check=True, capture_output=True, text=True).stdout.strip()
 
 

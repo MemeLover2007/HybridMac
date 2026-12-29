@@ -46,6 +46,19 @@ if sys.argv[1] == 'umschalten':
     (heim/'pfade.json').write_text(json.dumps(pfade))
     print(json.dumps(dict(v=1, art='done', text='switched', shaders_again=False)))
     sys.exit()
+if sys.argv[1] == 'remove':
+    shutil.rmtree(heim/'fassungen'/sys.argv[2])
+    print(json.dumps(dict(v=1, art='done', text='deleted', id=sys.argv[2])))
+    sys.exit()
+commit = subprocess.run(['/usr/bin/git', 'rev-parse', 'HEAD'], cwd=hier, capture_output=True, text=True).stdout.strip()[:12]
+f = heim/'fassungen'/commit
+if f.with_name(commit+'.left').is_dir():
+    f.with_name(commit+'.left').rename(f)
+if (f/'fassung.json').is_file():
+    print(json.dumps(dict(v=1, art='done', id=commit, text='is there already')))
+    sys.exit()
+with (heim/'gebaut').open('a') as h:
+    h.write(' '.join([commit, *sys.argv[1:]])+'\n')
 print(json.dumps(dict(v=1, art='progress', text='Building', fertig=1, gesamt=2)), flush=True)
 if art == 'frage':
     print(json.dumps(dict(v=1, art='question', id='crates', text='May Cargo load 22 MB from crates.io?')), flush=True)
@@ -58,19 +71,17 @@ if art == 'kaputt':
 if art == 'langsam':
     (heim/'baut').write_text(str(os.getpid()))
     __import__('time').sleep(3)
-commit = subprocess.run(['/usr/bin/git', 'rev-parse', 'HEAD'], cwd=hier, capture_output=True, text=True).stdout.strip()[:12]
-f = heim/'fassungen'/commit
+wann = 1+max([int(json.loads(p.read_text())['gebaut'][-2:]) for p in (heim/'fassungen').glob('*/fassung.json')], default=0)
 (f/'bruecke-arm/aarch64-unix').mkdir(parents=True)
 (f/'winmac.exe').write_text('exe')
 shutil.copy(heim/('ohne.so' if art == 'schutzlos' else 'mit.so'), f/'bruecke-arm/aarch64-unix/winmac_metal.so')
-nr = len(list((heim/'fassungen').iterdir()))
-(f/'fassung.json').write_text(json.dumps(dict(commit=commit, gebaut='2026-12-24T10:0%d' % nr, shader_schluessel=schluessel)))
+(f/'fassung.json').write_text(json.dumps(dict(commit=commit, gebaut='2026-12-24T10:%02d' % wann, shader_schluessel=schluessel)))
 print(json.dumps(dict(v=1, art='done', id=commit, text='built')))
 '''
 
 
 def git(ort, *worte):
-    return sp.run(['/usr/bin/git', '-c', 'user.name=t', '-c', 'user.email=t@localhost', '-c', 'init.defaultBranch=main', '-c', 'commit.gpgsign=false',
+    return sp.run(['/usr/bin/git', '-c', 'user.name=t', '-c', 'user.email=t@localhost', '-c', 'init.defaultBranch=main', '-c', 'commit.gpgsign=false', '-c', 'maintenance.auto=false',
                    '-C', str(ort), *worte], check=True, capture_output=True, text=True).stdout.strip()
 
 
@@ -800,14 +811,14 @@ class MitZweiUpdates(Basis):
         with update.baum(self.orte, self.repo, ziel['commit']) as ort:
             update.bereitlegen(self.orte, self.repo, ort, ziel)
 
-    def schritte(self, wirft):
+    def schritte(self, wirft, jeder=1):
         """Alles liegt bereit, und das Umstellen wird bei jedem seiner Schritte einmal gestoert: Vor der n-ten Zeile von update.stellen kommt `wirft`. Liefert n, bis
-        es einmal ganz durchgeht"""
+        es einmal ganz durchgeht. `jeder`: nur bei jedem so vielten"""
         w, sicher = self.w, self.w.with_name(self.w.name+'-sicher')
         self.bereit()
         sp.run(['/bin/cp', '-cRp', str(w), str(sicher)], check=True)
         self.addCleanup(shutil.rmtree, sicher)
-        for n in itertools.count(1):
+        for n in itertools.count(1, jeder):
             zaehler = itertools.count(1)
 
             def zeile(rahmen, art, _):
@@ -827,7 +838,7 @@ class MitZweiUpdates(Basis):
                 sp.run(['/bin/cp', '-cRp', str(sicher/name), str(w/name)], check=True)
             p = self.repo/'aus/zurueck/plan.json'                           # die Kopien sind andere Ordner als die auf dem Zettel
             plan = json.loads(p.read_text())
-            plan.update(teil=update.nummer(self.repo/'aus/zurueck/tools'), satz=[plan['satz'][0], update.nummer(self.privat/plan['satz'][0])])
+            plan.update(teil=update.nummer(self.repo/'aus/zurueck/tools'), satz=plan['satz'] and [plan['satz'][0], update.nummer(self.privat/plan['satz'][0])])
             p.write_text(json.dumps(plan))
 
     def alles_da(self):
@@ -1239,7 +1250,7 @@ class Rueckweg(MitZweiUpdates):
 
     def test_shader_die_die_alte_werkstatt_fuer_veraltet_haelt(self):
         """Seit sie `grund` zu den vorbereiteten Shadern schreibt, erkennt eine Werkstatt von davor sie nicht wieder und will alles noch einmal machen. Auch das steht vorher
-        da und nachher. Wer noch nicht "Make native" geklickt hat, hat den Vermerk nicht, und seine gelten weiter"""
+        da und nachher. Wer noch nicht "Make native" geklickt hat, hat den Vermerk nicht, und seine gelten weiter. Mit den eigenen Shadern fuer Haar (`haar`) ist es ebenso"""
         mit, p = {'tools/shader-werkstatt/werkstatt.py': "k['grund']\n"}, self.w/'heim/speicher/karte/Warmcache/WERKSTATT.json'
         self.zweites(**mit)
         for vermerk, noch_einmal in (('{"kennung": "x"}', False), ('{', False), ('{"kennung": "x", "grund": "y"}', True)):
@@ -1251,6 +1262,16 @@ class Rueckweg(MitZweiUpdates):
             self.neue_version(n, **mit)
             self.assertEqual(update.einbauen(self.orte, repo=self.repo), 0)
         self.assertRegex(self.stand()['note'], 'shaders stay.$')          # die davor kennt ihn
+        haar = [('{"grund": "y", "haar": false}', False), ('{"grund": "y", "haar": true}', True), ('{\n "grund": "y",\n "haar": "order"\n}', True)]
+        for kennt_haar in (False, True):
+            for vermerk, noch_einmal in haar:
+                p.write_text(vermerk)
+                self.assertEqual('Click "Make native" afterwards' in self.stand()['note'], noch_einmal and not kennt_haar)
+            for n in (5, 6)*(not kennt_haar):
+                self.neue_version(n, **{'tools/shader-werkstatt/werkstatt.py': "k['grund'] = kurz(x, 'hair')\n"})
+                self.assertEqual(update.einbauen(self.orte, repo=self.repo), 0)
+        heute = (update.REPO/'tools/shader-werkstatt/werkstatt.py').read_text(encoding='utf-8')
+        self.assertTrue("'grund'" in heute and "'hair'" in heute, 'shader_neu looks for these words')
 
     def test_neue_geschichte_und_spaeter(self):
         """Auf GitHub ist die Geschichte neu geschrieben, und das Update kam nie in Benutzung ("Later"): Es geht zu der Version, die laeuft, und nicht noch eine weiter"""
@@ -1410,13 +1431,327 @@ class PlatteVoll(MitZweiUpdates):
             update.zurueck(self.orte, self.repo)
 
 
+class Fruehere(Basis):
+    """Die Liste hinter "Go back to previous version…": die letzten fuenf Versionen vor der laufenden, mit Datum"""
+    def setUp(self):
+        super().setUp()
+        self.eintraege, self.war = [], {}
+
+    def veroeffentlichen(self, *kennungen, gebaut=True, **dateien):
+        """Diese Versionen auf "GitHub" und hier. Ihr Eintrag kam jedes Mal schon einen Commit frueher, und was dazwischen lag, war nie veroeffentlicht"""
+        for k in kennungen:
+            davor = git(self.w/'fern', 'rev-parse', 'HEAD')
+            self.eintraege.insert(0, dict(eintrag(k, 'Neu in %s. Und noch etwas.' % k, 'Zweites.'), before=davor))
+            self.schreiben(self.w/'fern', liste(*self.eintraege), 'Was sich mit %s aendert' % k)
+            self.schreiben(self.w/'fern', {'a': k, **dateien}, k)
+            git(self.repo, 'pull', '-q')
+            self.war[k] = git(self.repo, 'rev-parse', '--short=12', 'HEAD')
+            if gebaut:
+                self.gebaut(self.war[k])
+
+    def gebaut(self, name, benutzt=True, **mehr):
+        """Die Fassung liegt fertig da, neuer als alle davor"""
+        o = self.w/'heim/fassungen'/name
+        o.mkdir(parents=True)
+        (o/'winmac.exe').write_text('exe')
+        nr = len(list(o.parent.iterdir()))
+        (o/'fassung.json').write_text(json.dumps(dict(dict(commit=name[:12], gebaut='2026-12-24T10:%02d' % nr, shader_schluessel='key1'), **mehr)))
+        if benutzt:
+            (self.w/'heim/pfade.json').write_text(json.dumps(dict(v=1, fassung=name)))
+
+    def zeilen(self, *felder):
+        z = update.zur_wahl(self.orte, self.repo)
+        self.fehlt, self.jetzt, self.gewaehlt = z['missing'], z['now'], z['chosen']
+        return [x[felder[0]] if len(felder) == 1 else tuple(x[f] for f in felder) for x in z['versions']]
+
+    def test_die_letzten_fuenf_mit_datum(self):
+        """Die neueste zuerst, ohne die laufende und ohne das, was nie veroeffentlicht war. Jede mit Tag und Nummer, ihrem ersten Satz und dem, was sie kostet"""
+        self.veroeffentlichen('2026-12-27', '2026-12-28', '2026-12-28-2', '2026-12-28-3', '2027-01-02', '2027-01-02-2', '2027-01-02-10')
+        (self.w/'heim/fassungen'/self.war['2026-12-28-2']).rename(self.w/'heim/fassungen'/(self.war['2026-12-28-2']+'.left'))       # von dieser ging einmal jemand zurueck
+        shutil.rmtree(self.w/'heim/fassungen'/self.war['2026-12-28'])
+        bleibt = 'Your settings, saves and shaders stay.'
+        self.assertEqual(self.zeilen('id', 'title', 'text', 'cost', 'note', 'shaders_again'), [
+            ('2027-01-02-2', '2 Jan 2027 · version 2', 'Neu in 2027-01-02-2.', 'On this Mac', bleibt, False), ('2027-01-02', '2 Jan 2027 · version 1', 'Neu in 2027-01-02.', 'On this Mac', bleibt, False),
+            ('2026-12-28-3', '28 Dec 2026 · version 3', 'Neu in 2026-12-28-3.', 'On this Mac', bleibt, False), ('2026-12-28-2', '28 Dec 2026 · version 2', 'Neu in 2026-12-28-2.', 'On this Mac', bleibt, False),
+            ('2026-12-28', '28 Dec 2026 · version 1', 'Neu in 2026-12-28.', 'Built first', 'This Mac builds it first. Until then the version you have stays in use. '+bleibt, False)])
+        self.assertEqual((self.fehlt, self.jetzt, self.gewaehlt), ('', '2 Jan 2027 · version 10', '2027-01-02-2'))
+        self.assertEqual([x['commit'][:12] for x in update.fruehere(self.orte, self.repo)[0]], [self.war[k] for k in self.zeilen('id')])
+        (self.w/'heim/einrichten.json').write_text(json.dumps(dict(dauer_s={'exe': 51.8, 'bridge-hybrid': 30.1, 'test-hybrid': 9.9})))
+        self.assertEqual(self.zeilen('cost')[-1], 'Built first, about 2 min')
+        for wohin, k in (('2026-12-28', '2026-12-28'), ('2026-12-28-1', '2026-12-28'), ('2026-12-28-003', '2026-12-28-3'), (self.war['2027-01-02'], '2027-01-02'), ('2027-01-02-10', None), ('2026-12-27', None), ('x', None), ('28', None)):
+            z = update.gewaehlt(self.orte, self.repo, wohin)
+            self.assertEqual(z and z['id'], k and self.war[k], wohin)
+        self.assertTrue(update.stand(self.orte, self.repo)['earlier'])
+
+    def test_weniger_als_fuenf(self):
+        """Dann steht nur da, was es gibt, und vor der ersten nichts. Einem Ordner ohne Git-Daten bleibt die vor dem letzten Update"""
+        self.veroeffentlichen('2026-12-28')
+        self.assertEqual((self.zeilen('id'), self.fehlt, self.gewaehlt, update.stand(self.orte, self.repo)['earlier']), ([], '', '', False))
+        self.veroeffentlichen('2026-12-28-2', '2026-12-29')
+        self.assertEqual((self.zeilen('id'), self.fehlt, update.stand(self.orte, self.repo)['earlier']), (['2026-12-28-2', '2026-12-28'], '', True))
+        (self.repo/'.git').rename(self.w/'git')
+        self.assertEqual((self.zeilen('id'), update.stand(self.orte, self.repo)['earlier']), ([], False))
+        update.merken(self.orte, previous=self.war['2026-12-28-2'], current=self.war['2026-12-29'])
+        self.assertEqual((self.zeilen('id', 'title'), update.stand(self.orte, self.repo)['earlier']), ([(self.war['2026-12-28-2'], self.war['2026-12-28-2'][:7])], True))
+        (self.w/'git').rename(self.repo/'.git')
+        (self.repo/update.NEUES).write_text('kaputt')                      # dann ist es wie frueher: eine, und die nennt ihr eigenes changes.json
+        self.assertEqual((self.zeilen('id', 'title'), update.stand(self.orte, self.repo)['earlier']), ([('2026-12-28-2', '28 Dec 2026 · version 2')], True))
+
+    def test_zu_alte_fehlen(self):
+        """Das Setup von vor dem 27. Dezember kennt nicht alles, was heute da ist, und schriebe es um. Solange so eine noch gebaut hier liegt, braucht sie keines"""
+        self.veroeffentlichen('2026-12-26-5', '2026-12-26-6', '2026-12-27', '2026-12-28')
+        self.assertEqual((self.zeilen('id'), self.fehlt), (['2026-12-27', '2026-12-26-6', '2026-12-26-5'], ''))
+        for k in ('2026-12-27', '2026-12-26-6'):
+            shutil.rmtree(self.w/'heim/fassungen'/self.war[k])
+        self.assertEqual((self.zeilen('id', 'cost'), self.fehlt), ([('2026-12-27', 'Built first'), ('2026-12-26-5', 'On this Mac')], update.ZU_ALT))
+        self.assertIsNone(update.gewaehlt(self.orte, self.repo, '2026-12-26-6'))
+        self.veroeffentlichen('2026-12-29', '2026-12-30', '2026-12-31', '2027-01-01')
+        self.assertEqual((len(self.zeilen('id')), self.fehlt), (5, ''))    # und wo es fuenf neuere gibt, fragt danach niemand
+
+    def test_zurueckgezogen(self):
+        """Eine Version, die sich als schlecht erwies, steht mit ihrem Grund da und nicht in der Liste, auch wenn erst das naechste Update das sagt"""
+        self.veroeffentlichen('2026-12-27', '2026-12-28', '2026-12-28-2', '2026-12-28-3')
+        update.merken(self.orte, previous=self.war['2026-12-28-2'], current=self.war['2026-12-28-3'])
+        self.assertEqual(self.zeilen('id'), ['2026-12-28-2', '2026-12-28', '2026-12-27'])
+        self.eintraege[1]['withdrawn'] = 'It can stop the graphics chip.\x1b[31m'
+        self.schreiben(self.w/'fern', liste(*self.eintraege), 'Zurueckgezogen')
+        update.nachsehen(self.repo)
+        for mehr in ([], ['2026-12-28-3']):         # erst nur geholt, dann auch eingebaut
+            self.assertEqual((self.zeilen('id'), self.fehlt), ([*mehr, '2026-12-28', '2026-12-27'], '28 Dec 2026 · version 2 is not offered any more. It can stop the graphics chip. [31m'))
+            self.assertEqual(self.gewaehlt, [*mehr, '2026-12-28'][0])       # die vor dem letzten Update ist es nicht mehr
+            self.assertIsNone(update.gewaehlt(self.orte, self.repo, '2026-12-28-2'))
+            self.veroeffentlichen(*['2026-12-29']*(not mehr))
+
+    def test_die_vor_dem_letzten_update_ist_immer_dabei(self):
+        """Auch wenn jemand viele Updates uebersprungen hat, wenn sie noch gar nicht in der Liste steht, oder wenn das letzte keinen eigenen Eintrag hatte"""
+        erste = git(self.repo, 'rev-parse', '--short=12', 'HEAD')
+        self.gebaut(erste)
+        self.veroeffentlichen('2026-12-27', '2026-12-28', '2026-12-29', '2026-12-30', '2026-12-31', '2027-01-01', gebaut=False)
+        self.gebaut(git(self.repo, 'rev-parse', '--short=12', 'HEAD'))
+        update.merken(self.orte, previous=erste, current=self.fassung())
+        heute = time.strftime('%d %b %Y').lstrip('0')
+        self.assertEqual(self.zeilen('id', 'title', 'cost')[-2:], [('2026-12-28', '28 Dec 2026 · version 1', 'Built first'), (erste, '%s · %s' % (heute, erste[:7]), 'On this Mac')])
+        self.assertEqual((len(self.zeilen('id')), update.gewaehlt(self.orte, self.repo, erste)['id'], self.gewaehlt), (5, erste, erste))      # vorgeschlagen ist, was er davor hatte
+        ohne = self.fassung()
+        self.schreiben(self.w/'fern', {'a': 'nur ein Commit'}, 'Ohne Eintrag')
+        git(self.repo, 'pull', '-q')
+        self.gebaut(git(self.repo, 'rev-parse', '--short=12', 'HEAD'))
+        update.merken(self.orte, previous=ohne, current=self.fassung())
+        self.assertEqual(self.zeilen('id', 'title', 'text')[:2], [(ohne, '1 Jan 2027 · '+ohne[:7], ''), ('2026-12-31', '31 Dec 2026 · version 1', 'Neu in 2026-12-31.')])
+        self.assertEqual(update.gewaehlt(self.orte, self.repo, ohne)['id'], ohne)
+
+    def test_shader_noch_einmal(self):
+        """Es steht vor dem Klick da, mit der Zeit, auch bei einer, die erst gebaut wird: Dann sagt es der Quelltext"""
+        self.veroeffentlichen('2026-12-27', '2026-12-28', **{'Cargo.lock': '1'})
+        self.veroeffentlichen('2026-12-29', '2026-12-30', gebaut=False, **{'Cargo.lock': 'uebersetzt anders'})
+        self.gebaut(self.war['2026-12-30'], shader_schluessel='key2')
+        shutil.rmtree(self.w/'heim/fassungen'/self.war['2026-12-27'])
+        with mock.patch.object(update, 'minuten', return_value=25):
+            self.assertEqual(self.zeilen('id', 'cost', 'shaders_again'), [('2026-12-29', 'Built first', False), ('2026-12-28', 'On this Mac + Make native', True), ('2026-12-27', 'Built first + Make native', True)])
+            self.assertEqual(self.zeilen('note')[1], 'Your settings and saves stay. Click "Make native" afterwards: the shaders have to be prepared again, about 25 minutes on this Mac.')
+
+    def test_nach_einem_update_bleiben_die_letzten_fuenf(self):
+        """Und die laufende. Was sich nicht genau so wieder bauen liesse, bleibt auch: mit eigenen Aenderungen, mit Classic, aus einem fremden Commit"""
+        self.veroeffentlichen('2026-12-27', '2026-12-28', '2026-12-29', '2026-12-30', '2026-12-31')
+        eigen, fremd, dazwischen = self.war['2026-12-27']+'-abcdef', 'f'*12, git(self.repo, 'rev-parse', '--short=12', self.war['2026-12-28']+'~1')
+        self.gebaut(eigen, benutzt=False)
+        self.gebaut(fremd, benutzt=False)
+        self.gebaut(dazwischen, benutzt=False)
+        self.gebaut(git(self.repo, 'rev-parse', '--short=12', self.war['2026-12-27']+'~1'), benutzt=False, klassisch=True)
+        da = lambda: {p.name for p in (self.w/'heim/fassungen').iterdir()}
+        vorher = da()
+        update.aufraeumen(self.orte, self.repo)
+        self.assertEqual(da(), vorher)                                      # erst vier fruehere
+        self.veroeffentlichen('2027-01-01')
+        update.aufraeumen(self.orte, self.repo)
+        self.assertEqual(vorher-da(), {dazwischen})                         # jetzt sind es fuenf, und dieser Stand gehoert nicht dazu
+        self.veroeffentlichen('2027-01-02', '2027-01-03')
+        (self.w/'heim/fassungen'/self.war['2026-12-28']).rename(self.w/'heim/fassungen'/(self.war['2026-12-28']+'.left'))
+        with mock.patch.object(update, 'einrichten', side_effect=ValueError('x')):
+            update.aufraeumen(self.orte, self.repo)                         # klappt es nicht, haelt es niemanden auf
+        update.aufraeumen(self.orte, self.repo)
+        self.assertEqual((self.zeilen('id'), {k for k, x in self.war.items() if x not in da()}), (['2027-01-02', '2027-01-01', '2026-12-31', '2026-12-30', '2026-12-29'], {'2026-12-27', '2026-12-28'}))
+        self.assertEqual((set(self.zeilen('cost')), eigen in da(), fremd in da(), len(da())), ({'On this Mac'}, True, True, 9))
+
+    def test_eine_aeltere_ist_keine_neue(self):
+        """Das Fenster bietet die zuletzt gebaute als "Use the new version" an. Wurde sie nur fuer den Rueckweg gebaut, und dann ging etwas schief, ist sie das nicht"""
+        self.veroeffentlichen('2026-12-27', '2026-12-28', '2026-12-29')
+        shutil.rmtree(self.w/'heim/fassungen'/self.war['2026-12-27'])
+        self.gebaut(self.war['2026-12-27'], benutzt=False, gebaut='2026-12-30T10:00')
+        erste = lambda: update.stand(self.orte, self.repo)['versions'][0]['id']
+        self.assertEqual((erste(), update.fassungen(self.orte)[0]['id']), (self.war['2026-12-29'], self.war['2026-12-27']))
+        self.schreiben(self.w/'fern', {'a': 'neu'}, 'Neu')
+        git(self.repo, 'pull', '-q')
+        self.gebaut(git(self.repo, 'rev-parse', '--short=12', 'HEAD'), benutzt=False, gebaut='2026-12-31T10:00')
+        self.assertEqual(erste(), git(self.repo, 'rev-parse', '--short=12', 'HEAD'))
+
+
+class Auswahl(MitZweiUpdates):
+    """Eine Version aus der Liste, nicht nur die vor dem letzten Update"""
+    KENNUNGEN = ('2026-12-28', '2026-12-28-2', '2026-12-28-3', '2026-12-29')
+
+    def setUp(self):
+        super().setUp()
+        self.eintraege, self.war, self.ziel = [], {}, ''
+        for n, k in enumerate(self.KENNUNGEN, 2):
+            self.update(n, k)
+
+    def update(self, n, kennung, **mehr):
+        """Version n, und hier eingebaut. `war`: wie danach alles aussah"""
+        davor = git(self.w/'fern', 'rev-parse', 'HEAD')
+        self.eintraege.insert(0, dict(eintrag(kennung, 'Neu in %s.' % kennung), before=davor))
+        self.schreiben(self.w/'fern', liste(*self.eintraege), 'Was sich aendert')
+        self.neue_version(n, **mehr)
+        self.assertEqual(update.einbauen(self.orte, repo=self.repo), 0, self.sagt)
+        self.war[kennung] = self.alles()
+
+    def waehlen(self, wohin):
+        self.assertEqual(update.zurueck(self.orte, self.repo, wohin), 0, self.sagt)
+        return self.alles()
+
+    def bereit(self):
+        ziel = update.gewaehlt(self.orte, self.repo, self.ziel)
+        with update.baum(self.orte, self.repo, ziel['commit']) as ort:
+            ziel['id'] = update.nachbauen(self.orte, ort, ziel['id'])
+            update.bereitlegen(self.orte, self.repo, ort, ziel)
+
+    def bauten(self):
+        return (self.w/'heim/gebaut').read_text().splitlines()
+
+    def wahl(self, feld='id'):
+        return [x[feld] for x in update.zur_wahl(self.orte, self.repo)['versions']]
+
+    def test_auf_die_drittletzte_ohne_netz(self):
+        """Alles ist wie damals, und nichts wird gebaut. Danach geht es wie immer nach vorn, und die Liste ist wieder dieselbe"""
+        neu, bauten, wahl = self.war['2026-12-29'], self.bauten(), self.wahl()
+        self.assertEqual(wahl, ['2026-12-28-3', '2026-12-28-2', '2026-12-28'])
+        fern = (self.w/'fern').rename(self.w/'weg')
+        self.assertEqual(self.waehlen('2026-12-28'), self.war['2026-12-28'])
+        self.assertRegex(self.sagt[-1]['text'], r'^You are back on version 1 of 28 Dec 2026 \([0-9a-f]{7}\)\. Please quit and reopen')
+        self.assertIn('Testing version 1 of 28 Dec 2026 (%s) without the game.' % self.fassung()[:7], ' '.join(x['text'] for x in self.sagt if x['art'] == 'progress'))
+        z = self.stand()
+        self.assertEqual((self.bauten(), z['version'], z['versions'][0]['id'], z['previous'], list((self.w/'heim/updates').iterdir())), (bauten, self.fassung(), self.fassung(), '', []))
+        with self.assertRaisesRegex(ValueError, 'no version 2026-12-29 to go back to.*update versions'):      # nach vorn geht es mit "Update"
+            update.zurueck(self.orte, self.repo, '2026-12-29')
+        fern.rename(self.w/'fern')
+        self.assertEqual(update.einbauen(self.orte, repo=self.repo), 0, self.sagt)
+        self.assertEqual((self.alles(), self.bauten()), (neu, bauten))
+        self.assertEqual((self.wahl(), set(self.wahl('cost')), self.stand()['previous']), (wahl, {'On this Mac'}, self.war['2026-12-28']['fassung']))
+        with mock.patch.object(update, 'einrichten', lambda b, o, *w, echt=update.einrichten: echt(b, o, *w) if w[0] == 'umschalten' else self.fail(w)):
+            self.assertEqual(self.waehlen('2026-12-28-2'), self.war['2026-12-28-2'])       # von dieser ging schon jemand zurueck (WEG), und auch das geht ohne Setup
+
+    def test_eine_die_nicht_mehr_gebaut_ist(self):
+        """Ihr eigenes Setup baut sie aus ihrem Quelltext, wie bei einem Update: Es fragt vor jedem Laden. Bis sie geprueft ist, bleibt alles, wie es war"""
+        with mock.patch.object(update, 'fragen', lambda k, t: True):
+            self.update(6, '2026-12-30', baustoff='frage key1')
+        self.update(7, '2026-12-31')
+        damals, neu, k = self.war['2026-12-30'], self.alles(), self.war['2026-12-30']['fassung']
+        shutil.rmtree(self.w/'heim/fassungen'/k)
+        bauten = self.bauten()
+        self.assertEqual(self.wahl('cost')[:2], ['Built first', 'On this Mac'])
+        gefragt = []
+        with mock.patch.object(update, 'fragen', lambda k, t: gefragt.append(k)), self.assertRaisesRegex(ValueError, 'Nothing was downloaded'):
+            update.zurueck(self.orte, self.repo, '2026-12-30')
+        self.assertEqual((gefragt, self.alles(), (self.w/'heim/fassungen'/k).exists()), (['crates'], neu, False))
+        with mock.patch.object(update, 'fragen', lambda k, t: True):
+            with mock.patch.object(update, 'selbsttest', side_effect=ValueError('x')), self.assertRaises(ValueError):
+                update.zurueck(self.orte, self.repo, '2026-12-30')
+            self.assertEqual((self.alles(), self.stand()['versions'][0]['id'], update.fassungen(self.orte)[0]['id']), (neu, neu['fassung'], k))
+            shutil.rmtree(self.w/'heim/fassungen'/k)
+            self.assertEqual(self.waehlen('2026-12-30'), damals)
+        self.assertEqual(self.bauten()[len(bauten):], ['%s bauen --replacements %s --json' % (k, self.privat/'ersatz')]*3)      # die Raytracing-Programme baut sie nicht auch noch
+        self.assertEqual(update.einbauen(self.orte, repo=self.repo), 0, self.sagt)
+        self.assertEqual(self.alles(), neu)
+
+    def test_eigenes_bleibt_und_gebaut_wird_dann_nichts(self):
+        shutil.rmtree(self.w/'heim/fassungen'/self.war['2026-12-28']['fassung'])
+        (self.repo/'oben').write_text('von Hand')
+        vorher, bauten = self.alles(), self.bauten()
+        with self.assertRaisesRegex(update.Kein, 'Files in this copy were changed'):
+            update.zurueck(self.orte, self.repo, '2026-12-28')
+        self.assertEqual((self.alles(), self.bauten()), (vorher, bauten))
+
+    def test_der_strom_faellt_aus(self):
+        """Beim Bauen, und bei den Schritten des Umstellens: Dann macht es die Version zu Ende, die noch in tools/ liegt"""
+        self.ziel, k = '2026-12-28-2', self.war['2026-12-28-2']['fassung']
+        shutil.rmtree(self.w/'heim/fassungen'/k)
+        neu, echt = self.alles(), update.rufen
+
+        def rufen(befehl, *a, **m):
+            if 'bauen' in befehl:                                           # halb gebaut, und niemand raeumt auf
+                (self.w/'heim/fassungen'/(k+'.wird')).mkdir()
+                raise Strom()
+            return echt(befehl, *a, **m)
+        with mock.patch.object(update, 'rufen', rufen), mock.patch.object(update.shutil, 'rmtree'), self.assertRaises(Strom):
+            update.zurueck(self.orte, self.repo, self.ziel)
+        self.assertEqual((self.alles(), update.weiter(self.repo), self.wahl('cost')[1]), (neu, None, 'Built first'))
+        offen = []
+        for n in self.schritte(Strom(), 4):
+            with contextlib.suppress(Strom):
+                update.umstellen(self.orte, self.repo)
+            offen.append(bool(update.offen(self.repo)))
+            if offen[-1]:
+                self.assertRegex(update.weiter(self.repo)['text'], '^You are back on version 2 of 28 Dec 2026')
+            shutil.rmtree(self.repo/'aus/zurueck', ignore_errors=True)
+            self.assertEqual(self.alles(), self.war[self.ziel], n)
+        self.assertGreater(sum(offen), 4)
+
+    def test_die_platte_ist_voll(self):
+        """Oder etwas anderes geht schief: Dann ist alles wieder, wie es war, auch das Beiseitegelegte"""
+        self.ziel, neu = '2026-12-28', self.alles()
+        da, merk = sorted(p.name for p in (self.w/'heim/fassungen').iterdir()), json.loads((self.w/'heim/update.json').read_text())
+        fehler = []
+        for n in self.schritte(OSError(28, 'voll'), 4):
+            try:
+                update.umstellen(self.orte, self.repo)
+                fehler.append(False)
+            except ValueError as err:
+                self.assertRegex(str(err), 'did not work, and everything is as it was before. The disk is full.')
+                fehler.append(True)
+            shutil.rmtree(self.repo/'aus/zurueck', ignore_errors=True)
+            self.assertEqual(self.alles(), neu if fehler[-1] else self.war[self.ziel], n)
+            if fehler[-1]:
+                self.assertEqual((sorted(p.name for p in (self.w/'heim/fassungen').iterdir()), json.loads((self.w/'heim/update.json').read_text())), (da, merk), n)
+        self.assertGreater(sum(fehler), 4)
+        self.assertFalse(fehler[-1])
+
+    def test_zweimal_zurueck(self):
+        """Danach bietet das Fenster nichts von selbst an, wovon jemand kam, auch nicht das erste. Etwas Neueres schon, und auch von so weit hinten geht das Update wie immer"""
+        jetzt = time.time()
+        self.orte.da = True
+        self.waehlen('2026-12-28-3')
+        self.assertEqual(self.wahl(), ['2026-12-28-2', '2026-12-28'])
+        self.waehlen('2026-12-28')
+        z = json.loads((self.w/'heim/update.json').read_text())
+        self.assertEqual((z['left'][:12], z['back_to'], z['later']), (self.war['2026-12-29']['fassung'], self.fassung(), git(self.repo, 'rev-parse', update.GEHOLT)))
+        suchen = lambda h: (self.suchen(jetzt+h*3600), bool(update.wartet(self.orte, self.repo)))
+        self.assertEqual((suchen(4), suchen(48)), (('quiet', False),)*2)
+        self.assertRegex(self.stand()['note'], 'You went back to an older version')
+        davor = git(self.w/'fern', 'rev-parse', 'HEAD')
+        self.eintraege.insert(0, dict(eintrag('2026-12-30', 'Neu.'), before=davor))
+        self.neue_version(6, **liste(*self.eintraege))
+        self.assertEqual(suchen(96), ('new', True))
+        self.assertEqual(update.einbauen(self.orte, repo=self.repo), 0, self.sagt)
+        self.assertEqual(((self.repo/'oben').read_text(), self.wahl(), set(self.wahl('cost')), suchen(120)),
+                         ('6', ['2026-12-29', '2026-12-28-3', '2026-12-28-2', '2026-12-28'], {'On this Mac'}, ('current', False)))
+
+    def test_aufgeraeumt_wird_erst_wenn_die_neue_laeuft(self):
+        with mock.patch.object(update, 'aufraeumen') as weg:
+            self.neue_version(6, baustoff='gut key2')
+            self.assertEqual((update.einbauen(self.orte, repo=self.repo), weg.call_count), (4, 0))      # "Later": Es fragt erst wegen der Shader
+            self.assertEqual((update.einbauen(self.orte, ja=True, repo=self.repo), weg.call_count), (0, 1))
+
+
 def bekannt(commit):
     """Fehlt in einem Ordner ohne Git-Daten oder ohne die ganze Geschichte"""
     return sp.run(['/usr/bin/git', '-C', str(update.REPO), 'cat-file', '-e', commit+'^{commit}'], capture_output=True).returncode == 0
 
 
-# Von diesen kommen die ersten, die zurueckgehen koennen. Nur die letzte kennt den ganzen Rueckweg schon, von den anderen steht die neueste vorn; sie sucht schon selbst nach Updates
-ALTE = [v for v in ('8ee2ec4', '0ea09ef', 'e831103', '8ed66eb', 'd853e39', '9921af4', '5e62c75', '7289e16') if bekannt(v)]
+# Zu diesen geht jemand zurueck. Ab 9921af4 kennen sie den ganzen Rueckweg schon, von den anderen steht die neueste vorn; sie sucht schon selbst nach Updates
+ALTE = [v for v in ('8ee2ec4', '0ea09ef', 'e831103', '8ed66eb', 'd853e39', '9921af4', '5e62c75', '7289e16', '433cb1f', 'd3f2f73', 'dfe6a07', '25b3de5', 'fd14518') if bekannt(v)]
+
+
+OHNE_LISTE = '0ea09ef', 'e831103', '8ed66eb', 'd853e39'      # von vor changes.json
 
 
 @unittest.skipUnless(ALTE, 'this copy does not have the versions of before in its history')
@@ -1532,11 +1867,15 @@ class AlteVersionen(MitAlten):
                 kennt_ihn = "'m5_shaders'" in git(update.REPO, 'show', version+':tools/starter/kern/optionen.py')      # "M3/M4 Experimental Shader Speedup", hier an. Die ersten haben ihn noch nicht
                 self.assertEqual((z['version'], z['previous'], 'with version '+alt[:7] in z['note'], 'Make native' in z['note']), (neu, alt, True, not kennt_ihn))
                 (self.heim/'speicher/karte/Warmcache').mkdir(parents=True)
-                (self.heim/'speicher/karte/Warmcache/WERKSTATT.json').write_text('{"grund": "x"}')                     # seit dem Update vorbereitet: Das kennen erst die ab 5e62c75
-                noch_einmal = "'grund'" not in git(update.REPO, 'show', version+':tools/shader-werkstatt/werkstatt.py')
+                (self.heim/'speicher/karte/Warmcache/WERKSTATT.json').write_text('{"grund": "x", "haar": true}')       # seit dem Update vorbereitet: Das kennen erst die ab d3f2f73
+                noch_einmal = "'hair'" not in git(update.REPO, 'show', version+':tools/shader-werkstatt/werkstatt.py')
                 self.assertEqual('Click "Make native" afterwards' in json.loads(self.starter('state', '--json'))['updates']['note'], noch_einmal)
-                aus = self.starter('back', skript='tools/update/update.py')
-                self.assertRegex(aus, 'You are back on version '+alt[:7])
+                name = json.loads(git(update.REPO, 'show', version+':'+update.NEUES))['updates'][0]['id'] if version not in OHNE_LISTE else ''
+                name *= name != json.loads((update.REPO/update.NEUES).read_text(encoding='utf-8'))['updates'][0]['id']      # so heisst hier gerade noch die neue
+                z = json.loads(self.starter('--json', 'versions', skript='tools/update/update.py'))      # was `before` nennt, gibt es hier nicht, also bleibt die davor
+                self.assertEqual([(x['id'], x['cost'], x['shaders_again']) for x in z['versions']], [(name or alt, 'On this Mac'+' + Make native'*noch_einmal, noch_einmal)])
+                aus = self.starter('back', *[name]*bool(name), skript='tools/update/update.py')          # die mit einem Namen ueber ihn, die anderen wie bisher
+                self.assertRegex(aus, 'You are back on version .*'+alt[:7])
                 self.assertEqual('Please click "Make native" once' in aus, noch_einmal)
                 self.heil(alt)
 
@@ -1641,6 +1980,62 @@ class Fremdes(Basis):
 
 
 class Aufruf(unittest.TestCase):
+    def ruf(self, *worte, code=0):
+        with tempfile.TemporaryDirectory() as d, contextlib.redirect_stdout(io.StringIO()) as aus:
+            self.assertEqual(update.main(['--pfade', d+'/pfade.json', *worte]), code, aus.getvalue())
+        return aus.getvalue()
+
+    @unittest.skipUnless(ALTE, 'this copy does not have the versions of before in its history')
+    def test_die_liste_mit_den_echten_versionen(self):
+        """Aus dem echten changes.json und der echten Geschichte, fuer einen Mac, auf dem nichts davon gebaut ist: im Fenster und im Terminal"""
+        z = json.loads(self.ruf('--json', 'versions'))
+        self.assertEqual((z['art'], z['text'], [x['cost'] for x in z['versions']]), ('done', '', ['Built first']*len(z['versions'])))
+        alle = json.loads((update.REPO/update.NEUES).read_text(encoding='utf-8'))['updates']
+        ab = [x['id'] for x in alle[1:] if update.lang(x['id']) >= update.BAUBAR_AB and not x.get('withdrawn')]
+        self.assertEqual(([x['id'] for x in z['versions']], update.ZU_ALT in z['missing'], z['chosen']), (ab[:5], len(ab) < 5, ab[0]))
+        text = self.ruf('versions')
+        for x in z['versions']:
+            self.assertIn('  %-13s %s: Built first\n  %-13s %s\n' % (x['id'], x['title'], '', x['text']), text)
+        self.assertIn('"./Start.command update back ID" goes back to one of them.', text)
+        self.assertRegex(self.ruf('--json', 'back', '2020-01-01', code=1), 'no version 2020-01-01 to go back to')
+
+    @unittest.skipUnless(ALTE, 'this copy does not have the versions of before in its history')
+    def test_welcher_commit_jede_version_war(self):
+        """`before` im echten changes.json: Bei diesem Commit stand die Version davor ganz oben, und er gehoert zu unserer Geschichte. Dass er auch veroeffentlicht war, weiss
+        nur, wer ihn eintraegt (DEVELOPING.md)"""
+        alle = json.loads((update.REPO/update.NEUES).read_text(encoding='utf-8'))['updates']
+        for danach, x in zip(alle, alle[1:]):
+            self.assertEqual((update.liste_von(update.REPO, danach['before'])[0]['id'], git(update.REPO, 'rev-list', '--count', 'HEAD..'+danach['before'])), (update.lang(x['id']), '0'))
+
+    @unittest.skipUnless(ALTE, 'this copy does not have the versions of before in its history')
+    def test_was_veroeffentlicht_ist_bleibt(self):
+        """`before` und `withdrawn` kommen auch in Eintraege, die schon veroeffentlicht sind. Sonst aendert sich an ihnen nie etwas. Und jede Version von damals liest die Liste mit
+        ihrem eigenen Code so, als gaebe es die beiden nicht: Ihr Fenster nennt nur, was nach ihr kam, und nichts zum zweiten Mal"""
+        ohne = lambda x: {n: w for n, w in x.items() if n not in ('before', 'withdrawn')}
+        heute = {x['id']: x for x in json.loads((update.REPO/update.NEUES).read_text(encoding='utf-8'))['updates']}
+        morgen = [dict(id='2099-01-01', before='f'*40, changes=[dict(text='New tomorrow.', chips=['M4'])]), *(dict(x, withdrawn='It was bad.') for x in heute.values())]
+        tun = ('import json, sys, types\nfrom pathlib import Path\nrepo = Path(sys.argv[1])\nsys.path[:0] = [str(repo/"tools/update"), str(repo/"tools/starter")]\n'
+               'import update\nfrom kern import popups\nfor commit in sys.argv[2:]:\n    neu = update.dazugekommen(repo, commit)\n'
+               '    print(json.dumps([[x["id"] for x in neu], popups.update(types.SimpleNamespace(chip="Apple M4 Max", familie=1009), dict(updates=neu, subjects=["a commit"]))]))\n')
+        for version in (v for v in ALTE if v not in OHNE_LISTE):
+            with self.subTest(version), tempfile.TemporaryDirectory() as d:
+                repo, commits = Path(d).resolve(), []
+                sp.run(['/usr/bin/tar', '-x', '-C', d], check=True, input=sp.run(['/usr/bin/git', '-C', str(update.REPO), 'archive', version, 'tools'], capture_output=True, check=True).stdout)
+                seine = json.loads((repo/update.NEUES).read_text(encoding='utf-8'))['updates']
+                self.assertEqual([*map(ohne, seine)], [ohne(heute[x['id']]) for x in seine])
+                git(repo, 'init', '-q')
+                git(repo, 'add', '-A', '-f')
+                git(repo, 'commit', '-q', '-m', version)
+                for liste in (morgen, [*map(ohne, morgen)]):
+                    (repo/update.NEUES).write_text(json.dumps(dict(v=1, updates=liste)), encoding='utf-8')
+                    git(repo, 'commit', '-q', '-a', '-m', 'morgen')
+                    commits.append(git(repo, 'rev-parse', 'HEAD'))
+                    git(repo, 'reset', '-q', '--hard', 'HEAD~1')
+                r = sp.run([sys.executable, '-I', '-B', '-c', tun, d, *commits], capture_output=True, text=True, timeout=60)
+                mit, wie_frueher = map(json.loads, r.stdout.splitlines() or self.fail(r.stderr))
+                self.assertEqual((mit, mit[0]), (wie_frueher, [update.lang(x['id']) for x in morgen if x['id'] not in {y['id'] for y in seine}]))
+                self.assertEqual((mit[1]['points'][0], {c['text'] for x in seine for c in x['changes']}.intersection(mit[1]['points'])), ('New tomorrow.', set()))
+
     def test_status_ohne_netz(self):
         with tempfile.TemporaryDirectory() as d:
             aus = io.StringIO()
@@ -1655,7 +2050,8 @@ class Aufruf(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d, mock.patch.object(starter, 'UPDATE', Path(d)/'tools/update/update.py'):
             (Path(d)/'aus/zurueck').mkdir(parents=True)
             (Path(d)/'aus/zurueck/plan.json').write_text('{}')
-            for worte, hier in ((['state', '--json'], True), (['update', 'status'], True), (['update', 'back'], False)):
+            for worte, hier in ((['state', '--json'], True), (['update', 'status'], True), (['update', 'versions'], True), (['update', 'back'], False),
+                                (['update', 'back', '2026-12-28-3'], False)):
                 with mock.patch.object(update, 'weiter', return_value=dict(id='x')) as weiter, mock.patch.object(starter.os, 'execv', side_effect=SystemExit) as execv, self.assertRaises(SystemExit):
                     starter.main(worte)
                 self.assertEqual((weiter.called, str(HIER.parent/'starter.py' if hier else starter.UPDATE) in execv.call_args[0][1]), (hier, True), worte)

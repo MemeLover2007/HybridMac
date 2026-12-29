@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # SPDX-FileCopyrightText: 2026 bobaknabe (https://github.com/TheHandsomeShr3k). Additional terms: NOTICE
 """Speicher, CPU und Platte einmal je Sekunde, solange das Spiel läuft: ram.tsv und am Ende ram-ende.json. Ab der Stufe
-Medium auch Takt und Leistung (takt.tsv), in High die CPU-Zeit je Faden des Spiels (faeden.tsv).
+Medium auch Takt und Leistung (takt.tsv) und wer sonst die Grafikkarte benutzt (karte.tsv, mitrechner.py), in High die
+CPU-Zeit je Faden des Spiels (faeden.tsv).
 Liest nur Zähler, die macOS ohnehin führt, und hält das Spiel nie an. Kostet wenige Millisekunden je Sekunde."""
 import ctypes as c
 import json
@@ -9,7 +10,7 @@ import os
 import threading
 import time
 
-from . import takt
+from . import mitrechner, takt
 
 SPALTEN = ('monotonic_ns unix_ns pid start_ticks fp_B peak_B rss_B pageins read_B write_B pressure thermal swap_B compressor_B '
            'compressed_B decompressed_B swapin_B swapout_B wired_B file_B user_ns system_ns game_cores background_cores busy_pct '
@@ -133,6 +134,7 @@ class Monitor(threading.Thread):
     def dazu(self):
         """Was die Stufe ausser Speicher und CPU noch will. Geht etwas auf diesem Mac nicht, fehlt nur diese Datei."""
         if self.stufe in ('medium', 'high'):
+            threading.Thread(target=mitrechner.aufschreiben, args=(self.pid, self.ordner, self.schluss), name='karte', daemon=True).start()
             try:
                 messer = takt.Takt()
             except Exception:       # IOReport ist nicht dokumentiert, jeder Fehler hier ist erlaubt

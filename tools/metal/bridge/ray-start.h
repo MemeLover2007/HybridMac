@@ -12,12 +12,15 @@
 //   3  the small program, then a new encoder, whose barrier goes without the option: the program is the first of its encoder, but not behind the option
 //   4  as 1, but the small program takes some 40 us (4,096 steps of one thread, one behind the other): time for whatever may still be going on behind the barrier
 //   5  as 1, and also where the program would be the first of its encoder behind a barrier without the option: rays are never the first work of an encoder
+//   6  as 5, and an encoder that began with other work of the title's is parted ahead of the first of these programs, so that they begin an encoder there too, behind the small program. With 5 an M4 Pro stood
+//      still 99 times in 116 minutes. For 16 of those the marks say where: 18 lost orders, all in encoders that began with something else and traced rays later on, none in one that began with them, and 15 in
+//      the one that works out the shadows on hair. There a program with many waits between its threads goes ahead of the rays. What stops the GPU in there is not known: this parts the two
 // No barrier is ever left out, there is only more waiting.
 //
 // WINMAC_M4_TRIAL=SECONDS:WAY,WAY,... for a chip that loses orders: the ways take turns of so many seconds within one run, and the log counts for each how often the GPU stood still. So all of them see the
 // same place, the same picture and the same state of the Mac. A way is one word, or several with "+" between them:
 //   asis         as the other switches have it
-//   start0 to 5  WINMAC_M4_RAY_START for this turn
+//   start0 to 6  WINMAC_M4_RAY_START for this turn
 //   option       every barrier has the option, as with WINMAC_M4_VIS_ALIAS=1. For a run with 3, where hardly any has it
 //   nooption     every barrier stays where it is, but none has the option. Memory with two addresses may then show old bytes, so pictures can be wrong
 //   onequeue     ray tracing structures are built on the main queue, in an encoder of their own
@@ -39,7 +42,7 @@
 // A dropout counts for the way of the order that the GPU stood in, by the number of its submission, however late macOS reports it. An order that came back without an error, but TR_STOOD or more after it had
 // begun, counts as well: on an M4 Max one was reported ten seconds late, and only those behind it had an error. All that comes within two seconds is one dropout, and it is that of an order with the reason
 // "hang" or "timeout", or else of the oldest. The first second of each turn has a count of its own: there, orders of the way before may still be on the GPU.
-enum { RS_BITS = 7, RS_MOST = 5, TR_NO_OPTION = 8, TR_ONE_QUEUE = 16, TR_ONE_ENCODER = 32, TR_START = 64, TR_NO_CHAIN = 128, TR_REBUILD = 256, TR_OPTION = 512, TR_CUT = 1024, TR_STRICT = 2048,
+enum { RS_BITS = 7, RS_MOST = 6, TR_NO_OPTION = 8, TR_ONE_QUEUE = 16, TR_ONE_ENCODER = 32, TR_START = 64, TR_NO_CHAIN = 128, TR_REBUILD = 256, TR_OPTION = 512, TR_CUT = 1024, TR_STRICT = 2048,
        TR_NO_BATCH = 4096, TR_NO_LAZY = 8192, TR_TURNS = 16384, TR_NO_TURNS = 32768, TR_WAYS = 12 };
 #define TR_STOOD .25                                 // s
 #define TR_EVERY 60000000000ull                      // ns from one table to the next. The game often ends without a last one: then no more than this is missing
@@ -51,7 +54,7 @@ static int rs_set(void)
         const char *e = getenv("WINMAC_M4_RAY_START");
         const int n = e ? atoi(e) : 0;
         set = n < 0 || n > RS_MOST ? 0 : n;
-        if (set) fprintf(stderr, "winmac_metal: WINMAC_M4_RAY_START=%d: a program that traces rays does not start right behind a barrier with ResourceAlias%s\n", set, set == 5 ? ", nor as the first work of an encoder" : "");
+        if (set) fprintf(stderr, "winmac_metal: WINMAC_M4_RAY_START=%d: a program that traces rays does not start right behind a barrier with ResourceAlias%s\n", set, set > 5 ? ", nor as the first work of an encoder, and an encoder that began with something else is parted ahead of it" : set == 5 ? ", nor as the first work of an encoder" : "");
     }
     return set;
 }
@@ -108,7 +111,7 @@ static void tr_read(void)
     done = 1;
     static const struct { const char *name; unsigned bits; } words[] = {
         { "asis", 0 }, { "start0", TR_START }, { "start1", TR_START | 1 }, { "start2", TR_START | 2 }, { "start3", TR_START | 3 }, { "start4", TR_START | 4 },
-        { "start5", TR_START | 5 }, { "option", TR_OPTION }, { "nooption", TR_NO_OPTION }, { "onequeue", TR_ONE_QUEUE }, { "oneencoder", TR_ONE_QUEUE | TR_ONE_ENCODER },
+        { "start5", TR_START | 5 }, { "start6", TR_START | 6 }, { "option", TR_OPTION }, { "nooption", TR_NO_OPTION }, { "onequeue", TR_ONE_QUEUE }, { "oneencoder", TR_ONE_QUEUE | TR_ONE_ENCODER },
         { "cut", TR_ONE_QUEUE | TR_CUT }, { "nochain", TR_NO_CHAIN }, { "rebuild", TR_REBUILD }, { "strict", TR_STRICT }, { "nobatch", TR_NO_BATCH }, { "nolazy", TR_NO_LAZY },
         { "turns", TR_TURNS }, { "noturns", TR_NO_TURNS }, { "calm", TR_ONE_QUEUE | TR_CUT | TR_STRICT | TR_NO_CHAIN | TR_NO_BATCH | TR_NO_LAZY | TR_REBUILD },
     };

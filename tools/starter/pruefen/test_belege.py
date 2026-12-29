@@ -9,6 +9,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 STARTER = Path(__file__).resolve().parents[1]
 REPO = STARTER.parents[1]
@@ -130,6 +131,14 @@ class Belege(unittest.TestCase):
         self.assertEqual([n for n in (*SCHUTZ, *u.WEITER, 'WINMAC_SHADER_HINWEIS', *(z.decode() for z in (wache.URTEILT, wache.WEITER, wache.OHNE_STRAHLEN))) if n not in text], [])
         self.assertIn('WINMAC_M4_ERHOLUNG', lesen('crates/winmac-gpu/src/metal', endung='recovery.rs'))
 
+    def test_neue_schlange_steht_im_protokoll(self):
+        """Die Zeilen der Bruecke, wie sie dasteht, auch wenn es keine neue gab: Dann zaehlt sie nicht"""
+        for datei, schlange in (('new-queue.h', b'main'), ('ray-queue.h', b'second')):
+            text = re.sub(r'"\s*\n\s*"', '', lesen('tools/metal/bridge', endung=datei))
+            zeilen = [z.replace('%d', '3').encode() for z in re.findall(r'"(winmac_metal: WINMAC_M4_NEW_QUEUE: macOS [^"]*)"', text)]
+            self.assertEqual([m and (m[1], m[2]) for m in map(wache.NEUE_SCHLANGE.search, zeilen) if m], [(schlange, b'3')], datei)
+            self.assertGreater(len(zeilen), 1, datei)
+
     def test_jeder_kartenfehler_kommt_an(self):
         """Scheitert Arbeit an der Grafikkarte, steht es im Protokoll, sonst merken Notbremse und Wache nichts davon, und das Bild bleibt einfach stehen.
         Geprueft wird jede Stelle der Bruecke, an der sie Arbeit abgibt."""
@@ -158,11 +167,22 @@ class Belege(unittest.TestCase):
     def test_metalfx_steht_im_protokoll(self):
         """Beide Wege der Bruecke sagen es, wenn sie den Hochrechner anlegen, und mit den Worten, die der Starter nach dem Spiel sucht."""
         text = (REPO/'tools/macos/metal-bridge.sh').read_text(encoding='utf-8')
-        self.assertEqual(len(re.findall(r'mfx_temporal = \[md newTemporalScalerWithDevice:device\]', text)), len(re.findall(r'say_mfx_temporal\(auto_exp, dyn_res\);', text)))
+        anlegen = len(re.findall(r'\[md newTemporalScalerWithDevice:device\]', text))
+        self.assertEqual([len(re.findall(x, text)) for x in (r'mfx_temporal = mfx_refused\(&want\) \? nil : \[md new', r'say_mfx_temporal\(auto_exp, dyn_res\);', r'else mfx_refuse\(&want\);')], [anlegen]*3)
         with tempfile.TemporaryDirectory() as d:
             p = Path(d)/'Spiel.log'
             p.write_text(re.search(r'"(winmac_metal: MetalFX temporal scaler created .*?) \(cfmt', text)[1].replace('%lu', '1280')+'\n')
-            self.assertEqual(nachher.belege(p, o.STANDARD)[1]['skalierer'], 'MetalFX')
+            self.assertEqual([nachher.belege(p, o.STANDARD)[1][x] for x in ('skalierer', 'verweigert')], ['MetalFX', []])
+            # Und auch, wenn der Chip ihn nicht so weit rechnen laesst. Dann sagt der Starter, was hilft; ging es danach doch, sagt er nichts
+            klein = dict(o.STANDARD, output='1440p', inner='960x544')
+            nein, geht = (re.search(r'"(winmac_metal: MetalFX temporal scaler %s .*?) \(cfmt' % x, text)[1] % (960, 544, 2560, 1440)+'\n' for x in ('refused', 'created'))
+            for log, soll in ((nein, [960, 544, 2560, 1440]), (nein+geht, [])):
+                p.write_text(log)
+                belege, mehr = nachher.belege(p, klein)
+                self.assertEqual((mehr['verweigert'], belege['fsr4']), (soll, False), log)
+                with mock.patch.object(wache, 'sagen') as sagen:
+                    lauf.abschluss(Path(d), klein, dict(wache=dict(bilder=1), belege=belege, protokoll=mehr))
+                self.assertEqual(sum('from 960 × 544 to 2560 × 1440' in x.args[0] for x in sagen.call_args_list), int(bool(soll)), sagen.call_args_list)
 
     def test_controller_steht_im_protokoll(self):
         """Das Programm sagt, welchen Weg der Controller nimmt, mit den Worten, die der Starter nach dem Spiel sucht. Nimmt der direkte Weg jeden, nennt es keinen DualSense"""
@@ -187,6 +207,18 @@ class Belege(unittest.TestCase):
                 ja = nachher.belege(p, gross)[0]
                 self.assertEqual(tuple(ja.get(n) for n in ('output', 'inner', 'frame_rate')), soll, text)
             self.assertNotIn('frame_rate', nachher.belege(p, o.STANDARD)[0])
+            # Unter 1280x720 ist nur dann nichts zu sagen, wenn es so gewaehlt war
+            for wahl, lief, soll in (('1280x720', '1280x720', (True, False)), ('1280x720', '1120x624', (False, True)), ('game', '1120x624', (False, True)), ('960x544', '960x544', (True, False)),
+                                     ('1120x624', '1120x624', (True, False)), ('1120x624', '960x544', (False, True)), ('960x544', '1280x720', (False, False))):
+                p.write_text((aus+fsr % lief).replace('3840x2160', '1920x1080'))
+                ja, mehr = nachher.belege(p, dict(o.STANDARD, inner=wahl))
+                self.assertEqual((ja['inner'], mehr['zu_klein']), soll, (wahl, lief))
+            # Was fuer 4K zu klein ist, rechnet FSR 4 auf 2560x1440. So steht es dann auch im Log des Spiels, und das ist richtig so
+            klein = dict(o.STANDARD, output='4k', inner='960x544')
+            for breit, soll in (('2560x1440', (True, True, False)), ('3840x2160', (False, True, False))):
+                p.write_text((aus+fsr % '960x544').replace('3840x2160', breit))
+                ja, mehr = nachher.belege(p, klein)
+                self.assertEqual((ja['output'], ja['inner'], mehr['zu_klein']), soll, breit)
 
     def test_hdr_steht_im_protokoll(self):
         """Nach dem Spiel steht da, ob es HDR gab, und wenn nicht, warum: mit den Worten der Bruecke. Ohne die Option fragt niemand danach"""
@@ -250,10 +282,12 @@ class Belege(unittest.TestCase):
                 self.assertEqual((r.returncode, r.stdout.strip()), (0, soll), (macos, eigene, r.stderr))
 
     def test_kleine_pruefungen_der_bruecke(self):
-        """Mausrad, Fokus und Tasten nach dem Zurueckkommen, die Abstaende der Zwischenbilder, was nach einem Fehler der Karte gilt und im Protokoll steht, die Rechnung fuer HDR, wohin
-        unsere Kerne fuer das Netz von FSR 4 und seine schnelleren Schritte kommen, die Bewegung der Wolken, wann die Karte geweckt wird, wann ein Auftrag zu ihr geht, was nach einem verlorenen gilt, die
-        Arten, Strahlen zu verfolgen, der Zaehler der Bildrate und wie AMDs Zwischenbilder aus ihrem Ordner gelesen werden, ohne Fenster, Zeiger und Karte"""
-        for name in ('mouse-events', 'fg-spacing', 'gpu-error', 'hang-log', 'hdr-math', 'net-ways', 'wide-post', 'wake', 'handoff-gate', 'ray-start', 'lost-block', 'new-queue', 'old-queue', 'fps-counter', 'redstone-net', 'fg-pacing', 'cloud-motion'):
+        """Mausrad, Fokus und Tasten nach dem Zurueckkommen, die Abstaende der Zwischenbilder und wann Anti-lag das Spiel weiterrechnen laesst, was nach einem Fehler der Karte gilt und im
+        Protokoll steht, die Rechnung fuer HDR, wohin unsere Kerne fuer das Netz von FSR 4 und seine schnelleren Schritte kommen, die Bewegung der Wolken, wann die Karte geweckt wird, wann ein
+        Auftrag zu ihr geht, was das Warten auf M3 und M4 kostet, was gilt, wenn der Chip eine Groesse nicht hochrechnet, und was nach einem verlorenen Auftrag, die Arten, Strahlen zu
+        verfolgen, der Zaehler der Bildrate, wie AMDs Zwischenbilder aus ihrem Ordner gelesen werden, dass fertige Shader in ihren Dateien bleiben und worauf die
+        eigenen Befehle der Bruecke warten, ohne Fenster, Zeiger und Karte"""
+        for name in ('mouse-events', 'fg-spacing', 'gpu-error', 'hang-log', 'hdr-math', 'net-ways', 'wide-post', 'wake', 'handoff-gate', 'drain-cost', 'scaler-refused', 'ray-start', 'lost-block', 'new-queue', 'old-queue', 'fps-counter', 'redstone-net', 'fg-pacing', 'anti-lag', 'cloud-motion', 'shader-file', 'old-gaps', 'build-order'):
             r = sp.run(['/bin/sh', REPO/('tools/macos/tests/%s.sh' % name)], capture_output=True, text=True)
             self.assertEqual(r.returncode, 0, name+': '+r.stdout+r.stderr)
 

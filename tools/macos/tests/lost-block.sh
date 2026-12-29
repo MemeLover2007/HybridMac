@@ -39,7 +39,7 @@ static id m4_queue;
 #define zt_schlange(queue) ""
 #define pt_langsam_ms(place) 1e9
 OBJC
-    for name in hf_sag m4_flush_residency hd_commit hd_end aw_ende zt_ende tm_zeit al_part_over unresident mk_lost say_memory erh_failed gc_say gl_say tl_dump m4_dump_slow_cb_blackbox m4_norm_cb_note \
+    for name in hf_sag m4_flush_residency hd_commit hd_end aw_ende zt_ende tm_zeit al_part_over unresident mk_lost say_memory erh_failed gc_say gl_say tl_dump m4_dump_slow_cb_blackbox m4_norm_cb_note m4_went_well fm_say \
         m4_prof_finish m4_drain_deferred_unresident_rt; do echo "#define $name NOTHING"; done
     for name in aw_auftrag zt_neu al_part erh_played erh_on tl_on m4_cb_split_diag_on; do echo "#define $name NONE"; done
     cat "$root/tools/metal/bridge/error-reason.h"
@@ -79,10 +79,16 @@ static void tr_back(u64 submission, int lost, long reason, double begun, double 
 static void (^within)(void);                                   // happens in the middle of a report
 static void m4_return_pair(id al, id cb) { (void)al; (void)cb; if (within) within(); }
 static u64 finished;                                           // the number that counts as finished
+// ray-queue.h (new-queue.sh): only that it hears of a report that comes after all
+static int after_all;
+static void nx_block(int place, u64 value, id order, id scratch, int marks) { (void)place; (void)value; (void)order; (void)scratch; (void)marks; }
+static void nx_look(u64 t) { (void)t; }
+static void nx_back(u64 value, u64 submission, int error) { (void)value; (void)submission; (void)error; after_all++; }
 static void m4_note_completed_serial(u64 serial) { if (serial > finished) finished = serial; }
 OBJC
     sed -n '/^\/\/ ---- begin schlange_kopf/,/^\/\/ ---- end schlange_kopf/p; /^\/\/ ---- begin verlorener block/,/^\/\/ ---- end verlorener block/p' "$bridge"
     cat <<'OBJC'
+static int nx_place(u64 submission, u64 value) { return nq_platz(submission, value); }
 static int is_nach(id event) { assert(event && (event == (id)nq_vor || event == (id)nq_nach)); return event == (id)nq_nach; }
 static int hf_auslastung(void) { return 0; }
 static void keep_resident(void) { }
@@ -170,8 +176,9 @@ int main(void)
     int b = block();
     assert(nq_b[0].offen == 1 && nq_b[0].wert == 2);
     back(end(), nil);
+    const int came = after_all;
     back(a, nil);
-    assert(finished == 1 && cb_inflight == 1 && open_blocks() == 1);
+    assert(finished == 1 && cb_inflight == 1 && open_blocks() == 1 && after_all == came + 1);
     signal_nach(2);
     back(b, nil);
     assert(finished == 2 && !cb_inflight && !set_aside());

@@ -37,6 +37,7 @@ echo "2026-12-24T10:00:00.000Z  WARN probe: Koeder @KOEDER@ in $WINMAC_GAME_DIR 
 printf '%s\n' "$@" > "$HOME/aufruf"
 stand="$WINEPREFIX/drive_c/users/crossover/AppData/Local/winmac/data/@STAND@"
 [ "$art" = still ] || [ "$art" = benchmark ] || { mkdir -p "$stand/Slot~1"; echo "gespielt von $$" >> "$stand/Slot~1/daten"; }
+[ ! -f "$spiel/f10" ] || { ini="${stand%%/saves/*}/settings.ini"; echo "f10 $WINMAC_METALFX_FG: $(tr '\n' ' ' < "$ini" 2>/dev/null)"; cp "$spiel/f10" "$ini"; }
 ( echo x > "$spiel/eingebrochen" ) 2>/dev/null && echo "ZAUN OFFEN: Schreiben"
 /bin/cat "@GEHEIM@" >/dev/null 2>&1 && echo "ZAUN OFFEN: Lesen"
 /usr/bin/nc -w 1 -U /var/run/mDNSResponder </dev/null >/dev/null 2>&1 && echo "ZAUN OFFEN: Namensdienst"
@@ -57,15 +58,15 @@ r="${WINMAC_REDSTONE_ROOT:-}"
 [ -z "$r" ] || { /bin/cat "$r/plan.json" "$r/amd/model.bin" >/dev/null 2>&1 && echo "redstone: read" || echo "redstone: not readable"; /bin/cat "$r/../daneben" >/dev/null 2>&1 && echo "ZAUN OFFEN: Lesen"; }
 [ "${WINMAC_REDSTONE_FG:-0}" = 0 ] || { echo "winmac_metal: first Redstone intermediate completed on GPU"; echo "GPUCLOCK g 1 1 2 3 4 1"; }
 c="$WINMAC_METAL_CACHE/metal-cache-v1-f1010"; mkdir -p "$c/ir" "$WINMAC_METAL_CACHE/pipelines"
-echo neu > "$c/pipelines-delta-late-1-2.metallib"; echo neu > "$c/ir/neues"
+echo neu > "$c/pipelines-delta-late-1-2.metallib"; echo neu > "$c/ir/neues"; echo halb > "$c/ir/halb.ir.tmp.77.1"
 l="$WINMAC_METAL_CACHE/pipelines/early-pipelines.txt"; { printf '%032d\n' 7; cat "$l" 2>/dev/null; } > "$l.neu"; mv "$l.neu" "$l"
 [ -z "${WINMAC_M4_WEITER:-}" ] || echo "@URTEILT@$WINMAC_M4_WEITER: after an error of the GPU the game goes on if the GPU does"
 h="${WINMAC_M4_DUMP_DIR:-}"
 [ -z "$h" ] || { echo "hang folder: $(ls "$h" | wc -l | tr -d ' ') files before"; echo aus dem Spiel | tee "$h/hang-7.stream" "$h/hang-7.pages" >"$h/hang-7-after.pages"
   printf '%s\n' '==== submission 7, part 1, main queue: LOST, error 1 ==== 2026-12-24T10:00:00.000Z' 'call 1 | 5 | 1 | 1 | abababababababab | groups 1 1 1 | 8 8 1 | 0 (0) | - | feedfeedfeedfeed' >"$h/hang-7.txt"; }
 for i in 1 2 3; do echo "GPUCLOCK p $i"; sleep 0.1; done
-bilder() { for i in $(seq $1 $2); do echo "GPUCLOCK p $i $((i*35))000000 $((i*35+1))000000 $((i*35+30))000000 $((i*35+31))000000 1"; done; }
-# Bilder $1 bis $2 mit je $3 Auftraegen: 1 wie im Menue, 5 wie in der Welt
+bilder() { welt $1 $2 8; }
+# Bilder $1 bis $2 mit je $3 Auftraegen: 2 wie im Menue, 8 wie in der Welt
 welt() { /usr/bin/awk -v a=$1 -v b=$2 -v n=$3 'BEGIN { for (i = a; i <= b; i++) for (k = n; k; k--)
   printf "GPUCLOCK %s %d %d000000 %d000000 %d000000 %d000000 1\n", (k == 1 ? "p" : "4"), i, i*35, i*35+1, i*35+30, i*35+31 }'; }
 case "$art" in
@@ -73,9 +74,9 @@ case "$art" in
   falle) bilder 1 1500; echo "WinMac: first-chance exception 0xc000001d at title.dll+0x1000 (code 0f 0b cc)"
     echo '2026-12-24T10:00:01.000001Z  WARN winmac_loader::trap_returns: the title called a function that is nothing but a trap, as `delete` calls; the call returns 0 and the title goes on (WINMAC_TRAP_RETURNS) n=1 limit=32'; exit 0 ;;
   benchmark|kurz) ( cd "$stand" && /usr/bin/find . -type f -exec /usr/bin/stat -f 'save: %N %z %m' {} + )
-    welt 1 400 1; welt 401 3000 5
+    welt 1 400 2; welt 401 3000 8
     [ "$art" = kurz ] && exit 0
-    welt 3001 9500 5; while :; do sleep 0.2; done ;;
+    welt 3001 9500 8; while :; do sleep 0.2; done ;;
   lang) bilder 1600 2400; exit 0 ;;
   gebremst) bilder 1 1800; for i in $(seq 901 1800); do echo "GPUCLOCK p $i $((i*70))000000 $((i*70+1))000000 $((i*70+59))000000 $((i*70+60))000000 1"; done; exit 0 ;;
   viel) for k in 1 2 3 4 5 6 7 8; do bilder $((k*5000)) $((k*5000+4999)); sleep .3; done; exit 0 ;;
@@ -85,7 +86,8 @@ case "$art" in
   zuletzt) echo "winmac_metal: MTL4 command buffer 7 failed: code 1, Lost"; exec sleep 60 ;;
   weiter|strahlen|weiter_absturz) echo "winmac_metal: MTL4 command buffer 7 failed: code 1, Lost"; echo "GPUCLOCK 4 1 1000000 2000000 3000000 4000000 0"; sleep 1
     echo "@WEITER@ (submission 7, code 1, 1 lost; number 1 of this session): 1.0 s later it is 369 orders further"
-    [ "$art" != strahlen ] || { sleep 1; echo "winmac_metal: MTL4 command buffer 0 failed: code 1, Lost"; echo "@OHNE_STRAHLEN@, until the game is started again"; sleep 1
+    [ "$art" != strahlen ] || { sleep 1; echo "winmac_metal: MTL4 command buffer 0 failed: code 1, Lost"; echo "@OHNE_STRAHLEN@, until the game is started again"
+      echo "winmac_metal: WINMAC_M4_NEW_QUEUE: macOS begins nothing more of the second queue: a block of submission 90 might have begun 1.5 s ago and did not. A new one is there (number 1 of this session)"; sleep 1
       echo "@WEITER@ (submission 90, code 1, 2 lost; number 2 of this session): 1.0 s later it is 400 orders further"; }
     [ "$art" != weiter_absturz ] || { echo "Fehler im Spiel"; exit 5; }
     for i in $(seq 30); do echo "GPUCLOCK p $i"; sleep 0.2; done; exit 0 ;;
@@ -267,14 +269,16 @@ def uebrig(w):
 
 
 if __name__ == '__main__':
-    from kern import lage, lauf, nachher, nebenbei, rohlog, wache, werkstatt
+    from kern import lage, lauf, nachher, nebenbei, protokoll, rohlog, wache, werkstatt
     if os.environ.get('WINMAC_PRUEFUNG_KARTE'):         # wie beschaeftigt die Karte nach dem Spiel ist
         nachher.nach_haenger = functools.partial(nachher.nach_haenger, last=lambda: int(os.environ['WINMAC_PRUEFUNG_KARTE']), pause=0)
         wache.NACHSICHT = 3
     if os.environ.get('WINMAC_PRUEFUNG_FEST'):          # ein Prozess, den auch SIGKILL nicht beendet: Das geht nur in macOS selbst, darum kommt es hier nie bei ihm an
         lauf.HALT, sp.Popen.kill = 1.5, lambda self: None
+    if os.environ.get('WINMAC_PRUEFUNG_TAKT'):          # der Takt der Karte: eine Minute lang 1.400 MHz, danach so viele
+        protokoll.takte = lambda run: [(s*10**9+10**8, 1400 if s < 60 else int(os.environ['WINMAC_PRUEFUNG_TAKT'])) for s in range(140)]
     if os.environ.get('WINMAC_PRUEFUNG_ROHLOG'):
-        rohlog.HOECHSTENS, rohlog.KOPF, rohlog.ENDE, rohlog.TAKT = 2**20, 2**18, 2**18, .1
+        rohlog.HOECHSTENS, rohlog.KOPF, rohlog.ENDE, rohlog.TAKT = 2**22, 2**20, 2**20, .1       # vorn mehr als wache.GELADEN Bilder der Welt
     if os.environ.get('WINMAC_PRUEFUNG_M4'):
         GERAET.update(chip='Apple M4 Max', klasse='max', familie=1009)
     nebenbei.Fremdlast.pruefung_holen = lambda self: None

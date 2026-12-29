@@ -127,6 +127,25 @@ class Lauf(Basis):
         self.assertEqual((frueher[0]/'Slot~1/daten').read_text().count('gespielt'), 1)
         self.assertEqual((self.w/'stand/Slot~1/daten').read_text(), 'Spielstand\n')
 
+    def test_f10_gilt_auch_beim_naechsten_start(self):
+        """Was das Spiel nach settings.ini schreibt, ist beim naechsten Start im Fenster oder wieder dort"""
+        menue, ist, auswahl = self.w/'spiel/f10', [], lambda: json.loads((self.w/'zustand/auswahl.json').read_text())
+        (self.w/'hybrid/probe.exe').write_text('exe WINMAC_CLOCK_START launcher_asked')       # ein aelteres bekaeme den Hochrechner nicht (orte.py, hochrechner_bleibt)
+
+        def start(*mehr, **wie):
+            code, zeilen, _ = self.starten(*mehr, **wie)
+            with zipfile.ZipFile(next(z for z in zeilen if z['art'] == 'log')['log']['path']) as paket:
+                anfang = re.search(r'(?m)^f10 (.*)$', paket.read('game.log').decode())[1].strip()
+            return code, anfang, [z for z in self.art(zeilen, 'note') if 'F10' in z], [z for z in self.art(zeilen, 'note') if 'does not show these settings' in z and 'FSR 4' in z] != []
+        for text in ('[picture]\nframe_generation = metalfx\nupscaler = spatial\n[controls]\nmouse_speed = 2x\n', '[picture]\nupscaler = spatial\n[controls]\nmouse_speed = 2x\n'):
+            menue.write_text(text)
+            ist.append((*start('--log', 'on'), auswahl()['frame_generation']))
+        self.assertEqual(ist, [
+            (0, '0:', ['What you changed in the F10 menu also counts for the next start. Frame generation: Apple MetalFX, Upscaler: spatial, Mouse look speed: 2x.'], True, 'on'),
+            (0, '1: [picture] upscaler = spatial [controls] mouse_speed = 2x', ['Still set from the F10 menu in the game: Upscaler spatial, Mouse look speed 2x. Choose "default" there to take it back.'], False, 'on')])
+        fsr4 = next(x for x in json.loads(self.rufen('state', '--json')[1])['options'] if x['id'] == 'fsr4')
+        self.assertIn('"Upscaler: spatial" in the F10 menu', next(w['text'] for w in fsr4['values'] if w['id'] == fsr4['value']))
+
     def test_ohne_log_bleibt_nichts_liegen(self):
         code, zeilen, run = self.starten()
         self.assertEqual((code, run), (0, None), zeilen)
@@ -456,11 +475,14 @@ class Lauf(Basis):
         self.assertFalse([x for x in zeilen if x['art'] == 'hang'])
 
     def test_gebremste_karte_steht_da(self):
-        code, zeilen, run = self.starten('--log', 'on', art='gebremst')
-        self.assertIn('From minute 2 on the graphics chip needed 2.0 times as long', ' '.join(self.art(zeilen, 'note')))
-        with zipfile.ZipFile(next(x for x in zeilen if x['art'] == 'log')['log']['path']) as paket:
-            self.assertEqual(json.loads(paket.read('summary.json'))['slowed_down'], dict(ab_s=60, mal=2.0))
-            self.assertIn('Slowed down: from minute 2 on', paket.read('summary.txt').decode())
+        """Nur wenn auch der Takt der Karte fiel. Blieb er gleich, war es mehr Arbeit, und niemand hat sie gebremst"""
+        for spaeter, satz in (('700', True), ('1400', False)):
+            with self.subTest(spaeter), mock.patch.dict(os.environ, WINMAC_PRUEFUNG_TAKT=spaeter):
+                code, zeilen, run = self.starten('--log', 'on', art='gebremst')
+                self.assertEqual('From minute 2 on the graphics chip needed 2.0 times as long' in ' '.join(self.art(zeilen, 'note')), satz)
+                with zipfile.ZipFile(next(x for x in zeilen if x['art'] == 'log')['log']['path']) as paket:
+                    self.assertEqual(json.loads(paket.read('summary.json'))['slowed_down'], dict(ab_s=60, mal=2.0) if satz else {})
+                    self.assertEqual('Slowed down: from minute 2 on' in paket.read('summary.txt').decode(), satz)
 
     def test_absturz_ist_kein_haenger(self):
         code, zeilen, run = self.starten(art='absturz')
@@ -540,6 +562,16 @@ class Lauf(Basis):
             with mock.patch.object(wache, 'sagen') as s, mock.patch.object(lauf.nebenbei, 'grosse_programme', lambda: []), mock.patch.object(lauf.nebenbei, 'speicher_knapp', lambda: False):
                 lauf.uebersicht(self.lage, dict(self.wahl, frame_rate=rate), dict(ausgabe=(1920, 1080), innen=(1280, 720)), [])
             self.assertTrue(s.call_args_list[0][0][0].endswith(ende), s.call_args_list[0])
+
+    def test_der_weg_des_bildes_steht_in_der_uebersicht(self):
+        """Was fuer 4K zu klein ist, geht ueber 1440p, und dann steht das auch da"""
+        for mehr, soll in ((dict(output='4k', inner='960x544'), '960 × 544 → 2560 × 1440 → 3840 × 2160'), (dict(output='4k', inner='1920x1080'), '1920 × 1080 → 3840 × 2160'),
+                           (dict(output='1440p', inner='960x544'), '960 × 544 → 2560 × 1440')):
+            wahl = dict(self.wahl, **mehr)
+            weg = dict(ausgabe=lauf.o.AUSGABE[wahl['output']], skaliert=lauf.o.AUSGABE[lauf.o.skaliert_auf(wahl)], innen=lauf.o.INNEN[wahl['inner']])
+            with mock.patch.object(wache, 'sagen') as s, mock.patch.object(lauf.nebenbei, 'grosse_programme', lambda: []), mock.patch.object(lauf.nebenbei, 'speicher_knapp', lambda: False):
+                lauf.uebersicht(self.lage, wahl, weg, [])
+            self.assertIn(', %s, FSR 4' % soll, s.call_args_list[0][0][0])
 
     def test_series_s_kommt_an(self):
         code, zeilen, run = self.starten('--console', 's', '--log', 'on', art='gut')
@@ -735,8 +767,10 @@ class Weiter(Basis):
         self.assertEqual((code, self.art(zeilen, 'end'), self.art(zeilen, 'hang')), (0, ['The game has ended.'], []), zeilen)
         self.assertEqual([(z.split(' in this session')[0], 'without ray tracing' in z) for z in self.art(zeilen, 'dropout')], [('It dropped out 2 times', True)])
         w = json.loads((run/'Ende.json').read_text())['wache']
-        self.assertEqual((w['weiter'], w['ohne_strahlen'], w['haenger']), (2, True, None))
-        self.assertIn('Dropouts   2 of the graphics chip, the game went on, from one on without ray tracing', json.loads(self.rufen('logs', 'pack', '--json')[1])['summary'])
+        self.assertEqual((w['weiter'], w['ohne_strahlen'], w['schlangen'], w['haenger']), (2, True, {'second': 1}, None))
+        text = json.loads(self.rufen('logs', 'pack', '--json')[1])['summary']
+        self.assertIn('Dropouts   2 of the graphics chip, the game went on, from one on without ray tracing', text)
+        self.assertIn('Queues     macOS did nothing more of the second queue of the graphics chip, so a new one took its place', text)
 
     def test_beendet_bevor_die_bruecke_urteilt(self):
         """Der Mensch beendet das Spiel in der ersten Sekunde nach einem Aussetzer: Dann hat nicht der Schutz es geschlossen, und das steht auch nicht da. Gesperrt bleibt es
@@ -821,8 +855,11 @@ class Abbruch(Basis):
         self.assertFalse(wache.merkdatei(self.lage.orte).exists())
         self.assertIn('has ended', self.art(zeilen, 'end')[0])
         s = json.loads(zipfile.ZipFile(next(z for z in zeilen if z['art'] == 'log')['log']['path']).read('summary.json'))
-        self.assertEqual(s['hang'], '')
+        self.assertEqual((s['hang'], s['ended']), ('', 'stopped by you'))
+        self.assertNotEqual(s['exit_code'], 0)
         self.assertEqual((self.stand_ordner/'current/Slot~1/daten').read_text().count('gespielt'), 1)
+        gelernt = kopie.gelernt_ordner(self.lage.orte, 1010)        # so hoeren fast alle auf: Der naechste Start hat die neuen Shader, und nichts halb Geschriebenes
+        self.assertEqual({p.name for p in gelernt.rglob('*') if p.is_file()}, {'early-pipelines.txt', 'neues', 'pipelines-delta-late-1-2.metallib'})
 
     def test_macos_haelt_den_prozess_fest(self):
         """Auf einem M4 Pro blieb das Spiel nach dem Beenden in macOS haengen, auch nach SIGKILL. Der Starter wartete ohne Ende, und es gab kein Protokoll"""
@@ -1035,6 +1072,17 @@ class Benchmark(Basis):
             lauf.lernen(self.w, self.lage, self.wahl, meta, ende)
             lauf.vorbedingungen(self.lage, self.wahl, 'x')
 
+    def test_wann_shader_bleiben(self):
+        """Nach jedem guten Ende, auch wenn der Spieler das Spiel schliesst (Code 58 oder -9). Nach einem Haenger, einem Absturz oder einem Benchmark nicht."""
+        gut = dict(game_exit=0, protokoll=dict(schutz=True), wache={})
+        for bleibt, ende, mehr in ((1, {}, {}), (1, dict(game_exit=58, abbruch='22:00:00'), {}), (1, dict(game_exit=-9, abbruch='22:00:00'), {}), (0, dict(game_exit=58), {}), (0, dict(game_exit=None), {}),
+                                   (0, dict(game_exit=97, abbruch='22:00:00', wache=dict(haenger='x')), {}), (0, dict(game_exit=-9, abbruch='22:00:00', rest_laeuft=True), {}),
+                                   (0, dict(game_exit=-9, abbruch='22:00:00', protokoll=dict(absturz_programm=True)), {}), (0, dict(game_exit=-9, abbruch='22:00:00', protokoll=None), {}),
+                                   (0, dict(game_exit=58, abbruch='22:00:00'), dict(benchmark=dict(profile='x')))):
+            with self.subTest(ende=ende, mehr=mehr), mock.patch.object(kopie, 'lernen', return_value=(0, '')) as gemerkt:
+                lauf.lernen(self.w, self.lage, self.wahl, dict(kopie=dict(vorgewaermt=True), **mehr), dict(gut, **ende))
+                self.assertEqual(gemerkt.call_count, bleibt)
+
     def test_haenger_beim_schliessen(self):
         """Haengt die Grafikkarte, waehrend der fertige Benchmark das Spiel schliesst, bleibt es ein Haenger und wird kein gutes Ende."""
         def spielen(*args):
@@ -1055,6 +1103,17 @@ class Benchmark(Basis):
                     mock.patch.object(wache, 'sagen'), mock.patch.object(wache, 'sichern'), mock.patch.object(wache, 'kartenberichte'):
                 self.assertEqual(lauf.starten(self.lage, self.wahl, bench='x'), code, (weiter, haenger))
 
+    def test_ohne_die_wahl_unter_f10(self):
+        """Ein Benchmark beginnt ohne das, was jemand im Spiel unter F10 eingestellt hat, und aendert daran nichts"""
+        self.assertEqual(self.rufen('state', '--save', '--choice', '{"traffic": 0.8}', '--json')[0], 0)
+        (self.w/'zustand/f10.json').write_text('{"lines": {"mouse_speed": "2x"}, "beside": {}}')
+        (self.w/'spiel/f10').write_text('[picture]\nupscaler = bilinear\nanti_lag = off\n[controls]\nmouse_speed = 3x\n')
+        gespeichert = lambda: [(self.w/'zustand'/n).read_text() for n in ('auswahl.json', 'f10.json')]
+        vorher = gespeichert()
+        code, zeilen, _, text = self.fahren('kurz', '--benchmark', 'x')
+        self.assertEqual((code, [z for z in zeilen if 'F10' in z.get('text', '')], gespeichert()), (0, [], vorher), zeilen)
+        self.assertIn('\nf10 0: \n', text)
+
     def test_zu_frueh_beendet(self):
         code, zeilen, s, text = self.fahren('kurz', '--benchmark', 'x')
         self.assertEqual((code, s['ended'], s['benchmark'], s['benchmark_run']['finished']), (0, 'normal', {}, False), zeilen)
@@ -1073,7 +1132,7 @@ class Benchmark(Basis):
     def test_seine_einstellungen_gelten(self):
         """Die Vorgabe steht hier noch einmal. Aenderte sonst jemand die beiden Profile, liessen sich neue Ergebnisse still nicht mehr mit den alten
         vergleichen."""
-        fest = dict(output='1080p', inner='1280x720', fsr4='on', sharpness='game', raytracing='on', draw_distance=.7, pedestrians=.5, traffic=.5, prewarmed='on', log='on', log_level='medium',
+        fest = dict(output='1080p', inner='1280x720', fsr4='on', sharpness='game', texture_filter='game', raytracing='on', draw_distance=.7, pedestrians=.5, traffic=.5, prewarmed='on', log='on', log_level='medium',
                     frame_rate='30', hdr='off', anti_lag='off')
         rate = o.Option('frame_rate', 'Frame rate', 'picture', tuple(o.Wert(x, x) for x in ('30', '40', '60', 'max')), '', ())
         for art in 'xs':
@@ -1311,6 +1370,21 @@ class Gelernt(unittest.TestCase):
         self.assertEqual(vorher, [50, 51, 1, 0, 2])                       # der zweite Start laedt gleich, was der erste brauchte
         self.assertEqual(self.lesen(self.gelernt/'early-pipelines.txt'), [60, 50, 51, 1, 0, 2])
         self.assertEqual(self.lesen(self.warm/kopie.LISTE), [0, 1, 2])
+
+    def test_was_ein_neuer_shader_ist(self):
+        """Was schon vorbereitet oder aufgehoben ist, zaehlt nicht noch einmal, ein gleicher Name in einem anderen Ordner schon, und halb Geschriebenes nie"""
+        ir = 'metal-cache-v1-f7/ir/'
+        for ordner, namen in ((self.warm, (ir+'ab/alt', 'shaders/x')), (self.gelernt, (ir+'ab/gemerkt', 'shaders/ab/y')),
+                              (self.lauf, (ir+'ab/alt', ir+'ab/gemerkt', ir+'ab/neu', ir+'alt', ir+'cd/neu', ir+'cd/halb.tmp.3', 'metal-cache-v1-f7/anderes', 'shaders/x', 'shaders/y', 'shaders/ab/y'))):
+            for name in namen:
+                (ordner/name).parent.mkdir(parents=True, exist_ok=True)
+                (ordner/name).write_text(ordner.name)
+        (self.lauf/'shaders/verweis').symlink_to(self.warm/'shaders/x')
+        self.schreiben(self.lauf, range(3))
+        self.assertEqual(sorted(kopie.neue_dateien(self.lauf, (self.warm, self.gelernt))), [ir+'ab/neu', ir+'alt', ir+'cd/neu', 'shaders/y'])
+        self.assertEqual(kopie.lernen(self.lauf, self.warm, self.gelernt), (4, ''))
+        self.assertEqual((kopie.lernen(self.lauf, self.warm, self.gelernt), (self.gelernt/ir/'ab/gemerkt').read_text()), ((0, ''), 'gelernt'))
+        self.assertEqual(len(kopie.neue_dateien(self.lauf, (self.warm, self.w/'gibt es nicht'))), 6)        # der allererste Start
 
     def test_nichts_neues_schreibt_nichts(self):
         self.assertEqual(self.neuer_lauf([2, 0])[1], (0, ''))

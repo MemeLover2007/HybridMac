@@ -23,6 +23,7 @@ trap 'rm -f "$tmp/check.m" "$tmp/check"; rmdir "$tmp"' EXIT
 typedef unsigned long long u64;
 static double now = 1000;
 static double tl_now(void) { return now; }
+static u64 now_ns(void) { return (u64)(now * 1e9); }
 @interface Event : NSObject { @public u64 value; } @end
 @implementation Event - (uint64_t)signaledValue { return value; } @end
 static id<MTLSharedEvent> nq_vor, nq_nach, m4_pres_done_event;
@@ -44,12 +45,14 @@ static ssize_t took(int fd, const void *p, size_t n)
 #define fprintf(where, ...) snprintf(said + strlen(said), sizeof said - strlen(said), __VA_ARGS__)
 static void wk_report(char kind, u64 frame, double end, u64 seen) { (void)kind; (void)frame; (void)end; (void)seen; }
 static void al_pair_over(char art, u64 count, double from, double to, int well) { (void)art; (void)count; (void)from; (void)to; (void)well; }
+static void sp_order(char kind, u64 picture, double from, double to, int well) { (void)kind; (void)picture; (void)from; (void)to; (void)well; }
 OBJC
     cat "$root/tools/metal/bridge/error-reason.h"
     sed -n '/^static int m4_pass_profile_on(void)/,/^}/p; /^static int m4_prof_log(void)/,/^}/p' "$bridge"
     cat "$root/tools/metal/bridge/marks-after-error.h"
     sed -n '/^\/\/ ---- begin zeittafel/,/^\/\/ ---- end zeittafel/p' "$bridge"
     sed -n '/^static void tm_zeit(/,/^}/p' "$bridge"
+    sed -n '/^static void tm_mfx(/,/^}/p' "$bridge"
     sed -n '/^static void hf_sag(.*)  *\/\/ past/,/^}/p' "$bridge"
     sed -n '/^#define M4_PROF_PASS_MAX_PIPES/p; /^struct m4_prof_pass {/,/^};/p' "$bridge"
     sed -n '/^\/\/ ---- begin marken/,/^\/\/ ---- end marken/p' "$bridge"
@@ -222,6 +225,15 @@ static void orders(void)
     tm_zeit('p', 7, 1, 2, 3, 4000000000ull, 0, nil);
     assert(!strcmp(said, "GPUCLOCK 4 7 1 2000000000 3000000000 4000000000 1\nGPUCLOCK 4 7 1 2000000000 3000000000 4000000000 0 3\n"
                          "GPUCLOCK p 7 1 2000000000 3000000000 4000000000 0 0\nGPUCLOCK p 7 1 2000000000 3000000000 4000000000 0 0\n"));
+    // MetalFX' own order: work of the chip, but in a line that no launcher takes for an order of the picture (a kind of three letters, a word less). Without times there is none.
+    said[0] = 0;
+    const double then = now;
+    now = 4;
+    tm_mfx(7, 1, 2, 3);
+    tm_mfx(7, 1, 0, 3);
+    tm_mfx(7, 1, 3, 3);
+    assert(!strcmp(said, "GPUCLOCK mfx 7 1 2000000000 3000000000 4000000000\n"));
+    now = then;
 
     // The brake: no error at all, one order stays open.
     fresh();
@@ -515,6 +527,63 @@ static void after_error(void)
     assert(!mk_now(t) && !mk_now(t + 1) && !said[0]);
 }
 
+// ---- the programs of a pass the GPU stood in get passes of their own ----
+static int stood(int marks_there, double end)       // m4_marken_stand() for an order that ended at `end` (s). How many programs are apart now
+{
+    said[0] = 0;
+    m4_marken_stand(pass, PASSES, ts, marks_there, end);
+    return atomic_load(&mk_programs);
+}
+static void apart(void)
+{
+    const char *const profile = getenv("WINMAC_M4_PASS_PROFILE"), *const minutes = getenv("WINMAC_M4_MARKS_AFTER_ERROR");
+    const int hears = profile ? atoi(profile) == 1 && getenv("WINMAC_M4_PROF_LOG") : !(minutes && !atoi(minutes)), usual = profile ? atoi(profile) : 1;
+    const u64 half = 12000000;                          // half a second of the marks' clock
+    const double last = began + .002 + (PASSES - 1) * .0015 + .001;
+    u64 t = 100000 * 60000000000ull;
+    mk_none = 0;
+    mk_lost(1);
+    marks(2 * PASSES);
+    assert(!stood(2 * PASSES, last + .001) && !said[0]);                     // nothing took long
+    if (profile || hears) assert(mk_now(t) == usual);
+    for (int i = 9; i < 2 * PASSES; i++) ts[i] += half;                         // pass 5, five programs, one of them this library's own
+    pass[4].pipes[2] = 9999;
+    if (!hears) {                                       // no marks after an error, or somebody measures
+        assert(!stood(2 * PASSES, last + .5) && !said[0] && mk_now(t) == (profile ? usual : 0) && !mk_apart(m4_ph_get(401)));
+        return;
+    }
+    assert(stood(2 * PASSES, last + .5) == 4);
+    SAYS("it stood in pass 5. From here on 4 of its programs get a pass of their own while there are time marks");
+    assert(mk_now(t) == 3 && mk_apart(m4_ph_get(401)) && mk_apart(m4_ph_get(405)) && !mk_apart(m4_ph_get(406)) && !mk_apart(0));
+    assert(stood(2 * PASSES, last + .5) == 4 && !said[0]);                      // once more: they are apart already
+    marks(2 * PASSES);
+    for (int i = 33; i < 2 * PASSES; i++) ts[i] += half;                        // pass 17 has 17 programs, pass 21 one, and pass 4 draws
+    assert(stood(2 * PASSES, last + .5) == 4 && !said[0]);
+    marks(2 * PASSES);
+    for (int i = 41; i < 2 * PASSES; i++) ts[i] += half;
+    assert(stood(2 * PASSES, last + .5) == 4 && !said[0]);
+    marks(2 * PASSES);
+    for (int i = 7; i < 2 * PASSES; i++) ts[i] += half;
+    assert(stood(2 * PASSES, last + .5) == 4 && !said[0]);
+    marks(2 * PASSES);
+    for (int i = 16; i < 2 * PASSES; i++) ts[i] += half;                        // between two passes
+    assert(stood(2 * PASSES, last + .5) == 4 && !said[0]);
+    marks(15);                                          // the begin of pass 8 is the last mark there is
+    const double from = began + .002 + 7 * .0015;
+    assert(stood(15, from + .049) == 4 && stood(15, 0) == 4 && stood(15, from + 500) == 4 && !said[0]);        // not long, no time from the GPU, another clock
+    assert(stood(15, from + .102) == 12);
+    SAYS("it stood in pass 8. From here on 8 of its programs");
+    marks(21);                                          // pass 11 has eleven: there is no room for all of them, so for none
+    assert(stood(21, from + .102) == 12 && !said[0] && !mk_apart(m4_ph_get(1001)));
+    for (int i = 0; i < 12; i++) t += 60000000000ull;
+    if (!profile) {                                     // the marks end, and with the next error both are back
+        assert(!mk_now(t));
+        mk_lost(2);
+    }
+    assert(mk_now(t) == 3);
+    said[0] = 0;
+}
+
 // ---- the programs ----
 static struct m4_cb_blackbox b;
 static void begin(void) { memset(&b, 0, sizeof b); said[0] = 0; }
@@ -578,7 +647,7 @@ static void programs(void)
     for (u64 i = 0; i < OP_MOST + 60; i++) compute(1 + i % 90, 1, 0);
     ended(4);
     SAYS("[slow-cb-cs each once, with its calls 1-8/90] " P "0001 x23 ");
-    SAYS(" " P "0043 x23 " P "0044 x22 " P "0045 x22 ");    // 0044 is the last one that had room
+    SAYS(" " P "0043 x23 " P "0044 x23 " P "0045 x22 ");    // 0044 is the last one that had room
     SAYS("[slow-cb-cs] no room for the last 60 changes of the program, so there may be more programs, and the last calls are not counted\n");
     SAYS("[slow-cb-cs in order 2041-2048/2108] ");
     begin();                                            // and programs whose names meet in the same place
@@ -597,6 +666,71 @@ static void programs(void)
         }
     const double us = (clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - from) / 1e6;
     assert(us < 500);                                   // with the checks of the sanitizers on
+}
+
+// ---- beside one that went well ----
+static void beside(void)
+{
+    for (int i = 0; i < OP_ORDERS; i++) op_forget(i);
+    begin();
+    section(OP_COMPUTE, 0, 0, PL_ALL, 0);
+    for (u64 i = 1; i <= 8; i++) compute(i, 1, 0);
+    m4_cb_bb[10] = b; op_close(10);
+    const struct pl_counts lost[OP_KINDS] = { m4_bb_counts(&b, OP_COMPUTE), m4_bb_counts(&b, OP_DRAW) };
+    said[0] = 0;
+    op_beside(10, 50, 0, "main", lost);
+    assert(!strcmp(said, "[winmac-hang] order of submission 50 (main queue), beside others: none of the last 63 that went well is like it\n"));
+
+    // Orders that went well: one with the same programs on the other queue, one that shares too few, two with 8 of 10, of which the later one counts, and one more of the same that hung itself.
+    for (int i = 0; i < 5; i++) {
+        begin();
+        section(OP_COMPUTE, 0, 0, PL_ALL, 0);
+        for (u64 k = 1; k <= (i == 1 ? 2 : 8); k++) compute(k, 1, 0);
+        if (i == 1) for (u64 k = 0; k < 6; k++) compute(100 + k, 1, 0);
+        section(OP_DRAW, 8, 8, PL_ALL, 70);
+        if (i >= 2) { draw(21, 3, 0); compute(9999, 2, 0); }
+        m4_cb_bb[11 + i] = b; op_close(11 + i);
+        if (i != 4) op_went_well(11 + i, 40 + (u64)i, i == 0, 12.345, m4_bb_counts(&b, OP_COMPUTE), m4_bb_counts(&b, OP_DRAW));
+    }
+    said[0] = 0;
+    op_beside(10, 50, 0, "main", lost);
+    assert(!strcmp(said, "[winmac-hang] order of submission 50 (main queue), beside submission 43, which went well in 12.35 ms (80 % of the programs of both are the same): 1 passes, there 2; 0 drawing calls, there 3; "
+                         "8 computing calls, there 10\n"
+                         "  [slow-cb-beside] only in that one: 1 drawing program: " P "0015 x3; 1 computing program: pipe:0x270f x2\n"));
+
+    // The other way round: what only the one that hung had, no more than eight of a kind by name. A place that another order has got counts no more.
+    begin();
+    section(OP_COMPUTE, 0, 0, PL_ALL, 0);
+    for (u64 i = 1; i <= 19; i++) compute(i, 0, 2);
+    draw(801, 7, 0);
+    m4_cb_bb[14] = b; op_close(14);
+    assert(!op_is_well[14]);
+    const struct pl_counts more[OP_KINDS] = { m4_bb_counts(&b, OP_COMPUTE), m4_bb_counts(&b, OP_DRAW) };
+    for (int i = 12; i < 14; i++) op_forget(i);
+    begin();
+    section(OP_COMPUTE, 0, 0, PL_ALL, 0);
+    for (u64 i = 1; i <= 9; i++) compute(i, 1, 0);
+    m4_cb_bb[12] = b; op_close(12);
+    op_went_well(12, 60, 0, 1, m4_bb_counts(&b, OP_COMPUTE), m4_bb_counts(&b, OP_DRAW));
+    said[0] = 0;
+    op_beside(14, 61, 0, "main", more);
+    SAYS("beside submission 60, which went well in 1.00 ms (45 % of the programs of both are the same): 1 passes, there 1; 7 drawing calls, there 0; 38 computing calls, there 9\n");
+    SAYS("  [slow-cb-beside] only in this one: 1 drawing program: " P "0321 x7:L; 10 computing programs: " P "000a x2:I " P "000b x2:I ");
+    SAYS(" " P "0011 x2:I and 2 more\n");
+    assert(count("\n") == 2);
+
+    // The longest there can be: nothing is written past the line.
+    for (int i = 0; i < OP_ORDERS; i++) {
+        begin();
+        for (u64 k = 0; k < OP_MOST; k++) { compute(0xfffffffffffe0000 + k + (i == 7) * 9 * 65536, 4000000, 0); draw(0xffffffffffff0000 + k, 4000000, 0); }
+        m4_cb_bb[i] = b; op_close(i);
+        if (i != 7) op_went_well(i, (u64)i, 0, 1, m4_bb_counts(&b, OP_COMPUTE), m4_bb_counts(&b, OP_DRAW));
+    }
+    said[0] = 0;
+    const struct pl_counts most[OP_KINDS] = { m4_bb_counts(&m4_cb_bb[7], OP_COMPUTE), m4_bb_counts(&m4_cb_bb[7], OP_DRAW) };
+    op_beside(7, 70, 0, "main", most);
+    SAYS("2048 computing programs: ");
+    for (int i = 0; i < OP_ORDERS; i++) op_forget(i);
 }
 
 // ---- what the programs do, and the passes ----
@@ -694,8 +828,30 @@ static void in_words(void)
     SAYS("  [slow-cb-pass] no room for the last 5 of them\n");
     SAYS("  [slow-cb-pass 190] draw 16x16 RGBA8, 1 call, 1 program from " P "0015 on\n");
     assert(count("\n") == PL_MOST + 2 && !pl_open.n && !pl_open.all);
+    SAYS("  [slow-cb-pass 191] compute, 1 call, 1 program from " P "000b on\n");     // the last of each kind has its own calls, not those of all behind it
+    SAYS("  [slow-cb-pass 192] draw 16x16 RGBA8, 1 call, 1 program from " P "0015 on\n");
     pl_words(7, 1, "main", all);
     SAYS("; there was more than the lists have room for\n");
+    begin();                                            // the next one, as long as that, has its own numbers
+    for (int i = 0; i < PL_MOST + 5; i++) { section(i % 2, 16, 16, PL_ALL, 70); if (i % 2) draw(21, 3, 0); else compute(11, 3, 0); }
+    said[0] = 0;
+    m4_cb_bb[7] = b;
+    op_close(7);
+    pl_say(7, (struct pl_counts[]){ m4_bb_counts(&b, OP_COMPUTE), m4_bb_counts(&b, OP_DRAW) });
+    SAYS("  [slow-cb-pass 191] compute, 3 calls, 1 program from " P "000b on\n");
+    SAYS("  [slow-cb-pass 192] draw 16x16 RGBA8, 3 calls, 1 program from " P "0015 on\n");
+
+    // More changes of the program than there is room for: a pass behind the last one that is known does not get that one's program.
+    begin();
+    for (u64 i = 0; i < OP_MOST + 60; i++) { if (i % 100 == 0) section(OP_COMPUTE, 0, 0, PL_ALL, 0); compute(1 + i % 90, 1, i % 100 == 99); }
+    said[0] = 0;
+    m4_cb_bb[8] = b;
+    op_close(8);
+    const struct pl_counts many[OP_KINDS] = { m4_bb_counts(&b, OP_COMPUTE), m4_bb_counts(&b, OP_DRAW) };
+    pl_say(8, many);
+    SAYS("  [slow-cb-pass 20] compute, 101 calls (1 told by memory), 90 programs from " P "000b on\n");
+    SAYS("  [slow-cb-pass 21] compute, 101 calls (1 told by memory), 48 programs from " P "0015 on, and 53 calls of programs that are not known\n");
+    SAYS("  [slow-cb-pass 22] compute, 8 calls, of programs that are not known\n");
 }
 
 int main(int argc, char **argv)
@@ -704,11 +860,13 @@ int main(int argc, char **argv)
     @autoreleasepool {
         nq_vor = (id)[Event new]; nq_nach = (id)[Event new]; m4_pres_done_event = (id)[Event new];
         after_error();
+        apart();
         if (argc > 1) return 0;
         orders();
         threads();
         passes();
         programs();
+        beside();
         container();
         in_words();
         printf("ok\n");
@@ -726,6 +884,11 @@ awk '/^static void m4_prof_finish\(int slot/ { in_it = 1 } in_it && /if \(is_err
 [ "$(grep -c 'is_err ? er_code(fb.error) == 4 ? 2 : 1 : 0);' "$bridge")" = 1 ]
 # An order that cannot be read to its end leaves its passes and programs behind: the next one empties both lists before its own.
 grep -A1 'for (int k = 0; k < OP_KINDS; k++) op_open\[k\].n = op_open\[k\].all = 0;' "$bridge" | grep -q 'pl_open.n = pl_open.all = 0;'
+
+# Every order that is told of is asked where the GPU stood in it, up to its end there. Without that no program ever gets a pass of its own.
+sed -n '/^static void m4_prof_finish(int slot/,/^}/p' "$bridge" | grep -A1 '^ *m4_marken(s->passes, (int)s->n_pass, d.bytes, (int)n, ' | grep -q '^ *m4_marken_stand(s->passes, (int)s->n_pass, d.bytes, (int)n, cb_gpu_end_s);$'
+# The programs that are apart are the targets of a pass profile that nobody set.
+sed -n '/^static inline int m4_prof_is_target_pipe(/,/^}/p' "$bridge" | grep -q 'if (m4_pass_profile_on() != 3) return mk_apart(m4_ph_get(pipe_h));'
 
 clang -Wall -Wno-unused-function -Wno-unused-variable -Wno-unguarded-availability-new -Wno-format -fobjc-arc -fsanitize=address,undefined -mmacosx-version-min=26.0 \
     -framework Foundation -framework Metal "$tmp/check.m" -o "$tmp/check"

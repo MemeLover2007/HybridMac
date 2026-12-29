@@ -57,7 +57,7 @@
   {"profile": "metalfx-max", "family_from": 1009, "family_to": 1009, "classes": ["max", "ultra"], "gb_from": 36, "why": "FSR 4 takes a chip before the M5 longer, so MetalFX does the upscaling.",
    "why_without_title_notes": "Its larger graphics chip suits Series X. The game uses its own upscaler here: MetalFX and FSR 4 need title notes, which are not part of this project: Setup can get them."},
   {"profile": "metalfx", "family_from": 1009, "family_to": 1009, "why": "FSR 4 takes a chip before the M5 longer, and Series S suits this Mac better than Series X."},
-  {"profile": "basic", "family_to": 1008, "why": "M1 and M2 have no ray tracing hardware. Expect a very low frame rate."},
+  {"profile": "basic", "family_to": 1008, "why": "M1 and M2 have no ray tracing hardware. Expect a very low frame rate. \"Rendered at\" on the tab Picture has smaller sizes that can help."},
   {"profile": "basic", "why": "The starter does not know this chip, so it begins with the lightest profile."}
  ]
 }

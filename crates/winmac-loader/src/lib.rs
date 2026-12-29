@@ -37,6 +37,8 @@ pub mod relocate;
 mod replay;
 pub mod map_budget;
 pub mod masked;
+#[cfg(any(windows, test))]
+mod names;
 pub mod probe_guard;
 pub mod resolution;
 pub mod stream_budget;

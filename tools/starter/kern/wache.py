@@ -36,6 +36,8 @@ KARTE = re.compile(rb'failed: code|a Metal 4 GPU error|host GPU failure|that was
 # metal-bridge.sh, hf_urteil: dass sie urteilt; dass es weitergeht; dass es ohne Strahlen weitergeht
 URTEILT, WEITER, OHNE_STRAHLEN = (b'winmac_metal: WINMAC_M4_WEITER=', b'winmac_metal: WEITER: the GPU goes on after an error',
                                   b'winmac_metal: WEITER: rays hit nothing from now on')
+# new-queue.h, ray-queue.h: macOS macht mit einer Schlange nichts mehr, und eine neue ist an ihrer Stelle. Welche, und die wievielte der Sitzung
+NEUE_SCHLANGE = re.compile(rb'winmac_metal: WINMAC_M4_NEW_QUEUE: macOS \w+ nothing more of the (main|second) queue\b.*\(number (\d+) of this session')
 NACHSICHT = 35      # s: Steht die Karte, beendet die Brücke das Spiel nach 6 oder 12 s, bei verdecktem Fenster nach 30. Danach sieht die Wache selbst nach
 FLUG = re.compile(rb'winmac_metal: FLUG seit [\d.]+ s kein Auftrag fertig, \d+ offen, Karte zu (\d+) %')    # Flugschreiber der Brücke
 # Ab diesem Bild ist die Welt geladen. Das sind Bilder, keine Sekunden, und es stimmt auch mit einer anderen Grenze als 30
@@ -43,6 +45,9 @@ FLUG = re.compile(rb'winmac_metal: FLUG seit [\d.]+ s kein Auftrag fertig, \d+ o
 # Bild 1800 (frame.rs, pace). Was danach kommt, rechnet mit Zeit: Ruckler je Minute, die Fenster zu 5 s, die 4 Minuten des
 # Benchmarks. Nur bericht.welt zählt noch Bilder, und der Benchmark läuft immer mit 30.
 GELADEN = 1500
+# So viele Aufträge an die Karte hat ein Bild der Spielwelt mindestens. Menü, Karte, Pause und Ladebild haben zwei bis sechs, die Welt acht bis sechzig, mit und ohne
+# Raytracing, von M1 bis M6: Von 700.000 Bildern aus 26 Logs lagen 28 dazwischen (28.12.2026).
+WELT = 7
 OHNE_BILD = 20      # gesunde Pausen dauern bis 15,4 s
 FRUEH = 600         # s nach dem Start, mit dem Laden: Hängt die Karte schon so bald, kommt man mit "M3/M4 Experimental Shader Speedup" nicht zum Spielen
 FUER_APP = False    # die App bekommt jede Meldung als JSON-Zeile
@@ -241,6 +246,7 @@ class Wache(threading.Thread):
         self.mit = mit          # wer sonst noch mitliest: der Benchmark
         self.nachsicht = 0      # s, die nach einer Fehlerzeile auf die Brücke gewartet wird. 0: Sie urteilt nicht, jeder Fehler beendet das Spiel
         self.offen, self.weiter, self.ohne_strahlen = None, 0, False       # (seit wann, Fehlerzeile) ohne Antwort; so oft ging es weiter
+        self.schlangen = {}     # so viele neue gab es: main, second
         self.orte, self.ordner, self.job, self.beenden = orte, run, job, beenden
         self.streng, self.takt, self.wer, self.geduld = streng, takt, wer, geduld
         self.regel = regel or haengt.Haengt()
@@ -288,6 +294,11 @@ class Wache(threading.Thread):
                 self.geht_weiter(zeile, int(nummer[1]) if nummer else self.weiter+1)
             elif OHNE_STRAHLEN in zeile:
                 self.ohne_strahlen = True
+                self.merk(zeile.decode('utf-8', 'replace').strip()[:300])
+            elif b'WINMAC_M4_NEW_QUEUE: macOS ' in zeile:
+                neu = NEUE_SCHLANGE.search(zeile)       # gibt es keine neue, steht keine Nummer da
+                if neu:
+                    self.schlangen[neu[1].decode()] = int(neu[2])
                 self.merk(zeile.decode('utf-8', 'replace').strip()[:300])
             elif not self.offen and KARTE.search(zeile):
                 self.offen = time.monotonic(), 'graphics error: '+zeile.decode('utf-8', 'replace')[:220]
@@ -432,7 +443,7 @@ class Wache(threading.Thread):
             code, self.bilder, self.regel.n, self.pause))
         self.buch.close()
         return dict(haenger=self.haenger, fehler=bool(self.haenger) and self.fehler(), nur_bericht=nur_bericht, berichte=berichte, weiter=self.weiter, zurueck=self.zurueck,
-                    ohne_strahlen=self.ohne_strahlen, zuletzt=zuletzt, bilder=self.bilder,
+                    ohne_strahlen=self.ohne_strahlen, schlangen=self.schlangen, zuletzt=zuletzt, bilder=self.bilder,
                     auftraege=self.regel.n, laengste_pause_s=round(self.pause, 1), schutz_gemeldet=self.regel.schreiber)
 
 

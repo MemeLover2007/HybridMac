@@ -6,20 +6,27 @@ set -eu
 cd "$(dirname "$0")/../../.."
 check=$(mktemp "${TMPDIR:-/tmp}/winmac-pacing.XXXXXX")
 trap 'rm -f "$check"' EXIT
-clang -std=c11 -O1 -Wall -Werror -x c -o "$check" - <<'C'
+clang -std=c11 -O1 -Wall -Werror -Wno-unused-function -x c -o "$check" - <<'C'
 #include <stdio.h>
 #include <stdlib.h>
 #include "tools/metal/bridge/fg-pacing.h"
+#include "tools/metal/bridge/anti-lag.h"
 
 // `step`, `least`: what macOS says of a screen. What it does: it changes at multiples of `real` (0: at any time), a picture shows `way` after it is done at
-// the soonest, and is given back `back` before the one after it shows. `later`: a time asked for comes one whole picture later (in a window).
-typedef struct { const char *name; double step, least, real, way, back; int later; } Screen;
+// the soonest, and is given back `back` before the one after it shows. `later`: a time asked for comes one whole picture later (in a window). `asked`: that long
+// before instead of `back`, if the one after it shows at a time asked for (0: as `back`).
+typedef struct { const char *name; double step, least, real, way, back; int later; double asked; } Screen;
 static const Screen whole = { "MacBook Pro, whole screen", 1 / 240.0, 1 / 120.0, 1 / 240.0, .0038, -.0004, 0 };
 static const Screen window = { "MacBook Pro, window", 1 / 240.0, 1 / 120.0, 1 / 120.0, .0168, .0165, 1 };
 static const Screen slow = { "", 1 / 240.0, 1 / 120.0, 1 / 120.0, .0232, -.0004, 0 };           // that one, whole, for two seconds at times
 static const Screen sixty = { "60 Hz, whole screen", 1 / 60.0, 1 / 60.0, 1 / 60.0, .0045, -.0004, 0 };
 static const Screen sixty_window = { "60 Hz, window", 1 / 60.0, 1 / 60.0, 1 / 60.0, .0335, .0330, 1 };
 static const Screen saving = { "MacBook Pro that saves power", 1 / 240.0, 1 / 120.0, 1 / 60.0, .0045, -.0004, 0 };      // macOS says what it could do
+static const Screen mini = { "60 Hz, Mac mini", 1 / 60.0, 1 / 60.0, 1 / 60.0, .0135, .0161, 0, -.0004 };               // measured on an M6 with AMD Redstone
+static const Screen behind = { "60 Hz, shown late", 1 / 60.0, 1 / 60.0, 1 / 60.0, .0240, .0161, 0, -.0004 };             // measured on an M5
+static const Screen steps = { "120 Hz, whole steps", 1 / 120.0, 1 / 120.0, 1 / 120.0, .0060, .0080, 0, -.0004 };
+static const Screen steps_late = { "120 Hz, whole steps, late", 1 / 120.0, 1 / 120.0, 1 / 120.0, .0090, .0080, 0, -.0004 };        // measured on two M5
+static const Screen hundred = { "100 Hz, shown late", 1 / 100.0, 1 / 100.0, 1 / 100.0, .0140, .0095, 0, -.0004 };               // supposed, after those of 60 and 120
 static const Screen any = { "Adaptive-Sync up to 144 Hz", 0, 1 / 144.0, 0, .0038, -.0004, 0 };
 
 static double at(double from, Screen s) { return s.real > 0 ? ceil(from / s.real - 1e-6) * s.real : from; }
@@ -37,34 +44,43 @@ typedef struct { double rate, off, alone, delay; } Result;      // pictures a se
 // long after the last call came back, and the chip has work ahead of it all the time.
 static double busy;
 static int deaf;                        // the rule does not hear when the chip is done
+static double heavy;                    // the first hundred pictures take so long (0: as the others)
+static int lagless;                     // anti-lag tells the rule when the chip will be done, and what the title takes: 1 by itself, 2 with what the window kept it waiting for, 3 as if it had no clock
+static double clocked;                  // the title's own clock lets it call once in so long, and the chip still has more than half of the picture to do then (0: it is not the clock it waits for)
 
 // `took`: what the title needs for a picture, `then`: every other 45 pictures. `every`: the screen is slow for two seconds of so many. `miss`: it misses one of so many.
 static Result run(double took, double then, double limit, Screen screen, int rule, double every, int miss)
 {
     enum { ALL = 1200, FROM = 60 };
     static double shown[2 * ALL + 2], call[ALL];
-    static struct { FGPair pair; } way[ALL];
+    static char timed[2 * ALL + 2];
+    static struct { FGPair pair; ALFrame lag; } way[ALL];
+    ALState lag = { .nr = 0 };
     FGPlan plan = { .least = screen.least, .fine = screen.step, .limit = limit };
-    double done = 1, returned = 1, real = 0, mean = took, began = 0, ended = 0, off = 0, delay = 0;
+    double done = 1, returned = 1, tick = 1, real = 0, mean = took, began = 0, ended = 0, off = 0, delay = 0;
     int count = 0, alone = 0, told = 0, known = 0, gaps = 0;
     const double make = busy > 0 ? .0043 : .0015;               // the least from having the window's pictures until the chip is done
     seed = 7;
     for (int i = 0; i < ALL; i++) {
-        const double own = fmax((i / 45 % 2 ? then : took) * (1 + .03 * noise()), limit), ready = fmax(done, returned + .001) + own;
-        const double called = call[i] = busy > 0 ? returned + .0016 + busy * (1 + .5 * noise()) : fmax(returned + .002, ready - fmin(.017, own * .6) + .0012 * noise());
+        const double own = fmax((heavy > 0 && i < 100 ? heavy : i / 45 % 2 ? then : took) * (1 + .03 * noise()), clocked > 0 ? 0 : limit);
+        if (clocked > 0) tick += fmax(1, floor((returned + .002 - tick) / clocked)) * clocked;         // its next tick, or the last one that has passed
+        const double free = fmax(tick, returned + .002), ready = clocked > 0 ? fmax(done, free - own * .4) + own : fmax(done, returned + .001) + own;
+        const double called = call[i] = clocked > 0 ? free : busy > 0 ? returned + .0016 + busy * (1 + .5 * noise()) : fmax(returned + .002, ready - fmin(.017, own * .6) + .0012 * noise());
         const Screen s = every > 0 && fmod(called, every) < 2 ? slow : screen;
-        for (; known < i && way[known].pair.ready + .0005 < called; known++) if (!deaf) plan_done(&plan, &way[known].pair);
+        for (; known < i && way[known].pair.ready + .0005 < called; known++) if (!deaf) { plan_done(&plan, &way[known].pair); al_done(&lag, &way[known].lag); }
         for (; told < i && way[told].pair.shown_real + .0005 < called; told++) plan_shown(&plan, &way[told].pair);
         const int two = rule == REAL_ONLY ? 0 : rule != PLANNED || plan_two(&plan, called);
         // Three pictures to go round: all but one, or all but two, have to be back.
         const int needed = count - (two ? 1 : 2);
-        returned = needed >= 0 ? fmax(called, shown[needed] - s.back) : called;
-        for (; known < i && way[known].pair.ready + .0005 < returned; known++) if (!deaf) plan_done(&plan, &way[known].pair);
+        returned = needed >= 0 ? fmax(called, shown[needed] - (timed[needed] && s.asked ? s.asked : s.back)) : called;
+        for (; known < i && way[known].pair.ready + .0005 < returned; known++) if (!deaf) { plan_done(&plan, &way[known].pair); al_done(&lag, &way[known].lag); }
         done = fmax(ready, returned + make);
         if (i) mean = .85 * mean + .15 * (called - call[i - 1]);
         const double first = at(fmax(done + s.way, real + s.least - 1e-4), s);
         FGPair *p = &way[i].pair;
         *p = (FGPair){ .planned = 0 };
+        plan.sure = lagless && two && al_knows(&lag) ? done + .0007 * noise() : 0;       // to 0.7 ms: measured
+        plan.sure_took = lagless == 2 ? al_pace(&lag) : al_own(&lag, lagless == 3 ? 0 : clocked > 0 ? clocked : limit);
         const int planned = rule == PLANNED && plan_pair(&plan, p, called, returned - called, !two, !i);
         const double half = rule == HALVES ? mean * .5 - .0005 : 0, late = s.later ? s.least : 0;
         double made = planned ? fmax(first, at(plan_ask(p, p->made), s) + late) : at(fmax(first, real + half), s);
@@ -74,7 +90,7 @@ static Result run(double took, double then, double limit, Screen screen, int rul
         else if (rule == HALVES) second = fmax(second, at(made + half, s));
         if (!two) second = made;
         if (i > FROM) {
-            const double clock = (busy > 0 ? fmax(took, busy + .0016) : call[i - 1] - call[i - 2]) * .5;
+            const double clock = (clocked > 0 ? clocked : busy > 0 ? fmax(took, busy + .0016) : call[i - 1] - call[i - 2]) * .5;
             if (two) { off += fabs(made - real - clock) + fabs(second - made - clock); gaps += 2; }
             else alone++;
             delay += second - done;
@@ -82,9 +98,13 @@ static Result run(double took, double then, double limit, Screen screen, int rul
         p->given = returned + .0005;
         p->begun = fmax(p->given, done - make + .0005);
         p->ready = done;
+        const double end = ready - make + .0005;                // the chip was done with the title's own work
+        way[i].lag = (ALFrame){ .nr = (unsigned)i + 1, .asked = called - .02, .origin = called - .02, .ready = called, .called = called, .got = returned, .sent = p->given, .from = p->begun, .made = done - .001,
+                                .to = done, .parts = 1, .part = { { called - .02, called - .02, called - .02, fmin(end, p->begun) - .001, fmin(end, p->begun) } } };
         p->shown_made = two ? made : 0;
         p->shown_real = real = second;
-        if (two) shown[count++] = made;
+        if (two) timed[count] = planned, shown[count++] = made;
+        timed[count] = planned;
         shown[count++] = second;
         if (i == FROM) began = done;
         ended = done;
@@ -164,6 +184,66 @@ int main(void)
         check(w.off < 4.8, "uneven with the graphics chip busy", window.name, rates[i], w, single);
         check(before.off > r.off * 1.4, "the stand-in does not see what the chip's pace is good for", whole.name, rates[i], before, r);
     }
+    // A picture shown at a time asked for gives the one before it back later. On a screen of 60 that held a title at 20 a second for 44 minutes, the graphics chip idle for a
+    // fifth of the time: a heavier place brought it there, and it stayed at the lighter ones after it. On one of 120 the same rule keeps the gaps even and must stay as it is.
+    for (int ms = 30; ms < 47; ms += 4) {
+        const double took = ms * 1e-3;
+        busy = .005;
+        const Result r = run(.050, took, 1 / 30.0, mini, PLANNED, 0, 0), once = run(.050, took, 1 / 30.0, mini, AT_ONCE, 0, 0), even = run(took, took, 1 / 30.0, steps, PLANNED, 0, 0),
+                     single = run(took, took, 1 / 30.0, steps, AT_ONCE, 0, 0);
+        busy = 0;
+        if (getenv("SHOW")) printf("%d ms: 60 Hz %.1f (at once %.1f), uneven %.1f (%.1f) | 120 Hz %.1f (%.1f), uneven %.1f (%.1f)\n", ms, r.rate, once.rate, r.off, once.off, even.rate, single.rate, even.off, single.off);
+        check(r.rate > once.rate * .95, "it holds the title at three pictures of the screen", mini.name, 1 / took, r, once);
+        check(even.rate > single.rate * .98 && even.off < (ms < 36 ? 2.5 : 4.6), "less even on a screen that has room", steps.name, 1 / took, even, single);
+    }
+    // Three pictures of the one of 120, where a title of 40 a second is: letting go there as on one of 60 makes the gaps a quarter less even, for about one picture a second.
+    for (int ms = 23; ms < 26; ms++) {
+        busy = .005;
+        const Result r = run(.030, ms * 1e-3, 0, steps, PLANNED, 0, 0), once = run(.030, ms * 1e-3, 0, steps, AT_ONCE, 0, 0);
+        busy = 0;
+        if (getenv("SHOW")) printf("%d ms: 120 Hz %.1f (at once %.1f), uneven %.2f (%.2f)\n", ms, r.rate, once.rate, r.off, once.off);
+        check(r.off < 4.7, "less even on a screen that has room", steps.name, 1e3 / ms, r, once);
+    }
+    // With anti-lag it is the chip's own pace that counts. While that had the wait for the window in it, a heavier place kept the title slow for good: 10 pictures a second for 15 seconds,
+    // the chip idle for four tenths of them (measured on an M5). The stand-in shows it, too.
+    for (int ms = 34; ms < 51; ms += 8) {
+        const double took = ms * 1e-3;
+        busy = .005;
+        heavy = .100;
+        const Result once = run(took, took, 1 / 30.0, behind, AT_ONCE, 0, 0);
+        lagless = 2;
+        const Result before = run(took, took, 1 / 30.0, behind, PLANNED, 0, 0), as_before = run(took, took, 1 / 30.0, steps, PLANNED, 0, 0), own_before = run(took, took, 1 / 30.0, whole, PLANNED, 0, 0);
+        lagless = 1;
+        const Result r = run(took, took, 1 / 30.0, behind, PLANNED, 0, 0), even = run(took, took, 1 / 30.0, steps, PLANNED, 0, 0), own = run(took, took, 1 / 30.0, whole, PLANNED, 0, 0);
+        lagless = 0;
+        busy = heavy = 0;
+        if (getenv("SHOW")) printf("%d ms after 100, anti-lag: 60 Hz %.1f (at once %.1f, with the wait %.1f), uneven %.1f | 120 Hz %.1f (%.1f), uneven %.1f (%.1f) | MacBook Pro %.1f (%.1f), uneven %.1f (%.1f)\n", ms, r.rate, once.rate, before.rate, r.off, even.rate, as_before.rate, even.off, as_before.off, own.rate, own_before.rate, own.off, own_before.off);
+        check(r.rate > once.rate * .95, "it stays slow after a heavier place", behind.name, 1 / took, r, once);
+        check(before.rate < r.rate * .95, "the stand-in does not see what the wait does to it", behind.name, 1 / took, before, r);
+        // Where the screen has room for a plan nothing changes.
+        check(even.rate > as_before.rate * .99 && even.off < as_before.off + .3, "less even on a screen that has room", steps.name, 1 / took, even, as_before);
+        check(own.rate > own_before.rate * .99 && own.off < own_before.off + .3, "less even on a screen that has room", whole.name, 1 / took, own, own_before);
+    }
+    // A title that keeps up with its own clock has nothing to make up. Were what the window keeps it waiting for taken off there as well, the plan would be too short, and the gaps uneven.
+    int short_seen = 0;
+    for (int hz = 25; hz < 31; hz += 5) for (int ms = 14; ms < 27; ms += 4) {
+        const Screen s = hz < 30 ? hundred : steps_late;
+        const double took = ms * 1e-3;
+        clocked = 1.0 / hz;
+        busy = .005;
+        lagless = 2;
+        const Result before = run(took, took, clocked, s, PLANNED, 0, 0);
+        lagless = 3;
+        const Result without = run(took, took, clocked, s, PLANNED, 0, 0);
+        lagless = 1;
+        const Result r = run(took, took, clocked, s, PLANNED, 0, 0);
+        lagless = 0;
+        clocked = busy = 0;
+        if (getenv("SHOW")) printf("%s, %d a second by its clock, chip %d ms: %.1f, uneven %.2f (with the wait %.1f, %.2f; as if it had no clock %.1f, %.2f)\n", s.name, hz, ms, r.rate, r.off, before.rate, before.off, without.rate, without.off);
+        check(r.off < before.off + .3 && r.rate > before.rate * .99, "less even at the title's own limit", s.name, hz, r, before);
+        short_seen += without.off > before.off + 2;
+    }
+    if (!short_seen) { puts("the stand-in does not see what a plan too short does to a title at its own limit"); bad = 1; }
     // A fast graphics chip and a title whose own work takes the time: whatever it waits for the window is lost.
     for (int i = 7; i < 11; i++) for (int s = 0; s < 2; s++) for (int share = 5; share < 10; share += 2) {
         const double took = 1 / rates[i];

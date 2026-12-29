@@ -37,6 +37,8 @@ MACS = {'M1 16': ('Apple M1', 1007, 'base', 16), 'M2 Max 32': ('Apple M2 Max', 1
         'M4 16': ('Apple M4', 1009, 'base', 16), 'M4 Max 48': ('Apple M4 Max', 1009, 'max', 48), 'M5 16': ('Apple M5', 1010, 'base', 16),
         'M5 24': ('Apple M5', 1010, 'base', 24), 'M5 Pro 24': ('Apple M5 Pro', 1010, 'pro', 24), 'M5 Max 36': ('Apple M5 Max', 1010, 'max', 36),
         'M5 Max 64': ('Apple M5 Max', 1010, 'max', 64), 'M6 Max 64': ('Apple M6 Max', 1011, 'max', 64), 'unknown': ('Apple Z9', None, None, 16)}
+KLEIN = ['960x544', '992x560', '1120x624']                  # weniger, als das Spiel selbst nimmt
+UEBER_1440P = [*KLEIN, '1280x720']                          # fuer 4K in einem Schritt zu klein
 EMPFOHLEN = {'M1 16': 'basic', 'M2 Max 32': 'basic', 'M3 Pro 18': 'metalfx', 'M4 16': 'metalfx', 'M4 Max 48': 'metalfx-max', 'M5 16': 'compact',
              'M5 24': 'compact', 'M5 Pro 24': 'standard', 'M5 Max 36': 'max', 'M5 Max 64': 'max', 'M6 Max 64': 'max', 'unknown': 'basic'}
 
@@ -90,9 +92,9 @@ def werte(x):
 def kombinationen():
     """Alle Kombinationen der festen Werte. Die Regler wandern dabei ueber ihre Enden und die gefahrenen Werte. Zwischenbilder haengen nur am Bildweg:
     Mit ihnen genuegt je ein Controller, ein Bildschirm, eine Anzeige und eine Aufzeichnung. Ebenso bei den Groessen und
-    Bildraten, die spaeter dazukamen: Alles mit allem waeren elfmal so viele. "M3/M4 Experimental Shader Speedup", HDR, die Grenze mit Zwischenbildern, die Tastenleiste, die Knopfsymbole, Anti-lag, die Ichperspektive und die Maus
+    Bildraten, die spaeter dazukamen: Alles mit allem waeren elfmal so viele. "M3/M4 Experimental Shader Speedup", HDR, die Grenze mit Zwischenbildern, die Tastenleiste, die Knopfsymbole, Anti-lag, die Ichperspektive, die Maus und der Filter der Texturen
     aendern ueberall dieselben Schalter und haben ihre eigene Pruefung."""
-    haupt = [x for x in o.OPTIONEN if x.id not in REGLER and x.id not in ('m5_shaders', 'hdr', 'frame_rate_shown', 'anti_lag', 'input_guide', 'button_symbols', 'first_person', 'mouse')]
+    haupt = [x for x in o.OPTIONEN if x.id not in REGLER and x.id not in ('m5_shaders', 'hdr', 'frame_rate_shown', 'anti_lag', 'input_guide', 'button_symbols', 'first_person', 'mouse', 'texture_filter')]
     egal = ('controller', 'display', 'prewarmed', 'hud', 'log', 'log_level')
     erste = dict(output=('1080p', '1440p'), inner=('1280x720', '1472x828', 'game'), frame_rate=('30',))
     for spaeter, nur in ((False, erste), (True, {n: (o.STANDARD[n],) for n in egal})):
@@ -126,21 +128,22 @@ class Alle(unittest.TestCase):
         # 2 vorgewaermt, 3 Anzeigen, 2 Log, 3 Stufen; mal FSR 4 an/aus und Strahlen an/aus; M1 mit 16 GB nur Series S ohne Strahlen.
         # Dazu jeder einmal mit Zwischenbildern; nicht, wo das Spiel selbst hochrechnet (Series X mit 1440p nach seiner Wahl).
         # Spaeter kamen dazu: mit Series X elf Bildwege (drei bei 1080p, vier bei 1440p, vier bei 4K) und 4K nach Wahl des Spiels, mit Series S dieselben und
-        # 1440p in 1472x828, dazu drei Bildraten fuer jeden Weg, die alten eingeschlossen. Zwischenbilder nicht bei 4K, also bei 7 und 8 der neuen.
+        # 1440p in 1472x828, dazu drei Bildraten fuer jeden Weg, die alten eingeschlossen. Zwischenbilder nicht bei 4K, also bei 7 und 8 der neuen. Und mit beiden drei kleine
+        # bei jeder Ausgabe und 1280x720 bei 4K. Was bei 4K ueber 1440p geht, diese vier, geht auch mit Zwischenbildern.
         # Ohne den privaten Ordner bleibt FSR 4 aus, und mit Series X gibt es nur 1080p und 1440p nach Wahl des Spiels, ohne Zwischenbilder; mit den
-        # Angaben zum Spiel, die Setup holt, sind es alle. 4K braucht 24 GB Speicher, auf dem M1 mit 16 fehlen also die fuenf Wege dorthin
+        # Angaben zum Spiel, die Setup holt, sind es alle. 4K braucht 24 GB Speicher, auf dem M1 mit 16 fehlen also die neun Wege dorthin
         rest, raten = 3*3*2*3*2*3, 3
 
         def zahl(alte, neue, alte_mit, neue_mit):
             """Bildwege einer Konsole, dann dieselben mit Zwischenbildern"""
             return alte*rest+alte_mit+neue+neue_mit+raten*(alte+neue+alte_mit+neue_mit)
-        x, s = zahl(3, 11+1, 2, 7), zahl(2, 12+1, 2, 8)
-        self.assertEqual(gesamt, {'M5 Pro 24': (x+s)*2*2, 'M4 Max 48': (x+s)*2*2, 'M1 16': zahl(2, 12+1-5, 2, 8)*2, 'M5 Pro 24 alone': (zahl(2, 0, 0, 0)+s)*2,
+        x, s = zahl(3, 11+1+3*3+1, 2, 7+3*2+4), zahl(2, 12+1+3*3+1, 2, 8+3*2+4)
+        self.assertEqual(gesamt, {'M5 Pro 24': (x+s)*2*2, 'M4 Max 48': (x+s)*2*2, 'M1 16': zahl(2, 12+1+3*3+1-9, 2, 8+3*2)*2, 'M5 Pro 24 alone': (zahl(2, 0, 0, 0)+s)*2,
                                   'M5 Pro 24 with notes from Setup': (x+s)*2*2})
 
     def pruefen(self, wahl, e, a, lage):
         b, h = a['innen']
-        self.assertTrue(b >= 1280 and h >= 720, (wahl, a))
+        self.assertTrue(b >= 1280 and h >= 720 or wahl['inner'] in KLEIN, (wahl, a))
         self.assertEqual((e['WINMAC_M4_RESID_WARTEN'], e['WINMAC_M4_FLUG'], e['WINMAC_M4_NOTBREMSE']), ('5', '1', '6'))
         self.assertEqual(e['WINMAC_SHADER_HINWEIS'], '1')
         self.assertEqual([e['WINMAC_METALFX_FG'+n] for n in ('', '_CLEAN')], [str(int(wahl['frame_generation'] == 'on')), '1'])      # der zweite immer
@@ -152,7 +155,9 @@ class Alle(unittest.TestCase):
         if wahl['inner'] != 'game':
             self.assertEqual(wahl['inner'], '%dx%d' % (b, h))
         neu = o.neue_groesse(wahl)
-        self.assertEqual((e.get('WINMAC_RENDER_AT'), e['WINMAC_OUTPUT']), (wahl['inner'] if neu else None, '%dx%d' % o.AUSGABE[wahl['output']]))
+        aus = o.AUSGABE['1440p' if wahl['output'] == '4k' and wahl['inner'] in UEBER_1440P else wahl['output']]
+        self.assertEqual((e.get('WINMAC_RENDER_AT'), e['WINMAC_OUTPUT'], a['skaliert'], a['ausgabe']), (wahl['inner'] if neu else None, '%dx%d' % aus, aus, o.AUSGABE[wahl['output']]))
+        self.assertTrue(b <= aus[0] < 3*b and h <= aus[1] < 3*h, (wahl, a))           # weiter reichen FSR 4, MetalFX und Redstone nicht
         self.assertTrue(not neu or (e['WINMAC_TEST_SERIES_X_1440'], e['WINMAC_UPSCALER_MODE'], e['WINMAC_SERIES_X_TEMPORAL']) == ('0', 'quality', str(int(wahl['console'] == 'x'))), wahl)
         self.assertEqual((e.get('WINMAC_FRAME_HZ'), 'winmac_gpu::frame=info' in e['WINMAC_LOG']), (None, False) if wahl['frame_rate'] == '30' else (wahl['frame_rate'], True))
         self.assertEqual(e['WINMAC_FSR4'] == '412', wahl['fsr4'] == 'on')
@@ -169,6 +174,20 @@ class Alle(unittest.TestCase):
         self.assertEqual(float(e['WINMAC_CROWD_DENSITY']), wahl['pedestrians'])
         self.assertEqual(e.get('WINMAC_METAL_BUDGET_GB'), {24: '12', 16: '7.2', 48: None}[lage.geraet['ram_gib']])
         self.assertEqual('WINMAC_SPILL_SHADERS' in e, lage.geraet['ram_gib'] < 20)
+
+    def test_vorrat_an_texturen(self):
+        """Erst ab 48 GB bleiben mehr Texturen im Speicher. Darunter merkt niemand etwas davon, und unter 20 GB gilt weiter die eigene, feste Grenze"""
+        ist = {}
+        for gb in (8, 16, 18, 24, 32, 36, 48, 64, 128, None):
+            lage = mac('M4 Max 48')
+            lage.geraet = dict(lage.geraet, ram_gib=gb)
+            e = u.bauen(o.STANDARD, lage)[0]
+            ist[gb] = e.get('WINMAC_KEPT_MIPS_AUTO_MB'), e.get('WINMAC_KEPT_MIPS_MB')
+        self.assertEqual(ist, {**dict.fromkeys((8, 16, 18), (None, '320')), **dict.fromkeys((24, 32, 36, None), ('1024', None)), **dict.fromkeys((48, 64, 128), ('1536', None))})
+        # winmac.exe nimmt den Wert so, und nur mit diesem Schalter gibt es ihn wieder her, wenn es auf der Karte eng wird
+        rust = (Path(u.__file__).resolve().parents[3]/'crates/winmac-gpu/src/mips.rs').read_text(encoding='utf-8')
+        self.assertIn('.map(|v| v.clamp(128 << 20, 2048 << 20))', rust)
+        self.assertEqual(e['WINMAC_TEX_HEAPS_RECLAIM'], '1')
 
     def test_programme_auf_der_platte(self):
         """Unter 32 GB haelt unser Programm auf der Platte, was das Spiel uebergibt und nicht zeichnet. Ein aelteres, das dafuer jedes Mal alles neu schreibt,
@@ -413,6 +432,7 @@ class Alle(unittest.TestCase):
                        dict(WINMAC_UPSCALER_MODE='58%', WINMAC_SERIES_X_TEMPORAL='0'), dict(WINMAC_M4_NOTBREMSE='0'),
                        dict(WINMAC_M4_FLUG='0'), dict(WINMAC_M4_RESID_WARTEN='0'), dict(WINMAC_METALFX_FG='1'), dict(WINMAC_METALFX_FG_EXPLICIT='0'),
                        dict(WINMAC_RENDER_AT='2560x1440'), dict(WINMAC_RENDER_AT='1280x720', WINMAC_OUTPUT='3840x2160'), dict(WINMAC_RENDER_AT='1600x900'),
+                       dict(WINMAC_RENDER_AT='1024x576'), dict(WINMAC_RENDER_AT='960x544', WINMAC_OUTPUT='3840x2160'), dict(WINMAC_RENDER_AT='1120x624', WINMAC_OUTPUT='3840x2160'),
                        dict(WINMAC_RENDER_AT='1920x1080', WINMAC_SERIES_X_TEMPORAL='0'), dict(WINMAC_FRAME_HZ='0'), dict(WINMAC_FRAME_HZ='30'), dict(WINMAC_FRAME_HZ='unlimited'),
                        dict(WINMAC_KEYS='menu:Enter'), dict(WINMAC_PAD_SCRIPT='1:on'), dict(DYLD_INSERT_LIBRARIES='x')):
             with self.assertRaises(ValueError, msg=falsch):
@@ -468,6 +488,9 @@ class Alle(unittest.TestCase):
             self.assertEqual(e.pop('WINMAC_SECOND_LODBIAS'), 'full', name)       # ueberall: auch das, was das Spiel an der zweiten Stelle verlangt
             self.assertEqual(e.pop('WINMAC_METAL_ATOMIC_ROOM', None), None if familie >= M5 else platz(gb), name)
             self.assertEqual({n: e.pop(n, None) for n in u.KARTE}, u.karte(familie), name)
+            if gb >= 48:        # ab 48 GB: mehr Platz fuer Texturen, die gerade niemand zeigt. Fuer die Shader zaehlt er nicht (kern.py, WIE_SONST)
+                self.assertEqual(e['WINMAC_KEPT_MIPS_AUTO_MB'], '1536', name)
+                e['WINMAC_KEPT_MIPS_AUTO_MB'] = '1024'
             self.assertEqual(u.karte(familie)['WINMAC_M4_HANDOFF_GATE'], '2', name)        # ueberall: keine Schlange wartet auf der Karte auf eine andere. Fuer die Shader zaehlt der Schalter nicht (kern.py, NUR_FAHRT)
             e.update({n: grund[n] for n in u.KARTE if n in grund}, WINMAC_METAL_DIRECT_INDIRECT_COMPUTE='2', WINMAC_M4_HANDOFF_GATE='1')
             e = {n: 'Ort' if v[:2] == 'Z:' or v.startswith('/') else v for n, v in e.items() if n not in ('USER', 'LOGNAME')}
@@ -556,9 +579,17 @@ class Alle(unittest.TestCase):
         rust = (HIER.parents[2]/o.HOOKS).read_text(encoding='utf-8')
         if 'fn render_at' not in rust:
             self.skipTest('hooks.rs has no render_at yet')
-        listen = [[(int(b), int(h)) for b, h in re.findall(r'\((\d+), (\d+)\)', x)] for x in re.findall(r'\bconst \w+: [^;=]*\(i32, i32\)[^=]*= &?\[(.*?)\];', rust, re.S)]
+        listen = [[(int(b), int(h)) for b, h in re.findall(r'\((\d+), (\d+)\)', x)] for x in re.findall(r'\bconst \w+: [^;=]*\(i32, i32\)[^=]*=\s*&?\[(.*?)\];', rust, re.S)]
         self.assertIn([*o.INNEN.values()], listen)
         self.assertIn([*o.AUSGABE.values()], listen)
+        # Und dieselben Paare. Die Tests in hooks.rs laufen nur unter Wine (tools/macos/test-wine.sh), dieser jedes Mal
+        eigene = re.search(r'const OWN_SIZE: \(i32, i32\) = \((\d+), (\d+)\);', rust)
+        regel = re.search(r'let fits = output\.0 < (\d) \* render\.0 && output\.1 < (\d) \* render\.1;\s*\(render\.0 <= output\.0 && fits\)\.then_some', rust)
+        self.assertTrue(eigene and regel, 'render_at in hooks.rs has another rule now: paar() in optionen.py must say the same')
+        self.assertEqual(tuple(map(int, eigene.groups())), o.KLEINSTES_BILD)
+        b, h = map(int, regel.groups())
+        for aus, innen in itertools.product(o.AUSGABE.values(), o.INNEN.values()):
+            self.assertEqual(o.paar(aus, innen), innen[0] <= aus[0] and aus[0] < b*innen[0] and aus[1] < h*innen[1], (aus, innen))
 
 
 def texte(datei):
@@ -611,6 +642,9 @@ class Regeln(unittest.TestCase):
             self.assertTrue(werte_[paar]['blocked'] and not werte_[paar]['rule'])
         z = fenster.aufbauen(m5, dict(o.STANDARD, output='4k', inner='1472x828', frame_generation='on'))
         self.assertTrue(z['notes'][0].startswith('Frame generation: Off. Not at 4K'), z['notes'])
+        for klein in UEBER_1440P:                   # sie entstehen in 1440p, dort geht es
+            wahl = dict(o.STANDARD, output='4k', inner=klein, frame_generation='on')
+            self.assertEqual((o.angepasst(wahl, m5), u.bauen(wahl, m5)[0]['WINMAC_METALFX_FG']), ((wahl, []), '1'))
 
     def test_series_s_zeigt_dieselben_groessen(self):
         """Mit Series S ist bei Ausgabe und innerer Groesse dasselbe zu waehlen wie mit Series X, und kein Knopf verweist auf die andere. Ungefahren heisst auch so"""
@@ -666,7 +700,12 @@ class Regeln(unittest.TestCase):
         self.assertEqual(grund(dict(gross, inner='1472x828'), voll), '')
         self.assertRegex(grund(dict(gross, inner='game'), voll), r'^Not with the size the game chooses\..* gets no motion')
         self.assertEqual([grund(dict(gross, inner=x), voll) for x in o.INNEN], ['']*len(o.INNEN))
-        self.assertTrue(grund(dict(o.STANDARD, output='4k', inner='1920x1080'), voll).startswith('Not at 4K'))
+        # Nur bei 4K und nur mit mehr als 1280x720 gibt es Apples nicht. Das sagen der Grund und der Text zur inneren Groesse, und AMDs gehen auch dort
+        ohne = {(a, i) for a, i in itertools.product(o.AUSGABE, o.INNEN) if not o.sperre('inner', i, dict(o.STANDARD, output=a)) and grund(dict(o.STANDARD, output=a, inner=i), voll)}
+        self.assertEqual(ohne, {('4k', i) for i in o.INNEN if i not in UEBER_1440P})
+        self.assertEqual({o.sperre('frame_generation', 'redstone', dict(o.STANDARD, output=a, inner=i)) for a, i in ohne}, {''})
+        self.assertTrue(all(grund(dict(o.STANDARD, output=a, inner=i), voll).startswith('Not at 4K with more than 1280 × 720: ') for a, i in ohne))
+        self.assertIn('at 4K, frame generation by Apple MetalFX needs 1280 × 720 or less.', o.NACH_ID['inner'].text)
         for rate in ('40', '60', 'max'):
             self.assertEqual(grund(dict(o.STANDARD, frame_rate=rate), voll), '')        # seit die Bruecke Zwischenbilder weglaesst, fuer die kein Platz ist
             self.assertEqual(o.angepasst(dict(an, frame_rate=rate), voll)[0], dict(an, frame_rate=rate))
@@ -849,7 +888,7 @@ class Regeln(unittest.TestCase):
             self.assertEqual((o.stand(x.id, 'redstone', wahl)[0], z['badge'], z['remark']), (o.TESTED, '', ''))
             # Bei jeder anderen Groesse steht da, dass sie noch niemand gespielt hat, und ueber 1080p, wie lange ein Bild auf einem M5 Pro braucht
             for aus, innen, zeit in (('1080p', '1920x1080', ''), ('1440p', '1472x828', ' 3.2 ms here, and 2.0 ms at 1080p.'), ('1440p', '2560x1440', ' 3.2 ms here, and 2.0 ms at 1080p.'),
-                                     ('4k', '1472x828', ' 6.5 ms here, and 2.0 ms at 1080p.')):
+                                     ('4k', '1472x828', ' 6.5 ms here, and 2.0 ms at 1080p.'), ('4k', '960x544', ' 3.2 ms here, and 2.0 ms at 1080p.'), ('1080p', '960x544', '')):
                 z = next(y for y in fenster.aufbauen(lage, dict(wahl, output=aus, inner=innen))['options'] if y['id'] == x.id)
                 self.assertEqual((z['value'], z['badge']), ('redstone', 'untested'))
                 self.assertTrue(z['remark'].startswith('Nobody has played with it at this size yet.') and z['remark'].endswith(zeit or 'yet.'), z['remark'])
@@ -862,37 +901,61 @@ class Regeln(unittest.TestCase):
             self.assertEqual((profile.profil_von(wahl), wahl['frame_generation'], fenster.aufbauen(lage, wahl)['profile']), (kennung, art, kennung))
 
     def test_redstone_hinweis_vor_dem_m5(self):
-        """Auf M1 bis M4 steht dabei, dass es dort laenger dauert, auf der M5-Familie und danach nicht. Er sperrt nichts, und MetalFX hat ihn nie"""
+        """Auf M1 bis M4 steht dabei, was am schnellsten ist: keine Zwischenbilder, sonst die von MetalFX. Auf der M5-Familie und danach nicht. Der Rat sperrt nichts und stellt nichts um"""
+        schnell = 'Fastest here is frame generation off'
         for name, (_, familie, _, gb) in MACS.items():
             lage, vor = self.redstone_mac(name), bool(familie and familie < M5)
-            hinweis = lage.redstone_laenger()
-            self.assertEqual(hinweis.startswith('Made for the M5. For each made picture this chip takes about ') and hinweis.endswith(' ms longer than with MetalFX (estimated).'), vor, name)
+            hinweis, apple = lage.redstone_laenger(), lage.metalfx_kostet()
+            self.assertEqual((hinweis.startswith('Made for the M5. '+schnell+', then MetalFX. Per picture, AMD Redstone takes '), apple.startswith(schnell+'. ')), (vor, vor), name)
             for art in ('on', 'redstone'):
                 wahl = dict(o.STANDARD, console='x' if gb >= RAM_X else 's', raytracing='off', frame_generation=art)
                 z = next(y for y in fenster.aufbauen(lage, wahl)['options'] if y['id'] == 'frame_generation')
                 self.assertEqual((z['value'], [w['blocked'] for w in z['values']]), (art, ['']*3), name)
-                if art == 'redstone':
-                    self.assertEqual((z['badge'], z['remark']), ('untested', hinweis) if vor else ('', ''), name)
-                else:
-                    self.assertNotIn('Redstone', z['remark'])
-        for chip, familie, ms in (('Apple M1', 1007, 12), ('Apple M1 Ultra', 1007, 4), ('Apple M2 Pro', 1008, 5), ('Apple M3', 1009, 8), ('Apple M4 Max', 1009, 2), ('Apple M4', 1009, 6), ('?', 1008, 9)):
-            lage = Lage(Orte({}, Path('/nirgends')), dict(geraet=dict(chip=chip, familie=familie), optionen={}))
-            self.assertIn(' %d ms ' % ms, lage.redstone_laenger(), chip)
-            for aus, name, mal in (('1440p', '1440p', '1.6'), ('4k', '4K', '3.6')):          # die Schaetzung gilt fuer 1080p, der Faktor ist gemessen
-                self.assertEqual(lage.redstone_laenger(aus), 'Made for the M5. At 1080p this chip takes about %d ms longer for each made picture than with MetalFX (estimated). '
-                                 'At %s one takes about %s times as long as at 1080p.' % (ms, name, mal))
+                self.assertEqual((z['badge'], z['remark']), ('untested' if vor else '', hinweis) if art == 'redstone' else ('', apple), name)
+                self.assertEqual('Redstone' in z['remark'], art == 'redstone' and vor)
+            z = next(y for y in fenster.aufbauen(lage, dict(o.STANDARD, console='s', raytracing='off'))['options'] if y['id'] == 'frame_generation')
+            self.assertEqual((z['value'], z['remark']), ('off', ''), name)            # wer sie aus hat, braucht den Rat nicht
+        def auf(chip, familie, kerne=None):
+            return Lage(Orte({}, Path('/nirgends')), dict(geraet=dict(chip=chip, familie=familie, gpu_kerne=kerne), optionen={}))
+        for chip, familie, ms in (('Apple M1', 1007, 12), ('Apple M1 Ultra', 1007, 4), ('Apple M2 Pro', 1008, 5), ('Apple M3', 1009, 8), ('Apple M4 Max', 1009, 2), ('Apple M4', 1009, 4), ('?', 1008, 9)):
+            lage = auf(chip, familie)
+            self.assertTrue(lage.redstone_laenger().endswith(' takes about %d ms longer than MetalFX (estimated).' % ms), chip)
+            self.assertNotRegex(lage.metalfx_kostet(), r'\d')
+            for aus, name, mal, dann in (('1440p', '1440p', '1.6', ', then MetalFX'), ('4k', '4K', '3.6', '')):          # die Schaetzung gilt fuer 1080p, der Faktor ist gemessen. Bei 4K gibt es MetalFX nicht
+                self.assertEqual(lage.redstone_laenger(aus), 'Made for the M5. %s%s. Per picture, AMD Redstone takes about %d ms longer than MetalFX (estimated at 1080p). '
+                                 'At %s Redstone takes about %s times as long.' % (schnell, dann, ms, name, mal))
                 self.assertEqual(o.stand('frame_generation', 'redstone', dict(o.STANDARD, output=aus, inner='1472x828'), lage),
                                  (o.UNTESTED, lage.redstone_laenger(aus)+' Nobody has played with it at this size yet.'))
+        # Gemessen heisst es nur auf genau diesem Chip mit genau so vielen Kernen
+        for chip, familie, kerne, amd, apple in (('Apple M2 Max', 1008, 38, '6.3 to 6.7 ms and MetalFX 3.6 to 3.7 ms (measured).', 'MetalFX takes 3.6 to 3.7 ms (measured).'),
+                                                 ('Apple M4 Pro', 1009, 16, '6.6 ms and MetalFX 4.5 ms (measured).', 'MetalFX takes 4.5 ms (measured).'),
+                                                 ('Apple M4', 1009, 10, 'AMD Redstone takes 9.4 ms (measured).', 'Each made picture takes time from the real ones.'),
+                                                 ('Apple M3 Pro', 1009, 18, 'about 5 ms longer than MetalFX (estimated).', 'MetalFX takes 4.9 ms (measured).'),
+                                                 ('Apple M2 Max', 1008, 30, 'about 3 ms longer than MetalFX (estimated).', 'Each made picture takes time from the real ones.'),
+                                                 ('Apple M5', 1010, 10, '', '')):
+            lage = auf(chip, familie, kerne)
+            self.assertEqual((lage.redstone_laenger()[-len(amd):] if amd else lage.redstone_laenger(), lage.metalfx_kostet()[-len(apple):] if apple else lage.metalfx_kostet()), (amd, apple), chip)
+        self.assertIn('(measured at 1080p). At 1440p Redstone', auf('Apple M2 Max', 1008, 38).redstone_laenger('1440p'))
+        # Was sonst noch zu sagen ist, steht dahinter
+        lage = auf('Apple M4 Pro', 1009, 16)
+        self.assertEqual(o.stand('frame_generation', 'on', dict(o.STANDARD, frame_rate='60'), lage), (o.UNTESTED, lage.metalfx_kostet()+' It was only driven with a frame rate of 30.'))
+        self.assertEqual(o.stand('frame_generation', 'on', o.STANDARD), (o.TESTED, ''))
 
     def test_welche_groessen_zusammen_gehen(self):
-        """Nie groesser als die Ausgabe, je Seite weniger als dreifach vergroessert, die Wahl des Spiels nur ueber 1080p"""
+        """Jede mit jeder, die nicht kleiner ist, die Wahl des Spiels nur ueber 1080p. Je Seite wird weniger als dreifach vergroessert: Bei 4K geht darum manches ueber 1440p"""
         frei = lambda **mehr: o.moeglich('inner', dict(o.STANDARD, **mehr), mac())
-        alle = [*o.INNEN]
-        self.assertEqual(alle, ['1280x720', '1472x828', '1664x936', '1920x1080', '2560x1440'])
-        self.assertEqual({a: frei(output=a) for a in o.AUSGABE}, {'1080p': alle[:4], '1440p': [*alle[:5], 'game'], '4k': [*alle[1:], 'game']})
+        alle = [*o.INNEN][len(KLEIN):]
+        self.assertEqual([*o.INNEN], [*KLEIN, '1280x720', '1472x828', '1664x936', '1920x1080', '2560x1440'])
+        for konsole in 'xs':
+            self.assertEqual({a: frei(console=konsole, output=a) for a in o.AUSGABE}, {'1080p': KLEIN+alle[:4], '1440p': [*o.INNEN, 'game'], '4k': [*o.INNEN, 'game']})
+        self.assertEqual(o.sperre('inner', '2560x1440', o.STANDARD), 'Larger than the output.')
+        for aus, innen in itertools.product(o.AUSGABE, [*o.INNEN, 'game']):
+            wahl = dict(o.STANDARD, output=aus, inner=innen)
+            self.assertEqual(o.skaliert_auf(wahl), '1440p' if aus == '4k' and innen in UEBER_1440P else aus, wahl)
         self.assertEqual({p: o.neue_groesse(dict(o.STANDARD, output=p[0], inner=p[1])) for p in o.ALTE_PAARE}, dict.fromkeys(o.ALTE_PAARE, False))
-        for aus, text in (('4k', 'Rendered at 2560 × 1440, shown at 3840 × 2160'), ('1440p', 'Native: rendered and shown at 2560 × 1440, nothing is scaled up')):
-            self.assertEqual(fenster.groessentext(dict(o.STANDARD, output=aus, inner='2560x1440')), text)
+        for aus, innen, text in (('4k', '2560x1440', 'Rendered at 2560 × 1440, shown at 3840 × 2160'), ('1440p', '2560x1440', 'Native: rendered and shown at 2560 × 1440, nothing is scaled up'),
+                                 ('4k', '1280x720', 'Rendered at 1280 × 720, made 2560 × 1440 first, shown at 3840 × 2160'), ('1440p', '1280x720', 'Rendered at 1280 × 720, shown at 2560 × 1440')):
+            self.assertEqual(fenster.groessentext(dict(o.STANDARD, output=aus, inner=innen)), text)
         self.assertEqual(u.bauen(dict(o.STANDARD, output='4k', inner='game'), mac())[1]['innen'], (2560, 1440))
         # Genau eine Groesse je Ausgabe heisst in der Auswahl native: die der Ausgabe selbst. Mit 3840x2160 beendet sich das Spiel beim Laden, das gibt es nicht
         for aus, nativ in (('1080p', ['1920x1080']), ('1440p', ['2560x1440']), ('4k', [])):
@@ -915,6 +978,36 @@ class Regeln(unittest.TestCase):
         self.assertEqual({o.stand('inner', x, dict(o.STANDARD, output='4k'))[1].split(' 4K')[0] for x in ('1664x936',)}, {'Nobody has run'})
         self.assertEqual(o.stand('output', '4k', o.STANDARD)[1], o.stand('inner', '1472x828', dict(o.STANDARD, output='4k', inner='1472x828'))[1])
 
+    def test_kleiner_als_das_spiel_selbst(self):
+        """Weniger als 1280x720 gibt es nur, wenn jemand es selbst waehlt: kein Profil, keine Vorgabe und nichts, was HybridMac von sich aus umstellt. Es steht da, was es kostet, und
+        dass es so noch niemand gefahren hat. Einzig 1120x624 lief mit Series S frueher schon"""
+        self.assertFalse([p for p in profile.PROFILE.values() if p['settings']['inner'] in KLEIN] or {*o.VORGABE_INNEN.values()} & {*KLEIN})
+        for name in MACS:
+            for kennung in profile.PROFILE:
+                self.assertNotIn(o.angepasst(profile.anwenden(kennung, o.STANDARD), mac(name))[0]['inner'], KLEIN)
+        weniger = {'960x544': 43, '992x560': 40, '1120x624': 24}
+        gezeigt = {'1080p': 'shown at 1920 × 1080', '1440p': 'shown at 2560 × 1440', '4k': 'made 2560 × 1440 first, shown at 3840 × 2160'}
+        voll = self.redstone_mac()
+        for konsole, innen, aus in itertools.product('xs', KLEIN, o.AUSGABE):
+            wahl = dict(o.STANDARD, console=konsole, output=aus, inner=innen)
+            self.assertEqual(o.angepasst(wahl, mac()), (wahl, []))
+            e, a = u.bauen(wahl, mac())
+            self.assertEqual((e['WINMAC_RENDER_AT'], e['WINMAC_UPSCALER_MODE'], '%dx%d' % a['innen'], a['ausgabe']), (innen, 'quality', innen, o.AUSGABE[aus]))
+            self.assertEqual(e['WINMAC_OUTPUT'], '1920x1080' if aus == '1080p' else '2560x1440')
+            text = fenster.aufbauen(mac(), wahl)['size']
+            self.assertEqual(text, 'Rendered at %s, %s. Softer, with %d %% fewer pixels than 1280 × 720. Faster only where the graphics chip is what holds the game back.' % (
+                o.zeigen('inner', innen), gezeigt[aus], weniger[innen]))
+            lief = (konsole, innen, aus) == ('s', '1120x624', '1080p')
+            self.assertEqual(o.stand('inner', innen, wahl), (o.OLDER, 'It ran on 21 and 22 Dec 2026 with an older build, not with this one yet.') if lief else
+                             (o.UNTESTED, 'Nobody has run %s rendered at %s yet.' % (o.zeigen('output', aus), o.zeigen('inner', innen))))
+            # Mit FSR 4 und mit MetalFX, und mit beiden Arten von Zwischenbildern
+            for mehr in (dict(fsr4='off'), dict(frame_generation='on'), dict(fsr4='off', frame_generation='on'), dict(frame_generation='redstone')):
+                self.assertEqual(o.angepasst(dict(wahl, **mehr), voll), (dict(wahl, **mehr), []), mehr)
+                u.bauen(dict(wahl, **mehr), voll)
+            # Wer die Ausgabe wechselt, bekommt trotzdem deren Vorgabe: Die kleinen gibt es nur, wenn jemand sie selbst waehlt
+            for andere in {*o.AUSGABE}-{aus}:
+                self.assertEqual(o.mitziehen(o.fertig(dict(output=andere), wahl), dict(output=andere), mac(), wahl)['inner'], o.VORGABE_INNEN[andere])
+
     def test_die_vorgabe_zu_jeder_ausgabe(self):
         """Wer die Ausgabe wechselt, bekommt deren Vorgabe, bei 1440p wie immer 1472x828. Wer dieselbe noch einmal nennt, behaelt, was er gewaehlt hat"""
         lage = mac()
@@ -924,7 +1017,6 @@ class Regeln(unittest.TestCase):
                 neu = o.mitziehen(o.fertig(klar, vorher), klar, lage, vorher)
                 self.assertEqual(neu['inner'], vorher['inner'] if vorher['output'] == aus else innen, (aus, vorher['inner']))
                 self.assertEqual(o.angepasst(neu, lage), (neu, []))
-        self.assertEqual(o.angepasst(dict(o.STANDARD, output='4k'), lage)[0]['inner'], '1472x828')                        # 1280x720 geht bei 4K nicht
         self.assertEqual(o.angepasst(dict(o.STANDARD, inner='2560x1440'), lage)[0]['inner'], '1280x720')
 
     def test_ein_aelteres_programm_kennt_das_neue_nicht(self):
@@ -952,6 +1044,13 @@ class Regeln(unittest.TestCase):
                 # "Controller" nimmt dort nur einen DualSense. Gesperrt ist es nicht, denn der geht ja
                 self.assertEqual([[s for s in u.unterschiede(lage, u.bauen(dict(o.STANDARD, controller=x), lage)[1]) if 'takes a DualSense only' in s] != []
                                   for x in ('dualsense', 'xbox', 'keyboard')], [not geht, False, False])
+            # Die drei unter 1280x720 kamen als letzte, bei beiden Konsolen zugleich. Nur ein Programm, in dem der Satz aus hooks.rs steht, nimmt sie
+            satz = re.search(r'fn tell_smaller.*?info!\("(.*?)"\)', (HIER.parents[2]/o.HOOKS).read_text(encoding='utf-8'), re.S)[1]
+            for programm, soll in ((b'MZ WINMAC_RENDER_AT path as a Series S', AELTER), (b'MZ WINMAC_RENDER_AT path as a Series S '+satz.encode(), '')):
+                exe.write_bytes(programm)
+                lage = Lage(Orte(dict(hybrid=dict(exe=str(exe))), Path(d)), dict(geraet=geraet('M5 Pro 24'), optionen={}))
+                self.assertEqual({o.sperre('inner', x, dict(o.STANDARD, console=k), lage) for x in KLEIN for k in 'xs'}, {soll})
+                self.assertEqual({o.sperre('inner', '1472x828', dict(o.STANDARD, console=k), lage) for k in 'xs'}, {''})
 
     def test_fsr4_ueber_1080p(self):
         """Eine Laufzeit ohne die Rechenschritte fuer 2160 kann nur 1080p. Mehr rechnete dann still MetalFX hoch, also steht es da, und MetalFX bleibt waehlbar"""
@@ -977,7 +1076,7 @@ class Regeln(unittest.TestCase):
             starter.tabelle(o.STANDARD, mac(privat=False))
         zeilen = [z.strip() for z in aus.getvalue().splitlines() if '1664 × 936' in z]
         self.assertEqual(len(zeilen), 1, zeilen)
-        self.assertTrue(zeilen[0].startswith('not here · 1472 × 828, 1664 × 936, 1920 × 1080: Needs the title notes'), zeilen)
+        self.assertTrue(zeilen[0].startswith('not here · 960 × 544, 992 × 560, 1120 × 624, 1472 × 828, 1664 × 936, 1920 × 1080: Needs the title notes'), zeilen)
 
     def test_eigene_programme_fehlen(self):
         """Passen die eigenen Metal-Programme nicht zur Fassung, steht das im Fenster, mit dem Ausweg. Sind sie nur noch nicht eingebaut, steht das da."""
@@ -1039,13 +1138,13 @@ class Regeln(unittest.TestCase):
         self.assertEqual(o.sperre('console', 's', o.STANDARD, lage), '')
 
     def test_standard_ist_durchgehend_geprueft(self):
-        """"Standard" darf nirgends "untested" tragen, nur HDR: Das ist an, wo der Schirm es zeigt, und sagt es ehrlich. Ebenso jede Abweichung."""
+        """"Standard" darf nirgends "untested" tragen, nur HDR und der Filter der Texturen: Beide sind ab Werk an und sagen es ehrlich. Ebenso jede Abweichung."""
         self.assertEqual([x.id for x in o.OPTIONEN if
-                          o.stand(x.id, o.STANDARD[x.id], o.STANDARD)[0] != o.TESTED], ['hdr'])
+                          o.stand(x.id, o.STANDARD[x.id], o.STANDARD)[0] != o.TESTED], ['texture_filter', 'hdr'])
         for x in o.OPTIONEN:
             for w in werte(x):
                 wahl = o.angepasst(dict(o.STANDARD, **{x.id: w}))[0]
-                if wahl[x.id] == w and w != o.STANDARD[x.id] and (x.id, w) not in (('console', 's'), ('anti_lag', 'off'), ('frame_generation', 'on'), ('frame_generation', 'redstone'), ('hud', 'off'), ('hdr', 'off'), ('log_level', 'high'), ('button_symbols', 'xbox'), ('button_symbols', 'playstation'), ('button_symbols', 'keyboard')):
+                if wahl[x.id] == w and w != o.STANDARD[x.id] and (x.id, w) not in (('console', 's'), ('anti_lag', 'off'), ('texture_filter', 'game'), ('frame_generation', 'on'), ('frame_generation', 'redstone'), ('hud', 'off'), ('hdr', 'off'), ('log_level', 'high'), ('button_symbols', 'xbox'), ('button_symbols', 'playstation'), ('button_symbols', 'keyboard')):
                     stand, satz = o.stand(x.id, w, wahl)
                     self.assertNotEqual(stand, o.TESTED, (x.id, w))
                     self.assertTrue(satz.endswith('.'), (x.id, w))
@@ -1370,6 +1469,45 @@ class Werkstatt(unittest.TestCase):
         for datei, zeile in (('tools/macos/metal-bridge.sh', 'if (family < %d) flags |= 8 | 32;'), ('crates/winmac-gpu/src/descriptor/metal.rs', 'Some(..%d) => "the shaders"')):
             self.assertIn(zeile % M5, (HIER.parents[2]/datei).read_text(encoding='utf-8'))
 
+    def test_strahlen_mit_einer_bruecke_von_vorher(self):
+        """Nach einem Update mit "Later" startet dieser Starter noch die Bruecke von davor. Den neuen Wert kennt die nicht und taete auf M3 und M4 dann gar nichts: Sie bekommt den, den sie kennt"""
+        satz = 'that began with something else is parted ahead of it'
+        self.assertIn(satz, (HIER.parents[2]/'tools/metal/bridge/ray-start.h').read_text(encoding='utf-8'))
+        with tempfile.TemporaryDirectory() as d:
+            so = Path(d)/'bruecke/aarch64-unix/winmac_metal.so'
+            so.parent.mkdir(parents=True)
+            for text, soll in (('WINMAC_M4_RAY_START=%d: a program that traces rays', '5'), (satz, '6')):
+                so.write_text(text)
+                self.assertEqual(Fassung(dict(bruecke=str(so.parents[1]))).strahlen_weg(), soll)
+        self.assertEqual(Fassung({}).strahlen_weg(), '6')
+        for weg, (name, (_, familie, _, _)) in itertools.product('56', MACS.items()):
+            lage = mac(name)
+            lage.merker['strahlen_weg'] = weg
+            self.assertEqual(u.bauen(dict(o.STANDARD, raytracing='off', fsr4='off'), lage)[0].get('WINMAC_M4_RAY_START'), weg if familie == 1009 else None, name)
+
+    def test_filter_der_texturen(self):
+        """Ab Werk bekommt jeder Chip seine eigene Zahl, und die ist ein Mindestes: Wo das Spiel mehr will, bleibt es dabei. Eine Zahl, die jemand waehlt, gilt ueberall, und mit der Wahl
+        des Spiels steht kein Schalter da. In keinem Profil, denn es haengt am Mac, und der Benchmark misst wie bisher. "trial soft" nimmt den Filter zurueck, auch einen selbst gewaehlten"""
+        x = o.NACH_ID['texture_filter']
+        self.assertEqual((o.STANDARD['texture_filter'], [w.name for w in x.werte]), ('auto', ['Automatic', "The game's choice", '2×', '4×', '8×', '16×']))
+        self.assertEqual(([k for k, p in profile.PROFILE.items() if 'texture_filter' in p['settings']], benchmark.FEST['texture_filter']), ([], 'game'))
+        # Das Fenster und GUIDE.md nennen dieselben Zahlen, und beide sagen, was unser Programm nie anfasst: Texturen, die das Spiel mit einer einzigen Probe liest
+        lesen = lambda p: (HIER.parents[2]/p).read_text(encoding='utf-8')
+        self.assertIn('filter & 0x180 != 0 || asked == 1 {', lesen('crates/winmac-gpu/src/title_samplers.rs'))
+        for text in (x.text, lesen('GUIDE.md').replace('**', '')):
+            self.assertIn('it asks for 2× to 16×. Automatic raises that to at least %s× on an M1 or M2, %s× on an M3 or M4 and %s× on an M5 or newer.' % u.KARTE['WINMAC_ANISOTROPY'], text)
+            self.assertIn('Those that the game reads with a single sample stay as they are.', text)
+        schalter = lambda wahl, lage: tuple(u.bauen(dict(o.STANDARD, raytracing='off', fsr4='off', **wahl), lage)[0].get('WINMAC_ANISOTROPY'+n) for n in ('', '_EXACT'))
+        for name, (_, familie, _, _) in MACS.items():
+            lage, von_selbst = mac(name), ('4' if familie < M3 else '8' if familie < M5 else '16') if familie else None
+            self.assertEqual({w.id: schalter(dict(texture_filter=w.id), lage) for w in x.werte},
+                             {'auto': (von_selbst, None), 'game': (None, None), **{n: (n, '1') for n in ('2', '4', '8', '16')}}, name)
+            zeile = next(z for z in fenster.aufbauen(lage, o.STANDARD)['options'] if z['id'] == 'texture_filter')
+            self.assertEqual([w['name'] for w in zeile['values']][:2], ['Automatic'+(', %s×' % von_selbst if von_selbst else ''), "The game's choice"], name)
+            for versuch in ('soft', 'as-before'):
+                with mock.patch.object(u, 'versuch_gewaehlt', lambda _, v=versuch: v):
+                    self.assertEqual([schalter(dict(texture_filter=w), lage)[0] for w in ('auto', '16')], ['0' if von_selbst else None, '0'], (name, versuch))
+
     def test_fertige_shader_gelten_nach_dem_update_weiter(self):
         """Die Shader-Werkstatt merkt sich, mit welchen Schaltern des Starters sie uebersetzt hat (kern.py, schalter_kennung). Kommt einer dazu oder aendert sich
         einer, muss nach dem Update jeder Mac alle Shader noch einmal vorbereiten: 23 Minuten auf einem M5 Pro, auf einem M1 weit mehr. Wird dieser Test rot und
@@ -1397,8 +1535,8 @@ class Werkstatt(unittest.TestCase):
             w.heim = Path(d)
             self.assertEqual(*(kennung(dict(WINMAC_GPU='metal', WINMAC_WATCH_SUBPAGES=x, WINMAC_X='1')) for x in '10'))
             self.assertNotEqual(*(kennung(dict(WINMAC_GPU='metal', WINMAC_WATCH_SUBPAGES='1', WINMAC_X=x)) for x in '10'))
-            # Groesse, Bildrate, die Leiste mit den Tasten und das Aussehen des Menues aendern keinen Shader. Waehlt sie jemand, gilt sein Speicher weiter.
-            neu = dict(WINMAC_RENDER_AT='1920x1080', WINMAC_FRAME_HZ='60', WINMAC_FRAME_HZ_NOW='1', WINMAC_INPUT_GUIDE='1', WINMAC_HYBRID_MENU='0')
+            # Groesse, Bildrate, die Leiste mit den Tasten, das Aussehen des Menues und Zeitmarken aendern keinen Shader. Waehlt sie jemand, gilt sein Speicher weiter.
+            neu = dict(WINMAC_RENDER_AT='1920x1080', WINMAC_FRAME_HZ='60', WINMAC_FRAME_HZ_NOW='1', WINMAC_INPUT_GUIDE='1', WINMAC_HYBRID_MENU='0', WINMAC_M4_FEW_MARKS='1', WINMAC_M4_SLOW_PASSES='1')
             self.assertEqual(kennung(dict(WINMAC_GPU='metal', WINMAC_X='1')), kennung(dict(WINMAC_GPU='metal', WINMAC_X='1', **neu)))
             # Auch kein Wert von "Frame generation" und keine Datei von Redstone
             with tempfile.TemporaryDirectory() as ort:
@@ -1419,7 +1557,7 @@ class Werkstatt(unittest.TestCase):
             grund = {**u.GRUND['grund'], **u.GRUND['umbauten'], **u.GRUND['strahlen']}
             frueher = dict(WINMAC_M4_RT_QUEUE2='0', WINMAC_M4_RT_NEBEN='0', WINMAC_M4_RT_TOPS='0', WINMAC_M4_RT_KETTE='0', WINMAC_METAL_BUF_HEAP_MB='64')
             self.assertEqual({n: werkstatt.WIE_SONST[n] for n in frueher}, {n: grund[n] for n in frueher})
-            self.assertEqual({*werkstatt.WIE_SONST} - {*frueher}, {'WINMAC_M4_PASS_PROFILE', 'WINMAC_DRAIN_BEFORE', 'WINMAC_M4_K_DRAIN_EVENT'})
+            self.assertEqual({*werkstatt.WIE_SONST} - {*frueher}, {'WINMAC_M4_PASS_PROFILE', 'WINMAC_DRAIN_BEFORE', 'WINMAC_M4_K_DRAIN_EVENT', 'WINMAC_KEPT_MIPS_AUTO_MB'})
             self.assertEqual(kennung(dict(WINMAC_GPU='metal', WINMAC_M4_PASS_PROFILE='0')), kennung(dict(WINMAC_GPU='metal', **u.HANGLOG, **{u.HANGORDNER: '/x'})))      # auch nicht `hanglog on`
             self.assertEqual(kennung(dict(WINMAC_GPU='metal', WINMAC_M4_PASS_PROFILE='0')), kennung(dict(WINMAC_GPU='metal', **u.SPEEDLOG)))     # und `speedlog on`
             for n, wert in frueher.items():
@@ -1432,7 +1570,7 @@ class Werkstatt(unittest.TestCase):
             self.assertEqual(kennung(dict(WINMAC_GPU='metal')), kennung(dict(WINMAC_GPU='metal', WINMAC_SPILL_SHADERS='1')))
             self.assertIn('WINMAC_SPILL_SHADERS', kennung(dict(WINMAC_GPU='metal', **u.WENIG_SPEICHER)))
             # Und nicht, ob kaputte Ecken aus den Raytracing-Strukturen heraus bleiben
-            self.assertEqual(kennung(dict(WINMAC_GPU='metal')), kennung(dict(WINMAC_GPU='metal', WINMAC_M4_RT_ECKEN='1', WINMAC_M4_RT_NIE='1', WINMAC_M4_RAY_START='5')))
+            self.assertEqual(kennung(dict(WINMAC_GPU='metal')), kennung(dict(WINMAC_GPU='metal', WINMAC_M4_RT_ECKEN='1', WINMAC_M4_RT_NIE='1', WINMAC_M4_RAY_START='6')))
 
     def test_karte(self):
         """Was jeder Chip fuer die Grafikkarte bekommt, steht in einer Tabelle, und nur dort: Wer einen Wert aendert, hat ihn fuer jede Wahl geaendert. Rechts steht dasselbe wie in
@@ -1611,17 +1749,18 @@ class Werkstatt(unittest.TestCase):
         schranken, tafeln, gruppen = {'WINMAC_M4_VIS_ALIAS': '2'}, {'WINMAC_SLOT_BULK': '0', 'WINMAC_SLOT_LATE': '0'}, {'WINMAC_METAL_DIRECT_INDIRECT_COMPUTE': '1'}
         ganz, halb = ({'WINMAC_METAL4_TBDR_OVERLAP': w} for w in '01')
         davor = dict(schranken, **weiter, **tafeln, **gruppen, **halb, WINMAC_M4_SHADOW_OVERLAP='2', WINMAC_SHADER_STEPS_OFF='fest,grenze,halb,licht,maske,netz,raute,spur', WINMAC_FSR4_WAYS='',
-                     **{'WINMAC_'+n: '0' for n in ('METAL_ATOMIC_ROOM', 'HAIR_ATOMIC64', 'M4_HANDOFF_GATE', 'M4_WAKE', 'M4_ROW_WAIT', 'M4_COUNTS_CLEAR', 'M4_MARKS_AFTER_ERROR', 'CLOUD_MOTION',
+                     WINMAC_KEPT_MIPS_AUTO_MB='1024',
+                     **{'WINMAC_'+n: '0' for n in ('METAL_ATOMIC_ROOM', 'HAIR_ATOMIC64', 'M4_HANDOFF_GATE', 'M4_WAKE', 'M4_ROW_WAIT', 'M4_COUNTS_CLEAR', 'M4_ALTE_LUECKEN', 'RT_FENCE_SPLIT', 'M4_MARKS_AFTER_ERROR', 'M4_SLOW_PASSES', 'CLOUD_MOTION',
                                                    'WATER_FLOW', 'CONSERVATIVE_RASTER', 'METALFX_FG_DISPLAYS', 'METALFX_FG_MARKS', 'METALFX_FG_PACING',
-                                                   'M4_MESH_OWN_COUNT', 'METAL_WHOLE_PRIMITIVES', 'METAL_ATOMIC_LAYERS', 'M4_LODBIAS', 'SECOND_LODBIAS', 'METAL_ALIAS_OWN', 'M4_RT_ECKEN', 'M4_RT_NIE',
-                                                   'M4_RAY_START', 'M4_TURNS', 'HAIR_ORDER')})
+                                                   'M4_MESH_OWN_COUNT', 'METAL_WHOLE_PRIMITIVES', 'METAL_ATOMIC_LAYERS', 'M4_LODBIAS', 'SECOND_LODBIAS', 'ANISOTROPY', 'METAL_ALIAS_OWN', 'M4_RT_ECKEN', 'M4_RT_NIE',
+                                                   'M4_RAY_START', 'METAL_FWD_PROGRESS', 'M4_TURNS', 'HAIR_ORDER')})
         self.assertEqual({n: schalter for n, (schalter, _, _) in u.VERSUCHE.items()},
-                         {'compare': {'WINMAC_M4_TRIAL': '30:asis,noturns,calm+turns', 'WINMAC_M4_TRIAL_OUT': '0'}, 'overlap': {'WINMAC_M4_TURNS': '0'}, 'layers': {'WINMAC_METAL_ATOMIC_LAYERS': '0'},
+                         {'compare': {'WINMAC_M4_TRIAL': '30:asis,start5,calm+turns', 'WINMAC_M4_TRIAL_OUT': '0'}, 'overlap': {'WINMAC_M4_TURNS': '0'}, 'whole-passes': {'WINMAC_M4_RAY_START': '5'}, 'layers': {'WINMAC_METAL_ATOMIC_LAYERS': '0'},
                           'wait': warten, 'no-wait': weiter, 'wait-gpu': dict(weiter, WINMAC_M4_K_DRAIN_EVENT='1'), 'one-queue': {'WINMAC_M4_RT_QUEUE2': '0'},
                           'counts': gruppen, 'clean': dict(gruppen, **warten, WINMAC_M4_VIS_ALIAS='0', WINMAC_METAL_BUF_HEAP_MB='256', WINMAC_M4_RT_ECKEN='1'),
                           'as-before': davor, 'alias': schranken, 'one-address': {'WINMAC_M4_VIS_ALIAS': '3', 'WINMAC_METAL_ALIAS_OWN': '1'}, 'tables': tafeln, 'rules': {'WINMAC_SHADER_STEPS_OFF': 'grenze,licht,maske,raute'},
                           'full-waits': ganz, 'part-waits': halb, 'mesh-passes': {'WINMAC_M4_MESH_PASSES': '1'}, 'no-wake': {'WINMAC_M4_WAKE': '0'},
-                          'locks': {'WINMAC_HAIR_ATOMIC64': '0', 'WINMAC_HAIR_ORDER': '0'}, 'atomic64': {'WINMAC_HAIR_ATOMIC64': '1'}, 'soft': {'WINMAC_SECOND_LODBIAS': '0'}})
+                          'locks': {'WINMAC_HAIR_ATOMIC64': '0', 'WINMAC_HAIR_ORDER': '0'}, 'atomic64': {'WINMAC_HAIR_ATOMIC64': '1'}, 'soft': {'WINMAC_SECOND_LODBIAS': '0', 'WINMAC_ANISOTROPY': '0'}})
         for (name, (_, familie, _, gb)), strahlen in itertools.product(MACS.items(), ('on', 'off')):
             with tempfile.TemporaryDirectory() as d:
                 lage, wahl = mac(name, ordner=d), dict(o.STANDARD, raytracing=strahlen, fsr4='off')
@@ -1633,7 +1772,7 @@ class Werkstatt(unittest.TestCase):
                     e, a = u.bauen(wahl, lage)
                     return list(e.items()), a['versuch'], [s for s in u.unterschiede(lage, a) if 'trial' in s], [s for s in benchmark.dazu(lage, a) if 'trial' in s], aus.getvalue()
                 *vorher, text = stelle()
-                self.assertEqual((vorher[1:], text.startswith('Nothing is on trial.\n'), [n+' ' in text for n in u.VERSUCHE]), (['', [], []], True, [True]*21), name)
+                self.assertEqual((vorher[1:], text.startswith('Nothing is on trial.\n'), [n+' ' in text for n in u.VERSUCHE]), (['', [], []], True, [True]*22), name)
                 self.assertEqual([dict(vorher[0]).get(n) for n in ('WINMAC_M4_K_DRAIN_EVENT', 'WINMAC_M4_RT_QUEUE2')], ['0', '1' if strahlen == 'on' else None])
                 # Was ein Mac ohnehin hat, was es ohne Raytracing nicht gibt und was nur fuer andere Chips ist, aendert nichts, und der Satz sagt es
                 nichts = {n: 'nothing, this Mac does that anyway' for n in ('wait', 'no-wait', 'full-waits', 'part-waits', 'counts', 'locks')
@@ -1644,16 +1783,17 @@ class Werkstatt(unittest.TestCase):
                 nichts.update({('one-address' if familie and familie < M5 else 'alias'): 'nothing, this Mac does that anyway'})
                 nichts.update({} if familie and familie < M3 else {'mesh-passes': 'nothing, it is only for M1 and M2'})
                 nichts.update({} if familie == 1008 else {'atomic64': 'nothing, it is only for M2'})
-                nichts.update({'overlap': 'nothing, this Mac does that anyway', 'compare': 'nothing, it is only for M3 and M4'} if familie != 1009 else
+                nichts.update({'overlap': 'nothing, this Mac does that anyway', **dict.fromkeys(('compare', 'whole-passes'), 'nothing, it is only for M3 and M4')} if familie != 1009 else
                               {'compare': 'nothing while ray tracing is off'} if strahlen == 'off' else {})
                 nichts.update({} if familie and familie < M5 else {'layers': 'nothing, it is only for M1 to M4'})
-                ohne = {'WINMAC_HAIR_ATOMIC64', 'WINMAC_HAIR_ORDER', 'WINMAC_M4_LODBIAS', 'WINMAC_METAL_ALIAS_OWN', 'WINMAC_M4_RT_ECKEN', 'WINMAC_M4_RT_NIE', 'WINMAC_M4_RAY_START', 'WINMAC_M4_TURNS'}
+                ohne = {'WINMAC_HAIR_ATOMIC64', 'WINMAC_HAIR_ORDER', 'WINMAC_ANISOTROPY', 'WINMAC_M4_LODBIAS', 'WINMAC_METAL_ALIAS_OWN', 'WINMAC_M4_RT_ECKEN', 'WINMAC_M4_RT_NIE', 'WINMAC_M4_RAY_START', 'WINMAC_METAL_FWD_PROGRESS', 'WINMAC_M4_TURNS'}
                 for versuch, (schalter, was, _) in u.VERSUCHE.items():
                     e, gilt, fenstersatz, benchmarksatz, text = stelle(versuch)
-                    # Bei den Schranken hatte vorher nur ein M3 oder M4 je etwas anderes als 1, um die Ecken geht es nur mit Raytracing, eigene Wege durch FSR 4 gibt es nur mit ihm, und Platz
-                    # hinter Texturen bekommt erst seitdem, wer weniger als 24 GB hat
+                    # Bei den Schranken hatte vorher nur ein M3 oder M4 je etwas anderes als 1, um die Ecken geht es nur mit Raytracing, eigene Wege durch FSR 4 gibt es nur mit ihm, Platz
+                    # hinter Texturen bekommt erst seitdem, wer weniger als 24 GB hat, und unter 20 GB haben Texturen, die niemand zeigt, eine eigene Grenze
                     eigene = {n: '1' if familie != M3 and (n, w) == ('WINMAC_M4_VIS_ALIAS', '2') else w for n, w in schalter.items() if (strahlen == 'on' or n != 'WINMAC_M4_RT_ECKEN' or
-                              n in dict(vorher[0])) and n != 'WINMAC_FSR4_WAYS' and (n != 'WINMAC_METAL_ATOMIC_ROOM' or familie and familie < M5 and gb < 24) and
+                              n in dict(vorher[0])) and n != 'WINMAC_FSR4_WAYS' and (n != 'WINMAC_KEPT_MIPS_AUTO_MB' or n in dict(vorher[0])) and
+                              (n != 'WINMAC_METAL_ATOMIC_ROOM' or familie and familie < M5 and gb < 24) and
                               (w != '0' or n in dict(vorher[0]) or n not in ohne)}      # 0 ist bei manchen, was ohne den Schalter gilt
                     voll = versuch+(', but the shaders are not made for it yet' if 'WINMAC_SHADER_STEPS_OFF' in schalter else '')
                     sonst = {n: w for n, w in vorher[0] if versuch != 'as-before' or not n.startswith('WINMAC_HDR')}      # HDR und Anti-lag sind dann aus, gleich was gewaehlt ist

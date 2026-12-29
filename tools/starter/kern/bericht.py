@@ -12,7 +12,7 @@ import statistics as st
 import urllib.parse
 import zipfile
 
-from . import optionen as o, privat, profile, schirme, umgebung, verloren, wache, zeittafel
+from . import langsam, menue, mitrechner, optionen as o, privat, profile, schirme, umgebung, verloren, wache, zeittafel
 from .kopie import muss
 
 QUELLE = 'https://github.com/TheHandsomeShr3k/HybridMac'
@@ -63,6 +63,12 @@ def welt(bilder, von=0):
     return None
 
 
+def in_der_welt(bilder):
+    """Nur die Bilder der Spielwelt, ab dem zweiten. In einem Menue schafft fast jeder Mac die 30: Wer lange in der Pause war, las sonst 26 Bilder je Sekunde, wo es im
+    Spiel 20 waren. Das erste nach einem Menue bleibt auch weg, denn sein Abstand begann noch dort."""
+    return [b for a, b in zip(bilder, bilder[1:]) if min(a[6], b[6]) >= wache.WELT]
+
+
 def strecke(bilder):
     """Die Bilder, die im eingebauten Benchmark zaehlen, [] = er wurde nicht fertig. Ein Menue und ein verdecktes Fenster (dann kommt kein Bild) sind kein
     Spiel: Neun Zehntel der Zeit muessen Bilder der Welt sein, und ein einzelnes Bild zaehlt dafuer hoechstens eine Sekunde."""
@@ -74,10 +80,10 @@ def strecke(bilder):
     return s if sum(min(x[2], 1000) for x in s if x[6] >= AUFTRAEGE) >= .9*MESSEN_S*1000 else []
 
 
-def messen(bilder, takt=(), ziel=30):
-    """Die Zahlen aus allen Bildern eines gewoehnlichen Laufs (protokoll.Auftraege.bilder) und dem Takt der Grafikkarte: (Zeit in ns, MHz).
+def messen(bilder, takt=(), ziel=30, fenster=()):
+    """Die Zahlen aus allen Bildern der Welt eines gewoehnlichen Laufs (protokoll.Auftraege.bilder) und dem Takt der Grafikkarte: (Zeit in ns, MHz).
     {} = zu kurz gespielt."""
-    b, ms = bilder[wache.GELADEN:], 0.
+    b, ms = in_der_welt(bilder[wache.GELADEN-1:]), 0.
     for i, x in enumerate(b):
         if ms >= AUFWAERMEN_S*1000:
             b = b[i:]
@@ -85,11 +91,11 @@ def messen(bilder, takt=(), ziel=30):
         ms += x[2]
     else:
         return {}
-    return zaehlen(b, takt, ziel) if sum(x[2] for x in b) >= MINDESTENS_S*1000 else {}
+    return zaehlen(b, takt, ziel, fenster) if sum(x[2] for x in b) >= MINDESTENS_S*1000 else {}
 
 
-def zaehlen(b, takt=(), ziel=30):
-    """Die Zahlen aus genau diesen Bildern. Alle Fenster und Minuten sind Zeit, keine Bilderzahl: Sie stimmen bei jeder Bildrate."""
+def zaehlen(b, takt=(), ziel=30, gewartet=()):
+    """Die Zahlen aus genau diesen Bildern. Alle Fenster und Minuten sind Zeit, keine Bilderzahl: Sie stimmen bei jeder Bildrate. `gewartet`: Auftraege.fenster."""
     from .protokoll import werte
     schritt = -(-sum(x[2] for x in b)//(ZEILEN*60000))         # Minuten je Zeile im Verlauf, aufgerundet
     fenster, verlauf = [], []
@@ -107,9 +113,10 @@ def zaehlen(b, takt=(), ziel=30):
     ab = lambda grenze: round(100*sum(round(x, 1) >= grenze for x in f)/len(f))        # gerundet wie die Zahlen daneben, sonst faellt 29.99 durch
 
     def mhz(teil):
-        w = [m for z, m in takt if teil[0][1] <= z <= teil[-1][1]]
+        da = {int(x[1]//1e9) for x in teil}         # Sekunden mit einem dieser Bilder: Ein Menue dazwischen zaehlt nicht, dort taktet die Karte herunter
+        w = [m for z, m in takt if int(z//1e9) in da]
         return [round(st.mean(w))] if w else []
-    return dict(werte(b, ziel), median_fps=round(1000/st.median(x[2] for x in b), 2), gpu_ms=round(st.median(x[3] for x in b), 1),
+    return dict(werte(b, ziel, None, gewartet), median_fps=round(1000/st.median(x[2] for x in b), 2), gpu_ms=round(st.median(x[3] for x in b), 1),
                 windows=dict(n=len(f), min=round(f[0], 1), p5=round(f[int(len(f)*.05)], 1), p10=round(f[int(len(f)*.1)], 1), median=round(st.median(f), 1),
                              mean=round(st.mean(f), 1), from_20_pct=ab(20), from_25_pct=ab(25), from_30_pct=ab(30)),
                 minutes_per_row=int(schritt), rows=[[round(1000*len(t)/ms, 1), round(st.median(x[2] for x in t), 1), round(100*sum(x[3] for x in t)/ms), *mhz(t)]
@@ -155,13 +162,14 @@ def ergebnis(b):
 def zahlen(s):
     """Fuer die Seite mit dem Ergebnis im Fenster: wie lange die Karte an einem Bild rechnet, wie viel Zeit von einem zum naechsten vergeht, was das heisst
     (die wichtigste Zahl zwischen **), und der Verlauf in Minuten. None = kein eingebauter Benchmark oder kein Ergebnis."""
+    from .protokoll import GRENZE_ZWISCHEN
     b = s.get('benchmark')
     if not b or not s.get('benchmark_run'):
         return None
     zahl = 'The graphics chip needed **%.1f of the %.1f ms** ' % (b['gpu_ms'], b['median_ms'])
     grenze = anschlag(b)        # hier immer die des Spiels: Der eingebaute Benchmark laeuft nur mit 30
     satz = (grenze[2][0].upper()+grenze[2][1:]+'. ' + zahl + 'it has for each.' if grenze else
-            zahl + 'from one frame to the next. '+('It' if b['limited_by'] == 'graphics chip' else 'The processor')+' is what limits the speed here.')
+            zahl + 'from one frame to the next. '+{'graphics chip': 'It', GRENZE_ZWISCHEN: 'The screen, with frame generation,'}.get(b['limited_by'], 'The processor')+' is what limits the speed here.')
     return dict(text=satz, chip=b['gpu_ms'], next=b['median_ms'], rows=[x[:3] for x in b['rows']])
 
 
@@ -180,10 +188,19 @@ def warum_nicht(s, namen=()):
     return ''
 
 
+def zwischenschritt(s):
+    """[Groesse], wenn FSR 4 oder MetalFX auf weniger als die Ausgabe gerechnet hat (optionen.skaliert_auf), sonst []. Logs von frueher nennen sie nicht."""
+    return [x for x in [s.get('scaled_to')] if x and list(x) != list(s['output'])]
+
+
+def bild_text(s):
+    return '%d x %d, %sshown at %d x %d, upscaler %s' % (*s['rendered'], ''.join('made %d x %d first, ' % tuple(x) for x in zwischenschritt(s)), *s['output'], s['upscaler'] or 'unknown')
+
+
 def bildschirm(s):
     """Aufloesung, Skalierer und was an der Welt weniger ist als im Spiel vorgesehen. Wer vergleicht, muss das wissen."""
     w = s['settings']
-    z = ['%dx%d -> %dx%d' % (*s['rendered'], *s['output'])] if s['rendered'] and s['output'] else []
+    z = [' -> '.join('%dx%d' % tuple(x) for x in (s['rendered'], *zwischenschritt(s), s['output']))] if s['rendered'] and s['output'] else []
     z.append("the game's own upscaler" if s['upscaler'] == 'game' else s['upscaler'] or 'upscaler unknown')
     return ', '.join(z+['%s %s' % (o.NACH_ID[n].titel.lower(), o.zeigen(n, w[n])) for n in ('draw_distance', 'pedestrians', 'traffic')])
 
@@ -247,8 +264,8 @@ def text(s, b, szene, notiz=''):
         stand += ' (its save works until %s)' % benchmark.gueltig_bis()
     nochmal = stand+(', shaders prepared with "Make native", then Benchmark in the window or ./Start.command start --benchmark %s' % fest['profile'] if fest else
                      ', these settings, shaders prepared with "Make native", this scene for 5 minutes or more with the session log on')
-    return '\n'.join(z+['', 'Measured: every real frame the graphics chip finished, %s, nothing picked out.%s' % (
-                            wann, ' Menus count too, and they always run at 30.' if (ziel(w) or 99) > 30 else ''),
+    return '\n'.join(z+['', 'Measured: every real frame %sthe graphics chip finished, %s, %s.' % (
+                            ('', wann, 'nothing picked out') if fest else ('of the game world ', wann, 'without menus')),
                         'n, min, p5, p10, med and mean are windows of %d seconds. native_fps is frames by time, median_fps the median frame time.' % FENSTER_S,
                         'To repeat it: %s.' % nochmal])+'\n'
 
@@ -301,11 +318,14 @@ def machen(p, orte, szene, notiz=''):
     steht die Szene fest."""
     from .protokoll import lesen
     s, _, dateien = lesen(p)
-    grund = warum_nicht(s, [n for n, _ in dateien])
+    namen = [n for n, _ in dateien]
+    grund = warum_nicht(s, namen)
     muss(not grund, grund)
     szene = 'world' if s.get('benchmark_run') else szene
     muss(szene in SZENEN, 'Say which scene it was: '+', '.join(SZENEN)+'.')
-    b = s.get('benchmark') or nachmessen(p, ziel(s['settings']))
+    # Logs der Fassungen davor zaehlten die Menues noch mit: dann aus den Bildern neu. In der Stufe Low sind keine darin, da bleibt es bei der Zahl von damals
+    fertig = s.get('benchmark_run') or 'menu_seconds' in s['performance'] or 'frames.csv' not in namen
+    b = (s.get('benchmark') if fertig else {}) or nachmessen(p, ziel(s['settings']))
     muss(b, warum_nicht(dict(s, benchmark={})))
     sauber = privat.Sauber(orte)
     notiz = sauber(' '.join(notiz.split())[:200])
@@ -357,6 +377,13 @@ def neustarts_text(s):
     return '%d of the graphics chip meanwhile, counted by macOS, other programs included' % n if n else ''
 
 
+def schlangen_text(s):
+    """Macht macOS nach einem Fehler mit einer Schlange der Karte nichts mehr, nimmt die Bruecke eine neue (WINMAC_M4_NEW_QUEUE). Leer, wenn das nicht vorkam."""
+    n = s['guard'].get('new_queues') or {}
+    return 'macOS did nothing more of %s of the graphics chip, so a new one took its place' % ' and '.join(
+        'the %s queue%s' % (q, ' (%d times)' % k if k > 1 else '') for q, k in n.items()) if n else ''
+
+
 def fehler_text(s):
     """Wie viele Auftraege die Grafikkarte mit einem Fehler beendet hat, und warum: '983 (submissions ignored 981, hang 2)'. Leer, wenn keinen. Aeltere Logs nennen keinen Grund."""
     n, warum = s.get('gpu_errors') or 0, s.get('gpu_error_reasons') or {}
@@ -370,7 +397,7 @@ def nicht_gemessen(s):
 
 def vergleich_text(s):
     """Was "trial compare" ergab, je Art eine Zeile. Die erste Sekunde nach jedem Wechsel zaehlt mit und steht noch einmal fuer sich: Da rechnet die Karte oft noch an Arbeit der anderen Art."""
-    aus, namen = [], {'asis': 'asis (the usual way)', 'noturns': 'noturns (less waiting)', 'calm+turns': 'calm+turns (every extra wait)'}
+    aus, namen = [], {'asis': 'asis (the usual way)', 'start5': 'start5 (less waiting)', 'noturns': 'noturns (less waiting)', 'calm+turns': 'calm+turns (every extra wait)'}
     for w in (s.get('trial_result') or {}).get('ways') or ():
         frueh = w['first_seconds']
         n, ohne = (w[x]+frueh[x] for x in ('dropouts', 'without_error'))
@@ -380,6 +407,23 @@ def vergleich_text(s):
     if aus and s['trial_result'].get('when', '').startswith('rays are switched off'):
         aus.append('It ended early: a dropout switched ray tracing off until the next start')
     return aus
+
+
+def bisher_text(liste):
+    """Fuer Menschen: die Sitzungen davor (protokoll.bisher), hoechstens drei Versionen"""
+    z = []
+    for x in (liste or ())[:3]:
+        was = ['%d %s' % (x[k], wie) for k, wie in (('hangs', 'ended by a hang'), ('errors', 'ended by an error'), ('unknown', 'without an end in the log')) if x[k]]
+        was += ['%d dropout%s of the graphics chip survived' % (x['dropouts'], 's'*(x['dropouts'] != 1))]*bool(x['dropouts'])
+        z.append('%s: %d session%s, %d min, %s' % (x['version'], x['sessions'], 's'*(x['sessions'] != 1), round(x['seconds']/60), ', '.join(was) or 'no trouble'))
+    return '; '.join(z)
+
+
+def shader_text(x, ab=1):
+    """Wie viele Shader noch fehlten und waehrend des Spiels uebersetzt wurden, ab so vielen. Rund 55 sind es auch nach "Make native", mehr als das merkt man als Ruckeln"""
+    if not x or x['translated'] < ab:
+        return ''
+    return '{translated:,} {was} not ready and translated while the game ran, most of them in minute {minute} ({most:,})'.format(was='was' if x['translated'] == 1 else 'were', **x)
 
 
 def fassungs_zeilen(s):
@@ -406,28 +450,34 @@ def eckdaten(s):
          *['Hang       '+auf_englisch(s['hang'])]*bool(s['hang']),
          *['Dropouts   %d of the graphics chip%s%s' % (n, ', the last one right before the game was quit' if g.get('at_the_end') else '',
                                                       ', from one on without ray tracing' if g.get('without_rays') else '')]*bool(n),
+         *['Queues     '+x for x in [schlangen_text(s)] if x],
          *['GPU errors '+x for x in [fehler_text(s)] if x],
          *verloren.zeilen(s.get('lost_orders')),
          *['Restarts   '+x for x in [neustarts_text(s)] if x],
+         *['Earlier    '+x for x in [bisher_text(s.get('earlier'))] if x],
          'Settings   '+(', '.join(anders) or 'all as they come'),
-         *['Picture    %d x %d, shown at %d x %d, upscaler %s' % (*s['rendered'], *s['output'], s['upscaler'] or 'unknown')]*bool(s['rendered'] and s['output']),
+         *['Menu       '+x for x in [menue.text(s.get('menu_changes'))] if x],
+         *(['Picture    '+bild_text(s)] if s['rendered'] and s['output'] else []),
          *(n.ljust(11)+x for n, x in schirme.saetze(s.get('screens')))]
     z += [n.ljust(11)+x for n, x in (('Precaution', umgebung.stufe_text(g.get('step'), s['switches'])), ('On trial', umgebung.versuch_text(g.get('trial'), s['switches']))) if x]
     z += ['Result     '+x for x in vergleich_text(s)]
     z += [n.ljust(11)+'on, it costs '+x for n, x in (('Hang log', umgebung.HANGLOG_KOSTET*umgebung.mit_hanglog(s['switches'])), ('Speed log', umgebung.SPEEDLOG_KOSTET*bool(s.get('speed_log')))) if x]
     if p.get('average_fps'):
         z.append('Speed      %.1f FPS on average%s' % (p['average_fps'], '' if p.get('from_5s_averages') else ', the slowest 1 %% at %.1f, half of all frames within %s ms, limited by: %s' % (
-            p['slowest_1pct_fps'], p['median_ms'], p['limited_by'])))
+            p['slowest_1pct_fps'], p['median_ms'], p['limited_by']))+('. Frame generation showed %.1f more per second in between' % p['generated_fps'] if p.get('generated_fps') else ''))
     if s.get('slowed_down'):
         z.append('Slowed     from minute %d on the graphics chip needed %.1f times as long for the same work' % (s['slowed_down']['ab_s']//60+1, s['slowed_down']['mal']))
+    z += [('' if t.startswith(' ') else 'Slow').ljust(11)+t.strip() for t in langsam.zeilen(s.get('suddenly_slow'), 3)]
     if st_:
         z.append('Stutters   %d over %d ms%s' % (st_['count'], st_['over_ms'], ' ('+', '.join('%s %d' % x for x in st_['by_cause'].items())+')' if st_['count'] else ''))
+    z += ['Shaders    '+x for x in [shader_text(s.get('shaders'), 200)] if x]
     if k['peak_GB']:
         z += ['Memory     game up to %.1f GB, graphics chip up to %.1f GB, swap up to %.1f GB, %d s under pressure' % (k['peak_GB'], k['device_GB'], k['swap_GB'], k['seconds_under_pressure']),
               'Heat       level %d at most (0 = normal)' % s['thermal_max']]
     else:
         z.append('Memory     graphics chip up to %.1f GB. %s' % (k['device_GB'], nicht_gemessen(s)))
     z += ['Power      '+x for x in [strom_text(s)] if x]
+    z += ['Others     on the graphics chip: '+x for x in [mitrechner.text(s.get('chip_shared'), 10., 25.)] if x]
     if s['messages']:
         z += ['', 'Most frequent warnings and errors']+['%5d x %s' % (x['count'], x['text'][:120]) for x in s['messages'][:8]]
     return z

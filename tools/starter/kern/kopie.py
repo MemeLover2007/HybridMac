@@ -2,7 +2,9 @@
 # SPDX-FileCopyrightText: 2026 bobaknabe (https://github.com/TheHandsomeShr3k). Additional terms: NOTICE
 """Jeder Start spielt auf frischen Kopien: Wine-Profil, Spielstand und vorgewärmter Speicher. APFS legt sie als Klone an,
 das dauert Sekunden und kostet fast keinen Platz. Die Originale werden nie beschrieben."""
+import contextlib
 import ctypes
+import filecmp
 import hashlib
 import os
 import re
@@ -12,7 +14,8 @@ from pathlib import Path
 SYSENV = dict(PATH='/usr/bin:/bin:/usr/sbin:/sbin', LC_ALL='C')
 LISTE = 'pipelines/early-pipelines.txt'
 LISTE_MAX = 8192        # so viele Einträge liest das Spiel (library.rs, EARLY_MAX)
-NEU = re.compile(r'metal-cache-v1-f\d+/pipelines-delta-late-\d+-\d+\.metallib|metal-cache-v1-f\d+/ir/.+|shaders/.+')
+# Nur fertige Dateien: Solange eine geschrieben wird, steht .tmp in ihrem Namen (metal-bridge.sh, library.rs, cache.rs), und nach einem harten Ende bleibt so etwas liegen
+NEU = re.compile(r'(?!.*\.tmp(?:[.-]|$))(metal-cache-v1-f\d+/pipelines-delta-late-\d+-\d+\.metallib|metal-cache-v1-f\d+/ir/.+|shaders/.+)')
 GELERNT_MAX = 40000, 4*2**30        # Dateien und Bytes
 LIB = ctypes.CDLL('/usr/lib/libSystem.B.dylib', use_errno=True)
 
@@ -81,14 +84,15 @@ def spielstand_dazu(quelle, profil, ziel, run):
 
 
 def neue_dateien(ordner, ausser=()):
-    """Vom Spiel gebaute Grafikprogramme in einem Speicher, die in keinem der Ordner `ausser` liegen."""
+    """Vom Spiel gebaute Grafikprogramme in einem Speicher, die in keinem der Ordner `ausser` liegen. Er hat rund 50.000 Dateien, und nach fast jedem Spiel wird
+    nachgesehen: Darum wird je Ordner einmal gefragt, was dort schon liegt, und nicht je Datei."""
     neu = []
     for d, _, namen in os.walk(ordner):
-        for name in namen:
-            p = Path(d)/name
-            rel = str(p.relative_to(ordner))
-            if NEU.fullmatch(rel) and not p.is_symlink() and not any((a/rel).exists() for a in ausser):
-                neu.append(rel)
+        hier, da = Path(d).relative_to(ordner), set()
+        for a in ausser:
+            with contextlib.suppress(FileNotFoundError, NotADirectoryError):
+                da.update(os.listdir(a/hier))
+        neu += [rel for rel in (str(hier/name) for name in namen if name not in da) if NEU.fullmatch(rel) and not (ordner/rel).is_symlink()]
     return neu
 
 
@@ -123,7 +127,7 @@ def programme_aufheben(speicher, orte):
     hier = programme_ort(orte)
     if hier.is_symlink() or not all((speicher/n).is_file() and not (speicher/n).is_symlink() for n in PROGRAMME):
         return False
-    gleich = lambda a, b: b.is_file() and a.stat().st_size == b.stat().st_size and a.read_bytes() == b.read_bytes()
+    gleich = lambda a, b: b.is_file() and filecmp.cmp(a, b, shallow=False)         # Stueck fuer Stueck
     if gleich(speicher/PROGRAMME[1], hier/Path(PROGRAMME[1]).name) and (hier/Path(PROGRAMME[0]).name).is_file():
         return False                                        # nichts dazugekommen
     hier.mkdir(parents=True, mode=0o700, exist_ok=True)

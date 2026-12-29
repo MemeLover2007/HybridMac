@@ -21,7 +21,7 @@ from bausteine import STARTER, WERKSTATT, mac_bauen, platz_bauen, programm_bauen
 from kern import fenster                                                         # noqa: E402
 from kern.lauf import WIR                                                        # noqa: E402
 from kern.optionen import AUSGABE, STANDARD                                      # noqa: E402
-from kern.orte import Orte                                                       # noqa: E402
+from kern.orte import KLEINER, Orte                                              # noqa: E402
 from kern.spiel import spielstand_ort                                            # noqa: E402
 from test_optionen import MACS, mac, redstone_ordner                             # noqa: E402
 
@@ -98,8 +98,12 @@ elif was == ['install']:
     sagen('confirm', 'Shaders have to be prepared again.', id='abc123')
 elif was[0] == 'switch':
     sagen('done', 'switched', id=was[1])
-elif was == ['back']:
-    sagen('progress', 'Building', fertig=1, gesamt=2)
+elif was == ['versions']:
+    sagen('done', '', now='28 Dec 2026 · version 4', chosen='2026-12-28-2', missing='', versions=[
+        dict(id='2026-12-28-3', title='28 Dec 2026 · version 3', text='The third.', cost='On this Mac', note='All stays.', shaders_again=False),
+        dict(id='2026-12-28-2', title='28 Dec 2026 · version 2', text='The second.', cost='Built first, about 2 min', note='This Mac builds it first.', shaders_again=False)])
+elif was[0] == 'back':
+    sagen('progress', 'Back to '+was[1], fertig=1, gesamt=2)
     try:
         time.sleep(30)
     except KeyboardInterrupt:
@@ -197,7 +201,7 @@ class Klicks(unittest.TestCase):
             w, (klick, fehler) = Path(d).resolve(), uebersetzt()
             self.assertEqual(fehler, '')
             pfade = mac_bauen(w/'mac')
-            (w/'mac/hybrid/probe.exe').write_text('exe WINMAC_CLOCK_START WINMAC_RENDER_AT path as a Series S WINMAC_FRAME_HZ_NOW WINMAC_FRAME_HZ_SHOWN WINMAC_HDR WINMAC_INPUT_FRESH')      # kennt auch die neuen Groessen, Bildraten und HDR
+            (w/'mac/hybrid/probe.exe').write_text('exe WINMAC_CLOCK_START WINMAC_RENDER_AT path as a Series S '+KLEINER+' WINMAC_FRAME_HZ_NOW WINMAC_FRAME_HZ_SHOWN WINMAC_HDR WINMAC_INPUT_FRESH')      # kennt auch die neuen Groessen, Bildraten und HDR
             alles = json.loads(pfade.read_text())
             spiel = Path(alles.pop('spiel'))/alles.pop('spiel_exe')         # das Spiel waehlt erst der Klick
             pfade.write_text(json.dumps(alles))

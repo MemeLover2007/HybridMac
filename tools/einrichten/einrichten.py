@@ -2277,7 +2277,9 @@ class Setup:
             raise Abbruch('There is no version %s on this Mac.' % k)
         if k == self.m.pfade.get('fassung'):
             raise Abbruch('Version %s is in use. Switch to another one first.' % k)
-        shutil.rmtree(o)
+        weg = o.with_name(k+'.wird')                                  # So gilt sie auch nach einem Abbruch nicht mehr als ganz, und reste_weg() raeumt den Rest weg
+        o.rename(weg)
+        shutil.rmtree(weg)
         rest = [lies_json(p, {}) or {} for p in (self.heim/'fassungen').glob('*/fassung.json')]
         for art, ordner in (('klassisch', 'wine'), ('hybrid', 'wine-arm')):                  # Wine, das keine Fassung mehr braucht
             noch = {(f.get('wine') or {}).get(art) for f in rest}

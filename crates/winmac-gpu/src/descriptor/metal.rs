@@ -3327,6 +3327,9 @@ pub(crate) fn late_entries() -> bool {
     })
 }
 
+/// The bytes of a slot's entry.
+pub(crate) const ENTRY_BYTES: u64 = size_of::<Entry>() as u64;
+
 type LateEntry = (usize, u32, Entry, Option<Arc<crate::metal::texture::MetalTexture>>);
 
 /// Entries for the GPU to write ([`MetalHeap::set`]): heap, slot, entry,
@@ -3507,11 +3510,14 @@ pub(crate) fn take_late(stream: &mut crate::metal::Stream) -> Option<crate::meta
             _ => runs.push((heap, index, k, 1)),
         }
     }
-    for (heap, first, k, n) in runs {
+    let runs = runs.into_iter().map(|(heap, first, k, n)| {
         let to = u64::from(first) * size as u64;
-        stream.copy((buffer, (k * size) as u64), (heaps[&heap].handle, to), u64::from(n) * size as u64);
-    }
+        (heaps[&heap].handle, to, (k * size) as u64, u64::from(n) * size as u64)
+    });
+    let once = crate::metal::once::Once::Entries { buffer, runs: runs.collect() };
+    once.record(stream, false);
     staging.keep(published);
+    staging.once(once);
     Some(staging)
 }
 
@@ -7426,6 +7432,37 @@ mod tests {
         assert!(!late(), "and the slot takes entries at once again");
         h.set(5, entry(50), false, None);
         assert_eq!(read(5), entry(50));
+    }
+
+    /// Runs with `WINMAC_M4_ERHOLUNG=1`: the submission that was to write the entry never runs.
+    #[test]
+    fn a_late_entry_that_was_lost_is_brought_again() {
+        let name = "a_late_entry_that_was_lost_is_brought_again";
+        if !crate::metal::recovery::on() {
+            println!("SKIPPED {name}: needs WINMAC_M4_ERHOLUNG=1");
+            return;
+        }
+        let (Some(m), Some(h)) = (crate::metal::metal(), MetalHeap::new(false, 8)) else {
+            println!("SKIPPED {name}: no Metal bridge");
+            return;
+        };
+        let entry = |v: u64| Entry { gpu: v, view: v + 1, metadata: v + 2 };
+        // SAFETY: inside the entries.
+        let read = |i: usize| unsafe { h.entries.add(i).read() };
+        for i in [1, 2, 5] {
+            h.set(i, entry(u64::from(i)), false, None);
+            h.set(i, entry(10 * u64::from(i)), true, None);
+        }
+        let Some(staging) = take_late(&mut crate::metal::Stream::default()) else {
+            println!("SKIPPED {name}: another test's submission took them");
+            return;
+        };
+        assert_eq!([read(1), read(2), read(5)], [entry(1), entry(2), entry(5)], "the slots go on naming what they did");
+        let mut again = crate::metal::Stream::default();
+        staging.kept().iter().for_each(|once| once.record(&mut again, true));
+        let serial = m.submit(&mut again).expect("submitted");
+        assert!(m.wait(serial, std::time::Duration::from_secs(5)) >= serial, "the GPU did not finish");
+        assert_eq!([read(1), read(2), read(5)], [entry(10), entry(20), entry(50)]);
     }
 
     #[test]

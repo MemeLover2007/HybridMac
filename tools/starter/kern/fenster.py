@@ -3,7 +3,7 @@
 """Alles, was das Fenster zeigt, als ein JSON-Objekt. Die App rechnet nichts selbst, darum sagen App und Terminal dasselbe."""
 import time
 
-from . import benchmark, lauf, optionen as o, original, popups, profile, protokoll, spiel, tasten, umgebung, umstieg, wache
+from . import benchmark, f10, lauf, optionen as o, original, popups, profile, protokoll, spiel, tasten, umgebung, umstieg, wache
 from .lage import REPO
 from .staende import Staende, datum
 
@@ -28,11 +28,15 @@ def option(x, wahl, lage):
     statt = {wert: umstieg.LOG_AN if x.id == 'log' else s for s in [umstieg.satz(lage, wahl, x.id)] if s}      # beim Log steht der Schalter schon daneben
     if x.id == 'controller' and wahl['version'] != 'original' and umstieg.aelter(lage):
         statt = dict(dualsense=umstieg.NUR_DUALSENSE)
-    r = x.regler
+    aus_f10 = f10.neben(lage.orte, x.id, x.id != 'fsr4' or not o.sperre('fsr4', 'on', wahl, lage)) if wahl['version'] != 'original' else ''
+    if aus_f10:
+        statt = {wert: aus_f10}
+    r, proben = x.regler, umgebung.karte(umgebung.familie(lage)).get('WINMAC_ANISOTROPY')
+    name = lambda w: o.wertname(x.id, w, wahl)+(', %s×' % proben if (x.id, w.id) == ('texture_filter', 'auto') and proben else '')      # so viele sind es auf diesem Chip
     # `rule`: gesperrt nur wegen der uebrigen Einstellung (z. B. eine innere Groesse ueber der Ausgabe), nicht wegen dieses Macs
     return dict(id=x.id, title=x.titel, card=x.karte, text=text, value=wert, shown=o.zeigen(x.id, wert), badge=o.marke(x.id, wert, wahl, lage), remark=satz,
                 applies=o.gilt(x.id, dict(wahl, log='on')),       # ob die Stufe zu sehen ist, entscheidet das Fenster ohne Wartezeit
-                values=[dict(id=w.id, name=o.wertname(x.id, w, wahl), text=statt.get(w.id, w.text), blocked=o.sperre(x.id, w.id, wahl, lage), rule=bool(o.sperre(x.id, w.id, wahl)))
+                values=[dict(id=w.id, name=name(w), text=statt.get(w.id, w.text), blocked=o.sperre(x.id, w.id, wahl, lage), rule=bool(o.sperre(x.id, w.id, wahl)))
                         for w in zur_wahl(x, wahl, lage)],
                 range=dict(low=r.von, high=r.bis, step=r.schritt) if r else None, **knoepfe(x, wahl, lage))
 
@@ -63,12 +67,17 @@ def groessentext(wahl):
     (ab, ah), (ib, ih) = o.groesse(wahl)
     if (ib, ih) == (ab, ah):
         return 'Native: rendered and shown at %d × %d, nothing is scaled up' % (ab, ah)
-    return 'Rendered at %s%d × %d, shown at %d × %d' % ('about ' if wahl['inner'] == 'game' and wahl['output'] == '1440p' else '', ib, ih, ab, ah)
+    ueber = o.skaliert_auf(wahl)
+    return 'Rendered at %s%d × %d, %sshown at %d × %d' % ('about ' if wahl['inner'] == 'game' and wahl['output'] == '1440p' else '', ib, ih,
+                                                          'made %d × %d first, ' % o.AUSGABE[ueber] if ueber != wahl['output'] else '', ab, ah)
 
 
 def groessenhinweis(wahl):
     """Der Satz unter der inneren Groesse: welche es sind, und was sie kosten. Eine Zahl steht nur dort, wo es eine Fahrt gab."""
-    bilder = o.probe(wahl)
+    bilder, (b, h) = o.probe(wahl), o.groesse(wahl)[1]
+    if o.kleiner((b, h)):
+        weniger = 100-round(100*b*h/(o.KLEINSTES_BILD[0]*o.KLEINSTES_BILD[1]))
+        return '%s. Softer, with %d %% fewer pixels than 1280 × 720. Faster only where the graphics chip is what holds the game back.' % (groessentext(wahl), weniger)
     return '%s. %s' % (groessentext(wahl), 'On an M5 Pro that was about %d frames per second, standing still.' % bilder if bilder else
                        'More pixels show more and cost time.')
 

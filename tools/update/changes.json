@@ -1,9 +1,20 @@
 {"v": 1, "updates": [
- {"id": "2026-12-28-6",
+ {"id": "2026-12-29", "before": "fd14518e66673c5abb76f88da513cd81c49a12ce",
+  "changes": [
+   {"text": "M3 and M4: new against stops of the graphics chip. Not proven, tell us.", "chips": ["M3", "M4"]},
+   {"text": "After a short stop, lost textures come back instead of staying wrong.", "chips": "all"},
+   {"text": "Roads stay sharp farther away. On the tab Picture it is Texture filter.", "chips": "all"},
+   {"text": "Every output can be rendered as small as 960 × 544, for slow chips.", "chips": "all"},
+   {"text": "Frame generation: a 60 Hz screen no longer holds the game at 20 FPS.", "chips": "all"},
+   {"text": "What you set in the F10 menu is still set at the next start.", "chips": "all"},
+   {"text": "New shaders are kept when you quit the game, not made again each time.", "chips": "all"},
+   {"text": "You can go back to any of the last five versions.", "chips": "all"}],
+  "recommended": {"chips": "all", "why": "M3 and M4: it may end more stops of the graphics chip. Every chip: sharper roads, and lost textures come back."}},
+ {"id": "2026-12-28-6", "before": "25b3de594ab9b926402ee0bcf11a8fc5ca3338fd",
   "changes": [
    {"text": "Textures are as sharp as the game wants them: roads, cloth, lettering.", "chips": "all"}],
   "recommended": {"chips": "all", "why": "Textures are as sharp as the game wants them, on every chip and at every resolution."}},
- {"id": "2026-12-28-5",
+ {"id": "2026-12-28-5", "before": "dfe6a0712f2d511cbdb54c7635d3e8e2eeb215fe",
   "changes": [
    {"text": "The game now waits for Make native if new shaders matter: this time on an M1 or M2, and if yours are from before 2026-12-28-3.", "chips": "all"},
    {"text": "M1 and M2: hair, leaves and fences hold the chip up far less. Tell us.", "chips": ["M1", "M2"]},
@@ -13,11 +24,11 @@
    {"text": "Fixed: a crash in the first seconds, and HDR off with two screens.", "chips": "all"},
    {"text": "The frame counter also shows the total with frame generation.", "chips": "all"}],
   "recommended": {"chips": "all", "why": "M1 to M4: it may end or shorten stops of the graphics chip. Every chip: the game goes on more often after one."}},
- {"id": "2026-12-28-4",
+ {"id": "2026-12-28-4", "before": "d3f2f732d4f48b60058ecd83569b37d2dccf84cc",
   "changes": [
    {"text": "M1 to M4: a value once set in the Terminal (\"alias 1\") no longer turns off part of what we do against hangs.", "chips": ["M1", "M2", "M3", "M4"]}],
   "recommended": {"chips": ["M1", "M2", "M3", "M4"], "why": "It may end the stops of the graphics chip, and a value once set with \"alias\" no longer turns that off. Not proven yet, tell us."}},
- {"id": "2026-12-28-3",
+ {"id": "2026-12-28-3", "before": "433cb1f6b335ae9197a43088c1b7e004e582c13c",
   "changes": [
    {"text": "M1 to M4: what we suspect of stopping the graphics chip is gone. Not proven yet, tell us.", "chips": ["M1", "M2", "M3", "M4"]},
    {"text": "Pictures that stood still for four seconds should be gone.", "chips": "all"},
@@ -27,18 +38,18 @@
    {"text": "The mouse beside a controller can be switched off.", "chips": "all"},
    {"text": "A log with a dropout says much more. Please share it.", "chips": "all"}],
   "recommended": {"chips": "all", "why": "M1 to M4: it may end the stops of the graphics chip. Every chip: pictures should no longer stand still for four seconds."}},
- {"id": "2026-12-28-2",
+ {"id": "2026-12-28-2", "before": "7289e161519e9ce6dbc9724847fedd53ca82720c",
   "changes": [
    {"text": "The game starts in English now. A save you import brings its own language along.", "chips": "all"}],
   "recommended": {"chips": [], "why": "It only changes the language."}},
- {"id": "2026-12-28",
+ {"id": "2026-12-28", "before": "5e62c75ff44e4dbf96ab20db3b7d7d6acfc1769f",
   "changes": [
    {"text": "Anti-lag, on by itself: what you press shows up to 45 ms sooner on our M5 Pro.", "chips": "all"},
    {"text": "AMD Redstone makes pictures at 1440p and 4K too, not only at 1080p.", "chips": "all"},
    {"text": "Sound with AirPods should no longer break up.", "chips": "all"},
    {"text": "This Mac: a button gets FSR 4 and Redstone again if one does not work.", "chips": "all"}],
   "recommended": {"chips": "all", "why": "The game answers your hands sooner, and Redstone works at 1440p and 4K."}},
- {"id": "2026-12-27",
+ {"id": "2026-12-27", "before": "9921af4b5955c91733b634bc4e9bdf378caefaf3",
   "changes": [
    {"text": "New: AMD Redstone and FSR 4, with one click in Setup.", "chips": "all"},
    {"text": "Less memory and faster shaders: click Make native once.", "chips": "all"},
@@ -49,7 +60,7 @@
    {"text": "Freezes, water that drags you, dark squares at lamps: probably gone.", "chips": "all"},
    {"text": "Share a log with one click after a game. Logs go away after 72 hours.", "chips": "all"}],
   "recommended": {"chips": "all", "why": "Redstone and FSR 4 with one click, less memory, faster shaders, and faults that players told us about should be gone."}},
- {"id": "2026-12-26-6",
+ {"id": "2026-12-26-6", "before": "8ee2ec421d4664283f889ee5eec630cf40cb106f",
   "changes": [
    {"text": "\"Go back\" now makes everything as it was before an update.", "chips": "all"},
    {"text": "M3 and M4: after a second hang the next start is more careful.", "chips": ["M3", "M4"]},

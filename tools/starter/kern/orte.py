@@ -3,6 +3,7 @@
 """Wo auf diesem Mac alles liegt. Die Orte stehen in EINER Datei ausserhalb des Repos, geschrieben von tools/einrichten:
    ~/Library/Application Support/WinMac-Hybrid/pfade.json
 Hier wird nur gelesen und geprueft. Der Ordner der Datei ist auch der Ablageort fuer Auswahl, Spielstaende, Sperre und Merkdatei."""
+import functools
 import hashlib
 import importlib.util
 import json
@@ -25,6 +26,7 @@ FRUEHER = 'klassisch'     # so hiess in pfade.json die Fassung, die bis zum 25.1
 PRIVAT = {'titel': 'title notes', 'ersatz': 'ray tracing programs', 'fsr4': 'FSR 4 runtime'}
 NOTIZEN, HOLEN = 'title notes', ' Run Setup and allow the download.'      # steht auf einer Seite mehrmals, also kurz. Was sie sind, sagt der Text zu FSR 4
 AELTER = 'The version in use does not know this yet. Run Setup once.'      # nach "Go back to previous version", oder solange Setup noch nicht wieder lief
+KLEINER = "a smaller picture than the title's own"      # das sagt nur ein Programm, das weniger als 1280 x 720 nimmt (hooks.rs, tell_smaller)
 OHNE_REDSTONE = 'Needs a file from AMD, which may not be part of this project. Setup gets it: "%s".'      # so heisst der Knopf von Setup, siehe lage.py
 DURCHGEFALLEN_REDSTONE = 'It did not pass its test on this graphics chip. "%s" tries it once more.'
 ALT_REDSTONE = 'The Redstone files on this Mac belong to another version. Run Setup once, it makes them anew without a download.'
@@ -234,6 +236,10 @@ class Fassung:
         alt = self.exe and not kennt(self.exe, 'WINMAC_INPUT_FRESH') or self.bruecke and not kennt(self.so, 'WINMAC_ANTI_LAG')
         return AELTER if alt else ''
 
+    def strahlen_weg(self):
+        """Der Wert fuer WINMAC_M4_RAY_START auf M3 und M4. Eine Bruecke von vor 2026-12-29 kennt 6 nicht und taete dann gar nichts. Mit 5 tut sie, was sie kann."""
+        return '6' if self.bruecke is None or kennt(self.so, 'that began with something else is parted ahead of it') else '5'
+
     def ohne_maus(self):
         """Der Wert fuer WINMAC_MOUSE_PAD, mit dem die Maus im Spiel nichts tut, ein Klick aber den Zeiger aus dem Bild nimmt. Ein aelteres Programm kennt
         nur 0, und dort bleibt der Zeiger stehen."""
@@ -245,14 +251,21 @@ class Fassung:
     def ohne_knopfsymbole(self):
         return '' if self.exe is None or kennt(self.exe, 'WINMAC_PROMPTS') else AELTER
 
-    def ohne_groessen(self, series_s=False):
+    def ohne_groessen(self, series_s=False, klein=False):
         """Ein aelteres Programm uebergeht einen Schalter, den es nicht kennt, ohne ein Wort. Dann stuende im Fenster eine Groesse, die es nicht gibt.
-        Mit Series S gibt es die Groessen etwas spaeter als mit Series X. Den Schalter kannte das Programm davor schon, den Satz dazu nicht."""
-        return '' if self.exe is None or kennt(self.exe, 'path as a Series S' if series_s else 'WINMAC_RENDER_AT') else AELTER
+        Mit Series S gibt es die Groessen etwas spaeter als mit Series X. Den Schalter kannte das Programm davor schon, den Satz dazu nicht. Ebenso die drei
+        unter 1280 x 720 (`klein`), die gibt es bei beiden erst seit dem 28.12.2026."""
+        return '' if self.exe is None or kennt(self.exe, KLEINER if klein else 'path as a Series S' if series_s else 'WINMAC_RENDER_AT') else AELTER
 
     def nur_dualsense(self):
         """Ein aelteres Programm nimmt mit der Wahl "Controller" allein einen DualSense, und ein anderer taete ohne ein Wort nichts."""
         return self.exe is not None and not kennt(self.exe, 'WINMAC_NATIVE_PADS')
+
+    @functools.cached_property
+    def hochrechner_bleibt(self):
+        """Beginnt das Spiel auch mit einem anderen Hochrechner aus dem F10-Menue so wie sonst? Ein aelteres Programm liesse dann unsere Groesse weg und als Series X auch FSR 4, MetalFX und
+        Zwischenbilder (spatial.rs, launched). Es ist ueber 100 MB gross, darum sieht der Starter nur einmal nach."""
+        return self.exe is None or bool(kennt(self.exe, 'launcher_asked'))
 
     def ohne_bildrate(self):
         """WINMAC_FRAME_HZ kannte schon ein aelteres, dort galt er aber auch in Menues und beim Laden. Erst das neue kennt den zweiten Namen."""

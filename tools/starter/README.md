@@ -21,6 +21,7 @@ start goes through `starter.py`, so the terminal can do exactly the same. Until 
 ./Start.command speedlog on                   # if this Mac is slower than it should be: the session log gets a table of GPU times (or off)
 ./Start.command update check                  # look for changes; nothing is built or switched without "install"
 ./Start.command update auto off               # the window no longer looks for updates by itself (or on)
+./Start.command update versions               # the last five versions to go back to. "update back NAME" goes to one of them
 ./Start.command setup                         # build what is missing here, for example the Hybrid
 ./Start.command --help
 ```
@@ -122,13 +123,16 @@ before slots were added. What you leave yourself for another save, your own prog
 On by default, on Medium. Low, Medium and High record more and more; the starter says what each level costs. The result is one ZIP file. Names, paths,
 serial numbers, network and mail addresses are replaced before packing, and a second look refuses the file if something is left. So are the names of the
 game's files and folders (`G:#.rpf`), its title number, the servers it looks for, and in a crash report of macOS whatever names this Mac or another program.
-How busy other programs were at the start is in it, but not what they are called. `tools/logs/analyze.py LOG.zip [OTHER.zip]` reads one log or compares two.
+How busy other programs were at the start is in it, but not what they are called. On Medium and High it says as well who else used the graphics chip: programs of
+macOS by name, of all others only what kind it was, such as a web browser. It also says how the sessions before it went, as far as their logs are still
+there: how many with each version, for how long and how they ended, but not when. `tools/logs/analyze.py LOG.zip [OTHER.zip]` reads one log or compares two.
 After `hanglog on` it also has a file in `hangs/` for [every order the graphics chip stood in](../../docs/tuning.md): checksums, counts and times, no names.
 
 Until 26 December 2026 the log was off by default, and every `auswahl.json` of that time says so. Once per Mac it is switched on, with a sentence about it.
 After that it stays the way you set it. The original WinMac keeps the setting it had.
 
-After a game the window shows the log, and on top of it what went wrong. **Share log…**, or `logs share [LOG] [--text="what happened"]`, fills in a message to
+After a game the window shows the log, and on top of it what went wrong. "Where was it?" (driving, on foot, a cutscene, loading, the menu) puts one word ahead
+of your own: no log knows that, because nothing here looks into the game. **Share log…**, or `logs share [LOG] [--text="what happened"]`, fills in a message to
 this project: the title says what happened on which Mac, then come your words and the most important numbers. A link cannot attach a file, so the ZIP file
 has to be dragged into it. Nothing is sent by itself: the message opens in your browser, and only you can send it, with your GitHub account.
 
@@ -139,9 +143,9 @@ earlier version wrote. Besides that only the ten newest logs are kept, and the t
 While you play, the raw log takes at most 200 MB (it grows by about 2.5 MB per minute). In a session of more than about 70 minutes its middle is
 left out, and the summary says so. After a clean end it is deleted.
 
-`logs report --scene world` turns a session log into a short text for comparing: real frames only, from 2 minutes after loading to the end. It is
-written the way the log analyzer of [MetalWatch VI](https://metalwatch-vi.github.io/bench/) reads it, and comes with two links, filled in: a message to
-this project and their form. **Share result…** in the window opens both. Their form takes text only, and at its end there are two boxes to tick.
+`logs report --scene world` turns a session log into a short text for comparing: real frames only, from 2 minutes after loading to the end, without the time
+in menus. It is written the way the log analyzer of [MetalWatch VI](https://metalwatch-vi.github.io/bench/) reads it, and comes with two links, filled in: a
+message to this project and their form. **Share result…** in the window opens both. Their form takes text only, and at its end there are two boxes to tick.
 
 ## Benchmark
 
@@ -162,7 +166,7 @@ save (`WINMAC_CLOCK_START`), on every day and every Mac. With a `winmac.exe` of 
 
 ## Where things are
 
-`~/Library/Application Support/WinMac-Hybrid/`: `pfade.json` (written by Setup), `trial` (only after `trial`: the name, and the update it was chosen for), `hanglog` and `speedlog` (empty files, only after `hanglog on` and `speedlog on`), `vis-alias` (a value set by hand with a version up to 2026-12-28-3), `vis-alias-dropout` and `vis-alias-dropout-2` (left by versions up to 2026-12-26-6 on an M3 or M4; the next start removes all three), `auswahl.json` (your settings), `tasten-gezeigt` (an empty file: the window
+`~/Library/Application Support/WinMac-Hybrid/`: `pfade.json` (written by Setup), `trial` (only after `trial`: the name, and the update it was chosen for), `hanglog` and `speedlog` (empty files, only after `hanglog on` and `speedlog on`), `vis-alias` (a value set by hand with a version up to 2026-12-28-3), `vis-alias-dropout` and `vis-alias-dropout-2` (left by versions up to 2026-12-26-6 on an M3 or M4; the next start removes all three), `auswahl.json` (your settings), `f10.json` (what you chose in the F10 menu of the game and the window does not have; can be deleted), `tasten-gezeigt` (an empty file: the window
 has shown the keys on its own once), `controller-umgestellt` (an empty file: a choice **Xbox** of an earlier version has become **Controller**, or there was
 none), `log-umgestellt` (an empty file: the session log an earlier version had off has been switched on, or there was none to switch), `redstone-umgestellt` (an empty file: frame generation has turned itself on with AMD Redstone, or you have set it yourself),
 `redstone-gezeigt` (an empty file: the window has told you about AMD Redstone, or you chose it yourself), `native-gezeigt` (the version for which the window has told you that it needs new shaders), `m5-gefragt` (an empty file: on an M3 or M4 the window has asked about **M3/M4 Experimental Shader Speedup** once, or you turned it on yourself), `update.json` (the
@@ -176,6 +180,7 @@ a running game, removed afterwards), `Gelernt.noindex/` (shaders the game built 
 | `kern/lage.py`, `kern/profile.py` | what this Mac can do, and which profile suits it |
 | `kern/messlauf.py` | which of our own ways through FSR 4 Setup measured to be faster on this chip (M1 to M4) |
 | `kern/tasten.py` | the keys the window shows beside **Keyboard and mouse**. They have to agree with [GUIDE.md](../../GUIDE.md), `test_tasten.py` compares them |
+| `kern/f10.py` | keeps what you change in the game's F10 menu: in `auswahl.json` what the window has too, the rest in `f10.json` |
 | `kern/umstieg.py` | once per Mac: from the choice **Xbox** of an earlier version to **Controller**, the session log from off to on, and the sentences about it |
 | `kern/werkstatt.py` | asks the shader workshop how far it is, and whether the game waits for it |
 | `kern/popups.py` | the windows that open by themselves: which one, for which chip, and what is in it. What an update changed comes from `../update/changes.json` |

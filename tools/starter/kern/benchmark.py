@@ -19,8 +19,9 @@ DATEI = Path(__file__).resolve().parents[1]/'benchmark/save.zip'
 SUMME = 'f8a1a05024be51a924f2412870f381014ba732ee53ec2fea6799f35d83aa6553'
 ART = {'x': 'Series X', 's': 'Series S'}
 PROFIL = {'x': 'standard', 's': 'compact'}      # beide: 1280 x 720 auf 1080p, Sichtweite 70 %, Fussgaenger und Verkehr 50 %
-# Die Bildrate bleibt bei den 30, die das Spiel selbst verlangt, egal was sonst eingestellt ist: Nur so passen neue Ergebnisse zu den alten
-FEST = dict(prewarmed='on', display='gamemode', hud='apple', log='on', log_level='medium', frame_generation='off', anti_lag='off', hdr='off', frame_rate='30')
+# Die Bildrate bleibt bei den 30, die das Spiel selbst verlangt, egal was sonst eingestellt ist: Nur so passen neue Ergebnisse zu den alten. Ebenso der Filter der Texturen, der
+# sonst auf jedem Chip ein anderer ist
+FEST = dict(prewarmed='on', display='gamemode', hud='apple', log='on', log_level='medium', frame_generation='off', anti_lag='off', hdr='off', texture_filter='game', frame_rate='30')
 FREI = 'version', 'controller'                  # das waehlt jeder selbst, und es steht im Ergebnis
 RESERVE_S = 2
 # Drei Wochen nach dem Speichern faengt das Spiel mit diesem Spielstand woanders an. Kennt winmac.exe den Schalter fuer die Uhr, beginnt der Tag im Spiel immer
@@ -162,7 +163,7 @@ class Ablauf:
         self.ab, self.da, self.stufe, self.vorn = 0, None, 0, []
 
     def zeile(self, z):
-        if z.startswith(b'GPUCLOCK '):
+        if z.startswith((b'GPUCLOCK ', protokoll.ZWISCHEN)):
             self.zaehler.zeile(z)
 
     def blick(self):
@@ -195,7 +196,7 @@ class Ablauf:
         alle = self.zaehler.schluss()
         b, da = bericht.strecke(alle), bericht.welt(alle)
         if b:
-            z = bericht.zaehlen(b)
+            z = bericht.zaehlen(b, gewartet=self.zaehler.fenster)
             return dict(fertig=True, sekunden=bericht.MESSEN_S, average_fps=z['average_fps'], median_fps=z['median_fps'], gpu_ms=z['gpu_ms'], limited_by=z['limited_by'],
                         vorn_pct=round(100*sum(self.vorn)/len(self.vorn)) if self.vorn else None)
         return dict(fertig=False, sekunden=0 if da is None else max(0, int((alle[-1][1]-alle[da][1])/1e9-bericht.WEG_S)))

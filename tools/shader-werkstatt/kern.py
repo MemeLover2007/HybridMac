@@ -40,16 +40,17 @@ NUR_FAHRT = re.compile(r'WINMAC_(OFFSCREEN\w*|PROBE_FINISH|KEYS|PAD_SCRIPT|HOST_
                        r'METAL_FRAME_\w+|METAL_FPS_OVERLAY|METALFX_FG\w*_EXPLICIT|METALFX_EXPOSURE|REDSTONE_\w+|RC_PTS|DXIL_PACK|FSR4\w*|FULLSCREEN|SAVE\w*|\w*SPLASH\w*|'
                        r'METALFX_FG_(DISPLAYS|SPACING|PACING|GUARD|MARKS|PRESERVE|MV_SCALE)|WIRE_MOTION|'      # wie die Bruecke Zwischenbilder macht und zeigt
                        r'SHADER_HINWEIS|M4_FLUG\w*|M4_NOTBREMSE|M4_RESID_WARTEN|M4_WEITER|M4_NEW_QUEUE\w*|M4_ERHOLUNG\w*|TON_\w+|NATIVE_MSL\w*|'
-                       r'PIPELINE_LOG|PREWARM|PREBUILD\w*|WARM_\w+|METAL_IR_ONLY|METAL_COMPILE_MAX|M4_IR_CACHE_CAP|'
+                       r'PIPELINE_LOG|PREWARM|PREBUILD\w*|WARM_\w+|METAL_IR_ONLY|METAL_IR_MAPPED|METAL_COMPILE_MAX|M4_IR_CACHE_CAP|'
                        r'FENCE_SLEEP|OWN_EVENTS|METAL_LAZY_STEP_MB|VIEWED_ROLL|DRAW_LEAN|STREAM_ROOM|'      # weniger Arbeit fuer den Prozessor
                        r'SLOT_BULK|SLOT_LATE|'         # wann und wie die Tabellen der Shader geschrieben werden, nicht was darin steht
-                       r'M4_MESH_PASSES|M4_ROW_WAIT|M4_COUNTS_CLEAR|M4_MARKS_AFTER_ERROR|M4_DUMP_DIR|'      # wo ein Durchgang endet, wartet eine Reihe, ist der Zaehlerspeicher leer, und Zeitmarken und Dateien nach einem Fehler
+                       r'M4_MESH_PASSES|M4_ROW_WAIT|M4_COUNTS_CLEAR|M4_ALTE_LUECKEN|M4_MARKS_AFTER_ERROR|M4_FEW_MARKS|M4_SLOW_PASSES|M4_DUMP_DIR|'      # wo ein Durchgang endet, wartet eine Reihe, ist der Zaehlerspeicher leer, worauf die eigenen Befehle der Bruecke warten, und Zeitmarken und Dateien nach einem Fehler
                        r'M4_MESH_OWN_COUNT|METAL_WHOLE_PRIMITIVES|METAL_ATOMIC_LAYERS|METAL_VIEW_KINDS|'      # wie viel ein Aufruf zeichnet, und wie Texturen angelegt, gezaehlt und gelesen werden
-                       r'ECL_BARRIER|IND_ZEROS|RT_TF_SKIP|RT_COPY_SAFE|RT_TOP_SOUND|ONE_PAD|NATIVE_PADS|INPUT_GUIDE|HYBRID_MENU|ANTI_LAG\w*|INPUT_FRESH|FIRST_PERSON\w*|PROMPTS\w*|METAL_ATOMIC_ROOM|HDR\w*|'
+                       r'ECL_BARRIER|IND_ZEROS|RT_TF_SKIP|RT_COPY_SAFE|RT_FENCE_SPLIT|RT_TOP_SOUND|ONE_PAD|NATIVE_PADS|INPUT_GUIDE|HYBRID_MENU|ANTI_LAG\w*|INPUT_FRESH|FIRST_PERSON\w*|PROMPTS\w*|METAL_ATOMIC_ROOM|HDR\w*|'
                        r'RENDER_AT|FRAME_HZ\w*|M4_PROF_LOG|M4_PROF_TABLE|CONSERVATIVE_RASTER|'      # innere Groesse, Bildrate, und was noch einmal gezeichnet wird
-                       r'M4_LODBIAS|SECOND_LODBIAS|ANISOTROPY|'         # wie scharf die Texturen sind: steht in den Samplern, bis zum M4 daneben, und in keinem Shader
+                       r'M4_LODBIAS|SECOND_LODBIAS|ANISOTROPY\w*|'         # wie scharf die Texturen sind: steht in den Samplern, bis zum M4 daneben, und in keinem Shader
                        r'M4_RT_ECKEN|M4_RT_NIE|'       # was von kaputten Ecken in die Raytracing-Strukturen kommt: eigene Programme der Bruecke, die hier nicht vorbereitet werden
                        r'M4_RAY_START|M4_TRIAL|M4_TRIAL_OUT|'       # was vor einem Programm mit Strahlen laeuft: ein winziges der Bruecke, auch das wird hier nicht vorbereitet
+                       r'METAL_FWD_PROGRESS|'       # was Metal vom Warten der Faeden erfaehrt: gehoert zur fertigen Pipeline, nicht zu ihrem Code (compute-tuning.sh)
                        r'WATER_FLOW|M4_WAKE|M4_HANDOFF_GATE|M4_TURNS|M4_OLD_QUEUE_TEST|'       # was der Prozessor vom Wasser liest, der Weckruf fuer die Karte, wann ein Bild und wann jeder Auftrag zu ihr geht; und wie es ist, wenn die alte Schlange nichts mehr tut
                        r'NO_DEPTH_WRITE|'             # der Tiefenzustand gehoert in Metal nicht zum Shader
                        r'METAL_ALIAS_OWN|'             # wo die kurzlebigen Puffer des Spiels liegen
@@ -64,9 +65,10 @@ WIE_FRUEHER = {'WINMAC_MOUSE_PAD': '0', 'WINMAC_METALFX_FG': '0', 'WINMAC_METALF
                'WINMAC_M4_VIS_ALIAS': '1', 'WINMAC_METAL_DIRECT_INDIRECT_COMPUTE': '1', 'WINMAC_METAL4_TBDR_OVERLAP': '1', 'WINMAC_M4_SHADOW_OVERLAP': '2'}
 # Ebenso wenig, wo und in welcher Folge die Karte die Raytracing-Strukturen baut und wie gross die Haufen fuer Puffer sind. Auf M3 und M4 stellten Fassungen bis
 # 2026-12-26-6 das nach zwei Aussetzern der Karte um, und "./Start.command trial" stellt den ersten oder einen der letzten zwei um: ob vor der Objektauswahl der Prozessor
-# oder die Karte wartet. Und einer misst nur (`hanglog on` und `speedlog on`). Hier nur, wo es den Schalter gibt: Ohne Raytracing fehlen die ersten vier, und so zaehlten sie auch
+# oder die Karte wartet. Einer misst nur (`hanglog on` und `speedlog on`), und einer sagt, wie viele Texturen im Speicher bleiben (ab 48 GB mehr). Hier nur, wo es den Schalter gibt:
+# Ohne Raytracing fehlen die ersten vier, und so zaehlten sie auch
 WIE_SONST = {'WINMAC_M4_RT_QUEUE2': '1', 'WINMAC_M4_RT_NEBEN': '1', 'WINMAC_M4_RT_TOPS': '1', 'WINMAC_M4_RT_KETTE': '59', 'WINMAC_METAL_BUF_HEAP_MB': '32',
-             'WINMAC_M4_PASS_PROFILE': '0', 'WINMAC_DRAIN_BEFORE': '4fb41636:cut', 'WINMAC_M4_K_DRAIN_EVENT': '0'}
+             'WINMAC_M4_PASS_PROFILE': '0', 'WINMAC_DRAIN_BEFORE': '4fb41636:cut', 'WINMAC_M4_K_DRAIN_EVENT': '0', 'WINMAC_KEPT_MIPS_AUTO_MB': '1024'}
 
 HAAR = 'WINMAC_HAIR_ATOMIC64'            # Haar, Blaetter und Zaeune mit dem Befehl der Grafikkarte
 HAAR_REIHE = 'WINMAC_HAIR_ORDER'         # und ohne ihn, auf M1 und M2, der Reihe nach statt mit Schloessern

@@ -81,14 +81,19 @@ An exe's code reaches its static TLS as slot 0; mapped as a DLL it gets
 another slot, so the loader redirects those loads (`winmac-loader::tls`).
 `winmac run --execute` installs a crash reporter that names faults as
 `module+rva` and unwinds the faulting thread's stack
-(`winmac-loader::crash`). Threads that fault together report one after
+(`winmac-loader::crash`). In one of Wine's own libraries the nearest name
+ahead of the place that the library gives out stands behind it, in
+brackets (`winmac-loader::names`); the title's own libraries keep theirs
+to themselves. Threads that fault together report one after
 the other. Behind the frames each report says which thread it was, whether
 a breakpoint has the shape of a pool without a free element or an `ud2` is
 a function that is nothing but a trap, and for every
 address in the registers where it lies, what happened to that memory
 lately (released, loaded over) and whether the GPU can reach it; then what
 memory the host refused, and how loading, streamed memory and pictures
-stood (`winmac-loader::details`). It names addresses, sizes, times and
+stood (`winmac-loader::details`). The report on the end of the process has
+a line for every other thread, too, or for all that stood at the same
+places: a fault is often the work of two (`winmac-loader::stacks`). It names addresses, sizes, times and
 states, never what is in the title's memory.
 
 `winmac census` shows this classification without running anything (it

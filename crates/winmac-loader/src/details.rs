@@ -114,12 +114,16 @@ pub(crate) fn title_code(at: usize, n: usize) -> Option<&'static [u8]> {
     })
 }
 
-/// Whether the `n` bytes at `at` can be read.
+/// Whether the `n` bytes at `at` can be read. They may lie in several regions one behind the other.
 pub(crate) fn readable(at: usize, n: usize) -> bool {
-    query(at).is_some_and(|info| {
-        let open = info.State == MEM_COMMIT && info.Protect & (PAGE_GUARD | PAGE_NOACCESS | PAGE_EXECUTE) == 0;
-        open && info.BaseAddress as usize + info.RegionSize - at >= n
-    })
+    let Some(end) = at.checked_add(n) else { return false };
+    let mut next = at;
+    while next < end {
+        let open = |info: &MEMORY_BASIC_INFORMATION| info.State == MEM_COMMIT && info.Protect & (PAGE_GUARD | PAGE_NOACCESS | PAGE_EXECUTE) == 0;
+        let Some(info) = query(next).filter(open) else { return false };
+        next = info.BaseAddress as usize + info.RegionSize;
+    }
+    true
 }
 
 /// Whether `at` is in a module's image: its code, its constants, or data it has from the start.

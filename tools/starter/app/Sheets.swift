@@ -57,6 +57,7 @@ struct LogSheet: View {
     @Environment(Starter.self) private var starter
     @Held private var log: SessionLog
     @Held private var note: String
+    @Held private var place: String             // where in the game it was
     @Held private var inside: Bool
     @Held private var sharing: Bool
     @Held private var working = false
@@ -69,8 +70,10 @@ struct LogSheet: View {
     /// `inside`, `sharing`: what is unfolded from the beginning, for pictures of the sheet (pruefen/Picture.swift).
     init(log: SessionLog, room: CGFloat = .infinity, inside: Bool = false, sharing: Bool = false) {
         self.room = room
+        let (place, note) = Self.apart(log)
         _log = State(initialValue: log)
-        _note = State(initialValue: log.note)
+        _note = State(initialValue: note)
+        _place = State(initialValue: place)
         _inside = State(initialValue: inside)
         _sharing = State(initialValue: sharing)
     }
@@ -78,7 +81,7 @@ struct LogSheet: View {
     var body: some View {
         Group { if log.benchmark.builtin.isEmpty { asSheet } else { asPage } }
             .task { await starter.findOutAboutUploads() }
-            .task(id: note) {       // written into the file shortly after the last key, so that every way out has it
+            .task(id: whole) {      // written into the file shortly after the last key, so that every way out has it
                 try? await Task.sleep(for: .milliseconds(700))
                 if !Task.isCancelled { await saveNote() }
             }
@@ -106,7 +109,14 @@ struct LogSheet: View {
             if let trouble = starter.trouble { WentWrong(trouble) }
             if let notice = starter.notice { WentWrong(notice) }        // something here did not work. The window itself may only say so once this sheet is gone
             Text(log.line).fontWeight(.bold).monospacedDigit().padding(.top, -2.pt)
-            field(above: Look.Field.roomy)
+            VStack(alignment: .leading, spacing: Look.Sheet.between) {
+                HStack {
+                    Text("Where was it?").lettering(.label).accessibilityHidden(true)
+                    Spacer()
+                    Segments(title: "Where was it?", values: Self.places.map { Status.Value($0, $0) }, selected: place) { place = place == $0 ? "" : $0 }.fixedSize()
+                }
+                field(above: Look.Field.roomy)
+            }
             VStack(alignment: .leading, spacing: Look.Sheet.between) {
                 Flow { ways }.disabled(working)
                 Caption(about)
@@ -148,6 +158,16 @@ struct LogSheet: View {
 
     private func field(above: CGFloat) -> some View { Entry(title: "What happened? (optional)", text: $note, lines: 2...5, above: above) }
 
+    /// Where in the game something happened no log knows, because nobody looks into the game. It is the first word of the note in the log: "Driving: it froze"
+    static let places = ["Driving", "On foot", "Cutscene", "Loading", "Menu"]
+    private var whole: String { place.isEmpty ? note : note.isEmpty ? place : place + ": " + note }
+
+    /// A benchmark is always at the same place, so its page does not ask
+    static func apart(_ log: SessionLog) -> (place: String, note: String) {
+        guard log.benchmark.builtin.isEmpty, let place = places.first(where: { log.note == $0 || log.note.hasPrefix($0 + ": ") }) else { return ("", log.note) }
+        return (place, String(log.note.dropFirst(place.count + 2)))
+    }
+
     private static let replaced = "Names, addresses, serial numbers and the files of your game are already replaced."
     private var about: String {
         "“Share log…” opens a message in your browser, filled in, and shows the file in Finder: drag it into the message. Only you can send it, with your GitHub "
@@ -169,21 +189,22 @@ struct LogSheet: View {
         Task {
             working = true
             defer { working = false }
-            guard let message = await starter.share(note, on: log) else { return }
-            (log, note) = (message.log, message.log.note)
+            guard let message = await starter.share(whole, on: log) else { return }
+            log = message.log
+            (place, note) = Self.apart(log)
             NSWorkspace.shared.activateFileViewerSelecting([log.url])
             NSWorkspace.shared.open(message.issue)
         }
     }
 
-    private func done() { Task { if await saveNote() || refused == note { starter.openLog = nil } else { refused = note } } }
+    private func done() { Task { if await saveNote() || refused == whole { starter.openLog = nil } else { refused = whole } } }
 
     @discardableResult
     private func saveNote() async -> Bool {
-        guard note != log.note else { return true }
+        guard whole != log.note else { return true }
         working = true
         defer { working = false }
-        guard let new = await starter.note(note, on: log) else { return false }
+        guard let new = await starter.note(whole, on: log) else { return false }
         log = new
         return true
     }

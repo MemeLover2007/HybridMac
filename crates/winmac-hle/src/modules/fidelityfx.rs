@@ -188,8 +188,9 @@ pub(crate) fn serving() -> bool {
 }
 
 /// True only if the HLE registered the native temporal provider and the
-/// startup settings selected that mode. A PC provider and spatial filters
-/// must not change the Series X render path.
+/// launcher selected that mode. A PC provider and spatial filters must not
+/// change the Series X render path, and what was chosen in the menu over the
+/// game (F10) must not either: it is kept for the next start.
 pub fn metal_temporal_selected() -> bool {
     spatial::temporal_selected()
 }

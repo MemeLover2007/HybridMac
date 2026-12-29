@@ -16,6 +16,7 @@ import sys
 import zipfile
 
 FORMAT = 1
+WELT = 7            # so viele Auftraege hat ein Bild der Spielwelt mindestens, ein Menue hat hoechstens sechs (tools/starter/kern/wache.py)
 
 
 def zahl(x):
@@ -57,16 +58,16 @@ class Log:
         return min((int(g)//n for g, n in ((str(w['frame_rate']), 1), (str(beide), 2)) if g.isdigit()), default=None)
 
     def spiel(self):
-        """Nur die Sekunden, in denen wirklich gespielt wurde: ab der ersten nach dem Laden bis zur letzten mit Bildern."""
-        t0 = (zahl(self.sek[-1]['t_s'])-(self.s['performance'].get('seconds') or 0)) if self.sek else 0
-        return [z for z in self.sek if zahl(z['t_s']) >= t0 and zahl(z['fps'])]
+        """Nur die Sekunden, in denen wirklich gespielt wurde: ab der ersten nach dem Laden bis zur letzten mit Bildern, ohne die mit einem Menue."""
+        p = self.s['performance']
+        t0 = zahl(self.sek[-1]['t_s'])-(p.get('seconds') or 0)-(p.get('menu_seconds') or 0) if self.sek else 0
+        menue = {int(zahl(b['t_s'])) for b in self.bilder if (zahl(b.get('buffers')) or 0) < WELT}
+        return [z for z in self.sek if zahl(z['t_s']) >= t0 and zahl(z['fps']) and int(zahl(z['t_s'])) not in menue]
 
     def verlauf(self, feld):
-        """(Mittel im ersten Fuenftel, Mittel im letzten Fuenftel) oder None bei zu kurzer Fahrt. Menues bleiben immer bei 30: Mit einer hoeheren Grenze saehe eine
-        Pause am Ende sonst aus, als wuerde das Spiel langsamer. Man erkennt sie daran, dass die Karte dabei fast nichts tut. Auch die erste gute Minute in der Welt
-        laeuft noch mit 30 (frame.rs, pace) und zaehlt dann nicht."""
-        menue = lambda z: self.ziel() != 30 and zahl(z['fps']) < 31 and (zahl(z.get('gpu_busy_pct')) or 0) < 25
-        w = [x for x in (zahl(z.get(feld)) for z in self.spiel()[70*(self.ziel() != 30):] if not menue(z)) if x is not None]
+        """(Mittel im ersten Fuenftel, Mittel im letzten Fuenftel) oder None bei zu kurzer Fahrt. Mit einer hoeheren Grenze laeuft die erste gute Minute in der Welt noch
+        mit 30 (frame.rs, pace) und zaehlt dann nicht."""
+        w = [x for x in (zahl(z.get(feld)) for z in self.spiel()[70*(self.ziel() != 30):]) if x is not None]
         n = len(w)//5
         return (st.mean(w[:n]), st.mean(w[-n:])) if n >= 30 else None
 
@@ -107,8 +108,8 @@ class Log:
 
     def kurz(self):
         s, p, st_, k = self.s, self.s['performance'], self.s['stutters'], self.s['memory']
-        minuten = (p.get('seconds') or 0)/60
-        je_minute = lambda n: round(n/minuten, 1) if n is not None and minuten else None
+        minuten, alle = (p.get('seconds') or 0)/60, ((p.get('seconds') or 0)+(p.get('menu_seconds') or 0))/60
+        je_minute = lambda n: round(n/alle, 1) if n is not None and alle else None          # Ruckler und Ton zaehlen auch in Menues
         takt = {n: st.mean(w) for n in ('gpu_mhz', 'game_cpu_mhz') for w in [[x for z in self.spiel() for x in [zahl(z.get(n))] if x]] if w}
         return dict(fps=p.get('average_fps'), generated_fps=p.get('generated_fps'), slowest_1pct=p.get('slowest_1pct_fps'), p99_ms=p.get('p99_ms'), minutes=round(minuten, 1),
                     limited_by=p.get('limited_by', ''), frame_limit=self.ziel(), gpu_busy_pct=p.get('gpu_busy_pct'),
@@ -128,7 +129,7 @@ ZEILEN = (('fps', 'Average FPS', '%.1f'), ('generated_fps', 'Generated on top, n
           ('gpu_busy_pct', 'Graphics chip busy (%)', '%.0f'), ('stutters_per_minute', 'Stutters over 50 ms per minute', '%.1f'),
           ('missing_audio_per_minute', 'Missing sound blocks per minute', '%.1f'), ('memory_GB', 'Memory of the game (GB)', '%.1f'), ('graphics_GB', 'Memory of the graphics (GB)', '%.1f'),
           ('swap_GB', 'Swap (GB)', '%.1f'), ('short_of_memory_pct', 'Time short of memory (%)', '%d'), ('gpu_mhz', 'Graphics clock (MHz)', '%d'),
-          ('cpu_mhz', 'CPU clock of the game (MHz)', '%d'), ('minutes', 'Minutes played', '%.1f'))
+          ('cpu_mhz', 'CPU clock of the game (MHz)', '%d'), ('minutes', 'Minutes in the game world', '%.1f'))
 
 
 def einzeln(log):
@@ -140,7 +141,7 @@ def einzeln(log):
         was = k['limited_by'].replace('the ', '')
         z.append('Runs at the %s.' % was if 'limit' in was else 'Limited by the %s.' % was if was else '')
     else:
-        z.append('The game did not run long enough after loading for numbers.')
+        z.append('The game did not run long enough in its world for numbers.')
     if k['frame_limit'] != 30:
         z.append('Frame limit: %d FPS, set in the starter; the game itself asks for 30.' % k['frame_limit'] if k['frame_limit'] else 'No frame limit.')
     z += ['  %-32s %s' % (name, form % k[feld]) for feld, name, form in ZEILEN if k[feld] is not None]

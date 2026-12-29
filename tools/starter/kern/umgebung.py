@@ -21,7 +21,8 @@ SCHUTZ = {'WINMAC_M4_RESID_WARTEN': '5', 'WINMAC_M4_FLUG': '1', 'WINMAC_M4_NOTBR
 # Arbeitet die Karte nach einem Fehler weiter, geht auch das Spiel weiter: Die Bruecke urteilt (WEITER, bis zu so viele in einer Minute), und winmac.exe
 # raeumt hinter dem verlorenen Auftrag auf (ERHOLUNG, metal/recovery.rs). Das eine ohne das andere gibt es hier nicht.
 # Folgen zwei Fehler dicht aufeinander, fuehrt macOS manchmal gar nichts mehr aus der Hauptschlange aus. So endeten Sitzungen auf M1 Max, M4 Pro, M4 Max und M6. Dann nimmt die Bruecke eine neue
-# (NEW_QUEUE, hoechstens so oft je Sitzung). Hinter einem echten Fehler hat das noch niemand gesehen, nur mit gespielten. 10 Fehler in einer Minute statt 5: Ein M4 Pro hatte 11 in 3,3 Minuten,
+# (NEW_QUEUE, hoechstens so oft je Sitzung). Ebenso fuer die zweite Schlange, die die Strahlenstrukturen baut: Auf einem M4 begann sie nach einem Fehler nichts mehr (ray-queue.h).
+# Hinter einem echten Fehler hat das noch niemand gesehen, nur mit gespielten. 10 Fehler in einer Minute statt 5: Ein M4 Pro hatte 11 in 3,3 Minuten,
 # spielte dazwischen weiter und wurde nur wegen der 5 beendet
 WEITER = {'WINMAC_M4_WEITER': '10', 'WINMAC_M4_NEW_QUEUE': '20', 'WINMAC_M4_ERHOLUNG': '1'}
 # Von sich aus nur echte Bilder. Das Original haette Zwischenbilder an, bei ihm bleiben sie immer aus (original.py)
@@ -39,7 +40,7 @@ MITTEL = {'WINMAC_METAL_HITCH_MS': '50', 'WINMAC_M4_SLOW_CB_MS': '100', 'WINMAC_
           'WINMAC_SOUND_PICTURE': '1', 'WINMAC_TON_ZAEHLER': '5'}         # laufen Ton und Bild nach einer Pause auseinander? Und so oft (s) sagt der Tontreiber, was er bekam und abgab
 # WINMAC_METAL_GPU_TIMES und WINMAC_M4_PASS_PROFILE gehoeren in keine Stufe: das eine umgeht Metal 4, das andere stoert die Messung (nur mit `hanglog on` und `speedlog on`).
 # FRAME_LEVELS schaltet ein vom Bildwechsel entkoppeltes Zeigen still ab (metal-bridge.sh), darum nur in High.
-STUFEN = {'off': STILL, 'low': dict(STILL, WINMAC_METAL_MEMLOG='1'), 'medium': MITTEL, 'high': dict(MITTEL, WINMAC_METAL_FRAME_LEVELS='1')}
+STUFEN = {'off': dict(STILL, WINMAC_M4_SLOW_PASSES='0'), 'low': dict(STILL, WINMAC_METAL_MEMLOG='1'), 'medium': MITTEL, 'high': dict(MITTEL, WINMAC_METAL_FRAME_LEVELS='1')}
 ANZEIGE = {'apple': ('1', '0'), 'bridge': ('0', '1'), 'off': ('0', '0')}      # MTL_HUD_ENABLED liest macOS selbst
 SDL_AUS = {'SDL_JOYSTICK_HIDAPI': '0', 'SDL_JOYSTICK_IOKIT': '0', 'SDL_JOYSTICK_MFI': '0'}
 # "dualsense" heisst im Fenster "Controller": der direkte Weg, seit WINMAC_NATIVE_PADS fuer jeden Controller, den macOS kennt. "xbox" geht ueber Wine
@@ -76,8 +77,9 @@ def schattenliste(lage):
 
 def bild(wahl):
     """Schalter fuer Konsole, Ausgabe und innere Groesse. Die Regeln stehen in hooks.rs, render_mode(). Nur ein Paar, das es frueher nicht gab, nennt seine
-    Groesse selbst (WINMAC_RENDER_AT). "quality" steht dabei, damit es nicht unter zwei Drittel faellt, falls das Programm sie doch nicht nimmt."""
-    e, neu = dict(WINMAC_OUTPUT='%dx%d' % o.AUSGABE[wahl['output']]), o.neue_groesse(wahl)
+    Groesse selbst (WINMAC_RENDER_AT). "quality" steht dabei, damit es nicht unter zwei Drittel faellt, falls das Programm sie doch nicht nimmt.
+    Fuer das Spiel ist die Ausgabe die, auf die der Skalierer rechnet."""
+    e, neu = dict(WINMAC_OUTPUT='%dx%d' % o.AUSGABE[o.skaliert_auf(wahl)]), o.neue_groesse(wahl)
     if wahl['console'] == 's':
         # Series S skaliert selbst: "quality" laesst die Groesse des Spiels (zwei Drittel), "balanced" waere kleiner als 1280x720
         e.update(WINMAC_SERIES_X_TEMPORAL='0', WINMAC_TEST_SERIES_X_1440='0', WINMAC_UPSCALER_MODE='quality',
@@ -92,7 +94,7 @@ def bild(wahl):
 
 def zwischenbilder(wahl, lage):
     """Die Schalter von MetalFX stehen immer da, dazu, dass sie so gewollt sind (_EXPLICIT): Dann gilt die Wahl im Fenster vor einer alten Zeile in settings.ini (settings.rs,
-    launch_pick; nach dem zweiten fragt nur noch ein winmac.exe von frueher). F10 im Spiel geht trotzdem, bis zum naechsten Start. Dafuer nennt der Starter auch den Ordner von
+    launch_pick; nach dem zweiten fragt nur noch ein winmac.exe von frueher). F10 im Spiel geht trotzdem, und danach steht die Wahl von dort im Fenster (f10.py). Dafuer nennt der Starter auch den Ordner von
     Redstone immer, wenn es ihn gibt. Zu waehlen ist nur das Verfahren. Was es sauberer macht, ist in der Bruecke immer an."""
     art = wahl['frame_generation']
     e = dict(WINMAC_METALFX_FG=str(int(art == 'on')), WINMAC_METALFX_FG_CLEAN='1')
@@ -126,11 +128,15 @@ def gerechnet(e, konsole):
 
 def speicher(e, gb):
     """Wie viel Speicher die Grafikkarte halten darf, bevor sie leere Bloecke zurueckgibt. 24 GB: 12, so liefen unsere
-    Fahrten. Sonst die Regel des Originals: 45 % bis 32 GB, darueber keine Grenze (play-main-mac.sh)."""
+    Fahrten. Sonst die Regel des Originals: 45 % bis 32 GB, darueber keine Grenze (play-main-mac.sh).
+    Und ab 48 GB, wie viele Texturen es behaelt, die gerade niemand zeigt (mips.rs): 1,5 statt 1 GB. Auf einem M3 Max mit 64 GB kamen in 25 Minuten 138.000 weggeworfene wieder,
+    und 56.000 davon haette dieser Platz noch gehabt (gezaehlt in seinem Protokoll). Wird es auf der Karte eng, gibt winmac.exe ihn her, wie bisher."""
     if not gb or gb == 24:
         return
     if gb > 32:
         e.pop('WINMAC_METAL_BUDGET_GB', None)
+        if gb >= 48:
+            e['WINMAC_KEPT_MIPS_AUTO_MB'] = '1536'
         return
     e['WINMAC_METAL_BUDGET_GB'] = '%.1f' % (gb*.45)
     if gb < 20:
@@ -365,8 +371,14 @@ WARTEN = ABGEBEN.partition(':')[0]
 # RT_ECKEN       Dreiecke mit unmoeglichen Ecken kommen nicht in die Raytracing-Strukturen. An so etwas koennte das Suchen eines Strahls haengen. Auf dem M5 Pro kam in zwei Minuten keins vor
 # RT_NIE         Und eine Struktur, die nie gebaut wurde, wird ganz gebaut statt aufgefrischt: In ihrem Speicher liegt sonst, was vorher dort war. Beide kosten nichts, was man messen kann
 # RAY_START      Strahlen sind nie die erste Arbeit eines Abschnitts und folgen nie gleich auf eine Schranke, die die Zwischenspeicher leert: Dort laeuft vorher ein winziges Programm von uns,
-#                und dahinter wartet eine gewoehnliche Schranke. Diese zwei Stellen sind der Verdacht aus den Laeufen jenes M4 Pro, und welche davon es war, weiss noch niemand. Es kommt nur Warten dazu.
-#                M1 und M2 verfolgen bei uns keine Strahlen
+#                und dahinter wartet eine gewoehnliche Schranke. So war es mit 5, und auf einem anderen M4 Pro stand die Karte damit in 116 Minuten noch 99-mal still. Bei 16 davon laesst sich
+#                sagen, wo. Sie kosteten 18 Auftraege, und alle 18 haben eines gemeinsam: Der Abschnitt fing mit etwas anderem an und verfolgte erst spaeter Strahlen. In keinem, der mit Strahlen
+#                anfaengt, blieb sie stehen, obwohl rund jedes vierte Programm mit Strahlen in so einem laeuft. Das ist ein Hinweis, kein Beweis: 15 der 18 lagen im selben Abschnitt, dem fuer den
+#                Schatten auf Haaren. 6 trennt solche Abschnitte vor den ersten Strahlen. Es kommt nur Warten dazu, und ob es reicht, kann erst ein M3 oder M4 zeigen. M1 und M2 verfolgen bei uns keine Strahlen
+# FWD_PROGRESS   2: Metal erfaehrt, dass die Faeden der Rechenprogramme oft aufeinander warten, sodass jede Gruppe an die Reihe kommen muss (compute-tuning.h, ab macOS 27). Von selbst waehlte es auf einem
+#                M5 Pro fuer alle, die wir fragten, "selten". Programme der Konsole fuer Gruppen von 64 Faeden laufen hier als zwei Haelften zu 32, die sich ueber Schranken treffen, und eines mit
+#                vielen solchen Stellen steht in dem Abschnitt, in dem jener M4 Pro 15 Auftraege verlor. Das urspruengliche Projekt setzt es fuer jeden Chip. Bewiesen ist auch das nicht, und was es kostet,
+#                hat noch niemand gemessen. Die fertigen Shader passen mit jedem Wert
 # DRAIN_BEFORE   Dort wartet der Prozessor. Auch das ist ein Verdacht: Im urspruenglichen Projekt war es in den laengsten Sitzungen ohne Aussetzer an, von denen jemand mit einem M3 oder M4
 #                berichtete. Es laesst nichts weg und kostet auf einem M5 Pro rund 1 ms je Bild
 # TBDR_OVERLAP   1: Die Ecken eines Durchgangs warten nur auf das Rechnen davor, erst seine Pixel auf den Durchgang davor. 0: Alles wartet auf alles, so auf M1 bis M4. In einer anderen
@@ -386,6 +398,8 @@ WARTEN = ABGEBEN.partition(':')[0]
 #                rechnet. 57 von 59 Aussetzern auf M3 und M4 lagen in dem Auftrag mit den Strahlen oder direkt dahinter. Ein kleines Programm eines anderen Projekts bringt einen M4 Max auf dieselbe
 #                Weise zum Stehen, und von allem, was sie dort versuchten, half nur das Abwarten beinahe. Ob es hier hilft, ist nicht bewiesen. Es kostet rund 0,5 ms je Bild (gemessen mit eigenen
 #                Auftraegen auf einem M5 Pro), mit 1, also vor jedem Auftrag, 1,3 bis 1,5. Es braucht HANDOFF_GATE=2
+# ANISOTROPY     Mit wie vielen Proben mindestens gelesen wird, was man schraeg sieht, vor allem die Strasse voraus: Das bleibt weiter hinten scharf (gemessen an einem Testmuster, nicht im
+#                Spiel). Kein Shader aendert sich. Was es an Zeit kostet, hat noch niemand gemessen, darum bekommen aeltere Chips weniger. Im Fenster ist es "Texture filter"
 KARTE = {
     #                                        M1, M2   M3, M4   M5, M6
     'WINMAC_METAL_DIRECT_INDIRECT_COMPUTE': ('1',     '1',     '1'),
@@ -393,14 +407,16 @@ KARTE = {
     'WINMAC_METAL_ALIAS_OWN':               ('1',     '1',     None),
     'WINMAC_M4_RT_ECKEN':                   ('1',     '1',     None),
     'WINMAC_M4_RT_NIE':                     ('1',     '1',     None),
-    'WINMAC_M4_RAY_START':                  (None,    '5',     None),
+    'WINMAC_M4_RAY_START':                  (None,    '6',     None),
+    'WINMAC_METAL_FWD_PROGRESS':            (None,    '2',     None),
     'WINMAC_DRAIN_BEFORE':                  (ABGEBEN, WARTEN,  ABGEBEN),
     'WINMAC_METAL4_TBDR_OVERLAP':           ('0',     '0',     '1'),
     'WINMAC_M4_SHADOW_OVERLAP':             ('2',     '2',     '2'),
     'WINMAC_HAIR_ATOMIC64':                 (None,    '1',     '1'),
     'WINMAC_HAIR_ORDER':                    ('1',     None,    None),
     'WINMAC_M4_HANDOFF_GATE':               ('2',     '2',     '2'),
-    'WINMAC_M4_TURNS':                      (None,    '2',     None)}
+    'WINMAC_M4_TURNS':                      (None,    '2',     None),
+    'WINMAC_ANISOTROPY':                    ('4',     '8',     '16')}
 
 
 def karte(familie):
@@ -423,24 +439,25 @@ SCHRITTE = 'WINMAC_SHADER_STEPS_OFF'
 # Womit die Karte in 2026-12-26-6 lief: alles, was seitdem fuer sie dazukam und einen Schalter hat, so wie es damals war ('as-before'). Kommt wieder etwas dazu, das von selbst an ist, gehoert
 # es auch hierher, sonst sagt der Versuch nichts mehr. test_wie_am_26_dezember vergleicht die ganze Umgebung mit der von damals
 DAVOR = {'WINMAC_M4_VIS_ALIAS': '2', 'WINMAC_DRAIN_BEFORE': ABGEBEN, 'WINMAC_METAL_DIRECT_INDIRECT_COMPUTE': '1', 'WINMAC_METAL4_TBDR_OVERLAP': '1', 'WINMAC_M4_SHADOW_OVERLAP': '2',
-         SCHRITTE: 'fest,grenze,halb,licht,maske,netz,raute,spur', 'WINMAC_FSR4_WAYS': '',
-         **dict.fromkeys(('WINMAC_METAL_ATOMIC_ROOM', 'WINMAC_HAIR_ATOMIC64', 'WINMAC_M4_HANDOFF_GATE', 'WINMAC_M4_WAKE', 'WINMAC_M4_ROW_WAIT', 'WINMAC_M4_COUNTS_CLEAR',
-                          'WINMAC_M4_MARKS_AFTER_ERROR', 'WINMAC_SLOT_BULK', 'WINMAC_SLOT_LATE', 'WINMAC_CONSERVATIVE_RASTER', 'WINMAC_CLOUD_MOTION', 'WINMAC_WATER_FLOW',
+         SCHRITTE: 'fest,grenze,halb,licht,maske,netz,raute,spur', 'WINMAC_FSR4_WAYS': '', 'WINMAC_KEPT_MIPS_AUTO_MB': '1024',
+         **dict.fromkeys(('WINMAC_METAL_ATOMIC_ROOM', 'WINMAC_HAIR_ATOMIC64', 'WINMAC_M4_HANDOFF_GATE', 'WINMAC_M4_WAKE', 'WINMAC_M4_ROW_WAIT', 'WINMAC_M4_COUNTS_CLEAR', 'WINMAC_M4_ALTE_LUECKEN', 'WINMAC_RT_FENCE_SPLIT',
+                          'WINMAC_M4_MARKS_AFTER_ERROR', 'WINMAC_M4_SLOW_PASSES', 'WINMAC_SLOT_BULK', 'WINMAC_SLOT_LATE', 'WINMAC_CONSERVATIVE_RASTER', 'WINMAC_CLOUD_MOTION', 'WINMAC_WATER_FLOW',
                           'WINMAC_METALFX_FG_DISPLAYS', 'WINMAC_METALFX_FG_MARKS', 'WINMAC_METALFX_FG_PACING',
-                          'WINMAC_M4_MESH_OWN_COUNT', 'WINMAC_METAL_WHOLE_PRIMITIVES', 'WINMAC_METAL_ATOMIC_LAYERS', 'WINMAC_M4_LODBIAS', 'WINMAC_SECOND_LODBIAS',
-                          'WINMAC_METAL_ALIAS_OWN', 'WINMAC_M4_RT_ECKEN', 'WINMAC_M4_RT_NIE', 'WINMAC_M4_RAY_START', 'WINMAC_M4_TURNS', 'WINMAC_HAIR_ORDER'), '0')}
+                          'WINMAC_M4_MESH_OWN_COUNT', 'WINMAC_METAL_WHOLE_PRIMITIVES', 'WINMAC_METAL_ATOMIC_LAYERS', 'WINMAC_M4_LODBIAS', 'WINMAC_SECOND_LODBIAS', 'WINMAC_ANISOTROPY',
+                          'WINMAC_METAL_ALIAS_OWN', 'WINMAC_M4_RT_ECKEN', 'WINMAC_M4_RT_NIE', 'WINMAC_M4_RAY_START', 'WINMAC_METAL_FWD_PROGRESS', 'WINMAC_M4_TURNS', 'WINMAC_HAIR_ORDER'), '0')}
 VERSUCHE = {
-    'compare': ({'WINMAC_M4_TRIAL': '30:asis,noturns,calm+turns', 'WINMAC_M4_TRIAL_OUT': '0'},
+    'compare': ({'WINMAC_M4_TRIAL': '30:asis,start5,calm+turns', 'WINMAC_M4_TRIAL_OUT': '0'},
                 'every 30 seconds the game changes between three ways to trace rays: the usual one, one with less waiting and one with every extra wait we have for it. The session log counts the dropouts of '
                 'each. So the speed changes every 30 seconds, and a dropout can still end the game: save more often. If ray tracing goes off after a dropout, start the game again, the comparison has ended then. '
                 'About 25 minutes in the city help us most, then send us the log', None),
+    'whole-passes': ({'WINMAC_M4_RAY_START': '5'}, 'a pass that began with other work goes on when it comes to ray tracing, as in version 2026-12-28-6', None),
     'overlap': ({'WINMAC_M4_TURNS': '0'}, 'the graphics chip gets the work with ray tracing before it is done with what comes before it, as up to version 2026-12-28-4',
                 'nothing, it saves about 1 ms a frame'),
-    'wait': ({'WINMAC_DRAIN_BEFORE': WARTEN}, 'twice a frame the processor waits until the graphics chip has done everything it was given so far', 'about 1 ms a frame'),
-    'no-wait': ({'WINMAC_DRAIN_BEFORE': ABGEBEN}, 'the processor does not wait for the graphics chip twice a frame', 'nothing, it saves about 1 ms a frame'),
-    # Mit WINMAC_M4_HANDOFF_GATE=2 haelt die Bruecke zurueck, was danach kommt, statt dass die Karte wartet. Die Kosten sind gerechnet: zwei Uebergaben mehr je Bild
+    'wait': ({'WINMAC_DRAIN_BEFORE': WARTEN}, 'several times a frame the processor waits until the graphics chip has done everything it was given so far', 'about 1 ms a frame'),
+    'no-wait': ({'WINMAC_DRAIN_BEFORE': ABGEBEN}, 'the processor does not wait for the graphics chip several times a frame', 'nothing, it saves about 1 ms a frame'),
+    # Mit WINMAC_M4_HANDOFF_GATE=2 haelt die Bruecke zurueck, was danach kommt, statt dass die Karte wartet. Die Kosten sind gerechnet: 0,16 ms je Uebergabe mehr
     'wait-gpu': ({'WINMAC_DRAIN_BEFORE': ABGEBEN, 'WINMAC_M4_K_DRAIN_EVENT': '1'},
-                 'twice a frame the graphics chip gets nothing new in its main queue until it has done what it had there, and the processor goes on', 'up to about 0.4 ms a frame'),
+                 'several times a frame the graphics chip gets nothing new in its main queue until it has done what it had there, and the processor goes on', 'about 0.2 ms each time'),
     'one-queue': ({'WINMAC_M4_RT_QUEUE2': '0'}, 'the ray tracing structures are built in the same queue as the rest of the frame, not in a second one', 'about 0.9 ms a frame'),
     'full-waits': ({'WINMAC_METAL4_TBDR_OVERLAP': '0'}, 'all of a pass waits for the ones ahead of it, not only its pixels', None),
     'part-waits': ({'WINMAC_METAL4_TBDR_OVERLAP': '1'}, 'many passes wait for the one ahead of them only with their pixels, as up to version 2026-12-28',
@@ -465,19 +482,20 @@ VERSUCHE = {
     'atomic64': ({'WINMAC_HAIR_ATOMIC64': '1'}, 'hair, leaves and fences are drawn with an instruction of the graphics chip instead of one layer after the other', None),
     'layers': ({'WINMAC_METAL_ATOMIC_LAYERS': '0'}, 'textures of many layers, for fog and light in the air, are made as before version 2026-12-28-3. Parts of the fog and of that light may be missing then',
                'nothing, an M5 does not need them'),
-    'soft': ({'WINMAC_SECOND_LODBIAS': '0'}, 'textures are softer than the game wants them, as up to version 2026-12-28-5', None)}
+    'soft': ({'WINMAC_SECOND_LODBIAS': '0', 'WINMAC_ANISOTROPY': '0'}, 'textures are softer than the game wants them, and the road blurs sooner in the distance, as up to version 2026-12-28-5', None)}
 # Wogegen ein Versuch ist, wenn nicht gegen Aussetzer
 GEGEN = {'layers': 'long black rectangles in the sky', 'soft': 'fine patterns that flicker'}
 # Manche sind nur fuer manche Chips, und die Fassung muss es koennen: Familien, fuer wen, und woran man es winmac.exe oder der Bruecke ansieht (hair_atomic.rs sagt, wem es das nicht gibt)
 NUR_FUER = {'compare': ((1009,), 'M3 and M4', lambda f: kennt(f.so, '[winmac-trial] table')),
+            'whole-passes': ((1009,), 'M3 and M4', None),
             'mesh-passes': ((1007, 1008), 'M1 and M2', lambda f: kennt(f.exe, 'WINMAC_M4_MESH_PASSES')),
             'atomic64': ((1008,), 'M2', lambda f: not kennt(f.exe, 'the GPU family is below Apple9')),
             'layers': ((1007, 1008, 1009), 'M1 to M4', None)}
 # Was Bruecke, Programm und Werkstatt von selbst tun, wenn einer der Schalter aus VERSUCHE nicht in der Umgebung steht
-VON_SELBST = {SCHRITTE: '', 'WINMAC_M4_MESH_PASSES': '0', 'WINMAC_HAIR_ATOMIC64': '0', 'WINMAC_M4_ROW_WAIT': '1', 'WINMAC_M4_COUNTS_CLEAR': '1', 'WINMAC_M4_MARKS_AFTER_ERROR': '10',
+VON_SELBST = {SCHRITTE: '', 'WINMAC_M4_MESH_PASSES': '0', 'WINMAC_HAIR_ATOMIC64': '0', 'WINMAC_M4_ROW_WAIT': '1', 'WINMAC_M4_COUNTS_CLEAR': '1', 'WINMAC_M4_ALTE_LUECKEN': '1', 'WINMAC_RT_FENCE_SPLIT': '1', 'WINMAC_M4_MARKS_AFTER_ERROR': '10', 'WINMAC_M4_SLOW_PASSES': '3',
               'WINMAC_METALFX_FG_DISPLAYS': '1', 'WINMAC_METALFX_FG_MARKS': '1', 'WINMAC_METALFX_FG_PACING': '1',
-              'WINMAC_M4_MESH_OWN_COUNT': '1', 'WINMAC_METAL_WHOLE_PRIMITIVES': '1', 'WINMAC_METAL_ATOMIC_LAYERS': '1', 'WINMAC_M4_LODBIAS': '0', 'WINMAC_SECOND_LODBIAS': '0',
-              'WINMAC_METAL_ALIAS_OWN': '0', 'WINMAC_M4_RT_NIE': '0', 'WINMAC_M4_RAY_START': '0', 'WINMAC_M4_TURNS': '0', 'WINMAC_HAIR_ORDER': '0'}
+              'WINMAC_M4_MESH_OWN_COUNT': '1', 'WINMAC_METAL_WHOLE_PRIMITIVES': '1', 'WINMAC_METAL_ATOMIC_LAYERS': '1', 'WINMAC_M4_LODBIAS': '0', 'WINMAC_SECOND_LODBIAS': '0', 'WINMAC_ANISOTROPY': '0',
+              'WINMAC_METAL_ALIAS_OWN': '0', 'WINMAC_M4_RT_NIE': '0', 'WINMAC_M4_RAY_START': '0', 'WINMAC_METAL_FWD_PROGRESS': '0', 'WINMAC_M4_TURNS': '0', 'WINMAC_HAIR_ORDER': '0'}
 # Und was es nur mit Raytracing gibt: Ohne stellt ein Versuch das nicht um
 NUR_MIT_STRAHLEN = {'WINMAC_M4_RT_ECKEN': '0', 'WINMAC_M4_TRIAL': '', 'WINMAC_M4_TRIAL_OUT': '3'}
 
@@ -671,6 +689,11 @@ def bauen(wahl, lage, lauf=None):
             e['WINMAC_METAL_BOUNDS'] = '0' if wahl['m5_shaders'] == 'on' else '1'
             e.setdefault('WINMAC_METAL_ATOMIC_ROOM', platz_dahinter(lage.geraet.get('ram_gib')))
     e = {n: w for n, w in {**e, **karte(familie(lage))}.items() if w is not None}
+    if e.get('WINMAC_M4_RAY_START') == '6':
+        e['WINMAC_M4_RAY_START'] = lage.einmal('strahlen_weg', lage.orte.hybrid.strahlen_weg)
+    if wahl['texture_filter'] != 'auto':    # sonst, was der Chip bekommt: mindestens so viele Proben. Eine Zahl gilt auch dort, wo das Spiel mehr will
+        e.pop('WINMAC_ANISOTROPY', None)
+        e.update({} if wahl['texture_filter'] == 'game' else dict(WINMAC_ANISOTROPY=wahl['texture_filter'], WINMAC_ANISOTROPY_EXACT='1'))
     orte_eintragen(e, wahl, lage, lauf, bruecke)
     e.update(zwischenbilder(wahl, lage))
     versuch = versuch_gewaehlt(lage.orte)       # nach allem, was ein Schalter sonst noch bekommt. Ohne Raytracing gibt es die zweite Schlange und seine Ecken nicht, und manches hat ein Mac ohnehin
@@ -682,12 +705,10 @@ def bauen(wahl, lage, lauf=None):
     e.update(hanglog(lage, lauf))
     e.update(speedlog(lage))
     pruefen(e, konsole, wahl['frame_generation'])
-    return e, dict(konsole=konsole, fassung=wahl['version'], engine=wahl['engine'], innen=gerechnet(e, konsole), ausgabe=o.AUSGABE[wahl['output']], ersatz=len(ersatz),
+    return e, dict(konsole=konsole, fassung=wahl['version'], engine=wahl['engine'], innen=gerechnet(e, konsole), ausgabe=o.AUSGABE[wahl['output']], skaliert=o.AUSGABE[o.skaliert_auf(wahl)], ersatz=len(ersatz),
                    eigene_shader='WINMAC_NATIVE_MSL' in bruecke, paket='WINMAC_DXIL_PACK' in e, titel='WINMAC_TITLE_PROFILE' in e,
                    korrekturen='WINMAC_CODE_FIXES' in e, jeder_controller='WINMAC_NATIVE_PADS' in e, versuch=versuch+('' if versuch_shader(versuch, lage.orte) else NOCH_NICHT) if anders else '', hanglog=mit_hanglog(e), speedlog=mit_speedlog(e),
                    fsr4_gemessen=messlauf.satz(lage.fsr4_gemessen()) if wahl['fsr4'] == 'on' else '')
-
-
 def pruefen(e, konsole, gewollt='off'):
     """Letzte Pruefung vor dem Start, unabhaengig davon, wie die Umgebung entstanden ist. `gewollt`: welche Zwischenbilder gewaehlt sind"""
     def muss(ok, was):
@@ -698,8 +719,8 @@ def pruefen(e, konsole, gewollt='off'):
     muss(e.get('WINMAC_METALFX_FG') == str(int(gewollt == 'on')) and e.get('WINMAC_METALFX_FG_EXPLICIT') == '1' and
          e.get('WINMAC_REDSTONE_FG', '0') == str(int(gewollt == 'redstone')), 'Generated frames are not switched the way you chose.')
     b, h = gerechnet(e, konsole)
-    muss(b >= o.KLEINSTES_BILD[0] and h >= o.KLEINSTES_BILD[1], 'The game would render below 1280 × 720 (%d × %d).' % (b, h))
     innen, takt = e.get('WINMAC_RENDER_AT'), e.get('WINMAC_FRAME_HZ')
+    muss(innen is not None or b >= o.KLEINSTES_BILD[0] and h >= o.KLEINSTES_BILD[1], 'The game would render below 1280 × 720 (%d × %d).' % (b, h))
     muss(innen is None or o.INNEN.get(innen) == (b, h), 'The game cannot render at %s for this output.' % innen)
     muss(takt in (None, '40', '60', 'max'), 'There is no such frame rate: %s.' % takt)
     muss(e.get('WINMAC_FRAME_HZ_SHOWN', 'max') in [w.id for w in o.NACH_ID['frame_rate_shown'].werte], 'There is no such limit with frame generation.')

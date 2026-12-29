@@ -78,13 +78,13 @@ def gefragt(orte):
 
 
 def m5_shaders(lage, wunsch):
-    """Einmal auf M3 und M4: Diese Option gibt es, wir empfehlen sie dort, und bisher lief damit nur ein M4 Max. Alles drei soll gelesen sein, darum die drei
+    """Einmal auf M3 und M4: Diese Option gibt es, wir empfehlen sie dort, und manche Sitzung damit endete mit einem Haenger. Alles drei soll gelesen sein, darum die drei
     Sekunden."""
     if wunsch['m5_shaders'] == 'on' or not o.gilt('m5_shaders', wunsch) or o.sperre('m5_shaders', 'on', wunsch, lage) or gefragt(lage.orte).exists():
         return None
     return dict(id='m5_shaders', title='HybridMac may run faster on your %s' % heisst(lage), advice=dict(level='yes', text='Recommended for your %s.' % heisst(lage)), wait=3,
                 text='M3/M4 Experimental Shader Speedup leaves out a safety check that costs your graphics chip time. We recommend it for M3 and M4. '
-                     'We know of only one Mac that ran it so far, an M4 Max, so please watch the picture.',
+                     'Players have run it for up to an hour at a time. Some of these sessions ended with a hang, as some do without it. So please watch the picture.',
                 points=['Play with the session log on Medium while you try it. "Turn it on" sets that too.',
                         'If the picture looks wrong, take a screenshot and share it together with the log.',
                         'If the graphics chip hangs so that you have to restart the Mac, the setting turns itself off.',

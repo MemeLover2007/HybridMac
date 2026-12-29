@@ -9,7 +9,9 @@
   update.py auto [on|off]       may the window look by itself? It may until you say off
   update.py install [--yes]     get them, build next to the old version, test, then switch
   update.py switch ID           use a version that is already built
-  update.py back                go back to the version before: the program, the files in this folder and the window. Needs no network
+  update.py back [ID]           go back to the version before: the program, the files in this folder and the window. Needs no network.
+                                With an ID from "versions" to that one. If it is not built here any more, it is built first, like an update
+  update.py versions            the last five versions you can go back to: the day, what was new in each, and what going back costs
   update.py original check      newest version of the original WinMac, and what is new in it
   update.py original install [TAG]   set it up next to this one, in a folder of its own
   update.py upstream-check [TAG]     for developers: would the original's changes merge into ours?
@@ -50,6 +52,7 @@ SPAETER_S = 24*3600                                     # so lange schweigt es n
 NUR = ('-c', 'protocol.allow=never', '-c', 'protocol.https.allow=always', '-c', 'protocol.ssh.allow=always')
 EIGENE_ADRESSE = re.compile(r'(?:https://github\.com/|git@github\.com:|ssh://git@github\.com/)[\w.-]+/[\w.-]+?(?:\.git)?/?')
 STABIL = re.compile(r'v(\d+)\.(\d+)\.(\d+)')
+UPDATE = re.compile(r'(\d{4}-\d\d-\d\d)(?:-(\d{1,3}))?')    # die id eines Updates in changes.json: der Tag, vom zweiten an einem Tag an mit seiner Nummer
 KENNUNG = re.compile(r'[0-9a-f]{7,40}(?:-[0-9a-f]{6})?')      # mit Anhang: aus einem Stand mit eigenen Aenderungen gebaut
 # Daraus rechnet der Uebersetzer den Schluessel des Shader-Speichers (crates/winmac-shader/build.rs, shader_cache.rs)
 SCHLUESSEL = re.compile(r'crates/winmac-shader/(?:src/.*|Cargo\.toml|build\.rs)|Cargo\.lock|rust-toolchain\.toml|crates/winmac-gpu/src/shader_cache\.rs')
@@ -61,6 +64,10 @@ VORHER = 'refs/hybridmac/before'                        # der Stand vor dem letz
 ABLAGE = 'aus/zurueck'                                   # hier liegt bereit, was beim Rueckweg an seinen Platz kommt. Im Projektordner, also auf derselben Platte
 TEIL = 'tools'                                          # was beim Oeffnen und beim Starten laeuft, liegt alles darin. Es kommt beim Rueckweg zuletzt, in einem Zug
 WEG = '.left'                                           # so endet der Ordner einer Fassung, von der jemand zurueckgegangen ist. Setup nimmt ihn beim Update wieder
+FRUEHERE = 5                                            # so viele fruehere Versionen bietet "Go back" an, und so viele bleiben nach einem Update gebaut hier
+BAUBAR_AB = '2026-12-27-001'                            # ein Setup von davor kennt nicht alles, was heute in nur-lokal liegt, und schriebe es beim Bauen um. Darum
+ZU_ALT = "Some older versions are not offered: their Setup does not know all of today's files."      # gibt es die davor nur, solange sie hier noch gebaut liegen
+UNLESBAR = (OSError, ValueError, LookupError, TypeError, AttributeError, RecursionError, sp.SubprocessError)      # changes.json fehlt, oder es steht etwas Unerwartetes darin
 HALB = 'The update is not finished yet. "Update" finishes it, and nothing has to be loaded again.'
 ALS_JSON = False
 
@@ -376,9 +383,14 @@ def dazugekommen(repo, commit):
     Neues. Dann bleiben dem Fenster die Titel der Commits."""
     try:
         hier = {x['id'] for x in aenderungen((repo/NEUES).read_text(encoding='utf-8'))}
-        return [x for x in aenderungen(git('cat-file', 'blob', '%s:%s' % (commit, NEUES), ort=repo, GIT_NO_LAZY_FETCH='1')) if x['id'] not in hier]
-    except (OSError, ValueError, LookupError, TypeError, AttributeError, RecursionError, sp.SubprocessError):
+        return [x for x in liste_von(repo, commit) if x['id'] not in hier]
+    except UNLESBAR:
         return []
+
+
+def liste_von(repo, commit):
+    """Die Updates aus changes.json, wie sie in diesem Commit steht"""
+    return aenderungen(git('cat-file', 'blob', '%s:%s' % (commit, NEUES), ort=repo, GIT_NO_LAZY_FETCH='1'))
 
 
 def aenderungen(text):
@@ -390,24 +402,38 @@ def aenderungen(text):
         return w if w == 'all' else [fremd(x, 12) for x in w[:20]]
 
     def eintrag(x):
-        tag, rat = re.fullmatch(r'(\d{4}-\d\d-\d\d)(?:-(\d{1,3}))?', x['id']), x.get('recommended') or dict(chips=[], why='')
-        return dict(id='%s-%03d' % (tag[1], int(tag[2] or 1)), changes=[dict(text=fremd(c['text']), chips=chips(c['chips'])) for c in x['changes'][:50]],
-                    recommended=dict(chips=chips(rat['chips']), why=fremd(rat['why'])))
+        rat, davor = x.get('recommended') or dict(chips=[], why=''), str(x.get('before'))
+        return dict(id=lang(x['id']), changes=[dict(text=fremd(c['text']), chips=chips(c['chips'])) for c in x['changes'][:50]],
+                    recommended=dict(chips=chips(rat['chips']), why=fremd(rat['why'])), before=davor*bool(re.fullmatch('[0-9a-f]{40}', davor)),
+                    withdrawn=fremd(str(x.get('withdrawn') or '')))
     z = json.loads(text) if len(text) < 2**20 else {}
     if z['v'] != 1:
         raise ValueError('changes.json: v')
     return sorted(map(eintrag, z['updates']), key=lambda x: x['id'], reverse=True)
 
 
-def fassungen(orte):
-    """Alle fertig gebauten Fassungen, neueste zuerst."""
+def lang(update):
+    """Die id eines Updates so, dass sich zwei vergleichen lassen: '2026-12-28-3' wird '2026-12-28-003', '2026-12-28' wird '2026-12-28-001'"""
+    tag = UPDATE.fullmatch(update)
+    return '%s-%03d' % (tag[1], int(tag[2] or 1))
+
+
+def kurz(update):
+    """Und so, wie sie in changes.json steht"""
+    tag, _, n = update.rpartition('-')
+    return tag if n == '001' else '%s-%d' % (tag, int(n))
+
+
+def fassungen(orte, beiseite=False):
+    """Alle fertig gebauten Fassungen, neueste zuerst. `beiseite`: auch die, von denen jemand zurueckgegangen ist (WEG)"""
     aus = []
     for p in (orte.ordner/'fassungen').glob('*/fassung.json'):
         with contextlib.suppress(OSError, ValueError):
-            if not KENNUNG.fullmatch(p.parent.name):        # ein Bau, der noch laeuft oder abgebrochen ist
+            name = p.parent.name[:-len(WEG)] if beiseite and p.parent.name.endswith(WEG) else p.parent.name
+            if not KENNUNG.fullmatch(name):                 # ein Bau, der noch laeuft oder abgebrochen ist
                 continue
             z = json.loads(p.read_text(encoding='utf-8'))
-            aus.append(dict(id=p.parent.name, commit=str(z.get('commit') or p.parent.name)[:12], built=str(z.get('gebaut') or ''),
+            aus.append(dict(id=name, commit=str(z.get('commit') or name)[:12], built=str(z.get('gebaut') or ''),
                             key=str(z.get('shader_schluessel') or ''), hybrid=z.get('hybrid') is not False))
     return sorted(aus, key=lambda x: x['built'], reverse=True)
 
@@ -616,7 +642,28 @@ def vollenden(orte, repo, kennung, ja=False):
         fenster = ' Please quit and reopen HybridMac.' if code == 0 else ' The window could not be rebuilt, the old one keeps working.'
         if code or letzte[:-1]:
             melden('note', ' '.join(letzte[:-1]) if code == 0 else fenster.strip()[:-1]+': '+(letzte[-1] if letzte else ''))
-    return umschalten(orte, kennung, ja, repo, fenster)
+    code = umschalten(orte, kennung, ja, repo, fenster)
+    if code == 0:
+        aufraeumen(orte, repo)
+    return code
+
+
+def aelter(repo, a, b):
+    """Steckt der Commit `a` schon ganz in `b`? Nein auch, wenn git einen von beiden nicht kennt"""
+    return git('rev-list', '--count', '%s..%s' % (b, a), '--', ort=repo, ok=(0, 128)) == '0'
+
+
+def aufraeumen(orte, repo):
+    """Nach einem Update: Gebaut bleiben die Fassung in Benutzung und die, zu denen "Go back" fuehrt. Die aelteren nimmt Setup weg, jede hat rund 200 MB. Es bleibt
+    auch, was sich nicht genau so noch einmal bauen liesse: mit eigenen Aenderungen, aus einem Commit, der nicht zu diesem Stand gehoert, oder noch mit Classic.
+    Klappt es nicht, ist das Update trotzdem fertig"""
+    with ungestoert(), contextlib.suppress(RuntimeError, *UNLESBAR):
+        liste = [x['id'] for x in fruehere(orte, repo)[0]]
+        for p in sorted((orte.ordner/'fassungen').glob('*/fassung.json')) if len(liste) == FRUEHERE else ():
+            k = p.parent.name[:-len(WEG)] if p.parent.name.endswith(WEG) else p.parent.name
+            if KENNUNG.fullmatch(k) and k not in (aktuelle(orte), *liste) and aelter(repo, k, 'HEAD'):
+                if not json.loads(p.read_text(encoding='utf-8')).get('klassisch'):
+                    einrichten(repo, orte, 'remove', p.parent.name)
 
 
 def nehmen(orte, repo, kennung, ja=False):
@@ -625,9 +672,10 @@ def nehmen(orte, repo, kennung, ja=False):
 
 
 # --- 2. Der Rueckweg ----------------------------------------------------------------------------------------------------
-# Danach ist alles wie vor dem letzten Update: die gebaute Fassung, der Quelltext und das Fenster. Zuerst entsteht alles daneben, wie beim Update. Das Umstellen
-# selbst dauert Sekunden, und niemand unterbricht es. Faellt dabei der Strom aus, liegt in ABLAGE noch der Zettel, und in TEIL laeuft noch der Starter von
-# heute: Er macht es fertig, bevor er irgendetwas anderes tut (weiter). Mit dem letzten Schritt, dem Tausch von TEIL, ist alles alt, und davor ist nichts verloren.
+# Danach ist alles wie vor dem letzten Update, oder wie bei einer der Versionen davor: die gebaute Fassung, der Quelltext und das Fenster. Zuerst entsteht alles
+# daneben, wie beim Update. Das Umstellen selbst dauert Sekunden, und niemand unterbricht es. Faellt dabei der Strom aus, liegt in ABLAGE noch der Zettel, und in TEIL
+# laeuft noch der Starter von heute: Er macht es fertig, bevor er irgendetwas anderes tut (weiter). Mit dem letzten Schritt, dem Tausch von TEIL, ist alles alt, und
+# davor ist nichts verloren.
 
 def rueckziel(orte, repo):
     """Wohin es zurueckgeht: {id, commit, date} oder None. Ist hier schon neuerer Quelltext als die Fassung in Benutzung (ein Update mit "Later", oder git pull
@@ -643,6 +691,79 @@ def rueckziel(orte, repo):
             ziel = hier
     commit, _, datum = (git('log', '-1', '--format=%H|%cs', ziel, '--', ort=repo, ok=(0, 128)) if ziel and '-' not in ziel else '').partition('|')
     return dict(id=ziel, commit=commit, date=datum) if commit else None
+
+
+def fruehere(orte, repo=REPO):
+    """(Versionen, Saetze): wohin es zurueckgehen kann, die letzten FRUEHERE, die neueste zuerst, und warum eine davon fehlt. Jede ist wie bei rueckziel(), dazu
+    `update`, ihre id in changes.json, und `text`, was mit ihr neu war. Die vor dem letzten Update (`davor`) ist immer dabei, ausser sie ist zurueckgezogen.
+    Welcher Commit eine Version war, sagt der Eintrag des Updates nach ihr (`before`). Ihren eigenen schrieb oft ein Commit lange vor ihr, und was dazwischen lag,
+    war nie veroeffentlicht."""
+    davor, liste, neu, zeilen, fehlt = rueckziel(orte, repo), [], [], [], []
+    if not (repo/'.git').exists():          # welcher Quelltext zu welcher gehoert, weiss nur git
+        return [dict(davor, update='', text='', davor=True)] if davor else [], []
+    with contextlib.suppress(*UNLESBAR):
+        liste = aenderungen((repo/NEUES).read_text(encoding='utf-8'))
+    with contextlib.suppress(*UNLESBAR):    # dass eine zurueckgezogen ist, steht vielleicht erst im naechsten Update, und das ist schon geholt
+        neu = liste_von(repo, GEHOLT)
+    neues, weg = ({x['id']: x[n] for x in (*liste, *neu)} for n in ('changes', 'withdrawn'))
+    alle = [dict(id=danach['before'][:12], commit=danach['before'], date=x['id'][:10], update=x['id']) for danach, x in zip(liste, liste[1:]) if danach['before']]
+    if davor:
+        oben = ''
+        with contextlib.suppress(*UNLESBAR):
+            oben = liste_von(repo, davor['commit'])[0]['id']
+        alle = [x for x in alle if x['commit'] != davor['commit'] and x['update'] != oben]
+        davor.update(update=oben, date=oben[:10] or davor['date'])
+        alle.append(davor)
+    bekannt = git('rev-list', '--no-walk', '--ignore-missing', *(x['commit'] for x in alle), ort=repo).split() if alle else []
+    gebaut = [x['id'] for x in fassungen(orte, beiseite=True) if x['hybrid']]
+    for x in sorted((x for x in alle if x['commit'] in bekannt), key=lambda x: x['update'], reverse=True):
+        nein = ZU_ALT*(x['id'] not in gebaut and x['update'] < BAUBAR_AB)
+        if weg.get(x['update']):
+            nein = '%s is not offered any more. %s' % (titel(x), weg[x['update']])
+        if not nein:
+            zeilen.append(dict(x, text=re.split(r'(?<=[.!?]) ', (neues.get(x['update']) or [dict(text='')])[0]['text'])[0], davor=x is davor))
+        elif len(zeilen) < FRUEHERE and nein not in fehlt:
+            fehlt.append(nein)
+    if liste and zeilen and zeilen[0]['update'] == liste[0]['id']:      # ein Update ohne eigenen Eintrag: Sein Name gehoert schon zur Version davor
+        zeilen[0].update(update='', text='')
+    noch = [x for x in zeilen[FRUEHERE:] if x['davor']]
+    return zeilen[:FRUEHERE-len(noch)]+noch, fehlt
+
+
+def gewaehlt(orte, repo, wohin):
+    """Die aus fruehere(), die so heisst: mit ihrer id aus changes.json oder mit ihrem Commit"""
+    update, commit = lang(wohin) if UPDATE.fullmatch(wohin) else None, wohin if KENNUNG.fullmatch(wohin) else '-'
+    return next((x for x in fruehere(orte, repo)[0] if x['update'] == update or (x['commit'] or x['id']).startswith(commit)), None)
+
+
+def bauzeit(orte):
+    """So viele Minuten brauchte dieser Mac zuletzt, um eine Fassung zu bauen, 0 = das hat er noch nie"""
+    with contextlib.suppress(OSError, ValueError, LookupError, TypeError):
+        dauer = json.loads((orte.ordner/'einrichten.json').read_text(encoding='utf-8'))['dauer_s']
+        return max(1, round(sum(dauer[n] for n in ('exe', 'bridge-hybrid', 'test-hybrid'))/60))
+    return 0
+
+
+def zur_wahl(orte, repo=REPO):
+    """Dasselbe fuer das Fenster und das Terminal. `now`: wie die in diesem Ordner heisst. `cost` und `note` sagen vor dem Klick, was er kostet. `chosen`: die vor dem letzten
+    Update, denn meistens ist sie gemeint. `missing`: warum eine fehlt"""
+    (zeilen, fehlt), gebaut, bau, hier = fruehere(orte, repo), [x['id'] for x in fassungen(orte, beiseite=True)], bauzeit(orte), ''
+    with contextlib.suppress(*UNLESBAR):
+        oben = aenderungen((repo/NEUES).read_text(encoding='utf-8'))[0]['id']
+        hier = titel(dict(update=oben, date=oben[:10]))
+    neu = [shader_neu(orte, repo, x, alter_satz(orte, repo, x['commit'])) for x in zeilen]
+    dauer = minuten(orte) if any(neu) else 0
+    alle = [dict(id=kurz(x['update']) if x['update'] else x['id'], title=titel(x), text=x['text'], shaders_again=n,
+                 cost=('On this Mac' if x['id'] in gebaut else 'Built first'+', about %d min' % bau*bool(bau))+' + Make native'*n,
+                 note='This Mac builds it first. Until then the version you have stays in use. '*(x['id'] not in gebaut)+bleibt(n, dauer)) for x, n in zip(zeilen, neu)]
+    return dict(now=hier, versions=alle, chosen=next((y['id'] for x, y in zip(zeilen, alle) if x['davor']), alle[0]['id'] if alle else ''), missing=' '.join(fehlt))
+
+
+def bleibt(neu, dauer=0):
+    if not neu:
+        return 'Your settings, saves and shaders stay.'
+    return 'Your settings and saves stay. Click "Make native" afterwards: the shaders have to be prepared again%s.' % (
+        ', about %d minutes on this Mac' % dauer*bool(dauer))
 
 
 def alter_satz(orte, repo, commit, genau=False):
@@ -670,21 +791,39 @@ def alter_satz(orte, repo, commit, genau=False):
 def shader_neu(orte, repo, ziel, satz):
     """Muss nach dem Rueckweg jemand noch einmal "Make native" klicken? Ja, wenn die Fassungen anders uebersetzen, wenn der alte Satz fehlt, wenn die Shader mit
     "M3/M4 Experimental Shader Speedup" vorbereitet sind und die Version davor diesen Schalter noch nicht hat, oder wenn die Werkstatt sie vorbereitet hat, seit sie
-    `grund` dazuschreibt (werkstatt.py, von_frueher), und die der Version davor das nicht kennt: Die haelt sie dann fuer veraltet"""
-    je, wahl = {x['id']: x['key'] for x in fassungen(orte)}, {}
-    kennt = lambda wort, datei: wort in git('cat-file', 'blob', ziel['commit']+':tools/'+datei, ort=repo, ok=(0, 128))
+    `grund` dazuschreibt (werkstatt.py, von_frueher) oder die fuer Haar eigens macht (`haar`), und die der Version davor das nicht kennt: Die haelt sie dann fuer veraltet"""
+    je, wahl, hier = {x['id']: x['key'] for x in fassungen(orte, beiseite=True)}, {}, aktuelle(orte)
+    quelle = lambda datei: git('cat-file', 'blob', ziel['commit']+':tools/'+datei, ort=repo, ok=(0, 128))
     with contextlib.suppress(OSError, ValueError):
         wahl = json.loads((orte.ordner/'auswahl.json').read_text(encoding='utf-8'))
-    if isinstance(wahl, dict) and wahl.get('m5_shaders') == 'on' and not kennt("'m5_shaders'", 'starter/kern/optionen.py'):
+    if isinstance(wahl, dict) and wahl.get('m5_shaders') == 'on' and "'m5_shaders'" not in quelle('starter/kern/optionen.py'):
         return True
     with contextlib.suppress(OSError, ValueError):
-        if any('"grund"' in p.read_text(encoding='utf-8') for p in orte.speicher.glob('*/Warmcache/WERKSTATT.json')) and not kennt("'grund'", 'shader-werkstatt/werkstatt.py'):
+        fertig = ' '.join(p.read_text(encoding='utf-8') for p in orte.speicher.glob('*/Warmcache/WERKSTATT.json'))
+        worte = [wort for marke, wort in (('"grund"', "'grund'"), (r'"haar": *(?:true|"order")', "'hair'")) if re.search(marke, fertig)]
+        if worte and not all(map(quelle('shader-werkstatt/werkstatt.py').__contains__, worte)):
             return True
-    return satz == '' or bool(je.get(ziel['id']) and je.get(aktuelle(orte))) and je[ziel['id']] != je[aktuelle(orte)]
+    if hier and ziel['id'] not in je:       # noch nicht gebaut: Dann sagt es der Quelltext, aus dem ihr Schluessel wird
+        anders = git('diff', '--name-only', hier.split('-')[0], ziel['commit'], '--', ort=repo, ok=(0, 128)).splitlines()
+        return satz == '' or any(map(SCHLUESSEL.fullmatch, anders))
+    return satz == '' or bool(je.get(ziel['id']) and je.get(hier)) and je[ziel['id']] != je[hier]
+
+
+def tag(datum):
+    """'2026-12-28', wie das Fenster ein Datum schreibt: 28 Dec 2026"""
+    return time.strftime('%d %b %Y', time.strptime(datum, '%Y-%m-%d')).lstrip('0')
+
+
+def titel(x):
+    """So steht eine Version in der Liste: 28 Dec 2026 · version 3. Ohne einen Eintrag in changes.json nennt sie ihr Commit"""
+    return (tag(x['date'])+' · ' if x['date'] else '')+('version %d' % int(x['update'][-3:]) if x['update'] else x['id'][:7])
 
 
 def heisst(ziel):
-    return 'version '+ziel['id'][:7]+(time.strftime(' of %d %b %Y', time.strptime(ziel['date'], '%Y-%m-%d')).replace(' 0', ' ') if ziel['date'] else '')
+    """Und so in einem Satz. Den Commit nennt auch das Fenster"""
+    if ziel.get('update'):
+        return 'version %d of %s (%s)' % (int(ziel['update'][-3:]), tag(ziel['date']), ziel['id'][:7])
+    return 'version '+ziel['id'][:7]+(' of '+tag(ziel['date']) if ziel['date'] else '')
 
 
 def hinweis(orte, repo=REPO):
@@ -693,8 +832,7 @@ def hinweis(orte, repo=REPO):
         ziel, weg = rueckziel(orte, repo), verlassen(orte)
         if ziel:
             neu = shader_neu(orte, repo, ziel, alter_satz(orte, repo, ziel['commit']))
-            return ziel['id'], '"Go back" makes everything as it was with %s. Your settings%s' % (heisst(ziel), (
-                ' and saves stay. Click "Make native" afterwards: the shaders have to be prepared again.' if neu else ', saves and shaders stay.'))
+            return ziel['id'], '"Go back" makes everything as it was with %s. %s' % (heisst(ziel), bleibt(neu))
         if weg and git('rev-list', '--count', 'HEAD..'+weg, ort=repo, ok=(0, 128)) not in ('', '0'):
             return '', 'You went back to an older version. HybridMac does not offer you the one you left again. "Check for updates" gets you the newest one.'
     return '', ''
@@ -716,21 +854,44 @@ def nichts_im_weg(repo, commit, von=''):
     muss(shutil.disk_usage(repo).free >= 2**30, 'Going back needs 1 GB of free space for a moment. Please make room first.')
 
 
-def zurueck(orte, repo=REPO):
-    """Alles bereitlegen, pruefen, erst dann umstellen. Ohne Netz, ausser wenn dem Ordner die Git-Daten fehlen: Dann fragt es, wie das Update."""
+def nachbauen(orte, ort, kennung):
+    """Danach liegt diese Fassung fertig da. Von der jemand zurueckging (WEG), die braucht nur ihren Namen wieder. Eine, die fehlt, baut ihr eigenes Setup aus ihrem
+    Quelltext (`ort`), genau wie bei einem Update: Es fragt, bevor es etwas laedt, und prueft jede Summe. Nur die Raytracing-Programme laesst es, wie sie sind:
+    Einsetzen wuerde seine hier niemand (alter_satz), und das Bauen dauert so lange wie alles andere zusammen"""
+    o, satz = orte.ordner/'fassungen'/kennung, orte.ordner/'nur-lokal/ersatz'
+    if not o.exists() and o.with_name(kennung+WEG).is_dir():
+        o.with_name(kennung+WEG).rename(o)
+    if (o/'fassung.json').is_file() and (o/'winmac.exe').is_file():
+        return kennung
+    melden('progress', 'Building that version. The one you have stays in use …')
+    return str(einrichten(ort, orte, 'bauen', *(['--replacements', str(satz)] if any(satz.glob('*.dxil')) else [])).get('id') or kennung)
+
+
+def genannt(ziel):
+    """Wie die Meldungen unterwegs sie nennen"""
+    return heisst(ziel) if 'update' in ziel else 'the version before'
+
+
+def zurueck(orte, repo=REPO, wohin=''):
+    """Alles bereitlegen, pruefen, erst dann umstellen. Ohne Netz, ausser wenn dem Ordner die Git-Daten fehlen: Dann fragt es, wie das Update. `wohin` nennt eine aus
+    fruehere(), sonst geht es zu der vor dem letzten Update."""
+    suchen = lambda: gewaehlt(orte, repo, wohin) if wohin else rueckziel(orte, repo)
     with lauf.allein(orte):
-        ziel = rueckziel(orte, repo)
-        muss(ziel, 'There is no version before this one on this Mac.')
+        ziel = suchen()
+        muss(ziel, 'There is no version before this one on this Mac.' if not wohin else
+             'There is no version %s to go back to. "./Start.command update versions" lists the ones there are.' % fremd(wohin, 40))
         if not ziel['commit']:
             anschliessen(repo)
-            ziel = rueckziel(orte, repo)
+            ziel = suchen()
             muss(ziel, 'The files of the version before are not on GitHub any more, so there is no way back to it. Nothing was changed.')
         nichts_im_weg(repo, ziel['commit'])
         ablage = repo/ABLAGE
         shutil.rmtree(ablage, ignore_errors=True)
         try:
             with baum(orte, repo, ziel['commit']) as ort:
-                melden('progress', 'Testing the version before without the game. The one you have stays in use …')
+                if wohin:
+                    ziel['id'] = nachbauen(orte, ort, ziel['id'])
+                melden('progress', 'Testing %s without the game. The one you have stays in use …' % genannt(ziel))
                 selbsttest(ort, orte, ziel['id'])
                 fertig = bereitlegen(orte, repo, ort, ziel)
             melden('progress', 'Going back …')
@@ -744,19 +905,19 @@ def zurueck(orte, repo=REPO):
 
 def bereitlegen(orte, repo, ort, ziel):
     """Alles, was gleich an seinen Platz kommt, liegt danach in ABLAGE, und der Zettel nennt es. Bis zu ihm ist nichts veraendert. Rueckgabe: was es danach sagt"""
-    ablage = repo/ABLAGE
+    ablage, wer = repo/ABLAGE, genannt(ziel)
     ablage.mkdir(parents=True)
     probe = ort/'tools/starter/starter.py'
     if probe.is_file():         # Kommt sie mit dem zurecht, was die neuere in den Zustandsordner geschrieben hat?
         code, letzte = rufen([sys.executable, '-I', '-B', '-S', str(probe), '--pfade', str(orte.ordner/'pfade.json'), 'state', '--json'], ort=ort, zeit=120)
-        muss(code == 0, 'The version before does not start on this Mac. Nothing was changed. It says: '+fremd(''.join(letzte[-1:]), 600))
+        muss(code == 0, wer[0].upper()+wer[1:]+' does not start on this Mac. Nothing was changed. It says: '+fremd(''.join(letzte[-1:]), 600))
     if git('diff', '--name-only', 'HEAD', ziel['commit'], '--', 'tools/starter/app', ort=repo):
         melden('progress', 'Building its window …')
         app = ablage/'HybridMac.app'
         for befehl in (['/bin/zsh', str(ort/'tools/starter/app/build.sh'), str(ablage)],      # danach nennt es noch den Ordner, aus dem es kam
                        ['/usr/bin/plutil', '-replace', 'WinMacRepo', '-string', str(repo), str(app/'Contents/Info.plist')], ['/usr/bin/codesign', '--force', '--sign', '-', str(app)]):
             code, letzte = rufen(befehl, ort=ort, zeit=600)
-            muss(code == 0, 'The window of the version before could not be built. Nothing was changed. '+fremd(''.join(letzte[-1:])))
+            muss(code == 0, 'The window of %s could not be built. Nothing was changed. %s' % (wer, fremd(''.join(letzte[-1:]))))
     # TEIL mit allem, was der Mensch darin liegen hat, und darueber die Dateien von damals. Was gleich blieb, behaelt seine Zeit: Daran erkennt applications.sh das
     # Fenster. Das kommt zuletzt, denn was danach noch jemand hineinlegt, fehlte in der Kopie
     von = git('rev-parse', 'HEAD', ort=repo)
@@ -777,14 +938,17 @@ def bereitlegen(orte, repo, ort, ziel):
     fertig = dict(id=ziel['id'], shaders_again=neu, text='You are back on %s. Please quit and reopen HybridMac to get its window too. "Check for updates" gets you the '
                   'newest version again.%s' % (heisst(ziel), ' Please click "Make native" once: the shaders have to be prepared again.' if neu else ''))
     # Bis zum naechsten Update steht da schon das verlassene bereit. Sucht die Version davor schon selbst danach, kennt aber `left` nicht, boete sie es gleich wieder
-    # an. "Later" kennt sie: Dann schweigt sie davon einen Tag. Gibt es schon ein neueres, gilt das nicht
-    spaeter_ = geholt(repo) if git('rev-list', '--count', von+'..'+GEHOLT, ort=repo, ok=(0, 128)) == '0' else ''
+    # an. "Later" kennt sie: Dann schweigt sie davon einen Tag. Gibt es schon ein neueres, gilt das nicht. Wer noch weiter zurueckgeht, hat die neueste davon verlassen
+    links = verlassen(orte)
+    links = links if links and aelter(repo, von, links) else von
+    spaeter_ = geholt(repo) if git('rev-list', '--count', links+'..'+GEHOLT, ort=repo, ok=(0, 128)) == '0' else ''
     festhalten(repo, orte.ordner)
     nichts_im_weg(repo, ziel['commit'], von)
     # `weg`: jede spaeter gebaute Fassung. Das Fenster von damals boete sie als "Use the new version" an und nahme dann nur das Programm, ohne den Quelltext dazu
     lauf.schreiben(ablage/'plan.json', dict(v=1, pfade=str(orte.ordner/'pfade.json'), von=dict(id=aktuelle(orte), commit=von), auf=dict(id=ziel['id'], commit=ziel['commit']),
                                             weg=alle[:alle.index(ziel['id'])], satz=[satz, nummer(orte.ordner/'nur-lokal'/satz)] if satz else None, teil=nummer(ablage/TEIL),
-                                            spaeter=spaeter_, fertig=fertig, merk={n: zustand(orte).get(n) for n in ('previous', 'current', 'switched', 'left', 'back_to', 'later', 'later_at')}))
+                                            links=links, spaeter=spaeter_, fertig=fertig,
+                                            merk={n: zustand(orte).get(n) for n in ('previous', 'current', 'switched', 'left', 'back_to', 'later', 'later_at')}))
     festhalten(repo)
     return fertig
 
@@ -881,7 +1045,7 @@ def stellen(orte, repo, plan, wohin):
     if ziel['id'] not in ('', aktuelle(orte)):
         einrichten(repo, orte, 'umschalten', ziel['id'])
     merk = plan['merk'] if not zurueck_ else dict(
-        previous=None, current=ziel['id'], switched=time.strftime('%Y-%m-%d %H:%M'), left=plan['von']['commit'], back_to=ziel['id'],
+        previous=None, current=ziel['id'], switched=time.strftime('%Y-%m-%d %H:%M'), left=plan['links'], back_to=ziel['id'],
         **(dict(later=plan['spaeter'], later_at=int(time.time())) if plan['spaeter'] else {}))
     if any(zustand(orte).get(n) != w for n, w in merk.items() if n not in ('switched', 'later_at')):
         merken(orte, **merk)
@@ -1076,9 +1240,15 @@ def stand(orte, repo=REPO):
         commit, datum = git('log', '-1', '--format=%h|%cs', ort=repo).split('|') if (repo/'.git').exists() else [x[:n] for x, n in zip(archiv_stand(repo), (7, 10))]
     except (Kein, ValueError, OSError, sp.SubprocessError):
         commit = datum = ''
-    alle, hier = fassungen(orte), aktuelle(orte)
+    alle, hier, gibt_es = fassungen(orte), aktuelle(orte), False
     o_, (vorher, satz) = original.stand(orte), hinweis(orte, repo)
-    return dict(commit=commit, date=datum, base=BASIS['tag'], version=hier, versions=alle, previous=vorher, note=satz, auto=automatik(orte), unfinished=HALB*bool(halb(orte, repo)),
+    with contextlib.suppress(OSError, ValueError, sp.SubprocessError):      # Die erste bietet das Fenster als neue an. Eine aeltere, fuer den Rueckweg gebaut, ist keine
+        while hier and alle and alle[0]['id'] != hier and aelter(repo, alle[0]['id'], hier):
+            alle = alle[1:]
+    with contextlib.suppress(*UNLESBAR):        # nur ein Blick in die Datei: Das Fenster fragt bei jedem Klick. Welche es sind, sagt "versions"
+        gibt_es = (repo/'.git').exists() and any(x['before'] for x in aenderungen((repo/NEUES).read_text(encoding='utf-8'))[:-1])
+    return dict(commit=commit, date=datum, base=BASIS['tag'], version=hier, versions=alle, previous=vorher, note=satz, earlier=bool(vorher) or gibt_es,
+                auto=automatik(orte), unfinished=HALB*bool(halb(orte, repo)),
                 original=dict(tag=o_.get('tag', ''), commit=o_.get('commit', '')[:12], ready=bool(o_.get('fertig'))))
 
 
@@ -1088,8 +1258,9 @@ def main(argv=None):
     p.add_argument('--json', action='store_true')
     p.add_argument('--pfade', help=argparse.SUPPRESS)
     u = p.add_subparsers(dest='tun', required=True, metavar='COMMAND')
-    for name in ('status', 'back'):
+    for name in ('status', 'versions'):
         u.add_parser(name)
+    u.add_parser('back').add_argument('id', nargs='?', default='', metavar='ID', help='one from "versions". Without it, the one before the last update')
     u.add_parser('check').add_argument('--auto', action='store_true', help='the way the window does it when it opens: quietly, and at most every 3 hours')
     u.add_parser('auto').add_argument('wert', nargs='?', choices=('on', 'off'), metavar='on|off')
     u.add_parser('install').add_argument('--yes', action='store_true', help='switch even if the shaders have to be prepared again')
@@ -1142,7 +1313,12 @@ def main(argv=None):
             with lauf.allein(orte):
                 return nehmen(orte, REPO, a.id, a.yes)
         elif a.tun == 'back':
-            return zurueck(orte)
+            return zurueck(orte, wohin=a.id)
+        elif a.tun == 'versions':
+            z = zur_wahl(orte)
+            zeilen = ['  %-13s %s: %s' % (x['id'], x['title'], x['cost'])+('\n  %-13s %s' % ('', x['text']))*bool(x['text']) for x in z['versions']]
+            zeilen.append('"./Start.command update back ID" goes back to one of them.' if zeilen else 'There is no earlier version to go back to.')
+            melden('done', '\n'.join(filter(None, (*zeilen, z['missing']))) if not a.json else '', **z)
         elif a.tun == 'original' and a.was == 'check':
             z = original_stand(orte)
             melden('done', '\n'.join([z.pop('text')]+['  '+t for t in z['subjects']]) if not a.json else z.pop('text'), **z)

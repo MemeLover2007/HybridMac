@@ -263,6 +263,11 @@ impl Segment {
         }
     }
 
+    /// The GPU lost it (`WINMAC_M4_ERHOLUNG`): the title's textures it was to upload are uploaded anew. How many.
+    pub(crate) fn feed_anew(&self) -> usize {
+        self.staging.iter().map(crate::metal::texture::Staging::feed_anew).sum()
+    }
+
     /// Title memory the GPU writes by its copies, fills, clears and downloads: address and length.
     pub(crate) fn gpu_work(&self) -> impl Iterator<Item = (u64, u64)> + '_ {
         let direct = self.gpu_writes.iter().map(|&(at, len)| (at as u64, len as u64));
@@ -6304,7 +6309,7 @@ impl Recording {
     /// Brings copy source `t` up to date with what the title wrote into its
     /// memory, as before a draw reads it (bypassing the once-per-frame check
     /// so reused staging textures updated mid-frame are never copied stale).
-    fn fresh(&mut self, t: &MetalTexture) {
+    fn fresh(&mut self, t: &Arc<MetalTexture>) {
         if let Some(staging) = t.refresh_now(crate::frame::current(), &mut self.current.stream) {
             self.current.staging.push(staging);
         }

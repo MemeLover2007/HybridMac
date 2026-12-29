@@ -61,7 +61,7 @@ EIGENE = re.compile(r'(?m)^(?:title dll|bound) +([^\s:<#]+\.\w{1,8})(?=[\s:])') 
 GESAGT = re.compile(r'(?m)^(\S+Z +[A-Z]+ title: |  title said: )(.+)')
 ORT = re.compile(r'[^\s"\'(),;<>#]*[\\/][^\s"\'(),;]*|(?<![\w.~#-])[\w~-][\w.~-]*(?=\.[A-Za-z]\w{0,7}(?![\w~-]))')
 # Diese Namen hat jedes Spiel fuer die Konsole, oder sie sind unsere: Sie stehen im Quelltext dieses Repos, und ohne sie versteht niemand ein Protokoll
-BEKANNT = {*spiel.KONSOLE, spiel.ANGABEN.lower(), 'game.log', 'summary.txt', 'summary.json', 'seconds.csv', 'frames.csv', 'threads.csv', 'buffers.csv', 'guard.txt', 'wine.txt'}
+BEKANNT = {*spiel.KONSOLE, spiel.ANGABEN.lower(), 'game.log', 'summary.txt', 'summary.json', 'seconds.csv', 'frames.csv', 'chip-shares.csv', 'threads.csv', 'buffers.csv', 'guard.txt', 'wine.txt'}
 # Ein Absturzbericht von macOS nennt ausserdem dieses Geraet, das Programm, aus dem der Starter kam, und ein paar Befehle des Programms
 ABSTURZ = ((re.compile(r'("(?:crashReporterKey|incident|incident_id|bootSessionUUID|sleepWakeUUID|logWritingSignature|rolloutId|experimentId|treatmentId|coalitionName|'
                        r'responsibleProc|parentProc|beforePC|atPC)"\s*:\s*)"[^"]*"'), r'\1"-"'),

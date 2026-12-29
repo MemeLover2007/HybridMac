@@ -29,7 +29,7 @@ extension Click {
             await starter.load()
         }
         let setting = Script.Popup(
-            text: "M3/M4 Experimental Shader Speedup leaves out a safety check that costs your graphics chip time. We recommend it for M3 and M4. We know of only one Mac that ran it so far, an M4 Max, so please watch the picture.",
+            text: "M3/M4 Experimental Shader Speedup leaves out a safety check that costs your graphics chip time. We recommend it for M3 and M4. Players have run it for up to an hour at a time. Some of these sessions ended with a hang, as some do without it. So please watch the picture.",
             points: ["Play with the session log on Medium while you try it. \"Turn it on\" sets that too.", "If the picture looks wrong, take a screenshot and share it together with the log.",
                      "If the graphics chip hangs so that you have to restart the Mac, the setting turns itself off.",
                      "It needs a second set of shaders: up to 6 GB, and about as long as the first time. The game waits for them unless you turn it off again."], advice: .init(text: "Recommended for your M3 Ultra."), wait: 3)
@@ -55,9 +55,9 @@ extension Click {
         starter.lookForUpdates()
         starter.showPopup()
         check("an older core has no popups, and nobody asks it for one", starter.status != nil && starter.status?.popups == nil && starter.due == nil && starter.popup == nil && starter.notice == nil && now().checks == 0)
-        let back = "\"Go back\" makes everything as it was.", said = { Lines(MacPage(), starter).texts.contains(back) }, before = said()
+        let back = "You went back to an older version.", said = { Lines(MacPage(), starter).texts.contains(back) }, before = said()
         await say(Script(note: back))
-        check("what going back does stands beside the button, and an older core says nothing about it", !before && said())
+        check("that somebody went back stands on the card, and an older core says nothing about it", !before && said())
         let strange = try JSONDecoder().decode(Status.Popups.self, from: Data(#"[{"id": 7, "title": "From the future"}]"#.utf8))
         check("a newer one that says it in another way does not stop the window", strange.list.isEmpty)
 
@@ -78,6 +78,7 @@ extension Click {
         open("a new version that waits for a yes", { starter.switchTo = Message() }, { starter.switchTo = nil })
         open("a session log", { starter.openLog = starter.status!.logs.list[0] }, { starter.openLog = nil })
         open("the import of a save", { starter.importSave() }, { starter.importing = nil })
+        open("the versions to go back to", { starter.goingBack = Versions(now: "", chosen: "", missing: "", versions: []) }, { starter.goingBack = nil })
         open("the keys", { starter.showingKeys = true }, { starter.showingKeys = false })
         let other = Covered(contentRect: .zero, styleMask: .borderless, backing: .buffered, defer: true)
         starter.showPopup()
@@ -220,7 +221,7 @@ extension Click {
                      "Setup says what it loads, from whom and how big it is, and asks first.", "When it is ready, choose it on the tab Picture under Frame generation.",
                      "The game itself gets no faster. Each made picture costs graphics time and a little input delay.",
                      "It works at 1080p, 1440p and 4K. So far it was only played at 1080p, rendered at 1280 × 720. F10 switches it in the game."],
-            advice: .init(level: "no", text: "Made for the M5. For each made picture this chip takes about 12 ms longer than with MetalFX (estimated)."),
+            advice: .init(level: "no", text: "Made for the M5. Fastest here is frame generation off, then MetalFX. Per picture, AMD Redstone takes about 12 ms longer than MetalFX (estimated)."),
             buttons: [.init(id: "get", title: "Get FSR 4 and Redstone", main: true, go: "amd"), .init(id: "no", title: "Not now")])
         for yes in [true, false] {
             (starter.page, starter.answered) = (.game, [:])

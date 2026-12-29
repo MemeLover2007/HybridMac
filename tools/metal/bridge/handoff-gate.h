@@ -223,8 +223,10 @@ static u64 hg_given_ns(u64 value)
 {
     return value && atomic_load(&hg_given[value & 255].value) == value ? atomic_load(&hg_given[value & 255].ns) : 0;
 }
+static int (*hg_instead)(const struct hg_step *s);   // ray-queue.h: 1 if the queue is not to get this step. NULL: each gets all of its own
 static void hg_do(const struct hg_step *s) API_AVAILABLE(macos(26.0))
 {
+    if (hg_instead && s->queue && hg_instead(s)) return;
     switch (s->kind) {
         case HG_WAIT: [(id<MTL4CommandQueue>)s->queue waitForEvent:s->event value:s->value]; break;
         case HG_TELL:

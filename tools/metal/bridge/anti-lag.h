@@ -44,8 +44,8 @@ typedef struct {
 } ALFrame;
 typedef struct {
     // Of the last pictures: the lead they needed; what the chip took for the title's work, for the made picture and for the pair; from one pair to the
-    // next; and the lead they would have had without being held
-    double need[AL_NEEDS], work[AL_WORKS], made[AL_WORKS], pair[AL_WORKS], pace[AL_PACES], alone[AL_PACES];
+    // next, and that without what the window kept the chip waiting for; and the lead they would have had without being held
+    double need[AL_NEEDS], work[AL_WORKS], made[AL_WORKS], pair[AL_WORKS], pace[AL_PACES], own[AL_PACES], alone[AL_PACES];
     unsigned needs, works, paces;
     unsigned nr; double from, to;       // the last one the chip is done with
     double reserve;                     // what the title gets beyond what it will need by al_needs
@@ -108,6 +108,13 @@ static double al_needs(const ALState *s)
     return 0.5 * last[0] + 0.25 * (al_sorted(last, AL_LATELY, AL_LATELY / 2 - 1) + al_sorted(last, AL_LATELY, AL_LATELY / 2));
 }
 static double al_pace(const ALState *s) { return al_sorted(s->pace, AL_PACES, AL_PACES / 2); }
+// What the title takes for a picture by itself. `clock`: how far apart the ticks of its own clock are, 0: it has none. A title that keeps up with that one takes just as long, and what the window keeps
+// it waiting for is nothing it could make up: a plan of made pictures that goes by less sets the two unevenly (by 2.4 ms instead of 0.1 for 25 a second on a screen of 100: worked out).
+static double al_own(const ALState *s, double clock)
+{
+    const double pace = al_pace(s);
+    return pace < 1.03 * clock ? pace : al_sorted(s->own, AL_PACES, AL_PACES / 2);
+}
 
 // The chip is done with a picture. They come in order. Returns whether anything was learned from it: if not, `did`, `lost` and the like are still an older one's.
 static int al_done(ALState *s, const ALFrame *f)
@@ -120,6 +127,11 @@ static int al_done(ALState *s, const ALFrame *f)
     s->to = f->to;
     if (!next) { s->needs = s->works = s->paces = 0; return 0; }     // it learns anew
     if (f->lost || !f->parts || !(f->origin > 0 && lead > 0 && lead < 0.4)) return 0;
+    double end = before;                                            // when it was done with the title's work
+    for (int i = 0; i < f->parts; i++) end = fmax(end, f->part[i].to);
+    // Where the window had no pictures for the pair yet, the chip stood still behind that work. This is not the title's pace: told to the plan of made pictures (fg-pacing.h) as such,
+    // the wait that came of a plan went into the next one, and a slow place left the title at 10 pictures a second where it could make 17 (seen on a screen of 60, for 15 seconds).
+    s->own[s->paces % AL_PACES] = pace - fmax(0, fmin(f->got - f->called, f->from - end));
     s->pace[s->paces++ % AL_PACES] = pace;
     const double room = al_room(f, before) + fmax(0, f->slack - 0.0002);
     s->did = al_work(f, before);
@@ -133,8 +145,6 @@ static int al_done(ALState *s, const ALFrame *f)
     // And where the pair was there before the chip was done with the rest, it is the rest that counts.
     const int early = f->got - f->called > 0.0005 || (f->flip > 0 && f->ready < f->flip);
     const double free = before + s->did, let = f->flip > 0 ? f->flip + f->sent - f->got : 0;       // let: when it would have been sent off with the title on time
-    double end = before;
-    for (int i = 0; i < f->parts; i++) end = fmax(end, f->part[i].to);
     if (f->sent < end) s->lost = fmax(0, end - fmax(free, early ? f->sent : let));
     else s->lost = early ? 0 : fmax(0, f->from - fmax(free, let + f->from - f->sent));
     // Not held, two pictures would have lain there, and the chip would have gone on with them.

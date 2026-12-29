@@ -158,6 +158,49 @@ fn threads_that_fault_together_report_one_after_the_other() {
     assert_eq!(names, ["worker 0", "worker 1", "worker 2"]);
 }
 
+/// The end of a title in one of Wine's own functions: the report names the function, and what every other thread did.
+#[test]
+fn the_report_names_wines_function_and_the_other_threads() {
+    use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleA, GetProcAddress};
+    if let Some(log) = std::env::var_os(TEST_LOG) {
+        winmac_loader::log_crashes_to(PathBuf::from(log));
+        winmac_loader::report_crashes();
+        let (tell, wait) = std::sync::mpsc::channel::<()>();
+        std::thread::Builder::new().name("sleeper".into()).spawn(move || wait.recv()).unwrap();
+        std::thread::Builder::new().name("worker".into()).spawn(|| loop { std::hint::spin_loop() }).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        // SAFETY: a function every ucrtbase has. It reads through the null pointer, and nobody handles that: this process ends here.
+        unsafe {
+            let library = GetModuleHandleA(c"ucrtbase.dll".as_ptr().cast());
+            let function = GetProcAddress(library, c"wcslen".as_ptr().cast()).unwrap();
+            let length = std::mem::transmute::<unsafe extern "system" fn() -> isize, unsafe extern "C" fn(*const u16) -> usize>(function);
+            println!("{}", length(std::hint::black_box(std::ptr::null())));
+        }
+        drop(tell);
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let log = dir.path().join("crash.log");
+    let output = Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "the_report_names_wines_function_and_the_other_threads", "--nocapture"])
+        .env(TEST_LOG, &log)
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    let said = String::from_utf8_lossy(&output.stderr).into_owned();
+    let kept = std::fs::read_to_string(&log).unwrap();
+    for text in [said.split("WinMac: unhandled exception ").nth(1).expect(&said), kept.as_str()] {
+        assert!(text.contains("0xc0000005 at ucrtbase.dll+0x"), "{text}");
+        assert!(text.contains(" [wcslen+0x"), "{text}");
+        assert_eq!(text.matches("  in brackets: ").count(), 1, "{text}");
+        let (_, others) = text.split_once(" other threads, the innermost place first").expect(text);
+        let place = |name: &str| others.lines().position(|l| l.contains(name)).unwrap_or_else(|| panic!("no {name}: {text}"));
+        assert!(place("\"worker\"") < place("\"sleeper\""), "{text}");
+        assert!(others.lines().any(|l| l.contains("\"sleeper\"") && l.contains("ntdll.dll+0x") && l.contains(" < ")), "{text}");
+        assert!(!others.contains("\"the_report_names"), "the thread that fell is none of the others: {text}");
+    }
+}
+
 /// A fault in a report (here in what a layer above says) is reported too, and nobody waits for the report it broke off.
 #[test]
 fn a_fault_in_a_report_holds_up_nobody() {

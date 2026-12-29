@@ -106,11 +106,11 @@ struct Core: Sendable {
     }
 
     /// One question, one line of JSON as the answer.
-    func ask<Answer: Decodable & Sendable>(_ words: [String], as answer: Answer.Type) async throws -> Answer {
+    func ask<Answer: Decodable & Sendable>(_ words: [String], as answer: Answer.Type, of script: Script = .starter) async throws -> Answer {
         try await withCheckedThrowingContinuation { done in
             DispatchQueue.global(qos: .userInitiated).async {
                 done.resume(with: Result {
-                    let p = process(.starter, words), pipe = Pipe()
+                    let p = process(script, words), pipe = Pipe()
                     p.standardOutput = pipe
                     p.standardError = pipe
                     try p.run()

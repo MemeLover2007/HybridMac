@@ -4,6 +4,10 @@
 // something on for a hang that has not come yet. A GPU that has hung once is likely to do it again in the same session, though, and often within seconds. So the first one turns them on, and the next one
 // says its place. They are those of WINMAC_M4_PASS_PROFILE=1: one for a pass and none inside it. 2 and 3 part the passes, and that alone can change what hangs.
 //
+// A pass can have many programs, though. Once the marks have said that the GPU stood in one with up to MK_APART of them, each of these gets a pass of its own wherever it runs, and the error after that names
+// the program. That is how WINMAC_M4_PASS_PROFILE=3 does it, for these few alone. They stay so for the rest of the session, whenever there are marks. If the GPU does not stand still there any more because they
+// are apart, that is worth to know as well, and the log shows it.
+//
 // WINMAC_M4_MARKS_AFTER_ERROR=<minutes>, 10 without it, 0: never. So long after the last error they end. Where WINMAC_M4_PASS_PROFILE is set already, that holds and nothing here runs.
 enum { M4_PROF_OFF = -3 };                          // the place for time marks of an order that was to have none (-1, -2: it was to, m4_prof_acquire)
 static int mk_minutes(void)
@@ -15,13 +19,40 @@ static int mk_minutes(void)
 static _Atomic u64 mk_error;                        // the submission that was lost + 1, until the next one has taken note of it
 static u64 mk_until;                                // submit_lock held. 0: off
 static int mk_none;                                 // the same. There are no marks to be had on this Mac
+enum { MK_APART = 16 };
+static u64 mk_program[MK_APART];                    // so many as mk_programs says. There are only ever more of them
+static _Atomic int mk_programs;
+static os_unfair_lock mk_lock = OS_UNFAIR_LOCK_INIT;                    // for whoever adds some
+static int mk_apart(u64 program)
+{
+    const int n = atomic_load_explicit(&mk_programs, memory_order_acquire);
+    for (int i = 0; i < n; i++) if (mk_program[i] == program) return program != 0;
+    return 0;
+}
+// On a handler's thread: the GPU stood still in a pass with these programs, 0 for one of our own. Returns how many of them get a pass of their own from now on that had none before.
+static int mk_stood(const u64 *program, int n)
+{
+    const int set = m4_pass_profile_on();
+    if (n < 2 || n > MK_APART || set > 1 || (set ? m4_prof_log() : !mk_minutes())) return 0;      // with "hanglog on" as well, but not where somebody measures
+    os_unfair_lock_lock(&mk_lock);
+    const int had = atomic_load_explicit(&mk_programs, memory_order_relaxed);
+    int have = had, more = 0;
+    for (int i = 0; i < n; i++) more += program[i] && !mk_apart(program[i]);
+    for (int i = 0; i < n && had + more <= MK_APART; i++) {
+        if (!program[i] || mk_apart(program[i])) continue;
+        mk_program[have] = program[i];
+        atomic_store_explicit(&mk_programs, ++have, memory_order_release);
+    }
+    os_unfair_lock_unlock(&mk_lock);
+    return have - had;
+}
 // On a handler's thread.
 static void mk_lost(u64 submission) { atomic_store_explicit(&mk_error, submission + 1, memory_order_relaxed); }
 // How the passes of the submission that is being made are measured, as WINMAC_M4_PASS_PROFILE says it. submit_lock held.
 static int mk_now(u64 now)
 {
     const int set = m4_pass_profile_on();
-    if (set || mk_none || !mk_minutes()) return set;
+    if (set || mk_none || !mk_minutes()) return set == 1 && atomic_load_explicit(&mk_programs, memory_order_relaxed) ? 3 : set;
     if (!mk_until && !atomic_load_explicit(&mk_error, memory_order_relaxed)) return 0;
     const u64 lost = atomic_exchange_explicit(&mk_error, 0, memory_order_relaxed);
     if (lost) {
@@ -32,7 +63,7 @@ static int mk_now(u64 now)
         mk_until = 0;
         fprintf(stderr, "winmac_metal: %d minutes without another error: the passes get no more time marks (WINMAC_M4_MARKS_AFTER_ERROR)\n", mk_minutes());
     }
-    return mk_until != 0;
+    return !mk_until ? 0 : atomic_load_explicit(&mk_programs, memory_order_relaxed) ? 3 : 1;
 }
 // Metal gave out no memory for them. submit_lock held.
 static void mk_without(void)

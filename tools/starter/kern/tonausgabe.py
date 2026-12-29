@@ -1,0 +1,122 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 bobaknabe (https://github.com/TheHandsomeShr3k). Additional terms: NOTICE
+"""Wann das Spiel seine Tonausgabe oeffnete und schloss, warum, und ob nach einer Pause Ton fehlte. Aus den Zeilen des Tontreibers (winmac_ton, WINMAC_TON_ZAEHLER) und denen ueber Ton und
+Bild ("sound and picture: ", WINMAC_SOUND_PICTURE). Spieler hoerten nach dem Pausenmenue den Ton neben dem Bild, und die paar Zeilen, auf die es ankommt, lagen zwischen tausenden.
+Im Spiel kostet es nichts: Beides steht ohnehin im Log, gelesen wird es nach dem Ende."""
+import datetime as dt
+import re
+
+TREIBER, BILD = b'winmac_ton', b'sound and picture: '
+# Genau wie geschrieben: Mehrere Faeden schreiben ins Log, und eine zerrissene Zeile darf das Packen nicht aufhalten
+STROM = re.compile(rb'winmac_ton strom=(\d+) (angelegt: ([1-9]\d*) Hz.*? Takt (\d+) Bilder|holt keinen Ton mehr, neu gestartet: (-?\d+)|geparkt|wieder gebraucht)')
+STAND = re.compile(rb'winmac_ton zeit=(\d\d):(\d\d):(\d\d\.\d+) strom=(\d+) sek=(\d+\.\d+) .*?luecken=(\d+) leer_ms=(\d+\.\d+) .*?holen=(\d+) .*?zu_voll=(\d+) .*?wechsel=(\d+) .*?geraet=(\d+) \| gesamt sek=(\d+)(.*)')
+PAUSE = re.compile(rb'sound and picture: (the pause ends after|no voice for) (\d+\.\d+) s\b.*?(in a loading screen|the voices came back \d+\.\d+ s (?:before|after) the picture|the (?:voices are|picture is) back, [a-z ]+|$)', re.M)
+DANACH = re.compile(rb' (\d+\.\d+) s after it: picture ([+-]\d+\.\d+) s, sound ([+-]\d+\.\d+) s')
+TAG, GLEICH, SO_LANGE = 86400e3, 3000, 10      # ms, ms, s: So kurz nach einem Halt des Geraets schliesst das Spiel deswegen, und so lange nach einer Pause wird verglichen
+ZEILEN, MERKEN = 40, 200
+KOPF = 'Sound output and pauses (UTC, as in game.log)'
+WARUM = dict(game='on its own', device='the Mac had just changed its sound device', stuck='the sound device had stopped taking sound')
+AUSEINANDER = .1     # s: Darunter hoert es niemand
+
+
+class Tonausgabe:
+    """`was`: der Reihe nach {at: wann in ms, what: opened, closed, device, stuck, parked, used oder pause, ...}"""
+
+    def __init__(self):
+        self.was, self.strom, self.wechsel, self.leer = [], {}, 0, []
+
+    def dazu(self, at, what, **mehr):
+        self.was.append(dict(at=max(at, self.was[-1]['at']) if self.was else at, what=what, **mehr))      # die Uhrzeit der Zeile davor kann aelter sein als das Ereignis davor
+        return self.was[-1]
+
+    def zeile(self, z, jetzt):
+        """`jetzt`: wann unser Programm zuletzt schrieb, in ms. Die Zeilen des Treibers haben keine Uhrzeit oder eine ohne Tag."""
+        jetzt = jetzt or 0
+        m = STAND.search(z)
+        if m:
+            t = (int(m[1])*3600+int(m[2])*60+float(m[3]))*1e3
+            return self.stand(t+round((jetzt-t)/TAG)*TAG, int(m[4]), float(m[5]), int(m[6]), float(m[7]), *map(int, m.groups()[7:12]), b'ENDE' in m[13])
+        m = STROM.search(z)
+        if m:
+            nr = int(m[1])
+            if m[3]:
+                if nr == 1:         # ein neues Programm zaehlt von vorn
+                    self.wechsel = 0
+                self.strom[nr] = dict(auf=self.dazu(jetzt, 'opened', first_s=None), takt=int(m[4])/int(m[3]), s=0., geraet=None, halt=None)
+            elif m[5]:
+                halt = self.dazu(jetzt, 'stuck', error=int(m[5]))
+                if nr in self.strom:
+                    self.strom[nr]['halt'] = halt
+            else:
+                self.dazu(jetzt, 'parked' if m[2] == b'geparkt' else 'used')
+            return
+        m = PAUSE.search(z)
+        if m:
+            self.dazu(jetzt, 'pause', sure=m[1] != b'no voice for', s=float(m[2]), how=m[3].decode(), after_s=None, picture_s=None, sound_s=None, empty_ms=0.)
+            return
+        m = DANACH.search(z)
+        if m:
+            letzte = next((x for x in reversed(self.was) if x['what'] == 'pause'), None)
+            if letzte and (letzte['after_s'] or 0) < SO_LANGE:
+                letzte.update(after_s=float(m[1]), picture_s=float(m[2]), sound_s=float(m[3]))
+
+    def stand(self, um, nr, s, oft, leer, geholt, zu_voll, wechsel, geraet, gesamt, ende):
+        """Was der Treiber alle paar Sekunden und am Ende eines Stroms ueber die Zeit seit seiner letzten Zeile sagt."""
+        x = self.strom.setdefault(nr, dict(auf=None, takt=.01, s=0., geraet=None, halt=None))      # sein Anfang fehlt im Log
+        if x['auf'] and abs(gesamt-x['s']-s) < 1:       # sonst fehlt dazwischen ein Stueck des Logs
+            if not x['s']:          # genauer als die Zeile unseres Programms davor
+                x['auf']['at'] = um-s*1e3
+            if x['auf']['first_s'] is None and geholt:
+                x['auf']['first_s'] = round(max(x['s']+s-geholt*x['takt'], 0), 2)
+        x['s'] += s
+        neu = wechsel > self.wechsel or x['geraet'] not in (None, geraet)
+        self.wechsel, x['geraet'] = wechsel, geraet
+        self.leer.append((um-s*1e3, um, oft, leer, zu_voll))
+        if ende:
+            halt = x['halt'] if x['halt'] and um-x['halt']['at'] < GLEICH else None
+            if halt:
+                self.was.remove(halt)
+            self.dazu(um, 'closed', s=gesamt, why='device' if neu else 'stuck' if halt else 'game')
+            del self.strom[nr]
+        elif neu:
+            self.dazu(um, 'device', s=round(s))
+
+    def ergebnis(self):
+        """{} ohne solche Zeilen, sonst {events: was geschah, empty: wie oft der Ausgabe der Ton ausging, wie lange in ms und wie oft fuer einen Block kein Platz war, None = nicht gezaehlt}"""
+        for x in self.was:
+            if x['what'] == 'pause' and x['after_s']:
+                x['empty_ms'] = round(sum(leer for ab, bis, _, leer, _ in self.leer if bis > x['at'] and ab < x['at']+SO_LANGE*1e3), 1)
+        was = [dict(x, at=dt.datetime.fromtimestamp(x['at']/1e3, dt.timezone.utc).strftime('%H:%M:%S')) for x in sorted(self.was, key=lambda x: x['at'])]
+        return dict(events=was[-MERKEN:], more=max(len(was)-MERKEN, 0),
+                    empty=dict(times=sum(x[2] for x in self.leer), ms=round(sum(x[3] for x in self.leer), 1), no_room=sum(x[4] for x in self.leer)) if self.leer else None) if was else {}
+
+
+def satz(x):
+    was = x['what']
+    if was == 'opened':
+        return 'the game opened its sound output'+(', first sound after %.2f s' % x['first_s'] if x['first_s'] is not None else '')
+    if was == 'closed':
+        return 'the game closed its sound output after %d s (%s)' % (x['s'], WARUM[x['why']])
+    if was == 'stuck':
+        return 'the sound device took no more sound'+(', starting it again failed (error %d)' % x['error'] if x['error'] else ' and was started again')
+    if was != 'pause':
+        return dict(device='the Mac had changed its sound device within the last %d s' % x.get('s', 0), parked='the game gave its sound output nothing any more, it was stopped', used='the game used its sound output again')[was]
+    z = ('a pause of %.1f s ended' if x['sure'] else 'no voice for %.1f s, a short pause or a cut of the game\'s own') % x['s']+('; ' if x['how'].startswith('the ') else ' '*bool(x['how']))+x['how']
+    if x['after_s']:
+        t, vor = x['sound_s'], x['picture_s']-x['sound_s']
+        z += '; in the %.0f s after it the mixer made %s, %s%s' % (
+            x['after_s'], '%.2f s of sound too %s' % (abs(t), 'much' if t > 0 else 'little') if t else 'just what was needed',
+            'picture and sound stayed together' if abs(vor) < AUSEINANDER else 'the picture fell %.2f s behind the sound' % -vor if vor < 0 else 'the sound fell %.2f s behind the picture' % vor,
+            ', the output ran empty for %.0f ms' % x['empty_ms'] if x['empty_ms'] else '')
+    return z
+
+
+def zeilen(x):
+    """Der Abschnitt fuer Menschen mit seiner Ueberschrift, leer ohne solche Zeilen und bei einem Log von frueher"""
+    if not x:
+        return []
+    was, leer = x['events'], x['empty']
+    mehr = x['more']+max(len(was)-ZEILEN, 0)
+    return ['', KOPF]+['  %d earlier ones are left out here' % mehr]*bool(mehr)+['  %s  %s' % (e['at'], satz(e)) for e in was[-ZEILEN:]]+[
+        '  the output %s%s' % ('ran empty %d time%s, %.0f ms in all' % (leer['times'], 's'*(leer['times'] != 1), leer['ms']) if leer['times'] else 'never ran empty',
+                               ', and had no room for %d blocks' % leer['no_room'] if leer['no_room'] else '') for leer in [leer] if leer]

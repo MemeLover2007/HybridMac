@@ -16,7 +16,7 @@ import subprocess as sp
 import threading
 import time
 
-from . import benchmark, bericht, haengt, kopie, nachher, nebenbei, optionen as o, original, profile, protokoll, rohlog, umgebung, umstieg, wache, werkstatt, zaun
+from . import benchmark, bericht, f10, haengt, kopie, nachher, nebenbei, optionen as o, original, profile, protokoll, rohlog, umgebung, umstieg, wache, werkstatt, zaun
 from .kopie import muss
 from .monitor import Monitor, uhr_ns
 from .orte import bauart
@@ -160,6 +160,8 @@ def bereiten(run, lage, wahl, bench=None):
     aus = dict(spielstand=None, spielstand_art=art, vorgewaermt=wahl['prewarmed'] == 'on', gelernt=0)
     if quelle:
         aus['spielstand'] = kopie.spielstand_dazu(quelle, w/'prefix', staende.ziel, run)
+    if not bench:
+        aus['f10'] = f10.dazu(orte, w/'prefix', staende.ziel)
     if aus['vorgewaermt']:
         kopie.ordner_kopieren(f.warmcache, w/'cache', run)
         aus['gelernt'] = kopie.gelerntes_dazu(w/'cache', kopie.gelernt_ordner(orte, umgebung.familie(lage)))
@@ -177,7 +179,7 @@ def uebersicht(lage, wahl, angaben, saetze, bench=None):
         wache.sagen('Original WinMac %s, %s' % (original.stand(lage.orte)['tag'], o.zeigen('console', wahl['console'])))
         wache.sagen(original.OHNE_SCHUTZ, 'note')
     else:
-        (ab, ah), (ib, ih) = angaben['ausgabe'], angaben['innen']
+        weg = [angaben['innen'], *[x for x in [angaben.get('skaliert')] if x and x != angaben['ausgabe']], angaben['ausgabe']]
         ziel = bericht.ziel(wahl)
         wache.sagen('%s, %s, %d × %d → %d × %d, FSR 4 %s, ray tracing %s, draw distance %s, pedestrians %s, traffic %s%s%s%s' % (
             o.zeigen('engine', wahl.get('engine', 'hybrid')), o.zeigen('console', wahl['console']), ib, ih, ab, ah, wahl['fsr4'], wahl['raytracing'],
@@ -185,7 +187,7 @@ def uebersicht(lage, wahl, angaben, saetze, bench=None):
             '' if ziel == 30 else ', frame limit %d FPS' % ziel if ziel else ', no frame limit', ', HDR if the screen can show it'*(wahl['hdr'] == 'on'),
             ', M3/M4 Experimental Shader Speedup on'*(wahl['m5_shaders'] == 'on')))
         wache.sagen('Hang protection is on. The screen and the Mac stay awake while the game runs.')
-        saetze = [*filter(None, lage.orte.hybrid.starter_zu_alt()), *saetze]
+        saetze = [*filter(None, lage.orte.hybrid.starter_zu_alt()), *saetze, *filter(None, [not bench and f10.satz(lage.orte)])]
     for satz in saetze:
         wache.sagen(satz, 'note')
     gross = nebenbei.grosse_programme()
@@ -283,10 +285,12 @@ def spielen(run, lage, wahl, e, meta, cmd, server, w, end):
             if eigene:
                 try:
                     end['belege'], end['protokoll'] = nachher.belege(run/'Spiel.log', wahl)
+                    if f10.ohne_fsr4(((meta.get('kopie') or {}).get('f10') or {}).get('lines')):
+                        end['belege'].pop('fsr4', None)
                     if end['protokoll'].get('hdr_gesagt'):
                         umstieg.steht(umstieg.hdr_gesehen(orte))
                     end['bildrate'] = nachher.bildrate(run/'Spiel.log')
-                    end['gebremst'] = nachher.gebremst(nachher.auftraege(run/'Spiel.log'))
+                    end['gebremst'] = nachher.gebremst(nachher.auftraege(run/'Spiel.log'), protokoll.takte(run), protokoll.hitze(run))
                 except (OSError, ValueError) as ex:
                     end['belege_fehler'] = str(ex)
             end['end_utc'] = jetzt()
@@ -326,7 +330,7 @@ def abschluss(run, wahl, end):
         if end.get('benchmark'):
             wache.sagen(benchmark.satz(end['benchmark']), 'note')
         elif r:
-            wache.sagen('%d minutes played, %.1f frames per second on average. 99 of 100 frames were there within %s ms.' % (
+            wache.sagen('%d minutes in the game world, %.1f frames per second on average. 99 of 100 frames were there within %s ms. Menus do not count.' % (
                 round(r['sekunden']/60), r['fps'], r['p99_ms']), 'note')
             if r.get('erzeugt'):
                 wache.sagen('Frame generation showed %.1f more per second in between. They are not in this number.' % r['erzeugt_fps'], 'note')
@@ -353,6 +357,9 @@ def abschluss(run, wahl, end):
             wache.sagen('There was no HDR picture: %s.' % p['kein_hdr'], 'note')
         if p.get('zu_klein'):
             wache.sagen('Careful, the game rendered below 1280 × 720 (%d × %d).' % tuple(p['innen']), 'note')
+        if p.get('verweigert'):
+            wache.sagen("This Mac's graphics chip does not take a picture from %d × %d to %d × %d with FSR 4 or MetalFX. It was scaled in a simpler way and looks softer. "
+                        'Choose a larger size under Rendered at.' % tuple(p['verweigert']), 'note')
         if p.get('metalfx_ohne_signatur'):
             wache.sagen('MetalFX only ran in its simple form, because Wine has no valid signature on this Mac. The picture shimmers then.',
                         'note')
@@ -375,10 +382,11 @@ def sauber_zu_ende(end):
 
 
 def lernen(run, lage, wahl, meta, end):
-    """Neu gebaute Grafikprogramme für den nächsten Start, nur nach einem guten Ende. Hat die Grafikkarte zwischendurch ausgesetzt, gelten sie genauso:
-    Übersetzer und Metal bauen sie auf dem Prozessor, und jede Datei bekommt ihren Namen erst, wenn sie ganz geschrieben ist. Ein Benchmark lernt nichts,
-    damit der nächste genauso beginnt."""
-    if (end.get('game_exit') != 0 or not sauber_zu_ende(end) or not end.get('protokoll') or not (meta.get('kopie') or {}).get('vorgewaermt')
+    """Neu gebaute Grafikprogramme für den nächsten Start, nur nach einem guten Ende. Ein gutes Ende ist auch, wenn der Spieler es schließt: Das Spiel geht dann mit
+    Code 58 oder -9 zu, und so hören fast alle auf (16 von 17 guten Enden in den Protokollen). Seine Liste schreibt es alle 20 s. Hat die Grafikkarte zwischendurch
+    ausgesetzt, gelten sie genauso: Übersetzer und Metal bauen sie auf dem Prozessor, und jede Datei bekommt ihren Namen erst, wenn sie ganz geschrieben ist (was noch
+    einen vorläufigen trägt, nimmt kopie.NEU nicht). Ein Benchmark lernt nichts, damit der nächste genauso beginnt."""
+    if (not sauber_zu_ende(end) or not end.get('protokoll') or not (meta.get('kopie') or {}).get('vorgewaermt')
             or meta.get('benchmark')):
         return
     f = lage.orte.hybrid
@@ -422,6 +430,12 @@ def aufheben(run, orte, wahl, meta, end):
         except (OSError, ValueError, sp.SubprocessError) as err:        # dann bleibt die Kopie liegen, nichts geht verloren
             wache.sagen('Your progress could not be saved: %s The session folder stays: %s' % (wache.klartext(err), run), 'note')
             return False
+        try:
+            satz = f10.aufheben(orte, profil, Staende(orte).ziel, wahl, (meta.get('kopie') or {}).get('f10') or {}, sauber_zu_ende(end))
+            if satz:
+                wache.sagen(satz, 'note')
+        except Exception as err:        # auch ein Fehler von uns: Daran soll weder das Protokoll noch der naechste Start scheitern
+            wache.sagen('What you changed in the F10 menu could not be kept: '+wache.klartext(err), 'note')
     fallen = sauber_zu_ende(end) and (end.get('protokoll') or {}).get('fallen')
     gut, gepackt = sauber_zu_ende(end) and not ueberstanden(end) and not fallen, False      # nach einem Aussetzer oder einem Fehler des Spiels bleibt das Protokoll zum Schicken da
     if wahl['log'] == 'on':

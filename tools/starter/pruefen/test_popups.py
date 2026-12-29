@@ -97,7 +97,8 @@ class Rat(unittest.TestCase):
         daten = json.loads((REPO/update.NEUES).read_text(encoding='utf-8'))
         self.assertEqual(set(daten), {'v', 'updates'})
         for x in daten['updates']:
-            self.assertEqual((set(x), [set(c) for c in x['changes']], set(x['recommended'])), ({'id', 'changes', 'recommended'}, [{'text', 'chips'}]*len(x['changes']), {'chips', 'why'}))
+            felder = {'id', 'changes', 'recommended', *['before']*(x is not daten['updates'][-1])} | {'withdrawn'} & set(x)       # nur vor der ersten gab es keine
+            self.assertEqual((set(x), [set(c) for c in x['changes']], set(x['recommended'])), (felder, [{'text', 'chips'}]*len(x['changes']), {'chips', 'why'}))
             self.assertRegex(x['id'], r'^\d{4}-\d\d-\d\d(-([2-9]|[1-9]\d+))?$')
             for chips in [c['chips'] for c in x['changes']]+[x['recommended']['chips']]:
                 self.assertTrue(chips == 'all' or set(chips) <= {'M1', 'M2', 'M3', 'M4', 'M5'}, chips)
@@ -144,7 +145,7 @@ class M5Shader(unittest.TestCase):
         self.assertEqual((z['id'], z['wait'], z['advice'], [(b['id'], b['title'], b['main'], b['go']) for b in z['buttons']]),
                          ('m5_shaders', 3, dict(level='yes', text='Recommended for your M4 Max.'), [('on', 'Turn it on', True, 'shaders'), ('no', 'Not now', False, '')]))
         self.assertEqual((len(z['points']), popups.knapp(z['points'])), (4, z['points']))           # passt ohne Rollen
-        self.assertRegex(z['text']+' '.join(z['points']), 'M3/M4 Experimental Shader Speedup.*We recommend it for M3 and M4.*only one Mac that ran it so far.*Medium.*screenshot.*restart the Mac.*turns itself off.*6 GB')
+        self.assertRegex(z['text']+' '.join(z['points']), 'M3/M4 Experimental Shader Speedup.*We recommend it for M3 and M4.*for up to an hour at a time.*as some do without it.*Medium.*screenshot.*restart the Mac.*turns itself off.*6 GB')
 
     def test_nicht_jetzt(self):
         """Eine Antwort genuegt fuer immer, und sie stellt nichts ein"""
@@ -232,7 +233,7 @@ class Redstone(unittest.TestCase):
                 self.assertEqual(rat, ('yes', 'Recommended for your %s.' % chip[6:]))
             elif familie:
                 self.assertEqual(rat[0], 'no')
-                self.assertRegex(rat[1], r'^Made for the M5\. .*\d ms longer than with MetalFX \(estimated\)\.$')
+                self.assertRegex(rat[1], r'^Made for the M5\. Fastest here is frame generation off, then MetalFX\. .*\d ms longer than MetalFX \(estimated\)\.$')
             else:
                 self.assertIsNone(rat, chip)
             self.assertEqual(popups.knapp(z['points']), z['points'])                  # passt ohne Rollen

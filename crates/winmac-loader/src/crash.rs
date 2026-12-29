@@ -1053,6 +1053,9 @@ unsafe fn report(what: &str, info: *const EXCEPTION_POINTERS, to_file: bool) {
     // SAFETY: a plain query, before anything here can change it.
     let last_error = unsafe { GetLastError() };
     let turn = crate::turn::Turn::take();
+    if turn.deep() {
+        return;
+    }
     // SAFETY: the system passes valid exception pointers.
     let (record, context) = unsafe { (&*(*info).ExceptionRecord, &*(*info).ContextRecord) };
     let code = record.ExceptionCode;
@@ -1110,8 +1113,14 @@ unsafe fn report(what: &str, info: *const EXCEPTION_POINTERS, to_file: bool) {
         context.R15
     ));
     let frames = unwind(*context);
+    let mut named = false;
     for (i, &pc) in frames.iter().enumerate() {
-        line(format!("  #{i:<2} {}", locate(pc as usize)));
+        let place = locate(pc as usize);
+        named |= place.ends_with(']');
+        line(format!("  #{i:<2} {place}"));
+    }
+    if named {
+        line("  in brackets: the nearest name ahead of the place that Wine's library gives out. Functions without one can lie in between".into());
     }
     // Last, and with the lines above in the file already: a fault in there costs none of them, and neither does another thread
     // that ends the process meanwhile. That fault's own report has no details.
@@ -1136,6 +1145,17 @@ unsafe fn report(what: &str, info: *const EXCEPTION_POINTERS, to_file: bool) {
         eprint!("{end}");
         text.push_str(&end);
         append_to_log(&text);
+        // Last of all, with everything else in the file already. Once: what the others do in the report on a fault in this one is no news.
+        static OTHERS: AtomicBool = AtomicBool::new(false);
+        if !turn.inside() && !OTHERS.swap(true, Ordering::Relaxed) {
+            text.clear();
+            crate::stacks::others(&mut |l| {
+                eprintln!("{l}");
+                text.push_str(&l);
+                text.push('\n');
+            });
+            append_to_log(&text);
+        }
     }
     #[cfg(feature = "diagnostics")]
     for (address, len, file) in SAVE.get().into_iter().flatten() {
@@ -1161,6 +1181,9 @@ fn unwind(context: CONTEXT) -> Vec<u64> {
     unwind_into(context, low, high, &mut frames);
     frames
 }
+
+/// In `ContextFlags`: more follows behind the context (what `CONTEXT_XSTATE` has besides the bit of the CPU).
+const CONTEXT_WIDE: u32 = 0x40;
 
 /// A `CONTEXT` at the 16-byte alignment the unwind and capture functions need.
 #[repr(C, align(16))]
@@ -1188,6 +1211,9 @@ pub(crate) fn unwind_into(context: CONTEXT, low: usize, high: usize, frames: &mu
     // the stack can land 8 bytes off and fault (seen in a debug build).
     let mut aligned = Aligned16(context);
     let context = &mut aligned.0;
+    // The context of an exception goes on behind its end (the wide halves of the registers), and a flag says so. Our copy ends there:
+    // the ARM64 Wine's unwinder took what lay behind the copy for the place of that rest, and faulted if it looked like one.
+    context.ContextFlags &= !CONTEXT_WIDE;
     frames.push(context.Rip);
     while frames.len() < MAX_FRAMES {
         // Stop where reading the stack would fault inside this handler.
@@ -1272,8 +1298,13 @@ fn frame_register_inside(
 }
 
 /// `module+rva`, the wide store trampoline it is in, or the bare address.
+/// mac: in one of Wine's own libraries with the nearest name behind it, in brackets (`crate::names`).
 pub fn locate(address: usize) -> String {
     module_of(address)
+        .map(|at| match crate::names::of(address) {
+            Some(name) => format!("{at} [{name}]"),
+            None => at,
+        })
         .or_else(|| in_wide_pool(address))
         .unwrap_or_else(|| format!("{address:#x}"))
 }
@@ -1300,6 +1331,13 @@ fn in_wide_pool(address: usize) -> Option<String> {
 }
 
 fn module_of(address: usize) -> Option<String> {
+    let (module, path) = module_at(address)?;
+    let name = path.rsplit('\\').next().unwrap_or(&path);
+    Some(format!("{name}+{:#x}", address - module))
+}
+
+/// Where the module that holds `address` begins, and its file.
+pub(crate) fn module_at(address: usize) -> Option<(usize, String)> {
     let mut module: HMODULE = std::ptr::null_mut();
     // SAFETY: looks up the module containing `address`; no reference taken.
     let found = unsafe {
@@ -1315,9 +1353,7 @@ fn module_of(address: usize) -> Option<String> {
     let mut path = [0u16; 260];
     // SAFETY: `module` is a loaded module; the buffer length is passed.
     let len = unsafe { GetModuleFileNameW(module, path.as_mut_ptr(), path.len() as u32) };
-    let path = String::from_utf16_lossy(&path[..len as usize]);
-    let name = path.rsplit('\\').next().unwrap_or(&path);
-    Some(format!("{name}+{:#x}", address - module as usize))
+    Some((module as usize, String::from_utf16_lossy(&path[..len as usize])))
 }
 
 /// What is at `address`, for an access violation there: nothing, memory

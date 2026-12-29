@@ -427,6 +427,19 @@ struct Sheet<Corner: View, Content: View>: View {
     }
 }
 
+/// A list in a sheet: as high as what is in it, but the sheet has to fit on a small screen. A longer one than `most` rolls inside it.
+struct Rolling<Content: View>: View {
+    let most: CGFloat
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        let ring = 2 * Look.focusLine           // room for the ring around what the keyboard is on
+        ScrollView { content.padding(.horizontal, ring) }.contentMargins(.vertical, ring, for: .scrollContent)
+            .frame(maxHeight: most + 2 * ring).fixedSize(horizontal: false, vertical: true)
+            .scrollIndicatorsFlash(onAppear: true).padding(-ring)
+    }
+}
+
 /// A sheet is never half a point high: its window is not either, and would show as a thin line above it.
 private struct WholePoints: Layout {
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout Void) -> CGSize {

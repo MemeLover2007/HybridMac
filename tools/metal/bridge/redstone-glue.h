@@ -400,7 +400,8 @@ extern "C" int redstone_make(id<MTLCommandBuffer> commands, const struct redston
     if (!with || programs.load(std::memory_order_acquire) != 2) { say(why, room, "AMD Redstone was not ready"); return -1; }
     const Config &c = with->config;
     const float fov = std::isfinite(p->fov) && p->fov > 1 && p->fov < 179 ? p->fov * float(M_PI) / 180 : 1.0471975512f;
-    const float ty = std::tan(fov / 2), tx = ty * float(c.render_width) / float(c.render_height);
+    // The title's view has the shape of the picture shown. What it renders may have a slightly other one: its sides go by tiles of 16.
+    const float ty = std::tan(fov / 2), tx = ty * float(c.width) / float(c.height);
     const bool fresh = p->reset || with->ty <= 0;
     const float Tx = fresh ? tx : with->tx, Ty = fresh ? ty : with->ty;
     const ViewArgs view = { tx, ty, Tx, Ty, float(c.render_height) / (2 * Ty), fresh ? 1u : 0u, c.render_width, c.render_height };

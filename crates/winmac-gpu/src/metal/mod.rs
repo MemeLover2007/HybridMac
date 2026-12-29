@@ -16,6 +16,8 @@ pub(crate) mod kept;
 pub(crate) mod memory;
 pub(crate) mod mipcard;
 pub(crate) mod given;
+// `WINMAC_M4_ERHOLUNG`: what only one submission brings to the card is brought again if that was lost.
+pub(crate) mod once;
 pub(crate) mod one_address;
 pub(crate) mod pages;
 pub(crate) mod again;

@@ -247,6 +247,9 @@ pub mod shader_cache;
 /// (`WINMAC_HEAT_HAZE`, `WINMAC_DISTANCE_BLUR`, `WINMAC_DEPTH_OF_FIELD`).
 #[cfg_attr(not(windows), allow(dead_code))]
 pub mod screen_effects;
+/// mac: how dark the title makes the corners of the picture (`WINMAC_VIGNETTE`).
+#[cfg_attr(not(windows), allow(dead_code))]
+pub mod vignette;
 /// mac: entries of the title's tables that the graphics chip changes for one program.
 #[cfg(any(windows, test))]
 #[cfg_attr(not(windows), allow(dead_code))]

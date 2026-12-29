@@ -1,0 +1,463 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 bobaknabe (https://github.com/TheHandsomeShr3k). Additional terms: NOTICE
+//! mac: how much darker the title makes the corners of the picture (`WINMAC_VIGNETTE`, a share from 0 to 1; the F10 menu changes it while the
+//! title runs). 1, or nothing: as the title does it, and then nothing here records anything.
+//!
+//! The title's last program for the picture, the one that lays its colours on, multiplies what is outside an ellipse with a colour, the more
+//! the further out it is: with 1 where nothing happens, with the colour itself where all of it does. The colour and how much of it there is
+//! come from a block of constants ([`BLOCK`]). There are twelve forms of that program (with grain, with masks and so on), and they all do it
+//! the same way.
+//!
+//! So a colour that is nearer to white by the share ([`colour`]) gives exactly the picture in between: at 0 the one without a vignette, bit
+//! for bit. The amount in the block would do as well, but the title also uses it for something else, a blur towards the edges that its
+//! menus have.
+//!
+//! No program is changed for it, and none of the title's memory. For that one draw the GPU gets a copy of the block with the other colour, in
+//! this order, with a barrier between the steps:
+//!
+//! 1. the block is copied as it is right then, all but the colour, which the processor has put there; and the address in the entry of the
+//!    program's table that names the block is kept;
+//! 2. that entry has the copy's address;
+//! 3. the draw;
+//! 4. the entry is what it was, before anything but the draws of the same pass can look.
+//!
+//! What stays: a vignette with a colour of its own, as a red edge would be ([`tint`]). That is no darkening of the lens but something the
+//! title wants to say. The bars and fades of a cutscene and the ring of a scope are drawn by others.
+//!
+//! What does not fit (other programs, no block where it is looked for, no memory) is left as the title does it, and the log says so once.
+//! After an error of the graphics chip it stays off ([`crate::lent`]).
+
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::{Mutex, OnceLock};
+
+#[cfg(windows)]
+mod card;
+#[cfg(windows)]
+pub(crate) use card::{Back, less};
+
+pub(crate) const NAME: &str = "WINMAC_VIGNETTE";
+/// The log target: a filter that shows the Metal backend's lines, as the starter's does, shows these.
+const LOG: &str = "winmac_gpu::metal::vignette";
+
+/// The programs, by the [`mark`](crate::pipeline::keep_bounds::mark) of their hash (`crate::screen_effects` looks for them).
+pub(crate) const PROGRAMS: [u32; 12] = [
+    0x16a9_0142, 0xf740_60ac, 0x5db8_b3c9, 0xfd70_6367, 0xfbf1_a84e, 0x887d_6003, 0x56f6_089c, 0x8ff8_02c9, 0xb7d5_9197, 0x1114_cb80,
+    0xc966_dc5c, 0xc995_6554,
+];
+
+/// Where the program's table is (its root parameter), and at which dword it names the block.
+pub(crate) const TABLE: usize = 1;
+pub(crate) const BLOCK: u32 = 336;
+/// The byte in the block where the colour is, three numbers, and the amount right behind them.
+const COLOUR: u64 = 608;
+const COLOUR_BYTES: u64 = 12;
+const LOOKED: usize = 16;
+/// How much of the block the programs read, and how much of it is copied at most. (The entry still says how long the title's is.)
+const NEEDED: u64 = 1352;
+const COPIED: u64 = 1536;
+
+/// The share asked for by the environment and the menu, as bits of an `f32`. While it is 1 this is all a draw looks at.
+static SHARE: AtomicU32 = AtomicU32::new(ALL);
+const ALL: u32 = 1.0f32.to_bits();
+/// What the menu asks for, or [`NOT_ASKED`].
+static ASKED: AtomicU32 = AtomicU32::new(NOT_ASKED);
+const NOT_ASKED: u32 = u32::MAX;
+/// Whether this version of the title has a program that is known here.
+static FOUND: AtomicBool = AtomicBool::new(false);
+
+/// The share a value of the environment asks for; none: it is no share.
+fn share_by(value: &str) -> Option<f32> {
+    value.trim().parse::<f32>().ok().filter(|s| (0.0..=1.0).contains(s))
+}
+
+fn environment() -> f32 {
+    static ASKED: OnceLock<f32> = OnceLock::new();
+    *ASKED.get_or_init(|| {
+        let value = std::env::var(NAME).unwrap_or_default();
+        if value.trim().is_empty() {
+            return 1.0;
+        }
+        share_by(&value).unwrap_or_else(|| {
+            tracing::warn!("{NAME} is a share from 0 (none) to 1 (as the game does it), not {value:?}: the vignette is as the game does it");
+            1.0
+        })
+    })
+}
+
+fn settle() {
+    let share = match ASKED.load(Ordering::Acquire) {
+        NOT_ASKED => environment(),
+        asked => f32::from_bits(asked),
+    };
+    SHARE.store(share.to_bits(), Ordering::Release);
+}
+
+/// Before the title draws: the environment counts from here on, and the log says so.
+pub(crate) fn announce() {
+    settle();
+    if !whole() {
+        tracing::info!(target: LOG, "{NAME}={}: the corners of the picture get {} % of the game's vignette", share(), percent());
+    }
+}
+
+/// From any thread: this share of the vignette (0 to 1) from the next draw on; `None`: as the environment says.
+pub fn ask(share: Option<f64>) {
+    let asked = share.map_or(NOT_ASKED, |s| if s.is_finite() { (s.clamp(0.0, 1.0) as f32).to_bits() } else { ALL });
+    ASKED.store(asked, Ordering::Release);
+    settle();
+}
+
+fn share() -> f32 {
+    f32::from_bits(SHARE.load(Ordering::Relaxed))
+}
+
+/// How much of the vignette there is now, in percent.
+pub fn percent() -> u32 {
+    (share() * 100.0).round() as u32
+}
+
+/// Whether it can be changed in this version of the title.
+pub fn known() -> bool {
+    FOUND.load(Ordering::Relaxed)
+}
+
+/// Whether it is as the title does it: then nothing is recorded for it.
+#[inline]
+pub(crate) fn whole() -> bool {
+    SHARE.load(Ordering::Relaxed) == ALL
+}
+
+/// A pipeline with one of the [`PROGRAMS`] was made.
+pub(crate) fn found() {
+    FOUND.store(true, Ordering::Relaxed);
+}
+
+/// How much of a vignette's colour is a hue: 0 for black and every grey, 1 from a clearly red or blue one on, with no step between them, so
+/// that nothing jumps while the title goes from one to the other.
+fn tint(colour: [f32; 3]) -> f32 {
+    const GREY: f32 = 0.1;
+    const CLEAR: f32 = 0.3;
+    let apart = colour.into_iter().fold(f32::MIN, f32::max) - colour.into_iter().fold(f32::MAX, f32::min);
+    let t = ((apart - GREY) / (CLEAR - GREY)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+/// The colour that leaves `share` of the vignette with the title's `colour` and `amount`; none: the title's own does.
+fn colour(colour: [f32; 3], amount: f32, share: f32) -> Option<[f32; 3]> {
+    if amount == 0.0 || !amount.is_finite() || colour.iter().any(|c| !c.is_finite()) {
+        return None;
+    }
+    let share = share + (1.0 - share) * tint(colour);
+    let less = colour.map(|c| 1.0 + share * (c - 1.0));
+    (share < 1.0 && less != colour).then_some(less)
+}
+
+/// The colour and the amount in the bytes at [`COLOUR`] of the block.
+fn read(bytes: [u8; LOOKED]) -> ([f32; 3], f32) {
+    let at = |i: usize| f32::from_le_bytes(std::array::from_fn(|b| bytes[i * 4 + b]));
+    ([at(0), at(1), at(2)], at(3))
+}
+
+/// How much of a block of `len` bytes is copied; none: it is no block of theirs.
+fn copied(len: u64) -> Option<u64> {
+    (len >= NEEDED).then_some(len.min(COPIED) & !3)
+}
+
+/// Bytes of an entry of the title's tables that say where a block is, and where they are in it.
+const ADDRESS: u64 = 8;
+const ADDRESS_AT: u64 = 0;
+/// Our memory: so many places for a copy of the block, each this long. Behind the copy: its own address, and the one that is kept.
+const PLACES: usize = 128;
+const PLACE: u64 = 2048;
+const OWN_AT: u64 = COPIED;
+const KEPT_AT: u64 = COPIED + ADDRESS;
+const MEMORY: usize = PLACES * PLACE as usize;
+
+/// Where bytes are.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+enum Place {
+    /// In the title's block.
+    Block(u64),
+    /// In the title's table: the byte in its heap.
+    Table(u64),
+    /// In our memory: the byte in it.
+    Ours(u64),
+}
+
+/// What the GPU does around the draw.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Step {
+    /// What comes next waits for all before it, and sees it.
+    Barrier,
+    /// So many bytes go from one place to another.
+    Copy(Place, Place, u64),
+}
+
+/// Of draw `turn`, whose block is named by `slot` of a heap with `entry` bytes each: where its address is in the title's table, and where
+/// our place for it begins.
+fn places(slot: u32, entry: u64, turn: usize) -> (Place, u64) {
+    (Place::Table(u64::from(slot) * entry + ADDRESS_AT), (turn % PLACES) as u64 * PLACE)
+}
+
+/// Steps 1 and 2 for a block of which `bytes` are copied. (The colour in our place is there already.)
+fn ahead((there, ours): (Place, u64), bytes: u64) -> [Step; 7] {
+    use Step::{Barrier, Copy};
+    let behind = COLOUR + COLOUR_BYTES;
+    [
+        Barrier,
+        Copy(Place::Block(0), Place::Ours(ours), COLOUR),
+        Copy(Place::Block(behind), Place::Ours(ours + behind), bytes - behind),
+        Copy(there, Place::Ours(ours + KEPT_AT), ADDRESS),
+        Barrier,
+        Copy(Place::Ours(ours + OWN_AT), there, ADDRESS),
+        Barrier,
+    ]
+}
+
+/// Step 4.
+fn behind((there, ours): (Place, u64)) -> [Step; 3] {
+    [Step::Barrier, Step::Copy(Place::Ours(ours + KEPT_AT), there, ADDRESS), Step::Barrier]
+}
+
+/// Why it is left as the title does it, once for each reason.
+pub(crate) fn said(why: &'static str) {
+    static SAID: Mutex<Vec<&'static str>> = Mutex::new(Vec::new());
+    let mut said = SAID.lock().unwrap_or_else(|e| e.into_inner());
+    if !said.contains(&why) {
+        said.push(why);
+        tracing::warn!("the vignette stays as the game draws it: {why}");
+    }
+}
+
+/// Lines on what the title asks for: this many different ones, in steps of a tenth.
+const TOLD: usize = 12;
+
+/// Notes a vignette of the title's: true if it is one the log has not named yet.
+fn new_to(told: &mut Vec<[i32; 4]>, colour: [f32; 3], amount: f32) -> bool {
+    let tenths = |x: f32| (x * 10.0).round() as i32;
+    let it = [tenths(colour[0]), tenths(colour[1]), tenths(colour[2]), tenths(amount)];
+    let new = told.len() < TOLD && !told.contains(&it);
+    if new {
+        told.push(it);
+    }
+    new
+}
+
+fn tell(title: [f32; 3], amount: f32, less: Option<[f32; 3]>) {
+    static NAMED: Mutex<Vec<[i32; 4]>> = Mutex::new(Vec::new());
+    if amount != 0.0 && new_to(&mut NAMED.lock().unwrap_or_else(|e| e.into_inner()), title, amount) {
+        tracing::info!(target: LOG, "the game's vignette: colour {title:.2?}, amount {amount:.2}; at {} % the colour is {:.2?}", percent(), less.unwrap_or(title));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::{BTreeSet, HashMap};
+
+    use super::*;
+
+    const BLACK: [f32; 3] = [0.0; 3];
+    const RED: [f32; 3] = [1.0, 0.0, 0.0];
+
+    /// What the title's programs make of a pixel: `ramp` says how far out it is.
+    fn title(pixel: [f32; 3], colour: [f32; 3], amount: f32, ramp: f32) -> [f32; 3] {
+        std::array::from_fn(|i| (colour[i] * pixel[i] - pixel[i]) * (amount * ramp) + pixel[i])
+    }
+
+    #[test]
+    fn a_share_is_a_number_from_none_to_all() {
+        for (value, share) in [("0", 0.0), (" 0.35 ", 0.35), ("1", 1.0), ("1.0", 1.0), (".5", 0.5)] {
+            assert_eq!(share_by(value), Some(share), "{value:?}");
+        }
+        for value in ["", "off", "-0.1", "1.01", "50", "NaN", "inf", "50%"] {
+            assert_eq!(share_by(value), None, "{value:?}");
+        }
+    }
+
+    #[test]
+    fn the_picture_is_the_one_in_between() {
+        let pixels = [[0.2, 0.4, 0.9], [3.0, 0.01, 1.0], [0.0; 3]];
+        for vignette in [BLACK, [0.2; 3], [0.10, 0.08, 0.05], [0.9; 3]] {
+            for (amount, ramp) in [(1.0, 1.0), (0.6, 0.35), (1.3, 0.9), (0.4, 0.0)] {
+                for pixel in pixels {
+                    let all = title(pixel, vignette, amount, ramp);
+                    for share in [0.0f32, 0.1, 0.5, 0.9] {
+                        let less = colour(vignette, amount, share).expect("another colour");
+                        let made = title(pixel, less, amount, ramp);
+                        for i in 0..3 {
+                            let between = pixel[i] + share * (all[i] - pixel[i]);
+                            assert!((made[i] - between).abs() <= 1e-6 * pixel[i].max(1.0), "{vignette:?} {amount} {ramp} {share}: {} for {between}", made[i]);
+                        }
+                        if share == 0.0 {
+                            assert_eq!(made.map(f32::to_bits), pixel.map(f32::to_bits), "without it not one bit is another");
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn nothing_is_recorded_where_the_picture_would_be_the_same() {
+        assert_eq!(colour(BLACK, 0.7, 1.0), None, "all of it");
+        assert_eq!(colour(BLACK, 0.0, 0.0), None, "the title has none");
+        assert_eq!(colour([1.0; 3], 0.7, 0.0), None, "white changes nothing");
+        for broken in [f32::NAN, f32::INFINITY] {
+            assert_eq!(colour(BLACK, broken, 0.0), None);
+            assert_eq!(colour([0.0, broken, 0.0], 1.0, 0.0), None);
+        }
+    }
+
+    /// A red edge says something: it stays. And between a grey one and a red one nothing jumps.
+    #[test]
+    fn a_vignette_with_a_colour_of_its_own_stays() {
+        for own in [RED, [0.5, 0.0, 0.0], [0.0, 0.2, 0.8], [0.6, 0.1, 0.1]] {
+            assert_eq!(colour(own, 1.0, 0.0), None, "{own:?}");
+        }
+        for grey in [BLACK, [0.5; 3], [0.08, 0.05, 0.02]] {
+            assert_eq!(colour(grey, 1.0, 0.0), Some([1.0; 3]), "{grey:?}");
+        }
+        let mut last = 0.0;
+        for step in 0..=1000 {
+            let now = tint([step as f32 / 1000.0, 0.0, 0.0]);
+            assert!(now >= last && now - last < 0.01, "{step}: {last} to {now}");
+            last = now;
+        }
+        assert_eq!(last, 1.0);
+    }
+
+    #[test]
+    fn the_menu_counts_more_than_the_environment() {
+        assert!(whole(), "without either: as the title does it");
+        ask(Some(0.35));
+        assert_eq!((percent(), whole()), (35, false));
+        ask(Some(0.0));
+        assert_eq!((percent(), whole()), (0, false));
+        for all in [Some(1.0), Some(7.0), Some(f64::NAN), None] {
+            ask(Some(0.5));
+            ask(all);
+            assert_eq!((percent(), whole()), (100, true), "{all:?}");
+        }
+    }
+
+    #[test]
+    fn the_colour_and_the_amount_are_read_in_their_order() {
+        let mut bytes = [0u8; LOOKED];
+        for (i, x) in [0.1f32, 0.2, 0.3, 0.4].into_iter().enumerate() {
+            bytes[i * 4..][..4].copy_from_slice(&x.to_le_bytes());
+        }
+        assert_eq!(read(bytes), ([0.1, 0.2, 0.3], 0.4));
+    }
+
+    #[test]
+    fn the_log_does_not_fill() {
+        let mut told = Vec::new();
+        assert!(new_to(&mut told, BLACK, 0.5));
+        assert!(!new_to(&mut told, BLACK, 0.51), "no line for a hundredth");
+        assert!(new_to(&mut told, BLACK, 0.7));
+        assert_eq!((0..1000).filter(|&i| new_to(&mut told, [i as f32; 3], 1.0)).count(), TOLD - 2);
+    }
+
+    const ENTRY: u64 = 24;
+    const SLOT: u32 = 77;
+
+    /// The four bytes at a place, by the place of the first.
+    type Word = Place;
+
+    fn word(place: Place, by: u64) -> Word {
+        match place {
+            Place::Block(at) => Place::Block(at + by),
+            Place::Table(at) => Place::Table(at + by),
+            Place::Ours(at) => Place::Ours(at + by),
+        }
+    }
+
+    /// A graphics chip that does the steps, and finds fault where one reads or writes what nothing waits for.
+    #[derive(Default)]
+    struct Chip {
+        words: HashMap<Word, u64>,
+        read: BTreeSet<Word>,
+        written: BTreeSet<Word>,
+    }
+
+    impl Chip {
+        fn reads(&mut self, what: Word) -> u64 {
+            assert!(!self.written.contains(&what), "{what:?} is read, and nothing waits for what wrote it");
+            self.read.insert(what);
+            self.words[&what]
+        }
+
+        fn writes(&mut self, what: Word, is: u64) {
+            assert!(!self.written.contains(&what) && !self.read.contains(&what), "{what:?} is written, and nothing waits for what used it");
+            assert!(!matches!(what, Place::Block(_)), "the title's memory stays as it is");
+            self.written.insert(what);
+            self.words.insert(what, is);
+        }
+
+        fn run(&mut self, steps: &[Step]) {
+            for &step in steps {
+                match step {
+                    Step::Barrier => (self.read, self.written) = Default::default(),
+                    Step::Copy(from, to, bytes) => {
+                        assert!(bytes > 0 && bytes % 4 == 0);
+                        for by in (0..bytes).step_by(4) {
+                            let is = self.reads(word(from, by));
+                            self.writes(word(to, by), is);
+                        }
+                    }
+                }
+            }
+        }
+
+        /// The block a program finds behind the table's entry, whose two words say where it is.
+        fn block(&mut self, bytes: u64) -> Vec<u64> {
+            let there = places(SLOT, ENTRY, 0).0;
+            let at = [self.reads(there), self.reads(word(there, 4))];
+            (0..bytes).step_by(4).map(|by| self.reads(if at == TITLES { Place::Block(by) } else { assert_eq!(at[1], OURS); Place::Ours(at[0] + by) })).collect()
+        }
+    }
+
+    /// The title's address, and the second word of each of ours.
+    const TITLES: [u64; 2] = [0xaaaa, 0xbbbb];
+    const OURS: u64 = 0xcccc;
+    /// What the processor puts where the colour is.
+    const LESS: u64 = 0xdddd;
+
+    #[test]
+    fn the_draw_finds_the_block_of_now_with_the_other_colour_and_the_table_is_the_titles_again() {
+        let mut chip = Chip::default();
+        let there = places(SLOT, ENTRY, 0).0;
+        chip.words.extend([(there, TITLES[0]), (word(there, 4), TITLES[1])]);
+        for place in 0..PLACES as u64 {
+            chip.words.extend([(Place::Ours(place * PLACE + OWN_AT), place * PLACE), (Place::Ours(place * PLACE + OWN_AT + 4), OURS)]);
+        }
+        for turn in 0..PLACES + 3 {
+            let bytes = if turn % 2 == 0 { COPIED } else { NEEDED };
+            let is = |by: u64| turn as u64 * 10_000 + by;
+            chip.words.extend((0..COPIED).step_by(4).map(|by| (Place::Block(by), is(by))));
+            let places = places(SLOT, ENTRY, turn);
+            for by in (0..COLOUR_BYTES).step_by(4) {
+                chip.words.insert(Place::Ours(places.1 + COLOUR + by), LESS + turn as u64);
+            }
+            chip.run(&ahead(places, bytes));
+            let colour = COLOUR..COLOUR + COLOUR_BYTES;
+            let want: Vec<u64> = (0..bytes).step_by(4).map(|by| if colour.contains(&by) { LESS + turn as u64 } else { is(by) }).collect();
+            assert_eq!(chip.block(bytes), want, "the block of now, and only the colour is another");
+            chip.run(&behind(places));
+            let titles: Vec<u64> = (0..bytes).step_by(4).map(is).collect();
+            assert_eq!(chip.block(bytes), titles, "whatever looks next finds the title's");
+            chip.run(&[Step::Barrier]);
+        }
+    }
+
+    #[test]
+    fn each_place_is_its_own_and_starts_where_a_block_may() {
+        const { assert!(KEPT_AT + ADDRESS <= PLACE && COLOUR + LOOKED as u64 <= NEEDED && PLACE % 256 == 0) };
+        assert_eq!([0, NEEDED - 1, NEEDED, 1355, COPIED, 1 << 16].map(copied), [None, None, Some(NEEDED), Some(NEEDED), Some(COPIED), Some(COPIED)]);
+        let starts: BTreeSet<u64> = (0..PLACES).map(|turn| places(SLOT, ENTRY, turn).1).collect();
+        assert_eq!(starts.len(), PLACES);
+        assert!(starts.iter().all(|s| s % PLACE == 0 && s + PLACE <= MEMORY as u64));
+        assert_eq!(places(SLOT, ENTRY, 0), places(SLOT, ENTRY, PLACES), "and nothing piles up");
+        assert_eq!(places(3, ENTRY, 0).0, Place::Table(72));
+    }
+}

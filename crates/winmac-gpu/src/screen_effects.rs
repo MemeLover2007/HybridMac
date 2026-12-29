@@ -75,6 +75,8 @@ pub(crate) enum Part {
     Air,
     /// The later program that lays all of it over the picture (a dispatch). Never left out: see `crate::air_whole`.
     Lays,
+    /// The last program for the picture, which also makes its corners darker. Never left out: see `crate::vignette`.
+    Corners,
 }
 
 /// What becomes of a draw or dispatch.
@@ -170,18 +172,27 @@ pub(crate) fn off() -> u8 {
 /// What a new pipeline with the programs `hashes` does.
 pub(crate) fn part<'a>(hashes: impl IntoIterator<Item = &'a str>) -> Part {
     let part = part_of(&KNOWN, hashes);
-    FOUND.fetch_or(if part == Part::Lays { LAYS } else { effect_of(part) }, Ordering::Relaxed);
+    match part {
+        Part::Corners => crate::vignette::found(),
+        _ => {
+            FOUND.fetch_or(if part == Part::Lays { LAYS } else { effect_of(part) }, Ordering::Relaxed);
+        }
+    }
     part
 }
 
 fn part_of<'a>(known: &[(u32, Part)], hashes: impl IntoIterator<Item = &'a str>) -> Part {
-    hashes.into_iter().map(mark).find_map(|m| known.iter().find(|k| k.0 == m)).map_or(Part::None, |k| k.1)
+    hashes.into_iter().map(mark).find_map(|m| marked(known, m)).unwrap_or_default()
+}
+
+fn marked(known: &[(u32, Part)], mark: u32) -> Option<Part> {
+    known.iter().find(|k| k.0 == mark).map(|k| k.1).or_else(|| crate::vignette::PROGRAMS.contains(&mark).then_some(Part::Corners))
 }
 
 /// The effect a part belongs to, as its bit; 0 for none.
 const fn effect_of(part: Part) -> u8 {
     match part {
-        Part::None | Part::Lays => 0,
+        Part::None | Part::Lays | Part::Corners => 0,
         Part::Blend => Effect::DepthOfField as u8,
         Part::Haze => Effect::HeatHaze as u8,
         Part::Air => Effect::DistanceBlur as u8,
@@ -208,6 +219,9 @@ pub(crate) fn presented() {
         }
         if found & LAYS == 0 && crate::air_whole::on() {
             tracing::warn!("haze stays as the game draws it: this version of the game has another program for it");
+        }
+        if !crate::vignette::known() && !crate::vignette::whole() {
+            crate::vignette::said("this version of the game has other programs for it");
         }
     }
 }
@@ -248,7 +262,7 @@ mod tests {
     #[test]
     fn the_program_that_lays_the_air_over_the_picture_always_runs() {
         assert_eq!(KNOWN.iter().filter(|k| k.1 == Part::Lays).count(), 2);
-        assert!((0..=ALL).all(|off| instead(Part::Lays, off) == Instead::Draw));
+        assert!((0..=ALL).all(|off| [Part::Lays, Part::Corners].iter().all(|&p| instead(p, off) == Instead::Draw)));
         assert_eq!(LAYS & ALL, 0, "a bit of its own");
     }
 
@@ -285,6 +299,7 @@ mod tests {
         assert_eq!(part_of(&known, ["8899aabbccddeeff"]), Part::Haze);
         assert_eq!(part_of(&known, ["ffffffffffffffff"]), Part::None);
         assert_eq!(part_of(&known, []), Part::None);
+        assert!(crate::vignette::PROGRAMS.iter().all(|&m| marked(&known, m) == Some(Part::Corners)));
     }
 
     #[test]
@@ -292,6 +307,8 @@ mod tests {
         for (i, a) in KNOWN.iter().enumerate() {
             assert!(KNOWN[i + 1..].iter().all(|b| b.0 != a.0));
         }
+        let all: std::collections::BTreeSet<u32> = KNOWN.iter().map(|k| k.0).chain(crate::vignette::PROGRAMS).collect();
+        assert_eq!(all.len(), KNOWN.len() + crate::vignette::PROGRAMS.len());
         assert!(EFFECTS.iter().all(|&e| KNOWN.iter().any(|k| effect_of(k.1) == e as u8)), "each effect has a program");
     }
 

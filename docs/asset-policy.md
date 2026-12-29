@@ -26,7 +26,8 @@ twenty-two programs from the rest, as they keep their bounds checks,
 `crates/winmac-gpu/src/pipeline/keep_bounds.rs` has a 32-bit check number of each
 one's hash, not the hash, and nothing of the program itself. So does
 `crates/winmac-gpu/src/screen_effects.rs`, for the six programs that make the
-title's distance soft.
+title's distance soft, and `crates/winmac-gpu/src/vignette.rs`, for the twelve
+that make the corners of its picture darker.
 
 You supply your own legally obtained copy of the title. WinMac reads it from
 `game_dir` in `winmac.toml` and writes derived data to `cache_dir`; both live

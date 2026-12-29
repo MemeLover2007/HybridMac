@@ -499,6 +499,8 @@ pub(crate) struct Recording {
     heaps: [usize; 2],
     /// Cached `(start, end, step, twin)` for bound `[view, sampler]` heaps.
     heap_spans: [Option<(u64, u64, u64, &'static crate::descriptor::metal::MetalHeap)>; 2],
+    /// mac (`crate::vignette`): what is put back into the title's table when the open pass ends. With no pass open there is none.
+    lent: Option<crate::vignette::Back>,
     /// Reusable scratch buffers for `arguments_into` (avoiding per-draw/dispatch Vec allocs).
     arg_buf: Vec<u8>,
     // Cleared for each user-data block. Retain only the allocation across recordings.
@@ -1268,6 +1270,15 @@ impl Recording {
             if std::mem::take(&mut self.locks_alone) {
                 self.current.stream.barrier();
             }
+            self.put_back();
+        }
+    }
+
+    /// mac (`crate::vignette`): what was lent for a draw of the pass that has just ended, or could not begin, is put back.
+    #[inline]
+    fn put_back(&mut self) {
+        if let Some(lent) = self.lent.take() {
+            lent.record(&mut self.current.stream);
         }
     }
 
@@ -3128,7 +3139,12 @@ impl Recording {
         if self.pass_mesh.is_some_and(|open| open != mesh) && mesh_passes() {
             self.part_pass();
         }
+        // (Right ahead of the pass: whatever ends one ahead of it would put back what this lends.)
+        if !crate::vignette::whole() && crate::pipeline::screen_part(self.pipeline as This) == crate::screen_effects::Part::Corners {
+            self.vignette();
+        }
         if !self.pass() {
+            self.put_back();
             self.stage_args = stages;
             return None;
         }
@@ -5809,6 +5825,39 @@ impl Recording {
         };
         let Some(view) = crate::descriptor::view(table + u64::from(u.table_offset_dwords) * 4) else { return false };
         self.clear_view(&view, [0; 4], true, &[])
+    }
+
+    /// Right before the pass of a draw is opened, or goes on, whose program makes the corners of the picture darker: it finds less of that in
+    /// its constants ([`crate::vignette`]), until that pass ends ([`Recording::put_back`]).
+    #[cold]
+    #[inline(never)]
+    fn vignette(&mut self) {
+        use crate::descriptor::View;
+        use crate::vignette::{BLOCK, TABLE, less, said};
+        let Some(m) = crate::metal::metal() else { return };
+        let found = || {
+            let (start, end, step, heap) = self.heap_spans[0]?;
+            let &Root::Table(table) = self.roots[0].get(TABLE)? else { return None };
+            let at = table + u64::from(BLOCK) * 4;
+            let slot = (start..end).contains(&at).then_some(((at - start) / step) as u32)?;
+            let view = crate::descriptor::view(at)?;
+            let (block, len) = match &*view {
+                &View::Constant(address, size) => (address, u64::from(size)),
+                view => crate::descriptor::host::buffer_range(view)?,
+            };
+            (block != 0).then_some((heap, slot, block, len))
+        };
+        let Some((heap, slot, block, len)) = found() else { return said("its block was not where it is looked for") };
+        // Lent already, and the open pass goes on with this draw.
+        if self.lent.as_ref().is_some_and(|lent| lent.serves(heap.handle(), slot, block)) && self.pass == Some(self.pass_key()) {
+            return;
+        }
+        let Some(less) = less(m.errors(), std::ptr::from_ref(heap) as usize, slot, block, len) else { return };
+        let Some(place) = self.translate_cached(block, less.bytes).filter(|p| p.left as u64 >= less.bytes) else {
+            return said("its block is in memory the graphics chip does not see");
+        };
+        self.end_pass();
+        self.lent = Some(less.record(&mut self.current.stream, heap.handle(), slot, block, place));
     }
 
     /// Right before a dispatch is recorded: if it lays the light of the air over the picture, it finds the whole picture in place of the

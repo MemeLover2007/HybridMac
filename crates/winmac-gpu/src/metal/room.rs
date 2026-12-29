@@ -16,16 +16,31 @@ use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 
 use super::format::mtl;
+use super::texture::MetalTexture;
 use super::{Handle, Metal, Object, TextureArgs};
 use crate::atomic_room::{self, Level};
+use crate::resource::ResourceDesc;
 
 /// `MTLTextureUsageShaderWrite`.
 const SHADER_WRITE: u64 = 2;
 
+/// `D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS`.
+const UNORDERED: u32 = 4;
+
 /// The title has written a texture without room as whole numbers ([`written`]).
 static WRITTEN: AtomicBool = AtomicBool::new(false);
 
+#[cfg(test)]
+thread_local! {
+    /// On this thread: what the switch says, and whether the title has written a texture without room.
+    pub(crate) static HERE: std::cell::Cell<Option<(Level, bool)>> = const { std::cell::Cell::new(None) };
+}
+
 fn level() -> Level {
+    #[cfg(test)]
+    if let Some((level, written)) = HERE.get() {
+        return level.now(written);
+    }
     static LEVEL: OnceLock<Level> = OnceLock::new();
     let level = *LEVEL.get_or_init(|| {
         let level = Level::asked(std::env::var("WINMAC_METAL_ATOMIC_ROOM").ok().as_deref());
@@ -38,7 +53,7 @@ fn level() -> Level {
         }
         level
     });
-    if level == Level::Whole && WRITTEN.load(Relaxed) { Level::All } else { level }
+    level.now(WRITTEN.load(Relaxed))
 }
 
 /// Whether textures get room at all.
@@ -46,10 +61,27 @@ pub(super) fn on() -> bool {
     level() != Level::Off
 }
 
-/// A shader may write texture `t` as `view`, a Metal pixel format. With `whole` one of whole numbers of a texture that was
-/// made as something else has no room behind it: every texture made from here on gets some, as with `1`.
-pub(crate) fn written(t: &super::texture::MetalTexture, view: u64) {
-    if atomic_room::whole_view(view) && level() == Level::Whole && !Level::Whole.gives(t.console_format) && !WRITTEN.swap(true, Relaxed) {
+/// Notes that the title has written a texture without room as whole numbers; whether that was known.
+fn note_written() -> bool {
+    #[cfg(test)]
+    if let Some((level, written)) = HERE.get() {
+        HERE.set(Some((level, true)));
+        return written;
+    }
+    WRITTEN.swap(true, Relaxed)
+}
+
+/// A shader may write texture `t` as DXGI format `view`. With `whole`, if that is one of whole numbers and `t` was made
+/// without room, every texture made from here on gets some, as with `1`. `t` itself stays as it is ([`lacks`]).
+pub(crate) fn written(t: &MetalTexture, view: u32) {
+    if level().lacks(t.roomy, view) {
+        told(t, view);
+    }
+}
+
+/// `t`, which has no room, stands for one that is written as DXGI format `view`, of whole numbers.
+fn told(t: &MetalTexture, view: u32) {
+    if !note_written() {
         tracing::warn!(
             made = t.console_format,
             view,
@@ -65,6 +97,39 @@ pub(super) fn gives(dxgi: u32) -> bool {
     level().gives(dxgi)
 }
 
+/// Whether a texture of `args` is one that atomics may write past the end of: 8 or 16 bits a texel, and shaders write it.
+fn needs(args: &TextureArgs) -> bool {
+    atomic_room::per_word(args.format) != 0 && args.usage & SHADER_WRITE != 0
+}
+
+/// The DXGI format that says whether the texture of `args` for the title's `desc` at `memory` gets room: its own, or with
+/// `whole` that of another texture the title has over the same memory, if that is one of whole numbers or of no type. One
+/// Metal texture stands for both (`crate::resource::memory_key`), and whichever is asked for first has it made.
+pub(super) fn decides(memory: usize, desc: &ResourceDesc, args: &TextureArgs) -> u32 {
+    if level() != Level::Whole || atomic_room::whole(desc.format) || !needs(args) {
+        return desc.format;
+    }
+    crate::resource::format_at(memory as u64, desc, |d| d.flags & UNORDERED != 0 && atomic_room::whole(d.format)).unwrap_or(desc.format)
+}
+
+/// Whether texture `t`, found for the title's `desc` at `memory`, is made again as it has no room and that one needs some. Not
+/// while the title has another texture that `t` is good for: the slots of that one go on naming `t`, but a pass into it, a
+/// clear or a copy of it would find the new one, and its picture would stand still for good. Then the slots of this one name
+/// `t` too, so it stays when that one is gone, and every texture made from here on gets room ([`told`]). A depth texture has
+/// no room in any case: shaders write its twin.
+pub(super) fn lacks(t: &MetalTexture, memory: usize, desc: &ResourceDesc) -> bool {
+    let level = level();
+    let short = |d: &ResourceDesc| d.flags & UNORDERED != 0 && level.lacks(t.roomy, d.format);
+    if atomic_room::per_word(t.format) == 0 || !short(desc) {
+        return false;
+    }
+    let alone = crate::resource::format_at(memory as u64, desc, |d| !short(d)).is_none();
+    if !alone {
+        told(t, desc.format);
+    }
+    alone
+}
+
 /// The bytes to keep free behind a texture of `args`, made by the title in DXGI format `dxgi`, that takes `own` bytes
 /// in a heap; 0 for one that needs none or gets none.
 pub(super) fn behind(m: &Metal, args: &TextureArgs, dxgi: u32, own: u64) -> u64 {
@@ -73,10 +138,10 @@ pub(super) fn behind(m: &Metal, args: &TextureArgs, dxgi: u32, own: u64) -> u64 
 
 /// [`behind`] for one that gets room.
 pub(super) fn behind_any(m: &Metal, args: &TextureArgs, own: u64) -> u64 {
-    let per_word = atomic_room::per_word(args.format);
-    if per_word == 0 || args.usage & SHADER_WRITE == 0 {
+    if !needs(args) {
         return 0;
     }
+    let per_word = atomic_room::per_word(args.format);
     let wide = m.heap_texture_size(&TextureArgs { format: mtl::R32_UINT, ..*args }).map_or(0, |(size, _)| size);
     atomic_room::room(own, wide, per_word)
 }
@@ -133,7 +198,7 @@ pub(super) fn apart(m: &Metal, args: &TextureArgs) -> Option<(Object, Apart)> {
 
 /// A texture of `args` with room behind it if it needs any, else (or if Metal gives no such heap) as ever.
 fn made(m: &Metal, args: &TextureArgs) -> Option<(Object, Option<Apart>)> {
-    if atomic_room::per_word(args.format) != 0 && args.usage & SHADER_WRITE != 0 {
+    if needs(args) {
         if let Some((made, apart)) = apart(m, args) {
             return Some((made, Some(apart)));
         }
@@ -244,4 +309,140 @@ fn text(level: Level, when: &str, a: &[u64; 6], p: &[u64; 5]) -> String {
 #[cfg(test)]
 pub(super) fn now() -> String {
     text(level(), "now", &std::array::from_fn(|i| APART[i].load(Relaxed)), &std::array::from_fn(|i| POOL[i].load(Relaxed)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::metal::texture::bare;
+
+    /// `desc` in another format, width and with other flags.
+    fn like(desc: &ResourceDesc, format: u32, width: u64, flags: u32) -> ResourceDesc {
+        let mut d = *desc;
+        (d.format, d.width, d.flags) = (format, width, flags);
+        d
+    }
+
+    /// A texture that was made for one of R8_UNORM, with room (`roomy`) or without.
+    fn there(roomy: bool) -> MetalTexture {
+        let mut t = bare();
+        (t.console_format, t.format, t.roomy) = (61, mtl::R8_UNORM, roomy);
+        t
+    }
+
+    /// [`HERE`] set for `run`, and what it says after it.
+    fn with(level: Level, run: impl FnOnce()) -> (Level, bool) {
+        HERE.set(Some((level, false)));
+        run();
+        HERE.take().expect("set above")
+    }
+
+    /// With `whole`, a view of whole numbers of a texture that was made without room has every texture made from then on get
+    /// some. No other view does, none of a texture with room, and with no other value of the switch.
+    #[test]
+    fn a_view_of_whole_numbers_of_a_texture_without_room_gives_all_room() {
+        // R8 as UNORM, UINT, SINT, SNORM; R16 as UINT, SINT, FLOAT; RG8 as UNORM, UINT.
+        for (view, whole) in [(61, false), (62, true), (64, true), (63, false), (57, true), (59, true), (54, false), (49, false), (50, false)] {
+            let after = with(Level::Whole, || {
+                assert!(!gives(61) && gives(62));
+                written(&there(true), view);
+                assert!(!gives(61), "it has room");
+                written(&there(false), view);
+                assert_eq!((gives(61), gives(62), on()), (whole, true, true), "{view}");
+            });
+            assert_eq!(after, (Level::Whole, whole), "{view}");
+            for level in [Level::Off, Level::All, Level::Planes] {
+                assert_eq!(with(level, || written(&there(false), view)), (level, false), "{view}");
+            }
+        }
+    }
+
+    /// The DXGI formats that get room with `whole` are those Metal has as one channel of 8 or 16 bits of whole numbers, and
+    /// those of no type that may be viewed so; room is for no format that has none behind it with `1`.
+    #[test]
+    fn whole_numbers_are_the_same_formats_for_metal() {
+        let metal = |dxgi: u32| super::super::format::pixel(crate::resource::pc_format(dxgi));
+        for dxgi in 1..=191 {
+            let whole = matches!(metal(dxgi), mtl::R8_UINT | mtl::R8_SINT | mtl::R16_UINT | mtl::R16_SINT);
+            assert_eq!(atomic_room::whole(dxgi), whole || matches!(dxgi, 53 | 60), "DXGI {dxgi}, Metal {}", metal(dxgi));
+            assert!(!atomic_room::whole(dxgi) || atomic_room::per_word(metal(dxgi)) != 0, "DXGI {dxgi}");
+        }
+    }
+
+    /// The texture that is there is made again for one of whole numbers that shaders write, but not while the title has another
+    /// one that it is good for.
+    #[test]
+    fn a_texture_without_room_is_made_again_only_where_no_other_shows_it() {
+        let first = crate::resource::test_texture_for(104, 40, 61, 0, 4);
+        let (memory, its) = crate::resource::texture_memory(first).expect("a texture");
+        let memory = memory as usize;
+        let desc = |format: u32, flags: u32| like(&its, format, its.width, flags);
+        with(Level::Whole, || {
+            // At another address, or in another shape, it stands for another memory.
+            let other = memory + (1 << 16);
+            assert!(lacks(&there(false), other, &desc(62, 4)) && lacks(&there(false), other, &desc(60, 5)));
+            assert!(lacks(&there(false), memory, &like(&its, 62, 105, 4)));
+            assert!(!lacks(&there(false), other, &desc(62, 1)) && !lacks(&there(false), other, &desc(62, 0)), "no shader writes it");
+            assert!(!lacks(&there(false), other, &desc(61, 4)) && !lacks(&there(false), other, &desc(28, 4)), "not whole numbers");
+            assert!(!lacks(&there(true), other, &desc(62, 4)) && !lacks(&there(true), memory, &desc(62, 4)), "it has room");
+            assert!(!gives(61), "nothing without room is written as whole numbers yet");
+            // The slots of the first one name it, and from here on those of the second one too: it stays when the first is gone.
+            assert!(!lacks(&there(false), memory, &desc(62, 4)));
+            assert!(gives(61), "all get room from here on");
+            assert_eq!(crate::object::release_ref(first), 0);
+            assert!(!lacks(&there(false), memory, &desc(62, 4)));
+        });
+        assert_eq!(with(Level::Whole, || assert!(lacks(&there(false), memory, &desc(62, 4)), "nothing else is there")), (Level::Whole, false));
+        // One of whole numbers that no shader writes shows it too; one that shaders write is made again itself.
+        for (flags, again) in [(0, false), (1, false), (4, true)] {
+            // Linear: the layout the library picks for a target is another one, and so another memory.
+            let beside = crate::resource::test_texture_for(104, 40, 62, 1, flags);
+            let (at, its) = crate::resource::texture_memory(beside).expect("a texture");
+            let after = with(Level::Whole, || assert_eq!(lacks(&there(false), at as usize, &like(&its, 62, 104, 4)), again, "flags {flags}"));
+            assert_eq!(after, (Level::Whole, !again), "flags {flags}");
+            assert_eq!(crate::object::release_ref(beside), 0);
+        }
+        // Depth of 16 bits (DXGI 55), and one of no type in the same memory that shaders write: the first one's texture does.
+        let depth = crate::resource::test_texture_for(104, 40, 55, 1, 2);
+        let (at, its) = crate::resource::texture_memory(depth).expect("a texture");
+        let mut of_depth = there(false);
+        (of_depth.console_format, of_depth.format) = (55, mtl::DEPTH16_UNORM);
+        for memory in [at as usize, at as usize + (1 << 16)] {
+            assert_eq!(with(Level::Whole, || assert!(!lacks(&of_depth, memory, &like(&its, 53, 104, 2 | 4)))), (Level::Whole, false));
+        }
+        assert_eq!(crate::object::release_ref(depth), 0);
+        for level in [Level::Off, Level::All, Level::Planes] {
+            with(level, || assert!(!lacks(&there(false), memory, &desc(62, 4)), "{level:?}"));
+        }
+    }
+
+    /// Whichever of the title's textures over one memory is asked for first: what is made for it has room if one of them is of
+    /// whole numbers, for as long as the title has that one.
+    #[test]
+    fn a_texture_is_made_with_room_for_the_others_over_its_memory() {
+        let whole = crate::resource::test_texture_for(96, 40, 62, 0, 4);
+        let (memory, its) = crate::resource::texture_memory(whole).expect("a texture");
+        let memory = memory as usize;
+        let first = |format: u32, width: u64| like(&its, format, width, its.flags);
+        let args = |format: u64, usage: u64| TextureArgs { format, usage, ..Default::default() };
+        let written = args(mtl::R8_UNORM, 1 | SHADER_WRITE);
+        with(Level::Whole, || {
+            assert_eq!(decides(memory, &its, &args(mtl::R8_UINT, 1 | SHADER_WRITE)), 62);
+            assert_eq!(decides(memory, &first(61, 96), &written), 62, "R8_UINT stands there too");
+            assert_eq!(decides(memory, &first(61, 96), &args(mtl::R8_UNORM, 1 | 4)), 61, "no shader writes this one");
+            assert_eq!(decides(memory, &first(61, 97), &written), 61, "another shape is another memory");
+            assert_eq!(decides(memory, &first(54, 96), &args(mtl::R16_FLOAT, 1 | SHADER_WRITE)), 54, "and so are 16 bits a texel");
+            assert_eq!(decides(memory + (1 << 16), &first(61, 96), &written), 61, "another address");
+            assert_eq!(decides(0, &first(61, 96), &written), 61, "a mip handle's texture has no address");
+        });
+        for level in [Level::Off, Level::All, Level::Planes] {
+            with(level, || assert_eq!(decides(memory, &first(61, 96), &written), 61, "{level:?}: the format does not matter"));
+        }
+        assert_eq!(crate::object::release_ref(whole), 0);
+        with(Level::Whole, || assert_eq!(decides(memory, &first(61, 96), &written), 61, "it is gone"));
+        let read = crate::resource::test_texture_for(96, 40, 62, 0, 0);
+        let (at, _) = crate::resource::texture_memory(read).expect("a texture");
+        with(Level::Whole, || assert_eq!(decides(at as usize, &first(61, 96), &written), 61, "no shader writes the one of whole numbers"));
+        assert_eq!(crate::object::release_ref(read), 0);
+    }
 }

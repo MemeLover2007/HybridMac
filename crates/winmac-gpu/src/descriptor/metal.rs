@@ -4323,6 +4323,10 @@ fn texture_entry_of(
             }
             return twin_entry(&t, desc);
         }
+        // What the title's program takes it for: the view's format, or the resource's own where the view names none.
+        let named = desc.map(|d| d[0]).filter(|&dxgi| dxgi != 0);
+        let own = || crate::resource::texture_memory(resource).map_or(t.console_format, |(_, d)| d.format);
+        crate::metal::room::written(&t, named.unwrap_or_else(own));
     }
     // Single-sample RGB9E5_FLOAT textures are backed by R32_UINT so aliased
     // UAVs can write them without remaking; default/format-0 SRVs view as RGB9E5.
@@ -4428,9 +4432,6 @@ fn texture_entry_of(
         }
         return None;
     };
-    if unordered {
-        crate::metal::room::written(&t, format);
-    }
     let min_lod_bits = if unordered {
         0u32
     } else {
@@ -5731,6 +5732,38 @@ mod tests {
     }
 
     use super::*;
+
+    /// Without Metal: whoever makes an unordered view of a texture says what the title's program takes it for
+    /// (`WINMAC_METAL_ATOMIC_ROOM=whole`, `crate::metal::room::written`), a view that names no format too: it has the
+    /// resource's. A shader view says nothing.
+    #[test]
+    fn an_unordered_view_of_whole_numbers_is_told_to_the_room() {
+        use crate::atomic_room::Level;
+        use crate::metal::{format::mtl, room::HERE, texture::bare};
+        let told = |resource: This, desc: Option<[u32; 10]>, made: u32, roomy: bool, unordered: bool| {
+            let mut t = bare();
+            (t.format, t.console_format, t.roomy, t.target, t.resource_id) = (mtl::R8_UINT, made, roomy, true, 77);
+            HERE.set(Some((Level::Whole, false)));
+            let entry = texture_entry_of(Arc::new(t), resource, desc.as_ref(), unordered, &mut SlotMeta::default());
+            assert_eq!(entry.map(|e| e.view), Some(77), "{desc:?}, made as {made}, unordered {unordered}");
+            HERE.take().expect("set above") == (Level::Whole, true)
+        };
+        // Dimension 4 is a flat texture: its first level, which is all of it.
+        let view = |dxgi: u32| Some([dxgi, 4, 0, 0, 0, 0, 0, 0, 0, 0]);
+        let null = std::ptr::null();
+        assert!(told(null, view(62), 61, false, true), "R8_UINT");
+        assert!(!told(null, view(62), 61, true, true), "it has room");
+        assert!(!told(null, view(62), 61, false, false), "no shader writes it");
+        // The Metal texture was made for one of R8_UNORM, and stands for this one of R8_UINT too.
+        let (whole, plain) = (crate::resource::test_texture_for(88, 40, 62, 0, 4), crate::resource::test_texture_for(88, 40, 61, 0, 4));
+        for desc in [None, view(0)] {
+            assert!(told(whole, desc, 61, false, true) && !told(plain, desc, 61, false, true), "{desc:?}");
+            assert!(!told(null, desc, 61, false, true) && told(null, desc, 62, false, true), "{desc:?}: a mip handle's texture");
+        }
+        for r in [whole, plain] {
+            assert_eq!(crate::object::release_ref(r), 0);
+        }
+    }
 
     #[test]
     fn scratch_releases_every_item_and_limits_retained_capacity() {

@@ -749,6 +749,8 @@ def bauen(wahl, lage, lauf=None):
             e['WINMAC_METAL_BOUNDS'] = '0' if wahl['m5_shaders'] == 'on' else '1'
             e.setdefault('WINMAC_METAL_ATOMIC_ROOM', platz_dahinter(lage.geraet.get('ram_gib')))
     e = {n: w for n, w in {**e, **karte(familie(lage), lage.geraet.get('ram_gib'))}.items() if w is not None}
+    if wahl['metalfx_direct'] == 'on' and o.gibt_es('metalfx_direct', familie(lage)):        # auch mit FSR 4: F10 kann mitten im Spiel auf MetalFX wechseln
+        e['WINMAC_METALFX_DIRECT'] = '1'
     if e.get('WINMAC_M4_RAY_START') == '6':
         e['WINMAC_M4_RAY_START'] = lage.einmal('strahlen_weg', lage.orte.hybrid.strahlen_weg)
     if wahl['texture_filter'] != 'auto':    # sonst, was der Chip bekommt: mindestens so viele Proben. Eine Zahl gilt auch dort, wo das Spiel mehr will

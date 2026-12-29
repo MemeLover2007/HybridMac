@@ -545,8 +545,8 @@ fn args_for(desc: &ResourceDesc) -> Option<(TextureArgs, bool)> {
     ))
 }
 
-/// Where the texture of `args` for the target at `memory`, made by the title in DXGI format `dxgi`, is placed: the
-/// heap, the byte offset, the placed Metal texture byte size (with the room
+/// Where the texture of `args` for the target at `memory` is placed, with the room behind it that DXGI format `dxgi` gets
+/// (`super::room::decides`): the heap, the byte offset, the placed Metal texture byte size (with the room
 /// behind it, if it has any), and which
 /// placement of the pool the place is of ([`stale`]). `None`: memory of its own.
 pub(crate) fn place(memory: usize, args: &TextureArgs, dxgi: u32) -> Option<(Arc<PoolHeap>, u64, u64, u64)> {
@@ -640,10 +640,11 @@ fn lay_out(
         }
         let Some((size, align)) = m.heap_texture_size(&args) else { continue };
         // With its room (`super::room`) it is one piece to the packing: what shares no page with it lies behind both.
-        let behind = super::room::behind(m, &args, member.desc.format, size);
+        let dxgi = super::room::decides(address, &member.desc, &args);
+        let behind = super::room::behind(m, &args, dxgi, size);
         spans.push((address, member.end));
         sized.push((size.saturating_add(behind), align));
-        rooms.push((behind, member.desc.format));
+        rooms.push((behind, dxgi));
         shapes.push(shape(&args));
     }
     // One the title gave no pages has no memory of the pool's.

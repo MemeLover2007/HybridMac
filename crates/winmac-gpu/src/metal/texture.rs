@@ -203,6 +203,9 @@ pub(crate) struct MetalTexture {
     /// mac (`WINMAC_METAL_ATOMIC_ROOM`): outside the pool, the heap it lies in alone, with room behind it. Let go after the
     /// texture (its drop comes first).
     _apart: Option<super::room::Apart>,
+    /// mac (`WINMAC_METAL_ATOMIC_ROOM`): made as one that whole numbers are written into: with room behind it if it needs any,
+    /// here or in the pool.
+    pub(crate) roomy: bool,
     /// Bit flags for `WINMAC_DEPTH_TWIN_DIAG=1`:
     /// bit 0 = twin UAV write seen, bit 1 = twin UAV clear seen,
     /// bit 2 = synced twin->depth, bit 3 = synced depth->twin.
@@ -2139,7 +2142,7 @@ pub(crate) fn for_test() -> Option<Arc<MetalTexture>> {
 
 /// A texture with no Metal texture and no memory behind it; for tests of what goes through lists of them.
 #[cfg(test)]
-fn bare() -> MetalTexture {
+pub(crate) fn bare() -> MetalTexture {
     MetalTexture {
         handle: 0,
         resource_id: 0,
@@ -2196,6 +2199,7 @@ fn bare() -> MetalTexture {
         unnamed: AtomicU64::new(0),
         pool: None,
         _apart: None,
+        roomy: false,
         twin_diag_flags: AtomicU8::new(0),
     }
 }
@@ -2226,6 +2230,12 @@ fn enough(t: &MetalTexture, needed: u64) -> bool {
     missing == 0
         || missing == crate::hair_atomic::ATOMIC
             && format::pixel(crate::resource::pc_format(t.console_format)) == mtl::RGB9E5_FLOAT
+}
+
+/// Whether texture `t` does for a resource of `desc` at `memory`, which needs the usage `needed`: made with that
+/// ([`enough`]), and not one to make again for the room behind it (`super::room::lacks`).
+fn fits(t: &MetalTexture, memory: usize, desc: &ResourceDesc, needed: u64) -> bool {
+    enough(t, needed) && !super::room::lacks(t, memory, desc)
 }
 
 /// The Metal pixel format a texture of `desc` is made in: its host format's,
@@ -2300,7 +2310,7 @@ fn texture_of(memory: usize, desc: &ResourceDesc, want: Option<u32>) -> Option<A
     // Read-only fast path: parallel heap-sync threads avoid serializing on TEXTURES.
     {
         let map = TEXTURES.read().unwrap_or_else(|e| e.into_inner());
-        let found = map.as_ref().and_then(|m| m.get(&key)).filter(|t| enough(t, needed) && !of_old_pool(t));
+        let found = map.as_ref().and_then(|m| m.get(&key)).filter(|t| fits(t, memory, desc, needed) && !of_old_pool(t));
         if let Some(t) = found {
             let fit = refit(t, want);
             if let Fit::Remake(wanted) = fit {
@@ -2342,7 +2352,7 @@ fn texture_of(memory: usize, desc: &ResourceDesc, want: Option<u32>) -> Option<A
         // made with that usage too (rendering into one without faulted the
         // GPU). Its contents are the title's to set first, as for any
         // resource placed over others' memory.
-        if enough(t, needed) {
+        if fits(t, memory, desc, needed) {
             // Another thread made it since the look above. One that wants
             // other levels of it has its slot looked at again ([`resize`]
             // takes this lock itself).
@@ -2622,9 +2632,11 @@ fn make_as(memory: usize, desc: &ResourceDesc, more: u64, want: Option<u32>, car
         ..Default::default()
     };
     let shape = [desc.width as u32, desc.height.max(1), depth.max(layers), mips];
+    let dxgi = super::room::decides(memory, desc, &args);
+    let roomy = super::room::gives(dxgi);
     // mac (`WINMAC_METAL_ALIAS_SHARE`): a target of the title's alias pool is placed in the pool's heap,
     // over the targets the title has share its pages (`super::poolheap`).
-    let placed = if target && drop == 0 { super::poolheap::place(memory, &args, desc.format) } else { None };
+    let placed = if target && drop == 0 { super::poolheap::place(memory, &args, dxgi) } else { None };
     let placed = placed.and_then(|(heap, offset, tex_size, placement)| {
         match m.placed_texture(heap.handle(), offset, &args) {
             Some(made) => Some((made, (heap, placement, offset, tex_size))),
@@ -2636,7 +2648,7 @@ fn make_as(memory: usize, desc: &ResourceDesc, more: u64, want: Option<u32>, car
     });
     let (made, pool, apart) = match placed {
         Some((made, pool)) => (made, Some(pool), None),
-        None => match super::room::texture(m, &args, desc.format) {
+        None => match super::room::texture(m, &args, dxgi) {
             Some((made, apart)) => (made, None, apart),
             // mac (`WINMAC_METAL_ATOMIC_LAYERS`, `WINMAC_HAIR_ATOMIC64`): refused with atomics: without, as ever.
             None => {
@@ -2711,6 +2723,7 @@ fn make_as(memory: usize, desc: &ResourceDesc, more: u64, want: Option<u32>, car
         unnamed: AtomicU64::new(0),
         pool,
         _apart: apart,
+        roomy,
         twin_diag_flags: AtomicU8::new(0),
     })
 }
@@ -4229,6 +4242,7 @@ impl MetalTexture {
                         unnamed: AtomicU64::new(0),
                         pool: None,
                         _apart: apart,
+                        roomy: false,
                         twin_diag_flags: AtomicU8::new(0),
                     }));
                 }
@@ -5256,6 +5270,43 @@ mod tests {
         let mut map = TEXTURES.write().unwrap_or_else(|e| e.into_inner());
         let map = map.as_mut().expect("the textures made here");
         keys.iter().for_each(|key| drop(map.remove(key)));
+    }
+
+    /// Without Metal too: with `WINMAC_METAL_ATOMIC_ROOM=whole` a texture made without room is not the one found for a title
+    /// texture of whole numbers at its memory that shaders write, and is found for every other.
+    #[test]
+    fn a_texture_without_room_is_not_found_for_whole_numbers() {
+        use crate::atomic_room::Level;
+        let memory = 0x7300_0000_0000usize;
+        let of = |dxgi: u32, flags: u32| of_shape(TEXTURE_2D, dxgi, 1, 1, 1, flags);
+        let key = (crate::resource::memory_key(memory as u64, &of(61, 4)).expect("a texture's memory"), 0u64);
+        for roomy in [false, true] {
+            for (level, dxgi, flags, again) in [
+                (Level::Whole, 62, 4, !roomy),
+                (Level::Whole, 64, 4, !roomy),
+                (Level::Whole, 61, 4, false),
+                (Level::Whole, 60, 4, !roomy),
+                (Level::Whole, 62, 0, false),
+                (Level::All, 62, 4, false),
+                (Level::Off, 62, 4, false),
+            ] {
+                let mut t = bare();
+                (t.target, t.memory, t.format, t.console_format, t.usage, t.roomy) = (true, memory, mtl::R8_UNORM, 61, !0, roomy);
+                let there = Arc::new(t);
+                TEXTURES.write().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(HashMap::new).insert(key, there.clone());
+                super::super::room::HERE.set(Some((level, false)));
+                let what = format!("{level:?}, DXGI {dxgi}, flags {flags}, room {roomy}");
+                let found = texture_of(memory, &of(dxgi, flags), None);
+                assert_eq!(found.as_ref().is_some_and(|t| Arc::ptr_eq(t, &there)), !again, "{what}");
+                // With Metal it is made again with room, once: the next look finds that one.
+                if let Some(found) = found {
+                    assert!(found.roomy || !again, "{what}");
+                    assert!(texture_of(memory, &of(dxgi, flags), None).is_some_and(|t| Arc::ptr_eq(&t, &found)), "{what}");
+                }
+                super::super::room::HERE.set(None);
+                TEXTURES.write().unwrap_or_else(|e| e.into_inner()).as_mut().expect("made above").remove(&key);
+            }
+        }
     }
 
     /// Without Metal: of the targets the title has done with, those go whose memory ended, at the second look that finds

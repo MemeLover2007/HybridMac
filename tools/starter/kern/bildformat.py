@@ -19,7 +19,7 @@ WENIGER = 'It is less work for the graphics chip.'
 # Was ein Bild auf einem M5 Pro laenger dauert, gerechnet und noch nicht gemessen: 8,7 ms je Million Punkte, die das Spiel mehr zeichnet, und etwa so viele ms fuer die groessere Anzeige und
 # den Skalierer. Mit den Groessen ab Werk, 1280 x 800 und 1712 x 720, sind es rund 1 und rund 3
 JE_MILLION, DAZU = 8.7, {'16x10': .25, '21x9': .6}
-SPEICHER = '%s more memory. Your %d GB can run out.'       # wie viel, hat noch niemand gezaehlt
+SPEICHER = '%s more memory. Your %d GB can run out.'       # wie viel: karte_voll.leichter. Auf einem Mac mit 16 GB hat noch niemand so gespielt
 
 
 class Schirm(NamedTuple):

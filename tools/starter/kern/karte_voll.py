@@ -14,8 +14,9 @@ KLEIN = '1280x720'
 def leichter(wahl):
     """Was umzustellen ist, damit das Spiel deutlich weniger Grafikspeicher braucht, {} = nichts mehr: Series S mit 1080p in 16:9, innen hoechstens 1280x720. Was winmac.exe ueber 1080p mehr hergibt
     (resolution.rs), liegt nur zum Teil im Grafikspeicher. Gezaehlt auf einem M4 mit 16 GB, zwei Sitzungen mit 1440p aus 1472x828 gegen drei mit 1080p aus 1280x720: 409 MiB grosse Puffer,
-    102 fuer kurzlebige Bilder und 510 bis 800 neben dem, was fest liegt (Hochrechner, Zwischenbilder, Fenster). Mit jedem
-    anderen Format gibt es ebenso viel mehr her (optionen.holt_mehr), und gezaehlt hat das noch niemand"""
+    102 fuer kurzlebige Bilder und 510 bis 800 neben dem, was fest liegt (Hochrechner, Zwischenbilder, Fenster). Mit jedem anderen Format gibt es ebenso viel mehr her (optionen.holt_mehr).
+    Gezaehlt als Series S auf einem M5 Pro, zwei Sitzungen in 16:10 und eine in 21:9 gegen vier in 16:9 aus 1280x720: Davon liegen in 16:10 aus 1280x800 nur rund 0,1 GB mehr in der Karte
+    (352 statt 297 MiB grosse Puffer, 705 bis 721 statt 672 bis 676 fuer Zeichenflaechen daneben), in 21:9 aus 1712x720 aber rund 0,7 GB (704, und 794 bis 799 daneben)"""
     if wahl.get('version') == 'original' or not {'console', 'output', 'inner'} <= set(wahl):
         return {}
     ziel = dict(console='s', aspect=o.NORMAL, output='1080p', inner=KLEIN if o.groesse(dict(wahl, aspect=o.NORMAL))[1] > o.KLEINSTES_BILD else wahl['inner'])

@@ -248,6 +248,28 @@ class Lauf(Basis):
         p.unlink()
         self.assertEqual(lesen(), ([], None))
 
+    def test_eigene_tasten_kommen_an(self):
+        """Als Datei im Laufordner, die das Spiel lesen darf und nicht aendern. Ohne eigene ist sie leer: Dann ist alles wie immer, und umstellen geht trotzdem, waehrend es
+        laeuft. Ein Programm ohne den Schalter bekommt sie nicht. Im Log steht nur, wie viele es sind."""
+        exe = self.w/'hybrid/probe.exe'
+
+        def lesen():
+            code, zeilen, run = self.starten('--log', 'on')
+            self.assertEqual(code, 0, zeilen)
+            with zipfile.ZipFile(next(x for x in zeilen if x['art'] == 'log')['log']['path']) as paket:
+                teile = {n: paket.read(n).decode(errors='replace') for n in paket.namelist() if not n.endswith('/')}
+            self.assertEqual([n for n, text in teile.items() if n != 'game.log' and ('Mouse4' in text or 'tasten' in n)], [])
+            alles = '\n'.join(teile.values())
+            return [z for z in teile['game.log'].splitlines() if z.startswith('keys')], '1 action on other keys' in alles
+        self.rufen('keys', 'set', 'foot.jump', 'Mouse4')
+        self.assertEqual(lesen(), ([], False))
+        exe.write_text('exe WINMAC_KEY_BINDINGS')
+        self.assertEqual(lesen(), (['keys: foot.jump=Mouse4 '], True))
+        self.rufen('keys', 'reset')
+        self.assertEqual(lesen(), (['keys: '], False))
+        (self.w/'zustand/tasten.json').write_text('kaputt')         # damit startet es auch
+        self.assertEqual(lesen(), (['keys: '], False))
+
     def test_gepackte_shader_kommen_an(self):
         """Die Werkstatt legt sie neben den vorgewaermten Speicher. Das Spiel bekommt sie ohne Einstellung und darf sie durch den Zaun lesen, nicht aendern.
         Ein Eintrag in pfade.json geht vor. Etwas anderes unter dem Namen bekommt es nicht. Ohne sie laeuft es auch."""

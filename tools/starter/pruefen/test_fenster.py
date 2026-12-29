@@ -25,6 +25,7 @@ from kern.lauf import WIR                                                       
 from kern.optionen import AUSGABE, FORMATE, STANDARD                             # noqa: E402
 from kern.orte import KLEINER, Orte                                              # noqa: E402
 from kern.spiel import spielstand_ort                                            # noqa: E402
+from kern.tasten import SCHALTER                                                 # noqa: E402
 from test_optionen import MACS, mac, redstone_ordner                             # noqa: E402
 
 # Das Drehbuch von ClickPopups.swift: welche Fenster der Kern zeigen will, und was er gehoert hat
@@ -232,6 +233,9 @@ class Klicks(unittest.TestCase):
                 with (w/'mac/hybrid/probe.exe').open('a') as f:
                     f.write(' WINMAC_PICTURE_ASPECT picture shape 16x10 picture shape 21x9')
                 bruecke_bauen(w/'mac/hybrid/bruecke/aarch64-unix/winmac_metal.so', namen=(*NAMEN, 'WINMAC_PICTURE_ASPECT', 'picture shape: picture'))
+            if 'keys' in welche:            # und noch keines eigene Tasten
+                with (w/'mac/hybrid/probe.exe').open('a') as f:
+                    f.write(' '+SCHALTER)
             alles = json.loads(pfade.read_text())
             spiel = Path(alles.pop('spiel'))/alles.pop('spiel_exe')         # das Spiel waehlt erst der Klick
             pfade.write_text(json.dumps(alles))
@@ -284,6 +288,12 @@ class Bildwahl(Klicks):
     """Auch fuer sich: das Fenster mit den gezeichneten Schirmen"""
     def test_wie_das_bild_den_schirm_fuellt(self):
         self.klicken('shapes')
+
+
+class Tastenwahl(Klicks):
+    """Auch fuer sich: Welche Taste gedrueckt ist, wo sie liegt, was darauf steht, und was der Kern aus ihr macht"""
+    def test_eine_handlung_auf_einer_anderen_taste(self):
+        self.klicken('keys')
 
 
 if __name__ == '__main__':

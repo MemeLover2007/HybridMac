@@ -743,7 +743,8 @@ class MitZweiUpdates(Basis):
         s.loader.exec_module(self.werk)
         self.app = (HIER.parent/'app/applications.sh').read_text(encoding='utf-8')
         self.privat = self.w/'heim/nur-lokal'
-        for name, text in (('nur-lokal/titel.toml', 'meins'), ('auswahl.json', '{"console": "s"}'), ('speicher/karte/Warmcache/x', 'shader'), ('Saves/x', 'stand')):
+        for name, text in (('nur-lokal/titel.toml', 'meins'), ('auswahl.json', '{"console": "s"}'), ('tasten.json', '{"format": 1, "keys": {"foot.jump": ["X"]}}'), ('speicher/karte/Warmcache/x', 'shader'),
+                           ('Saves/x', 'stand')):
             p = self.w/'heim'/name
             p.parent.mkdir(parents=True, exist_ok=True)
             p.write_text(text)
@@ -783,7 +784,7 @@ class MitZweiUpdates(Basis):
         return dict(quelltext=lesen(self.repo, '.git', 'aus'), git=git(self.repo, 'rev-parse', '--abbrev-ref', 'HEAD', 'HEAD'), rest=git(self.repo, 'status', '--porcelain'),
                     fenster=(app/'Resources/version').read_text(), gehoert=plistlib.loads((app/'Info.plist').read_bytes())['WinMacRepo'] == str(self.repo),
                     aus=sorted(p.name for p in (self.repo/'aus').iterdir()), fassung=self.fassung(), satz=(self.privat/'ersatz/1.compute.dxil').read_text(),
-                    meins=[(self.w/'heim'/x).read_text() for x in ('nur-lokal/titel.toml', 'auswahl.json', 'speicher/karte/Warmcache/x', 'Saves/x')])
+                    meins=[(self.w/'heim'/x).read_text() for x in ('nur-lokal/titel.toml', 'auswahl.json', 'tasten.json', 'speicher/karte/Warmcache/x', 'Saves/x')])
 
     def zweites(self, strahlen=True, **mehr):
         """Das Update auf Version 2. Setup baut dabei auch die Raytracing-Programme neu"""
@@ -1778,6 +1779,7 @@ def bekannt(commit):
 ALTE = [v for v in ('8ee2ec4', '0ea09ef', 'e831103', '8ed66eb', 'd853e39', '9921af4', '5e62c75', '7289e16', '433cb1f', 'd3f2f73', 'dfe6a07', '25b3de5', 'fd14518', 'f8344f6') if bekannt(v)]
 
 
+EIGENE_TASTEN = '{"format": 1, "keys": {"foot.jump": ["X"]}}'
 OHNE_LISTE = '0ea09ef', 'e831103', '8ed66eb', 'd853e39'      # von vor changes.json
 
 
@@ -1852,7 +1854,7 @@ class MitAlten(unittest.TestCase):
         self.starter('state', '--json', '--popup', 'm5_shaders', '--button', 'on')
         self.starter('state', '--json', '--choice', '{"console": "x", "controller": "xbox"}', '--save')
         (self.heim/'vis-alias-dropout').touch()
-        for name, text in (('vis-alias', '3'), ('trial', 'wait'), ('hanglog', ''), ('speedlog', ''), ('fassungen/%s/fsr4-ways.json' % neu, '{"v": 1}')):      # neu nach 9921af4
+        for name, text in (('tasten.json', EIGENE_TASTEN), ('vis-alias', '3'), ('trial', 'wait'), ('hanglog', ''), ('speedlog', ''), ('fassungen/%s/fsr4-ways.json' % neu, '{"v": 1}')):      # neu nach 9921af4
             (self.heim/name).write_text(text)
         (self.heim/'einrichten.json').write_text(json.dumps(dict(raytracing='yes', fixes='yes', notes='yes', platz=True, raytracing_gleich={'x': 'y'}, dauer_s=dict(exe=3.0))))
         z = dict(previous=alt, current=neu, switched='2026-12-26 10:00', looked=int(time.time()), later='0'*40, later_at=1, auto=False)
@@ -1880,6 +1882,7 @@ class MitAlten(unittest.TestCase):
         self.assertIn('* '+alt, self.ruf(self.repo/'tools/einrichten/einrichten.py', 'versions', WINMAC_HYBRID_PFADE=str(self.pfade)))
         self.assertEqual((self.repo/'aus/HybridMac.app/Contents/Resources/version').read_text(), '%d\n' % len('alt'))
         self.starter('start')                                               # eine ganze Sitzung mit dem Schein-Wine
+        self.assertEqual((self.heim/'tasten.json').read_text(), EIGENE_TASTEN)      # die alte kennt sie nicht und laesst sie liegen: Nach dem naechsten Update gelten sie wieder
         self.assertEqual({n: json.loads((self.heim/'update.json').read_text()).get(n) for n in ('current', 'auto', 'later')},
                          dict(current=alt, auto=False, later=git(self.repo, 'rev-parse', update.GEHOLT)))
 

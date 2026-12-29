@@ -49,6 +49,8 @@ for plan in "${WINMAC_FSR4_ROOT:-/nirgends}"/build/fsr412_*/bindings.json; do
 done
 k="${WINMAC_CODE_FIXES:-}"; k="${k#Z:}"; k="${k//\\//}"
 [ -z "$k" ] || { /bin/cat "$k" >/dev/null 2>&1 && echo "fixes: read" || echo "fixes: not readable"; }
+b="${WINMAC_KEY_BINDINGS:-}"; b="${b#Z:}"; b="${b//\\//}"
+[ -z "$b" ] || { /bin/cat "$b" >/dev/null 2>&1 && echo "keys: $(tr '\n' ' ' < "$b")" || echo "keys: not readable"; ( echo x >> "$b" ) 2>/dev/null && echo "ZAUN OFFEN: Schreiben"; }
 p="${WINMAC_DXIL_PACK:-}"; p="${p#Z:}"; p="${p//\\//}"
 [ -z "$p" ] || { /bin/cat "$p" >/dev/null 2>&1 && echo "packed shaders: read" || echo "packed shaders: not readable"; }
 s="$WINMAC_METAL_CACHE/shader-containers"

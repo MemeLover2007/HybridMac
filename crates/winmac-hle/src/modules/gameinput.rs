@@ -302,7 +302,7 @@ pub(crate) fn button_keys() -> Vec<(&'static str, String)> {
 
 /// `ask` about keys of one's own, with the words of this Mac's keyboard.
 fn with_labels<T>(bindings: &bindings::Bindings, ask: impl FnOnce(&labels::Labels) -> T) -> T {
-    ask(&labels::Labels { bindings, classic: controls::classic_scheme(), mouse: mouse_plays(), scan_code: &scan_code, sign: &sign })
+    ask(&labels::Labels { bindings, classic: controls::classic_scheme(), mouse: mouse_plays(), scan_code: &scan_code, sign: &sign, all: Default::default() })
 }
 
 /// What is written on the key `vk`, without Shift: only asked for those with a sign.
@@ -325,17 +325,19 @@ fn scan_code(vk: u8) -> u32 {
 }
 
 /// mac: for the game's own hints drawn as keys (`apps/winmac` `prompts.rs`): a key for each button of the pad, with the
-/// letter that this Mac's keyboard has on it. Empty without the PC layout.
+/// letter that this Mac's keyboard has on it. Empty without the PC layout. With keys of one's own they are those that count
+/// now, on foot or at the wheel, and `up`, `down`, `left` and `right` are there too where an arrow key is not it any more.
 pub fn prompt_keys() -> Vec<(&'static str, String)> {
     if !pc_keymap_enabled() {
         return Vec::new();
     }
     let own = bindings::current();
-    if own.own() { with_labels(&own, |own| own.for_prompts()) } else { keys_for_prompts(controls::classic_scheme(), scan_code) }
+    if own.own() { with_labels(&own, |own| own.for_prompts(bindings::driving())) } else { keys_for_prompts(controls::classic_scheme(), scan_code) }
 }
 
 /// Goes up whenever [`prompt_keys`] may say something else than before: with every change of the player's own keys
-/// (`WINMAC_KEY_BINDINGS`) and of the control scheme on the page Controls. Costs one load.
+/// (`WINMAC_KEY_BINDINGS`) and of the control scheme on the page Controls, and with such keys whenever the driving keys go on
+/// or off. Costs one load.
 pub fn prompt_keys_edition() -> u32 {
     bindings::edition()
 }
@@ -1297,6 +1299,7 @@ impl Hub {
             let used = state.padmap.used();
             let driving = state.driving.on();
             let own = state.own.bindings.clone();
+            bindings::drives(driving && !state.on_map, own.own());
             if let Some(guide) = &mut state.guide {
                 guide.send(pads.iter().any(Option::is_some), used, taken, driving, &own);
             }

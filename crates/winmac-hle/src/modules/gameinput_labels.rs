@@ -3,8 +3,10 @@
 //! ([`super::bindings`]): on the page Controls, in the game's own hints, in the button guide and in the lines at the top of
 //! the picture. Without such keys every one of these places has the words it always had, and nothing here is asked.
 
+use std::cell::OnceCell;
+
 use super::bindings::*;
-use super::{A, B, Driving, KeyState, LEFT_SHOULDER, LEFT_STICK, MENU, PadState, RIGHT_SHOULDER, RIGHT_STICK, VIEW, X, Y, pc_buttons};
+use super::{A, B, DOWN, Driving, KeyState, LEFT, LEFT_SHOULDER, LEFT_STICK, MENU, RIGHT, RIGHT_SHOULDER, RIGHT_STICK, UP, VIEW, X, Y, pc_buttons};
 
 /// Where a key's name stands.
 #[derive(Clone, Copy, PartialEq)]
@@ -80,15 +82,18 @@ pub(super) struct Labels<'a> {
     /// Where the key with a virtual key lies, and what is written on it.
     pub(super) scan_code: &'a dyn Fn(u8) -> u32,
     pub(super) sign: &'a dyn Fn(u8) -> Option<char>,
+    /// Every key that has something written on it, and where it lies: asked once for all the names, for a thread of the
+    /// title's may be waiting for them.
+    pub(super) all: OnceCell<Vec<(u8, u32)>>,
 }
 
 impl Labels<'_> {
     /// What is written on the key at `place`: a letter, a digit or a sign.
     fn written(&self, place: Place) -> Option<char> {
-        let there = |&(vk, scan_code): &(u8, u32)| super::bindings::place(&KeyState { scan_code, virtual_key: vk, ..Default::default() }) == place;
-        let all = (b'A'..=b'Z').chain(b'0'..=b'9').chain(SIGNS.map(|s| s.0)).map(|vk| (vk, (self.scan_code)(vk)));
+        let there = |&&(vk, scan_code): &&(u8, u32)| super::bindings::place(&KeyState { scan_code, virtual_key: vk, ..Default::default() }) == place;
+        let all = self.all.get_or_init(|| (b'A'..=b'Z').chain(b'0'..=b'9').chain(SIGNS.map(|s| s.0)).map(|vk| (vk, (self.scan_code)(vk))).collect());
         // One that this keyboard does not have lies nowhere, and only counts when nothing else is there.
-        let (vk, _) = all.clone().filter(|k| (1..0x60).contains(&k.1)).find(there).or_else(|| all.clone().find(there))?;
+        let &(vk, _) = all.iter().filter(|k| (1..0x60).contains(&k.1)).find(there).or_else(|| all.iter().find(there))?;
         if vk.is_ascii_alphanumeric() { Some(char::from(vk)) } else { (self.sign)(vk).or_else(|| us(vk)) }
     }
 
@@ -212,32 +217,28 @@ impl Labels<'_> {
         ]
     }
 
-    /// [`super::keys_for_prompts`] for these keys: only one that presses its button on foot and with the driving keys too.
-    pub(super) fn for_prompts(&self) -> Vec<(&'static str, String)> {
+    /// [`super::keys_for_prompts`] for these keys, and for what counts now: the walking keys, or (`car`) the driving keys. So a
+    /// key is here too that is another button in the other of the two.
+    pub(super) fn for_prompts(&self, car: bool) -> Vec<(&'static str, String)> {
         const BUTTONS: [(&str, u32); 12] = [
             ("a", A), ("b", B), ("x", X), ("y", Y), ("lb", LEFT_SHOULDER), ("rb", RIGHT_SHOULDER), ("view", VIEW), ("menu", MENU),
             ("ls", LEFT_STICK), ("rs", RIGHT_STICK), ("lt", LEFT_TRIGGER), ("rt", RIGHT_TRIGGER),
         ];
+        const CROSS: [(&str, u32); 4] = [("up", UP), ("down", DOWN), ("left", LEFT), ("right", RIGHT)];
         // Of several keys the one that players look for.
-        const FIRST: [Place; 13] = [SPACE, ENTER, b'C', b'R', b'F', TAB, b'Q', b'V', ESCAPE, LEFT_SHIFT, b'Z', b'U', b'O'];
+        const FIRST: [Place; 11] = [SPACE, ENTER, b'C', b'R', b'F', TAB, b'Q', b'V', ESCAPE, LEFT_SHIFT, b'Z'];
         let key = |button| {
-            let table = self.table(false, button);
-            let mut keys = self.keys(false, FIRST.into_iter().filter(|p| table.contains(p)));
-            keys.extend(self.keys(false, table));
-            // A key of the keyboard before one of the mouse.
-            keys.sort_by_key(|&p| is_mouse(p));
-            keys.into_iter().filter(|&p| [false, true].iter().all(|&car| self.presses(car, p, button))).find_map(|p| self.name(p, On::Cap))
+            let table = self.table(car, button);
+            let mut keys = self.keys(car, FIRST.into_iter().filter(|p| table.contains(p)));
+            keys.extend(self.keys(car, table));
+            // A key of the keyboard before one of the mouse, unless it is for aiming or shooting.
+            let mouse = !car && matches!(button, LEFT_TRIGGER | RIGHT_TRIGGER);
+            keys.sort_by_key(|&p| is_mouse(p) != mouse);
+            keys.into_iter().find_map(|p| self.name(p, On::Cap))
         };
-        BUTTONS.iter().filter_map(|&(word, button)| Some((word, key(button)?))).collect()
-    }
-
-    fn presses(&self, car: bool, place: Place, button: u32) -> bool {
-        let PadState { buttons, left_trigger, right_trigger, .. } = self.bindings.alone(car, self.classic, place);
-        match button {
-            LEFT_TRIGGER => left_trigger > 0.0,
-            RIGHT_TRIGGER => right_trigger > 0.0,
-            _ => buttons & button != 0,
-        }
+        // The game's own picture of a direction is right as long as the arrow key is it.
+        let moved = CROSS.iter().filter(|c| self.table(car, c.1).iter().all(|arrow| !self.keys(car, [*arrow]).contains(arrow)));
+        BUTTONS.iter().chain(moved).filter_map(|&(word, button)| Some((word, key(button)?))).collect()
     }
 
     /// The keys of the button guide (tools/metal/bridge/input-guide.h): A, B, X, Y, LB, RB, LT, RT, a tab between them.
@@ -345,14 +346,36 @@ mod tests {
         let (bindings, strange) = Bindings::parse(text);
         assert_eq!(strange, [""; 0]);
         let sign = |vk| (vk == 0xC0).then_some('\u{d6}');
-        ask(&Labels { bindings: &bindings, classic, mouse, scan_code: &at(rows), sign: &sign })
+        ask(&Labels { bindings: &bindings, classic, mouse, scan_code: &at(rows), sign: &sign, all: OnceCell::new() })
+    }
+
+    /// The hints, and that each of them names a key that is this button now.
+    fn prompts(text: &str, classic: bool, car: bool, rows: [&'static str; 3]) -> Vec<(&'static str, String)> {
+        const PAD: [(&str, u32); 14] = [
+            ("a", A), ("b", B), ("x", X), ("y", Y), ("lb", LEFT_SHOULDER), ("rb", RIGHT_SHOULDER), ("view", VIEW), ("menu", MENU), ("ls", LEFT_STICK),
+            ("rs", RIGHT_STICK), ("up", UP), ("down", DOWN), ("left", LEFT), ("right", RIGHT),
+        ];
+        with(text, classic, true, rows, |own| {
+            let hints = own.for_prompts(car);
+            for (word, name) in &hints {
+                let presses = |p: Place| {
+                    let pad = own.bindings.alone(car, classic, p);
+                    match *word {
+                        "lt" => pad.left_trigger > 0.0,
+                        "rt" => pad.right_trigger > 0.0,
+                        _ => pad.buttons & PAD.iter().find(|b| b.0 == *word).unwrap().1 != 0,
+                    }
+                };
+                assert!((1..=u8::MAX).any(|p| presses(p) && own.name(p, On::Cap).as_ref() == Some(name)), "{text} {classic} {car}: {word} {name}");
+            }
+            hints
+        })
     }
 
     /// For the keys as they come every one of these says what stood there before, word for word. (Then nobody asks here.)
     #[test]
     fn the_keys_as_they_come_have_the_names_they_had() {
         for (classic, rows) in [false, true].into_iter().flat_map(|c| [US, GERMAN, FRENCH, OTHER].map(|r| (c, r))) {
-            assert_eq!(with("", classic, true, rows, |own| own.for_prompts()), keys_for_prompts(classic, at(rows)), "{classic} {rows:?}");
             for (mouse, seat) in [(true, true), (true, false), (false, true), (false, false)] {
                 let was = keys_of_buttons(classic, mouse, seat, at(rows));
                 let car = was.last().unwrap().1.clone();
@@ -364,6 +387,18 @@ mod tests {
         assert_eq!(guide(false, true), "Space\tC\tR\tF\tTab\tQ\tS\tW");
         assert_eq!(guide(true, false), "Shift\tR\tSpace\tF\tTab\tQ\tU\tO");
         assert_eq!(guide(true, true), "Space\tR\tC\tF\tTab\tQ\tS\tW");
+        // The game's hints know one thing more than they do without keys of one's own: what counts now.
+        let hints = |classic, car| prompts("", classic, car, US).into_iter().map(|(word, key)| format!("{word} {key}")).collect::<Vec<_>>().join(", ");
+        assert_eq!(hints(false, false), "a Space, b C, x R, y F, lb Tab, rb Q, view V, menu Esc, ls Shift, rs Z, lt Right mouse, rt Left mouse");
+        assert_eq!(hints(false, true), "a Space, b C, x R, y F, lb Tab, rb Q, view V, menu Esc, ls Shift, rs Z, lt S, rt W");
+        assert_eq!(hints(true, false), "a Return, b R, x Space, y F, lb Tab, rb Q, view V, menu Esc, ls C, rs Z, lt Right mouse, rt Left mouse");
+        assert_eq!(hints(true, true), "a Space, b R, x C, y F, lb Tab, rb Q, view V, menu Esc, ls Shift, rs Z, lt S, rt W");
+        for (classic, rows) in [false, true].into_iter().flat_map(|c| [US, GERMAN, FRENCH, OTHER].map(|r| (c, r))) {
+            let both = [false, true].map(|car| prompts("", classic, car, rows));
+            for (word, key) in keys_for_prompts(classic, at(rows)).into_iter().filter(|k| !["lt", "rt"].contains(&k.0)) {
+                assert!(both.iter().any(|now| now.contains(&(word, key.clone()))), "{word} {key} {classic} {rows:?}");
+            }
+        }
         for (mouse, own, seat) in [(true, None, false), (true, Some(true), false), (false, Some(true), false), (true, Some(false), true), (true, None, true)] {
             let mut driving = Driving { own, ..Driving::default() };
             if seat {
@@ -379,13 +414,9 @@ mod tests {
     fn a_changed_key_is_named_everywhere_and_the_old_one_nowhere() {
         let text = "foot.jump=Mouse4,X\ncar.handbrake=X\nfoot.crouch=Semicolon\ncar.lights=Semicolon\nfoot.hit=7\ncar.hit=8\nfoot.aim=I\ncar.brake=ArrowDown\n\
             car.gas=MouseRight\nboth.driving=T\nfoot.use=\ncar.out=\nboth.camup=\nboth.down=1\ncar.shoot=B";
-        let prompts = |rows| with(text, false, true, rows, |own| own.for_prompts());
-        let key = |rows, word: &str| prompts(rows).into_iter().find(|k| k.0 == word).map(|k| k.1);
-        // X jumps and is the handbrake: that is A, and a key of the keyboard comes before one of the mouse.
-        assert_eq!((key(US, "a").as_deref(), key(US, "b").as_deref(), key(GERMAN, "b").as_deref()), (Some("X"), Some(";"), Some("\u{d6}")));
-        for word in ["x", "y", "lt", "rt"] {
-            assert_eq!(key(US, word), None, "{word}: no key that is it on foot and in a car");
-        }
+        let hints = |car, rows| prompts(text, false, car, rows).into_iter().map(|(word, key)| format!("{word} {key}")).collect::<Vec<_>>().join(", ");
+        assert_eq!(hints(false, US), "a X, b ;, x 7, lb Tab, rb Q, view V, menu Esc, ls Shift, rs Z, lt I, rt Left mouse, down 1");
+        assert_eq!(hints(true, GERMAN), "a X, b \u{d6}, x 8, lb Tab, rb B, view V, menu Esc, ls Shift, rs Y, lt Down, rt Right mouse, down 1");
         let foot = with(text, false, true, GERMAN, |own| own.of_buttons(false, "old".into()));
         let of = |button| foot.iter().find(|k| k.0 == button).unwrap().1.as_str();
         assert_eq!((of("A"), of("B"), of("X"), of("Y")), ("Mouse button 4, X, Return", "\u{d6}, Delete", "7", "no key"));
@@ -413,27 +444,50 @@ mod tests {
         assert_eq!(with("both.driving=\ncar.out=", false, true, US, |own| own.driving(&on))[1], "");
     }
 
+    /// On foot and at the wheel the same button may be on two keys. The game asks again when these change places.
     #[test]
-    fn a_hint_shows_a_key_that_is_it_on_foot_and_in_a_car() {
-        let key = |text: &str, word: &str| with(text, false, true, US, |own| own.for_prompts()).into_iter().find(|k| k.0 == word).map(|k| k.1);
-        for (text, word, name) in [
-            ("foot.jump=X\ncar.handbrake=X", "a", Some("X")),
-            ("foot.jump=X\ncar.handbrake=N", "a", Some("Return")),
-            // A key of the keyboard before one of the mouse, whichever comes first.
-            ("foot.jump=Mouse4,X\ncar.handbrake=Mouse4,X", "a", Some("X")),
-            ("foot.use=1\ncar.out=1", "y", Some("1")),
-            ("foot.use=1", "y", None),
-            ("foot.aim=I\ncar.brake=I\nboth.camup=", "lt", Some("I")),
-            ("foot.behind=Mouse5\ncar.behind=Mouse5", "rs", Some("M5")),
-            ("foot.behind=MouseMiddle\ncar.behind=MouseMiddle", "rs", Some("Middle mouse")),
-            ("foot.cover=WheelUp\ncar.shoot=WheelUp", "rb", Some("Wheel up")),
-            ("foot.wheel=WheelDown\ncar.wheel=WheelDown", "lb", Some("Wheel down")),
-            ("foot.cover=WheelUp,NumMultiply,Num7\ncar.shoot=NumMultiply,Num7", "rb", Some("Num*")),
-            ("both.pause=1", "menu", Some("1")),
-            ("both.map=F13", "view", Some("F13")),
+    fn a_hint_shows_the_key_that_counts_now() {
+        for (text, word, foot, car) in [
+            ("foot.jump=X", "a", Some("X"), Some("Space")),
+            ("foot.jump=X\ncar.handbrake=", "a", Some("X"), Some("Return")),
+            // A key of the keyboard before one of the mouse, whichever comes first, and the other way round where the mouse shoots.
+            ("foot.jump=Mouse4,X\ncar.handbrake=Mouse5", "a", Some("X"), Some("Return")),
+            ("foot.aim=I,Mouse4\ncar.brake=Mouse4,I\nboth.camup=", "lt", Some("M4"), Some("I")),
+            ("foot.shoot=Mouse4\ncar.gas=Mouse4", "rt", Some("M4"), Some("M4")),
+            ("foot.shoot=N\ncar.gas=ArrowUp", "rt", Some("N"), Some("Up")),
+            ("foot.use=", "y", None, Some("F")),
+            ("foot.behind=Mouse5\ncar.behind=MouseMiddle", "rs", Some("M5"), Some("Middle mouse")),
+            ("foot.cover=WheelUp\nfoot.wheel=WheelDown", "rb", Some("Wheel up"), Some("Q")),
+            ("foot.cover=WheelUp\ncar.wheel=WheelDown", "lb", Some("Tab"), Some("Wheel down")),
+            ("foot.cover=WheelUp,NumMultiply,Num7\ncar.shoot=Num7,NumMultiply", "rb", Some("Num*"), Some("Num7")),
+            ("both.pause=1", "menu", Some("1"), Some("1")),
+            ("both.map=F13", "view", Some("F13"), Some("F13")),
+            // The picture of a direction is right as long as its arrow key does it.
+            ("both.phone=1,ArrowUp", "up", None, None),
+            ("both.phone=1", "up", Some("1"), Some("1")),
+            ("both.dleft=ArrowRight\nboth.dright=ArrowLeft", "left", Some("Right"), Some("Right")),
+            ("both.dleft=ArrowRight\nboth.dright=ArrowLeft", "right", Some("Left"), Some("Left")),
+            ("both.down=\ncar.brake=ArrowDown", "down", None, None),
         ] {
-            assert_eq!(key(text, word).as_deref(), name, "{text}: {word}");
+            let key = |car| prompts(text, false, car, US).into_iter().find(|k| k.0 == word).map(|k| k.1);
+            assert_eq!([key(false).as_deref(), key(true).as_deref()], [foot, car], "{text}: {word}");
         }
+        // Without the mouse nobody is told to use it.
+        assert_eq!(with("foot.jump=Mouse4", false, false, US, |own| own.for_prompts(false)).iter().map(|k| k.1.as_str()).collect::<Vec<_>>().join(" "), "Return C R F Tab Q V Esc Shift Z U O");
+    }
+
+    /// A thread of the title's asks for the hints.
+    #[test]
+    fn each_key_of_the_keyboard_is_looked_for_once() {
+        let asked = std::cell::Cell::new(0);
+        let count = |vk| {
+            asked.set(asked.get() + 1);
+            at(FRENCH)(vk)
+        };
+        let bindings = Bindings::parse("foot.jump=1\nfoot.hit=Slash\nfoot.use=N").0;
+        let own = Labels { bindings: &bindings, classic: false, mouse: true, scan_code: &count, sign: &|_| None, all: OnceCell::new() };
+        assert!([false, true].iter().all(|&car| own.for_prompts(car).len() == 12));
+        assert_eq!(asked.get(), 26 + 10 + SIGNS.len());
     }
 
     /// No key is called by another key's name.
@@ -445,7 +499,7 @@ mod tests {
         }
         let sharp_s = |vk| (vk == 0xBD).then(|| capital('\u{df}'));
         let bindings = Bindings::parse("foot.jump=Minus").0;
-        let own = Labels { bindings: &bindings, classic: false, mouse: true, scan_code: &at(GERMAN), sign: &sharp_s };
+        let own = Labels { bindings: &bindings, classic: false, mouse: true, scan_code: &at(GERMAN), sign: &sharp_s, all: OnceCell::new() };
         assert_eq!(own.of_buttons(true, String::new())[0].1, "\u{df}, Return");
     }
 
@@ -460,7 +514,8 @@ mod tests {
                     assert!((1..=ROOM).contains(&keys.chars().count()), "{button}: {keys}");
                 }
                 assert_eq!(with(&text, true, true, rows, |own| own.for_guide(true)).split('\t').count(), 8);
-                with(&text, true, true, rows, |own| (own.for_prompts(), own.getting_in(), own.driving(&Driving::default())));
+                with(&text, true, true, rows, |own| (own.getting_in(), own.driving(&Driving::default())));
+                [false, true].map(|car| prompts(&text, true, car, rows));
             }
         }
     }

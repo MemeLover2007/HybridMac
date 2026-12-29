@@ -11,7 +11,7 @@
 
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, SystemTime};
 
@@ -283,6 +283,7 @@ impl Bindings {
     }
 
     /// The pad while `place` alone is held.
+    #[cfg(test)]
     pub(super) fn alone(&self, car: bool, classic: bool, place: Place) -> PadState {
         let is: Vec<_> = self.is(car, place).collect();
         let keys: Vec<_> = is.iter().filter(|&&p| !is_mouse(p)).map(|&p| key(p)).collect();
@@ -468,6 +469,22 @@ pub(super) fn edition() -> u32 {
 /// Another control scheme: the keys do the same, on other buttons.
 pub(super) fn renamed() {
     EDITION.fetch_add(1, Ordering::Release);
+}
+
+/// The driving keys are on, as the last poll had it.
+static DRIVES: AtomicBool = AtomicBool::new(false);
+
+/// After each poll. The hints name the keys of one's own that count now, so they are other ones with the driving keys. Without
+/// such keys they are the same all the time, and the edition stays what it is.
+pub(super) fn drives(on: bool, own: bool) {
+    if DRIVES.load(Ordering::Relaxed) != on {
+        DRIVES.store(on, Ordering::Relaxed);
+        EDITION.fetch_add(u32::from(own), Ordering::Release);
+    }
+}
+
+pub(super) fn driving() -> bool {
+    DRIVES.load(Ordering::Relaxed)
 }
 
 /// The bindings now. The first call reads the file.
@@ -1016,5 +1033,24 @@ mod tests {
             std::thread::sleep(Duration::from_millis(20));
         }
         assert_eq!([pad(b"X", 0), pad(b"XB", 0), pad(b"", 0), pad(b"X", 0)], [0, A, 0, X]);
+        // The hints name the key that counts now, and are asked for again when the driving keys go on or off.
+        let hint = |word| super::super::prompt_keys().into_iter().find(|k| k.0 == word).unwrap().1;
+        assert_eq!((hint("a"), hint("rt"), edition()), ("B".to_owned(), "Left mouse".to_owned(), 2));
+        pad(b"G", 0);
+        assert_eq!((hint("a"), hint("rt"), edition()), ("Space".to_owned(), "W".to_owned(), 3));
+        pad(b"", 0);
+        assert_eq!(edition(), 3, "only when they change");
+        pad(b"G", 0);
+        assert_eq!((hint("a"), edition()), ("B".to_owned(), 4));
+        // With the keys as they come again they are what they always were, on foot and at the wheel.
+        std::fs::remove_file(std::env::var_os("WINMAC_KEY_BINDINGS").unwrap()).unwrap();
+        while edition() == 4 && std::time::Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let always = super::super::keys_for_prompts(false, |_| 0);
+        for keys in [&b""[..], b"G", b"", b"G", b""] {
+            pad(keys, 0);
+            assert_eq!((super::super::prompt_keys(), edition()), (always.clone(), 5));
+        }
     }
 }

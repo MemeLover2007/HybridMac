@@ -127,7 +127,8 @@ NumMultiply NumDivide NumDecimal`, and for the mouse `MouseLeft MouseRight Mouse
 Mac's Option keys never get here. Backquote and IntlBackslash are the keys beside the 1 and beside the left Shift; which is which goes by the scan code.
 F7 to F10 are the layer's own. Escape, Enter and Backspace always remain pause, confirm and back. The file may give a key to two actions, then it does both.
 What is held while the keys change goes up at once and is nothing until it has been let go. On the title's map the mouse stays what it is, and scripted keys
-keep the old table.
+keep the old table. With such keys the game's hints name the one that counts now, on foot or at the wheel (`prompt_keys`), and a direction of the pad has one too where
+its arrow key is not it any more.
 
 ### Legacy layout (`WINMAC_KEYMAP=legacy`, or no `WINMAC_KEYMAP`)
 

@@ -909,6 +909,16 @@ class Abbruch(Basis):
                 self.assertIsNone(run)                  # alles abgeschlossen und weggeraeumt
                 self.assertEqual(uebrig(self.w), [])
 
+    def test_das_loeschen_darf_zu_ende_kommen(self):
+        """Den Laufordner loescht ein eigener Prozess, auf den niemand wartet. Auf einem Mac, der viel zu tun hat, lief er am Ende einer Pruefung manchmal noch, und die war dann rot"""
+        ordner = self.lage.orte.laeufe/'viel'
+        for i in range(40):
+            (ordner/str(i)).mkdir(parents=True)
+            for k in range(100):
+                (ordner/str(i)/str(k)).touch()
+        lauf.wegwerfen(self.lage.orte, ordner)
+        self.assertEqual((uebrig(self.w), list(self.lage.orte.laeufe.iterdir())), ([], []))
+
     def test_abbruch_vor_dem_spiel(self):
         """Noch beim Kopieren abgebrochen: Das Spiel startet nicht, und der naechste Start raeumt den angefangenen Ordner weg."""
         def nach(p):

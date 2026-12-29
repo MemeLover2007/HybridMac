@@ -396,6 +396,19 @@ class Paket(MitLauf):
         self.assertIn('counted from 100 ms on in A and from 67 ms on in B', self.auswerten(b['path'], schnell['path']))
         self.assertNotIn('Stutters are counted', self.auswerten(b['path'], b['path']))
 
+    def test_ein_ruckler_hat_eine_ursache(self):
+        """Waren Karte und Prozessor beide langsam, oder kam noch ein neuer Shader dazu, zaehlt das Bild trotzdem nur einmal: Die Ursachen ergeben zusammen die Zahl der Ruckler"""
+        run = self.lauf(bilder=3000, jedes=40)
+        faelle = ((130, 10, 0, 'graphics chip'), (106, 30, 0, 'graphics chip'), (104, 30, 0, 'processor or loading'), (75, 44, 0, 'processor or loading'), (120, 60, 0, 'loading'), (120, 60, 2, 'new pipeline'))
+        with (run/'Spiel.log').open('a') as log:        # 150 ms, davon so viele die Karte und so viele das Laden
+            for i, (gpu, hoch, neu, _) in enumerate(faelle):
+                log.write('2026-12-24T10:00:%02d.000000Z  INFO metal hitch: x frame=%d ms=150 guard_wait_ms=0 submit_ms=0 gpu_ms=%d upload_ms=%d new_pipelines=[0, 0, %d, 0] new_wraps=0\n' % (i, 1600+i, gpu, hoch, neu))
+        with zipfile.ZipFile(protokoll.packen(run, self.orte)['path']) as z:
+            st = json.loads(z.read('summary.json'))['stutters']
+        self.assertEqual({x['frame']-1600: x['cause'] for x in st['worst']}, {i: x[3] for i, x in enumerate(faelle)})
+        for x in (st, st['long']):
+            self.assertEqual((x['count'], sum(x['by_cause'].values())), (len(faelle),)*2)
+
     def test_luecken_im_ton(self):
         """Wie viele es waren und wie lang die laengste war. In 5 s passen 937,5 Bloecke: Ein oder zwei, die in einer Zeile fehlen, sind nur gerundet. Zusammengezaehlt waren das nach
         80 Minuten 2 s, wo nichts fehlte"""

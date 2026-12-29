@@ -6,7 +6,8 @@
 //
 // The GPU gets the same commands and the same barriers as before, only another address for that word.
 //
-// What the words do not say: a program with rays that has no tiny one ahead of it is not among them (WINMAC_M4_RAY_START says where there is one). And nobody knows whether a word that was written right before the
+// What the words do not say: a program with rays that has no tiny one ahead of it is not among them (WINMAC_M4_RAY_START says where there is one; with 6 more than half have none, mostly behind another one with rays in
+// the same pass). So the log speaks of checkpoints: the GPU stood behind the last one it had reached, and that need not be in the program right behind it. And nobody knows whether a word that was written right before the
 // GPU was reset always gets to memory. So a place that was reached surely was, and the next one probably was not.
 struct rl_place { uint32_t pass, change; };                 // the pass it is in, from 1 on, and which change of the program comes next: that is the one with rays
 struct rl_order { u64 submission; uint32_t ring, n, all; struct rl_place place[RL_MOST]; };
@@ -46,7 +47,7 @@ static void rl_say(int at, u64 submission, const char *queue)
     uint32_t reached = 0;
     for (uint32_t i = 0; i < n; i++) if (*(volatile const uint32_t *)(rl_words + ((u64)at * RL_MOST + i) * RL_STEP)) { reached++; last = (int)i; }
     char head[160], was[120], next[120], more[80] = "";
-    snprintf(head, sizeof head, "[winmac-hang] order of submission %llu (%s queue): of the %u place%s where its rays begin the GPU had reached", (unsigned long long)submission, queue, n, n == 1 ? "" : "s");
+    snprintf(head, sizeof head, "[winmac-hang] order of submission %llu (%s queue): of the %u checkpoint%s ahead of its rays the GPU had reached", (unsigned long long)submission, queue, n, n == 1 ? "" : "s");
     if (last >= 0) rl_name(was, sizeof was, &o->place[last], at);
     if (last + 1 < (int)n) rl_name(next, sizeof next, &o->place[last + 1], at);
     if (o->all > n) snprintf(more, sizeof more, ". For %u more behind them there was no room", o->all - n);

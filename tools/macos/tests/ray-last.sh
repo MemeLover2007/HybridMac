@@ -82,14 +82,14 @@ int main(void)
         assert(!strcmp(book, "PTDUPTDUPTDU") && programs == 3 && resident == 1 && words->how == (MTLResourceStorageModeShared | MTLResourceHazardTrackingModeUntracked));
         for (int i = 0; i < 3; i++) assert(!*(uint32_t *)told[i]);
         rl_say(at, 500, "main");
-        SAYS("[winmac-hang] order of submission 500 (main queue): of the 3 places where its rays begin the GPU had reached none. The first is in pass 2 of 6, ahead of program 00000000000000b1\n");
+        SAYS("[winmac-hang] order of submission 500 (main queue): of the 3 checkpoints ahead of its rays the GPU had reached none. The first is in pass 2 of 6, ahead of program 00000000000000b1\n");
         run(0, 2);
         rl_say(at, 500, "main");
-        SAYS("[winmac-hang] order of submission 500 (main queue): of the 3 places where its rays begin the GPU had reached 2, the last in pass 4 of 6, ahead of program 00000000000000b2. "
+        SAYS("[winmac-hang] order of submission 500 (main queue): of the 3 checkpoints ahead of its rays the GPU had reached 2, the last in pass 4 of 6, ahead of program 00000000000000b2. "
              "The next is in pass 5 of 6, ahead of program 00000000000000b3\n");
         run(2, 1);
         rl_say(at, 500, "main");
-        SAYS("[winmac-hang] order of submission 500 (main queue): of the 3 places where its rays begin the GPU had reached all, the last in pass 5 of 6, ahead of program 00000000000000b3\n");
+        SAYS("[winmac-hang] order of submission 500 (main queue): of the 3 checkpoints ahead of its rays the GPU had reached all, the last in pass 5 of 6, ahead of program 00000000000000b3\n");
         // The next order of the same submission has none, and one whose place had another order before says nothing either
         pass(0, 0xa1);
         rl_say(hand_over(), 500, "main");
@@ -104,7 +104,7 @@ int main(void)
         pass(1, 0xb7);
         assert(hand_over() == at && told[first] == told[0] && !*(uint32_t *)told[first]);
         rl_say(at, 600, "main");
-        SAYS("[winmac-hang] order of submission 600 (main queue): of the 1 place where its rays begin the GPU had reached none. The first is in pass 1 of 1, ahead of program 00000000000000b7\n");
+        SAYS("[winmac-hang] order of submission 600 (main queue): of the 1 checkpoint ahead of its rays the GPU had reached none. The first is in pass 1 of 1, ahead of program 00000000000000b7\n");
         // More of them than there is room for, and the longer program of WINMAC_M4_RAY_START=4, which does not write that word: each has its place in the memory, and none writes over another order's
         const int from = programs;
         for (int i = 0; i < 40; i++) pass(1, 0xc0);
@@ -114,7 +114,7 @@ int main(void)
         for (int i = from + 32; i < programs; i++) assert(told[i] == (u64)words->bytes + words->size - 16);
         run(from, 41);
         rl_say(at, 600, "main");
-        SAYS("[winmac-hang] order of submission 600 (main queue): of the 32 places where its rays begin the GPU had reached all, the last in pass 32 of 41, ahead of program 00000000000000c0. "
+        SAYS("[winmac-hang] order of submission 600 (main queue): of the 32 checkpoints ahead of its rays the GPU had reached all, the last in pass 32 of 41, ahead of program 00000000000000c0. "
              "For 8 more behind them there was no room\n");
         printf("ok: the words of a lost order say how far the GPU had come, and it is told nothing more than before\n");
     }

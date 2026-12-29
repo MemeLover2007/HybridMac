@@ -959,14 +959,14 @@ class Teilen(MitLauf):
 
     def test_wie_weit_die_karte_kam(self):
         """Schon beim ersten Aussetzer, noch ohne Zeitmarken: zwischen welchen zwei Stellen mit Strahlen die Karte stand (ray-last.h). Ohne die Kennungen der Programme"""
-        satz = 'of the 9 places where its rays begin the GPU had reached 4, the last in pass 17 of 34, ahead of program 00000000000000cc. The next is in pass 19 of 34, ahead of program pipe:0x1a2b'
+        satz = 'of the 9 checkpoints ahead of its rays the GPU had reached 4, the last in pass 17 of 34, ahead of program 00000000000000cc. The next is in pass 19 of 34, ahead of program pipe:0x1a2b'
         bruecke = (HIER.parents[1]/'metal/bridge/ray-last.h').read_text(encoding='utf-8')
-        for teil in ('of the %u place%s where its rays begin the GPU had reached"', '"pass %u of %u"', '", ahead of program"', '"%s %u, the last in %s. The next is in %s%s\\n"'):
+        for teil in ('of the %u checkpoint%s ahead of its rays the GPU had reached"', '"pass %u of %u"', '", ahead of program"', '"%s %u, the last in %s. The next is in %s%s\\n"'):
             self.assertIn(teil, bruecke)
         v = verloren.Verloren()
         for z in (self.BRUECKE[0], '[winmac-hang] order of submission 161340 (main queue): '+satz, *self.BRUECKE[2:4]):
             v.zeile(z.encode())
-        self.assertEqual(verloren.zeilen(v.ergebnis())[2:], [' '*11+'of the 9 places where its rays begin the GPU had reached 4, the last in pass 17 of 34. The next is in pass 19 of 34',
+        self.assertEqual(verloren.zeilen(v.ergebnis())[2:], [' '*11+'of the 9 checkpoints ahead of its rays the GPU had reached 4, the last in pass 17 of 34. The next is in pass 19 of 34',
                                                              ' '*11+'time marks: none yet, they come on with the first loss'])
 
     def test_in_wie_vielen_verlorenen_strahlen_waren(self):

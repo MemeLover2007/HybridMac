@@ -92,6 +92,12 @@ extension Click {
         try await rest(starter)
         check("not while the game runs, wherever it was started", starter.newer != nil && !starter.renews && calls().isEmpty)
         try say()
+        let hung = URL(filePath: core.paths!).deletingLastPathComponent().appending(path: "Mac-Neustart-noetig.json")
+        try "{}".write(to: hung, atomically: true, encoding: .utf8)
+        await starter.load()
+        try await rest(starter)
+        check("not after the graphics chip has hung: the Mac has to be restarted first", starter.status?.blocked.isEmpty == false && !starter.renews && calls().isEmpty)
+        try files.removeItem(at: hung)
         await starter.load()
         starter.goBack(to: "2026-12-28-3")
         await wait("an update or \"Make native\" works") { starter.busy && starter.progress != nil }

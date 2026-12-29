@@ -10,6 +10,7 @@ Getauscht wird nur, wenn das alles stimmt, und sonst bleibt alles, wie es ist:
   - Zu genau dieser wurde noch nicht gewechselt (fenster.json). So wird daraus nie eine Schleife.
   - Drei Sekunden lang lief nichts: kein Spiel, kein "Make native", kein Setup, kein Update, auch keine Frage an diesen Starter.
   - HybridMac ist vorn, und offen ist nur sein Hauptfenster: keine Frage, kein Blatt, kein Menue, keine Anleitung. Und darin steht nicht gerade das Ergebnis eines Benchmarks.
+  - Die Grafikkarte hing nicht: Sonst soll dieser Mac gleich neu starten, und danach geht ohnehin das neue auf.
 Dabei haelt es dieselbe Sperre wie ein Start. Wer in diesem Augenblick noch auf "Start game" klickt, startet nichts, was gleich ohne Fenster dastuende."""
 import contextlib
 import ctypes as c
@@ -73,7 +74,7 @@ def steht_an(orte, pid=0):
             return None
         pid = pid or os.getppid()
         f = fenster(pid)
-        if f and quelle.auf_der_platte() and gemerkt(orte).get('source') != quelle.quelle() and not lauf.belegt(orte):
+        if f and quelle.auf_der_platte() and gemerkt(orte).get('source') != quelle.quelle() and not lauf.belegt(orte) and not wache.gesperrt(orte):
             return pid, f[0]
     return None
 

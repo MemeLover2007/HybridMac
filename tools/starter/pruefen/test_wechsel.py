@@ -155,6 +155,13 @@ class Tausch(Basis):
             self.assertFalse(wechsel.tauschen(self.orte, *wer))         # beim Fragen lief es noch nicht
         self.unberuehrt()
 
+    def test_die_karte_hing(self):
+        """Da steht, dass dieser Mac neu starten soll, und danach geht ohnehin das neue auf. Bis dahin sagt auch niemand, das Fenster sei alt"""
+        wechsel.wache.merken(self.orte, 'lauf', 'Grund', False)
+        self.assertIsNone(wechsel.steht_an(self.orte, self.p.pid))
+        wechsel.wache.merkdatei(self.orte).unlink()
+        self.assertTrue(wechsel.steht_an(self.orte, self.p.pid))
+
     def test_die_werkstatt_laeuft_fuer_sich(self):
         """./Start.command shaders all im Terminal, waehrend das Fenster offen ist"""
         sperre = self.orte.speicher/'metal/werkstatt/sperre'

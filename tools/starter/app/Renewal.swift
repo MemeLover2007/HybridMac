@@ -36,8 +36,8 @@ struct NewWindow: Equatable {
 }
 
 extension Starter {
-    /// Now is a good moment for the new window
-    var renews: Bool { newer != nil && !renewed && free }
+    /// Now is a good moment for the new window. Not after the graphics chip has hung: the Mac has to be restarted then, and after that the new one opens anyway.
+    var renews: Bool { newer != nil && !renewed && free && status?.blocked.isEmpty == true }
 
     /// Without the note nothing changes: it could happen again and again.
     func renew() {

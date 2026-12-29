@@ -206,29 +206,37 @@ impl World {
 
 static WORLD: Mutex<World> = Mutex::new(World { there: false, against: 0 });
 
-/// A picture while the title loads has fewer draws than this, and so has black. In 129 logs, once the world had come, a picture
-/// while loading had 16 at most, and the menu and all else that stands still 77 or more.
+/// A picture while the title loads has fewer draws than this, and so has black. In 129 logs, once the world had come, the
+/// pictures while loading had 16 at most, and those of the menu and of all else that stands still 77 or more, each time as the
+/// mean of five seconds.
 const LOADING_DRAWS: u64 = 32;
+/// So many pictures in a row with more in them end loading, unless it is the world: that does it at once. The logs do not say
+/// whether one among those of loading has more, and the bars would go and come back with it.
+const LOADED_AFTER: u32 = 3;
 
 /// What a picture shows, told from its draws: bits of `PresentArgs.refit` ([`refit_word`]). The bridge goes by them where the
 /// title draws in another shape than 16:9 (`winmac_loader::shape`; `picture_follow` in tools/macos/metal-bridge.sh).
 #[derive(Debug, Default)]
 pub(crate) struct Shows {
     world: World,
-    /// Pictures in a row with hardly a draw.
-    few: u32,
+    loading: bool,
+    /// Pictures in a row that say otherwise.
+    against: u32,
 }
 
 impl Shows {
     /// The world, for [`WORLD_AFTER`] pictures in a row.
     pub(crate) const WORLD: u64 = 1 << 1;
-    /// Loading, for [`GONE_AFTER`] pictures in a row. The first one with more in it ends that.
+    /// Loading, for [`GONE_AFTER`] pictures in a row, up to the first of the world or [`LOADED_AFTER`] others.
     pub(crate) const LOADING: u64 = 1 << 2;
 
     /// The next picture, by its `draws`.
     pub(crate) fn frame(&mut self, draws: u64) -> u64 {
-        self.few = if draws < LOADING_DRAWS { self.few.saturating_add(1) } else { 0 };
-        let loading = if self.few >= GONE_AFTER { Self::LOADING } else { 0 };
+        self.against = if (draws < LOADING_DRAWS) == self.loading { 0 } else { self.against + 1 };
+        if self.against >= if !self.loading { GONE_AFTER } else if draws < WORLD_DRAWS { LOADED_AFTER } else { 1 } {
+            (self.loading, self.against) = (!self.loading, 0);
+        }
+        let loading = if self.loading { Self::LOADING } else { 0 };
         loading | if self.world.frame(draws) { Self::WORLD } else { 0 }
     }
 }
@@ -587,9 +595,16 @@ mod tests {
             assert_eq!(pictures(draws, 500), Shows::LOADING, "{draws}");
         }
         for draws in [77, 86, 870] {
-            assert_eq!(pictures(draws, 1), 0, "{draws}");
+            // Up to two among them with more in them do not have the bars go and come back.
+            for n in [1, 2] {
+                assert_eq!(pictures(draws, n), Shows::LOADING, "{n} of {draws}");
+                assert_eq!(pictures(12, 1), Shows::LOADING, "after {n} of {draws}");
+            }
+            assert_eq!(pictures(draws, LOADED_AFTER), 0, "{draws}");
             assert_eq!(pictures(draws, 500), 0, "{draws}");
+            assert_eq!(pictures(12, GONE_AFTER), Shows::LOADING);
         }
+        assert_eq!(pictures(77, LOADED_AFTER), 0);
         // The world, whether anything of it is scaled up or not. A cut to black in it is none, nor is a menu loading.
         assert_eq!(pictures(2_700, WORLD_AFTER - 1), 0);
         assert_eq!(pictures(2_700, 1), Shows::WORLD);

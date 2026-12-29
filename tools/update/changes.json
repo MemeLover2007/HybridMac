@@ -1,4 +1,16 @@
 {"v": 1, "updates": [
+ {"id": "2026-12-29-2", "before": "f8344f65d00450fb97e9dc7d783c1c7536d7d9f2",
+  "changes": [
+   {"text": "New tab Controls for controller and keys. The game's hints follow it.", "chips": "all"},
+   {"text": "Long sessions: the game no longer takes more and more memory.", "chips": "all"},
+   {"text": "16:10 and 21:9 fill your screen. A window asks you once.", "chips": "all"},
+   {"text": "MetalFX is sharper while you move. New: a slider for the vignette.", "chips": "all"},
+   {"text": "M5 with up to 19 GPU cores: MetalFX is faster, 5 % on my M5 Pro.", "chips": ["M5"]},
+   {"text": "M3 and M4: MetalFX is faster, FSR 4 no longer turns off for nothing.", "chips": ["M3", "M4"]},
+   {"text": "AMD Redstone: the Neural Engine takes most of its work now.", "chips": ["M3", "M4", "M5"]},
+   {"text": "The mouse: even turns, the map too. In a car W is gas and S brakes.", "chips": "all"},
+   {"text": "Photo mode saves photos. Controllers vibrate on macOS 27.2.1 too.", "chips": "all"}],
+  "recommended": {"chips": "all", "why": "Long sessions no longer fill the memory, MetalFX is sharper, and you can set every button and key."}},
  {"id": "2026-12-29", "before": "fd14518e66673c5abb76f88da513cd81c49a12ce",
   "changes": [
    {"text": "M3 and M4: new against stops of the graphics chip. Not proven, tell us.", "chips": ["M3", "M4"]},

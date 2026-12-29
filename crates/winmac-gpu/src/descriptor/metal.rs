@@ -5458,7 +5458,9 @@ fn shared_sampler_id(key: SamplerKey) -> Option<u64> {
 }
 
 /// mac (`WINMAC_M4_LODBIAS=1`; HybridMac's starter sets it on an M5 and
-/// later): from Apple10 on the bridge converts shaders without
+/// later, and on an older chip whose driver says that a sampler can hold a
+/// bias: M4 Pro and M4 Max in macOS 27.2.1): from Apple10 on the bridge
+/// converts shaders without
 /// `IRCompatibilityFlagSamplerLODBias`, so they never read the bias this
 /// file writes beside each heap entry, and the title's `MipLODBias` is lost
 /// (softer textures). With the switch the bias
@@ -5470,6 +5472,9 @@ fn shared_sampler_id(key: SamplerKey) -> Option<u64> {
 /// code for older chips leaves it out where the program gives the gradients
 /// itself (`SampleGrad`, every `Sample` of a compute program) and in
 /// `CalculateLevelOfDetail` (measured, tools/macos/tests/sampler-bias.sh).
+/// Many of the title's programs that draw surfaces read textures
+/// with gradients of their own. With the switch those shaders find a bias of
+/// 0 beside the entry, so it is not added twice.
 /// Returns the bias in 64ths. Each value the title uses is said once, with
 /// who adds it.
 fn native_bias(bits: u32) -> Option<i16> {

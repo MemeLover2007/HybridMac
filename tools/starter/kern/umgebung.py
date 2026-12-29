@@ -696,9 +696,11 @@ def bauen(wahl, lage, lauf=None):
     e['WINMAC_SECOND_LODBIAS'] = 'full'
     if familie(lage):
         e['WINMAC_METAL_GPU_FAMILY'] = str(familie(lage))
-        if familie(lage) >= 1010:
+        if familie(lage) >= 1010 or lage.geraet.get('sampler_bias'):
             # Um wie viel schaerfer das Spiel seine Texturen haben will: Bis zum M4 rechnen das die Shader dazu. Fuer neuere Chips werden sie ohne das umgewandelt, dort bekommt es
-            # der Sampler selbst gesagt. Welche Bildstufen damit gelesen werden, prueft tools/macos/tests/sampler-bias.sh
+            # der Sampler selbst gesagt. Bis zum M4 fehlt es aber, wo ein Programm seine Gradienten selbst nennt (viele Boeden) und in Rechenprogrammen. Darum bekommt es der Sampler
+            # auch auf einem aelteren Chip, wenn dessen Treiber sagt, dass er es kann (geraet.py): in macOS 27.2.1 M4 Pro und M4 Max. Die Shader rechnen dann nichts mehr dazu.
+            # Welche Bildstufen damit gelesen werden, prueft tools/macos/tests/sampler-bias.sh
             e['WINMAC_M4_LODBIAS'] = '1'
         if familie(lage) < 1010:            # Apple 7 bis 9 behalten die Grenzpruefung in den Shadern. Auf M3 und M4 darf man sie herausnehmen
             e['WINMAC_METAL_BOUNDS'] = '0' if wahl['m5_shaders'] == 'on' else '1'

@@ -1464,6 +1464,12 @@ class Werkstatt(unittest.TestCase):
             for ausgabe, fsr4 in itertools.product(o.AUSGABE, ('on', 'off')):
                 e = u.bauen(dict(o.STANDARD, output=ausgabe, inner='game', raytracing='off', fsr4=fsr4), mac(name))[0]
                 self.assertEqual(e.get('WINMAC_SECOND_LODBIAS'), 'full', (name, ausgabe, fsr4))
+        # Bis zum M4 fehlt der Wert in einem Teil der Shader. Kann der Sampler ihn doch, sagt das der Treiber, und dann bekommt er ihn. Sagt der nein oder nichts, bleibt es, wie es war
+        for name, sagt, soll in (('M4 Max 48', True, '1'), ('M4 16', False, None), ('M3 Pro 18', None, None), ('M5 Pro 24', None, '1'), ('M5 16', False, '1')):
+            lage = mac(name)
+            lage.geraet.update({} if sagt is None else {'sampler_bias': sagt})
+            e = u.bauen(dict(o.STANDARD, raytracing='off', fsr4='off'), lage)[0]
+            self.assertEqual((e.get('WINMAC_M4_LODBIAS'), e['WINMAC_SECOND_LODBIAS']), (soll, 'full'), (name, sagt))
         for datei, zeile in (('tools/macos/metal-bridge.sh', 'if (family < %d) flags |= 8 | 32;'), ('crates/winmac-gpu/src/descriptor/metal.rs', 'Some(..%d) => "the shaders"')):
             self.assertIn(zeile % M5, (HIER.parents[2]/datei).read_text(encoding='utf-8'))
 

@@ -87,6 +87,13 @@ class Geraete(unittest.TestCase):
         self.assertEqual(grund(geraet.angenommen('Apple M3 Max,36,15.5')), 'Needs macOS 26.')
         self.assertRaises(StopIteration, grund, neu)
 
+    def test_ob_ein_sampler_den_schaerfewert_haelt(self):
+        """Das sagt nur der Treiber. Fuer einen angenommenen Mac weiss es niemand, und fehlt die Frage in einem macOS, darf die Antwort nicht ja sein"""
+        for mac in ('Apple M4 Max,48,27.2.1', 'Apple M5 Pro,24,27.2.1'):
+            self.assertIsNone(geraet.angenommen(mac)['sampler_bias'])
+        quelle = (REPO/'tools/einrichten/geraet.py').read_text(encoding='utf-8')
+        self.assertRegex(quelle, r"bias = call\(dev, 'respondsToSelector:', [^\n]+ and call\(dev, frage, ctypes\.c_bool\)")
+
     def test_klasse_und_familie(self):
         for mac, klasse, familie in (('Apple M1', 'base', 1007), ('Apple M2 Ultra', 'ultra', 1008), ('Apple M4 Pro', 'pro', 1009), ('Apple M5 Max', 'max', 1010), ('Apple M6', 'base', 1011), ('Apple M7 Max', 'max', 1012)):
             g = geraet.angenommen(mac+',64')

@@ -91,10 +91,12 @@ def metal():
         ctypes.CDLL('/System/Library/Frameworks/MetalFX.framework/MetalFX')
         objc.objc_getClass.restype, objc.objc_getClass.argtypes = ctypes.c_void_p, [ctypes.c_char_p]
         frames = objc.objc_getClass(b'MTLFXFrameInterpolatorDescriptor')                  # not there before macOS 26
+        frage = 'supportsExtendedSamplerLODBiasRange'                                     # not in Apple's headers, so it may be gone one day
+        bias = call(dev, 'respondsToSelector:', ctypes.c_bool, (ctypes.c_void_p, objc.sel_registerName(frage.encode()))) and call(dev, frage, ctypes.c_bool)
         return dict(gpu=text(call(dev, 'name', ctypes.c_void_p)),
                     architektur=text(call(call(dev, 'architecture', ctypes.c_void_p), 'name', ctypes.c_void_p)),
                     familie=next((f for f in range(1015, 1000, -1) if family(f)), None), metal4=family(5002),
-                    raytracing_api=bool(call(dev, 'supportsRaytracing', ctypes.c_bool)),
+                    raytracing_api=bool(call(dev, 'supportsRaytracing', ctypes.c_bool)), sampler_bias=bool(bias),
                     zwischenbilder=bool(frames and call(frames, 'supportsDevice:', ctypes.c_bool, (ctypes.c_void_p, dev))))
     except (OSError, AttributeError, ValueError):
         return {}
@@ -137,7 +139,7 @@ def lesen():
                          ram_gib=round(int(s['hw.memsize'])/2**30) if s['hw.memsize'].isdigit() else None,
                          macos=s['kern.osproductversion'], build=s['kern.osversion'], modell=modell[1] if modell else '',
                          modell_id=s['hw.model'], metal4=bool(m.get('metal4')), raytracing_api=m.get('raytracing_api'),
-                         zwischenbilder=m.get('zwischenbilder'),
+                         zwischenbilder=m.get('zwischenbilder'), sampler_bias=m.get('sampler_bias'),
                          seite_4k=seite, cross_arch=cross_arch(), rosetta=ROSETTA.exists()))
 
 
@@ -152,7 +154,7 @@ def angenommen(text):
     v = version(macos)
     return ergaenzt(dict(chip=chip, generation=generation, klasse=klasse, familie=FAMILY.get(generation, 1005+generation),
                          architektur=None, gpu_kerne=None, cpu_kerne={}, ram_gib=int(t[1]), macos=macos, build='', modell='Mac',
-                         modell_id='', metal4=v >= (26,), raytracing_api=True, zwischenbilder=None, seite_4k=v >= (26,), cross_arch=v >= (27,),
+                         modell_id='', metal4=v >= (26,), raytracing_api=True, zwischenbilder=None, sampler_bias=None, seite_4k=v >= (26,), cross_arch=v >= (27,),
                          rosetta=True))
 
 

@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Pictures made in between by AMD Redstone, as present() draws and shows them, with a graphics chip and a window made of nothing (tools/metal/fake-chip.h) and stand-ins for Redstone and the Neural Engine. The bridge
 # itself is the real one, whole. First the usual way, all on the graphics chip: what is handed to that is the same, call for call, whether or not WINMAC_REDSTONE_NEURAL is set, as long as the
-# Neural Engine is not there. Then the way over the Neural Engine (tools/metal/bridge/fg-neural.h) with a title that goes on drawing meanwhile, by a clock that goes by itself: nobody reads or writes a texture ahead of
+# Neural Engine is not there; and if it is, as long as that is not set to 1, and with WINMAC_REDSTONE_CLEAN=1. Then the way over the Neural Engine (tools/metal/bridge/fg-neural.h) with a title that goes on drawing meanwhile, by a clock that goes by itself: nobody reads or writes a texture ahead of
 # who had it before, each made picture shows between the two it belongs between, and the title's own picture keeps its time whatever the Neural Engine does: late, broken or never back.
 # The clock of these goes slowly, and they all run at once: a minute or two.
 # WINMAC_MADE_PICTURE=<name>: that one alone, with its log.
@@ -30,7 +30,7 @@ struct redstone_take redstone_take_args(uint32_t w, uint32_t h, float a, float b
 int redstone_ready(MTLPixelFormat format, uint64_t w, uint64_t h, uint64_t iw, uint64_t ih, char *why, size_t room) { return 1; }
 int redstone_make(id<MTLCommandBuffer> cb, const struct redstone_picture *p, char *why, size_t room)
 {
-    chip_step(cb, @"Redstone makes it", p->fence, @[ p->now, p->before, p->depth, p->motion, numbers ], p->reset ? @[ numbers ] : @[ numbers, p->out ]);
+    chip_step(cb, @"Redstone makes it", p->fence, p->reset ? @[ p->now, p->depth, p->motion ] : @[ p->now, p->before, p->depth, p->motion, numbers ], p->reset ? @[ numbers ] : @[ numbers, p->out ]);
     begun++;
     return !p->reset;
 }
@@ -40,7 +40,7 @@ int redstone_neural(void) { return engine; }
 static id<MTLTexture> act_now, act_before, act_out;
 int redstone_ahead(id<MTLCommandBuffer> cb, const struct redstone_picture *p, struct redstone_ahead **to, char *why, size_t room)
 {
-    chip_step(cb, @"act 1", p->fence, @[ p->now, p->before, p->depth, p->motion, numbers ], @[ numbers ]);
+    chip_step(cb, @"act 1", p->fence, p->reset ? @[ p->now, p->depth, p->motion ] : @[ p->now, p->before, p->depth, p->motion, numbers ], @[ numbers ]);
     begun++;
     if (p->reset) return 0;
     act_now = p->now; act_before = p->before; act_out = p->out;
@@ -49,9 +49,11 @@ int redstone_ahead(id<MTLCommandBuffer> cb, const struct redstone_picture *p, st
     (*to)->numbers = (void *)CFBridgingRetain(numbers);
     return 1;
 }
+static struct { unsigned number; int act, how; } loses[4];     // the chip loses this act of this picture (ChipOrder)
 int redstone_act(struct redstone_ahead *a, int act, id<MTLCommandBuffer> cb, id<MTLFence> f, char *why, size_t room)
 {
     IS(a->number == begun, "an act of another picture");
+    for (int i = 0; i < 4; i++) if (loses[i].how && loses[i].number == a->number && loses[i].act == act) ((ChipOrder *)(id)cb)->loses = loses[i].how;
     if (act == 1) chip_step(cb, @"act 2", nil, @[ act_now, act_before, numbers ], @[ numbers ]);
     else chip_step(cb, @"act 3", f, @[ act_now, act_before, numbers ], @[ numbers, act_out ]);
     return 1;
@@ -195,9 +197,26 @@ static void done(const char *name, u64 from, int made, double late, double held)
     printf("%s: %llu pictures, %d made ones shown, the title's own at most %.1f ms behind its time and %.1f behind its call, present() %.1f ms at most, %d races%s\n", name, frame - from + 1, made, late * 1e3, to_screen * 1e3, held * 1e3, atomic_load(&chip_races), bad ? ", WRONG" : "");
 }
 
+// Two texts of all calls. Only a time may be off, by a few millionths of a second: which of two orders is told first that it is over is up to macOS, and what is known of the last ones goes by that.
+static int same(const char *one, const char *two)
+{
+    NSArray<NSString *> *const a = [[NSString stringWithContentsOfFile:@(one) encoding:NSUTF8StringEncoding error:nil] componentsSeparatedByString:@"\n"],
+                        *const b = [[NSString stringWithContentsOfFile:@(two) encoding:NSUTF8StringEncoding error:nil] componentsSeparatedByString:@"\n"];
+    IS(a.count > 1000, "there are no calls");
+    for (NSUInteger i = 0; i < MAX(a.count, b.count) && bad < 12; i++) {
+        NSString *const x = i < a.count ? a[i] : @"nothing", *const y = i < b.count ? b[i] : @"nothing";
+        if ([x isEqual:y]) continue;
+        NSArray<NSString *> *const u = [x componentsSeparatedByString:@" "], *const v = [y componentsSeparatedByString:@" "];
+        int alike = u.count == v.count;
+        for (NSUInteger k = 0; alike && k < u.count; k++) alike = [u[k] isEqual:v[k]] || ([u[k] containsString:@"."] && [v[k] containsString:@"."] && fabs(u[k].doubleValue - v[k].doubleValue) < 5e-6);
+        IS(alike, "call %lu: \"%s\" and \"%s\"", (unsigned long)i + 1, x.UTF8String, y.UTF8String);
+    }
+    return bad != 0;
+}
 int main(int argc, char **argv)
 {
     const char *name = argv[1];
+    if (!strcmp(name, "same")) return same(argv[2], argv[3]);
     freopen(getenv("LOG"), "w", stderr);
     setvbuf(stderr, NULL, _IOLBF, 0);
     setenv("WINMAC_REDSTONE_FG", "1", 1);
@@ -217,7 +236,8 @@ int main(int argc, char **argv)
     double late, held;
     const u64 from = 1;
 
-    if (!strcmp(name, "calls")) {                       // the usual way, by a clock of its own: every call
+    if (!strcmp(name, "calls")) {                       // the usual way, by a clock of its own: every call. A third word: the Neural Engine is there
+        engine = argc > 3;
         atomic_store(&chip_set, 1000000000000ull);
         chip_takes = nil;
         chip_text = [NSMutableString new];
@@ -316,12 +336,12 @@ int main(int argc, char **argv)
         done(name, from, made, late, held);
     } else if (!strcmp(name, "broken")) {               // it says no; and the chip loses orders
         lay = 2;
-        chip_takes = ^double(NSString *on, NSString *order) { static int n; return cost ?: [on hasPrefix:@"order"] ? 0.0004 : ++n == 40 || n == 81 ? -1 : 0.0005; };
+        for (int i = 0; i < 4; i++) { loses[i].number = begun + 16 * ((unsigned)i + 1); loses[i].act = 1 + i / 2; loses[i].how = 1 + i % 2; }      // act 2 and act 3, each in both ways
         run(80, 0.0333, 0.012);
         int made = (chip_rest(), shown(from, &late, &held));
         const char *log = heard();
-        IS(count(log, "of a made picture failed") == 2 && !strstr(log, "graphics chip again"), "two lost orders are two pictures");
-        IS(made > 66 && made < 79, "%d made ones shown", made);
+        IS(count(log, "act 2 of a made picture failed") == 2 && count(log, "act 3 of a made picture failed") == 2 && !strstr(log, "graphics chip again"), "four lost orders are four pictures");
+        IS(made > 60 && made < 76, "%d made ones shown", made);
         atomic_store(&refuses, 1);
         run(40, 0.0333, 0.012);
         made = (chip_rest(), shown(from, &late, &held));
@@ -342,8 +362,10 @@ int main(int argc, char **argv)
             screen(i % 7 ? 0.004 : 0, i % 7 ? 0.004 : 0);
             takes[0] = chance(0.001, 0.006); takes[1] = chance(0.001, 0.012);
             os_unfair_lock_lock(&fn_turn.lock); fn_turn.never = fn_turn.tries = 0; fn_turn.again = fmin(fn_turn.again, 1e-9); os_unfair_lock_unlock(&fn_turn.lock);
+            chip_commits = i % 9 == 5 ? 0.008 : 0;      // the title's order with its own picture is with the chip that late
             run(12, i & 1 ? 0.012 : 0.020, 0.004);
         }
+        chip_commits = 0;
         const int made = (chip_rest(), shown(from, &late, &held));
         IS(made > 150, "%d made ones shown", made);
         IS(held < 0.040, "the title was held up for %.1f ms", held * 1e3);             // it takes 12 and 20 for a picture
@@ -356,9 +378,16 @@ int main(int argc, char **argv)
 TEST
 one() { LOG="$work/$1.log" "$work/check" "$@"; }
 if [ -n "${WINMAC_MADE_PICTURE:-}" ]; then WINMAC_REDSTONE_NEURAL=1 one "$WINMAC_MADE_PICTURE" "$work/text"; exit; fi
-one calls "$work/without"
-WINMAC_REDSTONE_NEURAL=1 one calls "$work/with"
-cmp "$work/without" "$work/with"
+one calls "$work/without"                               # each in a shell of its own: what is set ahead of a function stays set behind it
+(WINMAC_REDSTONE_NEURAL=1 one calls "$work/with")
+"$work/check" same "$work/without" "$work/with"
+one calls "$work/there" there                           # nobody asked for the Neural Engine, or somebody said no
+"$work/check" same "$work/without" "$work/there"
+(WINMAC_REDSTONE_NEURAL=0 one calls "$work/no" there)
+"$work/check" same "$work/without" "$work/no"
+(WINMAC_REDSTONE_CLEAN=1 one calls "$work/clean")       # the bridge's own last step looks at what is the next picture's by then
+(WINMAC_REDSTONE_CLEAN=1 WINMAC_REDSTONE_NEURAL=1 one calls "$work/clean-with" there)
+"$work/check" same "$work/clean" "$work/clean-with"
 export WINMAC_REDSTONE_NEURAL=1
 wrong=0
 for name in planned hdr unplanned sixty late hangs clock broken changes; do { one $name > "$work/$name.says" || : > "$work/$name.wrong"; } & done

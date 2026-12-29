@@ -57,13 +57,21 @@ static void fn_says(const char *line) { if (line[0]) fprintf(stderr, "winmac_met
 static int fn_reached(void *who, int act, double until)
 {
     WinMacAhead *const a = (__bridge WinMacAhead *)who;
-    for (;;) {
-        const int back = atomic_load(&a->back[act]);
-        if (back < 0) return -1;
-        if (back || fn_event.signaledValue >= a->value + (u64)act) return 1;
-        const double left = until > 0 ? until - fn_now() : 1;
+    for (double came = 0;;) {
+        // The event comes ahead of the order's report, and it may come for an order that was lost. So a lost one before this act counts as well: by now it has been reported.
+        for (int i = 0; i <= act; i++) if (atomic_load(&a->back[i]) < 0) return -1;
+        if (atomic_load(&a->back[act])) return 1;
+        const double now = fn_now();
+        if (fn_event.signaledValue >= a->value + (u64)act) {
+            // Behind the last act the window shows what it drew. So that one's report is given half a millisecond.
+            if (!came) came = now;
+            if (act < 2 || now > came + 0.0005) return 1;
+            al_sleep(0.00002);
+            continue;
+        }
+        const double left = until > 0 ? until - now : 1;
         if (left <= 0) return 0;
-        // The event comes ahead of the order's report. After an error it does not come at all: that is why it is not waited for in one go.
+        // After an error it may not come at all: that is why it is not waited for in one go.
         [fn_event waitUntilSignaledValue:a->value + (u64)act timeoutMS:left > 0.004 ? 4 : left > 0.001 ? (u64)(left * 1e3) : 1];
     }
 }

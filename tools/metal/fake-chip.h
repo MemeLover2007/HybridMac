@@ -5,7 +5,7 @@
 // It takes every call Metal's protocols have. It writes down what the thread that asked for it (chip_writes_down) hands over, in words: what is bound, drawn, waited for and committed. It runs what
 // was committed, each queue by itself and one order after the other, for as long as chip_takes says. And it knows who may read what: every reader and writer of a texture has to come behind the
 // last writer, and every writer behind the last readers too, by a fence of the same queue, by an event, or because that was over when it was committed. Anything else is a race on a real chip, whether
-// or not a picture shows it, and counts in chip_races.
+// or not a picture shows it, and counts in chip_races. So does a picture that the window hears of before the order that draws it was committed, and one that is shown although an order was lost that it comes from.
 #include <objc/runtime.h>
 #include <pthread.h>
 #include <stdatomic.h>
@@ -19,6 +19,7 @@ static _Thread_local int chip_down;                     // this thread's calls a
 static _Atomic int chip_races, chip_open;               // and orders committed that are not over
 static int chip_said;
 static double (^chip_takes)(NSString *queue, NSString *order);       // seconds; none: no time at all
+static double chip_commits;                             // s until an order that tells when it is scheduled is with the chip: macOS may hold up the thread that hands it over
 static _Atomic uint64_t chip_set;                       // the time, where the test sets it itself. 0: it goes by itself, chip_slow times as slow as the real one, and so does all that waits by it:
 static double chip_slow = 1;                            // where a Mac is busy with other things, a thread wakes some ms late, which is little of a slow ms
 #undef clock_gettime_nsec_np
@@ -64,10 +65,11 @@ static NSMutableArray *chip_where, *chip_what, *chip_pasts;         // the queue
 @interface ChipFence : Chip { @public ChipPast *past; } @end
 @interface ChipEvent : Chip { @public pthread_cond_t came; uint64_t value; NSMutableDictionary *pasts; } @end
 // `title`: the title draws to it again with every picture. So no other queue than the bridge's own may touch it, however well it waits: by then the next picture may be in it.
-@interface ChipTexture : Chip { @public NSUInteger wide, high, use; int tracked, title; MTLPixelFormat format; NSUInteger writer; NSString *wrote; NSMutableIndexSet *readers; } @end
+@interface ChipTexture : Chip { @public NSUInteger wide, high, use; int tracked, title, spoiled; MTLPixelFormat format; NSUInteger writer; NSString *wrote; NSMutableIndexSet *readers; } @end
 @interface ChipBuffer : Chip { @public void *bytes; NSUInteger size; } @end
-@interface ChipQueue : Chip { @public dispatch_queue_t runs; } @end
-@interface ChipOrder : Chip { @public ChipQueue *queue; NSMutableArray *does, *after; ChipPast *past; NSMutableIndexSet *mine; double from, to; MTLCommandBufferStatus is; } @end
+@interface ChipQueue : Chip { @public dispatch_queue_t runs; int lost; } @end
+// `loses`: 1 the chip loses this order alone, and its events come all the same, a little ahead of its report. 2 none of its events comes, and none of its queue's orders behind it runs.
+@interface ChipOrder : Chip { @public int loses; ChipQueue *queue; NSMutableArray *does, *after, *there; NSMutableSet<ChipTexture *> *took, *gave; ChipPast *past; NSMutableIndexSet *mine; double from, to; MTLCommandBufferStatus is; } @end
 @interface ChipEncoder : Chip { @public ChipOrder *order; NSUInteger step; ChipPast *past; id<MTLRenderPipelineState> program; NSMutableDictionary *bound; NSArray *draws_to; } @end
 @interface ChipDevice : Chip { @public int textures, buffers, others; } @end
 @class ChipDrawable;
@@ -206,6 +208,7 @@ static void chip_race(ChipTexture *t, NSUInteger other, NSString *what, ChipOrde
 static void chip_touch(ChipOrder *order, NSUInteger step, ChipPast *past, ChipTexture *t, int writes, NSString *what)
 {
     if (!t || ![(id)t isKindOfClass:ChipTexture.class]) return;
+    if (writes) [order->gave addObject:t]; else if (![order->gave containsObject:t]) [order->took addObject:t];         // what it reads of others' work, and what it leaves
     BOOL (^behind)(NSUInteger) = ^BOOL(NSUInteger other) { return other == step || [past->steps containsIndex:other] || [order->past->steps containsIndex:other]; };
     // Of a tracked texture Metal keeps the order itself, within one queue: this step comes behind that one then, and behind all that it came behind.
     void (^follows)(NSUInteger) = ^(NSUInteger other) {
@@ -298,14 +301,14 @@ static void chip_step(id<MTLCommandBuffer> cb, NSString *what, id<MTLFence> fenc
 }
 
 @implementation ChipOrder
-- (instancetype)init { if ((self = [super init])) { forms = @[ @"MTLCommandBuffer" ]; does = [NSMutableArray new]; after = [NSMutableArray new]; past = [ChipPast new]; mine = [NSMutableIndexSet new]; } return self; }
+- (instancetype)init { if ((self = [super init])) { forms = @[ @"MTLCommandBuffer" ]; does = [NSMutableArray new]; after = [NSMutableArray new]; there = [NSMutableArray new]; took = [NSMutableSet new]; gave = [NSMutableSet new]; past = [ChipPast new]; mine = [NSMutableIndexSet new]; } return self; }
 - (MTLCommandBufferStatus)status { return is; }
 - (NSError *)error { return is == MTLCommandBufferStatusError ? [NSError errorWithDomain:@"chip" code:1 userInfo:nil] : nil; }
 - (CFTimeInterval)GPUStartTime { return from; }
 - (CFTimeInterval)GPUEndTime { return to; }
 - (id<MTLDevice>)device { return device; }
 - (void)addCompletedHandler:(void (^)(id))h { chip_says(@"%@ is to tell when it is over", name); [after addObject:[h copy]]; }
-- (void)addScheduledHandler:(void (^)(id))h { h(self); }
+- (void)addScheduledHandler:(void (^)(id))h { [there addObject:[h copy]]; }
 - (id)renderCommandEncoderWithDescriptor:(MTLRenderPassDescriptor *)d
 {
     ChipEncoder *e = chip_encoder(self, @"draws", @[ @"MTLRenderCommandEncoder", @"MTLCommandEncoder" ]);
@@ -342,6 +345,7 @@ static void chip_step(id<MTLCommandBuffer> cb, NSString *what, id<MTLFence> fenc
 - (void)commit
 {
     chip_says(@"%@ is committed", name);
+    if (there.count && chip_commits > 0) usleep((useconds_t)(chip_commits * 1e6));
     atomic_fetch_add(&chip_open, 1);
     is = MTLCommandBufferStatusCommitted;
     pthread_mutex_lock(&chip_lock);
@@ -353,17 +357,27 @@ static void chip_step(id<MTLCommandBuffer> cb, NSString *what, id<MTLFence> fenc
     }
     [does removeAllObjects];
     pthread_mutex_unlock(&chip_lock);
+    // It is scheduled as soon as its events have come, however much the chip has to do before it.
+    if (there.count) dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INTERACTIVE, 0), ^{ for (void (^h)(id) in self->there) h(self); [self->there removeAllObjects]; });
     const double takes = chip_takes ? chip_takes(queue->name, name) : 0;
     dispatch_async(queue->runs, ^{ @autoreleasepool {
+        if (self->loses == 2) self->queue->lost = 1;
+        const int silent = self->queue->lost, lost = silent || self->loses;
         for (NSArray *w in waits) while (![(id<MTLSharedEvent>)w[0] waitUntilSignaledValue:[w[1] unsignedLongLongValue] timeoutMS:1000]) { }
         self->from = chip_clock(0) * 1e-9;
-        if (takes > 0) usleep((useconds_t)(takes * 1e6));
+        if (takes > 0 && !silent) usleep((useconds_t)(takes * 1e6));
         pthread_mutex_lock(&chip_lock);
         [chip_over addIndexes:self->mine];
+        int spoiled = lost;
+        for (ChipTexture *t in self->took) spoiled |= t->spoiled;
+        for (ChipTexture *t in self->gave) t->spoiled = spoiled;
+        [self->took removeAllObjects];
+        [self->gave removeAllObjects];
         pthread_mutex_unlock(&chip_lock);
-        for (NSArray *w in tells) [(id<MTLSharedEvent>)w[0] setSignaledValue:[w[1] unsignedLongLongValue]];
+        for (NSArray *w in silent ? @[] : tells) [(id<MTLSharedEvent>)w[0] setSignaledValue:[w[1] unsignedLongLongValue]];
+        if (lost && !silent) usleep(300);
         self->to = chip_clock(0) * 1e-9 + 1e-6;
-        self->is = takes < 0 ? MTLCommandBufferStatusError : MTLCommandBufferStatusCompleted;
+        self->is = lost ? MTLCommandBufferStatusError : MTLCommandBufferStatusCompleted;
         for (void (^h)(id) in self->after) h(self);
         [self->after removeAllObjects];
         atomic_fetch_sub(&chip_open, 1);
@@ -403,6 +417,13 @@ static ChipQueue *chip_queue(NSString *name)
     // On the screen at the time asked for, and behind the one before it, which the window has back then.
     ChipLayer *const l = of;
     static _Atomic int turns;
+    pthread_mutex_lock(&chip_lock);
+    const int drawn = picture->writer != 0;
+    pthread_mutex_unlock(&chip_lock);
+    if (!drawn) {
+        atomic_fetch_add(&chip_races, 1);
+        if (chip_said++ < 12) fprintf(stderr, "race: the window hears of %s before the order that draws it is with the chip\n", name.UTF8String);
+    }
     @synchronized (l) { shown->turn = atomic_fetch_add(&turns, 1) + 1; [l->due addObject:shown]; }
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INTERACTIVE, 0), ^{
         const double now = chip_clock(0) * 1e-9;
@@ -414,6 +435,13 @@ static ChipQueue *chip_queue(NSString *name)
             first = 1;
             for (ChipShown *d in l->due) if (d->turn < self->shown->turn && d->wanted <= fmax(self->shown->wanted, chip_clock(0) * 1e-9)) first = 0;
             if (first) [l->due removeObject:self->shown];
+        }
+        pthread_mutex_lock(&chip_lock);
+        const int spoiled = self->picture->spoiled;
+        pthread_mutex_unlock(&chip_lock);
+        if (spoiled) {
+            atomic_fetch_add(&chip_races, 1);
+            if (chip_said++ < 12) fprintf(stderr, "race: %s is shown, and an order that it comes from was lost\n", self->name.UTF8String);
         }
         @synchronized (l) { at = self->shown->time = l->shown = fmax(l->shown + fmax(1e-6, l->least), chip_clock(0) * 1e-9); before = l->last; l->last = self; }
         if (!atomic_load(&chip_set) && at > chip_clock(0) * 1e-9) usleep((useconds_t)((at - chip_clock(0) * 1e-9) * 1e6));

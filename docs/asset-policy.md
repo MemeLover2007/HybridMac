@@ -25,7 +25,7 @@ every new one, whole or shortened. Where it had to tell
 seventeen programs from the rest, as they keep their bounds checks,
 `crates/winmac-gpu/src/pipeline/keep_bounds.rs` has a 32-bit check number of each
 one's hash, not the hash, and nothing of the program itself. So does
-`crates/winmac-gpu/src/screen_effects.rs`, for the four programs that make the
+`crates/winmac-gpu/src/screen_effects.rs`, for the six programs that make the
 title's distance soft.
 
 You supply your own legally obtained copy of the title. WinMac reads it from

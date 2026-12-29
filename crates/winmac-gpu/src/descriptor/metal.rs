@@ -3063,6 +3063,21 @@ impl MetalHeap {
     }
 }
 
+/// mac (`crate::air_whole`): the slots `slots` (a heap's address, and the slot in it) are made from their records again before the next
+/// submission, whatever they hold now. A heap that has gone is left out.
+pub(crate) fn make_again(slots: &[(usize, u32)]) {
+    let heaps: Vec<(Arc<MetalHeap>, u32)> = {
+        let live = LIVE.lock().unwrap_or_else(|e| e.into_inner());
+        slots.iter().filter_map(|&(heap, slot)| Some((live.as_ref()?.get(&heap)?.upgrade()?, slot))).collect()
+    };
+    for (heap, slot) in heaps {
+        let Some(key) = heap.keys.get(slot as usize) else { continue };
+        key.store(FORGOTTEN_KEY, Ordering::Release);
+        heap.forgotten.lock().unwrap_or_else(|e| e.into_inner()).push(slot);
+        heap.forgotten_epoch.store(u64::MAX, Ordering::Release);
+    }
+}
+
 /// A view heap twin of our own with no title slots, for draws and
 /// dispatches that bind none (title memory through its page table only).
 pub(crate) fn own() -> Option<&'static MetalHeap> {

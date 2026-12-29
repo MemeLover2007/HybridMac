@@ -4264,6 +4264,7 @@ fn dispatch_with(this: This, asked: [u32; 3], flags: u32) {
         }
         r.last_compute = crate::pipeline::metal::called(r.last_compute, now, wait);
         let called = [p.threads[0], p.threads[1], p.threads[2] | any_memory(p)];
+        let whole = r.air_whole();
         if p.ordered_cs {
             // Ordered work must stay outside the optionally sorted early-compute epoch.
             r.current.stream.dispatch(p.handle, called, heaps, &args, groups);
@@ -4300,6 +4301,9 @@ fn dispatch_with(this: This, asked: [u32; 3], flags: u32) {
         r.current.stream.fix_bytes(&arg_fixes);
         if p.ordered_cs {
             r.current.stream.barrier();
+        }
+        if let Some(back) = whole {
+            back.record(&mut r.current.stream);
         }
         if crate::mac_switches::drain_scope_diag() {
             r.drain_scope_state = 3;
@@ -5806,6 +5810,72 @@ impl Recording {
         let Some(view) = crate::descriptor::view(table + u64::from(u.table_offset_dwords) * 4) else { return false };
         self.clear_view(&view, [0; 4], true, &[])
     }
+
+    /// Right before a dispatch is recorded: if it lays the light of the air over the picture, it finds the whole picture in place of the
+    /// ones of half the size ([`crate::air_whole`]), until what this gives is recorded behind it.
+    #[inline]
+    fn air_whole(&mut self) -> Option<crate::air_whole::Back> {
+        if crate::pipeline::screen_part(self.pipeline as This) != crate::screen_effects::Part::Lays {
+            return None;
+        }
+        self.air_whole_shown()
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn air_whole_shown(&mut self) -> Option<crate::air_whole::Back> {
+        use crate::air_whole::{HALVES, PICTURE, Shown, TABLE};
+        use crate::descriptor::View;
+        use crate::screen_effects::Effect;
+        // (Without both there is nothing it would take from them.)
+        let none = Effect::HeatHaze as u8 | Effect::DistanceBlur as u8;
+        if !crate::air_whole::on() || crate::screen_effects::off() & none == none {
+            return None;
+        }
+        let m = crate::metal::metal()?;
+        let Some((start, end, step, heap)) = self.heap_spans[0] else {
+            crate::air_whole::unknown();
+            return None;
+        };
+        let slot = |dword: u32| {
+            let &Root::Table(table) = self.roots[1].get(TABLE)? else { return None };
+            let at = table + u64::from(dword) * 4;
+            (start..end).contains(&at).then_some((at, ((at - start) / step) as u32))
+        };
+        // The texture a slot names, and how it is seen: its first level is at word 4 of a shader's view, at word 2 of one that writes.
+        let look = |at: u64, writes: bool| -> Option<(This, Arc<MetalTexture>, Shown)> {
+            let pin = crate::descriptor::view(at)?;
+            let placed = crate::descriptor::host::placed_texture(&pin);
+            let (resource, desc) = match (placed.as_ref().unwrap_or(&pin), writes) {
+                (&View::Unordered(r, _, d), true) | (&View::Shader(r, d), false) if r != 0 => (r as This, d),
+                _ => return None,
+            };
+            let t = match desc.map(|d| d[0]).filter(|&f| f != 0) {
+                Some(dxgi) => crate::metal::texture::texture_as(resource, dxgi),
+                None => crate::metal::texture::texture(resource),
+            }?;
+            let level = desc.map_or(0, |d| d[if writes { 2 } else { 4 }]);
+            let plain = t.kind == crate::metal::texture::kind::TWO && t.samples <= 1 && t.mips <= 1 && t.depth_or_layers <= 1 && level == 0;
+            // (A copy is read as it is, so its format has to be one of colours.)
+            let colours = matches!(t.format, format::mtl::RGBA16_FLOAT | format::mtl::RG11B10_FLOAT);
+            let shown = Shown { format: t.format, size: [t.width, t.height], plain, colours };
+            Some((resource, t, shown))
+        };
+        let found = || {
+            let [(a, first), (b, second)] = [slot(HALVES[0])?, slot(HALVES[1])?];
+            Some((look(slot(PICTURE)?.0, true)?, [look(a, false)?.2, look(b, false)?.2], [first, second]))
+        };
+        let Some(((resource, t, picture), halves, slots)) = found() else {
+            crate::air_whole::unknown();
+            return None;
+        };
+        let whole = crate::air_whole::whole(m.errors(), picture, halves, std::ptr::from_ref(heap) as usize, slots)?;
+        self.flush_clears_for(resource);
+        self.end_pass();
+        let back = whole.record(&mut self.current.stream, t.handle, heap.handle(), slots);
+        self.current.keep.push(t);
+        Some(back)
+    }
 }
 
 extern "system" fn clear_dsv(this: This, handle: u64, flags: u32, depth: f32, stencil: u8, count: u32, rects: *const super::Rect) {
@@ -6082,12 +6152,16 @@ impl Recording {
             }
             self.last_compute = crate::pipeline::metal::called(self.last_compute, (p.handle, threads[2] != p.threads[2]), false);
             threads[2] |= any_memory(p);
+            let whole = self.air_whole();
             let what = Indirect::Dispatch { pipeline: p.handle, threads, heaps, arguments: &arguments };
             self.current.stream.indirect(what, at, stride, max, counted, widest);
             fix_indirect(&mut self.current.stream);
             self.current.stream.fix_bytes(&arg_fixes);
             if p.ordered_cs {
                 self.current.stream.barrier();
+            }
+            if let Some(back) = whole {
+                back.record(&mut self.current.stream);
             }
             self.arg_buf = arguments;
             self.arg_fixes = arg_fixes;

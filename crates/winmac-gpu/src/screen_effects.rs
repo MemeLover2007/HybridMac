@@ -13,6 +13,8 @@
 //! - Distance blur: a dispatch writes a picture of how much the air between the eye and each pixel scatters its light. The same later program
 //!   takes the softer pictures by it.
 //!
+//! Where the last two are there, `crate::air_whole` gives that later program the whole picture in place of the half ones.
+//!
 //! That later program also lays the light of the air over the picture, so it runs as always, and finds the pictures of the last two empty.
 //! Then nothing flickers or softens, and it leaves out the costly part on its own.
 //!
@@ -68,6 +70,8 @@ pub(crate) enum Part {
     Haze,
     /// The picture of how much the air scatters (a dispatch).
     Air,
+    /// The later program that lays all of it over the picture (a dispatch). Never left out: see `crate::air_whole`.
+    Lays,
 }
 
 /// What becomes of a draw or dispatch.
@@ -81,18 +85,23 @@ pub(crate) enum Instead {
 }
 
 /// The programs, by the [`mark`] of their hash.
-const KNOWN: [(u32, Part); 4] = [
+const KNOWN: [(u32, Part); 6] = [
     (0xf0c9_fc18, Part::Blend),
     // Where the air flickers, then the same made wider and drawn upwards, over what stands behind the hot ground.
     (0x6015_b99e, Part::Haze),
     (0x4d2f_dcc1, Part::Haze),
     (0x7ee8_2afa, Part::Air),
+    // With hot air in the picture, and without.
+    (0x32a9_983e, Part::Lays),
+    (0x9110_ff2a, Part::Lays),
 ];
 
 /// What is left out now, as bits of [`Effect`]. While it is 0 this is all a draw looks at.
 static OFF: AtomicU8 = AtomicU8::new(0);
 /// Which of the effects this version of the title has programs for that are known here.
 static FOUND: AtomicU8 = AtomicU8::new(0);
+/// The bit of [`Part::Lays`] in [`FOUND`].
+const LAYS: u8 = 0x80;
 /// What the F10 menu asks for, by effect: [`NOT_ASKED`], or whether the effect is there (1) or left out (0).
 static ASKED: [AtomicU8; EFFECTS.len()] = [const { AtomicU8::new(NOT_ASKED) }; EFFECTS.len()];
 const NOT_ASKED: u8 = 2;
@@ -158,7 +167,7 @@ pub(crate) fn off() -> u8 {
 /// What a new pipeline with the programs `hashes` does.
 pub(crate) fn part<'a>(hashes: impl IntoIterator<Item = &'a str>) -> Part {
     let part = part_of(&KNOWN, hashes);
-    FOUND.fetch_or(effect_of(part), Ordering::Relaxed);
+    FOUND.fetch_or(if part == Part::Lays { LAYS } else { effect_of(part) }, Ordering::Relaxed);
     part
 }
 
@@ -169,7 +178,7 @@ fn part_of<'a>(known: &[(u32, Part)], hashes: impl IntoIterator<Item = &'a str>)
 /// The effect a part belongs to, as its bit; 0 for none.
 const fn effect_of(part: Part) -> u8 {
     match part {
-        Part::None => 0,
+        Part::None | Part::Lays => 0,
         Part::Blend => Effect::DepthOfField as u8,
         Part::Haze => Effect::HeatHaze as u8,
         Part::Air => Effect::DistanceBlur as u8,
@@ -186,12 +195,16 @@ pub(crate) const fn instead(part: Part, off: u8) -> Instead {
 }
 
 /// A picture was shown: says once what was asked for and cannot be done.
+#[cfg(any(windows, test))]
 pub(crate) fn presented() {
     static PICTURES: AtomicU64 = AtomicU64::new(0);
-    let off = off();
-    if off != 0 && PICTURES.fetch_add(1, Ordering::Relaxed) + 1 == LATEST {
-        for e in missing(off, FOUND.load(Ordering::Relaxed)) {
+    if PICTURES.load(Ordering::Relaxed) < LATEST && PICTURES.fetch_add(1, Ordering::Relaxed) + 1 == LATEST {
+        let found = FOUND.load(Ordering::Relaxed);
+        for e in missing(off(), found) {
             tracing::warn!("{}=0 changes nothing: this version of the game has other programs for {}", e.name(), e.words());
+        }
+        if found & LAYS == 0 && crate::air_whole::on() {
+            tracing::warn!("haze and hot air stay as the game draws them: this version of the game has another program for them");
         }
     }
 }
@@ -226,6 +239,14 @@ mod tests {
         assert_eq!(left_out(0, [N, 0, N]), HAZE);
         assert_eq!(left_out(0, [N, N, 0]), AIR);
         assert_eq!(left_out(HAZE, [0, 1, N]), FIELD);
+    }
+
+    /// It lays the light of the air over the picture: without it the haze of the distance would be gone.
+    #[test]
+    fn the_program_that_lays_the_air_over_the_picture_always_runs() {
+        assert_eq!(KNOWN.iter().filter(|k| k.1 == Part::Lays).count(), 2);
+        assert!((0..=ALL).all(|off| instead(Part::Lays, off) == Instead::Draw));
+        assert_eq!(LAYS & ALL, 0, "a bit of its own");
     }
 
     #[test]

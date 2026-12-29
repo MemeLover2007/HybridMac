@@ -70,6 +70,8 @@ class Log:
         st_ = self.s['stutters']
         if not st_ or 'long' in st_:
             return st_
+        if self.s['performance'].get('from_5s_averages'):       # vom Original, dort hat sie niemand gezaehlt
+            return {}
         bilder = [(int(b['frame']), zahl(b['interval_ms']) or 0, zahl(b.get('buffers')) or 0, zahl(b['t_s']), b.get('cause')) for b in self.bilder if int(b['frame']) > GELADEN]
         fest = (self.s.get('benchmark_run') or {}).get('finished')          # dann zaehlen nur seine Minuten, und zwei Sekunden danach schloss es das Spiel
         ab = bilder[-1][3]-self.s['performance']['seconds']-2 if bilder and fest else 0

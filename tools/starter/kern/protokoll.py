@@ -499,7 +499,7 @@ def zusammenfassung(run, orte, d, notiz):
         gpu_errors=d['fehler'], gpu_error_reasons=dict(d['gruende'].most_common()), lost_orders=d.get('verloren') or [], left_out_MB=round(d['fehlt_MB'], 1), slowed_down=end.get('gebremst') or {},
         stutters=dict(stockt, worst=[dict(zip(('ms', 'frame', 'gpu_ms', 'cause', 'new_pipelines', 'over_ms'), x)) for x in schlimmste],
                       pipeline_waits=warten([x for b, x in d['gewartet'].items() if zaehlt(b)], schalter.get('WINMAC_PIPELINE_WAITS', '')))
-        if wahl['log'] == 'on' and wahl['log_level'] != 'low' else {},
+        if wahl['log'] == 'on' and wahl['log_level'] != 'low' and (d['bilder'] or d['hitch']) else {},      # das Original nennt keins von beiden: Dann weiss es niemand
         suddenly_slow=d.get('langsam') or [] if wahl['log'] == 'on' else [], shaders=d.get('shader') or {} if wahl['log'] == 'on' else {}, audio=d['ton'] if wahl['log'] == 'on' and wahl['log_level'] != 'low' else {},
         sound=d.get('klang') or {} if wahl['log'] == 'on' else {},
         memory=dict(peak_GB=gross('peak_B'), swap_GB=gross('swap_B'), device_GB=d['geraet_GB'], growth=d.get('speicher') or {} if wahl['log'] == 'on' else {},

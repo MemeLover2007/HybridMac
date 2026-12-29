@@ -28,15 +28,16 @@ class Mischer:
     waren das 401 Bloecke, also 2,1 s, wo nichts fehlte. Jetzt zaehlen die Luecken, und Bloecke nur aus Zeilen, in denen mehr fehlen als das."""
 
     def __init__(self):
-        self.oft, self.laengste, self.bloecke = 0, 0., 0
+        self.zeilen, self.oft, self.laengste, self.bloecke = 0, 0, 0., 0
 
     def zeile(self, fehlen, laengste, oft):
-        self.oft, self.laengste = self.oft+oft, max(self.laengste, laengste)
+        self.zeilen, self.oft, self.laengste = self.zeilen+1, self.oft+oft, max(self.laengste, laengste)
         self.bloecke += fehlen*(fehlen > GERUNDET)
 
     def ergebnis(self):
-        """`missing` braucht hier niemand, aber jede Fassung bis 2026-12-28-6: Ohne das Feld liesse sich dieses Log nach dem Zurueckgehen dort weder mit einer Notiz versehen noch melden"""
-        return dict(gaps=self.oft, gaps_over_ms=LUECKE_MS, longest_gap_ms=self.laengste, missing_ms=round(self.bloecke*BLOCK_MS), missing=self.bloecke)
+        """{} ohne eine solche Zeile, denn dann weiss es niemand. `missing` braucht hier niemand, aber jede Fassung bis 2026-12-28-6: Ohne das Feld liesse sich dieses Log nach
+        dem Zurueckgehen dort weder mit einer Notiz versehen noch melden"""
+        return dict(gaps=self.oft, gaps_over_ms=LUECKE_MS, longest_gap_ms=self.laengste, missing_ms=round(self.bloecke*BLOCK_MS), missing=self.bloecke) if self.zeilen else {}
 
 
 def mischer_text(x):

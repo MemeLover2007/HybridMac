@@ -299,6 +299,19 @@ class Paket(MitLauf):
             ohne = json.loads(self.auswerten('--json', a['path']))[0]
             self.assertEqual([(x['memory_GB'], x['swap_GB'], x['graphics_GB']) for x in (mit, ohne)], [(16.0, 0.0, 11.5), (None, None, 11.5)])
             self.auswerten(a['path'])
+        # Das Original nennt weder seine Bilder noch die langen darunter und nichts ueber den Ton. Im Vergleich sah es aus, als ruckelte es dort nie
+        run = self.lauf(version='original', name='20261224-110000-000001_Hybrid_1')
+        log = run/'Spiel.log'
+        log.write_text(''.join(z for z in log.read_text().splitlines(True) if 'GPUCLOCK' not in z and 'metal hitch' not in z)
+                       + ''.join('2026-12-24T10:%02d:00Z  INFO x: metal frame summary frame=%d fps=22.5\n' % (i, 2000+i*100) for i in range(12)))
+        b = protokoll.packen(run, self.orte)
+        self.assertIn('\nSpeed after loading: 22.5 FPS on average (from its own 5-second lines)\n', b['summary'])
+        self.assertNotRegex(b['summary'], 'Stutters|Frames of 50 ms|Audio')
+        for _ in range(2):
+            x = json.loads(self.auswerten('--json', b['path']))[0]
+            self.assertEqual([x[n] for n in ('fps', 'stutters_per_minute', 'frames_over_50_per_minute', 'sound_gaps_per_minute', 'missing_sound_s')], [22.5]+[None]*4)
+            self.zip_aendern(b['path'], lambda s, teile: s.update(stutters=dict(over_ms=50, count=0, by_cause={}, worst=[]), audio=dict(missing=0, longest_gap_ms=0.)))     # so schrieb es 2026-12-28-6
+        self.auswerten(a['path'], b['path'])
 
     def test_warten_auf_eine_pipeline(self):
         """Stand ein Faden des Spiels fuer eine Pipeline still, heisst der Ruckler auch so, aber nur der des Bildes, das danach als naechstes kam: Die Nummern in beiden
@@ -427,14 +440,16 @@ class Paket(MitLauf):
                 ([(1, 10.4, '0/0/0'), (0, 11.2, '0/0/0')]*200+[(2, 12.6, '1/0/0')], 'no gap over 16 ms, the longest 12.6 ms', (0, 12.6, 0)),
                 ([(1, 10.4, '0/0/0'), (2, 25., '1/1/1')], '1 gap over 16 ms, the longest 25.0 ms', (1, 25., 0)),
                 ([(1, 10.4, '0/0/0'), (5, 96.4, '1/1/1'), (27, 17.5, '4/2/0'), (22, 11.4, '0/0/0')], '3 gaps over 16 ms, the longest 96.4 ms. The game fell behind with its sound, 0.3 s of it is missing', (3, 96.4, 288)),
-                ([], '', (0, 0., 0)))):
+                ([], '', None))):
             run = self.lauf(bilder=2000, name='20261224-1%d0000-000001_Hybrid_1' % n)
             with (run/'Spiel.log').open('a') as log:
                 log.write(''.join(zeile(*x) for x in was))
             a = protokoll.packen(run, self.orte)
             s = protokoll.lesen(Path(a['path']))[0]
             self.assertEqual(([z for z in a['summary'].split('\n') if z.startswith('Audio')], s['audio']),
-                             (['Audio: '+soll]*bool(soll), dict(gaps=gemerkt[0], gaps_over_ms=16, longest_gap_ms=gemerkt[1], missing_ms=gemerkt[2], missing=round(gemerkt[2]/tonausgabe.BLOCK_MS))))
+                             (['Audio: '+soll]*bool(soll), dict(gaps=gemerkt[0], gaps_over_ms=16, longest_gap_ms=gemerkt[1], missing_ms=gemerkt[2], missing=round(gemerkt[2]/tonausgabe.BLOCK_MS)) if gemerkt else {}))
+            if not gemerkt:
+                break
             # Wer nach dem Update zurueckgeht, will vielleicht gerade dieses Log melden. Dabei schreibt der Starter die Zusammenfassung neu, und so las sie jede Fassung bis 2026-12-28-6
             x, st = s['audio'], s['stutters']
             self.assertEqual(('Audio: %d missing blocks, longest gap %.1f ms' % (x['missing'], x['longest_gap_ms']), 'Stutters over %d ms: %d%s' % (
@@ -442,7 +457,7 @@ class Paket(MitLauf):
                              ('Audio: %d missing blocks, longest gap %.1f ms' % (54*(n == 2), gemerkt[1]), 'Stutters over 100 ms: 0'))
         self.auswerten(a['path'])
         x = json.loads(self.auswerten('--json', a['path']))[0]
-        self.assertEqual((x['sound_gaps_per_minute'], x['longest_sound_gap_ms'], x['missing_sound_s']), (0, None, 0))
+        self.assertEqual((x['sound_gaps_per_minute'], x['longest_sound_gap_ms'], x['missing_sound_s']), (None,)*3)
         self.zip_aendern(a['path'], lambda s, teile: s.update(audio=dict(missing=401, longest_gap_ms=25.)))          # ein Log von frueher: Seine Summe war nur gerundet
         self.assertIn('\nAudio: the longest gap 25.0 ms\n', protokoll.als_text(protokoll.lesen(Path(a['path']))[0]))
         x = json.loads(self.auswerten('--json', a['path']))[0]

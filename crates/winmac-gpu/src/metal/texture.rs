@@ -455,13 +455,17 @@ fn in_frame_reset() -> bool {
 const TARGET_AGE: u64 = 300;
 
 fn evict_dead_targets(frame: u64) {
-    static LOOKED: AtomicU64 = AtomicU64::new(0);
-    if !target_evict() {
-        return;
+    if target_evict() {
+        // By the counter that uses are noted with: `frame` counts presents, and one without a frame wait would put it ahead.
+        look_over_targets(frame, crate::frame::current());
     }
+}
+
+fn look_over_targets(frame: u64, now: u64) {
+    static LOOKED: AtomicU64 = AtomicU64::new(0);
+    // At every pass, not only at one that looks for what may go: so many ends are kept between two, and no more.
+    mark_ended();
     super::targets::look(frame);
-    // By the counter that uses are noted with: `frame` counts presents, and one without a frame wait would put it ahead.
-    let now = crate::frame::current();
     if now.saturating_sub(LOOKED.load(Ordering::Relaxed)) >= TARGET_AGE {
         LOOKED.store(now, Ordering::Relaxed);
         let_dead_targets_go(now, crate::descriptor::metal::named_views);
@@ -5299,6 +5303,22 @@ mod tests {
         assert_eq!(there(), [0, 1, 1, 0, 0, 0, 1], "what was used after the end stays");
         let mut map = TEXTURES.write().unwrap_or_else(|e| e.into_inner());
         ALL.iter().for_each(|&i| drop(map.as_mut().expect("the table").remove(&key(i))));
+    }
+
+    #[test]
+    fn what_ended_is_taken_in_at_a_pass_that_lets_nothing_go_too() {
+        let _alone = super::super::ended::ALONE.lock().unwrap_or_else(|e| e.into_inner());
+        let (at, len) = (0x5100_0000_0000, 1 << 20);
+        let desc = of_shape(TEXTURE_2D, 28, 1, 1, 1, RENDER_TARGET);
+        let key = (crate::resource::memory_key(at as u64, &desc).expect("a texture's memory"), 0u64);
+        let mut target = bare();
+        (target.target, target.memory, target.bytes) = (true, at, len);
+        let target = Arc::new(target);
+        TEXTURES.write().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(HashMap::new).insert(key, target.clone());
+        super::super::ended::note(at, len, 5);
+        look_over_targets(15, 15);
+        TEXTURES.write().unwrap_or_else(|e| e.into_inner()).as_mut().expect("the table").remove(&key);
+        assert_eq!(target.memory_ended.load(Ordering::Relaxed), 5);
     }
 
     /// The zero-page comparison gives what the full

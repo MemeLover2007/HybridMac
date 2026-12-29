@@ -5,8 +5,10 @@
 //! One program of the title lays the light of the air over the picture. The more air there is before a pixel, the more of that pixel it takes
 //! from a picture of half the size (`crate::screen_effects`). On the console half of the picture is up to [`FULL`]. Here the picture is often
 //! rendered at that size or a smaller one, so half of it shows far less than the title's makers saw: from 1280x720 it is 640x360. So where
-//! half the picture is smaller than [`FULL`], the program finds a copy of the whole one in its place. The haze, the wobble and what they
-//! cover stay the title's.
+//! half the picture is smaller than [`FULL`], the program finds a copy of the whole one in its place.
+//!
+//! The haze, the wobble and what they cover stay the title's, and so does a coarser picture that comes in where there is much air. But the
+//! title's picture of half the size is filtered and the whole one is not: a little air softens nothing behind it any more.
 //!
 //! The program has a second picture of half the size, without any filter ([`HALVES`]). That one stays: besides taking the wobble of hot air
 //! from it, the program reads it pixel by pixel, lays the same air over it and writes a picture of half the size for the passes behind it.

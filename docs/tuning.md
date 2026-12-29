@@ -694,7 +694,7 @@ see whether it matters.
 `WINMAC_AMBIENT_OPEN`. FSR 4 goes its usual way and not the one that was fastest on your Mac (`WINMAC_FSR4_WAYS`),
 and "Make native" leaves out the eight steps of the optimizers that are new since (`WINMAC_SHADER_STEPS_OFF`). HDR was off by itself then, and Anti-lag and AMD Redstone did not exist. A test
 compares all of it with the starter of that version, switch for switch. Some of what is off is there to keep the chip from standing still, so **with `as-before` it may stand still more often**:
-for finding out, not for playing. The sound, the log and the menus stay as they are, and so do repairs that have no switch. One repair that has a switch stays, too: 25 programs keep their bounds checks on an M5 and
+for finding out, not for playing. The sound, the log and the menus stay as they are, and so do repairs that have no switch. One repair that has a switch stays, too: 29 programs keep their bounds checks on an M5 and
 later, and on an M3 or M4 with the shader speedup (`WINMAC_METAL_BOUNDS_FOR` in [macos.md](macos.md)).
 
 It holds from the next start on until the next update, also for the app, and changes no file in this folder. After an update the window and the next start say that it has ended. A new name takes the place of the one before. If a name changes nothing on your Mac, the
@@ -709,8 +709,8 @@ the benchmark show what it costs, and say nothing about dropouts.
 
 **When a dark room suddenly turns bright red (M5 and later).** The light of a room is kept in tables from one frame to the next. One wrong number in there can spread over the room and stay until the picture
 cuts. On an M5 the shaders differ from those of an M1 to M4 in two ways: they do not look whether they read past the end of their data, and they read several numbers at a time. The first
-is the likely reason: on 29 December 2026 I counted on my M5 Pro, and in an ordinary shop five programs of this light took foreign numbers from past the end all the time. Since then
-they look, too. I have never seen a room turn red here, so only your Mac can tell whether that was all:
+is the likely reason: on 29 December 2026 I counted on my M5 Pro, and in an ordinary shop six programs of this light took foreign numbers from past the end, five of them all the time.
+Since then they look, too, and get 0 there. I have never seen a room turn red here, so only your Mac can tell whether that was all:
 
 1. `./Start.command trial checks`, click "Make native", and play where it happened, for as long as it took before.
 2. Is it gone? Then `./Start.command trial single-reads`, "Make native" once more, and the same place again. If it is back, the missing look for the end was the reason. If it stays away, it was reading

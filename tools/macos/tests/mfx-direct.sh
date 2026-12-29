@@ -32,6 +32,7 @@ static void m4_ensure_resident(const char *what) { char s[64]; snprintf(s, sizeo
 static int m4_prof_stamp(int slot, int cb) { (void)slot; (void)cb; say("time"); return 0; }
 static void m4_prof_record(int slot, int kind, int from, int to, u64 w, u64 h, int n, u64 name) { assert(kind == 4 && n == 1 && name == MFX_DIRECT_PASS && w == 1920 && h == 1080); (void)slot; (void)from; (void)to; say("noted"); }
 static void mfx_direct_encode(const char *scaler, int cb, const char *fence) { assert(cb == 5); say(scaler); say(fence); }
+static int mfx_in;                               // the command buffer the scaler is in, by its number
 static const char *behind(int encoded_fsr4, u64 flags, int so_offen, int auto_exp, const char *exp_r16, int use_reactive, int tbdr_ov)
 {
     const char *const color_view = "color", *const deep = "deep", *const motion_tex = "motion", *const out_tex = "out", *const reactive_tex = "reactive", *const mfx_temporal = "scaler", *const m4_fence = "fence";
@@ -46,6 +47,20 @@ C
         say("older");
     }
     if (tbdr_ov && strstr(said, "scaler")) assert(!m4_r_comp_synced);
+    return said;
+}
+// The next command builds ray tracing structures, on a queue of their own: is the main queue cut ahead of it? If not, what the open command buffer `m4_cb` holds goes to that other queue with it.
+#define NQ_ENDE(block) say("cut")
+C
+    sed -n '/^#define NQ_TEILEN() do {/,/^        } while (0)$/p' tools/macos/metal-bridge.sh
+    cat <<'C'
+static const char *cut(int m4_cb, uint32_t passes, int cb_had_fsr4)
+{
+    struct { uint32_t n_render, n_comp_enc; } bb = { 0, passes };
+    int m4_r_comp_synced = 1, nq_z_teil = 0;
+    said[0] = 0;
+    NQ_TEILEN();
+    assert(!said[0] || (nq_z_teil == 1 && !m4_r_comp_synced));
     return said;
 }
 // Which kind is made: `new` and `old` say whether macOS would give one.
@@ -84,6 +99,13 @@ int main(void)
     SAME(behind(0, key, 0, 0, 0, 0, 0), "no-compute no-render hold:color hold:deep hold:motion hold:out time mark0 scaler fence time noted mark2 ");
     SAME(behind(0, 8, 0, 0, "light", 0, 0), "older ");
     SAME(behind(1, key, 0, 0, "light", 0, 0), "");                      // FSR 4 did it
+    SAME(cut(5, 0, 0), "cut reset ");                                   // the scaler is all the open command buffer holds: it stays on the main queue
+    SAME(cut(6, 0, 0), "");                                             // the next one is empty
+    SAME(cut(6, 1, 0), "cut reset ");
+    SAME(cut(6, 0, 1), "cut reset ");
+    mfx_in = 0;
+    behind(0, 8, 0, 0, "light", 0, 0);
+    SAME(cut(5, 0, 0), "");                                             // the older queue has it
     struct mfx_temporal_key k;
     SAME(made(1, 1, 1, 0, &k), "new"); assert(k.cfg_flags == (9 | MFX_DIRECT_KEY) && !told);
     SAME(made(1, 0, 1, 0, &k), "old"); assert(k.cfg_flags == 9 && told == 1);       // from here on the older kind, and its key says so
@@ -94,7 +116,7 @@ int main(void)
 }
 C
 } > "$lines"
-[ "$(grep -c 'mfx_direct_encode(mfx_temporal, m4_cb, m4_fence);' "$lines")" = 1 ] && [ "$(grep -c 'older() *;\|older();' "$lines")" = 1 ] || { echo "mfx-direct.sh: the bridge's lines are not where they were"; exit 1; }
+[ "$(grep -c 'mfx_direct_encode(mfx_temporal, m4_cb, m4_fence);' "$lines")" = 1 ] && [ "$(grep -c '^#define NQ_TEILEN() do {' "$lines")" = 1 ] && [ "$(grep -c 'older() *;\|older();' "$lines")" = 1 ] || { echo "mfx-direct.sh: the bridge's lines are not where they were"; exit 1; }
 clang -std=gnu11 -Wall -Werror -Wno-unused-variable -Wno-unused-function -I. -x c -o "$check" "$lines"
 "$check"
 # With queue barriers it does not begin: they are not the scaler's. And FSR 4 keeps the older kind, which only carries its numbers.

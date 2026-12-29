@@ -15745,6 +15745,7 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
         int cur_has_vp = 0, cur_vp_n = 0, cur_has_sc = 0, cur_sc_n = 0;
         u64 cur_vp_words[48] = {0}, cur_sc_words[32] = {0};
         int cb_had_fsr4 = 0;
+        __unsafe_unretained id<MTL4CommandBuffer> mfx_in = nil;         // the command buffer MetalFX's scaler went into (mfx-direct.h). Its passes are its own, bb does not count them
         u64 pass_w = 0, pass_h = 0;
         u64 cur_pass_o[52] = {0};
         int cur_pass_valid = 0, m4_deferred_bar = 0;
@@ -16230,7 +16231,7 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
         } while (0)
         // Cuts the main queue here, if its open command buffer holds anything.
 #define NQ_TEILEN() do { \
-            if (bb.n_render || bb.n_comp_enc || cb_had_fsr4) { \
+            if (bb.n_render || bb.n_comp_enc || cb_had_fsr4 || mfx_in == m4_cb) { \
                 NQ_ENDE(0); \
                 m4_r_comp_synced = 0; M4_TBDR_RESET(); \
                 nq_z_teil++; \
@@ -17404,6 +17405,7 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
                                 const int from = m4_prof_stamp(prof_slot, m4_cb);
                                 FM(fm_set, (struct fm_mark){ .behind = (uint16_t)pl_open.all });
                                 mfx_direct_encode(mfx_temporal, m4_cb, m4_fence);
+                                mfx_in = m4_cb;
                                 const int to = m4_prof_stamp(prof_slot, m4_cb);
                                 m4_prof_record(prof_slot, 4, from, to, out_w, out_h, 1, MFX_DIRECT_PASS);
                                 FM(fm_set, (struct fm_mark){ .behind = (uint16_t)pl_open.all, .scaled = 2 });

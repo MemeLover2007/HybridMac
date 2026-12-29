@@ -157,6 +157,34 @@ fn ours(target: Target, value: Option<f64>) {
     }
 }
 
+/// `known`: this version of the title has a program that is known. `ended`: an error of the graphics chip ended it.
+fn vignette_status(known: bool, ended: bool, percent: u32) -> String {
+    match percent {
+        _ if !known => "Not here: this version of the game has other programs for it.".to_owned(),
+        100 => "As the game does it.".to_owned(),
+        _ if ended => "As the game does it until the next start: the graphics chip had an error.".to_owned(),
+        0 => "None.".to_owned(),
+        percent => format!("{percent}% of what the game does."),
+    }
+}
+
+/// What the menu picks reaches the picture, `default` is the launcher's again, and the menu says how it stands.
+#[test]
+fn the_vignette_is_what_the_menu_picks() {
+    let pick = |value| {
+        ours(Target::Vignette, value);
+        winmac_gpu::vignette::percent()
+    };
+    let launchers = pick(None);
+    let s = SETTINGS.iter().find(|s| s.target == Target::Vignette).unwrap();
+    assert_eq!(s.choices.iter().map(|c| pick(Some(c.value))).collect::<Vec<_>>(), (0..=10).map(|n| n * 10).collect::<Vec<_>>());
+    assert_eq!((pick(Some(0.3)), pick(None)), (30, launchers));
+
+    let status = [(true, false, 0), (true, false, 40), (true, false, 100), (true, true, 40), (true, true, 100), (false, false, 40)].map(|(k, e, p)| vignette_status(k, e, p));
+    assert_eq!((&status[0][..], &status[1][..], &status[2][..]), ("None.", "40% of what the game does.", "As the game does it."));
+    assert!(status[3].starts_with("As the game does it until the next start") && status[4] == status[2] && status[5].starts_with("Not here"));
+}
+
 /// How an option stands, where it can say: a line for the menu, empty
 /// with nothing to say.
 fn ours_status(target: Target) -> String {
@@ -193,12 +221,7 @@ fn ours_status(target: Target) -> String {
             (true, false) => "Off.",
         }
         .to_owned(),
-        Target::Vignette => match (winmac_gpu::vignette::known(), winmac_gpu::vignette::percent()) {
-            (false, _) => "Not here: this version of the game has other programs for it.".to_owned(),
-            (true, 0) => "None.".to_owned(),
-            (true, 100) => "As the game does it.".to_owned(),
-            (true, percent) => format!("{percent}% of what the game does."),
-        },
+        Target::Vignette => vignette_status(winmac_gpu::vignette::known(), winmac_gpu::vignette::ended(), winmac_gpu::vignette::percent()),
         Target::AntiLag => match live::state(Live::AntiLag) {
             Some((0, _)) => "Off.".to_owned(),
             Some((_, _)) => "On, while the world is drawn.".to_owned(),

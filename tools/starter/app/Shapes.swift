@@ -28,8 +28,8 @@ struct ShapeSheet: View {
         _chosen = State(initialValue: chosen ?? shapes.chosen)
     }
 
-    /// Is every screen 16:9, as on an iMac? Then the game's own shape is the one without bars.
-    private var flat: Bool { shapes.screens.allSatisfy { abs($0.ratio - 16 / 9) < 0.01 } }
+    /// The highest screen. Where even that one is as wide as 16:9 or wider, the bars are at the sides
+    private var highest: CGFloat { shapes.screens.map(\.ratio).min() ?? 1.6 }
 
     var body: some View {
         Sheet(title: popup.title, width: 892.pt) {
@@ -38,7 +38,7 @@ struct ShapeSheet: View {
                 VStack(alignment: .leading, spacing: 0) {
                     Choices(title: popup.title, values: shapes.values.map { Status.Value($0.id, $0.name) }, selected: chosen,
                             layout: AnyLayout(VStackLayout(spacing: Look.Tile.between)), choose: { chosen = $0 }) { Tile(chosen: $0.id == chosen) } face: { value in
-                        if let shape = shapes.values.first(where: { $0.id == value.id }) { Words(shape: shape, chosen: value.id == chosen, flat: flat) }
+                        if let shape = shapes.values.first(where: { $0.id == value.id }) { Words(shape: shape, chosen: value.id == chosen, screen: highest) }
                     }
                     if !shapes.note.isEmpty { Caption(shapes.note).padding(.top, 12.pt) }
                     Spacer(minLength: 16.pt)
@@ -88,7 +88,8 @@ struct ShapeSheet: View {
 /// The mark, the name of a shape and what it does
 private struct Words: View {
     let shape: Status.Popup.Shapes.Shape
-    let chosen, flat: Bool
+    let chosen: Bool
+    let screen: CGFloat
 
     var body: some View {
         HStack(alignment: .top, spacing: 11.pt) {
@@ -100,7 +101,7 @@ private struct Words: View {
             }
         }
         .multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading)
-        .overlay(alignment: .topTrailing) { Sketch(ratio: shape.ratio, flat: flat) }
+        .overlay(alignment: .topTrailing) { Sketch(ratio: shape.ratio, screen: screen) }
     }
 }
 
@@ -137,14 +138,14 @@ private struct Desk: View {
 
 /// A shape as a small sign: a screen, the picture as a few bands of colour, and black where it does not reach. The bars are thicker than in truth, so that they are seen at this size.
 private struct Sketch: View {
-    let ratio: CGFloat
-    let flat: Bool          // the screen is 16:9 itself. Then 16:10 is the one with bars, at the sides
+    let ratio, screen: CGFloat
 
     var body: some View {
-        let wide = ratio > 2, bars = !wide && !flat && ratio > 1.7
+        let width: CGFloat = ratio > 2 ? 60 : 42, above = ratio > 1.7 && ratio < 2 && screen < 1.7
+        let beside = screen > 1.7 && ratio < screen - 0.01 ? max(4.5, width * (1 - ratio / screen) / 2) : 0        // thin ones would be lost in it
         VStack(spacing: 0) { ForEach(Array([Paint.dusk, .sky2, .sky3, .sea1].enumerated()), id: \.offset) { Rectangle().fill($0.element) } }
-            .padding(.vertical, bars ? 4.5.pt : 0).padding(.horizontal, flat && ratio < 1.7 ? 4.5.pt : 0).background(.bars)
-            .frame(width: wide ? 60.pt : 42.pt, height: 26.pt)
+            .padding(.vertical, above ? 4.5.pt : 0).padding(.horizontal, beside.pt).background(.bars)
+            .frame(width: width.pt, height: 26.pt)
             .clipShape(Look.corner(2.5.pt)).padding(2.5.pt).background(.sticker, in: Look.corner(5.pt))
             .accessibilityHidden(true)
     }

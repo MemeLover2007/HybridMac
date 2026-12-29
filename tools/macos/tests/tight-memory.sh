@@ -19,6 +19,14 @@ grep -q 'const u64 after = tm_every(m4_ring_trim_ns());' "$bridge"
 # WINMAC_METAL_TIGHT but without WINMAC_TEX_HEAPS_RECLAIM (play-main-mac.sh) never looked before work was lost.
 grep -q '^    super::governor::sample_heaps(frame);$' "$root/crates/winmac-gpu/src/metal/texture.rs"
 grep -q '^    if (!tex_heaps_reclaim_on() && !footprint_brake_on() && !super::tight::on()) || frame == 0 {$' "$root/crates/winmac-gpu/src/metal/governor.rs"
+# The rules are tested by themselves. Whoever does what they say needs a graphics chip, so here only stands that each of them still asks: the look, the frame after an error, the kept textures,
+# the upload buffers and the title's own room.
+gpu="$root/crates/winmac-gpu/src"
+grep -q '^        super::tight::told(&memory);$' "$gpu/metal/governor.rs"
+grep -q '^    let for_target = super::governor::look(frame) | super::tight::frame(frame);$' "$gpu/metal/memory.rs"
+grep -q '^                self.limit = crate::tight::kept(self.limit, crate::metal::tight::level());$' "$gpu/mips.rs"
+grep -q '^    .chain(crate::tight::chunks(super::tight::level()))$' "$gpu/metal/texture.rs"
+grep -q '^    let eased = if share < now.share { crate::pager::ease(share) } else { None };$' "$gpu/metal/tight.rs"
 
 cat > "$tmp/check.c" <<'C'
 #include <assert.h>

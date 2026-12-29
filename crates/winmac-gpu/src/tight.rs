@@ -355,6 +355,7 @@ mod tests {
             // The edge itself: a byte below it is calm, and it is not.
             let edge = part(limit * MIB, NEAR[0]);
             assert_eq!(guard.look(&Look { at_ms: 7_200_000, allocated: edge - 1, resident: 0, limit: limit * MIB, lost: 0 }), Level::Calm);
+            assert_eq!((guard.target(), guard.over()), (0, 0), "nothing is asked for just below the edge");
             assert_eq!(guard.look(&Look { at_ms: 7_201_000, allocated: edge, resident: 0, limit: limit * MIB, lost: 0 }), Level::Near);
         }
         assert_eq!((kept(1536 * MIB, Level::Calm), chunks(Level::Calm)), (1536 * MIB, None));
@@ -380,6 +381,9 @@ mod tests {
         assert_eq!((used(&look), Guard::default().look(&look)), (look.allocated, Level::Close));
         let look = Look { at_ms: 0, allocated: 11_900 * MIB, resident: (11_900 - 2_881) * MIB, limit: SMALL, lost: 0 };
         assert_eq!((used(&look), Guard::default().look(&look)), (look.allocated, Level::Close));
+        // On a Mac with much memory more of it may be beside.
+        let look = Look { allocated: 40_000 * MIB, resident: 33_000 * MIB, limit: 38_339 * MIB, ..look };
+        assert_eq!(used(&look), look.allocated);
     }
 
     #[test]

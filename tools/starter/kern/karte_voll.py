@@ -1,0 +1,83 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 bobaknabe (https://github.com/TheHandsomeShr3k). Additional terms: NOTICE
+"""Dem Grafikchip ging der Speicher aus, und er liess Arbeit fallen ("out of memory"): was der Spieler davon erfaehrt und was hilft. Nur wenn es wirklich geschah, und je Sitzung einmal."""
+import contextlib
+
+from . import optionen as o
+
+VOLL = 'memory-full-'       # so beginnt die Kennung des Fensters, dahinter steht das Log, um das es geht
+GRUND = 'out of memory'     # so heisst es in error-reason.h und in der Zusammenfassung (protokoll.GRUND)
+ZEILE = b', inner 8, out of memory'      # und so steht es in jeder Zeile der Bruecke ueber so einen Fehler
+KLEIN = '1280x720'
+
+
+def leichter(wahl):
+    """Was umzustellen ist, damit das Spiel deutlich weniger Grafikspeicher braucht, {} = nichts mehr: Series S mit 1080p, innen hoechstens 1280x720. Als Series S gibt winmac.exe darueber
+    922 MB fuer Zeichenflaechen und 413 MB an anderer Stelle mehr her (resolution.rs, patch_beside_plane)"""
+    if wahl.get('version') == 'original' or not {'console', 'output', 'inner'} <= set(wahl):
+        return {}
+    ziel = dict(console='s', output='1080p', inner=KLEIN if o.groesse(wahl)[1] > o.KLEINSTES_BILD else wahl['inner'])
+    return {n: w for n, w in ziel.items() if w != wahl[n]}
+
+
+def rat(wahl):
+    """Der eine Satz, der am meisten bringt. Eine Zahl steht nur dort, wo sie nachgerechnet ist"""
+    neu = leichter(wahl)
+    if not neu:
+        return 'Ray tracing off needs less' if wahl.get('raytracing') == 'on' else ''
+    satz = 'Output 1080p, rendered at %s, needs ' % o.zeigen('inner', neu.get('inner', wahl['inner']))
+    return ('Series S with o'+satz[1:] if 'console' in neu else satz)+('about 1.3 GB less' if 'console' not in neu else 'less')
+
+
+def verlor(s):
+    """'131 pieces of work', '' = es geschah nicht. `s`: summary.json. Ohne die Zeilen mit den Zeiten der Karte weiss es nur nachher.belege, und wie oft, weiss dann niemand"""
+    n = (s.get('gpu_error_reasons') or {}).get(GRUND) or 0
+    return 'one piece of work' if n == 1 else '%d pieces of work' % n if n else 'work'*bool(s.get('graphics_memory_full'))
+
+
+def text(s):
+    """Die Zeile in der Zusammenfassung, '' = es geschah nicht"""
+    r = rat(s.get('settings') or {})
+    return 'the graphics memory: %s lost%s' % (verlor(s), '. '+r if r else '') if verlor(s) else ''
+
+
+def satz(wahl):
+    """Nach dem Spiel, im Terminal und im Fenster"""
+    r = rat(wahl)
+    return 'The graphics memory was full, and the graphics chip dropped work. Parts of the picture can go black then.%s Closing other apps helps too.' % (' '+r+'.' if r else '')
+
+
+def gefragt(orte):
+    """Darin steht, auf welches dieser Fenster zuletzt jemand geantwortet hat"""
+    return orte.ordner/'speicher-voll-gefragt'
+
+
+def merken(orte, kennung):
+    """Auf einer ganz vollen Platte geht das nicht. Dann kommt das Fenster beim naechsten Oeffnen noch einmal, und mehr geschieht nicht."""
+    with contextlib.suppress(OSError):
+        gefragt(orte).write_text(kennung, encoding='utf-8')
+
+
+def fenster(orte, wunsch):
+    """None oder das Fenster nach einer Sitzung, in der es geschah. Es zaehlt nur die letzte. Wer seitdem selbst umgestellt hat, was am meisten bringt, braucht es nicht mehr"""
+    from . import protokoll
+    try:
+        p = protokoll.alle(orte)[0]
+        kennung = VOLL+p.name
+        if gefragt(orte).exists() and gefragt(orte).read_text(encoding='utf-8') == kennung:
+            return None
+        s = protokoll.lesen(p)[0]
+        neu = leichter(wunsch)
+        if not verlor(s) or not neu and leichter(s['settings']):
+            return None
+    except Exception:       # keines da, halb geschrieben, oder ein anderer Starter loescht es gerade
+        return None
+    knopf = lambda kennung, titel, main: dict(id=kennung, title=titel, main=main, go='')
+    return dict(id=kennung, title='The graphics memory was full', advice=None, wait=0,
+                text='In your last session the graphics chip ran out of memory and dropped %s. Parts of the picture can go black then, and the game can end.' % verlor(s),
+                points=[*[rat(wunsch)+'.']*bool(neu),
+                        *['Ray tracing off needs less%s.' % (' too' if neu else '')]*(wunsch['raytracing'] == 'on'),
+                        'Other apps use the same memory. Close the ones you do not need.',
+                        'The game needs more the longer you play. Save, quit and start it again when it has run for long.'],
+                buttons=[knopf('use', 'Use Series S at 1080p' if 'console' in neu else 'Use 1080p' if 'output' in neu else 'Use 1280 × 720', True), knopf('no', 'Not now', False)] if neu else
+                [knopf('ok', 'OK', True)])

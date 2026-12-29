@@ -23,7 +23,7 @@ import test_protokoll as tp                                 # noqa: E402
 import test_update as tu                                    # noqa: E402
 from bausteine import redstone_legen                        # noqa: E402
 import update                                               # noqa: E402
-from kern import benchmark, bericht, lauf, optionen as o, popups, profile, protokoll, umstieg, wache, werkstatt      # noqa: E402
+from kern import benchmark, bericht, karte_voll, lauf, optionen as o, popups, profile, protokoll, umstieg, wache, werkstatt      # noqa: E402
 from kern.lage import Lage                                  # noqa: E402
 from kern.orte import Orte                                  # noqa: E402
 
@@ -285,6 +285,91 @@ class Redstone(unittest.TestCase):
         self.assertEqual(self.ids(), ['redstone'])
         redstone_legen(self.d)
         self.assertEqual(self.ids(lage=mac('Apple M5 Pro', 1010, self.d)), [])                    # es ist schon da
+
+
+class KarteVoll(tp.MitLauf):
+    """Ging dem Grafikchip in der letzten Sitzung der Speicher aus, sagt ein Fenster einmal, was hilft, und ein Knopf stellt es ein. Sonst erfaehrt niemand etwas davon"""
+    GROSS = dict(o.STANDARD, console='s', output='1440p', inner='1472x828', raytracing='on')
+
+    def setUp(self):
+        super().setUp()
+        p = mock.patch.object(update, 'wartet', return_value=None)
+        p.start()
+        self.addCleanup(p.stop)
+        self.lage = Lage(self.orte, dict(geraet=dict(chip='Apple M4', familie=1009, ram_gib=16), optionen={}))
+        for f in (popups.redstone_gezeigt, popups.gefragt):          # diese Fenster kaemen sonst dazu
+            f(self.orte).touch()
+
+    def sitzung(self, wahl, verloren=131, name='20261224-100000-000001_Hybrid_1'):
+        run = self.lauf(bilder=900, name=name, **{n: wahl[n] for n in ('console', 'output', 'inner', 'raytracing')})
+        with (run/'Spiel.log').open('a') as h:
+            h.write('GPUCLOCK 4 901 5 0 0 5 0 8\n'*verloren+'GPUCLOCK 4 901 5 0 0 5 0 3\n')
+        return Path(protokoll.packen(run, self.orte)['path'])
+
+    def test_was_darin_steht_und_was_der_knopf_tut(self):
+        starter.auswahl_merken(self.lage, self.GROSS)
+        p = self.sitzung(self.GROSS)
+        [z] = zustand(self.lage)['popups']
+        self.assertEqual((z['id'], z['title'], z['advice'], z['wait'], [(b['id'], b['title'], b['main'], b['go']) for b in z['buttons']]),
+                         ('memory-full-'+p.name, 'The graphics memory was full', None, 0, [('use', 'Use 1080p', True, ''), ('no', 'Not now', False, '')]))
+        self.assertIn('dropped 131 pieces of work.', z['text'])
+        self.assertEqual(z['points'][:2], ['Output 1080p, rendered at 1280 × 720, needs about 1.3 GB less.', 'Ray tracing off needs less too.'])
+        self.assertEqual(popups.knapp(z['points']), z['points'])           # passt ohne Rollen
+        self.assertNotRegex(' '.join([z['title'], z['text'], *z['points']]), r"(?i)\b(we|us|our|ours|let's)\b")
+        # Auch die Zusammenfassung und die fertige Nachricht sagen es, und was hilft
+        s, text, _ = protokoll.lesen(p)
+        zeile = 'Full       the graphics memory: 131 pieces of work lost. Output 1080p, rendered at 1280 × 720, needs about 1.3 GB less'
+        self.assertIn('\n'+zeile+'\n', text)
+        self.assertIn(zeile, bericht.eckdaten(s))
+        z = zustand(self.lage, '--popup', z['id'], '--button', 'use')
+        self.assertEqual((z['popups'], {n: z['wish'][n] for n in self.GROSS if z['wish'][n] != self.GROSS[n]}), ([], dict(output='1080p', inner='1280x720')))
+        self.assertEqual({n: starter.auswahl_lesen(self.lage)[n] for n in ('console', 'output', 'inner', 'raytracing')}, dict(console='s', output='1080p', inner='1280x720', raytracing='on'))
+
+    def test_hoechstens_einmal_je_sitzung(self):
+        starter.auswahl_merken(self.lage, self.GROSS)
+        self.sitzung(self.GROSS)
+        [z] = zustand(self.lage)['popups']
+        self.assertEqual(zustand(self.lage, '--popup', z['id'], '--button', 'no')['popups'], [])
+        self.assertEqual((zustand(self.lage)['popups'], starter.auswahl_lesen(self.lage)['output']), ([], '1440p'))
+        p = self.sitzung(self.GROSS, 1, '20261224-120000-000001_Hybrid_1')            # die naechste, in der es wieder geschah
+        [z] = zustand(self.lage)['popups']
+        self.assertEqual(z['id'], 'memory-full-'+p.name)
+        self.assertIn('dropped one piece of work.', z['text'])
+        with lauf.allein(self.orte):
+            self.assertEqual(zustand(self.lage)['popups'], [])            # nie im Spiel
+
+    def test_wann_keines_kommt(self):
+        starter.auswahl_merken(self.lage, self.GROSS)
+        self.assertIsNone(karte_voll.fenster(self.orte, self.GROSS))                # noch kein Log
+        p = self.sitzung(self.GROSS, 0)              # ein Fehler, aber ein anderer
+        self.assertIsNone(karte_voll.fenster(self.orte, self.GROSS))
+        self.assertNotRegex(protokoll.lesen(p)[1], '(?m)^Full ')
+        p = self.sitzung(self.GROSS, 5, '20261224-110000-000001_Hybrid_1')
+        self.assertIsNotNone(karte_voll.fenster(self.orte, self.GROSS))
+        self.assertIsNone(karte_voll.fenster(self.orte, dict(self.GROSS, output='1080p', inner='1280x720')))        # hat es schon selbst umgestellt
+        p.write_bytes(p.read_bytes()[:99])
+        self.assertIsNone(karte_voll.fenster(self.orte, self.GROSS))
+        self.sitzung(self.GROSS, 0, '20261224-120000-000001_Hybrid_1')
+        self.assertIsNone(karte_voll.fenster(self.orte, self.GROSS))                # es zaehlt nur die letzte
+
+    def test_was_am_meisten_bringt(self):
+        """Je Einstellung: was der Knopf umstellt. Eine Zahl steht nur dort, wo sie nachgerechnet ist, und wer schon alles klein hat, bekommt keinen Knopf"""
+        for wahl, neu, knopf, zahl in ((dict(output='1440p', inner='game'), dict(output='1080p', inner='1280x720'), 'Use 1080p', True), (dict(output='4k', inner='1472x828'), dict(output='1080p', inner='1280x720'), 'Use 1080p', True),
+                                       (dict(output='1440p', inner='960x544'), dict(output='1080p'), 'Use 1080p', True), (dict(output='1080p', inner='1920x1080'), dict(inner='1280x720'), 'Use 1280 × 720', True),
+                                       (dict(console='x', output='1440p', inner='1472x828'), dict(console='s', output='1080p', inner='1280x720'), 'Use Series S at 1080p', False),
+                                       (dict(output='1080p', inner='game'), {}, 'OK', False), (dict(output='1080p', inner='960x544'), {}, 'OK', False)):
+            wahl = dict(self.GROSS, **wahl)
+            self.assertEqual(karte_voll.leichter(wahl), neu, wahl)
+            self.sitzung(wahl)
+            z = karte_voll.fenster(self.orte, wahl)
+            self.assertEqual((z['buttons'][0]['title'], '1.3 GB' in z['points'][0], len(z['buttons'])), (knopf, zahl, 1+bool(neu)), wahl)
+            self.assertEqual('1.3 GB' in karte_voll.satz(wahl), zahl)
+            shutil.rmtree(self.w/'Laeufe.noindex')
+        self.assertEqual(karte_voll.leichter(dict(self.GROSS, version='original')), {})
+        quelle_ = (REPO/'tools/metal/bridge/error-reason.h').read_text(encoding='utf-8')
+        self.assertIn('case 8: return "%s";' % karte_voll.GRUND, quelle_)
+        self.assertEqual(protokoll.GRUND[8], karte_voll.GRUND)
+        self.assertIn('", inner %ld%s%s", code, name ? ", " : ""', quelle_)             # daraus wird karte_voll.ZEILE
 
 
 class LangeSitzung(tp.MitLauf):

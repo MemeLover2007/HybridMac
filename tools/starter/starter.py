@@ -36,7 +36,7 @@ from pathlib import Path
 
 HIER = Path(__file__).resolve().parent
 sys.path.insert(0, str(HIER))
-from kern import f10, optionen as o, popups, profile, spiel, umgebung, umstieg     # noqa: E402
+from kern import f10, karte_voll, optionen as o, popups, profile, spiel, umgebung, umstieg     # noqa: E402
 from kern.lage import Lage                                    # noqa: E402
 from kern.orte import Orte                                    # noqa: E402
 
@@ -230,6 +230,11 @@ def lage_zeigen(args):
     klar = dict(json.loads(args.choice or '{}'), **knopf)
     bisher = auswahl_lesen(lage) if knopf and args.popup.startswith(popups.BESSER) else None
     vorher = auswahl_lesen(lage, klar)
+    if (args.popup or '').startswith(karte_voll.VOLL):
+        karte_voll.merken(lage.orte, args.popup)
+        if args.button == 'use':
+            knopf = karte_voll.leichter(vorher)
+            klar.update(knopf)
     wunsch = o.mitziehen(o.fertig(klar, vorher), klar, lage, vorher)
     if bisher:
         wunsch = popups.bilder_bleiben(lage, bisher, wunsch)

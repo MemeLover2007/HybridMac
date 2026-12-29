@@ -16,7 +16,7 @@ import subprocess as sp
 import threading
 import time
 
-from . import benchmark, bericht, f10, haengt, kopie, nachher, nebenbei, optionen as o, original, profile, protokoll, rohlog, umgebung, umstieg, wache, werkstatt, zaun
+from . import benchmark, bericht, f10, haengt, karte_voll, kopie, nachher, nebenbei, optionen as o, original, profile, protokoll, rohlog, umgebung, umstieg, wache, werkstatt, zaun
 from .kopie import muss
 from .monitor import Monitor, uhr_ns
 from .orte import bauart
@@ -348,6 +348,8 @@ def abschluss(run, wahl, end):
             wache.sagen("The game's log does not show these settings the way you chose them: %s." % ', '.join(fehlt), 'note')
         elif ja:
             wache.sagen("The game's log confirms the settings (%s)." % ', '.join(o.NACH_ID[n].titel for n in ja), 'note')
+        if p.get('karte_voll'):
+            wache.sagen(karte_voll.satz(wahl), 'note')
         if p.get('fallen'):
             wache.sagen('The game had an error of its own that would have ended it, %s, and went on. If something is wrong with your progress now, choose the save from before this session '
                         'under "Go back…".' % ('once' if p['fallen'] == 1 else '%d times' % p['fallen']), 'note')

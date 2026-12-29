@@ -626,6 +626,13 @@ class Weiter(Basis):
         self.assertIn('Dropouts   1 of the graphics chip, the game went on\n', json.loads(aus)['summary']+'\n', aus)
         self.assertEqual([z.split('.')[0] for z in self.art(zeilen, 'log')], ['The graphics chip dropped out in this session, and the game went on'])
 
+    def test_der_grafikspeicher_war_voll(self):
+        """Lief der Speicher des Grafikchips voll, sagt es ein Satz nach dem Spiel, und sonst keiner"""
+        code, zeilen, run = self.starten(art='voll')
+        self.assertEqual(len([z for z in self.art(zeilen, 'note') if z.startswith('The graphics memory was full, and the graphics chip dropped work.')]), 1, zeilen)
+        code, zeilen, run = self.starten(art='gut')
+        self.assertEqual([z for z in self.art(zeilen, 'note') if 'memory' in z], [])
+
     def test_ein_fehler_des_spiels_und_es_geht_weiter(self):
         """Kehrt das Spiel aus einem Aufruf zurueck, der es sonst beendet haette (WINMAC_TRAP_RETURNS), erfaehrt der Spieler es, und das Protokoll bleibt da, auch wenn er keins bestellt hat"""
         text = (HIER.parents[2]/'crates/winmac-loader/src/trap_returns.rs').read_text(encoding='utf-8')

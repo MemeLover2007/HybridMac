@@ -503,7 +503,10 @@ VERSUCHE = {
     'let-go': ({'WINMAC_METAL_TARGET_EVICT': '1'}, 'pictures the game drew into leave the graphics memory once it has given back the memory under them, as on an M5. Nobody has tried that on an M1 to M4 yet, and if one goes '
                'too early, the graphics chip drops out: save more often. Half an hour in the city helps most, then send the log', 'nothing, an M5 does that anyway'),
     'keep-all': ({'WINMAC_METAL_TARGET_EVICT': 'count'}, 'every picture the game drew into stays in the graphics memory, as up to version 2026-12-29, unless that is nearly full, and the session log only counts how many could go',
-                 'no time, but the game needs more memory the longer you play')}
+                 'no time, but the game needs more memory the longer you play'),
+    'checks': ({'WINMAC_METAL_BOUNDS': '1'}, 'every shader looks whether it reads past the end of its data, and gets 0 there as on the console. It reads numbers one by one for that', None),
+    'single-reads': ({'WINMAC_M5_WIDE_WINDOW': '0', 'WINMAC_M5_ADDR_WIDE_V2': '0', 'WINMAC_M5_RAW_COALESCE_V2': '0', 'WINMAC_M5_GATHER_OPT': '6'},
+                     'shaders read numbers one by one that they otherwise read in one go, as with "checks", but nothing looks for the end of the data', None)}
 # Wogegen ein Versuch ist, wenn nicht gegen Aussetzer
 GEGEN = {'layers': 'long black rectangles in the sky', 'soft': 'fine patterns that flicker', 'let-go': 'memory that grows the longer you play', **dict.fromkeys(('checks', 'single-reads'), 'dark rooms that suddenly turn bright red')}
 # Manche sind nur fuer manche Chips, und die Fassung muss es koennen: Familien, fuer wen, und woran man es winmac.exe oder der Bruecke ansieht (hair_atomic.rs sagt, wem es das nicht gibt)

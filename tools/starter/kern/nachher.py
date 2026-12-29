@@ -10,7 +10,7 @@ import re
 import statistics
 import time
 
-from . import haengt, optionen as o, rohlog, wache
+from . import haengt, karte_voll, optionen as o, rohlog, wache
 
 FARBE = re.compile(rb'\x1b\[[0-9;]*m')
 # Nur was gut endete (die 1): Was die Karte verlor, war nie zu sehen (protokoll.py). g: Zwischenbilder (Frame generation), nie Teil der Bildrate
@@ -192,6 +192,7 @@ def belege(protokoll, wahl):
             mehr['titel'] = not da(b'no [series_x_temporal] in a title profile')
             mehr['paket_offen'] = da(b'DXIL pack opened')
             mehr['fehler_karte'] = bool(wache.KARTE.search(m))
+            mehr['karte_voll'] = da(karte_voll.ZEILE)
             mehr['fallen'] = len(re.findall(rb'the title goes on \(WINMAC_TRAP_RETURNS\)', m))
             mehr['absturz_programm'] = bool(re.search(rb'panicked at|OPT-FALLBACK', m))
             mehr['bytes'] = len(m)

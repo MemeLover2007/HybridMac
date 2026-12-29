@@ -8,7 +8,7 @@ import itertools
 import os
 import re
 
-from . import bericht, f10, optionen as o, profile, protokoll, quelle, umstieg
+from . import bericht, f10, karte_voll, optionen as o, profile, protokoll, quelle, umstieg
 from .orte import dieses_update
 from .profile import NEUESTE
 
@@ -25,7 +25,7 @@ STELLT_EIN = {('m5_shaders', 'on'): dict(m5_shaders='on', log='on', log_level='m
 
 def alle(lage, wunsch, neu):
     """`neu`: das Update, das wartet (update.wartet). Bevor Setup fertig ist, gehoert das Fenster Setup."""
-    z = [f for f in (redstone(lage, wunsch), m5_shaders(lage, wunsch), update(lage, neu)) if f] if lage.orte.da else []
+    z = [f for f in (karte_voll.fenster(lage.orte, wunsch), redstone(lage, wunsch), m5_shaders(lage, wunsch), update(lage, neu)) if f] if lage.orte.da else []
     if z or not lage.orte.da:
         return z
     return [f for f in [bessere(lage, wunsch) or 'share' in os.environ.get(KNOEPFE, '').split() and lange_sitzung(lage.orte)] if f]       # diese fragen nur, wenn sonst nichts ist

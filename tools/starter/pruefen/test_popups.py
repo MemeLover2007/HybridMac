@@ -520,6 +520,20 @@ class Bessere(tp.MitLauf):
             for s in saetze:
                 self.assertRegex(s, woher, paar)
 
+    def test_wer_im_spiel_einen_anderen_hochrechner_gewaehlt_hat(self):
+        """Unter F10 geht "spatial" oder "bilinear" FSR 4 und MetalFX vor. Das ist eine eigene Wahl: Gefragt wird nicht, und "FSR 4 stays on" waere falsch. Mit "default" dort ist es wieder wie zuvor"""
+        for (chip, kerne, gb), (alt, neu) in self.WER.items():
+            for ohne in (False, True):
+                lage, w = self.mac(chip, kerne, gb, fsr4=not ohne), self.wahl(alt)
+                vorher = [f['id'] for f in popups.alle(lage, w, None)]
+                for upscaler in ('spatial', 'bilinear'):
+                    (self.orte.ordner/'f10.json').write_text(json.dumps(dict(lines=dict(upscaler=upscaler), beside=dict(upscaler=w['fsr4']))))
+                    self.assertEqual(popups.alle(lage, w, None), [], (chip, upscaler))
+                (self.orte.ordner/'f10.json').write_text(json.dumps(dict(lines=dict(mouse_speed='2x'), beside={})))
+                self.assertEqual([f['id'] for f in popups.alle(lage, w, None)], vorher)
+                (self.orte.ordner/'f10.json').unlink()
+            self.assertTrue(ohne or vorher, chip)
+
     def test_auch_der_andere_hinweis_bot_es_an(self):
         """Das Fenster mit AMD Redstone hat denselben Knopf. Wer dort geantwortet hat, wird nicht gleich noch einmal danach gefragt"""
         for wer, danach in ((('M4', 10, 16), ['better-fsr4']), (('M5 Pro', 16, 24), [])):

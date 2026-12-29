@@ -144,6 +144,11 @@ def ohne_fsr4(zeilen):
     return (zeilen or {}).get('upscaler') in ('spatial', 'bilinear')
 
 
+def anderer_hochrechner(orte):
+    """Hat jemand im Spiel einen gewaehlt, der FSR 4 und MetalFX vorgeht? Auch wenn ihn das Programm von jetzt noch nicht behaelt (_gilt): Mit dem naechsten gilt er wieder"""
+    return ohne_fsr4(_gemerkt(orte)[0])
+
+
 def neben(orte, option, geht=True):
     """Der Satz im Fenster bei der Option, der eine Wahl unter F10 vorgeht, sonst ''. `geht`: laesst sie sich dort umstellen? Ohne AMDs Modell steht FSR 4 fest auf Off."""
     zeilen = _gilt(orte) if option in ('fsr4', 'hud') else {}

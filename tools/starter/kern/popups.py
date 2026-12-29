@@ -8,7 +8,7 @@ import itertools
 import os
 import re
 
-from . import bericht, optionen as o, profile, protokoll, quelle, umstieg
+from . import bericht, f10, optionen as o, profile, protokoll, quelle, umstieg
 from .orte import dieses_update
 from .profile import NEUESTE
 
@@ -163,10 +163,11 @@ def bessere_merken(orte, kennung):
 
 def bessere(lage, wunsch):
     """Einmal je Empfehlung, fuer alle, die noch genau das eingestellt haben, was hier bis zum 29.12.2026 empfohlen war: Jetzt ist es etwas anderes. Umgestellt wird nur mit dem Knopf.
-    Wer etwas Eigenes hat, wird nie gefragt, und wer das Neue schon einmal gespielt hat, auch nicht: Der kennt es und ist zurueckgegangen. Fehlt dafuer nur FSR 4, holt der Knopf es,
-    und danach kommt dieses Fenster mit den Einstellungen. Wer sie schon abgelehnt hat, hoert auch davon nichts mehr. Und wer noch nie gespielt hat, hat nichts von frueher."""
+    Wer etwas Eigenes hat, wird nie gefragt, auch nicht, wer im Spiel unter F10 einen anderen Hochrechner gewaehlt hat: Der ginge FSR 4 und MetalFX vor. Wer das Neue schon einmal gespielt
+    hat, auch nicht: Der kennt es und ist zurueckgegangen. Fehlt dafuer nur FSR 4, holt der Knopf es, und danach kommt dieses Fenster mit den Einstellungen. Wer sie schon abgelehnt hat,
+    hoert auch davon nichts mehr. Und wer noch nie gespielt hat, hat nichts von frueher."""
     alt = profile.fruehere(lage.geraet)
-    if not alt or wunsch['version'] == 'original' or profile.profil_von(wunsch) != alt or not (lage.orte.ordner/'auswahl.json').exists():
+    if not alt or wunsch['version'] == 'original' or profile.profil_von(wunsch) != alt or not (lage.orte.ordner/'auswahl.json').exists() or f10.anderer_hochrechner(lage.orte):
         return None
     neu, (dann, titel) = profile.fuer(lage)[0], profile.mit_fsr4(lage)
     if neu == alt and wunsch['fsr4'] == 'on':       # auf dem M5 ist es schon gewaehlt und gilt, sobald es da ist

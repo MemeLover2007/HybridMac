@@ -398,6 +398,8 @@ WARTEN = ABGEBEN.partition(':')[0]
 #                rechnet. 57 von 59 Aussetzern auf M3 und M4 lagen in dem Auftrag mit den Strahlen oder direkt dahinter. Ein kleines Programm eines anderen Projekts bringt einen M4 Max auf dieselbe
 #                Weise zum Stehen, und von allem, was sie dort versuchten, half nur das Abwarten beinahe. Ob es hier hilft, ist nicht bewiesen. Es kostet rund 0,5 ms je Bild (gemessen mit eigenen
 #                Auftraegen auf einem M5 Pro), mit 1, also vor jedem Auftrag, 1,3 bis 1,5. Es braucht HANDOFF_GATE=2
+# ANISOTROPY     Mit wie vielen Proben mindestens gelesen wird, was man schraeg sieht, vor allem die Strasse voraus: Das bleibt weiter hinten scharf (gemessen an einem Testmuster, nicht im
+#                Spiel). Kein Shader aendert sich. Was es an Zeit kostet, hat noch niemand gemessen, darum bekommen aeltere Chips weniger. Im Fenster ist es "Texture filter"
 KARTE = {
     #                                        M1, M2   M3, M4   M5, M6
     'WINMAC_METAL_DIRECT_INDIRECT_COMPUTE': ('1',     '1',     '1'),
@@ -413,7 +415,8 @@ KARTE = {
     'WINMAC_HAIR_ATOMIC64':                 (None,    '1',     '1'),
     'WINMAC_HAIR_ORDER':                    ('1',     None,    None),
     'WINMAC_M4_HANDOFF_GATE':               ('2',     '2',     '2'),
-    'WINMAC_M4_TURNS':                      (None,    '2',     None)}
+    'WINMAC_M4_TURNS':                      (None,    '2',     None),
+    'WINMAC_ANISOTROPY':                    ('4',     '8',     '16')}
 
 
 def karte(familie):
@@ -674,9 +677,6 @@ def bauen(wahl, lage, lauf=None):
     # Zeichnet das Spiel kleiner, als es zeigt, will es dafuer schaerfere Texturen und sagt das an einer zweiten Stelle, die D3D12 nicht kennt (title_samplers.rs). Bis 2026-12-28-5
     # blieb sie weg, und die Texturen waren weich. Gilt fuer jeden Chip und jede Groesse. In keinem Shader steht etwas davon
     e['WINMAC_SECOND_LODBIAS'] = 'full'
-    # Und was man schraeg sieht, vor allem die Strasse voraus, liest es mit bis zu 16 Proben statt mit 2 oder 4: Das bleibt weiter hinten scharf und flimmert weniger (gemessen an einem
-    # Testmuster, nicht im Spiel). Auch das gilt fuer jeden Chip, und kein Shader aendert sich. Was es an Zeit kostet, hat noch niemand gemessen
-    e['WINMAC_ANISOTROPY'] = '16'
     if familie(lage):
         e['WINMAC_METAL_GPU_FAMILY'] = str(familie(lage))
         if familie(lage) >= 1010:
@@ -687,6 +687,9 @@ def bauen(wahl, lage, lauf=None):
             e['WINMAC_METAL_BOUNDS'] = '0' if wahl['m5_shaders'] == 'on' else '1'
             e.setdefault('WINMAC_METAL_ATOMIC_ROOM', platz_dahinter(lage.geraet.get('ram_gib')))
     e = {n: w for n, w in {**e, **karte(familie(lage))}.items() if w is not None}
+    if wahl['texture_filter'] != 'auto':    # sonst, was der Chip bekommt: mindestens so viele Proben. Eine Zahl gilt auch dort, wo das Spiel mehr will
+        e.pop('WINMAC_ANISOTROPY', None)
+        e.update({} if wahl['texture_filter'] == 'game' else dict(WINMAC_ANISOTROPY=wahl['texture_filter'], WINMAC_ANISOTROPY_EXACT='1'))
     orte_eintragen(e, wahl, lage, lauf, bruecke)
     e.update(zwischenbilder(wahl, lage))
     versuch = versuch_gewaehlt(lage.orte)       # nach allem, was ein Schalter sonst noch bekommt. Ohne Raytracing gibt es die zweite Schlange und seine Ecken nicht, und manches hat ein Mac ohnehin

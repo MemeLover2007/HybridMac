@@ -128,6 +128,13 @@ OPTIONEN = (
     Option('sharpness', 'Sharpness', 'picture', (Wert('game', "The game's choice"),),
            'Sharpening after upscaling, with FSR 4 and with MetalFX. Any value above 0 adds a pass over the whole picture.',
            (Beleg('WINMAC_METALFX_SHARPNESS', BRUECKE, 'WINMAC_METALFX_SHARPNESS'),), Regler(0, 100, 5)),
+    Option('texture_filter', 'Texture filter', 'picture',
+           (Wert('auto', 'Automatic'), Wert('game', "The game's choice"), *(Wert(n, n+'×') for n in ('2', '4', '8', '16'))),
+           'How far away the road ahead stays sharp, and everything else you see at a low angle (anisotropic filtering). More samples keep it sharp farther away and take the graphics '
+           'chip some time. The game asks for 1× to 16×, depending on the texture. Automatic raises that to at least 4× on an M1 or M2, 8× on an M3 or M4 and 16× on an M5 or newer. '
+           'A number goes for every texture that is filtered like this.',
+           (Beleg('WINMAC_ANISOTROPY', 'crates/winmac-gpu/src/title_samplers.rs', 'std::env::var("WINMAC_ANISOTROPY")'),
+            Beleg('WINMAC_ANISOTROPY_EXACT', 'crates/winmac-gpu/src/title_samplers.rs', 'crate::switch::on("WINMAC_ANISOTROPY_EXACT")'))),
     Option('frame_rate', 'Frame rate', 'picture', (Wert('30', '30'), Wert('40', '40'), Wert('60', '60'), Wert('max', 'No limit')),
            'The game asks for 30. A higher limit makes nothing faster, that depends on your Mac. Menus and the first minute in the world stay at 30. 40 is '
            'only even at 120 Hz.',
@@ -215,7 +222,7 @@ FRUEHERE_OPTIONEN = {'frame_generation_cleanup': Option('frame_generation_cleanu
 # So lief der Hybrid am 24.12.2026 ab 11:27, auch die Aufzeichnung lief dort mit. Bis zum 26.12.2026 war sie hier trotzdem aus. Jetzt ist sie an: Geht etwas
 # schief, gibt es das Log schon, und niemand muss den Fehler noch einmal herbeispielen. Wer eine Fassung von vorher hat, kommt einmal darauf (umstieg.py)
 STANDARD = dict(version='hybrid', console='x', controller='dualsense', mouse='on', input_guide='off', button_symbols='auto', first_person='off', display='gamemode', output='1080p', inner='1280x720',
-                fsr4='on', sharpness='game', frame_rate='30', frame_generation='off', frame_rate_shown='max', anti_lag='on', hdr='on', raytracing='on', draw_distance=0.7, pedestrians=0.5,
+                fsr4='on', sharpness='game', texture_filter='auto', frame_rate='30', frame_generation='off', frame_rate_shown='max', anti_lag='on', hdr='on', raytracing='on', draw_distance=0.7, pedestrians=0.5,
                 traffic=0.5, prewarmed='on', m5_shaders='off', hud='apple', log='on', log_level='medium')
 
 
@@ -398,7 +405,7 @@ def moeglich(name, wahl, lage=None):
 
 
 # Was von was abhaengt: zuerst die Fassung und die Konsole, dann die Ausgabe, dann die innere Groesse
-REIHE = ('version', 'console', 'output', 'inner', 'fsr4', 'frame_rate', 'frame_generation', 'frame_rate_shown', 'anti_lag', 'hdr', 'raytracing', 'sharpness', 'controller', 'mouse', 'input_guide', 'button_symbols',
+REIHE = ('version', 'console', 'output', 'inner', 'fsr4', 'frame_rate', 'frame_generation', 'frame_rate_shown', 'anti_lag', 'hdr', 'raytracing', 'sharpness', 'texture_filter', 'controller', 'mouse', 'input_guide', 'button_symbols',
          'first_person', 'display', 'prewarmed', 'm5_shaders', 'draw_distance', 'pedestrians', 'traffic', 'hud', 'log', 'log_level')
 
 
@@ -494,6 +501,10 @@ def stand(name, wert, wahl, lage=None):
         return UNTESTED, "It does nothing here: it sharpens after FSR 4 and MetalFX, and the game uses its own upscaler."
     if name == 'sharpness' and wert != 'game':
         return UNTESTED, 'The switch is in the source, nobody has used it yet.'
+    if (name, wert) == ('texture_filter', 'auto'):
+        return UNTESTED, 'It ran for a few minutes only so far, on one M5 Pro. How much time it takes nobody has measured yet.'
+    if name == 'texture_filter' and wert != 'game':
+        return UNTESTED, 'Nobody has played with it yet.'
     if (name, wert) == ('frame_generation', 'redstone'):
         laenger = lage.redstone_laenger(skaliert_auf(wahl)) if lage is not None else ''
         neu = '' if (wahl['output'], wahl['inner']) == REDSTONE_GEFAHREN else NIE_SO_GESPIELT

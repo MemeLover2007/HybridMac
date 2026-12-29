@@ -481,7 +481,7 @@ struct Click {
         // By now every menu of the window has something in it. The one for the scene is in the sheet of a log
         let pages = Lines.pages(starter) + [Lines(BenchmarkPart(log: noted!.long), starter)], wrongs = faults(starter.status!, pages)
         let ticked = Set(pages.flatMap(\.menus).joined().filter { $0.state == .on }.map(\.title))
-        check("the menus tick what is chosen \(ticked.sorted())", ticked == ["Standard", "Keyboard and mouse", "Full screen, Game Mode", "1280 × 720", "Off", "Automatic", "Choose where you played"])
+        check("the menus tick what is chosen \(ticked.sorted())", ticked == ["Standard", "Keyboard and mouse", "Full screen, Game Mode", "1280 × 720", "Off", "Automatic", "Automatic, 16×", "Choose where you played"])
         check("only once, and nothing else is wrong \(wrongs)", wrongs.isEmpty && Set(pages.flatMap(\.texts)).isSuperset(of: ["Go back…", "To your original save", "Delete logs…", "Share result…", "Copy text"]))
         (starter.openLog, starter.notice) = (nil, nil)
 
@@ -696,10 +696,10 @@ extension Click {
             states.append(("\(title) with\(choice.isEmpty ? " Series X" : " Series S")", status.but(start: .init(ok: true, reason: ""), blocked: "")))
         }
         // On a chip before the M5 the card says more, and no value is grey for it
-        let hint = " ms longer than with MetalFX (estimated)."
+        let hints = [" Made for the M5. ", " AMD Redstone takes "]
         let slower = others.filter { $0.choice["frame_generation"] == .name("redstone") }
         for status in slower {
-            check("\(status.mac.line): the card says that \(status.option("frame_generation")!.shown) takes longer here", Lines(PicturePage(), Starter(status: status, shaders: nil)).texts.contains { $0.hasSuffix(hint) && !$0.contains("Recommended") }
+            check("\(status.mac.line): the card says that \(status.option("frame_generation")!.shown) takes longer here", Lines(PicturePage(), Starter(status: status, shaders: nil)).texts.contains { text in hints.allSatisfy(text.contains) && !text.contains("Recommended") }
                 && status.option("frame_generation")!.values.allSatisfy(\.blocked.isEmpty))
         }
         check("that is an M1 and an M4 Max", slower.count == 2)

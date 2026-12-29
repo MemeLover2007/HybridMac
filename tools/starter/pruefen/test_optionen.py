@@ -90,9 +90,9 @@ def werte(x):
 def kombinationen():
     """Alle Kombinationen der festen Werte. Die Regler wandern dabei ueber ihre Enden und die gefahrenen Werte. Zwischenbilder haengen nur am Bildweg:
     Mit ihnen genuegt je ein Controller, ein Bildschirm, eine Anzeige und eine Aufzeichnung. Ebenso bei den Groessen und
-    Bildraten, die spaeter dazukamen: Alles mit allem waeren elfmal so viele. "M3/M4 Experimental Shader Speedup", HDR, die Grenze mit Zwischenbildern, die Tastenleiste, die Knopfsymbole, Anti-lag, die Ichperspektive und die Maus
+    Bildraten, die spaeter dazukamen: Alles mit allem waeren elfmal so viele. "M3/M4 Experimental Shader Speedup", HDR, die Grenze mit Zwischenbildern, die Tastenleiste, die Knopfsymbole, Anti-lag, die Ichperspektive, die Maus und der Filter der Texturen
     aendern ueberall dieselben Schalter und haben ihre eigene Pruefung."""
-    haupt = [x for x in o.OPTIONEN if x.id not in REGLER and x.id not in ('m5_shaders', 'hdr', 'frame_rate_shown', 'anti_lag', 'input_guide', 'button_symbols', 'first_person', 'mouse')]
+    haupt = [x for x in o.OPTIONEN if x.id not in REGLER and x.id not in ('m5_shaders', 'hdr', 'frame_rate_shown', 'anti_lag', 'input_guide', 'button_symbols', 'first_person', 'mouse', 'texture_filter')]
     egal = ('controller', 'display', 'prewarmed', 'hud', 'log', 'log_level')
     erste = dict(output=('1080p', '1440p'), inner=('1280x720', '1472x828', 'game'), frame_rate=('30',))
     for spaeter, nur in ((False, erste), (True, {n: (o.STANDARD[n],) for n in egal})):
@@ -484,7 +484,6 @@ class Alle(unittest.TestCase):
             familie, gb = MACS[name][1], MACS[name][3]
             self.assertEqual(e.pop('WINMAC_M4_LODBIAS', None), '1' if familie >= M5 else None, name)       # ab M5: Texturen so scharf, wie das Spiel sie will
             self.assertEqual(e.pop('WINMAC_SECOND_LODBIAS'), 'full', name)       # ueberall: auch das, was das Spiel an der zweiten Stelle verlangt
-            self.assertEqual(e.pop('WINMAC_ANISOTROPY'), '16', name)       # ueberall: Was man schraeg sieht, bleibt weiter hinten scharf
             self.assertEqual(e.pop('WINMAC_METAL_ATOMIC_ROOM', None), None if familie >= M5 else platz(gb), name)
             self.assertEqual({n: e.pop(n, None) for n in u.KARTE}, u.karte(familie), name)
             if gb >= 48:        # ab 48 GB: mehr Platz fuer Texturen, die gerade niemand zeigt. Fuer die Shader zaehlt er nicht (kern.py, WIE_SONST)
@@ -1137,13 +1136,13 @@ class Regeln(unittest.TestCase):
         self.assertEqual(o.sperre('console', 's', o.STANDARD, lage), '')
 
     def test_standard_ist_durchgehend_geprueft(self):
-        """"Standard" darf nirgends "untested" tragen, nur HDR: Das ist an, wo der Schirm es zeigt, und sagt es ehrlich. Ebenso jede Abweichung."""
+        """"Standard" darf nirgends "untested" tragen, nur HDR und der Filter der Texturen: Beide sind ab Werk an und sagen es ehrlich. Ebenso jede Abweichung."""
         self.assertEqual([x.id for x in o.OPTIONEN if
-                          o.stand(x.id, o.STANDARD[x.id], o.STANDARD)[0] != o.TESTED], ['hdr'])
+                          o.stand(x.id, o.STANDARD[x.id], o.STANDARD)[0] != o.TESTED], ['texture_filter', 'hdr'])
         for x in o.OPTIONEN:
             for w in werte(x):
                 wahl = o.angepasst(dict(o.STANDARD, **{x.id: w}))[0]
-                if wahl[x.id] == w and w != o.STANDARD[x.id] and (x.id, w) not in (('console', 's'), ('anti_lag', 'off'), ('frame_generation', 'on'), ('frame_generation', 'redstone'), ('hud', 'off'), ('hdr', 'off'), ('log_level', 'high'), ('button_symbols', 'xbox'), ('button_symbols', 'playstation'), ('button_symbols', 'keyboard')):
+                if wahl[x.id] == w and w != o.STANDARD[x.id] and (x.id, w) not in (('console', 's'), ('anti_lag', 'off'), ('texture_filter', 'game'), ('frame_generation', 'on'), ('frame_generation', 'redstone'), ('hud', 'off'), ('hdr', 'off'), ('log_level', 'high'), ('button_symbols', 'xbox'), ('button_symbols', 'playstation'), ('button_symbols', 'keyboard')):
                     stand, satz = o.stand(x.id, w, wahl)
                     self.assertNotEqual(stand, o.TESTED, (x.id, w))
                     self.assertTrue(satz.endswith('.'), (x.id, w))
@@ -1464,9 +1463,26 @@ class Werkstatt(unittest.TestCase):
             # Was das Spiel an der zweiten Stelle verlangt, haengt an seiner Bildgroesse, nicht am Chip: Jeder bekommt es, bei jeder Ausgabe und mit jedem Hochrechner
             for ausgabe, fsr4 in itertools.product(o.AUSGABE, ('on', 'off')):
                 e = u.bauen(dict(o.STANDARD, output=ausgabe, inner='game', raytracing='off', fsr4=fsr4), mac(name))[0]
-                self.assertEqual((e.get('WINMAC_SECOND_LODBIAS'), e.get('WINMAC_ANISOTROPY')), ('full', '16'), (name, ausgabe, fsr4))
+                self.assertEqual(e.get('WINMAC_SECOND_LODBIAS'), 'full', (name, ausgabe, fsr4))
         for datei, zeile in (('tools/macos/metal-bridge.sh', 'if (family < %d) flags |= 8 | 32;'), ('crates/winmac-gpu/src/descriptor/metal.rs', 'Some(..%d) => "the shaders"')):
             self.assertIn(zeile % M5, (HIER.parents[2]/datei).read_text(encoding='utf-8'))
+
+    def test_filter_der_texturen(self):
+        """Ab Werk bekommt jeder Chip seine eigene Zahl, und die ist ein Mindestes: Wo das Spiel mehr will, bleibt es dabei. Eine Zahl, die jemand waehlt, gilt ueberall, und mit der Wahl
+        des Spiels steht kein Schalter da. In keinem Profil, denn es haengt am Mac, und der Benchmark misst wie bisher. "trial soft" nimmt den Filter zurueck, auch einen selbst gewaehlten"""
+        x = o.NACH_ID['texture_filter']
+        self.assertEqual((o.STANDARD['texture_filter'], [w.name for w in x.werte]), ('auto', ['Automatic', "The game's choice", '2×', '4×', '8×', '16×']))
+        self.assertEqual(([k for k, p in profile.PROFILE.items() if 'texture_filter' in p['settings']], benchmark.FEST['texture_filter']), ([], 'game'))
+        schalter = lambda wahl, lage: tuple(u.bauen(dict(o.STANDARD, raytracing='off', fsr4='off', **wahl), lage)[0].get('WINMAC_ANISOTROPY'+n) for n in ('', '_EXACT'))
+        for name, (_, familie, _, _) in MACS.items():
+            lage, von_selbst = mac(name), ('4' if familie < M3 else '8' if familie < M5 else '16') if familie else None
+            self.assertEqual({w.id: schalter(dict(texture_filter=w.id), lage) for w in x.werte},
+                             {'auto': (von_selbst, None), 'game': (None, None), **{n: (n, '1') for n in ('2', '4', '8', '16')}}, name)
+            zeile = next(z for z in fenster.aufbauen(lage, o.STANDARD)['options'] if z['id'] == 'texture_filter')
+            self.assertEqual([w['name'] for w in zeile['values']][:2], ['Automatic'+(', %s×' % von_selbst if von_selbst else ''), "The game's choice"], name)
+            for versuch in ('soft', 'as-before'):
+                with mock.patch.object(u, 'versuch_gewaehlt', lambda _, v=versuch: v):
+                    self.assertEqual([schalter(dict(texture_filter=w), lage)[0] for w in ('auto', '16')], ['0' if von_selbst else None, '0'], (name, versuch))
 
     def test_fertige_shader_gelten_nach_dem_update_weiter(self):
         """Die Shader-Werkstatt merkt sich, mit welchen Schaltern des Starters sie uebersetzt hat (kern.py, schalter_kennung). Kommt einer dazu oder aendert sich
@@ -1746,7 +1762,7 @@ class Werkstatt(unittest.TestCase):
                 nichts.update({'overlap': 'nothing, this Mac does that anyway', 'compare': 'nothing, it is only for M3 and M4'} if familie != 1009 else
                               {'compare': 'nothing while ray tracing is off'} if strahlen == 'off' else {})
                 nichts.update({} if familie and familie < M5 else {'layers': 'nothing, it is only for M1 to M4'})
-                ohne = {'WINMAC_HAIR_ATOMIC64', 'WINMAC_HAIR_ORDER', 'WINMAC_M4_LODBIAS', 'WINMAC_METAL_ALIAS_OWN', 'WINMAC_M4_RT_ECKEN', 'WINMAC_M4_RT_NIE', 'WINMAC_M4_RAY_START', 'WINMAC_METAL_FWD_PROGRESS', 'WINMAC_M4_TURNS'}
+                ohne = {'WINMAC_HAIR_ATOMIC64', 'WINMAC_HAIR_ORDER', 'WINMAC_ANISOTROPY', 'WINMAC_M4_LODBIAS', 'WINMAC_METAL_ALIAS_OWN', 'WINMAC_M4_RT_ECKEN', 'WINMAC_M4_RT_NIE', 'WINMAC_M4_RAY_START', 'WINMAC_METAL_FWD_PROGRESS', 'WINMAC_M4_TURNS'}
                 for versuch, (schalter, was, _) in u.VERSUCHE.items():
                     e, gilt, fenstersatz, benchmarksatz, text = stelle(versuch)
                     # Bei den Schranken hatte vorher nur ein M3 oder M4 je etwas anderes als 1, um die Ecken geht es nur mit Raytracing, eigene Wege durch FSR 4 gibt es nur mit ihm, Platz

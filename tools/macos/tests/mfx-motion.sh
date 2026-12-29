@@ -92,7 +92,7 @@ fi
 # As much of Metal's language as the kernels use, for the processor; then the kernels, and mfx_finish out of the C strings in the bridge.
 theirs() {
     sed -n '/^static id<MTLComputePipelineState> mfx_finish_pipeline(int idx)$/,/NSError \*error = nil;/p' "$bridge" | sed -n 's/^ *"\([^"].*\)\\n";*$/\1/p' |
-        sed -n '/^struct Args {/p; /^static inline uint pack_rgb9e5(/,/^}/p; /^static inline float luma(/p; /^static inline float3 to_perceptual(/p; /^static inline float3 from_perceptual(/p
+        sed -n '/^struct Args {/p; /^static inline uint pack_rgb9e5(/,/^}/p; /^static inline float luma(/p; /^static inline float3 finite(/p; /^static inline float3 to_perceptual(/p; /^static inline float3 from_perceptual(/p
             /^static inline float3 cas_sample(/,/^}/p; /^kernel void mfx_finish(/,/^}/p; /^kernel void mfx_finish_rgb9e5(/,/^}/p'
 }
 theirs | grep -q 'dst.write(float4(cas_sample(src, p, a), c.a), p);'
@@ -324,7 +324,8 @@ int main(void)
         is(done(12, 1) < 0.4 * usual, "that is the exposure's doing");
     }
     // Light far above white, as with HDR, up to the brightest a half can hold, of every color: walls, and lamps of one strong color each beside them. No
-    // point gets lighter or darker than the five it is made of, none gets more than a half can hold, and each keeps its color.
+    // point gets lighter or darker than the five it is made of, none gets more than a half can hold, and each keeps its color. The sharpening of the
+    // player's own (Sharpness, FSR 4 as well) takes each color for itself, and none gets past what the five have of it.
     for (float exposure : { 1.0f, 0.05f }) for (int lamps = 0; lamps < 2; lamps++) for (float top : { 0.01f, 1.0f, 40.0f, 3000.0f, 65504.0f }) {
         Points lit(96, 54), moving(64, 36, { 5, 5, 0, 0 });
         for (auto &v : lit.at) {
@@ -332,12 +333,17 @@ int main(void)
             const int which = rand() % 3;
             v = { which == 0 ? l : l * dim, which == 1 ? l : l * dim, which == 2 ? l : l * dim, 0.5f };
         }
-        const Points to = ran(lit, moving, args(lit, 64, 36, 0, 1, exposure));
+        const Points to = ran(lit, moving, args(lit, 64, 36, 0, 1, exposure)), chosen = before(lit, 1);
         for (int y = 0; y < 54; y++) for (int x = 0; x < 96; x++) {
-            const float4 was = lit(x, y), v = to.at[y * 96 + x];
+            const float4 was = lit(x, y), v = to.at[y * 96 + x], own = chosen.at[y * 96 + x];
             float low = light(was), high = low;
+            float3 least = was.rgb, most = was.rgb;
             const int beside[4][2] = { { 0, -1 }, { 0, 1 }, { -1, 0 }, { 1, 0 } };
-            for (auto &b : beside) { const float l = light(lit(std::clamp(x + b[0], 0, 95), std::clamp(y + b[1], 0, 53))); low = std::min(low, l); high = std::max(high, l); }
+            for (auto &b : beside) {
+                const float4 next = lit(std::clamp(x + b[0], 0, 95), std::clamp(y + b[1], 0, 53));
+                low = std::min(low, light(next)); high = std::max(high, light(next)); least = min(least, next.rgb); most = max(most, next.rgb);
+            }
+            is(own.x >= least.x && own.y >= least.y && own.z >= least.z && own.x <= most.x && own.y <= most.y && own.z <= most.z, "Sharpness: no color past what the five points have of it");
             is(std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z) && std::max(v.x, std::max(v.y, v.z)) <= 65504.0f, "no light beyond what a half can hold");
             is(light(v) >= low * 0.99f - 1e-6f && light(v) <= high * 1.01f + 1e-6f, "never darker or lighter than the points next to it");
             const float by = v.y / was.y, bound = std::max(was.x, std::max(was.y, was.z)) * by > 65000.0f;

@@ -494,6 +494,8 @@ class Alle(unittest.TestCase):
             self.assertEqual(e.pop('WINMAC_SECOND_LODBIAS'), 'full', name)       # ueberall: auch das, was das Spiel an der zweiten Stelle verlangt
             self.assertEqual(e.pop('WINMAC_METAL_ATOMIC_ROOM', None), None if familie >= M5 else platz(gb), name)
             self.assertEqual({n: e.pop(n, None) for n in u.KARTE}, u.karte(familie), name)
+            self.assertEqual(e['WINMAC_TIME_STEP_MAX'], '0.1', name)        # ueberall: Unter 15 Bildern je Sekunde haelt die Uhr des Spiels mit. Fuer die Shader zaehlt er wie vorher, also leer (kern.py, WIE_SONST)
+            e['WINMAC_TIME_STEP_MAX'] = ''
             if gb >= 48:        # ab 48 GB: mehr Platz fuer Texturen, die gerade niemand zeigt. Fuer die Shader zaehlt er nicht (kern.py, WIE_SONST)
                 self.assertEqual(e['WINMAC_KEPT_MIPS_AUTO_MB'], '1536', name)
                 e['WINMAC_KEPT_MIPS_AUTO_MB'] = '1024'
@@ -1637,7 +1639,8 @@ class Werkstatt(unittest.TestCase):
             grund = {**u.GRUND['grund'], **u.GRUND['umbauten'], **u.GRUND['strahlen']}
             frueher = dict(WINMAC_M4_RT_QUEUE2='0', WINMAC_M4_RT_NEBEN='0', WINMAC_M4_RT_TOPS='0', WINMAC_M4_RT_KETTE='0', WINMAC_METAL_BUF_HEAP_MB='64')
             self.assertEqual({n: werkstatt.WIE_SONST[n] for n in frueher}, {n: grund[n] for n in frueher})
-            self.assertEqual({*werkstatt.WIE_SONST} - {*frueher}, {'WINMAC_M4_PASS_PROFILE', 'WINMAC_DRAIN_BEFORE', 'WINMAC_M4_K_DRAIN_EVENT', 'WINMAC_KEPT_MIPS_AUTO_MB', 'WINMAC_METAL_TARGET_EVICT'})
+            self.assertEqual({*werkstatt.WIE_SONST} - {*frueher}, {'WINMAC_M4_PASS_PROFILE', 'WINMAC_DRAIN_BEFORE', 'WINMAC_M4_K_DRAIN_EVENT', 'WINMAC_KEPT_MIPS_AUTO_MB', 'WINMAC_METAL_TARGET_EVICT',
+                                                                       'WINMAC_TIME_STEP_MAX'})
             self.assertEqual(kennung(dict(WINMAC_GPU='metal', WINMAC_M4_PASS_PROFILE='0')), kennung(dict(WINMAC_GPU='metal', **u.HANGLOG, **{u.HANGORDNER: '/x'})))      # auch nicht `hanglog on`
             self.assertEqual(kennung(dict(WINMAC_GPU='metal', WINMAC_M4_PASS_PROFILE='0')), kennung(dict(WINMAC_GPU='metal', **u.SPEEDLOG)))     # und `speedlog on`
             for n, wert in frueher.items():
@@ -1686,6 +1689,29 @@ class Werkstatt(unittest.TestCase):
         rust = lambda p: (HIER.parents[2]/'crates/winmac-gpu/src/metal'/p).read_text(encoding='utf-8')
         self.assertIn('Some(v) if v == "%s" => Evict::Count' % soll['M1 16'], rust('ended.rs'))      # das Wort, auf das unser Programm hoert. Jedes andere ausser der 0 liesse sie gehen
         self.assertIn('Evict::asked(std::env::var_os("%s").as_deref())' % n, rust('texture.rs'))
+
+    def test_uhr_des_spiels(self):
+        """Unter 15 echten Bildern je Sekunde lief das Spiel langsamer als die Uhr, denn mit jedem Bild ging seine eigene hoechstens 1/15 s weiter. Jeder Mac bekommt jetzt 0,1 s, mit jeder Wahl.
+        Die fertigen Shader gelten weiter: Die Werkstatt sieht dieselbe Kennung wie mit dem leeren Wert von vorher. "trial as-before" nimmt es zurueck"""
+        n = 'WINMAC_TIME_STEP_MAX'
+        spec = importlib.util.spec_from_file_location('werkstatt_kern', HIER.parents[2]/'tools/shader-werkstatt/kern.py')
+        werkstatt = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(werkstatt)
+        with tempfile.TemporaryDirectory() as d, mock.patch.dict(os.environ, WINMAC_WERKSTATT_SCHALTER=d+'/schalter.json'):
+            w = object.__new__(werkstatt.Werkstatt)
+            w.heim, w.ordner = Path(d), Path(d)
+            kennung = lambda e: w.schalter_kennung() if (w.heim/'schalter.json').write_text(json.dumps(e)) else None
+            for name, strahlen, art in itertools.product(MACS, ('on', 'off'), profile.PROFILE):
+                e = u.bauen(dict(profile.anwenden(art, o.STANDARD), raytracing=strahlen), mac(name))[0]
+                self.assertEqual(e[n], '0.1', (name, art))
+                self.assertEqual((kennung(e), kennung(e)[n]), (kennung(dict(e, **{n: ''})), ''), (name, art))
+            self.assertNotIn(n, kennung(dict(WINMAC_GPU='metal')))
+        for name in MACS:
+            with mock.patch.object(u, 'versuch_gewaehlt', lambda _: 'as-before'):
+                self.assertEqual(u.bauen(dict(o.STANDARD, raytracing='off', fsr4='off'), mac(name))[0][n], '', name)
+        rust = (HIER.parents[2]/'crates/winmac-loader/src/time_step.rs').read_text(encoding='utf-8')
+        self.assertIn('pub const SWITCH: &str = "%s";' % n, rust)
+        self.assertRegex(rust, r'const LONGER: [^=]+= \[\n    \(0x[0-9a-f_]+, 0\.1\),')         # der kleinste, den es im Spiel gibt: Ein kleinerer waere derselbe
 
     def test_gruppenzahlen(self):
         """Wie ein Programm erfaehrt, wie viel es zu rechnen hat, haengt nur am Chip. Das gilt fuer jede Wahl, und kein "trial" stellt es nebenbei um."""
@@ -1853,8 +1879,8 @@ class Werkstatt(unittest.TestCase):
         schranken, tafeln, gruppen = {'WINMAC_M4_VIS_ALIAS': '2'}, {'WINMAC_SLOT_BULK': '0', 'WINMAC_SLOT_LATE': '0'}, {'WINMAC_METAL_DIRECT_INDIRECT_COMPUTE': '1'}
         ganz, halb = ({'WINMAC_METAL4_TBDR_OVERLAP': w} for w in '01')
         davor = dict(schranken, **weiter, **tafeln, **gruppen, **halb, WINMAC_M4_SHADOW_OVERLAP='2', WINMAC_SHADER_STEPS_OFF='fest,grenze,halb,licht,maske,netz,raute,spur', WINMAC_FSR4_WAYS='',
-                     WINMAC_KEPT_MIPS_AUTO_MB='1024', WINMAC_METALFX_EXPOSURE='1',
-                     **{'WINMAC_'+n: '0' for n in ('METAL_ATOMIC_ROOM', 'HAIR_ATOMIC64', 'M4_HANDOFF_GATE', 'M4_WAKE', 'M4_ROW_WAIT', 'M4_COUNTS_CLEAR', 'M4_GROUP_CHECK', 'M4_ALTE_LUECKEN', 'RT_FENCE_SPLIT', 'M4_MARKS_AFTER_ERROR', 'M4_SLOW_PASSES', 'CLOUD_MOTION', 'METALFX_MOTION_SHARP',
+                     WINMAC_KEPT_MIPS_AUTO_MB='1024', WINMAC_TIME_STEP_MAX='',
+                     **{'WINMAC_'+n: '0' for n in ('METAL_ATOMIC_ROOM', 'HAIR_ATOMIC64', 'M4_HANDOFF_GATE', 'M4_WAKE', 'M4_ROW_WAIT', 'M4_COUNTS_CLEAR', 'M4_ALTE_LUECKEN', 'RT_FENCE_SPLIT', 'M4_MARKS_AFTER_ERROR', 'M4_SLOW_PASSES', 'CLOUD_MOTION',
                                                    'WATER_FLOW', 'CONSERVATIVE_RASTER', 'METALFX_FG_DISPLAYS', 'METALFX_FG_MARKS', 'METALFX_FG_PACING',
                                                    'M4_MESH_OWN_COUNT', 'METAL_WHOLE_PRIMITIVES', 'METAL_ATOMIC_LAYERS', 'M4_LODBIAS', 'SECOND_LODBIAS', 'ANISOTROPY', 'METAL_ALIAS_OWN', 'M4_RT_ECKEN', 'M4_RT_NIE',
                                                    'M4_RAY_START', 'METAL_FWD_PROGRESS', 'M4_TURNS', 'HAIR_ORDER', 'METAL_TARGET_EVICT', 'AMBIENT_OPEN')})

@@ -231,7 +231,13 @@ def strom_text(s):
 def spieltempo(s):
     """'' ab 97 %, und wenn es niemand gezaehlt hat. Wer weniger echte Bilder hat, als das Spiel fuer seine Uhr braucht, sieht es in Zeitlupe, waehrend der Ton normal laeuft"""
     p = (s.get('game_clock') or {}).get('pct', 100)
-    return 'the game ran at %d %% of real time' % round(p)+', because below 15 real frames per second its clock falls behind'*(not s['switches'].get('WINMAC_TIME_STEP_MAX')) if round(p) < 97 else ''
+    if round(p) >= 97:
+        return ''
+    try:
+        ab = round(1/float(s['switches'].get('WINMAC_TIME_STEP_MAX') or 1/15))        # leer: 1/15 s je Bild, wie das Spiel es will
+    except (ValueError, ZeroDivisionError):
+        ab = 0
+    return 'the game ran at %d %% of real time' % round(p)+(', because below %d real frames per second its clock falls behind' % ab if ab else '')
 
 
 def stopps(s):

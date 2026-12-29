@@ -1210,7 +1210,9 @@ class Teilen(MitLauf):
             stellen = (text, r['text'], bericht.ausdauer(s, s['benchmark']), '\n'.join(bericht.eckdaten(s)))
             self.assertEqual([re.findall('(?i)the game ran at .*? of real time', x) for x in stellen], [[soll[0].upper()+soll[1:]], [soll], [soll], [soll]] if soll else [[]]*4)
             self.assertEqual([re.findall('(?i)slow motion|real time', x) for x in stellen] if not soll else [], [[]]*4 if not soll else [])
-        self.assertEqual(bericht.spieltempo(dict(s, game_clock=dict(pct=71.4), switches=dict(WINMAC_TIME_STEP_MAX='0.1'))), 'the game ran at 71 % of real time')       # dann liegt die Grenze woanders
+        for wert, grenze in ((None, 15), ('', 15), ('0.1', 10), ('0.25', 4), ('x', 0), ('0', 0)):       # wo sie liegt, sagt der Schalter. Ein Log von frueher hatte ihn leer
+            self.assertEqual(bericht.spieltempo(dict(s, game_clock=dict(pct=71.4), switches=dict(WINMAC_TIME_STEP_MAX=wert) if wert is not None else {})),
+                             'the game ran at 71 % of real time'+warum.replace('15', str(grenze))*bool(grenze))
         self.assertEqual(bericht.spieltempo({n: x for n, x in s.items() if n != 'game_clock'}), '')          # ein Log von frueher
 
     def test_was_im_menue_umgestellt_wurde(self):

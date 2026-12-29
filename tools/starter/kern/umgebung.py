@@ -444,11 +444,12 @@ def karte(familie):
 SCHRITTE = 'WINMAC_SHADER_STEPS_OFF'
 # Womit die Karte in 2026-12-26-6 lief: alles, was seitdem fuer sie dazukam und einen Schalter hat, so wie es damals war ('as-before'). Kommt wieder etwas dazu, das von selbst an ist, gehoert
 # es auch hierher, sonst sagt der Versuch nichts mehr. test_wie_am_26_dezember vergleicht die ganze Umgebung mit der von damals. WINMAC_METAL_TARGET_EVICT stand damals schon auf 1, es
-# loeste nur nichts aus. Seit Bilder gehen, deren Speicher das Spiel zurueckgab, ist 0 das, was damals geschah
+# loeste nur nichts aus. Seit Bilder gehen, deren Speicher das Spiel zurueckgab, ist 0 das, was damals geschah. WINMAC_TIME_STEP_MAX ist nichts fuer die Karte, aber unter 15 Bildern
+# je Sekunde rechnet das Spiel damit groessere Schritte. Damals war er leer
 DAVOR = {'WINMAC_M4_VIS_ALIAS': '2', 'WINMAC_DRAIN_BEFORE': ABGEBEN, 'WINMAC_METAL_DIRECT_INDIRECT_COMPUTE': '1', 'WINMAC_METAL4_TBDR_OVERLAP': '1', 'WINMAC_M4_SHADOW_OVERLAP': '2',
-         SCHRITTE: 'fest,grenze,halb,licht,maske,netz,raute,spur', 'WINMAC_FSR4_WAYS': '', 'WINMAC_KEPT_MIPS_AUTO_MB': '1024', 'WINMAC_METALFX_EXPOSURE': '1',
-         **dict.fromkeys(('WINMAC_METAL_ATOMIC_ROOM', 'WINMAC_HAIR_ATOMIC64', 'WINMAC_M4_HANDOFF_GATE', 'WINMAC_M4_WAKE', 'WINMAC_M4_ROW_WAIT', 'WINMAC_M4_COUNTS_CLEAR', 'WINMAC_M4_GROUP_CHECK', 'WINMAC_M4_ALTE_LUECKEN', 'WINMAC_RT_FENCE_SPLIT',
-                          'WINMAC_M4_MARKS_AFTER_ERROR', 'WINMAC_M4_SLOW_PASSES', 'WINMAC_SLOT_BULK', 'WINMAC_SLOT_LATE', 'WINMAC_CONSERVATIVE_RASTER', 'WINMAC_CLOUD_MOTION', 'WINMAC_METALFX_MOTION_SHARP', 'WINMAC_WATER_FLOW',
+         SCHRITTE: 'fest,grenze,halb,licht,maske,netz,raute,spur', 'WINMAC_FSR4_WAYS': '', 'WINMAC_KEPT_MIPS_AUTO_MB': '1024', 'WINMAC_TIME_STEP_MAX': '',
+         **dict.fromkeys(('WINMAC_METAL_ATOMIC_ROOM', 'WINMAC_HAIR_ATOMIC64', 'WINMAC_M4_HANDOFF_GATE', 'WINMAC_M4_WAKE', 'WINMAC_M4_ROW_WAIT', 'WINMAC_M4_COUNTS_CLEAR', 'WINMAC_M4_ALTE_LUECKEN', 'WINMAC_RT_FENCE_SPLIT',
+                          'WINMAC_M4_MARKS_AFTER_ERROR', 'WINMAC_M4_SLOW_PASSES', 'WINMAC_SLOT_BULK', 'WINMAC_SLOT_LATE', 'WINMAC_CONSERVATIVE_RASTER', 'WINMAC_CLOUD_MOTION', 'WINMAC_WATER_FLOW',
                           'WINMAC_METALFX_FG_DISPLAYS', 'WINMAC_METALFX_FG_MARKS', 'WINMAC_METALFX_FG_PACING',
                           'WINMAC_M4_MESH_OWN_COUNT', 'WINMAC_METAL_WHOLE_PRIMITIVES', 'WINMAC_METAL_ATOMIC_LAYERS', 'WINMAC_M4_LODBIAS', 'WINMAC_SECOND_LODBIAS', 'WINMAC_ANISOTROPY',
                           'WINMAC_METAL_ALIAS_OWN', 'WINMAC_M4_RT_ECKEN', 'WINMAC_M4_RT_NIE', 'WINMAC_M4_RAY_START', 'WINMAC_METAL_FWD_PROGRESS', 'WINMAC_M4_TURNS', 'WINMAC_HAIR_ORDER',

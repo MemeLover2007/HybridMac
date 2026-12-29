@@ -124,8 +124,8 @@ class Tonausgabe:
             self.dazu(um, 'device', s=round(s))
 
     def tempo(self):
-        """Wie schnell die Uhr des Spiels ging, verglichen mit der echten: {} = nicht lange genug gezaehlt. Mit jedem echten Bild geht sie hoechstens 1/15 s weiter, unter 15 Bildern je
-        Sekunde laeuft also alles wie in Zeitlupe"""
+        """Wie schnell die Uhr des Spiels ging, verglichen mit der echten: {} = nicht lange genug gezaehlt. Mit jedem echten Bild geht sie hoechstens so weit, wie
+        WINMAC_TIME_STEP_MAX sagt (0,1 s, im Spiel selbst 1/15): Unter 10 Bildern je Sekunde laeuft also alles wie in Zeitlupe, vorher schon unter 15"""
         return dict(real_s=round(self.echt), game_s=round(self.spiel), pct=round(100*self.spiel/self.echt, 1)) if self.echt >= UHR_AB_S else {}
 
     def ergebnis(self):

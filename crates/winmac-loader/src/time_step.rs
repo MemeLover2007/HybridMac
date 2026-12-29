@@ -32,8 +32,16 @@
 //! at a float the title's read-only data already holds, the one nearest to
 //! the value asked for. What it changes in the title: every clamped timer
 //! follows the clock up to that step, so physics, AI, animation and scripts
-//! take steps the title was never made for. Nothing else is touched. Not
-//! tried in the game yet.
+//! take steps the title was never made for. Nothing else is touched.
+//!
+//! HybridMac's window sets 0.1, the smallest one there is, on every Mac: with
+//! the title's own step the world runs in slow motion below 15 real frames
+//! a second, and with this one only below 10. Tried in the game on an M5 Pro
+//! held at about 10 frames a second (29 December), on foot and in a car: the
+//! timers kept 99.3 and 99.6 % of the clock, against 69 % at the most without
+//! it, and walking, getting in, steering and running into a wall looked as
+//! usual. At 15 frames a second and more it only counts for a single frame
+//! that takes longer than 1/15 s.
 //!
 //! Only offsets and short byte patterns of the build are stored here
 //! (docs/asset-policy.md).

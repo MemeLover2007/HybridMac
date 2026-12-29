@@ -2061,7 +2061,8 @@ class Werkstatt(unittest.TestCase):
                 nichts.update({} if familie and familie < M5 else {'layers': 'nothing, it is only for M1 to M4'})
                 nichts['keep-all' if familie and familie < M5 else 'let-go'] = 'nothing, this Mac does that anyway'
                 nichts.update({} if familie and familie >= M5 else dict.fromkeys(('checks', 'single-reads'), 'nothing, it is only for M5 and later'))
-                nichts.update({'metalfx': 'nothing, this Mac does that anyway'} if familie and familie >= M5 else {})      # bei einem Chip, den der Starter nicht kennt, sonst die Bruecke
+                nichts.update({'metalfx': 'nothing, '+('on an M5 with 20 GPU cores or more macOS decides that' if (lage.geraet.get('gpu_kerne') or 0) >= 20 else 'this Mac does that anyway')}
+                              if familie and familie >= M5 else {})      # bei einem Chip, den der Starter nicht kennt, die Bruecke
                 ohne = {'WINMAC_HAIR_ATOMIC64', 'WINMAC_HAIR_ORDER', 'WINMAC_ANISOTROPY', 'WINMAC_M4_LODBIAS', 'WINMAC_METAL_ALIAS_OWN', 'WINMAC_M4_RT_ECKEN', 'WINMAC_M4_RT_NIE', 'WINMAC_M4_RAY_START', 'WINMAC_METAL_FWD_PROGRESS', 'WINMAC_M4_TURNS'}
                 for versuch, (schalter, was, _) in u.VERSUCHE.items():
                     e, gilt, fenstersatz, benchmarksatz, text = stelle(versuch)

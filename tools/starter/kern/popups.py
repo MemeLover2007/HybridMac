@@ -181,7 +181,7 @@ def bessere(lage, wunsch):
                     points=[*punkte_[:2], 'Setup says what it loads, from whom and how big it is, and asks first.',
                             'When it is ready, I ask you before anything changes.'],
                     buttons=[knopf('get', titel, 'amd', main=True), knopf('no', 'Not now')])
-    if laufende_bilder(lage, wunsch) == 'redstone' and (wunsch['output'], profile.PROFILE[neu]['settings']['inner']) != o.REDSTONE_GEFAHREN:
+    if laufende_bilder(lage, wunsch) == 'redstone' and not o.redstone_gefahren(profile.anwenden(neu, wunsch)):
         punkte_ = [*punkte_, 'AMD Redstone stays on. Nobody has played with it at this size yet.']
     return dict(id=kennung, title='I have %s settings for your %s' % (was, heisst(lage)), advice=None, wait=0,
                 text='You play with the ones I recommended until now. Nothing changes unless you click "Use them".',
@@ -225,14 +225,16 @@ def redstone(lage, wunsch):
     if not titel or 'amd' not in os.environ.get(KNOEPFE, '').split() or redstone_gezeigt(lage.orte).exists():
         return None
     laenger, fsr4 = lage.redstone_laenger(), 'FSR 4' in titel
-    empfohlen = fsr4 and bool(profile.mit_fsr4(lage)[0]) and not lage.fuer_redstone        # auf M3 und M4 ist FSR 4 das, was es zu holen lohnt
+    mit = profile.mit_fsr4(lage)[0]
+    empfohlen = fsr4 and bool(mit) and not lage.fuer_redstone        # auf M3 und M4 ist FSR 4 das, was es zu holen lohnt
+    dann = profile.anwenden(mit, wunsch) if mit and not (lage.orte.ordner/'auswahl.json').exists() else wunsch        # ohne gespeicherte Einstellung gilt dann, was mit FSR 4 empfohlen ist
     return dict(id='redstone', title='New: AMD Redstone', wait=0,
                 advice=dict(level='yes', text='Recommended for your %s.' % heisst(lage)) if lage.fuer_redstone else
                 dict(level='yes', text='I recommend FSR 4 for your %s: in motion it is finer than MetalFX.' % heisst(lage)) if empfohlen else dict(level='no', text=laenger) if laenger else None,
                 text='A neural network by AMD makes a picture between every two real ones, so motion looks smoother. One click gets it for your Mac.',
                 points=['FSR 4 is not on this Mac yet, and the same click gets it'+(': it makes a sharp large picture out of a small one.' if not empfohlen else '.')]*fsr4+[
                         'Setup says what it loads, from whom and how big it is, and asks first.',
-                        'When it is ready, HybridMac uses it from the next start on.' if umstieg.redstone_kommt(lage, wunsch) else
+                        'When it is ready, HybridMac uses it from the next start on.' if umstieg.redstone_kommt(lage, dann) and o.redstone_gefahren(dann) else
                         'When it is ready, choose it on the tab Picture under Frame generation.',
                         'AMD Redstone: '+laenger if empfohlen else 'The game itself gets no faster. Each made picture costs graphics time and a little input delay.',
                         'It works at 1080p, 1440p and 4K. So far it was only played at 1080p, rendered at 1280 × 720. F10 switches it in the game.'],

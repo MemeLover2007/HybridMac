@@ -511,6 +511,24 @@ class Bessere(tp.MitLauf):
             self.assertEqual([f['id'] for f in zustand(ohne)['popups']], ['redstone'])
             self.assertEqual((zustand(ohne, '--popup', 'redstone', '--button', 'no')['popups'], zustand(ohne)['popups'], popups.bessere_beantwortet(self.orte)), ([], [], danach))
 
+    def test_was_das_fenster_zu_redstone_verspricht(self):
+        """Von selbst geht AMD Redstone nur in der Groesse an, in der es gespielt wurde. Mit Light auf dem einfachen M5 und mit Max auf dem M5 Max sagte das Fenster trotzdem, es laufe ab
+        dem naechsten Start"""
+        popups.redstone_gezeigt(self.orte).unlink()
+        umstieg.groessen_merker(self.orte).touch()          # wie nach jedem Speichern
+        redstone, verspricht = self.orte.ordner/'nur-lokal/redstone', 'When it is ready, HybridMac uses it from the next start on.'
+        for wer, gespeichert, fsr4, an in ((('M5', 10, 16), None, True, False), (('M5', 10, 16), None, False, False), (('M5', 10, 16), 'compact', True, True), (('M5', 10, 16), 'light', True, False),
+                                           (('M5 Pro', 16, 24), None, True, True), (('M5 Pro', 16, 24), None, False, True), (('M5 Max', 40, 64), None, True, False), (('M5 Max', 40, 64), 'standard', True, True),
+                                           (('M6', 12, 16), None, True, True), (('M4 Pro', 16, 24), None, False, False), (('M4 Pro', 16, 24), 'metalfx', False, False)):
+            (self.orte.ordner/'auswahl.json').unlink(missing_ok=True)
+            if gespeichert:
+                self.wahl(gespeichert)
+            shutil.rmtree(redstone, ignore_errors=True)
+            [z] = zustand(self.mac(*wer, fsr4=fsr4))['popups']
+            self.assertEqual((z['id'], verspricht in z['points']), ('redstone', an), (wer, gespeichert, fsr4))
+            redstone_legen(self.orte.ordner)
+            self.assertEqual(zustand(self.mac(*wer))['choice']['frame_generation'], 'redstone' if an else 'off', (wer, gespeichert, fsr4))
+
     def test_nie_mit_einem_anderen(self):
         """Weder daneben noch gleich danach, und vor der Frage nach einer langen Sitzung"""
         lage = self.mac('M4 Pro', 16, 24)

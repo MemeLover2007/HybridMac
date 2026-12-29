@@ -192,7 +192,7 @@ class Lage:
 
     def redstone_empfohlen(self, wahl):
         """Ab dem M5 empfehlen wir AMDs Zwischenbilder, wo sie mit dieser Einstellung gehen und so schon gespielt wurden: im Text der Option und als erste Wahl (starter.py)"""
-        return (self.fuer_redstone and o.gilt('frame_generation', wahl) and (wahl['output'], wahl['inner']) == o.REDSTONE_GEFAHREN and
+        return (self.fuer_redstone and o.gilt('frame_generation', wahl) and o.redstone_gefahren(wahl) and
                 not o.sperre('frame_generation', 'redstone', wahl, self))
 
     @property

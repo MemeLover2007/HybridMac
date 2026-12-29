@@ -246,8 +246,8 @@ choose the one that you have in the game (Pause, Settings, Control Scheme).
 - **Another button.** Click a line or a button of the drawing and choose what it should do, everywhere, only on foot or only in vehicles. Or press the button on your controller
   that does it now. The two swap, so nothing gets lost. What you changed has a pink border, and its arrow takes it back. **Undo all** takes back everything for this kind of
   controller. If no button does something any more, a red line says what is missing.
-- **Sticks.** Does the camera or the character move by itself? Click **Calibrate**, let go of both sticks for two seconds, then move each once around along the edge. If that is not
-  enough, make **Dead zone** larger. **Swap sticks** and **Up and down reversed** are there too.
+- **Sticks.** Does the camera or the character move by itself? Click **Calibrate** and let go of both sticks until the page goes on, then move each once around along the edge. If
+  that is not enough, make **Dead zone** larger. **Undo** takes both back. **Swap sticks** and **Up and down reversed** are there too.
 - **Triggers and vibration.** The switches turn them off, the sliders make them weaker or stronger, and **Feel it** lets you try. Only a DualSense has triggers that push back, and
   they do so only while something happens in the game, never all the time. That needs the title notes that Setup can get.
 - **Light.** The colour of the light bar of a DualSense or DualShock 4, or off. **Automatic** leaves it to the game.

@@ -26,6 +26,10 @@ has '    meta.mark = mark;' < "$gpu/descriptor/metal.rs"
 has '        || crate::metal::memory::BUILDING.settle(PATIENCE),' < "$gpu/descriptor/aging.rs"
 has '        |ids| super::named_views_by(ids, |read| above.aside(read)),' < "$gpu/descriptor/aging.rs"
 part '^fn named_views_by(' "$gpu/descriptor/metal.rs" | has 'LATE.lock()'
+# From that list an entry is on its way through the GPU before a slot names its view: it is asked for there, too, and put there under the list's lock.
+part '^fn named_views_by(' "$gpu/descriptor/metal.rs" | has 'ON_THE_WAY.lock()'
+part '^fn take_waiting(' "$gpu/descriptor/metal.rs" | has '    let on_the_way = OnTheWay::of(&taken);'
+part '^pub(crate) fn take_late(' "$gpu/descriptor/metal.rs" | has 'Published(kept, on_the_way)'
 # Nobody waits for it: it asks whether a lane is free and never waits in one, and it is not put aside with a lock in its hands.
 part '^    fn settle_lanes(' "$gpu/metal/gate.rs" | has 'try_write()'
 has '    let above = pace.map(|_| Above::enter());' < "$gpu/descriptor/aging.rs"

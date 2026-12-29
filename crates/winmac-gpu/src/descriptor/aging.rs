@@ -3,9 +3,9 @@
 //!
 //! Where the number of such a view can stand, and what keeps the view then:
 //! - in an entry of a live heap, also one the title only copies from: [`super::named_views`] goes through all of them;
-//! - in an entry the GPU has yet to write (`super::LATE`): there, too. Once it is recorded for the GPU it is in no list and
-//!   no slot until the GPU has written it: whoever left it there asked for the view that same era, and the next look finds
-//!   the slot;
+//! - in an entry the GPU has yet to write (`super::LATE`): there, too;
+//! - in one that is recorded for the GPU (`super::OnTheWay`), until the GPU has run it, also if it lost it and it is recorded
+//!   again (`crate::metal::once`): there, too;
 //! - in a thread's kept buffer entries (`super::BUFFER_CACHE`): with the view's mark, which is asked for before each use.
 //!   No other cache has them: those of textures, samplers and null views keep entries of no wrap, and what `super::direct`
 //!   and `super::bulk` keep of a buffer view names a stand-in, which is made once and never goes;
@@ -221,5 +221,30 @@ mod tests {
         LATE.lock().unwrap().retain(|late| late.0 != HEAP);
         assert_eq!(named, HashSet::from([id]));
         assert!(named_views(&[id, other]).is_empty());
+    }
+
+    /// Taken from that list to be recorded for the GPU, it goes on naming its view, however often it is recorded, until the
+    /// submission that has it is done with. Each submission has its own.
+    #[test]
+    fn an_entry_on_its_way_through_the_gpu_names_its_view() {
+        const HEAP: usize = 0x18;
+        let ids = [0x7777_0000_9abcu64, 0x7777_0000_9abdu64];
+        let sent = ids.map(|id| {
+            LATE.lock().unwrap().push((HEAP, 3, Entry { gpu: 1, view: id, metadata: 1 }, None));
+            let (taken, on_the_way) = take_waiting();
+            assert!(LATE.lock().unwrap().iter().all(|late| late.2.view != id));
+            // (Those of other tests go back.)
+            let others: Vec<LateEntry> = taken.into_iter().filter(|late| late.0 != HEAP).collect();
+            LATE_COUNT.fetch_add(others.len() as u64, Ordering::Release);
+            LATE.lock().unwrap().extend(others);
+            Published(Vec::new(), on_the_way)
+        });
+        assert_eq!(named_views(&ids), HashSet::from(ids));
+        let [first, second] = sent;
+        drop(first);
+        assert_eq!(named_views(&ids), HashSet::from([ids[1]]));
+        drop(second);
+        assert!(named_views(&ids).is_empty());
+        assert_eq!(OnTheWay::of(&[]).0, 0);
     }
 }

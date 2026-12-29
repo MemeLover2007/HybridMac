@@ -3124,7 +3124,8 @@ pub(crate) fn watch_entries(fine: &dyn Fn(u64) -> bool) -> u64 {
 }
 
 /// Which of the texture views `ids` an entry of a live view heap names, or one that waits to be written by the GPU
-/// ([`take_late`]). Only the entries say what a slot shows of a texture the GPU writes: the slot does not hold it
+/// ([`take_late`]) or is on its way through it ([`OnTheWay`]). These are asked in the order an entry takes, so that none slips by
+/// from one place to the next. Only the entries say what a slot shows of a texture the GPU writes: the slot does not hold it
 /// (`texture_entry_of`), and is not looked at again while its record stays the same. A slot that is given another view while
 /// this looks is one of the two; whoever gives it one has asked for the texture in that frame.
 pub(crate) fn named_views(ids: &[u64]) -> HashSet<u64> {
@@ -3143,6 +3144,7 @@ fn named_views_by(ids: &[u64], run: impl FnOnce(&mut dyn FnMut())) -> HashSet<u6
         let late = LATE.lock().unwrap_or_else(|e| e.into_inner());
         named.extend(late.iter().map(|(_, _, entry, _)| entry.view).filter(|&view| ids.has(view)));
     }
+    named.extend(ON_THE_WAY.lock().unwrap_or_else(|e| e.into_inner()).iter().flat_map(|(_, views)| views).filter(|&&view| ids.has(view)));
     let live: Vec<Arc<MetalHeap>> = LIVE
         .lock()
         .unwrap_or_else(|e| e.into_inner())
@@ -3480,7 +3482,47 @@ pub(crate) fn remake_mips_cached(
 
 /// Entries a submission writes: their slots take entries at once again
 /// when it is dropped, once the GPU ran it.
-pub(crate) struct Published(Vec<(Arc<MetalHeap>, u32, Option<Arc<crate::metal::texture::MetalTexture>>)>);
+pub(crate) struct Published(Vec<(Arc<MetalHeap>, u32, Option<Arc<crate::metal::texture::MetalTexture>>)>, #[allow(dead_code)] OnTheWay);
+
+/// The views named by entries that are recorded for the GPU: they stand no longer in [`LATE`], and in no slot before the GPU has
+/// run what was recorded, which after an error it has only once that was recorded again (`crate::metal::once`).
+/// [`named_views`] asks here too. By the number of what was recorded; 0: nothing.
+struct OnTheWay(u64);
+static ON_THE_WAY: Mutex<Vec<(u64, Vec<u64>)>> = Mutex::new(Vec::new());
+
+impl OnTheWay {
+    /// Those of `entries`, which are taken from the list: under its lock, so that whoever looks for a view meanwhile finds it there
+    /// or here.
+    fn of(entries: &[LateEntry]) -> OnTheWay {
+        static NUMBER: AtomicU64 = AtomicU64::new(1);
+        if entries.is_empty() {
+            return OnTheWay(0);
+        }
+        let number = NUMBER.fetch_add(1, Ordering::Relaxed);
+        let views = entries.iter().map(|(_, _, entry, _)| entry.view).collect();
+        ON_THE_WAY.lock().unwrap_or_else(|e| e.into_inner()).push((number, views));
+        OnTheWay(number)
+    }
+}
+
+impl Drop for OnTheWay {
+    fn drop(&mut self) {
+        if self.0 != 0 {
+            ON_THE_WAY.lock().unwrap_or_else(|e| e.into_inner()).retain(|&(number, _)| number != self.0);
+        }
+    }
+}
+
+/// All entries that wait in the list, for the GPU to write.
+fn take_waiting() -> (Vec<LateEntry>, OnTheWay) {
+    let mut late = LATE.lock().unwrap_or_else(|e| e.into_inner());
+    let taken = std::mem::take(&mut *late);
+    if !taken.is_empty() {
+        LATE_COUNT.store(0, Ordering::Release);
+    }
+    let on_the_way = OnTheWay::of(&taken);
+    (taken, on_the_way)
+}
 
 impl Drop for Published {
     fn drop(&mut self) {
@@ -3526,19 +3568,12 @@ fn forget_late(heap: usize) {
 /// the late entries: each slot's last. The staging memory to keep until the
 /// GPU ran it.
 pub(crate) fn take_late(stream: &mut crate::metal::Stream) -> Option<crate::metal::texture::Staging> {
-    let (late, heaps) = {
+    let (late, on_the_way, heaps) = {
         let live = LIVE.lock().unwrap_or_else(|e| e.into_inner());
-        let late = {
-            let mut late_guard = LATE.lock().unwrap_or_else(|e| e.into_inner());
-            let taken = std::mem::take(&mut *late_guard);
-            if !taken.is_empty() {
-                LATE_COUNT.store(0, Ordering::Release);
-            }
-            taken
-        };
+        let (late, on_the_way) = take_waiting();
         let heaps: HashMap<usize, Arc<MetalHeap>> =
             late.iter().filter_map(|&(h, ..)| Some((h, live.as_ref()?.get(&h)?.upgrade()?))).collect();
-        (late, heaps)
+        (late, on_the_way, heaps)
     };
     if late.is_empty() {
         return None;
@@ -3557,7 +3592,7 @@ pub(crate) fn take_late(stream: &mut crate::metal::Stream) -> Option<crate::meta
             }
         }
     }
-    let published = Published(kept);
+    let published = Published(kept, on_the_way);
     if last.is_empty() {
         return None;
     }

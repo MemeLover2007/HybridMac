@@ -515,7 +515,7 @@ mod tests {
                         h.pads[0] = Some(PadState { left_trigger: pad, right_trigger: 0.5, ..PadState::default() });
                     });
                 }
-                assert_eq!(player.hands.lock().unwrap().at, look::At { aims: aims && held, map: false }, "{seat:?}, {mouse}, {pad}");
+                assert_eq!(player.hands.lock().unwrap().at, look::At { aims: aims && held, ..look::At::default() }, "{seat:?}, {mouse}, {pad}");
             }
         }
         // G has switched the driving keys on where nobody knows the seat: S is the brake.
@@ -544,6 +544,6 @@ mod tests {
         }
         // On the title's map the mouse is told so.
         player.hub.state().on_map = true;
-        assert!(player.hub.state().mouse_at().map);
+        assert!(player.hub.state().mouse_at(1).map);
     }
 }

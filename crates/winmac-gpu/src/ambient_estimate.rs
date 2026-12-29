@@ -218,6 +218,11 @@ fn told() -> Option<[f32; 2]> {
     (both != 0).then(|| [f32::from_bits((both >> 32) as u32), f32::from_bits(both as u32)])
 }
 
+/// The vertical field of view of [`camera`].
+pub(crate) fn field_of_view() -> Option<f32> {
+    told().map(|[_, fov]| fov)
+}
+
 /// The probe: how many frame lines each of its steps lasts
 /// (`WINMAC_AMBIENT_PROBE`, `set::probe`; `None`: no probe).
 fn probe() -> Option<u32> {

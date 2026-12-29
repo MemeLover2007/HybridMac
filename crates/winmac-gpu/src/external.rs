@@ -76,6 +76,11 @@ pub fn camera(near_plane: f32, fov_deg: f32, cut: bool) {
     crate::ambient_estimate::camera(near_plane, fov_deg, cut);
 }
 
+/// The vertical field of view, in degrees, that the title last told its upscaler. `None`: none yet.
+pub fn field_of_view() -> Option<f32> {
+    crate::ambient_estimate::field_of_view()
+}
+
 /// Record a bilinear upscale on the active native Metal command list.
 pub fn spatial_upscale(list: *const Object, src: *const Object, dst: *const Object, input: [u32; 2], output: [u32; 2]) -> bool {
     crate::metal::on() && crate::list::metal::spatial_upscale(list, src, dst, input, output)

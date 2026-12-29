@@ -1132,6 +1132,8 @@ struct State {
     /// The mouse on the title's map (`WINMAC_MAP_MOUSE`), and whether the map is there in this poll.
     map: map::MapMouse,
     on_map: bool,
+    /// How near the title's camera has come as the player aims, for the mouse look.
+    eye: look::Eye,
     echo: echo::Echo,
 }
 
@@ -1208,6 +1210,7 @@ impl Hub {
                 triggers: triggers::Triggers::default(),
                 map: map::MapMouse::default(),
                 on_map: false,
+                eye: look::Eye::default(),
                 echo: echo::Echo::from_env(),
             }),
             returned: Condvar::new(),
@@ -1274,7 +1277,7 @@ impl Hub {
 
     /// Reads the host once; device callbacks run on the calling thread.
     fn poll(&self) {
-        let at = self.state().mouse_at();
+        let at = self.state().mouse_at(now());
         let frame = self.state().mac.frame();
         let extra: [padmap::Extra; PADS];
         let adaptive;

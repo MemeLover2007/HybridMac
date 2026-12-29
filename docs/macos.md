@@ -84,9 +84,12 @@ The title knows no mouse, only a stick, and turns its camera by how far the stic
 a second to the side and 0.6 times that up and down. Measured on foot, with the title's own settings as they come, at 8 to 25 frames per second, so roughly. In
 between it goes with the third power of the way. `gameinput_look.rs` goes the way back: from how fast the hand moves to the place of the stick where the camera
 turns that fast. So a point of the mouse is about 0.10 degrees at 1x, for a slow hand and a quick one, to the side and up and down. What the hand asks for above
-the title's own limit comes right after, for a quarter of a second at most, and not when the hand has turned round. How the camera answers in a car, from other
-seats and with another camera speed in the title's settings was not measured. The stick of a controller is not touched by any of this. `WINMAC_MOUSE_CURVE=0`
-is the mouse as before.
+the title's own limit comes right after, for a quarter of a second at most, and not when the hand has turned round. In a car it is the
+same curve. While the player aims with a weapon the camera comes nearer and has another one: with a pistol 21 degrees a second at three quarters of the way and 93
+all the way out, up and down 0.39 times that, and it needs almost half a second to get there. The layer takes that curve when the left trigger is held on foot and
+the field of view that the title tells its upscaler with every picture has become narrow enough, and a point of the mouse then stays the same way over the picture.
+Other seats, a rifle's scope and another camera speed in the title's settings were not measured. The stick of a controller is not touched by any of this.
+`WINMAC_MOUSE_CURVE=0` is the mouse as before.
 
 | Key | Pad input |
 |---|---|
@@ -110,10 +113,10 @@ At the wheel the driving keys take over: W is the right trigger (gas), S the lef
 
 G and F5 switch by hand, and that counts until the player sits somewhere else. The first G within five seconds after the keys went on by themselves only says which are on: it may be habit. Without `[seat]`, or with `WINMAC_SEAT=0`, G is the only switch, and F or a pad ends the driving keys. A notice at the top of the picture says which keys are on when G is pressed, and once at the wheel.
 
-On the title's map Tab and Q change the page, Space and Enter set a destination, and the mouse is the right stick there too. With
-`WINMAC_MAP_MOUSE` (off, [tuning.md](tuning.md)) it moves the crosshair instead, a left click sets the destination and the wheel zooms, and W and S move the
-crosshair also where G has put the driving keys on. Whether the map is open says `[seat]` of a title profile; without it, the draws of the frames after V, M, Esc
-or P do (`gameinput_map.rs`).
+On the title's map Tab and Q change the page, and Space and Enter set a destination. The mouse moves the crosshair, about as far as the pointer would go over the
+screen, a left click sets the destination and the wheel zooms. This is on where `[seat]` of a title profile says whether the map is open. With `WINMAC_MAP_MOUSE=1`
+([tuning.md](tuning.md)) it is on without that too, and then the draws of the frames after V, M, Esc or P tell of the map (`gameinput_map.rs`); W and S move the
+crosshair there also where G has put the driving keys on. With `0` the mouse is the right stick on the map as elsewhere.
 
 The title puts its actions on other buttons in its control scheme "Classic". With `control_scheme = classic` (F10, Controls page) Shift is A, Space X, Left Ctrl and C the left stick click and R B, so each key still does the same.
 

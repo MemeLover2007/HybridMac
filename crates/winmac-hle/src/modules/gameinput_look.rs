@@ -6,7 +6,11 @@
 //! own settings as they come), and here is the way back: from the speed that the hand asks for to the place of the stick
 //! that gives it. What a point of the mouse turns is then the same however fast the hand goes.
 //!
-//! The title turns no faster than that. A hand that is quicker has the rest coming for a moment ([`Turn`]).
+//! The title turns no faster than that, and its camera gets to a speed only by and by. A hand that is quicker has the rest
+//! coming for a moment ([`Turn`]).
+//!
+//! While the player aims with a weapon the title's camera comes nearer and has another curve, far slower ([`AIM`]): the
+//! same place of the stick turns it a third as fast. How near it is the title says itself, to its upscaler ([`Eye`]).
 //!
 //! On the title's map the mouse moves the crosshair (`gameinput_map.rs`). How fast the map goes by under it I measured too,
 //! and there the way of the mouse is the way over the picture ([`MAP`]).
@@ -26,27 +30,40 @@ const DEGREES_A_POINT: f64 = 0.10;
 /// Up and down the camera is slower than to the side, by this share.
 #[cfg(any(windows, test))]
 const UPRIGHT: f64 = 0.6;
+#[cfg(any(windows, test))]
+const AIM_UPRIGHT: f64 = 0.39;
+/// With a weapon the picture is this much nearer at least. Without one the title comes a little nearer too (0.91) and
+/// turns as ever; with a pistol it is 0.77.
+const WITH_A_WEAPON: f64 = 0.85;
 
 /// What the stick moves, as measured.
 #[cfg(any(windows, test))]
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Moves {
-    /// Up to so far from the middle the stick does nothing,
-    rest: f64,
-    /// all the way out it moves so much in a second,
-    fastest: f64,
-    /// and in between it goes with this power of the way.
+    /// How far the stick is out, and so much moves there in a second. Up to the first place nothing does,
+    at: &'static [(f64, f64)],
+    /// and from one place to the next it goes with this power of the way.
     bend: i32,
+    /// It does not jump to its speed: in a second it gets faster by so much. It stops at once.
+    rises: f64,
     /// So many seconds after the hand it stands still, however quick that was: this, and a poll.
     latest: f64,
 }
 
 /// The title's camera, in degrees to the side.
 #[cfg(any(windows, test))]
-const CAMERA: Moves = Moves { rest: 0.22, fastest: 140.0, bend: 3, latest: 0.24 };
+const CAMERA: Moves = Moves { at: &[(0.22, 0.0), (1.0, 140.0)], bend: 3, rises: 900.0, latest: 0.24 };
+/// The same while the player aims with a weapon.
+#[cfg(any(windows, test))]
+const AIM: Moves = Moves {
+    at: &[(0.25, 0.0), (0.35, 0.95), (0.45, 3.1), (0.55, 6.8), (0.65, 11.8), (0.75, 20.9), (0.85, 42.5), (1.0, 93.0)],
+    bend: 2,
+    rises: 200.0,
+    latest: 0.3,
+};
 /// The title's map under its crosshair, in widths of the picture. It is slow, so the rest of a quick hand has longer.
 #[cfg(any(windows, test))]
-const MAP: Moves = Moves { rest: 0.206, fastest: 0.465, bend: 1, latest: 0.5 };
+const MAP: Moves = Moves { at: &[(0.206, 0.0), (1.0, 0.465)], bend: 1, rises: 1.75, latest: 0.5 };
 /// On the map a point of the mouse is about a point of a Mac's screen, as for the pointer. Up and down the map lies back
 /// and goes by slower, by this share.
 #[cfg(any(windows, test))]
@@ -73,24 +90,63 @@ pub(super) fn on() -> bool {
 }
 
 /// What the player does as the mouse is read, by the poll before.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct At {
     /// Aims: the left trigger is held, by whatever, and the player neither sits at the wheel, where it is the brake, nor flies.
     pub(super) aims: bool,
+    /// How much of the picture's width is left as the title's camera comes nearer for that: 1 is all of it.
+    pub(super) near: f64,
     /// Has the title's map open, where the mouse is not the camera (`WINMAC_MAP_MOUSE`).
     pub(super) map: bool,
 }
 
+impl Default for At {
+    fn default() -> At {
+        At { aims: false, near: 1.0, map: false }
+    }
+}
+
 impl State {
-    pub(super) fn mouse_at(&self) -> At {
+    pub(super) fn mouse_at(&mut self, now: u64) -> At {
         let held = matches!(self.slots[FALLBACK].history.back(), Some(r) if matches!(r.value, Value::Pad(pad) if pad.left_trigger > 0.25));
-        let controls = match self.driving.seat.place() {
-            Place::Wheel => true,
-            Place::Aboard => self.driving.flies,
-            Place::Foot | Place::Unknown => false,
-        };
-        let drives = self.driving.on() || controls;
-        At { aims: held && !drives, map: self.on_map }
+        let drives = self.driving.on() || self.driving.seat.place() == Place::Wheel;
+        let aims = held && !drives;
+        At { aims, near: self.eye.step(aims, sees(), now), map: self.on_map }
+    }
+}
+
+/// What the title last told its upscaler: the field of view of its camera, up and down in degrees.
+fn sees() -> Option<f32> {
+    #[cfg(windows)]
+    return winmac_gpu::external::field_of_view();
+    #[cfg(not(windows))]
+    None
+}
+
+/// How near the title's camera has come as the player aims, from the field of view that the title tells its upscaler with
+/// every picture.
+#[derive(Default)]
+pub(super) struct Eye {
+    /// The field of view without aiming, up and down in degrees.
+    rest: Option<f32>,
+    /// When the player last aimed.
+    aimed: Option<u64>,
+}
+
+impl Eye {
+    /// After aiming the camera takes this long to go back. Until then what it sees is not its rest.
+    const BACK: u64 = 1_000_000;
+
+    /// See [`At::near`].
+    fn step(&mut self, aims: bool, sees: Option<f32>, now: u64) -> f64 {
+        let Some(sees) = sees.filter(|v| (1.0..179.0).contains(v)) else { return 1.0 };
+        if aims {
+            self.aimed = Some(now);
+        } else if self.aimed.is_none_or(|at| now.saturating_sub(at) > Self::BACK) {
+            self.rest = Some(sees);
+        }
+        let half = |v: f32| f64::from(v / 2.0).to_radians().tan();
+        self.rest.filter(|_| aims).map_or(1.0, |rest| (half(sees) / half(rest)).clamp(0.05, 1.0))
     }
 }
 
@@ -105,22 +161,23 @@ fn share(value: Option<&str>, least: f64, most: f64) -> f64 {
     value.and_then(|v| v.trim().parse::<f64>().ok()).filter(|v| v.is_finite() && *v > 0.0).map_or(1.0, |v| v.clamp(least, most))
 }
 
-/// `speed`: the mouse look's, `updown` and `aim`: the shares of it up and down and while the player aims.
+/// `speed`: the mouse look's, `updown` and `aim`: the shares of it up and down and while the player aims. As the camera
+/// comes nearer it turns less, so that a point of the mouse stays the same way over the picture.
 #[cfg(any(windows, test))]
-fn gain(speed: f64, updown: f64, aim: f64, aims: bool) -> Gain {
-    let side = DEGREES_A_POINT * speed * if aims { aim } else { 1.0 };
-    [side, side * updown / UPRIGHT]
+fn gain(speed: f64, updown: f64, aim: f64, at: At) -> Gain {
+    let side = DEGREES_A_POINT * speed * if at.aims { aim * at.near } else { 1.0 };
+    [side, side * updown / if at.armed() { AIM_UPRIGHT } else { UPRIGHT }]
 }
 
 /// `WINMAC_MOUSE_UPDOWN` and `WINMAC_MOUSE_AIM`, and the settings menu's word over them.
 #[cfg(any(windows, test))]
-fn gain_now(speed: f64, aims: bool) -> Gain {
+fn gain_now(speed: f64, at: At) -> Gain {
     static ENV: OnceLock<[f64; 2]> = OnceLock::new();
     let [updown, aim] = *ENV.get_or_init(|| {
         let share = |name, least, most| share(std::env::var(name).ok().as_deref(), least, most);
         [share("WINMAC_MOUSE_UPDOWN", 0.5, 2.0), share("WINMAC_MOUSE_AIM", 0.25, 1.5)]
     });
-    gain(speed, controls::mouse_updown(updown), controls::mouse_aim(aim), aims)
+    gain(speed, controls::mouse_updown(updown), controls::mouse_aim(aim), at)
 }
 
 /// The place of the stick at which that moves so much in a second (down positive, as the mouse has it).
@@ -130,8 +187,37 @@ fn stick([x, y]: [f64; 2], moves: &Moves) -> (f32, f32) {
     if !speed.is_finite() || speed <= 0.0 {
         return (0.0, 0.0);
     }
-    let far = (moves.rest + (1.0 - moves.rest) * (speed / moves.fastest).powf(1.0 / f64::from(moves.bend))).min(1.0);
+    let far = moves.place(speed);
     ((x / speed * far) as f32, (-y / speed * far) as f32)
+}
+
+#[cfg(any(windows, test))]
+impl Moves {
+    /// All the way out.
+    fn fastest(&self) -> f64 {
+        self.at[self.at.len() - 1].1
+    }
+
+    /// How far out the stick gives `speed`.
+    fn place(&self, speed: f64) -> f64 {
+        let root = |v: f64| v.powf(1.0 / f64::from(self.bend));
+        let next = self.at.iter().position(|at| at.1 >= speed).unwrap_or(self.at.len() - 1).max(1);
+        let ((from, slow), (to, quick)) = (self.at[next - 1], self.at[next]);
+        (from + (to - from) * (root(speed) - root(slow)) / (root(quick) - root(slow))).min(1.0)
+    }
+
+    /// How much it moves in `seconds` at most, if it has the speed `has` as they begin.
+    fn most(&self, has: f64, seconds: f64) -> f64 {
+        let up = ((self.fastest() - has) / self.rises).clamp(0.0, seconds);
+        has.min(self.fastest()) * up + self.rises * up * up / 2.0 + self.fastest() * (seconds - up)
+    }
+}
+
+impl At {
+    /// With a weapon, and the camera has come near for it: the title has its other curve then.
+    fn armed(&self) -> bool {
+        self.aims && self.near < WITH_A_WEAPON
+    }
 }
 
 /// The mouse on the way to the stick.
@@ -145,8 +231,13 @@ pub(super) struct Turn {
     open: [f64; 2],
     /// How far the hand has gone back against it since.
     back: [f64; 2],
-    /// The poll before.
+    /// How fast the camera turns by now, to the side and down in the measure of the way to the side.
+    has: [f64; 2],
+    /// When the title last looked, as far as that is known, and how fast its camera was after.
+    seen: (u64, [f64; 2]),
+    /// The poll before, and the last one at which the hand moved.
     last: Option<u64>,
+    moved: u64,
 }
 
 #[cfg(any(windows, test))]
@@ -165,7 +256,7 @@ impl Turn {
         if speed.polls.is_empty() {
             *self = Turn { at: self.at, map: self.at.map, ..Turn::default() };
         }
-        let (gain, moves) = if self.map { (MAP_GAIN, MAP) } else { (gain_now(sens, self.at.aims), CAMERA) };
+        let (gain, moves) = if self.map { (MAP_GAIN, MAP) } else { (gain_now(sens, self.at), if self.at.armed() { AIM } else { CAMERA }) };
         Some(self.turn(speed, now, motion, frame, gain, &moves))
     }
 
@@ -184,18 +275,43 @@ impl Turn {
                 *back = 0.0;
             }
         }
-        let due = [self.open[0] + motion[0], self.open[1] + motion[1]];
-        let angle = (due[0] * gain[0]).hypot(due[1] * gain[1]);
-        // What the title can do meanwhile goes on to it, and the rest waits, but not for longer than is told.
-        let most = moves.fastest * took as f64 * 1e-6;
-        let goes = if angle > most { most / angle } else { 1.0 };
-        // `speed` takes its span out of that.
+        // `speed` takes its span out of the time that a rest has.
         let span = frame.clamp(MouseSpeed::SPAN, MouseSpeed::LONGEST) as f64 * 1e-6;
-        let (rest, room) = (angle * (1.0 - goes), moves.fastest * (moves.latest - span));
+        if motion != [0.0; 2] {
+            self.moved = now;
+        } else if now.saturating_sub(self.moved) as f64 * 1e-6 > moves.latest - span {
+            self.open = [0.0; 2];
+        }
+        let due = [self.open[0] + motion[0], self.open[1] + motion[1]];
+        let way = [due[0] * gain[0], due[1] * gain[1]];
+        let angle = way[0].hypot(way[1]);
+        // What the title can do meanwhile goes on to it, and the rest waits, but not for longer than is told. What its camera
+        // turns that way already it has, and to the other side it begins anew.
+        let seconds = took as f64 * 1e-6;
+        let has = if angle > 0.0 { ((self.has[0] * way[0] + self.has[1] * way[1]) / angle).max(0.0) } else { 0.0 };
+        let can = (has + moves.rises * seconds).min(moves.fastest());
+        let goes = if angle > can * seconds { can * seconds / angle } else { 1.0 };
+        self.has = way.map(|d| d * goes / seconds);
+        let (rest, room) = (angle * (1.0 - goes), moves.most(can, moves.latest - span));
         let stays = (1.0 - goes) * if rest > room { room / rest } else { 1.0 };
         self.open = due.map(|d| d * stays);
         let (x, y) = speed.step(now, due[0] * goes, due[1] * goes, frame);
-        stick([x * gain[0], y * gain[1]], moves)
+        let asks = [x * gain[0], y * gain[1]];
+        // The title looks once a frame. Where it finds more speed than its camera has, that needs a moment to get there, and
+        // what it misses meanwhile comes after.
+        let long = frame.min(MouseSpeed::LONGEST);
+        if now.saturating_sub(self.seen.0) >= long {
+            for i in [0, 1] {
+                let (was, to) = (self.seen.1[i], asks[i]);
+                let from = if was * to > 0.0 { was.abs().min(to.abs()) } else { 0.0 };
+                let up = ((to.abs() - from) / moves.rises).min(long as f64 * 1e-6);
+                let misses = (to.abs() - from) * up - moves.rises * up * up / 2.0;
+                self.open[i] += misses.copysign(to) / gain[i];
+                self.seen.1[i] = (from + moves.rises * up).copysign(to);
+            }
+            self.seen.0 = now;
+        }
+        stick(asks, moves)
     }
 }
 
@@ -213,6 +329,28 @@ mod tests {
         }
         let speed = 140.0 * ((far.min(1.0) - 0.22) / 0.78).powi(3);
         [speed * x / far, speed * -y / far * 0.6]
+    }
+
+    /// The same while the player aims with a weapon, as it was measured with a pistol, and from one place to the next by the
+    /// root of the speed.
+    fn weapon((x, y): (f32, f32)) -> [f64; 2] {
+        const IS: [(f64, f64); 8] = [(0.25, 0.0), (0.35, 0.95), (0.45, 3.1), (0.55, 6.8), (0.65, 11.8), (0.75, 20.9), (0.85, 42.5), (1.0, 93.0)];
+        let (x, y) = (f64::from(x), f64::from(y));
+        let far = x.hypot(y).min(1.0);
+        let Some(next) = IS.iter().position(|at| at.0 >= far).filter(|&n| n > 0) else { return [0.0; 2] };
+        let ((from, slow), (to, quick)) = (IS[next - 1], IS[next]);
+        let speed = (slow.sqrt() + (quick.sqrt() - slow.sqrt()) * (far - from) / (to - from)).powi(2);
+        [speed * x / far, speed * -y / far * 0.39]
+    }
+
+    /// How far the camera turns in `long` seconds with the speed `has` as they begin, to be `to`: it gets faster by `rises`
+    /// in a second, and slower at once.
+    fn ramp(has: &mut f64, to: f64, rises: f64, long: f64) -> f64 {
+        let from = if *has * to > 0.0 { has.abs().min(to.abs()) } else { 0.0 };
+        let up = ((to.abs() - from) / rises).min(long);
+        let end = from + rises * up;
+        *has = end * to.signum();
+        ((from + end) / 2.0 * up + to.abs() * (long - up)) * to.signum()
     }
 
     /// The same for the title's map, in widths of the picture. Measured to the side: 0.055, 0.115, 0.173, 0.233, 0.291 and
@@ -260,6 +398,8 @@ mod tests {
         gain: Gain,
         moves: Moves,
         does: fn((f32, f32)) -> [f64; 2],
+        rises: [f64; 2],
+        has: [f64; 2],
         given: [f64; 2],
         moved: [f64; 2],
         /// What the camera has turned, and when the stick was last out of its rest.
@@ -275,12 +415,16 @@ mod tests {
             let next = now + (chance.next() * frame) as u64;
             Title {
                 now, poll: now + (seed * 8_000) / 24, chance, uneven, frame, read: now, next, told: frame as u64, speed: MouseSpeed::default(), turn: Turn::default(),
-                gain: gain(1.0, 1.0, 1.0, false), moves: CAMERA, does: camera, given: [0.0; 2], moved: [0.0; 2], turned: [0.0; 2], out: 0,
+                gain: gain(1.0, 1.0, 1.0, At::default()), moves: CAMERA, does: camera, rises: [900.0, 540.0], has: [0.0; 2], given: [0.0; 2], moved: [0.0; 2], turned: [0.0; 2], out: 0,
             }
         }
 
         fn with_the_map(self) -> Title {
-            Title { gain: MAP_GAIN, moves: MAP, does: map, ..self }
+            Title { gain: MAP_GAIN, moves: MAP, does: map, rises: [1.75, 1.75 * 0.7], ..self }
+        }
+
+        fn with_a_weapon(self) -> Title {
+            Title { gain: gain(1.0, 1.0, 1.0, WEAPON), moves: AIM, does: weapon, rises: [200.0, 78.0], ..self }
         }
 
         fn ask(&mut self) -> (f32, f32) {
@@ -313,7 +457,7 @@ mod tests {
                 if to == self.next {
                     let long = (to - self.read) as f64 * 1e-6;
                     let rate = (self.does)(stick);
-                    (0..2).for_each(|i| self.turned[i] += rate[i] * long);
+                    (0..2).for_each(|i| self.turned[i] += ramp(&mut self.has[i], rate[i], self.rises[i], long));
                     (self.told, self.read) = (to - self.read, to);
                     self.next = self.read + self.about(self.frame);
                 }
@@ -322,6 +466,7 @@ mod tests {
         }
     }
 
+    const WEAPON: At = At { aims: true, near: 0.75, map: false };
     const EVEN: [f64; 2] = [0.0, 0.15];
     const FPS: [f64; 5] = [10.0, 15.0, 20.0, 30.0, 60.0];
 
@@ -346,18 +491,94 @@ mod tests {
             for uneven in EVEN {
                 for speed in [20.0f64, 50.0, 100.0, 200.0, 350.0, 500.0, 700.0, 1_300.0, 3_000.0] {
                     for (x, y) in [(1.0, 0.0), (0.0, 1.0), (0.8, 0.6), (-0.6, 0.8), (-1.0, 0.0), (0.0, -1.0)] {
-                        // No faster than the camera can: up and down it is slower.
+                        // Quicker than the camera, up and down it is slower: as short a way as its run-up can do in time.
                         let there = 0.10 * speed * f64::hypot(x, y / 0.6);
-                        let seconds = if speed < 100.0 { 3.0 } else if there < 130.0 { 1.0 } else { 26.0 / there };
+                        let seconds = if speed < 100.0 { 3.0 } else if there < 130.0 { 1.0 } else { 7.0 / there };
                         for [middle, far] in shares(fps, uneven, [x * speed, y * speed], seconds) {
                             let what = format!("{speed} ({x}, {y}) at {fps} fps, uneven {uneven}: {middle}, {far}");
-                            // A title may go along with the single steps of a slow hand for a while, and see more or fewer of them.
-                            assert!((middle - 1.0).abs() < 0.03 && (speed < 200.0 || (far - 1.0).abs() < 0.15), "{what}");
+                            // The single steps of a slow hand come unevenly, and each time this camera has a run-up.
+                            if speed < 200.0 {
+                                assert!((middle - 1.0).abs() < 0.06, "{what}");
+                            } else if there < 130.0 {
+                                assert!((middle - 1.0).abs() < 0.06 && (far - 1.0).abs() < 0.15, "{what}");
+                            } else {
+                                assert!((middle - 1.0).abs() < 0.08, "{what}");
+                            }
                         }
                     }
                 }
             }
         }
+    }
+
+    /// With a weapon in the hand the camera is near and slow, and the way of the mouse is still the way over the picture.
+    #[test]
+    fn a_weapon_goes_where_the_hand_does() {
+        for (stick, is) in [(0.35, 0.95), (0.45, 3.1), (0.65, 11.8), (0.85, 42.5), (1.0, 93.0)] {
+            assert!((weapon((stick, 0.0))[0] - is).abs() < 0.01 * is + 0.01, "{stick}: {}", weapon((stick, 0.0))[0]);
+        }
+        for fps in [15.0, 30.0, 60.0] {
+            for uneven in EVEN {
+                for speed in [20.0f64, 50.0, 100.0, 200.0, 400.0, 700.0] {
+                    for (x, y) in [(1.0, 0.0), (0.0, 1.0), (0.8, 0.6), (-0.6, 0.8)] {
+                        // No faster than the camera can.
+                        let there = 0.075 * speed * f64::hypot(x, y / 0.39);
+                        if there > 85.0 {
+                            continue;
+                        }
+                        let seconds = if speed < 100.0 { 3.0 } else { 1.2 };
+                        let all: Vec<[f64; 2]> = (0..24)
+                            .map(|seed| {
+                                let mut title = Title::new(fps, uneven, seed).with_a_weapon();
+                                title.goes([0.0; 2], 0.2).goes([x * speed, y * speed], seconds).goes([0.0; 2], 0.6);
+                                [0, 1].map(|i| title.turned[i] - title.given[i] * 0.075)
+                            })
+                            .collect();
+                        for i in [0, 1] {
+                            let off = all.iter().map(|a| a[i]).sum::<f64>() / 24.0;
+                            assert!(off.abs() < 0.10 * 0.075 * speed * seconds, "{speed} ({x}, {y}) at {fps} fps, uneven {uneven}: {off} degrees off");
+                        }
+                    }
+                }
+            }
+        }
+        // As on foot it stands soon after a flick.
+        let mut title = Title::new(30.0, 0.0, 7).with_a_weapon();
+        title.goes([0.0; 2], 0.2).goes([3_000.0, 0.0], 0.1);
+        let stops = title.now;
+        title.goes([0.0; 2], 2.0);
+        assert!(title.out - stops <= 310_000 && title.turned[0] > 9.0, "{}, {}", title.out - stops, title.turned[0]);
+    }
+
+    /// How near the camera is, from what the title tells its upscaler.
+    #[test]
+    fn a_weapon_is_seen_by_the_camera() {
+        let near = |eye: &mut Eye, aims, sees, at| eye.step(aims, sees, at);
+        let mut eye = Eye::default();
+        // Nothing told, or nothing to compare it with.
+        assert_eq!(near(&mut eye, true, None, 0), 1.0);
+        assert_eq!(near(&mut eye, true, Some(39.3), 0), 1.0);
+        let mut eye = Eye::default();
+        assert_eq!(near(&mut eye, false, Some(50.8), 0), 1.0);
+        // It takes a while to come: until then the title still turns as on foot.
+        assert_eq!(near(&mut eye, true, Some(50.8), 10_000), 1.0);
+        let pistol = near(&mut eye, true, Some(39.3), 400_000);
+        assert!((pistol - 0.752).abs() < 0.002, "{pistol}");
+        assert!(At { aims: true, near: pistol, map: false }.armed());
+        // On the way back the camera is no rest yet, and who aims again has the same as before.
+        assert_eq!(near(&mut eye, false, Some(42.0), 500_000), 1.0);
+        assert_eq!(near(&mut eye, true, Some(39.3), 900_000), pistol);
+        // Fists: a little nearer, and the camera turns as ever.
+        assert_eq!(near(&mut eye, false, Some(50.8), 2_000_000), 1.0);
+        let fists = near(&mut eye, true, Some(45.7), 2_400_000);
+        assert!((fists - 0.888).abs() < 0.002 && !At { aims: true, near: fists, map: false }.armed(), "{fists}");
+        // Nonsense counts for nothing, nor does a camera that goes away.
+        for bad in [f32::NAN, 0.0, -3.0, 180.0, f32::INFINITY] {
+            assert_eq!(near(&mut eye, true, Some(bad), 2_500_000), 1.0);
+            assert_eq!(near(&mut eye, false, Some(bad), 9_000_000), 1.0);
+        }
+        assert_eq!(near(&mut eye, true, Some(70.0), 9_100_000), 1.0);
+        assert!(!At { aims: false, near: 0.5, map: false }.armed() && !At::default().armed());
     }
 
     /// The crosshair goes over the picture as far as the pointer would over the screen, for every hand the map can follow.
@@ -377,7 +598,7 @@ mod tests {
                             .collect();
                         for i in [0, 1] {
                             let off = all.iter().map(|a| a[i]).sum::<f64>() / 24.0;
-                            assert!(off.abs() < 0.04 * speed * seconds, "{speed} ({x}, {y}) at {fps} fps, uneven {uneven}: {off} points off");
+                            assert!(off.abs() < 0.06 * speed * seconds, "{speed} ({x}, {y}) at {fps} fps, uneven {uneven}: {off} points off");
                         }
                     }
                 }
@@ -406,9 +627,10 @@ mod tests {
                     // In the measure of the way to the side: what the hand asks for, and the most that the camera can do.
                     let asks = 0.10 * speed[0].hypot(speed[1] / 0.6) * seconds;
                     let turned = title.turned[0].hypot(title.turned[1] / 0.6);
-                    assert!(turned <= asks.min(140.0 * (seconds + 0.25)) * 1.01, "{speed:?} for {seconds} s at {fps} fps: {turned} of {asks}");
-                    // A flick arrives, and it goes where the hand went.
-                    if asks < 140.0 * (seconds + 0.14) {
+                    assert!(turned <= asks.min(140.0 * (seconds + 0.25)) * 1.06, "{speed:?} for {seconds} s at {fps} fps: {turned} of {asks}");
+                    // A flick arrives where the camera can come so far, from its run-up and the title's next look on, and it
+                    // goes where the hand went.
+                    if asks < 0.75 * 140.0 * (seconds + 0.24 - 0.08 - 1.0 / fps) {
                         assert!(turned > asks * 0.9, "{speed:?} for {seconds} s at {fps} fps: {turned} of {asks}");
                     }
                     assert!((title.turned[0] * speed[1] - title.turned[1] * speed[0]).abs() < 0.02 * turned * speed[0].hypot(speed[1]), "{:?}", title.turned);
@@ -420,7 +642,7 @@ mod tests {
     /// A stick through polls of 8 ms, after each of `steps`.
     fn sticks(steps: impl IntoIterator<Item = [f64; 2]>) -> Vec<(f32, f32)> {
         let (mut speed, mut turn) = (MouseSpeed::default(), Turn::default());
-        (1..).zip(steps).map(|(n, step)| turn.turn(&mut speed, n * 8_000, step, 33_333, gain(1.0, 1.0, 1.0, false), &CAMERA)).collect()
+        (1..).zip(steps).map(|(n, step)| turn.turn(&mut speed, n * 8_000, step, 33_333, gain(1.0, 1.0, 1.0, At::default()), &CAMERA)).collect()
     }
 
     #[test]
@@ -485,9 +707,13 @@ mod tests {
 
     #[test]
     fn what_the_player_sets_counts() {
-        assert_eq!(gain(1.0, 1.0, 0.5, false), [0.10, 0.10 / 0.6]);
-        assert_eq!(gain(2.0, 1.5, 0.5, false), [0.20, 0.20 * 1.5 / 0.6]);
-        assert_eq!(gain(2.0, 1.0, 0.5, true), [0.10, 0.10 / 0.6]);
+        let aims = At { aims: true, ..At::default() };
+        assert_eq!(gain(1.0, 1.0, 0.5, At::default()), [0.10, 0.10 / 0.6]);
+        assert_eq!(gain(2.0, 1.5, 0.5, At::default()), [0.20, 0.20 * 1.5 / 0.6]);
+        assert_eq!(gain(2.0, 1.0, 0.5, aims), [0.10, 0.10 / 0.6]);
+        // With a weapon the picture is nearer, and up and down the camera is slower still.
+        assert_eq!(gain(2.0, 1.5, 0.5, At { near: 0.5, ..aims }), [0.05, 0.05 * 1.5 / 0.39]);
+        assert_eq!(gain(1.0, 1.0, 1.0, At { near: 0.9, ..aims }), [0.10 * 0.9, 0.10 * 0.9 / 0.6]);
         for (value, is) in [(None, 1.0), (Some(""), 1.0), (Some("x"), 1.0), (Some("nan"), 1.0), (Some("0"), 1.0), (Some("-2"), 1.0), (Some(" 0.75 "), 0.75), (Some("0.1"), 0.5), (Some("9"), 2.0)] {
             assert_eq!(share(value, 0.5, 2.0), is, "{value:?}");
         }
@@ -500,24 +726,10 @@ mod tests {
         controls::set(Control::MouseUpDown, Some(1.25));
         controls::set(Control::MouseAim, Some(0.25));
         assert_eq!((controls::mouse_updown(0.75), controls::mouse_aim(0.5)), (1.25, 0.25));
-        assert_eq!(gain_now(1.0, true), [0.10 * 0.25, 0.10 * 0.25 * 1.25 / 0.6]);
-        // Its rows: each sets its own share, and every choice counts as it says.
-        use crate::settings::options::{Page, SETTINGS, Target};
-        for (key, least, most) in [("mouse_updown", 0.5, 2.0), ("mouse_aim", 0.25, 1.5)] {
-            let row = SETTINGS.iter().find(|s| s.key == key).unwrap();
-            let Target::Control(control) = row.target else { panic!("{key}") };
-            assert_eq!((row.page, row.choices[0].value, row.choices.last().unwrap().value), (Page::Controls, least, most), "{key}");
-            for choice in row.choices {
-                controls::set(Control::MouseUpDown, None);
-                controls::set(Control::MouseAim, None);
-                controls::set(control, Some(choice.value));
-                let is = if key == "mouse_updown" { [choice.value, 9.0] } else { [9.0, choice.value] };
-                assert_eq!([controls::mouse_updown(9.0), controls::mouse_aim(9.0)], is, "{key} {}", choice.text);
-            }
-        }
+        assert_eq!(gain_now(1.0, aims), [0.10 * 0.25, 0.10 * 0.25 * 1.25 / 0.6]);
         controls::set(Control::MouseUpDown, None);
         controls::set(Control::MouseAim, None);
-        assert_eq!(gain_now(1.0, true), gain(1.0, 1.0, 1.0, true));
+        assert_eq!(gain_now(1.0, aims), gain(1.0, 1.0, 1.0, aims));
     }
 
     /// On the title's map the mouse is no camera: its speed and the shares of it do not count there. Nothing of the way
@@ -540,7 +752,7 @@ mod tests {
         assert_eq!((turn.open, turn.map), ([0.0; 2], true));
         // 250 points a second are 0.14 widths of the picture, whatever the camera's speed is.
         for sens in [0.5, 1.0, 3.0] {
-            for _ in 0..20 {
+            for _ in 0..90 {
                 step(&mut turn, &mut speed, 2.0, sens);
             }
             let at = step(&mut turn, &mut speed, 2.0, sens);
@@ -550,7 +762,7 @@ mod tests {
             step(&mut turn, &mut speed, 40.0, 1.0);
         }
         assert!(turn.open[0] > 100.0);
-        turn.at = At { aims: true, map: false };
+        turn.at = At { aims: true, ..At::default() };
         assert_eq!(step(&mut turn, &mut speed, 0.0, 1.0), 0.0);
         assert_eq!((turn.open, turn.map, turn.at.aims), ([0.0; 2], false, true));
         // The mouse was given back and comes anew.

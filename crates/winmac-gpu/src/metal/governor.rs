@@ -288,7 +288,7 @@ pub(crate) fn buf_heap_slack() -> u64 {
 /// (at most once every 15 frames) when `WINMAC_TEX_HEAPS_RECLAIM=1` is active,
 /// without enabling `WINMAC_METAL_GOVERNOR` or altering `reset_refusal()`.
 pub(crate) fn sample_heaps(frame: u64) {
-    if (!tex_heaps_reclaim_on() && !footprint_brake_on()) || frame == 0 {
+    if (!tex_heaps_reclaim_on() && !footprint_brake_on() && !super::tight::on()) || frame == 0 {
         return;
     }
     let prev = LAST_HEAP_FRAME.load(Relaxed);
@@ -296,9 +296,15 @@ pub(crate) fn sample_heaps(frame: u64) {
         return;
     }
     let Some(m) = super::metal() else { return };
+    look_at_heaps(m, frame);
+}
+
+/// The look itself.
+pub(crate) fn look_at_heaps(m: &super::Metal, frame: u64) {
     let memory = m.memory(target_now(), true);
     if memory.working_set != 0 {
         record_pool_heaps(frame, &memory);
+        super::tight::told(&memory);
     }
 }
 
@@ -313,15 +319,17 @@ pub(crate) fn figures() -> Option<Figures> {
 
 /// The target as the last look had it (0: none, or the governor off): what
 /// another asker of the device's memory hands the bridge so that it does
-/// not take the governor's away (`super::poolheap`'s line).
+/// not take the governor's away (`super::poolheap`'s line). With the governor
+/// off it is that of `super::tight`, 0 while there is enough memory.
 pub(crate) fn target_now() -> u64 {
-    figures().map_or(0, |f| f.target())
+    figures().map_or_else(super::tight::target, |f| f.target())
 }
 
 /// The bytes the use is past the target by, with what was made since the
-/// look; 0 at or under it, before the first look, and with the governor off.
+/// look; 0 at or under it and before the first look. With the governor off
+/// it is that of `super::tight`, 0 while there is enough memory.
 pub(crate) fn over() -> u64 {
-    figures().map_or(0, |f| f.over(GROWN.load(Relaxed)))
+    figures().map_or_else(super::tight::over, |f| f.over(GROWN.load(Relaxed)))
 }
 
 /// A texture of `bytes` is made in the texture heaps: counted with the

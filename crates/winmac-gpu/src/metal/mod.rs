@@ -31,6 +31,8 @@ pub(crate) mod recovery;
 pub(crate) mod rt;
 pub(crate) mod stream;
 pub(crate) mod targets;
+// `WINMAC_METAL_TIGHT`: what goes when the graphics chip's memory is nearly full.
+pub(crate) mod tight;
 // `WINMAC_SUBMIT_TRACE`: when a submission passes each stage on its way to the GPU.
 pub(crate) mod submit_trace;
 pub(crate) mod texture;

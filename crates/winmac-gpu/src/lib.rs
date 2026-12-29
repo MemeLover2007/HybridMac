@@ -50,6 +50,10 @@ mod batch;
 // mac: `WINMAC_METAL_ATOMIC_ROOM`; plain std, so its tests run everywhere.
 #[cfg(any(windows, test))]
 mod atomic_room;
+// mac: `WINMAC_METAL_TIGHT`; plain std, so its tests run everywhere.
+#[cfg(any(windows, test))]
+#[cfg_attr(not(windows), allow(dead_code))]
+mod tight;
 #[cfg(windows)]
 mod bindless;
 // mac (`WINMAC_METAL_RT`): the title's calls into its ray-tracing structure builder, observed.

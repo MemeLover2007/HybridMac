@@ -404,7 +404,8 @@ WARTEN = ABGEBEN.partition(':')[0]
 #                Spiel). Kein Shader aendert sich. Was es an Zeit kostet, hat noch niemand gemessen, darum bekommen aeltere Chips weniger. Im Fenster ist es "Texture filter"
 # TARGET_EVICT   1: Bilder, in die das Spiel zeichnete, verlassen den Grafikspeicher, wenn es den Speicher darunter zurueckgab. count: Es zaehlt sie nur, einmal je Minute im Protokoll, und jedes
 #                bleibt. Ginge eines zu frueh, laese die Karte Speicher, den es nicht mehr gibt. Bis 2026-12-29 ging nie eines. Auf M1 bis M4 liegen manche davon allein in einem eigenen Stueck
-#                Speicher, das dann mitgeht (METAL_ATOMIC_ROOM, metal/room.rs), und das gibt es auf M5 und M6 nicht: Eine Fahrt dort sagt dazu nichts. Darum zuerst nur zaehlen
+#                Speicher, das dann mitgeht (METAL_ATOMIC_ROOM, metal/room.rs), und das gibt es auf M5 und M6 nicht: Eine Fahrt dort sagt dazu nichts. Darum zuerst nur zaehlen.
+#                Nur wenn der Grafikspeicher fast voll ist, gehen sie auch dort (WINMAC_METAL_TIGHT): Sonst gehen Auftraege verloren und mit ihnen ganze Bilder
 KARTE = {
     #                                        M1, M2   M3, M4   M5, M6
     'WINMAC_METAL_DIRECT_INDIRECT_COMPUTE': ('1',     '1',     '1'),
@@ -458,7 +459,7 @@ DAVOR = {'WINMAC_M4_VIS_ALIAS': '2', 'WINMAC_DRAIN_BEFORE': ABGEBEN, 'WINMAC_MET
                           'WINMAC_METALFX_FG_DISPLAYS', 'WINMAC_METALFX_FG_MARKS', 'WINMAC_METALFX_FG_PACING',
                           'WINMAC_M4_MESH_OWN_COUNT', 'WINMAC_METAL_WHOLE_PRIMITIVES', 'WINMAC_METAL_ATOMIC_LAYERS', 'WINMAC_M4_LODBIAS', 'WINMAC_SECOND_LODBIAS', 'WINMAC_ANISOTROPY',
                           'WINMAC_METAL_ALIAS_OWN', 'WINMAC_M4_RT_ECKEN', 'WINMAC_M4_RT_NIE', 'WINMAC_M4_RAY_START', 'WINMAC_METAL_FWD_PROGRESS', 'WINMAC_M4_TURNS', 'WINMAC_HAIR_ORDER',
-                          'WINMAC_METAL_TARGET_EVICT', 'WINMAC_AMBIENT_OPEN'), '0')}
+                          'WINMAC_METAL_TARGET_EVICT', 'WINMAC_METAL_TIGHT', 'WINMAC_AMBIENT_OPEN'), '0')}
 VERSUCHE = {
     'compare': ({'WINMAC_M4_TRIAL': '30:asis,start5,calm+turns', 'WINMAC_M4_TRIAL_OUT': '0'},
                 'every 30 seconds the game changes between three ways to trace rays: the usual one, one with less waiting and one with every extra wait there is for it. The session log counts the dropouts of '
@@ -501,11 +502,8 @@ VERSUCHE = {
     'soft': ({'WINMAC_SECOND_LODBIAS': '0', 'WINMAC_ANISOTROPY': '0'}, 'textures are softer than the game wants them, and the road blurs sooner in the distance, as up to version 2026-12-28-5', None),
     'let-go': ({'WINMAC_METAL_TARGET_EVICT': '1'}, 'pictures the game drew into leave the graphics memory once it has given back the memory under them, as on an M5. Nobody has tried that on an M1 to M4 yet, and if one goes '
                'too early, the graphics chip drops out: save more often. Half an hour in the city helps most, then send the log', 'nothing, an M5 does that anyway'),
-    'keep-all': ({'WINMAC_METAL_TARGET_EVICT': 'count'}, 'every picture the game drew into stays in the graphics memory, as up to version 2026-12-29, and the session log only counts how many could go',
-                 'no time, but the game needs more memory the longer you play'),
-    'checks': ({'WINMAC_METAL_BOUNDS': '1'}, 'every shader looks whether it reads past the end of its data, and gets 0 there as on the console. It reads numbers one by one for that', None),
-    'single-reads': ({'WINMAC_M5_WIDE_WINDOW': '0', 'WINMAC_M5_ADDR_WIDE_V2': '0', 'WINMAC_M5_RAW_COALESCE_V2': '0', 'WINMAC_M5_GATHER_OPT': '6'},
-                     'shaders read numbers one by one that they otherwise read in one go, as with "checks", but nothing looks for the end of the data', None)}
+    'keep-all': ({'WINMAC_METAL_TARGET_EVICT': 'count'}, 'every picture the game drew into stays in the graphics memory, as up to version 2026-12-29, unless that is nearly full, and the session log only counts how many could go',
+                 'no time, but the game needs more memory the longer you play')}
 # Wogegen ein Versuch ist, wenn nicht gegen Aussetzer
 GEGEN = {'layers': 'long black rectangles in the sky', 'soft': 'fine patterns that flicker', 'let-go': 'memory that grows the longer you play', **dict.fromkeys(('checks', 'single-reads'), 'dark rooms that suddenly turn bright red')}
 # Manche sind nur fuer manche Chips, und die Fassung muss es koennen: Familien, fuer wen, und woran man es winmac.exe oder der Bruecke ansieht (hair_atomic.rs sagt, wem es das nicht gibt)

@@ -2438,6 +2438,7 @@ static MTL4RenderPassDescriptor *m4_rp_reuse API_AVAILABLE(macos(26.0));
 static uint32_t m4_rp_att_mask;
 static NSHashTable *m4_res_known;
 
+#include "tight-memory.h"
 static os_unfair_lock m4_pool_lock = OS_UNFAIR_LOCK_INIT;
 static id<MTL4CommandAllocator> m4_pool_alloc[64] API_AVAILABLE(macos(26.0));
 static id<MTL4CommandBuffer> m4_pool_cb[64] API_AVAILABLE(macos(26.0));
@@ -2944,18 +2945,19 @@ static void m4_acquire_pair(id<MTL4CommandAllocator> *out_alloc, id<MTL4CommandB
 
 // WINMAC_M4_RING_TRIM: a command allocator keeps its memory through a reset. The pool hands out the pair that came back last, so
 // the ones below its lowest mark rested all the time; all but two of them go.
-static void m4_pool_trim(u64 after) API_AVAILABLE(macos(26.0))
+// `now`: do not wait for the next look, and all of them go: the memory has just run short (tight-memory.h).
+static void m4_pool_trim(u64 after, int now) API_AVAILABLE(macos(26.0))
 {
     static u64 looked;      // under m4_pool_lock
     NSMutableArray *gone = nil;
     const u64 t = now_ns();
     os_unfair_lock_lock(&m4_pool_lock);
-    if (!looked) {
+    if (!looked && !now) {
         looked = t;
         m4_pool_low = m4_pool_n;
-    } else if (t - looked >= after) {
-        const int drop = m4_pool_low - 2;
-        if (drop > 0 && drop <= m4_pool_n) {
+    } else if (now || t - looked >= after) {
+        const int drop = tm_drop(m4_pool_n, m4_pool_low, now || atomic_load(&tm_over));
+        if (drop) {
             gone = [NSMutableArray new];
             for (int i = 0; i < drop; i++) {
                 atomic_fetch_add(&m4_ring_gone, (long long)m4_pool_alloc[i].allocatedSize);
@@ -2989,8 +2991,9 @@ static void m4_return_pair(id<MTL4CommandAllocator> al, id<MTL4CommandBuffer> cb
         m4_pool_n++;
     }
     os_unfair_lock_unlock(&m4_pool_lock);
-    const u64 after = m4_ring_trim_ns();
-    if (after) m4_pool_trim(after);
+    const u64 after = tm_every(m4_ring_trim_ns());
+    const int now = atomic_load_explicit(&tm_now, memory_order_relaxed) && atomic_exchange(&tm_now, 0);
+    if (after || now) m4_pool_trim(after, now);
 }
 
 // WINMAC_M4_ERHOLUNG=1 (off unless set), the bridge's half of winmac-gpu's metal/recovery.rs. After an error FSR 4 goes on with a new history and is given up at the third such error, each
@@ -22311,6 +22314,9 @@ static NTSTATUS memory(void *p)
         atomic_store(&governor_target, a->target);
         a->allocated = device.currentAllocatedSize;
         a->working_set = device.recommendedMaxWorkingSetSize;
+#if defined(__MAC_26_0)
+        tm_look(a->target, a->allocated);
+#endif
         u64 fp = (a->detail || footprint_brake_on() || footprint_empty_heaps_on()) ? task_phys_footprint_bytes() : 0;
         if (fp) atomic_store_explicit(&last_phys_footprint, fp, memory_order_relaxed);
         a->phys_footprint = fp;

@@ -218,6 +218,8 @@ if [ "${WINMAC_GPU:-}" = metal ]; then
   # heaps 1.76 -> 3.1 GiB at each reset. 0 turns it off. With count all of them stay, and the log says once a minute how
   # many could go: HybridMac's launcher sets that on an M1 to M4 (docs/tuning.md, section 5).
   d WINMAC_METAL_TARGET_EVICT 1
+  # The graphics memory is nearly full (96 % of what macOS names): what can be done without goes. Below that nothing changes. WINMAC_METAL_TIGHT_GB=8 tries it on a Mac with more memory.
+  d WINMAC_METAL_TIGHT 1
   # Frame interpolation gets mended motion vectors (placeholder vectors filled from the nearest-depth neighbour, moving
   # edges widened by a pixel) and the title's own camera (near 0.15, far 10000, 38 degrees) in place of a fixed 0.1,
   # 1000 and 60. Always on, the settings menu does not ask; without frame interpolation it does nothing. 0 turns it off, for

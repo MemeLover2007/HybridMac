@@ -54,6 +54,7 @@ NUR_FAHRT = re.compile(r'WINMAC_(OFFSCREEN\w*|PROBE_FINISH|KEYS|PAD_SCRIPT|HOST_
                        r'WATER_FLOW|M4_WAKE|M4_HANDOFF_GATE|M4_TURNS|M4_OLD_QUEUE_TEST|'       # was der Prozessor vom Wasser liest, der Weckruf fuer die Karte, wann ein Bild und wann jeder Auftrag zu ihr geht; und wie es ist, wenn die alte Schlange nichts mehr tut
                        r'NO_DEPTH_WRITE|'             # der Tiefenzustand gehoert in Metal nicht zum Shader
                        r'METAL_ALIAS_OWN|'             # wo die kurzlebigen Puffer des Spiels liegen
+                       r'METAL_TIGHT\w*|'               # was geht, wenn der Grafikspeicher fast voll ist
                        r'TRAP_RETURNS|'                # ob das Spiel hinter einem Aufruf weiterlaeuft, der es sonst beendet
                        r'SOUND_PICTURE|'               # nur Zeilen im Protokoll: ob Ton und Bild nach einer Pause zusammenbleiben
                        r'AMBIENT_OPEN|'                # wie viel Himmel das Ersatzlicht im Schatten draussen bekommt: eigene Programme der Bruecke, die hier nicht vorbereitet werden

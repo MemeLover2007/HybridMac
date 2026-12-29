@@ -42,8 +42,7 @@ def bildwahl(lage, wunsch):
     if (BILDWAHL not in os.environ.get(KNOEPFE, '').split() or not bildformat.lohnt(os.environ) or not o.gilt('aspect', wunsch) or not o.normal(wunsch) or
             o.sperre('aspect', bildformat.vorgewaehlt(os.environ), wunsch, lage) or format_gefragt(lage.orte).exists()):
         return None
-    vorher, dann = (o.angepasst(dict(wunsch, aspect=k), lage)[0]['frame_generation'] for k in (o.NORMAL, bildformat.vorgewaehlt(os.environ)))
-    z = bildformat.frage(os.environ, dann if vorher == 'redstone' != dann else '')
+    z = bildformat.frage(os.environ, {k: o.angepasst(dict(wunsch, aspect=k), lage)[0]['frame_generation'] for k in bildformat.angebot(os.environ)})
     return dict(id=BILDWAHL, title=bildformat.FRAGE, text=bildformat.SPAETER, points=[], advice=None, wait=0, shapes=z,
                 buttons=[*(knopf(w['id'], 'Use '+w['name'], main=w['id'] == z['chosen']) for w in z['values']), knopf('no', 'Keep '+o.FORMATE[o.NORMAL].name)])
 

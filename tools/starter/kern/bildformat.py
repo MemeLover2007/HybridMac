@@ -107,14 +107,14 @@ def gezeichnet(umgebung):
     return aus or [dict(laptop=False, ratio=form['16x10'] if 'high' in da else max(1.25, *(s.form for s in schirme(umgebung) if art(s) == 'square')))]
 
 
-def frage(umgebung, statt=''):
-    """Was das Auswahlfenster zeichnet und sagt. `statt`: AMD Redstone macht hier gerade die Zwischenbilder und kann das im vorgewaehlten Format nicht. Dann macht sie das hier
-    (ein Wert von frame_generation), '' = daran aendert sich nichts"""
-    da = arten(umgebung)
+def frage(umgebung, macht):
+    """Was das Auswahlfenster zeichnet und sagt. `macht`: was in jedem Format, das es anbietet, aus der gewaehlten Frame generation wird. Bleibt AMD Redstone nur in manchen, steht es
+    dabei, und was in den anderen kommt."""
+    da, mit, statt = arten(umgebung), [o.FORMATE[k].name for k, w in macht.items() if w == 'redstone'], [w for w in macht.values() if w != 'redstone']
     groesse = lambda k: o.FORMATE[k].ausgabe['1080p'][1]
     werte = [dict(id=k, name=o.FORMATE[k].name, ratio=groesse(k)[0]/groesse(k)[1], lead=kurz, text=satz) for k in angebot(umgebung) for kurz, satz in [saetze(k, da)]]
     return dict(screens=gezeichnet(umgebung), chosen=vorgewaehlt(umgebung), values=werte,
-                note=REDSTONE % (' or '.join(o.FORMATE[k].name for k in o.REDSTONE_FORMATE), STATT[statt]) if statt else '')
+                note=REDSTONE % (' or '.join(mit), STATT[statt[0]]) if mit and statt else '')
 
 
 def hinweis(kennung, umgebung):

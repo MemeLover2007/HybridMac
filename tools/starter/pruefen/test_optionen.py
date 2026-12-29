@@ -762,7 +762,9 @@ class Bildformat(unittest.TestCase):
         spec = importlib.util.spec_from_file_location('redstone_layout', HIER.parents[1]/'macos/redstone/layout.py')
         layout = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(layout)
-        self.assertEqual([k for k, f in o.FORMATE.items() if {p for _, p in f.ausgabe.values()} <= {*layout.DISPLAYS}], [*o.REDSTONE_FORMATE], 'layout.py knows other sizes now: REDSTONE_FORMATE in optionen.py')
+        for k, f in o.FORMATE.items():      # von jedem Format alle Ausgaben oder keine
+            self.assertEqual({p for _, p in f.ausgabe.values()} & {*layout.DISPLAYS}, {p for _, p in f.ausgabe.values() if k in o.REDSTONE_FORMATE},
+                             'layout.py knows other sizes now, or the sizes of %s changed: FORMATE and REDSTONE_FORMATE in optionen.py' % k)
         with tempfile.TemporaryDirectory() as d:
             lage, wunsch = self.mac(ordner=redstone_ordner(Path(d))), dict(o.STANDARD, frame_generation='redstone')
             self.assertEqual((o.angepasst(wunsch, lage)[0]['frame_generation'], 'WINMAC_REDSTONE_ROOT' in u.bauen(wunsch, lage)[0]), ('redstone', True))

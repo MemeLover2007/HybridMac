@@ -468,6 +468,11 @@ class Bildformat(unittest.TestCase):
         for schirme in ([MACBOOK], [MACBOOK, BREIT]):
             self.assertEqual([self.fenster(*schirme, lage=lage, frame_generation=x)['shapes']['note'] for x in ('off', 'on', 'redstone')], ['', '', satz+'Apple MetalFX makes the pictures in between.'])
         self.assertEqual(self.fenster(MACBOOK, lage=lage, frame_generation='redstone', output='4k', inner='1472x828')['shapes']['note'], satz+'there are no pictures in between.')
+        with mock.patch.object(o, 'REDSTONE_FORMATE', ('16x9', '21x9')):         # lernt es eines dazu, steht es von selbst da, und kann es alle, steht nichts mehr da
+            self.assertEqual([self.fenster(*x, lage=lage, frame_generation='redstone')['shapes']['note'].split('.')[0] for x in ([MACBOOK], [MACBOOK, BREIT])],
+                             ['AMD Redstone only works with 16:9', 'AMD Redstone only works with 16:9 or 21:9'])
+        with mock.patch.object(o, 'REDSTONE_FORMATE', (*o.FORMATE,)):
+            self.assertEqual(self.fenster(MACBOOK, BREIT, lage=lage, frame_generation='redstone')['shapes']['note'], '')
 
 
 class Native(unittest.TestCase):

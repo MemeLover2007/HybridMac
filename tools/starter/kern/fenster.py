@@ -9,11 +9,11 @@ from .lage import REPO
 from .staende import Staende, datum
 
 
-def zur_wahl(x, wahl, lage):
-    """Das Original steht nur da, wenn es hier eingerichtet wurde (oder noch gewaehlt ist, dann grau und mit dem Grund). 21:9 nur mit einem breiten Schirm, oder wenn es noch
-    gewaehlt ist."""
+def zur_wahl(x, wahl, lage, wunsch):
+    """Das Original steht nur da, wenn es hier eingerichtet wurde (oder noch gewaehlt ist, dann grau und mit dem Grund). Von den Bildformaten nur, was das Programm kann, und 21:9 nur
+    mit einem breiten Schirm. Auch dort bleibt stehen, was noch gewaehlt ist."""
     if x.id == 'aspect':
-        return [w for w in x.werte if w.id in bildformat.angebot(os.environ) or w.id == wahl['aspect']]
+        return [w for w in x.werte if w.id in bildformat.angebot(os.environ, lage.bildformate()) or w.id == wunsch['aspect']]
     return [w for w in x.werte if w.id != 'original' or wahl['version'] == 'original' or original.stand(lage.orte)]
 
 
@@ -24,7 +24,7 @@ def knoepfe(x, wahl, lage):
     return dict(get=lage.amd_knopf(x.id, wahl), buttons=lage.fsr4_wege(wahl) if x.id == 'fsr4' else [], instead=None)
 
 
-def option(x, wahl, lage):
+def option(x, wahl, lage, wunsch):
     wert = wahl[x.id]
     satz, text = o.stand(x.id, wert, wahl, lage)[1], o.text(x, wahl)
     if x.id == 'frame_generation' and lage.redstone_empfohlen(wahl):
@@ -44,7 +44,7 @@ def option(x, wahl, lage):
     return dict(id=x.id, title=x.titel, card=x.karte, text=text, value=wert, shown=o.zeigen(x.id, wert, wahl), badge=o.marke(x.id, wert, wahl, lage), remark=satz,
                 applies=o.gilt(x.id, dict(wahl, log='on')),       # ob die Stufe zu sehen ist, entscheidet das Fenster ohne Wartezeit
                 values=[dict(id=w.id, name=name(w), text=statt.get(w.id, o.werttext(x.id, w, wahl)), blocked=o.sperre(x.id, w.id, wahl, lage), rule=bool(o.sperre(x.id, w.id, wahl)))
-                        for w in zur_wahl(x, wahl, lage)],
+                        for w in zur_wahl(x, wahl, lage, wunsch)],
                 range=dict(low=r.von, high=r.bis, step=r.schritt) if r else None, **knoepfe(x, wahl, lage))
 
 
@@ -142,8 +142,8 @@ def aufbauen(lage, wunsch, updates=None, neu=None):
         profile=dieses, recommended=empfohlen, recommendation=warum,
         profiles=[dict(id=k, name=p['name'], note=profile.notiz(k, lage.notizen), tested=schild(p)[0], label=schild(p)[1]) for k, p in profile.PROFILE.items()],
         game=dict(ok=not grund, reason=grund, folder=orte.spiel.name if orte.spiel else '', file=orte.exe_name),
-        wish=wunsch, choice=wahl, notes=saetze, options=[option(x, wahl, lage) for x in o.OPTIONEN if lage.bietet(x.id, wunsch)],
-        size='' if fuer_original else groessenhinweis(wahl), saves=None if fuer_original else spielstaende(orte),
+        wish=wunsch, choice=wahl, notes=saetze, options=[option(x, wahl, lage, wunsch) for x in o.OPTIONEN if lage.bietet(x.id, wunsch)],
+        size='' if fuer_original else groessenhinweis(wahl, lage), saves=None if fuer_original else spielstaende(orte),
         guard=dict(on=not fuer_original, text=original.OHNE_SCHUTZ if fuer_original else 'Hang protection: always on'),
         start=dict(ok=not fehlt, reason=fehlt), benchmark=benchmark.anzeige(lage, wunsch), blocked=gesperrt, running=laeuft,
         logs=dict(list=logs, bytes=sum(x['bytes'] for x in logs), unsaved=offen[0] if offen else ''), keys=tasten.anzeige(orte), updates=updates,

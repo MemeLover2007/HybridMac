@@ -12,7 +12,7 @@ import sys
 from pathlib import Path
 
 from . import messlauf, optionen as o, original
-from .orte import ALT_REDSTONE, DURCHGEFALLEN_REDSTONE, HOLEN, NOTIZEN, OHNE_GROESSE_REDSTONE, OHNE_LAUFZEIT, OHNE_REDSTONE, redstone_groessen, redstone_stand
+from .orte import AELTER, ALT_REDSTONE, DURCHGEFALLEN_REDSTONE, HOLEN, NOTIZEN, OHNE_GROESSE_REDSTONE, OHNE_LAUFZEIT, OHNE_REDSTONE, redstone_groessen, redstone_stand
 from .profile import neu_und_ungeprueft
 
 REPO = Path(__file__).resolve().parents[3]
@@ -136,10 +136,11 @@ class Lage:
     def bietet(self, id, wahl):
         """Steht diese Option hier im Fenster und im Terminal? Das Bildformat erst, wenn das benutzte Programm es kann. Wer schon ein anderes gewaehlt hat und dann zu einem aelteren
         Programm zurueckgeht, sieht es weiter, grau und mit dem Grund."""
-        return o.gibt_es(id, self.familie) and (id != 'aspect' or not o.normal(wahl) or not self._ohne_bildformat())
+        return o.gibt_es(id, self.familie) and (id != 'aspect' or not o.normal(wahl) or bool(self.bildformate()))
 
-    def _ohne_bildformat(self):
-        return self.einmal('ohne_bildformat', self.orte.hybrid.ohne_bildformat)
+    def bildformate(self):
+        """Die Bildformate ausser 16:9, die das benutzte Programm kann"""
+        return self.einmal('bildformate', lambda: self.orte.hybrid.bildformate([k for k in o.FORMATE if k != o.NORMAL]))
 
     def _vom_chip(self, name, wert):
         """Was der Chip nicht kann. Unabhaengig davon, ob schon eingerichtet ist."""
@@ -376,7 +377,7 @@ class Lage:
         if wahl.get('version') == 'original' and name != 'version':
             return ''
         if name == 'aspect':
-            return self._ohne_bildformat() or self.ohne_notizen(name, wert, wahl) if wert != o.NORMAL else ''
+            return '' if wert == o.NORMAL else AELTER if wert not in self.bildformate() else self.ohne_notizen(name, wert, wahl)
         return self._vom_chip(name, wert) or self._ohne_ordner(name, wert, wahl) or (self._von_den_teilen(name, wert, wahl) if self.orte.da else '')
 
     def start_fehlt(self, wahl):

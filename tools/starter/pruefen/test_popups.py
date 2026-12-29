@@ -310,7 +310,7 @@ class Bildformat(unittest.TestCase):
 
     def mac(self, chip='Apple M5 Pro', kann=True, **mehr):
         lage = mac(chip, CHIPS[chip], self.d, **mehr)
-        lage.merker['ohne_bildformat'] = '' if kann else 'This program does not know this yet.'
+        lage.merker['bildformate'] = {'16x10', '21x9'} if kann else set()
         return lage
 
     def ids(self, *worte, lage=None):

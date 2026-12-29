@@ -54,13 +54,14 @@ def breit(umgebung):
     return bool({'wide', 'ultra'} & {*arten(umgebung)})
 
 
-def angebot(umgebung):
-    """16:10 und 16:9 gibt es immer, 21:9 mit einem breiten Schirm. In dieser Reihenfolge stehen sie im Fenster, vom hoechsten Bild zum breitesten."""
-    return ['16x10', '16x9', *['21x9']*breit(umgebung)]
+def angebot(umgebung, kann):
+    """16:9 gibt es immer, die anderen, wenn das Programm sie kann (`kann`), und 21:9 nur mit einem breiten Schirm. In dieser Reihenfolge stehen sie im Fenster, vom hoechsten Bild
+    zum breitesten."""
+    return [k for k in ('16x10', '16x9', '21x9') if k == o.NORMAL or k in kann and (k != '21x9' or breit(umgebung))]
 
 
-def vorgewaehlt(umgebung):
-    return '21x9' if breit(umgebung) else '16x10'
+def vorgewaehlt(umgebung, geht):
+    return next(k for k in ('21x9', '16x10', '16x9') if k in geht)
 
 
 def lohnt(umgebung):
@@ -105,12 +106,12 @@ def gezeichnet(umgebung):
     return aus or [dict(laptop=False, ratio=form['16x10'] if 'high' in da else max(1.25, *(s.form for s in schirme(umgebung) if art(s) == 'square')))]
 
 
-def frage(umgebung):
-    """Was das Auswahlfenster zeichnet und sagt"""
+def frage(umgebung, geht):
+    """Was das Auswahlfenster zeichnet und sagt. `geht`: die Formate, die zur Wahl stehen (angebot)"""
     da = arten(umgebung)
     groesse = lambda k: o.FORMATE[k].ausgabe['1080p'][1]
-    werte = [dict(id=k, name=o.FORMATE[k].name, ratio=groesse(k)[0]/groesse(k)[1], lead=kurz, text=satz) for k in angebot(umgebung) for kurz, satz in [saetze(k, da)]]
-    return dict(screens=gezeichnet(umgebung), chosen=vorgewaehlt(umgebung), values=werte, note='')
+    werte = [dict(id=k, name=o.FORMATE[k].name, ratio=groesse(k)[0]/groesse(k)[1], lead=kurz, text=satz) for k in geht for kurz, satz in [saetze(k, da)]]
+    return dict(screens=gezeichnet(umgebung), chosen=vorgewaehlt(umgebung, geht), values=werte, note='')
 
 
 def hinweis(kennung, umgebung):

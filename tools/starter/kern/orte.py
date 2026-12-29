@@ -232,10 +232,15 @@ class Fassung:
         """Die Bruecke davor zeigt dunkle Stellen in HDR zu dunkel. Waehlen kann man es dort, von selbst geht es nicht an (umstieg.py)."""
         return '' if self.bruecke is None or kennt(self.so, 'WINMAC_HDR_LOOK') else AELTER
 
-    def ohne_bildformat(self):
-        """Ein anderes Bildformat als 16:9 brauchen beide, das Programm fuer das Bild und die Bruecke fuer das Fenster und die Balken. Solange eines davon den Schalter nicht kennt,
-        bietet der Starter es nirgends an (lage.bietet). Auch ohne ein eingerichtetes Programm nicht: Dann weiss es niemand. Die Bruecke zuerst, sie ist viel kleiner."""
-        return '' if self.exe and self.bruecke and all(kennt(p, 'WINMAC_PICTURE_ASPECT') for p in (self.so, self.exe)) else AELTER
+    def bildformate(self, namen):
+        """Welche dieser Bildformate, alle ausser 16:9, hier gehen. Dazu gehoeren beide, das Programm fuer das Bild und die Bruecke fuer das Fenster und die Balken, und jedes muss den
+        Schalter kennen und den Satz, den es dazu ins Protokoll schreibt. Der Satz des Programms nennt die Form (shape.rs, said): So geht auch nur eine davon. Was hier fehlt, bietet der
+        Starter nirgends an (lage.bietet). Ohne ein eingerichtetes Programm ist es nichts: Dann weiss es niemand. Die Bruecke zuerst, sie ist viel kleiner."""
+        schalter, form = 'WINMAC_PICTURE_ASPECT', 'picture shape '
+        if not self.exe or not self.bruecke or len(kennt(self.so, schalter, 'picture shape: picture')) < 2:
+            return set()
+        da = kennt(self.exe, schalter, *(form+n for n in namen))
+        return {n for n in namen if {schalter, form+n} <= da}
 
     def ohne_bildgrenze(self):
         return '' if self.exe is None or kennt(self.exe, 'WINMAC_FRAME_HZ_SHOWN') else AELTER

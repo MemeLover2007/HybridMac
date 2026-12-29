@@ -124,6 +124,8 @@ def tabelle(wahl, lage):
         wort = o.marke(x.id, wahl[x.id], wahl, lage)
         grau = {}
         for w in x.werte:
+            if x.id == 'aspect' and w.id not in (o.NORMAL, *lage.bildformate()):         # kann das Programm nur eines davon, gibt es das andere hier nicht
+                continue
             grund = o.sperre(x.id, w.id, wahl, lage)
             if grund and w.id != wahl[x.id]:
                 grau.setdefault(grund, []).append(o.zeigen(x.id, w.id, wahl))
@@ -501,7 +503,7 @@ def einrichten(args):
 def in_hilfe(x):
     """Das Bildformat nennt die Hilfe erst, wenn das Programm auf diesem Mac es kann. Ohne eines, oder wenn pfade.json nicht zu lesen ist, sagt sie davon nichts."""
     try:
-        return x.id != 'aspect' or not Orte.lesen().hybrid.ohne_bildformat()
+        return x.id != 'aspect' or bool(Orte.lesen().hybrid.bildformate([w.id for w in x.werte if w.id != o.NORMAL]))
     except (OSError, ValueError):
         return False
 

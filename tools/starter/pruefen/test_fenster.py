@@ -138,7 +138,7 @@ def mit_formaten():
     """Was den Reiter Picture lang macht, in jedem Bildformat: mit einem Programm, das sie kann, und einem breiten Schirm neben dem MacBook"""
     def zeigen(name, ort, **mehr):
         lage = mac(name, ordner=ort)
-        lage.merker['ohne_bildformat'] = ''
+        lage.merker['bildformate'] = {'16x10', '21x9'}
         return [json.dumps(fenster.aufbauen(lage, dict(STANDARD, aspect=k, **mehr))) for k in FORMATE]
     with tempfile.TemporaryDirectory() as d, mock.patch.dict(os.environ, {SCHIRME: 'built-in 1512x982;external 3440x1440'}):
         ort = redstone_ordner(Path(d).resolve())
@@ -226,8 +226,8 @@ class Klicks(unittest.TestCase):
             (w/'mac/hybrid/probe.exe').write_text('exe WINMAC_CLOCK_START WINMAC_RENDER_AT path as a Series S '+KLEINER+' WINMAC_FRAME_HZ_NOW WINMAC_FRAME_HZ_SHOWN WINMAC_HDR WINMAC_INPUT_FRESH')      # kennt auch die neuen Groessen, Bildraten und HDR
             if 'shapes' in welche:          # heute kennt noch kein Programm ein anderes Bildformat
                 with (w/'mac/hybrid/probe.exe').open('a') as f:
-                    f.write(' WINMAC_PICTURE_ASPECT')
-                bruecke_bauen(w/'mac/hybrid/bruecke/aarch64-unix/winmac_metal.so', namen=(*NAMEN, 'WINMAC_PICTURE_ASPECT'))
+                    f.write(' WINMAC_PICTURE_ASPECT picture shape 16x10 picture shape 21x9')
+                bruecke_bauen(w/'mac/hybrid/bruecke/aarch64-unix/winmac_metal.so', namen=(*NAMEN, 'WINMAC_PICTURE_ASPECT', 'picture shape: picture'))
             alles = json.loads(pfade.read_text())
             spiel = Path(alles.pop('spiel'))/alles.pop('spiel_exe')         # das Spiel waehlt erst der Klick
             pfade.write_text(json.dumps(alles))

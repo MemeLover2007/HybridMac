@@ -40,9 +40,12 @@ def bildwahl(lage, wunsch):
     kann die Schirme nicht zeichnen und bekommt es nicht. Es ist dann nicht verbraucht und wartet auf das neue. Die Knoepfe heissen wie die Werte (STELLT_EIN), "no" laesst alles,
     wie es ist: So geht auch Esc."""
     if (BILDWAHL not in os.environ.get(KNOEPFE, '').split() or not bildformat.lohnt(os.environ) or not o.gilt('aspect', wunsch) or not o.normal(wunsch) or
-            o.sperre('aspect', bildformat.vorgewaehlt(os.environ), wunsch, lage) or format_gefragt(lage.orte).exists()):
+            format_gefragt(lage.orte).exists()):
         return None
-    z = bildformat.frage(os.environ)
+    geht = [k for k in bildformat.angebot(os.environ, lage.bildformate()) if not o.sperre('aspect', k, wunsch, lage)]
+    if len(geht) < 2:
+        return None
+    z = bildformat.frage(os.environ, geht)
     return dict(id=BILDWAHL, title=bildformat.FRAGE, text=bildformat.SPAETER, points=[], advice=None, wait=0, shapes=z,
                 buttons=[*(knopf(w['id'], 'Use '+w['name'], main=w['id'] == z['chosen']) for w in z['values']), knopf('no', 'Keep '+o.FORMATE[o.NORMAL].name)])
 

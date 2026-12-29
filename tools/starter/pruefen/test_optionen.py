@@ -24,7 +24,7 @@ HIER = Path(__file__).resolve().parent
 sys.path[:0] = [str(HIER), str(HIER.parent), str(HIER.parents[1]/'einrichten')]
 import starter                                              # noqa: E402
 from bausteine import redstone_legen                        # noqa: E402
-from kern import benchmark, bildformat, fenster, kopie, lage as kern_lage, lauf, messlauf, nachher, optionen as o, profile, umgebung as u, umstieg, wache, werkstatt, zaun      # noqa: E402
+from kern import benchmark, bildformat, fenster, kopie, lage as kern_lage, lauf, messlauf, nachher, optionen as o, popups, profile, umgebung as u, umstieg, wache, werkstatt, zaun      # noqa: E402
 from kern.lage import M3, M5, RAM_X, Lage                   # noqa: E402
 from kern.orte import AELTER, ALT_REDSTONE, DURCHGEFALLEN_REDSTONE, OHNE_GROESSE_REDSTONE, Fassung, Orte      # noqa: E402
 from kern.orte import OHNE_REDSTONE as SATZ             # noqa: E402
@@ -638,7 +638,7 @@ class Bildformat(unittest.TestCase):
     """16:9, 16:10 und 21:9: eine Tabelle fuer alle Groessen (optionen.FORMATE). Bei 16:9 ist alles wie vorher, und solange das benutzte Programm es nicht kann, ist nichts davon zu sehen"""
     def mac(self, *worte, kann=True, **mehr):
         lage = mac(*worte, **mehr)
-        lage.merker['ohne_bildformat'] = '' if kann else AELTER
+        lage.merker['bildformate'] = {'16x10', '21x9'} if kann else set()
         return lage
 
     def test_die_tabelle(self):
@@ -715,25 +715,52 @@ class Bildformat(unittest.TestCase):
         self.assertEqual((o.sperre('aspect', '16x10', o.STANDARD, lage), [x['id'] for x in z['options'] if x['id'] == 'aspect'], z['notes']), (AELTER, [], fenster.aufbauen(mac(), o.STANDARD)['notes']))
         self.assertNotIn('Aspect', json.dumps([z['options'], z['notes']]))
         [x] = [x for x in alt['options'] if x['id'] == 'aspect']
-        self.assertEqual((alt['wish']['aspect'], alt['choice']['aspect'], [(w['id'], w['blocked']) for w in x['values']]), ('21x9', '16x9', [('16x9', ''), ('16x10', AELTER), ('21x9', AELTER)]))
+        self.assertEqual((alt['wish']['aspect'], alt['choice']['aspect'], [(w['id'], w['blocked']) for w in x['values']]), ('21x9', '16x9', [('16x9', ''), ('21x9', AELTER)]))
         self.assertIn('Not everything you chose is possible here yet: 21:9. The reason is next to each.', alt['notes'])
         for kann in (False, True):
             with contextlib.redirect_stdout(io.StringIO()) as aus:
                 starter.tabelle(o.STANDARD, self.mac(kann=kann))
             self.assertEqual('Aspect ratio' in aus.getvalue(), kann)
-            with mock.patch.object(starter.Orte, 'lesen', return_value=mock.Mock(hybrid=mock.Mock(ohne_bildformat=lambda: '' if kann else AELTER))), contextlib.redirect_stdout(io.StringIO()) as aus:
+            with mock.patch.object(starter.Orte, 'lesen', return_value=mock.Mock(hybrid=mock.Mock(bildformate=lambda namen: {*namen} if kann else set()))), contextlib.redirect_stdout(io.StringIO()) as aus:
                 with self.assertRaises(SystemExit):
                     starter.main(['start', '--help'])
             self.assertEqual(('--aspect' in aus.getvalue(), '--output' in aus.getvalue()), (kann, True))
+
+    def test_was_das_programm_dafuer_kennen_muss(self):
+        """Beide, Programm und Bruecke, kennen den Schalter und die Worte dazu. Fehlt eines davon, gibt es nichts zu sehen, und die Umgebung ist die von 16:9, gleich was jemand gewaehlt
+        hat. So ist es, solange der Schalter dort noch der einer Probe ist (WINMAC_TRIAL_SHAPE). Nennt das Programm nur eine Form, gibt es nur diese"""
+        hoch, breit_, schalter, probe, worte = b' picture shape 16x10', b' picture shape 21x9', b'x WINMAC_PICTURE_ASPECT', b'x WINMAC_TRIAL_SHAPE', b' picture shape: picture %lux%lu'
         with tempfile.TemporaryDirectory() as d:
             exe, so = Path(d)/'winmac.exe', Path(d)/'bruecke/aarch64-unix/winmac_metal.so'
             so.parent.mkdir(parents=True)
-            f, name = Fassung(dict(exe=str(exe), bruecke=str(so.parents[1]))), b'x WINMAC_PICTURE_ASPECT y'
-            for programm, bruecke, soll in ((b'..', b'..', AELTER), (name, b'..', AELTER), (b'..', name, AELTER), (name, name, '')):
+            f, namen = Fassung(dict(exe=str(exe), bruecke=str(so.parents[1]))), ['16x10', '21x9']
+            for programm, bruecke, soll in ((b'..', b'..', ''), (probe+hoch+breit_, probe+worte, ''), (schalter+hoch+breit_, probe+worte, ''), (probe+hoch+breit_, schalter+worte, ''),
+                                            (schalter, schalter+worte, ''), (schalter+hoch+breit_, schalter, ''), (hoch+breit_, worte, ''), (schalter+hoch, schalter+worte, '16x10'),
+                                            (schalter+breit_, schalter+worte, '21x9'), (schalter+hoch+breit_, schalter+worte, '16x10 21x9')):
                 exe.write_bytes(programm)
                 so.write_bytes(bruecke)
-                self.assertEqual(f.ohne_bildformat(), soll, (programm, bruecke))
-        self.assertEqual(Fassung({}).ohne_bildformat(), AELTER)         # noch nicht eingerichtet: Dann weiss es niemand
+                self.assertEqual(f.bildformate(namen), {*soll.split()}, (programm, bruecke))
+                lage = self.mac()
+                lage.orte.hybrid = f
+                with mock.patch.object(Lage, 'bildformate', lambda self: f.bildformate(namen)), mock.patch.dict(os.environ, {bildformat.SCHIRME: BREITE, popups.KNOEPFE: 'amd share use aspect'}):
+                    z = fenster.aufbauen(lage, o.STANDARD)
+                    self.assertEqual([[w['id'] for w in x['values']] for x in z['options'] if x['id'] == 'aspect'], [[k for k in o.FORMATE if k == '16x9' or k in soll]] if soll else [])
+                    self.assertEqual(popups.bildwahl(lage, o.STANDARD) is not None, bool(soll))
+                    for k in namen:
+                        wahl = o.angepasst(dict(o.STANDARD, aspect=k), lage)[0]
+                        self.assertEqual((wahl['aspect'], 'WINMAC_PICTURE_ASPECT' in u.bauen(wahl, lage)[0]), (k, True) if k in soll else ('16x9', False))
+                    with contextlib.redirect_stdout(io.StringIO()) as aus:
+                        starter.tabelle(o.STANDARD, lage)
+                    self.assertEqual(('Aspect ratio' in aus.getvalue(), AELTER in aus.getvalue()), (bool(soll), False))
+        self.assertEqual(Fassung({}).bildformate(namen), set())         # noch nicht eingerichtet: Dann weiss es niemand
+
+    def test_so_ist_es_heute(self):
+        """Der Schalter heisst in den Quellen von Programm und Bruecke noch wie in der Probe: Aus ihnen gebaut, sieht niemand etwas. Bekommt er seinen Namen, dann in beiden zugleich, und
+        dann sind auch die Worte da, nach denen der Starter fragt"""
+        quellen = [(HIER.parents[2]/n).read_text(encoding='utf-8') for n in ('crates/winmac-loader/src/shape.rs', 'tools/macos/metal-bridge.sh')]
+        namen = [re.search(r'SWITCH: &str = "(\w+)"', quellen[0])[1], re.search(r'static int shape_asked.*?getenv\("(\w+)"\)', quellen[1], re.S)[1]]
+        self.assertIn(namen, ([n]*2 for n in ('WINMAC_TRIAL_SHAPE', 'WINMAC_PICTURE_ASPECT')))
+        self.assertTrue(all('"picture shape %s"' % k in quellen[0] for k in ('16x10', '21x9')) and 'picture shape: picture' in quellen[1])
 
     def test_schalter(self):
         """Bei 16:9 ist die Umgebung Zeichen fuer Zeichen die von vorher. Sonst kommt genau ein Schalter dazu, und die Groessen sind die des Formats, mit beiden Konsolen. Alles geht durch

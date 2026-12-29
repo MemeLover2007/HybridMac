@@ -12,6 +12,10 @@
 //!   good, are freed once the GPU has nothing left to run ([`before_submit`]);
 //! - staging memory the GPU may never have filled is not copied into the
 //!   title's (`Owed::lost`);
+//! - what only that submission would have brought to the card, levels of
+//!   streamed textures and entries of descriptor heaps, is brought again
+//!   ahead of the next one ([`super::once`]), and a texture of the title's
+//!   memory it was to upload is uploaded anew; the log says how much;
 //! - a copy of four or eight bytes, by which a title can tell that its work is
 //!   done, is made by the CPU where it only moves a count on ([`Small`]);
 //! - a wait for the GPU before memory is given back is not cut short from then
@@ -90,15 +94,16 @@ fn free_locks() -> usize {
 /// Before the submit thread hands the bridge the next work: after an error
 /// it lets the GPU finish all of submissions up to `last` and frees the
 /// locks. Nothing else submits, so none is held or taken while it does.
-pub(super) fn before_submit(m: &Metal, last: u64) {
+/// Whether there was an error, and the GPU has finished them all.
+pub(super) fn before_submit(m: &Metal, last: u64) -> bool {
     static SEEN: AtomicU64 = AtomicU64::new(0);
     static LOOK: AtomicU32 = AtomicU32::new(0);
     if !on() {
-        return;
+        return false;
     }
     let errors = m.errors();
     if errors == SEEN.load(Ordering::Relaxed) {
-        return;
+        return false;
     }
     let began = Instant::now();
     let look = LOOK.load(Ordering::Relaxed);
@@ -111,12 +116,13 @@ pub(super) fn before_submit(m: &Metal, last: u64) {
         if look == 0 {
             tracing::warn!(errors, last, done = m.completed(), waited_ms, "WINMAC_M4_ERHOLUNG: the GPU does not run dry; the locks wait");
         }
-        return;
+        return false;
     }
     LOOK.store(0, Ordering::Relaxed);
     SEEN.store(errors, Ordering::Relaxed);
     let held = free_locks();
     tracing::warn!(errors, held, waited_ms, "WINMAC_M4_ERHOLUNG: the GPU ran dry after an error: every lock of a 64-bit image atomic is free");
+    true
 }
 
 /// A copy of four or eight bytes in the title's memory that the GPU makes.

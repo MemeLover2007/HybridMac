@@ -1415,10 +1415,19 @@ fn detile_workers() -> usize {
 fn detile_bucket(part: &[&DirtyWork]) -> (Vec<UploadCmd>, Option<Staging>) {
     let mut cmds = Vec::new();
     let mut batch = StagingBatch::default();
+    let mut fed = Vec::new();
     for dw in part {
+        let before = cmds.len();
         dw.tex.detile_dirty(dw, &mut cmds, &mut batch);
+        if cmds.len() > before {
+            fed.push(&dw.tex);
+        }
     }
-    (cmds, batch.finish())
+    let mut staging = batch.finish();
+    if let Some(s) = &mut staging {
+        s.feeds(fed);
+    }
+    (cmds, staging)
 }
 
 /// Records into `stream` the uploads viewed textures need in frame `frame`:
@@ -1504,15 +1513,11 @@ pub(crate) fn refresh_untried(frame: u64, stream: &mut Stream) -> Vec<Staging> {
         }
         stagings
     } else {
-        let mut cmds = Vec::new();
-        let mut batch = StagingBatch::default();
-        for dw in &work {
-            dw.tex.detile_dirty(dw, &mut cmds, &mut batch);
-        }
+        let (cmds, staging) = detile_bucket(&work.iter().collect::<Vec<_>>());
         for c in cmds {
             stream.upload(c.buf, c.offset, c.row, c.image, c.tex, c.mip, c.slice, c.origin, c.size);
         }
-        batch.finish().into_iter().collect()
+        staging.into_iter().collect()
     }
 }
 
@@ -1745,15 +1750,11 @@ pub(crate) fn refresh_viewed(frame: u64, stream: &mut Stream) -> Vec<Staging> {
         }
         stagings
     } else {
-        let mut cmds = Vec::new();
-        let mut batch = StagingBatch::default();
-        for dw in &work {
-            dw.tex.detile_dirty(dw, &mut cmds, &mut batch);
-        }
+        let (cmds, staging) = detile_bucket(&work.iter().collect::<Vec<_>>());
         for c in cmds {
             stream.upload(c.buf, c.offset, c.row, c.image, c.tex, c.mip, c.slice, c.origin, c.size);
         }
-        batch.finish().into_iter().collect()
+        staging.into_iter().collect()
     };
     clock.step(2);
     stagings
@@ -3454,7 +3455,7 @@ impl StagingBatch {
                 self.done.push(chunk);
             }
         }
-        (!self.done.is_empty()).then_some(Staging { _chunks: self.done, _late: None })
+        (!self.done.is_empty()).then(|| Staging::of(self.done))
     }
 }
 
@@ -3465,6 +3466,10 @@ pub(crate) struct Staging {
     _chunks: Vec<StagingChunk>,
     /// Late entries the GPU writes from it (`WINMAC_METAL_LATE_ENTRIES`).
     _late: Option<crate::descriptor::metal::Published>,
+    /// `WINMAC_M4_ERHOLUNG`: the commands that read it and that nobody else will bring again ([`super::once`]), in order.
+    once: Vec<super::once::Once>,
+    /// `WINMAC_M4_ERHOLUNG`: the title's textures uploaded from it.
+    fed: Vec<std::sync::Weak<MetalTexture>>,
 }
 
 // SAFETY: plain memory of ours and retained Metal buffers.
@@ -3483,13 +3488,51 @@ pub(crate) fn stage(bytes: usize) -> Option<(Handle, *mut u8, Staging)> {
     let chunk = StagingChunk::sized(sized)?;
     let raw = chunk.raw();
     let (handle, at) = (raw.handle, raw.at);
-    Some((handle, at, Staging { _chunks: vec![chunk], _late: None }))
+    Some((handle, at, Staging::of(vec![chunk])))
 }
 
 impl Staging {
+    fn of(chunks: Vec<StagingChunk>) -> Self {
+        Self { _chunks: chunks, _late: None, once: Vec::new(), fed: Vec::new() }
+    }
+
+    /// No memory, only commands to bring again should they be lost; none without `WINMAC_M4_ERHOLUNG`.
+    pub(crate) fn none(once: super::once::Once) -> Option<Self> {
+        super::recovery::on().then(|| Self { once: vec![once], ..Self::of(Vec::new()) })
+    }
+
     /// Keeps `late` until the GPU ran what reads this memory.
     pub(crate) fn keep(&mut self, late: crate::descriptor::metal::Published) {
         self._late = Some(late);
+    }
+
+    /// Keeps `once` until then as well, to be brought again should it be lost.
+    pub(crate) fn once(&mut self, once: super::once::Once) {
+        if super::recovery::on() {
+            self.once.push(once);
+        }
+    }
+
+    /// Notes the title's textures `fed` as uploaded from it.
+    pub(crate) fn feeds<'a>(&mut self, fed: impl IntoIterator<Item = &'a Arc<MetalTexture>>) {
+        if super::recovery::on() {
+            self.fed.extend(fed.into_iter().map(Arc::downgrade));
+        }
+    }
+
+    /// The commands kept in it.
+    pub(crate) fn kept(&self) -> &[super::once::Once] {
+        &self.once
+    }
+
+    /// Whether it is staging memory at all, not only commands.
+    pub(crate) fn is_memory(&self) -> bool {
+        !self._chunks.is_empty()
+    }
+
+    /// The GPU may never have copied from it: the title's textures it was for are uploaded anew. How many.
+    pub(crate) fn feed_anew(&self) -> usize {
+        self.fed.iter().filter_map(std::sync::Weak::upgrade).filter(MetalTexture::upload_anew).count()
     }
 }
 
@@ -4265,6 +4308,26 @@ impl MetalTexture {
         self.tried.store(true, Ordering::Relaxed);
     }
 
+    /// Whether lists of the title's wrote it.
+    pub(crate) fn is_gpu_written(&self) -> bool {
+        self.gpu_written.load(Ordering::Relaxed)
+    }
+
+    /// An upload of it was lost (`WINMAC_M4_ERHOLUNG`): all its levels that were uploaded are uploaded again before the next submission,
+    /// as levels are that a view newly shows. Until now it counted as holding what its memory does, so that only a write there would have
+    /// brought them. False for one the GPU writes.
+    pub(crate) fn upload_anew(self: &Arc<Self>) -> bool {
+        if self.target || self.card || self.is_gpu_written() {
+            return false;
+        }
+        self.state.lock().unwrap_or_else(|e| e.into_inner()).hashes.fill(0);
+        self.needs_mip_upload.store(true, Ordering::Release);
+        self.checked.store(u64::MAX, Ordering::Relaxed);
+        UNTRIED.lock().unwrap_or_else(|e| e.into_inner()).push(self.clone());
+        HAS_UNTRIED.store(true, Ordering::Release);
+        true
+    }
+
     /// Records into `stream` the upload of what the title wrote into the
     /// memory, if it was never uploaded or changed since (looked at once in
     /// frame `frame`); the staging memory to keep until the GPU has run the
@@ -4284,7 +4347,7 @@ impl MetalTexture {
     /// Like [`refresh`], without the once-per-frame `checked` short-circuit,
     /// for copy sources (`CopyTextureRegion`) whose memory may have been
     /// written again later in the same frame.
-    pub(crate) fn refresh_now(&self, frame: u64, stream: &mut Stream) -> Option<Staging> {
+    pub(crate) fn refresh_now(self: &Arc<Self>, frame: u64, stream: &mut Stream) -> Option<Staging> {
         let prev = self.min_viewed_mip.swap(0, Ordering::AcqRel);
         if prev != 0 {
             self.needs_mip_upload.store(true, Ordering::Release);
@@ -4296,7 +4359,11 @@ impl MetalTexture {
         for c in cmds {
             stream.upload(c.buf, c.offset, c.row, c.image, c.tex, c.mip, c.slice, c.origin, c.size);
         }
-        batch.finish()
+        let mut staging = batch.finish();
+        if let Some(s) = &mut staging {
+            s.feeds([self]);
+        }
+        staging
     }
 
     fn take_dirty(self: &Arc<Self>, frame: u64) -> Option<DirtyWork> {
@@ -5245,6 +5312,47 @@ mod tests {
             // SAFETY: ours, no longer used.
             unsafe { VirtualFree(mem.cast(), 0, MEM_RELEASE) };
         }
+    }
+
+    /// `WINMAC_M4_ERHOLUNG`: an upload the GPU lost counts as made, so that nobody would make it again before the title writes there.
+    #[test]
+    fn a_texture_whose_upload_was_lost_is_uploaded_whole_again() {
+        let queued = |t: &Arc<MetalTexture>| UNTRIED.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|q| Arc::ptr_eq(q, t));
+        for (target, card, written) in [(true, false, false), (false, true, false), (false, false, true)] {
+            let mut t = bare();
+            (t.target, t.card, t.gpu_written) = (target, card, AtomicBool::new(written));
+            let t = Arc::new(t);
+            assert!(!t.upload_anew() && !queued(&t), "what the GPU writes, and what has no title memory, is left alone");
+        }
+        let name = "a_texture_whose_upload_was_lost_is_uploaded_whole_again";
+        if super::super::metal().is_none() {
+            println!("SKIPPED the rest of {name}: no Metal bridge (WINMAC_METAL_DLL, WINEDLLPATH)");
+            return;
+        }
+        const RGBA8_UNORM: u32 = 28;
+        let res = crate::resource::test_texture(64, 64, RGBA8_UNORM, 1);
+        let (_, mut desc) = crate::resource::texture_memory(res).expect("test texture desc");
+        desc.mip_levels = 3;
+        let pool = crate::watch::tests::pool(1);
+        // SAFETY: the pool's 64 KiB, which hold the three levels.
+        unsafe { std::slice::from_raw_parts_mut(pool as *mut u8, 1 << 16) }.fill(0x5a);
+        let t = Arc::new(make(pool, &desc, 0, None).expect("Metal texture"));
+        let levels = |frame: u64| -> Vec<u32> {
+            let mut cmds = Vec::new();
+            let mut batch = StagingBatch::default();
+            if let Some(dw) = t.take_dirty(frame) {
+                t.detile_dirty(&dw, &mut cmds, &mut batch);
+            }
+            cmds.iter().map(|c| c.mip).collect()
+        };
+        assert_eq!(levels(1), [0, 1, 2], "the first look uploads all");
+        assert!(levels(2).is_empty(), "(lost or not, it counts as uploaded)");
+        assert!(t.upload_anew() && queued(&t));
+        assert_eq!(levels(2), [0, 1, 2], "all of it again, and in the same frame");
+        assert!(levels(3).is_empty());
+        UNTRIED.lock().unwrap_or_else(|e| e.into_inner()).retain(|q| !Arc::ptr_eq(q, &t));
+        drop(t);
+        crate::watch::tests::free(pool);
     }
 
     /// `WINMAC_FINAL_RANGES`: a texture whose bytes lie in a

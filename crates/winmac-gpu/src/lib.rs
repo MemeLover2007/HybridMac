@@ -170,6 +170,8 @@ pub(crate) mod metal;
 #[cfg(not(windows))]
 mod metal {
     pub(crate) mod mipcard;
+    #[cfg(test)]
+    mod once;
 }
 // Streamed mip levels on the card only, under handles (`WINMAC_MIPS_ON_CARD`).
 pub mod mips;

@@ -41,6 +41,8 @@ struct Owed {
     staging: Vec<super::texture::Staging>,
     /// The GPU ended it in an error (`WINMAC_M4_ERHOLUNG`): what it was to write may be missing.
     lost: bool,
+    /// How often what it brings to the card was brought already, and lost (`super::once`).
+    tries: u32,
     /// For the log then: how often its words were widened (`given::widened_here`), and what they asked for.
     widened: [u32; 2],
     wanted: Option<super::given::Wanted>,
@@ -1174,14 +1176,117 @@ fn complete_in(_turn: std::sync::MutexGuard<'static, ()>) -> bool {
     true
 }
 
-fn pay(owed: Owed) {
+/// What submissions that have ended brought to the card and has to be brought again, as one of them was lost
+/// ([`super::once`]), and whether there is any: looked at before every submission.
+static ONCE: Mutex<super::once::Kept<Vec<super::texture::Staging>>> = Mutex::new(super::once::Kept::new());
+static ONCE_WAITS: AtomicBool = AtomicBool::new(false);
+/// The title's textures that are uploaded anew as an upload of them was lost, since the log said so.
+static FED_ANEW: AtomicU64 = AtomicU64::new(0);
+
+/// Submission `owed` has ended: what only it brings to the card is kept if it has to be brought again; the staging memory that is
+/// not needed any more comes back. Told of all submissions in their order.
+fn once_ended(owed: &mut Owed) -> Vec<super::texture::Staging> {
+    let staging = std::mem::take(&mut owed.staging);
+    if owed.lost {
+        let lists: usize = owed.segments.iter().map(|s| s.feed_anew()).sum();
+        let anew = lists + staging.iter().map(super::texture::Staging::feed_anew).sum::<usize>();
+        FED_ANEW.fetch_add(anew as u64, Ordering::Relaxed);
+    }
+    let (once, mut gone): (Vec<_>, Vec<_>) = staging.into_iter().partition(|s| !s.kept().is_empty());
+    if !once.is_empty() {
+        let mut kept = ONCE.lock().unwrap_or_else(|e| e.into_inner());
+        gone.extend(kept.ended(owed.lost, owed.tries, once).into_iter().flatten());
+        ONCE_WAITS.store(kept.waits(), Ordering::Release);
+    }
+    gone
+}
+
+/// Whether everything the submissions so far owed has been paid; waits for it for up to `patience`. For the submit thread, which
+/// alone adds to it. It does not pay itself: the thread that does goes on with held work right after.
+fn all_paid(patience: Duration) -> bool {
+    let began = std::time::Instant::now();
+    loop {
+        // (What one thread is paying has left `owed` already.)
+        if PAYING.try_lock().is_ok_and(|_turn| COMPLETION.lock().unwrap_or_else(|e| e.into_inner()).owed.is_empty()) {
+            return true;
+        }
+        if began.elapsed() >= patience {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
+
+/// Before the submit thread hands the bridge the next work: after an error, what `super::recovery::before_submit` does. Then what
+/// lost submissions alone would have brought to the card is brought again, ahead of all that reads it ([`super::once`]).
+fn before_submit(m: &super::Metal) {
+    let last = LAST_COMMITTED_SERIAL.load(Ordering::Relaxed);
+    let ran_dry = super::recovery::before_submit(m, last);
+    if !ran_dry {
+        if !ONCE_WAITS.load(Ordering::Acquire) {
+            return;
+        }
+        // Paid too late for the submission before this.
+        m.wait(last, Duration::from_millis(100));
+    }
+    // What an ended submission brought is known once it has been paid.
+    if !all_paid(Duration::from_millis(if ran_dry { 200 } else { 20 })) {
+        return;
+    }
+    let (kept, given_up) = {
+        let mut kept = ONCE.lock().unwrap_or_else(|e| e.into_inner());
+        ONCE_WAITS.store(false, Ordering::Release);
+        (kept.take(), kept.given_up())
+    };
+    let anew = FED_ANEW.swap(0, Ordering::Relaxed);
+    let (submissions, tries) = kept.as_ref().map_or((0, 0), |(jobs, tries)| (jobs.len(), *tries));
+    let (mut stream, mut staging, mut count) = (super::Stream::default(), Vec::new(), [0; 3]);
+    for job in kept.into_iter().flat_map(|(jobs, _)| jobs) {
+        // Each was a submission of its own.
+        if !staging.is_empty() {
+            stream.barrier_own();
+        }
+        for once in job.iter().flat_map(super::texture::Staging::kept) {
+            once.record(&mut stream, true);
+            let n = once.count();
+            count = std::array::from_fn(|i| count[i] + n[i]);
+        }
+        staging.extend(job);
+    }
+    if count == [0; 3] && anew == 0 {
+        return;
+    }
+    let serial = (count != [0; 3]).then(|| m.submit_words(stream.sealed(), 0).ok()).flatten();
+    tracing::warn!(
+        serial,
+        submissions,
+        tries,
+        levels = count[0],
+        levels_taken_over = count[1],
+        heap_entries = count[2],
+        textures_uploaded_anew = anew,
+        given_up,
+        "WINMAC_M4_ERHOLUNG: what lost submissions alone would have brought to the card is brought again, ahead of the next one"
+    );
+    if let Some(serial) = serial {
+        let mut c = COMPLETION.lock().unwrap_or_else(|e| e.into_inner());
+        LAST_COMMITTED_SERIAL.fetch_max(serial, Ordering::Relaxed);
+        c.last = c.last.max(serial);
+        owe(&mut c.owed, serial, Owed { staging, tries, ..Default::default() });
+        OWING.notify_one();
+    }
+}
+
+fn pay(mut owed: Owed) {
     let mut texbacks = Vec::new();
     if owed.lost {
         if let Some(wanted) = &owed.wanted {
             super::recovery::tell_wanted(owed.serial, wanted);
         }
-        super::recovery::tell(owed.serial, &owed.writes, &owed.signals, &owed.segments, owed.staging.len());
+        let uploads = owed.staging.iter().filter(|s| s.is_memory()).count();
+        super::recovery::tell(owed.serial, &owed.writes, &owed.signals, &owed.segments, uploads);
     }
+    let _staging = once_ended(&mut owed);
     for seg in &owed.segments {
         seg.finish_downloads(owed.lost);
         if !owed.lost {
@@ -2195,7 +2300,7 @@ fn workers() {
                                 pump(&mut s);
                             }
                         } else {
-                            super::recovery::before_submit(m, LAST_COMMITTED_SERIAL.load(Ordering::Relaxed));
+                            before_submit(m);
                             let began = submit_trace::start();
                             super::given::start(&mut words);
                             let res = m.submit_words(&words, stood(joined));
@@ -2241,7 +2346,7 @@ fn workers() {
                         }
                     }
                     SubmitJob::Uploads { seq, mut stream, staging } => {
-                        super::recovery::before_submit(m, LAST_COMMITTED_SERIAL.load(Ordering::Relaxed));
+                        before_submit(m);
                         let began = submit_trace::start();
                         let res = m.submit_words(stream.sealed(), stood(joined));
                         if began != 0 {

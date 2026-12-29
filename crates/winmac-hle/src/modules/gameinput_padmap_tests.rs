@@ -157,7 +157,8 @@ fn as_it_comes_every_button_is_the_one_in_its_place() {
     for kind in Kind::ALL {
         for (button, input) in presses(&settings.maps[kind as usize][0], kind) {
             let at = BUTTONS.iter().position(|b| b.1 == button).unwrap();
-            assert_eq!(input, Some(Input::ALL[at]), "{button}");
+            let own = if button == "view" && kind.has(Input::Touchpad) { Input::Touchpad } else { Input::ALL[at] };
+            assert_eq!(input, Some(own), "{kind:?} {button}");
         }
     }
     let words = Input::ALL.map(Input::word);
@@ -612,6 +613,37 @@ fn hints_name_the_button_that_presses_it_now() {
     let mut one = One::new(Kind::Xbox, "xbox.both.Create=");
     one.press(0);
     assert_eq!(hint(&one.hints(), "view"), None);
+}
+
+/// For View a PlayStation's controller shows the touchpad, as long as that is View where the player is.
+#[test]
+fn view_is_the_touchpad_until_it_does_something_else() {
+    for (kind, touchpad) in [(Kind::DualSense, true), (Kind::DualShock4, true), (Kind::Xbox, false), (Kind::Nintendo, false), (Kind::Other, false)] {
+        let word = kind.word();
+        let first = if touchpad { Some("Touchpad") } else { Some("Create") };
+        let small = if touchpad { Some("Touchpad") } else { None };
+        for (text, foot, car, menu) in [
+            (String::new(), first, first, first),
+            (format!("{word}.both.Touchpad=RS"), Some("Create"), Some("Create"), Some("Create")),
+            (format!("{word}.both.Touchpad="), Some("Create"), Some("Create"), Some("Create")),
+            (format!("{word}.car.Touchpad=X"), first, Some("Create"), first),
+            (format!("{word}.both.Create=X"), small, small, small),
+            (format!("{word}.both.Create=\n{word}.foot.Touchpad="), None, small, small),
+            // Another button that does it comes after both.
+            (format!("{word}.both.South=View"), first, first, first),
+            (format!("{word}.both.South=View\n{word}.both.Create=\n{word}.both.Touchpad="), Some("South"), Some("South"), Some("South")),
+        ] {
+            let mut one = One::new(kind, &text);
+            for (at, seen) in [(At::Foot, foot), (At::Car, car), (At::Menu, menu)] {
+                one.at = at;
+                one.press(0);
+                let hints = one.hints();
+                assert_eq!(hint(&hints, "view"), seen, "{kind:?} {at:?} {text}");
+                // Nothing else is ever the touchpad's by itself.
+                assert_ne!(hint(&hints, "menu"), Some("Touchpad"), "{kind:?} {at:?} {text}");
+            }
+        }
+    }
 }
 
 /// Whoever goes from the controller to the keyboard and back; what is held, trembles or was bumped is nobody.

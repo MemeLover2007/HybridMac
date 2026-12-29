@@ -553,11 +553,13 @@ impl Default for PadPrompts {
     }
 }
 
-/// Of several buttons that do the same the one that does it as it comes, and else the first.
+/// Of several buttons that do the same the one that does it as it comes, and else the first. For View that is the touchpad
+/// where there is one: it is the picture the title's hints have always had for it.
 fn presses(map: &Map, kind: Kind) -> [(&'static str, Option<Input>); 16] {
     std::array::from_fn(|button| {
         let does = |i: &Input| usize::from(map[*i as usize]) == button && kind.has(*i);
-        let own = Some(Input::ALL[button]).filter(does);
+        let touchpad = Some(Input::Touchpad).filter(|i| BUTTONS[button].2 == VIEW && does(i));
+        let own = touchpad.or(Some(Input::ALL[button]).filter(does));
         (BUTTONS[button].1, own.or_else(|| Input::ALL.into_iter().find(does)))
     })
 }

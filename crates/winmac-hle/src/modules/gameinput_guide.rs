@@ -109,6 +109,21 @@ mod tests {
         assert_eq!(g.change(true, false, false, false), Some(0));
     }
 
+    /// The bridge gets words for the keys only for a player's own, once for each layout, and none again when they are gone.
+    #[test]
+    fn the_bridge_gets_a_players_own_keys_and_nobody_elses() {
+        let mut g = Guide { pc: true, ..Guide::default() };
+        let (none, own) = (Arc::default(), Arc::new(Bindings::parse("foot.jump=X").0));
+        let mut keys = |driving, menu, bindings| {
+            g.change(false, menu, false, driving);
+            g.keys(bindings, |car| format!("{car}"))
+        };
+        assert_eq!([keys(false, false, &none), keys(true, false, &none), keys(false, false, &none)], [None, None, None]);
+        assert_eq!([keys(false, false, &own), keys(false, false, &own)], [Some(Some("false".into())), None]);
+        assert_eq!([keys(true, false, &own), keys(true, true, &own), keys(false, true, &own)], [Some(Some("true".into())), None, None]);
+        assert_eq!([keys(false, false, &own), keys(false, false, &none), keys(true, false, &none)], [Some(Some("false".into())), Some(None), None]);
+    }
+
     #[test]
     fn f9_is_edge_triggered_and_ignores_scripts_and_the_menu() {
         let mut g = Guide { pc: true, ..Guide::default() };

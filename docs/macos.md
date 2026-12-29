@@ -115,6 +115,18 @@ draws it. Both need the section `[prompts]` of the title notes. The look, the co
 of the Mac's keyboard are taken when the game loads that movie and stay for the run. A key is only drawn if it presses its button on foot and with the driving
 keys: with `classic` X and the left stick click have none.
 
+**Keys of one's own** (`WINMAC_KEY_BINDINGS`, [tuning.md](tuning.md)). Every action of this layout can be put on other keys and mouse buttons, on foot and at the
+wheel apart. The table above stays as it is: `gameinput_bindings.rs` turns what is held down into the keys that the table has for the same action, and only then
+the table is asked. So Classic, the driving keys that go on by themselves and G go on working, and without such keys nothing is turned into anything. The keys
+are named by their places on a US keyboard: `A` to `Z`, `0` to `9`, `Minus Equal BracketLeft BracketRight Backslash Semicolon Quote Backquote Comma Period Slash
+IntlBackslash`, `Space Enter Tab Backspace Escape CapsLock`, `LeftShift RightShift LeftControl RightControl LeftAlt RightAlt` (the two Alt keys are a Mac's Command
+keys), `ArrowUp ArrowDown ArrowLeft ArrowRight`, `Insert Delete Home End PageUp PageDown`, `F1` to `F6`, `F11` to `F19`, `Num0` to `Num9`, `NumAdd NumSubtract
+NumMultiply NumDivide NumDecimal`, and for the mouse `MouseLeft MouseRight MouseMiddle Mouse4 Mouse5 WheelUp WheelDown`. The number pad's Enter is Enter, and a
+Mac's Option keys never get here. Backquote and IntlBackslash are the keys beside the 1 and beside the left Shift; which is which goes by the scan code.
+F7 to F10 are the layer's own. Escape, Enter and Backspace always remain pause, confirm and back. The file may give a key to two actions, then it does both.
+What is held while the keys change goes up at once and is nothing until it has been let go. On the title's map the mouse stays what it is, and scripted keys
+keep the old table.
+
 ### Legacy layout (`WINMAC_KEYMAP=legacy`, or no `WINMAC_KEYMAP`)
 
 Scripted key presses (`WINMAC_KEYS`) always use this table.

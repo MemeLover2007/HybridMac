@@ -734,6 +734,16 @@ mod tests {
         assert_eq!((foot.does("X").buttons, foot.does("MouseRight").buttons), (X, A));
     }
 
+    /// A key takes the place of a key and a mouse button that of one. It matters where the two are not the same: only the key
+    /// gets to the title's map, and only the button is nothing while the player may be out of the car already.
+    #[test]
+    fn a_key_stands_for_a_key_and_a_button_for_a_button() {
+        let bindings = own("foot.shoot=B,Mouse4\ncar.shoot=B,Mouse4\nfoot.jump=Mouse5");
+        let is = |car, place| bindings.is(car, place).collect::<Vec<_>>();
+        assert_eq!([is(false, b'B'), is(false, MOUSE_4), is(false, MOUSE_5)], [[b'O'], [MOUSE_LEFT], [SPACE]]);
+        assert_eq!([is(true, b'B'), is(true, MOUSE_4)], [[b'Q'], [MOUSE_LEFT]]);
+    }
+
     #[test]
     fn keys_that_change_places_do_so() {
         let mut two = Desk::new("foot.jump=C\nfoot.crouch=Space");
@@ -778,7 +788,8 @@ mod tests {
         let mut desk = Desk::new("both.driving=1\ncar.gas=B\ncar.out=X\nfoot.use=N\nfoot.jump=X");
         desk.does("G");
         assert!(!desk.drives());
-        desk.does("1");
+        // At once, in the very poll that switches them.
+        assert_eq!(desk.holds(&[key(b'1'), key(b'B')], PadState::default(), 0).right_trigger, 1.0);
         assert!(desk.drives());
         assert_eq!((desk.does("B").right_trigger, desk.does("W").right_trigger), (1.0, 0.0));
         desk.does("F");
@@ -889,7 +900,9 @@ mod tests {
         assert!(file.news().is_none());
         write(b"foot.jump=X\n\n");
         assert!(file.news().is_none(), "another file that says the same");
-        for broken in [&b"\xff\xfe\x00foot"[..], &[b'#'; (64 << 10) + 1]] {
+        let mut too_long = b"foot.jump=N\n".to_vec();
+        too_long.resize((64 << 10) + 1, b'\n');
+        for broken in [&b"foot.jump=N\n\xff"[..], &too_long] {
             write(b"foot.jump=B\n");
             assert!(file.news().unwrap().own());
             write(broken);

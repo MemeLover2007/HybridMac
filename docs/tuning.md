@@ -69,7 +69,7 @@ so, and the log says why, in a line starting `winmac_metal: frame generation by 
 | Mouse look speed | 0.5x to 3x | Camera speed for the mouse and trackpad |
 | Control scheme in the game | classic | Set it when the title's own control scheme is "Classic", so that the keys keep their actions. `default` is for the title's "Default" |
 
-Below them the page lists the keys for a pad's buttons, because the title's own hints only show the buttons.
+Below them the page lists the keys for a pad's buttons, because the title's own hints only show the buttons. Keys of one's own (`WINMAC_KEY_BINDINGS`) stand there as they are now.
 
 ---
 
@@ -224,6 +224,7 @@ On a drive through the city without generated pictures it was 97 ms without and 
 | Variable | Default | Effect |
 |---|---|---|
 | `WINMAC_KEYMAP` | `pc` | `legacy` brings back the older keyboard table |
+| `WINMAC_KEY_BINDINGS` | | The path of a text file with keys of one's own for the PC layout, a line for each action that is not as it comes: `foot.jump=Mouse4,Space`, with nothing behind the `=` for no key. The actions are `ACTIONS` in `crates/winmac-hle/src/modules/gameinput_bindings.rs`, the names of the keys are those of the places on a US keyboard ([macos.md](macos.md)). HybridMac's window writes the file. It may change while the game runs and is looked at once a second; without it, or with an empty one, the keys are as they come. A file over 64 KB or one that is no text counts as none, and what in it has no meaning is left out, with a line in the log |
 | `WINMAC_SEAT` | on | The driving keys go on and off by themselves at the wheel (macos.md). It needs `[seat]` in a title profile (Setup's title notes have it). `0`: only G switches them |
 | `WINMAC_PROMPTS` | | `playstation` or `keyboard`: the game's own hints show those instead of its Xbox buttons. It needs `[prompts]` in a title profile (Setup's title notes have it). With keys, each button has one of the PC layout that presses it on foot and with the driving keys, with the letter of this Mac's keyboard; a button without such a key keeps the game's symbol. The starter sets it (**Button symbols**) |
 | `WINMAC_PROMPTS_DUMP` | | A folder: the interface's movies the game loads are written there, with a list and the new copy of the symbols. For a diagnosis only; they are the game's and stay on this Mac |

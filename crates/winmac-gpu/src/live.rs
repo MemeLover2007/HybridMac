@@ -237,6 +237,13 @@ mod tests {
         assert_eq!((state(Live::FrameGeneration), redstone_cannot()), (Some((2, true)), false));
         assert_eq!(state(Live::PresentFilter), Some((1, false)));
         assert_eq!(state(Live::FrameCounter), None);
+        // The guide's words wait for the bridge once, and nothing else is asked for with them.
+        assert_eq!(take_guide_keys(), None);
+        guide_keys(Some("X".to_owned()));
+        assert!(pending() && take().is_empty() && !pending());
+        assert_eq!([take_guide_keys(), take_guide_keys()], [Some("X".to_owned()), None]);
+        guide_keys(None);
+        assert_eq!((take().len(), take_guide_keys()), (0, Some(String::new())));
         // The question at the start gives way to what the settings asked for.
         ask(Live::FrameGeneration, Some(2));
         ask_environment(Live::FrameGeneration);

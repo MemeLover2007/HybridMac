@@ -391,6 +391,10 @@ mod tests {
             "In a car press T: right mouse button is gas, arrow down brakes, X is the handbrake",
             "Without T left mouse button or O is gas, I brakes"
         ]);
+        let run = |text| with(text, false, true, US, |own| own.of_buttons(false, String::new())).into_iter().find(|k| k.0 == "LS").unwrap().1;
+        assert_eq!([run("foot.jump=X"), run("foot.run=LeftShift"), run("foot.run=B,RightShift")], ["Shift", "Left Shift", "B, right Shift"]);
+        // With the mouse only: what shoots from a car is on the shoulder button, and the left mouse button is.
+        assert_eq!(with("car.shoot=Mouse5", false, true, US, |own| own.for_guide(true)), "Space\tC\tR\tF\tTab\tM5\tS\tW");
         // The notices only have the letters of English.
         assert_eq!(with("car.gas=Semicolon", false, true, GERMAN, |own| own.getting_in())[0], "In a car press G: US ; is gas, S brakes, Space is the handbrake");
         // Without a key for the driving keys nobody is told to press one.
@@ -404,6 +408,8 @@ mod tests {
         for (text, word, name) in [
             ("foot.jump=X\ncar.handbrake=X", "a", Some("X")),
             ("foot.jump=X\ncar.handbrake=N", "a", Some("Return")),
+            // A key of the keyboard before one of the mouse, whichever comes first.
+            ("foot.jump=Mouse4,X\ncar.handbrake=Mouse4,X", "a", Some("X")),
             ("foot.use=1\ncar.out=1", "y", Some("1")),
             ("foot.use=1", "y", None),
             ("foot.aim=I\ncar.brake=I\nboth.camup=", "lt", Some("I")),

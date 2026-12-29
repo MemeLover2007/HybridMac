@@ -527,6 +527,63 @@ static void after_error(void)
     assert(!mk_now(t) && !mk_now(t + 1) && !said[0]);
 }
 
+// ---- the programs of a pass the GPU stood in get passes of their own ----
+static int stood(int marks_there, double end)       // m4_marken_stand() for an order that ended at `end` (s). How many programs are apart now
+{
+    said[0] = 0;
+    m4_marken_stand(pass, PASSES, ts, marks_there, end);
+    return atomic_load(&mk_programs);
+}
+static void apart(void)
+{
+    const char *const profile = getenv("WINMAC_M4_PASS_PROFILE"), *const minutes = getenv("WINMAC_M4_MARKS_AFTER_ERROR");
+    const int hears = profile ? atoi(profile) == 1 && getenv("WINMAC_M4_PROF_LOG") : !(minutes && !atoi(minutes)), usual = profile ? atoi(profile) : 1;
+    const u64 half = 12000000;                          // half a second of the marks' clock
+    const double last = began + .002 + (PASSES - 1) * .0015 + .001;
+    u64 t = 100000 * 60000000000ull;
+    mk_none = 0;
+    mk_lost(1);
+    marks(2 * PASSES);
+    assert(!stood(2 * PASSES, last + .001) && !said[0]);                     // nothing took long
+    if (profile || hears) assert(mk_now(t) == usual);
+    for (int i = 9; i < 2 * PASSES; i++) ts[i] += half;                         // pass 5, five programs, one of them this library's own
+    pass[4].pipes[2] = 9999;
+    if (!hears) {                                       // no marks after an error, or somebody measures
+        assert(!stood(2 * PASSES, last + .5) && !said[0] && mk_now(t) == (profile ? usual : 0) && !mk_apart(m4_ph_get(401)));
+        return;
+    }
+    assert(stood(2 * PASSES, last + .5) == 4);
+    SAYS("it stood in pass 5. From here on 4 of its programs get a pass of their own while there are time marks");
+    assert(mk_now(t) == 3 && mk_apart(m4_ph_get(401)) && mk_apart(m4_ph_get(405)) && !mk_apart(m4_ph_get(406)) && !mk_apart(0));
+    assert(stood(2 * PASSES, last + .5) == 4 && !said[0]);                      // once more: they are apart already
+    marks(2 * PASSES);
+    for (int i = 33; i < 2 * PASSES; i++) ts[i] += half;                        // pass 17 has 17 programs, pass 21 one, and pass 4 draws
+    assert(stood(2 * PASSES, last + .5) == 4 && !said[0]);
+    marks(2 * PASSES);
+    for (int i = 41; i < 2 * PASSES; i++) ts[i] += half;
+    assert(stood(2 * PASSES, last + .5) == 4 && !said[0]);
+    marks(2 * PASSES);
+    for (int i = 7; i < 2 * PASSES; i++) ts[i] += half;
+    assert(stood(2 * PASSES, last + .5) == 4 && !said[0]);
+    marks(2 * PASSES);
+    for (int i = 16; i < 2 * PASSES; i++) ts[i] += half;                        // between two passes
+    assert(stood(2 * PASSES, last + .5) == 4 && !said[0]);
+    marks(15);                                          // the begin of pass 8 is the last mark there is
+    const double from = began + .002 + 7 * .0015;
+    assert(stood(15, from + .049) == 4 && stood(15, 0) == 4 && stood(15, from + 500) == 4 && !said[0]);        // not long, no time from the GPU, another clock
+    assert(stood(15, from + .102) == 12);
+    SAYS("it stood in pass 8. From here on 8 of its programs");
+    marks(21);                                          // pass 11 has eleven: there is no room for all of them, so for none
+    assert(stood(21, from + .102) == 12 && !said[0] && !mk_apart(m4_ph_get(1001)));
+    for (int i = 0; i < 12; i++) t += 60000000000ull;
+    if (!profile) {                                     // the marks end, and with the next error both are back
+        assert(!mk_now(t));
+        mk_lost(2);
+    }
+    assert(mk_now(t) == 3);
+    said[0] = 0;
+}
+
 // ---- the programs ----
 static struct m4_cb_blackbox b;
 static void begin(void) { memset(&b, 0, sizeof b); said[0] = 0; }
@@ -803,6 +860,7 @@ int main(int argc, char **argv)
     @autoreleasepool {
         nq_vor = (id)[Event new]; nq_nach = (id)[Event new]; m4_pres_done_event = (id)[Event new];
         after_error();
+        apart();
         if (argc > 1) return 0;
         orders();
         threads();
@@ -826,6 +884,9 @@ awk '/^static void m4_prof_finish\(int slot/ { in_it = 1 } in_it && /if \(is_err
 [ "$(grep -c 'is_err ? er_code(fb.error) == 4 ? 2 : 1 : 0);' "$bridge")" = 1 ]
 # An order that cannot be read to its end leaves its passes and programs behind: the next one empties both lists before its own.
 grep -A1 'for (int k = 0; k < OP_KINDS; k++) op_open\[k\].n = op_open\[k\].all = 0;' "$bridge" | grep -q 'pl_open.n = pl_open.all = 0;'
+
+# The programs that are apart are the targets of a pass profile that nobody set.
+sed -n '/^static inline int m4_prof_is_target_pipe(/,/^}/p' "$bridge" | grep -q 'if (m4_pass_profile_on() != 3) return mk_apart(m4_ph_get(pipe_h));'
 
 clang -Wall -Wno-unused-function -Wno-unused-variable -Wno-unguarded-availability-new -Wno-format -fobjc-arc -fsanitize=address,undefined -mmacosx-version-min=26.0 \
     -framework Foundation -framework Metal "$tmp/check.m" -o "$tmp/check"

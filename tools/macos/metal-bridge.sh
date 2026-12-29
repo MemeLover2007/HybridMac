@@ -12887,6 +12887,7 @@ static inline u64 m4_prof_dx_cached(u64 h, struct m4_prof_hcache_entry *cache, u
 static inline int m4_prof_is_target_pipe(u64 pipe_h)
 {
     if (!pipe_h) return 0;
+    if (m4_pass_profile_on() != 3) return mk_apart(m4_ph_get(pipe_h));      // marks-after-error.h
     if (m4_prof_n_targets < 0) m4_prof_init_targets();
     if (m4_prof_n_targets <= 0) return 0;
     return m4_prof_is_target_dxil(m4_ph_get(pipe_h));
@@ -13431,6 +13432,30 @@ static void m4_marken(const struct m4_prof_pass *pass, int n, const u64 *ts, int
     }
 #undef MARKE
 }
+// Which pass did the GPU stand in? The one whose begin is the last mark ahead of a gap of 50 ms or more, up to the next mark or to the end of the order at `bis_s`. If it has only a few programs, each of them
+// gets a pass of its own from here on, and the next error says which one it was (marks-after-error.h).
+static void m4_marken_stand(const struct m4_prof_pass *pass, int n, const u64 *ts, int marken, double bis_s)
+{
+    int vor = -1, von = -1;
+    double weit = 50 * 24000.;
+    for (int i = 0; i < marken; i++) {
+        if (!m4_marke_da(ts[i])) continue;
+        if (vor >= 0 && ts[i] > ts[vor] && (double)(ts[i] - ts[vor]) >= weit) { weit = (double)(ts[i] - ts[vor]); von = vor; }
+        vor = i;
+    }
+    const double rest = vor < 0 ? 0 : bis_s * 24000000. - (double)ts[vor];     // both clocks count from the start of the Mac. If they do not, it is far off
+    if (rest >= weit && rest < 20 * 24000000.) von = vor;
+    if (von < 0) return;
+    for (int i = 0; i < n; i++) {
+        const struct m4_prof_pass *const p = &pass[i];
+        u64 program[MK_APART];
+        if ((int)p->s_idx != von || p->kind != 1 || p->pipes_overflow || p->n_pipes > MK_APART) continue;
+        for (int q = 0; q < p->n_pipes; q++) program[q] = m4_ph_get(p->pipes[q]);
+        const int neu = mk_stood(program, p->n_pipes);
+        if (neu) hf_sag("[winmac-hang]   it stood in pass %d. From here on %d of its programs get a pass of their own while there are time marks, so that the next error can say which one it was\n", i + 1, neu);
+        return;
+    }
+}
 // ---- end marken ----
 // For the flight recorder: an order that is still open, number `nr` there, its marks in place `fach` and its record in `bb`. The marks are read while the GPU may still write them, so there can be more a moment later.
 static void m4_marken_offen(int fach, int bb, u64 nr, u64 serie, int schlange) API_AVAILABLE(macos(26.0))
@@ -13577,10 +13602,14 @@ static void m4_prof_finish(int slot, u64 serial, int schlange, int bb, double cb
         static _Atomic u64 dumps;
         const u64 nr = atomic_fetch_add_explicit(&dumps, 1, memory_order_relaxed);
         const uint32_t n = s->n_ts;
-        NSData *d = n && s->heap && nr < 16 ? [s->heap resolveCounterRange:NSMakeRange(0, n)] : nil;
-        if (nr >= 16) ;                              // said often enough
+        const u64 genug = atomic_load_explicit(&mk_programs, memory_order_relaxed) ? 32 : 16;       // said often enough. Some more where the next one may name the program
+        NSData *d = n && s->heap && nr < genug ? [s->heap resolveCounterRange:NSMakeRange(0, n)] : nil;
+        if (nr >= genug) ;
         else if (n && d.length < n * sizeof(MTL4TimestampHeapEntry)) hf_sag("[winmac-hang] order of submission %llu (%s queue): Metal does not give out its time marks\n", (unsigned long long)serial, zt_schlange(schlange));
-        else m4_marken(s->passes, (int)s->n_pass, d.bytes, (int)n, (int)(s->ts_dropped + s->pass_dropped), serial, zt_schlange(schlange), cb_gpu_start_s, 0, nr >= 4, bb);
+        else {
+            m4_marken(s->passes, (int)s->n_pass, d.bytes, (int)n, (int)(s->ts_dropped + s->pass_dropped), serial, zt_schlange(schlange), cb_gpu_start_s, 0, nr >= 4, bb);
+            m4_marken_stand(s->passes, (int)s->n_pass, d.bytes, (int)n, cb_gpu_end_s);
+        }
         m4_prof_frei(s);
         return;
     }

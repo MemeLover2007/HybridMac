@@ -354,6 +354,10 @@ with nothing but programs that memory told to run zero groups lacks the mark at 
 **Without it the marks come on by themselves** once the chip has lost an order and the game goes on, so that the next error can say its place. They end ten minutes after
 the last error. The log says both, in lines with `time mark`. `WINMAC_M4_MARKS_AFTER_ERROR=<minutes>` is another time, `0`: never.
 
+**The third error can name the program:** a pass often has several. Once the marks have said that the chip stood in one with 2 to 16 of them, each of these gets a pass of its own, wherever it runs, as long as
+there are marks. The log says so in a line with `it stood in pass`, and the next error then names one program instead of a pass. It is the same with the hang log on. At most 16 programs are parted like that in a
+session. That is more waiting, and a stop that stays away from then on says something as well.
+
 **A handful of marks for the first loss:** most sessions lose one order and end with it, so nobody learns where in it the chip stood. `WINMAC_M4_FEW_MARKS=1` sets
 at most 16 marks in an order from the start on: one on each side of every pass that traces rays, and one at every eighth pass. The log then names the pass, if it
 traces rays, or eight passes at most that it must have been one of. Off without it, because nobody has measured in the game yet what they cost. While every pass has marks,

@@ -501,6 +501,17 @@ const KEYS_ARE_THERE: &str = "F10 (fn+F10) shows which key is which button";
 /// mac: once, in the first world drawn in HDR (`winmac_gpu::hdr::hint_due`).
 const HDR_IS_ON: [&str; 2] = ["HDR is on", "How bright it gets you choose in the game: Pause, Settings, Display, HDR"];
 
+/// mac: what became of a photo of the title's photo mode (`winmac_gpu::photo`).
+fn photo_line(news: Result<(), winmac_gpu::photo::No>) -> &'static str {
+    use winmac_gpu::photo::No;
+    match news {
+        Ok(()) => "Photo saved in Pictures > HybridMac",
+        Err(No::Allowed) => "The photo was not saved: HybridMac may not write to Pictures > HybridMac",
+        Err(No::Room) => "The photo was not saved: the disk of this Mac is full",
+        Err(No::Here | No::Picture | No::Broken) => "The photo was not saved. Please take it again",
+    }
+}
+
 /// mac: lines at the top of the picture for a few seconds.
 #[derive(Default)]
 struct Notice {
@@ -1256,6 +1267,9 @@ impl State {
         self.notice.step(now);
         if self.notice.until == 0 && winmac_gpu::hdr::hint_due() {
             self.notice.say(&HDR_IS_ON, now);
+        }
+        if let Some(news) = winmac_gpu::photo::news() {
+            self.notice.say(&[photo_line(news)], now);
         }
         let mut events = std::mem::take(&mut self.pending);
         let there = pads.map(|pad| pad.is_some());

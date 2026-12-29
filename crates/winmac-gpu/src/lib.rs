@@ -178,6 +178,8 @@ pub mod mips;
 // mac: the settings menu's panel and what it changes while the title runs; plain std, so their tests run everywhere.
 pub mod live;
 pub mod overlay;
+// mac: the photos of the title's photo mode.
+pub mod photo;
 // Pixels a triangle only touches, for pipelines that ask for them (`WINMAC_CONSERVATIVE_RASTER`); plain std as well.
 #[cfg_attr(not(windows), allow(dead_code))]
 pub mod touched;

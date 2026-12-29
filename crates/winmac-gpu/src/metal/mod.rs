@@ -904,6 +904,22 @@ impl Metal {
         (a.ok != 0).then_some(a.value)
     }
 
+    /// The bridge's part of a photo (`crate::photo`), on the thread that asks: `what` 0 takes one and writes the name of its file
+    /// to `name`, 1 waits at most `wait_ms` until the last one is written. `ok`, and else why not.
+    pub(crate) fn photo(&self, what: u64, wait_ms: u64, name: &mut [u8]) -> (u64, u64) {
+        let mut a = PanelArgs {
+            op: 5,
+            slot: what,
+            pixels: name.as_mut_ptr() as u64,
+            pitch: name.len() as u64,
+            value: wait_ms,
+            ..Default::default()
+        };
+        // SAFETY: the entry's struct; `name` lives until the call returns.
+        unsafe { self.bridge.call(Call::Panel, &mut a) };
+        (a.ok, a.value)
+    }
+
     /// The mouse look's input since the last call (`bridge::PollMouseArgs`); `None` until the window's monitor
     /// is in.
     pub(crate) fn poll_mouse(&self) -> Option<bridge::PollMouseArgs> {

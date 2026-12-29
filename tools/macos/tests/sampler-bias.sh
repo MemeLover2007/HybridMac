@@ -248,7 +248,7 @@ TEST
 
 xcrun clang++ -arch arm64 -std=c++20 -mmacosx-version-min=26.0 -O1 -fobjc-arc -w -I"$root/tools/metal/bridge" -x objective-c++ -c "$root/tools/metal/bridge/redstone-glue.h" -o "$tmp/redstone.o"
 xcrun clang -arch arm64 -O1 -mmacosx-version-min=26.0 -fobjc-arc -w -I"$root/tools/metal/bridge" "$tmp/check.m" "$root/tools/macos/dualsense.m" "$tmp/redstone.o" -o "$tmp/check" \
-    -framework Metal -framework MetalFX -framework QuartzCore -framework Foundation -framework AppKit -framework GameController -framework CoreHaptics -framework IOKit -lz -lc++
+    -framework Metal -framework MetalFX -framework QuartzCore -framework Foundation -framework AppKit -framework GameController -framework CoreHaptics -framework ImageIO -framework IOKit -lz -lc++
 r=0
 env WINMAC_METAL_NO_CACHE=1 WINMAC_MSC_LIB="$lib/libmetalirconverter.dylib" "$tmp/check" "$tmp" > "$tmp/said" 2>&1 || r=$?
 grep -v -e '^winmac_metal' -e '^GPUCLOCK' -e '^\[metal-shaderconverter\]' "$tmp/said" || true

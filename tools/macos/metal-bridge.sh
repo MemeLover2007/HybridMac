@@ -48,7 +48,7 @@ set -- "$@" -x none "$out/redstone-$arch.o" -lc++
 dualsense_src="$(cd "$(dirname "$0")" && pwd)/dualsense.m"
 /usr/bin/clang -arch "$arch" $arch_flags "$@" -O2 -g -fobjc-arc -fvisibility=hidden \
     -I"$wire_src" -Wall -Wno-unused-function -dynamiclib -install_name @rpath/winmac_metal.so -o "$so" \
-    -x objective-c - "$dualsense_src" -lz -framework Metal -framework MetalFX -framework QuartzCore -framework Foundation -framework AppKit -framework GameController -framework CoreHaptics <<'OBJC'
+    -x objective-c - "$dualsense_src" -lz -framework Metal -framework MetalFX -framework QuartzCore -framework Foundation -framework AppKit -framework GameController -framework CoreHaptics -framework ImageIO <<'OBJC'
 // The unix side of WinMac's Metal backend. Wine calls these entries from
 // winmac.exe through ntdll's __wine_unix_call with one argument pointer, on
 // the calling thread's unix stack (1 MiB). Every argument struct holds only
@@ -5594,6 +5594,8 @@ static id<MTLFXFrameInterpolator> mfx_get_frame_interpolator(
 //   op 3: whether the title may draw in HDR (hdr.h).
 //   op 4: the menu as words and numbers (`value` bytes at `pixels`, crates/winmac-hle/src/settings/menu/hybrid.rs) for a drawable of
 //         `width` x `height`: drawn here (hybrid-menu.h) and shown at place 0 like a picture of op 0. `ok` 0: it was not, send one.
+//   op 5: a photo of the title's picture (photo.h), on whatever thread the title asks for it. `slot` 0 takes one, and the name of its file goes to the
+//         `pitch` bytes at `pixels`; 1 waits at most `value` ms until the file of the last one is written. `ok` 1: well, else `value` says why not.
 #define PANELS 3
 static id<MTLTexture> panel_tex[PANELS];
 static u64 panel_place[PANELS], panel_inset[PANELS];
@@ -5951,6 +5953,7 @@ static hinweis_danach hinweis_flug(int w, hinweis_danach danach)
 #include "hdr.h"
 #include "input-guide.h"
 #include "hybrid-overlay.h"
+#include "photo.h"
 
 extern int wm_guide_dualsense(void);
 static unsigned ig_requested;  // Live option 5, serialized with presents
@@ -6055,6 +6058,9 @@ static NTSTATUS panel(void *p)
             a->ok = 1;
         } else if (a->op == 3) {
             a->ok = hdr_ask(&a->value);
+        } else if (a->op == 5 && a->slot <= 1 && (a->slot || (a->pixels && a->pitch))) {
+            a->value = (u64)(a->slot ? ph_ended((unsigned)a->value) : ph_take((char *)(uintptr_t)a->pixels, a->pitch));
+            a->ok = a->value == PH_GOOD;
         }
     }
     return 0;
@@ -7104,6 +7110,7 @@ static NTSTATUS present(void *p)
         hdr_begin(a->refit >> 8, src, a->overlay ? OBJ(a->overlay) : nil, target.pixelFormat);
         if (pipeline) pipeline = hdr_or(pipeline, HDR_NEAREST);
         id<MTLTexture> present_src = src;
+        const int photo = src && pipeline && atomic_load_explicit(&ph_wanted, memory_order_relaxed);
         int fg_seeded_this_frame = 0;
         int fg_paced_real = 0;
         double fg_pace_dt = 0.0, fg_real_at = 0;
@@ -7112,7 +7119,7 @@ static NTSTATUS present(void *p)
 #if defined(__MAC_26_0)
         // Fast path: native Metal 4 present on `m4_queue` (including native `MTL4FXSpatialScaler`
         // when `filter == 2`, achieving 0 cross-queue MTLSharedEvent handoffs/frame!).
-        if (metal4_active() && !(mfx_fg_enabled && mfx_fg_ok) && !fps_overlay_enabled() && !panels_shown) {
+        if (metal4_active() && !(mfx_fg_enabled && mfx_fg_ok) && !fps_overlay_enabled() && !panels_shown && !photo) {
             id<MTLTexture> plane = pipeline ? present_src : nil;
             const int shrink = present_shrinks(plane, viewport);
             int want_fx = (filter == 2 && plane != nil && !shrink);
@@ -7594,6 +7601,7 @@ static NTSTATUS present(void *p)
         }
         int lv_frame = frame_levels_on() && pipeline && plane && (!lv_shots_at_set() || lv_shot_window(time(NULL)));
         if (lv_frame) frame_levels(commands, plane);
+        if (photo) ph_picture(commands, src);
         [commands addCompletedHandler:^(id<MTLCommandBuffer> done) { WM_X86_ORDER
             if (done.status == MTLCommandBufferStatusError) {
                 if (error_word) atomic_fetch_add(error_word, 1);

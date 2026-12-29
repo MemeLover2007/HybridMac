@@ -666,7 +666,7 @@ struct OptionControl: View {
     }
 }
 
-/// A slider in percent with its number, as long as the value is one.
+/// A slider in percent, or in times what it was at first, with its number, as long as the value is one.
 struct Percent: View {
     @Environment(Starter.self) private var starter
     @Environment(\.isEnabled) private var enabled
@@ -675,10 +675,11 @@ struct Percent: View {
 
     var body: some View {
         if let range = option.range, let number = starter.value(option).number {
-            let share: Double = range.high > 2 ? 1 : 100, text = "\(Int((number * share).rounded())) %"
+            let times = range.times == true, share: Double = times || range.high > 2 ? 1 : 100
+            let text = times ? "\(number.formatted(.number.precision(.fractionLength(0...2)).locale(Locale(identifier: "en_US"))))×" : "\(Int((number * share).rounded())) %"
             HStack(spacing: Look.Card.gap) {
                 Slide(title: option.title, value: Binding { number } set: { starter.set(option.id, to: .number($0)) },
-                      range: range.low...range.high, step: range.step, mark: range.high * share > 100 ? 100 / share : nil, text: text)
+                      range: range.low...range.high, step: range.step, mark: times ? 1 : range.high * share > 100 ? 100 / share : nil, text: text)
                     .frame(idealWidth: Look.Slider.width, maxWidth: longest)
                 Text(text).lettering(.label).monospacedDigit().foregroundStyle(enabled ? .text : .field).fixedSize().frame(width: Look.Slider.number, alignment: .trailing).accessibilityHidden(true)
             }

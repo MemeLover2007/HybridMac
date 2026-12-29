@@ -327,7 +327,7 @@ def anzeige(orte, grund=''):
     """`grund`: warum es keine eigenen Tasten gibt (gesperrt)"""
     stand, unlesbar = lesen(orte)
     gilt = werk() if grund else stand
-    return dict(shown=gezeigt(orte).exists(), hints=HINWEISE, note=FUSSNOTE, mouse=dict(speed=f10.gewaehlt(orte, 'mouse_speed') or '1x', speeds=list(f10.TEMPO)), change=aendern(orte, stand, unlesbar, grund),
+    return dict(shown=gezeigt(orte).exists(), hints=HINWEISE, note=FUSSNOTE, change=aendern(orte, stand, unlesbar, grund),
                 groups=[dict(title=titel, rows=[aus_der_tafel(gilt, *z, a) for z, a in zip(zeilen, ZEILEN[titel])]) for titel, zeilen in TAFEL.items()])
 
 

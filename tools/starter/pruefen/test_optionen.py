@@ -30,7 +30,7 @@ from kern.orte import AELTER, ALT_REDSTONE, DURCHGEFALLEN_REDSTONE, OHNE_GROESSE
 from kern.orte import OHNE_REDSTONE as SATZ             # noqa: E402
 
 OHNE_REDSTONE = SATZ % 'Get FSR 4 and Redstone'             # in diesen Ordnern ist auch FSR 4 nicht fertig
-REGLER = {'draw_distance': (0.2, 0.7, 1.0, 1.5), 'pedestrians': (0.0, 0.5, 1.5), 'traffic': (0.0, 1.0, 1.5), 'sharpness': (0, 50, 100), 'vignette': (0, 50, 100)}
+REGLER = {'draw_distance': (0.2, 0.7, 1.0, 1.5), 'pedestrians': (0.0, 0.5, 1.5), 'traffic': (0.0, 1.0, 1.5), 'sharpness': (0, 50, 100), 'mouse_speed': (0.5, 1.0, 3.0), 'mouse_updown': (0.5, 1.0, 2.0), 'mouse_aim': (0.25, 1.0, 1.5)}
 # Chip, GPU-Familie, Klasse, GB
 MACS = {'M1 16': ('Apple M1', 1007, 'base', 16), 'M2 Max 32': ('Apple M2 Max', 1008, 'max', 32), 'M3 Pro 18': ('Apple M3 Pro', 1009, 'pro', 18),
         'M4 16': ('Apple M4', 1009, 'base', 16), 'M4 Max 48': ('Apple M4 Max', 1009, 'max', 48), 'M5 16': ('Apple M5', 1010, 'base', 16),
@@ -314,6 +314,37 @@ class Alle(unittest.TestCase):
             for inhalt, soll in ((b'WINMAC_MOUSE_PAD', '0'), (b'WINMAC_MOUSE_PAD=pointer', 'pointer')):
                 exe.write_bytes(inhalt)
                 self.assertEqual(Fassung(dict(exe=str(exe))).ohne_maus(), soll)
+
+    def test_die_regler_der_maus(self):
+        """Bei 1× steht kein Schalter da: Wer nichts umstellt, hat genau die Maus von vorher. Jeder Regler aendert genau einen, und keiner zaehlt fuer die Shader: Sonst waeren nach einem
+        Zug daran alle noch einmal vorzubereiten. Ohne Maus im Spiel tun sie nichts, und ein aelteres Programm kennt die zwei neuen nicht"""
+        spec = importlib.util.spec_from_file_location('werkstatt_kern', HIER.parents[2]/'tools/shader-werkstatt/kern.py')
+        werkstatt = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(werkstatt)
+        self.assertEqual({n: o.STANDARD[n] for n in o.MAUS}, dict.fromkeys(o.MAUS, 1))
+        self.assertTrue(all(werkstatt.NUR_FAHRT.fullmatch(s) for s in (*o.MAUS.values(), 'WINMAC_KEY_BINDINGS', 'WINMAC_PAD_SETTINGS')))
+        for wahl in (dict(o.STANDARD), dict(o.STANDARD, controller='keyboard'), dict(o.STANDARD, controller='keyboard', mouse='off')):
+            grund = u.bauen(wahl, mac())[0]
+            self.assertFalse(set(o.MAUS.values()) & set(grund))
+            for n, schalter in o.MAUS.items():
+                self.assertEqual(u.bauen(dict(wahl, **{n: 1.25}), mac())[0], dict(grund, **{schalter: '1.25'}), n)
+                self.assertTrue(o.gilt(n, wahl))
+        for wahl in (dict(o.STANDARD, mouse='off'), dict(o.STANDARD, version='original')):
+            for n, schalter in o.MAUS.items():
+                self.assertNotIn(schalter, u.bauen(dict(wahl, **{n: 1.25}), mac())[0])
+                self.assertFalse(o.gilt(n, wahl))
+        self.assertEqual([(o.zeigen('mouse_speed', w), o.wert_lesen('mouse_speed', t)) for w, t in ((1.0, '1x'), (1.25, '1.25×'), (3.0, '3'))], [('1×', 1), ('1.25×', 1.25), ('3×', 3)])
+        for n, w in (('mouse_speed', 3.5), ('mouse_updown', .4), ('mouse_aim', '2x')):
+            with self.assertRaisesRegex(ValueError, 'goes from .*× to .*×'):
+                o.wert_lesen(n, w)
+        self.assertEqual([z for z in o.zeilen(dict(o.STANDARD, mouse_speed=2.0, mouse_aim=.5)) if z not in o.zeilen(o.STANDARD)], [('Mouse look speed', '2×'), ('Mouse, while aiming', '0.5×')])
+        self.assertEqual((o.stand('mouse_aim', 1.0, o.STANDARD, mac())[0], o.stand('mouse_aim', .5, o.STANDARD, mac())[0]), (o.TESTED, o.UNTESTED))
+        with tempfile.TemporaryDirectory() as d:
+            exe = Path(d)/'winmac.exe'
+            for inhalt, soll in ((b'WINMAC_MOUSE_SENS', ['mouse_speed']), (b'WINMAC_MOUSE_SENS WINMAC_MOUSE_UPDOWN WINMAC_MOUSE_AIM', [*o.MAUS])):
+                exe.write_bytes(inhalt)
+                lage = Lage(Orte(dict(hybrid=dict(exe=str(exe))), Path(d)), dict(geraet=dict(familie=1010, ram_gib=24), optionen={}))
+                self.assertEqual([n for n in o.MAUS if lage.bietet(n, o.STANDARD)], soll)
 
     def test_anti_lag(self):
         """Ab Werk an, mit und ohne Zwischenbilder, und kein Teil eines Profils. Aus aendert genau einen Schalter, und keiner zaehlt fuer die Shader. Auch "aus" steht in der

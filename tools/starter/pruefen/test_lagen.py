@@ -1,0 +1,108 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 bobaknabe (https://github.com/TheHandsomeShr3k). Additional terms: NOTICE
+"""Die Seite "Controls" im Fenster: was welcher Knopf des Spiels wo tut, was eine Taste dort drueckt, und was sich dort auch vom Menue unter F10 waehlen laesst. Kein Spiel.
+   /usr/bin/python3 -I -B test_lagen.py"""
+import json
+import re
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+HIER = Path(__file__).resolve().parent
+sys.path.insert(0, str(HIER.parent))
+from kern import controller, f10, lagen, optionen as o, tasten      # noqa: E402
+from kern.orte import Orte                                  # noqa: E402
+
+REPO = HIER.parents[2]
+PROGRAMM = (REPO/'crates/winmac-hle/src/modules/gameinput.rs').read_text(encoding='utf-8')
+MENUE = (REPO/'crates/winmac-hle/src/settings/options.rs').read_text(encoding='utf-8')
+VK = {'0x1B': 'Escape', '0xA0': 'LeftShift', '0xA1': 'RightShift', '0x20': 'Space', '0x0D': 'Enter', '0xA2': 'LeftControl', '0x08': 'Backspace', '0x09': 'Tab', '0x26': 'ArrowUp', '0x28': 'ArrowDown',
+      '0x25': 'ArrowLeft', '0x27': 'ArrowRight'}
+KNOPF = {'LEFT_STICK': 'LS', 'RIGHT_STICK': 'RS', 'LEFT_SHOULDER': 'LB', 'RIGHT_SHOULDER': 'RB', 'UP': 'Up', 'DOWN': 'Down', 'LEFT': 'Left', 'RIGHT': 'Right', 'VIEW': 'View', 'MENU': 'Menu'}
+
+
+def paare(text):
+    """{Taste: Knopf} aus "(0x20, A), (b'C', B)" """
+    return {VK.get(vk, vk.strip("b'")): KNOPF.get(k, k) for vk, k in re.findall(r"\((0x\w\w|b'\w'), (\w+)\)", text)}
+
+
+class Lagen(unittest.TestCase):
+    def test_jede_lage_kennt_nur_knoepfe_die_es_gibt(self):
+        for k, (titel, wo, default, classic) in lagen.LAGEN.items():
+            self.assertIn(wo, ('foot', 'car'))
+            self.assertLessEqual(set(default) | set(classic), {*controller.SPIEL, 'LeftStick', 'RightStick'}, k)
+            for schema in lagen.SCHEMATA:
+                was = lagen.knoepfe(k, schema)
+                self.assertLessEqual({'LeftStick', 'RightStick', 'View', 'Menu'}, set(was), (k, schema))
+                for knopf, x in was.items():
+                    self.assertLessEqual(set(x), {'tap', 'hold', 'twice'})
+                    # Zwei Zeilen haben neben dem Controller 214 Punkte: mehr ginge nur kleiner hinein
+                    self.assertTrue(x and all(0 < len(text) <= 22 for text in x.values()), (k, knopf, x))
+                    self.assertFalse(re.search(r'\b(we|us|our)\b', ' '.join(x.values()), re.I), x)
+        self.assertEqual(list(lagen.LAGEN)[0], 'foot')          # damit beginnt das Fenster
+
+    def test_im_schema_classic_geht_zu_fuss_nichts_verloren(self):
+        """Dieselben Handlungen, nur auf anderen Knoepfen"""
+        alle = lambda schema: sorted(json.dumps(x, sort_keys=True) for x in lagen.knoepfe('foot', schema).values())
+        self.assertEqual(alle('default'), alle('classic'))
+        for k in ('car', 'bike', 'boat', 'water'):
+            a, b = ({w for x in lagen.knoepfe(k, s).values() for w in x.values()} for s in lagen.SCHEMATA)
+            self.assertEqual(a, b, k)
+
+    def test_eine_taste_drueckt_was_das_programm_sagt(self):
+        """KNOPF in tasten.py ist die Tabelle aus gameinput.rs, in beiden Schemata und auch mit den Fahrtasten"""
+        tafel = lambda name: paare(re.search(r'const %s: \[\(u8, u32\); \d+\] = \[(.*?)\n\];' % name, PROGRAMM, re.S)[1])
+        immer, classic = tafel('PC_BUTTONS'), tafel('PC_CLASSIC')
+        fahren = [paare(re.search(r'\(%s, true\) => &\[(.*?)\]' % c, PROGRAMM)[1]) for c in ('false', 'true')]
+        self.assertEqual((len(immer), len(classic), len(fahren[1])), (21, 6, 4))
+        for schema in (0, 1):
+            zu_fuss, im_auto = dict(immer, **(classic if schema else {})), dict(immer, **fahren[schema])
+            for a, h in tasten.HANDLUNGEN.items():
+                soll = tasten.KNOPF[a] if isinstance(tasten.KNOPF[a], str) else tasten.KNOPF[a][schema]
+                for t in h.tasten:
+                    for wo, tafel_ in (('foot', zu_fuss), ('car', im_auto)):
+                        # Enter und Backspace druecken in jedem Schema dasselbe, und was hier fehlt (Maus, W, O, U ...), rechnet das Programm anders
+                        if t in tafel_ and tasten.bereich(a) in (wo, 'both'):
+                            self.assertEqual(tafel_[t], soll, (a, t, schema))
+        self.assertEqual(set(tasten.KNOPF), set(tasten.HANDLUNGEN))
+
+    def test_knoepfe_und_tasten_sagen_dasselbe(self):
+        """Wo die Seite beides zeigt, steht zu Fuss und im Auto bei der Taste nichts anderes als bei ihrem Knopf"""
+        for a, wo, knopf in (('foot.jump', 'foot', 'A'), ('foot.crouch', 'foot', 'B'), ('car.gas', 'car', 'RT'), ('car.horn', 'car', 'LS'), ('car.lights', 'car', 'B')):
+            self.assertIn(lagen.knoepfe(wo, 'default')[knopf]['tap'].split(',')[0], tasten.HANDLUNGEN[a].text)
+
+
+class AuchHier(unittest.TestCase):
+    """Das Schema des Menues unter F10 laesst sich auch auf der Seite waehlen"""
+    def setUp(self):
+        d = tempfile.TemporaryDirectory()
+        self.addCleanup(d.cleanup)
+        self.orte = Orte({}, Path(d.name).resolve())
+        (self.orte.ordner/'auswahl.json').write_text(json.dumps(o.STANDARD))
+
+    def test_dieselben_werte_wie_im_menue(self):
+        for name, werte in f10.AUCH_HIER.items():
+            zeile = re.search(r'key: "%s".*?choices: &\[(.*?)\],\n' % name, MENUE, re.S)[1]
+            self.assertEqual({w for w in werte if w != 'default'}, set(re.findall(r'c\("([^"]+)"', zeile)), name)
+
+    def test_waehlen(self):
+        f10.waehlen(self.orte, 'control_scheme', 'classic')
+        self.assertEqual(f10.gewaehlt(self.orte, 'control_scheme'), 'classic')
+        reihen = {r['id']: r['button'] for g in tasten.anzeige(self.orte)['change']['groups'] for r in g['rows']}
+        self.assertEqual((reihen['foot.run'], reihen['foot.jump'], reihen['foot.use']), ('A', 'X', 'Y'))
+        z = lagen.dazu(self.orte, {'kinds': 7})
+        self.assertEqual((z['kinds'], z['scheme'], z['actions']['foot']['A'], [s['id'] for s in z['schemes']]), (7, 'classic', {'tap': 'Run'}, ['default', 'classic']))
+        f10.waehlen(self.orte, 'control_scheme', 'default')
+        self.assertEqual((f10.gewaehlt(self.orte, 'control_scheme'), lagen.dazu(self.orte, {})['actions']['foot']['A']['tap']), ('', 'Jump, climb'))
+        self.assertFalse(f10.datei(self.orte).exists())         # wie wenn nie jemand etwas gewaehlt haette
+
+    def test_was_nicht_geht(self):
+        for name, wert in (('mouse_speed', '2x'), ('control_scheme', ''), ('control_scheme', 'left'), ('upscaler', 'spatial'), ('', '')):
+            with self.assertRaises(ValueError):
+                f10.waehlen(self.orte, name, wert)
+        self.assertFalse(f10.datei(self.orte).exists())
+
+
+if __name__ == '__main__':
+    unittest.main()

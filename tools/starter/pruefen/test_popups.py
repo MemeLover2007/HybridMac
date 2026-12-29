@@ -1030,7 +1030,7 @@ class Bessere(tp.MitLauf):
                 for upscaler in ('spatial', 'bilinear'):
                     (self.orte.ordner/'f10.json').write_text(json.dumps(dict(lines=dict(upscaler=upscaler), beside=dict(upscaler=w['fsr4']))))
                     self.assertEqual(popups.alle(lage, w, None), [], (chip, upscaler))
-                (self.orte.ordner/'f10.json').write_text(json.dumps(dict(lines=dict(mouse_speed='2x'), beside={})))
+                (self.orte.ordner/'f10.json').write_text(json.dumps(dict(lines=dict(present_filter='linear'), beside={})))
                 self.assertEqual([f['id'] for f in popups.alle(lage, w, None)], vorher)
                 (self.orte.ordner/'f10.json').unlink()
             self.assertTrue(ohne or vorher, chip)

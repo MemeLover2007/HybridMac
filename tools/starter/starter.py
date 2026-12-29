@@ -56,6 +56,7 @@ def json_zeile(wert):
 def erste_wahl(lage):
     """Solange nichts gespeichert ist: das Profil, das zu diesem Mac passt, und AMD Redstone, wo wir es empfehlen und es damit geht."""
     wunsch = profile.anwenden(profile.fuer(lage)[0], dict(o.STANDARD, aspect=popups.gewaehltes_format(lage.orte)))
+    wunsch.update(f10.tempo(lage.orte))
     return dict(wunsch, frame_generation='redstone') if lage.redstone_empfohlen(o.angepasst(wunsch, lage)[0]) else wunsch
 
 
@@ -64,7 +65,7 @@ def auswahl_lesen(lage, klar=()):
     nicht: Die Datei kann von einem anderen kommen."""
     lage.log_gewaehlt, lage.bilder_gewaehlt, lage.hdr_gewaehlt, lage.format_gewaehlt = (n in klar for n in ('log', 'frame_generation', 'hdr', 'aspect'))
     try:
-        gemerkt = dict(dict(aspect=popups.gewaehltes_format(lage.orte)), **o.gemerkt(json.loads((lage.orte.ordner/'auswahl.json').read_text(encoding='utf-8'))))
+        gemerkt = dict(dict(f10.tempo(lage.orte), aspect=popups.gewaehltes_format(lage.orte)), **o.gemerkt(json.loads((lage.orte.ordner/'auswahl.json').read_text(encoding='utf-8'))))
         wunsch = o.fertig({n: w for n, w in gemerkt.items() if o.gibt_es(n, lage.familie)})
     except (OSError, ValueError, TypeError, AttributeError):
         return erste_wahl(lage)

@@ -35,7 +35,10 @@ struct Status: Decodable, Sendable {
     struct Profile: Decodable, Sendable, Identifiable { let id, name, note, label: String; let tested: Bool }
     struct Game: Decodable, Sendable { let ok: Bool; let reason, folder, file: String }
     struct Value: Decodable, Sendable, Identifiable, Hashable { let id, name, text, blocked: String; let rule: Bool }
-    struct Span: Decodable, Sendable { let low, high, step: Double }
+    struct Span: Decodable, Sendable {
+        let low, high, step: Double
+        var times: Bool?        // 1.5× and not percent
+    }
     /// A button that gets what an option needs (addFSR4 in Starter.swift). With `folder` it asks for a folder first.
     struct Remedy: Decodable, Sendable, Identifiable { let title: String; let folder: Bool; var id: String { title } }
     /// A button that changes another option, because this one has nothing to choose
@@ -83,8 +86,6 @@ struct Status: Decodable, Sendable {
             let groups: [Group]
         }
         var change: Change?
-        struct Mouse: Decodable, Sendable { let speed: String; let speeds: [String] }
-        var mouse: Mouse?
     }
     struct Updates: Decodable, Sendable {
         let commit, date, base, version, previous: String

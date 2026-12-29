@@ -26,7 +26,7 @@ FEST = dict(aspect=o.NORMAL, prewarmed='on', display='gamemode', hud='apple', lo
             frame_rate='30', first_person='off', input_guide='off', metalfx_direct='off')
 FREI = 'version', 'controller'                  # das waehlt jeder selbst, und es steht im Ergebnis
 # Das alles bleibt, wie es jemand eingestellt hat. Maus und Zeichen kosten nichts, und "M3/M4 Experimental Shader Speedup" steht im Ergebnis (anders)
-EIGEN = (*FREI, 'mouse', 'button_symbols', 'm5_shaders')
+EIGEN = (*FREI, 'mouse', *o.MAUS, 'button_symbols', 'm5_shaders')
 RESERVE_S = 2
 # Drei Wochen nach dem Speichern faengt das Spiel mit diesem Spielstand woanders an. Kennt winmac.exe den Schalter fuer die Uhr, beginnt der Tag im Spiel immer
 # gleich, und der Spielstand laeuft nie ab. Sonst gilt er einen Tag weniger als drei Wochen

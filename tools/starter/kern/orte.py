@@ -273,6 +273,9 @@ class Fassung:
         """Die von Nintendo kennt das Programm erst mit diesem Schalter. Ein aelteres liesse die Zeichen dann alle weg."""
         return '' if self.exe is None or kennt(self.exe, 'WINMAC_PROMPTS_FOLLOW' if nintendo else 'WINMAC_PROMPTS') else AELTER
 
+    def ohne_mausregler(self, schalter):
+        return '' if self.exe is None or kennt(self.exe, schalter) else AELTER
+
     def ohne_controller(self):
         return '' if self.exe is None or kennt(self.exe, 'WINMAC_PAD_SETTINGS') else AELTER
 

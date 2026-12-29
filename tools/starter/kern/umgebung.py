@@ -726,6 +726,7 @@ def bauen(wahl, lage, lauf=None):
     e.update(CONTROLLER[wahl['controller']], WINMAC_HOST_KEYS='1', WINMAC_MOUSE_PAD='1')     # neben dem Controller (WINMAC_ONE_PAD)
     if wahl['mouse'] == 'off' and wahl['controller'] != 'keyboard':
         e['WINMAC_MOUSE_PAD'] = lage.einmal('ohne_maus', lage.orte.hybrid.ohne_maus)
+    e.update({s: '%g' % wahl[n] for n, s in o.MAUS.items() if wahl[n] != 1 and o.gilt(n, wahl)})        # bei 1× steht nichts da: Dann ist die Maus genau so wie ohne die Regler
     if wahl['display'] != 'window':
         e['WINMAC_FULLSCREEN'] = '1'
     e['MTL_HUD_ENABLED'], e['WINMAC_METAL_FPS_OVERLAY'] = ANZEIGE[wahl['hud']]

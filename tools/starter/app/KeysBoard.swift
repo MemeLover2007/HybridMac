@@ -180,22 +180,23 @@ struct KeysCard: View {
     }
 }
 
+/// How the mouse moves the camera. A version of the game's program that does not know one of the sliders yet has no line for it.
 struct MouseCard: View {
     @Environment(Starter.self) private var starter
-    let mouse: Status.Keys.Mouse
+    let options: [Status.Option]
     private var isPlaying: Bool { if case .playing = starter.work { true } else { false } }
 
     var body: some View {
-        Card(title: "Mouse") {} content: {
-            let place = mouse.speeds.firstIndex(of: mouse.speed) ?? 0
-            HStack(spacing: Look.Card.beside) {
-                Text("Speed").lettering(.label)
-                Slide(title: "Speed of the mouse", value: Binding { Double(place) } set: { new in Task { await starter.load(["--mouse-speed", mouse.speeds[Int(new)]]) } },
-                      range: 0...Double(max(1, mouse.speeds.count - 1)), step: 1, mark: mouse.speeds.firstIndex(of: "1x").map(Double.init), text: mouse.speed)
-                Text(mouse.speed.replacing("x", with: "×")).lettering(.label).monospacedDigit().frame(width: Look.Slider.number, alignment: .trailing).accessibilityHidden(true)
+        Card(title: "Mouse") { Explained(options: options, signs: [:]) } content: {
+            Grid(alignment: .leading, horizontalSpacing: Look.Card.beside, verticalSpacing: Look.Card.part) {
+                ForEach(options) { option in
+                    GridRow {
+                        Text(option.title).lettering(.label).fixedSize()
+                        Percent(option: option, longest: .infinity)
+                    }
+                }
             }
-            .frame(minHeight: Look.Card.row)
-            Caption(isPlaying ? "Counts from the next start on. In the game that is running, change it in the F10 menu." : "How fast the camera turns. In the game it is in the F10 menu, under Controls.")
+            Caption(isPlaying ? "Counts from the next start on. In the game that is running, the F10 menu changes the look speed." : "1× is as it was at first. The look speed is in the game's F10 menu too.")
         }
     }
 }

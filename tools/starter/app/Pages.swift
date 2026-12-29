@@ -38,7 +38,8 @@ struct ControlsPage: View {
             }
             if controls.shown == .keys, status.keys?.change != nil {
                 KeysCard(controls: controls).column(0, ofThree: 0)
-                if let mouse = status.keys?.mouse { MouseCard(mouse: mouse).column(1, ofThree: 1) }
+                let mouse = status.options(on: "mouse")
+                if !mouse.isEmpty { MouseCard(options: mouse).disabled(starter.busy).column(1, ofThree: 1) }
             }
             PlayCard(options: status.options(on: "controls"), fixed: status.fixed, isWide: controls.shown != .keys).disabled(starter.busy).columns(0...1, ofThree: controls.shown == .keys ? 2...2 : 0...2)
         }

@@ -55,6 +55,7 @@ class Regler(NamedTuple):
     von: float
     bis: float
     schritt: float
+    mal: bool = False   # ein Vielfaches (1.5×) statt Prozent
 
 
 class Beleg(NamedTuple):
@@ -94,6 +95,8 @@ AN_AUS = (Wert('on', 'On'), Wert('off', 'Off'))
 HOOKS, POP = 'apps/winmac/src/hooks.rs', 'crates/winmac-hle/src/population.rs'
 BRUECKE = 'tools/macos/metal-bridge.sh'
 EFFEKTE = 'crates/winmac-gpu/src/screen_effects.rs'
+# Die Regler der Maus und ihre Schalter. 1× heisst: wie ohne den Regler
+MAUS = dict(mouse_speed='WINMAC_MOUSE_SENS', mouse_updown='WINMAC_MOUSE_UPDOWN', mouse_aim='WINMAC_MOUSE_AIM')
 WEICH = ('heat_haze', 'distance_blur', 'depth_of_field')        # was das Spiel in der Ferne weich zeichnet. "On" heisst: wie das Spiel
 GEZEICHNET = ('playstation', 'nintendo', 'keyboard')        # die Knopfsymbole, die HybridMac zeichnet (WINMAC_PROMPTS). Die von Xbox hat das Spiel selbst
 PAD, PADWAHL = 'crates/winmac-hle/src/modules/gameinput.rs', 'crates/winmac-hle/src/modules/gameinput_controller.rs'
@@ -126,6 +129,15 @@ OPTIONEN = (
            'With a controller the mouse and the trackpad move the camera too. Off, a bump of the table changes nothing in the game. The keys go on working, and '
            '"Keyboard and mouse" always has the mouse.',
            (Beleg('WINMAC_MOUSE_PAD', PAD, 'fn mouse_plays_says'),)),
+    Option('mouse_speed', 'Mouse look speed', 'mouse', (),
+           'How fast the camera turns with the mouse and the trackpad. The F10 menu has it too, under Controls.',
+           (Beleg('WINMAC_MOUSE_SENS', PAD, 'std::env::var("WINMAC_MOUSE_SENS")'),), Regler(0.5, 3, 0.25, True)),
+    Option('mouse_updown', 'Up and down', 'mouse', (),
+           'How fast the camera goes up and down with the mouse, next to how fast it turns.',
+           (Beleg('', 'tools/starter/kern/optionen.py', "mouse_updown='WINMAC_MOUSE_UPDOWN'"),), Regler(0.5, 2, 0.05, True)),
+    Option('mouse_aim', 'While aiming', 'mouse', (),
+           'How fast the mouse is while you aim, next to how fast it is otherwise. Less makes it easier to hit.',
+           (Beleg('', 'tools/starter/kern/optionen.py', "mouse_aim='WINMAC_MOUSE_AIM'"),), Regler(0.25, 1.5, 0.05, True)),
     Option('input_guide', 'Button guide', 'controls', AN_AUS,
            "A small strip in the game: which of your keys, or which sign on a DualSense, is which of the game's eight buttons. F9 hides or shows it.",
            (Beleg('WINMAC_INPUT_GUIDE', 'crates/winmac-hle/src/modules/gameinput_guide.rs', 'fn from_env'),)),
@@ -280,8 +292,8 @@ FRUEHERE_OPTIONEN = {'frame_generation_cleanup': Option('frame_generation_cleanu
 
 # So lief der Hybrid am 24.12.2026 ab 11:27, auch die Aufzeichnung lief dort mit. Bis zum 26.12.2026 war sie hier trotzdem aus. Jetzt ist sie an: Geht etwas
 # schief, gibt es das Log schon, und niemand muss den Fehler noch einmal herbeispielen. Wer eine Fassung von vorher hat, kommt einmal darauf (umstieg.py)
-STANDARD = dict(version='hybrid', console='x', controller='dualsense', mouse='on', input_guide='off', button_symbols='auto', first_person='off', display='gamemode', aspect=NORMAL, output='1080p', inner='1280x720',
-                fsr4='on', metalfx_direct='off', sharpness='game', texture_filter='auto', heat_haze='on', distance_blur='on', depth_of_field='on', vignette=100, frame_rate='30', frame_generation='off', frame_rate_shown='max', anti_lag='on', hdr='on', raytracing='on', draw_distance=0.7, pedestrians=0.5,
+STANDARD = dict(version='hybrid', console='x', controller='dualsense', mouse='on', mouse_speed=1.0, mouse_updown=1.0, mouse_aim=1.0, input_guide='off', button_symbols='auto', first_person='off', display='gamemode', aspect=NORMAL, output='1080p', inner='1280x720',
+                fsr4='on', metalfx_direct='off', sharpness='game', texture_filter='auto', heat_haze='on', distance_blur='on', depth_of_field='on', frame_rate='30', frame_generation='off', frame_rate_shown='max', anti_lag='on', hdr='on', raytracing='on', draw_distance=0.7, pedestrians=0.5,
                 traffic=0.5, prewarmed='on', m5_shaders='off', hud='apple', log='on', log_level='medium')
 
 
@@ -317,7 +329,7 @@ def wert_lesen(name, wert):
             return wert
     if o.regler and not isinstance(wert, bool):
         try:
-            zahl = float(str(wert).replace(',', '.').rstrip('%'))
+            zahl = float(str(wert).replace(',', '.').rstrip('x×' if o.regler.mal else '%'))
         except ValueError:
             zahl = None
         if zahl is not None:
@@ -333,7 +345,7 @@ def gilt(id, wahl):
     """Wirkt diese Option bei dieser Wahl ueberhaupt? Das Original stellt fast alles selbst ein."""
     return ((wahl['version'] != 'original' or id in ('version', 'console', 'log', 'log_level')) and (id != 'log_level' or wahl['log'] == 'on') and
             (id != 'frame_rate_shown' or wahl['frame_generation'] != 'off') and (id != 'mouse' or wahl['controller'] != 'keyboard') and
-            (id != 'metalfx_direct' or wahl['fsr4'] == 'off'))
+            (id != 'metalfx_direct' or wahl['fsr4'] == 'off') and (id not in MAUS or wahl['controller'] == 'keyboard' or wahl['mouse'] == 'on'))
 
 
 def marke(name, wert, wahl, lage=None):
@@ -425,12 +437,14 @@ def zeigen(name, wert, wahl=None):
             return w.name
     if not o.regler:
         return FRUEHER.get((name, wert), str(wert))
-    return '%d %%' % round(wert if o.regler.bis > 2 else wert * 100)
+    return '%g×' % wert if o.regler.mal else '%d %%' % round(wert if o.regler.bis > 2 else wert * 100)
 
 
 def zeilen(wahl):
-    """[(Titel, Wert)] fuer das Protokoll. Eines von frueher nennt auch, was es nicht mehr gibt. Das Format steht nur da, wenn es ein anderes ist als sonst."""
-    return [(x.titel, zeigen(n, w, wahl)) for n, w in wahl.items() for x in [NACH_ID.get(n) or FRUEHERE_OPTIONEN.get(n)] if x and (n, w) != ('aspect', NORMAL)]
+    """[(Titel, Wert)] fuer das Protokoll. Eines von frueher nennt auch, was es nicht mehr gibt. Das Format steht nur da, wenn es ein anderes ist als sonst, und
+    ein Regler der Maus, wenn jemand ihn bewegt hat."""
+    return [('Mouse, '*(n in ('mouse_updown', 'mouse_aim'))+(x.titel.lower() if n in ('mouse_updown', 'mouse_aim') else x.titel), zeigen(n, w, wahl)) for n, w in wahl.items()
+            for x in [NACH_ID.get(n) or FRUEHERE_OPTIONEN.get(n)] if x and (n, w) != ('aspect', NORMAL) and not (n in MAUS and w == 1)]
 
 
 def wertname(name, w, wahl):
@@ -551,7 +565,7 @@ def moeglich(name, wahl, lage=None):
 
 
 # Was von was abhaengt: zuerst die Fassung und die Konsole, dann das Bildformat, die Ausgabe und die innere Groesse
-REIHE = ('version', 'console', 'aspect', 'output', 'inner', 'fsr4', 'metalfx_direct', 'frame_rate', 'frame_generation', 'frame_rate_shown', 'anti_lag', 'hdr', 'raytracing', 'sharpness', 'texture_filter', *WEICH, 'vignette', 'controller', 'mouse', 'input_guide', 'button_symbols',
+REIHE = ('version', 'console', 'aspect', 'output', 'inner', 'fsr4', 'metalfx_direct', 'frame_rate', 'frame_generation', 'frame_rate_shown', 'anti_lag', 'hdr', 'raytracing', 'sharpness', 'texture_filter', *WEICH, 'controller', 'mouse', *MAUS, 'input_guide', 'button_symbols',
          'first_person', 'display', 'prewarmed', 'm5_shaders', 'draw_distance', 'pedestrians', 'traffic', 'hud', 'log', 'log_level')
 
 
@@ -614,6 +628,8 @@ def stand(name, wert, wahl, lage=None):
         return UNTESTED, 'Try F9 to hide the guide. The guide still needs a test in the game.'
     if (name, wert) == ('mouse', 'off'):
         return UNTESTED, 'Nobody has played with it yet.'
+    if name in MAUS and wert != 1:
+        return UNTESTED, 'Not tried in the game yet.'
     if (name, wert) == ('first_person', 'on'):
         return UNTESTED, 'Tried in the game for some seconds only, on foot and in a car.'
     if name == 'version' and wert != 'original' and lage is not None and lage.ungeprueft():

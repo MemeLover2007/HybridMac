@@ -141,8 +141,8 @@ class Lauf(Basis):
             menue.write_text(text)
             ist.append((*start('--log', 'on'), auswahl()['frame_generation']))
         self.assertEqual(ist, [
-            (0, '0:', ['What you changed in the F10 menu also counts for the next start. Frame generation: Apple MetalFX, Upscaler: spatial, Mouse look speed: 2x.'], True, 'on'),
-            (0, '1: [picture] upscaler = spatial [controls] mouse_speed = 2x', ['Still set from the F10 menu in the game: Upscaler spatial, Mouse look speed 2x. Choose "default" there to take it back.'], False, 'on')])
+            (0, '0:', ['What you changed in the F10 menu also counts for the next start. Frame generation: Apple MetalFX, Mouse look speed: 2×, Upscaler: spatial.'], True, 'on'),
+            (0, '1: [picture] upscaler = spatial', ['Still set from the F10 menu in the game: Upscaler spatial. Choose "default" there to take it back.'], False, 'on')])
         fsr4 = next(x for x in json.loads(self.rufen('state', '--json')[1])['options'] if x['id'] == 'fsr4')
         self.assertIn('"Upscaler: spatial" in the F10 menu', next(w['text'] for w in fsr4['values'] if w['id'] == fsr4['value']))
 
@@ -1225,8 +1225,8 @@ class Benchmark(Basis):
     def test_ohne_die_wahl_unter_f10(self):
         """Ein Benchmark beginnt ohne das, was jemand im Spiel unter F10 eingestellt hat, und aendert daran nichts"""
         self.assertEqual(self.rufen('state', '--save', '--choice', '{"traffic": 0.8}', '--json')[0], 0)
-        (self.w/'zustand/f10.json').write_text('{"lines": {"mouse_speed": "2x"}, "beside": {}}')
-        (self.w/'spiel/f10').write_text('[picture]\nupscaler = bilinear\nanti_lag = off\n[controls]\nmouse_speed = 3x\n')
+        (self.w/'zustand/f10.json').write_text('{"lines": {"present_filter": "linear"}, "beside": {}}')
+        (self.w/'spiel/f10').write_text('[picture]\nupscaler = bilinear\nanti_lag = off\n[controls]\ncontrol_scheme = classic\n')
         gespeichert = lambda: [(self.w/'zustand'/n).read_text() for n in ('auswahl.json', 'f10.json')]
         vorher = gespeichert()
         code, zeilen, _, text = self.fahren('kurz', '--benchmark', 'x')

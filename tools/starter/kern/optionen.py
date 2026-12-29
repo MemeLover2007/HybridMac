@@ -128,7 +128,8 @@ OPTIONEN = (
            (Beleg('WINMAC_FSR4', BRUECKE, 'static int fsr4_requested'),
             Beleg('WINMAC_FIDELITYFX_METALFX', 'crates/winmac-hle/src/modules/fidelityfx.rs', 'WINMAC_FIDELITYFX_METALFX'))),
     Option('sharpness', 'Sharpness', 'picture', (Wert('game', "The game's choice"),),
-           'Sharpening after upscaling, with FSR 4 and with MetalFX. Any value above 0 adds a pass over the whole picture.',
+           'Sharpening after upscaling, with FSR 4 and with MetalFX. Any value above 0 adds a pass over the whole picture. MetalFX makes softer what moves, so that is sharpened '
+           'even with the choice of the game, and with a value here it never gets less than what stands still. 0 switches that off as well.',
            (Beleg('WINMAC_METALFX_SHARPNESS', BRUECKE, 'WINMAC_METALFX_SHARPNESS'),), Regler(0, 100, 5)),
     Option('texture_filter', 'Texture filter', 'picture',
            (Wert('auto', 'Automatic'), Wert('game', "The game's choice"), *(Wert(n, n+'×') for n in ('2', '4', '8', '16'))),

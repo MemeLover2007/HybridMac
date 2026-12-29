@@ -8706,6 +8706,7 @@ struct graphics_args {
 };
 #include "wire-overlay.h"
 #include "cloud-motion.h"
+#include "mfx-motion.h"
 static NTSTATUS make_graphics(void *p)
 {
     struct graphics_args *a = p;
@@ -16278,7 +16279,7 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
             } else if (k == K_SPATIAL_UPSCALE || k == K_SYNC_DEPTH || k == K_WIRE_RESOLVE) {
                 tlab_bytes += 48;
             } else if (k == K_TEMPORAL_UPSCALE) {
-                tlab_bytes += 192 + 48;                                  // the last for cloud-motion.h
+                tlab_bytes += 192 + 48 + 16;                             // the last two for cloud-motion.h and mfx-motion.h
             } else if (k == K_AMBIENT && l == 10) {
                 tlab_bytes += (sizeof(struct ambient_words) + 15ull) & ~15ull;
             } else if (k == K_DRAIN && l == 2 && w[i + 1]) {
@@ -17325,6 +17326,18 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
                             m4_prev_fsr4 = encoded_fsr4;
                             m4_prev_pres = current;
 #endif
+                            // WINMAC_METALFX_MOTION_SHARP (mfx-motion.h): what moves is sharpened on the way into the title's target, so MetalFX writes beside it.
+                            struct mfx_motion_args mm;
+                            int moves = !encoded_fsr4 && mfx_motion_on(&mm, motion_tex, dst_tex, env_sharp, use_sharp, uflags, in_w, in_h, out_w, out_h, mfx_temporal.motionVectorScaleX,
+                                                                       mfx_temporal.motionVectorScaleY, mfx_temporal.reset, direct_dst);
+                            if (moves && direct_dst) {
+                                id<MTLTexture> beside = ensure_mfx_out(out_w, out_h, out_usage, cb_retain);
+                                if (beside) {
+                                    m4_ensure_resident(beside);
+                                    mfx_temporal.outputTexture = out_tex = beside;
+                                    direct_dst = 0;
+                                } else moves = 0;
+                            }
                             if (!encoded_fsr4) {
                                 u64 wait_v = 0;
                                 M4_FLUSH_FOR_M3(wait_v);
@@ -17356,18 +17369,21 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
                             if (direct_dst) {
                                 did_mfx = 1;
                             } else {
-                                int fast_pack = fsr4_pack_opt && dst_rgb9e5 && use_sharp <= 0.001f &&
+                                int fast_pack = !moves && fsr4_pack_opt && dst_rgb9e5 && use_sharp <= 0.001f &&
                                                 out_tex.pixelFormat == MTLPixelFormatRGBA16Float;
-                                id<MTLComputePipelineState> fp = mfx_finish_pipeline(fast_pack ? 3 : (dst_rgb9e5 ? 1 : 0));
+                                id<MTLComputePipelineState> fp = moves ? mfx_motion_pso[dst_rgb9e5 ? 1 : 0] : mfx_finish_pipeline(fast_pack ? 3 : (dst_rgb9e5 ? 1 : 0));
                                 if (fp) {
                                     struct mfx_finish_args fa = { out_w, out_h, use_sharp, 0.0f };
-                                    MTLGPUAddress fga = m4_tlab_push(tlab, tlab_ptr, &tlab_used, tlab_cap, &fa, sizeof(fa));
+                                    MTLGPUAddress fga = moves ? m4_tlab_push(tlab, tlab_ptr, &tlab_used, tlab_cap, &mm, sizeof(mm))
+                                                              : m4_tlab_push(tlab, tlab_ptr, &tlab_used, tlab_cap, &fa, sizeof(fa));
                                     if (!fga) { ok = 0; break; }
                                     M4_COMPUTE;
                                     [ce4 setComputePipelineState:fp];
                                     M4_RESET_COMPUTE_CACHE(); m4_inval_arg_c();
                                     [m4_arg_c setTexture:out_tex.gpuResourceID atIndex:0];
                                     [m4_arg_c setTexture:dst_tex.gpuResourceID atIndex:1];
+                                    // Written before the scaler, which reads it too: this command buffer waits for the scaler's, and that one for all before it.
+                                    if (moves) [m4_arg_c setTexture:motion_tex.gpuResourceID atIndex:2];
                                     [m4_arg_c setAddress:fga atIndex:0];
                                     if (fast_pack) {
                                         [ce4 dispatchThreadgroups:MTLSizeMake((out_w + 31) / 32, (out_h + 7) / 8, 1)
@@ -20592,15 +20608,22 @@ static NTSTATUS submit(void *p)
                             atomic_fetch_add(&cb_inflight, 1);
                             [mfx_cb commit];
                             // Copy / sharpen / RGB9E5-pack MetalFX output into the title's destination texture.
-                            id<MTLComputePipelineState> fp = mfx_finish_pipeline(dst_rgb9e5 ? 1 : 0);
+                            // WINMAC_METALFX_MOTION_SHARP (mfx-motion.h): and sharpen what moves.
+                            struct mfx_motion_args mm;
+                            const int moves = !encoded_fsr4 && mfx_motion_on(&mm, motion_tex, dst_tex, env_sharp, use_sharp, uflags, in_w, in_h, out_w, out_h, mfx_temporal.motionVectorScaleX,
+                                                                             mfx_temporal.motionVectorScaleY, mfx_temporal.reset, 0);
+                            id<MTLComputePipelineState> fp = moves ? mfx_motion_pso[dst_rgb9e5 ? 1 : 0] : mfx_finish_pipeline(dst_rgb9e5 ? 1 : 0);
                             if (fp) {
                                 struct mfx_finish_args fa = { out_w, out_h, use_sharp, 0.0f };
-                                COMPUTE
+                                COMPUTE                                      // waits for the fence: for the scaler, and for what wrote the motion before it
                                 [compute setComputePipelineState:fp];
                                 RESET_COMPUTE_CACHE();
                                 [compute setTexture:out_tex atIndex:0];
                                 [compute setTexture:dst_tex atIndex:1];
-                                [compute setBytes:&fa length:sizeof(fa) atIndex:0];
+                                if (moves) {
+                                    [compute setTexture:motion_tex atIndex:2];
+                                    [compute setBytes:&mm length:sizeof(mm) atIndex:0];
+                                } else [compute setBytes:&fa length:sizeof(fa) atIndex:0];
                                 [compute dispatchThreadgroups:MTLSizeMake((out_w + 7) / 8, (out_h + 7) / 8, 1)
                                         threadsPerThreadgroup:MTLSizeMake(8, 8, 1)];
                                 [compute memoryBarrierWithScope:MTLBarrierScopeTextures];

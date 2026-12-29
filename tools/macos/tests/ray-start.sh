@@ -139,7 +139,10 @@ OBJC
     (void)m4_c_wave_kind; (void)m4_as_seen_n; (void)m4_as_read_n; (void)m4_rt_sz_n; (void)m4_as_blas_dirty; (void)m4_as_tlas_dirty; (void)m4_as_tlas_src_n; (void)m4_bw_n; (void)m4_br_n; (void)m4_bw_bloom; (void)m4_br_bloom;
     (void)m4_rtp_wn; (void)m4_rtp_rn; (void)m4_uav_wn; (void)cur_uav_clr_mode; (void)va_ohne; (void)cur_cpipe; (void)va_c; (void)m4_ind_bar;
 }
-// The submission has a command that cannot be read: the bridge's own text for throwing the open order away. Returns 0 as it does there.
+OBJC
+    cat "$root/tools/metal/bridge/old-gaps.h"
+    cat <<'OBJC'
+// The submission has a command that cannot be read: the bridge's own text for throwing the open order away. Returns 0 as it does there. What it used is free once the next submission is done.
 static int thrown_away(void)
 {
     static pthread_mutex_t submit_lock = PTHREAD_MUTEX_INITIALIZER;
@@ -151,8 +154,13 @@ static int thrown_away(void)
     const u64 at = 5;
     u64 serial_slot = 1, *const rt_scratch_serial_slot = &serial_slot;
     id rt_scratch = [NSObject new], m4_al = nil;
+    static u64 m4_scratch_serial[2] = { 3, 3 }, m4_tlab_serial[2] = { 3, 3 };
+    const u64 last_serial = 8;
+    const int scratch_slot = 1, tlab_slot = 0;
+    NSMutableArray *cb_retain = [NSMutableArray arrayWithObject:[NSObject new]];
     Commands *const m4_cb = [Commands new];
     pthread_mutex_lock(&submit_lock);
+#define return assert(serial_slot == 9 && m4_scratch_serial[1] == 9 && m4_scratch_serial[0] == 3 && m4_tlab_serial[0] == 9 && og_refused.count == 1); return
 #define aw_art() 1
 #define m4_defer_unresident_rt(buffer) ((void)(buffer))
 #define m4_drain_deferred_unresident_rt() ((void)0)
@@ -160,6 +168,7 @@ static int thrown_away(void)
 OBJC
     sed -n '/^        if (!ok) {$/,/^        }$/p' "$tmp/submit.text"
     cat <<'OBJC'
+#undef return
     return 1;
 }
 // The emergency brake ends the game, and the chip still has these: an older one that shows a picture, which is not of Metal 4, and three of the main and the second queue.
@@ -599,6 +608,7 @@ static Event *m4_drain_event, *m4_cut_event, *m4_pres_done_event;
 static u64 m4_drain_val, m4_cut_val, m4_pres_inflight_ov, m4_pres_inflight_ov_parent;
 static u64 now_ns(void) { return 0; }
 OBJC
+    cat "$root/tools/metal/bridge/old-gaps.h"
     grep '^    K_DRAIN = ' "$bridge" | sed 's/^ *\(K_DRAIN = [0-9]*\).*/enum { \1 };/'
     # The macros without what is only for time marks
     sed -n '/^#define M4_END_COMPUTE do {/,/^        } while (0)$/p; /^#define M4_COMPUTE do {/,/^        } while (0)$/p; /^#define NQ_ENDE(/,/^        } while (0)$/p; /^#define NQ_TEILEN(/,/^        } while (0)$/p; /^#define NQ_BEGINN(/,/^        } while (0)$/p' "$bridge" |
@@ -630,6 +640,7 @@ static void run(const char *s, const unsigned *ways)
         Order *m4_cb = [Order new];
         id m4_al = nil, scratch = nil, tlab = nil, rt_scratch = nil, m4_arg_c = nil;
         NSMutableArray *cb_retain = nil;
+        NSUInteger cb_own = 0;
         Encoder *ce4 = nil;
         struct { u64 words; } args = { 0 }, *a = &args;
         struct bb bb = { 0 };
@@ -807,7 +818,9 @@ static NSObject *some;
 #define MTLGPUAddress u64
 static Buffer rt_ecken_buf;
 static _Atomic u64 m4_rt_prep_conc_n, m4_rt_mega_n, m4_rt_mega_jobs, bar_sent;
+static u64 now_ns(void) { return 0; }
 OBJC
+    cat "$root/tools/metal/bridge/old-gaps.h"
     for name in VA_VIS VA_ERLEDIGT 'VA_ZUSATZ' VA_MEHRERE M4_C_BARRIER_VA M4_C_BARRIER M4_FLUSH_PENDING_BAR VA_SPUELEN VA_WEIT; do
         sed -n "/^#define $name(.*[^\\\\]\$/p; /^#define $name(.*\\\\\$/,/[^\\\\]\$/p" "$bridge"
     done

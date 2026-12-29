@@ -9034,6 +9034,7 @@ enum {
 #include "group-limit.h"
 #include "count-memory.h"
 #include "indirect-row.h"
+#include "old-gaps.h"
 
 // Indirect records are clamped on the GPU before they run, as the D3D12
 // path clamps them (src/indirect-clamp.hlsl, the same rules): vertex and
@@ -11965,6 +11966,7 @@ static int nb_befehl(struct nb_lauf *l, const u64 *w, u64 words, u64 at, u64 k, 
         l->grund = 2;
         if (len != 6 || !neben) return len != 6 ? r : 0;
         if (bau_an && nb_beruehrt(o[0], o[1], o[4])) {
+            if (og_on() & 32) og_touched = o[0] != aw_groessen || nb_beruehrt(o[2], o[3], o[4]);
             if (o[0] != aw_groessen) nb_merk(o[0], o[1], o[4]);         // the block reads here as well: who overwrites it on the main queue has to wait
             nb_merk(o[2], o[3], o[4]); aw_neu(o[0] == aw_groessen); return r | NB_BAU;
         }
@@ -12202,7 +12204,7 @@ static int kt_weiter(struct kt_lauf *k, struct nb_lauf *l, const u64 *w, u64 wor
         }
     }
     const u64 h = w[*at];
-    if ((k->an & 8) && bau_an && (h & 0xffff) == K_BARRIER && *at < k->bis) { if (h >> AW_ZEICHEN & 1) aw_frei(); kt_d.z_schranke++; *at += (h >> 16) & 0xffff; return ((h >> 16) & 0xffff) != 0; }
+    if ((k->an & 8) && bau_an && (h & 0xffff) == K_BARRIER && *at < k->bis) { if (h >> AW_ZEICHEN & 1) aw_frei(); kt_d.z_schranke++; og_out = 1; *at += (h >> 16) & 0xffff; return ((h >> 16) & 0xffff) != 0; }
     if (*at >= k->bis && (k->an & 5) && kt_baut(w, words, *at)) {
         kt_suche(k, l, w, words, *at);
         if (k->nv) {
@@ -15654,6 +15656,7 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
         int rt_scratch_slot = -1;
         u64 rt_scratch_used = 0;
         NSMutableArray *cb_retain = nil;
+        NSUInteger cb_own = 0;                      // what is in there from here on belongs to the command at hand (old-gaps.h)
         int prof_mode = sp_now(atomic_load_explicit(&tm_bild, memory_order_relaxed), pt_modus(mk_now(now_ns())));
         int prof_slot = prof_mode ? m4_prof_acquire() : M4_PROF_OFF;
         if (prof_slot == -2 && !m4_pass_profile_on()) { mk_without(); prof_mode = 0; prof_slot = M4_PROF_OFF; }
@@ -15898,12 +15901,12 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
             const int _mit = (mit); \
             const MTLStages _nach = m4_c_dirty | (_mit ? va_ohne : 0); \
             if (_nach) { \
-                MTLStages _bst = m4_c_bar_pending || (_mit && (va_ohne || m4_alias == 3)) ? M4_COMP_STAGES : (before_st); \
+                const MTLStages _eng = m4_c_bar_pending || (_mit && (va_ohne || m4_alias == 3)) ? M4_COMP_STAGES : (before_st), _bst = og_stages(_eng, M4_COMP_STAGES); \
                 MTL4VisibilityOptions _vis = m4_alias ? VA_VIS(_mit) : (((m4_c_dirty == MTLStageDispatch) && (_bst == MTLStageDispatch)) \
                     ? disp_vis : MTL4VisibilityOptionDevice); \
                 [ce4 barrierAfterEncoderStages:m4_compute_stages(_nach) beforeEncoderStages:m4_compute_stages(_bst) visibilityOptions:_vis]; \
                 VA_ZAEHLE(VA_RECHNEN, _vis); \
-                if (m4_alias >= 2) { if (!_mit) va_ohne |= _nach; else if (_bst & MTLStageDispatch) VA_ERLEDIGT(); else va_ohne = 0; } \
+                if (m4_alias >= 2) { if (!_mit) va_ohne |= _nach; else if (_eng & MTLStageDispatch) VA_ERLEDIGT(); else va_ohne = 0; } \
                 if (m4_c_bar_pending) { atomic_fetch_add(&bar_sent, 1); m4_c_bar_pending = 0; } \
                 m4_c_dirty = 0; m4_c_last_no_auto = 0; m4_as_seen_n = 0; m4_as_read_n = 0; m4_rt_sz_n = 0; m4_as_blas_dirty = 0; m4_as_tlas_dirty = 0; m4_as_tlas_src_n = 0; \
                 m4_bw_n = 0; m4_br_n = 0; m4_bw_bloom = 0; m4_br_bloom = 0; m4_rtp_wn = 0; m4_rtp_rn = 0; m4_uav_wn = 0; cur_uav_clr_mode = -1; m4_c_wave_kind = M4_WAVE_NONE; \
@@ -16006,7 +16009,7 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
             if (rt_scratch && rt_scratch_used + rt_need > rt_scratch.length) { \
                 atomic_fetch_add_explicit(&m4_rt_scratch_splits_n, 1, memory_order_relaxed); \
                 if (ce4 && (m4_c_dirty | va_ohne)) { \
-                    MTLStages _bst = m4_c_bar_pending || va_ohne ? M4_COMP_STAGES : MTLStageAccelerationStructure; \
+                    MTLStages _bst = m4_c_bar_pending || va_ohne ? M4_COMP_STAGES : og_stages(MTLStageAccelerationStructure, M4_COMP_STAGES); \
                     [ce4 barrierAfterEncoderStages:m4_compute_stages(m4_c_dirty | va_ohne) beforeEncoderStages:m4_compute_stages(_bst) visibilityOptions:M4_VIS]; \
                     VA_ZAEHLE(VA_RECHNEN, M4_VIS); \
                     va_ohne = 0; \
@@ -16032,7 +16035,7 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
             if (m4_cb_split_diag_on()) atomic_fetch_add(&m4_cb_split_mfx_n, 1); \
             prof_slot = prof_mode ? m4_prof_acquire() : M4_PROF_OFF; \
             cb_had_fsr4 = 0; \
-            cb_retain = nil; \
+            cb_retain = og_rest(cb_retain, &cb_own); \
             m4_wait_present_on_q4(); \
             nq_haupt_wartet(); \
             u64 _hv = ++m4_handoff_val; \
@@ -16056,7 +16059,7 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
             else m4_commit_cb(m4_al, m4_cb, 0, 0, cb_had_fsr4, scratch, tlab, rt_scratch, 0, cb_retain, prof_slot, _nq_bb); \
             prof_slot = prof_mode ? m4_prof_acquire() : M4_PROF_OFF; \
             cb_had_fsr4 = 0; \
-            cb_retain = nil; \
+            cb_retain = og_rest(cb_retain, &cb_own); \
             m4_acquire_pair(&m4_al, &m4_cb); \
             [m4_cb beginCommandBufferWithAllocator:m4_al]; \
         } while (0)
@@ -16284,6 +16287,7 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
         int aw_zaun = 0;
         while (at < a->words || kt.um >= 0) {
             const u64 va_ab = at;
+            cb_own = cb_retain ? cb_retain.count : 0;
             if (kt.an && kt_weiter(&kt, &nb_l, w, a->words, &at, ce4 && nb_enc)) {      // it may have passed a barrier
                 if (m4_alias != 3) VA_WEIT();
                 else if (at > va_ab && va_vorbei(w, va_ab, at < a->words ? at : a->words)) { VA_WEIT(); VA_ZUSATZ(); }
@@ -17439,7 +17443,7 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
                             tlas_blit_ov = 1;
                         }
                     }
-                    if (!blit_ov || m4_blit_need_bar(cp_dirty, m4_bw, m4_bw_n, m4_bw_bloom, m4_br, m4_br_n, m4_br_bloom, blit_cap, o[0], o[1], o[1] + o[4], o[2], o[3], o[3] + o[4])) {
+                    if (!blit_ov || (nb_ziel && og_copy()) || m4_blit_need_bar(cp_dirty, m4_bw, m4_bw_n, m4_bw_bloom, m4_br, m4_br_n, m4_br_bloom, blit_cap, o[0], o[1], o[1] + o[4], o[2], o[3], o[3] + o[4])) {
                         M4_C_BARRIER(MTLStageBlit);
                     } else if (tlas_blit_ov) {
                         atomic_fetch_add(&m4_rt_tlas_blit_ov_n, 1);
@@ -19498,7 +19502,10 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
                     m4_drain_deferred_unresident_rt();
                 }
             }
-            if (rt_scratch_serial_slot) *rt_scratch_serial_slot = 0;
+            if (rt_scratch_serial_slot) *rt_scratch_serial_slot = og_free_after(0, last_serial + 1);
+            if (scratch_slot >= 0) m4_scratch_serial[scratch_slot] = og_free_after(m4_scratch_serial[scratch_slot], last_serial + 1);
+            if (tlab_slot >= 0) m4_tlab_serial[tlab_slot] = og_free_after(m4_tlab_serial[tlab_slot], last_serial + 1);
+            og_refuse(cb_retain);
             if (prof_slot >= 0) atomic_store_explicit(&m4_prof_slots[prof_slot].in_use, 0, memory_order_release);
             [m4_cb endCommandBuffer];
             m4_return_pair(m4_al, m4_cb);
@@ -19516,6 +19523,8 @@ static NTSTATUS submit_metal4_impl(struct submit_args *a) API_AVAILABLE(macos(26
         m4_cb_bb[final_bb_slot] = bb;
         gc_close(final_bb_slot); op_close(final_bb_slot); fm_close(final_bb_slot); GL_CLOSE(final_bb_slot);
 #undef GL_CLOSE
+        cb_retain = og_with_refused(cb_retain);
+        og_say();
         m4_commit_cb(m4_al, m4_cb, serial, 1, cb_had_fsr4, scratch, tlab, rt_scratch, rt_scratch_standalone, cb_retain, prof_slot, final_bb_slot);
         if (m4_cb_split_diag_on()) atomic_fetch_add(&m4_cb_split_final_n, 1);
         pthread_mutex_unlock(&submit_lock);
@@ -21470,7 +21479,10 @@ static NTSTATUS submit(void *p)
 #undef FLUSH_PRE_MFX
         if (!ok) {
             a->bad = at;
-            if (rt_scratch_serial_slot) *rt_scratch_serial_slot = 0;
+            if (rt_scratch_serial_slot) *rt_scratch_serial_slot = og_free_after(0, last_serial + 1);
+            if (scratch_slot >= 0) scratch_serial[scratch_slot] = og_free_after(scratch_serial[scratch_slot], last_serial + 1);
+            if (tlab_slot >= 0) tlab_serial[tlab_slot] = og_free_after(tlab_serial[tlab_slot], last_serial + 1);
+            og_refuse(cb_retain);
             pthread_mutex_unlock(&submit_lock);
             return 0;
         }
@@ -21490,6 +21502,7 @@ static NTSTATUS submit(void *p)
         if (scratch_slot >= 0) { scratch_serial[scratch_slot] = serial; scratch_left[scratch_slot] = 1; }
         if (tlab_slot >= 0) tlab_serial[tlab_slot] = serial;
         if (rt_scratch_serial_slot) *rt_scratch_serial_slot = serial;
+        cb_retain = og_with_refused(cb_retain);
         [commands encodeSignalEvent:event value:serial];
         struct gt_rec *gt_copy = NULL;
         if (gt_sb && gt_n) { gt_copy = malloc(gt_n * sizeof *gt_copy); memcpy(gt_copy, gt_rec, gt_n * sizeof *gt_copy); }

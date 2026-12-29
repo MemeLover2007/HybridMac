@@ -29,12 +29,16 @@ extension Click {
                 let hits = here == aim || aim.flatMap(plan.box).map { $0.insetBy(dx: -1, dy: -1).contains(end) && !high.contains(aim!) } == true
                 if !hits { wrong.append("\(name) ends on \(here.map(plan.kind.label) ?? "nothing")") }
             }
-            // Over a shoulder button only its own line goes
+            // Over a shoulder button only its own line goes. Where the two on one side are one behind the other, the front one is reached past the rim of the other
             let own = way.spots.compactMap { if case .button(let button) = $0 { button } else { nil } }
+            var over: [PadButton: CGFloat] = [:]
             for (a, b) in zip(way.points, way.points.dropFirst()) {
-                let strange = stride(from: 0.0, through: 1, by: 0.02).compactMap { under(CGPoint(x: a.x + (b.x - a.x) * $0, y: a.y + (b.y - a.y) * $0)) }.first { high.contains($0) && !own.contains($0) }
-                if let strange { wrong.append("\(name) runs over \(plan.kind.label(strange))") }
+                let far = hypot(b.x - a.x, b.y - a.y) / scale
+                for part in stride(from: 0.0, to: 1, by: 1 / max(1, far)) {
+                    if let other = under(CGPoint(x: a.x + (b.x - a.x) * part, y: a.y + (b.y - a.y) * part)), high.contains(other), !own.contains(other) { over[other, default: 0] += 1 }
+                }
             }
+            for (other, far) in over where far > ([[.l1, .l2], [.r1, .r2]].contains(Set(own + [other])) ? 20 : 0) { wrong.append("\(name) runs over \(plan.kind.label(other)) for \(Int(far))") }
             for other in plan.ways[(i + 1)...] where Set(other.spots).isDisjoint(with: way.spots) && !(way.stub && other.stub && plan.left.contains(way.spots[0]) == plan.left.contains(other.spots[0])) {
                 if lines(way).contains(where: { one in lines(other).contains { one.insetBy(dx: -1.5, dy: -1.5).intersects($0.insetBy(dx: -1.5, dy: -1.5)) } }) {
                     wrong.append("\(name) meets \(other.spots.map { plan.kind.name($0) })")

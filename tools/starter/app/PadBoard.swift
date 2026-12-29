@@ -19,6 +19,7 @@ struct PadPlan {
     private(set) var ways: [Way] = []
     private(set) var frames: [Frame] = []
 
+    private static let small: [PadSpot] = [.button(.touchpad), .button(.create), .button(.share), .button(.options)]
     private static let cross: [PadSpot] = [.button(.up), .button(.left), .button(.right), .button(.down)], four: [PadSpot] = [.button(.north), .button(.west), .button(.east), .button(.south)]
 
     /// `lines`: the least number of lines one side has. `air`: how much of the height is above and below the drawing
@@ -28,41 +29,47 @@ struct PadPlan {
         (self.kind, self.size, step) = (kind, size, size.height / CGFloat(rows))
         self.words = min(words.upperBound, max(words.lowerBound, (size.width - wide) / 2 - gap))
         picture = CGRect(x: (size.width - wide) / 2, y: size.height * 0.02 + (high - wide / 1.5) / 2, width: wide, height: wide / 1.5)
-        // The line of the small button on top goes past above the shoulder buttons. Where they are as high as it, the drawing goes down a little
-        let low = level(0) + 9 * wide / 520 - ([.l2, .r2].compactMap(box).map(\.minY).min() ?? .infinity)
+        // The lines of the small buttons go past above the shoulder buttons. Where those are as high, the drawing goes down a little
+        let low = above(max(1, [left, right].map { $0.count { Self.small.contains($0) } }.max()!) - 1) + 9 * wide / 520 - ([.l2, .r2].compactMap(box).map(\.minY).min() ?? .infinity)
         if low > 0 { picture.origin.y += min(low, size.height - picture.maxY) }
         for onRight in [false, true] { lay(onRight ? right : left, onRight: onRight) }
     }
 
     /// What stands on the left and what on the right. Where a stick is above the D-pad, its lines are too. The small buttons come first, and of those the one that is farthest away.
     static func sides(_ spots: [PadSpot], on kind: PadKind) -> (left: [PadSpot], right: [PadSpot]) {
-        let small = [PadSpot.button(.touchpad), .button(.create), .button(.share)].filter(spots.contains).sorted { x($0, kind) > x($1, kind) }, stick: [PadSpot] = [.leftStick, .button(.l3)]
-        let isHigh = (kind.place(.l3)?.y ?? 1) < (kind.place(.up)?.y ?? 0) + 0.1
-        let left = small + [.button(.l2), .button(.l1)] + (isHigh ? stick + cross : cross + stick), right = [.button(.options), .button(.r2), .button(.r1)] + four + [.rightStick, .button(.r3)]
+        let stick: [PadSpot] = [.leftStick, .button(.l3)], isHigh = (kind.place(.l3)?.y ?? 1) < (kind.place(.up)?.y ?? 0) + 0.1
+        // One more line on the left would push those of a high stick below the D-pad
+        let others: Set<PadSpot> = isHigh ? [.button(.share), .button(.options)] : [.button(.options)]
+        let small = Self.small.filter { !others.contains($0) }.sorted { x($0, kind) > x($1, kind) }
+        let left = small + [.button(.l2), .button(.l1)] + (isHigh ? stick + cross : cross + stick), right = Self.small.filter(others.contains).sorted { x($0, kind) < x($1, kind) } + [.button(.r2), .button(.r1)] + four + [.rightStick, .button(.r3)]
         return (left.filter(spots.contains), right.filter(spots.contains))
     }
     private static func x(_ spot: PadSpot, _ kind: PadKind) -> CGFloat { if case .button(let button) = spot { kind.place(button)?.x ?? 0 } else { 0 } }
 
     func level(_ row: Int) -> CGFloat { (CGFloat(row) + 0.5) * step }
+    /// How high the line of a small button goes past the shoulder buttons: the first one level, a second one close below it
+    private func above(_ row: Int) -> CGFloat { level(0) + CGFloat(row) * 10 * picture.width / 520 }
 
     /// Where a button is, as large as it is drawn
     func box(_ button: PadButton) -> CGRect? {
         PadArt[kind].face(button).map { face in
-            let scale = picture.width / PadArt.size.width
-            return CGRect(x: picture.minX + face.seen.minX * scale, y: picture.minY + face.seen.minY * scale, width: face.seen.width * scale, height: face.seen.height * scale)
+            let seen = PadArt[kind].area(button)?.boundingRect ?? face.seen, scale = picture.width / PadArt.size.width
+            return CGRect(x: picture.minX + seen.minX * scale, y: picture.minY + seen.minY * scale, width: seen.width * scale, height: seen.height * scale)
         }
     }
 
     /// Where a way ends on L1 or L2: as near as possible to the height of its line, and where nothing lies on the button. `but`: there other ways go past
     private func height(of button: PadButton, at x: CGFloat, near y: CGFloat, box: CGRect, but others: [CGFloat]) -> CGFloat {
         let scale = picture.width / PadArt.size.width, art = PadArt[kind]
-        func isSeen(_ y: CGFloat) -> Bool { [-5.0, 0, 5].allSatisfy { by in art.top(at: CGPoint(x: (x - picture.minX) / scale, y: (y - picture.minY) / scale + by)) == button } }
-        if isSeen(y), !others.contains(where: { abs($0 - y) < 9 * scale }) { return y }
-        let all = stride(from: box.minY, through: box.maxY, by: scale / 2).filter { isSeen($0) && abs($0 - y) > 11 * scale }    // a step smaller than that looks like a mistake
+        func isSeen(_ y: CGFloat, by edge: CGFloat = 5) -> Bool { [-edge, 0, edge].allSatisfy { by in art.top(at: CGPoint(x: (x - picture.minX) / scale, y: (y - picture.minY) / scale + by)) == button } }
+        let isFree = !others.contains { abs($0 - y) < 9 * scale }
+        if isSeen(y), isFree { return y }
+        let seen = [5.0, 2, 0].lazy.map { edge in stride(from: box.minY, through: box.maxY, by: scale / 2).filter { isSeen($0, by: edge) } }.first { !$0.isEmpty } ?? []
+        let all = seen.filter { abs($0 - y) > 11 * scale }      // a step smaller than that looks like a mistake
         for far in [9.0, 4] {               // on this side of all of them, so that none is crossed
             if let end = all.filter({ end in !others.contains { min(end, y) - far * scale < $0 && $0 < max(end, y) } }).min(by: { abs($0 - y) < abs($1 - y) }) { return end }
         }
-        return all.min { abs($0 - y) < abs($1 - y) } ?? box.midY
+        return isFree && isSeen(y, by: 2) ? y : (all.isEmpty ? seen : all).min { abs($0 - y) < abs($1 - y) } ?? box.midY
     }
 
     /// Everything as on the left. On the right it is the same in a mirror.
@@ -71,7 +78,7 @@ struct PadPlan {
         func seen(_ button: PadButton) -> CGRect? { box(button).map { onRight ? CGRect(x: size.width - $0.maxX, y: $0.minY, width: $0.width, height: $0.height) : $0 } }
         func edge(_ part: CGFloat) -> CGFloat { picture.minX + part * picture.width }
         var new: [Way] = []
-        func add(_ spot: PadSpot, _ points: CGPoint...) { new.append(Way(spots: [spot], points: points)) }
+        func add(_ spot: PadSpot, _ first: [CGPoint], _ points: CGPoint...) { new.append(Way(spots: [spot], points: first + points)) }
         func at(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: x, y: y) }
 
         for (row, spot) in list.enumerated() {
@@ -82,24 +89,27 @@ struct PadPlan {
                 // On its outer side, and level if the line is as high as the button. Else the upper one turns first where it goes up, so the two do not cross
                 let x = box.midX - box.width * 0.27, end = height(of: button, at: onRight ? size.width - x : x, near: y, box: box, but: list.prefix { $0 != .button(.l2) && $0 != .button(.r2) }.indices.map(level))
                 let turn = edge([.l2, .r2].contains(button) == (end < y) ? 0.05 : 0.08)
-                if end == y { add(spot, from, at(x, y)) } else { add(spot, from, at(turn, y), at(turn, end), at(x, end)) }
+                if end == y { add(spot, [from], at(x, y)) } else { add(spot, [from], at(turn, y), at(turn, end), at(x, end)) }
             case .button(let button) where [.touchpad, .create, .share, .options].contains(button):
                 guard let box = seen(button) else { continue }
+                let over = above(row), way = row == 0 ? [from] : [from, at(edge(0.03), y), at(edge(0.03), over)]
                 if button == .touchpad {
-                    add(spot, from, at(box.midX - box.width * 0.31, y), at(box.midX - box.width * 0.31, box.midY - box.height * 0.17))
+                    add(spot, way, at(box.midX - box.width * 0.31, over), at(box.midX - box.width * 0.31, box.midY - box.height * 0.17))
+                } else if button == .share {            // what lies above it is not a button of the game: past that, and in from the side
+                    add(spot, way, at(box.minX - 14 * unit, over), at(box.minX - 14 * unit, box.midY), at(box.minX, box.midY))
                 } else if kind == .dualsense {          // beside the touchpad there is no room from above: it comes to its inner side
-                    add(spot, from, at(box.maxX + 9 * unit, y), at(box.maxX + 9 * unit, box.midY), at(box.maxX, box.midY))
+                    add(spot, way, at(box.maxX + 9 * unit, over), at(box.maxX + 9 * unit, box.midY), at(box.maxX, box.midY))
                 } else {
-                    add(spot, from, at(box.midX, y), at(box.midX, box.minY))
+                    add(spot, way, at(box.midX, over), at(box.midX, box.minY))
                 }
             case .leftStick, .rightStick, .button(.l3), .button(.r3):
                 guard let box = seen(onRight ? .r3 : .l3) else { continue }
                 let press = spot == .button(.l3) || spot == .button(.r3), other = list.firstIndex { $0 != spot && [.leftStick, .rightStick, .button(.l3), .button(.r3)].contains($0) } ?? row
                 if abs(y - box.midY) < box.height * 0.36 {
-                    add(spot, from, at(press ? box.midX : box.minX + box.width * 0.1, y))
+                    add(spot, [from], at(press ? box.midX : box.minX + box.width * 0.1, y))
                 } else {
                     let isFar = abs(y - box.midY) > abs(level(other) - box.midY), x = box.midX + (isFar ? 7 : -9) * unit, side: CGFloat = y > box.midY ? 1 : -1
-                    add(spot, from, at(x, y), at(x, box.midY + side * (press ? 3 * unit : box.height * 0.33)))
+                    add(spot, [from], at(x, y), at(x, box.midY + side * (press ? 3 * unit : box.height * 0.33)))
                 }
             default: break
             }

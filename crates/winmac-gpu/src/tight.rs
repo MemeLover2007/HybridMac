@@ -30,11 +30,11 @@
 //! - past [`NEAR`]: half of the textures kept in case they are shown again,
 //!   memory for uploads and commands at rest, and empty heaps;
 //! - past [`CLOSE`]: three quarters of the kept textures;
-//! - after an order was lost for want of memory: seven eighths of them, and if
-//!   more are lost once that had its time ([`SHARE_MS`]) the title is told that
-//!   it has less room for what it streams ([`Guard::share`]). It then leaves out
-//!   the finest levels itself, those of what matters least first, as it does
-//!   whenever its room is full.
+//! - after an order was lost for want of memory: seven eighths of them.
+//!
+//! The title is not told to stream less. In a test run its ten budgets for that
+//! went down to 60 and then to 20 % after lost orders: of the 2.85 GB it had in
+//! use standing still it kept 2.83, and 2.6 to 2.7 after driving on.
 //!
 //! None of it takes anything the GPU may still read, and nothing waits for less.
 //! Pictures the title drew into are not among it: whether they go says
@@ -74,12 +74,6 @@ const CLOSE: [u64; 2] = [975, 965];
 const QUIET_MS: u64 = 20_000;
 /// So long after the last lost order [`Level::Lost`] holds.
 const LOST_MS: u64 = 120_000;
-/// The least the title is left of its room for what it streams, in thousandths, how much goes at a time, and how long
-/// each step gets to show.
-const SHARE_LEAST: u64 = 800;
-const SHARE_STEP: u64 = 100;
-const SHARE_MS: u64 = 5_000;
-
 /// One look at the device's memory.
 #[derive(Debug, Clone, Copy, Default)]
 pub(crate) struct Look {
@@ -120,12 +114,6 @@ pub(crate) struct Guard {
     /// The use at which an order was lost, the lowest so far (0: none), if that was near what macOS names: the limit that
     /// holds on this Mac, as other programs use the graphics chip too.
     met: u64,
-    /// Thousandths of its room for what it streams that the title is left. Not raised again in a session: a Mac that has
-    /// lost work is at its edge until the end, and textures that come and go cost more than they bring.
-    share: Option<u64>,
-    /// Since when what went last has its time to show, and how many orders were lost by the end of that.
-    share_at: u64,
-    share_lost: u64,
     use_now: u64,
     limit_now: u64,
 }
@@ -136,7 +124,7 @@ impl Guard {
         if look.limit == 0 {
             return self.level;
         }
-        let (now, before) = (look.at_ms, self.level);
+        let now = look.at_ms;
         let used = used(look);
         if look.lost > self.lost {
             self.lost = look.lost;
@@ -169,33 +157,7 @@ impl Guard {
             self.level = wanted;
             self.lower = None;
         }
-        self.step(now, before);
         self.level
-    }
-
-    /// The title's room gets smaller only if work is lost again when what goes first had its time. That it is still nearly
-    /// full by then is no reason: a session may be that for an hour and lose nothing, and what the title leaves out stays out.
-    fn step(&mut self, now: u64, before: Level) {
-        if self.level != Level::Lost {
-            return;
-        }
-        if before != Level::Lost {
-            self.share_at = now;
-        }
-        if now.saturating_sub(self.share_at) < SHARE_MS {
-            // An error seldom comes alone. What is lost before what went has had its time says nothing about it.
-            self.share_lost = self.lost;
-            return;
-        }
-        if self.lost > self.share_lost && self.share() > SHARE_LEAST {
-            self.share = Some(self.share() - SHARE_STEP);
-            (self.share_at, self.share_lost) = (now, self.lost);
-        }
-    }
-
-    /// Thousandths of its room for what it streams that the title is to have.
-    pub(crate) fn share(&self) -> u64 {
-        self.share.unwrap_or(1000)
     }
 
     /// What to stay under, in bytes: 0 while it is not tight.
@@ -230,32 +192,6 @@ pub(crate) fn chunks(level: Level) -> Option<usize> {
         Level::Calm => None,
         Level::Near => Some(4),
         Level::Close | Level::Lost => Some(1),
-    }
-}
-
-/// One of the title's budgets for what it streams.
-#[derive(Debug, Clone, Copy, Default)]
-pub(crate) struct Budget {
-    own: u64,
-    put: u64,
-}
-
-impl Budget {
-    pub(crate) const NEW: Budget = Budget { own: 0, put: 0 };
-
-    /// The title's own.
-    pub(crate) fn own(&self) -> u64 {
-        self.own
-    }
-
-    /// What to put in the place of `now`, as it stands there, for the title to have `share` thousandths of its own. One
-    /// it has set anew meanwhile is its own again. A budget is a multiple of 64 KiB, as the title counts its use.
-    pub(crate) fn lower(&mut self, now: u64, share: u64) -> u64 {
-        if self.put == 0 || now != self.put {
-            self.own = now;
-        }
-        self.put = part(self.own, share) & !0xffff;
-        self.put
     }
 }
 
@@ -351,7 +287,7 @@ mod tests {
                 let allocated = part(limit * MIB, most - s % 40);
                 assert_eq!(guard.look(&Look { at_ms: s * 1000, allocated, resident: allocated - 900 * MIB, limit: limit * MIB, lost: 0 }), Level::Calm, "{limit} MiB, second {s}");
             }
-            assert_eq!((guard.target(), guard.over(), guard.share()), (0, 0, 1000));
+            assert_eq!((guard.target(), guard.over()), (0, 0));
             // The edge itself: a byte below it is calm, and it is not.
             let edge = part(limit * MIB, NEAR[0]);
             assert_eq!(guard.look(&Look { at_ms: 7_200_000, allocated: edge - 1, resident: 0, limit: limit * MIB, lost: 0 }), Level::Calm);
@@ -452,77 +388,6 @@ mod tests {
         let level: Vec<Level> = (153..3600).map(|s| guard.look(&at(s, 11_300, 2))).collect();
         assert!(level[..110].iter().all(|&l| l == Level::Lost));
         assert_eq!(level[150..].iter().filter(|&&l| l != Level::Calm).count(), 0, "seconds it was not calm later on");
-        assert_eq!(guard.share(), 1000);
-    }
-
-    #[test]
-    fn the_title_gets_less_room_only_after_a_loss_and_in_steps() {
-        let mut guard = Guard::default();
-        for s in 0..600 {
-            guard.look(&at(s, 12_050, 0));
-        }
-        assert_eq!((guard.level, guard.share()), (Level::Close, 1000));
-        for s in 600..630 {
-            guard.look(&at(s, 12_050, 1));
-        }
-        assert_eq!((guard.level, guard.share()), (Level::Lost, 1000), "still full, but nothing more was lost");
-        guard.look(&at(630, 12_050, 2));
-        assert_eq!(guard.share(), 900);
-        guard.look(&at(634, 12_050, 9));
-        assert_eq!(guard.share(), 900, "that step had no time to show yet");
-        // Low enough, and nothing more was lost: it stays there.
-        for s in 635..700 {
-            guard.look(&at(s, 11_500, 9));
-        }
-        assert_eq!(guard.share(), 900);
-        guard.look(&at(700, 11_500, 10));
-        assert_eq!(guard.share(), 800);
-        for s in 701..720 {
-            guard.look(&at(s, 12_050, s));
-        }
-        assert_eq!(guard.share(), 800);
-        // It is not raised again.
-        for s in 1000..2000 {
-            guard.look(&at(s, 9_000, 719));
-        }
-        assert_eq!((guard.level, guard.share()), (Level::Calm, 800));
-    }
-
-    /// What goes first gets its time after every loss, also after one much later. If the use is low by then and nothing more
-    /// is lost, the title keeps its room, however much was lost at once.
-    #[test]
-    fn the_title_keeps_its_room_where_what_goes_first_is_enough() {
-        let mut guard = Guard::default();
-        for (s, lost) in [(0, 0), (1, 1), (2, 7), (5, 10)] {
-            guard.look(&at(s, 12_000, lost));
-        }
-        for s in 6..300 {
-            guard.look(&at(s, 11_300, 10));
-        }
-        assert_eq!((guard.level, guard.share()), (Level::Calm, 1000));
-        guard.look(&at(900, 11_900, 11));
-        guard.look(&at(904, 11_900, 12));
-        assert_eq!(guard.share(), 1000, "nothing had its time yet");
-        guard.look(&at(905, 11_300, 12));
-        guard.look(&at(1000, 11_300, 12));
-        assert_eq!((guard.level, guard.share()), (Level::Lost, 1000));
-        // Low, and lost all the same.
-        guard.look(&at(1001, 11_300, 13));
-        assert_eq!(guard.share(), 900);
-    }
-
-    #[test]
-    fn a_budget_is_lowered_from_the_titles_own_each_time() {
-        let mut budget = Budget::default();
-        let own = 1000 * MIB;
-        let first = budget.lower(own, 900);
-        assert_eq!(first, 900 * MIB);
-        assert_eq!(budget.lower(first, 800), 800 * MIB);
-        assert_eq!(budget.lower(800 * MIB, 800), 800 * MIB);
-        // The title has set another.
-        assert_eq!(budget.lower(500 * MIB, 800), 400 * MIB);
-        assert_eq!(Budget::default().lower(0, 900), 0);
-        assert_eq!(Budget::default().lower(3_333_333, 900) % 65_536, 0);
     }
 
     #[test]

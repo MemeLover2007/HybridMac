@@ -44,7 +44,6 @@ fn asked() -> Option<&'static str> {
 struct Now {
     guard: Guard,
     began: Option<Instant>,
-    share: u64,
     lines: u32,
 }
 
@@ -89,16 +88,14 @@ pub(crate) fn told(memory: &MemoryArgs) {
         return;
     }
     let mut now = NOW.lock().unwrap_or_else(|e| e.into_inner());
-    let now = now.get_or_insert_with(|| Now { guard: Guard::default(), began: None, share: 1000, lines: 0 });
+    let now = now.get_or_insert_with(|| Now { guard: Guard::default(), began: None, lines: 0 });
     let before = level();
     let look = look_of(memory, now.began.get_or_insert_with(Instant::now).elapsed().as_millis() as u64, asked());
     let level = now.guard.look(&look);
     LEVEL.store(level as u8, Relaxed);
     TARGET.store(now.guard.target(), Relaxed);
     OVER.store(now.guard.over(), Relaxed);
-    let share = now.guard.share();
-    let eased = if share < now.share { crate::pager::ease(share) } else { None };
-    if (level != before || share < now.share) && now.lines < LINES {
+    if level != before && now.lines < LINES {
         now.lines += 1;
         let mib = |b: u64| b >> 20;
         let (used, limit) = now.guard.figures();
@@ -108,15 +105,9 @@ pub(crate) fn told(memory: &MemoryArgs) {
             named_mib = mib(look.limit),
             resident_mib = mib(look.resident),
             lost = look.lost,
-            "WINMAC_METAL_TIGHT: the graphics memory was {before:?} and is {level:?}{}",
-            eased.map_or(String::new(), |(own, put)| format!(
-                "; the title has room for {} MB of what it streams now instead of {} MB, so the finest levels go",
-                mib(put),
-                mib(own)
-            ))
+            "WINMAC_METAL_TIGHT: the graphics memory was {before:?} and is {level:?}"
         );
     }
-    now.share = share;
 }
 
 /// Once a frame. After an error the bridge is asked at once whether it was for want of memory. True if what can go is to

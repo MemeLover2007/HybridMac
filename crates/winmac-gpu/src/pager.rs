@@ -278,36 +278,6 @@ fn lower_budget() {
     );
 }
 
-/// The title's category budgets, each lowered to `share` thousandths of its own while the title runs (`crate::metal::tight`,
-/// after work of the graphics chip was lost for want of memory): what they were together and what they are now. The title
-/// looks at them whenever it fits what it streams into them, and takes the finest levels from what matters least first,
-/// with its own waits for the GPU. The pool's budget stays: past that one it would refuse loads.
-pub(crate) fn ease(share: u64) -> Option<(u64, u64)> {
-    static WAS: Mutex<[crate::tight::Budget; CATEGORIES]> = Mutex::new([crate::tight::Budget::NEW; CATEGORIES]);
-    if !on() || ARENA[1].load(Relaxed) == 0 {
-        return None;
-    }
-    let at = title().categories;
-    if at == 0 || !at.is_multiple_of(8) {
-        return None;
-    }
-    // SAFETY: the title's ten budgets, eight aligned bytes each in its mapped image, which it writes itself when it sets
-    // them ([`lower_budget`] wrote them too). Its threads read one whole or the other.
-    let budgets: [&AtomicU64; CATEGORIES] = std::array::from_fn(|i| unsafe { AtomicU64::from_ptr((at + i * 8) as *mut u64) });
-    Some(ease_each(budgets, &mut WAS.lock().unwrap_or_else(|e| e.into_inner()), share))
-}
-
-fn ease_each(budgets: [&AtomicU64; CATEGORIES], was: &mut [crate::tight::Budget; CATEGORIES], share: u64) -> (u64, u64) {
-    let (mut own, mut put) = (0, 0);
-    for (at, budget) in budgets.into_iter().zip(was) {
-        let new = budget.lower(at.load(Relaxed), share);
-        at.store(new, Relaxed);
-        own += budget.own();
-        put += new;
-    }
-    (own, put)
-}
-
 /// The arena `[base, base + len)` was reserved (in place of
 /// `xmem_pager_init`): hand-outs come from it from now on.
 ///
@@ -2441,23 +2411,6 @@ mod tests {
     fn used(t: &Title) -> u64 {
         // SAFETY: the test's own counter.
         unsafe { (t.used as *const u64).read() }
-    }
-
-    /// Each category gets the same share of its own budget, also at the second step, and one the title has none for stays 0.
-    #[test]
-    fn a_smaller_share_is_taken_from_every_category() {
-        let budgets: [AtomicU64; CATEGORIES] = std::array::from_fn(|i| AtomicU64::new((i as u64) << 30));
-        let mut was = [crate::tight::Budget::NEW; CATEGORIES];
-        let own = 45 << 30;
-        assert_eq!(ease_each(budgets.each_ref(), &mut was, 1000), (own, own));
-        for share in [900, 800] {
-            let (all, put) = ease_each(budgets.each_ref(), &mut was, share);
-            assert_eq!(all, own);
-            assert!((own * share / 1000 - put) < CATEGORIES as u64 * 65_536);
-            for (i, budget) in budgets.iter().enumerate() {
-                assert_eq!(budget.load(Relaxed), ((i as u64) << 30) * share / 1000 & !0xffff);
-            }
-        }
     }
 
     /// mac: the CPU's chunks come from the lower half and the GPU's from the

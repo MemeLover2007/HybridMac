@@ -2302,6 +2302,34 @@ class LangeSitzung(MitLauf):
                 self.assertEqual([b for b in ist['bilder'] if soll.get(b[0]) != b][3:], [])     # die letzten drei vor der Luecke warten noch auf Auftraege, die fehlen
                 self.assertEqual(bool(ist['aus_der_mitte']), saat < 2)
 
+    def test_ein_sturm_von_meldungen(self):
+        """Schreibt etwas mehr, als sich nebenbei lesen laesst, oder immer wieder dasselbe: Dann fehlt von da an die Mitte, aber die Platte laeuft nicht voll, auch nach dem Spiel nicht"""
+        roh = self.wild(3000, 8)
+        meldung = b'0024:err:some_library:some_function the same message again and again\n'
+        for fall, je, text in (('zu schnell', 4, 2**30), ('zu viel', 1, 6*2**20)):
+            with self.subTest(fall), mock.patch.object(mitte, 'JE_MAL', 2**18), mock.patch.object(mitte, 'TEXT', text):
+                p = self.w/fall/'Spiel.log'
+                p.parent.mkdir()
+                p.write_bytes(roh)
+                hoechstens, am_anfang = 0, []
+                with contextlib.closing(mitte.Raffer(p)) as raffer, p.open('ab', buffering=0) as h:
+                    for mal in range(100):
+                        if mal == 20:
+                            am_anfang.append(raffer.heil)
+                        if mal >= 20:       # bis dahin liest er, was das Spiel schrieb
+                            h.write(meldung*(je*2**18//len(meldung)-9))
+                            hoechstens = max(hoechstens, p.stat().st_blocks*512)
+                        rohlog.kuerzen(p, raffer)
+                    self.assertEqual([*am_anfang, raffer.heil], [True, False])
+                self.assertLessEqual(hoechstens, 2*rohlog.HOECHSTENS+je*2**18*2)
+                weg = rohlog.glaetten(p)
+                self.assertGreater(weg, 2**22)
+                self.assertLess(p.stat().st_size, rohlog.HOECHSTENS*2+min(text, 2**23))
+                d = self.lesen(p)
+                self.assertAlmostEqual(d['fehlt_MB'], weg/1e6, 1)
+                self.assertTrue(d['aus_der_mitte'])
+                self.assertGreater(len(d['bilder']), 2900)      # was vor dem Sturm war, ist noch da
+
     def test_eine_volle_platte(self):
         """Laesst sich nichts aufheben, wird das Protokoll trotzdem kurz gehalten, wie vorher, und das Spiel merkt nichts davon"""
         p = self.w/'Spiel.log'

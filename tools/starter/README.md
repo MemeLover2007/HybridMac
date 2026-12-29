@@ -148,7 +148,8 @@ While you play, the raw log takes at most 200 MB (it grows by about 2.5 MB per m
 packed meanwhile, about 8 MB an hour in a file beside it: one line for each picture in place of some eighteen about the graphics chip, and every other
 line as it was. So every number in the log counts the whole session, however long it was. That takes 57 to 71 ms of one processor core a minute, about
 a thousandth of it (measured twice without the game on an M5 Pro, with a log of three and a half hours). Only `frames.csv` and `game.log` leave out
-most of the middle, so that the file stays small, and the summary says so. After a clean end the raw log is deleted.
+most of the middle, so that the file stays small, and the summary says so. If something floods the raw log, with more than about 30 MB a minute or 1 GB
+in all, the rest of the middle is left out after all, and the summary says that, too. After a clean end the raw log is deleted.
 
 `logs report --scene world` turns a session log into a short text for comparing: real frames only, from 2 minutes after loading to the end, without the time
 in menus. Frame generation may have been on: its frames are left out, and the text says so. It is written the way the log analyzer of

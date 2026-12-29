@@ -19,6 +19,7 @@ BILD, STAND = b'GPUFRAME ', b'GPUSTATE '
 ANLAUF = 2**21          # Bytes vor dem Anfang, die noch einmal gelesen werden: Von welchen Bildern dort schon Auftraege da sind und welche noch fehlen
 JE_MAL = 2**24          # so viel liest es hoechstens auf einmal, sonst sind es rund 1,3 MB
 HOECHSTENS = 128*2**20  # so gross wird die Datei hoechstens, das sind rund 15 Stunden. Danach fehlt die Mitte wieder, und das Log sagt es
+TEXT = 2**30            # und so lang wird das Protokoll daraus hoechstens. Ueblich ist knapp 1 MB je Minute, aber wo sich eine Meldung endlos wiederholt, wird aus 1 MB leicht 100
 OHNE_BILD = 10**5       # Auftraege, rund drei Minuten
 KOPF = struct.Struct('<4sQQIII')        # Kennung, von, bis (Bytes im Protokoll), Laenge der Zeilen, Laenge des Standes, Pruefsumme von beidem
 KENNUNG = b'HMM1'
@@ -34,7 +35,7 @@ class Raffer:
 
     def __init__(self, p):
         self.ziel, self.nummer = neben(p), p.stat().st_ino
-        self.heil, self.bis, self.h = True, 0, None         # bis: so weit im Protokoll ist alles gelesen und geschrieben, immer am Ende einer Zeile
+        self.heil, self.bis, self.lang, self.h = True, 0, 0, None         # bis: so weit im Protokoll ist alles gelesen und geschrieben, immer am Ende einer Zeile. lang: Bytes Text
         self.a, self.anfang, self.falsch = None, {}, []       # anfang: wann die Ausgabe eines Bildes begann, falsch: Auftraege mit einem Fehler, die noch zu einem spaeteren Bild gehoeren
 
     def dieselbe(self, fd):
@@ -124,7 +125,8 @@ class Raffer:
             self.h = self.ziel.open('xb', buffering=0)
         zeilen, stand = zlib.compress(text, 6), zlib.compress(self.stand(), 6)
         stueck = KOPF.pack(KENNUNG, von, bis, len(zeilen), len(stand), zlib.crc32(stand, zlib.crc32(zeilen)))+zeilen+stand
-        if self.h.tell()+len(stueck) > HOECHSTENS or self.h.write(stueck) != len(stueck):
+        self.lang += len(text)
+        if self.lang > TEXT or self.h.tell()+len(stueck) > HOECHSTENS or self.h.write(stueck) != len(stueck):
             raise OSError('no room')
 
     def fest(self):

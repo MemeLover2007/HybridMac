@@ -35,6 +35,7 @@ def kuerzen(p, raffer=None):
             return False
         if raffer and raffer.heil:
             raffer.fest()
+            raffer.heil &= s.st_blocks*512 <= 2*HOECHSTENS      # Ein Sturm von Meldungen: So schnell liest er nicht. Lieber fehlt die Mitte von hier an, als dass die Platte volllaeuft
         if raffer and raffer.heil:
             bis = min(bis, raffer.bis//BLOCK*BLOCK)
             if bis <= ab:

@@ -24,10 +24,11 @@ final class Starter {
     var page = PageName.game { didSet { showingKeys = false } }     // the open tab. It is not kept: the window opens with the game
     var openLog: SessionLog? {
         didSet {
-            if openLog == nil { trouble = nil }
+            if openLog == nil { (trouble, photos) = (nil, nil) }
             shut(oldValue, openLog)
         }
     }
+    private(set) var photos: Notice?                // the photos of this session, until somebody has read of them: with its log, or by themselves
     private(set) var trouble: Notice?               // what went wrong in the session whose log is open. It stands on top of that log
     var notice: Notice? { didSet { shut(oldValue, notice) } }
     var importing: SaveImport? { didSet { shut(oldValue, importing) } }     // the sheet "Import a save" is open

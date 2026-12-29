@@ -253,6 +253,13 @@ def lage_zeigen(args):
         popups.gefragt(lage.orte).touch()
     if args.popup == 'redstone':        # bei beiden Knoepfen: Danach steht er noch unter der Option
         popups.redstone_gezeigt(lage.orte).touch()
+        if profile.mit_fsr4(lage)[0]:
+            popups.bessere_merken(lage.orte, popups.BESSER_FSR4)        # auch dieses bot FSR 4 an
+    if (args.popup or '').startswith(popups.STATT):
+        popups.dazu_merken(popups.statt_gesagt(lage.orte), args.popup)
+        popups.redstone_gezeigt(lage.orte).touch()          # wer es gewaehlt hat, kennt es
+    if args.popup:
+        popups.heute_merken(lage.orte, args.popup)
     if args.popup == popups.BILDWAHL:       # auch wer es wegklickt: Dann bleibt 16:9, und niemand fragt noch einmal
         popups.format_gefragt(lage.orte).touch()
     if (args.popup or '').startswith(popups.NATIVE):        # auch hier: Solange es Pflicht ist, steht es danach beim grossen Knopf

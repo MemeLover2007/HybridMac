@@ -4,11 +4,13 @@
 Welchen Knopf jemand drueckte, sagt sie mit  starter.py state --popup ID --button KNOPF,  und wohin sie danach geht, steht am Knopf (`go`).
 `wait`: so viele Sekunden laesst sich das Fenster nicht wegdruecken."""
 import contextlib
+import datetime as dt
 import itertools
 import os
 import re
 
-from . import bildformat, optionen as o, quelle, umstieg
+from . import bericht, bildformat, f10, karte_voll, optionen as o, profile, protokoll, quelle, umstieg
+from .orte import dieses_update, umwandler_fassung
 from .profile import NEUESTE
 
 KNOEPFE = 'WINMAC_HYBRID_BUTTONS'       # Ziele (`go`) und Arten von Fenstern, die es im ersten nicht gab. Nur das Fenster, das fragt, weiss, ob es sie kennt (app/Core.swift)
@@ -18,16 +20,50 @@ NATIVE = 'native-'       # so beginnt die Kennung des einen Fensters, das nicht 
 NEU, ALT = 'updated', 'old-window'       # die beiden aus wechsel.py. Auch sie stehen dort nicht. Den ersten Namen kennt die App (Popups.swift)
 LANG, LANG_S = 'long-session-', 30*60       # so beginnt die Kennung des Fensters nach einer langen Sitzung, und so lange war jemand dafuer in der Welt
 BESSER, BESSER_FSR4 = 'better-', 'better-fsr4'       # so beginnt die Kennung des Fensters mit den neuen empfohlenen Einstellungen: dahinter das Profil. Das zweite holt erst FSR 4 dafuer
-AUSSETZER = 'dropouts'       # die Kennung des Fensters nach einer Sitzung mit Aussetzern der Grafikkarte
-NACH_DEN_ANDEREN = AUSSETZER, LANG, BESSER       # diese kommen nie neben einem anderen und nie gleich danach
+STATT = 'redstone-instead-'       # so beginnt die Kennung des Fensters, das sagt, dass AMD Redstone gewaehlt ist und hier nicht geht: dahinter, warum
+NACH_DEN_ANDEREN = LANG, BESSER       # diese kommen nie neben einem anderen und nie gleich danach
+JE_TAG, FRAGEN = 2, (BILDWAHL, 'redstone', 'm5_shaders', BESSER, LANG)       # so viele von denen, die etwas fragen oder empfehlen, an einem Tag. Was geschehen ist (ein Update, voller Speicher), zaehlt nicht dazu
 ZEILEN, BREIT = 8, 72       # so viele Punkte passen auch bei der kleinsten Groesse hinein, ohne dass jemand rollen muss
 STELLT_EIN = {('m5_shaders', 'on'): dict(m5_shaders='on', log='on', log_level='medium'),          # Fenster und Knopf -> Einstellungen, die er dabei macht
               **{(BILDWAHL, k): dict(aspect=k) for k in o.FORMATE}}
 
 
 def alle(lage, wunsch, neu):
-    """`neu`: das Update, das wartet (update.wartet). Bevor Setup fertig ist, gehoert das Fenster Setup. Das Bildformat zuerst: Von ihm haengt ab, ob es AMD Redstone hier geben kann."""
-    return [f for f in (bildwahl(lage, wunsch), redstone(lage, wunsch), m5_shaders(lage, wunsch), update(lage, neu)) if f] if lage.orte.da else []
+    """`neu`: das Update, das wartet (update.wartet). Bevor Setup fertig ist, gehoert das Fenster Setup. Das Bildformat zuerst. Hat heute schon jemand auf zwei davon geantwortet, warten
+    die anderen bis morgen (JE_TAG)."""
+    if not lage.orte.da:
+        return []
+    genug = len(heute(lage.orte)) >= JE_TAG
+    frei = lambda *fenster: [f for f in fenster if f and not (genug and f['id'].startswith(FRAGEN))]
+    return (frei(bildwahl(lage, wunsch), karte_voll.fenster(lage.orte, wunsch), redstone_geht_nicht(lage, wunsch) or redstone(lage, wunsch), m5_shaders(lage, wunsch), update(lage, neu)) or
+            frei(bessere(lage, wunsch) or 'share' in os.environ.get(KNOEPFE, '').split() and lange_sitzung(lage.orte)))       # diese fragen nur, wenn sonst nichts ist
+
+
+def heute_gefragt(orte):
+    """Darin steht das Datum und darunter je Zeile die Kennung eines Fensters (FRAGEN), auf das an dem Tag jemand geantwortet hat"""
+    return orte.ordner/'fenster-heute'
+
+
+def heute(orte):
+    """Auf welche davon heute schon jemand geantwortet hat"""
+    try:
+        tag, *da = heute_gefragt(orte).read_text(encoding='utf-8').split()
+        return da if tag == dt.date.today().isoformat() else []
+    except (OSError, ValueError):
+        return []
+
+
+def heute_merken(orte, kennung):
+    """Auf einer ganz vollen Platte geht das nicht. Dann kommt heute vielleicht eines mehr, und mehr geschieht nicht."""
+    if kennung.startswith(FRAGEN):
+        with contextlib.suppress(OSError):
+            heute_gefragt(orte).write_text('\n'.join(dict.fromkeys([dt.date.today().isoformat(), *heute(orte), kennung]))+'\n', encoding='utf-8')
+
+
+def stellt_ein(fenster, knopf):
+    """Welche Einstellungen dieser Knopf dabei macht, {} = keine"""
+    art = (fenster or '')[len(BESSER):] if (fenster or '').startswith(BESSER) and knopf == 'use' else ''
+    return dict(profile.PROFILE[art]['settings']) if art in profile.PROFILE else STELLT_EIN.get((fenster, knopf), {})
 
 
 def format_gefragt(orte):
@@ -196,17 +232,25 @@ def bessere_gefragt(orte):
     return orte.ordner/'bessere-gefragt'
 
 
-def bessere_beantwortet(orte):
+def beantwortet(datei):
     try:
-        return bessere_gefragt(orte).read_text(encoding='utf-8').split()
+        return datei.read_text(encoding='utf-8').split()
     except (OSError, ValueError):
         return []
 
 
-def bessere_merken(orte, kennung):
+def dazu_merken(datei, kennung):
     """Auf einer ganz vollen Platte geht das nicht. Dann fragt es beim naechsten Oeffnen noch einmal, und mehr geschieht nicht."""
     with contextlib.suppress(OSError):
-        bessere_gefragt(orte).write_text('\n'.join(dict.fromkeys([*bessere_beantwortet(orte), kennung]))+'\n', encoding='utf-8')
+        datei.write_text('\n'.join(dict.fromkeys([*beantwortet(datei), kennung]))+'\n', encoding='utf-8')
+
+
+def bessere_beantwortet(orte):
+    return beantwortet(bessere_gefragt(orte))
+
+
+def bessere_merken(orte, kennung):
+    dazu_merken(bessere_gefragt(orte), kennung)
 
 
 def bessere(lage, wunsch):
@@ -226,16 +270,17 @@ def bessere(lage, wunsch):
             schon_gespielt(lage.orte, alt, ziel)):
         return None
     was, punkte_ = NEUES[alt, ziel]
+    punkte_, zahlen = [o.im_format(p, wunsch) for p in punkte_], '' if o.normal(wunsch) else ' The numbers are for 16:9.'        # die Groessen sind die seines Formats, gemessen ist es nur dort
     if neu == alt:
         return dict(id=kennung, title='I recommend FSR 4 for your %s now' % heisst(lage), advice=None, wait=0,
-                    text='You play with the settings I recommended until now. I have new ones, but they need FSR 4, and it is not on this Mac yet.',
+                    text='You play with the settings I recommended until now. I have new ones, but they need FSR 4, and it is not on this Mac yet.'+zahlen,
                     points=[*punkte_[:2], 'Setup says what it loads, from whom and how big it is, and asks first.',
                             'When it is ready, I ask you before anything changes.'],
                     buttons=[knopf('get', titel, 'amd', main=True), knopf('no', 'Not now')])
     if laufende_bilder(lage, wunsch) == 'redstone' and not o.redstone_gefahren(profile.anwenden(neu, wunsch)):
         punkte_ = [*punkte_, 'AMD Redstone stays on. Nobody has played with it at this size yet.']
     return dict(id=kennung, title='I have %s settings for your %s' % (was, heisst(lage)), advice=None, wait=0,
-                text='You play with the ones I recommended until now. Nothing changes unless you click "Use them".',
+                text='You play with the ones I recommended until now. Nothing changes unless you click "Use them".'+zahlen,
                 points=[*punkte_, 'Your shaders stay. To go back: "%s" on the tab Game under Profile.' % profile.name(alt)],
                 buttons=[knopf('use', 'Use them', main=True), knopf('no', 'Keep mine')])
 
@@ -296,8 +341,42 @@ def redstone(lage, wunsch):
                         'When it is ready, HybridMac uses it from the next start on.' if umstieg.redstone_kommt(lage, dann) and o.redstone_gefahren(dann) else
                         'When it is ready, choose it on the tab Picture under Frame generation.',
                         'AMD Redstone: '+laenger if empfohlen else 'The game itself gets no faster. Each made picture costs graphics time and a little input delay.',
-                        'It works with every output size. So far it was only played at 1080p, rendered at 1280 × 720. F10 switches it in the game.'],
+                        'It works with every output size. So far it was only played %sat 1080p, rendered at 1280 × 720. F10 switches it in the game.' % ('' if o.normal(wunsch) else 'in 16:9, ')],
                 buttons=[knopf('get', titel, 'amd', main=True), knopf('no', 'Not now')])
+
+
+def statt_gesagt(orte):
+    """Darin steht je Zeile die Kennung eines der Fenster von redstone_geht_nicht, das jemand weggeklickt hat"""
+    return orte.ordner/'redstone-statt-gesagt'
+
+
+def warum_kein_redstone(lage, wunsch, wahl):
+    """(Kurz fuer die Kennung, der Satz, der Knopf, der es behebt, oder ''), wenn AMD Redstone gewaehlt ist und auf diesem Mac nicht geht. None = es geht, oder es liegt an einer anderen
+    Einstellung, die jemand selbst so gewaehlt hat: Dann steht der Grund daneben, und niemand muss es ihm sagen"""
+    if wunsch['frame_generation'] != 'redstone' or wahl['frame_generation'] == 'redstone' or wahl['version'] == 'original' or o.sperre('frame_generation', 'redstone', wunsch):
+        return None
+    stand, satz = lage.redstone_stand(), o.sperre('frame_generation', 'redstone', dict(wahl, fsr4=wunsch['fsr4']), lage)
+    if stand != 'gut':
+        holen = next((t for t in (lage.amd_knopf(n, wunsch) for n in ('fsr4', 'frame_generation')) if t), '')
+        return ('old-'+(umwandler_fassung() or '')[:12] if stand == 'alt' else 'failed' if stand == 'durchgefallen' else 'missing', satz, 'Make them again' if holen and stand == 'alt' else holen)
+    if wahl['fsr4'] != 'on':
+        return 'fsr4', 'It needs FSR 4, and that is not ready on this Mac.', lage.amd_knopf('fsr4', wunsch) or ''
+    return 'size' if lage.ohne_redstone_groesse(o.ausgabe(wahl, o.skaliert_auf(wahl))) else 'other', satz, ''
+
+
+def redstone_geht_nicht(lage, wunsch):
+    """Wer AMD Redstone gewaehlt hat und stattdessen Apple MetalFX bekommt oder gar keine Zwischenbilder, soll es erfahren: je Ursache ein Mal, mit dem Knopf, der es behebt, wenn es einen
+    gibt. Den kennt ein Fenster von frueher vielleicht nicht, dann wartet es auf das neue."""
+    wahl = o.angepasst(wunsch, lage)[0]
+    kurz, satz, holen = warum_kein_redstone(lage, wunsch, wahl) or ('', '', '')
+    if not kurz or STATT+kurz in beantwortet(statt_gesagt(lage.orte)) or holen and 'amd' not in os.environ.get(KNOEPFE, '').split():
+        return None
+    apple = wahl['frame_generation'] == 'on'
+    return dict(id=STATT+kurz, title='Apple MetalFX stands in for AMD Redstone' if apple else 'AMD Redstone does not work on this Mac now', advice=None, wait=0,
+                text='You chose AMD Redstone for the pictures in between. It does not work on this Mac right now, so '+('Apple MetalFX makes them.' if apple else 'there are none.'),
+                points=[satz, 'Your choice is kept. '+('At a size its files know, AMD Redstone makes them again.' if kurz == 'size' else 'As soon as AMD Redstone works, HybridMac uses it again.')]+[
+                        'Setup asks first if it has to download anything.']*bool(holen),
+                buttons=[knopf('get', holen, 'amd', main=True), knopf('no', 'Not now')] if holen else [knopf('ok', 'OK', main=True)])
 
 
 def gefragt(orte):

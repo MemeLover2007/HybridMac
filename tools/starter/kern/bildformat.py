@@ -19,7 +19,7 @@ WENIGER = 'It is less work for the graphics chip.'
 # Was ein Bild auf einem M5 Pro laenger dauert, gerechnet und noch nicht gemessen: 8,7 ms je Million Punkte, die das Spiel mehr zeichnet, und etwa so viele ms fuer die groessere Anzeige und
 # den Skalierer. Mit den Groessen ab Werk, 1280 x 800 und 1712 x 720, sind es rund 1 und rund 3
 JE_MILLION, DAZU = 8.7, {'16x10': .25, '21x9': .6}
-SPEICHER = 'Any shape but 16:9 takes about 1.3 GB more memory. This Mac has %d GB, and it can run out.'
+SPEICHER = "%s 1.3 GB more memory, and this Mac's %d GB can run out."
 
 
 class Schirm(NamedTuple):
@@ -124,10 +124,11 @@ def laenger(kennung, wahl):
 
 
 def kosten(geht, wahl, gb=0):
-    """Der eine Satz unter allen, was ein anderes Format als 16:9 kostet. Bei der groessten inneren Groesse, die es nur dort gibt, zeichnen die anderen weniger: Dann steht nichts da."""
+    """Der eine Satz unter allen, was ein anderes Format als 16:9 kostet. Bei der groessten inneren Groesse, die es nur dort gibt, zeichnen die anderen weniger: Dann steht nichts
+    davon da. `gb`: So ein Mac hat immer einen langsameren Chip als einen M5 Pro."""
     teile = [(o.FORMATE[k].name, laenger(k, wahl)) for k in ('16x10', '21x9') if k in geht]
-    satz = '' if wahl['inner'] == '2560x1440' else 'On an M5 Pro, %s takes about %d ms longer per picture%s (calculated). A slower chip needs more.' % (*teile[0], ' and %s about %d ms' % teile[1] if len(teile) > 1 else '')
-    return ' '.join(filter(None, (satz, gb and SPEICHER % gb)))
+    satz = '' if wahl['inner'] == '2560x1440' else 'On an M5 Pro, %s takes about %d ms longer per picture%s (calculated)%s.' % (*teile[0], ' and %s about %d ms' % teile[1] if len(teile) > 1 else '', ', here more' if gb else '. A slower chip needs more')
+    return ' '.join(filter(None, (satz, gb and SPEICHER % ('Both take' if len(teile) > 1 else teile[0][0]+' takes', gb))))
 
 
 def frage(umgebung, geht, wahl, gb=0):

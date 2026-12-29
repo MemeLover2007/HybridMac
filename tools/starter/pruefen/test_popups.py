@@ -3,6 +3,7 @@
 """Die Fenster, die von selbst aufgehen: was darin steht, fuer welchen Chip, wann und wie oft. Ohne Netz und ohne die App.
    /usr/bin/python3 -I -B test_popups.py"""
 import contextlib
+import datetime as dt
 import io
 import itertools
 import json
@@ -156,7 +157,7 @@ class M5Shader(unittest.TestCase):
     def test_nicht_jetzt(self):
         """Eine Antwort genuegt fuer immer, und sie stellt nichts ein"""
         self.assertEqual((self.ids(), self.ids(), [p.name for p in self.d.iterdir()]), (['m5_shaders'],)*2+([],))        # nur ansehen schreibt nichts
-        self.assertEqual((self.ids(*self.NEIN), self.ids(), [p.name for p in self.d.iterdir()]), ([], [], ['m5-gefragt']))
+        self.assertEqual((self.ids(*self.NEIN), self.ids(), sorted(p.name for p in self.d.iterdir())), ([], [], ['fenster-heute', 'm5-gefragt']))
 
     def test_einschalten(self):
         """Der Knopf stellt die Option und das Log dazu ein, sonst nichts. Schaltet die Wache sie nach einem Haenger aus, wirbt niemand noch einmal dafuer"""
@@ -226,7 +227,7 @@ class Redstone(unittest.TestCase):
         return [z['id'] for z in zustand(lage or self.lage, *worte)['popups']]
 
     def dateien(self):
-        return sorted(p.name for p in self.d.iterdir() if p.name != 'nur-lokal')
+        return sorted(p.name for p in self.d.iterdir() if p.name not in ('nur-lokal', 'fenster-heute'))
 
     def test_auf_jedem_chip(self):
         """Ueberall als Erstes. Ab dem M5 mit unserem Rat, auf M1 und M2 mit dem, was es dort mehr kostet, und was wir nicht kennen, dem raten wir nichts. Auf M3 und M4 ist FSR 4
@@ -281,12 +282,196 @@ class Redstone(unittest.TestCase):
     def test_wer_es_nicht_braucht(self):
         self.assertEqual(self.ids(lage=mac('Apple M5 Pro', 1010, self.d, da=False)), [])          # Setup ist nicht fertig
         self.assertEqual(popups.alle(self.lage, dict(o.STANDARD, version='original'), None), [])
-        self.assertEqual(self.ids('--choice', '{"frame_generation": "redstone"}', '--save'), [])  # wer es selbst waehlt, kennt es
+        self.assertEqual(self.ids('--choice', '{"frame_generation": "redstone"}', '--save'), ['redstone-instead-missing'])  # wer es selbst waehlt, kennt es, hat es aber noch nicht
         self.assertEqual(self.ids('--choice', '{"frame_generation": "off"}', '--save'), [])
         (self.d/'redstone-gezeigt').unlink()
         self.assertEqual(self.ids(), ['redstone'])
         redstone_legen(self.d)
         self.assertEqual(self.ids(lage=mac('Apple M5 Pro', 1010, self.d)), [])                    # es ist schon da
+
+
+class StattRedstone(unittest.TestCase):
+    """Wer AMD Redstone gewaehlt hat und stattdessen Apple MetalFX bekommt oder gar keine Zwischenbilder, erfaehrt es: je Ursache ein Mal, mit dem Knopf, der es behebt, wenn es einen gibt"""
+    def setUp(self):
+        d = tempfile.TemporaryDirectory()
+        self.addCleanup(d.cleanup)
+        self.d = Path(d.name).resolve()
+        redstone_legen(self.d)
+        for teil in ('fsr4/src', 'fsr4/build'):
+            (self.d/'nur-lokal'/teil).mkdir(parents=True)
+        (self.d/'nur-lokal/titel.toml').touch()
+        self.fsr4 = '', False
+        for p in (mock.patch.object(update, 'wartet', return_value=None), mock.patch.dict(os.environ, {popups.KNOEPFE: 'amd use'}), mock.patch.object(Lage, '_fsr4', lambda lage: self.fsr4), mock.patch.object(popups, 'JE_TAG', 99)):
+            p.start()
+            self.addCleanup(p.stop)
+
+    def mac(self, chip='Apple M5 Pro'):
+        lage = mac(chip, CHIPS[chip], self.d)
+        lage.merker.update(bildformate={'16x10', '21x9'}, **{n: '' for n in ('ohne_redstone', 'zwischenbilder', 'groessen', 'fsr4_nur_1080')})
+        return lage
+
+    def wahl(self, **mehr):
+        w = dict(o.STANDARD, m5_shaders='on', frame_generation='redstone', **mehr)
+        (self.d/'auswahl.json').write_text(json.dumps(w))
+        return w
+
+    def marke(self, **mehr):
+        p = self.d/'nur-lokal/redstone/redstone.json'
+        p.write_text(json.dumps(dict(json.loads(p.read_text()), **mehr)))
+
+    def plan(self, *groessen):
+        (self.d/'nur-lokal/redstone/plan.json').write_text(json.dumps(dict(displays={g: {} for g in groessen})))
+
+    def zeigt(self, lage=None, **mehr):
+        """(Kennung, Titel, Text, Punkte, Knoepfe) des einen Fensters, None = keines"""
+        self.wahl(**mehr)
+        z = zustand(lage or self.mac())
+        self.assertLessEqual(len(z['popups']), 1)
+        for f in z['popups']:
+            self.assertEqual((z['wish']['frame_generation'], f['advice'], f['wait'], popups.knapp(f['points'])), ('redstone', None, 0, f['points']))
+            self.assertNotRegex(' '.join([f['title'], f['text'], *f['points']]), r"(?i)\b(we|us|our|ours|let's)\b")
+            return f['id'], f['title'], f['text'], f['points'], [(b['id'], b['title'], b['main'], b['go']) for b in f['buttons']]
+
+    def klick(self, kennung, knopf):
+        vorher = (self.d/'auswahl.json').read_text()
+        z = zustand(self.mac(), '--popup', kennung, '--button', knopf)
+        self.assertEqual((self.d/'auswahl.json').read_text(), vorher)           # umgestellt wird nichts
+        return [x['id'] for x in z['popups']]
+
+    def test_wer_es_nicht_braucht(self):
+        self.assertIsNone(self.zeigt())                                          # es geht
+        self.assertIsNone(self.zeigt(aspect='16x10'))
+        for mehr in (dict(fsr4='off'), dict(output='1440p', inner='game')):      # das hat jemand selbst so eingestellt, und der Grund steht daneben
+            self.assertIsNone(self.zeigt(**mehr), mehr)
+        self.marke(made_by='x')
+        self.assertEqual(popups.alle(self.mac(), dict(self.wahl(), version='original'), None), [])
+        with mock.patch.dict(os.environ, {popups.KNOEPFE: ''}):                  # ein Fenster von frueher kennt den Knopf nicht: Es wartet auf das neue
+            self.assertIsNone(self.zeigt())
+        popups.redstone_gezeigt(self.mac().orte).touch()
+        (self.d/'auswahl.json').write_text(json.dumps(dict(o.STANDARD, frame_generation='on')))
+        self.assertEqual(zustand(self.mac())['popups'], [])
+
+    def test_alte_dateien(self):
+        """Aus der Zeit vor den neuen Groessen: Setup macht sie ohne Download neu, und der Knopf sagt das"""
+        self.marke(made_by='x')
+        kennung, titel, text, punkte, knoepfe = self.zeigt()
+        self.assertRegex(kennung, r'^redstone-instead-old-[0-9a-f]{12}$')
+        self.assertEqual((titel, text), ('Apple MetalFX stands in for AMD Redstone', 'You chose AMD Redstone for the pictures in between. It does not work on this Mac right now, so Apple MetalFX makes them.'))
+        self.assertEqual(punkte, ['The Redstone files on this Mac belong to another version. Run Setup once, it makes them anew without a download.',
+                                  'Your choice is kept. As soon as AMD Redstone works, HybridMac uses it again.', 'Setup asks first if it has to download anything.'])
+        self.assertEqual(knoepfe, [('get', 'Make them again', True, 'amd'), ('no', 'Not now', False, '')])
+        # Bei 4K aus mehr als 1280 x 720 macht auch Apple keine
+        _, titel, text, _, _ = self.zeigt(output='4k', inner='1472x828')
+        self.assertEqual((titel, text), ('AMD Redstone does not work on this Mac now', 'You chose AMD Redstone for the pictures in between. It does not work on this Mac right now, so there are none.'))
+        for knopf in ('no', 'get'):
+            self.assertEqual((self.klick(kennung, knopf), self.zeigt(), (self.d/'redstone-gezeigt').exists()), ([], None, True))
+            (self.d/'redstone-statt-gesagt').unlink()
+
+    def test_eine_groesse_fehlt(self):
+        """Dagegen hilft hier kein Knopf. Also nur "OK", und in einer Groesse, die geht, kommt nichts"""
+        self.plan('1920x1080', '2560x1440', '3840x2160')
+        self.assertIsNone(self.zeigt())
+        kennung, titel, text, punkte, knoepfe = self.zeigt(aspect='16x10')
+        self.assertEqual((kennung, titel, punkte, knoepfe), ('redstone-instead-size', 'Apple MetalFX stands in for AMD Redstone', [
+            'The Redstone files on this Mac make no pictures of 1920 × 1200.', 'Your choice is kept. At a size its files know, AMD Redstone makes them again.'], [('ok', 'OK', True, '')]))
+        self.assertEqual((self.klick(kennung, 'ok'), self.zeigt(aspect='16x10'), self.zeigt(aspect='21x9')), ([], None, None))
+
+    def test_jede_ursache_fuer_sich(self):
+        """Wer eine weggeklickt hat, erfaehrt von einer anderen trotzdem"""
+        def nun(tun):
+            tun()
+            return self.zeigt()
+        self.assertEqual(nun(lambda: self.marke(tested=dict(ok=False)))[::4], ('redstone-instead-failed', [('get', 'Get AMD Redstone', True, 'amd'), ('no', 'Not now', False, '')]))
+        self.klick('redstone-instead-failed', 'no')
+        self.assertIsNone(self.zeigt())
+        self.assertEqual(nun(lambda: (self.d/'nur-lokal/redstone/redstone.json').unlink())[::4], ('redstone-instead-missing', [('get', 'Get AMD Redstone', True, 'amd'), ('no', 'Not now', False, '')]))
+        self.klick('redstone-instead-missing', 'no')
+        self.assertIsNone(self.zeigt())
+        redstone_legen(self.d)
+        self.fsr4 = 'Not on this Mac yet.', True             # die Laufzeit fuer FSR 4 ist weg, Redstone selbst ist da
+        kennung, _, _, punkte, knoepfe = self.zeigt()
+        self.assertEqual((kennung, punkte[0], knoepfe[0]), ('redstone-instead-fsr4', 'It needs FSR 4, and that is not ready on this Mac.', ('get', 'Get FSR 4', True, 'amd')))
+        self.klick(kennung, 'no')
+        self.fsr4 = '', False
+        alt = self.mac()
+        alt.merker['ohne_redstone'] = 'The version in use does not know this yet. Run Setup once.'         # zurueck zu einer frueheren Version
+        kennung, _, _, punkte, knoepfe = self.zeigt(lage=alt)
+        self.assertEqual((kennung, punkte[0], knoepfe), ('redstone-instead-other', 'The version in use does not know this yet. Run Setup once.', [('ok', 'OK', True, '')]))
+        self.assertEqual((self.d/'redstone-statt-gesagt').read_text().split(), ['redstone-instead-failed', 'redstone-instead-missing', 'redstone-instead-fsr4'])
+
+
+class ZweiAmTag(unittest.TestCase):
+    """Wer mehrere Fenster zu sehen bekaeme, bekommt sie nacheinander, zuerst das mit dem Bildformat, und nie mehr als zwei an einem Tag"""
+    def setUp(self):
+        d = tempfile.TemporaryDirectory()
+        self.addCleanup(d.cleanup)
+        self.d = Path(d.name).resolve()
+        for teil in ('fsr4/src', 'fsr4/build'):
+            (self.d/'nur-lokal'/teil).mkdir(parents=True)
+        (self.d/'nur-lokal/titel.toml').touch()
+        self.tag = dt.date(2026, 12, 30)
+        for p in (mock.patch.object(update, 'wartet', return_value=None), mock.patch.dict(os.environ, {popups.KNOEPFE: 'amd share use aspect', bildformat.SCHIRME: MACBOOK}),
+                  mock.patch.object(popups, 'dt', mock.Mock(date=mock.Mock(today=lambda: self.tag)))):
+            p.start()
+            self.addCleanup(p.stop)
+
+    def mac(self, *wer):
+        lage = Lage(Orte(dict(hybrid=dict(wine='/w')), self.d), dict(geraet=to.von_chip(*wer), optionen={}))
+        lage.merker.update(bildformate={'16x10', '21x9'}, groessen_klein='')
+        return lage
+
+    def test_alles_auf_einmal(self):
+        """Ein M4 Max nach dem Update: Bildformat, AMD Redstone mit FSR 4, die Option fuer M3 und M4, und danach die neue Empfehlung. Am ersten Tag zwei, am naechsten die anderen zwei"""
+        wer = 'M4 Max', 40, 48
+        (self.d/'auswahl.json').write_text(json.dumps(dict(profile.anwenden('metalfx-max', o.STANDARD), console='x')))
+        ids = lambda *worte: [z['id'] for z in zustand(self.mac(*wer), *worte)['popups']]
+        nein = lambda kennung: ids('--popup', kennung, '--button', 'no')
+        self.assertEqual((ids(), nein('aspect'), nein('redstone'), ids()), (['aspect', 'redstone', 'm5_shaders'], ['redstone', 'm5_shaders'], [], []))
+        with mock.patch.object(update, 'wartet', return_value=neues(titel=['Neu'])):          # ein Update zaehlt nicht dazu und wartet nicht
+            self.assertEqual(ids(), ['update'])
+        self.tag += dt.timedelta(1)
+        self.assertEqual((ids(), nein('m5_shaders')), (['m5_shaders'], []))
+        with mock.patch.object(Lage, '_fsr4', return_value=('', False)):
+            self.assertEqual((ids(), nein('better-standard'), ids()), (['better-standard'], [], []))
+        self.assertEqual((self.d/'fenster-heute').read_text().split(), ['2026-12-31', 'm5_shaders', 'better-standard'])
+        self.tag += dt.timedelta(1)
+        self.assertEqual(ids(), [])
+
+    def test_ein_drittes_wartet(self):
+        """Auch das, was kommt, wenn sonst nichts ist, kommt nicht an die Stelle eines wartenden. Nur ansehen zaehlt nicht, und eine kaputte Datei haelt nichts auf"""
+        orte = self.mac('M5 Pro', 16, 24).orte
+        for kennung in ('update', 'updated', 'native-f1', 'memory-full-x', 'aspect'):
+            popups.heute_merken(orte, kennung)
+        self.assertEqual(popups.heute(orte), ['aspect'])
+        popups.heute_merken(orte, 'aspect')
+        popups.heute_merken(orte, 'better-light')
+        self.assertEqual(popups.heute(orte), ['aspect', 'better-light'])
+        for kaputt in ('', 'x', '2026-12-29\na\nb'):
+            popups.heute_gefragt(orte).write_text(kaputt)
+            self.assertEqual(popups.heute(orte), [])
+        popups.heute_gefragt(orte).write_bytes(b'\xff\xfe')
+        self.assertEqual(popups.heute(orte), [])
+
+    def test_das_format_bleibt(self):
+        """Weder "Use them" noch ein anderes Profil noch der Knopf fuer M3 und M4 aendert das Bildformat"""
+        with mock.patch.object(popups, 'JE_TAG', 99), mock.patch.object(Lage, '_fsr4', return_value=('', False)):
+            for form in o.FORMATE:
+                for wer, (alt, neu) in Bessere.WER.items():
+                    (self.d/'bessere-gefragt').unlink(missing_ok=True)
+                    w = dict(profile.anwenden(alt, o.STANDARD), aspect=form)
+                    popups.format_gefragt(self.mac(*wer).orte).touch()
+                    popups.redstone_gezeigt(self.mac(*wer).orte).touch()
+                    popups.gefragt(self.mac(*wer).orte).touch()
+                    (self.d/'auswahl.json').write_text(json.dumps(w))
+                    [z] = zustand(self.mac(*wer))['popups']
+                    self.assertEqual((z['id'], popups.knapp(z['points']), 'The numbers are for 16:9.' in z['text']), ('better-'+neu, z['points'], form != '16x9'))
+                    if form != '16x9':
+                        self.assertNotRegex(' '.join(z['points']), '960 × 544|1280 × 720')
+                    nach = zustand(self.mac(*wer), '--popup', z['id'], '--button', 'use')
+                    self.assertEqual((nach['wish']['aspect'], nach['choice']['aspect'], nach['profile'], nach['wish']), (form, form, neu, dict(w, **profile.PROFILE[neu]['settings'])), wer)
+                    for p in profile.PROFILE:
+                        self.assertEqual(zustand(self.mac(*wer), '--profile', p, '--save')['wish']['aspect'], form)
+                self.assertFalse(any('aspect' in x for (f, _), x in popups.STELLT_EIN.items() if f != 'aspect') or any('aspect' in p['settings'] for p in profile.PROFILE.values()))
 
 
 class KarteVoll(tp.MitLauf):
@@ -491,14 +676,15 @@ class Bessere(tp.MitLauf):
 
     def setUp(self):
         super().setUp()
-        for p in (mock.patch.object(update, 'wartet', return_value=None), mock.patch.dict(os.environ, {popups.KNOEPFE: 'amd share use'}), mock.patch.object(popups, 'dieses_update', lambda: '2026-12-30')):
+        for p in (mock.patch.object(update, 'wartet', return_value=None), mock.patch.dict(os.environ, {popups.KNOEPFE: 'amd share use'}), mock.patch.object(popups, 'dieses_update', lambda: '2026-12-30'), mock.patch.object(popups, 'JE_TAG', 99)):       # wie viele an einem Tag: ZweiAmTag
             p.start()
             self.addCleanup(p.stop)
         d = self.orte.ordner/'nur-lokal'
         for teil in ('fsr4/src', 'fsr4/build'):
             (d/teil).mkdir(parents=True, exist_ok=True)
         (d/'titel.toml').touch()
-        popups.redstone_gezeigt(self.orte).touch()          # diese beiden kaemen sonst zuerst
+        popups.redstone_gezeigt(self.orte).touch()          # diese kaemen sonst zuerst
+        popups.dazu_merken(popups.statt_gesagt(self.orte), popups.STATT+'missing')
         popups.gefragt(self.orte).touch()
 
     def mac(self, chip, kerne, gb, fsr4=True):
@@ -762,7 +948,7 @@ class Bildformat(unittest.TestCase):
             return next((z for z in popups.alle(lage or self.lage, dict(o.STANDARD, **mehr), None) if z['id'] == 'aspect'), None)
 
     def dateien(self):
-        return sorted(p.name for p in self.d.iterdir() if p.name not in ('redstone-gezeigt', 'nur-lokal'))
+        return sorted(p.name for p in self.d.iterdir() if p.name not in ('redstone-gezeigt', 'nur-lokal', 'fenster-heute'))
 
     def auswahl(self):
         return json.loads((self.d/'auswahl.json').read_text())
@@ -805,13 +991,15 @@ class Bildformat(unittest.TestCase):
     def test_wenig_speicher(self):
         """Als Series S nimmt jedes andere Format 1,3 GB mehr, und die hat ein Mac mit weniger als 24 GB vielleicht nicht. Dort ist 16:9 hervorgehoben, und der Grund steht dabei. Wer sie
         mit seiner Einstellung ohnehin schon braucht, liest davon nichts"""
-        satz = ' Any shape but 16:9 takes about 1.3 GB more memory. This Mac has 16 GB, and it can run out.'
+        def satz(schirme):
+            return ("On an M5 Pro, 16:10 takes about 1 ms longer per picture%s (calculated), here more. %s 1.3 GB more memory, and this Mac's 16 GB can run out." % (
+                (' and 21:9 about 3 ms', 'Both take') if BREIT in schirme else ('', '16:10 takes')))
         klein = self.mac()
         klein.geraet['ram_gib'] = 16
         for schirme in ([MACBOOK], [MACBOOK, BREIT]):
             for lage, mehr, knapp in ((klein, {}, True), (klein, dict(console='s'), True), (klein, dict(console='s', output='1440p'), False), (self.lage, dict(console='s'), False)):
                 z = self.fenster(*schirme, lage=lage, **mehr)['shapes']
-                self.assertEqual((satz in z['note'], z['chosen']), (knapp, '16x9' if knapp else '21x9' if BREIT in schirme else '16x10'), (schirme, mehr))
+                self.assertEqual((satz(schirme) == z['note'], '1.3 GB' in z['note'], z['chosen']), (knapp, knapp, '16x9' if knapp else '21x9' if BREIT in schirme else '16x10'), (schirme, mehr))
 
     def test_welche_schirme(self):
         """Gefragt wird mit jedem Schirm, nur nicht, wenn niemand einen nennt. Breit ist einer ab 2,2, aussen und nicht gespiegelt. Gespiegelte und hochkant gestellte zaehlen erst, wenn es

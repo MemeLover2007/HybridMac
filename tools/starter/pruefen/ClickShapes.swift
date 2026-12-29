@@ -150,14 +150,14 @@ extension Click {
         await anew()
         starter.set("aspect", to: .name("16x9"))
         await wait("16:9 once more") { aspect() == .name("16x9") }
-        try FileManager.default.removeItem(at: asked)
+        try? FileManager.default.removeItem(at: asked)
         for (name, screens) in [("a MacBook", macbook), ("both", both), ("a very wide screen", macbook + ";external 5120x1440"), ("a wide screen alone", "external 3440x1440"), ("an iMac", "external 2560x1440"),
                                 ("a MacBook with everything", macbook + ";external 3440x1440;external 1600x1200"), ("an iPad beside a MacBook", macbook + ";external 1366x1024"),
                                 ("a screen of 4:3", "external 1600x1200")] {
             plugged.now = screens
             await starter.load()
             let popup = starter.due!, plain = popup.shapes!
-            let most = Status.Popup.Shapes(screens: plain.screens, values: plain.values, chosen: plain.chosen, note: plain.note + " Any shape but 16:9 takes about 1.3 GB more memory. This Mac has 16 GB, and it can run out.")
+            let most = Status.Popup.Shapes(screens: plain.screens, values: plain.values, chosen: plain.chosen, note: plain.note.replacing(". A slower chip needs more", with: ", here more") + " \(plain.values.count > 2 ? "Both take" : "16:10 takes") 1.3 GB more memory, and this Mac's 16 GB can run out.")
             let left = sizes.map { size in
                 Look.fit = Fit(window: size)
                 let sheet = NSHostingView(rootView: ShapeSheet(popup: popup, shapes: most).environment(starter)).fittingSize

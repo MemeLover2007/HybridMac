@@ -265,9 +265,13 @@ class Lage:
     def _redstone_ordner(self):
         return self.orte.ordner/'nur-lokal/redstone'
 
+    def redstone_stand(self):
+        """'gut', 'alt', 'durchgefallen' oder 'fehlt' (orte.redstone_stand)"""
+        return self.einmal('redstone_stand', lambda: redstone_stand(self._redstone_ordner()))
+
     def _ohne_redstone(self):
         """Warum der Ordner nicht zaehlt, '' = er zaehlt. Fehlt auch FSR 4, holt Setup mit einem Knopf gleich beides."""
-        stand = self.einmal('redstone_stand', lambda: redstone_stand(self._redstone_ordner()))
+        stand = self.redstone_stand()
         if stand in ('gut', 'alt'):
             return ALT_REDSTONE if stand == 'alt' else ''
         return (DURCHGEFALLEN_REDSTONE if stand == 'durchgefallen' else OHNE_REDSTONE) % ('Get FSR 4 and Redstone' if self._fsr4()[1] else 'Get AMD Redstone')
